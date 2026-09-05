@@ -6,8 +6,10 @@ package reconcile
 import (
 	"context"
 	"errors"
+	"math"
 	"os"
 	"os/exec"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
@@ -19,6 +21,19 @@ import (
 )
 
 const runtimeExitMonitorHelper = "VM_RUNTIME_EXIT_MONITOR_HELPER"
+
+func TestRuntimeEpollFDRejectsDescriptorOutsideEventRange(t *testing.T) {
+	if _, err := runtimeEpollFD(-1); err == nil {
+		t.Fatal("runtimeEpollFD(-1) error = nil")
+	}
+	if strconv.IntSize == 32 {
+		return
+	}
+	fd := int(int64(math.MaxInt32) + 1)
+	if _, err := runtimeEpollFD(fd); err == nil {
+		t.Fatalf("runtimeEpollFD(%d) error = nil", fd)
+	}
+}
 
 func TestRuntimeExitMonitorHelper(t *testing.T) {
 	if os.Getenv(runtimeExitMonitorHelper) == "" {

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -254,7 +255,12 @@ func (m *RuntimeExitMonitor) scan(ctx context.Context, epollFD int, watches map[
 			m.requestMachineReconciliation(request.directory, request.config, machine.ID)
 			continue
 		}
-		if addErr := unix.EpollCtl(epollFD, unix.EPOLL_CTL_ADD, pidfd, &unix.EpollEvent{Events: unix.EPOLLIN | unix.EPOLLERR | unix.EPOLLHUP, Fd: int32(pidfd)}); addErr != nil {
+		eventFD, descriptorErr := runtimeEpollFD(pidfd)
+		if descriptorErr != nil {
+			failures = append(failures, runtimeWatchDiagnostic(machine, errors.Join(descriptorErr, unix.Close(pidfd))))
+			continue
+		}
+		if addErr := unix.EpollCtl(epollFD, unix.EPOLL_CTL_ADD, pidfd, &unix.EpollEvent{Events: unix.EPOLLIN | unix.EPOLLERR | unix.EPOLLHUP, Fd: eventFD}); addErr != nil {
 			failures = append(failures, runtimeWatchDiagnostic(machine, errors.Join(fmt.Errorf("register pidfd for process %d: %w", identity.PID, addErr), unix.Close(pidfd))))
 			continue
 		}
@@ -277,6 +283,13 @@ func (m *RuntimeExitMonitor) scan(ctx context.Context, epollFD int, watches map[
 		}
 	}
 	return errors.Join(failures...)
+}
+
+func runtimeEpollFD(fd int) (int32, error) {
+	if fd < 0 || int64(fd) > math.MaxInt32 {
+		return -1, fmt.Errorf("runtime pidfd %d exceeds epoll descriptor range 0-%d", fd, math.MaxInt32)
+	}
+	return int32(fd), nil // #nosec G115 -- the range check above guarantees this conversion
 }
 
 func runtimeWatchDiagnostic(machine domain.Machine, cause error) error {
