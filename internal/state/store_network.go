@@ -163,8 +163,7 @@ WHERE id = ? AND namespace_pid = ? AND namespace_process_start_time = ? AND name
 	return cleared, err
 }
 
-// CompareAndSwapMachineRuntimeIdentity backfills process identity only while
-// the same incomplete acknowledged PID-file runtime remains saved.
+// ResolveNetwork resolves a network by its identifier or name.
 func (s *Store) ResolveNetwork(ctx context.Context, target string) (domain.Network, error) {
 	networks, err := s.ListNetworks(ctx)
 	if err != nil {
