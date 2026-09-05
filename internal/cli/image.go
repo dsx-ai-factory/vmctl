@@ -15,10 +15,10 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/domain"
 )
 
-func (c *CLI) buildImage(ctx context.Context, args []string, tag, parent string, rawArguments []string, commandName string) int {
+func (c *CLI) buildImage(ctx context.Context, args []string, tag, parent string, rawArguments []string, noCache bool, commandName string) int {
 	if tag == "" || len(args) != 1 {
 		summary := "image tag is required"
-		usage := commandName + " -t <tag> [--from <image>] [--arg <name=value>...] <directory>"
+		usage := commandName + " -t <tag> [--from <image>] [--arg <name=value>...] [--no-cache] <directory>"
 		fields := []diagnostic.Field{{Label: "command", Value: commandName}, {Label: "expected option", Value: "-t <tag>"}, {Label: "usage", Value: usage}}
 		if tag != "" {
 			summary, fields = "build directory is required", []diagnostic.Field{{Label: "command", Value: commandName}, {Label: "usage", Value: usage}}
@@ -29,17 +29,17 @@ func (c *CLI) buildImage(ctx context.Context, args []string, tag, parent string,
 	if err != nil {
 		return c.usageFail(err)
 	}
-	return c.buildImageWithArguments(ctx, tag, args[0], parent, arguments)
+	return c.buildImageWithArguments(ctx, tag, args[0], parent, arguments, noCache)
 }
 
-func (c *CLI) buildImageWithArguments(ctx context.Context, tag, directory, parent string, arguments map[string]string) int {
+func (c *CLI) buildImageWithArguments(ctx context.Context, tag, directory, parent string, arguments map[string]string, noCache bool) int {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	service := c.imageApplicationService()
 	if service.Build == nil {
 		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "image build capability is unavailable"})
 	}
-	response, err := service.Build(ctx, app.BuildImageRequest{Tag: tag, Directory: directory, Parent: parent, Arguments: arguments})
+	response, err := service.Build(ctx, app.BuildImageRequest{Tag: tag, Directory: directory, Parent: parent, Arguments: arguments, NoCache: noCache})
 	if err != nil {
 		return c.fail(err)
 	}

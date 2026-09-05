@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/buildinput"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 )
 
@@ -235,6 +236,14 @@ func TestWriteReadLayeredBundleRoundTrip(t *testing.T) {
 		SizeBytes: int64(len(childPayload)), VirtualSizeBytes: 12 << 30,
 		ContentDigest: digest(childPayload), IdentityVersion: IdentityVersion,
 	}
+	buildMetadata, err := buildinput.New(buildinput.Manifest{
+		Schema: buildinput.Schema, ParentOutputHash: root.Hash,
+		Inputs: []buildinput.Input{{Kind: "file", Path: "Image.pkr.hcl", Mode: "0600", Hash: digest([]byte("recipe"))}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child.BuildInput = &buildMetadata
 	child.Hash, err = Hash(child)
 	if err != nil {
 		t.Fatal(err)
@@ -247,7 +256,7 @@ func TestWriteReadLayeredBundleRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bundle.Image.Hash != child.Hash || len(bundle.Layers) != 2 || bundle.Layers[0].CPUModel != "qemu64" || bundle.Layers[1].CPUModel != "max" || bundle.Layers[1].ParentHash != root.Hash {
+	if bundle.Image.Hash != child.Hash || len(bundle.Layers) != 2 || bundle.Layers[0].CPUModel != "qemu64" || bundle.Layers[1].CPUModel != "max" || bundle.Layers[1].ParentHash != root.Hash || bundle.Image.BuildInput == nil || bundle.Image.BuildInput.Hash != buildMetadata.Hash {
 		t.Fatalf("bundle = %#v", bundle)
 	}
 	for index, payload := range [][]byte{rootPayload, childPayload} {

@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/buildinput"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/sparsefile"
 )
@@ -36,9 +37,10 @@ const (
 )
 
 type Source struct {
-	Name      string    `json:"name"`
-	Version   int64     `json:"version"`
-	CreatedAt time.Time `json:"createdAt"`
+	Name       string               `json:"name"`
+	Version    int64                `json:"version"`
+	CreatedAt  time.Time            `json:"createdAt"`
+	BuildInput *buildinput.Metadata `json:"buildInput,omitempty"`
 }
 
 type Disk struct {
@@ -283,7 +285,7 @@ func Write(output io.Writer, image domain.Image, supplied ...[]domain.Image) (re
 	}
 	manifest := BundleManifest{
 		Schema: Schema, TopHash: image.Hash,
-		Source: Source{Name: image.Tag, Version: image.Version, CreatedAt: image.CreatedAt.UTC()},
+		Source: Source{Name: image.Tag, Version: image.Version, CreatedAt: image.CreatedAt.UTC(), BuildInput: image.BuildInput},
 		Layers: layers,
 	}
 	if err := validateBundleManifest(manifest); err != nil {
@@ -666,6 +668,7 @@ func readLayeredBundle(tw *tar.Reader, data []byte, root string) (Bundle, error)
 		}
 		return Bundle{}, fmt.Errorf("image archive contains unexpected entry %q", extra.Name)
 	}
+	chain[len(chain)-1].BuildInput = manifest.Source.BuildInput
 	return Bundle{Image: chain[len(chain)-1], Source: manifest.Source, Layers: chain}, nil
 }
 
@@ -700,6 +703,7 @@ func readLegacyBundle(tw *tar.Reader, data []byte, root string) (Bundle, error) 
 		MemoryMiB: manifest.Hardware.MemoryMiB, BootOnceNetwork: manifest.Hardware.BootOnceNetwork,
 		SSHUser: manifest.SSHUser, Probes: manifest.Probes, SizeBytes: manifest.Disk.SizeBytes,
 		ContentDigest: manifest.Disk.ContentDigest, Managed: true, IdentityVersion: manifest.IdentityVersion,
+		BuildInput: manifest.Source.BuildInput,
 	}
 	calculated, err := Hash(image)
 	if err != nil {
@@ -750,6 +754,11 @@ func validateBundleManifest(manifest BundleManifest) error {
 	if manifest.Source.Name == "" || manifest.Source.Version < 1 || manifest.Source.CreatedAt.IsZero() {
 		return fmt.Errorf("image manifest contains invalid source provenance")
 	}
+	if manifest.Source.BuildInput != nil {
+		if err := buildinput.Validate(*manifest.Source.BuildInput); err != nil {
+			return fmt.Errorf("image manifest contains invalid build inputs: %w", err)
+		}
+	}
 	return ValidateLayers(manifest.Layers, manifest.TopHash)
 }
 
@@ -776,6 +785,11 @@ func validateLegacyManifest(manifest Manifest) error {
 	}
 	if manifest.Source.Name == "" || manifest.Source.Version < 1 || manifest.Source.CreatedAt.IsZero() {
 		return fmt.Errorf("image manifest contains invalid source provenance")
+	}
+	if manifest.Source.BuildInput != nil {
+		if err := buildinput.Validate(*manifest.Source.BuildInput); err != nil {
+			return fmt.Errorf("image manifest contains invalid build inputs: %w", err)
+		}
 	}
 	if manifest.Disk.Name != "disk."+safeFormat(manifest.Disk.Format) || manifest.Disk.SizeBytes < 0 || manifest.Disk.SizeBytes > maxDiskSize {
 		return fmt.Errorf("image manifest contains an invalid disk description")

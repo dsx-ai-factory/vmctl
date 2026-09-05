@@ -45,13 +45,33 @@ func TestImageBuildForwardsTypedIntent(t *testing.T) {
 		},
 	})
 	response, err := service.Build(t.Context(), BuildImageRequest{
-		Tag: "demo/base", Directory: "images/base", Parent: "demo/parent", Arguments: map[string]string{"suite": "smoke"},
+		Tag: "demo/base", Directory: "images/base", Parent: "demo/parent", Arguments: map[string]string{"suite": "smoke"}, NoCache: true,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if response.Image.Hash != "sha256:built" || received.Tag != "demo/base" || received.Directory != "images/base" || received.Parent != "demo/parent" || received.Arguments["suite"] != "smoke" {
+	if response.Image.Hash != "sha256:built" || received.Tag != "demo/base" || received.Directory != "images/base" || received.Parent != "demo/parent" || received.Arguments["suite"] != "smoke" || !received.NoCache {
 		t.Fatalf("response/request = %#v/%#v", response, received)
+	}
+}
+
+func TestImageInspectRemoteForwardsTypedIntent(t *testing.T) {
+	reference := name.MustParseReference("registry.example.test/team/base:v1")
+	want := ociregistry.Metadata{VMHash: "sha256:image", ManifestDigest: "sha256:manifest"}
+	service := NewImageService(ImageServiceConfig{
+		InspectResolved: func(_ context.Context, request ociregistry.InspectRequest) (ociregistry.Metadata, error) {
+			if request.Reference.Name() != reference.Name() {
+				t.Fatalf("reference = %q, want %q", request.Reference.Name(), reference.Name())
+			}
+			return want, nil
+		},
+	})
+	response, err := service.InspectRemote(t.Context(), InspectRemoteImageRequest{Reference: reference})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(response.Metadata, want) {
+		t.Fatalf("InspectRemote() = %#v, want %#v", response.Metadata, want)
 	}
 }
 

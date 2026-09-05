@@ -21,8 +21,9 @@ import (
 )
 
 type buildRecoveryFixture struct {
-	store   *state.Store
-	service ImageService
+	store          *state.Store
+	service        ImageService
+	buildDirectory string
 }
 
 func newBuildRecoveryFixture(t *testing.T) buildRecoveryFixture {
@@ -43,7 +44,7 @@ func newBuildRecoveryFixture(t *testing.T) buildRecoveryFixture {
 	}
 	service.newIdentifier = func() (string, error) { return testImageID, nil }
 	service.now = func() time.Time { return time.Date(2026, 8, 22, 12, 0, 0, 0, time.UTC) }
-	return buildRecoveryFixture{store: store, service: service}
+	return buildRecoveryFixture{store: store, service: service, buildDirectory: testBuildDirectory(t, "recovery")}
 }
 
 func TestImageBuildRecoversAfterEveryDiscoveredAction(t *testing.T) {
@@ -51,7 +52,7 @@ func TestImageBuildRecoversAfterEveryDiscoveredAction(t *testing.T) {
 		New:            newBuildRecoveryFixture,
 		AttemptTimeout: 5 * time.Second,
 		Run: func(ctx context.Context, fixture buildRecoveryFixture) error {
-			_, err := fixture.service.Build(ctx, BuildRequest{Tag: "recovery/base", Directory: "/build/context"})
+			_, err := fixture.service.Build(ctx, BuildRequest{Tag: "recovery/base", Directory: fixture.buildDirectory})
 			return err
 		},
 		Verify: func(t *testing.T, fixture buildRecoveryFixture) {
@@ -81,7 +82,7 @@ func TestImageBuildRecoversAfterEveryDiscoveredAction(t *testing.T) {
 
 func TestImageDeleteCompletesAfterCatalogRemovalAcknowledgementIsLost(t *testing.T) {
 	fixture := newBuildRecoveryFixture(t)
-	image, err := fixture.service.Build(t.Context(), BuildRequest{Tag: "recovery/base", Directory: "/build/context"})
+	image, err := fixture.service.Build(t.Context(), BuildRequest{Tag: "recovery/base", Directory: fixture.buildDirectory})
 	if err != nil {
 		t.Fatal(err)
 	}

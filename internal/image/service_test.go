@@ -6,6 +6,7 @@ package image
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -29,6 +30,7 @@ const (
 
 func TestImageServiceBuildsAndPublishes(t *testing.T) {
 	store := state.MustNew(t.TempDir())
+	buildDirectory := testBuildDirectory(t, "recipe")
 	source := filepath.Join(t.TempDir(), "built.qcow2")
 	if err := os.WriteFile(source, []byte("built image"), 0o600); err != nil {
 		t.Fatal(err)
@@ -48,12 +50,12 @@ func TestImageServiceBuildsAndPublishes(t *testing.T) {
 	createdAt := time.Date(2026, 8, 18, 10, 30, 0, 0, time.FixedZone("test", -7*60*60))
 	service.now = func() time.Time { return createdAt }
 	published, err := service.Build(t.Context(), BuildRequest{
-		Tag: "demo/test-node", Directory: "/build/context", Arguments: map[string]string{"RELEASE": "stable", "EMPTY": ""},
+		Tag: "demo/test-node", Directory: buildDirectory, Arguments: map[string]string{"RELEASE": "stable", "EMPTY": ""},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if gotDirectory != "/build/context" {
+	if gotDirectory != buildDirectory {
 		t.Fatalf("builder directory = %q", gotDirectory)
 	}
 	if gotVariables["vm_ssh_authorized_key"] != "ssh-ed25519 public vm-managed" ||
@@ -64,10 +66,102 @@ func TestImageServiceBuildsAndPublishes(t *testing.T) {
 		!published.Managed || published.Hash == "" {
 		t.Fatalf("published image = %#v", published)
 	}
+	if published.BuildInput == nil || len(published.BuildInput.Manifest.Inputs) != 1 || published.BuildInput.Manifest.Inputs[0].Path != "source.txt" || len(published.BuildInput.Manifest.Arguments) != 3 {
+		t.Fatalf("published build inputs = %#v", published.BuildInput)
+	}
+	encodedBuildInput, err := json.Marshal(published.BuildInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encodedBuildInput), "stable") || strings.Contains(string(encodedBuildInput), "/keys/private") {
+		t.Fatalf("build inputs retain private values: %s", encodedBuildInput)
+	}
+}
+
+func TestImageBuildCacheFollowsInputAndParentOutputHashes(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	aDirectory := testBuildDirectory(t, "a-v1")
+	bDirectory := testBuildDirectory(t, "b-v1")
+	outputDirectory := t.TempDir()
+	builder := &inputAwareImageBuilder{outputDirectory: outputDirectory}
+	service := NewImageService(store, nil, builder)
+	service.ensureIdentity = func(context.Context, string) (identity.Identity, error) {
+		return identity.Identity{PublicKey: "ssh-ed25519 cache-test", PrivateKeyPath: "/keys/cache-test"}, nil
+	}
+	identifierSequence := 0
+	service.newIdentifier = func() (string, error) {
+		identifierSequence++
+		return fmt.Sprintf("00000000-0000-4000-8000-%012d", identifierSequence), nil
+	}
+	service.now = func() time.Time { return time.Unix(int64(identifierSequence+1), 0).UTC() }
+
+	firstA, err := service.Build(t.Context(), BuildRequest{Tag: "cache/a", Directory: aDirectory})
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstB, err := service.Build(t.Context(), BuildRequest{Tag: "cache/b", Directory: bDirectory, Parent: firstA.Tag})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cachedA, err := service.Build(t.Context(), BuildRequest{Tag: "cache/a", Directory: aDirectory})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cachedB, err := service.Build(t.Context(), BuildRequest{Tag: "cache/b", Directory: bDirectory, Parent: firstA.Tag})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cachedA.ID != firstA.ID || cachedB.ID != firstB.ID || len(builder.calls) != 2 {
+		t.Fatalf("unchanged builds = A %s/%s, B %s/%s, calls %v", firstA.ID, cachedA.ID, firstB.ID, cachedB.ID, builder.calls)
+	}
+
+	if err := os.WriteFile(filepath.Join(aDirectory, "source.txt"), []byte("a-v2"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	secondA, err := service.Build(t.Context(), BuildRequest{Tag: "cache/a", Directory: aDirectory})
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondB, err := service.Build(t.Context(), BuildRequest{Tag: "cache/b", Directory: bDirectory, Parent: secondA.Tag})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if secondA.Hash == firstA.Hash || secondB.Hash == firstB.Hash || len(builder.calls) != 4 {
+		t.Fatalf("changed builds = A %s/%s, B %s/%s, calls %v", firstA.Hash, secondA.Hash, firstB.Hash, secondB.Hash, builder.calls)
+	}
+	if secondB.BuildInput == nil || secondB.BuildInput.Manifest.ParentOutputHash != secondA.Hash {
+		t.Fatalf("child build inputs = %#v, want parent output %s", secondB.BuildInput, secondA.Hash)
+	}
+}
+
+func TestImageBuildNoCacheBypassesMatchingInputs(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	directory := testBuildDirectory(t, "same")
+	builder := &inputAwareImageBuilder{outputDirectory: t.TempDir()}
+	service := NewImageService(store, nil, builder)
+	service.ensureIdentity = func(context.Context, string) (identity.Identity, error) { return identity.Identity{}, nil }
+	sequence := 0
+	service.newIdentifier = func() (string, error) {
+		sequence++
+		return fmt.Sprintf("10000000-0000-4000-8000-%012d", sequence), nil
+	}
+	service.now = func() time.Time { return time.Unix(int64(sequence), 0).UTC() }
+	first, err := service.Build(t.Context(), BuildRequest{Tag: "cache/base", Directory: directory})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := service.Build(t.Context(), BuildRequest{Tag: "cache/base", Directory: directory, NoCache: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(builder.calls) != 2 || first.ID == second.ID || first.Hash != second.Hash {
+		t.Fatalf("no-cache builds = %#v / %#v, calls %v", first, second, builder.calls)
+	}
 }
 
 func TestImageServiceUsesRecipeDeclaredParent(t *testing.T) {
 	store := state.MustNew(t.TempDir())
+	buildDirectory := testBuildDirectory(t, "recipe")
 	parentPath := filepath.Join(t.TempDir(), "parent.qcow2")
 	childPath := filepath.Join(t.TempDir(), "child.qcow2")
 	if err := os.WriteFile(parentPath, []byte("parent"), 0o600); err != nil {
@@ -93,11 +187,11 @@ func TestImageServiceUsesRecipeDeclaredParent(t *testing.T) {
 	service.ensureIdentity = func(context.Context, string) (identity.Identity, error) { return identity.Identity{}, nil }
 	service.newIdentifier = func() (string, error) { return "child-version", nil }
 	service.now = func() time.Time { return time.Unix(2, 0).UTC() }
-	child, err := service.Build(t.Context(), BuildRequest{Tag: "app", Directory: "/build/context"})
+	child, err := service.Build(t.Context(), BuildRequest{Tag: "app", Directory: buildDirectory})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if builder.inspected != "/build/context" || received == nil || received.Hash != parent.Hash || received.CPUModel != "qemu64" || child.ParentHash != parent.Hash || child.CPUModel != "max" {
+	if builder.inspected != buildDirectory || received == nil || received.Hash != parent.Hash || received.CPUModel != "qemu64" || child.ParentHash != parent.Hash || child.CPUModel != "max" {
 		t.Fatalf("inspection / parent / child = %q / %#v / %#v", builder.inspected, received, child)
 	}
 }
@@ -148,6 +242,7 @@ func TestImageServiceRejectsInvalidOrReservedBuildArgumentNamesWithoutValues(t *
 
 func TestImageServiceResolvesAndPassesManagedParent(t *testing.T) {
 	store := state.MustNew(t.TempDir())
+	buildDirectory := testBuildDirectory(t, "recipe")
 	parentPath := filepath.Join(t.TempDir(), "parent.qcow2")
 	childPath := filepath.Join(t.TempDir(), "child.qcow2")
 	if err := os.WriteFile(parentPath, []byte("parent"), 0o600); err != nil {
@@ -176,7 +271,7 @@ func TestImageServiceResolvesAndPassesManagedParent(t *testing.T) {
 	service.ensureIdentity = func(context.Context, string) (identity.Identity, error) { return identity.Identity{}, nil }
 	service.newIdentifier = func() (string, error) { return "child-version", nil }
 	service.now = func() time.Time { return time.Unix(2, 0).UTC() }
-	child, err := service.Build(t.Context(), BuildRequest{Tag: "app", Directory: "/build/context", Parent: parent.Tag})
+	child, err := service.Build(t.Context(), BuildRequest{Tag: "app", Directory: buildDirectory, Parent: parent.Tag})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,6 +338,7 @@ func TestImageServiceRejectsIdentityOneLayerParent(t *testing.T) {
 
 func TestImageServiceRejectsLegacyDependencyIntroducedDuringBuild(t *testing.T) {
 	store := state.MustNew(t.TempDir())
+	buildDirectory := testBuildDirectory(t, "recipe")
 	legacy := addLegacyImage(t, store, "cc000000-0000-4000-8000-000000000000", "legacy/base", filepath.Join(t.TempDir(), "legacy.qcow2"))
 	source := filepath.Join(t.TempDir(), "built.qcow2")
 	if err := os.WriteFile(source, []byte("built image"), 0o600); err != nil {
@@ -263,7 +359,7 @@ func TestImageServiceRejectsLegacyDependencyIntroducedDuringBuild(t *testing.T) 
 	service.newIdentifier = func() (string, error) { return testImageID, nil }
 	service.now = func() time.Time { return time.Date(2026, 8, 18, 0, 0, 0, 0, time.UTC) }
 
-	_, err := service.Build(t.Context(), BuildRequest{Tag: "new/base", Directory: "/build/context"})
+	_, err := service.Build(t.Context(), BuildRequest{Tag: "new/base", Directory: buildDirectory})
 	want := fmt.Sprintf("image cannot be built while a machine uses a legacy image\n  requested image: new/base\n  dependent machine: late-node\n  legacy image: legacy/base\n  legacy version: %d\n  legacy artifact: %s\n  hint: destroy the machine before building the image", legacy.Version, legacy.DiskPath)
 	if err == nil || err.Error() != want {
 		t.Fatalf("Build() error = %q, want %q", err, want)
@@ -479,6 +575,31 @@ func (fn imageBuilderFunc) Build(ctx context.Context, directory string, variable
 	return fn(ctx, directory, variables, parent)
 }
 
+type inputAwareImageBuilder struct {
+	outputDirectory string
+	calls           []string
+}
+
+func (b *inputAwareImageBuilder) Build(_ context.Context, directory string, _ map[string]string, parent *domain.Image) (domain.Image, error) {
+	b.calls = append(b.calls, directory)
+	source, err := os.ReadFile(filepath.Join(directory, "source.txt"))
+	if err != nil {
+		return domain.Image{}, err
+	}
+	parentHash := ""
+	if parent != nil {
+		parentHash = parent.Hash
+	}
+	path := filepath.Join(b.outputDirectory, fmt.Sprintf("output-%d.qcow2", len(b.calls)))
+	if err := os.WriteFile(path, []byte(string(source)+"\n"+parentHash), 0o600); err != nil {
+		return domain.Image{}, err
+	}
+	return domain.Image{
+		DiskPath: path, Format: "qcow2", Arch: "x86_64", ParentHash: parentHash,
+		VirtualSizeBytes: 8 << 30,
+	}, nil
+}
+
 type recipeImageBuilder struct {
 	imageBuilderFunc
 	recipe     domain.ImageRecipe
@@ -532,4 +653,13 @@ func addLegacyImage(t *testing.T, store *state.Store, id, tag, path string) doma
 		t.Fatal(err)
 	}
 	return image
+}
+
+func testBuildDirectory(t *testing.T, content string) string {
+	t.Helper()
+	directory := t.TempDir()
+	if err := os.WriteFile(filepath.Join(directory, "source.txt"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return directory
 }

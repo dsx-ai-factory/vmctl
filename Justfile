@@ -292,6 +292,7 @@ check-license:
 check-library: build
     "{{ justfile_directory() }}/scripts/check-library-ci.sh"
     bash "{{ justfile_directory() }}/scripts/check-library-plan.sh"
+    bash "{{ justfile_directory() }}/scripts/check-library-plan-test.sh"
     "{{ justfile_directory() }}/scripts/check-library-process-cleanup.sh"
     bash "{{ justfile_directory() }}/scripts/check-library-test-helpers.sh"
     bash "{{ justfile_directory() }}/library/run-test.sh" --check

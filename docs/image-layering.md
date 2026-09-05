@@ -17,6 +17,30 @@ vm image layers applications/web
 
 `vm build` remains a compatible top-level spelling of `vm image build`.
 
+## Build cache
+
+Every successful build records a `vm.image.build-input/v1` JSON payload on the
+new image version. Its cache key covers the content, relative path, and mode of
+each regular file in the selected build directory, excluding generated
+`output/` directories. It also covers non-secret build arguments, the managed
+SSH public key injected into the guest, and the selected parent's immutable
+output image hash. Argument values are retained only as SHA-256 digests in the
+metadata.
+
+When the current local image at the requested tag has the same build-input
+hash and an intact image chain, `vm image build` returns that image without
+running Packer or creating another image version. A change to a parent image's
+output therefore invalidates its children even when their own files are
+unchanged. Use `--no-cache` to force the requested build:
+
+```sh
+vm image build --no-cache -t applications/web --from system/base ./web
+```
+
+Imported and pulled images retain build-input metadata, so they can satisfy a
+later local build at the same tag. Older images without this metadata remain
+usable but cannot produce a cache hit and are rebuilt once.
+
 ## Local image tags
 
 Create another local name for an image with the Docker-style top-level command

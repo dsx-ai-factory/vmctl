@@ -23,6 +23,7 @@ type stackOptions struct {
 	file          string
 	fileSet       bool
 	buildImages   bool
+	noCache       bool
 	force         bool
 	removeOrphans bool
 	checkHealth   bool
@@ -78,6 +79,9 @@ func (c *CLI) stack(ctx context.Context, args []string, options stackOptions) in
 	if command == "ps" && options.quiet && !options.checkHealth {
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "option requires another option", Fields: []diagnostic.Field{{Label: "command", Value: "vm stack ps"}, {Label: "option", Value: "--quiet"}, {Label: "required option", Value: "--check"}}})
 	}
+	if command == "up" && options.noCache && !options.buildImages {
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "option requires another option", Fields: []diagnostic.Field{{Label: "command", Value: "vm stack up"}, {Label: "option", Value: "--no-cache"}, {Label: "required option", Value: "--build"}}})
+	}
 	if command == "ps" && options.checkTimeout <= 0 {
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "timeout must be greater than zero", Fields: []diagnostic.Field{{Label: "command", Value: "vm stack ps"}, {Label: "received timeout", Value: options.checkTimeout.String()}}})
 	}
@@ -112,9 +116,9 @@ func (c *CLI) stack(ctx context.Context, args []string, options stackOptions) in
 		}
 		return 0
 	case "build":
-		return c.stackBuild(ctx, config, positionals)
+		return c.stackBuild(ctx, config, positionals, options.noCache)
 	case "up":
-		return c.stackUp(ctx, config, options.buildImages, options.force)
+		return c.stackUp(ctx, config, options.buildImages, options.force, options.noCache)
 	case "ps":
 		return c.stackPS(ctx, config, options.checkHealth, options.quiet, options.checkTimeout)
 	case "stop":
@@ -242,12 +246,12 @@ func (c *CLI) stackDownRegistered(ctx context.Context, name string, force bool) 
 	return 0
 }
 
-func (c *CLI) stackBuild(ctx context.Context, config vmstack.Config, selected []string) int {
+func (c *CLI) stackBuild(ctx context.Context, config vmstack.Config, selected []string, noCache bool) int {
 	service := c.stackApplicationService()
 	if service.Build == nil {
 		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stack build capability is unavailable"})
 	}
-	response, err := service.Build(ctx, app.StackBuildRequest{Config: config, Targets: selected})
+	response, err := service.Build(ctx, app.StackBuildRequest{Config: config, Targets: selected, NoCache: noCache})
 	for _, image := range response.Images {
 		c.printStdout(image.Hash)
 	}
@@ -257,12 +261,12 @@ func (c *CLI) stackBuild(ctx context.Context, config vmstack.Config, selected []
 	return 0
 }
 
-func (c *CLI) stackUp(ctx context.Context, config vmstack.Config, rebuild, force bool) int {
+func (c *CLI) stackUp(ctx context.Context, config vmstack.Config, rebuild, force, noCache bool) int {
 	service := c.stackApplicationService()
 	if service.PrepareUp == nil || service.Up == nil {
 		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stack up capability is unavailable"})
 	}
-	plan, err := service.PrepareUp(ctx, app.StackUpRequest{Config: config, RebuildImages: rebuild, ForceRestart: force})
+	plan, err := service.PrepareUp(ctx, app.StackUpRequest{Config: config, RebuildImages: rebuild, ForceRestart: force, NoCache: noCache})
 	for _, image := range plan.BuiltImages {
 		c.printStdout(image.Hash)
 	}

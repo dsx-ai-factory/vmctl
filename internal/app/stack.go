@@ -80,6 +80,7 @@ type StackServiceConfig struct {
 type StackBuildRequest struct {
 	Config  vmstack.Config
 	Targets []string
+	NoCache bool
 }
 
 type StackBuildResponse struct {
@@ -90,6 +91,7 @@ type StackUpRequest struct {
 	Config        vmstack.Config
 	RebuildImages bool
 	ForceRestart  bool
+	NoCache       bool
 }
 
 type StackUpPlan struct {
@@ -207,7 +209,7 @@ func (s stackApplication) build(ctx context.Context, request StackBuildRequest) 
 	for _, tag := range vmstack.SortedKeys(buildTargets) {
 		build := builds[tag]
 		built, err := s.config.BuildImage(ctx, BuildImageRequest{
-			Tag: tag, Directory: build.Path, Arguments: build.Arguments,
+			Tag: tag, Directory: build.Path, Arguments: build.Arguments, NoCache: request.NoCache,
 		})
 		if err != nil {
 			return response, err
@@ -242,7 +244,7 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 			if _, err := s.resolveImages(ctx, request.Config, false); err != nil {
 				return plan, err
 			}
-			built, err := s.build(ctx, StackBuildRequest{Config: request.Config})
+			built, err := s.build(ctx, StackBuildRequest{Config: request.Config, NoCache: request.NoCache})
 			plan.BuiltImages = append(plan.BuiltImages, built.Images...)
 			if err != nil {
 				return plan, err
@@ -256,7 +258,7 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 			return plan, err
 		}
 	} else if request.RebuildImages {
-		built, err := s.build(ctx, StackBuildRequest{Config: request.Config})
+		built, err := s.build(ctx, StackBuildRequest{Config: request.Config, NoCache: request.NoCache})
 		plan.BuiltImages = append(plan.BuiltImages, built.Images...)
 		if err != nil {
 			return plan, err

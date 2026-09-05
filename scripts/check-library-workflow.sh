@@ -19,6 +19,7 @@ readonly LIBRARY_BUILD_SCRIPT="$REPOSITORY_DIR/integration/scripts/build-library
 readonly LIBRARY_BUILDER_MAIN="$REPOSITORY_DIR/tools/builder/main.go"
 readonly LIBRARY_BUILDER_HASH="$REPOSITORY_DIR/tools/builder/hash.go"
 readonly LIBRARY_BUILDER_PLAN="$REPOSITORY_DIR/tools/builder/plan.go"
+readonly CORE_BUILD_INPUT="$REPOSITORY_DIR/internal/buildinput/buildinput.go"
 readonly LIBRARY_BUILDER_CLIENT="$REPOSITORY_DIR/internal/clients/librarybuilder/live.go"
 readonly LOCAL_LIBRARY_BUILD_SCRIPT="$REPOSITORY_DIR/scripts/build-local-library.sh"
 readonly LIBRARY_KVM_CHECK="$REPOSITORY_DIR/scripts/require-library-kvm.sh"
@@ -443,7 +444,8 @@ for contract in \
   exit 1
 done
 for specification in \
-    "$LIBRARY_BUILDER_HASH|vm-library-image-v2|Kind: \"parent\"|InputHash" \
+    "$CORE_BUILD_INPUT|vm.image.build-input/v1|ParentOutputHash|func Calculate" \
+    "$LIBRARY_BUILDER_HASH|buildinput.Calculate|vm_library_parent_input_hash" \
     "$LIBRARY_BUILDER_PLAN|vm_input_paths" \
     "$LIBRARY_BUILDER_MAIN|case \"inputs\"|case \"resolve\"|input_hash|remote_reference" \
     "$LIBRARY_BUILDER_CLIENT|docker|buildx|imagetools|inspect|ResolveArtifact"; do
@@ -452,7 +454,7 @@ for specification in \
     if grep -Fq -- "$contract" "$source"; then
       continue
     fi
-    printf 'Reusable-library planner does not own input hashing and remote resolution.\n' >&2
+    printf 'Reusable-library planner does not share core input hashing and remote resolution.\n' >&2
     printf '  source: %s\n' "$source" >&2
     printf '  missing requirement: %s\n' "$contract" >&2
     exit 1
