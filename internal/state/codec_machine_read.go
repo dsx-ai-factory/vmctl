@@ -1,0 +1,263 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package state
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+
+	"github.com/nvidia-dev/vmctl/internal/acceleration"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+)
+
+func listMachines(ctx context.Context, r sqlRunner) ([]domain.Machine, error) {
+	return queryMachines(ctx, r, `SELECT `+machineColumns+` FROM machines ORDER BY created_at, id`)
+}
+
+func queryMachines(ctx context.Context, r sqlRunner, query string, args ...any) ([]domain.Machine, error) {
+	rows, err := r.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query machines: %w", err)
+	}
+	var machines []domain.Machine
+	for rows.Next() {
+		machine, err := scanMachine(rows)
+		if err != nil {
+			return nil, closeRows(err, rows)
+		}
+		machines = append(machines, machine)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("close machine rows: %w", err)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read machines: %w", err)
+	}
+	for index := range machines {
+		if err := hydrateMachine(ctx, r, &machines[index]); err != nil {
+			return nil, err
+		}
+	}
+	return machines, nil
+}
+
+type scanner interface{ Scan(...any) error }
+
+func scanMachine(row scanner) (domain.Machine, error) {
+	var machine domain.Machine
+	var backingImageID sql.NullString
+	var allowEgress, bootOnce, pendingBootOnce int
+	var state, createdAt string
+	err := row.Scan(
+		&machine.ID, &machine.Name, &machine.Image, &backingImageID, &machine.BackingImageHash,
+		&machine.DiskPath, &machine.Arch,
+		&machine.MachineType, &machine.CPUModel, &machine.SMBIOSManufacturer, &machine.SMBIOSProduct, &machine.SMBIOSSerial, &machine.NICModel,
+		&machine.Firmware, &machine.CPUs, &machine.MemoryMiB,
+		&allowEgress, &bootOnce, &pendingBootOnce, &machine.VsockCID,
+		&machine.SSHUser, &state, &createdAt, &machine.Stack,
+		&machine.ConfigDrivePath, &machine.MaxNICSlots,
+	)
+	if err != nil {
+		return machine, stateDecodeError(fmt.Errorf("decode machine row: %w", err))
+	}
+	if backingImageID.Valid {
+		machine.BackingImageID = backingImageID.String
+	}
+	machine.AllowEgress = allowEgress != 0
+	machine.BootOnceNetwork = bootOnce != 0
+	machine.PendingBootOnceNetwork = pendingBootOnce != 0
+	machine.State = domain.MachineState(state)
+	machine.CreatedAt, err = parseTime(createdAt)
+	if err != nil {
+		return machine, stateDecodeError(fmt.Errorf("decode machine %q creation time: %w", machine.Name, err))
+	}
+	return machine, nil
+}
+
+func hydrateMachine(ctx context.Context, r sqlRunner, machine *domain.Machine) error {
+	environmentRows, err := r.QueryContext(ctx, `SELECT name, value
+FROM machine_environment WHERE machine_id = ? ORDER BY name`, machine.ID)
+	if err != nil {
+		return fmt.Errorf("load environment for machine %q: %w", machine.Name, err)
+	}
+	for environmentRows.Next() {
+		var name, value string
+		if err := environmentRows.Scan(&name, &value); err != nil {
+			primary := stateDecodeError(fmt.Errorf("decode environment for machine %q: %w", machine.Name, err))
+			return closeRows(primary, environmentRows)
+		}
+		if machine.Env == nil {
+			machine.Env = make(map[string]string)
+		}
+		machine.Env[name] = value
+	}
+	if err := environmentRows.Close(); err != nil {
+		return fmt.Errorf("close environment for machine %q: %w", machine.Name, err)
+	}
+	if err := environmentRows.Err(); err != nil {
+		return fmt.Errorf("read environment for machine %q: %w", machine.Name, err)
+	}
+	publicationRows, err := r.QueryContext(ctx, `SELECT listen_address, host_port, guest_port, protocol
+FROM machine_port_publications WHERE machine_id = ? ORDER BY protocol, host_port`, machine.ID)
+	if err != nil {
+		return fmt.Errorf("load port publications for machine %q: %w", machine.Name, err)
+	}
+	for publicationRows.Next() {
+		var publication domain.PortPublication
+		if err := publicationRows.Scan(&publication.ListenAddress, &publication.HostPort, &publication.GuestPort, &publication.Protocol); err != nil {
+			primary := stateDecodeError(fmt.Errorf("decode port publication for machine %q: %w", machine.Name, err))
+			return closeRows(primary, publicationRows)
+		}
+		machine.Publications = append(machine.Publications, publication)
+	}
+	if err := publicationRows.Close(); err != nil {
+		return fmt.Errorf("close port publications for machine %q: %w", machine.Name, err)
+	}
+	if err := publicationRows.Err(); err != nil {
+		return fmt.Errorf("read port publications for machine %q: %w", machine.Name, err)
+	}
+	nicRows, err := r.QueryContext(ctx, `SELECT attachment_id, slot, network_id, network_name, mac, ip
+FROM machine_nics WHERE machine_id = ? ORDER BY ordinal`, machine.ID)
+	if err != nil {
+		return fmt.Errorf("load NICs for machine %q: %w", machine.Name, err)
+	}
+	for nicRows.Next() {
+		var nic domain.MachineNIC
+		if err := nicRows.Scan(&nic.AttachmentID, &nic.Slot, &nic.NetworkID, &nic.NetworkName, &nic.MAC, &nic.IP); err != nil {
+			primary := stateDecodeError(fmt.Errorf("decode NIC for machine %q: %w", machine.Name, err))
+			return closeRows(primary, nicRows)
+		}
+		machine.NICs = append(machine.NICs, nic)
+	}
+	if err := nicRows.Close(); err != nil {
+		return fmt.Errorf("close NICs for machine %q: %w", machine.Name, err)
+	}
+	if err := nicRows.Err(); err != nil {
+		return fmt.Errorf("read NICs for machine %q: %w", machine.Name, err)
+	}
+	var runtime domain.Runtime
+	var runtimeAccelerator sql.NullString
+	var runtimeStartedAt string
+	err = r.QueryRowContext(ctx, `SELECT generation, phase, pid_file, pid, process_start_time, host_boot_id, qmp_path, log_path, boot_id,
+	guest_agent_path, serial_path, namespace_pid, network_topology_version, max_nic_slots, accelerator, started_at FROM machine_runtimes WHERE machine_id = ?`, machine.ID).Scan(
+		&runtime.Generation, &runtime.Phase,
+		&runtime.PIDFile, &runtime.PID, &runtime.ProcessStartTime, &runtime.HostBootID,
+		&runtime.QMPPath, &runtime.LogPath, &runtime.BootID,
+		&runtime.GuestAgentPath, &runtime.SerialPath, &runtime.NamespacePID,
+		&runtime.NetworkTopologyVersion, &runtime.MaxNICSlots, &runtimeAccelerator, &runtimeStartedAt,
+	)
+	if err == nil {
+		runtime.Accelerator, err = decodeAccelerator(runtimeAccelerator)
+		if err != nil {
+			return stateDecodeError(fmt.Errorf("decode runtime accelerator for machine %q: %w", machine.Name, err))
+		}
+		if runtimeStartedAt != "" {
+			runtime.StartedAt, err = parseTime(runtimeStartedAt)
+			if err != nil {
+				return stateDecodeError(fmt.Errorf("decode runtime start time for machine %q: %w", machine.Name, err))
+			}
+		}
+		runtimeRows, rowsErr := r.QueryContext(ctx, `SELECT attachment_id, slot, network_id, tap, namespace_pid, device_id, netdev_id, phase
+FROM machine_runtime_nics WHERE machine_id = ? ORDER BY ordinal`, machine.ID)
+		if rowsErr != nil {
+			return fmt.Errorf("load runtime NICs for machine %q: %w", machine.Name, rowsErr)
+		}
+		for runtimeRows.Next() {
+			var nic domain.RuntimeNIC
+			if scanErr := runtimeRows.Scan(&nic.AttachmentID, &nic.Slot, &nic.NetworkID, &nic.Tap, &nic.NamespacePID, &nic.DeviceID, &nic.NetdevID, &nic.Phase); scanErr != nil {
+				primary := stateDecodeError(fmt.Errorf("decode runtime NIC for machine %q: %w", machine.Name, scanErr))
+				return closeRows(primary, runtimeRows)
+			}
+			runtime.NICs = append(runtime.NICs, nic)
+		}
+		if closeErr := runtimeRows.Close(); closeErr != nil {
+			return fmt.Errorf("close runtime NICs for machine %q: %w", machine.Name, closeErr)
+		}
+		if rowsErr := runtimeRows.Err(); rowsErr != nil {
+			return fmt.Errorf("read runtime NICs for machine %q: %w", machine.Name, rowsErr)
+		}
+		machine.Runtime = &runtime
+	} else if err != sql.ErrNoRows {
+		return fmt.Errorf("load runtime for machine %q: %w", machine.Name, err)
+	}
+
+	var restartForce int
+	var restartAccelerator string
+	err = r.QueryRowContext(ctx, `SELECT force, accelerator FROM machine_restarts WHERE machine_id = ?`, machine.ID).Scan(
+		&restartForce, &restartAccelerator,
+	)
+	if err == nil {
+		accelerator, decodeErr := acceleration.Parse(restartAccelerator)
+		if decodeErr != nil {
+			return stateDecodeError(fmt.Errorf("decode restart accelerator for machine %q: %w", machine.Name, decodeErr))
+		}
+		machine.Restart = &domain.MachineRestart{Force: restartForce != 0, Accelerator: accelerator}
+	} else if err != sql.ErrNoRows {
+		return fmt.Errorf("load restart intent for machine %q: %w", machine.Name, err)
+	}
+
+	var imageProbes, override, probes sql.NullString
+	err = r.QueryRowContext(ctx, `SELECT image_probes_json, probe_override_json, probes_json
+FROM machine_probe_configs WHERE machine_id = ?`, machine.ID).Scan(&imageProbes, &override, &probes)
+	if err == nil {
+		if err := decodeOptionalJSON(imageProbes, &machine.ImageProbes); err != nil {
+			return stateDecodeError(fmt.Errorf("decode image probes for machine %q: %w", machine.Name, err))
+		}
+		if err := decodeOptionalJSON(override, &machine.ProbeOverride); err != nil {
+			return stateDecodeError(fmt.Errorf("decode probe override for machine %q: %w", machine.Name, err))
+		}
+		if err := decodeOptionalJSON(probes, &machine.Probes); err != nil {
+			return stateDecodeError(fmt.Errorf("decode effective probes for machine %q: %w", machine.Name, err))
+		}
+	} else if err != sql.ErrNoRows {
+		return fmt.Errorf("load probes for machine %q: %w", machine.Name, err)
+	}
+
+	rows, err := r.QueryContext(ctx, `SELECT slot, kind, status, observed_at, boot_id, exit_code, detail
+FROM machine_observations WHERE machine_id = ? ORDER BY slot`, machine.ID)
+	if err != nil {
+		return fmt.Errorf("load observations for machine %q: %w", machine.Name, err)
+	}
+	for rows.Next() {
+		var slot, status, observedAt string
+		var observation domain.ProbeObservation
+		var exitCode sql.NullInt64
+		if err := rows.Scan(&slot, &observation.Kind, &status, &observedAt, &observation.BootID, &exitCode, &observation.Detail); err != nil {
+			primary := stateDecodeError(fmt.Errorf("decode observation for machine %q: %w", machine.Name, err))
+			return closeRows(primary, rows)
+		}
+		observation.Status = domain.ProbeStatus(status)
+		observation.ObservedAt, err = parseTime(observedAt)
+		if err != nil {
+			primary := stateDecodeError(fmt.Errorf("decode observation time for machine %q: %w", machine.Name, err))
+			return closeRows(primary, rows)
+		}
+		if exitCode.Valid {
+			value := int(exitCode.Int64)
+			observation.ExitCode = &value
+		}
+		if machine.Runtime == nil || observation.BootID != machine.Runtime.BootID {
+			continue
+		}
+		switch slot {
+		case "readiness":
+			machine.ReadinessObservation = &observation
+		case "health":
+			machine.HealthObservation = &observation
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("close observations for machine %q: %w", machine.Name, err)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read observations for machine %q: %w", machine.Name, err)
+	}
+	return nil
+}
+
+func closeRows(primary error, rows *sql.Rows) error {
+	return errors.Join(primary, rows.Close())
+}
