@@ -21,8 +21,9 @@ type StateDirectoryConfigurationRegistry interface {
 }
 
 type StartupRuntime struct {
-	Reconcile func(context.Context) error
-	Close     func() error
+	Reconcile        func(context.Context) error
+	ReconcileMachine func(context.Context, string) error
+	Close            func() error
 }
 
 type StartupRuntimeFactory func(string, vmdconfig.VMDConfig) (StartupRuntime, error)

@@ -10,12 +10,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/guestenv"
 	"github.com/nvidia-dev/vmctl/internal/network"
 	"github.com/nvidia-dev/vmctl/internal/reconcile"
 	"github.com/nvidia-dev/vmctl/internal/state"
+	"github.com/nvidia-dev/vmctl/internal/vmd"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
@@ -156,5 +158,74 @@ func TestRuntimeFactoryIsolatesScopes(t *testing.T) {
 		t.Fatal("second scope resolved first scope's machine")
 	} else if !diagnostic.IsCode(err, diagnostic.CodeNotFound) {
 		t.Fatalf("second scope lookup error = %v", err)
+	}
+}
+
+func TestPrioritizedDaemonCommandRunnerPreemptsMaintenanceAndRefreshesWatches(t *testing.T) {
+	priority := reconcile.NewBackgroundPriority(time.Second)
+	backgroundCtx, done, _, ok := priority.BeginBackground(t.Context(), "/state/project")
+	if !ok {
+		t.Fatal("background work was unexpectedly blocked")
+	}
+	defer done()
+	cause := errors.New("command failed")
+	requested := make(chan vmd.CommandInvocation, 1)
+	runner := prioritizedDaemonCommandRunner(func(_ context.Context, invocation vmd.CommandInvocation) (int, error) {
+		select {
+		case <-backgroundCtx.Done():
+		case <-time.After(5 * time.Second):
+			t.Fatal("foreground command did not preempt maintenance")
+		}
+		return 23, cause
+	}, priority, func(directory string, config vmdconfig.VMDConfig) {
+		requested <- vmd.CommandInvocation{StateDir: directory, Configuration: config}
+	})
+	config := vmdconfig.Default()
+	exitCode, err := runner(t.Context(), vmd.CommandInvocation{StateDir: "/state/project", Configuration: config})
+	if exitCode != 23 || !errors.Is(err, cause) {
+		t.Fatalf("runner() = exit %d, %v", exitCode, err)
+	}
+	select {
+	case invocation := <-requested:
+		if invocation.StateDir != "/state/project" || invocation.Configuration != config {
+			t.Fatalf("monitor refresh = %#v", invocation)
+		}
+	default:
+		t.Fatal("completed command did not refresh runtime watches")
+	}
+}
+
+func TestDaemonBackgroundServiceFailureCancelsPeers(t *testing.T) {
+	cause := errors.New("monitor failed")
+	peerCanceled := make(chan struct{})
+	err := runDaemonBackgroundServices(t.Context(),
+		func(context.Context) error { return cause },
+		func(ctx context.Context) error {
+			<-ctx.Done()
+			close(peerCanceled)
+			return nil
+		},
+	)
+	if !errors.Is(err, cause) {
+		t.Fatalf("runDaemonBackgroundServices() error = %v, want %v", err, cause)
+	}
+	select {
+	case <-peerCanceled:
+	default:
+		t.Fatal("background service failure did not stop its peer")
+	}
+}
+
+func TestDaemonBackgroundServicesValidateBeforeStarting(t *testing.T) {
+	started := false
+	err := runDaemonBackgroundServices(t.Context(), func(context.Context) error {
+		started = true
+		return nil
+	}, nil)
+	if err == nil {
+		t.Fatal("runDaemonBackgroundServices() error = nil")
+	}
+	if started {
+		t.Fatal("background service started before all dependencies were validated")
 	}
 }

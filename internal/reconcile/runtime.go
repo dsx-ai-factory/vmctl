@@ -95,6 +95,55 @@ func (r Reconciler) Reconcile(ctx context.Context) error {
 	return nil
 }
 
+// ReconcileMachine repairs one exact machine without walking or claiming
+// unrelated catalog entries. Process-exit notifications use this path so
+// recovery cost does not grow with the number of VMs in the state directory.
+func (r Reconciler) ReconcileMachine(ctx context.Context, machineID string) error {
+	machine, err := r.Store.MachineByID(ctx, machineID)
+	if err != nil {
+		return err
+	}
+	if machine.Restart != nil {
+		if r.Restart == nil {
+			return &diagnostic.Error{
+				Code: diagnostic.CodeUnavailable, Summary: "durable machine restart cannot be reconciled",
+				Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}},
+				Hint:   "retry with machine restart recovery available",
+			}
+		}
+		return r.Restart(ctx, machine.ID)
+	}
+	restartAppeared := false
+	err = r.withMachineOperationClaim(ctx, machine.ID, func() error {
+		current, resolveErr := r.Store.MachineByID(ctx, machine.ID)
+		if resolveErr != nil {
+			return resolveErr
+		}
+		switch {
+		case current.Restart != nil:
+			restartAppeared = true
+			return nil
+		case current.Runtime == nil:
+			return r.reconcileMissingRuntime(ctx, current.ID)
+		case current.State == domain.MachineStopped:
+			return r.reconcilePendingRuntime(ctx, current.ID)
+		default:
+			return r.reconcileRunningRuntime(ctx, current.ID)
+		}
+	})
+	if err != nil || !restartAppeared {
+		return err
+	}
+	if r.Restart == nil {
+		return &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "durable machine restart cannot be reconciled",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}},
+			Hint:   "retry with machine restart recovery available",
+		}
+	}
+	return r.Restart(ctx, machine.ID)
+}
+
 func (r Reconciler) reconcileRestarts(ctx context.Context) error {
 	machines, err := r.Store.List(ctx)
 	if err != nil {

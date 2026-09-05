@@ -120,6 +120,109 @@ func TestBackgroundServiceCoalescesSignalsWhileDirectoryIsRunning(t *testing.T) 
 	}
 }
 
+func TestBackgroundServiceCoalescesExactMachineRequests(t *testing.T) {
+	first := vmdconfig.Default()
+	second := first
+	second.ReconciliationTimeout = 47 * time.Millisecond
+	var mu sync.Mutex
+	var machines []string
+	var configs []vmdconfig.VMDConfig
+	ctx, cancel := context.WithCancel(t.Context())
+	service := NewBackgroundService(func(_ string, config vmdconfig.VMDConfig) (StartupRuntime, error) {
+		return StartupRuntime{ReconcileMachine: func(_ context.Context, machineID string) error {
+			mu.Lock()
+			machines = append(machines, machineID)
+			configs = append(configs, config)
+			if len(machines) == 2 {
+				cancel()
+			}
+			mu.Unlock()
+			return nil
+		}}, nil
+	})
+	service.RequestMachine("/state/project", first, "machine-b")
+	service.RequestMachine("/state/project", first, "machine-a")
+	service.RequestMachine("/state/project", second, "machine-a")
+	if err := service.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !reflect.DeepEqual(machines, []string{"machine-a", "machine-b"}) {
+		t.Fatalf("reconciled machines = %#v", machines)
+	}
+	if len(configs) != 2 || configs[0] != second || configs[1] != first {
+		t.Fatalf("reconciliation configurations = %#v", configs)
+	}
+}
+
+func TestBackgroundExactRequestsRunBeforeQueuedFullRequest(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	fullRuns := 0
+	var machines []string
+	service := NewBackgroundService(func(string, vmdconfig.VMDConfig) (StartupRuntime, error) {
+		return StartupRuntime{
+			Reconcile: func(context.Context) error {
+				fullRuns++
+				cancel()
+				return nil
+			},
+			ReconcileMachine: func(_ context.Context, machineID string) error {
+				machines = append(machines, machineID)
+				return nil
+			},
+		}, nil
+	})
+	config := vmdconfig.Default()
+	service.RequestMachine("/state/z-project", config, "machine-a")
+	service.RequestMachine("/state/z-project", config, "machine-b")
+	service.Request("/state/a-project", config)
+	if err := service.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if fullRuns != 1 || !reflect.DeepEqual(machines, []string{"machine-a", "machine-b"}) {
+		t.Fatalf("reconciliation runs = full %d, machines %#v", fullRuns, machines)
+	}
+}
+
+func TestBackgroundExactRequestPreemptsRunningFullReconciliation(t *testing.T) {
+	fullStarted := make(chan struct{})
+	exactStarted := make(chan struct{})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	service := NewBackgroundService(func(string, vmdconfig.VMDConfig) (StartupRuntime, error) {
+		return StartupRuntime{
+			Reconcile: func(ctx context.Context) error {
+				close(fullStarted)
+				<-ctx.Done()
+				return ctx.Err()
+			},
+			ReconcileMachine: func(context.Context, string) error {
+				close(exactStarted)
+				cancel()
+				return nil
+			},
+		}, nil
+	})
+	service.Request("/state/a-project", vmdconfig.Default())
+	done := make(chan error, 1)
+	go func() { done <- service.Run(ctx) }()
+	select {
+	case <-fullStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("full reconciliation did not start")
+	}
+	service.RequestMachine("/state/z-project", vmdconfig.Default(), "machine-a")
+	select {
+	case <-exactStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("exact recovery did not preempt full reconciliation")
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestBackgroundServiceRejectsMissingRuntimeFactory(t *testing.T) {
 	service := NewBackgroundService(nil)
 	if err := service.Run(t.Context()); err == nil {
@@ -161,5 +264,60 @@ func TestBackgroundServiceDoesNotWarnWhenDaemonCancellationStopsReconciliation(t
 	}
 	if output.Len() != 0 {
 		t.Fatalf("shutdown log = %q, want no warning", output.String())
+	}
+}
+
+func TestForegroundRequestPreemptsAndRequeuesBackgroundReconciliation(t *testing.T) {
+	priority := NewBackgroundPriority(10 * time.Millisecond)
+	firstStarted := make(chan struct{})
+	secondStarted := make(chan struct{})
+	var mu sync.Mutex
+	runs := 0
+	service := NewBackgroundService(func(string, vmdconfig.VMDConfig) (StartupRuntime, error) {
+		return StartupRuntime{Reconcile: func(ctx context.Context) error {
+			mu.Lock()
+			runs++
+			current := runs
+			mu.Unlock()
+			if current == 1 {
+				close(firstStarted)
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			close(secondStarted)
+			return nil
+		}}, nil
+	}, priority)
+	var output bytes.Buffer
+	logger, err := logging.New(&output, logging.LevelWarn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(logging.WithLogger(t.Context(), logger))
+	service.Request("/state/project", vmdconfig.Default())
+	done := make(chan error, 1)
+	go func() { done <- service.Run(ctx) }()
+	select {
+	case <-firstStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first reconciliation did not start")
+	}
+	priority.NotifyForeground("/state/project")
+	select {
+	case <-secondStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("preempted reconciliation was not retried")
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if runs != 2 {
+		t.Fatalf("reconciliation runs = %d, want 2", runs)
+	}
+	if output.Len() != 0 {
+		t.Fatalf("preemption log = %q, want no warning", output.String())
 	}
 }

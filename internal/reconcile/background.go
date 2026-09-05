@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/logging"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
@@ -17,39 +18,73 @@ import (
 
 type backgroundRequest struct {
 	directory string
+	machineID string
 	config    vmdconfig.VMDConfig
+}
+
+type backgroundRequestKey struct {
+	directory string
+	machineID string
 }
 
 // BackgroundService coalesces reconciliation requests by state directory and
 // performs them outside command request lifetimes.
 type BackgroundService struct {
-	Open StartupRuntimeFactory
+	Open     StartupRuntimeFactory
+	Priority *BackgroundPriority
 
-	mu      sync.Mutex
-	pending map[string]vmdconfig.VMDConfig
-	wake    chan struct{}
+	mu               sync.Mutex
+	pending          map[backgroundRequestKey]vmdconfig.VMDConfig
+	wake             chan struct{}
+	nextActiveID     uint64
+	activeFullID     uint64
+	activeFullCancel context.CancelCauseFunc
 }
 
-func NewBackgroundService(open StartupRuntimeFactory) *BackgroundService {
-	return &BackgroundService{
+var errFullReconciliationPreempted = errors.New("full reconciliation preempted by exact machine recovery")
+
+func NewBackgroundService(open StartupRuntimeFactory, priorities ...*BackgroundPriority) *BackgroundService {
+	service := &BackgroundService{
 		Open:    open,
-		pending: make(map[string]vmdconfig.VMDConfig),
+		pending: make(map[backgroundRequestKey]vmdconfig.VMDConfig),
 		wake:    make(chan struct{}, 1),
 	}
+	if len(priorities) != 0 {
+		service.Priority = priorities[0]
+	}
+	return service
 }
 
 // Request schedules one pass. Repeated requests for the same directory before
 // it is selected for work collapse into one pass with the newest config.
 func (s *BackgroundService) Request(directory string, config vmdconfig.VMDConfig) {
+	s.request(directory, "", config)
+}
+
+// RequestMachine schedules one exact machine reconciliation. Exact requests
+// remain ahead of full directory sweeps so failure recovery is not delayed by
+// an already queued maintenance pass.
+func (s *BackgroundService) RequestMachine(directory string, config vmdconfig.VMDConfig, machineID string) {
+	s.request(directory, strings.TrimSpace(machineID), config)
+}
+
+func (s *BackgroundService) request(directory, machineID string, config vmdconfig.VMDConfig) {
 	directory = strings.TrimSpace(directory)
 	if directory == "" {
 		return
 	}
 	s.mu.Lock()
 	s.initializeLocked()
-	s.pending[directory] = config
+	s.pending[backgroundRequestKey{directory: directory, machineID: machineID}] = config
 	wake := s.wake
+	var preempt context.CancelCauseFunc
+	if machineID != "" {
+		preempt = s.activeFullCancel
+	}
 	s.mu.Unlock()
+	if preempt != nil {
+		preempt(errFullReconciliationPreempted)
+	}
 	select {
 	case wake <- struct{}{}:
 	default:
@@ -77,7 +112,32 @@ func (s *BackgroundService) Run(ctx context.Context) error {
 			if !ok {
 				break
 			}
-			if err := s.reconcile(ctx, request); err != nil {
+			workCtx, done, delay, available := s.Priority.BeginBackground(ctx, request.directory)
+			if !available {
+				s.requeue(request)
+				if !waitForBackgroundPriority(ctx, wake, delay) {
+					return nil
+				}
+				continue
+			}
+			var finishFull func()
+			if request.machineID == "" {
+				workCtx, finishFull = s.beginFull(workCtx)
+			}
+			var err error
+			if !backgroundWorkWasPreempted(workCtx) {
+				err = s.reconcile(workCtx, request)
+			}
+			preempted := backgroundWorkWasPreempted(workCtx)
+			if finishFull != nil {
+				finishFull()
+			}
+			done()
+			if preempted {
+				s.requeue(request)
+				continue
+			}
+			if err != nil {
 				logging.Warn(ctx, "background runtime reconciliation failed", "state_directory", request.directory, "error", err)
 			}
 			if ctx.Err() != nil {
@@ -87,9 +147,25 @@ func (s *BackgroundService) Run(ctx context.Context) error {
 	}
 }
 
+func waitForBackgroundPriority(ctx context.Context, wake <-chan struct{}, delay time.Duration) bool {
+	if delay <= 0 {
+		delay = defaultForegroundQuietPeriod
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-wake:
+		return true
+	case <-timer.C:
+		return true
+	}
+}
+
 func (s *BackgroundService) initializeLocked() {
 	if s.pending == nil {
-		s.pending = make(map[string]vmdconfig.VMDConfig)
+		s.pending = make(map[backgroundRequestKey]vmdconfig.VMDConfig)
 	}
 	if s.wake == nil {
 		s.wake = make(chan struct{}, 1)
@@ -102,15 +178,68 @@ func (s *BackgroundService) take() (backgroundRequest, bool) {
 	if len(s.pending) == 0 {
 		return backgroundRequest{}, false
 	}
-	directories := make([]string, 0, len(s.pending))
-	for directory := range s.pending {
-		directories = append(directories, directory)
+	keys := make([]backgroundRequestKey, 0, len(s.pending))
+	for key := range s.pending {
+		keys = append(keys, key)
 	}
-	sort.Strings(directories)
-	directory := directories[0]
-	config := s.pending[directory]
-	delete(s.pending, directory)
-	return backgroundRequest{directory: directory, config: config}, true
+	sort.Slice(keys, func(i, j int) bool {
+		if (keys[i].machineID == "") != (keys[j].machineID == "") {
+			return keys[i].machineID != ""
+		}
+		if keys[i].directory == keys[j].directory {
+			return keys[i].machineID < keys[j].machineID
+		}
+		return keys[i].directory < keys[j].directory
+	})
+	key := keys[0]
+	config := s.pending[key]
+	delete(s.pending, key)
+	return backgroundRequest{directory: key.directory, machineID: key.machineID, config: config}, true
+}
+
+func (s *BackgroundService) beginFull(parent context.Context) (context.Context, func()) {
+	ctx, cancel := context.WithCancelCause(parent)
+	s.mu.Lock()
+	s.nextActiveID++
+	id := s.nextActiveID
+	s.activeFullID = id
+	s.activeFullCancel = cancel
+	exactPending := false
+	for key := range s.pending {
+		if key.machineID != "" {
+			exactPending = true
+			break
+		}
+	}
+	s.mu.Unlock()
+	if exactPending {
+		cancel(errFullReconciliationPreempted)
+	}
+	var once sync.Once
+	return ctx, func() {
+		once.Do(func() {
+			s.mu.Lock()
+			if s.activeFullID == id {
+				s.activeFullID = 0
+				s.activeFullCancel = nil
+			}
+			s.mu.Unlock()
+			cancel(nil)
+		})
+	}
+}
+
+func backgroundWorkWasPreempted(ctx context.Context) bool {
+	return backgroundWasPreempted(ctx) || errors.Is(context.Cause(ctx), errFullReconciliationPreempted)
+}
+
+func (s *BackgroundService) requeue(request backgroundRequest) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := backgroundRequestKey{directory: request.directory, machineID: request.machineID}
+	if _, exists := s.pending[key]; !exists {
+		s.pending[key] = request.config
+	}
 }
 
 func (s *BackgroundService) reconcile(ctx context.Context, request backgroundRequest) error {
@@ -124,7 +253,13 @@ func (s *BackgroundService) reconcile(ctx context.Context, request backgroundReq
 	}
 	reconcileCtx, cancel := context.WithTimeout(ctx, timeout)
 	var reconcileErr error
-	if runtime.Reconcile == nil {
+	if request.machineID != "" {
+		if runtime.ReconcileMachine == nil {
+			reconcileErr = errors.New("background machine reconciliation operation is unavailable")
+		} else {
+			reconcileErr = runtime.ReconcileMachine(reconcileCtx, request.machineID)
+		}
+	} else if runtime.Reconcile == nil {
 		reconcileErr = errors.New("background reconciliation operation is unavailable")
 	} else {
 		reconcileErr = runtime.Reconcile(reconcileCtx)

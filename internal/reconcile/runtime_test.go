@@ -6,6 +6,7 @@ package reconcile
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -217,6 +218,44 @@ func TestReconcileStopsStaleMachinesAndCleansRuntime(t *testing.T) {
 	alive, err := store.Resolve(t.Context(), "alive")
 	if err != nil || alive.State != domain.MachineRunning || alive.Runtime == nil {
 		t.Fatalf("alive = %#v, %v", alive, err)
+	}
+}
+
+func TestReconcileMachineDoesNotInspectUnrelatedMachines(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	for _, machine := range []domain.Machine{
+		{ID: "target", Name: "target", State: domain.MachineRunning, Runtime: &domain.Runtime{Generation: "target-runtime", Phase: domain.RuntimeRunning, PIDFile: "/target.pid", NICs: []domain.RuntimeNIC{{Tap: "vmttarget"}}}},
+		{ID: "unrelated", Name: "unrelated", State: domain.MachineRunning, Runtime: &domain.Runtime{Generation: "other-runtime", Phase: domain.RuntimeRunning, PIDFile: "/other.pid", NICs: []domain.RuntimeNIC{{Tap: "vmtother"}}}},
+	} {
+		if err := store.Add(t.Context(), machine); err != nil {
+			t.Fatal(err)
+		}
+	}
+	network := &recordingNetwork{}
+	observed := []string{}
+	reconciler := Reconciler{
+		Store: store, Network: network,
+		Alive: func(machine domain.Machine) (bool, error) {
+			observed = append(observed, machine.ID)
+			return false, nil
+		},
+	}
+	if err := reconciler.ReconcileMachine(t.Context(), "target"); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(observed, []string{"target"}) {
+		t.Fatalf("observed machines = %#v", observed)
+	}
+	target, err := store.MachineByID(t.Context(), "target")
+	if err != nil || target.State != domain.MachineStopped || target.Runtime != nil {
+		t.Fatalf("target after reconciliation = %#v, %v", target, err)
+	}
+	unrelated, err := store.MachineByID(t.Context(), "unrelated")
+	if err != nil || unrelated.State != domain.MachineRunning || unrelated.Runtime == nil {
+		t.Fatalf("unrelated machine after reconciliation = %#v, %v", unrelated, err)
+	}
+	if len(network.released) != 1 || network.released[0].NICs[0].Tap != "vmttarget" {
+		t.Fatalf("released networks = %#v", network.released)
 	}
 }
 
