@@ -7,11 +7,9 @@ package app
 
 import (
 	"context"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/backend"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
@@ -22,130 +20,10 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/network"
 	"github.com/nvidia-dev/vmctl/internal/ociregistry"
 	"github.com/nvidia-dev/vmctl/internal/pairing"
-	"github.com/nvidia-dev/vmctl/internal/reconcile"
 	vmstack "github.com/nvidia-dev/vmctl/internal/stack"
 	"github.com/nvidia-dev/vmctl/internal/state"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
-
-// Scope contains the resolved configuration shared by services in one
-// application invocation. Context cancellation and deadlines remain in the
-// context.Context passed to each operation.
-type Scope struct {
-	StateDir    string
-	WorkingDir  string
-	ProcessOnly bool
-	VMDConfig   vmdconfig.VMDConfig
-	Stdin       io.Reader
-	Stdout      io.Writer
-	Stderr      io.Writer
-	Emit        EmitEvent
-}
-
-type EventKind string
-
-const (
-	EventMachineWaiting       EventKind = "machine-waiting"
-	EventMachineHealthWaiting EventKind = "machine-health-waiting"
-	EventWarning              EventKind = "warning"
-	EventImageExporting       EventKind = "image-exporting"
-	EventImagePushing         EventKind = "image-pushing"
-	EventImagePulling         EventKind = "image-pulling"
-	EventNetworkExportDrift   EventKind = "network-export-drift"
-)
-
-type Event struct {
-	Kind      EventKind
-	Machine   string
-	Err       error
-	Target    string
-	Reference string
-	Network   string
-	State     string
-}
-
-type EmitEvent func(context.Context, Event) error
-
-// RuntimeFactory opens one scoped application runtime.
-type RuntimeFactory func(context.Context, Scope) (Runtime, error)
-
-// Runtime groups the typed application capabilities composed for one scope.
-type Runtime struct {
-	StateDir   string
-	VMDConfig  vmdconfig.VMDConfig
-	Machines   MachineService
-	Images     ImageService
-	Networks   NetworkService
-	Pairing    PairingService
-	Stacks     StackService
-	Host       HostService
-	Daemon     DaemonService
-	Completion CompletionService
-	Vsock      VsockService
-	Close      func() error
-}
-
-type NetworkRuntime struct {
-	Attachments network.Manager
-	Exports     network.ExportManager
-	Links       network.LinkManager
-	Pairs       pairing.Runtime
-}
-
-type NetworkRuntimeFactory func(*state.Store) NetworkRuntime
-
-// ReconcileRuntime performs one runtime observation and durable-state
-// reconciliation pass.
-type ReconcileRuntime func(context.Context) error
-
-// ReconcilerFactory constructs the scoped reconciler after the network
-// runtime is known.
-type ReconcilerFactory func(*state.Store, network.Manager, reconcile.RestartReconciler) ReconcileRuntime
-
-// WaitMachineReady waits using the first context and persists its observation
-// using the second, invocation-scoped context. Keeping those lifetimes
-// separate allows a timed-out probe result to be recorded before returning.
-type WaitMachineReady func(context.Context, context.Context, domain.Machine) error
-
-type ReadinessFactory func(*state.Store, EmitEvent) WaitMachineReady
-
-type ObserveMachineHealth func(context.Context, context.Context, domain.Machine, bool) (domain.ProbeObservation, error)
-
-type HealthFactory func(*state.Store, EmitEvent) ObserveMachineHealth
-
-type ShellFactory func(*state.Store) PrepareResolvedMachineShell
-
-type DiscoverPairEndpoints func(int) ([]pairing.EndpointCandidate, error)
-
-type HostServiceFactory func(Scope) HostService
-type DaemonServiceFactory func(Scope) DaemonService
-
-// RuntimeDependencies contains process-level dependencies shared by the
-// scoped services constructed by NewRuntimeFactory.
-type RuntimeDependencies struct {
-	Backend            backend.VM
-	Console            backend.ConsoleOpener
-	InteractiveConsole backend.ConsoleConnector
-	Disk               lifecycle.MachineDisk
-	ObserveDisk        ObserveMachineDisk
-	Network            NetworkRuntimeFactory
-	Reconciler         ReconcilerFactory
-	Readiness          ReadinessFactory
-	Health             HealthFactory
-	Shell              ShellFactory
-	ImageBuilder       vmimage.Builder
-	PairEndpoints      DiscoverPairEndpoints
-	PairEndpointCheck  pairing.EndpointAvailabilityChecker
-	Host               HostServiceFactory
-	Daemon             DaemonServiceFactory
-	DialVsock          DialVsock
-	HostArchitecture   string
-	// AllowReadinessWithoutProbe records that the injected readiness adapter
-	// can wait without a declarative guest probe.
-	AllowReadinessWithoutProbe bool
-	NewID                      func() (string, error)
-	Now                        func() time.Time
-}
 
 // NewRuntimeFactory returns a factory that opens a store and composes the
 // application services for one explicit scope.

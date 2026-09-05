@@ -1,0 +1,188 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package stack
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/nvidia-dev/vmctl/internal/guestenv"
+	vmprobe "github.com/nvidia-dev/vmctl/internal/probe"
+	"gopkg.in/yaml.v3"
+)
+
+var yamlLine = regexp.MustCompile(`\bline ([0-9]+)\b`)
+
+func (vm *VMConfig) UnmarshalYAML(node *yaml.Node) error {
+	type plainVMConfig VMConfig
+	type wire struct {
+		plainVMConfig `yaml:",inline"`
+		Image         yaml.Node `yaml:"image"`
+	}
+	data, err := yaml.Marshal(node)
+	if err != nil {
+		return err
+	}
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true)
+	var decoded wire
+	if err := decoder.Decode(&decoded); err != nil {
+		message := strings.ReplaceAll(err.Error(), "stack.wire", "stack.VMConfig")
+		return errors.New(offsetYAMLLines(message, node.Line-1))
+	}
+	result := VMConfig(decoded.plainVMConfig)
+	switch decoded.Image.Kind {
+	case 0:
+	case yaml.ScalarNode:
+		if decoded.Image.Tag != "!!str" {
+			return fmt.Errorf("line %d: field %q must be a string or build mapping", decoded.Image.Line, "image")
+		}
+		result.Image = decoded.Image.Value
+	case yaml.MappingNode:
+		result.imageObject = true
+		for index := 0; index+1 < len(decoded.Image.Content); index += 2 {
+			if decoded.Image.Content[index].Value == "tag" {
+				result.imageTagSet = true
+				break
+			}
+		}
+		imageData, err := yaml.Marshal(&decoded.Image)
+		if err != nil {
+			return err
+		}
+		imageDecoder := yaml.NewDecoder(bytes.NewReader(imageData))
+		imageDecoder.KnownFields(true)
+		var image vmImageObject
+		if err := imageDecoder.Decode(&image); err != nil {
+			return errors.New(offsetYAMLLines(err.Error(), decoded.Image.Line-1))
+		}
+		result.Image = image.Tag
+		result.ImageBuild = image.Build
+	default:
+		return fmt.Errorf("line %d: field %q must be a string or build mapping", decoded.Image.Line, "image")
+	}
+	*vm = result
+	return nil
+}
+
+func offsetYAMLLines(message string, offset int) string {
+	if offset == 0 {
+		return message
+	}
+	return yamlLine.ReplaceAllStringFunc(message, func(match string) string {
+		parts := strings.Split(match, " ")
+		line, err := strconv.Atoi(parts[1])
+		if err != nil {
+			return match
+		}
+		return "line " + strconv.Itoa(line+offset)
+	})
+}
+
+func (vm VMConfig) MarshalYAML() (any, error) {
+	type plainVMConfig VMConfig
+	type wire struct {
+		plainVMConfig `yaml:",inline"`
+		Image         any `yaml:"image,omitempty"`
+	}
+	image := any(vm.Image)
+	if vm.imageObject || vm.ImageBuild != nil {
+		image = vmImageObject{Tag: vm.Image, Build: vm.ImageBuild}
+	}
+	return wire{plainVMConfig: plainVMConfig(vm), Image: image}, nil
+}
+
+func (v *EnvValue) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind != yaml.MappingNode {
+		return errors.New("environment value must be a value/valueFrom mapping")
+	}
+	type wire EnvValue
+	data, err := yaml.Marshal(node)
+	if err != nil {
+		return err
+	}
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true)
+	var decoded wire
+	if err := decoder.Decode(&decoded); err != nil {
+		return err
+	}
+	*v = EnvValue(decoded)
+	if (v.Value == nil) == (v.ValueFrom == nil) {
+		return errors.New("environment value must set exactly one of value or valueFrom")
+	}
+	if v.ValueFrom != nil && strings.TrimSpace(v.ValueFrom.Env) == "" {
+		return errors.New("environment valueFrom.env must not be empty")
+	}
+	return nil
+}
+
+func (v EnvValue) MarshalYAML() (any, error) {
+	type wire EnvValue
+	return wire(v), nil
+}
+
+func (vm VMConfig) ResolveEnv(lookup func(string) (string, bool)) (map[string]string, error) {
+	resolved := make(map[string]string, len(vm.Env))
+	for name, configured := range vm.Env {
+		if configured.Value != nil {
+			resolved[name] = *configured.Value
+			continue
+		}
+		if configured.ValueFrom == nil {
+			return nil, fmt.Errorf("env %q must set exactly one of value or valueFrom", name)
+		}
+		value, ok := lookup(configured.ValueFrom.Env)
+		if !ok {
+			return nil, &MissingEnvironmentError{Guest: name, Host: configured.ValueFrom.Env}
+		}
+		resolved[name] = value
+	}
+	if err := guestenv.Validate(resolved); err != nil {
+		return nil, err
+	}
+	return resolved, nil
+}
+
+func (c *ProbeConfig) UnmarshalYAML(node *yaml.Node) error {
+	data, err := yaml.Marshal(node)
+	if err != nil {
+		return err
+	}
+	c.Override, err = vmprobe.DecodeOverride(data)
+	return err
+}
+
+func (c ProbeConfig) MarshalYAML() (any, error) {
+	if c.Override == nil {
+		return nil, nil
+	}
+	result := map[string]any{"version": c.Override.Version}
+	if c.Override.ReadinessDisabled {
+		result["readiness"] = "disabled"
+	} else if c.Override.Readiness != nil {
+		result["readiness"] = c.Override.Readiness
+	}
+	if c.Override.HealthDisabled {
+		result["health"] = "disabled"
+	} else if c.Override.Health != nil {
+		result["health"] = c.Override.Health
+	}
+	return result, nil
+}
+
+func Marshal(config Config) ([]byte, error) {
+	if config.Version != "" && !supportedFormatVersion(config.Version) {
+		return nil, fmt.Errorf("stack format version %q is unsupported; supported versions are %s", config.Version, supportedFormatVersionsDescription())
+	}
+	if config.Version == "" {
+		config.Version = FormatVersion
+	}
+	config.Source = ""
+	return yaml.Marshal(config)
+}

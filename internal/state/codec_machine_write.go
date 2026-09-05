@@ -1,0 +1,255 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package state
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+
+	"github.com/nvidia-dev/vmctl/internal/acceleration"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+)
+
+func insertMachine(ctx context.Context, r sqlRunner, machine domain.Machine) error {
+	_, err := r.ExecContext(ctx, `INSERT INTO machines (`+machineColumns+`) VALUES (
+?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		machine.ID, machine.Name, machine.Image, nullString(machine.BackingImageID), machine.BackingImageHash,
+		machine.DiskPath, machine.Arch,
+		machine.MachineType, machine.CPUModel, machine.SMBIOSManufacturer, machine.SMBIOSProduct, machine.SMBIOSSerial, machine.NICModel,
+		machine.Firmware, machine.CPUs, machine.MemoryMiB,
+		boolInt(machine.AllowEgress), boolInt(machine.BootOnceNetwork), boolInt(machine.PendingBootOnceNetwork),
+		machine.VsockCID, machine.SSHUser, string(machine.State), formatTime(machine.CreatedAt), machine.Stack,
+		machine.ConfigDrivePath, machine.MaxNICSlots,
+	)
+	if err != nil {
+		return err
+	}
+	return syncMachineChildren(ctx, r, machine)
+}
+
+func updateMachineRow(ctx context.Context, r sqlRunner, machine domain.Machine) error {
+	result, err := r.ExecContext(ctx, `UPDATE machines SET
+name = ?, image = ?, backing_image_id = ?, backing_image_hash = ?, disk_path = ?,
+arch = ?, machine_type = ?, cpu_model = ?, smbios_manufacturer = ?, smbios_product = ?, smbios_serial = ?, nic_model = ?, firmware = ?, cpus = ?,
+memory_mib = ?, allow_egress = ?, boot_once_network = ?, pending_boot_once_network = ?, vsock_cid = ?,
+ssh_user = ?, state = ?, created_at = ?,
+stack = ?, config_drive_path = ?, max_nic_slots = ?
+WHERE id = ?`,
+		machine.Name, machine.Image, nullString(machine.BackingImageID), machine.BackingImageHash,
+		machine.DiskPath, machine.Arch, machine.MachineType, machine.CPUModel, machine.SMBIOSManufacturer, machine.SMBIOSProduct, machine.SMBIOSSerial, machine.NICModel,
+		machine.Firmware, machine.CPUs, machine.MemoryMiB,
+		boolInt(machine.AllowEgress), boolInt(machine.BootOnceNetwork), boolInt(machine.PendingBootOnceNetwork), machine.VsockCID,
+		machine.SSHUser, string(machine.State), formatTime(machine.CreatedAt), machine.Stack,
+		machine.ConfigDrivePath, machine.MaxNICSlots, machine.ID,
+	)
+	if err != nil {
+		return err
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("inspect machine update: %w", err)
+	}
+	if rows != 1 {
+		return fmt.Errorf("machine update affected %d rows, want 1", rows)
+	}
+	return syncMachineChildren(ctx, r, machine)
+}
+
+func syncMachineChildren(ctx context.Context, r sqlRunner, machine domain.Machine) error {
+	if err := syncMachineEnvironment(ctx, r, machine); err != nil {
+		return err
+	}
+	if err := syncMachineNICs(ctx, r, machine); err != nil {
+		return err
+	}
+	if err := syncMachinePublications(ctx, r, machine); err != nil {
+		return err
+	}
+	if err := syncMachineRuntime(ctx, r, machine); err != nil {
+		return err
+	}
+	if err := syncMachineRestart(ctx, r, machine); err != nil {
+		return err
+	}
+	if err := syncMachineProbeConfig(ctx, r, machine); err != nil {
+		return err
+	}
+	return syncMachineObservations(ctx, r, machine)
+}
+
+func syncMachineRestart(ctx context.Context, r sqlRunner, machine domain.Machine) error {
+	if machine.Restart == nil {
+		_, err := r.ExecContext(ctx, `DELETE FROM machine_restarts WHERE machine_id = ?`, machine.ID)
+		return err
+	}
+	accelerator, err := acceleration.Parse(string(machine.Restart.Accelerator))
+	if err != nil {
+		return stateDecodeError(fmt.Errorf("encode restart accelerator for machine %q: %w", machine.Name, err))
+	}
+	_, err = r.ExecContext(ctx, `INSERT INTO machine_restarts (machine_id, force, accelerator)
+VALUES (?, ?, ?) ON CONFLICT(machine_id) DO UPDATE SET
+force = excluded.force, accelerator = excluded.accelerator`, machine.ID, boolInt(machine.Restart.Force), accelerator)
+	return err
+}
+
+func syncMachineEnvironment(ctx context.Context, r sqlRunner, machine domain.Machine) error {
+	if _, err := r.ExecContext(ctx, `DELETE FROM machine_environment WHERE machine_id = ?`, machine.ID); err != nil {
+		return err
+	}
+	for name, value := range machine.Env {
+		if _, err := r.ExecContext(ctx, `INSERT INTO machine_environment (
+machine_id, name, value) VALUES (?, ?, ?)`, machine.ID, name, value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func syncMachineNICs(ctx context.Context, r sqlRunner, machine domain.Machine) error {
+	if _, err := r.ExecContext(ctx, `DELETE FROM machine_nics WHERE machine_id = ?`, machine.ID); err != nil {
+		return err
+	}
+	for ordinal, nic := range machine.NICs {
+		if _, err := r.ExecContext(ctx, `INSERT INTO machine_nics (
+machine_id, ordinal, attachment_id, slot, network_id, network_name, mac, ip) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			machine.ID, ordinal, nic.AttachmentID, nic.Slot, nic.NetworkID, nic.NetworkName, nic.MAC, nic.IP); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func syncMachinePublications(ctx context.Context, r sqlRunner, machine domain.Machine) error {
+	if _, err := r.ExecContext(ctx, `DELETE FROM machine_port_publications WHERE machine_id = ?`, machine.ID); err != nil {
+		return err
+	}
+	for _, publication := range machine.Publications {
+		if _, err := r.ExecContext(ctx, `INSERT INTO machine_port_publications (
+machine_id, listen_address, host_port, guest_port, protocol) VALUES (?, ?, ?, ?, ?)`,
+			machine.ID, publication.ListenAddress, publication.HostPort, publication.GuestPort, publication.Protocol); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func syncMachineRuntime(ctx context.Context, r sqlRunner, machine domain.Machine) error {
+	if machine.Runtime == nil {
+		_, err := r.ExecContext(ctx, `DELETE FROM machine_runtimes WHERE machine_id = ?`, machine.ID)
+		return err
+	}
+	runtime := machine.Runtime
+	accelerator, err := acceleration.Parse(string(runtime.Accelerator))
+	if err != nil {
+		return stateDecodeError(fmt.Errorf("encode runtime accelerator for machine %q: %w", machine.Name, err))
+	}
+	if _, err := r.ExecContext(ctx, `INSERT INTO machine_runtimes (
+	machine_id, generation, phase, pid_file, pid, process_start_time, host_boot_id, qmp_path, log_path, boot_id, guest_agent_path, serial_path, namespace_pid,
+	network_topology_version, max_nic_slots, accelerator, started_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	ON CONFLICT(machine_id) DO UPDATE SET
+	generation = excluded.generation, phase = excluded.phase,
+	pid_file = excluded.pid_file, pid = excluded.pid,
+	process_start_time = excluded.process_start_time, host_boot_id = excluded.host_boot_id,
+	qmp_path = excluded.qmp_path,
+log_path = excluded.log_path, boot_id = excluded.boot_id,
+	guest_agent_path = excluded.guest_agent_path, serial_path = excluded.serial_path,
+namespace_pid = excluded.namespace_pid,
+network_topology_version = excluded.network_topology_version,
+		max_nic_slots = excluded.max_nic_slots,
+		accelerator = excluded.accelerator,
+		started_at = excluded.started_at`, machine.ID, runtime.Generation, runtime.Phase, runtime.PIDFile, runtime.PID, runtime.ProcessStartTime, runtime.HostBootID, runtime.QMPPath,
+		runtime.LogPath, runtime.BootID, runtime.GuestAgentPath, runtime.SerialPath,
+		runtime.NamespacePID, runtime.NetworkTopologyVersion, runtime.MaxNICSlots, accelerator, formatOptionalTime(runtime.StartedAt)); err != nil {
+		return err
+	}
+	if _, err := r.ExecContext(ctx, `DELETE FROM machine_runtime_nics WHERE machine_id = ?`, machine.ID); err != nil {
+		return err
+	}
+	for ordinal, nic := range runtime.NICs {
+		if _, err := r.ExecContext(ctx, `INSERT INTO machine_runtime_nics (
+machine_id, ordinal, attachment_id, slot, network_id, tap, namespace_pid, device_id, netdev_id, phase
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			machine.ID, ordinal, nic.AttachmentID, nic.Slot, nic.NetworkID, nic.Tap, nic.NamespacePID,
+			nic.DeviceID, nic.NetdevID, nic.Phase); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func decodeAccelerator(value sql.NullString) (acceleration.Policy, error) {
+	if !value.Valid {
+		return acceleration.Auto, nil
+	}
+	return acceleration.Parse(value.String)
+}
+
+func syncMachineProbeConfig(ctx context.Context, r sqlRunner, machine domain.Machine) error {
+	if machine.ImageProbes == nil && machine.ProbeOverride == nil && machine.Probes == nil {
+		_, err := r.ExecContext(ctx, `DELETE FROM machine_probe_configs WHERE machine_id = ?`, machine.ID)
+		return err
+	}
+	imageProbes, err := encodeOptionalJSON(machine.ImageProbes)
+	if err != nil {
+		return err
+	}
+	override, err := encodeOptionalJSON(machine.ProbeOverride)
+	if err != nil {
+		return err
+	}
+	probes, err := encodeOptionalJSON(machine.Probes)
+	if err != nil {
+		return err
+	}
+	_, err = r.ExecContext(ctx, `INSERT INTO machine_probe_configs (
+machine_id, image_probes_json, probe_override_json, probes_json) VALUES (?, ?, ?, ?)
+ON CONFLICT(machine_id) DO UPDATE SET
+image_probes_json = excluded.image_probes_json,
+probe_override_json = excluded.probe_override_json,
+probes_json = excluded.probes_json`, machine.ID, imageProbes, override, probes)
+	return err
+}
+
+func syncMachineObservations(ctx context.Context, r sqlRunner, machine domain.Machine) error {
+	observations := []struct {
+		slot        string
+		observation *domain.ProbeObservation
+	}{
+		{slot: "readiness", observation: machine.ReadinessObservation},
+		{slot: "health", observation: machine.HealthObservation},
+	}
+	for _, entry := range observations {
+		observation := entry.observation
+		if observation == nil {
+			if _, err := r.ExecContext(ctx, `DELETE FROM machine_observations WHERE machine_id = ? AND slot = ?`, machine.ID, entry.slot); err != nil {
+				return err
+			}
+			continue
+		}
+		var exitCode any
+		if observation.ExitCode != nil {
+			exitCode = *observation.ExitCode
+		}
+		if _, err := r.ExecContext(ctx, `INSERT INTO machine_observations (
+machine_id, slot, kind, status, observed_at, boot_id, exit_code, detail
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(machine_id, slot) DO UPDATE SET
+kind = excluded.kind, status = excluded.status, observed_at = excluded.observed_at,
+boot_id = excluded.boot_id, exit_code = excluded.exit_code, detail = excluded.detail`,
+			machine.ID, entry.slot, observation.Kind, string(observation.Status),
+			formatTime(observation.ObservedAt), observation.BootID, exitCode, observation.Detail); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func updateMachine(ctx context.Context, r sqlRunner, oldID string, machine domain.Machine) error {
+	if machine.ID != oldID {
+		return fmt.Errorf("%w: %q to %q", ErrMachineIDChanged, oldID, machine.ID)
+	}
+	return updateMachineRow(ctx, r, machine)
+}

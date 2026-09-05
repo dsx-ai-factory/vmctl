@@ -1,0 +1,157 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package qemu
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/nvidia-dev/vmctl/internal/action"
+	"github.com/nvidia-dev/vmctl/internal/logging"
+)
+
+func (c *Live) Stop(ctx context.Context, target Target) error {
+	arguments := []any{"machine", target.Name, "machine_id", target.ID, "pid_file", target.Runtime.PIDFile}
+	arguments = append(arguments, logging.ProcessIdentity("saved", target.Runtime.PID, target.Runtime.ProcessStartTime, target.Runtime.HostBootID)...)
+	logging.Debug(ctx, "graceful QEMU stop requested", arguments...)
+	if err := c.control(ctx, target, "request shutdown", "system_powerdown"); err != nil {
+		return err
+	}
+	if err := c.waitForExit(ctx, target.Runtime); err != nil {
+		return &WaitError{Mode: "graceful", PIDFile: target.Runtime.PIDFile, Cause: err}
+	}
+	logging.Debug(ctx, "graceful QEMU stop completed", "machine", target.Name, "machine_id", target.ID, "pid_file", target.Runtime.PIDFile)
+	return nil
+}
+
+func (c *Live) Kill(ctx context.Context, target Target) error {
+	arguments := []any{"machine", target.Name, "machine_id", target.ID, "pid_file", target.Runtime.PIDFile}
+	arguments = append(arguments, logging.ProcessIdentity("saved", target.Runtime.PID, target.Runtime.ProcessStartTime, target.Runtime.HostBootID)...)
+	logging.Debug(ctx, "forced QEMU stop requested", arguments...)
+	if err := c.control(ctx, target, "force stop", "quit"); err != nil {
+		return err
+	}
+	if err := c.waitForExit(ctx, target.Runtime); err != nil {
+		return &WaitError{Mode: "forced", PIDFile: target.Runtime.PIDFile, Cause: err}
+	}
+	logging.Debug(ctx, "forced QEMU stop completed", "machine", target.Name, "machine_id", target.ID, "pid_file", target.Runtime.PIDFile)
+	return nil
+}
+
+func (c *Live) Pause(ctx context.Context, target Target) error {
+	return c.control(ctx, target, "freeze", "stop")
+}
+
+func (c *Live) Resume(ctx context.Context, target Target) error {
+	return c.control(ctx, target, "resume", "cont")
+}
+
+func (c *Live) AttachNIC(ctx context.Context, target Target, nic NIC) error {
+	if err := c.validateSavedProcessIdentity(ctx, target.Runtime); err != nil {
+		return err
+	}
+	monitor, ok := c.monitor().(NICMonitor)
+	if !ok {
+		return &ControlError{Operation: "attach network interface", Socket: target.Runtime.QMPPath, Cause: errors.New("QMP monitor does not support network attachment")}
+	}
+	if err := action.Do(ctx, DescribeOperation(OperationAttachNIC), func() error {
+		return monitor.AttachNIC(ctx, target.Runtime.QMPPath, nic)
+	}); err != nil {
+		return &ControlError{Operation: "attach network interface", Socket: target.Runtime.QMPPath, Cause: err}
+	}
+	return nil
+}
+
+func (c *Live) ObserveNIC(ctx context.Context, target Target, nic NIC) (NICObservation, error) {
+	if err := c.validateSavedProcessIdentity(ctx, target.Runtime); err != nil {
+		return NICObservation{}, err
+	}
+	monitor, ok := c.monitor().(NICObservationMonitor)
+	if !ok {
+		return NICObservation{}, &ControlError{Operation: "inspect network interface", Socket: target.Runtime.QMPPath, Cause: errors.New("QMP monitor does not support network observation")}
+	}
+	observation, err := action.DoValue(ctx, DescribeOperation(OperationObserveNIC), func() (NICObservation, error) {
+		return monitor.ObserveNIC(ctx, target.Runtime.QMPPath, nic)
+	})
+	if err != nil {
+		return NICObservation{}, &ControlError{Operation: "inspect network interface", Socket: target.Runtime.QMPPath, Cause: err}
+	}
+	return observation, nil
+}
+
+func (c *Live) RemoveNICBackend(ctx context.Context, target Target, nic NIC) error {
+	if err := c.validateSavedProcessIdentity(ctx, target.Runtime); err != nil {
+		return err
+	}
+	monitor, ok := c.monitor().(NICBackendMonitor)
+	if !ok {
+		return &ControlError{Operation: "remove network backend", Socket: target.Runtime.QMPPath, Cause: errors.New("QMP monitor does not support network backend cleanup")}
+	}
+	if err := action.Do(ctx, DescribeOperation(OperationRemoveNICBackend), func() error {
+		return monitor.RemoveNICBackend(ctx, target.Runtime.QMPPath, nic)
+	}); err != nil {
+		return &ControlError{Operation: "remove network backend", Socket: target.Runtime.QMPPath, Cause: err}
+	}
+	return nil
+}
+
+func (c *Live) control(ctx context.Context, target Target, operation, command string) error {
+	if err := c.validateSavedProcessIdentity(ctx, target.Runtime); err != nil {
+		return err
+	}
+	description := "send QEMU control command"
+	switch command {
+	case "system_powerdown":
+		description = DescribeOperation(OperationStop)
+	case "quit":
+		description = DescribeOperation(OperationKill)
+	case "stop":
+		description = DescribeOperation(OperationPause)
+	case "cont":
+		description = DescribeOperation(OperationResume)
+	}
+	if err := action.Do(ctx, description, func() error {
+		return c.monitor().Execute(ctx, target.Runtime.QMPPath, command)
+	}); err != nil {
+		return &ControlError{Operation: operation, Socket: target.Runtime.QMPPath, Cause: err}
+	}
+	return nil
+}
+
+func (c *Live) PublishPort(ctx context.Context, target Target, forward PortForward) error {
+	if err := c.validateSavedProcessIdentity(ctx, target.Runtime); err != nil {
+		return err
+	}
+	command := fmt.Sprintf("hostfwd_add egress %s:%s:%d-:%d", forward.Protocol, forward.ListenAddress, forward.HostPort, forward.GuestPort)
+	output, err := action.DoValue(ctx, DescribeOperation(OperationPublishPort), func() (string, error) {
+		return c.monitor().HumanMonitorCommand(ctx, target.Runtime.QMPPath, command)
+	})
+	if err != nil {
+		return &ControlError{Operation: "publish port", Socket: target.Runtime.QMPPath, Cause: err}
+	}
+	if strings.TrimSpace(output) != "" {
+		return &ForwardError{Operation: "publish", Forward: forward, Output: strings.TrimSpace(output), Cause: errors.New("QEMU rejected port publication")}
+	}
+	return nil
+}
+
+func (c *Live) UnpublishPort(ctx context.Context, target Target, forward PortForward) error {
+	if err := c.validateSavedProcessIdentity(ctx, target.Runtime); err != nil {
+		return err
+	}
+	command := fmt.Sprintf("hostfwd_remove egress %s:%s:%d", forward.Protocol, forward.ListenAddress, forward.HostPort)
+	output, err := action.DoValue(ctx, DescribeOperation(OperationUnpublishPort), func() (string, error) {
+		return c.monitor().HumanMonitorCommand(ctx, target.Runtime.QMPPath, command)
+	})
+	if err != nil {
+		return &ControlError{Operation: "remove port publication", Socket: target.Runtime.QMPPath, Cause: err}
+	}
+	normalized := strings.ToLower(strings.TrimSpace(output))
+	if normalized != "" && !strings.Contains(normalized, "removed") {
+		return &ForwardError{Operation: "unpublish", Forward: forward, Output: strings.TrimSpace(output), Cause: errors.New("QEMU rejected port publication removal")}
+	}
+	return nil
+}
