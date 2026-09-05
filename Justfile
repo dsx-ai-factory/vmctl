@@ -112,6 +112,11 @@ install-golang:
     echo
     echo '  export PATH="$HOME/.local/go/bin:$PATH"'
 
+# Install the current vm command into GOBIN for example and CI workflows.
+[group("install")]
+install-vm: _require-go
+    go install ./cmd/vm
+
 # Run the short Go suite in the normal production build.
 [group("test")]
 test-short: _require-go
@@ -120,7 +125,11 @@ test-short: _require-go
 
 # Run every host-safe Go test, including the recovery-instrumented build.
 [group("test")]
-test: test-short _require-go
+test: test-short test-recovery
+
+# Run the host-safe Go suite with recovery instrumentation enabled.
+[group("test")]
+test-recovery: _require-go
     go test -tags recoverytest ./...
 
 # List the available functional acceptance test keys.
@@ -171,11 +180,25 @@ test-library key: build
 test-library-all: build
     bash "{{ justfile_directory() }}/library/run-test.sh" --all
 
+# Require hardware acceleration before starting a reusable-library image build.
+[group("check")]
+require-library-kvm:
+    "{{ justfile_directory() }}/scripts/require-library-kvm.sh"
+
 # Run Go's static analysis.
 [group("check")]
 vet: _require-go
     go vet ./...
     go -C tools/builder vet ./...
+
+# Run Go's static analysis with recovery instrumentation enabled.
+[group("check")]
+vet-recovery: _require-go
+    go vet -tags recoverytest ./...
+
+# Run every configured Go static-analysis check.
+[group("check")]
+check-static: gosec vet vet-recovery staticcheck
 
 # Install the pinned third-party static analysis tools under build/tools.
 [group("install")]
@@ -243,37 +266,21 @@ check-fmt: _require-go
     echo "  hint: run 'just fmt', then retry the check" >&2
     exit 1
 
-# Run the pull-request gate locally.
+# Validate the repository's GitHub Actions workflow contracts.
 [group("check")]
-check-ci: _require-go _require-actionlint _require-gosec _require-staticcheck check-examples
-    "{{ justfile_directory() }}/build/tools/actionlint"
-    just check-fmt
-    "{{ justfile_directory() }}/scripts/check-license-headers.sh"
-    "{{ justfile_directory() }}/scripts/check-library-ci.sh"
-    bash "{{ justfile_directory() }}/scripts/check-library-plan.sh"
+check-workflows:
     "{{ justfile_directory() }}/scripts/check-library-workflow.sh"
     "{{ justfile_directory() }}/scripts/check-race-workflow.sh"
     "{{ justfile_directory() }}/scripts/check-example-workflow.sh"
-    bash "{{ justfile_directory() }}/scripts/check-clean-integration.sh"
-    just test-examples all
-    go test ./...
-    go -C tools/builder test ./...
-    go test -tags recoverytest ./...
-    "{{ justfile_directory() }}/build/tools/gosec" \
-        -quiet -nosec-require-rules -nosec-require-justification ./...
-    cd tools/builder && "{{ justfile_directory() }}/build/tools/gosec" \
-        -quiet -nosec-require-rules -nosec-require-justification ./...
-    go vet ./...
-    go -C tools/builder vet ./...
-    go vet -tags recoverytest ./...
-    "{{ justfile_directory() }}/build/tools/staticcheck" ./...
-    cd tools/builder && "{{ justfile_directory() }}/build/tools/staticcheck" ./...
-    mkdir -p build/bin
-    go build -o build/bin/ ./...
-    go -C tools/builder build -o ../../build/bin/library-builder .
-    "{{ justfile_directory() }}/scripts/check-library-process-cleanup.sh"
-    bash "{{ justfile_directory() }}/scripts/check-library-test-helpers.sh"
-    bash "{{ justfile_directory() }}/library/run-test.sh" --check
+    "{{ justfile_directory() }}/scripts/check-required-ci-workflow.sh"
+
+# Run repository-structure and workflow checks without executing Go tests.
+[group("check")]
+check-repository: check-license check-workflows check-clean-integration check-library check-examples
+
+# Run the pull-request gate locally through the same entry points used by CI.
+[group("check")]
+check-ci: actionlint check-fmt check-repository test-examples test check-static
 
 # Verify Apache-2.0 SPDX headers on first-party source and documentation.
 [group("check")]
@@ -283,6 +290,8 @@ check-license:
 # Validate every reusable-library test definition without starting a VM.
 [group("check")]
 check-library: build
+    "{{ justfile_directory() }}/scripts/check-library-ci.sh"
+    bash "{{ justfile_directory() }}/scripts/check-library-plan.sh"
     "{{ justfile_directory() }}/scripts/check-library-process-cleanup.sh"
     bash "{{ justfile_directory() }}/scripts/check-library-test-helpers.sh"
     bash "{{ justfile_directory() }}/library/run-test.sh" --check
@@ -314,6 +323,33 @@ release-build version revision build_time source_date_epoch:
 release-check version revision:
     VERSION="{{ version }}" REVISION="{{ revision }}" \
         "{{ justfile_directory() }}/scripts/check-release.sh"
+
+# Publish the prepared release archives through the GitHub CLI.
+[group("release")]
+release-publish:
+    "{{ justfile_directory() }}/scripts/publish-release.sh"
+
+# Prepare a disposable CI runner for checkout-built vm acceptance workflows.
+[group("ci")]
+ci-prepare-vm-host: build
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    sudo "{{ justfile_directory() }}/build/bin/vm" host deps \
+        --install \
+        --build-tools
+    sudo "{{ justfile_directory() }}/build/bin/vm" host setup \
+        --apply \
+        --development \
+        --skip-deps \
+        --user-id "$(id -u)"
+    "{{ justfile_directory() }}/build/bin/vm" doctor
+
+    if [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]; then
+        printf 'KVM is usable; VM workloads may use hardware acceleration.\n'
+    else
+        printf 'KVM is unavailable or inaccessible; VM workloads will use QEMU TCG.\n'
+    fi
 
 # Install host dependencies and the root-owned production vm binary through vm.
 [group("install")]
