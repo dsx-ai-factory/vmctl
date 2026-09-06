@@ -364,6 +364,10 @@ grep -Fq '/usr/local/libexec/nico-bmc-mock/build.sh' "$lab_dir/provision.sh"
 grep -Fq '/usr/local/libexec/nico-bmc-mock/image-reference.sh localhost:32000/nico' \
   "$lab_dir/provision.sh"
 grep -Fq 'source      = "../../bmc/bmc-mock/image-reference.sh"' "$lab_recipe"
+grep -Fq 'source      = "../../bmc/bmc-mock/configurable-dpu-firmware.patch"' \
+  "$lab_recipe"
+grep -Fq 'source      = "../../bmc/bmc-mock/persistent-libvirt-boot-order.patch"' \
+  "$lab_recipe"
 grep -Fq 'qemu-user-binfmt' "$lab_dir/provision.sh"
 grep -Fq '/proc/sys/fs/binfmt_misc/qemu-aarch64' \
   "$lab_dir/provision.sh"

@@ -13,11 +13,13 @@ used by the reusable BMC image:
 - [`source.env`](source.env) pins the full `infra-controller` commit SHA, its
   immutable GitHub archive URL, the archive SHA-256 digest, and a downstream
   revision used to invalidate patched image tags.
-- [`configurable-dpu-firmware.patch`](configurable-dpu-firmware.patch) is the
-  complete readable source change. It adds four generated-machine CLI options,
-  keeps the generated host and DPU firmware views aligned, synchronizes
-  persistent Redfish boot order with the bounded libvirt backend, and includes
-  focused regressions for both behaviors.
+- [`configurable-dpu-firmware.patch`](configurable-dpu-firmware.patch) adds four
+  generated-machine CLI options and keeps the generated host and DPU firmware
+  views aligned.
+- [`persistent-libvirt-boot-order.patch`](persistent-libvirt-boot-order.patch)
+  synchronizes persistent Redfish boot order with the bounded libvirt backend
+  and reapplies the effective order before every boot-capable power action.
+  Its regression covers consecutive network-first restarts.
 - [`image-reference.sh`](image-reference.sh) derives the only default example
   tag from the upstream commit and downstream patch revision.
 - [`build.sh`](build.sh) downloads only the pinned archive, verifies its digest,
@@ -52,7 +54,7 @@ Run the source-level regression without building a VM or OCI image with
 `./library/bmc/bmc-mock/test.sh`.
 
 Updating the pin requires an intentional change to the commit, URL, and digest
-in `source.env`, rebasing the patch onto that snapshot, and running the patched
-Rust regression tests. Changing the patch without changing the pin requires a
-downstream revision bump. An archive or source mismatch fails instead of
-silently building a different `bmc-mock`.
+in `source.env`, rebasing both patches onto that snapshot, and running the
+patched Rust regression tests. Changing either patch without changing the pin
+requires a downstream revision bump. An archive or source mismatch fails
+instead of silently building a different `bmc-mock`.

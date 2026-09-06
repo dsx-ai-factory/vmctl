@@ -31,8 +31,12 @@ printf '%s  %s\n' "$BMC_MOCK_UPSTREAM_ARCHIVE_SHA256" "$archive" | \
 tar -xzf "$archive" -C "$work_dir"
 
 source_dir=$work_dir/infra-controller-$BMC_MOCK_UPSTREAM_COMMIT
-patch --batch --fuzz=0 --directory "$source_dir" -p1 \
-  <"$script_dir/configurable-dpu-firmware.patch"
+for patch_file in \
+  configurable-dpu-firmware.patch \
+  persistent-libvirt-boot-order.patch; do
+  patch --batch --fuzz=0 --directory "$source_dir" -p1 \
+    <"$script_dir/$patch_file"
+done
 (
   cd -- "$source_dir"
   if command -v ipmitool >/dev/null 2>&1; then

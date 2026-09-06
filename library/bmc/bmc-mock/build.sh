@@ -65,8 +65,12 @@ source_dir=$work_dir/infra-controller-$BMC_MOCK_UPSTREAM_COMMIT
   echo "pinned archive is missing crates/bmc-mock/Dockerfile" >&2
   exit 1
 }
-patch --batch --fuzz=0 --directory "$source_dir" -p1 \
-  <"$script_dir/configurable-dpu-firmware.patch"
+for patch_file in \
+  configurable-dpu-firmware.patch \
+  persistent-libvirt-boot-order.patch; do
+  patch --batch --fuzz=0 --directory "$source_dir" -p1 \
+    <"$script_dir/$patch_file"
+done
 
 short_commit=$(printf '%s' "$BMC_MOCK_UPSTREAM_COMMIT" | cut -c1-12)
 docker buildx build --platform "$bmc_mock_platform" --push \
