@@ -229,6 +229,18 @@ for file in \
   fi
 done
 
+for file in \
+    "$INTEGRATION_DIR/bases/debian-13/Image.pkr.hcl" \
+    "$INTEGRATION_DIR/bases/rocky-10.2/Image.pkr.hcl" \
+    "$INTEGRATION_DIR/bases/ubuntu-22.04/Image.pkr.hcl" \
+    "$INTEGRATION_DIR/bases/ubuntu-24.04/Image.pkr.hcl"; do
+  if grep -Eq '^[[:space:]]*Requires=ssh(d)?\.service$' "$file"; then
+    printf 'L1 vsock SSH bridge stops during SSH package upgrades: %s\n' \
+      "$file" >&2
+    exit 1
+  fi
+done
+
 for contract in \
     'VM_INTEGRATION_LIBRARY_ROOT_DIGEST' \
     'remote_library_repository "$LIBRARY_AMD64_ROOT_TAG"' \
@@ -318,7 +330,7 @@ for template in "$ROCKY_ROOT_TEMPLATE" "$ROCKY_CHILD_TEMPLATE"; do
     "$template" >&2
   exit 1
 done
-if ! grep -Eq '^[[:space:]]*"vm\.cpu_model"[[:space:]]*=[[:space:]]*"max"' \
+if ! grep -Eq '^[[:space:]]*vm_cpu_model[[:space:]]*=[[:space:]]*"max"' \
     "$ROCKY_ROOT_TEMPLATE"; then
   printf 'Rocky 10.2 root image does not publish its required CPU model: %s\n' \
     "$ROCKY_ROOT_TEMPLATE" >&2

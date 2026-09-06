@@ -83,7 +83,6 @@ build {
       [Unit]
       Description=Bridge VM vsock to local SSH
       After=sshd.service
-      Requires=sshd.service
 
       [Service]
       ExecStart=/usr/bin/socat VSOCK-LISTEN:22,reuseaddr,fork TCP4:127.0.0.1:22

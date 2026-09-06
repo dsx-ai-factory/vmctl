@@ -244,11 +244,16 @@ run_base() {
   if [[ "$base" == rocky-* ]]; then
     host_setup+=(--skip-deps)
   fi
+  local host_setup_started=$SECONDS
   if ! run_l1_host_setup \
       "$VM_BINARY" "$state_dir" "${host_setup[@]}"; then
+    printf 'L1 host setup failed after %d seconds.\n' \
+      "$((SECONDS - host_setup_started))" >&2
     failed_phase=host-setup
     return 1
   fi
+  printf 'L1 host setup completed after %d seconds.\n' \
+    "$((SECONDS - host_setup_started))"
 
   local cycle
   for cycle in 1 2; do
