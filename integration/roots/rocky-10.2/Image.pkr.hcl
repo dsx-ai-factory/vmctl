@@ -61,17 +61,13 @@ build {
   provisioner "shell" {
     inline = ["cloud-init status --wait"]
   }
+}
 
-  post-processor "manifest" {
-    output = "packer-manifest.json"
-    custom_data = {
-      "vm.disk_path"  = "output/integration-root/rocky-10.2-root.qcow2"
-      "vm.format"     = "qcow2"
-      "vm.arch"       = "x86_64"
-      "vm.cpu_model"  = "max"
-      "vm.cpus"       = "2"
-      "vm.memory_mib" = "2048"
-      "vm.ssh_user"   = "vm"
-    }
-  }
+locals {
+  vm_format     = "qcow2"
+  vm_arch       = "x86_64"
+  vm_cpu_model  = "max"
+  vm_cpus       = "2"
+  vm_memory_mib = "2048"
+  vm_ssh_user   = "vm"
 }

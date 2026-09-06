@@ -36,13 +36,13 @@ type argumentImageBuilder struct {
 	calls     int
 }
 
-func (b *argumentImageBuilder) Build(ctx context.Context, _ string, variables map[string]string, parent *domain.Image) (domain.Image, error) {
+func (b *argumentImageBuilder) Build(ctx context.Context, _ string, variables map[string]string, parent *domain.Image, recipe domain.ImageRecipe) (domain.Image, error) {
 	b.calls++
 	b.variables = make(map[string]string, len(variables))
 	for name, value := range variables {
 		b.variables[name] = value
 	}
-	return fakeImageBuilder{image: b.image}.Build(ctx, "", nil, parent)
+	return fakeImageBuilder{image: b.image}.Build(ctx, "", nil, parent, recipe)
 }
 
 func TestNestedImageBuildPassesRepeatableArguments(t *testing.T) {

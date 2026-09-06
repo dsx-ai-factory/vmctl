@@ -37,7 +37,7 @@ func TestImageServiceBuildsAndPublishes(t *testing.T) {
 	}
 	var gotDirectory string
 	var gotVariables map[string]string
-	builder := imageBuilderFunc(func(_ context.Context, directory string, variables map[string]string, _ *domain.Image) (domain.Image, error) {
+	builder := imageBuilderFunc(func(_ context.Context, directory string, variables map[string]string, _ *domain.Image, _ domain.ImageRecipe) (domain.Image, error) {
 		gotDirectory = directory
 		gotVariables = variables
 		return domain.Image{DiskPath: source, Format: "qcow2", Arch: "x86_64"}, nil
@@ -78,7 +78,7 @@ func TestImageServiceBuildsAndPublishes(t *testing.T) {
 	}
 }
 
-func TestImageBuildCacheFollowsInputAndParentOutputHashes(t *testing.T) {
+func TestImageBuildCacheIgnoresGeneratedManifestAndFollowsInputsAndParentHashes(t *testing.T) {
 	store := state.MustNew(t.TempDir())
 	aDirectory := testBuildDirectory(t, "a-v1")
 	bDirectory := testBuildDirectory(t, "b-v1")
@@ -177,7 +177,7 @@ func TestImageServiceUsesRecipeDeclaredParent(t *testing.T) {
 	var received *domain.Image
 	builder := &recipeImageBuilder{
 		recipe: domain.ImageRecipe{Parent: parent.Tag},
-		imageBuilderFunc: func(_ context.Context, _ string, _ map[string]string, selected *domain.Image) (domain.Image, error) {
+		imageBuilderFunc: func(_ context.Context, _ string, _ map[string]string, selected *domain.Image, _ domain.ImageRecipe) (domain.Image, error) {
 			copy := *selected
 			received = &copy
 			return domain.Image{DiskPath: childPath, Format: "qcow2", Arch: "x86_64", CPUModel: "max", ParentHash: selected.Hash, VirtualSizeBytes: 12 << 30}, nil
@@ -198,7 +198,7 @@ func TestImageServiceUsesRecipeDeclaredParent(t *testing.T) {
 
 func TestImageServiceRejectsCompetingRecipeAndCommandParents(t *testing.T) {
 	store := state.MustNew(t.TempDir())
-	builder := &recipeImageBuilder{recipe: domain.ImageRecipe{Parent: "library/base"}, imageBuilderFunc: func(context.Context, string, map[string]string, *domain.Image) (domain.Image, error) {
+	builder := &recipeImageBuilder{recipe: domain.ImageRecipe{Parent: "library/base"}, imageBuilderFunc: func(context.Context, string, map[string]string, *domain.Image, domain.ImageRecipe) (domain.Image, error) {
 		t.Fatal("builder called after parent conflict")
 		return domain.Image{}, nil
 	}}
@@ -212,7 +212,7 @@ func TestImageServiceRejectsCompetingRecipeAndCommandParents(t *testing.T) {
 
 func TestImageServiceExplainsMissingRecipeParentWithoutBuildingIt(t *testing.T) {
 	store := state.MustNew(t.TempDir())
-	builder := &recipeImageBuilder{recipe: domain.ImageRecipe{Parent: "library/base"}, imageBuilderFunc: func(context.Context, string, map[string]string, *domain.Image) (domain.Image, error) {
+	builder := &recipeImageBuilder{recipe: domain.ImageRecipe{Parent: "library/base"}, imageBuilderFunc: func(context.Context, string, map[string]string, *domain.Image, domain.ImageRecipe) (domain.Image, error) {
 		t.Fatal("builder called with unavailable recipe parent")
 		return domain.Image{}, nil
 	}}
@@ -228,7 +228,7 @@ func TestImageServiceRejectsInvalidOrReservedBuildArgumentNamesWithoutValues(t *
 	for name, value := range map[string]string{"bad-name": "do-not-print-one", "vm_parent_url": "do-not-print-two", "føø": "do-not-print-three"} {
 		t.Run(name, func(t *testing.T) {
 			store := state.MustNew(t.TempDir())
-			service := NewImageService(store, nil, imageBuilderFunc(func(context.Context, string, map[string]string, *domain.Image) (domain.Image, error) {
+			service := NewImageService(store, nil, imageBuilderFunc(func(context.Context, string, map[string]string, *domain.Image, domain.ImageRecipe) (domain.Image, error) {
 				t.Fatal("builder called with invalid arguments")
 				return domain.Image{}, nil
 			}))
@@ -259,7 +259,7 @@ func TestImageServiceResolvesAndPassesManagedParent(t *testing.T) {
 		t.Fatal(err)
 	}
 	var received *domain.Image
-	builder := imageBuilderFunc(func(_ context.Context, _ string, _ map[string]string, selected *domain.Image) (domain.Image, error) {
+	builder := imageBuilderFunc(func(_ context.Context, _ string, _ map[string]string, selected *domain.Image, _ domain.ImageRecipe) (domain.Image, error) {
 		copy := *selected
 		received = &copy
 		return domain.Image{
@@ -293,7 +293,7 @@ func TestImageServiceRejectsUnmanagedLayerParent(t *testing.T) {
 	if err := store.AddImage(t.Context(), domain.Image{ID: "legacy-version", Tag: "legacy", DiskPath: path, Format: "qcow2", Arch: "x86_64", CreatedAt: time.Unix(1, 0).UTC()}); err != nil {
 		t.Fatal(err)
 	}
-	service := NewImageService(store, nil, imageBuilderFunc(func(context.Context, string, map[string]string, *domain.Image) (domain.Image, error) {
+	service := NewImageService(store, nil, imageBuilderFunc(func(context.Context, string, map[string]string, *domain.Image, domain.ImageRecipe) (domain.Image, error) {
 		t.Fatal("builder called for unmanaged parent")
 		return domain.Image{}, nil
 	}))
@@ -322,7 +322,7 @@ func TestImageServiceRejectsIdentityOneLayerParent(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	service := NewImageService(store, nil, imageBuilderFunc(func(context.Context, string, map[string]string, *domain.Image) (domain.Image, error) {
+	service := NewImageService(store, nil, imageBuilderFunc(func(context.Context, string, map[string]string, *domain.Image, domain.ImageRecipe) (domain.Image, error) {
 		t.Fatal("builder called for identity-version-1 parent")
 		return domain.Image{}, nil
 	}))
@@ -344,7 +344,7 @@ func TestImageServiceRejectsLegacyDependencyIntroducedDuringBuild(t *testing.T) 
 	if err := os.WriteFile(source, []byte("built image"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	builder := imageBuilderFunc(func(context.Context, string, map[string]string, *domain.Image) (domain.Image, error) {
+	builder := imageBuilderFunc(func(context.Context, string, map[string]string, *domain.Image, domain.ImageRecipe) (domain.Image, error) {
 		if err := store.Add(t.Context(), domain.Machine{
 			ID: testMachineID, Name: "late-node", Image: legacy.Tag,
 			BackingImageID: legacy.ID, BackingImageHash: legacy.Hash,
@@ -569,10 +569,10 @@ func TestImageServicePrunesUnusedVersions(t *testing.T) {
 	}
 }
 
-type imageBuilderFunc func(context.Context, string, map[string]string, *domain.Image) (domain.Image, error)
+type imageBuilderFunc func(context.Context, string, map[string]string, *domain.Image, domain.ImageRecipe) (domain.Image, error)
 
-func (fn imageBuilderFunc) Build(ctx context.Context, directory string, variables map[string]string, parent *domain.Image) (domain.Image, error) {
-	return fn(ctx, directory, variables, parent)
+func (fn imageBuilderFunc) Build(ctx context.Context, directory string, variables map[string]string, parent *domain.Image, recipe domain.ImageRecipe) (domain.Image, error) {
+	return fn(ctx, directory, variables, parent, recipe)
 }
 
 type inputAwareImageBuilder struct {
@@ -580,10 +580,13 @@ type inputAwareImageBuilder struct {
 	calls           []string
 }
 
-func (b *inputAwareImageBuilder) Build(_ context.Context, directory string, _ map[string]string, parent *domain.Image) (domain.Image, error) {
+func (b *inputAwareImageBuilder) Build(_ context.Context, directory string, _ map[string]string, parent *domain.Image, _ domain.ImageRecipe) (domain.Image, error) {
 	b.calls = append(b.calls, directory)
 	source, err := os.ReadFile(filepath.Join(directory, "source.txt"))
 	if err != nil {
+		return domain.Image{}, err
+	}
+	if err := os.WriteFile(filepath.Join(directory, "packer-manifest.json"), []byte(fmt.Sprintf("generated build %d", len(b.calls))), 0o600); err != nil {
 		return domain.Image{}, err
 	}
 	parentHash := ""
@@ -607,7 +610,7 @@ type recipeImageBuilder struct {
 	inspected  string
 }
 
-func (b *recipeImageBuilder) Inspect(_ context.Context, directory string) (domain.ImageRecipe, error) {
+func (b *recipeImageBuilder) Inspect(_ context.Context, directory string, _ map[string]string) (domain.ImageRecipe, error) {
 	b.inspected = directory
 	return b.recipe, b.inspectErr
 }

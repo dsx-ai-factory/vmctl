@@ -92,17 +92,13 @@ build {
     execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
     script          = "../provision.sh"
   }
+}
 
-  post-processor "manifest" {
-    output = "packer-manifest.json"
-    custom_data = {
-      "vm.disk_path"  = "output/bmc/bmc.qcow2"
-      "vm.format"     = "qcow2"
-      "vm.arch"       = "x86_64"
-      "vm.cpus"       = "1"
-      "vm.memory_mib" = "1024"
-      "vm.ssh_user"   = "vm"
-      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", timeout = "30s", user = "vm", command = ["sh", "-ceu", "command -v podman; test -x /usr/local/libexec/vm-bmc-virsh; systemctl cat vm-bmc-mock.service >/dev/null"] } })
-    }
-  }
+locals {
+  vm_format     = "qcow2"
+  vm_arch       = "x86_64"
+  vm_cpus       = "1"
+  vm_memory_mib = "1024"
+  vm_ssh_user   = "vm"
+  vm_probes     = jsonencode({ version = 1, readiness = { provider = "ssh", timeout = "30s", user = "vm", command = ["sh", "-ceu", "command -v podman; test -x /usr/local/libexec/vm-bmc-virsh; systemctl cat vm-bmc-mock.service >/dev/null"] } })
 }

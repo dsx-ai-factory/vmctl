@@ -9,9 +9,18 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/buildinput"
 )
 
-// ImageRecipe contains dependency metadata declared by an image build recipe.
+// ImageRecipe contains dependency and runtime metadata declared by an image
+// build recipe.
 type ImageRecipe struct {
-	Parent string
+	Parent          string
+	Format          string
+	Arch            string
+	CPUModel        string
+	CPUs            int
+	MemoryMiB       int
+	BootOnceNetwork bool
+	SSHUser         string
+	Probes          *ProbeRegistration
 }
 
 type Image struct {

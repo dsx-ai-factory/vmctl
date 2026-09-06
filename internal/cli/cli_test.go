@@ -59,7 +59,7 @@ func TestNetworkAnchorStopsWhenContextIsCanceled(t *testing.T) {
 
 type fakeImageBuilder struct{ image domain.Image }
 
-func (b fakeImageBuilder) Build(context.Context, string, map[string]string, *domain.Image) (domain.Image, error) {
+func (b fakeImageBuilder) Build(context.Context, string, map[string]string, *domain.Image, domain.ImageRecipe) (domain.Image, error) {
 	if _, err := os.Stat(b.image.DiskPath); errors.Is(err, os.ErrNotExist) {
 		file, createErr := os.CreateTemp("", "vm-test-image-")
 		if createErr != nil {
@@ -84,7 +84,7 @@ type countingImageBuilder struct {
 	variables   []map[string]string
 }
 
-func (b *countingImageBuilder) Build(ctx context.Context, directory string, variables map[string]string, parent *domain.Image) (domain.Image, error) {
+func (b *countingImageBuilder) Build(ctx context.Context, directory string, variables map[string]string, parent *domain.Image, recipe domain.ImageRecipe) (domain.Image, error) {
 	b.count++
 	b.directories = append(b.directories, directory)
 	copiedVariables := make(map[string]string, len(variables))
@@ -92,7 +92,7 @@ func (b *countingImageBuilder) Build(ctx context.Context, directory string, vari
 		copiedVariables[name] = value
 	}
 	b.variables = append(b.variables, copiedVariables)
-	image, err := fakeImageBuilder{image: b.image}.Build(ctx, "", nil, nil)
+	image, err := fakeImageBuilder{image: b.image}.Build(ctx, "", nil, nil, recipe)
 	if err != nil {
 		return domain.Image{}, err
 	}

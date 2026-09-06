@@ -123,12 +123,12 @@ source "qemu" "child" {
 }
 ```
 
-The reserved local must be one non-empty literal string. A root recipe omits
+The reserved local must resolve to one non-empty string. A root recipe omits
 it. `vm` uses `packer inspect -machine-readable` through its typed Packer
 client, so `vm` does not parse or partially implement HCL itself.
 
-A manifest post-processor may set `custom_data["vm.cpu_model"]` to the QEMU
-CPU expression required when running the image. A child that omits this value
+A recipe may set `local.vm_cpu_model` to the QEMU CPU expression required when
+running the image. A child that omits this value
 inherits the parent's effective CPU model; a child that sets it replaces the
 parent value. The resulting effective value is part of image identity.
 

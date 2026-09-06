@@ -33,7 +33,7 @@ func newBuildRecoveryFixture(t *testing.T) buildRecoveryFixture {
 	if err := os.WriteFile(source, []byte("deterministic built image"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	builder := imageBuilderFunc(func(ctx context.Context, _ string, _ map[string]string, _ *domain.Image) (domain.Image, error) {
+	builder := imageBuilderFunc(func(ctx context.Context, _ string, _ map[string]string, _ *domain.Image, _ domain.ImageRecipe) (domain.Image, error) {
 		return action.DoValue(ctx, "build VM image with Packer", func() (domain.Image, error) {
 			return domain.Image{DiskPath: source, Format: "qcow2", Arch: "x86_64"}, nil
 		})

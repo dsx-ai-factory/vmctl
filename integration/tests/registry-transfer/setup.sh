@@ -27,7 +27,6 @@ vm() {
 
 remove_build_output() {
   rm -rf -- "$IMAGE_BUILD_DIR/output"
-  rm -f -- "$IMAGE_BUILD_DIR/packer-manifest.json"
 }
 
 if [[ "${VM_INTEGRATION_PACKER_LOG:-}" == 1 ]]; then

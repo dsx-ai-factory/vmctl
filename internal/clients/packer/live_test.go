@@ -38,26 +38,26 @@ func (r *recordingRunner) Run(_ context.Context, spec subprocess.Spec) error {
 func TestLiveInspectsRecipeParent(t *testing.T) {
 	directory := t.TempDir()
 	var stderr bytes.Buffer
-	runner := &recordingRunner{output: `1000,,ui,say,Packer Inspect: HCL2 mode\n\n> local-variables:\n\n  local.vm_from: "library/ubuntu-26.04-amd64"` + "\n"}
-	recipe, err := (&Live{stderr: &stderr, runner: runner}).Inspect(t.Context(), InspectRequest{Directory: directory})
+	runner := &recordingRunner{output: `1000,,ui,say,Packer Inspect: HCL2 mode\n\n> local-variables:\n\n  local.vm_from: "library/ubuntu-26.04-amd64"\n  local.vm_format: "raw"\n  local.vm_arch: "aarch64"\n  local.vm_cpu_model: "max"\n  local.vm_cpus: "4"\n  local.vm_memory_mib: "4096"\n  local.vm_boot_once: "network"\n  local.vm_ssh_user: "ubuntu"\n  local.vm_probes: "{\"version\":1}"` + "\n"}
+	recipe, err := (&Live{stderr: &stderr, runner: runner}).Inspect(t.Context(), InspectRequest{Directory: directory, Variables: map[string]string{"arch": "aarch64"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if recipe.Parent != "library/ubuntu-26.04-amd64" {
+	if recipe.Parent != "library/ubuntu-26.04-amd64" || recipe.Format != "raw" || recipe.Architecture != "aarch64" || recipe.CPUModel != "max" || recipe.CPUs != 4 || recipe.MemoryMiB != 4096 || !recipe.BootOnceNetwork || recipe.SSHUser != "ubuntu" || !recipe.HasProbes || recipe.ProbeRegistration != `{"version":1}` {
 		t.Fatalf("recipe = %#v", recipe)
 	}
 	if len(runner.specs) != 1 {
 		t.Fatalf("specs = %#v", runner.specs)
 	}
 	spec := runner.specs[0]
-	if spec.Operation != "packer inspect" || spec.Executable != "packer" || !reflect.DeepEqual(spec.Arguments, []string{"inspect", "-machine-readable", Entrypoint}) || spec.Directory != directory || spec.Stderr != &stderr {
+	if spec.Operation != "packer inspect" || spec.Executable != "packer" || !reflect.DeepEqual(spec.Arguments, []string{"inspect", "-machine-readable", Entrypoint}) || !reflect.DeepEqual(spec.Environment, []string{"PKR_VAR_arch=aarch64"}) || spec.Directory != directory || spec.Stderr != &stderr {
 		t.Fatalf("spec = %#v", spec)
 	}
 }
 
 func TestInspectionTreatsMissingParentAsScratchRecipe(t *testing.T) {
 	recipe, err := parseInspection("1000,,ui,say,Packer Inspect: HCL2 mode\n")
-	if err != nil || recipe.Parent != "" {
+	if err != nil || recipe.Parent != "" || recipe.Format != "qcow2" || recipe.Architecture != "x86_64" || recipe.CPUs != 2 || recipe.MemoryMiB != 2048 {
 		t.Fatalf("recipe = %#v, %v", recipe, err)
 	}
 }
@@ -87,6 +87,25 @@ func TestInspectionRejectsNonliteralOrRepeatedParent(t *testing.T) {
 	}
 }
 
+func TestInspectionRejectsInvalidRuntimeMetadata(t *testing.T) {
+	for name, output := range map[string]string{
+		"nonliteral":       "1000,,ui,say,local.vm_arch: var.arch\n",
+		"empty arch":       "1000,,ui,say,local.vm_arch: \"\"\n",
+		"nonpositive CPUs": `1000,,ui,say,local.vm_cpus: "0"` + "\n",
+		"empty CPUs":       `1000,,ui,say,local.vm_cpus: ""` + "\n",
+		"invalid boot":     `1000,,ui,say,local.vm_boot_once: "always"` + "\n",
+		"repeated":         `1000,,ui,say,local.vm_arch: "x86_64"\nlocal.vm_arch: "aarch64"` + "\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := parseInspection(output)
+			var recipe *RecipeError
+			if !errors.As(err, &recipe) || recipe.Problem != RecipeInvalidMetadata {
+				t.Fatalf("error = %v, recipe = %#v", err, recipe)
+			}
+		})
+	}
+}
+
 func TestLiveClassifiesInspectStage(t *testing.T) {
 	cause := errors.New("template rejected")
 	_, err := (&Live{runner: &recordingRunner{errAt: 1, err: cause}}).Inspect(t.Context(), InspectRequest{Directory: t.TempDir()})
@@ -98,25 +117,85 @@ func TestLiveClassifiesInspectStage(t *testing.T) {
 
 func TestLiveBuildsExactCommandsAndEnvironment(t *testing.T) {
 	directory := t.TempDir()
-	if err := os.WriteFile(filepath.Join(directory, ManifestName), []byte(`{"last_run_uuid":"run","builds":[{"packer_run_uuid":"run","custom_data":{"vm.disk_path":"disk.qcow2"}}]}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	var stdout, stderr bytes.Buffer
-	runner := &recordingRunner{}
+	runner := &recordingRunner{output: "1000,qemu.test,artifact,0,file,0,output/disk.qcow2\n1000,qemu.test,artifact,0,end\n"}
 	client := &Live{stdout: &stdout, stderr: &stderr, runner: runner}
 	artifact, err := client.Build(t.Context(), BuildRequest{Directory: directory, Variables: map[string]string{"z": "last", "a": "first"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []subprocess.Spec{
-		{Operation: "packer init", Executable: "packer", Arguments: []string{"init", Entrypoint}, Directory: directory, Environment: []string{"PKR_VAR_a=first", "PKR_VAR_z=last"}, Stdout: &stdout, Stderr: &stderr},
-		{Operation: "packer build", Executable: "packer", Arguments: []string{"build", "-force", Entrypoint}, Directory: directory, Environment: []string{"PKR_VAR_a=first", "PKR_VAR_z=last"}, Stdout: &stdout, Stderr: &stderr},
+	if len(runner.specs) != 2 {
+		t.Fatalf("specs = %#v", runner.specs)
 	}
-	if !reflect.DeepEqual(runner.specs, want) {
-		t.Fatalf("specs = %#v, want %#v", runner.specs, want)
+	if spec := runner.specs[0]; spec.Operation != "packer init" || !reflect.DeepEqual(spec.Arguments, []string{"init", Entrypoint}) || spec.Stdout != &stdout {
+		t.Fatalf("init spec = %#v", spec)
 	}
-	if artifact.DiskPath != filepath.Join(directory, "disk.qcow2") {
+	if spec := runner.specs[1]; spec.Operation != "packer build" || !reflect.DeepEqual(spec.Arguments, []string{"build", "-machine-readable", "-force", Entrypoint}) {
+		t.Fatalf("build spec = %#v", spec)
+	}
+	for _, spec := range runner.specs {
+		if spec.Executable != "packer" || spec.Directory != directory || !reflect.DeepEqual(spec.Environment, []string{"PKR_VAR_a=first", "PKR_VAR_z=last"}) || spec.Stderr != &stderr {
+			t.Fatalf("spec = %#v", spec)
+		}
+	}
+	if artifact.DiskPath != filepath.Join(directory, "output/disk.qcow2") {
 		t.Fatalf("artifact = %#v", artifact)
+	}
+}
+
+func TestMachineReadableOutputStreamsUIAndSelectsOneArtifactFile(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	output := newMachineReadableOutput(&stdout, &stderr)
+	_, _ = io.WriteString(output, "1000,qemu.test,ui,say,building%!(PACKER_COMMA) now\\nnext\n")
+	_, _ = io.WriteString(output, "1001,qemu.test,ui,error,warning\n1002,qemu.test,artifact,0,file,0,output/disk.qcow2\n1003,qemu.test,artifact,0,end\n")
+	artifact, err := output.Artifact("/build")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stdout.String() != "building, now\nnext\n" || stderr.String() != "warning\n" || artifact.DiskPath != "/build/output/disk.qcow2" {
+		t.Fatalf("stdout/stderr/artifact = %q / %q / %#v", stdout.String(), stderr.String(), artifact)
+	}
+}
+
+func TestMachineReadableOutputSelectsFinalFileArtifactFromPostProcessorChain(t *testing.T) {
+	var stdout bytes.Buffer
+	output := newMachineReadableOutput(&stdout, io.Discard)
+	_, _ = io.WriteString(output, "1000,file.workload,artifact,0,builder-id,packer.file\n")
+	_, _ = io.WriteString(output, "1000,file.workload,artifact,0,files-count,1\n1000,file.workload,artifact,0,file,0,output/seed\n1000,file.workload,artifact,0,end\n")
+	_, _ = io.WriteString(output, "1000,file.workload,artifact,1,files-count,1\n1000,file.workload,artifact,1,file,0,output/seed\n1000,file.workload,artifact,1,end\n")
+	_, _ = io.WriteString(output, "1000,file.workload,artifact,2,builder-id,packer.post-processor.artifice\n")
+	_, _ = io.WriteString(output, "1000,file.workload,artifact,2,files-count,1\n1000,file.workload,artifact,2,file,0,output/workload.qcow2\n1000,file.workload,artifact,2,end\n")
+	artifact, err := output.Artifact("/build")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if artifact.DiskPath != "/build/output/workload.qcow2" {
+		t.Fatalf("artifact = %#v", artifact)
+	}
+}
+
+func TestMachineReadableOutputClassifiesArtifactFailures(t *testing.T) {
+	tests := []struct {
+		name    string
+		output  string
+		problem ArtifactProblem
+	}{
+		{name: "missing", problem: ArtifactNotFound},
+		{name: "malformed", output: "1000,qemu.test,artifact,0,file\n", problem: ArtifactMalformedOutput},
+		{name: "multiple artifacts", output: "1000,qemu.a,artifact,0,file,0,a.qcow2\n1000,qemu.a,artifact,0,end\n1000,qemu.b,artifact,0,file,0,b.qcow2\n1000,qemu.b,artifact,0,end\n", problem: ArtifactMultiple},
+		{name: "multiple files", output: "1000,qemu.test,artifact,0,file,0,a.qcow2\n1000,qemu.test,artifact,0,file,1,b.qcow2\n1000,qemu.test,artifact,0,end\n", problem: ArtifactMultipleFiles},
+		{name: "wrong file count", output: "1000,qemu.test,artifact,0,files-count,2\n1000,qemu.test,artifact,0,file,0,a.qcow2\n1000,qemu.test,artifact,0,end\n", problem: ArtifactMalformedOutput},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			output := newMachineReadableOutput(io.Discard, io.Discard)
+			_, _ = io.WriteString(output, test.output)
+			_, err := output.Artifact("/build")
+			var artifact *ArtifactError
+			if !errors.As(err, &artifact) || artifact.Problem != test.problem {
+				t.Fatalf("error = %v, artifact = %#v", err, artifact)
+			}
+		})
 	}
 }
 

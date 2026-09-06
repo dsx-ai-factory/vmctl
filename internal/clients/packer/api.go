@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// Package packer isolates Packer execution and manifest semantics behind a
-// semantic interface. Callers request an image build; only this package knows
-// Packer commands, environment variables, and manifest layout.
+// Package packer isolates Packer execution and machine-readable output behind
+// a semantic interface. Callers request an image build; only this package
+// knows Packer commands, environment variables, and output records.
 package packer
 
 import (
@@ -14,8 +14,7 @@ import (
 )
 
 const (
-	Entrypoint   = "Image.pkr.hcl"
-	ManifestName = "packer-manifest.json"
+	Entrypoint = "Image.pkr.hcl"
 )
 
 type Client interface {
@@ -25,21 +24,12 @@ type Client interface {
 
 type InspectRequest struct {
 	Directory string
+	Variables map[string]string
 }
 
 // Recipe is image metadata owned by Image.pkr.hcl rather than by a caller.
 type Recipe struct {
-	Parent string
-}
-
-type BuildRequest struct {
-	Directory string
-	Variables map[string]string
-}
-
-type Artifact struct {
-	Source            string
-	DiskPath          string
+	Parent            string
 	Format            string
 	Architecture      string
 	CPUModel          string
@@ -49,6 +39,15 @@ type Artifact struct {
 	SSHUser           string
 	ProbeRegistration string
 	HasProbes         bool
+}
+
+type BuildRequest struct {
+	Directory string
+	Variables map[string]string
+}
+
+type Artifact struct {
+	DiskPath string
 }
 
 type Operation string
@@ -68,6 +67,7 @@ type RecipeProblem string
 const (
 	RecipeMalformedOutput RecipeProblem = "malformed-inspect-output"
 	RecipeInvalidParent   RecipeProblem = "invalid-parent"
+	RecipeInvalidMetadata RecipeProblem = "invalid-metadata"
 )
 
 type RecipeError struct {
@@ -104,33 +104,25 @@ func (e *CommandError) Is(target error) bool {
 	return target == ErrNotInstalled && e.Missing || errors.Is(e.Cause, target)
 }
 
-type ManifestProblem string
+type ArtifactProblem string
 
 const (
-	ManifestNotFound      ManifestProblem = "not-found"
-	ManifestMalformedJSON ManifestProblem = "malformed-json"
-	ManifestNoBuild       ManifestProblem = "no-completed-build"
-	ManifestNoDisk        ManifestProblem = "no-disk-artifact"
-	ManifestInvalidField  ManifestProblem = "invalid-field"
+	ArtifactMalformedOutput ArtifactProblem = "malformed-output"
+	ArtifactNotFound        ArtifactProblem = "not-found"
+	ArtifactMultiple        ArtifactProblem = "multiple-artifacts"
+	ArtifactMultipleFiles   ArtifactProblem = "multiple-files"
 )
 
-type ManifestError struct {
-	Problem  ManifestProblem
-	Path     string
-	Field    string
-	Received string
-	Expected string
-	Cause    error
+type ArtifactError struct {
+	Problem ArtifactProblem
+	Cause   error
 }
 
-func (e *ManifestError) Error() string {
-	if e.Field != "" {
-		return fmt.Sprintf("Packer manifest %s at %s (%s)", e.Problem, e.Path, e.Field)
-	}
-	return fmt.Sprintf("Packer manifest %s at %s", e.Problem, e.Path)
+func (e *ArtifactError) Error() string {
+	return fmt.Sprintf("Packer artifact output %s", e.Problem)
 }
 
-func (e *ManifestError) Unwrap() error { return e.Cause }
+func (e *ArtifactError) Unwrap() error { return e.Cause }
 
 type Action struct {
 	Sequence  int

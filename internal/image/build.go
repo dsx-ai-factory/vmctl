@@ -50,11 +50,13 @@ func (s ImageService) Build(ctx context.Context, request BuildRequest) (domain.I
 	}
 	parentReference := request.Parent
 	parentDeclaredByRecipe := false
+	var recipe domain.ImageRecipe
 	if inspector, ok := s.Builder.(RecipeInspector); ok {
-		recipe, err := inspector.Inspect(ctx, request.Directory)
+		inspected, err := inspector.Inspect(ctx, request.Directory, request.Arguments)
 		if err != nil {
 			return domain.Image{}, err
 		}
+		recipe = inspected
 		if recipe.Parent != "" && request.Parent != "" {
 			return domain.Image{}, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "image parent is declared twice", Fields: []diagnostic.Field{{Label: "recipe parent", Value: recipe.Parent}, {Label: "command-line parent", Value: request.Parent}}, Hint: "remove '--from' or remove local.vm_from from Image.pkr.hcl"}
 		}
@@ -107,7 +109,7 @@ func (s ImageService) Build(ctx context.Context, request BuildRequest) (domain.I
 	buildMetadata, err := buildinput.Calculate(ctx, buildinput.Request{
 		Sources: []buildinput.Source{{
 			Kind: "file", Root: request.Directory, Path: request.Directory,
-			ExcludeDirectories: []string{"output"},
+			ExcludeDirectories: []string{"output"}, ExcludeFiles: []string{"packer-manifest.json"},
 		}},
 		Arguments: cacheArguments, ParentOutputHash: parentOutputHash(parent),
 	})
@@ -146,7 +148,7 @@ func (s ImageService) Build(ctx context.Context, request BuildRequest) (domain.I
 	if err := s.Store.CheckImageBuild(ctx, request.Tag); err != nil {
 		return domain.Image{}, err
 	}
-	image, err := s.Builder.Build(ctx, request.Directory, variables, parent)
+	image, err := s.Builder.Build(ctx, request.Directory, variables, parent, recipe)
 	if err != nil {
 		return domain.Image{}, err
 	}
