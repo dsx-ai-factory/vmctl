@@ -40,15 +40,12 @@ build {
     post-processor "artifice" {
       files = ["output/large/large.raw"]
     }
-    post-processor "manifest" {
-      output = "packer-manifest.json"
-      custom_data = {
-        "vm.disk_path"  = "output/large/large.raw"
-        "vm.format"     = "raw"
-        "vm.arch"       = "x86_64"
-        "vm.cpus"       = "1"
-        "vm.memory_mib" = "1024"
-      }
-    }
   }
+}
+
+locals {
+  vm_format     = "raw"
+  vm_arch       = "x86_64"
+  vm_cpus       = "1"
+  vm_memory_mib = "1024"
 }

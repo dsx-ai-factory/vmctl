@@ -14,10 +14,15 @@ func TestCalculateCanonicalInputsAndParentOutput(t *testing.T) {
 	directory := t.TempDir()
 	writeBuildInput(t, directory, "provision.sh", "provision", 0o755)
 	writeBuildInput(t, directory, "Image.pkr.hcl", "recipe", 0o600)
+	writeBuildInput(t, directory, "packer-manifest.json", "generated", 0o600)
+	writeBuildInput(t, directory, "assets/packer-manifest.json", "generated", 0o600)
 	writeBuildInput(t, directory, "output/disk.qcow2", "generated", 0o600)
 	parent := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	metadata, err := Calculate(t.Context(), Request{
-		Sources:   []Source{{Kind: "file", Root: directory, Path: directory, ExcludeDirectories: []string{"output"}}},
+		Sources: []Source{{
+			Kind: "file", Root: directory, Path: directory,
+			ExcludeDirectories: []string{"output"}, ExcludeFiles: []string{"packer-manifest.json"},
+		}},
 		Arguments: map[string]string{"RELEASE": "stable"}, ParentOutputHash: parent,
 	})
 	if err != nil {

@@ -183,17 +183,13 @@ build {
     execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
     script          = "../../control-plane/provision.sh"
   }
+}
 
-  post-processor "manifest" {
-    output = "packer-manifest.json"
-    custom_data = {
-      "vm.disk_path"  = "output/nico/nico.qcow2"
-      "vm.format"     = "qcow2"
-      "vm.arch"       = "aarch64"
-      "vm.cpus"       = "8"
-      "vm.memory_mib" = "16384"
-      "vm.ssh_user"   = "vm"
-      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", timeout = "30s", user = "vm", command = ["sh", "-ceu", "ip -d link show dev nico-vm-admin | grep -q ' bridge '; ip -d link show dev nico-vm-fabric | grep -q ' bridge '; test -d /var/lib/vm/nico-last-cert-refresh; test ! -d /var/lib/vm/nico-cert-refresh; /snap/bin/microk8s status --wait-ready >/dev/null; test \"$(/snap/bin/microk8s kubectl get nodes -o name)\" = node/nico-control-plane; /snap/bin/microk8s kubectl rollout status deployment/nico-api -n nico-system --timeout=10s >/dev/null; /snap/bin/microk8s kubectl rollout status deployment/nico-rest-api -n nico-rest --timeout=10s >/dev/null"], attempts = 100, interval = "20s" } })
-    }
-  }
+locals {
+  vm_format     = "qcow2"
+  vm_arch       = "aarch64"
+  vm_cpus       = "8"
+  vm_memory_mib = "16384"
+  vm_ssh_user   = "vm"
+  vm_probes     = jsonencode({ version = 1, readiness = { provider = "ssh", timeout = "30s", user = "vm", command = ["sh", "-ceu", "ip -d link show dev nico-vm-admin | grep -q ' bridge '; ip -d link show dev nico-vm-fabric | grep -q ' bridge '; test -d /var/lib/vm/nico-last-cert-refresh; test ! -d /var/lib/vm/nico-cert-refresh; /snap/bin/microk8s status --wait-ready >/dev/null; test \"$(/snap/bin/microk8s kubectl get nodes -o name)\" = node/nico-control-plane; /snap/bin/microk8s kubectl rollout status deployment/nico-api -n nico-system --timeout=10s >/dev/null; /snap/bin/microk8s kubectl rollout status deployment/nico-rest-api -n nico-rest --timeout=10s >/dev/null"], attempts = 100, interval = "20s" } })
 }

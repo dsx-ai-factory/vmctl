@@ -237,17 +237,23 @@ SPDX-License-Identifier: Apache-2.0
   builder from overwriting an active pre-migration backing file.
 - Every build directory has one ordinary Packer entrypoint named
   `Image.pkr.hcl`. Packer runs from that directory, so template files, build
-  assets, outputs, and `packer-manifest.json` are local to the build target.
-- A child entrypoint may declare exactly one literal `local.vm_from`. Supplying
+  assets, and outputs are local to the build target.
+- A child entrypoint may declare exactly one `local.vm_from` that resolves to a
+  non-empty string. Supplying
   `--from` at the same time is rejected instead of overriding recipe metadata.
-- Runtime metadata is carried in Packer manifest `custom_data`.
+- Runtime metadata is carried by reserved Packer locals and read through
+  `packer inspect -machine-readable` before the build begins.
 - Versioned readiness and health defaults are carried atomically in the
-  `vm.probes` custom-data value. Missing metadata does not imply SSH support.
-- Build templates emit `packer-manifest.json`. `vm.disk_path` identifies the disk;
-  `vm.format`, `vm.arch`, `vm.cpu_model`, `vm.cpus`, `vm.memory_mib`, and
-  `vm.boot_once` carry optional runtime defaults. A child layer inherits its
-  parent's CPU model when `vm.cpu_model` is absent. A manifest without
-  `vm.disk_path` is rejected.
+  `local.vm_probes` value. Missing metadata does not imply SSH support.
+- `local.vm_format`, `local.vm_arch`, `local.vm_cpu_model`, `local.vm_cpus`,
+  `local.vm_memory_mib`, `local.vm_boot_once`, and `local.vm_ssh_user` carry
+  optional string-valued runtime defaults. Format, architecture, vCPUs, and
+  memory default to `qcow2`, `x86_64`, `2`, and `2048` when their locals are
+  absent. A child layer inherits its parent's CPU model when
+  `local.vm_cpu_model` is absent. For exactly one successful build target, `vm`
+  selects its final non-empty file artifact from
+  `packer build -machine-readable` and requires that artifact to contain one
+  disk. Templates do not emit a sidecar manifest or declare a magic disk path.
 - Running an image creates a writable qcow2 overlay; the pinned version
   artifact remains immutable. Cloning a stopped VM uses `qemu-img convert` to
   make an independent disk rather than sharing the source's writable storage.

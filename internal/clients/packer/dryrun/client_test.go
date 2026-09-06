@@ -11,7 +11,7 @@ import (
 )
 
 func TestClientRecordsBuildAndArtifact(t *testing.T) {
-	artifact := packer.Artifact{DiskPath: "/output/disk.qcow2", Format: "qcow2"}
+	artifact := packer.Artifact{DiskPath: "/output/disk.qcow2"}
 	client := New(artifact)
 	request := packer.BuildRequest{Directory: "/build", Variables: map[string]string{"release": "stable"}}
 	got, err := client.Build(t.Context(), request)

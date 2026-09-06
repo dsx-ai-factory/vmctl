@@ -34,18 +34,15 @@ build {
     post-processor "artifice" {
       files = ["output/node/node.qcow2"]
     }
-    post-processor "manifest" {
-      output = "packer-manifest.json"
-      custom_data = {
-        "vm.disk_path"  = "output/node/node.qcow2"
-        "vm.format"     = "qcow2"
-        "vm.arch"       = "x86_64"
-        "vm.cpus"       = "2"
-        "vm.memory_mib" = "12288"
-        "vm.boot_once"  = "network"
-        "vm.ssh_user"   = "vm"
-        "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm" } })
-      }
-    }
   }
+}
+
+locals {
+  vm_format     = "qcow2"
+  vm_arch       = "x86_64"
+  vm_cpus       = "2"
+  vm_memory_mib = "12288"
+  vm_boot_once  = "network"
+  vm_ssh_user   = "vm"
+  vm_probes     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm" } })
 }

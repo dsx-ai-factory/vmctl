@@ -23,7 +23,4 @@ vm stack down --force --remove-orphans -f "$TEST_DIR/vm.yaml" || status=$?
 if ! rm -rf -- "$IMAGE_BUILD_DIR/output"; then
   status=1
 fi
-if ! rm -f -- "$IMAGE_BUILD_DIR/packer-manifest.json"; then
-  status=1
-fi
 exit "$status"

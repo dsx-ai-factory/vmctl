@@ -102,17 +102,13 @@ build {
     ]
     script = "../../../runtime/install-component.sh"
   }
+}
 
-  post-processor "manifest" {
-    output = "packer-manifest.json"
-    custom_data = {
-      "vm.disk_path"  = "output/dhcp/dhcp.qcow2"
-      "vm.format"     = "qcow2"
-      "vm.arch"       = "x86_64"
-      "vm.cpus"       = "1"
-      "vm.memory_mib" = "1024"
-      "vm.ssh_user"   = "vm"
-      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "cloud-init", success_marker = "VM-GUEST-ENV/1 READY", failure_marker = "VM-GUEST-ENV/1 ERROR" } })
-    }
-  }
+locals {
+  vm_format     = "qcow2"
+  vm_arch       = "x86_64"
+  vm_cpus       = "1"
+  vm_memory_mib = "1024"
+  vm_ssh_user   = "vm"
+  vm_probes     = jsonencode({ version = 1, readiness = { provider = "cloud-init", success_marker = "VM-GUEST-ENV/1 READY", failure_marker = "VM-GUEST-ENV/1 ERROR" } })
 }

@@ -62,7 +62,7 @@ func imageInputSources(libraryDirectory string, node Node) []buildinput.Source {
 	buildDirectory := filepath.Join(libraryDirectory, filepath.FromSlash(node.BuildDirectory))
 	sources := []buildinput.Source{{
 		Kind: "file", Root: libraryDirectory, Path: filepath.Dir(buildDirectory),
-		ExcludeDirectories: []string{"tests", "output"},
+		ExcludeDirectories: []string{"tests", "output"}, ExcludeFiles: []string{"packer-manifest.json"},
 	}}
 	for _, relative := range node.InputPaths {
 		sources = append(sources, buildinput.Source{

@@ -11,8 +11,8 @@ an explicit `vm health` invocation. There is no background monitor.
 
 ## Registration and precedence
 
-An image declares defaults through the Packer manifest's string-valued
-`custom_data["vm.probes"]`. The value is versioned JSON:
+An image declares defaults through the reserved string-valued Packer local
+`local.vm_probes`. The value is versioned JSON:
 
 ```json
 {
@@ -29,7 +29,7 @@ An image declares defaults through the Packer manifest's string-valued
 
 Unknown versions, providers, fields, incompatible provider fields, invalid
 ports, and invalid duration strings fail image registration. Images without
-`vm.probes` have no implicit readiness or health probe.
+`local.vm_probes` have no implicit readiness or health probe.
 
 `vm run` and `vm create` accept `--probes-file <path>`. The JSON or YAML file
 may replace either complete slot or set it to `disabled`; fields are never

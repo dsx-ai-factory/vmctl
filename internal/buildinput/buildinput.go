@@ -50,12 +50,14 @@ type Metadata struct {
 }
 
 // Source describes one file or directory tree. Input paths are recorded
-// relative to Root, while Path selects the subtree to collect.
+// relative to Root, while Path selects the subtree to collect. Directory and
+// file exclusions match entry base names anywhere beneath Path.
 type Source struct {
 	Kind               string
 	Root               string
 	Path               string
 	ExcludeDirectories []string
+	ExcludeFiles       []string
 }
 
 type Request struct {
@@ -173,6 +175,13 @@ func collect(ctx context.Context, source Source, inputs map[string]Input) error 
 		}
 		excluded[name] = struct{}{}
 	}
+	excludedFiles := make(map[string]struct{}, len(source.ExcludeFiles))
+	for _, name := range source.ExcludeFiles {
+		if name == "" || name != filepath.Base(name) || name == "." || name == ".." {
+			return fmt.Errorf("image build input file exclusion %q is invalid", name)
+		}
+		excludedFiles[name] = struct{}{}
+	}
 	return filepath.WalkDir(requested, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -189,6 +198,9 @@ func collect(ctx context.Context, source Source, inputs map[string]Input) error 
 			return fmt.Errorf("image build input %q is a symbolic link", path)
 		}
 		if entry.IsDir() {
+			return nil
+		}
+		if _, skip := excludedFiles[entry.Name()]; skip {
 			return nil
 		}
 		info, err := entry.Info()
