@@ -15,6 +15,23 @@ cloud-init status --wait
 
 /usr/local/libexec/nico-local-build-pxe-artifacts
 
+# Capture the runtime-attached applications at zero replicas. The lab's first
+# boot prepares their Multus configuration before starting API and REST, and
+# enrollment starts the discovery services only after Expected Machines exist.
+quiesce_deployment() {
+  namespace=$1
+  deployment=$2
+  /snap/bin/microk8s kubectl scale deployment/"$deployment" \
+    -n "$namespace" --replicas=0 >/dev/null
+  /snap/bin/microk8s kubectl delete pod -n "$namespace" \
+    -l "app.kubernetes.io/name=$deployment" \
+    --ignore-not-found --grace-period=0 --force --wait=true >/dev/null
+}
+for deployment in nico-api nico-pxe nico-dhcp nico-bmc-proxy; do
+  quiesce_deployment nico-system "$deployment"
+done
+quiesce_deployment nico-rest nico-rest-api
+
 docker system prune --all --force --volumes
 rm -rf /var/cache/nico-local-mkosi
 sync

@@ -183,8 +183,11 @@ behavioral disk chain and ARM64 qcow-imager from direct Multus addresses.
 
 This is the example's default address plan, not an image-level contract. The
 stack passes the complete topology through cloud-init. On first boot the
-control plane renders NICo's site values, updates the MetalLB pools, and then
-uses the same values for Multus, DHCP relay, DNS, PXE, and registry endpoints.
+control plane renders NICo's site values, updates the MetalLB pools, and
+prepares the Multus attachments while the affected stateless deployments are
+stopped. It starts API and REST once, after topology and certificate setup;
+PXE, DHCP, BMC proxy, and the relay remain stopped until enrollment. The same
+runtime values drive Multus, DHCP relay, DNS, PXE, and registry endpoints.
 The DPU, BMC, host, and ARM disk-imager images also require their addresses and
 origins from that runtime environment. To relocate the lab, update the values
 in `nico-bootstrap.vm.yaml` and `vm.yaml` together; the image build does not
@@ -202,16 +205,19 @@ its Expected Machine record exists.
 
 Preparation builds the images, starts the complete stack, waits for the
 control plane, and uses the host-published REST API to register all three
-Expected Machines. The target VMs are running at this point, but NICo has not
-yet been attached to their networks.
+Expected Machines. The target VMs are running at this point, but NICo's
+discovery-facing services are still stopped.
 
 ```sh
 ./examples/nico-local/enroll.sh
 ```
 
-Enrollment publishes the DPU image, attaches NICo to the lab networks, seeds
-the disposable credentials, and starts discovery. The original full workflow
-remains available through `run.sh`, which performs both phases in order.
+Enrollment publishes the DPU image, seeds the disposable credentials, and
+starts one replica each of the already-configured discovery services. Startup
+uses scale-to-zero plus hard deletion for stateless pod replacement instead of
+rolling updates; Vault and PostgreSQL are never included in that path. The
+original full workflow remains available through `run.sh`, which performs both
+phases in order.
 
 The stack publishes these loopback-only host endpoints:
 

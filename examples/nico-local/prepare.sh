@@ -197,15 +197,8 @@ fi
 
 "$VM_BIN" stack up -f "$example_dir/vm.yaml"
 
-# Minting a token proves that Keycloak is serving its issuer metadata. Restart
-# REST after that boundary so a boot-time Keycloak race cannot leave it without
-# the issuer, then use the host-published REST endpoint for all preparation.
-VM_BIN="$VM_BIN" "$example_dir/get-token.sh" >/dev/null
-VM_BIN="$VM_BIN" "$example_dir/guest-kubectl.sh" rollout restart \
-    deployment/nico-rest-api -n nico-rest >/dev/null
-VM_BIN="$VM_BIN" "$example_dir/guest-kubectl.sh" rollout status \
-    deployment/nico-rest-api -n nico-rest --timeout=15m
-
+# The control-plane first-boot service starts REST only after Keycloak is ready,
+# so preparation can use the published endpoint without replacing its pod.
 VM_BIN="$VM_BIN" "$example_dir/get-token.sh" |
   NICO_REST_TOKEN_FILE=- \
   NICO_REST_URL=http://127.0.0.1:18388/v2/org/ncx/nico \

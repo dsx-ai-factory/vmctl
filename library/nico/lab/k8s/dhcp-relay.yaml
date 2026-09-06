@@ -338,7 +338,8 @@ metadata:
     app.kubernetes.io/name: nico-local-dhcp-relay
     app.kubernetes.io/part-of: nico-local
 spec:
-  replicas: 1
+  # NICo-local starts discovery only after Expected Machines are registered.
+  replicas: 0
   selector:
     matchLabels:
       app.kubernetes.io/name: nico-local-dhcp-relay

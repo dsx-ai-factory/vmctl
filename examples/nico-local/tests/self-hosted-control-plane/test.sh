@@ -153,6 +153,7 @@ for script in \
   "$lab_dir/publish-dpu-image.sh" \
   "$lab_dir/publish-site-root.sh" \
   "$lab_dir/provision-lab.sh" \
+  "$lab_dir/first-boot.sh" \
   "$lab_dir/wait-rest-api.sh" \
   "$lab_dir/finalize.sh" \
   "$deps_dir/enable-addons.sh" \
@@ -368,6 +369,7 @@ grep -Fq 'source      = "../../bmc/bmc-mock/configurable-dpu-firmware.patch"' \
   "$lab_recipe"
 grep -Fq 'source      = "../../bmc/bmc-mock/persistent-libvirt-boot-order.patch"' \
   "$lab_recipe"
+grep -Fq 'source      = "first-boot.sh"' "$lab_recipe"
 grep -Fq 'qemu-user-binfmt' "$lab_dir/provision.sh"
 grep -Fq '/proc/sys/fs/binfmt_misc/qemu-aarch64' \
   "$lab_dir/provision.sh"
@@ -441,6 +443,7 @@ grep -Fq '/usr/local/libexec/vm-nico-prepare-certificate-refresh' \
 grep -Fq '"$assets/attach-nico.sh"' "$lab_dir/provision-lab.sh"
 grep -Fq '"$assets/publish-site-root.sh"' "$lab_dir/provision-lab.sh"
 grep -Fq '"$assets/seed-credentials.sh"' "$lab_dir/provision-lab.sh"
+grep -Fq '/tmp/nico-local-first-boot' "$lab_dir/provision.sh"
 if grep -Eq 'expected-machine|wait-rest-api|rollout restart' \
     "$lab_dir/provision-lab.sh"; then
   printf 'guest enrollment must not register Expected Machines or own REST readiness\n' >&2
@@ -706,8 +709,13 @@ grep -Fq '.network.name == $network and .network.namespace_pid > 0' \
   "$example_dir/verify.sh"
 grep -Fq -- '--arg fabric "$NICO_LOCAL_API_FABRIC_ADDRESS"' \
   "$lab_dir/attach-nico.sh"
-grep -Fq -- '--field-selector=status.phase=Failed' \
+grep -Fq -- '--ignore-not-found --grace-period=0 --force --wait=true' \
   "$lab_dir/attach-nico.sh"
+if rg_matches -n 'rollout restart' \
+    "$lab_dir/attach-nico.sh" "$example_dir/prepare.sh"; then
+  printf 'NICo-local startup still performs a rolling restart\n' >&2
+  exit 1
+fi
 grep -Fq 'sudo cat /usr/share/nico/forge-scout' "$example_dir/prepare.sh"
 grep -Fq 'sudo -n test -x /opt/forge/forge-scout' \
   "$example_dir/verify-agents.sh"
@@ -1404,6 +1412,35 @@ grep -Fq \
 if grep -Fq 'kubectl rollout restart deployment/nico-api' \
     "$topology_test_dir/microk8s.log"; then
   printf 'topology configuration must not surge-restart the memory-heavy NICo API\n' >&2
+  exit 1
+fi
+
+: >"$topology_test_dir/microk8s.log"
+rm -f "$topology_test_dir/helm-attempt"
+VM_NICO_ENVIRONMENT_FILE="$topology_test_dir/environment" \
+VM_NICO_PREPARE_CORE_VALUES_COMMAND="$nico_dir/prepare-core-values.py" \
+VM_NICO_METALLB_TEMPLATE="$nico_dir/metallb-config.yaml" \
+VM_NICO_MICROK8S_COMMAND="$topology_test_dir/microk8s" \
+VM_NICO_SOURCE_DIR="$topology_test_dir/source" \
+VM_NICO_TOPOLOGY_RUNTIME_DIR="$topology_test_dir/runtime" \
+VM_NICO_IMAGE_REGISTRY_FILE="$topology_test_dir/image-registry" \
+VM_NICO_IMAGE_TAG_FILE="$topology_test_dir/image-tag" \
+VM_NICO_CONTROL_PLANE_ARCHITECTURE=arm64 \
+VM_NICO_TOPOLOGY_TEST_LOG="$topology_test_dir/microk8s.log" \
+VM_NICO_TOPOLOGY_HELM_ATTEMPT_FILE="$topology_test_dir/helm-attempt" \
+VM_NICO_TOPOLOGY_HELM_SUCCEED_ON_ATTEMPT=1 \
+VM_NICO_DEFER_APPLICATION_START=true \
+  "$nico_dir/configure-topology.sh"
+for setting in \
+  'nico-api.replicas=0' \
+  'nico-bmc-proxy.replicas=0' \
+  'nico-dhcp.replicas=0' \
+  'nico-pxe.replicas=0'; do
+  grep -Fq -- "--set $setting" "$topology_test_dir/microk8s.log"
+done
+if grep -Eq 'kubectl (get|scale|delete)|kubectl rollout status' \
+    "$topology_test_dir/microk8s.log"; then
+  printf 'deferred topology configuration started or replaced an application pod\n' >&2
   exit 1
 fi
 

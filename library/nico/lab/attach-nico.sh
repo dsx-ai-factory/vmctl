@@ -4,6 +4,22 @@
 
 set -eu
 
+mode=activate
+case "$#" in
+  0) ;;
+  1)
+    [ "$1" = --prepare-control-plane ] || {
+      echo "usage: $0 [--prepare-control-plane]" >&2
+      exit 2
+    }
+    mode=prepare
+    ;;
+  *)
+    echo "usage: $0 [--prepare-control-plane]" >&2
+    exit 2
+    ;;
+esac
+
 environment_file=${VM_NICO_ENVIRONMENT_FILE:-/etc/vm/environment}
 set -a
 . "$environment_file"
@@ -14,6 +30,7 @@ KUBECTL_BIN=${KUBECTL_BIN:-/snap/microk8s/current/kubectl}
 KUBECONFIG=${KUBECONFIG:-$HOME/.kube/config}
 PXE_ARTIFACT_IMAGE=${NICO_LOCAL_PXE_ARTIFACT_IMAGE:-localhost:32000/nico/nvmetal-carbide:nico-local-pxe-artifacts}
 RENDER_TEMPLATE=${NICO_LOCAL_RENDER_TEMPLATE:-/usr/local/libexec/nico-local-render-template}
+PREPARED_MARKER=${NICO_LOCAL_PREPARED_MARKER:-/var/lib/vm/nico-local-control-plane-prepared}
 
 : "${NICO_LOCAL_PXE_ADMIN_ORIGIN:?NICO_LOCAL_PXE_ADMIN_ORIGIN is required}"
 : "${NICO_LOCAL_LEGACY_STATIC_PXE_URL:?NICO_LOCAL_LEGACY_STATIC_PXE_URL is required}"
@@ -52,6 +69,15 @@ kube() {
   "$KUBECTL_BIN" --kubeconfig "$KUBECONFIG" "$@"
 }
 
+quiesce_deployment() {
+  namespace=$1
+  deployment=$2
+  kube scale deployment/"$deployment" -n "$namespace" --replicas=0 >/dev/null
+  kube delete pod -n "$namespace" \
+    -l "app.kubernetes.io/name=$deployment" \
+    --ignore-not-found --grace-period=0 --force --wait=true >/dev/null
+}
+
 ready_pod() {
   deployment=$1
   kube get pods -n nico-system -l "app.kubernetes.io/name=$deployment" -o json |
@@ -85,6 +111,53 @@ printf '%s\n' "$site_config" | grep -F 'allow_insecure_discovery = true' >/dev/n
   echo "NICo site config must enable insecure discovery for the local mock BMC certificates; see README.md" >&2
   exit 1
 }
+
+if [ "$mode" = activate ]; then
+  [ -f "$PREPARED_MARKER" ] || {
+    echo "NICo-local control plane was not prepared during first boot" >&2
+    echo "  expected marker: $PREPARED_MARKER" >&2
+    echo "  hint: inspect the control-plane first-boot service" >&2
+    exit 1
+  }
+
+  # Discovery remains stopped while prepare.sh registers Expected Machines.
+  # A repeated activation first removes any stale stateless pod, then creates
+  # exactly one replacement for each discovery service.
+  for deployment in nico-pxe nico-dhcp nico-bmc-proxy nico-local-dhcp-relay; do
+    quiesce_deployment nico-system "$deployment"
+  done
+  for deployment in nico-pxe nico-dhcp nico-bmc-proxy nico-local-dhcp-relay; do
+    kube scale deployment/"$deployment" -n nico-system --replicas=1 >/dev/null
+  done
+  for deployment in nico-pxe nico-dhcp nico-bmc-proxy nico-api nico-local-dhcp-relay; do
+    kube rollout status deployment/"$deployment" -n nico-system --timeout=8m
+  done
+  kube rollout status deployment/nico-rest-api -n nico-rest --timeout=8m
+
+  for deployment in nico-pxe nico-dhcp nico-bmc-proxy nico-api; do
+    pod=$(ready_pod "$deployment")
+    kube get pod "$pod" -n nico-system -o jsonpath='{.metadata.annotations.k8s\.v1\.cni\.cncf\.io/network-status}' | jq -e 'length >= 2' >/dev/null
+  done
+
+  relay_pod=$(ready_pod nico-local-dhcp-relay)
+  kube get pod "$relay_pod" -n nico-system -o jsonpath='{.metadata.annotations.k8s\.v1\.cni\.cncf\.io/network-status}' |
+    jq -e --arg admin "$NICO_LOCAL_RELAY_ADMIN_IP" --arg bmc "$NICO_LOCAL_RELAY_BMC_IP" '
+      any(.[]; .interface == "bmcadmin" and
+        any(.ips[]?; . == $admin) and
+        any(.ips[]?; . == $bmc))
+    ' >/dev/null
+
+  echo "NICo discovery is active on bmc-admin and fabric"
+  exit 0
+fi
+
+# The lab image captures these stateless deployments at zero replicas. Force
+# away any residue before changing ConfigMaps or pod templates so Kubernetes
+# cannot perform a rolling replacement while the cluster is still starting.
+for deployment in nico-api nico-pxe nico-dhcp nico-bmc-proxy; do
+  quiesce_deployment nico-system "$deployment"
+done
+quiesce_deployment nico-rest nico-rest-api
 
 # These are top-level TOML keys. Insert them immediately before the first table
 # in both compatibility copies rather than appending them inside a table.
@@ -169,7 +242,7 @@ dhcp_image=$(kube get deployment nico-dhcp -n nico-system -o jsonpath='{.spec.te
 NICO_DHCP_IMAGE=$dhcp_image
 export NICO_DHCP_IMAGE
 "$RENDER_TEMPLATE" "$example_dir/k8s/dhcp-relay.yaml" | kube apply -f -
-kube rollout restart deployment/nico-local-dhcp-relay -n nico-system >/dev/null
+quiesce_deployment nico-system nico-local-dhcp-relay
 
 update_attachment() {
   deployment=$1
@@ -202,36 +275,24 @@ api_networks=$(jq -nc \
 kube get configmap nico-dhcp-config -n nico-system -o json |
   jq '.data["kea_config.json"] |= (fromjson | .Dhcp4["interfaces-config"].interfaces = ["eth0", "bmcadmin"] | tojson)' |
   kube apply -f - >/dev/null
-kube scale deployment/nico-bmc-proxy -n nico-system --replicas=1 >/dev/null
 update_attachment nico-dhcp "$admin_dhcp"
 update_attachment nico-bmc-proxy "$admin_proxy"
 update_attachment nico-pxe "$admin_pxe"
 update_attachment nico-api "$api_networks"
-# A VM image build necessarily stops MicroK8s and can leave the pod that was
-# running at capture time recorded as Failed. Remove that inert residue before
-# the Recreate rollout so its resource reservation cannot block the new API pod.
-kube delete pod -n nico-system \
-  -l app.kubernetes.io/name=nico-api \
-  --field-selector=status.phase=Failed \
-  --ignore-not-found --wait=true >/dev/null
-kube rollout restart deployment/nico-pxe -n nico-system >/dev/null
-kube rollout restart deployment/nico-api -n nico-system >/dev/null
 
-for deployment in nico-pxe nico-dhcp nico-bmc-proxy nico-api nico-local-dhcp-relay; do
-  kube rollout status deployment/"$deployment" -n nico-system --timeout=8m
-done
+# API is needed to register Expected Machines, but the discovery-facing
+# services remain stopped until enroll.sh. Start REST only after its issuer is
+# ready so no host-side repair restart is needed.
+kube scale deployment/nico-api -n nico-system --replicas=1 >/dev/null
+kube rollout status deployment/nico-api -n nico-system --timeout=8m
+kube rollout status deployment/keycloak -n nico-rest --timeout=8m
+kube scale deployment/nico-rest-api -n nico-rest --replicas=1 >/dev/null
+kube rollout status deployment/nico-rest-api -n nico-rest --timeout=8m
 
-for deployment in nico-pxe nico-dhcp nico-bmc-proxy nico-api; do
-  pod=$(ready_pod "$deployment")
-  kube get pod "$pod" -n nico-system -o jsonpath='{.metadata.annotations.k8s\.v1\.cni\.cncf\.io/network-status}' | jq -e 'length >= 2' >/dev/null
-done
+api_pod=$(ready_pod nico-api)
+kube get pod "$api_pod" -n nico-system -o jsonpath='{.metadata.annotations.k8s\.v1\.cni\.cncf\.io/network-status}' |
+  jq -e 'length >= 2' >/dev/null
 
-relay_pod=$(ready_pod nico-local-dhcp-relay)
-kube get pod "$relay_pod" -n nico-system -o jsonpath='{.metadata.annotations.k8s\.v1\.cni\.cncf\.io/network-status}' |
-  jq -e --arg admin "$NICO_LOCAL_RELAY_ADMIN_IP" --arg bmc "$NICO_LOCAL_RELAY_BMC_IP" '
-    any(.[]; .interface == "bmcadmin" and
-      any(.ips[]?; . == $admin) and
-      any(.ips[]?; . == $bmc))
-  ' >/dev/null
-
-echo "NICo is attached to bmc-admin and fabric; the fake-DPU PXE artifacts are live"
+install -d -m 0755 "$(dirname -- "$PREPARED_MARKER")"
+: >"$PREPARED_MARKER"
+echo "NICo API and REST are ready; discovery remains stopped until enrollment"

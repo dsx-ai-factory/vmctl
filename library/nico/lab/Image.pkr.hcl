@@ -170,6 +170,11 @@ build {
   }
 
   provisioner "file" {
+    source      = "first-boot.sh"
+    destination = "/tmp/nico-local-first-boot"
+  }
+
+  provisioner "file" {
     source      = "publish-site-root.sh"
     destination = "/tmp/nico-local-publish-site-root"
   }
