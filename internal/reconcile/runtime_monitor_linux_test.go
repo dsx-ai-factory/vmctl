@@ -39,7 +39,9 @@ func TestRuntimeExitMonitorHelper(t *testing.T) {
 	if os.Getenv(runtimeExitMonitorHelper) == "" {
 		return
 	}
-	select {}
+	for {
+		time.Sleep(time.Hour)
+	}
 }
 
 func TestRuntimeExitMonitorRequestsReconciliationOnProcessSignal(t *testing.T) {
