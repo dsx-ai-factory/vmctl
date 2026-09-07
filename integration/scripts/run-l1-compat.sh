@@ -234,13 +234,13 @@ run_base() {
     failed_phase=base-version
     return 1
   fi
-  if ! tar -C "$REPOSITORY_DIR" -cf - build/bin/vm \
-      | "$VM_BINARY" --state-dir "$state_dir" shell l1 -- tar -C /home/vm -xf -; then
+  if ! stage_l1_vm_binary \
+      "$VM_BINARY" "$state_dir" "$REPOSITORY_DIR/build/bin/vm"; then
     failed_phase=payload-copy
     return 1
   fi
 
-  local -a host_setup=(/home/vm/build/bin/vm host setup --apply --user-id 1000)
+  local -a host_setup=(/usr/local/bin/vm host setup --apply --user-id 1000)
   if [[ "$base" == rocky-* ]]; then
     host_setup+=(--skip-deps)
   fi
