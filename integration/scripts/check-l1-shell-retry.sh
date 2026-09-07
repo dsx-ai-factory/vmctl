@@ -95,6 +95,28 @@ if [[ -s "$ordinary_stderr" ]]; then
   exit 1
 fi
 
+readonly staged_source="$work_root/vm"
+readonly staged_payload="$work_root/staged-vm"
+readonly staged_events="$work_root/staged-events"
+printf 'candidate-vm-binary\n' >"$staged_source"
+stage_vm() {
+  printf '%s\n' "$*" >"$staged_events"
+  cat >"$staged_payload"
+}
+if ! stage_l1_vm_binary stage_vm /state "$staged_source"; then
+  printf 'L1 candidate binary staging failed.\n' >&2
+  exit 1
+fi
+if [[ "$(<"$staged_events")" != \
+    '--state-dir /state shell l1 -- sudo install --mode=0755 /dev/stdin /usr/local/bin/vm' ]]; then
+  printf 'L1 candidate binary was not staged at the system executable path.\n' >&2
+  exit 1
+fi
+if ! cmp -s "$staged_source" "$staged_payload"; then
+  printf 'L1 candidate binary staging changed its payload.\n' >&2
+  exit 1
+fi
+
 readonly host_setup_events="$work_root/host-setup-events"
 host_setup_vm() {
   printf '%s\n' "$*" >>"$host_setup_events"
@@ -115,7 +137,7 @@ host_setup_vm() {
 
 readonly host_setup_stderr="$work_root/host-setup.stderr"
 if ! run_l1_host_setup host_setup_vm /state \
-    /home/vm/build/bin/vm host setup --apply --user-id 1000 \
+    /usr/local/bin/vm host setup --apply --user-id 1000 \
     2>"$host_setup_stderr"; then
   printf 'L1 host setup did not recover by observing its ambiguous start.\n' >&2
   exit 1
@@ -124,6 +146,10 @@ if [[ "$(grep -c ' systemd-run ' "$host_setup_events")" != 1 \
     || "$(grep -c ' systemctl show ' "$host_setup_events")" != 1 \
     || "$(grep -c ' systemctl stop ' "$host_setup_events")" != 1 ]]; then
   printf 'L1 host setup replayed a mutation or used unexpected observation calls.\n' >&2
+  exit 1
+fi
+if grep -Fq -- ' --collect ' "$host_setup_events"; then
+  printf 'L1 host setup collected its transient unit before observation.\n' >&2
   exit 1
 fi
 if [[ "$(<"$host_setup_stderr")" != \
@@ -152,7 +178,7 @@ host_setup_dbus_disconnect_vm() {
 
 readonly dbus_disconnect_stderr="$work_root/host-setup-dbus-disconnect.stderr"
 if ! run_l1_host_setup host_setup_dbus_disconnect_vm /state \
-    /home/vm/build/bin/vm host setup --apply --user-id 1000 \
+    /usr/local/bin/vm host setup --apply --user-id 1000 \
     2>"$dbus_disconnect_stderr"; then
   printf 'L1 host setup did not recover from a D-Bus start disconnect.\n' >&2
   exit 1
@@ -166,6 +192,46 @@ fi
 if [[ "$(<"$dbus_disconnect_stderr")" != \
     'L1 host setup start returned status 1; observing vm-l1-host-setup.service without replaying the command' ]]; then
   printf 'L1 host setup D-Bus disconnect emitted an unexpected warning.\n' >&2
+  exit 1
+fi
+
+: >"$host_setup_events"
+host_setup_failure_vm() {
+  printf '%s\n' "$*" >>"$host_setup_events"
+  case " $* " in
+    *' systemd-run '*) return 1 ;;
+    *' systemctl show '*)
+      printf '%s\n' \
+        'LoadState=loaded' \
+        'ActiveState=failed' \
+        'SubState=failed' \
+        'Result=exit-code' \
+        'ExecMainStatus=203'
+      ;;
+    *' journalctl '*) printf 'Permission denied\n' ;;
+    *' systemctl reset-failed '*) ;;
+    *) return 99 ;;
+  esac
+}
+
+readonly host_setup_failure_stderr="$work_root/host-setup-failure.stderr"
+set +e
+run_l1_host_setup host_setup_failure_vm /state \
+  /usr/local/bin/vm host setup --apply --skip-deps --user-id 1000 \
+  2>"$host_setup_failure_stderr"
+status=$?
+set -e
+if [[ "$status" != 1 \
+    || "$(grep -c ' systemd-run ' "$host_setup_events")" != 1 \
+    || "$(grep -c ' systemctl show ' "$host_setup_events")" != 1 \
+    || "$(grep -c ' journalctl ' "$host_setup_events")" != 1 \
+    || "$(grep -c ' systemctl reset-failed ' "$host_setup_events")" != 1 ]]; then
+  printf 'L1 failed host setup did not retain, diagnose, and clean its unit.\n' >&2
+  exit 1
+fi
+readonly expected_host_setup_failure=$'L1 host setup start returned status 1; observing vm-l1-host-setup.service without replaying the command\nL1 host setup unit failed.\n  unit: vm-l1-host-setup.service\n  active state: failed\n  substate: failed\n  result: exit-code\n  exit status: 203\nPermission denied'
+if [[ "$(<"$host_setup_failure_stderr")" != "$expected_host_setup_failure" ]]; then
+  printf 'L1 failed host setup emitted unexpected diagnostics.\n' >&2
   exit 1
 fi
 
@@ -193,7 +259,7 @@ host_setup_observation_vm() {
 
 readonly observation_stderr="$work_root/host-setup-observation.stderr"
 if ! run_l1_host_setup host_setup_observation_vm /state \
-    /home/vm/build/bin/vm host setup --apply --user-id 1000 \
+    /usr/local/bin/vm host setup --apply --user-id 1000 \
     2>"$observation_stderr"; then
   printf 'L1 host setup did not recover from a read-only observation disconnect.\n' >&2
   exit 1
@@ -229,7 +295,7 @@ host_setup_timeout_vm() {
 readonly timeout_stderr="$work_root/host-setup-timeout.stderr"
 set +e
 run_l1_host_setup host_setup_timeout_vm /state \
-  /home/vm/build/bin/vm host setup --apply --user-id 1000 \
+  /usr/local/bin/vm host setup --apply --user-id 1000 \
   2>"$timeout_stderr"
 status=$?
 set -e

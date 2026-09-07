@@ -33,11 +33,8 @@ usermod --append --groups kvm vm
 install -d -m 0755 /usr/local/libexec
 install -m 0755 /tmp/vm-integration-first-boot \
   /usr/local/libexec/vm-first-boot
-install -m 0644 /tmp/vm-vsock-ssh.service \
-  /etc/systemd/system/vm-vsock-ssh.service
 printf '%s\n' vhost_vsock \
   >/etc/modules-load.d/vm-integration.conf
-systemctl enable vm-vsock-ssh.service
 loginctl enable-linger vm
 
 cloud-init clean --logs

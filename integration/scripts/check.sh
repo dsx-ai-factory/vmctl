@@ -221,9 +221,11 @@ done
 
 for file in \
     "$INTEGRATION_DIR/bases/ubuntu-26.04/Image.pkr.hcl" \
-    "$INTEGRATION_DIR/bases/ubuntu-26.04/provision.sh"; do
+    "$INTEGRATION_DIR/bases/ubuntu-26.04/provision.sh" \
+    "$INTEGRATION_DIR/bases/rocky-10.2/Image.pkr.hcl" \
+    "$INTEGRATION_DIR/bases/rocky-10.2/provision.sh"; do
   if grep -Eq 'vm-vsock-ssh|VSOCK-LISTEN:22' "$file"; then
-    printf 'Ubuntu 26.04 configures a second AF_VSOCK SSH listener: %s\n' \
+    printf 'Native-vsock L1 image configures a second AF_VSOCK SSH listener: %s\n' \
       "$file" >&2
     exit 1
   fi
@@ -279,6 +281,8 @@ fi
 
 for contract in \
     'host setup --apply --user-id 1000' \
+    'stage_l1_vm_binary' \
+    '/usr/local/bin/vm host setup' \
     'run_l1_host_setup' \
     'readonly ACCELERATION="$(host_acceleration)"' \
     '--acceleration "$ACCELERATION"' \
