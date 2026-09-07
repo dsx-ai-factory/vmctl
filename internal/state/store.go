@@ -90,6 +90,30 @@ func checkMachineConflicts(machine domain.Machine, existing []domain.Machine, ex
 			macs[nic.MAC] = struct{}{}
 		}
 	}
+	volumes := make(map[string]struct{}, len(machine.Volumes))
+	for _, attachment := range machine.Volumes {
+		if attachment.VolumeID == "" {
+			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "volume attachment is invalid", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "missing field", Value: "volume ID"}}}
+		}
+		if _, duplicate := volumes[attachment.VolumeID]; duplicate {
+			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "volume is attached more than once", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "volume", Value: attachment.Name}}, Hint: "attach each volume only once"}
+		}
+		volumes[attachment.VolumeID] = struct{}{}
+		for _, other := range existing {
+			if other.ID == excludeID {
+				continue
+			}
+			for _, occupied := range other.Volumes {
+				if occupied.VolumeID == attachment.VolumeID {
+					return &diagnostic.Error{
+						Code: diagnostic.CodeConflict, Summary: "volume is already attached to a machine",
+						Fields: []diagnostic.Field{{Label: "volume", Value: attachment.Name}, {Label: "existing machine", Value: other.Name}},
+						Hint:   "destroy the existing machine before attaching the volume", Cause: ErrVolumeInUse,
+					}
+				}
+			}
+		}
+	}
 	for _, current := range existing {
 		if current.ID == excludeID {
 			continue

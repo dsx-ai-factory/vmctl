@@ -33,6 +33,31 @@ func TestCommandBuildsHardwareAndCloudInitContract(t *testing.T) {
 	}
 }
 
+func TestCommandAttachesRawVolumesWithStableIdentityAndAccessMode(t *testing.T) {
+	request := StartRequest{
+		Name: "node", Architecture: "x86_64", CPUs: 2, MemoryMiB: 1024,
+		Volumes: []Volume{
+			{Path: "/state/volumes/one/disk.raw", Serial: "11111111111111111111"},
+			{Path: "/state/volumes/two/disk.raw", Serial: "22222222222222222222", ReadOnly: true},
+		},
+	}
+	_, args, err := commandForHost(request, Runtime{}, "amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, " ")
+	for _, want := range []string{
+		"-drive file=/state/volumes/one/disk.raw,if=none,id=vm-volume-0,format=raw",
+		"virtio-blk-pci,id=vm-volume-device-0,drive=vm-volume-0,serial=11111111111111111111",
+		"-drive file=/state/volumes/two/disk.raw,if=none,id=vm-volume-1,format=raw,readonly=on",
+		"virtio-blk-pci,id=vm-volume-device-1,drive=vm-volume-1,serial=22222222222222222222",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("QEMU args missing %q: %s", want, joined)
+		}
+	}
+}
+
 func TestCommandSelectsAccelerationForHostAndGuestArchitectures(t *testing.T) {
 	tests := []struct {
 		name             string

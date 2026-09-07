@@ -69,6 +69,7 @@ type Runtime struct {
 	Machines   MachineService
 	Images     ImageService
 	Networks   NetworkService
+	Volumes    VolumeService
 	Pairing    PairingService
 	Stacks     StackService
 	Host       HostService

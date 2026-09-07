@@ -87,6 +87,10 @@ func (c Config) ImageFor(vm VMConfig) string {
 	return vm.Image
 }
 
+func VolumeName(stackName, localName string) string {
+	return stackName + "/" + localName
+}
+
 func SortedKeys[V any](items map[string]V) []string {
 	keys := make([]string, 0, len(items))
 	for key := range items {

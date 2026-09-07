@@ -35,6 +35,7 @@ func TestVMConfigFieldsDeclareStackDiffEffect(t *testing.T) {
 		"MemoryMiB": stackDiffRestart,
 		"NICs":      stackDiffReconcile,
 		"Firmware":  stackDiffRecreate,
+		"Volumes":   stackDiffRecreate,
 		"WaitReady": stackDiffNone,
 	} {
 		definition, ok := typeOfConfig.FieldByName(field)
@@ -286,7 +287,7 @@ func TestLoadStackFormatVersionCompatibility(t *testing.T) {
 				if !strings.Contains(err.Error(), `problem: field "version" must be a string`) {
 					t.Fatalf("Load() error = %v", err)
 				}
-			} else if !strings.Contains(err.Error(), "stack format version") || !strings.Contains(err.Error(), `supported versions are "0.1", "0.2", and "0.3"`) {
+			} else if !strings.Contains(err.Error(), "stack format version") || !strings.Contains(err.Error(), `supported versions are "0.1", "0.2", "0.3", and "0.4"`) {
 				t.Fatalf("Load() error = %v", err)
 			}
 		})
@@ -299,6 +300,7 @@ func TestLoadAcceleratorIsSupportedWithoutAFormatVersionBump(t *testing.T) {
 		"0.1":         "version: \"0.1\"\n",
 		"0.2":         "version: \"0.2\"\n",
 		"0.3":         "version: \"0.3\"\n",
+		"0.4":         "version: \"0.4\"\n",
 	}
 	for name, prefix := range versions {
 		t.Run(name, func(t *testing.T) {
@@ -341,7 +343,7 @@ func TestLoadAcceleratorDefaultsToAutoAndRejectsInvalidValues(t *testing.T) {
 
 func TestMarshalRejectsUnsupportedStackFormatVersion(t *testing.T) {
 	_, err := Marshal(Config{Version: "2"})
-	if err == nil || err.Error() != `stack format version "2" is unsupported; supported versions are "0.1", "0.2", and "0.3"` {
+	if err == nil || err.Error() != `stack format version "2" is unsupported; supported versions are "0.1", "0.2", "0.3", and "0.4"` {
 		t.Fatalf("Marshal() error = %v", err)
 	}
 }
@@ -404,6 +406,59 @@ func TestLoadStackFormatV3RejectsInvalidManagedNetworkLinks(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			if _, err := Load(writeConfig(t, data)); err == nil {
 				t.Fatal("Load() succeeded, want managed-link validation error")
+			}
+		})
+	}
+}
+
+func TestLoadStackFormatV4NormalizesNamedBlockVolumes(t *testing.T) {
+	path := writeConfig(t, `version: "0.4"
+name: demo
+volumes:
+  data:
+    size: 40GiB
+vms:
+  node:
+    image: demo/node
+    volumes:
+      - source: data
+        read_only: true
+`)
+	config, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.Version != FormatVersionV4 || config.Volumes["data"].SizeBytes != 40<<30 {
+		t.Fatalf("normalized volumes = %#v", config.Volumes)
+	}
+	attachments := config.VMs["node"].Volumes
+	if len(attachments) != 1 || attachments[0].Source != "data" || !attachments[0].ReadOnly {
+		t.Fatalf("normalized attachments = %#v", attachments)
+	}
+	normalized, err := Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`version: "0.4"`, "volumes:\n    data:\n        size: 40GiB", "        volumes:\n            - source: data\n              read_only: true"} {
+		if !strings.Contains(string(normalized), want) {
+			t.Fatalf("normalized config missing %q:\n%s", want, normalized)
+		}
+	}
+}
+
+func TestLoadStackFormatV4RejectsInvalidNamedBlockVolumes(t *testing.T) {
+	for name, data := range map[string]string{
+		"old format":         "version: \"0.3\"\nvolumes:\n  data: {size: 1GiB}\n",
+		"missing size":       "version: \"0.4\"\nvolumes:\n  data: {}\n",
+		"numeric size":       "version: \"0.4\"\nvolumes:\n  data: {size: 1}\n",
+		"ambiguous unit":     "version: \"0.4\"\nvolumes:\n  data: {size: 1GB}\n",
+		"unknown source":     "version: \"0.4\"\nvms:\n  node: {image: base, volumes: [{source: missing}]}\n",
+		"repeated source":    "version: \"0.4\"\nvolumes:\n  data: {size: 1GiB}\nvms:\n  one: {image: base, volumes: [{source: data}]}\n  two: {image: base, volumes: [{source: data}]}\n",
+		"invalid local name": "version: \"0.4\"\nvolumes:\n  nested/data: {size: 1GiB}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := Load(writeConfig(t, data)); err == nil {
+				t.Fatal("Load() succeeded, want volume validation error")
 			}
 		})
 	}

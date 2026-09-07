@@ -6,10 +6,12 @@ package state
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 
 	"github.com/nvidia-dev/vmctl/internal/acceleration"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/identifier"
 )
 
 func insertMachine(ctx context.Context, r sqlRunner, machine domain.Machine) error {
@@ -64,6 +66,9 @@ func syncMachineChildren(ctx context.Context, r sqlRunner, machine domain.Machin
 	if err := syncMachineNICs(ctx, r, machine); err != nil {
 		return err
 	}
+	if err := syncMachineVolumes(ctx, r, machine); err != nil {
+		return err
+	}
 	if err := syncMachinePublications(ctx, r, machine); err != nil {
 		return err
 	}
@@ -77,6 +82,36 @@ func syncMachineChildren(ctx context.Context, r sqlRunner, machine domain.Machin
 		return err
 	}
 	return syncMachineObservations(ctx, r, machine)
+}
+
+func syncMachineVolumes(ctx context.Context, r sqlRunner, machine domain.Machine) error {
+	if _, err := r.ExecContext(ctx, `DELETE FROM machine_volume_attachments WHERE machine_id = ?`, machine.ID); err != nil {
+		return err
+	}
+	for ordinal, attachment := range machine.Volumes {
+		if attachment.VolumeID == "" {
+			return fmt.Errorf("machine %q has a volume attachment without an ID", machine.Name)
+		}
+		var name, path, phase string
+		if err := r.QueryRowContext(ctx, `SELECT name, path, phase FROM volumes WHERE id = ?`, attachment.VolumeID).Scan(&name, &path, &phase); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("machine %q volume %q: %w", machine.Name, attachment.VolumeID, identifier.ErrNotFound)
+			}
+			return fmt.Errorf("inspect volume for machine %q: %w", machine.Name, err)
+		}
+		if phase != string(domain.VolumeReady) {
+			return fmt.Errorf("machine %q volume %q is not ready", machine.Name, name)
+		}
+		if attachment.Name != "" && attachment.Name != name || attachment.Path != "" && attachment.Path != path {
+			return fmt.Errorf("machine %q volume %q metadata changed", machine.Name, name)
+		}
+		if _, err := r.ExecContext(ctx, `INSERT INTO machine_volume_attachments
+(machine_id, volume_id, ordinal, read_only) VALUES (?, ?, ?, ?)`,
+			machine.ID, attachment.VolumeID, ordinal, boolInt(attachment.ReadOnly)); err != nil {
+			return fmt.Errorf("attach volume %q to machine %q: %w", name, machine.Name, err)
+		}
+	}
+	return nil
 }
 
 func syncMachineRestart(ctx context.Context, r sqlRunner, machine domain.Machine) error {

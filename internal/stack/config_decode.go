@@ -17,6 +17,7 @@ import (
 
 	"github.com/nvidia-dev/vmctl/internal/acceleration"
 	"github.com/nvidia-dev/vmctl/internal/architecture"
+	vmvolume "github.com/nvidia-dev/vmctl/internal/volume"
 	"gopkg.in/yaml.v3"
 )
 
@@ -97,6 +98,13 @@ func decode(abs string, data []byte) (Config, error) {
 			network.MTU = 1500
 		}
 		config.Networks[name] = network
+	}
+	for name, configured := range config.Volumes {
+		configured.SizeBytes, err = vmvolume.ParseSize(configured.Size)
+		if err != nil {
+			return Config{}, fmt.Errorf("volume %q: %w", name, err)
+		}
+		config.Volumes[name] = configured
 	}
 	for name, vm := range config.VMs {
 		if vm.ImageBuild != nil {
@@ -198,11 +206,11 @@ func declaredStackVersion(document *yaml.Node) (string, bool, error) {
 }
 
 func supportedFormatVersion(version string) bool {
-	return version == FormatVersion || version == FormatVersionV2 || version == FormatVersionV3
+	return version == FormatVersion || version == FormatVersionV2 || version == FormatVersionV3 || version == FormatVersionV4
 }
 
 func supportedFormatVersionsDescription() string {
-	return fmt.Sprintf("%q, %q, and %q", FormatVersion, FormatVersionV2, FormatVersionV3)
+	return fmt.Sprintf("%q, %q, %q, and %q", FormatVersion, FormatVersionV2, FormatVersionV3, FormatVersionV4)
 }
 
 func resolvePath(base, path string) string {
@@ -296,7 +304,7 @@ func validateNetworkLinkMappings(document *yaml.Node) error {
 
 func rejectCoercedStrings(node *yaml.Node) error {
 	stringFields := map[string]bool{
-		"name": true, "tag": true, "path": true,
+		"name": true, "tag": true, "path": true, "size": true, "source": true,
 		"build": true, "image": true, "network": true, "interface": true,
 		"ip": true, "mac": true, "arch": true, "accelerator": true, "cpu_model": true, "nic_model": true, "manufacturer": true, "product": true, "serial": true, "firmware": true, "ready_timeout": true, "segment": true, "power_target": true,
 	}

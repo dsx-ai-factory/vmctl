@@ -28,8 +28,8 @@ func (c Config) Validate() error {
 	if strings.TrimSpace(c.Name) == "" {
 		return errors.New("stack name must not be empty")
 	}
-	if len(c.Images) == 0 && len(c.Networks) == 0 && len(c.VMs) == 0 {
-		return errors.New("stack must define at least one image, network, or VM")
+	if len(c.Images) == 0 && len(c.Networks) == 0 && len(c.Volumes) == 0 && len(c.VMs) == 0 {
+		return errors.New("stack must define at least one image, network, volume, or VM")
 	}
 	if version != FormatVersion && len(c.Images) != 0 {
 		return fmt.Errorf("stack format %s does not support top-level images; declare builds under each VM image", version)
@@ -54,7 +54,7 @@ func (c Config) Validate() error {
 		if network.Link == nil {
 			continue
 		}
-		if version != FormatVersionV3 {
+		if version != FormatVersionV3 && version != FormatVersionV4 {
 			return fmt.Errorf("network %q link requires stack format 0.3", name)
 		}
 		if network.External {
@@ -69,8 +69,21 @@ func (c Config) Validate() error {
 		}
 		linkOwners[iface] = name
 	}
+	if len(c.Volumes) != 0 && version != FormatVersionV4 {
+		return fmt.Errorf("top-level volumes require stack format 0.4")
+	}
+	for _, name := range SortedKeys(c.Volumes) {
+		configured := c.Volumes[name]
+		if strings.TrimSpace(name) == "" || strings.Contains(name, "/") {
+			return fmt.Errorf("volume name %q must be a non-empty local name without '/'", name)
+		}
+		if _, err := configured.sizeInBytes(); err != nil {
+			return fmt.Errorf("volume %q: %w", name, err)
+		}
+	}
 	published := make(map[string]string)
 	powerOwners := make(map[string]string)
+	volumeOwners := make(map[string]string)
 	builds := make(map[string]ImageBuildDefinition)
 	buildOwners := make(map[string]string)
 	for _, name := range SortedKeys(c.VMs) {
@@ -106,6 +119,21 @@ func (c Config) Validate() error {
 		}
 		if vm.SMBIOS != nil && vm.SMBIOS.Manufacturer == "" && vm.SMBIOS.Product == "" && vm.SMBIOS.Serial == "" {
 			return fmt.Errorf("VM %q smbios must set at least one of manufacturer, product, or serial", name)
+		}
+		if len(vm.Volumes) != 0 && version != FormatVersionV4 {
+			return fmt.Errorf("VM %q volumes require stack format 0.4", name)
+		}
+		for _, attachment := range vm.Volumes {
+			if strings.TrimSpace(attachment.Source) == "" {
+				return fmt.Errorf("VM %q has a volume without a source", name)
+			}
+			if _, exists := c.Volumes[attachment.Source]; !exists {
+				return fmt.Errorf("VM %q references unknown volume %q", name, attachment.Source)
+			}
+			if owner, exists := volumeOwners[attachment.Source]; exists {
+				return fmt.Errorf("VM %q and VM %q both attach volume %q", owner, name, attachment.Source)
+			}
+			volumeOwners[attachment.Source] = name
 		}
 		if _, err := architecture.Selection(vm.Arch); err != nil {
 			return fmt.Errorf("VM %q architecture: %w", name, err)

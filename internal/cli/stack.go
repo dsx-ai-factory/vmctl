@@ -26,6 +26,7 @@ type stackOptions struct {
 	noCache       bool
 	force         bool
 	removeOrphans bool
+	removeVolumes bool
 	checkHealth   bool
 	quiet         bool
 	checkTimeout  time.Duration
@@ -91,10 +92,10 @@ func (c *CLI) stack(ctx context.Context, args []string, options stackOptions) in
 	case "inspect":
 		return c.stackInspect(ctx, positionals[0])
 	case "rm":
-		return c.stackDownRegistered(ctx, positionals[0], options.force)
+		return c.stackDownRegistered(ctx, positionals[0], options.force, options.removeVolumes)
 	case "down":
 		if len(positionals) == 1 {
-			return c.stackDownRegistered(ctx, positionals[0], options.force)
+			return c.stackDownRegistered(ctx, positionals[0], options.force, options.removeVolumes)
 		}
 	}
 	config, err := vmstack.Load(options.file)
@@ -124,7 +125,7 @@ func (c *CLI) stack(ctx context.Context, args []string, options stackOptions) in
 	case "stop":
 		return c.stackStop(ctx, config, positionals)
 	case "down":
-		return c.stackDown(ctx, config, options.force, options.removeOrphans)
+		return c.stackDown(ctx, config, options.force, options.removeOrphans, options.removeVolumes)
 	}
 	return 2
 }
@@ -139,14 +140,14 @@ func (c *CLI) stackList(ctx context.Context) int {
 		return c.fail(err)
 	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
-	c.printTable(w, "NAME\tMANIFEST\tSTATUS\tVMS\tNETWORKS")
+	c.printTable(w, "NAME\tMANIFEST\tSTATUS\tVMS\tNETWORKS\tVOLUMES")
 	for _, deployment := range response.Stacks {
 		source := deployment.Registration.Source
 		if source == "" {
 			source = "-"
 		}
-		c.printTablef(w, "%s\t%s\t%s\t%d\t%d\n", oneLine(deployment.Registration.Name), oneLine(source),
-			c.stackManifestStatus(deployment), len(deployment.Machines), len(deployment.Networks))
+		c.printTablef(w, "%s\t%s\t%s\t%d\t%d\t%d\n", oneLine(deployment.Registration.Name), oneLine(source),
+			c.stackManifestStatus(deployment), len(deployment.Machines), len(deployment.Networks), len(deployment.Volumes))
 	}
 	if err := w.Flush(); err != nil {
 		return c.fail(err)
@@ -182,9 +183,16 @@ func (c *CLI) stackInspect(ctx context.Context, name string) int {
 	if len(networks) == 0 {
 		networks = append(networks, "-")
 	}
+	volumes := make([]string, 0, len(deployment.Volumes))
+	for _, volume := range deployment.Volumes {
+		volumes = append(volumes, oneLine(volume.Name))
+	}
+	if len(volumes) == 0 {
+		volumes = append(volumes, "-")
+	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
-	c.printTablef(w, "NAME\t%s\nMANIFEST\t%s\nSTATUS\t%s\nMACHINES\t%s\nNETWORKS\t%s\n",
-		oneLine(deployment.Registration.Name), oneLine(source), c.stackManifestStatus(deployment), strings.Join(machines, ", "), strings.Join(networks, ", "))
+	c.printTablef(w, "NAME\t%s\nMANIFEST\t%s\nSTATUS\t%s\nMACHINES\t%s\nNETWORKS\t%s\nVOLUMES\t%s\n",
+		oneLine(deployment.Registration.Name), oneLine(source), c.stackManifestStatus(deployment), strings.Join(machines, ", "), strings.Join(networks, ", "), strings.Join(volumes, ", "))
 	if err := w.Flush(); err != nil {
 		return c.fail(err)
 	}
@@ -231,12 +239,12 @@ func inspectStackManifestStatus(deployment vmstack.Deployment) (string, error) {
 	return "current", nil
 }
 
-func (c *CLI) stackDownRegistered(ctx context.Context, name string, force bool) int {
+func (c *CLI) stackDownRegistered(ctx context.Context, name string, force, volumes bool) int {
 	service := c.stackApplicationService()
 	if service.DownRegistered == nil {
 		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "named stack destruction capability is unavailable"})
 	}
-	response, err := service.DownRegistered(ctx, app.StackTargetRequest{Name: name, Force: force})
+	response, err := service.DownRegistered(ctx, app.StackTargetRequest{Name: name, Force: force, Volumes: volumes})
 	if err != nil {
 		return c.fail(err)
 	}
@@ -396,13 +404,13 @@ func (c *CLI) stackStop(ctx context.Context, config vmstack.Config, selected []s
 	return 0
 }
 
-func (c *CLI) stackDown(ctx context.Context, config vmstack.Config, force, removeOrphans bool) int {
+func (c *CLI) stackDown(ctx context.Context, config vmstack.Config, force, removeOrphans, removeVolumes bool) int {
 	service := c.stackApplicationService()
 	if service.Down == nil {
 		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stack down capability is unavailable"})
 	}
 	response, err := service.Down(ctx, config, vmstack.DownOptions{
-		Force: force, RemoveOrphans: removeOrphans, Source: config.Source,
+		Force: force, RemoveOrphans: removeOrphans, RemoveVolumes: removeVolumes, Source: config.Source,
 	})
 	if err != nil {
 		return c.fail(err)

@@ -670,8 +670,8 @@ func TestStoreRejectsFutureDatabaseSchema(t *testing.T) {
 	_, err = MustNew(dir).List(t.Context())
 	want := "state database schema is newer than this vm version\n" +
 		"  source: " + filepath.Join(dir, databaseName) + "\n" +
-		"  database version: 33\n" +
-		"  supported version: 32\n" +
+		"  database version: 34\n" +
+		"  supported version: 33\n" +
 		"  hint: use a compatible newer vm version or restore the matching pre-migration backup while the daemon is stopped"
 	if err == nil || err.Error() != want {
 		t.Fatalf("List() error = %q, want %q", err, want)
@@ -691,7 +691,7 @@ func TestFreshStoreRunsEmbeddedMigrations(t *testing.T) {
 	if version != latestSchemaVersion {
 		t.Fatalf("migration version = %d, want %d", version, latestSchemaVersion)
 	}
-	for _, table := range []string{"machine_nics", "machine_runtime_nics", "machine_restarts", "network_exports", "network_links", "machine_port_publications", "machine_environment", "image_artifacts", "image_versions", "image_tags", "network_pairs", "network_pair_segments", "power_bindings", "stack_registrations"} {
+	for _, table := range []string{"machine_nics", "machine_runtime_nics", "machine_restarts", "network_exports", "network_links", "machine_port_publications", "machine_environment", "image_artifacts", "image_versions", "image_tags", "network_pairs", "network_pair_segments", "power_bindings", "stack_registrations", "volumes", "machine_volume_attachments"} {
 		var exists int
 		if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&exists); err != nil {
 			t.Fatal(err)
@@ -716,7 +716,15 @@ func TestMigrationReservesPendingNetworkBootForExistingRestart(t *testing.T) {
 		ID: "machine-id", Name: "node", Arch: "x86_64", MaxNICSlots: domain.DefaultMaxNICSlots,
 		State: domain.MachineRunning, PendingBootOnceNetwork: true,
 	}
-	if err := insertMachine(t.Context(), database, machine); err != nil {
+	if _, err := database.ExecContext(t.Context(), `INSERT INTO machines (`+machineColumns+`) VALUES (
+?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		machine.ID, machine.Name, machine.Image, nil, machine.BackingImageHash,
+		machine.DiskPath, machine.Arch, machine.MachineType, machine.CPUModel,
+		machine.SMBIOSManufacturer, machine.SMBIOSProduct, machine.SMBIOSSerial,
+		machine.NICModel, machine.Firmware, machine.CPUs, machine.MemoryMiB,
+		boolInt(machine.AllowEgress), boolInt(machine.BootOnceNetwork), boolInt(machine.PendingBootOnceNetwork),
+		machine.VsockCID, machine.SSHUser, string(machine.State), formatTime(machine.CreatedAt), machine.Stack,
+		machine.ConfigDrivePath, machine.MaxNICSlots); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := database.Exec(`INSERT INTO machine_restarts (machine_id, force, accelerator) VALUES (?, ?, ?)`,

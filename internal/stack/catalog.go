@@ -20,6 +20,7 @@ type Deployment struct {
 	Registered   bool                     `json:"registered"`
 	Machines     []domain.Machine         `json:"machines"`
 	Networks     []domain.Network         `json:"networks"`
+	Volumes      []domain.Volume          `json:"volumes"`
 }
 
 func (s StackService) ListDeployments(ctx context.Context) ([]Deployment, error) {
@@ -35,6 +36,10 @@ func (s StackService) ListDeployments(ctx context.Context) ([]Deployment, error)
 		return nil, err
 	}
 	networks, err := s.Store.ListNetworks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	volumes, err := s.Store.ListVolumes(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -65,6 +70,12 @@ func (s StackService) ListDeployments(ctx context.Context) ([]Deployment, error)
 			deployment.Networks = append(deployment.Networks, network)
 		}
 	}
+	for _, volume := range volumes {
+		if volume.Stack != "" {
+			deployment := ensure(volume.Stack)
+			deployment.Volumes = append(deployment.Volumes, volume)
+		}
+	}
 
 	names := make([]string, 0, len(byName))
 	for name := range byName {
@@ -76,6 +87,7 @@ func (s StackService) ListDeployments(ctx context.Context) ([]Deployment, error)
 		deployment := byName[name]
 		sort.Slice(deployment.Machines, func(i, j int) bool { return deployment.Machines[i].Name < deployment.Machines[j].Name })
 		sort.Slice(deployment.Networks, func(i, j int) bool { return deployment.Networks[i].Name < deployment.Networks[j].Name })
+		sort.Slice(deployment.Volumes, func(i, j int) bool { return deployment.Volumes[i].Name < deployment.Volumes[j].Name })
 		result = append(result, *deployment)
 	}
 	return result, nil

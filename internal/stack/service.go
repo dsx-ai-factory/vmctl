@@ -16,6 +16,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/identifier"
 	"github.com/nvidia-dev/vmctl/internal/machinespec"
 	vmnetwork "github.com/nvidia-dev/vmctl/internal/network"
+	vmvolume "github.com/nvidia-dev/vmctl/internal/volume"
 )
 
 var ErrStackChanged = errors.New("stack changed during operation")
@@ -26,6 +27,8 @@ type Store interface {
 	ResolveNetwork(context.Context, string) (domain.Network, error)
 	List(context.Context) ([]domain.Machine, error)
 	ListNetworks(context.Context) ([]domain.Network, error)
+	ListVolumes(context.Context) ([]domain.Volume, error)
+	ResolveVolume(context.Context, string) (domain.Volume, error)
 	ListStackRegistrations(context.Context) ([]domain.StackRegistration, error)
 	StackRegistration(context.Context, string) (domain.StackRegistration, error)
 	UpsertStackRegistration(context.Context, domain.StackRegistration) error
@@ -54,6 +57,8 @@ type Runtime interface {
 	KillMachine(context.Context, string) (domain.Machine, error)
 	DestroyMachine(context.Context, string) (domain.Machine, error)
 	DestroyNetwork(context.Context, domain.Network, DownOptions) error
+	EnsureVolume(context.Context, domain.Volume) (domain.Volume, error)
+	DestroyVolume(context.Context, string) (domain.Volume, error)
 	InspectNetworkExports(context.Context, Config) error
 }
 
@@ -69,13 +74,16 @@ func NewStackService(store Store, runtime Runtime) StackService {
 }
 
 type UpTargets struct {
-	valid      bool
-	stackName  string
-	networks   map[string]domain.Network
-	networkNew map[string]bool
-	links      map[string]NetworkLinkTarget
-	linkChecks map[string]*domain.NetworkLink
-	machines   map[string]MachineTarget
+	valid        bool
+	stackName    string
+	networks     map[string]domain.Network
+	networkNew   map[string]bool
+	links        map[string]NetworkLinkTarget
+	linkChecks   map[string]*domain.NetworkLink
+	volumes      map[string]domain.Volume
+	volumeNew    map[string]bool
+	volumeEnsure map[string]bool
+	machines     map[string]MachineTarget
 }
 
 type NetworkLinkTarget struct {
@@ -106,12 +114,18 @@ func (t UpTargets) Machine(name string) (MachineTarget, bool) {
 	return target, true
 }
 
+func (t UpTargets) Volume(name string) (domain.Volume, bool) {
+	volume, ok := t.volumes[name]
+	return volume, ok
+}
+
 type ResolvedMachine struct {
 	Spec         machinespec.ResolvedMachineSpec
 	Image        domain.Image
 	Accelerator  acceleration.Policy
 	WaitReady    bool
 	ReadyTimeout string
+	Volumes      []domain.VolumeAttachment
 }
 
 type MachineResources struct {
@@ -139,6 +153,7 @@ func (e *GuestRestartRequiredError) Error() string {
 type DownOptions struct {
 	Force           bool
 	RemoveOrphans   bool
+	RemoveVolumes   bool
 	Source          string
 	RegisteredStack string
 	machineOrder    []string
@@ -166,7 +181,56 @@ func (s StackService) ResolveUp(ctx context.Context, config Config) (UpTargets, 
 		valid: true, stackName: config.Name,
 		networks: make(map[string]domain.Network), networkNew: make(map[string]bool),
 		links: make(map[string]NetworkLinkTarget), linkChecks: make(map[string]*domain.NetworkLink),
+		volumes: make(map[string]domain.Volume), volumeNew: make(map[string]bool), volumeEnsure: make(map[string]bool),
 		machines: make(map[string]MachineTarget),
+	}
+	volumes, err := s.Store.ListVolumes(ctx)
+	if err != nil {
+		return UpTargets{}, err
+	}
+	volumesByName := make(map[string]domain.Volume, len(volumes))
+	for _, volume := range volumes {
+		volumesByName[volume.Name] = volume
+	}
+	for _, localName := range SortedKeys(config.Volumes) {
+		configured := config.Volumes[localName]
+		sizeBytes, err := configured.sizeInBytes()
+		if err != nil {
+			return UpTargets{}, fmt.Errorf("volume %q: %w", localName, err)
+		}
+		name := VolumeName(config.Name, localName)
+		if existing, ok := volumesByName[name]; ok {
+			if existing.Stack != config.Name {
+				return UpTargets{}, adoptionError("volume", name, existing.Stack, config.Name)
+			}
+			if existing.SizeBytes != sizeBytes {
+				return UpTargets{}, &diagnostic.Error{
+					Code: diagnostic.CodeConflict, Summary: "stack volume size changed",
+					Fields: []diagnostic.Field{{Label: "volume", Value: name}, {Label: "saved size", Value: fmt.Sprintf("%d bytes", existing.SizeBytes)}, {Label: "requested size", Value: fmt.Sprintf("%d bytes", sizeBytes)}},
+					Hint:   "restore the declared size or explicitly remove and recreate the volume",
+				}
+			}
+			if existing.Phase == domain.VolumeDeleting {
+				return UpTargets{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "stack volume deletion is in progress", Fields: []diagnostic.Field{{Label: "volume", Value: name}}, Hint: "finish deleting the volume before retrying stack up"}
+			}
+			targets.volumes[localName] = existing
+			targets.volumeEnsure[localName] = true
+			continue
+		}
+		id, err := newID()
+		if err != nil {
+			return UpTargets{}, err
+		}
+		path, err := vmvolume.Path(s.Store.Dir(), id)
+		if err != nil {
+			return UpTargets{}, err
+		}
+		targets.volumes[localName] = domain.Volume{
+			ID: id, Name: name, Path: path, SizeBytes: sizeBytes, Phase: domain.VolumeCreating,
+			Stack: config.Name, CreatedAt: now().UTC(),
+		}
+		targets.volumeNew[localName] = true
+		targets.volumeEnsure[localName] = true
 	}
 	links, err := s.Store.ListNetworkLinks(ctx)
 	if err != nil {
