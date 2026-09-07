@@ -103,6 +103,16 @@ l1_now_seconds() {
   printf '%d\n' "$SECONDS"
 }
 
+stage_l1_vm_binary() {
+  if [[ "$#" != 3 ]]; then
+    printf 'L1 binary staging requires a vm binary, state directory, and source binary.\n' >&2
+    return 1
+  fi
+  local vm_binary=$1 state_dir=$2 source_binary=$3
+  "$vm_binary" --state-dir "$state_dir" shell l1 -- \
+    sudo install --mode=0755 /dev/stdin /usr/local/bin/vm <"$source_binary"
+}
+
 run_l1_host_setup() {
   if [[ "$#" -lt 3 ]]; then
     printf 'L1 host setup requires a vm binary, state directory, and command.\n' >&2
@@ -118,7 +128,6 @@ run_l1_host_setup() {
   local start_status=0
   if "${shell_command[@]}" sudo systemd-run \
       --quiet \
-      --collect \
       --unit="$L1_HOST_SETUP_UNIT" \
       --property=Type=oneshot \
       --property=RemainAfterExit=yes \
@@ -204,7 +213,17 @@ run_l1_host_setup() {
         "${sub_state:-unknown}" "${result:-unknown}" \
         "${main_status:-unknown}" >&2
       "${shell_command[@]}" sudo journalctl \
-        --quiet --no-pager --output=cat --unit="$L1_HOST_SETUP_UNIT" -n 200 >&2 || true
+        --quiet --no-pager --output=cat --unit="$L1_HOST_SETUP_UNIT" -n 200 >&2 || {
+          status=$?
+          printf 'warning: L1 host setup journal could not be read (status %d).\n' \
+            "$status" >&2
+        }
+      "${shell_command[@]}" sudo systemctl reset-failed \
+        "$L1_HOST_SETUP_UNIT" >/dev/null 2>&1 || {
+          status=$?
+          printf 'warning: L1 host setup unit could not be reset (status %d).\n' \
+            "$status" >&2
+        }
       return 1
     fi
     if [[ "$active_state" == activating \
