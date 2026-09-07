@@ -6,7 +6,6 @@ set -eu
 
 state_dir=/var/lib/nico-local/dpf-compatibility
 admin_interface=nico-vm-admin
-control_plane_link_local=fe80::ff:fe00:1
 redfish_chain=NICO_LOCAL_DPF_REDFISH
 
 for _attempt in $(seq 1 90); do
@@ -22,7 +21,6 @@ ip link show dev "$admin_interface" >/dev/null 2>&1 || {
 
 install -d -m 0700 "$state_dir"
 ip address replace 192.168.50.250/24 dev "$admin_interface"
-ip -6 address replace "$control_plane_link_local/64" dev "$admin_interface"
 
 create_certificate() {
   name=$1
@@ -53,9 +51,7 @@ fi
 
 neighbor_address() {
   target_mac=$1
-  # Both the DPU BMC and DPU OS advertise the same modeled MAC on IPv4 and
-  # IPv6.  The DNAT rule below is an IPv4 rule, so do not let a link-local
-  # IPv6 neighbor win simply because it appears first in the neighbor table.
+  # The DNAT rule below is IPv4, so resolve only an IPv4 neighbor for the BMC.
   if ! neighbors=$(ip -4 neigh show dev "$admin_interface"); then
     echo "could not read NICo DPF Redfish neighbors on $admin_interface" >&2
     return 1

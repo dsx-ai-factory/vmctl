@@ -6,111 +6,101 @@ set -euo pipefail
 
 test_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 example_dir=$(cd -- "$test_dir/../.." && pwd)
-receiver=$example_dir/dpu/dpf-provisioning-receiver.py
+consumer=$example_dir/dpu/dpf-media-seed.sh
+service=$example_dir/dpu/nico-local-dpf-media-seed.service
+case_dir=$(mktemp -d)
+cleanup() {
+  rm -rf -- "$case_dir"
+}
+trap cleanup EXIT
 
-python3 - "$receiver" <<'PY'
-import importlib.util
-import json
-import os
-import pathlib
-import stat
-import sys
-import tempfile
+media_root=$case_dir/media
+target_root=$case_dir/target
+cloud_init_calls=$case_dir/cloud-init-calls
+cloud_init=$case_dir/cloud-init
+mkdir -p -- "$media_root" "$target_root"
+cat >"$cloud_init" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $* == 'clean --logs' ]]
+printf 'clean\n' >>"$NICO_DPF_CLOUD_INIT_CALLS"
+EOF
+chmod 0755 "$cloud_init"
 
-receiver_path = pathlib.Path(sys.argv[1])
-sys.dont_write_bytecode = True
-spec = importlib.util.spec_from_file_location("dpf_receiver", receiver_path)
-receiver = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(receiver)
+write_media() {
+  local user_data=$1
+  printf 'network:\n  config: disabled\n' >"$media_root/dpf.cfg"
+  printf 'instance-id: nico-local-dpf-%064d\n' 0 >"$media_root/meta-data"
+  printf '%s' "$user_data" >"$media_root/user-data"
+  (
+    cd -- "$media_root"
+    sha256sum dpf.cfg meta-data user-data >SHA256SUMS
+  )
+}
 
+run_consumer() {
+  NICO_DPF_MEDIA_ROOT=$media_root \
+  NICO_DPF_TARGET_ROOT=$target_root \
+  NICO_DPF_CLOUD_INIT_BIN=$cloud_init \
+  NICO_DPF_CLOUD_INIT_CALLS=$cloud_init_calls \
+    bash "$consumer"
+}
 
-class Completed:
-    pass
+write_media $'#cloud-config\nwrite_files: []\n'
+run_consumer
+cmp -s "$media_root/dpf.cfg" \
+  "$target_root/etc/cloud/cloud.cfg.d/dpf.cfg"
+cmp -s "$media_root/user-data" \
+  "$target_root/var/lib/cloud/seed/nocloud-net/user-data"
+cmp -s "$media_root/meta-data" \
+  "$target_root/var/lib/cloud/seed/nocloud-net/meta-data"
+[[ $(<"$target_root/etc/cloud/cloud.cfg.d/nico-local-dpf-seed.cfg") == \
+  $'datasource:\n  NoCloud:\n    fs_label: null' ]]
+[[ $(stat -c %a "$target_root/etc/cloud/cloud.cfg.d/dpf.cfg") == 644 ]]
+[[ $(stat -c %a "$target_root/etc/cloud/cloud.cfg.d/nico-local-dpf-seed.cfg") == 644 ]]
+[[ $(stat -c %a "$target_root/var/lib/cloud/seed/nocloud-net/user-data") == 600 ]]
+[[ $(stat -c %a "$target_root/var/lib/cloud/seed/nocloud-net/meta-data") == 600 ]]
+[[ $(stat -c %a "$target_root/var/lib/nico-local/dpf-firmware-media.sha256") == 600 ]]
+[[ $(wc -l <"$cloud_init_calls") -eq 1 ]]
 
+# A restart with the same inserted media is idempotent.
+run_consumer
+[[ $(wc -l <"$cloud_init_calls") -eq 1 ]]
 
-with tempfile.TemporaryDirectory() as directory:
-    root = pathlib.Path(directory)
-    receiver.DPF_CFG_PATH = str(root / "etc/cloud/cloud.cfg.d/dpf.cfg")
-    receiver.DATASOURCE_CFG_PATH = str(
-        root / "etc/cloud/cloud.cfg.d/nico-local-dpf-seed.cfg"
-    )
-    receiver.USER_DATA_PATH = str(root / "var/lib/cloud/seed/nocloud-net/user-data")
-    receiver.META_DATA_PATH = str(root / "var/lib/cloud/seed/nocloud-net/meta-data")
-    receiver.STATE_PATH = str(root / "var/lib/nico-local/dpf-provisioning-payload.sha256")
-    calls = []
-    receiver.subprocess.run = (
-        lambda *args, **kwargs: calls.append((args, kwargs)) or Completed()
-    )
+# Lost seed state is repaired even when the media digest is unchanged.
+rm -- "$target_root/etc/cloud/cloud.cfg.d/nico-local-dpf-seed.cfg"
+run_consumer
+[[ $(wc -l <"$cloud_init_calls") -eq 2 ]]
 
-    payload = json.dumps(
-        {
-            "dpf_cfg": "network:\n  config: disabled\n",
-            "user_data": "#cloud-config\nwrite_files: []\n",
-        },
-        separators=(",", ":"),
-    ).encode()
-    receiver.install_payload(payload)
-    assert pathlib.Path(receiver.DPF_CFG_PATH).read_text() == "network:\n  config: disabled\n"
-    assert pathlib.Path(receiver.DATASOURCE_CFG_PATH).read_bytes() == receiver.DATASOURCE_CFG
-    assert pathlib.Path(receiver.USER_DATA_PATH).read_text() == "#cloud-config\nwrite_files: []\n"
-    assert pathlib.Path(receiver.META_DATA_PATH).read_text().startswith(
-        "instance-id: nico-local-dpf-"
-    )
-    assert stat.S_IMODE(os.stat(receiver.DPF_CFG_PATH).st_mode) == 0o644
-    assert stat.S_IMODE(os.stat(receiver.DATASOURCE_CFG_PATH).st_mode) == 0o644
-    assert stat.S_IMODE(os.stat(receiver.USER_DATA_PATH).st_mode) == 0o600
-    assert stat.S_IMODE(os.stat(receiver.META_DATA_PATH).st_mode) == 0o600
-    assert stat.S_IMODE(os.stat(receiver.STATE_PATH).st_mode) == 0o600
-    assert len(calls) == 1
-    assert calls[0][0][0] == ["cloud-init", "clean", "--logs"]
-    assert calls[0][1]["check"] is True
+# New firmware media replaces the seed and resets cloud-init exactly once.
+write_media $'#cloud-config\nruncmd: []\n'
+run_consumer
+grep -Fqx 'runcmd: []' \
+  "$target_root/var/lib/cloud/seed/nocloud-net/user-data"
+[[ $(wc -l <"$cloud_init_calls") -eq 3 ]]
 
-    # A Redfish retry must be idempotent and must not clean cloud-init again.
-    receiver.install_payload(payload)
-    assert len(calls) == 1
+# Corrupt or unexpected media must fail closed without touching cloud-init.
+printf 'tampered\n' >>"$media_root/user-data"
+if run_consumer 2>/dev/null; then
+  echo 'DPU media consumer accepted a checksum mismatch' >&2
+  exit 1
+fi
+[[ $(wc -l <"$cloud_init_calls") -eq 3 ]]
+write_media $'not-cloud-config\n'
+if run_consumer 2>/dev/null; then
+  echo 'DPU media consumer accepted invalid cloud-init data' >&2
+  exit 1
+fi
+[[ $(wc -l <"$cloud_init_calls") -eq 3 ]]
 
-    # A partially lost compatibility seed must be repaired before a retry is
-    # treated as idempotent.
-    pathlib.Path(receiver.DATASOURCE_CFG_PATH).unlink()
-    receiver.install_payload(payload)
-    assert len(calls) == 2
-    assert pathlib.Path(receiver.DATASOURCE_CFG_PATH).read_bytes() == receiver.DATASOURCE_CFG
-
-    changed = json.dumps(
-        {
-            "dpf_cfg": "network:\n  config: disabled\n",
-            "user_data": "#cloud-config\nruncmd: []\n",
-        },
-        separators=(",", ":"),
-    ).encode()
-    receiver.install_payload(changed)
-    assert len(calls) == 3
-    assert pathlib.Path(receiver.USER_DATA_PATH).read_text() == "#cloud-config\nruncmd: []\n"
-
-    for invalid in (
-        b"not-json",
-        json.dumps({"dpf_cfg": "network: {}", "user_data": "#cloud-config\n"}).encode(),
-        json.dumps({"dpf_cfg": "network:\n  config: disabled\n", "user_data": "bad"}).encode(),
-        json.dumps(
-            {
-                "dpf_cfg": "network:\n  config: disabled\n",
-                "user_data": "#cloud-config\n",
-                "extra": "bad",
-            }
-        ).encode(),
-    ):
-        try:
-            receiver.validate_payload(invalid)
-        except ValueError:
-            pass
-        else:
-            raise AssertionError("invalid DPF payload was accepted")
-PY
-
-grep -Fq 'CONTROL_PLANE_LINK_LOCAL = ipaddress.ip_address("fe80::ff:fe00:1")' \
-  "$receiver"
-grep -Fq 'RestrictAddressFamilies=AF_INET6' \
-  "$example_dir/dpu/nico-local-dpf-provisioning-receiver.service"
+grep -Fq 'Before=cloud-init-local.service' "$service"
+grep -Fq 'RequiredBy=cloud-init-local.service' "$service"
+grep -Fq 'RestrictAddressFamilies=AF_UNIX' "$service"
+if rg -n 'AF_INET|LISTEN_PORT|CONTROL_PLANE_LINK_LOCAL|do_POST' \
+    "$consumer" "$service"; then
+  echo 'DPU firmware media consumer must not expose a network receiver' >&2
+  exit 1
+fi
 
 if rg -n \
     'skip-dpu-provisioning|host_kube patch dpu[[:space:]]|join-dpf-cluster|create-dpf-join-data|kubeadm join|vm shell.*dpu' \

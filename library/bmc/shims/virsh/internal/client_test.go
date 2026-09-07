@@ -89,6 +89,24 @@ func TestParseCommandRejectsUnboundedVirshCommandsAndTargets(t *testing.T) {
 	}
 }
 
+func TestParseCommandAcceptsOnlyBoundDPFFirmwareUpdate(t *testing.T) {
+	got, err := parseCommand([]string{
+		"--connect", "vm:///system", "firmware-update", PowerTargetDomain,
+		dpuOSFirmwareTarget, "HTTP", "192.168.50.250:32662/bfb/??install.bfb,bfcfg/dpu-1?/bfb-to-install",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.firmware == nil || got.firmware.Target != dpuOSFirmwareTarget || got.firmware.TransferProtocol != "HTTP" {
+		t.Fatalf("firmware command = %#v", got.firmware)
+	}
+	if _, err := parseCommand([]string{
+		"firmware-update", "chosen-by-guest", dpuOSFirmwareTarget, "HTTP", "http://example.test/image",
+	}); err == nil {
+		t.Fatal("firmware update for an unbound domain was accepted")
+	}
+}
+
 func TestClientTranslatesBMCMockBootOrderCommands(t *testing.T) {
 	definition := t.TempDir() + "/domain.xml"
 	if err := os.WriteFile(definition, []byte("<domain><os><boot dev=\"network\"/><boot dev=\"hd\"/></os></domain>"), 0o600); err != nil {

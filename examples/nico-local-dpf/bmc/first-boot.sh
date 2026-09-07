@@ -83,6 +83,9 @@ append_environment \
   BMC_DPU_NIC_FIRMWARE "$BMC_DPU_NIC_FIRMWARE" \
   BMC_MACHINE_ROLE "$BMC_MACHINE_ROLE" \
   BMC_INSTANCE_INDEX "$BMC_INSTANCE_INDEX"
+if [ -n "${BMC_DPF_REGISTRY_HOST:-}" ]; then
+  append_environment BMC_DPF_REGISTRY_HOST "$BMC_DPF_REGISTRY_HOST"
+fi
 
 netplan apply
 systemctl enable --now vm-bmc-mock.service

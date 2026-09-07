@@ -288,6 +288,11 @@ build {
     destination = "/tmp/nico-bmc-mock-persistent-libvirt-boot-order.patch"
   }
 
+  provisioner "file" {
+    source      = "../../bmc/bmc-mock/dpf-removable-media.patch"
+    destination = "/tmp/nico-bmc-mock-dpf-removable-media.patch"
+  }
+
   provisioner "shell" {
     execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
     script          = "provision.sh"

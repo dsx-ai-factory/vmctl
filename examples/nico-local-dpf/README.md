@@ -106,13 +106,18 @@ and NIC firmware versions and can be overridden through the corresponding
 Packer variables.
 
 Generic QEMU does not emulate BlueField PFs, VFs, representors, firmware VPD,
-HBN, or an accelerated dataplane. A bounded Redfish compatibility adapter
-consumes DPF v26.4's generated `bf.cfg`, extracts only its two cloud-init files,
-installs them through an isolated DPU firmware receiver, and performs the
-modeled BMC restart. The receiver supplies the NoCloud seed metadata that a
-real installed DPU image provides and, after provisioning only, prevents the
-VM's original `CIDATA` disk from overriding DPF's user-data. The NVIDIA DPU
-agent then authenticates to DPF, retrieves
+HBN, or an accelerated dataplane. DPF's unmodified `SimpleUpdate` reaches the
+modeled DPU BMC. Its firmware adapter fetches the existing generated `bf.cfg`
+from DPF's BFB endpoint, extracts only the two supported cloud-init files,
+constructs a checksummed FAT removable medium, inserts it into that BMC's
+stack-bound `power_target`, restores installed-OS boot selection, and restarts
+only that DPU. The DPU consumes the read-only `NICO_DPF` medium before
+`cloud-init-local`; it exposes no provisioning listener. This supplies the
+NoCloud seed metadata that a real installed DPU image provides and, after
+provisioning only, prevents the VM's original `CIDATA` disk from overriding
+DPF's user-data. The control-plane compatibility proxy only forwards the
+Redfish request and never downloads, rewrites, serves, or injects the payload.
+The NVIDIA DPU agent then authenticates to DPF, retrieves
 DPF's kubeadm secret, and enrolls the node itself; the host never enters a DPU
 guest or creates a join command.
 
@@ -185,14 +190,16 @@ portless boot URL embedded in NICo's architecture-matched iPXE binary.
 | Plane | CIDR | Reserved addresses |
 |---|---|---|
 | Admin | `192.168.49.0/24` | relay `.1`, DHCP/internal MetalLB `.200`-`.220`, external MetalLB `.221`-`.230`, PXE TFTP `.231`, control-plane registry and host API `.250` |
-| BMC/OOB underlay | `192.168.50.0/24` | relay `.1`, API `.176`, DHCP `.200`, proxy `.210`, Kamaji/DPF VIP `.232`, Zero Trust management API and DPU registry `.250` |
+| BMC/OOB underlay | `192.168.50.0/24` | relay `.1`, API `.176`, DHCP `.200`, proxy `.210`, Kamaji/DPF VIP `.232`, Zero Trust management API, service registry, and DPF BFB endpoint `.250` |
 | Fabric | `10.120.0.0/24` | DPUs `.21`-`.23`, API `.176` |
 | Private host links / tenant fabric prefix | `10.123.0.0/24` | one isolated network per DPU/host pair |
 
 The DPU nodes pull their DPF-scheduled service images from the control-plane
 registry at `192.168.50.250:32000`. Their Zero Trust bootstrap kubeconfigs use
 the same OOB address for the management API, and the MicroK8s serving
-certificate includes that explicit VIP. BMCs use the relay's
+certificate includes that explicit VIP. DPU BMC firmware fetches the existing
+DPF-generated `bf.cfg` from the BFB service at `192.168.50.250:32662`; no
+additional provisioning service is exposed on OOB. BMCs use the relay's
 `192.168.50.1:32000` TCP endpoint, which forwards to that registry without
 routing the lab subnets on the host. NICo PXE remains in the lab for tenant-host
 discovery; it no longer installs the DPU operating system.

@@ -133,13 +133,15 @@ installs the image-only `vm-bmc-virsh` Go shim. The patch adds four
 generated-machine firmware options, reconciles initial and updated persistent
 Redfish boot order through the existing bounded libvirt callback, and makes a
 failed reconciliation visible to the originating Redfish mutation. The shim
-implements the bounded
-power verbs plus the `dumpxml --inactive` and `define` boot-order sequence used
-for `Pxe` and `UefiHttp` one-shot overrides. It never sends a target identity.
+implements the bounded power verbs plus the `dumpxml --inactive` and `define`
+boot-order sequence used for `Pxe` and `UefiHttp` one-shot overrides. The DPF
+variant additionally accepts one DPU OS firmware callback that converts the
+existing BFB registry configuration into checksummed removable media and uses
+the daemon's authenticated media endpoint. It never sends a target identity.
 The `vm daemon` process derives the only authorized target from the caller's
 CID and `power_target` binding. General libvirt inventory, persistent boot
-overrides, virtual media, suspend, resume, and NMI are rejected rather than
-simulated.
+overrides, direct virsh virtual-media commands, suspend, resume, and NMI are
+rejected rather than simulated.
 
 ## Acceptance
 

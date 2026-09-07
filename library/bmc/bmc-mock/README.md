@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 NICo's Apache-2.0 `bmc-mock` lives in the public
 [`NVIDIA/infra-controller`](https://github.com/NVIDIA/infra-controller) workspace.
-This directory owns the exact source revision and the small downstream change
+This directory owns the exact source revision and the small downstream changes
 used by the reusable BMC image:
 
 - [`source.env`](source.env) pins the full `infra-controller` commit SHA, its
@@ -20,11 +20,16 @@ used by the reusable BMC image:
   synchronizes persistent Redfish boot order with the bounded libvirt backend
   and reapplies the effective order before every boot-capable power action.
   Its regression covers consecutive network-first restarts.
+- [`dpf-removable-media.patch`](dpf-removable-media.patch) routes a DPU OS
+  `SimpleUpdate` through the modeled BMC's libvirt callback. The callback asks
+  the host-side BMC shim to fetch the existing DPF `bf.cfg`, construct
+  removable firmware media, insert it into the BMC's bound DPU, and restart
+  that DPU.
 - [`image-reference.sh`](image-reference.sh) derives the only default example
   tag from the upstream commit and downstream patch revision.
 - [`build.sh`](build.sh) downloads only the pinned archive, verifies its digest,
-  applies the patch with fuzz disabled, and builds the OCI image from that
-  exact workspace.
+applies both patches with fuzz disabled, and builds the OCI image from that
+exact workspace.
 
 The pinned upstream source can be read directly at
 [`cefabca687c50384d52161eea744349b947fb7ba`](https://github.com/NVIDIA/infra-controller/tree/cefabca687c50384d52161eea744349b947fb7ba/crates/bmc-mock).

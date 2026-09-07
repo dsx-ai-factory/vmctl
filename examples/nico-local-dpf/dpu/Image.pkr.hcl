@@ -488,13 +488,13 @@ build {
   }
 
   provisioner "file" {
-    source      = "dpf-provisioning-receiver.py"
-    destination = "/tmp/nico-local-dpf-provisioning-receiver"
+    source      = "dpf-media-seed.sh"
+    destination = "/tmp/nico-local-dpf-media-seed"
   }
 
   provisioner "file" {
-    source      = "nico-local-dpf-provisioning-receiver.service"
-    destination = "/tmp/nico-local-dpf-provisioning-receiver.service"
+    source      = "nico-local-dpf-media-seed.service"
+    destination = "/tmp/nico-local-dpf-media-seed.service"
   }
 
   provisioner "file" {
@@ -525,11 +525,11 @@ build {
       "sudo install -m 0644 /tmp/vm-nico-dpu-agent-scout.conf /etc/systemd/system/vm-nico-dpu-agent.service.d/10-scout.conf",
       "sudo chmod 0755 /tmp/install-nico-local-kubernetes",
       "sudo NICO_LOCAL_KUBERNETES_MINOR=v1.34 /tmp/install-nico-local-kubernetes",
-      "sudo install -m 0755 /tmp/nico-local-dpf-provisioning-receiver /usr/local/libexec/nico-local-dpf-provisioning-receiver",
-      "sudo install -m 0644 /tmp/nico-local-dpf-provisioning-receiver.service /etc/systemd/system/nico-local-dpf-provisioning-receiver.service",
+      "sudo install -m 0755 /tmp/nico-local-dpf-media-seed /usr/local/libexec/nico-local-dpf-media-seed",
+      "sudo install -m 0644 /tmp/nico-local-dpf-media-seed.service /etc/systemd/system/nico-local-dpf-media-seed.service",
       "sudo install -m 0755 /tmp/nico-local-dpf-dpuagent /usr/local/libexec/nico-local-dpf-dpuagent",
       "sudo install -m 0644 /tmp/nico-local-dpf-dpu-agent.conf /etc/systemd/system/dpu-agent.service.d/10-nico-local-qemu.conf",
-      "sudo systemctl enable nico-local-dpf-provisioning-receiver.service",
+      "sudo systemctl enable nico-local-dpf-media-seed.service",
       "sudo chmod 0755 /tmp/configure-nico-dpu-container-pull-policy",
       "sudo /tmp/configure-nico-dpu-container-pull-policy /etc/systemd/system/vm-nico-dpu-agent.service /etc/systemd/system/vm-nico-dhcp-server.service",
       "sudo install -d -m 0700 /opt/forge",
@@ -551,5 +551,5 @@ locals {
   vm_cpus       = "4"
   vm_memory_mib = "8192"
   vm_ssh_user   = "vm"
-  vm_probes     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm", command = ["sh", "-ceu", "systemctl is-active --quiet containerd.service; systemctl is-active --quiet nico-hardware-shim.service; systemctl is-active --quiet nico-local-dpf-provisioning-receiver.service; ip -4 -o address show dev oob_net0 scope global | grep -q ."], attempts = 100, interval = "2s", timeout = "3s" } })
+  vm_probes     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm", command = ["sh", "-ceu", "systemctl is-active --quiet containerd.service; systemctl is-active --quiet nico-hardware-shim.service; systemctl is-active --quiet nico-local-dpf-media-seed.service; ip -4 -o address show dev oob_net0 scope global | grep -q ."], attempts = 100, interval = "2s", timeout = "3s" } })
 }

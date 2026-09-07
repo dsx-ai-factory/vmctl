@@ -32,10 +32,13 @@ type Dialer interface {
 }
 
 type Client struct {
-	Dialer   Dialer
-	HostCID  uint32
-	Port     uint32
-	Deadline time.Duration
+	Dialer              Dialer
+	HTTPClient          HTTPDoer
+	HostCID             uint32
+	Port                uint32
+	MediaPort           uint32
+	Deadline            time.Duration
+	AllowedFirmwareHost string
 }
 
 type powerRequest struct {
@@ -100,6 +103,7 @@ type command struct {
 	renderXML       bool
 	domainXML       string
 	renderSelection bool
+	firmware        *firmwareUpdate
 }
 
 func (c Client) Run(ctx context.Context, arguments []string) (stdout string, returnErr error) {
@@ -114,6 +118,13 @@ func (c Client) Run(ctx context.Context, arguments []string) (stdout string, ret
 		}
 		command.request.BootDevice = bootDevice
 	}
+	if command.firmware != nil {
+		return "", c.applyFirmwareUpdate(ctx, *command.firmware)
+	}
+	return c.runPowerCommand(ctx, command)
+}
+
+func (c Client) runPowerCommand(ctx context.Context, command command) (stdout string, returnErr error) {
 	if c.Dialer == nil {
 		return "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC virsh shim is unavailable"}
 	}
@@ -202,6 +213,14 @@ func parseCommand(arguments []string) (command, error) {
 			return command{}, invalidArguments("connection URI must be vm:///system")
 		}
 		remaining = remaining[2:]
+	}
+	if len(remaining) == 5 && remaining[0] == "firmware-update" {
+		if remaining[1] != PowerTargetDomain {
+			return command{}, invalidArguments("domain must be " + PowerTargetDomain)
+		}
+		return command{firmware: &firmwareUpdate{
+			Target: remaining[2], TransferProtocol: remaining[3], ImageURI: remaining[4],
+		}}, nil
 	}
 	if len(remaining) == 3 && remaining[0] == "dumpxml" && remaining[1] == "--inactive" {
 		if remaining[2] != PowerTargetDomain {

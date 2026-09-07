@@ -210,96 +210,11 @@ spec = importlib.util.spec_from_file_location("dpf_compatibility_proxy", proxy_p
 proxy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(proxy)
 assert proxy.REDFISH_INSTANCES["1"][2:] == (
-    "02:00:00:01:00:01", "02:00:00:01:00:02", "02:00:00:01:00:03"
+    "02:00:00:01:00:01", "02:00:00:01:00:02"
 )
 assert proxy.REDFISH_INSTANCES["3"][2:] == (
-    "02:00:00:03:00:01", "02:00:00:03:00:02", "02:00:00:03:00:03"
+    "02:00:00:03:00:01", "02:00:00:03:00:02"
 )
-assert proxy.mac_link_local("02:00:00:01:00:03") == "fe80::ff:fe01:3"
-connections = []
-proxy.socket.if_nametoindex = lambda interface: (
-    17 if interface == "nico-vm-admin" else None
-)
-proxy.http.client.HTTPConnection = lambda *args, **kwargs: connections.append(
-    (args, kwargs)
-)
-proxy.dpu_receiver_connection("02:00:00:01:00:03")
-assert connections == [
-    (
-        ("fe80::ff:fe01:3%nico-vm-admin", 4052),
-        {
-            "timeout": 5,
-            "source_address": ("fe80::ff:fe00:1", 0, 0, 17),
-        },
-    )
-]
-
-
-class FakeResponse:
-    status = 200
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_args):
-        return False
-
-    def read(self, _limit):
-        return b"{}"
-
-
-requests = []
-handler = object.__new__(proxy.ProxyHandler)
-handler.upstream_request = lambda path, data=None, method=None: (
-    requests.append((path, data, method)) or FakeResponse()
-)
-handler.select_installed_dpu_os()
-assert requests == [
-    (
-        "/redfish/v1/Systems/Bluefield",
-        b'{"Boot":{"BootSourceOverrideEnabled":"Disabled","BootSourceOverrideMode":"UEFI","BootSourceOverrideTarget":"None"}}',
-        "PATCH",
-    )
-]
-cfg_url = proxy.bfcfg_url(
-    "192.168.50.250:32662/bfb/??install.bfb,bfcfg/dpf-system_dpu_uid?/bfb-to-install",
-    "HTTP",
-)
-assert cfg_url == "http://192.168.50.250:32662/bfb/bfcfg/dpf-system_dpu_uid"
-request = b'''{
-  "ImageURI":"192.168.50.250:32662/bfb/??install.bfb,bfcfg/dpf-system_dpu_uid?/bfb-to-install",
-  "Targets":["redfish/v1/UpdateService/FirmwareInventory/DPU_OS"],
-  "TransferProtocol":"HTTP"
-}'''
-assert proxy.simple_update_config_url(request) == cfg_url
-for invalid_request in (
-    b"not-json",
-    b'{"ImageURI":"192.168.49.250/bfb/??install.bfb,bfcfg/x?/bfb-to-install"}',
-    request.replace(b"DPU_OS", b"BMC_Firmware"),
-):
-    try:
-        proxy.simple_update_config_url(invalid_request)
-    except ValueError:
-        pass
-    else:
-        raise AssertionError("invalid SimpleUpdate request was accepted")
-bfcfg = b'''ignored=true
-bfb_modify_os()
-{
-cat << \\EOF > /mnt/etc/cloud/cloud.cfg.d/dpf.cfg
-network:
-  config: disabled
-EOF
-cat << \\EOF > /mnt/var/lib/cloud/seed/nocloud-net/user-data
-#cloud-config
-runcmd: []
-EOF
-}
-'''
-assert proxy.extract_cloud_init_files(bfcfg) == {
-    "dpf_cfg": "network:\n  config: disabled\n",
-    "user_data": "#cloud-config\nruncmd: []\n",
-}
 with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8") as arp:
     arp.write("IP address HW type Flags HW address Mask Device\n")
     arp.write("192.168.50.73 0x1 0x2 02:00:00:02:00:01 * nico-vm-admin\n")
@@ -319,6 +234,13 @@ with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8") as arp:
     else:
         raise AssertionError("neighbor lookup must be scoped to the NICo admin interface")
 PY
+
+if rg -n \
+    'SimpleUpdate|bfcfg|redfish_dpu_mac|dpu_receiver|DPU_INSTALL|install_dpf_payload|reset_dpu' \
+    "$lab_dir/dpf-compatibility-proxy.py"; then
+  printf 'the control-plane compatibility proxy must not implement DPU firmware installation\n' >&2
+  exit 1
+fi
 
 # Every example-owned shell entrypoint must remain syntactically valid, even
 # when it is a manual recovery helper rather than part of the default run.
@@ -485,6 +407,10 @@ grep -Fq '/usr/local/libexec/nico-bmc-mock/build.sh' "$lab_dir/provision.sh"
 grep -Fq '/usr/local/libexec/nico-bmc-mock/image-reference.sh localhost:32000/nico' \
   "$lab_dir/provision.sh"
 grep -Fq 'source      = "../../bmc/bmc-mock/image-reference.sh"' "$lab_recipe"
+grep -Fq 'source      = "../../bmc/bmc-mock/dpf-removable-media.patch"' \
+  "$lab_recipe"
+grep -Fq '/usr/local/libexec/nico-bmc-mock/dpf-removable-media.patch' \
+  "$lab_dir/provision.sh"
 grep -Fq 'qemu-user-binfmt' "$lab_dir/provision.sh"
 grep -Fq '/proc/sys/fs/binfmt_misc/qemu-aarch64' \
   "$lab_dir/provision.sh"
@@ -665,8 +591,11 @@ awk '
   }
   END { exit count == 1 ? 0 : 1 }
 ' "$example_dir/vm.yaml"
-grep -Fq 'ip -6 address replace "$control_plane_link_local/64"' \
-  "$lab_dir/enable-dpf-compatibility.sh"
+if grep -Eq 'control_plane_link_local|ip -6 address replace' \
+    "$lab_dir/enable-dpf-compatibility.sh"; then
+  printf 'DPF compatibility must not create a control-plane link-local provisioning address\n' >&2
+  exit 1
+fi
 grep -Fq 'ip -4 neigh show dev "$admin_interface"' \
   "$lab_dir/enable-dpf-compatibility.sh"
 grep -Fq -- '-d "$address/32" -p tcp \' \
@@ -1101,6 +1030,9 @@ expected_bmc_image=$(
     192.168.50.1:32000/nico
 )
 test "$(grep -Fc "value: $expected_bmc_image" "$example_dir/vm.yaml")" -eq 6
+test "$(grep -Fc 'BMC_DPF_REGISTRY_HOST:' "$example_dir/vm.yaml")" -eq 3
+grep -Fq -- '--env "BMC_DPF_REGISTRY_HOST=${BMC_DPF_REGISTRY_HOST:-}"' \
+  "$repo_root/library/bmc/run-bmc-mock.sh"
 if grep -Fq 'NICO_DPU_AGENT_IMAGE:' "$example_dir/vm.yaml"; then
   printf 'the stack must let DPF inject the DPU agent image\n' >&2
   exit 1
@@ -1117,7 +1049,7 @@ grep -Fq 'systemctl is-active --quiet containerd.service' \
   "$example_dir/dpu/Image.pkr.hcl"
 grep -Fq 'systemctl is-active --quiet nico-hardware-shim.service' \
   "$example_dir/dpu/Image.pkr.hcl"
-grep -Fq 'systemctl is-active --quiet nico-local-dpf-provisioning-receiver.service' \
+grep -Fq 'systemctl is-active --quiet nico-local-dpf-media-seed.service' \
   "$example_dir/dpu/Image.pkr.hcl"
 grep -Fq 'ip -4 -o address show dev oob_net0 scope global' \
   "$example_dir/dpu/Image.pkr.hcl"
