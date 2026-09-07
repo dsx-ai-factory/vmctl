@@ -217,6 +217,112 @@ func TestMachineRestartUsesGracefulOrForcedShutdownPolicy(t *testing.T) {
 	}
 }
 
+func TestMachineRestartRequestReturnsAfterDurableIntentWithoutRuntimeEffects(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	machine := domain.Machine{
+		ID: "machine-id", Name: "node", State: domain.MachineRunning, PendingBootOnceNetwork: true,
+		Runtime: &domain.Runtime{
+			Generation: "original", Phase: domain.RuntimeRunning,
+			QMPPath: "/qmp", Accelerator: acceleration.TCG,
+		},
+	}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	runtime := &fakeBackend{}
+	service := MachineService{store: store, transitions: transitionService{Store: store, Backend: runtime}}
+
+	accepted, err := service.RequestRestart(t.Context(), machine.ID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if accepted.State != domain.MachineRunning || accepted.Runtime == nil ||
+		accepted.Runtime.Generation != machine.Runtime.Generation || accepted.Restart == nil ||
+		!accepted.Restart.Force || accepted.Restart.Accelerator != acceleration.TCG ||
+		!accepted.Restart.BootOnceNetwork || accepted.PendingBootOnceNetwork {
+		t.Fatalf("accepted restart = %#v", accepted)
+	}
+	if len(runtime.commands) != 0 {
+		t.Fatalf("restart request performed runtime effects: %q", join(runtime.commands))
+	}
+	persisted, err := store.Resolve(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if persisted.Restart == nil || !persisted.Restart.Force ||
+		persisted.Restart.Accelerator != acceleration.TCG ||
+		!persisted.Restart.BootOnceNetwork || persisted.PendingBootOnceNetwork {
+		t.Fatalf("persisted restart request = %#v", persisted.Restart)
+	}
+}
+
+func TestMachineRestartUsesReservedBootWithoutConsumingLaterRequest(t *testing.T) {
+	for _, testCase := range []struct {
+		name               string
+		reservedNetwork    bool
+		laterNetwork       bool
+		wantLaunchNetwork  bool
+		wantPendingNetwork bool
+	}{
+		{
+			name:            "restored disk does not cancel reserved network boot",
+			reservedNetwork: true, wantLaunchNetwork: true,
+		},
+		{
+			name:         "later network request is retained for the following boot",
+			laterNetwork: true, wantPendingNetwork: true,
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			store := state.MustNew(t.TempDir())
+			t.Cleanup(func() {
+				if err := store.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			machine := domain.Machine{
+				ID: "machine-id", Name: "node", State: domain.MachineRunning,
+				PendingBootOnceNetwork: testCase.reservedNetwork,
+				Runtime: &domain.Runtime{
+					Generation: "original", Phase: domain.RuntimeRunning,
+					QMPPath: "/qmp", Accelerator: acceleration.TCG,
+				},
+			}
+			if err := store.Add(t.Context(), machine); err != nil {
+				t.Fatal(err)
+			}
+			runtime := &fakeBackend{}
+			service := MachineService{store: store, transitions: transitionService{Store: store, Backend: runtime}}
+			if _, err := service.RequestRestart(t.Context(), machine.ID, true); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.Update(t.Context(), machine.ID, func(current *domain.Machine) error {
+				current.PendingBootOnceNetwork = testCase.laterNetwork
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			restarted, err := service.ReconcileRestart(t.Context(), machine.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(runtime.startMachines) != 1 ||
+				runtime.startMachines[0].PendingBootOnceNetwork != testCase.wantLaunchNetwork {
+				t.Fatalf("replacement launch = %#v, want network boot %t", runtime.startMachines, testCase.wantLaunchNetwork)
+			}
+			if restarted.Restart != nil || restarted.PendingBootOnceNetwork != testCase.wantPendingNetwork {
+				t.Fatalf("restarted machine = %#v, want pending network boot %t", restarted, testCase.wantPendingNetwork)
+			}
+		})
+	}
+}
+
 type manualDeadlineContext struct{ context.Context }
 
 func (c manualDeadlineContext) Err() error {

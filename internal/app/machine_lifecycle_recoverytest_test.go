@@ -192,8 +192,8 @@ func TestMachineRestartReconcilesAfterCancellationAtEveryAction(t *testing.T) {
 					return err
 				},
 				Recover: func(ctx context.Context, fixture *restartRecoveryFixture) error {
-					// A new daemon worker receives no copy of the original request. The
-					// database and independently observed QEMU state are its only inputs.
+					// A later daemon reconciliation receives no copy of the original request.
+					// The database and independently observed QEMU state are its only inputs.
 					return fixture.reconcile(ctx)
 				},
 				BeforeRecover: func(t *testing.T, fixture *restartRecoveryFixture) {

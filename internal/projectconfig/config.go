@@ -214,8 +214,6 @@ func setTimeout(config *vmdconfig.VMDConfig, name string, duration time.Duration
 		config.CleanupTimeout = duration
 	case "finalization":
 		config.FinalizationTimeout = duration
-	case "worker-termination":
-		config.WorkerTerminationTimeout = duration
 	default:
 		return false
 	}

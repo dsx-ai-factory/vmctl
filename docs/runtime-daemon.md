@@ -58,7 +58,7 @@ without `sudo`.
 
 `vm state list`, `vm state default <id|path|name>`, and `vm state rm <id>` use
 bounded control requests on the same owner-only socket without starting a
-command worker. List and default do not open a state database. Removal opens
+command goroutine. List and default do not open a state database. Removal opens
 only the selected database to enforce its machine-runtime precondition before
 deleting it and updating the registry owned by the running daemon itself.
 
@@ -69,42 +69,37 @@ confirmations, binary image streams, exit status, project configuration, and
 relative paths therefore retain the foreground CLI's behavior. Request values
 are neither written to daemon logs nor persisted by the transport.
 
-The daemon dispatches each accepted command independently and re-executes its
-own binary for the request. Workers can therefore overlap while they perform
-builds, wait for readiness, follow logs, or run interactive sessions. Each
-SQLite read or write transaction holds the state directory's `state.lock`, so
-database access is serialized across worker processes without holding the lock
-for the worker's entire lifetime. Requests using different state directories
-remain independent.
+The daemon dispatches each accepted command in a goroutine in its own process.
+Commands can therefore overlap while they perform builds, wait for readiness,
+follow logs, or run interactive sessions. Request-scoped context carries the
+caller's working directory, environment, streams, deadline, and logger without
+mutating daemon process globals. The daemon retains one SQLite Store per state
+directory until removal or shutdown, so every command goroutine uses the same
+connection pool and database identity. Requests using different state
+directories remain independent.
 
-Machine mutations add a narrower cross-process claim keyed by canonical
-machine UUID. It spans the selected machine's external effects and catalog
-update, preventing overlapping CLI workers from controlling the same QEMU
-runtime while allowing operations on different machines to proceed. The claim
-uses an owner-only file in the selected state directory and is released by the
-kernel if a worker exits. Runtime reconciliation uses the same claim, resolves
-the saved runtime again after acquiring it, and retains it through process
-observation, cleanup, and the catalog update. A reconciliation pass therefore
-cannot inspect one runtime generation while a lifecycle worker replaces it
-with another.
+Durable state uses SQLite's rollback journal with `synchronous=FULL`. This
+avoids a cross-process shared-memory mapping: abruptly killing a direct/root
+peer cannot truncate a WAL shared-memory file still mapped by the daemon. The
+state lock continues to serialize database transactions across the daemon and
+the explicit privileged-process exception.
 
-Each worker leads its own process group and is bounded by the daemon request.
-Orderly daemon shutdown cancels active requests and waits for their workers.
-The service uses `KillMode=process`, so systemd never owns worker cleanup and
-never kills a successfully detached runtime as a daemon descendant. An
-owner-only ledger records each worker's PID, process group, procfs start time,
-host boot ID, executable, and daemon generation. Before publishing a record,
-the daemon validates its authored launch environment and brackets the captured
-process-group and executable metadata with identity checks. If the daemon
-itself is killed, the next generation brackets its ownership inspection with
-process identity checks. A missing or replaced process makes the record stale;
-a live process whose executable, process group, or private environment markers
-repeatedly differ is foreign; and a repeated observation failure is
-indeterminate. Only a stably owned worker is stopped, first through an
-identity-bound pidfd and then as its verified process group. Foreign,
-indeterminate, invalid, and unsuccessfully stopped records are never ignored:
-they prevent the new daemon from accepting commands until the worker inventory
-can be reconciled safely.
+Machine mutations add a narrower in-memory claim keyed by canonical machine
+UUID. It spans the selected machine's external effects and catalog update,
+preventing overlapping command goroutines from controlling the same QEMU
+runtime while allowing operations on different machines to proceed. Direct
+privileged commands remain a separate-process exception, so the same claim
+also retains an owner-only compatibility flock. Runtime reconciliation uses
+the claim, resolves saved runtime after acquiring it, and retains it through
+process observation, cleanup, and the catalog update.
+
+Managed subprocesses started by a request lead their own process groups and
+are bounded by the request context. Orderly daemon shutdown cancels active
+requests, terminates their subprocess groups, waits for their goroutines, and
+then closes retained state stores. There is no command-worker process or worker
+ledger to recover after abrupt daemon death. Successfully detached QEMU and
+network-anchor processes remain independent runtime resources and are handled
+through durable runtime reconciliation.
 
 QEMU processes and network namespace anchors are detached direct processes;
 they do not run in per-resource systemd units. SQLite records each runtime's
@@ -115,15 +110,15 @@ reconciled, never automatically restarted. Restarting or uninstalling the
 daemon does not stop a successfully launched runtime. Explicit VM or network
 teardown signals only the exact observed owned process.
 
-Before launching QEMU, a worker saves the owner-controlled PID-file, QMP, log,
+Before launching QEMU, a request goroutine saves the owner-controlled PID-file, QMP, log,
 and network-attachment locators as an incomplete runtime on the stopped
 machine. A successful launch atomically replaces that preparation with the
-complete process identity and running state. If the worker exits between those
+complete process identity and running state. If the request ends between those
 steps, its kernel operation claim is released while the incomplete runtime
 remains durable. Reconciliation claims that machine, observes the exact process
 behind the saved PID file, records its complete identity, force-stops it,
 releases its networking, and clears the incomplete runtime. It never promotes
-or adopts an ordinary start whose owning worker disappeared. Restart is the
+or adopts an ordinary start whose owning request disappeared. Restart is the
 exception: a durable restart intent is written before shutdown, and a live
 replacement matching that intent is promoted instead of stopped.
 
@@ -139,7 +134,7 @@ resources and owner-controlled runtime generations for registered machines.
 If a stopped machine has no saved runtime but its owner-controlled runtime
 directory contains exactly one matching live QEMU process with a complete
 process identity and runtime locator, reconciliation atomically adopts it as
-the running runtime. This preserves a replacement QEMU that survived a worker
+the running runtime. This preserves a replacement QEMU that survived a request
 failure before its final database commit. An incomplete identity or multiple
 discovered runtimes remains a conflict that requires inspection rather than an
 arbitrary process selection. Reconciliation never uses forced shutdown to
@@ -173,9 +168,10 @@ keeps an out-of-band removal from preventing service startup.
 One daemon serves all of the user's state directories. The foreground CLI
 resolves `--state-dir`, nearest `.vm.cfg`, `VM_STATE_DIR`, a saved registry
 default, or the default user state directory to an absolute path and sends it
-with the request. Before the worker starts, the daemon records that path in an
-owner-only registry. `vm state list` prints each registration's stable
-path-derived ID, directory basename, default marker, and absolute path. The
+with the request. Before the request goroutine starts, the daemon records that
+path in an owner-only registry and retains its shared Store. `vm state list`
+prints each registration's stable path-derived ID, directory basename, default
+marker, and absolute path. The
 basename is a convenience selector; when two paths have the same basename,
 the default command requires an ID prefix or complete path. `vm state default`
 changes only fallback selection and never overrides an explicit option,
@@ -216,30 +212,37 @@ binding and invokes only the allowlisted operation. A guest is never given the
 Unix socket, a state path, an arbitrary target selector, QMP, or a general
 daemon command channel.
 
-The BMC listener is independent of the foreground CLI request lane. Its worker
-and boot-device operations enter the same per-machine claim as an ordinary CLI
-worker, so conflicting operations are serialized across both lanes rather
+The BMC listener is independent of the foreground CLI request lane. Its command
+and boot-device goroutines enter the same per-machine claim as an ordinary CLI
+request, so conflicting operations are serialized across both lanes rather
 than only inside the BMC broker. Supported reset actions are `On`, `ForceOn`,
 `ForceOff`, `GracefulShutdown`, `GracefulRestart`, `ForceRestart`, `PowerCycle`,
-and `ACPowerCycle`. Target state is returned as `on` or `off` after a successful
-semantic operation.
+and `ACPowerCycle`. On, shutdown, and force-off requests return target state
+after the semantic operation completes. Restart and power-cycle requests return
+`on` as soon as their restart intent is durably committed; they do not wait for
+QEMU shutdown or replacement launch.
 
 The bounded virsh shim also implements the `dumpxml --inactive` and `define`
 sequence used by `bmc-mock` for Redfish `Pxe` and `UefiHttp` boot overrides. A
 network-first definition durably arms one network boot for the bound target; a
 disk-first definition disarms it. The pending override is retained when launch
-fails and consumed only after a successful launch. It is independent of the
-image's declarative `boot-once-network` setting and is not stack desired state.
-General libvirt definitions, persistent network boot, virtual media, and
-arbitrary boot devices remain outside this protocol.
+fails and consumed only after a successful launch. When a restart is accepted,
+its current override moves into the durable restart record. A later definition
+changes the following boot without changing the accepted restart. It is
+independent of the image's declarative `boot-once-network` setting and is not
+stack desired state. General libvirt definitions, persistent network boot,
+virtual media, and arbitrary boot devices remain outside this protocol.
 
 Restart is a crash-recoverable multi-phase operation. SQLite stores its force
-policy and accelerator intent before QEMU shutdown. That record remains across
+policy, accelerator intent, and reserved one-time network-boot choice before
+QEMU shutdown. That record remains across
 the stopped interval and replacement launch, and is removed in the same
 transaction that commits the replacement runtime as running. Reconciliation
-continues a saved restart after a client disconnect, request timeout, worker
-exit, or daemon restart. Durable request IDs for arbitrary replay remain
-outside the protocol.
+continues a saved restart after the BMC acknowledgement. The daemon queues an
+exact-machine background pass immediately, and its runtime monitor supplies
+later reconciliation passes after process exits and during periodic sweeps.
+Daemon restart schedules the same durable intent during startup. Durable
+request IDs for arbitrary replay remain outside the protocol.
 
 ## Recovery
 
@@ -267,7 +270,7 @@ vm daemon --command-only
 ```
 
 This mode omits only the host listener on port `4051`. The Unix command socket,
-same-UID peer check, worker boundary, and state registry remain active. It is
+same-UID peer check, goroutine boundary, and state registry remain active. It is
 not used by `vm setup`; the installed user service always starts the full
 daemon so BMC power control remains available.
 

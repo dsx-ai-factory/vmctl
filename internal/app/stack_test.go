@@ -138,13 +138,16 @@ func TestStackRuntimePassesAcceleratorToMachineStart(t *testing.T) {
 func TestStackBuildReturnsCompletedImagesBeforeFailure(t *testing.T) {
 	service := NewStackService(StackServiceConfig{
 		BuildImage: func(_ context.Context, request BuildImageRequest) (ImageResponse, error) {
+			if !request.NoCache {
+				t.Fatal("stack build did not preserve no-cache intent")
+			}
 			if request.Tag == "demo/second" {
 				return ImageResponse{}, errors.New("build failed")
 			}
 			return ImageResponse{Image: domain.Image{Tag: request.Tag, Hash: "sha256:first"}}, nil
 		},
 	})
-	response, err := service.Build(t.Context(), StackBuildRequest{Config: vmstack.Config{
+	response, err := service.Build(t.Context(), StackBuildRequest{NoCache: true, Config: vmstack.Config{
 		Name: "demo", Images: map[string]vmstack.ImageConfig{
 			"demo/first": {Build: "/first"}, "demo/second": {Build: "/second"},
 		},

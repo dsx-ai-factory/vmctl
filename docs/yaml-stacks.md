@@ -71,7 +71,9 @@ also set `arch`, `smbios`, `accelerator`, `cpu_model`, `nic_model`, `firmware`,
 `wait_ready`, `ready_timeout`, `probes`, `depends_on`, and `power_target`.
 `vm stack build` explicitly builds each unique inline image. Plain `stack up`
 does not invoke Packer; it reports every missing image without creating stack
-resources. `stack up --build` explicitly builds inline images first. Format
+resources. `stack up --build` explicitly builds inline images first. Both
+build paths reuse a current image whose core build-input hash matches; add
+`--no-cache` to force the explicitly requested builds. Format
 0.1 retains its legacy top-level `images` declarations and implicit missing
 image builds. Explicit stack values override image defaults.
 

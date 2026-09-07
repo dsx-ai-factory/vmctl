@@ -104,11 +104,41 @@ if ! awk '
     'run just test-race after just check-ci for tagged releases'
 fi
 
-if ! grep -Fq -- './scripts/check-race-workflow.sh' "$REQUIRED_CI"; then
+if ! grep -Fq -- 'command: just check-repository' "$REQUIRED_CI"; then
   fail \
     'Required CI does not validate race workflow placement' \
     "workflow: $REQUIRED_CI" \
-    'run scripts/check-race-workflow.sh with the repository checks'
+    'run just check-repository from the repository-checks matrix entry'
+fi
+
+if ! check_workflows_recipe="$(awk '
+  /^check-workflows:/ {
+    in_recipe = 1
+    found_recipe = 1
+    next
+  }
+  in_recipe && /^[[:alnum:]_-]+([^:]*)?:/ {
+    exit
+  }
+  in_recipe {
+    print
+  }
+  END {
+    exit(found_recipe ? 0 : 1)
+  }
+' "$JUSTFILE")"; then
+  fail \
+    'Local workflow-contract recipe is missing' \
+    'recipe: check-workflows' \
+    'restore the check-workflows recipe before validating race placement'
+fi
+
+if ! grep -Fq -- 'scripts/check-race-workflow.sh' \
+    <<<"$check_workflows_recipe"; then
+  fail \
+    'Local workflow-contract gate omits the race workflow' \
+    'recipe: check-workflows' \
+    'invoke scripts/check-race-workflow.sh from check-workflows'
 fi
 
 printf 'Race tests run after main updates and releases, outside the pull-request gate.\n'

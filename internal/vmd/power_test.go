@@ -8,16 +8,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/acceleration"
 	clientvsock "github.com/nvidia-dev/vmctl/internal/clients/vsock"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/logging"
 	"github.com/nvidia-dev/vmctl/internal/state"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
@@ -52,11 +52,14 @@ func (e *recordingPowerExecutor) Apply(_ context.Context, _, target, action stri
 	return nil
 }
 
-func TestPowerBrokerAuthenticatesPeerCIDAndAppliesForceRestart(t *testing.T) {
+func TestPowerBrokerAuthenticatesPeerCIDAndCommitsForceRestart(t *testing.T) {
 	directory := t.TempDir()
 	store := state.MustNew(directory)
 	bmc := domain.Machine{ID: "bmc-id", Name: "bmc", VsockCID: 88, State: domain.MachineRunning}
-	target := domain.Machine{ID: "target-id", Name: "target", State: domain.MachineRunning}
+	target := domain.Machine{
+		ID: "target-id", Name: "target", State: domain.MachineRunning,
+		Runtime: &domain.Runtime{Generation: "original", Phase: domain.RuntimeRunning, Accelerator: acceleration.TCG},
+	}
 	if err := store.Add(t.Context(), bmc); err != nil {
 		t.Fatal(err)
 	}
@@ -70,17 +73,38 @@ func TestPowerBrokerAuthenticatesPeerCIDAndAppliesForceRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	executor := &recordingPowerExecutor{machines: map[string]domain.Machine{bmc.ID: bmc, target.ID: target}}
-	broker := &PowerBroker{Registry: fixedStateRegistry{directories: []string{directory}}, Executor: executor}
+	type reconcileRequest struct {
+		directory string
+		config    vmdconfig.VMDConfig
+		machineID string
+	}
+	var requested []reconcileRequest
+	broker := &PowerBroker{
+		Registry: fixedStateRegistry{directories: []string{directory}}, Executor: executor,
+		RequestReconcile: func(directory string, config vmdconfig.VMDConfig, machineID string) {
+			requested = append(requested, reconcileRequest{directory: directory, config: config, machineID: machineID})
+		},
+	}
 	stateValue, err := broker.State(t.Context(), 88)
 	if err != nil || stateValue != "on" {
 		t.Fatalf("State = %q, %v", stateValue, err)
 	}
+	requestReconcile := broker.RequestReconcile
+	broker.RequestReconcile = nil
+	if _, err := broker.Apply(t.Context(), 88, "ForceRestart"); err == nil || err.Error() != "BMC power restart reconciliation is unavailable" {
+		t.Fatalf("Apply without background reconciliation error = %q", err)
+	}
+	broker.RequestReconcile = requestReconcile
 	stateValue, err = broker.Apply(t.Context(), 88, "ForceRestart")
 	if err != nil || stateValue != "on" {
 		t.Fatalf("Apply = %q, %v", stateValue, err)
 	}
-	if len(executor.actions) != 1 || executor.actions[0] != "target-id:ForceRestart" {
-		t.Fatalf("actions = %#v", executor.actions)
+	if len(executor.actions) != 0 {
+		t.Fatalf("committed restart executed synchronously: actions = %#v", executor.actions)
+	}
+	wantRequest := []reconcileRequest{{directory: directory, config: vmdconfig.Default(), machineID: target.ID}}
+	if !reflect.DeepEqual(requested, wantRequest) {
+		t.Fatalf("reconciliation requests = %#v, want %#v", requested, wantRequest)
 	}
 	bootDevice, err := broker.BootDevice(t.Context(), 88)
 	if err != nil || bootDevice != "disk" {
@@ -101,7 +125,9 @@ func TestPowerBrokerAuthenticatesPeerCIDAndAppliesForceRestart(t *testing.T) {
 		}
 	}()
 	armed, err := stored.Resolve(t.Context(), target.ID)
-	if err != nil || !armed.PendingBootOnceNetwork {
+	if err != nil || !armed.PendingBootOnceNetwork || armed.Restart == nil || !armed.Restart.Force ||
+		armed.Restart.Accelerator != acceleration.TCG || armed.Runtime == nil ||
+		armed.Runtime.Generation != target.Runtime.Generation {
 		t.Fatalf("stored target = %#v, %v", armed, err)
 	}
 	bootDevice, err = broker.SetBootDevice(t.Context(), 88, "disk")
@@ -402,52 +428,43 @@ func TestPowerBrokerTargetLockAcquisitionObservesCancellation(t *testing.T) {
 	}
 }
 
-type recordingCommandWorker struct {
-	environment []string
-	extraFiles  []*os.File
+type recordingCommandRunner struct {
+	invocation CommandInvocation
 }
 
-func (w *recordingCommandWorker) Output(_ context.Context, _, _ string, _, environment []string, extraFiles []*os.File) ([]byte, error) {
-	w.environment = append([]string(nil), environment...)
-	w.extraFiles = append([]*os.File(nil), extraFiles...)
-	return json.Marshal(domain.Machine{ID: "target-id", Name: "target", State: domain.MachineRunning})
+func (r *recordingCommandRunner) Run(_ context.Context, invocation CommandInvocation) (int, error) {
+	r.invocation = invocation
+	payload, err := json.Marshal(domain.Machine{ID: "target-id", Name: "target", State: domain.MachineRunning})
+	if err != nil {
+		return 0, err
+	}
+	if _, err := invocation.Stdout.Write(payload); err != nil {
+		return 0, err
+	}
+	return 0, nil
 }
 
-func TestPowerCommandExecutorPassesConfigurationSnapshotToWorker(t *testing.T) {
-	worker := &recordingCommandWorker{}
+func TestPowerCommandExecutorPassesRequestToInProcessRunner(t *testing.T) {
+	runner := &recordingCommandRunner{}
 	config := vmdconfig.Default()
 	config.DatabaseLockTimeout = 47 * time.Second
-	executor := &PowerCommandExecutor{
-		Executable: func() (string, error) { return "/usr/bin/vm", nil },
-		Worker:     worker,
-		LogFile:    os.Stderr,
-	}
-	if _, err := executor.Inspect(t.Context(), t.TempDir(), "target-id", config); err != nil {
-		t.Fatal(err)
-	}
-	lookup := func(name string) (string, bool) {
-		if name == ChildEnvironment {
-			return "1", true
-		}
-		prefix := name + "="
-		for _, entry := range worker.environment {
-			if strings.HasPrefix(entry, prefix) {
-				return strings.TrimPrefix(entry, prefix), true
-			}
-		}
-		return "", false
-	}
-	decoded, err := ConfigFromEnvironment(lookup)
+	directory := t.TempDir()
+	executor := &PowerCommandExecutor{RunCommand: runner.Run}
+	machine, err := executor.Inspect(t.Context(), directory, "target-id", config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if decoded != config {
-		t.Fatalf("BMC worker configuration = %#v, want %#v", decoded, config)
+	if machine.ID != "target-id" {
+		t.Fatalf("machine = %#v, want target-id", machine)
 	}
-	if len(worker.extraFiles) != 1 || worker.extraFiles[0] != os.Stderr {
-		t.Fatalf("BMC worker log files = %#v", worker.extraFiles)
+	if runner.invocation.StateDir != directory || runner.invocation.Directory != directory {
+		t.Fatalf("runner directories = state %q, working %q; want %q", runner.invocation.StateDir, runner.invocation.Directory, directory)
 	}
-	if value, exists := lookup(logging.DescriptorEnvironment); !exists || value != "3" {
-		t.Fatalf("BMC worker log descriptor = %q, %t", value, exists)
+	if runner.invocation.Configuration != config {
+		t.Fatalf("runner configuration = %#v, want %#v", runner.invocation.Configuration, config)
+	}
+	wantArguments := []string{"--state-dir", directory, "inspect", "target-id"}
+	if strings.Join(runner.invocation.Arguments, "\x00") != strings.Join(wantArguments, "\x00") {
+		t.Fatalf("runner arguments = %#v, want %#v", runner.invocation.Arguments, wantArguments)
 	}
 }

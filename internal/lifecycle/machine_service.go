@@ -35,6 +35,10 @@ type MachineServiceStore interface {
 	ClaimMachineOperation(context.Context, string) (func() error, error)
 }
 
+type machineOperationTryClaimer interface {
+	TryClaimMachineOperation(context.Context, string) (func() error, bool, error)
+}
+
 func NewMachineService(store MachineServiceStore, disk MachineDisk, runtime backend.VM, networks network.Manager, configs ...vmdconfig.VMDConfig) MachineService {
 	config := vmdconfig.Default()
 	if len(configs) > 0 && configs[0] != (vmdconfig.VMDConfig{}) {
@@ -239,8 +243,7 @@ func (s MachineService) stop(ctx context.Context, target string) (domain.Machine
 }
 
 // Restart applies the requested shutdown policy and then starts the same
-// machine. It is the shared lifecycle operation used by both the CLI and BMC
-// power broker.
+// machine. It is the synchronous lifecycle operation used by the CLI.
 func (s MachineService) Restart(ctx context.Context, target string, force bool) (domain.Machine, error) {
 	return withExistingMachineOperationClaim(ctx, s.store, target, func(machineID string) (domain.Machine, error) {
 		if _, err := s.beginRestart(ctx, machineID, force); err != nil {
@@ -250,11 +253,20 @@ func (s MachineService) Restart(ctx context.Context, target string, force bool) 
 	})
 }
 
+// RequestRestart durably records restart intent without stopping the current
+// runtime. Daemon-owned callers use this as the acknowledgement boundary and
+// ask background reconciliation to execute the saved restart afterward.
+func (s MachineService) RequestRestart(ctx context.Context, target string, force bool) (domain.Machine, error) {
+	return withExistingMachineOperationClaim(ctx, s.store, target, func(machineID string) (domain.Machine, error) {
+		return s.beginRestart(ctx, machineID, force)
+	})
+}
+
 // ReconcileRestart resumes a restart using only its durable database intent
 // and observed runtime state. It is the daemon-recovery entry point; callers
 // do not need to remember or replay the original restart request.
 func (s MachineService) ReconcileRestart(ctx context.Context, target string) (domain.Machine, error) {
-	return withExistingMachineOperationClaim(ctx, s.store, target, func(machineID string) (domain.Machine, error) {
+	return withExistingMachineReconciliationClaim(ctx, s.store, target, func(machineID string) (domain.Machine, error) {
 		return s.resumeRestart(ctx, machineID)
 	})
 }
@@ -278,6 +290,7 @@ func (s MachineService) beginRestart(ctx context.Context, target string, force b
 	}
 	generation := machine.Runtime.Generation
 	state := machine.State
+	bootOnceNetwork := machine.PendingBootOnceNetwork
 	prepared, err := s.transitions.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
 		if current.Restart != nil {
 			return nil
@@ -286,7 +299,10 @@ func (s MachineService) beginRestart(ctx context.Context, target string, force b
 			current.Runtime.Phase != domain.RuntimeRunning {
 			return stateRace("prepare restart", current, "the selected running runtime generation")
 		}
-		current.Restart = &domain.MachineRestart{Force: force, Accelerator: options.Accelerator}
+		current.Restart = &domain.MachineRestart{
+			Force: force, Accelerator: options.Accelerator, BootOnceNetwork: current.PendingBootOnceNetwork,
+		}
+		current.PendingBootOnceNetwork = false
 		return nil
 	})
 	if err == nil {
@@ -294,7 +310,8 @@ func (s MachineService) beginRestart(ctx context.Context, target string, force b
 	}
 	observed, observeErr := s.transitions.Store.Resolve(context.WithoutCancel(ctx), machine.ID)
 	if observeErr == nil && observed.Restart != nil && observed.Restart.Force == force &&
-		observed.Restart.Accelerator == options.Accelerator {
+		observed.Restart.Accelerator == options.Accelerator &&
+		observed.Restart.BootOnceNetwork == bootOnceNetwork {
 		return observed, nil
 	}
 	return domain.Machine{}, diagnostic.WithRelated(err, observeErr)
@@ -488,7 +505,6 @@ func (s MachineService) recoverRestartRuntime(ctx context.Context, machine domai
 			current.Runtime.StartedAt = s.transitions.now().UTC()
 			current.State = domain.MachineRunning
 			current.Restart = nil
-			current.PendingBootOnceNetwork = false
 			current.ReadinessObservation = nil
 			current.HealthObservation = nil
 			return nil
@@ -645,6 +661,38 @@ func withExistingMachineOperationClaim[T any](ctx context.Context, store Machine
 		return zero, err
 	}
 	return withMachineOperationClaim(ctx, store, machine.ID, operation)
+}
+
+func withExistingMachineReconciliationClaim(ctx context.Context, store MachineServiceStore, target string, operation func(string) (domain.Machine, error)) (_ domain.Machine, returnErr error) {
+	if store == nil {
+		return operation(target)
+	}
+	machine, err := store.Resolve(ctx, target)
+	if err != nil {
+		return domain.Machine{}, err
+	}
+	tryClaimer, ok := store.(machineOperationTryClaimer)
+	if !ok {
+		return withMachineOperationClaim(ctx, store, machine.ID, operation)
+	}
+	release, acquired, err := tryClaimer.TryClaimMachineOperation(ctx, machine.ID)
+	if err != nil {
+		return domain.Machine{}, err
+	}
+	if !acquired {
+		logging.Debug(ctx, "machine restart reconciliation skipped active operation", "machine_id", machine.ID)
+		return machine, nil
+	}
+	defer func() {
+		if releaseErr := release(); releaseErr != nil {
+			if returnErr == nil {
+				returnErr = releaseErr
+			} else {
+				returnErr = diagnostic.WithRelated(returnErr, releaseErr)
+			}
+		}
+	}()
+	return operation(machine.ID)
 }
 
 func withMachineOperationClaim[T any](ctx context.Context, store MachineServiceStore, machineID string, operation func(string) (T, error)) (_ T, returnErr error) {

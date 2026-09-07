@@ -41,6 +41,7 @@ type networkRecoveryFixture struct {
 func newNetworkRecoveryFixture(t *testing.T, present bool) networkRecoveryFixture {
 	t.Helper()
 	store := state.MustNew(t.TempDir())
+	closeNetworkRecoveryStore(t, store)
 	if _, err := store.ListNetworks(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -52,6 +53,15 @@ func newNetworkRecoveryFixture(t *testing.T, present bool) networkRecoveryFixtur
 	return networkRecoveryFixture{
 		store: store, runtime: runtime, service: NewNetworkService(store, runtime), request: request,
 	}
+}
+
+func closeNetworkRecoveryStore(t *testing.T, store *state.Store) {
+	t.Helper()
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Errorf("close network recovery state: %v", err)
+		}
+	})
 }
 
 func TestNetworkCreateRecoversAfterEveryDiscoveredAction(t *testing.T) {

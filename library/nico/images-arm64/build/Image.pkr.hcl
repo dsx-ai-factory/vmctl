@@ -163,17 +163,13 @@ build {
     execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
     script          = "../../images/provision.sh"
   }
+}
 
-  post-processor "manifest" {
-    output = "packer-manifest.json"
-    custom_data = {
-      "vm.disk_path"  = "output/nico-images/nico-images.qcow2"
-      "vm.format"     = "qcow2"
-      "vm.arch"       = "aarch64"
-      "vm.cpus"       = "8"
-      "vm.memory_mib" = "16384"
-      "vm.ssh_user"   = "vm"
-      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", timeout = "30s", user = "vm", command = ["sh", "-ceu", "test -s /usr/share/nico/forge-scout; test ! -e /usr/share/nico/boot-artifacts/x86_64; test -s /usr/share/nico/source-version; test -s /usr/share/nico/source-revision; curl --fail --silent http://localhost:32000/v2/ >/dev/null"] } })
-    }
-  }
+locals {
+  vm_format     = "qcow2"
+  vm_arch       = "aarch64"
+  vm_cpus       = "8"
+  vm_memory_mib = "16384"
+  vm_ssh_user   = "vm"
+  vm_probes     = jsonencode({ version = 1, readiness = { provider = "ssh", timeout = "30s", user = "vm", command = ["sh", "-ceu", "test -s /usr/share/nico/forge-scout; test ! -e /usr/share/nico/boot-artifacts/x86_64; test -s /usr/share/nico/source-version; test -s /usr/share/nico/source-revision; curl --fail --silent http://localhost:32000/v2/ >/dev/null"] } })
 }

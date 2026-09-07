@@ -42,9 +42,9 @@ grep -Fq 'library/ubuntu-26.04-arm64:latest' "$host_recipe"
 grep -Fq 'library/ubuntu-26.04-amd64:latest' "$host_recipe"
 grep -Fq 'error_message = "NICo host architecture must be x86_64 or aarch64."' \
   "$host_recipe"
-grep -Fq '"vm.arch"       = var.nico_host_arch' "$host_recipe"
-grep -Fq '"vm.arch"       = var.nico_bmc_arch' "$bmc_recipe"
-grep -Fq '"vm.arch"       = var.nico_control_plane_arch' \
+grep -Fq 'vm_arch       = var.nico_host_arch' "$host_recipe"
+grep -Fq 'vm_arch       = var.nico_bmc_arch' "$bmc_recipe"
+grep -Fq 'vm_arch       = var.nico_control_plane_arch' \
   "$control_plane_recipe"
 for recipe in "$arm_root_recipe" "$dpu_recipe" "$example_dpu_recipe"; do
   grep -Eq 'accelerator[[:space:]]+= var.vm_accelerator' "$recipe"

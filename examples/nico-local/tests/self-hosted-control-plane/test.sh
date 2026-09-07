@@ -677,13 +677,14 @@ grep -Fq 'library/ubuntu-26.04-amd64:latest' \
   "$example_dir/host/Image.pkr.hcl"
 grep -Fq 'library/ubuntu-26.04-arm64:latest' \
   "$example_dir/host/Image.pkr.hcl"
-grep -Fq '"vm.arch"       = var.nico_host_arch' \
+grep -Fq 'vm_arch       = var.nico_host_arch' \
   "$example_dir/host/Image.pkr.hcl"
 grep -Fq 'memory               = 8192' \
   "$example_dir/host/Image.pkr.hcl"
-grep -Fq '"vm.memory_mib" = "8192"' \
+grep -Fq 'vm_memory_mib = "8192"' \
   "$example_dir/host/Image.pkr.hcl"
-if grep -Fq '"vm.boot_once"' "$example_dir/host/Image.pkr.hcl"; then
+if grep -Eq '^[[:space:]]*vm_boot_once[[:space:]]*=' \
+    "$example_dir/host/Image.pkr.hcl"; then
   printf 'NICo-local host must stage its UEFI BootNext entry after OVMF discovers its NICs\n' >&2
   exit 1
 fi

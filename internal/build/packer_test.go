@@ -20,12 +20,6 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/domain"
 )
 
-func packerForArtifact(artifact toolpacker.Artifact) Packer {
-	disks := qemuimgdry.New()
-	disks.SetInfo(artifact.DiskPath, qemuimg.Info{Format: artifact.Format, VirtualSizeBytes: 8 << 30})
-	return NewPackerWithClients(packerdry.New(artifact), disks)
-}
-
 func TestPackerBuildCreatesCanonicalChildLayer(t *testing.T) {
 	parentPath := filepath.Join(t.TempDir(), "disk.qcow2")
 	if err := os.WriteFile(parentPath, []byte("parent qcow payload"), 0o600); err != nil {
@@ -39,7 +33,8 @@ func TestPackerBuildCreatesCanonicalChildLayer(t *testing.T) {
 		Hash: "sha256:" + strings.Repeat("a", 64), DiskPath: parentPath,
 		Format: "qcow2", Arch: "x86_64", VirtualSizeBytes: 8 << 30, Managed: true,
 	}
-	artifact := toolpacker.Artifact{DiskPath: childPath, Format: "qcow2", Architecture: "x86_64"}
+	artifact := toolpacker.Artifact{DiskPath: childPath}
+	recipe := domain.ImageRecipe{Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 2048}
 	packer := packerdry.New(artifact)
 	disks := qemuimgdry.New()
 	disks.SetInfo(parentPath, qemuimg.Info{Format: "qcow2", VirtualSizeBytes: parent.VirtualSizeBytes})
@@ -47,7 +42,7 @@ func TestPackerBuildCreatesCanonicalChildLayer(t *testing.T) {
 		Format: "qcow2", VirtualSizeBytes: 12 << 30,
 		BackingFilename: parentPath, FullBackingFilename: parentPath,
 	})
-	image, err := NewPackerWithClients(packer, disks).Build(t.Context(), buildDirectory(t), map[string]string{"release": "stable"}, &parent)
+	image, err := NewPackerWithClients(packer, disks).Build(t.Context(), buildDirectory(t), map[string]string{"release": "stable"}, &parent, recipe)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,9 +74,9 @@ func TestPackerInspectsRecipeThroughTypedClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := packerdry.New(toolpacker.Artifact{})
-	client.SetRecipe(absDirectory, toolpacker.Recipe{Parent: "library/base"})
-	recipe, err := NewPackerWithClient(client).Inspect(t.Context(), directory)
-	if err != nil || recipe.Parent != "library/base" {
+	client.SetRecipe(absDirectory, toolpacker.Recipe{Parent: "library/base", Format: "raw", Architecture: "aarch64", CPUs: 4, MemoryMiB: 4096})
+	recipe, err := NewPackerWithClient(client).Inspect(t.Context(), directory, map[string]string{"release": "stable"})
+	if err != nil || recipe.Parent != "library/base" || recipe.Format != "raw" || recipe.Arch != "aarch64" || recipe.CPUs != 4 || recipe.MemoryMiB != 4096 {
 		t.Fatalf("Inspect = %#v, %v", recipe, err)
 	}
 }
@@ -96,8 +91,8 @@ func TestPackerBuildRejectsChildDiskShrink(t *testing.T) {
 	disks := qemuimgdry.New()
 	disks.SetInfo(parentPath, qemuimg.Info{Format: "qcow2", VirtualSizeBytes: parent.VirtualSizeBytes})
 	disks.SetInfo(childPath, qemuimg.Info{Format: "qcow2", VirtualSizeBytes: 4 << 30, FullBackingFilename: parentPath})
-	_, err := NewPackerWithClients(packerdry.New(toolpacker.Artifact{DiskPath: childPath, Format: "qcow2", Architecture: "x86_64"}), disks).
-		Build(t.Context(), buildDirectory(t), nil, &parent)
+	_, err := NewPackerWithClients(packerdry.New(toolpacker.Artifact{DiskPath: childPath}), disks).
+		Build(t.Context(), buildDirectory(t), nil, &parent, domain.ImageRecipe{Format: "qcow2", Arch: "x86_64"})
 	want := "child image cannot shrink its parent disk\n" +
 		"  parent image: " + parent.Hash + "\n" +
 		"  parent virtual size: 8589934592\n" +
@@ -119,20 +114,20 @@ func buildDirectory(t *testing.T) string {
 
 func TestPackerBuildMapsArtifactAndSemanticRequest(t *testing.T) {
 	directory := buildDirectory(t)
-	artifact := toolpacker.Artifact{
-		Source: "/build/packer-manifest.json", DiskPath: "/output/disk.qcow2",
-		Format: "qcow2", Architecture: "aarch64", CPUModel: "max", CPUs: 4, MemoryMiB: 4096,
+	artifact := toolpacker.Artifact{DiskPath: "/output/disk.qcow2"}
+	recipe := domain.ImageRecipe{
+		Format: "qcow2", Arch: "aarch64", CPUModel: "max", CPUs: 4, MemoryMiB: 4096,
 		BootOnceNetwork: true, SSHUser: "ubuntu",
 	}
 	client := packerdry.New(artifact)
 	variables := map[string]string{"release": "stable"}
 	disks := qemuimgdry.New()
 	disks.SetInfo(artifact.DiskPath, qemuimg.Info{Format: "qcow2", VirtualSizeBytes: 8 << 30})
-	image, err := NewPackerWithClients(client, disks).Build(t.Context(), directory, variables, nil)
+	image, err := NewPackerWithClients(client, disks).Build(t.Context(), directory, variables, nil, recipe)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if image.DiskPath != artifact.DiskPath || image.Arch != artifact.Architecture || image.CPUModel != "max" || image.CPUs != 4 || image.MemoryMiB != 4096 || !image.BootOnceNetwork || image.SSHUser != "ubuntu" {
+	if image.DiskPath != artifact.DiskPath || image.Arch != recipe.Arch || image.CPUModel != "max" || image.CPUs != 4 || image.MemoryMiB != 4096 || !image.BootOnceNetwork || image.SSHUser != "ubuntu" {
 		t.Fatalf("image = %#v", image)
 	}
 	absDirectory, err := filepath.Abs(directory)
@@ -148,7 +143,7 @@ func TestPackerBuildMapsArtifactAndSemanticRequest(t *testing.T) {
 
 func TestPackerBuildRequiresConventionalEntrypoint(t *testing.T) {
 	client := packerdry.New(toolpacker.Artifact{})
-	_, err := NewPackerWithClient(client).Build(t.Context(), t.TempDir(), nil, nil)
+	_, err := NewPackerWithClient(client).Build(t.Context(), t.TempDir(), nil, nil, domain.ImageRecipe{})
 	if err == nil || !strings.Contains(err.Error(), Entrypoint) {
 		t.Fatalf("error = %v", err)
 	}
@@ -160,33 +155,71 @@ func TestPackerBuildRequiresConventionalEntrypoint(t *testing.T) {
 func TestPackerMapsMissingToolDiagnostic(t *testing.T) {
 	client := packerdry.New(toolpacker.Artifact{})
 	client.AddFault(packerdry.Fault{Err: toolpacker.ErrNotInstalled})
-	_, err := NewPackerWithClient(client).Build(t.Context(), buildDirectory(t), nil, nil)
+	_, err := NewPackerWithClient(client).Build(t.Context(), buildDirectory(t), nil, nil, domain.ImageRecipe{})
 	const want = "image builder is not installed\n  required executable: packer\n  hint: install Packer and retry"
 	if err == nil || err.Error() != want || !errors.Is(err, toolpacker.ErrNotInstalled) {
 		t.Fatalf("error = %v, want %q", err, want)
 	}
 }
 
-func TestPackerBuildDecodesProbeMetadata(t *testing.T) {
-	artifact := toolpacker.Artifact{
-		Source: "/build/packer-manifest.json", DiskPath: "/output/disk.qcow2",
-		Format: "qcow2", Architecture: "x86_64", CPUs: 2, MemoryMiB: 2048,
-		HasProbes: true, ProbeRegistration: `{"version":1,"readiness":{"provider":"http","port":8080}}`,
+func TestPackerMapsInvalidRecipeMetadataDiagnostic(t *testing.T) {
+	cause := errors.New("invalid local value")
+	err := packerFailure("/build", &toolpacker.RecipeError{
+		Problem: toolpacker.RecipeInvalidMetadata, Field: "local.vm_cpus", Cause: cause,
+	})
+	want := "image recipe metadata is invalid\n" +
+		"  build directory: /build\n" +
+		"  problem: invalid-metadata\n" +
+		"  field: local.vm_cpus\n" +
+		"  hint: correct the reserved local.vm_* runtime metadata in Image.pkr.hcl"
+	if err.Error() != want || !errors.Is(err, cause) {
+		t.Fatalf("error = %q, want %q", err, want)
 	}
-	image, err := packerForArtifact(artifact).Build(t.Context(), buildDirectory(t), nil, nil)
+}
+
+func TestPackerMapsInvalidArtifactOutputDiagnostic(t *testing.T) {
+	cause := errors.New("ambiguous artifact stream")
+	err := packerFailure("/build", &toolpacker.ArtifactError{Problem: toolpacker.ArtifactMultiple, Cause: cause})
+	want := "image builder output is invalid\n" +
+		"  build directory: /build\n" +
+		"  problem: multiple-artifacts\n" +
+		"  hint: inspect the Packer machine-readable artifact output"
+	if err.Error() != want || !errors.Is(err, cause) {
+		t.Fatalf("error = %q, want %q", err, want)
+	}
+}
+
+func TestPackerBuildDecodesProbeMetadata(t *testing.T) {
+	directory := buildDirectory(t)
+	absDirectory, err := filepath.Abs(directory)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if image.Probes == nil || image.Probes.Readiness.Provider != "http" {
-		t.Fatalf("image = %#v", image)
+	client := packerdry.New(toolpacker.Artifact{})
+	client.SetRecipe(absDirectory, toolpacker.Recipe{
+		Format: "qcow2", Architecture: "x86_64", CPUs: 2, MemoryMiB: 2048,
+		HasProbes: true, ProbeRegistration: `{"version":1,"readiness":{"provider":"http","port":8080}}`,
+	})
+	recipe, err := NewPackerWithClient(client).Inspect(t.Context(), directory, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recipe.Probes == nil || recipe.Probes.Readiness.Provider != "http" {
+		t.Fatalf("recipe = %#v", recipe)
 	}
 }
 
 func TestPackerBuildRejectsMalformedProbeMetadataAtomically(t *testing.T) {
-	artifact := toolpacker.Artifact{Source: "/build/packer-manifest.json", DiskPath: "/output/disk.qcow2", HasProbes: true, ProbeRegistration: "{bad"}
-	image, err := NewPackerWithClient(packerdry.New(artifact)).Build(t.Context(), buildDirectory(t), nil, nil)
-	if err == nil || !strings.Contains(err.Error(), "vm.probes") || image.DiskPath != "" {
-		t.Fatalf("image/error = %#v, %v", image, err)
+	directory := buildDirectory(t)
+	absDirectory, err := filepath.Abs(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := packerdry.New(toolpacker.Artifact{})
+	client.SetRecipe(absDirectory, toolpacker.Recipe{HasProbes: true, ProbeRegistration: "{bad"})
+	recipe, err := NewPackerWithClient(client).Inspect(t.Context(), directory, nil)
+	if err == nil || !strings.Contains(err.Error(), "local.vm_probes") || recipe.Probes != nil {
+		t.Fatalf("recipe/error = %#v, %v", recipe, err)
 	}
 }
 

@@ -173,17 +173,13 @@ build {
       "sudo truncate -s 0 /etc/machine-id"
     ]
   }
+}
 
-  post-processor "manifest" {
-    output = "packer-manifest.json"
-    custom_data = {
-      "vm.disk_path"  = "output/endpoint/endpoint.qcow2"
-      "vm.format"     = "qcow2"
-      "vm.arch"       = "x86_64"
-      "vm.cpus"       = "1"
-      "vm.memory_mib" = "1024"
-      "vm.ssh_user"   = "vm"
-      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm", command = ["test", "-f", "/run/vm-behavioral-endpoint-ready"], attempts = 100, interval = "2s", timeout = "3s" } })
-    }
-  }
+locals {
+  vm_format     = "qcow2"
+  vm_arch       = "x86_64"
+  vm_cpus       = "1"
+  vm_memory_mib = "1024"
+  vm_ssh_user   = "vm"
+  vm_probes     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm", command = ["test", "-f", "/run/vm-behavioral-endpoint-ready"], attempts = 100, interval = "2s", timeout = "3s" } })
 }

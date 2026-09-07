@@ -6,6 +6,7 @@ package reconcile
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -220,6 +221,44 @@ func TestReconcileStopsStaleMachinesAndCleansRuntime(t *testing.T) {
 	}
 }
 
+func TestReconcileMachineDoesNotInspectUnrelatedMachines(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	for _, machine := range []domain.Machine{
+		{ID: "target", Name: "target", State: domain.MachineRunning, Runtime: &domain.Runtime{Generation: "target-runtime", Phase: domain.RuntimeRunning, PIDFile: "/target.pid", NICs: []domain.RuntimeNIC{{Tap: "vmttarget"}}}},
+		{ID: "unrelated", Name: "unrelated", State: domain.MachineRunning, Runtime: &domain.Runtime{Generation: "other-runtime", Phase: domain.RuntimeRunning, PIDFile: "/other.pid", NICs: []domain.RuntimeNIC{{Tap: "vmtother"}}}},
+	} {
+		if err := store.Add(t.Context(), machine); err != nil {
+			t.Fatal(err)
+		}
+	}
+	network := &recordingNetwork{}
+	observed := []string{}
+	reconciler := Reconciler{
+		Store: store, Network: network,
+		Alive: func(machine domain.Machine) (bool, error) {
+			observed = append(observed, machine.ID)
+			return false, nil
+		},
+	}
+	if err := reconciler.ReconcileMachine(t.Context(), "target"); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(observed, []string{"target"}) {
+		t.Fatalf("observed machines = %#v", observed)
+	}
+	target, err := store.MachineByID(t.Context(), "target")
+	if err != nil || target.State != domain.MachineStopped || target.Runtime != nil {
+		t.Fatalf("target after reconciliation = %#v, %v", target, err)
+	}
+	unrelated, err := store.MachineByID(t.Context(), "unrelated")
+	if err != nil || unrelated.State != domain.MachineRunning || unrelated.Runtime == nil {
+		t.Fatalf("unrelated machine after reconciliation = %#v, %v", unrelated, err)
+	}
+	if len(network.released) != 1 || network.released[0].NICs[0].Tap != "vmttarget" {
+		t.Fatalf("released networks = %#v", network.released)
+	}
+}
+
 func TestReconcileBackfillsIdentityForLiveLegacyRuntime(t *testing.T) {
 	store := state.MustNew(t.TempDir())
 	machine := domain.Machine{ID: "machine", Name: "node", State: domain.MachineRunning, Runtime: &domain.Runtime{PIDFile: "/runtime/qemu.pid"}}
@@ -302,6 +341,57 @@ func TestReconcilePreventsRuntimeGenerationReplacementDuringObservation(t *testi
 	}
 	if !errors.Is(claimErr, context.DeadlineExceeded) {
 		t.Fatalf("runtime replacement claim error = %v, want reconciliation to hold the machine claim", claimErr)
+	}
+}
+
+func TestReconcileSkipsLockedMachineAndContinuesCatalog(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	locked := domain.Machine{
+		ID: "aa000000-0000-4000-8000-000000000001", Name: "locked", State: domain.MachineRunning,
+		Runtime: &domain.Runtime{Generation: "locked-runtime", Phase: domain.RuntimeRunning, PIDFile: "/runtime/locked/qemu.pid"},
+	}
+	stale := domain.Machine{
+		ID: "bb000000-0000-4000-8000-000000000002", Name: "stale", State: domain.MachineRunning,
+		Runtime: &domain.Runtime{Generation: "stale-runtime", Phase: domain.RuntimeRunning, PIDFile: "/runtime/stale/qemu.pid"},
+	}
+	for _, machine := range []domain.Machine{locked, stale} {
+		if err := store.Add(t.Context(), machine); err != nil {
+			t.Fatal(err)
+		}
+	}
+	release, err := store.ClaimMachineOperation(t.Context(), locked.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := release(); err != nil {
+			t.Error(err)
+		}
+	}()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+	defer cancel()
+	if err := (&Reconciler{Store: store, Alive: func(domain.Machine) (bool, error) { return false, nil }}).Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	lockedAfter, err := store.MachineByID(t.Context(), locked.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lockedAfter.State != domain.MachineRunning || lockedAfter.Runtime == nil {
+		t.Fatalf("locked machine after reconciliation = %#v, want unchanged running runtime", lockedAfter)
+	}
+	staleAfter, err := store.MachineByID(t.Context(), stale.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if staleAfter.State != domain.MachineStopped || staleAfter.Runtime != nil {
+		t.Fatalf("unlocked stale machine after reconciliation = %#v, want stopped without runtime", staleAfter)
 	}
 }
 

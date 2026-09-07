@@ -6,6 +6,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http/httptest"
 	"os"
@@ -15,9 +16,11 @@ import (
 	"time"
 
 	"github.com/google/go-containerregistry/pkg/registry"
+	"github.com/nvidia-dev/vmctl/internal/buildinput"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/guestenv"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
+	"github.com/nvidia-dev/vmctl/internal/ociregistry"
 	"github.com/nvidia-dev/vmctl/internal/state"
 )
 
@@ -33,13 +36,13 @@ type argumentImageBuilder struct {
 	calls     int
 }
 
-func (b *argumentImageBuilder) Build(ctx context.Context, _ string, variables map[string]string, parent *domain.Image) (domain.Image, error) {
+func (b *argumentImageBuilder) Build(ctx context.Context, _ string, variables map[string]string, parent *domain.Image, recipe domain.ImageRecipe) (domain.Image, error) {
 	b.calls++
 	b.variables = make(map[string]string, len(variables))
 	for name, value := range variables {
 		b.variables[name] = value
 	}
-	return fakeImageBuilder{image: b.image}.Build(ctx, "", nil, parent)
+	return fakeImageBuilder{image: b.image}.Build(ctx, "", nil, parent, recipe)
 }
 
 func TestNestedImageBuildPassesRepeatableArguments(t *testing.T) {
@@ -48,11 +51,20 @@ func TestNestedImageBuildPassesRepeatableArguments(t *testing.T) {
 	c.Store = state.MustNew(t.TempDir())
 	builder := &argumentImageBuilder{image: domain.Image{DiskPath: "/images/base.qcow2", Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024}}
 	c.Builder = builder
-	if code := c.Run(t.Context(), []string{"image", "build", "-t", "demo/base", "--arg", "RELEASE=stable=one", "--arg", "EMPTY=", "."}); code != 0 {
+	buildDirectory := t.TempDir()
+	arguments := []string{"image", "build", "-t", "demo/base", "--arg", "RELEASE=stable=one", "--arg", "EMPTY=", buildDirectory}
+	if code := c.Run(t.Context(), arguments); code != 0 {
 		t.Fatalf("image build code = %d, stderr = %q", code, stderr.String())
 	}
 	if builder.calls != 1 || builder.variables["RELEASE"] != "stable=one" || builder.variables["EMPTY"] != "" || builder.variables["vm_ssh_authorized_key"] == "" {
 		t.Fatalf("builder calls / variables = %d / %#v", builder.calls, builder.variables)
+	}
+	if code := c.Run(t.Context(), arguments); code != 0 || builder.calls != 1 {
+		t.Fatalf("cached image build code/calls = %d/%d, stderr = %q", code, builder.calls, stderr.String())
+	}
+	arguments = append(arguments[:len(arguments)-1], "--no-cache", buildDirectory)
+	if code := c.Run(t.Context(), arguments); code != 0 || builder.calls != 2 {
+		t.Fatalf("no-cache image build code/calls = %d/%d, stderr = %q", code, builder.calls, stderr.String())
 	}
 }
 
@@ -390,10 +402,17 @@ func TestImagePushPullRoundTripThroughRegistry(t *testing.T) {
 		t.Fatal(err)
 	}
 	sourceStore := state.MustNew(sourceDirectory)
+	buildMetadata, err := buildinput.New(buildinput.Manifest{
+		Schema: buildinput.Schema,
+		Inputs: []buildinput.Input{{Kind: "file", Path: "Image.pkr.hcl", Mode: "0600", Hash: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	want, err := sourceStore.PublishImage(t.Context(), domain.Image{
 		ID: "registry-source", Tag: "ubuntu/worker", DiskPath: disk,
 		Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 2048,
-		SSHUser: "vm", CreatedAt: time.Now().UTC(),
+		SSHUser: "vm", CreatedAt: time.Now().UTC(), BuildInput: &buildMetadata,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -415,6 +434,21 @@ func TestImagePushPullRoundTripThroughRegistry(t *testing.T) {
 	wantPushProgress := "Exporting " + want.Tag + " for " + reference + "\nPushing " + reference + "\n"
 	if pushErr.String() != wantPushProgress {
 		t.Fatalf("push progress = %q, want %q", pushErr.String(), wantPushProgress)
+	}
+
+	var inspectOut, inspectErr bytes.Buffer
+	inspector := newTestCLI(&inspectOut, &inspectErr)
+	inspector.Reconciler = nil
+	inspector.VMDConfig.DefaultImageRegistry = registryHost
+	if code := inspector.Run(t.Context(), []string{"image", "inspect", reference}); code != 0 {
+		t.Fatalf("inspect code = %d, stderr = %q", code, inspectErr.String())
+	}
+	var inspected ociregistry.Metadata
+	if err := json.Unmarshal(inspectOut.Bytes(), &inspected); err != nil {
+		t.Fatal(err)
+	}
+	if inspected.VMHash != want.Hash || inspected.BuildInput == nil || inspected.BuildInput.Hash != buildMetadata.Hash {
+		t.Fatalf("inspected metadata = %#v", inspected)
 	}
 
 	var pullOut, pullErr bytes.Buffer

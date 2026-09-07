@@ -130,17 +130,13 @@ build {
       "sudo truncate -s 0 /etc/machine-id"
     ]
   }
+}
 
-  post-processor "manifest" {
-    output = "packer-manifest.json"
-    custom_data = {
-      "vm.disk_path"  = "output/host/host.qcow2"
-      "vm.format"     = "qcow2"
-      "vm.arch"       = var.nico_host_arch
-      "vm.cpus"       = "1"
-      "vm.memory_mib" = "8192"
-      "vm.ssh_user"   = "vm"
-      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm", command = ["sh", "-ceu", ". /etc/vm/environment; test -f /run/vm-nico-local-host-ready; ip -4 -o address show dev host0 | grep -F \"inet $${ENDPOINT_ADDRESS%/*}/\" >/dev/null"], attempts = 100, interval = "2s", timeout = "3s" } })
-    }
-  }
+locals {
+  vm_format     = "qcow2"
+  vm_arch       = var.nico_host_arch
+  vm_cpus       = "1"
+  vm_memory_mib = "8192"
+  vm_ssh_user   = "vm"
+  vm_probes     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm", command = ["sh", "-ceu", ". /etc/vm/environment; test -f /run/vm-nico-local-host-ready; ip -4 -o address show dev host0 | grep -F \"inet $${ENDPOINT_ADDRESS%/*}/\" >/dev/null"], attempts = 100, interval = "2s", timeout = "3s" } })
 }

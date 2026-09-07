@@ -1,0 +1,244 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package stack
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/nvidia-dev/vmctl/internal/acceleration"
+	"github.com/nvidia-dev/vmctl/internal/architecture"
+	vmbuild "github.com/nvidia-dev/vmctl/internal/build"
+	vmimage "github.com/nvidia-dev/vmctl/internal/image"
+)
+
+func (c Config) Validate() error {
+	version := c.Version
+	if version == "" {
+		version = FormatVersion
+	}
+	if !supportedFormatVersion(version) {
+		return fmt.Errorf("stack format version %q is unsupported; supported versions are %s", c.Version, supportedFormatVersionsDescription())
+	}
+	if strings.TrimSpace(c.Name) == "" {
+		return errors.New("stack name must not be empty")
+	}
+	if len(c.Images) == 0 && len(c.Networks) == 0 && len(c.Volumes) == 0 && len(c.VMs) == 0 {
+		return errors.New("stack must define at least one image, network, volume, or VM")
+	}
+	if version != FormatVersion && len(c.Images) != 0 {
+		return fmt.Errorf("stack format %s does not support top-level images; declare builds under each VM image", version)
+	}
+	for tag, image := range c.Images {
+		if strings.TrimSpace(tag) == "" || image.Build == "" {
+			return fmt.Errorf("image %q requires build", tag)
+		}
+		if err := validateBuildDirectory(tag, image.Build); err != nil {
+			return err
+		}
+	}
+	linkOwners := make(map[string]string)
+	for _, name := range SortedKeys(c.Networks) {
+		network := c.Networks[name]
+		if network.MTU != 0 && (network.MTU < 576 || network.MTU > 65535) {
+			return fmt.Errorf("network %q MTU must be between 576 and 65535", name)
+		}
+		if network.External && network.Name == "" {
+			return fmt.Errorf("external network %q requires name", name)
+		}
+		if network.Link == nil {
+			continue
+		}
+		if version != FormatVersionV3 && version != FormatVersionV4 {
+			return fmt.Errorf("network %q link requires stack format 0.3", name)
+		}
+		if network.External {
+			return fmt.Errorf("external network %q cannot declare a managed link", name)
+		}
+		iface := network.Link.Interface
+		if iface == "" || strings.TrimSpace(iface) != iface || len(iface) > 15 {
+			return fmt.Errorf("network %q link interface must be a Linux interface name of 1–15 characters", name)
+		}
+		if owner, exists := linkOwners[iface]; exists {
+			return fmt.Errorf("networks %q and %q both link interface %q", owner, name, iface)
+		}
+		linkOwners[iface] = name
+	}
+	if len(c.Volumes) != 0 && version != FormatVersionV4 {
+		return fmt.Errorf("top-level volumes require stack format 0.4")
+	}
+	for _, name := range SortedKeys(c.Volumes) {
+		configured := c.Volumes[name]
+		if strings.TrimSpace(name) == "" || strings.Contains(name, "/") {
+			return fmt.Errorf("volume name %q must be a non-empty local name without '/'", name)
+		}
+		if _, err := configured.sizeInBytes(); err != nil {
+			return fmt.Errorf("volume %q: %w", name, err)
+		}
+	}
+	published := make(map[string]string)
+	powerOwners := make(map[string]string)
+	volumeOwners := make(map[string]string)
+	builds := make(map[string]ImageBuildDefinition)
+	buildOwners := make(map[string]string)
+	for _, name := range SortedKeys(c.VMs) {
+		vm := c.VMs[name]
+		if strings.TrimSpace(vm.Image) == "" {
+			if vm.imageTagSet {
+				return fmt.Errorf("VM %q image tag must not be empty", name)
+			}
+			return fmt.Errorf("VM %q requires image", name)
+		}
+		if version == FormatVersion && vm.imageObject {
+			return fmt.Errorf("VM %q image build requires stack format 0.2", name)
+		}
+		if vm.imageObject && vm.ImageBuild == nil {
+			return fmt.Errorf("VM %q image mapping requires build", name)
+		}
+		if vm.ImageBuild != nil {
+			if strings.TrimSpace(vm.ImageBuild.Path) == "" {
+				return fmt.Errorf("VM %q image build requires path", name)
+			}
+			if err := vmimage.ValidateBuildArguments(vm.ImageBuild.Args); err != nil {
+				return fmt.Errorf("VM %q image build arguments: %w", name, err)
+			}
+			if err := validateBuildDirectory(vm.Image, vm.ImageBuild.Path); err != nil {
+				return err
+			}
+			definition := ImageBuildDefinition{Tag: vm.Image, Path: vm.ImageBuild.Path, Arguments: vm.ImageBuild.Args}
+			if existing, exists := builds[vm.Image]; exists && !sameImageBuild(existing, definition) {
+				return fmt.Errorf("VM %q and VM %q declare different builds for image %q", buildOwners[vm.Image], name, vm.Image)
+			}
+			builds[vm.Image] = definition
+			buildOwners[vm.Image] = name
+		}
+		if vm.SMBIOS != nil && vm.SMBIOS.Manufacturer == "" && vm.SMBIOS.Product == "" && vm.SMBIOS.Serial == "" {
+			return fmt.Errorf("VM %q smbios must set at least one of manufacturer, product, or serial", name)
+		}
+		if len(vm.Volumes) != 0 && version != FormatVersionV4 {
+			return fmt.Errorf("VM %q volumes require stack format 0.4", name)
+		}
+		for _, attachment := range vm.Volumes {
+			if strings.TrimSpace(attachment.Source) == "" {
+				return fmt.Errorf("VM %q has a volume without a source", name)
+			}
+			if _, exists := c.Volumes[attachment.Source]; !exists {
+				return fmt.Errorf("VM %q references unknown volume %q", name, attachment.Source)
+			}
+			if owner, exists := volumeOwners[attachment.Source]; exists {
+				return fmt.Errorf("VM %q and VM %q both attach volume %q", owner, name, attachment.Source)
+			}
+			volumeOwners[attachment.Source] = name
+		}
+		if _, err := architecture.Selection(vm.Arch); err != nil {
+			return fmt.Errorf("VM %q architecture: %w", name, err)
+		}
+		if _, err := acceleration.Parse(vm.Accelerator); err != nil {
+			return fmt.Errorf("VM %q accelerator: %w", name, err)
+		}
+		if _, err := vm.ResolveEnv(func(string) (string, bool) { return "", true }); err != nil {
+			return fmt.Errorf("VM %q env: %w", name, err)
+		}
+		seenNetworks := make(map[string]bool, len(vm.NICs))
+		seenMACs := make(map[string]bool, len(vm.NICs))
+		for _, nic := range vm.NICs {
+			if nic.Network == "" {
+				return fmt.Errorf("VM %q has a NIC without a network", name)
+			}
+			if seenNetworks[nic.Network] {
+				return fmt.Errorf("VM %q attaches network %q more than once", name, nic.Network)
+			}
+			seenNetworks[nic.Network] = true
+			if nic.MAC != "" && seenMACs[nic.MAC] {
+				return fmt.Errorf("VM %q uses MAC %q more than once", name, nic.MAC)
+			}
+			seenMACs[nic.MAC] = nic.MAC != ""
+		}
+		if vm.CPUs < 0 || vm.MemoryMiB < 0 {
+			return fmt.Errorf("VM %q CPU and memory overrides must be positive", name)
+		}
+		if len(vm.Publish) != 0 && !vm.AllowEgress {
+			return fmt.Errorf("VM %q publish requires allow_egress: true", name)
+		}
+		for _, publication := range vm.Publish {
+			if publication.Protocol != "tcp" {
+				return fmt.Errorf("VM %q publication protocol must be tcp", name)
+			}
+			if publication.HostPort < 1 || publication.HostPort > 65535 || publication.GuestPort < 1 || publication.GuestPort > 65535 {
+				return fmt.Errorf("VM %q publication ports must be between 1 and 65535", name)
+			}
+			key := fmt.Sprintf("%s/%d", publication.Protocol, publication.HostPort)
+			if owner, exists := published[key]; exists {
+				return fmt.Errorf("VM %q and VM %q both publish host port %d/%s", owner, name, publication.HostPort, publication.Protocol)
+			}
+			published[key] = name
+		}
+		if vm.ReadyTimeout != "" {
+			if _, err := time.ParseDuration(vm.ReadyTimeout); err != nil {
+				return fmt.Errorf("VM %q has invalid ready_timeout: %w", name, err)
+			}
+		}
+		if vm.WaitReady && vm.Probes != nil && vm.Probes.Override.ReadinessDisabled {
+			return fmt.Errorf("VM %q wait_ready conflicts with a disabled readiness probe", name)
+		}
+		for _, dependency := range vm.DependsOn {
+			if dependency == name {
+				return fmt.Errorf("VM %q depends on itself", name)
+			}
+			if _, ok := c.VMs[dependency]; !ok {
+				return fmt.Errorf("VM %q references unknown dependency %q", name, dependency)
+			}
+		}
+		if vm.PowerTarget != "" {
+			if vm.PowerTarget == name {
+				return fmt.Errorf("VM %q cannot use itself as power_target", name)
+			}
+			if _, ok := c.VMs[vm.PowerTarget]; !ok {
+				return fmt.Errorf("VM %q references unknown power_target %q", name, vm.PowerTarget)
+			}
+			if owner, exists := powerOwners[vm.PowerTarget]; exists {
+				return fmt.Errorf("VM %q and VM %q both control power_target %q", owner, name, vm.PowerTarget)
+			}
+			powerOwners[vm.PowerTarget] = name
+		}
+	}
+	_, err := c.VMOrder()
+	return err
+}
+
+func validateBuildDirectory(tag, directory string) error {
+	directoryInfo, err := os.Stat(directory)
+	if err != nil {
+		return fmt.Errorf("image %q build directory %q: %w", tag, directory, err)
+	}
+	if !directoryInfo.IsDir() {
+		return fmt.Errorf("image %q build directory %q is not a directory", tag, directory)
+	}
+	entrypoint := filepath.Join(directory, vmbuild.Entrypoint)
+	fileInfo, err := os.Stat(entrypoint)
+	if err != nil {
+		return fmt.Errorf("image %q build entrypoint %q: %w", tag, entrypoint, err)
+	}
+	if fileInfo.IsDir() {
+		return fmt.Errorf("image %q build entrypoint %q is not a file", tag, entrypoint)
+	}
+	return nil
+}
+
+func sameImageBuild(left, right ImageBuildDefinition) bool {
+	if left.Path != right.Path || len(left.Arguments) != len(right.Arguments) {
+		return false
+	}
+	for name, value := range left.Arguments {
+		rightValue, exists := right.Arguments[name]
+		if !exists || rightValue != value {
+			return false
+		}
+	}
+	return true
+}

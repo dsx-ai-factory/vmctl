@@ -71,7 +71,7 @@ jobs:
         uses: ./.github/actions/prep-environment
 
       - name: Require KVM
-        run: scripts/require-library-kvm.sh
+        run: just require-library-kvm
 
       - name: Validate registry configuration
         env:

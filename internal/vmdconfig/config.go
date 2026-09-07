@@ -46,7 +46,6 @@ type VMDConfig struct {
 	PowerRequestTimeout          time.Duration `json:"power_request_timeout"`
 	CleanupTimeout               time.Duration `json:"cleanup_timeout"`
 	FinalizationTimeout          time.Duration `json:"finalization_timeout"`
-	WorkerTerminationTimeout     time.Duration `json:"worker_termination_timeout"`
 }
 
 // Default returns the compiled vm daemon configuration. These defaults are
@@ -78,7 +77,6 @@ func Default() VMDConfig {
 		PowerRequestTimeout:          5 * time.Minute,
 		CleanupTimeout:               2 * time.Minute,
 		FinalizationTimeout:          30 * time.Second,
-		WorkerTerminationTimeout:     10 * time.Second,
 	}
 }
 
@@ -132,7 +130,6 @@ func (c VMDConfig) Validate() error {
 		{name: "power_request_timeout", duration: c.PowerRequestTimeout},
 		{name: "cleanup_timeout", duration: c.CleanupTimeout},
 		{name: "finalization_timeout", duration: c.FinalizationTimeout},
-		{name: "worker_termination_timeout", duration: c.WorkerTerminationTimeout},
 	}
 	for _, value := range values {
 		if value.duration <= 0 {

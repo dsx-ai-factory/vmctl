@@ -51,6 +51,20 @@ type durableIdentityProbe struct {
 	alive    bool
 }
 
+type stackDownDeadlineContext struct{ context.Context }
+
+func (c stackDownDeadlineContext) Err() error {
+	if c.Context.Err() == nil {
+		return nil
+	}
+	return context.DeadlineExceeded
+}
+
+func newStackDownDeadlineContext(parent context.Context) (stackDownDeadlineContext, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(parent)
+	return stackDownDeadlineContext{Context: ctx}, cancel
+}
+
 func (p *durableIdentityProbe) Inspect(int) (runtimeprocess.Identity, error) {
 	if !p.alive {
 		return runtimeprocess.Identity{}, os.ErrNotExist
@@ -65,6 +79,11 @@ func (p *durableIdentityProbe) Inspect(int) (runtimeprocess.Identity, error) {
 func TestStackDownDoesNotDeleteMachineWhileQEMUIdentityRemainsAlive(t *testing.T) {
 	const machineID = "bb000000-0000-4000-8000-000000000023"
 	store := state.MustNew(t.TempDir())
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Errorf("close stack-down recovery state: %v", err)
+		}
+	})
 	machineDirectory := filepath.Join(store.Dir(), "machines", machineID)
 	if err := os.MkdirAll(machineDirectory, 0o700); err != nil {
 		t.Fatal(err)
@@ -146,6 +165,11 @@ func TestStackDownDoesNotDeleteMachineWhileQEMUIdentityRemainsAlive(t *testing.T
 // deadline and lifecycle durably records the machine as stopped.
 func TestStackDownRemovesQEMUOverlayWhenShutdownFinishesAtDeadline(t *testing.T) {
 	store := state.MustNew(t.TempDir())
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Errorf("close stack-down deadline state: %v", err)
+		}
+	})
 	machineDirectory := filepath.Join(store.Dir(), "machines", stackDownDeadlineMachineID)
 	if err := os.MkdirAll(machineDirectory, 0o700); err != nil {
 		t.Fatal(err)
@@ -171,10 +195,12 @@ func TestStackDownRemovesQEMUOverlayWhenShutdownFinishesAtDeadline(t *testing.T)
 		t.Fatal(err)
 	}
 
+	var expireTransition context.CancelFunc
 	stackRuntime := NewStackRuntime(StackRuntimeConfig{
 		Store: store,
 		StopMachine: func(ctx context.Context, target string) (domain.Machine, error) {
-			transitionCtx, cancelTransition := context.WithTimeout(ctx, 20*time.Millisecond)
+			transitionCtx, cancelTransition := newStackDownDeadlineContext(ctx)
+			expireTransition = cancelTransition
 			defer cancelTransition()
 			return machines.Stop(transitionCtx, target)
 		},
@@ -187,6 +213,10 @@ func TestStackDownRemovesQEMUOverlayWhenShutdownFinishesAtDeadline(t *testing.T)
 	scriptedRuntime.AddResponses(qemudry.ResponseScript{
 		Stop: []qemudry.StopResponse{
 			func(ctx context.Context, target toolqemu.Target, next func(context.Context, toolqemu.Target) error) error {
+				if expireTransition == nil {
+					return errors.New("stack stop transition deadline is unavailable")
+				}
+				expireTransition()
 				<-ctx.Done()
 				return errors.Join(ctx.Err(), next(context.WithoutCancel(ctx), target))
 			},

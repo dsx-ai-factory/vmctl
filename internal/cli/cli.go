@@ -19,6 +19,7 @@ import (
 	toolip "github.com/nvidia-dev/vmctl/internal/clients/ip"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/invocation"
 	"github.com/nvidia-dev/vmctl/internal/machineview"
 	"github.com/nvidia-dev/vmctl/internal/state"
 	"github.com/nvidia-dev/vmctl/internal/vmd"
@@ -50,6 +51,9 @@ type CLI struct {
 	stateDefault            func(context.Context, string) (vmd.RegisteredState, error)
 	stateRemove             func(context.Context, string) (vmd.RegisteredState, error)
 	defaultStateDirectory   func() (string, bool, error)
+	daemonStateDirectory    string
+	workingDirectory        string
+	environment             []string
 	psColumns               []machineview.Column
 }
 
@@ -70,6 +74,23 @@ func NewWithRuntimeFactory(stdout, stderr io.Writer, factory app.RuntimeFactory)
 	c := New(stdout, stderr)
 	c.RuntimeFactory = factory
 	return c
+}
+
+// RunDaemonCommand executes one authenticated daemon request in the current
+// process without redispatching it back to the daemon.
+func RunDaemonCommand(ctx context.Context, factory app.RuntimeFactory, request vmd.CommandInvocation) (int, error) {
+	if factory == nil || request.Stdin == nil || request.Stdout == nil || request.Stderr == nil {
+		return 1, &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "in-process daemon command is not configured"}
+	}
+	command := NewWithRuntimeFactory(request.Stdout, request.Stderr, factory)
+	command.Stdin = request.Stdin
+	command.VMDConfig = request.Configuration
+	command.executionMode = executionDaemon
+	command.daemonStateDirectory = request.StateDir
+	command.workingDirectory = request.Directory
+	command.environment = append([]string(nil), request.Environment...)
+	ctx = invocation.WithProcessState(ctx, request.Directory, request.Environment)
+	return command.Run(ctx, request.Arguments), nil
 }
 
 func (c *CLI) Run(ctx context.Context, args []string) (exitCode int) {
@@ -140,14 +161,16 @@ func (c *CLI) initializeApplicationRuntime(ctx context.Context, stateDir string)
 			return err
 		}
 	}
-	workingDir, err := os.Getwd()
+	workingDir, err := c.currentWorkingDirectory()
 	if err != nil {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "command working directory cannot be determined", Cause: err}
 	}
 	runtime, err := c.RuntimeFactory(ctx, app.Scope{
 		StateDir: stateDir, WorkingDir: workingDir,
-		VMDConfig: c.VMDConfig,
-		Stdin:     c.Stdin, Stdout: c.Stdout, Stderr: c.Stderr, Emit: c.emitApplicationEvent,
+		Environment:   append([]string(nil), c.environment...),
+		DaemonRequest: c.executionMode == executionDaemon,
+		VMDConfig:     c.VMDConfig,
+		Stdin:         c.Stdin, Stdout: c.Stdout, Stderr: c.Stderr, Emit: c.emitApplicationEvent,
 	})
 	if err != nil {
 		return err
@@ -181,12 +204,12 @@ func (c *CLI) initializeProcessApplication(ctx context.Context) error {
 	if c.RuntimeFactory == nil {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "application runtime is unavailable"}
 	}
-	workingDir, err := os.Getwd()
+	workingDir, err := c.currentWorkingDirectory()
 	if err != nil {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "command working directory cannot be determined", Cause: err}
 	}
 	runtime, err := c.RuntimeFactory(ctx, app.Scope{
-		WorkingDir: workingDir, ProcessOnly: true, VMDConfig: c.VMDConfig,
+		WorkingDir: workingDir, Environment: append([]string(nil), c.environment...), ProcessOnly: true, VMDConfig: c.VMDConfig,
 		Stdin: c.Stdin, Stdout: c.Stdout, Stderr: c.Stderr, Emit: c.emitApplicationEvent,
 	})
 	if err != nil {
@@ -195,6 +218,13 @@ func (c *CLI) initializeProcessApplication(ctx context.Context) error {
 	c.application = runtime
 	c.applicationOpen = true
 	return nil
+}
+
+func (c *CLI) currentWorkingDirectory() (string, error) {
+	if c.workingDirectory != "" {
+		return c.workingDirectory, nil
+	}
+	return os.Getwd()
 }
 
 func (c *CLI) stateDirectory() string {
@@ -566,8 +596,6 @@ func ExitCodeWithRuntimeFactoryAndConfig(ctx context.Context, factory app.Runtim
 		command.stateRemove = func(removeCtx context.Context, id string) (vmd.RegisteredState, error) {
 			return registry.Remove(removeCtx, id, vmd.RemoveRegisteredStateDirectory)
 		}
-	case os.Getenv(vmd.ChildEnvironment) == "1":
-		command.executionMode = executionDaemonWorker
 	default:
 		command.executionMode = executionClient
 		command.daemonDispatch = func(dispatchCtx context.Context, dispatchArguments []string, stateDirectory string, config vmdconfig.VMDConfig) (int, error) {

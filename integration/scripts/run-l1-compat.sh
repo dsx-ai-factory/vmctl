@@ -240,15 +240,20 @@ run_base() {
     return 1
   fi
 
-  local -a host_setup=(sudo /home/vm/build/bin/vm host setup --apply --user-id 1000)
+  local -a host_setup=(/home/vm/build/bin/vm host setup --apply --user-id 1000)
   if [[ "$base" == rocky-* ]]; then
     host_setup+=(--skip-deps)
   fi
-  if ! retry_vm_shell_on_disconnect \
-      "$VM_BINARY" --state-dir "$state_dir" shell l1 -- "${host_setup[@]}"; then
+  local host_setup_started=$SECONDS
+  if ! run_l1_host_setup \
+      "$VM_BINARY" "$state_dir" "${host_setup[@]}"; then
+    printf 'L1 host setup failed after %d seconds.\n' \
+      "$((SECONDS - host_setup_started))" >&2
     failed_phase=host-setup
     return 1
   fi
+  printf 'L1 host setup completed after %d seconds.\n' \
+    "$((SECONDS - host_setup_started))"
 
   local cycle
   for cycle in 1 2; do

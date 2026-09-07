@@ -165,7 +165,9 @@ inferred tag explicitly. The default prevents accidental sharing. To share one
 built image among multiple VMs, give each mapping the same explicit tag and an
 identical normalized `build.path` and `build.args`. Conflicting definitions for
 one tag are rejected. `vm stack build` builds each unique tag once and accepts
-either a buildable image tag or VM key as an optional target.
+either a buildable image tag or VM key as an optional target. Builds whose
+inputs match the current tagged image use the core image cache; pass
+`vm stack build --no-cache` to force every selected inline build.
 
 Build argument names contain ASCII letters, digits, and underscores, begin
 with a letter or underscore, and must not begin with the reserved `vm_`
@@ -177,7 +179,8 @@ non-confidential artifact configuration.
 image first and reports all missing tags and their VM consumers before runtime
 reconciliation or stack resource mutation. Run `vm stack build` first, or use
 the explicit `vm stack up --build` form to build every inline definition before
-deployment. Even with `--build`, a missing string-form image fails before any
+deployment. Add `--no-cache` to that explicit form when every inline build must
+run. Even with `--build`, a missing string-form image fails before any
 inline build starts.
 
 Every recipe may declare its direct parent through `local.vm_from`. The parent

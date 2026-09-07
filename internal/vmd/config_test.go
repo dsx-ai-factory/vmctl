@@ -4,8 +4,7 @@
 package vmd
 
 import (
-	"os"
-	"os/exec"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -14,7 +13,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
-func TestConfigurationSnapshotRoundTripsToWorker(t *testing.T) {
+func TestConfigurationSnapshotRoundTripsInRequest(t *testing.T) {
 	config := vmdconfig.Default()
 	config.DefaultImageRegistry = "registry.example.com"
 	config.ImageValidationTimeout = 47 * time.Minute
@@ -22,58 +21,19 @@ func TestConfigurationSnapshotRoundTripsToWorker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	environment, err := childEnvironment([]string{
-		"PATH=/usr/bin",
-		ChildEnvironment + "=untrusted",
-		ConfigurationEnvironment + "=untrusted",
-		logging.DescriptorEnvironment + "=99",
-	}, "generation", snapshot)
+	payload, err := encodeConfigurationSnapshot(snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
-	lookup := func(name string) (string, bool) {
-		prefix := name + "="
-		for _, entry := range environment {
-			if strings.HasPrefix(entry, prefix) {
-				return strings.TrimPrefix(entry, prefix), true
-			}
-		}
-		return "", false
-	}
-	decoded, err := ConfigFromEnvironment(lookup)
-	if err != nil {
+	var decoded configurationSnapshot
+	if err := json.Unmarshal([]byte(payload), &decoded); err != nil {
 		t.Fatal(err)
 	}
-	if decoded != config {
-		t.Fatalf("worker configuration = %#v, want %#v", decoded, config)
+	if err := decoded.validate(); err != nil {
+		t.Fatal(err)
 	}
-	for _, entry := range environment {
-		if entry == logging.DescriptorEnvironment+"=99" {
-			t.Fatal("untrusted daemon log descriptor was retained")
-		}
-	}
-}
-
-func TestAttachWorkerLogUsesNextExtraDescriptor(t *testing.T) {
-	command := exec.Command("true")
-	command.ExtraFiles = []*os.File{os.Stdin}
-	attachWorkerLog(command, os.Stderr)
-	if len(command.ExtraFiles) != 2 || command.ExtraFiles[1] != os.Stderr {
-		t.Fatalf("worker extra files = %#v", command.ExtraFiles)
-	}
-	want := logging.DescriptorEnvironment + "=4"
-	if len(command.Env) != 1 || command.Env[0] != want {
-		t.Fatalf("worker environment = %#v, want %q", command.Env, want)
-	}
-}
-
-func TestConfigFromEnvironmentRejectsMissingWorkerSnapshot(t *testing.T) {
-	_, err := ConfigFromEnvironment(func(name string) (string, bool) {
-		return map[string]string{ChildEnvironment: "1"}[name], name == ChildEnvironment
-	})
-	want := "vm daemon configuration snapshot is missing"
-	if err == nil || err.Error() != want {
-		t.Fatalf("ConfigFromEnvironment() error = %q, want %q", err, want)
+	if decoded.Value != config {
+		t.Fatalf("request configuration = %#v, want %#v", decoded.Value, config)
 	}
 }
 

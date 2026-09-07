@@ -83,7 +83,6 @@ build {
       [Unit]
       Description=Bridge VM vsock to local SSH
       After=sshd.service
-      Requires=sshd.service
 
       [Service]
       ExecStart=/usr/bin/socat VSOCK-LISTEN:22,reuseaddr,fork TCP4:127.0.0.1:22
@@ -98,17 +97,13 @@ build {
     execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
     script          = "provision.sh"
   }
+}
 
-  post-processor "manifest" {
-    output = "packer-manifest.json"
-    custom_data = {
-      "vm.disk_path"  = "output/integration-host/rocky-10.2.qcow2"
-      "vm.format"     = "qcow2"
-      "vm.arch"       = "x86_64"
-      "vm.cpus"       = "4"
-      "vm.memory_mib" = "8192"
-      "vm.ssh_user"   = "vm"
-      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm", command = ["test", "-f", "/run/vm-integration-ready"], attempts = 100, interval = "3s", timeout = "3s" } })
-    }
-  }
+locals {
+  vm_format     = "qcow2"
+  vm_arch       = "x86_64"
+  vm_cpus       = "4"
+  vm_memory_mib = "8192"
+  vm_ssh_user   = "vm"
+  vm_probes     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm", command = ["test", "-f", "/run/vm-integration-ready"], attempts = 100, interval = "3s", timeout = "3s" } })
 }

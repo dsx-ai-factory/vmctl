@@ -26,7 +26,7 @@ policy, or ambient VM state.
 | Short | Package, state, service, CLI, adapter-construction, and simulated workflow behavior in the normal production build | Temporary per-test files, SQLite, local sockets, and controlled child helpers only | `just test-short` | Every pull request and `main` push |
 | Host-safe | The short suite plus fail-before, fail-after, cleanup recursion, and clean-retry convergence using the test-only action controller | Same host-safe boundary as the short suite | `just test` | Every pull request and `main` push |
 | Race | Concurrency diagnostics across the host-safe Go packages | Host-safe race-detector output | `just test-race` | Every `main` push, manual dispatch, and tagged release |
-| Static | Gosec, vet, Staticcheck, and compilation of every command | Host-safe analysis and build output | `just gosec`, `just vet`, `just staticcheck`, `just build` | Every pull request and `main` push |
+| Static | Gosec, vet, Staticcheck, and compilation of every command | Host-safe analysis and build output | `just check-static`, `just build` | Every pull request and `main` push |
 | Example contracts | Definition validation and host-safe behavioral contracts owned by repository examples | Temporary files and controlled child processes documented by each test | `just check-examples [name]`, `just test-examples [name]` | Definitions on every pull request and `main` push; tests after every `main` push and by manual dispatch |
 | Opt-in host integration | One explicitly selected real host or remote boundary | Only the named test's documented host mutation or remote access | Test-specific environment variable or Just target | Manual |
 | L0 functional acceptance | Real client/daemon configuration, QEMU, Packer, Distribution compatibility, registry transfer, namespaces, AppArmor, WireGuard/VXLAN, PXE, guest boot, networking, and power control | Dedicated amd64 host with required vhost-vsock and TUN devices; KVM when available and TCG otherwise | `just test-acceptance <key>` | Manual with an explicitly supplied library-root digest |
@@ -44,11 +44,17 @@ just test-compat <base>
 ```
 
 Each step increases scope. `test-short` exercises the normal production build,
-`test` adds the recovery-instrumented host-safe build, `test-acceptance`
+including both the main module and the separate catalog-builder module. `test`
+adds the recovery-instrumented host-safe build, `test-acceptance`
 dispatches one complex product case directly on a prepared host, and
 `test-compat` verifies clean-host preparation in one L1 operating system.
 `test-full` runs the complete host-safe layer followed by L0 acceptance; L1
 compatibility remains a separate OS matrix.
+
+The shared GitHub Actions environment-preparation action delegates its
+repository-owned work to `just ci-prepare-vm-host`. That recipe is intended
+only for disposable CI or test hosts; never run its checkout-built `vm`
+against the development host's real VM state.
 
 Reusable images have a separate discoverable suite:
 

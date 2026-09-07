@@ -113,6 +113,26 @@ func (c *CLI) imagePull(ctx context.Context, args []string, tag string, replace 
 	return 0
 }
 
+func (c *CLI) imageRemoteInspect(ctx context.Context, args []string) int {
+	const commandName = "vm image inspect"
+	if len(args) != 1 {
+		return c.usageFail(requiredInput("remote image reference", commandName, commandName+" <[registry/]repository[:tag|@digest]>"))
+	}
+	reference, err := ociregistry.ParseReferenceWithDefaultRegistry(args[0], false, c.VMDConfig.DefaultImageRegistry)
+	if err != nil {
+		return c.usageFail(registryInputError(commandName, args[0], err))
+	}
+	service := c.imageApplicationService()
+	if service.InspectRemote == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "remote image inspection capability is unavailable"})
+	}
+	response, err := service.InspectRemote(ctx, app.InspectRemoteImageRequest{Reference: reference})
+	if err != nil {
+		return c.fail(err)
+	}
+	return c.writeJSON(response.Metadata)
+}
+
 func registryInputError(command, received string, cause error) error {
 	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "registry reference is invalid", Fields: []diagnostic.Field{{Label: "command", Value: command}, {Label: "received reference", Value: received}, {Label: "problem", Value: cause.Error()}}, Cause: cause}
 }

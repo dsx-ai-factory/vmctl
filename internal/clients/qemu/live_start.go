@@ -1,0 +1,359 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package qemu
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	gort "runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/nvidia-dev/vmctl/internal/action"
+	"github.com/nvidia-dev/vmctl/internal/logging"
+)
+
+func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, returnErr error) {
+	type openedRuntimeDirectory struct {
+		directory *os.File
+		path      string
+	}
+	opened, err := action.DoValue(ctx, "create QEMU runtime directory", func() (openedRuntimeDirectory, error) {
+		directory, path, openErr := c.openMachineRuntimeDirectory(request.ID, request.Generation)
+		return openedRuntimeDirectory{directory: directory, path: path}, openErr
+	})
+	if err != nil {
+		if opened.directory != nil {
+			err = errors.Join(err, opened.directory.Close())
+		}
+		return Runtime{}, err
+	}
+	directory, directoryPath := opened.directory, opened.path
+	defer func() {
+		if closeErr := directory.Close(); closeErr != nil && returnErr != nil {
+			returnErr = errors.Join(returnErr, fmt.Errorf("close QEMU runtime directory: %w", closeErr))
+		}
+		// Once QEMU has started, a directory-descriptor close failure cannot
+		// safely turn Start into a failure: callers would tear down state while
+		// the VM is already running.
+	}()
+	now := time.Now
+	if c.Now != nil {
+		now = c.Now
+	}
+	runtime := plannedRuntime(request, directoryPath)
+	if runtime.BootID == "" {
+		runtime.BootID = strconv.FormatInt(now().UTC().UnixNano(), 36)
+	}
+	logging.Debug(ctx, "QEMU runtime start prepared", "machine", request.Name, "machine_id", request.ID, "pid_file", runtime.PIDFile, "boot_id", runtime.BootID)
+	process := c.Process
+	if process == nil {
+		process = osProcess{}
+	}
+	alive, err := process.Alive(runtime.PIDFile)
+	if err != nil {
+		return Runtime{}, err
+	}
+	logging.Debug(ctx, "QEMU PID liveness observed before start", "machine", request.Name, "machine_id", request.ID, "pid_file", runtime.PIDFile, "alive", alive)
+	hostArchitecture := c.HostArchitecture
+	if hostArchitecture == "" {
+		hostArchitecture = gort.GOARCH
+	}
+	if alive {
+		if err := c.configureOneShotNetworkBoot(ctx, request, runtime, hostArchitecture); err != nil {
+			return Runtime{}, err
+		}
+		if err := c.captureProcessIdentity(ctx, &runtime); err != nil {
+			return runtime, err
+		}
+		return runtime, nil
+	}
+	if err := removeStartArtifacts(ctx, directory, directoryPath, request.GuestAgent); err != nil {
+		return Runtime{}, err
+	}
+	kvmAvailable := true
+	probeKVMForRequest, requireKVM, err := kvmProbeForRequest(request, hostArchitecture)
+	if err != nil {
+		return Runtime{}, err
+	}
+	if probeKVMForRequest {
+		probe := c.KVMProbe
+		if probe == nil {
+			probe = probeKVM
+		}
+		if probeErr := probe(); probeErr != nil {
+			if requireKVM {
+				return Runtime{}, &AccelerationError{
+					Policy: request.Accelerator, Reason: "KVM device could not be opened", Kind: ErrKVMUnavailable, Cause: probeErr,
+				}
+			}
+			warn := c.Warn
+			if warn == nil {
+				warn = warnKVMFallback
+			}
+			warn(probeErr)
+			kvmAvailable = false
+		}
+	}
+	executable, arguments, err := commandForHostKVM(request, runtime, hostArchitecture, kvmAvailable)
+	if err != nil {
+		return Runtime{}, err
+	}
+	files := make([]*os.File, 0, len(request.NICs))
+	for _, nic := range request.NICs {
+		if nic.File != nil {
+			files = append(files, nic.File)
+		}
+	}
+	runner := c.Runner
+	if runner == nil {
+		runner = execRunner{}
+	}
+	run := func() error {
+		logging.Debug(ctx, "QEMU process launch requested", "machine", request.Name, "machine_id", request.ID, "pid_file", runtime.PIDFile)
+		return action.Do(ctx, DescribeOperation(OperationStart), func() error {
+			return runner.Run(ctx, executable, files, arguments...)
+		})
+	}
+	runWithFallback := func() error {
+		runErr := run()
+		if runErr == nil {
+			return nil
+		}
+		alive, observeErr := process.Alive(runtime.PIDFile)
+		if observeErr != nil {
+			return errors.Join(runErr, observeErr)
+		}
+		if alive {
+			return nil
+		}
+		if requireKVM {
+			readFile := c.ReadFile
+			if readFile == nil {
+				readFile = os.ReadFile
+			}
+			unavailable, inspectErr := shouldFallbackFromKVM(runtime.LogPath, readFile)
+			if inspectErr != nil {
+				return errors.Join(runErr, inspectErr)
+			}
+			if unavailable {
+				return &AccelerationError{
+					Policy: request.Accelerator, Reason: "QEMU could not initialize KVM", Kind: ErrKVMUnavailable, Cause: runErr,
+				}
+			}
+			return runErr
+		}
+		if !probeKVMForRequest || !kvmAvailable {
+			return runErr
+		}
+		readFile := c.ReadFile
+		if readFile == nil {
+			readFile = os.ReadFile
+		}
+		fallback, inspectErr := shouldFallbackFromKVM(runtime.LogPath, readFile)
+		if inspectErr != nil {
+			return errors.Join(runErr, inspectErr)
+		}
+		if !fallback {
+			return runErr
+		}
+		if cleanupErr := removeStartArtifacts(ctx, directory, directoryPath, request.GuestAgent); cleanupErr != nil {
+			return errors.Join(runErr, cleanupErr)
+		}
+		fallbackExecutable, fallbackArguments, commandErr := commandForHostKVM(request, runtime, hostArchitecture, false)
+		if commandErr != nil {
+			return commandErr
+		}
+		warn := c.Warn
+		if warn == nil {
+			warn = warnKVMFallback
+		}
+		warn(fmt.Errorf("%w: %w", ErrKVMInitialization, runErr))
+		executable, arguments = fallbackExecutable, fallbackArguments
+		fallbackErr := run()
+		if fallbackErr == nil {
+			return nil
+		}
+		alive, observeErr = process.Alive(runtime.PIDFile)
+		if observeErr != nil {
+			return errors.Join(fallbackErr, observeErr)
+		}
+		if alive {
+			return nil
+		}
+		return fallbackErr
+	}
+	startError := func(cause error) error {
+		return &StartError{Executable: executable, LogPath: runtime.LogPath, Missing: errors.Is(cause, exec.ErrNotFound) || errors.Is(cause, os.ErrNotExist), Cause: cause}
+	}
+	if !request.WaitForCloudInit || runtime.SerialPath == "" {
+		if err := runWithFallback(); err != nil {
+			return Runtime{}, startError(err)
+		}
+		if err := c.configureOneShotNetworkBoot(ctx, request, runtime, hostArchitecture); err != nil {
+			return Runtime{}, startError(err)
+		}
+		if err := c.captureProcessIdentity(ctx, &runtime); err != nil {
+			return runtime, startError(err)
+		}
+		return runtime, nil
+	}
+	runErr := make(chan error, 1)
+	go func() {
+		runErr <- runWithFallback()
+	}()
+	var runResult <-chan error = runErr
+	serialReady, runnerDone := false, false
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if !serialReady {
+			stat := c.Stat
+			if stat == nil {
+				stat = os.Stat
+			}
+			if _, err := stat(runtime.SerialPath); err == nil {
+				serialReady = true
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return Runtime{}, startError(fmt.Errorf("inspect serial console log: %w", err))
+			}
+		}
+		if serialReady && runnerDone {
+			if err := c.captureProcessIdentity(ctx, &runtime); err != nil {
+				return runtime, startError(err)
+			}
+			return runtime, nil
+		}
+		select {
+		case err := <-runResult:
+			runResult = nil
+			if err != nil {
+				return Runtime{}, startError(err)
+			}
+			if err := c.configureOneShotNetworkBoot(ctx, request, runtime, hostArchitecture); err != nil {
+				return Runtime{}, startError(err)
+			}
+			runnerDone = true
+		case <-ctx.Done():
+			return Runtime{}, startError(ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
+func (c *Live) configureOneShotNetworkBoot(ctx context.Context, request StartRequest, runtime Runtime, hostArchitecture string) error {
+	if !needsOneShotNetworkBootDisarm(request, hostArchitecture) {
+		return nil
+	}
+	monitor := c.monitor()
+	bootIndexMonitor, ok := monitor.(BootIndexMonitor)
+	if !ok {
+		return &ControlError{
+			Operation: "configure one-shot network boot", Socket: runtime.QMPPath,
+			Cause: errors.New("QMP monitor does not support boot-index changes"),
+		}
+	}
+	if err := action.Do(ctx, "configure QEMU one-shot network boot", func() error {
+		deviceID, _ := oneShotNetworkBootDevice(request, hostArchitecture)
+		return bootIndexMonitor.SetBootIndex(ctx, runtime.QMPPath, deviceID, -1)
+	}); err != nil {
+		return &ControlError{Operation: "configure one-shot network boot", Socket: runtime.QMPPath, Cause: err}
+	}
+	if err := action.Do(ctx, DescribeOperation(OperationResume), func() error {
+		return monitor.Execute(ctx, runtime.QMPPath, "cont")
+	}); err != nil {
+		return &ControlError{Operation: "resume after configuring one-shot network boot", Socket: runtime.QMPPath, Cause: err}
+	}
+	return nil
+}
+
+func (c *Live) captureProcessIdentity(ctx context.Context, runtime *Runtime) error {
+	if c.InspectProcess == nil {
+		return nil
+	}
+	identity, alive, err := c.InspectProcess(runtime.PIDFile)
+	if err != nil {
+		return fmt.Errorf("inspect started QEMU process identity: %w", err)
+	}
+	if !alive || !identity.Complete() {
+		arguments := []any{"pid_file", runtime.PIDFile, "alive", alive, "complete", identity.Complete()}
+		arguments = append(arguments, logging.ProcessIdentity("observed", identity.PID, identity.StartTime, identity.HostBootID)...)
+		logging.Debug(ctx, "started QEMU process identity is unavailable", arguments...)
+		return errors.New("started QEMU process identity is unavailable")
+	}
+	runtime.PID = identity.PID
+	runtime.ProcessStartTime = identity.StartTime
+	runtime.HostBootID = identity.HostBootID
+	arguments := []any{"pid_file", runtime.PIDFile}
+	arguments = append(arguments, logging.ProcessIdentity("observed", identity.PID, identity.StartTime, identity.HostBootID)...)
+	logging.Debug(ctx, "started QEMU process identity captured", arguments...)
+	return nil
+}
+
+func removeStartArtifacts(ctx context.Context, directory *os.File, directoryPath string, guestAgent bool) error {
+	artifacts := []struct {
+		artifact string
+		name     string
+	}{{"PID file", "qemu.pid"}, {"QMP socket", "qmp.sock"}, {"QEMU log", "qemu.log"}, {"serial console log", "serial.log"}, {"serial console socket", serialSocketName}}
+	if guestAgent {
+		artifacts = append(artifacts, struct {
+			artifact string
+			name     string
+		}{"guest agent socket", "guest-agent.sock"})
+	}
+	for _, stale := range artifacts {
+		if err := action.Do(ctx, "remove stale QEMU "+stale.artifact, func() error {
+			return removeRuntimeArtifact(directory, directoryPath, stale.name, stale.artifact)
+		}); err != nil {
+			return err
+		}
+		if stale.name == "qemu.pid" {
+			logging.Debug(ctx, "stale QEMU PID file removed before start", "pid_file", filepath.Join(directoryPath, stale.name))
+		}
+	}
+	return nil
+}
+
+func shouldFallbackFromKVM(logPath string, readFile func(string) ([]byte, error)) (bool, error) {
+	data, err := readFile(logPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("inspect QEMU log for KVM fallback: %w", err)
+	}
+	output := strings.ToLower(string(data))
+	for _, marker := range []string{
+		"failed to create scratch vcpu with sve enabled",
+		"failed to retrieve host cpu features",
+	} {
+		if strings.Contains(output, marker) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func probeKVM() (returnErr error) {
+	device, err := os.OpenFile("/dev/kvm", os.O_RDWR, 0)
+	if err != nil {
+		return fmt.Errorf("open /dev/kvm: %w", err)
+	}
+	defer func() {
+		if closeErr := device.Close(); closeErr != nil {
+			returnErr = errors.Join(returnErr, fmt.Errorf("close /dev/kvm: %w", closeErr))
+		}
+	}()
+	return nil
+}
+
+func warnKVMFallback(err error) {
+	log.Printf("vm: warning: KVM is unavailable; using QEMU software emulation: %v", err)
+}

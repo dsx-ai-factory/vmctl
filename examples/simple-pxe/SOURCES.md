@@ -14,7 +14,7 @@ Reviewed 2026-08-13:
 - [Canonical autoinstall configuration reference](https://canonical-subiquity.readthedocs-hosted.com/en/latest/reference/autoinstall-reference.html)
 - [Canonical network autoinstall quick start](https://canonical-subiquity.readthedocs-hosted.com/en/latest/howto/autoinstall-quickstart.html)
 - [HashiCorp Packer QEMU builder](https://developer.hashicorp.com/packer/integrations/hashicorp/qemu/latest/components/builder/qemu)
-- [HashiCorp Packer manifest post-processor](https://developer.hashicorp.com/packer/docs/post-processors/manifest)
+- [HashiCorp Packer machine-readable output](https://developer.hashicorp.com/packer/docs/commands#machine-readable-output)
 - [QEMU network device documentation](https://www.qemu.org/docs/master/system/devices/net.html)
 
 Source-local checksum manifests:

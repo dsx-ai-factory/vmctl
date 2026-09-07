@@ -24,8 +24,8 @@ const (
 	executionLocal executionMode = iota
 	// executionClient forwards daemon-owned Actions from the user-facing CLI.
 	executionClient
-	// executionDaemonWorker runs daemon-owned Actions in the daemon's child process.
-	executionDaemonWorker
+	// executionDaemon runs daemon-owned Actions in a request goroutine.
+	executionDaemon
 )
 
 type actionApplication uint8
@@ -37,9 +37,9 @@ const (
 )
 
 type actionPolicy struct {
-	application       actionApplication
-	dispatch          bool
-	allowDaemonWorker bool
+	application actionApplication
+	dispatch    bool
+	allowDaemon bool
 }
 
 type daemonDispatch func(context.Context, []string, string, vmdconfig.VMDConfig) (int, error)
@@ -56,22 +56,22 @@ func (c *CLI) localStateAction(action urfavecli.ActionFunc) urfavecli.ActionFunc
 	return c.ownedAction(actionPolicy{application: stateApplication}, action)
 }
 
-func (c *CLI) workerLocalAction(action urfavecli.ActionFunc) urfavecli.ActionFunc {
-	return c.ownedAction(actionPolicy{allowDaemonWorker: true}, action)
+func (c *CLI) daemonLocalAction(action urfavecli.ActionFunc) urfavecli.ActionFunc {
+	return c.ownedAction(actionPolicy{allowDaemon: true}, action)
 }
 
-func (c *CLI) workerLocalProcessAction(action urfavecli.ActionFunc) urfavecli.ActionFunc {
-	return c.ownedAction(actionPolicy{application: processApplication, allowDaemonWorker: true}, action)
+func (c *CLI) daemonLocalProcessAction(action urfavecli.ActionFunc) urfavecli.ActionFunc {
+	return c.ownedAction(actionPolicy{application: processApplication, allowDaemon: true}, action)
 }
 
 func (c *CLI) passToDaemon(action urfavecli.ActionFunc) urfavecli.ActionFunc {
-	return c.ownedAction(actionPolicy{application: stateApplication, dispatch: true, allowDaemonWorker: true}, action)
+	return c.ownedAction(actionPolicy{application: stateApplication, dispatch: true, allowDaemon: true}, action)
 }
 
 func (c *CLI) ownedAction(policy actionPolicy, action urfavecli.ActionFunc) urfavecli.ActionFunc {
 	return func(ctx context.Context, command *urfavecli.Command) error {
 		recordCommandName(ctx, command)
-		if c.executionMode == executionDaemonWorker && !policy.allowDaemonWorker {
+		if c.executionMode == executionDaemon && !policy.allowDaemon {
 			return &commandExit{code: 1, cause: &diagnostic.Error{
 				Code: diagnostic.CodeInvalidInput, Summary: "command cannot be executed by vm daemon",
 				Fields: []diagnostic.Field{{Label: "command", Value: command.FullName()}},
@@ -155,6 +155,20 @@ func (c *CLI) selectedStateDirectory() (string, error) {
 	if c.stateDirectoryResolved {
 		return c.resolvedStateDirectory, nil
 	}
+	if c.executionMode == executionDaemon && c.daemonStateDirectory != "" {
+		if c.requestedStateDirectory != "" {
+			requested, err := absoluteStateDirectoryFrom(c.workingDirectory, c.requestedStateDirectory)
+			if err != nil {
+				return "", err
+			}
+			if requested != c.daemonStateDirectory {
+				return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "vm daemon state directory does not match the authenticated request", Fields: []diagnostic.Field{{Label: "requested state directory", Value: requested}, {Label: "authenticated state directory", Value: c.daemonStateDirectory}}}
+			}
+		}
+		c.resolvedStateDirectory = c.daemonStateDirectory
+		c.stateDirectoryResolved = true
+		return c.resolvedStateDirectory, nil
+	}
 	directory := c.requestedStateDirectory
 	if directory != "" {
 		absolute, err := absoluteStateDirectory(directory)
@@ -162,7 +176,7 @@ func (c *CLI) selectedStateDirectory() (string, error) {
 			return "", err
 		}
 		directory = absolute
-		if c.executionMode != executionDaemonWorker {
+		if c.executionMode != executionDaemon {
 			config, err := projectconfig.Discover(directory)
 			if err != nil {
 				return "", err
@@ -182,7 +196,7 @@ func (c *CLI) selectedStateDirectory() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if c.executionMode != executionDaemonWorker && config.Path != "" {
+	if c.executionMode != executionDaemon && config.Path != "" {
 		c.VMDConfig = config.VMDConfig
 		if config.Output != nil {
 			c.psColumns = append([]machineview.Column(nil), config.Output.PSColumns...)
@@ -217,7 +231,17 @@ func (c *CLI) selectedStateDirectory() (string, error) {
 }
 
 func absoluteStateDirectory(directory string) (string, error) {
-	absolute, err := filepath.Abs(directory)
+	return absoluteStateDirectoryFrom("", directory)
+}
+
+func absoluteStateDirectoryFrom(base, directory string) (string, error) {
+	var absolute string
+	var err error
+	if filepath.IsAbs(directory) || base == "" {
+		absolute, err = filepath.Abs(directory)
+	} else {
+		absolute, err = filepath.Abs(filepath.Join(base, directory))
+	}
 	if err != nil {
 		return "", &diagnostic.Error{
 			Code: diagnostic.CodeInvalidInput, Summary: "state directory path is invalid",
@@ -253,10 +277,10 @@ func (c *CLI) daemonActions(command *urfavecli.Command) *urfavecli.Command {
 	return c.wrapCommandActions(command, c.passToDaemon)
 }
 
-func (c *CLI) workerLocalActions(command *urfavecli.Command) *urfavecli.Command {
-	return c.wrapCommandActions(command, c.workerLocalAction)
+func (c *CLI) daemonLocalActions(command *urfavecli.Command) *urfavecli.Command {
+	return c.wrapCommandActions(command, c.daemonLocalAction)
 }
 
-func (c *CLI) workerLocalProcessActions(command *urfavecli.Command) *urfavecli.Command {
-	return c.wrapCommandActions(command, c.workerLocalProcessAction)
+func (c *CLI) daemonLocalProcessActions(command *urfavecli.Command) *urfavecli.Command {
+	return c.wrapCommandActions(command, c.daemonLocalProcessAction)
 }

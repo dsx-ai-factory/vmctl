@@ -94,6 +94,23 @@ func TestTransferServicePushesAndPullsPublishedImage(t *testing.T) {
 	assertEmptyTransferWorkspace(t, destinationDir)
 }
 
+func TestTransferServiceInspectsWithoutImageStorage(t *testing.T) {
+	reference := name.MustParseReference("registry.example.com/team/worker:v1")
+	want := Metadata{VMHash: "sha256:" + strings.Repeat("a", 64), ManifestDigest: "sha256:" + strings.Repeat("b", 64)}
+	transport := &fakeTransport{inspectMetadata: want}
+	service := TransferService{
+		PullTimeout:  time.Minute,
+		newTransport: func() (Transport, error) { return transport, nil },
+	}
+	got, err := service.Inspect(t.Context(), InspectRequest{Reference: reference})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Inspect() = %#v, want %#v", got, want)
+	}
+}
+
 func TestTransferServiceClassifiesPushConflictAndCleansWorkspace(t *testing.T) {
 	reference, err := ParseReference("registry.example.com/team/worker:v1", true)
 	if err != nil {
@@ -341,10 +358,12 @@ func (f *fakeImageTransfer) ImportArtifact(_ context.Context, request vmimage.Ar
 }
 
 type fakeTransport struct {
-	pushMetadata Metadata
-	pushErr      error
-	pullMetadata Metadata
-	pullErr      error
+	pushMetadata    Metadata
+	pushErr         error
+	pullMetadata    Metadata
+	pullErr         error
+	inspectMetadata Metadata
+	inspectErr      error
 }
 
 func (f *fakeTransport) Push(context.Context, name.Reference, string, string, string, bool) (Metadata, error) {
@@ -359,6 +378,10 @@ func (f *fakeTransport) Pull(_ context.Context, _ name.Reference, destination st
 		return Metadata{}, err
 	}
 	return f.pullMetadata, nil
+}
+
+func (f *fakeTransport) Inspect(context.Context, name.Reference) (Metadata, error) {
+	return f.inspectMetadata, f.inspectErr
 }
 
 func assertEmptyTransferWorkspace(t *testing.T, stateDir string) {

@@ -53,10 +53,60 @@ func TestStartupServiceReturnsRegistryFailure(t *testing.T) {
 type configuredStartupRegistry struct {
 	startupRegistry
 	configuration vmdconfig.VMDConfig
+	err           error
 }
 
 func (r configuredStartupRegistry) Configuration(string) (vmdconfig.VMDConfig, error) {
-	return r.configuration, nil
+	return r.configuration, r.err
+}
+
+func TestStartupSchedulerQueuesRegisteredDirectoriesWithoutOpeningThem(t *testing.T) {
+	config := vmdconfig.Default()
+	config.ReconciliationTimeout = 47 * time.Millisecond
+	var directories []string
+	var configurations []vmdconfig.VMDConfig
+	scheduler := StartupScheduler{
+		Registry: configuredStartupRegistry{
+			startupRegistry: startupRegistry{directories: []string{"/state/a", "/state/b"}},
+			configuration:   config,
+		},
+		Request: func(directory string, received vmdconfig.VMDConfig) {
+			directories = append(directories, directory)
+			configurations = append(configurations, received)
+		},
+	}
+	report, err := scheduler.Schedule(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Directories != 2 || report.Scheduled != 2 || len(report.Warnings) != 0 {
+		t.Fatalf("Schedule() report = %#v", report)
+	}
+	if len(directories) != 2 || directories[0] != "/state/a" || directories[1] != "/state/b" {
+		t.Fatalf("scheduled directories = %#v", directories)
+	}
+	if len(configurations) != 2 || configurations[0] != config || configurations[1] != config {
+		t.Fatalf("scheduled configurations = %#v", configurations)
+	}
+}
+
+func TestStartupSchedulerReportsConfigurationFailureWithoutBlockingOtherDirectories(t *testing.T) {
+	cause := errors.New("configuration is corrupt")
+	scheduled := 0
+	scheduler := StartupScheduler{
+		Registry: configuredStartupRegistry{
+			startupRegistry: startupRegistry{directories: []string{"/state/a"}},
+			err:             cause,
+		},
+		Request: func(string, vmdconfig.VMDConfig) { scheduled++ },
+	}
+	report, err := scheduler.Schedule(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scheduled != 0 || report.Directories != 1 || report.Scheduled != 0 || len(report.Warnings) != 1 || !errors.Is(report.Warnings[0], cause) {
+		t.Fatalf("scheduled = %d, report = %#v", scheduled, report)
+	}
 }
 
 func TestStartupServiceUsesRegisteredDirectoryTimeout(t *testing.T) {

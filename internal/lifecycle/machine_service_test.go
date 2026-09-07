@@ -137,7 +137,7 @@ func (livePendingRuntimeObserver) RuntimeIdentity(context.Context, domain.Machin
 	return domain.ProcessIdentity{PID: 4242, StartTime: 73, HostBootID: "host-boot"}, true, nil
 }
 
-func TestReconcileWaitsForActiveStartToPromotePendingRuntime(t *testing.T) {
+func TestReconcileSkipsActiveStartWithoutChangingPendingRuntime(t *testing.T) {
 	store := state.MustNew(t.TempDir())
 	machine := domain.Machine{ID: "pending-machine", Name: "node", State: domain.MachineStopped}
 	if err := store.Add(t.Context(), machine); err != nil {
@@ -156,14 +156,15 @@ func TestReconcileWaitsForActiveStartToPromotePendingRuntime(t *testing.T) {
 		t.Fatal("machine start did not reach the runtime")
 	}
 
-	reconcileDone := make(chan error, 1)
-	go func() {
-		reconcileDone <- reconcile.New(store, nil, livePendingRuntimeObserver{}).Reconcile(t.Context())
-	}()
-	select {
-	case err := <-reconcileDone:
-		t.Fatalf("reconciliation completed before the active start released its machine claim: %v", err)
-	case <-time.After(50 * time.Millisecond):
+	if err := reconcile.New(store, nil, livePendingRuntimeObserver{}).Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := store.Resolve(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pending.State != domain.MachineStopped || pending.Runtime == nil || pending.Runtime.Phase != domain.RuntimeLaunching {
+		t.Fatalf("machine during active start = %#v, want unchanged launching runtime", pending)
 	}
 	close(runtime.releaseStart)
 	select {
@@ -173,14 +174,6 @@ func TestReconcileWaitsForActiveStartToPromotePendingRuntime(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("machine start did not complete")
-	}
-	select {
-	case err := <-reconcileDone:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("reconciliation did not resume after machine start completed")
 	}
 	stored, err := store.Resolve(t.Context(), machine.ID)
 	if err != nil {

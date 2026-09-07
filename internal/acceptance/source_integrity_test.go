@@ -69,12 +69,7 @@ func TestThirdPartyProcessBoundariesDoNotExpand(t *testing.T) {
 	legacy := map[string]map[string]bool{
 		"internal/subprocess/run.go": {"os/exec": true},
 	}
-	// vmd is a first-party process supervisor: it re-executes the current vm
-	// binary with caller-owned streams. It does not invoke a third-party tool,
-	// so putting this boundary under internal/clients would misclassify it.
-	firstParty := map[string]map[string]bool{
-		"internal/vmd/server.go": {"os/exec": true},
-	}
+	firstParty := map[string]map[string]bool{}
 	guarded := map[string]bool{"github.com/nvidia-dev/vmctl/internal/subprocess": true}
 	seen := make(map[string]map[string]bool)
 	var violations []string

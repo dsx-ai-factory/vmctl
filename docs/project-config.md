@@ -116,9 +116,9 @@ daemon startup reconciliation and guest-originated BMC requests.
 
 `log-level` selects `debug`, `info`, `warn`, or `error`; the default is
 `info`. The setting is included in the immutable daemon configuration snapshot
-for each request. Re-executed workers write operational records through a
-dedicated inherited daemon-log descriptor, so debug logging does not alter
-normal command stdout or stderr. For a user service, inspect the records with:
+for each request. Request goroutines use a context-scoped daemon logger, so
+debug logging does not alter normal command stdout or stderr. For a user
+service, inspect the records with:
 
 ```sh
 journalctl --user -u vm-daemon.service
@@ -138,7 +138,7 @@ timeout cannot exceed `action`.
 
 | Setting | Default | Bounds |
 | --- | ---: | --- |
-| `request` | `24h` | One client-to-daemon request, including its worker |
+| `request` | `24h` | One client-to-daemon request, including its command goroutine |
 | `action` | `12h` | One daemon-owned CLI action |
 | `reconciliation` | `30s` | Runtime reconciliation within an action |
 | `startup-reconciliation` | `30s` | Startup reconciliation for one registered state directory |
@@ -161,15 +161,14 @@ timeout cannot exceed `action`.
 | `power-request` | `5m` | One guest-originated BMC power or boot-device operation |
 | `cleanup` | `2m` | Rollback and destructive cleanup |
 | `finalization` | `30s` | Durable final state updates |
-| `worker-termination` | `10s` | Confirming a recorded daemon worker exited after termination |
 
 Unspecified settings retain their compiled defaults. Setting a shorter phase
 budget does not extend its enclosing action or request.
 
 The CLI loads and validates one complete daemon configuration snapshot before
 dispatch. The daemon validates that same versioned snapshot and passes it
-unchanged to the worker, so edits to `.vm.cfg` cannot partially change an
-operation already in flight. Each daemon-accepted dispatch also associates the
+unchanged to the request goroutine, so edits to `.vm.cfg` cannot partially
+change an operation already in flight. Each daemon-accepted dispatch also associates the
 snapshot with its state directory. Guest BMC requests and daemon-startup
 reconciliation use the most recently registered snapshot because they do not
 originate from a normal CLI request.

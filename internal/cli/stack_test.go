@@ -265,6 +265,12 @@ vms:
 			t.Fatalf("build variables lack injected %s: %#v", reserved, builder.variables)
 		}
 	}
+	if code := c.Run(t.Context(), []string{"stack", "build", "-f", configPath}); code != 0 || builder.count != 2 {
+		t.Fatalf("cached stack build code/count = %d/%d, stderr = %q", code, builder.count, stderr.String())
+	}
+	if code := c.Run(t.Context(), []string{"stack", "build", "--no-cache", "-f", configPath}); code != 0 || builder.count != 4 {
+		t.Fatalf("no-cache stack build code/count = %d/%d, stderr = %q", code, builder.count, stderr.String())
+	}
 }
 
 func TestStackUpFormatV2ReportsAllMissingImagesBeforeMutation(t *testing.T) {

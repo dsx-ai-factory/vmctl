@@ -70,6 +70,7 @@ func TestBuildPlanHashesOnlyEachImageDependencyClosure(t *testing.T) {
 	writeInput(t, library, "runtime/install-component.sh", "runtime")
 	writeInput(t, library, "network/dhcp/tests/leases/test.sh", "test")
 	writeInput(t, library, "network/dhcp/build/output/disk.qcow2", "generated")
+	writeInput(t, library, "network/dhcp/build/packer-manifest.json", "generated manifest")
 
 	before := plannedInputHashes(t, library)
 	writeInput(t, library, "network/dhcp/install.sh", "changed dhcp")
@@ -78,6 +79,7 @@ func TestBuildPlanHashesOnlyEachImageDependencyClosure(t *testing.T) {
 
 	writeInput(t, library, "network/dhcp/tests/leases/test.sh", "changed test")
 	writeInput(t, library, "network/dhcp/build/output/disk.qcow2", "changed generated output")
+	writeInput(t, library, "network/dhcp/build/packer-manifest.json", "changed generated manifest")
 	afterExcluded := plannedInputHashes(t, library)
 	assertHashChanges(t, afterDHCP, afterExcluded, nil)
 

@@ -131,6 +131,31 @@ func TestStoreLifecycleAndPersistence(t *testing.T) {
 	}
 }
 
+func TestStoreMachineByIDReadsOnlyAnExactCanonicalID(t *testing.T) {
+	store := MustNew(t.TempDir())
+	t.Cleanup(func() { closeTestResource(t, store) })
+	machine := domain.Machine{
+		ID: "bb000000-0000-4000-8000-000000000000", Name: "node",
+		State: domain.MachineStopped, CreatedAt: time.Now(), Env: map[string]string{"ROLE": "worker"},
+	}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.MachineByID(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != machine.ID || got.Name != machine.Name || got.Env["ROLE"] != "worker" {
+		t.Fatalf("MachineByID() = %#v, want hydrated machine %#v", got, machine)
+	}
+	if _, err := store.MachineByID(t.Context(), machine.Name); !errors.Is(err, identifier.ErrNotFound) {
+		t.Fatalf("MachineByID(name) error = %v, want exact-ID not found", err)
+	}
+	if _, err := store.MachineByID(t.Context(), machine.ID[:12]); !errors.Is(err, identifier.ErrNotFound) {
+		t.Fatalf("MachineByID(prefix) error = %v, want exact-ID not found", err)
+	}
+}
+
 func TestStoreUpdatePreservesMachineRowIdentity(t *testing.T) {
 	store := MustNew(t.TempDir())
 	machine := domain.Machine{
@@ -341,7 +366,7 @@ func TestFreshStoreCreatesSecureSQLiteState(t *testing.T) {
 }
 
 func TestStoreRejectsSymlinkedStateFilesBeforeUsingTargets(t *testing.T) {
-	for _, name := range []string{lockName, databaseName} {
+	for _, name := range []string{lockName, databaseName, databaseName + "-journal", databaseName + "-wal", databaseName + "-shm"} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			target := filepath.Join(t.TempDir(), "target")
@@ -405,8 +430,8 @@ func TestDatabasePragmas(t *testing.T) {
 	if err := db.QueryRow(`PRAGMA journal_mode`).Scan(&journalMode); err != nil {
 		t.Fatal(err)
 	}
-	if journalMode != "wal" {
-		t.Fatalf("journal_mode = %q, want wal", journalMode)
+	if journalMode != "delete" {
+		t.Fatalf("journal_mode = %q, want delete", journalMode)
 	}
 	for name, want := range map[string]int{
 		"busy_timeout": 5000,
@@ -574,7 +599,7 @@ func TestSQLiteRoundTripsAllNestedState(t *testing.T) {
 		Runtime: &domain.Runtime{Accelerator: acceleration.TCG, PIDFile: "/pid", PID: 321, ProcessStartTime: 654, HostBootID: "host-boot", QMPPath: "/qmp", LogPath: "/log", NICs: []domain.RuntimeNIC{
 			{NetworkID: "network-id", Tap: "tap0", NamespacePID: 123}, {NetworkID: "data-id", Tap: "tap1", NamespacePID: 456},
 		}, BootID: "boot", GuestAgentPath: "/ga", SerialPath: "/serial", NamespacePID: 123, NetworkTopologyVersion: 1, MaxNICSlots: 8, StartedAt: now.Add(-time.Hour)},
-		Restart:   &domain.MachineRestart{Force: true, Accelerator: acceleration.KVM},
+		Restart:   &domain.MachineRestart{Force: true, Accelerator: acceleration.KVM, BootOnceNetwork: true},
 		CreatedAt: now, Stack: "demo",
 	}
 	wantNetwork := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmbr0", MTU: 9000, NamespacePID: 123, NamespaceProcessStartTime: 456, NamespaceHostBootID: "host-boot", CreatedAt: now, Stack: "demo"}
@@ -645,8 +670,8 @@ func TestStoreRejectsFutureDatabaseSchema(t *testing.T) {
 	_, err = MustNew(dir).List(t.Context())
 	want := "state database schema is newer than this vm version\n" +
 		"  source: " + filepath.Join(dir, databaseName) + "\n" +
-		"  database version: 32\n" +
-		"  supported version: 31\n" +
+		"  database version: 34\n" +
+		"  supported version: 33\n" +
 		"  hint: use a compatible newer vm version or restore the matching pre-migration backup while the daemon is stopped"
 	if err == nil || err.Error() != want {
 		t.Fatalf("List() error = %q, want %q", err, want)
@@ -681,6 +706,51 @@ func TestFreshStoreRunsEmbeddedMigrations(t *testing.T) {
 	}
 	if legacyDeployments != 0 {
 		t.Fatal("fresh state retained stack deployment identity for network pairing")
+	}
+}
+
+func TestMigrationReservesPendingNetworkBootForExistingRestart(t *testing.T) {
+	directory := t.TempDir()
+	database := openStoreAtMigrationVersion(t, directory, 31)
+	machine := domain.Machine{
+		ID: "machine-id", Name: "node", Arch: "x86_64", MaxNICSlots: domain.DefaultMaxNICSlots,
+		State: domain.MachineRunning, PendingBootOnceNetwork: true,
+	}
+	if _, err := database.ExecContext(t.Context(), `INSERT INTO machines (`+machineColumns+`) VALUES (
+?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		machine.ID, machine.Name, machine.Image, nil, machine.BackingImageHash,
+		machine.DiskPath, machine.Arch, machine.MachineType, machine.CPUModel,
+		machine.SMBIOSManufacturer, machine.SMBIOSProduct, machine.SMBIOSSerial,
+		machine.NICModel, machine.Firmware, machine.CPUs, machine.MemoryMiB,
+		boolInt(machine.AllowEgress), boolInt(machine.BootOnceNetwork), boolInt(machine.PendingBootOnceNetwork),
+		machine.VsockCID, machine.SSHUser, string(machine.State), formatTime(machine.CreatedAt), machine.Stack,
+		machine.ConfigDrivePath, machine.MaxNICSlots); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(`INSERT INTO machine_restarts (machine_id, force, accelerator) VALUES (?, ?, ?)`,
+		machine.ID, 1, acceleration.KVM); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store := MustNew(directory)
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	migrated, err := store.Resolve(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if migrated.Restart == nil || !migrated.Restart.Force ||
+		migrated.Restart.Accelerator != acceleration.KVM || !migrated.Restart.BootOnceNetwork {
+		t.Fatalf("migrated restart = %#v, want reserved network boot", migrated.Restart)
+	}
+	if migrated.PendingBootOnceNetwork {
+		t.Fatal("migrated restart left its reserved network boot in the pending slot")
 	}
 }
 

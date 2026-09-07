@@ -16,8 +16,14 @@ cleanup() {
 trap cleanup EXIT
 
 sleep_count=0
+clock_seconds=0
+l1_now_seconds() {
+  printf '%d\n' "$clock_seconds"
+}
 sleep() {
+  local duration=$1
   sleep_count=$((sleep_count + 1))
+  clock_seconds=$((clock_seconds + duration))
 }
 
 attempt_count=0
@@ -86,6 +92,164 @@ if [[ "$status" != 42 || "$attempt_count" != 1 || "$sleep_count" != 0 ]]; then
 fi
 if [[ -s "$ordinary_stderr" ]]; then
   printf 'L1 vm shell ordinary failure emitted a retry warning.\n' >&2
+  exit 1
+fi
+
+readonly host_setup_events="$work_root/host-setup-events"
+host_setup_vm() {
+  printf '%s\n' "$*" >>"$host_setup_events"
+  case " $* " in
+    *' systemd-run '*) return 255 ;;
+    *' systemctl show '*)
+      printf '%s\n' \
+        'LoadState=loaded' \
+        'ActiveState=active' \
+        'SubState=exited' \
+        'Result=success' \
+        'ExecMainStatus=0'
+      ;;
+    *' systemctl stop '*) ;;
+    *) return 99 ;;
+  esac
+}
+
+readonly host_setup_stderr="$work_root/host-setup.stderr"
+if ! run_l1_host_setup host_setup_vm /state \
+    /home/vm/build/bin/vm host setup --apply --user-id 1000 \
+    2>"$host_setup_stderr"; then
+  printf 'L1 host setup did not recover by observing its ambiguous start.\n' >&2
+  exit 1
+fi
+if [[ "$(grep -c ' systemd-run ' "$host_setup_events")" != 1 \
+    || "$(grep -c ' systemctl show ' "$host_setup_events")" != 1 \
+    || "$(grep -c ' systemctl stop ' "$host_setup_events")" != 1 ]]; then
+  printf 'L1 host setup replayed a mutation or used unexpected observation calls.\n' >&2
+  exit 1
+fi
+if [[ "$(<"$host_setup_stderr")" != \
+    'vm shell disconnected while starting L1 host setup; observing vm-l1-host-setup.service without replaying the command' ]]; then
+  printf 'L1 host setup ambiguous start emitted an unexpected warning.\n' >&2
+  exit 1
+fi
+
+: >"$host_setup_events"
+host_setup_dbus_disconnect_vm() {
+  printf '%s\n' "$*" >>"$host_setup_events"
+  case " $* " in
+    *' systemd-run '*) return 1 ;;
+    *' systemctl show '*)
+      printf '%s\n' \
+        'LoadState=loaded' \
+        'ActiveState=active' \
+        'SubState=exited' \
+        'Result=success' \
+        'ExecMainStatus=0'
+      ;;
+    *' systemctl stop '*) ;;
+    *) return 99 ;;
+  esac
+}
+
+readonly dbus_disconnect_stderr="$work_root/host-setup-dbus-disconnect.stderr"
+if ! run_l1_host_setup host_setup_dbus_disconnect_vm /state \
+    /home/vm/build/bin/vm host setup --apply --user-id 1000 \
+    2>"$dbus_disconnect_stderr"; then
+  printf 'L1 host setup did not recover from a D-Bus start disconnect.\n' >&2
+  exit 1
+fi
+if [[ "$(grep -c ' systemd-run ' "$host_setup_events")" != 1 \
+    || "$(grep -c ' systemctl show ' "$host_setup_events")" != 1 \
+    || "$(grep -c ' systemctl stop ' "$host_setup_events")" != 1 ]]; then
+  printf 'L1 host setup replayed after a D-Bus start disconnect.\n' >&2
+  exit 1
+fi
+if [[ "$(<"$dbus_disconnect_stderr")" != \
+    'L1 host setup start returned status 1; observing vm-l1-host-setup.service without replaying the command' ]]; then
+  printf 'L1 host setup D-Bus disconnect emitted an unexpected warning.\n' >&2
+  exit 1
+fi
+
+: >"$host_setup_events"
+sleep_count=0
+host_setup_observation_vm() {
+  printf '%s\n' "$*" >>"$host_setup_events"
+  case " $* " in
+    *' systemd-run '*) ;;
+    *' systemctl show '*)
+      if [[ "$(grep -c ' systemctl show ' "$host_setup_events")" -le 12 ]]; then
+        return 255
+      fi
+      printf '%s\n' \
+        'LoadState=loaded' \
+        'ActiveState=active' \
+        'SubState=exited' \
+        'Result=success' \
+        'ExecMainStatus=0'
+      ;;
+    *' systemctl stop '*) ;;
+    *) return 99 ;;
+  esac
+}
+
+readonly observation_stderr="$work_root/host-setup-observation.stderr"
+if ! run_l1_host_setup host_setup_observation_vm /state \
+    /home/vm/build/bin/vm host setup --apply --user-id 1000 \
+    2>"$observation_stderr"; then
+  printf 'L1 host setup did not recover from a read-only observation disconnect.\n' >&2
+  exit 1
+fi
+if [[ "$(grep -c ' systemd-run ' "$host_setup_events")" != 1 \
+    || "$(grep -c ' systemctl show ' "$host_setup_events")" != 13 \
+    || "$(grep -c ' systemctl stop ' "$host_setup_events")" != 1 ]]; then
+  printf 'L1 host setup observation retry used unexpected command counts.\n' >&2
+  exit 1
+fi
+mapfile -t observation_warnings <"$observation_stderr"
+if [[ "${#observation_warnings[@]}" != 12 \
+    || "${observation_warnings[0]}" != \
+      'vm shell disconnected with status 255 while observing L1 host setup; retrying attempt 2 before the 496-second deadline' \
+    || "${observation_warnings[11]}" != \
+      'vm shell disconnected with status 255 while observing L1 host setup; retrying attempt 13 before the 496-second deadline' ]]; then
+  printf 'L1 host setup observation retry emitted an unexpected warning.\n' >&2
+  exit 1
+fi
+
+: >"$host_setup_events"
+sleep_count=0
+clock_seconds=0
+host_setup_timeout_vm() {
+  printf '%s\n' "$*" >>"$host_setup_events"
+  case " $* " in
+    *' systemd-run '*) ;;
+    *' systemctl show '*) return 255 ;;
+    *) return 99 ;;
+  esac
+}
+
+readonly timeout_stderr="$work_root/host-setup-timeout.stderr"
+set +e
+run_l1_host_setup host_setup_timeout_vm /state \
+  /home/vm/build/bin/vm host setup --apply --user-id 1000 \
+  2>"$timeout_stderr"
+status=$?
+set -e
+if [[ "$status" != 124 ]]; then
+  printf 'L1 host setup deadline returned %d; expected 124.\n' "$status" >&2
+  exit 1
+fi
+expected_observations=$((
+  L1_HOST_SETUP_TIMEOUT_SECONDS / L1_VM_SHELL_RETRY_DELAY_SECONDS + 1
+))
+if [[ "$(grep -c ' systemd-run ' "$host_setup_events")" != 1 \
+    || "$(grep -c ' systemctl show ' "$host_setup_events")" \
+      != "$expected_observations" \
+    || "$sleep_count" != "$((expected_observations - 1))" ]]; then
+  printf 'L1 host setup deadline used unexpected command counts.\n' >&2
+  exit 1
+fi
+if [[ "$(tail -n 2 "$timeout_stderr")" != \
+    $'L1 host setup did not finish within 496 seconds.\n  unit: vm-l1-host-setup.service' ]]; then
+  printf 'L1 host setup deadline emitted an unexpected error.\n' >&2
   exit 1
 fi
 

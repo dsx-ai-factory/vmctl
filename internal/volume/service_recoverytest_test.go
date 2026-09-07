@@ -33,6 +33,12 @@ func newVolumeRecoveryFixture(t *testing.T) *volumeRecoveryFixture {
 			Phase: domain.VolumeCreating, Stack: "demo", CreatedAt: time.Unix(1, 0).UTC(),
 		},
 	}
+	// Initialize the schema before the action attempt's deliberately short
+	// timeout so the recovery matrix measures volume actions, not database
+	// startup under host load.
+	if _, err := fixture.store.ListVolumes(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
 		if fixture.store != nil {
 			if err := fixture.store.Close(); err != nil {
@@ -57,7 +63,8 @@ func (f *volumeRecoveryFixture) reopen(t *testing.T) {
 
 func TestVolumeCreationRecoversAfterEveryAction(t *testing.T) {
 	recoverymatrix.Exercise(t, recoverymatrix.Scenario[*volumeRecoveryFixture]{
-		New: newVolumeRecoveryFixture,
+		New:            newVolumeRecoveryFixture,
+		AttemptTimeout: 5 * time.Second,
 		Run: func(ctx context.Context, fixture *volumeRecoveryFixture) error {
 			_, err := NewService(fixture.store).Ensure(ctx, fixture.request)
 			return err
@@ -90,6 +97,7 @@ func TestVolumeDeletionRecoversAfterEveryAction(t *testing.T) {
 			}
 			return fixture
 		},
+		AttemptTimeout: 5 * time.Second,
 		Run: func(ctx context.Context, fixture *volumeRecoveryFixture) error {
 			_, err := NewService(fixture.store).Destroy(ctx, fixture.request.ID)
 			return err

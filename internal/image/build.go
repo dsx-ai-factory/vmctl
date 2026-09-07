@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/nvidia-dev/vmctl/internal/buildinput"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
@@ -25,6 +26,7 @@ type BuildRequest struct {
 	Directory string
 	Parent    string
 	Arguments map[string]string
+	NoCache   bool
 }
 
 func (s ImageService) Build(ctx context.Context, request BuildRequest) (domain.Image, error) {
@@ -46,16 +48,15 @@ func (s ImageService) Build(ctx context.Context, request BuildRequest) (domain.I
 	if s.newIdentifier == nil || s.now == nil || s.ensureIdentity == nil {
 		return domain.Image{}, invalidOperation("image build dependencies are unavailable")
 	}
-	if err := s.Store.CheckImageBuild(ctx, request.Tag); err != nil {
-		return domain.Image{}, err
-	}
 	parentReference := request.Parent
 	parentDeclaredByRecipe := false
+	var recipe domain.ImageRecipe
 	if inspector, ok := s.Builder.(RecipeInspector); ok {
-		recipe, err := inspector.Inspect(ctx, request.Directory)
+		inspected, err := inspector.Inspect(ctx, request.Directory, request.Arguments)
 		if err != nil {
 			return domain.Image{}, err
 		}
+		recipe = inspected
 		if recipe.Parent != "" && request.Parent != "" {
 			return domain.Image{}, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "image parent is declared twice", Fields: []diagnostic.Field{{Label: "recipe parent", Value: recipe.Parent}, {Label: "command-line parent", Value: request.Parent}}, Hint: "remove '--from' or remove local.vm_from from Image.pkr.hcl"}
 		}
@@ -96,6 +97,47 @@ func (s ImageService) Build(ctx context.Context, request BuildRequest) (domain.I
 		}
 		parent = &resolved
 	}
+	sshIdentity, err := s.ensureIdentity(ctx, filepath.Join(s.Store.Dir(), "ssh"))
+	if err != nil {
+		return domain.Image{}, err
+	}
+	variables := cloneBuildArguments(request.Arguments)
+	variables["vm_ssh_authorized_key"] = strings.TrimSpace(sshIdentity.PublicKey)
+	variables["vm_ssh_private_key_file"] = sshIdentity.PrivateKeyPath
+	cacheArguments := cloneBuildArguments(request.Arguments)
+	cacheArguments["vm_ssh_authorized_key"] = variables["vm_ssh_authorized_key"]
+	buildMetadata, err := buildinput.Calculate(ctx, buildinput.Request{
+		Sources: []buildinput.Source{{
+			Kind: "file", Root: request.Directory, Path: request.Directory,
+			ExcludeDirectories: []string{"output"}, ExcludeFiles: []string{"packer-manifest.json"},
+		}},
+		Arguments: cacheArguments, ParentOutputHash: parentOutputHash(parent),
+	})
+	if err != nil {
+		return domain.Image{}, &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "image build inputs could not be calculated",
+			Fields: []diagnostic.Field{{Label: "build directory", Value: request.Directory}}, Cause: err,
+		}
+	}
+	if !request.NoCache {
+		cached, resolveErr := s.Store.ResolveImage(ctx, request.Tag)
+		if resolveErr == nil && cached.Managed && cached.BuildInput != nil && cached.BuildInput.Hash == buildMetadata.Hash {
+			chain, chainErr := s.Store.ResolveImageChain(ctx, cached)
+			if chainErr != nil {
+				return domain.Image{}, chainErr
+			}
+			if err := verifyImageChain(ctx, s.Store, chain); err != nil {
+				return domain.Image{}, err
+			}
+			return cached, nil
+		}
+		if resolveErr != nil && !errors.Is(resolveErr, identifier.ErrNotFound) {
+			return domain.Image{}, resolveErr
+		}
+	}
+	if err := s.Store.CheckImageBuild(ctx, request.Tag); err != nil {
+		return domain.Image{}, err
+	}
 	id, err := s.newIdentifier()
 	if err != nil {
 		return domain.Image{}, err
@@ -106,14 +148,7 @@ func (s ImageService) Build(ctx context.Context, request BuildRequest) (domain.I
 	if err := s.Store.CheckImageBuild(ctx, request.Tag); err != nil {
 		return domain.Image{}, err
 	}
-	sshIdentity, err := s.ensureIdentity(ctx, filepath.Join(s.Store.Dir(), "ssh"))
-	if err != nil {
-		return domain.Image{}, err
-	}
-	variables := cloneBuildArguments(request.Arguments)
-	variables["vm_ssh_authorized_key"] = strings.TrimSpace(sshIdentity.PublicKey)
-	variables["vm_ssh_private_key_file"] = sshIdentity.PrivateKeyPath
-	image, err := s.Builder.Build(ctx, request.Directory, variables, parent)
+	image, err := s.Builder.Build(ctx, request.Directory, variables, parent, recipe)
 	if err != nil {
 		return domain.Image{}, err
 	}
@@ -127,7 +162,15 @@ func (s ImageService) Build(ctx context.Context, request BuildRequest) (domain.I
 		image.CPUModel = parent.CPUModel
 	}
 	image.ID, image.Tag, image.CreatedAt = id, request.Tag, createdAt
+	image.BuildInput = &buildMetadata
 	return s.Store.PublishImage(ctx, image)
+}
+
+func parentOutputHash(parent *domain.Image) string {
+	if parent == nil {
+		return ""
+	}
+	return parent.Hash
 }
 
 // ValidateBuildArguments validates user-provided Packer variable names.

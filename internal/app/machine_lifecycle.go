@@ -69,8 +69,10 @@ type DestroyMachinesResponse struct {
 }
 
 func (s machineApplication) list(ctx context.Context, request ListMachinesRequest) (ListMachinesResponse, error) {
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
-		return ListMachinesResponse{}, err
+	if s.config.RequestReconcile == nil {
+		if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
+			return ListMachinesResponse{}, err
+		}
 	}
 	if s.config.ListResolved == nil {
 		return ListMachinesResponse{}, unavailableMachineOperation("list")
@@ -78,6 +80,9 @@ func (s machineApplication) list(ctx context.Context, request ListMachinesReques
 	machines, err := s.config.ListResolved(ctx)
 	if err != nil {
 		return ListMachinesResponse{}, err
+	}
+	if s.config.RequestReconcile != nil {
+		s.config.RequestReconcile()
 	}
 	if request.ObserveDisks && len(machines) != 0 {
 		if s.config.ObserveDisk == nil {

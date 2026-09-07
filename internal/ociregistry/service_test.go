@@ -25,6 +25,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/google/go-containerregistry/pkg/v1/types"
+	"github.com/nvidia-dev/vmctl/internal/buildinput"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/imageartifact"
 )
@@ -45,8 +46,15 @@ func TestServicePushPullAndTagReplacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.ManifestDigest == "" || first.VMHash != firstHash || first.Arch != "x86_64" {
+	if first.ManifestDigest == "" || first.VMHash != firstHash || first.Arch != "x86_64" || first.BuildInput == nil {
 		t.Fatalf("push metadata = %#v", first)
+	}
+	inspected, err := service.Inspect(ctx, reference)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inspected.ManifestDigest != first.ManifestDigest || inspected.VMHash != firstHash || inspected.BuildInput == nil || inspected.BuildInput.Hash != first.BuildInput.Hash {
+		t.Fatalf("inspected metadata = %#v, pushed %#v", inspected, first)
 	}
 	repeated, err := service.Push(ctx, reference, firstPath, firstHash, "x86_64", false)
 	if err != nil || repeated.ManifestDigest != first.ManifestDigest {
@@ -72,7 +80,7 @@ func TestServicePushPullAndTagReplacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pulled.VMHash != secondHash || pulled.ManifestDigest != second.ManifestDigest {
+	if pulled.VMHash != secondHash || pulled.ManifestDigest != second.ManifestDigest || pulled.BuildInput == nil {
 		t.Fatalf("pull metadata = %#v", pulled)
 	}
 	file, err := os.Open(pulledPath)
@@ -81,7 +89,7 @@ func TestServicePushPullAndTagReplacement(t *testing.T) {
 	}
 	image, _, readErr := imageartifact.Read(file, filepath.Join(t.TempDir(), "disk.raw"))
 	closeErr := file.Close()
-	if readErr != nil || closeErr != nil || image.Hash != secondHash {
+	if readErr != nil || closeErr != nil || image.Hash != secondHash || image.BuildInput == nil || image.BuildInput.Hash != pulled.BuildInput.Hash {
 		t.Fatalf("pulled artifact = %#v, read=%v close=%v", image, readErr, closeErr)
 	}
 }
@@ -180,6 +188,13 @@ func TestServicePullsLegacySingleLayerObject(t *testing.T) {
 	if err := remote.Write(reference, remoteImage); err != nil {
 		t.Fatal(err)
 	}
+	inspected, err := (Service{}).Inspect(t.Context(), reference)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inspected.VMHash != imageHash || len(inspected.Blobs) != 1 {
+		t.Fatalf("legacy inspect metadata = %#v", inspected)
+	}
 	destination := filepath.Join(t.TempDir(), "legacy.vmi")
 	metadata, err := (Service{}).Pull(t.Context(), reference, destination)
 	if err != nil {
@@ -199,6 +214,23 @@ func TestServicePullsLegacySingleLayerObject(t *testing.T) {
 	}
 }
 
+func TestMetadataForImageRejectsVMHashThatDisagreesWithChain(t *testing.T) {
+	path, imageHash := writeTestVMI(t, "registry hash mismatch")
+	image, cleanup, err := imageFromVMI(t.Context(), path, imageHash, "x86_64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := cleanup(); err != nil {
+			t.Error(err)
+		}
+	})
+	_, err = metadataForImage(image, "sha256:"+strings.Repeat("f", 64), "x86_64")
+	if err == nil || !strings.Contains(err.Error(), "manifest does not match its config") {
+		t.Fatalf("metadataForImage() error = %v", err)
+	}
+}
+
 func writeTestVMI(t *testing.T, contents string) (string, string) {
 	t.Helper()
 	payload := bytes.Repeat([]byte(contents+"\x00"), 64)
@@ -213,7 +245,18 @@ func writeTestVMI(t *testing.T, contents string) (string, string) {
 		ContentDigest: fmt.Sprintf("sha256:%x", diskDigest), Managed: true,
 		IdentityVersion: imageartifact.IdentityVersion, CreatedAt: time.Unix(0, 0).UTC(),
 	}
-	var err error
+	metadata, err := buildinput.New(buildinput.Manifest{
+		Schema: buildinput.Schema,
+		Inputs: []buildinput.Input{{
+			Kind: "file", Path: "Image.pkr.hcl", Mode: "0600",
+			Hash: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	image.BuildInput = &metadata
+
 	image.Hash, err = imageartifact.Hash(image)
 	if err != nil {
 		t.Fatal(err)

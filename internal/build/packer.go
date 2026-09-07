@@ -43,19 +43,35 @@ func NewPackerWithClients(client toolpacker.Client, disks qemuimg.Client) Packer
 	return Packer{Client: client, Disks: disks}
 }
 
-func (p Packer) Inspect(ctx context.Context, directory string) (domain.ImageRecipe, error) {
+func (p Packer) Inspect(ctx context.Context, directory string, variables map[string]string) (domain.ImageRecipe, error) {
 	absDirectory, err := validateDirectory(directory)
 	if err != nil {
 		return domain.ImageRecipe{}, err
 	}
-	recipe, err := p.client().Inspect(ctx, toolpacker.InspectRequest{Directory: absDirectory})
+	recipe, err := p.client().Inspect(ctx, toolpacker.InspectRequest{Directory: absDirectory, Variables: variables})
 	if err != nil {
 		return domain.ImageRecipe{}, packerFailure(absDirectory, err)
 	}
-	return domain.ImageRecipe{Parent: recipe.Parent}, nil
+	var probes *domain.ProbeRegistration
+	if recipe.HasProbes {
+		source := filepath.Join(absDirectory, Entrypoint)
+		if strings.TrimSpace(recipe.ProbeRegistration) == "" {
+			return domain.ImageRecipe{}, invalidProbeMetadata(source, nil, "value must not be empty")
+		}
+		registration, decodeErr := probe.DecodeRegistration(recipe.ProbeRegistration)
+		if decodeErr != nil {
+			return domain.ImageRecipe{}, invalidProbeMetadata(source, decodeErr, "probe registration is invalid")
+		}
+		probes = registration
+	}
+	return domain.ImageRecipe{
+		Parent: recipe.Parent, Format: recipe.Format, Arch: recipe.Architecture,
+		CPUModel: recipe.CPUModel, CPUs: recipe.CPUs, MemoryMiB: recipe.MemoryMiB,
+		BootOnceNetwork: recipe.BootOnceNetwork, SSHUser: recipe.SSHUser, Probes: probes,
+	}, nil
 }
 
-func (p Packer) Build(ctx context.Context, directory string, variables map[string]string, parent *domain.Image) (_ domain.Image, returnErr error) {
+func (p Packer) Build(ctx context.Context, directory string, variables map[string]string, parent *domain.Image, recipe domain.ImageRecipe) (_ domain.Image, returnErr error) {
 	absDirectory, err := validateDirectory(directory)
 	if err != nil {
 		return domain.Image{}, err
@@ -83,10 +99,7 @@ func (p Packer) Build(ctx context.Context, directory string, variables map[strin
 	if err != nil {
 		return domain.Image{}, packerFailure(absDirectory, err)
 	}
-	image, err := imageFromArtifact(artifact)
-	if err != nil {
-		return domain.Image{}, err
-	}
+	image := imageFromArtifact(artifact, recipe)
 	return p.finalizeDisk(ctx, image, parent, parentSource, parentSize)
 }
 
@@ -294,54 +307,33 @@ func packerFailure(directory string, cause error) error {
 		hint := "use a supported Packer release and inspect the machine-readable recipe output"
 		if recipe.Field != "" {
 			fields = append(fields, diagnostic.Field{Label: "field", Value: recipe.Field})
-			hint = "declare local.vm_from as one non-empty quoted image name, or omit it for a scratch build"
+			if recipe.Problem == toolpacker.RecipeInvalidParent {
+				hint = "declare local.vm_from as one non-empty quoted image name, or omit it for a scratch build"
+			} else {
+				hint = "correct the reserved local.vm_* runtime metadata in Image.pkr.hcl"
+			}
 		}
 		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "image recipe metadata is invalid", Fields: fields, Hint: hint, Cause: cause}
 	}
-	var manifest *toolpacker.ManifestError
-	if errors.As(cause, &manifest) {
-		return manifestDiagnostic(manifest)
+	var artifact *toolpacker.ArtifactError
+	if errors.As(cause, &artifact) {
+		return &diagnostic.Error{
+			Code: diagnostic.CodeCorrupt, Summary: "image builder output is invalid",
+			Fields: []diagnostic.Field{{Label: "build directory", Value: directory}, {Label: "problem", Value: string(artifact.Problem)}},
+			Hint:   "inspect the Packer machine-readable artifact output", Cause: cause,
+		}
 	}
 	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "image build failed", Fields: []diagnostic.Field{{Label: "build directory", Value: directory}, {Label: "builder", Value: "packer"}}, Cause: cause}
 }
 
-func manifestDiagnostic(err *toolpacker.ManifestError) error {
-	switch err.Problem {
-	case toolpacker.ManifestNotFound:
-		return &diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "image build manifest was not found", Fields: []diagnostic.Field{{Label: "expected path", Value: err.Path}}, Hint: "inspect the Packer build output and retry", Cause: err}
-	case toolpacker.ManifestMalformedJSON:
-		return &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "image build manifest is invalid", Fields: []diagnostic.Field{{Label: "source", Value: err.Path}, {Label: "problem", Value: "malformed JSON"}}, Cause: err}
-	case toolpacker.ManifestNoBuild:
-		return &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "image build manifest has no completed build", Fields: []diagnostic.Field{{Label: "source", Value: err.Path}}, Cause: err}
-	case toolpacker.ManifestNoDisk:
-		return &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "image build manifest does not identify a disk artifact", Fields: []diagnostic.Field{{Label: "source", Value: err.Path}}, Hint: "set custom_data vm.disk_path", Cause: err}
-	case toolpacker.ManifestInvalidField:
-		return &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "image build metadata is invalid", Fields: []diagnostic.Field{{Label: "source", Value: err.Path}, {Label: "field", Value: err.Field}, {Label: "received value", Value: err.Received}, {Label: "expected", Value: err.Expected}}, Cause: err}
-	default:
-		return &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "image build manifest is invalid", Fields: []diagnostic.Field{{Label: "source", Value: err.Path}}, Cause: err}
+func imageFromArtifact(artifact toolpacker.Artifact, recipe domain.ImageRecipe) domain.Image {
+	return domain.Image{
+		DiskPath: artifact.DiskPath, Format: recipe.Format, Arch: recipe.Arch,
+		CPUModel: recipe.CPUModel, CPUs: recipe.CPUs, MemoryMiB: recipe.MemoryMiB,
+		BootOnceNetwork: recipe.BootOnceNetwork, SSHUser: recipe.SSHUser, Probes: recipe.Probes,
 	}
-}
-
-func imageFromArtifact(artifact toolpacker.Artifact) (domain.Image, error) {
-	image := domain.Image{
-		DiskPath: artifact.DiskPath, Format: artifact.Format, Arch: artifact.Architecture,
-		CPUModel: artifact.CPUModel, CPUs: artifact.CPUs, MemoryMiB: artifact.MemoryMiB,
-		BootOnceNetwork: artifact.BootOnceNetwork, SSHUser: artifact.SSHUser,
-	}
-	if !artifact.HasProbes {
-		return image, nil
-	}
-	if strings.TrimSpace(artifact.ProbeRegistration) == "" {
-		return domain.Image{}, invalidProbeMetadata(artifact.Source, nil, "value must not be empty")
-	}
-	registration, err := probe.DecodeRegistration(artifact.ProbeRegistration)
-	if err != nil {
-		return domain.Image{}, invalidProbeMetadata(artifact.Source, err, "probe registration is invalid")
-	}
-	image.Probes = registration
-	return image, nil
 }
 
 func invalidProbeMetadata(source string, cause error, problem string) error {
-	return &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "image build metadata is invalid", Fields: []diagnostic.Field{{Label: "source", Value: source}, {Label: "field", Value: "vm.probes"}, {Label: "problem", Value: problem}}, Cause: cause}
+	return &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "image build metadata is invalid", Fields: []diagnostic.Field{{Label: "source", Value: source}, {Label: "field", Value: "local.vm_probes"}, {Label: "problem", Value: problem}}, Cause: cause}
 }

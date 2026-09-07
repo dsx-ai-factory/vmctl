@@ -10,6 +10,7 @@ readonly PREP_ACTION="$REPOSITORY_DIR/.github/actions/prep-environment/action.ym
 readonly LIBRARY_WORKFLOW="$REPOSITORY_DIR/.github/workflows/library-acceptance.yml"
 readonly L0_WORKFLOW="$REPOSITORY_DIR/.github/workflows/functional-acceptance.yml"
 readonly L1_WORKFLOW="$REPOSITORY_DIR/.github/workflows/l1-acceptance.yml"
+readonly JUSTFILE="$REPOSITORY_DIR/Justfile"
 readonly LIBRARY_CI="$REPOSITORY_DIR/scripts/library-ci.sh"
 readonly LIBRARY_TEST_HELPERS="$REPOSITORY_DIR/library/test-helpers.sh"
 readonly LIBRARY_TEST_RUNNER="$REPOSITORY_DIR/library/run-test.sh"
@@ -18,6 +19,7 @@ readonly LIBRARY_BUILD_SCRIPT="$REPOSITORY_DIR/integration/scripts/build-library
 readonly LIBRARY_BUILDER_MAIN="$REPOSITORY_DIR/tools/builder/main.go"
 readonly LIBRARY_BUILDER_HASH="$REPOSITORY_DIR/tools/builder/hash.go"
 readonly LIBRARY_BUILDER_PLAN="$REPOSITORY_DIR/tools/builder/plan.go"
+readonly CORE_BUILD_INPUT="$REPOSITORY_DIR/internal/buildinput/buildinput.go"
 readonly LIBRARY_BUILDER_CLIENT="$REPOSITORY_DIR/internal/clients/librarybuilder/live.go"
 readonly LOCAL_LIBRARY_BUILD_SCRIPT="$REPOSITORY_DIR/scripts/build-local-library.sh"
 readonly LIBRARY_KVM_CHECK="$REPOSITORY_DIR/scripts/require-library-kvm.sh"
@@ -40,22 +42,6 @@ rg_matches() {
 }
 
 check_action_contract() {
-  local expected
-  local -a expectations=(
-    'run: just build'
-    'sudo build/bin/vm host deps \'
-    '--install \'
-    '--build-tools'
-    'sudo build/bin/vm host setup \'
-    '--apply \'
-    '--development \'
-    '--skip-deps \'
-    '--user-id "$(id -u)"'
-    'run: build/bin/vm doctor'
-    'if [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]; then'
-    'KVM is unavailable or inaccessible; VM workloads will use QEMU TCG.'
-  )
-
   if [[ ! -f "$PREP_ACTION" ]]; then
     printf 'VM environment preparation action is missing\n' >&2
     printf '  expected path: %s\n' "$PREP_ACTION" >&2
@@ -63,21 +49,72 @@ check_action_contract() {
     return 1
   fi
 
-  for expected in "${expectations[@]}"; do
-    if grep -Fq -- "$expected" "$PREP_ACTION"; then
+  if ! grep -Fq -- 'run: just ci-prepare-vm-host' "$PREP_ACTION"; then
+    printf 'VM environment preparation action bypasses its canonical recipe\n' >&2
+    printf '  action: %s\n' "$PREP_ACTION" >&2
+    printf '  hint: invoke just ci-prepare-vm-host from the shared action\n' >&2
+    return 1
+  fi
+  if rg_matches -n -- 'build/bin/vm|sudo[[:space:]]' "$PREP_ACTION"; then
+    printf 'VM environment preparation action contains direct host setup\n' >&2
+    printf '  action: %s\n' "$PREP_ACTION" >&2
+    printf '  hint: keep repository-owned host setup in ci-prepare-vm-host\n' >&2
+    return 1
+  fi
+
+  local ci_recipe
+  if ! ci_recipe=$(awk '
+    /^ci-prepare-vm-host:/ {
+      in_recipe = 1
+      found_recipe = 1
+      print
+      next
+    }
+    in_recipe && /^[[:alnum:]_-]+([^:]*)?:/ {
+      exit
+    }
+    in_recipe {
+      print
+    }
+    END {
+      exit(found_recipe ? 0 : 1)
+    }
+  ' "$JUSTFILE"); then
+    printf 'Canonical VM host preparation recipe is missing\n' >&2
+    printf '  recipe: ci-prepare-vm-host\n' >&2
+    printf '  hint: restore the disposable CI host preparation recipe\n' >&2
+    return 1
+  fi
+
+  local expected
+  while IFS= read -r expected; do
+    if grep -Fq -- "$expected" <<<"$ci_recipe"; then
       continue
     fi
 
-    printf 'VM environment preparation action is incomplete\n' >&2
-    printf '  action: %s\n' "$PREP_ACTION" >&2
+    printf 'Canonical VM host preparation recipe is incomplete\n' >&2
+    printf '  recipe: ci-prepare-vm-host\n' >&2
     printf '  missing requirement: %s\n' "$expected" >&2
-    printf '  hint: keep dependency installation, host setup, device checks, and doctor verification centralized in the action\n' >&2
+    printf '  hint: keep dependency installation, host setup, device checks, and doctor verification centralized in the recipe\n' >&2
     return 1
-  done
+  done <<'EXPECTATIONS'
+ci-prepare-vm-host: build
+host deps
+--install
+--build-tools
+host setup
+--apply
+--development
+--skip-deps
+--user-id "$(id -u)"
+build/bin/vm" doctor
+if [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]; then
+KVM is unavailable or inaccessible; VM workloads will use QEMU TCG.
+EXPECTATIONS
 
-  if rg_matches -n -- 'install-host-dependencies' "$PREP_ACTION"; then
+  if rg_matches -n -- 'install-host-dependencies' <<<"$ci_recipe"; then
     printf 'VM environment preparation permits incomplete host setup\n' >&2
-    printf '  action: %s\n' "$PREP_ACTION" >&2
+    printf '  recipe: ci-prepare-vm-host\n' >&2
     printf '  hint: install runtime and image-build dependencies through vm host deps before configuring host access\n' >&2
     return 1
   fi
@@ -188,7 +225,7 @@ for contract in \
     'type: choice' \
     'description: Reusable-library image to build and publish as latest.' \
     'group: library-image-${{ inputs.image }}' \
-    'run: scripts/require-library-kvm.sh' \
+    'run: just require-library-kvm' \
     'docker login nvcr.io'; do
   if grep -Fq -- "$contract" "$LIBRARY_WORKFLOW"; then
     continue
@@ -407,7 +444,8 @@ for contract in \
   exit 1
 done
 for specification in \
-    "$LIBRARY_BUILDER_HASH|vm-library-image-v2|Kind: \"parent\"|InputHash" \
+    "$CORE_BUILD_INPUT|vm.image.build-input/v1|ParentOutputHash|func Calculate" \
+    "$LIBRARY_BUILDER_HASH|buildinput.Calculate|vm_library_parent_input_hash" \
     "$LIBRARY_BUILDER_PLAN|vm_input_paths" \
     "$LIBRARY_BUILDER_MAIN|case \"inputs\"|case \"resolve\"|input_hash|remote_reference" \
     "$LIBRARY_BUILDER_CLIENT|docker|buildx|imagetools|inspect|ResolveArtifact"; do
@@ -416,7 +454,7 @@ for specification in \
     if grep -Fq -- "$contract" "$source"; then
       continue
     fi
-    printf 'Reusable-library planner does not own input hashing and remote resolution.\n' >&2
+    printf 'Reusable-library planner does not share core input hashing and remote resolution.\n' >&2
     printf '  source: %s\n' "$source" >&2
     printf '  missing requirement: %s\n' "$contract" >&2
     exit 1
