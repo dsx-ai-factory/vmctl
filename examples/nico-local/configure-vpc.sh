@@ -175,9 +175,6 @@ targeted=$(printf '%s\n' "$tenant" |
   exit 1
 }
 
-expected_machines=$(rest GET '/expected-machine?pageSize=100')
-machines=$(rest GET '/machine?includeMetadata=true&pageSize=100')
-
 machine_id_for_expected_host() {
   name=$1
   serial=$2
@@ -219,21 +216,58 @@ report_expected_host_match() {
     }]' >&2
 }
 
-host1_id=$(machine_id_for_expected_host nico-local-host-1 "$HOST1_SERIAL") || {
-  echo "could not resolve discovered Expected Machine nico-local-host-1 with serial $HOST1_SERIAL" >&2
-  report_expected_host_match "$HOST1_SERIAL"
-  exit 1
+wait_for_expected_hosts() {
+  deadline=$(( $(date +%s) + WAIT_SECONDS ))
+  announced=false
+  while :; do
+    if ! expected_machines=$(rest GET '/expected-machine?pageSize=100'); then
+      echo "could not refresh NICo Expected Machines while waiting for host discovery" >&2
+      return 1
+    fi
+    if ! machines=$(rest GET '/machine?includeMetadata=true&pageSize=100'); then
+      echo "could not refresh NICo machines while waiting for host discovery" >&2
+      return 1
+    fi
+
+    host1_id=
+    host2_id=
+    host3_id=
+    if resolved=$(machine_id_for_expected_host nico-local-host-1 "$HOST1_SERIAL"); then
+      host1_id=$resolved
+    fi
+    if resolved=$(machine_id_for_expected_host nico-local-host-2 "$HOST2_SERIAL"); then
+      host2_id=$resolved
+    fi
+    if resolved=$(machine_id_for_expected_host nico-local-host-3 "$HOST3_SERIAL"); then
+      host3_id=$resolved
+    fi
+    if [ -n "$host1_id" ] && [ -n "$host2_id" ] && [ -n "$host3_id" ]; then
+      return 0
+    fi
+
+    if [ "$(date +%s)" -ge "$deadline" ]; then
+      for entry in \
+        "nico-local-host-1:$HOST1_SERIAL:$host1_id" \
+        "nico-local-host-2:$HOST2_SERIAL:$host2_id" \
+        "nico-local-host-3:$HOST3_SERIAL:$host3_id"; do
+        IFS=: read -r name serial machine_id <<EOF
+$entry
+EOF
+        [ -n "$machine_id" ] && continue
+        echo "could not resolve discovered Expected Machine $name with serial $serial within ${WAIT_SECONDS}s" >&2
+        report_expected_host_match "$serial"
+      done
+      return 1
+    fi
+    if [ "$announced" = false ]; then
+      echo "waiting for all three NICo Expected Machines to bind to discovered hosts" >&2
+      announced=true
+    fi
+    sleep 5
+  done
 }
-host2_id=$(machine_id_for_expected_host nico-local-host-2 "$HOST2_SERIAL") || {
-  echo "could not resolve discovered Expected Machine nico-local-host-2 with serial $HOST2_SERIAL" >&2
-  report_expected_host_match "$HOST2_SERIAL"
-  exit 1
-}
-host3_id=$(machine_id_for_expected_host nico-local-host-3 "$HOST3_SERIAL") || {
-  echo "could not resolve discovered Expected Machine nico-local-host-3 with serial $HOST3_SERIAL" >&2
-  report_expected_host_match "$HOST3_SERIAL"
-  exit 1
-}
+
+wait_for_expected_hosts
 
 host1=$(rest GET "/machine/$host1_id?includeMetadata=true")
 host2=$(rest GET "/machine/$host2_id?includeMetadata=true")

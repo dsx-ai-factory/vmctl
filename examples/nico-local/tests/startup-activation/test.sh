@@ -15,6 +15,14 @@ if rg -n 'rollout restart' "$lab_dir/attach-nico.sh" "$example_dir/prepare.sh"; 
   printf 'NICo-local startup must not perform rolling restarts.\n' >&2
   exit 1
 fi
+for script in attach-nico.sh detach-nico.sh; do
+  grep -Fq 'KUBECONFIG=${KUBECONFIG:-/var/snap/microk8s/current/credentials/client.config}' \
+    "$lab_dir/$script" || {
+      printf '%s must use the MicroK8s-owned kubeconfig without relying on HOME.\n' \
+        "$script" >&2
+      exit 1
+    }
+done
 grep -Fq -- '--ignore-not-found --grace-period=0 --force --wait=true' \
   "$lab_dir/attach-nico.sh"
 grep -Fq 'quiesce_deployment nico-rest nico-rest-api' \

@@ -1,4 +1,5 @@
-diff --git a/crates/bmc-mock/src/libvirt.rs b/crates/bmc-mock/src/libvirt.rs
+--- a/crates/bmc-mock/src/libvirt.rs
++++ b/crates/bmc-mock/src/libvirt.rs
 @@ -26,7 +26,9 @@
  use url::Url;
  
@@ -153,8 +154,8 @@ diff --git a/crates/bmc-mock/src/libvirt.rs b/crates/bmc-mock/src/libvirt.rs
          match reset_type {
              On | ForceOn => self.start(),
              GracefulShutdown => self.domain_command("shutdown"),
-@@ -615,11 +686,16 @@
-         let failure_path = directory.path().join("fail-define");
+@@ -618,11 +689,16 @@
+         let log_path = directory.path().join("virsh.log");
          let defined_xml_path = directory.path().join("defined.xml");
          let attached_xml_path = directory.path().join("attached.xml");
 +        let state_path = directory.path().join("domain-state");
@@ -170,7 +171,7 @@ diff --git a/crates/bmc-mock/src/libvirt.rs b/crates/bmc-mock/src/libvirt.rs
 +  destroy) printf 'shut off\n' > '{}' ;;
    dumpxml) printf '<domain><os><type>hvm</type><boot dev="hd"/></os><devices/></domain>\n' ;;
    domblklist) printf 'Type Device Target Source\nnetwork cdrom sdb http://example/old.iso\n' ;;
-   define)
+   define) cp "$4" '{}' ;;
 @@ -630,6 +706,10 @@
  esac
  "#,
@@ -179,10 +180,10 @@ diff --git a/crates/bmc-mock/src/libvirt.rs b/crates/bmc-mock/src/libvirt.rs
 +            state_path.display(),
 +            state_path.display(),
 +            state_path.display(),
-             failure_path.display(),
              defined_xml_path.display(),
              attached_xml_path.display(),
-@@ -662,6 +742,68 @@
+         );
+@@ -661,6 +741,68 @@
          callbacks.bind_state(&state).unwrap();
          let system = "/redfish/v1/Systems/System.Embedded.1";
  
@@ -251,7 +252,7 @@ diff --git a/crates/bmc-mock/src/libvirt.rs b/crates/bmc-mock/src/libvirt.rs
          let status = request(
              &router,
              Method::PATCH,
-@@ -679,7 +821,7 @@
+@@ -678,7 +820,7 @@
              &router,
              Method::POST,
              &format!("{system}/Actions/ComputerSystem.Reset"),
@@ -260,19 +261,26 @@ diff --git a/crates/bmc-mock/src/libvirt.rs b/crates/bmc-mock/src/libvirt.rs
          )
          .await;
          assert_eq!(status, StatusCode::OK);
-@@ -726,7 +868,7 @@
+@@ -718,14 +860,14 @@
+ 
+         let log = fs::read_to_string(log_path).unwrap();
+         assert!(log.contains("--connect qemu:///system dumpxml --inactive dsx-node"));
+-        assert!(log.contains("--connect qemu:///system start dsx-node"));
++        assert!(log.contains("--connect qemu:///system reset dsx-node"));
+         assert!(log.contains("--connect qemu:///system detach-disk dsx-node sdb --persistent"));
+         assert!(log.contains("--connect qemu:///system attach-device dsx-node"));
+         let attached_xml = fs::read_to_string(attached_xml_path).unwrap();
          assert!(attached_xml.contains("protocol=\"http\""));
          assert!(attached_xml.contains("dev=\"sdb\""));
          let defined_xml = fs::read_to_string(defined_xml_path).unwrap();
 -        assert!(defined_xml.contains("<boot dev=\"hd\"/>"));
 +        assert!(defined_xml.contains("<boot dev=\"network\"/><boot dev=\"hd\"/>"));
          assert!(!defined_xml.contains("<boot dev=\"cdrom\"/>"));
- 
-         fs::write(&failure_path, "fail").unwrap();
-diff --git a/crates/bmc-mock/src/redfish/computer_system.rs b/crates/bmc-mock/src/redfish/computer_system.rs
+     }
+ }
 --- a/crates/bmc-mock/src/redfish/computer_system.rs
 +++ b/crates/bmc-mock/src/redfish/computer_system.rs
-@@ -517,6 +517,27 @@ impl SingleSystemState {
+@@ -517,6 +517,27 @@
          }
      }
  
@@ -300,7 +308,7 @@ diff --git a/crates/bmc-mock/src/redfish/computer_system.rs b/crates/bmc-mock/sr
      fn resolve_current_boot_selection(&self) -> Option<BootOptionKind> {
          let src = self.boot_source_override.lock().unwrap();
          if src.enabled.as_ref().is_some_and(|v| v != "Disabled")
-@@ -538,25 +559,7 @@ impl SingleSystemState {
+@@ -538,25 +559,7 @@
          } else {
              None
          }

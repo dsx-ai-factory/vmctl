@@ -27,7 +27,7 @@ set +a
 
 example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 KUBECTL_BIN=${KUBECTL_BIN:-/snap/microk8s/current/kubectl}
-KUBECONFIG=${KUBECONFIG:-$HOME/.kube/config}
+KUBECONFIG=${KUBECONFIG:-/var/snap/microk8s/current/credentials/client.config}
 PXE_ARTIFACT_IMAGE=${NICO_LOCAL_PXE_ARTIFACT_IMAGE:-localhost:32000/nico/nvmetal-carbide:nico-local-pxe-artifacts}
 RENDER_TEMPLATE=${NICO_LOCAL_RENDER_TEMPLATE:-/usr/local/libexec/nico-local-render-template}
 PREPARED_MARKER=${NICO_LOCAL_PREPARED_MARKER:-/var/lib/vm/nico-local-control-plane-prepared}

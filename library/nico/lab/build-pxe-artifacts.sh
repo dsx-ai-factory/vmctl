@@ -201,6 +201,7 @@ docker run --rm --privileged \
       --output-dir=/work/qcow-output \
       --package-cache-directory=/cache \
       --package=cloud-init \
+      --package=parted \
       --package=qemu-block-extra \
       --extra-tree=/work/qcow-extra \
       build

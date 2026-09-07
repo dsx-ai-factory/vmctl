@@ -32,4 +32,4 @@ response=$(
     "http://$keycloak_hostname:8082/realms/nico/protocol/openid-connect/token"
 )
 printf '%s' "$response" |
-  "$VM_BIN" shell "$machine" -- jq -er '.access_token'
+  jq -er '.access_token'

@@ -110,6 +110,9 @@ grep -Fq 'SITE_IP_PREFIX_LENGTH=${NICO_LOCAL_SITE_IP_PREFIX_LENGTH:-24}' \
   "$example_dir/configure-vpc.sh"
 grep -Fq 'TENANT_IP_PREFIX=${NICO_LOCAL_TENANT_IP_PREFIX:-10.123.0.0}' \
   "$example_dir/configure-vpc.sh"
+grep -Fq 'wait_for_expected_hosts() {' "$example_dir/configure-vpc.sh"
+grep -Fq 'waiting for all three NICo Expected Machines to bind to discovered hosts' \
+  "$example_dir/configure-vpc.sh"
 host_endpoint_addresses=$(awk '
   $1 == "ENDPOINT_ADDRESS:" {
     getline
@@ -689,6 +692,13 @@ grep -Fq 'memory               = 8192' \
   "$example_dir/host/Image.pkr.hcl"
 grep -Fq 'vm_memory_mib = "8192"' \
   "$example_dir/host/Image.pkr.hcl"
+grep -Fq 'file:/tmp/vm-nico-local-dpu-serial.log' \
+  "$example_dir/dpu/Image.pkr.hcl"
+if grep -Fq 'file:output/dpu/serial.log' \
+    "$example_dir/dpu/Image.pkr.hcl"; then
+  printf 'NICo-local DPU serial log must not become a Packer artifact\n' >&2
+  exit 1
+fi
 if rg -n 'efibootmgr|BootNext|vm-nico-stage-host-pxe|pxe-boot-staged' \
     "$example_dir/host"; then
   printf 'NICo-local host image must leave one-shot network boot to its Redfish BMC\n' >&2
@@ -855,6 +865,7 @@ grep -Fq 'image_path=$metadata_path/layers/$image_digest/disk.qcow2' \
 grep -Fq 'printf '\''%s\n'\'' "$dpu_sha" >"$dpu_dir/layer-sha256"' \
   "$lab_dir/publish-dpu-image.sh"
 grep -Fq -- '--package=cloud-init' "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq -- '--package=parted' "$lab_dir/build-pxe-artifacts.sh"
 grep -Fq 'environment_wait_seconds=120' \
   "$lab_dir/boot-artifacts/disk-imaging.sh"
 grep -Fq 'if [ -f "$environment_file" ]; then' \
@@ -1081,6 +1092,11 @@ grep -Fq -- '--resolve "$keycloak_hostname:8082:$keycloak_ip"' \
   "$example_dir/get-token.sh"
 grep -Fq 'http://$keycloak_hostname:8082/realms/nico/protocol/openid-connect/token' \
   "$example_dir/get-token.sh"
+grep -Fq "jq -er '.access_token'" "$example_dir/get-token.sh"
+if grep -Fq 'shell "$machine" -- jq' "$example_dir/get-token.sh"; then
+  printf 'NICo-local token parsing still sends host input through vm shell\n' >&2
+  exit 1
+fi
 
 if grep -Eq '(^|[[:space:]])helm([[:space:]]|$)|/snap/microk8s/current/kubectl' \
     "$example_dir/prepare.sh" "$example_dir/enroll.sh"; then
