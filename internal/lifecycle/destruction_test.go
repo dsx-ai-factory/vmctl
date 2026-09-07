@@ -4,19 +4,62 @@
 package lifecycle
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
+	vmmedia "github.com/nvidia-dev/vmctl/internal/media"
 	"github.com/nvidia-dev/vmctl/internal/state"
 )
 
 func stoppedDestructionMachine() domain.Machine {
 	return domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineStopped}
+}
+
+func TestMachineDestructionRemovesOwnedVirtualMedia(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	bmc := domain.Machine{ID: "bmc-id", Name: "bmc", State: domain.MachineStopped}
+	target := domain.Machine{ID: "target-id", Name: "target", State: domain.MachineStopped}
+	for _, machine := range []domain.Machine{bmc, target} {
+		if err := store.Add(t.Context(), machine); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.ConfigurePowerBinding(t.Context(), bmc.ID, target.ID, time.Unix(1, 0)); err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte("media filesystem image")
+	digest := sha256.Sum256(payload)
+	mediaService := vmmedia.NewService(store)
+	mediaService.NewID = func() (string, error) { return "media-id", nil }
+	created, err := mediaService.Create(t.Context(), domain.PowerBinding{BMCMachineID: bmc.ID, TargetMachineID: target.ID}, int64(len(payload)), hex.EncodeToString(digest[:]), bytes.NewReader(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := NewMachineService(store, nil, &fakeBackend{}, nil)
+	service.SetMediaCleaner(mediaService)
+	if _, err := service.Destroy(t.Context(), DestructionRequest{Target: bmc.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ResolveVolume(t.Context(), created.ID); !errors.Is(err, identifier.ErrNotFound) {
+		t.Fatalf("owned media after BMC destruction error = %v", err)
+	}
+	if _, err := os.Stat(filepath.Dir(created.Path)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("owned media storage after BMC destruction error = %v", err)
+	}
 }
 
 func TestMachineServiceDestroysStoppedMachine(t *testing.T) {

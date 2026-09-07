@@ -40,13 +40,13 @@ func (c *CLI) volumeList(ctx context.Context, args []string, format string) int 
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "volume output format is invalid", Fields: []diagnostic.Field{{Label: "received format", Value: format}, {Label: "supported formats", Value: "text or json"}}})
 	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
-	c.printTable(w, "ID\tNAME\tSIZE\tSTATE\tATTACHED\tPATH")
+	c.printTable(w, "ID\tNAME\tTYPE\tSIZE\tSTATE\tATTACHED\tPATH")
 	for _, volume := range response.Volumes {
 		attached := volume.AttachedMachineName
 		if attached == "" {
 			attached = "-"
 		}
-		c.printTablef(w, "%s\t%s\t%s\t%s\t%s\t%s\n", shortReferenceForVolume(volume.ID), oneLine(volume.Name), formatIECBytes(volume.SizeBytes), volume.Phase, oneLine(attached), volume.Path)
+		c.printTablef(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", shortReferenceForVolume(volume.ID), oneLine(volume.Name), volume.Type, formatIECBytes(volume.SizeBytes), volume.Phase, oneLine(attached), volume.Path)
 	}
 	if err := w.Flush(); err != nil {
 		return c.fail(err)
@@ -90,12 +90,21 @@ func (c *CLI) volumeInspect(ctx context.Context, args []string, format string) i
 		attached = "-"
 	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
-	c.printTablef(w, "ID\t%s\nNAME\t%s\nSIZE\t%s\nSTATE\t%s\nSTACK\t%s\nATTACHED\t%s\nPATH\t%s\nCREATED\t%s\n",
-		volume.ID, oneLine(volume.Name), formatIECBytes(volume.SizeBytes), volume.Phase, dashIfBlank(volume.Stack), oneLine(attached), volume.Path, volume.CreatedAt.UTC().Format(time.RFC3339))
+	c.printTablef(w, "ID\t%s\nNAME\t%s\nTYPE\t%s\nSIZE\t%s\nSTATE\t%s\nSTACK\t%s\nCONTENT SHA-256\t%s\nBMC OWNER\t%s\nTARGET OWNER\t%s\nATTACHED\t%s\nPATH\t%s\nCREATED\t%s\n",
+		volume.ID, oneLine(volume.Name), volume.Type, formatIECBytes(volume.SizeBytes), volume.Phase, dashIfBlank(volume.Stack), dashIfBlank(volume.ContentSHA256),
+		ownedMachineLabel(volume.OwnerBMCMachineName, volume.OwnerBMCMachineID), ownedMachineLabel(volume.OwnerTargetName, volume.OwnerTargetID),
+		oneLine(attached), volume.Path, volume.CreatedAt.UTC().Format(time.RFC3339))
 	if err := w.Flush(); err != nil {
 		return c.fail(err)
 	}
 	return 0
+}
+
+func ownedMachineLabel(name, id string) string {
+	if name == "" || id == "" {
+		return "-"
+	}
+	return oneLine(name) + " (" + shortReferenceForVolume(id) + ")"
 }
 
 func dashIfBlank(value string) string {

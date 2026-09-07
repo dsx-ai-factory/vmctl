@@ -4,9 +4,13 @@
 package volume
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -173,5 +177,91 @@ func TestDestroyRefusesAttachedVolume(t *testing.T) {
 	}
 	if _, err := os.Stat(created.Path); err != nil {
 		t.Fatalf("attached volume storage was changed: %v", err)
+	}
+}
+
+func TestImportStoresOpaqueVerifiedVirtualMedia(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	addMediaOwners(t, store)
+	payload := []byte("opaque ext4 image bytes are not interpreted")
+	digest := sha256.Sum256(payload)
+	request := domain.Volume{
+		ID: testVolumeID, Name: "media-aa000000-000", Type: domain.VolumeTypeMedia,
+		SizeBytes: int64(len(payload)), Phase: domain.VolumeCreating,
+		ContentSHA256: hex.EncodeToString(digest[:]), OwnerBMCMachineID: "bmc-id", OwnerTargetID: "target-id",
+		CreatedAt: time.Unix(1, 0).UTC(),
+	}
+	created, err := NewService(store).Import(t.Context(), request, bytes.NewReader(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := os.ReadFile(created.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(stored, payload) || created.Type != domain.VolumeTypeMedia || created.Phase != domain.VolumeReady {
+		t.Fatalf("created media = %#v, bytes = %q", created, stored)
+	}
+	info, err := os.Stat(created.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o400 {
+		t.Fatalf("media mode = %o, want 400", info.Mode().Perm())
+	}
+	if _, err := NewService(store).DestroyMedia(t.Context(), "bmc-id", "target-id", created.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Dir(created.Path)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("media storage after destroy error = %v", err)
+	}
+}
+
+func TestImportRejectsChecksumAndRemovesCreationIntent(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	addMediaOwners(t, store)
+	request := domain.Volume{
+		ID: testVolumeID, Name: "media-aa000000-000", Type: domain.VolumeTypeMedia,
+		SizeBytes: 5, Phase: domain.VolumeCreating, ContentSHA256: strings.Repeat("0", 64),
+		OwnerBMCMachineID: "bmc-id", OwnerTargetID: "target-id", CreatedAt: time.Unix(1, 0).UTC(),
+	}
+	_, err := NewService(store).Import(t.Context(), request, bytes.NewReader([]byte("wrong")))
+	if err == nil || !strings.Contains(err.Error(), "virtual media checksum does not match the upload") {
+		t.Fatalf("Import error = %v", err)
+	}
+	if _, err := store.ResolveVolume(t.Context(), request.ID); !errors.Is(err, identifier.ErrNotFound) {
+		t.Fatalf("ResolveVolume after rejected upload error = %v", err)
+	}
+	path, err := Path(store.Dir(), request.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Dir(path)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("rejected media storage error = %v", err)
+	}
+}
+
+func addMediaOwners(t *testing.T, store *state.Store) {
+	t.Helper()
+	for _, machine := range []domain.Machine{
+		{ID: "bmc-id", Name: "bmc", State: domain.MachineStopped},
+		{ID: "target-id", Name: "target", State: domain.MachineStopped},
+	} {
+		if err := store.Add(t.Context(), machine); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.ConfigurePowerBinding(t.Context(), "bmc-id", "target-id", time.Unix(1, 0)); err != nil {
+		t.Fatal(err)
 	}
 }

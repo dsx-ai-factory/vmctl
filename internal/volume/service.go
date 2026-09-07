@@ -7,8 +7,11 @@ package volume
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,6 +31,8 @@ type Store interface {
 	AddVolume(context.Context, domain.Volume) error
 	CompareAndSwapVolumePhase(context.Context, string, domain.VolumePhase, domain.VolumePhase) (domain.Volume, error)
 	BeginVolumeRemoval(context.Context, string) (domain.Volume, error)
+	BeginMediaVolumeRemoval(context.Context, string, string, string) (domain.Volume, error)
+	AbortMediaVolumeCreation(context.Context, string) error
 	RemoveDeletingVolume(context.Context, string) error
 }
 
@@ -53,7 +58,10 @@ func (s Service) Ensure(ctx context.Context, requested domain.Volume) (domain.Vo
 	if s.Store == nil {
 		return domain.Volume{}, invalidOperation("volume store is unavailable")
 	}
-	if requested.ID == "" || requested.Name == "" || requested.SizeBytes <= 0 ||
+	if requested.Type == "" {
+		requested.Type = domain.VolumeTypeData
+	}
+	if requested.ID == "" || requested.Name == "" || requested.Type != domain.VolumeTypeData || requested.SizeBytes <= 0 ||
 		(requested.Phase != domain.VolumeCreating && requested.Phase != domain.VolumeReady) {
 		return domain.Volume{}, invalidOperation("volume creation request is incomplete")
 	}
@@ -81,7 +89,7 @@ func (s Service) Ensure(ctx context.Context, requested domain.Volume) (domain.Vo
 		return domain.Volume{}, err
 	}
 	if volume.ID != requested.ID || volume.Name != requested.Name || volume.Path != requested.Path ||
-		volume.SizeBytes != requested.SizeBytes || volume.Stack != requested.Stack {
+		volume.Type != requested.Type || volume.SizeBytes != requested.SizeBytes || volume.Stack != requested.Stack {
 		return domain.Volume{}, &diagnostic.Error{
 			Code: diagnostic.CodeConflict, Summary: "saved volume does not match the requested creation",
 			Fields: []diagnostic.Field{{Label: "volume", Value: requested.Name}},
@@ -112,6 +120,202 @@ func (s Service) Ensure(ctx context.Context, requested domain.Volume) (domain.Vo
 		return domain.Volume{}, err
 	}
 	return ready, nil
+}
+
+// Import stores an opaque, whole block image and verifies its declared SHA-256
+// before making the media volume ready. It never interprets a partition table,
+// filesystem, label, or path inside the uploaded bytes.
+func (s Service) Import(ctx context.Context, requested domain.Volume, source io.Reader) (domain.Volume, error) {
+	if s.Store == nil {
+		return domain.Volume{}, invalidOperation("volume store is unavailable")
+	}
+	if source == nil || requested.ID == "" || requested.Name == "" ||
+		requested.Type != domain.VolumeTypeMedia || requested.SizeBytes <= 0 ||
+		requested.Phase != domain.VolumeCreating || !validSHA256(requested.ContentSHA256) ||
+		requested.OwnerBMCMachineID == "" || requested.OwnerTargetID == "" {
+		return domain.Volume{}, invalidOperation("virtual media import request is incomplete")
+	}
+	expectedPath, err := Path(s.Store.Dir(), requested.ID)
+	if err != nil {
+		return domain.Volume{}, err
+	}
+	if requested.Path == "" {
+		requested.Path = expectedPath
+	}
+	if requested.Path != expectedPath {
+		return domain.Volume{}, invalidOperation("volume storage target changed")
+	}
+
+	mediaVolume, err := s.Store.ResolveVolume(ctx, requested.Name)
+	if errors.Is(err, identifier.ErrNotFound) {
+		if err := s.Store.AddVolume(ctx, requested); err != nil {
+			return domain.Volume{}, err
+		}
+		mediaVolume = requested
+	} else if err != nil {
+		return domain.Volume{}, err
+	}
+	if !sameMediaImport(mediaVolume, requested) {
+		return domain.Volume{}, &diagnostic.Error{
+			Code: diagnostic.CodeConflict, Summary: "saved virtual media does not match the requested upload",
+			Fields: []diagnostic.Field{{Label: "volume", Value: requested.Name}},
+			Hint:   "list the BMC virtual media and retry with a new upload",
+		}
+	}
+	if mediaVolume.Phase == domain.VolumeDeleting {
+		return domain.Volume{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "virtual media deletion is in progress", Fields: []diagnostic.Field{{Label: "volume", Value: mediaVolume.Name}}}
+	}
+	if mediaVolume.Phase == domain.VolumeReady {
+		if err := validateImportedBlockFile(mediaVolume); err != nil {
+			return domain.Volume{}, err
+		}
+		return mediaVolume, nil
+	}
+	if err := action.Do(ctx, "create virtual media storage directory", func() error {
+		return os.MkdirAll(filepath.Dir(mediaVolume.Path), 0o700)
+	}); err != nil {
+		return domain.Volume{}, s.abortImport(ctx, mediaVolume, storageError(mediaVolume, "create storage directory", err))
+	}
+	if err := action.Do(ctx, "store uploaded virtual media block image", func() error {
+		return importBlockFile(mediaVolume, source)
+	}); err != nil {
+		var mismatch *checksumMismatchError
+		if errors.As(err, &mismatch) {
+			failure := &diagnostic.Error{
+				Code: diagnostic.CodeInvalidInput, Summary: "virtual media checksum does not match the upload",
+				Fields: []diagnostic.Field{{Label: "expected SHA-256", Value: mediaVolume.ContentSHA256}, {Label: "received SHA-256", Value: mismatch.received}},
+				Hint:   "retry the upload with the SHA-256 of the exact image bytes", Cause: err,
+			}
+			return domain.Volume{}, s.abortImport(ctx, mediaVolume, failure)
+		}
+		return domain.Volume{}, s.abortImport(ctx, mediaVolume, storageError(mediaVolume, "store uploaded block image", err))
+	}
+	ready, err := s.Store.CompareAndSwapVolumePhase(ctx, mediaVolume.ID, domain.VolumeCreating, domain.VolumeReady)
+	if err != nil {
+		return domain.Volume{}, err
+	}
+	return ready, nil
+}
+
+func sameMediaImport(saved, requested domain.Volume) bool {
+	return saved.ID == requested.ID && saved.Name == requested.Name && saved.Type == requested.Type &&
+		saved.Path == requested.Path && saved.SizeBytes == requested.SizeBytes &&
+		saved.ContentSHA256 == requested.ContentSHA256 &&
+		saved.OwnerBMCMachineID == requested.OwnerBMCMachineID && saved.OwnerTargetID == requested.OwnerTargetID
+}
+
+type checksumMismatchError struct{ received string }
+
+func (e *checksumMismatchError) Error() string {
+	return "uploaded virtual media SHA-256 was " + e.received
+}
+
+func validSHA256(value string) bool {
+	decoded, err := hex.DecodeString(value)
+	return err == nil && len(decoded) == sha256.Size && value == strings.ToLower(value)
+}
+
+func importBlockFile(volume domain.Volume, source io.Reader) (returnErr error) {
+	if _, err := os.Lstat(volume.Path); err == nil {
+		return validateImportedBlockFile(volume)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	temporary := volume.Path + ".upload"
+	if err := os.Remove(temporary); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	file, err := os.OpenFile(temporary, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) // #nosec G304 -- path is derived from the state directory and volume UUID
+	if err != nil {
+		return err
+	}
+	closed := false
+	defer func() {
+		if !closed {
+			returnErr = errors.Join(returnErr, file.Close())
+		}
+		if returnErr != nil {
+			removeErr := os.Remove(temporary)
+			if removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+				returnErr = errors.Join(returnErr, removeErr)
+			}
+		}
+	}()
+	hash := sha256.New()
+	written, err := io.CopyN(io.MultiWriter(file, hash), source, volume.SizeBytes)
+	if err != nil {
+		return fmt.Errorf("copy %d of %d virtual media bytes: %w", written, volume.SizeBytes, err)
+	}
+	received := hex.EncodeToString(hash.Sum(nil))
+	if received != volume.ContentSHA256 {
+		return &checksumMismatchError{received: received}
+	}
+	if err := file.Sync(); err != nil {
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	closed = true
+	if err := os.Chmod(temporary, 0o400); err != nil {
+		return err
+	}
+	if err := os.Rename(temporary, volume.Path); err != nil {
+		return err
+	}
+	directory, err := os.Open(filepath.Dir(volume.Path))
+	if err != nil {
+		return err
+	}
+	if err := directory.Sync(); err != nil {
+		return errors.Join(err, directory.Close())
+	}
+	return directory.Close()
+}
+
+func validateImportedBlockFile(volume domain.Volume) (returnErr error) {
+	if err := validateBlockFile(volume); err != nil {
+		return err
+	}
+	file, err := os.Open(volume.Path) // #nosec G304 -- saved path is validated against the state directory before import
+	if err != nil {
+		return storageError(volume, "open uploaded block image", err)
+	}
+	defer func() { returnErr = errors.Join(returnErr, file.Close()) }()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return storageError(volume, "verify uploaded block image", err)
+	}
+	received := hex.EncodeToString(hash.Sum(nil))
+	if received != volume.ContentSHA256 {
+		return &diagnostic.Error{
+			Code: diagnostic.CodeCorrupt, Summary: "virtual media block image checksum does not match saved state",
+			Fields: []diagnostic.Field{{Label: "volume", Value: volume.Name}, {Label: "expected SHA-256", Value: volume.ContentSHA256}, {Label: "received SHA-256", Value: received}},
+			Hint:   "destroy and upload the virtual media again",
+		}
+	}
+	return nil
+}
+
+func (s Service) abortImport(ctx context.Context, volume domain.Volume, primary error) error {
+	cleanupCtx := context.WithoutCancel(ctx)
+	removeErr := action.Do(cleanupCtx, "remove rejected virtual media storage", func() error {
+		return os.RemoveAll(filepath.Dir(volume.Path))
+	})
+	if removeErr != nil {
+		// Retain the creating intent whenever storage cleanup is incomplete.
+		// Startup reconciliation needs that durable owner in order to find and
+		// remove an upload directory left behind by an interrupted request.
+		return diagnostic.WithRelated(primary, removeErr)
+	}
+	stateErr := s.Store.AbortMediaVolumeCreation(cleanupCtx, volume.ID)
+	if errors.Is(stateErr, identifier.ErrNotFound) {
+		stateErr = nil
+	}
+	if stateErr != nil {
+		return diagnostic.WithRelated(primary, stateErr)
+	}
+	return primary
 }
 
 func createSparseBlockFile(volume domain.Volume) (returnErr error) {
@@ -164,6 +368,21 @@ func (s Service) Destroy(ctx context.Context, target string) (domain.Volume, err
 	if err != nil {
 		return domain.Volume{}, err
 	}
+	return s.destroyRecorded(ctx, volume)
+}
+
+func (s Service) DestroyMedia(ctx context.Context, bmcMachineID, targetMachineID, volumeID string) (domain.Volume, error) {
+	if s.Store == nil {
+		return domain.Volume{}, invalidOperation("volume store is unavailable")
+	}
+	mediaVolume, err := s.Store.BeginMediaVolumeRemoval(ctx, bmcMachineID, targetMachineID, volumeID)
+	if err != nil {
+		return domain.Volume{}, err
+	}
+	return s.destroyRecorded(ctx, mediaVolume)
+}
+
+func (s Service) destroyRecorded(ctx context.Context, volume domain.Volume) (domain.Volume, error) {
 	expected, err := Path(s.Store.Dir(), volume.ID)
 	if err != nil {
 		return domain.Volume{}, err

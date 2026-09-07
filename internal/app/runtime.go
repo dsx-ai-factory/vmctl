@@ -17,6 +17,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/identity"
 	vmimage "github.com/nvidia-dev/vmctl/internal/image"
 	"github.com/nvidia-dev/vmctl/internal/lifecycle"
+	vmmedia "github.com/nvidia-dev/vmctl/internal/media"
 	"github.com/nvidia-dev/vmctl/internal/network"
 	"github.com/nvidia-dev/vmctl/internal/ociregistry"
 	"github.com/nvidia-dev/vmctl/internal/pairing"
@@ -107,6 +108,8 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		registryTransfer := ociregistry.NewTransferService(store.Dir(), imageResourceService, config)
 		networkResourceService := network.NewNetworkService(store, networkManager)
 		volumeResourceService := vmvolume.NewService(store)
+		mediaResourceService := vmmedia.NewService(store)
+		resourceService.SetMediaCleaner(mediaResourceService)
 		networkExportService := network.NewExportService(store, networkRuntime.Exports)
 		networkLinkService := network.NewLinkService(store, networkRuntime.Links, networkExportService)
 		networkObservationService := network.NewObservationService(store, networkRuntime.Exports, reconcileRuntimeAdapter{reconcile: reconcile}, config)
@@ -239,7 +242,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			CreateNetworkLink:      networkLinkService.CreateOwned,
 			RemoveNetworkLink:      networkLinkService.RemoveOwned,
 			CreateMachine:          resourceService.Create,
-			ConfigurePowerBinding:  store.ConfigurePowerBinding,
+			ConfigurePowerBinding:  mediaResourceService.ConfigurePowerBinding,
 			AttachMachineNetwork:   resourceService.AttachStackNetwork,
 			UpdateMachineResources: resourceService.UpdateStackResources,
 			UpdateMachineNetworks:  resourceService.UpdateStackNetworks,

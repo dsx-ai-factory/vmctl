@@ -138,9 +138,13 @@ FROM machine_nics WHERE machine_id = ? ORDER BY ordinal`, machine.ID)
 	if err := nicRows.Err(); err != nil {
 		return fmt.Errorf("read NICs for machine %q: %w", machine.Name, err)
 	}
-	volumeRows, err := r.QueryContext(ctx, `SELECT v.id, v.name, v.path, a.read_only
+	volumeRows, err := r.QueryContext(ctx, `SELECT v.id, v.name,
+CASE WHEN media.volume_id IS NULL THEN 'data' ELSE 'media' END,
+v.path, a.read_only, COALESCE(media.bmc_machine_id, ''),
+COALESCE(media.target_machine_id, '')
 FROM machine_volume_attachments a
 JOIN volumes v ON v.id = a.volume_id
+LEFT JOIN media_volumes media ON media.volume_id = v.id
 WHERE a.machine_id = ? ORDER BY a.ordinal`, machine.ID)
 	if err != nil {
 		return fmt.Errorf("load volumes for machine %q: %w", machine.Name, err)
@@ -148,11 +152,20 @@ WHERE a.machine_id = ? ORDER BY a.ordinal`, machine.ID)
 	for volumeRows.Next() {
 		var attachment domain.VolumeAttachment
 		var readOnly int
-		if err := volumeRows.Scan(&attachment.VolumeID, &attachment.Name, &attachment.Path, &readOnly); err != nil {
+		if err := volumeRows.Scan(&attachment.VolumeID, &attachment.Name, &attachment.Type,
+			&attachment.Path, &readOnly, &attachment.OwnerBMCID, &attachment.OwnerTargetID); err != nil {
 			primary := stateDecodeError(fmt.Errorf("decode volume for machine %q: %w", machine.Name, err))
 			return closeRows(primary, volumeRows)
 		}
 		attachment.ReadOnly = readOnly != 0
+		if attachment.Type != domain.VolumeTypeData && attachment.Type != domain.VolumeTypeMedia {
+			primary := stateDecodeError(fmt.Errorf("decode volume type for machine %q: %q", machine.Name, attachment.Type))
+			return closeRows(primary, volumeRows)
+		}
+		if attachment.Type == domain.VolumeTypeMedia && (!attachment.ReadOnly || attachment.OwnerTargetID != machine.ID || attachment.OwnerBMCID == "") {
+			primary := stateDecodeError(fmt.Errorf("decode virtual media ownership for machine %q", machine.Name))
+			return closeRows(primary, volumeRows)
+		}
 		machine.Volumes = append(machine.Volumes, attachment)
 	}
 	if err := volumeRows.Close(); err != nil {
