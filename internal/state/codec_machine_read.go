@@ -138,6 +138,29 @@ FROM machine_nics WHERE machine_id = ? ORDER BY ordinal`, machine.ID)
 	if err := nicRows.Err(); err != nil {
 		return fmt.Errorf("read NICs for machine %q: %w", machine.Name, err)
 	}
+	volumeRows, err := r.QueryContext(ctx, `SELECT v.id, v.name, v.path, a.read_only
+FROM machine_volume_attachments a
+JOIN volumes v ON v.id = a.volume_id
+WHERE a.machine_id = ? ORDER BY a.ordinal`, machine.ID)
+	if err != nil {
+		return fmt.Errorf("load volumes for machine %q: %w", machine.Name, err)
+	}
+	for volumeRows.Next() {
+		var attachment domain.VolumeAttachment
+		var readOnly int
+		if err := volumeRows.Scan(&attachment.VolumeID, &attachment.Name, &attachment.Path, &readOnly); err != nil {
+			primary := stateDecodeError(fmt.Errorf("decode volume for machine %q: %w", machine.Name, err))
+			return closeRows(primary, volumeRows)
+		}
+		attachment.ReadOnly = readOnly != 0
+		machine.Volumes = append(machine.Volumes, attachment)
+	}
+	if err := volumeRows.Close(); err != nil {
+		return fmt.Errorf("close volumes for machine %q: %w", machine.Name, err)
+	}
+	if err := volumeRows.Err(); err != nil {
+		return fmt.Errorf("read volumes for machine %q: %w", machine.Name, err)
+	}
 	var runtime domain.Runtime
 	var runtimeAccelerator sql.NullString
 	var runtimeStartedAt string

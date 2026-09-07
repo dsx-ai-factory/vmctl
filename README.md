@@ -80,6 +80,7 @@ contract](docs/image-layering.md).
 | [`port-publish`](examples/port-publish) | Host-loopback TCP publication to nginx in a guest. |
 | [`stack-pairing`](examples/stack-pairing) | Guest-transparent L2 pairing between two architecture-native lab hosts. |
 | [`stack-network-link`](examples/stack-network-link) | Format 0.3 stack-owned link to an existing Ethernet interface. |
+| [`stack-volume`](examples/stack-volume) | Format 0.4 persistent raw block volume attached to a guest. |
 | [`bmc-redfish`](examples/bmc-redfish) | Dual-plane PXE and Redfish provisioning demonstration. |
 | [`network-services`](examples/network-services) | Reusable DHCP, PXE, endpoint, and behavioral-DPU images. |
 | [`nico-local`](examples/nico-local) | 13-VM NICo development lab with explicit simulation boundaries. |

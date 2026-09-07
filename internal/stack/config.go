@@ -3,13 +3,19 @@
 
 package stack
 
-import "github.com/nvidia-dev/vmctl/internal/domain"
+import (
+	"errors"
+
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	vmvolume "github.com/nvidia-dev/vmctl/internal/volume"
+)
 
 type Config struct {
 	Version      string                   `yaml:"version"`
 	Name         string                   `yaml:"name,omitempty"`
 	Images       map[string]ImageConfig   `yaml:"images,omitempty"`
 	Networks     map[string]NetworkConfig `yaml:"networks,omitempty"`
+	Volumes      map[string]VolumeConfig  `yaml:"volumes,omitempty"`
 	VMs          map[string]VMConfig      `yaml:"vms,omitempty"`
 	Source       string                   `yaml:"-"`
 	SourceDigest string                   `yaml:"-"`
@@ -19,6 +25,7 @@ const (
 	FormatVersion   = "0.1"
 	FormatVersionV2 = "0.2"
 	FormatVersionV3 = "0.3"
+	FormatVersionV4 = "0.4"
 )
 
 type ImageConfig struct {
@@ -52,6 +59,27 @@ type NetworkLinkConfig struct {
 	Interface string `yaml:"interface"`
 }
 
+type VolumeConfig struct {
+	Size      string `yaml:"size"`
+	SizeBytes int64  `yaml:"-"`
+}
+
+func (v VolumeConfig) sizeInBytes() (int64, error) {
+	size, err := vmvolume.ParseSize(v.Size)
+	if err != nil {
+		return 0, err
+	}
+	if v.SizeBytes != 0 && v.SizeBytes != size {
+		return 0, errors.New("normalized size is inconsistent")
+	}
+	return size, nil
+}
+
+type VMVolumeConfig struct {
+	Source   string `yaml:"source"`
+	ReadOnly bool   `yaml:"read_only,omitempty"`
+}
+
 // VMConfig describes a VM declared by a stack. Its stackdiff tags record the
 // effect that changing each normalized field has on an existing guest: none is
 // orchestration-only, reconcile has field-specific behavior, restart preserves
@@ -71,6 +99,7 @@ type VMConfig struct {
 	MemoryMiB    int                     `yaml:"memory_mib,omitempty" stackdiff:"restart"`
 	MaxNICSlots  *int                    `yaml:"max_nic_slots,omitempty" stackdiff:"recreate"`
 	NICs         []NICConfig             `yaml:"nics,omitempty" stackdiff:"reconcile"`
+	Volumes      []VMVolumeConfig        `yaml:"volumes,omitempty" stackdiff:"recreate"`
 	AllowEgress  bool                    `yaml:"allow_egress,omitempty" stackdiff:"recreate"`
 	Publish      []PortPublicationConfig `yaml:"publish,omitempty" stackdiff:"recreate"`
 	Env          map[string]EnvValue     `yaml:"env,omitempty" stackdiff:"recreate"`

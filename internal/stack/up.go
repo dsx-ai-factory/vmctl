@@ -57,6 +57,25 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 
 	// ResolveUp happens before image resolution in the CLI. Recheck those
 	// targets here so a concurrent resource cannot be adopted or overwritten.
+	for _, localName := range SortedKeys(targets.volumes) {
+		expected := targets.volumes[localName]
+		current, err := s.Store.ResolveVolume(ctx, expected.Name)
+		if targets.volumeNew[localName] {
+			if errors.Is(err, identifier.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return Result{}, err
+			}
+			return Result{}, staleStack("volume", expected.Name, "the expected identity is no longer absent")
+		}
+		if err != nil {
+			return Result{}, err
+		}
+		if !reflect.DeepEqual(current, expected) {
+			return Result{}, staleStack("volume", expected.Name, "saved volume configuration or attachment changed")
+		}
+	}
 	for _, network := range networks {
 		if targets.networkNew[network.Name] {
 			_, err := s.Store.ResolveNetwork(ctx, network.Name)
@@ -112,6 +131,9 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 		resolved.Accelerator = accelerator
 		request.Machines[name] = resolved
 		if target.existing != nil {
+			if !sameVolumeAttachments(resolved.Volumes, target.existing.Volumes) {
+				return Result{}, machineChanged(name, "volumes")
+			}
 			plan, planErr := planStackMachineNICs(resolved.Spec, *target.existing)
 			if planErr != nil {
 				return Result{}, planErr
@@ -186,6 +208,18 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 	}
 
 	result := Result{}
+	for _, localName := range SortedKeys(targets.volumes) {
+		if !targets.volumeEnsure[localName] {
+			continue
+		}
+		ensured, err := s.Runtime.EnsureVolume(ctx, targets.volumes[localName])
+		if err != nil {
+			return result, err
+		}
+		if targets.volumeNew[localName] || targets.volumes[localName].Phase != domain.VolumeReady {
+			result.ResourceIDs = append(result.ResourceIDs, ensured.ID)
+		}
+	}
 	createdNetworks := make([]domain.Network, 0, len(networks))
 	for _, network := range networks {
 		if !targets.networkNew[network.Name] {
@@ -300,6 +334,18 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 		return result, err
 	}
 	return result, nil
+}
+
+func sameVolumeAttachments(left, right []domain.VolumeAttachment) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if left[index].VolumeID != right[index].VolumeID || left[index].ReadOnly != right[index].ReadOnly {
+			return false
+		}
+	}
+	return true
 }
 
 func savedAccelerator(machine domain.Machine) (acceleration.Policy, error) {

@@ -66,9 +66,11 @@ func TestStackServicePreparesCanonicalMachineWithoutCLI(t *testing.T) {
 	}
 	value := "worker"
 	config := vmstack.Config{
-		Version: vmstack.FormatVersion, Name: "demo",
+		Version: vmstack.FormatVersionV4, Name: "demo",
+		Volumes: map[string]vmstack.VolumeConfig{"data": {Size: "1GiB"}},
 		VMs: map[string]vmstack.VMConfig{"node": {
 			Image: "demo/base", Accelerator: "tcg", CPUModel: "max", CPUs: 4,
+			Volumes: []vmstack.VMVolumeConfig{{Source: "data", ReadOnly: true}},
 			Env: map[string]vmstack.EnvValue{
 				"ROLE":                               {Value: &value},
 				guestenv.SSHAuthorizedKeyEnvironment: {ValueFrom: &vmstack.EnvValueSource{Env: "UNSET_AND_IGNORED"}},
@@ -93,12 +95,24 @@ func TestStackServicePreparesCanonicalMachineWithoutCLI(t *testing.T) {
 	if resolved.Spec.Provenance.Environment[guestenv.SSHAuthorizedKeyEnvironment] != machinespec.SourcePlatform {
 		t.Fatalf("managed SSH environment provenance = %#v", resolved.Spec.Provenance.Environment)
 	}
+	if len(resolved.Volumes) != 1 || resolved.Volumes[0].Name != "demo/data" ||
+		!resolved.Volumes[0].ReadOnly || !filepath.IsAbs(resolved.Volumes[0].Path) ||
+		filepath.Base(resolved.Volumes[0].Path) != "disk.raw" {
+		t.Fatalf("resolved volume attachment = %#v", resolved.Volumes)
+	}
 	machines, err := store.List(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(machines) != 0 {
 		t.Fatalf("preparation mutated machines: %#v", machines)
+	}
+	volumes, err := store.ListVolumes(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(volumes) != 0 {
+		t.Fatalf("preparation mutated volumes: %#v", volumes)
 	}
 }
 

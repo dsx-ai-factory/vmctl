@@ -6,12 +6,12 @@ SPDX-License-Identifier: Apache-2.0
 # YAML stacks
 
 `vm stack` is a finite, host-local orchestration layer over the same image,
-network, and machine state used by the imperative commands. A stack is one
+network, volume, and machine state used by the imperative commands. A stack is one
 declarative slice of a lab. Its last accepted `stack up` manifest location and
 teardown order are registered in the selected state directory. Like other
 stateful commands, it executes through the per-user runtime daemon. A strict
-YAML file describes builds, flat L2 networks, and VMs with ordered network
-attachments.
+YAML file describes builds, flat L2 networks, persistent block volumes, and
+VMs with ordered network and volume attachments.
 
 A cross-host lab applies its intended stack independently on each host and
 pairs selected managed networks afterward. Stack YAML contains no host
@@ -20,8 +20,8 @@ placement or pairing metadata, and `vm` does not synchronize the files. See the
 
 This guide explains lifecycle and operator workflows. The normative field
 reference is the [stack file specification](stack-file-specification.md).
-New stack files declare `version: "0.3"` at the document root. Existing 0.1,
-0.2, and unversioned legacy 0.1 files remain accepted throughout the 1.x
+New stack files declare `version: "0.4"` at the document root. Existing 0.1,
+0.2, 0.3, and unversioned legacy 0.1 files remain accepted throughout the 1.x
 release line, and `vm stack config` emits the effective explicit quoted marker.
 
 ```sh
@@ -35,8 +35,12 @@ vm stack ps -f path/to/vm.yaml
 vm stack ps --check -f path/to/vm.yaml
 vm stack stop -f path/to/vm.yaml
 vm stack down -f path/to/vm.yaml
+vm stack down --volumes -f path/to/vm.yaml
 vm stack down <stack-name>
 vm stack rm <stack-name>
+vm volume ls
+vm volume inspect <volume>
+vm volume rm <volume>
 ```
 
 `-f` defaults to `vm.yaml`. Relative build directories resolve from the
@@ -56,14 +60,15 @@ Missing or unreadable sources also emit a warning with the recorded path while
 the catalog continues listing the remaining stacks.
 Resources created by older `vm` versions are also discovered from their stack
 ownership markers and shown as `unregistered`. `stack inspect <stack-name>`
-shows the same source status together with the owned machine and network names.
+shows the same source status together with the owned machine, network, and
+volume names.
 
-In formats 0.2 and 0.3, each VM names an existing image tag or owns an inline
-image build. An inline build requires a path containing `Image.pkr.hcl`; its optional
-tag defaults to `<stack-name>/<VM-key>`. A VM may also set `arch`, `smbios`,
-`accelerator`, `cpu_model`, `nic_model`, `firmware`, `cpus`, `memory_mib`, `max_nic_slots`,
-`nics`, `allow_egress`, `env`, `wait_ready`, `ready_timeout`, `probes`,
-`depends_on`, and `power_target`.
+In formats 0.2, 0.3, and 0.4, each VM names an existing image tag or owns an
+inline image build. An inline build requires a path containing
+`Image.pkr.hcl`; its optional tag defaults to `<stack-name>/<VM-key>`. A VM may
+also set `arch`, `smbios`, `accelerator`, `cpu_model`, `nic_model`, `firmware`,
+`cpus`, `memory_mib`, `max_nic_slots`, `nics`, `volumes`, `allow_egress`, `env`,
+`wait_ready`, `ready_timeout`, `probes`, `depends_on`, and `power_target`.
 `vm stack build` explicitly builds each unique inline image. Plain `stack up`
 does not invoke Packer; it reports every missing image without creating stack
 resources. `stack up --build` explicitly builds inline images first. Both
@@ -71,6 +76,42 @@ build paths reuse a current image whose core build-input hash matches; add
 `--no-cache` to force the explicitly requested builds. Format
 0.1 retains its legacy top-level `images` declarations and implicit missing
 image builds. Explicit stack values override image defaults.
+
+Format 0.4 adds persistent named raw block volumes. The top-level declaration
+sets a required positive IEC size, and a VM attaches it by local source name:
+
+```yaml
+version: "0.4"
+name: database-lab
+
+volumes:
+  data:
+    size: 40GiB
+
+vms:
+  database:
+    image: lab/database
+    volumes:
+      - source: data
+        read_only: false
+```
+
+The volume is a sparse, unpartitioned, unformatted block image. `vm` exposes
+it to exactly one guest as a virtio block device and never owns its filesystem:
+partitioning, formatting, checking, and mounting remain guest policy. The
+device has a stable `/dev/disk/by-id/virtio-...` identity derived from the
+volume UUID. `read_only` defaults to `false`; both read-only and writable
+attachments are exclusive to one managed machine in this initial contract.
+
+The volume survives machine recreation and ordinary `stack down`. Use
+`stack down --volumes` or `stack rm --volumes` only when the stack-owned data
+should also be deleted. `vm volume ls` includes the exact absolute raw-file
+path and attachment state, while `vm volume inspect` provides the full record.
+That file may be attached to host block tooling only while the volume is
+detached. Host mounts are outside `vm` lifecycle ownership, so the operator
+must also unmount and detach any loop device before starting a guest that uses
+the volume. `vm volume rm` refuses deletion while a managed machine references
+the volume.
 
 `arch` accepts `host`, `x86_64`, or `aarch64` (plus the `x86`/`amd64` and
 `aarch`/`arm64` aliases). Omitting it selects the host ISA. The selected ISA
@@ -250,7 +291,7 @@ vms:
 ```
 
 `stack validate` accepts this state-independent reference. Before changing
-stack resources, `stack up` verifies that `lab` exists. With formats 0.2 and 0.3
+stack resources, `stack up` verifies that `lab` exists. With formats 0.2 through 0.4
 `--build`, explicit image construction occurs before network resolution; plain
 `stack up` performs neither a build nor stack mutation when an image is
 missing. The stack may attach its machines to the network but does not create,
@@ -269,7 +310,7 @@ vms:
       - network: fabric
 ```
 
-Formats 0.2 and 0.3 `stack up` verify images, create missing owned networks, and
+Formats 0.2 through 0.4 `stack up` verify images, create missing owned networks, and
 create or start machines. Repeating an unchanged `up` does not rebuild or replace
 resources. A conflicting resource or a changed immutable definition fails
 with instructions to run `down`; convergence never silently replaces a disk.
@@ -284,10 +325,10 @@ Non-interactive use requires `stack up --force`, which skips confirmation and
 force-stops the affected guests before restarting them. Appended NICs hot-plug
 without a restart when the saved runtime supports live attachment.
 `stack down -f <path>` stops and deletes only stack-owned machines and networks
-declared by the selected file. A resource carrying the same stack ownership
-marker but absent from the file is retained as an orphan and reported after
-successful teardown. Pass `--remove-orphans` to include those omitted
-resources.
+declared by the selected file. Persistent volumes are retained unless
+`--volumes` is explicit. A resource carrying the same stack ownership marker
+but absent from the file is retained as an orphan and reported after successful
+teardown. Pass `--remove-orphans` to include omitted machines and networks.
 
 `stack down <stack-name>` destroys every resource carrying that stack's
 ownership marker and uses the saved dependency order; it does not read the
@@ -296,7 +337,8 @@ recorded manifest, so a moved, changed, or deleted file cannot block teardown.
 work for unregistered stacks discovered from legacy resource state. The stack
 registration is retained after a partial failure and removed only after the
 complete teardown succeeds. External and merely referenced networks are always
-retained, and images are retained. `--force` controls immediate VM termination.
+retained, images are retained, and volumes are retained unless `--volumes` is
+explicit. `--force` controls immediate VM termination.
 Imperative lifecycle and shell commands work on stack VMs, while imperative
 destruction of owned machines, networks, or links remains rejected and points
 to the stack-scoped removal command.
@@ -314,11 +356,12 @@ are diagnostic and do not cause `stack up` to restart or replace machines.
 The checked-in [simple PXE stack](../examples/simple-pxe/vm.yaml),
 [BMC/Redfish stack](../examples/bmc-redfish/vm.yaml),
 [network-pairing stack](../examples/stack-pairing/vm.yaml), and
-[stack-owned network-link example](../examples/stack-network-link/vm.yaml), and
+[stack-owned network-link example](../examples/stack-network-link/vm.yaml),
+[persistent volume example](../examples/stack-volume/vm.yaml), and
 [NICo lab](../examples/nico-local/vm.yaml) are executable examples.
 There is no special point-to-point network type; examples compose ordinary L2
 networks, guests, explicit environment values, and optional `power_target`
 bindings. Guest environment values are plaintext rather than protected secrets.
 Changed immutable machine definitions require an explicit stack teardown and
-recreation. Persistent storage and source-spanned diagnostic work remain
-separately scoped in project issues.
+recreation. Bind mounts and source-spanned diagnostic work remain separately
+scoped in project issues.

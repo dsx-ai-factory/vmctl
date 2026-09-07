@@ -43,6 +43,9 @@ func (s *Store) Add(ctx context.Context, machine domain.Machine) error {
 		if err := checkMachineConflicts(machine, machines, ""); err != nil {
 			return err
 		}
+		if err := validateMachineVolumeReferences(ctx, conn, machine); err != nil {
+			return err
+		}
 		if err := insertMachine(ctx, conn, machine); err != nil {
 			return fmt.Errorf("add machine %q: %w", machine.Name, err)
 		}
@@ -63,7 +66,42 @@ func (s *Store) ValidateMachineRegistration(ctx context.Context, machine domain.
 	if err != nil {
 		return err
 	}
-	return checkMachineConflicts(machine, machines, "")
+	if err := checkMachineConflicts(machine, machines, ""); err != nil {
+		return err
+	}
+	volumes, err := s.ListVolumes(ctx)
+	if err != nil {
+		return err
+	}
+	return validateMachineVolumeReferencesFromList(machine, volumes)
+}
+
+func validateMachineVolumeReferences(ctx context.Context, r sqlRunner, machine domain.Machine) error {
+	volumes, err := listVolumes(ctx, r)
+	if err != nil {
+		return err
+	}
+	return validateMachineVolumeReferencesFromList(machine, volumes)
+}
+
+func validateMachineVolumeReferencesFromList(machine domain.Machine, volumes []domain.Volume) error {
+	byID := make(map[string]domain.Volume, len(volumes))
+	for _, volume := range volumes {
+		byID[volume.ID] = volume
+	}
+	for _, attachment := range machine.Volumes {
+		volume, exists := byID[attachment.VolumeID]
+		if !exists {
+			return &diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "machine volume was not found", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "volume ID", Value: attachment.VolumeID}}, Hint: "create or restore the volume before creating the machine", Cause: identifier.ErrNotFound}
+		}
+		if volume.Phase != domain.VolumeReady {
+			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "machine volume is not ready", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "volume", Value: volume.Name}, {Label: "volume state", Value: string(volume.Phase)}}, Hint: "finish the volume operation before creating the machine"}
+		}
+		if attachment.Name != "" && attachment.Name != volume.Name || attachment.Path != "" && attachment.Path != volume.Path {
+			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "machine volume metadata changed", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "volume", Value: volume.Name}}, Hint: "resolve the volume again before creating the machine"}
+		}
+	}
+	return nil
 }
 
 // ValidateMachineClone applies the source-state precondition enforced again by
@@ -143,6 +181,7 @@ func (s *Store) CloneIf(ctx context.Context, target string, clone domain.Machine
 			result.Runtime = nil
 			result.PendingBootOnceNetwork = false
 			result.Publications = nil
+			result.Volumes = nil
 			result.ReadinessObservation = nil
 			result.HealthObservation = nil
 			result.CreatedAt = clone.CreatedAt

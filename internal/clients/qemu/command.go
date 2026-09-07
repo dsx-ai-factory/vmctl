@@ -147,6 +147,17 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 	if request.ConfigDrivePath != "" {
 		args = append(args, "-drive", "file="+request.ConfigDrivePath+",if=virtio,format=raw,readonly=on")
 	}
+	for index, volume := range request.Volumes {
+		driveID := "vm-volume-" + strconv.Itoa(index)
+		deviceID := "vm-volume-device-" + strconv.Itoa(index)
+		drive := "file=" + volume.Path + ",if=none,id=" + driveID + ",format=raw"
+		if volume.ReadOnly {
+			drive += ",readonly=on"
+		}
+		args = append(args,
+			"-drive", drive,
+			"-device", "virtio-blk-pci,id="+deviceID+",drive="+driveID+",serial="+volume.Serial)
+	}
 	if indexedDiskBoot {
 		// AAVMF consumes per-device boot indexes. Strict mode prevents an
 		// unbootable blank disk from falling through to an attached NIC before

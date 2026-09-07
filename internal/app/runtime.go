@@ -23,6 +23,7 @@ import (
 	vmstack "github.com/nvidia-dev/vmctl/internal/stack"
 	"github.com/nvidia-dev/vmctl/internal/state"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
+	vmvolume "github.com/nvidia-dev/vmctl/internal/volume"
 )
 
 // NewRuntimeFactory returns a factory that opens a store and composes the
@@ -105,6 +106,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		registryCredentials := ociregistry.NewCredentialService()
 		registryTransfer := ociregistry.NewTransferService(store.Dir(), imageResourceService, config)
 		networkResourceService := network.NewNetworkService(store, networkManager)
+		volumeResourceService := vmvolume.NewService(store)
 		networkExportService := network.NewExportService(store, networkRuntime.Exports)
 		networkLinkService := network.NewLinkService(store, networkRuntime.Links, networkExportService)
 		networkObservationService := network.NewObservationService(store, networkRuntime.Exports, reconcileRuntimeAdapter{reconcile: reconcile}, config)
@@ -202,6 +204,10 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			ReconcileLinkResolved: networkLinkService.Reconcile,
 			RemoveLinkResolved:    networkLinkService.Remove,
 		})
+		volumes := NewVolumeService(VolumeServiceConfig{
+			ListResolved: store.ListVolumes, Resolve: store.ResolveVolume,
+			DestroyResolved: volumeResourceService.Destroy,
+		})
 		pairs := NewPairingService(PairingServiceConfig{
 			VMDConfig: config,
 			ResolveNetwork: func(ctx context.Context, target string) (domain.Network, error) {
@@ -227,6 +233,8 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			Store:                  store,
 			CreateNetwork:          networkResourceService.Create,
 			DestroyNetwork:         networkResourceService.Destroy,
+			EnsureVolume:           volumeResourceService.Ensure,
+			DestroyVolume:          volumeResourceService.Destroy,
 			PreflightNetworkLink:   networkLinkService.Preflight,
 			CreateNetworkLink:      networkLinkService.CreateOwned,
 			RemoveNetworkLink:      networkLinkService.RemoveOwned,
@@ -266,7 +274,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			AllowReadinessWithoutProbe: dependencies.AllowReadinessWithoutProbe,
 			ManagedSSHPublicKey:        resolveManagedSSHPublicKey,
 		})
-		return Runtime{StateDir: store.Dir(), VMDConfig: config, Machines: machines, Images: images, Networks: networks, Pairing: pairs, Stacks: stacks, Host: hostService, Daemon: daemonService, Completion: completion, Vsock: vsockService, Close: closeStore}, nil
+		return Runtime{StateDir: store.Dir(), VMDConfig: config, Machines: machines, Images: images, Networks: networks, Volumes: volumes, Pairing: pairs, Stacks: stacks, Host: hostService, Daemon: daemonService, Completion: completion, Vsock: vsockService, Close: closeStore}, nil
 	}
 }
 

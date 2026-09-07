@@ -29,12 +29,16 @@ type UpdateStackMachineNetworks func(context.Context, string, string, []domain.M
 type PreflightStackNetworkLink func(context.Context, domain.Network, string, string) error
 type CreateStackNetworkLink func(context.Context, domain.Network, string, string) (network.LinkResult, error)
 type RemoveStackNetworkLink func(context.Context, string, string) (network.LinkResult, error)
+type EnsureStackVolume func(context.Context, domain.Volume) (domain.Volume, error)
+type DestroyStackVolume func(context.Context, string) (domain.Volume, error)
 
 type StackRuntimeConfig struct {
 	VMDConfig              vmdconfig.VMDConfig
 	Store                  *state.Store
 	CreateNetwork          CreateResolvedNetwork
 	DestroyNetwork         DestroyResolvedNetwork
+	EnsureVolume           EnsureStackVolume
+	DestroyVolume          DestroyStackVolume
 	PreflightNetworkLink   PreflightStackNetworkLink
 	CreateNetworkLink      CreateStackNetworkLink
 	RemoveNetworkLink      RemoveStackNetworkLink
@@ -72,6 +76,24 @@ func (r *stackRuntime) CreateNetwork(ctx context.Context, value domain.Network) 
 		Stack: value.Stack, CreatedAt: value.CreatedAt,
 	})
 	return err
+}
+
+func (r *stackRuntime) EnsureVolume(ctx context.Context, value domain.Volume) (domain.Volume, error) {
+	if r.config.EnsureVolume == nil {
+		return domain.Volume{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stack volume creation is unavailable"}
+	}
+	opCtx, cancel := context.WithTimeout(ctx, r.config.VMDConfig.ActionTimeout)
+	defer cancel()
+	return r.config.EnsureVolume(opCtx, value)
+}
+
+func (r *stackRuntime) DestroyVolume(ctx context.Context, target string) (domain.Volume, error) {
+	if r.config.DestroyVolume == nil {
+		return domain.Volume{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stack volume deletion is unavailable"}
+	}
+	opCtx, cancel := context.WithTimeout(ctx, r.config.VMDConfig.ActionTimeout)
+	defer cancel()
+	return r.config.DestroyVolume(opCtx, target)
 }
 
 func (r *stackRuntime) PreflightNetworkLink(ctx context.Context, value domain.Network, externalInterface, ownerStack, source string) error {
@@ -144,6 +166,7 @@ func (r *stackRuntime) CreateMachine(ctx context.Context, resolved vmstack.Resol
 		now = time.Now
 	}
 	machine := machineFromResolvedSpec(resolved.Spec, now().UTC())
+	machine.Volumes = append([]domain.VolumeAttachment(nil), resolved.Volumes...)
 	image := resolved.Image
 	opCtx, cancel := context.WithTimeout(ctx, r.config.VMDConfig.ActionTimeout)
 	defer cancel()

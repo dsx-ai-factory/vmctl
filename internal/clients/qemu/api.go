@@ -120,6 +120,7 @@ type StartRequest struct {
 	NICs               []NIC
 	AllowEgress        bool
 	PortForwards       []PortForward
+	Volumes            []Volume
 }
 
 type NIC struct {
@@ -132,6 +133,12 @@ type NIC struct {
 	MAC          string
 	File         *os.File
 	NamespacePID int
+}
+
+type Volume struct {
+	Path     string
+	Serial   string
+	ReadOnly bool
 }
 
 type NICObservation struct {

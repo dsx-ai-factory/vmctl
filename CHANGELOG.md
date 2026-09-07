@@ -23,9 +23,10 @@ not part of the core compatibility promise.
 - Versioned `.vmi` image artifacts with four-way OCI registry transfer,
   automatic 4-GiB payload chunking for large logical layers, and pull
   compatibility for retained registry-v1 and registry-v2 objects.
-- Strict stack formats 0.1, 0.2, and 0.3, including VM-owned image builds,
+- Strict stack formats 0.1 through 0.4, including VM-owned image builds,
   optional inferred tags, typed build arguments, explicit build-before-up
-  behavior, and stack-owned links to existing Ethernet interfaces.
+  behavior, stack-owned links to existing Ethernet interfaces, and persistent
+  raw block volumes with explicit guest attachment.
 - Recipe-owned QCOW parents, direct image build arguments, and reusable Ubuntu,
   BMC, DHCP, DPU, NAT, and PXE image recipes.
 - Apache-2.0 licensing with NVIDIA copyright notices and enforced SPDX headers
@@ -48,6 +49,9 @@ not part of the core compatibility promise.
   immutable artifacts.
 - Restart-mutable stack CPU and memory values that preserve machine identity
   and disk while using the existing guest-restart confirmation flow.
+- Crash-recoverable named-volume creation and deletion, stable guest block
+  identities, explicit `stack down --volumes` cleanup, and volume list/inspect
+  output containing the absolute raw backing-file path.
 
 ### Upgrade and compatibility
 

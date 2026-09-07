@@ -32,6 +32,10 @@ func (s StackService) Down(ctx context.Context, config Config, options DownOptio
 	if err != nil {
 		return Result{}, err
 	}
+	volumes, err := s.Store.ListVolumes(ctx)
+	if err != nil {
+		return Result{}, err
+	}
 	links, err := s.Store.ListNetworkLinks(ctx)
 	if err != nil {
 		return Result{}, err
@@ -48,6 +52,15 @@ func (s StackService) Down(ctx context.Context, config Config, options DownOptio
 		if network.Stack == config.Name {
 			allOwnedNetworks[network.Name] = network
 		}
+	}
+	var ownedVolumes []domain.Volume
+	if options.RemoveVolumes {
+		for _, volume := range volumes {
+			if volume.Stack == config.Name {
+				ownedVolumes = append(ownedVolumes, volume)
+			}
+		}
+		sort.Slice(ownedVolumes, func(i, j int) bool { return ownedVolumes[i].Name > ownedVolumes[j].Name })
 	}
 
 	machineScope := make(map[string]struct{}, len(config.VMs)+len(allOwnedMachines))
@@ -143,6 +156,13 @@ func (s StackService) Down(ctx context.Context, config Config, options DownOptio
 	}
 	for _, machine := range orderedMachines {
 		destroyed, err := s.Runtime.DestroyMachine(ctx, machine.ID)
+		if err != nil {
+			return result, err
+		}
+		result.ResourceIDs = append(result.ResourceIDs, destroyed.ID)
+	}
+	for _, volume := range ownedVolumes {
+		destroyed, err := s.Runtime.DestroyVolume(ctx, volume.ID)
 		if err != nil {
 			return result, err
 		}
