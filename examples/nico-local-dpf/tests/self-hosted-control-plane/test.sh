@@ -262,6 +262,7 @@ for script in prepare.sh enroll.sh run.sh; do
     exit 1
   }
 done
+grep -Fq 'export VM_BIN' "$example_dir/test.sh"
 
 # The reusable library owns the complete build and deployment pipeline.
 grep -Fq 'vm_from = "library/ubuntu-26.04-amd64:latest"' "$deps_recipe"

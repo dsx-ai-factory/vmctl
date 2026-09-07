@@ -12,6 +12,7 @@ set -eu
 example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
 VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
+export VM_BIN
 
 for focused_test in "$example_dir"/tests/*/test.sh; do
   [ -f "$focused_test" ] || continue
