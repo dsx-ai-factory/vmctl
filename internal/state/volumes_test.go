@@ -6,6 +6,7 @@ package state
 import (
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -73,6 +74,85 @@ func TestVolumeAndMachineAttachmentPersistAcrossStoreReopen(t *testing.T) {
 	}
 	if reattached.AttachedMachineID != replacement.ID || reattached.Path != volume.Path {
 		t.Fatalf("reattached volume = %#v", reattached)
+	}
+}
+
+func TestVirtualMediaIsScopedToPowerBindingAndAttachedReadOnly(t *testing.T) {
+	store := MustNew(t.TempDir())
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	bmc := domain.Machine{ID: "bmc-id", Name: "bmc", State: domain.MachineStopped}
+	target := domain.Machine{ID: "target-id", Name: "host", State: domain.MachineStopped}
+	for _, machine := range []domain.Machine{bmc, target} {
+		if err := store.Add(t.Context(), machine); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.ConfigurePowerBinding(t.Context(), bmc.ID, target.ID, time.Unix(1, 0)); err != nil {
+		t.Fatal(err)
+	}
+	mediaVolume := domain.Volume{
+		ID: "media-id", Name: "media-media-id", Type: domain.VolumeTypeMedia,
+		Path: filepath.Join(store.Dir(), "volumes", "media-id", "disk.raw"), SizeBytes: 4096,
+		Phase: domain.VolumeReady, ContentSHA256: strings.Repeat("a", 64),
+		OwnerBMCMachineID: bmc.ID, OwnerTargetID: target.ID, CreatedAt: time.Unix(2, 0).UTC(),
+	}
+	if err := store.AddVolume(t.Context(), mediaVolume); err != nil {
+		t.Fatal(err)
+	}
+	listed, err := store.ListMediaVolumes(t.Context(), bmc.ID, target.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 1 || listed[0].Type != domain.VolumeTypeMedia || listed[0].OwnerBMCMachineName != bmc.Name || listed[0].OwnerTargetName != target.Name {
+		t.Fatalf("listed media = %#v", listed)
+	}
+	inserted, err := store.InsertMediaVolume(t.Context(), bmc.ID, target.ID, mediaVolume.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inserted.AttachedMachineID != target.ID {
+		t.Fatalf("inserted media = %#v", inserted)
+	}
+	persistedTarget, err := store.Resolve(t.Context(), target.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(persistedTarget.Volumes) != 1 || persistedTarget.Volumes[0].Type != domain.VolumeTypeMedia ||
+		!persistedTarget.Volumes[0].ReadOnly || persistedTarget.Volumes[0].OwnerBMCID != bmc.ID || persistedTarget.Volumes[0].OwnerTargetID != target.ID {
+		t.Fatalf("target media attachments = %#v", persistedTarget.Volumes)
+	}
+	if _, err := store.BeginVolumeRemoval(t.Context(), mediaVolume.ID); !errors.Is(err, ErrManagedMediaVolume) {
+		t.Fatalf("ordinary inserted media removal error = %v, want ErrManagedMediaVolume", err)
+	}
+	ejected, err := store.EjectMediaVolume(t.Context(), bmc.ID, target.ID, mediaVolume.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ejected.AttachedMachineID != "" {
+		t.Fatalf("ejected media = %#v", ejected)
+	}
+	if _, err := store.BeginVolumeRemoval(t.Context(), mediaVolume.ID); !errors.Is(err, ErrManagedMediaVolume) {
+		t.Fatalf("ordinary detached media removal error = %v, want ErrManagedMediaVolume", err)
+	}
+	if err := store.ConfigurePowerBinding(t.Context(), bmc.ID, "", time.Unix(3, 0)); err == nil {
+		t.Fatal("power binding removal succeeded while owned media remained")
+	}
+	deleting, err := store.BeginMediaVolumeRemoval(t.Context(), bmc.ID, target.ID, mediaVolume.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deleting.Phase != domain.VolumeDeleting {
+		t.Fatalf("deleting media phase = %q", deleting.Phase)
+	}
+	if err := store.RemoveDeletingVolume(t.Context(), mediaVolume.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ConfigurePowerBinding(t.Context(), bmc.ID, "", time.Unix(3, 0)); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -34,6 +34,7 @@ type Server struct {
 	Registry     StateRegistry
 	RunCommand   CommandRunner
 	Power        PowerServer
+	Media        PowerServer
 	Startup      func(context.Context) ([]error, error)
 	Background   func(context.Context) error
 	Ready        func() error
@@ -51,7 +52,11 @@ func NewServer(stderr io.Writer, configs ...vmdconfig.VMDConfig) *Server {
 	}
 	registry := NewFileStateRegistry()
 	server := &Server{Config: config, EffectiveUID: os.Geteuid, Stderr: stderr, Registry: registry}
-	server.Power = NewPowerService(registry, nil, config)
+	power := NewPowerService(registry, nil, config)
+	server.Power = power
+	if broker, ok := power.Broker.(*PowerBroker); ok {
+		server.Media = NewMediaService(broker, config)
+	}
 	if file, ok := stderr.(*os.File); ok {
 		server.SetLogFile(file)
 	}
@@ -277,11 +282,20 @@ func (s *Server) serve(ctx context.Context, servePower bool) (returnErr error) {
 	var powerResult chan error
 	powerResultRead := false
 	powerCtx, cancelPower := context.WithCancel(serveCtx)
+	var mediaResult chan error
+	mediaResultRead := false
+	mediaCtx, cancelMedia := context.WithCancel(serveCtx)
 	defer func() {
 		cancelPower()
+		cancelMedia()
 		if powerResult != nil && !powerResultRead {
 			if powerErr := <-powerResult; powerErr != nil && returnErr == nil {
 				returnErr = powerErr
+			}
+		}
+		if mediaResult != nil && !mediaResultRead {
+			if mediaErr := <-mediaResult; mediaErr != nil && returnErr == nil {
+				returnErr = mediaErr
 			}
 		}
 	}()
@@ -298,6 +312,22 @@ func (s *Server) serve(ctx context.Context, servePower bool) (returnErr error) {
 			powerResult <- powerErr
 			if closeErr := listener.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
 				log.Printf("vm daemon: close command listener after BMC power failure: %v", closeErr)
+			}
+		}()
+	}
+	if servePower && s.Media != nil {
+		if media, ok := s.Media.(*MediaService); ok {
+			media.stateMu = &s.stateMu
+		}
+		mediaResult = make(chan error, 1)
+		go func() {
+			mediaErr := s.Media.Serve(mediaCtx)
+			if mediaErr == nil && context.Cause(mediaCtx) == nil {
+				mediaErr = &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC virtual media service stopped unexpectedly"}
+			}
+			mediaResult <- mediaErr
+			if closeErr := listener.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+				log.Printf("vm daemon: close command listener after BMC virtual media failure: %v", closeErr)
 			}
 		}()
 	}
@@ -342,6 +372,16 @@ func (s *Server) serve(ctx context.Context, servePower bool) (returnErr error) {
 					powerResultRead = true
 					if powerErr != nil {
 						return powerErr
+					}
+				default:
+				}
+			}
+			if mediaResult != nil {
+				select {
+				case mediaErr := <-mediaResult:
+					mediaResultRead = true
+					if mediaErr != nil {
+						return mediaErr
 					}
 				default:
 				}

@@ -65,6 +65,13 @@ func NewMachineService(store MachineServiceStore, disk MachineDisk, runtime back
 	}
 }
 
+// SetMediaCleaner binds relationship-owned virtual-media cleanup to machine
+// destruction without changing the constructor used by lightweight services
+// and tests that do not provide BMC media capabilities.
+func (s *MachineService) SetMediaCleaner(cleaner MediaCleaner) {
+	s.destruction.Media = cleaner
+}
+
 func (s MachineService) ReconcileNetworkAttachments(ctx context.Context, target string) (domain.Machine, error) {
 	return withExistingMachineOperationClaim(ctx, s.store, target, func(machineID string) (domain.Machine, error) {
 		return s.attachments.Reconcile(ctx, machineID)

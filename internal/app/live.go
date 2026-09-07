@@ -21,6 +21,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/host"
 	"github.com/nvidia-dev/vmctl/internal/lifecycle"
 	"github.com/nvidia-dev/vmctl/internal/logging"
+	vmmedia "github.com/nvidia-dev/vmctl/internal/media"
 	"github.com/nvidia-dev/vmctl/internal/network"
 	"github.com/nvidia-dev/vmctl/internal/pairing"
 	"github.com/nvidia-dev/vmctl/internal/reconcile"
@@ -63,7 +64,9 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 		ip := toolip.NewLive(directoryConfig)
 		networks := network.NewRuntimeServicesWithClients(store, ip, toolwireguard.NewLive(ip))
 		machines := reconcile.New(store, networks.Attachments, qemu)
+		mediaService := vmmedia.NewService(store)
 		resources := lifecycle.NewMachineService(store, nil, qemu, networks.Attachments, directoryConfig)
+		resources.SetMediaCleaner(mediaService)
 		machines.Restart = func(ctx context.Context, target string) error {
 			_, err := resources.ReconcileRestart(ctx, target)
 			return err
@@ -75,6 +78,9 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 					defer monitor.Request(directory, directoryConfig)
 				}
 				ctx = logging.WithLogger(ctx, logger)
+				if err := mediaService.Reconcile(ctx); err != nil {
+					return err
+				}
 				if err := machines.Reconcile(ctx); err != nil {
 					return err
 				}
@@ -137,13 +143,32 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 			server.Background = func(ctx context.Context) error {
 				return runDaemonBackgroundServices(ctx, background.Run, monitor.Run)
 			}
+			mediaStartup := reconcile.StartupService{
+				PerDirectoryTimeout: scope.VMDConfig.StartupReconciliationTimeout,
+				Registry:            server.Registry,
+				Open: func(directory string, directoryConfig vmdconfig.VMDConfig) (reconcile.StartupRuntime, error) {
+					if err := validateStartupState(directory); err != nil {
+						return reconcile.StartupRuntime{}, err
+					}
+					store, release, err := stores.Open(directory, directoryConfig)
+					if err != nil {
+						return reconcile.StartupRuntime{}, err
+					}
+					mediaService := vmmedia.NewService(store)
+					return reconcile.StartupRuntime{Reconcile: mediaService.Reconcile, Close: release}, nil
+				},
+			}
 			startup := reconcile.StartupScheduler{
 				Registry: server.Registry,
 				Request:  background.Request,
 			}
 			server.Startup = func(ctx context.Context) ([]error, error) {
+				mediaReport, err := mediaStartup.Reconcile(ctx)
+				if err != nil {
+					return mediaReport.Warnings, err
+				}
 				report, err := startup.Schedule(ctx)
-				return report.Warnings, err
+				return append(mediaReport.Warnings, report.Warnings...), err
 			}
 			return NewDaemonService(DaemonServiceConfig{
 				InstallResolved: setup.Install, UninstallResolved: setup.Uninstall,

@@ -26,6 +26,10 @@ type DestructionStore interface {
 	Remove(context.Context, string) (domain.Machine, error)
 }
 
+type MediaCleaner interface {
+	DestroyOwnedByMachine(context.Context, string) error
+}
+
 type DestructionRequest struct {
 	Target             string
 	Force              bool
@@ -57,6 +61,7 @@ type destructionService struct {
 	Store         DestructionStore
 	Transitions   transitionService
 	Publications  publicationService
+	Media         MediaCleaner
 	removeStorage func(string) error
 }
 
@@ -131,6 +136,11 @@ func (s destructionService) execute(ctx context.Context, change destructionChang
 	}
 	if change.killRuntime {
 		if _, err := s.Transitions.execute(ctx, change.killChange); err != nil {
+			return domain.Machine{}, err
+		}
+	}
+	if s.Media != nil {
+		if err := s.Media.DestroyOwnedByMachine(ctx, machine.ID); err != nil {
 			return domain.Machine{}, err
 		}
 	}

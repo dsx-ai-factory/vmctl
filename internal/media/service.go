@@ -1,0 +1,206 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+// Package media owns BMC/target-scoped virtual-media policy. Uploaded content
+// remains an opaque block image; this package never interprets its filesystem.
+package media
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/identifier"
+	vmvolume "github.com/nvidia-dev/vmctl/internal/volume"
+)
+
+const MaximumUploadBytes int64 = 4 << 30
+
+type Store interface {
+	vmvolume.Store
+	ListMediaVolumes(context.Context, string, string) ([]domain.Volume, error)
+	ListMediaVolumesOwnedByMachine(context.Context, string) ([]domain.Volume, error)
+	InsertMediaVolume(context.Context, string, string, string) (domain.Volume, error)
+	EjectMediaVolume(context.Context, string, string, string) (domain.Volume, error)
+	ListPowerBindings(context.Context) ([]domain.PowerBinding, error)
+	ConfigurePowerBinding(context.Context, string, string, time.Time) error
+}
+
+type Service struct {
+	Store   Store
+	Volumes vmvolume.Service
+	NewID   func() (string, error)
+	Now     func() time.Time
+}
+
+func NewService(store Store) Service {
+	return Service{Store: store, Volumes: vmvolume.NewService(store), NewID: identifier.New, Now: time.Now}
+}
+
+func (s Service) Create(ctx context.Context, binding domain.PowerBinding, sizeBytes int64, contentSHA256 string, source io.Reader) (domain.Volume, error) {
+	if s.Store == nil || s.NewID == nil || s.Now == nil {
+		return domain.Volume{}, unavailable("virtual media service is not configured")
+	}
+	if binding.BMCMachineID == "" || binding.TargetMachineID == "" || source == nil || sizeBytes <= 0 {
+		return domain.Volume{}, invalid("virtual media upload is incomplete")
+	}
+	if sizeBytes > MaximumUploadBytes {
+		return domain.Volume{}, &diagnostic.Error{
+			Code: diagnostic.CodeInvalidInput, Summary: "virtual media upload is too large",
+			Fields: []diagnostic.Field{{Label: "maximum size", Value: fmt.Sprintf("%d bytes", MaximumUploadBytes)}, {Label: "received size", Value: fmt.Sprintf("%d bytes", sizeBytes)}},
+		}
+	}
+	id, err := s.NewID()
+	if err != nil {
+		return domain.Volume{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "virtual media identity cannot be created", Cause: err}
+	}
+	mediaVolume := domain.Volume{
+		ID: id, Name: "media-" + shortID(id), Type: domain.VolumeTypeMedia,
+		SizeBytes: sizeBytes, Phase: domain.VolumeCreating,
+		ContentSHA256:     strings.ToLower(contentSHA256),
+		OwnerBMCMachineID: binding.BMCMachineID, OwnerTargetID: binding.TargetMachineID,
+		CreatedAt: s.Now().UTC(),
+	}
+	return s.Volumes.Import(ctx, mediaVolume, source)
+}
+
+func (s Service) List(ctx context.Context, binding domain.PowerBinding) ([]domain.Volume, error) {
+	if s.Store == nil {
+		return nil, unavailable("virtual media store is unavailable")
+	}
+	return s.Store.ListMediaVolumes(ctx, binding.BMCMachineID, binding.TargetMachineID)
+}
+
+func (s Service) Insert(ctx context.Context, binding domain.PowerBinding, volumeID string) (domain.Volume, error) {
+	if s.Store == nil {
+		return domain.Volume{}, unavailable("virtual media store is unavailable")
+	}
+	return s.Store.InsertMediaVolume(ctx, binding.BMCMachineID, binding.TargetMachineID, volumeID)
+}
+
+func (s Service) Eject(ctx context.Context, binding domain.PowerBinding, volumeID string) (domain.Volume, error) {
+	if s.Store == nil {
+		return domain.Volume{}, unavailable("virtual media store is unavailable")
+	}
+	return s.Store.EjectMediaVolume(ctx, binding.BMCMachineID, binding.TargetMachineID, volumeID)
+}
+
+func (s Service) Destroy(ctx context.Context, binding domain.PowerBinding, volumeID string) (domain.Volume, error) {
+	return s.Volumes.DestroyMedia(ctx, binding.BMCMachineID, binding.TargetMachineID, volumeID)
+}
+
+// Reconcile removes uploads and deletions that did not reach a durable ready
+// or absent state before the daemon stopped.
+func (s Service) Reconcile(ctx context.Context) error {
+	if s.Store == nil {
+		return unavailable("virtual media store is unavailable")
+	}
+	volumes, err := s.Store.ListVolumes(ctx)
+	if err != nil {
+		return err
+	}
+	for _, mediaVolume := range volumes {
+		if mediaVolume.Type != domain.VolumeTypeMedia || mediaVolume.Phase == domain.VolumeReady {
+			continue
+		}
+		binding := domain.PowerBinding{BMCMachineID: mediaVolume.OwnerBMCMachineID, TargetMachineID: mediaVolume.OwnerTargetID}
+		if _, err := s.Destroy(ctx, binding, mediaVolume.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// DestroyOwnedByMachine removes every virtual-media volume whose exact owner
+// pair contains machineID. It runs before machine state is removed, so backing
+// storage is not orphaned by foreign-key cascades.
+func (s Service) DestroyOwnedByMachine(ctx context.Context, machineID string) error {
+	if s.Store == nil {
+		return unavailable("virtual media store is unavailable")
+	}
+	volumes, err := s.Store.ListMediaVolumesOwnedByMachine(ctx, machineID)
+	if err != nil {
+		return err
+	}
+	for _, mediaVolume := range volumes {
+		binding := domain.PowerBinding{BMCMachineID: mediaVolume.OwnerBMCMachineID, TargetMachineID: mediaVolume.OwnerTargetID}
+		if mediaVolume.AttachedMachineID != "" {
+			if _, err := s.Eject(ctx, binding, mediaVolume.ID); err != nil {
+				return err
+			}
+		}
+		if _, err := s.Destroy(ctx, binding, mediaVolume.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ConfigurePowerBinding enforces pair ownership across retargeting: all media
+// belonging to the old pair is removed before the relationship can change.
+func (s Service) ConfigurePowerBinding(ctx context.Context, bmcMachineID, targetMachineID string, now time.Time) error {
+	if s.Store == nil {
+		return unavailable("virtual media store is unavailable")
+	}
+	bindings, err := s.Store.ListPowerBindings(ctx)
+	if err != nil {
+		return err
+	}
+	var currentTarget string
+	for _, binding := range bindings {
+		if binding.TargetMachineID == targetMachineID && targetMachineID != "" && binding.BMCMachineID != bmcMachineID {
+			// Preserve the state provider's canonical conflict diagnostic without
+			// deleting media owned by the caller's current relationship.
+			return s.Store.ConfigurePowerBinding(ctx, bmcMachineID, targetMachineID, now)
+		}
+		if binding.BMCMachineID == bmcMachineID {
+			currentTarget = binding.TargetMachineID
+		}
+	}
+	if currentTarget == targetMachineID {
+		return s.Store.ConfigurePowerBinding(ctx, bmcMachineID, targetMachineID, now)
+	}
+	if currentTarget != "" {
+		if err := s.destroyPair(ctx, domain.PowerBinding{BMCMachineID: bmcMachineID, TargetMachineID: currentTarget}); err != nil {
+			return err
+		}
+	}
+	return s.Store.ConfigurePowerBinding(ctx, bmcMachineID, targetMachineID, now)
+}
+
+func (s Service) destroyPair(ctx context.Context, binding domain.PowerBinding) error {
+	volumes, err := s.List(ctx, binding)
+	if err != nil {
+		return err
+	}
+	for _, mediaVolume := range volumes {
+		if mediaVolume.AttachedMachineID != "" {
+			if _, err := s.Eject(ctx, binding, mediaVolume.ID); err != nil {
+				return err
+			}
+		}
+		if _, err := s.Destroy(ctx, binding, mediaVolume.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func shortID(id string) string {
+	if len(id) > 12 {
+		return id[:12]
+	}
+	return id
+}
+
+func invalid(problem string) error {
+	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "virtual media request is invalid", Fields: []diagnostic.Field{{Label: "reason", Value: problem}}}
+}
+
+func unavailable(problem string) error {
+	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "virtual media operation is unavailable", Fields: []diagnostic.Field{{Label: "problem", Value: problem}}}
+}

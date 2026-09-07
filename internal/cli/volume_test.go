@@ -38,7 +38,7 @@ func TestVolumeListIncludesAbsoluteBackingPath(t *testing.T) {
 		t.Fatalf("code = %d, stderr = %q", code, stderr.String())
 	}
 	output := stdout.String()
-	if !strings.Contains(output, "PATH") || !strings.Contains(output, path) {
-		t.Fatalf("volume ls output = %q, want PATH column containing %q", output, path)
+	if !strings.Contains(output, "TYPE") || !strings.Contains(output, "data") || !strings.Contains(output, "PATH") || !strings.Contains(output, path) {
+		t.Fatalf("volume ls output = %q, want data TYPE and PATH column containing %q", output, path)
 	}
 }

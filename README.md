@@ -326,7 +326,9 @@ readiness and health checks as described in
 [docs/yaml-stacks.md](docs/yaml-stacks.md) for declarative stack behavior and
 [docs/guest-environment.md](docs/guest-environment.md) for runtime image
 configuration through `/etc/vm/environment`. See
-[docs/project-config.md](docs/project-config.md) for per-project global defaults.
+[docs/project-config.md](docs/project-config.md) for per-project global defaults
+and [docs/virtual-media.md](docs/virtual-media.md) for the generic BMC
+virtual-media block API.
 
 ## NICo development lab
 

@@ -92,8 +92,12 @@ func syncMachineVolumes(ctx context.Context, r sqlRunner, machine domain.Machine
 		if attachment.VolumeID == "" {
 			return fmt.Errorf("machine %q has a volume attachment without an ID", machine.Name)
 		}
-		var name, path, phase string
-		if err := r.QueryRowContext(ctx, `SELECT name, path, phase FROM volumes WHERE id = ?`, attachment.VolumeID).Scan(&name, &path, &phase); err != nil {
+		var name, path, phase, volumeType, ownerBMCID, ownerTargetID string
+		if err := r.QueryRowContext(ctx, `SELECT v.name, v.path, v.phase,
+CASE WHEN media.volume_id IS NULL THEN 'data' ELSE 'media' END,
+COALESCE(media.bmc_machine_id, ''), COALESCE(media.target_machine_id, '')
+FROM volumes v LEFT JOIN media_volumes media ON media.volume_id = v.id
+WHERE v.id = ?`, attachment.VolumeID).Scan(&name, &path, &phase, &volumeType, &ownerBMCID, &ownerTargetID); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return fmt.Errorf("machine %q volume %q: %w", machine.Name, attachment.VolumeID, identifier.ErrNotFound)
 			}
@@ -104,6 +108,14 @@ func syncMachineVolumes(ctx context.Context, r sqlRunner, machine domain.Machine
 		}
 		if attachment.Name != "" && attachment.Name != name || attachment.Path != "" && attachment.Path != path {
 			return fmt.Errorf("machine %q volume %q metadata changed", machine.Name, name)
+		}
+		if attachment.Type != "" && string(attachment.Type) != volumeType {
+			return fmt.Errorf("machine %q volume %q type changed", machine.Name, name)
+		}
+		if volumeType == string(domain.VolumeTypeMedia) {
+			if ownerBMCID == "" || ownerTargetID != machine.ID || !attachment.ReadOnly {
+				return fmt.Errorf("machine %q virtual media %q has invalid ownership or access", machine.Name, name)
+			}
 		}
 		if _, err := r.ExecContext(ctx, `INSERT INTO machine_volume_attachments
 (machine_id, volume_id, ordinal, read_only) VALUES (?, ?, ?, ?)`,
