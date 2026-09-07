@@ -1,0 +1,33 @@
+--- a/templates/daemonset.yaml
++++ b/templates/daemonset.yaml
+@@ -132,6 +132,9 @@
+             - name: host-resolv-conf
+               mountPath: /host-resolv.conf
+               readOnly: true
++            - name: host-flint
++              mountPath: /usr/local/bin/flint
++              readOnly: true
+             {{- if eq $bootstrapCaSource "mounted" }}
+             - name: bootstrap-ca-source
+               mountPath: /var/run/secrets/nico-bootstrap-ca
+@@ -218,6 +221,9 @@
+             - name: hw-cache
+               mountPath: /data
+               readOnly: true
++            - name: host-flint
++              mountPath: /usr/local/bin/flint
++              readOnly: true
+         - name: nico-lldp-sidecar
+           securityContext:
+             privileged: false
+@@ -309,6 +315,10 @@
+           hostPath:
+             path: /etc/resolv.conf
+             type: File
++        - name: host-flint
++          hostPath:
++            path: /usr/local/bin/flint
++            type: File
+         {{- if eq $bootstrapCaSource "mounted" }}
+         - name: bootstrap-ca-source
+           {{- if eq $bootstrapCaObjectKind "Secret" }}

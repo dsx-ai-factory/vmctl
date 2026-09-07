@@ -10,7 +10,7 @@ cloud-init status --wait
 apt-get update
 apt-get install -y --no-install-recommends \
   ca-certificates conntrack curl docker-buildx docker.io git golang-go \
-  iptables jq make openssh-client patch snapd
+  iptables jq make openssh-client patch qemu-user-binfmt snapd
 
 install -d -m 0755 /etc/modules-load.d /etc/sysctl.d /etc/vm /usr/local/bin /usr/local/libexec
 install -m 0644 /tmp/nico-microk8s-defaults /etc/vm/nico-microk8s-defaults

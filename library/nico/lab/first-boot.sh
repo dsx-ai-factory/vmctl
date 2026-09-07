@@ -10,6 +10,7 @@ deps_first_boot=${VM_NICO_DEPS_FIRST_BOOT_COMMAND:-/usr/local/libexec/vm-nico-de
 refresh_certificates=${VM_NICO_REFRESH_CERTIFICATES_COMMAND:-/usr/local/libexec/vm-nico-refresh-certificates}
 prepare_control_plane=${NICO_LOCAL_PREPARE_CONTROL_PLANE_COMMAND:-/usr/share/nico-local/attach-nico.sh}
 check_published_services=${NICO_LOCAL_CHECK_PUBLISHED_SERVICES_COMMAND:-/usr/local/libexec/nico-local-check-published-services}
+provisioning_mode_file=${NICO_LOCAL_PROVISIONING_MODE_FILE:-/usr/share/nico/provisioning-mode}
 systemctl_command=${VM_NICO_SYSTEMCTL_COMMAND:-systemctl}
 ready_file=${VM_NICO_READY_FILE:-/run/vm-nico-control-plane-ready}
 serial_device=${VM_NICO_SERIAL_DEVICE:-/dev/console}
@@ -22,6 +23,20 @@ startup_error() {
 
 trap startup_error EXIT
 
+provisioning_mode=$(cat "$provisioning_mode_file")
+case "$provisioning_mode" in
+  dpf)
+    pxe_artifact_image=localhost:32000/nico/nvmetal-carbide:nico-local-pxe-static
+    ;;
+  pxe)
+    pxe_artifact_image=localhost:32000/nico/nvmetal-carbide:nico-local-pxe-artifacts
+    ;;
+  *)
+    echo "NICo image provisioning mode must be dpf or pxe" >&2
+    exit 1
+    ;;
+esac
+
 "$configure_runtime"
 "$deps_first_boot"
 # Keep runtime-attached applications at zero replicas while Helm applies the
@@ -32,7 +47,8 @@ VM_NICO_DEFER_APPLICATION_START=true "$configure_topology"
 
 timeout --foreground 970 "$systemctl_command" restart \
   vm-nico-vault-unseal.service
-"$prepare_control_plane" --prepare-control-plane
+NICO_LOCAL_PXE_ARTIFACT_IMAGE="$pxe_artifact_image" \
+  "$prepare_control_plane" --prepare-control-plane
 "$check_published_services"
 
 : >"$ready_file"

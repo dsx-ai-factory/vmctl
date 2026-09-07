@@ -18,6 +18,32 @@ fi
 
 api_root=${NICO_REST_URL:-http://127.0.0.1:18388/v2/org/ncx/nico}
 site_name=${NICO_SITE_NAME:-nico-local-dns-lab}
+use_dpf=${NICO_LOCAL_EXPECTED_MACHINE_DPF:-false}
+machine_prefix=${NICO_LOCAL_EXPECTED_MACHINE_PREFIX:-nico-local}
+api_attempts=${NICO_LOCAL_REST_API_ATTEMPTS:-12}
+api_retry_seconds=${NICO_LOCAL_REST_API_RETRY_SECONDS:-5}
+case "$use_dpf" in
+  true|false) ;;
+  *) echo "NICO_LOCAL_EXPECTED_MACHINE_DPF must be true or false" >&2; exit 2 ;;
+esac
+case "$machine_prefix" in
+  ''|*[!a-z0-9-]*|-*|*-)
+    echo "NICO_LOCAL_EXPECTED_MACHINE_PREFIX must be a lowercase name prefix" >&2
+    exit 2
+    ;;
+esac
+case "$api_attempts" in
+  ''|*[!0-9]*|0)
+    echo "NICO_LOCAL_REST_API_ATTEMPTS must be a positive integer" >&2
+    exit 2
+    ;;
+esac
+case "$api_retry_seconds" in
+  ''|*[!0-9]*)
+    echo "NICO_LOCAL_REST_API_RETRY_SECONDS must be a non-negative integer" >&2
+    exit 2
+    ;;
+esac
 curl_args="--connect-timeout 5 --max-time 30"
 
 api() {
@@ -25,27 +51,42 @@ api() {
   path=$2
   body=${3:-}
   allow_conflict=${4:-false}
-  response=$(mktemp)
-  if [ -n "$body" ]; then
-    status=$(curl $curl_args -sS -o "$response" -w '%{http_code}' -X "$method" \
-      -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-      --data "$body" "$api_root$path") || status=000
-  else
-    status=$(curl $curl_args -sS -o "$response" -w '%{http_code}' -X "$method" \
-      -H "Authorization: Bearer $token" "$api_root$path") || status=000
-  fi
-  if [ "$status" = 409 ] && [ "$allow_conflict" = true ]; then
-    rm -f "$response"
-    return 0
-  fi
-  if [ "$status" -lt 200 ] 2>/dev/null || [ "$status" -ge 300 ] 2>/dev/null; then
+  attempt=1
+  while :; do
+    response=$(mktemp)
+    if [ -n "$body" ]; then
+      status=$(curl $curl_args -sS -o "$response" -w '%{http_code}' -X "$method" \
+        -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+        --data "$body" "$api_root$path") || status=000
+    else
+      status=$(curl $curl_args -sS -o "$response" -w '%{http_code}' -X "$method" \
+        -H "Authorization: Bearer $token" "$api_root$path") || status=000
+    fi
+    if [ "$status" = 409 ] && [ "$allow_conflict" = true ]; then
+      rm -f "$response"
+      return 0
+    fi
+    case "$status" in
+      2??)
+        cat "$response"
+        rm -f "$response"
+        return 0
+        ;;
+      000|408|429|500|502|503|504)
+        if [ "$attempt" -lt "$api_attempts" ]; then
+          echo "warning: NICo REST $method $path returned HTTP $status (attempt $attempt/$api_attempts); retrying in ${api_retry_seconds}s" >&2
+          rm -f "$response"
+          sleep "$api_retry_seconds"
+          attempt=$((attempt + 1))
+          continue
+        fi
+        ;;
+    esac
     echo "NICo REST $method $path returned HTTP $status" >&2
     cat "$response" >&2
     rm -f "$response"
     return 1
-  fi
-  cat "$response"
-  rm -f "$response"
+  done
 }
 
 sites=$(api GET '/site?pageSize=100')
@@ -59,9 +100,16 @@ for number in 1 2 3; do
   fi
   chassis_serial=$(printf '020000%02d0004' "$number")
   dpu_serial=$(printf 'MT020000%02d0003' "$number")
-  request=$(jq -nc --arg site "$site_id" --arg mac "$host_bmc_mac" \
-    --arg chassis "$chassis_serial" --arg dpu "$dpu_serial" --arg name "nico-local-host-$number" \
-    '{siteId:$site,bmcMacAddress:$mac,defaultBmcUsername:"root",defaultBmcPassword:"factory_password",chassisSerialNumber:$chassis,fallbackDPUSerialNumbers:[$dpu],name:$name,description:"vm NICo local Multus lab",isDpfEnabled:false,hostLifecycleProfile:{disableLockdown:true}}')
+  machine_name=$machine_prefix-host-$number
+  if [ "$use_dpf" = true ]; then
+    request=$(jq -nc --arg site "$site_id" --arg mac "$host_bmc_mac" \
+      --arg chassis "$chassis_serial" --arg dpu "$dpu_serial" --arg name "$machine_name" \
+      '{siteId:$site,bmcMacAddress:$mac,defaultBmcUsername:"root",defaultBmcPassword:"factory_password",chassisSerialNumber:$chassis,fallbackDPUSerialNumbers:[$dpu],name:$name,description:"vm NICo local DPF lab",isDpfEnabled:true,hostLifecycleProfile:{disableLockdown:true}}')
+  else
+    request=$(jq -nc --arg site "$site_id" --arg mac "$host_bmc_mac" \
+      --arg chassis "$chassis_serial" --arg dpu "$dpu_serial" --arg name "$machine_name" \
+      '{siteId:$site,bmcMacAddress:$mac,defaultBmcUsername:"root",defaultBmcPassword:"factory_password",chassisSerialNumber:$chassis,fallbackDPUSerialNumbers:[$dpu],name:$name,description:"vm NICo local Multus lab",isDpfEnabled:false,hostLifecycleProfile:{disableLockdown:true}}')
+  fi
   api POST /expected-machine "$request" >/dev/null
 done
 

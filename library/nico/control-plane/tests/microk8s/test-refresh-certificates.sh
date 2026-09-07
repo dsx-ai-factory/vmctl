@@ -16,6 +16,7 @@ new_certificate_dir=$work_dir/new-certs
 command_dir=$work_dir/commands
 command_log=$work_dir/commands.log
 service_state=$work_dir/service-state
+environment_file=$work_dir/environment
 install -d -m 0755 \
   "$certificate_dir" \
   "$refresh_dir" \
@@ -25,6 +26,7 @@ install -d -m 0755 \
 
 printf '%s\n' '#MOREIPS' >"$certificate_dir/csr.conf.template"
 : >"$refresh_dir/build-addresses"
+printf '%s\n' 'NICO_DPF_K8S_API_VIP=192.168.50.250' >"$environment_file"
 
 for certificate in server.crt front-proxy-client.crt; do
   common_name=${certificate%.crt}-old
@@ -39,7 +41,7 @@ done
 
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
   -subj '/CN=nico-control-plane' \
-  -addext 'subjectAltName=DNS:nico-control-plane' \
+  -addext 'subjectAltName=DNS:nico-control-plane,IP:192.168.50.250' \
   -keyout "$work_dir/server-new.key" \
   -out "$new_certificate_dir/server.crt" >/dev/null 2>&1
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
@@ -104,6 +106,7 @@ chmod +x "$command_dir/microk8s" "$command_dir/snap"
 VM_NICO_MICROK8S_COMMAND="$command_dir/microk8s" \
 VM_NICO_SNAP_COMMAND="$command_dir/snap" \
 VM_NICO_IP_COMMAND=true \
+VM_NICO_ENVIRONMENT_FILE="$environment_file" \
 VM_NICO_CERTIFICATE_DIR="$certificate_dir" \
 VM_NICO_CERTIFICATE_REFRESH_DIR="$refresh_dir" \
 VM_NICO_LAST_CERTIFICATE_REFRESH_DIR="$last_refresh_dir" \
@@ -128,3 +131,7 @@ EOF
 cmp "$work_dir/commands.expected" "$command_log"
 test ! -e "$refresh_dir"
 test -d "$last_refresh_dir"
+grep -Fxq 'DNS.6 = nico-control-plane' "$certificate_dir/csr.conf.template"
+grep -Fxq 'IP.3 = 192.168.50.250' "$certificate_dir/csr.conf.template"
+openssl x509 -in "$certificate_dir/server.crt" -noout \
+  -checkip 192.168.50.250 >/dev/null

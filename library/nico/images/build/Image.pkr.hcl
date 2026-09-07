@@ -129,6 +129,16 @@ build {
   }
 
   provisioner "file" {
+    source      = "../build-dpf-services.sh"
+    destination = "/tmp/nico-build-dpf-services"
+  }
+
+  provisioner "file" {
+    source      = "../nico-dpu-agent-dpf-host-flint.patch"
+    destination = "/tmp/nico-dpu-agent-dpf-host-flint.patch"
+  }
+
+  provisioner "file" {
     source      = "../arm64-services.Dockerfile"
     destination = "/tmp/arm64-services.Dockerfile"
   }

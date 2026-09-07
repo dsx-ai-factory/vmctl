@@ -234,7 +234,13 @@ for contract in \
   printf '  missing requirement: %s\n' "$contract" >&2
   exit 1
 done
-for image in ubuntu-26.04-amd64 ubuntu-26.04-arm64 vmctl-dev bmc dhcp dpu nat nico-deps nico-images nico pxe; do
+for image in \
+    ubuntu-26.04-amd64 ubuntu-26.04-arm64 vmctl-dev \
+    bmc-amd64 bmc-arm64 dhcp dpu nat \
+    nico-deps-amd64 nico-deps-arm64 \
+    nico-images-amd64 nico-images-arm64 \
+    nico-dpf-amd64 nico-dpf-arm64 \
+    nico-pxe-amd64 nico-pxe-arm64 pxe; do
   if grep -Fq -- "          - $image" "$LIBRARY_WORKFLOW"; then
     continue
   fi

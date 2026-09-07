@@ -12,7 +12,7 @@ networks:
 
 vms:
   nico-local-bootstrap:
-    image: library/nico-amd64:latest
+    image: library/nico-pxe-amd64:latest
     nics:
       - network: bmc-admin
         mac: "02:00:00:00:00:01"

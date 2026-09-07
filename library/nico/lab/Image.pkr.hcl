@@ -13,7 +13,7 @@ packer {
 
 locals {
   control_plane_is_aarch64 = var.nico_control_plane_arch == "aarch64"
-  vm_from                  = local.control_plane_is_aarch64 ? "library/nico-arm64:latest" : "library/nico-amd64:latest"
+  vm_from                  = local.control_plane_is_aarch64 ? "library/nico-${var.nico_control_plane_contract}-arm64:latest" : "library/nico-${var.nico_control_plane_contract}-amd64:latest"
 }
 
 variable "nico_control_plane_arch" {
@@ -23,6 +23,25 @@ variable "nico_control_plane_arch" {
     condition     = contains(["x86_64", "aarch64"], var.nico_control_plane_arch)
     error_message = "NICo control-plane architecture must be x86_64 or aarch64."
   }
+}
+
+variable "nico_control_plane_contract" {
+  type    = string
+  default = "pxe"
+  validation {
+    condition     = contains(["dpf", "pxe"], var.nico_control_plane_contract)
+    error_message = "NICo control-plane contract must be dpf or pxe."
+  }
+}
+
+variable "nico_build_memory_mib" {
+  type    = number
+  default = 16384
+}
+
+variable "nico_build_cpus" {
+  type    = number
+  default = 8
 }
 
 variable "vm_ssh_authorized_key" {
@@ -60,8 +79,8 @@ source "qemu" "nico_lab" {
   disk_size            = "220G"
   output_directory     = "output/nico-lab"
   vm_name              = "nico-lab.qcow2"
-  memory               = 16384
-  cpus                 = 8
+  memory               = var.nico_build_memory_mib
+  cpus                 = var.nico_build_cpus
   ssh_username         = "vm"
   ssh_private_key_file = var.vm_ssh_private_key_file
   ssh_timeout          = "45m"
@@ -180,6 +199,36 @@ build {
   }
 
   provisioner "file" {
+    source      = "dpu-kubectl.sh"
+    destination = "/tmp/nico-local-dpu-kubectl"
+  }
+
+  provisioner "file" {
+    source      = "dpf-compatibility-proxy.py"
+    destination = "/tmp/nico-local-dpf-compatibility-proxy"
+  }
+
+  provisioner "file" {
+    source      = "enable-dpf-compatibility.sh"
+    destination = "/tmp/nico-local-enable-dpf-compatibility"
+  }
+
+  provisioner "file" {
+    source      = "nico-local-dpf-compatibility.service"
+    destination = "/tmp/nico-local-dpf-compatibility.service"
+  }
+
+  provisioner "file" {
+    source      = "nico-local-dpf-registry-proxy.service"
+    destination = "/tmp/nico-local-dpf-registry-proxy.service"
+  }
+
+  provisioner "file" {
+    source      = "nico-local-dpf-redfish-proxy@.service"
+    destination = "/tmp/nico-local-dpf-redfish-proxy@.service"
+  }
+
+  provisioner "file" {
     source      = "k8s/networks.yaml"
     destination = "/tmp/nico-local-networks.yaml"
   }
@@ -195,8 +244,18 @@ build {
   }
 
   provisioner "file" {
+    source      = "k8s/pxe-dpf-patch.json"
+    destination = "/tmp/nico-local-pxe-dpf-patch.json"
+  }
+
+  provisioner "file" {
     source      = "k8s/external-services.yaml"
     destination = "/tmp/nico-local-external-services.yaml"
+  }
+
+  provisioner "file" {
+    source      = "k8s/dpf-bfb-registry-service.yaml"
+    destination = "/tmp/nico-local-dpf-bfb-registry-service.yaml"
   }
 
   provisioner "file" {
@@ -243,8 +302,8 @@ build {
 locals {
   vm_format     = "qcow2"
   vm_arch       = var.nico_control_plane_arch
-  vm_cpus       = "8"
-  vm_memory_mib = "16384"
+  vm_cpus       = "${var.nico_build_cpus}"
+  vm_memory_mib = "${var.nico_build_memory_mib}"
   vm_ssh_user   = "vm"
   vm_probes     = jsonencode({ version = 1, readiness = { provider = "ssh", timeout = "30s", user = "vm", command = ["sh", "-ceu", "ip -d link show dev nico-vm-admin | grep -q ' bridge '; ip -d link show dev nico-vm-fabric | grep -q ' bridge '; test -d /var/lib/vm/nico-last-cert-refresh; test ! -d /var/lib/vm/nico-cert-refresh; /snap/bin/microk8s status --wait-ready >/dev/null; test \"$(/snap/bin/microk8s kubectl get nodes -o name)\" = node/nico-control-plane; /snap/bin/microk8s kubectl rollout status deployment/nico-api -n nico-system --timeout=10s >/dev/null; /snap/bin/microk8s kubectl rollout status deployment/nico-rest-api -n nico-rest --timeout=10s >/dev/null; sudo /usr/local/libexec/nico-local-check-published-services >/dev/null"], attempts = 100, interval = "20s" } })
 }

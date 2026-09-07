@@ -208,7 +208,7 @@ pxe_image=$(kube get deployment nico-pxe -n nico-system \
 pxe_patch=$(jq -c --arg image "$PXE_ARTIFACT_IMAGE" --arg pxe_image "$pxe_image" \
   --arg host_arch "$NICO_LOCAL_HOST_ARCH" \
   '.spec.template.spec.initContainers[0].image = $image |
-   (.spec.template.spec.initContainers[] | select(.name == "nico-local-pxe-artifacts") | .env[] | select(.name == "NICO_LOCAL_HOST_ARCH") | .value) = $host_arch |
+   (.spec.template.spec.initContainers[] | select(.name == "nico-local-pxe-artifacts") | .env[]? | select(.name == "NICO_LOCAL_HOST_ARCH") | .value) = $host_arch |
    (.spec.template.spec.containers[] | select(.name == "nico-local-tftp") | .image) = $image |
    (.spec.template.spec.containers[] | select(.name == "nico-local-pxe-http-80") | .image) = $pxe_image' \
   "$example_dir/k8s/pxe-patch.json")

@@ -12,6 +12,14 @@ host/DPU links prevent a host from bypassing its paired DPU, while the
 control-plane VM attaches NICo to the shared admin and fabric networks through
 guest-local Multus bridges.
 
+The sibling [`examples/nico-local-dpf`](../examples/nico-local-dpf) keeps the
+same virtual hardware boundary but uses DPF for DPU lifecycle and service
+scheduling. Provisioning mode is encoded by two immutable library artifacts:
+the architecture-native `library/nico-dpf-*` images install DPF, while the
+`library/nico-pxe-*` images install the explicit `--skip-dpf` path used by
+`nico-local`. Each pair shares its matching `library/nico-images-*` payload
+layer; none accepts a `USE_DPF` build or runtime switch.
+
 This accepted example favors a reproducible single-workstation deployment:
 x86_64 roles use KVM and arm64 DPU roles use TCG. It therefore demonstrates lab
 composition, not the performance-oriented heterogeneous-host path in the
@@ -69,17 +77,20 @@ snapshot and bootstrap CA; it is not a substitute for Scout's
 `DiscoveryCompleted` transition.
 
 The NICo images are grouped under `library/nico/`. The amd64 recipes are
-`deps/`, `images/`, and `control-plane/`; the corresponding ARM64 recipes are
-`deps-arm64/`, `images-arm64/`, and `control-plane-arm64/`. They produce
-architecture-suffixed `library/nico-deps-*`, `library/nico-images-*`, and
-`library/nico-*` images. They initialize MicroK8s, fetch one
+`deps/`, `images/`, `control-plane/`, and `pxe/`; the corresponding ARM64
+recipes are `deps-arm64/`, `images-arm64/`, `control-plane-dpf-arm64/`, and
+`control-plane-arm64/`. They produce architecture-suffixed
+`library/nico-deps-*` and `library/nico-images-*` layers. The fixed
+control-plane contracts are the architecture-native
+`library/nico-dpf-{amd64,arm64}` and
+`library/nico-pxe-{amd64,arm64}` images. They initialize MicroK8s, fetch one
 selected upstream NICo tag or full commit, resolve and record its exact commit,
 build it, and deploy the retained payload into MicroK8s during image
 construction. The default NICo version matches the upstream revision used by
 the patched `bmc-mock`; alternate versions do not move that independently
-integrity-checked mock pin. Those three images are catalog-owned and can be
-published manually under their explicit `latest` tags. The fourth `lab/`
-recipe produces the example-owned `nico-local/control-plane:latest` tag; it
+integrity-checked mock pin. Those four images are catalog-owned and can be
+published manually under their explicit `latest` tags. The `lab/` recipe
+produces the example-owned `nico-local/control-plane:latest` tag; it
 deliberately sits outside catalog discovery and is not offered by the manual
 publication workflow. It contains the patched BMC mock, static PXE payload,
 and lab integration.

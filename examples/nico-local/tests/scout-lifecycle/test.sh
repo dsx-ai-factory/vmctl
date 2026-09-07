@@ -249,7 +249,9 @@ SCRIPT
 chmod 0755 "$fixture/bin/kubectl"
 export KUBECTL_CALLS_FILE="$fixture/kubectl-calls"
 export PUBLISHED_ROOT_FILE="$fixture/published-root"
+printf '%s\n' pxe >"$fixture/provisioning-mode"
 KUBECTL_BIN="$fixture/bin/kubectl" KUBECONFIG="$fixture/kubeconfig" \
+  NICO_LOCAL_PROVISIONING_MODE_FILE="$fixture/provisioning-mode" \
   sh "$SITE_ROOT_PUBLISHER" >/dev/null
 grep -Fqx 'current published root CA' "$PUBLISHED_ROOT_FILE"
 grep -Fq -- '--kubeconfig' "$KUBECTL_CALLS_FILE"

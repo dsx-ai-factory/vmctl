@@ -26,6 +26,15 @@ reclaim_build_space() {
 
 cloud-init status --wait
 /snap/bin/microk8s status --wait-ready
+if [[ "$image_arch" == amd64 ]]; then
+  systemctl restart systemd-binfmt.service
+  if [[ ! -r /proc/sys/fs/binfmt_misc/qemu-aarch64 ]] ||
+     ! grep -Fqx enabled /proc/sys/fs/binfmt_misc/qemu-aarch64; then
+    echo "ARM64 binfmt support is unavailable in the NICo image builder" >&2
+    echo "  expected registration: /proc/sys/fs/binfmt_misc/qemu-aarch64" >&2
+    exit 1
+  fi
+fi
 systemctl enable --now docker.service
 /usr/local/libexec/vm-nico-wait-registry
 
@@ -130,8 +139,11 @@ for image in "${rest_images[@]}"; do
 done
 
 install -m 0755 /tmp/nico-build-arm64 \
-  /tmp/nico-build-dhcp-server /tmp/nico-build-dpu-agent \
+  /tmp/nico-build-dhcp-server /tmp/nico-build-dpf-services \
+  /tmp/nico-build-dpu-agent \
   /usr/local/libexec/
+install -m 0644 /tmp/nico-dpu-agent-dpf-host-flint.patch \
+  /usr/local/libexec/nico-dpu-agent-dpf-host-flint.patch
 if [[ "$image_arch" == amd64 ]]; then
   install -m 0755 /tmp/nico-build-x86-pxe /usr/local/libexec/
 fi
@@ -147,6 +159,9 @@ NICO_DHCP_SERVER_BUILD_IMAGE="$registry/forge-dhcp-server:$NICO_IMAGE_TAG" \
   /usr/local/libexec/nico-build-dhcp-server "$source_dir"
 NICO_DPU_AGENT_BUILD_IMAGE="$registry/forge-dpu-agent:$NICO_IMAGE_TAG" \
   /usr/local/libexec/nico-build-dpu-agent "$source_dir"
+NICO_DPF_BUILD_REGISTRY="$registry" \
+NICO_DPF_BUILD_IMAGE_TAG="$NICO_IMAGE_TAG" \
+  /usr/local/libexec/nico-build-dpf-services "$source_dir"
 docker buildx build --platform "linux/$image_arch" --push \
   --tag "$registry/nico-unbound:$NICO_IMAGE_TAG" \
   - < /tmp/nico-unbound.Dockerfile
@@ -187,6 +202,9 @@ rm -rf \
   "$source_dir"/target-* \
   "$HOME/.cargo/git" \
   "$HOME/.cargo/registry"
+rm -f \
+  /tmp/nico-build-dpf-services \
+  /tmp/nico-dpu-agent-dpf-host-flint.patch
 apt-get clean
 rm -rf /var/lib/apt/lists/*
 reclaim_build_space

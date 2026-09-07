@@ -50,11 +50,19 @@ images:
     source: nico/images-arm64/build
     parent: nico-deps-arm64
     test: nico/images-arm64/payloads
-  nico-amd64:
+  nico-dpf-amd64:
     source: nico/control-plane/build
     parent: nico-images-amd64
     test: nico/microk8s
-  nico-arm64:
+  nico-dpf-arm64:
+    source: nico/control-plane-dpf-arm64/build
+    parent: nico-images-arm64
+    test: nico/arm64/dpf-microk8s
+  nico-pxe-amd64:
+    source: nico/pxe/build
+    parent: nico-images-amd64
+    test: nico/pxe-microk8s
+  nico-pxe-arm64:
     source: nico/control-plane-arm64/build
     parent: nico-images-arm64
     test: nico/arm64/microk8s
@@ -153,10 +161,16 @@ tests:
     images: [nat]
   nico/microk8s:
     source: nico/control-plane/tests/microk8s
-    images: [nico-amd64]
+    images: [nico-dpf-amd64]
+  nico/arm64/dpf-microk8s:
+    source: nico/control-plane-dpf-arm64/tests/microk8s
+    images: [nico-dpf-arm64]
+  nico/pxe-microk8s:
+    source: nico/pxe/tests/microk8s
+    images: [nico-pxe-amd64]
   nico/arm64/microk8s:
     source: nico/control-plane-arm64/tests/microk8s
-    images: [nico-arm64]
+    images: [nico-pxe-arm64]
   nico/deps/toolchain:
     source: nico/deps/tests/toolchain
     images: [nico-deps-amd64]

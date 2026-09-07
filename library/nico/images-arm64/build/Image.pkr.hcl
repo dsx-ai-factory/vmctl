@@ -18,7 +18,9 @@ locals {
     "nico/images/arm64-services.Dockerfile",
     "nico/images/build-arm64-nico.sh",
     "nico/images/build-dhcp-server.sh",
+    "nico/images/build-dpf-services.sh",
     "nico/images/build-dpu-agent.sh",
+    "nico/images/nico-dpu-agent-dpf-host-flint.patch",
     "nico/images/provision.sh",
     "nico/images/unbound.Dockerfile",
   ]
@@ -147,6 +149,16 @@ build {
   provisioner "file" {
     source      = "../../images/build-dpu-agent.sh"
     destination = "/tmp/nico-build-dpu-agent"
+  }
+
+  provisioner "file" {
+    source      = "../../images/build-dpf-services.sh"
+    destination = "/tmp/nico-build-dpf-services"
+  }
+
+  provisioner "file" {
+    source      = "../../images/nico-dpu-agent-dpf-host-flint.patch"
+    destination = "/tmp/nico-dpu-agent-dpf-host-flint.patch"
   }
 
   provisioner "file" {

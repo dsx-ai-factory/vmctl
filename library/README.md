@@ -40,10 +40,13 @@ install that shared runtime payload.
 
 The NICo graph publishes amd64 and arm64 variants of
 `library/nico-deps-<architecture>:latest`,
-`library/nico-images-<architecture>:latest`, and
-`library/nico-<architecture>:latest` as separate artifacts,
-so consumers may select a build-stage or fully deployed layer without
-rebuilding it. `nico-local/control-plane:latest` is an example-owned derivation, not a
+`library/nico-images-<architecture>:latest`, and explicit control-plane
+contracts. `library/nico-dpf-amd64` and `library/nico-dpf-arm64` are the
+architecture-native DPF-backed control planes;
+`library/nico-pxe-amd64` and `library/nico-pxe-arm64` are their `--skip-dpf`
+siblings. Consumers therefore select both an
+architecture and an immutable provisioning contract rather than a build flag.
+`nico-local/control-plane:latest` is an example-owned derivation, not a
 catalog image: its recipe intentionally does not live beneath a literal
 `build/` directory, and the manual publication workflow does not offer it.
 
@@ -121,9 +124,10 @@ these VM environment values on first boot and reapply them on later boots:
 | `library/dpu` | None | Supplies the ARM64 NICo DPU guest layer: workload prerequisites, agent launcher units, writable HBN layout, and the compiled NVUE/flint QEMU shims. |
 | `library/nat` | `NAT_CIDR` | Configures a static internal interface, exposes a forwarding resolver on that address, and masquerades through the DHCP-configured uplink. |
 | `library/nico-deps-amd64`, `library/nico-deps-arm64` | None; build-stage image | Install and initialize native MicroK8s, its registry and required addons, and the NICo build/runtime toolchain. |
-| `library/nico-images-amd64`, `library/nico-images-arm64` | None; build-stage image | Clone NICo, build native upstream Core, REST, DNS, and Keycloak payloads plus the ARM64 DPU payloads and x86 PXE bundle, and retain them in the embedded registry. |
-| `library/nico-amd64`, `library/nico-arm64` | `NICO_ADMIN_MAC`, `NICO_FABRIC_MAC`, `NICO_ADMIN_ADDRESS` | Deploy the complete architecture-native single-node NICo stack from the matching `library/nico-images-*` image. The current supported address is `192.168.49.250/24`; `NICO_NETWORK_MTU` defaults to 1500, which is also the current deployed topology's supported MTU. |
-| `nico-local/control-plane` (example-only) | Same as `library/nico-*` | Adds the patched BMC mock, static PXE tooling and boot artifacts, and NICo-local integration on top of the clean control plane. The running example streams its site-specific DPU payload into this VM, so that payload and its CA are not captured in the control-plane image. It is built explicitly by the example and is not offered by the manual publication workflow. |
+| `library/nico-images-amd64`, `library/nico-images-arm64` | None; build-stage image | Clone NICo and build native upstream Core, REST, DNS, Keycloak, and DPF service payloads and charts plus the ARM64 DPU payloads. The AMD64 variant also builds the x86 PXE bundle. |
+| `library/nico-dpf-amd64`, `library/nico-dpf-arm64` | `NICO_ADMIN_MAC`, `NICO_FABRIC_MAC`, `NICO_ADMIN_ADDRESS` | Deploy complete architecture-native DPF-backed single-node NICo stacks from the matching `library/nico-images-*` parent. The current supported address is `192.168.49.250/24`; `NICO_NETWORK_MTU` defaults to 1500, which is also the current deployed topology's supported MTU. |
+| `library/nico-pxe-amd64`, `library/nico-pxe-arm64` | Same as `library/nico-dpf-*` | Deploy architecture-native single-node NICo stacks with `--skip-dpf` for PXE-managed DPU provisioning. |
+| `nico-local/control-plane` (example-only) | Same as its selected NICo parent | Adds the patched BMC mock, static PXE tooling and boot artifacts, and NICo-local integration on top of a fixed control-plane image. The running PXE example streams its site-specific DPU payload into this VM, so that payload and its CA are not captured in the control-plane image. It is built explicitly by the examples and is not offered by the manual publication workflow. |
 | `library/pxe` | `PXE_CIDR` | Configures a static service interface and renders matching iPXE/autoinstall URLs. |
 | `library/vmctl-dev` | None | Provides the current `vm` build on a doctor-verified, nested-KVM-ready 220 GiB host with Go, `just`, and `ripgrep`. |
 
@@ -177,11 +181,12 @@ export/import or registry workflow when another host needs an image. DHCP,
 NAT, and PXE select the amd64 root. BMC and NICo publish both amd64 and arm64
 variants, while the arm64 root is also the parent of `library/dpu`.
 
-The NICo recipes are grouped under `library/nico/`. The published control-plane
-chain has four qcow layers: the Ubuntu root followed by the `deps/`, `images/`,
-and `control-plane/` derivations. The example-only `lab/` derivation adds a
-fifth qcow layer. OCI transport chunking is independent of these qcow backing
-layers and may produce a different number of OCI blobs.
+The NICo recipes are grouped under `library/nico/`. Each published
+control-plane chain has four qcow layers: the Ubuntu root followed by the
+`deps/` and `images/` derivations, then either `control-plane/` for DPF or
+`pxe/` for PXE. The example-only `lab/` derivation adds a fifth qcow layer.
+OCI transport chunking is independent of these qcow backing layers and may
+produce a different number of OCI blobs.
 
 `deps/` and `deps-arm64/` produce the architecture-suffixed
 `library/nico-deps-*` images and initialize MicroK8s and the build toolchain.
@@ -191,14 +196,18 @@ snap and cluster are created in that layer.
 `images/` and `images-arm64/` produce `library/nico-images-*`, fetch one exact upstream commit and
 performs the expensive image builds once, stores every required payload in the
 embedded registry, and retains the ARM64 Scout binary and pinned source
-revision. The two control-plane recipes produce `library/nico-*`, apply the single-node
-prerequisite configuration, and deploys the complete stack during image
-construction. These first three derivations contain no behavioral DPU or
-patched BMC payload. `lab/` produces the local `nico-local/control-plane` tag
-and adds the static example artifacts. The example streams its flattened DPU
-image into the running control plane, where it is published as the final PXE
-artifact layer. The control-plane image therefore does not capture the
-site-specific DPU disk or its CA. The example does not clone NICo or build its
+revision. `control-plane/` and `control-plane-dpf-arm64/` produce the
+architecture-native `library/nico-dpf-*` images, apply the single-node
+prerequisite configuration, and deploy the complete DPF stack during image
+construction. `pxe/` produces `library/nico-pxe-amd64`, while
+`control-plane-arm64/` produces `library/nico-pxe-arm64`; both deploy with
+`--skip-dpf`. These reusable derivations contain no behavioral DPU or patched
+BMC payload. `lab/` produces the local `nico-local/control-plane` tag from the
+parent explicitly selected by its example and adds the static example
+artifacts. The PXE example streams its flattened DPU image into the running
+control plane, where it is published as the final PXE artifact layer. No
+control-plane image therefore captures a site-specific DPU disk or its CA. The
+examples do not clone NICo or rebuild its
 upstream containers.
 
 The final image assigns 8 vCPUs, 16 GiB of memory, and a sparse 220 GiB disk.
@@ -241,7 +250,8 @@ Multus gives selected NICo pods secondary interfaces on the guest-local
 BMC, API, and fabric traffic directly on the same guest-visible L2 networks as
 the modeled systems; no host-side network export is part of this topology.
 
-`library/nico-*` and `nico-local/control-plane` are debug/development images, not
+`library/nico-dpf-*`, `library/nico-pxe-*`, and the example control-plane
+images are debug/development images, not
 production control planes. They retain initialized single-node Vault state and
 its Kubernetes-managed unseal material. The lab also installs known disposable
 BMC, UEFI, factory, and Keycloak client credentials. Keep the images and their
@@ -311,6 +321,7 @@ just test-library bmc/redfish-power
 just test-library nico/deps/toolchain
 just test-library nico/images/payloads
 just test-library nico/microk8s
+just test-library nico/pxe-microk8s
 just test-library network/pxe/services
 just test-library roots/ubuntu-26.04-arm64/boots
 just test-library agents/vmctl/host-ready

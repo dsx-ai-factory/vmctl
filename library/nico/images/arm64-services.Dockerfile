@@ -12,3 +12,14 @@ ENTRYPOINT ["/opt/carbide/forge-dpu-agent"]
 FROM runtime AS dhcp-server
 COPY target-arm64-local/aarch64-unknown-linux-gnu/release/forge-dhcp-server /opt/carbide/forge-dhcp-server
 ENTRYPOINT ["/opt/carbide/forge-dhcp-server"]
+
+FROM runtime AS dpf-runtime
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends busybox ca-certificates \
+    && install -d -m 0755 /busybox \
+    && ln -s /usr/bin/busybox /busybox/sh \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM dpf-runtime AS fmds
+COPY target-arm64-local/aarch64-unknown-linux-gnu/release/carbide-fmds /usr/bin/carbide-fmds
+ENTRYPOINT ["/usr/bin/carbide-fmds"]

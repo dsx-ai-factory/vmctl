@@ -10,7 +10,7 @@ networks:
 
 vms:
   nico:
-    image: library/nico-amd64:latest
+    image: library/nico-dpf-amd64:latest
     nics:
       - network: admin
         mac: "02:00:00:00:90:01"

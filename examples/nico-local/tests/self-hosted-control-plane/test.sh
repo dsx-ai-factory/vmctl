@@ -13,12 +13,15 @@ vm_binary=${VM_BIN:-vm}
 deps_dir=$repo_root/library/nico/deps
 images_dir=$repo_root/library/nico/images
 nico_dir=$repo_root/library/nico/control-plane
+pxe_dir=$repo_root/library/nico/pxe
 lab_dir=$repo_root/library/nico/lab
 deps_recipe=$deps_dir/build/Image.pkr.hcl
 deps_arm64_recipe=$repo_root/library/nico/deps-arm64/build/Image.pkr.hcl
 images_recipe=$images_dir/build/Image.pkr.hcl
 images_arm64_recipe=$repo_root/library/nico/images-arm64/build/Image.pkr.hcl
 nico_recipe=$nico_dir/build/Image.pkr.hcl
+nico_dpf_arm64_recipe=$repo_root/library/nico/control-plane-dpf-arm64/build/Image.pkr.hcl
+pxe_recipe=$pxe_dir/build/Image.pkr.hcl
 nico_arm64_recipe=$repo_root/library/nico/control-plane-arm64/build/Image.pkr.hcl
 lab_recipe=$lab_dir/Image.pkr.hcl
 values_test_dir=$(mktemp -d)
@@ -231,9 +234,22 @@ grep -Fq 'vm_from = "library/ubuntu-26.04-arm64:latest"' "$deps_arm64_recipe"
 grep -Fq 'vm_from = "library/nico-deps-amd64:latest"' "$images_recipe"
 grep -Fq 'vm_from = "library/nico-deps-arm64:latest"' "$images_arm64_recipe"
 grep -Fq 'vm_from = "library/nico-images-amd64:latest"' "$nico_recipe"
+grep -Fq 'vm_from = "library/nico-images-arm64:latest"' "$nico_dpf_arm64_recipe"
 grep -Fq 'vm_from = "library/nico-images-arm64:latest"' "$nico_arm64_recipe"
-grep -Fq '"library/nico-arm64:latest" : "library/nico-amd64:latest"' \
+grep -Fq 'vm_from        = "library/nico-images-amd64:latest"' "$pxe_recipe"
+grep -Fq "NICO_PROVISIONING_MODE='dpf'" "$nico_recipe"
+grep -Fq "NICO_PROVISIONING_MODE='dpf'" "$nico_dpf_arm64_recipe"
+grep -Fq "NICO_PROVISIONING_MODE='pxe'" "$pxe_recipe"
+grep -Fq "NICO_PROVISIONING_MODE='pxe'" "$nico_arm64_recipe"
+grep -Fq '"library/nico-${var.nico_control_plane_contract}-arm64:latest"' \
   "$lab_recipe"
+grep -Fq '"library/nico-${var.nico_control_plane_contract}-amd64:latest"' \
+  "$lab_recipe"
+grep -Fq 'default = "pxe"' "$lab_recipe"
+if rg_matches -n 'variable "use_dpf"|USE_DPF' "$images_recipe" "$lab_recipe"; then
+  printf 'shared NICo payload and lab recipes must not select a provisioning mode\n' >&2
+  exit 1
+fi
 
 grep -Fq 'snap install microk8s' "$deps_dir/first-boot.sh"
 grep -Fq 'serial_device=${VM_NICO_SERIAL_DEVICE:-/dev/console}' \
@@ -267,6 +283,19 @@ grep -Fq 'warning: NICo core image build attempt $attempt failed; retrying' \
 grep -Fq 'ERROR: failed to build NICo core images after 3 attempts' \
   "$images_dir/provision.sh"
 grep -Fq 'NICO_ARCHES="$image_arch"' "$images_dir/provision.sh"
+python3 - "$images_dir/provision.sh" <<'PY'
+from pathlib import Path
+import sys
+
+script = Path(sys.argv[1]).read_text()
+guarded_binfmt = '''if [[ "$image_arch" == amd64 ]]; then
+  systemctl restart systemd-binfmt.service
+  if [[ ! -r /proc/sys/fs/binfmt_misc/qemu-aarch64 ]] ||
+     ! grep -Fqx enabled /proc/sys/fs/binfmt_misc/qemu-aarch64; then
+'''
+if guarded_binfmt not in script:
+    raise SystemExit("ARM64-native NICo image builds still require qemu-aarch64 binfmt")
+PY
 grep -Fq 'make -C "$source_dir/rest-api" docker-build' "$images_dir/provision.sh"
 grep -Fq 'DOCKER_ARCHES="$image_arch"' "$images_dir/provision.sh"
 grep -Fq 'REST_IMAGES="$image"' "$images_dir/provision.sh"
@@ -277,6 +306,10 @@ if grep -Fq 'build-x86-pxe.sh' "$images_arm64_recipe"; then
   printf 'ARM64 NICo payload image still includes the x86 PXE builder\n' >&2
   exit 1
 fi
+grep -Fq 'source      = "../../images/build-dpf-services.sh"' \
+  "$images_arm64_recipe"
+grep -Fq 'source      = "../../images/nico-dpu-agent-dpf-host-flint.patch"' \
+  "$images_arm64_recipe"
 grep -Fq '/usr/local/libexec/nico-build-x86-pxe "$source_dir"' \
   "$images_dir/provision.sh"
 grep -Fq 'if [[ "$image_arch" == amd64 ]]; then' \
@@ -647,7 +680,7 @@ done
 for image_file in \
   "$deps_recipe" "$deps_arm64_recipe" \
   "$images_recipe" "$images_arm64_recipe" \
-  "$nico_recipe" "$nico_arm64_recipe" "$lab_recipe"; do
+  "$nico_recipe" "$pxe_recipe" "$nico_arm64_recipe" "$lab_recipe"; do
   grep -Fq 'disk_discard         = "unmap"' "$image_file"
   grep -Fq 'disk_detect_zeroes   = "unmap"' "$image_file"
 done
@@ -660,7 +693,8 @@ for image_file in "$deps_arm64_recipe" "$images_arm64_recipe" "$nico_arm64_recip
 done
 
 grep -Fq 'image: nico-local/control-plane:latest' "$example_dir/vm.yaml"
-grep -Fq 'image: library/nico-amd64:latest' "$example_dir/nico-bootstrap.vm.yaml"
+grep -Fq 'image: library/nico-pxe-amd64:latest' \
+  "$example_dir/nico-bootstrap.vm.yaml"
 grep -Fq 'image: nico-local/dpu' "$example_dir/vm.yaml"
 grep -Fq 'image: nico-local/bmc' "$example_dir/vm.yaml"
 test "$(grep -Fc 'image: nico-local/host' "$example_dir/vm.yaml")" -eq 3
@@ -760,6 +794,10 @@ grep -Fq 'nico-local/dpu-os --output - |' "$example_dir/enroll.sh"
 grep -Fq 'sudo /usr/local/libexec/nico-local-publish-dpu-image -' \
   "$example_dir/enroll.sh"
 grep -Fq -- '-t nico-local/control-plane:latest "$repo_root/library/nico/lab"' \
+  "$example_dir/prepare.sh"
+grep -Fq 'PKR_VAR_nico_control_plane_contract=pxe \' \
+  "$example_dir/prepare.sh"
+grep -Fq -- '-t "library/nico-pxe-${NICO_LOCAL_IMAGE_ARCH}:latest" \' \
   "$example_dir/prepare.sh"
 if rg_matches -n 'dpu_export|PKR_VAR_nico_dpu_image' \
     "$example_dir/prepare.sh" "$example_dir/enroll.sh"; then
@@ -1114,13 +1152,11 @@ if invalid_version_output=$("$example_dir/prepare.sh" invalid/version 2>&1); the
 fi
 [[ "$invalid_version_output" == \
   'NICo version must be a tag name or full lowercase commit SHA' ]]
-if reuse_version_output=$(NICO_LOCAL_REUSE_IMAGES=true \
-    "$example_dir/prepare.sh" v2.0.2 2>&1); then
-  printf 'NICo-local silently ignored a version while reusing images\n' >&2
+if rg_matches -n 'NICO_LOCAL_REUSE_IMAGES|reuse_images' \
+    "$example_dir/prepare.sh" "$example_dir/README.md"; then
+  printf 'NICo-local must delegate image reuse decisions to vm\n' >&2
   exit 1
 fi
-[[ "$reuse_version_output" == \
-  'an explicit NICo version cannot be used with NICO_LOCAL_REUSE_IMAGES=true' ]]
 if grep -Fq 'docker ' "$example_dir/prepare.sh"; then
   printf 'NICo-local orchestration must not invoke host Docker\n' >&2
   exit 1
@@ -1269,6 +1305,7 @@ NICO_SITE_SSH_VIP=172.20.49.202 \
 NICO_SITE_NTP_VIPS=172.20.49.203,172.20.49.204,172.20.49.205 \
 NICO_SITE_UNBOUND_VIP=172.20.49.206 \
 NICO_SITE_UPSTREAM_DNS=9.9.9.9 \
+NICO_PROVISIONING_MODE=pxe \
 python3 "$nico_dir/prepare-core-values.py" \
   "$test_dir/testdata/nico-core-blank.yaml" \
   "$values_test_dir/nico-core.yaml" \
@@ -1321,6 +1358,7 @@ printf '%s\n' \
 printf '%s\n' registry.example.test/nico \
   >"$topology_test_dir/image-registry"
 printf '%s\n' test-tag >"$topology_test_dir/image-tag"
+printf '%s\n' pxe >"$topology_test_dir/provisioning-mode"
 
 prerequisite_test_dir=$values_test_dir/prerequisite-retry
 mkdir -p "$prerequisite_test_dir"
@@ -1348,7 +1386,7 @@ VM_NICO_PREREQUISITE_SETUP_RETRY_SECONDS=0 \
   bash "$nico_dir/install-prerequisites.sh" \
   "$prerequisite_test_dir/setup.sh" \
   "$prerequisite_test_dir/nico-core-values.yaml" \
-  "$prerequisite_test_dir/metallb-config.yaml" \
+  "$prerequisite_test_dir/metallb-config.yaml" pxe \
   2>"$prerequisite_test_dir/install.stderr"
 test "$(cat "$prerequisite_test_dir/attempt")" = 2
 [[ $(wc -l <"$prerequisite_test_dir/setup.log") -eq 2 ]]
@@ -1361,6 +1399,26 @@ grep -Fq -- \
 grep -Fq \
   'warning: NICo prerequisite setup failed (attempt 1/3); retrying in 0s' \
   "$prerequisite_test_dir/install.stderr"
+
+rm -f \
+  "$prerequisite_test_dir/attempt" \
+  "$prerequisite_test_dir/setup.log" \
+  "$prerequisite_test_dir/install.stderr"
+VM_NICO_PREREQUISITE_TEST_ATTEMPT_FILE="$prerequisite_test_dir/attempt" \
+VM_NICO_PREREQUISITE_TEST_LOG="$prerequisite_test_dir/setup.log" \
+VM_NICO_PREREQUISITE_TEST_SUCCEED_ON_ATTEMPT=1 \
+VM_NICO_PREREQUISITE_SETUP_ATTEMPTS=1 \
+VM_NICO_PREREQUISITE_SETUP_RETRY_SECONDS=0 \
+  bash "$nico_dir/install-prerequisites.sh" \
+  "$prerequisite_test_dir/setup.sh" \
+  "$prerequisite_test_dir/nico-core-values.yaml" \
+  "$prerequisite_test_dir/metallb-config.yaml" dpf \
+  2>"$prerequisite_test_dir/install.stderr"
+grep -Fq -- '-y --core-values' "$prerequisite_test_dir/setup.log"
+if grep -Fq -- '--skip-dpf' "$prerequisite_test_dir/setup.log"; then
+  printf 'DPF prerequisite setup unexpectedly disabled DPF\n' >&2
+  exit 1
+fi
 
 cat >"$topology_test_dir/microk8s" <<'SCRIPT'
 #!/bin/sh
@@ -1381,6 +1439,17 @@ case "$*" in
   *"kubectl get deployment/nico-api -n nico-system -o jsonpath="*)
     printf '1'
     ;;
+  *"kubectl get pod -n nico-system -l app.kubernetes.io/component=api,app.kubernetes.io/name=nico-api,pod-template-hash -o name"*)
+    attempt=0
+    if [ -f "$VM_NICO_TOPOLOGY_API_DELETE_ATTEMPT_FILE" ]; then
+      read -r attempt <"$VM_NICO_TOPOLOGY_API_DELETE_ATTEMPT_FILE"
+    fi
+    attempt=$((attempt + 1))
+    printf '%s\n' "$attempt" >"$VM_NICO_TOPOLOGY_API_DELETE_ATTEMPT_FILE"
+    if [ "$attempt" -eq 1 ]; then
+      exit 1
+    fi
+    ;;
 esac
 SCRIPT
 chmod +x "$topology_test_dir/microk8s"
@@ -1392,12 +1461,16 @@ VM_NICO_SOURCE_DIR="$topology_test_dir/source" \
 VM_NICO_TOPOLOGY_RUNTIME_DIR="$topology_test_dir/runtime" \
 VM_NICO_IMAGE_REGISTRY_FILE="$topology_test_dir/image-registry" \
 VM_NICO_IMAGE_TAG_FILE="$topology_test_dir/image-tag" \
+VM_NICO_PROVISIONING_MODE_FILE="$topology_test_dir/provisioning-mode" \
 VM_NICO_CONTROL_PLANE_ARCHITECTURE=arm64 \
 VM_NICO_TOPOLOGY_TEST_LOG="$topology_test_dir/microk8s.log" \
 VM_NICO_TOPOLOGY_HELM_ATTEMPT_FILE="$topology_test_dir/helm-attempt" \
+VM_NICO_TOPOLOGY_API_DELETE_ATTEMPT_FILE="$topology_test_dir/api-delete-attempt" \
 VM_NICO_TOPOLOGY_HELM_SUCCEED_ON_ATTEMPT=2 \
 VM_NICO_HELM_UPGRADE_ATTEMPTS=3 \
 VM_NICO_HELM_UPGRADE_RETRY_SECONDS=0 \
+VM_NICO_API_DELETE_ATTEMPTS=3 \
+VM_NICO_API_DELETE_RETRY_SECONDS=0 \
   "$nico_dir/configure-topology.sh" \
   2>"$topology_test_dir/configure.stderr"
 grep -Fq 'prefix = "172.30.49.0/24"' \
@@ -1418,8 +1491,19 @@ grep -Fq \
 grep -Fq 'kubectl scale deployment/nico-api -n nico-system --replicas=0' \
   "$topology_test_dir/microk8s.log"
 grep -Fq \
-  'kubectl delete pod -n nico-system -l app.kubernetes.io/component=api,app.kubernetes.io/name=nico-api,pod-template-hash --grace-period=30 --wait=true --timeout=10m' \
+  'kubectl delete pod -n nico-system -l app.kubernetes.io/component=api,app.kubernetes.io/name=nico-api,pod-template-hash --grace-period=30 --wait=false' \
   "$topology_test_dir/microk8s.log"
+grep -Fq \
+  'warning: nico-api pod deletion status is unavailable (attempt 1/3); retrying in 0s' \
+  "$topology_test_dir/configure.stderr"
+[[ $(grep -Fc \
+  'kubectl get pod -n nico-system -l app.kubernetes.io/component=api,app.kubernetes.io/name=nico-api,pod-template-hash -o name' \
+  "$topology_test_dir/microk8s.log") -eq 2 ]]
+if grep -Fq 'kubectl wait --for=delete pod' \
+    "$topology_test_dir/microk8s.log"; then
+  printf 'topology configuration must poll through MicroK8s API restarts\n' >&2
+  exit 1
+fi
 grep -Fq 'kubectl scale deployment/nico-api -n nico-system --replicas=1' \
   "$topology_test_dir/microk8s.log"
 grep -Fq \
@@ -1441,6 +1525,7 @@ VM_NICO_SOURCE_DIR="$topology_test_dir/source" \
 VM_NICO_TOPOLOGY_RUNTIME_DIR="$topology_test_dir/runtime" \
 VM_NICO_IMAGE_REGISTRY_FILE="$topology_test_dir/image-registry" \
 VM_NICO_IMAGE_TAG_FILE="$topology_test_dir/image-tag" \
+VM_NICO_PROVISIONING_MODE_FILE="$topology_test_dir/provisioning-mode" \
 VM_NICO_CONTROL_PLANE_ARCHITECTURE=arm64 \
 VM_NICO_TOPOLOGY_TEST_LOG="$topology_test_dir/microk8s.log" \
 VM_NICO_TOPOLOGY_HELM_ATTEMPT_FILE="$topology_test_dir/helm-attempt" \

@@ -5,6 +5,7 @@
 set -euo pipefail
 
 source_dir=/opt/nico
+provisioning_mode_file=/usr/share/nico/provisioning-mode
 
 case "$(uname -m)" in
   x86_64) include_x86_pxe=true ;;
@@ -13,6 +14,11 @@ case "$(uname -m)" in
 esac
 
 cloud-init status --wait
+provisioning_mode=$(cat "$provisioning_mode_file")
+case "$provisioning_mode" in
+  dpf|pxe) ;;
+  *) echo "NICo image provisioning mode must be dpf or pxe" >&2; exit 1 ;;
+esac
 /snap/bin/microk8s status --wait-ready
 /snap/bin/microk8s kubectl rollout status \
   deployment/nico-api -n nico-system --timeout=15m
@@ -104,16 +110,47 @@ install -m 0755 /tmp/nico-local-first-boot \
   /usr/local/libexec/vm-first-boot
 install -m 0755 /tmp/nico-local-publish-site-root \
   /usr/share/nico-local/publish-site-root.sh
+if [[ "$provisioning_mode" == dpf ]]; then
+  install -m 0755 /tmp/nico-local-dpu-kubectl \
+    /usr/local/libexec/nico-local-dpu-kubectl
+  install -m 0755 /tmp/nico-local-dpf-compatibility-proxy \
+    /usr/local/libexec/nico-local-dpf-compatibility-proxy
+  install -m 0755 /tmp/nico-local-enable-dpf-compatibility \
+    /usr/local/libexec/nico-local-enable-dpf-compatibility
+  install -m 0644 /tmp/nico-local-dpf-compatibility.service \
+    /etc/systemd/system/nico-local-dpf-compatibility.service
+  install -m 0644 /tmp/nico-local-dpf-registry-proxy.service \
+    /etc/systemd/system/nico-local-dpf-registry-proxy.service
+  install -m 0644 /tmp/nico-local-dpf-redfish-proxy@.service \
+    /etc/systemd/system/nico-local-dpf-redfish-proxy@.service
+  systemctl daemon-reload
+fi
 install -m 0755 /tmp/nico-local-check-published-services \
   /usr/local/libexec/nico-local-check-published-services
 install -m 0644 /tmp/nico-local-networks.yaml \
   /usr/share/nico-local/k8s/networks.yaml
 install -m 0644 /tmp/nico-local-dhcp-relay.yaml \
   /usr/share/nico-local/k8s/dhcp-relay.yaml
-install -m 0644 /tmp/nico-local-pxe-patch.json \
+pxe_patch=/tmp/nico-local-pxe-patch.json
+if [[ "$provisioning_mode" == dpf ]]; then
+  pxe_patch=/tmp/nico-local-pxe-dpf-patch.json
+fi
+install -m 0644 "$pxe_patch" \
   /usr/share/nico-local/k8s/pxe-patch.json
 install -m 0644 /tmp/nico-local-external-services.yaml \
   /usr/share/nico-local/k8s/external-services.yaml
+install -m 0644 /tmp/nico-local-dpf-bfb-registry-service.yaml \
+  /usr/share/nico-local/k8s/dpf-bfb-registry-service.yaml
 
 /snap/bin/microk8s kubectl apply \
   -f /usr/share/nico-local/k8s/external-services.yaml >/dev/null
+
+rm -f \
+  /tmp/nico-local-dpf-compatibility-proxy \
+  /tmp/nico-local-dpf-compatibility.service \
+  /tmp/nico-local-dpu-kubectl \
+  /tmp/nico-local-dpf-bfb-registry-service.yaml \
+  /tmp/nico-local-enable-dpf-compatibility \
+  /tmp/nico-local-dpf-redfish-proxy@.service \
+  /tmp/nico-local-dpf-registry-proxy.service \
+  /tmp/nico-local-pxe-dpf-patch.json

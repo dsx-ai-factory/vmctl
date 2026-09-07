@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+[Unit]
+Description=NICo DPU discovery Scout (QEMU lab)
+After=network-online.target nico-hardware-shim.service
+Requires=nico-hardware-shim.service
+Before=vm-nico-dhcp-server.service vm-nico-dpu-agent.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/vm/environment
+ExecStartPre=/usr/local/libexec/prepare-nico-dpu-containers
+ExecStart=/usr/local/libexec/run-nico-dpu-scout
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -67,6 +67,18 @@ def required_ip_range(name: str) -> tuple[str, str]:
     return start, end
 
 
+def required_registry(name: str, *, oci: bool = False) -> str:
+    value = os.environ.get(name, "").rstrip("/")
+    prefix = "oci://" if oci else ""
+    candidate = value.removeprefix(prefix)
+    if not value.startswith(prefix) or not re.fullmatch(
+        r"[A-Za-z0-9][A-Za-z0-9._:-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)+",
+        candidate,
+    ):
+        raise ValueError(f"{name} must be a valid {'OCI ' if oci else ''}registry path")
+    return value
+
+
 def main() -> None:
     if len(sys.argv) != 6:
         raise ValueError(
@@ -109,6 +121,13 @@ def main() -> None:
     upstream_dns = required_ip("NICO_SITE_UPSTREAM_DNS")
     required_ip_range("NICO_SITE_METALLB_INTERNAL_RANGE")
     required_ip_range("NICO_SITE_METALLB_EXTERNAL_RANGE")
+    provisioning_mode = os.environ.get("NICO_PROVISIONING_MODE", "pxe")
+    if provisioning_mode not in {"dpf", "pxe"}:
+        raise ValueError("NICO_PROVISIONING_MODE must be dpf or pxe")
+    use_dpf = provisioning_mode == "dpf"
+    if use_dpf:
+        dpf_helm_repository = required_registry("NICO_DPF_HELM_REPOSITORY", oci=True)
+        dpf_service_registry = required_registry("NICO_DPF_SERVICE_REGISTRY")
     contents = source.read_text(encoding="utf-8")
 
     contents = replace_once(
@@ -200,6 +219,54 @@ def main() -> None:
         '      ranges = [{ start = "62000", end = "62099" }]',
         "VPC VNI pool",
     )
+    if use_dpf:
+        contents = replace_once(
+            contents,
+            '      #dpf# [dpf]\n'
+            '      #dpf# enabled = true\n'
+            '      #dpf# docker_image_pull_secret = "nico-pull-secret"',
+            '      [dpf]\n'
+            '      enabled = true\n'
+            '\n'
+            '      [dpf.dpu_agent_bootstrap_ca]\n'
+            '      source = "mounted"\n'
+            '      object_kind = "secret"\n'
+            '      name = "nico-local-site-root"\n'
+            '      key = "ca.crt"\n'
+            '\n'
+            '      [dpf.services.dpu_agent]\n'
+            f'      helm_repo_url = "{dpf_helm_repository}"\n'
+            '      helm_chart = "nico-dpu-agent"\n'
+            '      helm_version = "0.1.0"\n'
+            f'      docker_repo_url = "{dpf_service_registry}/forge-dpu-agent"\n'
+            f'      docker_image_tag = "{image_tag}"\n'
+            '\n'
+            '      [dpf.services.dhcp_server]\n'
+            f'      helm_repo_url = "{dpf_helm_repository}"\n'
+            '      helm_chart = "nico-dhcp-server"\n'
+            '      helm_version = "0.1.0"\n'
+            f'      docker_repo_url = "{dpf_service_registry}/forge-dhcp-server"\n'
+            f'      docker_image_tag = "{image_tag}"\n'
+            '\n'
+            '      [dpf.services.fmds]\n'
+            f'      helm_repo_url = "{dpf_helm_repository}"\n'
+            '      helm_chart = "nico-fmds"\n'
+            '      helm_version = "0.1.0"\n'
+            f'      docker_repo_url = "{dpf_service_registry}/carbide-fmds"\n'
+            f'      docker_image_tag = "{image_tag}"\n'
+            '\n'
+            '      [dpf.services.otel]\n'
+            f'      helm_repo_url = "{dpf_helm_repository}"\n'
+            '      helm_chart = "nico-otelcol"\n'
+            '      helm_version = "0.1.0"\n'
+            f'      docker_repo_url = "{dpf_service_registry}/otelcol-contrib"\n'
+            f'      docker_image_tag = "{image_tag}"\n'
+            '\n'
+            '      [dpf.services.otel.extra_helm_values.transceiverExporter.image]\n'
+            f'      repository = "{dpf_service_registry}/transceiver-exporter"\n'
+            f'      tag = "{image_tag}"',
+            "DPF site configuration",
+        )
     contents = replace_once(
         contents,
         '      # -----------------------------------------------------------------------\n'

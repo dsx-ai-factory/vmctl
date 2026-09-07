@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+[Unit]
+Description=NICo local DPF compatibility network
+After=network-online.target vm-nico-configure-runtime.service
+Wants=network-online.target
+Requires=vm-nico-configure-runtime.service
+
+[Service]
+ExecStart=/usr/local/libexec/nico-local-enable-dpf-compatibility
+Restart=always
+RestartSec=1s
+
+[Install]
+WantedBy=multi-user.target

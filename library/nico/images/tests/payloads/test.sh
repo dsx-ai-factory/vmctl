@@ -24,6 +24,16 @@ library_test_task 'validate NICo payload image layers' \
 library_test_task 'validate embedded NICo payloads' vm shell nico-images -- \
   env NICO_LIBRARY_ARCH="$nico_library_arch" \
       NICO_LIBRARY_HOST_ARCH="$nico_host_arch" sh -ceu '
+  registry=http://localhost:32000/v2/nico
+  verify_registry_tag() {
+    repository=$1 tag=$2
+    curl --fail --silent "$registry/$repository/tags/list" |
+      python3 -c '\''import json, sys
+payload = json.load(sys.stdin)
+if sys.argv[1] not in payload.get("tags", []):
+    raise SystemExit(f"missing registry tag {sys.argv[1]} in {payload}")'\'' "$tag"
+  }
+
   test "$(uname -m)" = "$NICO_LIBRARY_ARCH"
   test -s /usr/share/nico/source-revision
   test -s /usr/share/nico/image-tag
@@ -42,4 +52,12 @@ library_test_task 'validate embedded NICo payloads' vm shell nico-images -- \
   esac
   microk8s status --wait-ready >/dev/null
   curl --fail --silent http://localhost:32000/v2/ >/dev/null
+  for image in \
+      carbide-fmds forge-dhcp-server forge-dpu-agent \
+      otelcol-contrib transceiver-exporter; do
+    verify_registry_tag "$image" nico-local
+  done
+  for chart in nico-dhcp-server nico-dpu-agent nico-fmds nico-otelcol; do
+    verify_registry_tag "$chart" 0.1.0
+  done
 '

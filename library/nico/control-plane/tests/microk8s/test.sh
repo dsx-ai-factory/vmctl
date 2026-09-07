@@ -11,8 +11,9 @@ set -euo pipefail
 # shellcheck source=/dev/null
 . "$VM_LIBRARY_TEST_HELPERS"
 
-nico_library_image=${NICO_LIBRARY_IMAGE:-library/nico-amd64:latest}
+nico_library_image=${NICO_LIBRARY_IMAGE:-library/nico-dpf-amd64:latest}
 nico_library_arch=${NICO_LIBRARY_ARCH:-x86_64}
+nico_library_provisioning_mode=${NICO_LIBRARY_PROVISIONING_MODE:-dpf}
 
 test_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 nico_dir=$(cd -- "$test_dir/../.." && pwd)
@@ -22,6 +23,9 @@ vm() {
 }
 
 sh "$test_dir/test-refresh-certificates.sh"
+sh "$test_dir/test-enable-bootstrap-token-auth.sh"
+sh "$test_dir/test-preload-core-image.sh"
+sh "$test_dir/test-prepare-api-chart.sh"
 
 startup_test_dir=$(mktemp -d)
 trap 'rm -rf -- "$startup_test_dir"' EXIT
@@ -71,10 +75,10 @@ VM_NICO_STARTUP_TEST_LOG="$startup_log" \
   sh "$nico_dir/first-boot.sh"
 cat >"$startup_test_dir/startup.expected" <<'EOF'
 configure-runtime
-deps-first-boot
-configure-topology
 refresh-certificates
+deps-first-boot
 systemctl restart vm-nico-vault-unseal.service
+configure-topology
 microk8s kubectl rollout status deployment/nico-api -n nico-system --timeout=900s
 microk8s kubectl rollout status deployment/nico-rest-api -n nico-rest --timeout=900s
 EOF
@@ -104,13 +108,18 @@ if grep -Fq 'microk8s ' "$startup_log"; then
   printf 'NICo first boot checked deployments after Vault unseal failure\n' >&2
   exit 1
 fi
+if grep -Fxq 'configure-topology' "$startup_log"; then
+  printf 'NICo first boot configured topology after Vault unseal failure\n' >&2
+  exit 1
+fi
 
 library_test_task 'validate NICo image layers' \
   validate_library_image_layers "$nico_library_image" 4 'NICo image'
 library_test_task 'wait for MicroK8s readiness' library_test_vm_with_timeout 180 \
   shell nico -- /snap/bin/microk8s status --wait-ready
 library_test_task 'validate deployed NICo control plane' vm shell nico -- \
-  env NICO_LIBRARY_ARCH="$nico_library_arch" sh -ceu '
+  env NICO_LIBRARY_ARCH="$nico_library_arch" \
+      NICO_LIBRARY_PROVISIONING_MODE="$nico_library_provisioning_mode" sh -ceu '
   . /etc/os-release
   test "$VERSION_ID" = 26.04
   test "$(uname -m)" = "$NICO_LIBRARY_ARCH"
@@ -119,6 +128,7 @@ library_test_task 'validate deployed NICo control plane' vm shell nico -- \
   test -f /run/vm-nico-control-plane-ready
   test -s /usr/share/nico/source-revision
   test -s /usr/share/nico/image-tag
+  test "$(cat /usr/share/nico/provisioning-mode)" = "$NICO_LIBRARY_PROVISIONING_MODE"
   test -s /usr/share/nico/forge-scout
   test -x /usr/local/libexec/vm-nico-configure-runtime
   test -x /usr/local/libexec/vm-nico-configure-topology
@@ -141,6 +151,13 @@ library_test_task 'validate deployed NICo control plane' vm shell nico -- \
   kubectl get namespace nico-system >/dev/null
   kubectl rollout status deployment/nico-api -n nico-system --timeout=30s >/dev/null
   kubectl rollout status deployment/nico-rest-api -n nico-rest --timeout=30s >/dev/null
+  if [ "$NICO_LIBRARY_PROVISIONING_MODE" = dpf ]; then
+    kubectl get namespace dpf-operator-system >/dev/null
+    kubectl api-resources --api-group=provisioning.dpu.nvidia.com -o name |
+      grep -Fx dpuclusters.provisioning.dpu.nvidia.com >/dev/null
+    kubectl wait --for=condition=Available deployment --all \
+      -n dpf-operator-system --timeout=60s >/dev/null
+  fi
   systemctl is-active --quiet vm-nico-vault-unseal.service
   ip -4 address show dev nico-vm-admin | grep -Fq "192.168.49.250/24"
 '
@@ -149,7 +166,9 @@ library_test_task 'validate deployed NICo control plane' vm shell nico -- \
 # bridges when the same cloud-init instance starts again.
 vm stop nico >/dev/null
 vm start nico >/dev/null
-vm shell nico -- sh -ceu '
+library_test_task 'wait for NICo SSH after restart' \
+  wait_for_guest_service nico sshd-vsock.socket
+library_test_task 'validate NICo runtime networking after restart' vm shell nico -- sh -ceu '
   systemctl is-active --quiet vm-nico-configure-runtime.service
   ip -d link show dev nico-vm-admin | grep -q " bridge "
   ip -d link show dev nico-vm-fabric | grep -q " bridge "

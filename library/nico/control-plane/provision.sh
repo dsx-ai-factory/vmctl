@@ -12,11 +12,27 @@ control_plane_architecture=$(dpkg --print-architecture)
 set -a
 . /tmp/nico-topology.env
 set +a
+. /tmp/nico-control-plane-defaults
+export NICO_PROVISIONING_MODE
+
+case "$NICO_PROVISIONING_MODE" in
+  dpf|pxe) ;;
+  *) echo "NICO_PROVISIONING_MODE must be dpf or pxe" >&2; exit 2 ;;
+esac
 
 cloud-init status --wait
 /snap/bin/microk8s status --wait-ready
+if [[ "$NICO_PROVISIONING_MODE" == dpf ]]; then
+  sh /tmp/vm-nico-enable-bootstrap-token-auth
+fi
+# NICo's operator charts use this standard label to target control-plane nodes.
+# MicroK8s only applies its own microk8s-controlplane label by default.
+/snap/bin/microk8s kubectl label nodes --all \
+  node-role.kubernetes.io/control-plane= --overwrite
 test -d "$source_dir"
 /usr/local/libexec/vm-nico-wait-registry
+sh /tmp/nico-preload-core-image \
+  "$registry" "$image_tag" "$control_plane_architecture"
 
 # NICo's prerequisite defaults are production-sized and HA. This reusable
 # single-node control plane uses one Vault/Raft member and the upstream
@@ -30,11 +46,18 @@ python3 /tmp/nico-prepare-prereqs-values \
 python3 /tmp/nico-prepare-keycloak \
   "$source_dir/helm-prereqs/keycloak/deployment.yaml" \
   "$source_dir/helm-prereqs/keycloak/setup.sh"
+python3 /tmp/nico-prepare-api-chart \
+  "$source_dir/helm/charts/nico-api/templates/deployment.yaml"
 
 export NICO_CORE_IMAGE_TAG="$image_tag"
 export NICO_REST_IMAGE_TAG="$image_tag"
 export NICO_IMAGE_REGISTRY="$registry"
-export NICO_SKIP_DPF=true
+unset NICO_INSTALL_DPF NICO_SKIP_DPF
+if [[ "$NICO_PROVISIONING_MODE" == dpf ]]; then
+  export NICO_INSTALL_DPF=true
+else
+  export NICO_SKIP_DPF=true
+fi
 export NICO_DPF_BMC_ROOT_PASSWORD=nico-local-rotated
 python3 /tmp/nico-prepare-core-values \
   "$source_dir/helm-prereqs/values/nico-core.yaml" \
@@ -49,7 +72,8 @@ sed \
 bash /tmp/vm-nico-install-prerequisites \
   "$source_dir/helm-prereqs/setup.sh" \
   /tmp/nico-core-values.yaml \
-  /tmp/nico-metallb-rendered.yaml
+  /tmp/nico-metallb-rendered.yaml \
+  "$NICO_PROVISIONING_MODE"
 
 /snap/bin/microk8s kubectl rollout status \
   deployment/nico-api -n nico-system --timeout=15m
@@ -65,6 +89,7 @@ install -m 0755 /tmp/vm-nico-configure-topology \
 install -m 0755 /tmp/nico-prepare-core-values \
   /usr/local/libexec/vm-nico-prepare-core-values
 install -d -m 0755 /usr/share/nico
+printf '%s\n' "$NICO_PROVISIONING_MODE" >/usr/share/nico/provisioning-mode
 install -m 0644 /tmp/nico-metallb-config \
   /usr/share/nico/metallb-config.yaml
 install -m 0755 /tmp/vm-nico-prepare-certificate-refresh \
@@ -88,6 +113,10 @@ apt-get clean
 rm -rf /var/lib/apt/lists/*
 rm -f \
   /tmp/nico-core-values.yaml \
+  /tmp/nico-control-plane-defaults \
+  /tmp/nico-prepare-api-chart \
+  /tmp/vm-nico-enable-bootstrap-token-auth \
+  /tmp/nico-preload-core-image \
   /tmp/nico-metallb-rendered.yaml \
   /tmp/nico-topology.env
 sync

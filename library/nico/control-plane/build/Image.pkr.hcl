@@ -12,7 +12,7 @@ packer {
 }
 
 locals {
-  vm_name = "library/nico-amd64"
+  vm_name = "library/nico-dpf-amd64"
   vm_from = "library/nico-images-amd64:latest"
 }
 
@@ -47,7 +47,7 @@ source "qemu" "nico_control_plane" {
   output_directory     = "output/nico"
   vm_name              = "nico.qcow2"
   memory               = 24576
-  cpus                 = 8
+  cpus                 = 16
   cpu_model            = "host"
   ssh_username         = "vm"
   ssh_private_key_file = var.vm_ssh_private_key_file
@@ -75,8 +75,18 @@ build {
   sources = ["source.qemu.nico_control_plane"]
 
   provisioner "file" {
+    destination = "/tmp/nico-control-plane-defaults"
+    content     = "NICO_PROVISIONING_MODE='dpf'\n"
+  }
+
+  provisioner "file" {
     source      = "../first-boot.sh"
     destination = "/tmp/vm-nico-first-boot"
+  }
+
+  provisioner "file" {
+    source      = "../enable-bootstrap-token-auth.sh"
+    destination = "/tmp/vm-nico-enable-bootstrap-token-auth"
   }
 
   provisioner "file" {
@@ -140,6 +150,16 @@ build {
   }
 
   provisioner "file" {
+    source      = "../preload-core-image.sh"
+    destination = "/tmp/nico-preload-core-image"
+  }
+
+  provisioner "file" {
+    source      = "../prepare-api-chart.py"
+    destination = "/tmp/nico-prepare-api-chart"
+  }
+
+  provisioner "file" {
     source      = "../install-prerequisites.sh"
     destination = "/tmp/vm-nico-install-prerequisites"
   }
@@ -153,8 +173,8 @@ build {
 locals {
   vm_format     = "qcow2"
   vm_arch       = "x86_64"
-  vm_cpus       = "8"
-  vm_memory_mib = "16384"
+  vm_cpus       = "16"
+  vm_memory_mib = "24576"
   vm_ssh_user   = "vm"
   vm_probes     = jsonencode({ version = 1, readiness = { provider = "ssh", timeout = "30s", user = "vm", command = ["sh", "-ceu", "ip -d link show dev nico-vm-admin | grep -q ' bridge '; ip -d link show dev nico-vm-fabric | grep -q ' bridge '; test -d /var/lib/vm/nico-last-cert-refresh; test ! -d /var/lib/vm/nico-cert-refresh; /snap/bin/microk8s status --wait-ready >/dev/null; test \"$(/snap/bin/microk8s kubectl get nodes -o name)\" = node/nico-control-plane; /snap/bin/microk8s kubectl rollout status deployment/nico-api -n nico-system --timeout=10s >/dev/null; /snap/bin/microk8s kubectl rollout status deployment/nico-rest-api -n nico-rest --timeout=10s >/dev/null"], attempts = 100, interval = "20s" } })
 }

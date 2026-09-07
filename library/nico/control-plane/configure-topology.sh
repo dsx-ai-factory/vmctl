@@ -12,9 +12,12 @@ source_dir=${VM_NICO_SOURCE_DIR:-/opt/nico}
 runtime_dir=${VM_NICO_TOPOLOGY_RUNTIME_DIR:-/run/vm-nico-topology}
 image_registry_file=${VM_NICO_IMAGE_REGISTRY_FILE:-/usr/share/nico/image-registry}
 image_tag_file=${VM_NICO_IMAGE_TAG_FILE:-/usr/share/nico/image-tag}
+provisioning_mode_file=${VM_NICO_PROVISIONING_MODE_FILE:-/usr/share/nico/provisioning-mode}
 control_plane_architecture=${VM_NICO_CONTROL_PLANE_ARCHITECTURE:-$(dpkg --print-architecture)}
 helm_upgrade_attempts=${VM_NICO_HELM_UPGRADE_ATTEMPTS:-3}
 helm_upgrade_retry_seconds=${VM_NICO_HELM_UPGRADE_RETRY_SECONDS:-5}
+api_delete_attempts=${VM_NICO_API_DELETE_ATTEMPTS:-120}
+api_delete_retry_seconds=${VM_NICO_API_DELETE_RETRY_SECONDS:-5}
 
 case "$helm_upgrade_attempts" in
   ''|*[!0-9]*|0)
@@ -25,6 +28,18 @@ esac
 case "$helm_upgrade_retry_seconds" in
   ''|*[!0-9]*)
     echo "VM_NICO_HELM_UPGRADE_RETRY_SECONDS must be a non-negative integer" >&2
+    exit 1
+    ;;
+esac
+case "$api_delete_attempts" in
+  ''|*[!0-9]*|0)
+    echo "VM_NICO_API_DELETE_ATTEMPTS must be a positive integer" >&2
+    exit 1
+    ;;
+esac
+case "$api_delete_retry_seconds" in
+  ''|*[!0-9]*)
+    echo "VM_NICO_API_DELETE_RETRY_SECONDS must be a non-negative integer" >&2
     exit 1
     ;;
 esac
@@ -48,6 +63,12 @@ esac
 
 image_registry=$(cat "$image_registry_file")
 image_tag=$(cat "$image_tag_file")
+NICO_PROVISIONING_MODE=$(cat "$provisioning_mode_file")
+case "$NICO_PROVISIONING_MODE" in
+  dpf|pxe) ;;
+  *) echo "NICo image provisioning mode must be dpf or pxe" >&2; exit 1 ;;
+esac
+export NICO_PROVISIONING_MODE
 values=$runtime_dir/nico-core-values.yaml
 metallb=$runtime_dir/metallb-config.yaml
 
@@ -135,7 +156,27 @@ trap restore_api_on_exit EXIT HUP INT TERM
 "$microk8s" kubectl delete pod \
   -n nico-system \
   -l 'app.kubernetes.io/component=api,app.kubernetes.io/name=nico-api,pod-template-hash' \
-  --grace-period=30 --wait=true --timeout=10m >/dev/null
+  --grace-period=30 --wait=false >/dev/null
+api_delete_attempt=1
+while :; do
+  api_pods=
+  if api_pods=$("$microk8s" kubectl get pod \
+      -n nico-system \
+      -l 'app.kubernetes.io/component=api,app.kubernetes.io/name=nico-api,pod-template-hash' \
+      -o name); then
+    if [ -z "$api_pods" ]; then
+      break
+    fi
+  else
+    echo "warning: nico-api pod deletion status is unavailable (attempt $api_delete_attempt/$api_delete_attempts); retrying in ${api_delete_retry_seconds}s" >&2
+  fi
+  if [ "$api_delete_attempt" -ge "$api_delete_attempts" ]; then
+    echo "nico-api pods were not deleted after $api_delete_attempt attempts" >&2
+    exit 1
+  fi
+  sleep "$api_delete_retry_seconds"
+  api_delete_attempt=$((api_delete_attempt + 1))
+done
 restore_api_replicas
 api_restore_required=false
 trap - EXIT HUP INT TERM
