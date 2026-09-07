@@ -38,6 +38,10 @@ case "${NICO_CONFIGURE_TOPOLOGY:-false}" in
   false) exit 0 ;;
   *) echo "NICO_CONFIGURE_TOPOLOGY must be true or false" >&2; exit 1 ;;
 esac
+case "${VM_NICO_DEFER_APPLICATION_START:-false}" in
+  true|false) ;;
+  *) echo "VM_NICO_DEFER_APPLICATION_START must be true or false" >&2; exit 1 ;;
+esac
 
 : "${NICO_SITE_METALLB_INTERNAL_RANGE:?NICO_SITE_METALLB_INTERNAL_RANGE is required}"
 : "${NICO_SITE_METALLB_EXTERNAL_RANGE:?NICO_SITE_METALLB_EXTERNAL_RANGE is required}"
@@ -65,12 +69,22 @@ helm_upgrade_attempt=1
 while :; do
   if (
     cd "$source_dir"
-    "$microk8s" helm3 upgrade nico ./helm \
+    set -- "$microk8s" helm3 upgrade nico ./helm \
       --namespace nico-system \
       -f "$values" \
       --set-string "global.image.repository=$image_registry/nvmetal-carbide" \
       --set-string "global.image.tag=$image_tag" \
       --timeout 600s
+    if [ "${VM_NICO_DEFER_APPLICATION_START:-false}" = true ]; then
+      # NICo-local attaches these deployments to runtime-created Multus
+      # networks. Keep them stopped until that configuration is complete.
+      set -- "$@" \
+        --set nico-api.replicas=0 \
+        --set nico-bmc-proxy.replicas=0 \
+        --set nico-dhcp.replicas=0 \
+        --set nico-pxe.replicas=0
+    fi
+    "$@"
   ); then
     break
   fi
@@ -82,6 +96,9 @@ while :; do
   sleep "$helm_upgrade_retry_seconds"
   helm_upgrade_attempt=$((helm_upgrade_attempt + 1))
 done
+if [ "${VM_NICO_DEFER_APPLICATION_START:-false}" = true ]; then
+  exit 0
+fi
 # A site-config-only Helm change does not alter the pod template. Replace the
 # API replicas without a surge so they read the cloud-init topology before
 # discovery begins. A rolling restart would require a second 8 GiB API pod,

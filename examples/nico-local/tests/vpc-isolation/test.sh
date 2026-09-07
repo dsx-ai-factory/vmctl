@@ -19,6 +19,17 @@ shift 3
 command=$*
 
 case "$machine:$command" in
+  nico-local-host-*:test\ -f\ /run/vm-nico-local-host-ready)
+    number=${machine##*-}
+    [ "${UNREADY_HOST:-}" != "$number" ] || exit 1
+    mkdir -p "$VM_STATE_DIR"
+    attempts_file=$VM_STATE_DIR/$machine-ready-attempts
+    attempts=0
+    [ ! -f "$attempts_file" ] || attempts=$(cat "$attempts_file")
+    attempts=$((attempts + 1))
+    printf '%s\n' "$attempts" >"$attempts_file"
+    [ "$attempts" -gt "${HOST_READY_FAILURES:-0}" ]
+    ;;
   nico-local-host-*:ip\ -4\ -o\ address\ show\ dev\ host0)
     number=${machine##*-}
     [ "${UNREACHABLE_HOST:-}" != "$number" ] || exit 1
@@ -62,12 +73,27 @@ chmod 0755 "$fixture/vm"
 run_verify() {
   VM_BIN="$fixture/vm" \
   VM_STATE_DIR="$fixture/state" \
-  NICO_LOCAL_VPC_WAIT_SECONDS=0 \
+  NICO_LOCAL_VPC_WAIT_SECONDS=${NICO_LOCAL_VPC_WAIT_SECONDS:-0} \
+  NICO_LOCAL_VPC_RETRY_DELAY_SECONDS=${NICO_LOCAL_VPC_RETRY_DELAY_SECONDS:-0} \
     "$example_dir/verify-vpc.sh"
 }
 
 run_verify >"$fixture/success"
 grep -Fq 'host 3 remains isolated with no allocated dataplane' "$fixture/success"
+
+rm -rf -- "$fixture/state"
+HOST_READY_FAILURES=1 NICO_LOCAL_VPC_WAIT_SECONDS=1 run_verify \
+  >"$fixture/transient-readiness-output"
+for number in 1 2 3; do
+  test "$(cat "$fixture/state/nico-local-host-$number-ready-attempts")" = 2
+done
+
+if UNREADY_HOST=3 run_verify >"$fixture/unready-output" 2>&1; then
+  printf 'VPC verification accepted a host that never became ready.\n' >&2
+  exit 1
+fi
+grep -Fq 'nico-local-host-3 did not become ready within 0s' \
+  "$fixture/unready-output"
 
 if UNREACHABLE_DPU=3 run_verify >"$fixture/dpu-output" 2>&1; then
   printf 'VPC verification accepted an inaccessible DPU 3.\n' >&2

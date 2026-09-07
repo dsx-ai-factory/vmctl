@@ -59,7 +59,7 @@ source "qemu" "dpu" {
   efi_firmware_code    = "/usr/share/AAVMF/AAVMF_CODE.fd"
   efi_firmware_vars    = "/usr/share/AAVMF/AAVMF_VARS.fd"
   efi_drop_efivars     = true
-  qemuargs             = [["-serial", "file:output/dpu/serial.log"]]
+  qemuargs             = [["-serial", "file:/tmp/vm-nico-local-dpu-serial.log"]]
   headless             = true
   format               = "qcow2"
   use_backing_file     = true

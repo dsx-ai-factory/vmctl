@@ -137,9 +137,10 @@ build-input hook compiles the current repository source into a reproducible
 `vm` binary, which the recipe installs at `/usr/local/bin/vm`. The image has a
 sparse 220 GiB disk, installs the complete runtime and image-build dependencies
 plus Go, `just`, and `ripgrep`, applies production host setup for the `vm`
-account, and requires `vm doctor` to pass during construction. Its focused
-acceptance test checks the baked binary against the current checkout build and
-repeats `vm doctor` after boot with nested KVM and vhost-vsock available.
+account with lingering enabled, and requires `vm doctor` to pass during
+construction. Its focused acceptance test checks the baked binary against the
+current checkout build and repeats `vm doctor` after boot with nested KVM and
+vhost-vsock available.
 
 This image is infrastructure for the repository's agent workflow. Code under
 test is still rebuilt from the transferred checkout and invoked from

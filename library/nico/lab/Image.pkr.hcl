@@ -170,6 +170,11 @@ build {
   }
 
   provisioner "file" {
+    source      = "first-boot.sh"
+    destination = "/tmp/nico-local-first-boot"
+  }
+
+  provisioner "file" {
     source      = "publish-site-root.sh"
     destination = "/tmp/nico-local-publish-site-root"
   }
@@ -217,6 +222,11 @@ build {
   provisioner "file" {
     source      = "../../bmc/bmc-mock/configurable-dpu-firmware.patch"
     destination = "/tmp/nico-bmc-mock-configurable-dpu-firmware.patch"
+  }
+
+  provisioner "file" {
+    source      = "../../bmc/bmc-mock/persistent-libvirt-boot-order.patch"
+    destination = "/tmp/nico-bmc-mock-persistent-libvirt-boot-order.patch"
   }
 
   provisioner "shell" {

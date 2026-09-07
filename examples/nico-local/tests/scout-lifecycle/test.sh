@@ -62,17 +62,37 @@ exit "${SCOUT_EXIT_CODE:-0}"
 SCRIPT
 chmod 0755 "$fixture/forge-scout"
 
+cat >"$fixture/bin/sync" <<'SCRIPT'
+#!/bin/sh
+set -eu
+printf '%s\n' "$*" >>"$SCOUT_SYNC_CALLS_FILE"
+SCRIPT
+chmod 0755 "$fixture/bin/sync"
+
 export SCOUT_ARGS_FILE="$fixture/args"
 export SCOUT_CALLS_FILE="$fixture/calls"
 export SCOUT_FACTORY_MAC_FILE="$fixture/factory-mac"
+export SCOUT_SYNC_CALLS_FILE="$fixture/sync-calls"
 export VM_NICO_SCOUT_ENVIRONMENT_FILE="$fixture/environment"
 export VM_NICO_SCOUT_ROOT_CA="$fixture/root.pem"
 export VM_NICO_SCOUT_BINARY="$fixture/forge-scout"
 export VM_NICO_SCOUT_STATE_DIRECTORY="$fixture/state"
+export VM_NICO_SCOUT_SYNC_BINARY="$fixture/bin/sync"
+: >"$SCOUT_SYNC_CALLS_FILE"
 
 PATH="$fixture/bin:$PATH" sh "$LAUNCHER" >/dev/null
 test -f "$fixture/state/completed"
 grep -Fqx 'current root CA' "$fixture/root.pem"
+mapfile -t sync_calls <"$SCOUT_SYNC_CALLS_FILE"
+expected_sync_calls=(
+  "-f $fixture/root.pem"
+  "-f $fixture/state/completed"
+)
+[[ "${sync_calls[*]}" == "${expected_sync_calls[*]}" ]] || {
+  printf 'Scout state was not flushed in crash-safe order.\n' >&2
+  printf 'received: %s\n' "${sync_calls[*]}" >&2
+  exit 1
+}
 mapfile -t arguments <"$fixture/args"
 expected=(
   "--api=https://nico.example.test:1079"
@@ -91,6 +111,14 @@ grep -Fqx '02:00:00:01:00:02' "$fixture/factory-mac"
 PATH="$fixture/bin:$PATH" sh "$LAUNCHER" >/dev/null
 [[ $(wc -l <"$fixture/calls") -eq 1 ]] || {
   printf 'completed Scout discovery was run more than once.\n' >&2
+  exit 1
+}
+
+: >"$fixture/root.pem"
+PATH="$fixture/bin:$PATH" sh "$LAUNCHER" >/dev/null
+grep -Fqx 'current root CA' "$fixture/root.pem"
+[[ $(wc -l <"$fixture/calls") -eq 2 ]] || {
+  printf 'Scout did not recover an empty root CA behind a completion marker.\n' >&2
   exit 1
 }
 
