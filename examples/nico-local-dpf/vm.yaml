@@ -240,8 +240,6 @@ vms:
         value: "1"
       BMC_MOCK_IMAGE:
         value: 192.168.50.1:32000/nico/bmc-mock:nico-local-cefabca687c5-vm7
-      BMC_DPF_REGISTRY_HOST:
-        value: 192.168.50.250
 
   nico-local-dpf-host-2:
     image: nico-local-dpf/host
@@ -333,8 +331,6 @@ vms:
         value: "1"
       BMC_MOCK_IMAGE:
         value: 192.168.50.1:32000/nico/bmc-mock:nico-local-cefabca687c5-vm7
-      BMC_DPF_REGISTRY_HOST:
-        value: 192.168.50.250
 
   nico-local-dpf-host-3:
     image: nico-local-dpf/host
@@ -426,5 +422,3 @@ vms:
         value: "1"
       BMC_MOCK_IMAGE:
         value: 192.168.50.1:32000/nico/bmc-mock:nico-local-cefabca687c5-vm7
-      BMC_DPF_REGISTRY_HOST:
-        value: 192.168.50.250

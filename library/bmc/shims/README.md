@@ -6,17 +6,10 @@ SPDX-License-Identifier: Apache-2.0
 # BMC guest shims
 
 `vm-bmc-virsh` implements only the virsh command subset that `bmc-mock` uses
-for target power state, lifecycle, and boot-source override. It translates
-those commands to the vm daemon BMC protocol on host AF_VSOCK CID 2, port
-4051.
-
-For the NICo DPF hardware model, the shim also accepts bmc-mock's single
-bounded `firmware-update` callback for the DPU OS inventory target. It validates
-the configured BFB registry, downloads only the existing DPF `bf.cfg`, builds a
-checksummed `NICO_DPF` FAT medium locally, and uses the authenticated vm daemon
-media protocol on port 4052 to replace and insert media for the same bound
-target. It then selects disk boot and restarts that target through port 4051.
-No target identity or host media path crosses either protocol.
+for target power state, lifecycle, boot-source override, and DPU configuration
+media. It translates power commands to the vm daemon BMC protocol on host
+AF_VSOCK CID 2, port 4051, and configuration-media commands to the daemon's
+target-scoped media protocol on port 4052.
 
 The domain argument is the fixed placeholder `power-target`. It is never sent
 to the host. The vm daemon authenticates the calling guest by its kernel-
@@ -46,7 +39,12 @@ reserved intent, and cancel pending selection over the authenticated power
 vsock connection. See [BMC media boot once](../../../docs/bmc-media-boot-once.md)
 for the protocol, recovery semantics, and firmware validation status.
 
-The shim still rejects general libvirt inventory, direct virsh virtual-media commands,
-suspend, resume, and NMI commands and never reports success for effects it
-cannot apply. The media extensions do not map Redfish `Cd` or `UefiTarget`
-to an arbitrary attachment.
+For DPU configuration media, the shim accepts only bmc-mock's
+`domblklist --details`, `attach-device`, and `detach-disk` forms for the fixed
+`power-target`. It validates a read-only raw `ConfigCd` device at `sdc`, fetches
+its HTTP(S) block image into a bounded temporary file, and composes daemon
+`list`, `create`, `insert`, `eject`, and `destroy` operations. It still rejects
+general libvirt inventory, other device forms, arbitrary disks, suspend,
+resume, and NMI commands and never reports success for effects it cannot apply.
+The media boot extensions do not map Redfish `Cd` or `UefiTarget` to an
+arbitrary attachment.

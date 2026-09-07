@@ -408,9 +408,9 @@ grep -Fq '/usr/local/libexec/nico-bmc-mock/build.sh' "$lab_dir/provision.sh"
 grep -Fq '/usr/local/libexec/nico-bmc-mock/image-reference.sh localhost:32000/nico' \
   "$lab_dir/provision.sh"
 grep -Fq 'source      = "../../bmc/bmc-mock/image-reference.sh"' "$lab_recipe"
-grep -Fq 'source      = "../../bmc/bmc-mock/dpf-removable-media.patch"' \
+grep -Fq 'source      = "../../bmc/bmc-mock/dpu-config-media.patch"' \
   "$lab_recipe"
-grep -Fq '/usr/local/libexec/nico-bmc-mock/dpf-removable-media.patch' \
+grep -Fq '/usr/local/libexec/nico-bmc-mock/dpu-config-media.patch' \
   "$lab_dir/provision.sh"
 grep -Fq 'qemu-user-binfmt' "$lab_dir/provision.sh"
 grep -Fq '/proc/sys/fs/binfmt_misc/qemu-aarch64' \
@@ -1031,9 +1031,13 @@ expected_bmc_image=$(
     192.168.50.1:32000/nico
 )
 test "$(grep -Fc "value: $expected_bmc_image" "$example_dir/vm.yaml")" -eq 6
-test "$(grep -Fc 'BMC_DPF_REGISTRY_HOST:' "$example_dir/vm.yaml")" -eq 3
-grep -Fq -- '--env "BMC_DPF_REGISTRY_HOST=${BMC_DPF_REGISTRY_HOST:-}"' \
-  "$repo_root/library/bmc/run-bmc-mock.sh"
+if rg_matches -n 'BMC_DPF_REGISTRY_HOST' \
+  "$example_dir/vm.yaml" \
+  "$example_dir/bmc/first-boot.sh" \
+  "$repo_root/library/bmc/run-bmc-mock.sh"; then
+  printf 'the standard ConfigCd path must not require a DPF registry exception\n' >&2
+  exit 1
+fi
 if grep -Fq 'NICO_DPU_AGENT_IMAGE:' "$example_dir/vm.yaml"; then
   printf 'the stack must let DPF inject the DPU agent image\n' >&2
   exit 1

@@ -23,10 +23,7 @@ func run(arguments []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	output, err := (virsh.Client{
-		Dialer:              vsock.Dialer{},
-		AllowedFirmwareHost: os.Getenv("BMC_DPF_REGISTRY_HOST"),
-	}).Run(ctx, arguments)
+	output, err := (virsh.Client{Dialer: vsock.Dialer{}}).Run(ctx, arguments)
 	if err != nil {
 		if _, writeErr := fmt.Fprintf(stderr, "vm-bmc-virsh: %s\n", err); writeErr != nil {
 			return 1

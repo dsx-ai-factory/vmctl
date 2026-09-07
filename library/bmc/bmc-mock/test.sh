@@ -34,7 +34,7 @@ source_dir=$work_dir/infra-controller-$BMC_MOCK_UPSTREAM_COMMIT
 for patch_file in \
   configurable-dpu-firmware.patch \
   persistent-libvirt-boot-order.patch \
-  dpf-removable-media.patch; do
+  dpu-config-media.patch; do
   patch --batch --fuzz=0 --directory "$source_dir" -p1 \
     <"$script_dir/$patch_file"
 done

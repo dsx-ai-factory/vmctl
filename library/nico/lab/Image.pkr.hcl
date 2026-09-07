@@ -289,8 +289,8 @@ build {
   }
 
   provisioner "file" {
-    source      = "../../bmc/bmc-mock/dpf-removable-media.patch"
-    destination = "/tmp/nico-bmc-mock-dpf-removable-media.patch"
+    source      = "../../bmc/bmc-mock/dpu-config-media.patch"
+    destination = "/tmp/nico-bmc-mock-dpu-config-media.patch"
   }
 
   provisioner "shell" {

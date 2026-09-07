@@ -20,16 +20,15 @@ used by the reusable BMC image:
   synchronizes persistent Redfish boot order with the bounded libvirt backend
   and reapplies the effective order before every boot-capable power action.
   Its regression covers consecutive network-first restarts.
-- [`dpf-removable-media.patch`](dpf-removable-media.patch) routes a DPU OS
-  `SimpleUpdate` through the modeled BMC's libvirt callback. The callback asks
-  the host-side BMC shim to fetch the existing DPF `bf.cfg`, construct
-  removable firmware media, insert it into the BMC's bound DPU, and restart
-  that DPU.
+- [`dpu-config-media.patch`](dpu-config-media.patch) exposes the generated DPU's
+  read-only `ConfigCd` device when the libvirt callback backend is active. The
+  BMC virsh shim translates that callback into the daemon's target-scoped
+  virtual-media protocol; ordinary internal simulation remains unchanged.
 - [`image-reference.sh`](image-reference.sh) derives the only default example
   tag from the upstream commit and downstream patch revision.
 - [`build.sh`](build.sh) downloads only the pinned archive, verifies its digest,
-applies both patches with fuzz disabled, and builds the OCI image from that
-exact workspace.
+  applies both patches with fuzz disabled, and builds the OCI image from that
+  exact workspace.
 
 The pinned upstream source can be read directly at
 [`cefabca687c50384d52161eea744349b947fb7ba`](https://github.com/NVIDIA/infra-controller/tree/cefabca687c50384d52161eea744349b947fb7ba/crates/bmc-mock).

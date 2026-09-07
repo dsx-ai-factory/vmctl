@@ -76,7 +76,8 @@ func TestParseCommandRejectsUnboundedVirshCommandsAndTargets(t *testing.T) {
 		{name: "different target", arguments: []string{"reset", "chosen-by-guest"}},
 		{name: "arbitrary command", arguments: []string{"list", PowerTargetDomain}},
 		{name: "different boot target", arguments: []string{"dumpxml", "--inactive", "chosen-by-guest"}},
-		{name: "virtual media", arguments: []string{"domblklist", "--details", PowerTargetDomain}},
+		{name: "different virtual media target", arguments: []string{"detach-disk", PowerTargetDomain, "sdb", "--persistent"}},
+		{name: "firmware update callback", arguments: []string{"firmware-update", PowerTargetDomain, "DPU_OS", "HTTP", "http://example.test/image"}},
 		{name: "pause", arguments: []string{"suspend", PowerTargetDomain}},
 		{name: "extra argument", arguments: []string{"reset", PowerTargetDomain, "extra"}},
 	}
@@ -86,24 +87,6 @@ func TestParseCommandRejectsUnboundedVirshCommandsAndTargets(t *testing.T) {
 				t.Fatal("invalid virsh command was accepted")
 			}
 		})
-	}
-}
-
-func TestParseCommandAcceptsOnlyBoundDPFFirmwareUpdate(t *testing.T) {
-	got, err := parseCommand([]string{
-		"--connect", "vm:///system", "firmware-update", PowerTargetDomain,
-		dpuOSFirmwareTarget, "HTTP", "192.168.50.250:32662/bfb/??install.bfb,bfcfg/dpu-1?/bfb-to-install",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.firmware == nil || got.firmware.Target != dpuOSFirmwareTarget || got.firmware.TransferProtocol != "HTTP" {
-		t.Fatalf("firmware command = %#v", got.firmware)
-	}
-	if _, err := parseCommand([]string{
-		"firmware-update", "chosen-by-guest", dpuOSFirmwareTarget, "HTTP", "http://example.test/image",
-	}); err == nil {
-		t.Fatal("firmware update for an unbound domain was accepted")
 	}
 }
 

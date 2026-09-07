@@ -34,10 +34,6 @@ for firmware in \
     *[!A-Za-z0-9_./,:=@-]*|'') echo "invalid DPU firmware configuration" >&2; exit 2 ;;
   esac
 done
-case "${BMC_DPF_REGISTRY_HOST:-}" in
-  *[!A-Za-z0-9.:-]*) echo "invalid DPF firmware registry host" >&2; exit 2 ;;
-esac
-
 registry=${BMC_MOCK_IMAGE%%/*}
 case "$registry" in
   *.*|*:*|localhost)
@@ -73,6 +69,5 @@ exec podman run \
   --name vm-bmc-mock \
   --network host \
   --security-opt seccomp=unconfined \
-  --env "BMC_DPF_REGISTRY_HOST=${BMC_DPF_REGISTRY_HOST:-}" \
   --volume /usr/local/libexec/vm-bmc-virsh:/usr/local/libexec/vm-bmc-virsh:ro \
   "$BMC_MOCK_IMAGE" "$@"
