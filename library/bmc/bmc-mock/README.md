@@ -20,6 +20,10 @@ used by the reusable BMC image:
   synchronizes persistent Redfish boot order with the bounded libvirt backend
   and reapplies the effective order before every boot-capable power action.
   Its regression covers consecutive network-first restarts.
+- [`dpu-config-media.patch`](dpu-config-media.patch) exposes the generated DPU's
+  read-only `ConfigCd` device when the libvirt callback backend is active. The
+  BMC virsh shim translates that callback into the daemon's target-scoped
+  virtual-media protocol; ordinary internal simulation remains unchanged.
 - [`image-reference.sh`](image-reference.sh) derives the only default example
   tag from the upstream commit and downstream patch revision.
 - [`build.sh`](build.sh) downloads only the pinned archive, verifies its digest,
@@ -54,7 +58,7 @@ Run the source-level regression without building a VM or OCI image with
 `./library/bmc/bmc-mock/test.sh`.
 
 Updating the pin requires an intentional change to the commit, URL, and digest
-in `source.env`, rebasing both patches onto that snapshot, and running the
-patched Rust regression tests. Changing either patch without changing the pin
+in `source.env`, rebasing all patches onto that snapshot, and running the
+patched Rust regression tests. Changing any patch without changing the pin
 requires a downstream revision bump. An archive or source mismatch fails
 instead of silently building a different `bmc-mock`.

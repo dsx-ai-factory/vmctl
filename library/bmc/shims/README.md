@@ -6,9 +6,10 @@ SPDX-License-Identifier: Apache-2.0
 # BMC guest shims
 
 `vm-bmc-virsh` implements only the virsh command subset that `bmc-mock` uses
-for target power state, lifecycle, and boot-source override. It translates
-those commands to the vm daemon BMC protocol on host AF_VSOCK CID 2, port
-4051.
+for target power state, lifecycle, boot-source override, and DPU configuration
+media. It translates power commands to the vm daemon BMC protocol on host
+AF_VSOCK CID 2, port 4051, and configuration-media commands to the daemon's
+target-scoped media protocol on port 4052.
 
 The domain argument is the fixed placeholder `power-target`. It is never sent
 to the host. The vm daemon authenticates the calling guest by its kernel-
@@ -31,6 +32,11 @@ The shim accepts `dumpxml --inactive` and `define` only for bmc-mock's bounded
 disk/network boot-order sequence. A network-first definition arms durable
 one-shot state on the bound target; a disk-first definition disarms it. The
 daemon consumes the pending override only after a successful target launch.
-The shim still rejects general libvirt inventory, virtual-media, suspend,
-resume, and NMI commands and never reports success for effects it cannot
-apply.
+
+For DPU configuration media, the shim accepts only bmc-mock's
+`domblklist --details`, `attach-device`, and `detach-disk` forms for the fixed
+`power-target`. It validates a read-only raw `ConfigCd` device at `sdc`, fetches
+its HTTP(S) block image into a bounded temporary file, and composes daemon
+`list`, `create`, `insert`, `eject`, and `destroy` operations. It still rejects
+general libvirt inventory, operating-system media, arbitrary disks, suspend,
+resume, and NMI commands and never reports success for effects it cannot apply.
