@@ -32,16 +32,25 @@ install -m 0755 /tmp/vm-current /usr/local/bin/vm
 /usr/local/bin/vm host deps --install --build-tools
 apt-get install -y --no-install-recommends golang-go just ripgrep
 usermod --append --groups kvm vm
+loginctl enable-linger vm
 /usr/local/bin/vm host setup --apply --skip-deps --user-id "$VM_USER_ID"
 
 test -r /dev/kvm && test -w /dev/kvm
 test -r /dev/vhost-vsock && test -w /dev/vhost-vsock
 grep -Eq '(^|[[:space:]])(vmx|svm)([[:space:]]|$)' /proc/cpuinfo
 id -nG vm | tr ' ' '\n' | grep -Fxq kvm
+test "$(loginctl show-user vm -p Linger --value)" = yes
 sudo -u vm /usr/local/bin/vm doctor
 install -d -m 0755 /var/lib/vmctl-dev
 printf '%s\n' 'vm doctor passed during image construction' \
   >/var/lib/vmctl-dev/doctor-passed
+
+unexpected_vm_config=$(find / -xdev -name .vm.cfg -print -quit)
+if [[ -n "$unexpected_vm_config" ]]; then
+  printf 'unexpected project configuration in vmctl development image: %s\n' \
+    "$unexpected_vm_config" >&2
+  exit 1
+fi
 
 apt-get clean
 rm -rf /var/lib/apt/lists/*
