@@ -127,19 +127,17 @@ before mounting it for discovery.
 Its first-boot script configures the fixed admin fallback and private host-link
 addresses used by the VPC dataplane test. Host discovery runs from NICo's
 ephemeral PXE image, so the installed host image contains no external lifecycle
-adapter or synthetic host-discovery service. The first disk boot also stages
-the admin NIC's UEFI HTTPv4 entry in `BootNext` without rebooting. NICo's DHCP
-service supplies its architecture-matched PXE URL to that HTTP client. NICo
-consumes the one-shot entry when it restarts the host after the paired DPU
-becomes ready; the next reboot returns to the installed disk.
+adapter or synthetic host-discovery service. The installed OS does not create
+or modify UEFI boot entries. NICo selects network-first boot through Redfish,
+and the bounded BMC adapter arms the daemon's durable one-shot network boot for
+the next hard power cycle.
 
-A hard QEMU power cycle does not retain the `BootNext` value held by the
-monolithic read-only OVMF or AAVMF image. In that case the daemon's indexed
-one-shot network boot enters the firmware's PXE entry. The example relay
-recognizes only the three declared host admin MACs and supplies the
-architecture-matched bootstrap over TFTP, which returns the host to NICo's
-normal Scout boot flow. No option ROM or NICo payload is embedded in the host
-image.
+The daemon's indexed one-shot network boot enters the firmware's PXE entry.
+The example relay recognizes only the three declared host admin MACs and
+supplies the architecture-matched iPXE bootstrap over TFTP, which returns the
+host to NICo's normal HTTP Scout boot flow. The following reboot returns to the
+installed disk. No option ROM or NICo payload is embedded in the host image,
+and the flow does not depend on writable OVMF or AAVMF variables.
 
 OVMF and AAVMF native HTTP clients may omit DHCP vendor-class or architecture
 options, although NICo uses both to choose its HTTP-boot response. The
@@ -185,8 +183,11 @@ behavioral disk chain and ARM64 qcow-imager from direct Multus addresses.
 
 This is the example's default address plan, not an image-level contract. The
 stack passes the complete topology through cloud-init. On first boot the
-control plane renders NICo's site values, updates the MetalLB pools, and then
-uses the same values for Multus, DHCP relay, DNS, PXE, and registry endpoints.
+control plane renders NICo's site values, updates the MetalLB pools, and
+prepares the Multus attachments while the affected stateless deployments are
+stopped. It starts API and REST once, after topology and certificate setup;
+PXE, DHCP, BMC proxy, and the relay remain stopped until enrollment. The same
+runtime values drive Multus, DHCP relay, DNS, PXE, and registry endpoints.
 The DPU, BMC, host, and ARM disk-imager images also require their addresses and
 origins from that runtime environment. To relocate the lab, update the values
 in `nico-bootstrap.vm.yaml` and `vm.yaml` together; the image build does not
@@ -204,16 +205,19 @@ its Expected Machine record exists.
 
 Preparation builds the images, starts the complete stack, waits for the
 control plane, and uses the host-published REST API to register all three
-Expected Machines. The target VMs are running at this point, but NICo has not
-yet been attached to their networks.
+Expected Machines. The target VMs are running at this point, but NICo's
+discovery-facing services are still stopped.
 
 ```sh
 ./examples/nico-local/enroll.sh
 ```
 
-Enrollment publishes the DPU image, attaches NICo to the lab networks, seeds
-the disposable credentials, and starts discovery. The original full workflow
-remains available through `run.sh`, which performs both phases in order.
+Enrollment publishes the DPU image, seeds the disposable credentials, and
+starts one replica each of the already-configured discovery services. Startup
+uses scale-to-zero plus hard deletion for stateless pod replacement instead of
+rolling updates; Vault and PostgreSQL are never included in that path. The
+original full workflow remains available through `run.sh`, which performs both
+phases in order.
 
 The stack publishes these loopback-only host endpoints:
 

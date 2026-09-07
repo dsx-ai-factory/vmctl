@@ -8,6 +8,7 @@ example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
 VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
 WAIT_SECONDS=${NICO_LOCAL_VPC_WAIT_SECONDS:-600}
+RETRY_DELAY_SECONDS=${NICO_LOCAL_VPC_RETRY_DELAY_SECONDS:-5}
 HOST_1_ADDRESS=${NICO_LOCAL_HOST_1_ADDRESS:-10.123.0.3}
 HOST_2_ADDRESS=${NICO_LOCAL_HOST_2_ADDRESS:-10.123.0.4}
 HOST_3_ADDRESS=${NICO_LOCAL_HOST_3_ADDRESS:-10.123.0.5}
@@ -38,6 +39,20 @@ require_host_address() {
 	fi
 }
 
+wait_for_host_ready() {
+	number=$1
+	machine=nico-local-host-$number
+	deadline=$(( $(date +%s) + WAIT_SECONDS ))
+	while ! "$VM_BIN" shell "$machine" -- \
+		test -f /run/vm-nico-local-host-ready >/dev/null 2>&1; do
+		[ "$(date +%s)" -lt "$deadline" ] || {
+			echo "$machine did not become ready within ${WAIT_SECONDS}s" >&2
+			return 1
+		}
+		sleep "$RETRY_DELAY_SECONDS"
+	done
+}
+
 host_ping_state() {
   source=$1
   destination=$2
@@ -52,6 +67,10 @@ host_ping_state() {
 		*) echo "NICo-local host $source returned an invalid connectivity result: $state" >&2; return 1 ;;
 	esac
 }
+
+for number in 1 2 3; do
+	wait_for_host_ready "$number"
+done
 
 require_host_address 1 "$HOST_1_ADDRESS"
 require_host_address 2 "$HOST_2_ADDRESS"

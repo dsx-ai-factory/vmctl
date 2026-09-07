@@ -110,6 +110,9 @@ grep -Fq 'SITE_IP_PREFIX_LENGTH=${NICO_LOCAL_SITE_IP_PREFIX_LENGTH:-24}' \
   "$example_dir/configure-vpc.sh"
 grep -Fq 'TENANT_IP_PREFIX=${NICO_LOCAL_TENANT_IP_PREFIX:-10.123.0.0}' \
   "$example_dir/configure-vpc.sh"
+grep -Fq 'wait_for_expected_hosts() {' "$example_dir/configure-vpc.sh"
+grep -Fq 'waiting for all three NICo Expected Machines to bind to discovered hosts' \
+  "$example_dir/configure-vpc.sh"
 host_endpoint_addresses=$(awk '
   $1 == "ENDPOINT_ADDRESS:" {
     getline
@@ -140,7 +143,6 @@ for script in \
   host/first-boot.sh \
   host/interface-discovery.sh \
   host/restore-ready.sh \
-  host/stage-pxe-boot.sh \
   dpu/configure-container-pull-policy.sh \
   "$lab_dir/attach-nico.sh" \
   "$lab_dir/detach-nico.sh" \
@@ -154,6 +156,7 @@ for script in \
   "$lab_dir/publish-dpu-image.sh" \
   "$lab_dir/publish-site-root.sh" \
   "$lab_dir/provision-lab.sh" \
+  "$lab_dir/first-boot.sh" \
   "$lab_dir/wait-rest-api.sh" \
   "$lab_dir/finalize.sh" \
   "$deps_dir/enable-addons.sh" \
@@ -365,6 +368,11 @@ grep -Fq '/usr/local/libexec/nico-bmc-mock/build.sh' "$lab_dir/provision.sh"
 grep -Fq '/usr/local/libexec/nico-bmc-mock/image-reference.sh localhost:32000/nico' \
   "$lab_dir/provision.sh"
 grep -Fq 'source      = "../../bmc/bmc-mock/image-reference.sh"' "$lab_recipe"
+grep -Fq 'source      = "../../bmc/bmc-mock/configurable-dpu-firmware.patch"' \
+  "$lab_recipe"
+grep -Fq 'source      = "../../bmc/bmc-mock/persistent-libvirt-boot-order.patch"' \
+  "$lab_recipe"
+grep -Fq 'source      = "first-boot.sh"' "$lab_recipe"
 grep -Fq 'qemu-user-binfmt' "$lab_dir/provision.sh"
 grep -Fq '/proc/sys/fs/binfmt_misc/qemu-aarch64' \
   "$lab_dir/provision.sh"
@@ -438,6 +446,7 @@ grep -Fq '/usr/local/libexec/vm-nico-prepare-certificate-refresh' \
 grep -Fq '"$assets/attach-nico.sh"' "$lab_dir/provision-lab.sh"
 grep -Fq '"$assets/publish-site-root.sh"' "$lab_dir/provision-lab.sh"
 grep -Fq '"$assets/seed-credentials.sh"' "$lab_dir/provision-lab.sh"
+grep -Fq '/tmp/nico-local-first-boot' "$lab_dir/provision.sh"
 if grep -Eq 'expected-machine|wait-rest-api|rollout restart' \
     "$lab_dir/provision-lab.sh"; then
   printf 'guest enrollment must not register Expected Machines or own REST readiness\n' >&2
@@ -683,9 +692,16 @@ grep -Fq 'memory               = 8192' \
   "$example_dir/host/Image.pkr.hcl"
 grep -Fq 'vm_memory_mib = "8192"' \
   "$example_dir/host/Image.pkr.hcl"
-if grep -Eq '^[[:space:]]*vm_boot_once[[:space:]]*=' \
-    "$example_dir/host/Image.pkr.hcl"; then
-  printf 'NICo-local host must stage its UEFI BootNext entry after OVMF discovers its NICs\n' >&2
+grep -Fq 'file:/tmp/vm-nico-local-dpu-serial.log' \
+  "$example_dir/dpu/Image.pkr.hcl"
+if grep -Fq 'file:output/dpu/serial.log' \
+    "$example_dir/dpu/Image.pkr.hcl"; then
+  printf 'NICo-local DPU serial log must not become a Packer artifact\n' >&2
+  exit 1
+fi
+if rg -n 'efibootmgr|BootNext|vm-nico-stage-host-pxe|pxe-boot-staged' \
+    "$example_dir/host"; then
+  printf 'NICo-local host image must leave one-shot network boot to its Redfish BMC\n' >&2
   exit 1
 fi
 grep -Fq 'set-name: host0' "$example_dir/host/first-boot.sh"
@@ -694,12 +710,6 @@ grep -Fq 'admin_pci_slot=01:00.0' "$example_dir/host/first-boot.sh"
 grep -Fq 'host_pci_slot=02:00.0' "$example_dir/host/first-boot.sh"
 grep -Fq 'admin_pci_slot=00:03.0' "$example_dir/host/first-boot.sh"
 grep -Fq 'host_pci_slot=00:04.0' "$example_dir/host/first-boot.sh"
-grep -Fq '/usr/local/libexec/vm-nico-stage-host-pxe "$admin_mac"' \
-  "$example_dir/host/first-boot.sh"
-grep -Fq 'UEFI HTTPv4 (MAC:${normalized_mac})' \
-  "$example_dir/host/stage-pxe-boot.sh"
-grep -Fq '"$efibootmgr_binary" --bootnext "$http_boot_options"' \
-  "$example_dir/host/stage-pxe-boot.sh"
 if rg -n -g '!**/tests/**' 'nico-host-discovery' "$example_dir"; then
   printf 'NICo-local still depends on the retired external host adapter\n' >&2
   exit 1
@@ -709,8 +719,13 @@ grep -Fq '.network.name == $network and .network.namespace_pid > 0' \
   "$example_dir/verify.sh"
 grep -Fq -- '--arg fabric "$NICO_LOCAL_API_FABRIC_ADDRESS"' \
   "$lab_dir/attach-nico.sh"
-grep -Fq -- '--field-selector=status.phase=Failed' \
+grep -Fq -- '--ignore-not-found --grace-period=0 --force --wait=true' \
   "$lab_dir/attach-nico.sh"
+if rg_matches -n 'rollout restart' \
+    "$lab_dir/attach-nico.sh" "$example_dir/prepare.sh"; then
+  printf 'NICo-local startup still performs a rolling restart\n' >&2
+  exit 1
+fi
 grep -Fq 'sudo cat /usr/share/nico/forge-scout' "$example_dir/prepare.sh"
 grep -Fq 'sudo -n test -x /opt/forge/forge-scout' \
   "$example_dir/verify-agents.sh"
@@ -850,6 +865,7 @@ grep -Fq 'image_path=$metadata_path/layers/$image_digest/disk.qcow2' \
 grep -Fq 'printf '\''%s\n'\'' "$dpu_sha" >"$dpu_dir/layer-sha256"' \
   "$lab_dir/publish-dpu-image.sh"
 grep -Fq -- '--package=cloud-init' "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq -- '--package=parted' "$lab_dir/build-pxe-artifacts.sh"
 grep -Fq 'environment_wait_seconds=120' \
   "$lab_dir/boot-artifacts/disk-imaging.sh"
 grep -Fq 'if [ -f "$environment_file" ]; then' \
@@ -1076,6 +1092,11 @@ grep -Fq -- '--resolve "$keycloak_hostname:8082:$keycloak_ip"' \
   "$example_dir/get-token.sh"
 grep -Fq 'http://$keycloak_hostname:8082/realms/nico/protocol/openid-connect/token' \
   "$example_dir/get-token.sh"
+grep -Fq "jq -er '.access_token'" "$example_dir/get-token.sh"
+if grep -Fq 'shell "$machine" -- jq' "$example_dir/get-token.sh"; then
+  printf 'NICo-local token parsing still sends host input through vm shell\n' >&2
+  exit 1
+fi
 
 if grep -Eq '(^|[[:space:]])helm([[:space:]]|$)|/snap/microk8s/current/kubectl' \
     "$example_dir/prepare.sh" "$example_dir/enroll.sh"; then
@@ -1407,6 +1428,35 @@ grep -Fq \
 if grep -Fq 'kubectl rollout restart deployment/nico-api' \
     "$topology_test_dir/microk8s.log"; then
   printf 'topology configuration must not surge-restart the memory-heavy NICo API\n' >&2
+  exit 1
+fi
+
+: >"$topology_test_dir/microk8s.log"
+rm -f "$topology_test_dir/helm-attempt"
+VM_NICO_ENVIRONMENT_FILE="$topology_test_dir/environment" \
+VM_NICO_PREPARE_CORE_VALUES_COMMAND="$nico_dir/prepare-core-values.py" \
+VM_NICO_METALLB_TEMPLATE="$nico_dir/metallb-config.yaml" \
+VM_NICO_MICROK8S_COMMAND="$topology_test_dir/microk8s" \
+VM_NICO_SOURCE_DIR="$topology_test_dir/source" \
+VM_NICO_TOPOLOGY_RUNTIME_DIR="$topology_test_dir/runtime" \
+VM_NICO_IMAGE_REGISTRY_FILE="$topology_test_dir/image-registry" \
+VM_NICO_IMAGE_TAG_FILE="$topology_test_dir/image-tag" \
+VM_NICO_CONTROL_PLANE_ARCHITECTURE=arm64 \
+VM_NICO_TOPOLOGY_TEST_LOG="$topology_test_dir/microk8s.log" \
+VM_NICO_TOPOLOGY_HELM_ATTEMPT_FILE="$topology_test_dir/helm-attempt" \
+VM_NICO_TOPOLOGY_HELM_SUCCEED_ON_ATTEMPT=1 \
+VM_NICO_DEFER_APPLICATION_START=true \
+  "$nico_dir/configure-topology.sh"
+for setting in \
+  'nico-api.replicas=0' \
+  'nico-bmc-proxy.replicas=0' \
+  'nico-dhcp.replicas=0' \
+  'nico-pxe.replicas=0'; do
+  grep -Fq -- "--set $setting" "$topology_test_dir/microk8s.log"
+done
+if grep -Eq 'kubectl (get|scale|delete)|kubectl rollout status' \
+    "$topology_test_dir/microk8s.log"; then
+  printf 'deferred topology configuration started or replaced an application pod\n' >&2
   exit 1
 fi
 

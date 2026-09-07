@@ -37,6 +37,8 @@ install -m 0755 /tmp/nico-bmc-mock-image-reference \
   /usr/local/libexec/nico-bmc-mock/image-reference.sh
 install -m 0644 /tmp/nico-bmc-mock-configurable-dpu-firmware.patch \
   /usr/local/libexec/nico-bmc-mock/configurable-dpu-firmware.patch
+install -m 0644 /tmp/nico-bmc-mock-persistent-libvirt-boot-order.patch \
+  /usr/local/libexec/nico-bmc-mock/persistent-libvirt-boot-order.patch
 bmc_image=$(
   /usr/local/libexec/nico-bmc-mock/image-reference.sh localhost:32000/nico
 )
@@ -98,6 +100,8 @@ install -m 0755 /tmp/nico-local-seed-credentials \
   /usr/share/nico-local/seed-credentials.sh
 install -m 0755 /tmp/nico-local-provision-lab \
   /usr/share/nico-local/provision-lab.sh
+install -m 0755 /tmp/nico-local-first-boot \
+  /usr/local/libexec/vm-first-boot
 install -m 0755 /tmp/nico-local-publish-site-root \
   /usr/share/nico-local/publish-site-root.sh
 install -m 0755 /tmp/nico-local-check-published-services \

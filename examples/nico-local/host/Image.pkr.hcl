@@ -99,11 +99,6 @@ build {
   }
 
   provisioner "file" {
-    source      = "stage-pxe-boot.sh"
-    destination = "/tmp/vm-nico-stage-host-pxe"
-  }
-
-  provisioner "file" {
     source      = "restore-ready.sh"
     destination = "/tmp/vm-nico-local-host-restore-ready"
   }
@@ -117,10 +112,9 @@ build {
     inline = [
       "sudo cloud-init status --wait",
       "sudo apt-get update",
-      "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends efibootmgr iputils-ping",
+      "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends iputils-ping",
       "sudo install -m 0755 /tmp/vm-first-boot /usr/local/libexec/vm-first-boot",
       "sudo install -m 0644 /tmp/vm-interface-discovery /usr/local/libexec/vm-interface-discovery",
-      "sudo install -m 0755 /tmp/vm-nico-stage-host-pxe /usr/local/libexec/vm-nico-stage-host-pxe",
       "sudo install -m 0755 /tmp/vm-nico-local-host-restore-ready /usr/local/libexec/vm-nico-local-host-restore-ready",
       "sudo install -m 0644 /tmp/vm-nico-local-host-ready.service /etc/systemd/system/vm-nico-local-host-ready.service",
       "sudo systemctl enable vm-nico-local-host-ready.service",
