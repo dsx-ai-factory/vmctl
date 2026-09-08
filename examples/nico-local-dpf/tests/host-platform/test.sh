@@ -37,12 +37,16 @@ arm_root_recipe=$repo_root/library/roots/ubuntu-26.04-arm64/build/Image.pkr.hcl
 dpu_recipe=$repo_root/library/dpu/build/Image.pkr.hcl
 example_dpu_recipe=$example_dir/dpu/Image.pkr.hcl
 stack=$example_dir/vm.yaml
-grep -Fq 'host_is_aarch64 = var.nico_host_arch == "aarch64"' "$host_recipe"
-grep -Fq 'library/ubuntu-26.04-arm64:latest' "$host_recipe"
-grep -Fq 'library/ubuntu-26.04-amd64:latest' "$host_recipe"
 grep -Fq 'error_message = "NICo host architecture must be x86_64 or aarch64."' \
   "$host_recipe"
 grep -Fq 'vm_arch       = var.nico_host_arch' "$host_recipe"
+grep -Fq 'source "file" "host"' "$host_recipe"
+grep -Fq 'vm_boot_once  = "network"' "$host_recipe"
+grep -Fq 'qemu-img create -f qcow2 output/host/host.qcow2 20G' "$host_recipe"
+if rg -n 'source "qemu"|vm_parent_url|provisioner "shell"|cloud-init' "$host_recipe"; then
+  printf 'NICo-local DPF host target is not an empty PXE-installed disk.\n' >&2
+  exit 1
+fi
 grep -Fq 'vm_arch       = var.nico_bmc_arch' "$bmc_recipe"
 grep -Fq 'vm_arch       = var.nico_control_plane_arch' \
   "$control_plane_recipe"
@@ -50,6 +54,11 @@ for recipe in "$arm_root_recipe" "$dpu_recipe" "$example_dpu_recipe"; do
   grep -Eq 'accelerator[[:space:]]+= var.vm_accelerator' "$recipe"
   grep -Eq 'cpu_model[[:space:]]+= var.vm_cpu_model' "$recipe"
 done
+grep -Fq 'file:/tmp/vm-nico-local-dpf-dpu-serial.log' "$example_dpu_recipe"
+if grep -Fq 'file:output/' "$example_dpu_recipe"; then
+  printf 'NICo-local DPF DPU diagnostics must not pollute the image artifact directory.\n' >&2
+  exit 1
+fi
 [[ $(grep -Fc 'arch: host' "$stack") -eq 3 ]]
 [[ $(grep -Fc 'firmware: host/output/host-firmware.fd' "$stack") -eq 10 ]]
 grep -Fq 'PKR_VAR_nico_host_arch="$NICO_LOCAL_HOST_ARCH"' \
@@ -62,20 +71,15 @@ grep -Fq 'library/bmc-${NICO_LOCAL_IMAGE_ARCH}:latest' \
   "$example_dir/prepare.sh"
 grep -Fq 'PKR_VAR_vm_accelerator=kvm PKR_VAR_vm_cpu_model=host' \
   "$example_dir/prepare.sh"
-grep -Fq 'firmware: $NICO_LOCAL_HOST_FIRMWARE' \
-  "$example_dir/prepare.sh"
 firmware_setup_line=$(grep -Fn 'ln -sfn -- "$NICO_LOCAL_HOST_FIRMWARE"' \
   "$example_dir/prepare.sh" | cut -d: -f1)
-bootstrap_up_line=$(grep -Fn 'stack up -f "$bootstrap_stack"' \
+stack_up_line=$(grep -Fn 'stack up -f "$example_dir/vm.yaml"' \
   "$example_dir/prepare.sh" | cut -d: -f1)
-test "$firmware_setup_line" -lt "$bootstrap_up_line"
-bootstrap_cleanup_line=$(grep -Fn 'bootstrap_up=true' \
-  "$example_dir/prepare.sh" | cut -d: -f1)
-test "$bootstrap_cleanup_line" -lt "$bootstrap_up_line"
-grep -Fq 'interface_for_pci_slot "$admin_pci_slot"' \
-  "$example_dir/host/first-boot.sh"
-grep -Fq 'admin_pci_slot=00:03.0' "$example_dir/host/first-boot.sh"
-grep -Fq 'admin_pci_slot=01:00.0' "$example_dir/host/first-boot.sh"
+test "$firmware_setup_line" -lt "$stack_up_line"
+grep -Fq 'VM_BIN=${VM_BIN:-$(command -v vm || true)}' \
+  "$example_dir/prepare.sh"
+grep -Fq 'systemctl --user show vm-daemon.service' \
+  "$example_dir/prepare.sh"
 grep -Fq 'bmc_admin_pci_slot=00:03.0' "$example_dir/bmc/first-boot.sh"
 grep -Fq 'bmc_admin_pci_slot=01:00.0' "$example_dir/bmc/first-boot.sh"
 grep -Fq '. "$example_dir/host-platform.sh"' "$example_dir/verify.sh"

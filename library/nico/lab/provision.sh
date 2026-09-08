@@ -86,6 +86,13 @@ install -m 0755 /tmp/nico-local-scout-pre \
   /usr/share/nico-local/boot-artifacts/scout-pre.sh
 install -m 0755 /tmp/nico-local-pxe-disk-imaging \
   /usr/share/nico-local/boot-artifacts/disk-imaging.sh
+install -m 0644 /tmp/nico-local-pxe-disk-imaging.service \
+  /usr/share/nico-local/boot-artifacts/nico-local-disk-imaging.service
+if [[ "$provisioning_mode" == dpf ]]; then
+  test -s /tmp/nico-local-firmware-installer
+  install -m 0755 /tmp/nico-local-firmware-installer \
+    /usr/share/nico-local/boot-artifacts/firmware-installer
+fi
 if [[ "$include_x86_pxe" == true ]]; then
   install -d -m 0755 /usr/share/nico-local/boot-artifacts/x86_64
   for artifact in ipxe.efi scout.efi scout.squashfs; do
@@ -112,11 +119,19 @@ install -m 0755 /tmp/nico-local-first-boot \
   /usr/local/libexec/vm-first-boot
 install -m 0755 /tmp/nico-local-publish-site-root \
   /usr/share/nico-local/publish-site-root.sh
+install -m 0755 /tmp/nico-local-configure-host-os \
+  /usr/local/libexec/nico-local-configure-host-os
+install -m 0755 /tmp/nico-local-configure-dpf-bfb \
+  /usr/local/libexec/nico-local-configure-dpf-bfb
 if [[ "$provisioning_mode" == dpf ]]; then
   install -m 0755 /tmp/nico-local-dpu-kubectl \
     /usr/local/libexec/nico-local-dpu-kubectl
-  install -m 0755 /tmp/nico-local-dpf-compatibility-proxy \
-    /usr/local/libexec/nico-local-dpf-compatibility-proxy
+  install -m 0755 /tmp/nico-local-bmc-proxy \
+    /usr/local/libexec/nico-local-bmc-proxy
+  install -m 0755 /tmp/nico-local-dhcp-relay \
+    /usr/local/libexec/nico-local-dhcp-relay
+  install -m 0755 /tmp/nico-local-registry-proxy \
+    /usr/local/libexec/nico-local-registry-proxy
   install -m 0755 /tmp/nico-local-enable-dpf-compatibility \
     /usr/local/libexec/nico-local-enable-dpf-compatibility
   install -m 0644 /tmp/nico-local-dpf-compatibility.service \
@@ -126,12 +141,18 @@ if [[ "$provisioning_mode" == dpf ]]; then
   install -m 0644 /tmp/nico-local-dpf-redfish-proxy@.service \
     /etc/systemd/system/nico-local-dpf-redfish-proxy@.service
   systemctl daemon-reload
+  chmod 0755 /tmp/nico-local-configure-static-dpf
+  /tmp/nico-local-configure-static-dpf
 fi
 install -m 0755 /tmp/nico-local-check-published-services \
   /usr/local/libexec/nico-local-check-published-services
 install -m 0644 /tmp/nico-local-networks.yaml \
   /usr/share/nico-local/k8s/networks.yaml
-install -m 0644 /tmp/nico-local-dhcp-relay.yaml \
+dhcp_relay_manifest=/tmp/nico-local-dhcp-relay.yaml
+if [[ "$provisioning_mode" == dpf ]]; then
+  dhcp_relay_manifest=/tmp/nico-local-dhcp-relay-dpf.yaml
+fi
+install -m 0644 "$dhcp_relay_manifest" \
   /usr/share/nico-local/k8s/dhcp-relay.yaml
 pxe_patch=/tmp/nico-local-pxe-patch.json
 if [[ "$provisioning_mode" == dpf ]]; then
@@ -148,11 +169,19 @@ install -m 0644 /tmp/nico-local-dpf-bfb-registry-service.yaml \
   -f /usr/share/nico-local/k8s/external-services.yaml >/dev/null
 
 rm -f \
-  /tmp/nico-local-dpf-compatibility-proxy \
+  /tmp/nico-local-bmc-proxy \
+  /tmp/nico-local-configure-dpf-bfb \
+  /tmp/nico-local-configure-host-os \
+  /tmp/nico-local-dhcp-relay \
+  /tmp/nico-local-dhcp-relay-dpf.yaml \
+  /tmp/nico-local-configure-static-dpf \
   /tmp/nico-local-dpf-compatibility.service \
   /tmp/nico-local-dpu-kubectl \
   /tmp/nico-local-dpf-bfb-registry-service.yaml \
   /tmp/nico-local-enable-dpf-compatibility \
   /tmp/nico-local-dpf-redfish-proxy@.service \
   /tmp/nico-local-dpf-registry-proxy.service \
-  /tmp/nico-local-pxe-dpf-patch.json
+  /tmp/nico-local-firmware-installer \
+  /tmp/nico-local-registry-proxy \
+  /tmp/nico-local-pxe-dpf-patch.json \
+  /tmp/nico-local-pxe-disk-imaging.service

@@ -3,8 +3,9 @@
 
 [Unit]
 Description=Consume NICo DPF firmware media before cloud-init
+DefaultDependencies=no
 Wants=systemd-udev-settle.service
-After=local-fs.target systemd-udev-settle.service
+After=systemd-udev-settle.service
 Before=cloud-init-local.service
 
 [Service]

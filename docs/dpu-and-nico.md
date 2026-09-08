@@ -46,6 +46,10 @@ The repository-built `vm daemon` owns local QEMU lifecycle. A BMC can request
 power only for its stack-declared `power_target`; the host derives that target
 from the calling guest's kernel-reported vsock CID. The BMC never receives a
 state path, QMP socket, arbitrary machine selector, or general daemon API.
+The reusable BMC boundary also exposes a standard read-only configuration-media
+slot. DPF-specific interpretation remains in the local DPF example's Redfish
+proxy: it translates the exact DPU-OS `SimpleUpdate` shape into a standard
+`ConfigCd` insertion while leaving boot and power with DPF.
 
 ## Simulated hardware
 
@@ -86,7 +90,10 @@ control-plane contracts are the architecture-native
 `library/nico-pxe-{amd64,arm64}` images. They initialize MicroK8s, fetch one
 selected upstream NICo tag or full commit, resolve and record its exact commit,
 build it, and deploy the retained payload into MicroK8s during image
-construction. The default NICo version matches the upstream revision used by
+construction. The DPF variants install the operator, CRDs, and prerequisites,
+but defer `DPFOperatorConfig`, `DPUCluster`, and NICo Core DPF activation until
+first boot supplies the final site topology. The default NICo version matches
+the upstream revision used by
 the patched `bmc-mock`; alternate versions do not move that independently
 integrity-checked mock pin. Those four images are catalog-owned and can be
 published manually under their explicit `latest` tags. The `lab/` recipe
@@ -94,7 +101,10 @@ produces the example-owned `nico-local/control-plane:latest` tag; it
 deliberately sits outside catalog discovery and is not offered by the manual
 publication workflow. It contains the patched BMC mock, static PXE payload,
 and lab integration.
-After that VM starts, the example streams the flattened behavioral DPU image
+At first boot, the runtime topology creates the DPF site resources once; a
+later topology mismatch is rejected instead of patching the generated tenant
+control plane, kubeconfig, certificates, or keepalived workload. After that VM
+starts, the example streams the flattened behavioral DPU image
 into it and publishes the DPU disk as a separate runtime PXE layer. The
 site-specific DPU CA is therefore not captured in the control-plane image.
 

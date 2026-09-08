@@ -33,12 +33,10 @@ RENDER_TEMPLATE=${NICO_LOCAL_RENDER_TEMPLATE:-/usr/local/libexec/nico-local-rend
 PREPARED_MARKER=${NICO_LOCAL_PREPARED_MARKER:-/var/lib/vm/nico-local-control-plane-prepared}
 
 : "${NICO_LOCAL_PXE_ADMIN_ORIGIN:?NICO_LOCAL_PXE_ADMIN_ORIGIN is required}"
-: "${NICO_LOCAL_LEGACY_STATIC_PXE_URL:?NICO_LOCAL_LEGACY_STATIC_PXE_URL is required}"
 : "${NICO_SITE_BMC_PREFIX:?NICO_SITE_BMC_PREFIX is required}"
 : "${NICO_SITE_PXE_VIP:?NICO_SITE_PXE_VIP is required}"
 : "${NICO_LOCAL_DHCP_ADMIN_ADDRESS:?NICO_LOCAL_DHCP_ADMIN_ADDRESS is required}"
 : "${NICO_LOCAL_DHCP_BMC_ADDRESS:?NICO_LOCAL_DHCP_BMC_ADDRESS is required}"
-: "${NICO_LOCAL_BMC_PROXY_ADMIN_ADDRESS:?NICO_LOCAL_BMC_PROXY_ADMIN_ADDRESS is required}"
 : "${NICO_LOCAL_BMC_PROXY_BMC_ADDRESS:?NICO_LOCAL_BMC_PROXY_BMC_ADDRESS is required}"
 : "${NICO_LOCAL_PXE_ADMIN_TFTP_ADDRESS:?NICO_LOCAL_PXE_ADMIN_TFTP_ADDRESS is required}"
 : "${NICO_LOCAL_PXE_ADMIN_HTTP_ADDRESS:?NICO_LOCAL_PXE_ADMIN_HTTP_ADDRESS is required}"
@@ -51,8 +49,6 @@ PREPARED_MARKER=${NICO_LOCAL_PREPARED_MARKER:-/var/lib/vm/nico-local-control-pla
 : "${NICO_LOCAL_RELAY_BMC_IP:?NICO_LOCAL_RELAY_BMC_IP is required}"
 : "${NICO_LOCAL_RELAY_ADMIN_ADDRESS:?NICO_LOCAL_RELAY_ADMIN_ADDRESS is required}"
 : "${NICO_LOCAL_RELAY_BMC_ADDRESS:?NICO_LOCAL_RELAY_BMC_ADDRESS is required}"
-: "${NICO_LOCAL_REGISTRY_LISTEN_IP:?NICO_LOCAL_REGISTRY_LISTEN_IP is required}"
-: "${NICO_LOCAL_REGISTRY_UPSTREAM_IP:?NICO_LOCAL_REGISTRY_UPSTREAM_IP is required}"
 : "${NICO_LOCAL_PXE_BMC_TFTP_IP:?NICO_LOCAL_PXE_BMC_TFTP_IP is required}"
 : "${NICO_LOCAL_PXE_BMC_BOOT_URL:?NICO_LOCAL_PXE_BMC_BOOT_URL is required}"
 : "${NICO_LOCAL_HOST_ARCH:?NICO_LOCAL_HOST_ARCH is required}"
@@ -63,7 +59,7 @@ export NICO_LOCAL_PXE_ADMIN_TFTP_IP
 X86_PXE_BOOT_URL=${NICO_LOCAL_X86_PXE_BOOT_URL:-${NICO_LOCAL_PXE_ADMIN_ORIGIN%/}/public/blobs/internal/x86_64/ipxe.efi}
 ARM_PXE_BOOT_URL=${NICO_LOCAL_ARM_PXE_BOOT_URL:-${NICO_LOCAL_PXE_ADMIN_ORIGIN%/}/public/blobs/internal/aarch64/ipxe.efi}
 STATIC_PXE_URL=${NICO_LOCAL_STATIC_PXE_URL:-$NICO_LOCAL_PXE_ADMIN_ORIGIN}
-LEGACY_STATIC_PXE_URL=$NICO_LOCAL_LEGACY_STATIC_PXE_URL
+LEGACY_STATIC_PXE_URL=${NICO_LOCAL_LEGACY_STATIC_PXE_URL:-}
 
 kube() {
   "$KUBECTL_BIN" --kubeconfig "$KUBECONFIG" "$@"
@@ -97,6 +93,14 @@ ip link show nico-vm-admin >/dev/null 2>&1 || {
   echo "control-plane bridge nico-vm-admin is missing; inspect the image first-boot service" >&2
   exit 1
 }
+split_oob=false
+if [ -n "${NICO_OOB_MAC:-}" ]; then
+  split_oob=true
+  ip link show nico-vm-oob >/dev/null 2>&1 || {
+    echo "control-plane bridge nico-vm-oob is missing; inspect the image first-boot service" >&2
+    exit 1
+  }
+fi
 ip link show nico-vm-fabric >/dev/null 2>&1 || {
   echo "control-plane bridge nico-vm-fabric is missing; inspect the image first-boot service" >&2
   exit 1
@@ -120,7 +124,6 @@ if [ "$mode" = activate ]; then
     exit 1
   }
 
-  # Discovery remains stopped while prepare.sh registers Expected Machines.
   # A repeated activation first removes any stale stateless pod, then creates
   # exactly one replacement for each discovery service.
   for deployment in nico-pxe nico-dhcp nico-bmc-proxy nico-local-dhcp-relay; do
@@ -140,14 +143,27 @@ if [ "$mode" = activate ]; then
   done
 
   relay_pod=$(ready_pod nico-local-dhcp-relay)
-  kube get pod "$relay_pod" -n nico-system -o jsonpath='{.metadata.annotations.k8s\.v1\.cni\.cncf\.io/network-status}' |
-    jq -e --arg admin "$NICO_LOCAL_RELAY_ADMIN_IP" --arg bmc "$NICO_LOCAL_RELAY_BMC_IP" '
-      any(.[]; .interface == "bmcadmin" and
-        any(.ips[]?; . == $admin) and
-        any(.ips[]?; . == $bmc))
-    ' >/dev/null
+  relay_network_status=$(kube get pod "$relay_pod" -n nico-system \
+    -o jsonpath='{.metadata.annotations.k8s\.v1\.cni\.cncf\.io/network-status}')
+  if [ "$split_oob" = true ]; then
+    printf '%s' "$relay_network_status" |
+      jq -e --arg admin "$NICO_LOCAL_RELAY_ADMIN_IP" --arg bmc "$NICO_LOCAL_RELAY_BMC_IP" '
+        any(.[]; .interface == "admin" and any(.ips[]?; . == $admin)) and
+        any(.[]; .interface == "oob" and any(.ips[]?; . == $bmc))
+      ' >/dev/null
+  else
+    printf '%s' "$relay_network_status" |
+      jq -e --arg admin "$NICO_LOCAL_RELAY_ADMIN_IP" --arg bmc "$NICO_LOCAL_RELAY_BMC_IP" '
+        any(.[]; .interface == "bmcadmin" and
+          any(.ips[]?; . == $admin) and any(.ips[]?; . == $bmc))
+      ' >/dev/null
+  fi
 
-  echo "NICo discovery is active on bmc-admin and fabric"
+  if [ "$split_oob" = true ]; then
+    echo "NICo discovery is active on the separate admin, OOB underlay, and fabric networks"
+  else
+    echo "NICo discovery is active on bmc-admin and fabric"
+  fi
   exit 0
 fi
 
@@ -241,8 +257,6 @@ kube get configmap nico-pxe-env-config -n nico-system -o json |
 dhcp_image=$(kube get deployment nico-dhcp -n nico-system -o jsonpath='{.spec.template.spec.containers[0].image}')
 NICO_DHCP_IMAGE=$dhcp_image
 export NICO_DHCP_IMAGE
-"$RENDER_TEMPLATE" "$example_dir/k8s/dhcp-relay.yaml" | kube apply -f -
-quiesce_deployment nico-system nico-local-dhcp-relay
 
 update_attachment() {
   deployment=$1
@@ -251,38 +265,83 @@ update_attachment() {
   kube patch deployment "$deployment" -n nico-system --type merge -p "$patch" >/dev/null
 }
 
-admin_dhcp=$(jq -nc \
-  --arg admin "$NICO_LOCAL_DHCP_ADMIN_ADDRESS" \
-  --arg bmc "$NICO_LOCAL_DHCP_BMC_ADDRESS" \
-  '[{name:"vm-bmc-admin",interface:"bmcadmin",ips:[$admin,$bmc]}]')
-admin_proxy=$(jq -nc \
-  --arg admin "$NICO_LOCAL_BMC_PROXY_ADMIN_ADDRESS" \
-  --arg bmc "$NICO_LOCAL_BMC_PROXY_BMC_ADDRESS" \
-  '[{name:"vm-bmc-admin",interface:"bmcadmin",ips:[$admin,$bmc]}]')
-admin_pxe=$(jq -nc \
-  --arg admin_tftp "$NICO_LOCAL_PXE_ADMIN_TFTP_ADDRESS" \
-  --arg admin_http "$NICO_LOCAL_PXE_ADMIN_HTTP_ADDRESS" \
-  --arg bmc_tftp "$NICO_LOCAL_PXE_BMC_TFTP_ADDRESS" \
-  --arg bmc_http "$NICO_LOCAL_PXE_BMC_HTTP_ADDRESS" \
-  '[{name:"vm-bmc-admin",interface:"bmcadmin",ips:[$admin_tftp,$admin_http,$bmc_tftp,$bmc_http]}]')
-api_networks=$(jq -nc \
-  --arg fabric "$NICO_LOCAL_API_FABRIC_ADDRESS" \
-  --arg admin "$NICO_LOCAL_API_ADMIN_ADDRESS" \
-  --arg bmc "$NICO_LOCAL_API_BMC_ADDRESS" \
-  '[{name:"vm-fabric",interface:"fabric",ips:[$fabric]},
-    {name:"vm-bmc-admin",interface:"bmcadmin",ips:[$admin,$bmc]}]')
+if [ "$split_oob" = true ]; then
+  dhcp_networks=$(jq -nc \
+    --arg admin "$NICO_LOCAL_DHCP_ADMIN_ADDRESS" \
+    --arg bmc "$NICO_LOCAL_DHCP_BMC_ADDRESS" \
+    '[{name:"vm-admin",interface:"admin",ips:[$admin]},
+      {name:"vm-oob",interface:"oob",ips:[$bmc]}]')
+  proxy_networks=$(jq -nc \
+    --arg bmc "$NICO_LOCAL_BMC_PROXY_BMC_ADDRESS" \
+    '[{name:"vm-oob",interface:"oob",ips:[$bmc]}]')
+  pxe_networks=$(jq -nc \
+    --arg admin_tftp "$NICO_LOCAL_PXE_ADMIN_TFTP_ADDRESS" \
+    --arg admin_http "$NICO_LOCAL_PXE_ADMIN_HTTP_ADDRESS" \
+    --arg bmc_tftp "$NICO_LOCAL_PXE_BMC_TFTP_ADDRESS" \
+    --arg bmc_http "$NICO_LOCAL_PXE_BMC_HTTP_ADDRESS" \
+    '[{name:"vm-admin",interface:"admin",ips:[$admin_tftp,$admin_http]},
+      {name:"vm-oob",interface:"oob",ips:[$bmc_tftp,$bmc_http]}]')
+  api_networks=$(jq -nc \
+    --arg fabric "$NICO_LOCAL_API_FABRIC_ADDRESS" \
+    --arg admin "$NICO_LOCAL_API_ADMIN_ADDRESS" \
+    --arg bmc "$NICO_LOCAL_API_BMC_ADDRESS" \
+    '[{name:"vm-fabric",interface:"fabric",ips:[$fabric]},
+      {name:"vm-admin",interface:"admin",ips:[$admin]},
+      {name:"vm-oob",interface:"oob",ips:[$bmc]}]')
+  dhcp_interfaces='["eth0", "admin", "oob"]'
+  NICO_LOCAL_RELAY_NETWORKS=$(jq -c \
+    --arg admin "$NICO_LOCAL_RELAY_ADMIN_ADDRESS" \
+    --arg bmc "$NICO_LOCAL_RELAY_BMC_ADDRESS" \
+    -n '[{name:"vm-admin",interface:"admin",ips:[$admin]},
+         {name:"vm-oob",interface:"oob",ips:[$bmc]}]')
+  NICO_LOCAL_RELAY_CLIENT_INTERFACES=admin,oob
+else
+  : "${NICO_LOCAL_BMC_PROXY_ADMIN_ADDRESS:?NICO_LOCAL_BMC_PROXY_ADMIN_ADDRESS is required without a separate OOB network}"
+  : "${NICO_LOCAL_REGISTRY_LISTEN_IP:?NICO_LOCAL_REGISTRY_LISTEN_IP is required without a separate OOB network}"
+  : "${NICO_LOCAL_REGISTRY_UPSTREAM_IP:?NICO_LOCAL_REGISTRY_UPSTREAM_IP is required without a separate OOB network}"
+  dhcp_networks=$(jq -nc \
+    --arg admin "$NICO_LOCAL_DHCP_ADMIN_ADDRESS" \
+    --arg bmc "$NICO_LOCAL_DHCP_BMC_ADDRESS" \
+    '[{name:"vm-bmc-admin",interface:"bmcadmin",ips:[$admin,$bmc]}]')
+  proxy_networks=$(jq -nc \
+    --arg admin "$NICO_LOCAL_BMC_PROXY_ADMIN_ADDRESS" \
+    --arg bmc "$NICO_LOCAL_BMC_PROXY_BMC_ADDRESS" \
+    '[{name:"vm-bmc-admin",interface:"bmcadmin",ips:[$admin,$bmc]}]')
+  pxe_networks=$(jq -nc \
+    --arg admin_tftp "$NICO_LOCAL_PXE_ADMIN_TFTP_ADDRESS" \
+    --arg admin_http "$NICO_LOCAL_PXE_ADMIN_HTTP_ADDRESS" \
+    --arg bmc_tftp "$NICO_LOCAL_PXE_BMC_TFTP_ADDRESS" \
+    --arg bmc_http "$NICO_LOCAL_PXE_BMC_HTTP_ADDRESS" \
+    '[{name:"vm-bmc-admin",interface:"bmcadmin",ips:[$admin_tftp,$admin_http,$bmc_tftp,$bmc_http]}]')
+  api_networks=$(jq -nc \
+    --arg fabric "$NICO_LOCAL_API_FABRIC_ADDRESS" \
+    --arg admin "$NICO_LOCAL_API_ADMIN_ADDRESS" \
+    --arg bmc "$NICO_LOCAL_API_BMC_ADDRESS" \
+    '[{name:"vm-fabric",interface:"fabric",ips:[$fabric]},
+      {name:"vm-bmc-admin",interface:"bmcadmin",ips:[$admin,$bmc]}]')
+  dhcp_interfaces='["eth0", "bmcadmin"]'
+  NICO_LOCAL_RELAY_NETWORKS=$(jq -c \
+    --arg admin "$NICO_LOCAL_RELAY_ADMIN_ADDRESS" \
+    --arg bmc "$NICO_LOCAL_RELAY_BMC_ADDRESS" \
+    -n '[{name:"vm-bmc-admin",interface:"bmcadmin",ips:[$admin,$bmc]}]')
+  NICO_LOCAL_RELAY_CLIENT_INTERFACES=bmcadmin
+fi
+NICO_LOCAL_REGISTRY_LISTEN_IP=${NICO_LOCAL_REGISTRY_LISTEN_IP:-}
+NICO_LOCAL_REGISTRY_UPSTREAM_IP=${NICO_LOCAL_REGISTRY_UPSTREAM_IP:-}
+export NICO_LOCAL_RELAY_NETWORKS NICO_LOCAL_RELAY_CLIENT_INTERFACES
+"$RENDER_TEMPLATE" "$example_dir/k8s/dhcp-relay.yaml" | kube apply -f -
+quiesce_deployment nico-system nico-local-dhcp-relay
 
 kube get configmap nico-dhcp-config -n nico-system -o json |
-  jq '.data["kea_config.json"] |= (fromjson | .Dhcp4["interfaces-config"].interfaces = ["eth0", "bmcadmin"] | tojson)' |
+  jq --argjson interfaces "$dhcp_interfaces" \
+    '.data["kea_config.json"] |= (fromjson | .Dhcp4["interfaces-config"].interfaces = $interfaces | tojson)' |
   kube apply -f - >/dev/null
-update_attachment nico-dhcp "$admin_dhcp"
-update_attachment nico-bmc-proxy "$admin_proxy"
-update_attachment nico-pxe "$admin_pxe"
+update_attachment nico-dhcp "$dhcp_networks"
+update_attachment nico-bmc-proxy "$proxy_networks"
+update_attachment nico-pxe "$pxe_networks"
 update_attachment nico-api "$api_networks"
 
-# API is needed to register Expected Machines, but the discovery-facing
-# services remain stopped until enroll.sh. Start REST only after its issuer is
-# ready so no host-side repair restart is needed.
+# Start API and REST only after their runtime network attachments are final.
 kube scale deployment/nico-api -n nico-system --replicas=1 >/dev/null
 kube rollout status deployment/nico-api -n nico-system --timeout=8m
 kube rollout status deployment/keycloak -n nico-rest --timeout=8m
@@ -295,4 +354,4 @@ kube get pod "$api_pod" -n nico-system -o jsonpath='{.metadata.annotations.k8s\.
 
 install -d -m 0755 "$(dirname -- "$PREPARED_MARKER")"
 : >"$PREPARED_MARKER"
-echo "NICo API and REST are ready; discovery remains stopped until enrollment"
+echo "NICo API and REST are ready for public enrollment"

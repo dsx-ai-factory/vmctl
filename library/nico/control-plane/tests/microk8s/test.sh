@@ -26,6 +26,7 @@ sh "$test_dir/test-refresh-certificates.sh"
 sh "$test_dir/test-enable-bootstrap-token-auth.sh"
 sh "$test_dir/test-preload-core-image.sh"
 sh "$test_dir/test-prepare-api-chart.sh"
+sh "$test_dir/test-activate-dpf-site.sh"
 
 startup_test_dir=$(mktemp -d)
 trap 'rm -rf -- "$startup_test_dir"' EXIT
@@ -152,11 +153,16 @@ library_test_task 'validate deployed NICo control plane' vm shell nico -- \
   kubectl rollout status deployment/nico-api -n nico-system --timeout=30s >/dev/null
   kubectl rollout status deployment/nico-rest-api -n nico-rest --timeout=30s >/dev/null
   if [ "$NICO_LIBRARY_PROVISIONING_MODE" = dpf ]; then
+    test -x /usr/local/libexec/vm-nico-activate-dpf-site
     kubectl get namespace dpf-operator-system >/dev/null
     kubectl api-resources --api-group=provisioning.dpu.nvidia.com -o name |
       grep -Fx dpuclusters.provisioning.dpu.nvidia.com >/dev/null
     kubectl wait --for=condition=Available deployment --all \
       -n dpf-operator-system --timeout=60s >/dev/null
+    ! kubectl get dpfoperatorconfig dpfoperatorconfig \
+      -n dpf-operator-system >/dev/null 2>&1
+    ! kubectl get dpucluster carbide-dpf-cluster \
+      -n dpf-operator-system >/dev/null 2>&1
   fi
   systemctl is-active --quiet vm-nico-vault-unseal.service
   ip -4 address show dev nico-vm-admin | grep -Fq "192.168.49.250/24"

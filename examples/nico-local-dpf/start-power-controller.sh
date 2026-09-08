@@ -6,7 +6,7 @@ set -eu
 
 example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
-VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
+VM_BIN=${VM_BIN:-$(command -v vm || true)}
 POWER_CONTROLLER_PORT=${NICO_REDFISH_POWER_VSOCK_PORT:-4051}
 
 absolute_path() {
@@ -17,7 +17,7 @@ absolute_path() {
 
 VM_BIN=$(absolute_path "$VM_BIN")
 
-[ -x "$VM_BIN" ] || { echo "repository-built vm binary is missing: $VM_BIN" >&2; exit 1; }
+[ -n "$VM_BIN" ] && [ -x "$VM_BIN" ] || { echo "installed vm is unavailable in PATH" >&2; exit 1; }
 
 if ! systemctl --user is-active --quiet vm-daemon.service ||
   ! "$VM_BIN" ps -q >/dev/null 2>&1; then

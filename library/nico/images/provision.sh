@@ -142,8 +142,7 @@ install -m 0755 /tmp/nico-build-arm64 \
   /tmp/nico-build-dhcp-server /tmp/nico-build-dpf-services \
   /tmp/nico-build-dpu-agent \
   /usr/local/libexec/
-install -m 0644 /tmp/nico-dpu-agent-dpf-host-flint.patch \
-  /usr/local/libexec/nico-dpu-agent-dpf-host-flint.patch
+install -m 0755 /tmp/nico-local-flint "$source_dir/nico-local-flint"
 if [[ "$image_arch" == amd64 ]]; then
   install -m 0755 /tmp/nico-build-x86-pxe /usr/local/libexec/
 fi
@@ -204,7 +203,7 @@ rm -rf \
   "$HOME/.cargo/registry"
 rm -f \
   /tmp/nico-build-dpf-services \
-  /tmp/nico-dpu-agent-dpf-host-flint.patch
+  /tmp/nico-local-flint
 apt-get clean
 rm -rf /var/lib/apt/lists/*
 reclaim_build_space

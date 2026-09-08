@@ -18,5 +18,3 @@ if "$VM_BIN" shell nico-local-nico -- \
       /usr/share/nico-local/detach-nico.sh
 fi
 "$VM_BIN" stack down --force --remove-orphans -f "$example_dir/vm.yaml"
-"$VM_BIN" stack down --force --remove-orphans \
-  -f "$example_dir/nico-bootstrap.vm.yaml"

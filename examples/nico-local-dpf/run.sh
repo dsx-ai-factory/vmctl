@@ -13,3 +13,5 @@ example_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 
 "$example_dir/prepare.sh" "$@"
 "$example_dir/enroll.sh"
+"$example_dir/provision-dpf.sh"
+"$example_dir/configure-tenant.sh"

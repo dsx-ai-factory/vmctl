@@ -6,7 +6,7 @@ set -eu
 
 example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
-VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
+VM_BIN=${VM_BIN:-$(command -v vm || true)}
 namespace=${NICO_LOCAL_DPF_NAMESPACE:-dpf-operator-system}
 wait_seconds=${NICO_LOCAL_DPF_WAIT_SECONDS:-900}
 
@@ -47,8 +47,20 @@ while :; do
   sleep 2
 done
 
-[ "$(host_kube get dpudeployments -n "$namespace" -o json | jq '.items | length')" -ge 1 ] || {
+deployments=$(host_kube get dpudeployments -n "$namespace" -o json)
+[ "$(printf '%s' "$deployments" | jq '.items | length')" -ge 1 ] || {
   echo "NICo did not create a DPF DPUDeployment" >&2
+  exit 1
+}
+bfb_name=$(host_kube get bfbs -n "$namespace" -o json | jq -er '
+  [.items[] | select(
+    .spec.url | test("^http://nico-pxe-external\\.nico-system\\.svc\\.cluster\\.local:8080/public/blobs/internal/dpu-image/layers/[0-9a-f]{64}/disk\\.qcow2$")
+  )] | if length == 1 then .[0].metadata.name else empty end
+')
+printf '%s' "$deployments" | jq -e --arg bfb "$bfb_name" '
+  any(.items[]; .spec.dpus.bfb == $bfb)
+' >/dev/null || {
+  echo "NICo DPUDeployment does not reference the BFB created from the built DPU image" >&2
   exit 1
 }
 [ "$(host_kube get dpuservices -n "$namespace" -o json | jq '.items | length')" -ge 6 ] || {
@@ -82,4 +94,9 @@ for image in $expected_images; do
   }
 done
 
-echo "DPF owns three Ready DPU nodes and has scheduled all four local NICo service workloads"
+for number in 1 2 3; do
+  "$VM_BIN" shell "nico-local-dpf-dpu-$number" -- \
+    sudo test -s /var/lib/nico-local/dpf-firmware-media.sha256
+done
+
+echo "DPF's selected BFB and bf.cfg provisioned three Ready DPU nodes with all four local NICo service workloads"

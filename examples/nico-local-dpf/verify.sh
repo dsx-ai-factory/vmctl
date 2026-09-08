@@ -6,7 +6,7 @@ set -eu
 
 example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
-VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
+VM_BIN=${VM_BIN:-$(command -v vm || true)}
 KUBECTL_BIN=${KUBECTL_BIN:-/snap/microk8s/current/kubectl}
 KUBECONFIG=${KUBECONFIG:-$HOME/.kube/config}
 # shellcheck source=/dev/null
@@ -18,7 +18,8 @@ kube() {
 }
 
 for network in \
-  nico-local-dpf-bmc-admin \
+  nico-local-dpf-admin \
+  nico-local-dpf-oob-underlay \
   nico-local-dpf-fabric \
   nico-local-dpf-host-link-1 \
   nico-local-dpf-host-link-2 \
@@ -58,6 +59,14 @@ printf '%s\n' "$site_config" | grep -Eq '^tpm_required[[:space:]]*=[[:space:]]*f
   echo "NICo site config must set tpm_required = false for the TPM-less local host VMs" >&2
   exit 1
 }
+printf '%s\n' "$site_config" | grep -Eq '^\[dpf\.deployments\.bf3\]$' || {
+  echo "NICo site config does not select the built DPU BFB" >&2
+  exit 1
+}
+printf '%s\n' "$site_config" | grep -Eq '^bfb_url[[:space:]]*=[[:space:]]*"http://nico-pxe-external\.nico-system\.svc\.cluster\.local:8080/public/blobs/internal/dpu-image/layers/[0-9a-f]{64}/disk\.qcow2"$' || {
+  echo "NICo site config has an invalid DPU BFB URL" >&2
+  exit 1
+}
 
 check_attachment() {
   deployment=$1
@@ -70,21 +79,20 @@ check_attachment() {
   printf '%s\n' "$pod"
 }
 
-dhcp_pod=$(check_attachment nico-dhcp bmcadmin 192.168.49.200)
-check_attachment nico-dhcp bmcadmin 192.168.50.200 >/dev/null
-proxy_pod=$(check_attachment nico-bmc-proxy bmcadmin 192.168.49.210)
-check_attachment nico-bmc-proxy bmcadmin 192.168.50.210 >/dev/null
-pxe_pod=$(check_attachment nico-pxe bmcadmin 192.168.49.231)
-check_attachment nico-pxe bmcadmin 192.168.49.201 >/dev/null
-check_attachment nico-pxe bmcadmin 192.168.50.231 >/dev/null
-check_attachment nico-pxe bmcadmin 192.168.50.201 >/dev/null
+dhcp_pod=$(check_attachment nico-dhcp admin 192.168.49.200)
+check_attachment nico-dhcp oob 192.168.50.200 >/dev/null
+proxy_pod=$(check_attachment nico-bmc-proxy oob 192.168.50.210)
+pxe_pod=$(check_attachment nico-pxe admin 192.168.49.231)
+check_attachment nico-pxe admin 192.168.49.201 >/dev/null
+check_attachment nico-pxe oob 192.168.50.231 >/dev/null
+check_attachment nico-pxe oob 192.168.50.201 >/dev/null
 test "$(kube get pod "$pxe_pod" -n nico-system \
   -o jsonpath='{.spec.containers[?(@.name=="nico-local-pxe-http-80")].env[?(@.name=="PXE_BIND_PORT")].value}')" = 80
 api_pod=$(check_attachment nico-api fabric 10.120.0.176)
-check_attachment nico-api bmcadmin 192.168.50.176 >/dev/null
-check_attachment nico-api bmcadmin 192.168.49.176 >/dev/null
-relay_pod=$(check_attachment nico-local-dhcp-relay bmcadmin 192.168.50.1)
-check_attachment nico-local-dhcp-relay bmcadmin 192.168.49.1 >/dev/null
+check_attachment nico-api oob 192.168.50.176 >/dev/null
+check_attachment nico-api admin 192.168.49.176 >/dev/null
+relay_pod=$(check_attachment nico-local-dhcp-relay oob 192.168.50.1)
+check_attachment nico-local-dhcp-relay admin 192.168.49.1 >/dev/null
 
 for artifact in ipxe.efi qcow-imager.efi scout.efi; do
   kube exec -n nico-system "$pxe_pod" -- test -s "/forge-boot-artifacts/blobs/internal/aarch64/$artifact"
@@ -97,10 +105,27 @@ else
   kube exec -n nico-system "$pxe_pod" -- \
     test ! -e /forge-boot-artifacts/blobs/internal/x86_64
 fi
+kube exec -n nico-system "$pxe_pod" -- sh -ec '
+  root=/forge-boot-artifacts/blobs/internal/dpu-image
+  test -s "$root/top-hash"
+  test -s "$root/layer-sha256"
+  digest=$(sed "s/^sha256://" "$root/top-hash")
+  case "$digest" in *[!0-9a-f]*|"") exit 1;; esac
+  test "${#digest}" -eq 64
+  test -s "$root/layers/$digest/disk.qcow2"
+
+  root=/forge-boot-artifacts/blobs/internal/host-image
+  test -s "$root/top-hash"
+  test -s "$root/layer-sha256"
+  digest=$(sed "s/^sha256://" "$root/top-hash")
+  case "$digest" in *[!0-9a-f]*|"") exit 1;; esac
+  test "${#digest}" -eq 64
+  test -s "$root/layers/$digest/disk.qcow2"
+'
 # DHCP leases, Redfish readiness, DPF node enrollment, and service scheduling
 # are intentionally checked after Expected Machines are registered.
 : "$dhcp_pod"
 : "$proxy_pod"
 : "$api_pod"
 : "$relay_pod"
-echo "13 VMs, guest-local Multus attachments, host Scout, and DPF prerequisites are healthy"
+echo "13 VMs, split admin/OOB Multus attachments, host Scout, and DPF prerequisites are healthy"

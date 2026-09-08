@@ -4,70 +4,156 @@
 
 set -euo pipefail
 
-[[ "$#" -eq 1 && ( "$1" == - || -f "$1" ) ]] || {
-  echo "usage: nico-local-publish-dpu-image {-|DPU_IMAGE.vmi}" >&2
+[[ "$#" -ge 1 && "$#" -le 2 && ( "$1" == - || -f "$1" ) ]] || {
+  echo "usage: nico-local-publish-dpu-image {-|DPU_IMAGE.vmi} [HOST_IMAGE.vmi]" >&2
+  exit 2
+}
+[[ "$#" -ne 2 || -f "$2" ]] || {
+  echo "host image archive is unavailable: $2" >&2
   exit 2
 }
 
 artifact_base_image=${NICO_LOCAL_PXE_STATIC_ARTIFACT_IMAGE:-localhost:32000/nico/nvmetal-carbide:nico-local-pxe-static}
 artifact_image=${NICO_LOCAL_PXE_ARTIFACT_IMAGE:-localhost:32000/nico/nvmetal-carbide:nico-local-pxe-artifacts}
 publisher=${NICO_LOCAL_OCI_APPEND:-/usr/local/libexec/nico-local-oci-append}
+dpu_image_as_bfb=${NICO_LOCAL_DPU_IMAGE_AS_BFB:-false}
+metadata_root=${NICO_LOCAL_INSTALL_IMAGE_METADATA_ROOT:-/usr/share/nico-local/install-images}
+
+case "$dpu_image_as_bfb" in
+  true|false) ;;
+  *)
+    echo "NICO_LOCAL_DPU_IMAGE_AS_BFB must be true or false" >&2
+    exit 2
+    ;;
+esac
 
 [[ -x "$publisher" ]] || {
   echo "NICo-local OCI publisher is unavailable: $publisher" >&2
   exit 1
 }
 
-work_dir=$(mktemp -d /var/tmp/nico-local-dpu.XXXXXX)
+work_dir=$(mktemp -d /var/tmp/nico-local-install-images.XXXXXX)
 cleanup() {
   status=$?
   trap - EXIT
   case "$work_dir" in
-    /var/tmp/nico-local-dpu.*) rm -rf -- "$work_dir" ;;
-    *) echo "refusing unsafe DPU workspace cleanup: $work_dir" >&2 ;;
+    /var/tmp/nico-local-install-images.*) rm -rf -- "$work_dir" ;;
+    *) echo "refusing unsafe install-image workspace cleanup: $work_dir" >&2 ;;
   esac
   exit "$status"
 }
 trap cleanup EXIT HUP INT TERM
 
-dpu_dir=$work_dir/layer/dpu-image
-install -d -m 0755 "$dpu_dir"
-if [[ "$1" == - ]]; then
-  tar -xzf - -C "$dpu_dir"
-else
-  tar -xzf "$1" -C "$dpu_dir"
+layer_dir=$work_dir/layer
+install -d -m 0755 "$layer_dir"
+
+append_dpf_software_inventory() {
+  image_layer=$1
+  # DPF's BFB controller extracts this Redfish inventory from printable
+  # strings before it accepts an image. A qcow2 reader ignores bytes beyond
+  # the format-owned clusters, so the same object remains the install image.
+  printf '\n%s\n' \
+    '  "//": "This JSON represents a Redfish Software Inventory collection containing multiple software components.",' \
+    '  "@odata.type": "#SoftwareInventoryCollection.SoftwareInventoryCollection",' \
+    '  "@odata.id": "/redfish/v1/UpdateService/SoftwareInventory",' \
+    '  "Name": "NICo local DPU image",' \
+    '  "Members": [' \
+    '    {' \
+    '      "@odata.id": "/redfish/v1/UpdateService/SoftwareInventory/1",' \
+    '      "Id": "1",' \
+    '      "Name": "BF3_BSP",' \
+    '      "Version": "4.13.2",' \
+    '      "SoftwareId": "nico-local-dpu.qcow2"' \
+    '    },' \
+    '    {' \
+    '      "@odata.id": "/redfish/v1/UpdateService/SoftwareInventory/2",' \
+    '      "Id": "2",' \
+    '      "Name": "BF3_ATF",' \
+    '      "Version": "2.10.0",' \
+    '      "SoftwareId": "nico-local-dpu.qcow2"' \
+    '    },' \
+    '    {' \
+    '      "@odata.id": "/redfish/v1/UpdateService/SoftwareInventory/3",' \
+    '      "Id": "3",' \
+    '      "Name": "BF3_UEFI",' \
+    '      "Version": "4.13.2-12-g943a91640d",' \
+    '      "SoftwareId": "nico-local-dpu.qcow2"' \
+    '    },' \
+    '    {' \
+    '      "@odata.id": "/redfish/v1/UpdateService/SoftwareInventory/4",' \
+    '      "Id": "4",' \
+    '      "Name": "DOCA",' \
+    '      "Version": "3.4.1000",' \
+    '      "SoftwareId": "nico-local-dpu.qcow2"' \
+    '    }' \
+    '  ],' \
+    '  "Members@odata.count": 4' >>"$image_layer"
+  printf '\0' >>"$image_layer"
+}
+
+prepare_image() {
+  archive=$1
+  name=$2
+  image_dir=$layer_dir/$name
+  install -d -m 0755 "$image_dir"
+  if [[ "$archive" == - ]]; then
+    tar -xzf - -C "$image_dir"
+  else
+    tar -xzf "$archive" -C "$image_dir"
+  fi
+
+  image_hash=$(jq -er '.topHash' "$image_dir/manifest.json")
+  image_digest=${image_hash#sha256:}
+  case "$image_digest" in
+    *[!0-9a-f]*|'') echo "exported $name has an invalid top hash: $image_hash" >&2; return 1 ;;
+  esac
+  [[ ${#image_digest} -eq 64 ]] || {
+    echo "exported $name has an invalid top hash: $image_hash" >&2
+    return 1
+  }
+  image_layer=$image_dir/layers/$image_digest/disk.qcow2
+  [[ -s "$image_layer" ]] || {
+    echo "exported $name is missing its top layer: $image_layer" >&2
+    return 1
+  }
+  if [[ "$name" == dpu-image && "$dpu_image_as_bfb" == true ]]; then
+    append_dpf_software_inventory "$image_layer"
+  fi
+  image_sha=$(sha256sum "$image_layer" | awk '{print $1}')
+  printf '%s\n' "$image_hash" >"$image_dir/top-hash"
+  printf '%s\n' "$image_sha" >"$image_dir/layer-sha256"
+  printf '%s\n' "$image_sha"
+}
+
+dpu_sha=$(prepare_image "$1" dpu-image)
+if [[ "$dpu_image_as_bfb" == true ]]; then
+  dpu_dir=$metadata_root/dpu
+  install -d -m 0755 "$dpu_dir"
+  install -m 0644 "$layer_dir/dpu-image/top-hash" "$dpu_dir/top-hash"
+  install -m 0644 \
+    "$layer_dir/dpu-image/layer-sha256" "$dpu_dir/layer-sha256"
+fi
+host_sha=
+if [[ "$#" -eq 2 ]]; then
+  host_sha=$(prepare_image "$2" host-image)
+  host_dir=$metadata_root/host
+  install -d -m 0755 "$host_dir"
+  install -m 0644 "$layer_dir/host-image/top-hash" "$host_dir/top-hash"
+  install -m 0644 "$layer_dir/host-image/layer-sha256" "$host_dir/layer-sha256"
 fi
 
-dpu_hash=$(jq -er '.topHash' "$dpu_dir/manifest.json")
-dpu_digest=${dpu_hash#sha256:}
-case "$dpu_digest" in
-  *[!0-9a-f]*|'')
-    echo "exported DPU image has an invalid top hash: $dpu_hash" >&2
-    exit 1
-    ;;
-esac
-[[ ${#dpu_digest} -eq 64 ]] || {
-  echo "exported DPU image has an invalid top hash: $dpu_hash" >&2
-  exit 1
-}
-dpu_layer=$dpu_dir/layers/$dpu_digest/disk.qcow2
-[[ -s "$dpu_layer" ]] || {
-  echo "exported DPU image is missing its top layer: $dpu_layer" >&2
-  exit 1
-}
-
-dpu_sha=$(sha256sum "$dpu_layer" | awk '{print $1}')
-printf '%s\n' "$dpu_hash" >"$dpu_dir/top-hash"
-printf '%s\n' "$dpu_sha" >"$dpu_dir/layer-sha256"
-
-"$publisher" \
-  --base-image "$artifact_base_image" \
-  --target-image "$artifact_image" \
-  --layer-dir "$work_dir/layer" \
-  --label "org.opencontainers.image.title=NICo local host and DPU PXE artifacts" \
-  --label "org.opencontainers.image.description=The static NICo-local PXE bundle plus the streamed site DPU OS" \
-  --label "io.vm.nico-local.dpu-image-sha256=$dpu_sha" \
-  --label "io.vm.nico-local.dpu-image-hash=$dpu_hash"
+publish_arguments=(
+  --base-image "$artifact_base_image"
+  --target-image "$artifact_image"
+  --layer-dir "$layer_dir"
+  --label "org.opencontainers.image.title=NICo local host and DPU PXE artifacts"
+  --label "org.opencontainers.image.description=Static NICo-local PXE artifacts and controller-selected install images"
+  --label "io.vm.nico-local.dpu-image-sha256=$dpu_sha"
+)
+if [[ -n "$host_sha" ]]; then
+  publish_arguments+=(--label "io.vm.nico-local.host-image-sha256=$host_sha")
+fi
+"$publisher" "${publish_arguments[@]}"
 
 rm -rf -- "$work_dir"
 work_dir=

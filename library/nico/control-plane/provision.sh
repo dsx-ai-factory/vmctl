@@ -58,7 +58,6 @@ if [[ "$NICO_PROVISIONING_MODE" == dpf ]]; then
 else
   export NICO_SKIP_DPF=true
 fi
-export NICO_DPF_BMC_ROOT_PASSWORD=nico-local-rotated
 python3 /tmp/nico-prepare-core-values \
   "$source_dir/helm-prereqs/values/nico-core.yaml" \
   /tmp/nico-core-values.yaml \

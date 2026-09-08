@@ -105,6 +105,9 @@ while :; do
         --set nico-dhcp.replicas=0 \
         --set nico-pxe.replicas=0
     fi
+    if [ "$NICO_PROVISIONING_MODE" = dpf ]; then
+      set -- "$@" --set nico-api.dpf.rbacCreate=true
+    fi
     "$@"
   ); then
     break

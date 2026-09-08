@@ -7,7 +7,7 @@ After=nico-local-dpf-compatibility.service
 Requires=nico-local-dpf-compatibility.service
 
 [Service]
-ExecStart=/usr/local/libexec/nico-local-dpf-compatibility-proxy redfish %i /var/lib/nico-local/dpf-compatibility/redfish.crt /var/lib/nico-local/dpf-compatibility/redfish.key
+ExecStart=/usr/local/libexec/nico-local-bmc-proxy %i /var/lib/nico-local/dpf-compatibility/redfish.crt /var/lib/nico-local/dpf-compatibility/redfish.key
 Restart=always
 RestartSec=1s
 

@@ -4,6 +4,11 @@
 
 set -eu
 
+[ "$#" -le 1 ] || {
+  echo "usage: $0 [--dpf-only|--pxe-only]" >&2
+  exit 2
+}
+
 kubectl=${KUBECTL_BIN:-/snap/microk8s/current/kubectl}
 kubeconfig=${KUBECONFIG:-/var/snap/microk8s/current/credentials/client.config}
 source_namespace=${NICO_LOCAL_SITE_ROOT_NAMESPACE:-cert-manager}
@@ -27,27 +32,28 @@ case "$provisioning_mode" in
   *) echo "NICo image provisioning mode must be dpf or pxe" >&2; exit 1 ;;
 esac
 
-if [ "$provisioning_mode" = pxe ]; then
-  kube get secret "$source_secret" -n "$source_namespace" \
-    -o 'go-template={{index .data "tls.crt" | base64decode}}' |
-    kube exec -i "deployment/$pxe_deployment" -n "$pxe_namespace" \
-      -c "$pxe_container" -- sh -ec '
-        destination=$1
-        temporary=${destination}.tmp.$$
-        cleanup() {
-          rm -f -- "$temporary"
-        }
-        trap cleanup EXIT HUP INT TERM
-        install -d -m 0755 "$(dirname -- "$destination")"
-        umask 022
-        cat >"$temporary"
-        test -s "$temporary"
-        mv -f -- "$temporary" "$destination"
-        trap - EXIT HUP INT TERM
-      ' sh "$destination"
-  echo "published the active NICo site root for DPU Scout bootstrap"
-  exit 0
+publish_pxe=true
+publish_dpf=false
+if [ "$provisioning_mode" = dpf ]; then
+  publish_dpf=true
 fi
+case "${1:-}" in
+  '') ;;
+  --dpf-only)
+    [ "$provisioning_mode" = dpf ] || {
+      echo "--dpf-only requires DPF provisioning mode" >&2
+      exit 2
+    }
+    publish_pxe=false
+    ;;
+  --pxe-only)
+    publish_dpf=false
+    ;;
+  *)
+    echo "usage: $0 [--dpf-only|--pxe-only]" >&2
+    exit 2
+    ;;
+esac
 
 site_root=$(mktemp "$runtime_dir/nico-local-site-root.XXXXXX")
 cleanup() {
@@ -62,31 +68,39 @@ kube get secret "$source_secret" -n "$source_namespace" \
   exit 1
 }
 
-kube exec -i "deployment/$pxe_deployment" -n "$pxe_namespace" \
-    -c "$pxe_container" -- sh -ec '
-      destination=$1
-      temporary=${destination}.tmp.$$
-      cleanup() {
-        rm -f -- "$temporary"
-      }
-      trap cleanup EXIT HUP INT TERM
-      install -d -m 0755 "$(dirname -- "$destination")"
-      umask 022
-      cat >"$temporary"
-      test -s "$temporary"
-      mv -f -- "$temporary" "$destination"
-      trap - EXIT HUP INT TERM
-    ' sh "$destination" <"$site_root"
+if [ "$publish_pxe" = true ]; then
+  kube exec -i "deployment/$pxe_deployment" -n "$pxe_namespace" \
+      -c "$pxe_container" -- sh -ec '
+        destination=$1
+        temporary=${destination}.tmp.$$
+        cleanup() {
+          rm -f -- "$temporary"
+        }
+        trap cleanup EXIT HUP INT TERM
+        install -d -m 0755 "$(dirname -- "$destination")"
+        umask 022
+        cat >"$temporary"
+        test -s "$temporary"
+        mv -f -- "$temporary" "$destination"
+        trap - EXIT HUP INT TERM
+      ' sh "$destination" <"$site_root"
+fi
 
-kube create secret generic "$dpf_secret" -n "$dpf_namespace" \
-  --from-file="ca.crt=$site_root" --dry-run=client -o yaml |
-  kube apply -f - >/dev/null
-kube label secret "$dpf_secret" -n "$dpf_namespace" \
-  dpu.nvidia.com/image-pull-secret= --overwrite >/dev/null
+if [ "$publish_dpf" = true ]; then
+  kube create secret generic "$dpf_secret" -n "$dpf_namespace" \
+    --from-file="ca.crt=$site_root" --dry-run=client -o yaml |
+    kube apply -f - >/dev/null
+  kube label secret "$dpf_secret" -n "$dpf_namespace" \
+    dpu.nvidia.com/image-pull-secret= --overwrite >/dev/null
+fi
 
 trap - EXIT HUP INT TERM
 if ! cleanup; then
   echo "failed to remove the temporary NICo site root" >&2
   exit 1
 fi
-echo "published the active NICo site root for PXE and DPF bootstrap"
+case "$publish_pxe:$publish_dpf" in
+  true:true) echo "published the active NICo site root for PXE and DPF bootstrap" ;;
+  true:false) echo "published the active NICo site root for DPU Scout bootstrap" ;;
+  false:true) echo "published the active NICo site root for DPF bootstrap" ;;
+esac

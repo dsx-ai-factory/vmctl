@@ -47,8 +47,6 @@ cleanup() {
 trap cleanup EXIT HUP INT TERM
 install -d -m 0755 "$chart_dir/source"
 cp -a "$source_dir/bluefield/charts/." "$chart_dir/source/"
-patch -d "$chart_dir/source/nico-dpu-agent" -p1 \
-  <"$script_dir/nico-dpu-agent-dpf-host-flint.patch"
 for chart in nico-dpu-agent nico-dhcp-server nico-fmds nico-otelcol; do
   helm package "$chart_dir/source/$chart" \
     --destination "$chart_dir" \

@@ -11,7 +11,7 @@ set -eu
 
 example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
-VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
+VM_BIN=${VM_BIN:-$(command -v vm || true)}
 export VM_BIN
 
 for focused_test in "$example_dir"/tests/*/test.sh; do
@@ -32,11 +32,15 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 VM_BIN="$VM_BIN" "$example_dir/run.sh" "$@"
+VM_BIN="$VM_BIN" \
+KUBECTL_BIN="$example_dir/guest-kubectl.sh" KUBECONFIG=/dev/null \
+  "$example_dir/verify.sh"
 VM_BIN="$VM_BIN" "$example_dir/verify-firmware.sh"
 VM_BIN="$VM_BIN" "$example_dir/verify-dpf.sh"
 VM_BIN="$VM_BIN" "$example_dir/verify-power-control.sh" 1 dpu
 VM_BIN="$VM_BIN" "$example_dir/verify-dpf.sh"
+VM_BIN="$VM_BIN" "$example_dir/verify-tenant.sh"
 VM_BIN="$VM_BIN" "$example_dir/verify-control-plane-restart.sh"
 VM_BIN="$VM_BIN" "$example_dir/verify-dpf.sh"
 
-echo "NICo firmware policy, DPF node/service scheduling, Redfish power, certificate portability, and restart recovery passed end to end."
+echo "NICo firmware policy, PXE OS install, DPF node/service scheduling, tenant traffic, Redfish power, certificate portability, and restart recovery passed end to end."

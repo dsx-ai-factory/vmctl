@@ -29,9 +29,15 @@ variable "nico_scout_binary" {
   type = string
 }
 
-variable "dpf_dpuagent_binary" {
-  type = string
-}
+variable "nico_local_devlink_binary" { type = string }
+variable "nico_local_firmware_media_binary" { type = string }
+variable "nico_local_hardware_init_binary" { type = string }
+variable "nico_local_mlxconfig_binary" { type = string }
+variable "nico_local_mlxdevm_binary" { type = string }
+variable "nico_local_mlxfwreset_binary" { type = string }
+variable "nico_local_mlnx_sf_binary" { type = string }
+variable "nico_local_mlxprivhost_binary" { type = string }
+variable "nico_local_nvue_binary" { type = string }
 
 variable "vm_parent_url" { type = string }
 variable "vm_parent_checksum" { type = string }
@@ -63,7 +69,7 @@ source "qemu" "dpu" {
   efi_firmware_code    = "/usr/share/AAVMF/AAVMF_CODE.fd"
   efi_firmware_vars    = "/usr/share/AAVMF/AAVMF_VARS.fd"
   efi_drop_efivars     = true
-  qemuargs             = [["-serial", "file:output/dpu/serial.log"]]
+  qemuargs             = [["-serial", "file:/tmp/vm-nico-local-dpf-dpu-serial.log"]]
   headless             = true
   format               = "qcow2"
   use_backing_file     = true
@@ -127,6 +133,13 @@ build {
       case "$DPU_MTU" in
         *[!0-9]*|'') echo "invalid DPU_MTU" >&2; exit 1 ;;
       esac
+
+      install -d -m 0700 /etc/nico-hardware-shim
+      openssl req -x509 -newkey rsa:2048 -nodes -days 30 \
+        -subj /CN=nico-hardware-shim \
+        -keyout /etc/nico-hardware-shim/tls.key \
+        -out /etc/nico-hardware-shim/tls.crt >/dev/null 2>&1
+      chmod 0600 /etc/nico-hardware-shim/tls.key
 
       . /usr/local/libexec/vm-interface-discovery
       . /usr/local/libexec/vm-machine-interface-id
@@ -200,14 +213,16 @@ build {
             *[!A-Za-z0-9.:-]*|'') echo "invalid NICO_DPF_REGISTRY" >&2; exit 1 ;;
           esac
           rename_interface "$admin_interface" oob_net0
+          rename_interface fabric0 p0
           ip link set dev oob_net0 up
+          ip link set dev p0 up
           fabric_address=$DPU_FABRIC_ADDRESS
           case "$fabric_address" in
             */*) ;;
             *) echo "DPU_FABRIC_ADDRESS must include a prefix length" >&2; exit 1 ;;
           esac
-          ip address flush dev fabric0
-          ip address add "$fabric_address" dev fabric0
+          ip address flush dev p0
+          ip address add "$fabric_address" dev p0
           cat >/etc/systemd/network/00-vm-nico-admin.link <<EOF
       [Match]
       MACAddress=$DPU_ADMIN_MAC
@@ -220,7 +235,7 @@ build {
       MACAddress=$DPU_FABRIC_MAC
 
       [Link]
-      Name=fabric0
+      Name=p0
       EOF
           cat >/etc/systemd/network/00-vm-nico-host.link <<EOF
       [Match]
@@ -231,7 +246,7 @@ build {
       EOF
           cat >/etc/systemd/network/00-vm-nico-fabric.network <<EOF
       [Match]
-      Name=fabric0
+      Name=p0
 
       [Network]
       Address=$fabric_address
@@ -488,7 +503,7 @@ build {
   }
 
   provisioner "file" {
-    source      = "dpf-media-seed.sh"
+    source      = var.nico_local_firmware_media_binary
     destination = "/tmp/nico-local-dpf-media-seed"
   }
 
@@ -498,13 +513,53 @@ build {
   }
 
   provisioner "file" {
-    source      = var.dpf_dpuagent_binary
-    destination = "/tmp/nico-local-dpf-dpuagent"
+    source      = var.nico_local_devlink_binary
+    destination = "/tmp/nico-local-devlink"
   }
 
   provisioner "file" {
-    source      = "nico-local-dpf-dpu-agent.conf"
-    destination = "/tmp/nico-local-dpf-dpu-agent.conf"
+    source      = var.nico_local_hardware_init_binary
+    destination = "/tmp/nico-local-hardware-init"
+  }
+
+  provisioner "file" {
+    source      = var.nico_local_mlxconfig_binary
+    destination = "/tmp/nico-local-mlxconfig"
+  }
+
+  provisioner "file" {
+    source      = var.nico_local_mlxdevm_binary
+    destination = "/tmp/nico-local-mlxdevm"
+  }
+
+  provisioner "file" {
+    source      = var.nico_local_mlxfwreset_binary
+    destination = "/tmp/nico-local-mlxfwreset"
+  }
+
+  provisioner "file" {
+    source      = var.nico_local_mlnx_sf_binary
+    destination = "/tmp/nico-local-mlnx-sf"
+  }
+
+  provisioner "file" {
+    source      = var.nico_local_mlxprivhost_binary
+    destination = "/tmp/nico-local-mlxprivhost"
+  }
+
+  provisioner "file" {
+    source      = var.nico_local_nvue_binary
+    destination = "/tmp/nico-local-nvue"
+  }
+
+  provisioner "file" {
+    source      = "nico-local-hardware-init.service"
+    destination = "/tmp/nico-local-hardware-init.service"
+  }
+
+  provisioner "file" {
+    source      = "01-nico-local-debug.conf"
+    destination = "/tmp/01-nico-local-debug.conf"
   }
 
   provisioner "shell" {
@@ -513,7 +568,7 @@ build {
       "echo 'network: {config: disabled}' | sudo tee /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg >/dev/null",
       "sudo rm -f /etc/netplan/50-cloud-init.yaml",
       "sudo systemctl mask systemd-networkd-wait-online.service",
-      "sudo install -d -m 0755 /usr/local/libexec /etc/vm /opt/forge /data /var/lib/hbn /etc/systemd/system/vm-nico-dpu-agent.service.d /etc/systemd/system/dpu-agent.service.d",
+      "sudo install -d -m 0755 /usr/local/libexec /usr/local/sbin /opt/mellanox/iproute2/sbin /etc/vm /opt/forge /data /var/lib/hbn /etc/systemd/system/vm-nico-dpu-agent.service.d",
       "sudo install -m 0644 /tmp/nico-local-defaults /etc/vm/nico-local-defaults",
       "sudo install -m 0755 /tmp/vm-first-boot /usr/local/libexec/vm-first-boot",
       "sudo install -m 0644 /tmp/vm-interface-discovery /usr/local/libexec/vm-interface-discovery",
@@ -527,15 +582,22 @@ build {
       "sudo NICO_LOCAL_KUBERNETES_MINOR=v1.34 /tmp/install-nico-local-kubernetes",
       "sudo install -m 0755 /tmp/nico-local-dpf-media-seed /usr/local/libexec/nico-local-dpf-media-seed",
       "sudo install -m 0644 /tmp/nico-local-dpf-media-seed.service /etc/systemd/system/nico-local-dpf-media-seed.service",
-      "sudo install -m 0755 /tmp/nico-local-dpf-dpuagent /usr/local/libexec/nico-local-dpf-dpuagent",
-      "sudo install -m 0644 /tmp/nico-local-dpf-dpu-agent.conf /etc/systemd/system/dpu-agent.service.d/10-nico-local-qemu.conf",
+      "sudo install -m 0755 /tmp/nico-local-devlink /usr/local/sbin/devlink",
+      "sudo install -m 0755 /tmp/nico-local-hardware-init /usr/local/libexec/nico-local-hardware-init",
+      "sudo install -m 0755 /tmp/nico-local-mlxconfig /usr/local/sbin/mlxconfig",
+      "sudo install -m 0755 /tmp/nico-local-mlxdevm /opt/mellanox/iproute2/sbin/mlxdevm",
+      "sudo install -m 0755 /tmp/nico-local-mlxfwreset /usr/local/sbin/mlxfwreset",
+      "sudo install -m 0755 /tmp/nico-local-mlnx-sf /sbin/mlnx-sf",
+      "sudo install -m 0755 /tmp/nico-local-mlxprivhost /usr/local/sbin/mlxprivhost",
+      "sudo install -m 0755 /tmp/nico-local-nvue /usr/local/bin/nico-hardware-shim",
+      "sudo install -m 0644 /tmp/nico-local-hardware-init.service /etc/systemd/system/nico-local-hardware-init.service",
+      "sudo install -m 0644 /tmp/01-nico-local-debug.conf /etc/ssh/sshd_config.d/01-nico-local-debug.conf",
+      "sudo usermod --password '$6$nico-local$xo3fngUjtfH1By4rOXECl3eVlIFd49XBnm.Qc7C8RsVgshrKLJLFwbfttzDR7Pf.sj/3oDG8c0msYdILHp/a/0' vm",
+      "sudo systemctl enable nico-local-hardware-init.service",
       "sudo systemctl enable nico-local-dpf-media-seed.service",
       "sudo chmod 0755 /tmp/configure-nico-dpu-container-pull-policy",
       "sudo /tmp/configure-nico-dpu-container-pull-policy /etc/systemd/system/vm-nico-dpu-agent.service /etc/systemd/system/vm-nico-dhcp-server.service",
       "sudo install -d -m 0700 /opt/forge",
-      "sudo install -d -m 0700 /etc/nico-hardware-shim",
-      "sudo openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj /CN=nico-hardware-shim -keyout /etc/nico-hardware-shim/tls.key -out /etc/nico-hardware-shim/tls.crt",
-      "sudo chmod 0600 /etc/nico-hardware-shim/tls.key",
       "sudo install -d -m 0755 /etc/containers/registries.conf.d",
       "sudo cloud-init clean --logs",
       "sudo rm -f /var/lib/dbus/machine-id",

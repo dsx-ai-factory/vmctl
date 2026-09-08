@@ -53,6 +53,7 @@ for required in \
   /usr/share/nico/forge-scout \
   "$vendor_source/pxe/mkosi/bin/mkosi" \
   "$asset_root/disk-imaging.sh" \
+  "$asset_root/nico-local-disk-imaging.service" \
   "$asset_root/nico-local-tftpd" \
   /usr/local/libexec/nico-local-oci-append; do
   [[ -f "$required" ]] || {
@@ -98,13 +99,23 @@ trap cleanup EXIT HUP INT TERM
 install -d -m 0755 \
   "$work_dir/qcow-extra/opt/forge" \
   "$work_dir/qcow-extra/etc/cloud/cloud.cfg.d" \
+  "$work_dir/qcow-extra/etc/systemd/system/cloud-final.service.wants" \
   "$work_dir/qcow-extra/etc/systemd/network" \
+  "$work_dir/qcow-extra/usr/lib/systemd/system" \
   "$work_dir/qcow-output" \
   "$work_dir/scout-output" \
   "$work_dir/scout-source/mkosi.profiles" \
   "$mkosi_cache"
 install -m 0755 "$asset_root/disk-imaging.sh" \
   "$work_dir/qcow-extra/opt/forge/disk_imaging.sh"
+install -m 0644 "$asset_root/nico-local-disk-imaging.service" \
+  "$work_dir/qcow-extra/usr/lib/systemd/system/nico-local-disk-imaging.service"
+ln -s /usr/lib/systemd/system/nico-local-disk-imaging.service \
+  "$work_dir/qcow-extra/etc/systemd/system/cloud-final.service.wants/nico-local-disk-imaging.service"
+if [[ -x "$asset_root/firmware-installer" ]]; then
+  install -m 0755 "$asset_root/firmware-installer" \
+    "$work_dir/qcow-extra/opt/forge/nico-local-dpf-firmware-installer"
+fi
 install -m 0644 "$asset_root/dhcp.network" \
   "$work_dir/qcow-extra/etc/systemd/network/dhcp.network"
 printf '%s\n' 'network: {config: disabled}' \

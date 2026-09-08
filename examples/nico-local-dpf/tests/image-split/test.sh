@@ -153,8 +153,13 @@ grep -Fq "NICO_PROVISIONING_MODE='pxe'" "$pxe_recipe"
 grep -Eq 'vm_name[[:space:]]+=[[:space:]]+"library/nico-pxe-arm64"' "$pxe_arm64_recipe"
 grep -Fq "NICO_PROVISIONING_MODE='pxe'" "$pxe_arm64_recipe"
 grep -Fq 'source      = "../../images/build-dpf-services.sh"' "$images_arm64_recipe"
-grep -Fq 'source      = "../../images/nico-dpu-agent-dpf-host-flint.patch"' \
-  "$images_arm64_recipe"
+if rg -n 'defer-dpf-site-activation|activate-dpf-site|nico-dpu-agent-dpf-host-flint' \
+    "$repo_root/library/nico" -g '!**/tests/**' ||
+  rg -n 'defer-dpf-site-activation|activate-dpf-site|nico-dpu-agent-dpf-host-flint' \
+    "$example_dir/prepare.sh" "$example_dir/dpu"; then
+  echo "NICo-local DPF still contains a downstream activation or agent patch" >&2
+  exit 1
+fi
 if rg -n 'variable "use_dpf"|PKR_VAR_use_dpf|NICO_BUILD_DPF|/usr/share/nico/use-dpf' \
     "$repo_root/library/nico" \
     "$example_dir/prepare.sh" \
@@ -175,10 +180,7 @@ if rg -n -- '--from "library/nico-(dpf|pxe)-' \
   echo "NICo examples declare their lab image parent twice" >&2
   exit 1
 fi
-grep -Fq 'image: library/nico-dpf-amd64:latest' \
-  "$example_dir/nico-bootstrap.vm.yaml"
-grep -Fq 'image: library/nico-pxe-amd64:latest' \
-  "$pxe_example/nico-bootstrap.vm.yaml"
+test ! -e "$example_dir/nico-bootstrap.vm.yaml"
 grep -Fq '  nico-dpf-amd64:' "$repo_root/library/catalog.yaml"
 grep -Fq '  nico-dpf-arm64:' "$repo_root/library/catalog.yaml"
 grep -Fq '  nico-pxe-amd64:' "$repo_root/library/catalog.yaml"

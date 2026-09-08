@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+set -euo pipefail
+
+example_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+repo_root=$(cd -- "$example_dir/../.." && pwd)
+
+"$example_dir/get-token.sh" |
+  NICO_REST_TOKEN_FILE=- \
+  NICO_LOCAL_REST_API=${NICO_LOCAL_REST_API:-http://127.0.0.1:18388/v2/org/ncx/nico} \
+  NICO_LOCAL_MACHINE_PREFIX=nico-local-dpf \
+  NICO_LOCAL_OPERATING_SYSTEM_NAME=nico-local-ubuntu \
+  NICO_LOCAL_VPC_NAME=nico-local-dpf-two-hosts \
+  NICO_LOCAL_VPC_PREFIX_NAME=nico-local-dpf-host-network \
+  NICO_LOCAL_SITE_IP_BLOCK_NAME=nico-local-dpf-site-network \
+  NICO_LOCAL_ALLOCATION_NAME=nico-local-dpf-network-allocation \
+  "$repo_root/library/nico/lab/configure-vpc.sh"

@@ -4,11 +4,18 @@
 
 set -eu
 
+environment_file=${VM_NICO_ENVIRONMENT_FILE:-/etc/vm/environment}
+set -a
+. "$environment_file"
+set +a
+
 configure_runtime=${VM_NICO_CONFIGURE_RUNTIME_COMMAND:-/usr/local/libexec/vm-nico-configure-runtime}
 configure_topology=${VM_NICO_CONFIGURE_TOPOLOGY_COMMAND:-/usr/local/libexec/vm-nico-configure-topology}
 deps_first_boot=${VM_NICO_DEPS_FIRST_BOOT_COMMAND:-/usr/local/libexec/vm-nico-deps-first-boot}
 refresh_certificates=${VM_NICO_REFRESH_CERTIFICATES_COMMAND:-/usr/local/libexec/vm-nico-refresh-certificates}
+configure_dpf_bfb=${NICO_LOCAL_CONFIGURE_DPF_BFB_COMMAND:-/usr/local/libexec/nico-local-configure-dpf-bfb}
 prepare_control_plane=${NICO_LOCAL_PREPARE_CONTROL_PLANE_COMMAND:-/usr/share/nico-local/attach-nico.sh}
+provision_lab=${NICO_LOCAL_PROVISION_LAB_COMMAND:-/usr/share/nico-local/provision-lab.sh}
 check_published_services=${NICO_LOCAL_CHECK_PUBLISHED_SERVICES_COMMAND:-/usr/local/libexec/nico-local-check-published-services}
 provisioning_mode_file=${NICO_LOCAL_PROVISIONING_MODE_FILE:-/usr/share/nico/provisioning-mode}
 systemctl_command=${VM_NICO_SYSTEMCTL_COMMAND:-systemctl}
@@ -25,10 +32,7 @@ trap startup_error EXIT
 
 provisioning_mode=$(cat "$provisioning_mode_file")
 case "$provisioning_mode" in
-  dpf)
-    pxe_artifact_image=localhost:32000/nico/nvmetal-carbide:nico-local-pxe-static
-    ;;
-  pxe)
+  dpf|pxe)
     pxe_artifact_image=localhost:32000/nico/nvmetal-carbide:nico-local-pxe-artifacts
     ;;
   *)
@@ -43,12 +47,17 @@ esac
 # cloud-init topology. Their pod templates are completed only after Multus and
 # the VM-created bridges are available.
 VM_NICO_DEFER_APPLICATION_START=true "$configure_topology"
+# The topology Helm upgrade is the final writer of the site ConfigMap and keeps
+# nico-api stopped. Reassert the image-built BFB selection before attachment
+# starts the API and its startup-only DPF initialization.
+"$configure_dpf_bfb"
 "$refresh_certificates"
 
 timeout --foreground 970 "$systemctl_command" restart \
   vm-nico-vault-unseal.service
 NICO_LOCAL_PXE_ARTIFACT_IMAGE="$pxe_artifact_image" \
   "$prepare_control_plane" --prepare-control-plane
+"$provision_lab"
 "$check_published_services"
 
 : >"$ready_file"

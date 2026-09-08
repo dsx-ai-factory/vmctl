@@ -7,7 +7,7 @@ After=nico-local-dpf-compatibility.service
 Requires=nico-local-dpf-compatibility.service
 
 [Service]
-ExecStart=/usr/local/libexec/nico-local-dpf-compatibility-proxy registry ignored /var/lib/nico-local/dpf-compatibility/registry.crt /var/lib/nico-local/dpf-compatibility/registry.key
+ExecStart=/usr/local/libexec/nico-local-registry-proxy 192.168.49.250:32443 http://192.168.49.250:32000 /var/lib/nico-local/dpf-compatibility/registry.crt /var/lib/nico-local/dpf-compatibility/registry.key
 Restart=always
 RestartSec=1s
 

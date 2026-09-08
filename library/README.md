@@ -198,8 +198,10 @@ performs the expensive image builds once, stores every required payload in the
 embedded registry, and retains the ARM64 Scout binary and pinned source
 revision. `control-plane/` and `control-plane-dpf-arm64/` produce the
 architecture-native `library/nico-dpf-*` images, apply the single-node
-prerequisite configuration, and deploy the complete DPF stack during image
-construction. `pxe/` produces `library/nico-pxe-amd64`, while
+prerequisite configuration, and install the DPF operator, CRDs, and controllers
+during image construction. They do not create `DPFOperatorConfig`,
+`DPUCluster`, or enable DPF in NICo Core until first boot provides the final
+site topology. `pxe/` produces `library/nico-pxe-amd64`, while
 `control-plane-arm64/` produces `library/nico-pxe-arm64`; both deploy with
 `--skip-dpf`. These reusable derivations contain no behavioral DPU or patched
 BMC payload. `lab/` produces the local `nico-local/control-plane` tag from the
@@ -226,8 +228,7 @@ chunking determine the actual storage and transfer size for a particular
 build; inspect the resulting manifest rather than treating virtual disk size
 or qcow layer count as OCI blob size or count.
 
-The deployed single-node profile currently bakes one internally consistent
-address plan into its NICo values and Kubernetes resources:
+The examples use this default topology:
 
 | Purpose | Address or range |
 | --- | --- |
@@ -238,12 +239,13 @@ address plan into its NICo values and Kubernetes resources:
 | BMC underlay | `192.168.50.0/24` |
 | Fabric | `10.120.0.0/24` |
 
-The MAC variables select whichever two runtime NICs back the admin and fabric
-bridges; they are not baked into the image. The address and MTU variables are
-exposed so cloud-init can construct those bridges, but changing only those
-values does not rewrite the deployed MetalLB, Multus, DHCP, DNS, PXE, and NICo
-site configuration. A derived image may support another plan by reconciling
-all of those inputs together.
+The runtime environment supplies the complete topology as one unit. On a DPF
+image's first configured boot, it creates `DPFOperatorConfig` and `DPUCluster`
+from those final values before enabling DPF in NICo Core. Those site resources
+are immutable for that machine: a later mismatch fails with an instruction to
+create a fresh control plane instead of partially rewriting generated
+tenant-cluster state. The MAC variables select whichever two runtime NICs back
+the admin and fabric bridges; they are not baked into the image.
 
 Multus gives selected NICo pods secondary interfaces on the guest-local
 `nico-vm-admin` and `nico-vm-fabric` bridges. Those interfaces place DHCP, PXE,
@@ -280,9 +282,11 @@ The BMC layer packages an inert `bmc-mock` service unit, the exact public
 reference, hardware profile, machine role, instance index, DPU firmware tuple,
 topology, and decision to enable the service. The service bind-mounts the
 static shim into the pinned `bmc-mock` container as its `--virsh-path`. The
-shim calls vm's existing AF_VSOCK power protocol directly and supports the
-bounded virsh power surface only; boot override, virtual media, suspend,
-resume, and NMI are not part of this layer's contract.
+shim calls vm's existing AF_VSOCK protocols directly and supports only the
+bounded power, boot-order, and standard read-only `ConfigCd` surfaces required
+by the modeled hardware. It does not interpret DPF firmware requests or expose
+an arbitrary machine selector, state path, QMP socket, or general daemon API.
+Suspend, resume, and NMI are not part of this layer's contract.
 
 On x86_64, the ARM recipe and `vm` runtime use `cortex-a72` as the default TCG
 CPU. QEMU 10's synthetic `max` CPU can leave AAVMF spinning before disk boot;

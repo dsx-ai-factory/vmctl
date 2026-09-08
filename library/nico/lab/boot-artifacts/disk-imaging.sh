@@ -8,6 +8,11 @@ if [ -w /dev/console ]; then
   exec >/dev/console 2>&1
 fi
 
+firmware_installer=/opt/forge/nico-local-dpf-firmware-installer
+if [ -x "$firmware_installer" ]; then
+  exec "$firmware_installer"
+fi
+
 environment_file=${VM_NICO_ENVIRONMENT_FILE:-/etc/vm/environment}
 environment_wait_seconds=120
 image_disk=/dev/vda

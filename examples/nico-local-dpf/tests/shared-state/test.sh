@@ -26,10 +26,8 @@ section_keys() {
 
 assert_disjoint_section() {
   section=$1
-  pxe_keys=$(section_keys "$section" "$pxe_example/vm.yaml";
-    section_keys "$section" "$pxe_example/nico-bootstrap.vm.yaml")
-  dpf_keys=$(section_keys "$section" "$dpf_example/vm.yaml";
-    section_keys "$section" "$dpf_example/nico-bootstrap.vm.yaml")
+  pxe_keys=$(section_keys "$section" "$pxe_example/vm.yaml")
+  dpf_keys=$(section_keys "$section" "$dpf_example/vm.yaml")
   for key in $pxe_keys; do
     if printf '%s\n' "$dpf_keys" | grep -Fxq "$key"; then
       echo "nico-local and nico-local-dpf share a $section key: $key" >&2
@@ -54,5 +52,18 @@ for example in "$pxe_example" "$dpf_example"; do
 done
 grep -Fq 'NICO_LOCAL_EXPECTED_MACHINE_PREFIX=nico-local-dpf \' \
   "$dpf_example/enroll.sh"
+
+# vm image export requires an absent destination. Reserve a private temporary
+# directory, not the destination files themselves.
+grep -Fq 'image_archive_dir=$(mktemp -d "$input_dir/.image-archives.XXXXXX")' \
+  "$dpf_example/prepare.sh"
+grep -Fq 'dpu_image_archive=$image_archive_dir/dpu-image.vmi' \
+  "$dpf_example/prepare.sh"
+grep -Fq 'host_image_archive=$image_archive_dir/host-image.vmi' \
+  "$dpf_example/prepare.sh"
+if rg -n '(dpu|host)_image_archive=\$\(mktemp' "$dpf_example/prepare.sh"; then
+  echo 'NICo DPF pre-creates a vm image export destination' >&2
+  exit 1
+fi
 
 printf 'NICo PXE and DPF examples use standard vm state with disjoint names.\n'

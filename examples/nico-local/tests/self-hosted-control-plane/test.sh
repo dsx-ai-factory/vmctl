@@ -900,7 +900,7 @@ grep -Fq 'metadata_path=public/blobs/internal/dpu-image' \
   "$lab_dir/boot-artifacts/disk-imaging.sh"
 grep -Fq 'image_path=$metadata_path/layers/$image_digest/disk.qcow2' \
   "$lab_dir/boot-artifacts/disk-imaging.sh"
-grep -Fq 'printf '\''%s\n'\'' "$dpu_sha" >"$dpu_dir/layer-sha256"' \
+grep -Fq '"$layer_dir/dpu-image/layer-sha256" "$dpu_dir/layer-sha256"' \
   "$lab_dir/publish-dpu-image.sh"
 grep -Fq -- '--package=cloud-init' "$lab_dir/build-pxe-artifacts.sh"
 grep -Fq -- '--package=parted' "$lab_dir/build-pxe-artifacts.sh"
@@ -908,10 +908,15 @@ grep -Fq 'environment_wait_seconds=120' \
   "$lab_dir/boot-artifacts/disk-imaging.sh"
 grep -Fq 'if [ -f "$environment_file" ]; then' \
   "$lab_dir/boot-artifacts/disk-imaging.sh"
-if rg_matches -n \
-    'cloud-final.service|multi-user.target.wants/disk-imaging.service|system-preset' \
+grep -Fq 'After=network-online.target cloud-final.service' \
+  "$lab_dir/boot-artifacts/nico-local-disk-imaging.service"
+grep -Fq 'ExecStart=/opt/forge/disk_imaging.sh' \
+  "$lab_dir/boot-artifacts/nico-local-disk-imaging.service"
+grep -Fq 'cloud-final.service.wants/nico-local-disk-imaging.service' \
+  "$lab_dir/build-pxe-artifacts.sh"
+if grep -Fq 'multi-user.target.wants/nico-local-disk-imaging.service' \
     "$lab_dir/build-pxe-artifacts.sh"; then
-  printf 'NICo-local PXE build overrides NICo disk-imaging activation\n' >&2
+  printf 'NICo-local PXE disk imaging creates a cloud-final ordering cycle\n' >&2
   exit 1
 fi
 if grep -Fq 'docker buildx build --platform linux/amd64 --push' \

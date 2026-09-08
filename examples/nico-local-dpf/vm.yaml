@@ -11,7 +11,9 @@ images:
     build: bmc
 
 networks:
-  nico-local-dpf-bmc-admin:
+  nico-local-dpf-admin:
+    mtu: 1500
+  nico-local-dpf-oob-underlay:
     mtu: 1500
   nico-local-dpf-fabric:
     mtu: 1500
@@ -27,8 +29,10 @@ vms:
     image: nico-local-dpf/control-plane:latest
     firmware: host/output/host-firmware.fd
     nics:
-      - network: nico-local-dpf-bmc-admin
+      - network: nico-local-dpf-admin
         mac: "02:00:00:00:00:01"
+      - network: nico-local-dpf-oob-underlay
+        mac: "02:00:00:00:00:03"
       - network: nico-local-dpf-fabric
         mac: "02:00:00:00:00:02"
     allow_egress: true
@@ -48,6 +52,8 @@ vms:
     env:
       NICO_ADMIN_MAC:
         value: "02:00:00:00:00:01"
+      NICO_OOB_MAC:
+        value: "02:00:00:00:00:03"
       NICO_FABRIC_MAC:
         value: "02:00:00:00:00:02"
       NICO_ADMIN_ADDRESS:
@@ -95,7 +101,7 @@ vms:
       NICO_DPF_K8S_API_PORT:
         value: "16443"
       NICO_DPF_DPU_INTERFACE:
-        value: nico-vm-admin
+        value: nico-vm-oob
       NICO_DPF_DPU_CLUSTER_VIP:
         value: 192.168.50.232
       NICO_DPF_HELM_REPOSITORY:
@@ -104,14 +110,10 @@ vms:
         value: 192.168.50.250:32000/nico
       NICO_LOCAL_PXE_ADMIN_ORIGIN:
         value: http://192.168.49.201:8080
-      NICO_LOCAL_LEGACY_STATIC_PXE_URL:
-        value: http://192.168.49.202:8080
       NICO_LOCAL_DHCP_ADMIN_ADDRESS:
         value: 192.168.49.200/24
       NICO_LOCAL_DHCP_BMC_ADDRESS:
         value: 192.168.50.200/24
-      NICO_LOCAL_BMC_PROXY_ADMIN_ADDRESS:
-        value: 192.168.49.210/24
       NICO_LOCAL_BMC_PROXY_BMC_ADDRESS:
         value: 192.168.50.210/24
       NICO_LOCAL_PXE_ADMIN_TFTP_ADDRESS:
@@ -136,10 +138,6 @@ vms:
         value: 192.168.49.1/24
       NICO_LOCAL_RELAY_BMC_ADDRESS:
         value: 192.168.50.1/24
-      NICO_LOCAL_REGISTRY_LISTEN_IP:
-        value: 192.168.50.1
-      NICO_LOCAL_REGISTRY_UPSTREAM_IP:
-        value: 192.168.49.250
       NICO_LOCAL_PXE_BMC_TFTP_IP:
         value: 192.168.50.231
       NICO_LOCAL_PXE_BMC_BOOT_URL:
@@ -161,18 +159,12 @@ vms:
     nic_model: virtio-net-pci
     firmware: host/output/host-firmware.fd
     nics:
-      - network: nico-local-dpf-bmc-admin
+      - network: nico-local-dpf-admin
         mac: "02:00:00:01:00:02"
       - network: nico-local-dpf-host-link-1
         mac: "52:54:00:21:00:11"
-    env:
-      ENDPOINT_ADDRESS:
-        value: 10.123.0.11/24
-      NICO_HOST_ADMIN_FALLBACK_ADDRESS:
-        value: 192.168.49.241/24
-
   nico-local-dpf-dpu-1:
-    image: nico-local-dpf/dpu-os
+    image: nico-local-dpf/dpu-target
     depends_on: [nico-local-dpf-nico]
     arch: aarch64
     smbios:
@@ -182,7 +174,7 @@ vms:
     nic_model: virtio-net-pci
     firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
     nics:
-      - network: nico-local-dpf-bmc-admin
+      - network: nico-local-dpf-oob-underlay
         mac: "02:00:00:01:00:03"
       - network: nico-local-dpf-fabric
         mac: "52:54:00:20:00:21"
@@ -210,7 +202,7 @@ vms:
       serial: "1"
     power_target: nico-local-dpf-host-1
     nics:
-      - network: nico-local-dpf-bmc-admin
+      - network: nico-local-dpf-oob-underlay
         mac: "02:00:00:01:00:04"
     allow_egress: true
     env:
@@ -219,7 +211,7 @@ vms:
       BMC_DPU_COUNT:
         value: "1"
       BMC_MOCK_IMAGE:
-        value: 192.168.50.1:32000/nico/bmc-mock:nico-local-cefabca687c5-vm7
+        value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm7
 
   nico-local-dpf-dpu-bmc-1:
     image: nico-local-dpf/bmc
@@ -230,7 +222,7 @@ vms:
       serial: "1"
     power_target: nico-local-dpf-dpu-1
     nics:
-      - network: nico-local-dpf-bmc-admin
+      - network: nico-local-dpf-oob-underlay
         mac: "02:00:00:01:00:01"
     allow_egress: true
     env:
@@ -239,7 +231,7 @@ vms:
       BMC_DPU_COUNT:
         value: "1"
       BMC_MOCK_IMAGE:
-        value: 192.168.50.1:32000/nico/bmc-mock:nico-local-cefabca687c5-vm7
+        value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm7
 
   nico-local-dpf-host-2:
     image: nico-local-dpf/host
@@ -252,18 +244,12 @@ vms:
     nic_model: virtio-net-pci
     firmware: host/output/host-firmware.fd
     nics:
-      - network: nico-local-dpf-bmc-admin
+      - network: nico-local-dpf-admin
         mac: "02:00:00:02:00:02"
       - network: nico-local-dpf-host-link-2
         mac: "52:54:00:21:00:12"
-    env:
-      ENDPOINT_ADDRESS:
-        value: 10.123.0.12/24
-      NICO_HOST_ADMIN_FALLBACK_ADDRESS:
-        value: 192.168.49.242/24
-
   nico-local-dpf-dpu-2:
-    image: nico-local-dpf/dpu-os
+    image: nico-local-dpf/dpu-target
     depends_on: [nico-local-dpf-nico]
     arch: aarch64
     smbios:
@@ -273,7 +259,7 @@ vms:
     nic_model: virtio-net-pci
     firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
     nics:
-      - network: nico-local-dpf-bmc-admin
+      - network: nico-local-dpf-oob-underlay
         mac: "02:00:00:02:00:03"
       - network: nico-local-dpf-fabric
         mac: "52:54:00:20:00:22"
@@ -301,7 +287,7 @@ vms:
       serial: "2"
     power_target: nico-local-dpf-host-2
     nics:
-      - network: nico-local-dpf-bmc-admin
+      - network: nico-local-dpf-oob-underlay
         mac: "02:00:00:02:00:04"
     allow_egress: true
     env:
@@ -310,7 +296,7 @@ vms:
       BMC_DPU_COUNT:
         value: "1"
       BMC_MOCK_IMAGE:
-        value: 192.168.50.1:32000/nico/bmc-mock:nico-local-cefabca687c5-vm7
+        value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm7
 
   nico-local-dpf-dpu-bmc-2:
     image: nico-local-dpf/bmc
@@ -321,7 +307,7 @@ vms:
       serial: "2"
     power_target: nico-local-dpf-dpu-2
     nics:
-      - network: nico-local-dpf-bmc-admin
+      - network: nico-local-dpf-oob-underlay
         mac: "02:00:00:02:00:01"
     allow_egress: true
     env:
@@ -330,7 +316,7 @@ vms:
       BMC_DPU_COUNT:
         value: "1"
       BMC_MOCK_IMAGE:
-        value: 192.168.50.1:32000/nico/bmc-mock:nico-local-cefabca687c5-vm7
+        value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm7
 
   nico-local-dpf-host-3:
     image: nico-local-dpf/host
@@ -343,18 +329,12 @@ vms:
     nic_model: virtio-net-pci
     firmware: host/output/host-firmware.fd
     nics:
-      - network: nico-local-dpf-bmc-admin
+      - network: nico-local-dpf-admin
         mac: "02:00:00:03:00:02"
       - network: nico-local-dpf-host-link-3
         mac: "52:54:00:21:00:13"
-    env:
-      ENDPOINT_ADDRESS:
-        value: 10.123.0.13/24
-      NICO_HOST_ADMIN_FALLBACK_ADDRESS:
-        value: 192.168.49.243/24
-
   nico-local-dpf-dpu-3:
-    image: nico-local-dpf/dpu-os
+    image: nico-local-dpf/dpu-target
     depends_on: [nico-local-dpf-nico]
     arch: aarch64
     smbios:
@@ -364,7 +344,7 @@ vms:
     nic_model: virtio-net-pci
     firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
     nics:
-      - network: nico-local-dpf-bmc-admin
+      - network: nico-local-dpf-oob-underlay
         mac: "02:00:00:03:00:03"
       - network: nico-local-dpf-fabric
         mac: "52:54:00:20:00:23"
@@ -392,7 +372,7 @@ vms:
       serial: "3"
     power_target: nico-local-dpf-host-3
     nics:
-      - network: nico-local-dpf-bmc-admin
+      - network: nico-local-dpf-oob-underlay
         mac: "02:00:00:03:00:04"
     allow_egress: true
     env:
@@ -401,7 +381,7 @@ vms:
       BMC_DPU_COUNT:
         value: "1"
       BMC_MOCK_IMAGE:
-        value: 192.168.50.1:32000/nico/bmc-mock:nico-local-cefabca687c5-vm7
+        value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm7
 
   nico-local-dpf-dpu-bmc-3:
     image: nico-local-dpf/bmc
@@ -412,7 +392,7 @@ vms:
       serial: "3"
     power_target: nico-local-dpf-dpu-3
     nics:
-      - network: nico-local-dpf-bmc-admin
+      - network: nico-local-dpf-oob-underlay
         mac: "02:00:00:03:00:01"
     allow_egress: true
     env:
@@ -421,4 +401,4 @@ vms:
       BMC_DPU_COUNT:
         value: "1"
       BMC_MOCK_IMAGE:
-        value: 192.168.50.1:32000/nico/bmc-mock:nico-local-cefabca687c5-vm7
+        value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm7

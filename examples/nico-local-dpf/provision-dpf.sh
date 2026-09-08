@@ -11,7 +11,7 @@ set -euo pipefail
 
 example_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(cd -- "$example_dir/../.." && pwd)
-VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
+VM_BIN=${VM_BIN:-$(command -v vm || true)}
 namespace=${NICO_LOCAL_DPF_NAMESPACE:-dpf-operator-system}
 cluster=${NICO_LOCAL_DPF_CLUSTER:-carbide-dpf-cluster}
 host_kubectl=$example_dir/guest-kubectl.sh
@@ -23,6 +23,59 @@ host_kube() {
 
 dpu_kube() {
   VM_BIN="$VM_BIN" "$dpu_kubectl" "$@"
+}
+
+verify_runtime_cluster_artifacts() {
+  expected_vip=192.168.50.232
+  stale_vip=192.168.49.232
+
+  cluster_json=$(host_kube get "dpucluster/$cluster" -n "$namespace" -o json)
+  [[ $(printf '%s' "$cluster_json" | jq -r \
+    '.spec.clusterEndpoint.keepalived.vip') == "$expected_vip" ]] || {
+    echo "DPUCluster was not created from the runtime topology" >&2
+    return 1
+  }
+
+  kubeadm_config=$(host_kube get configmap "$cluster-kubeadmconfig" \
+    -n "$namespace" -o json)
+  printf '%s' "$kubeadm_config" | jq -er --arg vip "$expected_vip" \
+    '.data | tostring | contains($vip)' >/dev/null || {
+    echo "tenant kubeadm configuration does not use the runtime DPU cluster VIP" >&2
+    return 1
+  }
+  if printf '%s' "$kubeadm_config" | jq -er --arg vip "$stale_vip" \
+      '.data | tostring | contains($vip)' >/dev/null; then
+    echo "tenant kubeadm configuration retained the image-time DPU cluster VIP" >&2
+    return 1
+  fi
+
+  tenant_deployment=$(host_kube get deployment "$cluster" \
+    -n "$namespace" -o json)
+  printf '%s' "$tenant_deployment" | jq -e --arg expected \
+    "--advertise-address=$expected_vip" \
+    'any(.spec.template.spec.containers[]?.args[]?; . == $expected)' \
+    >/dev/null || {
+    echo "tenant API deployment does not advertise the runtime DPU cluster VIP" >&2
+    return 1
+  }
+
+  keepalived=$(host_kube get daemonset "$cluster-keepalived" \
+    -n "$namespace" -o json)
+  printf '%s' "$keepalived" | jq -e --arg vip "$expected_vip" \
+    'any(.spec.template.spec.initContainers[]?.env[]?;
+      .name == "VIRTUAL_IP" and .value == $vip)' >/dev/null || {
+    echo "DPF keepalived does not use the runtime DPU cluster VIP" >&2
+    return 1
+  }
+
+  admin_kubeconfig=$(host_kube get secret "$cluster-admin-kubeconfig" \
+    -n "$namespace" -o json)
+  if ! printf '%s' "$admin_kubeconfig" | jq -e --arg endpoint \
+      "https://$expected_vip:" \
+      'any(.data[]; (@base64d | contains($endpoint)))' >/dev/null; then
+    echo "tenant admin kubeconfig does not use the runtime DPU cluster VIP" >&2
+    return 1
+  fi
 }
 
 wait_for_application_idle() {
@@ -77,44 +130,6 @@ ensure_multus_crd() {
     "application/$application" -n "$namespace" --timeout=5m >/dev/null
 }
 
-configure_behavioral_service_networks() {
-  # Generic QEMU DPUs do not expose BlueField scalable functions. DPF's veth
-  # resource type preserves service-network attachment without asking the
-  # tenant scheduler for the nvidia.com/bf_sf device-plugin resource.
-  for service_network in mybrsfc-dhcp mybrsfc-fmds; do
-    host_kube patch dpuservicenad "$service_network" -n "$namespace" \
-      --type=merge -p '{"spec":{"resourceType":"veth"}}' >/dev/null
-
-    for _attempt in {1..300}; do
-      if network_json=$(host_kube get dpuservicenad "$service_network" \
-          -n "$namespace" -o json 2>/dev/null) &&
-        printf '%s' "$network_json" | jq -e '
-          .metadata.generation as $generation |
-          .spec.resourceType == "veth" and
-          any(.status.conditions[]?;
-            .type == "Ready" and
-            .status == "True" and
-            .observedGeneration == $generation)
-        ' >/dev/null; then
-        break
-      fi
-      sleep 1
-    done
-
-    if ! printf '%s' "${network_json:-}" | jq -e '
-        .metadata.generation as $generation |
-        .spec.resourceType == "veth" and
-        any(.status.conditions[]?;
-          .type == "Ready" and
-          .status == "True" and
-          .observedGeneration == $generation)
-      ' >/dev/null; then
-      echo "timed out configuring behavioral DPU service network $service_network" >&2
-      return 1
-    fi
-  done
-}
-
 wait_for_object_name() {
   resource=$1
   jq_filter=$2
@@ -159,9 +174,9 @@ wait_for_dpu_node() {
 
 host_kube wait --for=jsonpath='{.status.phase}'=Ready \
   "dpucluster/$cluster" -n "$namespace" --timeout=15m >/dev/null
+verify_runtime_cluster_artifacts
 
 ensure_multus_crd
-configure_behavioral_service_networks
 
 declare -a dpu_names
 for number in 1 2 3; do

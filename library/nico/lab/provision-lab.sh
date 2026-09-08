@@ -11,11 +11,6 @@ provisioned_marker=${NICO_LOCAL_PROVISIONED_MARKER:-/var/lib/vm/nico-local-provi
 provisioning_mode_file=${NICO_LOCAL_PROVISIONING_MODE_FILE:-/usr/share/nico/provisioning-mode}
 systemctl_command=${NICO_LOCAL_SYSTEMCTL_COMMAND:-systemctl}
 
-if [[ -f "$provisioned_marker" ]]; then
-  printf 'NICo-local cluster was already enrolled.\n'
-  exit 0
-fi
-
 provisioning_mode=$(cat "$provisioning_mode_file")
 case "$provisioning_mode" in
   dpf|pxe) ;;
@@ -87,10 +82,17 @@ else
     "$assets/attach-nico.sh"
 fi
 
-KUBECTL_BIN=$kubectl \
-KUBECONFIG=$kubeconfig \
-NICO_LOCAL_PROVISIONING_MODE_FILE="$provisioning_mode_file" \
-  "$assets/publish-site-root.sh"
+if [[ "$provisioning_mode" == dpf ]]; then
+  KUBECTL_BIN=$kubectl \
+  KUBECONFIG=$kubeconfig \
+  NICO_LOCAL_PROVISIONING_MODE_FILE="$provisioning_mode_file" \
+    "$assets/publish-site-root.sh" --dpf-only
+else
+  KUBECTL_BIN=$kubectl \
+  KUBECONFIG=$kubeconfig \
+  NICO_LOCAL_PROVISIONING_MODE_FILE="$provisioning_mode_file" \
+    "$assets/publish-site-root.sh"
+fi
 
 # Attachment rollouts can put enough load on the single-node control plane for
 # Vault's liveness probe to restart its container. Ensure that restart is
@@ -152,29 +154,6 @@ if [[ "$provisioning_mode" == dpf ]]; then
     echo "NICO_DPF_K8S_API_PORT must be an integer from 1 through 65535" >&2
     exit 1
   fi
-  dpu_clusters=$(
-    "$kubectl" --kubeconfig "$kubeconfig" get dpuclusters \
-      -n dpf-operator-system -o json
-  )
-  [[ $(printf '%s' "$dpu_clusters" | jq '.items | length') -eq 1 ]] || {
-    echo "expected exactly one DPUCluster" >&2
-    exit 1
-  }
-  dpu_cluster=$(printf '%s' "$dpu_clusters" | jq -r '.items[0].metadata.name')
-  dpu_cluster_vip=${NICO_DPF_DPU_CLUSTER_VIP:?NICO_DPF_DPU_CLUSTER_VIP is required for the DPF NICo image}
-  dpu_interface=${NICO_DPF_DPU_INTERFACE:?NICO_DPF_DPU_INTERFACE is required for the DPF NICo image}
-  case "$dpu_cluster_vip" in
-    *[!0-9A-Fa-f:.]*|'')
-      echo "NICO_DPF_DPU_CLUSTER_VIP is not an IP address: $dpu_cluster_vip" >&2
-      exit 1
-      ;;
-  esac
-  case "$dpu_interface" in
-    *[!A-Za-z0-9_.:-]*|'')
-      echo "NICO_DPF_DPU_INTERFACE is not a network interface name: $dpu_interface" >&2
-      exit 1
-      ;;
-  esac
   # The DPU receives an address in 192.168.50.0/24 before its agent starts.
   # Advertise the compatibility address on that same link so first-boot
   # cloud-init can install the agent package from the BFB registry.
@@ -193,13 +172,6 @@ if [[ "$provisioning_mode" == dpf ]]; then
   "$kubectl" --kubeconfig "$kubeconfig" patch dpfoperatorconfig \
     "$operator_config" -n dpf-operator-system --type=merge \
     -p "$operator_patch" >/dev/null
-  dpu_cluster_patch=$(jq -nc \
-    --arg interface "$dpu_interface" \
-    --arg vip "$dpu_cluster_vip" \
-    '{spec:{clusterEndpoint:{keepalived:{interface:$interface,vip:$vip}}}}')
-  "$kubectl" --kubeconfig "$kubeconfig" patch dpucluster \
-    "$dpu_cluster" -n dpf-operator-system --type=merge \
-    -p "$dpu_cluster_patch" >/dev/null
   dms_api_endpoint="KUBERNETES_SERVICE_HOST=$dpf_api_vip,KUBERNETES_SERVICE_PORT=$dpf_api_port"
   for _attempt in {1..300}; do
     if provisioning_deployment=$(
@@ -228,38 +200,6 @@ if [[ "$provisioning_mode" == dpf ]]; then
   "$kubectl" --kubeconfig "$kubeconfig" rollout status deployment \
     dpf-provisioning-controller-manager -n dpf-operator-system \
     --timeout=5m >/dev/null
-  keepalived_daemonset="$dpu_cluster-keepalived"
-  for _attempt in {1..300}; do
-    if keepalived=$(
-        "$kubectl" --kubeconfig "$kubeconfig" get daemonset \
-          "$keepalived_daemonset" -n dpf-operator-system -o json \
-          2>/dev/null
-      ) && printf '%s' "$keepalived" | jq -e \
-        --arg interface "$dpu_interface" \
-        --arg vip "$dpu_cluster_vip" \
-        'any(.spec.template.spec.initContainers[]?.env[]?;
-           .name == "INTERFACE" and .value == $interface) and
-         any(.spec.template.spec.initContainers[]?.env[]?;
-           .name == "VIRTUAL_IP" and .value == $vip)' \
-        >/dev/null; then
-      break
-    fi
-    sleep 1
-  done
-  if ! printf '%s' "${keepalived:-}" | jq -e \
-      --arg interface "$dpu_interface" \
-      --arg vip "$dpu_cluster_vip" \
-      'any(.spec.template.spec.initContainers[]?.env[]?;
-         .name == "INTERFACE" and .value == $interface) and
-       any(.spec.template.spec.initContainers[]?.env[]?;
-         .name == "VIRTUAL_IP" and .value == $vip)' \
-      >/dev/null; then
-    echo "DPF keepalived did not accept the runtime DPU cluster endpoint" >&2
-    exit 1
-  fi
-  "$kubectl" --kubeconfig "$kubeconfig" rollout status daemonset \
-    "$keepalived_daemonset" -n dpf-operator-system --timeout=5m >/dev/null
-
   # First boot starts NICo API and triggers its one-shot DPF catalog
   # reconciliation. Apply the local TLS endpoint after that reconciliation so
   # it cannot restore the image's original plain-HTTP repository URL over this
@@ -351,12 +291,18 @@ if [[ "$provisioning_mode" == dpf ]]; then
       '.items[] | select(.spec.helmChart.source.repoURL == $repository) | .metadata.name'
   )
 
-  # Expected Machines and the runtime DPF endpoints must exist before NICo's
-  # discovery-facing services can create provisioning work for those hosts.
+  # Runtime DPF endpoints and the complete immutable PXE payload must exist
+  # before discovery starts. Expected Machines are registered later through
+  # the public owner interface while these discovery services are active.
   KUBECTL_BIN=$kubectl \
   KUBECONFIG=$kubeconfig \
-  NICO_LOCAL_PXE_ARTIFACT_IMAGE=localhost:32000/nico/nvmetal-carbide:nico-local-pxe-static \
+  NICO_LOCAL_PXE_ARTIFACT_IMAGE=localhost:32000/nico/nvmetal-carbide:nico-local-pxe-artifacts \
     "$assets/attach-nico.sh"
+
+  KUBECTL_BIN=$kubectl \
+  KUBECONFIG=$kubeconfig \
+  NICO_LOCAL_PROVISIONING_MODE_FILE="$provisioning_mode_file" \
+    "$assets/publish-site-root.sh" --pxe-only
 
   completion_message='NICo-local cluster attachments, DPF chart repository, credentials, and site root are ready.'
 else

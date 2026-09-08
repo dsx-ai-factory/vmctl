@@ -44,6 +44,36 @@ variable "nico_build_cpus" {
   default = 8
 }
 
+variable "nico_local_bmc_proxy_binary" {
+  type    = string
+  default = "/dev/null"
+}
+
+variable "nico_local_dhcp_relay_binary" {
+  type    = string
+  default = "/dev/null"
+}
+
+variable "nico_local_registry_proxy_binary" {
+  type    = string
+  default = "/dev/null"
+}
+
+variable "nico_local_firmware_installer_binary" {
+  type    = string
+  default = "/dev/null"
+}
+
+variable "nico_local_dpu_image" {
+  type    = string
+  default = "/dev/null"
+}
+
+variable "nico_local_host_image" {
+  type    = string
+  default = "/dev/null"
+}
+
 variable "vm_ssh_authorized_key" {
   type      = string
   sensitive = true
@@ -154,6 +184,11 @@ build {
   }
 
   provisioner "file" {
+    source      = "boot-artifacts/nico-local-disk-imaging.service"
+    destination = "/tmp/nico-local-pxe-disk-imaging.service"
+  }
+
+  provisioner "file" {
     source      = "cmd/nico-local-tftpd/main.go"
     destination = "/tmp/nico-local-tftpd.go"
   }
@@ -189,6 +224,11 @@ build {
   }
 
   provisioner "file" {
+    source      = "configure-static-dpf.sh"
+    destination = "/tmp/nico-local-configure-static-dpf"
+  }
+
+  provisioner "file" {
     source      = "first-boot.sh"
     destination = "/tmp/nico-local-first-boot"
   }
@@ -199,13 +239,48 @@ build {
   }
 
   provisioner "file" {
+    source      = "configure-host-os.sh"
+    destination = "/tmp/nico-local-configure-host-os"
+  }
+
+  provisioner "file" {
+    source      = "configure-dpf-bfb.sh"
+    destination = "/tmp/nico-local-configure-dpf-bfb"
+  }
+
+  provisioner "file" {
     source      = "dpu-kubectl.sh"
     destination = "/tmp/nico-local-dpu-kubectl"
   }
 
   provisioner "file" {
-    source      = "dpf-compatibility-proxy.py"
-    destination = "/tmp/nico-local-dpf-compatibility-proxy"
+    source      = var.nico_local_bmc_proxy_binary
+    destination = "/tmp/nico-local-bmc-proxy"
+  }
+
+  provisioner "file" {
+    source      = var.nico_local_dhcp_relay_binary
+    destination = "/tmp/nico-local-dhcp-relay"
+  }
+
+  provisioner "file" {
+    source      = var.nico_local_registry_proxy_binary
+    destination = "/tmp/nico-local-registry-proxy"
+  }
+
+  provisioner "file" {
+    source      = var.nico_local_firmware_installer_binary
+    destination = "/tmp/nico-local-firmware-installer"
+  }
+
+  provisioner "file" {
+    source      = var.nico_local_dpu_image
+    destination = "/tmp/nico-local-dpu-image.vmi"
+  }
+
+  provisioner "file" {
+    source      = var.nico_local_host_image
+    destination = "/tmp/nico-local-host-image.vmi"
   }
 
   provisioner "file" {
@@ -236,6 +311,11 @@ build {
   provisioner "file" {
     source      = "k8s/dhcp-relay.yaml"
     destination = "/tmp/nico-local-dhcp-relay.yaml"
+  }
+
+  provisioner "file" {
+    source      = "k8s/dhcp-relay-dpf.yaml"
+    destination = "/tmp/nico-local-dhcp-relay-dpf.yaml"
   }
 
   provisioner "file" {
@@ -310,5 +390,5 @@ locals {
   vm_cpus       = "${var.nico_build_cpus}"
   vm_memory_mib = "${var.nico_build_memory_mib}"
   vm_ssh_user   = "vm"
-  vm_probes     = jsonencode({ version = 1, readiness = { provider = "ssh", timeout = "30s", user = "vm", command = ["sh", "-ceu", "ip -d link show dev nico-vm-admin | grep -q ' bridge '; ip -d link show dev nico-vm-fabric | grep -q ' bridge '; test -d /var/lib/vm/nico-last-cert-refresh; test ! -d /var/lib/vm/nico-cert-refresh; /snap/bin/microk8s status --wait-ready >/dev/null; test \"$(/snap/bin/microk8s kubectl get nodes -o name)\" = node/nico-control-plane; /snap/bin/microk8s kubectl rollout status deployment/nico-api -n nico-system --timeout=10s >/dev/null; /snap/bin/microk8s kubectl rollout status deployment/nico-rest-api -n nico-rest --timeout=10s >/dev/null; sudo /usr/local/libexec/nico-local-check-published-services >/dev/null"], attempts = 100, interval = "20s" } })
+  vm_probes     = jsonencode({ version = 1, readiness = { provider = "ssh", timeout = "30s", user = "vm", command = ["sh", "-ceu", "test -f /run/vm-nico-control-plane-ready; ip -d link show dev nico-vm-admin | grep -q ' bridge '; if grep -q '^NICO_OOB_MAC=' /etc/vm/environment; then ip -d link show dev nico-vm-oob | grep -q ' bridge '; fi; ip -d link show dev nico-vm-fabric | grep -q ' bridge '; test -d /var/lib/vm/nico-last-cert-refresh; test ! -d /var/lib/vm/nico-cert-refresh; /snap/bin/microk8s status --wait-ready >/dev/null; test \"$(/snap/bin/microk8s kubectl get nodes -o name)\" = node/nico-control-plane; /snap/bin/microk8s kubectl rollout status deployment/nico-api -n nico-system --timeout=10s >/dev/null; /snap/bin/microk8s kubectl rollout status deployment/nico-rest-api -n nico-rest --timeout=10s >/dev/null; sudo /usr/local/libexec/nico-local-check-published-services >/dev/null"], attempts = 100, interval = "20s" } })
 }
