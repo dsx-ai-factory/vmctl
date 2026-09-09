@@ -140,6 +140,11 @@ For each scenario, the harness:
 6. Adds actions reached only through cleanup or recovery to the discovery work
    queue.
 
+Cases at the same discovery depth run in parallel, bounded to eight concurrent
+fixtures. The harness waits for the complete depth before deriving and running
+the next depth, so failure-only action discovery remains breadth-first and no
+descendant is scheduled from an incomplete trace.
+
 Recursive discovery stops at a maximum depth of **3**. Depth zero is the normal
 successful plan; each reproduced parent failure adds one level. A trace that
 would require depth four is reported as an explicit coverage gap and must be

@@ -45,6 +45,7 @@ var baseRequirements = []Check{
 	{Name: "qemu-arm64", Executable: "qemu-system-aarch64"},
 	{Name: "qemu-img", Executable: "qemu-img", Required: true},
 	{Name: "ssh", Executable: "ssh", Required: true},
+	{Name: "scp", Executable: "scp", Required: true},
 	{Name: "ip", Executable: "ip", Required: true},
 	{Name: "unshare", Executable: "unshare", Required: true},
 	{Name: "nsenter", Executable: "nsenter", Required: true},

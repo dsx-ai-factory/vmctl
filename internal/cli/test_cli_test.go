@@ -15,6 +15,8 @@ import (
 	qemubackend "github.com/nvidia-dev/vmctl/internal/backend/qemu"
 	vmbuild "github.com/nvidia-dev/vmctl/internal/build"
 	toolqemuimg "github.com/nvidia-dev/vmctl/internal/clients/qemuimg"
+	toolscp "github.com/nvidia-dev/vmctl/internal/clients/scp"
+	scpdry "github.com/nvidia-dev/vmctl/internal/clients/scp/dryrun"
 	toolssh "github.com/nvidia-dev/vmctl/internal/clients/ssh"
 	toolsystemd "github.com/nvidia-dev/vmctl/internal/clients/systemd"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
@@ -24,6 +26,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/identity"
 	vmimage "github.com/nvidia-dev/vmctl/internal/image"
 	"github.com/nvidia-dev/vmctl/internal/lifecycle"
+	"github.com/nvidia-dev/vmctl/internal/machinecopy"
 	vmnetwork "github.com/nvidia-dev/vmctl/internal/network"
 	"github.com/nvidia-dev/vmctl/internal/pairing"
 	vmprobe "github.com/nvidia-dev/vmctl/internal/probe"
@@ -51,6 +54,7 @@ type testCLI struct {
 	Ready              ReadyWaiter
 	Probes             ProbeRunner
 	ShellSSH           toolssh.Client
+	CopySCP            toolscp.Client
 	Reconciler         RuntimeReconciler
 	PairRuntime        pairing.Runtime
 	PairEndpoints      pairing.EndpointDiscoverer
@@ -121,7 +125,7 @@ func newTestCLI(stdout, stderr io.Writer) *testCLI {
 		CLI: tracked, Backend: qemu, Console: qemu,
 		Network: defaultTestNetworkManager,
 		Builder: vmbuild.NewPacker(), Disk: disks, DiskObserver: disks.Observe,
-		Dialer: vsock.Dialer{}, ShellSSH: toolssh.NewLive(os.Stdin, tracked.Stdout, tracked.Stderr),
+		Dialer: vsock.Dialer{}, ShellSSH: toolssh.NewLive(os.Stdin, tracked.Stdout, tracked.Stderr), CopySCP: scpdry.New(),
 		PairEndpoints: pairing.HostEndpointDiscoverer{}, PairEndpointCheck: pairing.HostEndpointAvailabilityChecker{},
 		HostSetup: host.NewSetupManager(tracked.Stdout, tracked.Stderr), HostReadiness: host.NewReadinessService(),
 		DaemonSetup: vmd.NewSetupManager(toolsystemd.NewLive()), DaemonServer: vmd.NewServer(tracked.Stderr),
@@ -269,6 +273,20 @@ func (c *testCLI) runtimeFactory() app.RuntimeFactory {
 					client := vmshell.Client{VMExecutable: executable, Identity: sshIdentity, SSH: c.ShellSSH}
 					return client.Open(sessionCtx, machine, command)
 				}, nil
+			}
+		},
+		Copy: func(store *state.Store, _ app.Scope) app.CopyResolvedMachineFiles {
+			return func(ctx context.Context, machine domain.Machine, request machinecopy.Request) error {
+				sshIdentity, err := identity.Ensure(ctx, filepath.Join(store.Dir(), "ssh"))
+				if err != nil {
+					return err
+				}
+				executable, err := os.Executable()
+				if err != nil {
+					return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm executable path could not be determined", Hint: "retry using the repository-built vm executable", Cause: err}
+				}
+				client := machinecopy.Client{VMExecutable: executable, Identity: sshIdentity, SCP: c.CopySCP}
+				return client.Copy(ctx, machine, request)
 			}
 		},
 		PairEndpoints: c.discoverPairEndpoints(), PairEndpointCheck: c.PairEndpointCheck,

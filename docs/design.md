@@ -97,6 +97,17 @@ SPDX-License-Identifier: Apache-2.0
   allocating a TTY. Standard input, standard output, standard error, and the
   remote command's exit status flow through the system SSH client. Inline
   commands without the `--` separator are rejected.
+- `vm cp <source> <destination>` uses Docker's basic copy shape. Exactly one
+  operand must be a machine path written `<machine>:<path>`; the other is a
+  local path. Both local-to-machine and machine-to-local copies accept files or
+  directories. Relative local paths resolve from the invoking shell's working
+  directory, while guest paths with or without an initial `/` resolve from the
+  guest filesystem root. A local path containing `:` must be explicit, such as
+  `./file:name` or `/tmp/file:name`. The machine must be running. Machine-to-
+  machine copies and Docker's `-` tar-stream form are rejected before transfer.
+  The host OpenSSH `scp` client reaches guest SSH through the same private vsock
+  proxy as `vm shell`, recursively copies directories, and preserves times and
+  file modes without requiring guest network egress.
 - `vm logs <machine>` prints the managed guest serial-console log;
   `vm logs --follow <machine>` follows appended output. QEMU replaces the log
   at each boot inside the validated owner-only runtime directory.

@@ -112,6 +112,7 @@ type ObserveMachineHealth func(context.Context, context.Context, domain.Machine,
 type HealthFactory func(*state.Store, EmitEvent) ObserveMachineHealth
 
 type ShellFactory func(*state.Store) PrepareResolvedMachineShell
+type CopyFactory func(*state.Store, Scope) CopyResolvedMachineFiles
 
 type DiscoverPairEndpoints func(int) ([]pairing.EndpointCandidate, error)
 
@@ -133,6 +134,7 @@ type RuntimeDependencies struct {
 	Readiness          ReadinessFactory
 	Health             HealthFactory
 	Shell              ShellFactory
+	Copy               CopyFactory
 	ImageBuilder       vmimage.Builder
 	PairEndpoints      DiscoverPairEndpoints
 	PairEndpointCheck  pairing.EndpointAvailabilityChecker

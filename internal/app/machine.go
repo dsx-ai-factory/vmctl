@@ -56,6 +56,7 @@ type MachineService struct {
 	Logs               OpenMachineLogs
 	Console            OpenMachineConsole
 	Shell              OpenMachineShell
+	CopyFiles          CopyMachineFiles
 	AttachNetwork      AttachMachineNetwork
 	CheckDetachNetwork CheckMachineNetworkDetach
 	DetachNetwork      DetachMachineNetwork
@@ -114,6 +115,7 @@ type MachineServiceConfig struct {
 	OpenConsole              OpenResolvedMachineConsole
 	ConnectConsole           ConnectResolvedMachineConsole
 	PrepareShell             PrepareResolvedMachineShell
+	CopyFilesResolved        CopyResolvedMachineFiles
 	AttachNetworkResolved    AttachResolvedMachineNetwork
 	DetachNetworkResolved    DetachResolvedMachineNetwork
 	DetachRequiresRestart    MachineNetworkDetachRequiresRestart
@@ -139,7 +141,7 @@ func NewMachineService(config MachineServiceConfig) MachineService {
 		Kill: service.kill, Freeze: service.freeze, Unfreeze: service.unfreeze,
 		Destroy: service.destroy, Publish: service.publish, Unpublish: service.unpublish,
 		ListPublications: service.listPublications, Health: service.health,
-		Logs: service.logs, Console: service.console, Shell: service.shell,
+		Logs: service.logs, Console: service.console, Shell: service.shell, CopyFiles: service.copyFiles,
 		AttachNetwork: service.attachNetwork, CheckDetachNetwork: service.checkDetachNetwork,
 		DetachNetwork: service.detachNetwork,
 	}
