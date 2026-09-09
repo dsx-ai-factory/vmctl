@@ -97,9 +97,8 @@ SPDX-License-Identifier: Apache-2.0
   allocating a TTY. Standard input, standard output, standard error, and the
   remote command's exit status flow through the system SSH client. Inline
   commands without the `--` separator are rejected.
-- `vm cp <source> <destination>` and its grouped form
-  `vm machine cp <source> <destination>` use Docker's basic copy shape. Exactly
-  one operand must be a machine path written `<machine>:<path>`; the other is a
+- `vm cp <source> <destination>` uses Docker's basic copy shape. Exactly one
+  operand must be a machine path written `<machine>:<path>`; the other is a
   local path. Both local-to-machine and machine-to-local copies accept files or
   directories. Relative local paths resolve from the invoking shell's working
   directory, while guest paths with or without an initial `/` resolve from the

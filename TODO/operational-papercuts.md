@@ -24,9 +24,9 @@ error-handling, runtime, and ownership contracts before implementation.
 
 ### 1. P0: reliable guest copy
 
-Implementation status: the Docker-shaped `vm cp SRC DST` and grouped
-`vm machine cp SRC DST` commands now provide recursive local-to-guest and
-guest-to-local transfer over the private vsock SSH path. Relative local paths,
+Implementation status: the Docker-shaped `vm cp SRC DST` command now provides
+recursive local-to-guest and guest-to-local transfer over the private vsock SSH
+path. Relative local paths,
 root-relative guest paths, explicit colon-bearing local paths, running-machine
 validation, and unsupported stream or cross-machine forms are defined and
 covered by regression tests. Recovery tests exercise fail-before, fail-after,

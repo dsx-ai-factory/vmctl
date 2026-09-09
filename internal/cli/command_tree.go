@@ -351,10 +351,18 @@ func (c *CLI) shellCommand() *urfavecli.Command {
 }
 
 func (c *CLI) machineCommand() *urfavecli.Command {
+	machineAction := actionFor(func(_ context.Context, args []string) int {
+		return c.usageFail(unknownSubcommand("machine", args[0], "console"))
+	})
 	return &urfavecli.Command{
 		Name: "machine", Usage: "interact with machines", OnUsageError: frameworkUsageError,
+		Action: func(ctx context.Context, command *urfavecli.Command) error {
+			if !command.Args().Present() {
+				return urfavecli.ShowSubcommandHelp(command)
+			}
+			return machineAction(ctx, command)
+		},
 		Commands: []*urfavecli.Command{
-			c.copyCommand(),
 			c.daemonActions(leaf("console", "attach to a machine serial console", "<machine>", c.machineConsole)),
 		},
 	}

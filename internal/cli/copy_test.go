@@ -44,7 +44,7 @@ func TestCopyUsesDockerStyleLocalToMachineShape(t *testing.T) {
 	}
 }
 
-func TestMachineCopyUsesDockerStyleMachineToLocalShape(t *testing.T) {
+func TestCopyUsesDockerStyleMachineToLocalShape(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := newTestCLI(&stdout, &stderr)
 	c.Store = stateWithCopyMachine(t, domain.MachineRunning)
@@ -53,8 +53,8 @@ func TestMachineCopyUsesDockerStyleMachineToLocalShape(t *testing.T) {
 	scp := scpdry.New()
 	c.CopySCP = scp
 
-	if code := c.Run(t.Context(), []string{"machine", "cp", "node:/var/log/.", "./logs/."}); code != 0 {
-		t.Fatalf("machine cp code = %d, stderr = %q", code, stderr.String())
+	if code := c.Run(t.Context(), []string{"cp", "node:/var/log/.", "./logs/."}); code != 0 {
+		t.Fatalf("copy code = %d, stderr = %q", code, stderr.String())
 	}
 	requests := scp.Requests()
 	if len(requests) != 1 {
