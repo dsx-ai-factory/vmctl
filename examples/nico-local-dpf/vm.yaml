@@ -105,7 +105,7 @@ vms:
       NICO_DPF_DPU_CLUSTER_VIP:
         value: 192.168.50.232
       NICO_DPF_HELM_REPOSITORY:
-        value: oci://192.168.49.250:32000/nico
+        value: oci://192.168.49.250:32443/nico
       NICO_DPF_SERVICE_REGISTRY:
         value: 192.168.50.250:32000/nico
       NICO_LOCAL_PXE_ADMIN_ORIGIN:
@@ -138,6 +138,8 @@ vms:
         value: 192.168.49.1/24
       NICO_LOCAL_RELAY_BMC_ADDRESS:
         value: 192.168.50.1/24
+      NICO_LOCAL_HOST_LEASES:
+        value: 02:00:00:01:00:02=192.168.49.5,02:00:00:02:00:02=192.168.49.6,02:00:00:03:00:02=192.168.49.7
       NICO_LOCAL_PXE_BMC_TFTP_IP:
         value: 192.168.50.231
       NICO_LOCAL_PXE_BMC_BOOT_URL:
@@ -167,6 +169,7 @@ vms:
     image: nico-local-dpf/dpu-target
     depends_on: [nico-local-dpf-nico]
     arch: aarch64
+    memory_mib: 8192
     smbios:
       manufacturer: Nvidia
       product: BlueField-3 DPU
@@ -184,8 +187,18 @@ vms:
     env:
       DPU_CONTROL_MODE:
         value: dpf
+      DPU_FACTORY_MAC:
+        value: "02:00:00:01:00:02"
+      NICO_CORE_API:
+        value: https://carbide-api.forge.
+      NICO_PXE_URL:
+        value: http://192.168.50.201:8080
       NICO_DPF_REGISTRY:
         value: 192.168.50.250:32000
+      NICO_SITE_ADMIN_PREFIX:
+        value: 192.168.49.0/24
+      NICO_SITE_BMC_GATEWAY:
+        value: 192.168.50.1
       DPU_FABRIC_ADDRESS:
         value: 10.120.0.21/24
       DPU_FABRIC_PEER_IPS:
@@ -211,7 +224,7 @@ vms:
       BMC_DPU_COUNT:
         value: "1"
       BMC_MOCK_IMAGE:
-        value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm7
+        value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm8
 
   nico-local-dpf-dpu-bmc-1:
     image: nico-local-dpf/bmc
@@ -231,7 +244,7 @@ vms:
       BMC_DPU_COUNT:
         value: "1"
       BMC_MOCK_IMAGE:
-        value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm7
+        value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm8
 
   nico-local-dpf-host-2:
     image: nico-local-dpf/host
@@ -252,6 +265,7 @@ vms:
     image: nico-local-dpf/dpu-target
     depends_on: [nico-local-dpf-nico]
     arch: aarch64
+    memory_mib: 8192
     smbios:
       manufacturer: Nvidia
       product: BlueField-3 DPU
@@ -269,8 +283,18 @@ vms:
     env:
       DPU_CONTROL_MODE:
         value: dpf
+      DPU_FACTORY_MAC:
+        value: "02:00:00:02:00:02"
+      NICO_CORE_API:
+        value: https://carbide-api.forge.
+      NICO_PXE_URL:
+        value: http://192.168.50.201:8080
       NICO_DPF_REGISTRY:
         value: 192.168.50.250:32000
+      NICO_SITE_ADMIN_PREFIX:
+        value: 192.168.49.0/24
+      NICO_SITE_BMC_GATEWAY:
+        value: 192.168.50.1
       DPU_FABRIC_ADDRESS:
         value: 10.120.0.22/24
       DPU_FABRIC_PEER_IPS:
@@ -296,7 +320,7 @@ vms:
       BMC_DPU_COUNT:
         value: "1"
       BMC_MOCK_IMAGE:
-        value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm7
+        value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm8
 
   nico-local-dpf-dpu-bmc-2:
     image: nico-local-dpf/bmc
@@ -316,7 +340,7 @@ vms:
       BMC_DPU_COUNT:
         value: "1"
       BMC_MOCK_IMAGE:
-        value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm7
+        value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm8
 
   nico-local-dpf-host-3:
     image: nico-local-dpf/host
@@ -337,6 +361,7 @@ vms:
     image: nico-local-dpf/dpu-target
     depends_on: [nico-local-dpf-nico]
     arch: aarch64
+    memory_mib: 8192
     smbios:
       manufacturer: Nvidia
       product: BlueField-3 DPU
@@ -354,8 +379,18 @@ vms:
     env:
       DPU_CONTROL_MODE:
         value: dpf
+      DPU_FACTORY_MAC:
+        value: "02:00:00:03:00:02"
+      NICO_CORE_API:
+        value: https://carbide-api.forge.
+      NICO_PXE_URL:
+        value: http://192.168.50.201:8080
       NICO_DPF_REGISTRY:
         value: 192.168.50.250:32000
+      NICO_SITE_ADMIN_PREFIX:
+        value: 192.168.49.0/24
+      NICO_SITE_BMC_GATEWAY:
+        value: 192.168.50.1
       DPU_FABRIC_ADDRESS:
         value: 10.120.0.23/24
       DPU_FABRIC_PEER_IPS:
@@ -381,7 +416,7 @@ vms:
       BMC_DPU_COUNT:
         value: "1"
       BMC_MOCK_IMAGE:
-        value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm7
+        value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm8
 
   nico-local-dpf-dpu-bmc-3:
     image: nico-local-dpf/bmc
@@ -401,4 +436,4 @@ vms:
       BMC_DPU_COUNT:
         value: "1"
       BMC_MOCK_IMAGE:
-        value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm7
+        value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm8

@@ -10,7 +10,9 @@ Before=cloud-init-local.service dpu-agent.service
 
 [Service]
 Type=oneshot
+EnvironmentFile=-/etc/vm/environment
 ExecStart=/usr/local/libexec/nico-local-hardware-init
+ExecStartPost=/sbin/mlnx-sf --restore
 RemainAfterExit=yes
 
 [Install]

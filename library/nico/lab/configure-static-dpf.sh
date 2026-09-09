@@ -70,7 +70,8 @@ for flavor in "${flavor_names[@]}"; do
     .items[] | select(.metadata.name == $name)
   ' <<<"$flavors")
   current_script=$(jq -r '.spec.ovs.rawConfigScript // ""' <<<"$current")
-  if [[ "$current_script" == "$ovs_script" ]]; then
+  current_grub_parameters=$(jq '.spec.grub.kernelParameters // [] | length' <<<"$current")
+  if [[ "$current_script" == "$ovs_script" && "$current_grub_parameters" -eq 0 ]]; then
     continue
   fi
 
@@ -80,6 +81,7 @@ for flavor in "${flavor_names[@]}"; do
   # There are no enrolled DPUs while the lab image is constructed.
   replacement=$(jq -c --arg script "$ovs_script" '
     .spec.ovs.rawConfigScript = $script |
+    .spec.grub.kernelParameters = [] |
     del(
       .metadata.creationTimestamp,
       .metadata.generation,

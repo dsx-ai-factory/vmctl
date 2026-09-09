@@ -219,6 +219,15 @@ def main() -> None:
         '      ranges = [{ start = "62000", end = "62099" }]',
         "VPC VNI pool",
     )
+    contents = replace_line(
+        contents,
+        '      [fnn.admin_vpc]',
+        '      [fnn]\n'
+        '      use_vpc_vrf_loopback = true\n'
+        '\n'
+        '      [fnn.admin_vpc]',
+        "FNN VPC VRF loopback setting",
+    )
     if use_dpf:
         contents = replace_once(
             contents,

@@ -64,6 +64,11 @@ variable "nico_local_firmware_installer_binary" {
   default = "/dev/null"
 }
 
+variable "nico_local_host_firmware_installer_binary" {
+  type    = string
+  default = "/dev/null"
+}
+
 variable "nico_local_dpu_image" {
   type    = string
   default = "/dev/null"
@@ -184,8 +189,8 @@ build {
   }
 
   provisioner "file" {
-    source      = "boot-artifacts/nico-local-disk-imaging.service"
-    destination = "/tmp/nico-local-pxe-disk-imaging.service"
+    source      = "boot-artifacts/host-disk-imaging.sh"
+    destination = "/tmp/nico-local-pxe-host-disk-imaging"
   }
 
   provisioner "file" {
@@ -271,6 +276,11 @@ build {
   provisioner "file" {
     source      = var.nico_local_firmware_installer_binary
     destination = "/tmp/nico-local-firmware-installer"
+  }
+
+  provisioner "file" {
+    source      = var.nico_local_host_firmware_installer_binary
+    destination = "/tmp/nico-local-host-firmware-installer"
   }
 
   provisioner "file" {

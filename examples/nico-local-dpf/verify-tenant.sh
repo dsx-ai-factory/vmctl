@@ -5,6 +5,7 @@
 set -eu
 
 VM_BIN=${VM_BIN:-$(command -v vm || true)}
+example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 WAIT_SECONDS=${NICO_LOCAL_TENANT_WAIT_SECONDS:-1200}
 TENANT_PREFIX=${NICO_LOCAL_TENANT_ADDRESS_PREFIX:-10.123.0.}
 SERVER_UNIT=nico-local-dpf-connectivity
@@ -14,16 +15,38 @@ SERVER_UNIT=nico-local-dpf-connectivity
   exit 1
 }
 
-dpu_vni() {
+VM_BIN="$VM_BIN" "$example_dir/verify-arm-ipxe.sh"
+
+dpu_vnis() {
   number=$1
   "$VM_BIN" shell "nico-local-dpf-dpu-$number" -- sh -ec '
     sudo -n ovs-vsctl show >/dev/null
-    if ! sudo -n ovs-vsctl br-exists br-vpc >/dev/null 2>&1; then
-      printf "null\n"
-      exit 0
-    fi
-    sudo -n ovs-vsctl get interface vxlan0 options:key | sed "s/\"//g"
+    sudo -n ovs-vsctl br-exists br-hbn >/dev/null 2>&1
+    sudo -n ovs-ofctl -O OpenFlow13 dump-flows br-hbn |
+      grep -Eo "tun_id=0x[0-9a-f]+" |
+      cut -d= -f2 |
+      sort -u
   '
+}
+
+assert_no_behavioral_tunnel() {
+  number=$1
+  if "$VM_BIN" shell "nico-local-dpf-dpu-$number" -- sh -ec '
+    sudo -n ovs-vsctl port-to-br nico-vxlan0 >/dev/null 2>&1 ||
+      sudo -n ovs-vsctl port-to-br nico-vxlan0-1 >/dev/null 2>&1
+  '; then
+    echo "DPU $number still has an example-owned tenant tunnel" >&2
+    exit 1
+  fi
+}
+
+assert_tenant_bgp_service() {
+  number=$1
+  "$VM_BIN" shell "nico-local-dpf-host-$number" -- \
+    sudo -n systemctl is-active --quiet nico-local-tenant-bgp.service || {
+      echo "NICo tenant BGP configuration is not active on host $number" >&2
+      exit 1
+    }
 }
 
 host_address() {
@@ -73,14 +96,15 @@ while :; do
   sleep 5
 done
 
-vni1=null
-vni2=null
-vni3=null
+vni1=
+vni2=
+vni3=
 while :; do
-  vni1=$(dpu_vni 1)
-  vni2=$(dpu_vni 2)
-  vni3=$(dpu_vni 3)
-  if [ "$vni1" != null ] && [ "$vni1" = "$vni2" ] && [ "$vni3" != "$vni1" ]; then
+  vni1=$(dpu_vnis 1)
+  vni2=$(dpu_vnis 2)
+  vni3=$(dpu_vnis 3)
+  if [ -n "$vni1" ] && [ "$(printf '%s\n' "$vni1" | wc -l)" -eq 1 ] &&
+    [ "$vni1" = "$vni2" ] && ! printf '%s\n' "$vni3" | grep -Fxq "$vni1"; then
     break
   fi
   [ "$(date +%s)" -lt "$deadline" ] || {
@@ -89,6 +113,13 @@ while :; do
     exit 1
   }
   sleep 5
+done
+
+for number in 1 2 3; do
+  assert_no_behavioral_tunnel "$number"
+done
+for number in 1 2; do
+  assert_tenant_bgp_service "$number"
 done
 
 start_http_server 1
@@ -128,4 +159,5 @@ done
 
 trap - EXIT INT TERM
 stop_http_servers
-echo "NICo installed hosts 1 and 2; bidirectional HTTP passed over DPF VNI $vni1 ($host1_address <-> $host2_address)"
+vni_decimal=$(printf '%d' "$vni1")
+echo "NICo installed hosts 1 and 2; bidirectional HTTP passed over real HBN VNI $vni_decimal ($host1_address <-> $host2_address)"

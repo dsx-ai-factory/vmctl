@@ -49,6 +49,7 @@ for number in 1 2 3; do
     bmc="nico-local-dpf-$role-bmc-$number"
     check_inventory "$bmc" BMC_Firmware BF-25.10-20
     check_inventory "$bmc" DPU_UEFI 4.13.2-12-g943a91640d
+    check_inventory "$bmc" DPU_BSP 4.13.2
     check_inventory "$bmc" Bluefield_FW_ERoT 00.02.0195.0000_n02
     check_inventory "$bmc" DPU_NIC 32.47.2682
   done

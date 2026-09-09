@@ -43,14 +43,25 @@ Example-owned behavioral programs are Go binaries under [`src/`](src/):
 | `bmc-proxy` | The required Redfish view of each modeled DPU BMC. It handles the exact DPF `SimpleUpdate`, commits a read-only ConfigCd through the mock BMC, and requests a standard Redfish reset. |
 | `firmware-installer` | Network-boot firmware that independently discovers the ConfigCd, validates the selected BFB and `bf.cfg`, installs the qcow2 payload on the empty DPU disk, and reboots. |
 | `firmware-media` | Installed-DPU firmware behavior that consumes the still-attached ConfigCd and exposes DPF's exact cloud-init seed to the OS. |
-| `dhcp-relay` | DHCP relay plus narrowly scoped QEMU firmware identity and one-shot bootstrap adaptation for the declared MAC addresses. The DPF image contains no Python fallback. |
+| `host-firmware-installer` | ARM host firmware that consumes NICo's exact imager URL, SHA, and disk arguments, maps only the modeled `/dev/sda` hardware contract to the QEMU target disk, installs the verified image, and reboots. It has no DPF media or BFB contract. |
+| `dhcp-relay` | DHCP relay plus the routed admin/OOB gateway, deterministic boot-network leases for the three modeled host firmware NICs, and narrowly scoped DPU bootstrap adaptation. The DPF image contains no Python fallback. |
 | `flint`, `mlxconfig`, `mlxprivhost`, `mlxfwreset` | Strict, stateful BlueField firmware command contracts used by the unmodified agent. |
-| `devlink`, `mlnx-sf`, `mlxdevm`, `hardware-init`, `nico-hardware-shim` | The missing PF/VF/SF, representor, discovery, and NVUE-facing hardware surfaces. Real Linux netdevices and OVS state are used where QEMU can represent them. |
+| `devlink`, `mlnx-sf`, `mlxdevm`, `hardware-init` | The missing PF/VF/SF, representor, and discovery hardware surfaces. |
+| `host-link` | The transparent QEMU DPU-to-host link. DPF and real HBN own all tenant network behavior. |
 | `registry-proxy` | A separate OCI TCP reachability adapter for the OOB address. It forwards to the real registry and has no private example peer. |
 
 The command shims reject unknown devices and invocations and persist the state
 that physical firmware would retain. They do not patch NICo or DPF API objects,
 write controller status, create kubeadm joins, or short-circuit agent stages.
+
+Two DPU-only diagrams are available:
+
+- the [compact process topology](DPU-PROCESS-TOPOLOGY.svg), with a
+  [PNG rendering](DPU-PROCESS-TOPOLOGY.png) and editable
+  [Mermaid source](DPU-PROCESS-TOPOLOGY.mmd); and
+- the [complete DPU OS topology](DPU-OS-TOPOLOGY.svg), with a
+  [PNG rendering](DPU-OS-TOPOLOGY.png) and editable
+  [Mermaid source](DPU-OS-TOPOLOGY.mmd).
 
 ## Image construction and launch-time work
 
@@ -106,13 +117,26 @@ The complete lifecycle is:
    medium without contacting the proxy, installs the selected BFB on the empty
    disk, verifies it, and reboots. `firmware-media` supplies DPF's seed to the
    installed OS.
-7. The unmodified upstream DPU agent executes its full network, DNS,
+7. The relay gives each declared host firmware NIC the same deterministic
+   lab-local lease before and after chainloading the exact NICo
+   `aarch64/ipxe.efi` NBP. The NBP's embedded script performs its own DHCP and
+   calls NICo's `/api/v0/pxe/boot` endpoint, so NICo selects Scout, the standard
+   ARM host imager, or the tenant boot script. This local lease is separate from
+   NICo's intentional rejection of direct assigned-host DHCP when a production
+   DPU is expected to proxy it. Native firmware DHCP is mirrored to NICo only
+   as a discovery observation and NICo's reply is discarded; the relay never
+   selects an installer itself.
+8. The installed DPU resolves its NICo-assigned machine-interface identity from
+   the OOB PXE endpoint and runs the real Scout once to obtain its machine
+   certificate. The factory identity is the host-facing PF MAC reported by the
+   modeled BMC, not the DPU OS management-interface MAC.
+9. The unmodified upstream DPU agent executes its full network, DNS,
    containerd, OVS, kernel, firmware, and kubeadm lifecycle. Missing physical
    BlueField calls reach the strict hardware shims. The agent enrolls the DPU
    into the DPF-managed Kamaji cluster; example code never creates the join.
-8. DPF schedules its real service set. NICo PXE installs the selected host OS on
+10. DPF schedules its real service set. NICo PXE installs the selected host OS on
    each empty tenant-host disk.
-9. `configure-tenant.sh` reuses the statically provisioned Allocation and host
+11. `configure-tenant.sh` reuses the statically provisioned Allocation and host
    OS, then creates the VPC, prefix, and two tenant instances through NICo REST.
    `verify-tenant.sh` proves that the first two hosts receive tenant addresses,
    share the intended VNI, and exchange HTTP traffic in both directions.

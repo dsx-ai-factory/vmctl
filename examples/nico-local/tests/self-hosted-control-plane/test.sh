@@ -1115,7 +1115,7 @@ if grep -Fq '127.0.0.1:30388' "$example_dir/configure-vpc.sh"; then
   printf 'NICo VPC configuration still expects an unpublished host port\n' >&2
   exit 1
 fi
-for inventory in BMC_Firmware DPU_UEFI Bluefield_FW_ERoT DPU_NIC; do
+for inventory in BMC_Firmware DPU_UEFI DPU_BSP Bluefield_FW_ERoT DPU_NIC; do
   grep -Fq "$inventory" "$example_dir/verify-firmware.sh"
 done
 grep -Fq '/usr/share/nico-local/detach-nico.sh' "$example_dir/down.sh"
@@ -1194,6 +1194,7 @@ done
 case "$url" in
   */BMC_Firmware) version=BF-25.10-20 ;;
   */DPU_UEFI) version=4.13.2-12-g943a91640d ;;
+  */DPU_BSP) version=4.13.2 ;;
   */Bluefield_FW_ERoT) version=00.02.0195.0000_n02 ;;
   */DPU_NIC) version=32.47.2682 ;;
   *) exit 2 ;;
@@ -1207,7 +1208,7 @@ VM_NICO_FIRMWARE_TEST_COUNT="$values_test_dir/firmware-attempts" \
 NICO_LOCAL_BMC_WAIT_SECONDS=1 \
 NICO_LOCAL_BMC_RETRY_DELAY_SECONDS=0 \
   "$example_dir/verify-firmware.sh" >/dev/null
-test "$(cat "$values_test_dir/firmware-attempts")" = 25
+test "$(cat "$values_test_dir/firmware-attempts")" = 31
 
 printf '%s\n' enabled >"$values_test_dir/qemu-aarch64"
 if bash "$lab_dir/build-pxe-artifacts.sh" unexpected \
@@ -1325,6 +1326,7 @@ for expected in \
   'prefix = "172.20.49.0/24"' \
   'prefix = "172.20.50.0/24"' \
   'site_fabric_prefixes = ["172.20.120.0/24"]' \
+  'use_vpc_vrf_loopback = true' \
   'metallb.universe.tf/loadBalancerIPs: "172.20.49.221"' \
   'metallb.universe.tf/loadBalancerIPs: "172.20.49.200"' \
   'nameservers: "172.20.49.206"' \

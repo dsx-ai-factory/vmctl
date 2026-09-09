@@ -12,6 +12,7 @@ readonly CONTAINER_PREPARER="$EXAMPLE_DIR/dpu/prepare-containers.sh"
 readonly PULL_POLICY="$EXAMPLE_DIR/dpu/configure-container-pull-policy.sh"
 readonly SITE_ROOT_PUBLISHER="$REPO_ROOT/library/nico/lab/publish-site-root.sh"
 readonly SCOUT_BUILDER="$REPO_ROOT/library/nico/build-scout.sh"
+readonly PREPARER="$EXAMPLE_DIR/prepare.sh"
 
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/vm-nico-scout-test.XXXXXX")
 case "$fixture" in
@@ -212,6 +213,20 @@ if grep -Fq 'nico_forge_root_ca' "$EXAMPLE_DIR/dpu/Image.pkr.hcl"; then
   printf 'NICo-local DPU image still embeds a bootstrap control-plane CA.\n' >&2
   exit 1
 fi
+
+stack_up_line=$(grep -Fn '"$VM_BIN" stack up -f "$example_dir/vm.yaml"' \
+  "$PREPARER" | cut -d: -f1)
+site_root_publish_line=$(grep -Fn \
+  '/usr/share/nico-local/publish-site-root.sh --pxe-only' \
+  "$PREPARER" | cut -d: -f1)
+[[ -n "$stack_up_line" && -n "$site_root_publish_line" &&
+  "$site_root_publish_line" -gt "$stack_up_line" ]] || {
+  printf 'NICo-local preparation does not republish the site root after the final PXE rollout.\n' >&2
+  exit 1
+}
+grep -Fq \
+  'NICO_LOCAL_PROVISIONING_MODE_FILE=/usr/share/nico/provisioning-mode' \
+  "$PREPARER"
 
 cat >"$fixture/bin/kubectl" <<'SCRIPT'
 #!/bin/sh

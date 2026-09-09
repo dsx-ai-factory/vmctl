@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"log"
@@ -19,22 +20,23 @@ import (
 )
 
 var (
-	adminClients = macSet("02:00:00:01:00:02", "02:00:00:02:00:02", "02:00:00:03:00:02")
-	blankDPUs    = macSet("02:00:00:01:00:03", "02:00:00:02:00:03", "02:00:00:03:00:03")
+	adminClients       = macSet("02:00:00:01:00:02", "02:00:00:02:00:02", "02:00:00:03:00:02")
+	blankDPUs          = macSet("02:00:00:01:00:03", "02:00:00:02:00:03", "02:00:00:03:00:03")
+	ipv4ForwardingPath = "/proc/sys/net/ipv4/ip_forward"
 )
 
 type relayConfig struct {
-	interfaces []string
-	adminLink  [4]byte
-	oobLink    [4]byte
-	server     *net.UDPAddr
-	adminPXE   [4]byte
-	oobPXE     [4]byte
-	adminTFTP  []byte
-	oobTFTP    []byte
-	oobBootURL []byte
-	hostClass  []byte
-	hostArch   []byte
+	interfaces   []string
+	adminLink    [4]byte
+	oobLink      [4]byte
+	server       *net.UDPAddr
+	adminPXE     [4]byte
+	oobPXE       [4]byte
+	adminTFTP    []byte
+	oobTFTP      []byte
+	oobBootURL   []byte
+	hostBootFile []byte
+	hostLeases   map[string][4]byte
 }
 
 type receivedPacket struct {
@@ -54,6 +56,9 @@ func main() {
 func run() error {
 	cfg, err := configFromEnvironment(os.Getenv)
 	if err != nil {
+		return err
+	}
+	if err := enableIPv4Forwarding(ipv4ForwardingPath); err != nil {
 		return err
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -96,7 +101,10 @@ func run() error {
 	for name, connection := range clients {
 		go readPackets(connection, name)
 	}
-	state := relayState{serverIDs: map[[4]byte][]byte{}, metadata: map[string]map[byte][]byte{}}
+	state := relayState{
+		serverIDs: map[[4]byte][]byte{},
+		metadata:  map[string]map[byte][]byte{},
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -121,6 +129,27 @@ func run() error {
 				}
 				continue
 			}
+			localReply, err := localHostReply(cfg, packet.interfaceName, packet.data)
+			if err != nil {
+				return err
+			}
+			if localReply != nil {
+				if _, err := packet.connection.WriteToUDP(localReply, &net.UDPAddr{IP: net.IPv4bcast, Port: 68}); err != nil {
+					return fmt.Errorf("broadcast lab-local host DHCP reply on %s: %w", packet.interfaceName, err)
+				}
+				mac, _ := clientMAC(packet.data)
+				client := hostDHCPClient(packet.data)
+				log.Printf("served lab-local host DHCP client=%s mac=%s lease=%s boot=%s",
+					client, net.HardwareAddr(mac), net.IP(localReply[16:20]), cfg.hostBootFile)
+				// Mirror native-firmware observations to NICo so its ordinary
+				// discovery lifecycle remains intact, but never use the NICo
+				// DHCP reply as the owner of this lab-local lease. Chainloaded
+				// iPXE is already identified by the assigned address when it
+				// calls the boot API and must not retrigger DHCP discovery.
+				if client == "ipxe" {
+					continue
+				}
+			}
 			request, err := state.request(cfg, eth0, packet.interfaceName, packet.data)
 			if err != nil {
 				return err
@@ -133,6 +162,20 @@ func run() error {
 			}
 		}
 	}
+}
+
+func enableIPv4Forwarding(path string) error {
+	current, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read IPv4 forwarding state: %w", err)
+	}
+	if strings.TrimSpace(string(current)) == "1" {
+		return nil
+	}
+	if err := os.WriteFile(path, []byte("1\n"), 0o644); err != nil {
+		return fmt.Errorf("enable IPv4 forwarding between admin and OOB: %w", err)
+	}
+	return nil
 }
 
 func closeConnections(connections map[string]*net.UDPConn) {
@@ -221,17 +264,26 @@ func configFromEnvironment(lookup func(string) string) (relayConfig, error) {
 	if err != nil {
 		return relayConfig{}, err
 	}
-	hostClass := ""
-	hostArchitecture := []byte(nil)
+	hostBootFile := ""
 	switch hostArch {
 	case "x86_64":
-		hostClass = "HTTPClient:Arch:00016:UNDI:003000"
-		hostArchitecture = []byte{0, 16}
+		hostBootFile = "x86_64/ipxe.efi"
 	case "aarch64":
-		hostClass = "HTTPClient:Arch:00019:UNDI:003000"
-		hostArchitecture = []byte{0, 19}
+		hostBootFile = "aarch64/ipxe.efi"
 	default:
 		return relayConfig{}, fmt.Errorf("unsupported NICo-local host architecture: %s", hostArch)
+	}
+	hostLeases, err := parseMACAddressMap(lookup("NICO_LOCAL_HOST_LEASES"))
+	if err != nil {
+		return relayConfig{}, fmt.Errorf("parse NICO_LOCAL_HOST_LEASES: %w", err)
+	}
+	if len(hostLeases) != len(adminClients) {
+		return relayConfig{}, errors.New("NICO_LOCAL_HOST_LEASES must contain exactly the three modeled host MACs")
+	}
+	for client := range adminClients {
+		if _, ok := hostLeases[client]; !ok {
+			return relayConfig{}, errors.New("NICO_LOCAL_HOST_LEASES must contain exactly the three modeled host MACs")
+		}
 	}
 	serverName := valueOrDefault(lookup("NICO_LOCAL_DHCP_SERVER"), "nico-dhcp.nico-system.svc.cluster.local.:67")
 	server, err := net.ResolveUDPAddr("udp4", serverName)
@@ -241,7 +293,7 @@ func configFromEnvironment(lookup func(string) string) (relayConfig, error) {
 	return relayConfig{interfaces: interfaces, adminLink: adminLink, oobLink: oobLink, server: server,
 		adminPXE: adminPXE, oobPXE: oobPXE, adminTFTP: []byte(adminPXEString(adminPXE)),
 		oobTFTP: []byte(adminPXEString(oobPXE)), oobBootURL: []byte(bootURL),
-		hostClass: []byte(hostClass), hostArch: hostArchitecture}, nil
+		hostBootFile: []byte(hostBootFile), hostLeases: hostLeases}, nil
 }
 
 func requiredIPv4(required func(string) (string, error), name string) ([4]byte, error) {
@@ -311,14 +363,6 @@ func (s *relayState) request(cfg relayConfig, relay [4]byte, source string, pack
 	if bytesEqual(messageType, []byte{1}) {
 		delete(metadata, 60)
 		delete(metadata, 93)
-		var synthesized bool
-		message, synthesized = synthesizeIdentity(message, mac, cfg)
-		if message == nil {
-			return nil, nil
-		}
-		if synthesized {
-			log.Printf("added OVMF UEFI HTTP identity for %s", net.HardwareAddr(mac))
-		}
 		for _, code := range []byte{60, 93} {
 			if value := optionValue(message, code); value != nil {
 				metadata[code] = append([]byte(nil), value...)
@@ -352,6 +396,12 @@ func (s *relayState) reply(cfg relayConfig, relay [4]byte, packet []byte) (strin
 	if !ok {
 		return "", nil, nil
 	}
+	// Host boot-network replies are owned by localHostReply. Native firmware
+	// requests are still mirrored upstream as lifecycle observations, so drop
+	// the corresponding NICo/Kea response instead of racing two DHCP servers.
+	if adminClients[string(mac)] {
+		return "", nil, nil
+	}
 	isAdmin := adminClients[string(mac)]
 	link := cfg.oobLink
 	target := "oob"
@@ -376,17 +426,81 @@ func (s *relayState) reply(cfg relayConfig, relay [4]byte, packet []byte) (strin
 	return target, message, nil
 }
 
-func synthesizeIdentity(message, mac []byte, cfg relayConfig) ([]byte, bool) {
-	requestList := optionValue(message, 55)
-	if !adminClients[string(mac)] || optionValue(message, 12) != nil || optionValue(message, 60) != nil || optionValue(message, 93) != nil || requestList == nil || !containsByte(requestList, 17) {
-		return message, false
+// localHostReply owns only the deterministic lab boot-network lease for the
+// three modeled host firmware NICs. NICo intentionally rejects direct DHCP
+// from an assigned DPU-backed host because production serves that lease through
+// the DPU. The lab cannot put its pre-OS firmware behind the virtual DPU, so it
+// supplies the equivalent fixed address here and still delegates every boot
+// decision to the exact NICo iPXE NBP and its /api/v0/pxe/boot request.
+func localHostReply(cfg relayConfig, source string, request []byte) ([]byte, error) {
+	if source != "admin" {
+		return nil, nil
 	}
-	message = appendOption(message, 60, cfg.hostClass)
-	if message == nil {
-		return nil, false
+	if len(request) < 240 {
+		return nil, errors.New("lab-local host DHCP request is truncated")
 	}
-	message = appendOption(message, 93, cfg.hostArch)
-	return message, message != nil
+	if request[0] != 1 || !allZero(request[24:28]) {
+		return nil, nil
+	}
+	mac, ok := clientMAC(request)
+	if !ok {
+		return nil, errors.New("lab-local host DHCP request has an invalid client MAC")
+	}
+	lease, ok := cfg.hostLeases[string(mac)]
+	if !ok {
+		return nil, nil
+	}
+	var responseType byte
+	switch value := optionValue(request, 53); {
+	case bytesEqual(value, []byte{1}):
+		responseType = 2
+	case bytesEqual(value, []byte{3}):
+		if serverID := optionValue(request, 54); serverID != nil && !bytesEqual(serverID, cfg.adminLink[:]) {
+			return nil, nil
+		}
+		if requested := optionValue(request, 50); requested != nil && !bytesEqual(requested, lease[:]) {
+			return nil, nil
+		}
+		responseType = 5
+	default:
+		return nil, nil
+	}
+	response := make([]byte, 241)
+	copy(response[:240], request[:240])
+	response[0] = 2
+	response[3] = 0
+	clear(response[12:28])
+	copy(response[16:20], lease[:])
+	copy(response[20:24], cfg.adminPXE[:])
+	copy(response[236:240], []byte{99, 130, 83, 99})
+	response[240] = 255
+	leaseTime := make([]byte, 4)
+	binary.BigEndian.PutUint32(leaseTime, 3600)
+	for _, option := range []struct {
+		code  byte
+		value []byte
+	}{
+		{code: 53, value: []byte{responseType}},
+		{code: 1, value: []byte{255, 255, 255, 0}},
+		{code: 3, value: cfg.adminLink[:]},
+		{code: 51, value: leaseTime},
+		{code: 54, value: cfg.adminLink[:]},
+		{code: 66, value: cfg.adminTFTP},
+		{code: 67, value: cfg.hostBootFile},
+	} {
+		response = appendOption(response, option.code, option.value)
+		if response == nil {
+			return nil, fmt.Errorf("append DHCP option %d to lab-local host reply", option.code)
+		}
+	}
+	return response, nil
+}
+
+func hostDHCPClient(request []byte) string {
+	if optionValue(request, 175) != nil {
+		return "ipxe"
+	}
+	return "firmware"
 }
 
 func addBootstrap(message, mac, class, architecture []byte, cfg relayConfig) ([]byte, []byte) {
@@ -397,21 +511,11 @@ func addBootstrap(message, mac, class, architecture []byte, cfg relayConfig) ([]
 	var boot, serverName []byte
 	var server [4]byte
 	tftp := false
-	if adminClients[string(mac)] {
-		if !strings.HasPrefix(string(class), "PXEClient") {
-			return message, nil
-		}
-		arm := bytesEqual(architecture, []byte{0, 11}) || bytesEqual(architecture, []byte{0, 19}) || strings.Contains(string(class), "Arch:00011") || strings.Contains(string(class), "Arch:00019")
-		boot = []byte("x86_64/ipxe.efi")
-		if arm {
-			boot = []byte("aarch64/ipxe.efi")
-		}
-		server, serverName, tftp = cfg.adminPXE, cfg.adminTFTP, true
-	} else if blankDPUs[string(mac)] {
+	if blankDPUs[string(mac)] {
 		if strings.HasPrefix(string(class), "HTTPClient") {
 			boot = cfg.oobBootURL
 		} else {
-			boot, server, serverName, tftp = []byte("aarch64/qcow-imager.efi"), cfg.oobPXE, cfg.oobTFTP, true
+			boot, server, serverName, tftp = []byte("aarch64/dpu-qcow-imager.efi"), cfg.oobPXE, cfg.oobTFTP, true
 		}
 	} else {
 		return message, nil
@@ -530,14 +634,6 @@ func allZero(value []byte) bool {
 	}
 	return true
 }
-func containsByte(value []byte, wanted byte) bool {
-	for _, item := range value {
-		if item == wanted {
-			return true
-		}
-	}
-	return false
-}
 func bytesEqual(left, right []byte) bool {
 	if len(left) != len(right) {
 		return false
@@ -559,6 +655,34 @@ func macSet(values ...string) map[string]bool {
 		result[string(mac)] = true
 	}
 	return result
+}
+func parseMACAddressMap(value string) (map[string][4]byte, error) {
+	result := map[string][4]byte{}
+	addresses := map[[4]byte]bool{}
+	for _, mapping := range strings.Split(value, ",") {
+		macText, addressText, ok := strings.Cut(strings.TrimSpace(mapping), "=")
+		if !ok {
+			return nil, fmt.Errorf("invalid mapping %q; expected MAC=IPv4", mapping)
+		}
+		mac, err := net.ParseMAC(macText)
+		if err != nil {
+			return nil, fmt.Errorf("invalid MAC %q: %w", macText, err)
+		}
+		address, err := netip.ParseAddr(addressText)
+		if err != nil || !address.Is4() {
+			return nil, fmt.Errorf("invalid IPv4 address %q", addressText)
+		}
+		address4 := address.As4()
+		if _, exists := result[string(mac)]; exists {
+			return nil, fmt.Errorf("duplicate MAC %s", mac)
+		}
+		if addresses[address4] {
+			return nil, fmt.Errorf("duplicate IPv4 address %s", address)
+		}
+		result[string(mac)] = address4
+		addresses[address4] = true
+	}
+	return result, nil
 }
 func valueOrDefault(value, fallback string) string {
 	if strings.TrimSpace(value) == "" {

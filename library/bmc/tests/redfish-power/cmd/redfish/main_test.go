@@ -192,6 +192,7 @@ func TestParseBMCMockArguments(t *testing.T) {
 		"--virsh-path", "/usr/local/libexec/vm-bmc-virsh",
 		"--dpu-bmc-firmware", "BF-test-bmc",
 		"--dpu-uefi-firmware", "BF-test-uefi",
+		"--dpu-bsp-firmware", "BF-test-bsp",
 		"--dpu-cec-firmware", "BF-test-cec",
 		"--dpu-nic-firmware", "BF-test-nic",
 	})
@@ -201,7 +202,7 @@ func TestParseBMCMockArguments(t *testing.T) {
 	if settings.port != 443 || settings.hardwareProfile != "generic_ami" || settings.instanceIndex != 1 {
 		t.Fatalf("config = %#v", settings)
 	}
-	if settings.dpuBMCFirmware != "BF-test-bmc" || settings.dpuNICFirmware != "BF-test-nic" {
+	if settings.dpuBMCFirmware != "BF-test-bmc" || settings.dpuBSPFirmware != "BF-test-bsp" || settings.dpuNICFirmware != "BF-test-nic" {
 		t.Fatalf("firmware config = %#v", settings)
 	}
 }
@@ -219,6 +220,7 @@ func TestParseBMCMockArgumentsRejectsWrongBackend(t *testing.T) {
 		"--virsh-path", "/usr/local/libexec/vm-bmc-virsh",
 		"--dpu-bmc-firmware", "BF-test-bmc",
 		"--dpu-uefi-firmware", "BF-test-uefi",
+		"--dpu-bsp-firmware", "BF-test-bsp",
 		"--dpu-cec-firmware", "BF-test-cec",
 		"--dpu-nic-firmware", "BF-test-nic",
 	})

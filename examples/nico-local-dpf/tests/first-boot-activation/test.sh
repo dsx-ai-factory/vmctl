@@ -29,7 +29,7 @@ EOF
 cat >"$fixture/provision-lab" <<'EOF'
 #!/bin/sh
 set -eu
-test "$NICO_DPF_HELM_REPOSITORY" = oci://192.168.49.250:32000/nico
+test "$NICO_DPF_HELM_REPOSITORY" = oci://192.168.49.250:32443/nico
 printf 'provision-lab%s%s\n' "${*:+ }" "$*" >>"$STARTUP_LOG"
 EOF
 cat >"$fixture/systemctl" <<'EOF'
@@ -43,7 +43,7 @@ chmod +x "$fixture"/step "$fixture"/configure-runtime \
   "$fixture"/refresh-certificates "$fixture"/provision-lab \
   "$fixture"/check-published "$fixture"/attach-nico "$fixture"/systemctl
 printf 'dpf\n' >"$fixture/provisioning-mode"
-printf 'NICO_DPF_HELM_REPOSITORY=oci://192.168.49.250:32000/nico\n' \
+printf 'NICO_DPF_HELM_REPOSITORY=oci://192.168.49.250:32443/nico\n' \
   >"$fixture/environment"
 
 STARTUP_LOG="$fixture/startup.log" \

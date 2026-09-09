@@ -53,6 +53,15 @@ variable "nico_dpu_uefi_firmware" {
   }
 }
 
+variable "nico_dpu_bsp_firmware" {
+  type    = string
+  default = "4.13.2"
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_./,:=@-]+$", var.nico_dpu_bsp_firmware))
+    error_message = "The nico_dpu_bsp_firmware value must be a non-empty firmware version without whitespace or shell metacharacters."
+  }
+}
+
 variable "nico_dpu_cec_firmware" {
   type    = string
   default = "00.02.0195.0000_n02"
@@ -128,6 +137,7 @@ build {
       BMC_DPU_COUNT='1'
       BMC_DPU_BMC_FIRMWARE='${var.nico_dpu_bmc_firmware}'
       BMC_DPU_UEFI_FIRMWARE='${var.nico_dpu_uefi_firmware}'
+      BMC_DPU_BSP_FIRMWARE='${var.nico_dpu_bsp_firmware}'
       BMC_DPU_CEC_FIRMWARE='${var.nico_dpu_cec_firmware}'
       BMC_DPU_NIC_FIRMWARE='${var.nico_dpu_nic_firmware}'
     ENVIRONMENT

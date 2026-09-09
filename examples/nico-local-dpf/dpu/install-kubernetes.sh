@@ -12,7 +12,7 @@ case "$kubernetes_minor" in
   *) echo "invalid Kubernetes minor version: $kubernetes_minor" >&2; exit 2 ;;
 esac
 apt-get update
-apt-get install -y --no-install-recommends \
+apt-get -o Dpkg::Options::=--force-confold install -y --no-install-recommends \
   ca-certificates \
   conntrack \
   containerd \
@@ -20,6 +20,7 @@ apt-get install -y --no-install-recommends \
   ethtool \
   gpg \
   iptables \
+  lldpd \
   socat
 
 install -d -m 0755 /etc/apt/keyrings
@@ -31,7 +32,8 @@ printf '%s\n' \
   >/etc/apt/sources.list.d/kubernetes.list
 
 apt-get update
-apt-get install -y --no-install-recommends kubeadm kubelet kubectl
+apt-get -o Dpkg::Options::=--force-confold install -y --no-install-recommends \
+  kubeadm kubelet kubectl
 apt-mark hold kubeadm kubelet kubectl
 
 install -d -m 0755 /etc/containerd

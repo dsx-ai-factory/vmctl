@@ -143,30 +143,35 @@ NICO_LOCAL_KUBECONFIG=$work_dir/kubeconfig \
 
 grep -Fq 'exec "$firmware_installer"' "$lab_dir/boot-artifacts/disk-imaging.sh"
 grep -Fq 'nico-local-dpf-firmware-installer' "$lab_dir/build-pxe-artifacts.sh"
-grep -Fq 'ExecStart=/opt/forge/disk_imaging.sh' \
-  "$lab_dir/boot-artifacts/nico-local-disk-imaging.service"
-grep -Fq 'After=network-online.target cloud-final.service' \
-  "$lab_dir/boot-artifacts/nico-local-disk-imaging.service"
-grep -Fq 'cloud-final.service.wants/nico-local-disk-imaging.service' \
-  "$lab_dir/build-pxe-artifacts.sh"
-if grep -Fq 'multi-user.target.wants/nico-local-disk-imaging.service' \
-    "$lab_dir/build-pxe-artifacts.sh"; then
-  echo 'PXE disk imaging cannot be pulled into multi-user before cloud-final' >&2
+if rg -n 'nico-local-disk-imaging.service|cloud-final.service.wants' \
+    "$lab_dir/build-pxe-artifacts.sh" "$lab_dir/provision.sh"; then
+  echo 'lab PXE build must use NICo qcow-imager disk-imaging.service exactly once' >&2
   exit 1
 fi
-grep -Fq 'source      = "boot-artifacts/nico-local-disk-imaging.service"' \
-  "$lab_dir/Image.pkr.hcl"
-grep -Fq '/usr/share/nico-local/boot-artifacts/nico-local-disk-imaging.service' \
-  "$lab_dir/provision.sh"
+test ! -e "$lab_dir/boot-artifacts/nico-local-disk-imaging.service"
+grep -Fq -- '--extra-tree=/work/qcow-dpu-extra' "$lab_dir/build-pxe-artifacts.sh"
 grep -Fq 'NICO_LOCAL_DPU_IMAGE_AS_BFB=true' "$lab_dir/finalize.sh"
+publish_line=$(grep -Fn 'nico-local-publish-dpu-image "${publish_arguments[@]}"' \
+  "$lab_dir/finalize.sh" | tail -n 1 | cut -d: -f1)
+pxe_refresh_line=$(grep -Fn 'kubectl patch deployment nico-pxe' \
+  "$lab_dir/finalize.sh" | cut -d: -f1)
 configure_line=$(grep -Fn '/usr/local/libexec/nico-local-configure-dpf-bfb' \
   "$lab_dir/finalize.sh" | cut -d: -f1)
 api_delete_line=$(grep -Fn "app.kubernetes.io/component=api,app.kubernetes.io/name=nico-api,pod-template-hash" \
   "$lab_dir/finalize.sh" | cut -d: -f1)
 api_ready_line=$(grep -Fn 'deployment/nico-api -n nico-system --timeout=15m' \
   "$lab_dir/finalize.sh" | tail -n 1 | cut -d: -f1)
+test "$publish_line" -lt "$pxe_refresh_line"
+test "$pxe_refresh_line" -lt "$configure_line"
 test "$configure_line" -lt "$api_delete_line"
 test "$api_delete_line" -lt "$api_ready_line"
+grep -Fq 'kubectl rollout status deployment/nico-pxe' \
+  "$lab_dir/finalize.sh"
+grep -Fq 'kubectl rollout restart deployment/nico-pxe' \
+  "$lab_dir/finalize.sh"
+grep -Fq -- '--grace-period=0 --force --wait=true' \
+  "$lab_dir/finalize.sh"
+grep -Fq 'nico-local-pxe-artifacts' "$lab_dir/finalize.sh"
 grep -Fq 'nico-api did not become ready after applying the built DPU image' \
   "$lab_dir/finalize.sh"
 grep -Fq 'kubectl describe pods -n nico-system' "$lab_dir/finalize.sh"

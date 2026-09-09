@@ -86,12 +86,15 @@ install -m 0755 /tmp/nico-local-scout-pre \
   /usr/share/nico-local/boot-artifacts/scout-pre.sh
 install -m 0755 /tmp/nico-local-pxe-disk-imaging \
   /usr/share/nico-local/boot-artifacts/disk-imaging.sh
-install -m 0644 /tmp/nico-local-pxe-disk-imaging.service \
-  /usr/share/nico-local/boot-artifacts/nico-local-disk-imaging.service
+install -m 0755 /tmp/nico-local-pxe-host-disk-imaging \
+  /usr/share/nico-local/boot-artifacts/host-disk-imaging.sh
 if [[ "$provisioning_mode" == dpf ]]; then
   test -s /tmp/nico-local-firmware-installer
   install -m 0755 /tmp/nico-local-firmware-installer \
     /usr/share/nico-local/boot-artifacts/firmware-installer
+  test -s /tmp/nico-local-host-firmware-installer
+  install -m 0755 /tmp/nico-local-host-firmware-installer \
+    /usr/share/nico-local/boot-artifacts/host-firmware-installer
 fi
 if [[ "$include_x86_pxe" == true ]]; then
   install -d -m 0755 /usr/share/nico-local/boot-artifacts/x86_64
@@ -182,6 +185,6 @@ rm -f \
   /tmp/nico-local-dpf-redfish-proxy@.service \
   /tmp/nico-local-dpf-registry-proxy.service \
   /tmp/nico-local-firmware-installer \
+  /tmp/nico-local-host-firmware-installer \
   /tmp/nico-local-registry-proxy \
-  /tmp/nico-local-pxe-dpf-patch.json \
-  /tmp/nico-local-pxe-disk-imaging.service
+  /tmp/nico-local-pxe-dpf-patch.json

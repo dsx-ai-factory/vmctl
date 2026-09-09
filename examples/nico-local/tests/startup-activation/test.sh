@@ -42,7 +42,8 @@ set -eu
 printf '%s\n' "$(basename -- "$0") $*" >>"$STARTUP_LOG"
 SCRIPT
 chmod 0755 "$fixture/step"
-for command in configure-runtime deps-first-boot refresh-certificates check-published; do
+for command in configure-runtime deps-first-boot configure-dpf-bfb \
+  refresh-certificates check-published; do
   cp "$fixture/step" "$fixture/$command"
 done
 cat >"$fixture/configure-topology" <<'SCRIPT'
@@ -64,8 +65,17 @@ test "$*" = --prepare-control-plane
 printf 'prepare-control-plane %s %s\n' \
   "$*" "$NICO_LOCAL_PXE_ARTIFACT_IMAGE" >>"$STARTUP_LOG"
 SCRIPT
+cat >"$fixture/provision-lab" <<'SCRIPT'
+#!/bin/sh
+set -eu
+test "$NICO_DPF_HELM_REPOSITORY" = oci://nico-local.test/nico
+printf 'provision-lab %s\n' "$*" >>"$STARTUP_LOG"
+SCRIPT
 chmod 0755 "$fixture/configure-topology" "$fixture/systemctl" \
-  "$fixture/prepare-control-plane"
+  "$fixture/prepare-control-plane" "$fixture/provision-lab"
+cat >"$fixture/environment" <<'EOF'
+NICO_DPF_HELM_REPOSITORY=oci://nico-local.test/nico
+EOF
 printf 'dpf\n' >"$fixture/provisioning-mode"
 
 STARTUP_LOG="$fixture/startup.log" \
@@ -73,8 +83,11 @@ VM_NICO_CONFIGURE_RUNTIME_COMMAND="$fixture/configure-runtime" \
 VM_NICO_DEPS_FIRST_BOOT_COMMAND="$fixture/deps-first-boot" \
 VM_NICO_CONFIGURE_TOPOLOGY_COMMAND="$fixture/configure-topology" \
 VM_NICO_REFRESH_CERTIFICATES_COMMAND="$fixture/refresh-certificates" \
+VM_NICO_ENVIRONMENT_FILE="$fixture/environment" \
 VM_NICO_SYSTEMCTL_COMMAND="$fixture/systemctl" \
+NICO_LOCAL_CONFIGURE_DPF_BFB_COMMAND="$fixture/configure-dpf-bfb" \
 NICO_LOCAL_PREPARE_CONTROL_PLANE_COMMAND="$fixture/prepare-control-plane" \
+NICO_LOCAL_PROVISION_LAB_COMMAND="$fixture/provision-lab" \
 NICO_LOCAL_CHECK_PUBLISHED_SERVICES_COMMAND="$fixture/check-published" \
 NICO_LOCAL_PROVISIONING_MODE_FILE="$fixture/provisioning-mode" \
 VM_NICO_READY_FILE="$fixture/ready" \
@@ -84,9 +97,11 @@ cat >"$fixture/expected" <<'EOF'
 configure-runtime 
 deps-first-boot 
 configure-topology 
+configure-dpf-bfb
 refresh-certificates 
 systemctl restart vm-nico-vault-unseal.service
-prepare-control-plane --prepare-control-plane localhost:32000/nico/nvmetal-carbide:nico-local-pxe-static
+prepare-control-plane --prepare-control-plane localhost:32000/nico/nvmetal-carbide:nico-local-pxe-artifacts
+provision-lab
 check-published 
 EOF
 cmp "$fixture/expected" "$fixture/startup.log"

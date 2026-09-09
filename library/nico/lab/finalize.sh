@@ -27,20 +27,60 @@ cloud-init status --wait
   deployment/nico-rest-api -n nico-rest --timeout=15m
 /usr/local/libexec/nico-local-check-published-services
 
+provisioning_mode=
+IFS= read -r provisioning_mode </usr/share/nico/provisioning-mode
+
 /usr/local/libexec/nico-local-build-pxe-artifacts
 if [ -s /tmp/nico-local-dpu-image.vmi ]; then
   publish_arguments=(/tmp/nico-local-dpu-image.vmi)
   if [ -s /tmp/nico-local-host-image.vmi ]; then
     publish_arguments+=(/tmp/nico-local-host-image.vmi)
   fi
-  provisioning_mode=
-  IFS= read -r provisioning_mode </usr/share/nico/provisioning-mode
   if [ "$provisioning_mode" = dpf ]; then
     NICO_LOCAL_DPU_IMAGE_AS_BFB=true \
       /usr/local/libexec/nico-local-publish-dpu-image "${publish_arguments[@]}"
   else
     /usr/local/libexec/nico-local-publish-dpu-image "${publish_arguments[@]}"
   fi
+fi
+if [ "$provisioning_mode" = dpf ]; then
+  # The artifact publisher replaces a mutable local tag, but the running PXE
+  # pod still serves the image pulled before the DPU and host layers existed.
+  # Refresh only the PXE pod template here so DPF can download and validate the
+  # newly published BFB before finalization captures the cluster.
+  set -a
+  . /etc/vm/environment
+  set +a
+  : "${NICO_LOCAL_HOST_ARCH:?NICO_LOCAL_HOST_ARCH is required}"
+  pxe_artifact_image=localhost:32000/nico/nvmetal-carbide:nico-local-pxe-artifacts
+  pxe_image=$(
+    /snap/bin/microk8s kubectl get deployment nico-pxe -n nico-system \
+      -o jsonpath='{.spec.template.spec.containers[?(@.name=="nico-pxe")].image}'
+  )
+  [[ -n "$pxe_image" ]] || {
+    echo 'nico-pxe deployment is missing its application image' >&2
+    exit 1
+  }
+  pxe_patch=$(jq -c --arg image "$pxe_artifact_image" \
+    --arg pxe_image "$pxe_image" --arg host_arch "$NICO_LOCAL_HOST_ARCH" '
+      .spec.template.spec.initContainers[0].image = $image |
+      (.spec.template.spec.initContainers[] |
+        select(.name == "nico-local-pxe-artifacts") | .env[]? |
+        select(.name == "NICO_LOCAL_HOST_ARCH") | .value) = $host_arch |
+      (.spec.template.spec.containers[] |
+        select(.name == "nico-local-tftp") | .image) = $image |
+      (.spec.template.spec.containers[] |
+        select(.name == "nico-local-pxe-http-80") | .image) = $pxe_image
+    ' /usr/share/nico-local/k8s/pxe-patch.json)
+  /snap/bin/microk8s kubectl patch deployment nico-pxe -n nico-system \
+    --type strategic -p "$pxe_patch" >/dev/null
+  # The local artifact tag is deliberately mutable. Force a new pod template
+  # even when a retained lab republishes that same tag so imagePullPolicy=Always
+  # resolves its new registry digest.
+  /snap/bin/microk8s kubectl rollout restart deployment/nico-pxe \
+    -n nico-system >/dev/null
+  /snap/bin/microk8s kubectl rollout status deployment/nico-pxe \
+    -n nico-system --timeout=15m
 fi
 NICO_LOCAL_KUBECTL_BIN=/snap/microk8s/current/kubectl \
 NICO_LOCAL_KUBECONFIG=/var/snap/microk8s/current/credentials/client.config \
@@ -50,7 +90,7 @@ NICO_LOCAL_KUBECONFIG=/var/snap/microk8s/current/credentials/client.config \
 # artifact. Deleting the existing pod avoids a second 8 GiB rolling-surge pod.
 /snap/bin/microk8s kubectl delete pod -n nico-system \
   -l 'app.kubernetes.io/component=api,app.kubernetes.io/name=nico-api,pod-template-hash' \
-  --wait=true >/dev/null
+  --grace-period=0 --force --wait=true >/dev/null
 if ! /snap/bin/microk8s kubectl rollout status \
   deployment/nico-api -n nico-system --timeout=15m; then
   echo 'nico-api did not become ready after applying the built DPU image; collecting cluster diagnostics' >&2

@@ -88,6 +88,11 @@ test ! -e "$control_plane/defer-dpf-site-activation.patch"
 
 grep -Fq 'configurable-dpu-firmware.patch' "$lab_dir/provision.sh"
 grep -Fq 'dpu-config-media.patch' "$lab_dir/provision.sh"
+expected_bmc_image=$(
+  "$repo_root/library/bmc/bmc-mock/image-reference.sh" \
+    192.168.50.250:32000/nico
+)
+test "$(grep -Fc "value: $expected_bmc_image" "$stack")" -eq 6
 if find "$repo_root/library/nico" "$example_dir" -type f -name '*.patch' \
     ! -path '*/bmc-mock/*' -print -quit | grep -q .; then
   echo 'an unapproved source patch remains in the NICo DPF path' >&2
@@ -95,7 +100,7 @@ if find "$repo_root/library/nico" "$example_dir" -type f -name '*.patch' \
 fi
 
 shim_names=(
-  bmc-proxy dhcp-relay firmware-installer firmware-media flint devlink hardware-init
+  bmc-proxy dhcp-relay firmware-installer firmware-media flint devlink hardware-init host-link
   mlxconfig mlxdevm mlxfwreset mlnx-sf mlxprivhost nico-hardware-shim
   registry-proxy
 )
@@ -105,13 +110,23 @@ for shim in "${shim_names[@]}"; do
 done
 (cd "$repo_root" && go test ./examples/nico-local-dpf/src/...)
 
+test "$(grep -c 'memory_mib: 8192' "$example_dir/vm.yaml")" -eq 3
+grep -Fq 'value: oci://192.168.49.250:32443/nico' "$example_dir/vm.yaml"
+grep -Fq 'NICO_DPF_HELM_REPOSITORY=oci://192.168.49.250:32443/nico' \
+  "$control_plane/topology.env"
+
 grep -Fq 'source      = var.nico_local_firmware_media_binary' \
+  "$example_dir/dpu/Image.pkr.hcl"
+grep -Fq 'source      = var.nico_local_host_link_binary' \
   "$example_dir/dpu/Image.pkr.hcl"
 grep -Fq 'source      = var.nico_local_nvue_binary' \
   "$example_dir/dpu/Image.pkr.hcl"
 grep -Fq 'source      = var.nico_local_dhcp_relay_binary' "$lab_dir/Image.pkr.hcl"
 grep -Fq 'source      = var.nico_local_firmware_installer_binary' "$lab_dir/Image.pkr.hcl"
 grep -Fq 'PKR_VAR_nico_local_firmware_installer_binary="$firmware_installer_binary"' \
+  "$example_dir/prepare.sh"
+grep -Fq 'source      = var.nico_local_host_firmware_installer_binary' "$lab_dir/Image.pkr.hcl"
+grep -Fq 'PKR_VAR_nico_local_host_firmware_installer_binary="$host_firmware_installer_binary"' \
   "$example_dir/prepare.sh"
 grep -Fq '/usr/local/libexec/nico-local-configure-dpf-bfb' "$lab_dir/finalize.sh"
 grep -Fq '[dpf.deployments.bf3]' "$lab_dir/configure-dpf-bfb.sh"

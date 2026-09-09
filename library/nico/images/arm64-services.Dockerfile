@@ -16,7 +16,7 @@ ENTRYPOINT ["/opt/carbide/forge-dhcp-server"]
 
 FROM runtime AS dpf-runtime
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends busybox ca-certificates \
+    && apt-get install -y --no-install-recommends busybox ca-certificates iproute2 \
     && install -d -m 0755 /busybox \
     && ln -s /usr/bin/busybox /busybox/sh \
     && rm -rf /var/lib/apt/lists/*

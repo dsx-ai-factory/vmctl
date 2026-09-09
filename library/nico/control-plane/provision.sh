@@ -42,7 +42,8 @@ python3 /tmp/nico-prepare-prereqs-values \
   "$source_dir/helm-prereqs/values.yaml" \
   "$source_dir/helm-prereqs/unseal_vault.sh" \
   "$source_dir/helm-prereqs/preflight.sh" \
-  "$source_dir/helm-prereqs/operators/values/postgres-operator.yaml"
+  "$source_dir/helm-prereqs/operators/values/postgres-operator.yaml" \
+  "$source_dir/helm-prereqs/values/nico-rest.yaml"
 python3 /tmp/nico-prepare-keycloak \
   "$source_dir/helm-prereqs/keycloak/deployment.yaml" \
   "$source_dir/helm-prereqs/keycloak/setup.sh"

@@ -21,27 +21,21 @@ const (
 )
 
 func main() {
-	if err := run(os.Args[1:], os.Stdout, os.Getenv, os.ReadFile); err != nil {
+	if err := run(os.Args[1:], os.Stdout, os.ReadFile); err != nil {
 		log.Printf("flint: %v", err)
 		os.Exit(1)
 	}
 }
 
-func run(args []string, output io.Writer, getenv func(string) string, readFile func(string) ([]byte, error)) error {
+func run(args []string, output io.Writer, readFile func(string) ([]byte, error)) error {
 	if !isQuery(args) {
-		return errors.New("only 'flint -d DEVICE q full' is supported by the virtual firmware")
+		return errors.New("only 'flint -d /dev/mst/mt41692_pciconf0 q full' is supported by the virtual firmware")
 	}
-	factoryMAC := getenv("DPU_FACTORY_MAC")
-	if factoryMAC == "" {
-		serial, err := readFile("/sys/class/dmi/id/product_serial")
-		if err != nil {
-			return fmt.Errorf("read DPU product serial: %w", err)
-		}
-		factoryMAC, err = macFromSerial(strings.TrimSpace(string(serial)))
-		if err != nil {
-			return err
-		}
+	firmwareState, err := readFile(args[1])
+	if err != nil {
+		return fmt.Errorf("read modeled MST firmware state: %w", err)
 	}
+	factoryMAC := strings.TrimSpace(string(firmwareState))
 	report, err := query(factoryMAC)
 	if err != nil {
 		return err
@@ -53,19 +47,7 @@ func run(args []string, output io.Writer, getenv func(string) string, readFile f
 }
 
 func isQuery(args []string) bool {
-	return len(args) == 4 && args[0] == "-d" && args[1] != "" && args[2] == "q" && args[3] == "full"
-}
-
-func macFromSerial(serial string) (string, error) {
-	serial = strings.TrimPrefix(serial, "MT")
-	if len(serial) != 12 {
-		return "", fmt.Errorf("DPU product serial %q does not encode a factory MAC", serial)
-	}
-	decoded, err := hex.DecodeString(serial)
-	if err != nil {
-		return "", fmt.Errorf("decode DPU product serial %q: %w", serial, err)
-	}
-	return net.HardwareAddr(decoded).String(), nil
+	return len(args) == 4 && args[0] == "-d" && args[1] == "/dev/mst/mt41692_pciconf0" && args[2] == "q" && args[3] == "full"
 }
 
 func query(factoryMAC string) (string, error) {

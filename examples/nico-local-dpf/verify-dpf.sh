@@ -52,15 +52,22 @@ deployments=$(host_kube get dpudeployments -n "$namespace" -o json)
   echo "NICo did not create a DPF DPUDeployment" >&2
   exit 1
 }
-bfb_name=$(host_kube get bfbs -n "$namespace" -o json | jq -er '
-  [.items[] | select(
-    .spec.url | test("^http://nico-pxe-external\\.nico-system\\.svc\\.cluster\\.local:8080/public/blobs/internal/dpu-image/layers/[0-9a-f]{64}/disk\\.qcow2$")
-  )] | if length == 1 then .[0].metadata.name else empty end
+referenced_bfbs=$(printf '%s' "$deployments" | jq -c '
+  [.items[].spec.dpus.bfb // empty] | unique
 ')
-printf '%s' "$deployments" | jq -e --arg bfb "$bfb_name" '
-  any(.items[]; .spec.dpus.bfb == $bfb)
+[ "$(printf '%s' "$referenced_bfbs" | jq 'length')" -eq 1 ] || {
+  echo "NICo DPUDeployments do not reference one unambiguous BFB" >&2
+  printf '%s\n' "$referenced_bfbs" | jq -r '.[]' >&2
+  exit 1
+}
+bfb_name=$(printf '%s' "$referenced_bfbs" | jq -r '.[0]')
+bfb_json=$(host_kube get "bfb/$bfb_name" -n "$namespace" -o json)
+printf '%s' "$bfb_json" | jq -e '
+  .spec.url |
+  test("^http://nico-pxe-external\\.nico-system\\.svc\\.cluster\\.local:8080/public/blobs/internal/dpu-image/layers/[0-9a-f]{64}/disk\\.qcow2$")
 ' >/dev/null || {
-  echo "NICo DPUDeployment does not reference the BFB created from the built DPU image" >&2
+  echo "NICo DPUDeployment does not reference a BFB created from the built DPU image" >&2
+  printf 'referenced BFB: %s\n' "$bfb_name" >&2
   exit 1
 }
 [ "$(host_kube get dpuservices -n "$namespace" -o json | jq '.items | length')" -ge 6 ] || {

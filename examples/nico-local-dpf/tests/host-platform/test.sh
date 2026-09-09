@@ -48,6 +48,12 @@ if rg -n 'source "qemu"|vm_parent_url|provisioner "shell"|cloud-init' "$host_rec
   exit 1
 fi
 grep -Fq 'vm_arch       = var.nico_bmc_arch' "$bmc_recipe"
+grep -Fq 'variable "nico_dpu_bsp_firmware"' "$bmc_recipe"
+grep -Fq "BMC_DPU_BSP_FIRMWARE='\${var.nico_dpu_bsp_firmware}'" "$bmc_recipe"
+grep -Fq 'BMC_DPU_BSP_FIRMWARE "$BMC_DPU_BSP_FIRMWARE"' \
+  "$example_dir/bmc/first-boot.sh"
+grep -Fq -- '--dpu-bsp-firmware "$BMC_DPU_BSP_FIRMWARE"' \
+  "$repo_root/library/bmc/run-bmc-mock.sh"
 grep -Fq 'vm_arch       = var.nico_control_plane_arch' \
   "$control_plane_recipe"
 for recipe in "$arm_root_recipe" "$dpu_recipe" "$example_dpu_recipe"; do

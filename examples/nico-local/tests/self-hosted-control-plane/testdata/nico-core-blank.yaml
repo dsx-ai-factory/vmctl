@@ -33,6 +33,8 @@ nico-api:
       ranges = []                                # REQUIRED: your VXLAN VNI range, e.g. [{ start = "1024500", end = "1024800" }]
       [pools.vpc-vni]
       ranges = []
+      [fnn.admin_vpc]
+      enabled = true
       # -----------------------------------------------------------------------
       # InfiniBand (disabled unless your site has an IB fabric)
 

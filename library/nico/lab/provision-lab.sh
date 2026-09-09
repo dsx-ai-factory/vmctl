@@ -11,6 +11,11 @@ provisioned_marker=${NICO_LOCAL_PROVISIONED_MARKER:-/var/lib/vm/nico-local-provi
 provisioning_mode_file=${NICO_LOCAL_PROVISIONING_MODE_FILE:-/usr/share/nico/provisioning-mode}
 systemctl_command=${NICO_LOCAL_SYSTEMCTL_COMMAND:-systemctl}
 
+if [[ -f "$provisioned_marker" ]]; then
+  printf 'NICo-local cluster was already enrolled.\n'
+  exit 0
+fi
+
 provisioning_mode=$(cat "$provisioning_mode_file")
 case "$provisioning_mode" in
   dpf|pxe) ;;

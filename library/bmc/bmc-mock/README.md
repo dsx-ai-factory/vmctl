@@ -13,7 +13,7 @@ used by the reusable BMC image:
 - [`source.env`](source.env) pins the full `infra-controller` commit SHA, its
   immutable GitHub archive URL, the archive SHA-256 digest, and a downstream
   revision used to invalidate patched image tags.
-- [`configurable-dpu-firmware.patch`](configurable-dpu-firmware.patch) adds four
+- [`configurable-dpu-firmware.patch`](configurable-dpu-firmware.patch) adds five
   generated-machine CLI options and keeps the generated host and DPU firmware
   views aligned.
 - [`persistent-libvirt-boot-order.patch`](persistent-libvirt-boot-order.patch)
@@ -27,7 +27,7 @@ used by the reusable BMC image:
 - [`image-reference.sh`](image-reference.sh) derives the only default example
   tag from the upstream commit and downstream patch revision.
 - [`build.sh`](build.sh) downloads only the pinned archive, verifies its digest,
-  applies both patches with fuzz disabled, and builds the OCI image from that
+  applies all patches with fuzz disabled, and builds the OCI image from that
   exact workspace.
 
 The pinned upstream source can be read directly at
@@ -43,6 +43,7 @@ The added options are:
 ```text
 --dpu-bmc-firmware VERSION
 --dpu-uefi-firmware VERSION
+--dpu-bsp-firmware VERSION
 --dpu-cec-firmware VERSION
 --dpu-nic-firmware VERSION
 ```

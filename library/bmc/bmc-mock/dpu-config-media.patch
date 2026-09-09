@@ -1,9 +1,6 @@
 --- a/crates/bmc-mock/src/main.rs
 +++ b/crates/bmc-mock/src/main.rs
-@@ -363,39 +363,19 @@
-         config.instance_index,
-         config.dpu_firmware,
-     );
+@@ -371,36 +371,16 @@
 -    let result = if config.machine_role == MachineRole::Host
 -        && config.state_backend == StateBackend::Libvirt
 -    {

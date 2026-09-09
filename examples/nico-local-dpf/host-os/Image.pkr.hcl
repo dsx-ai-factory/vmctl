@@ -25,6 +25,10 @@ variable "nico_host_arch" {
   }
 }
 
+variable "nico_local_tenant_bgp_binary" {
+  type = string
+}
+
 variable "vm_ssh_authorized_key" {
   type      = string
   sensitive = true
@@ -84,12 +88,35 @@ source "qemu" "host_os" {
 
 build {
   sources = ["source.qemu.host_os"]
+  provisioner "file" {
+    source      = "91-nico-local-fmds.cfg"
+    destination = "/tmp/91-nico-local-fmds.cfg"
+  }
+  provisioner "file" {
+    source      = "05-nico-local-admin.network"
+    destination = "/tmp/05-nico-local-admin.network"
+  }
+  provisioner "file" {
+    source      = "nico-local-tenant-bgp.service"
+    destination = "/tmp/nico-local-tenant-bgp.service"
+  }
+  provisioner "file" {
+    source      = var.nico_local_tenant_bgp_binary
+    destination = "/tmp/nico-local-tenant-bgp"
+  }
   provisioner "shell" {
     inline = [
       "sudo cloud-init status --wait",
       "sudo apt-get update",
-      "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl netcat-openbsd",
+      "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl frr netcat-openbsd",
       "sudo rm -rf /var/lib/apt/lists/*",
+      "sudo install -m 0644 /tmp/91-nico-local-fmds.cfg /etc/cloud/cloud.cfg.d/91-nico-local-fmds.cfg",
+      "sudo install -m 0644 /tmp/05-nico-local-admin.network /etc/systemd/network/05-nico-local-admin.network",
+      "sudo install -m 0755 /tmp/nico-local-tenant-bgp /usr/local/libexec/nico-local-tenant-bgp",
+      "sudo install -m 0644 /tmp/nico-local-tenant-bgp.service /etc/systemd/system/nico-local-tenant-bgp.service",
+      "sudo sed -i 's/^bgpd=no/bgpd=yes/' /etc/frr/daemons",
+      "sudo systemctl daemon-reload",
+      "sudo systemctl enable frr.service nico-local-tenant-bgp.service",
       "sudo cloud-init clean --logs",
       "sudo rm -f /var/lib/dbus/machine-id",
       "sudo truncate -s 0 /etc/machine-id"

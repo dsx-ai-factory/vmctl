@@ -21,6 +21,7 @@ vms:
       BMC_DPU_COUNT: {value: "0"}
       BMC_DPU_BMC_FIRMWARE: {value: BF-test-bmc}
       BMC_DPU_UEFI_FIRMWARE: {value: BF-test-uefi}
+      BMC_DPU_BSP_FIRMWARE: {value: BF-test-bsp}
       BMC_DPU_CEC_FIRMWARE: {value: BF-test-cec}
       BMC_DPU_NIC_FIRMWARE: {value: BF-test-nic}
     power_target: target

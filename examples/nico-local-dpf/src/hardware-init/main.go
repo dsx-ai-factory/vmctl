@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,8 +20,13 @@ import (
 )
 
 const (
-	defaultSysfsRoot = "/run/nico-local-hardware-sysfs"
-	physicalDevice   = "0000:03:00.0"
+	defaultSysfsRoot   = "/run/nico-local-hardware-sysfs"
+	defaultMSTRoot     = "/dev/mst"
+	physicalDevice     = "0000:03:00.0"
+	blueField3ID       = "0xa2dc\n"
+	mellanoxVendorID   = "0x15b3\n"
+	ethernetClassID    = "0x020000\n"
+	blueField3Modalias = "pci:v000015B3d0000A2DCsv000015B3sd0000A2DCbc02sc00i00\n"
 )
 
 func main() {
@@ -36,6 +42,13 @@ func run(getenv func(string) string) error {
 	} else if err != nil {
 		return fmt.Errorf("inspect physical DPU port p0: %w", err)
 	}
+	physicalP0, err := filepath.EvalSymlinks("/sys/class/net/p0")
+	if err != nil {
+		return fmt.Errorf("resolve physical p0 sysfs directory: %w", err)
+	}
+	if err := detachModeledSysfs(physicalP0, unix.Unmount); err != nil {
+		return err
+	}
 	root := getenv("NICO_LOCAL_HARDWARE_SYSFS_ROOT")
 	if root == "" {
 		root = defaultSysfsRoot
@@ -44,16 +57,20 @@ func run(getenv func(string) string) error {
 	if stateDirectory == "" {
 		stateDirectory = hardwarestate.DefaultDirectory
 	}
-	if err := hardwarestate.SaveSFs(stateDirectory, []hardwarestate.SF{}); err != nil {
+	if err := validatePersistedSFState(stateDirectory); err != nil {
 		return err
 	}
-	if err := createMSTDevice(); err != nil {
+	mstRoot := getenv("NICO_LOCAL_HARDWARE_MST_ROOT")
+	if mstRoot == "" {
+		mstRoot = defaultMSTRoot
+	}
+	if err := createMSTDevice(mstRoot, getenv("DPU_FACTORY_MAC")); err != nil {
 		return err
 	}
 	if err := prepareP0(root); err != nil {
 		return err
 	}
-	if err := preparePCIDevices(root); err != nil {
+	if err := preparePCIDevices(root, getenv("DPU_SERIAL")); err != nil {
 		return err
 	}
 	if err := prepareAuxiliaryBus(root); err != nil {
@@ -62,16 +79,38 @@ func run(getenv func(string) string) error {
 	return nil
 }
 
-func createMSTDevice() error {
-	if err := os.MkdirAll("/dev/mst", 0o755); err != nil {
+func validatePersistedSFState(directory string) error {
+	_, err := hardwarestate.LoadSFs(directory)
+	return err
+}
+
+func detachModeledSysfs(physicalP0 string, unmount func(string, int) error) error {
+	targets := []string{
+		physicalP0,
+		"/sys/bus/auxiliary/drivers",
+		"/sys/bus/auxiliary/devices",
+		"/sys/bus/pci/devices",
+	}
+	for _, target := range targets {
+		if err := unmount(target, 0); err != nil &&
+			!errors.Is(err, unix.EINVAL) && !errors.Is(err, unix.ENOENT) {
+			return fmt.Errorf("detach modeled sysfs at %s: %w", target, err)
+		}
+	}
+	return nil
+}
+
+func createMSTDevice(root, factoryMAC string) error {
+	mac, err := net.ParseMAC(strings.TrimSpace(factoryMAC))
+	if err != nil || len(mac) != 6 {
+		return fmt.Errorf("invalid DPU factory MAC %q", factoryMAC)
+	}
+	if err := os.MkdirAll(root, 0o755); err != nil {
 		return fmt.Errorf("create modeled MST directory: %w", err)
 	}
-	file, err := os.OpenFile("/dev/mst/mt41692_pciconf0", os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return fmt.Errorf("create modeled MST device: %w", err)
-	}
-	if err := file.Close(); err != nil {
-		return fmt.Errorf("close modeled MST device: %w", err)
+	device := filepath.Join(root, "mt41692_pciconf0")
+	if err := os.WriteFile(device, []byte(mac.String()+"\n"), 0o600); err != nil {
+		return fmt.Errorf("write modeled MST firmware state: %w", err)
 	}
 	return nil
 }
@@ -87,7 +126,7 @@ func prepareP0(root string) error {
 	for _, name := range []string{"address", "ifindex", "iflink", "mtu", "operstate", "type", "carrier", "dev_id", "dev_port"} {
 		value, err := os.ReadFile(filepath.Join("/sys/class/net/p0", name))
 		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
+			if netdevAttributeUnavailable(name, err) {
 				continue
 			}
 			return fmt.Errorf("read p0 sysfs attribute %s: %w", name, err)
@@ -117,20 +156,61 @@ func prepareP0(root string) error {
 	return nil
 }
 
-func preparePCIDevices(root string) error {
+func netdevAttributeUnavailable(name string, err error) bool {
+	return errors.Is(err, os.ErrNotExist) ||
+		(name == "carrier" && errors.Is(err, unix.EINVAL))
+}
+
+func preparePCIDevices(root, serial string) error {
 	source := filepath.Join(root, "pci", "devices")
 	if err := mirrorSymlinkDirectory("/sys/bus/pci/devices", source); err != nil {
 		return err
 	}
-	fakeDevice := filepath.Join(source, physicalDevice, "net")
-	if err := os.MkdirAll(fakeDevice, 0o755); err != nil {
+	fakeDevice := filepath.Join(source, physicalDevice)
+	if err := os.MkdirAll(filepath.Join(fakeDevice, "net"), 0o755); err != nil {
 		return fmt.Errorf("create modeled BlueField PCI device: %w", err)
 	}
-	if err := os.Symlink("/sys/class/net/p0", filepath.Join(fakeDevice, "p0")); err != nil {
+	if err := writePCIIdentity(fakeDevice, serial); err != nil {
+		return err
+	}
+	if err := os.Symlink("/sys/class/net/p0", filepath.Join(fakeDevice, "net", "p0")); err != nil {
 		return fmt.Errorf("link modeled BlueField PCI device to p0: %w", err)
 	}
 	if err := unix.Mount(source, "/sys/bus/pci/devices", "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
 		return fmt.Errorf("attach modeled PCI devices: %w", err)
+	}
+	return nil
+}
+
+func writePCIIdentity(deviceDirectory, serial string) error {
+	serial = strings.TrimSpace(serial)
+	if serial == "" {
+		return errors.New("DPU_SERIAL is required to model BlueField PCI VPD")
+	}
+	if len(serial) > 255 {
+		return fmt.Errorf("DPU_SERIAL is too long for a PCI VPD SN record: %d bytes", len(serial))
+	}
+	for name, value := range map[string]string{
+		"class":            ethernetClassID,
+		"device":           blueField3ID,
+		"modalias":         blueField3Modalias,
+		"subsystem_device": blueField3ID,
+		"subsystem_vendor": mellanoxVendorID,
+		"vendor":           mellanoxVendorID,
+	} {
+		if err := os.WriteFile(filepath.Join(deviceDirectory, name), []byte(value), 0o444); err != nil {
+			return fmt.Errorf("write modeled BlueField PCI %s: %w", name, err)
+		}
+	}
+	if err := os.Symlink("/sys/bus/pci/drivers/mlx5_core", filepath.Join(deviceDirectory, "driver")); err != nil {
+		return fmt.Errorf("link modeled BlueField PCI driver: %w", err)
+	}
+	recordLength := len(serial) + 3
+	vpd := []byte{0x90, byte(recordLength), byte(recordLength >> 8), 'S', 'N', byte(len(serial))}
+	vpd = append(vpd, serial...)
+	vpd = append(vpd, 0x78)
+	if err := os.WriteFile(filepath.Join(deviceDirectory, "vpd"), vpd, 0o444); err != nil {
+		return fmt.Errorf("write modeled BlueField PCI VPD: %w", err)
 	}
 	return nil
 }

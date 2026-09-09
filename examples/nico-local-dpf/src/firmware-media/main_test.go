@@ -19,7 +19,11 @@ func TestExtractBFCfgAndInstallIdempotently(t *testing.T) {
 		"EOF",
 		userHeader,
 		"#cloud-config",
-		"write_files: []",
+		"write_files:",
+		"  - path: /opt/dpf/config",
+		"    content: dpf",
+		"runcmd:",
+		"  - [/opt/dpf/install-agent]",
 		"EOF",
 		"",
 	}, "\n")
@@ -27,9 +31,25 @@ func TestExtractBFCfgAndInstallIdempotently(t *testing.T) {
 	if err := os.WriteFile(device, append([]byte(raw), make([]byte, 512)...), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	vmUserdata := filepath.Join(t.TempDir(), "user-data")
+	if err := os.WriteFile(vmUserdata, []byte(strings.Join([]string{
+		"#cloud-config",
+		"write_files:",
+		"  - path: /etc/vm/environment",
+		"    permissions: '0600'",
+		"    content: DPU_CONTROL_MODE='dpf'",
+		"runcmd:",
+		"  - [sh, -c, /usr/local/libexec/vm-first-boot]",
+		"",
+	}, "\n")), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	root := t.TempDir()
 	cleaned := 0
-	cfg := config{mediaDevice: device, runtimeRoot: t.TempDir(), targetRoot: root, cloudInit: "unused"}
+	cfg := config{
+		mediaDevice: device, runtimeRoot: t.TempDir(), targetRoot: root,
+		cloudInit: "unused", vmUserdata: vmUserdata,
+	}
 	clean := func() error { cleaned++; return nil }
 	if err := run(cfg, clean); err != nil {
 		t.Fatal(err)
@@ -44,8 +64,20 @@ func TestExtractBFCfgAndInstallIdempotently(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(data) != "#cloud-config\nwrite_files: []\n" {
-		t.Fatalf("user-data = %q", data)
+	for _, expected := range []string{
+		"path: /opt/dpf/config",
+		"path: /etc/vm/environment",
+		"/usr/local/libexec/vm-first-boot",
+		"/opt/dpf/install-agent",
+	} {
+		if !strings.Contains(string(data), expected) {
+			t.Fatalf("merged user-data does not contain %q:\n%s", expected, data)
+		}
+	}
+	firstBoot := strings.Index(string(data), "/usr/local/libexec/vm-first-boot")
+	installAgent := strings.Index(string(data), "/opt/dpf/install-agent")
+	if firstBoot < 0 || installAgent < 0 || firstBoot >= installAgent {
+		t.Fatalf("VM first boot must precede DPF agent installation:\n%s", data)
 	}
 }
 

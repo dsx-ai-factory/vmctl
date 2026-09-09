@@ -49,6 +49,7 @@ PREPARED_MARKER=${NICO_LOCAL_PREPARED_MARKER:-/var/lib/vm/nico-local-control-pla
 : "${NICO_LOCAL_RELAY_BMC_IP:?NICO_LOCAL_RELAY_BMC_IP is required}"
 : "${NICO_LOCAL_RELAY_ADMIN_ADDRESS:?NICO_LOCAL_RELAY_ADMIN_ADDRESS is required}"
 : "${NICO_LOCAL_RELAY_BMC_ADDRESS:?NICO_LOCAL_RELAY_BMC_ADDRESS is required}"
+: "${NICO_LOCAL_HOST_LEASES:?NICO_LOCAL_HOST_LEASES is required}"
 : "${NICO_LOCAL_PXE_BMC_TFTP_IP:?NICO_LOCAL_PXE_BMC_TFTP_IP is required}"
 : "${NICO_LOCAL_PXE_BMC_BOOT_URL:?NICO_LOCAL_PXE_BMC_BOOT_URL is required}"
 : "${NICO_LOCAL_HOST_ARCH:?NICO_LOCAL_HOST_ARCH is required}"
@@ -229,8 +230,8 @@ pxe_patch=$(jq -c --arg image "$PXE_ARTIFACT_IMAGE" --arg pxe_image "$pxe_image"
    (.spec.template.spec.containers[] | select(.name == "nico-local-pxe-http-80") | .image) = $pxe_image' \
   "$example_dir/k8s/pxe-patch.json")
 kube patch deployment nico-pxe -n nico-system --type strategic -p "$pxe_patch" >/dev/null
-# Remove the previous iPXE autoexec injection when upgrading an already
-# attached local cluster to the direct AAVMF-to-UKI flow.
+# The exact NICo iPXE NBP carries its own embedded boot script. Remove the old
+# example-owned autoexec injection when upgrading an already attached cluster.
 kube patch deployment nico-pxe -n nico-system --type strategic -p '
   {"spec":{"template":{"spec":{
     "containers":[{"name":"nico-local-tftp","volumeMounts":[

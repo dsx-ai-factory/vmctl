@@ -17,6 +17,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -36,6 +38,7 @@ type config struct {
 	runtimeRoot string
 	targetRoot  string
 	cloudInit   string
+	vmUserdata  string
 }
 
 type payload struct {
@@ -52,6 +55,7 @@ func main() {
 		runtimeRoot: valueOrDefault(os.Getenv("NICO_DPF_RUNTIME_ROOT"), "/run"),
 		targetRoot:  os.Getenv("NICO_DPF_TARGET_ROOT"),
 		cloudInit:   valueOrDefault(os.Getenv("NICO_DPF_CLOUD_INIT_BIN"), "cloud-init"),
+		vmUserdata:  os.Getenv("NICO_DPF_VM_USER_DATA"),
 	}, nil); err != nil {
 		fmt.Fprintf(os.Stderr, "DPU firmware media is invalid\n  reason: %v\n", err)
 		os.Exit(1)
@@ -69,6 +73,14 @@ func run(cfg config, cleanCloudInit func() error) error {
 	if err := validatePayload(media); err != nil {
 		return err
 	}
+	vmUserdata, err := loadVMUserdata(cfg)
+	if err != nil {
+		return err
+	}
+	media.userdata, err = mergeCloudConfig(media.userdata, vmUserdata)
+	if err != nil {
+		return err
+	}
 	if cleanCloudInit == nil {
 		cleanCloudInit = func() error {
 			command := exec.Command(cfg.cloudInit, "clean", "--logs")
@@ -79,6 +91,132 @@ func run(cfg config, cleanCloudInit func() error) error {
 		}
 	}
 	return installPayload(cfg.targetRoot, media, cleanCloudInit)
+}
+
+func loadVMUserdata(cfg config) ([]byte, error) {
+	if cfg.vmUserdata != "" {
+		return readRegularFile(cfg.vmUserdata, 1<<20)
+	}
+	device, err := filepath.EvalSymlinks("/dev/disk/by-label/CIDATA")
+	if err != nil {
+		return nil, fmt.Errorf("locate VM config drive: %w", err)
+	}
+	return readConfigDriveUserdata(device, cfg.runtimeRoot)
+}
+
+func readConfigDriveUserdata(device, runtimeRoot string) (data []byte, result error) {
+	directory, err := os.MkdirTemp(runtimeRoot, "nico-dpf-vm-config-")
+	if err != nil {
+		return nil, fmt.Errorf("create VM config drive mount point: %w", err)
+	}
+	mounted := false
+	defer func() {
+		if mounted {
+			if output, err := exec.Command("umount", directory).CombinedOutput(); err != nil {
+				result = errors.Join(result, fmt.Errorf("unmount VM config drive: %w: %s", err, strings.TrimSpace(string(output))))
+			}
+		}
+		if err := os.Remove(directory); err != nil {
+			result = errors.Join(result, fmt.Errorf("remove VM config drive mount point: %w", err))
+		}
+	}()
+	command := exec.Command("mount", "--read-only", device, directory)
+	if output, err := command.CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("mount VM config drive: %w: %s", err, strings.TrimSpace(string(output)))
+	}
+	mounted = true
+	return readRegularFile(filepath.Join(directory, "user-data"), 1<<20)
+}
+
+func readRegularFile(path string, limit int64) ([]byte, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, fmt.Errorf("inspect %s: %w", path, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	if info.Size() > limit {
+		return nil, fmt.Errorf("%s exceeds %d bytes", path, limit)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	return data, nil
+}
+
+func mergeCloudConfig(dpfUserdata, vmUserdata []byte) ([]byte, error) {
+	dpf, err := parseCloudConfig("DPF", dpfUserdata)
+	if err != nil {
+		return nil, err
+	}
+	vm, err := parseCloudConfig("VM", vmUserdata)
+	if err != nil {
+		return nil, err
+	}
+	for _, key := range []string{"write_files", "runcmd"} {
+		source, err := mappingValue(vm, key)
+		if err != nil {
+			return nil, fmt.Errorf("inspect VM cloud-config %s: %w", key, err)
+		}
+		if source == nil || source.Kind != yaml.SequenceNode {
+			return nil, fmt.Errorf("VM cloud-config %s must be a sequence", key)
+		}
+		destination, err := mappingValue(dpf, key)
+		if err != nil {
+			return nil, fmt.Errorf("inspect DPF cloud-config %s: %w", key, err)
+		}
+		if destination == nil {
+			dpf.Content = append(dpf.Content,
+				&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key},
+				&yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"})
+			destination = dpf.Content[len(dpf.Content)-1]
+		}
+		if destination.Kind != yaml.SequenceNode {
+			return nil, fmt.Errorf("DPF cloud-config %s must be a sequence", key)
+		}
+		if key == "runcmd" {
+			destination.Content = append(source.Content, destination.Content...)
+		} else {
+			destination.Content = append(destination.Content, source.Content...)
+		}
+	}
+	dpf.HeadComment = ""
+	merged, err := yaml.Marshal(dpf)
+	if err != nil {
+		return nil, fmt.Errorf("encode merged cloud-config: %w", err)
+	}
+	return append([]byte("#cloud-config\n"), merged...), nil
+}
+
+func parseCloudConfig(name string, data []byte) (*yaml.Node, error) {
+	const header = "#cloud-config\n"
+	if !bytes.HasPrefix(data, []byte(header)) {
+		return nil, fmt.Errorf("%s user-data is not cloud-init YAML", name)
+	}
+	var document yaml.Node
+	if err := yaml.Unmarshal(data[len(header):], &document); err != nil {
+		return nil, fmt.Errorf("decode %s cloud-config: %w", name, err)
+	}
+	if len(document.Content) != 1 || document.Content[0].Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("%s cloud-config must contain one mapping", name)
+	}
+	return document.Content[0], nil
+}
+
+func mappingValue(mapping *yaml.Node, key string) (*yaml.Node, error) {
+	var result *yaml.Node
+	for index := 0; index < len(mapping.Content); index += 2 {
+		if mapping.Content[index].Value != key {
+			continue
+		}
+		if result != nil {
+			return nil, errors.New("key is duplicated")
+		}
+		result = mapping.Content[index+1]
+	}
+	return result, nil
 }
 
 func valueOrDefault(value, fallback string) string {

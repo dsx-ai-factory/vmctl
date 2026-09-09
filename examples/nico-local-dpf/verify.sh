@@ -59,6 +59,10 @@ printf '%s\n' "$site_config" | grep -Eq '^tpm_required[[:space:]]*=[[:space:]]*f
   echo "NICo site config must set tpm_required = false for the TPM-less local host VMs" >&2
   exit 1
 }
+printf '%s\n' "$site_config" | grep -Eq '^use_vpc_vrf_loopback[[:space:]]*=[[:space:]]*true$' || {
+  echo "NICo site config must allocate the FNN per-VPC DPU loopbacks" >&2
+  exit 1
+}
 printf '%s\n' "$site_config" | grep -Eq '^\[dpf\.deployments\.bf3\]$' || {
   echo "NICo site config does not select the built DPU BFB" >&2
   exit 1
@@ -94,7 +98,7 @@ check_attachment nico-api admin 192.168.49.176 >/dev/null
 relay_pod=$(check_attachment nico-local-dhcp-relay oob 192.168.50.1)
 check_attachment nico-local-dhcp-relay admin 192.168.49.1 >/dev/null
 
-for artifact in ipxe.efi qcow-imager.efi scout.efi; do
+for artifact in ipxe.efi qcow-imager.efi dpu-qcow-imager.efi scout.efi; do
   kube exec -n nico-system "$pxe_pod" -- test -s "/forge-boot-artifacts/blobs/internal/aarch64/$artifact"
 done
 if [ "$NICO_LOCAL_HOST_ARCH" = x86_64 ]; then

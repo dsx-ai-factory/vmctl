@@ -137,7 +137,10 @@ build_images() {
   devlink_binary=$(mktemp "$input_dir/.devlink.XXXXXX")
   firmware_media_binary=$(mktemp "$input_dir/.firmware-media.XXXXXX")
   firmware_installer_binary=$(mktemp "$input_dir/.firmware-installer.XXXXXX")
+  host_firmware_installer_binary=$(mktemp "$input_dir/.host-firmware-installer.XXXXXX")
   hardware_init_binary=$(mktemp "$input_dir/.hardware-init.XXXXXX")
+  host_link_binary=$(mktemp "$input_dir/.host-link.XXXXXX")
+  tenant_bgp_binary=$(mktemp "$input_dir/.tenant-bgp.XXXXXX")
   mlxconfig_binary=$(mktemp "$input_dir/.mlxconfig.XXXXXX")
   mlxdevm_binary=$(mktemp "$input_dir/.mlxdevm.XXXXXX")
   mlxfwreset_binary=$(mktemp "$input_dir/.mlxfwreset.XXXXXX")
@@ -158,7 +161,10 @@ build_images() {
       "$devlink_binary" \
       "$firmware_media_binary" \
       "$firmware_installer_binary" \
+      "$host_firmware_installer_binary" \
       "$hardware_init_binary" \
+      "$host_link_binary" \
+      "$tenant_bgp_binary" \
       "$mlxconfig_binary" \
       "$mlxdevm_binary" \
       "$mlxfwreset_binary" \
@@ -177,7 +183,10 @@ build_images() {
         "$input_dir"/.devlink.*|\
         "$input_dir"/.firmware-media.*|\
         "$input_dir"/.firmware-installer.*|\
+        "$input_dir"/.host-firmware-installer.*|\
         "$input_dir"/.hardware-init.*|\
+        "$input_dir"/.host-link.*|\
+        "$input_dir"/.tenant-bgp.*|\
         "$input_dir"/.mlxconfig.*|\
         "$input_dir"/.mlxdevm.*|\
         "$input_dir"/.mlxfwreset.*|\
@@ -241,13 +250,17 @@ build_images() {
   build_native_image \
     -t "library/nico-dpf-${NICO_LOCAL_IMAGE_ARCH}:latest" \
     "$nico_control_plane_build"
+  GOOS=linux GOARCH="$NICO_LOCAL_IMAGE_ARCH" CGO_ENABLED=0 \
+    go build -trimpath -o "$tenant_bgp_binary" \
+      "$example_dir/src/tenant-bgp"
   PKR_VAR_nico_host_arch="$NICO_LOCAL_HOST_ARCH" \
+    PKR_VAR_nico_local_tenant_bgp_binary="$tenant_bgp_binary" \
     build_native_image \
       -t nico-local-dpf/host-os "$example_dir/host-os"
 
   export PKR_VAR_nico_scout_binary=$scout_binary
   for hardware_command in \
-    devlink firmware-media hardware-init mlxconfig mlxdevm mlxfwreset mlnx-sf mlxprivhost; do
+    devlink firmware-media hardware-init host-link mlxconfig mlxdevm mlxfwreset mlnx-sf mlxprivhost; do
     output_variable=${hardware_command//-/_}_binary
     GOOS=linux GOARCH=arm64 CGO_ENABLED=0 \
       go build -trimpath -o "${!output_variable}" \
@@ -259,10 +272,14 @@ build_images() {
   GOOS=linux GOARCH=arm64 CGO_ENABLED=0 \
     go build -trimpath -o "$firmware_installer_binary" \
       "$example_dir/src/firmware-installer"
+  GOOS=linux GOARCH=arm64 CGO_ENABLED=0 \
+    go build -trimpath -o "$host_firmware_installer_binary" \
+      "$example_dir/src/host-firmware-installer"
   export \
     PKR_VAR_nico_local_devlink_binary=$devlink_binary \
     PKR_VAR_nico_local_firmware_media_binary=$firmware_media_binary \
     PKR_VAR_nico_local_hardware_init_binary=$hardware_init_binary \
+    PKR_VAR_nico_local_host_link_binary=$host_link_binary \
     PKR_VAR_nico_local_mlxconfig_binary=$mlxconfig_binary \
     PKR_VAR_nico_local_mlxdevm_binary=$mlxdevm_binary \
     PKR_VAR_nico_local_mlxfwreset_binary=$mlxfwreset_binary \
@@ -304,6 +321,7 @@ build_images() {
     PKR_VAR_nico_local_dhcp_relay_binary="$dhcp_relay_binary" \
     PKR_VAR_nico_local_registry_proxy_binary="$registry_proxy_binary" \
     PKR_VAR_nico_local_firmware_installer_binary="$firmware_installer_binary" \
+    PKR_VAR_nico_local_host_firmware_installer_binary="$host_firmware_installer_binary" \
     PKR_VAR_nico_local_dpu_image="$dpu_image_archive" \
     PKR_VAR_nico_local_host_image="$host_image_archive" \
     build_native_image \
@@ -327,5 +345,13 @@ VM_BIN="$VM_BIN" "$example_dir/get-token.sh" |
   NICO_REST_TOKEN_FILE=- \
   NICO_REST_URL=http://127.0.0.1:18388/v2/org/ncx/nico \
     "$repo_root/library/nico/lab/wait-rest-api.sh"
+
+# The control-plane finalizer rolls nico-pxe after publishing the mutable DPU
+# image. Its boot-artifact volume is pod-local, so publish the launch-time site
+# root into the final pod rather than relying on the copy made before that
+# rollout.
+"$VM_BIN" shell nico-local-dpf-nico -- sudo env \
+  NICO_LOCAL_PROVISIONING_MODE_FILE=/usr/share/nico/provisioning-mode \
+  /usr/share/nico-local/publish-site-root.sh --pxe-only
 
 printf 'NICo control plane and bare target machines are running with active discovery.\n'

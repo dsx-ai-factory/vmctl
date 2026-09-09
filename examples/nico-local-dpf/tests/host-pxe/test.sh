@@ -9,6 +9,8 @@ example_dir=$(cd -- "$test_dir/../.." && pwd)
 repo_root=$(cd -- "$example_dir/../.." && pwd)
 host_recipe=$example_dir/host/Image.pkr.hcl
 host_os_recipe=$example_dir/host-os/Image.pkr.hcl
+host_datasource=$example_dir/host-os/91-nico-local-fmds.cfg
+host_admin_network=$example_dir/host-os/05-nico-local-admin.network
 dpu_target_recipe=$example_dir/dpu-target/Image.pkr.hcl
 stack=$example_dir/vm.yaml
 
@@ -22,23 +24,51 @@ for recipe in "$host_recipe" "$dpu_target_recipe"; do
 done
 
 grep -Fq 'vm_from         = local.host_is_aarch64 ? "library/ubuntu-26.04-arm64:latest" : "library/ubuntu-26.04-amd64:latest"' "$host_os_recipe"
-grep -Fq 'apt-get install -y --no-install-recommends curl netcat-openbsd' "$host_os_recipe"
+grep -Fq 'apt-get install -y --no-install-recommends curl frr netcat-openbsd' "$host_os_recipe"
 grep -Fq 'cloud-init clean --logs' "$host_os_recipe"
+grep -Fq 'source      = "91-nico-local-fmds.cfg"' "$host_os_recipe"
+grep -Fq '/etc/cloud/cloud.cfg.d/91-nico-local-fmds.cfg' "$host_os_recipe"
+grep -Fq 'source      = "05-nico-local-admin.network"' "$host_os_recipe"
+grep -Fq '/etc/systemd/network/05-nico-local-admin.network' "$host_os_recipe"
+grep -Fqx 'datasource_list: [ Ec2, None ]' "$host_datasource"
+grep -Fq '      - http://169.254.169.254' "$host_datasource"
+grep -Fq '    strict_id: false' "$host_datasource"
+grep -Fqx 'MACAddress=02:00:00:01:00:02 02:00:00:02:00:02 02:00:00:03:00:02' \
+  "$host_admin_network"
+grep -Fqx 'RouteMetric=600' "$host_admin_network"
+test "$(basename "$host_admin_network")" \< '10-netplan-runtime.network'
 grep -Fq 'PKR_VAR_nico_host_arch="$NICO_LOCAL_HOST_ARCH"' "$example_dir/prepare.sh"
 grep -Fq -- '-t nico-local-dpf/host-os "$example_dir/host-os"' "$example_dir/prepare.sh"
 grep -Fq 'image export --flatten nico-local-dpf/host-os' "$example_dir/prepare.sh"
 grep -Fq 'PKR_VAR_nico_local_host_image="$host_image_archive"' "$example_dir/prepare.sh"
 grep -Fq 'source      = var.nico_local_host_image' "$repo_root/library/nico/lab/Image.pkr.hcl"
 grep -Fq 'source      = var.nico_local_firmware_installer_binary' "$repo_root/library/nico/lab/Image.pkr.hcl"
+grep -Fq 'source      = var.nico_local_host_firmware_installer_binary' "$repo_root/library/nico/lab/Image.pkr.hcl"
+grep -Fq 'PKR_VAR_nico_local_host_firmware_installer_binary="$host_firmware_installer_binary"' "$example_dir/prepare.sh"
+grep -Fq 'go build -trimpath -o "$host_firmware_installer_binary"' "$example_dir/prepare.sh"
+grep -Fq '"$example_dir/src/host-firmware-installer"' "$example_dir/prepare.sh"
+grep -Fq '"$context_dir/aarch64/dpu-qcow-imager.efi"' \
+  "$repo_root/library/nico/lab/build-pxe-artifacts.sh"
+grep -Fq '"$context_dir/aarch64/qcow-imager.efi"' \
+  "$repo_root/library/nico/lab/build-pxe-artifacts.sh"
+grep -Fq 'exec /opt/forge/nico-local-host-firmware-installer' \
+  "$repo_root/library/nico/lab/boot-artifacts/host-disk-imaging.sh"
+grep -Fq 'selectionFromCommandLine(string(commandLine))' \
+  "$example_dir/src/host-firmware-installer/main.go"
+grep -Fq 'nicoHostDisk      = "/dev/sda"' \
+  "$example_dir/src/host-firmware-installer/main.go"
 grep -Fq '/usr/local/libexec/nico-local-configure-host-os' "$repo_root/library/nico/lab/finalize.sh"
 grep -Fq '/usr/local/libexec/nico-local-configure-dpf-bfb' "$repo_root/library/nico/lab/finalize.sh"
 grep -Fq 'rootFsLabel:"cloudimg-rootfs"' "$repo_root/library/nico/lab/configure-host-os.sh"
 grep -Fq 'imageDisk:"/dev/sda"' "$repo_root/library/nico/lab/configure-host-os.sh"
 grep -Fq 'image_disk=/dev/vda' "$repo_root/library/nico/lab/boot-artifacts/disk-imaging.sh"
+grep -Fqx 'MACAddress=02:00:00:01:00:02 02:00:00:02:00:02 02:00:00:03:00:02 02:00:00:01:00:03 02:00:00:02:00:03 02:00:00:03:00:03' \
+  "$repo_root/library/nico/lab/boot-artifacts/dhcp.network"
 grep -Fq 'userData:$user_data' "$repo_root/library/nico/lab/configure-host-os.sh"
 grep -Fq 'imageBasedOperatingSystem":true' "$repo_root/library/nico/lab/configure-host-os.sh"
 grep -Fq 'host_destination=$artifact_root/host-image' "$repo_root/library/nico/lab/k8s/pxe-dpf-patch.json"
 grep -Fq 'dpu_destination=$artifact_root/dpu-image' "$repo_root/library/nico/lab/k8s/pxe-dpf-patch.json"
+grep -Fq 'dpu-qcow-imager.efi' "$repo_root/library/nico/lab/k8s/pxe-dpf-patch.json"
 
 test "$(grep -Fc 'image: nico-local-dpf/host' "$stack")" -eq 3
 test "$(grep -Fc 'image: nico-local-dpf/dpu-target' "$stack")" -eq 3
@@ -46,6 +76,22 @@ test "$(grep -Fc 'image: nico-local-dpf/dpu-os' "$stack")" -eq 0
 grep -Fq 'NICO_LOCAL_PXE_ADMIN_ORIGIN:' "$stack"
 grep -Fq 'NICO_LOCAL_PXE_BMC_BOOT_URL:' "$stack"
 grep -Fq 'aarch64/scout.efi' "$stack"
+grep -Fq 'aarch64/ipxe.efi' "$example_dir/src/dhcp-relay/main.go"
+grep -Fq 'aarch64/dpu-qcow-imager.efi' "$example_dir/src/dhcp-relay/main.go"
+grep -A1 -Fq 'name: NICO_LOCAL_HOST_LEASES
+              value: "@NICO_LOCAL_HOST_LEASES@"' \
+  "$repo_root/library/nico/lab/k8s/dhcp-relay-dpf.yaml"
+if rg -n 'firmwareFallbackDelay|host-qcow-imager|NICO_LOCAL_ARM_HOST_INSTALLER' \
+    "$example_dir/src/dhcp-relay" \
+    "$repo_root/library/nico/lab/k8s/dhcp-relay-dpf.yaml"; then
+  echo 'DPF host DHCP retains the timed installer fallback' >&2
+  exit 1
+fi
+grep -Fq 'EMBED=/work/ipxe/local/embed.ipxe' \
+  "$repo_root/library/nico/lab/build-pxe-artifacts.sh"
+grep -Fq "'/api/v0/pxe/boot?buildarch='" "$example_dir/verify-arm-ipxe.sh"
+grep -Fq 'VM_BIN="$VM_BIN" "$example_dir/verify-arm-ipxe.sh"' \
+  "$example_dir/verify-tenant.sh"
 
 for stale in \
   first-boot.sh interface-discovery.sh restore-ready.sh stage-pxe-boot.sh \

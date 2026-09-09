@@ -12,6 +12,7 @@ set -eu
 : "${BMC_INSTANCE_INDEX:?BMC_INSTANCE_INDEX is required}"
 : "${BMC_DPU_BMC_FIRMWARE:?BMC_DPU_BMC_FIRMWARE is required}"
 : "${BMC_DPU_UEFI_FIRMWARE:?BMC_DPU_UEFI_FIRMWARE is required}"
+: "${BMC_DPU_BSP_FIRMWARE:?BMC_DPU_BSP_FIRMWARE is required}"
 : "${BMC_DPU_CEC_FIRMWARE:?BMC_DPU_CEC_FIRMWARE is required}"
 : "${BMC_DPU_NIC_FIRMWARE:?BMC_DPU_NIC_FIRMWARE is required}"
 
@@ -28,6 +29,7 @@ done
 for firmware in \
   "$BMC_DPU_BMC_FIRMWARE" \
   "$BMC_DPU_UEFI_FIRMWARE" \
+  "$BMC_DPU_BSP_FIRMWARE" \
   "$BMC_DPU_CEC_FIRMWARE" \
   "$BMC_DPU_NIC_FIRMWARE"; do
   case "$firmware" in
@@ -54,6 +56,7 @@ set -- \
   --instance-index "$BMC_INSTANCE_INDEX" \
   --dpu-bmc-firmware "$BMC_DPU_BMC_FIRMWARE" \
   --dpu-uefi-firmware "$BMC_DPU_UEFI_FIRMWARE" \
+  --dpu-bsp-firmware "$BMC_DPU_BSP_FIRMWARE" \
   --dpu-cec-firmware "$BMC_DPU_CEC_FIRMWARE" \
   --dpu-nic-firmware "$BMC_DPU_NIC_FIRMWARE" \
   --libvirt-domain power-target \

@@ -31,6 +31,7 @@ jq -n '{
     spec:{
       dpuMode:"zero-trust",
       nvconfig:[{device:"*", parameters:["HIDE_PORT2_PF=True"]}],
+      grub:{kernelParameters:["earlycon=pl011,0x13010000"]},
       ovs:{rawConfigScript:"upstream hardware OVS configuration"}
     },
     status:{phase:"Ready"}
@@ -85,6 +86,7 @@ NICO_LOCAL_KUBECONFIG=$work_dir/kubeconfig \
 
 jq -e '
   .items[0].metadata.name == "carbide-dpu-flavor-test" and
+  .items[0].spec.grub.kernelParameters == [] and
   (.items[0].spec.ovs.rawConfigScript | contains("datapath_type=system")) and
   (.items[0].spec.ovs.rawConfigScript | contains("other_config:hw-offload=false"))
 ' "$work_dir/flavors.json" >/dev/null

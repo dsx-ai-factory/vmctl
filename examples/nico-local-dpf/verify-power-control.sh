@@ -33,9 +33,9 @@ for attempt in $(seq 1 120); do
   if after=$($VM_BIN shell "$target" -- cat /proc/sys/kernel/random/boot_id 2>/dev/null) &&
     [ "$after" != "$before" ]; then
     for report_attempt in $(seq 1 60); do
-      marker=/run/nico-hardware-shim-ready
+      marker=/run/nico-local-host-link-ready
       if $VM_BIN shell "$target" -- test -f "$marker" 2>/dev/null; then
-        echo "$target rebooted through its NICo-facing Redfish BMC and restored the DPU hardware shim"
+        echo "$target rebooted through its NICo-facing Redfish BMC and restored the modeled host link"
         exit 0
       fi
       sleep 2

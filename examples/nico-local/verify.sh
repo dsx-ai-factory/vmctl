@@ -53,6 +53,10 @@ printf '%s\n' "$site_config" | grep -Eq '^tpm_required[[:space:]]*=[[:space:]]*f
   echo "NICo site config must set tpm_required = false for the TPM-less local host VMs" >&2
   exit 1
 }
+printf '%s\n' "$site_config" | grep -Eq '^use_vpc_vrf_loopback[[:space:]]*=[[:space:]]*true$' || {
+  echo "NICo site config must allocate the FNN per-VPC DPU loopbacks" >&2
+  exit 1
+}
 
 check_attachment() {
   deployment=$1
