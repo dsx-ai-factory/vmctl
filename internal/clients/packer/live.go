@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/nvidia-dev/vmctl/internal/action"
+	"github.com/nvidia-dev/vmctl/internal/commandlog"
 	"github.com/nvidia-dev/vmctl/internal/subprocess"
 )
 
@@ -48,7 +49,7 @@ func (c *Live) Inspect(ctx context.Context, request InspectRequest) (Recipe, err
 		stderr = os.Stderr
 	}
 	arguments := []string{"inspect", "-machine-readable", Entrypoint}
-	subprocess.SetFailurePhase(ctx, "packer "+string(StageInspect))
+	commandlog.SetFailurePhase(ctx, "packer "+string(StageInspect))
 	err := c.commandRunner().Run(ctx, subprocess.Spec{
 		Operation: "packer inspect", Executable: "packer",
 		Arguments: arguments,
@@ -74,7 +75,7 @@ func (c *Live) Build(ctx context.Context, request BuildRequest) (Artifact, error
 }
 
 func (c *Live) run(ctx context.Context, directory string, environment []string, stdout io.Writer, stage Stage, arguments ...string) error {
-	subprocess.SetFailurePhase(ctx, "packer "+string(stage))
+	commandlog.SetFailurePhase(ctx, "packer "+string(stage))
 	stderr := c.stderr
 	if stdout == nil {
 		stdout = c.stdout

@@ -45,7 +45,7 @@ in a separate test environment and save its client output and daemon journal.
 ```sh
 cd "$failure_repo"
 go test -race ./internal/app ./internal/build ./internal/clients/packer \
-  ./internal/image ./internal/subprocess
+  ./internal/commandlog ./internal/image ./internal/subprocess
 ```
 
 The tests cover output routing for concurrent build requests, inspection and
@@ -168,7 +168,7 @@ find "$failure_state/failures/image-build" -maxdepth 1 -type f -name '*.log' \
 Expect ten retained logs, a `0700` directory, and `0600` files. Each bundle keeps
 at most 4 MiB of transcript and 64 KiB of diagnostic text, plus bounded metadata.
 Oversized records preserve their beginning and end with omitted-byte counts;
-the subprocess tests cover those limits. See [failure bundle contents and
+the bundle tests cover those limits. See [failure bundle contents and
 redaction](subcommand-debug-logs.md) before sharing any saved output.
 
 ## Save results and clean up

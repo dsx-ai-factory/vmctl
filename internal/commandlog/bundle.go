@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-package subprocess
+package commandlog
 
 import (
 	"context"
@@ -38,7 +38,7 @@ type FailureBundle struct {
 	operation string
 	phase     string
 	started   time.Time
-	output    *lockedBuffer
+	output    *Buffer
 	secrets   []string
 	recordErr error
 }
@@ -46,12 +46,13 @@ type FailureBundle struct {
 // BeginFailureBundle starts recording before preflight, without doing disk I/O.
 // Finish must be called after the operation and all its subprocesses complete.
 func BeginFailureBundle(ctx context.Context, directory, operation string, secrets []string) (context.Context, *FailureBundle) {
-	bundle := &FailureBundle{directory: directory, operation: operation, phase: "preflight", started: time.Now().UTC(), output: newLockedBuffer(maximumBundleOutput)}
+	bundle := &FailureBundle{directory: directory, operation: operation, phase: "preflight", started: time.Now().UTC(), output: NewBuffer(maximumBundleOutput)}
 	bundle.addSecrets(secrets)
 	return context.WithValue(ctx, failureBundleKey{}, bundle), bundle
 }
 
-func failureBundleFromContext(ctx context.Context) *FailureBundle {
+// FailureBundleFromContext returns the operation recorder, if one is active.
+func FailureBundleFromContext(ctx context.Context) *FailureBundle {
 	bundle, _ := ctx.Value(failureBundleKey{}).(*FailureBundle)
 	return bundle
 }
@@ -59,7 +60,7 @@ func failureBundleFromContext(ctx context.Context) *FailureBundle {
 // SetFailurePhase identifies the work currently in progress for failures that
 // occur outside a subprocess, including preflight and publication.
 func SetFailurePhase(ctx context.Context, phase string) {
-	if bundle := failureBundleFromContext(ctx); bundle != nil {
+	if bundle := FailureBundleFromContext(ctx); bundle != nil {
 		bundle.mu.Lock()
 		bundle.phase = phase
 		bundle.mu.Unlock()
@@ -92,10 +93,10 @@ func (b *FailureBundle) addSecrets(values []string) {
 	sort.Slice(b.secrets, func(i, j int) bool { return len(b.secrets[i]) > len(b.secrets[j]) })
 }
 
-// addEnvironment receives the effective environment, including values inherited
+// AddEnvironment receives the effective environment, including values inherited
 // from the client. Only Packer variable values become redaction patterns; the
 // environment itself is never recorded.
-func (b *FailureBundle) addEnvironment(environment []string) {
+func (b *FailureBundle) AddEnvironment(environment []string) {
 	var values []string
 	for _, entry := range environment {
 		if name, value, ok := strings.Cut(entry, "="); ok && strings.HasPrefix(name, "PKR_VAR_") {
@@ -115,7 +116,8 @@ func (b *FailureBundle) redact(value string) string {
 	return strings.NewReplacer(pairs...).Replace(value)
 }
 
-func (b *FailureBundle) record(spec Spec, started, finished time.Time, state *os.ProcessState, output capturedOutput, commandErr error) {
+// Record adds one completed invocation to the bounded failure transcript.
+func (b *FailureBundle) Record(spec Command, started, finished time.Time, state *os.ProcessState, output Output, commandErr error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	values := make([]string, 0, len(spec.Environment))
@@ -135,7 +137,7 @@ func (b *FailureBundle) record(spec Spec, started, finished time.Time, state *os
 		commandErr = errors.New(b.redact(commandErr.Error()))
 	}
 	// A bounded intermediary also bounds metadata and redaction expansion.
-	record := newLockedBuffer(maximumBundleOutput)
+	record := NewBuffer(maximumBundleOutput)
 	if _, err := fmt.Fprintf(record, "\nphase: %s\n", b.phase); err != nil {
 		b.recordErr = errors.Join(b.recordErr, err)
 		return
@@ -157,7 +159,7 @@ func (b *FailureBundle) record(spec Spec, started, finished time.Time, state *os
 	}
 }
 
-func (b *FailureBundle) redactOutput(output capturedOutput) capturedOutput {
+func (b *FailureBundle) redactOutput(output Output) Output {
 	prefix, suffix := output.Data[:output.PrefixBytes], output.Data[output.PrefixBytes:]
 	if output.Truncated && len(b.secrets) != 0 {
 		// Omit enough bytes at each truncation boundary that even a partially
@@ -166,7 +168,7 @@ func (b *FailureBundle) redactOutput(output capturedOutput) capturedOutput {
 		prefix = prefix[:max(0, len(prefix)-guard)]
 		suffix = suffix[min(guard, len(suffix)):]
 	}
-	redacted := newLockedBuffer(maximumBundleOutput)
+	redacted := NewBuffer(maximumBundleOutput)
 	if _, err := io.WriteString(redacted, b.redact(string(prefix))); err != nil {
 		b.recordErr = errors.Join(b.recordErr, err)
 	}
@@ -289,7 +291,7 @@ func (b *FailureBundle) persist(cause error) (path string, returnErr error) {
 	if err := file.Chmod(0o600); err != nil {
 		return "", err
 	}
-	detail := newLockedBuffer(maximumBundleDiagnostic)
+	detail := NewBuffer(maximumBundleDiagnostic)
 	if _, err := fmt.Fprintf(detail, "operation: %s\nphase: %s\nstarted: %s\nfinished: %s\nerror:\n%s\n", b.operation, b.phase, b.started.Format(time.RFC3339Nano), time.Now().UTC().Format(time.RFC3339Nano), b.redact(cause.Error())); err != nil {
 		return "", err
 	}
