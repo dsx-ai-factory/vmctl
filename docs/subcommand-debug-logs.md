@@ -5,18 +5,43 @@ SPDX-License-Identifier: Apache-2.0
 
 # Failed subcommand debug logs
 
-`vm` normally reports concise structured diagnostics and does not print raw
-subprocess arguments or output. Set `VM_SUBCOMMAND_DEBUG_DIR` to a private
-directory when literal managed-subcommand details are needed:
+`vm image build` preserves a failure bundle by default, including failures
+during recipe inspection or parent resolution before Packer starts. The
+ordinary diagnostic identifies the failing phase and prints a `failure bundle:`
+path under `<state-directory>/failures/image-build/`. The path is added only
+after the owner-only file and its containing directory have been synced.
+
+Each bundle retains up to 4 MiB of subprocess transcript and 64 KiB of failure
+diagnostic, plus bounded metadata. Large transcripts preserve their beginning
+and end with omission counts. Up to ten bundle files are kept; saving a new
+failure removes the oldest retained bundles as needed. Successful builds create
+no bundle. Cancellation also preserves the evidence already collected before
+the build returns.
+
+Bundles include phase names, failing commands and captured stdout/stderr when a
+subprocess ran. They redact known build-variable values from recorded arguments,
+output and diagnostics. They do not record the environment or stdin, and do not
+collect guest files or preserve the builder VM. Unknown credentials printed by
+tools can still appear, so review a bundle before sharing it. Bundle files use
+`0600` permissions and their directory uses `0700`.
+
+Use the [image-build failure test plan](image-build-failure-test-plan.md)
+to reproduce nested errors, preflight failures, and bundle retention.
+
+## Optional literal subcommand records
+
+Set `VM_SUBCOMMAND_DEBUG_DIR` to a private directory when literal
+managed-subcommand details are needed in addition to the default build bundle:
 
 ```sh
 VM_SUBCOMMAND_DEBUG_DIR=.state/debug/subcommands \
-  vm --state-dir .state build -t demo/base ./base
+  vm --state-dir .state image build -t demo/base ./base
 ```
 
 The value is a directory path, not a boolean. An unset or empty value disables
-capture. Successful commands do not validate or create the directory and do
-not create logs.
+these optional literal records; default image-build failure bundles remain
+enabled. Successful commands do not validate or create this directory and do
+not create literal logs.
 
 When an eligible command fails, `vm` creates the directory as `0700` if needed
 and writes one unique `0600` log. Existing configured directories must be
@@ -37,7 +62,7 @@ controlled `debug log failure:` field. Partial log files are removed.
 
 ## Contents and sensitivity
 
-Each artifact records:
+Each optional literal artifact records:
 
 - the controlled operation name;
 - the exact executable and JSON-encoded argument vector;
@@ -60,8 +85,9 @@ is retained exactly. For larger output, the artifact retains the first 8 MiB
 and final 8 MiB and records the original, captured-prefix, captured-suffix, and
 omitted byte counts. This bounds memory use during long streamed Packer builds
 while preserving startup context and the final failure. Operators remain
-responsible for retention and deletion; `vm` does not rotate, upload, or
-automatically remove these files.
+responsible for retention and deletion of these optional literal records;
+`vm` does not rotate, upload, or automatically remove them. Default image-build
+bundles have the separate ten-file retention limit described above.
 
 ## Eligible and excluded commands
 

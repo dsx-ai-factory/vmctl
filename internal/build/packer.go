@@ -299,7 +299,11 @@ func packerFailure(directory string, cause error) error {
 		} else if command.Stage == toolpacker.StageInitialize {
 			summary = "image builder initialization failed"
 		}
-		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: summary, Fields: []diagnostic.Field{{Label: "build directory", Value: directory}, {Label: "builder", Value: "packer"}}, Cause: cause}
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: summary, Fields: []diagnostic.Field{
+			{Label: "build directory", Value: directory}, {Label: "builder", Value: "packer"},
+			{Label: "phase", Value: string(command.Stage)},
+			{Label: "failing command", Value: strings.Join(append([]string{command.Executable}, command.Arguments...), " ")},
+		}, Cause: cause}
 	}
 	var recipe *toolpacker.RecipeError
 	if errors.As(cause, &recipe) {
