@@ -54,7 +54,7 @@ func (c *CLI) networkDetach(ctx context.Context, args []string, force bool) int 
 				Hint:   "rerun with '--force' to force-stop and restart the guest non-interactively",
 			})
 		}
-		confirmed, confirmErr := c.confirmGuestRestart(check.Network.Name, args[1])
+		confirmed, confirmErr := c.confirmGuestRestart(ctx, check.Network.Name, args[1])
 		if confirmErr != nil {
 			return c.fail(confirmErr)
 		}
@@ -74,11 +74,11 @@ func (c *CLI) networkDetach(ctx context.Context, args []string, force bool) int 
 	return 0
 }
 
-func (c *CLI) confirmGuestRestart(network, machine string) (bool, error) {
+func (c *CLI) confirmGuestRestart(ctx context.Context, network, machine string) (bool, error) {
 	if err := c.writeStderr("Detaching network %s will stop and restart guest %s, discarding its in-memory state. Continue? [y/N]: ", network, machine); err != nil {
 		return false, err
 	}
-	line, err := bufio.NewReader(c.Stdin).ReadString('\n')
+	line, err := bufio.NewReader(contextConsoleInput(ctx, c.Stdin)).ReadString('\n')
 	if err != nil && (!errors.Is(err, io.EOF) || line == "") {
 		return false, inputReadError("read guest restart confirmation", err)
 	}

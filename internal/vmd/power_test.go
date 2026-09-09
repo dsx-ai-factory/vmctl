@@ -278,8 +278,10 @@ func TestPowerServiceWaitsForStateRemovalLock(t *testing.T) {
 	}
 	connection := &memoryPowerConnection{input: bytes.NewReader(request), cid: 71}
 	called := make(chan struct{})
-	var stateMu sync.RWMutex
-	stateMu.Lock()
+	var stateMu stateAccess
+	if err := stateMu.Lock(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	locked := true
 	defer func() {
 		if locked {

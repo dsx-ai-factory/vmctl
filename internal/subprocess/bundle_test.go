@@ -4,6 +4,7 @@
 package subprocess
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -15,6 +16,43 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/invocation"
 )
+
+func failureBundleContents(t *testing.T, result error) string {
+	t.Helper()
+	primary := diagnostic.Primary(result)
+	if primary != nil {
+		for _, field := range primary.Fields {
+			if field.Label == "failure bundle" {
+				data, err := os.ReadFile(field.Value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(data)
+			}
+		}
+	}
+	t.Fatalf("missing failure bundle path: %v", result)
+	return ""
+}
+
+func TestCanceledSubprocessRecordsFinalCauseInBundle(t *testing.T) {
+	t.Setenv(DebugDirectoryEnvironment, "")
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cause := errors.New("request disconnected before tool startup")
+	cancel(cause)
+	ctx, bundle := commandlog.BeginFailureBundle(ctx, filepath.Join(t.TempDir(), "failures"), "image build", nil)
+	err := Run(ctx, Spec{Operation: "packer build", Executable: "sh", Arguments: []string{"-c", "exit 0"}})
+	if !errors.Is(err, cause) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("subprocess failure = %v, want caller cancellation and cause", err)
+	}
+	text := failureBundleContents(t, bundle.Finish(err))
+	// Check the invocation record separately from the overall build diagnostic:
+	// recording before joining the cancellation cause would lose it here.
+	_, transcript, found := strings.Cut(text, "--- combined output ---\n")
+	if !found || !strings.Contains(transcript, "start error: "+cause.Error()+"\ncontext canceled\n") {
+		t.Fatalf("invocation transcript lost the final cancellation cause: %s", text)
+	}
+}
 
 func TestFailureBundleCapturesOutputByDefaultAndRedactsEffectivePackerVariables(t *testing.T) {
 	t.Setenv(DebugDirectoryEnvironment, "")

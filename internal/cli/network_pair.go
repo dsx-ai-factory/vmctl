@@ -123,7 +123,7 @@ func (c *CLI) networkPairAccept(ctx context.Context, args []string, options pair
 		if options.quiet || !interactive {
 			return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "fingerprint confirmation is required", Fields: []diagnostic.Field{{Label: "peer fingerprint", Value: fingerprint}}, Hint: "verify the fingerprint with the peer and retry with '--yes'"})
 		}
-		confirmed, err := c.confirmFingerprint(fingerprint)
+		confirmed, err := c.confirmFingerprint(ctx, fingerprint)
 		if err != nil {
 			return c.fail(err)
 		}
@@ -181,7 +181,7 @@ func (c *CLI) networkPairComplete(ctx context.Context, args []string, yes bool) 
 		if !interactive {
 			return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "fingerprint confirmation is required", Fields: []diagnostic.Field{{Label: "peer fingerprint", Value: fingerprint}}, Hint: "verify the fingerprint with the peer and retry with '--yes'"})
 		}
-		confirmed, err := c.confirmFingerprint(fingerprint)
+		confirmed, err := c.confirmFingerprint(ctx, fingerprint)
 		if err != nil {
 			return c.fail(err)
 		}
@@ -423,11 +423,11 @@ func (c *CLI) interactive() (bool, error) {
 	return inputInfo.Mode()&os.ModeCharDevice != 0 && errorInfo.Mode()&os.ModeCharDevice != 0, nil
 }
 
-func (c *CLI) confirmFingerprint(fingerprint string) (bool, error) {
+func (c *CLI) confirmFingerprint(ctx context.Context, fingerprint string) (bool, error) {
 	if err := c.writeStderr("Verify peer fingerprint %s. Press Enter to accept the displayed fingerprint, or type it to confirm: ", fingerprint); err != nil {
 		return false, err
 	}
-	line, err := bufio.NewReader(c.Stdin).ReadString('\n')
+	line, err := bufio.NewReader(contextConsoleInput(ctx, c.Stdin)).ReadString('\n')
 	if err != nil && (!errors.Is(err, io.EOF) || line == "") {
 		return false, inputReadError("read fingerprint confirmation", err)
 	}
@@ -460,7 +460,7 @@ func (c *CLI) selectEndpoint(ctx context.Context, port int) (string, error) {
 	if err := c.writeStderr("  %d. Enter another endpoint\n  q. Cancel\nSelection: ", len(candidates)+1); err != nil {
 		return "", err
 	}
-	reader := bufio.NewReader(c.Stdin)
+	reader := bufio.NewReader(contextConsoleInput(ctx, c.Stdin))
 	line, err := reader.ReadString('\n')
 	if err != nil && (!errors.Is(err, io.EOF) || line == "") {
 		return "", inputReadError("read endpoint selection", err)

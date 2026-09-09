@@ -15,6 +15,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/backend"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/invocation"
 	"github.com/nvidia-dev/vmctl/internal/logging"
 	"github.com/nvidia-dev/vmctl/internal/network"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
@@ -440,6 +441,12 @@ func (s transitionService) executeStop(ctx context.Context, change transitionCha
 	stopErr := s.Backend.Stop(stopCtx, machine)
 	cancelStop()
 	if err := s.phaseTimeout(ctx, stopCtx, machine.Name, "graceful shutdown", s.config().GracefulShutdownTimeout, stopErr); err != nil {
+		if errors.Is(context.Cause(ctx), invocation.ErrClientDisconnected) || errors.Is(context.Cause(ctx), invocation.ErrOperationPreempted) {
+			finalizeCtx, cancelFinalize := s.transitionFinalizationContext(ctx)
+			defer cancelFinalize()
+			_, finalizeErr := s.relinquishShutdown(finalizeCtx, machine, resumed)
+			return domain.Machine{}, diagnostic.WithRelated(err, finalizeErr)
+		}
 		if resumed {
 			return domain.Machine{}, runtimeDisagreement(machine.Name, "stop", "frozen", "running", err)
 		}

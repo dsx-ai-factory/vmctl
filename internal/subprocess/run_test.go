@@ -168,14 +168,16 @@ func TestRunPassesStdinWithoutWritingItToDebugLogs(t *testing.T) {
 	}
 }
 
-func TestFailureRecordsSuccessfulProcessWhenOutputCopyFails(t *testing.T) {
+func TestFailurePreservesOutputCopyError(t *testing.T) {
 	cause := errors.New("output stream closed")
 	err := Run(t.Context(), Spec{
 		Operation: "test output failure", Executable: "sh", Arguments: []string{"-c", "printf output"},
 		Stdout: rejectingWriter{err: cause},
 	})
 	var failure *Failure
-	if !errors.As(err, &failure) || !failure.ProcessSucceeded || !errors.Is(err, cause) {
+	// The forwarding failure can cancel the process before or after its normal
+	// exit. Either outcome must preserve the original output error.
+	if !errors.As(err, &failure) || !errors.Is(err, cause) {
 		t.Fatalf("failure = %#v, error = %v", failure, err)
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/identifier"
 	"github.com/nvidia-dev/vmctl/internal/lifecycle"
 	"github.com/nvidia-dev/vmctl/internal/machinespec"
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
 // Up validates the resolved stack inputs, creates missing networks and
@@ -209,6 +210,9 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 
 	result := Result{}
 	for _, localName := range SortedKeys(targets.volumes) {
+		if err := ctx.Err(); err != nil {
+			return result, err
+		}
 		if !targets.volumeEnsure[localName] {
 			continue
 		}
@@ -222,6 +226,9 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 	}
 	createdNetworks := make([]domain.Network, 0, len(networks))
 	for _, network := range networks {
+		if err := ctx.Err(); err != nil {
+			return result, cleanupStackNetworkSetup(ctx, s.Runtime, createdNetworks, nil, config, err)
+		}
 		if !targets.networkNew[network.Name] {
 			continue
 		}
@@ -233,6 +240,9 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 	}
 	createdLinks := make([]domain.Network, 0, len(targets.links))
 	for _, networkName := range SortedKeys(targets.links) {
+		if err := ctx.Err(); err != nil {
+			return result, cleanupStackNetworkSetup(ctx, s.Runtime, createdNetworks, createdLinks, config, err)
+		}
 		target := targets.links[networkName]
 		link, err := s.Runtime.EnsureNetworkLink(ctx, target.Network, target.Interface, config.Name, config.Source)
 		if err != nil {
@@ -245,6 +255,9 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 	}
 
 	for _, name := range order {
+		if err := ctx.Err(); err != nil {
+			return result, err
+		}
 		target := targets.machines[name]
 		resolved := request.Machines[name]
 		var machine domain.Machine
@@ -391,7 +404,9 @@ func cleanupStackNetworkSetup(ctx context.Context, runtime Runtime, createdNetwo
 }
 
 func cleanupNewStackMachine(ctx context.Context, runtime Runtime, target string, primary error) error {
-	if _, err := runtime.DestroyMachine(ctx, target); err != nil {
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), vmdconfig.Default().CleanupTimeout)
+	defer cancel()
+	if _, err := runtime.DestroyMachine(cleanupCtx, target); err != nil {
 		return diagnostic.WithRelated(primary, fmt.Errorf("remove incomplete stack machine: %w", err))
 	}
 	return primary

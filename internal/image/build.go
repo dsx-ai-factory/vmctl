@@ -179,6 +179,9 @@ func (s ImageService) Build(ctx context.Context, request BuildRequest) (_ domain
 	image.ID, image.Tag, image.CreatedAt = id, request.Tag, createdAt
 	image.BuildInput = &buildMetadata
 	commandlog.SetFailurePhase(ctx, "publish image")
+	if err := ctx.Err(); err != nil {
+		return domain.Image{}, err
+	}
 	return s.Store.PublishImage(ctx, image)
 }
 

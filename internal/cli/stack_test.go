@@ -52,7 +52,7 @@ func TestStackGuestRestartConfirmationListsAllMachinesOnce(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := newTestCLI(&stdout, &stderr)
 	c.Stdin = strings.NewReader("yes\n")
-	confirmed, err := c.confirmStackGuestRestarts([]string{"control", "worker"})
+	confirmed, err := c.confirmStackGuestRestarts(t.Context(), []string{"control", "worker"})
 	if err != nil || !confirmed {
 		t.Fatalf("confirmation = %v, %v", confirmed, err)
 	}

@@ -5,10 +5,12 @@ package lifecycle
 
 import (
 	"context"
+	"errors"
 
 	"github.com/nvidia-dev/vmctl/internal/backend"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/invocation"
 	"github.com/nvidia-dev/vmctl/internal/logging"
 	"github.com/nvidia-dev/vmctl/internal/network"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
@@ -37,6 +39,12 @@ type MachineServiceStore interface {
 
 type machineOperationTryClaimer interface {
 	TryClaimMachineOperation(context.Context, string) (func() error, bool, error)
+}
+
+type machineControlContextStore interface {
+	MachineControlContext(context.Context, string, bool) (context.Context, func(), error)
+	MachineControlClaimed(context.Context)
+	MachineControlNeedsCleanup(context.Context) bool
 }
 
 func NewMachineService(store MachineServiceStore, disk MachineDisk, runtime backend.VM, networks network.Manager, configs ...vmdconfig.VMDConfig) MachineService {
@@ -236,9 +244,7 @@ func (s MachineService) recoverInterruptedStart(ctx context.Context, target stri
 }
 
 func (s MachineService) Stop(ctx context.Context, target string) (domain.Machine, error) {
-	return withExistingMachineOperationClaim(ctx, s.store, target, func(machineID string) (domain.Machine, error) {
-		return s.stop(ctx, machineID)
-	})
+	return s.withMachineControl(ctx, target, false, s.stop)
 }
 
 func (s MachineService) stop(ctx context.Context, target string) (domain.Machine, error) {
@@ -252,7 +258,26 @@ func (s MachineService) stop(ctx context.Context, target string) (domain.Machine
 // Restart applies the requested shutdown policy and then starts the same
 // machine. It is the synchronous lifecycle operation used by the CLI.
 func (s MachineService) Restart(ctx context.Context, target string, force bool) (domain.Machine, error) {
-	return withExistingMachineOperationClaim(ctx, s.store, target, func(machineID string) (domain.Machine, error) {
+	return s.withMachineControl(ctx, target, force, func(ctx context.Context, machineID string) (_ domain.Machine, returnErr error) {
+		before, err := s.transitions.Store.Resolve(ctx, machineID)
+		if err != nil {
+			return domain.Machine{}, err
+		}
+		// An ordinary CLI joining acknowledged intent is only an observer.
+		// Explicit force takes over its shutdown policy and request lifetime.
+		ownsIntent := before.Restart == nil || force
+		defer func() {
+			if !ownsIntent || !errors.Is(context.Cause(ctx), invocation.ErrClientDisconnected) {
+				return
+			}
+			finalizeCtx, cancel := s.transitions.transitionFinalizationContext(ctx)
+			defer cancel()
+			_, cancelErr := s.clearRestartIntent(finalizeCtx, machineID, true)
+			if returnErr == nil {
+				returnErr = ctx.Err()
+			}
+			returnErr = diagnostic.WithRelated(returnErr, cancelErr)
+		}()
 		if _, err := s.beginRestart(ctx, machineID, force); err != nil {
 			return domain.Machine{}, err
 		}
@@ -264,6 +289,11 @@ func (s MachineService) Restart(ctx context.Context, target string, force bool) 
 // runtime. Daemon-owned callers use this as the acknowledgement boundary and
 // ask background reconciliation to execute the saved restart afterward.
 func (s MachineService) RequestRestart(ctx context.Context, target string, force bool) (domain.Machine, error) {
+	if force {
+		return s.withMachineControl(ctx, target, true, func(ctx context.Context, machineID string) (domain.Machine, error) {
+			return s.beginRestart(ctx, machineID, true)
+		})
+	}
 	return withExistingMachineOperationClaim(ctx, s.store, target, func(machineID string) (domain.Machine, error) {
 		return s.beginRestart(ctx, machineID, force)
 	})
@@ -273,8 +303,12 @@ func (s MachineService) RequestRestart(ctx context.Context, target string, force
 // and observed runtime state. It is the daemon-recovery entry point; callers
 // do not need to remember or replay the original restart request.
 func (s MachineService) ReconcileRestart(ctx context.Context, target string) (domain.Machine, error) {
-	return withExistingMachineReconciliationClaim(ctx, s.store, target, func(machineID string) (domain.Machine, error) {
-		return s.resumeRestart(ctx, machineID)
+	// Recovery must remain interruptible by a foreground force request, even
+	// when it starts after that request has begun waiting for the claim.
+	return s.withMachineControlContext(ctx, target, false, func(ctx context.Context, machineID string) (domain.Machine, error) {
+		return withExistingMachineReconciliationClaim(ctx, s.store, machineID, func(machineID string) (domain.Machine, error) {
+			return s.resumeRestart(ctx, machineID)
+		})
 	})
 }
 
@@ -284,9 +318,18 @@ func (s MachineService) beginRestart(ctx context.Context, target string, force b
 		return domain.Machine{}, err
 	}
 	if machine.Restart != nil {
+		if force && !machine.Restart.Force {
+			return s.transitions.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
+				if current.Restart == nil {
+					return stateRace("force restart", current, "the pending restart intent")
+				}
+				current.Restart.Force = true
+				return nil
+			})
+		}
 		return machine, nil
 	}
-	if machine.Runtime == nil || machine.Runtime.Phase != domain.RuntimeRunning ||
+	if machine.Runtime == nil || (machine.Runtime.Phase != domain.RuntimeRunning && !(force && machine.Runtime.Phase == domain.RuntimeCleaning)) ||
 		(machine.State != domain.MachineRunning && machine.State != domain.MachineFrozen) {
 		return domain.Machine{}, invalid("restart", &machine, "running or frozen with a running runtime")
 	}
@@ -296,6 +339,7 @@ func (s MachineService) beginRestart(ctx context.Context, target string, force b
 		return domain.Machine{}, err
 	}
 	generation := machine.Runtime.Generation
+	phase := machine.Runtime.Phase
 	state := machine.State
 	bootOnceNetwork := machine.PendingBootOnceNetwork
 	prepared, err := s.transitions.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
@@ -303,7 +347,7 @@ func (s MachineService) beginRestart(ctx context.Context, target string, force b
 			return nil
 		}
 		if current.State != state || current.Runtime == nil || current.Runtime.Generation != generation ||
-			current.Runtime.Phase != domain.RuntimeRunning {
+			current.Runtime.Phase != phase {
 			return stateRace("prepare restart", current, "the selected running runtime generation")
 		}
 		current.Restart = &domain.MachineRestart{
@@ -352,7 +396,7 @@ func (s MachineService) resumeRestart(ctx context.Context, target string) (domai
 	return restarted, err
 }
 
-func (s MachineService) shutdownRestartRuntime(ctx context.Context, machine domain.Machine) (domain.Machine, error) {
+func (s MachineService) shutdownRestartRuntime(ctx context.Context, machine domain.Machine) (_ domain.Machine, returnErr error) {
 	restart := machine.Restart
 	if restart == nil || machine.Runtime == nil {
 		return domain.Machine{}, &diagnostic.Error{
@@ -368,6 +412,19 @@ func (s MachineService) shutdownRestartRuntime(ctx context.Context, machine doma
 	change := newTransition(op, machine, domain.MachineStopped)
 	change.releaseNetwork = s.transitions.Network != nil
 	change.resumeBeforeStop = machine.State == domain.MachineFrozen && !restart.Force
+	resumed := false
+	defer func() {
+		if !resumed || (!errors.Is(context.Cause(ctx), invocation.ErrClientDisconnected) && !errors.Is(context.Cause(ctx), invocation.ErrOperationPreempted)) {
+			return
+		}
+		finalizeCtx, cancel := s.transitions.transitionFinalizationContext(ctx)
+		defer cancel()
+		_, finalizeErr := s.transitions.relinquishShutdown(finalizeCtx, machine, true)
+		if returnErr == nil {
+			returnErr = ctx.Err()
+		}
+		returnErr = diagnostic.WithRelated(returnErr, finalizeErr)
+	}()
 	if machine.Runtime.Phase != domain.RuntimeCleaning {
 		var err error
 		machine, err = s.transitions.markRuntimeCleaning(ctx, change, machine)
@@ -392,6 +449,7 @@ func (s MachineService) shutdownRestartRuntime(ctx context.Context, machine doma
 			if err := s.transitions.Backend.Unfreeze(ctx, machine); err != nil {
 				return domain.Machine{}, err
 			}
+			resumed = true
 		}
 		timeout := s.transitions.config().GracefulShutdownTimeout
 		if restart.Force {
@@ -568,7 +626,20 @@ func (s MachineService) recoverRestartRuntime(ctx context.Context, machine domai
 // Kill forcibly stops a machine through the machine-specific lifecycle
 // capability without expanding a cross-resource service interface.
 func (s MachineService) Kill(ctx context.Context, target string) (domain.Machine, error) {
-	return withExistingMachineOperationClaim(ctx, s.store, target, func(machineID string) (domain.Machine, error) {
+	return s.withMachineControl(ctx, target, true, func(ctx context.Context, machineID string) (domain.Machine, error) {
+		machine, err := s.transitions.Store.Resolve(ctx, machineID)
+		if err != nil {
+			return domain.Machine{}, err
+		}
+		if machine.Restart != nil {
+			machine, err = s.clearRestartIntent(ctx, machineID, false)
+			if err != nil {
+				return domain.Machine{}, err
+			}
+			if machine.State == domain.MachineStopped && machine.Runtime == nil {
+				return machine, nil
+			}
+		}
 		return s.kill(ctx, machineID)
 	})
 }

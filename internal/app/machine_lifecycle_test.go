@@ -38,6 +38,36 @@ func TestMachineStopAllowsSoftwareEmulatedShutdown(t *testing.T) {
 	}
 }
 
+func TestForceOperationsDoNotResumeRestartDuringPreflight(t *testing.T) {
+	for _, operation := range []string{"kill", "restart"} {
+		t.Run(operation, func(t *testing.T) {
+			called := false
+			service := NewMachineService(MachineServiceConfig{
+				Reconcile: func(context.Context) error {
+					return errors.New("force command resumed graceful restart before preemption")
+				},
+				KillResolved: func(context.Context, string) (domain.Machine, error) {
+					called = true
+					return domain.Machine{State: domain.MachineStopped}, nil
+				},
+				RestartResolved: func(_ context.Context, _ string, force bool) (domain.Machine, error) {
+					called = force
+					return domain.Machine{State: domain.MachineRunning}, nil
+				},
+			})
+			var err error
+			if operation == "kill" {
+				_, err = service.Kill(t.Context(), MachineTargetRequest{Target: "node"})
+			} else {
+				_, err = service.Restart(t.Context(), RestartMachineRequest{Target: "node", Force: true})
+			}
+			if err != nil || !called {
+				t.Fatalf("force operation called = %t, error = %v", called, err)
+			}
+		})
+	}
+}
+
 func TestMachineListObservesDisksOnlyWhenRequested(t *testing.T) {
 	machine := domain.Machine{ID: "machine-id", Name: "node", DiskPath: "/machines/node/disk.qcow2"}
 	diskless := domain.Machine{ID: "diskless-id", Name: "pxe-node"}
