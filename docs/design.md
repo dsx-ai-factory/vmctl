@@ -78,6 +78,12 @@ SPDX-License-Identifier: Apache-2.0
 - `vm image prune` removes only non-current versions that are not pinned by a
   machine. Image deletion and pruning reclaim their exact artifacts;
   already-missing artifacts do not prevent catalog cleanup.
+- `vm system prune` removes unused, non-current image versions and saved
+  image-build failure bundles from the selected state directory. `-a` or
+  `--all` also removes unused current versions and their tags. Both forms
+  preserve images used by any machine and required backing disk layers, and leave
+  machines, networks, and volumes intact. See [cleanup
+  commands](subcommand-debug-logs.md#clean-up-saved-failures-and-unused-images).
 - `vm ps -q` prints canonical machine UUIDs only. `vm rm` accepts one or
   more targets, allowing `vm rm $(vm ps -q)` for bulk cleanup. Passing
   `-f` immediately terminates running or frozen targets before removing them.

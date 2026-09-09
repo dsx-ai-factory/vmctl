@@ -14,11 +14,13 @@ import (
 	qemubackend "github.com/nvidia-dev/vmctl/internal/backend/qemu"
 	vmbuild "github.com/nvidia-dev/vmctl/internal/build"
 	toolip "github.com/nvidia-dev/vmctl/internal/clients/ip"
+	toolpacker "github.com/nvidia-dev/vmctl/internal/clients/packer"
 	toolqemuimg "github.com/nvidia-dev/vmctl/internal/clients/qemuimg"
 	toolsystemd "github.com/nvidia-dev/vmctl/internal/clients/systemd"
 	toolwireguard "github.com/nvidia-dev/vmctl/internal/clients/wireguard"
 	"github.com/nvidia-dev/vmctl/internal/disk"
 	"github.com/nvidia-dev/vmctl/internal/host"
+	vmimage "github.com/nvidia-dev/vmctl/internal/image"
 	"github.com/nvidia-dev/vmctl/internal/lifecycle"
 	"github.com/nvidia-dev/vmctl/internal/logging"
 	vmmedia "github.com/nvidia-dev/vmctl/internal/media"
@@ -116,12 +118,14 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 			service.Restart = recoverRestart
 			return service.Reconcile
 		},
-		RequestReconcile:  background.Request,
-		Readiness:         newProbeReadinessFactory(vsock.Dialer{}),
-		Health:            newProbeHealthFactory(vsock.Dialer{}),
-		Shell:             newLiveShellFactory(),
-		Copy:              newLiveCopyFactory(),
-		ImageBuilder:      vmbuild.NewPacker(),
+		RequestReconcile: background.Request,
+		Readiness:        newProbeReadinessFactory(vsock.Dialer{}),
+		Health:           newProbeHealthFactory(vsock.Dialer{}),
+		Shell:            newLiveShellFactory(),
+		Copy:             newLiveCopyFactory(),
+		ImageBuilderFactory: func(scope Scope) vmimage.Builder {
+			return vmbuild.NewPackerWithClient(toolpacker.NewLive(scope.Stdout, scope.Stderr))
+		},
 		PairEndpoints:     pairing.HostEndpointDiscoverer{}.Discover,
 		PairEndpointCheck: pairing.HostEndpointAvailabilityChecker{},
 		Host: func(scope Scope) HostService {

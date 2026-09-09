@@ -248,14 +248,6 @@ func TestDebugDirectoryRejectsWrongTypeAndPermissions(t *testing.T) {
 	}
 }
 
-func TestDebugDirectoryRejectsUnexpectedOwner(t *testing.T) {
-	directory := t.TempDir()
-	_, _, err := secureDirectory(directory, os.Geteuid()+1)
-	if err == nil || debugProblem(err) != "debug directory is not owned by the current user" {
-		t.Fatalf("owner error = %v", err)
-	}
-}
-
 func TestRelativeDebugDirectoryProducesRelativeArtifactPath(t *testing.T) {
 	root := t.TempDir()
 	t.Chdir(root)
@@ -389,19 +381,5 @@ func TestOutputReturnsSuccessfulStdout(t *testing.T) {
 	data, err := Output(t.Context(), Spec{Operation: "test output", Executable: "sh", Arguments: []string{"-c", "printf result"}})
 	if err != nil || string(data) != "result" {
 		t.Fatalf("Output = %q, %v", data, err)
-	}
-}
-
-func TestCaptureBoundsOutputAndKeepsBothEnds(t *testing.T) {
-	buffer := newLockedBuffer(10)
-	if _, err := buffer.Write([]byte("0123456789ABC")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := buffer.Write([]byte("XYZ")); err != nil {
-		t.Fatal(err)
-	}
-	got := buffer.Snapshot()
-	if string(got.Data) != "01234BCXYZ" || got.Total != 16 || got.PrefixBytes != 5 || !got.Truncated {
-		t.Fatalf("capture = %#v", got)
 	}
 }

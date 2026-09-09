@@ -8,12 +8,15 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/nvidia-dev/vmctl/internal/commandlog"
 )
 
 type shortForwardingWriter struct{}
@@ -23,8 +26,10 @@ func (shortForwardingWriter) Write(data []byte) (int, error) { return len(data) 
 func TestForwardingFailureCancelsQuietSubprocess(t *testing.T) {
 	for _, stream := range []string{"stdout", "stderr", "short stdout"} {
 		t.Run(stream, func(t *testing.T) {
+			t.Setenv(DebugDirectoryEnvironment, "")
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
+			ctx, bundle := commandlog.BeginFailureBundle(ctx, filepath.Join(t.TempDir(), "failures"), "image build", nil)
 			cause := errors.New("client output failed")
 			spec := Spec{
 				Operation: "test forwarding failure", Executable: "sh",
@@ -61,6 +66,18 @@ func TestForwardingFailureCancelsQuietSubprocess(t *testing.T) {
 			}
 			if ctx.Err() != nil {
 				t.Fatalf("forwarding failure canceled caller context: %v", ctx.Err())
+			}
+			const captured = "captured before forwarding failure\n"
+			if failure.Output != captured {
+				t.Fatalf("captured output = %q, want the complete record exactly once", failure.Output)
+			}
+			result := bundle.Finish(err)
+			if !errors.Is(result, cause) {
+				t.Fatalf("failure bundle lost forwarding cause: %v", result)
+			}
+			text := failureBundleContents(t, result)
+			if !strings.Contains(text, cause.Error()) || !strings.HasSuffix(text, "--- combined output ---\n"+captured) {
+				t.Fatalf("bundle lost forwarding cause or final output: %s", text)
 			}
 		})
 	}

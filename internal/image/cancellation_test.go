@@ -8,8 +8,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identity"
 	"github.com/nvidia-dev/vmctl/internal/state"
@@ -53,6 +55,20 @@ func TestImageBuildDoesNotPublishBuilderResultAfterCancellation(t *testing.T) {
 	}
 	if store.publicationAttempted {
 		t.Fatal("canceled builder result entered image publication")
+	}
+	want := "image build failed\n  phase: publish image\n  failure bundle: <failure-bundle>\n  system error: context canceled"
+	if got := normalizedImageBuildFailure(t, err, "publish image"); got != want {
+		t.Fatalf("cancellation diagnostic = %q, want %q", got, want)
+	}
+	path := imageBuildFailureField(t, diagnostic.Primary(err), "failure bundle")
+	contents, readErr := os.ReadFile(path)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	for _, detail := range []string{"phase: publish image", "context canceled"} {
+		if !strings.Contains(string(contents), detail) {
+			t.Fatalf("canceled build bundle omits %q: %s", detail, contents)
+		}
 	}
 	images, listErr := store.ListImages(t.Context())
 	if listErr != nil {
