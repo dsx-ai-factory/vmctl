@@ -214,6 +214,17 @@ vm shell ubuntu -- ping -c 3 10.78.0.1
 vm shell ubuntu -- getent ahostsv4 cloud-images.ubuntu.com
 ```
 
+Copy a local file or directory into a running VM with the same basic operand
+shape as `docker cp`, and reverse the operands to copy back out:
+
+```sh
+vm cp ./payload ubuntu:/tmp/payload
+vm cp ubuntu:/etc/os-release ./ubuntu-os-release
+```
+
+Exactly one operand is written as `<machine>:<path>`. These transfers use the
+private vsock SSH path and do not require an egress NIC in the VM.
+
 The Ubuntu VM should have an address between `10.78.0.10` and `10.78.0.253`, a
 default route through `10.78.0.1`, and DNS through the DHCP service at
 `10.78.0.3`, which forwards upstream queries through the NAT VM.

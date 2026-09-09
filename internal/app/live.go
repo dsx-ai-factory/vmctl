@@ -120,6 +120,7 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 		Readiness:         newProbeReadinessFactory(vsock.Dialer{}),
 		Health:            newProbeHealthFactory(vsock.Dialer{}),
 		Shell:             newLiveShellFactory(),
+		Copy:              newLiveCopyFactory(),
 		ImageBuilder:      vmbuild.NewPacker(),
 		PairEndpoints:     pairing.HostEndpointDiscoverer{}.Discover,
 		PairEndpointCheck: pairing.HostEndpointAvailabilityChecker{},

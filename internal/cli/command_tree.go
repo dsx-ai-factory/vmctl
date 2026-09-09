@@ -354,7 +354,24 @@ func (c *CLI) machineCommand() *urfavecli.Command {
 	return &urfavecli.Command{
 		Name: "machine", Usage: "interact with machines", OnUsageError: frameworkUsageError,
 		Commands: []*urfavecli.Command{
-			leaf("console", "attach to a machine serial console", "<machine>", c.machineConsole),
+			c.copyCommand(),
+			c.daemonActions(leaf("console", "attach to a machine serial console", "<machine>", c.machineConsole)),
+		},
+	}
+}
+
+func (c *CLI) copyCommand() *urfavecli.Command {
+	copyAction := c.passToDaemon(commandActionFor(func(ctx context.Context, command *urfavecli.Command) int {
+		return c.copyFiles(ctx, command.Args().Slice(), command.FullName())
+	}))
+	return &urfavecli.Command{
+		Name: "cp", Usage: "copy files/folders between a machine and the local filesystem", ArgsUsage: "<source> <destination>",
+		SkipFlagParsing: true, OnUsageError: frameworkUsageError,
+		Action: func(ctx context.Context, command *urfavecli.Command) error {
+			if command.Args().Len() == 1 && (command.Args().First() == "--help" || command.Args().First() == "-h") {
+				return urfavecli.ShowSubcommandHelp(command)
+			}
+			return copyAction(ctx, command)
 		},
 	}
 }
@@ -410,7 +427,8 @@ func (c *CLI) rootCommands() []*urfavecli.Command {
 		c.daemonActions(c.lifecycleCommand("kill", "force-stop a running or frozen machine")),
 		c.daemonActions(c.lifecycleCommand("pause", "pause a running machine")),
 		c.daemonActions(c.lifecycleCommand("unpause", "resume a paused machine")),
-		c.daemonActions(c.machineCommand()),
+		c.machineCommand(),
+		c.copyCommand(),
 		c.shellCommand(),
 		c.daemonActions(commandLeaf("logs", "show a machine serial console", "<machine>", func(ctx context.Context, command *urfavecli.Command) int {
 			return c.logs(ctx, command.Args().Slice(), command.Bool("follow"))

@@ -131,6 +131,10 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		if dependencies.Shell != nil {
 			prepareShell = dependencies.Shell(store)
 		}
+		var copyFiles CopyResolvedMachineFiles
+		if dependencies.Copy != nil {
+			copyFiles = dependencies.Copy(store, scope)
+		}
 		machines := NewMachineService(MachineServiceConfig{
 			VMDConfig:      config,
 			ResolveImage:   store.ResolveImage,
@@ -157,6 +161,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			OpenConsole:                openConsole,
 			ConnectConsole:             connectConsole,
 			PrepareShell:               prepareShell,
+			CopyFilesResolved:          copyFiles,
 			AttachNetworkResolved:      resourceService.AttachNetwork,
 			DetachNetworkResolved:      resourceService.DetachNetwork,
 			DetachRequiresRestart:      resourceService.NetworkDetachRequiresRestart,

@@ -352,7 +352,7 @@ func TestDockerAlignedCommandTree(t *testing.T) {
 			names[name] = true
 		}
 	}
-	for _, name := range []string{"ps", "rm", "pause", "unpause", "tag", "pull", "push", "login", "logout", "rmi"} {
+	for _, name := range []string{"ps", "rm", "pause", "unpause", "cp", "tag", "pull", "push", "login", "logout", "rmi"} {
 		if !names[name] {
 			t.Errorf("root command %q is missing", name)
 		}
@@ -375,6 +375,10 @@ func TestDockerAlignedCommandTree(t *testing.T) {
 	}
 	if commandAtPath(image, []string{"delete"}) != nil {
 		t.Error("removed image delete command is still registered")
+	}
+	machine := commandAtPath(root, []string{"machine"})
+	if machine == nil || commandAtPath(machine, []string{"cp"}) == nil {
+		t.Error("machine cp command is missing")
 	}
 }
 
@@ -593,6 +597,8 @@ func TestHarnessGeneratesNestedCommandHelp(t *testing.T) {
 		{name: "stack down", args: []string{"stack", "down", "--help"}, want: []string{"vm stack down [options] [stack]", "--remove-orphans"}},
 		{name: "stack rm", args: []string{"stack", "rm", "--help"}, want: []string{"vm stack rm [options] <stack>", "--force"}},
 		{name: "shell", args: []string{"shell", "--help"}, want: []string{"vm shell <machine> [-- <command> [args...]]"}},
+		{name: "cp", args: []string{"cp", "--help"}, want: []string{"vm cp <source> <destination>"}},
+		{name: "machine cp", args: []string{"machine", "cp", "--help"}, want: []string{"vm machine cp <source> <destination>"}},
 		{name: "logs", args: []string{"logs", "--help"}, want: []string{"vm logs", "--follow"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
