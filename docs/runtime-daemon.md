@@ -115,9 +115,6 @@ semantics. A force request can supersede a graceful control wait for the same
 machine, then acquire the usual machine claim after bounded finalization; see
 [operation ordering](operations.md#machine-operations).
 
-For reproducible disconnect and force-control checks, see the
-[client-cancellation and force-control test plan](client-cancellation-test-plan.md).
-
 QEMU processes and network namespace anchors are detached direct processes;
 they do not run in per-resource systemd units. SQLite records each runtime's
 PID, procfs start time, and host boot ID. Runtime observation and teardown
