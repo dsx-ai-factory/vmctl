@@ -245,10 +245,14 @@ func (e *directoryError) Error() string { return e.problem }
 func (e *directoryError) Unwrap() error { return e.cause }
 
 func secureDirectory(raw string, expectedUID int) (string, string, error) {
+	return validateDirectory(raw, expectedUID, true, "debug directory")
+}
+
+func validateDirectory(raw string, expectedUID int, create bool, description string) (string, string, error) {
 	display := filepath.Clean(raw)
 	absolute, err := filepath.Abs(display)
 	if err != nil {
-		return "", "", &directoryError{problem: "debug directory path is invalid", cause: err}
+		return "", "", &directoryError{problem: description + " path is invalid", cause: err}
 	}
 	volume := filepath.VolumeName(absolute)
 	current := string(filepath.Separator)
@@ -262,38 +266,38 @@ func secureDirectory(raw string, expectedUID int) (string, string, error) {
 		}
 		current = filepath.Join(current, component)
 		info, statErr := os.Lstat(current)
-		if errors.Is(statErr, os.ErrNotExist) {
+		if create && errors.Is(statErr, os.ErrNotExist) {
 			mkdirErr := os.Mkdir(current, 0o700)
 			if mkdirErr != nil && !errors.Is(mkdirErr, os.ErrExist) {
-				return "", "", &directoryError{problem: "debug directory could not be created", cause: mkdirErr}
+				return "", "", &directoryError{problem: description + " could not be created", cause: mkdirErr}
 			}
 			if mkdirErr == nil {
 				if chmodErr := os.Chmod(current, 0o700); chmodErr != nil { // #nosec G302 -- directories require execute permission and 0700 is owner-only
-					return "", "", &directoryError{problem: "debug directory permissions could not be secured", cause: chmodErr}
+					return "", "", &directoryError{problem: description + " permissions could not be secured", cause: chmodErr}
 				}
 			}
 			info, statErr = os.Lstat(current)
 		}
 		if statErr != nil {
-			return "", "", &directoryError{problem: "debug directory cannot be inspected", cause: statErr}
+			return "", "", &directoryError{problem: description + " cannot be inspected", cause: statErr}
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return "", "", &directoryError{problem: "debug directory path contains a symbolic link"}
+			return "", "", &directoryError{problem: description + " path contains a symbolic link"}
 		}
 		if !info.IsDir() {
-			return "", "", &directoryError{problem: "debug directory path contains a non-directory"}
+			return "", "", &directoryError{problem: description + " path contains a non-directory"}
 		}
 	}
 	info, err := os.Lstat(absolute)
 	if err != nil {
-		return "", "", &directoryError{problem: "debug directory cannot be inspected", cause: err}
+		return "", "", &directoryError{problem: description + " cannot be inspected", cause: err}
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || int(stat.Uid) != expectedUID {
-		return "", "", &directoryError{problem: "debug directory is not owned by the current user"}
+		return "", "", &directoryError{problem: description + " is not owned by the current user"}
 	}
 	if info.Mode().Perm() != 0o700 {
-		return "", "", &directoryError{problem: "debug directory permissions are not 0700"}
+		return "", "", &directoryError{problem: description + " permissions are not 0700"}
 	}
 	return absolute, display, nil
 }

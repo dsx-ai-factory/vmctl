@@ -68,6 +68,7 @@ type Runtime struct {
 	VMDConfig  vmdconfig.VMDConfig
 	Machines   MachineService
 	Images     ImageService
+	System     SystemService
 	Networks   NetworkService
 	Volumes    VolumeService
 	Pairing    PairingService

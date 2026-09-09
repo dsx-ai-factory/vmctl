@@ -3,13 +3,15 @@ SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All 
 SPDX-License-Identifier: Apache-2.0
 -->
 
-# Failed subcommand debug logs
+# Image-build failures and subcommand debug logs
 
 `vm image build` preserves a failure bundle by default, including failures
 during recipe inspection or parent resolution before Packer starts. The
-ordinary diagnostic identifies the failing phase and prints a `failure bundle:`
-path under `<state-directory>/failures/image-build/`. The path is added only
-after the owner-only file and its containing directory have been synced.
+ordinary diagnostic identifies the failing phase, includes the command when a
+subprocess ran, and prints a `failure bundle:` path under
+`<state-directory>/failures/image-build/`. Open
+that file to inspect the captured output and error details. If saving the bundle
+fails, the diagnostic reports the save error instead of a bundle path.
 
 Each bundle retains up to 4 MiB of subprocess transcript and 64 KiB of failure
 diagnostic, plus bounded metadata. Large transcripts preserve their beginning
@@ -25,8 +27,36 @@ collect guest files or preserve the builder VM. Unknown credentials printed by
 tools can still appear, so review a bundle before sharing it. Bundle files use
 `0600` permissions and their directory uses `0700`.
 
-Use the [image-build failure test plan](image-build-failure-test-plan.md)
-to reproduce nested errors, preflight failures, and bundle retention.
+## Clean up saved failures and unused images
+
+Let image builds, imports, and exports finish before pruning.
+
+Remove saved image-build failure bundles and unused, non-current image versions:
+
+```sh
+vm system prune
+```
+
+Add `-a` or `--all` to also remove unused current image versions and their tags:
+
+```sh
+vm system prune -a
+```
+
+Both commands delete eligible files immediately and report the number of image
+versions and failure bundles removed. Images used by any machine, including a
+stopped machine, and required backing disk layers are preserved. Machines, networks,
+and volumes are preserved too.
+
+Cleanup applies only to the selected state directory. To choose one explicitly:
+
+```sh
+vm --state-dir /path/to/state system prune -a
+```
+
+Copy any failure bundles you want to keep outside the state directory before
+pruning. Optional literal logs configured with `VM_SUBCOMMAND_DEBUG_DIR` have
+separate retention; remove those files yourself when they are no longer needed.
 
 ## Optional literal subcommand records
 

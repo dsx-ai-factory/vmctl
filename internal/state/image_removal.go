@@ -109,6 +109,12 @@ func (s *Store) PruneImages(ctx context.Context) ([]domain.Image, error) {
 // InspectImagePrune returns the exact unused non-current versions a prune
 // would remove without mutating the catalog.
 func (s *Store) InspectImagePrune(ctx context.Context) ([]domain.Image, error) {
+	return s.InspectUnusedImagePrune(ctx, false)
+}
+
+// InspectUnusedImagePrune returns the exact unused versions a prune would
+// remove. When all is true, current tags do not protect unused versions.
+func (s *Store) InspectUnusedImagePrune(ctx context.Context, all bool) ([]domain.Image, error) {
 	return readStore(ctx, s, func(runner sqlRunner) ([]domain.Image, error) {
 		images, err := listImages(ctx, runner)
 		if err != nil {
@@ -118,13 +124,19 @@ func (s *Store) InspectImagePrune(ctx context.Context) ([]domain.Image, error) {
 		if err != nil {
 			return nil, err
 		}
-		return prunableImages(images, machines), nil
+		return prunableImages(images, machines, all), nil
 	})
 }
 
 // PruneImagesIf repeats candidate inspection inside the write transaction and
 // invokes check before deleting any version.
 func (s *Store) PruneImagesIf(ctx context.Context, check func([]domain.Image) error) ([]domain.Image, error) {
+	return s.PruneUnusedImagesIf(ctx, false, check)
+}
+
+// PruneUnusedImagesIf rechecks candidates inside the write transaction before
+// removing their tags and versions. Machine references always protect versions.
+func (s *Store) PruneUnusedImagesIf(ctx context.Context, all bool, check func([]domain.Image) error) ([]domain.Image, error) {
 	var removed []domain.Image
 	err := s.write(ctx, "prune image state", func(conn *sql.Conn) error {
 		images, err := listImages(ctx, conn)
@@ -135,13 +147,18 @@ func (s *Store) PruneImagesIf(ctx context.Context, check func([]domain.Image) er
 		if err != nil {
 			return err
 		}
-		removed = prunableImages(images, machines)
+		removed = prunableImages(images, machines, all)
 		if check != nil {
 			if err := check(removed); err != nil {
 				return err
 			}
 		}
 		for _, image := range removed {
+			if all {
+				if _, err := conn.ExecContext(ctx, `DELETE FROM image_tags WHERE version_id = ?`, image.ID); err != nil {
+					return fmt.Errorf("untag pruned image %q: %w", image.Tag, err)
+				}
+			}
 			if _, err := conn.ExecContext(ctx, `DELETE FROM image_versions WHERE id = ?`, image.ID); err != nil {
 				return fmt.Errorf("prune image %q: %w", image.Tag, err)
 			}
@@ -197,7 +214,7 @@ func imageInUseDiagnostic(target string, blockers []identifier.Candidate) error 
 	return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "image cannot be removed while machines use it", Fields: []diagnostic.Field{{Label: "requested image", Value: target}, {Label: "dependent machines", Lines: lines}}, Hint: fmt.Sprintf("remove the machines first, or use 'vm rmi --force %s'", target), Cause: cause}
 }
 
-func prunableImages(images []domain.Image, machines []domain.Machine) []domain.Image {
+func prunableImages(images []domain.Image, machines []domain.Machine, all bool) []domain.Image {
 	usedVersions := make(map[string]struct{}, len(machines))
 	for _, machine := range machines {
 		if machine.BackingImageID != "" {
@@ -206,7 +223,7 @@ func prunableImages(images []domain.Image, machines []domain.Machine) []domain.I
 	}
 	var result []domain.Image
 	for _, image := range images {
-		if image.Current {
+		if image.Current && !all {
 			continue
 		}
 		if _, used := usedVersions[image.ID]; used {

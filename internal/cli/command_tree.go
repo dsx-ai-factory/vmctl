@@ -453,6 +453,7 @@ func (c *CLI) rootCommands() []*urfavecli.Command {
 		c.daemonActions(c.imageLogoutCommand()),
 		c.daemonActions(c.imageRemoveCommand("rmi")),
 		c.daemonActions(c.imageCommand()),
+		c.daemonActions(c.systemCommand()),
 		c.daemonActions(c.networkCommand()),
 		c.daemonActions(c.volumeCommand()),
 		c.stackCommand(),
