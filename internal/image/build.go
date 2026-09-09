@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/nvidia-dev/vmctl/internal/buildinput"
+	"github.com/nvidia-dev/vmctl/internal/commandlog"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
@@ -29,10 +30,16 @@ type BuildRequest struct {
 	NoCache   bool
 }
 
-func (s ImageService) Build(ctx context.Context, request BuildRequest) (domain.Image, error) {
+func (s ImageService) Build(ctx context.Context, request BuildRequest) (_ domain.Image, returnErr error) {
 	if s.Store == nil {
 		return domain.Image{}, invalidOperation("image store is unavailable")
 	}
+	secrets := make([]string, 0, len(request.Arguments))
+	for _, value := range request.Arguments {
+		secrets = append(secrets, value)
+	}
+	ctx, bundle := commandlog.BeginFailureBundle(ctx, filepath.Join(s.Store.Dir(), "failures", "image-build"), "image build", secrets)
+	defer func() { returnErr = bundle.Finish(returnErr) }()
 	if s.Builder == nil {
 		return domain.Image{}, invalidOperation("image builder is unavailable")
 	}
@@ -52,6 +59,7 @@ func (s ImageService) Build(ctx context.Context, request BuildRequest) (domain.I
 	parentDeclaredByRecipe := false
 	var recipe domain.ImageRecipe
 	if inspector, ok := s.Builder.(RecipeInspector); ok {
+		commandlog.SetFailurePhase(ctx, "inspect recipe")
 		inspected, err := inspector.Inspect(ctx, request.Directory, request.Arguments)
 		if err != nil {
 			return domain.Image{}, err
@@ -66,6 +74,7 @@ func (s ImageService) Build(ctx context.Context, request BuildRequest) (domain.I
 		}
 	}
 	var parent *domain.Image
+	commandlog.SetFailurePhase(ctx, "resolve parent")
 	if parentReference != "" {
 		resolved, err := s.Store.ResolveImage(ctx, parentReference)
 		if err != nil {
@@ -97,6 +106,7 @@ func (s ImageService) Build(ctx context.Context, request BuildRequest) (domain.I
 		}
 		parent = &resolved
 	}
+	commandlog.SetFailurePhase(ctx, "prepare SSH identity")
 	sshIdentity, err := s.ensureIdentity(ctx, filepath.Join(s.Store.Dir(), "ssh"))
 	if err != nil {
 		return domain.Image{}, err
@@ -106,6 +116,7 @@ func (s ImageService) Build(ctx context.Context, request BuildRequest) (domain.I
 	variables["vm_ssh_private_key_file"] = sshIdentity.PrivateKeyPath
 	cacheArguments := cloneBuildArguments(request.Arguments)
 	cacheArguments["vm_ssh_authorized_key"] = variables["vm_ssh_authorized_key"]
+	commandlog.SetFailurePhase(ctx, "calculate build inputs")
 	buildMetadata, err := buildinput.Calculate(ctx, buildinput.Request{
 		Sources: []buildinput.Source{{
 			Kind: "file", Root: request.Directory, Path: request.Directory,
@@ -119,6 +130,7 @@ func (s ImageService) Build(ctx context.Context, request BuildRequest) (domain.I
 			Fields: []diagnostic.Field{{Label: "build directory", Value: request.Directory}}, Cause: err,
 		}
 	}
+	commandlog.SetFailurePhase(ctx, "check build cache")
 	if !request.NoCache {
 		cached, resolveErr := s.Store.ResolveImage(ctx, request.Tag)
 		if resolveErr == nil && cached.Managed && cached.BuildInput != nil && cached.BuildInput.Hash == buildMetadata.Hash {
@@ -135,6 +147,7 @@ func (s ImageService) Build(ctx context.Context, request BuildRequest) (domain.I
 			return domain.Image{}, resolveErr
 		}
 	}
+	commandlog.SetFailurePhase(ctx, "prepare build")
 	if err := s.Store.CheckImageBuild(ctx, request.Tag); err != nil {
 		return domain.Image{}, err
 	}
@@ -148,10 +161,12 @@ func (s ImageService) Build(ctx context.Context, request BuildRequest) (domain.I
 	if err := s.Store.CheckImageBuild(ctx, request.Tag); err != nil {
 		return domain.Image{}, err
 	}
+	commandlog.SetFailurePhase(ctx, "build image")
 	image, err := s.Builder.Build(ctx, request.Directory, variables, parent, recipe)
 	if err != nil {
 		return domain.Image{}, err
 	}
+	commandlog.SetFailurePhase(ctx, "validate built image")
 	if parent == nil && image.ParentHash != "" {
 		return domain.Image{}, &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "image builder returned an unexpected parent reference", Fields: []diagnostic.Field{{Label: "parent hash", Value: image.ParentHash}}}
 	}
@@ -163,6 +178,7 @@ func (s ImageService) Build(ctx context.Context, request BuildRequest) (domain.I
 	}
 	image.ID, image.Tag, image.CreatedAt = id, request.Tag, createdAt
 	image.BuildInput = &buildMetadata
+	commandlog.SetFailurePhase(ctx, "publish image")
 	return s.Store.PublishImage(ctx, image)
 }
 

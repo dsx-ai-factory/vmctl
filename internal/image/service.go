@@ -47,8 +47,8 @@ type Store interface {
 	PruneImageArtifacts(context.Context) ([]domain.Image, error)
 	InspectImageRemoval(context.Context, string) ([]domain.Image, []identifier.Candidate, error)
 	RemoveImageIf(context.Context, string, func([]domain.Image, []identifier.Candidate) error) ([]domain.Image, error)
-	InspectImagePrune(context.Context) ([]domain.Image, error)
-	PruneImagesIf(context.Context, func([]domain.Image) error) ([]domain.Image, error)
+	InspectUnusedImagePrune(context.Context, bool) ([]domain.Image, error)
+	PruneUnusedImagesIf(context.Context, bool, func([]domain.Image) error) ([]domain.Image, error)
 }
 
 type Builder interface {
@@ -223,18 +223,24 @@ func (s ImageService) Delete(ctx context.Context, request DeletionRequest) ([]do
 }
 
 func (s ImageService) Prune(ctx context.Context) ([]domain.Image, error) {
+	return s.PruneUnused(ctx, false)
+}
+
+// PruneUnused removes unused versions and their unreferenced artifacts. With
+// all enabled, unused current versions are also eligible for removal.
+func (s ImageService) PruneUnused(ctx context.Context, all bool) ([]domain.Image, error) {
 	if s.Store == nil {
 		return nil, invalidOperation("image store is unavailable")
 	}
 	if s.remove == nil || s.removeAll == nil {
 		return nil, invalidOperation("image artifact cleanup is unavailable")
 	}
-	images, err := s.Store.InspectImagePrune(ctx)
+	images, err := s.Store.InspectUnusedImagePrune(ctx, all)
 	if err != nil {
 		return nil, err
 	}
 	snapshot := snapshotImages(images)
-	removed, err := s.Store.PruneImagesIf(ctx, func(current []domain.Image) error {
+	removed, err := s.Store.PruneUnusedImagesIf(ctx, all, func(current []domain.Image) error {
 		if !reflect.DeepEqual(snapshotImages(current), snapshot) {
 			return staleOperation("unused versions", "prunable image versions changed")
 		}
@@ -244,7 +250,7 @@ func (s ImageService) Prune(ctx context.Context) ([]domain.Image, error) {
 		return nil, err
 	}
 	if err := s.removeArtifacts(ctx, removed, true); err != nil {
-		return nil, err
+		return removed, err
 	}
 	return removed, nil
 }

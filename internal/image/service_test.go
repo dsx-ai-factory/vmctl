@@ -204,9 +204,9 @@ func TestImageServiceRejectsCompetingRecipeAndCommandParents(t *testing.T) {
 	}}
 	service := NewImageService(store, nil, builder)
 	_, err := service.Build(t.Context(), BuildRequest{Tag: "app", Directory: "/build/context", Parent: "other/base"})
-	want := "image parent is declared twice\n  recipe parent: library/base\n  command-line parent: other/base\n  hint: remove '--from' or remove local.vm_from from Image.pkr.hcl"
-	if err == nil || err.Error() != want {
-		t.Fatalf("Build error = %q, want %q", err, want)
+	want := "image parent is declared twice\n  recipe parent: library/base\n  command-line parent: other/base\n  phase: inspect recipe\n  failure bundle: <failure-bundle>\n  hint: remove '--from' or remove local.vm_from from Image.pkr.hcl"
+	if got := normalizedImageBuildFailure(t, err, "inspect recipe"); got != want {
+		t.Fatalf("Build error = %q, want %q", got, want)
 	}
 }
 
@@ -218,9 +218,9 @@ func TestImageServiceExplainsMissingRecipeParentWithoutBuildingIt(t *testing.T) 
 	}}
 	service := NewImageService(store, nil, builder)
 	_, err := service.Build(t.Context(), BuildRequest{Tag: "app", Directory: "/build/context"})
-	want := "image recipe parent is unavailable\n  child image: app\n  parent image: library/base\n  hint: build or pull the parent into this local image catalog, then retry"
-	if err == nil || err.Error() != want || !errors.Is(err, identifier.ErrNotFound) {
-		t.Fatalf("Build error = %q, want %q", err, want)
+	want := "image recipe parent is unavailable\n  child image: app\n  parent image: library/base\n  phase: resolve parent\n  failure bundle: <failure-bundle>\n  hint: build or pull the parent into this local image catalog, then retry"
+	if got := normalizedImageBuildFailure(t, err, "resolve parent"); got != want || !errors.Is(err, identifier.ErrNotFound) {
+		t.Fatalf("Build error = %q, want %q wrapping not found", got, want)
 	}
 }
 
@@ -301,9 +301,11 @@ func TestImageServiceRejectsUnmanagedLayerParent(t *testing.T) {
 	want := "layered image parent must be managed by vm\n" +
 		"  parent image: legacy\n" +
 		"  artifact: " + path + "\n" +
+		"  phase: resolve parent\n" +
+		"  failure bundle: <failure-bundle>\n" +
 		"  hint: import or rebuild the parent image before using '--from'"
-	if err == nil || err.Error() != want {
-		t.Fatalf("Build error = %q, want %q", err, want)
+	if got := normalizedImageBuildFailure(t, err, "resolve parent"); got != want {
+		t.Fatalf("Build error = %q, want %q", got, want)
 	}
 }
 
@@ -330,9 +332,11 @@ func TestImageServiceRejectsIdentityOneLayerParent(t *testing.T) {
 	want := "layered image parent uses a legacy local identity\n" +
 		"  parent image: legacy\n" +
 		"  identity version: 1\n" +
+		"  phase: resolve parent\n" +
+		"  failure bundle: <failure-bundle>\n" +
 		"  hint: rebuild the parent image before using '--from'"
-	if err == nil || err.Error() != want {
-		t.Fatalf("Build error = %q, want %q", err, want)
+	if got := normalizedImageBuildFailure(t, err, "resolve parent"); got != want {
+		t.Fatalf("Build error = %q, want %q", got, want)
 	}
 }
 
@@ -360,9 +364,9 @@ func TestImageServiceRejectsLegacyDependencyIntroducedDuringBuild(t *testing.T) 
 	service.now = func() time.Time { return time.Date(2026, 8, 18, 0, 0, 0, 0, time.UTC) }
 
 	_, err := service.Build(t.Context(), BuildRequest{Tag: "new/base", Directory: buildDirectory})
-	want := fmt.Sprintf("image cannot be built while a machine uses a legacy image\n  requested image: new/base\n  dependent machine: late-node\n  legacy image: legacy/base\n  legacy version: %d\n  legacy artifact: %s\n  hint: destroy the machine before building the image", legacy.Version, legacy.DiskPath)
-	if err == nil || err.Error() != want {
-		t.Fatalf("Build() error = %q, want %q", err, want)
+	want := fmt.Sprintf("image cannot be built while a machine uses a legacy image\n  requested image: new/base\n  dependent machine: late-node\n  legacy image: legacy/base\n  legacy version: %d\n  legacy artifact: %s\n  phase: publish image\n  failure bundle: <failure-bundle>\n  hint: destroy the machine before building the image", legacy.Version, legacy.DiskPath)
+	if got := normalizedImageBuildFailure(t, err, "publish image"); got != want {
+		t.Fatalf("Build() error = %q, want %q", got, want)
 	}
 	images, listErr := store.ListImages(t.Context())
 	if listErr != nil {

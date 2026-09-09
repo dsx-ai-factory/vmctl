@@ -63,7 +63,7 @@ gates are tracked in project issues.
   compensation, retry, and observation rules.
 - [Error handling](error-handling.md) and
   [subcommand debug logs](subcommand-debug-logs.md) define user-facing
-  diagnostics and sensitive failure artifacts.
+  diagnostics, sensitive failure artifacts, and cleanup with `vm system prune`.
 - [Testing](testing.md) defines test layers and required verification.
 - The root [release process](../RELEASE.md) defines reproducible archives,
   provenance attestations, and the exact core release gate.
