@@ -8,6 +8,10 @@ package recoverymatrix
 import (
 	"context"
 	"errors"
+	"flag"
+	"strconv"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,8 +21,12 @@ import (
 type testFixture struct{ state int }
 
 func TestExerciseDiscoversAndChecksRecoveryActions(t *testing.T) {
+	var fixtures atomic.Int32
 	Exercise(t, Scenario[*testFixture]{
-		New: func(*testing.T) *testFixture { return &testFixture{} },
+		New: func(*testing.T) *testFixture {
+			fixtures.Add(1)
+			return &testFixture{}
+		},
 		Run: func(ctx context.Context, fixture *testFixture) error {
 			if fixture.state == 0 {
 				err := action.Do(ctx, "publish test state", func() error {
@@ -45,6 +53,61 @@ func TestExerciseDiscoversAndChecksRecoveryActions(t *testing.T) {
 			}
 		},
 		WantPlan: []string{"publish test state", "commit test state"},
+	})
+	if got := fixtures.Load(); got != 9 {
+		t.Fatalf("recovery fixtures = %d, want 9 across baseline and both discovery depths", got)
+	}
+}
+
+func TestExerciseRunsCasesAtTheSameDepthInParallel(t *testing.T) {
+	configured, err := strconv.Atoi(flag.Lookup("test.parallel").Value.String())
+	if err != nil {
+		t.Fatalf("parse test.parallel: %v", err)
+	}
+	if configured < 2 {
+		t.Skip("test.parallel disables concurrent subtests")
+	}
+
+	type parallelFixture struct {
+		baseline bool
+		state    int
+	}
+	var created atomic.Int32
+	var active atomic.Int32
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	Exercise(t, Scenario[*parallelFixture]{
+		New: func(*testing.T) *parallelFixture {
+			return &parallelFixture{baseline: created.Add(1) == 1}
+		},
+		AttemptTimeout: 2 * time.Second,
+		Run: func(ctx context.Context, fixture *parallelFixture) error {
+			if !fixture.baseline {
+				if active.Add(1) == 2 {
+					releaseOnce.Do(func() { close(release) })
+				}
+				defer active.Add(-1)
+				select {
+				case <-release:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			return action.Do(ctx, "set parallel test state", func() error {
+				fixture.state = 1
+				return nil
+			})
+		},
+		Recover: func(_ context.Context, fixture *parallelFixture) error {
+			fixture.state = 1
+			return nil
+		},
+		Verify: func(t *testing.T, fixture *parallelFixture) {
+			if fixture.state != 1 {
+				t.Fatalf("state = %d, want 1", fixture.state)
+			}
+		},
+		WantPlan: []string{"set parallel test state"},
 	})
 }
 
