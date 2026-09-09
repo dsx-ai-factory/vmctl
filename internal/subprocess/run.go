@@ -48,9 +48,6 @@ type Spec struct {
 	Stdin       io.Reader
 	Stdout      io.Writer
 	Stderr      io.Writer
-	// CaptureOutput includes stdout in the bounded failure detail even when no
-	// debug directory is configured. Use only for non-interactive tool output.
-	CaptureOutput bool
 }
 
 // Failure preserves the subprocess error and any independent debug-log write
@@ -128,7 +125,6 @@ func execute(ctx context.Context, spec Spec, returnOutput bool) ([]byte, error) 
 		debugDirectory, _ = lookupEnvironment(baseEnvironment, DebugDirectoryEnvironment)
 	}
 	captureDebug := debugDirectory != ""
-	bundle := failureBundleFromContext(ctx)
 	if spec.Directory == "" {
 		if directory, ok := invocation.Directory(ctx); ok {
 			spec.Directory = directory
@@ -148,30 +144,25 @@ func execute(ctx context.Context, spec Spec, returnOutput bool) ([]byte, error) 
 		}
 		command.Env = append(baseEnvironment, spec.Environment...)
 	}
-	if bundle != nil {
-		bundle.addEnvironment(command.Environ())
-	}
 
 	var stdout bytes.Buffer
 	combined := newLockedBuffer(maximumCapturedOutput)
 	stdoutWriters := make([]io.Writer, 0, 3)
-	// Capture before forwarding: a disconnected client must not prevent the
-	// last available output from reaching the failure record.
-	if captureDebug || spec.CaptureOutput || bundle != nil {
-		stdoutWriters = append(stdoutWriters, combined)
+	if spec.Stdout != nil {
+		stdoutWriters = append(stdoutWriters, forwardingWriter{output: spec.Stdout, failed: cancelCommand})
 	}
 	if returnOutput {
 		stdoutWriters = append(stdoutWriters, &stdout)
 	}
-	if spec.Stdout != nil {
-		stdoutWriters = append(stdoutWriters, forwardingWriter{output: spec.Stdout, failed: cancelCommand})
+	if captureDebug {
+		stdoutWriters = append(stdoutWriters, combined)
 	}
 
 	stderrWriters := make([]io.Writer, 0, 2)
-	stderrWriters = append(stderrWriters, combined)
 	if spec.Stderr != nil {
 		stderrWriters = append(stderrWriters, forwardingWriter{output: spec.Stderr, failed: cancelCommand})
 	}
+	stderrWriters = append(stderrWriters, combined)
 
 	started := time.Now().UTC()
 	processErr := runWithOwnedOutput(command, joinedWriter(stdoutWriters), joinedWriter(stderrWriters), cancelCommand)
@@ -185,9 +176,6 @@ func execute(ctx context.Context, spec Spec, returnOutput bool) ([]byte, error) 
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil && !errors.Is(err, ctxErr) {
 		err = errors.Join(err, ctxErr)
-	}
-	if bundle != nil {
-		bundle.record(spec, started, finished, command.ProcessState, combined.Snapshot(), err)
 	}
 	if err == nil {
 		return stdout.Bytes(), nil

@@ -162,34 +162,6 @@ func TestPackerMapsMissingToolDiagnostic(t *testing.T) {
 	}
 }
 
-func TestPackerCommandDiagnosticIncludesPhaseAndCommand(t *testing.T) {
-	for _, test := range []struct {
-		stage   toolpacker.Stage
-		args    []string
-		summary string
-	}{
-		{toolpacker.StageInspect, []string{"inspect", "-machine-readable", Entrypoint}, "image recipe inspection failed"},
-		{toolpacker.StageInitialize, []string{"init", Entrypoint}, "image builder initialization failed"},
-		{toolpacker.StageBuild, []string{"build", "-machine-readable", "-force", Entrypoint}, "image build failed"},
-	} {
-		t.Run(string(test.stage), func(t *testing.T) {
-			cause := errors.New("exit status 1")
-			err := packerFailure("/build", &toolpacker.CommandError{
-				Stage: test.stage, Executable: "packer", Arguments: test.args, Cause: cause,
-			})
-			want := test.summary + "\n" +
-				"  build directory: /build\n" +
-				"  builder: packer\n" +
-				"  phase: " + string(test.stage) + "\n" +
-				"  failing command: packer " + strings.Join(test.args, " ") + "\n" +
-				"  system error: " + string(test.stage) + " with packer: exit status 1"
-			if err.Error() != want || !errors.Is(err, cause) {
-				t.Fatalf("error = %q, want %q with originating cause", err, want)
-			}
-		})
-	}
-}
-
 func TestPackerMapsInvalidRecipeMetadataDiagnostic(t *testing.T) {
 	cause := errors.New("invalid local value")
 	err := packerFailure("/build", &toolpacker.RecipeError{

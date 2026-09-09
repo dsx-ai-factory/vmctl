@@ -3,19 +3,19 @@ SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All 
 SPDX-License-Identifier: Apache-2.0
 -->
 
-# Reproduce client cancellation and image-build failures
+# Reproduce client cancellation and force preemption
 
 Use this guide to verify that foreground work ends when its client disappears,
-force control interrupts a graceful wait, and failed image builds retain useful
-diagnostics. Run it on a dedicated Linux test host with the candidate `vm`
-installed in `PATH` and its matching user daemon running. The host can be a
-physical machine or a VM; the way you access it does not affect these checks.
+and force control interrupts a graceful wait. Run it on a dedicated Linux test
+host with the candidate `vm` installed in `PATH` and its matching user daemon
+running. The host can be a physical machine or a VM; the way you access it does
+not affect these checks.
 
 ## Prerequisites and candidate verification
 
 Prepare the host using the [installation instructions](../README.md#development),
 [host requirements](host-setup.md), and [user daemon setup](runtime-daemon.md).
-The reproductions require Bash, Python 3, ripgrep, standard Linux command-line
+The reproductions require Bash, ripgrep, standard Linux command-line
 tools, and the image-build dependencies checked by `vm doctor`. Source-level
 regression tests also require the repository's Go toolchain.
 
@@ -44,7 +44,7 @@ The two checksums must match. Resolve a failed doctor check or client/daemon
 mismatch before continuing. All stateful commands below use that matching
 installed client through `PATH` and a dedicated test state directory.
 
-For a baseline comparison, run the failure and disconnect checks against the
+For a baseline comparison, run the disconnect and force-control checks against the
 previous version in a separate test environment. Save its version, client
 output, worker process observations, and daemon journal, then compare those
 results with the candidate run.
@@ -56,36 +56,32 @@ cd "$cancel_repo"
 go test -race \
   ./internal/vmd ./internal/app ./internal/cli ./internal/lifecycle \
   ./internal/state ./internal/stack ./internal/build \
-  ./internal/clients/packer ./internal/subprocess ./internal/image \
-  ./internal/clients/scp/... ./internal/machinecopy ./internal/host ./internal/hostcheck
+  ./internal/clients/packer ./internal/subprocess ./internal/image
 go test -p 2 -timeout 15m -tags recoverytest \
-  ./internal/lifecycle ./internal/app ./internal/cli \
-  ./internal/clients/scp/... ./internal/recoverymatrix
+  ./internal/lifecycle ./internal/app ./internal/cli
 ```
 
 Both commands must pass. In particular, the tests cover disconnects while
 registering state, waiting for state access, and writing to a blocked output
-pipe; busy log following; canceled stack creation and bounded cleanup; scoped
-Packer output; and force control during a graceful restart. The lifecycle
-tests also assert that a canceled foreground restart is not resumed during
-reconciliation, while acknowledged daemon-owned restart intent is preserved.
-The copy tests preserve both transfer directions, path handling, SCP exit
-status, and retry behavior after cancellation.
+pipe; busy log following; canceled stack creation and bounded cleanup; subprocess
+groups whose leader has exited; and force control during a graceful restart.
+The lifecycle tests also assert that a canceled foreground restart is not resumed
+during reconciliation, while acknowledged daemon-owned restart intent is preserved.
 
-## Reproduce a useful build failure without starting a guest
+## Disconnect a build client and check its subprocesses
 
-These recipes use the same built-in file source and shell-local
-post-processor pattern as the integration fixtures. They deliberately fail
-before image publication and do not invoke a hypervisor or disk tool.
+This recipe uses the built-in file source and shell-local post-processor pattern
+from the integration fixtures. It records its shell and child process IDs before
+waiting, so the PID files establish that the client is disconnected during work.
+It requires no guest, hypervisor, or disk tool.
 
 ```sh
 umask 077
 cancel_work=$(mktemp -d "$HOME/vmctl-cancellation.XXXXXX")
 cancel_state="$cancel_work/state"
-unset VM_SUBCOMMAND_DEBUG_DIR
-mkdir -p "$cancel_work/fail/output" "$cancel_work/preflight"
+mkdir -p "$cancel_work/disconnect/output"
 
-cat > "$cancel_work/fail/Image.pkr.hcl" <<'HCL'
+cat > "$cancel_work/disconnect/Image.pkr.hcl" <<'HCL'
 packer {
   required_version = ">= 1.14.0"
 }
@@ -97,85 +93,24 @@ variable "vm_ssh_private_key_file" {
   type      = string
   sensitive = true
 }
-source "file" "failure" {
+source "file" "disconnect" {
   content = "cancellation test seed\n"
   target  = "output/seed"
 }
 build {
-  sources = ["source.file.failure"]
+  sources = ["source.file.disconnect"]
   post-processors {
     post-processor "shell-local" {
       inline = [
-        "printf 'VMCTL_EXPECTED_BUILD_FAILURE: nested command stderr\\n' >&2",
-        "exit 42"
+        "echo $$ > output/worker.pid",
+        "sleep 600 &",
+        "echo $! > output/child.pid",
+        "wait"
       ]
     }
   }
 }
 HCL
-
-if vm --state-dir "$cancel_state" image build --no-cache \
-  -t cancellation/failure "$cancel_work/fail" \
-  > "$cancel_work/build.stdout" 2> "$cancel_work/build.stderr"; then
-  printf 'FAIL: the fixture unexpectedly succeeded\n' >&2
-else
-  printf 'Expected build failure, exit %s\n' "$?"
-fi
-cat "$cancel_work/build.stdout" "$cancel_work/build.stderr"
-rg 'VMCTL_EXPECTED_BUILD_FAILURE' "$cancel_work/build.stdout" "$cancel_work/build.stderr"
-rg 'phase:|failing command:|failure bundle:' "$cancel_work/build.stderr"
-find "$cancel_state/failures/image-build" -maxdepth 1 -type f -name '*.log' -print
-```
-
-Expect the nested error text in the client output, followed by one terminal
-structured diagnostic identifying the build phase, failing Packer command,
-and an existing failure-bundle path. The bundle must contain the failing
-command and nested output even though the debug environment variable is
-unset. The recipe's exit 42 need not equal the CLI's exit status: Packer and
-the CLI have their own exit-code contracts.
-
-Exercise a failure before any subprocess by using the empty recipe directory:
-
-```sh
-if vm --state-dir "$cancel_state" image build \
-  -t cancellation/preflight "$cancel_work/preflight" \
-  > "$cancel_work/preflight.stdout" 2> "$cancel_work/preflight.stderr"; then
-  printf 'FAIL: missing Image.pkr.hcl unexpectedly succeeded\n' >&2
-else
-  printf 'Expected preflight failure, exit %s\n' "$?"
-fi
-cat "$cancel_work/preflight.stderr"
-vm --state-dir "$cancel_state" image list
-```
-
-Expect a missing-entrypoint diagnostic and an existing failure-bundle path.
-Neither failed tag should be published. Invalid command-line syntax rejected
-before application dispatch is outside the image-build bundle boundary.
-
-## Disconnect a build client and check its subprocesses
-
-Create a second recipe that records its shell and child process IDs before
-waiting. Its ready marker establishes that cancellation happens during work.
-
-```sh
-mkdir -p "$cancel_work/disconnect/output"
-cp "$cancel_work/fail/Image.pkr.hcl" "$cancel_work/disconnect/Image.pkr.hcl"
-python3 - "$cancel_work/disconnect/Image.pkr.hcl" <<'PY'
-from pathlib import Path
-import sys
-p = Path(sys.argv[1])
-text = p.read_text()
-start = text.index("      inline = [")
-end = text.index("      ]", start) + len("      ]")
-text = text[:start] + '''      inline = [
-        "echo $$ > output/worker.pid",
-        "sleep 600 &",
-        "echo $! > output/child.pid",
-        "echo VMCTL_DISCONNECT_READY >&2",
-        "wait"
-      ]''' + text[end:]
-p.write_text(text)
-PY
 
 rm -f -- "$cancel_work/disconnect/output/worker.pid" "$cancel_work/disconnect/output/child.pid"
 vm --state-dir "$cancel_state" image build --no-cache \
@@ -202,44 +137,17 @@ fi
 sleep 2
 ps -o pid,ppid,stat,args -p "$cancel_worker_pid,$cancel_child_pid"
 timeout 10s vm --state-dir "$cancel_state" image list
-find "$cancel_state/failures/image-build" -maxdepth 1 -type f -name '*.log' -print
-rg -n 'VMCTL_DISCONNECT_READY|canceled|killed|signal' "$cancel_state/failures/image-build"
 ```
 
 Expect both recorded workers to terminate promptly; `ps` normally prints only
 its header and exits nonzero once they are gone. A briefly visible `Z` is a
 terminated process awaiting reaping, not running work. A live shell or sleep
 remaining after the cancellation deadline is a failure. The daemon must
-remain responsive, and the canceled tag must not be published. The failure
-bundle remains discoverable even though its original client is gone.
+remain responsive, and the canceled tag must not be published.
 
 Stdin was `/dev/null` throughout this case: ordinary stdin EOF must not cancel
 the request before the client disconnects. Repeat the case with fresh PID
 files to check that workers do not accumulate.
-
-## Check failure retention
-
-```sh
-for attempt in $(seq 1 12); do
-  if vm --state-dir "$cancel_state" image build \
-    -t cancellation/preflight "$cancel_work/preflight" \
-    > /dev/null 2> "$cancel_work/retention.stderr"; then
-    printf 'FAIL: preflight fixture unexpectedly succeeded\n' >&2
-    break
-  fi
-done
-find "$cancel_state/failures/image-build" -maxdepth 1 -type f -name '*.log' | wc -l
-stat -c '%a %n' "$cancel_state/failures/image-build"
-find "$cancel_state/failures/image-build" -maxdepth 1 -type f -name '*.log' \
-  -exec stat -c '%a %s %n' {} +
-```
-
-Expect ten retained bundle logs, a `0700` directory, and `0600` files. Each
-bundle keeps at most 4 MiB of transcript plus bounded metadata and diagnostic
-text; truncation retains the beginning and end with omitted-byte counts.
-Oversized-output behavior and output-writer failures are also covered by the
-subprocess regression tests. Capture a bundle needed for review before
-running further failures that could rotate it out.
 
 ## Optional guest checks
 
@@ -272,20 +180,6 @@ vm --state-dir "$cancel_state" shell cancellation-node -- true
 
 The root image registers readiness only. The supported machine-level probe
 override above adds the SSH health check used by this plan.
-
-Optionally verify `vm cp` with a unique file copied to
-the guest and back. Both transfers must succeed, and `cmp` must exit zero:
-
-```sh
-cancel_copy_name="${cancel_work##*/}-copy.txt"
-printf 'vmctl copy acceptance: %s\n' "$cancel_copy_name" > "$cancel_work/$cancel_copy_name"
-vm --state-dir "$cancel_state" cp "$cancel_work/$cancel_copy_name" \
-  "cancellation-node:/tmp/$cancel_copy_name"
-vm --state-dir "$cancel_state" cp "cancellation-node:/tmp/$cancel_copy_name" \
-  "$cancel_work/copy-returned.txt"
-cmp "$cancel_work/$cancel_copy_name" "$cancel_work/copy-returned.txt"
-vm --state-dir "$cancel_state" shell cancellation-node -- rm -- "/tmp/$cancel_copy_name"
-```
 
 Disconnect log followers repeatedly, leaving the guest running:
 
@@ -429,11 +323,11 @@ If the optional guest was created, remove it first:
 vm --state-dir "$cancel_state" rm --force cancellation-node
 ```
 
-Save the failure bundles before removing the test state. Select only the
-registration whose path matches the generated test directory:
+Save the daemon journal and remove only the state registration whose path
+matches the generated test directory:
 
 ```sh
-cp -a "$cancel_state/failures" "$cancel_work/saved-failures"
+journalctl --user -u vm-daemon.service --no-pager > "$cancel_work/daemon.journal"
 vm state list
 cancel_state_id=$(vm state list | awk -v expected="$cancel_state" '$NF == expected {print $1}')
 test -n "$cancel_state_id"

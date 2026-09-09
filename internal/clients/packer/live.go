@@ -47,16 +47,14 @@ func (c *Live) Inspect(ctx context.Context, request InspectRequest) (Recipe, err
 	if stderr == nil {
 		stderr = os.Stderr
 	}
-	arguments := []string{"inspect", "-machine-readable", Entrypoint}
-	subprocess.SetFailurePhase(ctx, "packer "+string(StageInspect))
 	err := c.commandRunner().Run(ctx, subprocess.Spec{
 		Operation: "packer inspect", Executable: "packer",
-		Arguments: arguments,
+		Arguments: []string{"inspect", "-machine-readable", Entrypoint},
 		Directory: request.Directory, Environment: packerEnvironment(request.Variables),
-		Stdout: &output, Stderr: stderr, CaptureOutput: true,
+		Stdout: &output, Stderr: stderr,
 	})
 	if err != nil {
-		return Recipe{}, commandError(StageInspect, arguments, errors.Join(err, writeInspectionFailure(output.Bytes(), stderr)))
+		return Recipe{}, commandError(StageInspect, err)
 	}
 	return parseInspection(output.String())
 }
@@ -68,13 +66,12 @@ func (c *Live) Build(ctx context.Context, request BuildRequest) (Artifact, error
 	}
 	output := newMachineReadableOutput(c.stdout, c.stderr)
 	if err := c.run(ctx, request.Directory, environment, output, StageBuild, "build", "-machine-readable", "-force", Entrypoint); err != nil {
-		return Artifact{}, errors.Join(err, output.flush())
+		return Artifact{}, err
 	}
 	return output.Artifact(request.Directory)
 }
 
 func (c *Live) run(ctx context.Context, directory string, environment []string, stdout io.Writer, stage Stage, arguments ...string) error {
-	subprocess.SetFailurePhase(ctx, "packer "+string(stage))
 	stderr := c.stderr
 	if stdout == nil {
 		stdout = c.stdout
@@ -92,25 +89,17 @@ func (c *Live) run(ctx context.Context, directory string, environment []string, 
 	err := action.Do(ctx, description, func() error {
 		return c.commandRunner().Run(ctx, subprocess.Spec{
 			Operation: "packer " + arguments[0], Executable: "packer", Arguments: arguments,
-			Directory: directory, Environment: environment, Stdout: stdout, Stderr: stderr, CaptureOutput: true,
+			Directory: directory, Environment: environment, Stdout: stdout, Stderr: stderr,
 		})
 	})
 	if err == nil {
 		return nil
 	}
-	return commandError(stage, arguments, err)
+	return commandError(stage, err)
 }
 
-func commandError(stage Stage, arguments []string, err error) error {
-	return &CommandError{Stage: stage, Executable: "packer", Arguments: append([]string(nil), arguments...), Missing: errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist), Cause: err}
-}
-
-func writeInspectionFailure(data []byte, stderr io.Writer) error {
-	output := newMachineReadableOutput(stderr, stderr)
-	if _, err := output.Write(data); err != nil {
-		return err
-	}
-	return output.flush()
+func commandError(stage Stage, err error) error {
+	return &CommandError{Stage: stage, Executable: "packer", Missing: errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist), Cause: err}
 }
 
 func (c *Live) commandRunner() commandRunner {
@@ -289,17 +278,13 @@ func (o *machineReadableOutput) Write(data []byte) (int, error) {
 	return written, o.writeErr
 }
 
-func (o *machineReadableOutput) flush() error {
+func (o *machineReadableOutput) Artifact(directory string) (Artifact, error) {
 	if len(o.pending) != 0 {
 		o.consume(string(o.pending))
 		o.pending = nil
 	}
-	return o.writeErr
-}
-
-func (o *machineReadableOutput) Artifact(directory string) (Artifact, error) {
-	if err := o.flush(); err != nil {
-		return Artifact{}, err
+	if o.writeErr != nil {
+		return Artifact{}, o.writeErr
 	}
 	if o.parseErr != nil {
 		return Artifact{}, &ArtifactError{Problem: ArtifactMalformedOutput, Cause: o.parseErr}

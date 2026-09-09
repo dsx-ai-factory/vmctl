@@ -90,7 +90,6 @@ var ErrNotInstalled = errors.New("packer is not installed")
 type CommandError struct {
 	Stage      Stage
 	Executable string
-	Arguments  []string
 	Missing    bool
 	Cause      error
 }

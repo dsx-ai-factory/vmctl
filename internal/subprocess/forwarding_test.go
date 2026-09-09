@@ -20,7 +20,7 @@ type shortForwardingWriter struct{}
 
 func (shortForwardingWriter) Write(data []byte) (int, error) { return len(data) - 1, nil }
 
-func TestForwardingFailureCancelsQuietSubprocessAndPreservesOutput(t *testing.T) {
+func TestForwardingFailureCancelsQuietSubprocess(t *testing.T) {
 	for _, stream := range []string{"stdout", "stderr", "short stdout"} {
 		t.Run(stream, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
@@ -29,7 +29,7 @@ func TestForwardingFailureCancelsQuietSubprocessAndPreservesOutput(t *testing.T)
 			spec := Spec{
 				Operation: "test forwarding failure", Executable: "sh",
 				Arguments: []string{"-c", "sleep 60 & printf 'captured before forwarding failure\\n'; wait"},
-				Stdout:    io.Discard, Stderr: io.Discard, CaptureOutput: true,
+				Stdout:    io.Discard, Stderr: io.Discard,
 			}
 			switch stream {
 			case "stdout":
@@ -55,9 +55,6 @@ func TestForwardingFailureCancelsQuietSubprocessAndPreservesOutput(t *testing.T)
 			var failure *Failure
 			if !errors.Is(err, cause) || !errors.As(err, &failure) {
 				t.Fatalf("failure = %v, want original forwarding cause", err)
-			}
-			if !strings.Contains(failure.Output, "captured before forwarding failure") {
-				t.Fatalf("captured output = %q", failure.Output)
 			}
 			if ctx.Err() != nil {
 				t.Fatalf("forwarding failure canceled caller context: %v", ctx.Err())

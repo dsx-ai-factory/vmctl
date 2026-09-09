@@ -114,8 +114,6 @@ type HealthFactory func(*state.Store, EmitEvent) ObserveMachineHealth
 type ShellFactory func(*state.Store) PrepareResolvedMachineShell
 type CopyFactory func(*state.Store, Scope) CopyResolvedMachineFiles
 
-type ImageBuilderFactory func(Scope) vmimage.Builder
-
 type DiscoverPairEndpoints func(int) ([]pairing.EndpointCandidate, error)
 
 type HostServiceFactory func(Scope) HostService
@@ -144,9 +142,6 @@ type RuntimeDependencies struct {
 	Daemon             DaemonServiceFactory
 	DialVsock          DialVsock
 	HostArchitecture   string
-	// ImageBuilderFactory binds build output to one request. When configured,
-	// it takes precedence over the shared ImageBuilder dependency.
-	ImageBuilderFactory ImageBuilderFactory
 	// AllowReadinessWithoutProbe records that the injected readiness adapter
 	// can wait without a declarative guest probe.
 	AllowReadinessWithoutProbe bool
