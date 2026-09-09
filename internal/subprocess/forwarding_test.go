@@ -56,6 +56,9 @@ func TestForwardingFailureCancelsQuietSubprocess(t *testing.T) {
 			if !errors.Is(err, cause) || !errors.As(err, &failure) {
 				t.Fatalf("failure = %v, want original forwarding cause", err)
 			}
+			if failure.ProcessSucceeded || failure.ExitSignal != syscall.SIGKILL {
+				t.Fatalf("failure = %#v, want running process killed after forwarding failure", failure)
+			}
 			if ctx.Err() != nil {
 				t.Fatalf("forwarding failure canceled caller context: %v", ctx.Err())
 			}
