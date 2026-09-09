@@ -103,7 +103,11 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		if dependencies.Health != nil {
 			observeHealth = dependencies.Health(store, scope.Emit)
 		}
-		imageResourceService := vmimage.NewImageService(store, resourceService, dependencies.ImageBuilder, config)
+		imageBuilder := dependencies.ImageBuilder
+		if dependencies.ImageBuilderFactory != nil {
+			imageBuilder = dependencies.ImageBuilderFactory(scope)
+		}
+		imageResourceService := vmimage.NewImageService(store, resourceService, imageBuilder, config)
 		registryCredentials := ociregistry.NewCredentialService()
 		registryTransfer := ociregistry.NewTransferService(store.Dir(), imageResourceService, config)
 		networkResourceService := network.NewNetworkService(store, networkManager)

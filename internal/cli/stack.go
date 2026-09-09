@@ -291,7 +291,7 @@ func (c *CLI) stackUp(ctx context.Context, config vmstack.Config, rebuild, force
 		if !interactive {
 			return c.usageFail(stackRestartConfirmationRequired(config.Name, restartRequired.Machines))
 		}
-		confirmed, confirmErr := c.confirmStackGuestRestarts(restartRequired.Machines)
+		confirmed, confirmErr := c.confirmStackGuestRestarts(ctx, restartRequired.Machines)
 		if confirmErr != nil {
 			return c.fail(confirmErr)
 		}
@@ -321,7 +321,7 @@ func stackRestartConfirmationRequired(stackName string, machines []string) error
 	}
 }
 
-func (c *CLI) confirmStackGuestRestarts(machines []string) (bool, error) {
+func (c *CLI) confirmStackGuestRestarts(ctx context.Context, machines []string) (bool, error) {
 	if err := c.writeStderr("Stack changes will stop and restart these guests, discarding their in-memory state:\n"); err != nil {
 		return false, err
 	}
@@ -333,7 +333,7 @@ func (c *CLI) confirmStackGuestRestarts(machines []string) (bool, error) {
 	if err := c.writeStderr("Continue? [y/N]: "); err != nil {
 		return false, err
 	}
-	line, err := bufio.NewReader(c.Stdin).ReadString('\n')
+	line, err := bufio.NewReader(contextConsoleInput(ctx, c.Stdin)).ReadString('\n')
 	if err != nil && (!errors.Is(err, io.EOF) || line == "") {
 		return false, inputReadError("read stack guest restart confirmation", err)
 	}

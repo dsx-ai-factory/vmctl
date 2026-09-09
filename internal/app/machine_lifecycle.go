@@ -140,7 +140,14 @@ func (s machineApplication) stop(ctx context.Context, request MachineTargetReque
 }
 
 func (s machineApplication) kill(ctx context.Context, request MachineTargetRequest) (MachineResponse, error) {
-	return s.changeState(ctx, "kill", request.Target, s.config.KillResolved)
+	if s.config.KillResolved == nil {
+		return MachineResponse{}, unavailableMachineOperation("kill")
+	}
+	// Force must reach the machine claim before reconciliation can resume a
+	// pending graceful restart. The lifecycle service observes the target there.
+	return s.executeTransition(ctx, func(opCtx context.Context) (domain.Machine, error) {
+		return s.config.KillResolved(opCtx, request.Target)
+	})
 }
 
 func (s machineApplication) freeze(ctx context.Context, request MachineTargetRequest) (MachineResponse, error) {
@@ -164,6 +171,10 @@ func (s machineApplication) transition(ctx context.Context, change func(context.
 	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
 		return MachineResponse{}, err
 	}
+	return s.executeTransition(ctx, change)
+}
+
+func (s machineApplication) executeTransition(ctx context.Context, change func(context.Context) (domain.Machine, error)) (MachineResponse, error) {
 	opCtx, cancel := context.WithTimeout(ctx, s.config.VMDConfig.ActionTimeout)
 	defer cancel()
 	machine, err := change(opCtx)
@@ -174,8 +185,10 @@ func (s machineApplication) transition(ctx context.Context, change func(context.
 }
 
 func (s machineApplication) restart(ctx context.Context, request RestartMachineRequest) (MachineResponse, error) {
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
-		return MachineResponse{}, err
+	if !request.Force {
+		if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
+			return MachineResponse{}, err
+		}
 	}
 	if s.config.RestartResolved == nil {
 		return MachineResponse{}, unavailableMachineOperation("restart")

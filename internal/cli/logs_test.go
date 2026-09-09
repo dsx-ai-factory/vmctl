@@ -29,6 +29,41 @@ type closeFailureReader struct {
 	err error
 }
 
+type continuousConsole struct{ closed bool }
+
+func (r *continuousConsole) Read(data []byte) (int, error) {
+	return copy(data, "guest output\n"), nil
+}
+
+func (r *continuousConsole) Close() error { r.closed = true; return nil }
+
+type cancelingLogWriter struct {
+	cancel context.CancelFunc
+	writes int
+}
+
+func (w *cancelingLogWriter) Write(data []byte) (int, error) {
+	w.writes++
+	if w.writes == 1 {
+		w.cancel()
+		return len(data), nil
+	}
+	return 0, errors.New("log following continued after cancellation")
+}
+
+func TestLogsFollowCancelsWithoutWaitingForEOF(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	console := &continuousConsole{}
+	writer := &cancelingLogWriter{cancel: cancel}
+	if err := streamConsole(ctx, console, writer, true); err != nil {
+		t.Fatal(err)
+	}
+	if writer.writes != 1 || !console.closed {
+		t.Fatalf("writes = %d, closed = %t", writer.writes, console.closed)
+	}
+}
+
 func (r closeFailureReader) Close() error { return r.err }
 
 type synchronizedBuffer struct {

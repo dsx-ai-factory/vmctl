@@ -24,6 +24,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/disk"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
+	"github.com/nvidia-dev/vmctl/internal/invocation"
 	"github.com/nvidia-dev/vmctl/internal/reconcile"
 	"github.com/nvidia-dev/vmctl/internal/recoverymatrix"
 	"github.com/nvidia-dev/vmctl/internal/state"
@@ -611,7 +612,7 @@ func (n *delayedRestartNetwork) releasedTap(tap string) bool {
 	return false
 }
 
-func runCanceledForcedRestart(t *testing.T, runtime *delayedRestartLaunchBackend) (*state.Store, *delayedRestartNetwork, error) {
+func runCanceledForcedRestart(t *testing.T, runtime *delayedRestartLaunchBackend, causes ...error) (*state.Store, *delayedRestartNetwork, error) {
 	t.Helper()
 	store := state.MustNew(t.TempDir())
 	t.Cleanup(func() {
@@ -636,7 +637,8 @@ func runCanceledForcedRestart(t *testing.T, runtime *delayedRestartLaunchBackend
 	}
 	network := &delayedRestartNetwork{}
 	service := NewMachineService(store, nil, runtime, network)
-	restartCtx, cancelRestart := context.WithCancel(t.Context())
+	restartCtx, cancelRestart := context.WithCancelCause(t.Context())
+	t.Cleanup(func() { cancelRestart(context.Canceled) })
 	restartDone := make(chan error, 1)
 	go func() {
 		_, err := service.Restart(restartCtx, machine.ID, true)
@@ -647,7 +649,11 @@ func runCanceledForcedRestart(t *testing.T, runtime *delayedRestartLaunchBackend
 	case <-time.After(time.Second):
 		t.Fatal("forced restart did not begin launching the replacement QEMU runtime")
 	}
-	cancelRestart()
+	cause := context.Canceled
+	if len(causes) != 0 {
+		cause = causes[0]
+	}
+	cancelRestart(cause)
 	select {
 	case err := <-restartDone:
 		if !errors.Is(err, context.Canceled) {
@@ -898,5 +904,102 @@ func verifyPublicationRecovery(t *testing.T, fixture publicationRecoveryFixture,
 	}
 	if saved != want || applied != want {
 		t.Fatalf("publication saved/applied = %t/%t, want %t; machine = %#v; runtime = %#v", saved, applied, want, machine, runtime)
+	}
+}
+
+func TestDisconnectDuringReplacementLaunchKeepsExactCleanupLocator(t *testing.T) {
+	runtime := newDelayedRestartLaunchBackend()
+	store, network, err := runCanceledForcedRestart(t, runtime, invocation.ErrClientDisconnected)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Restart error = %v, want cancellation", err)
+	}
+	machine, err := store.Resolve(t.Context(), recoveryMachineID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if machine.Restart != nil || machine.Runtime == nil || machine.Runtime.Generation != runtime.replacementRuntime.Generation {
+		t.Fatalf("disconnected replacement lost its cleanup locator or retained restart intent: %#v", machine)
+	}
+	if err := reconcileCanceledRestart(t.Context(), store, network, runtime); err != nil {
+		t.Fatal(err)
+	}
+	if network.releasedTap("vmtap-replacement") {
+		t.Fatal("ambiguous replacement launch lost its networking before process identity was available")
+	}
+	runtime.completeLaunch()
+	if err := reconcileCanceledRestart(t.Context(), store, network, runtime); err != nil {
+		t.Fatal(err)
+	}
+	machine, err = store.Resolve(t.Context(), recoveryMachineID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if machine.Restart != nil || machine.Runtime != nil || machine.State != domain.MachineStopped {
+		t.Fatalf("disconnected replacement was not cleaned to stopped: %#v", machine)
+	}
+}
+
+func TestForceKillPreemptsRestartReplacementAndKeepsMachineStopped(t *testing.T) {
+	store, _, _ := newWaitingControlService(t)
+	runtime := newDelayedRestartLaunchBackend()
+	network := &delayedRestartNetwork{}
+	service := NewMachineService(store, nil, runtime, network)
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	restartDone := make(chan error, 1)
+	go func() {
+		_, err := service.Restart(ctx, "node", false)
+		restartDone <- err
+	}()
+	waitControlEntered(t, runtime.startEntered)
+	killDone := make(chan error, 1)
+	go func() {
+		_, err := service.Kill(t.Context(), "node")
+		killDone <- err
+	}()
+	if err := waitControlResult(t, killDone); err != nil {
+		t.Fatal(err)
+	}
+	if err := waitControlResult(t, restartDone); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Restart error = %v, want force preemption cancellation", err)
+	}
+	if err := reconcileCanceledRestart(t.Context(), store, network, runtime); err != nil {
+		t.Fatal(err)
+	}
+	machine, err := store.Resolve(t.Context(), "node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if machine.State != domain.MachineStopped || machine.Runtime != nil || machine.Restart != nil || runtime.starts.Load() != 1 || runtime.kills.Load() != 1 {
+		t.Fatalf("force-killed replacement resumed: machine=%#v starts=%d kills=%d", machine, runtime.starts.Load(), runtime.kills.Load())
+	}
+}
+
+func TestDisconnectedForceRestartRelinquishesTakenOverIntent(t *testing.T) {
+	store, _, _ := newWaitingControlService(t)
+	runtime := newDelayedRestartLaunchBackend()
+	network := &delayedRestartNetwork{}
+	service := NewMachineService(store, nil, runtime, network)
+	if _, err := service.RequestRestart(t.Context(), "node", false); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancelCause(t.Context())
+	t.Cleanup(func() { cancel(context.Canceled) })
+	done := make(chan error, 1)
+	go func() {
+		_, err := service.Restart(ctx, "node", true)
+		done <- err
+	}()
+	waitControlEntered(t, runtime.startEntered)
+	cancel(invocation.ErrClientDisconnected)
+	if err := waitControlResult(t, done); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Restart error = %v, want cancellation", err)
+	}
+	machine, err := store.Resolve(t.Context(), "node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if machine.Restart != nil || machine.Runtime == nil || machine.Runtime.Generation != runtime.replacementRuntime.Generation {
+		t.Fatalf("force takeover retained intent or lost pending cleanup locator: %#v", machine)
 	}
 }

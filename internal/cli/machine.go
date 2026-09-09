@@ -147,6 +147,9 @@ func streamConsole(ctx context.Context, console io.ReadCloser, output io.Writer,
 	}()
 	buffer := make([]byte, 32*1024)
 	for {
+		if ctx.Err() != nil {
+			return nil
+		}
 		count, readErr := console.Read(buffer)
 		if count > 0 {
 			written, writeErr := output.Write(buffer[:count])

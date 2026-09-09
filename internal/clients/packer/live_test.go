@@ -24,6 +24,10 @@ type recordingRunner struct {
 	output string
 }
 
+type commandRunnerFunc func(context.Context, subprocess.Spec) error
+
+func (f commandRunnerFunc) Run(ctx context.Context, spec subprocess.Spec) error { return f(ctx, spec) }
+
 func (r *recordingRunner) Run(_ context.Context, spec subprocess.Spec) error {
 	r.specs = append(r.specs, spec)
 	if r.errAt == len(r.specs) {
@@ -206,6 +210,102 @@ func TestLiveClassifiesBuildStage(t *testing.T) {
 	var command *CommandError
 	if !errors.As(err, &command) || command.Stage != StageBuild || !errors.Is(err, cause) {
 		t.Fatalf("error = %v, command = %#v", err, command)
+	}
+}
+
+func TestLiveFailedInspectionStreamsMachineReadableDiagnostics(t *testing.T) {
+	cause := errors.New("exit status 1")
+	var stdout, stderr bytes.Buffer
+	runner := commandRunnerFunc(func(_ context.Context, spec subprocess.Spec) error {
+		if _, err := io.WriteString(spec.Stderr, "nested stderr\n"); err != nil {
+			return err
+		}
+		if _, err := io.WriteString(spec.Stdout, "1000,,ui,error,recipe rejected\\nmissing source"); err != nil {
+			return err
+		}
+		return cause
+	})
+	_, err := (&Live{stdout: &stdout, stderr: &stderr, runner: runner}).Inspect(t.Context(), InspectRequest{Directory: t.TempDir()})
+	var command *CommandError
+	if !errors.Is(err, cause) || !errors.As(err, &command) || command.Stage != StageInspect || !reflect.DeepEqual(command.Arguments, []string{"inspect", "-machine-readable", Entrypoint}) {
+		t.Fatalf("inspection failure = %v, command = %#v", err, command)
+	}
+	if stdout.Len() != 0 || stderr.String() != "nested stderr\nrecipe rejected\nmissing source\n" {
+		t.Fatalf("stdout/stderr = %q / %q", stdout.String(), stderr.String())
+	}
+}
+
+func TestLiveFailedBuildFlushesFinalDiagnostic(t *testing.T) {
+	cause := errors.New("exit status 1")
+	var stdout, stderr bytes.Buffer
+	runner := commandRunnerFunc(func(_ context.Context, spec subprocess.Spec) error {
+		if spec.Operation == "packer init" {
+			return nil
+		}
+		if _, err := io.WriteString(spec.Stdout, "1000,qemu.test,ui,say,provisioning\n1001,qemu.test,ui,error,guest command failed"); err != nil {
+			return err
+		}
+		return cause
+	})
+	_, err := (&Live{stdout: &stdout, stderr: &stderr, runner: runner}).Build(t.Context(), BuildRequest{Directory: t.TempDir()})
+	var command *CommandError
+	if !errors.Is(err, cause) || !errors.As(err, &command) || command.Stage != StageBuild || !reflect.DeepEqual(command.Arguments, []string{"build", "-machine-readable", "-force", Entrypoint}) {
+		t.Fatalf("build failure = %v, command = %#v", err, command)
+	}
+	if stdout.String() != "provisioning\n" || stderr.String() != "guest command failed\n" {
+		t.Fatalf("stdout/stderr = %q / %q", stdout.String(), stderr.String())
+	}
+}
+
+type failingOutput struct{ err error }
+
+func (w failingOutput) Write([]byte) (int, error) { return 0, w.err }
+
+func TestLiveFailedBuildPreservesDiagnosticWriteFailure(t *testing.T) {
+	commandFailure := errors.New("exit status 1")
+	outputFailure := errors.New("client disconnected")
+	runner := commandRunnerFunc(func(_ context.Context, spec subprocess.Spec) error {
+		if spec.Operation == "packer init" {
+			return nil
+		}
+		if _, err := io.WriteString(spec.Stdout, "1000,qemu.test,ui,error,guest command failed"); err != nil {
+			return err
+		}
+		return commandFailure
+	})
+	_, err := (&Live{stdout: io.Discard, stderr: failingOutput{err: outputFailure}, runner: runner}).Build(t.Context(), BuildRequest{Directory: t.TempDir()})
+	if !errors.Is(err, commandFailure) || !errors.Is(err, outputFailure) {
+		t.Fatalf("build failure = %v, want original command and output failures", err)
+	}
+}
+
+func TestLiveFailedInspectionPreservesDiagnosticWriteFailure(t *testing.T) {
+	commandFailure := errors.New("exit status 1")
+	outputFailure := errors.New("client disconnected")
+	runner := commandRunnerFunc(func(_ context.Context, spec subprocess.Spec) error {
+		if _, err := io.WriteString(spec.Stdout, "1000,,ui,error,recipe rejected\n"); err != nil {
+			return err
+		}
+		return commandFailure
+	})
+	_, err := (&Live{stderr: failingOutput{err: outputFailure}, runner: runner}).Inspect(t.Context(), InspectRequest{Directory: t.TempDir()})
+	if !errors.Is(err, commandFailure) || !errors.Is(err, outputFailure) {
+		t.Fatalf("inspection failure = %v, want original command and output failures", err)
+	}
+}
+
+func TestLiveFailedBuildCapturesOutputWithoutDebugOptIn(t *testing.T) {
+	bin := t.TempDir()
+	script := "#!/bin/sh\nif [ \"$1\" = init ]; then exit 0; fi\nprintf '1000,qemu.test,ui,error,guest command failed\\n'\nprintf 'nested stderr\\n' >&2\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(bin, "packer"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	t.Setenv(subprocess.DebugDirectoryEnvironment, "")
+	_, err := NewLive(io.Discard, io.Discard).Build(t.Context(), BuildRequest{Directory: t.TempDir()})
+	var failure *subprocess.Failure
+	if !errors.As(err, &failure) || failure.LogPath != "" || !strings.Contains(failure.Output, "guest command failed") || !strings.Contains(failure.Output, "nested stderr") {
+		t.Fatalf("build failure = %v, subprocess = %#v", err, failure)
 	}
 }
 

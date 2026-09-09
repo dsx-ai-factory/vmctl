@@ -68,7 +68,7 @@ type MediaService struct {
 	Broker         MediaRequestBroker
 	Deadline       time.Duration
 	UploadDeadline time.Duration
-	stateMu        *sync.RWMutex
+	stateMu        *stateAccess
 }
 
 func NewMediaService(power *PowerBroker, configs ...vmdconfig.VMDConfig) *MediaService {
@@ -190,7 +190,9 @@ func (s *MediaService) handle(ctx context.Context, connection clientvsock.Conn) 
 	requestCtx, cancel := context.WithTimeout(ctx, requestDeadline)
 	defer cancel()
 	if s.stateMu != nil {
-		s.stateMu.RLock()
+		if err := s.stateMu.RLock(requestCtx); err != nil {
+			return err
+		}
 		defer s.stateMu.RUnlock()
 	}
 	response := mediaResponse{Version: mediaProtocolVersion}

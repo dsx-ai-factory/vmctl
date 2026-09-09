@@ -101,6 +101,23 @@ ledger to recover after abrupt daemon death. Successfully detached QEMU and
 network-anchor processes remain independent runtime resources and are handled
 through durable runtime reconciliation.
 
+Closing the client connection cancels its foreground command, including state
+registration, waits for state access, and request-owned subprocess groups.
+Received output pipes use independent, cancellable handles so a wrapper holding
+an unread pipe open cannot keep the command blocked after disconnect. Successfully
+started VMs remain running; a canceled stack stops advancing to further VMs and
+uses bounded cleanup for incomplete work. A wrapper must terminate its `vm`
+child or close the command connection to trigger this cancellation.
+
+A disconnected foreground restart relinquishes the restart intent it owns.
+Daemon shutdown and acknowledged BMC restart requests retain their recovery
+semantics. A force request can supersede a graceful control wait for the same
+machine, then acquire the usual machine claim after bounded finalization; see
+[operation ordering](operations.md#machine-operations).
+
+For reproducible disconnect and force-control checks, see the
+[cancellation and build-failure test plan](client-cancellation-test-plan.md).
+
 QEMU processes and network namespace anchors are detached direct processes;
 they do not run in per-resource systemd units. SQLite records each runtime's
 PID, procfs start time, and host boot ID. Runtime observation and teardown

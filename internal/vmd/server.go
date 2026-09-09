@@ -19,6 +19,7 @@ import (
 
 	"github.com/nvidia-dev/vmctl/internal/action"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/invocation"
 	"github.com/nvidia-dev/vmctl/internal/logging"
 	"github.com/nvidia-dev/vmctl/internal/state"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
@@ -41,7 +42,7 @@ type Server struct {
 	StateRemoval StateRemoval
 	EvictStore   func(string) error
 	CloseStores  func() error
-	stateMu      sync.RWMutex
+	stateMu      stateAccess
 	warningMu    sync.Mutex
 }
 
@@ -457,22 +458,47 @@ func (s *Server) handleConnection(ctx context.Context, connection *net.UnixConn,
 	if err := validateRequest(received); err != nil {
 		return s.writeResponse(connection, response{Version: protocolVersion, ExitCode: 1, Error: encodeError(err)})
 	}
+	timeout := received.Configuration.Value.RequestTimeout
 	if received.Operation != requestOperationCommand {
-		requestCtx, cancel := context.WithCancel(ctx)
-		defer cancel()
-		disconnected := make(chan struct{})
-		go watchDisconnect(connection, cancel, disconnected)
-		managementErr := s.handleStateManagement(requestCtx, connection, received)
-		if deadlineErr := connection.SetReadDeadline(time.Now()); deadlineErr != nil {
-			return errors.Join(managementErr, fmt.Errorf("stop disconnect watcher: %w", deadlineErr))
+		timeout = s.Config.RequestTimeout
+		if timeout <= 0 {
+			timeout = vmdconfig.Default().RequestTimeout
 		}
-		<-disconnected
-		return managementErr
 	}
-	s.stateMu.RLock()
+	deadlineCtx, cancelDeadline := context.WithTimeout(ctx, timeout)
+	defer cancelDeadline()
+	requestCtx, cancel := context.WithCancelCause(deadlineCtx)
+	defer cancel(nil)
+	disconnected := make(chan struct{})
+	go watchDisconnect(connection, cancel, disconnected)
+	var stopOnce sync.Once
+	var stopErr error
+	stopWatching := func() error {
+		stopOnce.Do(func() {
+			if err := connection.SetReadDeadline(time.Now()); err != nil {
+				stopErr = fmt.Errorf("stop disconnect watcher: %w", err)
+				// Closing also releases the watcher if setting its deadline failed.
+				stopErr = errors.Join(stopErr, connection.Close())
+			}
+			<-disconnected
+		})
+		return stopErr
+	}
+	defer func() { returnErr = errors.Join(returnErr, stopWatching()) }()
+	if received.Operation != requestOperationCommand {
+		return s.handleStateManagement(requestCtx, connection, received)
+	}
+	stopOutputs, err := interruptibleRequestOutputs(requestCtx, files)
+	if err != nil {
+		return s.writeResponse(connection, response{Version: protocolVersion, ExitCode: 1, Error: encodeError(err)})
+	}
+	defer func() { returnErr = errors.Join(returnErr, stopOutputs()) }()
+	if err := s.stateMu.RLock(requestCtx); err != nil {
+		return err
+	}
 	defer s.stateMu.RUnlock()
 	if s.Registry != nil {
-		if err := s.Registry.Register(ctx, received.StateDir, received.Configuration.Value); err != nil {
+		if err := s.Registry.Register(requestCtx, received.StateDir, received.Configuration.Value); err != nil {
 			failure := &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm command state directory could not be registered with the daemon", Fields: []diagnostic.Field{{Label: "state directory", Value: received.StateDir}}, Hint: "repair the user configuration directory, then run the command again", Cause: err}
 			return s.writeResponse(connection, response{Version: protocolVersion, ExitCode: 1, Error: encodeError(failure)})
 		}
@@ -483,8 +509,6 @@ func (s *Server) handleConnection(ctx context.Context, connection *net.UnixConn,
 		return s.writeResponse(connection, response{Version: protocolVersion, ExitCode: 1, Error: encodeError(failure)})
 	}
 
-	requestCtx, cancel := context.WithTimeout(ctx, received.Configuration.Value.RequestTimeout)
-	defer cancel()
 	logOutput := s.Stderr
 	if s.LogFile != nil {
 		logOutput = s.LogFile
@@ -497,18 +521,15 @@ func (s *Server) handleConnection(ctx context.Context, connection *net.UnixConn,
 		}
 		requestCtx = logging.WithLogger(requestCtx, logger)
 	}
-	disconnected := make(chan struct{})
-	go watchDisconnect(connection, cancel, disconnected)
 	exitCode, commandErr := runner(requestCtx, CommandInvocation{
 		Arguments: append([]string(nil), received.Arguments...), Directory: received.Directory,
 		Environment: append([]string(nil), received.Environment...), StateDir: received.StateDir,
 		Configuration: received.Configuration.Value,
 		Stdin:         files[0], Stdout: files[1], Stderr: files[2],
 	})
-	if deadlineErr := connection.SetReadDeadline(time.Now()); deadlineErr != nil {
-		return errors.Join(commandErr, fmt.Errorf("stop disconnect watcher: %w", deadlineErr))
+	if err := stopWatching(); err != nil {
+		return errors.Join(commandErr, err)
 	}
-	<-disconnected
 	result := response{Version: protocolVersion, ExitCode: exitCode}
 	if context.Cause(requestCtx) != nil {
 		result.ExitCode = 130
@@ -524,10 +545,14 @@ func (s *Server) handleConnection(ctx context.Context, connection *net.UnixConn,
 
 func (s *Server) handleStateManagement(ctx context.Context, connection *net.UnixConn, received request) error {
 	if received.Operation == requestOperationStateRemove {
-		s.stateMu.Lock()
+		if err := s.stateMu.Lock(ctx); err != nil {
+			return err
+		}
 		defer s.stateMu.Unlock()
 	} else {
-		s.stateMu.RLock()
+		if err := s.stateMu.RLock(ctx); err != nil {
+			return err
+		}
 		defer s.stateMu.RUnlock()
 	}
 	registry, ok := s.Registry.(StateManagementRegistry)
@@ -577,14 +602,18 @@ func (s *Server) handleStateManagement(ctx context.Context, connection *net.Unix
 	return s.writeResponse(connection, response{Version: protocolVersion, States: states})
 }
 
-func watchDisconnect(connection *net.UnixConn, cancel context.CancelFunc, done chan<- struct{}) {
+func watchDisconnect(connection *net.UnixConn, cancel context.CancelCauseFunc, done chan<- struct{}) {
 	defer close(done)
 	var packet [1]byte
 	if _, _, _, _, err := connection.ReadMsgUnix(packet[:], nil); err != nil {
 		var networkError net.Error
 		if !errors.As(err, &networkError) || !networkError.Timeout() {
-			cancel()
+			cancel(fmt.Errorf("%w: %w", invocation.ErrClientDisconnected, err))
 		}
+	} else {
+		// The protocol permits one request per connection. Any additional packet
+		// must terminate the request rather than silently disabling its watcher.
+		cancel(invocation.ErrClientDisconnected)
 	}
 }
 

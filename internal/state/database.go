@@ -35,11 +35,12 @@ type Store struct {
 	lock      *os.File
 	config    vmdconfig.VMDConfig
 
-	resolveSudoOwner func() (sudoOwner, bool, error)
-	chownFile        stateFileChown
-	backupMigration  schemaMigrationBackup
-	operationMu      sync.Mutex
-	operationClaims  map[string]*memoryOperationClaim
+	resolveSudoOwner       func() (sudoOwner, bool, error)
+	chownFile              stateFileChown
+	backupMigration        schemaMigrationBackup
+	operationMu            sync.Mutex
+	operationClaims        map[string]*memoryOperationClaim
+	operationCancellations map[string]*machineOperationCancellations
 }
 
 type schemaMigrationBackup func(sourceVersion, targetVersion int64) (string, error)
