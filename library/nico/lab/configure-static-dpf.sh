@@ -34,20 +34,56 @@ read -r -d '' ovs_script <<'SCRIPT' || true
 #!/bin/bash
 set -euo pipefail
 
+configure_physical_uplinks() {
+  # The two virtio wires are real Linux netdevs, not mlx5 DPDK devices.
+  # Validate both before changing OVS. DPF's AddPort preserves an existing
+  # port in this bridge, so native SFC remains the forwarding owner.
+  local uplink
+  for uplink in p0 p1; do
+    ip link show dev "$uplink" >/dev/null || {
+      echo "Missing physical DPU uplink: $uplink" >&2
+      return 1
+    }
+  done
+  for uplink in p0 p1; do
+    ovs-vsctl --timeout 15 --may-exist add-port br-sfc "$uplink" \
+      -- set interface "$uplink" type=system mtu_request=9216 \
+      -- clear interface "$uplink" options \
+      -- set port "$uplink" external_ids:dpf-type=physical || return
+  done
+}
+
+configure_intercept_bridges() {
+  # Match the fixed PF/VF inventory rendered by prepare-core-values.py. The
+  # real host0 wire is attached by host-link; unmodeled VFs have no fake netdev.
+  # These are transparent representor boundaries. DPF owns the patch pairs,
+  # br-sfc flows and service chains; HBN owns all tenant L3/EVPN behavior.
+  local vf bridge patch
+  for vf in {-1..13}; do
+    if (( vf == -1 )); then bridge=br-vpc; patch=phost
+    else bridge=br-vf$vf; patch=pvf$vf; fi
+    ovs-vsctl --timeout 15 --may-exist add-br "$bridge" || return
+    ovs-vsctl --timeout 15 set bridge "$bridge" datapath_type=netdev fail_mode=standalone || return
+    ovs-vsctl --timeout 15 br-set-external-id "$bridge" bridge-uplink "$patch" || return
+  done
+}
+
 ovs-vsctl --timeout 15 --if-exists del-br ovsbr1
 ovs-vsctl --timeout 15 --if-exists del-br ovsbr2
 ovs-vsctl --timeout 15 set Open_vSwitch . other_config:hw-offload=false
-ovs-vsctl --timeout 15 remove Open_vSwitch . other_config default-datapath-type || true
+# Native HBN uses the userspace OVS datapath on modeled SF veths. Keep this
+# DPF-executed script aligned with the image's host-link hardware setup:
+# DPF runs it after VM first boot and would otherwise revert those bridges.
+ovs-vsctl --timeout 15 set Open_vSwitch . other_config:default-datapath-type=netdev
 systemctl restart openvswitch-switch.service
 
 ovs-vsctl --timeout 15 --may-exist add-br br-sfc
-ovs-vsctl --timeout 15 set bridge br-sfc datapath_type=system fail_mode=secure
-ovs-vsctl --timeout 15 --may-exist add-port br-sfc p0
-ovs-vsctl --timeout 15 set interface p0 mtu_request=1500
-ovs-vsctl --timeout 15 set port p0 external_ids:dpf-type=physical
+ovs-vsctl --timeout 15 set bridge br-sfc datapath_type=netdev fail_mode=secure
+configure_physical_uplinks
 
 ovs-vsctl --timeout 15 --may-exist add-br br-hbn
-ovs-vsctl --timeout 15 set bridge br-hbn datapath_type=system fail_mode=secure
+ovs-vsctl --timeout 15 set bridge br-hbn datapath_type=netdev fail_mode=secure
+configure_intercept_bridges
 
 mapfile -t oob_addresses < <(
   ip -4 -o address show dev oob_net0 scope global |
@@ -64,6 +100,33 @@ mapfile -t flavor_names < <(jq -r '.items[] | select(
   .spec.dpuMode == "zero-trust" and
   any(.spec.nvconfig[]?.parameters[]?; . == "HIDE_PORT2_PF=True")
 ) | .metadata.name' <<<"$flavors")
+dpus=$(kube get dpus -n "$namespace" -o json)
+dpusets=$(kube get dpusets -n "$namespace" -o json)
+deployments=$(kube get dpudeployments -n "$namespace" -o json)
+# Preflight every replacement before mutating any flavor. This is an image
+# construction step, not an enrolled-cluster migration mechanism.
+for flavor in "${flavor_names[@]}"; do
+  needs_replacement=$(jq --arg name "$flavor" --arg script "$ovs_script" '
+    any(.items[]; .metadata.name == $name and
+      (.spec.ovs.rawConfigScript != $script or
+        (.spec.grub.kernelParameters // [] | length) != 0))
+  ' <<<"$flavors")
+  referenced=$(jq --arg name "$flavor" 'any(.items[]; .spec.dpuFlavor == $name)' <<<"$dpus")
+  set_referenced=$(jq --arg name "$flavor" 'any(.items[]; .spec.dpuTemplate.spec.dpuFlavor == $name)' <<<"$dpusets")
+  deployment_referenced=$(jq --arg name "$flavor" 'any(.items[]; .spec.dpus.flavor == $name)' <<<"$deployments")
+  if [[ "$needs_replacement" == true && "$referenced" == true ]]; then
+    echo 'Cannot replace a DPU flavor referenced by enrolled DPUs' >&2
+    echo "  flavor: $flavor" >&2
+    echo '  hint: migrate through NICo provisioning before replacing this immutable flavor' >&2
+    exit 1
+  fi
+  if [[ "$needs_replacement" == true && ( "$set_referenced" == true || "$deployment_referenced" == true ) ]]; then
+    echo 'Cannot replace a DPU flavor referenced by a DPF provisioning owner' >&2
+    echo "  flavor: $flavor" >&2
+    echo '  hint: release the future flavor reference through its DPUDeployment and wait for DPF dependency cleanup before replacement' >&2
+    exit 1
+  fi
+done
 configured_flavors=0
 for flavor in "${flavor_names[@]}"; do
   current=$(jq -c --arg name "$flavor" '

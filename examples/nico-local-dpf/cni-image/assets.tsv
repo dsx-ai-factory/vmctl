@@ -1,0 +1,4 @@
+google.golang.org/protobuf@v1.36.7	internal/editiondefaults/editions_defaults.binpb	c79ef4d8baed55566a8c8c9b18d25e96aee124020ca8e1913058ac491a63c6ed
+golang.org/x/sys@v0.45.0	unix/asm_linux_arm64.s	9d1514c08da093cd38b77f03ff5fe265c16500a42295b32c66509dc828a34045
+golang.org/x/sys@v0.45.0	unix/asm_linux_amd64.s	14c826e5d2db337e49c32e0b5a66317b58da198874a0eb950c33aac571e9573c
+github.com/cespare/xxhash/v2@v2.1.2	xxhash_amd64.s	b730863ed61277aa947983bd61793eab98d3f2caea9f4b5cea3c9b5dcfe23a01

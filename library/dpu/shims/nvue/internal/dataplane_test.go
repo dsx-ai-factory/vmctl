@@ -45,8 +45,27 @@ func TestExtractDataplaneUsesRoutedHostVRFEVPNVNI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if projection == nil || projection.VLAN != 0 || projection.VNI != 60054 {
+	if projection == nil || projection.VLAN != 0 || projection.VNI != 60054 ||
+		projection.HostGateway != "10.123.0.8" || projection.HostAddress != "10.123.0.9" {
 		t.Fatalf("unexpected routed projection: %+v", projection)
+	}
+}
+
+func TestExtractDataplaneRejectsRoutedHostWithoutSingleIPv4Peer(t *testing.T) {
+	for _, source := range []string{
+		`{
+			"interface":{"pf0hpf_if":{"ip":{"address":{"169.254.169.252/30":{}},"vrf":"vpc_60054"}}},
+			"vrf":{"vpc_60054":{"evpn":{"vni":{"60054":{}}}}}
+		}`,
+		`{
+			"interface":{"pf0hpf_if":{"ip":{"address":{"10.123.0.8/31":{},"10.123.0.10/31":{}},"vrf":"vpc_60054"}}},
+			"vrf":{"vpc_60054":{"evpn":{"vni":{"60054":{}}}}}
+		}`,
+	} {
+		_, err := ExtractDataplane(decodeObject(t, source))
+		if err == nil || err.Error() != "host routed interface must have exactly one IPv4 /31 address" {
+			t.Fatalf("ExtractDataplane() error = %v", err)
+		}
 	}
 }
 

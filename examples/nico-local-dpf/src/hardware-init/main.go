@@ -225,11 +225,8 @@ func prepareAuxiliaryBus(root string) error {
 		return err
 	}
 	driver := filepath.Join(drivers, "mlx5_core.sf")
-	if err := os.MkdirAll(driver, 0o755); err != nil {
-		return fmt.Errorf("create modeled SF driver: %w", err)
-	}
-	if err := os.WriteFile(filepath.Join(driver, "bind"), nil, 0o644); err != nil {
-		return fmt.Errorf("create modeled SF bind control: %w", err)
+	if err := prepareSFDriver(driver); err != nil {
+		return err
 	}
 	for source, target := range map[string]string{
 		devices: "/sys/bus/auxiliary/devices",
@@ -238,6 +235,29 @@ func prepareAuxiliaryBus(root string) error {
 		if err := unix.Mount(source, target, "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
 			return fmt.Errorf("attach modeled auxiliary sysfs at %s: %w", target, err)
 		}
+	}
+	return nil
+}
+
+func prepareSFDriver(driver string) error {
+	// A loaded kernel driver is a directory under the bus, not a symlink to
+	// /sys/devices. Mirroring it as a link back into that bus would loop after
+	// the overlay is mounted. This one driver belongs to the hardware model;
+	// replace only its mirror link, without writing to the real kernel control.
+	info, err := os.Lstat(driver)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("inspect modeled SF driver: %w", err)
+	}
+	if err == nil && info.Mode()&os.ModeSymlink != 0 {
+		if err := os.Remove(driver); err != nil {
+			return fmt.Errorf("remove modeled SF driver mirror link: %w", err)
+		}
+	}
+	if err := os.MkdirAll(driver, 0o755); err != nil {
+		return fmt.Errorf("create modeled SF driver: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(driver, "bind"), nil, 0o644); err != nil {
+		return fmt.Errorf("create modeled SF bind control: %w", err)
 	}
 	return nil
 }

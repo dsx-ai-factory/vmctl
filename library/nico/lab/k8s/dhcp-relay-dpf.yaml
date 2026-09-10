@@ -41,6 +41,8 @@ spec:
           env:
             - name: NICO_LOCAL_RELAY_ADMIN_IP
               value: "@NICO_LOCAL_RELAY_ADMIN_IP@"
+            - name: NICO_SITE_UNBOUND_VIP
+              value: "@NICO_SITE_UNBOUND_VIP@"
             - name: NICO_LOCAL_RELAY_CLIENT_INTERFACES
               value: "@NICO_LOCAL_RELAY_CLIENT_INTERFACES@"
             - name: NICO_LOCAL_RELAY_BMC_IP

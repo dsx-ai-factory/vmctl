@@ -28,6 +28,7 @@ var (
 type relayConfig struct {
 	interfaces   []string
 	adminLink    [4]byte
+	adminDNS     [4]byte
 	oobLink      [4]byte
 	server       *net.UDPAddr
 	adminPXE     [4]byte
@@ -244,6 +245,10 @@ func configFromEnvironment(lookup func(string) string) (relayConfig, error) {
 	if err != nil {
 		return relayConfig{}, err
 	}
+	adminDNS, err := requiredIPv4(required, "NICO_SITE_UNBOUND_VIP")
+	if err != nil {
+		return relayConfig{}, err
+	}
 	oobLink, err := requiredIPv4(required, "NICO_LOCAL_RELAY_BMC_IP")
 	if err != nil {
 		return relayConfig{}, err
@@ -290,7 +295,7 @@ func configFromEnvironment(lookup func(string) string) (relayConfig, error) {
 	if err != nil {
 		return relayConfig{}, fmt.Errorf("resolve NICo DHCP server: %w", err)
 	}
-	return relayConfig{interfaces: interfaces, adminLink: adminLink, oobLink: oobLink, server: server,
+	return relayConfig{interfaces: interfaces, adminLink: adminLink, adminDNS: adminDNS, oobLink: oobLink, server: server,
 		adminPXE: adminPXE, oobPXE: oobPXE, adminTFTP: []byte(adminPXEString(adminPXE)),
 		oobTFTP: []byte(adminPXEString(oobPXE)), oobBootURL: []byte(bootURL),
 		hostBootFile: []byte(hostBootFile), hostLeases: hostLeases}, nil
@@ -483,6 +488,9 @@ func localHostReply(cfg relayConfig, source string, request []byte) ([]byte, err
 		{code: 53, value: []byte{responseType}},
 		{code: 1, value: []byte{255, 255, 255, 0}},
 		{code: 3, value: cfg.adminLink[:]},
+		// Scout resolves its root filesystem URL after the same boot-network
+		// lease is acquired. Use the site's real recursive resolver.
+		{code: 6, value: cfg.adminDNS[:]},
 		{code: 51, value: leaseTime},
 		{code: 54, value: cfg.adminLink[:]},
 		{code: 66, value: cfg.adminTFTP},

@@ -22,6 +22,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/nvidia-dev/vmctl/examples/nico-local-dpf/src/internal/hardwarestate"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 )
 
 func main() {
@@ -77,8 +78,9 @@ func createSF(directory string, number int, device string, trusted bool, getenv 
 	}
 	functionNetdev := fmt.Sprintf("sf%d", number)
 	representorNetdev := fmt.Sprintf("pf0sf%d", number)
+	key := fmt.Sprintf("pci/%s/%d", device, 229376+number)
 	if existing, exists := hardwarestate.SFByNumber(state, number); exists {
-		if err := ensureVethNetdevs(getenv, command, functionNetdev, representorNetdev); err != nil {
+		if err := ensureVethNetdevs(getenv, command, functionNetdev, representorNetdev, key); err != nil {
 			return err
 		}
 		// The auxiliary device remains present while CNI moves the SF netdev
@@ -117,10 +119,9 @@ func createSF(directory string, number int, device string, trusted bool, getenv 
 		}
 		return nil
 	}
-	if err := ensureVethNetdevs(getenv, command, functionNetdev, representorNetdev); err != nil {
+	if err := ensureVethNetdevs(getenv, command, functionNetdev, representorNetdev, key); err != nil {
 		return err
 	}
-	key := fmt.Sprintf("pci/%s/%d", device, 229376+number)
 	auxiliary := fmt.Sprintf("mlx5_core.sf.%d", number)
 	if err := createAuxiliaryFiles(getenv, auxiliary, device, functionNetdev, number); err != nil {
 		return err
@@ -149,7 +150,7 @@ func netSysfsRoot(getenv func(string) string) string {
 	return netRoot
 }
 
-func ensureVethNetdevs(getenv func(string) string, command commandRunner, endpoint, representor string) error {
+func ensureVethNetdevs(getenv func(string) string, command commandRunner, endpoint, representor, key string) error {
 	root := netSysfsRoot(getenv)
 	_, repErr := os.Stat(filepath.Join(root, representor))
 	if repErr != nil && !errors.Is(repErr, os.ErrNotExist) {
@@ -163,8 +164,23 @@ func ensureVethNetdevs(getenv func(string) string, command commandRunner, endpoi
 		if endpointErr == nil {
 			return fmt.Errorf("SF endpoint %s exists without representor %s", endpoint, representor)
 		}
-		if err := command("ip", "link", "add", "name", endpoint, "type", "veth", "peer", "name", representor); err != nil {
+		// Both sides need encapsulation headroom. NVUE may change the endpoint
+		// MTU after CNI moves it; the root representor must not retain 1500 and
+		// silently drop a full-sized tenant packet plus its VXLAN header.
+		if err := command("ip", "link", "add", "name", endpoint, "mtu", "9216", "type", "veth", "peer", "name", representor, "mtu", "9216"); err != nil {
 			return fmt.Errorf("create SF pair %s/%s: %w", endpoint, representor, err)
+		}
+		if err := command("ip", "link", "property", "add", "dev", endpoint, "altname", hardwarestate.SFLinkIdentity(key)); err != nil {
+			identityErr := &diagnostic.Error{Code: diagnostic.CodeUnavailable,
+				Summary: "Cannot identify the modeled SF endpoint", Cause: err,
+				Fields: []diagnostic.Field{{Label: "endpoint", Value: endpoint}},
+				Hint:   "Check that the guest kernel and iproute2 support alternative interface names."}
+			if cleanupErr := command("ip", "link", "delete", "dev", endpoint); cleanupErr != nil {
+				return errors.Join(identityErr, &diagnostic.Error{Code: diagnostic.CodeUnavailable,
+					Summary: "Cannot remove the unidentified SF pair", Cause: cleanupErr,
+					Fields: []diagnostic.Field{{Label: "endpoint", Value: endpoint}}})
+			}
+			return identityErr
 		}
 	} else {
 		index, err := os.ReadFile(filepath.Join(root, representor, "ifindex"))
@@ -183,6 +199,14 @@ func ensureVethNetdevs(getenv func(string) string, command commandRunner, endpoi
 		}
 	}
 	for _, netdev := range []string{endpoint, representor} {
+		// The userspace OVS/system-port boundary carries Ethernet bytes, not
+		// veth's CHECKSUM_PARTIAL metadata. Complete checksums in the kernel
+		// before handing frames to it; there is no modeled SF offload engine.
+		if err := command("ethtool", "-K", netdev, "tx", "off"); err != nil {
+			return &diagnostic.Error{Code: diagnostic.CodeUnavailable,
+				Summary: "Cannot disable modeled SF transmit checksum offload", Cause: err,
+				Fields: []diagnostic.Field{{Label: "interface", Value: netdev}}}
+		}
 		if err := command("ip", "link", "set", "dev", netdev, "up"); err != nil {
 			return fmt.Errorf("activate SF netdev %s: %w", netdev, err)
 		}

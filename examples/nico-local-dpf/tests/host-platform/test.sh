@@ -65,8 +65,8 @@ if grep -Fq 'file:output/' "$example_dpu_recipe"; then
   printf 'NICo-local DPF DPU diagnostics must not pollute the image artifact directory.\n' >&2
   exit 1
 fi
-[[ $(grep -Fc 'arch: host' "$stack") -eq 3 ]]
-[[ $(grep -Fc 'firmware: host/output/host-firmware.fd' "$stack") -eq 10 ]]
+[[ $(grep -Fc 'arch: host' "$stack") -eq 4 ]]
+[[ $(grep -Fc 'firmware: host/output/host-firmware.fd' "$stack") -eq 11 ]]
 grep -Fq 'PKR_VAR_nico_host_arch="$NICO_LOCAL_HOST_ARCH"' \
   "$example_dir/prepare.sh"
 grep -Fq 'PKR_VAR_nico_control_plane_arch="$NICO_LOCAL_HOST_ARCH"' \

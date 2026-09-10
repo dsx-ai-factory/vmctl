@@ -79,6 +79,29 @@ def required_registry(name: str, *, oci: bool = False) -> str:
     return value
 
 
+def dpf_intercept_bridging() -> str:
+    """Use NICo's typed inventory; retain the existing fourteen VF endpoints."""
+    lines = [
+        '      [vmaas_config.bridging]',
+        '      hbn_bridge = "br-hbn"',
+    ]
+    for vf in [None, *range(14)]:
+        name = "pf0hpf" if vf is None else f"pf0vf{vf}"
+        bridge = "br-vpc" if vf is None else f"br-vf{vf}"
+        # DPF uses these names as OVSDB named UUIDs; hyphens are invalid.
+        patch = "phost" if vf is None else f"pvf{vf}"
+        identity = "controller_id = 0, pf_id = 0"
+        if vf is not None:
+            identity += f", vf_id = {vf}"
+        lines.extend([
+            f'      [vmaas_config.bridging.host_representor_intercept_bridging.{name}]',
+            f'      bridge = "{bridge}"',
+            f'      patch_port = "{patch}"',
+            f'      dpf_interface = {{ {identity} }}',
+        ])
+    return "\n".join(lines) + "\n\n"
+
+
 def main() -> None:
     if len(sys.argv) != 6:
         raise ValueError(
@@ -173,7 +196,7 @@ def main() -> None:
         contents,
         '      attestation_enabled = false',
         '      attestation_enabled = false\n'
-        '      allow_insecure_discovery = true\n'
+        f'      allow_insecure_discovery = {"false" if use_dpf else "true"}\n'
         '      tpm_required = false',
         "attestation setting",
     )
@@ -234,14 +257,41 @@ def main() -> None:
             '      #dpf# [dpf]\n'
             '      #dpf# enabled = true\n'
             '      #dpf# docker_image_pull_secret = "nico-pull-secret"',
-            '      [dpf]\n'
+            dpf_intercept_bridging() + '      [dpf]\n'
             '      enabled = true\n'
             '\n'
+            '      # NICo owns the DPF service templates/configurations generated below.\n'
+            '      # Configure supported chart values here so reconciliation preserves them.\n'
             '      [dpf.dpu_agent_bootstrap_ca]\n'
             '      source = "mounted"\n'
             '      object_kind = "secret"\n'
             '      name = "nico-local-site-root"\n'
             '      key = "ca.crt"\n'
+            '\n'
+            '      [dpf.services.doca_hbn]\n'
+            '      helm_repo_url = "https://helm.ngc.nvidia.com/nvidia/doca"\n'
+            '      helm_chart = "doca-hbn"\n'
+            '      helm_version = "3.4.0"\n'
+            '      docker_repo_url = "nvcr.io/nvidia/doca/doca_hbn"\n'
+            '      docker_image_tag = "3.4.0-doca3.4.0"\n'
+            '\n'
+            '      # NICo derives SF counts and startupYAMLJ2 from its interface inventory.\n'
+            '      [dpf.services.doca_hbn.extra_helm_values.resources]\n'
+            '      memory = "6Gi"\n'
+            '\n'
+            '      [dpf.services.doca_hbn.extra_helm_values.docaHbn]\n'
+            '      imagePullPolicy = "IfNotPresent"\n'
+            '      [dpf.services.doca_hbn.extra_helm_values.hbnInit]\n'
+            '      imagePullPolicy = "IfNotPresent"\n'
+            '      [dpf.services.doca_hbn.extra_helm_values.hbnSidecar]\n'
+            '      imagePullPolicy = "IfNotPresent"\n'
+            '\n'
+            '      [dpf.services.doca_hbn.extra_helm_values.configuration.user]\n'
+            '      create = true\n'
+            '      username = "carbide"\n'
+            '      [dpf.services.doca_hbn.extra_helm_values.configuration.user.password]\n'
+            '      secretName = "hbn-user-password"\n'
+            '      secretKey = "password"\n'
             '\n'
             '      [dpf.services.dpu_agent]\n'
             f'      helm_repo_url = "{dpf_helm_repository}"\n'
@@ -249,6 +299,15 @@ def main() -> None:
             '      helm_version = "0.1.0"\n'
             f'      docker_repo_url = "{dpf_service_registry}/forge-dpu-agent"\n'
             f'      docker_image_tag = "{image_tag}"\n'
+            '\n'
+            '      [dpf.services.dpu_agent.extra_helm_values]\n'
+            '      certsDir = "/opt/forge"\n'
+            '      [dpf.services.dpu_agent.extra_helm_values.image]\n'
+            '      pullPolicy = "IfNotPresent"\n'
+            '      # This selects credentials only; NICo generates the HBN service address.\n'
+            '      [dpf.services.dpu_agent.extra_helm_values.hbn]\n'
+            '      nvue_credentials_secret_name = "hbn-user-password"\n'
+            '      nvue_password_key = "password"\n'
             '\n'
             '      [dpf.services.dhcp_server]\n'
             f'      helm_repo_url = "{dpf_helm_repository}"\n'
@@ -263,6 +322,10 @@ def main() -> None:
             '      helm_version = "0.1.0"\n'
             f'      docker_repo_url = "{dpf_service_registry}/carbide-fmds"\n'
             f'      docker_image_tag = "{image_tag}"\n'
+            '\n'
+            '      # Native cloud-init phone-home URLs use 7777; metadata discovery uses 80.\n'
+            '      [dpf.services.fmds.extra_helm_values]\n'
+            '      compatibilityRestAddress = "0.0.0.0:7777"\n'
             '\n'
             '      [dpf.services.otel]\n'
             f'      helm_repo_url = "{dpf_helm_repository}"\n'

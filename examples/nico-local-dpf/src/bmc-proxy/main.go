@@ -206,6 +206,9 @@ func (p *proxy) serveHTTP(response http.ResponseWriter, request *http.Request) e
 			if err := p.insertConfigMedia(request.Context(), upstream, request.Header, mediaURL); err != nil {
 				return err
 			}
+			if err := p.selectDPUInstaller(request.Context(), upstream, request.Header); err != nil {
+				return err
+			}
 			if err := p.resetDPU(request.Context(), upstream, request.Header); err != nil {
 				return err
 			}
@@ -415,6 +418,33 @@ func (p *proxy) insertConfigMedia(ctx context.Context, upstream *url.URL, header
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return fmt.Errorf("insert DPF configuration media: virtual BMC returned %s", response.Status)
+	}
+	return nil
+}
+
+// The virtual DPU has no firmware BFB writer. Boot its modeled installer once,
+// then return to the persistent disk boot order after the selected BFB is written.
+// Merely resetting an enrolled DPU boots its old OS; firmware-media only applies
+// bf.cfg and cannot replace the running root disk.
+func (p *proxy) selectDPUInstaller(ctx context.Context, upstream *url.URL, headers http.Header) error {
+	body := []byte(`{"Boot":{"BootSourceOverrideEnabled":"Once","BootSourceOverrideTarget":"Pxe"}}`)
+	bootURL := *upstream
+	bootURL.Path = systemPath
+	bootURL.RawQuery = ""
+	response, err := p.do(ctx, http.MethodPatch, &bootURL, headers, body)
+	if err != nil {
+		return fmt.Errorf("select DPU firmware installer: %w", err)
+	}
+	defer func() {
+		if closeErr := response.Body.Close(); closeErr != nil {
+			log.Printf("bmc-proxy: close DPU boot selection response: %v", closeErr)
+		}
+	}()
+	if _, err := io.Copy(io.Discard, response.Body); err != nil {
+		return fmt.Errorf("read DPU boot selection response: %w", err)
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return fmt.Errorf("select DPU firmware installer: virtual BMC returned %s", response.Status)
 	}
 	return nil
 }

@@ -46,6 +46,7 @@ PREPARED_MARKER=${NICO_LOCAL_PREPARED_MARKER:-/var/lib/vm/nico-local-control-pla
 : "${NICO_LOCAL_API_ADMIN_ADDRESS:?NICO_LOCAL_API_ADMIN_ADDRESS is required}"
 : "${NICO_LOCAL_API_BMC_ADDRESS:?NICO_LOCAL_API_BMC_ADDRESS is required}"
 : "${NICO_LOCAL_RELAY_ADMIN_IP:?NICO_LOCAL_RELAY_ADMIN_IP is required}"
+: "${NICO_SITE_UNBOUND_VIP:?NICO_SITE_UNBOUND_VIP is required}"
 : "${NICO_LOCAL_RELAY_BMC_IP:?NICO_LOCAL_RELAY_BMC_IP is required}"
 : "${NICO_LOCAL_RELAY_ADMIN_ADDRESS:?NICO_LOCAL_RELAY_ADMIN_ADDRESS is required}"
 : "${NICO_LOCAL_RELAY_BMC_ADDRESS:?NICO_LOCAL_RELAY_BMC_ADDRESS is required}"
@@ -86,6 +87,25 @@ ready_pod() {
     '
 }
 
+validate_discovery_mode() {
+  # This controls NICo's discovery identity path, not BMC TLS validation.
+  # DPF uses the normal source-IP path; the separate PXE example still uses
+  # NICo's integration-test discovery mode.
+  case "$1" in
+    dpf) expected_discovery=false ;;
+    pxe) expected_discovery=true ;;
+    *) echo "NICo image provisioning mode must be dpf or pxe" >&2; return 1 ;;
+  esac
+  printf '%s\n' "$2" | grep -E \
+    "^[[:space:]]*allow_insecure_discovery[[:space:]]*=[[:space:]]*$expected_discovery[[:space:]]*(#.*)?$" >/dev/null || {
+    echo "NICo site config has the wrong discovery mode" >&2
+    echo "  provisioning mode: $1" >&2
+    echo "  expected setting: allow_insecure_discovery = $expected_discovery" >&2
+    echo "  hint: render the site configuration for this image's provisioning mode" >&2
+    return 1
+  }
+}
+
 kube get crd network-attachment-definitions.k8s.cni.cncf.io >/dev/null 2>&1 || {
   echo "Multus is not enabled; run 'sudo microk8s enable multus' and retry" >&2
   exit 1
@@ -112,10 +132,9 @@ printf '%s\n' "$site_config" | grep -F "prefix = \"$NICO_SITE_BMC_PREFIX\"" >/de
   echo "NICo site config is missing the $NICO_SITE_BMC_PREFIX BMC underlay; see README.md" >&2
   exit 1
 }
-printf '%s\n' "$site_config" | grep -F 'allow_insecure_discovery = true' >/dev/null || {
-  echo "NICo site config must enable insecure discovery for the local mock BMC certificates; see README.md" >&2
-  exit 1
-}
+provisioning_mode_file=${NICO_LOCAL_PROVISIONING_MODE_FILE:-/usr/share/nico/provisioning-mode}
+provisioning_mode=$(cat "$provisioning_mode_file")
+validate_discovery_mode "$provisioning_mode" "$site_config"
 
 if [ "$mode" = activate ]; then
   [ -f "$PREPARED_MARKER" ] || {

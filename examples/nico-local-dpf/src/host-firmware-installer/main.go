@@ -125,7 +125,10 @@ func run(ctx context.Context, cfg configuration, runner commandRunner) (returnEr
 
 func selectionFromCommandLine(commandLine string) (imageSelection, string, error) {
 	selection := imageSelection{}
-	imageDisk := ""
+	// NICo's imager permits an omitted image_disk and discovers the boot
+	// drive. This hardware model has one installable host disk: the physical
+	// /dev/sda contract is backed by virtio /dev/vda, never the config drive.
+	imageDisk := nicoHostDisk
 	for _, argument := range strings.Fields(commandLine) {
 		name, value, ok := strings.Cut(argument, "=")
 		if !ok {
@@ -140,8 +143,8 @@ func selectionFromCommandLine(commandLine string) (imageSelection, string, error
 			imageDisk = value
 		}
 	}
-	if imageDisk == "" {
-		return imageSelection{}, "", errors.New("NICo imager command line is missing image_disk")
+	if imageDisk != nicoHostDisk {
+		return imageSelection{}, "", fmt.Errorf("NICo selected unsupported host image disk %q", imageDisk)
 	}
 	if err := validateSelection(selection); err != nil {
 		return imageSelection{}, "", err

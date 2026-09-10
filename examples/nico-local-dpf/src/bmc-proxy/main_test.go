@@ -106,7 +106,7 @@ func TestCompletedInstallTaskMatchesDPFTaskContract(t *testing.T) {
 	}
 }
 
-func TestDPFSimpleUpdateCommitsMediaAndResetsWithoutUnsupportedUpstreamCallback(t *testing.T) {
+func TestDPFSimpleUpdateCommitsMediaAndSelectsInstallerBeforeReset(t *testing.T) {
 	t.Parallel()
 	config := []byte(strings.Join([]string{
 		dpfConfigHeader, "network:", "  config: disabled", "EOF",
@@ -133,6 +133,16 @@ func TestDPFSimpleUpdateCommitsMediaAndResetsWithoutUnsupportedUpstreamCallback(
 			store.ServeHTTP(mediaResponse, mediaRequest)
 			if mediaResponse.Code != http.StatusOK || !bytes.Contains(mediaResponse.Body.Bytes(), config) {
 				t.Fatal("ConfigCd did not resolve to the generated DPF provisioning medium")
+			}
+		case request.Method == http.MethodPatch && request.URL.Path == systemPath:
+			var selection struct {
+				Boot map[string]string `json:"Boot"`
+			}
+			if err := json.NewDecoder(request.Body).Decode(&selection); err != nil {
+				t.Fatal(err)
+			}
+			if len(selection.Boot) != 2 || selection.Boot["BootSourceOverrideEnabled"] != "Once" || selection.Boot["BootSourceOverrideTarget"] != "Pxe" {
+				t.Fatalf("installer selection = %#v; want one-shot PXE without changing persistent boot order", selection.Boot)
 			}
 		case request.Method == http.MethodPost && request.URL.Path == systemResetPath:
 		case request.Method == http.MethodPost && request.URL.Path == simpleUpdatePath:
@@ -165,6 +175,7 @@ func TestDPFSimpleUpdateCommitsMediaAndResetsWithoutUnsupportedUpstreamCallback(
 	want := []string{
 		"GET /bfb/bfcfg/node/bf.cfg",
 		"POST " + configMediaInsertPath,
+		"PATCH " + systemPath,
 		"POST " + systemResetPath,
 	}
 	if fmt.Sprint(operations) != fmt.Sprint(want) {
@@ -192,5 +203,42 @@ func TestSafeRelativePath(t *testing.T) {
 		if safeRelativePath(path) {
 			t.Errorf("safeRelativePath(%q) = true, want false", path)
 		}
+	}
+}
+
+func TestDPFSimpleUpdateDoesNotResetWhenInstallerSelectionFails(t *testing.T) {
+	t.Parallel()
+	config := dpfConfigHeader + "\nnetwork: {}\nEOF\n" + dpfUserdataHeader + "\n#cloud-config\nEOF\n"
+	var operations []string
+	p := &proxy{
+		instance: instance{mediaAddress: "192.168.50.250:18544"},
+		resolve:  func(_, _ string) (string, error) { return "10.0.0.2", nil },
+		media:    &mediaStore{payloads: make(map[string][]byte)},
+		client: &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+			operations = append(operations, request.Method+" "+request.URL.Path)
+			status, body := http.StatusNoContent, ""
+			switch {
+			case request.Method == http.MethodGet && request.URL.Host == dpfBFBRegistry:
+				status, body = http.StatusOK, config
+			case request.Method == http.MethodPost && request.URL.Path == configMediaInsertPath:
+			case request.Method == http.MethodPatch && request.URL.Path == systemPath:
+				status = http.StatusServiceUnavailable
+			default:
+				t.Fatalf("unexpected request after failed boot selection: %s %s", request.Method, request.URL)
+			}
+			return &http.Response{
+				StatusCode: status, Status: fmt.Sprintf("%d test", status),
+				Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)),
+			}, nil
+		})},
+	}
+	body := `{"Targets":["/redfish/v1/UpdateService/FirmwareInventory/DPU_OS"],"TransferProtocol":"HTTP","ImageURI":"192.168.50.250:32662/bfb/??nico.bfb,bfcfg/node/bf.cfg?/bfb-to-install"}`
+	request := httptest.NewRequest(http.MethodPost, simpleUpdatePath, strings.NewReader(body))
+	err := p.serveHTTP(httptest.NewRecorder(), request)
+	if err == nil || err.Error() != "select DPU firmware installer: virtual BMC returned 503 test" {
+		t.Fatalf("failed selection error = %v", err)
+	}
+	if p.installTaskCompleted() || len(operations) != 3 {
+		t.Fatalf("failed boot selection marked task complete or continued: %v", operations)
 	}
 }

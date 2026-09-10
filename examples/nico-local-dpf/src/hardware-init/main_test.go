@@ -156,3 +156,41 @@ func TestCreateMSTDeviceRejectsInvalidFactoryMAC(t *testing.T) {
 		t.Fatal("createMSTDevice() error = nil, want invalid factory MAC error")
 	}
 }
+
+func TestPrepareSFDriverReplacesMirrorWithoutWritingThroughToKernel(t *testing.T) {
+	root := t.TempDir()
+	original := filepath.Join(root, "original")
+	if err := os.Mkdir(original, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	control := filepath.Join(original, "bind")
+	if err := os.WriteFile(control, []byte("kernel control"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	driver := filepath.Join(root, "mlx5_core.sf")
+	if err := os.Symlink(original, driver); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := prepareSFDriver(driver); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Lstat(driver)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !info.IsDir() {
+			t.Fatal("modeled SF driver is still a symlink; mounting the mirror makes it self-referential")
+		}
+		if err := os.WriteFile(filepath.Join(driver, "bind"), []byte("mlx5_core.sf.7"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(control)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != "kernel control" {
+			t.Fatalf("real driver control was changed: %q", got)
+		}
+	}
+}

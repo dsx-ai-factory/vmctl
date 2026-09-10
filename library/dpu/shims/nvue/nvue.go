@@ -12,6 +12,9 @@ import (
 )
 
 type Config = implementation.Config
+type Dataplane = implementation.Dataplane
+type OVSDataplane = implementation.OVSDataplane
+type Projection = implementation.Projection
 type Runner = implementation.Runner
 type Service = implementation.Service
 

@@ -130,11 +130,25 @@ func TestSelectionRequiresNICoImageContract(t *testing.T) {
 	for _, commandLine := range []string{
 		"image_sha=" + strings.Repeat("a", 64) + " image_disk=/dev/sda",
 		"image_url=http://192.168.49.201/disk.qcow2 image_disk=/dev/sda",
-		"image_url=http://192.168.49.201/disk.qcow2 image_sha=" + strings.Repeat("a", 64),
+		"image_url=http://192.168.49.201/disk.qcow2 image_sha=" + strings.Repeat("a", 64) + " image_disk=/dev/vdb",
+		"image_url=http://192.168.49.201/disk.qcow2 image_sha=" + strings.Repeat("a", 64) + " image_disk=",
 	} {
 		if _, _, err := selectionFromCommandLine(commandLine); err == nil {
 			t.Fatalf("command line unexpectedly accepted: %s", commandLine)
 		}
+	}
+}
+
+func TestSelectionAllowsNativeAutomaticBootDiskSelection(t *testing.T) {
+	sha := strings.Repeat("a", 64)
+	selection, disk, err := selectionFromCommandLine(
+		"qcow-imager.efi image_url=http://192.168.49.201/disk.qcow2 image_sha=" + sha + " rootfs_label=cloudimg-rootfs",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if disk != nicoHostDisk || selection.sha256 != sha || selection.url != "http://192.168.49.201/disk.qcow2" {
+		t.Fatalf("automatic disk selection = %#v, %q", selection, disk)
 	}
 }
 

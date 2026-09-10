@@ -1,0 +1,170 @@
+--- a/crates/bmc-mock/src/libvirt.rs
++++ b/crates/bmc-mock/src/libvirt.rs
+@@ -645,2 +645,114 @@
+-    #[test]
+-    fn replaces_domain_boot_order() {
++    #[cfg(unix)]
++    #[tokio::test]
++    async fn libvirt_consumes_once_override_only_after_successful_boot_commands() {
++        use std::os::unix::fs::PermissionsExt;
++
++        let directory = tempfile::tempdir().unwrap();
++        let virsh_path = directory.path().join("virsh");
++        let defined = directory.path().join("defined.xml");
++        let selected = directory.path().join("selected-at-boot.xml");
++        let failure = directory.path().join("fail-boot");
++        let power = directory.path().join("power");
++        fs::write(&power, "running\n").unwrap();
++        fs::write(
++            &virsh_path,
++            format!(
++                r#"#!/bin/sh
++case "$3" in
++  domstate) cat '{power}' ;;
++  dumpxml) printf '<domain><os><boot dev="hd"/></os><devices/></domain>\n' ;;
++  define) cp "$4" '{defined}' ;;
++  start|reset|reboot)
++    [ ! -e '{failure}' ] || exit 1
++    cp '{defined}' '{selected}'
++    printf 'running\n' > '{power}'
++    ;;
++  destroy|shutdown) printf 'shut off\n' > '{power}' ;;
++  *) exit 1 ;;
++esac
++"#,
++                power = power.display(),
++                defined = defined.display(),
++                failure = failure.display(),
++                selected = selected.display(),
++            ),
++        ).unwrap();
++        fs::set_permissions(&virsh_path, fs::Permissions::from_mode(0o755)).unwrap();
++        let callbacks = Arc::new(LibvirtCallbacks::new(Config {
++            virsh_path,
++            uri: "test:///system".to_string(),
++            domain: "test-host".to_string(),
++            virtual_media_targets: BTreeMap::new(),
++        }));
++        let (router, state) = machine_router(
++            &host_info(HardwareType::DellPowerEdgeR750),
++            callbacks.clone(),
++            "test-host".to_string(),
++            false,
++            MachineRouterOptions::default(),
++        );
++        callbacks.bind_state(&state).unwrap();
++        let system = "/redfish/v1/Systems/System.Embedded.1";
++        assert_eq!(request(&router, Method::PATCH, system,
++            json!({"Boot": {"BootOrder": ["Boot0001", "Boot0000"]}})).await,
++            StatusCode::OK);
++
++        // All boot-capable libvirt actions must consume Once, not only start().
++        for action in ["On", "ForceOn", "GracefulRestart", "ForceRestart", "PowerCycle"] {
++            fs::write(&power, if action == "On" || action == "ForceOn" {
++                "shut off\n"
++            } else {
++                "running\n"
++            }).unwrap();
++            assert_eq!(request(&router, Method::PATCH, system, json!({"Boot": {
++                "BootSourceOverrideEnabled": "Once",
++                "BootSourceOverrideMode": "UEFI",
++                "BootSourceOverrideTarget": "UefiHttp"
++            }})).await, StatusCode::OK);
++            assert_eq!(request(&router, Method::POST,
++                &format!("{system}/Actions/ComputerSystem.Reset"),
++                json!({"ResetType": action})).await, StatusCode::OK, "{action}");
++            assert!(fs::read_to_string(&selected).unwrap().contains("<boot dev=\"network\"/>"));
++            let controlled = state.system_state.controlled_system().unwrap();
++            assert_eq!(controlled.boot_source_override()["BootSourceOverrideEnabled"],
++                "Disabled", "{action} left Once armed");
++            assert_eq!(controlled.resolve_persistent_boot_selection(), Some(BootOptionKind::Disk));
++            assert!(!fs::read_to_string(&defined).unwrap().contains("network"));
++
++            assert_eq!(request(&router, Method::POST,
++                &format!("{system}/Actions/ComputerSystem.Reset"),
++                json!({"ResetType": "ForceRestart"})).await, StatusCode::OK);
++            assert!(!fs::read_to_string(&selected).unwrap().contains("network"),
++                "second reset re-entered the installer");
++        }
++
++        assert_eq!(request(&router, Method::PATCH, system, json!({"Boot": {
++            "BootSourceOverrideEnabled": "Continuous",
++            "BootSourceOverrideTarget": "Pxe"
++        }})).await, StatusCode::OK);
++        for _ in 0..2 {
++            assert_eq!(request(&router, Method::POST,
++                &format!("{system}/Actions/ComputerSystem.Reset"),
++                json!({"ResetType": "ForceRestart"})).await, StatusCode::OK);
++            assert_eq!(state.system_state.controlled_system().unwrap()
++                .boot_source_override()["BootSourceOverrideEnabled"], "Continuous");
++            assert!(fs::read_to_string(&selected).unwrap().contains("network"));
++        }
++
++        assert_eq!(request(&router, Method::PATCH, system,
++            json!({"Boot": {"BootSourceOverrideEnabled": "Once"}})).await, StatusCode::OK);
++        fs::write(&failure, "fail").unwrap();
++        assert_eq!(request(&router, Method::POST,
++            &format!("{system}/Actions/ComputerSystem.Reset"),
++            json!({"ResetType": "ForceRestart"})).await, StatusCode::INTERNAL_SERVER_ERROR);
++        assert_eq!(state.system_state.controlled_system().unwrap()
++            .boot_source_override()["BootSourceOverrideEnabled"], "Once");
++        assert_eq!(request(&router, Method::POST,
++            &format!("{system}/Actions/ComputerSystem.Reset"),
++            json!({"ResetType": "ForceOff"})).await, StatusCode::OK);
++        assert_eq!(state.system_state.controlled_system().unwrap()
++            .boot_source_override()["BootSourceOverrideEnabled"], "Once");
++    }
++
++    #[test]
++    fn replaces_domain_boot_order() {
+--- a/crates/bmc-mock/src/libvirt.rs
++++ b/crates/bmc-mock/src/libvirt.rs
+@@ -410,5 +410,7 @@
+-        use SystemPowerControl::*;
+-        if matches!(reset_type, On | ForceOn | GracefulRestart | ForceRestart | PowerCycle) {
+-            self.reapply_effective_boot_order()?;
+-        }
+-        match reset_type {
++        use SystemPowerControl::*;
++        let boot_capable =
++            matches!(reset_type, On | ForceOn | GracefulRestart | ForceRestart | PowerCycle);
++        if boot_capable {
++            self.reapply_effective_boot_order()?;
++        }
++        match reset_type {
+@@ -428,7 +428,27 @@
+-            PushPowerButton | Suspend => Err(SetSystemPowerError::BadRequest(format!(
+-                "libvirt backend does not support {reset_type:?}"
+-            ))),
+-        }
+-    }
+-
+-    fn state_refresh_indication(&self) {
++            PushPowerButton | Suspend => Err(SetSystemPowerError::BadRequest(format!(
++                "libvirt backend does not support {reset_type:?}"
++            ))),
++        }?;
++        if boot_capable {
++            // The external backend does not receive machine-a-tron's
++            // BootCompleted event. A successful boot command has captured
++            // the selected target; disarm Once before any subsequent reset.
++            // Failed commands and non-boot actions must leave it armed.
++            let state = self.system_state.get().and_then(Weak::upgrade).ok_or_else(|| {
++                SetSystemPowerError::CommandSendError(
++                    "libvirt backend is not bound to BMC mock state".to_string(),
++                )
++            })?;
++            let system = state.controlled_system().ok_or_else(|| {
++                SetSystemPowerError::CommandSendError(
++                    "libvirt backend has no controlled ComputerSystem".to_string(),
++                )
++            })?;
++            system.on_boot_completed();
++            self.reconcile_state(AppliedState::from(system))
++                .map_err(SetSystemPowerError::CommandSendError)?;
++        }
++        Ok(())
++    }
++
++    fn state_refresh_indication(&self) {
+

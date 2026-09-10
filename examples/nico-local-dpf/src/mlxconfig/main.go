@@ -27,6 +27,9 @@ func run(args []string, output *os.File, getenv func(string) string) error {
 		}
 		return nil
 	}
+	if len(args) == 4 && args[0] == "-d" && args[2] == "q" && args[3] == "INTERNAL_CPU_MODEL" {
+		return queryCPUMode(args[1], output, getenv)
+	}
 	if len(args) < 4 || args[0] != "-d" || args[1] == "" || args[2] != "-y" {
 		return errors.New("unsupported virtual firmware configuration operation")
 	}
@@ -44,6 +47,42 @@ func run(args []string, output *os.File, getenv func(string) string) error {
 	device := strings.NewReplacer(":", "_", ".", "_").Replace(args[1])
 	if err := os.WriteFile(filepath.Join(directory, "nvconfig", device), []byte(operation+"\n"), 0o644); err != nil {
 		return fmt.Errorf("record modeled NVConfig state: %w", err)
+	}
+	return nil
+}
+
+// DPF configures NVConfig by PCI address, while node-problem-detector queries
+// the same modeled device through its MST alias. Read the configuration DPF
+// actually wrote; an absent or invalid value must not become healthy output.
+func queryCPUMode(device string, output *os.File, getenv func(string) string) error {
+	if device != "0000:03:00.0" && device != "/dev/mst/mt41692_pciconf0" {
+		return fmt.Errorf("unsupported modeled firmware device %q", device)
+	}
+	directory := getenv("NICO_LOCAL_HARDWARE_STATE_DIR")
+	if directory == "" {
+		directory = "/var/lib/nico-local/hardware"
+	}
+	config, err := os.ReadFile(filepath.Join(directory, "nvconfig", "0000_03_00_0"))
+	if err != nil {
+		return fmt.Errorf("read modeled NVConfig for CPU mode: %w", err)
+	}
+	value := ""
+	for _, field := range strings.Fields(string(config)) {
+		if strings.HasPrefix(field, "INTERNAL_CPU_MODEL=") {
+			value = strings.TrimPrefix(field, "INTERNAL_CPU_MODEL=")
+		}
+	}
+	var mode string
+	switch value {
+	case "1":
+		mode = "EMBEDDED_CPU(1)"
+	case "0":
+		mode = "SEPARATED_HOST(0)"
+	default:
+		return fmt.Errorf("modeled INTERNAL_CPU_MODEL is missing or unsupported: %q", value)
+	}
+	if _, err := fmt.Fprintf(output, "Configurations: Next Boot\nINTERNAL_CPU_MODEL %s\n", mode); err != nil {
+		return fmt.Errorf("write modeled CPU mode query: %w", err)
 	}
 	return nil
 }

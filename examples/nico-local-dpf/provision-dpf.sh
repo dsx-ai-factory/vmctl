@@ -140,8 +140,9 @@ wait_for_dpu_daemonset() {
       continue
     }
     daemonset=$(printf '%s' "$daemonset_json" | jq -r '
-      ([.items[] | select((.status.desiredNumberScheduled // 0) > 0)][0]
-        // .items[0]).metadata.name // empty
+      [.items[] | select(.metadata.deletionTimestamp == null)] as $eligible |
+      ([$eligible[] | select((.status.desiredNumberScheduled // 0) > 0)][0]
+        // $eligible[0]).metadata.name // empty
     ')
     if [[ -n "$daemonset" ]]; then
       printf '%s\n' "$daemonset"
@@ -153,87 +154,95 @@ wait_for_dpu_daemonset() {
   return 1
 }
 
-application_for_daemonset() {
-  daemonset_json=$1
-  printf '%s' "$daemonset_json" | jq -er '
-    .metadata.annotations["argocd.argoproj.io/tracking-id"]
-    | split(":")[0]
-  '
-}
-
-disable_application_self_heal() {
-  application=$1
-  host_kube patch "application/$application" -n "$namespace" --type=merge \
-    -p '{"spec":{"syncPolicy":{"automated":{"selfHeal":false}}}}' >/dev/null
-}
-
 configure_flannel_interface() {
-  daemonset=kube-flannel-ds
+  service_json=
   for _attempt in {1..300}; do
-    if dpu_kube get "daemonset/$daemonset" -n "$namespace" >/dev/null 2>&1; then
+    if service_json=$(host_kube get dpuservice/flannel -n "$namespace" -o json 2>/dev/null); then
       break
     fi
     sleep 1
   done
-  dpu_kube get "daemonset/$daemonset" -n "$namespace" >/dev/null 2>&1 || {
-    echo "timed out waiting for DPF flannel DaemonSet" >&2
+  [[ -n "$service_json" ]] || {
+    echo "timed out waiting for DPF Flannel DPUService" >&2
     return 1
   }
 
-  disable_application_self_heal "$cluster-flannel"
-  daemonset_json=$(dpu_kube get "daemonset/$daemonset" -n "$namespace" -o json)
-  flannel_command=$(printf '%s' "$daemonset_json" | jq -cer '
-    [.spec.template.spec.containers[]
-      | select(.name == "kube-flannel")
-      | .command
-      | map(select(. != "--iface=oob_net0")) + ["--iface=oob_net0"]][0]
+  # Configure the chart owner. DPF restores Argo selfHeal, so patching the
+  # generated DaemonSet loses this setting and selects QEMU's NAT interface.
+  flannel_args=$(printf '%s' "$service_json" | jq -cer '
+    (.spec.helmChart.values.flannel.flannel.args // ["--ip-masq","--kube-subnet-mgr"])
+    | map(select(. != "--iface=oob_net0")) + ["--iface=oob_net0"]
   ')
-  patch=$(jq -cn --argjson command "$flannel_command" '{spec:{template:{spec:{
-    containers:[{name:"kube-flannel",command:$command}]
-  }}}}')
-  dpu_kube patch "daemonset/$daemonset" -n "$namespace" \
-    --type=strategic -p "$patch" >/dev/null
+  patch=$(jq -cn --argjson args "$flannel_args" \
+    '{spec:{helmChart:{values:{flannel:{flannel:{args:$args}}}}}}')
+  host_kube patch dpuservice/flannel -n "$namespace" \
+    --type=merge -p "$patch" >/dev/null
 }
 
-configure_dpu_agent_machine_identity() {
+configure_dpu_agent_networking() {
   daemonset=$(wait_for_dpu_daemonset \
     app.kubernetes.io/name=nico-dpu-agent 'NICo DPU agent DaemonSet')
   daemonset_json=$(dpu_kube get "daemonset/$daemonset" -n "$namespace" -o json)
-  application=$(application_for_daemonset "$daemonset_json")
-  disable_application_self_heal "$application"
-  agent_args=$(printf '%s' "$daemonset_json" | jq -c '
-    [.spec.template.spec.containers[]
-      | select(.name == "nico-dpu-agent")
-      | .args
-      | ["--config-path=/etc/forge/config.toml"]
-        + map(select(. != "--config-path=/etc/forge/config.toml"))][0]
+  native_nvue_env=$(printf '%s' "$daemonset_json" |
+    jq -ce -f "$example_dir/dpu/native-agent-env.jq")
+  native_hbn_service=$(printf '%s' "$native_nvue_env" | jq -er \
+    '.[] | select(.name == "NVUE_HTTPS_ADDRESS") | .value | split(".")[0]')
+  native_service_json=$(dpu_kube get "service/$native_hbn_service" -n "$namespace" -o json)
+  printf '%s' "$native_service_json" | jq -e -f "$example_dir/dpu/native-hbn-service.jq" >/dev/null || {
+    echo 'Native NVUE Service must route each DPU agent to its node-local HBN pod.' >&2
+    echo "  service: $namespace/$native_hbn_service" >&2
+    echo '  hint: Restore the generated HBN Service with internalTrafficPolicy: Local before redirecting the agent.' >&2
+    return 1
+  }
+  # Restore the chart's arguments, not the live template's previous example
+  # override. A chart-owned config path can carry signing configuration; only
+  # the example's per-node machine-identity host mount must disappear.
+  agent_args=$(printf '%s' "$daemonset_json" | jq -ce '
+    .metadata.annotations["kubectl.kubernetes.io/last-applied-configuration"]
+    | fromjson
+    | [.spec.template.spec.containers[]
+      | select(.name == "nico-dpu-agent") | .args]
+    | if length == 1 and (.[0] | type == "array") then .[0]
+      else error("expected chart-owned NICo DPU-agent arguments") end
   ')
-  patch=$(jq -cn --argjson args "$agent_args" '
-    {spec:{template:{spec:{
-      hostNetwork:true,
-      dnsPolicy:"ClusterFirstWithHostNet",
-      automountServiceAccountToken:false,
+  # The former loopback NVUE shim required host networking. Native HBN uses
+  # a node-local Kubernetes Service; retain the chart's pod network and DNS.
+  # Forcing hostNetwork while Argo restores ClusterFirst breaks Service DNS.
+  agent_network=$(printf '%s' "$daemonset_json" | jq -ce '
+    .metadata.annotations["kubectl.kubernetes.io/last-applied-configuration"]
+    | fromjson | .spec.template.spec
+    | {hostNetwork:(.hostNetwork // null), dnsPolicy:(.dnsPolicy // "ClusterFirst"),
+       automountServiceAccountToken:.automountServiceAccountToken}
+  ')
+  # Kubernetes merges volumeMounts by mountPath, not by volume name. Omit
+  # removals when the current chart has no legacy example identity mount.
+  identity_mount_removals=$(printf '%s' "$daemonset_json" | jq -ce '
+    [.spec.template.spec.containers[] | select(.name == "nico-dpu-agent") |
+      .volumeMounts[]? | select(.name == "nico-machine-identity") |
+      {name,mountPath,"$patch":"delete"}]
+  ')
+  patch=$(jq -cn --argjson args "$agent_args" --argjson env "$native_nvue_env" \
+    --argjson removals "$identity_mount_removals" --argjson network "$agent_network" '
+    {spec:{template:{spec:($network + {
       containers:[{
         name:"nico-dpu-agent",
         args:$args,
-        volumeMounts:[{
-          name:"nico-machine-identity",
-          mountPath:"/etc/forge",
-          readOnly:true
-        }]
+        env:$env,
+        volumeMounts:$removals
       }],
       volumes:[{
         name:"nico-machine-identity",
-        hostPath:{path:"/etc/forge",type:"Directory"}
+        "$patch":"delete"
       }]
-    }}}}
+    })}}}
   ')
   dpu_kube patch "daemonset/$daemonset" -n "$namespace" \
     --type=strategic -p "$patch" >/dev/null
 }
 
 configure_virtual_network_attachments() {
-  disable_application_self_heal "$cluster-multus"
+  # The example-owned CNI adapts modeled SFs at the hardware boundary. Keep
+  # DPF's rendered network definitions unchanged, including their dpdk type.
   for attachment in mybrhbn mybrsfc mybrsfc-dhcp mybrsfc-fmds; do
     for _attempt in {1..300}; do
       if attachment_json=$(dpu_kube get \
@@ -247,163 +256,51 @@ configure_virtual_network_attachments() {
       echo "timed out waiting for DPF network attachment $attachment" >&2
       return 1
     }
-    config=$(printf '%s' "$attachment_json" | jq -er '
-      .spec.config | fromjson |
-      if .type == "ovs" then
-        .interface_type = "system"
-      elif .plugins then
-        .plugins |= map(if .type == "ovs" then .interface_type = "system" else . end)
-      else
-        error("network attachment has no OVS plugin")
-      end | tojson
-    ')
-    patch=$(jq -cn --arg config "$config" '{spec:{config:$config}}')
-    dpu_kube patch "network-attachment-definition/$attachment" \
-      -n "$namespace" --type=merge -p "$patch" >/dev/null
+    printf '%s' "$attachment_json" | jq -e '
+      .spec.config | fromjson | .type == "ovs" or any(.plugins[]?; .type == "ovs")
+    ' >/dev/null || {
+      echo "network attachment $attachment has no OVS plugin" >&2
+      return 1
+    }
     unset attachment_json
   done
 }
 
-configure_service_networks() {
-  selector=$1
-  description=$2
-  daemonset=$(wait_for_dpu_daemonset "$selector" "$description")
-  daemonset_json=$(dpu_kube get "daemonset/$daemonset" -n "$namespace" -o json)
-  application=$(application_for_daemonset "$daemonset_json")
-  disable_application_self_heal "$application"
-
-  application_json=$(host_kube get "application/$application" -n "$namespace" -o json)
-  service_networks=$(printf '%s' "$application_json" | jq -er '
-    .spec.source.helm.valuesObject.serviceDaemonSet.annotations[
-      "k8s.v1.cni.cncf.io/networks"]
-  ' | "$example_dir/dpu/filter-service-networks.sh")
-  application_patch=$(jq -cn --arg networks "$service_networks" '
-    {spec:{source:{helm:{valuesObject:{serviceDaemonSet:{annotations:{
-      "k8s.v1.cni.cncf.io/networks":$networks
-    }}}}}}}
-  ')
-  host_kube patch "application/$application" -n "$namespace" --type=merge \
-    -p "$application_patch" >/dev/null
-
+configure_virtual_host_interface() {
   for _attempt in {1..300}; do
-    daemonset_json=$(dpu_kube get "daemonset/$daemonset" -n "$namespace" \
-      -o json 2>/dev/null) || {
-      sleep 1
-      continue
-    }
-    rendered_networks=$(printf '%s' "$daemonset_json" | jq -r '
-      .spec.template.metadata.annotations["k8s.v1.cni.cncf.io/networks"] // ""
-    ')
-    if [[ "$rendered_networks" == "$service_networks" ]]; then
-      dpu_kube rollout status "daemonset/$daemonset" -n "$namespace" \
-        --timeout=10m >/dev/null
+    host_interfaces=$(host_kube get dpuserviceinterfaces -n "$namespace" -o json) || return
+    target_interfaces=$(dpu_kube get serviceinterfacesets -n "$namespace" -o json) || return
+    if jq -e -f "$example_dir/dpu/native-host-interfaces.jq" <<<"$host_interfaces" >/dev/null &&
+      jq -e -f "$example_dir/dpu/native-host-interfaces.jq" <<<"$target_interfaces" >/dev/null; then
       return 0
     fi
     sleep 1
   done
-  echo "timed out waiting for $description network configuration" >&2
+  echo "timed out waiting for NICo's typed PF/VF intercept interfaces" >&2
+  echo '  hint: configure vmaas_config.bridging in the site TOML; do not patch generated interfaces' >&2
   return 1
 }
 
-configure_virtual_host_interface() {
-  for _attempt in {1..300}; do
-    if host_kube get dpuserviceinterface/pf0hpf -n "$namespace" \
-        >/dev/null 2>&1; then
-      break
-    fi
-    sleep 1
-  done
-  host_kube get dpuserviceinterface/pf0hpf -n "$namespace" >/dev/null 2>&1 || {
-    echo "timed out waiting for DPF host PF service interface" >&2
-    return 1
-  }
-
-  # A VM has a real host-facing netdev but no mlx5 devlink PF representor.
-  # Use DPF's native patch interface to join the modeled host-link bridge
-  # to the real service chain instead of synthesizing kernel devlink state or
-  # programming br-sfc behind DPF's controller. The peer bridge is a
-  # transparent hardware link; real HBN owns all tenant network behavior.
-  patch=$(jq -cn '{spec:{template:{spec:{template:{spec:{
-    interfaceType:"patch",
-    patch:{peerBridge:"br-vpc",peerPatchName:"pf0hpf_if"},
-    pf:null
-  }}}}}}')
-  host_kube patch dpuserviceinterface/pf0hpf -n "$namespace" \
-    --type=merge -p "$patch" >/dev/null
-
-  for _attempt in {1..300}; do
-    if dpu_kube get serviceinterfaceset/pf0hpf -n "$namespace" \
-        >/dev/null 2>&1; then
-      break
-    fi
-    sleep 1
-  done
-  dpu_kube get serviceinterfaceset/pf0hpf -n "$namespace" >/dev/null 2>&1 || {
-    echo "timed out waiting for target-cluster host PF service interface" >&2
-    return 1
-  }
-  patch=$(jq -cn '{spec:{template:{spec:{
-    interfaceType:"patch",
-    patch:{peerBridge:"br-vpc",peerPatchName:"pf0hpf_if"},
-    pf:null
-  }}}')
-  dpu_kube patch serviceinterfaceset/pf0hpf -n "$namespace" \
-    --type=merge -p "$patch" >/dev/null
-}
-
 configure_hbn_host_namespace() {
-  daemonset=$(wait_for_dpu_daemonset \
-    app.kubernetes.io/name=hbn 'HBN DaemonSet')
-  daemonset_json=$(dpu_kube get "daemonset/$daemonset" -n "$namespace" -o json)
-  application=$(application_for_daemonset "$daemonset_json")
-  disable_application_self_heal "$application"
-
-  application_json=$(host_kube get "application/$application" -n "$namespace" -o json)
-  hbn_networks=$(printf '%s' "$application_json" | jq -er '
-    .spec.source.helm.valuesObject.serviceDaemonSet.annotations[
-      "k8s.v1.cni.cncf.io/networks"]
-  ' | "$example_dir/dpu/filter-hbn-networks.sh")
-  hbn_startup=$(printf '%s' "$application_json" | jq -r \
-    '.spec.source.helm.valuesObject.configuration.startupYAMLJ2' | \
-    "$example_dir/dpu/filter-hbn-startup.sh")
-  hbn_sf_count=$(printf '%s' "$hbn_networks" | jq 'length')
-  application_patch=$(jq -cn --arg networks "$hbn_networks" \
-    --arg startup "$hbn_startup" --argjson sf_count "$hbn_sf_count" '
-    {spec:{source:{helm:{valuesObject:{
-      configuration:{startupYAMLJ2:$startup},
-      resources:{"nvidia.com/bf_sf":$sf_count},
-      serviceDaemonSet:{annotations:{
-        "k8s.v1.cni.cncf.io/networks":$networks
-      }}
-    }}}}}
-  ')
-  host_kube patch "application/$application" -n "$namespace" --type=merge \
-    -p "$application_patch" >/dev/null
-
+  # Configuration changes create a new DPUService revision. Select its actual
+  # dual-uplink chart render, not an old DaemonSet still draining during rollout.
+  daemonset_json=
   for _attempt in {1..300}; do
-    daemonset_json=$(dpu_kube get "daemonset/$daemonset" -n "$namespace" \
-      -o json 2>/dev/null) || {
+    daemonsets=$(dpu_kube get daemonsets -l app.kubernetes.io/name=hbn \
+      -n "$namespace" -o json) || {
       sleep 1
       continue
     }
-    rendered_networks=$(printf '%s' "$daemonset_json" | jq -r '
-      .spec.template.metadata.annotations["k8s.v1.cni.cncf.io/networks"] // ""
-    ')
-    rendered_sf_count=$(printf '%s' "$daemonset_json" | jq -r '
-      [.spec.template.spec.containers[] | select(.name == "doca-hbn") |
-        .resources.requests["nvidia.com/bf_sf"]][0] // ""
-    ')
-    if [[ "$rendered_networks" == "$hbn_networks" &&
-      "$rendered_sf_count" == "$hbn_sf_count" ]]; then
-      break
-    fi
+    daemonset_json=$(jq -c -f "$example_dir/dpu/native-hbn-daemonset.jq" <<<"$daemonsets")
+    [[ -z "$daemonset_json" ]] || break
     sleep 1
   done
-  [[ "${rendered_networks:-}" == "$hbn_networks" &&
-    "${rendered_sf_count:-}" == "$hbn_sf_count" ]] || {
-    echo "timed out waiting for the single-port HBN render" >&2
+  [[ -n "$daemonset_json" ]] || {
+    echo "timed out waiting for the native dual-uplink HBN render" >&2
     return 1
   }
+  daemonset=$(jq -er '.metadata.name' <<<"$daemonset_json")
+  resource_version=$(jq -er '.metadata.resourceVersion' <<<"$daemonset_json")
 
   hbn_image=$(printf '%s' "$daemonset_json" |
     jq -er '.spec.template.spec.containers[] | select(.name == "doca-hbn") | .image')
@@ -414,7 +311,7 @@ configure_hbn_host_namespace() {
   cleanup_container=$(jq -cn --arg image "$hbn_image" '{
       name:"nico-local-hbn-supervisor",image:$image,
       command:["/bin/sh","-ec",
-        "cp /etc/supervisor/supervisord.conf /prepared/supervisord.conf; sh /configuration/configure.sh /prepared/supervisord.conf; chroot /host /usr/bin/ovs-vsctl --if-exists del-port p1"],
+        "cp /etc/supervisor/supervisord.conf /prepared/supervisord.conf; sh /configuration/configure.sh /prepared/supervisord.conf; chroot /host /usr/bin/ovs-vsctl set interface p0 mtu_request=9216 -- set interface p1 mtu_request=9216"],
       volumeMounts:[
         {name:"nico-local-hbn-supervisor",mountPath:"/prepared"},
         {name:"nico-local-hbn-supervisor-script",mountPath:"/configuration",readOnly:true},
@@ -454,11 +351,15 @@ configure_hbn_host_namespace() {
       if any(.[]; .name == "nico-local-hbn-supervisor") then .
       else . + [$cleanup] end
     )
-  ')
-  patch=$(jq -cn --argjson template "$template" '[{
-    op:"replace",path:"/spec/template",value:$template
-  }]')
-  dpu_kube patch "daemonset/$daemonset" -n "$namespace" --type=json \
+  ' | jq -ce -f "$example_dir/dpu/native-hbn-template.jq")
+  # Argo owns the chart fields. Add only the modeled-hardware mounts, probes,
+  # and preparation container; do not replace a snapshot of its pod template
+  # or disable self-healing. ResourceVersion rejects a concurrent chart update.
+  hardware_spec=$(jq -ce -f "$example_dir/dpu/native-hbn-hardware-patch.jq" <<<"$template")
+  patch=$(jq -cn --arg version "$resource_version" --argjson hardware "$hardware_spec" '
+    {metadata:{resourceVersion:$version},spec:{template:{spec:$hardware}}}')
+  dpu_kube patch "daemonset/$daemonset" -n "$namespace" --type=strategic \
+    --field-manager=nico-local-hardware \
     -p "$patch" >/dev/null
   dpu_kube rollout status "daemonset/$daemonset" -n "$namespace" \
     --timeout=10m >/dev/null
@@ -527,6 +428,11 @@ wait_for_dpu_node() {
   return 1
 }
 
+VM_BIN="$VM_BIN" bash "$example_dir/check-native-stack.sh" false
+
+: "${NICO_LOCAL_OVS_CNI_IMAGE:?Set the immutable image published by cni-image/publish.sh}"
+VM_BIN="$VM_BIN" bash "$example_dir/configure-ovs-cni.sh" "$NICO_LOCAL_OVS_CNI_IMAGE"
+
 host_kube wait --for=jsonpath='{.status.phase}'=Ready \
   "dpucluster/$cluster" -n "$namespace" --timeout=15m >/dev/null
 verify_runtime_cluster_artifacts
@@ -534,14 +440,13 @@ verify_runtime_cluster_artifacts
 ensure_multus_crd
 configure_flannel_interface
 configure_virtual_network_attachments
-configure_service_networks \
-  app.kubernetes.io/name=nico-dhcp-server 'NICo DHCP server DaemonSet'
-configure_service_networks \
-  app.kubernetes.io/name=nico-fmds 'NICo FMDS DaemonSet'
 configure_virtual_hardware_consumers
+VM_BIN="$VM_BIN" bash "$example_dir/configure-dpf-topology.sh"
+# The modeled CNI uplinks supply requested MTU + 50 bytes of IPv4 VXLAN
+# headroom. Keep NICo's service-chain MTUs authoritative across recreation.
 configure_virtual_host_interface
-configure_dpu_agent_machine_identity
 configure_hbn_host_namespace
+configure_dpu_agent_networking
 
 declare -a dpu_names
 for number in 1 2 3; do

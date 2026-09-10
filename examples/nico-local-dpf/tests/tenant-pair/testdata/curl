@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+set -euo pipefail
+cat >/dev/null
+url=${!#}
+path=${url#http://lab}
+printf '%s\n' "$path" >> "$REQUEST_LOG"
+case "$path" in
+  /service-account/current) echo '{"enabled":true}' ;;
+  /tenant/current) echo '{"id":"tenant"}' ;;
+  /expected-machine\?*) echo '[{"name":"nico-local-host-1","chassisSerialNumber":"020000010004","machineId":"host1"},{"name":"nico-local-host-2","chassisSerialNumber":"020000020004","machineId":"host2"}]' ;;
+  /machine\?*) echo '[]' ;;
+  /machine/host1\?*|/machine/host2\?*) echo '{"siteId":"site"}' ;;
+  /ipblock\?*) echo '[{"id":"site-block","tenantId":null,"prefix":"10.123.0.0","prefixLength":24}]' ;;
+  /allocation\?*) echo '[{"id":"allocation","name":"nico-local-network-allocation","allocationConstraints":[{"resourceType":"IPBlock","resourceTypeId":"site-block","constraintValue":29,"derivedResourceId":"tenant-block"}]}]' ;;
+  /ipblock/tenant-block) echo '{"tenantId":"tenant","status":"Ready","prefix":"10.123.0.0","prefixLength":29}' ;;
+  /vpc\?*) echo '[{"id":"vpc","name":"nico-local-two-hosts","networkVirtualizationType":"FNN"}]' ;;
+  /vpc/vpc) echo '{"status":"Ready"}' ;;
+  /vpc-prefix\?*) echo '[{"id":"prefix","name":"nico-local-host-network","ipBlockId":"tenant-block","prefixLength":29}]' ;;
+  /vpc-prefix/prefix) echo '{"status":"Ready"}' ;;
+  /operating-system\?*) echo '[{"id":"os","name":"nico-local-ubuntu","type":"Image","imageUrl":"http://lab/image","imageSha":"sha"}]' ;;
+  /instance\?machineId=host1*|/instance\?machineId=host2*) echo '[{"id":"instance","vpcId":"vpc","operatingSystemId":"os","interfaces":[{"vpcPrefixId":"prefix"}]}]' ;;
+  /instance/instance) echo '{"status":"Ready"}' ;;
+  *) echo "unexpected REST path: $path" >&2; exit 2 ;;
+esac

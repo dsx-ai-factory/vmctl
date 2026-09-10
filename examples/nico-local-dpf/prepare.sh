@@ -117,6 +117,8 @@ if [[ ! "$daemon_pid" =~ ^[1-9][0-9]*$ ]] ||
   exit 1
 fi
 
+VM_BIN="$VM_BIN" bash "$example_dir/check-native-stack.sh" true
+
 build_images() {
   "$repo_root/scripts/require-library-kvm.sh"
 
@@ -147,6 +149,8 @@ build_images() {
   mlnx_sf_binary=$(mktemp "$input_dir/.mlnx-sf.XXXXXX")
   mlxprivhost_binary=$(mktemp "$input_dir/.mlxprivhost.XXXXXX")
   nvue_binary=$(mktemp "$input_dir/.nico-hardware-shim.XXXXXX")
+  hbn_ip_binary=$(mktemp "$input_dir/.hbn-ip.XXXXXX")
+  platform_detect_binary=$(mktemp "$input_dir/.platform-detect.XXXXXX")
   image_archive_dir=$(mktemp -d "$input_dir/.image-archives.XXXXXX")
   dpu_image_archive=$image_archive_dir/dpu-image.vmi
   host_image_archive=$image_archive_dir/host-image.vmi
@@ -171,6 +175,8 @@ build_images() {
       "$mlnx_sf_binary" \
       "$mlxprivhost_binary" \
       "$nvue_binary" \
+      "$hbn_ip_binary" \
+      "$platform_detect_binary" \
       "$dpu_image_archive" \
       "$host_image_archive"; do
       case "$input_path" in
@@ -193,6 +199,8 @@ build_images() {
         "$input_dir"/.mlnx-sf.*|\
         "$input_dir"/.mlxprivhost.*|\
         "$input_dir"/.nico-hardware-shim.*|\
+        "$input_dir"/.hbn-ip.*|\
+        "$input_dir"/.platform-detect.*|\
         "$input_dir"/.image-archives.*/dpu-image.vmi|\
         "$input_dir"/.image-archives.*/host-image.vmi)
           rm -f -- "$input_path" ||
@@ -239,6 +247,11 @@ build_images() {
     -t "library/ubuntu-26.04-${NICO_LOCAL_IMAGE_ARCH}:latest" \
     "$repo_root/library/roots/ubuntu-26.04-${NICO_LOCAL_IMAGE_ARCH}/build"
   build_native_image \
+    -t "library/tor-${NICO_LOCAL_IMAGE_ARCH}:latest" \
+    "$repo_root/library/network/tor/${NICO_LOCAL_IMAGE_ARCH}/build"
+  PKR_VAR_nico_fabric_arch="$NICO_LOCAL_HOST_ARCH" build_native_image \
+    -t nico-local-dpf/fabric:latest "$example_dir/fabric"
+  build_native_image \
     -t "library/nico-deps-${NICO_LOCAL_IMAGE_ARCH}:latest" "$nico_deps_build"
   GOOS=linux GOARCH=arm64 CGO_ENABLED=0 \
     go build -trimpath -o "$flint_binary" "$example_dir/src/flint"
@@ -260,7 +273,7 @@ build_images() {
 
   export PKR_VAR_nico_scout_binary=$scout_binary
   for hardware_command in \
-    devlink firmware-media hardware-init host-link mlxconfig mlxdevm mlxfwreset mlnx-sf mlxprivhost; do
+    devlink firmware-media hardware-init host-link mlxconfig mlxdevm mlxfwreset mlnx-sf mlxprivhost platform-detect; do
     output_variable=${hardware_command//-/_}_binary
     GOOS=linux GOARCH=arm64 CGO_ENABLED=0 \
       go build -trimpath -o "${!output_variable}" \
@@ -269,6 +282,9 @@ build_images() {
   GOOS=linux GOARCH=arm64 CGO_ENABLED=0 \
     go build -trimpath -o "$nvue_binary" \
       "$example_dir/src/nico-hardware-shim"
+  GOOS=linux GOARCH=arm64 CGO_ENABLED=0 \
+    go build -buildvcs=false -trimpath -o "$hbn_ip_binary" \
+      "$example_dir/src/hbn-ip"
   GOOS=linux GOARCH=arm64 CGO_ENABLED=0 \
     go build -trimpath -o "$firmware_installer_binary" \
       "$example_dir/src/firmware-installer"
@@ -285,7 +301,9 @@ build_images() {
     PKR_VAR_nico_local_mlxfwreset_binary=$mlxfwreset_binary \
     PKR_VAR_nico_local_mlnx_sf_binary=$mlnx_sf_binary \
     PKR_VAR_nico_local_mlxprivhost_binary=$mlxprivhost_binary \
-    PKR_VAR_nico_local_nvue_binary=$nvue_binary
+    PKR_VAR_nico_local_nvue_binary=$nvue_binary \
+    PKR_VAR_nico_local_hbn_ip_binary=$hbn_ip_binary \
+    PKR_VAR_nico_local_platform_detect_binary=$platform_detect_binary
   "$repo_root/library/bmc/build-inputs.sh" "$NICO_LOCAL_IMAGE_ARCH"
   build_native_image \
     -t "library/bmc-${NICO_LOCAL_IMAGE_ARCH}:latest" "$bmc_build"

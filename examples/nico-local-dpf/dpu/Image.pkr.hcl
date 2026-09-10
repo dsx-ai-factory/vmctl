@@ -39,6 +39,8 @@ variable "nico_local_mlxfwreset_binary" { type = string }
 variable "nico_local_mlnx_sf_binary" { type = string }
 variable "nico_local_mlxprivhost_binary" { type = string }
 variable "nico_local_nvue_binary" { type = string }
+variable "nico_local_hbn_ip_binary" { type = string }
+variable "nico_local_platform_detect_binary" { type = string }
 
 variable "vm_parent_url" { type = string }
 variable "vm_parent_checksum" { type = string }
@@ -177,6 +179,14 @@ build {
       DPU_HOST_MAC=$(cat "/sys/class/net/$host_interface/address")
       DPU_SERIAL=$(cat /sys/class/dmi/id/product_serial)
 
+      if [ "$DPU_CONTROL_MODE" = dpf ]; then
+        DPU_SECOND_UPLINK_MAC=$(secondary_fabric_mac "$DPU_FACTORY_MAC")
+        second_fabric_interface=$(interface_for_mac "$DPU_SECOND_UPLINK_MAC") || {
+          echo "DPU second fabric interface was not found by its configured MAC" >&2
+          exit 1
+        }
+      fi
+
       rename_interface "$host_interface" host0
       rename_interface "$fabric_interface" fabric0
 
@@ -195,9 +205,6 @@ build {
           ip link set dev "$DPU_BRIDGE" up
           ;;
         dpf)
-          : "$${DPU_FABRIC_ADDRESS:?DPU_FABRIC_ADDRESS is required in DPF mode}"
-          : "$${DPU_FABRIC_PEER_IPS:?DPU_FABRIC_PEER_IPS is required in DPF mode}"
-          : "$${DPU_FABRIC_GATEWAY:?DPU_FABRIC_GATEWAY is required in DPF mode}"
           : "$${NICO_DPF_REGISTRY:?NICO_DPF_REGISTRY is required in DPF mode}"
           : "$${NICO_SITE_ADMIN_PREFIX:?NICO_SITE_ADMIN_PREFIX is required in DPF mode}"
           : "$${NICO_SITE_BMC_GATEWAY:?NICO_SITE_BMC_GATEWAY is required in DPF mode}"
@@ -209,16 +216,20 @@ build {
           esac
           rename_interface "$admin_interface" oob_net0
           rename_interface fabric0 p0
+          rename_interface "$second_fabric_interface" p1
           ip link set dev oob_net0 up
           ip link set dev p0 up
+          ip link set dev p1 up
+          # systemd reads its EnvironmentFile, not this shell's local variables.
+          # Publish the SMBIOS serial before hardware-init models the PCI VPD.
+          append_environment DPU_SERIAL "$DPU_SERIAL"
           systemctl restart nico-local-hardware-init.service
-          fabric_address=$DPU_FABRIC_ADDRESS
-          case "$fabric_address" in
-            */*) ;;
-            *) echo "DPU_FABRIC_ADDRESS must include a prefix length" >&2; exit 1 ;;
-          esac
+          # p0 is a transparent wire to HBN's p0_if SF, not a host VTEP.
+          # Native HBN/FRR own loopbacks, BGP, routing, and VXLAN encapsulation.
           ip address flush dev p0
-          ip address add "$fabric_address" dev p0
+          ip link set dev p0 mtu 9216
+          ip address flush dev p1
+          ip link set dev p1 mtu 9216
           cat >/etc/systemd/network/00-vm-nico-admin.link <<EOF
       [Match]
       MACAddress=$DPU_ADMIN_MAC
@@ -233,6 +244,13 @@ build {
       [Link]
       Name=p0
       EOF
+          cat >/etc/systemd/network/00-vm-nico-fabric-secondary.link <<EOF
+      [Match]
+      MACAddress=$DPU_SECOND_UPLINK_MAC
+
+      [Link]
+      Name=p1
+      EOF
           cat >/etc/systemd/network/00-vm-nico-host.link <<EOF
       [Match]
       MACAddress=$DPU_HOST_MAC
@@ -242,14 +260,15 @@ build {
       EOF
           cat >/etc/systemd/network/00-vm-nico-fabric.network <<EOF
       [Match]
-      Name=p0
+      Name=p0 p1
 
       [Network]
-      Address=$fabric_address
+      DHCP=no
+      LinkLocalAddressing=no
+      IPv6AcceptRA=no
 
-      [Route]
-      Gateway=$DPU_FABRIC_GATEWAY
-      Metric=2048
+      [Link]
+      MTUBytes=9216
       EOF
           cat >/etc/systemd/network/01-vm-nico-admin.network <<EOF
       [Match]
@@ -302,18 +321,13 @@ build {
               exit 1
             }
           fi
-          export DPU_FABRIC_IP=$${fabric_address%/*}
           append_environment \
             DPU_HOST_MAC "$DPU_HOST_MAC" \
-            DPU_SERIAL "$DPU_SERIAL" \
             DPU_ADMIN_MAC "$DPU_ADMIN_MAC" \
             DPU_FACTORY_MAC "$DPU_FACTORY_MAC" \
             DPU_FABRIC_MAC "$DPU_FABRIC_MAC" \
-            DPU_FABRIC_ADDRESS "$DPU_FABRIC_ADDRESS" \
-            DPU_FABRIC_PEER_IPS "$DPU_FABRIC_PEER_IPS" \
+            DPU_SECOND_UPLINK_MAC "$DPU_SECOND_UPLINK_MAC" \
             DPU_CONTROL_MODE "$DPU_CONTROL_MODE" \
-            DPU_FABRIC_GATEWAY "$DPU_FABRIC_GATEWAY" \
-            DPU_FABRIC_IP "$DPU_FABRIC_IP" \
             DPU_MACHINE_INTERFACE_ID "$DPU_MACHINE_INTERFACE_ID" \
             NICO_CORE_API "$NICO_CORE_API" \
             NICO_DPF_REGISTRY "$NICO_DPF_REGISTRY" \
@@ -326,6 +340,7 @@ build {
       interface-id = "$DPU_MACHINE_INTERFACE_ID"
       EOF
           systemctl enable --now nico-local-host-link.service
+          systemctl disable --now nico-hardware-shim.service
           /usr/local/libexec/run-nico-dpu-scout
           ;;
         nico-dpu-agent)
@@ -333,6 +348,7 @@ build {
           NVUE_PASSWORD=$${NVUE_PASSWORD:-nico-local-nvue}
           : "$${DPU_FABRIC_ADDRESS:?DPU_FABRIC_ADDRESS is required in agent mode}"
           : "$${DPU_FABRIC_PEER_IPS:?DPU_FABRIC_PEER_IPS is required in agent mode}"
+          : "$${DPU_HOST_PEER_MAC:?DPU_HOST_PEER_MAC is required in agent mode}"
           : "$${DPU_FABRIC_GATEWAY:?DPU_FABRIC_GATEWAY is required in agent mode}"
           : "$${DPU_ADMIN_CIDR:?DPU_ADMIN_CIDR is required in agent mode}"
           : "$${DPU_ADMIN_GATEWAY:?DPU_ADMIN_GATEWAY is required in agent mode}"
@@ -443,6 +459,7 @@ build {
             DPU_FABRIC_MAC "$DPU_FABRIC_MAC" \
             DPU_FABRIC_ADDRESS "$DPU_FABRIC_ADDRESS" \
             DPU_FABRIC_PEER_IPS "$DPU_FABRIC_PEER_IPS" \
+            DPU_HOST_PEER_MAC "$DPU_HOST_PEER_MAC" \
             DPU_CONTROL_MODE "$DPU_CONTROL_MODE" \
             DPU_ADMIN_CIDR "$DPU_ADMIN_CIDR" \
             DPU_ADMIN_GATEWAY "$DPU_ADMIN_GATEWAY" \
@@ -536,6 +553,11 @@ build {
   }
 
   provisioner "file" {
+    source      = "00-vm-nico-host.network"
+    destination = "/tmp/00-vm-nico-host.network"
+  }
+
+  provisioner "file" {
     source      = "vm-nico-dpu-scout.service"
     destination = "/tmp/vm-nico-dpu-scout.service"
   }
@@ -621,6 +643,21 @@ build {
   }
 
   provisioner "file" {
+    source      = var.nico_local_hbn_ip_binary
+    destination = "/tmp/nico-local-hbn-ip"
+  }
+
+  provisioner "file" {
+    source      = var.nico_local_platform_detect_binary
+    destination = "/tmp/nico-local-platform-detect"
+  }
+
+  provisioner "file" {
+    source      = "configure-hbn-apparmor.sh"
+    destination = "/tmp/configure-hbn-apparmor"
+  }
+
+  provisioner "file" {
     source      = "nico-local-hardware-init.service"
     destination = "/tmp/nico-local-hardware-init.service"
   }
@@ -635,6 +672,11 @@ build {
     destination = "/tmp/01-nico-local-debug.conf"
   }
 
+  provisioner "file" {
+    source      = "nico-local-dpf.tmpfiles.conf"
+    destination = "/tmp/nico-local-dpf.tmpfiles.conf"
+  }
+
   provisioner "shell" {
     inline = [
       "sudo cloud-init status --wait",
@@ -643,6 +685,7 @@ build {
       "sudo systemctl mask systemd-networkd-wait-online.service",
       "sudo install -d -m 0755 /usr/local/libexec /usr/local/sbin /opt/mellanox/iproute2/sbin /etc/vm /opt/forge /data /var/lib/hbn /etc/systemd/network/10-netplan-runtime.network.d /etc/systemd/system/vm-nico-dpu-agent.service.d",
       "sudo install -m 0644 /tmp/nico-local-defaults /etc/vm/nico-local-defaults",
+      "sudo install -m 0644 /tmp/00-vm-nico-host.network /etc/systemd/network/00-vm-nico-host.network",
       "sudo install -m 0755 /tmp/vm-first-boot /usr/local/libexec/vm-first-boot",
       "sudo install -m 0644 /tmp/vm-interface-discovery /usr/local/libexec/vm-interface-discovery",
       "sudo install -m 0644 /tmp/vm-machine-interface-id /usr/local/libexec/vm-machine-interface-id",
@@ -658,6 +701,7 @@ build {
       "sudo install -d -m 0755 /etc/cni/net.d",
       "sudo install -m 0644 /tmp/10-flannel.conflist /etc/cni/net.d/10-flannel.conflist",
       "sudo install -m 0644 /tmp/nico-local-dpf.modules.conf /etc/modules-load.d/nico-local-dpf.conf",
+      "sudo install -m 0644 /tmp/nico-local-dpf.tmpfiles.conf /etc/tmpfiles.d/nico-local-dpf.conf",
       "sudo install -m 0755 /tmp/nico-local-dpf-media-seed /usr/local/libexec/nico-local-dpf-media-seed",
       "sudo install -m 0644 /tmp/nico-local-dpf-media-seed.service /etc/systemd/system/nico-local-dpf-media-seed.service",
       "sudo install -m 0755 /tmp/nico-local-devlink /usr/local/sbin/devlink",
@@ -669,6 +713,9 @@ build {
       "sudo install -m 0755 /tmp/nico-local-mlnx-sf /sbin/mlnx-sf",
       "sudo install -m 0755 /tmp/nico-local-mlxprivhost /usr/local/sbin/mlxprivhost",
       "sudo install -m 0755 /tmp/nico-local-nvue /usr/local/bin/nico-hardware-shim",
+      "sudo install -m 0755 /tmp/nico-local-hbn-ip /usr/local/libexec/nico-local-hbn-ip",
+      "sudo install -m 0755 /tmp/nico-local-platform-detect /usr/local/libexec/nico-local-platform-detect",
+      "sudo sh /tmp/configure-hbn-apparmor",
       "sudo install -m 0644 /tmp/nico-local-hardware-init.service /etc/systemd/system/nico-local-hardware-init.service",
       "sudo install -m 0644 /tmp/nico-local-host-link.service /etc/systemd/system/nico-local-host-link.service",
       "sudo install -m 0644 /tmp/01-nico-local-debug.conf /etc/ssh/sshd_config.d/01-nico-local-debug.conf",

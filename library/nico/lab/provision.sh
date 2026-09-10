@@ -45,6 +45,8 @@ install -m 0644 /tmp/nico-bmc-mock-configurable-dpu-firmware.patch \
   /usr/local/libexec/nico-bmc-mock/configurable-dpu-firmware.patch
 install -m 0644 /tmp/nico-bmc-mock-persistent-libvirt-boot-order.patch \
   /usr/local/libexec/nico-bmc-mock/persistent-libvirt-boot-order.patch
+install -m 0644 /tmp/nico-bmc-mock-once-libvirt-boot-override.patch \
+  /usr/local/libexec/nico-bmc-mock/once-libvirt-boot-override.patch
 install -m 0644 /tmp/nico-bmc-mock-dpu-config-media.patch \
   /usr/local/libexec/nico-bmc-mock/dpu-config-media.patch
 bmc_image=$(

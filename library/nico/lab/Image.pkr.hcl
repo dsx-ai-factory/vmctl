@@ -379,17 +379,22 @@ build {
   }
 
   provisioner "file" {
+    source      = "../../bmc/bmc-mock/once-libvirt-boot-override.patch"
+    destination = "/tmp/nico-bmc-mock-once-libvirt-boot-override.patch"
+  }
+
+  provisioner "file" {
     source      = "../../bmc/bmc-mock/dpu-config-media.patch"
     destination = "/tmp/nico-bmc-mock-dpu-config-media.patch"
   }
 
   provisioner "shell" {
-    execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
+    execute_command = "chmod +x '{{ .Path }}'; sudo env BUILDX_GIT_INFO=false BUILDX_GIT_LABELS=false BUILDX_GIT_CHECK_DIRTY=false GOFLAGS=-buildvcs=false '{{ .Path }}'"
     script          = "provision.sh"
   }
 
   provisioner "shell" {
-    execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
+    execute_command = "chmod +x '{{ .Path }}'; sudo env BUILDX_GIT_INFO=false BUILDX_GIT_LABELS=false BUILDX_GIT_CHECK_DIRTY=false GOFLAGS=-buildvcs=false '{{ .Path }}'"
     script          = "finalize.sh"
   }
 }

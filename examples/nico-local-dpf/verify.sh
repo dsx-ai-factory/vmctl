@@ -21,6 +21,9 @@ for network in \
   nico-local-dpf-admin \
   nico-local-dpf-oob-underlay \
   nico-local-dpf-fabric \
+  nico-local-dpf-uplink-1 \
+  nico-local-dpf-uplink-2 \
+  nico-local-dpf-uplink-3 \
   nico-local-dpf-host-link-1 \
   nico-local-dpf-host-link-2 \
   nico-local-dpf-host-link-3; do
@@ -31,8 +34,8 @@ done
 
 stack_ps=$("$VM_BIN" stack -f "$example_dir/vm.yaml" ps)
 running_count=$(printf '%s\n' "$stack_ps" | awk 'NR > 1 && $1 ~ /^nico-local-dpf-/ && $2 == "running" { count++ } END { print count + 0 }')
-[ "$running_count" -eq 13 ] || {
-  echo "NICo local stack has $running_count running VMs, expected 13" >&2
+[ "$running_count" -eq 14 ] || {
+  echo "NICo local stack has $running_count running VMs, expected 14" >&2
   printf '%s\n' "$stack_ps" >&2
   exit 1
 }
@@ -132,4 +135,4 @@ kube exec -n nico-system "$pxe_pod" -- sh -ec '
 : "$proxy_pod"
 : "$api_pod"
 : "$relay_pod"
-echo "13 VMs, split admin/OOB Multus attachments, host Scout, and DPF prerequisites are healthy"
+echo "14 VMs, split admin/OOB Multus attachments, routed fabric, host Scout, and DPF prerequisites are healthy"

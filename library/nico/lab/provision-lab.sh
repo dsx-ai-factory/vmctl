@@ -285,6 +285,12 @@ if [[ "$provisioning_mode" == dpf ]]; then
     "$kubectl" --kubeconfig "$kubeconfig" get dpuservicetemplates \
       -n dpf-operator-system -o json
   )
+  # Flannel must advertise the shared OOB wire, not QEMU's per-VM NAT
+  # address. Set the native chart value while constructing the lab image;
+  # the runtime example also repairs this owner for retained older images.
+  "$kubectl" --kubeconfig "$kubeconfig" patch dpuservice flannel \
+    -n dpf-operator-system --type=merge \
+    -p '{"spec":{"helmChart":{"values":{"flannel":{"flannel":{"args":["--ip-masq","--kube-subnet-mgr","--iface=oob_net0"]}}}}}}' >/dev/null
   while IFS= read -r template; do
     [[ -n "$template" ]] || continue
     patch=$(jq -nc --arg repository "oci://$dpf_helm_tls_repository" \

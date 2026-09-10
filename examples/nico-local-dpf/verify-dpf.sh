@@ -19,6 +19,38 @@ dpu_kube() {
 }
 
 deadline=$(( $(date +%s) + wait_seconds ))
+
+operator_config=$(host_kube get dpfoperatorconfig/dpfoperatorconfig \
+  -n "$namespace" -o json)
+if printf '%s' "$operator_config" | \
+    jq -e '(.spec.overrides.paused // false) == true' >/dev/null; then
+  echo "DPF operator reconciliation is paused" >&2
+  exit 1
+fi
+
+service_controller=$(host_kube get deployment/dpuservice-controller-manager \
+  -n "$namespace" -o json)
+printf '%s' "$service_controller" | jq -e '
+  (.spec.replicas // 0) > 0 and
+  (.status.readyReplicas // 0) == .spec.replicas and
+  (.status.availableReplicas // 0) == .spec.replicas
+' >/dev/null || {
+  echo "DPF service reconciliation controller is not fully available" >&2
+  exit 1
+}
+
+credentials=$(host_kube get dpuservicecredentialrequests -n "$namespace" -o json)
+now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+printf '%s' "$credentials" | jq -e --arg now "$now" '
+  .items | length > 0 and all(.[];
+    any(.status.conditions[]?;
+      .type == "Ready" and .status == "True") and
+    (.status.expirationTimestamp // "") > $now)
+' >/dev/null || {
+  echo "DPF service credentials are not Ready with unexpired tokens" >&2
+  exit 1
+}
+
 dpu_json=
 while :; do
   if dpu_json=$(host_kube get dpus -n "$namespace" -o json 2>/dev/null) &&
@@ -46,6 +78,27 @@ while :; do
   }
   sleep 2
 done
+
+printf '%s' "$node_json" | jq -e -f "$example_dir/dpu/routable-nodes.jq" >/dev/null || {
+  echo 'DPU nodes must advertise three unique OOB InternalIP addresses, not QEMU NAT addresses' >&2
+  exit 1
+}
+: "${NICO_LOCAL_OVS_CNI_IMAGE:?Set the immutable image published by cni-image/publish.sh}"
+printf '%s' "$operator_config" | jq -e --arg image "$NICO_LOCAL_OVS_CNI_IMAGE" \
+  '.spec.ovsCNI.cni.image == $image' >/dev/null || {
+  echo 'DPF operator does not select the validated OVS CNI image' >&2
+  exit 1
+}
+dpu_kube get daemonsets -n "$namespace" -o json | jq -e --arg image "$NICO_LOCAL_OVS_CNI_IMAGE" '
+  [.items[] | select(any(.spec.template.spec.containers[]?; .image == $image))] |
+  length == 1 and all(.[];
+    .status.observedGeneration == .metadata.generation and
+    .status.desiredNumberScheduled == 3 and .status.updatedNumberScheduled == 3 and
+    .status.numberReady == 3 and .status.numberAvailable == 3)
+' >/dev/null || {
+  echo 'Validated OVS CNI image is not fully rolled out on all three DPU nodes' >&2
+  exit 1
+}
 
 deployments=$(host_kube get dpudeployments -n "$namespace" -o json)
 [ "$(printf '%s' "$deployments" | jq '.items | length')" -ge 1 ] || {
@@ -81,11 +134,7 @@ for image in $expected_images; do
   for _attempt in $(seq 1 180); do
     if dpu_kube get pods -A -o json |
       jq -e --arg image "/$image:nico-local" \
-        '[.items[] |
-          select(any(.spec.containers[]?; .image | endswith($image))) |
-          .spec.nodeName |
-          select(. != null and . != "")
-        ] | unique | length == 3' \
+        -f "$example_dir/dpu/ready-service-nodes.jq" \
         >/dev/null; then
       found=true
       break
@@ -93,7 +142,7 @@ for image in $expected_images; do
     sleep 2
   done
   [ "$found" = true ] || {
-    echo "DPF did not schedule the NICo service image $image on all three nodes" >&2
+    echo "DPF did not make the NICo service image $image Ready on all three nodes" >&2
     if ! dpu_kube get pods -A -o wide >&2; then
       echo "warning: could not collect DPF tenant pod diagnostics" >&2
     fi
@@ -106,4 +155,4 @@ for number in 1 2 3; do
     sudo test -s /var/lib/nico-local/dpf-firmware-media.sha256
 done
 
-echo "DPF's selected BFB and bf.cfg provisioned three Ready DPU nodes with all four local NICo service workloads"
+echo "DPF's selected BFB and bf.cfg provisioned three Ready DPU nodes with all four local NICo service workloads Ready"

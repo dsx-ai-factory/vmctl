@@ -4,6 +4,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,6 +13,29 @@ import (
 
 	"github.com/nvidia-dev/vmctl/examples/nico-local-dpf/src/internal/hardwarestate"
 )
+
+func TestEnsureVethNetdevsRemovesNewPairWhenIdentityFails(t *testing.T) {
+	wantErr := errors.New("altname rejected")
+	var calls [][]string
+	runner := func(name string, args ...string) error {
+		calls = append(calls, append([]string{name}, args...))
+		if len(args) > 1 && args[1] == "property" {
+			return wantErr
+		}
+		return nil
+	}
+	err := ensureVethNetdevs(netRootEnvironment(t.TempDir()), runner, "sf7", "pf0sf7", "pci/0000:03:00.0/229383")
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("identity error = %v", err)
+	}
+	want := "Cannot identify the modeled SF endpoint\n  endpoint: sf7\n  hint: Check that the guest kernel and iproute2 support alternative interface names."
+	if err.Error() != want {
+		t.Fatalf("diagnostic = %q, want %q", err.Error(), want)
+	}
+	if len(calls) != 3 || !reflect.DeepEqual(calls[2], []string{"ip", "link", "delete", "dev", "sf7"}) {
+		t.Fatalf("unidentified pair was not cleaned up: %v", calls)
+	}
+}
 
 func TestRestoreReplaysPersistedSFs(t *testing.T) {
 	directory := t.TempDir()
@@ -300,12 +324,15 @@ func TestEnsureVethNetdevsCreatesAndActivatesConnectedPair(t *testing.T) {
 		return nil
 	}
 
-	if err := ensureVethNetdevs(getenv, runner, "sf7", "pf0sf7"); err != nil {
+	if err := ensureVethNetdevs(getenv, runner, "sf7", "pf0sf7", "pci/0000:03:00.0/229383"); err != nil {
 		t.Fatalf("ensureVethNetdevs() error = %v", err)
 	}
 	want := [][]string{
-		{"ip", "link", "add", "name", "sf7", "type", "veth", "peer", "name", "pf0sf7"},
+		{"ip", "link", "add", "name", "sf7", "mtu", "9216", "type", "veth", "peer", "name", "pf0sf7", "mtu", "9216"},
+		{"ip", "link", "property", "add", "dev", "sf7", "altname", hardwarestate.SFLinkIdentity("pci/0000:03:00.0/229383")},
+		{"ethtool", "-K", "sf7", "tx", "off"},
 		{"ip", "link", "set", "dev", "sf7", "up"},
+		{"ethtool", "-K", "pf0sf7", "tx", "off"},
 		{"ip", "link", "set", "dev", "pf0sf7", "up"},
 	}
 	if !reflect.DeepEqual(calls, want) {
@@ -324,11 +351,13 @@ func TestEnsureVethNetdevsActivatesExistingConnectedPair(t *testing.T) {
 		return nil
 	}
 
-	if err := ensureVethNetdevs(getenv, runner, "sf7", "pf0sf7"); err != nil {
+	if err := ensureVethNetdevs(getenv, runner, "sf7", "pf0sf7", "pci/0000:03:00.0/229383"); err != nil {
 		t.Fatalf("ensureVethNetdevs() error = %v", err)
 	}
 	want := [][]string{
+		{"ethtool", "-K", "sf7", "tx", "off"},
 		{"ip", "link", "set", "dev", "sf7", "up"},
+		{"ethtool", "-K", "pf0sf7", "tx", "off"},
 		{"ip", "link", "set", "dev", "pf0sf7", "up"},
 	}
 	if !reflect.DeepEqual(calls, want) {
@@ -344,8 +373,29 @@ func TestEnsureVethNetdevsKeepsRepresentorWhileEndpointIsAllocated(t *testing.T)
 		return nil
 	}
 
-	if err := ensureVethNetdevs(netRootEnvironment(netRoot), runner, "sf7", "pf0sf7"); err != nil {
+	if err := ensureVethNetdevs(netRootEnvironment(netRoot), runner, "sf7", "pf0sf7", "pci/0000:03:00.0/229383"); err != nil {
 		t.Fatalf("ensureVethNetdevs() error = %v", err)
+	}
+}
+
+func TestEnsureVethNetdevsReportsChecksumConfigurationFailure(t *testing.T) {
+	netRoot := t.TempDir()
+	writeVethFixture(t, netRoot, "sf7", "41", "42")
+	writeVethFixture(t, netRoot, "pf0sf7", "42", "41")
+	cause := errors.New("operation rejected")
+	runner := func(name string, args ...string) error {
+		if name != "ethtool" {
+			t.Fatalf("activated an SF before configuring checksums: %s %v", name, args)
+		}
+		return cause
+	}
+	err := ensureVethNetdevs(netRootEnvironment(netRoot), runner, "sf7", "pf0sf7", "pci/0000:03:00.0/229383")
+	if !errors.Is(err, cause) {
+		t.Fatalf("lost checksum configuration error: %v", err)
+	}
+	want := "Cannot disable modeled SF transmit checksum offload\n  interface: sf7\n  system error: operation rejected"
+	if err.Error() != want {
+		t.Fatalf("diagnostic = %q, want %q", err.Error(), want)
 	}
 }
 
@@ -357,7 +407,7 @@ func TestEnsureVethNetdevsRejectsLegacyDummyRepresentor(t *testing.T) {
 		return nil
 	}
 
-	err := ensureVethNetdevs(netRootEnvironment(netRoot), runner, "sf7", "pf0sf7")
+	err := ensureVethNetdevs(netRootEnvironment(netRoot), runner, "sf7", "pf0sf7", "pci/0000:03:00.0/229383")
 	if err == nil || !strings.Contains(err.Error(), "has no connected peer") {
 		t.Fatalf("ensureVethNetdevs() error = %v, want disconnected-representor error", err)
 	}

@@ -34,6 +34,14 @@ images:
     source: network/nat/build
     parent: ubuntu-26.04-amd64
     test: network/nat/gateway
+  tor-amd64:
+    source: network/tor/amd64/build
+    parent: ubuntu-26.04-amd64
+    test: network/tor/amd64/boots
+  tor-arm64:
+    source: network/tor/arm64/build
+    parent: ubuntu-26.04-arm64
+    test: network/tor/arm64/boots
   nico-deps-amd64:
     source: nico/deps/build
     parent: ubuntu-26.04-amd64
@@ -159,6 +167,12 @@ tests:
   network/nat/gateway:
     source: network/nat/tests/gateway
     images: [nat]
+  network/tor/amd64/boots:
+    source: network/tor/amd64/tests/boots
+    images: [tor-amd64]
+  network/tor/arm64/boots:
+    source: network/tor/arm64/tests/boots
+    images: [tor-arm64]
   nico/microk8s:
     source: nico/control-plane/tests/microk8s
     images: [nico-dpf-amd64]

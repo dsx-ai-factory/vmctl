@@ -17,7 +17,6 @@ hardware_init_service=$example_dir/dpu/nico-local-hardware-init.service
 install_kubernetes=$example_dir/dpu/install-kubernetes.sh
 install_doca_openvswitch=$example_dir/dpu/install-doca-openvswitch.sh
 runtime_dns_dropin=$example_dir/dpu/10-nico-local-runtime-dns.conf
-hbn_startup_filter=$example_dir/dpu/filter-hbn-startup.sh
 verify_dpf=$example_dir/verify-dpf.sh
 relay_manifest=$repo_root/library/nico/lab/k8s/dhcp-relay-dpf.yaml
 dpf_services_recipe=$repo_root/library/nico/images/arm64-services.Dockerfile
@@ -67,6 +66,7 @@ grep -Fq '/etc/cni/net.d/10-flannel.conflist' "$image_recipe"
 grep -Fq 'source      = "nico-local-dpf.modules.conf"' "$image_recipe"
 grep -Fq '/etc/modules-load.d/nico-local-dpf.conf' "$image_recipe"
 grep -Fqx 'fwctl' "$modules_load"
+grep -Fqx 'mlx5_fwctl' "$modules_load"
 grep -Fqx 'rdma_rxe' "$modules_load"
 jq -e '
   .name == "cbr0" and
@@ -94,66 +94,69 @@ if rg -n \
   exit 1
 fi
 grep -Fq 'wait_for_dpu_node "$dpu"' "$example_dir/provision-dpf.sh"
+bash "$example_dir/tests/daemonset-selection/test.sh"
 grep -Fq 'dpu_kube get "node/$dpu" -o name' "$example_dir/provision-dpf.sh"
 grep -Fq "'.status.phase // empty'" "$example_dir/provision-dpf.sh"
 grep -Fq 'configure_virtual_hardware_consumers' "$example_dir/provision-dpf.sh"
 grep -Fq 'configure_virtual_host_interface' "$example_dir/provision-dpf.sh"
-grep -Fq 'interfaceType:"patch"' "$example_dir/provision-dpf.sh"
-grep -Fq 'patch:{peerBridge:"br-vpc",peerPatchName:"pf0hpf_if"}' \
-  "$example_dir/provision-dpf.sh"
-grep -Fq 'dpu_kube patch serviceinterfaceset/pf0hpf' \
-  "$example_dir/provision-dpf.sh"
+bash "$example_dir/tests/host-link-owner/test.sh"
+bash "$example_dir/tests/dpf-owner-topology/test.sh"
 grep -Fq 'configure_flannel_interface' "$example_dir/provision-dpf.sh"
-grep -Fq 'disable_application_self_heal "$cluster-flannel"' \
-  "$example_dir/provision-dpf.sh"
+bash "$example_dir/tests/dpf-flannel/test.sh"
 grep -Fq '"--iface=oob_net0"' "$example_dir/provision-dpf.sh"
 grep -Fq '"name":"host-sys","mountPath":"/sys","mountPropagation":"HostToContainer"' \
   "$example_dir/provision-dpf.sh"
 grep -Fq '"hostPath":{"path":"/sys","type":"Directory"}' \
   "$example_dir/provision-dpf.sh"
-grep -Fq 'configure_dpu_agent_machine_identity' "$example_dir/provision-dpf.sh"
-grep -Fq '"--config-path=/etc/forge/config.toml"' \
-  "$example_dir/provision-dpf.sh"
-grep -Fq 'hostNetwork:true' "$example_dir/provision-dpf.sh"
-grep -Fq 'dnsPolicy:"ClusterFirstWithHostNet"' "$example_dir/provision-dpf.sh"
+grep -Fq 'configure_dpu_agent_networking' "$example_dir/provision-dpf.sh"
+bash "$example_dir/tests/normal-discovery/test.sh"
+# normal-discovery executes the renderer and verifies the native pod network
+# and DNS policy. Do not assert the removed host-network override as source text.
 if grep -Fq 'patch secret hbn-user-password' "$example_dir/provision-dpf.sh"; then
   echo "DPF provisioning must preserve HBN's generated credential" >&2
   exit 1
 fi
-if grep -Fq '{name:"NVUE_HTTPS_ADDRESS",value:"127.0.0.1:8765"}' \
-    "$example_dir/provision-dpf.sh"; then
-  echo "the real DPU agent must retain DPF's node-local HBN endpoint" >&2
-  exit 1
-fi
+grep -Fq 'dpu/native-agent-env.jq' \
+  "$example_dir/provision-dpf.sh"
 grep -Fq 'systemctl enable --now nico-local-host-link.service' "$image_recipe"
+grep -Fq 'systemctl disable --now nico-hardware-shim.service' "$image_recipe"
+grep -Fq 'DPU_HOST_PEER_MAC' "$image_recipe"
 grep -Fq 'source      = var.nico_local_host_link_binary' "$image_recipe"
 grep -Fq 'ExecStart=/usr/local/libexec/nico-local-host-link' \
   "$example_dir/dpu/nico-local-host-link.service"
 grep -Fq 'Type=oneshot' "$example_dir/dpu/nico-local-host-link.service"
-grep -Fq 'dump-flows br-hbn' "$example_dir/verify-tenant.sh"
-grep -Fq 'port-to-br nico-vxlan0' "$example_dir/verify-tenant.sh"
-if grep -Fq 'get interface nico-vxlan0 options:key' \
-    "$example_dir/verify-tenant.sh"; then
-  echo "tenant verification must read the real HBN tunnel VNI" >&2
-  exit 1
-fi
+grep -Fq 'assert_native_hbn' "$example_dir/verify-tenant.sh"
+grep -Fq 'assert_learned_route' "$example_dir/verify-tenant.sh"
+grep -Fq "ss -H -ltn 'sport = :18080'" "$example_dir/verify-tenant.sh"
+grep -Fq -- '--retry-all-errors' "$example_dir/verify-tenant.sh"
 dpf_first_boot=$(sed -n '/^        dpf)/,/^          ;;/p' "$image_recipe")
-if printf '%s\n' "$dpf_first_boot" | grep -Eq 'NVUE_|nico-hardware-shim'; then
-  echo "the DPF image path must use real HBN instead of the behavioral NVUE shim" >&2
+printf '%s\n' "$dpf_first_boot" | awk '
+  /append_environment DPU_SERIAL "\$DPU_SERIAL"/ { serial_line = NR }
+  /systemctl restart nico-local-hardware-init.service/ {
+    if (!serial_line || serial_line >= NR) exit 1
+    checked = 1
+  }
+  END { if (!checked) exit 1 }
+'
+printf '%s\n' "$dpf_first_boot" | grep -Fq 'systemctl disable --now nico-hardware-shim.service'
+if grep -Fq 'path:"/etc/forge",type:"Directory"' "$example_dir/provision-dpf.sh"; then
+  echo 'DPU agent must not receive an example-owned machine identity mount' >&2
   exit 1
 fi
-grep -Fq 'path:"/etc/forge",type:"Directory"' \
-  "$example_dir/provision-dpf.sh"
 grep -Fq 'configure_virtual_network_attachments' \
   "$example_dir/provision-dpf.sh"
-grep -Fq '.interface_type = "system"' "$example_dir/provision-dpf.sh"
+grep -Fq 'configure-ovs-cni.sh' "$example_dir/provision-dpf.sh"
+if rg -n '\.interface_type = "system"|dpu_kube patch "network-attachment-definition/' "$example_dir/provision-dpf.sh"; then
+  echo 'DPF network definitions must remain owned by DPF; the CNI adapts modeled hardware' >&2
+  exit 1
+fi
 grep -Fq 'configure_hbn_host_namespace' "$example_dir/provision-dpf.sh"
-test "$(grep -Fc 'configure_service_networks \' \
-  "$example_dir/provision-dpf.sh")" -eq 2
-grep -Fq "app.kubernetes.io/name=nico-dhcp-server 'NICo DHCP server DaemonSet'" \
-  "$example_dir/provision-dpf.sh"
-grep -Fq "app.kubernetes.io/name=nico-fmds 'NICo FMDS DaemonSet'" \
-  "$example_dir/provision-dpf.sh"
+if rg -n 'configure_service_networks|filter-service-networks|filter-hbn-networks' \
+    "$example_dir/provision-dpf.sh"; then
+  echo 'DPF pod-IPAM must own the invalid-network gate; do not filter generated annotations' >&2
+  exit 1
+fi
+grep -Fq 'configure-dpf-topology.sh' "$example_dir/provision-dpf.sh"
 grep -Fq '.spec.hostPID = true' "$example_dir/provision-dpf.sh"
 grep -Fq 'rollout status "daemonset/$daemonset"' \
   "$example_dir/provision-dpf.sh"
@@ -163,40 +166,48 @@ if grep -Fq -- '--from-file="configure.sh=' "$example_dir/provision-dpf.sh"; the
   echo "HBN supervisor config must cross the guest kubectl boundary by value" >&2
   exit 1
 fi
-filtered_hbn_networks=$(printf '%s\n' \
-  '[{"name":"invalid-network","namespace":"invalid-namespace"},{"name":"mybrhbn","interface":"p0_if"},{"name":"mybrhbn","interface":"p1_if"},{"name":"mybrhbn","interface":"pf1hpf_if"}]' |
-  "$example_dir/dpu/filter-hbn-networks.sh")
-[ "$filtered_hbn_networks" = \
-  '[{"name":"mybrhbn","interface":"p0_if"}]' ]
+test ! -e "$example_dir/dpu/filter-hbn-networks.sh"
+test ! -e "$example_dir/dpu/filter-hbn-startup.sh"
 filtered_service_networks=$(printf '%s\n' \
   '[{"name":"invalid-network","namespace":"invalid-namespace","interface":"invalid-interface"},{"name":"mybrsfc-dhcp","namespace":"dpf-operator-system","interface":"p0_if"}]' |
   "$example_dir/dpu/filter-service-networks.sh")
 [ "$filtered_service_networks" = \
-  '[{"name":"mybrsfc-dhcp","namespace":"dpf-operator-system","interface":"p0_if"}]' ]
+  '[{"name":"invalid-network","namespace":"invalid-namespace","interface":"invalid-interface"},{"name":"mybrsfc-dhcp","namespace":"dpf-operator-system","interface":"p0_if"}]' ]
 if printf '%s\n' \
     '[{"name":"invalid-network","namespace":"real-namespace"}]' |
     "$example_dir/dpu/filter-service-networks.sh" |
     jq -e 'length != 1' >/dev/null; then
-  echo 'service filtering must remove only the exact DPF placeholder' >&2
+  echo 'service filtering must preserve DPF network annotations' >&2
   exit 1
 fi
-filtered_hbn_startup=$(printf '%s\n' \
-  '      p0_if:' '        type: swp' \
-  '      p1_if:' '        type: swp' \
-  '      pf1hpf_if:' '        type: swp' |
-  "$hbn_startup_filter")
-[ "$filtered_hbn_startup" = $'      p0_if:\n        type: swp' ]
-grep -Fq 'disable_application_self_heal "$cluster-multus"' \
-  "$example_dir/provision-dpf.sh"
-grep -Fq 'disable_application_self_heal "$application"' \
-  "$example_dir/provision-dpf.sh"
-grep -Fq 'chroot /host /usr/bin/ovs-vsctl --if-exists del-port p1' \
+if grep -Fq 'disable_application_self_heal "$cluster-multus"' "$example_dir/provision-dpf.sh"; then
+  echo 'The modeled CNI must not disable Multus reconciliation' >&2
+  exit 1
+fi
+if grep -Eq 'disable_application_self_heal|"selfHeal":false' "$example_dir/provision-dpf.sh"; then
+  echo 'Hardware adaptation must not disable native Argo reconciliation' >&2
+  exit 1
+fi
+bash "$example_dir/tests/hbn-reconciliation/test.sh"
+if grep -Fq 'del-port p1' "$example_dir/provision-dpf.sh"; then
+  echo 'HBN initialization must preserve the second physical uplink' >&2
+  exit 1
+fi
+grep -Fq 'set interface p0 mtu_request=9216 -- set interface p1 mtu_request=9216' \
   "$example_dir/provision-dpf.sh"
 grep -Fq '$container.name == "hbn-sidecar"' \
   "$example_dir/provision-dpf.sh"
-grep -Fq 'automountServiceAccountToken:false' \
-  "$example_dir/provision-dpf.sh"
+if grep -Fq 'automountServiceAccountToken:false' "$example_dir/provision-dpf.sh"; then
+  echo 'The LLDP mountpoint must not be worked around by disabling native service-account projection' >&2
+  exit 1
+fi
 grep -Fq '[.items[].spec.dpus.bfb // empty] | unique' "$verify_dpf"
+grep -Fq '(.spec.overrides.paused // false) == true' "$verify_dpf"
+grep -Fq 'deployment/dpuservice-controller-manager' "$verify_dpf"
+grep -Fq 'DPF service reconciliation controller is not fully available' \
+  "$verify_dpf"
+grep -Fq 'DPF service credentials are not Ready with unexpired tokens' \
+  "$verify_dpf"
 if grep -Fq 'if length == 1 then .[0].metadata.name else empty end' \
     "$verify_dpf"; then
   echo 'DPF verification must select the BFB referenced by the deployment' >&2
@@ -248,5 +259,7 @@ NICO_LOCAL_DPU_KUBELET_NODE_IP_ATTEMPTS=1 \
   sh "$kubelet_node_ip" >/dev/null
 grep -Fqx 'KUBELET_EXTRA_ARGS=--node-ip=192.168.50.5' \
   "$fixture/kubelet-defaults"
+
+bash "$example_dir/tests/bmc-patch-staging/test.sh"
 
 echo 'NICo-local DPF removable media is consumed independently through a strict Go firmware boundary.'

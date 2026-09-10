@@ -17,14 +17,49 @@ networks:
     mtu: 1500
   nico-local-dpf-fabric:
     mtu: 1500
+  nico-local-dpf-uplink-1:
+    mtu: 9216
+  nico-local-dpf-uplink-2:
+    mtu: 9216
+  nico-local-dpf-uplink-3:
+    mtu: 9216
+  nico-local-dpf-uplink-1b:
+    mtu: 9216
+  nico-local-dpf-uplink-2b:
+    mtu: 9216
+  nico-local-dpf-uplink-3b:
+    mtu: 9216
   nico-local-dpf-host-link-1:
-    mtu: 1500
+    mtu: 9000
   nico-local-dpf-host-link-2:
-    mtu: 1500
+    mtu: 9000
   nico-local-dpf-host-link-3:
-    mtu: 1500
+    mtu: 9000
 
 vms:
+  nico-local-dpf-tor:
+    image: nico-local-dpf/fabric:latest
+    firmware: host/output/host-firmware.fd
+    arch: host
+    accelerator: kvm
+    cpu_model: host
+    nics:
+      - network: nico-local-dpf-uplink-1
+        mac: "52:54:00:30:00:01"
+      - network: nico-local-dpf-uplink-2
+        mac: "52:54:00:30:00:02"
+      - network: nico-local-dpf-uplink-3
+        mac: "52:54:00:30:00:03"
+      - network: nico-local-dpf-uplink-1b
+        mac: "52:54:00:30:00:11"
+      - network: nico-local-dpf-uplink-2b
+        mac: "52:54:00:30:00:12"
+      - network: nico-local-dpf-uplink-3b
+        mac: "52:54:00:30:00:13"
+    allow_egress: true
+    wait_ready: true
+    ready_timeout: 5m
+
   nico-local-dpf-nico:
     image: nico-local-dpf/control-plane:latest
     firmware: host/output/host-firmware.fd
@@ -167,7 +202,7 @@ vms:
         mac: "52:54:00:21:00:11"
   nico-local-dpf-dpu-1:
     image: nico-local-dpf/dpu-target
-    depends_on: [nico-local-dpf-nico]
+    depends_on: [nico-local-dpf-nico, nico-local-dpf-tor]
     arch: aarch64
     memory_mib: 8192
     smbios:
@@ -179,10 +214,12 @@ vms:
     nics:
       - network: nico-local-dpf-oob-underlay
         mac: "02:00:00:01:00:03"
-      - network: nico-local-dpf-fabric
+      - network: nico-local-dpf-uplink-1
         mac: "52:54:00:20:00:21"
       - network: nico-local-dpf-host-link-1
         mac: "52:54:00:21:00:21"
+      - network: nico-local-dpf-uplink-1b
+        mac: "52:54:00:22:00:21"
     allow_egress: true
     env:
       DPU_CONTROL_MODE:
@@ -199,12 +236,6 @@ vms:
         value: 192.168.49.0/24
       NICO_SITE_BMC_GATEWAY:
         value: 192.168.50.1
-      DPU_FABRIC_ADDRESS:
-        value: 10.120.0.21/24
-      DPU_FABRIC_PEER_IPS:
-        value: 10.120.0.22,10.120.0.23
-      DPU_FABRIC_GATEWAY:
-        value: 10.120.0.1
 
   nico-local-dpf-host-bmc-1:
     image: nico-local-dpf/bmc
@@ -263,7 +294,7 @@ vms:
         mac: "52:54:00:21:00:12"
   nico-local-dpf-dpu-2:
     image: nico-local-dpf/dpu-target
-    depends_on: [nico-local-dpf-nico]
+    depends_on: [nico-local-dpf-nico, nico-local-dpf-tor]
     arch: aarch64
     memory_mib: 8192
     smbios:
@@ -275,10 +306,12 @@ vms:
     nics:
       - network: nico-local-dpf-oob-underlay
         mac: "02:00:00:02:00:03"
-      - network: nico-local-dpf-fabric
+      - network: nico-local-dpf-uplink-2
         mac: "52:54:00:20:00:22"
       - network: nico-local-dpf-host-link-2
         mac: "52:54:00:21:00:22"
+      - network: nico-local-dpf-uplink-2b
+        mac: "52:54:00:22:00:22"
     allow_egress: true
     env:
       DPU_CONTROL_MODE:
@@ -295,12 +328,6 @@ vms:
         value: 192.168.49.0/24
       NICO_SITE_BMC_GATEWAY:
         value: 192.168.50.1
-      DPU_FABRIC_ADDRESS:
-        value: 10.120.0.22/24
-      DPU_FABRIC_PEER_IPS:
-        value: 10.120.0.21,10.120.0.23
-      DPU_FABRIC_GATEWAY:
-        value: 10.120.0.1
 
   nico-local-dpf-host-bmc-2:
     image: nico-local-dpf/bmc
@@ -359,7 +386,7 @@ vms:
         mac: "52:54:00:21:00:13"
   nico-local-dpf-dpu-3:
     image: nico-local-dpf/dpu-target
-    depends_on: [nico-local-dpf-nico]
+    depends_on: [nico-local-dpf-nico, nico-local-dpf-tor]
     arch: aarch64
     memory_mib: 8192
     smbios:
@@ -371,10 +398,12 @@ vms:
     nics:
       - network: nico-local-dpf-oob-underlay
         mac: "02:00:00:03:00:03"
-      - network: nico-local-dpf-fabric
+      - network: nico-local-dpf-uplink-3
         mac: "52:54:00:20:00:23"
       - network: nico-local-dpf-host-link-3
         mac: "52:54:00:21:00:23"
+      - network: nico-local-dpf-uplink-3b
+        mac: "52:54:00:22:00:23"
     allow_egress: true
     env:
       DPU_CONTROL_MODE:
@@ -391,12 +420,6 @@ vms:
         value: 192.168.49.0/24
       NICO_SITE_BMC_GATEWAY:
         value: 192.168.50.1
-      DPU_FABRIC_ADDRESS:
-        value: 10.120.0.23/24
-      DPU_FABRIC_PEER_IPS:
-        value: 10.120.0.21,10.120.0.22
-      DPU_FABRIC_GATEWAY:
-        value: 10.120.0.1
 
   nico-local-dpf-host-bmc-3:
     image: nico-local-dpf/bmc

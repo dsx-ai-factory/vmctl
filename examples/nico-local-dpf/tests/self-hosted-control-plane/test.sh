@@ -11,6 +11,8 @@ lab_dir=$repo_root/library/nico/lab
 control_plane=$repo_root/library/nico/control-plane
 stack=$example_dir/vm.yaml
 
+python3 "$test_dir/test-site-config.py"
+
 section() {
   name=$1
   awk -v header="  $name:" '
@@ -48,11 +50,14 @@ for number in 1 2 3; do
   assert_has_networks "nico-local-dpf-host-$number" \
     nico-local-dpf-admin "nico-local-dpf-host-link-$number"
   assert_has_networks "nico-local-dpf-dpu-$number" \
-    nico-local-dpf-oob-underlay nico-local-dpf-fabric \
-    "nico-local-dpf-host-link-$number"
+    nico-local-dpf-oob-underlay "nico-local-dpf-uplink-$number" \
+    "nico-local-dpf-host-link-$number" "nico-local-dpf-uplink-${number}b"
   assert_has_networks "nico-local-dpf-host-bmc-$number" nico-local-dpf-oob-underlay
   assert_has_networks "nico-local-dpf-dpu-bmc-$number" nico-local-dpf-oob-underlay
 done
+assert_has_networks nico-local-dpf-tor \
+  nico-local-dpf-uplink-1 nico-local-dpf-uplink-2 nico-local-dpf-uplink-3 \
+  nico-local-dpf-uplink-1b nico-local-dpf-uplink-2b nico-local-dpf-uplink-3b
 test "$(grep -Fc 'image: nico-local-dpf/dpu-target' "$stack")" -eq 3
 test "$(grep -Fc 'image: nico-local-dpf/host' "$stack")" -eq 3
 test ! -e "$example_dir/nico-bootstrap.vm.yaml"
@@ -189,7 +194,7 @@ fi
 
 grep -Fq 'get dpuflavors' "$lab_dir/configure-static-dpf.sh"
 grep -Fq 'rawConfigScript' "$lab_dir/configure-static-dpf.sh"
-grep -Fq 'datapath_type=system' "$lab_dir/configure-static-dpf.sh"
+grep -Fq 'datapath_type=netdev' "$lab_dir/configure-static-dpf.sh"
 if rg -n 'resourceType[=:].*veth|DPUServiceNAD.*veth' \
     "$example_dir/provision-dpf.sh" "$lab_dir"; then
   echo 'example rewrites a DPF service resource type' >&2
@@ -199,11 +204,13 @@ fi
 bash -n \
   "$example_dir/prepare.sh" "$example_dir/enroll.sh" "$example_dir/configure-tenant.sh" \
   "$example_dir/get-token.sh" "$example_dir/provision-dpf.sh" \
+  "$example_dir/verify-tenant.sh" "$example_dir/check-native-stack.sh" \
   "$lab_dir/attach-nico.sh" "$lab_dir/first-boot.sh" \
   "$lab_dir/configure-dpf-bfb.sh" "$lab_dir/configure-host-os.sh" \
   "$lab_dir/provision-lab.sh" \
   "$control_plane/configure-runtime.sh"
-sh -n "$example_dir/verify-tenant.sh" "$lab_dir/configure-vpc.sh"
+sh -n "$lab_dir/configure-vpc.sh" "$example_dir/hbn-observations.sh" \
+  "$example_dir/fabric/first-boot.sh" "$example_dir/dpu/configure-hbn-apparmor.sh"
 
 keycloak_hostname_line=$(grep -n 'KC_HOSTNAME_URL=http://keycloak.nico-rest:8082' \
   "$lab_dir/finalize.sh" | cut -d: -f1)

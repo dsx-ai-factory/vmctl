@@ -81,6 +81,9 @@ grep -Fq 'aarch64/dpu-qcow-imager.efi' "$example_dir/src/dhcp-relay/main.go"
 grep -A1 -Fq 'name: NICO_LOCAL_HOST_LEASES
               value: "@NICO_LOCAL_HOST_LEASES@"' \
   "$repo_root/library/nico/lab/k8s/dhcp-relay-dpf.yaml"
+grep -A1 -Fq 'name: NICO_SITE_UNBOUND_VIP
+              value: "@NICO_SITE_UNBOUND_VIP@"' \
+  "$repo_root/library/nico/lab/k8s/dhcp-relay-dpf.yaml"
 if rg -n 'firmwareFallbackDelay|host-qcow-imager|NICO_LOCAL_ARM_HOST_INSTALLER' \
     "$example_dir/src/dhcp-relay" \
     "$repo_root/library/nico/lab/k8s/dhcp-relay-dpf.yaml"; then
@@ -119,6 +122,6 @@ if rg -n 'ipxeScript|rest DELETE|release_current_instance' \
   exit 1
 fi
 grep -Fq 'curl --fail --silent --show-error --retry 20' "$example_dir/verify-tenant.sh"
-grep -Fq 'nc -l 18080' "$example_dir/verify-tenant.sh"
+grep -Fq 'nc -N -l 18080' "$example_dir/verify-tenant.sh"
 
 echo 'NICo-local DPF host and DPU targets begin empty and enter production provisioning flows.'

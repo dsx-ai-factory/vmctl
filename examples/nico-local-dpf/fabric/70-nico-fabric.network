@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+[Match]
+Name=dpu1 dpu2 dpu3 dpu1b dpu2b dpu3b
+
+[Link]
+MTUBytes=9216
+
+[Network]
+DHCP=no
+LinkLocalAddressing=ipv6
+IPv6AcceptRA=no
+IPForward=yes

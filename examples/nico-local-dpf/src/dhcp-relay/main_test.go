@@ -53,6 +53,7 @@ func testConfig(t *testing.T) relayConfig {
 		"NICO_LOCAL_PXE_ADMIN_TFTP_IP": "192.168.49.231", "NICO_LOCAL_PXE_BMC_TFTP_IP": "192.168.50.231",
 		"NICO_LOCAL_PXE_BMC_BOOT_URL": "http://192.168.50.201:8080/scout.efi", "NICO_LOCAL_HOST_ARCH": "x86_64",
 		"NICO_LOCAL_DHCP_SERVER": "127.0.0.1:67",
+		"NICO_SITE_UNBOUND_VIP":  "192.168.49.206",
 		"NICO_LOCAL_HOST_LEASES": "02:00:00:01:00:02=192.168.49.5,02:00:00:02:00:02=192.168.49.6,02:00:00:03:00:02=192.168.49.7",
 	}
 	cfg, err := configFromEnvironment(func(name string) string { return environment[name] })
@@ -166,6 +167,40 @@ func TestRelayDropsMirroredNICoHostLease(t *testing.T) {
 	}
 }
 
+func TestScoutLeaseRenewalRetainsSiteDNSAndNativeBootSelection(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.hostBootFile = []byte("aarch64/ipxe.efi")
+	request := requestPacket(t, "02:00:00:01:00:02")
+	replaceOption(request, 53, []byte{3})
+	copy(request[12:16], []byte{192, 168, 49, 5})
+	request = appendOption(request, 55, []byte{1, 3, 6})
+	ack, err := localHostReply(cfg, "admin", request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertHostLease(t, ack, 5)
+}
+
+func TestRelayRequiresValidSiteResolver(t *testing.T) {
+	for _, value := range []string{"", "not-an-address", "2001:db8::1"} {
+		t.Run(value, func(t *testing.T) {
+			environment := map[string]string{
+				"NICO_LOCAL_RELAY_CLIENT_INTERFACES": "admin,oob",
+				"NICO_LOCAL_RELAY_ADMIN_IP":          "192.168.49.1",
+				"NICO_SITE_UNBOUND_VIP":              value,
+			}
+			_, err := configFromEnvironment(func(name string) string { return environment[name] })
+			want := "NICO_SITE_UNBOUND_VIP must be an IPv4 address"
+			if value == "" {
+				want = "NICO_SITE_UNBOUND_VIP is required"
+			}
+			if err == nil || err.Error() != want {
+				t.Fatalf("error = %v, want %q", err, want)
+			}
+		})
+	}
+}
+
 func TestLocalHostLeaseRejectsRequestsOutsideTheDeclaredModel(t *testing.T) {
 	cfg := testConfig(t)
 	request := requestPacket(t, "02:00:00:01:00:02")
@@ -194,6 +229,7 @@ func TestRelayRequiresExactModeledHostLeaseSet(t *testing.T) {
 		"NICO_LOCAL_PXE_BMC_BOOT_URL":        "http://192.168.50.201:8080/scout.efi",
 		"NICO_LOCAL_HOST_ARCH":               "aarch64",
 		"NICO_LOCAL_DHCP_SERVER":             "127.0.0.1:67",
+		"NICO_SITE_UNBOUND_VIP":              "192.168.49.206",
 		"NICO_LOCAL_HOST_LEASES":             "02:00:00:01:00:02=192.168.49.5",
 	}
 	_, err := configFromEnvironment(func(name string) string { return environment[name] })
@@ -218,6 +254,9 @@ func assertHostLease(t *testing.T, response []byte, messageType byte) {
 	}
 	if got := optionValue(response, 53); !bytesEqual(got, []byte{messageType}) {
 		t.Fatalf("message type = %v", got)
+	}
+	if got := optionValue(response, 6); !bytesEqual(got, []byte{192, 168, 49, 206}) {
+		t.Fatalf("site DNS servers = %v", got)
 	}
 	if got := string(optionValue(response, 67)); got != "aarch64/ipxe.efi" {
 		t.Fatalf("boot target = %q", got)

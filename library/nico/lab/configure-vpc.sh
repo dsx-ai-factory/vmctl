@@ -17,6 +17,12 @@ SITE_IP_PREFIX_LENGTH=${NICO_LOCAL_SITE_IP_PREFIX_LENGTH:-24}
 TENANT_IP_PREFIX=${NICO_LOCAL_TENANT_IP_PREFIX:-10.123.0.0}
 ALLOCATION_NAME=${NICO_LOCAL_ALLOCATION_NAME:-nico-local-network-allocation}
 WAIT_SECONDS=${NICO_LOCAL_VPC_WAIT_SECONDS:-600}
+VERIFY_UNALLOCATED_HOST=${NICO_LOCAL_VERIFY_UNALLOCATED_HOST:-true}
+
+case "$VERIFY_UNALLOCATED_HOST" in
+  true|false) ;;
+  *) echo "NICO_LOCAL_VERIFY_UNALLOCATED_HOST must be true or false" >&2; exit 1 ;;
+esac
 
 HOST1_SERIAL=${NICO_LOCAL_HOST1_SERIAL:-020000010004}
 HOST2_SERIAL=${NICO_LOCAL_HOST2_SERIAL:-020000020004}
@@ -203,21 +209,27 @@ host2_id=$(machine_id_for_expected_host "$HOST2_NAME" "$HOST2_SERIAL") || {
   report_expected_host_match "$HOST2_SERIAL"
   exit 1
 }
-host3_id=$(machine_id_for_expected_host "$HOST3_NAME" "$HOST3_SERIAL") || {
-  echo "could not resolve discovered Expected Machine $HOST3_NAME with serial $HOST3_SERIAL" >&2
-  report_expected_host_match "$HOST3_SERIAL"
-  exit 1
-}
+if [ "$VERIFY_UNALLOCATED_HOST" = true ]; then
+  host3_id=$(machine_id_for_expected_host "$HOST3_NAME" "$HOST3_SERIAL") || {
+    echo "could not resolve discovered Expected Machine $HOST3_NAME with serial $HOST3_SERIAL" >&2
+    report_expected_host_match "$HOST3_SERIAL"
+    exit 1
+  }
+fi
 
 host1=$(rest GET "/machine/$host1_id?includeMetadata=true")
 host2=$(rest GET "/machine/$host2_id?includeMetadata=true")
-host3=$(rest GET "/machine/$host3_id?includeMetadata=true")
+host3=
+if [ "$VERIFY_UNALLOCATED_HOST" = true ]; then
+  host3=$(rest GET "/machine/$host3_id?includeMetadata=true")
+fi
 site_id=$(printf '%s\n' "$host1" | jq -er '.siteId')
 
 for host in "$host2" "$host3"; do
+  [ -n "$host" ] || continue
   host_site_id=$(printf '%s\n' "$host" | jq -er '.siteId')
   [ "$host_site_id" = "$site_id" ] || {
-    echo "the three $MACHINE_PREFIX hosts do not belong to the same NICo site" >&2
+    echo "the selected $MACHINE_PREFIX hosts do not belong to the same NICo site" >&2
     exit 1
   }
 done
@@ -456,12 +468,15 @@ allocate_host() {
 allocate_host 1 "$host1_id"
 allocate_host 2 "$host2_id"
 
-host3_instances=$(instances_for_machine "$host3_id")
-host3_machine=$(rest GET "/machine/$host3_id")
-printf '%s\n' "$host3_instances" | jq -e 'length == 0' >/dev/null &&
-  printf '%s\n' "$host3_machine" | jq -e '.instanceId == null' >/dev/null || {
-    echo "$HOST3_NAME unexpectedly has an instance" >&2
-    exit 1
-  }
-
-echo "NICo tenant configured: $HOST1_NAME and $HOST2_NAME use $PREFIX_NAME and $OPERATING_SYSTEM_NAME; $HOST3_NAME is unallocated"
+if [ "$VERIFY_UNALLOCATED_HOST" = true ]; then
+  host3_instances=$(instances_for_machine "$host3_id")
+  host3_machine=$(rest GET "/machine/$host3_id")
+  printf '%s\n' "$host3_instances" | jq -e 'length == 0' >/dev/null &&
+    printf '%s\n' "$host3_machine" | jq -e '.instanceId == null' >/dev/null || {
+      echo "$HOST3_NAME unexpectedly has an instance" >&2
+      exit 1
+    }
+  echo "NICo tenant configured: $HOST1_NAME and $HOST2_NAME use $PREFIX_NAME and $OPERATING_SYSTEM_NAME; $HOST3_NAME is unallocated"
+else
+  echo "NICo tenant configured: $HOST1_NAME and $HOST2_NAME use $PREFIX_NAME and $OPERATING_SYSTEM_NAME; third-host isolation was not checked"
+fi
