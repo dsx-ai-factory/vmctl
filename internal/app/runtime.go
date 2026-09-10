@@ -170,6 +170,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			AttachNetworkResolved:      resourceService.AttachNetwork,
 			DetachNetworkResolved:      resourceService.DetachNetwork,
 			DetachRequiresRestart:      resourceService.NetworkDetachRequiresRestart,
+			DetachConfigDriveResolved:  resourceService.DetachConfigDrive,
 			Emit:                       scope.Emit,
 			Reconcile:                  reconcile,
 			RequestReconcile:           requestReconcile,

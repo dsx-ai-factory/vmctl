@@ -364,6 +364,7 @@ func (c *CLI) machineCommand() *urfavecli.Command {
 		},
 		Commands: []*urfavecli.Command{
 			c.daemonActions(leaf("console", "attach to a machine serial console", "<machine>", c.machineConsole)),
+			c.daemonActions(leaf("detach-config-drive", "detach the configuration drive from a stopped machine", "<machine>", c.detachConfigDrive)),
 		},
 	}
 }
