@@ -139,6 +139,10 @@ func (s machineApplication) stop(ctx context.Context, request MachineTargetReque
 	return s.changeState(ctx, "stop", request.Target, s.config.StopResolved)
 }
 
+func (s machineApplication) detachConfigDrive(ctx context.Context, request MachineTargetRequest) (MachineResponse, error) {
+	return s.changeState(ctx, "detach configuration drive", request.Target, s.config.DetachConfigDriveResolved)
+}
+
 func (s machineApplication) kill(ctx context.Context, request MachineTargetRequest) (MachineResponse, error) {
 	if s.config.KillResolved == nil {
 		return MachineResponse{}, unavailableMachineOperation("kill")

@@ -60,6 +60,7 @@ type MachineService struct {
 	AttachNetwork      AttachMachineNetwork
 	CheckDetachNetwork CheckMachineNetworkDetach
 	DetachNetwork      DetachMachineNetwork
+	DetachConfigDrive  ChangeMachineState
 }
 
 // MachineNetworkValue is a typed network-scoped value obtained from command or
@@ -92,33 +93,34 @@ type CreateMachineResponse struct {
 // MachineServiceConfig supplies the named dependencies used to resolve and
 // execute machine intent.
 type MachineServiceConfig struct {
-	VMDConfig                vmdconfig.VMDConfig
-	ResolveImage             ResolveMachineImage
-	ResolveNetwork           ResolveMachineNetwork
-	CreateResolved           CreateResolvedMachine
-	ListResolved             ListResolvedMachines
-	ResolveMachine           ResolveMachine
-	CloneResolved            CloneResolvedMachine
-	ObserveDisk              ObserveMachineDisk
-	StartResolved            StartResolvedMachine
-	StopResolved             ChangeResolvedMachineState
-	RestartResolved          RestartResolvedMachine
-	KillResolved             ChangeResolvedMachineState
-	FreezeResolved           ChangeResolvedMachineState
-	UnfreezeResolved         ChangeResolvedMachineState
-	DestroyResolved          DestroyResolvedMachine
-	PublishResolved          PublishResolvedMachinePort
-	UnpublishResolved        UnpublishResolvedMachinePort
-	ListPublicationsResolved ListResolvedMachinePublications
-	WaitReady                WaitMachineReady
-	ObserveHealth            ObserveMachineHealth
-	OpenConsole              OpenResolvedMachineConsole
-	ConnectConsole           ConnectResolvedMachineConsole
-	PrepareShell             PrepareResolvedMachineShell
-	CopyFilesResolved        CopyResolvedMachineFiles
-	AttachNetworkResolved    AttachResolvedMachineNetwork
-	DetachNetworkResolved    DetachResolvedMachineNetwork
-	DetachRequiresRestart    MachineNetworkDetachRequiresRestart
+	VMDConfig                 vmdconfig.VMDConfig
+	ResolveImage              ResolveMachineImage
+	ResolveNetwork            ResolveMachineNetwork
+	CreateResolved            CreateResolvedMachine
+	ListResolved              ListResolvedMachines
+	ResolveMachine            ResolveMachine
+	CloneResolved             CloneResolvedMachine
+	ObserveDisk               ObserveMachineDisk
+	StartResolved             StartResolvedMachine
+	StopResolved              ChangeResolvedMachineState
+	RestartResolved           RestartResolvedMachine
+	KillResolved              ChangeResolvedMachineState
+	FreezeResolved            ChangeResolvedMachineState
+	UnfreezeResolved          ChangeResolvedMachineState
+	DestroyResolved           DestroyResolvedMachine
+	PublishResolved           PublishResolvedMachinePort
+	UnpublishResolved         UnpublishResolvedMachinePort
+	ListPublicationsResolved  ListResolvedMachinePublications
+	WaitReady                 WaitMachineReady
+	ObserveHealth             ObserveMachineHealth
+	OpenConsole               OpenResolvedMachineConsole
+	ConnectConsole            ConnectResolvedMachineConsole
+	PrepareShell              PrepareResolvedMachineShell
+	CopyFilesResolved         CopyResolvedMachineFiles
+	AttachNetworkResolved     AttachResolvedMachineNetwork
+	DetachNetworkResolved     DetachResolvedMachineNetwork
+	DetachRequiresRestart     MachineNetworkDetachRequiresRestart
+	DetachConfigDriveResolved ChangeResolvedMachineState
 	// AllowReadinessWithoutProbe supports an injected readiness implementation
 	// that does not depend on the machine's registered probe configuration.
 	AllowReadinessWithoutProbe bool
@@ -143,7 +145,8 @@ func NewMachineService(config MachineServiceConfig) MachineService {
 		ListPublications: service.listPublications, Health: service.health,
 		Logs: service.logs, Console: service.console, Shell: service.shell, CopyFiles: service.copyFiles,
 		AttachNetwork: service.attachNetwork, CheckDetachNetwork: service.checkDetachNetwork,
-		DetachNetwork: service.detachNetwork,
+		DetachNetwork:     service.detachNetwork,
+		DetachConfigDrive: service.detachConfigDrive,
 	}
 }
 
