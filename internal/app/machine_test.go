@@ -12,7 +12,22 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/guestenv"
 	"github.com/nvidia-dev/vmctl/internal/lifecycle"
+	"github.com/nvidia-dev/vmctl/internal/machinespec"
 )
+
+func TestMachineCreationSeedsInitialNetworkBootRequest(t *testing.T) {
+	for _, networkBoot := range []bool{false, true} {
+		machine := machineFromResolvedSpec(machinespec.ResolvedMachineSpec{
+			BootOnceNetwork: networkBoot,
+		}, time.Time{})
+		if machine.PendingBootOnceNetwork != networkBoot {
+			t.Errorf("image network boot %t: pending request = %t", networkBoot, machine.PendingBootOnceNetwork)
+		}
+		if machine.BootOnceNetwork != networkBoot {
+			t.Errorf("image network boot %t: resolved image intent changed to %t", networkBoot, machine.BootOnceNetwork)
+		}
+	}
+}
 
 func TestMachineServiceCreateResolvesUserIntent(t *testing.T) {
 	fixedTime := time.Date(2026, time.August, 23, 12, 30, 0, 0, time.UTC)

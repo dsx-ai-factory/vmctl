@@ -1667,7 +1667,7 @@ func TestCloneCopiesDefinitionWithNewIdentity(t *testing.T) {
 	store := MustNew(t.TempDir())
 	source := domain.Machine{
 		ID: "aa000000-0000-4000-8000-000000000000", Name: "source", Image: "ubuntu", CPUs: 4, State: domain.MachineStopped,
-		ConfigDrivePath: "/machines/source/config-drive.img", Env: map[string]string{"ROLE": "worker"}, PendingBootOnceNetwork: true,
+		ConfigDrivePath: "/machines/source/config-drive.img", Env: map[string]string{"ROLE": "worker"}, BootOnceNetwork: true, PendingBootOnceNetwork: true,
 		NICs: []domain.MachineNIC{
 			{NetworkID: "admin-id", NetworkName: "admin", MAC: "02:00:00:00:00:11", IP: "10.0.0.2/24"},
 			{NetworkID: "data-id", NetworkName: "data", MAC: "02:00:00:00:00:12", IP: "10.1.0.2/24"},
@@ -1695,6 +1695,9 @@ func TestCloneCopiesDefinitionWithNewIdentity(t *testing.T) {
 	}
 	if clone.PendingBootOnceNetwork {
 		t.Fatal("clone inherited the source machine's pending BMC network boot")
+	}
+	if !clone.BootOnceNetwork {
+		t.Fatal("cloning changed the source image's immutable boot preference")
 	}
 }
 

@@ -98,7 +98,7 @@ func TestStartConsumesPendingBMCNetworkBootOnlyAfterSuccessfulLaunch(t *testing.
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			store := state.MustNew(t.TempDir())
-			machine := domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineStopped, PendingBootOnceNetwork: true}
+			machine := domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineStopped, BootOnceNetwork: true, PendingBootOnceNetwork: true}
 			if err := store.Add(t.Context(), machine); err != nil {
 				t.Fatal(err)
 			}
@@ -117,7 +117,53 @@ func TestStartConsumesPendingBMCNetworkBootOnlyAfterSuccessfulLaunch(t *testing.
 			if saved.PendingBootOnceNetwork != testCase.wantPending {
 				t.Fatalf("saved pending boot = %t, want %t", saved.PendingBootOnceNetwork, testCase.wantPending)
 			}
+			if !saved.BootOnceNetwork {
+				t.Fatal("consuming the runtime request changed immutable image intent")
+			}
+			if testCase.startErr != nil {
+				runtime.startErr = nil
+				if _, err := (MachineService{transitions: transitionService{Store: store, Backend: runtime}}).Start(t.Context(), machine.ID); err != nil {
+					t.Fatal(err)
+				}
+				if len(runtime.startMachines) != 2 || !runtime.startMachines[1].PendingBootOnceNetwork {
+					t.Fatal("retry lost the failed launch's network boot request")
+				}
+			}
 		})
+	}
+}
+
+func TestColdStartsDoNotRearmImageNetworkBoot(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	machine := domain.Machine{
+		ID: "machine-id", Name: "node", State: domain.MachineStopped,
+		BootOnceNetwork: true, PendingBootOnceNetwork: true,
+	}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	runtime := &fakeBackend{}
+	service := NewMachineService(store, nil, runtime, nil)
+	for boot := range 3 {
+		started, err := service.Start(t.Context(), machine.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantNetwork := boot == 0
+		if runtime.startMachines[boot].PendingBootOnceNetwork != wantNetwork {
+			t.Fatalf("cold start %d: network boot = %t, want %t", boot, runtime.startMachines[boot].PendingBootOnceNetwork, wantNetwork)
+		}
+		if !started.BootOnceNetwork || started.PendingBootOnceNetwork {
+			t.Fatalf("cold start %d changed image intent or retained a consumed request", boot)
+		}
+		if _, err := service.Stop(t.Context(), machine.ID); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 func (b *fakeBackend) Stop(context.Context, domain.Machine) error {
@@ -287,6 +333,7 @@ func TestMachineRestartUsesReservedBootWithoutConsumingLaterRequest(t *testing.T
 			})
 			machine := domain.Machine{
 				ID: "machine-id", Name: "node", State: domain.MachineRunning,
+				BootOnceNetwork:        true,
 				PendingBootOnceNetwork: testCase.reservedNetwork,
 				Runtime: &domain.Runtime{
 					Generation: "original", Phase: domain.RuntimeRunning,

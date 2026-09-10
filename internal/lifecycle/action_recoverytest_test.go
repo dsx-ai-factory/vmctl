@@ -145,6 +145,110 @@ func TestMachineStartRecoversAfterEveryDiscoveredAction(t *testing.T) {
 	})
 }
 
+type imageBootRecoveryFixture struct {
+	startRecoveryFixture
+	wantNetwork bool
+}
+
+func TestImageNetworkBootSelectionSurvivesStartRecovery(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		pending bool
+	}{
+		{name: "initial network request", pending: true},
+		{name: "consumed image preference"},
+	} {
+		for _, cancel := range []bool{false, true} {
+			mode := "failure"
+			if cancel {
+				mode = "cancellation"
+			}
+			t.Run(test.name+"/"+mode, func(t *testing.T) {
+				recoverymatrix.Exercise(t, recoverymatrix.Scenario[*imageBootRecoveryFixture]{
+					New: func(t *testing.T) *imageBootRecoveryFixture {
+						fixture := imageBootRecoveryFixture{startRecoveryFixture: newStartRecoveryFixture(t), wantNetwork: test.pending}
+						t.Cleanup(func() {
+							if err := fixture.store.Close(); err != nil {
+								t.Error(err)
+							}
+						})
+						if _, err := fixture.store.Update(t.Context(), recoveryMachineID, func(machine *domain.Machine) error {
+							machine.BootOnceNetwork = true
+							machine.PendingBootOnceNetwork = test.pending
+							return nil
+						}); err != nil {
+							t.Fatal(err)
+						}
+						return &fixture
+					},
+					Run: func(ctx context.Context, fixture *imageBootRecoveryFixture) error {
+						_, err := fixture.service.Start(ctx, recoveryMachineID)
+						return err
+					},
+					BeforeRecover: func(t *testing.T, fixture *imageBootRecoveryFixture) {
+						machine, err := fixture.store.Resolve(t.Context(), recoveryMachineID)
+						if err != nil {
+							t.Fatal(err)
+						}
+						// Cancellation after the running-state commit can clean up
+						// QEMU. That committed launch already consumed the request,
+						// so the next launch must use disk after reconciliation.
+						if machine.State == domain.MachineRunning && fixture.runtime.Machines()[recoveryMachineID].State == toolqemu.RuntimeStopped {
+							fixture.wantNetwork = false
+						}
+						directory := fixture.store.Dir()
+						if err := fixture.store.Close(); err != nil {
+							t.Fatal(err)
+						}
+						store, err := state.New(directory)
+						if err != nil {
+							t.Fatal(err)
+						}
+						fixture.store = store
+						fixture.service = NewMachineService(store, nil, qemubackend.NewWithClient(fixture.runtime), nil)
+					},
+					Recover: func(ctx context.Context, fixture *imageBootRecoveryFixture) error {
+						recovery := reconcile.New(fixture.store, nil, qemubackend.NewWithClient(fixture.runtime))
+						if err := recovery.ReconcileMachine(ctx, recoveryMachineID); err != nil {
+							return err
+						}
+						machine, err := fixture.store.Resolve(ctx, recoveryMachineID)
+						if err != nil {
+							return err
+						}
+						if machine.State == domain.MachineRunning {
+							return nil
+						}
+						_, err = fixture.service.Start(ctx, recoveryMachineID)
+						return err
+					},
+					Verify: func(t *testing.T, fixture *imageBootRecoveryFixture) {
+						machine, err := fixture.store.Resolve(t.Context(), recoveryMachineID)
+						if err != nil {
+							t.Fatal(err)
+						}
+						runtime, exists := fixture.runtime.Machines()[recoveryMachineID]
+						if !exists || runtime.State != toolqemu.RuntimeRunning || machine.State != domain.MachineRunning ||
+							machine.Runtime == nil || machine.Runtime.Generation != runtime.Runtime.Generation {
+							t.Fatalf("start did not converge after reopening state: machine=%#v runtime=%#v", machine, runtime)
+						}
+						if !machine.BootOnceNetwork || machine.PendingBootOnceNetwork || runtime.Request.BootOnceNetwork != fixture.wantNetwork {
+							t.Fatalf("recovery changed boot selection: image=%t pending=%t launch=%t, want image=true pending=false launch=%t",
+								machine.BootOnceNetwork, machine.PendingBootOnceNetwork, runtime.Request.BootOnceNetwork, fixture.wantNetwork)
+						}
+					},
+					CancelAtActions: cancel,
+					AttemptTimeout:  5 * time.Second,
+					WantPlan: []string{
+						"update machine state", "update machine state", "launch machine runtime",
+						"start QEMU process", "update machine state",
+					},
+				})
+			})
+		}
+	}
+}
+
 type runningCreateRecoveryFixture struct {
 	createRecoveryFixture
 	runtime *qemudry.Client
