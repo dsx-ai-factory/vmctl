@@ -44,6 +44,25 @@ machine fields. Runtime state, disk paths, config-drive paths, QEMU locators, an
 observations are deliberately excluded from the canonical desired
 specification.
 
+### One-shot network boot
+
+On new machine creation, the image's `BootOnceNetwork` preference initializes
+`PendingBootOnceNetwork`. Runtime launch uses only that pending request (or the
+request reserved by an accepted restart), never the immutable image preference.
+A successful launch consumes the request; a failed launch retains it for retry.
+The image preference remains unchanged for stack drift comparison. An explicit
+BMC network selection arms another one-shot request, while disk selection
+cancels the unreserved pending request. A later selection does not change a boot
+request already reserved by an accepted restart.
+
+Existing machine records are not re-armed on upgrade. Their pending or reserved
+requests are honored as stored, even when their image still declares network
+boot. This deliberately defaults legacy machines with no pending request to
+disk: old stopped records cannot reliably distinguish an unbooted machine from
+an installed machine. A legacy unbooted PXE target needs an explicit network
+boot request from its bound BMC before starting. Clones retain the cloned disk
+and do not inherit pending boot requests or re-arm the image preference.
+
 ## Application boundary
 
 `internal/machinespec` owns the dependency-neutral input, resolved value,

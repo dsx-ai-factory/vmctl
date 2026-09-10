@@ -579,6 +579,34 @@ func (q *recordingQMP) Execute(_ context.Context, socket, command string) error 
 	return q.err
 }
 
+func TestStartRequestUsesOnlySelectedNetworkBoot(t *testing.T) {
+	for _, arch := range []string{"x86_64", "aarch64"} {
+		for _, testCase := range []struct {
+			name    string
+			image   bool
+			pending bool
+		}{
+			{name: "disk image"},
+			{name: "initial image request", image: true, pending: true},
+			{name: "consumed image request", image: true},
+			{name: "explicit disk selection", image: true},
+			{name: "explicit network request", pending: true},
+			{name: "new network request after installation", image: true, pending: true},
+		} {
+			t.Run(arch+"/"+testCase.name, func(t *testing.T) {
+				request := startRequest(domain.Machine{
+					Arch: arch, BootOnceNetwork: testCase.image,
+					PendingBootOnceNetwork: testCase.pending,
+				}, domain.NetworkAttachment{}, vmbackend.StartOptions{})
+				if request.BootOnceNetwork != testCase.pending {
+					t.Fatalf("launch network boot = %t, want selected request %t (image default %t)",
+						request.BootOnceNetwork, testCase.pending, testCase.image)
+				}
+			})
+		}
+	}
+}
+
 func TestStartBuildsDirectQEMUCommand(t *testing.T) {
 	runner := &recordingRunner{}
 	monitor := &recordingQMP{}

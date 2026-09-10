@@ -46,8 +46,8 @@ type Machine struct {
 	AllowEgress            bool               `json:"allow_egress,omitempty"`
 	Publications           []PortPublication  `json:"publications,omitempty"`
 	Env                    map[string]string  `json:"env,omitempty"`
-	BootOnceNetwork        bool               `json:"boot_once_network,omitempty"`
-	PendingBootOnceNetwork bool               `json:"pending_boot_once_network,omitempty"`
+	BootOnceNetwork        bool               `json:"boot_once_network,omitempty"`         // Immutable image preference; seeds a new machine's pending request.
+	PendingBootOnceNetwork bool               `json:"pending_boot_once_network,omitempty"` // Consumable next-launch request, independent of image intent.
 	VsockCID               uint32             `json:"vsock_cid"`
 	SSHUser                string             `json:"ssh_user"`
 	ImageProbes            *ProbeRegistration `json:"image_probes,omitempty"`

@@ -349,7 +349,10 @@ func machineFromResolvedSpec(spec machinespec.ResolvedMachineSpec, createdAt tim
 		NICs: append([]domain.MachineNIC(nil), spec.NICs...), AllowEgress: spec.AllowEgress,
 		Publications: append([]domain.PortPublication(nil), spec.Publications...),
 		Env:          maps.Clone(spec.Environment), BootOnceNetwork: spec.BootOnceNetwork,
-		VsockCID: spec.VsockCID, SSHUser: spec.SSHUser,
+		// Seed the image's first-boot preference once, when registering a new
+		// machine. The immutable image intent must not re-arm subsequent starts.
+		PendingBootOnceNetwork: spec.BootOnceNetwork,
+		VsockCID:               spec.VsockCID, SSHUser: spec.SSHUser,
 		ImageProbes: spec.ImageProbes, ProbeOverride: spec.ProbeOverride, Probes: spec.Probes,
 		State: domain.MachineStopped, CreatedAt: createdAt,
 	}
