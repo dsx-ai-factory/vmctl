@@ -349,16 +349,21 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 	return result, nil
 }
 
-func sameVolumeAttachments(left, right []domain.VolumeAttachment) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	for index := range left {
-		if left[index].VolumeID != right[index].VolumeID || left[index].ReadOnly != right[index].ReadOnly {
+// Compare only declarative data-volume intent. BMC-managed media belongs to
+// the power binding, not the stack manifest; reconciliation must leave those
+// attachments in place for the existing machine's next start.
+func sameVolumeAttachments(declared, attached []domain.VolumeAttachment) bool {
+	index := 0
+	for _, volume := range attached {
+		if volume.Type == domain.VolumeTypeMedia {
+			continue
+		}
+		if index >= len(declared) || declared[index].VolumeID != volume.VolumeID || declared[index].ReadOnly != volume.ReadOnly {
 			return false
 		}
+		index++
 	}
-	return true
+	return index == len(declared)
 }
 
 func savedAccelerator(machine domain.Machine) (acceleration.Policy, error) {

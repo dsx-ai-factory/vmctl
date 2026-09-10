@@ -67,6 +67,11 @@ the selected image. An in-guest reboot of the same QEMU process keeps the
 device it already opened. The virtio block serial is stable for the
 BMC/target pair across replacement images.
 
+Stack reconciliation preserves BMC-managed media independently of the YAML
+`volumes` list, including when a network or resource change restarts an existing
+machine. Do not declare firmware media as a stack data volume. Changes to
+declared data-volume identities, order, or read-only settings remain errors.
+
 Every media volume is owned by the exact BMC/target relationship. Removing
 either machine, removing `power_target`, or retargeting the relationship first
 ejects and destroys all media owned by the old pair. If storage cleanup fails,
