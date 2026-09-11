@@ -1,0 +1,181 @@
+---
+title: DPU_OS · NICo local DPF process boundaries
+---
+%% SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+%% SPDX-License-Identifier: Apache-2.0
+%%{init: {"theme":"base","htmlLabels":false,"flowchart":{"defaultRenderer":"elk","htmlLabels":false,"curve":"linear","nodeSpacing":32,"rankSpacing":65},"themeVariables":{"fontFamily":"Arial,sans-serif","fontSize":"19px","lineColor":"#526174","primaryTextColor":"#142132","clusterBkg":"#ffffff","clusterBorder":"#a7b2c1","edgeLabelBackground":"#ffffff"}}}%%
+flowchart TB
+    subgraph KEY["COLOR = COMPONENT ORIGIN · NVIDIA components can also be open source"]
+        direction LR
+        KN["Official NVIDIA component"]:::nvidia
+        KO["OSS component"]:::oss
+        KS["Local software shim / adapter"]:::shim
+        KE["External service · single box"]:::external
+    end
+
+    API["NICo Core API<br/>identity, desired configuration, health"]:::external
+    DPF["DPF control plane<br/>management-cluster Kubernetes API"]:::external
+    KAPI["DPU-cluster Kubernetes API<br/>Kamaji-managed control plane"]:::external
+    PXE["NICo PXE / artifact service"]:::external
+    BFB["DPF BFB / Debian registry"]:::external
+    OCI["OCI registry"]:::external
+    TENANT["Tenant host"]:::external
+    TOR["FRR ToR / fabric peer"]:::external
+
+    subgraph OS["DPU_OS · one installed arm64 DPU VM · modeled BlueField hardware"]
+        direction TB
+        subgraph HOST["HOST OS · systemd services and their child processes"]
+            direction TB
+            INIT["systemd<br/>service lifecycle"]:::oss
+            MEDIA["firmware-media<br/>one-shot ConfigCd seed consumer"]:::shim
+            CI["cloud-init<br/>DPF-generated bootstrap"]:::oss
+            FIRST["vm-first-boot / run-scout.sh<br/>local boot integration"]:::shim
+            SCOUT["forge-scout<br/>standalone discovery + certificate"]:::nvidia
+            DA["DPF dpu-agent<br/>dpu-agent.service<br/>firmware → SFs → OVS → node join"]:::nvidia
+            KA["kubeadm<br/>join command"]:::oss
+            KL["kubelet"]:::oss
+            CRI["containerd<br/>container runtime"]:::oss
+            HW["hardware-init<br/>one-shot PCI / sysfs model"]:::shim
+            SF["mlnx-sf<br/>SF inventory + veth representors"]:::shim
+            FW["Hardware CLI process family<br/>mlxconfig · mlxprivhost · mlxfwreset<br/>devlink · mlxdevm · flint<br/>separate commands, not one daemon"]:::shim
+            WIRE["host-link / flavor OVS script<br/>one-shot software wire setup"]:::shim
+            DB["ovsdb-server<br/>DOCA Open vSwitch package"]:::nvidia
+            VS["ovs-vswitchd<br/>DOCA Open vSwitch package<br/>userspace netdev datapath"]:::nvidia
+            LLDP["lldpd"]:::oss
+            STATE[("Modeled hardware state<br/>sysfs + SF inventory<br/>data, not a process")]:::data
+            CERTS[("/opt/forge<br/>machine certificate + configuration<br/>data, not a process")]:::data
+        end
+
+        subgraph PODS["KUBERNETES WORKLOADS · containerd runs these pods on this DPU"]
+            direction TB
+            subgraph AGENTPOD["NICo DPU-agent pod · separate containers"]
+                AGENT["forge-dpu-agent<br/>tenant configuration + health"]:::nvidia
+                SIDECAR["forge-dpu-agent sidecar-mode<br/>nico-lldp-sidecar"]:::nvidia
+            end
+            subgraph DHCPOD["DHCP service pod"]
+                DHCP["forge-dhcp-server"]:::nvidia
+            end
+            subgraph FMDSPOD["FMDS service pod"]
+                FMDS["carbide-fmds"]:::nvidia
+            end
+            subgraph HBNPOD["HBN pod · native HBN 3.4 · own network namespace; hostPID enabled"]
+                direction TB
+                PREP["HBN supervisor preparation<br/>local init-container script"]:::shim
+                HBNSIDE["hbn-sidecar<br/>chart-owned container"]:::nvidia
+                subgraph HBN["doca-hbn container · distinct processes"]
+                    SUP["supervisord"]:::oss
+                    NV["nvued / NVUE<br/>native configuration API"]:::nvidia
+                    IFUP["ifupdown2 / ifreload<br/>apply Linux interface configuration"]:::oss
+                    BGP["FRR bgpd<br/>BGP / EVPN control plane"]:::oss
+                    ZEBRA["FRR zebra<br/>route installation"]:::oss
+                    HIP["hbn-ip<br/>discovery adapter"]:::shim
+                    PLATFORM["platform-detect<br/>identity adapter"]:::shim
+                    IP["ip<br/>unchanged /usr/sbin/ip"]:::oss
+                end
+            end
+            subgraph NETPODS["Node networking pods · separate workloads"]
+                SFC["sfc-controller<br/>native DPF service-chain reconciler"]:::nvidia
+                DEVICE["SR-IOV device plugin<br/>kube-sriovdp"]:::oss
+                FLANNEL["flanneld<br/>pod network over oob_net0"]:::oss
+                MULTUS["Multus<br/>CNI dispatch / attachment"]:::oss
+            end
+            subgraph OTELPOD["Telemetry pod · selected process"]
+                OTEL["otelcol-contrib"]:::oss
+            end
+        end
+
+        subgraph CNI["HOST CNI INVOCATION · one short-lived ovs executable; two code layers"]
+            ADAPT["Local request adapter<br/>modeled dpdk → system<br/>uplink MTU headroom"]:::shim
+            STOCK["Unchanged OSS OVS CNI handlers<br/>ADD / CHECK / DEL"]:::oss
+        end
+        FCNI["Flannel CNI plugin<br/>primary pod interface setup"]:::oss
+        KERNEL["Linux kernel · shared kernel, separate pod network namespaces<br/>veth / SF netdevs · VRFs · routes · bridges · VXLAN<br/>kernel boundary, not a user process"]:::oss
+        LIMIT["LOCAL MODEL<br/>Legacy nico-hardware-shim NVUE service disabled<br/>nl2doca stopped; no hardware offload or DPDK<br/>Source architecture, not a live readiness result"]:::note
+    end
+
+    INIT -.->|early boot| MEDIA
+    MEDIA -.->|writes exact NoCloud seed| CI
+    CI -->|fetches unmodified agent package| BFB
+    CI -.->|installs / starts| DA
+    INIT -.->|first boot| FIRST
+    FIRST -->|identity + CA artifacts| PXE
+    FIRST -->|executes| SCOUT
+    SCOUT -->|discovery / certificate request| API
+    SCOUT -.->|persists identity| CERTS
+    AGENT -->|reads| CERTS
+    AGENT -->|desired state / health · gRPC| API
+    INIT -.->|early boot| HW
+    HW -.->|presents| STATE
+    DA -->|flavor, join data, agent status| DPF
+    DA -->|executes firmware / device operations| FW
+    DA -->|creates / verifies SFs| SF
+    SF -.->|maintains inventory| STATE
+    SF -->|creates modeled links| KERNEL
+    DA -->|executes join| KA
+    KA -->|TLS bootstrap / join| KAPI
+    DA -.->|configures / starts| KL
+    DA -.->|configures / restarts| CRI
+    KL -->|watches pods / reports node status| KAPI
+    KL -->|CRI RPC| CRI
+    CRI -->|pulls images| OCI
+    CRI -.->|launches pod processes| PODS
+    CRI -->|CNI request| MULTUS
+    MULTUS -->|primary network delegation| FCNI
+    FLANNEL -.->|writes subnet configuration| FCNI
+    MULTUS -->|secondary attachment · invokes ovs| ADAPT
+    ADAPT -->|in-process function call| STOCK
+    STOCK -->|OVSDB transactions| DB
+    STOCK -->|netlink / namespace attachment| KERNEL
+    DEVICE -->|reads host sysfs| STATE
+    KL -->|device-plugin RPC| DEVICE
+    SFC -->|watches service-chain resources| KAPI
+    SFC -->|ovs-vsctl / OVSDB| DB
+    SFC -->|ovs-ofctl / OpenFlow| VS
+    DA -->|executes flavor script| WIRE
+    INIT -.->|host-link service| WIRE
+    WIRE -->|ovs-vsctl / OVSDB| DB
+    WIRE -->|ovs-ofctl / initial wire forwarding| VS
+    VS -->|reads configuration / writes status| DB
+    VS ==>|software packet forwarding| KERNEL
+    AGENT -->|node-local HBN Service · HTTPS 8765| NV
+    AGENT -->|configure · gRPC 10079| DHCP
+    AGENT -->|configure · gRPC 50052| FMDS
+    AGENT -->|executes flint inventory query| FW
+    SIDECAR -->|lldpctl / local socket| LLDP
+    SIDECAR -.->|shared /data discovery cache| AGENT
+    PREP -.->|supplies supervisor configuration| SUP
+    SUP -.->|supervises| NV
+    SUP -.->|supervises FRR| BGP
+    SUP -.->|supervises FRR| ZEBRA
+    NV -->|apply interface configuration| IFUP
+    NV -.->|renders / applies FRR configuration| BGP
+    NV -->|hardware discovery| HIP
+    NV -->|platform query| PLATFORM
+    HIP -->|delegates; annotates discovery output| IP
+    HIP -->|reads SF inventory| STATE
+    IFUP -->|netlink / Linux configuration| KERNEL
+    IP -->|netlink| KERNEL
+    BGP -->|ZAPI route updates| ZEBRA
+    ZEBRA -->|netlink routes| KERNEL
+    BGP -->|BGP / EVPN over uplinks| TOR
+    BGP -->|host-facing BGP peering| TENANT
+    TENANT -->|DHCP · UDP 67/68| DHCP
+    TENANT -->|metadata HTTP 80 / phone-home 7777| FMDS
+    KERNEL <==>|host0 · tenant packets| TENANT
+    KERNEL <==>|p0 / p1 · fabric packets| TOR
+    OTEL -->|scrapes metrics| AGENT
+    OTEL -->|scrapes metrics| FMDS
+
+    classDef nvidia fill:#e7f3d1,stroke:#689d12,stroke-width:2px,color:#193005;
+    classDef oss fill:#e2edff,stroke:#3976c6,stroke-width:2px,color:#13325d;
+    classDef shim fill:#fff0d9,stroke:#c27b21,stroke-width:2px,color:#583408;
+    classDef external fill:#f0f2f6,stroke:#617085,stroke-width:2px,stroke-dasharray:7 4,color:#17283e;
+    classDef data fill:#ffffff,stroke:#94a3b8,stroke-width:1.5px,color:#475569;
+    classDef note fill:#f8fafc,stroke:#b8c4d3,stroke-width:1px,color:#475569;
+    style OS fill:#f8fafc,stroke:#253b55,stroke-width:3px
+    style HOST fill:#ffffff,stroke:#8291a4,stroke-width:2px
+    style PODS fill:#ffffff,stroke:#8291a4,stroke-width:2px
+    style HBNPOD fill:#f6faef,stroke:#689d12,stroke-width:2px
+    style HBN fill:#ffffff,stroke:#a7b68c,stroke-width:1.5px
+    style CNI fill:#ffffff,stroke:#c27b21,stroke-width:2px
+    style KEY fill:#ffffff,stroke:#ffffff

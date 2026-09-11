@@ -4,6 +4,24 @@
 
 set -eu
 
+configure_containerd() {
+  # NICo may power-cycle a DPU shortly after a pull. Commit unpacked image data
+  # before reporting success; containerd 2.1+ requires local pull for sync-fs.
+  for containerd_setting in image_pull_with_sync_fs use_local_image_pull; do
+    if ! grep -Eq "^[[:space:]]*$containerd_setting = (true|false)$" "$1"; then
+      printf 'containerd configuration is missing supported setting: %s\n' \
+        "$containerd_setting" >&2
+      return 1
+    fi
+  done
+  sed -i \
+    -e 's/^\([[:space:]]*image_pull_with_sync_fs = \)false$/\1true/' \
+    -e 's/^\([[:space:]]*use_local_image_pull = \)false$/\1true/' \
+    -e 's/SystemdCgroup = false/SystemdCgroup = true/' \
+    -e 's|config_path = ""|config_path = "/etc/containerd/certs.d"|' \
+    "$1"
+}
+
 export DEBIAN_FRONTEND=noninteractive
 kubernetes_minor=${NICO_LOCAL_KUBERNETES_MINOR:-v1.32}
 
@@ -38,10 +56,7 @@ apt-mark hold kubeadm kubelet kubectl
 
 install -d -m 0755 /etc/containerd
 containerd config default >/etc/containerd/config.toml
-sed -i \
-  -e 's/SystemdCgroup = false/SystemdCgroup = true/' \
-  -e 's|config_path = ""|config_path = "/etc/containerd/certs.d"|' \
-  /etc/containerd/config.toml
+configure_containerd /etc/containerd/config.toml
 install -d -m 0755 /etc/containerd/certs.d
 
 cat >/etc/modules-load.d/kubernetes.conf <<'EOF'

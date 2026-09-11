@@ -11,8 +11,7 @@ This directory owns the exact source revision and the small downstream changes
 used by the reusable BMC image:
 
 - [`source.env`](source.env) pins the full `infra-controller` commit SHA, its
-  immutable GitHub archive URL, the archive SHA-256 digest, and a downstream
-  revision used to invalidate patched image tags.
+  immutable GitHub archive URL, and the archive SHA-256 digest.
 - [`configurable-dpu-firmware.patch`](configurable-dpu-firmware.patch) adds five
   generated-machine CLI options and keeps the generated host and DPU firmware
   views aligned.
@@ -30,11 +29,22 @@ used by the reusable BMC image:
   read-only `ConfigCd` device when the libvirt callback backend is active. The
   BMC virsh shim translates that callback into the daemon's target-scoped
   virtual-media protocol; ordinary internal simulation remains unchanged.
-- [`image-reference.sh`](image-reference.sh) derives the only default example
-  tag from the upstream commit and downstream patch revision.
+- [`image-reference.sh`](image-reference.sh) derives the default example tag
+  from the upstream commit with a fixed `-vm` suffix and no revision counter.
 - [`build.sh`](build.sh) downloads only the pinned archive, verifies its digest,
   applies all patches with fuzz disabled, and builds the OCI image from that
   exact workspace.
+
+[`boot-once-virtual-media.patch`](boot-once-virtual-media.patch) is a separate
+feature patch. With the `vm:///system` backend, an inserted ConfigCd reports its
+opaque ID under `Oem.VM.MediaId`. The explicit action
+`VirtualMedia/ConfigCd/Actions/Oem/VM.BootOnce` requires both `Image` and `MediaId`,
+selects that exact medium, and starts or resets the target without changing its
+ordinary Redfish boot policy. It explicitly cancels a pending network-once
+request before selecting media; a different pending medium is rejected.
+Retries acknowledge a matching reserved or started
+attempt without another reset; uncertain attempts require operator inspection.
+Other libvirt backends do not gain this VM-specific action's behavior.
 
 The pinned upstream source can be read directly at
 [`cefabca687c50384d52161eea744349b947fb7ba`](https://github.com/NVIDIA/infra-controller/tree/cefabca687c50384d52161eea744349b947fb7ba/crates/bmc-mock).
@@ -65,7 +75,11 @@ Run the source-level regression without building a VM or OCI image with
 `./library/bmc/bmc-mock/test.sh`.
 
 Updating the pin requires an intentional change to the commit, URL, and digest
-in `source.env`, rebasing the distinct patches onto that snapshot, and running the
-patched Rust regression tests. Changing a patch without changing the pin
-requires a downstream revision bump. An archive or source mismatch fails
-instead of silently building a different `bmc-mock`.
+in `source.env`, rebasing the distinct patches onto that snapshot, and running
+the patched Rust regression tests. Patch changes keep the same `-vm` tag.
+Explicitly rebuild the parent image that packages the changed BMC, then its
+children, and republish the OCI image. Treat these layers like Docker images:
+building a child does not rebuild changed parent source. Existing BMC guests
+can retain the previously pulled image under the same tag; a fresh deployment
+must use the rebuilt artifacts. An archive or source mismatch fails instead
+of silently building a different `bmc-mock`.

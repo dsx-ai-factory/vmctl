@@ -22,6 +22,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/nvidia-dev/vmctl/examples/nico-local-dpf/src/internal/installermedia"
 )
 
 const (
@@ -41,8 +43,9 @@ type configuration struct {
 }
 
 type provisionRequest struct {
-	bfbURL string
-	bfCfg  []byte
+	requestID string
+	bfbURL    string
+	bfCfg     []byte
 }
 
 type commandRunner func(context.Context, string, ...string) error
@@ -76,6 +79,9 @@ func run(ctx context.Context, cfg configuration, runner commandRunner) error {
 	log.Printf("consuming DPF provisioning request from %s", device)
 	if runner == nil {
 		runner = executeCommand
+	}
+	if err := validateTarget(cfg.targetDisk, device); err != nil {
+		return err
 	}
 	return install(ctx, cfg.targetDisk, request, runner)
 }
@@ -116,16 +122,12 @@ func findProvisionRequest(configured string) (provisionRequest, string, bool, er
 	var found provisionRequest
 	var foundDevice string
 	for _, device := range devices {
-		raw, err := readMedium(device)
+		request, matches, err := readProvisionRequest(device)
 		if err != nil {
 			return provisionRequest{}, "", false, err
 		}
-		if !bytes.HasPrefix(raw, []byte(provisioningMagic+"\n")) {
+		if !matches {
 			continue
-		}
-		request, err := parseProvisionRequest(raw)
-		if err != nil {
-			return provisionRequest{}, "", false, fmt.Errorf("provisioning medium %s is invalid: %w", device, err)
 		}
 		if foundDevice != "" {
 			return provisionRequest{}, "", false, errors.New("more than one DPF provisioning medium is attached")
@@ -134,6 +136,32 @@ func findProvisionRequest(configured string) (provisionRequest, string, bool, er
 		foundDevice = device
 	}
 	return found, foundDevice, foundDevice != "", nil
+}
+
+func readProvisionRequest(device string) (provisionRequest, bool, error) {
+	media, found, err := installermedia.ReadRequest(device)
+	if err != nil {
+		return provisionRequest{}, found, err
+	}
+	if found {
+		// Reuse the existing installation contract checks; do not execute bf.cfg.
+		raw := []byte(provisioningMagic + "\n" + bfbURLPrefix + media.BFBURL + "\n\n" + media.BFCfg)
+		request, err := parseProvisionRequest(raw)
+		if err != nil {
+			return provisionRequest{}, true, err
+		}
+		request.requestID = media.ID
+		return request, true, nil
+	}
+	raw, err := readMedium(device)
+	if err != nil {
+		return provisionRequest{}, false, err
+	}
+	if !bytes.HasPrefix(raw, []byte(provisioningMagic+"\n")) {
+		return provisionRequest{}, false, nil
+	}
+	request, err := parseProvisionRequest(raw)
+	return request, true, err
 }
 
 func mediaDevices(configured string) ([]string, error) {
@@ -247,6 +275,17 @@ func safeRelativePath(path string) bool {
 }
 
 func install(ctx context.Context, target string, request provisionRequest, runner commandRunner) error {
+	if request.requestID == "" {
+		return errors.New("installation requires identified bootable media")
+	}
+	completed, err := installermedia.Installed(target, request.requestID)
+	if err != nil {
+		return err
+	}
+	if completed {
+		log.Printf("installation request %s already completed; returning to normal boot", request.requestID)
+		return runner(ctx, "systemctl", "reboot")
+	}
 	for attempt := 1; attempt <= 3; attempt++ {
 		log.Printf("streaming DPF-selected BFB %s to %s (attempt %d/3)", request.bfbURL, target, attempt)
 		convertErr := runner(ctx, "qemu-img", "convert", "-p", "-f", "qcow2", "-O", "raw", "-S", "0", request.bfbURL, target)
@@ -264,13 +303,15 @@ func install(ctx context.Context, target string, request provisionRequest, runne
 					{name: "partprobe", args: []string{target}},
 					{name: "sync"},
 					{name: "blockdev", args: []string{"--flushbufs", target}},
-					{name: "systemctl", args: []string{"reboot"}},
 				} {
 					if err := runner(ctx, command.name, command.args...); err != nil {
 						return err
 					}
 				}
-				return nil
+				if err := installermedia.MarkInstalled(target, request.requestID); err != nil {
+					return err
+				}
+				return runner(ctx, "systemctl", "reboot")
 			}
 			convertErr = compareErr
 		}

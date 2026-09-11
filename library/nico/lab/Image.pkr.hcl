@@ -64,6 +64,11 @@ variable "nico_local_firmware_installer_binary" {
   default = "/dev/null"
 }
 
+variable "nico_local_installer_media_binary" {
+  type    = string
+  default = "/dev/null"
+}
+
 variable "nico_local_host_firmware_installer_binary" {
   type    = string
   default = "/dev/null"
@@ -279,6 +284,11 @@ build {
   }
 
   provisioner "file" {
+    source      = var.nico_local_installer_media_binary
+    destination = "/tmp/nico-local-installer-media"
+  }
+
+  provisioner "file" {
     source      = var.nico_local_host_firmware_installer_binary
     destination = "/tmp/nico-local-host-firmware-installer"
   }
@@ -391,6 +401,11 @@ build {
   provisioner "file" {
     source      = "../../bmc/bmc-mock/dpu-config-media.patch"
     destination = "/tmp/nico-bmc-mock-dpu-config-media.patch"
+  }
+
+  provisioner "file" {
+    source      = "../../bmc/bmc-mock/boot-once-virtual-media.patch"
+    destination = "/tmp/nico-bmc-mock-boot-once-virtual-media.patch"
   }
 
   provisioner "shell" {

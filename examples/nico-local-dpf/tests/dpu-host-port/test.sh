@@ -16,7 +16,7 @@ with (directory / name).open() as stream:
 assert config["Match"]["Name"] == "host0"
 for key in ("DHCP", "LinkLocalAddressing", "IPv6AcceptRA"):
     assert config["Network"][key] == "no", key
-assert config["Link"]["MTUBytes"] == "1500"
+assert config["Link"]["MTUBytes"] == "9000"
 assert config["Link"]["RequiredForOnline"] == "no"
 assert name < "10-netplan-runtime.network"
 recipe = (directory / "Image.pkr.hcl").read_text()

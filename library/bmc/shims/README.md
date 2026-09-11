@@ -48,3 +48,8 @@ general libvirt inventory, other device forms, arbitrary disks, suspend,
 resume, and NMI commands and never reports success for effects it cannot apply.
 The media boot extensions do not map Redfish `Cd` or `UefiTarget` to an
 arbitrary attachment.
+
+`domblklist --details` reports the opaque identity as `vm-media://MEDIA_ID`.
+Reinserting identical content (digest and size) retains the inserted volume and
+its identity. Downloads finish before existing media is removed, so a failed
+download cannot discard the attached provisioning medium.

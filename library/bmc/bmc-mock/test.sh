@@ -35,7 +35,8 @@ for patch_file in \
   configurable-dpu-firmware.patch \
   persistent-libvirt-boot-order.patch \
   once-libvirt-boot-override.patch \
-  dpu-config-media.patch; do
+  dpu-config-media.patch \
+  boot-once-virtual-media.patch; do
   patch --batch --fuzz=0 --directory "$source_dir" -p1 \
     <"$script_dir/$patch_file"
 done

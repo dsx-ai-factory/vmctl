@@ -4,11 +4,58 @@
 package main
 
 import (
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nvidia-dev/vmctl/examples/nico-local-dpf/src/internal/installermedia"
 )
+
+func TestExtractBFCfgFromBootableMedium(t *testing.T) {
+	raw, err := os.ReadFile("testdata/installer.efi.hex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	efi, err := hex.DecodeString(strings.Join(strings.Fields(string(raw)), ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	input, template, device := filepath.Join(root, "installer.efi"), filepath.Join(root, "template.img"), filepath.Join(root, "media.img")
+	if err := os.WriteFile(input, efi, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := installermedia.CreateTemplate(input, template); err != nil {
+		t.Fatal(err)
+	}
+	request := installermedia.Request{Version: 1, ID: strings.Repeat("a", 32), BFBURL: "http://192.168.50.250:32662/bfb/nico.bfb",
+		BFCfg: dpfHeader + "\nnetwork:\n  config: disabled\nEOF\n" + userHeader + "\n#cloud-config\nwrite_files: []\nEOF\n"}
+	if err := installermedia.Prepare(template, device, request); err != nil {
+		t.Fatal(err)
+	}
+	got, err := extractBFCfg(device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got.dpf) != "network:\n  config: disabled\n" || string(got.userdata) != "#cloud-config\nwrite_files: []\n" {
+		t.Fatal("bootable medium did not preserve DPF configuration")
+	}
+	repeated, err := extractBFCfg(device)
+	if err != nil || string(repeated.metadata) != string(got.metadata) {
+		t.Fatalf("same operation changed cloud-init identity: %v", err)
+	}
+	request.ID = strings.Repeat("b", 32)
+	secondDevice := filepath.Join(root, "reinstall.img")
+	if err := installermedia.Prepare(template, secondDevice, request); err != nil {
+		t.Fatal(err)
+	}
+	reinstall, err := extractBFCfg(secondDevice)
+	if err != nil || string(reinstall.metadata) == string(got.metadata) {
+		t.Fatalf("new operation did not change cloud-init identity: %v", err)
+	}
+}
 
 func TestExtractBFCfgAndInstallIdempotently(t *testing.T) {
 	raw := strings.Join([]string{

@@ -158,7 +158,7 @@ pxe_refresh_line=$(grep -Fn 'kubectl patch deployment nico-pxe' \
 configure_line=$(grep -Fn '/usr/local/libexec/nico-local-configure-dpf-bfb' \
   "$lab_dir/finalize.sh" | cut -d: -f1)
 api_delete_line=$(grep -Fn "app.kubernetes.io/component=api,app.kubernetes.io/name=nico-api,pod-template-hash" \
-  "$lab_dir/finalize.sh" | cut -d: -f1)
+  "$lab_dir/finalize.sh" | tail -n 1 | cut -d: -f1)
 api_ready_line=$(grep -Fn 'deployment/nico-api -n nico-system --timeout=15m' \
   "$lab_dir/finalize.sh" | tail -n 1 | cut -d: -f1)
 test "$publish_line" -lt "$pxe_refresh_line"
@@ -178,5 +178,47 @@ grep -Fq 'kubectl describe pods -n nico-system' "$lab_dir/finalize.sh"
 grep -Fq 'kubectl logs deployment/nico-api -n nico-system' "$lab_dir/finalize.sh"
 grep -Fq 'kubectl wait bfb/"$dpu_bfb_name"' "$lab_dir/finalize.sh"
 grep -Fq "any(.items[]; .spec.dpus.bfb == \$bfb)" "$lab_dir/finalize.sh"
+
+# Failure evidence must survive image-builder cleanup without dumping unrelated
+# site configuration. Exercise the actual diagnostic boundary with fake kubectl.
+source <(sed -n '/^report_bfb_selection() {/,/^}/p' "$lab_dir/finalize.sh")
+diagnostic_kube() {
+  case "$1 $2" in
+    'get bfbs.provisioning.dpu.nvidia.com')
+      printf 'NAME URL\nexisting-bfb https://example.test/default.bfb\n' ;;
+    'get dpudeployments') printf 'NAME BFB\nexample-deployment existing-bfb\n' ;;
+    'get configmap')
+      printf '%s\n' '{"data":{"nico-api-site-config.toml":"[dpf.deployments.bf3]\nbfb_url = \"http://example.test/selected.qcow2\"\nunrelated = \"DO-NOT-PRINT\""}}' ;;
+    'get pods') printf 'API-POD-STATE\n' ;;
+    'exec -n') printf 'API-MOUNTED-BFB-URL\n' ;;
+    *) echo 'unexpected diagnostic request' >&2; return 1 ;;
+  esac
+}
+report_bfb_selection expected-bfb http://example.test/expected.qcow2 \
+  diagnostic_kube >"$work_dir/selection-diagnostics" 2>&1
+printf '%s\n' \
+  '  expected BFB: expected-bfb' \
+  '  expected image URL: http://example.test/expected.qcow2' \
+  'NAME URL' \
+  'existing-bfb https://example.test/default.bfb' \
+  'NAME BFB' \
+  'example-deployment existing-bfb' \
+  'nico-api-site-config.toml' \
+  'bfb_url = "http://example.test/selected.qcow2"' \
+  'API-POD-STATE' \
+  'API-MOUNTED-BFB-URL' >"$work_dir/expected-diagnostics"
+cmp "$work_dir/expected-diagnostics" "$work_dir/selection-diagnostics"
+diagnostic_kube() { return 1; }
+report_bfb_selection expected-bfb http://example.test/expected.qcow2 \
+  diagnostic_kube >"$work_dir/unavailable-diagnostics" 2>&1
+printf '%s\n' \
+  '  expected BFB: expected-bfb' \
+  '  expected image URL: http://example.test/expected.qcow2' \
+  'warning: could not list BFB selections' \
+  'warning: could not read DPUDeployment selections' \
+  'warning: could not read configured BFB URLs' \
+  'warning: could not inspect NICo API pods' \
+  'warning: could not read API-mounted BFB URLs' >"$work_dir/expected-unavailable-diagnostics"
+cmp "$work_dir/expected-unavailable-diagnostics" "$work_dir/unavailable-diagnostics"
 
 echo 'DPF BFB selection causes the blank DPU firmware path to consume the built image and bf.cfg medium.'

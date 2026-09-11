@@ -255,7 +255,7 @@ vms:
       BMC_DPU_COUNT:
         value: "1"
       BMC_MOCK_IMAGE:
-        value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm8
+        value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm
 
   nico-local-dpf-dpu-bmc-1:
     image: nico-local-dpf/bmc
@@ -275,7 +275,7 @@ vms:
       BMC_DPU_COUNT:
         value: "1"
       BMC_MOCK_IMAGE:
-        value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm8
+        value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm
 
   nico-local-dpf-host-2:
     image: nico-local-dpf/host
@@ -347,7 +347,7 @@ vms:
       BMC_DPU_COUNT:
         value: "1"
       BMC_MOCK_IMAGE:
-        value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm8
+        value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm
 
   nico-local-dpf-dpu-bmc-2:
     image: nico-local-dpf/bmc
@@ -367,7 +367,7 @@ vms:
       BMC_DPU_COUNT:
         value: "1"
       BMC_MOCK_IMAGE:
-        value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm8
+        value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm
 
   nico-local-dpf-host-3:
     image: nico-local-dpf/host
@@ -439,7 +439,7 @@ vms:
       BMC_DPU_COUNT:
         value: "1"
       BMC_MOCK_IMAGE:
-        value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm8
+        value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm
 
   nico-local-dpf-dpu-bmc-3:
     image: nico-local-dpf/bmc
@@ -459,4 +459,4 @@ vms:
       BMC_DPU_COUNT:
         value: "1"
       BMC_MOCK_IMAGE:
-        value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm8
+        value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm

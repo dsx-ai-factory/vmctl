@@ -73,3 +73,7 @@ if sys.argv[1] not in payload.get("tags", []):
 '
 library_test_task 'validate collected NICo registry references' \
   vm shell nico-images -- python3 - <"$test_dir/verify-registry.py"
+library_test_task 'validate FMDS routing dependency in its runtime image' \
+  vm shell nico-images -- sudo docker run --rm --pull=always --network none \
+    --entrypoint /bin/sh localhost:32000/nico/carbide-fmds:nico-local \
+    -ec 'test -s "$(command -v ip)"; ip -Version | grep -q "^ip utility,"'

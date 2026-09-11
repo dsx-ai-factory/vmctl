@@ -23,4 +23,5 @@ export NICO_LOCAL_OVS_CNI_IMAGE
 NICO_LOCAL_OVS_CNI_IMAGE=$(<"$NICO_LOCAL_OVS_CNI_ARTIFACTS/cni-cluster.ref")
 "$example_dir/enroll.sh"
 "$example_dir/provision-dpf.sh"
+"$example_dir/verify-dpf.sh"
 "$example_dir/configure-tenant.sh"

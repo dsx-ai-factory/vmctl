@@ -4,6 +4,38 @@
 
 set -euo pipefail
 
+report_bfb_selection() {
+  local expected_name=$1 expected_url=$2
+  shift 2
+  printf '  expected BFB: %s\n  expected image URL: %s\n' "$expected_name" "$expected_url" >&2
+  if ! "$@" get bfbs.provisioning.dpu.nvidia.com -n dpf-operator-system \
+    --request-timeout=15s -o 'custom-columns=NAME:.metadata.name,URL:.spec.url' >&2; then
+    echo 'warning: could not list BFB selections' >&2
+  fi
+  if ! "$@" get dpudeployments -n dpf-operator-system --request-timeout=15s \
+    -o 'custom-columns=NAME:.metadata.name,BFB:.spec.dpus.bfb' >&2; then
+    echo 'warning: could not read DPUDeployment selections' >&2
+  fi
+  # Do not print the complete site config: only its BFB selection is relevant.
+  if ! "$@" get configmap nico-api-site-config-files -n nico-system \
+    --request-timeout=15s -o json |
+    jq -r '.data | to_entries[] | select(.key | endswith("site-config.toml")) |
+      .key, (.value | split("\n")[] | select(test("^[ \\t]*bfb_url[ \\t]*=")))' >&2; then
+    echo 'warning: could not read configured BFB URLs' >&2
+  fi
+  if ! "$@" get pods -n nico-system \
+    -l 'app.kubernetes.io/component=api,app.kubernetes.io/name=nico-api,pod-template-hash' \
+    --request-timeout=15s -o wide >&2; then
+    echo 'warning: could not inspect NICo API pods' >&2
+  fi
+  if ! "$@" exec -n nico-system deployment/nico-api --request-timeout=15s -- \
+    sh -c 'grep -H "^[[:space:]]*bfb_url[[:space:]]*=" \
+      /etc/nico/nico-api/site/nico-api-site-config.toml \
+      /etc/forge/carbide-api/site/carbide-api-site-config.toml' >&2; then
+    echo 'warning: could not read API-mounted BFB URLs' >&2
+  fi
+}
+
 cloud-init status --wait
 /snap/bin/microk8s status --wait-ready
 /usr/local/libexec/vm-nico-wait-registry
@@ -124,10 +156,14 @@ for _attempt in $(seq 1 180); do
 done
 if [[ "$dpu_bfb_found" != true ]]; then
   echo "NICo did not create the BFB selected from the built DPU image" >&2
+  report_bfb_selection "$dpu_bfb_name" "$dpu_image_url" /snap/bin/microk8s kubectl
   exit 1
 fi
-/snap/bin/microk8s kubectl wait bfb/"$dpu_bfb_name" \
-  -n dpf-operator-system --for=condition=Ready --timeout=15m
+if ! /snap/bin/microk8s kubectl wait bfb/"$dpu_bfb_name" \
+  -n dpf-operator-system --for=condition=Ready --timeout=15m; then
+  report_bfb_selection "$dpu_bfb_name" "$dpu_image_url" /snap/bin/microk8s kubectl
+  exit 1
+fi
 dpu_deployment_selected=false
 for _attempt in $(seq 1 180); do
   if /snap/bin/microk8s kubectl get dpudeployments \
@@ -140,6 +176,7 @@ for _attempt in $(seq 1 180); do
 done
 if [[ "$dpu_deployment_selected" != true ]]; then
   echo "NICo did not select the built DPU image in a DPUDeployment" >&2
+  report_bfb_selection "$dpu_bfb_name" "$dpu_image_url" /snap/bin/microk8s kubectl
   exit 1
 fi
 NICO_LOCAL_KUBECTL_BIN=/snap/microk8s/current/kubectl \

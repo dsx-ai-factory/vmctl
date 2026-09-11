@@ -52,7 +52,7 @@ func TestClientRendersInsertedConfigMediaForBMCMock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(output, "file cdrom sdc vm-media") {
+	if output != "Type Device Target Source\nfile cdrom sdc vm-media://media-1\n" {
 		t.Fatalf("block list = %q", output)
 	}
 	dialer.wait()
@@ -117,6 +117,24 @@ func TestClientDetachesAndDestroysConfigMediaThroughDaemon(t *testing.T) {
 	)
 	client := Client{Dialer: dialer, Deadline: time.Second}
 	if _, err := client.Run(t.Context(), []string{"detach-disk", PowerTargetDomain, ConfigMediaTarget, "--persistent"}); err != nil {
+		t.Fatal(err)
+	}
+	dialer.wait()
+}
+
+func TestIdenticalMediaRetryRetainsItsBootIdentity(t *testing.T) {
+	content := "same installation operation"
+	digest := sha256.Sum256([]byte(content))
+	dialer := newSequenceDialer(t, mediaExchange(t, "list", mediaResponse{
+		Version: 1, Media: mediaDevices(mediaDevice{ID: "original-id", Inserted: true,
+			SHA256: hex.EncodeToString(digest[:]), SizeBytes: int64(len(content))}),
+	}))
+	client := Client{Dialer: dialer, Deadline: time.Second,
+		HTTPClient: httpDoerFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: 200, ContentLength: int64(len(content)), Body: io.NopCloser(strings.NewReader(content))}, nil
+		}),
+	}
+	if _, err := client.Run(t.Context(), []string{"attach-device", PowerTargetDomain, writeMediaXML(t, ConfigMediaTarget, true), "--persistent"}); err != nil {
 		t.Fatal(err)
 	}
 	dialer.wait()

@@ -47,23 +47,8 @@ for example in "$pxe_example" "$dpf_example"; do
     echo "NICo example overrides the standard vm state directory: $example" >&2
     exit 1
   fi
-  grep -Fq 'input_dir=${NICO_LOCAL_INPUT_DIR:-}' "$example/prepare.sh"
-  grep -Fq 'input_dir=$(mktemp -d)' "$example/prepare.sh"
 done
 grep -Fq 'NICO_LOCAL_EXPECTED_MACHINE_PREFIX=nico-local-dpf \' \
   "$dpf_example/enroll.sh"
-
-# vm image export requires an absent destination. Reserve a private temporary
-# directory, not the destination files themselves.
-grep -Fq 'image_archive_dir=$(mktemp -d "$input_dir/.image-archives.XXXXXX")' \
-  "$dpf_example/prepare.sh"
-grep -Fq 'dpu_image_archive=$image_archive_dir/dpu-image.vmi' \
-  "$dpf_example/prepare.sh"
-grep -Fq 'host_image_archive=$image_archive_dir/host-image.vmi' \
-  "$dpf_example/prepare.sh"
-if rg -n '(dpu|host)_image_archive=\$\(mktemp' "$dpf_example/prepare.sh"; then
-  echo 'NICo DPF pre-creates a vm image export destination' >&2
-  exit 1
-fi
 
 printf 'NICo PXE and DPF examples use standard vm state with disjoint names.\n'

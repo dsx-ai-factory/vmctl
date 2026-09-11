@@ -59,8 +59,10 @@ type mediaRequest struct {
 }
 
 type mediaDevice struct {
-	ID       string `json:"id"`
-	Inserted bool   `json:"inserted"`
+	ID        string `json:"id"`
+	Inserted  bool   `json:"inserted"`
+	SHA256    string `json:"sha256"`
+	SizeBytes int64  `json:"size_bytes"`
 }
 
 type mediaResponse struct {
@@ -125,7 +127,7 @@ func renderBlockList(media []mediaDevice) string {
 	output.WriteString("Type Device Target Source\n")
 	for _, device := range media {
 		if device.Inserted {
-			output.WriteString("file cdrom " + ConfigMediaTarget + " vm-media\n")
+			output.WriteString("file cdrom " + ConfigMediaTarget + " vm-media://" + device.ID + "\n")
 		}
 	}
 	return output.String()
@@ -201,9 +203,6 @@ func ensureXMLEOF(decoder *xml.Decoder) error {
 }
 
 func (c Client) replaceVirtualMedia(ctx context.Context, source *url.URL) (returnErr error) {
-	if err := c.removeVirtualMedia(ctx); err != nil {
-		return err
-	}
 	path, size, digest, err := c.downloadVirtualMedia(ctx, source)
 	if err != nil {
 		return err
@@ -213,6 +212,22 @@ func (c Client) replaceVirtualMedia(ctx context.Context, source *url.URL) (retur
 			returnErr = errors.Join(returnErr, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "temporary BMC virtual media cannot be removed", Cause: cleanupErr})
 		}
 	}()
+	listed, err := c.sendMediaRequest(ctx, mediaRequest{Version: mediaProtocolVersion, Operation: "list"}, nil)
+	if err != nil {
+		return err
+	}
+	if listed.Media == nil {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC virtual media list response is invalid"}
+	}
+	if len(*listed.Media) == 1 {
+		existing := (*listed.Media)[0]
+		if existing.ID != "" && existing.Inserted && existing.SHA256 == digest && existing.SizeBytes == size {
+			return nil
+		}
+	}
+	if err := c.removeListedVirtualMedia(ctx, *listed.Media); err != nil {
+		return err
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC virtual media cannot be opened for upload", Cause: err}
@@ -240,7 +255,11 @@ func (c Client) removeVirtualMedia(ctx context.Context) error {
 	if listed.Media == nil {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC virtual media list response is invalid"}
 	}
-	for _, existing := range *listed.Media {
+	return c.removeListedVirtualMedia(ctx, *listed.Media)
+}
+
+func (c Client) removeListedVirtualMedia(ctx context.Context, media []mediaDevice) error {
+	for _, existing := range media {
 		if strings.TrimSpace(existing.ID) == "" {
 			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC virtual media list response is invalid"}
 		}

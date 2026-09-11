@@ -150,9 +150,25 @@ for image in $expected_images; do
   }
 done
 
+agent_pods=$(dpu_kube get pods -n "$namespace" \
+  -l app.kubernetes.io/name=nico-dpu-agent -o json)
 for number in 1 2 3; do
   "$VM_BIN" shell "nico-local-dpf-dpu-$number" -- \
     sudo test -s /var/lib/nico-local/dpf-firmware-media.sha256
+  node=$(printf 'node-02-00-00-%02d-00-04-device-02-00-00-%02d-00-01' "$number" "$number")
+  agent_ip=$(printf '%s' "$agent_pods" | jq -er --arg node "$node" '
+    [.items[] | select(.spec.nodeName == $node and .metadata.deletionTimestamp == null) |
+      select(any(.status.containerStatuses[]?; .name == "nico-dpu-agent" and .ready)) |
+      .status.podIP | select(. != null)] |
+    if length == 1 then .[0] else error("expected one Ready DPU agent per node") end
+  ')
+  metrics=$("$VM_BIN" shell "nico-local-dpf-dpu-$number" -- \
+    curl --fail --silent --show-error --max-time 5 "http://$agent_ip:8888/metrics")
+  printf '%s\n' "$metrics" | awk -f "$example_dir/dpu/external-fmds.awk" || {
+    echo "DPU $number is not using external FMDS; pod readiness alone is insufficient" >&2
+    echo '  hint: inspect the agent startup log and FMDS availability before restarting the affected agent' >&2
+    exit 1
+  }
 done
 
-echo "DPF's selected BFB and bf.cfg provisioned three Ready DPU nodes with all four local NICo service workloads Ready"
+echo "DPF's selected BFB and bf.cfg provisioned three Ready DPU nodes with all four local NICo service workloads Ready and external FMDS connected"

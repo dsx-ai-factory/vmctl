@@ -39,22 +39,14 @@ spec:
           imagePullPolicy: IfNotPresent
           command: [/nico-local-dhcp-relay]
           env:
-            - name: NICO_LOCAL_RELAY_ADMIN_IP
-              value: "@NICO_LOCAL_RELAY_ADMIN_IP@"
             - name: NICO_SITE_UNBOUND_VIP
               value: "@NICO_SITE_UNBOUND_VIP@"
-            - name: NICO_LOCAL_RELAY_CLIENT_INTERFACES
-              value: "@NICO_LOCAL_RELAY_CLIENT_INTERFACES@"
-            - name: NICO_LOCAL_RELAY_BMC_IP
-              value: "@NICO_LOCAL_RELAY_BMC_IP@"
             - name: NICO_LOCAL_HOST_LEASES
               value: "@NICO_LOCAL_HOST_LEASES@"
             - name: NICO_LOCAL_PXE_ADMIN_TFTP_IP
               value: "@NICO_LOCAL_PXE_ADMIN_TFTP_IP@"
             - name: NICO_LOCAL_PXE_BMC_TFTP_IP
               value: "@NICO_LOCAL_PXE_BMC_TFTP_IP@"
-            - name: NICO_LOCAL_PXE_BMC_BOOT_URL
-              value: "@NICO_LOCAL_PXE_BMC_BOOT_URL@"
             - name: NICO_LOCAL_HOST_ARCH
               value: "@NICO_LOCAL_HOST_ARCH@"
           securityContext:

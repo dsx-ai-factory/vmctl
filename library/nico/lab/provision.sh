@@ -49,6 +49,8 @@ install -m 0644 /tmp/nico-bmc-mock-once-libvirt-boot-override.patch \
   /usr/local/libexec/nico-bmc-mock/once-libvirt-boot-override.patch
 install -m 0644 /tmp/nico-bmc-mock-dpu-config-media.patch \
   /usr/local/libexec/nico-bmc-mock/dpu-config-media.patch
+install -m 0644 /tmp/nico-bmc-mock-boot-once-virtual-media.patch \
+  /usr/local/libexec/nico-bmc-mock/boot-once-virtual-media.patch
 bmc_image=$(
   /usr/local/libexec/nico-bmc-mock/image-reference.sh localhost:32000/nico
 )
@@ -94,6 +96,9 @@ if [[ "$provisioning_mode" == dpf ]]; then
   test -s /tmp/nico-local-firmware-installer
   install -m 0755 /tmp/nico-local-firmware-installer \
     /usr/share/nico-local/boot-artifacts/firmware-installer
+  test -s /tmp/nico-local-installer-media
+  install -m 0755 /tmp/nico-local-installer-media \
+    /usr/local/libexec/nico-local-installer-media
   test -s /tmp/nico-local-host-firmware-installer
   install -m 0755 /tmp/nico-local-host-firmware-installer \
     /usr/share/nico-local/boot-artifacts/host-firmware-installer
@@ -187,6 +192,7 @@ rm -f \
   /tmp/nico-local-dpf-redfish-proxy@.service \
   /tmp/nico-local-dpf-registry-proxy.service \
   /tmp/nico-local-firmware-installer \
+  /tmp/nico-local-installer-media \
   /tmp/nico-local-host-firmware-installer \
   /tmp/nico-local-registry-proxy \
   /tmp/nico-local-pxe-dpf-patch.json

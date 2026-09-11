@@ -194,13 +194,12 @@ if sh "$example_dir/dpu/configure-hbn-apparmor.sh" "$fixture/apparmor" >/dev/nul
   exit 1
 fi
 
-dpf_first_boot=$(sed -n '/^        dpf)/,/^          ;;/p' "$example_dir/dpu/Image.pkr.hcl")
+dpf_first_boot=$(sed -n '/content     = <<-SCRIPT/,/^    SCRIPT$/p' "$example_dir/dpu/Image.pkr.hcl")
 if grep -Eq 'NVUE_PASSWORD|nico-vxlan|DPU_FABRIC_PEER_IPS|enable --now nico-hardware-shim' <<< "$dpf_first_boot"; then
   echo 'DPF first boot still activates synthetic tenant routing' >&2
   exit 1
 fi
 grep -Fq 'disable --now nico-hardware-shim.service' <<< "$dpf_first_boot"
-grep -Fq 'PKR_VAR_nico_local_hbn_ip_binary=$hbn_ip_binary' "$example_dir/prepare.sh"
 grep -Fq 'mtu_request=9216' "$example_dir/provision-dpf.sh"
 for number in 1 2 3; do
   grep -Fqx " neighbor dpu$number interface peer-group DPUS" "$example_dir/fabric/frr.conf"

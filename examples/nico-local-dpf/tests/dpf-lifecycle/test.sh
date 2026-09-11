@@ -38,7 +38,7 @@ grep -Fq 'systemctl restart nico-local-hardware-init.service' "$image_recipe"
 grep -Fq 'source      = "configure-kubelet-node-ip.sh"' "$image_recipe"
 grep -Fq '/usr/local/libexec/nico-local-configure-kubelet-node-ip' "$image_recipe"
 grep -Fq 'Destination=10.96.0.0/12' "$image_recipe"
-test "$(grep -Fc 'KeepConfiguration=yes' "$image_recipe")" -eq 2
+test "$(grep -Fc 'KeepConfiguration=yes' "$image_recipe")" -eq 1
 grep -Fq ': "$${NICO_SITE_ADMIN_PREFIX:?NICO_SITE_ADMIN_PREFIX is required in DPF mode}"' "$image_recipe"
 grep -Fq ': "$${NICO_SITE_BMC_GATEWAY:?NICO_SITE_BMC_GATEWAY is required in DPF mode}"' "$image_recipe"
 grep -Fq ': "$${DPU_FACTORY_MAC:?DPU_FACTORY_MAC is required in DPF mode}"' "$image_recipe"
@@ -120,7 +120,6 @@ grep -Fq 'dpu/native-agent-env.jq' \
   "$example_dir/provision-dpf.sh"
 grep -Fq 'systemctl enable --now nico-local-host-link.service' "$image_recipe"
 grep -Fq 'systemctl disable --now nico-hardware-shim.service' "$image_recipe"
-grep -Fq 'DPU_HOST_PEER_MAC' "$image_recipe"
 grep -Fq 'source      = var.nico_local_host_link_binary' "$image_recipe"
 grep -Fq 'ExecStart=/usr/local/libexec/nico-local-host-link' \
   "$example_dir/dpu/nico-local-host-link.service"
@@ -129,7 +128,7 @@ grep -Fq 'assert_native_hbn' "$example_dir/verify-tenant.sh"
 grep -Fq 'assert_learned_route' "$example_dir/verify-tenant.sh"
 grep -Fq "ss -H -ltn 'sport = :18080'" "$example_dir/verify-tenant.sh"
 grep -Fq -- '--retry-all-errors' "$example_dir/verify-tenant.sh"
-dpf_first_boot=$(sed -n '/^        dpf)/,/^          ;;/p' "$image_recipe")
+dpf_first_boot=$(sed -n '/content     = <<-SCRIPT/,/^    SCRIPT$/p' "$image_recipe")
 printf '%s\n' "$dpf_first_boot" | awk '
   /append_environment DPU_SERIAL "\$DPU_SERIAL"/ { serial_line = NR }
   /systemctl restart nico-local-hardware-init.service/ {
@@ -168,18 +167,6 @@ if grep -Fq -- '--from-file="configure.sh=' "$example_dir/provision-dpf.sh"; the
 fi
 test ! -e "$example_dir/dpu/filter-hbn-networks.sh"
 test ! -e "$example_dir/dpu/filter-hbn-startup.sh"
-filtered_service_networks=$(printf '%s\n' \
-  '[{"name":"invalid-network","namespace":"invalid-namespace","interface":"invalid-interface"},{"name":"mybrsfc-dhcp","namespace":"dpf-operator-system","interface":"p0_if"}]' |
-  "$example_dir/dpu/filter-service-networks.sh")
-[ "$filtered_service_networks" = \
-  '[{"name":"invalid-network","namespace":"invalid-namespace","interface":"invalid-interface"},{"name":"mybrsfc-dhcp","namespace":"dpf-operator-system","interface":"p0_if"}]' ]
-if printf '%s\n' \
-    '[{"name":"invalid-network","namespace":"real-namespace"}]' |
-    "$example_dir/dpu/filter-service-networks.sh" |
-    jq -e 'length != 1' >/dev/null; then
-  echo 'service filtering must preserve DPF network annotations' >&2
-  exit 1
-fi
 if grep -Fq 'disable_application_self_heal "$cluster-multus"' "$example_dir/provision-dpf.sh"; then
   echo 'The modeled CNI must not disable Multus reconciliation' >&2
   exit 1

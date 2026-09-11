@@ -39,7 +39,9 @@ KUBECTL_BIN="$example_dir/guest-kubectl.sh" KUBECONFIG=/dev/null \
   "$example_dir/verify.sh"
 VM_BIN="$VM_BIN" "$example_dir/verify-firmware.sh"
 VM_BIN="$VM_BIN" "$example_dir/verify-dpf.sh"
+VM_BIN="$VM_BIN" bash "$example_dir/verify-installer-media.sh" 1
 VM_BIN="$VM_BIN" "$example_dir/verify-power-control.sh" 1 dpu
+VM_BIN="$VM_BIN" bash "$example_dir/verify-installer-media.sh" 1
 VM_BIN="$VM_BIN" "$example_dir/verify-dpf.sh"
 VM_BIN="$VM_BIN" "$example_dir/verify-tenant.sh"
 VM_BIN="$VM_BIN" "$example_dir/verify-control-plane-restart.sh"

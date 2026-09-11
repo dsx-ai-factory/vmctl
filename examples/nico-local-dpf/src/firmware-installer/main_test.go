@@ -5,12 +5,53 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/nvidia-dev/vmctl/examples/nico-local-dpf/src/internal/installermedia"
 )
+
+func installerTemplate(t *testing.T) string {
+	t.Helper()
+	raw, err := os.ReadFile("testdata/installer.efi.hex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	efi, err := hex.DecodeString(strings.Join(strings.Fields(string(raw)), ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	input, template := filepath.Join(root, "installer.efi"), filepath.Join(root, "template.img")
+	if err := os.WriteFile(input, efi, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := installermedia.CreateTemplate(input, template); err != nil {
+		t.Fatal(err)
+	}
+	return template
+}
+
+func TestFindProvisionRequestOnBootableMedium(t *testing.T) {
+	template := installerTemplate(t)
+	device := filepath.Join(t.TempDir(), "media.img")
+	legacy, err := parseProvisionRequest(validPayload())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := installermedia.Request{Version: 1, ID: strings.Repeat("a", 32), BFBURL: legacy.bfbURL, BFCfg: string(legacy.bfCfg)}
+	if err := installermedia.Prepare(template, device, want); err != nil {
+		t.Fatal(err)
+	}
+	got, selectedDevice, found, err := findProvisionRequest(device)
+	if err != nil || !found || selectedDevice != device || got.requestID != want.ID || got.bfbURL != want.BFBURL || string(got.bfCfg) != want.BFCfg {
+		t.Fatalf("bootable provisioning media = %#v, %q, %t, %v", got, selectedDevice, found, err)
+	}
+}
 
 func validPayload() []byte {
 	return []byte(strings.Join([]string{
@@ -86,21 +127,29 @@ func TestInstallUsesRequestedBFBAndReboots(t *testing.T) {
 		commands = append(commands, append([]string{name}, arguments...))
 		return nil
 	}
-	request := provisionRequest{bfbURL: "http://192.168.50.250:32662/bfb/nico.bfb"}
-	if err := install(context.Background(), "/dev/test", request, runner); err != nil {
+	target := installerTemplate(t)
+	request := provisionRequest{requestID: strings.Repeat("b", 32), bfbURL: "http://192.168.50.250:32662/bfb/nico.bfb"}
+	if err := install(context.Background(), target, request, runner); err != nil {
 		t.Fatal(err)
 	}
 	want := [][]string{
-		{"qemu-img", "convert", "-p", "-f", "qcow2", "-O", "raw", "-S", "0", request.bfbURL, "/dev/test"},
+		{"qemu-img", "convert", "-p", "-f", "qcow2", "-O", "raw", "-S", "0", request.bfbURL, target},
 		{"sync"},
-		{"qemu-img", "compare", "-f", "qcow2", "-F", "raw", request.bfbURL, "/dev/test"},
-		{"sgdisk", "-epv", "/dev/test"},
-		{"partprobe", "/dev/test"},
+		{"qemu-img", "compare", "-f", "qcow2", "-F", "raw", request.bfbURL, target},
+		{"sgdisk", "-epv", target},
+		{"partprobe", target},
 		{"sync"},
-		{"blockdev", "--flushbufs", "/dev/test"},
+		{"blockdev", "--flushbufs", target},
 		{"systemctl", "reboot"},
 	}
 	if !reflect.DeepEqual(commands, want) {
 		t.Fatalf("commands = %#v, want %#v", commands, want)
+	}
+	commands = nil
+	if err := install(context.Background(), target, request, runner); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(commands, [][]string{{"systemctl", "reboot"}}) {
+		t.Fatalf("completed installation replayed disk writes: %#v", commands)
 	}
 }

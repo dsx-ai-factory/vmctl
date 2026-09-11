@@ -295,6 +295,13 @@ if [[ "$build_host_installer" == true ]]; then
     "$context_dir/aarch64/qcow-imager.efi"
   install -m 0644 "$work_dir/qcow-output/qcow-imager.efi" \
     "$context_dir/aarch64/dpu-qcow-imager.efi"
+  # Build the reusable media template here, alongside the static ARM UKI.
+  # Request stamping is separate; normal NICo PXE never selects this medium.
+  /usr/local/libexec/nico-local-installer-media template \
+    "$work_dir/qcow-output/qcow-imager.efi" \
+    "$work_dir/dpu-installer-template.img"
+  install -m 0644 "$work_dir/dpu-installer-template.img" \
+    "$asset_root/dpu-installer-template.img"
   if cmp -s "$context_dir/aarch64/qcow-imager.efi" \
     "$context_dir/aarch64/dpu-qcow-imager.efi"; then
     echo 'ARM64 host and DPU qcow imagers unexpectedly match' >&2

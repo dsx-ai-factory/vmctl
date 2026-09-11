@@ -8,9 +8,7 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +19,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -30,15 +29,15 @@ const (
 	redfishInterface      = "nico-vm-oob"
 	ndfPath               = "/redfish/v1/Chassis/Card1/NetworkAdapters/NvidiaNetworkAdapter/NetworkDeviceFunctions/eth0f0"
 	systemPath            = "/redfish/v1/Systems/Bluefield"
-	systemResetPath       = systemPath + "/Actions/ComputerSystem.Reset"
 	simpleUpdatePath      = "/redfish/v1/UpdateService/Actions/UpdateService.SimpleUpdate"
 	configMediaInsertPath = systemPath + "/VirtualMedia/ConfigCd/Actions/VirtualMedia.InsertMedia"
+	configMediaPath       = systemPath + "/VirtualMedia/ConfigCd"
+	mediaBootPath         = configMediaPath + "/Actions/Oem/VM.BootOnce"
 	installTaskPath       = "/redfish/v1/TaskService/Tasks/nico-dpf-install"
 	dpfOSTarget           = "redfish/v1/UpdateService/FirmwareInventory/DPU_OS"
 	dpfBFBRegistry        = "192.168.50.250:32662"
 	maxSimpleUpdateBytes  = 64 * 1024
 	maxBFCfgBytes         = 128 * 1024
-	provisioningMagic     = "NICO-DPF-PROVISION/1"
 	provisioningPath      = "/provisioning/"
 	dpfConfigHeader       = `cat << \EOF > /mnt/etc/cloud/cloud.cfg.d/dpf.cfg`
 	dpfUserdataHeader     = `cat << \EOF > /mnt/var/lib/cloud/seed/nocloud-net/user-data`
@@ -67,17 +66,13 @@ var instances = map[string]instance{
 type neighborResolver func(string, string) (string, error)
 
 type proxy struct {
-	instance instance
-	client   *http.Client
-	resolve  neighborResolver
-	media    *mediaStore
-	taskMu   sync.RWMutex
-	taskDone bool
-}
-
-type mediaStore struct {
-	mu       sync.RWMutex
-	payloads map[string][]byte
+	instance  instance
+	client    *http.Client
+	resolve   neighborResolver
+	media     *mediaStore
+	taskMu    sync.RWMutex
+	taskDone  bool
+	installMu sync.Mutex
 }
 
 type dpfSelection struct {
@@ -109,8 +104,13 @@ func run(args []string) error {
 		instance: selected,
 		client:   &http.Client{Transport: transport, Timeout: 120 * time.Second},
 		resolve:  neighborAddress,
-		media:    &mediaStore{payloads: make(map[string][]byte)},
+		media:    &mediaStore{root: filepath.Join("/var/lib/nico-local/dpf-media", args[0]), template: "/usr/share/nico-local/boot-artifacts/dpu-installer-template.img"},
 	}
+	accepted, err := handler.media.accepted()
+	if err != nil {
+		return err
+	}
+	handler.taskDone = accepted
 	redfishServer := &http.Server{
 		Addr:              selected.listenAddress,
 		Handler:           handler,
@@ -199,6 +199,8 @@ func (p *proxy) serveHTTP(response http.ResponseWriter, request *http.Request) e
 			return nil
 		}
 		if selected {
+			p.installMu.Lock()
+			defer p.installMu.Unlock()
 			mediaURL, err := p.prepareProvisioningMedia(request.Context(), selection)
 			if err != nil {
 				return err
@@ -206,10 +208,10 @@ func (p *proxy) serveHTTP(response http.ResponseWriter, request *http.Request) e
 			if err := p.insertConfigMedia(request.Context(), upstream, request.Header, mediaURL); err != nil {
 				return err
 			}
-			if err := p.selectDPUInstaller(request.Context(), upstream, request.Header); err != nil {
+			if err := p.selectDPUInstaller(request.Context(), upstream, request.Header, mediaURL); err != nil {
 				return err
 			}
-			if err := p.resetDPU(request.Context(), upstream, request.Header); err != nil {
+			if err := p.media.markAccepted(); err != nil {
 				return err
 			}
 			p.markInstallTaskCompleted()
@@ -297,60 +299,11 @@ func (p *proxy) prepareProvisioningMedia(ctx context.Context, selection dpfSelec
 	if err != nil {
 		return "", fmt.Errorf("read DPF bf.cfg: %w", err)
 	}
-	payload, err := buildProvisioningMedia(selection.bfbURL, config)
+	path, err := p.media.prepare(selection, config)
 	if err != nil {
 		return "", err
 	}
-	path := p.media.put(payload)
 	return "http://" + p.instance.mediaAddress + path, nil
-}
-
-func buildProvisioningMedia(bfbURL string, config []byte) ([]byte, error) {
-	if len(config) == 0 || len(config) > maxBFCfgBytes || bytes.IndexByte(config, 0) >= 0 {
-		return nil, errors.New("DPF bf.cfg is empty, oversized, or contains a NUL byte")
-	}
-	if !bytes.Contains(config, []byte(dpfConfigHeader+"\n")) ||
-		!bytes.Contains(config, []byte(dpfUserdataHeader+"\n")) {
-		return nil, errors.New("DPF bf.cfg is missing its required configuration heredocs")
-	}
-	payload := []byte(provisioningMagic + "\nBFB-URL: " + bfbURL + "\n\n")
-	payload = append(payload, config...)
-	if remainder := len(payload) % 512; remainder != 0 {
-		payload = append(payload, make([]byte, 512-remainder)...)
-	}
-	return payload, nil
-}
-
-func (m *mediaStore) put(payload []byte) string {
-	digest := sha256.Sum256(payload)
-	path := provisioningPath + hex.EncodeToString(digest[:]) + ".img"
-	m.mu.Lock()
-	m.payloads[path] = append([]byte(nil), payload...)
-	m.mu.Unlock()
-	return path
-}
-
-func (m *mediaStore) ServeHTTP(response http.ResponseWriter, request *http.Request) {
-	if request.Method != http.MethodGet || !strings.HasPrefix(request.URL.Path, provisioningPath) ||
-		request.URL.RawQuery != "" {
-		http.NotFound(response, request)
-		return
-	}
-	m.mu.RLock()
-	payload, ok := m.payloads[request.URL.Path]
-	payload = append([]byte(nil), payload...)
-	m.mu.RUnlock()
-	if !ok {
-		http.NotFound(response, request)
-		return
-	}
-	response.Header().Set("Content-Type", "application/octet-stream")
-	response.Header().Set("Content-Length", fmt.Sprintf("%d", len(payload)))
-	response.Header().Set("Cache-Control", "no-store")
-	response.WriteHeader(http.StatusOK)
-	if _, err := response.Write(payload); err != nil {
-		log.Printf("bmc-proxy: write provisioning media: %v", err)
-	}
 }
 
 func readRequestBody(request *http.Request, limited bool) ([]byte, error) {
@@ -422,55 +375,67 @@ func (p *proxy) insertConfigMedia(ctx context.Context, upstream *url.URL, header
 	return nil
 }
 
-// The virtual DPU has no firmware BFB writer. Boot its modeled installer once,
-// then return to the persistent disk boot order after the selected BFB is written.
-// Merely resetting an enrolled DPU boots its old OS; firmware-media only applies
-// bf.cfg and cannot replace the running root disk.
-func (p *proxy) selectDPUInstaller(ctx context.Context, upstream *url.URL, headers http.Header) error {
-	body := []byte(`{"Boot":{"BootSourceOverrideEnabled":"Once","BootSourceOverrideTarget":"Pxe"}}`)
-	bootURL := *upstream
-	bootURL.Path = systemPath
-	bootURL.RawQuery = ""
-	response, err := p.do(ctx, http.MethodPatch, &bootURL, headers, body)
-	if err != nil {
-		return fmt.Errorf("select DPU firmware installer: %w", err)
+// The OEM action binds the exact image URL and inserted ID, selects that medium,
+// and starts/resets the target without reapplying legacy disk/network overrides.
+func (p *proxy) selectDPUInstaller(ctx context.Context, upstream *url.URL, headers http.Header, imageURL string) error {
+	var media struct {
+		Image          string
+		Inserted       bool
+		WriteProtected bool
+		Oem            struct{ VM struct{ MediaId string } }
 	}
-	defer func() {
-		if closeErr := response.Body.Close(); closeErr != nil {
-			log.Printf("bmc-proxy: close DPU boot selection response: %v", closeErr)
-		}
-	}()
-	if _, err := io.Copy(io.Discard, response.Body); err != nil {
-		return fmt.Errorf("read DPU boot selection response: %w", err)
+	if err := p.mediaCall(ctx, upstream, headers, http.MethodGet, configMediaPath, nil, &media); err != nil {
+		return err
 	}
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return fmt.Errorf("select DPU firmware installer: virtual BMC returned %s", response.Status)
+	if !media.Inserted || !media.WriteProtected || media.Image != imageURL || media.Oem.VM.MediaId == "" {
+		return errors.New("virtual BMC did not acknowledge the exact inserted read-only installer medium")
+	}
+	var accepted struct {
+		Image   string
+		MediaId string
+	}
+	if err := p.mediaCall(ctx, upstream, headers, http.MethodPost, mediaBootPath,
+		map[string]string{"Image": imageURL, "MediaId": media.Oem.VM.MediaId}, &accepted); err != nil {
+		return err
+	}
+	if accepted.Image != imageURL || accepted.MediaId != media.Oem.VM.MediaId {
+		return errors.New("virtual BMC did not acknowledge the exact media boot identity")
 	}
 	return nil
 }
 
-func (p *proxy) resetDPU(ctx context.Context, upstream *url.URL, headers http.Header) error {
-	body, err := json.Marshal(map[string]string{"ResetType": "ForceRestart"})
-	if err != nil {
-		return fmt.Errorf("encode DPU reset request: %w", err)
+func (p *proxy) mediaCall(ctx context.Context, upstream *url.URL, headers http.Header, method, path string, input, output any) (result error) {
+	var body []byte
+	if input != nil {
+		var err error
+		body, err = json.Marshal(input)
+		if err != nil {
+			return fmt.Errorf("encode media boot request: %w", err)
+		}
 	}
-	resetURL := *upstream
-	resetURL.Path = systemResetPath
-	resetURL.RawQuery = ""
-	response, err := p.do(ctx, http.MethodPost, &resetURL, headers, body)
+	endpoint := *upstream
+	endpoint.Path, endpoint.RawQuery = path, ""
+	response, err := p.do(ctx, method, &endpoint, headers, body)
 	if err != nil {
-		return fmt.Errorf("start DPU firmware installation: %w", err)
+		return err
 	}
 	defer func() {
-		if closeErr := response.Body.Close(); closeErr != nil {
-			log.Printf("bmc-proxy: close DPU reset response: %v", closeErr)
+		if err := response.Body.Close(); err != nil {
+			result = errors.Join(result, fmt.Errorf("close media boot response: %w", err))
 		}
 	}()
-	if _, err := io.Copy(io.Discard, response.Body); err != nil {
-		return fmt.Errorf("read DPU reset response: %w", err)
-	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return fmt.Errorf("start DPU firmware installation: virtual BMC returned %s", response.Status)
+		return fmt.Errorf("select DPU installer media: virtual BMC returned %s", response.Status)
+	}
+	raw, err := io.ReadAll(io.LimitReader(response.Body, 65537))
+	if err != nil {
+		return fmt.Errorf("read media boot response: %w", err)
+	}
+	if len(raw) > 65536 {
+		return errors.New("media boot response exceeds 64 KiB")
+	}
+	if err := json.Unmarshal(raw, output); err != nil {
+		return fmt.Errorf("decode media boot response: %w", err)
 	}
 	return nil
 }

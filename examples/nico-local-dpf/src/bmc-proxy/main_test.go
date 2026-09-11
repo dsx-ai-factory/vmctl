@@ -4,14 +4,20 @@
 package main
 
 import (
-	"bytes"
+	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nvidia-dev/vmctl/examples/nico-local-dpf/src/internal/installermedia"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -68,34 +74,6 @@ func TestDPFProvisioningSelectionRejectsInvalidRequests(t *testing.T) {
 	}
 }
 
-func TestProvisioningMediaCarriesBFBAndExactBFCfg(t *testing.T) {
-	t.Parallel()
-	config := []byte(strings.Join([]string{
-		dpfConfigHeader, "network:", "  config: disabled", "EOF",
-		dpfUserdataHeader, "#cloud-config", "write_files: []", "EOF", "",
-	}, "\n"))
-	payload, err := buildProvisioningMedia("http://192.168.50.250:32662/bfb/nico.bfb", config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(payload)%512 != 0 {
-		t.Fatalf("media size = %d, want whole sectors", len(payload))
-	}
-	wantPrefix := []byte(provisioningMagic + "\nBFB-URL: http://192.168.50.250:32662/bfb/nico.bfb\n\n")
-	if !bytes.HasPrefix(payload, append(wantPrefix, config...)) {
-		t.Fatal("provisioning medium did not preserve its BFB URL and bf.cfg")
-	}
-
-	store := &mediaStore{payloads: make(map[string][]byte)}
-	path := store.put(payload)
-	request := httptest.NewRequest(http.MethodGet, path, nil)
-	response := httptest.NewRecorder()
-	store.ServeHTTP(response, request)
-	if response.Code != http.StatusOK || !bytes.Equal(response.Body.Bytes(), payload) {
-		t.Fatalf("served medium status = %d, body length = %d", response.Code, response.Body.Len())
-	}
-}
-
 func TestCompletedInstallTaskMatchesDPFTaskContract(t *testing.T) {
 	t.Parallel()
 	task := completedInstallTask()
@@ -103,92 +81,6 @@ func TestCompletedInstallTaskMatchesDPFTaskContract(t *testing.T) {
 		task["TaskState"] != "Completed" || task["TaskStatus"] != "OK" ||
 		task["PercentComplete"] != 100 {
 		t.Fatalf("completed task = %#v", task)
-	}
-}
-
-func TestDPFSimpleUpdateCommitsMediaAndSelectsInstallerBeforeReset(t *testing.T) {
-	t.Parallel()
-	config := []byte(strings.Join([]string{
-		dpfConfigHeader, "network:", "  config: disabled", "EOF",
-		dpfUserdataHeader, "#cloud-config", "write_files: []", "EOF", "",
-	}, "\n"))
-	store := &mediaStore{payloads: make(map[string][]byte)}
-	var operations []string
-	transport := roundTripFunc(func(request *http.Request) (*http.Response, error) {
-		operations = append(operations, request.Method+" "+request.URL.Path)
-		status := http.StatusNoContent
-		body := []byte(nil)
-		switch {
-		case request.Method == http.MethodGet && request.URL.Host == dpfBFBRegistry:
-			status, body = http.StatusOK, config
-		case request.Method == http.MethodPost && request.URL.Path == configMediaInsertPath:
-			var insert struct {
-				Image string `json:"Image"`
-			}
-			if err := json.NewDecoder(request.Body).Decode(&insert); err != nil {
-				t.Fatal(err)
-			}
-			mediaRequest := httptest.NewRequest(http.MethodGet, insert.Image, nil)
-			mediaResponse := httptest.NewRecorder()
-			store.ServeHTTP(mediaResponse, mediaRequest)
-			if mediaResponse.Code != http.StatusOK || !bytes.Contains(mediaResponse.Body.Bytes(), config) {
-				t.Fatal("ConfigCd did not resolve to the generated DPF provisioning medium")
-			}
-		case request.Method == http.MethodPatch && request.URL.Path == systemPath:
-			var selection struct {
-				Boot map[string]string `json:"Boot"`
-			}
-			if err := json.NewDecoder(request.Body).Decode(&selection); err != nil {
-				t.Fatal(err)
-			}
-			if len(selection.Boot) != 2 || selection.Boot["BootSourceOverrideEnabled"] != "Once" || selection.Boot["BootSourceOverrideTarget"] != "Pxe" {
-				t.Fatalf("installer selection = %#v; want one-shot PXE without changing persistent boot order", selection.Boot)
-			}
-		case request.Method == http.MethodPost && request.URL.Path == systemResetPath:
-		case request.Method == http.MethodPost && request.URL.Path == simpleUpdatePath:
-			t.Fatal("exact DPF SimpleUpdate reached the virtual BMC firmware callback")
-		default:
-			t.Fatalf("unexpected upstream request: %s %s", request.Method, request.URL)
-		}
-		return &http.Response{
-			StatusCode: status,
-			Status:     fmt.Sprintf("%d test", status),
-			Header:     make(http.Header),
-			Body:       io.NopCloser(bytes.NewReader(body)),
-		}, nil
-	})
-	p := &proxy{
-		instance: instance{mediaAddress: "192.168.50.250:18543"},
-		client:   &http.Client{Transport: transport},
-		resolve:  func(_, _ string) (string, error) { return "10.0.0.1", nil },
-		media:    store,
-	}
-	body := `{"Targets":["/redfish/v1/UpdateService/FirmwareInventory/DPU_OS"],"TransferProtocol":"HTTP","ImageURI":"192.168.50.250:32662/bfb/??nico.bfb,bfcfg/node/bf.cfg?/bfb-to-install"}`
-	request := httptest.NewRequest(http.MethodPost, simpleUpdatePath, strings.NewReader(body))
-	response := httptest.NewRecorder()
-	if err := p.serveHTTP(response, request); err != nil {
-		t.Fatal(err)
-	}
-	if response.Code != http.StatusAccepted || response.Header().Get("Location") != installTaskPath {
-		t.Fatalf("SimpleUpdate response = %d, Location %q", response.Code, response.Header().Get("Location"))
-	}
-	want := []string{
-		"GET /bfb/bfcfg/node/bf.cfg",
-		"POST " + configMediaInsertPath,
-		"PATCH " + systemPath,
-		"POST " + systemResetPath,
-	}
-	if fmt.Sprint(operations) != fmt.Sprint(want) {
-		t.Fatalf("upstream operations = %v, want %v", operations, want)
-	}
-
-	taskRequest := httptest.NewRequest(http.MethodGet, installTaskPath, nil)
-	taskResponse := httptest.NewRecorder()
-	if err := p.serveHTTP(taskResponse, taskRequest); err != nil {
-		t.Fatal(err)
-	}
-	if taskResponse.Code != http.StatusOK || !strings.Contains(taskResponse.Body.String(), `"TaskState":"Completed"`) {
-		t.Fatalf("task response = %d %s", taskResponse.Code, taskResponse.Body.String())
 	}
 }
 
@@ -206,39 +98,142 @@ func TestSafeRelativePath(t *testing.T) {
 	}
 }
 
-func TestDPFSimpleUpdateDoesNotResetWhenInstallerSelectionFails(t *testing.T) {
-	t.Parallel()
+func testMediaStore(t *testing.T) *mediaStore {
+	t.Helper()
+	root := t.TempDir()
+	raw, err := os.ReadFile("testdata/installer.efi.hex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	efi, err := hex.DecodeString(strings.Join(strings.Fields(string(raw)), ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, template := filepath.Join(root, "installer.efi"), filepath.Join(root, "template.img")
+	if err := os.WriteFile(input, efi, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := installermedia.CreateTemplate(input, template); err != nil {
+		t.Fatal(err)
+	}
+	return &mediaStore{root: filepath.Join(root, "requests"), template: template}
+}
+
+func TestSimpleUpdateBootsExactMediaWithoutPXEAndKeepsRetryIdentity(t *testing.T) {
+	store := testMediaStore(t)
 	config := dpfConfigHeader + "\nnetwork: {}\nEOF\n" + dpfUserdataHeader + "\n#cloud-config\nEOF\n"
+	var imageURL, requestID string
 	var operations []string
-	p := &proxy{
-		instance: instance{mediaAddress: "192.168.50.250:18544"},
-		resolve:  func(_, _ string) (string, error) { return "10.0.0.2", nil },
-		media:    &mediaStore{payloads: make(map[string][]byte)},
-		client: &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
-			operations = append(operations, request.Method+" "+request.URL.Path)
-			status, body := http.StatusNoContent, ""
-			switch {
-			case request.Method == http.MethodGet && request.URL.Host == dpfBFBRegistry:
-				status, body = http.StatusOK, config
-			case request.Method == http.MethodPost && request.URL.Path == configMediaInsertPath:
-			case request.Method == http.MethodPatch && request.URL.Path == systemPath:
-				status = http.StatusServiceUnavailable
-			default:
-				t.Fatalf("unexpected request after failed boot selection: %s %s", request.Method, request.URL)
+	p := &proxy{instance: instance{mediaAddress: "192.168.50.250:18543"}, media: store,
+		resolve: func(_, _ string) (string, error) { return "10.0.0.1", nil }}
+	p.client = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		operations = append(operations, req.Method+" "+req.URL.Path)
+		status, body := 200, ""
+		switch req.Method + " " + req.URL.Path {
+		case "GET /bfb/bfcfg/node/bf.cfg":
+			body = config
+		case "POST " + configMediaInsertPath:
+			var insertion struct{ Image string }
+			if err := json.NewDecoder(req.Body).Decode(&insertion); err != nil {
+				t.Fatal(err)
 			}
-			return &http.Response{
-				StatusCode: status, Status: fmt.Sprintf("%d test", status),
-				Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)),
-			}, nil
-		})},
+			if imageURL != "" && imageURL != insertion.Image {
+				t.Fatal("retry changed the media URL")
+			}
+			imageURL = insertion.Image
+			request, found, err := installermedia.ReadRequest(filepath.Join(store.root, filepath.Base(imageURL)))
+			if err != nil || !found || request.BFCfg != config || request.BFBURL != "http://192.168.50.250:32662/bfb/nico.bfb" {
+				t.Fatalf("media = %#v, %t, %v", request, found, err)
+			}
+			if requestID != "" && requestID != request.ID {
+				t.Fatal("retry changed installation identity")
+			}
+			requestID = request.ID
+			mediaRequest := httptest.NewRequest(http.MethodGet, imageURL, nil)
+			mediaRequest.Header.Set("Range", "bytes=0-511")
+			mediaResponse := httptest.NewRecorder()
+			store.ServeHTTP(mediaResponse, mediaRequest)
+			if mediaResponse.Code != 206 || mediaResponse.Body.Len() != 512 {
+				t.Fatal("prepared media could not be streamed")
+			}
+			status = 204
+		case "GET " + configMediaPath:
+			body = fmt.Sprintf(`{"Image":%q,"Inserted":true,"WriteProtected":true,"Oem":{"VM":{"MediaId":"inserted-1"}}}`, imageURL)
+		case "POST " + mediaBootPath:
+			var boot struct{ Image, MediaId string }
+			if err := json.NewDecoder(req.Body).Decode(&boot); err != nil {
+				t.Fatal(err)
+			}
+			if boot.Image != imageURL || boot.MediaId != "inserted-1" {
+				t.Fatalf("boot identity = %#v", boot)
+			}
+			body = fmt.Sprintf(`{"Image":%q,"MediaId":"inserted-1"}`, imageURL)
+		default:
+			t.Fatalf("unexpected operation (PXE or separate reset is forbidden): %s %s", req.Method, req.URL)
+		}
+		return &http.Response{StatusCode: status, Status: fmt.Sprint(status), Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	for attempt := 0; attempt < 2; attempt++ {
+		// Recreate the store to prove retry identity survives a process restart.
+		p.media = &mediaStore{root: store.root, template: store.template}
+		operations = nil
+		body := `{"Targets":["/redfish/v1/UpdateService/FirmwareInventory/DPU_OS"],"TransferProtocol":"HTTP","ImageURI":"192.168.50.250:32662/bfb/??nico.bfb,bfcfg/node/bf.cfg?/bfb-to-install"}`
+		response := httptest.NewRecorder()
+		if err := p.serveHTTP(response, httptest.NewRequest(http.MethodPost, simpleUpdatePath, strings.NewReader(body))); err != nil {
+			t.Fatal(err)
+		}
+		if response.Code != 202 || response.Header().Get("Location") != installTaskPath {
+			t.Fatalf("response = %d", response.Code)
+		}
+		want := []string{"GET /bfb/bfcfg/node/bf.cfg", "POST " + configMediaInsertPath, "GET " + configMediaPath, "POST " + mediaBootPath}
+		if fmt.Sprint(operations) != fmt.Sprint(want) {
+			t.Fatalf("operations = %v", operations)
+		}
 	}
-	body := `{"Targets":["/redfish/v1/UpdateService/FirmwareInventory/DPU_OS"],"TransferProtocol":"HTTP","ImageURI":"192.168.50.250:32662/bfb/??nico.bfb,bfcfg/node/bf.cfg?/bfb-to-install"}`
-	request := httptest.NewRequest(http.MethodPost, simpleUpdatePath, strings.NewReader(body))
-	err := p.serveHTTP(httptest.NewRecorder(), request)
-	if err == nil || err.Error() != "select DPU firmware installer: virtual BMC returned 503 test" {
-		t.Fatalf("failed selection error = %v", err)
+	accepted, err := store.accepted()
+	if err != nil || !accepted {
+		t.Fatalf("durable acceptance = %t, %v", accepted, err)
 	}
-	if p.installTaskCompleted() || len(operations) != 3 {
-		t.Fatalf("failed boot selection marked task complete or continued: %v", operations)
+}
+
+func TestMediaBootRejectsMissingOrMismatchedIdentity(t *testing.T) {
+	const image = "http://192.168.50.250:18543/provisioning/request.img"
+	for _, tc := range []struct {
+		name, media, ack string
+		status, posts    int
+	}{
+		{name: "missing ID", media: `{ "Image":"` + image + `", "Inserted":true, "WriteProtected":true }`},
+		{name: "other image", media: `{ "Image":"http://other.test/other.img", "Inserted":true, "WriteProtected":true,"Oem":{"VM":{"MediaId":"id"}} }`},
+		{name: "rejected action", status: 400, posts: 1},
+		{name: "wrong acknowledgement", status: 200, ack: `{"Image":"` + image + `","MediaId":"other"}`, posts: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			posts := 0
+			p := &proxy{client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				status, body := 200, tc.media
+				switch req.Method + " " + req.URL.Path {
+				case "GET " + configMediaPath:
+					if body == "" {
+						body = `{"Image":"` + image + `","Inserted":true,"WriteProtected":true,"Oem":{"VM":{"MediaId":"id"}}}`
+					}
+				case "POST " + mediaBootPath:
+					posts++
+					status, body = tc.status, tc.ack
+				default:
+					t.Fatalf("unexpected fallback: %s %s", req.Method, req.URL)
+				}
+				return &http.Response{StatusCode: status, Status: fmt.Sprint(status), Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+			})}}
+			upstream, err := url.Parse("http://bmc.test" + simpleUpdatePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := p.selectDPUInstaller(context.Background(), upstream, make(http.Header), image); err == nil {
+				t.Fatal("invalid media boot accepted")
+			}
+			if posts != tc.posts || p.installTaskCompleted() {
+				t.Fatalf("posts=%d, completed=%t", posts, p.installTaskCompleted())
+			}
+		})
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/nvidia-dev/vmctl/examples/nico-local-dpf/src/internal/installermedia"
 	"gopkg.in/yaml.v3"
 )
 
@@ -290,6 +291,14 @@ func mediaDevices(configured string) ([]string, error) {
 }
 
 func extractBFCfg(device string) (payload, error) {
+	request, found, err := installermedia.ReadRequest(device)
+	if err != nil {
+		return payload{}, err
+	}
+	if found {
+		return payloadFromBFCfg([]byte(request.BFCfg), request.ID)
+	}
+	// Preserve compatibility with already-attached data-only ConfigCd payloads.
 	file, err := os.Open(device)
 	if err != nil {
 		return payload{}, fmt.Errorf("open medium: %w", err)
@@ -306,7 +315,10 @@ func extractBFCfg(device string) (payload, error) {
 		}
 		return payload{}, result
 	}
-	raw = bytes.TrimRight(raw, "\x00")
+	return payloadFromBFCfg(bytes.TrimRight(raw, "\x00"), "")
+}
+
+func payloadFromBFCfg(raw []byte, requestID string) (payload, error) {
 	if len(raw) == 0 || (!bytes.Contains(raw, []byte(dpfHeader)) && !bytes.Contains(raw, []byte(userHeader))) {
 		return payload{}, errNoDPFMedia
 	}
@@ -321,7 +333,9 @@ func extractBFCfg(device string) (payload, error) {
 	if err != nil {
 		return payload{}, fmt.Errorf("extract user-data: %w", err)
 	}
-	digest := sha256.Sum256(raw)
+	// A retry of the same operation has stable cloud-init identity; an explicit
+	// reinstall can have a new identity even when bf.cfg bytes are unchanged.
+	digest := sha256.Sum256(append([]byte(requestID), raw...))
 	metadata := []byte(fmt.Sprintf("instance-id: nico-local-dpf-%x\n", digest))
 	return newPayload(dpf, metadata, userdata), nil
 }

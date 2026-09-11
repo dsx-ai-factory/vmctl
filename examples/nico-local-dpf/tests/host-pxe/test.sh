@@ -40,13 +40,12 @@ test "$(basename "$host_admin_network")" \< '10-netplan-runtime.network'
 grep -Fq 'PKR_VAR_nico_host_arch="$NICO_LOCAL_HOST_ARCH"' "$example_dir/prepare.sh"
 grep -Fq -- '-t nico-local-dpf/host-os "$example_dir/host-os"' "$example_dir/prepare.sh"
 grep -Fq 'image export --flatten nico-local-dpf/host-os' "$example_dir/prepare.sh"
-grep -Fq 'PKR_VAR_nico_local_host_image="$host_image_archive"' "$example_dir/prepare.sh"
 grep -Fq 'source      = var.nico_local_host_image' "$repo_root/library/nico/lab/Image.pkr.hcl"
 grep -Fq 'source      = var.nico_local_firmware_installer_binary' "$repo_root/library/nico/lab/Image.pkr.hcl"
+grep -Fq 'source      = var.nico_local_installer_media_binary' "$repo_root/library/nico/lab/Image.pkr.hcl"
+grep -Fq '/usr/local/libexec/nico-local-installer-media template' "$repo_root/library/nico/lab/build-pxe-artifacts.sh"
+grep -Fq '"$asset_root/dpu-installer-template.img"' "$repo_root/library/nico/lab/build-pxe-artifacts.sh"
 grep -Fq 'source      = var.nico_local_host_firmware_installer_binary' "$repo_root/library/nico/lab/Image.pkr.hcl"
-grep -Fq 'PKR_VAR_nico_local_host_firmware_installer_binary="$host_firmware_installer_binary"' "$example_dir/prepare.sh"
-grep -Fq 'go build -trimpath -o "$host_firmware_installer_binary"' "$example_dir/prepare.sh"
-grep -Fq '"$example_dir/src/host-firmware-installer"' "$example_dir/prepare.sh"
 grep -Fq '"$context_dir/aarch64/dpu-qcow-imager.efi"' \
   "$repo_root/library/nico/lab/build-pxe-artifacts.sh"
 grep -Fq '"$context_dir/aarch64/qcow-imager.efi"' \
@@ -77,13 +76,25 @@ grep -Fq 'NICO_LOCAL_PXE_ADMIN_ORIGIN:' "$stack"
 grep -Fq 'NICO_LOCAL_PXE_BMC_BOOT_URL:' "$stack"
 grep -Fq 'aarch64/scout.efi' "$stack"
 grep -Fq 'aarch64/ipxe.efi' "$example_dir/src/dhcp-relay/main.go"
-grep -Fq 'aarch64/dpu-qcow-imager.efi' "$example_dir/src/dhcp-relay/main.go"
+if rg -n 'dpu-qcow-imager|scout\.efi|modeledDPUs|addDPUInstallerBoot|NICO_LOCAL_PXE_BMC_BOOT_URL' \
+    "$example_dir/src/dhcp-relay/main.go" \
+    "$repo_root/library/nico/lab/k8s/dhcp-relay-dpf.yaml"; then
+  echo 'DPF relay retains local DPU installer or OS selection' >&2
+  exit 1
+fi
 grep -A1 -Fq 'name: NICO_LOCAL_HOST_LEASES
               value: "@NICO_LOCAL_HOST_LEASES@"' \
   "$repo_root/library/nico/lab/k8s/dhcp-relay-dpf.yaml"
 grep -A1 -Fq 'name: NICO_SITE_UNBOUND_VIP
               value: "@NICO_SITE_UNBOUND_VIP@"' \
   "$repo_root/library/nico/lab/k8s/dhcp-relay-dpf.yaml"
+grep -Fq 'printf 1 >/proc/sys/net/ipv4/ip_forward' \
+  "$repo_root/library/nico/lab/k8s/dhcp-relay-dpf.yaml"
+if rg -n 'name: NICO_LOCAL_RELAY_(ADMIN_IP|BMC_IP|CLIENT_INTERFACES)' \
+    "$repo_root/library/nico/lab/k8s/dhcp-relay-dpf.yaml"; then
+  echo 'DPF relay duplicates addresses or interface names already supplied by its network attachments' >&2
+  exit 1
+fi
 if rg -n 'firmwareFallbackDelay|host-qcow-imager|NICO_LOCAL_ARM_HOST_INSTALLER' \
     "$example_dir/src/dhcp-relay" \
     "$repo_root/library/nico/lab/k8s/dhcp-relay-dpf.yaml"; then

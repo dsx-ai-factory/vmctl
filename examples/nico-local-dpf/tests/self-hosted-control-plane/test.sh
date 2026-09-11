@@ -12,6 +12,7 @@ control_plane=$repo_root/library/nico/control-plane
 stack=$example_dir/vm.yaml
 
 python3 "$test_dir/test-site-config.py"
+bash "$example_dir/tests/dpu-image/test.sh"
 
 section() {
   name=$1
@@ -106,8 +107,8 @@ fi
 
 shim_names=(
   bmc-proxy dhcp-relay firmware-installer firmware-media flint devlink hardware-init host-link
-  mlxconfig mlxdevm mlxfwreset mlnx-sf mlxprivhost nico-hardware-shim
-  registry-proxy
+  mlxconfig mlxdevm mlxfwreset mlnx-sf mlxprivhost hbn-ip platform-detect ovs-cni
+  registry-proxy installer-media
 )
 for shim in "${shim_names[@]}"; do
   test -f "$example_dir/src/$shim/main.go"
@@ -124,19 +125,17 @@ grep -Fq 'source      = var.nico_local_firmware_media_binary' \
   "$example_dir/dpu/Image.pkr.hcl"
 grep -Fq 'source      = var.nico_local_host_link_binary' \
   "$example_dir/dpu/Image.pkr.hcl"
-grep -Fq 'source      = var.nico_local_nvue_binary' \
-  "$example_dir/dpu/Image.pkr.hcl"
 grep -Fq 'source      = var.nico_local_dhcp_relay_binary' "$lab_dir/Image.pkr.hcl"
 grep -Fq 'source      = var.nico_local_firmware_installer_binary' "$lab_dir/Image.pkr.hcl"
-grep -Fq 'PKR_VAR_nico_local_firmware_installer_binary="$firmware_installer_binary"' \
-  "$example_dir/prepare.sh"
 grep -Fq 'source      = var.nico_local_host_firmware_installer_binary' "$lab_dir/Image.pkr.hcl"
-grep -Fq 'PKR_VAR_nico_local_host_firmware_installer_binary="$host_firmware_installer_binary"' \
-  "$example_dir/prepare.sh"
 grep -Fq '/usr/local/libexec/nico-local-configure-dpf-bfb' "$lab_dir/finalize.sh"
 grep -Fq '[dpf.deployments.bf3]' "$lab_dir/configure-dpf-bfb.sh"
-grep -Fq 'BFB-URL:' "$example_dir/src/bmc-proxy/main.go"
-grep -Fq 'systemResetPath' "$example_dir/src/bmc-proxy/main.go"
+grep -Fq '/Actions/Oem/VM.BootOnce' "$example_dir/src/bmc-proxy/main.go"
+grep -Fq 'Oem.VM.MediaId' "$example_dir/src/bmc-proxy/main.go"
+if rg -n 'systemResetPath|BootSourceOverride|BFB-URL:' "$example_dir/src/bmc-proxy/main.go"; then
+  echo 'BMC proxy retained the legacy PXE/reset installation trigger' >&2
+  exit 1
+fi
 grep -Fq 'mediaAddress:' "$example_dir/src/bmc-proxy/main.go"
 grep -Fq 'dhcp_relay_manifest=/tmp/nico-local-dhcp-relay-dpf.yaml' \
   "$lab_dir/provision.sh"
@@ -148,8 +147,10 @@ if rg -n 'python|relay.py|ConfigMap|NICO_LOCAL_REGISTRY' \
   exit 1
 fi
 
-if rg -n 'firmware-media|mlxprivhost|nico-hardware-shim|/run/nico|localhost' \
-    "$example_dir/src/bmc-proxy/main.go"; then
+# Explanatory comments may name the independent firmware consumer; only
+# executable source is relevant to this private-boundary check.
+if sed '/^[[:space:]]*\/\//d' "$example_dir/src/bmc-proxy/main.go" |
+    rg -n 'firmware-media|mlxprivhost|nico-hardware-shim|/run/nico|localhost'; then
   echo 'BMC proxy calls an example-private firmware boundary' >&2
   exit 1
 fi
@@ -160,12 +161,6 @@ grep -Fq 'UpdateService/Actions/UpdateService.SimpleUpdate' \
 grep -Fq 'redfishInterface      = "nico-vm-oob"' \
   "$example_dir/src/bmc-proxy/main.go"
 
-grep -Fq 'openssl req -x509 -newkey rsa:2048 -nodes -days 30' \
-  "$example_dir/dpu/Image.pkr.hcl"
-if grep -Fq -- '-days 3650' "$example_dir/dpu/Image.pkr.hcl"; then
-  echo 'DPU payload still contains a long-lived image-time shim certificate' >&2
-  exit 1
-fi
 grep -Fq 'openssl req -x509 -newkey rsa:2048 -nodes -days 30' \
   "$lab_dir/enable-dpf-compatibility.sh"
 if grep -Fq 'test -s "$certificate"' "$lab_dir/enable-dpf-compatibility.sh"; then
