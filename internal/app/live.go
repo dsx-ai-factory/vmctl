@@ -100,7 +100,8 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 	background := reconcile.NewBackgroundService(openReconcileRuntime, priority)
 	monitor = reconcile.NewRuntimeExitMonitor(stores.Open, background.Request, priority)
 	monitor.RequestMachineReconcile = background.RequestMachine
-	return NewRuntimeFactory(RuntimeDependencies{
+	var factory RuntimeFactory
+	factory = NewRuntimeFactory(RuntimeDependencies{
 		OpenStore:   stores.Open,
 		Backend:     qemu,
 		Disk:        disks,
@@ -141,6 +142,7 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 			setup := vmd.NewSetupManager(toolsystemd.NewLive())
 			server := vmd.NewServer(scope.Stderr, scope.VMDConfig)
 			server.SetCommandRunner(prioritizedDaemonCommandRunner(runner, priority, monitor.Request))
+			server.SetPowerExecutor(powerExecutor{factory: factory, stderr: os.Stderr, priority: priority, requestMonitor: monitor.Request})
 			server.SetStorePool(stores)
 			server.SetPowerReconcileRequester(background.RequestMachine)
 			server.SetLogFile(os.Stderr)
@@ -183,6 +185,7 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 		DialVsock:        vsockDialer.DialContext,
 		HostArchitecture: runtime.GOARCH,
 	})
+	return factory
 }
 
 func validateStartupState(directory string) error {

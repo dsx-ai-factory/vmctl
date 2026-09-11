@@ -4,7 +4,6 @@
 package vmd
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,7 +20,6 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
 	"github.com/nvidia-dev/vmctl/internal/lifecycle"
-	"github.com/nvidia-dev/vmctl/internal/logging"
 	"github.com/nvidia-dev/vmctl/internal/state"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
@@ -73,7 +71,7 @@ type PowerService struct {
 	stateMu  *stateAccess
 }
 
-func NewPowerService(registry StateRegistry, runner CommandRunner, configs ...vmdconfig.VMDConfig) *PowerService {
+func NewPowerService(registry StateRegistry, executor PowerExecutor, configs ...vmdconfig.VMDConfig) *PowerService {
 	config := vmdconfig.Default()
 	if len(configs) > 0 && configs[0] != (vmdconfig.VMDConfig{}) {
 		config = configs[0]
@@ -83,7 +81,7 @@ func NewPowerService(registry StateRegistry, runner CommandRunner, configs ...vm
 		Listen: func(port uint32) (PowerListener, error) {
 			return clientvsock.Listen(port)
 		},
-		Broker:   &PowerBroker{Registry: registry, Executor: &PowerCommandExecutor{RunCommand: runner}, targetLocks: make(map[string]chan struct{})},
+		Broker:   &PowerBroker{Registry: registry, Executor: executor, targetLocks: make(map[string]chan struct{})},
 		Deadline: config.RequestTimeout,
 	}
 }
@@ -598,65 +596,4 @@ func restartPowerAction(action string) bool {
 	default:
 		return false
 	}
-}
-
-type PowerCommandExecutor struct {
-	RunCommand CommandRunner
-	LogFile    *os.File
-}
-
-func (e *PowerCommandExecutor) Inspect(ctx context.Context, directory, target string, config vmdconfig.VMDConfig) (domain.Machine, error) {
-	stdout, err := e.run(ctx, directory, config, "inspect", target)
-	if err != nil {
-		return domain.Machine{}, err
-	}
-	var machine domain.Machine
-	if err := json.Unmarshal(stdout, &machine); err != nil {
-		return domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon command returned an invalid machine record", Cause: err, CauseSensitive: true}
-	}
-	return machine, nil
-}
-
-func (e *PowerCommandExecutor) Apply(ctx context.Context, directory, target, action string, config vmdconfig.VMDConfig) error {
-	var arguments []string
-	switch action {
-	case "On", "ForceOn":
-		arguments = []string{"start", target}
-	case "GracefulShutdown":
-		arguments = []string{"stop", target}
-	case "ForceOff":
-		arguments = []string{"kill", target}
-	default:
-		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC power action is not supported"}
-	}
-	_, err := e.run(ctx, directory, config, arguments...)
-	return err
-}
-
-func (e *PowerCommandExecutor) run(ctx context.Context, stateDirectory string, config vmdconfig.VMDConfig, arguments ...string) ([]byte, error) {
-	if e.RunCommand == nil {
-		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power command runner is unavailable"}
-	}
-	var stdout bytes.Buffer
-	stderr := io.Writer(io.Discard)
-	if e.LogFile != nil {
-		stderr = e.LogFile
-		logger, err := logging.New(e.LogFile, config.LogLevel)
-		if err != nil {
-			return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC power request logging could not be configured", Cause: err}
-		}
-		ctx = logging.WithLogger(ctx, logger)
-	}
-	exitCode, err := e.RunCommand(ctx, CommandInvocation{
-		Arguments: append([]string{"--state-dir", stateDirectory}, arguments...),
-		Directory: stateDirectory, Environment: os.Environ(), StateDir: stateDirectory, Configuration: config,
-		Stdin: bytes.NewReader(nil), Stdout: &stdout, Stderr: stderr,
-	})
-	if err != nil {
-		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power operation could not be completed", Cause: err, CauseSensitive: true}
-	}
-	if exitCode != 0 {
-		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power operation could not be completed", Fields: []diagnostic.Field{{Label: "exit status", Value: fmt.Sprint(exitCode)}}, CauseSensitive: true}
-	}
-	return stdout.Bytes(), nil
 }
