@@ -26,7 +26,6 @@ sh "$test_dir/test-refresh-certificates.sh"
 sh "$test_dir/test-enable-bootstrap-token-auth.sh"
 sh "$test_dir/test-preload-core-image.sh"
 sh "$test_dir/test-prepare-api-chart.sh"
-sh "$test_dir/test-activate-dpf-site.sh"
 sh "$test_dir/test-prepare-prereqs-values.sh"
 
 startup_test_dir=$(mktemp -d)
@@ -119,6 +118,15 @@ library_test_task 'validate NICo image layers' \
   validate_library_image_layers "$nico_library_image" 4 'NICo image'
 library_test_task 'wait for MicroK8s readiness' library_test_vm_with_timeout 180 \
   shell nico -- /snap/bin/microk8s status --wait-ready
+# The image readiness probe can pass while first boot is still finishing
+# dependency setup. Wait for that workflow before asserting its final state.
+library_test_task 'wait for NICo first-boot completion' library_test_vm_with_timeout 900 \
+  shell nico -- sh -ceu '
+    until test -f /run/vm-nico-microk8s-ready &&
+          test -f /run/vm-nico-control-plane-ready; do
+      sleep 2
+    done
+  '
 library_test_task 'validate deployed NICo control plane' vm shell nico -- \
   env NICO_LIBRARY_ARCH="$nico_library_arch" \
       NICO_LIBRARY_PROVISIONING_MODE="$nico_library_provisioning_mode" sh -ceu '
@@ -154,16 +162,18 @@ library_test_task 'validate deployed NICo control plane' vm shell nico -- \
   kubectl rollout status deployment/nico-api -n nico-system --timeout=30s >/dev/null
   kubectl rollout status deployment/nico-rest-api -n nico-rest --timeout=30s >/dev/null
   if [ "$NICO_LIBRARY_PROVISIONING_MODE" = dpf ]; then
-    test -x /usr/local/libexec/vm-nico-activate-dpf-site
+    # Upstream setup creates the DPF resources during image provisioning.
+    # No downstream activation helper defers their creation until first boot.
+    test ! -e /usr/local/libexec/vm-nico-activate-dpf-site
     kubectl get namespace dpf-operator-system >/dev/null
     kubectl api-resources --api-group=provisioning.dpu.nvidia.com -o name |
       grep -Fx dpuclusters.provisioning.dpu.nvidia.com >/dev/null
     kubectl wait --for=condition=Available deployment --all \
       -n dpf-operator-system --timeout=60s >/dev/null
-    ! kubectl get dpfoperatorconfig dpfoperatorconfig \
-      -n dpf-operator-system >/dev/null 2>&1
-    ! kubectl get dpucluster carbide-dpf-cluster \
-      -n dpf-operator-system >/dev/null 2>&1
+    kubectl get dpfoperatorconfig dpfoperatorconfig \
+      -n dpf-operator-system >/dev/null
+    kubectl get dpucluster carbide-dpf-cluster \
+      -n dpf-operator-system >/dev/null
   fi
   systemctl is-active --quiet vm-nico-vault-unseal.service
   ip -4 address show dev nico-vm-admin | grep -Fq "192.168.49.250/24"

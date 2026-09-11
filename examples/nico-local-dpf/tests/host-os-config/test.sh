@@ -7,7 +7,7 @@ set -euo pipefail
 test_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 example_dir=$(cd -- "$test_dir/../.." && pwd)
 repo_root=$(cd -- "$example_dir/../.." && pwd)
-configure_host_os=$repo_root/library/nico/lab/configure-host-os.sh
+configure_host_os=${NICO_LOCAL_HOST_OS_TEST_COMMAND:-$repo_root/library/nico/lab/configure-host-os.sh}
 
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/nico-local-host-os-config.XXXXXX")
 case "$fixture" in
@@ -37,11 +37,12 @@ set -eu
 method=GET
 body=
 url=
+authorization=
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --config)
       [ "$2" = - ]
-      cat >/dev/null
+      authorization=$(cat)
       shift 2
       ;;
     --request)
@@ -52,7 +53,7 @@ while [ "$#" -gt 0 ]; do
       body=$2
       shift 2
       ;;
-    --header|--resolve)
+    --header|--resolve|--max-time)
       shift 2
       ;;
     --fail-with-body|--silent|--show-error)
@@ -69,6 +70,16 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 [ -n "$url" ]
+if [ -n "$authorization" ] && [ "${REST_SHORT_TOKEN:-false}" = true ]; then
+  token=$(cat "$REST_STATE_DIR/token-counter")
+  used=0
+  [ ! -f "$REST_STATE_DIR/token-used" ] || used=$(cat "$REST_STATE_DIR/token-used")
+  if [ "$used" = "$token" ]; then
+    printf '{"message":"test access token expired"}\n'
+    exit 22
+  fi
+  printf '%s\n' "$token" >"$REST_STATE_DIR/token-used"
+fi
 
 site_id=11111111-1111-1111-1111-111111111111
 tenant_id=22222222-2222-2222-2222-222222222222
@@ -77,7 +88,17 @@ allocation_id=44444444-4444-4444-4444-444444444444
 
 case "$method $url" in
   "POST "*'/realms/nico/protocol/openid-connect/token')
-    printf '{"access_token":"test-token"}\n'
+    token=0
+    [ ! -f "$REST_STATE_DIR/token-counter" ] || token=$(cat "$REST_STATE_DIR/token-counter")
+    token=$((token + 1))
+    printf '%s\n' "$token" >"$REST_STATE_DIR/token-counter"
+    if [ "${REST_FAIL_REFRESH:-false}" = true ] && [ "$token" -gt 1 ]; then
+      printf '{"message":"test token refresh failure"}\n'
+      exit 22
+    fi
+    lifetime=300
+    [ "${REST_SHORT_TOKEN:-false}" != true ] || lifetime=1
+    jq -nc --argjson lifetime "$lifetime" '{access_token:"test-token",expires_in:$lifetime}'
     ;;
   "GET "*'/service-account/current')
     if [ "${REST_FAIL_SERVICE_ACCOUNT:-false}" = true ]; then
@@ -87,10 +108,19 @@ case "$method $url" in
     printf '{"enabled":true}\n'
     ;;
   "GET "*'/site?pageSize=100')
+    polls=0
+    [ ! -f "$REST_STATE_DIR/site-polls" ] || polls=$(cat "$REST_STATE_DIR/site-polls")
+    polls=$((polls + 1))
+    printf '%s\n' "$polls" >"$REST_STATE_DIR/site-polls"
+    status=Registered
+    if [ "$polls" -le "${REST_SITE_PENDING_POLLS:-0}" ] ||
+       [ "${REST_SITE_ALWAYS_PENDING:-false}" = true ]; then
+      status=Pending
+    fi
     capability=false
     [ ! -f "$REST_STATE_DIR/site-capability" ] || capability=true
-    jq -nc --arg site "$site_id" --argjson capability "$capability" \
-      '[{name:"nico-local-dns-lab",id:$site,status:"Registered",capabilities:{imageBasedOperatingSystem:$capability}}]'
+    jq -nc --arg site "$site_id" --arg status "$status" --argjson capability "$capability" \
+      '[{name:"nico-local-dns-lab",id:$site,status:$status,capabilities:{imageBasedOperatingSystem:$capability}}]'
     ;;
   "PATCH "*"/site/$site_id")
     printf '%s\n' "PATCH site" >>"$REST_STATE_DIR/mutations"
@@ -190,6 +220,15 @@ EOF
 esac
 SCRIPT
 chmod 0755 "$fixture/bin/curl"
+cat >"$fixture/bin/sleep" <<'SCRIPT'
+#!/bin/sh
+set -eu
+[ "$*" = 2 ]
+# No state-changing request is allowed before registration settles.
+[ ! -e "$REST_STATE_DIR/mutations" ]
+printf 'wait\n' >>"$REST_STATE_DIR/site-waits"
+SCRIPT
+chmod 0755 "$fixture/bin/sleep"
 
 run_configure() {
   PATH="$fixture/bin:$PATH" \
@@ -200,9 +239,11 @@ run_configure() {
     "$configure_host_os"
 }
 
-first_output=$(run_configure)
+first_output=$(REST_SITE_PENDING_POLLS=2 run_configure)
 test "$first_output" = \
   'configured NICo operating system nico-local-ubuntu from the static host install image'
+test "$(cat "$fixture/state/site-polls")" -eq 3
+test "$(wc -l <"$fixture/state/site-waits")" -eq 2
 test "$(grep -c '^PATCH site$' "$fixture/state/mutations")" -eq 1
 test "$(grep -c '^POST ipblock$' "$fixture/state/mutations")" -eq 1
 test "$(grep -c '^POST allocation$' "$fixture/state/mutations")" -eq 1
@@ -210,6 +251,25 @@ test "$(grep -c '^POST operating-system$' "$fixture/state/mutations")" -eq 1
 
 second_output=$(run_configure)
 test -z "$second_output"
+test "$(wc -l <"$fixture/state/mutations")" -eq 4
+
+short_token_output=$(REST_SHORT_TOKEN=true run_configure)
+test -z "$short_token_output"
+test "$(wc -l <"$fixture/state/mutations")" -eq 4
+
+if failure_output=$(REST_SITE_ALWAYS_PENDING=true NICO_LOCAL_SITE_WAIT_SECONDS=0 run_configure 2>&1); then
+  echo 'host-OS setup accepted an unregistered site' >&2
+  exit 1
+fi
+test "$failure_output" = $'NICo site did not become registered\n  site: nico-local-dns-lab\n  observed status: Pending\n  wait limit: 0 seconds'
+test "$(wc -l <"$fixture/state/mutations")" -eq 4
+
+rm -- "$fixture/state/token-counter" "$fixture/state/token-used"
+if failure_output=$(REST_SHORT_TOKEN=true REST_FAIL_REFRESH=true run_configure 2>&1); then
+  echo 'host-OS setup ignored a token renewal failure' >&2
+  exit 1
+fi
+test "$failure_output" = '{"message":"test token refresh failure"}'
 test "$(wc -l <"$fixture/state/mutations")" -eq 4
 
 if failure_output=$(REST_FAIL_SERVICE_ACCOUNT=true run_configure 2>&1); then

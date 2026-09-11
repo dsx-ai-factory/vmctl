@@ -111,6 +111,16 @@ build {
     destination = "/tmp/vm-nico-wait-registry"
   }
 
+  provisioner "file" {
+    source      = "../configure-containerd-storage.py"
+    destination = "/tmp/vm-nico-configure-containerd-storage"
+  }
+
+  provisioner "file" {
+    source      = "../cleanup-containerd-image.py"
+    destination = "/tmp/vm-nico-cleanup-containerd-image"
+  }
+
   provisioner "shell" {
     execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
     script          = "../provision.sh"

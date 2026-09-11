@@ -147,7 +147,7 @@ if [[ "$provisioning_mode" == dpf ]]; then
     /etc/systemd/system/nico-local-dpf-redfish-proxy@.service
   systemctl daemon-reload
   chmod 0755 /tmp/nico-local-configure-static-dpf
-  /tmp/nico-local-configure-static-dpf
+  /tmp/nico-local-configure-static-dpf --image-build
 fi
 install -m 0755 /tmp/nico-local-check-published-services \
   /usr/local/libexec/nico-local-check-published-services

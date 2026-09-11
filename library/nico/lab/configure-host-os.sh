@@ -11,6 +11,11 @@ kubeconfig=${NICO_LOCAL_KUBECONFIG:-/var/snap/microk8s/current/credentials/clien
 os_name=${NICO_LOCAL_HOST_OS_NAME:-nico-local-ubuntu}
 image_origin=${NICO_LOCAL_HOST_IMAGE_ORIGIN:-http://192.168.49.201:8080/public/blobs/internal/host-image}
 site_name=${NICO_LOCAL_SITE_NAME:-nico-local-dns-lab}
+site_wait=${NICO_LOCAL_SITE_WAIT_SECONDS:-300}
+[[ "$site_wait" =~ ^[0-9]+$ ]] || {
+  echo 'NICo site wait must be a non-negative number of seconds' >&2
+  exit 2
+}
 site_ip_block_name=${NICO_LOCAL_SITE_IP_BLOCK_NAME:-nico-local-site-network}
 site_ip_prefix=${NICO_LOCAL_SITE_IP_PREFIX:-10.123.0.0}
 site_ip_prefix_length=${NICO_LOCAL_SITE_IP_PREFIX_LENGTH:-24}
@@ -35,22 +40,32 @@ rest_ip=$(kube get service nico-rest-api -n nico-rest -o jsonpath='{.spec.cluste
   echo "NICo-local cannot resolve its REST or identity service" >&2
   exit 1
 }
-if token_response=$(curl --fail-with-body --silent --show-error --request POST \
-    --header 'Content-Type: application/x-www-form-urlencoded' \
-    --data 'grant_type=client_credentials&client_id=ncx-service&client_secret=nico-local-secret' \
-    --resolve "keycloak.nico-rest:8082:$keycloak_ip" \
-    http://keycloak.nico-rest:8082/realms/nico/protocol/openid-connect/token); then
-  token=$(jq -er '.access_token' <<<"$token_response")
-else
-  [[ -z "$token_response" ]] || printf '%s\n' "$token_response" >&2
-  exit 1
-fi
+authenticate() {
+  local token_response lifetime
+  if token_response=$(curl --fail-with-body --silent --show-error --max-time 30 --request POST \
+      --header 'Content-Type: application/x-www-form-urlencoded' \
+      --data 'grant_type=client_credentials&client_id=ncx-service&client_secret=nico-local-secret' \
+      --resolve "keycloak.nico-rest:8082:$keycloak_ip" \
+      http://keycloak.nico-rest:8082/realms/nico/protocol/openid-connect/token); then
+    token=$(jq -er '.access_token' <<<"$token_response") || return
+    lifetime=$(jq -er '.expires_in // 60 | select(type == "number" and . >= 1) | floor' \
+      <<<"$token_response") || return
+    token_refresh_at=$((SECONDS + (lifetime > 10 ? lifetime - 10 : 0)))
+  else
+    [[ -z "$token_response" ]] || printf '%s\n' "$token_response" >&2
+    return 1
+  fi
+}
+authenticate
 rest_api="http://$rest_ip:8388/v2/org/ncx/nico"
 rest() {
+  # Registration can take longer than the service account token's lifetime.
+  # Renew before expiry; authorization failures still stop the operation.
+  if (( SECONDS >= token_refresh_at )); then authenticate || return; fi
   method=$1
   path=$2
   payload=${3:-}
-  arguments=(--config - --fail-with-body --silent --show-error --request "$method")
+  arguments=(--config - --fail-with-body --silent --show-error --max-time 30 --request "$method")
   if [[ -n "$payload" ]]; then
     arguments+=(--header 'Content-Type: application/json' --data "$payload")
   fi
@@ -69,15 +84,25 @@ jq -e '.enabled == true' <<<"$service_account" >/dev/null || {
   echo "NICo REST service-account mode is not enabled" >&2
   exit 1
 }
-sites=$(rest GET '/site?pageSize=100')
-site=$(jq -ec --arg name "$site_name" \
-  '[.[] | select(.name == $name)] | if length == 1 then .[0] else empty end' \
-  <<<"$sites")
-site_id=$(jq -er '.id' <<<"$site")
-jq -e '.status == "Registered"' <<<"$site" >/dev/null || {
-  echo "NICo site $site_name is not registered" >&2
-  exit 1
-}
+# API readiness can precede the REST site's registration update after a
+# restart. Keep all mutations behind this bounded registration check.
+deadline=$((SECONDS + site_wait))
+while :; do
+  sites=$(rest GET '/site?pageSize=100')
+  site=$(jq -ec --arg name "$site_name" \
+    '[.[] | select(.name == $name)] | if length == 1 then .[0] else empty end' \
+    <<<"$sites")
+  site_id=$(jq -er '.id' <<<"$site")
+  site_status=$(jq -er '.status // "Unknown"' <<<"$site")
+  [[ "$site_status" != Registered ]] || break
+  if (( SECONDS >= deadline )); then
+    echo 'NICo site did not become registered' >&2
+    printf '  site: %s\n  observed status: %s\n  wait limit: %s seconds\n' \
+      "$site_name" "$site_status" "$site_wait" >&2
+    exit 1
+  fi
+  sleep 2
+done
 if ! jq -e '.capabilities.imageBasedOperatingSystem == true' <<<"$site" >/dev/null; then
   site=$(rest PATCH "/site/$site_id" \
     '{"capabilities":{"imageBasedOperatingSystem":true}}')

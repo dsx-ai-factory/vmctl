@@ -153,6 +153,8 @@ NICO_BUILD_VERSION=v0.0.0-vm \
 if [[ "$image_arch" == amd64 ]]; then
   NICO_BUILD_VERSION=v0.0.0-vm \
     /usr/local/libexec/nico-build-x86-pxe "$source_dir"
+  bash /tmp/nico-cleanup-x86-pxe \
+    "$source_dir" /usr/share/nico/boot-artifacts/x86_64 /var/cache/nico-x86-pxe
 fi
 NICO_DHCP_SERVER_BUILD_IMAGE="$registry/forge-dhcp-server:$NICO_IMAGE_TAG" \
   /usr/local/libexec/nico-build-dhcp-server "$source_dir"
@@ -196,6 +198,10 @@ else
   test ! -e /usr/share/nico/boot-artifacts/x86_64
 fi
 
+# Upstream publishes its Core builder into the same registry as the runtime
+# payloads. Remove that intermediate only after every image/chart push is done.
+bash /tmp/nico-cleanup-build-registry
+
 rm -rf \
   "$source_dir/target" \
   "$source_dir"/target-* \
@@ -203,6 +209,8 @@ rm -rf \
   "$HOME/.cargo/registry"
 rm -f \
   /tmp/nico-build-dpf-services \
+  /tmp/nico-cleanup-build-registry \
+  /tmp/nico-cleanup-x86-pxe \
   /tmp/nico-local-flint
 apt-get clean
 rm -rf /var/lib/apt/lists/*

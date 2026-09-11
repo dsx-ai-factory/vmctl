@@ -15,6 +15,10 @@ nico_library_image=${NICO_LIBRARY_IMAGE:-library/nico-images-amd64:latest}
 nico_library_arch=${NICO_LIBRARY_ARCH:-x86_64}
 nico_host_arch=${NICO_LIBRARY_HOST_ARCH:-x86_64}
 
+test_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+bash "$test_dir/test-cleanup-x86-pxe.sh"
+bash "$test_dir/test-cleanup-build-registry.sh"
+
 vm() {
   "$VM_LIBRARY_TEST_VM_BINARY" --state-dir "$VM_LIBRARY_TEST_STATE_DIR" "$@"
 }
@@ -44,6 +48,12 @@ if sys.argv[1] not in payload.get("tags", []):
       for artifact in ipxe.efi scout.efi scout.squashfs; do
         test -s "/usr/share/nico/boot-artifacts/x86_64/$artifact"
       done
+      test ! -e /var/cache/nico-x86-pxe/cargo
+      test ! -e /var/cache/nico-x86-pxe/sccache
+      test ! -e /opt/nico/pxe/.mkosi-package-cache
+      test ! -e /opt/nico/pxe/static/blobs/internal/x86_64
+      test -s /opt/nico/pxe/mkosi/bin/mkosi
+      test -d /opt/nico/pxe/mkosi.profiles/scout-oss-aarch64
       ;;
     aarch64)
       test ! -e /usr/share/nico/boot-artifacts/x86_64
@@ -61,3 +71,5 @@ if sys.argv[1] not in payload.get("tags", []):
     verify_registry_tag "$chart" 0.1.0
   done
 '
+library_test_task 'validate collected NICo registry references' \
+  vm shell nico-images -- python3 - <"$test_dir/verify-registry.py"

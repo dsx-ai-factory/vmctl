@@ -15,6 +15,8 @@ locals {
   vm_name = "library/nico-deps-arm64"
   vm_from = "library/ubuntu-26.04-arm64:latest"
   vm_input_paths = [
+    "nico/deps/cleanup-containerd-image.py",
+    "nico/deps/configure-containerd-storage.py",
     "nico/deps/enable-addons.sh",
     "nico/deps/first-boot.sh",
     "nico/deps/helm.sh",
@@ -135,6 +137,16 @@ build {
   provisioner "file" {
     source      = "../../deps/wait-registry.sh"
     destination = "/tmp/vm-nico-wait-registry"
+  }
+
+  provisioner "file" {
+    source      = "../../deps/configure-containerd-storage.py"
+    destination = "/tmp/vm-nico-configure-containerd-storage"
+  }
+
+  provisioner "file" {
+    source      = "../../deps/cleanup-containerd-image.py"
+    destination = "/tmp/vm-nico-cleanup-containerd-image"
   }
 
   provisioner "shell" {

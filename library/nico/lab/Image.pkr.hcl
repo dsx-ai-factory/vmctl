@@ -354,6 +354,11 @@ build {
   }
 
   provisioner "file" {
+    source      = "quiesce-deployment.sh"
+    destination = "/tmp/nico-local-quiesce-deployment"
+  }
+
+  provisioner "file" {
     source      = "../../bmc/bmc-mock/build.sh"
     destination = "/tmp/nico-bmc-mock-build"
   }

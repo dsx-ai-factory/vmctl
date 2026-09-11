@@ -124,6 +124,16 @@ build {
   }
 
   provisioner "file" {
+    source      = "../cleanup-x86-pxe.sh"
+    destination = "/tmp/nico-cleanup-x86-pxe"
+  }
+
+  provisioner "file" {
+    source      = "../cleanup-build-registry.sh"
+    destination = "/tmp/nico-cleanup-build-registry"
+  }
+
+  provisioner "file" {
     source      = "../build-dhcp-server.sh"
     destination = "/tmp/nico-build-dhcp-server"
   }

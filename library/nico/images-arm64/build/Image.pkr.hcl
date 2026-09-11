@@ -20,6 +20,7 @@ locals {
     "nico/images/build-dhcp-server.sh",
     "nico/images/build-dpf-services.sh",
     "nico/images/build-dpu-agent.sh",
+    "nico/images/cleanup-build-registry.sh",
     "nico/images/provision.sh",
     "nico/images/unbound.Dockerfile",
   ]
@@ -158,6 +159,11 @@ build {
   provisioner "file" {
     source      = "../../images/build-dpf-services.sh"
     destination = "/tmp/nico-build-dpf-services"
+  }
+
+  provisioner "file" {
+    source      = "../../images/cleanup-build-registry.sh"
+    destination = "/tmp/nico-cleanup-build-registry"
   }
 
   provisioner "file" {

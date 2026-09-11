@@ -150,13 +150,7 @@ NICO_LOCAL_KUBECONFIG=/var/snap/microk8s/current/credentials/client.config \
 # boot prepares their Multus configuration, starts API and REST, completes the
 # runtime DPF setup, and then activates discovery before owner enrollment.
 quiesce_deployment() {
-  namespace=$1
-  deployment=$2
-  /snap/bin/microk8s kubectl scale deployment/"$deployment" \
-    -n "$namespace" --replicas=0 >/dev/null
-  /snap/bin/microk8s kubectl delete pod -n "$namespace" \
-    -l "app.kubernetes.io/name=$deployment" \
-    --ignore-not-found --grace-period=0 --force --wait=true >/dev/null
+  bash /tmp/nico-local-quiesce-deployment "$1" "$2"
 }
 for deployment in nico-api nico-pxe nico-dhcp nico-bmc-proxy; do
   quiesce_deployment nico-system "$deployment"
@@ -165,16 +159,17 @@ quiesce_deployment nico-rest nico-rest-api
 
 docker system prune --all --force --volumes
 rm -rf /var/cache/nico-local-mkosi
-sync
-fstrim --all --verbose
 
 # Booting this child during construction consumes the control-plane image's staged
 # certificate refresh. Restage it so the first real lab boot refreshes against
 # the cloud-init-configured admin and fabric topology.
 /usr/local/libexec/vm-nico-prepare-certificate-refresh
 
-rm -f /tmp/nico-local-dpu-image.vmi /tmp/nico-local-host-image.vmi
+rm -f /tmp/nico-local-dpu-image.vmi /tmp/nico-local-host-image.vmi \
+  /tmp/nico-local-quiesce-deployment
 
 cloud-init clean --logs
 rm -f /var/lib/dbus/machine-id
 truncate -s 0 /etc/machine-id
+sync
+fstrim --all --verbose

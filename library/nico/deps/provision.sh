@@ -10,13 +10,15 @@ cloud-init status --wait
 apt-get update
 apt-get install -y --no-install-recommends \
   ca-certificates conntrack curl docker-buildx docker.io git golang-go \
-  iptables jq make openssh-client patch qemu-user-binfmt snapd
+  iptables jq make openssh-client patch python3 qemu-user-binfmt snapd
 
 install -d -m 0755 /etc/modules-load.d /etc/sysctl.d /etc/vm /usr/local/bin /usr/local/libexec
 install -m 0644 /tmp/nico-microk8s-defaults /etc/vm/nico-microk8s-defaults
 install -m 0755 /tmp/vm-first-boot /usr/local/libexec/vm-first-boot
 install -m 0755 /tmp/vm-nico-enable-addons /usr/local/libexec/vm-nico-enable-addons
 install -m 0755 /tmp/vm-nico-wait-registry /usr/local/libexec/vm-nico-wait-registry
+install -m 0755 /tmp/vm-nico-configure-containerd-storage /usr/local/libexec/vm-nico-configure-containerd-storage
+install -m 0755 /tmp/vm-nico-cleanup-containerd-image /usr/local/libexec/vm-nico-cleanup-containerd-image
 install -m 0755 /tmp/kubectl /usr/local/bin/kubectl
 install -m 0755 /tmp/helm /usr/local/bin/helm
 : >/etc/vm/environment
