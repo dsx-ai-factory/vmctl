@@ -54,6 +54,7 @@ type VolumeAttachment struct {
 	ReadOnly      bool       `json:"read_only,omitempty"`
 	OwnerBMCID    string     `json:"owner_bmc_machine_id,omitempty"`
 	OwnerTargetID string     `json:"owner_target_machine_id,omitempty"`
+	ContentSHA256 string     `json:"content_sha256,omitempty"`
 }
 
 // VolumeSerial returns the stable 20-byte virtio-blk serial derived from a

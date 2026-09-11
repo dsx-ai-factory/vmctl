@@ -175,7 +175,7 @@ func TestStackMediaSurvivesRecoveryAtEveryNICUpdateAction(t *testing.T) {
 						t.Fatal("recovery changed media bytes")
 					}
 					runtime, exists := f.qemu.Machines()[machine.ID]
-					wantVolumes := []toolqemu.Volume{{Path: volume.Path, Serial: domain.MediaVolumeSerial("bmc-id", machine.ID), ReadOnly: true}}
+					wantVolumes := []toolqemu.Volume{{ID: volume.ID, Path: volume.Path, Serial: domain.MediaVolumeSerial("bmc-id", machine.ID), ReadOnly: true}}
 					if !exists || runtime.State != toolqemu.RuntimeRunning || machine.Runtime == nil ||
 						machine.Runtime.Generation != runtime.Runtime.Generation || !reflect.DeepEqual(runtime.Request.Volumes, wantVolumes) {
 						t.Fatalf("recovered runtime lost its media device: %#v", runtime)

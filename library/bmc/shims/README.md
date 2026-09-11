@@ -31,6 +31,14 @@ The shim accepts `dumpxml --inactive` and `define` only for bmc-mock's bounded
 disk/network boot-order sequence. A network-first definition arms durable
 one-shot state on the bound target; a disk-first definition disarms it. The
 daemon consumes the pending override only after a successful target launch.
-The shim still rejects general libvirt inventory, virtual-media, suspend,
-resume, and NMI commands and never reports success for effects it cannot
-apply.
+The shim also exposes `boot-once-media power-target MEDIA_ID`,
+`boot-selection power-target`, and `boot-default power-target` as explicit
+BMC extensions. They select one exact inserted medium, query pending and
+reserved intent, and cancel pending selection over the authenticated power
+vsock connection. See [BMC media boot once](../../../docs/bmc-media-boot-once.md)
+for the protocol, recovery semantics, and firmware validation status.
+
+The shim still rejects general libvirt inventory, virtual-media insertion,
+suspend, resume, and NMI commands and never reports success for effects it
+cannot apply. The media extensions do not map Redfish `Cd` or `UefiTarget`
+to an arbitrary attachment.

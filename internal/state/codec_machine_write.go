@@ -78,6 +78,9 @@ func syncMachineChildren(ctx context.Context, r sqlRunner, machine domain.Machin
 	if err := syncMachineRestart(ctx, r, machine); err != nil {
 		return err
 	}
+	if err := syncMachineMediaBoot(ctx, r, machine); err != nil {
+		return err
+	}
 	if err := syncMachineProbeConfig(ctx, r, machine); err != nil {
 		return err
 	}

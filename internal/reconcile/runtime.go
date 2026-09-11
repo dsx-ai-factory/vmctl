@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"github.com/nvidia-dev/vmctl/internal/backend"
+	"github.com/nvidia-dev/vmctl/internal/bootselection"
 	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
@@ -103,6 +104,9 @@ func (r Reconciler) ReconcileMachine(ctx context.Context, machineID string) erro
 	if err != nil {
 		return err
 	}
+	if bootselection.AwaitingReview(machine) {
+		return nil
+	}
 	if machine.Restart != nil {
 		if r.Restart == nil {
 			return &diagnostic.Error{
@@ -150,7 +154,7 @@ func (r Reconciler) reconcileRestarts(ctx context.Context) error {
 		return err
 	}
 	for _, machine := range machines {
-		if machine.Restart == nil {
+		if machine.Restart == nil || bootselection.AwaitingReview(machine) {
 			continue
 		}
 		if r.Restart == nil {
@@ -224,6 +228,9 @@ func (r Reconciler) reconcileMissingRuntime(ctx context.Context, machineID strin
 }
 
 func (r Reconciler) adoptDiscoveredRuntime(ctx context.Context, machine domain.Machine, discovered backend.RuntimeDiscovery) error {
+	if machine.PendingMediaBoot != nil || machine.MediaBootAttempt != nil && machine.MediaBootAttempt.State == domain.MediaBootUncertain {
+		return bootselection.Uncertain(machine)
+	}
 	runtime := discovered.Runtime
 	identity := domain.ProcessIdentity{PID: runtime.PID, StartTime: runtime.ProcessStartTime, HostBootID: runtime.HostBootID}
 	if runtime.Generation == "" || runtime.PIDFile == "" || runtime.QMPPath == "" || !identity.Complete() {
@@ -390,6 +397,11 @@ func (r Reconciler) reconcilePendingRuntime(ctx context.Context, machineID strin
 		return err
 	}
 	if machine.State != domain.MachineStopped || machine.Runtime == nil {
+		return nil
+	}
+	if bootselection.AwaitingReview(machine) {
+		// Preserve the locator and observable attempt for BMC review. Ordinary
+		// inspection must remain usable while automatic recovery is withheld.
 		return nil
 	}
 	arguments := []any{"machine", machine.Name, "machine_id", machine.ID, "pid_file", machine.Runtime.PIDFile, "saved_state", machine.State}

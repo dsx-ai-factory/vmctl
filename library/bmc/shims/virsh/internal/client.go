@@ -39,22 +39,45 @@ type Client struct {
 }
 
 type powerRequest struct {
+	Version    int    `json:"version,omitempty"`
+	MediaID    string `json:"media_id,omitempty"`
 	Operation  string `json:"operation"`
 	Action     string `json:"action,omitempty"`
 	BootDevice string `json:"boot_device,omitempty"`
 }
 
 type powerResponse struct {
-	PowerState string `json:"power_state,omitempty"`
-	BootDevice string `json:"boot_device,omitempty"`
-	Error      string `json:"error,omitempty"`
+	Version    int            `json:"version,omitempty"`
+	Selection  *BootSelection `json:"selection,omitempty"`
+	PowerState string         `json:"power_state,omitempty"`
+	BootDevice string         `json:"boot_device,omitempty"`
+	Error      string         `json:"error,omitempty"`
+}
+
+// BootSelection describes pending intent and an independent reserved restart.
+// These are BMC vsock values, not libvirt disk names or UEFI device paths.
+type BootSelection struct {
+	Pending  BootSource   `json:"pending"`
+	Reserved *BootSource  `json:"reserved,omitempty"`
+	Attempt  *BootAttempt `json:"attempt,omitempty"`
+}
+
+type BootSource struct {
+	Device  string `json:"boot_device"`
+	MediaID string `json:"media_id,omitempty"`
+}
+
+type BootAttempt struct {
+	MediaID string `json:"media_id"`
+	State   string `json:"state"`
 }
 
 type command struct {
-	request     powerRequest
-	renderState bool
-	renderXML   bool
-	domainXML   string
+	request         powerRequest
+	renderState     bool
+	renderXML       bool
+	domainXML       string
+	renderSelection bool
 }
 
 func (c Client) Run(ctx context.Context, arguments []string) (stdout string, returnErr error) {
@@ -118,6 +141,16 @@ func (c Client) Run(ctx context.Context, arguments []string) (stdout string, ret
 			Fields: []diagnostic.Field{{Label: "daemon response", Value: response.Error}},
 		}
 	}
+	if command.renderSelection {
+		if err := validateBootSelectionResponse(command.request, response); err != nil {
+			return "", err
+		}
+		encoded, err := json.Marshal(response.Selection)
+		if err != nil {
+			return "", &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "BMC boot selection cannot be encoded", Cause: err}
+		}
+		return string(encoded) + "\n", nil
+	}
 	if command.renderXML {
 		return renderDomainXML(response.BootDevice)
 	}
@@ -157,6 +190,12 @@ func parseCommand(arguments []string) (command, error) {
 		}
 		return command{request: powerRequest{Operation: "set_boot_device"}, domainXML: remaining[1]}, nil
 	}
+	if len(remaining) == 3 && remaining[0] == "boot-once-media" {
+		if remaining[1] != PowerTargetDomain || strings.TrimSpace(remaining[2]) == "" {
+			return command{}, invalidArguments("boot-once-media requires power-target and an exact media ID")
+		}
+		return command{request: powerRequest{Version: 1, Operation: "set_boot_media", MediaID: remaining[2]}, renderSelection: true}, nil
+	}
 	if len(remaining) != 2 {
 		return command{}, invalidArguments("expected one power command and the bound domain")
 	}
@@ -165,6 +204,10 @@ func parseCommand(arguments []string) (command, error) {
 	}
 	request := powerRequest{Operation: "apply"}
 	switch remaining[0] {
+	case "boot-selection":
+		return command{request: powerRequest{Version: 1, Operation: "boot_selection"}, renderSelection: true}, nil
+	case "boot-default":
+		return command{request: powerRequest{Operation: "set_boot_device", BootDevice: "disk"}}, nil
 	case "domstate":
 		request.Operation = "state"
 		return command{request: request, renderState: true}, nil
@@ -182,6 +225,41 @@ func parseCommand(arguments []string) (command, error) {
 		return command{}, invalidArguments("unsupported command " + remaining[0])
 	}
 	return command{request: request}, nil
+}
+
+func validateBootSelectionResponse(request powerRequest, response powerResponse) error {
+	invalid := func() error {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC boot selection response is invalid or unsupported"}
+	}
+	if response.Version != 1 || response.Selection == nil {
+		return invalid()
+	}
+	sources := []BootSource{response.Selection.Pending}
+	if response.Selection.Reserved != nil {
+		sources = append(sources, *response.Selection.Reserved)
+	}
+	for _, source := range sources {
+		switch source.Device {
+		case "disk", "network":
+			if source.MediaID != "" {
+				return invalid()
+			}
+		case "media":
+			if source.MediaID == "" {
+				return invalid()
+			}
+		default:
+			return invalid()
+		}
+	}
+	if attempt := response.Selection.Attempt; attempt != nil &&
+		(attempt.MediaID == "" || attempt.State != "started" && attempt.State != "uncertain") {
+		return invalid()
+	}
+	if request.Operation == "set_boot_media" && (response.Selection.Pending.Device != "media" || response.Selection.Pending.MediaID != request.MediaID) {
+		return invalid()
+	}
+	return nil
 }
 
 type domainDefinition struct {

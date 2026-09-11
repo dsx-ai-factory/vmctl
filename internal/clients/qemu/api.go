@@ -113,6 +113,8 @@ type StartRequest struct {
 	DiskPath           string
 	ConfigDrivePath    string
 	BootOnceNetwork    bool
+	BootOnceVolumeID   string
+	BeforeGuestStart   func(context.Context) error
 	VsockCID           uint32
 	GuestAgent         bool
 	WaitForCloudInit   bool
@@ -136,6 +138,7 @@ type NIC struct {
 }
 
 type Volume struct {
+	ID       string
 	Path     string
 	Serial   string
 	ReadOnly bool

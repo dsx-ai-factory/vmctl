@@ -6,8 +6,10 @@ package lifecycle
 import (
 	"context"
 	"errors"
+	"reflect"
 
 	"github.com/nvidia-dev/vmctl/internal/backend"
+	"github.com/nvidia-dev/vmctl/internal/bootselection"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/invocation"
@@ -168,6 +170,9 @@ func (s MachineService) recoverInterruptedStart(ctx context.Context, target stri
 	if machine.State != domain.MachineStopped || machine.Runtime == nil {
 		return nil
 	}
+	if machine.MediaBootAttempt != nil && machine.MediaBootAttempt.Generation == machine.Runtime.Generation && machine.MediaBootAttempt.State == domain.MediaBootUncertain {
+		return bootselection.Uncertain(machine)
+	}
 	originalPhase := machine.Runtime.Phase
 	if originalPhase != domain.RuntimePrepared && originalPhase != domain.RuntimeLaunching && originalPhase != domain.RuntimeCleaning {
 		return nil
@@ -317,6 +322,9 @@ func (s MachineService) beginRestart(ctx context.Context, target string, force b
 	if err != nil {
 		return domain.Machine{}, err
 	}
+	if bootselection.AwaitingReview(machine) {
+		return domain.Machine{}, bootselection.Uncertain(machine)
+	}
 	if machine.Restart != nil {
 		if force && !machine.Restart.Force {
 			return s.transitions.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
@@ -342,6 +350,7 @@ func (s MachineService) beginRestart(ctx context.Context, target string, force b
 	phase := machine.Runtime.Phase
 	state := machine.State
 	bootOnceNetwork := machine.PendingBootOnceNetwork
+	mediaBoot := machine.PendingMediaBoot
 	prepared, err := s.transitions.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
 		if current.Restart != nil {
 			return nil
@@ -352,8 +361,10 @@ func (s MachineService) beginRestart(ctx context.Context, target string, force b
 		}
 		current.Restart = &domain.MachineRestart{
 			Force: force, Accelerator: options.Accelerator, BootOnceNetwork: current.PendingBootOnceNetwork,
+			MediaBoot: current.PendingMediaBoot,
 		}
 		current.PendingBootOnceNetwork = false
+		current.PendingMediaBoot = nil
 		return nil
 	})
 	if err == nil {
@@ -362,7 +373,7 @@ func (s MachineService) beginRestart(ctx context.Context, target string, force b
 	observed, observeErr := s.transitions.Store.Resolve(context.WithoutCancel(ctx), machine.ID)
 	if observeErr == nil && observed.Restart != nil && observed.Restart.Force == force &&
 		observed.Restart.Accelerator == options.Accelerator &&
-		observed.Restart.BootOnceNetwork == bootOnceNetwork {
+		observed.Restart.BootOnceNetwork == bootOnceNetwork && reflect.DeepEqual(observed.Restart.MediaBoot, mediaBoot) {
 		return observed, nil
 	}
 	return domain.Machine{}, diagnostic.WithRelated(err, observeErr)
@@ -531,6 +542,10 @@ func (s MachineService) resumeRestartStart(ctx context.Context, machine domain.M
 }
 
 func (s MachineService) recoverRestartRuntime(ctx context.Context, machine domain.Machine) (domain.Machine, bool, error) {
+	if machine.MediaBootAttempt != nil && machine.MediaBootAttempt.Generation == machine.Runtime.Generation &&
+		machine.MediaBootAttempt.State == domain.MediaBootUncertain {
+		return domain.Machine{}, false, bootselection.Uncertain(machine)
+	}
 	observer, ok := s.transitions.Backend.(interface {
 		RuntimeIdentity(context.Context, domain.Machine) (domain.ProcessIdentity, bool, error)
 	})
@@ -544,6 +559,17 @@ func (s MachineService) recoverRestartRuntime(ctx context.Context, machine domai
 	identity, alive, err := observer.RuntimeIdentity(ctx, machine)
 	if err != nil {
 		return domain.Machine{}, false, err
+	}
+	if alive && identity.Complete() && machine.Restart.MediaBoot != nil {
+		// The reservation is still present, so guest execution was never
+		// granted. Remove the paused replacement before retrying this intent.
+		paused := machine
+		paused.Runtime = cloneRuntime(machine.Runtime)
+		paused.Runtime.PID, paused.Runtime.ProcessStartTime, paused.Runtime.HostBootID = identity.PID, identity.StartTime, identity.HostBootID
+		if err := s.transitions.Backend.Kill(ctx, paused); err != nil {
+			return domain.Machine{}, false, err
+		}
+		alive = false
 	}
 	if alive {
 		if !identity.Complete() {

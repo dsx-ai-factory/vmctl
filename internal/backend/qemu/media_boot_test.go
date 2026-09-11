@@ -1,0 +1,67 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package qemu
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	vmbackend "github.com/nvidia-dev/vmctl/internal/backend"
+	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
+	qemudry "github.com/nvidia-dev/vmctl/internal/clients/qemu/dryrun"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+)
+
+func mediaBootMachine() domain.Machine {
+	selection := &domain.MediaBootSelection{MediaID: "installer", SHA256: strings.Repeat("a", 64), BMCID: "bmc"}
+	return domain.Machine{ID: "target", Name: "node", DiskPath: "/root.qcow2", BootOnceNetwork: true,
+		PendingMediaBoot: selection, Volumes: []domain.VolumeAttachment{{VolumeID: "installer", Path: "/media.raw", Type: domain.VolumeTypeMedia,
+			ReadOnly: true, OwnerBMCID: "bmc", OwnerTargetID: "target", ContentSHA256: selection.SHA256}}}
+}
+
+func TestMediaBootAdapterPreservesPersistentPolicyAndExactID(t *testing.T) {
+	machine := mediaBootMachine()
+	request := startRequest(machine, domain.NetworkAttachment{AllowEgress: true}, vmbackend.StartOptions{})
+	if request.BootOnceNetwork || request.BootOnceVolumeID != "installer" || request.Volumes[0].ID != "installer" || !request.Volumes[0].ReadOnly ||
+		request.Volumes[0].Serial != domain.MediaVolumeSerial("bmc", "target") {
+		t.Fatalf("request = %#v", request)
+	}
+	if !machine.BootOnceNetwork {
+		t.Fatal("persistent policy changed")
+	}
+	machine.PendingMediaBoot = nil
+	normal := startRequest(machine, domain.NetworkAttachment{AllowEgress: true}, vmbackend.StartOptions{})
+	if normal.BootOnceNetwork || normal.BootOnceVolumeID != "" {
+		t.Fatalf("normal policy = %#v", normal)
+	}
+	machine.PendingBootOnceNetwork = true
+	network := startRequest(machine, domain.NetworkAttachment{AllowEgress: true}, vmbackend.StartOptions{})
+	if !network.BootOnceNetwork || network.BootOnceVolumeID != "" {
+		t.Fatalf("explicit network request = %#v", network)
+	}
+}
+
+func TestMediaBootAdapterRequiresGateAndKeepsFailureCause(t *testing.T) {
+	machine := mediaBootMachine()
+	client := qemudry.New(t.TempDir())
+	backend := NewWithClient(client)
+	if _, err := backend.Start(t.Context(), machine, domain.NetworkAttachment{}, vmbackend.StartOptions{}); err == nil || err.Error() != "media boot requires a durable execution gate" {
+		t.Fatalf("missing gate = %v", err)
+	}
+	failure := errors.New("commit failure")
+	_, err := backend.StartWithBootGate(t.Context(), machine, domain.NetworkAttachment{}, vmbackend.StartOptions{}, func(context.Context) error { return failure })
+	if !errors.Is(err, failure) {
+		t.Fatalf("gate cause lost: %v", err)
+	}
+	if len(client.Machines()) != 0 {
+		t.Fatal("dry runtime executed after failed gate")
+	}
+	client.AddFault(qemudry.Fault{Operation: toolqemu.OperationStart, Occurrence: 2, Point: qemudry.AfterEffect, Err: failure})
+	_, err = backend.StartWithBootGate(t.Context(), machine, domain.NetworkAttachment{}, vmbackend.StartOptions{}, func(context.Context) error { return nil })
+	if !errors.Is(err, failure) {
+		t.Fatalf("uncertain launch was treated as success: %v", err)
+	}
+}

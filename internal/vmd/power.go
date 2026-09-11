@@ -50,15 +50,19 @@ type PowerRequestBroker interface {
 }
 
 type powerRequest struct {
+	Version    int    `json:"version,omitempty"`
+	MediaID    string `json:"media_id,omitempty"`
 	Operation  string `json:"operation"`
 	Action     string `json:"action,omitempty"`
 	BootDevice string `json:"boot_device,omitempty"`
 }
 
 type powerResponse struct {
-	PowerState string `json:"power_state,omitempty"`
-	BootDevice string `json:"boot_device,omitempty"`
-	Error      string `json:"error,omitempty"`
+	Version    int                    `json:"version,omitempty"`
+	Selection  *bootSelectionResponse `json:"selection,omitempty"`
+	PowerState string                 `json:"power_state,omitempty"`
+	BootDevice string                 `json:"boot_device,omitempty"`
+	Error      string                 `json:"error,omitempty"`
 }
 
 type PowerService struct {
@@ -147,6 +151,7 @@ func (s *PowerService) handle(ctx context.Context, connection clientvsock.Conn) 
 		return err
 	}
 	decoder := json.NewDecoder(io.LimitReader(connection, maximumBMCRequest+1))
+	decoder.DisallowUnknownFields()
 	var request powerRequest
 	if err := decoder.Decode(&request); err != nil {
 		return s.respond(connection, powerResponse{Error: "invalid BMC power request"}, err)
@@ -164,6 +169,32 @@ func (s *PowerService) handle(ctx context.Context, connection clientvsock.Conn) 
 	}
 	var powerState, bootDevice string
 	var err error
+	if request.Operation == "set_boot_media" || request.Operation == "boot_selection" {
+		if request.Version != bootSelectionProtocolVersion || request.Action != "" || request.BootDevice != "" ||
+			(request.Operation == "boot_selection" && request.MediaID != "") {
+			err = &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC boot selection request is invalid"}
+			return s.respond(connection, powerResponse{Error: safePowerError(err)}, err)
+		}
+		broker, ok := s.Broker.(bootSelectionBroker)
+		if !ok {
+			err = &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC media boot selection is not supported"}
+			return s.respond(connection, powerResponse{Error: safePowerError(err)}, err)
+		}
+		var selection bootSelectionResponse
+		if request.Operation == "set_boot_media" {
+			selection, err = broker.SetBootMedia(requestCtx, connection.PeerCID(), request.MediaID)
+		} else {
+			selection, err = broker.BootSelection(requestCtx, connection.PeerCID())
+		}
+		if err != nil {
+			return s.respond(connection, powerResponse{Error: safePowerError(err)}, err)
+		}
+		return s.respond(connection, powerResponse{Version: bootSelectionProtocolVersion, Selection: &selection}, nil)
+	}
+	if request.Version != 0 || request.MediaID != "" {
+		err = &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC power request contains unsupported boot selection fields"}
+		return s.respond(connection, powerResponse{Error: safePowerError(err)}, err)
+	}
 	switch request.Operation {
 	case "state":
 		if request.Action != "" || request.BootDevice != "" {
@@ -290,6 +321,12 @@ func (b *PowerBroker) Apply(ctx context.Context, peerCID uint32, action string) 
 	if err != nil {
 		return "", err
 	}
+	if action == "ForceOff" && current.State == domain.MachineStopped && current.Runtime != nil {
+		if err := b.Executor.Apply(operationCtx, resolved.Directory, resolved.Binding.TargetMachineID, action, resolved.Config); err != nil {
+			return "", err
+		}
+		return "off", nil
+	}
 	state, err := machinePowerState(current)
 	if err != nil {
 		return "", err
@@ -369,7 +406,13 @@ func (b *PowerBroker) SetBootDevice(ctx context.Context, peerCID uint32, bootDev
 	defer release()
 	return withBoundTarget(operationCtx, b.OpenStore, resolved, func(store *state.Store, target domain.Machine) (string, error) {
 		_, err := store.Update(operationCtx, target.ID, func(current *domain.Machine) error {
+			if bootDevice == "network" && current.PendingMediaBoot != nil {
+				return conflictingBootSelection()
+			}
 			current.PendingBootOnceNetwork = bootDevice == "network"
+			if bootDevice == "disk" {
+				current.PendingMediaBoot = nil
+			}
 			return nil
 		})
 		if err != nil {
@@ -407,6 +450,9 @@ func withBoundTarget[T any](ctx context.Context, open state.StoreOpener, resolve
 }
 
 func machineBootDevice(machine domain.Machine) string {
+	if machine.PendingMediaBoot != nil {
+		return "media"
+	}
 	if machine.PendingBootOnceNetwork {
 		return "network"
 	}

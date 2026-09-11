@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/nvidia-dev/vmctl/internal/backend"
+	"github.com/nvidia-dev/vmctl/internal/bootselection"
 	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
@@ -155,7 +156,23 @@ func (b *Backend) ConnectConsole(ctx context.Context, machine domain.Machine) (i
 	}
 }
 
-func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment domain.NetworkAttachment, options backend.StartOptions) (_ *domain.Runtime, returnErr error) {
+func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment domain.NetworkAttachment, options backend.StartOptions) (*domain.Runtime, error) {
+	return b.start(ctx, machine, attachment, options, nil)
+}
+
+func (b *Backend) StartWithBootGate(ctx context.Context, machine domain.Machine, attachment domain.NetworkAttachment, options backend.StartOptions, commit func(context.Context) error) (*domain.Runtime, error) {
+	return b.start(ctx, machine, attachment, options, commit)
+}
+
+func (b *Backend) start(ctx context.Context, machine domain.Machine, attachment domain.NetworkAttachment, options backend.StartOptions, commit func(context.Context) error) (_ *domain.Runtime, returnErr error) {
+	if machine.PendingMediaBoot != nil {
+		if err := bootselection.ValidateMedia(machine, *machine.PendingMediaBoot); err != nil {
+			return nil, err
+		}
+		if commit == nil {
+			return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "media boot requires a durable execution gate"}
+		}
+	}
 	started := false
 	for _, nic := range attachment.NICs {
 		if nic.TapFile != nil {
@@ -169,6 +186,7 @@ func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment 
 		}
 	}
 	request := startRequest(machine, attachment, options)
+	request.BeforeGuestStart = commit
 	client := b.tool()
 	runtime, err := client.Start(ctx, request)
 	result := runtimeResult(runtime, attachment)
@@ -177,7 +195,7 @@ func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment 
 		if result != nil {
 			identity = domain.ProcessIdentity{PID: result.PID, StartTime: result.ProcessStartTime, HostBootID: result.HostBootID}
 		}
-		if result != nil && identity.Complete() {
+		if machine.PendingMediaBoot == nil && result != nil && identity.Complete() {
 			observation, observeErr := client.Observe(ctx, toolqemu.Target{ID: machine.ID, Name: machine.Name, Runtime: runtime})
 			if observeErr == nil && (observation.State == toolqemu.RuntimeRunning || observation.State == toolqemu.RuntimePaused) {
 				started = true
@@ -233,6 +251,10 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 		Accelerator: options.Accelerator,
 		AllowEgress: attachment.AllowEgress,
 	}
+	if machine.PendingMediaBoot != nil {
+		request.BootOnceVolumeID = machine.PendingMediaBoot.MediaID
+		request.BootOnceNetwork = false
+	}
 	if machine.Runtime != nil {
 		request.Generation = machine.Runtime.Generation
 		request.BootID = machine.Runtime.BootID
@@ -258,7 +280,7 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 			serial = domain.MediaVolumeSerial(attached.OwnerBMCID, attached.OwnerTargetID)
 		}
 		request.Volumes = append(request.Volumes, toolqemu.Volume{
-			Path: attached.Path, Serial: serial, ReadOnly: attached.ReadOnly,
+			ID: attached.VolumeID, Path: attached.Path, Serial: serial, ReadOnly: attached.ReadOnly,
 		})
 	}
 	return request
