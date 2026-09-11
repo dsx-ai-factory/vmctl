@@ -13,6 +13,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/acceleration"
 	"github.com/nvidia-dev/vmctl/internal/action"
 	"github.com/nvidia-dev/vmctl/internal/backend"
+	"github.com/nvidia-dev/vmctl/internal/bootselection"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/invocation"
@@ -70,14 +71,25 @@ func (s transitionService) now() time.Time {
 func (s transitionService) executeStart(ctx context.Context, change transitionChange, machine domain.Machine) (domain.Machine, error) {
 	logging.Debug(ctx, "machine runtime start transition entered", runtimeLogArguments(machine)...)
 	bootOnceNetwork := machine.PendingBootOnceNetwork
+	mediaBoot := machine.PendingMediaBoot
 	if change.operation == operationRestart {
 		if machine.Restart == nil {
 			return domain.Machine{}, stateRace("restart", &machine, "a durable restart intent")
 		}
 		bootOnceNetwork = machine.Restart.BootOnceNetwork
+		mediaBoot = machine.Restart.MediaBoot
 	}
 	launchMachine := machine
 	launchMachine.PendingBootOnceNetwork = bootOnceNetwork
+	launchMachine.PendingMediaBoot = mediaBoot
+	if mediaBoot != nil {
+		if err := bootselection.ValidateMedia(launchMachine, *mediaBoot); err != nil {
+			return domain.Machine{}, err
+		}
+		if _, ok := s.Backend.(backend.BootGatedStarter); !ok {
+			return domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "media boot requires a durable execution gate"}
+		}
+	}
 	var attachment domain.NetworkAttachment
 	if change.prepareNetwork {
 		var err error
@@ -108,11 +120,17 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 	}
 	launchMachine = machine
 	launchMachine.PendingBootOnceNetwork = bootOnceNetwork
+	launchMachine.PendingMediaBoot = mediaBoot
 	launchCtx, cancelLaunch := context.WithCancelCause(ctx)
 	launchTimer := time.AfterFunc(s.config().RuntimeLaunchTimeout, func() {
 		cancelLaunch(context.DeadlineExceeded)
 	})
 	runtime, err := action.DoValue(launchCtx, "launch machine runtime", func() (*domain.Runtime, error) {
+		if mediaBoot != nil {
+			return s.Backend.(backend.BootGatedStarter).StartWithBootGate(launchCtx, launchMachine, attachment, change.startOptions, func(commitCtx context.Context) error {
+				return s.commitMediaBootAttempt(commitCtx, machine, change, *mediaBoot)
+			})
+		}
 		return s.Backend.Start(launchCtx, launchMachine, attachment, change.startOptions)
 	})
 	launched := machine
@@ -129,6 +147,15 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 	err = s.phaseTimeout(ctx, launchCtx, machine.Name, "runtime launch", s.config().RuntimeLaunchTimeout, err)
 	if err != nil {
 		cancelLaunch(context.Canceled)
+		if mediaBoot != nil {
+			observed, observeErr := s.Store.Resolve(context.WithoutCancel(ctx), machine.ID)
+			if observeErr != nil {
+				return domain.Machine{}, diagnostic.WithRelated(err, observeErr)
+			}
+			if observed.MediaBootAttempt != nil && machine.Runtime != nil && observed.MediaBootAttempt.Generation == machine.Runtime.Generation {
+				return domain.Machine{}, diagnostic.WithRelated(bootselection.Uncertain(observed), err)
+			}
+		}
 		if change.operation == operationRestart {
 			// The pending locator and restart intent are the recovery record. Do
 			// not compensate an ambiguous replacement launch by killing it.
@@ -160,6 +187,14 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 		current.State = change.target.ResultState
 		current.ReadinessObservation = nil
 		current.HealthObservation = nil
+		if mediaBoot != nil {
+			if current.MediaBootAttempt == nil || current.MediaBootAttempt.Generation != runtime.Generation {
+				return stateRace("finish media boot", current, "the committed media boot attempt")
+			}
+			attempt := *current.MediaBootAttempt
+			attempt.State = domain.MediaBootStarted
+			current.MediaBootAttempt = &attempt
+		}
 		if change.operation == operationRestart {
 			if current.Restart == nil {
 				return stateRace("restart", current, "a durable restart intent")
@@ -167,6 +202,7 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 			current.Restart = nil
 		} else {
 			current.PendingBootOnceNetwork = false
+			current.PendingMediaBoot = nil
 		}
 		return nil
 	})
@@ -174,6 +210,9 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 		observed, observeErr := s.Store.Resolve(ctx, machine.ID)
 		if observeErr == nil && startStateApplied(observed, change, runtime) {
 			return observed, nil
+		}
+		if mediaBoot != nil {
+			return domain.Machine{}, diagnostic.WithRelated(bootselection.Uncertain(machine), err, observeErr)
 		}
 		if change.operation == operationRestart {
 			return domain.Machine{}, &diagnostic.Error{

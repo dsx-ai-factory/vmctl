@@ -27,6 +27,14 @@ type StartPreparer interface {
 	PrepareStart(context.Context, domain.Machine, domain.NetworkAttachment, StartOptions) (*domain.Runtime, error)
 }
 
+// BootGatedStarter starts with CPUs paused, removes the selected device's
+// runtime boot priority, and invokes commit immediately before first execution.
+// A commit error must leave the CPUs paused. Resume acknowledgement may be
+// uncertain; callers retain a durable attempt record before granting execution.
+type BootGatedStarter interface {
+	StartWithBootGate(context.Context, domain.Machine, domain.NetworkAttachment, StartOptions, func(context.Context) error) (*domain.Runtime, error)
+}
+
 type RuntimeDiscovery struct {
 	Runtime       domain.Runtime
 	Alive         bool

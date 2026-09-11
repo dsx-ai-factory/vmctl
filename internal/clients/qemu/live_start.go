@@ -67,7 +67,10 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 		hostArchitecture = gort.GOARCH
 	}
 	if alive {
-		if err := c.configureOneShotNetworkBoot(ctx, request, runtime, hostArchitecture); err != nil {
+		if request.BootOnceVolumeID != "" {
+			return Runtime{}, fmt.Errorf("%w: media boot requires a fresh runtime generation", ErrRuntimeAlreadyPresent)
+		}
+		if err := c.configureOneShotBoot(ctx, request, runtime, hostArchitecture); err != nil {
 			return Runtime{}, err
 		}
 		if err := c.captureProcessIdentity(ctx, &runtime); err != nil {
@@ -197,7 +200,7 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 		if err := runWithFallback(); err != nil {
 			return Runtime{}, startError(err)
 		}
-		if err := c.configureOneShotNetworkBoot(ctx, request, runtime, hostArchitecture); err != nil {
+		if err := c.configureOneShotBoot(ctx, request, runtime, hostArchitecture); err != nil {
 			return Runtime{}, startError(err)
 		}
 		if err := c.captureProcessIdentity(ctx, &runtime); err != nil {
@@ -237,7 +240,7 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 			if err != nil {
 				return Runtime{}, startError(err)
 			}
-			if err := c.configureOneShotNetworkBoot(ctx, request, runtime, hostArchitecture); err != nil {
+			if err := c.configureOneShotBoot(ctx, request, runtime, hostArchitecture); err != nil {
 				return Runtime{}, startError(err)
 			}
 			runnerDone = true
@@ -248,7 +251,10 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 	}
 }
 
-func (c *Live) configureOneShotNetworkBoot(ctx context.Context, request StartRequest, runtime Runtime, hostArchitecture string) error {
+func (c *Live) configureOneShotBoot(ctx context.Context, request StartRequest, runtime Runtime, hostArchitecture string) error {
+	if request.BootOnceVolumeID != "" {
+		return c.configureOneShotMediaBoot(ctx, request, runtime)
+	}
 	if !needsOneShotNetworkBootDisarm(request, hostArchitecture) {
 		return nil
 	}
@@ -270,6 +276,33 @@ func (c *Live) configureOneShotNetworkBoot(ctx context.Context, request StartReq
 		return monitor.Execute(ctx, runtime.QMPPath, "cont")
 	}); err != nil {
 		return &ControlError{Operation: "resume after configuring one-shot network boot", Socket: runtime.QMPPath, Cause: err}
+	}
+	return nil
+}
+
+func (c *Live) configureOneShotMediaBoot(ctx context.Context, request StartRequest, runtime Runtime) error {
+	deviceID, err := selectedBootVolumeDevice(request)
+	if err != nil {
+		return err
+	}
+	monitor := c.monitor()
+	bootIndexMonitor, ok := monitor.(BootIndexMonitor)
+	if !ok || request.BeforeGuestStart == nil {
+		return &ControlError{Operation: "configure one-shot media boot", Socket: runtime.QMPPath,
+			Cause: errors.New("media boot requires boot-index support and a durable execution gate")}
+	}
+	if err := action.Do(ctx, "configure QEMU one-shot media boot", func() error {
+		return bootIndexMonitor.SetBootIndex(ctx, runtime.QMPPath, deviceID, -1)
+	}); err != nil {
+		return &ControlError{Operation: "configure one-shot media boot", Socket: runtime.QMPPath, Cause: err}
+	}
+	if err := request.BeforeGuestStart(ctx); err != nil {
+		return err
+	}
+	if err := action.Do(ctx, DescribeOperation(OperationResume), func() error {
+		return monitor.Execute(ctx, runtime.QMPPath, "cont")
+	}); err != nil {
+		return &ControlError{Operation: "resume after configuring one-shot media boot", Socket: runtime.QMPPath, Cause: err}
 	}
 	return nil
 }

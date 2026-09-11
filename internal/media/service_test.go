@@ -62,3 +62,49 @@ func TestConfigurePowerBindingDestroysOldPairMedia(t *testing.T) {
 		t.Fatalf("media storage after relationship removal error = %v", err)
 	}
 }
+
+func TestReconcilePreservesActiveUploadAndRemovesInterruptedUpload(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	for _, id := range []string{"bmc", "target"} {
+		if err := store.Add(t.Context(), domain.Machine{ID: id, Name: id, State: domain.MachineStopped}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.ConfigurePowerBinding(t.Context(), "bmc", "target", time.Unix(1, 0)); err != nil {
+		t.Fatal(err)
+	}
+	upload := domain.Volume{ID: "upload", Name: "upload", Type: domain.VolumeTypeMedia,
+		Path: filepath.Join(store.Dir(), "volumes", "upload", "disk.raw"), SizeBytes: 4096,
+		Phase: domain.VolumeCreating, OwnerBMCMachineID: "bmc", OwnerTargetID: "target",
+		ContentSHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", CreatedAt: time.Unix(1, 0)}
+	if err := store.AddVolume(t.Context(), upload); err != nil {
+		t.Fatal(err)
+	}
+	// The vsock broker holds this claim throughout an upload. Reconciliation
+	// must leave its creating record alone until that operation has finished.
+	release, err := store.ClaimMachineOperation(t.Context(), "target")
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := NewService(store)
+	reconcileErr := service.Reconcile(t.Context())
+	saved, resolveErr := store.ResolveVolume(t.Context(), upload.ID)
+	if err := release(); err != nil {
+		t.Fatal(err)
+	}
+	if reconcileErr != nil || resolveErr != nil || saved.Phase != domain.VolumeCreating {
+		t.Fatalf("active upload after reconciliation = %#v, %v, %v", saved, reconcileErr, resolveErr)
+	}
+	// Once no operation owns the unfinished upload, startup recovery removes it.
+	if err := service.Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ResolveVolume(t.Context(), upload.ID); !errors.Is(err, identifier.ErrNotFound) {
+		t.Fatalf("interrupted upload after reconciliation = %v", err)
+	}
+}

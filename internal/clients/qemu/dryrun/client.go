@@ -233,6 +233,15 @@ func (c *Client) Start(ctx context.Context, request qemu.StartRequest) (qemu.Run
 		for _, nic := range request.NICs {
 			backends[nic.NetdevID] = struct{}{}
 		}
+		if request.BootOnceVolumeID != "" {
+			if request.BeforeGuestStart == nil {
+				return qemu.Runtime{}, errors.New("media boot requires a durable execution gate")
+			}
+			if err := request.BeforeGuestStart(ctx); err != nil {
+				return qemu.Runtime{}, err
+			}
+			request.BeforeGuestStart = nil
+		}
 		c.machines[request.ID] = Machine{
 			Request: request, Runtime: runtime, State: qemu.RuntimeRunning,
 			PortForwards: append([]qemu.PortForward(nil), request.PortForwards...),

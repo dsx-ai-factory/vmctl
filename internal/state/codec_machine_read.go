@@ -141,7 +141,7 @@ FROM machine_nics WHERE machine_id = ? ORDER BY ordinal`, machine.ID)
 	volumeRows, err := r.QueryContext(ctx, `SELECT v.id, v.name,
 CASE WHEN media.volume_id IS NULL THEN 'data' ELSE 'media' END,
 v.path, a.read_only, COALESCE(media.bmc_machine_id, ''),
-COALESCE(media.target_machine_id, '')
+COALESCE(media.target_machine_id, ''), COALESCE(media.content_sha256, '')
 FROM machine_volume_attachments a
 JOIN volumes v ON v.id = a.volume_id
 LEFT JOIN media_volumes media ON media.volume_id = v.id
@@ -153,7 +153,7 @@ WHERE a.machine_id = ? ORDER BY a.ordinal`, machine.ID)
 		var attachment domain.VolumeAttachment
 		var readOnly int
 		if err := volumeRows.Scan(&attachment.VolumeID, &attachment.Name, &attachment.Type,
-			&attachment.Path, &readOnly, &attachment.OwnerBMCID, &attachment.OwnerTargetID); err != nil {
+			&attachment.Path, &readOnly, &attachment.OwnerBMCID, &attachment.OwnerTargetID, &attachment.ContentSHA256); err != nil {
 			primary := stateDecodeError(fmt.Errorf("decode volume for machine %q: %w", machine.Name, err))
 			return closeRows(primary, volumeRows)
 		}
@@ -238,6 +238,9 @@ FROM machine_runtime_nics WHERE machine_id = ? ORDER BY ordinal`, machine.ID)
 		return fmt.Errorf("load restart intent for machine %q: %w", machine.Name, err)
 	}
 
+	if err := hydrateMachineMediaBoot(ctx, r, machine); err != nil {
+		return err
+	}
 	var imageProbes, override, probes sql.NullString
 	err = r.QueryRowContext(ctx, `SELECT image_probes_json, probe_override_json, probes_json
 FROM machine_probe_configs WHERE machine_id = ?`, machine.ID).Scan(&imageProbes, &override, &probes)

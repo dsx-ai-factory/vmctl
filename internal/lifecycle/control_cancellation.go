@@ -74,8 +74,11 @@ func (s MachineService) clearRestartIntent(ctx context.Context, machineID string
 			return nil
 		}
 		original := current.State == domain.MachineRunning || current.State == domain.MachineFrozen
-		if original || current.Runtime == nil || current.Runtime.Phase == domain.RuntimePrepared {
-			current.PendingBootOnceNetwork = current.PendingBootOnceNetwork || current.Restart.BootOnceNetwork
+		if original || current.Runtime == nil || current.Runtime.Phase == domain.RuntimePrepared || current.Restart.MediaBoot != nil {
+			if current.PendingMediaBoot == nil && !current.PendingBootOnceNetwork {
+				current.PendingMediaBoot = current.Restart.MediaBoot
+				current.PendingBootOnceNetwork = current.Restart.BootOnceNetwork
+			}
 		}
 		if relinquishShutdown && original && current.Runtime != nil && current.Runtime.Phase == domain.RuntimeCleaning {
 			current.Runtime = cloneRuntime(current.Runtime)

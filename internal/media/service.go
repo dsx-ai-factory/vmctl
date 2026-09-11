@@ -28,6 +28,7 @@ type Store interface {
 	EjectMediaVolume(context.Context, string, string, string) (domain.Volume, error)
 	ListPowerBindings(context.Context) ([]domain.PowerBinding, error)
 	ConfigurePowerBinding(context.Context, string, string, time.Time) error
+	TryClaimMachineOperation(context.Context, string) (func() error, bool, error)
 }
 
 type Service struct {
@@ -107,10 +108,40 @@ func (s Service) Reconcile(ctx context.Context) error {
 		if mediaVolume.Type != domain.VolumeTypeMedia || mediaVolume.Phase == domain.VolumeReady {
 			continue
 		}
-		binding := domain.PowerBinding{BMCMachineID: mediaVolume.OwnerBMCMachineID, TargetMachineID: mediaVolume.OwnerTargetID}
-		if _, err := s.Destroy(ctx, binding, mediaVolume.ID); err != nil {
+		if err := s.reconcileVolume(ctx, mediaVolume); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func (s Service) reconcileVolume(ctx context.Context, volume domain.Volume) (returnErr error) {
+	// Uploads and BMC media mutations hold the target's operation claim.
+	// A creating record is only abandoned when no such operation owns it.
+	release, acquired, err := s.Store.TryClaimMachineOperation(ctx, volume.OwnerTargetID)
+	if err != nil || !acquired {
+		return err
+	}
+	defer func() {
+		if err := release(); err != nil {
+			if returnErr == nil {
+				returnErr = err
+			} else {
+				returnErr = diagnostic.WithRelated(returnErr, err)
+			}
+		}
+	}()
+	volumes, err := s.Store.ListMediaVolumes(ctx, volume.OwnerBMCMachineID, volume.OwnerTargetID)
+	if err != nil {
+		return err
+	}
+	for _, current := range volumes {
+		if current.ID != volume.ID || current.Phase == domain.VolumeReady {
+			continue
+		}
+		binding := domain.PowerBinding{BMCMachineID: current.OwnerBMCMachineID, TargetMachineID: current.OwnerTargetID}
+		_, err := s.Destroy(ctx, binding, current.ID)
+		return err
 	}
 	return nil
 }
