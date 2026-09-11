@@ -430,43 +430,27 @@ func TestPowerBrokerTargetLockAcquisitionObservesCancellation(t *testing.T) {
 	}
 }
 
-type recordingCommandRunner struct {
-	invocation CommandInvocation
-}
-
-func (r *recordingCommandRunner) Run(_ context.Context, invocation CommandInvocation) (int, error) {
-	r.invocation = invocation
-	payload, err := json.Marshal(domain.Machine{ID: "target-id", Name: "target", State: domain.MachineRunning})
-	if err != nil {
-		return 0, err
+func TestServerKeepsPowerExecutorIndependentFromCommandRunner(t *testing.T) {
+	server := NewServer(nil)
+	executor := &recordingPowerExecutor{}
+	server.SetPowerExecutor(executor)
+	server.SetCommandRunner(func(context.Context, CommandInvocation) (int, error) {
+		t.Fatal("BMC request entered the CLI runner")
+		return 1, nil
+	})
+	power := server.Power.(*PowerService)
+	broker := power.Broker.(*PowerBroker)
+	if broker.Executor != executor {
+		t.Fatalf("power executor = %#v, want configured application executor", broker.Executor)
 	}
-	if _, err := invocation.Stdout.Write(payload); err != nil {
-		return 0, err
-	}
-	return 0, nil
-}
-
-func TestPowerCommandExecutorPassesRequestToInProcessRunner(t *testing.T) {
-	runner := &recordingCommandRunner{}
-	config := vmdconfig.Default()
-	config.DatabaseLockTimeout = 47 * time.Second
-	directory := t.TempDir()
-	executor := &PowerCommandExecutor{RunCommand: runner.Run}
-	machine, err := executor.Inspect(t.Context(), directory, "target-id", config)
-	if err != nil {
+	if err := broker.Executor.Apply(t.Context(), "/state", "target-id", "ForceOff", vmdconfig.Default()); err != nil {
 		t.Fatal(err)
 	}
-	if machine.ID != "target-id" {
-		t.Fatalf("machine = %#v, want target-id", machine)
+	if !reflect.DeepEqual(executor.actions, []string{"target-id:ForceOff"}) {
+		t.Fatalf("power actions = %#v", executor.actions)
 	}
-	if runner.invocation.StateDir != directory || runner.invocation.Directory != directory {
-		t.Fatalf("runner directories = state %q, working %q; want %q", runner.invocation.StateDir, runner.invocation.Directory, directory)
-	}
-	if runner.invocation.Configuration != config {
-		t.Fatalf("runner configuration = %#v, want %#v", runner.invocation.Configuration, config)
-	}
-	wantArguments := []string{"--state-dir", directory, "inspect", "target-id"}
-	if strings.Join(runner.invocation.Arguments, "\x00") != strings.Join(wantArguments, "\x00") {
-		t.Fatalf("runner arguments = %#v, want %#v", runner.invocation.Arguments, wantArguments)
+	server.SetCommandRunner(nil)
+	if broker.Executor != executor {
+		t.Fatal("removing the CLI runner removed BMC application operations")
 	}
 }

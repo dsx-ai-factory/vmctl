@@ -64,38 +64,25 @@ func NewServer(stderr io.Writer, configs ...vmdconfig.VMDConfig) *Server {
 	return server
 }
 
-// SetLogFile selects the daemon-owned output used by BMC-triggered commands.
+// SetLogFile selects the daemon-owned output used by command request logging.
 func (s *Server) SetLogFile(file *os.File) {
 	s.LogFile = file
-	power, ok := s.Power.(*PowerService)
-	if !ok {
-		return
-	}
-	broker, ok := power.Broker.(*PowerBroker)
-	if !ok {
-		return
-	}
-	executor, ok := broker.Executor.(*PowerCommandExecutor)
-	if ok {
-		executor.LogFile = file
-	}
 }
 
-// SetCommandRunner installs the in-process command runner used by CLI and BMC
-// requests.
+// SetCommandRunner installs the in-process runner for CLI requests.
 func (s *Server) SetCommandRunner(runner CommandRunner) {
 	s.RunCommand = runner
+}
+
+// SetPowerExecutor binds BMC requests directly to typed application operations.
+func (s *Server) SetPowerExecutor(executor PowerExecutor) {
 	power, ok := s.Power.(*PowerService)
 	if !ok {
 		return
 	}
 	broker, ok := power.Broker.(*PowerBroker)
-	if !ok {
-		return
-	}
-	executor, ok := broker.Executor.(*PowerCommandExecutor)
 	if ok {
-		executor.RunCommand = runner
+		broker.Executor = executor
 	}
 }
 

@@ -226,7 +226,7 @@ binding and invokes only the allowlisted operation. A guest is never given the
 Unix socket, a state path, an arbitrary target selector, QMP, or a general
 daemon command channel.
 
-The BMC listener is independent of the foreground CLI request lane. Its command
+The BMC listener is independent of the foreground CLI request lane. Its power
 and boot-device goroutines enter the same per-machine claim as an ordinary CLI
 request, so conflicting operations are serialized across both lanes rather
 than only inside the BMC broker. Supported reset actions are `On`, `ForceOn`,
@@ -235,6 +235,12 @@ and `ACPowerCycle`. On, shutdown, and force-off requests return target state
 after the semantic operation completes. Restart and power-cycle requests return
 `on` as soon as their restart intent is durably committed; they do not wait for
 QEMU shutdown or replacement launch.
+
+Power inspection and synchronous actions call the typed machine application
+services directly. They share the daemon's state stores, foreground priority,
+request deadlines, and runtime monitoring. Their error causes remain available
+to the broker, while guest responses retain the existing bounded diagnostic
+summaries.
 
 The bounded virsh shim also implements the `dumpxml --inactive` and `define`
 sequence used by `bmc-mock` for Redfish `Pxe` and `UefiHttp` boot overrides. A

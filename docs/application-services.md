@@ -77,6 +77,13 @@ Foreground and daemon execution use the same factory and application
 capabilities. The daemon changes transport and process lifetime, not business
 behavior.
 
+BMC power requests use a scoped application executor for typed machine
+inspection, start, stop, and kill. The executor owns runtime closure, request
+logging and deadlines, foreground priority, and runtime-monitor refresh. It
+returns the original error causes to the broker without rendering them or
+converting machine snapshots through CLI JSON. Restart requests retain their
+durable intent and asynchronous reconciliation path.
+
 `Runtime` groups typed service capabilities by resource. An unavailable
 operation is represented by a nil function. Adapters must turn a missing
 required capability into a structured unavailable diagnostic; they must not
