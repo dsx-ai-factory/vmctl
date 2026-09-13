@@ -229,6 +229,30 @@ chunking determine the actual storage and transfer size for a particular
 build; inspect the resulting manifest rather than treating virtual disk size
 or qcow layer count as OCI blob size or count.
 
+The AMD64 payload build verifies its published x86 boot bundle, then removes
+the duplicate source-tree outputs and the PXE Cargo, sccache, and mkosi package
+caches before capturing the image. The pinned source, ARM installer profiles,
+published boot artifacts, and service registry remain available to child
+images. These savings require rebuilding the payload image and its children;
+cleaning a running VM cannot shrink its immutable parent layers. See the
+[NICo image-size measurements](../docs/nico-image-sizes.md) for the measured
+filesystem reduction and the distinction between logical and allocated bytes.
+
+Both payload architectures also remove the intermediate `nico-buildcontainer`
+repository after the final image/chart push. The finalizer stops the embedded
+registry, runs its existing garbage collector against the same storage in a
+temporary Kubernetes job, then removes the job and restores the registry.
+Shared blobs and untagged manifests referenced by image indexes are retained.
+
+Both dependency architectures enable containerd's `discard_unpacked_layers`
+setting before workload addon setup. Kubernetes can retain unpacked runtime
+snapshots while collecting compressed cache layers. The direct NICo Core
+preload also runs guarded collection, since the CRI setting does not apply to
+`ctr` pulls. Rebuild from `nico-deps` through the payload, control plane, and
+final lab to place the savings in the layers that originally own those bytes.
+The disposable AMD64 experiment passed reboot and pod recreation checks;
+rebuilt allocation and transfer sizes remain unmeasured.
+
 The examples use this default topology:
 
 | Purpose | Address or range |

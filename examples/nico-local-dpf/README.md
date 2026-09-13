@@ -45,7 +45,8 @@ Example programs live under [`src/<binary>/`](src/):
 | `dhcp-relay` | Routed admin/OOB reachability, deterministic host boot leases, and ARM PXE transport for NICo's unchanged iPXE NBP. It does not choose host or DPU installers. |
 | `flint`, `mlxconfig`, `mlxprivhost`, `mlxfwreset` | Strict, stateful BlueField firmware command contracts. |
 | `devlink`, `mlnx-sf`, `mlxdevm`, `hardware-init` | PF/VF/SF inventory, representors, and discovery surfaces missing from virtual hardware. |
-| `host-link` | Transparent host-to-DPU wire, software OVS, jumbo host port, and disabled GRO on `host0`; no tenant routing policy. |
+| `host-link` | Separate PF receive endpoint `hostpf0` into software OVS; preserves the `host0` wire MTU and disables GRO. No tenant routing policy. |
+| `vf-link` | Host VF/DPU representor Ethernet channels over the shared PCI wire; outer 802.1ad tags identify hardware functions, not VPCs. |
 | `hbn-ip` / `platform-detect` | Hardware discovery and platform identity for native HBN. They do not synthesize routes, VRFs, VXLAN configuration, or BGP responses. |
 | `ovs-cni` | Adapt modeled SFs to software OVS and uplink MTU headroom, then call unchanged shipped CNI handlers. |
 | `registry-proxy` | OOB TCP reachability to the real OCI registry. |
@@ -54,6 +55,11 @@ Example programs live under [`src/<binary>/`](src/):
 The DPU image runs native DPF only. Native HBN/NVUE, ifupdown2, and FRR own the
 tenant dataplane; the inherited legacy NVUE service stays disabled. The agent
 uses NICo's generated node-local HBN Service and credential Secret.
+
+The `mlxconfig` shim also handles NPD's MST query when its filename glob reaches
+the host unexpanded through `nsenter`. It resolves exactly one supported modeled
+MST device and reads the NVConfig DPF actually saved; missing devices or invalid
+CPU modes cannot produce a healthy check. The upstream NPD script is unchanged.
 
 HBN mounts the discovery adapters and SF inventory read-only. Its hardware
 adaptation keeps Argo self-healing enabled and uses a resource-version guard
@@ -71,6 +77,11 @@ replicas. The ToR inherits stock FRR from the reusable
 [`library/tor-amd64` / `library/tor-arm64` images](../../library/network/tor/README.md);
 the example's `fabric/` child supplies site BGP and uplink configuration.
 
+FMDS uses the pinned NICo source's unchanged ARM64 Dockerfile and NVIDIA
+distroless runtime. The image builder only stages the compiled binary at the
+upstream Dockerfile's expected path. Its base already supplies BusyBox `ip`
+for metadata policy routing; no replacement runtime or iproute2 layer is needed.
+
 The DPU artifact is a qcow2 OS image with printable software inventory appended
 outside its format-owned clusters before hashing. DPF validates and serves
 that exact object through its ordinary BFB endpoint; the firmware installer
@@ -82,6 +93,32 @@ address/time-bound certificates and signed payloads, and starts discovery.
 It does not redeploy the stack or create Expected Machines. Known lab
 credentials remain unchanged: certificate refresh is for clone portability.
 
+Set `NICO_LOCAL_OVS_CNI_ARTIFACTS` to the directory produced by
+[`cni-image/build-image.sh`](cni-image/README.md) before `prepare.sh` or `run.sh`.
+The control-plane image build publishes this validated CNI into its local
+registry and records the immutable reference. First boot restores that
+selection through `DPFOperatorConfig` before discovery starts; no external
+CNI installer is needed after launch.
+
+The deps image already enables Multus in the management MicroK8s cluster.
+DPF separately installs Multus on DPU workers as they join its tenant cluster.
+The DPU image includes the unchanged loopback-only `99-loopback.conf` from
+[BlueField's release packaging](https://github.com/Mellanox/bf-release/blob/master/src/99-loopback.conf),
+not a standalone Flannel network. Preserve its absent network name: do not
+turn this bootstrap configuration into a usable pod network. DPF installs
+`00-multus.conf`, which takes precedence and delegates primary networking to
+Flannel. Leave `flannelSkipCNIConfigInstallation` at DPF's default (`true`);
+no custom Multus chart or management-cluster readiness wait is needed for
+this image configuration. A build-time wait has no DPU workers to check,
+and zero-desired DaemonSets can report healthy.
+
+Before accepting a fresh E2E, verify that service pods receive their secondary
+interfaces on every DPU, including late-joining nodes. Remaining reference-image
+assumptions to audit are containerd settings/CNI paths and binaries, kubelet
+startup/join behavior, and the OS/runtime version differences (our DPU OS uses
+Ubuntu 26.04; DPF's documented reference uses Ubuntu 24.04). These are not
+claims that those differences are bugs.
+
 Treat image layers like Docker images. Changed parent source requires an
 explicit parent rebuild through `vm image build`, followed by its children;
 building a child does not rebuild its parent. Do not change core cache logic
@@ -89,6 +126,36 @@ to hide stale parents. For example, site-generator changes require rebuilding
 the applicable `library/nico-dpf-amd64` or `library/nico-dpf-arm64` parent before
 the example control-plane child. BMC patch changes retain the fixed `-vm` tag
 and require rebuilding and republishing the corresponding artifacts.
+
+### Published NodePorts
+
+The lab's application endpoints use unique fixed ports in Kubernetes' default
+static NodePort band. Internal controller-owned and LoadBalancer allocations
+remain unchanged: automatic allocation prefers the upper band and falls back
+to the lower band only if the upper band is exhausted. This is allocation
+preference, not an absolute reservation. See the
+[Kubernetes allocation policy](https://kubernetes.io/docs/concepts/services-networking/service/#reserve-nodeport-ranges-to-avoid-collisions).
+
+| Endpoint | Guest NodePort | Forwarded host port |
+|---|---|---|
+| Temporal UI | 30080 | 18088 |
+| Adminer | 30081 | — |
+| Keycloak | 30082 | 18082 |
+| NICo REST API | 30083 | 18388 |
+| NICo UI | 30084 | 18443 |
+| Stable lab BFB registry | 30085 | — (OOB access) |
+
+Temporal and REST use supported Helm values; the NICo UI, Keycloak and stable
+BFB endpoint use the lab's Service manifests. The infrastructure image registry
+retains its existing port 32000. No upstream chart template or controller source
+is changed. The port-map regression runs with
+`bash examples/nico-local-dpf/tests/published-service-readiness/test.sh`.
+
+Changing the BFB endpoint also requires rebuilding the DPU OS (its firmware
+media validator checks the address), then exporting it into the rebuilt lab
+control-plane image. Manually rebuild the changed DPF parent before its lab
+child; child image builds do not automatically rebuild changed parents.
+Previously built images and retained deployments keep their old port map.
 
 ## Default site configuration
 
@@ -104,6 +171,21 @@ configurations; DPF and Argo reconcile the generated workloads.
 | Host PF plus fourteen VF intercepts | `[vmaas_config.bridging.host_representor_intercept_bridging]` with typed `dpf_interface` entries |
 | Flannel's `oob_net0` interface | Its `DPUService` chart values, set during image construction |
 | Packaged OVS CNI | `DPFOperatorConfig.spec.ovsCNI.cni.image` |
+
+HBN's example-only hardware accommodations live in the source-owned
+[`src/hbn-chart/`](src/hbn-chart/README.md), shared with the upstream HBN test
+fixture. The example control-plane build publishes it to the lab registry and
+selects it through NICo's supported chart fields; first boot restores that
+selection before NICo starts. Native HBN images and networking values are
+unchanged. `provision-dpf.sh` checks the resulting chart render instead of
+patching HBN's DaemonSet. Retained deployments require explicit publication,
+site selection and a coordinated NICo restart; local source changes do not
+update an already-running cluster.
+
+The [hardware-consumer chart](src/dpu-hardware-chart/README.md) similarly gives
+native SFC and SR-IOV device-plugin pods the host's modeled sysfs view through
+DPFOperatorConfig chart overrides. This replaces the old one-shot device-plugin
+DaemonSet patch; the image build and first boot select the same artifact.
 
 The intercepts connect `c0pf0` through `br-vpc/phost` and
 `c0pf0vf0`–`c0pf0vf13` through `br-vf0/pvf0`–`br-vf13/pvf13`.
@@ -349,6 +431,16 @@ export NICO_LOCAL_OVS_CNI_IMAGE=$(cat "$NICO_LOCAL_OVS_CNI_ARTIFACTS/cni-cluster
 ./examples/nico-local-dpf/verify-dpf.sh
 ./examples/nico-local-dpf/verify-tenant.sh
 ```
+
+`verify-dpf.sh` requires three DPF `OperationalReady` DPUs, healthy node-problem
+checks, three Ready Kubernetes nodes, and a fully available OVS CNI rollout of
+the selected immutable image. These must remain healthy across a 30-second
+observation window; a changed boot ID or unhealthy poll restarts that window.
+`NICO_LOCAL_DPF_WAIT_SECONDS` bounds this gate (default 900 seconds), and
+`NICO_LOCAL_DPF_STABLE_SECONDS` sets the observation window (default 30).
+On timeout it records DPF/node/DaemonSet status, events, and current/previous
+OVS pod logs. Individual Kubernetes requests are bounded too. It does not repair
+the deployment or treat a reboot as evidence that the services will recover.
 
 [`run.sh`](run.sh) combines preparation through tenant configuration.
 [`test.sh`](test.sh) additionally runs focused regressions, firmware/service

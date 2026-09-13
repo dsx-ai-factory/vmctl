@@ -18,7 +18,7 @@ func TestRunBuildsOnlyTransparentHostLink(t *testing.T) {
 		return nil
 	}
 	marked := false
-	if err := run(runner, func() error { marked = true; return nil }); err != nil {
+	if err := run(runner, func() error { marked = true; return nil }, func() error { return nil }); err != nil {
 		t.Fatalf("run() error = %v", err)
 	}
 	want := []command{
@@ -30,11 +30,10 @@ func TestRunBuildsOnlyTransparentHostLink(t *testing.T) {
 		{name: "ovs-vsctl", args: []string{"--if-exists", "set", "bridge", "br-hbn", "datapath_type=netdev"}},
 		{name: "ovs-vsctl", args: []string{"set-fail-mode", "br-vpc", "standalone"}},
 		{name: "ovs-vsctl", args: []string{"set", "bridge", "br-vpc", "stp_enable=false"}},
-		{name: "ovs-vsctl", args: []string{"--may-exist", "add-port", "br-vpc", "host0"}},
-		{name: "ovs-vsctl", args: []string{"set", "interface", "host0", "mtu_request=9000"}},
+		{name: "ovs-vsctl", args: []string{"--if-exists", "del-port", "br-vpc", "host0", "--", "--may-exist", "add-port", "br-vpc", "hostpf0"}},
 		{name: "ovs-ofctl", args: []string{"-O", "OpenFlow13", "del-flows", "br-vpc"}},
 		{name: "ovs-ofctl", args: []string{"-O", "OpenFlow13", "add-flow", "br-vpc", "priority=0,actions=NORMAL"}},
-		{name: "ip", args: []string{"link", "set", "dev", "host0", "up"}},
+		{name: "ip", args: []string{"link", "set", "dev", "host0", "promisc", "on", "up"}},
 		{name: "ip", args: []string{"link", "set", "dev", "br-vpc", "up"}},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -56,7 +55,7 @@ func TestRunReturnsCommandFailureWithoutMarkingReady(t *testing.T) {
 	}, func() error {
 		marked = true
 		return nil
-	})
+	}, func() error { return nil })
 	if !errors.Is(err, want) {
 		t.Fatalf("run() error = %v, want wrapped %v", err, want)
 	}
@@ -75,7 +74,7 @@ func TestRunGROFailureStopsBeforeOVSAndReadiness(t *testing.T) {
 			return want
 		}
 		return nil
-	}, func() error { marked = true; return nil })
+	}, func() error { marked = true; return nil }, func() error { t.Fatal("PF configured after offload failure"); return nil })
 	if !errors.Is(err, want) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) {
 		t.Fatalf("run() error = %v, want classified and wrapped %v", err, want)
 	}
@@ -91,7 +90,7 @@ func TestRunGROFailureStopsBeforeOVSAndReadiness(t *testing.T) {
 
 func TestRunReturnsReadyMarkerFailure(t *testing.T) {
 	want := errors.New("read-only runtime directory")
-	err := run(func(string, ...string) error { return nil }, func() error { return want })
+	err := run(func(string, ...string) error { return nil }, func() error { return want }, func() error { return nil })
 	if !errors.Is(err, want) {
 		t.Fatalf("run() error = %v, want wrapped %v", err, want)
 	}

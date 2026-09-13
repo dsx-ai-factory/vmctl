@@ -2,8 +2,16 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
-[[ $# == 1 ]] || { echo 'usage: configure-ovs-cni.sh REGISTRY/IMAGE@sha256:DIGEST' >&2; exit 2; }
-image=$1
+[[ $# -le 1 ]] || { echo 'usage: configure-ovs-cni.sh [REGISTRY/IMAGE@sha256:DIGEST]' >&2; exit 2; }
+if [[ $# == 1 ]]; then
+  image=$1
+else
+  image_file=${NICO_LOCAL_OVS_CNI_IMAGE_FILE:-/usr/share/nico-local/ovs-cni/cni-cluster.ref}
+  [[ -s $image_file ]] || {
+    echo "image-built OVS CNI reference is missing: $image_file" >&2; exit 1;
+  }
+  image=$(<"$image_file")
+fi
 [[ $image =~ ^[a-zA-Z0-9._:/-]+/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$ ]] || {
   echo 'OVS CNI image must be a registry-qualified immutable SHA256 reference' >&2
   exit 2

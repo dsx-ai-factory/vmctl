@@ -33,6 +33,8 @@ variable "nico_local_devlink_binary" { type = string }
 variable "nico_local_firmware_media_binary" { type = string }
 variable "nico_local_hardware_init_binary" { type = string }
 variable "nico_local_host_link_binary" { type = string }
+variable "nico_local_vf_link_binary" { type = string }
+variable "nico_local_ovsdb_proxy_binary" { type = string }
 variable "nico_local_mlxconfig_binary" { type = string }
 variable "nico_local_mlxdevm_binary" { type = string }
 variable "nico_local_mlxfwreset_binary" { type = string }
@@ -204,6 +206,8 @@ build {
       # systemd reads its EnvironmentFile, not this shell's local variables.
       # Publish the SMBIOS serial before hardware-init models the PCI VPD.
       append_environment DPU_SERIAL "$DPU_SERIAL"
+      # Cloud-init may just have written hardware service drop-ins.
+      systemctl daemon-reload
       systemctl restart nico-local-hardware-init.service
       # p0 is a transparent wire to HBN's p0_if SF, not a host VTEP.
       # Native HBN/FRR own loopbacks, BGP, routing, and VXLAN encapsulation.
@@ -366,6 +370,11 @@ build {
   }
 
   provisioner "file" {
+    source      = "00-vm-nico-pf.network"
+    destination = "/tmp/00-vm-nico-pf.network"
+  }
+
+  provisioner "file" {
     source      = "install-kubernetes.sh"
     destination = "/tmp/install-nico-local-kubernetes"
   }
@@ -373,11 +382,6 @@ build {
   provisioner "file" {
     source      = "install-doca-openvswitch.sh"
     destination = "/tmp/install-nico-local-doca-openvswitch"
-  }
-
-  provisioner "file" {
-    source      = "10-flannel.conflist"
-    destination = "/tmp/10-flannel.conflist"
   }
 
   provisioner "file" {
@@ -408,6 +412,22 @@ build {
   provisioner "file" {
     source      = var.nico_local_host_link_binary
     destination = "/tmp/nico-local-host-link"
+  }
+  provisioner "file" {
+    source      = var.nico_local_vf_link_binary
+    destination = "/tmp/nico-local-vf-link"
+  }
+  provisioner "file" {
+    source      = "nico-local-vf-link@.service"
+    destination = "/tmp/nico-local-vf-link@.service"
+  }
+  provisioner "file" {
+    source      = var.nico_local_ovsdb_proxy_binary
+    destination = "/tmp/nico-local-ovsdb-proxy"
+  }
+  provisioner "file" {
+    source      = "nico-local-ovsdb-proxy.service"
+    destination = "/tmp/nico-local-ovsdb-proxy.service"
   }
 
   provisioner "file" {
@@ -470,6 +490,11 @@ build {
     destination = "/tmp/nico-local-dpf.tmpfiles.conf"
   }
 
+  provisioner "file" {
+    source      = "99-loopback.conf"
+    destination = "/tmp/99-loopback.conf"
+  }
+
   provisioner "shell" {
     inline = [
       "sudo cloud-init status --wait",
@@ -479,6 +504,7 @@ build {
       "sudo install -d -m 0755 /usr/local/libexec /usr/local/sbin /opt/mellanox/iproute2/sbin /etc/vm /opt/forge /data /var/lib/hbn /etc/systemd/network/10-netplan-runtime.network.d",
       "sudo install -m 0644 /tmp/nico-local-defaults /etc/vm/nico-local-defaults",
       "sudo install -m 0644 /tmp/00-vm-nico-host.network /etc/systemd/network/00-vm-nico-host.network",
+      "sudo install -m 0644 /tmp/00-vm-nico-pf.network /etc/systemd/network/00-vm-nico-pf.network",
       "sudo install -m 0755 /tmp/vm-first-boot /usr/local/libexec/vm-first-boot",
       "sudo install -m 0644 /tmp/vm-interface-discovery /usr/local/libexec/vm-interface-discovery",
       "sudo install -m 0644 /tmp/vm-machine-interface-id /usr/local/libexec/vm-machine-interface-id",
@@ -488,8 +514,12 @@ build {
       "sudo NICO_LOCAL_KUBERNETES_MINOR=v1.34 /tmp/install-nico-local-kubernetes",
       "sudo chmod 0755 /tmp/install-nico-local-doca-openvswitch",
       "sudo /tmp/install-nico-local-doca-openvswitch",
+      # Match bf-release's loopback-only bootstrap. DPF's 00-multus.conf
+      # takes precedence and owns the primary network with its Flannel delegate.
+      # Source: https://github.com/Mellanox/bf-release/blob/master/src/99-loopback.conf
+      "sudo test -x /opt/cni/bin/loopback",
       "sudo install -d -m 0755 /etc/cni/net.d",
-      "sudo install -m 0644 /tmp/10-flannel.conflist /etc/cni/net.d/10-flannel.conflist",
+      "sudo install -m 0644 /tmp/99-loopback.conf /etc/cni/net.d/99-loopback.conf",
       "sudo install -m 0644 /tmp/nico-local-dpf.modules.conf /etc/modules-load.d/nico-local-dpf.conf",
       "sudo install -m 0644 /tmp/nico-local-dpf.tmpfiles.conf /etc/tmpfiles.d/nico-local-dpf.conf",
       "sudo install -m 0755 /tmp/nico-local-dpf-media-seed /usr/local/libexec/nico-local-dpf-media-seed",
@@ -497,6 +527,10 @@ build {
       "sudo install -m 0755 /tmp/nico-local-devlink /usr/local/sbin/devlink",
       "sudo install -m 0755 /tmp/nico-local-hardware-init /usr/local/libexec/nico-local-hardware-init",
       "sudo install -m 0755 /tmp/nico-local-host-link /usr/local/libexec/nico-local-host-link",
+      "sudo install -m 0755 /tmp/nico-local-vf-link /usr/local/libexec/nico-local-vf-link",
+      "sudo install -m 0644 /tmp/nico-local-vf-link@.service /etc/systemd/system/nico-local-vf-link@.service",
+      "sudo install -m 0755 /tmp/nico-local-ovsdb-proxy /usr/local/libexec/nico-local-ovsdb-proxy",
+      "sudo install -m 0644 /tmp/nico-local-ovsdb-proxy.service /etc/systemd/system/nico-local-ovsdb-proxy.service",
       "sudo install -m 0755 /tmp/nico-local-mlxconfig /usr/local/sbin/mlxconfig",
       "sudo install -m 0755 /tmp/nico-local-mlxdevm /opt/mellanox/iproute2/sbin/mlxdevm",
       "sudo install -m 0755 /tmp/nico-local-mlxfwreset /usr/local/sbin/mlxfwreset",
@@ -510,6 +544,7 @@ build {
       "sudo install -m 0644 /tmp/01-nico-local-debug.conf /etc/ssh/sshd_config.d/01-nico-local-debug.conf",
       "sudo usermod --password '$6$nico-local$xo3fngUjtfH1By4rOXECl3eVlIFd49XBnm.Qc7C8RsVgshrKLJLFwbfttzDR7Pf.sj/3oDG8c0msYdILHp/a/0' vm",
       "sudo systemctl enable nico-local-hardware-init.service",
+      "sudo systemctl enable nico-local-ovsdb-proxy.service",
       "sudo systemctl enable nico-local-dpf-media-seed.service",
       "sudo install -m 0755 /tmp/configure-nico-local-kubelet-node-ip /usr/local/libexec/nico-local-configure-kubelet-node-ip",
       "sudo install -m 0644 /tmp/10-nico-local-runtime-dns.conf /etc/systemd/network/10-netplan-runtime.network.d/10-nico-local-dns.conf",

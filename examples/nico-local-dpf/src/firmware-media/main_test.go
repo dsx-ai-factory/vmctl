@@ -30,7 +30,7 @@ func TestExtractBFCfgFromBootableMedium(t *testing.T) {
 	if err := installermedia.CreateTemplate(input, template); err != nil {
 		t.Fatal(err)
 	}
-	request := installermedia.Request{Version: 1, ID: strings.Repeat("a", 32), BFBURL: "http://192.168.50.250:32662/bfb/nico.bfb",
+	request := installermedia.Request{Version: 1, ID: strings.Repeat("a", 32), BFBURL: "http://192.168.50.250:30085/bfb/nico.bfb",
 		BFCfg: dpfHeader + "\nnetwork:\n  config: disabled\nEOF\n" + userHeader + "\n#cloud-config\nwrite_files: []\nEOF\n"}
 	if err := installermedia.Prepare(template, device, request); err != nil {
 		t.Fatal(err)

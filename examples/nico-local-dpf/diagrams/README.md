@@ -60,7 +60,7 @@ telemetry processes are omitted from the overview.
 | Installed OS, first boot, package installation | [DPU image](../dpu/Image.pkr.hcl), [Kubernetes installation](../dpu/install-kubernetes.sh), [DOCA OVS packages](../dpu/install-doca-openvswitch.sh) |
 | Seed, Scout, hardware setup | [Media service](../dpu/nico-local-dpf-media-seed.service), [Scout runner](../dpu/run-scout.sh), [hardware service](../dpu/nico-local-hardware-init.service) |
 | Native agent and HBN service routing | [Provisioning](../provision-dpf.sh), [agent environment](../dpu/native-agent-env.jq) |
-| HBN process/container adaptations | [HBN template](../dpu/native-hbn-template.jq), [supervisor preparation](../dpu/configure-hbn-supervisor.sh), [discovery adapter](../src/hbn-ip/main.go) |
+| HBN process/container adaptations | [HBN chart](../src/hbn-chart/), [supervisor preparation](../src/hbn-chart/files/configure-supervisor.sh), [discovery adapter](../src/hbn-ip/main.go) |
 | CNI process versus code layers | [Linked CNI entry point](../src/ovs-cni/linked.go), [CNI packaging](../cni-image/README.md) |
 | Software forwarding and hardware ownership | [Host link](../src/host-link/main.go), [flavor OVS script](../../../library/nico/lab/configure-static-dpf.sh), [ownership model](../README.md#ownership-model) |
 | Native services and FMDS ports | [Site configuration generator](../../../library/nico/control-plane/prepare-core-values.py) |

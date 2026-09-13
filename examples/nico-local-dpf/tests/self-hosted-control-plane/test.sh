@@ -12,6 +12,7 @@ control_plane=$repo_root/library/nico/control-plane
 stack=$example_dir/vm.yaml
 
 python3 "$test_dir/test-site-config.py"
+bash "$example_dir/tests/published-service-readiness/test.sh"
 bash "$example_dir/tests/dpu-image/test.sh"
 
 section() {

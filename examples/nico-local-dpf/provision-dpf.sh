@@ -281,9 +281,10 @@ configure_virtual_host_interface() {
   return 1
 }
 
-configure_hbn_host_namespace() {
-  # Configuration changes create a new DPUService revision. Select its actual
-  # dual-uplink chart render, not an old DaemonSet still draining during rollout.
+wait_for_hbn_hardware() {
+  # NICo/DPF/Argo own the entire render, including the source-owned lab chart.
+  # Never repair a Pod or DaemonSet after creation (including in upstream tests).
+  local daemonsets daemonset_json daemonset
   daemonset_json=
   for _attempt in {1..300}; do
     daemonsets=$(dpu_kube get daemonsets -l app.kubernetes.io/name=hbn \
@@ -296,94 +297,35 @@ configure_hbn_host_namespace() {
     sleep 1
   done
   [[ -n "$daemonset_json" ]] || {
-    echo "timed out waiting for the native dual-uplink HBN render" >&2
+    echo "timed out waiting for the dual-uplink HBN chart render" >&2
     return 1
   }
+  if ! jq -e -f "$example_dir/dpu/hbn-hardware-ready.jq" <<<"$daemonset_json" >/dev/null; then
+    echo "HBN was rendered without the example hardware chart" >&2
+    echo "  hint: publish src/hbn-chart, select it in NICo site configuration, then restart NICo; do not patch the DaemonSet" >&2
+    return 1
+  fi
   daemonset=$(jq -er '.metadata.name' <<<"$daemonset_json")
-  resource_version=$(jq -er '.metadata.resourceVersion' <<<"$daemonset_json")
-
-  hbn_image=$(printf '%s' "$daemonset_json" |
-    jq -er '.spec.template.spec.containers[] | select(.name == "doca-hbn") | .image')
-  hbn_supervisor_config=$(cat -- "$example_dir/dpu/configure-hbn-supervisor.sh")
-  dpu_kube create configmap nico-local-hbn-supervisor -n "$namespace" \
-    --from-literal="configure.sh=$hbn_supervisor_config" \
-    --dry-run=client -o yaml | dpu_kube apply -f - >/dev/null
-  cleanup_container=$(jq -cn --arg image "$hbn_image" '{
-      name:"nico-local-hbn-supervisor",image:$image,
-      command:["/bin/sh","-ec",
-        "cp /etc/supervisor/supervisord.conf /prepared/supervisord.conf; sh /configuration/configure.sh /prepared/supervisord.conf; chroot /host /usr/bin/ovs-vsctl set interface p0 mtu_request=9216 -- set interface p1 mtu_request=9216"],
-      volumeMounts:[
-        {name:"nico-local-hbn-supervisor",mountPath:"/prepared"},
-        {name:"nico-local-hbn-supervisor-script",mountPath:"/configuration",readOnly:true},
-        {name:"host",mountPath:"/host"}
-      ]
-    }')
-  template=$(printf '%s' "$daemonset_json" | jq -c \
-    --argjson cleanup "$cleanup_container" '
-    .spec.template |
-    .spec.hostPID = true |
-    .spec.volumes = (((.spec.volumes // []) |
-      map(select(.name != "nico-local-hbn-supervisor" and
-        .name != "nico-local-hbn-supervisor-script"))) + [
-      {name:"nico-local-hbn-supervisor",emptyDir:{}},
-      {name:"nico-local-hbn-supervisor-script",
-        configMap:{name:"nico-local-hbn-supervisor"}}
-    ]) |
-    .spec.containers |= map(
-      if .name == "doca-hbn" then
-        .volumeMounts = (((.volumeMounts // []) |
-          map(select(.name != "nico-local-hbn-supervisor"))) + [{
-          name:"nico-local-hbn-supervisor",
-          mountPath:"/etc/supervisor/supervisord.conf",
-          subPath:"supervisord.conf",readOnly:true
-        }])
-      else . end
-    ) |
-    (.spec.initContainers // [] |
-      map(select(.name != "nico-local-hbn-supervisor"))) as $existing |
-    .spec.initContainers = (
-      reduce $existing[] as $container ([];
-        if $container.name == "hbn-sidecar" then
-          . + [$cleanup, $container]
-        else
-          . + [$container]
-        end) |
-      if any(.[]; .name == "nico-local-hbn-supervisor") then .
-      else . + [$cleanup] end
-    )
-  ' | jq -ce -f "$example_dir/dpu/native-hbn-template.jq")
-  # Argo owns the chart fields. Add only the modeled-hardware mounts, probes,
-  # and preparation container; do not replace a snapshot of its pod template
-  # or disable self-healing. ResourceVersion rejects a concurrent chart update.
-  hardware_spec=$(jq -ce -f "$example_dir/dpu/native-hbn-hardware-patch.jq" <<<"$template")
-  patch=$(jq -cn --arg version "$resource_version" --argjson hardware "$hardware_spec" '
-    {metadata:{resourceVersion:$version},spec:{template:{spec:$hardware}}}')
-  dpu_kube patch "daemonset/$daemonset" -n "$namespace" --type=strategic \
-    --field-manager=nico-local-hardware \
-    -p "$patch" >/dev/null
   dpu_kube rollout status "daemonset/$daemonset" -n "$namespace" \
     --timeout=10m >/dev/null
 }
 
-configure_virtual_hardware_consumers() {
-  daemonset=kube-sriov-device-plugin
-  for _attempt in {1..300}; do
-    if dpu_kube get "daemonset/$daemonset" -n "$namespace" >/dev/null 2>&1; then
-      break
+wait_for_virtual_hardware_consumers() {
+  local component daemonset document
+  for component in sriov-device-plugin sfc-controller-node; do
+    daemonset=$(wait_for_dpu_daemonset "name=$component" "$component")
+    document=$(dpu_kube get "daemonset/$daemonset" -n "$namespace" -o json)
+    if ! jq -e '.spec.template.spec |
+        any(.volumes[]; .name == "nico-host-sys" and .hostPath.path == "/sys") and
+        any(.containers[].volumeMounts[]; .name == "nico-host-sys" and
+          .mountPath == "/sys" and .readOnly == true and .mountPropagation == "HostToContainer")
+      ' <<<"$document" >/dev/null; then
+      echo "$component is missing its chart-owned modeled sysfs mount" >&2
+      echo "  hint: select src/dpu-hardware-chart through DPFOperatorConfig; do not patch the DaemonSet" >&2
+      return 1
     fi
-    sleep 1
+    dpu_kube rollout status "daemonset/$daemonset" -n "$namespace" --timeout=5m >/dev/null
   done
-  dpu_kube get "daemonset/$daemonset" -n "$namespace" >/dev/null 2>&1 || {
-    echo "timed out waiting for DPF SR-IOV device plugin" >&2
-    return 1
-  }
-
-  # Privileged containers receive a fresh kernel sysfs mount. Real BlueField
-  # devices are visible there, but the lab's example-owned bind-mounted sysfs
-  # model is not. Expose the DPU host view only to the real DPF device plugin.
-  dpu_kube patch "daemonset/$daemonset" -n "$namespace" --type=strategic -p \
-    '{"spec":{"template":{"spec":{"containers":[{"name":"kube-sriovdp","volumeMounts":[{"name":"host-sys","mountPath":"/sys","mountPropagation":"HostToContainer"}]}],"volumes":[{"name":"host-sys","hostPath":{"path":"/sys","type":"Directory"}}]}}}}' \
-    >/dev/null
 }
 
 wait_for_object_name() {
@@ -440,12 +382,12 @@ verify_runtime_cluster_artifacts
 ensure_multus_crd
 configure_flannel_interface
 configure_virtual_network_attachments
-configure_virtual_hardware_consumers
+wait_for_virtual_hardware_consumers
 VM_BIN="$VM_BIN" bash "$example_dir/configure-dpf-topology.sh"
 # The modeled CNI uplinks supply requested MTU + 50 bytes of IPv4 VXLAN
 # headroom. Keep NICo's service-chain MTUs authoritative across recreation.
 configure_virtual_host_interface
-configure_hbn_host_namespace
+wait_for_hbn_hardware
 configure_dpu_agent_networking
 
 declare -a dpu_names

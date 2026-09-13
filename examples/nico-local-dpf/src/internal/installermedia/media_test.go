@@ -28,7 +28,7 @@ func fixtureEFI(t *testing.T) []byte {
 
 func fixtureRequest() Request {
 	return Request{Version: 1, ID: strings.Repeat("a", 32),
-		BFBURL: "http://192.168.50.250:32662/bfb/selected.bfb",
+		BFBURL: "http://192.168.50.250:30085/bfb/selected.bfb",
 		BFCfg:  "# exact input\ncat << \\EOF > /mnt/etc/cloud/cloud.cfg.d/dpf.cfg\nnetwork:\n  config: disabled\nEOF\ncat << \\EOF > /mnt/var/lib/cloud/seed/nocloud-net/user-data\n#cloud-config\nwrite_files: []\nEOF\n",
 	}
 }

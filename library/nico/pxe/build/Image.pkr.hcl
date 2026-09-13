@@ -165,6 +165,11 @@ build {
     destination = "/tmp/vm-nico-install-prerequisites"
   }
 
+  provisioner "file" {
+    source      = "../../control-plane/record-network-state.sh"
+    destination = "/tmp/vm-nico-record-network-state"
+  }
+
   provisioner "shell" {
     execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
     script          = "../../control-plane/provision.sh"

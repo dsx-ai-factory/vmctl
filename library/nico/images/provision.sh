@@ -163,6 +163,11 @@ NICO_DPU_AGENT_BUILD_IMAGE="$registry/forge-dpu-agent:$NICO_IMAGE_TAG" \
 NICO_DPF_BUILD_REGISTRY="$registry" \
 NICO_DPF_BUILD_IMAGE_TAG="$NICO_IMAGE_TAG" \
   /usr/local/libexec/nico-build-dpf-services "$source_dir"
+# Fail the image build if FMDS cannot run its metadata-routing dependency.
+# Node or pod readiness cannot detect a missing executable in this payload.
+docker run --rm --pull=always --network none --cap-drop=ALL --entrypoint /busybox/sh \
+  "$registry/carbide-fmds:$NICO_IMAGE_TAG" \
+  -ec 'test -s "$(command -v ip)"; ip rule show >/dev/null; ip route show table 100 >/dev/null'
 docker buildx build --platform "linux/$image_arch" --push \
   --tag "$registry/nico-unbound:$NICO_IMAGE_TAG" \
   - < /tmp/nico-unbound.Dockerfile

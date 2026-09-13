@@ -7,6 +7,7 @@ set -euo pipefail
 test_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo_root=$(cd -- "$test_dir/../../../.." && pwd)
 check_services=$repo_root/library/nico/lab/check-published-services.sh
+python3 "$test_dir/test-port-map.py"
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
 
@@ -24,9 +25,9 @@ test "$1" = get
 test "$2" = services
 test "$3" = -n
 case "$4" in
-  nico-system) printf '30443\n' ;;
-  nico-rest) printf '30388\n30082\n' ;;
-  temporal) printf '30233\n' ;;
+  nico-system) printf '30084\n' ;;
+  nico-rest) printf '30083\n30082\n' ;;
+  temporal) printf '30080\n' ;;
   *) exit 2 ;;
 esac
 EOF
@@ -43,15 +44,15 @@ for argument in "$@"; do
   url=$argument
 done
 case "$url" in
-  https://127.0.0.1:30443/admin/)
+  https://127.0.0.1:30084/admin/)
     if [ "$attempts" -lt 3 ]; then
       exit 7
     fi
     printf 401
     ;;
-  http://127.0.0.1:30388/*) printf 401 ;;
+  http://127.0.0.1:30083/*) printf 401 ;;
   http://127.0.0.1:30082/*) printf 200 ;;
-  http://127.0.0.1:30233/) printf 200 ;;
+  http://127.0.0.1:30080/) printf 200 ;;
   *) exit 2 ;;
 esac
 EOF

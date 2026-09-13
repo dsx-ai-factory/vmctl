@@ -24,15 +24,17 @@ import (
 	"time"
 
 	"github.com/nvidia-dev/vmctl/examples/nico-local-dpf/src/internal/installermedia"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 )
 
 const (
-	provisioningMagic = "NICO-DPF-PROVISION/1"
-	bfbURLPrefix      = "BFB-URL: "
-	dpfBFBRegistry    = "192.168.50.250:32662"
-	dpfHeader         = `cat << \EOF > /mnt/etc/cloud/cloud.cfg.d/dpf.cfg`
-	userHeader        = `cat << \EOF > /mnt/var/lib/cloud/seed/nocloud-net/user-data`
-	maxMediaBytes     = 128 * 1024
+	provisioningMagic   = "NICO-DPF-PROVISION/1"
+	bfbURLPrefix        = "BFB-URL: "
+	dpfBFBRegistry      = "192.168.50.250:30085"
+	dpfHeader           = `cat << \EOF > /mnt/etc/cloud/cloud.cfg.d/dpf.cfg`
+	userHeader          = `cat << \EOF > /mnt/var/lib/cloud/seed/nocloud-net/user-data`
+	maxMediaBytes       = 128 * 1024
+	imageCommandTimeout = 5 * time.Minute
 )
 
 type configuration struct {
@@ -275,12 +277,19 @@ func safeRelativePath(path string) bool {
 }
 
 func install(ctx context.Context, target string, request provisionRequest, runner commandRunner) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("start DPF-selected BFB installation: %w", err)
+	}
 	if request.requestID == "" {
 		return errors.New("installation requires identified bootable media")
 	}
 	completed, err := installermedia.Installed(target, request.requestID)
 	if err != nil {
-		return err
+		var pathErr *os.PathError
+		if !errors.Is(err, installermedia.ErrIncompleteInstallation) || errors.As(err, &pathErr) || errors.Is(err, syscall.EIO) {
+			return err
+		}
+		log.Printf("warning: cannot verify previous installation; rewriting the requested BFB: %v", err)
 	}
 	if completed {
 		log.Printf("installation request %s already completed; returning to normal boot", request.requestID)
@@ -288,12 +297,16 @@ func install(ctx context.Context, target string, request provisionRequest, runne
 	}
 	for attempt := 1; attempt <= 3; attempt++ {
 		log.Printf("streaming DPF-selected BFB %s to %s (attempt %d/3)", request.bfbURL, target, attempt)
-		convertErr := runner(ctx, "qemu-img", "convert", "-p", "-f", "qcow2", "-O", "raw", "-S", "0", request.bfbURL, target)
+		// Keep one reader in the old installer QEMU's HTTP backend. Parallel
+		// completions can strand I/O (upstream QEMU fix 6f7b0a23a6ea). This is a
+		// transport workaround, not a different image or boot-selection path.
+		convertErr := runImageCommand(ctx, runner, "convert", "-p", "-m", "1", "-f", "qcow2", "-O", "raw", "-S", "0", request.bfbURL, target)
 		if convertErr == nil {
 			if err := runner(ctx, "sync"); err != nil {
 				return err
 			}
-			compareErr := runner(ctx, "qemu-img", "compare", "-f", "qcow2", "-F", "raw", request.bfbURL, target)
+			log.Printf("verifying DPF-selected BFB on %s (attempt %d/3)", target, attempt)
+			compareErr := runImageCommand(ctx, runner, "compare", "-f", "qcow2", "-F", "raw", request.bfbURL, target)
 			if compareErr == nil {
 				for _, command := range []struct {
 					name string
@@ -315,9 +328,13 @@ func install(ctx context.Context, target string, request provisionRequest, runne
 			}
 			convertErr = compareErr
 		}
+		if ctx.Err() != nil {
+			return fmt.Errorf("DPF-selected BFB installation canceled: %w", errors.Join(ctx.Err(), convertErr))
+		}
 		if attempt == 3 {
 			return fmt.Errorf("install and verify DPF-selected BFB after 3 attempts: %w", convertErr)
 		}
+		log.Printf("warning: BFB installation attempt %d/3 failed; retrying in %s: %v", attempt, time.Duration(attempt*5)*time.Second, convertErr)
 		delay := time.NewTimer(time.Duration(attempt*5) * time.Second)
 		select {
 		case <-ctx.Done():
@@ -329,12 +346,37 @@ func install(ctx context.Context, target string, request provisionRequest, runne
 	return errors.New("unreachable DPF firmware installation state")
 }
 
+// Bound the whole subprocess, not just individual HTTP requests: a curl
+// completion-loop stall can outlive curl's own transfer timeout. Run must reap
+// the canceled child before returning so two attempts never write concurrently.
+func runImageCommand(ctx context.Context, runner commandRunner, operation string, arguments ...string) error {
+	commandCtx, cancel := context.WithTimeout(ctx, imageCommandTimeout)
+	defer cancel()
+	err := runner(commandCtx, "qemu-img", append([]string{operation}, arguments...)...)
+	if commandCtx.Err() != nil {
+		code, summary := diagnostic.CodeUnavailable, "BFB image operation canceled"
+		if errors.Is(commandCtx.Err(), context.DeadlineExceeded) {
+			code, summary = diagnostic.CodeTimeout, "BFB image operation timed out"
+		}
+		return &diagnostic.Error{
+			Code: code, Summary: summary,
+			Fields: []diagnostic.Field{{Label: "operation", Value: operation}, {Label: "time limit", Value: imageCommandTimeout.String()}},
+			Cause:  errors.Join(commandCtx.Err(), err),
+		}
+	}
+	return err
+}
+
 func executeCommand(ctx context.Context, name string, arguments ...string) error {
 	command := exec.CommandContext(ctx, name, arguments...)
 	command.Stdout = os.Stdout
 	command.Stderr = os.Stderr
 	if err := command.Run(); err != nil {
-		return fmt.Errorf("run %s: %w", name, err)
+		return &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "Installer command failed",
+			Fields: []diagnostic.Field{{Label: "command", Value: name}},
+			Cause:  errors.Join(ctx.Err(), err),
+		}
 	}
 	return nil
 }

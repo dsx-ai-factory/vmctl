@@ -27,6 +27,7 @@ sh "$test_dir/test-enable-bootstrap-token-auth.sh"
 sh "$test_dir/test-preload-core-image.sh"
 sh "$test_dir/test-prepare-api-chart.sh"
 sh "$test_dir/test-prepare-prereqs-values.sh"
+bash "$test_dir/test-network-diagnostics.sh"
 
 startup_test_dir=$(mktemp -d)
 trap 'rm -rf -- "$startup_test_dir"' EXIT

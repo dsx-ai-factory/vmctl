@@ -22,5 +22,15 @@ assert name < "10-netplan-runtime.network"
 recipe = (directory / "Image.pkr.hcl").read_text()
 assert f'source      = "{name}"' in recipe
 assert f'sudo install -m 0644 /tmp/{name} /etc/systemd/network/{name}' in recipe
+pf_name = "00-vm-nico-pf.network"
+pf = configparser.ConfigParser()
+with (directory / pf_name).open() as stream:
+    pf.read_file(stream)
+assert pf["Match"]["Name"].split() == ["hostpf0", "pfl0"]
+for key in ("DHCP", "LinkLocalAddressing", "IPv6AcceptRA"):
+    assert pf["Network"][key] == "no", key
+assert "MTUBytes" not in pf["Link"]  # the hardware shim owns frame capacity
+assert f'source      = "{pf_name}"' in recipe
+assert f'sudo install -m 0644 /tmp/{pf_name} /etc/systemd/network/{pf_name}' in recipe
 PY
 echo 'DPU host-facing wire has no DHCP client or L3 address; native service pods own tenant networking.'

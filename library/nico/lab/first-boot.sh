@@ -14,6 +14,9 @@ configure_topology=${VM_NICO_CONFIGURE_TOPOLOGY_COMMAND:-/usr/local/libexec/vm-n
 deps_first_boot=${VM_NICO_DEPS_FIRST_BOOT_COMMAND:-/usr/local/libexec/vm-nico-deps-first-boot}
 refresh_certificates=${VM_NICO_REFRESH_CERTIFICATES_COMMAND:-/usr/local/libexec/vm-nico-refresh-certificates}
 configure_dpf_bfb=${NICO_LOCAL_CONFIGURE_DPF_BFB_COMMAND:-/usr/local/libexec/nico-local-configure-dpf-bfb}
+configure_hbn_chart=${NICO_LOCAL_CONFIGURE_HBN_CHART_COMMAND:-/usr/share/nico-local/hbn-chart/tools/configure-site.sh}
+configure_hardware_chart=${NICO_LOCAL_CONFIGURE_HARDWARE_CHART_COMMAND:-/usr/share/nico-local/dpu-hardware-chart/tools/configure.sh}
+configure_ovs_cni=${NICO_LOCAL_CONFIGURE_OVS_CNI_COMMAND:-/usr/share/nico-local/ovs-cni/configure.sh}
 prepare_control_plane=${NICO_LOCAL_PREPARE_CONTROL_PLANE_COMMAND:-/usr/share/nico-local/attach-nico.sh}
 provision_lab=${NICO_LOCAL_PROVISION_LAB_COMMAND:-/usr/share/nico-local/provision-lab.sh}
 check_published_services=${NICO_LOCAL_CHECK_PUBLISHED_SERVICES_COMMAND:-/usr/local/libexec/nico-local-check-published-services}
@@ -23,9 +26,15 @@ ready_file=${VM_NICO_READY_FILE:-/run/vm-nico-control-plane-ready}
 serial_device=${VM_NICO_SERIAL_DEVICE:-/dev/console}
 
 startup_error() {
+  result=$?
+  if ! KUBECONFIG=/var/snap/microk8s/current/credentials/client.config \
+      sh "${VM_NICO_NETWORK_DIAGNOSTICS_COMMAND:-/usr/local/libexec/vm-nico-record-network-state}"; then
+    echo 'warning: NICo network snapshot is incomplete; preserving first-boot failure' >&2
+  fi
   if ! printf "%s\n" "VM-NICO-CONTROL-PLANE/1 ERROR" >"$serial_device"; then
     echo "warning: failed to report NICo-local control-plane ERROR status to $serial_device" >&2
   fi
+  exit "$result"
 }
 
 trap startup_error EXIT
@@ -51,6 +60,15 @@ VM_NICO_DEFER_APPLICATION_START=true "$configure_topology"
 # nico-api stopped. Reassert the image-built BFB selection before attachment
 # starts the API and its startup-only DPF initialization.
 "$configure_dpf_bfb"
+if [ "$provisioning_mode" = dpf ]; then
+  # Restore the packaged chart selection after topology's Helm upgrade, before
+  # startup-only NICo reconciliation. No publication or chart patch at launch.
+  bash "$configure_hbn_chart"
+  bash "$configure_hardware_chart"
+  KUBECTL_BIN=/snap/microk8s/current/kubectl \
+    KUBECONFIG=/var/snap/microk8s/current/credentials/client.config \
+    bash "$configure_ovs_cni"
+fi
 "$refresh_certificates"
 
 timeout --foreground 970 "$systemctl_command" restart \

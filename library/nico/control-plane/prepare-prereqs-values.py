@@ -15,6 +15,14 @@ def replace_once(contents: str, old: str, new: str, description: str) -> str:
 
 
 def configure_nico_rest_values(contents: str) -> str:
+    # Keep explicit lab endpoints in Kubernetes' lower static NodePort band.
+    # Upstream LoadBalancer/controller allocations retain their native behavior.
+    contents = replace_once(
+        contents,
+        "  nodePort:\n    enabled: true\n    port: 30388\n",
+        "  nodePort:\n    enabled: true\n    port: 30083\n",
+        "NICo REST NodePort setting",
+    )
     return replace_once(
         contents,
         "  config:\n"
@@ -30,12 +38,21 @@ def configure_nico_rest_values(contents: str) -> str:
     )
 
 
+def configure_temporal_values(contents: str) -> str:
+    return replace_once(
+        contents,
+        "  service:\n    type: NodePort\n    port: 8080\n    nodePort: 30233\n",
+        "  service:\n    type: NodePort\n    port: 8080\n    nodePort: 30080\n",
+        "Temporal UI NodePort setting",
+    )
+
+
 def main() -> None:
-    if len(sys.argv) != 7:
+    if len(sys.argv) != 8:
         raise ValueError(
             "usage: prepare-prereqs-values.py VAULT_VALUES PREREQUISITE_VALUES "
             "UNSEAL_SCRIPT PREFLIGHT_SCRIPT POSTGRES_OPERATOR_VALUES "
-            "NICO_REST_VALUES"
+            "NICO_REST_VALUES TEMPORAL_VALUES"
         )
 
     vault_path = pathlib.Path(sys.argv[1])
@@ -228,6 +245,10 @@ def main() -> None:
     nico_rest_values = nico_rest_path.read_text(encoding="utf-8")
     nico_rest_values = configure_nico_rest_values(nico_rest_values)
     nico_rest_path.write_text(nico_rest_values, encoding="utf-8")
+
+    temporal_path = pathlib.Path(sys.argv[7])
+    temporal_values = configure_temporal_values(temporal_path.read_text(encoding="utf-8"))
+    temporal_path.write_text(temporal_values, encoding="utf-8")
 
 
 if __name__ == "__main__":

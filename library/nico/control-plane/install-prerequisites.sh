@@ -15,6 +15,7 @@ metallb_config=$3
 provisioning_mode=$4
 setup_attempts=${VM_NICO_PREREQUISITE_SETUP_ATTEMPTS:-3}
 retry_seconds=${VM_NICO_PREREQUISITE_SETUP_RETRY_SECONDS:-5}
+network_diagnostics=${VM_NICO_NETWORK_DIAGNOSTICS_COMMAND:-/usr/local/libexec/vm-nico-record-network-state}
 
 case "$setup_attempts" in
   ''|*[!0-9]*|0)
@@ -47,6 +48,11 @@ setup_arguments+=(
 
 attempt=1
 while ! "$setup_script" "${setup_arguments[@]}" </dev/null; do
+  # Capture port owners before any retry can change the partially installed
+  # cluster. Kubernetes allocations are not necessarily visible in ss output.
+  if ! sh "$network_diagnostics"; then
+    echo 'warning: NICo network snapshot is incomplete; preserving installer failure' >&2
+  fi
   if [ "$attempt" -ge "$setup_attempts" ]; then
     echo "NICo prerequisite setup failed after $attempt attempts" >&2
     exit 1

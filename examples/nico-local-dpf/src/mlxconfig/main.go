@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 )
 
 func main() {
@@ -55,6 +57,16 @@ func run(args []string, output *os.File, getenv func(string) string) error {
 // the same modeled device through its MST alias. Read the configuration DPF
 // actually wrote; an absent or invalid value must not become healthy output.
 func queryCPUMode(device string, output *os.File, getenv func(string) string) error {
+	// NPD expands this pattern in its container before nsenter switches to the
+	// host mount namespace. Our MST alias is a modeled file, not a kernel device
+	// mirrored into privileged containers, so resolve an unexpanded query here.
+	if device == "/dev/mst/mt*_pciconf0" {
+		resolved, err := resolveMSTQuery(getenv)
+		if err != nil {
+			return err
+		}
+		device = resolved
+	}
 	if device != "0000:03:00.0" && device != "/dev/mst/mt41692_pciconf0" {
 		return fmt.Errorf("unsupported modeled firmware device %q", device)
 	}
@@ -85,4 +97,35 @@ func queryCPUMode(device string, output *os.File, getenv func(string) string) er
 		return fmt.Errorf("write modeled CPU mode query: %w", err)
 	}
 	return nil
+}
+
+func resolveMSTQuery(getenv func(string) string) (string, error) {
+	root := getenv("NICO_LOCAL_HARDWARE_MST_ROOT")
+	if root == "" {
+		root = "/dev/mst"
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return "", &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "Cannot inspect modeled MST devices",
+			Fields: []diagnostic.Field{{Label: "expected directory", Value: root}}, Cause: err,
+		}
+	}
+	var matches []string
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasPrefix(entry.Name(), "mt") && strings.HasSuffix(entry.Name(), "_pciconf0") {
+			matches = append(matches, entry.Name())
+		}
+	}
+	if len(matches) != 1 || matches[0] != "mt41692_pciconf0" {
+		return "", &diagnostic.Error{
+			Code: diagnostic.CodeInvalidInput, Summary: "MST query requires exactly one supported modeled device",
+			Fields: []diagnostic.Field{
+				{Label: "expected device", Value: filepath.Join(root, "mt41692_pciconf0")},
+				{Label: "matching device count", Value: fmt.Sprint(len(matches))},
+				{Label: "matching devices", Value: strings.Join(matches, ", ")},
+			},
+		}
+	}
+	return "/dev/mst/" + matches[0], nil
 }

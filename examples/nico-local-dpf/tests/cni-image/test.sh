@@ -58,6 +58,19 @@ if CNI_TEST_STALE=true bash "$image_dir/../configure-ovs-cni.sh" "$image" > "$wo
 grep -qx 'DPFOperatorConfig did not retain the requested OVS CNI image' "$work/error"
 echo 'CNI owner-selection regressions passed.'
 
+# Image-owned first boot reads the published immutable reference without an
+# outer installer, and rejects a missing reference before touching Kubernetes.
+export NICO_LOCAL_OVS_CNI_IMAGE_FILE=$work/image-built-cni.ref
+printf '%s\n' "$image" > "$NICO_LOCAL_OVS_CNI_IMAGE_FILE"
+bash "$image_dir/../configure-ovs-cni.sh" > "$work/result"
+jq -e --arg image "$image" '.spec.ovsCNI.cni.image == $image' "$CNI_TEST_STATE" >/dev/null
+before=$(wc -l < "$CNI_TEST_CALLS")
+if NICO_LOCAL_OVS_CNI_IMAGE_FILE="$work/missing.ref" \
+  bash "$image_dir/../configure-ovs-cni.sh" > "$work/result" 2> "$work/error"; then exit 1; fi
+grep -Fxq "image-built OVS CNI reference is missing: $work/missing.ref" "$work/error"
+[[ $(wc -l < "$CNI_TEST_CALLS") == "$before" ]]
+echo 'Image-owned CNI selection regressions passed.'
+
 mkdir "$work/bin" "$work/publish"
 ln -s "$test_dir/registry-fixture.sh" "$work/bin/docker"
 ln -s "$test_dir/registry-fixture.sh" "$work/bin/curl"

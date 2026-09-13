@@ -9,7 +9,6 @@ set -eu
   exit 2
 }
 source_dir=$(CDPATH= cd -- "$1" && pwd)
-script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 registry=${NICO_DPF_BUILD_REGISTRY:-localhost:32000/nico}
 image_tag=${NICO_DPF_BUILD_IMAGE_TAG:-nico-local}
 chart_version=${NICO_DPF_BUILD_CHART_VERSION:-0.1.0}
@@ -30,9 +29,29 @@ binary=$source_dir/target-arm64-local/aarch64-unknown-linux-gnu/release/carbide-
   exit 1
 }
 
-docker buildx build --platform linux/arm64 --target fmds --push \
-  --file "$script_dir/arm64-services.Dockerfile" \
-  --tag "$registry/carbide-fmds:$image_tag" "$source_dir"
+build_dir=$(mktemp -d /tmp/nico-local-dpf-payloads.XXXXXX)
+cleanup() {
+  status=$?
+  trap - EXIT
+  if ! rm -r -- "$build_dir"; then
+    echo "failed to remove temporary DPF build files: $build_dir" >&2
+    status=1
+  fi
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# Keep NICo's runtime image unchanged. Stage our cross-built binary at the
+# path its Dockerfile expects, without modifying the source tree or recipe.
+fmds_context=$build_dir/fmds
+install -D -m 0755 "$binary" \
+  "$fmds_context/target/aarch64-unknown-linux-gnu/release/carbide-fmds"
+docker buildx build --platform linux/arm64 --push \
+  --file "$source_dir/bluefield/containers/carbide-fmds/Dockerfile" \
+  --tag "$registry/carbide-fmds:$image_tag" "$fmds_context"
 docker buildx build --platform linux/arm64 --push \
   --file "$source_dir/bluefield/containers/otelcol-contrib/Dockerfile" \
   --tag "$registry/otelcol-contrib:$image_tag" "$source_dir"
@@ -40,11 +59,7 @@ docker buildx build --platform linux/arm64 --push \
   --file "$source_dir/bluefield/containers/transceiver-exporter/Dockerfile" \
   --tag "$registry/transceiver-exporter:$image_tag" "$source_dir"
 
-chart_dir=$(mktemp -d /tmp/nico-local-dpf-charts.XXXXXX)
-cleanup() {
-  rm -rf -- "$chart_dir"
-}
-trap cleanup EXIT HUP INT TERM
+chart_dir=$build_dir/charts
 install -d -m 0755 "$chart_dir/source"
 cp -a "$source_dir/bluefield/charts/." "$chart_dir/source/"
 for chart in nico-dpu-agent nico-dhcp-server nico-fmds nico-otelcol; do
@@ -54,9 +69,3 @@ for chart in nico-dpu-agent nico-dhcp-server nico-fmds nico-otelcol; do
     --app-version "$image_tag" >/dev/null
   helm push --plain-http "$chart_dir/$chart-$chart_version.tgz" "oci://$registry" >/dev/null
 done
-
-trap - EXIT HUP INT TERM
-if ! cleanup; then
-  echo "failed to remove temporary DPF chart packages" >&2
-  exit 1
-fi

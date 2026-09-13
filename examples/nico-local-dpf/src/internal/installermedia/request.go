@@ -22,7 +22,7 @@ import (
 const (
 	MaxRequestBytes = 256 * 1024
 	maxConfigBytes  = 128 * 1024
-	dpfRegistry     = "192.168.50.250:32662"
+	dpfRegistry     = "192.168.50.250:30085"
 )
 
 // Request identifies an installation operation, not an OS version. The caller

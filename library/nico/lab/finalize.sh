@@ -117,12 +117,48 @@ fi
 NICO_LOCAL_KUBECTL_BIN=/snap/microk8s/current/kubectl \
 NICO_LOCAL_KUBECONFIG=/var/snap/microk8s/current/credentials/client.config \
   /usr/local/libexec/nico-local-configure-dpf-bfb
+if [ "$provisioning_mode" = dpf ]; then
+  # The lab owns this chart; NICo's images and networking values remain native.
+  # Publish before selecting it, after the final Helm writer of the site config.
+  for file in cni-image.tar.gz cni-image.id cni-image.ref; do
+    [[ -s /tmp/cni-image/$file ]] || {
+      echo "missing image-build OVS CNI artifact: $file" >&2
+      exit 1
+    }
+  done
+  bash /tmp/cni-image/publish.sh /tmp/cni-image
+  install -d -m 0755 /usr/share/nico-local/ovs-cni
+  install -m 0644 /tmp/cni-image/cni-cluster.ref \
+    /usr/share/nico-local/ovs-cni/cni-cluster.ref
+  install -m 0755 /tmp/cni-image/configure.sh \
+    /usr/share/nico-local/ovs-cni/configure.sh
+  KUBECTL_BIN=/snap/microk8s/current/kubectl \
+    KUBECONFIG=/var/snap/microk8s/current/credentials/client.config \
+    bash /usr/share/nico-local/ovs-cni/configure.sh
+  cp -a /tmp/hbn-chart /usr/share/nico-local/hbn-chart
+  cp -a /tmp/dpu-hardware-chart /usr/share/nico-local/dpu-hardware-chart
+  bash /usr/share/nico-local/hbn-chart/tools/publish.sh oci://localhost:32000/nico --plain-http
+  CHART_DIRECTORY=/usr/share/nico-local/dpu-hardware-chart \
+    bash /usr/share/nico-local/hbn-chart/tools/publish.sh oci://localhost:32000/nico --plain-http
+  bash /usr/share/nico-local/dpu-hardware-chart/tools/configure.sh
+  NICO_LOCAL_KUBECTL_BIN=/snap/microk8s/current/kubectl \
+  NICO_LOCAL_KUBECONFIG=/var/snap/microk8s/current/credentials/client.config \
+    bash /usr/share/nico-local/hbn-chart/tools/configure-site.sh
+fi
 # NICo reads [dpf] only at process startup. Replace the single API pod so the
 # final image captures the BFB and DPUDeployment selected from the built DPU
-# artifact. Deleting the existing pod avoids a second 8 GiB rolling-surge pod.
-/snap/bin/microk8s kubectl delete pod -n nico-system \
-  -l 'app.kubernetes.io/component=api,app.kubernetes.io/name=nico-api,pod-template-hash' \
-  --grace-period=0 --force --wait=true >/dev/null
+# artifact. Stop the old process before starting its replacement: force-delete
+# can leave it serving site-agent gRPC connections after the new pod is Ready.
+# Scaling through zero also avoids a second 8 GiB rolling-surge pod.
+api_replicas=$(/snap/bin/microk8s kubectl get deployment/nico-api -n nico-system \
+  -o jsonpath='{.spec.replicas}')
+[[ "$api_replicas" =~ ^[1-9][0-9]*$ ]] || {
+  echo 'NICo API must have a positive replica count before finalization' >&2
+  exit 1
+}
+bash /tmp/nico-local-quiesce-deployment nico-system nico-api
+/snap/bin/microk8s kubectl scale deployment/nico-api -n nico-system \
+  --replicas="$api_replicas" >/dev/null
 if ! /snap/bin/microk8s kubectl rollout status \
   deployment/nico-api -n nico-system --timeout=15m; then
   echo 'nico-api did not become ready after applying the built DPU image; collecting cluster diagnostics' >&2
@@ -203,7 +239,7 @@ rm -rf /var/cache/nico-local-mkosi
 /usr/local/libexec/vm-nico-prepare-certificate-refresh
 
 rm -f /tmp/nico-local-dpu-image.vmi /tmp/nico-local-host-image.vmi \
-  /tmp/nico-local-quiesce-deployment
+  /tmp/nico-local-quiesce-deployment /tmp/cni-image/cni-image.tar.gz
 
 cloud-init clean --logs
 rm -f /var/lib/dbus/machine-id

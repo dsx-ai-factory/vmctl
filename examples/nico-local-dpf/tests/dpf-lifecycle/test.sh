@@ -11,7 +11,6 @@ service=$example_dir/dpu/nico-local-dpf-media-seed.service
 debug_sshd=$example_dir/dpu/01-nico-local-debug.conf
 image_recipe=$example_dir/dpu/Image.pkr.hcl
 kubelet_node_ip=$example_dir/dpu/configure-kubelet-node-ip.sh
-flannel_conflist=$example_dir/dpu/10-flannel.conflist
 modules_load=$example_dir/dpu/nico-local-dpf.modules.conf
 hardware_init_service=$example_dir/dpu/nico-local-hardware-init.service
 install_kubernetes=$example_dir/dpu/install-kubernetes.sh
@@ -19,7 +18,6 @@ install_doca_openvswitch=$example_dir/dpu/install-doca-openvswitch.sh
 runtime_dns_dropin=$example_dir/dpu/10-nico-local-runtime-dns.conf
 verify_dpf=$example_dir/verify-dpf.sh
 relay_manifest=$repo_root/library/nico/lab/k8s/dhcp-relay-dpf.yaml
-dpf_services_recipe=$repo_root/library/nico/images/arm64-services.Dockerfile
 
 (cd "$repo_root" && go test ./examples/nico-local-dpf/src/firmware-media)
 grep -Fq 'variable "nico_local_firmware_media_binary"' \
@@ -27,8 +25,6 @@ grep -Fq 'variable "nico_local_firmware_media_binary"' \
 grep -Fq 'source      = var.nico_local_firmware_media_binary' \
   "$image_recipe"
 test ! -e "$example_dir/dpu/dpf-media-seed.sh"
-awk '/^FROM runtime AS dpf-runtime$/,/^FROM dpf-runtime AS fmds$/' \
-  "$dpf_services_recipe" | grep -Fq 'iproute2'
 
 grep -Fq 'Before=cloud-init-local.service' "$service"
 grep -Fq 'RequiredBy=cloud-init-local.service' "$service"
@@ -61,21 +57,12 @@ grep -A2 '^  strategy:' "$relay_manifest" | grep -Fq 'type: Recreate'
 grep -Fq 'command: [/nico-local-dhcp-relay]' "$relay_manifest"
 grep -Fq 'name: enable-ipv4-forwarding' "$relay_manifest"
 grep -A5 'name: enable-ipv4-forwarding' "$relay_manifest" | grep -Fq 'privileged: true'
-grep -Fq 'source      = "10-flannel.conflist"' "$image_recipe"
-grep -Fq '/etc/cni/net.d/10-flannel.conflist' "$image_recipe"
+bash "$example_dir/tests/dpu-image/test.sh"
 grep -Fq 'source      = "nico-local-dpf.modules.conf"' "$image_recipe"
 grep -Fq '/etc/modules-load.d/nico-local-dpf.conf' "$image_recipe"
 grep -Fqx 'fwctl' "$modules_load"
 grep -Fqx 'mlx5_fwctl' "$modules_load"
 grep -Fqx 'rdma_rxe' "$modules_load"
-jq -e '
-  .name == "cbr0" and
-  .plugins[0].type == "flannel" and
-  .plugins[0].delegate.hairpinMode == true and
-  .plugins[0].delegate.isDefaultGateway == true and
-  .plugins[1].type == "portmap" and
-  .plugins[1].capabilities.portMappings == true
-' "$flannel_conflist" >/dev/null
 if grep -Eq '^After=.*local-fs.target' "$service"; then
   echo 'DPU media consumer cannot depend on local-fs.target before cloud-init-local' >&2
   exit 1
@@ -97,17 +84,14 @@ grep -Fq 'wait_for_dpu_node "$dpu"' "$example_dir/provision-dpf.sh"
 bash "$example_dir/tests/daemonset-selection/test.sh"
 grep -Fq 'dpu_kube get "node/$dpu" -o name' "$example_dir/provision-dpf.sh"
 grep -Fq "'.status.phase // empty'" "$example_dir/provision-dpf.sh"
-grep -Fq 'configure_virtual_hardware_consumers' "$example_dir/provision-dpf.sh"
+grep -Fq 'wait_for_virtual_hardware_consumers' "$example_dir/provision-dpf.sh"
 grep -Fq 'configure_virtual_host_interface' "$example_dir/provision-dpf.sh"
 bash "$example_dir/tests/host-link-owner/test.sh"
 bash "$example_dir/tests/dpf-owner-topology/test.sh"
 grep -Fq 'configure_flannel_interface' "$example_dir/provision-dpf.sh"
 bash "$example_dir/tests/dpf-flannel/test.sh"
 grep -Fq '"--iface=oob_net0"' "$example_dir/provision-dpf.sh"
-grep -Fq '"name":"host-sys","mountPath":"/sys","mountPropagation":"HostToContainer"' \
-  "$example_dir/provision-dpf.sh"
-grep -Fq '"hostPath":{"path":"/sys","type":"Directory"}' \
-  "$example_dir/provision-dpf.sh"
+python3 "$example_dir/tests/dpu-hardware-chart/test.py"
 grep -Fq 'configure_dpu_agent_networking' "$example_dir/provision-dpf.sh"
 bash "$example_dir/tests/normal-discovery/test.sh"
 # normal-discovery executes the renderer and verifies the native pod network
@@ -149,22 +133,15 @@ if rg -n '\.interface_type = "system"|dpu_kube patch "network-attachment-definit
   echo 'DPF network definitions must remain owned by DPF; the CNI adapts modeled hardware' >&2
   exit 1
 fi
-grep -Fq 'configure_hbn_host_namespace' "$example_dir/provision-dpf.sh"
+grep -Fq 'wait_for_hbn_hardware' "$example_dir/provision-dpf.sh"
 if rg -n 'configure_service_networks|filter-service-networks|filter-hbn-networks' \
     "$example_dir/provision-dpf.sh"; then
   echo 'DPF pod-IPAM must own the invalid-network gate; do not filter generated annotations' >&2
   exit 1
 fi
 grep -Fq 'configure-dpf-topology.sh' "$example_dir/provision-dpf.sh"
-grep -Fq '.spec.hostPID = true' "$example_dir/provision-dpf.sh"
 grep -Fq 'rollout status "daemonset/$daemonset"' \
   "$example_dir/provision-dpf.sh"
-grep -Fq -- '--from-literal="configure.sh=$hbn_supervisor_config"' \
-  "$example_dir/provision-dpf.sh"
-if grep -Fq -- '--from-file="configure.sh=' "$example_dir/provision-dpf.sh"; then
-  echo "HBN supervisor config must cross the guest kubectl boundary by value" >&2
-  exit 1
-fi
 test ! -e "$example_dir/dpu/filter-hbn-networks.sh"
 test ! -e "$example_dir/dpu/filter-hbn-startup.sh"
 if grep -Fq 'disable_application_self_heal "$cluster-multus"' "$example_dir/provision-dpf.sh"; then
@@ -180,10 +157,6 @@ if grep -Fq 'del-port p1' "$example_dir/provision-dpf.sh"; then
   echo 'HBN initialization must preserve the second physical uplink' >&2
   exit 1
 fi
-grep -Fq 'set interface p0 mtu_request=9216 -- set interface p1 mtu_request=9216' \
-  "$example_dir/provision-dpf.sh"
-grep -Fq '$container.name == "hbn-sidecar"' \
-  "$example_dir/provision-dpf.sh"
 if grep -Fq 'automountServiceAccountToken:false' "$example_dir/provision-dpf.sh"; then
   echo 'The LLDP mountpoint must not be worked around by disabling native service-account projection' >&2
   exit 1
@@ -227,11 +200,11 @@ grep -Fq 'ln -sfn /run/systemd/resolve/resolv.conf /etc/resolv.conf' \
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
 cp "$test_dir/hbn-supervisor.conf" "$fixture/supervisord.conf"
-sh "$example_dir/dpu/configure-hbn-supervisor.sh" "$fixture/supervisord.conf"
+sh "$example_dir/src/hbn-chart/files/configure-supervisor.sh" "$fixture/supervisord.conf"
 grep -Fqx 'command = /usr/bin/python3 /usr/sbin/nvued' "$fixture/supervisord.conf"
 grep -Fqx 'command = unrelated --daemon' "$fixture/supervisord.conf"
 cp "$fixture/supervisord.conf" "$fixture/expected.conf"
-sh "$example_dir/dpu/configure-hbn-supervisor.sh" "$fixture/supervisord.conf"
+sh "$example_dir/src/hbn-chart/files/configure-supervisor.sh" "$fixture/supervisord.conf"
 cmp "$fixture/expected.conf" "$fixture/supervisord.conf"
 cat >"$fixture/ip" <<'EOF'
 #!/bin/sh

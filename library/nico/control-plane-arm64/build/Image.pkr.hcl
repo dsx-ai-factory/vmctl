@@ -20,6 +20,7 @@ locals {
     "nico/control-plane/configure-topology.sh",
     "nico/control-plane/first-boot.sh",
     "nico/control-plane/install-prerequisites.sh",
+    "nico/control-plane/record-network-state.sh",
     "nico/control-plane/metallb-config.yaml",
     "nico/control-plane/prepare-certificate-refresh.sh",
     "nico/control-plane/preload-core-image.sh",
@@ -199,6 +200,11 @@ build {
   provisioner "file" {
     source      = "../../control-plane/install-prerequisites.sh"
     destination = "/tmp/vm-nico-install-prerequisites"
+  }
+
+  provisioner "file" {
+    source      = "../../control-plane/record-network-state.sh"
+    destination = "/tmp/vm-nico-record-network-state"
   }
 
   provisioner "shell" {

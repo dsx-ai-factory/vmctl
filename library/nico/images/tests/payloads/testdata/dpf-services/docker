@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+set -euo pipefail
+fixture=$NICO_DPF_TEST_FIXTURE
+[[ "$1 $2" == 'buildx build' ]]
+shift 2
+recipe= image= context=
+while (( $# )); do
+  case $1 in
+    --platform) [[ $2 == linux/arm64 ]]; shift 2 ;;
+    --file) recipe=$2; shift 2 ;;
+    --tag) image=$2; shift 2 ;;
+    --push) shift ;;
+    --*) echo "Unexpected Docker override: $1" >&2; exit 2 ;;
+    *) [[ $# == 1 ]]; context=$1; shift ;;
+  esac
+done
+case $image in
+  */carbide-fmds:nico-local)
+    [[ $recipe == "$fixture/source/bluefield/containers/carbide-fmds/Dockerfile" ]]
+    [[ $context != "$fixture/source" ]]
+    staged=$context/target/aarch64-unknown-linux-gnu/release/carbide-fmds
+    test -x "$staged"
+    cmp "$fixture/source/target-arm64-local/aarch64-unknown-linux-gnu/release/carbide-fmds" "$staged"
+    printf '%s\n' "$context" > "$fixture/context"
+    ;;
+  */otelcol-contrib:nico-local)
+    [[ $recipe == "$fixture/source/bluefield/containers/otelcol-contrib/Dockerfile" && $context == "$fixture/source" ]]
+    ;;
+  */transceiver-exporter:nico-local)
+    [[ $recipe == "$fixture/source/bluefield/containers/transceiver-exporter/Dockerfile" && $context == "$fixture/source" ]]
+    ;;
+  *) exit 2 ;;
+esac
+printf 'image %s\n' "$image" >> "$fixture/calls"
+if [[ $NICO_DPF_TEST_CASE == build-failure ]]; then exit 23; fi

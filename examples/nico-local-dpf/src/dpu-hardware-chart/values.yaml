@@ -1,0 +1,8 @@
+# DPF enables only the component belonging to each DPUService release.
+sfc-controller:
+  enabled: false
+sriov-device-plugin:
+  enabled: false
+global:
+  labHardware:
+    enabled: true

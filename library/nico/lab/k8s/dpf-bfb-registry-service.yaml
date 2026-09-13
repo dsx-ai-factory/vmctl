@@ -15,5 +15,5 @@ spec:
     - name: http
       port: 8082
       targetPort: 8082
-      nodePort: 32662
+      nodePort: 30085
       protocol: TCP

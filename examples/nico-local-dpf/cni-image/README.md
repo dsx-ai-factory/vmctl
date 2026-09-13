@@ -95,7 +95,7 @@ The rollout setting is
 Use an immutable image reference reachable by the DPU cluster and update the
 example's owning configuration, not an Argo-managed child DaemonSet.
 
-With a prepared example control plane, run
+For a retained control plane only, run
 `bash examples/nico-local-dpf/install-ovs-cni.sh "$output"` on the VM host.
 It transfers the validated archive, publishes it only to the control plane's
 local registry, verifies the registry manifest's config digest, and records
@@ -105,9 +105,13 @@ DPFOperatorConfig, preserving other settings and removing only the deprecated
 image field if present. No registry credentials or upstream push is involved.
 
 For the complete owner journey, set `NICO_LOCAL_OVS_CNI_ARTIFACTS` to this build
-directory before `run.sh`; installation happens after preparation and before
-enrollment. When running provisioning or verification separately, export
-`NICO_LOCAL_OVS_CNI_IMAGE` from `cni-cluster.ref`. Publication/selection is not
+directory before `prepare.sh` or `run.sh`. The control-plane image build
+publishes the archive and records its immutable reference at
+`/usr/share/nico-local/ovs-cni/cni-cluster.ref`. Image-owned first boot restores
+the DPFOperatorConfig selection after topology setup, before discovery. It
+does not republish the archive or call an external installer at launch.
+When running provisioning or verification separately, export
+`NICO_LOCAL_OVS_CNI_IMAGE` from that image-built reference. Publication/selection is not
 proof of installation: `verify-dpf.sh` separately requires three unique OOB
 node addresses and a fully updated, Ready CNI DaemonSet on all three DPUs.
 The real integration test remains pending until those checks and actual

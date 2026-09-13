@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+set -euo pipefail
+case $1 in
+  package)
+    [[ -d $2 && $3 == --destination && $5 == --version && $6 == 0.1.0 && $7 == --app-version && $8 == nico-local ]]
+    printf 'chart fixture\n' > "$4/$(basename "$2")-0.1.0.tgz"
+    ;;
+  push)
+    [[ $2 == --plain-http && -s $3 && $4 == oci://localhost:32000/nico ]]
+    printf 'chart %s\n' "$(basename "$3")" >> "$NICO_DPF_TEST_FIXTURE/calls"
+    ;;
+  *) exit 2 ;;
+esac

@@ -1,0 +1,10 @@
+apiVersion: v2
+appVersion: 3.4.0-doca3.4.0
+description: Native DOCA HBN with NICo example virtual-hardware accommodations
+name: nico-local-hbn
+type: application
+version: 0.1.0
+annotations:
+  nico-local.nvidia.com/upstream-chart: doca-hbn:3.4.0
+  nico-local.nvidia.com/upstream-repository: https://helm.ngc.nvidia.com/nvidia/doca
+  nico-local.nvidia.com/upstream-sha256: 5f674fa8a713bf8b6915685a008bdbe36d35c19f5391ffad78ecfea948fe5308

@@ -1,0 +1,15 @@
+{{/* SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0 */}}
+{{- if .Values.labHardware.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "hbn.fullname" . }}-hardware
+  labels:
+    {{- include "hbn.labels" . | nindent 4 }}
+data:
+  configure.sh: |
+    {{- .Files.Get "files/configure-supervisor.sh" | nindent 4 }}
+  configure-uplink-mtu.sh: |
+    {{- .Files.Get "files/configure-uplink-mtu.sh" | nindent 4 }}
+{{- end }}

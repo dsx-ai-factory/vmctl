@@ -4,6 +4,19 @@
 
 set -euo pipefail
 
+record_build_failure() {
+  result=$?
+  trap - EXIT
+  if [[ $result != 0 ]]; then
+    if ! KUBECONFIG=/var/snap/microk8s/current/credentials/client.config \
+        sh "${VM_NICO_NETWORK_DIAGNOSTICS_COMMAND:-/usr/local/libexec/vm-nico-record-network-state}"; then
+      echo 'warning: NICo network snapshot is incomplete; preserving lab build failure' >&2
+    fi
+  fi
+  exit "$result"
+}
+trap record_build_failure EXIT
+
 source_dir=/opt/nico
 provisioning_mode_file=/usr/share/nico/provisioning-mode
 

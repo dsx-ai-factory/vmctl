@@ -62,7 +62,8 @@ configure_physical_uplinks() {
 
 configure_intercept_bridges() {
   # Match the fixed PF/VF inventory rendered by prepare-core-values.py. The
-  # real host0 wire is attached by host-link; unmodeled VFs have no fake netdev.
+  # isolated hostpf0 endpoint is attached by host-link, never the raw host0
+  # PF/VF transport wire; unmodeled VFs have no fake netdev.
   # These are transparent representor boundaries. DPF owns the patch pairs,
   # br-sfc flows and service chains; HBN owns all tenant L3/EVPN behavior.
   local vf bridge patch

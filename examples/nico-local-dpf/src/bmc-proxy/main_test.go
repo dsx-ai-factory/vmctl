@@ -28,10 +28,10 @@ func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) 
 
 func TestDPFProvisioningSelection(t *testing.T) {
 	t.Parallel()
-	valid := `{"Targets":["/redfish/v1/UpdateService/FirmwareInventory/DPU_OS"],"TransferProtocol":"HTTP","ImageURI":"192.168.50.250:32662/bfb/??nico.bfb,bfcfg/node/bf.cfg?/bfb-to-install"}`
+	valid := `{"Targets":["/redfish/v1/UpdateService/FirmwareInventory/DPU_OS"],"TransferProtocol":"HTTP","ImageURI":"192.168.50.250:30085/bfb/??nico.bfb,bfcfg/node/bf.cfg?/bfb-to-install"}`
 	want := dpfSelection{
-		bfbURL:    "http://192.168.50.250:32662/bfb/nico.bfb",
-		configURL: "http://192.168.50.250:32662/bfb/bfcfg/node/bf.cfg",
+		bfbURL:    "http://192.168.50.250:30085/bfb/nico.bfb",
+		configURL: "http://192.168.50.250:30085/bfb/bfcfg/node/bf.cfg",
 	}
 	got, selected, err := dpfProvisioningSelection([]byte(valid))
 	if err != nil {
@@ -58,10 +58,10 @@ func TestDPFProvisioningSelectionRejectsInvalidRequests(t *testing.T) {
 	t.Parallel()
 	tests := []string{
 		`{}`,
-		`{"Targets":["/redfish/v1/UpdateService/FirmwareInventory/DPU_OS"],"TransferProtocol":"HTTPS","ImageURI":"192.168.50.250:32662/bfb/??nico.bfb,bfcfg/node/bf.cfg?/bfb-to-install"}`,
+		`{"Targets":["/redfish/v1/UpdateService/FirmwareInventory/DPU_OS"],"TransferProtocol":"HTTPS","ImageURI":"192.168.50.250:30085/bfb/??nico.bfb,bfcfg/node/bf.cfg?/bfb-to-install"}`,
 		`{"Targets":["/redfish/v1/UpdateService/FirmwareInventory/DPU_OS"],"TransferProtocol":"HTTP","ImageURI":"evil.test/bfb/??nico.bfb,bfcfg/node/bf.cfg?/bfb-to-install"}`,
-		`{"Targets":["/redfish/v1/UpdateService/FirmwareInventory/DPU_OS"],"TransferProtocol":"HTTP","ImageURI":"192.168.50.250:32662/bfb/??nico.bfb,bfcfg/../bf.cfg?/bfb-to-install"}`,
-		`{"Targets":["/redfish/v1/UpdateService/FirmwareInventory/DPU_OS","/redfish/v1/UpdateService/FirmwareInventory/BMC"],"TransferProtocol":"HTTP","ImageURI":"192.168.50.250:32662/bfb/??nico.bfb,bfcfg/node/bf.cfg?/bfb-to-install"}`,
+		`{"Targets":["/redfish/v1/UpdateService/FirmwareInventory/DPU_OS"],"TransferProtocol":"HTTP","ImageURI":"192.168.50.250:30085/bfb/??nico.bfb,bfcfg/../bf.cfg?/bfb-to-install"}`,
+		`{"Targets":["/redfish/v1/UpdateService/FirmwareInventory/DPU_OS","/redfish/v1/UpdateService/FirmwareInventory/BMC"],"TransferProtocol":"HTTP","ImageURI":"192.168.50.250:30085/bfb/??nico.bfb,bfcfg/node/bf.cfg?/bfb-to-install"}`,
 	}
 	for index, body := range tests {
 		body := body
@@ -142,7 +142,7 @@ func TestSimpleUpdateBootsExactMediaWithoutPXEAndKeepsRetryIdentity(t *testing.T
 			}
 			imageURL = insertion.Image
 			request, found, err := installermedia.ReadRequest(filepath.Join(store.root, filepath.Base(imageURL)))
-			if err != nil || !found || request.BFCfg != config || request.BFBURL != "http://192.168.50.250:32662/bfb/nico.bfb" {
+			if err != nil || !found || request.BFCfg != config || request.BFBURL != "http://192.168.50.250:30085/bfb/nico.bfb" {
 				t.Fatalf("media = %#v, %t, %v", request, found, err)
 			}
 			if requestID != "" && requestID != request.ID {
@@ -177,7 +177,7 @@ func TestSimpleUpdateBootsExactMediaWithoutPXEAndKeepsRetryIdentity(t *testing.T
 		// Recreate the store to prove retry identity survives a process restart.
 		p.media = &mediaStore{root: store.root, template: store.template}
 		operations = nil
-		body := `{"Targets":["/redfish/v1/UpdateService/FirmwareInventory/DPU_OS"],"TransferProtocol":"HTTP","ImageURI":"192.168.50.250:32662/bfb/??nico.bfb,bfcfg/node/bf.cfg?/bfb-to-install"}`
+		body := `{"Targets":["/redfish/v1/UpdateService/FirmwareInventory/DPU_OS"],"TransferProtocol":"HTTP","ImageURI":"192.168.50.250:30085/bfb/??nico.bfb,bfcfg/node/bf.cfg?/bfb-to-install"}`
 		response := httptest.NewRecorder()
 		if err := p.serveHTTP(response, httptest.NewRequest(http.MethodPost, simpleUpdatePath, strings.NewReader(body))); err != nil {
 			t.Fatal(err)

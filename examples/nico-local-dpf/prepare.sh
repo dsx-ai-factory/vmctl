@@ -11,6 +11,16 @@ set -euo pipefail
 
 example_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(cd -- "$example_dir/../.." && pwd)
+: "${NICO_LOCAL_OVS_CNI_ARTIFACTS:?Set the directory produced by cni-image/build-image.sh}"
+for file in cni-image.tar.gz cni-image.id cni-image.ref; do
+  [[ -s $NICO_LOCAL_OVS_CNI_ARTIFACTS/$file ]] || {
+    echo "missing CNI build artifact: $NICO_LOCAL_OVS_CNI_ARTIFACTS/$file" >&2; exit 1;
+  }
+done
+[[ $(bash "$example_dir/cni-image/archive-config-id.sh" \
+  "$NICO_LOCAL_OVS_CNI_ARTIFACTS/cni-image.tar.gz") == "$(<"$NICO_LOCAL_OVS_CNI_ARTIFACTS/cni-image.id")" ]] || {
+  echo 'packaged CNI archive identity mismatch' >&2; exit 1;
+}
 source "$repo_root/library/bmc/bmc-mock/source.env"
 source "$example_dir/host-platform.sh"
 nico_local_select_host_platform
@@ -121,6 +131,7 @@ VM_BIN="$VM_BIN" bash "$example_dir/check-native-stack.sh" true
 
 build_images() (
   "$repo_root/scripts/require-library-kvm.sh"
+  cni_artifacts=$(realpath -- "$NICO_LOCAL_OVS_CNI_ARTIFACTS")
 
   # Own one workspace, even when the caller supplies a shared staging parent.
   # Export destinations are paths inside it, not pre-created files.
@@ -179,17 +190,20 @@ build_images() (
     -t "library/nico-dpf-${NICO_LOCAL_IMAGE_ARCH}:latest" \
     "$nico_control_plane_build"
   build_binary "$NICO_LOCAL_IMAGE_ARCH" tenant-bgp
+  build_binary "$NICO_LOCAL_IMAGE_ARCH" vf-link -buildvcs=false
   PKR_VAR_nico_host_arch="$NICO_LOCAL_HOST_ARCH" \
     build_native_image \
       -t nico-local-dpf/host-os "$example_dir/host-os"
 
   export PKR_VAR_nico_scout_binary=$input_dir/forge-scout
+  build_binary arm64 vf-link -buildvcs=false
   for hardware_command in \
     devlink firmware-media hardware-init host-link mlxconfig mlxdevm mlxfwreset \
     mlnx-sf mlxprivhost platform-detect firmware-installer host-firmware-installer; do
     build_binary arm64 "$hardware_command"
   done
   build_binary arm64 hbn-ip -buildvcs=false
+  build_binary arm64 ovsdb-proxy -buildvcs=false
   "$repo_root/library/bmc/build-inputs.sh" "$NICO_LOCAL_IMAGE_ARCH"
   build_native_image \
     -t "library/bmc-${NICO_LOCAL_IMAGE_ARCH}:latest" "$bmc_build"
@@ -217,6 +231,7 @@ build_images() (
     PKR_VAR_nico_build_cpus=16 PKR_VAR_nico_build_memory_mib=24576 \
     PKR_VAR_nico_local_dpu_image="$input_dir/dpu-image.vmi" \
     PKR_VAR_nico_local_host_image="$input_dir/host-image.vmi" \
+    PKR_VAR_nico_local_ovs_cni_artifacts="$cni_artifacts" \
     build_native_image \
       -t nico-local-dpf/control-plane:latest "$repo_root/library/nico/lab"
   PKR_VAR_nico_host_arch="$NICO_LOCAL_HOST_ARCH" \

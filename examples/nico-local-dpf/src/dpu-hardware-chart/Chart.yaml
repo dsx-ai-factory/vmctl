@@ -1,0 +1,19 @@
+apiVersion: v2
+name: nico-local-dpu-hardware
+description: Native DPF hardware consumers with modeled sysfs and VF device providers
+type: application
+version: 0.2.0
+appVersion: v26.4.0
+annotations:
+  nico-local.nvidia.com/upstream-chart: dpu-networking:v26.4.0
+  nico-local.nvidia.com/upstream-sha256: 2ebadc697b8c61b36726e58ebd08daf8880f25606ca38d5bfb1c575c9c66c867
+  nico-local.nvidia.com/upstream-repository: https://helm.ngc.nvidia.com/nvidia/doca
+dependencies:
+  - name: sfc-controller
+    version: 0.1.0
+    repository: file://charts/sfc-controller
+    condition: sfc-controller.enabled
+  - name: sriov-device-plugin
+    version: 0.1.0
+    repository: file://charts/sriov-device-plugin
+    condition: sriov-device-plugin.enabled

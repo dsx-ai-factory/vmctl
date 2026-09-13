@@ -11,14 +11,14 @@ namespace=${NICO_LOCAL_DPF_NAMESPACE:-dpf-operator-system}
 wait_seconds=${NICO_LOCAL_DPF_WAIT_SECONDS:-900}
 
 host_kube() {
-  VM_BIN="$VM_BIN" "$example_dir/guest-kubectl.sh" "$@"
+  VM_BIN="$VM_BIN" timeout 30s "$example_dir/guest-kubectl.sh" --request-timeout=20s "$@"
 }
 
 dpu_kube() {
-  VM_BIN="$VM_BIN" "$example_dir/guest-dpu-kubectl.sh" "$@"
+  VM_BIN="$VM_BIN" timeout 30s "$example_dir/guest-dpu-kubectl.sh" --request-timeout=20s "$@"
 }
 
-deadline=$(( $(date +%s) + wait_seconds ))
+. "$example_dir/dpu/wait-dpf-health.sh"
 
 operator_config=$(host_kube get dpfoperatorconfig/dpfoperatorconfig \
   -n "$namespace" -o json)
@@ -51,52 +51,15 @@ printf '%s' "$credentials" | jq -e --arg now "$now" '
   exit 1
 }
 
-dpu_json=
-while :; do
-  if dpu_json=$(host_kube get dpus -n "$namespace" -o json 2>/dev/null) &&
-    [ "$(printf '%s' "$dpu_json" | jq '[.items[] | select(.status.phase == "Ready")] | length')" -eq 3 ]; then
-    break
-  fi
-  [ "$(date +%s)" -lt "$deadline" ] || {
-    echo "expected three Ready DPF DPU objects" >&2
-    [ -z "$dpu_json" ] || printf '%s\n' "$dpu_json" |
-      jq -r '.items[] | [.metadata.name, .status.phase] | @tsv' >&2
-    exit 1
-  }
-  sleep 2
-done
-
-node_json=
-while :; do
-  if node_json=$(dpu_kube get nodes -o json 2>/dev/null) &&
-    [ "$(printf '%s' "$node_json" | jq '[.items[] | select(any(.status.conditions[]?; .type == "Ready" and .status == "True"))] | length')" -eq 3 ]; then
-    break
-  fi
-  [ "$(date +%s)" -lt "$deadline" ] || {
-    echo "expected three Ready nodes in the DPF tenant cluster" >&2
-    exit 1
-  }
-  sleep 2
-done
-
-printf '%s' "$node_json" | jq -e -f "$example_dir/dpu/routable-nodes.jq" >/dev/null || {
-  echo 'DPU nodes must advertise three unique OOB InternalIP addresses, not QEMU NAT addresses' >&2
-  exit 1
-}
 : "${NICO_LOCAL_OVS_CNI_IMAGE:?Set the immutable image published by cni-image/publish.sh}"
 printf '%s' "$operator_config" | jq -e --arg image "$NICO_LOCAL_OVS_CNI_IMAGE" \
   '.spec.ovsCNI.cni.image == $image' >/dev/null || {
   echo 'DPF operator does not select the validated OVS CNI image' >&2
   exit 1
 }
-dpu_kube get daemonsets -n "$namespace" -o json | jq -e --arg image "$NICO_LOCAL_OVS_CNI_IMAGE" '
-  [.items[] | select(any(.spec.template.spec.containers[]?; .image == $image))] |
-  length == 1 and all(.[];
-    .status.observedGeneration == .metadata.generation and
-    .status.desiredNumberScheduled == 3 and .status.updatedNumberScheduled == 3 and
-    .status.numberReady == 3 and .status.numberAvailable == 3)
-' >/dev/null || {
-  echo 'Validated OVS CNI image is not fully rolled out on all three DPU nodes' >&2
+wait_for_dpf_health
+printf '%s' "$node_json" | jq -e -f "$example_dir/dpu/routable-nodes.jq" >/dev/null || {
+  echo 'DPU nodes must advertise three unique OOB InternalIP addresses, not QEMU NAT addresses' >&2
   exit 1
 }
 
@@ -171,4 +134,4 @@ for number in 1 2 3; do
   }
 done
 
-echo "DPF's selected BFB and bf.cfg provisioned three Ready DPU nodes with all four local NICo service workloads Ready and external FMDS connected"
+echo "DPF's selected BFB and bf.cfg provisioned three OperationalReady DPU nodes with a stable OVS rollout, all four local NICo service workloads Ready and external FMDS connected"

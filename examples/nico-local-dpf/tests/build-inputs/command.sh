@@ -38,6 +38,7 @@ case "$(basename "$0")" in
             recipe=$TEST_EXAMPLE_DIR/../../library/nico/lab
             test -s "$PKR_VAR_nico_local_dpu_image"
             test -s "$PKR_VAR_nico_local_host_image"
+            [[ $PKR_VAR_nico_local_ovs_cni_artifacts == "$(realpath -- "$NICO_LOCAL_OVS_CNI_ARTIFACTS")" ]]
           }
           inputs=$(sed -n 's/^variable "\(nico_.*_binary\)".*/\1/p' "$recipe/Image.pkr.hcl")
           ;;

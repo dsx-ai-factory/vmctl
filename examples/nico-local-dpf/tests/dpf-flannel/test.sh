@@ -27,3 +27,27 @@ for args in null '["--ip-masq","--kube-subnet-mgr","--healthz-port=9099"]' \
   [[ $patches == 1 ]]
 done
 echo 'Flannel interface selection belongs to its DPUService chart values, with Argo reconciliation intact'
+
+# Execute the lab's actual operator patch construction without contacting a
+# cluster. The image supplies BlueField's loopback bootstrap; DPF's default
+# keeps Flannel's delegate inside Multus, with no standalone Flannel config.
+repo_root=$(cd -- "$example_dir/../.." && pwd)
+operator_patch_source=$(sed -n '/^  operator_patch=$(jq -nc /,/^    }}\x27)/p' \
+  "$repo_root/library/nico/lab/provision-lab.sh")
+[[ -n "$operator_patch_source" ]]
+bfb_registry_address=http://192.168.50.250:30085
+dpf_api_vip=192.168.50.232
+dpf_api_port=6443
+eval "$operator_patch_source"
+jq -e --arg vip "$dpf_api_vip" --argjson port "$dpf_api_port" \
+  --arg registry "$bfb_registry_address" '
+  (.spec.overrides | has("flannelSkipCNIConfigInstallation") | not) and
+  .spec.overrides.kubernetesAPIServerVIP == $vip and
+  .spec.overrides.kubernetesAPIServerPort == $port and
+  .spec.provisioningController.registry.loadBalancerAddress == $registry and
+  (.spec | has("multus") | not)
+' <<<"$operator_patch" >/dev/null || {
+  echo 'Lab must retain DPF default CNI ownership without replacing Multus' >&2
+  exit 1
+}
+echo 'Lab retains DPF default CNI ownership with no custom Multus chart'

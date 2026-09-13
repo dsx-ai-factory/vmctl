@@ -23,7 +23,10 @@ set -euo pipefail
 shift 2
 case "$*" in
   'get deployment/nico-api -n nico-system -o json')
-    printf '{"spec":{"selector":{"matchLabels":{"app":"nico-api"}},"template":{"spec":{"terminationGracePeriodSeconds":240}}}}\n'
+    printf '{"spec":{"replicas":1,"selector":{"matchLabels":{"app":"nico-api"}},"template":{"spec":{"terminationGracePeriodSeconds":240}}}}\n'
+    ;;
+  'get deployment/nico-api -n nico-system -o jsonpath={.spec.replicas}')
+    printf '1'
     ;;
   'get pods -n nico-system -l app=nico-api,pod-template-hash -o json')
     if [[ -f "$FAKE_WORK/deleted" && ${FAKE_POD_REMAINS:-false} != true ]]; then
@@ -34,6 +37,15 @@ case "$*" in
     ;;
   'scale deployment/nico-api -n nico-system --replicas=0')
     printf 'scale\n' >>"$FAKE_WORK/operations"
+    ;;
+  'scale deployment/nico-api -n nico-system --replicas=1')
+    test -f "$FAKE_WORK/deleted"
+    test ! -e "$FAKE_WORK/pods/$FAKE_UID"
+    printf 'start\n' >>"$FAKE_WORK/operations"
+    ;;
+  'rollout status deployment/nico-api -n nico-system --timeout=15m')
+    test "$(tail -n 1 "$FAKE_WORK/operations")" = start
+    printf 'ready\n' >>"$FAKE_WORK/operations"
     ;;
   'delete pods -n nico-system -l app=nico-api,pod-template-hash --ignore-not-found --grace-period=1 --wait=true --timeout=420s')
     printf 'delete\n' >>"$FAKE_WORK/operations"
@@ -93,6 +105,33 @@ printf 'NICo pod storage did not finish cleanup before image capture\n  deployme
   "$work" "$FAKE_UID" >"$work/expected"
 cmp "$work/expected" "$work/storage-remains.log"
 test -d "$work/pods/$FAKE_UID"
+
+# Exercise the actual finalizer restart, including the real quiesce helper.
+# Pod replacement must not leave the old API process serving stale connections.
+export QUIESCE_SCRIPT=$quiesce
+sed -n '/^# NICo reads \[dpf\]/,/^# Do not capture/p' "$finalize" |
+  sed 's@/snap/bin/microk8s kubectl@"$NICO_LOCAL_KUBECTL_BIN" --kubeconfig "$NICO_LOCAL_KUBECONFIG"@g;
+       s@bash /tmp/nico-local-quiesce-deployment@bash "$QUIESCE_SCRIPT"@g' \
+  >"$work/restart.sh"
+test -s "$work/restart.sh"
+reset_fixture
+if PATH="$work/bin:$PATH" bash -euo pipefail "$work/restart.sh" >"$work/restart.log" 2>&1; then
+  :
+else
+  cat "$work/restart.log" >&2
+  exit 1
+fi
+printf 'scale\ndelete\nstorage-cleanup\nstart\nready\n' >"$work/expected"
+cmp "$work/expected" "$work/operations"
+
+reset_fixture
+if PATH="$work/bin:$PATH" FAKE_STOP_FAIL=true \
+    bash -euo pipefail "$work/restart.sh" >"$work/restart-failure.log" 2>&1; then
+  echo 'Finalizer restarted the API after shutdown failed' >&2; exit 1
+fi
+printf 'scale\ndelete\n' >"$work/expected"
+cmp "$work/expected" "$work/operations"
+grep -Fxq 'simulated pod termination failure' "$work/restart-failure.log"
 
 # Exercise the actual final cleanup commands against an isolated filesystem.
 # The trim boundary refuses to run while either export archive still exists.

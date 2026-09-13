@@ -35,7 +35,7 @@ const (
 	mediaBootPath         = configMediaPath + "/Actions/Oem/VM.BootOnce"
 	installTaskPath       = "/redfish/v1/TaskService/Tasks/nico-dpf-install"
 	dpfOSTarget           = "redfish/v1/UpdateService/FirmwareInventory/DPU_OS"
-	dpfBFBRegistry        = "192.168.50.250:32662"
+	dpfBFBRegistry        = "192.168.50.250:30085"
 	maxSimpleUpdateBytes  = 64 * 1024
 	maxBFCfgBytes         = 128 * 1024
 	provisioningPath      = "/provisioning/"

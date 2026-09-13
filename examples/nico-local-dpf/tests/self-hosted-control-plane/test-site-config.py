@@ -139,6 +139,16 @@ class SiteConfigurationTest(unittest.TestCase):
         # Leave FMDS's normal port 80 listener in place for cloud-init discovery.
         self.assertNotIn("restAddress", values)
 
+    def test_fmds_init_can_traverse_agent_credentials_directory(self):
+        values = self.render()["dpf"]["services"]["fmds"]["extra_helm_values"]
+        # The upstream distroless image defaults to UID 1000. The agent owns
+        # /opt/forge as root:root 0700; a main-container-only securityContext
+        # leaves wait-for-certs unable to stat the files indefinitely.
+        self.assertEqual(values.get("podSecurityContext"), {
+            "runAsUser": 0,
+            "runAsGroup": 0,
+        })
+
     def test_dpf_uses_source_ip_discovery_without_an_interface_id_override(self):
         for architecture in ("amd64", "arm64"):
             with self.subTest(architecture=architecture):

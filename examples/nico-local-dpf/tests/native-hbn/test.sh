@@ -87,25 +87,6 @@ if jq 'del(.ipv4Unicast.peers.dpu3b)' <<< "$bgp" | fabric_bgp_established; then
   echo 'fabric verification ignored an absent second uplink' >&2; exit 1
 fi
 
-jq -n '{spec:{containers:[{name:"doca-hbn", image:"real-hbn",volumeMounts:[{name:"frr",mountPath:"/etc/frr"}]},{name:"unrelated"}], initContainers:[{name:"hbn-init"},{name:"hbn-sidecar"}],volumes:[{name:"frr",emptyDir:{}}]}}' |
-  jq -f "$example_dir/dpu/native-hbn-template.jq" > "$fixture/template.json"
-jq -e '.spec |
-  (.containers[0] | .image == "real-hbn" and
-    any(.volumeMounts[]; .name == "frr") and
-    any(.volumeMounts[]; .name == "nico-hbn-ip" and .readOnly == true) and
-    any(.volumeMounts[]; .name == "nico-sf-inventory" and .subPath == null and .readOnly == true) and
-    (.startupProbe.exec.command | index("/run/nvue/nvue.sock")) != null) and
-  .containers[1] == {name:"unrelated"} and
-  .initContainers[1] == {name:"hbn-sidecar"} and
-  any(.initContainers[0].volumeMounts[]; .name == "nico-hbn-ip") and
-  any(.initContainers[0].volumeMounts[]; .name == "nico-platform-detect" and .mountPath == "/usr/bin/platform-detect" and .readOnly) and
-  any(.containers[0].volumeMounts[]; .name == "nico-platform-detect" and .mountPath == "/usr/bin/platform-detect" and .readOnly) and
-  any(.volumes[]; .name == "nico-platform-detect" and .hostPath.path == "/usr/local/libexec/nico-local-platform-detect" and .hostPath.type == "File") and
-  any(.volumes[]; .name == "nico-sf-inventory" and .hostPath.type == "Directory")' \
-  "$fixture/template.json" >/dev/null
-jq -f "$example_dir/dpu/native-hbn-template.jq" "$fixture/template.json" > "$fixture/again.json"
-cmp "$fixture/template.json" "$fixture/again.json"
-
 # Select the full native inventory, even while an obsolete newer DaemonSet is
 # still draining. A 16-SF single-port workload must never win selection.
 daemonsets=$(jq -cn '
@@ -120,6 +101,20 @@ daemonsets=$(jq -cn '
     .spec.template.metadata.annotations["k8s.v1.cni.cncf.io/networks"] =
       ($networks|map(select(.interface != "p1_if"))|tojson))]}')
 [[ $(jq -r -f "$example_dir/dpu/native-hbn-daemonset.jq" <<<"$daemonsets" | jq -r '.metadata.name') == native ]]
+# The upstream HBN-only suite uses the same native hardware adapters with
+# four SFs. Recognize its render without replacing its chart or topology.
+upstream=$(jq '
+  .items |= map(select(.metadata.name == "native") |
+    .metadata.name = "upstream-hbn" |
+    .spec.template.spec.containers[0].resources.requests["nvidia.com/bf_sf"] = "4" |
+    .spec.template.metadata.annotations["k8s.v1.cni.cncf.io/networks"] =
+      ((["p0_if","p1_if","pf0vf3_if","pf1vf3_if"] | map({interface:.})) +
+       (["ip_lo","ip_pf0vf3","ip_pf1vf3"] | map({name:"iprequest",interface:.})) | tojson))' <<<"$daemonsets")
+[[ $(jq -r -f "$example_dir/dpu/native-hbn-daemonset.jq" <<<"$upstream" | jq -r '.metadata.name') == upstream-hbn ]]
+if jq '.items[0].spec.template.spec.containers[0].resources.requests["nvidia.com/bf_sf"] = "17"' <<<"$upstream" |
+    jq -e -f "$example_dir/dpu/native-hbn-daemonset.jq" >/dev/null; then
+  echo 'Inconsistent upstream HBN hardware inventory was accepted' >&2; exit 1
+fi
 # DPF retains its readiness gate on the DaemonSet and removes it only from
 # eligible Pods. Selection must recognize, but never strip, that annotation.
 gated=$(jq '.items |= map(if .metadata.name == "native" then
@@ -133,10 +128,6 @@ jq -e '.spec.template.metadata.annotations["k8s.v1.cni.cncf.io/networks"] | from
 if jq '.items |= map(select(.metadata.name == "legacy"))' <<<"$daemonsets" |
     jq -e -f "$example_dir/dpu/native-hbn-daemonset.jq" >/dev/null; then
   echo 'Legacy single-port HBN was selected for native provisioning' >&2; exit 1
-fi
-if jq -n '{spec:{containers:[]}}' | jq -f "$example_dir/dpu/native-hbn-template.jq" > /dev/null 2>&1; then
-  echo 'missing HBN container was accepted' >&2
-  exit 1
 fi
 
 # The source is Argo's chart render, not the already-overridden live spec.
@@ -165,7 +156,7 @@ for bad in missing shim password; do
 done
 
 cp "$example_dir/tests/dpf-lifecycle/hbn-supervisor.conf" "$fixture/supervisor.conf"
-sh "$example_dir/dpu/configure-hbn-supervisor.sh" "$fixture/supervisor.conf"
+sh "$example_dir/src/hbn-chart/files/configure-supervisor.sh" "$fixture/supervisor.conf"
 python3 - "$fixture/supervisor.conf" <<'PY'
 import configparser
 import sys
@@ -200,7 +191,6 @@ if grep -Eq 'NVUE_PASSWORD|nico-vxlan|DPU_FABRIC_PEER_IPS|enable --now nico-hard
   exit 1
 fi
 grep -Fq 'disable --now nico-hardware-shim.service' <<< "$dpf_first_boot"
-grep -Fq 'mtu_request=9216' "$example_dir/provision-dpf.sh"
 for number in 1 2 3; do
   grep -Fqx " neighbor dpu$number interface peer-group DPUS" "$example_dir/fabric/frr.conf"
 done
@@ -217,4 +207,4 @@ if grep -Eq 'apt-get.*install.*frr' "$example_dir/fabric/Image.pkr.hcl"; then
   echo 'example fabric reinstalls FRR instead of inheriting its library parent' >&2; exit 1
 fi
 grep -Fqx 'vtysh -C -f /etc/frr/frr.conf' "$example_dir/fabric/first-boot.sh"
-echo 'Native HBN mounts, chart credentials, software-mode prerequisites, and fabric wiring passed.'
+echo 'Native HBN credentials, software-mode prerequisites, and fabric wiring passed.'

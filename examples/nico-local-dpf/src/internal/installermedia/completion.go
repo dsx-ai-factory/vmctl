@@ -10,11 +10,17 @@ import (
 	"math"
 	"os"
 	"strings"
+	"syscall"
 
 	filebackend "github.com/diskfs/go-diskfs/backend/file"
 	"github.com/diskfs/go-diskfs/filesystem/fat32"
 	"github.com/diskfs/go-diskfs/partition/gpt"
 )
+
+// ErrIncompleteInstallation means on-disk completion metadata cannot establish
+// success. An installer may log this and rewrite its validated target. Failure
+// to open/read the disk itself is not evidence of an interrupted installation.
+var ErrIncompleteInstallation = errors.New("previous installation is incomplete")
 
 // Installed recognizes only this completed operation, not merely this OS version.
 // The marker lives on the installed OS's EFI partition, never the read-only medium.
@@ -28,13 +34,16 @@ func Installed(path, id string) (installed bool, result error) {
 	}
 	defer func() { result = errors.Join(result, closeResource(file)) }()
 	fs, found, err := osEFI(file, true)
-	if err != nil || !found {
-		return false, err
+	if err != nil {
+		return false, incompleteInstallation(err)
+	}
+	if !found {
+		return false, nil
 	}
 	for _, entry := range []struct{ directory, name string }{{".", "NICO"}, {"NICO", "INSTALLED"}} {
 		files, err := fs.ReadDir(entry.directory)
 		if err != nil {
-			return false, failure("installation marker directory cannot be read", err)
+			return false, incompleteInstallation(failure("installation marker directory cannot be read", err))
 		}
 		found = false
 		for _, file := range files {
@@ -49,15 +58,23 @@ func Installed(path, id string) (installed bool, result error) {
 	}
 	raw, err := readFile(fs, "/NICO/INSTALLED", 33)
 	if err != nil {
-		return false, err
+		return false, incompleteInstallation(err)
 	}
 	if len(raw) != 33 || raw[32] != '\n' {
-		return false, invalid("installation completion marker is malformed")
+		return false, incompleteInstallation(invalid("installation completion marker is malformed"))
 	}
 	if err := validateID(string(raw[:32])); err != nil {
-		return false, err
+		return false, incompleteInstallation(err)
 	}
 	return string(raw) == id+"\n", nil
+}
+
+func incompleteInstallation(err error) error {
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) || errors.Is(err, syscall.EIO) {
+		return err
+	}
+	return errors.Join(ErrIncompleteInstallation, err)
 }
 
 // MarkInstalled records completion only after disk conversion and verification.

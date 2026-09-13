@@ -84,6 +84,11 @@ variable "nico_local_host_image" {
   default = "/dev/null"
 }
 
+variable "nico_local_ovs_cni_artifacts" {
+  type    = string
+  default = ""
+}
+
 variable "vm_ssh_authorized_key" {
   type      = string
   sensitive = true
@@ -144,6 +149,7 @@ source "qemu" "nico_lab" {
           content: |
             NICO_CONFIGURE_RUNTIME=false
             NICO_LOCAL_HOST_ARCH=${var.nico_control_plane_arch}
+            NICO_DPF_HELM_REPOSITORY=oci://192.168.49.250:32443/nico
       disable_root: true
       ssh_pwauth: false
     CLOUD
@@ -411,6 +417,42 @@ build {
   provisioner "shell" {
     execute_command = "chmod +x '{{ .Path }}'; sudo env BUILDX_GIT_INFO=false BUILDX_GIT_LABELS=false BUILDX_GIT_CHECK_DIRTY=false GOFLAGS=-buildvcs=false '{{ .Path }}'"
     script          = "provision.sh"
+  }
+
+  # Source-owned example chart, shared with the standalone upstream HBN fixture.
+  provisioner "file" {
+    source      = "../../../examples/nico-local-dpf/src/hbn-chart"
+    destination = "/tmp/"
+  }
+
+  provisioner "file" {
+    source      = "../../../examples/nico-local-dpf/src/dpu-hardware-chart"
+    destination = "/tmp/"
+  }
+
+  provisioner "file" {
+    source      = "../../../examples/nico-local-dpf/cni-image"
+    destination = "/tmp/"
+  }
+
+  provisioner "file" {
+    source      = "../../../examples/nico-local-dpf/configure-ovs-cni.sh"
+    destination = "/tmp/cni-image/configure.sh"
+  }
+
+  provisioner "file" {
+    source      = var.nico_local_ovs_cni_artifacts == "" ? "/dev/null" : "${var.nico_local_ovs_cni_artifacts}/cni-image.tar.gz"
+    destination = "/tmp/cni-image/cni-image.tar.gz"
+  }
+
+  provisioner "file" {
+    source      = var.nico_local_ovs_cni_artifacts == "" ? "/dev/null" : "${var.nico_local_ovs_cni_artifacts}/cni-image.id"
+    destination = "/tmp/cni-image/cni-image.id"
+  }
+
+  provisioner "file" {
+    source      = var.nico_local_ovs_cni_artifacts == "" ? "/dev/null" : "${var.nico_local_ovs_cni_artifacts}/cni-image.ref"
+    destination = "/tmp/cni-image/cni-image.ref"
   }
 
   provisioner "shell" {

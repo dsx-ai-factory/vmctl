@@ -51,13 +51,13 @@ probe_http() {
 }
 
 kube rollout status deployment/keycloak -n nico-rest --timeout=10s >/dev/null
-check_node_ports nico-system 30443
-check_node_ports nico-rest 30388 30082
-check_node_ports temporal 30233
+check_node_ports nico-system 30084
+check_node_ports nico-rest 30083 30082
+check_node_ports temporal 30080
 
-probe_http "NICo Core UI" https://127.0.0.1:30443/admin/
-probe_http "NICo REST API" http://127.0.0.1:30388/v2/org/ncx/nico/site?pageSize=1
+probe_http "NICo Core UI" https://127.0.0.1:30084/admin/
+probe_http "NICo REST API" http://127.0.0.1:30083/v2/org/ncx/nico/site?pageSize=1
 probe_http "Keycloak" http://127.0.0.1:30082/realms/nico/.well-known/openid-configuration
-probe_http "Temporal UI" http://127.0.0.1:30233/
+probe_http "Temporal UI" http://127.0.0.1:30080/
 
 echo "NICo-local published services are ready"

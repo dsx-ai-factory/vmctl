@@ -73,16 +73,16 @@ vms:
     allow_egress: true
     publish:
       - host_port: 18443
-        guest_port: 30443
+        guest_port: 30084
         protocol: tcp
       - host_port: 18388
-        guest_port: 30388
+        guest_port: 30083
         protocol: tcp
       - host_port: 18082
         guest_port: 30082
         protocol: tcp
       - host_port: 18088
-        guest_port: 30233
+        guest_port: 30080
         protocol: tcp
     env:
       NICO_ADMIN_MAC:

@@ -4,6 +4,9 @@
 
 set -euo pipefail
 
+install -m 0755 /tmp/vm-nico-record-network-state \
+  /usr/local/libexec/vm-nico-record-network-state
+
 export KUBECONFIG=/home/vm/.kube/config
 source_dir=/opt/nico
 registry=$(cat /usr/share/nico/image-registry)
@@ -43,7 +46,8 @@ python3 /tmp/nico-prepare-prereqs-values \
   "$source_dir/helm-prereqs/unseal_vault.sh" \
   "$source_dir/helm-prereqs/preflight.sh" \
   "$source_dir/helm-prereqs/operators/values/postgres-operator.yaml" \
-  "$source_dir/helm-prereqs/values/nico-rest.yaml"
+  "$source_dir/helm-prereqs/values/nico-rest.yaml" \
+  "$source_dir/rest-api/temporal-helm/temporal/values-kind.yaml"
 python3 /tmp/nico-prepare-keycloak \
   "$source_dir/helm-prereqs/keycloak/deployment.yaml" \
   "$source_dir/helm-prereqs/keycloak/setup.sh"
