@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/lifecycle"
 	"github.com/nvidia-dev/vmctl/internal/state"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
@@ -155,5 +156,44 @@ func TestPowerRecoveryExecutesAcceptedOperationWithoutClient(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("accepted operation needs a client query to resume")
+	}
+}
+
+func TestFailedPowerRestartRelinquishesIntentAndPreservesBootOnce(t *testing.T) {
+	broker, store, resolved := reviewPowerBroker(t)
+	broker.workers = map[string]context.CancelCauseFunc{"operation-id": func(error) {}}
+	if _, err := broker.SetBootDevice(t.Context(), 88, "network"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := broker.Apply(t.Context(), 88, "GracefulRestart"); err != nil {
+		t.Fatal(err)
+	}
+	operation, err := store.ActivePowerOperation(t.Context(), "target-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := broker.failOperation(t.Context(), resolved, operation, "graceful_shutdown_timeout", "target did not complete graceful shutdown before the deadline", domain.PowerActionForceRestart); err != nil {
+		t.Fatal(err)
+	}
+	failed, err := store.PowerOperation(t.Context(), operation.ID)
+	if err != nil || failed.Status != domain.PowerOperationFailed {
+		t.Fatalf("failure = %#v, %v", failed, err)
+	}
+	machine, err := store.Resolve(t.Context(), "target-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if machine.Restart != nil || !machine.PendingBootOnceNetwork {
+		t.Fatalf("failed restart still armed or lost boot selection: %#v", machine)
+	}
+	// A late guest shutdown must leave the host off, without launching a
+	// replacement or consuming the preserved boot selection.
+	if _, err := store.Update(t.Context(), "target-id", func(m *domain.Machine) error { m.State = domain.MachineStopped; m.Runtime = nil; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	service := lifecycle.NewMachineService(store, nil, nil, nil, resolved.Config)
+	late, err := service.ReconcileRestart(t.Context(), "target-id")
+	if err != nil || late.State != domain.MachineStopped || !late.PendingBootOnceNetwork {
+		t.Fatalf("late shutdown = %#v, %v", late, err)
 	}
 }

@@ -614,12 +614,49 @@ func (b *PowerBroker) runWorker(parent context.Context, resolved resolvedPowerBi
 		return
 	}
 	code, summary, recommended := powerFailure(err, operation.Action)
-	finalizeCtx := context.WithoutCancel(ctx)
-	if failErr := b.updateOperation(finalizeCtx, resolved, func(store *state.Store) error {
-		return store.FailPowerOperation(finalizeCtx, operation.ID, code, summary, recommended, formatPowerOperationTime(b.now()))
-	}); failErr != nil {
+	finalizeCtx, stopFinalization := context.WithTimeout(context.WithoutCancel(ctx), resolved.Config.FinalizationTimeout)
+	defer stopFinalization()
+	if failErr := b.failOperation(finalizeCtx, resolved, operation, code, summary, recommended); failErr != nil {
 		log.Printf("vm daemon: fail BMC power operation: %v", failErr)
 	}
+}
+
+func (b *PowerBroker) failOperation(ctx context.Context, resolved resolvedPowerBinding, operation domain.PowerOperation, code, summary string, recommended domain.PowerAction) error {
+	release, err := b.acquireTarget(ctx, resolved.Binding.TargetMachineID)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return b.updateOperation(ctx, resolved, func(store *state.Store) (returnErr error) {
+		current, err := store.PowerOperation(ctx, operation.ID)
+		if err != nil {
+			return err
+		}
+		if !current.Status.Active() {
+			return nil
+		}
+		if !restartPowerAction(string(operation.Action)) {
+			return store.FailPowerOperation(ctx, operation.ID, code, summary, recommended, formatPowerOperationTime(b.now()))
+		}
+		// Interrupt this target's reconciliation and take its lifecycle claim
+		// before atomically terminalizing the operation and saved restart.
+		controlCtx, done, err := store.MachineControlContext(ctx, operation.TargetMachineID, true)
+		if err != nil {
+			return err
+		}
+		defer done()
+		releaseClaim, err := store.ClaimMachineOperation(controlCtx, operation.TargetMachineID)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if err := releaseClaim(); err != nil {
+				returnErr = retainCleanup(returnErr, err)
+			}
+		}()
+		store.MachineControlClaimed(controlCtx)
+		return store.FailPowerRestart(controlCtx, operation.ID, code, summary, recommended, formatPowerOperationTime(b.now()))
+	})
 }
 
 func (b *PowerBroker) resumeOperationRestart(ctx context.Context, resolved resolvedPowerBinding, operation domain.PowerOperation) error {

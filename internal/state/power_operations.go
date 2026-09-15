@@ -133,6 +133,50 @@ failure_code = ?, failure_summary = ?, recommended_action = ?, updated_at = ?`,
 		code, summary, recommendation, updatedAt)
 }
 
+// FailPowerRestart is called with the machine operation claim held. The
+// terminal record and relinquished lifecycle intent share one transaction, so
+// a crash cannot leave failed work armed or re-arm a canceled restart.
+func (s *Store) FailPowerRestart(ctx context.Context, id, code, summary string, recommended domain.PowerAction, updatedAt string) error {
+	return s.write(ctx, "fail BMC restart and relinquish intent", func(conn *sql.Conn) error {
+		operation, err := readPowerOperation(ctx, conn, `WHERE id = ?`, id)
+		if err != nil {
+			return err
+		}
+		if !operation.Status.Active() {
+			return nil
+		}
+		machines, err := queryMachines(ctx, conn, `SELECT `+machineColumns+` FROM machines WHERE id = ?`, operation.TargetMachineID)
+		if err != nil {
+			return err
+		}
+		if len(machines) != 1 {
+			return identifier.ErrNotFound
+		}
+		machine := machines[0]
+		if machine.Restart != nil {
+			original := machine.Runtime == nil || machine.Runtime.Generation == operation.InitialRuntimeGeneration
+			if original || machine.State == domain.MachineStopped {
+				if machine.PendingMediaBoot == nil && !machine.PendingBootOnceNetwork {
+					machine.PendingMediaBoot = machine.Restart.MediaBoot
+					machine.PendingBootOnceNetwork = machine.Restart.BootOnceNetwork
+				}
+				if machine.Runtime != nil && machine.Runtime.Phase == domain.RuntimeCleaning &&
+					(machine.State == domain.MachineRunning || machine.State == domain.MachineFrozen) {
+					machine.Runtime.Phase = domain.RuntimeRunning
+				}
+				machine.Restart = nil
+				if err := updateMachine(ctx, conn, machine.ID, machine); err != nil {
+					return err
+				}
+			}
+		}
+		_, err = conn.ExecContext(ctx, `UPDATE power_operations SET status = 'failed', phase = NULL,
+failure_code = ?, failure_summary = ?, recommended_action = ?, updated_at = ? WHERE id = ?`,
+			code, summary, nullString(string(recommended)), updatedAt, id)
+		return err
+	})
+}
+
 func (s *Store) SupersedePowerOperation(ctx context.Context, id, replacementID, updatedAt string) error {
 	return s.updatePowerOperation(ctx, id, `status = 'superseded', phase = NULL,
 superseded_by_operation_id = ?, failure_code = NULL, failure_summary = NULL,
