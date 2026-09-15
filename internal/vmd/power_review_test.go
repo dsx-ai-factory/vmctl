@@ -101,3 +101,38 @@ func TestPowerWorkerDoesNotReplayTerminalSnapshot(t *testing.T) {
 		})
 	}
 }
+
+func TestPowerRecoveryDoesNotRestartCompletedReplacement(t *testing.T) {
+	broker, store, resolved := reviewPowerBroker(t)
+	broker.workers = map[string]context.CancelCauseFunc{"operation-id": func(error) {}}
+	if _, err := broker.Apply(t.Context(), 88, "ForceRestart"); err != nil {
+		t.Fatal(err)
+	}
+	operation, err := store.ActivePowerOperation(t.Context(), "target-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Update(t.Context(), "target-id", func(machine *domain.Machine) error {
+		machine.Restart = nil
+		machine.Runtime.Generation = "replacement"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a daemon dying after launch, before the operation's completion
+	// checkpoint. Recovery must observe the new runtime rather than reboot it.
+	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
+	defer cancel()
+	broker.runWorker(ctx, resolved, operation)
+	machine, err := store.Resolve(t.Context(), "target-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if machine.Restart != nil {
+		t.Fatal("recovery scheduled a second reboot")
+	}
+	completed, err := store.PowerOperation(t.Context(), operation.ID)
+	if err != nil || completed.Status != domain.PowerOperationSucceeded {
+		t.Fatalf("completion = %#v, %v", completed, err)
+	}
+}

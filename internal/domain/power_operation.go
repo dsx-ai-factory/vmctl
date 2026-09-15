@@ -50,16 +50,19 @@ type PowerOperationFailure struct {
 }
 
 type PowerOperation struct {
-	ID                      string                 `json:"id"`
-	SourceBMCMachineID      string                 `json:"source_bmc_machine_id"`
-	TargetMachineID         string                 `json:"target_machine_id"`
-	Action                  PowerAction            `json:"action"`
-	Status                  PowerOperationStatus   `json:"status"`
-	Phase                   string                 `json:"phase,omitempty"`
-	RetryOfOperationID      string                 `json:"retry_of_operation_id,omitempty"`
-	SupersededByOperationID string                 `json:"superseded_by_operation_id,omitempty"`
-	Failure                 *PowerOperationFailure `json:"failure,omitempty"`
-	RecommendedAction       PowerAction            `json:"recommended_action,omitempty"`
-	CreatedAt               time.Time              `json:"created_at,omitempty"`
-	UpdatedAt               time.Time              `json:"updated_at,omitempty"`
+	// InitialRuntimeGeneration identifies the runtime this restart replaces.
+	// It is internal recovery state, not part of the BMC wire contract.
+	InitialRuntimeGeneration string                 `json:"-"`
+	ID                       string                 `json:"id"`
+	SourceBMCMachineID       string                 `json:"source_bmc_machine_id"`
+	TargetMachineID          string                 `json:"target_machine_id"`
+	Action                   PowerAction            `json:"action"`
+	Status                   PowerOperationStatus   `json:"status"`
+	Phase                    string                 `json:"phase,omitempty"`
+	RetryOfOperationID       string                 `json:"retry_of_operation_id,omitempty"`
+	SupersededByOperationID  string                 `json:"superseded_by_operation_id,omitempty"`
+	Failure                  *PowerOperationFailure `json:"failure,omitempty"`
+	RecommendedAction        PowerAction            `json:"recommended_action,omitempty"`
+	CreatedAt                time.Time              `json:"created_at,omitempty"`
+	UpdatedAt                time.Time              `json:"updated_at,omitempty"`
 }

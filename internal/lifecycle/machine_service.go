@@ -294,13 +294,19 @@ func (s MachineService) Restart(ctx context.Context, target string, force bool) 
 // runtime. Daemon-owned callers use this as the acknowledgement boundary and
 // ask background reconciliation to execute the saved restart afterward.
 func (s MachineService) RequestRestart(ctx context.Context, target string, force bool) (domain.Machine, error) {
+	return s.RequestRestartForRuntime(ctx, target, force, "")
+}
+
+// RequestRestartForRuntime reserves a restart only while the original runtime
+// still owns the machine. Checking under its claim makes recovery replay-safe.
+func (s MachineService) RequestRestartForRuntime(ctx context.Context, target string, force bool, generation string) (domain.Machine, error) {
 	if force {
 		return s.withMachineControl(ctx, target, true, func(ctx context.Context, machineID string) (domain.Machine, error) {
-			return s.beginRestart(ctx, machineID, true)
+			return s.beginRestartForRuntime(ctx, machineID, true, generation)
 		})
 	}
 	return withExistingMachineOperationClaim(ctx, s.store, target, func(machineID string) (domain.Machine, error) {
-		return s.beginRestart(ctx, machineID, force)
+		return s.beginRestartForRuntime(ctx, machineID, force, generation)
 	})
 }
 
@@ -318,9 +324,16 @@ func (s MachineService) ReconcileRestart(ctx context.Context, target string) (do
 }
 
 func (s MachineService) beginRestart(ctx context.Context, target string, force bool) (domain.Machine, error) {
+	return s.beginRestartForRuntime(ctx, target, force, "")
+}
+
+func (s MachineService) beginRestartForRuntime(ctx context.Context, target string, force bool, expectedGeneration string) (domain.Machine, error) {
 	machine, err := s.transitions.Store.Resolve(ctx, target)
 	if err != nil {
 		return domain.Machine{}, err
+	}
+	if expectedGeneration != "" && machine.Runtime != nil && machine.Runtime.Generation != expectedGeneration {
+		return machine, nil
 	}
 	if bootselection.AwaitingReview(machine) {
 		return domain.Machine{}, bootselection.Uncertain(machine)

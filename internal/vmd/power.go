@@ -370,7 +370,7 @@ func (b *PowerBroker) Apply(ctx context.Context, peerCID uint32, action string) 
 		// Acceptance reserves the boot source durably. Physical reconciliation
 		// remains asynchronous, but a caller may restore its persistent boot
 		// selection as soon as it receives this acknowledgement.
-		if _, err := b.requestRestart(operationCtx, resolved, powerAction != domain.PowerActionGracefulRestart); err != nil {
+		if _, err := b.requestRestart(operationCtx, resolved, powerAction != domain.PowerActionGracefulRestart, operation.InitialRuntimeGeneration); err != nil {
 			code, summary, recommended := powerFailure(err, powerAction)
 			b.failAcceptedOperation(resolved, operation.ID, code, summary, recommended)
 			return "", err
@@ -380,7 +380,7 @@ func (b *PowerBroker) Apply(ctx context.Context, peerCID uint32, action string) 
 	return stateValue, nil
 }
 
-func (b *PowerBroker) requestRestart(ctx context.Context, resolved resolvedPowerBinding, force bool) (_ domain.Machine, returnErr error) {
+func (b *PowerBroker) requestRestart(ctx context.Context, resolved resolvedPowerBinding, force bool, generation string) (_ domain.Machine, returnErr error) {
 	store, releaseStore, err := openPowerStore(b.OpenStore, resolved.Directory, resolved.Config)
 	if err != nil {
 		return domain.Machine{}, err
@@ -390,8 +390,8 @@ func (b *PowerBroker) requestRestart(ctx context.Context, resolved resolvedPower
 			returnErr = retainCleanup(returnErr, releaseErr)
 		}
 	}()
-	return lifecycle.NewMachineService(store, nil, nil, nil, resolved.Config).RequestRestart(
-		ctx, resolved.Binding.TargetMachineID, force,
+	return lifecycle.NewMachineService(store, nil, nil, nil, resolved.Config).RequestRestartForRuntime(
+		ctx, resolved.Binding.TargetMachineID, force, generation,
 	)
 }
 
@@ -482,6 +482,17 @@ func (b *PowerBroker) submitOperation(ctx context.Context, resolved resolvedPowe
 		ID: id, SourceBMCMachineID: resolved.Binding.BMCMachineID,
 		TargetMachineID: resolved.Binding.TargetMachineID, Action: action,
 		Status: domain.PowerOperationAccepted, Phase: "accepted", CreatedAt: now, UpdatedAt: now,
+	}
+	if restartPowerAction(string(action)) {
+		target, err := store.Resolve(ctx, resolved.Binding.TargetMachineID)
+		if err != nil {
+			return domain.PowerOperation{}, false, "", err
+		}
+		if active.Status.Active() && restartPowerAction(string(active.Action)) {
+			operation.InitialRuntimeGeneration = active.InitialRuntimeGeneration
+		} else if target.Runtime != nil {
+			operation.InitialRuntimeGeneration = target.Runtime.Generation
+		}
 	}
 	if action == domain.PowerActionForceRestart {
 		failed, failedErr := store.LatestFailedGracefulRestart(ctx, resolved.Binding.TargetMachineID)
@@ -575,7 +586,7 @@ func (b *PowerBroker) runWorker(parent context.Context, resolved resolvedPowerBi
 		if b.RequestReconcile == nil {
 			err = &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power restart reconciliation is unavailable"}
 		} else {
-			_, err = b.requestRestart(ctx, resolved, operation.Action != domain.PowerActionGracefulRestart)
+			err = b.resumeOperationRestart(ctx, resolved, operation)
 			if err == nil {
 				b.RequestReconcile(resolved.Directory, resolved.Config, resolved.Binding.TargetMachineID)
 				err = b.waitForRestart(ctx, resolved)
@@ -606,6 +617,27 @@ func (b *PowerBroker) runWorker(parent context.Context, resolved resolvedPowerBi
 	}); failErr != nil {
 		log.Printf("vm daemon: fail BMC power operation: %v", failErr)
 	}
+}
+
+func (b *PowerBroker) resumeOperationRestart(ctx context.Context, resolved resolvedPowerBinding, operation domain.PowerOperation) error {
+	machine, err := b.savedPowerTarget(ctx, resolved)
+	if err != nil {
+		return err
+	}
+	if machine.Restart != nil {
+		return nil
+	}
+	if operation.InitialRuntimeGeneration == "" {
+		return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "BMC restart recovery has no original runtime identity",
+			Hint: "inspect the target and submit a new power request"}
+	}
+	if machine.Runtime != nil && machine.Runtime.Generation != operation.InitialRuntimeGeneration {
+		return nil
+	}
+	// A crash may precede the acceptance-time reservation. Only the original
+	// runtime is eligible for that reservation; a replacement must not restart.
+	_, err = b.requestRestart(ctx, resolved, operation.Action != domain.PowerActionGracefulRestart, operation.InitialRuntimeGeneration)
+	return err
 }
 
 func (b *PowerBroker) updateOperation(ctx context.Context, resolved resolvedPowerBinding, update func(*state.Store) error) (returnErr error) {

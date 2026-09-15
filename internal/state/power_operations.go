@@ -22,11 +22,11 @@ func (s *Store) AddPowerOperation(ctx context.Context, operation domain.PowerOpe
 		}
 		_, err := conn.ExecContext(ctx, `INSERT INTO power_operations (
 id, source_bmc_machine_id, target_machine_id, action, status, phase,
-retry_of_operation_id, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, operation.ID,
+retry_of_operation_id, created_at, updated_at, initial_runtime_generation
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, operation.ID,
 			operation.SourceBMCMachineID, operation.TargetMachineID, operation.Action,
 			operation.Status, nullString(operation.Phase), retry,
-			formatTime(operation.CreatedAt.UTC()), formatTime(operation.UpdatedAt.UTC()))
+			formatTime(operation.CreatedAt.UTC()), formatTime(operation.UpdatedAt.UTC()), nullString(operation.InitialRuntimeGeneration))
 		if err != nil {
 			return fmt.Errorf("insert BMC power operation: %w", err)
 		}
@@ -57,10 +57,10 @@ updated_at = ? WHERE id = ? AND status IN ('accepted', 'running')`, formatted, p
 		}
 		if _, err := conn.ExecContext(ctx, `INSERT INTO power_operations (
 id, source_bmc_machine_id, target_machine_id, action, status, phase,
-retry_of_operation_id, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, operation.ID,
+retry_of_operation_id, created_at, updated_at, initial_runtime_generation
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, operation.ID,
 			operation.SourceBMCMachineID, operation.TargetMachineID, operation.Action,
-			operation.Status, nullString(operation.Phase), retry, formatted, formatted); err != nil {
+			operation.Status, nullString(operation.Phase), retry, formatted, formatted, nullString(operation.InitialRuntimeGeneration)); err != nil {
 			return fmt.Errorf("insert replacement BMC power operation: %w", err)
 		}
 		if _, err := conn.ExecContext(ctx, `UPDATE power_operations
@@ -160,16 +160,16 @@ func (s *Store) updatePowerOperation(ctx context.Context, id, assignment string,
 
 func readPowerOperation(ctx context.Context, r sqlRunner, where string, arguments ...any) (domain.PowerOperation, error) {
 	var operation domain.PowerOperation
-	var phase, retry, superseded, failureCode, failureSummary, recommended sql.NullString
+	var phase, retry, superseded, failureCode, failureSummary, recommended, generation sql.NullString
 	var createdAt, updatedAt string
 	err := r.QueryRowContext(ctx, `SELECT id, source_bmc_machine_id,
 target_machine_id, action, status, phase, retry_of_operation_id,
 superseded_by_operation_id, failure_code, failure_summary,
-recommended_action, created_at, updated_at FROM power_operations `+where,
+recommended_action, created_at, updated_at, initial_runtime_generation FROM power_operations `+where,
 		arguments...).Scan(&operation.ID, &operation.SourceBMCMachineID,
 		&operation.TargetMachineID, &operation.Action, &operation.Status, &phase,
 		&retry, &superseded, &failureCode, &failureSummary, &recommended,
-		&createdAt, &updatedAt)
+		&createdAt, &updatedAt, &generation)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.PowerOperation{}, identifier.ErrNotFound
 	}
@@ -177,6 +177,7 @@ recommended_action, created_at, updated_at FROM power_operations `+where,
 		return domain.PowerOperation{}, fmt.Errorf("read BMC power operation: %w", err)
 	}
 	operation.Phase = phase.String
+	operation.InitialRuntimeGeneration = generation.String
 	operation.RetryOfOperationID = retry.String
 	operation.SupersededByOperationID = superseded.String
 	operation.RecommendedAction = domain.PowerAction(recommended.String)
