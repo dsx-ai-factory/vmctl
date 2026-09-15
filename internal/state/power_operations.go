@@ -67,6 +67,13 @@ retry_of_operation_id, created_at, updated_at, initial_runtime_generation
 SET superseded_by_operation_id = ? WHERE id = ?`, operation.ID, previousID); err != nil {
 			return fmt.Errorf("link superseded BMC power operation: %w", err)
 		}
+		// Transfer any inherited restart in the same transaction. Recovery may
+		// encounter an expired replacement before its lifecycle worker runs;
+		// that terminal operation must still be able to disarm its intent.
+		if _, err := conn.ExecContext(ctx, `UPDATE machine_restarts SET power_operation_id = ?
+WHERE machine_id = ? AND power_operation_id = ?`, operation.ID, operation.TargetMachineID, previousID); err != nil {
+			return fmt.Errorf("transfer superseded BMC restart intent: %w", err)
+		}
 		return nil
 	})
 }

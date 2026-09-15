@@ -664,7 +664,7 @@ func (b *PowerBroker) failOperation(ctx context.Context, resolved resolvedPowerB
 				}
 			}
 		}
-		if !restartPowerAction(string(operation.Action)) {
+		if !restartPowerAction(string(operation.Action)) && operation.Action != domain.PowerActionForceOff {
 			return store.FailPowerOperation(ctx, operation.ID, code, summary, recommended, formatPowerOperationTime(b.now()))
 		}
 		// Let the bounded lifecycle phase release its claim. Force-preempting

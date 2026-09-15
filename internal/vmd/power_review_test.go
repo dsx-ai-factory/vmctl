@@ -482,3 +482,27 @@ func TestPowerRecoveryDoesNotRearmCanceledReservation(t *testing.T) {
 		t.Fatalf("rearmed canceled restart: %#v, %v", machine.Restart, err)
 	}
 }
+
+func TestExpiredSupersessionDisarmsPredecessorIntent(t *testing.T) {
+	for _, action := range []domain.PowerAction{domain.PowerActionForceRestart, domain.PowerActionForceOff} {
+		t.Run(string(action), func(t *testing.T) {
+			broker, store, resolved := reviewPowerBroker(t)
+			broker.workers = map[string]context.CancelCauseFunc{"operation-id": func(error) {}}
+			if _, err := broker.Apply(t.Context(), 88, "GracefulRestart"); err != nil {
+				t.Fatal(err)
+			}
+			broker.NewID = func() (string, error) { return "replacement-op", nil }
+			broker.Now = func() time.Time { return time.Now().Add(-24 * time.Hour) }
+			operation, _, _, err := broker.submitOperation(t.Context(), resolved, action)
+			if err != nil {
+				t.Fatal(err)
+			}
+			broker.Now = nil
+			broker.runWorker(t.Context(), resolved, operation)
+			machine, err := store.Resolve(t.Context(), "target-id")
+			if err != nil || machine.Restart != nil {
+				t.Fatalf("terminal supersession left restart armed: %#v, %v", machine.Restart, err)
+			}
+		})
+	}
+}
