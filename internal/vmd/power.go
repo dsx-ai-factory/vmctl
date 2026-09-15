@@ -725,6 +725,9 @@ func (b *PowerBroker) waitForRestart(ctx context.Context, resolved resolvedPower
 			return err
 		}
 		if machine.Restart == nil && machine.State == domain.MachineRunning && machine.Runtime != nil {
+			if machine.Runtime.Generation == operation.InitialRuntimeGeneration {
+				return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "BMC restart intent was canceled before a replacement started"}
+			}
 			return nil
 		}
 		phase := ""

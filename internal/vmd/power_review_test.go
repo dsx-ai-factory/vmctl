@@ -305,3 +305,21 @@ func TestPowerRecoveryRestoresSupersedingForcedPolicy(t *testing.T) {
 		t.Fatalf("recovered force policy = %#v, %v", machine.Restart, err)
 	}
 }
+
+func TestPowerRestartDoesNotSucceedOnOriginalRuntime(t *testing.T) {
+	broker, store, resolved := reviewPowerBroker(t)
+	broker.workers = map[string]context.CancelCauseFunc{"operation-id": func(error) {}}
+	if _, err := broker.Apply(t.Context(), 88, "GracefulRestart"); err != nil {
+		t.Fatal(err)
+	}
+	operation, err := store.ActivePowerOperation(t.Context(), "target-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Update(t.Context(), "target-id", func(m *domain.Machine) error { m.Restart = nil; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := broker.waitForRestart(t.Context(), resolved, operation); err == nil {
+		t.Fatal("reported a reboot without a replacement runtime")
+	}
+}
