@@ -172,12 +172,19 @@ assert_succeeded_on() {
 }
 
 recover_target_a_with_force_restart() {
-  local previous id
-  previous=$(boot_id target-a) || return
-  request_action_returns_pending bmc-a ForceRestart || return
-  id=$(capture_pending_operation bmc-a ForceRestart) || return
-  wait_for_new_boot target-a "$previous" || return
-  assert_succeeded_on bmc-a "$id"
+  recover_target_with_force_restart target-a bmc-a
+}
+
+recover_target_with_force_restart() {
+  local target=$1 bmc=$2
+  local previous=${3:-} id
+  if [[ -z "$previous" ]]; then
+    previous=$(boot_id "$target") || return
+  fi
+  request_action_returns_pending "$bmc" ForceRestart || return
+  id=$(capture_pending_operation "$bmc" ForceRestart) || return
+  wait_for_new_boot "$target" "$previous" || return
+  assert_succeeded_on "$bmc" "$id"
 }
 
 test_graceful_success() {
@@ -217,36 +224,24 @@ test_force_after_failure() {
 }
 
 test_unrelated_isolation() {
-  local previous graceful_id force_id operation
-  previous=$(boot_id target-b) || return
-  disable_guest_poweroff target-a || return
-  request_action_returns_pending bmc-a GracefulRestart || return
-  graceful_id=$(capture_pending_operation bmc-a GracefulRestart) || return
-  request_action_returns_pending bmc-b ForceRestart || return
-  force_id=$(capture_pending_operation bmc-b ForceRestart) || return
-  # Poll inside one guest shell: repeated host commands would preempt the
-  # scheduler under test and could hide serialization behind the stuck target.
-  vm shell bmc-b -- bash -ceu '
-    deadline=$((SECONDS + 60))
-    while (( SECONDS < deadline )); do
-      if operation=$(/usr/local/libexec/vm-bmc-virsh --connect vm:///system power-query power-target "$1"); then
-        case "$operation" in
-          *\"status\":\"succeeded\"*) exit 0 ;;
-          *\"status\":\"failed\"*|*\"status\":\"superseded\"*)
-            printf "%s\n" "$operation" >&2
-            exit 1 ;;
-        esac
-      fi
-      sleep 1
-    done
-    printf "%s\n" "unrelated forced restart did not succeed within 60 seconds" >&2
-    exit 1
-  ' bash "$force_id" || return
-  wait_for_new_boot target-b "$previous" || return
-  operation=$(query_exact bmc-a "$graceful_id") || return
-  require_contains "$operation" '"status":"running"' "unrelated graceful restart" || return
-  require_contains "$operation" '"phase":"waiting_shutdown"' "unrelated graceful restart" || return
-  recover_target_a_with_force_restart
+  local previous graceful_previous first_id second_id
+  local graceful_target=target-a graceful_bmc=bmc-a forced_target=target-b forced_bmc=bmc-b
+  first_id=$(vm inspect target-a | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])') || return
+  second_id=$(vm inspect target-b | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])') || return
+  # Make the stuck target sort first so a preempted serial dispatcher cannot
+  # accidentally serve the other target first. Do not assume UUID allocation
+  # follows the order in which the machines were created.
+  if [[ "$second_id" < "$first_id" ]]; then
+    graceful_target=target-b graceful_bmc=bmc-b forced_target=target-a forced_bmc=bmc-a
+  fi
+  printf 'Isolation ordering: %s is the first queued target; %s must progress independently.\n' \
+    "$graceful_target" "$forced_target"
+  previous=$(boot_id "$forced_target") || return
+  graceful_previous=$(boot_id "$graceful_target") || return
+  disable_guest_poweroff "$graceful_target" || return
+  python3 "$(dirname -- "${BASH_SOURCE[0]}")/isolation.py" "$graceful_bmc" "$forced_bmc" || return
+  wait_for_new_boot "$forced_target" "$previous" || return
+  recover_target_with_force_restart "$graceful_target" "$graceful_bmc" "$graceful_previous"
 }
 
 test_duplicate_coalescing() {
