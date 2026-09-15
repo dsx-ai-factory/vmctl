@@ -120,6 +120,15 @@ func (s *PowerService) Serve(ctx context.Context) (returnErr error) {
 		}
 	})
 	defer stopAccept()
+	if broker, ok := s.Broker.(*PowerBroker); ok && broker.Registry != nil {
+		recoveryCtx, stopRecovery := context.WithCancel(ctx)
+		recoveryDone := make(chan struct{})
+		go func() {
+			defer close(recoveryDone)
+			broker.recoverContinuously(recoveryCtx)
+		}()
+		defer func() { stopRecovery(); <-recoveryDone }()
+	}
 	var handlers sync.WaitGroup
 	defer handlers.Wait()
 	for {
@@ -435,12 +444,6 @@ func (b *PowerBroker) Query(ctx context.Context, peerCID uint32, operationID str
 		return "", nil, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "BMC peer is not authorized to query this power operation"}
 	}
 	operation = &found
-	if found.Status.Active() {
-		if restartPowerAction(string(found.Action)) && b.RequestReconcile != nil {
-			b.RequestReconcile(resolved.Directory, resolved.Config, resolved.Binding.TargetMachineID)
-		}
-		b.startWorker(resolved, found)
-	}
 	return powerState, operation, nil
 }
 

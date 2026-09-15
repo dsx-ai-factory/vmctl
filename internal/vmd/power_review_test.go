@@ -136,3 +136,24 @@ func TestPowerRecoveryDoesNotRestartCompletedReplacement(t *testing.T) {
 		t.Fatalf("completion = %#v, %v", completed, err)
 	}
 }
+
+func TestPowerRecoveryExecutesAcceptedOperationWithoutClient(t *testing.T) {
+	broker, store, _ := reviewPowerBroker(t)
+	operation := domain.PowerOperation{ID: "accepted", SourceBMCMachineID: "bmc-id", TargetMachineID: "target-id", Action: domain.PowerActionForceOff, Status: domain.PowerOperationAccepted, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	if err := store.AddPowerOperation(t.Context(), operation); err != nil {
+		t.Fatal(err)
+	}
+	applied := make(chan string, 1)
+	broker.Executor.(*recordingPowerExecutor).applied = applied
+	if err := broker.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case action := <-applied:
+		if action != "target-id:ForceOff" {
+			t.Fatalf("recovered %s", action)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("accepted operation needs a client query to resume")
+	}
+}
