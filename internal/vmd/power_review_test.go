@@ -350,3 +350,16 @@ func TestFailedPowerRestartPreservesNewerCLIIntent(t *testing.T) {
 		t.Fatalf("newer intent changed: %#v, %v", machine.Restart, err)
 	}
 }
+
+func TestPowerRecoveryTerminalizesExpiredAction(t *testing.T) {
+	broker, store, resolved := reviewPowerBroker(t)
+	operation := domain.PowerOperation{ID: "expired", SourceBMCMachineID: "bmc-id", TargetMachineID: "target-id", Action: domain.PowerActionForceOff, Status: domain.PowerOperationAccepted, CreatedAt: time.Now().Add(-24 * time.Hour), UpdatedAt: time.Now().Add(-24 * time.Hour)}
+	if err := store.AddPowerOperation(t.Context(), operation); err != nil {
+		t.Fatal(err)
+	}
+	broker.runWorker(t.Context(), resolved, operation)
+	failed, err := store.PowerOperation(t.Context(), operation.ID)
+	if err != nil || failed.Status != domain.PowerOperationFailed {
+		t.Fatalf("expired operation = %#v, %v", failed, err)
+	}
+}

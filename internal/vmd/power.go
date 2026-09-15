@@ -567,6 +567,12 @@ func (b *PowerBroker) finishWorker(operationID string) {
 func (b *PowerBroker) runWorker(parent context.Context, resolved resolvedPowerBinding, operation domain.PowerOperation) {
 	defer b.finishWorker(operation.ID)
 	var err error
+	if !b.now().Before(operation.CreatedAt.Add(resolved.Config.ActionTimeout)) {
+		if err := b.failExpiredOperation(parent, resolved, operation); err != nil {
+			log.Printf("vm daemon: warning: finalize expired BMC operation; recovery will retry: %v", err)
+		}
+		return
+	}
 	ctx, cancel := context.WithDeadline(parent, operation.CreatedAt.Add(resolved.Config.ActionTimeout))
 	defer cancel()
 	var started bool
@@ -575,6 +581,12 @@ func (b *PowerBroker) runWorker(parent context.Context, resolved resolvedPowerBi
 		started, startErr = store.StartPowerOperation(ctx, operation.ID, "executing", formatPowerOperationTime(b.now()))
 		return startErr
 	}); err != nil {
+		if ctx.Err() != nil && parent.Err() == nil {
+			if err := b.failExpiredOperation(parent, resolved, operation); err != nil {
+				log.Printf("vm daemon: warning: finalize expired BMC operation; recovery will retry: %v", err)
+			}
+			return
+		}
 		log.Printf("vm daemon: mark BMC power operation running: %v", err)
 		return
 	}
@@ -615,6 +627,12 @@ func (b *PowerBroker) runWorker(parent context.Context, resolved resolvedPowerBi
 	if failErr := b.failOperation(finalizeCtx, resolved, operation, code, summary, recommended); failErr != nil {
 		log.Printf("vm daemon: fail BMC power operation: %v", failErr)
 	}
+}
+
+func (b *PowerBroker) failExpiredOperation(ctx context.Context, resolved resolvedPowerBinding, operation domain.PowerOperation) error {
+	finalizeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), resolved.Config.FinalizationTimeout)
+	defer cancel()
+	return b.failOperation(finalizeCtx, resolved, operation, "action_deadline_exceeded", "power operation exceeded its action deadline", "")
 }
 
 func (b *PowerBroker) failOperation(ctx context.Context, resolved resolvedPowerBinding, operation domain.PowerOperation, code, summary string, recommended domain.PowerAction) error {
