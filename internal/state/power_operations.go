@@ -135,8 +135,9 @@ WHERE id = ? AND status IN ('accepted', 'running') AND (phase IS NULL OR phase !
 }
 
 func (s *Store) CompletePowerOperation(ctx context.Context, id string, updatedAt string) error {
-	return s.updatePowerOperation(ctx, id, `status = 'succeeded', phase = NULL,
-failure_code = NULL, failure_summary = NULL, recommended_action = NULL, updated_at = ?`, updatedAt)
+	return s.updatePowerOperation(ctx, id, `UPDATE power_operations SET status = 'succeeded', phase = NULL,
+failure_code = NULL, failure_summary = NULL, recommended_action = NULL, updated_at = ?
+WHERE id = ? AND status IN ('accepted', 'running')`, updatedAt)
 }
 
 func (s *Store) FailPowerOperation(ctx context.Context, id, code, summary string, recommended domain.PowerAction, updatedAt string) error {
@@ -144,8 +145,9 @@ func (s *Store) FailPowerOperation(ctx context.Context, id, code, summary string
 	if recommended != "" {
 		recommendation = recommended
 	}
-	return s.updatePowerOperation(ctx, id, `status = 'failed', phase = NULL,
-failure_code = ?, failure_summary = ?, recommended_action = ?, updated_at = ?`,
+	return s.updatePowerOperation(ctx, id, `UPDATE power_operations SET status = 'failed', phase = NULL,
+failure_code = ?, failure_summary = ?, recommended_action = ?, updated_at = ?
+WHERE id = ? AND status IN ('accepted', 'running')`,
 		code, summary, recommendation, updatedAt)
 }
 
@@ -194,16 +196,15 @@ failure_code = ?, failure_summary = ?, recommended_action = ?, updated_at = ? WH
 }
 
 func (s *Store) SupersedePowerOperation(ctx context.Context, id, replacementID, updatedAt string) error {
-	return s.updatePowerOperation(ctx, id, `status = 'superseded', phase = NULL,
+	return s.updatePowerOperation(ctx, id, `UPDATE power_operations SET status = 'superseded', phase = NULL,
 superseded_by_operation_id = ?, failure_code = NULL, failure_summary = NULL,
-recommended_action = NULL, updated_at = ?`, replacementID, updatedAt)
+recommended_action = NULL, updated_at = ? WHERE id = ? AND status IN ('accepted', 'running')`, replacementID, updatedAt)
 }
 
-func (s *Store) updatePowerOperation(ctx context.Context, id, assignment string, arguments ...any) error {
+func (s *Store) updatePowerOperation(ctx context.Context, id, statement string, arguments ...any) error {
 	return s.write(ctx, "update BMC power operation", func(conn *sql.Conn) error {
 		arguments = append(arguments, id)
-		result, err := conn.ExecContext(ctx, `UPDATE power_operations SET `+assignment+
-			` WHERE id = ? AND status IN ('accepted', 'running')`, arguments...)
+		result, err := conn.ExecContext(ctx, statement, arguments...)
 		if err != nil {
 			return fmt.Errorf("update BMC power operation: %w", err)
 		}
