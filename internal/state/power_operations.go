@@ -103,7 +103,9 @@ ORDER BY created_at DESC, id DESC LIMIT 1`, targetMachineID)
 func (s *Store) StartPowerOperation(ctx context.Context, id, phase string, updatedAt string) (bool, error) {
 	var started bool
 	err := s.write(ctx, "start BMC power operation", func(conn *sql.Conn) error {
-		result, err := conn.ExecContext(ctx, `UPDATE power_operations SET status = 'running', phase = ?, updated_at = ?
+		result, err := conn.ExecContext(ctx, `UPDATE power_operations SET
+phase = CASE WHEN status = 'accepted' THEN ? ELSE phase END,
+updated_at = CASE WHEN status = 'accepted' THEN ? ELSE updated_at END, status = 'running'
 WHERE id = ? AND status IN ('accepted', 'running')`, phase, updatedAt, id)
 		if err != nil {
 			return fmt.Errorf("start BMC power operation: %w", err)
@@ -116,6 +118,20 @@ WHERE id = ? AND status IN ('accepted', 'running')`, phase, updatedAt, id)
 		return nil
 	})
 	return started, err
+}
+
+func (s *Store) SetPowerOperationPhase(ctx context.Context, id, phase, updatedAt string) (domain.PowerOperation, error) {
+	var operation domain.PowerOperation
+	err := s.write(ctx, "record BMC power phase", func(conn *sql.Conn) error {
+		if _, err := conn.ExecContext(ctx, `UPDATE power_operations SET phase = ?, updated_at = ?
+WHERE id = ? AND status IN ('accepted', 'running') AND (phase IS NULL OR phase != ?)`, phase, updatedAt, id, phase); err != nil {
+			return err
+		}
+		var err error
+		operation, err = readPowerOperation(ctx, conn, `WHERE id = ?`, id)
+		return err
+	})
+	return operation, err
 }
 
 func (s *Store) CompletePowerOperation(ctx context.Context, id string, updatedAt string) error {

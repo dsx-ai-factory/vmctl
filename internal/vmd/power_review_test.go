@@ -197,3 +197,77 @@ func TestFailedPowerRestartRelinquishesIntentAndPreservesBootOnce(t *testing.T) 
 		t.Fatalf("late shutdown = %#v, %v", late, err)
 	}
 }
+
+func TestPowerRestartOutlivesSingleReconciliationPass(t *testing.T) {
+	broker, store, resolved := reviewPowerBroker(t)
+	broker.workers = map[string]context.CancelCauseFunc{"operation-id": func(error) {}}
+	if _, err := broker.Apply(t.Context(), 88, "GracefulRestart"); err != nil {
+		t.Fatal(err)
+	}
+	operation, err := store.ActivePowerOperation(t.Context(), "target-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved.Config.ReconciliationTimeout = 10 * time.Millisecond
+	done := make(chan struct{})
+	go func() { defer close(done); broker.runWorker(t.Context(), resolved, operation) }()
+	// Model a legitimate shutdown taking longer than one reconciliation pass.
+	timer := time.NewTimer(100 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-t.Context().Done():
+		t.Fatal(t.Context().Err())
+	}
+	if _, err := store.Update(t.Context(), "target-id", func(m *domain.Machine) error { m.Restart = nil; m.Runtime.Generation = "replacement"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("restart did not finish")
+	}
+	completed, err := store.PowerOperation(t.Context(), operation.ID)
+	if err != nil || completed.Status != domain.PowerOperationSucceeded {
+		t.Fatalf("legitimate restart = %#v, %v", completed, err)
+	}
+}
+
+func TestPowerRestartRetainsPhaseDeadlineAcrossRecovery(t *testing.T) {
+	for _, phase := range []string{"waiting_shutdown", "waiting_boot"} {
+		t.Run(phase, func(t *testing.T) {
+			broker, store, resolved := reviewPowerBroker(t)
+			broker.workers = map[string]context.CancelCauseFunc{"operation-id": func(error) {}}
+			if _, err := broker.Apply(t.Context(), 88, "GracefulRestart"); err != nil {
+				t.Fatal(err)
+			}
+			past := time.Now().Add(-6 * time.Minute)
+			operation, err := store.SetPowerOperationPhase(t.Context(), "operation-id", phase, formatPowerOperationTime(past))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.Update(t.Context(), "target-id", func(m *domain.Machine) error {
+				if phase == "waiting_boot" {
+					m.State = domain.MachineStopped
+					m.Runtime = nil
+				} else {
+					m.Runtime.Phase = domain.RuntimeCleaning
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			err = broker.waitForRestart(ctx, resolved, operation)
+			code, _, _ := powerFailure(err, operation.Action)
+			want := "graceful_shutdown_timeout"
+			if phase == "waiting_boot" {
+				want = "restart_boot_timeout"
+			}
+			if code != want {
+				t.Fatalf("phase %s code=%s error=%v", phase, code, err)
+			}
+		})
+	}
+}

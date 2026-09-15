@@ -567,11 +567,7 @@ func (b *PowerBroker) finishWorker(operationID string) {
 func (b *PowerBroker) runWorker(parent context.Context, resolved resolvedPowerBinding, operation domain.PowerOperation) {
 	defer b.finishWorker(operation.ID)
 	var err error
-	timeout := resolved.Config.ActionTimeout
-	if restartPowerAction(string(operation.Action)) && resolved.Config.ReconciliationTimeout < timeout {
-		timeout = resolved.Config.ReconciliationTimeout
-	}
-	ctx, cancel := context.WithTimeout(parent, timeout)
+	ctx, cancel := context.WithDeadline(parent, operation.CreatedAt.Add(resolved.Config.ActionTimeout))
 	defer cancel()
 	var started bool
 	if err := b.updateOperation(ctx, resolved, func(store *state.Store) error {
@@ -592,7 +588,7 @@ func (b *PowerBroker) runWorker(parent context.Context, resolved resolvedPowerBi
 			err = b.resumeOperationRestart(ctx, resolved, operation)
 			if err == nil {
 				b.RequestReconcile(resolved.Directory, resolved.Config, resolved.Binding.TargetMachineID)
-				err = b.waitForRestart(ctx, resolved)
+				err = b.waitForRestart(ctx, resolved, operation)
 			}
 		}
 	} else {
@@ -709,13 +705,48 @@ func (b *PowerBroker) executePowerAction(ctx context.Context, resolved resolvedP
 	return b.Executor.Apply(ctx, resolved.Directory, resolved.Binding.TargetMachineID, string(action), resolved.Config)
 }
 
-func (b *PowerBroker) waitForRestart(ctx context.Context, resolved resolvedPowerBinding) error {
+func (b *PowerBroker) waitForRestart(ctx context.Context, resolved resolvedPowerBinding, operation domain.PowerOperation) error {
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		machine, err := b.savedPowerTarget(ctx, resolved)
-		if err == nil && machine.Restart == nil && machine.State == domain.MachineRunning && machine.Runtime != nil {
+		if err != nil {
+			return err
+		}
+		if machine.Restart == nil && machine.State == domain.MachineRunning && machine.Runtime != nil {
 			return nil
+		}
+		phase := ""
+		budget := resolved.Config.GracefulShutdownTimeout
+		if operation.Action != domain.PowerActionGracefulRestart {
+			budget = resolved.Config.ForcedShutdownTimeout
+		}
+		if machine.State == domain.MachineStopped || (machine.Runtime != nil && machine.Runtime.Generation != operation.InitialRuntimeGeneration) {
+			phase, budget = "waiting_boot", resolved.Config.RuntimeLaunchTimeout
+		} else if machine.Runtime != nil && machine.Runtime.Phase == domain.RuntimeCleaning {
+			phase = "waiting_shutdown"
+		}
+		if phase != "" {
+			if operation.Phase != phase {
+				if err := b.updateOperation(ctx, resolved, func(store *state.Store) error {
+					var err error
+					operation, err = store.SetPowerOperationPhase(ctx, operation.ID, phase, formatPowerOperationTime(b.now()))
+					return err
+				}); err != nil {
+					return err
+				}
+			}
+			if !operation.Status.Active() {
+				return invocation.ErrOperationPreempted
+			}
+			if !b.now().Before(operation.UpdatedAt.Add(budget)) {
+				cause := error(context.DeadlineExceeded)
+				if phase == "waiting_boot" {
+					cause = errors.Join(errPowerRestartBootTimeout, cause)
+				}
+				return &diagnostic.Error{Code: diagnostic.CodeTimeout, Summary: "BMC restart phase timed out",
+					Fields: []diagnostic.Field{{Label: "restart phase", Value: phase}, {Label: "configured timeout", Value: budget.String()}}, Cause: cause}
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -764,6 +795,9 @@ func (b *PowerBroker) now() time.Time {
 func formatPowerOperationTime(value time.Time) string { return value.UTC().Format(time.RFC3339Nano) }
 
 func powerFailure(err error, action domain.PowerAction) (string, string, domain.PowerAction) {
+	if errors.Is(err, errPowerRestartBootTimeout) {
+		return "restart_boot_timeout", "target did not boot before the deadline", domain.PowerActionForceRestart
+	}
 	if (action == domain.PowerActionGracefulRestart || action == domain.PowerActionGracefulShutdown) &&
 		(diagnostic.IsCode(err, diagnostic.CodeTimeout) || errors.Is(err, context.DeadlineExceeded)) {
 		return "graceful_shutdown_timeout", "target did not complete graceful shutdown before the deadline", domain.PowerActionForceRestart
@@ -774,6 +808,8 @@ func powerFailure(err error, action domain.PowerAction) (string, string, domain.
 	}
 	return code, "target power operation did not complete", ""
 }
+
+var errPowerRestartBootTimeout = errors.New("BMC restart boot deadline exceeded")
 
 func coalescesPowerOperation(active, incoming domain.PowerAction) bool {
 	if active == incoming {

@@ -12,7 +12,7 @@ set -euo pipefail
 
 readonly SYSTEM_URL='https://127.0.0.1/redfish/v1/Systems/1'
 readonly RESET_URL="$SYSTEM_URL/Actions/ComputerSystem.Reset"
-readonly OPERATION_TIMEOUT_SECONDS=300
+readonly OPERATION_TIMEOUT_SECONDS=660
 
 # shellcheck source=/dev/null
 . "$VM_LIBRARY_TEST_HELPERS"
