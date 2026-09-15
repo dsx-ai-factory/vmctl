@@ -271,3 +271,16 @@ func TestPowerRestartRetainsPhaseDeadlineAcrossRecovery(t *testing.T) {
 		})
 	}
 }
+
+func TestPowerForceOffAlreadyStoppedIsSuccessful(t *testing.T) {
+	broker, store, resolved := reviewPowerBroker(t)
+	if _, err := store.Update(t.Context(), "target-id", func(m *domain.Machine) error { m.State = domain.MachineStopped; m.Runtime = nil; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := broker.executePowerAction(t.Context(), resolved, domain.PowerActionForceOff); err != nil {
+		t.Fatal(err)
+	}
+	if actions := broker.Executor.(*recordingPowerExecutor).actions; len(actions) != 0 {
+		t.Fatalf("already stopped target sent to Kill: %v", actions)
+	}
+}

@@ -401,6 +401,10 @@ test_actual_state() {
   wait_for_power_state bmc-a Off || return
   operation=$(wait_for_operation_status bmc-a "$off_id" succeeded) || return
   require_contains "$operation" '"power_state":"off"' "completed ForceOff" || return
+  request_action_returns_pending bmc-a ForceOff || return
+  off_id=$(capture_current_operation bmc-a ForceOff) || return
+  operation=$(wait_for_operation_status bmc-a "$off_id" succeeded) || return
+  require_contains "$operation" '"power_state":"off"' "repeated ForceOff" || return
   request_action_returns_pending bmc-a On || return
   on_id=$(capture_current_operation bmc-a On) || return
   wait_for_power_state bmc-a On || return

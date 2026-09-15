@@ -691,6 +691,13 @@ func (b *PowerBroker) updateOperation(ctx context.Context, resolved resolvedPowe
 
 func (b *PowerBroker) executePowerAction(ctx context.Context, resolved resolvedPowerBinding, action domain.PowerAction) error {
 	if action == domain.PowerActionForceOff {
+		current, err := b.savedPowerTarget(ctx, resolved)
+		if err != nil {
+			return err
+		}
+		if current.State == domain.MachineStopped && current.Runtime == nil && current.Restart == nil {
+			return nil
+		}
 		return b.Executor.Apply(ctx, resolved.Directory, resolved.Binding.TargetMachineID, string(action), resolved.Config)
 	}
 	current, err := b.Executor.Inspect(ctx, resolved.Directory, resolved.Binding.TargetMachineID, resolved.Config)
