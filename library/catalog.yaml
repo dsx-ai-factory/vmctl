@@ -75,6 +75,70 @@ tests:
   bmc/redfish-power:
     source: bmc/tests/redfish-power
     images: [ubuntu-26.04-amd64, bmc-amd64]
+  bmc/power-operation-query:
+    source: bmc/tests/power-operation-query
+    images: [ubuntu-26.04-amd64, bmc-amd64]
+    after_all: true
+  bmc/power-operation-graceful-success:
+    source: bmc/tests/power-operation-matrix
+    images: [ubuntu-26.04-amd64, bmc-amd64]
+    after_all: true
+  bmc/power-operation-graceful-timeout:
+    source: bmc/tests/power-operation-matrix
+    images: [ubuntu-26.04-amd64, bmc-amd64]
+    after_all: true
+  bmc/power-operation-force-after-failure:
+    source: bmc/tests/power-operation-matrix
+    images: [ubuntu-26.04-amd64, bmc-amd64]
+    after_all: true
+  bmc/power-operation-unrelated-isolation:
+    source: bmc/tests/power-operation-matrix
+    images: [ubuntu-26.04-amd64, bmc-amd64]
+    after_all: true
+  bmc/power-operation-duplicate-coalescing:
+    source: bmc/tests/power-operation-matrix
+    images: [ubuntu-26.04-amd64, bmc-amd64]
+    after_all: true
+  bmc/power-operation-force-supersedes-graceful:
+    source: bmc/tests/power-operation-matrix
+    images: [ubuntu-26.04-amd64, bmc-amd64]
+    after_all: true
+  bmc/power-operation-forceoff-supersedes-graceful:
+    source: bmc/tests/power-operation-matrix
+    images: [ubuntu-26.04-amd64, bmc-amd64]
+    after_all: true
+  bmc/power-operation-graceful-coalesces-force:
+    source: bmc/tests/power-operation-matrix
+    images: [ubuntu-26.04-amd64, bmc-amd64]
+    after_all: true
+  bmc/power-operation-concurrent:
+    source: bmc/tests/power-operation-matrix
+    images: [ubuntu-26.04-amd64, bmc-amd64]
+    after_all: true
+  bmc/power-operation-daemon-recovery:
+    source: bmc/tests/power-operation-matrix
+    images: [ubuntu-26.04-amd64, bmc-amd64]
+    after_all: true
+  bmc/power-operation-client-disconnect:
+    source: bmc/tests/power-operation-matrix
+    images: [ubuntu-26.04-amd64, bmc-amd64]
+    after_all: true
+  bmc/power-operation-boot-once:
+    source: bmc/tests/power-operation-matrix
+    images: [ubuntu-26.04-amd64, bmc-amd64]
+    after_all: true
+  bmc/power-operation-authorization:
+    source: bmc/tests/power-operation-matrix
+    images: [ubuntu-26.04-amd64, bmc-amd64]
+    after_all: true
+  bmc/power-operation-history:
+    source: bmc/tests/power-operation-matrix
+    images: [ubuntu-26.04-amd64, bmc-amd64]
+    after_all: true
+  bmc/power-operation-actual-state:
+    source: bmc/tests/power-operation-matrix
+    images: [ubuntu-26.04-amd64, bmc-amd64]
+    after_all: true
   bmc/arm64/boots:
     source: bmc/arm64/tests/boots
     images: [bmc-arm64]
