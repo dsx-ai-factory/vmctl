@@ -658,14 +658,18 @@ func TestServerKeepsPowerExecutorIndependentFromCommandRunner(t *testing.T) {
 }
 
 func TestPowerBrokerForceOffDoesNotRequireTransitionalInspection(t *testing.T) {
+	broker, store, resolved := reviewPowerBroker(t)
+	if _, err := store.Update(t.Context(), "target-id", func(machine *domain.Machine) error {
+		machine.State = domain.MachineStopped
+		machine.Runtime.Phase = domain.RuntimeCleaning
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	executor := &recordingPowerExecutor{
 		inspectErrors: map[string]error{"target-id": errors.New("target is transitioning")},
 	}
-	broker := &PowerBroker{Executor: executor}
-	resolved := resolvedPowerBinding{
-		Directory: "/state", Config: vmdconfig.Default(),
-		Binding: domain.PowerBinding{TargetMachineID: "target-id"},
-	}
+	broker.Executor = executor
 	if err := broker.executePowerAction(t.Context(), resolved, domain.PowerActionForceOff); err != nil {
 		t.Fatal(err)
 	}
