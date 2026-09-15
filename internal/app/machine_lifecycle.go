@@ -180,6 +180,14 @@ func (s machineApplication) transition(ctx context.Context, target string, chang
 
 func (s machineApplication) reconcileForTarget(ctx context.Context, target string) error {
 	if s.config.ReconcileMachine != nil {
+		if s.config.ResolveMachine == nil {
+			return unavailableMachineOperation("resolve reconciliation target")
+		}
+		machine, err := s.config.ResolveMachine(ctx, target)
+		if err != nil {
+			return err
+		}
+		target = machine.ID
 		return reconcileExactRuntimeState(ctx, s.config.ReconcileMachine, target, s.config.VMDConfig)
 	}
 	return reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig)
