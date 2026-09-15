@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"sort"
 	"sync"
 	"testing"
 	"time"
@@ -126,13 +127,13 @@ func TestBackgroundServiceCoalescesExactMachineRequests(t *testing.T) {
 	second.ReconciliationTimeout = 47 * time.Millisecond
 	var mu sync.Mutex
 	var machines []string
-	var configs []vmdconfig.VMDConfig
+	configs := make(map[string]vmdconfig.VMDConfig)
 	ctx, cancel := context.WithCancel(t.Context())
 	service := NewBackgroundService(func(_ string, config vmdconfig.VMDConfig) (StartupRuntime, error) {
 		return StartupRuntime{ReconcileMachine: func(_ context.Context, machineID string) error {
 			mu.Lock()
 			machines = append(machines, machineID)
-			configs = append(configs, config)
+			configs[machineID] = config
 			if len(machines) == 2 {
 				cancel()
 			}
@@ -148,11 +149,66 @@ func TestBackgroundServiceCoalescesExactMachineRequests(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
+	sort.Strings(machines)
 	if !reflect.DeepEqual(machines, []string{"machine-a", "machine-b"}) {
 		t.Fatalf("reconciled machines = %#v", machines)
 	}
-	if len(configs) != 2 || configs[0] != second || configs[1] != first {
+	if len(configs) != 2 || configs["machine-a"] != second || configs["machine-b"] != first {
 		t.Fatalf("reconciliation configurations = %#v", configs)
+	}
+}
+
+func TestBackgroundExactRequestsDoNotBlockUnrelatedTargets(t *testing.T) {
+	for _, directory := range []string{"/state/project", "/state/another-project"} {
+		t.Run(directory, func(t *testing.T) {
+			testBackgroundExactIsolation(t, directory)
+		})
+	}
+}
+
+func testBackgroundExactIsolation(t *testing.T, secondDirectory string) {
+	t.Helper()
+	started := make(chan string, 4)
+	releaseFirst := make(chan struct{})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	service := NewBackgroundService(func(string, vmdconfig.VMDConfig) (StartupRuntime, error) {
+		return StartupRuntime{ReconcileMachine: func(ctx context.Context, id string) error {
+			started <- id
+			if id == "machine-a" {
+				select {
+				case <-releaseFirst:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			return nil
+		}}, nil
+	})
+	done := make(chan error, 1)
+	go func() { done <- service.Run(ctx) }()
+	awaitStarted := func(want string) {
+		t.Helper()
+		select {
+		case id := <-started:
+			if id != want {
+				t.Fatalf("started %s, want %s", id, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s blocked behind an unrelated target", want)
+		}
+	}
+	service.RequestMachine("/state/project", vmdconfig.Default(), "machine-a")
+	awaitStarted("machine-a")
+	service.RequestMachine("/state/project", vmdconfig.Default(), "machine-a")
+	service.RequestMachine("/state/project", vmdconfig.Default(), "machine-a")
+	service.RequestMachine(secondDirectory, vmdconfig.Default(), "machine-b")
+	awaitStarted("machine-b")
+	close(releaseFirst)
+	awaitStarted("machine-a")
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -160,6 +216,7 @@ func TestBackgroundExactRequestsRunBeforeQueuedFullRequest(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	fullRuns := 0
 	var machines []string
+	var mu sync.Mutex
 	service := NewBackgroundService(func(string, vmdconfig.VMDConfig) (StartupRuntime, error) {
 		return StartupRuntime{
 			Reconcile: func(context.Context) error {
@@ -168,7 +225,9 @@ func TestBackgroundExactRequestsRunBeforeQueuedFullRequest(t *testing.T) {
 				return nil
 			},
 			ReconcileMachine: func(_ context.Context, machineID string) error {
+				mu.Lock()
 				machines = append(machines, machineID)
+				mu.Unlock()
 				return nil
 			},
 		}, nil
@@ -180,6 +239,7 @@ func TestBackgroundExactRequestsRunBeforeQueuedFullRequest(t *testing.T) {
 	if err := service.Run(ctx); err != nil {
 		t.Fatal(err)
 	}
+	sort.Strings(machines)
 	if fullRuns != 1 || !reflect.DeepEqual(machines, []string{"machine-a", "machine-b"}) {
 		t.Fatalf("reconciliation runs = full %d, machines %#v", fullRuns, machines)
 	}

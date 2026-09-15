@@ -217,15 +217,35 @@ test_force_after_failure() {
 }
 
 test_unrelated_isolation() {
-  local previous
-  disable_guest_poweroff target-a || return
-  request_action bmc-a GracefulRestart &
-  local graceful_pid=$!
-  sleep 1
+  local previous graceful_id force_id operation
   previous=$(boot_id target-b) || return
-  request_action bmc-b ForceRestart || return
+  disable_guest_poweroff target-a || return
+  request_action_returns_pending bmc-a GracefulRestart || return
+  graceful_id=$(capture_pending_operation bmc-a GracefulRestart) || return
+  request_action_returns_pending bmc-b ForceRestart || return
+  force_id=$(capture_pending_operation bmc-b ForceRestart) || return
+  # Poll inside one guest shell: repeated host commands would preempt the
+  # scheduler under test and could hide serialization behind the stuck target.
+  vm shell bmc-b -- bash -ceu '
+    deadline=$((SECONDS + 60))
+    while (( SECONDS < deadline )); do
+      if operation=$(/usr/local/libexec/vm-bmc-virsh --connect vm:///system power-query power-target "$1"); then
+        case "$operation" in
+          *\"status\":\"succeeded\"*) exit 0 ;;
+          *\"status\":\"failed\"*|*\"status\":\"superseded\"*)
+            printf "%s\n" "$operation" >&2
+            exit 1 ;;
+        esac
+      fi
+      sleep 1
+    done
+    printf "%s\n" "unrelated forced restart did not succeed within 60 seconds" >&2
+    exit 1
+  ' bash "$force_id" || return
   wait_for_new_boot target-b "$previous" || return
-  wait "$graceful_pid" || true
+  operation=$(query_exact bmc-a "$graceful_id") || return
+  require_contains "$operation" '"status":"running"' "unrelated graceful restart" || return
+  require_contains "$operation" '"phase":"waiting_shutdown"' "unrelated graceful restart" || return
   recover_target_a_with_force_restart
 }
 
