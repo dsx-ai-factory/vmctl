@@ -5,6 +5,7 @@ package vmd
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -413,5 +414,49 @@ func TestPowerPhysicalReconciliationOutlivesMaintenanceBudget(t *testing.T) {
 		}
 	default:
 		t.Fatal("physical reconciliation did not run")
+	}
+}
+
+func TestPowerBootFailureRecommendsAnApplicableAction(t *testing.T) {
+	for _, unresolved := range []bool{false, true} {
+		t.Run(fmt.Sprint(unresolved), func(t *testing.T) {
+			broker, store, resolved := reviewPowerBroker(t)
+			broker.workers = map[string]context.CancelCauseFunc{"operation-id": func(error) {}}
+			if _, err := broker.Apply(t.Context(), 88, "ForceRestart"); err != nil {
+				t.Fatal(err)
+			}
+			operation, err := store.ActivePowerOperation(t.Context(), "target-id")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.Update(t.Context(), "target-id", func(m *domain.Machine) error {
+				m.State = domain.MachineStopped
+				m.Runtime = nil
+				if unresolved {
+					m.Runtime = &domain.Runtime{Generation: "failed-launch", Phase: domain.RuntimeLaunching}
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := broker.failOperation(t.Context(), resolved, operation, "restart_boot_timeout", "target did not boot before the deadline", domain.PowerActionForceRestart); err != nil {
+				t.Fatal(err)
+			}
+			failed, err := store.PowerOperation(t.Context(), operation.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := domain.PowerActionOn
+			if unresolved {
+				want = domain.PowerActionForceOff
+			}
+			if failed.RecommendedAction != want {
+				t.Fatalf("recommendation=%s want %s", failed.RecommendedAction, want)
+			}
+			broker.NewID = func() (string, error) { return "recovery-id", nil }
+			if _, err := broker.Apply(t.Context(), 88, string(failed.RecommendedAction)); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

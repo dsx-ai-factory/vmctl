@@ -649,6 +649,18 @@ func (b *PowerBroker) failOperation(ctx context.Context, resolved resolvedPowerB
 		if !current.Status.Active() {
 			return nil
 		}
+		if code == "restart_boot_timeout" {
+			target, err := store.Resolve(ctx, operation.TargetMachineID)
+			if err != nil {
+				return err
+			}
+			if target.State == domain.MachineStopped {
+				recommended = domain.PowerActionOn
+				if target.Runtime != nil {
+					recommended = domain.PowerActionForceOff
+				}
+			}
+		}
 		if !restartPowerAction(string(operation.Action)) {
 			return store.FailPowerOperation(ctx, operation.ID, code, summary, recommended, formatPowerOperationTime(b.now()))
 		}
