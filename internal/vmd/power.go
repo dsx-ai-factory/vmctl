@@ -1136,15 +1136,6 @@ func machinePowerState(machine domain.Machine) (string, error) {
 	}
 }
 
-func supportedPowerAction(action string) bool {
-	switch action {
-	case "On", "ForceOn", "ForceOff", "PowerCycle", "ACPowerCycle", "ForceRestart", "GracefulRestart", "GracefulShutdown":
-		return true
-	default:
-		return false
-	}
-}
-
 func restartPowerAction(action string) bool {
 	switch action {
 	case "PowerCycle", "ACPowerCycle", "ForceRestart", "GracefulRestart":
