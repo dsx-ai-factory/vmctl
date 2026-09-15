@@ -32,10 +32,14 @@ var _ vmd.PowerExecutor = powerExecutor{}
 
 func (e powerExecutor) Inspect(ctx context.Context, directory, target string, config vmdconfig.VMDConfig) (domain.Machine, error) {
 	return e.withRuntime(ctx, directory, config, func(ctx context.Context, machines MachineService) (MachineResponse, error) {
-		if machines.Inspect == nil {
+		inspect := machines.InspectExact
+		if inspect == nil {
+			inspect = machines.Inspect
+		}
+		if inspect == nil {
 			return MachineResponse{}, unavailableMachineOperation("inspect")
 		}
-		return machines.Inspect(ctx, MachineTargetRequest{Target: target})
+		return inspect(ctx, MachineTargetRequest{Target: target})
 	})
 }
 

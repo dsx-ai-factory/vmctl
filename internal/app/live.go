@@ -97,6 +97,21 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 			Close: release,
 		}, nil
 	}
+	reconcileMachine := func(ctx context.Context, scope Scope, machineID string) (returnErr error) {
+		runtime, err := openReconcileRuntime(scope.StateDir, scope.VMDConfig)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if runtime.Close != nil {
+				returnErr = errors.Join(returnErr, runtime.Close())
+			}
+		}()
+		if runtime.ReconcileMachine == nil {
+			return errors.New("machine reconciliation operation is unavailable")
+		}
+		return runtime.ReconcileMachine(ctx, machineID)
+	}
 	background := reconcile.NewBackgroundService(openReconcileRuntime, priority)
 	monitor = reconcile.NewRuntimeExitMonitor(stores.Open, background.Request, priority)
 	monitor.RequestMachineReconcile = background.RequestMachine
@@ -119,6 +134,7 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 			service.Restart = recoverRestart
 			return service.Reconcile
 		},
+		ReconcileMachine: reconcileMachine,
 		RequestReconcile: background.Request,
 		Readiness:        newProbeReadinessFactory(vsock.Dialer{}),
 		Health:           newProbeHealthFactory(vsock.Dialer{}),
