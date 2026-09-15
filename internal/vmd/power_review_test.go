@@ -284,3 +284,24 @@ func TestPowerForceOffAlreadyStoppedIsSuccessful(t *testing.T) {
 		t.Fatalf("already stopped target sent to Kill: %v", actions)
 	}
 }
+
+func TestPowerRecoveryRestoresSupersedingForcedPolicy(t *testing.T) {
+	broker, store, resolved := reviewPowerBroker(t)
+	broker.workers = map[string]context.CancelCauseFunc{"operation-id": func(error) {}}
+	if _, err := broker.Apply(t.Context(), 88, "GracefulRestart"); err != nil {
+		t.Fatal(err)
+	}
+	broker.NewID = func() (string, error) { return "force-id", nil }
+	operation, _, _, err := broker.submitOperation(t.Context(), resolved, domain.PowerActionForceRestart)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Crash after replacement commits, before its lifecycle policy is updated.
+	if err := broker.resumeOperationRestart(t.Context(), resolved, operation); err != nil {
+		t.Fatal(err)
+	}
+	machine, err := store.Resolve(t.Context(), "target-id")
+	if err != nil || machine.Restart == nil || !machine.Restart.Force {
+		t.Fatalf("recovered force policy = %#v, %v", machine.Restart, err)
+	}
+}

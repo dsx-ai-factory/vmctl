@@ -661,6 +661,10 @@ func (b *PowerBroker) resumeOperationRestart(ctx context.Context, resolved resol
 		return err
 	}
 	if machine.Restart != nil {
+		if operation.Action != domain.PowerActionGracefulRestart && !machine.Restart.Force {
+			_, err := b.requestRestart(ctx, resolved, true, operation.InitialRuntimeGeneration)
+			return err
+		}
 		return nil
 	}
 	if operation.InitialRuntimeGeneration == "" {
