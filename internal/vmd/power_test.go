@@ -39,16 +39,25 @@ func (r fixedStateRegistry) Configuration(string) (vmdconfig.VMDConfig, error) {
 }
 
 type recordingPowerExecutor struct {
-	machines map[string]domain.Machine
-	actions  []string
+	machines      map[string]domain.Machine
+	inspectErrors map[string]error
+	actions       []string
+	applied       chan string
 }
 
 func (e *recordingPowerExecutor) Inspect(_ context.Context, _, target string, _ vmdconfig.VMDConfig) (domain.Machine, error) {
+	if err := e.inspectErrors[target]; err != nil {
+		return domain.Machine{}, err
+	}
 	return e.machines[target], nil
 }
 
 func (e *recordingPowerExecutor) Apply(_ context.Context, _, target, action string, _ vmdconfig.VMDConfig) error {
-	e.actions = append(e.actions, target+":"+action)
+	recorded := target + ":" + action
+	e.actions = append(e.actions, recorded)
+	if e.applied != nil {
+		e.applied <- recorded
+	}
 	return nil
 }
 
@@ -79,12 +88,15 @@ func TestPowerBrokerAuthenticatesPeerCIDAndCommitsForceRestart(t *testing.T) {
 		machineID string
 	}
 	var requested []reconcileRequest
+	reconcileRequested := make(chan struct{}, 1)
 	broker := &PowerBroker{
 		Registry: fixedStateRegistry{directories: []string{directory}}, Executor: executor,
 		RequestReconcile: func(directory string, config vmdconfig.VMDConfig, machineID string) {
 			requested = append(requested, reconcileRequest{directory: directory, config: config, machineID: machineID})
+			reconcileRequested <- struct{}{}
 		},
 	}
+	t.Cleanup(broker.StopWorkers)
 	stateValue, err := broker.State(t.Context(), 88)
 	if err != nil || stateValue != "on" {
 		t.Fatalf("State = %q, %v", stateValue, err)
@@ -102,7 +114,12 @@ func TestPowerBrokerAuthenticatesPeerCIDAndCommitsForceRestart(t *testing.T) {
 	if len(executor.actions) != 0 {
 		t.Fatalf("committed restart executed synchronously: actions = %#v", executor.actions)
 	}
-	wantRequest := []reconcileRequest{{directory: directory, config: vmdconfig.Default(), machineID: target.ID}}
+	select {
+	case <-reconcileRequested:
+	case <-time.After(time.Second):
+		t.Fatal("background restart reconciliation was not requested")
+	}
+	wantRequest := []reconcileRequest{{directory: directory, config: restartReconciliationConfig(vmdconfig.Default(), domain.PowerActionForceRestart), machineID: target.ID}}
 	if !reflect.DeepEqual(requested, wantRequest) {
 		t.Fatalf("reconciliation requests = %#v, want %#v", requested, wantRequest)
 	}
@@ -148,6 +165,96 @@ func TestMachinePowerStateDoesNotReportUnresolvedRuntimeAsOff(t *testing.T) {
 	state, err := machinePowerState(machine)
 	if state != "" || err == nil || !strings.Contains(err.Error(), "runtime is being recovered") {
 		t.Fatalf("machinePowerState() = %q, %v; want unavailable recovery state", state, err)
+	}
+}
+
+func TestPowerBrokerQueryDoesNotRequirePhysicalTargetInspection(t *testing.T) {
+	directory := t.TempDir()
+	store := state.MustNew(directory)
+	bmc := domain.Machine{ID: "bmc-id", Name: "bmc", VsockCID: 88, State: domain.MachineRunning}
+	target := domain.Machine{ID: "target-id", Name: "target", State: domain.MachineRunning}
+	for _, machine := range []domain.Machine{bmc, target} {
+		if err := store.Add(t.Context(), machine); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.ConfigurePowerBinding(t.Context(), bmc.ID, target.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	operation := domain.PowerOperation{
+		ID: "operation-id", SourceBMCMachineID: bmc.ID, TargetMachineID: target.ID,
+		Action: domain.PowerActionGracefulRestart, Status: domain.PowerOperationAccepted,
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if err := store.AddPowerOperation(t.Context(), operation); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.FailPowerOperation(t.Context(), operation.ID, "graceful_shutdown_timeout", "timed out", domain.PowerActionForceRestart, formatPowerOperationTime(now)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	broker := &PowerBroker{
+		Registry: fixedStateRegistry{directories: []string{directory}},
+		Executor: &recordingPowerExecutor{
+			machines:      map[string]domain.Machine{bmc.ID: bmc},
+			inspectErrors: map[string]error{target.ID: errors.New("target inspection unavailable")},
+		},
+	}
+	powerState, found, err := broker.Query(t.Context(), bmc.VsockCID, operation.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if powerState != "on" || found == nil || found.ID != operation.ID || found.Status != domain.PowerOperationFailed {
+		t.Fatalf("Query() = %q, %#v; want saved power and failed operation", powerState, found)
+	}
+}
+
+func TestPowerBrokerCoalescesDuplicateRestartDuringStoppedTransition(t *testing.T) {
+	directory := t.TempDir()
+	store := state.MustNew(directory)
+	bmc := domain.Machine{ID: "bmc-id", Name: "bmc", VsockCID: 88, State: domain.MachineRunning}
+	target := domain.Machine{ID: "target-id", Name: "target", State: domain.MachineStopped}
+	for _, machine := range []domain.Machine{bmc, target} {
+		if err := store.Add(t.Context(), machine); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.ConfigurePowerBinding(t.Context(), bmc.ID, target.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	operation := domain.PowerOperation{
+		ID: "force-id", SourceBMCMachineID: bmc.ID, TargetMachineID: target.ID,
+		Action: domain.PowerActionForceRestart, Status: domain.PowerOperationRunning,
+		Phase: "executing", CreatedAt: now, UpdatedAt: now,
+	}
+	if err := store.AddPowerOperation(t.Context(), operation); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	broker := &PowerBroker{
+		Registry:         fixedStateRegistry{directories: []string{directory}},
+		Executor:         &recordingPowerExecutor{machines: map[string]domain.Machine{bmc.ID: bmc, target.ID: target}},
+		RequestReconcile: func(string, vmdconfig.VMDConfig, string) {},
+		NewID: func() (string, error) {
+			return "", errors.New("duplicate request created a new operation")
+		},
+	}
+	t.Cleanup(broker.StopWorkers)
+	powerState, err := broker.Apply(t.Context(), bmc.VsockCID, "ForceRestart")
+	if err != nil || powerState != "off" {
+		t.Fatalf("duplicate ForceRestart = %q, %v", powerState, err)
+	}
+	_, duplicate, err := broker.Query(t.Context(), bmc.VsockCID, "")
+	if err != nil || duplicate == nil || duplicate.ID != operation.ID {
+		t.Fatalf("duplicate query = %#v, %v", duplicate, err)
 	}
 }
 
@@ -223,6 +330,101 @@ func (fixedPowerBroker) Apply(context.Context, uint32, string) (string, error) {
 func (fixedPowerBroker) BootDevice(context.Context, uint32) (string, error) { return "disk", nil }
 func (fixedPowerBroker) SetBootDevice(_ context.Context, _ uint32, device string) (string, error) {
 	return device, nil
+}
+
+type queryingPowerBroker struct {
+	fixedPowerBroker
+	peerCID     uint32
+	operationID string
+}
+
+func (b *queryingPowerBroker) Query(_ context.Context, peerCID uint32, operationID string) (string, *domain.PowerOperation, error) {
+	b.peerCID = peerCID
+	b.operationID = operationID
+	return "on", &domain.PowerOperation{
+		ID: operationID, SourceBMCMachineID: "bmc-id", TargetMachineID: "target-id",
+		Action: domain.PowerActionGracefulRestart, Status: domain.PowerOperationRunning,
+	}, nil
+}
+
+func TestPowerServiceReturnsAuthenticatedOperationQuery(t *testing.T) {
+	broker := &queryingPowerBroker{}
+	service := &PowerService{Broker: broker, Deadline: time.Second}
+	connection := &memoryPowerConnection{
+		input: bytes.NewReader([]byte(`{"version":2,"operation":"query","operation_id":"operation-id"}`)), cid: 88,
+	}
+	if err := service.handle(t.Context(), connection); err != nil {
+		t.Fatal(err)
+	}
+	if broker.peerCID != 88 || broker.operationID != "operation-id" {
+		t.Fatalf("query = cid %d operation %q", broker.peerCID, broker.operationID)
+	}
+	var response powerResponse
+	if err := json.Unmarshal(connection.output.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Version != powerOperationProtocolVersion || response.PowerState != "on" ||
+		response.Operation == nil || response.Operation.ID != "operation-id" ||
+		response.Operation.Status != domain.PowerOperationRunning {
+		t.Fatalf("response = %#v", response)
+	}
+}
+
+func TestPowerBrokerSupersedesGracefulWithForceAndCoalescesWeakerRestart(t *testing.T) {
+	directory := t.TempDir()
+	store := state.MustNew(directory)
+	bmc := domain.Machine{ID: "bmc-id", Name: "bmc", VsockCID: 88, State: domain.MachineRunning}
+	target := domain.Machine{ID: "target-id", Name: "target", State: domain.MachineRunning,
+		Runtime: &domain.Runtime{Generation: "generation", Phase: domain.RuntimeRunning, Accelerator: acceleration.TCG}}
+	for _, machine := range []domain.Machine{bmc, target} {
+		if err := store.Add(t.Context(), machine); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.ConfigurePowerBinding(t.Context(), bmc.ID, target.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{"graceful-id", "force-id"}
+	broker := &PowerBroker{
+		Registry:         fixedStateRegistry{directories: []string{directory}},
+		Executor:         &recordingPowerExecutor{machines: map[string]domain.Machine{bmc.ID: bmc, target.ID: target}},
+		RequestReconcile: func(string, vmdconfig.VMDConfig, string) {},
+		NewID: func() (string, error) {
+			id := ids[0]
+			ids = ids[1:]
+			return id, nil
+		},
+	}
+	t.Cleanup(broker.StopWorkers)
+	if _, err := broker.Apply(t.Context(), bmc.VsockCID, "GracefulRestart"); err != nil {
+		t.Fatal(err)
+	}
+	gracefulState, graceful, err := broker.Query(t.Context(), bmc.VsockCID, "")
+	if err != nil || gracefulState != "on" || graceful == nil || graceful.ID != "graceful-id" {
+		t.Fatalf("graceful query = %q, %#v, %v", gracefulState, graceful, err)
+	}
+	if _, err := broker.Apply(t.Context(), bmc.VsockCID, "ForceRestart"); err != nil {
+		t.Fatal(err)
+	}
+	_, force, err := broker.Query(t.Context(), bmc.VsockCID, "")
+	if err != nil || force == nil || force.ID != "force-id" || force.Action != domain.PowerActionForceRestart {
+		t.Fatalf("force query = %#v, %v", force, err)
+	}
+	_, superseded, err := broker.Query(t.Context(), bmc.VsockCID, "graceful-id")
+	if err != nil || superseded == nil || superseded.Status != domain.PowerOperationSuperseded ||
+		superseded.SupersededByOperationID != "force-id" {
+		t.Fatalf("superseded query = %#v, %v", superseded, err)
+	}
+	if _, err := broker.Apply(t.Context(), bmc.VsockCID, "GracefulRestart"); err != nil {
+		t.Fatal(err)
+	}
+	_, coalesced, err := broker.Query(t.Context(), bmc.VsockCID, "")
+	if err != nil || coalesced == nil || coalesced.ID != "force-id" {
+		t.Fatalf("coalesced query = %#v, %v", coalesced, err)
+	}
 }
 
 type failingPowerBroker struct{ err error }
@@ -452,5 +654,26 @@ func TestServerKeepsPowerExecutorIndependentFromCommandRunner(t *testing.T) {
 	server.SetCommandRunner(nil)
 	if broker.Executor != executor {
 		t.Fatal("removing the CLI runner removed BMC application operations")
+	}
+}
+
+func TestPowerBrokerForceOffDoesNotRequireTransitionalInspection(t *testing.T) {
+	broker, store, resolved := reviewPowerBroker(t)
+	if _, err := store.Update(t.Context(), "target-id", func(machine *domain.Machine) error {
+		machine.State = domain.MachineStopped
+		machine.Runtime.Phase = domain.RuntimeCleaning
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	executor := &recordingPowerExecutor{
+		inspectErrors: map[string]error{"target-id": errors.New("target is transitioning")},
+	}
+	broker.Executor = executor
+	if err := broker.executePowerAction(t.Context(), resolved, domain.PowerActionForceOff); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(executor.actions, []string{"target-id:ForceOff"}) {
+		t.Fatalf("power actions = %#v", executor.actions)
 	}
 }

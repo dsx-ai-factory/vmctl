@@ -290,7 +290,12 @@ dependencies. The shared runner validates and starts the stack, runs assertions,
 always tears the stack down. A case may also provide `prepare.sh` to build a
 test-owned fixture and export its Packer input before stack validation and
 startup. A `requires-power-daemon` marker asks the runner to provide the
-host-wide BMC power listener when the ambient daemon does not already own it:
+host-wide BMC power listener when the ambient daemon does not already own it.
+Those cases send VM commands to that same daemon so a second reconciliation
+scheduler cannot hide blocked power operations. Other cases use an isolated
+command-only daemon.
+
+For example, a case directory contains:
 
 ```text
 library/network/pxe/tests/services/

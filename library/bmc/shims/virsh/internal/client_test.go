@@ -16,11 +16,12 @@ import (
 
 func TestParseCommandMapsSupportedVirshPowerCommands(t *testing.T) {
 	tests := []struct {
-		name        string
-		verb        string
-		operation   string
-		action      string
-		renderState bool
+		name            string
+		verb            string
+		operation       string
+		action          string
+		renderState     bool
+		renderOperation bool
 	}{
 		{name: "state", verb: "domstate", operation: "state", renderState: true},
 		{name: "start", verb: "start", operation: "apply", action: "On"},
@@ -35,7 +36,31 @@ func TestParseCommandMapsSupportedVirshPowerCommands(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.request.Operation != test.operation || got.request.Action != test.action || got.renderState != test.renderState {
+			if got.request.Operation != test.operation || got.request.Action != test.action || got.renderState != test.renderState || got.renderOperation != test.renderOperation {
+				t.Fatalf("command = %#v", got)
+			}
+			if test.renderOperation && got.request.Version != 2 {
+				t.Fatalf("protocol version = %d, want 2", got.request.Version)
+			}
+		})
+	}
+}
+
+func TestParsePowerQuerySelectsCurrentOrExactOperation(t *testing.T) {
+	for _, testCase := range []struct {
+		name        string
+		arguments   []string
+		operationID string
+	}{
+		{name: "current", arguments: []string{"power-query", PowerTargetDomain}},
+		{name: "exact", arguments: []string{"power-query", PowerTargetDomain, "operation-id"}, operationID: "operation-id"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			got, err := parseCommand(testCase.arguments)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.request.Version != 2 || got.request.Operation != "query" || got.request.OperationID != testCase.operationID || !got.renderOperation {
 				t.Fatalf("command = %#v", got)
 			}
 		})
@@ -219,6 +244,49 @@ func TestClientSendsMappedPowerAction(t *testing.T) {
 	}
 	if stdout != "" {
 		t.Fatalf("stdout = %q", stdout)
+	}
+	if err := <-serverErrors; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestClientQueriesExactPowerOperation(t *testing.T) {
+	clientConnection, serverConnection := net.Pipe()
+	serverErrors := make(chan error, 1)
+	go func() {
+		var returnErr error
+		defer func() { serverErrors <- errors.Join(returnErr, serverConnection.Close()) }()
+		var request powerRequest
+		if err := json.NewDecoder(serverConnection).Decode(&request); err != nil {
+			returnErr = err
+			return
+		}
+		if request.Version != 2 || request.Operation != "query" || request.OperationID != "operation-id" {
+			returnErr = &unexpectedRequestError{request: request}
+			return
+		}
+		returnErr = json.NewEncoder(serverConnection).Encode(powerResponse{
+			Version: 2, PowerState: "on",
+			Operation: &PowerOperation{
+				ID: "operation-id", SourceBMCMachineID: "bmc-id", TargetMachineID: "target-id",
+				Action: "GracefulRestart", Status: "failed", Phase: "waiting_poweroff",
+				Failure:           &PowerOperationFailure{Code: "graceful_shutdown_timeout", Summary: "The guest did not shut down gracefully."},
+				RecommendedAction: "ForceRestart",
+			},
+		})
+	}()
+	client := Client{Dialer: pipeDialer{connection: clientConnection}, Deadline: time.Second}
+	stdout, err := client.Run(t.Context(), []string{"power-query", PowerTargetDomain, "operation-id"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []string{
+		`"source_bmc_machine_id":"bmc-id"`, `"target_machine_id":"target-id"`,
+		`"status":"failed"`, `"code":"graceful_shutdown_timeout"`, `"recommended_action":"ForceRestart"`,
+	} {
+		if !strings.Contains(stdout, expected) {
+			t.Fatalf("stdout = %q, want %s", stdout, expected)
+		}
 	}
 	if err := <-serverErrors; err != nil {
 		t.Fatal(err)

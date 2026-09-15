@@ -49,24 +49,30 @@ func TestSystemReportsPowerBackendState(t *testing.T) {
 	}
 }
 
-func TestForceRestartInvokesPowerShim(t *testing.T) {
+func TestResetActionsInvokePowerShim(t *testing.T) {
 	t.Parallel()
-	var received []string
-	handler := newRedfishHandler(func(_ context.Context, arguments ...string) ([]byte, error) {
-		received = append([]string(nil), arguments...)
-		return nil, nil
-	}, log.New(io.Discard, "", 0))
-	request := authenticatedRequest(t, http.MethodPost, resetPath, `{"ResetType":"ForceRestart"}`)
-	response := httptest.NewRecorder()
+	for resetType, verb := range map[string]string{
+		"ForceRestart": "reset", "GracefulRestart": "reboot", "ForceOff": "destroy",
+		"GracefulShutdown": "shutdown", "On": "start",
+	} {
+		t.Run(resetType, func(t *testing.T) {
+			var received []string
+			handler := newRedfishHandler(func(_ context.Context, arguments ...string) ([]byte, error) {
+				received = append([]string(nil), arguments...)
+				return nil, nil
+			}, log.New(io.Discard, "", 0))
+			request := authenticatedRequest(t, http.MethodPost, resetPath, `{"ResetType":"`+resetType+`"}`)
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
 
-	handler.ServeHTTP(response, request)
-
-	if response.Code != http.StatusNoContent {
-		t.Fatalf("status = %d, want %d; body = %s", response.Code, http.StatusNoContent, response.Body.String())
-	}
-	wantArguments := []string{"--connect", "vm:///system", "reset", "power-target"}
-	if !reflect.DeepEqual(received, wantArguments) {
-		t.Fatalf("arguments = %#v, want %#v", received, wantArguments)
+			if response.Code != http.StatusNoContent {
+				t.Fatalf("status = %d, want %d; body = %s", response.Code, http.StatusNoContent, response.Body.String())
+			}
+			wantArguments := []string{"--connect", "vm:///system", verb, "power-target"}
+			if !reflect.DeepEqual(received, wantArguments) {
+				t.Fatalf("arguments = %#v, want %#v", received, wantArguments)
+			}
+		})
 	}
 }
 
@@ -97,7 +103,7 @@ func TestResetRejectsUnsupportedType(t *testing.T) {
 		called = true
 		return nil, nil
 	}, log.New(io.Discard, "", 0))
-	request := authenticatedRequest(t, http.MethodPost, resetPath, `{"ResetType":"GracefulRestart"}`)
+	request := authenticatedRequest(t, http.MethodPost, resetPath, `{"ResetType":"Nmi"}`)
 	response := httptest.NewRecorder()
 
 	handler.ServeHTTP(response, request)
@@ -122,6 +128,36 @@ func TestPowerBackendFailureIsReported(t *testing.T) {
 
 	if response.Code != http.StatusBadGateway {
 		t.Fatalf("status = %d, want %d", response.Code, http.StatusBadGateway)
+	}
+}
+
+func TestResetCanDelayResponseAfterPowerRequestForDisconnectTest(t *testing.T) {
+	t.Parallel()
+	called := make(chan struct{})
+	handler := newRedfishHandler(func(_ context.Context, _ ...string) ([]byte, error) {
+		close(called)
+		return nil, nil
+	}, log.New(io.Discard, "", 0))
+	request := authenticatedRequest(t, http.MethodPost, resetPath, `{"ResetType":"ForceRestart"}`)
+	request.Header.Set(disconnectAfterCommitHeader, "1")
+	requestContext, cancel := context.WithCancel(request.Context())
+	request = request.WithContext(requestContext)
+	response := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		handler.ServeHTTP(response, request)
+		close(done)
+	}()
+
+	<-called
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("handler did not observe the disconnected client")
+	}
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want no response after disconnect", response.Code)
 	}
 }
 

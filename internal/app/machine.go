@@ -41,6 +41,7 @@ type MachineService struct {
 	Run                RunMachine
 	List               ListMachines
 	Inspect            InspectMachine
+	InspectExact       InspectMachine
 	Clone              CloneMachine
 	Start              StartMachine
 	Stop               ChangeMachineState
@@ -126,6 +127,7 @@ type MachineServiceConfig struct {
 	AllowReadinessWithoutProbe bool
 	Emit                       EmitEvent
 	Reconcile                  ReconcileRuntime
+	ReconcileMachine           func(context.Context, string) error
 	RequestReconcile           func()
 	HostArchitecture           string
 	NewID                      func() (string, error)
@@ -138,7 +140,7 @@ func NewMachineService(config MachineServiceConfig) MachineService {
 	config.VMDConfig = normalizedVMDConfig(config.VMDConfig)
 	service := machineApplication{config: config}
 	return MachineService{
-		Create: service.create, Run: service.run, List: service.list, Inspect: service.inspect, Clone: service.clone,
+		Create: service.create, Run: service.run, List: service.list, Inspect: service.inspect, InspectExact: service.inspectExact, Clone: service.clone,
 		Start: service.start, Stop: service.stop, Restart: service.restart,
 		Kill: service.kill, Freeze: service.freeze, Unfreeze: service.unfreeze,
 		Destroy: service.destroy, Publish: service.publish, Unpublish: service.unpublish,
@@ -238,6 +240,25 @@ func reconcileRuntimeState(ctx context.Context, reconcile ReconcileRuntime, conf
 			return err
 		}
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "runtime state could not be reconciled", Hint: "inspect machine and network state before retrying", Cause: err}
+	}
+	return nil
+}
+
+func reconcileExactRuntimeState(ctx context.Context, reconcile func(context.Context, string) error, target string, configs ...vmdconfig.VMDConfig) error {
+	if reconcile == nil {
+		return nil
+	}
+	config := vmdconfig.Default()
+	if len(configs) > 0 {
+		config = normalizedVMDConfig(configs[0])
+	}
+	reconcileCtx, cancel := context.WithTimeout(ctx, config.ReconciliationTimeout)
+	defer cancel()
+	if err := reconcile(reconcileCtx, target); err != nil {
+		if diagnostic.Primary(err) != nil || diagnostic.IsPrimary(err, context.Canceled) || diagnostic.IsPrimary(err, context.DeadlineExceeded) {
+			return err
+		}
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine runtime state could not be reconciled", Fields: []diagnostic.Field{{Label: "machine", Value: target}}, Hint: "inspect the machine runtime state before retrying", Cause: err}
 	}
 	return nil
 }

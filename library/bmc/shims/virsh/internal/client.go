@@ -39,19 +39,40 @@ type Client struct {
 }
 
 type powerRequest struct {
-	Version    int    `json:"version,omitempty"`
-	MediaID    string `json:"media_id,omitempty"`
-	Operation  string `json:"operation"`
-	Action     string `json:"action,omitempty"`
-	BootDevice string `json:"boot_device,omitempty"`
+	Version     int    `json:"version,omitempty"`
+	MediaID     string `json:"media_id,omitempty"`
+	Operation   string `json:"operation"`
+	OperationID string `json:"operation_id,omitempty"`
+	Action      string `json:"action,omitempty"`
+	BootDevice  string `json:"boot_device,omitempty"`
 }
 
 type powerResponse struct {
-	Version    int            `json:"version,omitempty"`
-	Selection  *BootSelection `json:"selection,omitempty"`
-	PowerState string         `json:"power_state,omitempty"`
-	BootDevice string         `json:"boot_device,omitempty"`
-	Error      string         `json:"error,omitempty"`
+	Version    int             `json:"version,omitempty"`
+	Selection  *BootSelection  `json:"selection,omitempty"`
+	PowerState string          `json:"power_state,omitempty"`
+	BootDevice string          `json:"boot_device,omitempty"`
+	Operation  *PowerOperation `json:"operation,omitempty"`
+	Error      string          `json:"error,omitempty"`
+}
+
+// PowerOperation is the durable host power operation observed by its BMC.
+type PowerOperation struct {
+	ID                 string                 `json:"id"`
+	SourceBMCMachineID string                 `json:"source_bmc_machine_id"`
+	TargetMachineID    string                 `json:"target_machine_id"`
+	Action             string                 `json:"action"`
+	Status             string                 `json:"status"`
+	Phase              string                 `json:"phase,omitempty"`
+	RetryOfOperationID string                 `json:"retry_of_operation_id,omitempty"`
+	SupersededByID     string                 `json:"superseded_by_operation_id,omitempty"`
+	Failure            *PowerOperationFailure `json:"failure,omitempty"`
+	RecommendedAction  string                 `json:"recommended_action,omitempty"`
+}
+
+type PowerOperationFailure struct {
+	Code    string `json:"code"`
+	Summary string `json:"summary"`
 }
 
 // BootSelection describes pending intent and an independent reserved restart.
@@ -75,6 +96,7 @@ type BootAttempt struct {
 type command struct {
 	request         powerRequest
 	renderState     bool
+	renderOperation bool
 	renderXML       bool
 	domainXML       string
 	renderSelection bool
@@ -151,6 +173,9 @@ func (c Client) Run(ctx context.Context, arguments []string) (stdout string, ret
 		}
 		return string(encoded) + "\n", nil
 	}
+	if command.renderOperation {
+		return renderPowerOperation(command.request, response)
+	}
 	if command.renderXML {
 		return renderDomainXML(response.BootDevice)
 	}
@@ -196,6 +221,19 @@ func parseCommand(arguments []string) (command, error) {
 		}
 		return command{request: powerRequest{Version: 1, Operation: "set_boot_media", MediaID: remaining[2]}, renderSelection: true}, nil
 	}
+	if len(remaining) >= 2 && len(remaining) <= 3 && remaining[0] == "power-query" {
+		if remaining[1] != PowerTargetDomain {
+			return command{}, invalidArguments("domain must be " + PowerTargetDomain)
+		}
+		request := powerRequest{Version: 2, Operation: "query"}
+		if len(remaining) == 3 {
+			if strings.TrimSpace(remaining[2]) == "" {
+				return command{}, invalidArguments("operation ID cannot be empty")
+			}
+			request.OperationID = remaining[2]
+		}
+		return command{request: request, renderOperation: true}, nil
+	}
 	if len(remaining) != 2 {
 		return command{}, invalidArguments("expected one power command and the bound domain")
 	}
@@ -225,6 +263,65 @@ func parseCommand(arguments []string) (command, error) {
 		return command{}, invalidArguments("unsupported command " + remaining[0])
 	}
 	return command{request: request}, nil
+}
+
+func renderPowerOperation(request powerRequest, response powerResponse) (string, error) {
+	invalid := func(reason string) (string, error) {
+		return "", &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "BMC power operation response is invalid",
+			Fields: []diagnostic.Field{{Label: "reason", Value: reason}},
+		}
+	}
+	if response.Version != 2 {
+		return invalid("unsupported protocol version")
+	}
+	switch response.PowerState {
+	case "on", "off", "unknown":
+	default:
+		return invalid("invalid physical power state")
+	}
+	operation := response.Operation
+	if operation == nil {
+		if request.Operation == "query" && request.OperationID == "" {
+			encoded, err := json.Marshal(response)
+			if err != nil {
+				return "", &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "BMC power query cannot be encoded", Cause: err}
+			}
+			return string(encoded) + "\n", nil
+		}
+		return invalid("operation record is missing")
+	}
+	if operation.ID == "" || operation.SourceBMCMachineID == "" || operation.TargetMachineID == "" {
+		return invalid("operation identity is incomplete")
+	}
+	switch operation.Action {
+	case "On", "ForceOn", "ForceOff", "GracefulShutdown", "GracefulRestart", "ForceRestart", "PowerCycle", "ACPowerCycle":
+	default:
+		return invalid("operation action is unsupported")
+	}
+	switch operation.Status {
+	case "accepted", "running", "succeeded", "failed", "canceled", "superseded":
+	default:
+		return invalid("operation status is unsupported")
+	}
+	if request.Action != "" && operation.Action != request.Action {
+		return invalid("operation action does not match the request")
+	}
+	if request.OperationID != "" && operation.ID != request.OperationID {
+		return invalid("operation ID does not match the query")
+	}
+	if operation.Status == "failed" {
+		if operation.Failure == nil || operation.Failure.Code == "" || operation.Failure.Summary == "" {
+			return invalid("failed operation has no failure")
+		}
+	} else if operation.Failure != nil {
+		return invalid("non-failed operation contains a failure")
+	}
+	encoded, err := json.Marshal(response)
+	if err != nil {
+		return "", &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "BMC power operation cannot be encoded", Cause: err}
+	}
+	return string(encoded) + "\n", nil
 }
 
 func validateBootSelectionResponse(request powerRequest, response powerResponse) error {

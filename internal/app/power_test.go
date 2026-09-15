@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/acceleration"
+	"github.com/nvidia-dev/vmctl/internal/backend"
 	qemubackend "github.com/nvidia-dev/vmctl/internal/backend/qemu"
 	qemudry "github.com/nvidia-dev/vmctl/internal/clients/qemu/dryrun"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
@@ -18,6 +20,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/invocation"
 	"github.com/nvidia-dev/vmctl/internal/reconcile"
 	"github.com/nvidia-dev/vmctl/internal/state"
+	"github.com/nvidia-dev/vmctl/internal/vmd"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
@@ -72,6 +75,141 @@ func TestPowerExecutorUsesTypedMachineOperations(t *testing.T) {
 	}
 	if !reflect.DeepEqual(calls, []string{"inspect", "start", "start", "stop", "kill"}) || closed != 5 {
 		t.Fatalf("calls = %#v, closed runtimes = %d", calls, closed)
+	}
+}
+
+func TestPowerExecutorUsesExactReconciliation(t *testing.T) {
+	config := vmdconfig.Default()
+	var exact []string
+	fullReconcile := false
+	machine := domain.Machine{ID: "target-id", Name: "target", State: domain.MachineRunning}
+	service := NewMachineService(MachineServiceConfig{
+		VMDConfig: config,
+		ResolveMachine: func(_ context.Context, target string) (domain.Machine, error) {
+			if target != machine.ID {
+				t.Fatalf("resolved target = %q", target)
+			}
+			return machine, nil
+		},
+		Reconcile: func(context.Context) error {
+			fullReconcile = true
+			return errors.New("full reconciliation must not run for BMC power")
+		},
+		ReconcileMachine: func(_ context.Context, target string) error {
+			exact = append(exact, target)
+			return nil
+		},
+		StartResolved: func(_ context.Context, target string, _ ...backend.StartOptions) (domain.Machine, error) {
+			return machine, nil
+		},
+		StopResolved: func(context.Context, string) (domain.Machine, error) { return machine, nil },
+		KillResolved: func(context.Context, string) (domain.Machine, error) { return machine, nil },
+	})
+	executor := powerExecutor{factory: func(context.Context, Scope) (Runtime, error) {
+		return Runtime{Machines: service}, nil
+	}}
+	if _, err := executor.Inspect(t.Context(), "/state", machine.ID, config); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"On", "GracefulShutdown", "ForceOff"} {
+		if err := executor.Apply(t.Context(), "/state", machine.ID, action, config); err != nil {
+			t.Fatalf("Apply(%s): %v", action, err)
+		}
+	}
+	if fullReconcile {
+		t.Fatal("BMC power operation invoked full-directory reconciliation")
+	}
+	if !reflect.DeepEqual(exact, []string{machine.ID, machine.ID, machine.ID}) {
+		t.Fatalf("exact reconciliation targets = %#v", exact)
+	}
+}
+
+type powerTestRegistry struct {
+	directory string
+}
+
+func (r powerTestRegistry) Register(context.Context, string, vmdconfig.VMDConfig) error {
+	return nil
+}
+
+func (r powerTestRegistry) Directories() ([]string, error) {
+	return []string{r.directory}, nil
+}
+
+func TestPowerBrokerForceRestartDoesNotReconcileUnrelatedMachines(t *testing.T) {
+	config := vmdconfig.Default()
+	directory := t.TempDir()
+	store := state.MustNew(directory)
+	bmc := domain.Machine{
+		ID: "bmc-id", Name: "bmc", VsockCID: 88, State: domain.MachineRunning,
+	}
+	target := domain.Machine{
+		ID: "target-id", Name: "target", State: domain.MachineRunning,
+		Runtime: &domain.Runtime{
+			Generation: "target-generation", Phase: domain.RuntimeRunning,
+			PIDFile: "/runtime/target/qemu.pid", QMPPath: "/runtime/target/qmp.sock",
+			PID: 4141, ProcessStartTime: 72, HostBootID: "host-boot", Accelerator: acceleration.TCG,
+		},
+	}
+	for _, machine := range []domain.Machine{bmc, target} {
+		if err := store.Add(t.Context(), machine); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.ConfigurePowerBinding(t.Context(), bmc.ID, target.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	var exact []string
+	fullReconcile := false
+	machines := map[string]domain.Machine{bmc.ID: bmc, target.ID: target}
+	service := NewMachineService(MachineServiceConfig{
+		VMDConfig: config,
+		ResolveMachine: func(_ context.Context, machineID string) (domain.Machine, error) {
+			return machines[machineID], nil
+		},
+		Reconcile: func(context.Context) error {
+			fullReconcile = true
+			return errors.New("unrelated graceful restart reconciliation failed")
+		},
+		ReconcileMachine: func(_ context.Context, machineID string) error {
+			exact = append(exact, machineID)
+			return nil
+		},
+	})
+	executor := powerExecutor{factory: func(context.Context, Scope) (Runtime, error) {
+		return Runtime{Machines: service}, nil
+	}}
+	var requested []string
+	reconcileRequested := make(chan struct{}, 1)
+	broker := vmd.PowerBroker{
+		Registry: powerTestRegistry{directory: directory}, Executor: executor,
+		RequestReconcile: func(_ string, _ vmdconfig.VMDConfig, machineID string) {
+			requested = append(requested, machineID)
+			reconcileRequested <- struct{}{}
+		},
+	}
+	t.Cleanup(broker.StopWorkers)
+	powerState, err := broker.Apply(t.Context(), bmc.VsockCID, "ForceRestart")
+	if err != nil || powerState != "on" {
+		t.Fatalf("Apply(ForceRestart) = %q, %v", powerState, err)
+	}
+	if fullReconcile {
+		t.Fatal("Redfish ForceRestart invoked full-directory reconciliation")
+	}
+	if len(exact) != 0 {
+		t.Fatalf("exact reconciliation targets = %#v, want none before restart acceptance", exact)
+	}
+	select {
+	case <-reconcileRequested:
+	case <-time.After(time.Second):
+		t.Fatal("background restart reconciliation was not requested")
+	}
+	if !reflect.DeepEqual(requested, []string{target.ID}) {
+		t.Fatalf("background reconciliation requests = %#v, want target only", requested)
 	}
 }
 
@@ -187,7 +325,7 @@ func TestPowerExecutorTimeoutClosesRuntime(t *testing.T) {
 }
 
 func TestPowerExecutorRejectsUnsupportedAndUnavailableOperations(t *testing.T) {
-	for _, action := range []string{"ForceRestart", "PowerCycle", "unknown"} {
+	for _, action := range []string{"unknown"} {
 		err := (powerExecutor{}).Apply(t.Context(), "/state", "target-id", action, vmdconfig.Default())
 		if err == nil || err.Error() != "BMC power action is not supported" {
 			t.Fatalf("Apply(%s) error = %v", action, err)
@@ -197,7 +335,7 @@ func TestPowerExecutorRejectsUnsupportedAndUnavailableOperations(t *testing.T) {
 	if err == nil || err.Error() != "BMC power application runtime is unavailable" {
 		t.Fatalf("Inspect error = %v", err)
 	}
-	for _, operation := range []string{"inspect", "On", "GracefulShutdown", "ForceOff"} {
+	for _, operation := range []string{"inspect", "On", "GracefulShutdown", "ForceOff", "ForceRestart", "PowerCycle"} {
 		closed := false
 		executor := powerExecutor{factory: func(context.Context, Scope) (Runtime, error) {
 			return Runtime{Close: func() error { closed = true; return nil }}, nil

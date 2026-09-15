@@ -90,6 +90,12 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		if dependencies.Reconciler != nil {
 			reconcile = dependencies.Reconciler(store, networkManager, recoverRestart)
 		}
+		var reconcileMachine func(context.Context, string) error
+		if dependencies.ReconcileMachine != nil {
+			reconcileMachine = func(ctx context.Context, target string) error {
+				return dependencies.ReconcileMachine(ctx, scope, target)
+			}
+		}
 		var requestReconcile func()
 		if scope.DaemonRequest && dependencies.RequestReconcile != nil {
 			requestReconcile = func() {
@@ -173,6 +179,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			DetachConfigDriveResolved:  resourceService.DetachConfigDrive,
 			Emit:                       scope.Emit,
 			Reconcile:                  reconcile,
+			ReconcileMachine:           reconcileMachine,
 			RequestReconcile:           requestReconcile,
 			HostArchitecture:           dependencies.HostArchitecture,
 			AllowReadinessWithoutProbe: dependencies.AllowReadinessWithoutProbe,

@@ -30,10 +30,11 @@ import (
 )
 
 const (
-	username   = "root"
-	password   = "redfish"
-	systemPath = "/redfish/v1/Systems/1"
-	resetPath  = systemPath + "/Actions/ComputerSystem.Reset"
+	username                    = "root"
+	password                    = "redfish"
+	systemPath                  = "/redfish/v1/Systems/1"
+	resetPath                   = systemPath + "/Actions/ComputerSystem.Reset"
+	disconnectAfterCommitHeader = "X-VM-Test-Disconnect-After-Commit"
 )
 
 type commandRunner func(context.Context, ...string) ([]byte, error)
@@ -228,14 +229,33 @@ func (handler *redfishHandler) resetSystem(response http.ResponseWriter, request
 		http.Error(response, "invalid reset request", http.StatusBadRequest)
 		return
 	}
-	if reset.ResetType != "ForceRestart" {
-		http.Error(response, "only ForceRestart is supported", http.StatusBadRequest)
+	verb := ""
+	switch reset.ResetType {
+	case "ForceRestart":
+		verb = "reset"
+	case "GracefulRestart":
+		verb = "reboot"
+	case "ForceOff":
+		verb = "destroy"
+	case "GracefulShutdown":
+		verb = "shutdown"
+	case "On":
+		verb = "start"
+	default:
+		http.Error(response, "reset type is not supported", http.StatusBadRequest)
 		return
 	}
-	if _, err := handler.run(request.Context(), "--connect", "vm:///system", "reset", "power-target"); err != nil {
+	if _, err := handler.run(request.Context(), "--connect", "vm:///system", verb, "power-target"); err != nil {
 		handler.logger.Printf("reset power target: %v", err)
 		http.Error(response, "power reset failed", http.StatusBadGateway)
 		return
+	}
+	if request.Header.Get(disconnectAfterCommitHeader) == "1" {
+		select {
+		case <-request.Context().Done():
+			return
+		case <-time.After(2 * time.Second):
+		}
 	}
 	response.WriteHeader(http.StatusNoContent)
 }

@@ -99,6 +99,61 @@ request_force_restart() {
   fi
 }
 
+restart_operation_id=
+capture_pending_restart_operation() {
+  local operation
+
+  operation=$(vm shell bmc -- /usr/local/libexec/vm-bmc-virsh \
+    --connect vm:///system power-query power-target) || return
+  restart_operation_id=$(printf '%s\n' "$operation" \
+    | sed -n 's/.*"operation":{"id":"\([^"]*\)".*/\1/p')
+  if [[ -z "$restart_operation_id" ]]; then
+    printf 'Power query returned no restart operation ID: %s\n' "$operation" >&2
+    return 1
+  fi
+  for expected in \
+    '"version":2' \
+    '"source_bmc_machine_id":"[^"]\+"' \
+    '"target_machine_id":"[^"]\+"' \
+    '"action":"ForceRestart"'; do
+    if ! printf '%s\n' "$operation" | grep -q "$expected"; then
+      printf 'Pending power operation is missing %s: %s\n' "$expected" "$operation" >&2
+      return 1
+    fi
+  done
+  if [[ "$operation" != *'"power_state":"on"'* \
+      && "$operation" != *'"power_state":"off"'* ]]; then
+    printf 'Pending power operation did not report the actual target state: %s\n' \
+      "$operation" >&2
+    return 1
+  fi
+  if [[ "$operation" != *'"status":"accepted"'* \
+      && "$operation" != *'"status":"running"'* ]]; then
+    printf 'ForceRestart was not reported as pending: %s\n' "$operation" >&2
+    return 1
+  fi
+}
+
+validate_completed_restart_operation() {
+  local operation
+
+  operation=$(vm shell bmc -- /usr/local/libexec/vm-bmc-virsh \
+    --connect vm:///system power-query power-target "$restart_operation_id") || return
+  for expected in \
+    '"version":2' \
+    "\"id\":\"$restart_operation_id\"" \
+    '"source_bmc_machine_id":"[^"]\+"' \
+    '"target_machine_id":"[^"]\+"' \
+    '"action":"ForceRestart"' \
+    '"status":"succeeded"' \
+    '"power_state":"on"'; do
+    if ! printf '%s\n' "$operation" | grep -q "$expected"; then
+      printf 'Completed power operation is missing %s: %s\n' "$expected" "$operation" >&2
+      return 1
+    fi
+  done
+}
+
 library_test_task 'validate BMC image layers' \
   validate_library_image_layers library/bmc-amd64:latest 2 'BMC image'
 library_test_task 'report BMC test stack status' \
@@ -108,5 +163,11 @@ library_test_task 'wait for BMC Redfish service' \
 library_test_task 'validate Redfish power state' validate_redfish_power_state
 library_test_task 'capture target boot ID' capture_initial_boot
 library_test_task 'request Redfish ForceRestart' request_force_restart
+if [[ "${VM_LIBRARY_TEST_POWER_OPERATION_QUERY:-}" == 1 ]]; then
+  library_test_task 'query pending Redfish ForceRestart' capture_pending_restart_operation
+fi
 library_test_task 'wait for target reboot' wait_for_new_boot "$initial_boot"
+if [[ "${VM_LIBRARY_TEST_POWER_OPERATION_QUERY:-}" == 1 ]]; then
+  library_test_task 'query completed Redfish ForceRestart' validate_completed_restart_operation
+fi
 printf 'bmc-redfish-power: authenticated Redfish ForceRestart rebooted the paired target VM.\n'

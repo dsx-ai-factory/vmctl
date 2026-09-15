@@ -60,6 +60,20 @@ func (s machineApplication) inspect(ctx context.Context, request MachineTargetRe
 	return MachineResponse{Machine: machine}, nil
 }
 
+func (s machineApplication) inspectExact(ctx context.Context, request MachineTargetRequest) (MachineResponse, error) {
+	if err := reconcileExactRuntimeState(ctx, s.config.ReconcileMachine, request.Target, s.config.VMDConfig); err != nil {
+		return MachineResponse{}, err
+	}
+	if s.config.ResolveMachine == nil {
+		return MachineResponse{}, unavailableMachineOperation("inspect")
+	}
+	machine, err := s.config.ResolveMachine(ctx, request.Target)
+	if err != nil {
+		return MachineResponse{}, err
+	}
+	return MachineResponse{Machine: machine}, nil
+}
+
 func (s machineApplication) publish(ctx context.Context, request PublishMachinePortRequest) (MachinePublicationResponse, error) {
 	if s.config.PublishResolved == nil {
 		return MachinePublicationResponse{}, unavailableMachineOperation("publish")

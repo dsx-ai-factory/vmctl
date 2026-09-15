@@ -32,10 +32,14 @@ var _ vmd.PowerExecutor = powerExecutor{}
 
 func (e powerExecutor) Inspect(ctx context.Context, directory, target string, config vmdconfig.VMDConfig) (domain.Machine, error) {
 	return e.withRuntime(ctx, directory, config, func(ctx context.Context, machines MachineService) (MachineResponse, error) {
-		if machines.Inspect == nil {
+		inspect := machines.InspectExact
+		if inspect == nil {
+			inspect = machines.Inspect
+		}
+		if inspect == nil {
 			return MachineResponse{}, unavailableMachineOperation("inspect")
 		}
-		return machines.Inspect(ctx, MachineTargetRequest{Target: target})
+		return inspect(ctx, MachineTargetRequest{Target: target})
 	})
 }
 
@@ -62,6 +66,15 @@ func (e powerExecutor) Apply(ctx context.Context, directory, target, action stri
 				return MachineResponse{}, unavailableMachineOperation("kill")
 			}
 			return machines.Kill(ctx, MachineTargetRequest{Target: target})
+		}
+	case "GracefulRestart", "ForceRestart", "PowerCycle", "ACPowerCycle":
+		change = func(ctx context.Context, machines MachineService) (MachineResponse, error) {
+			if machines.Restart == nil {
+				return MachineResponse{}, unavailableMachineOperation("restart")
+			}
+			return machines.Restart(ctx, RestartMachineRequest{
+				Target: target, Force: action != "GracefulRestart",
+			})
 		}
 	default:
 		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC power action is not supported"}

@@ -128,7 +128,7 @@ func (s machineApplication) start(ctx context.Context, request StartMachineReque
 	if err != nil {
 		return MachineResponse{}, err
 	}
-	return s.transition(ctx, func(opCtx context.Context) (domain.Machine, error) {
+	return s.transition(ctx, request.Target, func(opCtx context.Context) (domain.Machine, error) {
 		return s.config.StartResolved(opCtx, request.Target, backend.StartOptions{
 			WaitForCloudInit: request.WaitForCloudInit, Accelerator: accelerator,
 		})
@@ -166,16 +166,31 @@ func (s machineApplication) changeState(ctx context.Context, operation, target s
 	if change == nil {
 		return MachineResponse{}, unavailableMachineOperation(operation)
 	}
-	return s.transition(ctx, func(opCtx context.Context) (domain.Machine, error) {
+	return s.transition(ctx, target, func(opCtx context.Context) (domain.Machine, error) {
 		return change(opCtx, target)
 	})
 }
 
-func (s machineApplication) transition(ctx context.Context, change func(context.Context) (domain.Machine, error)) (MachineResponse, error) {
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
+func (s machineApplication) transition(ctx context.Context, target string, change func(context.Context) (domain.Machine, error)) (MachineResponse, error) {
+	if err := s.reconcileForTarget(ctx, target); err != nil {
 		return MachineResponse{}, err
 	}
 	return s.executeTransition(ctx, change)
+}
+
+func (s machineApplication) reconcileForTarget(ctx context.Context, target string) error {
+	if s.config.ReconcileMachine != nil {
+		if s.config.ResolveMachine == nil {
+			return unavailableMachineOperation("resolve reconciliation target")
+		}
+		machine, err := s.config.ResolveMachine(ctx, target)
+		if err != nil {
+			return err
+		}
+		target = machine.ID
+		return reconcileExactRuntimeState(ctx, s.config.ReconcileMachine, target, s.config.VMDConfig)
+	}
+	return reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig)
 }
 
 func (s machineApplication) executeTransition(ctx context.Context, change func(context.Context) (domain.Machine, error)) (MachineResponse, error) {
@@ -190,7 +205,7 @@ func (s machineApplication) executeTransition(ctx context.Context, change func(c
 
 func (s machineApplication) restart(ctx context.Context, request RestartMachineRequest) (MachineResponse, error) {
 	if !request.Force {
-		if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
+		if err := s.reconcileForTarget(ctx, request.Target); err != nil {
 			return MachineResponse{}, err
 		}
 	}

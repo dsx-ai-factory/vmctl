@@ -236,6 +236,7 @@ export VM_LIBRARY_TEST_VM_BINARY="$VM_BINARY"
 export VM_LIBRARY_TEST_STATE_DIR="$STATE_DIR"
 export VM_LIBRARY_TEST_STACK="$STACK_FILE"
 export VM_LIBRARY_TEST_HELPERS="$LIBRARY_DIR/test-helpers.sh"
+export VM_LIBRARY_TEST_KEY="$TEST_KEY"
 # shellcheck source=test-helpers.sh
 . "$VM_LIBRARY_TEST_HELPERS"
 
@@ -245,6 +246,7 @@ case "$ambient_runtime_dir" in
   *) printf 'Ambient runtime directory must be absolute: %s\n' "$ambient_runtime_dir" >&2; exit 1 ;;
 esac
 readonly AMBIENT_DAEMON_SOCKET="$ambient_runtime_dir/vm/daemon.sock"
+export VM_LIBRARY_TEST_AMBIENT_RUNTIME_DIR="$ambient_runtime_dir"
 
 runtime_parent=$(library_runtime_parent)
 runtime_dir=$(mktemp -d "$runtime_parent/vm-library-test.XXXXXX")
@@ -536,7 +538,20 @@ if [[ -f "$TEST_DIR/requires-power-daemon" && ! -S "$AMBIENT_DAEMON_SOCKET" ]]; 
 fi
 readonly power_daemon_pid power_runtime_dir
 
-library_test_task 'start library test daemon' start_library_test_daemon
+if [[ -f "$TEST_DIR/requires-power-daemon" ]]; then
+  # A second command-only daemon also runs reconciliation. Sharing the power
+  # daemon makes these tests exercise one scheduler, as production does, rather
+  # than masking blocked work with another daemon acting on the same catalog.
+  if [[ -n "$power_runtime_dir" ]]; then
+    export XDG_RUNTIME_DIR="$power_runtime_dir"
+  else
+    export XDG_RUNTIME_DIR="$VM_LIBRARY_TEST_AMBIENT_RUNTIME_DIR"
+  fi
+  library_test_task 'use one daemon for BMC power and VM commands' \
+    test -S "$XDG_RUNTIME_DIR/vm/daemon.sock"
+else
+  library_test_task 'start library test daemon' start_library_test_daemon
+fi
 readonly daemon_pid
 
 library_test_task 'resolve required library test images' resolve_library_test_images

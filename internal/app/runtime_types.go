@@ -133,6 +133,7 @@ type RuntimeDependencies struct {
 	ObserveDisk        ObserveMachineDisk
 	Network            NetworkRuntimeFactory
 	Reconciler         ReconcilerFactory
+	ReconcileMachine   func(context.Context, Scope, string) error
 	RequestReconcile   RequestRuntimeReconcile
 	Readiness          ReadinessFactory
 	Health             HealthFactory
