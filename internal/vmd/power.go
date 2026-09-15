@@ -367,6 +367,14 @@ func (b *PowerBroker) Apply(ctx context.Context, peerCID uint32, action string) 
 				"restart_reconciliation_unavailable", "restart reconciliation is unavailable", "")
 			return "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power restart reconciliation is unavailable"}
 		}
+		// Acceptance reserves the boot source durably. Physical reconciliation
+		// remains asynchronous, but a caller may restore its persistent boot
+		// selection as soon as it receives this acknowledgement.
+		if _, err := b.requestRestart(operationCtx, resolved, powerAction != domain.PowerActionGracefulRestart); err != nil {
+			code, summary, recommended := powerFailure(err, powerAction)
+			b.failAcceptedOperation(resolved, operation.ID, code, summary, recommended)
+			return "", err
+		}
 	}
 	b.startWorker(resolved, operation)
 	return stateValue, nil
