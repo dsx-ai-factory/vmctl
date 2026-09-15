@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/backend"
 	"github.com/nvidia-dev/vmctl/internal/bootselection"
@@ -37,6 +38,7 @@ type MachineServiceStore interface {
 	PublicationStore
 	DestructionStore
 	ClaimMachineOperation(context.Context, string) (func() error, error)
+	PowerOperation(context.Context, string) (domain.PowerOperation, error)
 }
 
 type machineOperationTryClaimer interface {
@@ -492,7 +494,20 @@ func (s MachineService) shutdownRestartRuntime(ctx context.Context, machine doma
 		if restart.Force {
 			timeout = s.transitions.config().ForcedShutdownTimeout
 		}
-		shutdownCtx, cancelShutdown := context.WithTimeout(ctx, timeout)
+		deadline := time.Now().Add(timeout)
+		if restart.PowerOperationID != "" {
+			operation, err := s.store.PowerOperation(ctx, restart.PowerOperationID)
+			if err != nil {
+				return domain.Machine{}, err
+			}
+			if operation.Phase == "waiting_shutdown" {
+				// Requeued reconciliation must not acquire the machine claim
+				// for another full shutdown budget after the observer expires.
+				// Retaining this deadline lets terminalization disarm the intent.
+				deadline = operation.UpdatedAt.Add(timeout)
+			}
+		}
+		shutdownCtx, cancelShutdown := context.WithDeadline(ctx, deadline)
 		if restart.Force {
 			shutdownErr = s.transitions.Backend.Kill(shutdownCtx, machine)
 		} else {
