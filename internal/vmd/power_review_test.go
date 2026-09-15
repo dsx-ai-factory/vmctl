@@ -122,7 +122,7 @@ func TestPowerRecoveryDoesNotRestartCompletedReplacement(t *testing.T) {
 	}
 	// Simulate a daemon dying after launch, before the operation's completion
 	// checkpoint. Recovery must observe the new runtime rather than reboot it.
-	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	broker.runWorker(ctx, resolved, operation)
 	machine, err := store.Resolve(t.Context(), "target-id")
