@@ -100,8 +100,22 @@ ORDER BY created_at DESC, id DESC LIMIT 1`, targetMachineID)
 	})
 }
 
-func (s *Store) StartPowerOperation(ctx context.Context, id, phase string, updatedAt string) error {
-	return s.updatePowerOperation(ctx, id, `status = 'running', phase = ?, updated_at = ?`, phase, updatedAt)
+func (s *Store) StartPowerOperation(ctx context.Context, id, phase string, updatedAt string) (bool, error) {
+	var started bool
+	err := s.write(ctx, "start BMC power operation", func(conn *sql.Conn) error {
+		result, err := conn.ExecContext(ctx, `UPDATE power_operations SET status = 'running', phase = ?, updated_at = ?
+WHERE id = ? AND status IN ('accepted', 'running')`, phase, updatedAt, id)
+		if err != nil {
+			return fmt.Errorf("start BMC power operation: %w", err)
+		}
+		changed, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("inspect started BMC power operation: %w", err)
+		}
+		started = changed == 1
+		return nil
+	})
+	return started, err
 }
 
 func (s *Store) CompletePowerOperation(ctx context.Context, id string, updatedAt string) error {

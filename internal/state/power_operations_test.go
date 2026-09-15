@@ -35,7 +35,7 @@ func TestPowerOperationLifecyclePersistsHistoryAndSupersession(t *testing.T) {
 	if err := store.AddPowerOperation(t.Context(), first); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.StartPowerOperation(t.Context(), first.ID, "waiting_poweroff", formatTime(time.Unix(2, 0))); err != nil {
+	if started, err := store.StartPowerOperation(t.Context(), first.ID, "waiting_poweroff", formatTime(time.Unix(2, 0))); err != nil || !started {
 		t.Fatal(err)
 	}
 	active, err := store.ActivePowerOperation(t.Context(), first.TargetMachineID)

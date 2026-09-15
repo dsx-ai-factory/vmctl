@@ -559,10 +559,16 @@ func (b *PowerBroker) runWorker(parent context.Context, resolved resolvedPowerBi
 	}
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
+	var started bool
 	if err := b.updateOperation(ctx, resolved, func(store *state.Store) error {
-		return store.StartPowerOperation(ctx, operation.ID, "executing", formatPowerOperationTime(b.now()))
+		var startErr error
+		started, startErr = store.StartPowerOperation(ctx, operation.ID, "executing", formatPowerOperationTime(b.now()))
+		return startErr
 	}); err != nil {
 		log.Printf("vm daemon: mark BMC power operation running: %v", err)
+		return
+	}
+	if !started {
 		return
 	}
 	if restartPowerAction(string(operation.Action)) {

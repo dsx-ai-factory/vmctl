@@ -68,3 +68,36 @@ func TestPowerRestartReservesBootSelectionBeforeAcknowledgement(t *testing.T) {
 		t.Fatalf("acknowledged restart lost its reserved network selection: %#v", machine)
 	}
 }
+
+func TestPowerWorkerDoesNotReplayTerminalSnapshot(t *testing.T) {
+	for _, status := range []domain.PowerOperationStatus{domain.PowerOperationSucceeded, domain.PowerOperationSuperseded, domain.PowerOperationFailed} {
+		t.Run(string(status), func(t *testing.T) {
+			broker, store, resolved := reviewPowerBroker(t)
+			operation := domain.PowerOperation{ID: "old", SourceBMCMachineID: "bmc-id", TargetMachineID: "target-id", Action: domain.PowerActionForceOff, Status: domain.PowerOperationAccepted, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+			if err := store.AddPowerOperation(t.Context(), operation); err != nil {
+				t.Fatal(err)
+			}
+			switch status {
+			case domain.PowerOperationSucceeded:
+				if err := store.CompletePowerOperation(t.Context(), operation.ID, formatPowerOperationTime(time.Now())); err != nil {
+					t.Fatal(err)
+				}
+			case domain.PowerOperationFailed:
+				if err := store.FailPowerOperation(t.Context(), operation.ID, "failed", "failed", "", formatPowerOperationTime(time.Now())); err != nil {
+					t.Fatal(err)
+				}
+			case domain.PowerOperationSuperseded:
+				replacement := operation
+				replacement.ID = "replacement"
+				if err := store.ReplacePowerOperation(t.Context(), operation.ID, replacement); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Query may have read this active snapshot before terminalization.
+			broker.runWorker(t.Context(), resolved, operation)
+			if actions := broker.Executor.(*recordingPowerExecutor).actions; len(actions) != 0 {
+				t.Fatalf("replayed terminal operation: %v", actions)
+			}
+		})
+	}
+}
