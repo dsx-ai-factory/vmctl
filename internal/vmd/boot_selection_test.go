@@ -187,14 +187,25 @@ func TestBootSelectionProtocolRejectsUnsupportedRequests(t *testing.T) {
 
 func TestBMCForceOffCanResolveUncertainMediaStart(t *testing.T) {
 	broker, _ := newBootSelectionBroker(t)
+	t.Cleanup(broker.StopWorkers)
 	executor := broker.Executor.(*recordingPowerExecutor)
+	executor.applied = make(chan string, 1)
 	machine := executor.machines["target"]
 	machine.State = domain.MachineStopped
 	machine.Runtime.Phase = domain.RuntimeLaunching
 	machine.MediaBootAttempt = &domain.MediaBootAttempt{Generation: machine.Runtime.Generation, State: domain.MediaBootUncertain}
 	executor.machines["target"] = machine
 	state, err := broker.Apply(t.Context(), 88, "ForceOff")
-	if err != nil || state != "off" || len(executor.actions) != 1 || executor.actions[0] != "target:ForceOff" {
+	select {
+	case action := <-executor.applied:
+		if action != "target:ForceOff" {
+			t.Fatalf("power action = %q", action)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("ForceOff worker did not apply the power action")
+	}
+	broker.StopWorkers()
+	if err != nil || state != "on" || len(executor.actions) != 1 || executor.actions[0] != "target:ForceOff" {
 		t.Fatalf("ForceOff = %q, %v; actions = %v", state, err, executor.actions)
 	}
 }

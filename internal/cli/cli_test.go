@@ -510,7 +510,7 @@ func TestHarnessDispatchesVersionOnce(t *testing.T) {
 	if code := c.Run(t.Context(), []string{"version"}); code != 0 {
 		t.Fatalf("code = %d, stderr = %q", code, stderr.String())
 	}
-	want := "vm 1.0.0\nrevision: abc123\nbuild time: 2026-08-22T12:00:00Z\ndirty: false\nstack formats: 0.1, 0.2, 0.3, 0.4\nstate schema: 35\nimage artifacts: vm.image/v1, vm.image/v2\nimage registries: vm.image/v1, vm.image/registry/v2, vm.image/registry/v3\nimage identities: 2, 3, 4\nnetwork pair tokens: vmp2o, vmp2r\n"
+	want := "vm 1.0.0\nrevision: abc123\nbuild time: 2026-08-22T12:00:00Z\ndirty: false\nstack formats: 0.1, 0.2, 0.3, 0.4\nstate schema: 36\nimage artifacts: vm.image/v1, vm.image/v2\nimage registries: vm.image/v1, vm.image/registry/v2, vm.image/registry/v3\nimage identities: 2, 3, 4\nnetwork pair tokens: vmp2o, vmp2r\n"
 	if stdout.String() != want {
 		t.Fatalf("stdout = %q, want %q", stdout.String(), want)
 	}
@@ -528,7 +528,7 @@ func TestHarnessPrintsVersionAsJSON(t *testing.T) {
 	if code := c.Run(t.Context(), []string{"version", "--format", "json"}); code != 0 {
 		t.Fatalf("code = %d, stderr = %q", code, stderr.String())
 	}
-	want := "{\"version\":\"1.0.0\",\"revision\":\"abc123\",\"buildTime\":\"2026-08-22T12:00:00Z\",\"dirty\":true,\"formats\":{\"stack\":[\"0.1\",\"0.2\",\"0.3\",\"0.4\"],\"stateSchema\":35,\"imageArtifact\":[\"vm.image/v1\",\"vm.image/v2\"],\"imageRegistry\":[\"vm.image/v1\",\"vm.image/registry/v2\",\"vm.image/registry/v3\"],\"imageIdentity\":[2,3,4],\"networkPairToken\":[\"vmp2o\",\"vmp2r\"]}}\n"
+	want := "{\"version\":\"1.0.0\",\"revision\":\"abc123\",\"buildTime\":\"2026-08-22T12:00:00Z\",\"dirty\":true,\"formats\":{\"stack\":[\"0.1\",\"0.2\",\"0.3\",\"0.4\"],\"stateSchema\":36,\"imageArtifact\":[\"vm.image/v1\",\"vm.image/v2\"],\"imageRegistry\":[\"vm.image/v1\",\"vm.image/registry/v2\",\"vm.image/registry/v3\"],\"imageIdentity\":[2,3,4],\"networkPairToken\":[\"vmp2o\",\"vmp2r\"]}}\n"
 	if stdout.String() != want {
 		t.Fatalf("stdout = %q, want %q", stdout.String(), want)
 	}
@@ -546,7 +546,7 @@ func TestHarnessGlobalVersionFlagPrintsBuildIdentity(t *testing.T) {
 	if code := c.Run(t.Context(), []string{"--version"}); code != 0 {
 		t.Fatalf("code = %d, stderr = %q", code, stderr.String())
 	}
-	want := "vm 1.0.0\nrevision: abc123\nbuild time: 2026-08-22T12:00:00Z\ndirty: false\nstack formats: 0.1, 0.2, 0.3, 0.4\nstate schema: 35\nimage artifacts: vm.image/v1, vm.image/v2\nimage registries: vm.image/v1, vm.image/registry/v2, vm.image/registry/v3\nimage identities: 2, 3, 4\nnetwork pair tokens: vmp2o, vmp2r\n"
+	want := "vm 1.0.0\nrevision: abc123\nbuild time: 2026-08-22T12:00:00Z\ndirty: false\nstack formats: 0.1, 0.2, 0.3, 0.4\nstate schema: 36\nimage artifacts: vm.image/v1, vm.image/v2\nimage registries: vm.image/v1, vm.image/registry/v2, vm.image/registry/v3\nimage identities: 2, 3, 4\nnetwork pair tokens: vmp2o, vmp2r\n"
 	if stdout.String() != want {
 		t.Fatalf("stdout = %q, want %q", stdout.String(), want)
 	}

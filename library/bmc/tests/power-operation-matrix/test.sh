@@ -9,9 +9,6 @@ set -euo pipefail
 : "${VM_LIBRARY_TEST_STACK:?VM_LIBRARY_TEST_STACK is required}"
 : "${VM_LIBRARY_TEST_HELPERS:?VM_LIBRARY_TEST_HELPERS is required}"
 : "${VM_LIBRARY_TEST_KEY:?VM_LIBRARY_TEST_KEY is required}"
-: "${VM_LIBRARY_TEST_DAEMON_PID:?VM_LIBRARY_TEST_DAEMON_PID is required}"
-: "${VM_LIBRARY_TEST_DAEMON_PID_FILE:?VM_LIBRARY_TEST_DAEMON_PID_FILE is required}"
-: "${VM_LIBRARY_TEST_RUNTIME_DIR:?VM_LIBRARY_TEST_RUNTIME_DIR is required}"
 
 readonly SYSTEM_URL='https://127.0.0.1/redfish/v1/Systems/1'
 readonly RESET_URL="$SYSTEM_URL/Actions/ComputerSystem.Reset"
@@ -174,6 +171,15 @@ assert_succeeded_on() {
   require_contains "$operation" '"power_state":"on"' "succeeded operation"
 }
 
+recover_target_a_with_force_restart() {
+  local previous id
+  previous=$(boot_id target-a) || return
+  request_action_returns_pending bmc-a ForceRestart || return
+  id=$(capture_pending_operation bmc-a ForceRestart) || return
+  wait_for_new_boot target-a "$previous" || return
+  assert_succeeded_on bmc-a "$id"
+}
+
 test_graceful_success() {
   local previous id
   previous=$(boot_id target-a) || return
@@ -189,7 +195,8 @@ test_graceful_timeout() {
   operation=$(wait_for_operation_status bmc-a "$id" failed) || return
   require_contains "$operation" '"code":"graceful_shutdown_timeout"' "failed operation" || return
   require_contains "$operation" '"recommended_action":"ForceRestart"' "failed operation" || return
-  require_contains "$operation" '"power_state":"on"' "failed operation"
+  require_contains "$operation" '"power_state":"on"' "failed operation" || return
+  recover_target_a_with_force_restart
 }
 
 test_force_after_failure() {
@@ -219,6 +226,7 @@ test_unrelated_isolation() {
   request_action bmc-b ForceRestart || return
   wait_for_new_boot target-b "$previous" || return
   wait "$graceful_pid" || true
+  recover_target_a_with_force_restart
 }
 
 test_duplicate_coalescing() {
@@ -294,34 +302,19 @@ test_concurrent() {
 }
 
 test_daemon_recovery() {
-  local id replacement_pid operation
+  local id operation
   disable_guest_poweroff target-a || return
   request_action_returns_pending bmc-a GracefulRestart || return
   id=$(capture_pending_operation bmc-a GracefulRestart) || return
-  kill -TERM "$VM_LIBRARY_TEST_DAEMON_PID" || return
-  for _ in $(seq 1 100); do
-    kill -0 "$VM_LIBRARY_TEST_DAEMON_PID" 2>/dev/null || break
-    sleep 0.1
-  done
-  ! kill -0 "$VM_LIBRARY_TEST_DAEMON_PID" 2>/dev/null \
-    || { fail "library test daemon did not stop"; return; }
-  "$VM_LIBRARY_TEST_VM_BINARY" daemon --command-only \
-    >>"$VM_LIBRARY_TEST_RUNTIME_DIR/vm-daemon-restarted.log" 2>&1 &
-  replacement_pid=$!
-  printf '%s\n' "$replacement_pid" >"$VM_LIBRARY_TEST_DAEMON_PID_FILE"
-  disown "$replacement_pid"
-  for _ in $(seq 1 100); do
-    [[ -S "$VM_LIBRARY_TEST_RUNTIME_DIR/vm/daemon.sock" ]] && break
-    kill -0 "$replacement_pid" 2>/dev/null \
-      || { fail "replacement library test daemon exited before becoming ready"; return; }
-    sleep 0.1
-  done
-  [[ -S "$VM_LIBRARY_TEST_RUNTIME_DIR/vm/daemon.sock" ]] \
-    || { fail "replacement library test daemon did not become ready"; return; }
+  XDG_RUNTIME_DIR="$VM_LIBRARY_TEST_AMBIENT_RUNTIME_DIR" \
+    systemctl --user restart vm-daemon.service || return
+  XDG_RUNTIME_DIR="$VM_LIBRARY_TEST_AMBIENT_RUNTIME_DIR" \
+    systemctl --user is-active --quiet vm-daemon.service || return
   operation=$(query_exact bmc-a "$id") || return
   require_contains "$operation" "\"id\":\"$id\"" "recovered operation" || return
   operation=$(wait_for_operation_status bmc-a "$id" failed) || return
-  require_contains "$operation" '"code":"graceful_shutdown_timeout"' "recovered operation"
+  require_contains "$operation" '"code":"graceful_shutdown_timeout"' "recovered operation" || return
+  recover_target_a_with_force_restart
 }
 
 test_client_disconnect() {
@@ -341,7 +334,7 @@ test_client_disconnect() {
 }
 
 test_boot_once() {
-  local previous id selection
+  local previous id selection operation status
   vm shell bmc-a -- sh -c \
     "printf '%s\\n' '<domain><os><boot dev=\"network\"/><boot dev=\"hd\"/></os></domain>' >/tmp/power-target.xml" || return
   vm shell bmc-a -- /usr/local/libexec/vm-bmc-virsh \
@@ -352,7 +345,14 @@ test_boot_once() {
   request_action_returns_pending bmc-a ForceRestart || return
   id=$(capture_pending_operation bmc-a ForceRestart) || return
   selection=$(boot_selection bmc-a) || return
-  require_contains "$selection" '"reserved":{"boot_device":"network"}' "reserved boot selection" || return
+  if [[ "$selection" != *'"reserved":{"boot_device":"network"}'* ]]; then
+    operation=$(query_exact bmc-a "$id") || return
+    status=$(operation_status "$operation")
+    [[ "$status" == succeeded ]] \
+      || { fail "boot selection cleared while operation $id was $status: $selection"; return; }
+    require_contains "$selection" '"pending":{"boot_device":"disk"}' \
+      "selection consumed by succeeded operation" || return
+  fi
   wait_for_new_boot target-a "$previous" || return
   assert_succeeded_on bmc-a "$id" || return
   selection=$(boot_selection bmc-a) || return
@@ -362,7 +362,8 @@ test_boot_once() {
 }
 
 test_authorization() {
-  local id output
+  local previous id output
+  previous=$(boot_id target-a) || return
   request_action_returns_pending bmc-a ForceRestart || return
   id=$(capture_pending_operation bmc-a ForceRestart) || return
   if output=$(query_exact bmc-b "$id" 2>&1); then
@@ -370,7 +371,9 @@ test_authorization() {
     return
   fi
   [[ "$output" != *target-a* && "$output" != *bmc-a* ]] \
-    || fail "authorization failure disclosed operation ownership: $output"
+    || { fail "authorization failure disclosed operation ownership: $output"; return; }
+  wait_for_new_boot target-a "$previous" || return
+  assert_succeeded_on bmc-a "$id"
 }
 
 test_history() {

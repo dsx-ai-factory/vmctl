@@ -113,7 +113,6 @@ capture_pending_restart_operation() {
   fi
   for expected in \
     '"version":2' \
-    '"power_state":"on"' \
     '"source_bmc_machine_id":"[^"]\+"' \
     '"target_machine_id":"[^"]\+"' \
     '"action":"ForceRestart"'; do
@@ -122,6 +121,12 @@ capture_pending_restart_operation() {
       return 1
     fi
   done
+  if [[ "$operation" != *'"power_state":"on"'* \
+      && "$operation" != *'"power_state":"off"'* ]]; then
+    printf 'Pending power operation did not report the actual target state: %s\n' \
+      "$operation" >&2
+    return 1
+  fi
   if [[ "$operation" != *'"status":"accepted"'* \
       && "$operation" != *'"status":"running"'* ]]; then
     printf 'ForceRestart was not reported as pending: %s\n' "$operation" >&2

@@ -114,6 +114,7 @@ func TestPowerBrokerRestartRecoveryRetainsAcknowledgedNetworkBoot(t *testing.T) 
 			reconciliationRequests.Add(1)
 		},
 	}
+	t.Cleanup(broker.StopWorkers)
 
 	bootDevice, err := broker.SetBootDevice(t.Context(), bmc.VsockCID, "network")
 	if err != nil || bootDevice != "network" {
@@ -306,6 +307,7 @@ func TestPowerBrokerAcknowledgesCommittedRestartBeforeBackgroundReconciliationCo
 				Registry: fixedStateRegistry{directories: []string{directory}, configuration: config},
 				Executor: executor, RequestReconcile: background.RequestMachine,
 			}
+			t.Cleanup(broker.StopWorkers)
 
 			applyDone := make(chan error, 1)
 			go func() {

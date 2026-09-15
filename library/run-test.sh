@@ -246,6 +246,7 @@ case "$ambient_runtime_dir" in
   *) printf 'Ambient runtime directory must be absolute: %s\n' "$ambient_runtime_dir" >&2; exit 1 ;;
 esac
 readonly AMBIENT_DAEMON_SOCKET="$ambient_runtime_dir/vm/daemon.sock"
+export VM_LIBRARY_TEST_AMBIENT_RUNTIME_DIR="$ambient_runtime_dir"
 
 runtime_parent=$(library_runtime_parent)
 runtime_dir=$(mktemp -d "$runtime_parent/vm-library-test.XXXXXX")
@@ -258,7 +259,6 @@ readonly RUNTIME_DIR=$runtime_dir
 export XDG_RUNTIME_DIR="$RUNTIME_DIR"
 
 daemon_pid=
-replacement_daemon_pid_file=
 power_daemon_pid=
 power_runtime_dir=
 stack_touched=0
@@ -345,7 +345,7 @@ capture_failure_diagnostics() {
   return "$capture_status"
 }
 cleanup() {
-  local status=$? cleanup_status=0 keep_failed=0 replacement_daemon_pid=
+  local status=$? cleanup_status=0 keep_failed=0
   trap - EXIT INT TERM
   if [[ -n "$LIBRARY_TEST_ACTIVE_SECTION" ]]; then
     library_test_section_fail "$status"
@@ -377,15 +377,6 @@ cleanup() {
       && ! library_test_task 'stop library test daemon' \
         stop_library_test_process "$daemon_pid" 'Library test daemon'; then
     cleanup_status=1
-  fi
-  if [[ -n "$replacement_daemon_pid_file" && -f "$replacement_daemon_pid_file" ]]; then
-    replacement_daemon_pid=$(<"$replacement_daemon_pid_file")
-    if [[ "$replacement_daemon_pid" != "$daemon_pid" ]] \
-        && ! library_test_task 'stop replacement library test daemon' \
-          stop_library_test_external_process "$replacement_daemon_pid" \
-            'Replacement library test daemon'; then
-      cleanup_status=1
-    fi
   fi
   if [[ -n "$power_daemon_pid" ]] \
       && ! library_test_task 'stop library test power daemon' \
@@ -479,24 +470,6 @@ start_library_test_daemon() {
   return "$status"
 }
 
-stop_library_test_external_process() {
-  local pid=$1 label=$2 attempt
-  if [[ ! "$pid" =~ ^[1-9][0-9]*$ ]]; then
-    printf '%s has an invalid process ID: %s\n' "$label" "$pid" >&2
-    return 1
-  fi
-  if ! kill -TERM "$pid" 2>/dev/null && kill -0 "$pid" 2>/dev/null; then
-    printf '%s could not be stopped with SIGTERM.\n' "$label" >&2
-    return 1
-  fi
-  for ((attempt = 0; attempt < 100; attempt++)); do
-    kill -0 "$pid" 2>/dev/null || return 0
-    sleep 0.1
-  done
-  printf 'warning: %s did not exit after SIGTERM; sending SIGKILL.\n' "$label" >&2
-  kill -KILL "$pid" 2>/dev/null || ! kill -0 "$pid" 2>/dev/null
-}
-
 test_images=
 resolve_library_test_images() {
   local status
@@ -567,10 +540,6 @@ readonly power_daemon_pid power_runtime_dir
 
 library_test_task 'start library test daemon' start_library_test_daemon
 readonly daemon_pid
-replacement_daemon_pid_file="$RUNTIME_DIR/replacement-daemon.pid"
-export VM_LIBRARY_TEST_DAEMON_PID="$daemon_pid"
-export VM_LIBRARY_TEST_DAEMON_PID_FILE="$replacement_daemon_pid_file"
-export VM_LIBRARY_TEST_RUNTIME_DIR="$RUNTIME_DIR"
 
 library_test_task 'resolve required library test images' resolve_library_test_images
 while IFS= read -r image; do

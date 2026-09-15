@@ -19,14 +19,16 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
+	"github.com/nvidia-dev/vmctl/internal/invocation"
 	"github.com/nvidia-dev/vmctl/internal/lifecycle"
 	"github.com/nvidia-dev/vmctl/internal/state"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
 const (
-	BMCPowerPort      uint32 = 4051
-	maximumBMCRequest        = 4 << 10
+	BMCPowerPort                  uint32 = 4051
+	maximumBMCRequest                    = 4 << 10
+	powerOperationProtocolVersion        = 2
 )
 
 type PowerServer interface {
@@ -48,11 +50,12 @@ type PowerRequestBroker interface {
 }
 
 type powerRequest struct {
-	Version    int    `json:"version,omitempty"`
-	MediaID    string `json:"media_id,omitempty"`
-	Operation  string `json:"operation"`
-	Action     string `json:"action,omitempty"`
-	BootDevice string `json:"boot_device,omitempty"`
+	Version     int    `json:"version,omitempty"`
+	MediaID     string `json:"media_id,omitempty"`
+	Operation   string `json:"operation"`
+	OperationID string `json:"operation_id,omitempty"`
+	Action      string `json:"action,omitempty"`
+	BootDevice  string `json:"boot_device,omitempty"`
 }
 
 type powerResponse struct {
@@ -60,7 +63,12 @@ type powerResponse struct {
 	Selection  *bootSelectionResponse `json:"selection,omitempty"`
 	PowerState string                 `json:"power_state,omitempty"`
 	BootDevice string                 `json:"boot_device,omitempty"`
+	Operation  *domain.PowerOperation `json:"operation,omitempty"`
 	Error      string                 `json:"error,omitempty"`
+}
+
+type powerOperationBroker interface {
+	Query(context.Context, uint32, string) (string, *domain.PowerOperation, error)
 }
 
 type PowerService struct {
@@ -89,6 +97,9 @@ func NewPowerService(registry StateRegistry, executor PowerExecutor, configs ...
 func (s *PowerService) Serve(ctx context.Context) (returnErr error) {
 	if s.Listen == nil || s.Broker == nil {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power service is not configured"}
+	}
+	if broker, ok := s.Broker.(*PowerBroker); ok {
+		defer broker.StopWorkers()
 	}
 	port := s.Port
 	if port == 0 {
@@ -167,8 +178,28 @@ func (s *PowerService) handle(ctx context.Context, connection clientvsock.Conn) 
 	}
 	var powerState, bootDevice string
 	var err error
+	if request.Operation == "query" {
+		if request.Version != powerOperationProtocolVersion || request.MediaID != "" ||
+			request.Action != "" || request.BootDevice != "" {
+			err = &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC power operation query is invalid"}
+			return s.respond(connection, powerResponse{Error: safePowerError(err)}, err)
+		}
+		broker, ok := s.Broker.(powerOperationBroker)
+		if !ok {
+			err = &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power operation query is not supported"}
+			return s.respond(connection, powerResponse{Error: safePowerError(err)}, err)
+		}
+		var operation *domain.PowerOperation
+		powerState, operation, err = broker.Query(requestCtx, connection.PeerCID(), request.OperationID)
+		if err != nil {
+			return s.respond(connection, powerResponse{Error: safePowerError(err)}, err)
+		}
+		return s.respond(connection, powerResponse{
+			Version: powerOperationProtocolVersion, PowerState: powerState, Operation: operation,
+		}, nil)
+	}
 	if request.Operation == "set_boot_media" || request.Operation == "boot_selection" {
-		if request.Version != bootSelectionProtocolVersion || request.Action != "" || request.BootDevice != "" ||
+		if request.Version != bootSelectionProtocolVersion || request.Action != "" || request.OperationID != "" || request.BootDevice != "" ||
 			(request.Operation == "boot_selection" && request.MediaID != "") {
 			err = &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC boot selection request is invalid"}
 			return s.respond(connection, powerResponse{Error: safePowerError(err)}, err)
@@ -189,7 +220,7 @@ func (s *PowerService) handle(ctx context.Context, connection clientvsock.Conn) 
 		}
 		return s.respond(connection, powerResponse{Version: bootSelectionProtocolVersion, Selection: &selection}, nil)
 	}
-	if request.Version != 0 || request.MediaID != "" {
+	if request.Version != 0 || request.MediaID != "" || request.OperationID != "" {
 		err = &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC power request contains unsupported boot selection fields"}
 		return s.respond(connection, powerResponse{Error: safePowerError(err)}, err)
 	}
@@ -255,8 +286,12 @@ type PowerBroker struct {
 	Executor         PowerExecutor
 	OpenStore        state.StoreOpener
 	RequestReconcile func(string, vmdconfig.VMDConfig, string)
+	NewID            func() (string, error)
+	Now              func() time.Time
 	mu               sync.Mutex
 	targetLocks      map[string]chan struct{}
+	workers          map[string]context.CancelCauseFunc
+	workerWG         sync.WaitGroup
 }
 
 type resolvedPowerBinding struct {
@@ -288,10 +323,15 @@ func (b *PowerBroker) State(ctx context.Context, peerCID uint32) (powerState str
 }
 
 func (b *PowerBroker) Apply(ctx context.Context, peerCID uint32, action string) (powerState string, returnErr error) {
-	if !supportedPowerAction(action) {
+	powerAction := domain.PowerAction(action)
+	if !powerAction.Valid() {
 		return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC power action is not supported"}
 	}
-	resolved, _, err := b.resolve(ctx, peerCID)
+	resolved, err := b.resolveBinding(ctx, peerCID)
+	if err != nil {
+		return "", err
+	}
+	target, err := b.savedPowerTarget(ctx, resolved)
 	if err != nil {
 		return "", err
 	}
@@ -305,48 +345,31 @@ func (b *PowerBroker) Apply(ctx context.Context, peerCID uint32, action string) 
 		return "", err
 	}
 	defer release()
-	if restartPowerAction(action) {
-		if b.RequestReconcile == nil {
-			return "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power restart reconciliation is unavailable"}
-		}
-		if _, err := b.requestRestart(operationCtx, resolved, action != "GracefulRestart"); err != nil {
-			return "", err
-		}
-		b.RequestReconcile(resolved.Directory, resolved.Config, resolved.Binding.TargetMachineID)
-		return "on", nil
+	stateValue, stateErr := machinePowerState(target)
+	if stateErr != nil {
+		stateValue = "unknown"
 	}
-	current, err := b.Executor.Inspect(operationCtx, resolved.Directory, resolved.Binding.TargetMachineID, resolved.Config)
+	operation, created, supersededID, err := b.submitOperation(operationCtx, resolved, powerAction)
 	if err != nil {
 		return "", err
 	}
-	if action == "ForceOff" && current.State == domain.MachineStopped && current.Runtime != nil {
-		if err := b.Executor.Apply(operationCtx, resolved.Directory, resolved.Binding.TargetMachineID, action, resolved.Config); err != nil {
-			return "", err
-		}
-		return "off", nil
-	}
-	state, err := machinePowerState(current)
-	if err != nil {
-		return "", err
-	}
-	if action == "On" || action == "ForceOn" {
-		if state == "on" {
-			return state, nil
-		}
-	} else if action == "ForceOff" || action == "GracefulShutdown" {
-		if state == "off" {
-			return state, nil
-		}
-	} else if current.State == domain.MachineStopped {
+	if created && supersededID == "" && restartPowerAction(action) && target.State == domain.MachineStopped {
+		b.failAcceptedOperation(resolved, operation.ID,
+			"restart_target_stopped", "restart requires a running target", "")
 		return "", &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "BMC power restart requires a running target"}
 	}
-	if err := b.Executor.Apply(operationCtx, resolved.Directory, resolved.Binding.TargetMachineID, action, resolved.Config); err != nil {
-		return "", err
+	if supersededID != "" {
+		b.cancelWorker(supersededID)
 	}
-	if action == "ForceOff" || action == "GracefulShutdown" {
-		return "off", nil
+	if created && restartPowerAction(action) {
+		if b.RequestReconcile == nil {
+			b.failAcceptedOperation(resolved, operation.ID,
+				"restart_reconciliation_unavailable", "restart reconciliation is unavailable", "")
+			return "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power restart reconciliation is unavailable"}
+		}
 	}
-	return "on", nil
+	b.startWorker(resolved, operation)
+	return stateValue, nil
 }
 
 func (b *PowerBroker) requestRestart(ctx context.Context, resolved resolvedPowerBinding, force bool) (_ domain.Machine, returnErr error) {
@@ -362,6 +385,324 @@ func (b *PowerBroker) requestRestart(ctx context.Context, resolved resolvedPower
 	return lifecycle.NewMachineService(store, nil, nil, nil, resolved.Config).RequestRestart(
 		ctx, resolved.Binding.TargetMachineID, force,
 	)
+}
+
+func (b *PowerBroker) Query(ctx context.Context, peerCID uint32, operationID string) (powerState string, operation *domain.PowerOperation, returnErr error) {
+	resolved, err := b.resolveBinding(ctx, peerCID)
+	if err != nil {
+		return "", nil, err
+	}
+	store, releaseStore, err := openPowerStore(b.OpenStore, resolved.Directory, resolved.Config)
+	if err != nil {
+		return "", nil, err
+	}
+	defer func() {
+		if closeErr := releaseStore(); closeErr != nil {
+			returnErr = retainCleanup(returnErr, closeErr)
+		}
+	}()
+	target, targetErr := store.Resolve(ctx, resolved.Binding.TargetMachineID)
+	if stateValue, stateErr := machinePowerState(target); targetErr == nil && stateErr == nil {
+		powerState = stateValue
+	} else {
+		powerState = "unknown"
+	}
+	var found domain.PowerOperation
+	if operationID == "" {
+		found, err = store.LatestPowerOperation(ctx, resolved.Binding.TargetMachineID)
+	} else {
+		found, err = store.PowerOperation(ctx, operationID)
+	}
+	if errors.Is(err, identifier.ErrNotFound) && operationID == "" {
+		return powerState, nil, nil
+	}
+	if err != nil {
+		if errors.Is(err, identifier.ErrNotFound) {
+			return "", nil, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "BMC peer is not authorized to query this power operation"}
+		}
+		return "", nil, err
+	}
+	if found.SourceBMCMachineID != resolved.Binding.BMCMachineID ||
+		found.TargetMachineID != resolved.Binding.TargetMachineID {
+		return "", nil, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "BMC peer is not authorized to query this power operation"}
+	}
+	operation = &found
+	if found.Status.Active() {
+		if restartPowerAction(string(found.Action)) && b.RequestReconcile != nil {
+			b.RequestReconcile(resolved.Directory, resolved.Config, resolved.Binding.TargetMachineID)
+		}
+		b.startWorker(resolved, found)
+	}
+	return powerState, operation, nil
+}
+
+func (b *PowerBroker) submitOperation(ctx context.Context, resolved resolvedPowerBinding, action domain.PowerAction) (domain.PowerOperation, bool, string, error) {
+	store, releaseStore, err := openPowerStore(b.OpenStore, resolved.Directory, resolved.Config)
+	if err != nil {
+		return domain.PowerOperation{}, false, "", err
+	}
+	defer func() {
+		if closeErr := releaseStore(); closeErr != nil {
+			log.Printf("vm daemon: close BMC operation store after submission: %v", closeErr)
+		}
+	}()
+	active, err := store.ActivePowerOperation(ctx, resolved.Binding.TargetMachineID)
+	if err == nil {
+		if coalescesPowerOperation(active.Action, action) {
+			return active, false, "", nil
+		}
+		if !supersedesPowerOperation(active.Action, action) {
+			return domain.PowerOperation{}, false, "", &diagnostic.Error{
+				Code: diagnostic.CodeConflict, Summary: "BMC power request conflicts with a stronger active operation",
+				Fields: []diagnostic.Field{{Label: "active action", Value: string(active.Action)}},
+				Hint:   "query the active operation and retry after it reaches a terminal state",
+			}
+		}
+	} else if !errors.Is(err, identifier.ErrNotFound) {
+		return domain.PowerOperation{}, false, "", err
+	}
+	newID := b.NewID
+	if newID == nil {
+		newID = identifier.New
+	}
+	id, err := newID()
+	if err != nil {
+		return domain.PowerOperation{}, false, "", &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "BMC power operation identity cannot be generated", Cause: err}
+	}
+	now := b.now()
+	operation := domain.PowerOperation{
+		ID: id, SourceBMCMachineID: resolved.Binding.BMCMachineID,
+		TargetMachineID: resolved.Binding.TargetMachineID, Action: action,
+		Status: domain.PowerOperationAccepted, Phase: "accepted", CreatedAt: now, UpdatedAt: now,
+	}
+	if action == domain.PowerActionForceRestart {
+		failed, failedErr := store.LatestFailedGracefulRestart(ctx, resolved.Binding.TargetMachineID)
+		if failedErr == nil {
+			operation.RetryOfOperationID = failed.ID
+		} else if !errors.Is(failedErr, identifier.ErrNotFound) {
+			return domain.PowerOperation{}, false, "", failedErr
+		}
+	}
+	if active.Status.Active() {
+		if err := store.ReplacePowerOperation(ctx, active.ID, operation); err != nil {
+			return domain.PowerOperation{}, false, "", err
+		}
+		return operation, true, active.ID, nil
+	}
+	if err := store.AddPowerOperation(ctx, operation); err != nil {
+		return domain.PowerOperation{}, false, "", err
+	}
+	return operation, true, "", nil
+}
+
+func (b *PowerBroker) startWorker(resolved resolvedPowerBinding, operation domain.PowerOperation) {
+	b.mu.Lock()
+	if b.workers == nil {
+		b.workers = make(map[string]context.CancelCauseFunc)
+	}
+	if _, running := b.workers[operation.ID]; running {
+		b.mu.Unlock()
+		return
+	}
+	workerCtx, cancel := context.WithCancelCause(context.Background())
+	b.workers[operation.ID] = cancel
+	b.workerWG.Add(1)
+	b.mu.Unlock()
+	go func() {
+		defer b.workerWG.Done()
+		b.runWorker(workerCtx, resolved, operation)
+	}()
+}
+
+func (b *PowerBroker) StopWorkers() {
+	b.mu.Lock()
+	cancels := make([]context.CancelCauseFunc, 0, len(b.workers))
+	for _, cancel := range b.workers {
+		cancels = append(cancels, cancel)
+	}
+	b.mu.Unlock()
+	for _, cancel := range cancels {
+		cancel(context.Canceled)
+	}
+	b.workerWG.Wait()
+}
+
+func (b *PowerBroker) cancelWorker(operationID string) {
+	b.mu.Lock()
+	cancel := b.workers[operationID]
+	b.mu.Unlock()
+	if cancel != nil {
+		cancel(invocation.ErrOperationPreempted)
+	}
+}
+
+func (b *PowerBroker) finishWorker(operationID string) {
+	b.mu.Lock()
+	delete(b.workers, operationID)
+	b.mu.Unlock()
+}
+
+func (b *PowerBroker) runWorker(parent context.Context, resolved resolvedPowerBinding, operation domain.PowerOperation) {
+	defer b.finishWorker(operation.ID)
+	var err error
+	timeout := resolved.Config.ActionTimeout
+	if restartPowerAction(string(operation.Action)) && resolved.Config.ReconciliationTimeout < timeout {
+		timeout = resolved.Config.ReconciliationTimeout
+	}
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+	if err := b.updateOperation(ctx, resolved, func(store *state.Store) error {
+		return store.StartPowerOperation(ctx, operation.ID, "executing", formatPowerOperationTime(b.now()))
+	}); err != nil {
+		log.Printf("vm daemon: mark BMC power operation running: %v", err)
+		return
+	}
+	if restartPowerAction(string(operation.Action)) {
+		if b.RequestReconcile == nil {
+			err = &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power restart reconciliation is unavailable"}
+		} else {
+			_, err = b.requestRestart(ctx, resolved, operation.Action != domain.PowerActionGracefulRestart)
+			if err == nil {
+				b.RequestReconcile(resolved.Directory, resolved.Config, resolved.Binding.TargetMachineID)
+				err = b.waitForRestart(ctx, resolved)
+			}
+		}
+	} else {
+		err = b.executePowerAction(ctx, resolved, operation.Action)
+	}
+	if context.Cause(parent) != nil {
+		return
+	}
+	if errors.Is(context.Cause(ctx), invocation.ErrOperationPreempted) {
+		return
+	}
+	if err == nil {
+		finalizeCtx := context.WithoutCancel(ctx)
+		if completeErr := b.updateOperation(finalizeCtx, resolved, func(store *state.Store) error {
+			return store.CompletePowerOperation(finalizeCtx, operation.ID, formatPowerOperationTime(b.now()))
+		}); completeErr != nil {
+			log.Printf("vm daemon: complete BMC power operation: %v", completeErr)
+		}
+		return
+	}
+	code, summary, recommended := powerFailure(err, operation.Action)
+	finalizeCtx := context.WithoutCancel(ctx)
+	if failErr := b.updateOperation(finalizeCtx, resolved, func(store *state.Store) error {
+		return store.FailPowerOperation(finalizeCtx, operation.ID, code, summary, recommended, formatPowerOperationTime(b.now()))
+	}); failErr != nil {
+		log.Printf("vm daemon: fail BMC power operation: %v", failErr)
+	}
+}
+
+func (b *PowerBroker) updateOperation(ctx context.Context, resolved resolvedPowerBinding, update func(*state.Store) error) (returnErr error) {
+	store, releaseStore, err := openPowerStore(b.OpenStore, resolved.Directory, resolved.Config)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := releaseStore(); closeErr != nil {
+			returnErr = retainCleanup(returnErr, closeErr)
+		}
+	}()
+	return update(store)
+}
+
+func (b *PowerBroker) executePowerAction(ctx context.Context, resolved resolvedPowerBinding, action domain.PowerAction) error {
+	if action == domain.PowerActionForceOff {
+		return b.Executor.Apply(ctx, resolved.Directory, resolved.Binding.TargetMachineID, string(action), resolved.Config)
+	}
+	current, err := b.Executor.Inspect(ctx, resolved.Directory, resolved.Binding.TargetMachineID, resolved.Config)
+	if err != nil {
+		return err
+	}
+	stateValue, err := machinePowerState(current)
+	if err == nil && ((action == domain.PowerActionOn || action == domain.PowerActionForceOn) && stateValue == "on" ||
+		(action == domain.PowerActionForceOff || action == domain.PowerActionGracefulShutdown) && stateValue == "off") {
+		return nil
+	}
+	return b.Executor.Apply(ctx, resolved.Directory, resolved.Binding.TargetMachineID, string(action), resolved.Config)
+}
+
+func (b *PowerBroker) waitForRestart(ctx context.Context, resolved resolvedPowerBinding) error {
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		machine, err := b.savedPowerTarget(ctx, resolved)
+		if err == nil && machine.Restart == nil && machine.State == domain.MachineRunning && machine.Runtime != nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+func (b *PowerBroker) savedPowerTarget(ctx context.Context, resolved resolvedPowerBinding) (machine domain.Machine, returnErr error) {
+	store, releaseStore, err := openPowerStore(b.OpenStore, resolved.Directory, resolved.Config)
+	if err != nil {
+		return domain.Machine{}, err
+	}
+	defer func() {
+		if closeErr := releaseStore(); closeErr != nil {
+			returnErr = retainCleanup(returnErr, closeErr)
+		}
+	}()
+	return store.Resolve(ctx, resolved.Binding.TargetMachineID)
+}
+
+func (b *PowerBroker) failAcceptedOperation(resolved resolvedPowerBinding, id, code, summary string, recommended domain.PowerAction) {
+	store, releaseStore, err := openPowerStore(b.OpenStore, resolved.Directory, resolved.Config)
+	if err != nil {
+		log.Printf("vm daemon: open BMC operation store after rejected execution: %v", err)
+		return
+	}
+	defer func() {
+		if closeErr := releaseStore(); closeErr != nil {
+			log.Printf("vm daemon: close BMC operation store after rejected execution: %v", closeErr)
+		}
+	}()
+	if err := store.FailPowerOperation(context.Background(), id, code, summary, recommended, formatPowerOperationTime(b.now())); err != nil {
+		log.Printf("vm daemon: persist rejected BMC operation: %v", err)
+	}
+}
+
+func (b *PowerBroker) now() time.Time {
+	if b.Now != nil {
+		return b.Now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func formatPowerOperationTime(value time.Time) string { return value.UTC().Format(time.RFC3339Nano) }
+
+func powerFailure(err error, action domain.PowerAction) (string, string, domain.PowerAction) {
+	if (action == domain.PowerActionGracefulRestart || action == domain.PowerActionGracefulShutdown) &&
+		(diagnostic.IsCode(err, diagnostic.CodeTimeout) || errors.Is(err, context.DeadlineExceeded)) {
+		return "graceful_shutdown_timeout", "target did not complete graceful shutdown before the deadline", domain.PowerActionForceRestart
+	}
+	code := "power_operation_failed"
+	if structured := diagnostic.Primary(err); structured != nil && structured.Code != "" {
+		code = string(structured.Code)
+	}
+	return code, "target power operation did not complete", ""
+}
+
+func coalescesPowerOperation(active, incoming domain.PowerAction) bool {
+	if active == incoming {
+		return true
+	}
+	return incoming == domain.PowerActionGracefulRestart &&
+		(active == domain.PowerActionForceRestart || active == domain.PowerActionPowerCycle || active == domain.PowerActionACPowerCycle)
+}
+
+func supersedesPowerOperation(active, incoming domain.PowerAction) bool {
+	if incoming == domain.PowerActionForceRestart || incoming == domain.PowerActionPowerCycle ||
+		incoming == domain.PowerActionACPowerCycle || incoming == domain.PowerActionForceOff {
+		return active != incoming
+	}
+	return false
 }
 
 func (b *PowerBroker) BootDevice(ctx context.Context, peerCID uint32) (bootDevice string, returnErr error) {
@@ -458,12 +799,24 @@ func machineBootDevice(machine domain.Machine) string {
 }
 
 func (b *PowerBroker) resolve(ctx context.Context, peerCID uint32) (resolvedPowerBinding, domain.Machine, error) {
+	resolved, err := b.resolveBinding(ctx, peerCID)
+	if err != nil {
+		return resolvedPowerBinding{}, domain.Machine{}, err
+	}
+	target, err := b.Executor.Inspect(ctx, resolved.Directory, resolved.Binding.TargetMachineID, resolved.Config)
+	if err != nil {
+		return resolvedPowerBinding{}, domain.Machine{}, err
+	}
+	return resolved, target, nil
+}
+
+func (b *PowerBroker) resolveBinding(ctx context.Context, peerCID uint32) (resolvedPowerBinding, error) {
 	if b.Registry == nil || b.Executor == nil {
-		return resolvedPowerBinding{}, domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power broker is unavailable"}
+		return resolvedPowerBinding{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power broker is unavailable"}
 	}
 	directories, err := b.Registry.Directories()
 	if err != nil {
-		return resolvedPowerBinding{}, domain.Machine{}, err
+		return resolvedPowerBinding{}, err
 	}
 	var candidates []resolvedPowerBinding
 	var related []error
@@ -486,12 +839,13 @@ func (b *PowerBroker) resolve(ctx context.Context, peerCID uint32) (resolvedPowe
 			continue
 		}
 		binding, bindingErr := store.PowerBindingForCID(ctx, peerCID)
+		var bmc domain.Machine
+		if bindingErr == nil {
+			bmc, bindingErr = store.Resolve(ctx, binding.BMCMachineID)
+		}
 		closeErr := releaseStore()
 		if bindingErr == nil {
-			bmc, inspectErr := b.Executor.Inspect(ctx, directory, binding.BMCMachineID, config)
-			if inspectErr != nil {
-				related = append(related, inspectErr)
-			} else if bmc.VsockCID == peerCID && (bmc.State == domain.MachineRunning || bmc.State == domain.MachineFrozen) {
+			if bmc.VsockCID == peerCID && (bmc.State == domain.MachineRunning || bmc.State == domain.MachineFrozen) {
 				candidates = append(candidates, resolvedPowerBinding{Directory: directory, Binding: binding, Config: config})
 			}
 		} else if !errors.Is(bindingErr, identifier.ErrNotFound) {
@@ -506,17 +860,12 @@ func (b *PowerBroker) resolve(ctx context.Context, peerCID uint32) (resolvedPowe
 		if len(related) != 0 {
 			failure.Related = related
 		}
-		return resolvedPowerBinding{}, domain.Machine{}, failure
+		return resolvedPowerBinding{}, failure
 	}
 	if len(candidates) != 1 {
-		return resolvedPowerBinding{}, domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "BMC peer identity is ambiguous across registered state directories", Fields: []diagnostic.Field{{Label: "peer CID", Value: fmt.Sprint(peerCID)}}, Hint: "use unique BMC vsock CIDs or remove stale daemon state-directory registrations"}
+		return resolvedPowerBinding{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "BMC peer identity is ambiguous across registered state directories", Fields: []diagnostic.Field{{Label: "peer CID", Value: fmt.Sprint(peerCID)}}, Hint: "use unique BMC vsock CIDs or remove stale daemon state-directory registrations"}
 	}
-	resolved := candidates[0]
-	target, err := b.Executor.Inspect(ctx, resolved.Directory, resolved.Binding.TargetMachineID, resolved.Config)
-	if err != nil {
-		return resolvedPowerBinding{}, domain.Machine{}, err
-	}
-	return resolved, target, nil
+	return candidates[0], nil
 }
 
 func openPowerStore(open state.StoreOpener, directory string, config vmdconfig.VMDConfig) (*state.Store, func() error, error) {

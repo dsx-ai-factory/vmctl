@@ -67,6 +67,15 @@ func (e powerExecutor) Apply(ctx context.Context, directory, target, action stri
 			}
 			return machines.Kill(ctx, MachineTargetRequest{Target: target})
 		}
+	case "GracefulRestart", "ForceRestart", "PowerCycle", "ACPowerCycle":
+		change = func(ctx context.Context, machines MachineService) (MachineResponse, error) {
+			if machines.Restart == nil {
+				return MachineResponse{}, unavailableMachineOperation("restart")
+			}
+			return machines.Restart(ctx, RestartMachineRequest{
+				Target: target, Force: action != "GracefulRestart",
+			})
+		}
 	default:
 		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC power action is not supported"}
 	}

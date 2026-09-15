@@ -1,0 +1,184 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package state
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/identifier"
+)
+
+func (s *Store) AddPowerOperation(ctx context.Context, operation domain.PowerOperation) error {
+	return s.write(ctx, "add BMC power operation", func(conn *sql.Conn) error {
+		var retry any
+		if operation.RetryOfOperationID != "" {
+			retry = operation.RetryOfOperationID
+		}
+		_, err := conn.ExecContext(ctx, `INSERT INTO power_operations (
+id, source_bmc_machine_id, target_machine_id, action, status, phase,
+retry_of_operation_id, created_at, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, operation.ID,
+			operation.SourceBMCMachineID, operation.TargetMachineID, operation.Action,
+			operation.Status, nullString(operation.Phase), retry,
+			formatTime(operation.CreatedAt.UTC()), formatTime(operation.UpdatedAt.UTC()))
+		if err != nil {
+			return fmt.Errorf("insert BMC power operation: %w", err)
+		}
+		return nil
+	})
+}
+
+func (s *Store) ReplacePowerOperation(ctx context.Context, previousID string, operation domain.PowerOperation) error {
+	return s.write(ctx, "supersede BMC power operation", func(conn *sql.Conn) error {
+		formatted := formatTime(operation.CreatedAt.UTC())
+		result, err := conn.ExecContext(ctx, `UPDATE power_operations SET
+status = 'superseded', phase = NULL, superseded_by_operation_id = NULL,
+failure_code = NULL, failure_summary = NULL, recommended_action = NULL,
+updated_at = ? WHERE id = ? AND status IN ('accepted', 'running')`, formatted, previousID)
+		if err != nil {
+			return fmt.Errorf("prepare superseded BMC power operation: %w", err)
+		}
+		changed, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("inspect superseded BMC power operation: %w", err)
+		}
+		if changed != 1 {
+			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "active BMC power operation changed before supersession"}
+		}
+		var retry any
+		if operation.RetryOfOperationID != "" {
+			retry = operation.RetryOfOperationID
+		}
+		if _, err := conn.ExecContext(ctx, `INSERT INTO power_operations (
+id, source_bmc_machine_id, target_machine_id, action, status, phase,
+retry_of_operation_id, created_at, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, operation.ID,
+			operation.SourceBMCMachineID, operation.TargetMachineID, operation.Action,
+			operation.Status, nullString(operation.Phase), retry, formatted, formatted); err != nil {
+			return fmt.Errorf("insert replacement BMC power operation: %w", err)
+		}
+		if _, err := conn.ExecContext(ctx, `UPDATE power_operations
+SET superseded_by_operation_id = ? WHERE id = ?`, operation.ID, previousID); err != nil {
+			return fmt.Errorf("link superseded BMC power operation: %w", err)
+		}
+		return nil
+	})
+}
+
+func (s *Store) PowerOperation(ctx context.Context, id string) (domain.PowerOperation, error) {
+	return readStore(ctx, s, func(r sqlRunner) (domain.PowerOperation, error) {
+		return readPowerOperation(ctx, r, `WHERE id = ?`, id)
+	})
+}
+
+func (s *Store) ActivePowerOperation(ctx context.Context, targetMachineID string) (domain.PowerOperation, error) {
+	return readStore(ctx, s, func(r sqlRunner) (domain.PowerOperation, error) {
+		return readPowerOperation(ctx, r,
+			`WHERE target_machine_id = ? AND status IN ('accepted', 'running') ORDER BY created_at DESC, id DESC LIMIT 1`,
+			targetMachineID)
+	})
+}
+
+func (s *Store) LatestPowerOperation(ctx context.Context, targetMachineID string) (domain.PowerOperation, error) {
+	return readStore(ctx, s, func(r sqlRunner) (domain.PowerOperation, error) {
+		return readPowerOperation(ctx, r,
+			`WHERE target_machine_id = ? ORDER BY created_at DESC, id DESC LIMIT 1`, targetMachineID)
+	})
+}
+
+func (s *Store) LatestFailedGracefulRestart(ctx context.Context, targetMachineID string) (domain.PowerOperation, error) {
+	return readStore(ctx, s, func(r sqlRunner) (domain.PowerOperation, error) {
+		return readPowerOperation(ctx, r, `WHERE target_machine_id = ?
+AND action = 'GracefulRestart' AND status = 'failed'
+ORDER BY created_at DESC, id DESC LIMIT 1`, targetMachineID)
+	})
+}
+
+func (s *Store) StartPowerOperation(ctx context.Context, id, phase string, updatedAt string) error {
+	return s.updatePowerOperation(ctx, id, `status = 'running', phase = ?, updated_at = ?`, phase, updatedAt)
+}
+
+func (s *Store) CompletePowerOperation(ctx context.Context, id string, updatedAt string) error {
+	return s.updatePowerOperation(ctx, id, `status = 'succeeded', phase = NULL,
+failure_code = NULL, failure_summary = NULL, recommended_action = NULL, updated_at = ?`, updatedAt)
+}
+
+func (s *Store) FailPowerOperation(ctx context.Context, id, code, summary string, recommended domain.PowerAction, updatedAt string) error {
+	var recommendation any
+	if recommended != "" {
+		recommendation = recommended
+	}
+	return s.updatePowerOperation(ctx, id, `status = 'failed', phase = NULL,
+failure_code = ?, failure_summary = ?, recommended_action = ?, updated_at = ?`,
+		code, summary, recommendation, updatedAt)
+}
+
+func (s *Store) SupersedePowerOperation(ctx context.Context, id, replacementID, updatedAt string) error {
+	return s.updatePowerOperation(ctx, id, `status = 'superseded', phase = NULL,
+superseded_by_operation_id = ?, failure_code = NULL, failure_summary = NULL,
+recommended_action = NULL, updated_at = ?`, replacementID, updatedAt)
+}
+
+func (s *Store) updatePowerOperation(ctx context.Context, id, assignment string, arguments ...any) error {
+	return s.write(ctx, "update BMC power operation", func(conn *sql.Conn) error {
+		arguments = append(arguments, id)
+		result, err := conn.ExecContext(ctx, `UPDATE power_operations SET `+assignment+
+			` WHERE id = ? AND status IN ('accepted', 'running')`, arguments...)
+		if err != nil {
+			return fmt.Errorf("update BMC power operation: %w", err)
+		}
+		changed, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("inspect BMC power operation update: %w", err)
+		}
+		if changed == 0 {
+			return nil
+		}
+		return nil
+	})
+}
+
+func readPowerOperation(ctx context.Context, r sqlRunner, where string, arguments ...any) (domain.PowerOperation, error) {
+	var operation domain.PowerOperation
+	var phase, retry, superseded, failureCode, failureSummary, recommended sql.NullString
+	var createdAt, updatedAt string
+	err := r.QueryRowContext(ctx, `SELECT id, source_bmc_machine_id,
+target_machine_id, action, status, phase, retry_of_operation_id,
+superseded_by_operation_id, failure_code, failure_summary,
+recommended_action, created_at, updated_at FROM power_operations `+where,
+		arguments...).Scan(&operation.ID, &operation.SourceBMCMachineID,
+		&operation.TargetMachineID, &operation.Action, &operation.Status, &phase,
+		&retry, &superseded, &failureCode, &failureSummary, &recommended,
+		&createdAt, &updatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.PowerOperation{}, identifier.ErrNotFound
+	}
+	if err != nil {
+		return domain.PowerOperation{}, fmt.Errorf("read BMC power operation: %w", err)
+	}
+	operation.Phase = phase.String
+	operation.RetryOfOperationID = retry.String
+	operation.SupersededByOperationID = superseded.String
+	operation.RecommendedAction = domain.PowerAction(recommended.String)
+	if failureCode.Valid || failureSummary.Valid {
+		operation.Failure = &domain.PowerOperationFailure{Code: failureCode.String, Summary: failureSummary.String}
+	}
+	operation.CreatedAt, err = parseTime(createdAt)
+	if err != nil {
+		return domain.PowerOperation{}, fmt.Errorf("decode BMC power operation creation time: %w", err)
+	}
+	operation.UpdatedAt, err = parseTime(updatedAt)
+	if err != nil {
+		return domain.PowerOperation{}, fmt.Errorf("decode BMC power operation update time: %w", err)
+	}
+	if !operation.Action.Valid() || operation.Status == "" {
+		return domain.PowerOperation{}, errInvalidStateRow
+	}
+	return operation, nil
+}

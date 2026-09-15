@@ -184,12 +184,15 @@ func TestPowerBrokerForceRestartDoesNotReconcileUnrelatedMachines(t *testing.T) 
 		return Runtime{Machines: service}, nil
 	}}
 	var requested []string
+	reconcileRequested := make(chan struct{}, 1)
 	broker := vmd.PowerBroker{
 		Registry: powerTestRegistry{directory: directory}, Executor: executor,
 		RequestReconcile: func(_ string, _ vmdconfig.VMDConfig, machineID string) {
 			requested = append(requested, machineID)
+			reconcileRequested <- struct{}{}
 		},
 	}
+	t.Cleanup(broker.StopWorkers)
 	powerState, err := broker.Apply(t.Context(), bmc.VsockCID, "ForceRestart")
 	if err != nil || powerState != "on" {
 		t.Fatalf("Apply(ForceRestart) = %q, %v", powerState, err)
@@ -197,8 +200,13 @@ func TestPowerBrokerForceRestartDoesNotReconcileUnrelatedMachines(t *testing.T) 
 	if fullReconcile {
 		t.Fatal("Redfish ForceRestart invoked full-directory reconciliation")
 	}
-	if !reflect.DeepEqual(exact, []string{bmc.ID, target.ID}) {
-		t.Fatalf("exact reconciliation targets = %#v, want BMC and target only", exact)
+	if len(exact) != 0 {
+		t.Fatalf("exact reconciliation targets = %#v, want none before restart acceptance", exact)
+	}
+	select {
+	case <-reconcileRequested:
+	case <-time.After(time.Second):
+		t.Fatal("background restart reconciliation was not requested")
 	}
 	if !reflect.DeepEqual(requested, []string{target.ID}) {
 		t.Fatalf("background reconciliation requests = %#v, want target only", requested)
@@ -317,7 +325,7 @@ func TestPowerExecutorTimeoutClosesRuntime(t *testing.T) {
 }
 
 func TestPowerExecutorRejectsUnsupportedAndUnavailableOperations(t *testing.T) {
-	for _, action := range []string{"ForceRestart", "PowerCycle", "unknown"} {
+	for _, action := range []string{"unknown"} {
 		err := (powerExecutor{}).Apply(t.Context(), "/state", "target-id", action, vmdconfig.Default())
 		if err == nil || err.Error() != "BMC power action is not supported" {
 			t.Fatalf("Apply(%s) error = %v", action, err)
@@ -327,7 +335,7 @@ func TestPowerExecutorRejectsUnsupportedAndUnavailableOperations(t *testing.T) {
 	if err == nil || err.Error() != "BMC power application runtime is unavailable" {
 		t.Fatalf("Inspect error = %v", err)
 	}
-	for _, operation := range []string{"inspect", "On", "GracefulShutdown", "ForceOff"} {
+	for _, operation := range []string{"inspect", "On", "GracefulShutdown", "ForceOff", "ForceRestart", "PowerCycle"} {
 		closed := false
 		executor := powerExecutor{factory: func(context.Context, Scope) (Runtime, error) {
 			return Runtime{Close: func() error { closed = true; return nil }}, nil
