@@ -107,11 +107,16 @@ func TestPowerBrokerRestartRecoveryRetainsAcknowledgedNetworkBoot(t *testing.T) 
 		store: store, service: lifecycle.NewMachineService(store, nil, runtime, nil, config),
 	}
 	var reconciliationRequests atomic.Int32
+	reconcileRequested := make(chan struct{}, 1)
 	broker := &PowerBroker{
 		Registry: fixedStateRegistry{directories: []string{directory}, configuration: config},
 		Executor: executor,
 		RequestReconcile: func(string, vmdconfig.VMDConfig, string) {
 			reconciliationRequests.Add(1)
+			select {
+			case reconcileRequested <- struct{}{}:
+			default:
+			}
 		},
 	}
 	t.Cleanup(broker.StopWorkers)
@@ -123,6 +128,11 @@ func TestPowerBrokerRestartRecoveryRetainsAcknowledgedNetworkBoot(t *testing.T) 
 	stateValue, err := broker.Apply(t.Context(), bmc.VsockCID, "ForceRestart")
 	if err != nil || stateValue != "on" {
 		t.Fatalf("Apply(ForceRestart) = %q, %v", stateValue, err)
+	}
+	select {
+	case <-reconcileRequested:
+	case <-time.After(5 * time.Second):
+		t.Fatal("restart reconciliation was not dispatched")
 	}
 	if got := reconciliationRequests.Load(); got != 1 {
 		t.Fatalf("reconciliation requests = %d, want 1", got)
