@@ -74,6 +74,11 @@ SET superseded_by_operation_id = ? WHERE id = ?`, operation.ID, previousID); err
 WHERE machine_id = ? AND power_operation_id = ?`, operation.ID, operation.TargetMachineID, previousID); err != nil {
 			return fmt.Errorf("transfer superseded BMC restart intent: %w", err)
 		}
+		if _, err := conn.ExecContext(ctx, `UPDATE power_operations SET phase = 'restart_reserved'
+WHERE id = ? AND EXISTS (SELECT 1 FROM machine_restarts WHERE machine_id = ? AND power_operation_id = ?)`,
+			operation.ID, operation.TargetMachineID, operation.ID); err != nil {
+			return fmt.Errorf("checkpoint inherited BMC restart reservation: %w", err)
+		}
 		return nil
 	})
 }

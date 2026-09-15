@@ -540,3 +540,26 @@ func TestForceSupersessionUpgradesRestartDuringReplacementBoot(t *testing.T) {
 		t.Fatalf("supersession replaced an already booting runtime: %#v", machine.Runtime)
 	}
 }
+
+func TestPowerRecoveryDoesNotRearmCanceledInheritedReservation(t *testing.T) {
+	broker, store, resolved := reviewPowerBroker(t)
+	broker.workers = map[string]context.CancelCauseFunc{"operation-id": func(error) {}}
+	if _, err := broker.Apply(t.Context(), 88, "GracefulRestart"); err != nil {
+		t.Fatal(err)
+	}
+	broker.NewID = func() (string, error) { return "replacement-op", nil }
+	operation, _, _, err := broker.submitOperation(t.Context(), resolved, domain.PowerActionForceRestart)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Update(t.Context(), "target-id", func(m *domain.Machine) error { m.Restart = nil; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	broker.runWorker(ctx, resolved, operation)
+	machine, err := store.Resolve(t.Context(), "target-id")
+	if err != nil || machine.Restart != nil {
+		t.Fatalf("rearmed canceled inherited restart: %#v, %v", machine.Restart, err)
+	}
+}
