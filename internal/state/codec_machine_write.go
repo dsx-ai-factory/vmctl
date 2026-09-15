@@ -138,11 +138,18 @@ func syncMachineRestart(ctx context.Context, r sqlRunner, machine domain.Machine
 	if err != nil {
 		return stateDecodeError(fmt.Errorf("encode restart accelerator for machine %q: %w", machine.Name, err))
 	}
-	_, err = r.ExecContext(ctx, `INSERT INTO machine_restarts (machine_id, force, accelerator, boot_once_network)
-VALUES (?, ?, ?, ?) ON CONFLICT(machine_id) DO UPDATE SET
+	_, err = r.ExecContext(ctx, `INSERT INTO machine_restarts (machine_id, force, accelerator, boot_once_network, power_operation_id)
+VALUES (?, ?, ?, ?, ?) ON CONFLICT(machine_id) DO UPDATE SET
 force = excluded.force, accelerator = excluded.accelerator,
-boot_once_network = excluded.boot_once_network`, machine.ID, boolInt(machine.Restart.Force), accelerator,
-		boolInt(machine.Restart.BootOnceNetwork))
+boot_once_network = excluded.boot_once_network, power_operation_id = excluded.power_operation_id`, machine.ID, boolInt(machine.Restart.Force), accelerator,
+		boolInt(machine.Restart.BootOnceNetwork), nullString(machine.Restart.PowerOperationID))
+	if err != nil {
+		return err
+	}
+	if machine.Restart.PowerOperationID != "" {
+		_, err = r.ExecContext(ctx, `UPDATE power_operations SET phase = 'restart_reserved'
+WHERE id = ? AND status IN ('accepted', 'running') AND phase IN ('accepted', 'executing')`, machine.Restart.PowerOperationID)
+	}
 	return err
 }
 

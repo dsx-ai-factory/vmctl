@@ -172,8 +172,7 @@ func (s *Store) FailPowerRestart(ctx context.Context, id, code, summary string, 
 		}
 		machine := machines[0]
 		if machine.Restart != nil {
-			original := machine.Runtime == nil || machine.Runtime.Generation == operation.InitialRuntimeGeneration
-			if original || machine.State == domain.MachineStopped {
+			if machine.Restart.PowerOperationID == operation.ID {
 				if machine.PendingMediaBoot == nil && !machine.PendingBootOnceNetwork {
 					machine.PendingMediaBoot = machine.Restart.MediaBoot
 					machine.PendingBootOnceNetwork = machine.Restart.BootOnceNetwork

@@ -70,10 +70,11 @@ type Machine struct {
 // BootOnceNetwork belongs to this restart; PendingBootOnceNetwork may therefore
 // accept an independent request for the following boot.
 type MachineRestart struct {
-	Force           bool                `json:"force"`
-	Accelerator     acceleration.Policy `json:"accelerator"`
-	BootOnceNetwork bool                `json:"boot_once_network"`
-	MediaBoot       *MediaBootSelection `json:"media_boot,omitempty"`
+	PowerOperationID string              `json:"power_operation_id,omitempty"`
+	Force            bool                `json:"force"`
+	Accelerator      acceleration.Policy `json:"accelerator"`
+	BootOnceNetwork  bool                `json:"boot_once_network"`
+	MediaBoot        *MediaBootSelection `json:"media_boot,omitempty"`
 }
 
 // MediaBootSelection identifies immutable content, independently of its guest

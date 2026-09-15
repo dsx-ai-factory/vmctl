@@ -300,13 +300,18 @@ func (s MachineService) RequestRestart(ctx context.Context, target string, force
 // RequestRestartForRuntime reserves a restart only while the original runtime
 // still owns the machine. Checking under its claim makes recovery replay-safe.
 func (s MachineService) RequestRestartForRuntime(ctx context.Context, target string, force bool, generation string) (domain.Machine, error) {
+	return s.RequestPowerRestart(ctx, target, force, generation, "")
+}
+
+// RequestPowerRestart associates BMC-owned intent with its durable operation.
+func (s MachineService) RequestPowerRestart(ctx context.Context, target string, force bool, generation, operationID string) (domain.Machine, error) {
 	if force {
 		return s.withMachineControl(ctx, target, true, func(ctx context.Context, machineID string) (domain.Machine, error) {
-			return s.beginRestartForRuntime(ctx, machineID, true, generation)
+			return s.beginRestartForRuntime(ctx, machineID, true, generation, operationID)
 		})
 	}
 	return withExistingMachineOperationClaim(ctx, s.store, target, func(machineID string) (domain.Machine, error) {
-		return s.beginRestartForRuntime(ctx, machineID, force, generation)
+		return s.beginRestartForRuntime(ctx, machineID, force, generation, operationID)
 	})
 }
 
@@ -324,10 +329,10 @@ func (s MachineService) ReconcileRestart(ctx context.Context, target string) (do
 }
 
 func (s MachineService) beginRestart(ctx context.Context, target string, force bool) (domain.Machine, error) {
-	return s.beginRestartForRuntime(ctx, target, force, "")
+	return s.beginRestartForRuntime(ctx, target, force, "", "")
 }
 
-func (s MachineService) beginRestartForRuntime(ctx context.Context, target string, force bool, expectedGeneration string) (domain.Machine, error) {
+func (s MachineService) beginRestartForRuntime(ctx context.Context, target string, force bool, expectedGeneration, operationID string) (domain.Machine, error) {
 	machine, err := s.transitions.Store.Resolve(ctx, target)
 	if err != nil {
 		return domain.Machine{}, err
@@ -339,12 +344,15 @@ func (s MachineService) beginRestartForRuntime(ctx context.Context, target strin
 		return domain.Machine{}, bootselection.Uncertain(machine)
 	}
 	if machine.Restart != nil {
-		if force && !machine.Restart.Force {
+		if (force && !machine.Restart.Force) || (operationID != "" && machine.Restart.PowerOperationID != operationID) {
 			return s.transitions.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
 				if current.Restart == nil {
 					return stateRace("force restart", current, "the pending restart intent")
 				}
-				current.Restart.Force = true
+				current.Restart.Force = current.Restart.Force || force
+				if operationID != "" {
+					current.Restart.PowerOperationID = operationID
+				}
 				return nil
 			})
 		}
@@ -373,7 +381,8 @@ func (s MachineService) beginRestartForRuntime(ctx context.Context, target strin
 			return stateRace("prepare restart", current, "the selected running runtime generation")
 		}
 		current.Restart = &domain.MachineRestart{
-			Force: force, Accelerator: options.Accelerator, BootOnceNetwork: current.PendingBootOnceNetwork,
+			PowerOperationID: operationID,
+			Force:            force, Accelerator: options.Accelerator, BootOnceNetwork: current.PendingBootOnceNetwork,
 			MediaBoot: current.PendingMediaBoot,
 		}
 		current.PendingBootOnceNetwork = false

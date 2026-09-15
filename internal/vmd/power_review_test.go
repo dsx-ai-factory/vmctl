@@ -323,3 +323,30 @@ func TestPowerRestartDoesNotSucceedOnOriginalRuntime(t *testing.T) {
 		t.Fatal("reported a reboot without a replacement runtime")
 	}
 }
+
+func TestFailedPowerRestartPreservesNewerCLIIntent(t *testing.T) {
+	broker, store, resolved := reviewPowerBroker(t)
+	broker.workers = map[string]context.CancelCauseFunc{"operation-id": func(error) {}}
+	if _, err := broker.Apply(t.Context(), 88, "GracefulRestart"); err != nil {
+		t.Fatal(err)
+	}
+	operation, err := store.ActivePowerOperation(t.Context(), "target-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Update(t.Context(), "target-id", func(m *domain.Machine) error {
+		m.State = domain.MachineStopped
+		m.Runtime = &domain.Runtime{Generation: "new-cli-launch", Phase: domain.RuntimeLaunching}
+		m.Restart = &domain.MachineRestart{Force: true, BootOnceNetwork: true}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := broker.failOperation(t.Context(), resolved, operation, "timeout", "timeout", ""); err != nil {
+		t.Fatal(err)
+	}
+	machine, err := store.Resolve(t.Context(), "target-id")
+	if err != nil || machine.Restart == nil || machine.Restart.PowerOperationID != "" || !machine.Restart.BootOnceNetwork {
+		t.Fatalf("newer intent changed: %#v, %v", machine.Restart, err)
+	}
+}

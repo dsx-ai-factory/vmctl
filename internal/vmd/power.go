@@ -379,7 +379,7 @@ func (b *PowerBroker) Apply(ctx context.Context, peerCID uint32, action string) 
 		// Acceptance reserves the boot source durably. Physical reconciliation
 		// remains asynchronous, but a caller may restore its persistent boot
 		// selection as soon as it receives this acknowledgement.
-		if _, err := b.requestRestart(operationCtx, resolved, powerAction != domain.PowerActionGracefulRestart, operation.InitialRuntimeGeneration); err != nil {
+		if _, err := b.requestRestart(operationCtx, resolved, powerAction != domain.PowerActionGracefulRestart, operation.InitialRuntimeGeneration, operation.ID); err != nil {
 			code, summary, recommended := powerFailure(err, powerAction)
 			b.failAcceptedOperation(resolved, operation.ID, code, summary, recommended)
 			return "", err
@@ -389,7 +389,7 @@ func (b *PowerBroker) Apply(ctx context.Context, peerCID uint32, action string) 
 	return stateValue, nil
 }
 
-func (b *PowerBroker) requestRestart(ctx context.Context, resolved resolvedPowerBinding, force bool, generation string) (_ domain.Machine, returnErr error) {
+func (b *PowerBroker) requestRestart(ctx context.Context, resolved resolvedPowerBinding, force bool, generation, operationID string) (_ domain.Machine, returnErr error) {
 	store, releaseStore, err := openPowerStore(b.OpenStore, resolved.Directory, resolved.Config)
 	if err != nil {
 		return domain.Machine{}, err
@@ -399,8 +399,8 @@ func (b *PowerBroker) requestRestart(ctx context.Context, resolved resolvedPower
 			returnErr = retainCleanup(returnErr, releaseErr)
 		}
 	}()
-	return lifecycle.NewMachineService(store, nil, nil, nil, resolved.Config).RequestRestartForRuntime(
-		ctx, resolved.Binding.TargetMachineID, force, generation,
+	return lifecycle.NewMachineService(store, nil, nil, nil, resolved.Config).RequestPowerRestart(
+		ctx, resolved.Binding.TargetMachineID, force, generation, operationID,
 	)
 }
 
@@ -634,14 +634,9 @@ func (b *PowerBroker) failOperation(ctx context.Context, resolved resolvedPowerB
 		if !restartPowerAction(string(operation.Action)) {
 			return store.FailPowerOperation(ctx, operation.ID, code, summary, recommended, formatPowerOperationTime(b.now()))
 		}
-		// Interrupt this target's reconciliation and take its lifecycle claim
-		// before atomically terminalizing the operation and saved restart.
-		controlCtx, done, err := store.MachineControlContext(ctx, operation.TargetMachineID, true)
-		if err != nil {
-			return err
-		}
-		defer done()
-		releaseClaim, err := store.ClaimMachineOperation(controlCtx, operation.TargetMachineID)
+		// Let the bounded lifecycle phase release its claim. Force-preempting
+		// here could interrupt a newer CLI operation on the same machine.
+		releaseClaim, err := store.ClaimMachineOperation(ctx, operation.TargetMachineID)
 		if err != nil {
 			return err
 		}
@@ -650,8 +645,7 @@ func (b *PowerBroker) failOperation(ctx context.Context, resolved resolvedPowerB
 				returnErr = retainCleanup(returnErr, err)
 			}
 		}()
-		store.MachineControlClaimed(controlCtx)
-		return store.FailPowerRestart(controlCtx, operation.ID, code, summary, recommended, formatPowerOperationTime(b.now()))
+		return store.FailPowerRestart(ctx, operation.ID, code, summary, recommended, formatPowerOperationTime(b.now()))
 	})
 }
 
@@ -661,8 +655,24 @@ func (b *PowerBroker) resumeOperationRestart(ctx context.Context, resolved resol
 		return err
 	}
 	if machine.Restart != nil {
-		if operation.Action != domain.PowerActionGracefulRestart && !machine.Restart.Force {
-			_, err := b.requestRestart(ctx, resolved, true, operation.InitialRuntimeGeneration)
+		if machine.Restart.PowerOperationID != operation.ID {
+			if machine.Restart.PowerOperationID == "" {
+				return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "BMC restart intent was replaced by another operation"}
+			}
+			var previous domain.PowerOperation
+			if err := b.updateOperation(ctx, resolved, func(store *state.Store) error {
+				var err error
+				previous, err = store.PowerOperation(ctx, machine.Restart.PowerOperationID)
+				return err
+			}); err != nil {
+				return err
+			}
+			if previous.SupersededByOperationID != operation.ID {
+				return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "BMC restart intent was replaced by another operation"}
+			}
+		}
+		if (operation.Action != domain.PowerActionGracefulRestart && !machine.Restart.Force) || machine.Restart.PowerOperationID != operation.ID {
+			_, err := b.requestRestart(ctx, resolved, operation.Action != domain.PowerActionGracefulRestart, operation.InitialRuntimeGeneration, operation.ID)
 			return err
 		}
 		return nil
@@ -676,7 +686,7 @@ func (b *PowerBroker) resumeOperationRestart(ctx context.Context, resolved resol
 	}
 	// A crash may precede the acceptance-time reservation. Only the original
 	// runtime is eligible for that reservation; a replacement must not restart.
-	_, err = b.requestRestart(ctx, resolved, operation.Action != domain.PowerActionGracefulRestart, operation.InitialRuntimeGeneration)
+	_, err = b.requestRestart(ctx, resolved, operation.Action != domain.PowerActionGracefulRestart, operation.InitialRuntimeGeneration, operation.ID)
 	return err
 }
 
@@ -723,6 +733,9 @@ func (b *PowerBroker) waitForRestart(ctx context.Context, resolved resolvedPower
 		machine, err := b.savedPowerTarget(ctx, resolved)
 		if err != nil {
 			return err
+		}
+		if machine.Restart != nil && machine.Restart.PowerOperationID != operation.ID {
+			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "BMC restart intent was replaced by another operation"}
 		}
 		if machine.Restart == nil && machine.State == domain.MachineRunning && machine.Runtime != nil {
 			if machine.Runtime.Generation == operation.InitialRuntimeGeneration {
