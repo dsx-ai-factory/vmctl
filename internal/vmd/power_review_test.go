@@ -460,3 +460,25 @@ func TestPowerBootFailureRecommendsAnApplicableAction(t *testing.T) {
 		})
 	}
 }
+
+func TestPowerRecoveryDoesNotRearmCanceledReservation(t *testing.T) {
+	broker, store, resolved := reviewPowerBroker(t)
+	broker.workers = map[string]context.CancelCauseFunc{"operation-id": func(error) {}}
+	if _, err := broker.Apply(t.Context(), 88, "GracefulRestart"); err != nil {
+		t.Fatal(err)
+	}
+	operation, err := store.ActivePowerOperation(t.Context(), "target-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Update(t.Context(), "target-id", func(m *domain.Machine) error { m.Restart = nil; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	broker.runWorker(ctx, resolved, operation)
+	machine, err := store.Resolve(t.Context(), "target-id")
+	if err != nil || machine.Restart != nil {
+		t.Fatalf("rearmed canceled restart: %#v, %v", machine.Restart, err)
+	}
+}

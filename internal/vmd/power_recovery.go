@@ -60,17 +60,25 @@ func (b *PowerBroker) recoverDirectory(ctx context.Context, directory string, co
 		return err
 	}
 	for _, binding := range bindings {
-		operation, err := store.ActivePowerOperation(ctx, binding.TargetMachineID)
-		if errors.Is(err, identifier.ErrNotFound) {
-			continue
-		}
+		releaseTarget, err := b.acquireTarget(ctx, binding.TargetMachineID)
 		if err != nil {
 			return err
 		}
+		operation, err := store.ActivePowerOperation(ctx, binding.TargetMachineID)
+		if errors.Is(err, identifier.ErrNotFound) {
+			releaseTarget()
+			continue
+		}
+		if err != nil {
+			releaseTarget()
+			return err
+		}
 		if operation.SourceBMCMachineID != binding.BMCMachineID {
+			releaseTarget()
 			continue
 		}
 		b.startWorker(resolvedPowerBinding{Directory: directory, Config: config, Binding: binding}, operation)
+		releaseTarget()
 	}
 	return nil
 }

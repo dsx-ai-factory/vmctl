@@ -104,7 +104,7 @@ func (s *Store) StartPowerOperation(ctx context.Context, id, phase string, updat
 	var started bool
 	err := s.write(ctx, "start BMC power operation", func(conn *sql.Conn) error {
 		result, err := conn.ExecContext(ctx, `UPDATE power_operations SET
-phase = CASE WHEN status = 'accepted' THEN ? ELSE phase END,
+phase = CASE WHEN phase = 'accepted' OR phase IS NULL THEN ? ELSE phase END,
 updated_at = CASE WHEN status = 'accepted' THEN ? ELSE updated_at END, status = 'running'
 WHERE id = ? AND status IN ('accepted', 'running')`, phase, updatedAt, id)
 		if err != nil {

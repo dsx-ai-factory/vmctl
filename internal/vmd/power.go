@@ -579,6 +579,9 @@ func (b *PowerBroker) runWorker(parent context.Context, resolved resolvedPowerBi
 	if err := b.updateOperation(ctx, resolved, func(store *state.Store) error {
 		var startErr error
 		started, startErr = store.StartPowerOperation(ctx, operation.ID, "executing", formatPowerOperationTime(b.now()))
+		if startErr == nil && started {
+			operation, startErr = store.PowerOperation(ctx, operation.ID)
+		}
 		return startErr
 	}); err != nil {
 		if ctx.Err() != nil && parent.Err() == nil {
@@ -713,6 +716,9 @@ func (b *PowerBroker) resumeOperationRestart(ctx context.Context, resolved resol
 	}
 	if machine.Runtime != nil && machine.Runtime.Generation != operation.InitialRuntimeGeneration {
 		return nil
+	}
+	if operation.Phase != "accepted" && operation.Phase != "executing" {
+		return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "BMC restart intent was canceled before a replacement started"}
 	}
 	// A crash may precede the acceptance-time reservation. Only the original
 	// runtime is eligible for that reservation; a replacement must not restart.
