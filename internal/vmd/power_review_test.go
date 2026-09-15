@@ -10,6 +10,7 @@ import (
 
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/lifecycle"
+	"github.com/nvidia-dev/vmctl/internal/reconcile"
 	"github.com/nvidia-dev/vmctl/internal/state"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
@@ -361,5 +362,56 @@ func TestPowerRecoveryTerminalizesExpiredAction(t *testing.T) {
 	failed, err := store.PowerOperation(t.Context(), operation.ID)
 	if err != nil || failed.Status != domain.PowerOperationFailed {
 		t.Fatalf("expired operation = %#v, %v", failed, err)
+	}
+}
+
+func TestPowerPhysicalReconciliationOutlivesMaintenanceBudget(t *testing.T) {
+	broker, store, resolved := reviewPowerBroker(t)
+	broker.workers = map[string]context.CancelCauseFunc{"operation-id": func(error) {}}
+	if _, err := broker.Apply(t.Context(), 88, "ForceRestart"); err != nil {
+		t.Fatal(err)
+	}
+	operation, err := store.ActivePowerOperation(t.Context(), "target-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved.Config.ReconciliationTimeout = 10 * time.Millisecond
+	physical := make(chan error, 1)
+	background := reconcile.NewBackgroundService(func(string, vmdconfig.VMDConfig) (reconcile.StartupRuntime, error) {
+		return reconcile.StartupRuntime{ReconcileMachine: func(ctx context.Context, _ string) error {
+			timer := time.NewTimer(100 * time.Millisecond)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				physical <- ctx.Err()
+				return ctx.Err()
+			case <-timer.C:
+			}
+			_, err := store.Update(ctx, "target-id", func(m *domain.Machine) error { m.Restart = nil; m.Runtime.Generation = "replacement"; return nil })
+			physical <- err
+			return err
+		}}, nil
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	backgroundDone := make(chan error, 1)
+	go func() { backgroundDone <- background.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-backgroundDone; err != nil {
+			t.Error(err)
+		}
+	})
+	broker.RequestReconcile = background.RequestMachine
+	workerCtx, stopWorker := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stopWorker()
+	broker.runWorker(workerCtx, resolved, operation)
+	select {
+	case err := <-physical:
+		if err != nil {
+			t.Fatalf("physical reconciliation cut short: %v", err)
+		}
+	default:
+		t.Fatal("physical reconciliation did not run")
 	}
 }

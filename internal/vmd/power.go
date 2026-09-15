@@ -599,7 +599,7 @@ func (b *PowerBroker) runWorker(parent context.Context, resolved resolvedPowerBi
 		} else {
 			err = b.resumeOperationRestart(ctx, resolved, operation)
 			if err == nil {
-				b.RequestReconcile(resolved.Directory, resolved.Config, resolved.Binding.TargetMachineID)
+				b.RequestReconcile(resolved.Directory, restartReconciliationConfig(resolved.Config, operation.Action), resolved.Binding.TargetMachineID)
 				err = b.waitForRestart(ctx, resolved, operation)
 			}
 		}
@@ -747,6 +747,7 @@ func (b *PowerBroker) executePowerAction(ctx context.Context, resolved resolvedP
 func (b *PowerBroker) waitForRestart(ctx context.Context, resolved resolvedPowerBinding, operation domain.PowerOperation) error {
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
+	lastRequest := b.now()
 	for {
 		machine, err := b.savedPowerTarget(ctx, resolved)
 		if err != nil {
@@ -754,6 +755,12 @@ func (b *PowerBroker) waitForRestart(ctx context.Context, resolved resolvedPower
 		}
 		if machine.Restart != nil && machine.Restart.PowerOperationID != operation.ID {
 			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "BMC restart intent was replaced by another operation"}
+		}
+		if machine.Restart != nil && machine.State == domain.MachineStopped && machine.Runtime == nil && b.RequestReconcile != nil && b.now().Sub(lastRequest) >= time.Second {
+			// A preparation failure has no running process for exit monitoring
+			// to observe. Retry this exact target while its operation is active.
+			b.RequestReconcile(resolved.Directory, restartReconciliationConfig(resolved.Config, operation.Action), operation.TargetMachineID)
+			lastRequest = b.now()
 		}
 		if machine.Restart == nil && machine.State == domain.MachineRunning && machine.Runtime != nil {
 			if machine.Runtime.Generation == operation.InitialRuntimeGeneration {
@@ -799,6 +806,21 @@ func (b *PowerBroker) waitForRestart(ctx context.Context, resolved resolvedPower
 		case <-ticker.C:
 		}
 	}
+}
+
+func restartReconciliationConfig(config vmdconfig.VMDConfig, action domain.PowerAction) vmdconfig.VMDConfig {
+	shutdown := config.ForcedShutdownTimeout
+	if action == domain.PowerActionGracefulRestart {
+		shutdown = config.GracefulShutdownTimeout
+	}
+	budget := shutdown + config.RuntimeLaunchTimeout + config.CleanupTimeout
+	if budget > config.ActionTimeout {
+		budget = config.ActionTimeout
+	}
+	if budget > config.ReconciliationTimeout {
+		config.ReconciliationTimeout = budget
+	}
+	return config
 }
 
 func (b *PowerBroker) savedPowerTarget(ctx context.Context, resolved resolvedPowerBinding) (machine domain.Machine, returnErr error) {

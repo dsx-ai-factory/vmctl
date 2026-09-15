@@ -119,7 +119,7 @@ func TestPowerBrokerAuthenticatesPeerCIDAndCommitsForceRestart(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("background restart reconciliation was not requested")
 	}
-	wantRequest := []reconcileRequest{{directory: directory, config: vmdconfig.Default(), machineID: target.ID}}
+	wantRequest := []reconcileRequest{{directory: directory, config: restartReconciliationConfig(vmdconfig.Default(), domain.PowerActionForceRestart), machineID: target.ID}}
 	if !reflect.DeepEqual(requested, wantRequest) {
 		t.Fatalf("reconciliation requests = %#v, want %#v", requested, wantRequest)
 	}
