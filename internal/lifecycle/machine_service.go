@@ -337,7 +337,11 @@ func (s MachineService) beginRestartForRuntime(ctx context.Context, target strin
 	if err != nil {
 		return domain.Machine{}, err
 	}
-	if expectedGeneration != "" && machine.Runtime != nil && machine.Runtime.Generation != expectedGeneration {
+	// A replacement generation prevents starting another reboot, but it must
+	// not suppress a forced-policy upgrade of this operation's existing intent
+	// while that replacement is still booting.
+	ownedRestart := operationID != "" && machine.Restart != nil && machine.Restart.PowerOperationID == operationID
+	if expectedGeneration != "" && machine.Runtime != nil && machine.Runtime.Generation != expectedGeneration && !ownedRestart {
 		return machine, nil
 	}
 	if bootselection.AwaitingReview(machine) {

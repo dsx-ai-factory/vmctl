@@ -506,3 +506,37 @@ func TestExpiredSupersessionDisarmsPredecessorIntent(t *testing.T) {
 		})
 	}
 }
+
+func TestForceSupersessionUpgradesRestartDuringReplacementBoot(t *testing.T) {
+	broker, store, resolved := reviewPowerBroker(t)
+	broker.workers = map[string]context.CancelCauseFunc{"operation-id": func(error) {}}
+	if _, err := broker.Apply(t.Context(), 88, "GracefulRestart"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Update(t.Context(), "target-id", func(m *domain.Machine) error {
+		m.State = domain.MachineStopped
+		m.Runtime.Generation = "replacement-runtime"
+		m.Runtime.Phase = domain.RuntimeLaunching
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	broker.NewID = func() (string, error) { return "replacement-op", nil }
+	operation, _, _, err := broker.submitOperation(t.Context(), resolved, domain.PowerActionForceRestart)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := broker.resumeOperationRestart(t.Context(), resolved, operation); err != nil {
+		t.Fatal(err)
+	}
+	machine, err := store.Resolve(t.Context(), "target-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if machine.Restart == nil || !machine.Restart.Force || machine.Restart.PowerOperationID != operation.ID {
+		t.Fatalf("replacement restart policy was not upgraded: %#v", machine.Restart)
+	}
+	if machine.Runtime.Generation != "replacement-runtime" {
+		t.Fatalf("supersession replaced an already booting runtime: %#v", machine.Runtime)
+	}
+}
