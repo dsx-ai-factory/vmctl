@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+set -euo pipefail
+# shellcheck source=common.sh
+. "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
+
+receiver_pid=''
+cleanup_receiver() {
+  local status=$?
+  trap - EXIT
+  if [[ -n $receiver_pid ]]; then
+    # The guest probe has its own 30-second deadline. Reap its client before
+    # the owning harness tears the stack down, including after sender failure.
+    if ! wait "$receiver_pid"; then
+      echo 'Guest interrupt receiver failed.' >&2
+      status=1
+    fi
+  fi
+  exit "$status"
+}
+trap cleanup_receiver EXIT
+
+prepare_guest() {
+  local state=$1 machine=$2
+  vm_for "$state" cp "$VM_INTEGRATION_STATE_DIR/doorbell-check" "$machine:/tmp/doorbell-check"
+  vm_for "$state" cp "$TEST_DIR/guest.sh" "$machine:/tmp/doorbell-guest.sh"
+  vm_for "$state" shell "$machine" -- sudo bash /tmp/doorbell-guest.sh prepare
+  vm_for "$state" inspect "$machine" | python3 -c '
+import json, os, sys
+machine = json.load(sys.stdin)
+path = os.path.join(os.path.dirname(machine["runtime"]["pid_file"]), "device-0.json")
+if os.path.lexists(path):
+    raise SystemExit("private device launch file was not removed: " + path)
+print("private device launch material removed")
+'
+}
+
+send_receive() {
+  local sender_state=$1 sender=$2 receiver_state=$3 receiver=$4 ready=false
+  vm_for "$receiver_state" shell "$receiver" -- sudo rm -f /tmp/doorbell-ready
+  vm_for "$receiver_state" shell "$receiver" -- sudo bash /tmp/doorbell-guest.sh receive &
+  receiver_pid=$!
+  for ((attempt = 0; attempt < 40; attempt++)); do
+    if vm_for "$receiver_state" shell "$receiver" -- test -f /tmp/doorbell-ready; then
+      ready=true
+      break
+    fi
+    if ! kill -0 "$receiver_pid" 2>/dev/null; then
+      break
+    fi
+    sleep 0.25
+  done
+  [[ $ready == true ]] || { echo 'Guest interrupt receiver did not become ready.' >&2; return 1; }
+  vm_for "$sender_state" shell "$sender" -- sudo bash /tmp/doorbell-guest.sh send
+  local status=0
+  wait "$receiver_pid" || status=$?
+  receiver_pid=''
+  return "$status"
+}
+
+exercise() {
+  local left=$1 right=$2
+  prepare_guest "$left" simple-left
+  prepare_guest "$right" simple-right
+  # Two rounds prove acknowledgement allows a subsequent interrupt.
+  for round in 1 2; do
+    echo "Bidirectional interrupt round $round"
+    send_receive "$left" simple-left "$right" simple-right
+    send_receive "$right" simple-right "$left" simple-left
+  done
+}
+
+restart_and_exercise() {
+  local left=$1 left_stack=$2 right=$3 right_stack=$4 before_left before_right
+  before_left=$(vm_for "$left" device inspect "$DEVICE_NAME")
+  before_right=$(vm_for "$right" device inspect "$DEVICE_NAME")
+  vm_for "$left" stack stop -f "$left_stack"
+  if [[ $left != "$right" ]]; then vm_for "$right" stack stop -f "$right_stack"; fi
+  vm_for "$left" stack up -f "$left_stack"
+  if [[ $left != "$right" ]]; then vm_for "$right" stack up -f "$right_stack"; fi
+  [[ $before_left == "$(vm_for "$left" device inspect "$DEVICE_NAME")" ]] || {
+    echo 'Left device identity changed across restart.' >&2; return 1;
+  }
+  [[ $before_right == "$(vm_for "$right" device inspect "$DEVICE_NAME")" ]] || {
+    echo 'Right device identity changed across restart.' >&2; return 1;
+  }
+  exercise "$left" "$right"
+}
+
+echo 'Testing local device pairing'
+exercise "$LOCAL_STATE" "$LOCAL_STATE"
+restart_and_exercise "$LOCAL_STATE" "$TEST_DIR/vm.yaml" "$LOCAL_STATE" "$TEST_DIR/vm.yaml"
+vm_for "$LOCAL_STATE" stack down --force -f "$TEST_DIR/vm.yaml"
+
+# Independent catalogs on one host exercise the public pairing handshake and
+# actual native TCP/TLS path. They do not test physical-host routing/firewalls.
+for state in "$LEFT_STATE" "$RIGHT_STATE"; do
+  vm_for "$LOCAL_STATE" image export --output - "$IMAGE_TAG" |
+    vm_for "$state" image import --tag "$IMAGE_TAG" -
+done
+vm_for "$LEFT_STATE" stack build -f "$TEST_DIR/left.yaml"
+vm_for "$RIGHT_STATE" stack build -f "$TEST_DIR/right.yaml"
+address="127.0.0.1:${VM_INTEGRATION_DEVICE_PORT:-27444}"
+offer=$(vm_for "$LEFT_STATE" device pair offer --listen "$address" --advertise "$address" "$DEVICE_NAME:left")
+response=$(vm_for "$RIGHT_STATE" device pair accept "$DEVICE_NAME:right" "$offer")
+vm_for "$LEFT_STATE" device pair complete "$DEVICE_NAME:left" "$response"
+vm_for "$LEFT_STATE" stack up -f "$TEST_DIR/left.yaml"
+vm_for "$RIGHT_STATE" stack up -f "$TEST_DIR/right.yaml"
+echo 'Testing TCP device pairing'
+exercise "$LEFT_STATE" "$RIGHT_STATE"
+restart_and_exercise "$LEFT_STATE" "$TEST_DIR/left.yaml" "$RIGHT_STATE" "$TEST_DIR/right.yaml"
+echo 'SIMPLE_DEVICE_ACCEPTANCE_PASSED'

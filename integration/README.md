@@ -32,13 +32,14 @@ The default cases are:
 | `network-export` | Export and recover a managed host-network link through real iproute2. |
 | `stack-network-link` | Carry guest traffic across stack-owned external network links. |
 | `network-pairing` | Pair independent state directories and carry guest traffic over WireGuard/VXLAN. |
+| `devices` | Use `devices/simple` to verify native PCI interrupts, acknowledgement, local/TCP pairing and restart. |
 
 Each case runs in its own CI job and uses
 `integration/.state/<run-id>/<test>/` for VM state. The suite requires
 vhost-vsock and TUN devices. It uses KVM when the host exposes a usable device
-and otherwise runs the same cases with QEMU TCG. `stack-network-link` and
-`network-pairing` are visibly annotated as requiring KVM in CI. The acceptance
-runner checks the actual acceleration, logs a warning, and skips either case
+and otherwise runs the same cases with QEMU TCG. `stack-network-link`,
+`network-pairing` and `devices` are annotated as requiring KVM in CI. The acceptance
+runner checks the actual acceleration, logs a warning, and skips those cases
 before starting its daemon when the assigned host uses TCG. Under KVM they run
 normally and every failure remains blocking. This is a temporary runner
 constraint, not a relaxation of their acceptance contract.
@@ -83,7 +84,7 @@ Use `all` in place of `simple-pxe` for the complete default suite. The library
 publisher prints the root manifest digest; supply that exact value to L0 so
 acceptance cannot race or silently move to another root image.
 
-Until the CI runner pool provides KVM, validate the two KVM-required cases
+Until the CI runner pool provides KVM, validate the KVM-required cases
 together on a prepared KVM host before merging changes that affect their paths:
 
 ```sh
@@ -91,6 +92,12 @@ NVCR_REPOSITORY=nvcr.io/<organization>/vm-integration \
 VM_INTEGRATION_LIBRARY_ROOT_DIGEST=sha256:<manifest-digest> \
 just test-acceptance "stack-network-link network-pairing"
 ```
+
+The `devices` case additionally requires the native QEMU frontend to be built
+and placed in PATH before the acceptance daemon starts. CI prepares it for that
+job. See [core device acceptance](tests/devices/README.md) for local preparation
+and an exported-image option. RShim-specific tests and stacks live under
+[`devices/rshim/test`](../devices/rshim/test); the core suite does not use RShim.
 
 The runner starts an isolated command-only daemon for the run. Setup,
 validation, and destruction remain owned by each test directory. Set

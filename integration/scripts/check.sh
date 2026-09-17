@@ -47,7 +47,7 @@ annotated_kvm_requirements=$(awk '
   /^[[:space:]]*- test: / { test = $3 }
   /^[[:space:]]*require_kvm: true[[:space:]]*$/ { print test }
 ' "$L0_WORKFLOW" | sort)
-readonly EXPECTED_KVM_REQUIREMENTS=$'network-pairing\nstack-network-link'
+readonly EXPECTED_KVM_REQUIREMENTS=$'devices\nnetwork-pairing\nstack-network-link'
 if [[ "$annotated_kvm_requirements" != "$EXPECTED_KVM_REQUIREMENTS" ]]; then
   printf 'L0 workflow KVM requirements do not match the reviewed exception set.\n' >&2
   printf '  expected tests:\n%s\n' "$EXPECTED_KVM_REQUIREMENTS" >&2
@@ -195,7 +195,7 @@ for template in \
   done
 done
 
-for setup in simple-pxe command-pxe oci-registry registry-transfer power-control dynamic-network-attachments \
+for setup in devices simple-pxe command-pxe oci-registry registry-transfer power-control dynamic-network-attachments \
     stack-network-link network-pairing; do
   setup_script="$INTEGRATION_DIR/tests/$setup/setup.sh"
   if grep -Fq 'pull_amd64_library_root' "$setup_script"; then

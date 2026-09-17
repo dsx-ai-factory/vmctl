@@ -5,7 +5,7 @@ version: "0.5"
 name: rshim-prototype
 devices:
   rshim0:
-    build: .
+    build: ..
 vms:
   rshim-host:
     image: library/ubuntu-26.04-amd64:latest

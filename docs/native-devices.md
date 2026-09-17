@@ -10,7 +10,11 @@ identities. Each VM binding creates a native PCI endpoint inside that VM's QEMU
 process. There is no separate device daemon and no guest-side transport adapter.
 The guest discovers PCI configuration space, maps BAR0, and accesses registers.
 
-The first device is [RShim](../devices/rshim). Compatibility with unchanged
+The minimal [simple device](../devices/simple) broadcasts an interrupt to its
+peers and acknowledges received interrupts through BAR0. The core integration
+suite uses it to exercise native PCI and pairing independently of RShim.
+
+[RShim](../devices/rshim) remains a separate model. Compatibility with unchanged
 upstream RShim utilities is a future goal. This prototype uses BlueField-2 PCI
 identity `15b3:c2d3`, revision `ff`, with an explicitly experimental register
 window. It does not implement the BlueField boot protocol, TMFIFO packet
@@ -119,14 +123,14 @@ requiring delivery acknowledgements must implement them in the device model.
 
 Use a disposable vmctl test host for this workflow. The frontend is pinned to
 QEMU 9.2.4. Install a C toolchain, Meson, Ninja, pkg-config, Python, GLib, Pixman,
-zlib, libfdt and libslirp development packages there. Download and unpack the
-[QEMU release tarball](https://download.qemu.org/qemu-9.2.4.tar.xz), then compile:
+zlib, libfdt and libslirp development packages there. The preparation script
+downloads the pinned release, verifies its checksum and compiles the frontend:
 
 ```sh
-bash internal/clients/qemu/native/build.sh /path/to/qemu-9.2.4 /path/to/native-qemu
+bash internal/clients/qemu/native/prepare.sh /path/to/native-qemu
 export PATH="/path/to/native-qemu/bin:$PATH"
-vm stack build -f "$PWD/devices/rshim/vm.yaml"
-vm stack up -f "$PWD/devices/rshim/vm.yaml"
+vm stack build -f "$PWD/devices/rshim/test/vm.yaml"
+vm stack up -f "$PWD/devices/rshim/test/vm.yaml"
 vm device list
 vm device inspect rshim-prototype/rshim0
 ```
@@ -203,9 +207,10 @@ disposable host, copy it to each guest with `vm cp`, locate `15b3:c2d3` under
 `/sys/bus/pci/devices`, and use `probe`, `send` and `receive` to verify register
 access and bidirectional word delivery. Always finish with `vm stack down`.
 
-`bash devices/rshim/test/test.sh STATE STACK` runs the local PCI acceptance test,
-including stop/start, stable pairing identities, and launch-file cleanup. Both
-arguments are absolute paths. `bash devices/rshim/test/tcp.sh HOST_STATE BMC_STATE`
+`bash devices/rshim/test/local.sh STATE` creates its own test stack, validates
+registers/FIFOs, stop/start, stable pairing identities and launch-file cleanup,
+and tears the stack down. `STATE` is an absolute path.
+`bash devices/rshim/test/tcp.sh HOST_STATE BMC_STATE`
 tests the pairing CLI and native TCP transport between separate catalogs on one
 disposable test host, and tears both stacks down afterward. The first catalog
 must contain the Ubuntu image; the second is dedicated to the test. These tests
@@ -217,4 +222,11 @@ The ordinary Go suite also builds a fixture shared library and exercises every
 native ABI callback through a C loader. Core tests cover three authenticated
 participants, addressed delivery, sender identity, repeated port names, per-peer
 ordering, queue isolation, fair receive and independent disconnects. These tests
-run without a hypervisor. The guest acceptance scripts above remain manual.
+run without a hypervisor. RShim's guest tests remain device-owned manual workflows.
+
+The default core acceptance case [`integration/tests/devices`](../integration/tests/devices)
+uses only `devices/simple`. `just test-acceptance devices` verifies real guest
+INTx delivery and acknowledgement, local and TCP pairing, restart and launch
+cleanup. CI builds the native frontend for this KVM-required case. Its test-only
+guest probe uses the existing Linux UIO driver; it adds no runtime transport
+component to the guest. See the case's README for local image input and setup.
