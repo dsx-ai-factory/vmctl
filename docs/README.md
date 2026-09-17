@@ -24,7 +24,7 @@ gates are tracked in project issues.
 - [Canonical machine specification](machine-specification.md): effective
   machine inputs, precedence, persistence, and drift comparison.
 - [Stack file specification](stack-file-specification.md): normative format
-  0.1 through 0.4 fields, defaults, validation, and compatibility.
+  0.1 through 0.5 fields, defaults, validation, and compatibility.
 - [YAML stacks](yaml-stacks.md): stack lifecycle and operator workflows.
 - [Project configuration](project-config.md): repository-local state defaults.
 - [State migrations](state-migrations.md): internal SQLite upgrade and
@@ -39,6 +39,8 @@ gates are tracked in project issues.
 - [User runtime daemon](runtime-daemon.md) covers service registration,
   command transport, local authorization, process lifetime, and recovery.
 - [Guest environment](guest-environment.md) covers first-boot runtime values.
+- [Native devices prototype](native-devices.md) covers Go PCI models,
+  VM-owned bindings, and authorized cross-host peers.
 - [Readiness and health](health-probes.md) covers probe registration,
   transports, and observations.
 - [Port publishing](port-publishing.md), [network exports](network-exports.md),

@@ -42,6 +42,7 @@ type Machine struct {
 	MemoryMiB              int                 `json:"memory_mib"`
 	MaxNICSlots            int                 `json:"max_nic_slots"`
 	NICs                   []MachineNIC        `json:"nics"`
+	Devices                []DeviceAttachment  `json:"devices,omitempty"`
 	Volumes                []VolumeAttachment  `json:"volumes,omitempty"`
 	AllowEgress            bool                `json:"allow_egress,omitempty"`
 	Publications           []PortPublication   `json:"publications,omitempty"`

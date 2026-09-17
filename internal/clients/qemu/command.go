@@ -114,6 +114,11 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		"-qmp", "unix:" + qemuRuntime.QMPPath + ",server=on,wait=off",
 		"-D", qemuRuntime.LogPath,
 	}
+	nativeArgs, err := nativeDeviceArguments(request, qemuRuntime, guestISA, machineType)
+	if err != nil {
+		return "", nil, err
+	}
+	args = append(args, nativeArgs...)
 	if request.SMBIOSManufacturer != "" || request.SMBIOSProduct != "" || request.SMBIOSSerial != "" {
 		systemSMBIOS := "type=1"
 		baseboardSMBIOS := "type=2"

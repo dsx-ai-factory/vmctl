@@ -161,6 +161,11 @@ func (s StackService) Down(ctx context.Context, config Config, options DownOptio
 		}
 		result.ResourceIDs = append(result.ResourceIDs, destroyed.ID)
 	}
+	if s.RemoveDevices != nil && len(result.OrphanMachines) == 0 {
+		if err := s.RemoveDevices(ctx, config.Name); err != nil {
+			return result, err
+		}
+	}
 	for _, volume := range ownedVolumes {
 		destroyed, err := s.Runtime.DestroyVolume(ctx, volume.ID)
 		if err != nil {

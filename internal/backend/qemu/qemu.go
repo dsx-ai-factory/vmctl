@@ -274,6 +274,9 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 	for _, publication := range machine.Publications {
 		request.PortForwards = append(request.PortForwards, portForward(publication))
 	}
+	for _, attached := range machine.Devices {
+		request.Devices = append(request.Devices, toolqemu.NativeDevice{Library: attached.Library, VendorID: attached.Descriptor.VendorID, DeviceID: attached.Descriptor.DeviceID, BARSize: attached.Descriptor.BARSize, Policy: attached.Policy})
+	}
 	for _, attached := range machine.Volumes {
 		serial := domain.VolumeSerial(attached.VolumeID)
 		if attached.Type == domain.VolumeTypeMedia {

@@ -63,10 +63,11 @@ type Runtime interface {
 }
 
 type StackService struct {
-	Store   Store
-	Runtime Runtime
-	NewID   func() (string, error)
-	Now     func() time.Time
+	RemoveDevices func(context.Context, string) error
+	Store         Store
+	Runtime       Runtime
+	NewID         func() (string, error)
+	Now           func() time.Time
 }
 
 func NewStackService(store Store, runtime Runtime) StackService {
@@ -125,6 +126,7 @@ type ResolvedMachine struct {
 	Accelerator  acceleration.Policy
 	WaitReady    bool
 	ReadyTimeout string
+	Devices      []domain.DeviceAttachment
 	Volumes      []domain.VolumeAttachment
 }
 

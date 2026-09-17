@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # Stack file specification
 
-Specification version: 0.4
+Specification version: 0.5 (native devices are a prototype)
 
 Status: accepted description of the current implementation
 
@@ -21,8 +21,8 @@ schema. Each host applies its own stack and pairs an existing local network
 through the `vm network pair` workflow described in
 [lab-model.md](lab-model.md).
 
-New stack files declare the top-level string `version: "0.4"`. Formats 0.1,
-0.2, and 0.3 remain supported, and an omitted version remains legacy format 0.1
+Stack files using devices declare the top-level string `version: "0.5"`. Formats 0.1,
+0.2, 0.3, and 0.4 remain supported, and an omitted version remains legacy format 0.1
 throughout the 1.x release line. `vm stack config` emits the effective explicit
 quoted marker. Numeric, blank, malformed, and unsupported versions fail before
 state access, environment resolution, image builds, or runtime mutation.
@@ -37,7 +37,7 @@ A stack file is one YAML document whose root is a mapping. The parser rejects:
 - additional YAML documents; and
 - implicit YAML conversion of declared string fields from numbers or booleans.
 
-At least one image, network, volume, or VM must be declared. Top-level images exist
+At least one image, network, volume, device, or VM must be declared. Top-level images exist
 only in format 0.1. Map iteration order has no
 semantic meaning. List order is meaningful where this specification says so.
 
@@ -48,7 +48,8 @@ resolves guest environment references.
 
 ## Complete shape
 
-This example shows every top-level resource type and the main nested forms. It
+This example shows the format 0.4 resource types and main nested forms.
+Format 0.5 additionally supports the native devices described below. It
 is illustrative; values remain subject to the rules in the following sections.
 
 ```yaml
@@ -125,11 +126,12 @@ vms:
 
 | Field | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
-| `version` | string | yes for 0.2, 0.3, and 0.4; no for legacy 0.1 | `"0.1"` when omitted | Stack format version. Accepted explicit values are the quoted strings `"0.1"`, `"0.2"`, `"0.3"`, and `"0.4"`. |
+| `version` | string | yes for 0.2, 0.3, 0.4, and 0.5; no for legacy 0.1 | `"0.1"` when omitted | Stack format version. Accepted explicit values are the quoted strings `"0.1"`, `"0.2"`, `"0.3"`, `"0.4"`, and `"0.5"`. |
 | `name` | string | no | directory name containing the stack file | Stable stack ownership name. It must not be blank. |
-| `images` | mapping of image tag to image | 0.1 only | empty | Legacy locally buildable image declarations. It is rejected in 0.2, 0.3, and 0.4. |
+| `images` | mapping of image tag to image | 0.1 only | empty | Legacy locally buildable image declarations. It is rejected in 0.2, 0.3, 0.4, and 0.5. |
 | `networks` | mapping of local name to network | no | empty | Owned networks or aliases for external networks. |
-| `volumes` | mapping of local name to volume | no; 0.4 only | empty | Persistent stack-owned raw block volumes. |
+| `volumes` | mapping of local name to volume | no; 0.4 and 0.5 only | empty | Persistent stack-owned raw block volumes. |
+| `devices` | mapping of local name to device | no; 0.5 only | empty | Native device declarations with a required `build` directory. |
 | `vms` | mapping of local name to VM | no | empty | Machines managed by the stack. |
 
 The source path is not a YAML field. Relative paths are resolved from the
@@ -137,7 +139,7 @@ directory containing the stack file, not from the caller's working directory.
 
 ## Images and builds
 
-In formats 0.2, 0.3, and 0.4, `image` is either an existing catalog tag or a build mapping:
+In formats 0.2, 0.3, 0.4, and 0.5, `image` is either an existing catalog tag or a build mapping:
 
 ```yaml
 vms:
@@ -175,7 +177,7 @@ prefix. Values must be YAML strings, including values that look numeric or
 boolean. Build arguments are not a secret transport; use them only for
 non-confidential artifact configuration.
 
-`vm stack up` in formats 0.2, 0.3, and 0.4 never invokes Packer. It resolves every referenced
+`vm stack up` in formats 0.2, 0.3, 0.4, and 0.5 never invokes Packer. It resolves every referenced
 image first and reports all missing tags and their VM consumers before runtime
 reconciliation or stack resource mutation. Run `vm stack build` first, or use
 the explicit `vm stack up --build` form to build every inline definition before
@@ -214,10 +216,10 @@ Each `networks` key is the local name used by VM NICs.
 | `name` | string | for external networks | local map key | Actual managed-network name. It permits a local alias for an external network. |
 | `mtu` | integer | no | `1500` for owned networks | Owned-network MTU, from 576 through 65535. |
 | `external` | boolean | no | `false` | When true, use an existing managed network and never create or delete it. |
-| `link` | mapping | no; 0.3 and 0.4 only | no link | Connect this owned network to one existing Ethernet interface in the current network namespace. Rejected with `external: true`. |
+| `link` | mapping | no; 0.3, 0.4, and 0.5 only | no link | Connect this owned network to one existing Ethernet interface in the current network namespace. Rejected with `external: true`. |
 | `link.interface` | string | yes when `link` is present | none | Existing Linux interface name of 1–15 characters. |
 
-Formats 0.3 and 0.4 validate every declared link target before creating any stack
+Formats 0.3, 0.4, and 0.5 validate every declared link target before creating any stack
 resource. Targets must satisfy the [managed network-link contract](network-links.md):
 they are up, unnumbered Ethernet endpoints at the network MTU with no foreign
 master. Interface names cannot be repeated across the stack because that would
@@ -280,13 +282,31 @@ that raw file with host block tooling only while the volume is detached; `vm`
 does not perform or coordinate host mounts. `vm volume rm` refuses an attached
 volume.
 
+## Native devices (0.5 prototype)
+
+A top-level `devices.<name>` mapping has one required string field, `build`,
+resolved relative to the stack file. The directory contains a Go native device
+package and `device.json`. Device names and local binding names contain 1–64
+ASCII letters, digits, `_`, `.`, or `-`, starting with a letter or digit.
+
+`vms.<machine>.devices.<binding>` contains required string fields `source` and
+`port`. `source` must name a top-level declaration; `port` must name one of that
+device manifest's two ports. A port may be bound once across the stack. The
+prototype accepts one device per x86_64 q35 VM. Unknown fields, declarations,
+and ports are rejected. The optional maps default to empty. Device source and
+binding changes require teardown and recreation; no new field is recognized by
+older stack formats. Format 0.5 retains the other 0.4 rules.
+
+See [native-devices.md](native-devices.md) for the exact declaration, lifecycle,
+Go API, cross-host pairing, and experimental RShim register map.
+
 ## Virtual machines
 
 Each `vms` key is the stack-local VM name.
 
 | Field | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
-| `image` | string or 0.2/0.3/0.4 build mapping | yes | none | Existing image catalog tag, or inline image build. |
+| `image` | string or 0.2/0.3/0.4/0.5 build mapping | yes | none | Existing image catalog tag, or inline image build. |
 | `arch` | string | no | `host` | Guest ISA selection. |
 | `accelerator` | string | no | `auto` | QEMU accelerator policy: `auto`, `kvm`, or `tcg`. |
 | `cpu_model` | string | no | image or runtime default | Final QEMU CPU model expression override, such as `max` or `max,+feature`. |
@@ -297,7 +317,8 @@ Each `vms` key is the stack-local VM name.
 | `memory_mib` | integer | no | image or runtime defaults | Restart-mutable positive memory override in MiB; zero means unset. |
 | `max_nic_slots` | integer | no | `8` | Managed NIC capacity, from 1 through 16 and not less than the declared NIC count. |
 | `nics` | ordered list of NICs | no | one NIC on `default` | Guest network attachments in PCI/device order. |
-| `volumes` | ordered list of volume attachments | no; 0.4 only | empty | Additional persistent raw block devices declared at the top level. |
+| `volumes` | ordered list of volume attachments | no; 0.4 and 0.5 only | empty | Additional persistent raw block devices declared at the top level. |
+| `devices` | mapping of local binding name to device attachment | no; 0.5 only | empty | Each attachment requires `source` (a top-level device) and `port` (a declared device port). |
 | `allow_egress` | boolean | no | `false` | Permit host-mediated VM egress. Required when `publish` is non-empty. |
 | `publish` | list of publications | no | empty | Host TCP ports forwarded to guest TCP ports. |
 | `env` | mapping of name to environment value | no | empty | First-boot guest environment values. |
@@ -450,7 +471,7 @@ YAML schema. `stack list` and `stack inspect <name>` expose that registration.
 owned resource set without reopening the manifest, so teardown still works
 after the file moves or is deleted.
 
-This ownership behavior is shared by formats 0.1, 0.2, 0.3, and 0.4 because the meaning of a stack
+This ownership behavior is shared by formats 0.1, 0.2, 0.3, 0.4, and 0.5 because the meaning of a stack
 file includes both its desired resources and the deliberate absence of
 implicit pruning.
 

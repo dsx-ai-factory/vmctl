@@ -1,0 +1,8 @@
+{
+  "abi": 1,
+  "name": "rshim",
+  "ports": ["host", "bmc"],
+  "vendor_id": 5555,
+  "device_id": 49875,
+  "bar_size": 1048576
+}

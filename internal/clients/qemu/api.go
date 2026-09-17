@@ -122,6 +122,7 @@ type StartRequest struct {
 	NICs               []NIC
 	AllowEgress        bool
 	PortForwards       []PortForward
+	Devices            []NativeDevice
 	Volumes            []Volume
 }
 

@@ -109,6 +109,20 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 	if err != nil {
 		return Runtime{}, err
 	}
+	// -daemonize returns after device realization has consumed these files.
+	// Remove launch credentials on success and on every failed start path.
+	defer func() {
+		if cleanupErr := removeDeviceConfigurations(directory, directoryPath, len(request.Devices)); cleanupErr != nil {
+			if returnErr != nil {
+				returnErr = errors.Join(returnErr, cleanupErr)
+			} else {
+				log.Printf("vm: warning: %v", cleanupErr)
+			}
+		}
+	}()
+	if err := writeDeviceConfigurations(directory, directoryPath, request.Devices); err != nil {
+		return Runtime{}, err
+	}
 	files := make([]*os.File, 0, len(request.NICs))
 	for _, nic := range request.NICs {
 		if nic.File != nil {

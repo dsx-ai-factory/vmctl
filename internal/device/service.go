@@ -1,0 +1,145 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package device
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"errors"
+	"math/big"
+	"os"
+	"path/filepath"
+	"reflect"
+	"time"
+
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/identifier"
+	"github.com/nvidia-dev/vmctl/internal/state"
+	"github.com/nvidia-dev/vmctl/pkg/device/transport"
+)
+
+type Service struct {
+	Store *state.Store
+	Build func(context.Context, string, string) error
+}
+
+func (s Service) List(ctx context.Context) ([]domain.VirtualDevice, error) {
+	return s.Store.ListDevices(ctx)
+}
+
+func (s Service) Resolve(ctx context.Context, name string) (domain.VirtualDevice, error) {
+	devices, err := s.List(ctx)
+	if err != nil {
+		return domain.VirtualDevice{}, err
+	}
+	for _, d := range devices {
+		if d.Name == name || d.ID == name {
+			return d, nil
+		}
+	}
+	return domain.VirtualDevice{}, &diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "virtual device not found", Fields: []diagnostic.Field{{Label: "device", Value: name}}, Hint: "run 'vm stack build' to prepare the device declaration", Cause: identifier.ErrNotFound}
+}
+
+// Ensure materializes the declaration before any machine binding. Artifacts are
+// immutable for that declaration's lifetime; stack down removes its identity.
+func (s Service) Ensure(ctx context.Context, stack, name, source string) (domain.VirtualDevice, error) {
+	var empty domain.VirtualDevice
+	if !ValidName(name) {
+		return empty, failure("invalid local device name", nil)
+	}
+	descriptor, err := LoadDescriptor(source)
+	if err != nil {
+		return empty, err
+	}
+	existing, err := s.Resolve(ctx, stack+"/"+name)
+	if err == nil {
+		if existing.Build != source || !reflect.DeepEqual(existing.Descriptor, descriptor) {
+			return empty, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device declaration changed", Hint: "run 'vm stack down' before rebuilding the device"}
+		}
+		return existing, nil
+	}
+	if !errors.Is(err, identifier.ErrNotFound) {
+		return empty, err
+	}
+	id, err := identifier.New()
+	if err != nil {
+		return empty, unavailable("device identity could not be created", err)
+	}
+	directory := filepath.Join(s.Store.Dir(), "devices", id)
+	if err := os.MkdirAll(directory, 0700); err != nil {
+		return empty, unavailable("device artifact directory cannot be created", err)
+	}
+	d := domain.VirtualDevice{ID: id, Name: stack + "/" + name, Stack: stack, Build: source, Library: filepath.Join(directory, "device.so"), Descriptor: descriptor}
+	if s.Build == nil {
+		return empty, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "native device compiler is unavailable"}
+	}
+	if err := s.Build(ctx, source, d.Library); err != nil {
+		return empty, errors.Join(err, os.RemoveAll(directory))
+	}
+	configs := make([]transport.Config, 2)
+	for i, port := range descriptor.Ports {
+		configs[i], err = identity(port)
+		if err != nil {
+			return empty, errors.Join(err, os.RemoveAll(directory))
+		}
+	}
+	for i := range configs {
+		other := configs[1-i]
+		configs[i].PeerID, configs[i].PeerCertificate = other.BindingID, other.Certificate
+		// Abstract Unix sockets disappear when QEMU exits, including after a crash.
+		configs[i].Network, configs[i].Address, configs[i].Server = "unix", "@vmctl-device-"+id, i == 0
+		d.Ports = append(d.Ports, domain.DevicePort{Name: configs[i].Port, BindingID: configs[i].BindingID, Policy: configs[i]})
+	}
+	if err := s.Store.AddDevice(ctx, d); err != nil {
+		return empty, errors.Join(err, os.RemoveAll(directory))
+	}
+	return s.Resolve(ctx, d.ID)
+}
+
+func identity(port string) (transport.Config, error) {
+	c := transport.Config{Version: 1, Port: port}
+	id, err := identifier.New()
+	if err != nil {
+		return c, unavailable("device binding identity could not be created", err)
+	}
+	c.BindingID = id
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return c, unavailable("device identity key could not be created", err)
+	}
+	now := time.Now()
+	template := &x509.Certificate{SerialNumber: big.NewInt(now.UnixNano()), Subject: pkix.Name{CommonName: id}, NotBefore: now.Add(-time.Minute), NotAfter: now.AddDate(1, 0, 0), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth}}
+	c.Certificate, err = x509.CreateCertificate(rand.Reader, template, template, pub, key)
+	if err != nil {
+		return c, unavailable("device identity certificate could not be created", err)
+	}
+	c.PrivateKey, err = x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return c, unavailable("device identity key could not be encoded", err)
+	}
+	return c, nil
+}
+
+func (s Service) RemoveStack(ctx context.Context, stack string) error {
+	devices, err := s.List(ctx)
+	if err != nil {
+		return err
+	}
+	if err := s.Store.RemoveStackDevices(ctx, stack); err != nil {
+		return err
+	}
+	for _, d := range devices {
+		if d.Stack == stack {
+			// The immutable artifact path is derived from the catalog identity.
+			if err := os.RemoveAll(filepath.Join(s.Store.Dir(), "devices", d.ID)); err != nil {
+				return unavailable("device artifact cleanup failed", err)
+			}
+		}
+	}
+	return nil
+}

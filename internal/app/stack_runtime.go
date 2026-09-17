@@ -166,6 +166,7 @@ func (r *stackRuntime) CreateMachine(ctx context.Context, resolved vmstack.Resol
 		now = time.Now
 	}
 	machine := machineFromResolvedSpec(resolved.Spec, now().UTC())
+	machine.Devices = append([]domain.DeviceAttachment(nil), resolved.Devices...)
 	machine.Volumes = append([]domain.VolumeAttachment(nil), resolved.Volumes...)
 	image := resolved.Image
 	opCtx, cancel := context.WithTimeout(ctx, r.config.VMDConfig.ActionTimeout)

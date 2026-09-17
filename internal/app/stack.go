@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/device"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/guestenv"
@@ -75,6 +76,7 @@ type StackServiceConfig struct {
 	HostArchitecture           string
 	AllowReadinessWithoutProbe bool
 	ManagedSSHPublicKey        ResolveManagedSSHPublicKey
+	Devices                    *device.Service
 }
 
 type StackBuildRequest struct {
@@ -184,6 +186,9 @@ func NewStackService(config StackServiceConfig) StackService {
 }
 
 func (s stackApplication) build(ctx context.Context, request StackBuildRequest) (StackBuildResponse, error) {
+	if _, err := s.prepareDevices(ctx, request.Config); err != nil {
+		return StackBuildResponse{}, err
+	}
 	builds := request.Config.ImageBuilds()
 	buildTargets := make(map[string]struct{})
 	if len(request.Targets) == 0 {
@@ -240,7 +245,7 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 			return plan, err
 		}
 	}
-	if request.Config.Version == vmstack.FormatVersionV2 || request.Config.Version == vmstack.FormatVersionV3 || request.Config.Version == vmstack.FormatVersionV4 {
+	if request.Config.Version == vmstack.FormatVersionV2 || request.Config.Version == vmstack.FormatVersionV3 || request.Config.Version == vmstack.FormatVersionV4 || request.Config.Version == vmstack.FormatVersionV5 {
 		if request.RebuildImages {
 			if _, err := s.resolveImages(ctx, request.Config, false); err != nil {
 				return plan, err
@@ -278,7 +283,7 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 			}
 		}
 	}
-	if request.Config.Version == vmstack.FormatVersionV2 || request.Config.Version == vmstack.FormatVersionV3 || request.Config.Version == vmstack.FormatVersionV4 {
+	if request.Config.Version == vmstack.FormatVersionV2 || request.Config.Version == vmstack.FormatVersionV3 || request.Config.Version == vmstack.FormatVersionV4 || request.Config.Version == vmstack.FormatVersionV5 {
 		plan.targets, err = s.config.ResolveUpResolved(ctx, request.Config)
 		if err != nil {
 			return plan, err
@@ -287,6 +292,10 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 	plan.request = vmstack.UpRequest{
 		Config: request.Config, Machines: make(map[string]vmstack.ResolvedMachine, len(request.Config.VMs)),
 		RestartAuthorized: request.ForceRestart, ForceRestart: request.ForceRestart,
+	}
+	devices, err := s.prepareDevices(ctx, request.Config)
+	if err != nil {
+		return plan, err
 	}
 	plannedNetworks := plan.targets.Networks()
 	for _, name := range vmstack.SortedKeys(request.Config.VMs) {
@@ -326,6 +335,18 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 			Spec: spec, Image: image, Accelerator: accelerator, WaitReady: vm.WaitReady, ReadyTimeout: vm.ReadyTimeout,
 		}
 		resolvedMachine := plan.request.Machines[name]
+		if len(vm.Devices) != 0 && (spec.Arch != "x86_64" || spec.MachineType != "" && strings.Split(spec.MachineType, ",")[0] != "q35") {
+			return plan, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "native devices currently require x86_64 q35 guests"}
+		}
+		for _, binding := range vmstack.SortedKeys(vm.Devices) {
+			configured := vm.Devices[binding]
+			d := devices[configured.Source]
+			for _, port := range d.Ports {
+				if port.Name == configured.Port {
+					resolvedMachine.Devices = append(resolvedMachine.Devices, domain.DeviceAttachment{Name: binding, DeviceID: d.ID, Source: d.Name, Port: port.Name, Library: d.Library, Descriptor: d.Descriptor, Policy: port.Policy})
+				}
+			}
+		}
 		for _, configuredVolume := range vm.Volumes {
 			volume, ok := plan.targets.Volume(configuredVolume.Source)
 			if !ok {
@@ -579,4 +600,28 @@ func (s stackApplication) down(ctx context.Context, config vmstack.Config, optio
 	}
 	result, err := s.config.DownResolved(ctx, config, options)
 	return StackResponse{Result: result}, err
+}
+
+func (s stackApplication) prepareDevices(ctx context.Context, config vmstack.Config) (map[string]domain.VirtualDevice, error) {
+	result := make(map[string]domain.VirtualDevice)
+	if len(config.Devices) == 0 {
+		return result, nil
+	}
+	if s.config.Devices == nil {
+		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stack device management is unavailable"}
+	}
+	order, err := config.ResourceOrder()
+	if err != nil {
+		return nil, err
+	}
+	for _, resource := range order {
+		if resource.Kind == "device" {
+			d, err := s.config.Devices.Ensure(ctx, config.Name, resource.Name, config.Devices[resource.Name].Build)
+			if err != nil {
+				return nil, err
+			}
+			result[resource.Name] = d
+		}
+	}
+	return result, nil
 }

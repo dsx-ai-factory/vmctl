@@ -12,7 +12,9 @@ import (
 	"strings"
 
 	"github.com/nvidia-dev/vmctl/internal/backend"
+	"github.com/nvidia-dev/vmctl/internal/clients/godevice"
 	"github.com/nvidia-dev/vmctl/internal/commandlog"
+	"github.com/nvidia-dev/vmctl/internal/device"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identity"
@@ -279,8 +281,11 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			ExportObserver:         networkRuntime.Exports,
 			Emit:                   scope.Emit,
 		})
+		deviceService := &device.Service{Store: store, Build: godevice.Build}
 		stackResourceService := vmstack.NewStackService(store, stackRuntime)
+		stackResourceService.RemoveDevices = deviceService.RemoveStack
 		stacks := NewStackService(StackServiceConfig{
+			Devices:                   deviceService,
 			VMDConfig:                 config,
 			ResolveUpResolved:         stackResourceService.ResolveUp,
 			UpResolved:                stackResourceService.Up,
@@ -302,7 +307,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			AllowReadinessWithoutProbe: dependencies.AllowReadinessWithoutProbe,
 			ManagedSSHPublicKey:        resolveManagedSSHPublicKey,
 		})
-		return Runtime{StateDir: store.Dir(), VMDConfig: config, Machines: machines, Images: images, System: system, Networks: networks, Volumes: volumes, Pairing: pairs, Stacks: stacks, Host: hostService, Daemon: daemonService, Completion: completion, Vsock: vsockService, Close: closeStore}, nil
+		return Runtime{StateDir: store.Dir(), VMDConfig: config, Machines: machines, Images: images, System: system, Networks: networks, Volumes: volumes, Devices: deviceService, Pairing: pairs, Stacks: stacks, Host: hostService, Daemon: daemonService, Completion: completion, Vsock: vsockService, Close: closeStore}, nil
 	}
 }
 

@@ -1,0 +1,187 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package state
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/identifier"
+	"github.com/nvidia-dev/vmctl/pkg/device/transport"
+)
+
+func (s *Store) ListDevices(ctx context.Context) ([]domain.VirtualDevice, error) {
+	return readStore(ctx, s, func(r sqlRunner) ([]domain.VirtualDevice, error) { return listDevices(ctx, r) })
+}
+
+func listDevices(ctx context.Context, r sqlRunner) ([]domain.VirtualDevice, error) {
+	rows, err := r.QueryContext(ctx, `SELECT id, name, stack, build, library, descriptor FROM virtual_devices ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	var result []domain.VirtualDevice
+	for rows.Next() {
+		var d domain.VirtualDevice
+		var descriptor string
+		if err := rows.Scan(&d.ID, &d.Name, &d.Stack, &d.Build, &d.Library, &descriptor); err != nil {
+			return nil, closeRows(err, rows)
+		}
+		if err := json.Unmarshal([]byte(descriptor), &d.Descriptor); err != nil {
+			return nil, closeRows(stateDecodeError(err), rows)
+		}
+		result = append(result, d)
+	}
+	if err := closeRows(rows.Err(), rows); err != nil {
+		return nil, err
+	}
+	for i := range result {
+		ports, err := loadDevicePorts(ctx, r, result[i].ID)
+		if err != nil {
+			return nil, err
+		}
+		result[i].Ports = ports
+	}
+	return result, nil
+}
+
+func loadDevicePorts(ctx context.Context, r sqlRunner, id string) ([]domain.DevicePort, error) {
+	rows, err := r.QueryContext(ctx, `SELECT p.port, p.binding_id, p.policy, p.offer, COALESCE(b.machine_id, '')
+FROM virtual_device_ports p LEFT JOIN machine_device_bindings b ON b.device_id = p.device_id AND b.port = p.port
+WHERE p.device_id = ? ORDER BY p.port`, id)
+	if err != nil {
+		return nil, err
+	}
+	var result []domain.DevicePort
+	for rows.Next() {
+		var p domain.DevicePort
+		var policy string
+		if err := rows.Scan(&p.Name, &p.BindingID, &policy, &p.Offer, &p.MachineID); err != nil {
+			return nil, closeRows(err, rows)
+		}
+		if err := json.Unmarshal([]byte(policy), &p.Policy); err != nil {
+			return nil, closeRows(stateDecodeError(err), rows)
+		}
+		p.PeerID, p.Network, p.Address, p.Server = p.Policy.PeerID, p.Policy.Network, p.Policy.Address, p.Policy.Server
+		result = append(result, p)
+	}
+	return result, closeRows(rows.Err(), rows)
+}
+
+func (s *Store) AddDevice(ctx context.Context, d domain.VirtualDevice) error {
+	return s.write(ctx, "register virtual device", func(r *sql.Conn) error {
+		descriptor, err := json.Marshal(d.Descriptor)
+		if err != nil {
+			return err
+		}
+		if _, err := r.ExecContext(ctx, `INSERT INTO virtual_devices(id,name,stack,build,library,descriptor) VALUES(?,?,?,?,?,?)`, d.ID, d.Name, d.Stack, d.Build, d.Library, string(descriptor)); err != nil {
+			return err
+		}
+		for _, p := range d.Ports {
+			policy, err := json.Marshal(p.Policy) // #nosec G117 -- persist generated peer credentials in the owner-only state database; inspection excludes Policy.
+			if err != nil {
+				return err
+			}
+			if _, err := r.ExecContext(ctx, `INSERT INTO virtual_device_ports(device_id,port,binding_id,policy) VALUES(?,?,?,?)`, d.ID, p.Name, p.BindingID, string(policy)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// SetDevicePeer deliberately requires an unattached port. Checking and changing
+// authorization in the same transaction prevents pairing/start races. A future
+// live-repair API can acquire machine lifecycle claims and revoke active sessions.
+func (s *Store) SetDevicePeer(ctx context.Context, deviceID, port, expectedOffer, offer string, expectedPolicy, policy transport.Config) error {
+	return s.write(ctx, "authorize virtual device peer", func(r *sql.Conn) error {
+		var attached int
+		if err := r.QueryRowContext(ctx, `SELECT count(*) FROM machine_device_bindings WHERE device_id = ? AND port = ?`, deviceID, port).Scan(&attached); err != nil {
+			return err
+		}
+		if attached != 0 {
+			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device port is already attached", Hint: "configure device pairing before running 'vm stack up'"}
+		}
+		encoded, err := json.Marshal(policy) // #nosec G117 -- persist generated peer credentials in the owner-only state database; inspection excludes Policy.
+		if err != nil {
+			return err
+		}
+		expected, err := json.Marshal(expectedPolicy) // #nosec G117 -- compare private state inside SQLite without exposing it in output or arguments.
+		if err != nil {
+			return err
+		}
+		result, err := r.ExecContext(ctx, `UPDATE virtual_device_ports SET policy = ?, offer = ? WHERE device_id = ? AND port = ? AND offer = ? AND binding_id = ? AND policy = ?`, string(encoded), offer, deviceID, port, expectedOffer, policy.BindingID, string(expected))
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device pairing changed during operation", Hint: "inspect the device and retry"}
+		}
+		return nil
+	})
+}
+
+func (s *Store) RemoveStackDevices(ctx context.Context, stack string) error {
+	return s.write(ctx, "remove stack virtual devices", func(r *sql.Conn) error {
+		_, err := r.ExecContext(ctx, `DELETE FROM virtual_devices WHERE stack = ?`, stack)
+		return err
+	})
+}
+
+func syncMachineDevices(ctx context.Context, r sqlRunner, machine domain.Machine) error {
+	if _, err := r.ExecContext(ctx, `DELETE FROM machine_device_bindings WHERE machine_id = ?`, machine.ID); err != nil {
+		return err
+	}
+	for _, a := range machine.Devices {
+		var source, library, stack string
+		if err := r.QueryRowContext(ctx, `SELECT name,library,stack FROM virtual_devices WHERE id = ?`, a.DeviceID).Scan(&source, &library, &stack); err != nil {
+			return err
+		}
+		if a.Name == "" || a.Source != source || a.Library != library || machine.Stack != stack {
+			return fmt.Errorf("machine device binding metadata changed: %w", identifier.ErrNotFound)
+		}
+		var offer string
+		if err := r.QueryRowContext(ctx, `SELECT offer FROM virtual_device_ports WHERE device_id=? AND port=?`, a.DeviceID, a.Port).Scan(&offer); err != nil {
+			return err
+		}
+		if offer != "" {
+			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device pairing is incomplete", Hint: "complete or cancel the device pairing offer before attaching it"}
+		}
+		if _, err := r.ExecContext(ctx, `INSERT INTO machine_device_bindings(machine_id,name,device_id,port) VALUES(?,?,?,?)`, machine.ID, a.Name, a.DeviceID, a.Port); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func hydrateMachineDevices(ctx context.Context, r sqlRunner, machine *domain.Machine) error {
+	rows, err := r.QueryContext(ctx, `SELECT b.name,b.device_id,d.name,b.port,d.library,d.descriptor,p.policy
+FROM machine_device_bindings b JOIN virtual_devices d ON d.id=b.device_id
+JOIN virtual_device_ports p ON p.device_id=b.device_id AND p.port=b.port WHERE b.machine_id=? ORDER BY b.name`, machine.ID)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var a domain.DeviceAttachment
+		var descriptor, policy string
+		if err := rows.Scan(&a.Name, &a.DeviceID, &a.Source, &a.Port, &a.Library, &descriptor, &policy); err != nil {
+			return closeRows(err, rows)
+		}
+		if err := json.Unmarshal([]byte(descriptor), &a.Descriptor); err != nil {
+			return closeRows(stateDecodeError(err), rows)
+		}
+		if err := json.Unmarshal([]byte(policy), &a.Policy); err != nil {
+			return closeRows(stateDecodeError(err), rows)
+		}
+		machine.Devices = append(machine.Devices, a)
+	}
+	return closeRows(rows.Err(), rows)
+}

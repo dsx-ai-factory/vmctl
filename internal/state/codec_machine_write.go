@@ -60,6 +60,9 @@ WHERE id = ?`,
 }
 
 func syncMachineChildren(ctx context.Context, r sqlRunner, machine domain.Machine) error {
+	if err := syncMachineDevices(ctx, r, machine); err != nil {
+		return err
+	}
 	if err := syncMachineEnvironment(ctx, r, machine); err != nil {
 		return err
 	}

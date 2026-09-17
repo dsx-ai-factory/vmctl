@@ -1,0 +1,188 @@
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * Native PCI frontend for vmctl's in-process Go device ABI, QEMU 9.2.
+ * Load Go only at realize: QEMU has already completed -daemonize's fork.
+ */
+#include "qemu/osdep.h"
+#include "hw/pci/pci.h"
+#include "hw/pci/pci_device.h"
+#include "hw/pci/pcie.h"
+#include "hw/qdev-properties.h"
+#include "qapi/error.h"
+#include "qemu/module.h"
+#include "qemu/timer.h"
+#include "migration/vmstate.h"
+#include <gmodule.h>
+
+#define TYPE_VMCTL_PCI "vmctl-pci"
+OBJECT_DECLARE_SIMPLE_TYPE(VMCTLPCI, VMCTL_PCI)
+
+struct VMCTLPCI {
+    PCIDevice parent_obj;
+    MemoryRegion bar;
+    QEMUTimer *timer;
+    char *library;
+    char *config;
+    uint16_t vendor_id;
+    uint16_t device_id;
+    uint64_t bar_size;
+    uint64_t handle;
+    uint32_t (*abi)(void);
+    uint64_t (*open)(char *, char *, uint32_t);
+    uint64_t (*read)(uint64_t, uint64_t, uint32_t);
+    void (*write)(uint64_t, uint64_t, uint64_t, uint32_t);
+    void (*reset)(uint64_t);
+    uint32_t (*irq)(uint64_t);
+    void (*close)(uint64_t);
+};
+
+static uint64_t vmctl_read(void *opaque, hwaddr offset, unsigned size)
+{
+    VMCTLPCI *s = opaque;
+    uint64_t result = s->read(s->handle, offset, size);
+    pci_set_irq(&s->parent_obj, s->irq(s->handle) != 0);
+    return result;
+}
+
+static void vmctl_write(void *opaque, hwaddr offset, uint64_t value,
+                        unsigned size)
+{
+    VMCTLPCI *s = opaque;
+    s->write(s->handle, offset, value, size);
+    pci_set_irq(&s->parent_obj, s->irq(s->handle) != 0);
+}
+
+static const MemoryRegionOps vmctl_ops = {
+    .read = vmctl_read,
+    .write = vmctl_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = { .min_access_size = 1, .max_access_size = 8 },
+    .impl = { .min_access_size = 1, .max_access_size = 8 },
+};
+
+static void vmctl_poll(void *opaque)
+{
+    VMCTLPCI *s = opaque;
+    /* Go never calls QEMU from a Go-created thread. */
+    pci_set_irq(&s->parent_obj, s->irq(s->handle) != 0);
+    timer_mod(s->timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 1);
+}
+
+static void vmctl_reset(DeviceState *dev)
+{
+    VMCTLPCI *s = VMCTL_PCI(dev);
+    if (s->handle) {
+        s->reset(s->handle);
+        pci_set_irq(&s->parent_obj, 0);
+    }
+}
+
+static void vmctl_realize(PCIDevice *pdev, Error **errp)
+{
+    VMCTLPCI *s = VMCTL_PCI(pdev);
+    GModule *module;
+    char message[1024] = { 0 };
+
+    if (!s->library || !s->config || s->bar_size < 4096 ||
+        s->bar_size > (1ULL << 30) || (s->bar_size & (s->bar_size - 1))) {
+        error_setg(errp, "vmctl-pci requires a library, launch configuration and power-of-two BAR size");
+        return;
+    }
+    module = g_module_open(s->library, G_MODULE_BIND_LOCAL);
+    if (!module) {
+        error_setg(errp, "load vmctl device library: %s", g_module_error());
+        return;
+    }
+    /* A Go runtime cannot be unloaded, including after failed realization. */
+    g_module_make_resident(module);
+#define LOAD(symbol, field) do { \
+    if (!g_module_symbol(module, symbol, (gpointer *)&s->field)) { \
+        error_setg(errp, "load vmctl device ABI: %s", g_module_error()); \
+        return; \
+    } \
+} while (0)
+    LOAD("VMDeviceABI", abi);
+    LOAD("VMDeviceOpen", open);
+    LOAD("VMDeviceRead", read);
+    LOAD("VMDeviceWrite", write);
+    LOAD("VMDeviceReset", reset);
+    LOAD("VMDeviceIRQ", irq);
+    LOAD("VMDeviceClose", close);
+#undef LOAD
+    if (s->abi() != 1) {
+        error_setg(errp, "unsupported vmctl device library ABI");
+        return;
+    }
+    s->handle = s->open(s->config, message, sizeof(message));
+    if (!s->handle) {
+        error_setg(errp, "initialize vmctl device: %s", message);
+        return;
+    }
+    pci_config_set_vendor_id(pdev->config, s->vendor_id);
+    pci_config_set_device_id(pdev->config, s->device_id);
+    pdev->config[PCI_INTERRUPT_PIN] = 1;
+    pcie_endpoint_cap_init(pdev, 0x80);
+    memory_region_init_io(&s->bar, OBJECT(s), &vmctl_ops, s,
+                          "vmctl-device-bar0", s->bar_size);
+    pci_register_bar(pdev, 0, PCI_BASE_ADDRESS_SPACE_MEMORY, &s->bar);
+    s->timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, vmctl_poll, s);
+    timer_mod(s->timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 1);
+}
+
+static void vmctl_exit(PCIDevice *pdev)
+{
+    VMCTLPCI *s = VMCTL_PCI(pdev);
+    timer_del(s->timer);
+    timer_free(s->timer);
+    s->close(s->handle);
+    s->handle = 0;
+    pcie_cap_exit(pdev);
+}
+
+static Property vmctl_properties[] = {
+    DEFINE_PROP_STRING("library", VMCTLPCI, library),
+    DEFINE_PROP_STRING("config", VMCTLPCI, config),
+    DEFINE_PROP_UINT16("vendor-id", VMCTLPCI, vendor_id, 0),
+    DEFINE_PROP_UINT16("device-id", VMCTLPCI, device_id, 0),
+    DEFINE_PROP_UINT64("bar-size", VMCTLPCI, bar_size, 0),
+    DEFINE_PROP_END_OF_LIST(),
+};
+
+static const VMStateDescription vmctl_vmstate = {
+    .name = TYPE_VMCTL_PCI,
+    .unmigratable = 1,
+};
+
+static void vmctl_class_init(ObjectClass *klass, void *data)
+{
+    DeviceClass *dc = DEVICE_CLASS(klass);
+    PCIDeviceClass *pc = PCI_DEVICE_CLASS(klass);
+    pc->realize = vmctl_realize;
+    pc->exit = vmctl_exit;
+    pc->revision = 0xff;
+    pc->class_id = PCI_CLASS_SYSTEM_OTHER;
+    dc->desc = "vmctl native Go PCI device (prototype)";
+    dc->vmsd = &vmctl_vmstate;
+    dc->hotpluggable = false;
+    device_class_set_legacy_reset(dc, vmctl_reset);
+    device_class_set_props(dc, vmctl_properties);
+}
+
+static const TypeInfo vmctl_info = {
+    .name = TYPE_VMCTL_PCI,
+    .parent = TYPE_PCI_DEVICE,
+    .instance_size = sizeof(VMCTLPCI),
+    .class_init = vmctl_class_init,
+    .interfaces = (InterfaceInfo[]) {
+        { INTERFACE_PCIE_DEVICE },
+        { }
+    },
+};
+
+static void vmctl_register(void)
+{
+    type_register_static(&vmctl_info);
+}
+type_init(vmctl_register)

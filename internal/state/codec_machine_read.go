@@ -78,6 +78,9 @@ func scanMachine(row scanner) (domain.Machine, error) {
 }
 
 func hydrateMachine(ctx context.Context, r sqlRunner, machine *domain.Machine) error {
+	if err := hydrateMachineDevices(ctx, r, machine); err != nil {
+		return err
+	}
 	environmentRows, err := r.QueryContext(ctx, `SELECT name, value
 FROM machine_environment WHERE machine_id = ? ORDER BY name`, machine.ID)
 	if err != nil {

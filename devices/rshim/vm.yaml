@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+version: "0.5"
+name: rshim-prototype
+devices:
+  rshim0:
+    build: .
+vms:
+  rshim-host:
+    image: library/ubuntu-26.04-amd64:latest
+    accelerator: kvm
+    cpus: 1
+    memory_mib: 1024
+    wait_ready: true
+    devices:
+      rshim:
+        source: rshim0
+        port: host
+  rshim-bmc:
+    image: library/ubuntu-26.04-amd64:latest
+    accelerator: kvm
+    cpus: 1
+    memory_mib: 1024
+    wait_ready: true
+    devices:
+      rshim:
+        source: rshim0
+        port: bmc

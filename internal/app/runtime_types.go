@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/backend"
+	"github.com/nvidia-dev/vmctl/internal/device"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	vmimage "github.com/nvidia-dev/vmctl/internal/image"
 	"github.com/nvidia-dev/vmctl/internal/lifecycle"
@@ -70,6 +71,7 @@ type Runtime struct {
 	Images     ImageService
 	System     SystemService
 	Networks   NetworkService
+	Devices    *device.Service
 	Volumes    VolumeService
 	Pairing    PairingService
 	Stacks     StackService

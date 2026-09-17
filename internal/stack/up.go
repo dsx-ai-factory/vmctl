@@ -132,6 +132,9 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 		resolved.Accelerator = accelerator
 		request.Machines[name] = resolved
 		if target.existing != nil {
+			if !sameDeviceAttachments(resolved.Devices, target.existing.Devices) {
+				return Result{}, machineChanged(name, "devices")
+			}
 			if !sameVolumeAttachments(resolved.Volumes, target.existing.Volumes) {
 				return Result{}, machineChanged(name, "volumes")
 			}
