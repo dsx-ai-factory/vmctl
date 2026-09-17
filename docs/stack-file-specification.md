@@ -298,7 +298,7 @@ binding changes require teardown and recreation; no new field is recognized by
 older stack formats. Format 0.5 retains the other 0.4 rules.
 
 See [native-devices.md](native-devices.md) for the exact declaration, lifecycle,
-Go API, cross-host pairing, and experimental RShim register map.
+Go API, cross-host pairing, and simple broadcast interrupt register map.
 
 ## Virtual machines
 

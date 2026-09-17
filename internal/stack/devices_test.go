@@ -14,30 +14,30 @@ import (
 func deviceStack(t *testing.T) (string, []byte) {
 	t.Helper()
 	directory := t.TempDir()
-	if err := os.Mkdir(filepath.Join(directory, "rshim"), 0700); err != nil {
+	if err := os.Mkdir(filepath.Join(directory, "simple"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(directory, "rshim", "device.json"), []byte(`{"abi":1,"name":"rshim","ports":["host","bmc"],"vendor_id":5555,"device_id":49875,"bar_size":1048576}`), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(directory, "simple", "device.json"), []byte(`{"abi":1,"name":"simple","ports":["left","right"],"vendor_id":4660,"device_id":4592,"bar_size":4096}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	return filepath.Join(directory, "vm.yaml"), []byte(`version: "0.5"
 name: lab
 devices:
-  rshim0:
-    build: ./rshim
+  simple0:
+    build: ./simple
 vms:
   host0:
     image: host-image
     devices:
-      rshim:
-        source: rshim0
-        port: host
+      simple:
+        source: simple0
+        port: left
   bmc0:
     image: bmc-image
     devices:
-      rshim:
-        source: rshim0
-        port: bmc
+      simple:
+        source: simple0
+        port: right
 `)
 }
 
@@ -50,14 +50,14 @@ func TestDeviceStackRoundTripAndResourceOrder(t *testing.T) {
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if c.Devices["rshim0"].Build != filepath.Join(filepath.Dir(path), "rshim") {
+	if c.Devices["simple0"].Build != filepath.Join(filepath.Dir(path), "simple") {
 		t.Fatal("relative build path not resolved")
 	}
 	order, err := c.ResourceOrder()
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Resource{{Kind: "device", Name: "rshim0"}, {Kind: "vm", Name: "bmc0"}, {Kind: "vm", Name: "host0"}}
+	want := []Resource{{Kind: "device", Name: "simple0"}, {Kind: "vm", Name: "bmc0"}, {Kind: "vm", Name: "host0"}}
 	if !reflect.DeepEqual(order, want) {
 		t.Fatalf("order=%v", order)
 	}
@@ -78,10 +78,10 @@ func TestInvalidDeviceBindings(t *testing.T) {
 	path, data := deviceStack(t)
 	cases := []struct{ name, old, new, want string }{
 		{"version", `version: "0.5"`, `version: "0.4"`, "devices require stack format 0.5"},
-		{"source", "source: rshim0", "source: missing", "references unknown device"},
-		{"port", "port: host", "port: absent", "references unknown port"},
-		{"duplicate", "port: bmc", "port: host", "both bind device port"},
-		{"unknown field", "port: host", "port: host\n        socket: wrong", "field socket not found"},
+		{"source", "source: simple0", "source: missing", "references unknown device"},
+		{"port", "port: left", "port: absent", "references unknown port"},
+		{"duplicate", "port: right", "port: left", "both bind device port"},
+		{"unknown field", "port: left", "port: left\n        socket: wrong", "field socket not found"},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
@@ -106,8 +106,8 @@ func TestDeviceFieldsRequireVersionAndBuild(t *testing.T) {
 			t.Fatalf("error=%v", err)
 		}
 	}
-	_, err := decode(path, []byte("version: \"0.5\"\ndevices: {rshim0: {}}\n"))
-	want := `device "rshim0" requires a local name and build directory`
+	_, err := decode(path, []byte("version: \"0.5\"\ndevices: {simple0: {}}\n"))
+	want := `device "simple0" requires a local name and build directory`
 	if err == nil || err.Error() != want {
 		t.Fatalf("error=%v; want %s", err, want)
 	}

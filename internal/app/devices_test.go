@@ -38,10 +38,10 @@ func TestNativeBindingAcceptsDefaultQ35MachineType(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := t.TempDir()
-	if err := os.WriteFile(filepath.Join(source, "device.json"), []byte(`{"abi":1,"name":"rshim","ports":["host","bmc"],"vendor_id":5555,"device_id":49875,"bar_size":1048576}`), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(source, "device.json"), []byte(`{"abi":1,"name":"simple","ports":["left","right"],"vendor_id":4660,"device_id":4592,"bar_size":4096}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	config := vmstack.Config{Version: vmstack.FormatVersionV5, Name: "lab", Devices: map[string]vmstack.DeviceConfig{"rshim0": {Build: source}}, VMs: map[string]vmstack.VMConfig{"host0": {Image: "base", Devices: map[string]vmstack.VMDeviceConfig{"rshim": {Source: "rshim0", Port: "host"}}}}}
+	config := vmstack.Config{Version: vmstack.FormatVersionV5, Name: "lab", Devices: map[string]vmstack.DeviceConfig{"simple0": {Build: source}}, VMs: map[string]vmstack.VMConfig{"host0": {Image: "base", Devices: map[string]vmstack.VMDeviceConfig{"simple": {Source: "simple0", Port: "left"}}}}}
 	plan, err := runtime.Stacks.PrepareUp(t.Context(), StackUpRequest{Config: config})
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +50,7 @@ func TestNativeBindingAcceptsDefaultQ35MachineType(t *testing.T) {
 	if resolved.Spec.MachineType != "" {
 		t.Fatal("fixture must exercise the runtime's default q35 selection")
 	}
-	if len(resolved.Devices) != 1 || resolved.Devices[0].Port != "host" || resolved.Devices[0].Source != "lab/rshim0" || resolved.Devices[0].Policy.BindingID == "" {
+	if len(resolved.Devices) != 1 || resolved.Devices[0].Port != "left" || resolved.Devices[0].Source != "lab/simple0" || resolved.Devices[0].Policy.BindingID == "" {
 		t.Fatal("native binding was not resolved")
 	}
 }

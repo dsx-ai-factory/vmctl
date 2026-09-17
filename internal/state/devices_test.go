@@ -11,7 +11,7 @@ import (
 
 func TestNativeBindingCannotBeClonedIntoAnotherMachine(t *testing.T) {
 	store := &Store{}
-	machine := domain.Machine{Name: "host0", State: domain.MachineStopped, Devices: []domain.DeviceAttachment{{Name: "rshim", DeviceID: "device-id", Port: "host"}}}
+	machine := domain.Machine{Name: "host0", State: domain.MachineStopped, Devices: []domain.DeviceAttachment{{Name: "simple", DeviceID: "device-id", Port: "left"}}}
 	err := store.ValidateMachineClone(machine)
 	want := "machine with native device bindings cannot be cloned\n  machine: host0\n  hint: declare a new device and machine in a stack instead"
 	if err == nil || err.Error() != want {

@@ -38,5 +38,4 @@ the TCP test's loopback port (default 27444).
 
 This case does not prove physical cross-host routing or multi-attachment stack
 support. The simple model unit tests cover broadcasts to several peers; core
-transport tests cover three authenticated participants. RShim's register/FIFO
-tests and stacks live separately under [`devices/rshim/test`](../../../devices/rshim/test).
+transport tests cover three authenticated participants.

@@ -12,13 +12,7 @@ The guest discovers PCI configuration space, maps BAR0, and accesses registers.
 
 The minimal [simple device](../devices/simple) broadcasts an interrupt to its
 peers and acknowledges received interrupts through BAR0. The core integration
-suite uses it to exercise native PCI and pairing independently of RShim.
-
-[RShim](../devices/rshim) remains a separate model. Compatibility with unchanged
-upstream RShim utilities is a future goal. This prototype uses BlueField-2 PCI
-identity `15b3:c2d3`, revision `ff`, with an explicitly experimental register
-window. It does not implement the BlueField boot protocol, TMFIFO packet
-protocol, ownership registers, DMA, or upstream RShim utility behavior.
+suite uses it to exercise native PCI, pairing and interrupt acknowledgement.
 
 ## Stack declaration
 
@@ -26,26 +20,26 @@ protocol, ownership registers, DMA, or upstream RShim utility behavior.
 version: "0.5"
 name: lab
 devices:
-  rshim0:
-    build: ./devices/rshim
+  simple0:
+    build: ./devices/simple
 vms:
-  host0:
-    image: my-host
+  left0:
+    image: my-image
     devices:
-      rshim:
-        source: rshim0
-        port: host
-  bmc0:
-    image: my-bmc
+      doorbell:
+        source: simple0
+        port: left
+  right0:
+    image: my-image
     devices:
-      rshim:
-        source: rshim0
-        port: bmc
+      doorbell:
+        source: simple0
+        port: right
 ```
 
 `build` is relative to the stack file and names a Go main package containing
 `device.json`. The manifest declares ABI version 1, the model name, exactly two
-port names, PCI vendor/device IDs and BAR size. The checked-in RShim manifest is
+port names, PCI vendor/device IDs and BAR size. The checked-in simple manifest is
 an example. Device declarations and their artifacts precede dependent VMs in
 the resource order; VM `depends_on` continues to order machines. Binding both
 ends of a device does not create a VM dependency cycle. Either VM can start
@@ -93,11 +87,10 @@ bounded queues; receive polls them fairly. Ordering holds within each peer
 connection, with no global order across peers. Transport configuration and
 credentials are internal to vmctl and absent from the device-facing API.
 
-The [RShim model](../devices/rshim/model/model.go) uses this API and implements its
-own registers and receive FIFO. RShim requires one complementary `host` or `bmc`
-peer. Core supports multiple peers, including repeated port names; the current
-stack declaration and pairing CLI still provision two-ended devices. This
-refactor does not change stack fields, binding exclusivity or persisted policies.
+The [simple model](../devices/simple/model/model.go) uses this API to broadcast
+notifications and maintain a pending interrupt. Core supports multiple peers,
+including repeated port names; the current stack declaration and pairing CLI
+still provision two-ended devices with exclusive port bindings.
 
 A device's main package only calls `native.Register(model.New)` during `init`
 and handles any registration error. The [native bootstrap](../pkg/device/native)
@@ -115,7 +108,7 @@ until QEMU exits.
 The prototype supports Linux, x86_64 q35 guests, one native device per VM, one
 32-bit memory BAR, and INTx. Migration and hotplug are disabled. There is no
 shared-memory or zero-copy assumption between endpoints. Each endpoint owns its
-local FIFO/register state. Messages are ordered within a connection, but messages
+local register state. Messages are ordered within a connection, but messages
 in flight are discarded on disconnect; there is no replay or failover. Protocols
 requiring delivery acknowledgements must implement them in the device model.
 
@@ -129,10 +122,18 @@ downloads the pinned release, verifies its checksum and compiles the frontend:
 ```sh
 bash internal/clients/qemu/native/prepare.sh /path/to/native-qemu
 export PATH="/path/to/native-qemu/bin:$PATH"
-vm stack build -f "$PWD/devices/rshim/test/vm.yaml"
-vm stack up -f "$PWD/devices/rshim/test/vm.yaml"
+```
+
+Save the stack above as `lab.yaml` in the checkout root and replace `my-image`
+with a prepared guest image. After starting the daemon with the native frontend
+in its PATH:
+
+```sh
+vm stack build -f lab.yaml
+vm stack up -f lab.yaml
 vm device list
-vm device inspect rshim-prototype/rshim0
+vm device inspect lab/simple0
+vm stack down -f lab.yaml
 ```
 
 The custom QEMU must be on the daemon's execution PATH. Building device code
@@ -146,21 +147,21 @@ Apply one stack on each host. Declare the device on both hosts, with only the
 local machine's port bound in each file. Prepare declarations before `stack up`:
 
 ```sh
-# Host A; its stack binds only rshim0's host port.
-vm stack build -f host.yaml
+# Host A; its stack binds only simple0's left port.
+vm stack build -f left.yaml
 vm device pair offer --listen 192.0.2.10:7443 \
-  --advertise 192.0.2.10:7443 lab/rshim0:host
+  --advertise 192.0.2.10:7443 lab/simple0:left
 
-# Host B; its stack binds only rshim0's bmc port.
-vm stack build -f bmc.yaml
-vm device pair accept lab/rshim0:bmc OFFER_TOKEN
+# Host B; its stack binds only simple0's right port.
+vm stack build -f right.yaml
+vm device pair accept lab/simple0:right OFFER_TOKEN
 
 # Host A, using the response printed on B.
-vm device pair complete lab/rshim0:host RESPONSE_TOKEN
+vm device pair complete lab/simple0:left RESPONSE_TOKEN
 
 # Run the local stack on each host after the exchange.
-vm stack up -f host.yaml
-vm stack up -f bmc.yaml
+vm stack up -f left.yaml
+vm stack up -f right.yaml
 ```
 
 Use a trusted channel to exchange these public tokens. They carry public
@@ -184,45 +185,31 @@ and discard its identity. Recreating the stack issues new identities, so the old
 peer cannot authenticate the replacement. Certificates last one year; renewal
 currently requires teardown and re-pairing.
 
-## RShim register experiment
+## Simple broadcast interrupt device
 
-BAR0 is 1 MiB. Registers use aligned 64-bit little-endian accesses. The window
-starts at `0xf0000` and is deliberately distinct from the future BlueField ABI.
+The guest sees experimental PCI identity `1234:11f0`, a 4 KiB BAR0 and level
+INTx. Registers use aligned 64-bit little-endian accesses.
 
 | Offset | Register | Behavior |
 | --- | --- | --- |
-| `0xf0000` | Revision | Read returns 1. |
-| `0xf0008` | Status | Bit 0: authenticated connection; bit 1: receive data; bit 2: rejected/full transmit; bit 3: invalid access. Upper 32 bits: received word count. Write 1 to clear sticky error bits. |
-| `0xf0010` | TX | Write one word to the peer. An offline/full queue rejects the write and sets bit 2. |
-| `0xf0018` | RX | Read and consume one received word; empty reads return 0. |
-| `0xf0020` | Interrupt enable | Bit 0 enables level INTx while receive data is pending. |
-| `0xf0028` | Control | Writing bit 0 resets local registers and drains currently received words. It does not reset the peer or cancel transmitted words. |
-| `0xf0030` | Scratch | Local read/write scratch register. |
+| `0x00` | SEND | Writing any value attempts one notification to every authorized peer. Reading returns the number of peers that queued the last broadcast locally. |
+| `0x08` | RECEIVE | Reading returns 1 if an interrupt is pending and clears it; otherwise returns 0. Writes are ignored. |
 
-Each core queue holds at most 256 messages of up to 4096 bytes per peer. RShim
-also owns a 256-word receive FIFO. The included
-[acceptance probe](../devices/rshim/test/check.c) maps the guest's PCI resource
-directly. It is a test program, not part of the device runtime. Compile it in the
-disposable host, copy it to each guest with `vm cp`, locate `15b3:c2d3` under
-`/sys/bus/pci/devices`, and use `probe`, `send` and `receive` to verify register
-access and bidirectional word delivery. Always finish with `vm stack down`.
+Notifications may coalesce and carry no guest payload or sender identity.
+Offline or full peers are skipped independently. A queued notification is not
+a delivery acknowledgement. Reset clears local state; queued or in-flight
+notifications may reassert the interrupt. See the
+[device contract](../devices/simple/README.md) for complete register behavior.
 
-`bash devices/rshim/test/local.sh STATE` creates its own test stack, validates
-registers/FIFOs, stop/start, stable pairing identities and launch-file cleanup,
-and tears the stack down. `STATE` is an absolute path.
-`bash devices/rshim/test/tcp.sh HOST_STATE BMC_STATE`
-tests the pairing CLI and native TCP transport between separate catalogs on one
-disposable test host, and tears both stacks down afterward. The first catalog
-must contain the Ubuntu image; the second is dedicated to the test. These tests
-do not establish physical cross-host routing or validate delivery of INTx to a
-guest driver. Machine cloning, live re-pairing, and incremental device rebuilds
-are outside this prototype.
+## Testing
+
+Each core queue holds at most 256 messages of up to 4096 bytes per peer.
 
 The ordinary Go suite also builds a fixture shared library and exercises every
 native ABI callback through a C loader. Core tests cover three authenticated
 participants, addressed delivery, sender identity, repeated port names, per-peer
 ordering, queue isolation, fair receive and independent disconnects. These tests
-run without a hypervisor. RShim's guest tests remain device-owned manual workflows.
+run without a hypervisor.
 
 The default core acceptance case [`integration/tests/devices`](../integration/tests/devices)
 uses only `devices/simple`. `just test-acceptance devices` verifies real guest
@@ -230,3 +217,6 @@ INTx delivery and acknowledgement, local and TCP pairing, restart and launch
 cleanup. CI builds the native frontend for this KVM-required case. Its test-only
 guest probe uses the existing Linux UIO driver; it adds no runtime transport
 component to the guest. See the case's README for local image input and setup.
+The TCP case uses independent catalogs on one test host; it does not establish
+physical cross-host routing. Multi-peer broadcasting is covered by model tests;
+the stack acceptance case uses two attachments.

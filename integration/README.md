@@ -96,8 +96,8 @@ just test-acceptance "stack-network-link network-pairing"
 The `devices` case additionally requires the native QEMU frontend to be built
 and placed in PATH before the acceptance daemon starts. CI prepares it for that
 job. See [core device acceptance](tests/devices/README.md) for local preparation
-and an exported-image option. RShim-specific tests and stacks live under
-[`devices/rshim/test`](../devices/rshim/test); the core suite does not use RShim.
+and an exported-image option. Its local and TCP stacks are owned by
+`integration/tests/devices` and both use the simple broadcast interrupt model.
 
 The runner starts an isolated command-only daemon for the run. Setup,
 validation, and destruction remain owned by each test directory. Set

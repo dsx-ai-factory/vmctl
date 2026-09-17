@@ -29,13 +29,13 @@ func testService(t *testing.T) (Service, domain.VirtualDevice) {
 		}
 	})
 	source := t.TempDir()
-	if err := os.WriteFile(filepath.Join(source, "device.json"), []byte(`{"abi":1,"name":"rshim","ports":["host","bmc"],"vendor_id":5555,"device_id":49875,"bar_size":1048576}`), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(source, "device.json"), []byte(`{"abi":1,"name":"simple","ports":["left","right"],"vendor_id":4660,"device_id":4592,"bar_size":4096}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	s := Service{Store: store, Build: func(_ context.Context, _ string, path string) error {
 		return os.WriteFile(path, []byte("test-artifact"), 0600)
 	}}
-	d, err := s.Ensure(t.Context(), "lab", "rshim0", source)
+	d, err := s.Ensure(t.Context(), "lab", "simple0", source)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,63 +81,63 @@ func openLink(t *testing.T, config transport.Config) *transport.Link {
 
 func TestLocalPeerTransportOrderAndReconnect(t *testing.T) {
 	_, d := testService(t)
-	host := openLink(t, policyFor(t, d, "host"))
-	bmcConfig := policyFor(t, d, "bmc")
-	bmc, err := transport.Open(bmcConfig)
+	left := openLink(t, policyFor(t, d, "left"))
+	rightConfig := policyFor(t, d, "right")
+	right, err := transport.Open(rightConfig)
 	if err != nil {
 		t.Fatal(err)
 	}
 	closed := false
 	t.Cleanup(func() {
 		if !closed {
-			if err := bmc.Close(); err != nil {
+			if err := right.Close(); err != nil {
 				t.Error(err)
 			}
 		}
 	})
-	waitFor(t, "local authentication", func() bool { return host.Connected() && bmc.Connected() })
+	waitFor(t, "local authentication", func() bool { return left.Connected() && right.Connected() })
 	for i := range 64 {
-		if host.TrySend([]byte{byte(i)}) != devapi.SendQueued {
+		if left.TrySend([]byte{byte(i)}) != devapi.SendQueued {
 			t.Fatal("send rejected", i)
 		}
 	}
-	waitFor(t, "ordered receive", func() bool { return bmc.Pending() == 64 })
+	waitFor(t, "ordered receive", func() bool { return right.Pending() == 64 })
 	for i := range 64 {
-		data, ok := bmc.TryReceive()
+		data, ok := right.TryReceive()
 		if !ok || len(data) != 1 || data[0] != byte(i) {
 			t.Fatalf("out-of-order message %d: %v", i, data)
 		}
 	}
-	if err := bmc.Close(); err != nil {
+	if err := right.Close(); err != nil {
 		t.Fatal(err)
 	}
 	closed = true
-	waitFor(t, "disconnect", func() bool { return !host.Connected() })
-	if host.TrySend([]byte("offline")) != devapi.SendDisconnected {
+	waitFor(t, "disconnect", func() bool { return !left.Connected() })
+	if left.TrySend([]byte("offline")) != devapi.SendDisconnected {
 		t.Fatal("accepted offline write")
 	}
-	bmc = openLink(t, bmcConfig)
-	waitFor(t, "reconnect", func() bool { return host.Connected() && bmc.Connected() })
-	if bmc.Pending() != 0 {
+	right = openLink(t, rightConfig)
+	waitFor(t, "reconnect", func() bool { return left.Connected() && right.Connected() })
+	if right.Pending() != 0 {
 		t.Fatal("replayed messages from previous connection")
 	}
 }
 
 func TestWrongPeerRejectedBeforeDeviceReceivesData(t *testing.T) {
 	_, d := testService(t)
-	hostConfig := policyFor(t, d, "host")
-	host := openLink(t, hostConfig)
-	wrong, err := identity("bmc")
+	leftConfig := policyFor(t, d, "left")
+	left := openLink(t, leftConfig)
+	wrong, err := identity("right")
 	if err != nil {
 		t.Fatal(err)
 	}
-	wrong.PeerID, wrong.PeerCertificate = hostConfig.BindingID, hostConfig.Certificate
-	wrong.Network, wrong.Address = "unix", hostConfig.Address
+	wrong.PeerID, wrong.PeerCertificate = leftConfig.BindingID, leftConfig.Certificate
+	wrong.Network, wrong.Address = "unix", leftConfig.Address
 	tc, err := wrong.TLS()
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := net.Dial("unix", hostConfig.Address)
+	raw, err := net.Dial("unix", leftConfig.Address)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestWrongPeerRejectedBeforeDeviceReceivesData(t *testing.T) {
 			t.Fatal("unauthorized TLS peer remained connected")
 		}
 	}
-	if host.Connected() || host.Pending() != 0 {
+	if left.Connected() || left.Pending() != 0 {
 		t.Fatal("unauthorized peer reached the device channel")
 	}
 }
@@ -174,18 +174,18 @@ func TestCrossHostPairingAndBindingPersistence(t *testing.T) {
 	if err := listener.Close(); err != nil {
 		t.Fatal(err)
 	}
-	offer, err := a.Offer(t.Context(), "lab/rshim0:host", address, address)
+	offer, err := a.Offer(t.Context(), "lab/simple0:left", address, address)
 	if err != nil {
 		t.Fatal(err)
 	}
-	response, err := b.Accept(t.Context(), "lab/rshim0:bmc", offer)
+	response, err := b.Accept(t.Context(), "lab/simple0:right", offer)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Complete(t.Context(), "lab/rshim0:host", response); err != nil {
+	if err := a.Complete(t.Context(), "lab/simple0:left", response); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Complete(t.Context(), "lab/rshim0:host", response); err == nil {
+	if err := a.Complete(t.Context(), "lab/simple0:left", response); err == nil {
 		t.Fatal("replayed completion accepted")
 	}
 	ad, err = a.Resolve(t.Context(), ad.ID)
@@ -196,18 +196,18 @@ func TestCrossHostPairingAndBindingPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	host := openLink(t, policyFor(t, ad, "host"))
-	bmc := openLink(t, policyFor(t, bd, "bmc"))
-	waitFor(t, "TCP peer authentication", func() bool { return host.Connected() && bmc.Connected() })
-	if host.TrySend([]byte("cross-host")) != devapi.SendQueued {
+	left := openLink(t, policyFor(t, ad, "left"))
+	right := openLink(t, policyFor(t, bd, "right"))
+	waitFor(t, "TCP peer authentication", func() bool { return left.Connected() && right.Connected() })
+	if left.TrySend([]byte("cross-host")) != devapi.SendQueued {
 		t.Fatal("send failed")
 	}
-	waitFor(t, "TCP payload", func() bool { return bmc.Pending() == 1 })
-	data, ok := bmc.TryReceive()
+	waitFor(t, "TCP payload", func() bool { return right.Pending() == 1 })
+	data, ok := right.TryReceive()
 	if !ok || string(data) != "cross-host" {
 		t.Fatal("incorrect payload")
 	}
-	m := domain.Machine{ID: "machine-one", Name: "host0", Stack: "lab", State: domain.MachineStopped, Devices: []domain.DeviceAttachment{{Name: "rshim", DeviceID: ad.ID, Source: ad.Name, Port: "host", Library: ad.Library}}}
+	m := domain.Machine{ID: "machine-one", Name: "host0", Stack: "lab", State: domain.MachineStopped, Devices: []domain.DeviceAttachment{{Name: "simple", DeviceID: ad.ID, Source: ad.Name, Port: "left", Library: ad.Library}}}
 	if err := a.Store.Add(t.Context(), m); err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +217,7 @@ func TestCrossHostPairingAndBindingPersistence(t *testing.T) {
 	if err := a.Store.Add(t.Context(), duplicate); err == nil {
 		t.Fatal("duplicate port binding accepted")
 	}
-	if _, err := a.Offer(t.Context(), "lab/rshim0:host", address, address); err == nil {
+	if _, err := a.Offer(t.Context(), "lab/simple0:left", address, address); err == nil {
 		t.Fatal("reconfigured attached authorization")
 	}
 	if err := a.RemoveStack(t.Context(), "lab"); err == nil {
@@ -230,7 +230,7 @@ func TestCrossHostPairingAndBindingPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(loaded.Devices) != 1 || loaded.Devices[0].Policy.PeerID != policyFor(t, bd, "bmc").BindingID {
+	if len(loaded.Devices) != 1 || loaded.Devices[0].Policy.PeerID != policyFor(t, bd, "right").BindingID {
 		t.Fatal("binding or authorization did not survive reopen")
 	}
 	encoded, err := json.Marshal(loaded)
@@ -252,27 +252,27 @@ func TestPairingRejectsWrongRoleAndResponse(t *testing.T) {
 	a, _ := testService(t)
 	b, _ := testService(t)
 	c, _ := testService(t)
-	offer, err := a.Offer(t.Context(), "lab/rshim0:host", "127.0.0.1:41414", "127.0.0.1:41414")
+	offer, err := a.Offer(t.Context(), "lab/simple0:left", "127.0.0.1:41414", "127.0.0.1:41414")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.Accept(t.Context(), "lab/rshim0:host", offer); err == nil {
+	if _, err := b.Accept(t.Context(), "lab/simple0:left", offer); err == nil {
 		t.Fatal("same-role pairing accepted")
 	}
-	response, err := b.Accept(t.Context(), "lab/rshim0:bmc", offer)
+	response, err := b.Accept(t.Context(), "lab/simple0:right", offer)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Offer(t.Context(), "lab/rshim0:host", "127.0.0.1:41415", "127.0.0.1:41415"); err != nil {
+	if _, err := c.Offer(t.Context(), "lab/simple0:left", "127.0.0.1:41415", "127.0.0.1:41415"); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Complete(t.Context(), "lab/rshim0:host", response); err == nil {
+	if err := c.Complete(t.Context(), "lab/simple0:left", response); err == nil {
 		t.Fatal("unrelated response accepted")
 	}
-	if err := a.Cancel(t.Context(), "lab/rshim0:host"); err != nil {
+	if err := a.Cancel(t.Context(), "lab/simple0:left"); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Complete(t.Context(), "lab/rshim0:host", response); err == nil {
+	if err := a.Complete(t.Context(), "lab/simple0:left", response); err == nil {
 		t.Fatal("cancelled offer completed")
 	}
 }
@@ -305,11 +305,11 @@ func TestPairingInputDiagnostics(t *testing.T) {
 		}
 	}
 	s, _ := testService(t)
-	_, err := s.Accept(t.Context(), "lab/rshim0", "unrecognized.token")
+	_, err := s.Accept(t.Context(), "lab/simple0", "unrecognized.token")
 	if err == nil || err.Error() != "device pairing token is invalid" {
 		t.Fatalf("error=%v", err)
 	}
-	err = s.Cancel(t.Context(), "lab/rshim0:host")
+	err = s.Cancel(t.Context(), "lab/simple0:left")
 	if err == nil || err.Error() != "device has no pending pairing offer" {
 		t.Fatalf("error=%v", err)
 	}
