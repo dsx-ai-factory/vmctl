@@ -3,26 +3,40 @@
 
 package model
 
-import "testing"
+import (
+	"encoding/binary"
+	"testing"
+
+	"github.com/nvidia-dev/vmctl/pkg/device"
+)
 
 type peer struct {
+	id        device.PeerID
+	port      string
 	connected bool
-	inbox     [][]byte
+	inbox     []device.Message
 	remote    *peer
 }
 
-func (p *peer) Connected() bool { return p.connected }
-func (p *peer) Pending() int    { return len(p.inbox) }
-func (p *peer) TrySend(data []byte) bool {
-	if !p.connected || len(p.remote.inbox) == 2 {
-		return false
-	}
-	p.remote.inbox = append(p.remote.inbox, append([]byte(nil), data...))
-	return true
+func (p *peer) List() []device.PeerInfo {
+	return []device.PeerInfo{{ID: p.remote.id, Port: p.remote.port, Connected: p.connected}}
 }
-func (p *peer) TryReceive() ([]byte, bool) {
+func (p *peer) TrySend(to device.PeerID, data []byte) device.SendResult {
+	if to != p.remote.id {
+		return device.SendUnauthorized
+	}
+	if !p.connected {
+		return device.SendDisconnected
+	}
+	if len(p.remote.inbox) == 2 {
+		return device.SendFull
+	}
+	p.remote.inbox = append(p.remote.inbox, device.Message{From: p.id, Data: append([]byte(nil), data...)})
+	return device.SendQueued
+}
+func (p *peer) TryReceive() (device.Message, bool) {
 	if len(p.inbox) == 0 {
-		return nil, false
+		return device.Message{}, false
 	}
 	data := p.inbox[0]
 	p.inbox = p.inbox[1:]
@@ -30,7 +44,7 @@ func (p *peer) TryReceive() ([]byte, bool) {
 }
 
 func TestFIFOInterruptResetAndBackpressure(t *testing.T) {
-	a, b := &peer{connected: true}, &peer{connected: true}
+	a, b := &peer{id: "host-id", port: "host", connected: true}, &peer{id: "bmc-id", port: "bmc", connected: true}
 	a.remote = b
 	b.remote = a
 	host, err := New("host", a)
@@ -70,12 +84,52 @@ func TestFIFOInterruptResetAndBackpressure(t *testing.T) {
 		t.Fatal("reset did not clear local state")
 	}
 	host.Write(TX, 12, 4)
-	if host.Read(Status, 8)&StatusInvalid == 0 || b.Pending() != 0 {
+	if host.Read(Status, 8)&StatusInvalid == 0 || len(b.inbox) != 0 {
 		t.Fatal("partial FIFO write mutated peer")
 	}
 	a.connected = false
 	host.Write(TX, 12, 8)
 	if host.Read(Status, 8)&StatusConnected != 0 || host.Read(Status, 8)&StatusOverflow == 0 {
 		t.Fatal("offline write was not reported")
+	}
+}
+
+func TestRShimRejectsWrongSenderAndBoundsReceiveFIFO(t *testing.T) {
+	a, b := &peer{id: "host-id", port: "host", connected: true}, &peer{id: "bmc-id", port: "bmc", connected: true}
+	a.remote, b.remote = b, a
+	host, err := New("host", a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.inbox = append(a.inbox, device.Message{From: "other", Data: make([]byte, 8)}, device.Message{From: b.id, Data: []byte{1}})
+	for i := range FIFOSize + 1 {
+		data := make([]byte, 8)
+		binary.LittleEndian.PutUint64(data, uint64(i))
+		a.inbox = append(a.inbox, device.Message{From: b.id, Data: data})
+	}
+	host.IRQ()
+	status := host.Read(Status, 8)
+	if status&StatusInvalid == 0 || status>>32 != FIFOSize || len(a.inbox) != 1 {
+		t.Fatalf("status=%x remaining=%d", status, len(a.inbox))
+	}
+	for i := range FIFOSize + 1 {
+		if got := host.Read(RX, 8); got != uint64(i) {
+			t.Fatalf("word %d=%d", i, got)
+		}
+	}
+	a.inbox = append(a.inbox, device.Message{From: b.id, Data: make([]byte, 8)})
+	host.IRQ()
+	host.Reset()
+	if status := host.Read(Status, 8); status != StatusConnected || len(a.inbox) != 0 {
+		t.Fatalf("reset status=%x", status)
+	}
+}
+
+func TestRShimRequiresComplementaryPeer(t *testing.T) {
+	a, b := &peer{id: "host-id", port: "host"}, &peer{id: "other-host", port: "host"}
+	a.remote, b.remote = b, a
+	_, err := New("host", a)
+	if err == nil || err.Error() != "RShim requires one bmc peer" {
+		t.Fatalf("error=%v", err)
 	}
 }

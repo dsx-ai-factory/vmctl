@@ -16,11 +16,11 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
 	"github.com/nvidia-dev/vmctl/internal/state"
-	"github.com/nvidia-dev/vmctl/pkg/device/transport"
 )
 
 type Service struct {

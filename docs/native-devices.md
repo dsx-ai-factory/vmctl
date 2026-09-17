@@ -63,12 +63,45 @@ requires explicitly selecting 0.5.
 ## Device code and QEMU
 
 The Go [device contract](../pkg/device/device.go) consists of BAR reads/writes,
-reset, an interrupt level, and a bounded, already-authorized message channel.
-The [RShim model](../devices/rshim/model/model.go) knows its local port name and
-this channel. It has no credentials, addresses, pairing tokens or authorization
-decisions. The common framework handles TLS, framing, queues and reconnects.
+reset, an interrupt level, and an authorized set of peers. A model factory receives
+its local port and `device.Peers`:
 
-The [native QEMU frontend](../devices/qemu/vmctl-pci.c) calls the Go model in the
+```go
+type Peers interface {
+    List() []PeerInfo
+    TrySend(to PeerID, data []byte) SendResult
+    TryReceive() (Message, bool)
+}
+```
+
+`PeerInfo` contains an attachment ID, port name and current connection state.
+`Message` contains `From` and `Data`. IDs identify attachments; several peers may
+have the same port name. Membership is fixed for the attachment's lifetime and
+includes disconnected peers. `List` returns a detached snapshot. Sends are
+addressed explicitly and return `SendQueued`, `SendFull`, `SendDisconnected`,
+`SendUnauthorized` (unknown destination), or `SendInvalid` (empty/oversized payload).
+`SendQueued` means accepted into a local queue, not acknowledged by the remote
+model. Payloads are copied on send; receive transfers ownership to the model.
+
+The [core runtime](../internal/devicecore) owns configuration, authorization
+enforcement, TLS, framing, queues and reconnects. Each peer has independent
+bounded queues; receive polls them fairly. Ordering holds within each peer
+connection, with no global order across peers. Transport configuration and
+credentials are internal to vmctl and absent from the device-facing API.
+
+The [RShim model](../devices/rshim/model/model.go) uses this API and implements its
+own registers and receive FIFO. RShim requires one complementary `host` or `bmc`
+peer. Core supports multiple peers, including repeated port names; the current
+stack declaration and pairing CLI still provision two-ended devices. This
+refactor does not change stack fields, binding exclusivity or persisted policies.
+
+A device's main package only calls `native.Register(model.New)` during `init`
+and handles any registration error. The [native bootstrap](../pkg/device/native)
+owns all C/Go entrypoints, handles and shutdown. Device authors do not implement
+those entrypoints. Existing prototype device declarations must be torn down and
+rebuilt to pick up the new factory and private launch configuration.
+
+The [native QEMU frontend](../internal/clients/qemu/native/vmctl-pci.c) calls the Go model in the
 same process. It loads the library during device realization, after QEMU has
 daemonized. PCI callbacks never perform network I/O. Go workers communicate with
 bounded queues; a QEMU virtual-clock timer samples the interrupt level on the
@@ -90,7 +123,7 @@ zlib, libfdt and libslirp development packages there. Download and unpack the
 [QEMU release tarball](https://download.qemu.org/qemu-9.2.4.tar.xz), then compile:
 
 ```sh
-bash devices/qemu/build.sh /path/to/qemu-9.2.4 /path/to/native-qemu
+bash internal/clients/qemu/native/build.sh /path/to/qemu-9.2.4 /path/to/native-qemu
 export PATH="/path/to/native-qemu/bin:$PATH"
 vm stack build -f "$PWD/devices/rshim/vm.yaml"
 vm stack up -f "$PWD/devices/rshim/vm.yaml"
@@ -162,7 +195,8 @@ starts at `0xf0000` and is deliberately distinct from the future BlueField ABI.
 | `0xf0028` | Control | Writing bit 0 resets local registers and drains currently received words. It does not reset the peer or cancel transmitted words. |
 | `0xf0030` | Scratch | Local read/write scratch register. |
 
-Each queue holds at most 256 messages. The included
+Each core queue holds at most 256 messages of up to 4096 bytes per peer. RShim
+also owns a 256-word receive FIFO. The included
 [acceptance probe](../devices/rshim/test/check.c) maps the guest's PCI resource
 directly. It is a test program, not part of the device runtime. Compile it in the
 disposable host, copy it to each guest with `vm cp`, locate `15b3:c2d3` under
@@ -178,3 +212,9 @@ must contain the Ubuntu image; the second is dedicated to the test. These tests
 do not establish physical cross-host routing or validate delivery of INTx to a
 guest driver. Machine cloning, live re-pairing, and incremental device rebuilds
 are outside this prototype.
+
+The ordinary Go suite also builds a fixture shared library and exercises every
+native ABI callback through a C loader. Core tests cover three authenticated
+participants, addressed delivery, sender identity, repeated port names, per-peer
+ordering, queue isolation, fair receive and independent disconnects. These tests
+run without a hypervisor. The guest acceptance scripts above remain manual.

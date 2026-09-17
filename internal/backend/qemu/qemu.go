@@ -16,6 +16,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/backend"
 	"github.com/nvidia-dev/vmctl/internal/bootselection"
 	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
+	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
@@ -275,7 +276,16 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 		request.PortForwards = append(request.PortForwards, portForward(publication))
 	}
 	for _, attached := range machine.Devices {
-		request.Devices = append(request.Devices, toolqemu.NativeDevice{Library: attached.Library, VendorID: attached.Descriptor.VendorID, DeviceID: attached.Descriptor.DeviceID, BARSize: attached.Descriptor.BARSize, Policy: attached.Policy})
+		// The current stack pairing workflow provisions two-ended devices. Adapt
+		// its persisted policy to core's general membership without changing it.
+		peerPort := ""
+		for _, port := range attached.Descriptor.Ports {
+			if port != attached.Port {
+				peerPort = port
+			}
+		}
+		configuration := transport.Configuration{Port: attached.Port, Peers: []transport.PeerConfig{{Port: peerPort, Transport: attached.Policy}}}
+		request.Devices = append(request.Devices, toolqemu.NativeDevice{Library: attached.Library, VendorID: attached.Descriptor.VendorID, DeviceID: attached.Descriptor.DeviceID, BARSize: attached.Descriptor.BARSize, Configuration: configuration})
 	}
 	for _, attached := range machine.Volumes {
 		serial := domain.VolumeSerial(attached.VolumeID)

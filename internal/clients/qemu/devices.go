@@ -12,17 +12,17 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/pkg/device/transport"
 	"golang.org/x/sys/unix"
 )
 
 type NativeDevice struct {
-	Library  string
-	VendorID uint16
-	DeviceID uint16
-	BARSize  uint64
-	Policy   transport.Config
+	Library       string
+	VendorID      uint16
+	DeviceID      uint16
+	BARSize       uint64
+	Configuration transport.Configuration
 }
 
 func nativeConfigName(index int) string { return "device-" + strconv.Itoa(index) + ".json" }
@@ -58,10 +58,10 @@ func nativeDeviceArguments(request StartRequest, runtime Runtime, isa, machine s
 
 func writeDeviceConfigurations(directory *os.File, directoryPath string, devices []NativeDevice) error {
 	for i, d := range devices {
-		if _, err := d.Policy.TLS(); err != nil {
+		if err := d.Configuration.Validate(); err != nil {
 			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device peer authorization is invalid", Cause: err}
 		}
-		data, err := json.Marshal(d.Policy) // #nosec G117 -- private launch material goes only to an owner-only runtime file, removed after device realization.
+		data, err := json.Marshal(d.Configuration) // #nosec G117 -- private launch material goes only to an owner-only runtime file, removed after device realization.
 		if err != nil {
 			return &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "device launch configuration cannot be encoded", Cause: err}
 		}

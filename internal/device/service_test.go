@@ -14,9 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/state"
-	"github.com/nvidia-dev/vmctl/pkg/device/transport"
+	devapi "github.com/nvidia-dev/vmctl/pkg/device"
 )
 
 func testService(t *testing.T) (Service, domain.VirtualDevice) {
@@ -96,7 +97,7 @@ func TestLocalPeerTransportOrderAndReconnect(t *testing.T) {
 	})
 	waitFor(t, "local authentication", func() bool { return host.Connected() && bmc.Connected() })
 	for i := range 64 {
-		if !host.TrySend([]byte{byte(i)}) {
+		if host.TrySend([]byte{byte(i)}) != devapi.SendQueued {
 			t.Fatal("send rejected", i)
 		}
 	}
@@ -112,7 +113,7 @@ func TestLocalPeerTransportOrderAndReconnect(t *testing.T) {
 	}
 	closed = true
 	waitFor(t, "disconnect", func() bool { return !host.Connected() })
-	if host.TrySend([]byte("offline")) {
+	if host.TrySend([]byte("offline")) != devapi.SendDisconnected {
 		t.Fatal("accepted offline write")
 	}
 	bmc = openLink(t, bmcConfig)
@@ -198,7 +199,7 @@ func TestCrossHostPairingAndBindingPersistence(t *testing.T) {
 	host := openLink(t, policyFor(t, ad, "host"))
 	bmc := openLink(t, policyFor(t, bd, "bmc"))
 	waitFor(t, "TCP peer authentication", func() bool { return host.Connected() && bmc.Connected() })
-	if !host.TrySend([]byte("cross-host")) {
+	if host.TrySend([]byte("cross-host")) != devapi.SendQueued {
 		t.Fatal("send failed")
 	}
 	waitFor(t, "TCP payload", func() bool { return bmc.Pending() == 1 })

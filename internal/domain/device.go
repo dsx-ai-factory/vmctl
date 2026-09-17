@@ -3,7 +3,7 @@
 
 package domain
 
-import "github.com/nvidia-dev/vmctl/pkg/device/transport"
+import "github.com/nvidia-dev/vmctl/internal/devicecore/transport"
 
 type DeviceDescriptor struct {
 	ABI      int      `json:"abi"`

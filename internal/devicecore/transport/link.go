@@ -16,9 +16,10 @@ import (
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 
-const MaxMessage = 4096
+const MaxMessage = device.MaxMessageSize
 const QueueSize = 256
 
 type Link struct {
@@ -54,17 +55,20 @@ func Open(c Config) (*Link, error) {
 
 func (l *Link) Connected() bool { l.mu.Lock(); defer l.mu.Unlock(); return l.connected }
 func (l *Link) Pending() int    { return len(l.rx) }
-func (l *Link) TrySend(data []byte) bool {
+func (l *Link) TrySend(data []byte) device.SendResult {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if !l.connected || len(data) == 0 || len(data) > MaxMessage {
-		return false
+	if len(data) == 0 || len(data) > MaxMessage {
+		return device.SendInvalid
+	}
+	if !l.connected {
+		return device.SendDisconnected
 	}
 	select {
 	case l.tx <- append([]byte(nil), data...):
-		return true
+		return device.SendQueued
 	default:
-		return false
+		return device.SendFull
 	}
 }
 func (l *Link) TryReceive() ([]byte, bool) {

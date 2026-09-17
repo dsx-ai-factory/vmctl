@@ -26,20 +26,50 @@ const (
 	StatusRX        = 2
 	StatusOverflow  = 4
 	StatusInvalid   = 8
+	FIFOSize        = 256
 )
 
 type Model struct {
-	peer      device.Peer
+	peers     device.Peers
+	peer      device.PeerID
+	rx        []uint64
 	interrupt bool
 	errors    uint64
 	scratch   uint64
 }
 
-func New(port string, peer device.Peer) (device.Model, error) {
+func New(port string, peers device.Peers) (device.Model, error) {
 	if port != "host" && port != "bmc" {
 		return nil, fmt.Errorf("unknown RShim port %q", port)
 	}
-	return &Model{peer: peer}, nil
+	if peers == nil {
+		return nil, fmt.Errorf("RShim requires one complementary peer")
+	}
+	members := peers.List()
+	opposite := "host"
+	if port == "host" {
+		opposite = "bmc"
+	}
+	if len(members) != 1 || members[0].ID == "" || members[0].Port != opposite {
+		return nil, fmt.Errorf("RShim requires one %s peer", opposite)
+	}
+	return &Model{peers: peers, peer: members[0].ID}, nil
+}
+
+func (m *Model) receive() {
+	// Device-owned FIFO state is separate from core's per-peer transport queues.
+	// Bound work even if a peer continuously sends invalid messages.
+	for budget := FIFOSize; budget > 0 && len(m.rx) < FIFOSize; budget-- {
+		message, ok := m.peers.TryReceive()
+		if !ok {
+			return
+		}
+		if message.From != m.peer || len(message.Data) != 8 {
+			m.errors |= StatusInvalid
+			continue
+		}
+		m.rx = append(m.rx, binary.LittleEndian.Uint64(message.Data))
+	}
 }
 
 func (m *Model) Read(offset uint64, size uint32) uint64 {
@@ -51,24 +81,25 @@ func (m *Model) Read(offset uint64, size uint32) uint64 {
 	case Revision:
 		return 1
 	case Status:
+		m.receive()
 		value := m.errors
-		if m.peer.Connected() {
-			value |= StatusConnected
+		for _, peer := range m.peers.List() {
+			if peer.ID == m.peer && peer.Connected {
+				value |= StatusConnected
+			}
 		}
-		if m.peer.Pending() != 0 {
+		if len(m.rx) != 0 {
 			value |= StatusRX
 		}
-		return value | uint64(m.peer.Pending())<<32 // #nosec G115 -- Peer.Pending is a non-negative queue length, bounded to 256 messages by the framework.
+		return value | uint64(len(m.rx))<<32 // #nosec G115 -- the device FIFO length is non-negative and bounded to FIFOSize.
 	case RX:
-		data, ok := m.peer.TryReceive()
-		if !ok {
+		m.receive()
+		if len(m.rx) == 0 {
 			return 0
 		}
-		if len(data) != 8 {
-			m.errors |= StatusInvalid
-			return 0
-		}
-		return binary.LittleEndian.Uint64(data)
+		word := m.rx[0]
+		m.rx = m.rx[1:]
+		return word
 	case InterruptEnable:
 		if m.interrupt {
 			return 1
@@ -91,8 +122,12 @@ func (m *Model) Write(offset, value uint64, size uint32) {
 	case TX:
 		var data [8]byte
 		binary.LittleEndian.PutUint64(data[:], value)
-		if !m.peer.TrySend(data[:]) {
+		switch m.peers.TrySend(m.peer, data[:]) {
+		case device.SendQueued:
+		case device.SendDisconnected, device.SendFull:
 			m.errors |= StatusOverflow
+		default:
+			m.errors |= StatusInvalid
 		}
 	case Status:
 		m.errors &^= value
@@ -111,10 +146,16 @@ func (m *Model) Write(offset, value uint64, size uint32) {
 
 func (m *Model) Reset() {
 	m.interrupt, m.errors, m.scratch = false, 0, 0
+	m.rx = nil
 	// Bound reset work even if the remote endpoint continues transmitting.
-	for count := m.peer.Pending(); count > 0; count-- {
-		m.peer.TryReceive()
+	for range FIFOSize {
+		if _, ok := m.peers.TryReceive(); !ok {
+			break
+		}
 	}
 }
 
-func (m *Model) IRQ() bool { return m.interrupt && m.peer.Pending() != 0 }
+func (m *Model) IRQ() bool {
+	m.receive()
+	return m.interrupt && len(m.rx) != 0
+}

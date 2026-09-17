@@ -1,64 +1,39 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// Package native owns the Go side of the QEMU/library lifetime boundary.
 package native
 
 import (
-	"bytes"
-	"encoding/json"
-	"errors"
-	"fmt"
-	"io"
-	"os"
+	"sync"
 
+	"github.com/nvidia-dev/vmctl/internal/devicecore"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-
 	"github.com/nvidia-dev/vmctl/pkg/device"
-	"github.com/nvidia-dev/vmctl/pkg/device/transport"
 )
 
-type Instance struct {
-	device.Model
-	link *transport.Link
+var registration struct {
+	sync.RWMutex
+	factory device.Factory
 }
 
-func Open(path string, factory device.Factory) (_ *Instance, returnErr error) {
-	defer func() {
-		if returnErr != nil && diagnostic.Primary(returnErr) == nil {
-			returnErr = &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "native device cannot initialize", Cause: returnErr}
-		}
-	}()
-	info, err := os.Stat(path)
-	if err != nil {
-		return nil, fmt.Errorf("inspect device launch configuration: %w", err)
+// Register installs the model factory during the device main package's init.
+// vmctl owns the exported C ABI, handles, launch configuration and shutdown.
+func Register(factory device.Factory) error {
+	registration.Lock()
+	defer registration.Unlock()
+	if factory == nil || registration.factory != nil {
+		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "native device must register exactly one model factory"}
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
-		return nil, errors.New("device launch configuration must be an owner-only regular file")
-	}
-	data, err := os.ReadFile(path) // #nosec G304 -- QEMU supplies the daemon-created owner-only launch file; reading that selected file is this boundary's purpose.
-	if err != nil {
-		return nil, fmt.Errorf("read device launch configuration: %w", err)
-	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	var config transport.Config
-	if err := decoder.Decode(&config); err != nil {
-		return nil, fmt.Errorf("decode device launch configuration: %w", err)
-	}
-	var extra any
-	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
-		return nil, errors.Join(errors.New("trailing device launch configuration"), err)
-	}
-	link, err := transport.Open(config)
-	if err != nil {
-		return nil, err
-	}
-	model, err := factory(config.Port, link)
-	if err != nil {
-		return nil, errors.Join(err, link.Close())
-	}
-	return &Instance{Model: model, link: link}, nil
+	registration.factory = factory
+	return nil
 }
 
-func (i *Instance) Close() error { return i.link.Close() }
+func open(path string) (*devicecore.Instance, error) {
+	registration.RLock()
+	factory := registration.factory
+	registration.RUnlock()
+	if factory == nil {
+		return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "native device has no registered model factory"}
+	}
+	return devicecore.Open(path, factory)
+}
