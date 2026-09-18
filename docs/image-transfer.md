@@ -106,7 +106,7 @@ guest filesystem.
 
 ## OCI registries
 
-The same `.vmi` stream can be stored in a Docker-compatible OCI Distribution
+The same immutable image chain can be stored in a Docker-compatible OCI Distribution
 registry:
 
 ```sh
@@ -184,7 +184,10 @@ The first failure cancels queued siblings, closes active response bodies,
 removes incomplete files, and prevents local publication. Transfers do not
 retain partial progress between commands. Push verifies the complete local
 chain before preparing and uploading blobs; registries skip payloads already
-present by digest.
+present by digest. OCI blobs are encoded directly from the managed disks.
+Whole layers are checked against their recorded content digest during encoding;
+split layers are checked in logical order from the prepared blobs before upload.
+The emitted blobs and manifests retain the existing deterministic encoding.
 
 Routine Go tests inject a smaller chunk policy and keep their fixtures below
 1 MiB. The `oci-registry` L0 case boots a VM running the pinned official
@@ -196,13 +199,18 @@ asserts that the remote v3 object contains one logical layer and two physical
 blobs, then pulls it through the CLI and verifies the original image identity.
 
 Temporary files are owner-only beneath the selected state directory and are
-removed after success or failure. At peak, push or pull can retain the local
-`.vmi`, the uncompressed logical disks, and all compressed physical blobs at
-once. Reserve at least the sum of those three representations; for
-incompressible disks, three times the logical payload size plus filesystem and
-archive headroom is a practical conservative estimate. Sparse QCOW files can
-require additional space when a filesystem does not preserve holes in staged
-copies.
+removed after success or failure. Push retains the existing managed disks and
+prepared compressed OCI blobs. Pull stages compressed blobs and decoded sparse
+disks, then publishes the decoded chain directly. These transfers avoid
+compressing and unpacking an intermediate local `.vmi` archive. A legacy
+registry object already containing a VMI is downloaded and decoded once.
+
+Reserve space for all compressed blobs during push. During pull, reserve space
+for compressed blobs, extracted disks, and new immutable copies that may coexist
+until transfer cleanup. For incompressible data, this is approximately one
+payload of additional space for push, or up to three for pull including the
+newly installed images, plus filesystem and archive headroom. Sparse disk
+allocation and reuse of existing immutable artifacts can reduce these totals.
 
 New clients continue to pull legacy `vm.image/v1` registry objects and
 `vm.image/registry/v2` chain objects. Older clients cannot pull v3 objects. A

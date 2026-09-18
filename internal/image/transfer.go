@@ -50,6 +50,17 @@ type ArtifactImportRequest struct {
 	ExpectedArch string
 }
 
+// BundleImportRequest publishes an already decoded chain. The caller owns its
+// temporary files until ImportBundle returns.
+type BundleImportRequest struct {
+	Bundle       imageartifact.Bundle
+	SourceLabel  string
+	Tag          string
+	Replace      bool
+	ExpectedHash string
+	ExpectedArch string
+}
+
 func (s ImageService) Export(ctx context.Context, request ExportRequest) (result ExportResult, returnErr error) {
 	if s.Store == nil {
 		return ExportResult{}, invalidOperation("image store is unavailable")
@@ -133,6 +144,19 @@ func (s ImageService) ExportArtifact(ctx context.Context, target string, output 
 func (s ImageService) ResolveExport(ctx context.Context, target string) (domain.Image, error) {
 	image, _, err := s.resolveExportChain(ctx, target)
 	return image, err
+}
+
+// ResolveExportBundle resolves and verifies immutable artifacts once, allowing
+// registry transport to encode OCI blobs directly from the managed disks.
+func (s ImageService) ResolveExportBundle(ctx context.Context, target string) (imageartifact.Bundle, error) {
+	image, chain, err := s.resolveExportChain(ctx, target)
+	if err != nil {
+		return imageartifact.Bundle{}, err
+	}
+	return imageartifact.Bundle{
+		Image: image, Layers: chain,
+		Source: imageartifact.Source{Name: image.Tag, Version: image.Version, CreatedAt: image.CreatedAt.UTC(), BuildInput: image.BuildInput},
+	}, nil
 }
 
 func (s ImageService) resolveExportChain(ctx context.Context, target string) (domain.Image, []domain.Image, error) {
@@ -426,9 +450,8 @@ func (s ImageService) Import(ctx context.Context, request ImportRequest) (domain
 	return published, nil
 }
 
-// ImportArtifact verifies and publishes an already-open image envelope. It is
-// shared by local imports and registry pulls so temporary storage, identity,
-// metadata checks, and catalog publication have one owner.
+// ImportArtifact decodes a local image envelope and publishes it through the
+// same validation and publication path as an unpacked registry transfer.
 func (s ImageService) ImportArtifact(ctx context.Context, request ArtifactImportRequest) (_ domain.Image, returnErr error) {
 	if s.Store == nil {
 		return domain.Image{}, invalidOperation("image store is unavailable")
@@ -473,6 +496,29 @@ func (s ImageService) ImportArtifact(ctx context.Context, request ArtifactImport
 			Fields: []diagnostic.Field{{Label: "source", Value: request.SourceLabel}, {Label: "problem", Value: "artifact content could not be decoded"}},
 			Hint:   "obtain a complete artifact exported by a compatible vm version", Cause: err,
 		}
+	}
+	return s.ImportBundle(ctx, BundleImportRequest{
+		Bundle: bundle, SourceLabel: request.SourceLabel, Tag: request.Tag,
+		Replace: request.Replace, ExpectedHash: request.ExpectedHash, ExpectedArch: request.ExpectedArch,
+	})
+}
+
+// ImportBundle validates and publishes a decoded chain. Publication verifies
+// disk content again while copying into the immutable store; callers cannot
+// bypass content verification by supplying a predecoded bundle.
+func (s ImageService) ImportBundle(ctx context.Context, request BundleImportRequest) (domain.Image, error) {
+	if s.Store == nil {
+		return domain.Image{}, invalidOperation("image store is unavailable")
+	}
+	if err := ctx.Err(); err != nil {
+		return domain.Image{}, err
+	}
+	if _, err := s.Store.ListImages(ctx); err != nil {
+		return domain.Image{}, err
+	}
+	bundle := request.Bundle
+	if err := imageartifact.ValidateBundle(bundle); err != nil {
+		return domain.Image{}, importedLayerError(request.SourceLabel, err)
 	}
 	if err := s.validateImportedLayers(ctx, bundle.Layers); err != nil {
 		return domain.Image{}, importedLayerError(request.SourceLabel, err)
