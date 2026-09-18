@@ -25,12 +25,40 @@ type hostLinkSnapshot struct {
 	Flags    []string `json:"flags"`
 	LinkInfo struct {
 		Kind string `json:"info_kind"`
+		Data struct {
+			GroupForwardMask bridgeForwardMask `json:"group_fwd_mask"`
+		} `json:"info_data"`
 	} `json:"linkinfo"`
 	Addresses []struct {
 		Family string `json:"family"`
 		Local  string `json:"local"`
 		Scope  string `json:"scope"`
 	} `json:"addr_info"`
+}
+
+// iproute2 renders group_fwd_mask as a hexadecimal JSON string. Accept numeric
+// JSON too, keeping the value constrained to the kernel's 16-bit field.
+type bridgeForwardMask uint16
+
+func (m *bridgeForwardMask) UnmarshalJSON(data []byte) error {
+	if len(data) > 0 && data[0] == '"' {
+		var value string
+		if err := json.Unmarshal(data, &value); err != nil {
+			return fmt.Errorf("decode bridge group forwarding mask: %w", err)
+		}
+		mask, err := strconv.ParseUint(value, 0, 16)
+		if err != nil {
+			return fmt.Errorf("decode bridge group forwarding mask: %w", err)
+		}
+		*m = bridgeForwardMask(mask)
+		return nil
+	}
+	var mask uint16
+	if err := json.Unmarshal(data, &mask); err != nil {
+		return fmt.Errorf("decode bridge group forwarding mask: %w", err)
+	}
+	*m = bridgeForwardMask(mask)
+	return nil
 }
 
 type hostRouteSnapshot struct {
@@ -95,6 +123,8 @@ func (c *Live) ObserveHostNetworkLink(ctx context.Context, link HostNetworkLink)
 		observation.State, observation.Detail = HostNetworkLinkConflict, "bridge name is occupied by an incompatible or unowned interface"
 	case len(observation.UnexpectedMembers) != 0:
 		observation.State, observation.Detail = HostNetworkLinkConflict, "bridge has unexpected members: "+strings.Join(observation.UnexpectedMembers, ", ")
+	case bridgeExists && uint16(bridge.LinkInfo.Data.GroupForwardMask) != link.GroupForwardMask:
+		observation.State, observation.Detail = HostNetworkLinkPartial, "bridge group forwarding mask differs from the network options"
 	case bridgeExists && target.Master == link.Bridge && export.Master == link.Bridge:
 		observation.State = HostNetworkLinkReady
 	case !bridgeExists && target.Master == "" && export.Master == "":
@@ -142,6 +172,9 @@ func (c *Live) EnsureHostNetworkLink(ctx context.Context, link HostNetworkLink) 
 		}); err != nil {
 			return &HostNetworkLinkError{Operation: description, Link: link.Bridge, Cause: err}
 		}
+	}
+	if err := run("configure host network link forwarding", "link", "set", "dev", link.Bridge, "type", "bridge", "group_fwd_mask", strconv.Itoa(int(link.GroupForwardMask))); err != nil {
+		return err
 	}
 	if err := run("configure host network link bridge", "link", "set", "dev", link.Bridge, "mtu", strconv.Itoa(link.MTU), "up"); err != nil {
 		return err

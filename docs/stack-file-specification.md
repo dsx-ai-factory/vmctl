@@ -62,6 +62,8 @@ volumes:
 networks:
   admin:
     mtu: 1500
+    options:
+      forward-lldp: true
     link:
       interface: admin-uplink
   fabric:
@@ -213,6 +215,8 @@ Each `networks` key is the local name used by VM NICs.
 | --- | --- | --- | --- | --- |
 | `name` | string | for external networks | local map key | Actual managed-network name. It permits a local alias for an external network. |
 | `mtu` | integer | no | `1500` for owned networks | Owned-network MTU, from 576 through 65535. |
+| `options` | mapping | no | all options disabled | Owned-network options, supported in formats 0.1–0.4. Rejected with `external: true`, including an empty mapping. Unknown options are rejected. |
+| `options.forward-lldp` | boolean | no | `false` | Forward LLDP frames destined to `01:80:c2:00:00:0e` on the network bridge and any managed host-link bridge. |
 | `external` | boolean | no | `false` | When true, use an existing managed network and never create or delete it. |
 | `link` | mapping | no; 0.3 and 0.4 only | no link | Connect this owned network to one existing Ethernet interface in the current network namespace. Rejected with `external: true`. |
 | `link.interface` | string | yes when `link` is present | none | Existing Linux interface name of 1–15 characters. |
@@ -222,6 +226,15 @@ resource. Targets must satisfy the [managed network-link contract](network-links
 they are up, unnumbered Ethernet endpoints at the network MTU with no foreign
 master. Interface names cannot be repeated across the stack because that would
 merge independent L2 domains.
+
+Network options persist with the owned network. Changing the effective value
+of `options.forward-lldp`, including removing it when it was enabled, requires
+`stack down` before the network can be recreated. Omitting `options`, using an
+empty mapping, and setting `forward-lldp: false` are equivalent for owned
+networks. Normalized output renders an explicitly declared options mapping
+with `forward-lldp: true` or `forward-lldp: false`. Existing stack files need no
+migration, and existing networks keep forwarding disabled. External references
+retain the existing network's options without configuring them.
 
 `stack up` creates missing owned networks, converges every declared link, and
 only then creates or starts machines. Link intent is immutable after the owned

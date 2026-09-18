@@ -75,8 +75,9 @@ type NetworkServiceConfig struct {
 }
 
 type CreateNetworkRequest struct {
-	Name string
-	MTU  int
+	Name    string
+	MTU     int
+	Options domain.NetworkOptions
 }
 
 type ListNetworksRequest struct{}
@@ -213,7 +214,7 @@ func (s networkApplication) create(ctx context.Context, request CreateNetworkReq
 	}
 	opCtx, cancel := context.WithTimeout(ctx, s.config.VMDConfig.NetworkOperationTimeout)
 	defer cancel()
-	created, err := s.config.CreateResolved(opCtx, network.CreationRequest{Name: request.Name, MTU: request.MTU})
+	created, err := s.config.CreateResolved(opCtx, network.CreationRequest{Name: request.Name, MTU: request.MTU, Options: request.Options})
 	return NetworkResponse{Network: created}, err
 }
 

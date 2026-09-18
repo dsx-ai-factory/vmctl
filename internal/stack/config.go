@@ -49,10 +49,22 @@ type ImageBuildDefinition struct {
 }
 
 type NetworkConfig struct {
-	Name     string             `yaml:"name,omitempty"`
-	MTU      int                `yaml:"mtu,omitempty"`
-	External bool               `yaml:"external,omitempty"`
-	Link     *NetworkLinkConfig `yaml:"link,omitempty"`
+	Name     string                `yaml:"name,omitempty"`
+	MTU      int                   `yaml:"mtu,omitempty"`
+	External bool                  `yaml:"external,omitempty"`
+	Link     *NetworkLinkConfig    `yaml:"link,omitempty"`
+	Options  *NetworkOptionsConfig `yaml:"options,omitempty"`
+}
+
+type NetworkOptionsConfig struct {
+	ForwardLLDP bool `yaml:"forward-lldp"`
+}
+
+func (n NetworkConfig) networkOptions() domain.NetworkOptions {
+	if n.Options == nil {
+		return domain.NetworkOptions{}
+	}
+	return domain.NetworkOptions{ForwardLLDP: n.Options.ForwardLLDP}
 }
 
 type NetworkLinkConfig struct {

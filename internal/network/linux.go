@@ -646,7 +646,9 @@ func networkProcessIdentityConflict(network domain.Network, observedPID int, rea
 }
 
 func (m *namespaceRuntime) ensureBridge(ctx context.Context, anchor int, network domain.Network) error {
-	return m.ipClient().EnsureBridge(ctx, anchor, toolip.Bridge{Name: network.Bridge, MTU: network.MTU})
+	return m.ipClient().EnsureBridge(ctx, anchor, toolip.Bridge{
+		Name: network.Bridge, MTU: network.MTU, GroupForwardMask: groupForwardMask(network.Options),
+	})
 }
 
 func (m *AttachmentService) prepareTap(ctx context.Context, anchor int, network domain.Network, tap string) error {

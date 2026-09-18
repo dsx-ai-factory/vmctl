@@ -56,8 +56,9 @@ func (e *NamespaceError) Error() string {
 func (e *NamespaceError) Unwrap() error { return e.Cause }
 
 type Bridge struct {
-	Name string
-	MTU  int
+	Name             string
+	MTU              int
+	GroupForwardMask uint16
 }
 
 type Tap struct {
@@ -143,6 +144,7 @@ type HostNetworkLink struct {
 	ExportInterface   string
 	ExportAlias       string
 	MTU               int
+	GroupForwardMask  uint16
 }
 
 type HostNetworkLinkState string

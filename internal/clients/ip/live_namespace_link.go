@@ -11,6 +11,7 @@ import (
 	"strconv"
 
 	"github.com/nvidia-dev/vmctl/internal/action"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/subprocess"
 )
 
@@ -19,9 +20,16 @@ func (c *Live) EnsureBridge(ctx context.Context, pid int, bridge Bridge) error {
 if ! ip link show dev "$1" >/dev/null 2>&1; then
     ip link add "$1" type bridge
 fi
+ip link set dev "$1" type bridge group_fwd_mask "$3"
 ip link set dev "$1" mtu "$2" up
 `
-	return c.inNamespace(ctx, pid, "configure network bridge", "sh", "-eu", "-c", script, "sh", bridge.Name, strconv.Itoa(bridge.MTU))
+	if err := c.inNamespace(ctx, pid, "configure network bridge", "sh", "-eu", "-c", script, "sh", bridge.Name, strconv.Itoa(bridge.MTU), strconv.Itoa(int(bridge.GroupForwardMask))); err != nil {
+		return &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "network bridge could not be configured",
+			Fields: []diagnostic.Field{{Label: "bridge", Value: bridge.Name}}, Cause: err,
+		}
+	}
+	return nil
 }
 
 func (c *Live) DeleteBridge(ctx context.Context, pid int, name string) error {

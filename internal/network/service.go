@@ -47,6 +47,7 @@ type CreationRequest struct {
 	Name      string
 	Bridge    string
 	MTU       int
+	Options   domain.NetworkOptions
 	Stack     string
 	CreatedAt time.Time
 }
@@ -95,7 +96,8 @@ func (s NetworkService) Create(ctx context.Context, request CreationRequest) (do
 	}
 	network := domain.Network{
 		ID: id, Name: request.Name, Bridge: bridge, MTU: request.MTU,
-		Stack: request.Stack, CreatedAt: createdAt,
+		Options: request.Options,
+		Stack:   request.Stack, CreatedAt: createdAt,
 	}
 	if err := s.Store.AddNetwork(ctx, network); err != nil {
 		return domain.Network{}, err
