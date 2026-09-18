@@ -165,5 +165,10 @@ The [SimX experiment](simx/README.md) prepares standalone ECPF or paired
 host/DPU configuration and probes native mlx5 inventory. Runtime integration
 and functional SimX compatibility remain unverified.
 
+Both [zero-trust and trusted-host flavor YAMLs](flavors/README.md) are included
+under `flavors/`. NICo continues to select its generated zero-trust flavor.
+Trusted-host provisioning remains experimental; the
+[investigation](trusted-host-investigation.md) records the remaining requirements.
+
 This disposable lab contains known credentials and signing material.
 Do not expose it to untrusted networks or publish its images to an untrusted registry.
