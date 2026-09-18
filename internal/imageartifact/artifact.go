@@ -15,6 +15,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"time"
 
@@ -96,6 +97,28 @@ type Bundle struct {
 	Image  domain.Image
 	Source Source
 	Layers []domain.Image
+}
+
+// ValidateBundle applies portable metadata validation to an unpacked bundle.
+// It does not read disk contents; extraction and publication own that check.
+func ValidateBundle(bundle Bundle) error {
+	layers, err := DescribeLayers(bundle.Layers)
+	if err != nil {
+		return err
+	}
+	calculated, err := Hash(bundle.Image)
+	if err != nil {
+		return err
+	}
+	if calculated != bundle.Image.Hash {
+		return fmt.Errorf("selected image identity hash is %s; expected %s", calculated, bundle.Image.Hash)
+	}
+	if !reflect.DeepEqual(bundle.Image.BuildInput, bundle.Source.BuildInput) {
+		return fmt.Errorf("selected image build inputs do not match source provenance")
+	}
+	return validateBundleManifest(BundleManifest{
+		Schema: Schema, TopHash: bundle.Image.Hash, Source: bundle.Source, Layers: layers,
+	})
 }
 
 type identity struct {
@@ -351,6 +374,16 @@ func Write(output io.Writer, image domain.Image, supplied ...[]domain.Image) (re
 // chain manifest travels separately in the OCI config, allowing registries to
 // de-duplicate and transfer QCOW layers independently.
 func WriteLayer(output io.Writer, image domain.Image) (returnErr error) {
+	return writeLayer(output, image, false)
+}
+
+// WriteVerifiedLayer verifies the bytes as they enter the archive, avoiding a
+// second disk read or an intermediate VMI when publishing immutable images.
+func WriteVerifiedLayer(output io.Writer, image domain.Image) error {
+	return writeLayer(output, image, true)
+}
+
+func writeLayer(output io.Writer, image domain.Image, verify bool) (returnErr error) {
 	file, err := os.Open(image.DiskPath)
 	if err != nil {
 		return fmt.Errorf("open image layer %q: %w", image.Hash, err)
@@ -376,8 +409,19 @@ func WriteLayer(output io.Writer, image domain.Image) (returnErr error) {
 			returnErr = errors.Join(returnErr, gz.Close())
 		}
 	}()
-	if err := writeEntry(tw, layerName(image), info.Size(), file); err != nil {
+	var input io.Reader = file
+	hasher := sha256.New()
+	if verify {
+		input = io.TeeReader(file, hasher)
+	}
+	if err := writeEntry(tw, layerName(image), info.Size(), input); err != nil {
 		return err
+	}
+	if verify {
+		digest := "sha256:" + hex.EncodeToString(hasher.Sum(nil))
+		if digest != image.ContentDigest {
+			return fmt.Errorf("image layer digest is %s; expected %s", digest, image.ContentDigest)
+		}
 	}
 	if err := tw.Close(); err != nil {
 		return fmt.Errorf("finish image layer archive: %w", err)
