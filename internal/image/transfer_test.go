@@ -19,6 +19,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/clients/qemuimg"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/imageartifact"
 	"github.com/nvidia-dev/vmctl/internal/state"
 )
 
@@ -187,7 +188,7 @@ func TestImageServiceExportsFlattenedSingleLayer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Streamed || result.Image.Hash == source.Hash || result.Image.ParentHash != "" || result.Image.IdentityVersion != 4 {
+	if result.Streamed || result.Image.Hash == source.Hash || result.Image.ParentHash != "" || result.Image.IdentityVersion != imageartifact.IdentityVersion {
 		t.Fatalf("flattened export result = %#v", result)
 	}
 	if len(disks.converts) != 1 || disks.converts[0].Source != source.DiskPath || disks.converts[0].Format != "qcow2" || !disks.converts[0].Sparse {

@@ -5,8 +5,6 @@ package ociregistry
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,6 +25,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/google/go-containerregistry/pkg/v1/types"
 	"github.com/nvidia-dev/vmctl/internal/buildinput"
+	"github.com/nvidia-dev/vmctl/internal/contentdigest"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/imageartifact"
 	"github.com/nvidia-dev/vmctl/internal/sparsefile"
@@ -446,7 +445,14 @@ func reconstructLogicalLayer(ctx context.Context, layer imageartifact.Layer, chu
 	if err != nil {
 		return domain.Image{}, fmt.Errorf("create reconstructed image layer: %w", err)
 	}
-	hasher := sha256.New()
+	algorithm, err := contentdigest.Algorithm(layer.Disk.ContentDigest)
+	if err != nil {
+		return domain.Image{}, errors.Join(err, output.Close())
+	}
+	hasher, err := contentdigest.New(algorithm, layer.Disk.SizeBytes)
+	if err != nil {
+		return domain.Image{}, errors.Join(err, output.Close())
+	}
 	sparseOutput := sparsefile.NewWriter(output)
 	written := int64(0)
 	for index, blob := range blobs {
@@ -478,7 +484,10 @@ func reconstructLogicalLayer(ctx context.Context, layer imageartifact.Layer, chu
 	if written != layer.Disk.SizeBytes {
 		return domain.Image{}, fmt.Errorf("reconstructed image layer is %d bytes; expected %d", written, layer.Disk.SizeBytes)
 	}
-	digest := "sha256:" + hex.EncodeToString(hasher.Sum(nil))
+	digest, err := hasher.Sum()
+	if err != nil {
+		return domain.Image{}, err
+	}
 	if digest != layer.Disk.ContentDigest {
 		return domain.Image{}, fmt.Errorf("reconstructed image layer digest is %s; expected %s", digest, layer.Disk.ContentDigest)
 	}

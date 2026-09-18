@@ -5,8 +5,6 @@ package image
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -16,7 +14,7 @@ import (
 
 	"github.com/nvidia-dev/vmctl/internal/action"
 	"github.com/nvidia-dev/vmctl/internal/clients/qemuimg"
-	"github.com/nvidia-dev/vmctl/internal/contextio"
+	"github.com/nvidia-dev/vmctl/internal/contentdigest"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/imageartifact"
@@ -325,28 +323,8 @@ func (s ImageService) inspectLocalExportChain(ctx context.Context, chain []domai
 	return top, nil
 }
 
-func digestExportDisk(ctx context.Context, path string) (_ int64, _ string, returnErr error) {
-	file, err := os.Open(path) // #nosec G304 -- path is the private flattened-export artifact created by vm
-	if err != nil {
-		return 0, "", err
-	}
-	defer func() { returnErr = errors.Join(returnErr, file.Close()) }()
-	info, err := file.Stat()
-	if err != nil {
-		return 0, "", err
-	}
-	if !info.Mode().IsRegular() {
-		return 0, "", errors.New("flattened disk is not a regular file")
-	}
-	hasher := sha256.New()
-	written, err := contextio.Copy(ctx, hasher, file)
-	if err != nil {
-		return 0, "", err
-	}
-	if written != info.Size() {
-		return 0, "", fmt.Errorf("flattened disk size is %d; expected %d", written, info.Size())
-	}
-	return written, "sha256:" + hex.EncodeToString(hasher.Sum(nil)), nil
+func digestExportDisk(ctx context.Context, path string) (int64, string, error) {
+	return contentdigest.File(ctx, path, contentdigest.Nonzero)
 }
 
 func (s ImageService) cleanupFlattenedExport(ctx context.Context, path string) error {

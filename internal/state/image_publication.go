@@ -5,9 +5,7 @@ package state
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/nvidia-dev/vmctl/internal/action"
+	"github.com/nvidia-dev/vmctl/internal/contentdigest"
 	"github.com/nvidia-dev/vmctl/internal/contextio"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
@@ -59,6 +58,17 @@ func (s *Store) publishImage(ctx context.Context, image domain.Image, replace *b
 	if !info.Mode().IsRegular() {
 		return domain.Image{}, builtArtifactError(image.DiskPath, "expected a regular file", nil)
 	}
+	if image.IdentityVersion == 0 {
+		image.IdentityVersion = imageartifact.IdentityVersion
+	}
+	algorithm, err := imageartifact.ContentAlgorithm(image.IdentityVersion)
+	if err != nil {
+		return domain.Image{}, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "image identity version is unsupported", Fields: []diagnostic.Field{{Label: "identity version", Value: fmt.Sprint(image.IdentityVersion)}}, Cause: err}
+	}
+	hasher, err := contentdigest.New(algorithm, info.Size())
+	if err != nil {
+		return domain.Image{}, builtArtifactError(image.DiskPath, "cannot be hashed", err)
+	}
 	imageStorage := filepath.Join(s.dir, "images")
 	if err := action.Do(ctx, "create image storage directory", func() error {
 		return os.MkdirAll(imageStorage, 0o700)
@@ -101,7 +111,6 @@ func (s *Store) publishImage(ctx context.Context, image domain.Image, replace *b
 	if err != nil {
 		return domain.Image{}, fmt.Errorf("create immutable image artifact: %w", err)
 	}
-	hasher := sha256.New()
 	sparseDestination := sparsefile.NewWriter(destination)
 	written, copyErr := contextio.Copy(ctx, io.MultiWriter(sparseDestination, hasher), source)
 	if copyErr == nil {
@@ -125,11 +134,11 @@ func (s *Store) publishImage(ctx context.Context, image domain.Image, replace *b
 		return domain.Image{}, fmt.Errorf("publish immutable image artifact: %w", copyErr)
 	}
 	image.SizeBytes = written
-	image.ContentDigest = "sha256:" + hex.EncodeToString(hasher.Sum(nil))
-	if image.IdentityVersion == 0 {
-		image.IdentityVersion = imageartifact.IdentityVersion
+	image.ContentDigest, err = hasher.Sum()
+	if err != nil {
+		return domain.Image{}, fmt.Errorf("verify published image content: %w", err)
 	}
-	if image.IdentityVersion == imageartifact.IdentityVersion || image.IdentityVersion == imageartifact.LayeredIdentityVersion || image.IdentityVersion == imageartifact.LegacyIdentityVersion {
+	if image.IdentityVersion == imageartifact.IdentityVersion || image.IdentityVersion == imageartifact.CPUModelIdentityVersion || image.IdentityVersion == imageartifact.LayeredIdentityVersion || image.IdentityVersion == imageartifact.LegacyIdentityVersion {
 		calculated, hashErr := imageartifact.Hash(image)
 		if hashErr != nil {
 			return domain.Image{}, hashErr
@@ -224,21 +233,14 @@ func (s *Store) addImageArtifact(ctx context.Context, image domain.Image) error 
 }
 
 func verifyDiskFile(ctx context.Context, path string, expectedSize int64, expectedDigest string) error {
-	file, err := os.Open(path) // #nosec G304 -- path is the managed disk path being verified against stored size and digest metadata
+	algorithm, err := contentdigest.Algorithm(expectedDigest)
 	if err != nil {
 		return err
 	}
-	hasher := sha256.New()
-	size, err := contextio.Copy(ctx, hasher, file)
-	if closeErr := file.Close(); err == nil {
-		err = closeErr
-	} else if closeErr != nil {
-		err = errors.Join(err, closeErr)
-	}
+	size, digest, err := contentdigest.File(ctx, path, algorithm)
 	if err != nil {
 		return err
 	}
-	digest := "sha256:" + hex.EncodeToString(hasher.Sum(nil))
 	if size != expectedSize || digest != expectedDigest {
 		return fmt.Errorf("disk content is %d bytes with digest %s", size, digest)
 	}
@@ -262,21 +264,17 @@ func (s *Store) VerifyImageContext(ctx context.Context, image domain.Image) erro
 		}
 		return nil
 	}
-	file, err := os.Open(image.DiskPath)
-	if err != nil {
-		return imageArtifactUnavailable(image, "managed image artifact is unavailable", "rebuild the image or recreate this version", err)
-	}
-	hasher := sha256.New()
-	size, err := contextio.Copy(ctx, hasher, file)
-	if closeErr := file.Close(); err == nil {
-		err = closeErr
-	} else if closeErr != nil {
-		err = errors.Join(err, closeErr)
-	}
+	algorithm, err := contentdigest.Algorithm(image.ContentDigest)
 	if err != nil {
 		return imageArtifactUnavailable(image, "managed image artifact could not be verified", "rebuild the image or recreate this version", err)
 	}
-	digest := "sha256:" + hex.EncodeToString(hasher.Sum(nil))
+	size, digest, err := contentdigest.File(ctx, image.DiskPath, algorithm)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) {
+			return imageArtifactUnavailable(image, "managed image artifact is unavailable", "rebuild the image or recreate this version", err)
+		}
+		return imageArtifactUnavailable(image, "managed image artifact could not be verified", "rebuild the image or recreate this version", err)
+	}
 	if size != image.SizeBytes || digest != image.ContentDigest {
 		return &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "managed image artifact failed integrity verification", Fields: []diagnostic.Field{{Label: "image", Value: image.Tag}, {Label: "version", Value: fmt.Sprint(image.Version)}, {Label: "hash", Value: image.Hash}, {Label: "expected path", Value: image.DiskPath}, {Label: "expected size", Value: fmt.Sprint(image.SizeBytes)}, {Label: "observed size", Value: fmt.Sprint(size)}, {Label: "expected digest", Value: image.ContentDigest}, {Label: "observed digest", Value: digest}}, Hint: "rebuild the image or recreate this version"}
 	}

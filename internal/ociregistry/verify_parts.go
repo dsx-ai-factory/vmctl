@@ -5,12 +5,11 @@ package ociregistry
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 
+	"github.com/nvidia-dev/vmctl/internal/contentdigest"
 	"github.com/nvidia-dev/vmctl/internal/imageartifact"
 	"golang.org/x/sync/errgroup"
 )
@@ -43,7 +42,14 @@ func verifyPreparedParts(ctx context.Context, plans []physicalLayerPlan) error {
 func verifyLayerParts(ctx context.Context, parts []physicalLayerPlan) error {
 	artifact := parts[0].artifact
 	layer := imageartifact.Layer{Hash: artifact.Hash}
-	hasher := sha256.New()
+	algorithm, err := contentdigest.Algorithm(artifact.ContentDigest)
+	if err != nil {
+		return err
+	}
+	hasher, err := contentdigest.New(algorithm, artifact.SizeBytes)
+	if err != nil {
+		return err
+	}
 	for _, part := range parts {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -57,7 +63,10 @@ func verifyLayerParts(ctx context.Context, parts []physicalLayerPlan) error {
 			return fmt.Errorf("verify prepared image layer %q part %d: %w", artifact.Hash, part.part, err)
 		}
 	}
-	digest := "sha256:" + hex.EncodeToString(hasher.Sum(nil))
+	digest, err := hasher.Sum()
+	if err != nil {
+		return err
+	}
 	if digest != artifact.ContentDigest {
 		return fmt.Errorf("prepared image layer digest is %s; expected %s", digest, artifact.ContentDigest)
 	}

@@ -120,7 +120,7 @@ func TestReconstructLogicalLayerPreservesSparseAllocation(t *testing.T) {
 		DiskPath: diskPath, Format: "qcow2", Arch: "x86_64",
 		SizeBytes: logicalSize, VirtualSizeBytes: 8 << 30,
 		ContentDigest: fmt.Sprintf("sha256:%x", digest), Managed: true,
-		IdentityVersion: imageartifact.IdentityVersion,
+		IdentityVersion: imageartifact.CPUModelIdentityVersion,
 	}
 	var err error
 	image.Hash, err = imageartifact.Hash(image)
@@ -332,7 +332,7 @@ func writePayloadVMI(t *testing.T, payload []byte) (string, domain.Image) {
 		Tag: "test/image", Version: 1, CreatedAt: time.Unix(1, 0).UTC(),
 		DiskPath: diskPath, Format: "raw", Arch: "x86_64", SizeBytes: int64(len(payload)),
 		ContentDigest: fmt.Sprintf("sha256:%x", digest), Managed: true,
-		IdentityVersion: imageartifact.IdentityVersion,
+		IdentityVersion: imageartifact.CPUModelIdentityVersion,
 	}
 	var err error
 	image.Hash, err = imageartifact.Hash(image)
@@ -372,7 +372,7 @@ func writeMixedVMI(t *testing.T, sizes []int64) (string, []domain.Image) {
 			DiskPath: diskPath, Format: "qcow2", Arch: "x86_64",
 			VirtualSizeBytes: int64(index+1) << 30, SizeBytes: size,
 			ContentDigest: fmt.Sprintf("sha256:%x", digest), Managed: true,
-			IdentityVersion: imageartifact.IdentityVersion,
+			IdentityVersion: imageartifact.CPUModelIdentityVersion,
 		}
 		if index > 0 {
 			chain[index].ParentHash = chain[index-1].Hash

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -20,13 +21,21 @@ import (
 )
 
 func TestStartClassifiesImageValidationTimeoutAndLeavesStateAvailable(t *testing.T) {
-	if _, err := os.Stat("/dev/zero"); err != nil {
-		t.Skipf("infinite test stream is unavailable: %v", err)
+	path := filepath.Join(t.TempDir(), "large-content")
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Truncate(4 << 30); err != nil {
+		t.Fatal(errors.Join(err, file.Close()))
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
 	}
 	store := state.MustNew(t.TempDir())
 	image := domain.Image{
-		ID: "image-id", Tag: "large-layer", Hash: "sha256:image", DiskPath: "/dev/zero",
-		Managed: true, SizeBytes: 1, ContentDigest: "sha256:unreachable", CreatedAt: time.Now().UTC(),
+		ID: "image-id", Tag: "large-layer", Hash: "sha256:image", DiskPath: path,
+		Managed: true, SizeBytes: 4 << 30, ContentDigest: "sha256:" + strings.Repeat("0", 64), CreatedAt: time.Now().UTC(),
 	}
 	if err := store.AddImage(t.Context(), image); err != nil {
 		t.Fatal(err)
@@ -41,7 +50,7 @@ func TestStartClassifiesImageValidationTimeoutAndLeavesStateAvailable(t *testing
 	config := vmdconfig.Default()
 	config.ImageValidationTimeout = 20 * time.Millisecond
 	service := NewMachineService(store, nil, nil, nil, config)
-	_, err := service.Start(t.Context(), machine.ID)
+	_, err = service.Start(t.Context(), machine.ID)
 	if !diagnostic.IsCode(err, diagnostic.CodeTimeout) || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Start() error = %v, want classified image-validation timeout", err)
 	}

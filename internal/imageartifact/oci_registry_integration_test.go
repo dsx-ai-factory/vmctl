@@ -182,7 +182,7 @@ func testVMI(t *testing.T) ([]byte, string) {
 		Tag: "registry-fixture", Version: 1, DiskPath: diskPath, Format: "raw",
 		Arch: "x86_64", CPUs: 1, MemoryMiB: 128, SizeBytes: int64(len(payload)),
 		ContentDigest: digest(payload), Managed: true,
-		IdentityVersion: imageartifact.IdentityVersion, CreatedAt: time.Unix(0, 0).UTC(),
+		IdentityVersion: imageartifact.CPUModelIdentityVersion, CreatedAt: time.Unix(0, 0).UTC(),
 	}
 	var err error
 	image.Hash, err = imageartifact.Hash(image)

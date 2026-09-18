@@ -41,7 +41,7 @@ func currentFormats() supportedFormats {
 			ociregistry.RegistryV2ArtifactSchema,
 			ociregistry.ArtifactSchema,
 		},
-		ImageIdentity: []int{imageartifact.LegacyIdentityVersion, imageartifact.LayeredIdentityVersion, imageartifact.IdentityVersion},
+		ImageIdentity: []int{imageartifact.LegacyIdentityVersion, imageartifact.LayeredIdentityVersion, imageartifact.CPUModelIdentityVersion, imageartifact.IdentityVersion},
 		NetworkPairToken: []string{
 			strings.TrimSuffix(pairing.OfferPrefix, ":"),
 			strings.TrimSuffix(pairing.ResponsePrefix, ":"),

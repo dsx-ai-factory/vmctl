@@ -37,7 +37,7 @@ known before streaming begins.
 
 ## Identity and versions
 
-New artifacts use identity version 4. Their SHA-256 identity covers the disk
+New artifacts use identity version 5. Their SHA-256 identity covers the disk
 content digest, parent hash, QCOW virtual size, disk format, architecture, CPU
 model, CPU and memory defaults, network-boot behavior, SSH user, probe
 registration, and the identity version. It excludes image names, local version
@@ -50,8 +50,47 @@ resolved when they are created.
 
 Existing identity-version-1 hashes remain local migration records. Existing
 identity-version-2 artifacts retain their hashes and are transferable roots.
-Version-3 and version-4 artifacts may be roots or QCOW children. See
+Version-3, version-4, and version-5 artifacts may be roots or QCOW children.
+A version-5 child may retain a version-2, version-3, or version-4 parent.
+Existing artifacts and cached builds keep their hashes and content digests;
+there is no automatic disk rewrite. See
 [image-layering.md](image-layering.md) for the build and retention contract.
+
+### Disk content digest
+
+New version-5 artifacts use `sha256-nz64k-v1:<hex>` for their disk content
+rather than the legacy whole-file `sha256:<hex>`. This digest excludes all-zero
+64 KiB logical blocks from hashing. It authenticates the file length and the
+positions of nonzero blocks, so moving data or truncating a zero tail changes
+the digest. Allocated zero bytes and filesystem holes are equivalent.
+
+The exact representation hashed by SHA-256 is the concatenation of:
+
+1. The ASCII bytes `vm.image.content/sha256-nz64k/v1` followed by one NUL byte.
+2. The logical file size and block size (65536), each an unsigned 64-bit
+   big-endian integer.
+3. For every block containing any nonzero byte, in ascending order: its
+   zero-based block index as an unsigned 64-bit big-endian integer, followed
+   by the 32 raw bytes of SHA-256 of that block. The final partial block uses
+   only its actual bytes, without padding.
+
+The stored value is the algorithm label, a colon, and the lowercase hexadecimal
+SHA-256 result. Verification uses filesystem data/hole extents when available
+and falls back to reading the logical stream when extent queries are unsupported.
+Import and publication compute the same representation while streaming bytes.
+This hashes the QCOW file bytes, including its metadata; it does not interpret
+guest free space or canonicalize different QCOW layouts.
+
+Identity versions 1–4 continue to use their original whole-file SHA-256 digest.
+OCI descriptors, OCI DiffIDs, and image-builder download checksums also remain
+standard SHA-256. The outer image identity remains `sha256:<hex>` and includes
+the versioned content digest.
+
+State migration 40 permits identity version 5 and preserves all existing
+artifact hashes, disk paths, and references. The normal migration backup is
+created before upgrading existing state. Older executables cannot open the
+upgraded state or import version-5 artifacts; update receivers before sharing
+newly built images. Existing version-2–4 artifacts remain transferable.
 
 ## Artifact envelope
 
