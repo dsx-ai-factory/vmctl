@@ -70,7 +70,7 @@ func BenchmarkRegistryPreparation(b *testing.B) {
 			image := domain.Image{DiskPath: path, Format: "raw", Arch: "x86_64", CPUs: 2, MemoryMiB: 2048,
 				Tag: "benchmark/source", Version: 1, CreatedAt: time.Unix(0, 0).UTC(),
 				SizeBytes: fixture.size, VirtualSizeBytes: fixture.size, ContentDigest: fmt.Sprintf("sha256:%x", hasher.Sum(nil)),
-				IdentityVersion: imageartifact.IdentityVersion}
+				IdentityVersion: imageartifact.CPUModelIdentityVersion}
 			image.Hash, err = imageartifact.Hash(image)
 			if err != nil {
 				b.Fatal(err)
