@@ -257,6 +257,12 @@ func (s *Store) NetworkLink(ctx context.Context, networkID string) (domain.Netwo
 
 func (s *Store) AddNetworkLink(ctx context.Context, link domain.NetworkLink) error {
 	return s.write(ctx, "add network link state", func(conn *sql.Conn) error {
+		if err := rejectStackNetworkChange(ctx, conn, link.NetworkID); err != nil {
+			return err
+		}
+		if err := rejectStackTeardown(ctx, conn, link.OwnerStack); err != nil {
+			return err
+		}
 		if err := insertNetworkLink(ctx, conn, link); err != nil {
 			return fmt.Errorf("add network link: %w", err)
 		}
@@ -391,6 +397,9 @@ ORDER BY p.created_at, p.id LIMIT 1`, network.ID, network.ID).Scan(&pairID)
 				if export.NetworkID == network.ID && (export.DesiredState == domain.ExportVisible || export.OperationState == domain.ExportApplying) {
 					return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network cannot be deleted while it is exported", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}}, Hint: fmt.Sprintf("run 'sudo vm --state-dir %q network unexport %s' first, then retry destruction", s.dir, network.Name), Cause: ErrNetworkInUse}
 				}
+			}
+			if err := recordStackNetworkCleanup(ctx, conn, network); err != nil {
+				return err
 			}
 			if _, err := conn.ExecContext(ctx, `DELETE FROM networks WHERE id = ?`, network.ID); err != nil {
 				return fmt.Errorf("remove network %q: %w", network.Name, err)

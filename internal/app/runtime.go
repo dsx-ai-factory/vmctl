@@ -283,7 +283,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		})
 		deviceService := &device.Service{Store: store, Build: godevice.Build}
 		stackResourceService := vmstack.NewStackService(store, stackRuntime)
-		stackResourceService.RemoveDevices = deviceService.RemoveStack
+		stackResourceService.RemoveDevice = deviceService.Remove
 		stacks := NewStackService(StackServiceConfig{
 			Devices:                   deviceService,
 			VMDConfig:                 config,

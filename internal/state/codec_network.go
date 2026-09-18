@@ -40,6 +40,9 @@ FROM networks ORDER BY created_at, id`)
 }
 
 func insertNetwork(ctx context.Context, r sqlRunner, network domain.Network) error {
+	if err := rejectStackNetworkCreation(ctx, r, network); err != nil {
+		return err
+	}
 	_, err := r.ExecContext(ctx, `INSERT INTO networks
 	(id, name, bridge, mtu, namespace_pid, namespace_process_start_time, namespace_host_boot_id, created_at, stack) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, network.ID,
 		network.Name, network.Bridge, network.MTU, network.NamespacePID, network.NamespaceProcessStartTime,

@@ -22,9 +22,17 @@ import (
 // Up validates the resolved stack inputs, creates missing networks and
 // machines in dependency order, starts stopped machines, and performs any
 // requested readiness waits.
-func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, request UpRequest) (Result, error) {
+func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, request UpRequest) (_ Result, returnErr error) {
 	if s.Store == nil {
 		return Result{}, invalidStackOperation("stack store is unavailable")
+	}
+	release, err := s.Store.ClaimStackOperation(ctx, config.Name)
+	if err != nil {
+		return Result{}, err
+	}
+	defer func() { returnErr = errors.Join(returnErr, release()) }()
+	if err := s.Store.CheckStackActive(ctx, config.Name); err != nil {
+		return Result{}, err
 	}
 	if !targets.valid || targets.stackName != config.Name || request.Config.Name != config.Name {
 		return Result{}, invalidStackOperation("resolved stack targets do not match the request")

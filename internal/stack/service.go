@@ -36,6 +36,15 @@ type Store interface {
 	ListNetworkLinks(context.Context) ([]domain.NetworkLink, error)
 	NetworkLink(context.Context, string) (domain.NetworkLink, error)
 	ListNetworkPairs(context.Context) ([]domain.NetworkPair, error)
+	ListDevices(context.Context) ([]domain.VirtualDevice, error)
+	ClaimStackOperation(context.Context, string) (func() error, error)
+	CheckStackActive(context.Context, string) error
+	StackTeardown(context.Context, string) (domain.StackTeardown, error)
+	ListStackTeardowns(context.Context) ([]domain.StackTeardown, error)
+	BeginStackTeardown(context.Context, domain.StackTeardown) error
+	FinishStackTeardown(context.Context, string) error
+	AddNetwork(context.Context, domain.Network) error
+	CompleteStackNetworkRemoval(context.Context, string, string) error
 }
 
 // Runtime is the resource-service adapter composed by StackService. It keeps
@@ -63,11 +72,11 @@ type Runtime interface {
 }
 
 type StackService struct {
-	RemoveDevices func(context.Context, string) error
-	Store         Store
-	Runtime       Runtime
-	NewID         func() (string, error)
-	Now           func() time.Time
+	RemoveDevice func(context.Context, string) error
+	Store        Store
+	Runtime      Runtime
+	NewID        func() (string, error)
+	Now          func() time.Time
 }
 
 func NewStackService(store Store, runtime Runtime) StackService {
@@ -170,6 +179,9 @@ type Result struct {
 func (s StackService) ResolveUp(ctx context.Context, config Config) (UpTargets, error) {
 	if s.Store == nil {
 		return UpTargets{}, invalidStackOperation("stack store is unavailable")
+	}
+	if err := s.Store.CheckStackActive(ctx, config.Name); err != nil {
+		return UpTargets{}, err
 	}
 	newID := s.NewID
 	if newID == nil {

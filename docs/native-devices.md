@@ -50,7 +50,22 @@ missing declaration before binding machines. A declaration alone starts no
 process and opens no listener. `vm stack stop` stops the owning QEMUs and retains
 device identity. `vm stack down` destroys machines before removing device
 identity and artifacts, including when teardown uses the registered stack name.
-For a build-only declaration, use `vm stack down -f ...`.
+Build-only declarations are also discoverable and removable by stack name.
+
+Teardown records its selected resource IDs before removing children. While it
+is pending, `vm stack list` and `vm stack inspect` show `deleting`; new stack
+children, device bindings, pairing changes, and machine launches are blocked.
+A device keeps its identity and ownership until its artifact directory has
+been removed. If cleanup fails, correct the reported problem and retry
+`vm stack down lab`. The retry uses the recorded selection even if the manifest
+has changed or disappeared. Use `--force` to escalate a pending graceful shutdown.
+To remove additional orphans or retained volumes, finish the current teardown
+first, then request that additional removal separately.
+
+Daemon recovery resumes committed cleanup after a restart. It removes stack
+registration only after the selected children have been cleaned up; intentionally
+retained machines or networks keep the registration. Data volumes remain unless
+`--volumes` was selected, as before.
 
 Artifacts are immutable until teardown. After changing device source or a
 binding, run `vm stack down`, then build and apply the stack again. An existing

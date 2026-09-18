@@ -15,6 +15,7 @@ type DeviceDescriptor struct {
 }
 
 type VirtualDevice struct {
+	Phase      string           `json:"phase"`
 	ID         string           `json:"id"`
 	Name       string           `json:"name"`
 	Stack      string           `json:"stack"`

@@ -146,3 +146,19 @@ Migration 32 adds the one-time network-boot reservation to durable machine
 restart records. An existing in-progress restart takes ownership of its
 machine's pending network-boot flag during migration, and that pending slot is
 cleared so later boot-device requests can describe the following boot.
+
+Migration 40 adds virtual-device deletion phases and durable stack teardown
+plans. Existing devices start in `ready` with their IDs, bindings, peer policy,
+and artifact locations unchanged. A device enters `deleting` only after a
+transaction verifies that it has no machine bindings. Filesystem cleanup must
+complete before its catalog owner is removed.
+
+Each stack teardown plan preserves the selected resource IDs and destruction
+order across retries and daemon restarts. New child creation is fenced by the
+same catalog transactions that save those children. Network runtime snapshots
+remain in the plan while catalog-first namespace cleanup is pending, including
+after the network row has disappeared. Completing teardown verifies the current
+catalog and outstanding runtime cleanup before forgetting its intent. The
+migration itself creates no teardown plans and schedules no existing device
+for deletion. Finish all pending teardowns before downgrading; older binaries
+cannot interpret these recovery records. Stack YAML is unchanged.

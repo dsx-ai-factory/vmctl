@@ -200,6 +200,9 @@ func (c *CLI) stackInspect(ctx context.Context, name string) int {
 }
 
 func (c *CLI) stackManifestStatus(deployment vmstack.Deployment) string {
+	if deployment.Teardown != nil {
+		return "deleting"
+	}
 	status, err := inspectStackManifestStatus(deployment)
 	if err != nil {
 		detail := strings.ReplaceAll(err.Error(), "\n", "\n  ")

@@ -15,14 +15,27 @@ import (
 
 // Down validates stack ownership and network dependencies, then stops and
 // destroys owned machines before deleting owned networks.
-func (s StackService) Down(ctx context.Context, config Config, options DownOptions) (Result, error) {
+func (s StackService) Down(ctx context.Context, config Config, options DownOptions) (_ Result, returnErr error) {
 	if s.Store == nil {
 		return Result{}, invalidStackOperation("stack store is unavailable")
 	}
-	_, registrationErr := s.Store.StackRegistration(ctx, config.Name)
-	registered := registrationErr == nil
-	if registrationErr != nil && !errors.Is(registrationErr, identifier.ErrNotFound) {
-		return Result{}, registrationErr
+	release, err := s.Store.ClaimStackOperation(ctx, config.Name)
+	if err != nil {
+		return Result{}, err
+	}
+	defer func() { returnErr = errors.Join(returnErr, release()) }()
+	pending, err := s.Store.StackTeardown(ctx, config.Name)
+	if err == nil {
+		if options.Force && !pending.Force {
+			pending.Force = true
+			if err := s.Store.BeginStackTeardown(ctx, pending); err != nil {
+				return Result{}, err
+			}
+		}
+		return s.resumeTeardown(ctx, pending)
+	}
+	if !errors.Is(err, identifier.ErrNotFound) {
+		return Result{}, err
 	}
 	machines, err := s.Store.List(ctx)
 	if err != nil {
@@ -106,8 +119,7 @@ func (s StackService) Down(ctx context.Context, config Config, options DownOptio
 	for _, link := range links {
 		linksByNetwork[link.NetworkID] = link
 	}
-	ownedLinks := make(map[string]domain.NetworkLink)
-	for name, network := range ownedNetworks {
+	for _, network := range ownedNetworks {
 		link, exists := linksByNetwork[network.ID]
 		if !exists {
 			continue
@@ -119,7 +131,6 @@ func (s StackService) Down(ctx context.Context, config Config, options DownOptio
 			}
 			return Result{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "stack network has a link owned by another workflow", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "link owner", Value: owner}}, Hint: "remove the link with its owning workflow before retrying stack down"}
 		}
-		ownedLinks[name] = link
 	}
 
 	if err := s.validateNetworkDependencies(ctx, ownedMachines, ownedNetworks, machines, config.Name, options.RemoveOrphans); err != nil {
@@ -135,65 +146,35 @@ func (s StackService) Down(ctx context.Context, config Config, options DownOptio
 	if s.Runtime == nil {
 		return Result{}, invalidStackOperation("stack runtime is unavailable")
 	}
-	result := Result{OrphanMachines: orphanMachines, OrphanNetworks: orphanNetworks}
-	for _, machine := range orderedMachines {
-		if machine.State == domain.MachineStopped && machine.Runtime == nil {
-			continue
-		}
-		if machine.State == domain.MachineStopped && !options.Force {
-			return result, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "stack machine runtime recovery is required", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "runtime generation", Value: machine.Runtime.Generation}}, Hint: "retry stack down with force to terminate the unresolved runtime"}
-		}
-		var stopped domain.Machine
-		if options.Force {
-			stopped, err = s.Runtime.KillMachine(ctx, machine.ID)
-		} else {
-			stopped, err = s.Runtime.StopMachine(ctx, machine.ID)
-		}
-		if err != nil {
-			return result, err
-		}
-		result.ResourceIDs = append(result.ResourceIDs, stopped.ID)
+	plan := domain.StackTeardown{Stack: config.Name, Source: options.Source, RegisteredStack: options.RegisteredStack, Force: options.Force}
+	if plan.Source == "" {
+		plan.Source = config.Source
 	}
 	for _, machine := range orderedMachines {
-		destroyed, err := s.Runtime.DestroyMachine(ctx, machine.ID)
-		if err != nil {
-			return result, err
-		}
-		result.ResourceIDs = append(result.ResourceIDs, destroyed.ID)
+		plan.Machines = append(plan.Machines, machine.ID)
 	}
-	if s.RemoveDevices != nil && len(result.OrphanMachines) == 0 {
-		if err := s.RemoveDevices(ctx, config.Name); err != nil {
-			return result, err
-		}
+	for _, name := range networkNames {
+		plan.Networks = append(plan.Networks, ownedNetworks[name].ID)
 	}
 	for _, volume := range ownedVolumes {
-		destroyed, err := s.Runtime.DestroyVolume(ctx, volume.ID)
+		plan.Volumes = append(plan.Volumes, volume.ID)
+	}
+	if len(orphanMachines) == 0 {
+		devices, err := s.Store.ListDevices(ctx)
 		if err != nil {
-			return result, err
+			return Result{}, err
 		}
-		result.ResourceIDs = append(result.ResourceIDs, destroyed.ID)
-	}
-	for _, name := range networkNames {
-		link, exists := ownedLinks[name]
-		if !exists {
-			continue
-		}
-		if err := s.Runtime.RemoveNetworkLink(ctx, ownedNetworks[name], config.Name, options); err != nil {
-			return result, err
-		}
-		result.ResourceIDs = append(result.ResourceIDs, link.ID)
-	}
-	for _, name := range networkNames {
-		network := ownedNetworks[name]
-		if err := s.Runtime.DestroyNetwork(ctx, network, options); err != nil {
-			return result, err
-		}
-		result.ResourceIDs = append(result.ResourceIDs, network.ID)
-	}
-	if registered && len(result.OrphanMachines) == 0 && len(result.OrphanNetworks) == 0 {
-		if err := s.Store.RemoveStackRegistration(ctx, config.Name); err != nil && !errors.Is(err, identifier.ErrNotFound) {
-			return result, err
+		for _, device := range devices {
+			if device.Stack == config.Name {
+				plan.Devices = append(plan.Devices, device.ID)
+			}
 		}
 	}
-	return result, nil
+	if len(plan.Devices) != 0 && s.RemoveDevice == nil {
+		return Result{}, invalidStackOperation("device cleanup is unavailable")
+	}
+	if err := s.Store.BeginStackTeardown(ctx, plan); err != nil {
+		return Result{}, err
+	}
+	return s.resumeTeardown(ctx, plan)
 }

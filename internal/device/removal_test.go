@@ -1,0 +1,45 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package device
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+)
+
+func TestRemovalRetainsOwnershipUntilArtifactCleanupCompletes(t *testing.T) {
+	s, d := testService(t)
+	directory := filepath.Dir(d.Library)
+	if err := os.Chmod(directory, 0500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chmod(directory, 0700); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Error(err)
+		}
+	})
+	want := "device artifact cleanup failed\n  device ID: " + d.ID + "\n  expected path: " + directory + "\n  hint: restore access to the device directory and retry 'vm stack down'"
+	if err := s.RemoveStack(t.Context(), "lab"); diagnostic.Primary(err) == nil || diagnostic.Primary(err).Error() != want || !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("cleanup=%v; want permission error with diagnostic %s", err, want)
+	}
+	if _, err := s.Resolve(t.Context(), d.ID); err != nil {
+		t.Errorf("lost ownership after cleanup failure: %v", err)
+	}
+	if err := s.Store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RemoveStack(t.Context(), "lab"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(d.Library); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("retry left library behind: %v", err)
+	}
+}

@@ -20,7 +20,7 @@ func (s *Store) ListDevices(ctx context.Context) ([]domain.VirtualDevice, error)
 }
 
 func listDevices(ctx context.Context, r sqlRunner) ([]domain.VirtualDevice, error) {
-	rows, err := r.QueryContext(ctx, `SELECT id, name, stack, build, library, descriptor FROM virtual_devices ORDER BY name`)
+	rows, err := r.QueryContext(ctx, `SELECT id, name, stack, build, library, descriptor, phase FROM virtual_devices ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -28,7 +28,7 @@ func listDevices(ctx context.Context, r sqlRunner) ([]domain.VirtualDevice, erro
 	for rows.Next() {
 		var d domain.VirtualDevice
 		var descriptor string
-		if err := rows.Scan(&d.ID, &d.Name, &d.Stack, &d.Build, &d.Library, &descriptor); err != nil {
+		if err := rows.Scan(&d.ID, &d.Name, &d.Stack, &d.Build, &d.Library, &descriptor, &d.Phase); err != nil {
 			return nil, closeRows(err, rows)
 		}
 		if err := json.Unmarshal([]byte(descriptor), &d.Descriptor); err != nil {
@@ -74,6 +74,9 @@ WHERE p.device_id = ? ORDER BY p.port`, id)
 
 func (s *Store) AddDevice(ctx context.Context, d domain.VirtualDevice) error {
 	return s.write(ctx, "register virtual device", func(r *sql.Conn) error {
+		if err := rejectStackTeardown(ctx, r, d.Stack); err != nil {
+			return err
+		}
 		descriptor, err := json.Marshal(d.Descriptor)
 		if err != nil {
 			return err
@@ -99,6 +102,16 @@ func (s *Store) AddDevice(ctx context.Context, d domain.VirtualDevice) error {
 // live-repair API can acquire machine lifecycle claims and revoke active sessions.
 func (s *Store) SetDevicePeer(ctx context.Context, deviceID, port, expectedOffer, offer string, expectedPolicy, policy transport.Config) error {
 	return s.write(ctx, "authorize virtual device peer", func(r *sql.Conn) error {
+		if err := requireReadyDevice(ctx, r, deviceID); err != nil {
+			return err
+		}
+		var stack string
+		if err := r.QueryRowContext(ctx, `SELECT stack FROM virtual_devices WHERE id = ?`, deviceID).Scan(&stack); err != nil {
+			return err
+		}
+		if err := rejectStackTeardown(ctx, r, stack); err != nil {
+			return err
+		}
 		var attached int
 		if err := r.QueryRowContext(ctx, `SELECT count(*) FROM machine_device_bindings WHERE device_id = ? AND port = ?`, deviceID, port).Scan(&attached); err != nil {
 			return err
@@ -129,14 +142,23 @@ func (s *Store) SetDevicePeer(ctx context.Context, deviceID, port, expectedOffer
 	})
 }
 
-func (s *Store) RemoveStackDevices(ctx context.Context, stack string) error {
-	return s.write(ctx, "remove stack virtual devices", func(r *sql.Conn) error {
-		_, err := r.ExecContext(ctx, `DELETE FROM virtual_devices WHERE stack = ?`, stack)
-		return err
-	})
-}
-
 func syncMachineDevices(ctx context.Context, r sqlRunner, machine domain.Machine) error {
+	// Preserve existing bindings during lifecycle saves, but fence new bindings
+	// before deleting/reinserting the normalized child rows.
+	for _, a := range machine.Devices {
+		if err := requireReadyDevice(ctx, r, a.DeviceID); err != nil {
+			return err
+		}
+		var exists int
+		if err := r.QueryRowContext(ctx, `SELECT count(*) FROM machine_device_bindings WHERE machine_id=? AND name=? AND device_id=? AND port=?`, machine.ID, a.Name, a.DeviceID, a.Port).Scan(&exists); err != nil {
+			return err
+		}
+		if exists == 0 {
+			if err := rejectStackTeardown(ctx, r, machine.Stack); err != nil {
+				return err
+			}
+		}
+	}
 	if _, err := r.ExecContext(ctx, `DELETE FROM machine_device_bindings WHERE machine_id = ?`, machine.ID); err != nil {
 		return err
 	}

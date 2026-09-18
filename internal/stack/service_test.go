@@ -21,6 +21,7 @@ import (
 )
 
 type recordingRuntime struct {
+	store            *state.Store
 	events           []string
 	accelerators     []acceleration.Policy
 	resources        []MachineResources
@@ -40,8 +41,15 @@ func (r *recordingRuntime) EnsureVolume(_ context.Context, volume domain.Volume)
 	volume.Phase = domain.VolumeReady
 	return volume, nil
 }
-func (r *recordingRuntime) DestroyVolume(_ context.Context, target string) (domain.Volume, error) {
+func (r *recordingRuntime) DestroyVolume(ctx context.Context, target string) (domain.Volume, error) {
 	r.events = append(r.events, "destroy-volume:"+target)
+	if r.store != nil {
+		volume, err := r.store.BeginVolumeRemoval(ctx, target)
+		if err != nil {
+			return domain.Volume{}, err
+		}
+		return volume, r.store.RemoveDeletingVolume(ctx, volume.ID)
+	}
 	return domain.Volume{ID: target}, nil
 }
 func (r *recordingRuntime) PreflightNetworkLink(_ context.Context, network domain.Network, externalInterface, _, _ string) error {
@@ -55,8 +63,15 @@ func (r *recordingRuntime) EnsureNetworkLink(_ context.Context, network domain.N
 	}
 	return domain.NetworkLink{ID: "link-" + network.ID, NetworkID: network.ID, ExternalInterface: externalInterface}, nil
 }
-func (r *recordingRuntime) RemoveNetworkLink(_ context.Context, network domain.Network, _ string, _ DownOptions) error {
+func (r *recordingRuntime) RemoveNetworkLink(ctx context.Context, network domain.Network, _ string, _ DownOptions) error {
 	r.events = append(r.events, "remove-link:"+network.Name)
+	if r.store != nil {
+		link, err := r.store.NetworkLink(ctx, network.ID)
+		if err != nil {
+			return err
+		}
+		return r.store.RemoveNetworkLink(ctx, link.ID)
+	}
 	return nil
 }
 func (r *recordingRuntime) CreateMachine(_ context.Context, machine ResolvedMachine) (domain.Machine, error) {
@@ -98,20 +113,43 @@ func (r *recordingRuntime) WaitMachineReady(_ context.Context, target, _ string)
 	r.events = append(r.events, "wait:"+target)
 	return nil
 }
-func (r *recordingRuntime) StopMachine(_ context.Context, target string) (domain.Machine, error) {
+func (r *recordingRuntime) StopMachine(ctx context.Context, target string) (domain.Machine, error) {
 	r.events = append(r.events, "stop:"+target)
+	if r.store != nil && r.stopErr == nil {
+		return r.store.Update(ctx, target, func(m *domain.Machine) error {
+			m.State = domain.MachineStopped
+			m.Runtime = nil
+			m.Restart = nil
+			return nil
+		})
+	}
 	return domain.Machine{ID: target, State: domain.MachineStopped}, r.stopErr
 }
-func (r *recordingRuntime) KillMachine(_ context.Context, target string) (domain.Machine, error) {
+func (r *recordingRuntime) KillMachine(ctx context.Context, target string) (domain.Machine, error) {
 	r.events = append(r.events, "kill:"+target)
+	if r.store != nil {
+		return r.store.Update(ctx, target, func(m *domain.Machine) error {
+			m.State = domain.MachineStopped
+			m.Runtime = nil
+			m.Restart = nil
+			return nil
+		})
+	}
 	return domain.Machine{ID: target, State: domain.MachineStopped}, nil
 }
-func (r *recordingRuntime) DestroyMachine(_ context.Context, target string) (domain.Machine, error) {
+func (r *recordingRuntime) DestroyMachine(ctx context.Context, target string) (domain.Machine, error) {
 	r.events = append(r.events, "destroy-machine:"+target)
+	if r.store != nil {
+		return r.store.Remove(ctx, target)
+	}
 	return domain.Machine{ID: target}, nil
 }
-func (r *recordingRuntime) DestroyNetwork(_ context.Context, network domain.Network, _ DownOptions) error {
+func (r *recordingRuntime) DestroyNetwork(ctx context.Context, network domain.Network, _ DownOptions) error {
 	r.events = append(r.events, "destroy-network:"+network.Name)
+	if r.store != nil {
+		_, err := r.store.RemoveNetwork(ctx, network.ID)
+		return err
+	}
 	return nil
 }
 func (r *recordingRuntime) InspectNetworkExports(_ context.Context, config Config) error {
@@ -191,7 +229,7 @@ func TestStackDownRetainsVolumesUnlessExplicitlyRequested(t *testing.T) {
 		t.Fatal(err)
 	}
 	runtime := &recordingRuntime{}
-	service := NewStackService(store, runtime)
+	service := downTestService(store, runtime)
 	if _, err := service.Down(t.Context(), Config{Name: "demo"}, DownOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +260,7 @@ func TestStackDownDeletesVolumeAfterItsAttachedMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 	runtime := &recordingRuntime{}
-	service := NewStackService(store, runtime)
+	service := downTestService(store, runtime)
 	config := Config{Name: "demo", VMs: map[string]VMConfig{"node": {}}}
 	if _, err := service.Down(t.Context(), config, DownOptions{RemoveVolumes: true}); err != nil {
 		t.Fatal(err)
@@ -936,7 +974,7 @@ func TestStackDownRejectsNetworkPairBeforeStoppingMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 	runtime := &recordingRuntime{}
-	service := NewStackService(store, runtime)
+	service := downTestService(store, runtime)
 	_, err := service.Down(t.Context(), Config{
 		Name:     "demo",
 		Networks: map[string]NetworkConfig{"lab": {MTU: 1500}},
@@ -969,7 +1007,7 @@ func TestStackDownUsesReverseDependencyAndNetworkNameOrder(t *testing.T) {
 		}
 	}
 	runtime := &recordingRuntime{}
-	service := NewStackService(store, runtime)
+	service := downTestService(store, runtime)
 	config := Config{Name: "demo", VMs: map[string]VMConfig{
 		"first": {}, "second": {DependsOn: []string{"first"}},
 	}, Networks: map[string]NetworkConfig{"a": {MTU: 1500}, "z": {MTU: 1500}}}
@@ -1002,7 +1040,7 @@ func TestStackDownRemovesOwnedLinksBeforeNetworks(t *testing.T) {
 		}
 	}
 	runtime := &recordingRuntime{}
-	service := NewStackService(store, runtime)
+	service := downTestService(store, runtime)
 	config := Config{Version: FormatVersionV3, Name: "demo", Networks: map[string]NetworkConfig{
 		"a": {MTU: 1500, Link: &NetworkLinkConfig{Interface: "a0"}},
 		"z": {MTU: 1500, Link: &NetworkLinkConfig{Interface: "z0"}},
@@ -1031,7 +1069,7 @@ func TestStackDownRejectsForeignLinkBeforeStoppingMachines(t *testing.T) {
 		t.Fatal(err)
 	}
 	runtime := &recordingRuntime{}
-	service := NewStackService(store, runtime)
+	service := downTestService(store, runtime)
 	_, err := service.Down(t.Context(), Config{Name: "demo", Networks: map[string]NetworkConfig{"admin": {MTU: 1500}}, VMs: map[string]VMConfig{"node": {}}}, DownOptions{})
 	want := "stack network has a link owned by another workflow\n  network: admin\n  link owner: imperative\n  hint: remove the link with its owning workflow before retrying stack down"
 	if err == nil || err.Error() != want {
@@ -1061,7 +1099,7 @@ func TestStackDownRetainsOwnedResourcesMissingFromManifestByDefault(t *testing.T
 		}
 	}
 	runtime := &recordingRuntime{}
-	service := NewStackService(store, runtime)
+	service := downTestService(store, runtime)
 	config := Config{
 		Name:     "demo",
 		Networks: map[string]NetworkConfig{"active": {MTU: 1500}},
@@ -1103,7 +1141,7 @@ func TestStackDownRemoveOrphansIncludesOwnedResourcesMissingFromManifest(t *test
 		}
 	}
 	runtime := &recordingRuntime{}
-	service := NewStackService(store, runtime)
+	service := downTestService(store, runtime)
 	config := Config{
 		Name:     "demo",
 		Networks: map[string]NetworkConfig{"active": {MTU: 1500}},
@@ -1185,7 +1223,7 @@ func TestStackDownRegisteredUsesSavedOrderWithoutManifest(t *testing.T) {
 		}
 	}
 	runtime := &recordingRuntime{}
-	service := NewStackService(store, runtime)
+	service := downTestService(store, runtime)
 	if _, err := service.DownRegistered(t.Context(), "demo", DownOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -1211,7 +1249,7 @@ func TestStackDownRegisteredRetainsRegistrationAfterFailure(t *testing.T) {
 	if err := store.Add(t.Context(), domain.Machine{ID: "node-id", Name: "node", Stack: "demo", State: domain.MachineRunning}); err != nil {
 		t.Fatal(err)
 	}
-	service := NewStackService(store, &recordingRuntime{stopErr: errors.New("stop failed")})
+	service := downTestService(store, &recordingRuntime{stopErr: errors.New("stop failed")})
 	if _, err := service.DownRegistered(t.Context(), "demo", DownOptions{}); err == nil {
 		t.Fatal("registered stack teardown succeeded despite stop failure")
 	}
@@ -1244,7 +1282,7 @@ func TestStackDownExplainsRetainedOrphanNetworkDependency(t *testing.T) {
 		t.Fatal(err)
 	}
 	runtime := &recordingRuntime{}
-	service := NewStackService(store, runtime)
+	service := downTestService(store, runtime)
 	config := Config{Name: "demo", Networks: map[string]NetworkConfig{"lab": {MTU: 1500}}}
 
 	_, err := service.Down(t.Context(), config, DownOptions{})
@@ -1324,4 +1362,10 @@ func matchingResolvedStackMachine(machine domain.Machine, nics []domain.MachineN
 		},
 		Image: domain.Image{ID: machine.BackingImageID, Tag: machine.Image, Hash: machine.BackingImageHash},
 	}
+}
+
+// Teardown must observe catalog changes, not only successful mock calls.
+func downTestService(store *state.Store, runtime *recordingRuntime) StackService {
+	runtime.store = store
+	return NewStackService(store, runtime)
 }

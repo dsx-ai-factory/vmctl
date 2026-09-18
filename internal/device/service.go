@@ -16,6 +16,7 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/action"
 	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
@@ -47,7 +48,15 @@ func (s Service) Resolve(ctx context.Context, name string) (domain.VirtualDevice
 
 // Ensure materializes the declaration before any machine binding. Artifacts are
 // immutable for that declaration's lifetime; stack down removes its identity.
-func (s Service) Ensure(ctx context.Context, stack, name, source string) (domain.VirtualDevice, error) {
+func (s Service) Ensure(ctx context.Context, stack, name, source string) (_ domain.VirtualDevice, returnErr error) {
+	release, err := s.Store.ClaimStackOperation(ctx, stack)
+	if err != nil {
+		return domain.VirtualDevice{}, err
+	}
+	defer func() { returnErr = errors.Join(returnErr, release()) }()
+	if err := s.Store.CheckStackActive(ctx, stack); err != nil {
+		return domain.VirtualDevice{}, err
+	}
 	var empty domain.VirtualDevice
 	if !ValidName(name) {
 		return empty, failure("invalid local device name", nil)
@@ -58,6 +67,9 @@ func (s Service) Ensure(ctx context.Context, stack, name, source string) (domain
 	}
 	existing, err := s.Resolve(ctx, stack+"/"+name)
 	if err == nil {
+		if existing.Phase != "ready" {
+			return empty, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device deletion is in progress", Fields: []diagnostic.Field{{Label: "device ID", Value: existing.ID}}, Hint: "retry 'vm stack down' to finish device cleanup"}
+		}
 		if existing.Build != source || !reflect.DeepEqual(existing.Descriptor, descriptor) {
 			return empty, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device declaration changed", Hint: "run 'vm stack down' before rebuilding the device"}
 		}
@@ -130,14 +142,63 @@ func (s Service) RemoveStack(ctx context.Context, stack string) error {
 	if err != nil {
 		return err
 	}
-	if err := s.Store.RemoveStackDevices(ctx, stack); err != nil {
+	for _, d := range devices {
+		if d.Stack == stack {
+			if err := s.Remove(ctx, d.ID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// Remove retains the catalog owner through filesystem cleanup. Repeating an
+// interrupted removal is safe, including after the files are already absent.
+func (s Service) Remove(ctx context.Context, id string) (returnErr error) {
+	release, err := s.Store.ClaimMachineOperation(ctx, "device-removal:"+id)
+	if err != nil {
+		return err
+	}
+	defer func() { returnErr = errors.Join(returnErr, release()) }()
+	if err := s.Store.BeginDeviceRemoval(ctx, id); err != nil {
+		if errors.Is(err, identifier.ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+	if id == "" || id == "." || id == ".." || filepath.Base(id) != id {
+		return failure("device artifact identity is invalid", nil)
+	}
+	directory := filepath.Join(s.Store.Dir(), "devices", id)
+	if err := action.Do(ctx, "remove virtual device artifacts", func() error {
+		if err := os.RemoveAll(directory); err != nil {
+			return err
+		}
+		// Persist directory-entry removal before forgetting its durable owner.
+		parent, err := os.Open(filepath.Dir(directory))
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		return errors.Join(parent.Sync(), parent.Close())
+	}); err != nil {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "device artifact cleanup failed", Fields: []diagnostic.Field{{Label: "device ID", Value: id}, {Label: "expected path", Value: directory}}, Hint: "restore access to the device directory and retry 'vm stack down'", Cause: err}
+	}
+	return s.Store.RemoveDeletingDevice(ctx, id)
+}
+
+// Reconcile resumes only deletions already authorized in durable state.
+func (s Service) Reconcile(ctx context.Context) error {
+	devices, err := s.List(ctx)
+	if err != nil {
 		return err
 	}
 	for _, d := range devices {
-		if d.Stack == stack {
-			// The immutable artifact path is derived from the catalog identity.
-			if err := os.RemoveAll(filepath.Join(s.Store.Dir(), "devices", d.ID)); err != nil {
-				return unavailable("device artifact cleanup failed", err)
+		if d.Phase == "deleting" {
+			if err := s.Remove(ctx, d.ID); err != nil {
+				return err
 			}
 		}
 	}
