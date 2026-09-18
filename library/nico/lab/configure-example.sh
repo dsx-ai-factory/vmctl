@@ -20,11 +20,16 @@ api_root=${NICO_REST_URL:-http://127.0.0.1:18388/v2/org/ncx/nico}
 site_name=${NICO_SITE_NAME:-nico-local-dns-lab}
 use_dpf=${NICO_LOCAL_EXPECTED_MACHINE_DPF:-false}
 machine_prefix=${NICO_LOCAL_EXPECTED_MACHINE_PREFIX:-nico-local}
+machine_count=${NICO_LOCAL_EXPECTED_MACHINE_COUNT:-3}
 api_attempts=${NICO_LOCAL_REST_API_ATTEMPTS:-12}
 api_retry_seconds=${NICO_LOCAL_REST_API_RETRY_SECONDS:-5}
 case "$use_dpf" in
   true|false) ;;
   *) echo "NICO_LOCAL_EXPECTED_MACHINE_DPF must be true or false" >&2; exit 2 ;;
+esac
+case "$machine_count" in
+  [2-8]) ;;
+  *) echo "NICO_LOCAL_EXPECTED_MACHINE_COUNT must be an integer from 2 through 8" >&2; exit 2 ;;
 esac
 case "$machine_prefix" in
   ''|*[!a-z0-9-]*|-*|*-)
@@ -93,7 +98,7 @@ sites=$(api GET '/site?pageSize=100')
 site_id=$(printf '%s' "$sites" | jq -er --arg name "$site_name" '.[] | select(.name == $name) | .id' | head -n1)
 
 expected=$(api GET "/expected-machine?siteId=$site_id&pageSize=100")
-for number in 1 2 3; do
+for number in $(seq 1 "$machine_count"); do
   host_bmc_mac=$(printf '02:00:00:%02d:00:04' "$number")
   if printf '%s' "$expected" | jq -e --arg mac "$host_bmc_mac" 'any(.[]; (.bmcMacAddress | ascii_downcase) == ($mac | ascii_downcase))' >/dev/null; then
     continue
@@ -113,4 +118,4 @@ for number in 1 2 3; do
   api POST /expected-machine "$request" >/dev/null
 done
 
-echo "registered three Expected Machines for site $site_name ($site_id)"
+echo "registered $machine_count Expected Machines for site $site_name ($site_id)"

@@ -32,7 +32,8 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 VM_BIN="$VM_BIN" "$example_dir/run.sh" "$@"
-NICO_LOCAL_OVS_CNI_IMAGE=$(cat "$NICO_LOCAL_OVS_CNI_ARTIFACTS/cni-cluster.ref")
+NICO_LOCAL_OVS_CNI_IMAGE=$("$VM_BIN" shell nico-local-dpf-nico -- \
+  cat /usr/share/nico-local/ovs-cni/cni-cluster.ref)
 export NICO_LOCAL_OVS_CNI_IMAGE
 VM_BIN="$VM_BIN" \
 KUBECTL_BIN="$example_dir/guest-kubectl.sh" KUBECONFIG=/dev/null \

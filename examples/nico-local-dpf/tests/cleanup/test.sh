@@ -8,6 +8,10 @@ test_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 example_dir=$(cd -- "$test_dir/../.." && pwd)
 fixture=$(mktemp -d)
 trap 'rm -rf "$fixture"' EXIT
+mkdir -p "$fixture/example/output"
+cp "$example_dir/down.sh" "$example_dir/topology.sh" "$example_dir/vm.yaml" "$fixture/example/"
+NICO_LOCAL_HOST_COUNT=3 python3 "$example_dir/render-stack.py" >"$fixture/example/output/stack.yaml"
+export NICO_LOCAL_HOST_COUNT=3
 
 cat >"$fixture/stop-power-controller" <<'SCRIPT'
 #!/bin/sh
@@ -37,19 +41,22 @@ chmod 0755 "$fixture/vm"
 
 output=$(VM_BIN="$fixture/vm" VM_CALLS="$fixture/calls" \
   NICO_LOCAL_STOP_POWER_CONTROLLER_COMMAND="$fixture/stop-power-controller" \
-  "$example_dir/down.sh" 2>&1)
+  "$fixture/example/down.sh" 2>&1)
 grep -Fq 'warning: failed to stop the legacy NICo-local power controller' <<<"$output"
 grep -Fq 'warning: failed to detach NICo-local guest resources' <<<"$output"
 grep -Fq 'stack down --force --remove-orphans -f ' "$fixture/calls"
+test ! -e "$fixture/example/output/stack.yaml"
+NICO_LOCAL_HOST_COUNT=3 python3 "$example_dir/render-stack.py" >"$fixture/example/output/stack.yaml"
 
 if VM_BIN="$fixture/vm" VM_CALLS="$fixture/calls" STACK_DOWN_EXIT=7 \
     NICO_LOCAL_STOP_POWER_CONTROLLER_COMMAND="$fixture/stop-power-controller" \
-    "$example_dir/down.sh" >/dev/null 2>&1; then
+    "$fixture/example/down.sh" >/dev/null 2>&1; then
   echo 'NICo-local cleanup ignored a stack-down failure' >&2
   exit 1
 else
   status=$?
 fi
 test "$status" -eq 7
+test -s "$fixture/example/output/stack.yaml"
 
 printf 'NICo-local cleanup always removes the stack and preserves its result.\n'

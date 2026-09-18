@@ -21,7 +21,7 @@ import (
 )
 
 func TestTranslateOnlyModeledPortType(t *testing.T) {
-	for _, command := range []string{"ADD", "CHECK", "DEL"} {
+	for _, command := range []string{"ADD", "CHECK"} {
 		t.Run(command, func(t *testing.T) {
 			input := []byte(`{"cniVersion":"0.4.0","name":"test","type":"ovs","deviceID":"mlx5_core.sf.26","interface_type":"dpdk","bridge":"testbr","vlan":42,"ipam":{"type":"static","addresses":[{"address":"192.0.2.2/31"}]},"future":18446744073709551615,"prevResult":{"interfaces":[{"name":"tenant0"}]}}`)
 			output, err := translate(command, "test0", input, func(id string) (bool, error) {
@@ -74,12 +74,14 @@ func TestPassThrough(t *testing.T) {
 }
 
 func TestProbeErrorStopsDelegation(t *testing.T) {
-	want := errors.New("device lookup failed")
-	err := run("ADD", "test0", strings.NewReader(`{"type":"ovs","deviceID":"mlx5_core.sf.26","interface_type":"dpdk"}`), io.Discard, io.Discard,
-		func(string) (bool, error) { return false, want },
-		func([]byte, io.Writer, io.Writer) error { t.Fatal("called delegate after failed lookup"); return nil })
-	if !errors.Is(err, want) {
-		t.Fatalf("error = %v", err)
+	for _, command := range []string{"ADD", "CHECK"} {
+		want := errors.New("device lookup failed")
+		err := run(command, "test0", strings.NewReader(`{"type":"ovs","deviceID":"mlx5_core.sf.26","interface_type":"dpdk"}`), io.Discard, io.Discard,
+			func(string) (bool, error) { return false, want },
+			func([]byte, io.Writer, io.Writer) error { t.Fatal("called delegate after failed lookup"); return nil })
+		if !errors.Is(err, want) {
+			t.Fatalf("%s error = %v", command, err)
+		}
 	}
 }
 

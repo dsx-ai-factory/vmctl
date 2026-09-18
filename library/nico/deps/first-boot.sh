@@ -23,7 +23,7 @@ trap report_error EXIT
 . /etc/vm/environment
 /usr/local/libexec/vm-library-authorize-key
 
-channel=${VM_NICO_MICROK8S_CHANNEL:-1.32/stable}
+channel=${VM_NICO_MICROK8S_CHANNEL:-1.34/stable}
 case "$channel" in
   [0-9]*.[0-9]*/stable|[0-9]*.[0-9]*/candidate|[0-9]*.[0-9]*/beta|[0-9]*.[0-9]*/edge) ;;
   *)

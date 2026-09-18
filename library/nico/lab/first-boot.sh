@@ -18,6 +18,7 @@ configure_hbn_chart=${NICO_LOCAL_CONFIGURE_HBN_CHART_COMMAND:-/usr/share/nico-lo
 configure_hardware_chart=${NICO_LOCAL_CONFIGURE_HARDWARE_CHART_COMMAND:-/usr/share/nico-local/dpu-hardware-chart/tools/configure.sh}
 configure_ovs_cni=${NICO_LOCAL_CONFIGURE_OVS_CNI_COMMAND:-/usr/share/nico-local/ovs-cni/configure.sh}
 prepare_control_plane=${NICO_LOCAL_PREPARE_CONTROL_PLANE_COMMAND:-/usr/share/nico-local/attach-nico.sh}
+start_site_agent=${NICO_LOCAL_START_SITE_AGENT_COMMAND:-/usr/local/libexec/nico-local-start-site-agent}
 provision_lab=${NICO_LOCAL_PROVISION_LAB_COMMAND:-/usr/share/nico-local/provision-lab.sh}
 check_published_services=${NICO_LOCAL_CHECK_PUBLISHED_SERVICES_COMMAND:-/usr/local/libexec/nico-local-check-published-services}
 provisioning_mode_file=${NICO_LOCAL_PROVISIONING_MODE_FILE:-/usr/share/nico/provisioning-mode}
@@ -75,6 +76,7 @@ timeout --foreground 970 "$systemctl_command" restart \
   vm-nico-vault-unseal.service
 NICO_LOCAL_PXE_ARTIFACT_IMAGE="$pxe_artifact_image" \
   "$prepare_control_plane" --prepare-control-plane
+"$start_site_agent"
 "$provision_lab"
 "$check_published_services"
 

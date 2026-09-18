@@ -5,12 +5,14 @@
 set -euo pipefail
 
 example_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+. "$example_dir/topology.sh"
 repo_root=$(cd -- "$example_dir/../.." && pwd)
 
 "$example_dir/get-token.sh" |
   NICO_REST_TOKEN_FILE=- \
   NICO_LOCAL_REST_API=${NICO_LOCAL_REST_API:-http://127.0.0.1:18388/v2/org/ncx/nico} \
   NICO_LOCAL_MACHINE_PREFIX=nico-local-dpf \
+  NICO_LOCAL_VERIFY_UNALLOCATED_HOST=false \
   NICO_LOCAL_OPERATING_SYSTEM_NAME=nico-local-ubuntu \
   NICO_LOCAL_VPC_NAME=nico-local-dpf-two-hosts \
   NICO_LOCAL_VPC_PREFIX_NAME=nico-local-dpf-host-network \

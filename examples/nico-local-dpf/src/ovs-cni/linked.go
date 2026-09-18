@@ -12,7 +12,7 @@ import (
 	"github.com/k8snetworkplumbingwg/ovs-cni/pkg/plugin"
 )
 
-// Preserve the upstream CNI skeleton and handlers. Only request adaptation is
+// Preserve the upstream CNI skeleton and handlers. Hardware adaptation is
 // example-owned; no second executable, installed helper, or runtime extraction
 // is required. cni-image/build-linked.sh supplies the pinned, unchanged source.
 func adaptCall(command string, args *skel.CmdArgs, modeled deviceProbe, next func(*skel.CmdArgs) error) error {
@@ -27,9 +27,9 @@ func adaptCall(command string, args *skel.CmdArgs, modeled deviceProbe, next fun
 
 func linkedHandler(command string, next func(*skel.CmdArgs) error) func(*skel.CmdArgs) error {
 	return func(args *skel.CmdArgs) error {
-		return adaptCall(command, args, func(id string) (bool, error) {
+		return adaptSFCall(command, args, func(id string) (bool, error) {
 			return modeledDevice("/sys", "/run/nico-local-hardware-sysfs", id, kernelLinkKind)
-		}, next)
+		}, next, "/run/nico-local-sf-netns")
 	}
 }
 

@@ -156,8 +156,8 @@ build {
   }
 
   provisioner "file" {
-    source      = "../../control-plane/prepare-api-chart.py"
-    destination = "/tmp/nico-prepare-api-chart"
+    source      = "../../control-plane/configure-api-rollout.sh"
+    destination = "/tmp/nico-configure-api-rollout"
   }
 
   provisioner "file" {

@@ -4,30 +4,31 @@
 set -euo pipefail
 example_dir=$(cd -- "$(dirname -- "$0")/../.." && pwd)
 source "$example_dir/dpu/wait-dpf-health.sh"
+NICO_LOCAL_HOST_COUNT=2
 namespace=dpf-operator-system
 NICO_LOCAL_OVS_CNI_IMAGE=registry/ovs@sha256:validated
 NICO_LOCAL_DPF_STABLE_SECONDS=3
 wait_seconds=8
 
-dpus=$(jq -n '{items:[range(1;4) | {
+dpus=$(jq -n '{items:[range(1;3) | {
   metadata:{name:("dpu-"+tostring),generation:2},
   status:{phase:"Ready",observedGeneration:2,operationalConditions:[
     {type:"OperationalReady",status:"True"},
     {type:"NodeProblemsReady",status:"True"}]}
 }]}')
-nodes=$(jq -n '{items:[range(1;4) | {
+nodes=$(jq -n '{items:[range(1;3) | {
   metadata:{name:("node-"+tostring)},
   status:{nodeInfo:{bootID:("boot-"+tostring)},conditions:[{type:"Ready",status:"True"}]}
 }]}')
 daemonsets=$(jq -n --arg image "$NICO_LOCAL_OVS_CNI_IMAGE" '{items:[{
   metadata:{name:"ovs-cni",generation:1},
   spec:{template:{spec:{containers:[{name:"marker",image:$image}]}}},
-  status:{observedGeneration:1,desiredNumberScheduled:3,updatedNumberScheduled:3,
-    numberReady:3,numberAvailable:3,numberUnavailable:0,numberMisscheduled:0}
+  status:{observedGeneration:1,desiredNumberScheduled:2,updatedNumberScheduled:2,
+    numberReady:2,numberAvailable:2,numberUnavailable:0,numberMisscheduled:0}
 }]}')
 check() {
   printf '%s\n' "$1" "$2" "$3" |
-    jq -se --arg image "$NICO_LOCAL_OVS_CNI_IMAGE" -f "$example_dir/dpu/health-ready.jq" >/dev/null
+    jq -se --arg image "$NICO_LOCAL_OVS_CNI_IMAGE" --argjson count 2 -f "$example_dir/dpu/health-ready.jq" >/dev/null
 }
 check "$dpus" "$nodes" "$daemonsets"
 for mutation in \
@@ -58,9 +59,9 @@ for mutation in \
   '.items[0].metadata.deletionTimestamp = "now"' \
   '.items[0].status.observedGeneration = 0' \
   '.items[0].status.desiredNumberScheduled = 0' \
-  '.items[0].status.updatedNumberScheduled = 2' \
-  '.items[0].status.numberReady = 2' \
-  '.items[0].status.numberAvailable = 2' \
+  '.items[0].status.updatedNumberScheduled = 1' \
+  '.items[0].status.numberReady = 1' \
+  '.items[0].status.numberAvailable = 1' \
   '.items[0].status.numberMisscheduled = 1' \
   '.items[0].spec.template.spec.containers[0].image = "registry/ovs:wrong"'; do
   if check "$dpus" "$nodes" "$(jq "$mutation" <<<"$daemonsets")"; then

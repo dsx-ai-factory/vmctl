@@ -236,6 +236,7 @@ run_configure() {
   NICO_LOCAL_HOST_IMAGE_METADATA_DIR="$fixture/metadata" \
   NICO_LOCAL_KUBECTL_BIN="$fixture/bin/kubectl" \
   NICO_LOCAL_KUBECONFIG="$fixture/kubeconfig" \
+  NICO_LOCAL_REGISTRATION_DIAGNOSTICS_COMMAND="$repo_root/library/nico/lab/record-registration-state.py" \
     "$configure_host_os"
 }
 
@@ -261,7 +262,7 @@ if failure_output=$(REST_SITE_ALWAYS_PENDING=true NICO_LOCAL_SITE_WAIT_SECONDS=0
   echo 'host-OS setup accepted an unregistered site' >&2
   exit 1
 fi
-test "$failure_output" = $'NICo site did not become registered\n  site: nico-local-dns-lab\n  observed status: Pending\n  wait limit: 0 seconds'
+test "$failure_output" = $'NICo site did not become registered\n  site: nico-local-dns-lab\n  observed status: Pending\n  wait limit: 0 seconds\nNICo registration snapshot: REST site and recent status history\n{"id":"11111111-1111-1111-1111-111111111111","name":"nico-local-dns-lab","status":"Pending","statusHistory":[]}'
 test "$(wc -l <"$fixture/state/mutations")" -eq 4
 
 rm -- "$fixture/state/token-counter" "$fixture/state/token-used"

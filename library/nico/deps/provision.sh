@@ -62,7 +62,7 @@ tar -xzf "$helmfile_archive" -C /usr/local/bin helmfile
 rm -f "$helmfile_archive"
 helmfile --version
 
-apt-get clean
+sh /tmp/vm-nico-clean-apt-cache
 rm -rf /var/lib/apt/lists/*
 cloud-init clean --logs
 rm -f /var/lib/dbus/machine-id

@@ -24,7 +24,7 @@ locals {
     "nico/control-plane/metallb-config.yaml",
     "nico/control-plane/prepare-certificate-refresh.sh",
     "nico/control-plane/preload-core-image.sh",
-    "nico/control-plane/prepare-api-chart.py",
+    "nico/control-plane/configure-api-rollout.sh",
     "nico/control-plane/prepare-core-values.py",
     "nico/control-plane/prepare-keycloak.py",
     "nico/control-plane/prepare-prereqs-values.py",
@@ -193,8 +193,8 @@ build {
   }
 
   provisioner "file" {
-    source      = "../../control-plane/prepare-api-chart.py"
-    destination = "/tmp/nico-prepare-api-chart"
+    source      = "../../control-plane/configure-api-rollout.sh"
+    destination = "/tmp/nico-configure-api-rollout"
   }
 
   provisioner "file" {

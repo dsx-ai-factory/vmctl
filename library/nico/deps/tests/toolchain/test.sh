@@ -19,6 +19,10 @@ vm() {
 }
 
 test_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+library_test_task 'validate APT cache cleanup retries' \
+  env PYTHONDONTWRITEBYTECODE=1 python3 "$test_dir/test-clean-apt-cache.py"
+library_test_task 'validate add-on creation and retry fixtures' \
+  env PYTHONDONTWRITEBYTECODE=1 python3 "$test_dir/test-enable-addons.py"
 library_test_task 'validate containerd storage fixtures' \
   env PYTHONDONTWRITEBYTECODE=1 python3 "$test_dir/test-containerd-storage.py"
 library_test_task 'validate NICo dependency image layers' \

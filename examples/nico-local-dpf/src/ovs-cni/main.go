@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// ovs-cni adapts modeled SF port types and uplink MTU headroom, then invokes
+// ovs-cni adapts modeled SF lifetime, port types and uplink MTU headroom around
 // the unchanged CNI. Tenant-facing interfaces keep their requested MTU.
-// It does not allocate devices, implement attachment, or program forwarding.
+// It does not allocate devices or program forwarding.
 package main
 
 import (
@@ -44,8 +44,11 @@ func failure(code diagnostic.Code, summary string, cause error) error {
 
 func translate(command, ifName string, input []byte, modeled deviceProbe) ([]byte, error) {
 	switch command {
-	case "ADD", "CHECK", "DEL":
+	case "ADD", "CHECK":
 	default:
+		// In particular, DEL must reach upstream even after the modeled device
+		// disappears. The pinned CmdDel uses its ADD cache (already translated
+		// to system mode); re-probing hardware would prevent that cleanup.
 		return input, nil
 	}
 	var request struct {
@@ -64,7 +67,7 @@ func translate(command, ifName string, input []byte, modeled deviceProbe) ([]byt
 		// bytes so it handles this error through the normal CNI protocol.
 		return input, nil
 	}
-	if request.Type != "ovs" || request.DeviceID == "" || request.InterfaceType != "dpdk" {
+	if request.Type != "ovs" || request.DeviceID == "" || (request.InterfaceType != "dpdk" && request.InterfaceType != "system") {
 		return input, nil
 	}
 	isModeled, err := modeled(request.DeviceID)
@@ -74,12 +77,15 @@ func translate(command, ifName string, input []byte, modeled deviceProbe) ([]byt
 	if !isModeled {
 		return input, nil
 	}
+	if request.InterfaceType == "system" {
+		return input, nil // Already adapted, but the SF still needs its lifetime pin.
+	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(input, &fields); err != nil {
 		return nil, failure(diagnostic.CodeInvalidInput, "Cannot decode CNI request fields", err)
 	}
 	fields["interface_type"] = json.RawMessage(`"system"`)
-	if command != "DEL" && (ifName == "p0_if" || ifName == "p1_if") {
+	if ifName == "p0_if" || ifName == "p1_if" {
 		mtu, fromArgs := request.MTU, false
 		// Match the shipped CmdAdd precedence, including its ignored zero and
 		// out-of-range arguments. Never turn an ignored argument into an override.
@@ -149,7 +155,7 @@ func run(command, ifName string, stdin io.Reader, stdout, stderr io.Writer, mode
 // Recognition uses the exposed hardware filesystem, not another example's
 // private inventory. The bus must be the example's bind-mounted bus, the SF
 // must exist, and the representor must be a real kernel veth. Its function
-// endpoint may already be renamed/moved during CHECK or DEL.
+// endpoint may already be renamed/moved during CHECK. DEL bypasses discovery.
 func modeledDevice(sysfsRoot, modelRoot, deviceID string, linkKind func(string) (string, error)) (bool, error) {
 	const prefix = "mlx5_core.sf."
 	if !strings.HasPrefix(deviceID, prefix) {

@@ -121,7 +121,7 @@ if grep -Fq 'nico_forge_root_ca' "$EXAMPLE_DIR/dpu/Image.pkr.hcl"; then
   exit 1
 fi
 
-stack_up_line=$(grep -Fn '"$VM_BIN" stack up -f "$example_dir/vm.yaml"' \
+stack_up_line=$(grep -Fn '"$VM_BIN" stack up -f "$stack_file"' \
   "$PREPARER" | cut -d: -f1)
 site_root_publish_line=$(grep -Fn \
   '/usr/share/nico-local/publish-site-root.sh --pxe-only' \

@@ -10,6 +10,7 @@ set -euo pipefail
 }
 
 example_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+. "$example_dir/topology.sh"
 repo_root=$(cd -- "$example_dir/../.." && pwd)
 : "${NICO_LOCAL_OVS_CNI_ARTIFACTS:?Set the directory produced by cni-image/build-image.sh}"
 for file in cni-image.tar.gz cni-image.id cni-image.ref; do
@@ -129,6 +130,11 @@ fi
 
 VM_BIN="$VM_BIN" bash "$example_dir/check-native-stack.sh" true
 
+install -d -m 0755 "$example_dir/output"
+python3 "$example_dir/render-stack.py" >"$example_dir/output/stack.yaml.tmp"
+mv -- "$example_dir/output/stack.yaml.tmp" "$example_dir/output/stack.yaml"
+stack_file=$example_dir/output/stack.yaml
+
 build_images() (
   "$repo_root/scripts/require-library-kvm.sh"
   cni_artifacts=$(realpath -- "$NICO_LOCAL_OVS_CNI_ARTIFACTS")
@@ -228,7 +234,7 @@ build_images() (
   done
   PKR_VAR_nico_control_plane_arch="$NICO_LOCAL_HOST_ARCH" \
     PKR_VAR_nico_control_plane_contract=dpf \
-    PKR_VAR_nico_build_cpus=16 PKR_VAR_nico_build_memory_mib=24576 \
+    PKR_VAR_nico_build_cpus=16 PKR_VAR_nico_build_memory_mib=32768 \
     PKR_VAR_nico_local_dpu_image="$input_dir/dpu-image.vmi" \
     PKR_VAR_nico_local_host_image="$input_dir/host-image.vmi" \
     PKR_VAR_nico_local_ovs_cni_artifacts="$cni_artifacts" \
@@ -236,12 +242,12 @@ build_images() (
       -t nico-local-dpf/control-plane:latest "$repo_root/library/nico/lab"
   PKR_VAR_nico_host_arch="$NICO_LOCAL_HOST_ARCH" \
     PKR_VAR_nico_bmc_arch="$NICO_LOCAL_HOST_ARCH" \
-    "$VM_BIN" stack build -f "$example_dir/vm.yaml"
+    "$VM_BIN" stack build -f "$stack_file"
 )
 
 build_images
 
-"$VM_BIN" stack up -f "$example_dir/vm.yaml"
+"$VM_BIN" stack up -f "$stack_file"
 VM_BIN="$VM_BIN" "$example_dir/start-power-controller.sh"
 
 # The control-plane first-boot service starts REST only after Keycloak is ready,

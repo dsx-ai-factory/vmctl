@@ -5,6 +5,7 @@
 set -eu
 
 example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+. "$example_dir/topology.sh"
 repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
 VM_BIN=${VM_BIN:-$(command -v vm || true)}
 stop_power_controller=${NICO_LOCAL_STOP_POWER_CONTROLLER_COMMAND:-$example_dir/stop-power-controller.sh}
@@ -22,4 +23,7 @@ if "$VM_BIN" shell nico-local-dpf-nico -- \
     echo "warning: failed to detach NICo-local guest resources; continuing with stack removal" >&2
   fi
 fi
-exec "$VM_BIN" stack down --force --remove-orphans -f "$example_dir/vm.yaml"
+"$VM_BIN" stack down --force --remove-orphans -f "$stack_file"
+if [ "$stack_file" = "$example_dir/output/stack.yaml" ]; then
+  rm -- "$stack_file"
+fi

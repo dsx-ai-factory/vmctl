@@ -163,11 +163,14 @@ NICO_DPU_AGENT_BUILD_IMAGE="$registry/forge-dpu-agent:$NICO_IMAGE_TAG" \
 NICO_DPF_BUILD_REGISTRY="$registry" \
 NICO_DPF_BUILD_IMAGE_TAG="$NICO_IMAGE_TAG" \
   /usr/local/libexec/nico-build-dpf-services "$source_dir"
-# Fail the image build if FMDS cannot run its metadata-routing dependency.
+# Fail the image build if FMDS lacks its metadata-routing executable.
 # Node or pod readiness cannot detect a missing executable in this payload.
-docker run --rm --pull=always --network none --cap-drop=ALL --entrypoint /busybox/sh \
+# FMDS targets the ARM DPU even when the control-plane builder is x86.
+# Kernel routing queries run in the ARM VM payload test: QEMU user-mode
+# on an x86 builder does not implement the RTM_GETRULE netlink request.
+docker run --rm --platform linux/arm64 --pull=always --network none --cap-drop=ALL --entrypoint /busybox/sh \
   "$registry/carbide-fmds:$NICO_IMAGE_TAG" \
-  -ec 'test -s "$(command -v ip)"; ip rule show >/dev/null; ip route show table 100 >/dev/null'
+  -ec 'test -x "$(command -v ip)"'
 docker buildx build --platform "linux/$image_arch" --push \
   --tag "$registry/nico-unbound:$NICO_IMAGE_TAG" \
   - < /tmp/nico-unbound.Dockerfile

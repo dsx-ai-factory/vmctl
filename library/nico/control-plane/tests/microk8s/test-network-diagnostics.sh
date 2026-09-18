@@ -16,6 +16,7 @@ export VM_NICO_DIAGNOSTIC_TEST_LOG="$fixture/calls"
 export VM_NICO_DIAGNOSTIC_TEST_ATTEMPT="$fixture/attempt"
 export VM_NICO_PREREQUISITE_SETUP_ATTEMPTS=2
 export VM_NICO_PREREQUISITE_SETUP_RETRY_SECONDS=0
+snapshot_calls=kubectl,kubectl,kubectl,kubectl,kubectl,ss
 
 run_setup() {
   : >"$fixture/calls"
@@ -30,8 +31,17 @@ grep -Fq 'HEALTHCHECK_NODEPORT:.spec.healthCheckNodePort' "$fixture/calls"
 grep -Fq 'NODEPORTS:.spec.ports[*].nodePort' "$fixture/calls"
 grep -Fq 'OWNERS:.metadata.ownerReferences[*].name' "$fixture/calls"
 grep -Fq 'HOSTPORTS:.spec.containers[*].ports[*].hostPort' "$fixture/calls"
+grep -Fq 'ALLOCATABLE_MEMORY:.status.allocatable.memory' "$fixture/calls"
+grep -Fq 'MEMORY_REQUESTS:.spec.containers[*].resources.requests.memory' "$fixture/calls"
+grep -Fq 'INIT_MEMORY_REQUESTS:.spec.initContainers[*].resources.requests.memory' "$fixture/calls"
+grep -Fq 'OVERHEAD_MEMORY:.spec.overhead.memory' "$fixture/calls"
+grep -Fq 'REASON:.status.conditions[?(@.type=="PodScheduled")].reason' "$fixture/calls"
+grep -Fq 'get events --all-namespaces --field-selector type=Warning' "$fixture/calls"
+grep -Fq 'nico-control-plane 33554432Ki 33030144Ki' "$fixture/output"
+grep -Fq 'nico-api-replacement False Unschedulable 8Gi' "$fixture/output"
+grep -Fq 'FailedScheduling 0/1 nodes are available: 1 Insufficient memory' "$fixture/output"
 grep -Fqx 'ss -H -l -n -t -u -p' "$fixture/calls"
-test "$(awk '{print $1}' "$fixture/calls" | paste -sd, -)" = setup,kubectl,kubectl,ss,setup
+test "$(awk '{print $1}' "$fixture/calls" | paste -sd, -)" = "setup,$snapshot_calls,setup"
 test "$(cat "$fixture/attempt")" = 2
 
 export VM_NICO_DIAGNOSTIC_TEST_FAILURES=0
@@ -42,14 +52,14 @@ if grep -Fq 'bfb-registry' "$fixture/output"; then
 fi
 
 export VM_NICO_DIAGNOSTIC_TEST_FAILURES=2
-for failure in '' kubectl ss; do
+for failure in '' kubectl events ss; do
   export VM_NICO_DIAGNOSTIC_TEST_FAIL=$failure
   if run_setup; then
     echo 'diagnostics hid an installer failure' >&2; exit 1
   else
     test "$?" = 1
   fi
-  test "$(awk '{print $1}' "$fixture/calls" | paste -sd, -)" = setup,kubectl,kubectl,ss,setup,kubectl,kubectl,ss
+  test "$(awk '{print $1}' "$fixture/calls" | paste -sd, -)" = "setup,$snapshot_calls,setup,$snapshot_calls"
   grep -Fq 'NICo prerequisite setup failed after 2 attempts' "$fixture/output"
   if [[ -n $failure ]]; then
     grep -Fq 'warning: NICo network snapshot is incomplete' "$fixture/output"
@@ -81,7 +91,7 @@ else
   test "$?" = 23
 fi
 grep -Fxq 'VM-NICO-CONTROL-PLANE/1 ERROR' "$fixture/serial"
-test "$(awk '{print $1}' "$fixture/calls" | paste -sd, -)" = setup,kubectl,kubectl,ss
+test "$(awk '{print $1}' "$fixture/calls" | paste -sd, -)" = "setup,$snapshot_calls"
 
 ln -s command "$fixture/uname"
 : >"$fixture/calls"
@@ -90,5 +100,5 @@ if PATH="$fixture:$PATH" bash "$lab_dir/provision.sh" >"$fixture/output" 2>&1; t
 else
   test "$?" = 1
 fi
-test "$(awk '{print $1}' "$fixture/calls" | paste -sd, -)" = uname,uname,kubectl,kubectl,ss
-echo 'Network failure snapshots preserve installer failures, include both port allocators and continue when a probe fails.'
+test "$(awk '{print $1}' "$fixture/calls" | paste -sd, -)" = "uname,uname,$snapshot_calls"
+echo 'Failure snapshots capture port allocations and scheduler diagnostics, preserve installer failures and continue when a probe fails.'

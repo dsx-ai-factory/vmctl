@@ -47,11 +47,11 @@ grep -Fq '/usr/local/libexec/run-nico-dpu-scout' "$image_recipe"
 grep -Fq 'interface-id = "$DPU_MACHINE_INTERFACE_ID"' "$image_recipe"
 grep -Fq 'EnvironmentFile=-/etc/vm/environment' "$hardware_init_service"
 grep -Fq 'ExecStartPost=/sbin/mlnx-sf --restore' "$hardware_init_service"
-test "$(grep -Fc 'NICO_SITE_ADMIN_PREFIX:' "$example_dir/vm.yaml")" -eq 4
-test "$(grep -Fc 'NICO_SITE_BMC_GATEWAY:' "$example_dir/vm.yaml")" -eq 4
-test "$(grep -Fc 'DPU_FACTORY_MAC:' "$example_dir/vm.yaml")" -eq 3
-test "$(grep -Fxc '        value: https://carbide-api.forge.' "$example_dir/vm.yaml")" -eq 3
-test "$(grep -Fc 'value: http://192.168.50.201:8080' "$example_dir/vm.yaml")" -eq 4
+test "$(grep -Fc 'NICO_SITE_ADMIN_PREFIX:' "$example_dir/vm.yaml")" -eq 3
+test "$(grep -Fc 'NICO_SITE_BMC_GATEWAY:' "$example_dir/vm.yaml")" -eq 3
+test "$(grep -Fc 'DPU_FACTORY_MAC:' "$example_dir/vm.yaml")" -eq 2
+test "$(grep -Fxc '        value: https://carbide-api.forge.' "$example_dir/vm.yaml")" -eq 2
+test "$(grep -Fc 'value: http://192.168.50.201:8080' "$example_dir/vm.yaml")" -eq 3
 grep -Fq 'add: [NET_ADMIN, NET_BIND_SERVICE, NET_RAW]' "$relay_manifest"
 grep -A2 '^  strategy:' "$relay_manifest" | grep -Fq 'type: Recreate'
 grep -Fq 'command: [/nico-local-dhcp-relay]' "$relay_manifest"
@@ -82,8 +82,7 @@ if rg -n \
 fi
 grep -Fq 'wait_for_dpu_node "$dpu"' "$example_dir/provision-dpf.sh"
 bash "$example_dir/tests/daemonset-selection/test.sh"
-grep -Fq 'dpu_kube get "node/$dpu" -o name' "$example_dir/provision-dpf.sh"
-grep -Fq "'.status.phase // empty'" "$example_dir/provision-dpf.sh"
+bash "$example_dir/tests/dpf-enrollment/test.sh"
 grep -Fq 'wait_for_virtual_hardware_consumers' "$example_dir/provision-dpf.sh"
 grep -Fq 'configure_virtual_host_interface' "$example_dir/provision-dpf.sh"
 bash "$example_dir/tests/host-link-owner/test.sh"
@@ -175,7 +174,7 @@ if grep -Fq 'if length == 1 then .[0].metadata.name else empty end' \
 fi
 grep -Eq '^[[:space:]]+lldpd[[:space:]]+\\$' "$install_kubernetes"
 install_kubernetes_confold_count=$(
-  grep -Fc 'apt-get -o Dpkg::Options::=--force-confold install' \
+  grep -Fc 'apt-get -o DPkg::Lock::Timeout=900 -o Dpkg::Options::=--force-confold install' \
     "$install_kubernetes"
 )
 [ "$install_kubernetes_confold_count" -eq 2 ]

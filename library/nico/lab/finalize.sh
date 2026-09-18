@@ -4,6 +4,26 @@
 
 set -euo pipefail
 
+record_finalization_failure() {
+  local result=$?
+  trap - EXIT
+  if [[ $result != 0 ]]; then
+    printf 'NICo lab finalization failed (exit %s); collecting diagnostics.\n' "$result" >&2
+    if ! KUBECONFIG=/var/snap/microk8s/current/credentials/client.config \
+        timeout --kill-after=5s 150s sh \
+        "${VM_NICO_NETWORK_DIAGNOSTICS_COMMAND:-/usr/local/libexec/vm-nico-record-network-state}" >&2; then
+      echo 'warning: NICo network snapshot is incomplete; preserving finalization failure' >&2
+    fi
+    if ! KUBECONFIG=/var/snap/microk8s/current/credentials/client.config \
+        timeout --kill-after=5s 180s \
+        "${NICO_LOCAL_REGISTRATION_DIAGNOSTICS_COMMAND:-/usr/local/libexec/nico-local-record-registration-state}" >&2; then
+      echo 'warning: NICo registration snapshot is incomplete; preserving finalization failure' >&2
+    fi
+  fi
+  exit "$result"
+}
+trap record_finalization_failure EXIT
+
 report_bfb_selection() {
   local expected_name=$1 expected_url=$2
   shift 2
@@ -58,6 +78,7 @@ cloud-init status --wait
 /snap/bin/microk8s kubectl rollout status \
   deployment/nico-rest-api -n nico-rest --timeout=15m
 /usr/local/libexec/nico-local-check-published-services
+/usr/local/libexec/nico-local-start-site-agent
 
 provisioning_mode=
 IFS= read -r provisioning_mode </usr/share/nico/provisioning-mode
@@ -179,7 +200,7 @@ fi
 # artifact while its PXE service is still available.
 dpu_top_hash=$(cat /usr/share/nico-local/install-images/dpu/top-hash)
 dpu_top_digest=${dpu_top_hash#sha256:}
-dpu_image_url=http://nico-pxe-external.nico-system.svc.cluster.local:8080/public/blobs/internal/dpu-image/layers/$dpu_top_digest/disk.qcow2
+dpu_image_url=http://nico-pxe-external.nico-system.svc.cluster.local:8080/public/blobs/internal/dpu-image/layers/$dpu_top_digest/disk.bfb
 dpu_bfb_name=bf-bundle-$(printf '%s' "$dpu_image_url" | sha256sum | awk '{print $1}')
 dpu_bfb_found=false
 for _attempt in $(seq 1 180); do

@@ -193,7 +193,7 @@ tests:
     images: [nico-deps-arm64]
   nico/images/payloads:
     source: nico/images/tests/payloads
-    images: [nico-images-amd64]
+    images: [nico-images-amd64, dpu]
   nico/images-arm64/payloads:
     source: nico/images-arm64/tests/payloads
     images: [nico-images-arm64]

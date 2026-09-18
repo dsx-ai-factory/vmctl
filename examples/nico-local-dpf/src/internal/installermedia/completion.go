@@ -77,7 +77,7 @@ func incompleteInstallation(err error) error {
 	return errors.Join(ErrIncompleteInstallation, err)
 }
 
-// MarkInstalled records completion only after disk conversion and verification.
+// MarkInstalled records completion only after disk writing and verification.
 func MarkInstalled(path, id string) (result error) {
 	if err := validateID(id); err != nil {
 		return err

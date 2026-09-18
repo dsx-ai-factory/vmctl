@@ -27,6 +27,7 @@ case "$(uname -m)" in
 esac
 
 cloud-init status --wait
+bash /tmp/nico-local-enable-kine-debug
 provisioning_mode=$(cat "$provisioning_mode_file")
 case "$provisioning_mode" in
   dpf|pxe) ;;
@@ -144,6 +145,10 @@ install -m 0755 /tmp/nico-local-publish-site-root \
   /usr/share/nico-local/publish-site-root.sh
 install -m 0755 /tmp/nico-local-configure-host-os \
   /usr/local/libexec/nico-local-configure-host-os
+install -m 0755 /tmp/nico-local-record-registration-state \
+  /usr/local/libexec/nico-local-record-registration-state
+install -m 0755 /tmp/nico-local-start-site-agent \
+  /usr/local/libexec/nico-local-start-site-agent
 install -m 0755 /tmp/nico-local-configure-dpf-bfb \
   /usr/local/libexec/nico-local-configure-dpf-bfb
 if [[ "$provisioning_mode" == dpf ]]; then
@@ -192,6 +197,8 @@ install -m 0644 /tmp/nico-local-dpf-bfb-registry-service.yaml \
   -f /usr/share/nico-local/k8s/external-services.yaml >/dev/null
 
 rm -f \
+  /tmp/nico-local-enable-kine-debug \
+  /tmp/nico-local-start-site-agent \
   /tmp/nico-local-bmc-proxy \
   /tmp/nico-local-configure-dpf-bfb \
   /tmp/nico-local-configure-host-os \

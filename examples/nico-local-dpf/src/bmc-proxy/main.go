@@ -20,9 +20,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nvidia-dev/vmctl/examples/nico-local-dpf/src/internal/installermedia"
 )
 
 const (
@@ -55,12 +58,24 @@ type instance struct {
 	mediaAddress  string
 	bmcMAC        string
 	pfMAC         string
+	dpuMAC        string
 }
 
-var instances = map[string]instance{
-	"1": {listenAddress: "192.168.50.250:18443", mediaAddress: "192.168.50.250:18543", bmcMAC: "02:00:00:01:00:01", pfMAC: "02:00:00:01:00:02"},
-	"2": {listenAddress: "192.168.50.250:18444", mediaAddress: "192.168.50.250:18544", bmcMAC: "02:00:00:02:00:01", pfMAC: "02:00:00:02:00:02"},
-	"3": {listenAddress: "192.168.50.250:18445", mediaAddress: "192.168.50.250:18545", bmcMAC: "02:00:00:03:00:01", pfMAC: "02:00:00:03:00:02"},
+func instanceFor(value string) (instance, error) {
+	number, err := strconv.Atoi(value)
+	if err != nil {
+		return instance{}, fmt.Errorf("invalid Redfish instance %q: %w", value, err)
+	}
+	if number < 1 || number > 8 || strconv.Itoa(number) != value {
+		return instance{}, fmt.Errorf("Redfish instance %q must be an integer from 1 through 8", value)
+	}
+	return instance{
+		listenAddress: fmt.Sprintf("192.168.50.250:%d", 18442+number),
+		mediaAddress:  fmt.Sprintf("192.168.50.250:%d", 18542+number),
+		bmcMAC:        fmt.Sprintf("02:00:00:%02x:00:01", number),
+		pfMAC:         fmt.Sprintf("02:00:00:%02x:00:02", number),
+		dpuMAC:        fmt.Sprintf("02:00:00:%02x:00:03", number),
+	}, nil
 }
 
 type neighborResolver func(string, string) (string, error)
@@ -70,8 +85,6 @@ type proxy struct {
 	client    *http.Client
 	resolve   neighborResolver
 	media     *mediaStore
-	taskMu    sync.RWMutex
-	taskDone  bool
 	installMu sync.Mutex
 }
 
@@ -91,9 +104,9 @@ func run(args []string) error {
 	if len(args) != 3 {
 		return errors.New("usage: bmc-proxy INSTANCE CERT KEY")
 	}
-	selected, ok := instances[args[0]]
-	if !ok {
-		return fmt.Errorf("Redfish instance %q is invalid", args[0])
+	selected, err := instanceFor(args[0])
+	if err != nil {
+		return err
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.TLSClientConfig = &tls.Config{ //nolint:gosec // The example BMC has a self-signed certificate.
@@ -106,11 +119,9 @@ func run(args []string) error {
 		resolve:  neighborAddress,
 		media:    &mediaStore{root: filepath.Join("/var/lib/nico-local/dpf-media", args[0]), template: "/usr/share/nico-local/boot-artifacts/dpu-installer-template.img"},
 	}
-	accepted, err := handler.media.accepted()
-	if err != nil {
+	if _, err := handler.media.accepted(); err != nil {
 		return err
 	}
-	handler.taskDone = accepted
 	redfishServer := &http.Server{
 		Addr:              selected.listenAddress,
 		Handler:           handler,
@@ -168,8 +179,16 @@ func (p *proxy) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 
 func (p *proxy) serveHTTP(response http.ResponseWriter, request *http.Request) error {
 	requestPath := request.URL.Path
-	if request.Method == http.MethodGet && requestPath == installTaskPath && p.installTaskCompleted() {
-		return writeJSON(response, http.StatusOK, completedInstallTask())
+	if request.Method == http.MethodGet && requestPath == installTaskPath {
+		status, err := p.installStatus(request.Context())
+		if err != nil {
+			return err
+		}
+		if status.RequestID == "" {
+			http.NotFound(response, request)
+			return nil
+		}
+		return writeJSON(response, http.StatusOK, installTask(status))
 	}
 	if request.Method == http.MethodGet && requestPath == ndfPath {
 		body := map[string]any{
@@ -211,12 +230,18 @@ func (p *proxy) serveHTTP(response http.ResponseWriter, request *http.Request) e
 			if err := p.selectDPUInstaller(request.Context(), upstream, request.Header, mediaURL); err != nil {
 				return err
 			}
-			if err := p.media.markAccepted(); err != nil {
+			selected, found, err := installermedia.ReadRequest(filepath.Join(p.media.root, filepath.Base(mediaURL)))
+			if err != nil {
 				return err
 			}
-			p.markInstallTaskCompleted()
+			if !found {
+				return errors.New("accepted installer medium has no request identity")
+			}
+			if err := p.media.markAccepted(selected.ID); err != nil {
+				return err
+			}
 			response.Header().Set("Location", installTaskPath)
-			return writeJSON(response, http.StatusAccepted, completedInstallTask())
+			return writeJSON(response, http.StatusAccepted, installTask(installermedia.Status{RequestID: selected.ID, Phase: "waiting"}))
 		}
 	}
 
@@ -238,7 +263,19 @@ func (p *proxy) serveHTTP(response http.ResponseWriter, request *http.Request) e
 		if err := json.Unmarshal(body, &system); err != nil {
 			return fmt.Errorf("decode virtual BMC system inventory: %w", err)
 		}
-		system["BootProgress"] = map[string]string{"OemLastState": "OsIsRunning"}
+		status, err := p.installStatus(request.Context())
+		if err != nil {
+			return err
+		}
+		bootState := "OsStarting"
+		if status.Phase == "booted" {
+			bootState = "OsIsRunning"
+		} else if status.Phase == "installing" {
+			bootState = "FirmwareUpdateInProgress"
+		} else if status.RequestID == "" || status.Phase == "failed" {
+			bootState = "Invalid"
+		}
+		system["BootProgress"] = map[string]string{"OemLastState": bootState}
 		body, err = json.Marshal(system)
 		if err != nil {
 			return fmt.Errorf("encode virtual BMC system inventory: %w", err)
@@ -249,31 +286,26 @@ func (p *proxy) serveHTTP(response http.ResponseWriter, request *http.Request) e
 	return nil
 }
 
-func (p *proxy) installTaskCompleted() bool {
-	p.taskMu.RLock()
-	defer p.taskMu.RUnlock()
-	return p.taskDone
-}
-
-func (p *proxy) markInstallTaskCompleted() {
-	p.taskMu.Lock()
-	p.taskDone = true
-	p.taskMu.Unlock()
-}
-
-func completedInstallTask() map[string]any {
+func installTask(status installermedia.Status) map[string]any {
+	state, health, percent := "Running", "OK", 0
+	message := "DPU installation: " + status.Phase
+	if status.Phase == "booted" {
+		state, percent = "Completed", 100
+	} else if status.Phase == "failed" {
+		state, health = "Exception", "Critical"
+		message += "; " + status.Error
+	}
 	return map[string]any{
 		"@odata.id":       installTaskPath,
 		"@odata.type":     "#Task.v1_10_0.Task",
 		"Id":              "nico-dpf-install",
 		"Name":            "DPF BFB Install Task",
-		"PercentComplete": 100,
-		"TaskState":       "Completed",
-		"TaskStatus":      "OK",
+		"PercentComplete": percent,
+		"TaskState":       state,
+		"TaskStatus":      health,
 		"Messages": []map[string]string{{
-			"MessageId": "Update.1.0.OperationTransitionedToJob",
-			"Message":   "DPF provisioning media was committed and the DPU firmware install was started.",
-			"Severity":  "OK",
+			"Message":  message,
+			"Severity": health,
 		}},
 	}
 }

@@ -22,6 +22,30 @@ import (
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
+func TestInstanceInventory(t *testing.T) {
+	for number := 1; number <= 8; number++ {
+		got, err := instanceFor(fmt.Sprint(number))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := instance{
+			listenAddress: fmt.Sprintf("192.168.50.250:%d", 18442+number),
+			mediaAddress:  fmt.Sprintf("192.168.50.250:%d", 18542+number),
+			bmcMAC:        fmt.Sprintf("02:00:00:%02x:00:01", number),
+			pfMAC:         fmt.Sprintf("02:00:00:%02x:00:02", number),
+			dpuMAC:        fmt.Sprintf("02:00:00:%02x:00:03", number),
+		}
+		if got != want {
+			t.Fatalf("instance %d: got %+v, want %+v", number, got, want)
+		}
+	}
+	for _, invalid := range []string{"", "0", "9", "-1", "01", "one"} {
+		if _, err := instanceFor(invalid); err == nil {
+			t.Fatalf("accepted instance %q", invalid)
+		}
+	}
+}
+
 func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
 	return f(request)
 }
@@ -76,7 +100,7 @@ func TestDPFProvisioningSelectionRejectsInvalidRequests(t *testing.T) {
 
 func TestCompletedInstallTaskMatchesDPFTaskContract(t *testing.T) {
 	t.Parallel()
-	task := completedInstallTask()
+	task := installTask(installermedia.Status{Phase: "booted"})
 	if task["@odata.id"] != installTaskPath || task["Id"] != "nico-dpf-install" ||
 		task["TaskState"] != "Completed" || task["TaskStatus"] != "OK" ||
 		task["PercentComplete"] != 100 {
@@ -185,14 +209,39 @@ func TestSimpleUpdateBootsExactMediaWithoutPXEAndKeepsRetryIdentity(t *testing.T
 		if response.Code != 202 || response.Header().Get("Location") != installTaskPath {
 			t.Fatalf("response = %d", response.Code)
 		}
+		var task struct {
+			TaskState       string
+			PercentComplete int
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &task); err != nil {
+			t.Fatal(err)
+		}
+		if task.TaskState != "Running" || task.PercentComplete >= 100 {
+			t.Fatalf("media acceptance was reported as installation completion: %+v", task)
+		}
 		want := []string{"GET /bfb/bfcfg/node/bf.cfg", "POST " + configMediaInsertPath, "GET " + configMediaPath, "POST " + mediaBootPath}
 		if fmt.Sprint(operations) != fmt.Sprint(want) {
 			t.Fatalf("operations = %v", operations)
 		}
 	}
 	accepted, err := store.accepted()
-	if err != nil || !accepted {
-		t.Fatalf("durable acceptance = %t, %v", accepted, err)
+	if err != nil || accepted != requestID {
+		t.Fatalf("durable acceptance = %q, %v", accepted, err)
+	}
+}
+
+func TestSystemDoesNotClaimBootBeforeInstallation(t *testing.T) {
+	p := &proxy{media: testMediaStore(t),
+		resolve: func(_, _ string) (string, error) { return "10.0.0.1", nil },
+		client: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"PowerState":"On"}`))}, nil
+		})}}
+	response := httptest.NewRecorder()
+	if err := p.serveHTTP(response, httptest.NewRequest(http.MethodGet, systemPath, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(response.Body.String(), "OsIsRunning") {
+		t.Fatal("powered-on VM was reported as a booted DPU OS")
 	}
 }
 
@@ -231,8 +280,8 @@ func TestMediaBootRejectsMissingOrMismatchedIdentity(t *testing.T) {
 			if err := p.selectDPUInstaller(context.Background(), upstream, make(http.Header), image); err == nil {
 				t.Fatal("invalid media boot accepted")
 			}
-			if posts != tc.posts || p.installTaskCompleted() {
-				t.Fatalf("posts=%d, completed=%t", posts, p.installTaskCompleted())
+			if posts != tc.posts {
+				t.Fatalf("posts=%d", posts)
 			}
 		})
 	}

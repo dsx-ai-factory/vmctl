@@ -33,7 +33,7 @@ grep -Fq '/etc/systemd/network/05-nico-local-admin.network' "$host_os_recipe"
 grep -Fqx 'datasource_list: [ Ec2, None ]' "$host_datasource"
 grep -Fq '      - http://169.254.169.254' "$host_datasource"
 grep -Fq '    strict_id: false' "$host_datasource"
-grep -Fqx 'MACAddress=02:00:00:01:00:02 02:00:00:02:00:02 02:00:00:03:00:02' \
+grep -Fqx 'MACAddress=02:00:00:01:00:02 02:00:00:02:00:02 02:00:00:03:00:02 02:00:00:04:00:02 02:00:00:05:00:02 02:00:00:06:00:02 02:00:00:07:00:02 02:00:00:08:00:02' \
   "$host_admin_network"
 grep -Fqx 'RouteMetric=600' "$host_admin_network"
 test "$(basename "$host_admin_network")" \< '10-netplan-runtime.network'
@@ -61,7 +61,7 @@ grep -Fq '/usr/local/libexec/nico-local-configure-dpf-bfb' "$repo_root/library/n
 grep -Fq 'rootFsLabel:"cloudimg-rootfs"' "$repo_root/library/nico/lab/configure-host-os.sh"
 grep -Fq 'imageDisk:"/dev/sda"' "$repo_root/library/nico/lab/configure-host-os.sh"
 grep -Fq 'image_disk=/dev/vda' "$repo_root/library/nico/lab/boot-artifacts/disk-imaging.sh"
-grep -Fqx 'MACAddress=02:00:00:01:00:02 02:00:00:02:00:02 02:00:00:03:00:02 02:00:00:01:00:03 02:00:00:02:00:03 02:00:00:03:00:03' \
+grep -Fqx 'MACAddress=02:00:00:01:00:02 02:00:00:02:00:02 02:00:00:03:00:02 02:00:00:04:00:02 02:00:00:05:00:02 02:00:00:06:00:02 02:00:00:07:00:02 02:00:00:08:00:02 02:00:00:01:00:03 02:00:00:02:00:03 02:00:00:03:00:03 02:00:00:04:00:03 02:00:00:05:00:03 02:00:00:06:00:03 02:00:00:07:00:03 02:00:00:08:00:03' \
   "$repo_root/library/nico/lab/boot-artifacts/dhcp.network"
 grep -Fq 'userData:$user_data' "$repo_root/library/nico/lab/configure-host-os.sh"
 grep -Fq 'imageBasedOperatingSystem":true' "$repo_root/library/nico/lab/configure-host-os.sh"
@@ -69,8 +69,8 @@ grep -Fq 'host_destination=$artifact_root/host-image' "$repo_root/library/nico/l
 grep -Fq 'dpu_destination=$artifact_root/dpu-image' "$repo_root/library/nico/lab/k8s/pxe-dpf-patch.json"
 grep -Fq 'dpu-qcow-imager.efi' "$repo_root/library/nico/lab/k8s/pxe-dpf-patch.json"
 
-test "$(grep -Fc 'image: nico-local-dpf/host' "$stack")" -eq 3
-test "$(grep -Fc 'image: nico-local-dpf/dpu-target' "$stack")" -eq 3
+test "$(grep -Fc 'image: nico-local-dpf/host' "$stack")" -eq 2
+test "$(grep -Fc 'image: nico-local-dpf/dpu-target' "$stack")" -eq 2
 test "$(grep -Fc 'image: nico-local-dpf/dpu-os' "$stack")" -eq 0
 grep -Fq 'NICO_LOCAL_PXE_ADMIN_ORIGIN:' "$stack"
 grep -Fq 'NICO_LOCAL_PXE_BMC_BOOT_URL:' "$stack"

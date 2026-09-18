@@ -31,6 +31,7 @@ for scenario in amd64 arm64 go-failure export-failure signal; do
     NICO_LOCAL_IMAGE_ARCH="$arch" NICO_LOCAL_HOST_ARCH="$arch" \
     bash -euc '
       example_dir=$1
+      stack_file=$example_dir/vm.yaml
       repo_root=$2
       VM_BIN=$repo_root/bin/vm
       nico_version=test-version

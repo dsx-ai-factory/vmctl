@@ -10,4 +10,4 @@
   select(all(.spec.containers[]; .name as $name |
     any($statuses[]?; .name == $name and .ready == true))) |
   .spec.nodeName | select(. != null and . != "")
-] | unique | length == 3
+] | unique | length == $count

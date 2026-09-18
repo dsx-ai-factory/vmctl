@@ -28,13 +28,13 @@ import (
 )
 
 const (
-	provisioningMagic   = "NICO-DPF-PROVISION/1"
-	bfbURLPrefix        = "BFB-URL: "
-	dpfBFBRegistry      = "192.168.50.250:30085"
-	dpfHeader           = `cat << \EOF > /mnt/etc/cloud/cloud.cfg.d/dpf.cfg`
-	userHeader          = `cat << \EOF > /mnt/var/lib/cloud/seed/nocloud-net/user-data`
-	maxMediaBytes       = 128 * 1024
-	imageCommandTimeout = 5 * time.Minute
+	provisioningMagic = "NICO-DPF-PROVISION/1"
+	bfbURLPrefix      = "BFB-URL: "
+	dpfBFBRegistry    = "192.168.50.250:30085"
+	dpfHeader         = `cat << \EOF > /mnt/etc/cloud/cloud.cfg.d/dpf.cfg`
+	userHeader        = `cat << \EOF > /mnt/var/lib/cloud/seed/nocloud-net/user-data`
+	maxMediaBytes     = 128 * 1024
+	imageStallTimeout = 5 * time.Minute
 )
 
 type configuration struct {
@@ -42,6 +42,7 @@ type configuration struct {
 	targetDisk  string
 	wait        time.Duration
 	poll        time.Duration
+	report      func(installermedia.Status)
 }
 
 type provisionRequest struct {
@@ -61,7 +62,7 @@ func main() {
 		wait:        0,
 		poll:        2 * time.Second,
 	}
-	if err := run(ctx, cfg, nil); err != nil {
+	if err := runWithStatus(ctx, cfg, os.Args[1:]); err != nil {
 		log.Printf("DPU firmware installation failed: %v", err)
 		os.Exit(1)
 	}
@@ -79,13 +80,21 @@ func run(ctx context.Context, cfg configuration, runner commandRunner) error {
 		return err
 	}
 	log.Printf("consuming DPF provisioning request from %s", device)
+	if cfg.report != nil {
+		cfg.report(installermedia.Status{RequestID: request.requestID, Phase: "installing"})
+	}
 	if runner == nil {
 		runner = executeCommand
 	}
 	if err := validateTarget(cfg.targetDisk, device); err != nil {
 		return err
 	}
-	return install(ctx, cfg.targetDisk, request, runner)
+	return install(ctx, cfg.targetDisk, request, func(ctx context.Context, name string, args ...string) error {
+		if name == "systemctl" && len(args) == 1 && args[0] == "reboot" && cfg.report != nil {
+			cfg.report(installermedia.Status{RequestID: request.requestID, Phase: "rebooting"})
+		}
+		return runner(ctx, name, args...)
+	})
 }
 
 func waitForProvisionRequest(ctx context.Context, cfg configuration) (provisionRequest, string, error) {
@@ -277,6 +286,10 @@ func safeRelativePath(path string) bool {
 }
 
 func install(ctx context.Context, target string, request provisionRequest, runner commandRunner) error {
+	return installWithImage(ctx, target, request, runner, writeRawBFB)
+}
+
+func installWithImage(ctx context.Context, target string, request provisionRequest, runner commandRunner, writeImage func(context.Context, string, string) error) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("start DPF-selected BFB installation: %w", err)
 	}
@@ -297,44 +310,33 @@ func install(ctx context.Context, target string, request provisionRequest, runne
 	}
 	for attempt := 1; attempt <= 3; attempt++ {
 		log.Printf("streaming DPF-selected BFB %s to %s (attempt %d/3)", request.bfbURL, target, attempt)
-		// Keep one reader in the old installer QEMU's HTTP backend. Parallel
-		// completions can strand I/O (upstream QEMU fix 6f7b0a23a6ea). This is a
-		// transport workaround, not a different image or boot-selection path.
-		convertErr := runImageCommand(ctx, runner, "convert", "-p", "-m", "1", "-f", "qcow2", "-O", "raw", "-S", "0", request.bfbURL, target)
-		if convertErr == nil {
-			if err := runner(ctx, "sync"); err != nil {
-				return err
-			}
-			log.Printf("verifying DPF-selected BFB on %s (attempt %d/3)", target, attempt)
-			compareErr := runImageCommand(ctx, runner, "compare", "-f", "qcow2", "-F", "raw", request.bfbURL, target)
-			if compareErr == nil {
-				for _, command := range []struct {
-					name string
-					args []string
-				}{
-					{name: "sgdisk", args: []string{"-epv", target}},
-					{name: "partprobe", args: []string{target}},
-					{name: "sync"},
-					{name: "blockdev", args: []string{"--flushbufs", target}},
-				} {
-					if err := runner(ctx, command.name, command.args...); err != nil {
-						return err
-					}
-				}
-				if err := installermedia.MarkInstalled(target, request.requestID); err != nil {
+		writeErr := writeImage(ctx, target, request.bfbURL)
+		if writeErr == nil {
+			for _, command := range []struct {
+				name string
+				args []string
+			}{
+				{name: "sgdisk", args: []string{"-epv", target}},
+				{name: "partprobe", args: []string{target}},
+				{name: "sync"},
+				{name: "blockdev", args: []string{"--flushbufs", target}},
+			} {
+				if err := runner(ctx, command.name, command.args...); err != nil {
 					return err
 				}
-				return runner(ctx, "systemctl", "reboot")
 			}
-			convertErr = compareErr
+			if err := installermedia.MarkInstalled(target, request.requestID); err != nil {
+				return err
+			}
+			return runner(ctx, "systemctl", "reboot")
 		}
 		if ctx.Err() != nil {
-			return fmt.Errorf("DPF-selected BFB installation canceled: %w", errors.Join(ctx.Err(), convertErr))
+			return fmt.Errorf("DPF-selected BFB installation canceled: %w", errors.Join(ctx.Err(), writeErr))
 		}
 		if attempt == 3 {
-			return fmt.Errorf("install and verify DPF-selected BFB after 3 attempts: %w", convertErr)
+			return fmt.Errorf("install and verify DPF-selected BFB after 3 attempts: %w", writeErr)
 		}
-		log.Printf("warning: BFB installation attempt %d/3 failed; retrying in %s: %v", attempt, time.Duration(attempt*5)*time.Second, convertErr)
+		log.Printf("warning: BFB installation attempt %d/3 failed; retrying in %s: %v", attempt, time.Duration(attempt*5)*time.Second, writeErr)
 		delay := time.NewTimer(time.Duration(attempt*5) * time.Second)
 		select {
 		case <-ctx.Done():
@@ -344,27 +346,6 @@ func install(ctx context.Context, target string, request provisionRequest, runne
 		}
 	}
 	return errors.New("unreachable DPF firmware installation state")
-}
-
-// Bound the whole subprocess, not just individual HTTP requests: a curl
-// completion-loop stall can outlive curl's own transfer timeout. Run must reap
-// the canceled child before returning so two attempts never write concurrently.
-func runImageCommand(ctx context.Context, runner commandRunner, operation string, arguments ...string) error {
-	commandCtx, cancel := context.WithTimeout(ctx, imageCommandTimeout)
-	defer cancel()
-	err := runner(commandCtx, "qemu-img", append([]string{operation}, arguments...)...)
-	if commandCtx.Err() != nil {
-		code, summary := diagnostic.CodeUnavailable, "BFB image operation canceled"
-		if errors.Is(commandCtx.Err(), context.DeadlineExceeded) {
-			code, summary = diagnostic.CodeTimeout, "BFB image operation timed out"
-		}
-		return &diagnostic.Error{
-			Code: code, Summary: summary,
-			Fields: []diagnostic.Field{{Label: "operation", Value: operation}, {Label: "time limit", Value: imageCommandTimeout.String()}},
-			Cause:  errors.Join(commandCtx.Err(), err),
-		}
-	}
-	return err
 }
 
 func executeCommand(ctx context.Context, name string, arguments ...string) error {

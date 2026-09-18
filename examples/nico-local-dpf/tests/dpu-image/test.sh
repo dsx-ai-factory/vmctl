@@ -6,6 +6,55 @@ set -euo pipefail
 example_dir=$(cd -- "$(dirname -- "$0")/../.." && pwd)
 image=$example_dir/dpu/Image.pkr.hcl
 
+# Avoid the slow kernel-image scan under ARM emulation, not needrestart's
+# service/library checks. Evaluate the actual configuration as Perl.
+restart_config=90-nico-local-needrestart.conf
+perl -e '
+  our %nrconf = (kernelhints => 1, restart => "a", interpscan => 1);
+  my $loaded = do $ARGV[0];
+  die "cannot load needrestart configuration: $@ $!" unless defined $loaded;
+  die "unexpected needrestart configuration" unless
+    $nrconf{kernelhints} == 0 && $nrconf{restart} eq "a" &&
+    $nrconf{interpscan} == 1 && keys(%nrconf) == 3;
+' "$example_dir/dpu/$restart_config"
+grep -Fq "source      = \"$restart_config\"" "$image"
+grep -Fq "destination = \"/tmp/$restart_config\"" "$image"
+grep -Fq 'sudo install -d -m 0755 /etc/needrestart/conf.d' "$image"
+grep -Fq "sudo install -m 0644 /tmp/$restart_config /etc/needrestart/conf.d/$restart_config" "$image"
+
+# Netplan's generated cleanup unit has a 10-second start timeout, which is
+# too short on an emulated ARM DPU. Ship only a bounded timeout override;
+# retain upstream's cleanup command and failure handling.
+cleanup_override=10-nico-local-netplan-timeout.conf
+test -f "$example_dir/dpu/$cleanup_override"
+test "$(sed '/^[[:space:]]*#/d; /^[[:space:]]*$/d' "$example_dir/dpu/$cleanup_override")" = "$(printf '[Service]\nTimeoutStartSec=120s')"
+grep -Fq "source      = \"$cleanup_override\"" "$image"
+grep -Fq "destination = \"/tmp/$cleanup_override\"" "$image"
+grep -Fq 'sudo install -d -m 0755 /etc/systemd/system/netplan-ovs-cleanup.service.d' "$image"
+grep -Fq "sudo install -m 0644 /tmp/$cleanup_override /etc/systemd/system/netplan-ovs-cleanup.service.d/$cleanup_override" "$image"
+
+# Execute build cloud-init's early commands against a systemd model. The mask
+# must be runtime-only so unattended updates return on the deployed DPU's boot.
+build_bootcmd=$(awk '
+  /^      bootcmd:/ {inside=1; next}
+  inside && /^      [[:alnum:]_]+:/ {exit}
+  inside && /^          / {sub(/^          /, ""); print}
+' "$image")
+(
+  upgrades_masked=false
+  systemctl() {
+    case "$*" in
+      'mask --runtime apt-daily.service apt-daily-upgrade.service') upgrades_masked=true ;;
+      *) echo "Unexpected image-build command: $*" >&2; return 1 ;;
+    esac
+  }
+  eval "$build_bootcmd"
+  [[ $upgrades_masked == true ]] || {
+    echo 'Automatic upgrades can race image-build package installation' >&2
+    exit 1
+  }
+)
+
 # BlueField ships a loopback-only bootstrap config; DPF installs Multus's
 # primary config later. Preserve the upstream payload, including the absent
 # network name: this must not become a usable standalone pod network.
@@ -24,6 +73,31 @@ fi
 awk '/content     = <<-SCRIPT/ {inside=1; next}
   inside && /^    SCRIPT$/ {exit}
   inside {sub(/^      /, ""); gsub(/\$\$\{/, "${"); print}' "$image" | sh -n
+
+# DPF owns kubelet startup after creating SFs, including on later boots.
+kubelet_setup=$(sed -n '/^systemctl .*kubelet\.service$/p' "$example_dir/dpu/install-kubernetes.sh")
+(
+  kubelet_enabled=true
+  kubelet_running=true
+  systemctl() {
+    case "$*" in
+      'stop kubelet.service') kubelet_running=false ;;
+      'enable kubelet.service') kubelet_enabled=true ;;
+      'disable --now kubelet.service') kubelet_enabled=false; kubelet_running=false ;;
+      'start kubelet.service') kubelet_running=true ;;
+      *) echo "Unexpected kubelet setup command: $*" >&2; return 1 ;;
+    esac
+  }
+  eval "$kubelet_setup"
+  [[ $kubelet_running == false ]] || {
+    echo 'Image build must leave kubelet stopped until enrollment' >&2
+    exit 1
+  }
+  [[ $kubelet_enabled == false ]] || {
+    echo 'Image must leave kubelet startup ordering to the native DPU agent' >&2
+    exit 1
+  }
+)
 
 # Model systemd's unit cache: cloud-init has written a new hardware drop-in,
 # but restart cannot pick up its Wants until daemon-reload. Execute the actual

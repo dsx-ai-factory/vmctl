@@ -7,6 +7,11 @@ set -eu
 state_dir=/var/lib/nico-local/dpf-compatibility
 oob_interface=nico-vm-oob
 redfish_chain=NICO_LOCAL_DPF_REDFISH
+host_count=${NICO_LOCAL_HOST_COUNT:-2}
+case "$host_count" in
+  [2-8]) ;;
+  *) echo 'NICO_LOCAL_HOST_COUNT must be an integer from 2 through 8' >&2; exit 2 ;;
+esac
 
 for _attempt in $(seq 1 90); do
   if ip link show dev "$oob_interface" >/dev/null 2>&1; then
@@ -69,12 +74,9 @@ neighbor_address() {
 current_redfish_rules=
 while :; do
   redfish_rules=
-  for mapping in \
-    02:00:00:01:00:01:18443 \
-    02:00:00:02:00:01:18444 \
-    02:00:00:03:00:01:18445; do
-    port=${mapping##*:}
-    mac=${mapping%:*}
+  for number in $(seq 1 "$host_count"); do
+    port=$((18442 + number))
+    mac=$(printf '02:00:00:%02x:00:01' "$number")
     address=$(neighbor_address "$mac")
     if [ -z "$address" ]; then
       redfish_rules=

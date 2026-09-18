@@ -4,26 +4,26 @@
 set -euo pipefail
 test_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 example_dir=$(cd -- "$test_dir/../.." && pwd)
-fixture=$(jq -n '{items:[range(1;4) | {
+fixture=$(jq -n '{items:[range(1;3) | {
   metadata:{name:("service-" + tostring)},
   spec:{nodeName:("node-" + tostring),containers:[{name:"service",image:"registry/nico/service:nico-local"}]},
   status:{phase:"Running",conditions:[{type:"Ready",status:"True"}],
     containerStatuses:[{name:"service",ready:true}]}
 }]}')
 check() {
-  jq -e --arg image /service:nico-local \
+  jq -e --argjson count 2 --arg image /service:nico-local \
     -f "$example_dir/dpu/ready-service-nodes.jq" >/dev/null
 }
 check <<< "$fixture"
 for mutation in \
-  '.items[2].status.phase = "Pending"' \
-  '.items[2].status.conditions[0].status = "False"' \
-  '.items[2].status.containerStatuses[0].ready = false' \
-  '.items[2].status.containerStatuses = []' \
-  '.items[2].metadata.deletionTimestamp = "2026-09-10T00:00:00Z"' \
-  '.items[2].spec.nodeName = "node-2"' \
-  '.items[2].spec.containers[0].image = "registry/other:nico-local"' \
-  '.items[2].spec.containers += [{name:"sidecar",image:"sidecar"}]'; do
+  '.items[1].status.phase = "Pending"' \
+  '.items[1].status.conditions[0].status = "False"' \
+  '.items[1].status.containerStatuses[0].ready = false' \
+  '.items[1].status.containerStatuses = []' \
+  '.items[1].metadata.deletionTimestamp = "2026-09-10T00:00:00Z"' \
+  '.items[1].spec.nodeName = "node-1"' \
+  '.items[1].spec.containers[0].image = "registry/other:nico-local"' \
+  '.items[1].spec.containers += [{name:"sidecar",image:"sidecar"}]'; do
   if jq "$mutation" <<< "$fixture" | check; then
     printf 'Incorrectly accepted unhealthy or incomplete service placement: %s\n' "$mutation" >&2
     exit 1

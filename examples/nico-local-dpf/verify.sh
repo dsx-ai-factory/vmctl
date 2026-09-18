@@ -5,6 +5,7 @@
 set -eu
 
 example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+. "$example_dir/topology.sh"
 repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
 VM_BIN=${VM_BIN:-$(command -v vm || true)}
 KUBECTL_BIN=${KUBECTL_BIN:-/snap/microk8s/current/kubectl}
@@ -21,21 +22,19 @@ for network in \
   nico-local-dpf-admin \
   nico-local-dpf-oob-underlay \
   nico-local-dpf-fabric \
-  nico-local-dpf-uplink-1 \
-  nico-local-dpf-uplink-2 \
-  nico-local-dpf-uplink-3 \
-  nico-local-dpf-host-link-1 \
-  nico-local-dpf-host-link-2 \
-  nico-local-dpf-host-link-3; do
+  $(for number in $host_numbers; do
+    printf 'nico-local-dpf-uplink-%s nico-local-dpf-uplink-%sb nico-local-dpf-host-link-%s\n' "$number" "$number" "$number"
+  done); do
   "$VM_BIN" network inspect --format json "$network" |
     jq -e --arg network "$network" \
       '.network.name == $network and .network.namespace_pid > 0' >/dev/null
 done
 
-stack_ps=$("$VM_BIN" stack -f "$example_dir/vm.yaml" ps)
+stack_ps=$("$VM_BIN" stack -f "$stack_file" ps)
 running_count=$(printf '%s\n' "$stack_ps" | awk 'NR > 1 && $1 ~ /^nico-local-dpf-/ && $2 == "running" { count++ } END { print count + 0 }')
-[ "$running_count" -eq 14 ] || {
-  echo "NICo local stack has $running_count running VMs, expected 14" >&2
+expected_count=$((2 + 4 * NICO_LOCAL_HOST_COUNT))
+[ "$running_count" -eq "$expected_count" ] || {
+  echo "NICo local stack has $running_count running VMs, expected $expected_count" >&2
   printf '%s\n' "$stack_ps" >&2
   exit 1
 }
@@ -70,7 +69,7 @@ printf '%s\n' "$site_config" | grep -Eq '^\[dpf\.deployments\.bf3\]$' || {
   echo "NICo site config does not select the built DPU BFB" >&2
   exit 1
 }
-printf '%s\n' "$site_config" | grep -Eq '^bfb_url[[:space:]]*=[[:space:]]*"http://nico-pxe-external\.nico-system\.svc\.cluster\.local:8080/public/blobs/internal/dpu-image/layers/[0-9a-f]{64}/disk\.qcow2"$' || {
+printf '%s\n' "$site_config" | grep -Eq '^bfb_url[[:space:]]*=[[:space:]]*"http://nico-pxe-external\.nico-system\.svc\.cluster\.local:8080/public/blobs/internal/dpu-image/layers/[0-9a-f]{64}/disk\.bfb"$' || {
   echo "NICo site config has an invalid DPU BFB URL" >&2
   exit 1
 }
@@ -119,7 +118,8 @@ kube exec -n nico-system "$pxe_pod" -- sh -ec '
   digest=$(sed "s/^sha256://" "$root/top-hash")
   case "$digest" in *[!0-9a-f]*|"") exit 1;; esac
   test "${#digest}" -eq 64
-  test -s "$root/layers/$digest/disk.qcow2"
+  test -s "$root/layers/$digest/disk.bfb"
+  test ! -e "$root/layers/$digest/disk.qcow2"
 
   root=/forge-boot-artifacts/blobs/internal/host-image
   test -s "$root/top-hash"
@@ -135,4 +135,4 @@ kube exec -n nico-system "$pxe_pod" -- sh -ec '
 : "$proxy_pod"
 : "$api_pod"
 : "$relay_pod"
-echo "14 VMs, split admin/OOB Multus attachments, routed fabric, host Scout, and DPF prerequisites are healthy"
+echo "$expected_count VMs, split admin/OOB Multus attachments, routed fabric, host Scout, and DPF prerequisites are healthy"

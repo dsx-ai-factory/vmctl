@@ -28,6 +28,16 @@ capture 'all Service allocations (including health-check ports)' \
 capture 'pod addresses and declared host ports' \
   "$kubectl" --request-timeout=10s get pods --all-namespaces -o \
   'custom-columns=NAMESPACE:.metadata.namespace,NAME:.metadata.name,NODE:.spec.nodeName,HOST_IP:.status.hostIP,POD_IP:.status.podIP,HOST_NETWORK:.spec.hostNetwork,HOSTPORTS:.spec.containers[*].ports[*].hostPort,INIT_HOSTPORTS:.spec.initContainers[*].ports[*].hostPort,PHASE:.status.phase'
+capture 'node capacity, allocatable resources and scheduling constraints' \
+  "$kubectl" --request-timeout=10s get nodes -o \
+  'custom-columns=NAME:.metadata.name,CAPACITY_CPU:.status.capacity.cpu,CAPACITY_MEMORY:.status.capacity.memory,ALLOCATABLE_CPU:.status.allocatable.cpu,ALLOCATABLE_MEMORY:.status.allocatable.memory,ALLOCATABLE_PODS:.status.allocatable.pods,UNSCHEDULABLE:.spec.unschedulable,TAINT_KEYS:.spec.taints[*].key,TAINT_EFFECTS:.spec.taints[*].effect,CONDITIONS:.status.conditions[*].type,CONDITION_STATUSES:.status.conditions[*].status'
+capture 'pod scheduling conditions and resource requests' \
+  "$kubectl" --request-timeout=10s get pods --all-namespaces -o \
+  'custom-columns=NAMESPACE:.metadata.namespace,NAME:.metadata.name,NODE:.spec.nodeName,PHASE:.status.phase,SCHEDULED:.status.conditions[?(@.type=="PodScheduled")].status,REASON:.status.conditions[?(@.type=="PodScheduled")].reason,MESSAGE:.status.conditions[?(@.type=="PodScheduled")].message,CPU_REQUESTS:.spec.containers[*].resources.requests.cpu,MEMORY_REQUESTS:.spec.containers[*].resources.requests.memory,INIT_CPU_REQUESTS:.spec.initContainers[*].resources.requests.cpu,INIT_MEMORY_REQUESTS:.spec.initContainers[*].resources.requests.memory,OVERHEAD_CPU:.spec.overhead.cpu,OVERHEAD_MEMORY:.spec.overhead.memory'
+capture 'Kubernetes warning events' \
+  "$kubectl" --request-timeout=10s get events --all-namespaces \
+  --field-selector type=Warning --sort-by=.metadata.creationTimestamp -o \
+  'custom-columns=NAMESPACE:.metadata.namespace,KIND:.involvedObject.kind,OBJECT:.involvedObject.name,REASON:.reason,MESSAGE:.message,COUNT:.count,FIRST_SEEN:.firstTimestamp,LAST_SEEN:.lastTimestamp'
 capture 'guest host-network TCP listeners and UDP sockets' \
   "$ss_command" -H -l -n -t -u -p
 exit "$incomplete"

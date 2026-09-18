@@ -25,7 +25,7 @@ vm() {
 sh "$test_dir/test-refresh-certificates.sh"
 sh "$test_dir/test-enable-bootstrap-token-auth.sh"
 sh "$test_dir/test-preload-core-image.sh"
-sh "$test_dir/test-prepare-api-chart.sh"
+sh "$test_dir/test-configure-api-rollout.sh"
 sh "$test_dir/test-prepare-prereqs-values.sh"
 bash "$test_dir/test-network-diagnostics.sh"
 

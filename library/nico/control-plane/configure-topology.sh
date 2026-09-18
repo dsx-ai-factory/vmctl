@@ -6,6 +6,7 @@ set -eu
 
 environment_file=${VM_NICO_ENVIRONMENT_FILE:-/etc/vm/environment}
 prepare_values=${VM_NICO_PREPARE_CORE_VALUES_COMMAND:-/usr/local/libexec/vm-nico-prepare-core-values}
+configure_api_rollout=${VM_NICO_CONFIGURE_API_ROLLOUT_COMMAND:-/usr/local/libexec/vm-nico-configure-api-rollout}
 metallb_template=${VM_NICO_METALLB_TEMPLATE:-/usr/share/nico/metallb-config.yaml}
 microk8s=${VM_NICO_MICROK8S_COMMAND:-/snap/bin/microk8s}
 source_dir=${VM_NICO_SOURCE_DIR:-/opt/nico}
@@ -120,6 +121,7 @@ while :; do
   sleep "$helm_upgrade_retry_seconds"
   helm_upgrade_attempt=$((helm_upgrade_attempt + 1))
 done
+VM_NICO_MICROK8S_COMMAND="$microk8s" sh "$configure_api_rollout"
 if [ "${VM_NICO_DEFER_APPLICATION_START:-false}" = true ]; then
   exit 0
 fi

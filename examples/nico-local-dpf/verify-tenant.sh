@@ -6,6 +6,7 @@ set -euo pipefail
 
 VM_BIN=${VM_BIN:-$(command -v vm || true)}
 example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+. "$example_dir/topology.sh"
 WAIT_SECONDS=${NICO_LOCAL_TENANT_WAIT_SECONDS:-1200}
 TENANT_PREFIX=${NICO_LOCAL_TENANT_ADDRESS_PREFIX:-10.123.0.}
 SERVER_UNIT=nico-local-dpf-connectivity
@@ -21,7 +22,7 @@ VM_BIN="$VM_BIN" "$example_dir/verify-arm-ipxe.sh"
 declare -A hbn_pods
 pods=$(VM_BIN="$VM_BIN" "$example_dir/guest-dpu-kubectl.sh" get pods \
   -n dpf-operator-system -l app.kubernetes.io/name=hbn -o json)
-for number in 1 2 3; do
+for number in $host_numbers; do
   address=$("$VM_BIN" shell "nico-local-dpf-dpu-$number" -- \
     ip -4 -j address show dev oob_net0 | jq -er \
       '.[0].addr_info[] | select(.scope == "global") | .local')
@@ -167,24 +168,22 @@ done
 
 vni1=
 vni2=
-vni3=
 while :; do
   vni1=$(dpu_vnis 1)
   vni2=$(dpu_vnis 2)
-  vni3=$(dpu_vnis 3)
   if [ -n "$vni1" ] && [ "$(printf '%s\n' "$vni1" | wc -l)" -eq 1 ] &&
-    [ "$vni1" = "$vni2" ] && ! printf '%s\n' "$vni3" | grep -Fxq "$vni1"; then
+    [ "$vni1" = "$vni2" ]; then
     break
   fi
   [ "$(date +%s)" -lt "$deadline" ] || {
     echo "NICo DPF tenant dataplane did not converge within ${WAIT_SECONDS}s" >&2
-    printf 'dpu1_vni=%s\ndpu2_vni=%s\ndpu3_vni=%s\n' "$vni1" "$vni2" "$vni3" >&2
+    printf 'dpu1_vni=%s\ndpu2_vni=%s\n' "$vni1" "$vni2" >&2
     exit 1
   }
   sleep 5
 done
 
-for number in 1 2 3; do assert_native_hbn "$number"; done
+for number in $host_numbers; do assert_native_hbn "$number"; done
 prefix1=$(tenant_prefix 1)
 prefix2=$(tenant_prefix 2)
 while ! assert_learned_route 1 "$prefix2" true || ! assert_learned_route 2 "$prefix1" true; do
@@ -194,13 +193,13 @@ while ! assert_learned_route 1 "$prefix2" true || ! assert_learned_route 2 "$pre
   }
   sleep 5
 done
-assert_learned_route 3 "$prefix1" false
-assert_learned_route 3 "$prefix2" false
 "$VM_BIN" shell nico-local-dpf-tor -- sudo -n vtysh -c 'show bgp summary json' |
   fabric_bgp_established
-for number in 1 2 3 1b 2b 3b; do
-  "$VM_BIN" shell nico-local-dpf-tor -- sudo -n vtysh \
-    -c "show bgp neighbor dpu$number json" | fabric_preserves_next_hop "dpu$number"
+for number in $host_numbers; do
+  for suffix in '' b; do
+    "$VM_BIN" shell nico-local-dpf-tor -- sudo -n vtysh \
+      -c "show bgp neighbor dpu$number$suffix json" | fabric_preserves_next_hop "dpu$number$suffix"
+  done
 done
 for number in 1 2; do
   assert_tenant_bgp_service "$number"
@@ -233,20 +232,7 @@ for number in 1 2; do
   "$VM_BIN" shell "nico-local-dpf-host-$number" -- \
     ping -M do -s 1472 -c 3 -w 10 "$peer"
 done
-result=0
-"$VM_BIN" shell nico-local-dpf-host-3 -- ping -c 2 -W 2 "$host1_address" || result=$?
-[[ $result == 1 ]] || {
-  echo "Host 3 isolation probe did not report unreachable (exit $result)" >&2
-  exit 1
-}
-
-for number in 1 2 3; do
-  case $number in
-    1) vni=$vni1 ;;
-    2) vni=$vni2 ;;
-    3) vni=$vni3 ;;
-  esac
-  [ "$vni" = null ] && continue
+for number in 1 2; do
   flows=$("$VM_BIN" shell "nico-local-dpf-dpu-$number" -- \
     sudo -n ovs-ofctl -O OpenFlow13 dump-flows br-vpc)
   if printf '%s\n' "$flows" | grep -Eq 'dl_vlan|mod_vlan_vid|strip_vlan|push_vlan|pop_vlan'; then
@@ -259,5 +245,6 @@ done
 trap - EXIT INT TERM
 stop_http_servers
 vni_decimal=$(printf '%d' "$vni1")
-echo "NICo installed hosts 1 and 2; native HBN BGP routes, bidirectional HTTP and 1500-byte packets passed over VNI $vni_decimal ($host1_address <-> $host2_address); host 3 stayed isolated."
+echo "NICo installed hosts 1 and 2; native HBN BGP routes, bidirectional HTTP and 1500-byte packets passed over VNI $vni_decimal ($host1_address <-> $host2_address)."
+echo 'NOT TESTED: third-host VPC isolation.'
 echo 'UNSUPPORTED: BlueField offload/performance and routed ACL/security-group enforcement; VRF separation is not an ACL test.'

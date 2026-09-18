@@ -78,6 +78,25 @@ class HardwareChartTests(unittest.TestCase):
                 values = {component: {"enabled": True}}
                 self.assertEqual(render(values, package), render(values))
 
+    def test_provisioning_selects_rendered_daemonsets_not_pod_labels(self):
+        rendered = render({component: {"enabled": True}
+                           for component in ("sfc-controller", "sriov-device-plugin")})
+        daemonsets = [d for d in rendered.values() if d["kind"] == "DaemonSet"]
+        self.assertEqual(len(daemonsets), 2)
+        for daemonset in daemonsets:
+            self.assertNotIn("name", daemonset["metadata"]["labels"])
+            self.assertIn("name", daemonset["spec"]["template"]["metadata"]["labels"])
+        with tempfile.TemporaryDirectory(prefix="nico-dpu-consumers-") as temp:
+            directory = Path(temp)
+            (directory / "daemonsets.json").write_text(json.dumps({"items": daemonsets}))
+            result = subprocess.run(
+                ["bash", str(Path(__file__).parent / "testdata/check-consumers.sh")],
+                env=dict(os.environ, EXAMPLE=str(EXAMPLE), CONSUMER_FIXTURE=temp),
+                text=True, capture_output=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertCountEqual((directory / "rollouts").read_text().splitlines(),
+                                  [f'daemonset/{d["metadata"]["name"]}' for d in daemonsets])
+
     def test_selection_changes_only_operator_chart_fields(self):
         with tempfile.TemporaryDirectory(prefix="nico-dpu-chart-owner-") as temp:
             directory = Path(temp)

@@ -45,7 +45,7 @@ func TestLinkedUplinkHeadroomReachesStockConfiguration(t *testing.T) {
 }
 
 func TestLinkedCallPreservesArgumentsAndHandlerError(t *testing.T) {
-	for _, command := range []string{"ADD", "CHECK", "DEL"} {
+	for _, command := range []string{"ADD", "CHECK"} {
 		t.Run(command, func(t *testing.T) {
 			original := skel.CmdArgs{ContainerID: "allocation", Netns: "/run/netns/pod", IfName: "p0_if", Args: "IgnoreUnknown=1", Path: "/opt/cni/bin",
 				StdinData: []byte(`{"type":"ovs","deviceID":"mlx5_core.sf.0","interface_type":"dpdk","future":18446744073709551615}`)}
@@ -66,6 +66,26 @@ func TestLinkedCallPreservesArgumentsAndHandlerError(t *testing.T) {
 				t.Fatalf("lost error or mutated caller: %v, %#v", err, original)
 			}
 		})
+	}
+}
+
+func TestLinkedDELBypassesHardwareAndPreservesArguments(t *testing.T) {
+	for _, netns := range []string{"", "/run/netns/deleted-pod"} {
+		original := skel.CmdArgs{ContainerID: "allocation", Netns: netns, IfName: "p1_if", Args: "IgnoreUnknown=1", Path: "/opt/cni/bin",
+			StdinData: []byte(`{"type":"ovs","deviceID":"mlx5_core.sf.35","interface_type":"dpdk"}`)}
+		before := original
+		want := errors.New("native cleanup failure")
+		err := adaptCall("DEL", &original,
+			func(string) (bool, error) { t.Fatal("DEL probed hardware"); return false, nil },
+			func(args *skel.CmdArgs) error {
+				if !reflect.DeepEqual(*args, before) {
+					t.Fatalf("changed DEL arguments: %#v", args)
+				}
+				return want
+			})
+		if !errors.Is(err, want) || !reflect.DeepEqual(original, before) {
+			t.Fatalf("lost native error or mutated caller: %v, %#v", err, original)
+		}
 	}
 }
 

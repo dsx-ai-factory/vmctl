@@ -24,7 +24,7 @@ locals {
     "nico/control-plane/metallb-config.yaml",
     "nico/control-plane/prepare-certificate-refresh.sh",
     "nico/control-plane/preload-core-image.sh",
-    "nico/control-plane/prepare-api-chart.py",
+    "nico/control-plane/configure-api-rollout.sh",
     "nico/control-plane/prepare-core-values.py",
     "nico/control-plane/prepare-keycloak.py",
     "nico/control-plane/prepare-prereqs-values.py",
@@ -85,7 +85,7 @@ source "qemu" "nico_control_plane" {
   disk_size            = "220G"
   output_directory     = "output/nico-dpf-arm64"
   vm_name              = "nico-dpf-arm64.qcow2"
-  memory               = 24576
+  memory               = 32768
   cpus                 = 16
   ssh_username         = "vm"
   ssh_private_key_file = var.vm_ssh_private_key_file
@@ -193,8 +193,8 @@ build {
   }
 
   provisioner "file" {
-    source      = "../../control-plane/prepare-api-chart.py"
-    destination = "/tmp/nico-prepare-api-chart"
+    source      = "../../control-plane/configure-api-rollout.sh"
+    destination = "/tmp/nico-configure-api-rollout"
   }
 
   provisioner "file" {
@@ -218,7 +218,7 @@ locals {
   vm_format     = "qcow2"
   vm_arch       = "aarch64"
   vm_cpus       = "16"
-  vm_memory_mib = "24576"
+  vm_memory_mib = "32768"
   vm_ssh_user   = "vm"
   vm_probes     = jsonencode({ version = 1, readiness = { provider = "ssh", timeout = "30s", user = "vm", command = ["sh", "-ceu", "ip -d link show dev nico-vm-admin | grep -q ' bridge '; ip -d link show dev nico-vm-fabric | grep -q ' bridge '; test -d /var/lib/vm/nico-last-cert-refresh; test ! -d /var/lib/vm/nico-cert-refresh; /snap/bin/microk8s status --wait-ready >/dev/null; test \"$(/snap/bin/microk8s kubectl get nodes -o name)\" = node/nico-control-plane; /snap/bin/microk8s kubectl rollout status deployment/nico-api -n nico-system --timeout=10s >/dev/null; /snap/bin/microk8s kubectl rollout status deployment/nico-rest-api -n nico-rest --timeout=10s >/dev/null"], attempts = 100, interval = "20s" } })
 }

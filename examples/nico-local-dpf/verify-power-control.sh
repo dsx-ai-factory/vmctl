@@ -5,6 +5,7 @@
 set -eu
 
 example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+. "$example_dir/topology.sh"
 repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
 VM_BIN=${VM_BIN:-$(command -v vm || true)}
 number=${1:-1}
@@ -12,10 +13,11 @@ role=${2:-dpu}
 BMC_USERNAME=${NICO_LOCAL_BMC_USERNAME:-root}
 BMC_PASSWORD=${NICO_LOCAL_BMC_PASSWORD:-nico-local-rotated}
 
-case "$number" in 1|2|3) ;; *) echo "usage: $0 [1|2|3] [dpu]" >&2; exit 2 ;; esac
+case "$number" in [1-8]) ;; *) echo "usage: $0 [1..$NICO_LOCAL_HOST_COUNT] [dpu]" >&2; exit 2 ;; esac
+[ "$number" -le "$NICO_LOCAL_HOST_COUNT" ] || { echo 'host is outside the configured topology' >&2; exit 2; }
 case "$role" in
   dpu) system_id=Bluefield ;;
-  *) echo "usage: $0 [1|2|3] [dpu]" >&2; exit 2 ;;
+  *) echo "usage: $0 [1..$NICO_LOCAL_HOST_COUNT] [dpu]" >&2; exit 2 ;;
 esac
 target="nico-local-dpf-$role-$number"
 bmc="nico-local-dpf-$role-bmc-$number"

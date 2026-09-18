@@ -23,12 +23,17 @@ case "$provisioning_mode" in
 esac
 
 if [[ "$provisioning_mode" == dpf ]]; then
+  host_count=${NICO_LOCAL_HOST_COUNT:-2}
+  case "$host_count" in
+    [2-8]) ;;
+    *) echo 'NICO_LOCAL_HOST_COUNT must be an integer from 2 through 8' >&2; exit 2 ;;
+  esac
   "$systemctl_command" enable --now \
     nico-local-dpf-compatibility.service \
-    nico-local-dpf-registry-proxy.service \
-    nico-local-dpf-redfish-proxy@1.service \
-    nico-local-dpf-redfish-proxy@2.service \
-    nico-local-dpf-redfish-proxy@3.service
+    nico-local-dpf-registry-proxy.service
+  for number in $(seq 1 "$host_count"); do
+    "$systemctl_command" enable --now "nico-local-dpf-redfish-proxy@$number.service"
+  done
 
   dpf_helm_repository=${NICO_DPF_HELM_REPOSITORY:?NICO_DPF_HELM_REPOSITORY is required for the DPF NICo image}
   case "$dpf_helm_repository" in

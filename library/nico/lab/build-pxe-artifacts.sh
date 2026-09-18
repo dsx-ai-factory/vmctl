@@ -220,6 +220,18 @@ docker run --rm --privileged \
   -ec '
     # The builder image already contains mkosi dependencies. A default tools
     # tree also requests x86-only grub-pc-bin, which Ubuntu arm64 cannot install.
+    if [ -x /work/qcow-dpu-extra/opt/forge/nico-local-dpf-firmware-installer ]; then
+      # The raw-BFB installer needs no QCOW tools. Omit them from the copied
+      # package configuration, leaving the upstream host profile unchanged.
+      mkdir -p /work/dpu-source/mkosi.profiles
+      cp /source/pxe/mkosi.conf /work/dpu-source/
+      cp -a /source/pxe/mkosi.profiles/qcow-imager-aarch64 /work/dpu-source/mkosi.profiles/
+      sed -i "/^[[:space:]]*qemu-utils[[:space:]]*$/d" \
+        /work/dpu-source/mkosi.profiles/qcow-imager-aarch64/mkosi.conf
+      set -- --directory=/work/dpu-source
+    else
+      set -- --package=qemu-block-extra
+    fi
     /vendor/pxe/mkosi/bin/mkosi \
       --tools-tree= \
       --profile qcow-imager-aarch64 \
@@ -227,7 +239,7 @@ docker run --rm --privileged \
       --package-cache-directory=/cache \
       --package=cloud-init \
       --package=parted \
-      --package=qemu-block-extra \
+      "$@" \
       --extra-tree=/work/qcow-dpu-extra \
       build
     if [ -x /work/qcow-host-extra/opt/forge/nico-local-host-firmware-installer ]; then
@@ -330,7 +342,8 @@ if [[ "$include_x86_pxe" == true ]]; then
   done
 fi
 
-docker system prune --all --force --volumes
+# The BFB publisher still needs this builder for disk conversion. The lab
+# finalizer prunes build images after both publishers have finished.
 rm -rf "$mkosi_cache"
 sync
 fstrim --all --verbose

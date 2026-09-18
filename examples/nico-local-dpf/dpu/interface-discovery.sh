@@ -26,12 +26,14 @@ interface_for_pci_slot() {
 # A second uplink must not be confused with the egress NIC occupying that PCI
 # slot in an older stack. Resolve the explicitly modeled hardware identity.
 secondary_fabric_mac() {
-  # Static lab hardware inventory, keyed by the existing factory identity.
-  # Keep this mapping aligned with vm.yaml; no new config-drive input is needed.
+  # Keep the renderer's deterministic hardware identities; no image rebuild
+  # or new config-drive input is needed when changing the host count.
   case "$1" in
-    02:00:00:01:00:02) printf '%s\n' 52:54:00:22:00:21 ;;
-    02:00:00:02:00:02) printf '%s\n' 52:54:00:22:00:22 ;;
-    02:00:00:03:00:02) printf '%s\n' 52:54:00:22:00:23 ;;
+    02:00:00:0[1-8]:00:02)
+      number=${1#02:00:00:0}
+      number=${number%:00:02}
+      printf '52:54:00:22:00:%02x\n' "$((32 + number))"
+      ;;
     *) echo "unknown DPU factory identity: $1" >&2; return 1 ;;
   esac
 }

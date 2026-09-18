@@ -4,10 +4,10 @@
 set -euo pipefail
 example=$(cd -- "$(dirname -- "$0")/../.." && pwd)
 source "$example/dpu/interface-discovery.sh"
-for number in 1 2 3; do
+for number in $(seq 1 8); do
   [[ $(secondary_fabric_mac "02:00:00:0$number:00:02") == "52:54:00:22:00:2$number" ]]
 done
-if secondary_fabric_mac 02:00:00:04:00:02 >/dev/null; then
+if secondary_fabric_mac 02:00:00:09:00:02 >/dev/null; then
   echo 'Unknown DPU factory identity was accepted' >&2; exit 1
 fi
 fixture=$(mktemp -d /tmp/nico-dual-uplink-discovery.XXXXXXXX)

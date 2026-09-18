@@ -7,6 +7,27 @@ image_dir=$(cd -- "$test_dir/../../cni-image" && pwd)
 work=$(mktemp -d /tmp/nico-cni-image-tests.XXXXXXXX)
 trap 'rm -r -- "$work"' EXIT
 for script in "$image_dir"/*.sh; do bash -n "$script"; done
+# The publisher runs inside the image builder, so the E2E verifier must read
+# the resulting reference from the deployed control plane, not host artifacts.
+reference_command=$(sed -n '/^NICO_LOCAL_OVS_CNI_IMAGE=/,/^export NICO_LOCAL_OVS_CNI_IMAGE/p' \
+  "$image_dir/../test.sh")
+test -n "$reference_command"
+cat > "$work/read-reference" <<'READER'
+#!/bin/sh
+set -eu
+test "$*" = 'shell nico-local-dpf-nico -- cat /usr/share/nico-local/ovs-cni/cni-cluster.ref'
+if [ "${CNI_TEST_REFERENCE_FAIL:-false}" = true ]; then exit 42; fi
+printf '%s\n' "$CNI_TEST_REFERENCE"
+READER
+chmod +x "$work/read-reference"
+export CNI_TEST_REFERENCE=192.168.50.250:32000/nico/ovs-cni@sha256:$(printf '%064d' 1)
+VM_BIN="$work/read-reference" NICO_LOCAL_OVS_CNI_ARTIFACTS="$work/no-host-artifacts" \
+  sh -ec "$reference_command"'; test "$NICO_LOCAL_OVS_CNI_IMAGE" = "$CNI_TEST_REFERENCE"'
+if VM_BIN="$work/read-reference" CNI_TEST_REFERENCE_FAIL=true \
+  NICO_LOCAL_OVS_CNI_ARTIFACTS="$work/no-host-artifacts" sh -ec "$reference_command"; then
+  echo 'E2E continued without the guest CNI image reference' >&2; exit 1
+fi
+echo 'E2E reads the image-owned CNI reference and propagates guest read failures.'
 # The shared lab image owns the Docker/mkosi build invocations. Disabling
 # metadata only in the outer shell does not cross its sudo guest boundary.
 repo_root=$(cd -- "$image_dir/../../.." && pwd)

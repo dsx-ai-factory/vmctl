@@ -11,6 +11,7 @@ require (
 	github.com/charmbracelet/x/vt v0.0.0-20260830003929-9f48cc723c1c
 	github.com/diskfs/go-diskfs v1.9.2
 	github.com/google/go-containerregistry v0.21.7
+	github.com/pierrec/lz4/v4 v4.1.26
 	github.com/pressly/goose/v3 v3.26.0
 	github.com/urfave/cli/v3 v3.11.0
 	golang.org/x/sync v0.22.0

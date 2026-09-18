@@ -81,6 +81,10 @@ build {
     destination = "/tmp/nico-fabric-first-boot"
   }
   provisioner "file" {
+    source      = "peers.awk"
+    destination = "/tmp/nico-fabric-peers.awk"
+  }
+  provisioner "file" {
     source      = "nico-local-fabric.service"
     destination = "/tmp/nico-local-fabric.service"
   }
@@ -97,6 +101,7 @@ build {
       "sudo cloud-init status --wait",
       "sudo dpkg-query -W frr",
       "sudo install -m 0755 /tmp/nico-fabric-first-boot /usr/local/libexec/nico-local-fabric",
+      "sudo install -m 0644 /tmp/nico-fabric-peers.awk /usr/local/libexec/nico-local-fabric-peers.awk",
       "sudo install -m 0644 /tmp/nico-local-fabric.service /etc/systemd/system/nico-local-fabric.service",
       "sudo install -o frr -g frr -m 0640 /tmp/nico-fabric-frr.conf /etc/frr/frr.conf",
       "sudo vtysh -C -f /etc/frr/frr.conf",

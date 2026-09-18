@@ -15,8 +15,18 @@ case "$name" in
       '--request-timeout=10s get services --all-namespaces -o custom-columns='*)
         printf 'dpf-operator-system bfb-registry NodePort 8082 30233\n'
         ;;
+      '--request-timeout=10s get pods --all-namespaces -o custom-columns='*SCHEDULED:*)
+        printf 'nico-system nico-api-replacement False Unschedulable 8Gi\n'
+        ;;
       '--request-timeout=10s get pods --all-namespaces -o custom-columns='*)
         printf 'nico-system example-pod 192.0.2.1 10.0.0.1 true 8080\n'
+        ;;
+      '--request-timeout=10s get nodes -o custom-columns='*)
+        printf 'nico-control-plane 33554432Ki 33030144Ki\n'
+        ;;
+      '--request-timeout=10s get events --all-namespaces --field-selector type=Warning --sort-by=.metadata.creationTimestamp -o custom-columns='*)
+        printf 'nico-system nico-api-replacement FailedScheduling 0/1 nodes are available: 1 Insufficient memory\n'
+        if [ "${VM_NICO_DIAGNOSTIC_TEST_FAIL:-}" = events ]; then exit 9; fi
         ;;
       *) echo 'unexpected kubectl invocation' >&2; exit 2 ;;
     esac

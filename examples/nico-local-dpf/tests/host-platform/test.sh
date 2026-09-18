@@ -65,8 +65,8 @@ if grep -Fq 'file:output/' "$example_dpu_recipe"; then
   printf 'NICo-local DPF DPU diagnostics must not pollute the image artifact directory.\n' >&2
   exit 1
 fi
-[[ $(grep -Fc 'arch: host' "$stack") -eq 4 ]]
-[[ $(grep -Fc 'firmware: host/output/host-firmware.fd' "$stack") -eq 11 ]]
+[[ $(grep -Fc 'arch: host' "$stack") -eq 3 ]]
+[[ $(grep -Fc 'firmware: host/output/host-firmware.fd' "$stack") -eq 8 ]]
 grep -Fq 'PKR_VAR_nico_host_arch="$NICO_LOCAL_HOST_ARCH"' \
   "$example_dir/prepare.sh"
 grep -Fq 'PKR_VAR_nico_control_plane_arch="$NICO_LOCAL_HOST_ARCH"' \
@@ -79,7 +79,7 @@ grep -Fq 'PKR_VAR_vm_accelerator=kvm PKR_VAR_vm_cpu_model=host' \
   "$example_dir/prepare.sh"
 firmware_setup_line=$(grep -Fn 'ln -sfn -- "$NICO_LOCAL_HOST_FIRMWARE"' \
   "$example_dir/prepare.sh" | cut -d: -f1)
-stack_up_line=$(grep -Fn 'stack up -f "$example_dir/vm.yaml"' \
+stack_up_line=$(grep -Fn 'stack up -f "$stack_file"' \
   "$example_dir/prepare.sh" | cut -d: -f1)
 test "$firmware_setup_line" -lt "$stack_up_line"
 grep -Fq 'VM_BIN=${VM_BIN:-$(command -v vm || true)}' \

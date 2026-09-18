@@ -1462,6 +1462,7 @@ SCRIPT
 chmod +x "$topology_test_dir/microk8s"
 VM_NICO_ENVIRONMENT_FILE="$topology_test_dir/environment" \
 VM_NICO_PREPARE_CORE_VALUES_COMMAND="$nico_dir/prepare-core-values.py" \
+VM_NICO_CONFIGURE_API_ROLLOUT_COMMAND="$nico_dir/configure-api-rollout.sh" \
 VM_NICO_METALLB_TEMPLATE="$nico_dir/metallb-config.yaml" \
 VM_NICO_MICROK8S_COMMAND="$topology_test_dir/microk8s" \
 VM_NICO_SOURCE_DIR="$topology_test_dir/source" \
@@ -1526,6 +1527,7 @@ fi
 rm -f "$topology_test_dir/helm-attempt"
 VM_NICO_ENVIRONMENT_FILE="$topology_test_dir/environment" \
 VM_NICO_PREPARE_CORE_VALUES_COMMAND="$nico_dir/prepare-core-values.py" \
+VM_NICO_CONFIGURE_API_ROLLOUT_COMMAND="$nico_dir/configure-api-rollout.sh" \
 VM_NICO_METALLB_TEMPLATE="$nico_dir/metallb-config.yaml" \
 VM_NICO_MICROK8S_COMMAND="$topology_test_dir/microk8s" \
 VM_NICO_SOURCE_DIR="$topology_test_dir/source" \

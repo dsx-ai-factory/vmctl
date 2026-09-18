@@ -99,6 +99,10 @@ while :; do
     echo 'NICo site did not become registered' >&2
     printf '  site: %s\n  observed status: %s\n  wait limit: %s seconds\n' \
       "$site_name" "$site_status" "$site_wait" >&2
+    if ! python3 "${NICO_LOCAL_REGISTRATION_DIAGNOSTICS_COMMAND:-/usr/local/libexec/nico-local-record-registration-state}" \
+        --site <<<"$site" >&2; then
+      echo 'warning: could not record REST site status history; preserving registration failure' >&2
+    fi
     exit 1
   fi
   sleep 2

@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+args = sys.argv[1:]
+assert args[:3] == ["--state-dir", "/fixture/state", "shell"], args
+guest = args[3]
+assert args[4] == "--", args
+command = args[5:]
+arch = os.environ["NICO_LIBRARY_ARCH"]
+arm_guest = "nico-images" if arch == "aarch64" else "fmds-arm"
+image = "localhost:32000/nico/carbide-fmds:nico-local"
+archive = "exported-arm-fmds-image\n"
+
+if command[:2] == ["sh", "-ec"]:
+    assert guest == arm_guest
+    step = "kernel"
+elif command[:3] == ["sudo", "docker", "pull"]:
+    assert guest == "nico-images"
+    assert command[3:] == ["--platform", "linux/arm64", image]
+    step = "pull"
+elif command[:4] == ["sudo", "docker", "image", "save"]:
+    assert guest == "nico-images" and arch == "x86_64"
+    assert command[4:] == ["--platform", "linux/arm64", image]
+    step = "save"
+elif command == ["sudo", "podman", "load"]:
+    assert guest == "fmds-arm" and arch == "x86_64"
+    assert sys.stdin.read() == archive
+    step = "load"
+else:
+    engine = "docker" if arch == "aarch64" else "podman"
+    assert guest == arm_guest and command[:3] == ["sudo", engine, "run"], command
+    assert "--rm" in command and "--pull=never" in command
+    assert command[command.index("--platform") + 1] == "linux/arm64"
+    assert command[command.index("--network") + 1] == "none"
+    assert "--cap-drop=ALL" in command
+    assert command[command.index("--entrypoint") + 1] == "/busybox/sh"
+    assert command[-3:-1] == [image, "-ec"]
+    step = "run"
+
+with Path(os.environ["FMDS_TEST_CALLS"]).open("a") as calls:
+    calls.write(json.dumps(step) + "\n")
+if step == "save":
+    print(archive, end="", flush=True)
+if os.environ["FMDS_TEST_FAILURE"] == step:
+    sys.exit(42)
+
+if step in ("kernel", "run"):
+    with tempfile.TemporaryDirectory() as directory:
+        uname = Path(directory) / "uname"
+        uname.write_text('#!/bin/sh\nprintf "%s\\n" "$FMDS_TEST_KERNEL"\n')
+        uname.chmod(0o700)
+        ip = Path(directory) / "ip"
+        ip.write_text("""#!/bin/sh
+printf '%s\n' "$*" >> "$FMDS_TEST_IP_CALLS"
+case "$*" in
+  'rule show'|'route show table 100') ;;
+  *) echo "unexpected ip invocation: $*" >&2; exit 2 ;;
+esac
+if [ "$1" = "$FMDS_TEST_FAILURE" ]; then exit 42; fi
+""")
+        ip.chmod(0o700)
+        result = subprocess.run(["/bin/sh", "-ec", command[-1]],
+                                env=dict(os.environ, PATH=directory), timeout=5)
+        sys.exit(result.returncode)

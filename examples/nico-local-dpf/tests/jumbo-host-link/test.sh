@@ -7,13 +7,13 @@ example_dir=$(cd -- "$(dirname -- "$0")/../.." && pwd)
 # Validate this example's existing scalar MTU settings. No stack-schema or
 # tenant-OS changes: the transparent modeled wire must carry NICo's DHCP MTU.
 if ! awk '
-  /^  nico-local-dpf-host-link-[123]:$/ {
+  /^  nico-local-dpf-host-link-[12]:$/ {
     count++; getline
     if ($1 != "mtu:" || $2 != "9000") bad=1
   }
-  END {exit !(count==3 && !bad)}
+  END {exit !(count==2 && !bad)}
 ' "$example_dir/vm.yaml"; then
-  echo 'All three modeled host-link networks must support MTU 9000' >&2
+  echo 'Both modeled host-link networks must support MTU 9000' >&2
   exit 1
 fi
 if ! grep -Fxq 'MTUBytes=9000' "$example_dir/dpu/00-vm-nico-host.network"; then
@@ -21,11 +21,11 @@ if ! grep -Fxq 'MTUBytes=9000' "$example_dir/dpu/00-vm-nico-host.network"; then
   exit 1
 fi
 awk '
-  /^  nico-local-dpf-uplink-[123]b?:$/ {
+  /^  nico-local-dpf-uplink-[12]b?:$/ {
     count++; getline
     if ($1 != "mtu:" || $2 != "9216") bad=1
   }
-  END {exit !(count==6 && !bad)}
+  END {exit !(count==4 && !bad)}
 ' "$example_dir/vm.yaml"
 awk '
   /^  nico-local-dpf-(admin|oob-underlay|fabric):$/ {

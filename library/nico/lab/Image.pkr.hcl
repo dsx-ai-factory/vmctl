@@ -260,6 +260,21 @@ build {
   }
 
   provisioner "file" {
+    source      = "record-registration-state.py"
+    destination = "/tmp/nico-local-record-registration-state"
+  }
+
+  provisioner "file" {
+    source      = "start-site-agent.sh"
+    destination = "/tmp/nico-local-start-site-agent"
+  }
+
+  provisioner "file" {
+    source      = "enable-kine-debug.sh"
+    destination = "/tmp/nico-local-enable-kine-debug"
+  }
+
+  provisioner "file" {
     source      = "configure-dpf-bfb.sh"
     destination = "/tmp/nico-local-configure-dpf-bfb"
   }

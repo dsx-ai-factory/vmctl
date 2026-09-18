@@ -5,6 +5,7 @@
 set -eu
 
 example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+. "$example_dir/topology.sh"
 repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
 VM_BIN=${VM_BIN:-$(command -v vm || true)}
 BMC_USERNAME=${NICO_LOCAL_BMC_USERNAME:-root}
@@ -44,7 +45,7 @@ check_inventory() {
   }
 }
 
-for number in 1 2 3; do
+for number in $host_numbers; do
   for role in host dpu; do
     bmc="nico-local-dpf-$role-bmc-$number"
     check_inventory "$bmc" BMC_Firmware BF-25.10-20

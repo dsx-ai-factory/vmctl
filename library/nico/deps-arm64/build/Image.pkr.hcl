@@ -15,6 +15,7 @@ locals {
   vm_name = "library/nico-deps-arm64"
   vm_from = "library/ubuntu-26.04-arm64:latest"
   vm_input_paths = [
+    "nico/deps/clean-apt-cache.sh",
     "nico/deps/cleanup-containerd-image.py",
     "nico/deps/configure-containerd-storage.py",
     "nico/deps/enable-addons.sh",
@@ -38,7 +39,7 @@ variable "vm_ssh_private_key_file" {
 
 variable "microk8s_channel" {
   type    = string
-  default = "1.32/stable"
+  default = "1.34/stable"
 }
 
 variable "vm_parent_url" { type = string }
@@ -147,6 +148,11 @@ build {
   provisioner "file" {
     source      = "../../deps/cleanup-containerd-image.py"
     destination = "/tmp/vm-nico-cleanup-containerd-image"
+  }
+
+  provisioner "file" {
+    source      = "../../deps/clean-apt-cache.sh"
+    destination = "/tmp/vm-nico-clean-apt-cache"
   }
 
   provisioner "shell" {

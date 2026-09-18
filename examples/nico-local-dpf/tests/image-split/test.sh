@@ -109,15 +109,42 @@ printf '%s' token |
   NICO_REST_TOKEN_FILE=- \
   NICO_REST_URL=http://nico.test/v2/org/ncx/nico \
   NICO_LOCAL_EXPECTED_MACHINE_DPF=true \
+  NICO_LOCAL_EXPECTED_MACHINE_COUNT=2 \
   NICO_LOCAL_EXPECTED_MACHINE_PREFIX=nico-local-dpf \
     "$configure_example" >/dev/null
 jq -se '
-  length == 3 and
+  length == 2 and
   all(.[];
     .isDpfEnabled == true and
     .description == "vm NICo local DPF lab" and
-    (.name | test("^nico-local-dpf-host-[123]$")))
+    (.name | test("^nico-local-dpf-host-[12]$")))
 ' "$EXPECTED_MACHINE_REQUESTS" >/dev/null
+
+if invalid_output=$(
+  printf '%s' token |
+    NICO_REST_TOKEN_FILE=- NICO_LOCAL_EXPECTED_MACHINE_COUNT=9 \
+      "$configure_example" 2>&1
+); then
+  echo "configure-example accepted an invalid machine count" >&2
+  exit 1
+fi
+test "$invalid_output" = \
+  "NICO_LOCAL_EXPECTED_MACHINE_COUNT must be an integer from 2 through 8"
+
+for count in 3 4 8; do
+  : >"$EXPECTED_MACHINE_REQUESTS"
+  printf '%s' token |
+    PATH="$fixture/bin:$PATH" NICO_REST_TOKEN_FILE=- \
+    NICO_REST_URL=http://nico.test/v2/org/ncx/nico \
+    NICO_LOCAL_EXPECTED_MACHINE_DPF=true \
+    NICO_LOCAL_EXPECTED_MACHINE_PREFIX=nico-local-dpf \
+    NICO_LOCAL_EXPECTED_MACHINE_COUNT=$count "$configure_example" >/dev/null
+  jq -se --argjson count "$count" '
+    length == $count and all(.[]; .isDpfEnabled == true) and
+    .[-1].name == ("nico-local-dpf-host-" + ($count | tostring)) and
+    ([.[].bmcMacAddress] | unique | length) == $count
+  ' "$EXPECTED_MACHINE_REQUESTS" >/dev/null
+done
 
 if invalid_output=$(
   printf '%s' token |

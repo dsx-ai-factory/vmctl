@@ -27,8 +27,8 @@ hbn_route_present() {
       any(.[]; .dst == $prefix and .protocol == "bgp") == $present end' >/dev/null
 }
 fabric_bgp_established() {
-  jq -e '.ipv4Unicast.peers as $ip | .l2VpnEvpn.peers as $evpn |
-    ["dpu1", "dpu2", "dpu3", "dpu1b", "dpu2b", "dpu3b"] | all(.[];
+  jq -e --argjson count "${NICO_LOCAL_HOST_COUNT:-2}" '.ipv4Unicast.peers as $ip | .l2VpnEvpn.peers as $evpn |
+    [range(1;$count + 1) | tostring as $n | "", "b" | "dpu" + $n + .] | all(.[];
       $ip[.].state == "Established" and $evpn[.].state == "Established")' >/dev/null
 }
 fabric_preserves_next_hop() {

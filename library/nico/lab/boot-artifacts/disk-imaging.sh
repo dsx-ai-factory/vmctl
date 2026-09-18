@@ -4,13 +4,14 @@
 
 set -euo pipefail
 
-if [ -w /dev/console ]; then
-  exec >/dev/console 2>&1
-fi
-
 firmware_installer=/opt/forge/nico-local-dpf-firmware-installer
 if [ -x "$firmware_installer" ]; then
+  # Keep the service journal as well as its configured console output.
   exec "$firmware_installer"
+fi
+
+if [ -w /dev/console ]; then
+  exec >/dev/console 2>&1
 fi
 
 environment_file=${VM_NICO_ENVIRONMENT_FILE:-/etc/vm/environment}

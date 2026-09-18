@@ -3,6 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 set -eu
+example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+. "$example_dir/topology.sh"
 
 VM_BIN=${VM_BIN:-$(command -v vm || true)}
 [ -n "$VM_BIN" ] && [ -x "$VM_BIN" ] || {
@@ -27,11 +29,9 @@ if printf '%s\n' "$relay_logs" | grep -Eq 'fallback|host-qcow-imager'; then
   exit 1
 fi
 
-for mapping in \
-  '02:00:00:01:00:02=192.168.49.5' \
-  '02:00:00:02:00:02=192.168.49.6'; do
-  mac=${mapping%%=*}
-  address=${mapping#*=}
+for number in $host_numbers; do
+  mac=$(printf '02:00:00:%02x:00:02' "$number")
+  address=192.168.49.$((number + 4))
   for client in firmware ipxe; do
     printf '%s\n' "$relay_logs" |
       grep -F "served lab-local host DHCP client=$client mac=$mac lease=$address boot=aarch64/ipxe.efi" >/dev/null || {

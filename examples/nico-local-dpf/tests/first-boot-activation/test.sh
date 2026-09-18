@@ -16,7 +16,7 @@ set -eu
 printf '%s%s%s\n' "$(basename -- "$0")" "${*:+ }" "$*" >>"$STARTUP_LOG"
 EOF
 for command in configure-runtime configure-topology deps-first-boot \
-  configure-dpf-bfb configure-hbn-chart configure-hardware-chart configure-ovs-cni refresh-certificates provision-lab check-published network-diagnostics; do
+  configure-dpf-bfb configure-hbn-chart configure-hardware-chart configure-ovs-cni refresh-certificates start-site-agent provision-lab check-published network-diagnostics; do
   cp "$fixture/step" "$fixture/$command"
 done
 cat >"$fixture/attach-nico" <<'EOF'
@@ -40,7 +40,7 @@ EOF
 chmod +x "$fixture"/step "$fixture"/configure-runtime \
   "$fixture"/configure-topology "$fixture"/deps-first-boot \
   "$fixture"/configure-dpf-bfb \
-  "$fixture"/refresh-certificates "$fixture"/provision-lab \
+  "$fixture"/refresh-certificates "$fixture"/start-site-agent "$fixture"/provision-lab \
   "$fixture"/check-published "$fixture"/attach-nico "$fixture"/systemctl
 printf 'dpf\n' >"$fixture/provisioning-mode"
 printf 'NICO_DPF_HELM_REPOSITORY=oci://192.168.49.250:32443/nico\n' \
@@ -60,6 +60,7 @@ NICO_LOCAL_CONFIGURE_OVS_CNI_COMMAND="$fixture/configure-ovs-cni" \
 VM_NICO_REFRESH_CERTIFICATES_COMMAND="$fixture/refresh-certificates" \
 VM_NICO_SYSTEMCTL_COMMAND="$fixture/systemctl" \
 NICO_LOCAL_PREPARE_CONTROL_PLANE_COMMAND="$fixture/attach-nico" \
+NICO_LOCAL_START_SITE_AGENT_COMMAND="$fixture/start-site-agent" \
 NICO_LOCAL_PROVISION_LAB_COMMAND="$fixture/provision-lab" \
 NICO_LOCAL_CHECK_PUBLISHED_SERVICES_COMMAND="$fixture/check-published" \
 NICO_LOCAL_PROVISIONING_MODE_FILE="$fixture/provisioning-mode" \
@@ -80,6 +81,7 @@ configure-ovs-cni
 refresh-certificates
 systemctl restart vm-nico-vault-unseal.service
 attach-nico --prepare-control-plane localhost:32000/nico/nvmetal-carbide:nico-local-pxe-artifacts
+start-site-agent
 provision-lab
 check-published
 EOF
@@ -117,3 +119,19 @@ if grep -Eq 'configure-(hbn-chart|hardware-chart|ovs-cni)' "$fixture/startup.log
   exit 1
 fi
 echo 'CNI failure stops DPF activation; PXE-only images remain independent.'
+
+# Temporal failure must prevent enrollment and the Ready marker, even when
+# Kubernetes reports the agent pod itself as Ready.
+printf '#!/bin/sh\nexit 43\n' >"$fixture/start-site-agent"
+rm "$fixture/ready"
+: >"$fixture/startup.log"
+result=0
+run_first_boot || result=$?
+test "$result" -eq 43
+test ! -e "$fixture/ready"
+grep -Fxq 'VM-NICO-CONTROL-PLANE/1 ERROR' "$fixture/serial"
+if grep -Eq 'provision-lab|check-published' "$fixture/startup.log"; then
+  echo 'first boot continued after failed site-agent startup' >&2
+  exit 1
+fi
+echo 'Site-agent startup failure prevents enrollment and readiness.'

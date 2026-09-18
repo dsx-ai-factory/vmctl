@@ -30,7 +30,8 @@ case "$kubernetes_minor" in
   *) echo "invalid Kubernetes minor version: $kubernetes_minor" >&2; exit 2 ;;
 esac
 apt-get update
-apt-get -o Dpkg::Options::=--force-confold install -y --no-install-recommends \
+# Cloud-init readiness does not imply unattended upgrades have released dpkg.
+apt-get -o DPkg::Lock::Timeout=900 -o Dpkg::Options::=--force-confold install -y --no-install-recommends \
   ca-certificates \
   conntrack \
   containerd \
@@ -50,7 +51,7 @@ printf '%s\n' \
   >/etc/apt/sources.list.d/kubernetes.list
 
 apt-get update
-apt-get -o Dpkg::Options::=--force-confold install -y --no-install-recommends \
+apt-get -o DPkg::Lock::Timeout=900 -o Dpkg::Options::=--force-confold install -y --no-install-recommends \
   kubeadm kubelet kubectl
 apt-mark hold kubeadm kubelet kubectl
 
@@ -70,6 +71,7 @@ net.ipv4.ip_forward = 1
 EOF
 
 systemctl enable --now containerd.service
+# DPF starts kubelet after creating SFs on every boot; preserve that ordering.
 systemctl disable --now kubelet.service
 apt-get clean
 rm -rf /var/lib/apt/lists/*

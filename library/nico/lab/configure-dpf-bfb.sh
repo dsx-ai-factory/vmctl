@@ -31,7 +31,7 @@ for digest in "$top_digest" "$image_sha"; do
     exit 1
   }
 done
-image_url="$image_origin/layers/$top_digest/disk.qcow2"
+image_url="$image_origin/layers/$top_digest/disk.bfb"
 
 kube() { "$kubectl" --kubeconfig "$kubeconfig" "$@"; }
 configuration=$(kube get configmap "$configmap" -n "$namespace" -o json)

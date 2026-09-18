@@ -7,6 +7,17 @@ test_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(cd -- "$test_dir/../../../.." && pwd)
 quiesce=${NICO_LOCAL_QUIESCE_TEST_COMMAND:-$repo_root/library/nico/lab/quiesce-deployment.sh}
 finalize=${NICO_LOCAL_FINALIZE_TEST_COMMAND:-$repo_root/library/nico/lab/finalize.sh}
+
+# The BFB publisher still uses the PXE builder for build-time disk conversion.
+# Its cleanup belongs to the finalizer, after both artifact consumers finish.
+if grep -Eq '^docker (system|image) prune' "$repo_root/library/nico/lab/build-pxe-artifacts.sh"; then
+  echo 'PXE artifact build prunes the builder before BFB publication' >&2
+  exit 1
+fi
+publish_line=$(grep -n 'nico-local-publish-dpu-image "${publish_arguments\[@\]}"' "$finalize" | tail -n 1 | cut -d: -f1)
+prune_line=$(grep -n '^docker system prune' "$finalize" | cut -d: -f1)
+test "$publish_line" -lt "$prune_line"
+
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work/bin" "$work/pods"

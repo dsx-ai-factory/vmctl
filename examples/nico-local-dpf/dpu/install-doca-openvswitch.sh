@@ -40,7 +40,7 @@ download \
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get -o Dpkg::Options::=--force-confold install -y "$work"/*.deb
+apt-get -o DPkg::Lock::Timeout=900 -o Dpkg::Options::=--force-confold install -y "$work"/*.deb
 
 for package in doca-openvswitch-common doca-openvswitch-switch \
   python3-doca-openvswitch; do

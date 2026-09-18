@@ -51,8 +51,6 @@ python3 /tmp/nico-prepare-prereqs-values \
 python3 /tmp/nico-prepare-keycloak \
   "$source_dir/helm-prereqs/keycloak/deployment.yaml" \
   "$source_dir/helm-prereqs/keycloak/setup.sh"
-python3 /tmp/nico-prepare-api-chart \
-  "$source_dir/helm/charts/nico-api/templates/deployment.yaml"
 
 export NICO_CORE_IMAGE_TAG="$image_tag"
 export NICO_REST_IMAGE_TAG="$image_tag"
@@ -79,6 +77,7 @@ bash /tmp/vm-nico-install-prerequisites \
   /tmp/nico-metallb-rendered.yaml \
   "$NICO_PROVISIONING_MODE"
 
+sh /tmp/nico-configure-api-rollout
 /snap/bin/microk8s kubectl rollout status \
   deployment/nico-api -n nico-system --timeout=15m
 /snap/bin/microk8s kubectl rollout status \
@@ -90,6 +89,8 @@ install -m 0644 /tmp/vm-nico-configure-runtime.service \
   /etc/systemd/system/vm-nico-configure-runtime.service
 install -m 0755 /tmp/vm-nico-configure-topology \
   /usr/local/libexec/vm-nico-configure-topology
+install -m 0755 /tmp/nico-configure-api-rollout \
+  /usr/local/libexec/vm-nico-configure-api-rollout
 install -m 0755 /tmp/nico-prepare-core-values \
   /usr/local/libexec/vm-nico-prepare-core-values
 install -d -m 0755 /usr/share/nico
@@ -118,7 +119,7 @@ rm -rf /var/lib/apt/lists/*
 rm -f \
   /tmp/nico-core-values.yaml \
   /tmp/nico-control-plane-defaults \
-  /tmp/nico-prepare-api-chart \
+  /tmp/nico-configure-api-rollout \
   /tmp/vm-nico-enable-bootstrap-token-auth \
   /tmp/nico-preload-core-image \
   /tmp/nico-metallb-rendered.yaml \

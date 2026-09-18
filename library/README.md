@@ -234,9 +234,7 @@ the duplicate source-tree outputs and the PXE Cargo, sccache, and mkosi package
 caches before capturing the image. The pinned source, ARM installer profiles,
 published boot artifacts, and service registry remain available to child
 images. These savings require rebuilding the payload image and its children;
-cleaning a running VM cannot shrink its immutable parent layers. See the
-[NICo image-size measurements](../docs/nico-image-sizes.md) for the measured
-filesystem reduction and the distinction between logical and allocated bytes.
+cleaning a running VM cannot shrink its immutable parent layers.
 
 Both payload architectures also remove the intermediate `nico-buildcontainer`
 repository after the final image/chart push. The finalizer stops the embedded

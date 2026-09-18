@@ -10,6 +10,7 @@ set -euo pipefail
 }
 
 example_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+. "$example_dir/topology.sh"
 repo_root=$(cd -- "$example_dir/../.." && pwd)
 VM_BIN=${VM_BIN:-$(command -v vm || true)}
 namespace=${NICO_LOCAL_DPF_NAMESPACE:-dpf-operator-system}
@@ -312,8 +313,9 @@ wait_for_hbn_hardware() {
 
 wait_for_virtual_hardware_consumers() {
   local component daemonset document
-  for component in sriov-device-plugin sfc-controller-node; do
-    daemonset=$(wait_for_dpu_daemonset "name=$component" "$component")
+  # The charts put name=... on Pods, not on the DaemonSets themselves.
+  for component in sriov-device-plugin sfc-controller; do
+    daemonset=$(wait_for_dpu_daemonset "app.kubernetes.io/name=$component" "$component")
     document=$(dpu_kube get "daemonset/$daemonset" -n "$namespace" -o json)
     if ! jq -e '.spec.template.spec |
         any(.volumes[]; .name == "nico-host-sys" and .hostPath.path == "/sys") and
@@ -349,24 +351,76 @@ wait_for_object_name() {
   return 1
 }
 
+dpf_enrollment_query() {
+  local deadline=$1 kubectl=$2 now budget
+  shift 2
+  now=$(date +%s) || return 1
+  budget=$((deadline - now))
+  (( budget > 0 )) || return 124
+  (( budget <= 30 )) || budget=30
+  # Bound the complete vm/SSH call as well as the Kubernetes request. Allow
+  # at most one additional second to terminate an unresponsive client.
+  VM_BIN="$VM_BIN" timeout --kill-after=1s "${budget}s" "$kubectl" \
+    --request-timeout="${budget}s" "$@"
+}
+
 wait_for_dpu_node() {
-  dpu=$1
-  for _attempt in {1..900}; do
-    if dpu_kube get "node/$dpu" -o name >/dev/null 2>&1; then
-      return 0
+  local dpu=$1 wait_seconds=${NICO_LOCAL_DPF_ENROLL_WAIT_SECONDS:-3600}
+  local started deadline now next_report remaining delay dpu_json node_name
+  local phase previous_phase= message
+  [[ $wait_seconds =~ ^[1-9][0-9]*$ ]] || {
+    echo 'NICO_LOCAL_DPF_ENROLL_WAIT_SECONDS must be positive decimal seconds' >&2
+    return 1
+  }
+  started=$(date +%s) || return 1
+  deadline=$((started + wait_seconds))
+  next_report=$started
+  printf 'Waiting for DPF tenant node %s (deadline %ss)\n' "$dpu" "$wait_seconds"
+  while :; do
+    now=$(date +%s) || return 1
+    (( now < deadline )) || break
+    phase=unavailable
+    if dpu_json=$(dpf_enrollment_query "$deadline" "$host_kubectl" \
+        get "dpu/$dpu" -n "$namespace" -o json); then
+      phase=$(jq -r '.status.phase // "Unknown"' <<<"$dpu_json") || return 1
+      if [[ $phase == Error ]]; then
+        message=$(jq -r '
+          [.status.conditions[]? | select(.status == "False") | .message]
+          | map(select(length > 0)) | first // "DPF entered the Error phase"
+        ' <<<"$dpu_json") || return 1
+        echo "DPF failed while waiting for tenant node $dpu: $message" >&2
+        return 1
+      fi
+    else
+      printf 'warning: could not read DPF phase for %s; retrying within deadline\n' "$dpu" >&2
     fi
-    if dpu_json=$(host_kube get "dpu/$dpu" -n "$namespace" -o json 2>/dev/null) &&
-      [[ $(printf '%s' "$dpu_json" | jq -r '.status.phase // empty') == Error ]]; then
-      message=$(printf '%s' "$dpu_json" | jq -r '
-        [.status.conditions[]? | select(.status == "False") | .message]
-        | map(select(length > 0)) | first // "DPF entered the Error phase"
-      ')
-      echo "DPF failed while waiting for tenant node $dpu: $message" >&2
-      return 1
+    now=$(date +%s) || return 1
+    (( now < deadline )) || break
+    if [[ $phase != "$previous_phase" ]] || (( now >= next_report )); then
+      printf 'Waiting for %s: phase=%s elapsed=%ss remaining=%ss\n' \
+        "$dpu" "$phase" "$((now - started))" "$((deadline - now))"
+      previous_phase=$phase
+      next_report=$((now + 30))
     fi
-    sleep 1
+    if [[ $phase != unavailable ]]; then
+      if node_name=$(dpf_enrollment_query "$deadline" "$dpu_kubectl" \
+          get "node/$dpu" --ignore-not-found -o name); then
+        now=$(date +%s) || return 1
+        if [[ $node_name == "node/$dpu" ]] && (( now < deadline )); then
+          return 0
+        fi
+      else
+        printf 'warning: could not query tenant node %s; retrying within deadline\n' "$dpu" >&2
+      fi
+    fi
+    now=$(date +%s) || return 1
+    remaining=$((deadline - now))
+    (( remaining > 0 )) || break
+    delay=5
+    (( delay <= remaining )) || delay=$remaining
+    sleep "$delay" || return 1
   done
-  echo "timed out waiting for DPF to create tenant node $dpu" >&2
+  echo "timed out after ${wait_seconds}s waiting for DPF to create tenant node $dpu" >&2
   return 1
 }
 
@@ -391,7 +445,7 @@ wait_for_hbn_hardware
 configure_dpu_agent_networking
 
 declare -a dpu_names
-for number in 1 2 3; do
+for number in $host_numbers; do
   serial=$(printf 'MT020000%02d0003' "$number")
   device=$(wait_for_object_name dpudevices \
     ".items[] | select(.spec.serialNumber == \"$serial\") | .metadata.name" \
@@ -402,7 +456,7 @@ for number in 1 2 3; do
   dpu_names[$number]=$dpu
 done
 
-for number in 1 2 3; do
+for number in $host_numbers; do
   dpu=${dpu_names[$number]}
   echo "waiting for DPF to provision $dpu and enroll it in $cluster"
   wait_for_dpu_node "$dpu"
@@ -411,4 +465,4 @@ for number in 1 2 3; do
     "dpu/$dpu" -n "$namespace" --timeout=10m >/dev/null
 done
 
-echo "DPF provisioned three DPU VMs, enrolled their nodes, and reported every DPU Ready"
+echo "DPF provisioned $NICO_LOCAL_HOST_COUNT DPU VMs, enrolled their nodes, and reported every DPU Ready"

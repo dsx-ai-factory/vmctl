@@ -116,20 +116,37 @@ func (m *mediaStore) ServeHTTP(response http.ResponseWriter, request *http.Reque
 	http.ServeContent(response, request, name, info.ModTime(), file)
 }
 
-func (m *mediaStore) accepted() (bool, error) {
-	_, err := os.Stat(filepath.Join(m.root, "accepted"))
+func (m *mediaStore) accepted() (string, error) {
+	raw, err := os.ReadFile(filepath.Join(m.root, "accepted"))
 	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
+		return "", nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("read installation acceptance: %w", err)
+		return "", fmt.Errorf("read installation acceptance: %w", err)
 	}
-	return true, nil
+	// An old empty acceptance file proves neither identity nor completion.
+	id := strings.TrimSpace(string(raw))
+	if err := (installermedia.Status{RequestID: id, Phase: "waiting"}).Validate(); err != nil {
+		return "", err
+	}
+	return id, nil
 }
 
-func (m *mediaStore) markAccepted() error {
-	if err := os.WriteFile(filepath.Join(m.root, "accepted"), nil, 0600); err != nil {
+func (m *mediaStore) markAccepted(id string) error {
+	if err := (installermedia.Status{RequestID: id, Phase: "installing"}).Validate(); err != nil {
+		return err
+	}
+	path := filepath.Join(m.root, "accepted.new")
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+	if err != nil {
+		return fmt.Errorf("stage installation acceptance: %w", err)
+	}
+	_, writeErr := file.WriteString(id + "\n")
+	if err := errors.Join(writeErr, file.Sync(), file.Close()); err != nil {
 		return fmt.Errorf("record installation acceptance: %w", err)
+	}
+	if err := os.Rename(path, filepath.Join(m.root, "accepted")); err != nil {
+		return fmt.Errorf("publish installation acceptance: %w", err)
 	}
 	return syncDirectory(m.root)
 }

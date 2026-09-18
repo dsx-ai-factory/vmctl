@@ -25,6 +25,9 @@ func main() {
 }
 
 func run(args []string) error {
+	if len(args) == 4 && args[0] == "bfb" {
+		return installermedia.CreateBFB(args[1], args[2], args[3])
+	}
 	if len(args) == 3 && args[0] == "template" {
 		return installermedia.CreateTemplate(args[1], args[2])
 	}
@@ -37,7 +40,7 @@ func run(args []string) error {
 	}
 	return &diagnostic.Error{
 		Code: diagnostic.CodeInvalidInput, Summary: "installer-media arguments are invalid",
-		Hint: "use installer-media template INSTALLER_EFI OUTPUT or installer-media prepare TEMPLATE REQUEST_JSON OUTPUT",
+		Hint: "use installer-media template INSTALLER_EFI OUTPUT, installer-media prepare TEMPLATE REQUEST_JSON OUTPUT, or installer-media bfb RAW_DISK INVENTORY_JSON OUTPUT",
 	}
 }
 

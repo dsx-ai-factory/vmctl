@@ -2,11 +2,13 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
+example_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+. "$example_dir/topology.sh"
 
 VM_BIN=${VM_BIN:-$(command -v vm)}
 number=${1:-1}
-[[ $number == 1 || $number == 2 || $number == 3 ]] || {
-  echo 'usage: verify-installer-media.sh [1|2|3]' >&2; exit 2;
+[[ $number =~ ^[1-8]$ && $number -le $NICO_LOCAL_HOST_COUNT ]] || {
+  echo "usage: verify-installer-media.sh [1..$NICO_LOCAL_HOST_COUNT]" >&2; exit 2;
 }
 target=nico-local-dpf-dpu-$number
 bmc=nico-local-dpf-dpu-bmc-$number

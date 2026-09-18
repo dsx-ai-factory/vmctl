@@ -16,6 +16,8 @@ set -euo pipefail
 artifact_base_image=${NICO_LOCAL_PXE_STATIC_ARTIFACT_IMAGE:-localhost:32000/nico/nvmetal-carbide:nico-local-pxe-static}
 artifact_image=${NICO_LOCAL_PXE_ARTIFACT_IMAGE:-localhost:32000/nico/nvmetal-carbide:nico-local-pxe-artifacts}
 publisher=${NICO_LOCAL_OCI_APPEND:-/usr/local/libexec/nico-local-oci-append}
+installer_media=${NICO_LOCAL_INSTALLER_MEDIA:-/usr/local/libexec/nico-local-installer-media}
+builder_image=${NICO_LOCAL_PXE_BUILDER_IMAGE:-nico-local-pxe-builder:nico-local}
 dpu_image_as_bfb=${NICO_LOCAL_DPU_IMAGE_AS_BFB:-false}
 metadata_root=${NICO_LOCAL_INSTALL_IMAGE_METADATA_ROOT:-/usr/share/nico-local/install-images}
 
@@ -47,12 +49,11 @@ trap cleanup EXIT HUP INT TERM
 layer_dir=$work_dir/layer
 install -d -m 0755 "$layer_dir"
 
-append_dpf_software_inventory() {
-  image_layer=$1
-  # DPF's BFB controller extracts this Redfish inventory from printable
-  # strings before it accepts an image. A qcow2 reader ignores bytes beyond
-  # the format-owned clusters, so the same object remains the install image.
+write_dpf_software_inventory() {
+  inventory_path=$1
+  # DPF reads this printable inventory from the BFB before accepting it.
   printf '\n%s\n' \
+    '{' \
     '  "//": "This JSON represents a Redfish Software Inventory collection containing multiple software components.",' \
     '  "@odata.type": "#SoftwareInventoryCollection.SoftwareInventoryCollection",' \
     '  "@odata.id": "/redfish/v1/UpdateService/SoftwareInventory",' \
@@ -63,32 +64,32 @@ append_dpf_software_inventory() {
     '      "Id": "1",' \
     '      "Name": "BF3_BSP",' \
     '      "Version": "4.13.2",' \
-    '      "SoftwareId": "nico-local-dpu.qcow2"' \
+    '      "SoftwareId": "nico-local-dpu.raw"' \
     '    },' \
     '    {' \
     '      "@odata.id": "/redfish/v1/UpdateService/SoftwareInventory/2",' \
     '      "Id": "2",' \
     '      "Name": "BF3_ATF",' \
     '      "Version": "2.10.0",' \
-    '      "SoftwareId": "nico-local-dpu.qcow2"' \
+    '      "SoftwareId": "nico-local-dpu.raw"' \
     '    },' \
     '    {' \
     '      "@odata.id": "/redfish/v1/UpdateService/SoftwareInventory/3",' \
     '      "Id": "3",' \
     '      "Name": "BF3_UEFI",' \
     '      "Version": "4.13.2-12-g943a91640d",' \
-    '      "SoftwareId": "nico-local-dpu.qcow2"' \
+    '      "SoftwareId": "nico-local-dpu.raw"' \
     '    },' \
     '    {' \
     '      "@odata.id": "/redfish/v1/UpdateService/SoftwareInventory/4",' \
     '      "Id": "4",' \
     '      "Name": "DOCA",' \
     '      "Version": "3.4.1000",' \
-    '      "SoftwareId": "nico-local-dpu.qcow2"' \
+    '      "SoftwareId": "nico-local-dpu.raw"' \
     '    }' \
     '  ],' \
-    '  "Members@odata.count": 4' >>"$image_layer"
-  printf '\0' >>"$image_layer"
+    '  "Members@odata.count": 4' \
+    '}' >"$inventory_path"
 }
 
 prepare_image() {
@@ -117,15 +118,30 @@ prepare_image() {
     return 1
   }
   if [[ "$name" == dpu-image && "$dpu_image_as_bfb" == true ]]; then
-    append_dpf_software_inventory "$image_layer"
+    # This runs inside the vm-managed lab image build, not on the target DPU.
+    # Ship a compressed raw-disk tar and integrity metadata; the Go installer
+    # stream-decompresses it without QEMU or a temporary image on the DPU.
+    raw_image=$work_dir/dpu.raw
+    inventory=$work_dir/software-inventory.json
+    docker run --rm --network none \
+      --volume "$image_dir:/image:ro" --volume "$work_dir:/work" \
+      --entrypoint qemu-img "$builder_image" \
+      convert -f qcow2 -O raw "/image/layers/$image_digest/disk.qcow2" /work/dpu.raw
+    write_dpf_software_inventory "$inventory"
+    bfb=$image_dir/layers/$image_digest/disk.bfb
+    "$installer_media" bfb "$raw_image" "$inventory" "$bfb"
+    rm -- "$image_layer" "$raw_image"
+    image_layer=$bfb
   fi
   image_sha=$(sha256sum "$image_layer" | awk '{print $1}')
   printf '%s\n' "$image_hash" >"$image_dir/top-hash"
   printf '%s\n' "$image_sha" >"$image_dir/layer-sha256"
-  printf '%s\n' "$image_sha"
 }
 
-dpu_sha=$(prepare_image "$1" dpu-image)
+# Keep preparation outside command substitution: Bash otherwise disables
+# errexit inside it and can continue publishing after conversion fails.
+prepare_image "$1" dpu-image
+dpu_sha=$image_sha
 if [[ "$dpu_image_as_bfb" == true ]]; then
   dpu_dir=$metadata_root/dpu
   install -d -m 0755 "$dpu_dir"
@@ -135,7 +151,8 @@ if [[ "$dpu_image_as_bfb" == true ]]; then
 fi
 host_sha=
 if [[ "$#" -eq 2 ]]; then
-  host_sha=$(prepare_image "$2" host-image)
+  prepare_image "$2" host-image
+  host_sha=$image_sha
   host_dir=$metadata_root/host
   install -d -m 0755 "$host_dir"
   install -m 0644 "$layer_dir/host-image/top-hash" "$host_dir/top-hash"

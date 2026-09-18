@@ -7,17 +7,18 @@ example_dir=$(cd -- "$test_dir/../.." && pwd)
 fixture=$(mktemp -d /tmp/nico-native-hbn-test.XXXXXXXX)
 trap 'rm -r -- "$fixture"' EXIT
 source "$example_dir/hbn-observations.sh"
-nodes=$(jq -n '{items:[range(5;8) | {status:{
+NICO_LOCAL_HOST_COUNT=2
+nodes=$(jq -n '{items:[range(5;7) | {status:{
   conditions:[{type:"Ready",status:"True"}],
   addresses:[{type:"InternalIP",address:("192.168.50." + tostring)}]}}]}')
-jq -e -f "$example_dir/dpu/routable-nodes.jq" <<< "$nodes" >/dev/null
+jq -e --argjson count 2 -f "$example_dir/dpu/routable-nodes.jq" <<< "$nodes" >/dev/null
 for invalid in nat duplicate missing notready; do
   bad=$(jq --arg invalid "$invalid" '
     if $invalid == "nat" then (.items[].status.addresses[0].address) = "10.0.2.15"
     elif $invalid == "duplicate" then (.items[].status.addresses[0].address) = "192.168.50.5"
     elif $invalid == "missing" then .items[0].status.addresses = []
     else .items[0].status.conditions[0].status = "False" end' <<< "$nodes")
-  if jq -e -f "$example_dir/dpu/routable-nodes.jq" <<< "$bad" >/dev/null; then
+  if jq -e --argjson count 2 -f "$example_dir/dpu/routable-nodes.jq" <<< "$bad" >/dev/null; then
     echo "invalid DPU node addresses/readiness accepted: $invalid" >&2; exit 1
   fi
 done
@@ -27,23 +28,23 @@ if jq '.spec.internalTrafficPolicy="Cluster"' <<< "$service" |
     jq -e -f "$example_dir/dpu/native-hbn-service.jq" >/dev/null; then
   echo 'native NVUE could configure another DPU through a load-balanced Service' >&2; exit 1
 fi
-jq -n '{machines:[]}' | jq -e --argjson allow_empty true -f "$example_dir/dpu/native-stack.jq" >/dev/null
-if jq -n '{machines:[]}' | jq -e --argjson allow_empty false -f "$example_dir/dpu/native-stack.jq" >/dev/null; then
+jq -n '{machines:[]}' | jq -e --argjson count 2 --argjson allow_empty true -f "$example_dir/dpu/native-stack.jq" >/dev/null
+if jq -n '{machines:[]}' | jq -e --argjson count 2 --argjson allow_empty false -f "$example_dir/dpu/native-stack.jq" >/dev/null; then
   echo 'provisioning accepted an absent native stack' >&2; exit 1
 fi
 native_stack=$(jq -n '{machines:([
-  range(1;4) | tostring as $n | {name:("nico-local-dpf-dpu-" + $n),nics:[
+  range(1;3) | tostring as $n | {name:("nico-local-dpf-dpu-" + $n),nics:[
     {slot:1,network_name:("nico-local-dpf-uplink-" + $n)},
     {slot:3,network_name:("nico-local-dpf-uplink-" + $n + "b")}]}
-] + [{name:"nico-local-dpf-tor",nics:[range(1;4) | tostring as $n | "", "b" |
+] + [{name:"nico-local-dpf-tor",nics:[range(1;3) | tostring as $n | "", "b" |
   {network_name:("nico-local-dpf-uplink-" + $n + .)}]}])}')
-jq -e --argjson allow_empty false -f "$example_dir/dpu/native-stack.jq" <<< "$native_stack" >/dev/null
+jq -e --argjson count 2 --argjson allow_empty false -f "$example_dir/dpu/native-stack.jq" <<< "$native_stack" >/dev/null
 if jq '.machines[0].nics[0].network_name="nico-local-dpf-fabric"' <<< "$native_stack" |
-    jq -e --argjson allow_empty true -f "$example_dir/dpu/native-stack.jq" >/dev/null; then
+    jq -e --argjson count 2 --argjson allow_empty true -f "$example_dir/dpu/native-stack.jq" >/dev/null; then
   echo 'old shared-fabric stack passed native preflight' >&2; exit 1
 fi
 if jq '(.machines[] | select(.name == "nico-local-dpf-dpu-2").nics) |= map(select(.slot != 3))' <<< "$native_stack" |
-    jq -e --argjson allow_empty false -f "$example_dir/dpu/native-stack.jq" >/dev/null; then
+    jq -e --argjson count 2 --argjson allow_empty false -f "$example_dir/dpu/native-stack.jq" >/dev/null; then
   echo 'missing second DPU uplink passed native preflight' >&2; exit 1
 fi
 hbn_bgp_established <<< '{"p0_if":{"state":"established"},"p1_if":{"state":"established"}}'
@@ -71,7 +72,7 @@ for wrong in '[]' '[{"dst":"10.123.0.2/31","protocol":"static"}]' '[{"dst":"10.1
     echo 'missing remote BGP route was reported present' >&2; exit 1
   fi
 done
-bgp=$(jq -n '["dpu1","dpu2","dpu3","dpu1b","dpu2b","dpu3b"] | map({key:.,value:{state:"Established"}}) | from_entries | {ipv4Unicast:{peers:.},l2VpnEvpn:{peers:.}}')
+bgp=$(jq -n '["dpu1","dpu2","dpu1b","dpu2b"] | map({key:.,value:{state:"Established"}}) | from_entries | {ipv4Unicast:{peers:.},l2VpnEvpn:{peers:.}}')
 fabric_bgp_established <<< "$bgp"
 fabric_preserves_next_hop dpu1 <<< '{"dpu1":{"addressFamilyInfo":{"l2VpnEvpn":{"unchangedNextHopPropogatedToNbr":true}}}}'
 if fabric_preserves_next_hop dpu1 <<< '{"dpu1":{"addressFamilyInfo":{"ipv4Unicast":{"unchangedNextHopPropogatedToNbr":true}}}}'; then
@@ -83,7 +84,7 @@ fi
 if jq '.l2VpnEvpn.peers.dpu2b.state = "Idle"' <<< "$bgp" | fabric_bgp_established; then
   echo 'fabric verification ignored a failed second uplink' >&2; exit 1
 fi
-if jq 'del(.ipv4Unicast.peers.dpu3b)' <<< "$bgp" | fabric_bgp_established; then
+if jq 'del(.ipv4Unicast.peers.dpu2b)' <<< "$bgp" | fabric_bgp_established; then
   echo 'fabric verification ignored an absent second uplink' >&2; exit 1
 fi
 
@@ -191,7 +192,7 @@ if grep -Eq 'NVUE_PASSWORD|nico-vxlan|DPU_FABRIC_PEER_IPS|enable --now nico-hard
   exit 1
 fi
 grep -Fq 'disable --now nico-hardware-shim.service' <<< "$dpf_first_boot"
-for number in 1 2 3; do
+for number in 1 2; do
   grep -Fqx " neighbor dpu$number interface peer-group DPUS" "$example_dir/fabric/frr.conf"
 done
 grep -Fqx '  neighbor DPUS attribute-unchanged next-hop' "$example_dir/fabric/frr.conf"

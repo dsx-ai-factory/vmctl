@@ -54,14 +54,14 @@ wait_for_dpf_health() {
   stable_since=
   previous_boots=
   dpu_json= node_json= daemonset_json=
-  printf 'Waiting for three OperationalReady DPUs and a healthy OVS rollout, stable for %ss (deadline %ss)\n' \
-    "$stable_seconds" "$wait_seconds"
+  printf 'Waiting for %s OperationalReady DPUs and a healthy OVS rollout, stable for %ss (deadline %ss)\n' \
+    "${NICO_LOCAL_HOST_COUNT:-2}" "$stable_seconds" "$wait_seconds"
   while :; do
     if dpu_json=$(host_kube get dpus -n "$namespace" -o json) &&
       node_json=$(dpu_kube get nodes -o json) &&
       daemonset_json=$(dpu_kube get daemonsets -n "$namespace" -o json) &&
       printf '%s\n' "$dpu_json" "$node_json" "$daemonset_json" |
-        jq -se --arg image "$NICO_LOCAL_OVS_CNI_IMAGE" -f "$example_dir/dpu/health-ready.jq" >/dev/null; then
+        jq -se --arg image "$NICO_LOCAL_OVS_CNI_IMAGE" --argjson count "${NICO_LOCAL_HOST_COUNT:-2}" -f "$example_dir/dpu/health-ready.jq" >/dev/null; then
       current_boots=$(printf '%s' "$node_json" | jq -c '[.items[] | [.metadata.name, .status.nodeInfo.bootID]] | sort') || return 1
       now=$(date +%s)
       if [ -z "$stable_since" ] || [ "$current_boots" != "$previous_boots" ]; then

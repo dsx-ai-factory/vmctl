@@ -136,13 +136,11 @@ func TestInstallUsesRequestedBFBAndReboots(t *testing.T) {
 	}
 	target := installerTemplate(t)
 	request := provisionRequest{requestID: strings.Repeat("b", 32), bfbURL: "http://192.168.50.250:30085/bfb/nico.bfb"}
-	if err := install(context.Background(), target, request, runner); err != nil {
+	writeImage := func(context.Context, string, string) error { return nil }
+	if err := installWithImage(context.Background(), target, request, runner, writeImage); err != nil {
 		t.Fatal(err)
 	}
 	want := [][]string{
-		{"qemu-img", "convert", "-p", "-m", "1", "-f", "qcow2", "-O", "raw", "-S", "0", request.bfbURL, target},
-		{"sync"},
-		{"qemu-img", "compare", "-f", "qcow2", "-F", "raw", request.bfbURL, target},
 		{"sgdisk", "-epv", target},
 		{"partprobe", target},
 		{"sync"},
@@ -153,7 +151,7 @@ func TestInstallUsesRequestedBFBAndReboots(t *testing.T) {
 		t.Fatalf("commands = %#v, want %#v", commands, want)
 	}
 	commands = nil
-	if err := install(context.Background(), target, request, runner); err != nil {
+	if err := installWithImage(context.Background(), target, request, runner, writeImage); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(commands, [][]string{{"systemctl", "reboot"}}) {
@@ -161,116 +159,93 @@ func TestInstallUsesRequestedBFBAndReboots(t *testing.T) {
 	}
 }
 
-func TestInstallImageCommandsHaveDeadline(t *testing.T) {
-	t.Parallel()
-	runner := func(ctx context.Context, name string, arguments ...string) error {
-		if name == "qemu-img" {
-			if _, ok := ctx.Deadline(); !ok {
-				t.Fatalf("%s has no deadline; a stalled transfer cannot reach the retry loop", arguments[0])
-			}
-		}
-		return nil
-	}
-	request := provisionRequest{requestID: strings.Repeat("c", 32), bfbURL: "http://192.168.50.250:30085/bfb/nico.bfb"}
-	if err := install(context.Background(), installerTemplate(t), request, runner); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestInstallRetriesStalledImageCommands(t *testing.T) {
-	for _, operation := range []string{"convert", "compare"} {
-		for _, recover := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/recover=%t", operation, recover), func(t *testing.T) {
-				target := installerTemplate(t)
-				request := provisionRequest{requestID: strings.Repeat("d", 32), bfbURL: "http://192.168.50.250:30085/bfb/nico.bfb"}
-				synctest.Test(t, func(t *testing.T) {
-					attempts, reboots := 0, 0
-					runner := func(ctx context.Context, name string, args ...string) error {
-						if name == "systemctl" {
-							reboots++
-						}
-						if name == "qemu-img" && args[0] == operation {
-							attempts++
-							if !recover || attempts == 1 {
-								<-ctx.Done()
-								return ctx.Err()
-							}
-						}
-						return nil
-					}
-					started := time.Now()
-					err := install(context.Background(), target, request, runner)
-					if recover {
-						if err != nil || attempts != 2 || reboots != 1 {
-							t.Fatalf("recovery: attempts=%d reboots=%d error=%v", attempts, reboots, err)
-						}
-						if elapsed := time.Since(started); elapsed != imageCommandTimeout+5*time.Second {
-							t.Fatalf("retry time=%s", elapsed)
-						}
-					} else {
-						if !errors.Is(err, context.DeadlineExceeded) || attempts != 3 || reboots != 0 {
-							t.Fatalf("exhaustion: attempts=%d reboots=%d error=%v", attempts, reboots, err)
-						}
-						if elapsed := time.Since(started); elapsed != 3*imageCommandTimeout+15*time.Second {
-							t.Fatalf("exhaustion time=%s", elapsed)
-						}
-					}
-					completed, err := installermedia.Installed(target, request.requestID)
-					if err != nil || completed != recover {
-						t.Fatalf("completion marker=%t error=%v", completed, err)
-					}
-				})
-			})
-		}
-	}
-}
-
-func TestInstallDoesNotRetryParentCancellation(t *testing.T) {
-	for _, operation := range []string{"convert", "compare"} {
-		t.Run(operation, func(t *testing.T) {
-			target := installerTemplate(t)
-			request := provisionRequest{requestID: strings.Repeat("e", 32)}
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			canceled := false
-			runner := func(commandCtx context.Context, name string, args ...string) error {
-				if canceled || name == "systemctl" {
-					t.Fatalf("command after cancellation: %s %v", name, args)
-				}
-				if name == "qemu-img" && args[0] == operation {
-					canceled = true
-					cancel()
-					return commandCtx.Err()
-				}
-				return nil
-			}
-			if err := install(ctx, target, request, runner); !errors.Is(err, context.Canceled) {
-				t.Fatalf("canceled install: %v", err)
-			}
-			completed, err := installermedia.Installed(target, request.requestID)
-			if err != nil || completed {
-				t.Fatalf("canceled completion marker=%t error=%v", completed, err)
-			}
-		})
-	}
-}
-
-func TestImageCommandTimeoutDiagnostic(t *testing.T) {
+func TestProgressingImageOutlivesOldDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		cause := errors.New("child reaped")
-		err := runImageCommand(context.Background(), func(ctx context.Context, _ string, _ ...string) error {
-			<-ctx.Done()
-			return cause
-		}, "compare")
-		var detail *diagnostic.Error
-		if !errors.As(err, &detail) || detail.Code != diagnostic.CodeTimeout || !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, cause) {
-			t.Fatalf("timeout lost classification or cause: %v", err)
+		ctx, progress, stop := progressContext(context.Background())
+		defer stop()
+		for range 3 {
+			time.Sleep(4 * time.Minute)
+			progress()
+			if ctx.Err() != nil {
+				t.Fatal("progressing transfer canceled", context.Cause(ctx))
+			}
 		}
-		want := "BFB image operation timed out\n  operation: compare\n  time limit: 5m0s\n  system error:\n    context deadline exceeded\n    child reaped"
+	})
+}
+
+func TestImageStallDiagnostic(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, _, stop := progressContext(context.Background())
+		defer stop()
+		<-ctx.Done()
+		err := context.Cause(ctx)
+		var detail *diagnostic.Error
+		if !errors.As(err, &detail) || detail.Code != diagnostic.CodeTimeout || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("stall lost classification or cause: %v", err)
+		}
+		want := "DPU raw image transfer stalled\n  inactivity limit: 5m0s\n  system error: context deadline exceeded"
 		if err.Error() != want {
 			t.Fatalf("diagnostic=%q, want %q", err.Error(), want)
 		}
 	})
+}
+
+func TestInstallRetriesStalledRawTransfers(t *testing.T) {
+	for _, recover := range []bool{false, true} {
+		t.Run(fmt.Sprintf("recover=%t", recover), func(t *testing.T) {
+			target := installerTemplate(t)
+			request := provisionRequest{requestID: strings.Repeat("d", 32)}
+			synctest.Test(t, func(t *testing.T) {
+				attempts, reboots := 0, 0
+				writeImage := func(ctx context.Context, _, _ string) error {
+					attempts++
+					if recover && attempts == 2 {
+						return nil
+					}
+					transfer, _, stop := progressContext(ctx)
+					defer stop()
+					<-transfer.Done()
+					return context.Cause(transfer)
+				}
+				runner := func(_ context.Context, name string, _ ...string) error {
+					if name == "systemctl" {
+						reboots++
+					}
+					return nil
+				}
+				started := time.Now()
+				err := installWithImage(context.Background(), target, request, runner, writeImage)
+				if recover {
+					if err != nil || attempts != 2 || reboots != 1 || time.Since(started) != imageStallTimeout+5*time.Second {
+						t.Fatalf("recovery: attempts=%d reboots=%d error=%v", attempts, reboots, err)
+					}
+				} else if !errors.Is(err, context.DeadlineExceeded) || attempts != 3 || reboots != 0 || time.Since(started) != 3*imageStallTimeout+15*time.Second {
+					t.Fatalf("exhaustion: attempts=%d reboots=%d error=%v", attempts, reboots, err)
+				}
+				complete, err := installermedia.Installed(target, request.requestID)
+				if err != nil || complete != recover {
+					t.Fatalf("completion=%t error=%v", complete, err)
+				}
+			})
+		})
+	}
+}
+
+func TestInstallDoesNotRetryParentCancellation(t *testing.T) {
+	target := installerTemplate(t)
+	request := provisionRequest{requestID: strings.Repeat("e", 32)}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	attempts := 0
+	writeImage := func(ctx context.Context, _, _ string) error {
+		attempts++
+		cancel()
+		return ctx.Err()
+	}
+	runner := func(context.Context, string, ...string) error { return errors.New("command after cancellation") }
+	if err := installWithImage(ctx, target, request, runner, writeImage); !errors.Is(err, context.Canceled) || attempts != 1 {
+		t.Fatalf("cancellation: attempts=%d error=%v", attempts, err)
+	}
 }
 
 func TestExecuteCommandReapsTimedOutChild(t *testing.T) {
@@ -296,7 +271,7 @@ func TestInstallRetriesPartiallyWrittenDisk(t *testing.T) {
 	target := installerTemplate(t)
 	request := provisionRequest{requestID: strings.Repeat("f", 32)}
 	// Preserve the GPT signature but corrupt its CRC, as an interrupted write
-	// can do. Only the converter's replacement of the disk makes it usable.
+	// can do. Only replacing the raw disk makes it usable.
 	file, err := os.OpenFile(target, os.O_RDWR, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -314,22 +289,19 @@ func TestInstallRetriesPartiallyWrittenDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	commands := 0
-	runner := func(_ context.Context, name string, args ...string) error {
-		commands++
-		if name == "qemu-img" && args[0] == "convert" {
-			file, err := os.OpenFile(target, os.O_RDWR, 0)
-			if err != nil {
-				return err
-			}
-			_, writeErr := file.WriteAt(header[:], 512)
-			return errors.Join(writeErr, file.Close())
+	runner := func(_ context.Context, _ string, _ ...string) error { commands++; return nil }
+	writeImage := func(context.Context, string, string) error {
+		file, err := os.OpenFile(target, os.O_RDWR, 0)
+		if err != nil {
+			return err
 		}
-		return nil
+		_, writeErr := file.WriteAt(header[:], 512)
+		return errors.Join(writeErr, file.Close())
 	}
-	if err := install(context.Background(), target, request, runner); err != nil {
+	if err := installWithImage(context.Background(), target, request, runner, writeImage); err != nil {
 		t.Fatal(err)
 	}
-	if commands != 8 {
+	if commands != 5 {
 		t.Fatalf("incomplete disk skipped installation: %d commands", commands)
 	}
 	if completed, err := installermedia.Installed(target, request.requestID); err != nil || !completed {

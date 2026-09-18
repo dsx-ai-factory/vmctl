@@ -38,7 +38,7 @@ assert_has_networks() {
 grep -Fqx 'name: nico-local-dpf' "$stack"
 for network in \
   nico-local-dpf-admin nico-local-dpf-oob-underlay nico-local-dpf-fabric \
-  nico-local-dpf-host-link-1 nico-local-dpf-host-link-2 nico-local-dpf-host-link-3; do
+  nico-local-dpf-host-link-1 nico-local-dpf-host-link-2; do
   grep -Fq "  $network:" "$stack"
 done
 if grep -Fq 'nico-local-dpf-bmc-admin' "$stack"; then
@@ -48,7 +48,7 @@ fi
 
 assert_has_networks nico-local-dpf-nico \
   nico-local-dpf-admin nico-local-dpf-oob-underlay nico-local-dpf-fabric
-for number in 1 2 3; do
+for number in 1 2; do
   assert_has_networks "nico-local-dpf-host-$number" \
     nico-local-dpf-admin "nico-local-dpf-host-link-$number"
   assert_has_networks "nico-local-dpf-dpu-$number" \
@@ -58,10 +58,10 @@ for number in 1 2 3; do
   assert_has_networks "nico-local-dpf-dpu-bmc-$number" nico-local-dpf-oob-underlay
 done
 assert_has_networks nico-local-dpf-tor \
-  nico-local-dpf-uplink-1 nico-local-dpf-uplink-2 nico-local-dpf-uplink-3 \
-  nico-local-dpf-uplink-1b nico-local-dpf-uplink-2b nico-local-dpf-uplink-3b
-test "$(grep -Fc 'image: nico-local-dpf/dpu-target' "$stack")" -eq 3
-test "$(grep -Fc 'image: nico-local-dpf/host' "$stack")" -eq 3
+  nico-local-dpf-uplink-1 nico-local-dpf-uplink-2 \
+  nico-local-dpf-uplink-1b nico-local-dpf-uplink-2b
+test "$(grep -Fc 'image: nico-local-dpf/dpu-target' "$stack")" -eq 2
+test "$(grep -Fc 'image: nico-local-dpf/host' "$stack")" -eq 2
 test ! -e "$example_dir/nico-bootstrap.vm.yaml"
 
 grep -Fq 'NICO_OOB_MAC:' "$stack"
@@ -99,7 +99,7 @@ expected_bmc_image=$(
   "$repo_root/library/bmc/bmc-mock/image-reference.sh" \
     192.168.50.250:32000/nico
 )
-test "$(grep -Fc "value: $expected_bmc_image" "$stack")" -eq 6
+test "$(grep -Fc "value: $expected_bmc_image" "$stack")" -eq 4
 if find "$repo_root/library/nico" "$example_dir" -type f -name '*.patch' \
     ! -path '*/bmc-mock/*' -print -quit | grep -q .; then
   echo 'an unapproved source patch remains in the NICo DPF path' >&2
@@ -117,7 +117,14 @@ for shim in "${shim_names[@]}"; do
 done
 (cd "$repo_root" && go test ./examples/nico-local-dpf/src/...)
 
-test "$(grep -c 'memory_mib: 8192' "$example_dir/vm.yaml")" -eq 3
+test "$(grep -c 'memory_mib: 8192' "$example_dir/vm.yaml")" -eq 2
+# DPF API rollouts need room for the old and replacement API pods. Keep the
+# library builder, its runtime defaults and the example's final image aligned.
+for dpf_image in control-plane control-plane-dpf-arm64; do
+  grep -Eq '^  memory + = 32768$' "$repo_root/library/nico/$dpf_image/build/Image.pkr.hcl"
+  grep -Fq 'vm_memory_mib = "32768"' "$repo_root/library/nico/$dpf_image/build/Image.pkr.hcl"
+done
+grep -Fq 'PKR_VAR_nico_build_memory_mib=32768' "$example_dir/prepare.sh"
 grep -Fq 'value: oci://192.168.49.250:32443/nico' "$example_dir/vm.yaml"
 grep -Fq 'NICO_DPF_HELM_REPOSITORY=oci://192.168.49.250:32443/nico' \
   "$control_plane/topology.env"

@@ -19,6 +19,8 @@ test_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 bash "$test_dir/test-cleanup-x86-pxe.sh"
 bash "$test_dir/test-cleanup-build-registry.sh"
 bash "$test_dir/test-build-dpf-services.sh"
+python3 "$test_dir/test-fmds-platform.py"
+python3 "$test_dir/test-fmds-routing.py"
 
 vm() {
   "$VM_LIBRARY_TEST_VM_BINARY" --state-dir "$VM_LIBRARY_TEST_STATE_DIR" "$@"
@@ -74,7 +76,9 @@ if sys.argv[1] not in payload.get("tags", []):
 '
 library_test_task 'validate collected NICo registry references' \
   vm shell nico-images -- python3 - <"$test_dir/verify-registry.py"
-library_test_task 'validate FMDS routing dependency in its runtime image' \
-  vm shell nico-images -- sudo docker run --rm --pull=always --network none --cap-drop=ALL \
+library_test_task 'validate FMDS routing executable in its runtime image' \
+  vm shell nico-images -- sudo docker run --rm --platform linux/arm64 --pull=always --network none --cap-drop=ALL \
     --entrypoint /busybox/sh localhost:32000/nico/carbide-fmds:nico-local \
-    -ec 'test -s "$(command -v ip)"; ip rule show >/dev/null; ip route show table 100 >/dev/null'
+    -ec 'test -x "$(command -v ip)"'
+library_test_task 'validate FMDS routing against an ARM kernel' \
+  env NICO_LIBRARY_ARCH="$nico_library_arch" bash "$test_dir/check-fmds-routing.sh"
