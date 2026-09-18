@@ -31,7 +31,7 @@ func (m *LinkRuntime) Observe(ctx context.Context, network domain.Network, expor
 	if m == nil || m.IP == nil {
 		return "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network links are not supported by this VM backend"}
 	}
-	observed, err := m.IP.ObserveHostNetworkLink(ctx, ipHostNetworkLink(export, link))
+	observed, err := m.IP.ObserveHostNetworkLink(ctx, ipHostNetworkLink(network, export, link))
 	if err != nil {
 		return "", linkProviderError(network, link, "inspect host network link", err)
 	}
@@ -42,7 +42,7 @@ func (m *LinkRuntime) Preflight(ctx context.Context, network domain.Network, exp
 	if m == nil || m.IP == nil {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network links are not supported by this VM backend"}
 	}
-	observed, err := m.IP.ObserveHostNetworkLink(ctx, ipHostNetworkLink(export, link))
+	observed, err := m.IP.ObserveHostNetworkLink(ctx, ipHostNetworkLink(network, export, link))
 	if err != nil {
 		return linkProviderError(network, link, "inspect host network link", err)
 	}
@@ -64,7 +64,7 @@ func (m *LinkRuntime) Ensure(ctx context.Context, network domain.Network, export
 	if m == nil || m.IP == nil {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network links are not supported by this VM backend"}
 	}
-	observed, err := m.IP.ObserveHostNetworkLink(ctx, ipHostNetworkLink(export, link))
+	observed, err := m.IP.ObserveHostNetworkLink(ctx, ipHostNetworkLink(network, export, link))
 	if err != nil {
 		return linkProviderError(network, link, "inspect host network link", err)
 	}
@@ -78,7 +78,7 @@ func (m *LinkRuntime) Ensure(ctx context.Context, network domain.Network, export
 	if observed.State == toolip.HostNetworkLinkConflict {
 		return linkConflict(network, link, observed.Detail)
 	}
-	if err := m.IP.EnsureHostNetworkLink(ctx, ipHostNetworkLink(export, link)); err != nil {
+	if err := m.IP.EnsureHostNetworkLink(ctx, ipHostNetworkLink(network, export, link)); err != nil {
 		return linkProviderError(network, link, "configure host network link", err)
 	}
 	return nil
@@ -88,7 +88,7 @@ func (m *LinkRuntime) Remove(ctx context.Context, network domain.Network, export
 	if m == nil || m.IP == nil {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network links are not supported by this VM backend"}
 	}
-	if err := m.IP.RemoveHostNetworkLink(ctx, ipHostNetworkLink(export, link)); err != nil {
+	if err := m.IP.RemoveHostNetworkLink(ctx, ipHostNetworkLink(network, export, link)); err != nil {
 		return linkProviderError(network, link, "remove host network link", err)
 	}
 	return nil
@@ -96,11 +96,12 @@ func (m *LinkRuntime) Remove(ctx context.Context, network domain.Network, export
 
 func networkLinkAlias(id string) string { return "vm-network-link:" + id }
 
-func ipHostNetworkLink(export domain.NetworkExport, link domain.NetworkLink) toolip.HostNetworkLink {
+func ipHostNetworkLink(network domain.Network, export domain.NetworkExport, link domain.NetworkLink) toolip.HostNetworkLink {
 	return toolip.HostNetworkLink{
 		Bridge: link.Bridge, Alias: networkLinkAlias(link.ID),
 		ExternalInterface: link.ExternalInterface, ExportInterface: export.HostInterface,
 		ExportAlias: exportAlias(export.ID), MTU: link.MTU,
+		GroupForwardMask: groupForwardMask(network.Options),
 	}
 }
 

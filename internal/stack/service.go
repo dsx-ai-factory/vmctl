@@ -253,6 +253,9 @@ func (s StackService) ResolveUp(ctx context.Context, config Config) (UpTargets, 
 			if !configured.External && existing.MTU != configured.MTU {
 				return UpTargets{}, networkChanged(existing, configured.MTU)
 			}
+			if !configured.External && existing.Options != configured.networkOptions() {
+				return UpTargets{}, networkOptionsChanged(existing, configured.networkOptions())
+			}
 			if !configured.External {
 				link, linked := linksByNetwork[existing.ID]
 				if err := validateStackNetworkLink(config.Name, existing, configured, link, linked); err != nil {
@@ -284,7 +287,8 @@ func (s StackService) ResolveUp(ctx context.Context, config Config) (UpTargets, 
 		}
 		targets.networks[name] = domain.Network{
 			ID: id, Name: name, Bridge: vmnetwork.BridgeNameForID(id), MTU: configured.MTU,
-			Stack: config.Name, CreatedAt: now().UTC(),
+			Options: configured.networkOptions(),
+			Stack:   config.Name, CreatedAt: now().UTC(),
 		}
 		targets.networkNew[name] = true
 		targets.linkChecks[id] = nil
@@ -506,6 +510,18 @@ func adoptionError(resource, name, owner, requestedStack string) error {
 
 func networkChanged(existing domain.Network, requestedMTU int) error {
 	return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "stack network configuration changed", Fields: []diagnostic.Field{{Label: "network", Value: existing.Name}, {Label: "current MTU", Value: fmt.Sprint(existing.MTU)}, {Label: "requested MTU", Value: fmt.Sprint(requestedMTU)}}, Hint: "run 'vm stack down' before recreating it"}
+}
+
+func networkOptionsChanged(existing domain.Network, requested domain.NetworkOptions) error {
+	return &diagnostic.Error{
+		Code: diagnostic.CodeConflict, Summary: "stack network options changed",
+		Fields: []diagnostic.Field{
+			{Label: "network", Value: existing.Name},
+			{Label: "current forward-lldp", Value: fmt.Sprint(existing.Options.ForwardLLDP)},
+			{Label: "requested forward-lldp", Value: fmt.Sprint(requested.ForwardLLDP)},
+		},
+		Hint: "run 'vm stack down' before recreating it",
+	}
 }
 
 func machineChanged(machine, field string) error {
