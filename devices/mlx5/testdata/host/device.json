@@ -1,0 +1,34 @@
+{
+  "abi": 2,
+  "name": "mlx5-host-test",
+  "ports": {
+    "host": {
+      "pci": {
+        "vendor_id": 5555,
+        "device_id": 41686,
+        "class_id": 512,
+        "revision": 0
+      },
+      "bars": [
+        1048576
+      ],
+      "no_intx": true,
+      "dma": true,
+      "msix_vectors": 32
+    },
+    "unused": {
+      "pci": {
+        "vendor_id": 5555,
+        "device_id": 41686,
+        "class_id": 512,
+        "revision": 0
+      },
+      "bars": [
+        1048576
+      ],
+      "no_intx": true,
+      "dma": true,
+      "msix_vectors": 32
+    }
+  }
+}

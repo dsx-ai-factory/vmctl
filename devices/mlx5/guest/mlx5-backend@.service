@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+[Unit]
+Description=Standalone mlx5 device backend %i
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/mlx5-backend/%i.conf
+StateDirectory=mlx5-backend/%i
+StateDirectoryMode=0700
+ExecStart=/usr/local/bin/mlx5-backend serve --state /var/lib/mlx5-backend/%i/firmware.db --bar ${MLX5_SERVER_BAR}
+Restart=on-failure
+RestartSec=2s
+
+[Install]
+WantedBy=multi-user.target

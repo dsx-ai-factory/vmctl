@@ -1,0 +1,183 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+// Package mlx5 supplies firmware control and Ethernet PF/VF functions for a
+// device with one host attachment and separate DPU client/server attachments.
+package mlx5
+
+import (
+	"log"
+	"os"
+
+	"github.com/nvidia-dev/vmctl/devices/mlx5/control"
+	"github.com/nvidia-dev/vmctl/devices/mlx5/model"
+	"github.com/nvidia-dev/vmctl/devices/mlx5/packet"
+	"github.com/nvidia-dev/vmctl/pkg/device"
+	"github.com/nvidia-dev/vmctl/pkg/device/native"
+)
+
+// SetupHost declares an isolated BlueField-2 PF for native command tests.
+// Production packet transport and SR-IOV are installed by Setup.
+func SetupHost(s *native.Setup) error {
+	return setupClient(s, false)
+}
+
+// Setup declares a standalone client or server attachment. Clients retain the
+// mlx5 BAR0 contract and add a separate control BAR1; the server has only the
+// custom control BAR0 and packet BAR1. Attachment names are authenticated transport roles.
+func Setup(s *native.Setup) error {
+	if s.Port() == "host" || s.Port() == "dpu" {
+		return setupClient(s, true)
+	}
+	router := packet.NewRouter(s.Peers())
+	mailbox, err := control.NewMailbox(s.Port(), router.Control())
+	if err != nil {
+		return err
+	}
+	if err := s.PCI(device.PCIIdentity{VendorID: 0x1234, DeviceID: 0x11f2, ClassID: 0x0880, Revision: 1}); err != nil {
+		return err
+	}
+	if err := s.BAR(control.BARSize, mailbox.Read, mailbox.Write); err != nil {
+		return err
+	}
+	packets := packet.NewBAR(router.Packets())
+	if err := s.BAR(packet.BARSize, packets.Read, packets.Write); err != nil {
+		return err
+	}
+	if err := s.OnReset(func() { mailbox.Reset(); packets.Reset(); router.Reset() }); err != nil {
+		return err
+	}
+	return s.Attach()
+}
+
+func setupClient(s *native.Setup, withControl bool) error {
+	if err := s.EnableDMA(); err != nil {
+		return err
+	}
+	memory, err := s.Host().Memory()
+	if err != nil {
+		return err
+	}
+	m, err := model.New(memory)
+	if err != nil {
+		return err
+	}
+	var packetClient *packet.Client
+	if err := s.OnClose(func() error {
+		if packetClient != nil {
+			packetClient.Close()
+		}
+		m.Close()
+		return nil
+	}); err != nil {
+		return err
+	}
+	if err := declareClientHardware(s, m, 0xa2d6); err != nil {
+		return err
+	}
+	reset := m.Reset
+	if withControl {
+		router := packet.NewRouter(s.Peers())
+		mailbox, err := control.NewMailbox(s.Port(), router.Control())
+		if err != nil {
+			return err
+		}
+		if err := s.BAR(control.BARSize, mailbox.Read, mailbox.Write); err != nil {
+			return err
+		}
+		functions := packet.NewFunctions(router.Packets())
+		packetClient, err = functions.Open(0)
+		if err != nil {
+			return err
+		}
+		m.SetPacketLink(packetClient)
+		if s.Port() == "dpu" {
+			m.SetMAC([6]byte{2, 0, 0, 0, 0, 2})
+		}
+		reset = func() { m.Reset(); mailbox.Reset(); functions.Reset(); router.Reset() }
+		if s.Port() == "host" {
+			if err := m.DeclareVFs(model.MaxVFs); err != nil {
+				return err
+			}
+			if err := s.SRIOV(model.MaxVFs, 0x101e, func(vf *native.Setup, index uint16) error {
+				if err := vf.EnableDMA(); err != nil {
+					return err
+				}
+				memory, err := vf.Host().Memory()
+				if err != nil {
+					return err
+				}
+				child, err := m.NewVF(index, memory)
+				if err != nil {
+					return err
+				}
+				var client *packet.Client
+				if err := vf.OnClose(func() error {
+					if client != nil {
+						client.Close()
+					}
+					child.Close()
+					return nil
+				}); err != nil {
+					return err
+				}
+				if err := declareClientHardware(vf, child, 0x101e); err != nil {
+					return err
+				}
+				// VFs preserve BAR geometry but cannot issue PF management requests.
+				if err := vf.BAR(control.BARSize, func(uint64, uint32) uint64 { return 0 }, nil); err != nil {
+					return err
+				}
+				client, err = functions.Open(index + 1)
+				if err != nil {
+					return err
+				}
+				child.SetPacketLink(client)
+				child.SetMAC([6]byte{2, 0, 0, 1, 0, byte((index + 1) & 0xff)})
+				if err := vf.OnReset(func() { child.Reset(); functions.Discard(index + 1) }); err != nil {
+					return err
+				}
+				return vf.Attach()
+			}); err != nil {
+				return err
+			}
+		}
+	}
+	if err := s.OnReset(reset); err != nil {
+		return err
+	}
+	return s.Attach()
+}
+
+func declareClientHardware(s *native.Setup, m *model.Model, deviceID uint16) error {
+	if os.Getenv("VM_MLX5_TRACE") == "1" {
+		m.Trace = func(op, mod uint16, input []byte, outSize int, status byte) {
+			log.Printf("mlx5 command opcode=%#x modifier=%#x input=%d output=%d status=%#x", op, mod, len(input), outSize, status)
+			if status != 0 || op == 0x805 || op == 0x750 {
+				log.Printf("mlx5 request prefix=%x", input[:min(len(input), 384)])
+			}
+		}
+	}
+	if err := s.PCI(device.PCIIdentity{VendorID: 0x15b3, DeviceID: deviceID, ClassID: 0x0200}); err != nil {
+		return err
+	}
+	write := func(offset, value uint64, size uint32) {
+		if err := m.Write(offset, value, size); err != nil {
+			// Recoverable guest DMA failure: the command gets a delivery error
+			// when possible, and the driver owns recovery/reset policy.
+			log.Printf("warning: %v", err)
+		}
+	}
+	if err := s.BAR(model.BARSize, m.Read, write); err != nil {
+		return err
+	}
+	if err := s.MSIX(model.MSIXVectors, func() uint64 {
+		if err := m.PollPackets(); err != nil {
+			log.Printf("warning: %v", err)
+		}
+		return m.MSIXPending()
+	}); err != nil {
+		return err
+	}
+	return nil
+}

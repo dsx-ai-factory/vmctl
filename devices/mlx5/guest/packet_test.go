@@ -1,0 +1,180 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package guest
+
+import (
+	"bytes"
+	"errors"
+	"github.com/nvidia-dev/vmctl/devices/mlx5/packet"
+	"github.com/nvidia-dev/vmctl/pkg/device"
+	"testing"
+)
+
+type packetRegisters struct {
+	bar    *packet.BAR
+	result *uint64
+	counts *uint64
+}
+
+func (r packetRegisters) Read(offset uint64) (uint64, error) {
+	if offset == packet.FunctionCounts && r.counts != nil {
+		return *r.counts, nil
+	}
+	if offset == packet.TXResult && r.result != nil {
+		return *r.result, nil
+	}
+	return r.bar.Read(offset, 8), nil
+}
+func (r packetRegisters) Write(offset, value uint64) error { r.bar.Write(offset, value, 8); return nil }
+
+type framePort struct {
+	rx, tx       [][]byte
+	full, closed bool
+}
+
+func (p *framePort) ReadFrame() ([]byte, bool, error) {
+	if len(p.rx) == 0 {
+		return nil, false, nil
+	}
+	frame := p.rx[0]
+	p.rx = p.rx[1:]
+	return frame, true, nil
+}
+func (p *framePort) WriteFrame(frame []byte) (bool, error) {
+	if p.full {
+		return false, nil
+	}
+	p.tx = append(p.tx, bytes.Clone(frame))
+	return true, nil
+}
+func (p *framePort) Close() error { p.closed = true; return nil }
+
+func packetRig(t *testing.T) (*PacketBackend, *packet.Client, *endpoint, map[uint16]*framePort) {
+	t.Helper()
+	network := map[device.PeerID]*endpoint{}
+	for _, port := range []string{"host", "dpu", "server"} {
+		id := device.PeerID(port)
+		network[id] = &endpoint{id: id, port: port, network: network}
+	}
+	registers := packetRegisters{bar: packet.NewBAR(network["server"])}
+	ports := map[uint16]*framePort{}
+	backend, err := NewPacketBackend(registers, func(role, function uint16) (PacketPort, error) {
+		p := &framePort{}
+		if function == 0 {
+			ports[role] = p
+		}
+		return p, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := backend.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return backend, packet.NewClient(network["host"], 0), network["server"], ports
+}
+
+func TestPacketBackendBidirectionalTransferAndBackpressure(t *testing.T) {
+	backend, host, server, ports := packetRig(t)
+	frame := bytes.Repeat([]byte{0x42}, 60)
+	if !host.TryTransmit(frame) {
+		t.Fatal("send")
+	}
+	ports[1].full = true
+	if err := backend.Step(); err != nil {
+		t.Fatal(err)
+	}
+	if len(ports[1].tx) != 0 {
+		t.Fatal("ignored TAP backpressure")
+	}
+	ports[1].full = false
+	if err := backend.Step(); err != nil {
+		t.Fatal(err)
+	}
+	if len(ports[1].tx) != 1 || !bytes.Equal(ports[1].tx[0], frame) || len(ports[2].tx) != 0 {
+		t.Fatal("wrong TAP packet or origin")
+	}
+	ports[1].rx = append(ports[1].rx, frame)
+	server.full = true
+	if err := backend.Step(); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := host.TryReceive(); ok || backend.pending == nil {
+		t.Fatal("ignored device backpressure")
+	}
+	server.full = false
+	if err := backend.Step(); err != nil {
+		t.Fatal(err)
+	}
+	received, ok := host.TryReceive()
+	if !ok || !bytes.Equal(received, frame) {
+		t.Fatal("host RX frame")
+	}
+	if backend.pending != nil {
+		t.Fatal("pending frame retained after acceptance")
+	}
+}
+
+func TestPacketBackendRejectsTruncatedResult(t *testing.T) {
+	backend, _, _, ports := packetRig(t)
+	result := uint64(257)
+	registers := backend.registers.(packetRegisters)
+	registers.result = &result
+	backend.registers = registers
+	ports[1].rx = append(ports[1].rx, make([]byte, 60))
+	err := backend.Step()
+	if err == nil || err.Error() != "Device packet could not be queued\n  system error: transport result 257" {
+		t.Fatalf("unexpected result: %v", err)
+	}
+}
+
+func TestPacketBackendClosesEarlierTAPOnCreateFailure(t *testing.T) {
+	cause := errors.New("TAP unavailable")
+	first := &framePort{}
+	registers := packetRegisters{bar: packet.NewBAR(&endpoint{network: map[device.PeerID]*endpoint{}})}
+	_, err := NewPacketBackend(registers, func(role, function uint16) (PacketPort, error) {
+		if role == 1 && function == 0 {
+			return first, nil
+		}
+		return nil, cause
+	})
+	if !errors.Is(err, cause) || !first.closed {
+		t.Fatalf("cleanup: closed=%t err=%v", first.closed, err)
+	}
+}
+
+func TestPacketBackendRoutesVFThroughItsOwnTAP(t *testing.T) {
+	backend, _, server, pfPorts := packetRig(t)
+	vf := packet.NewClient(server.network["host"], 1)
+	frame := bytes.Repeat([]byte{0x71}, 60)
+	if !vf.TryTransmit(frame) {
+		t.Fatal("VF send")
+	}
+	if err := backend.Step(); err != nil {
+		t.Fatal(err)
+	}
+	port := backend.ports[1<<16|1].(*framePort)
+	if len(port.tx) != 1 || !bytes.Equal(port.tx[0], frame) || len(pfPorts[1].tx) != 0 || len(pfPorts[2].tx) != 0 {
+		t.Fatal("VF packet reached another function")
+	}
+	port.rx = append(port.rx, frame)
+	if err := backend.Step(); err != nil {
+		t.Fatal(err)
+	}
+	if received, ok := vf.TryReceive(); !ok || !bytes.Equal(received, frame) {
+		t.Fatal("VF reply identity changed")
+	}
+}
+
+func TestPacketBackendRejectsInvalidFunctionCounts(t *testing.T) {
+	for _, counts := range []uint64{0, 1, 1 << 16, 65 | 1<<16, 1 | 65<<16, 1<<32 | 1<<16 | 1} {
+		registers := packetRegisters{bar: packet.NewBAR(&endpoint{network: map[device.PeerID]*endpoint{}}), counts: &counts}
+		_, err := NewPacketBackend(registers, func(uint16, uint16) (PacketPort, error) { t.Fatal("opened TAP for malformed counts"); return nil, nil })
+		if err == nil || err.Error() != "Device packet function counts are invalid" {
+			t.Fatalf("counts %x: %v", counts, err)
+		}
+	}
+}

@@ -1,0 +1,57 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package model
+
+import (
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/pkg/device"
+)
+
+const MaxVFs = 2
+
+func (m *Model) DeclareVFs(count uint16) error {
+	if count == 0 || count > MaxVFs || m.parent != nil || m.enabled || m.vfCount != 0 {
+		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "mlx5 PF requires one declaration of one or two VFs before initialization"}
+	}
+	m.vfCount = count
+	return nil
+}
+
+func (m *Model) NewVF(index uint16, memory device.Memory) (*Model, error) {
+	if index >= m.vfCount || !m.vfEnabled[index] || m.vfs[index] != nil {
+		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "mlx5 VF must be enabled by its PF and not already attached"}
+	}
+	vf, err := New(memory)
+	if err != nil {
+		return nil, err
+	}
+	vf.parent, vf.function = m, index+1
+	vf.resetResources()
+	m.vfs[index] = vf
+	return vf, nil
+}
+
+func (m *Model) Close() {
+	m.Reset()
+	if m.parent != nil && m.parent.vfs[m.function-1] == m {
+		m.parent.vfs[m.function-1] = nil
+	}
+}
+
+func (m *Model) setVFEnabled(function uint16, enabled bool, out []byte) {
+	if m.parent != nil || function > m.vfCount || function == 0 {
+		out[0] = 3
+		return
+	}
+	index := function - 1
+	if !m.initialized || m.vfEnabled[index] == enabled {
+		out[0] = 4
+		return
+	}
+	if !enabled && m.vfs[index] != nil {
+		out[0] = 6
+		return
+	}
+	m.vfEnabled[index] = enabled
+}

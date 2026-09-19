@@ -1,0 +1,152 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package packet
+
+import "github.com/nvidia-dev/vmctl/pkg/device"
+
+const (
+	BARSize        = 4096
+	Signature      = 0x00000001504b5435
+	Identity       = 0x00
+	RXLength       = 0x08
+	RXOrigin       = 0x10
+	RXAck          = 0x18
+	TXLength       = 0x20
+	TXDestination  = 0x28
+	TXSubmit       = 0x30
+	TXResult       = 0x38
+	FunctionCounts = 0x40 // low 16 bits: host; next 16 bits: DPU (including PF)
+	HostFunctions  = 3
+	DPUFunctions   = 1
+	RXData         = 0x100
+	TXData         = 0x800
+)
+
+type BAR struct {
+	peers                                   device.Peers
+	rx, tx                                  [1536]byte
+	rxLength, origin, txLength, destination uint64
+	result                                  device.SendResult
+}
+
+func NewBAR(peers device.Peers) *BAR { return &BAR{peers: peers} }
+func (b *BAR) Reset() {
+	b.rxLength = 0
+	b.origin = 0
+	b.txLength = 0
+	b.destination = 0
+	b.result = device.SendInvalid
+	clear(b.rx[:])
+	clear(b.tx[:])
+}
+func (b *BAR) poll() {
+	if b.rxLength != 0 {
+		return
+	}
+	for range 32 {
+		message, ok := b.peers.TryReceive()
+		if !ok {
+			return
+		}
+		function, frame, valid := decode(message.Data)
+		if !valid {
+			continue
+		}
+		role := uint64(0)
+		for _, peer := range b.peers.List() {
+			if peer.ID == message.From {
+				if peer.Port == "host" {
+					role = 1
+				} else if peer.Port == "dpu" {
+					role = 2
+				}
+			}
+		}
+		if role == 0 {
+			continue
+		}
+		b.origin = role<<16 | uint64(function)
+		b.rxLength = uint64(len(frame))
+		clear(b.rx[:])
+		copy(b.rx[:], frame)
+		return
+	}
+}
+func validAccess(offset uint64, size uint32) bool {
+	return (size == 1 || size == 2 || size == 4 || size == 8) && offset%uint64(size) == 0 && offset < BARSize && uint64(size) <= BARSize-offset
+}
+func (b *BAR) Read(offset uint64, size uint32) uint64 {
+	if !validAccess(offset, size) {
+		return 0
+	}
+	if size == 8 {
+		switch offset {
+		case Identity:
+			return Signature
+		case FunctionCounts:
+			return DPUFunctions<<16 | HostFunctions
+		case RXLength:
+			b.poll()
+			return b.rxLength
+		case RXOrigin:
+			return b.origin
+		case TXResult:
+			return uint64(b.result)
+		}
+	}
+	var value uint64
+	if offset >= RXData && offset+uint64(size) <= RXData+1536 {
+		for i := uint64(0); i < uint64(size); i++ {
+			value |= uint64(b.rx[offset-RXData+i]) << (i * 8)
+		}
+	}
+	return value
+}
+func (b *BAR) Write(offset, value uint64, size uint32) {
+	if !validAccess(offset, size) {
+		return
+	}
+	if size == 8 {
+		switch offset {
+		case RXAck:
+			if value == 1 {
+				b.rxLength = 0
+				b.origin = 0
+			}
+			return
+		case TXLength:
+			b.txLength = value
+			return
+		case TXDestination:
+			b.destination = value
+			return
+		case TXSubmit:
+			if value != 1 {
+				return
+			}
+			b.result = device.SendInvalid
+			role := b.destination >> 16
+			fn := b.destination & 0xffff
+			if role < 1 || role > 2 || fn > 63 || b.txLength < 14 || b.txLength > MaxFrame {
+				return
+			}
+			port := "host"
+			if role == 2 {
+				port = "dpu"
+			}
+			peer := peerFor(b.peers, port)
+			if peer == "" {
+				b.result = device.SendUnauthorized
+				return
+			}
+			b.result = b.peers.TrySend(peer, encode(uint16(fn), b.tx[:b.txLength]))
+			return
+		}
+	}
+	if offset >= TXData && offset+uint64(size) <= TXData+1536 {
+		for i := uint64(0); i < uint64(size); i++ {
+			b.tx[offset-TXData+i] = byte((value >> (i * 8)) & 255)
+		}
+	}
+}

@@ -1,0 +1,173 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package guest
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/nvidia-dev/vmctl/devices/mlx5/packet"
+	"github.com/nvidia-dev/vmctl/pkg/device"
+)
+
+type PacketPort interface {
+	ReadFrame() ([]byte, bool, error)
+	WriteFrame([]byte) (bool, error)
+	Close() error
+}
+
+type PacketBackend struct {
+	registers   Registers
+	ports       map[uint64]PacketPort
+	pending     []byte
+	destination uint64
+	order       []uint64
+}
+
+func NewPacketBackend(registers Registers, open func(role, function uint16) (PacketPort, error)) (*PacketBackend, error) {
+	id, err := registers.Read(packet.Identity)
+	if err != nil {
+		return nil, err
+	}
+	if id != packet.Signature {
+		return nil, failure("Device packet BAR has the wrong interface", nil)
+	}
+	counts, err := registers.Read(packet.FunctionCounts)
+	if err != nil {
+		return nil, err
+	}
+	if counts>>32 != 0 || counts&0xffff == 0 || counts&0xffff > 64 || counts>>16 == 0 || counts>>16 > 64 {
+		return nil, failure("Device packet function counts are invalid", nil)
+	}
+	b := &PacketBackend{registers: registers, ports: make(map[uint64]PacketPort)}
+	for role := uint16(1); role <= 2; role++ {
+		count := uint16((counts >> ((role - 1) * 16)) & 0xffff)
+		for function := uint16(0); function < count; function++ {
+			port, err := open(role, function)
+			if err != nil {
+				return nil, errors.Join(err, b.Close())
+			}
+			id := uint64(role)<<16 | uint64(function)
+			b.ports[id] = port
+			b.order = append(b.order, id)
+		}
+	}
+	return b, nil
+}
+
+func (b *PacketBackend) Close() error {
+	var result error
+	for _, role := range []uint64{1, 2} {
+		for fn := uint64(0); fn < 64; fn++ {
+			id := role<<16 | fn
+			if port := b.ports[id]; port != nil {
+				result = errors.Join(result, port.Close())
+				delete(b.ports, id)
+			}
+		}
+	}
+	return result
+}
+
+func (b *PacketBackend) Step() error {
+	for range 16 {
+		length, err := b.registers.Read(packet.RXLength)
+		if err != nil {
+			return err
+		}
+		if length == 0 {
+			break
+		}
+		origin, err := b.registers.Read(packet.RXOrigin)
+		if err != nil {
+			return err
+		}
+		if length < 14 || length > packet.MaxFrame {
+			return failure("Device packet length is invalid", nil)
+		}
+		port := b.ports[origin]
+		if port != nil {
+			frame := make([]byte, (int(length)+7)&^7)
+			for offset := 0; offset < len(frame); offset += 8 {
+				value, err := b.registers.Read(packet.RXData + uint64(offset))
+				if err != nil {
+					return err
+				}
+				binary.LittleEndian.PutUint64(frame[offset:], value)
+			}
+			accepted, err := port.WriteFrame(frame[:length])
+			if err != nil {
+				return err
+			}
+			if !accepted {
+				break
+			}
+		}
+		if err := b.registers.Write(packet.RXAck, 1); err != nil {
+			return err
+		}
+	}
+	for _, id := range b.order {
+		if len(b.pending) == 0 {
+			frame, ok, err := b.ports[id].ReadFrame()
+			if err != nil {
+				return err
+			}
+			if !ok {
+				continue
+			}
+			if len(frame) < 14 || len(frame) > packet.MaxFrame {
+				continue
+			}
+			b.pending = frame
+			b.destination = id
+		}
+		padded := make([]byte, (len(b.pending)+7)&^7)
+		copy(padded, b.pending)
+		for offset := 0; offset < len(padded); offset += 8 {
+			if err := b.registers.Write(packet.TXData+uint64(offset), binary.LittleEndian.Uint64(padded[offset:])); err != nil {
+				return err
+			}
+		}
+		for _, write := range [][2]uint64{{packet.TXLength, uint64(len(b.pending))}, {packet.TXDestination, b.destination}, {packet.TXSubmit, 1}} {
+			if err := b.registers.Write(write[0], write[1]); err != nil {
+				return err
+			}
+		}
+		result, err := b.registers.Read(packet.TXResult)
+		if err != nil {
+			return err
+		}
+		switch result {
+		case uint64(device.SendQueued), uint64(device.SendDisconnected):
+			b.pending = nil
+		case uint64(device.SendFull):
+			return nil
+		default:
+			return failure("Device packet could not be queued", fmt.Errorf("transport result %d", result))
+		}
+	}
+	return nil
+}
+
+func (b *PacketBackend) Run(ctx context.Context, control *Backend) error {
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if err := control.Step(ctx); err != nil {
+			return err
+		}
+		if err := b.Step(); err != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}

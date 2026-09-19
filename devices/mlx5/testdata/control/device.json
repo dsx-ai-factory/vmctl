@@ -1,0 +1,53 @@
+{
+  "abi": 2,
+  "name": "mlx5-control-test",
+  "ports": {
+    "host": {
+      "pci": {
+        "vendor_id": 5555,
+        "device_id": 41686,
+        "class_id": 512,
+        "revision": 0
+      },
+      "bars": [
+        1048576,
+        4096
+      ],
+      "no_intx": true,
+      "dma": true,
+      "msix_vectors": 32,
+      "sriov": {
+        "total_vfs": 2,
+        "device_id": 4126
+      }
+    },
+    "dpu": {
+      "pci": {
+        "vendor_id": 5555,
+        "device_id": 41686,
+        "class_id": 512,
+        "revision": 0
+      },
+      "bars": [
+        1048576,
+        4096
+      ],
+      "no_intx": true,
+      "dma": true,
+      "msix_vectors": 32
+    },
+    "server": {
+      "pci": {
+        "vendor_id": 4660,
+        "device_id": 4594,
+        "class_id": 2176,
+        "revision": 1
+      },
+      "bars": [
+        4096,
+        4096
+      ],
+      "no_intx": true
+    }
+  }
+}

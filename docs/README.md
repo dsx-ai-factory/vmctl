@@ -41,6 +41,9 @@ gates are tracked in project issues.
 - [Guest environment](guest-environment.md) covers first-boot runtime values.
 - [Native devices prototype](native-devices.md) covers Go PCI models,
   VM-owned bindings, and authorized cross-host peers.
+- [Device interfaces](device-interfaces.md) covers declared register regions,
+  DMA, MSI-X, and SR-IOV. The [standalone mlx5 example](../devices/mlx5/standalone/README.md)
+  demonstrates stock-driver PF/VF traffic through DPU forwarding.
 - [Readiness and health](health-probes.md) covers probe registration,
   transports, and observations.
 - [Port publishing](port-publishing.md), [network exports](network-exports.md),
