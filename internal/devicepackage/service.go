@@ -100,7 +100,7 @@ func (s *Service) recover() error {
 }
 
 func syncDir(path string) error {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- path is a managed state, cache, or private staging directory being durably synchronized
 	if err != nil {
 		return localError("device package directory cannot be opened", path, err)
 	}
@@ -111,7 +111,7 @@ func syncDir(path string) error {
 }
 
 func writeFile(path string, data []byte) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600) // #nosec G304 -- callers use fixed package filenames inside a newly created private cache staging directory
 	if err != nil {
 		return localError("device package file cannot be created", path, err)
 	}
@@ -132,7 +132,7 @@ func readFile(path string, maximum int64) ([]byte, error) {
 	if !info.Mode().IsRegular() || info.Size() > maximum {
 		return nil, deviceartifact.Invalid("device package requires regular files within the supported size", nil)
 	}
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- callers use fixed filenames in the managed cache or an explicitly selected local package directory
 	if err != nil {
 		return nil, localError("device package file cannot be opened", path, err)
 	}
