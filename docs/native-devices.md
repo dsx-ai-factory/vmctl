@@ -172,6 +172,10 @@ vm stack down -f lab.yaml
 
 The custom QEMU must be on the daemon's execution PATH. Building device code
 also requires Go and a C compiler. Standard QEMU does not contain `vmctl-pci`.
+For image-backed devices, startup compares the selected QEMU version with the
+pinned image's `runtime.qemu_versions` metadata. A mismatch emits a warning and
+startup continues; a match stays quiet. See [device packages](device-packages.md)
+for the version check and its limits.
 Only invoke QEMU through `vm` for VM operations. The shared library and native
 frontend are implementation code inside QEMU, not additional running services.
 

@@ -29,6 +29,16 @@ type Backend struct {
 	Config vmdconfig.VMDConfig
 }
 
+func (b *Backend) Version(ctx context.Context, architecture string) (string, error) {
+	client, ok := b.tool().(interface {
+		Version(context.Context, string) (string, error)
+	})
+	if !ok {
+		return "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "QEMU version inspection is unavailable"}
+	}
+	return client.Version(ctx, architecture)
+}
+
 var errInvalidPIDFile = toolqemu.ErrInvalidPIDFile
 
 func New(runtimeDir string, configs ...vmdconfig.VMDConfig) *Backend {

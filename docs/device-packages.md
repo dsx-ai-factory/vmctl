@@ -98,9 +98,23 @@ versions have separate meanings.
 
 Pull validates the schema, ABI declaration, host platform, manifest/config/layer
 digests, library digest and size, and the library's ELF architecture. It does not
-load or execute the library. QEMU and libc compatibility metadata describes
-publisher requirements; this command does not install or verify a QEMU runtime
-or all dynamic dependencies. Standard QEMU does not provide `vmctl-pci`.
+load or execute the library or inspect the installed QEMU runtime.
+
+Before starting a VM with an image-backed device, `vm` reads the version of the
+QEMU executable selected for that guest architecture from the daemon's PATH. If
+it is absent from the image's `runtime.qemu_versions` list, `vm` warns with the
+machine, device, pinned image digest, required versions, and selected version.
+The mismatch does not block startup. A matching version produces no warning.
+This check also runs on restart and restart recovery, and uses the device's
+pinned image metadata even if its registry tag has since changed. Background
+recovery writes warnings to the daemon log.
+
+The check compares exact versions, including patch and prerelease versions;
+distribution details in parentheses in the QEMU version banner are ignored.
+An unavailable or unrecognized QEMU version is an inspection error. Source-built
+devices have no image version requirements and do not run this check. The check
+does not verify the frontend or libc dependencies: standard QEMU does not
+provide `vmctl-pci`, even when its version matches.
 
 ## Storage and interruption recovery
 

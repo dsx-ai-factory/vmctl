@@ -19,6 +19,7 @@ import (
 	toolsystemd "github.com/nvidia-dev/vmctl/internal/clients/systemd"
 	toolwireguard "github.com/nvidia-dev/vmctl/internal/clients/wireguard"
 	"github.com/nvidia-dev/vmctl/internal/device"
+	"github.com/nvidia-dev/vmctl/internal/devicepackage"
 	"github.com/nvidia-dev/vmctl/internal/disk"
 	"github.com/nvidia-dev/vmctl/internal/host"
 	vmimage "github.com/nvidia-dev/vmctl/internal/image"
@@ -72,12 +73,17 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 		mediaService := vmmedia.NewService(store)
 		resources := lifecycle.NewMachineService(store, nil, qemu, networks.Attachments, directoryConfig)
 		resources.SetMediaCleaner(mediaService)
+		packages, err := devicepackage.New(store)
+		if err != nil {
+			return reconcile.StartupRuntime{}, errors.Join(err, release())
+		}
+		devices := device.Service{Store: store, Packages: packages}
+		resources.SetStartCheck(deviceStartCheck(&devices, qemu.Version, nil))
 		machines.Restart = func(ctx context.Context, target string) error {
 			_, err := resources.ReconcileRestart(ctx, target)
 			return err
 		}
 		anchors := reconcile.AnchorReconciler{Store: store, IP: ip}
-		devices := device.Service{Store: store}
 		volumes := vmvolume.NewService(store)
 		networkResources := network.NewNetworkService(store, networks.Attachments)
 		exports := network.NewExportService(store, networks.Exports)
@@ -140,6 +146,7 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 	factory = NewRuntimeFactory(RuntimeDependencies{
 		OpenStore:   stores.Open,
 		Backend:     qemu,
+		QEMUVersion: qemu.Version,
 		Disk:        disks,
 		ObserveDisk: disks.Observe,
 		Network: func(store *state.Store) NetworkRuntime {

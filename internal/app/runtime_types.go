@@ -40,13 +40,14 @@ type Scope struct {
 type EventKind string
 
 const (
-	EventMachineWaiting       EventKind = "machine-waiting"
-	EventMachineHealthWaiting EventKind = "machine-health-waiting"
-	EventWarning              EventKind = "warning"
-	EventImageExporting       EventKind = "image-exporting"
-	EventImagePushing         EventKind = "image-pushing"
-	EventImagePulling         EventKind = "image-pulling"
-	EventNetworkExportDrift   EventKind = "network-export-drift"
+	EventMachineWaiting            EventKind = "machine-waiting"
+	EventMachineHealthWaiting      EventKind = "machine-health-waiting"
+	EventWarning                   EventKind = "warning"
+	EventDeviceQEMUVersionMismatch EventKind = "device-qemu-version-mismatch"
+	EventImageExporting            EventKind = "image-exporting"
+	EventImagePushing              EventKind = "image-pushing"
+	EventImagePulling              EventKind = "image-pulling"
+	EventNetworkExportDrift        EventKind = "network-export-drift"
 )
 
 type Event struct {
@@ -131,6 +132,7 @@ type DaemonServiceFactory func(Scope) DaemonService
 type RuntimeDependencies struct {
 	OpenStore          state.StoreOpener
 	Backend            backend.VM
+	QEMUVersion        device.QEMUVersionReader
 	Console            backend.ConsoleOpener
 	InteractiveConsole backend.ConsoleConnector
 	Disk               lifecycle.MachineDisk

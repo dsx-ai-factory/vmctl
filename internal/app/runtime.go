@@ -85,7 +85,16 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			networkRuntime = dependencies.Network(store)
 		}
 		networkManager := networkRuntime.Attachments
+		deviceService := &device.Service{Store: store, Build: godevice.Build}
+		devicePackages, err := devicepackage.New(store)
+		if err != nil {
+			return Runtime{}, errors.Join(err, closeStore())
+		}
+		deviceService.Packages = devicePackages
 		resourceService := lifecycle.NewMachineService(store, dependencies.Disk, dependencies.Backend, networkManager, config)
+		if dependencies.QEMUVersion != nil {
+			resourceService.SetStartCheck(deviceStartCheck(deviceService, dependencies.QEMUVersion, scope.Emit))
+		}
 		recoverRestart := func(ctx context.Context, target string) error {
 			_, err := resourceService.ReconcileRestart(ctx, target)
 			return err
@@ -283,12 +292,6 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			ExportObserver:         networkRuntime.Exports,
 			Emit:                   scope.Emit,
 		})
-		deviceService := &device.Service{Store: store, Build: godevice.Build}
-		devicePackages, err := devicepackage.New(store)
-		if err != nil {
-			return Runtime{}, errors.Join(err, closeStore())
-		}
-		deviceService.Packages = devicePackages
 		stackResourceService := vmstack.NewStackService(store, stackRuntime)
 		stackResourceService.RemoveDevice = deviceService.Remove
 		stacks := NewStackService(StackServiceConfig{

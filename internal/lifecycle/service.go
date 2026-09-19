@@ -47,11 +47,12 @@ func IsAppliedTransitionContextError(err error) bool {
 }
 
 type transitionService struct {
-	Store   MachineStore
-	Backend backend.VM
-	Network network.Manager
-	Config  vmdconfig.VMDConfig
-	Now     func() time.Time
+	Store       MachineStore
+	Backend     backend.VM
+	Network     network.Manager
+	Config      vmdconfig.VMDConfig
+	Now         func() time.Time
+	BeforeStart func(context.Context, domain.Machine) error
 }
 
 func (s transitionService) config() vmdconfig.VMDConfig {
@@ -70,6 +71,11 @@ func (s transitionService) now() time.Time {
 
 func (s transitionService) executeStart(ctx context.Context, change transitionChange, machine domain.Machine) (domain.Machine, error) {
 	logging.Debug(ctx, "machine runtime start transition entered", runtimeLogArguments(machine)...)
+	if s.BeforeStart != nil {
+		if err := s.BeforeStart(ctx, machine); err != nil {
+			return domain.Machine{}, err
+		}
+	}
 	bootOnceNetwork := machine.PendingBootOnceNetwork
 	mediaBoot := machine.PendingMediaBoot
 	if change.operation == operationRestart {
