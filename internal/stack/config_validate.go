@@ -51,6 +51,9 @@ func (c Config) Validate() error {
 		if network.External && network.Name == "" {
 			return fmt.Errorf("external network %q requires name", name)
 		}
+		if network.External && network.Options != nil {
+			return fmt.Errorf("external network %q cannot declare network options", name)
+		}
 		if network.Link == nil {
 			continue
 		}

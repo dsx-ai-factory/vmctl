@@ -22,6 +22,7 @@ type networkExportView struct {
 	domain.NetworkExport
 	Network string                    `json:"network"`
 	Runtime domain.ExportRuntimeState `json:"runtime"`
+	Options domain.NetworkOptions     `json:"options"`
 }
 
 func (c *CLI) networkExport(ctx context.Context, args []string, format string) int {
@@ -84,7 +85,7 @@ func (c *CLI) networkInspect(ctx context.Context, args []string, format string) 
 		}
 		w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
 		network := observation.Network
-		c.printTablef(w, "ID\t%s\nNAME\t%s\nBRIDGE\t%s\nMTU\t%d\nEXPORT\tnone\n", network.ID, network.Name, network.Bridge, network.MTU)
+		c.printTablef(w, "ID\t%s\nNAME\t%s\nBRIDGE\t%s\nMTU\t%d\nFORWARD LLDP\t%t\nEXPORT\tnone\n", network.ID, network.Name, network.Bridge, network.MTU, network.Options.ForwardLLDP)
 		if err := w.Flush(); err != nil {
 			return c.fail(err)
 		}
@@ -137,12 +138,13 @@ func (c *CLI) networkApplicationService() app.NetworkService {
 
 func (c *CLI) printNetworkExport(network domain.Network, export domain.NetworkExport, observed domain.ExportRuntimeState, format string) int {
 	if format == "json" {
-		return c.writeJSON(networkExportView{NetworkExport: export, Network: network.Name, Runtime: observed})
+		return c.writeJSON(networkExportView{NetworkExport: export, Network: network.Name, Runtime: observed, Options: network.Options})
 	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
 	c.printTablef(w, "NETWORK\t%s\nID\t%s\nSTATE\t%s\nRUNTIME\t%s\nHOST INTERFACE\t%s\nVM INTERFACE\t%s\nMAC\t%s\nMTU\t%d\n",
 		network.Name, export.ID, export.DesiredState, observed, export.HostInterface,
 		export.NetworkInterface, export.HostMAC, export.MTU)
+	c.printTablef(w, "FORWARD LLDP\t%t\n", network.Options.ForwardLLDP)
 	if err := w.Flush(); err != nil {
 		return c.fail(err)
 	}

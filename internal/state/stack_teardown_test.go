@@ -205,7 +205,7 @@ func TestDeviceDeletionRacesAttachmentAcrossStores(t *testing.T) {
 
 func TestDeviceMigrationPreservesExistingIdentity(t *testing.T) {
 	dir := t.TempDir()
-	db := openStoreAtMigrationVersion(t, dir, 39)
+	db := openStoreAtMigrationVersion(t, dir, 41)
 	if _, err := db.ExecContext(t.Context(), `INSERT INTO virtual_devices(id,name,stack,build,library,descriptor) VALUES('old','lab/old','lab','/source','/device.so','{"abi":1,"name":"simple"}')`); err != nil {
 		t.Fatal(err)
 	}

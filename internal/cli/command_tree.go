@@ -138,8 +138,8 @@ func (c *CLI) networkCommand() *urfavecli.Command {
 		OnUsageError: frameworkUsageError,
 		Commands: []*urfavecli.Command{
 			commandLeaf("create", "create a network", "<name>", func(ctx context.Context, command *urfavecli.Command) int {
-				return c.networkCreate(ctx, command.Args().Slice(), command.Int("mtu"))
-			}, intOption("mtu", 1500, "network MTU")),
+				return c.networkCreate(ctx, command.Args().Slice(), command.Int("mtu"), command.StringSlice("option"))
+			}, intOption("mtu", 1500, "network MTU"), stringSliceOption("option", "repeatable network KEY=VALUE option (forward-lldp=true|false; default: false)")),
 			leaf("list", "list networks", "", c.networkList),
 			commandLeaf("inspect", "inspect a network", "<network>", func(ctx context.Context, command *urfavecli.Command) int {
 				return c.networkInspect(ctx, command.Args().Slice(), command.String("format"))

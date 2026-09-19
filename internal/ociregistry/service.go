@@ -5,8 +5,6 @@ package ociregistry
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,6 +25,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/google/go-containerregistry/pkg/v1/types"
 	"github.com/nvidia-dev/vmctl/internal/buildinput"
+	"github.com/nvidia-dev/vmctl/internal/contentdigest"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/imageartifact"
 	"github.com/nvidia-dev/vmctl/internal/sparsefile"
@@ -136,6 +135,20 @@ func (s Service) Push(ctx context.Context, reference name.Reference, vmiPath, vm
 		return Metadata{}, err
 	}
 	defer func() { returnErr = errors.Join(returnErr, cleanup()) }()
+	return s.pushImage(ctx, reference, image, vmHash, architecture, replace)
+}
+
+// PushBundle encodes OCI blobs directly from a verified immutable disk chain.
+// The caller owns directory and must remove it after the transfer completes.
+func (s Service) PushBundle(ctx context.Context, reference name.Reference, bundle imageartifact.Bundle, directory string, replace bool) (Metadata, error) {
+	image, err := imageFromBundle(ctx, bundle, directory, productionChunkPolicy())
+	if err != nil {
+		return Metadata{}, err
+	}
+	return s.pushImage(ctx, reference, image, bundle.Image.Hash, bundle.Image.Arch, replace)
+}
+
+func (s Service) pushImage(ctx context.Context, reference name.Reference, image v1.Image, vmHash, architecture string, replace bool) (Metadata, error) {
 	digest, err := image.Digest()
 	if err != nil {
 		return Metadata{}, fmt.Errorf("calculate OCI manifest digest: %w", err)
@@ -165,52 +178,86 @@ func (s Service) Push(ctx context.Context, reference name.Reference, vmiPath, vm
 	return metadataForImage(image, vmHash, architecture)
 }
 
+// Pull retains the file-artifact API for callers explicitly requesting a VMI.
+// Managed registry transfers use PullBundle and publish the decoded chain.
 func (s Service) Pull(ctx context.Context, reference name.Reference, destination string) (_ Metadata, returnErr error) {
+	temporary, err := os.MkdirTemp(filepath.Dir(destination), ".vm-registry-pull-")
+	if err != nil {
+		return Metadata{}, fmt.Errorf("create temporary vm image blob storage: %w", err)
+	}
+	defer func() { returnErr = errors.Join(returnErr, os.RemoveAll(temporary)) }()
+	bundle, metadata, err := s.PullBundle(ctx, reference, temporary)
+	if err != nil {
+		return Metadata{}, err
+	}
+	output, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) // #nosec G304 -- destination is the explicit caller-selected artifact output path
+	if err != nil {
+		return Metadata{}, fmt.Errorf("create downloaded vm image artifact: %w", err)
+	}
+	writeErr := imageartifact.Write(output, bundle.Image, bundle.Layers)
+	if writeErr == nil {
+		writeErr = output.Sync()
+	}
+	writeErr = errors.Join(writeErr, output.Close())
+	if writeErr != nil {
+		cleanupErr := os.Remove(destination)
+		if errors.Is(cleanupErr, os.ErrNotExist) {
+			cleanupErr = nil
+		}
+		return Metadata{}, errors.Join(fmt.Errorf("assemble downloaded vm image artifact: %w", writeErr), cleanupErr)
+	}
+	return metadata, nil
+}
+
+// PullBundle downloads and verifies a chain without rebuilding a VMI archive.
+// The caller supplies a private directory and owns all returned disk paths,
+// including cleanup after success or failure.
+func (s Service) PullBundle(ctx context.Context, reference name.Reference, directory string) (imageartifact.Bundle, Metadata, error) {
 	image, err := remote.Image(reference, s.options(ctx)...)
 	if err != nil {
-		return Metadata{}, fmt.Errorf("read remote image: %w", err)
+		return imageartifact.Bundle{}, Metadata{}, fmt.Errorf("read remote image: %w", err)
 	}
 	mediaType, err := image.MediaType()
 	if err != nil {
-		return Metadata{}, fmt.Errorf("read OCI manifest media type: %w", err)
+		return imageartifact.Bundle{}, Metadata{}, fmt.Errorf("read OCI manifest media type: %w", err)
 	}
 	if mediaType != types.OCIManifestSchema1 && mediaType != types.DockerManifestSchema2 {
-		return Metadata{}, fmt.Errorf("unsupported OCI manifest media type %q", mediaType)
+		return imageartifact.Bundle{}, Metadata{}, fmt.Errorf("unsupported OCI manifest media type %q", mediaType)
 	}
 	rawManifest, err := image.RawManifest()
 	if err != nil {
-		return Metadata{}, fmt.Errorf("read OCI manifest: %w", err)
+		return imageartifact.Bundle{}, Metadata{}, fmt.Errorf("read OCI manifest: %w", err)
 	}
 	if len(rawManifest) > maximumManifestSize {
-		return Metadata{}, fmt.Errorf("OCI manifest exceeds %d bytes", maximumManifestSize)
+		return imageartifact.Bundle{}, Metadata{}, fmt.Errorf("OCI manifest exceeds %d bytes", maximumManifestSize)
 	}
 	manifest, err := image.Manifest()
 	if err != nil {
-		return Metadata{}, fmt.Errorf("decode OCI manifest: %w", err)
+		return imageartifact.Bundle{}, Metadata{}, fmt.Errorf("decode OCI manifest: %w", err)
 	}
 	rawConfig, err := image.RawConfigFile()
 	if err != nil {
-		return Metadata{}, fmt.Errorf("read OCI image config: %w", err)
+		return imageartifact.Bundle{}, Metadata{}, fmt.Errorf("read OCI image config: %w", err)
 	}
 	if len(rawConfig) < 1 || len(rawConfig) > maximumConfigSize {
-		return Metadata{}, fmt.Errorf("OCI image config size is outside the supported range")
+		return imageartifact.Bundle{}, Metadata{}, fmt.Errorf("OCI image config size is outside the supported range")
 	}
 	config, err := image.ConfigFile()
 	if err != nil {
-		return Metadata{}, fmt.Errorf("read OCI image config: %w", err)
+		return imageartifact.Bundle{}, Metadata{}, fmt.Errorf("read OCI image config: %w", err)
 	}
 	schema := config.Config.Labels[LabelArtifactSchema]
 	vmHash := config.Config.Labels[LabelArtifactHash]
 	encodedChain := config.Config.Labels[LabelArtifactManifest]
 	buildMetadata, err := buildInputFromConfig(config)
 	if err != nil {
-		return Metadata{}, err
+		return imageartifact.Bundle{}, Metadata{}, err
 	}
 	if schema != ArtifactSchema && schema != RegistryV2ArtifactSchema {
-		return s.pullLegacy(ctx, image, manifest, config, destination, buildMetadata)
+		return s.pullLegacyBundle(ctx, image, manifest, config, directory, buildMetadata)
 	}
 	if vmHash == "" || encodedChain == "" {
-		return Metadata{}, fmt.Errorf("OCI image config does not identify a vm image artifact")
+		return imageartifact.Bundle{}, Metadata{}, fmt.Errorf("OCI image config does not identify a vm image artifact")
 	}
 	var normalized normalizedRegistryManifest
 	var maximumBlobSize int64
@@ -218,25 +265,25 @@ func (s Service) Pull(ctx context.Context, reference name.Reference, destination
 	case ArtifactSchema:
 		var chain registryManifestV3
 		if err := decodeRegistryManifest(encodedChain, &chain); err != nil {
-			return Metadata{}, err
+			return imageartifact.Bundle{}, Metadata{}, err
 		}
 		normalized, err = normalizeV3(chain)
 		maximumBlobSize = maximumV3BlobSize
 	case RegistryV2ArtifactSchema:
 		var chain registryManifestV2
 		if err := decodeRegistryManifest(encodedChain, &chain); err != nil {
-			return Metadata{}, err
+			return imageartifact.Bundle{}, Metadata{}, err
 		}
 		normalized, err = normalizeV2(chain)
 		maximumBlobSize = maximumLegacyLayerSize
 	}
 	if err != nil {
-		return Metadata{}, err
+		return imageartifact.Bundle{}, Metadata{}, err
 	}
 	if normalized.topHash != vmHash {
-		return Metadata{}, fmt.Errorf("OCI vm image manifest does not match its config")
+		return imageartifact.Bundle{}, Metadata{}, fmt.Errorf("OCI vm image manifest does not match its config")
 	}
-	return pullRegistryImage(ctx, image, manifest, config, destination, vmHash, normalized, maximumBlobSize, buildMetadata)
+	return pullRegistryImage(ctx, image, manifest, config, directory, vmHash, normalized, maximumBlobSize, buildMetadata)
 }
 
 func decodeRegistryManifest(encoded string, target any) error {
@@ -256,39 +303,35 @@ func pullRegistryImage(
 	image v1.Image,
 	manifest *v1.Manifest,
 	config *v1.ConfigFile,
-	destination, vmHash string,
+	directory, vmHash string,
 	chain normalizedRegistryManifest,
 	maximumBlobSize int64,
 	buildMetadata *buildinput.Metadata,
-) (_ Metadata, returnErr error) {
+) (imageartifact.Bundle, Metadata, error) {
 	physicalCount := len(chain.physicalBlobs)
 	if physicalCount < 1 || physicalCount > maximumPhysicalBlobCount || len(manifest.Layers) != physicalCount || len(config.RootFS.DiffIDs) != physicalCount {
-		return Metadata{}, fmt.Errorf("OCI manifest, config, and vm image blob counts do not match")
+		return imageartifact.Bundle{}, Metadata{}, fmt.Errorf("OCI manifest, config, and vm image blob counts do not match")
 	}
 	for _, descriptor := range manifest.Layers {
 		if descriptor.MediaType != types.OCILayer || descriptor.Size < 1 || descriptor.Size > maximumBlobSize {
-			return Metadata{}, fmt.Errorf("vm image blob descriptor is invalid")
+			return imageartifact.Bundle{}, Metadata{}, fmt.Errorf("vm image blob descriptor is invalid")
 		}
 	}
 	architecture := fromOCIArchitecture(config.Architecture)
 	if architecture != chain.layers[len(chain.layers)-1].Hardware.Arch {
-		return Metadata{}, fmt.Errorf("OCI architecture does not match the vm image manifest")
+		return imageartifact.Bundle{}, Metadata{}, fmt.Errorf("OCI architecture does not match the vm image manifest")
 	}
 	layers, err := image.Layers()
 	if err != nil {
-		return Metadata{}, fmt.Errorf("read vm image blobs: %w", err)
+		return imageartifact.Bundle{}, Metadata{}, fmt.Errorf("read vm image blobs: %w", err)
 	}
 	if len(layers) != physicalCount {
-		return Metadata{}, fmt.Errorf("read vm image blobs: received %d blobs; expected %d", len(layers), physicalCount)
+		return imageartifact.Bundle{}, Metadata{}, fmt.Errorf("read vm image blobs: received %d blobs; expected %d", len(layers), physicalCount)
 	}
-	temporary, err := os.MkdirTemp(filepath.Dir(destination), ".vm-registry-pull-")
-	if err != nil {
-		return Metadata{}, fmt.Errorf("create temporary vm image blob storage: %w", err)
-	}
-	defer func() { returnErr = errors.Join(returnErr, os.RemoveAll(temporary)) }()
+	temporary := directory
 	archives, err := downloadPhysicalLayers(ctx, layers, manifest.Layers, config.RootFS.DiffIDs, temporary)
 	if err != nil {
-		return Metadata{}, err
+		return imageartifact.Bundle{}, Metadata{}, err
 	}
 	extractionRoot := filepath.Join(temporary, "bundle")
 	chainImages := make([]domain.Image, len(chain.layers))
@@ -314,32 +357,20 @@ func pullRegistryImage(
 		})
 	}
 	if err := group.Wait(); err != nil {
-		return Metadata{}, err
+		return imageartifact.Bundle{}, Metadata{}, err
 	}
 	top := chainImages[len(chainImages)-1]
 	top.Tag, top.Version, top.CreatedAt = "registry/import", 1, time.Unix(0, 0).UTC()
 	top.BuildInput = buildMetadata
-	output, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) // #nosec G304 -- destination is the explicit caller-selected artifact output path
+	chainImages[len(chainImages)-1] = top
+	metadata, err := metadataForPulledImage(image, vmHash, architecture, manifest, chain.blobCounts, buildMetadata)
 	if err != nil {
-		return Metadata{}, fmt.Errorf("create downloaded vm image artifact: %w", err)
+		return imageartifact.Bundle{}, Metadata{}, err
 	}
-	writeErr := imageartifact.Write(output, top, chainImages)
-	if writeErr == nil {
-		writeErr = output.Sync()
-	}
-	if closeErr := output.Close(); writeErr == nil {
-		writeErr = closeErr
-	} else if closeErr != nil {
-		writeErr = errors.Join(writeErr, closeErr)
-	}
-	if writeErr != nil {
-		cleanupErr := os.Remove(destination)
-		if errors.Is(cleanupErr, os.ErrNotExist) {
-			cleanupErr = nil
-		}
-		return Metadata{}, errors.Join(fmt.Errorf("assemble downloaded vm image artifact: %w", writeErr), cleanupErr)
-	}
-	return metadataForPulledImage(image, vmHash, architecture, manifest, chain.blobCounts, buildMetadata)
+	return imageartifact.Bundle{
+		Image: top, Layers: chainImages,
+		Source: imageartifact.Source{Name: top.Tag, Version: top.Version, CreatedAt: top.CreatedAt, BuildInput: buildMetadata},
+	}, metadata, nil
 }
 
 func downloadPhysicalLayers(ctx context.Context, layers []v1.Layer, descriptors []v1.Descriptor, diffIDs []v1.Hash, root string) ([]string, error) {
@@ -414,7 +445,14 @@ func reconstructLogicalLayer(ctx context.Context, layer imageartifact.Layer, chu
 	if err != nil {
 		return domain.Image{}, fmt.Errorf("create reconstructed image layer: %w", err)
 	}
-	hasher := sha256.New()
+	algorithm, err := contentdigest.Algorithm(layer.Disk.ContentDigest)
+	if err != nil {
+		return domain.Image{}, errors.Join(err, output.Close())
+	}
+	hasher, err := contentdigest.New(algorithm, layer.Disk.SizeBytes)
+	if err != nil {
+		return domain.Image{}, errors.Join(err, output.Close())
+	}
 	sparseOutput := sparsefile.NewWriter(output)
 	written := int64(0)
 	for index, blob := range blobs {
@@ -446,7 +484,10 @@ func reconstructLogicalLayer(ctx context.Context, layer imageartifact.Layer, chu
 	if written != layer.Disk.SizeBytes {
 		return domain.Image{}, fmt.Errorf("reconstructed image layer is %d bytes; expected %d", written, layer.Disk.SizeBytes)
 	}
-	digest := "sha256:" + hex.EncodeToString(hasher.Sum(nil))
+	digest, err := hasher.Sum()
+	if err != nil {
+		return domain.Image{}, err
+	}
 	if digest != layer.Disk.ContentDigest {
 		return domain.Image{}, fmt.Errorf("reconstructed image layer digest is %s; expected %s", digest, layer.Disk.ContentDigest)
 	}
@@ -485,6 +526,32 @@ func (s Service) pullLegacy(ctx context.Context, image v1.Image, manifest *v1.Ma
 	return metadataForPulledImage(image, vmHash, fromOCIArchitecture(config.Architecture), manifest, []int{1}, buildMetadata)
 }
 
+func (s Service) pullLegacyBundle(ctx context.Context, image v1.Image, manifest *v1.Manifest, config *v1.ConfigFile, directory string, buildMetadata *buildinput.Metadata) (imageartifact.Bundle, Metadata, error) {
+	path := filepath.Join(directory, "legacy.vmi")
+	metadata, err := s.pullLegacy(ctx, image, manifest, config, path, buildMetadata)
+	if err != nil {
+		return imageartifact.Bundle{}, Metadata{}, err
+	}
+	extractionRoot := filepath.Join(directory, "bundle")
+	if err := os.MkdirAll(extractionRoot, 0o700); err != nil {
+		return imageartifact.Bundle{}, Metadata{}, fmt.Errorf("create legacy vm image extraction directory: %w", err)
+	}
+	file, err := os.Open(path) // #nosec G304 -- path is inside the caller-owned private transfer directory
+	if err != nil {
+		return imageartifact.Bundle{}, Metadata{}, fmt.Errorf("open legacy vm image artifact: %w", err)
+	}
+	bundle, readErr := imageartifact.ReadBundle(file, extractionRoot)
+	if err := errors.Join(readErr, file.Close()); err != nil {
+		return imageartifact.Bundle{}, Metadata{}, fmt.Errorf("decode legacy vm image artifact: %w", err)
+	}
+	if bundle.Image.Hash != metadata.VMHash || bundle.Image.Arch != metadata.Arch {
+		return imageartifact.Bundle{}, Metadata{}, fmt.Errorf("legacy vm image artifact does not match its registry metadata")
+	}
+	bundle.Image.Tag, bundle.Image.Version, bundle.Image.CreatedAt = bundle.Source.Name, bundle.Source.Version, bundle.Source.CreatedAt
+	bundle.Layers[len(bundle.Layers)-1] = bundle.Image
+	return bundle, metadata, nil
+}
+
 func imageFromVMI(ctx context.Context, path, vmHash, architecture string) (_ v1.Image, _ func() error, returnErr error) {
 	return imageFromVMIWithPolicyContext(ctx, path, vmHash, architecture, productionChunkPolicy())
 }
@@ -521,9 +588,30 @@ func imageFromVMIWithPolicyContext(ctx context.Context, path, vmHash, architectu
 	if bundle.Image.Hash != vmHash || bundle.Image.Arch != architecture {
 		return nil, cleanup, fmt.Errorf("vm image artifact does not match requested registry metadata")
 	}
-	layerMetadata, err := imageartifact.DescribeLayers(bundle.Layers)
+	// ReadBundle already verified the private extracted copy.
+	image, err := prepareBundle(ctx, bundle, temporary, policy, false)
 	if err != nil {
 		return nil, cleanup, err
+	}
+	prepared = true
+	return image, cleanup, nil
+}
+
+func imageFromBundle(ctx context.Context, bundle imageartifact.Bundle, temporary string, policy chunkPolicy) (v1.Image, error) {
+	return prepareBundle(ctx, bundle, temporary, policy, true)
+}
+
+func prepareBundle(ctx context.Context, bundle imageartifact.Bundle, temporary string, policy chunkPolicy, verifyContent bool) (v1.Image, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := imageartifact.ValidateBundle(bundle); err != nil {
+		return nil, fmt.Errorf("validate registry image chain: %w", err)
+	}
+	vmHash, architecture := bundle.Image.Hash, bundle.Image.Arch
+	layerMetadata, err := imageartifact.DescribeLayers(bundle.Layers)
+	if err != nil {
+		return nil, err
 	}
 	chain := registryManifestV3{
 		Schema: ArtifactSchema, TopHash: vmHash, ChunkSizeBytes: policy.payloadSize,
@@ -534,10 +622,10 @@ func imageFromVMIWithPolicyContext(ctx context.Context, path, vmHash, architectu
 	for index, layer := range layerMetadata {
 		sizes, err := planLayerChunks(layer.Disk.SizeBytes, policy)
 		if err != nil {
-			return nil, cleanup, fmt.Errorf("plan registry image layer %q: %w", layer.Hash, err)
+			return nil, fmt.Errorf("plan registry image layer %q: %w", layer.Hash, err)
 		}
 		if physicalCount > policy.maximumBlobs-len(sizes) {
-			return nil, cleanup, fmt.Errorf("registry image requires too many physical blobs")
+			return nil, fmt.Errorf("registry image requires too many physical blobs")
 		}
 		physicalCount += len(sizes)
 		chunkSizes[index] = sizes
@@ -545,10 +633,10 @@ func imageFromVMIWithPolicyContext(ctx context.Context, path, vmHash, architectu
 	}
 	encodedChain, err := json.Marshal(chain)
 	if err != nil {
-		return nil, cleanup, fmt.Errorf("encode OCI vm image manifest: %w", err)
+		return nil, fmt.Errorf("encode OCI vm image manifest: %w", err)
 	}
 	if len(encodedChain) > maximumConfigSize/2 {
-		return nil, cleanup, fmt.Errorf("OCI vm image manifest exceeds the supported size")
+		return nil, fmt.Errorf("OCI vm image manifest exceeds the supported size")
 	}
 	plans := make([]physicalLayerPlan, 0, physicalCount)
 	physicalIndex := 0
@@ -558,6 +646,7 @@ func imageFromVMIWithPolicyContext(ctx context.Context, path, vmHash, architectu
 			plans = append(plans, physicalLayerPlan{
 				artifact: artifact, archive: filepath.Join(temporary, fmt.Sprintf("blob-%06d.tar.gz", physicalIndex)),
 				part: part, offset: offset, size: size, whole: len(chunkSizes[logicalIndex]) == 1,
+				verifyContent: verifyContent,
 			})
 			offset += size
 			physicalIndex++
@@ -565,15 +654,20 @@ func imageFromVMIWithPolicyContext(ctx context.Context, path, vmHash, architectu
 	}
 	ociLayers, err := preparePhysicalLayers(ctx, plans, preparePhysicalLayer)
 	if err != nil {
-		return nil, cleanup, err
+		return nil, err
+	}
+	if verifyContent {
+		if err := verifyPreparedParts(ctx, plans); err != nil {
+			return nil, err
+		}
 	}
 	image, err := mutate.AppendLayers(empty.Image, ociLayers...)
 	if err != nil {
-		return nil, cleanup, fmt.Errorf("append vm image OCI layers: %w", err)
+		return nil, fmt.Errorf("append vm image OCI layers: %w", err)
 	}
 	config, err := image.ConfigFile()
 	if err != nil {
-		return nil, cleanup, fmt.Errorf("read base OCI config: %w", err)
+		return nil, fmt.Errorf("read base OCI config: %w", err)
 	}
 	config.Architecture = toOCIArchitecture(architecture)
 	config.OS = "linux"
@@ -586,35 +680,35 @@ func imageFromVMIWithPolicyContext(ctx context.Context, path, vmHash, architectu
 	if bundle.Image.BuildInput != nil {
 		encodedBuildInput, err := json.Marshal(bundle.Image.BuildInput)
 		if err != nil {
-			return nil, cleanup, fmt.Errorf("encode image build inputs: %w", err)
+			return nil, fmt.Errorf("encode image build inputs: %w", err)
 		}
 		if len(encodedBuildInput) > maximumConfigSize/2 {
-			return nil, cleanup, fmt.Errorf("image build inputs exceed the supported size")
+			return nil, fmt.Errorf("image build inputs exceed the supported size")
 		}
 		config.Config.Labels[LabelBuildInput] = string(encodedBuildInput)
 	}
 	image, err = mutate.ConfigFile(image, config)
 	if err != nil {
-		return nil, cleanup, fmt.Errorf("set vm image OCI config: %w", err)
+		return nil, fmt.Errorf("set vm image OCI config: %w", err)
 	}
 	rawConfig, err := image.RawConfigFile()
 	if err != nil {
-		return nil, cleanup, fmt.Errorf("encode vm image OCI config: %w", err)
+		return nil, fmt.Errorf("encode vm image OCI config: %w", err)
 	}
 	if len(rawConfig) > maximumConfigSize {
-		return nil, cleanup, fmt.Errorf("OCI vm image config exceeds the supported size")
+		return nil, fmt.Errorf("OCI vm image config exceeds the supported size")
 	}
 	image = mutate.ConfigMediaType(image, types.OCIConfigJSON)
-	prepared = true
-	return mutate.MediaType(image, types.OCIManifestSchema1), cleanup, nil
+	return mutate.MediaType(image, types.OCIManifestSchema1), nil
 }
 
 type physicalLayerPlan struct {
-	artifact     domain.Image
-	archive      string
-	part         int
-	offset, size int64
-	whole        bool
+	artifact      domain.Image
+	archive       string
+	part          int
+	offset, size  int64
+	whole         bool
+	verifyContent bool
 }
 
 type preparePhysicalLayerFunc func(context.Context, physicalLayerPlan) (v1.Layer, error)
@@ -680,7 +774,9 @@ func preparePhysicalLayer(ctx context.Context, plan physicalLayerPlan) (v1.Layer
 		return nil, fmt.Errorf("create registry image blob: %w", err)
 	}
 	var writeErr error
-	if plan.whole {
+	if plan.whole && plan.verifyContent {
+		writeErr = imageartifact.WriteVerifiedLayer(output, plan.artifact)
+	} else if plan.whole {
 		writeErr = imageartifact.WriteLayer(output, plan.artifact)
 	} else {
 		writeErr = imageartifact.WriteLayerPart(output, plan.artifact, plan.part, plan.offset, plan.size)

@@ -67,7 +67,7 @@ func (f linkRecoveryFixture) assertPresent(t *testing.T) {
 	if err != nil || export.DesiredState != domain.ExportVisible || export.OperationState != domain.ExportReady {
 		t.Fatalf("saved export = %#v, %v", export, err)
 	}
-	observed, err := f.client.ObserveHostNetworkLink(t.Context(), ipHostNetworkLink(export, link))
+	observed, err := f.client.ObserveHostNetworkLink(t.Context(), ipHostNetworkLink(f.network, export, link))
 	if err != nil || observed.State != toolip.HostNetworkLinkReady {
 		t.Fatalf("runtime link = %#v, %v", observed, err)
 	}

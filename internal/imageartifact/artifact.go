@@ -15,25 +15,28 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/buildinput"
+	"github.com/nvidia-dev/vmctl/internal/contentdigest"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/sparsefile"
 )
 
 const (
-	LegacySchema           = "vm.image/v1"
-	Schema                 = "vm.image/v2"
-	LegacyIdentityVersion  = 2
-	LayeredIdentityVersion = 3
-	IdentityVersion        = 4
-	manifestName           = "manifest.json"
-	maxManifestSize        = 1 << 20
-	maxArchiveTrailerSize  = 1 << 20
-	maxDiskSize            = int64(16 << 40) // 16 TiB
-	maxLayerCount          = 128
+	LegacySchema            = "vm.image/v1"
+	Schema                  = "vm.image/v2"
+	LegacyIdentityVersion   = 2
+	LayeredIdentityVersion  = 3
+	CPUModelIdentityVersion = 4
+	IdentityVersion         = 5
+	manifestName            = "manifest.json"
+	maxManifestSize         = 1 << 20
+	maxArchiveTrailerSize   = 1 << 20
+	maxDiskSize             = int64(16 << 40) // 16 TiB
+	maxLayerCount           = 128
 )
 
 type Source struct {
@@ -98,6 +101,28 @@ type Bundle struct {
 	Layers []domain.Image
 }
 
+// ValidateBundle applies portable metadata validation to an unpacked bundle.
+// It does not read disk contents; extraction and publication own that check.
+func ValidateBundle(bundle Bundle) error {
+	layers, err := DescribeLayers(bundle.Layers)
+	if err != nil {
+		return err
+	}
+	calculated, err := Hash(bundle.Image)
+	if err != nil {
+		return err
+	}
+	if calculated != bundle.Image.Hash {
+		return fmt.Errorf("selected image identity hash is %s; expected %s", calculated, bundle.Image.Hash)
+	}
+	if !reflect.DeepEqual(bundle.Image.BuildInput, bundle.Source.BuildInput) {
+		return fmt.Errorf("selected image build inputs do not match source provenance")
+	}
+	return validateBundleManifest(BundleManifest{
+		Schema: Schema, TopHash: bundle.Image.Hash, Source: bundle.Source, Layers: layers,
+	})
+}
+
 type identity struct {
 	Version         int                       `json:"version"`
 	ContentDigest   string                    `json:"contentDigest"`
@@ -139,15 +164,32 @@ type layeredIdentity struct {
 	Probes           *domain.ProbeRegistration `json:"probes,omitempty"`
 }
 
+// ContentAlgorithm selects the disk digest for an image identity version.
+// Legacy local version 1 remains verifiable but is not a portable envelope.
+func ContentAlgorithm(version int) (string, error) {
+	switch version {
+	case 0, IdentityVersion:
+		return contentdigest.Nonzero, nil
+	case 1, LegacyIdentityVersion, LayeredIdentityVersion, CPUModelIdentityVersion:
+		return contentdigest.SHA256, nil
+	default:
+		return "", fmt.Errorf("unsupported image identity version %d", version)
+	}
+}
+
 func Hash(image domain.Image) (string, error) {
-	if image.IdentityVersion != 0 && image.IdentityVersion != IdentityVersion && image.CPUModel != "" {
+	if image.IdentityVersion != 0 && image.IdentityVersion < CPUModelIdentityVersion && image.CPUModel != "" {
 		return "", fmt.Errorf("image identity version %d does not support a CPU model", image.IdentityVersion)
 	}
 	var value any
 	switch image.IdentityVersion {
-	case 0, IdentityVersion:
+	case 0, CPUModelIdentityVersion, IdentityVersion:
+		version := image.IdentityVersion
+		if version == 0 {
+			version = IdentityVersion
+		}
 		value = layeredIdentity{
-			Version: IdentityVersion, ContentDigest: image.ContentDigest,
+			Version: version, ContentDigest: image.ContentDigest,
 			ParentHash: image.ParentHash, VirtualSizeBytes: image.VirtualSizeBytes,
 			Format: image.Format, Arch: image.Arch, CPUModel: image.CPUModel, CPUs: image.CPUs,
 			MemoryMiB: image.MemoryMiB, BootOnceNetwork: image.BootOnceNetwork,
@@ -216,13 +258,21 @@ func ValidateLayers(layers []Layer, topHash string) error {
 		if valid, err := validDigest(layer.Hash); err != nil || !valid {
 			return fmt.Errorf("image layer contains an invalid SHA-256 hash")
 		}
-		if valid, err := validDigest(layer.Disk.ContentDigest); err != nil || !valid {
-			return fmt.Errorf("image layer contains an invalid SHA-256 disk digest")
+		algorithm, err := contentdigest.Algorithm(layer.Disk.ContentDigest)
+		if err != nil {
+			return fmt.Errorf("image layer contains an invalid disk digest: %w", err)
 		}
-		if layer.IdentityVersion != LegacyIdentityVersion && layer.IdentityVersion != LayeredIdentityVersion && layer.IdentityVersion != IdentityVersion {
+		expected, err := ContentAlgorithm(layer.IdentityVersion)
+		if err != nil {
+			return err
+		}
+		if algorithm != expected {
+			return fmt.Errorf("image identity version %d requires %s content digests", layer.IdentityVersion, expected)
+		}
+		if layer.IdentityVersion != LegacyIdentityVersion && layer.IdentityVersion != LayeredIdentityVersion && layer.IdentityVersion != CPUModelIdentityVersion && layer.IdentityVersion != IdentityVersion {
 			return fmt.Errorf("unsupported image identity version %d", layer.IdentityVersion)
 		}
-		if layer.IdentityVersion != IdentityVersion && layer.Hardware.CPUModel != "" {
+		if layer.IdentityVersion < CPUModelIdentityVersion && layer.Hardware.CPUModel != "" {
 			return fmt.Errorf("image identity version %d does not support a CPU model", layer.IdentityVersion)
 		}
 		if layer.Disk.Name != layerArchiveName(layer.Hash, layer.Disk.Format) || layer.Disk.SizeBytes < 0 || layer.Disk.SizeBytes > maxDiskSize {
@@ -351,6 +401,16 @@ func Write(output io.Writer, image domain.Image, supplied ...[]domain.Image) (re
 // chain manifest travels separately in the OCI config, allowing registries to
 // de-duplicate and transfer QCOW layers independently.
 func WriteLayer(output io.Writer, image domain.Image) (returnErr error) {
+	return writeLayer(output, image, false)
+}
+
+// WriteVerifiedLayer verifies the bytes as they enter the archive, avoiding a
+// second disk read or an intermediate VMI when publishing immutable images.
+func WriteVerifiedLayer(output io.Writer, image domain.Image) error {
+	return writeLayer(output, image, true)
+}
+
+func writeLayer(output io.Writer, image domain.Image, verify bool) (returnErr error) {
 	file, err := os.Open(image.DiskPath)
 	if err != nil {
 		return fmt.Errorf("open image layer %q: %w", image.Hash, err)
@@ -376,8 +436,30 @@ func WriteLayer(output io.Writer, image domain.Image) (returnErr error) {
 			returnErr = errors.Join(returnErr, gz.Close())
 		}
 	}()
-	if err := writeEntry(tw, layerName(image), info.Size(), file); err != nil {
+	var input io.Reader = file
+	var hasher *contentdigest.Writer
+	if verify {
+		algorithm, err := contentdigest.Algorithm(image.ContentDigest)
+		if err != nil {
+			return err
+		}
+		hasher, err = contentdigest.New(algorithm, info.Size())
+		if err != nil {
+			return err
+		}
+		input = io.TeeReader(file, hasher)
+	}
+	if err := writeEntry(tw, layerName(image), info.Size(), input); err != nil {
 		return err
+	}
+	if verify {
+		digest, err := hasher.Sum()
+		if err != nil {
+			return err
+		}
+		if digest != image.ContentDigest {
+			return fmt.Errorf("image layer digest is %s; expected %s", digest, image.ContentDigest)
+		}
 	}
 	if err := tw.Close(); err != nil {
 		return fmt.Errorf("finish image layer archive: %w", err)
@@ -716,11 +798,18 @@ func readLegacyBundle(tw *tar.Reader, data []byte, root string) (Bundle, error) 
 }
 
 func extractDisk(input io.Reader, diskPath string, disk Disk) error {
+	algorithm, err := contentdigest.Algorithm(disk.ContentDigest)
+	if err != nil {
+		return err
+	}
+	hasher, err := contentdigest.New(algorithm, disk.SizeBytes)
+	if err != nil {
+		return err
+	}
 	destination, err := os.OpenFile(diskPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) // #nosec G304 -- diskPath is fixed beneath the caller-provided private extraction root
 	if err != nil {
 		return fmt.Errorf("create imported image disk: %w", err)
 	}
-	hasher := sha256.New()
 	sparseDestination := sparsefile.NewWriter(destination)
 	written, copyErr := io.Copy(io.MultiWriter(sparseDestination, hasher), input)
 	if copyErr == nil {
@@ -740,7 +829,10 @@ func extractDisk(input io.Reader, diskPath string, disk Disk) error {
 	if written != disk.SizeBytes {
 		return fmt.Errorf("imported image disk size is %d; expected %d", written, disk.SizeBytes)
 	}
-	digest := "sha256:" + hex.EncodeToString(hasher.Sum(nil))
+	digest, err := hasher.Sum()
+	if err != nil {
+		return err
+	}
 	if digest != disk.ContentDigest {
 		return fmt.Errorf("imported image disk digest is %s; expected %s", digest, disk.ContentDigest)
 	}

@@ -243,7 +243,7 @@ func writeTestVMI(t *testing.T, contents string) (string, string) {
 		Tag: "ubuntu/worker", Version: 1, DiskPath: diskPath, Format: "raw",
 		Arch: "x86_64", CPUs: 2, MemoryMiB: 2048, SizeBytes: int64(len(payload)),
 		ContentDigest: fmt.Sprintf("sha256:%x", diskDigest), Managed: true,
-		IdentityVersion: imageartifact.IdentityVersion, CreatedAt: time.Unix(0, 0).UTC(),
+		IdentityVersion: imageartifact.CPUModelIdentityVersion, CreatedAt: time.Unix(0, 0).UTC(),
 	}
 	metadata, err := buildinput.New(buildinput.Manifest{
 		Schema: buildinput.Schema,
@@ -290,7 +290,7 @@ func writeLayeredTestVMI(t *testing.T) (string, domain.Image, domain.Image) {
 	root := domain.Image{
 		DiskPath: rootPath, Format: "qcow2", Arch: "x86_64", CPUModel: "qemu64", VirtualSizeBytes: 8 << 30,
 		SizeBytes: int64(len(rootPayload)), ContentDigest: fmt.Sprintf("sha256:%x", rootDigest),
-		Managed: true, IdentityVersion: imageartifact.IdentityVersion,
+		Managed: true, IdentityVersion: imageartifact.CPUModelIdentityVersion,
 	}
 	var err error
 	root.Hash, err = imageartifact.Hash(root)
@@ -302,7 +302,7 @@ func writeLayeredTestVMI(t *testing.T) (string, domain.Image, domain.Image) {
 		Tag: "team/app", Version: 1, CreatedAt: time.Unix(1, 0).UTC(), ParentHash: root.Hash,
 		DiskPath: childPath, Format: "qcow2", Arch: "x86_64", CPUModel: "max", VirtualSizeBytes: 12 << 30,
 		SizeBytes: int64(len(childPayload)), ContentDigest: fmt.Sprintf("sha256:%x", childDigest),
-		Managed: true, IdentityVersion: imageartifact.IdentityVersion,
+		Managed: true, IdentityVersion: imageartifact.CPUModelIdentityVersion,
 	}
 	child.Hash, err = imageartifact.Hash(child)
 	if err != nil {

@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -21,18 +20,18 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	vmimage "github.com/nvidia-dev/vmctl/internal/image"
+	"github.com/nvidia-dev/vmctl/internal/imageartifact"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
 type ImageTransfer interface {
-	ResolveExport(context.Context, string) (domain.Image, error)
-	WriteArtifact(context.Context, domain.Image, io.Writer) error
-	ImportArtifact(context.Context, vmimage.ArtifactImportRequest) (domain.Image, error)
+	ResolveExportBundle(context.Context, string) (imageartifact.Bundle, error)
+	ImportBundle(context.Context, vmimage.BundleImportRequest) (domain.Image, error)
 }
 
 type Transport interface {
-	Push(context.Context, name.Reference, string, string, string, bool) (Metadata, error)
-	Pull(context.Context, name.Reference, string) (Metadata, error)
+	PushBundle(context.Context, name.Reference, imageartifact.Bundle, string, bool) (Metadata, error)
+	PullBundle(context.Context, name.Reference, string) (imageartifact.Bundle, Metadata, error)
 	Inspect(context.Context, name.Reference) (Metadata, error)
 }
 
@@ -85,8 +84,6 @@ type TransferService struct {
 	mkdirAll     func(string, os.FileMode) error
 	mkdirTemp    func(string, string) (string, error)
 	removeAll    func(string) error
-	openFile     func(string, int, os.FileMode) (*os.File, error)
-	open         func(string) (*os.File, error)
 }
 
 func NewTransferService(stateDir string, images ImageTransfer, configs ...vmdconfig.VMDConfig) TransferService {
@@ -97,7 +94,7 @@ func NewTransferService(stateDir string, images ImageTransfer, configs ...vmdcon
 	return TransferService{
 		StateDir: stateDir, Images: images, PushTimeout: config.ImagePushTimeout, PullTimeout: config.ImagePullTimeout,
 		newTransport: defaultTransport, mkdirAll: os.MkdirAll, mkdirTemp: os.MkdirTemp,
-		removeAll: os.RemoveAll, openFile: os.OpenFile, open: os.Open,
+		removeAll: os.RemoveAll,
 	}
 }
 
@@ -118,7 +115,8 @@ func (s TransferService) Push(ctx context.Context, request PushRequest) (_ Metad
 	}
 	operationContext, cancel := s.operationContext(ctx, s.PushTimeout)
 	defer cancel()
-	image, err := s.Images.ResolveExport(operationContext, request.Target)
+	observe(request.Progress, TransferProgress{Phase: TransferExporting, Target: request.Target, Reference: request.Reference.Name()})
+	bundle, err := s.Images.ResolveExportBundle(operationContext, request.Target)
 	if err != nil {
 		return Metadata{}, err
 	}
@@ -136,27 +134,13 @@ func (s TransferService) Push(ctx context.Context, request PushRequest) (_ Metad
 			}
 		}
 	}()
-	artifactPath := filepath.Join(temporary, "image.vmi")
-	artifact, err := s.openFile(artifactPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return Metadata{}, temporaryError(temporary, err)
-	}
-	observe(request.Progress, TransferProgress{Phase: TransferExporting, Target: request.Target, Reference: request.Reference.Name()})
-	writeErr := s.Images.WriteArtifact(operationContext, image, artifact)
-	if writeErr == nil {
-		writeErr = artifact.Sync()
-	}
-	writeErr = diagnostic.WithRelated(writeErr, artifact.Close())
-	if writeErr != nil {
-		return Metadata{}, operationError("image could not be prepared for registry push", request.Reference, writeErr)
-	}
 	transport, err := s.newTransport()
 	if err != nil {
 		return Metadata{}, credentialError("registry credentials could not be loaded", request.Reference.Context().RegistryStr(), err)
 	}
 	observe(request.Progress, TransferProgress{Phase: TransferPushing, Target: request.Target, Reference: request.Reference.Name()})
 	metadata, err := action.DoValue(operationContext, "publish image to OCI registry", func() (Metadata, error) {
-		return transport.Push(operationContext, request.Reference, artifactPath, image.Hash, image.Arch, request.Replace)
+		return transport.PushBundle(operationContext, request.Reference, bundle, temporary, request.Replace)
 	})
 	if err != nil {
 		return Metadata{}, operationError("image could not be pushed", request.Reference, err)
@@ -189,31 +173,26 @@ func (s TransferService) Pull(ctx context.Context, request PullRequest) (_ PullR
 		return PullResult{}, credentialError("registry credentials could not be loaded", request.Reference.Context().RegistryStr(), err)
 	}
 	observe(request.Progress, TransferProgress{Phase: TransferPulling, Reference: request.Reference.Name()})
-	artifactPath := filepath.Join(temporary, "image.vmi")
-	metadata, err := action.DoValue(operationContext, "download image from OCI registry", func() (Metadata, error) {
-		return transport.Pull(operationContext, request.Reference, artifactPath)
+	var bundle imageartifact.Bundle
+	var metadata Metadata
+	err = action.Do(operationContext, "download image from OCI registry", func() error {
+		var pullErr error
+		bundle, metadata, pullErr = transport.PullBundle(operationContext, request.Reference, temporary)
+		return pullErr
 	})
 	if err != nil {
 		return PullResult{}, operationError("image could not be pulled", request.Reference, err)
-	}
-	artifact, err := s.open(artifactPath)
-	if err != nil {
-		return PullResult{}, temporaryError(temporary, err)
 	}
 	tag := request.Tag
 	if tag == "" {
 		tag = LocalName(request.Reference)
 	}
-	published, publishErr := s.Images.ImportArtifact(operationContext, vmimage.ArtifactImportRequest{
-		Source: artifact, SourceLabel: request.Reference.Name(), Tag: tag, Replace: request.Replace,
+	published, publishErr := s.Images.ImportBundle(operationContext, vmimage.BundleImportRequest{
+		Bundle: bundle, SourceLabel: request.Reference.Name(), Tag: tag, Replace: request.Replace,
 		ExpectedHash: metadata.VMHash, ExpectedArch: metadata.Arch,
 	})
-	closeErr := artifact.Close()
 	if publishErr != nil {
-		return PullResult{}, diagnostic.WithRelated(publishErr, closeErr)
-	}
-	if closeErr != nil {
-		return PullResult{}, temporaryError(temporary, closeErr)
+		return PullResult{}, publishErr
 	}
 	return PullResult{Image: published, Metadata: metadata}, nil
 }
@@ -250,7 +229,7 @@ func (s TransferService) validate(reference name.Reference) error {
 	if reference == nil {
 		return invalidTransfer("registry reference is unavailable")
 	}
-	if s.newTransport == nil || s.mkdirAll == nil || s.mkdirTemp == nil || s.removeAll == nil || s.openFile == nil || s.open == nil {
+	if s.newTransport == nil || s.mkdirAll == nil || s.mkdirTemp == nil || s.removeAll == nil {
 		return invalidTransfer("registry transfer dependencies are unavailable")
 	}
 	return nil

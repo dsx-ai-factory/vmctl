@@ -18,14 +18,14 @@ func TestNetworkCreateForwardsIntentWithDeadline(t *testing.T) {
 			if _, ok := ctx.Deadline(); !ok {
 				t.Fatal("create context has no deadline")
 			}
-			return domain.Network{ID: "network-id", Name: request.Name, MTU: request.MTU}, nil
+			return domain.Network{ID: "network-id", Name: request.Name, MTU: request.MTU, Options: request.Options}, nil
 		},
 	})
-	response, err := service.Create(t.Context(), CreateNetworkRequest{Name: "data", MTU: 9000})
+	response, err := service.Create(t.Context(), CreateNetworkRequest{Name: "data", MTU: 9000, Options: domain.NetworkOptions{ForwardLLDP: true}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if response.Network.ID != "network-id" || response.Network.Name != "data" || response.Network.MTU != 9000 {
+	if response.Network.ID != "network-id" || response.Network.Name != "data" || response.Network.MTU != 9000 || !response.Network.Options.ForwardLLDP {
 		t.Fatalf("response = %#v", response)
 	}
 }

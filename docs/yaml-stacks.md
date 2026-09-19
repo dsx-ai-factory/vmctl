@@ -259,7 +259,22 @@ keys are rejected, and only one BMC may own a given target. Removing either
 machine removes the binding rather than retargeting a later machine with the
 same name.
 Networks declared under `networks` are owned by the stack by default and accept
-an optional `mtu`. Format 0.3 can connect an owned network to one existing L2
+an optional `mtu` and `options` mapping. To forward LLDP between guests, or
+through a managed link, use:
+
+```yaml
+networks:
+  fabric:
+    options:
+      forward-lldp: true
+```
+
+`forward-lldp` is a boolean that defaults to `false` in every supported stack
+format. Options are rejected on `external: true` references, which inherit the
+existing network's settings. Changing an owned network's effective options
+requires `stack down` before recreation. Existing stack files need no changes.
+
+Format 0.3 can connect an owned network to one existing L2
 interface in the current network namespace:
 
 ```yaml

@@ -73,7 +73,8 @@ func (r *stackRuntime) CreateNetwork(ctx context.Context, value domain.Network) 
 	}
 	_, err := r.config.CreateNetwork(ctx, network.CreationRequest{
 		ID: value.ID, Name: value.Name, Bridge: value.Bridge, MTU: value.MTU,
-		Stack: value.Stack, CreatedAt: value.CreatedAt,
+		Options: value.Options,
+		Stack:   value.Stack, CreatedAt: value.CreatedAt,
 	})
 	return err
 }

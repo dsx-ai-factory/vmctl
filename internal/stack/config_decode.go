@@ -62,7 +62,7 @@ func decode(abs string, data []byte) (Config, error) {
 	if err := validateSMBIOSMappings(&document); err != nil {
 		return Config{}, err
 	}
-	if err := validateNetworkLinkMappings(&document); err != nil {
+	if err := validateNetworkMappings(&document); err != nil {
 		return Config{}, err
 	}
 	if err := rejectCoercedStrings(&document); err != nil {
@@ -276,7 +276,7 @@ func validateSMBIOSMappings(document *yaml.Node) error {
 	return nil
 }
 
-func validateNetworkLinkMappings(document *yaml.Node) error {
+func validateNetworkMappings(document *yaml.Node) error {
 	if document.Kind != yaml.DocumentNode || len(document.Content) == 0 {
 		return nil
 	}
@@ -298,12 +298,21 @@ func validateNetworkLinkMappings(document *yaml.Node) error {
 				continue
 			}
 			for fieldIndex := 0; fieldIndex+1 < len(network.Content); fieldIndex += 2 {
-				if network.Content[fieldIndex].Value != "link" {
+				field := network.Content[fieldIndex].Value
+				if field != "link" && field != "options" {
 					continue
 				}
 				value := network.Content[fieldIndex+1]
 				if value.Kind != yaml.MappingNode {
-					return fmt.Errorf("line %d: network %q link must be a mapping", value.Line, name)
+					return fmt.Errorf("line %d: network %q %s must be a mapping", value.Line, name, field)
+				}
+				if field == "options" {
+					for optionIndex := 0; optionIndex+1 < len(value.Content); optionIndex += 2 {
+						option, setting := value.Content[optionIndex], value.Content[optionIndex+1]
+						if option.Value == "forward-lldp" && (setting.Kind != yaml.ScalarNode || setting.Tag != "!!bool") {
+							return fmt.Errorf("line %d: network %q option forward-lldp must be a boolean", setting.Line, name)
+						}
+					}
 				}
 			}
 		}

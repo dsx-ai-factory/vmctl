@@ -126,7 +126,7 @@ func describePartTestImage(t *testing.T, diskPath string, payload []byte) (domai
 	image := domain.Image{
 		DiskPath: diskPath, Format: "qcow2", Arch: "x86_64",
 		VirtualSizeBytes: 1 << 30, SizeBytes: int64(len(payload)),
-		ContentDigest: fmt.Sprintf("sha256:%x", digest), IdentityVersion: IdentityVersion,
+		ContentDigest: fmt.Sprintf("sha256:%x", digest), IdentityVersion: CPUModelIdentityVersion,
 	}
 	var err error
 	image.Hash, err = Hash(image)

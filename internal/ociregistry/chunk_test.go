@@ -200,7 +200,7 @@ func testRegistryLayers(t *testing.T, sizes []int64) []imageartifact.Layer {
 			ParentHash: "", Format: "qcow2", Arch: "x86_64",
 			VirtualSizeBytes: int64(index+1) << 30, SizeBytes: size,
 			ContentDigest:   fmt.Sprintf("sha256:%064x", index+1),
-			IdentityVersion: imageartifact.IdentityVersion,
+			IdentityVersion: imageartifact.CPUModelIdentityVersion,
 		}
 		if index > 0 {
 			chain[index].ParentHash = chain[index-1].Hash

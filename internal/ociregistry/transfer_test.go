@@ -22,6 +22,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	vmimage "github.com/nvidia-dev/vmctl/internal/image"
+	"github.com/nvidia-dev/vmctl/internal/imageartifact"
 	"github.com/nvidia-dev/vmctl/internal/state"
 )
 
@@ -45,7 +46,7 @@ func TestTransferServicePushesAndPullsPublishedImage(t *testing.T) {
 		t.Fatal(err)
 	}
 	imageService := vmimage.NewImageService(sourceStore, nil, nil)
-	service := NewTransferService(sourceDir, imageService)
+	service := NewTransferService(sourceDir, directOnlyImageTransfer{imageService})
 	service.newTransport = func() (Transport, error) { return Service{}, nil }
 	var pushProgress []TransferProgress
 	metadata, err := service.Push(t.Context(), PushRequest{
@@ -74,7 +75,7 @@ func TestTransferServicePushesAndPullsPublishedImage(t *testing.T) {
 	destinationDir := t.TempDir()
 	destinationStore := state.MustNew(destinationDir)
 	destinationImages := vmimage.NewImageService(destinationStore, nil, nil)
-	puller := NewTransferService(destinationDir, destinationImages)
+	puller := NewTransferService(destinationDir, directOnlyImageTransfer{destinationImages})
 	puller.newTransport = func() (Transport, error) { return Service{}, nil }
 	var pullProgress []TransferProgress
 	result, err := puller.Pull(t.Context(), PullRequest{
@@ -92,6 +93,18 @@ func TestTransferServicePushesAndPullsPublishedImage(t *testing.T) {
 		t.Fatalf("pull progress = %#v, want %#v", pullProgress, wantPullProgress)
 	}
 	assertEmptyTransferWorkspace(t, destinationDir)
+}
+
+// Registry transfers must use the verified disk chain directly. Local VMI
+// export/import remains available, but is an unnecessary compression cycle here.
+type directOnlyImageTransfer struct{ vmimage.ImageService }
+
+func (directOnlyImageTransfer) WriteArtifact(context.Context, domain.Image, io.Writer) error {
+	return errors.New("registry push must not write an intermediate VMI archive")
+}
+
+func (directOnlyImageTransfer) ImportArtifact(context.Context, vmimage.ArtifactImportRequest) (domain.Image, error) {
+	return domain.Image{}, errors.New("registry pull must not import an intermediate VMI archive")
 }
 
 func TestTransferServiceInspectsWithoutImageStorage(t *testing.T) {
@@ -272,87 +285,47 @@ func TestTransferServiceRejectsUninitializedDependency(t *testing.T) {
 	}
 }
 
-func TestTransferServicePushRetainsArtifactCloseFailure(t *testing.T) {
-	reference, err := ParseReference("registry.example.com/team/worker:v1", true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	primary := errors.New("artifact export failed")
-	service := NewTransferService(t.TempDir(), &fakeImageTransfer{
-		image:    domain.Image{Tag: "base", Hash: "sha256:vm", Arch: "x86_64"},
-		writeErr: primary,
-	})
-	service.openFile = func(string, int, os.FileMode) (*os.File, error) {
-		file, createErr := os.CreateTemp(t.TempDir(), "closed-artifact-")
-		if createErr != nil {
-			return nil, createErr
-		}
-		if closeErr := file.Close(); closeErr != nil {
-			return nil, closeErr
-		}
-		return file, nil
-	}
-
-	_, err = service.Push(t.Context(), PushRequest{Target: "base", Reference: reference})
-	if !errors.Is(err, primary) || !errors.Is(err, os.ErrClosed) {
-		t.Fatalf("Push() error = %v, want export and close failures", err)
+func TestTransferServicePushRetainsWorkspaceCleanupFailure(t *testing.T) {
+	reference := name.MustParseReference("registry.example.com/team/worker:v1")
+	primary := errors.New("registry push failed")
+	cleanup := errors.New("workspace cleanup failed")
+	service := NewTransferService(t.TempDir(), &fakeImageTransfer{image: domain.Image{Tag: "base", Hash: "sha256:vm", Arch: "x86_64"}})
+	service.newTransport = func() (Transport, error) { return &fakeTransport{pushErr: primary}, nil }
+	service.removeAll = func(path string) error { return errors.Join(cleanup, os.RemoveAll(path)) }
+	_, err := service.Push(t.Context(), PushRequest{Target: "base", Reference: reference})
+	if !errors.Is(err, primary) || !errors.Is(err, cleanup) {
+		t.Fatalf("Push() error = %v, want transfer and cleanup failures", err)
 	}
 }
 
-func TestTransferServicePullRetainsArtifactCloseFailure(t *testing.T) {
-	reference, err := ParseReference("registry.example.com/team/worker:v1", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	primary := errors.New("artifact import failed")
-	images := &fakeImageTransfer{importErr: primary}
-	transport := &fakeTransport{}
-	service := NewTransferService(t.TempDir(), images)
-	service.newTransport = func() (Transport, error) { return transport, nil }
-	service.open = func(path string) (*os.File, error) {
-		file, openErr := os.Open(path)
-		if openErr != nil {
-			return nil, openErr
-		}
-		if closeErr := file.Close(); closeErr != nil {
-			return nil, closeErr
-		}
-		return file, nil
-	}
-
-	_, err = service.Pull(t.Context(), PullRequest{Reference: reference})
-	if !errors.Is(err, primary) || !errors.Is(err, os.ErrClosed) {
-		t.Fatalf("Pull() error = %v, want import and close failures", err)
+func TestTransferServicePullRetainsWorkspaceCleanupFailure(t *testing.T) {
+	reference := name.MustParseReference("registry.example.com/team/worker:v1")
+	primary := errors.New("bundle import failed")
+	cleanup := errors.New("workspace cleanup failed")
+	service := NewTransferService(t.TempDir(), &fakeImageTransfer{importErr: primary})
+	service.newTransport = func() (Transport, error) { return &fakeTransport{}, nil }
+	service.removeAll = func(path string) error { return errors.Join(cleanup, os.RemoveAll(path)) }
+	_, err := service.Pull(t.Context(), PullRequest{Reference: reference})
+	if !errors.Is(err, primary) || !errors.Is(err, cleanup) {
+		t.Fatalf("Pull() error = %v, want import and cleanup failures", err)
 	}
 }
 
 type fakeImageTransfer struct {
 	image         domain.Image
 	imported      domain.Image
-	importRequest vmimage.ArtifactImportRequest
-	writeErr      error
+	importRequest vmimage.BundleImportRequest
 	importErr     error
 }
 
-func (f *fakeImageTransfer) ResolveExport(context.Context, string) (domain.Image, error) {
-	return f.image, nil
+func (f *fakeImageTransfer) ResolveExportBundle(context.Context, string) (imageartifact.Bundle, error) {
+	return imageartifact.Bundle{Image: f.image, Layers: []domain.Image{f.image}}, nil
 }
 
-func (f *fakeImageTransfer) WriteArtifact(_ context.Context, _ domain.Image, output io.Writer) error {
-	if f.writeErr != nil {
-		return f.writeErr
-	}
-	_, err := io.WriteString(output, "artifact")
-	return err
-}
-
-func (f *fakeImageTransfer) ImportArtifact(_ context.Context, request vmimage.ArtifactImportRequest) (domain.Image, error) {
+func (f *fakeImageTransfer) ImportBundle(_ context.Context, request vmimage.BundleImportRequest) (domain.Image, error) {
 	f.importRequest = request
 	if f.importErr != nil {
 		return domain.Image{}, f.importErr
-	}
-	if _, err := io.Copy(io.Discard, request.Source); err != nil {
-		return domain.Image{}, err
 	}
 	return f.imported, nil
 }
@@ -366,18 +339,12 @@ type fakeTransport struct {
 	inspectErr      error
 }
 
-func (f *fakeTransport) Push(context.Context, name.Reference, string, string, string, bool) (Metadata, error) {
+func (f *fakeTransport) PushBundle(context.Context, name.Reference, imageartifact.Bundle, string, bool) (Metadata, error) {
 	return f.pushMetadata, f.pushErr
 }
 
-func (f *fakeTransport) Pull(_ context.Context, _ name.Reference, destination string) (Metadata, error) {
-	if f.pullErr != nil {
-		return Metadata{}, f.pullErr
-	}
-	if err := os.WriteFile(destination, []byte("artifact"), 0o600); err != nil {
-		return Metadata{}, err
-	}
-	return f.pullMetadata, nil
+func (f *fakeTransport) PullBundle(context.Context, name.Reference, string) (imageartifact.Bundle, Metadata, error) {
+	return imageartifact.Bundle{}, f.pullMetadata, f.pullErr
 }
 
 func (f *fakeTransport) Inspect(context.Context, name.Reference) (Metadata, error) {

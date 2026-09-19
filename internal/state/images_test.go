@@ -410,14 +410,23 @@ func TestManagedImageDriftIsDetected(t *testing.T) {
 }
 
 func TestManagedImageVerificationObservesCancellationWhileReading(t *testing.T) {
-	if _, err := os.Stat("/dev/zero"); err != nil {
-		t.Skipf("infinite test stream is unavailable: %v", err)
+	path := filepath.Join(t.TempDir(), "large-disk")
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Truncate(4 << 30); err != nil {
+		t.Fatal(errors.Join(err, file.Close()))
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
 	}
 	store := MustNew(t.TempDir())
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
-	err := store.VerifyImageContext(ctx, domain.Image{
-		Managed: true, Tag: "large-layer", Version: 1, DiskPath: "/dev/zero",
+	err = store.VerifyImageContext(ctx, domain.Image{
+		Managed: true, Tag: "large-layer", Version: 1, DiskPath: path,
+		ContentDigest: "sha256:" + strings.Repeat("0", 64), SizeBytes: 4 << 30,
 	})
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("VerifyImageContext() error = %v, want context deadline", err)
