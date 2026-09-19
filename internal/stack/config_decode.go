@@ -56,6 +56,9 @@ func decode(abs string, data []byte) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	if err := validateDeviceFieldVersions(&document, declaredVersion); err != nil {
+		return Config{}, err
+	}
 	if err := validateSMBIOSMappings(&document); err != nil {
 		return Config{}, err
 	}
@@ -88,6 +91,12 @@ func decode(abs string, data []byte) (Config, error) {
 	base := filepath.Dir(abs)
 	if config.Name == "" {
 		config.Name = filepath.Base(base)
+	}
+	for name, device := range config.Devices {
+		if device.Build != "" {
+			device.Build = resolvePath(base, device.Build)
+		}
+		config.Devices[name] = device
 	}
 	for tag, image := range config.Images {
 		image.Build = resolvePath(base, image.Build)
@@ -206,11 +215,11 @@ func declaredStackVersion(document *yaml.Node) (string, bool, error) {
 }
 
 func supportedFormatVersion(version string) bool {
-	return version == FormatVersion || version == FormatVersionV2 || version == FormatVersionV3 || version == FormatVersionV4
+	return version == FormatVersion || version == FormatVersionV2 || version == FormatVersionV3 || version == FormatVersionV4 || version == FormatVersionV5
 }
 
 func supportedFormatVersionsDescription() string {
-	return fmt.Sprintf("%q, %q, %q, and %q", FormatVersion, FormatVersionV2, FormatVersionV3, FormatVersionV4)
+	return fmt.Sprintf("%q, %q, %q, %q, and %q", FormatVersion, FormatVersionV2, FormatVersionV3, FormatVersionV4, FormatVersionV5)
 }
 
 func resolvePath(base, path string) string {

@@ -1,0 +1,93 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package qemu
+
+import (
+	"context"
+	"errors"
+	"os/exec"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/nvidia-dev/vmctl/internal/architecture"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/subprocess"
+)
+
+func TestReadVersionUsesLaunchEmulator(t *testing.T) {
+	for _, tc := range []struct{ guest, host, executable string }{
+		{"amd64", "arm64", "qemu-system-x86_64"},
+		{"x86_64", "amd64", "qemu-system-x86_64"},
+		{"arm64", "amd64", "qemu-system-aarch64"},
+		{"host", "arm64", "qemu-system-aarch64"},
+		{"", "amd64", "qemu-system-x86_64"},
+	} {
+		t.Run(tc.guest+"_on_"+tc.host, func(t *testing.T) {
+			version, err := readVersion(t.Context(), tc.guest, tc.host, func(ctx context.Context, spec subprocess.Spec) ([]byte, error) {
+				if spec.Executable != tc.executable || !reflect.DeepEqual(spec.Arguments, []string{"--version"}) || !spec.CaptureOutput {
+					t.Fatalf("version probe = %#v", spec)
+				}
+				deadline, ok := ctx.Deadline()
+				if !ok || time.Until(deadline) > 5*time.Second || time.Until(deadline) <= 0 {
+					t.Fatal("version probe must have a bounded deadline")
+				}
+				return []byte("QEMU emulator version 9.2.4 (Ubuntu 1:9.2.4-1)\nCopyright (c) QEMU developers\n"), nil
+			})
+			if err != nil || version != "9.2.4" {
+				t.Fatalf("version = %q, error = %v", version, err)
+			}
+		})
+	}
+}
+
+func TestReadVersionPreservesReleaseIdentity(t *testing.T) {
+	for _, version := range []string{"9.2.4", "10.0.0-rc1", "9.2.4+vmctl.1", "10.0.0-rc1+vmctl.1"} {
+		t.Run(version, func(t *testing.T) {
+			got, err := readVersion(t.Context(), "amd64", "amd64", func(context.Context, subprocess.Spec) ([]byte, error) {
+				return []byte("QEMU emulator version " + version + "\n"), nil
+			})
+			if err != nil || got != version {
+				t.Fatalf("version = %q, error = %v", got, err)
+			}
+		})
+	}
+	for _, output := range []string{"", "9.2.4", "QEMU emulator version 9.2", "QEMU emulator version 9.2.4unexpected"} {
+		t.Run("invalid_"+output, func(t *testing.T) {
+			_, err := readVersion(t.Context(), "amd64", "amd64", func(context.Context, subprocess.Spec) ([]byte, error) {
+				return []byte(output), nil
+			})
+			want := "QEMU version output is not recognized\n  executable: qemu-system-x86_64\n  hint: use a QEMU executable that reports its version with '--version'"
+			if !diagnostic.IsCode(err, diagnostic.CodeInvalidInput) || err.Error() != want {
+				t.Fatalf("error = %v, want %s", err, want)
+			}
+		})
+	}
+}
+
+func TestReadVersionPreservesProbeFailure(t *testing.T) {
+	for _, cause := range []error{exec.ErrNotFound, context.DeadlineExceeded, context.Canceled} {
+		t.Run(cause.Error(), func(t *testing.T) {
+			_, err := readVersion(t.Context(), "amd64", "amd64", func(context.Context, subprocess.Spec) ([]byte, error) {
+				return nil, cause
+			})
+			code := diagnostic.CodeUnavailable
+			if errors.Is(cause, context.DeadlineExceeded) {
+				code = diagnostic.CodeTimeout
+			}
+			want := "QEMU version could not be read\n  executable: qemu-system-x86_64\n  system error: " + cause.Error()
+			if !errors.Is(err, cause) || !diagnostic.IsCode(err, code) || err.Error() != want {
+				t.Fatalf("error = %v, want wrapped cause and %s", err, want)
+			}
+		})
+	}
+	_, err := readVersion(t.Context(), "unknown", "amd64", func(context.Context, subprocess.Spec) ([]byte, error) {
+		t.Fatal("unsupported architecture invoked QEMU")
+		return nil, nil
+	})
+	want := "QEMU version cannot be selected for this architecture\n  guest architecture: unknown\n  system error: unsupported machine architecture: unknown"
+	if !errors.Is(err, architecture.ErrUnsupported) || err.Error() != want {
+		t.Fatalf("error = %v, want %s", err, want)
+	}
+}

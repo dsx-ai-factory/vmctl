@@ -129,6 +129,9 @@ func (s *Store) AddVolume(ctx context.Context, volume domain.Volume) error {
 		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "data volume cannot have virtual media ownership"}
 	}
 	return s.write(ctx, "register volume creation intent", func(conn *sql.Conn) error {
+		if err := rejectStackTeardown(ctx, conn, volume.Stack); err != nil {
+			return err
+		}
 		volumes, err := listVolumes(ctx, conn)
 		if err != nil {
 			return err

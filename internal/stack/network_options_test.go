@@ -13,7 +13,7 @@ import (
 )
 
 func TestNetworkOptionsSupportedAcrossStackFormats(t *testing.T) {
-	for _, version := range []string{FormatVersion, FormatVersionV2, FormatVersionV3, FormatVersionV4} {
+	for _, version := range []string{FormatVersion, FormatVersionV2, FormatVersionV3, FormatVersionV4, FormatVersionV5} {
 		for _, tt := range []struct {
 			name, declaration string
 			present, forward  bool

@@ -287,7 +287,7 @@ func TestLoadStackFormatVersionCompatibility(t *testing.T) {
 				if !strings.Contains(err.Error(), `problem: field "version" must be a string`) {
 					t.Fatalf("Load() error = %v", err)
 				}
-			} else if !strings.Contains(err.Error(), "stack format version") || !strings.Contains(err.Error(), `supported versions are "0.1", "0.2", "0.3", and "0.4"`) {
+			} else if !strings.Contains(err.Error(), "stack format version") || !strings.Contains(err.Error(), `supported versions are "0.1", "0.2", "0.3", "0.4", and "0.5"`) {
 				t.Fatalf("Load() error = %v", err)
 			}
 		})
@@ -343,7 +343,7 @@ func TestLoadAcceleratorDefaultsToAutoAndRejectsInvalidValues(t *testing.T) {
 
 func TestMarshalRejectsUnsupportedStackFormatVersion(t *testing.T) {
 	_, err := Marshal(Config{Version: "2"})
-	if err == nil || err.Error() != `stack format version "2" is unsupported; supported versions are "0.1", "0.2", "0.3", and "0.4"` {
+	if err == nil || err.Error() != `stack format version "2" is unsupported; supported versions are "0.1", "0.2", "0.3", "0.4", and "0.5"` {
 		t.Fatalf("Marshal() error = %v", err)
 	}
 }

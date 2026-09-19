@@ -250,6 +250,11 @@ func (c *CLI) emitApplicationEvent(ctx context.Context, event app.Event) error {
 			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "application warning is empty"}
 		}
 		return c.probeWarning(event.Err)
+	case app.EventDeviceQEMUVersionMismatch:
+		if event.Err == nil {
+			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "application warning is empty"}
+		}
+		return c.writeStderr("warning: %s\n", event.Err)
 	case app.EventImageExporting:
 		return c.writeStderr("Exporting %s for %s\n", event.Target, event.Reference)
 	case app.EventImagePushing:

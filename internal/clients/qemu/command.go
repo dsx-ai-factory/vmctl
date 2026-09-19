@@ -30,8 +30,8 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 			return "", nil, err
 		}
 	}
-	var executable, machineType string
-	guestISA, err := architecture.Resolve(request.Architecture, hostArchitecture)
+	var machineType string
+	executable, guestISA, err := systemEmulator(request.Architecture, hostArchitecture)
 	if err != nil {
 		received := request.Architecture
 		if received == "" || strings.EqualFold(strings.TrimSpace(received), "host") {
@@ -41,9 +41,9 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 	}
 	switch guestISA {
 	case architecture.X86_64:
-		executable, machineType = "qemu-system-x86_64", "q35"
+		machineType = "q35"
 	case architecture.AArch64:
-		executable, machineType = "qemu-system-aarch64", "virt"
+		machineType = "virt"
 	}
 	if request.MachineType != "" {
 		machineType = request.MachineType
@@ -114,6 +114,11 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		"-qmp", "unix:" + qemuRuntime.QMPPath + ",server=on,wait=off",
 		"-D", qemuRuntime.LogPath,
 	}
+	nativeArgs, err := nativeDeviceArguments(request, qemuRuntime, guestISA, machineType)
+	if err != nil {
+		return "", nil, err
+	}
+	args = append(args, nativeArgs...)
 	if request.SMBIOSManufacturer != "" || request.SMBIOSProduct != "" || request.SMBIOSSerial != "" {
 		systemSMBIOS := "type=1"
 		baseboardSMBIOS := "type=2"

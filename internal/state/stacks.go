@@ -57,6 +57,9 @@ func (s *Store) UpsertStackRegistration(ctx context.Context, registration domain
 		return fmt.Errorf("encode stack machine order: %w", err)
 	}
 	return s.write(ctx, "register stack state", func(conn *sql.Conn) error {
+		if err := rejectStackTeardown(ctx, conn, registration.Name); err != nil {
+			return err
+		}
 		_, err := conn.ExecContext(ctx, `INSERT INTO stack_registrations (
 name, source_path, source_digest, machine_order_json, created_at, updated_at
 ) VALUES (?, ?, ?, ?, ?, ?)
@@ -75,6 +78,9 @@ updated_at = excluded.updated_at`, registration.Name, registration.Source,
 
 func (s *Store) RemoveStackRegistration(ctx context.Context, name string) error {
 	return s.write(ctx, "remove stack registration state", func(conn *sql.Conn) error {
+		if err := rejectStackTeardown(ctx, conn, name); err != nil {
+			return err
+		}
 		result, err := conn.ExecContext(ctx, `DELETE FROM stack_registrations WHERE name = ?`, name)
 		if err != nil {
 			return fmt.Errorf("remove stack registration %q: %w", name, err)

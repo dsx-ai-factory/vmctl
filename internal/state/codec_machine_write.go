@@ -15,6 +15,9 @@ import (
 )
 
 func insertMachine(ctx context.Context, r sqlRunner, machine domain.Machine) error {
+	if err := rejectStackTeardown(ctx, r, machine.Stack); err != nil {
+		return err
+	}
 	_, err := r.ExecContext(ctx, `INSERT INTO machines (`+machineColumns+`) VALUES (
 ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		machine.ID, machine.Name, machine.Image, nullString(machine.BackingImageID), machine.BackingImageHash,
@@ -60,6 +63,9 @@ WHERE id = ?`,
 }
 
 func syncMachineChildren(ctx context.Context, r sqlRunner, machine domain.Machine) error {
+	if err := syncMachineDevices(ctx, r, machine); err != nil {
+		return err
+	}
 	if err := syncMachineEnvironment(ctx, r, machine); err != nil {
 		return err
 	}
@@ -134,6 +140,15 @@ func syncMachineRestart(ctx context.Context, r sqlRunner, machine domain.Machine
 		_, err := r.ExecContext(ctx, `DELETE FROM machine_restarts WHERE machine_id = ?`, machine.ID)
 		return err
 	}
+	var existing int
+	if err := r.QueryRowContext(ctx, `SELECT count(*) FROM machine_restarts WHERE machine_id = ?`, machine.ID).Scan(&existing); err != nil {
+		return err
+	}
+	if existing == 0 {
+		if err := rejectStackTeardown(ctx, r, machine.Stack); err != nil {
+			return err
+		}
+	}
 	accelerator, err := acceleration.Parse(string(machine.Restart.Accelerator))
 	if err != nil {
 		return stateDecodeError(fmt.Errorf("encode restart accelerator for machine %q: %w", machine.Name, err))
@@ -195,6 +210,9 @@ machine_id, listen_address, host_port, guest_port, protocol) VALUES (?, ?, ?, ?,
 }
 
 func syncMachineRuntime(ctx context.Context, r sqlRunner, machine domain.Machine) error {
+	if err := rejectNewStackRuntime(ctx, r, machine); err != nil {
+		return err
+	}
 	if machine.Runtime == nil {
 		_, err := r.ExecContext(ctx, `DELETE FROM machine_runtimes WHERE machine_id = ?`, machine.ID)
 		return err

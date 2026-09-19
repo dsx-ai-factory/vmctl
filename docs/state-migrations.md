@@ -146,3 +146,34 @@ Migration 32 adds the one-time network-boot reservation to durable machine
 restart records. An existing in-progress restart takes ownership of its
 machine's pending network-boot flag during migration, and that pending slot is
 cleared so later boot-device requests can describe the following boot.
+
+Migration 39 adds the `forward_lldp` network option with a disabled default.
+Migration 40 accepts version-5 image identities with nonzero-block content
+digests while retaining existing image hashes and references. These migrations
+precede the device migrations and retain their published numbers.
+
+Migration 41 adds virtual devices, port identities, and machine bindings.
+Migration 42 adds virtual-device deletion phases and durable stack teardown
+plans. Existing devices start in `ready` with their IDs, bindings, peer policy,
+and artifact locations unchanged. A device enters `deleting` only after a
+transaction verifies that it has no machine bindings. Filesystem cleanup must
+complete before its catalog owner is removed.
+
+Each stack teardown plan preserves the selected resource IDs and destruction
+order across retries and daemon restarts. New child creation is fenced by the
+same catalog transactions that save those children. Network runtime snapshots
+remain in the plan while catalog-first namespace cleanup is pending, including
+after the network row has disappeared. Completing teardown verifies the current
+catalog and outstanding runtime cleanup before forgetting its intent. The
+migration itself creates no teardown plans and schedules no existing device
+for deletion. Finish all pending teardowns before downgrading; older binaries
+cannot interpret these recovery records. Stack YAML is unchanged.
+
+Migration 43 adds the device image reference and immutable manifest digest.
+Existing source-built devices retain their build paths and receive empty image
+fields.
+
+Earlier unmerged device-preview builds used migration numbers 39–41 for these
+device changes. Those preview databases do not have the migration history of
+released builds. Use the matching preview binary to clean up their resources,
+then use a fresh disposable state directory for the updated preview.

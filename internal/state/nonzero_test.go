@@ -108,7 +108,7 @@ VALUES ('old-image', 'legacy', 1, 'old-image', ?, 'qcow2', 'x86_64', 2, 1024, 0,
 	if image.Hash != hash || image.ID != "old-image" || image.IdentityVersion != 4 || image.ParentHash != fmt.Sprintf("sha256:%064d", 3) {
 		t.Fatalf("migration changed image version/parent references: %#v", image)
 	}
-	if backups := migrationBackups(t, dir, 39, 40); len(backups) != 1 {
+	if backups := migrationBackups(t, dir, 39, latestSchemaVersion); len(backups) != 1 {
 		t.Fatalf("migration backup = %v", backups)
 	}
 	if _, err := store.RemoveImage(t.Context(), "legacy"); err != nil {

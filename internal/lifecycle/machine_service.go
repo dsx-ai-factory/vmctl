@@ -84,6 +84,15 @@ func (s *MachineService) SetMediaCleaner(cleaner MediaCleaner) {
 	s.destruction.Media = cleaner
 }
 
+// SetStartCheck installs a check before runtime and network preparation on every
+// launch path, including creation, explicit start, restart and recovery.
+func (s *MachineService) SetStartCheck(check func(context.Context, domain.Machine) error) {
+	s.transitions.BeforeStart = check
+	s.creation.lifecycle.BeforeStart = check
+	s.destruction.Transitions.BeforeStart = check
+	s.attachments.Transitions.BeforeStart = check
+}
+
 func (s MachineService) ReconcileNetworkAttachments(ctx context.Context, target string) (domain.Machine, error) {
 	return withExistingMachineOperationClaim(ctx, s.store, target, func(machineID string) (domain.Machine, error) {
 		return s.attachments.Reconcile(ctx, machineID)

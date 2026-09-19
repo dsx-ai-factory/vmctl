@@ -6,6 +6,8 @@ package cli
 import (
 	"bytes"
 	"context"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 
@@ -55,5 +57,37 @@ func TestRunDaemonCommandBuildsRequestScopedCLI(t *testing.T) {
 	}
 	if closes.Load() != 1 {
 		t.Fatalf("runtime closes = %d, want 1", closes.Load())
+	}
+}
+
+func TestDaemonStackCommandsResolveManifestFromClientDirectory(t *testing.T) {
+	directory := t.TempDir()
+	path := filepath.Join(directory, "lab.yaml")
+	reference := "nvcr.io/acme/devices/simple:1.0.0"
+	if err := os.WriteFile(path, []byte("version: \"0.5\"\nname: lab\ndevices:\n  simple0:\n    image: "+reference+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"lab.yaml", path} {
+		t.Run(file, func(t *testing.T) {
+			var request app.StackBuildRequest
+			factory := func(_ context.Context, scope app.Scope) (app.Runtime, error) {
+				return app.Runtime{StateDir: scope.StateDir, Stacks: app.StackService{Build: func(_ context.Context, r app.StackBuildRequest) (app.StackBuildResponse, error) {
+					request = r
+					return app.StackBuildResponse{}, nil
+				}}, Close: func() error { return nil }}, nil
+			}
+			var stdout, stderr bytes.Buffer
+			code, err := RunDaemonCommand(t.Context(), factory, vmd.CommandInvocation{
+				Arguments: []string{"stack", "build", "-f", file}, Directory: directory,
+				StateDir: t.TempDir(), Configuration: vmdconfig.Default(),
+				Stdin: bytes.NewReader(nil), Stdout: &stdout, Stderr: &stderr,
+			})
+			if err != nil || code != 0 {
+				t.Fatalf("stack build: exit=%d err=%v stderr=%s", code, err, stderr.String())
+			}
+			if request.Config.Source != path || request.Config.Devices["simple0"].Image != reference {
+				t.Fatal("stack build used a different manifest")
+			}
+		})
 	}
 }

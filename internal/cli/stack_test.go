@@ -23,6 +23,22 @@ import (
 
 type privilegeFailingNetwork struct{}
 
+func TestStackTeardownStatusDoesNotDependOnManifest(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := newTestCLI(&stdout, &stderr)
+	deployment := vmstack.Deployment{
+		Registered:   true,
+		Registration: domain.StackRegistration{Name: "lab", Source: "/missing/stack.yaml", SourceDigest: "digest"},
+		Teardown:     &domain.StackTeardown{Stack: "lab"},
+	}
+	if got := c.stackManifestStatus(deployment); got != "deleting" {
+		t.Fatalf("status=%q; want deleting", got)
+	}
+	if stderr.String() != "" {
+		t.Fatalf("unexpected manifest warning: %s", stderr.String())
+	}
+}
+
 func (privilegeFailingNetwork) Prepare(context.Context, domain.Machine) (domain.NetworkAttachment, error) {
 	return domain.NetworkAttachment{}, nil
 }

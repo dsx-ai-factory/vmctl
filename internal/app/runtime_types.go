@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/backend"
+	"github.com/nvidia-dev/vmctl/internal/device"
+	"github.com/nvidia-dev/vmctl/internal/devicepackage"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	vmimage "github.com/nvidia-dev/vmctl/internal/image"
 	"github.com/nvidia-dev/vmctl/internal/lifecycle"
@@ -38,13 +40,14 @@ type Scope struct {
 type EventKind string
 
 const (
-	EventMachineWaiting       EventKind = "machine-waiting"
-	EventMachineHealthWaiting EventKind = "machine-health-waiting"
-	EventWarning              EventKind = "warning"
-	EventImageExporting       EventKind = "image-exporting"
-	EventImagePushing         EventKind = "image-pushing"
-	EventImagePulling         EventKind = "image-pulling"
-	EventNetworkExportDrift   EventKind = "network-export-drift"
+	EventMachineWaiting            EventKind = "machine-waiting"
+	EventMachineHealthWaiting      EventKind = "machine-health-waiting"
+	EventWarning                   EventKind = "warning"
+	EventDeviceQEMUVersionMismatch EventKind = "device-qemu-version-mismatch"
+	EventImageExporting            EventKind = "image-exporting"
+	EventImagePushing              EventKind = "image-pushing"
+	EventImagePulling              EventKind = "image-pulling"
+	EventNetworkExportDrift        EventKind = "network-export-drift"
 )
 
 type Event struct {
@@ -64,20 +67,22 @@ type RuntimeFactory func(context.Context, Scope) (Runtime, error)
 
 // Runtime groups the typed application capabilities composed for one scope.
 type Runtime struct {
-	StateDir   string
-	VMDConfig  vmdconfig.VMDConfig
-	Machines   MachineService
-	Images     ImageService
-	System     SystemService
-	Networks   NetworkService
-	Volumes    VolumeService
-	Pairing    PairingService
-	Stacks     StackService
-	Host       HostService
-	Daemon     DaemonService
-	Completion CompletionService
-	Vsock      VsockService
-	Close      func() error
+	StateDir       string
+	VMDConfig      vmdconfig.VMDConfig
+	Machines       MachineService
+	Images         ImageService
+	System         SystemService
+	Networks       NetworkService
+	Devices        *device.Service
+	DevicePackages *devicepackage.Service
+	Volumes        VolumeService
+	Pairing        PairingService
+	Stacks         StackService
+	Host           HostService
+	Daemon         DaemonService
+	Completion     CompletionService
+	Vsock          VsockService
+	Close          func() error
 }
 
 type NetworkRuntime struct {
@@ -127,6 +132,7 @@ type DaemonServiceFactory func(Scope) DaemonService
 type RuntimeDependencies struct {
 	OpenStore          state.StoreOpener
 	Backend            backend.VM
+	QEMUVersion        device.QEMUVersionReader
 	Console            backend.ConsoleOpener
 	InteractiveConsole backend.ConsoleConnector
 	Disk               lifecycle.MachineDisk
