@@ -30,5 +30,6 @@ func TestRegistrationRequiresExactlyOneFactory(t *testing.T) {
 func resetRegistration() {
 	registration.Lock()
 	registration.factory = nil
+	registration.definition = nil
 	registration.Unlock()
 }

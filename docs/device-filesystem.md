@@ -102,8 +102,8 @@ host filename directly needs an adapter or a different persistence format.
 
 ## Compatibility
 
-The native C ABI remains version 2. Existing stateless compiled packages retain
-their original private launch configuration. Go device sources must add the VMD
+The native C ABI remains version 2. Libraries must use the current SDK to read the expected PCI interface in
+the private launch configuration. Go device sources must add the VMD
 factory parameter when rebuilding with this SDK. Storage-enabled packages need
 the updated vmd and SDK; their private filesystem grant is not understood by old
 native runtimes. No state database migration is required.

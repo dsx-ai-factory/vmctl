@@ -111,7 +111,7 @@ static void check_layout(const char *device)
 
 int main(int argc, char **argv)
 {
-    require(argc == 6, "usage: doorbell-check PCI-SYSFS UIO-DEVICE OPERATION READY-FILE BAR");
+    require(argc == 6 || argc == 7, "usage: doorbell-check PCI-SYSFS UIO-DEVICE OPERATION READY-FILE BAR [single|regions]");
     if (strcmp(argv[3], "layout") == 0) {
         check_layout(argv[1]);
         return 0;
@@ -124,7 +124,37 @@ int main(int argc, char **argv)
     if (bar == MAP_FAILED) fail("map doorbell BAR");
     if (close(resource) != 0) fail("close doorbell BAR descriptor");
 
-    if (strcmp(argv[3], "send") == 0) {
+    const char *layout = argc == 7 ? argv[6] : "single";
+    volatile uint64_t *receive = bar + 1;
+    void *second_bar = MAP_FAILED;
+    if (strcmp(layout, "regions") == 0) {
+        resource = open_resource(argv[1], "resource1", O_RDWR);
+        second_bar = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_SHARED, resource, 0);
+        if (second_bar == MAP_FAILED) fail("map BAR1");
+        if (close(resource) != 0) fail("close BAR1 descriptor");
+        receive = second_bar;
+        int config = open_resource(argv[1], "config", O_RDWR);
+        uint8_t identity[4];
+        if (pread(config, identity, sizeof(identity), 8) != sizeof(identity)) fail("read PCI identity");
+        require(identity[0] == 2 && identity[2] == 1 && identity[3] == 8,
+                "ABI 2 PCI class or revision does not match its descriptor");
+        if (close(config) != 0) fail("close PCI identity descriptor");
+    } else {
+        require(strcmp(layout, "single") == 0, "unknown register layout");
+    }
+
+    if (strcmp(argv[3], "polling") == 0) {
+        int config = open_resource(argv[1], "config", O_RDWR);
+        uint8_t pin;
+        if (pread(config, &pin, 1, 0x3d) != 1) fail("read PCI interrupt pin");
+        require(pin == 0, "polling device unexpectedly declares a PCI interrupt pin");
+        require(bar[0] == 0, "polling register was not reset at startup");
+        const uint64_t pattern = UINT64_C(0x123456789abcdef0);
+        bar[0] = pattern;
+        require(bar[0] == pattern, "polling register did not retain its write");
+        if (close(config) != 0) fail("close PCI config");
+        puts("Zero-interrupt PCI device booted and completed BAR read/write");
+    } else if (strcmp(argv[3], "send") == 0) {
         unsigned attempt;
         for (attempt = 0; attempt < 200; attempt++) {
             bar[0] = 1;
@@ -149,7 +179,7 @@ int main(int argc, char **argv)
         int config = open_resource(argv[1], "config", O_RDWR);
         int uio = open(argv[2], O_RDONLY | O_CLOEXEC);
         if (uio < 0) fail("open UIO interrupt descriptor");
-        require(bar[1] == 0, "another pair delivered a notification to this endpoint");
+        require(*receive == 0, "another pair delivered a notification to this endpoint");
         enable_interrupt(config);
         struct pollfd event = { .fd = uio, .events = POLLIN };
         int result = poll(&event, 1, 250);
@@ -162,7 +192,7 @@ int main(int argc, char **argv)
         int config = open_resource(argv[1], "config", O_RDWR);
         int uio = open(argv[2], O_RDONLY | O_CLOEXEC);
         if (uio < 0) fail("open UIO interrupt descriptor");
-        require(bar[1] == 0, "unexpected pending notification before send");
+        require(*receive == 0, "unexpected pending notification before send");
         enable_interrupt(config);
         int ready = open(argv[4], O_WRONLY | O_CREAT | O_EXCL, 0600);
         if (ready < 0) fail("create receiver readiness marker");
@@ -173,8 +203,8 @@ int main(int argc, char **argv)
         require(result == 1 && event.revents == POLLIN, "guest did not receive a PCI interrupt");
         uint32_t count;
         if (read(uio, &count, sizeof(count)) != sizeof(count)) fail("read interrupt count");
-        require(bar[1] == 1, "interrupt had no pending notification");
-        require(bar[1] == 0, "RECEIVE did not acknowledge notification");
+        require(*receive == 1, "interrupt had no pending notification");
+        require(*receive == 0, "RECEIVE did not acknowledge notification");
         enable_interrupt(config);
         result = poll(&event, 1, 250);
         if (result < 0) fail("check acknowledged interrupt");
@@ -186,5 +216,6 @@ int main(int argc, char **argv)
         require(0, "unknown probe operation");
     }
     if (munmap((void *)bar, 4096) != 0) fail("unmap doorbell BAR");
+    if (second_bar != MAP_FAILED && munmap(second_bar, 8192) != 0) fail("unmap BAR1");
     return 0;
 }

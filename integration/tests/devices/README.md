@@ -84,3 +84,5 @@ a guest IOMMU; it does not prove IOMMU isolation.
 This case does not prove physical cross-host routing or maximum-capacity PCI
 enumeration. The simple model unit tests cover broadcasts to several peers; core
 transport tests cover three authenticated participants.
+
+The setup-generated `regions.yaml` fixture separates send and receive registers into two BARs and repeats bidirectional interrupts after restart.

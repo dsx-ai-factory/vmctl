@@ -5,6 +5,7 @@ set -euo pipefail
 # shellcheck source=common.sh
 . "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
 
+probe_layout=single
 receiver_pids=()
 finish_receivers() {
   local status=0 pid
@@ -31,7 +32,7 @@ prepare_guest() {
   vm_for "$state" cp "$VM_INTEGRATION_STATE_DIR/doorbell-check" "$machine:/tmp/doorbell-check"
   vm_for "$state" cp "$TEST_DIR/guest.sh" "$machine:/tmp/doorbell-guest.sh"
   for ((index = 0; index < count; index++)); do
-    vm_for "$state" shell "$machine" -- sudo bash /tmp/doorbell-guest.sh prepare "$index" "$count"
+    vm_for "$state" shell "$machine" -- sudo bash /tmp/doorbell-guest.sh prepare "$index" "$count" "$probe_layout"
   done
   vm_for "$state" inspect "$machine" | python3 -c '
 import glob, json, os, sys
@@ -46,7 +47,7 @@ start_receiver() {
   local state=$1 machine=$2 index=${3:-0} count=${4:-1} ready=false pid
   local marker="/tmp/doorbell-ready-$index"
   vm_for "$state" shell "$machine" -- sudo rm -f "$marker"
-  vm_for "$state" shell "$machine" -- sudo bash /tmp/doorbell-guest.sh receive "$index" "$count" &
+  vm_for "$state" shell "$machine" -- sudo bash /tmp/doorbell-guest.sh receive "$index" "$count" "$probe_layout" &
   pid=$!
   receiver_pids+=("$pid")
   for ((attempt = 0; attempt < 40; attempt++)); do
@@ -63,8 +64,8 @@ start_receiver() {
 send_receive() {
   local sender_state=$1 sender=$2 receiver_state=$3 receiver=$4
   local sender_index=${5:-0} receiver_index=${6:-0} sender_count=${7:-1} receiver_count=${8:-1}
-  start_receiver "$receiver_state" "$receiver" "$receiver_index" "$receiver_count"
-  vm_for "$sender_state" shell "$sender" -- sudo bash /tmp/doorbell-guest.sh send "$sender_index" "$sender_count"
+  start_receiver "$receiver_state" "$receiver" "$receiver_index" "$receiver_count" "$probe_layout"
+  vm_for "$sender_state" shell "$sender" -- sudo bash /tmp/doorbell-guest.sh send "$sender_index" "$sender_count" "$probe_layout"
   finish_receivers
 }
 
@@ -187,3 +188,10 @@ echo 'Testing TCP device pairing'
 exercise "$LEFT_STATE" "$RIGHT_STATE"
 restart_and_exercise "$LEFT_STATE" "$LEFT_STACK" "$RIGHT_STATE" "$RIGHT_STACK"
 echo 'SIMPLE_DEVICE_ACCEPTANCE_PASSED'
+
+# Setup-generated split-BAR attachments preserve their interface after restart.
+probe_layout=regions
+vm_for "$LOCAL_STATE" stack up -f "$TEST_DIR/regions.yaml"
+exercise "$LOCAL_STATE" "$LOCAL_STATE"
+restart_and_exercise "$LOCAL_STATE" "$TEST_DIR/regions.yaml" "$LOCAL_STATE" "$TEST_DIR/regions.yaml"
+vm_for "$LOCAL_STATE" stack down --force -f "$TEST_DIR/regions.yaml"

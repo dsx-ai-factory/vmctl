@@ -14,11 +14,17 @@ import (
 )
 
 func TestSharedLibraryExportsCoreABI(t *testing.T) {
+	for _, fixture := range []string{"model", "setup"} {
+		t.Run(fixture, func(t *testing.T) { testSharedLibrary(t, fixture) })
+	}
+}
+
+func testSharedLibrary(t *testing.T, fixture string) {
 	if runtime.GOOS != "linux" {
 		t.Skip("native devices require Linux")
 	}
 	directory := t.TempDir()
-	source, err := filepath.Abs("testdata/model")
+	source, err := filepath.Abs(filepath.Join("testdata", fixture))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +37,11 @@ func TestSharedLibraryExportsCoreABI(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := filepath.Join(directory, "launch.json")
-	if err := os.WriteFile(config, []byte(`{"port":"test","peers":[]}`), 0600); err != nil {
+	launch := `{"port":"test","peers":[]}`
+	if fixture == "setup" {
+		launch = `{"port":"test","peers":[],"interface":{"pci":{"vendor_id":4660,"device_id":4592},"bars":[4096,4096,4096,4096,4096,4096]}}`
+	}
+	if err := os.WriteFile(config, []byte(launch), 0600); err != nil {
 		t.Fatal(err)
 	}
 	copyPath := filepath.Join(directory, "second.so")

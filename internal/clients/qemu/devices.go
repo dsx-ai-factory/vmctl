@@ -110,7 +110,7 @@ func writeDeviceConfigurations(directory *os.File, directoryPath string, devices
 		if err := d.Configuration.Validate(); err != nil {
 			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device peer authorization is invalid", Cause: err}
 		}
-		config := devicecore.Configuration{Configuration: d.Configuration}
+		config := devicecore.Configuration{Configuration: d.Configuration, Interface: &d.Interface}
 		if d.Filesystem {
 			if !filepath.IsAbs(d.FilesystemDirectory) {
 				return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device filesystem grant is missing"}

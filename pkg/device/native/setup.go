@@ -1,0 +1,295 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package native
+
+import (
+	"errors"
+	"slices"
+
+	"github.com/nvidia-dev/vmctl/internal/deviceartifact"
+	"github.com/nvidia-dev/vmctl/internal/devicefs"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/pkg/device"
+)
+
+// SetupFunc declares one attachment and finishes by calling Setup.Attach.
+// It runs synchronously, both when generating metadata and when QEMU opens an
+// attachment. It must not wait for peers or start work that outlives OnClose.
+// Hardware declarations must depend only on Port, never on peer connectivity.
+type SetupFunc func(*Setup) error
+
+// Setup collects a port's bus, resources and callbacks. Only the setup callback
+// may use its registration methods; it must not call them concurrently.
+// Attach freezes registration and returns immediately. QEMU subsequently owns
+// callback dispatch; setup and handlers must never block its execution thread.
+type Setup struct {
+	layout     device.PCIInterface
+	vmd        device.VMD
+	filesystem bool
+	onAttach   func() error
+	port       string
+	peers      device.Peers
+	regions    []regionHandler
+	interrupts []func() bool
+	reset      func()
+	close      func() error
+	sealed     bool
+	attached   bool
+	dma        *dmaAccess
+}
+
+type regionHandler struct {
+	read  func(uint64, uint32) uint64
+	write func(uint64, uint64, uint32)
+}
+
+func setupError(summary string) error {
+	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: summary}
+}
+
+// Port identifies the logical endpoint being created, independently of its host.
+func (s *Setup) Port() string { return s.port }
+
+// Peers supplies core's nonblocking transport. Metadata generation supplies an
+// empty membership with no connections; it never opens transport endpoints.
+func (s *Setup) Peers() device.Peers { return s.peers }
+
+// EnableDMA declares access to this attachment's guest memory before Attach.
+// Obtain the capability through Host().Memory(); use it only from frontend
+// callbacks. Metadata generation supplies an inert capability.
+func (s *Setup) EnableDMA() error {
+	if err := s.mutable(); err != nil {
+		return err
+	}
+	if s.layout.DMA {
+		return setupError("device setup accepts exactly one DMA declaration")
+	}
+	if _, err := s.Host().Memory(); err != nil {
+		return err
+	}
+	s.layout.DMA = true
+	return nil
+}
+
+// Host supplies runtime capabilities independently of peer messaging.
+func (s *Setup) Host() device.Host {
+	if s.dma == nil {
+		return &attachmentHost{memory: &dmaAccess{}}
+	}
+	return &attachmentHost{memory: s.dma}
+}
+
+func (s *Setup) mutable() error {
+	if s.sealed {
+		return setupError("device setup is sealed")
+	}
+	return nil
+}
+
+// PCI selects the PCI frontend and its guest-visible identity.
+func (s *Setup) PCI(identity device.PCIIdentity) error {
+	if err := s.mutable(); err != nil {
+		return err
+	}
+	if s.layout.PCI != (device.PCIIdentity{}) {
+		return setupError("device setup must select exactly one bus")
+	}
+	if identity.VendorID == 0 || identity.DeviceID == 0 {
+		return setupError("device PCI identity requires nonzero vendor and device IDs")
+	}
+	s.layout.PCI = identity
+	return nil
+}
+
+// BAR adds a little-endian memory BAR. Registration order determines its
+// index. A nil read returns zero and a nil write ignores writes; at least one
+// handler is required. Handlers receive an offset within this region.
+func (s *Setup) BAR(size uint64, read func(uint64, uint32) uint64, write func(uint64, uint64, uint32)) error {
+	if err := s.mutable(); err != nil {
+		return err
+	}
+	if size < 4096 || size > 1<<30 || size&(size-1) != 0 {
+		return setupError("device memory region requires a power-of-two size from 4 KiB to 1 GiB")
+	}
+	if len(s.regions) == 6 {
+		return setupError("device PCI setup supports at most six memory regions")
+	}
+	if read == nil && write == nil {
+		return setupError("device memory region requires a read or write handler")
+	}
+	s.layout.BARs = append(s.layout.BARs, size)
+	s.regions = append(s.regions, regionHandler{read: read, write: write})
+	return nil
+}
+
+// INTx adds the PCI INTx level callback. QEMU samples it after accesses
+// and periodically; no Go worker calls into QEMU to assert an interrupt.
+func (s *Setup) INTx(level func() bool) error {
+	if err := s.mutable(); err != nil {
+		return err
+	}
+	if level == nil {
+		return setupError("device interrupt requires a level handler")
+	}
+	if len(s.interrupts) != 0 {
+		return setupError("device PCI setup supports at most one interrupt")
+	}
+	s.interrupts = append(s.interrupts, level)
+	return nil
+}
+
+// OnReset registers the required device reset callback.
+func (s *Setup) OnReset(reset func()) error {
+	if err := s.mutable(); err != nil {
+		return err
+	}
+	if reset == nil || s.reset != nil {
+		return setupError("device setup requires exactly one reset handler")
+	}
+	s.reset = reset
+	return nil
+}
+
+// OnClose optionally registers cleanup, called once before closing peers, also
+// after failed setup and metadata generation. It must stop any owned workers.
+func (s *Setup) OnClose(close func() error) error {
+	if err := s.mutable(); err != nil {
+		return err
+	}
+	if close == nil || s.close != nil {
+		return setupError("device setup accepts exactly one nonnil close handler")
+	}
+	s.close = close
+	return nil
+}
+
+// Attach validates and freezes the layout. It neither starts a loop nor blocks;
+// the setup callback must return so QEMU can finish realizing the device.
+func (s *Setup) Attach() error {
+	if err := s.mutable(); err != nil {
+		return err
+	}
+	if err := deviceartifact.ValidatePCIInterface(s.layout); err != nil {
+		return err
+	}
+	if s.reset == nil {
+		return setupError("device setup requires exactly one reset handler")
+	}
+	s.sealed, s.attached = true, true
+	return nil
+}
+
+type attachedModel struct {
+	*Setup
+	closed bool
+}
+
+func configure(port string, peers device.Peers, setup SetupFunc) (*attachedModel, error) {
+	return configureDMA(port, peers, setup, nil)
+}
+
+func configureDMA(port string, peers device.Peers, setup SetupFunc, dma device.Memory) (*attachedModel, error) {
+	return configureRuntime(port, peers, setup, dma, devicefs.Unavailable{})
+}
+
+func configureRuntime(port string, peers device.Peers, setup SetupFunc, dma device.Memory, vmd device.VMD) (*attachedModel, error) {
+	s := &Setup{port: port, peers: peers, vmd: vmd, dma: &dmaAccess{backend: dma}}
+	err := setup(s)
+	s.sealed = true
+	if err == nil && !s.attached {
+		err = setupError("device setup returned without calling Attach")
+	}
+	m := &attachedModel{Setup: s}
+	if err != nil {
+		err = errors.Join(err, m.Close())
+		if diagnostic.Primary(err) == nil {
+			err = &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "native device setup failed", Cause: err}
+		}
+		return nil, err
+	}
+	return m, nil
+}
+
+func (m *attachedModel) validAccess(region uint32, offset uint64, size uint32) bool {
+	if m.closed || uint64(region) >= uint64(len(m.regions)) || (size != 1 && size != 2 && size != 4 && size != 8) {
+		return false
+	}
+	length := m.layout.BARs[region]
+	return offset < length && uint64(size) <= length-offset
+}
+
+func (m *attachedModel) Read(region uint32, offset uint64, size uint32) uint64 {
+	if !m.validAccess(region, offset, size) || m.regions[region].read == nil {
+		return 0
+	}
+	return m.regions[region].read(offset, size)
+}
+
+func (m *attachedModel) Write(region uint32, offset, value uint64, size uint32) {
+	if m.validAccess(region, offset, size) && m.regions[region].write != nil {
+		m.regions[region].write(offset, value, size)
+	}
+}
+
+func (m *attachedModel) Reset() {
+	if !m.closed {
+		m.reset()
+	}
+}
+func (m *attachedModel) IRQ() bool {
+	return !m.closed && len(m.interrupts) != 0 && m.interrupts[0]()
+}
+
+func (m *attachedModel) Close() error {
+	if m.closed {
+		return nil
+	}
+	m.closed = true
+	var result error
+	if m.dma != nil {
+		m.dma.closed.Store(true)
+	}
+	if m.close != nil {
+		result = errors.Join(result, m.close())
+	}
+	return result
+}
+
+func (m *attachedModel) description() device.PCIInterface {
+	d := m.layout
+	d.BARs = slices.Clone(d.BARs)
+
+	return d
+}
+
+// VMD supplies the logical device's services. File operations belong in workers
+// started by OnAttach; metadata generation grants no filesystem.
+func (s *Setup) VMD() device.VMD { return s.vmd }
+
+// UseFilesystem declares the device-level filesystem requirement. A declaration
+// on any port makes generated device.json opt in for the whole logical device.
+func (s *Setup) UseFilesystem() error {
+	if err := s.mutable(); err != nil {
+		return err
+	}
+	if s.filesystem {
+		return setupError("device setup accepts exactly one filesystem declaration")
+	}
+	s.filesystem = true
+	return nil
+}
+
+// OnAttach registers runtime initialization after the complete setup matches
+// its packaged interface. Metadata generation never invokes it. Start workers
+// here without blocking the frontend, and stop/join them in OnClose.
+func (s *Setup) OnAttach(start func() error) error {
+	if err := s.mutable(); err != nil {
+		return err
+	}
+	if start == nil || s.onAttach != nil {
+		return setupError("device setup accepts exactly one nonnil attach handler")
+	}
+	s.onAttach = start
+	return nil
+}

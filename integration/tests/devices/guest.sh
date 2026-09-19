@@ -22,6 +22,11 @@ case $(cat "$device/device") in
   0x11f3) bar=5 ;;
 esac
 
+if [[ $1 == polling ]]; then
+  printf '1\n' >"$device/enable"
+  exec /tmp/doorbell-check "$device" unused polling /tmp/doorbell-ready-0 "$bar"
+fi
+
 if [[ $1 == prepare ]]; then
   # Scheduled upgrades can hold a shutdown inhibitor and reject the power key
   # used by vm stop. Keep lifecycle checks deterministic in these disposable VMs.
@@ -60,4 +65,4 @@ fi
 shopt -s nullglob
 uio=("$device"/uio/uio*)
 [[ ${#uio[@]} == 1 ]] || { echo 'Expected one UIO interrupt observer.' >&2; exit 1; }
-exec /tmp/doorbell-check "$device" "/dev/${uio[0]##*/}" "$1" "/tmp/doorbell-ready-$index" "$bar"
+exec /tmp/doorbell-check "$device" "/dev/${uio[0]##*/}" "$1" "/tmp/doorbell-ready-$index" "$bar" "${4:-single}"
