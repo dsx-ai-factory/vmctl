@@ -42,8 +42,9 @@ continued acceptance would be unsafe or corrupt state.
 
 ## Host support
 
-Release archives are published for Linux amd64 and arm64. Archive availability
-does not imply that automatic setup supports both architectures.
+Release archives are published for Linux amd64 and arm64. Automatic dependency
+and host setup support Debian and Ubuntu on both architectures; runtime
+qualification remains separate from installation support.
 
 A heterogeneous lab can pair networks between hosts in different support
 tiers, but pairing does not upgrade either host's tier. Each host must satisfy
@@ -62,7 +63,7 @@ cannot by itself qualify kernel- or service-manager integration.
 | --- | --- | --- |
 | Debian or Ubuntu, amd64, systemd user manager | Supported core host | `vm host deps --install`, `vm host setup --apply`, and `vm setup` own the installation path. Distribution QEMU and networking packages are used. |
 | Other Linux amd64 hosts | Manual / best effort | The runtime can work when equivalent QEMU, vhost-vsock, iproute2, ACL, WireGuard, and service dependencies are installed, but automatic host setup is unavailable. |
-| Linux arm64 hosts | Binary provided; manual / best effort | The native binary is published and the runtime model supports aarch64, but the automatic dependency/setup path and clean-host matrix are not qualified for 1.0. |
+| Linux arm64 hosts | Binary provided; best effort | Debian and Ubuntu support automatic dependency and host setup. Other distributions require manual setup. The runtime model supports aarch64; the clean-host runtime matrix is not yet qualified. |
 | Non-Linux hosts | Unsupported | Runtime networking, devices, namespaces, and service ownership are Linux-specific. |
 
 KVM is optional; native guests fall back to QEMU TCG when it is unavailable.

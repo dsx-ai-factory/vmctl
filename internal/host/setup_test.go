@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -107,7 +108,7 @@ func testSetupManager(t *testing.T, root string, stdout *bytes.Buffer) (*SetupMa
 	manager := &SetupManager{
 		Stdout: stdout, Stderr: &bytes.Buffer{},
 		Apt: tools.apt, AptRepository: tools.repository, AppArmor: tools.apparmor, Udev: tools.udev, Modules: tools.modules, ACL: tools.acl,
-		GOOS: "linux", GOARCH: "amd64", Root: root,
+		GOOS: "linux", GOARCH: runtime.GOARCH, Root: root,
 		Executable:   func() (string, error) { return executable, nil },
 		EffectiveUID: func() int { return 0 }, RealUID: func() int { return 0 },
 		Getenv: func(name string) string {
@@ -669,7 +670,7 @@ func TestDependenciesInstallUsesAptSemantics(t *testing.T) {
 		repositoryActions[3].Operation != aptrepository.OperationInstallSource {
 		t.Fatalf("repository actions = %#v", repositoryActions)
 	}
-	if repository := tools.repository.Configured()["hashicorp"]; repository.Suite != "noble" || repository.Architecture != "amd64" {
+	if repository := tools.repository.Configured()["hashicorp"]; repository.Suite != "noble" || repository.Architecture != runtime.GOARCH {
 		t.Fatalf("configured repository = %#v", repository)
 	}
 }
