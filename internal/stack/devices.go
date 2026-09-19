@@ -10,11 +10,13 @@ import (
 
 	"github.com/nvidia-dev/vmctl/internal/device"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/ociregistry"
 	"gopkg.in/yaml.v3"
 )
 
 type DeviceConfig struct {
-	Build string `yaml:"build"`
+	Build string `yaml:"build,omitempty"`
+	Image string `yaml:"image,omitempty"`
 }
 type VMDeviceConfig struct {
 	Source string `yaml:"source"`
@@ -28,8 +30,17 @@ func (c Config) validateDevices() error {
 	descriptors := make(map[string]domain.DeviceDescriptor)
 	for _, name := range SortedKeys(c.Devices) {
 		configured := c.Devices[name]
-		if !device.ValidName(name) || strings.TrimSpace(configured.Build) == "" {
-			return fmt.Errorf("device %q requires a local name and build directory", name)
+		if !device.ValidName(name) {
+			return fmt.Errorf("device %q requires a valid local name", name)
+		}
+		if (configured.Build == "") == (configured.Image == "") || (strings.TrimSpace(configured.Build) == "" && strings.TrimSpace(configured.Image) == "") {
+			return fmt.Errorf("device %q requires exactly one of build or image", name)
+		}
+		if configured.Image != "" {
+			if _, err := ociregistry.ParseReference(configured.Image, false); err != nil {
+				return fmt.Errorf("device %q image: %w", name, err)
+			}
+			continue
 		}
 		descriptor, err := device.LoadDescriptor(configured.Build)
 		if err != nil {
@@ -51,11 +62,11 @@ func (c Config) validateDevices() error {
 			if !device.ValidName(binding) {
 				return fmt.Errorf("VM %q device binding %q is invalid", name, binding)
 			}
-			d, ok := descriptors[attachment.Source]
-			if !ok {
+			if _, ok := c.Devices[attachment.Source]; !ok {
 				return fmt.Errorf("VM %q references unknown device %q", name, attachment.Source)
 			}
-			if !slices.Contains(d.Ports, attachment.Port) {
+			d, local := descriptors[attachment.Source]
+			if !device.ValidName(attachment.Port) || (local && !slices.Contains(d.Ports, attachment.Port)) {
 				return fmt.Errorf("VM %q device %q references unknown port %q", name, attachment.Source, attachment.Port)
 			}
 			key := attachment.Source + ":" + attachment.Port

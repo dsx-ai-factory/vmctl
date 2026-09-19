@@ -18,6 +18,7 @@ import (
 
 	"github.com/nvidia-dev/vmctl/internal/action"
 	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
+	"github.com/nvidia-dev/vmctl/internal/devicepackage"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
@@ -25,8 +26,9 @@ import (
 )
 
 type Service struct {
-	Store *state.Store
-	Build func(context.Context, string, string) error
+	Store    *state.Store
+	Build    func(context.Context, string, string) error
+	Packages *devicepackage.Service
 }
 
 func (s Service) List(ctx context.Context) ([]domain.VirtualDevice, error) {
@@ -70,7 +72,7 @@ func (s Service) Ensure(ctx context.Context, stack, name, source string) (_ doma
 		if existing.Phase != "ready" {
 			return empty, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device deletion is in progress", Fields: []diagnostic.Field{{Label: "device ID", Value: existing.ID}}, Hint: "retry 'vm stack down' to finish device cleanup"}
 		}
-		if existing.Build != source || !reflect.DeepEqual(existing.Descriptor, descriptor) {
+		if existing.Image != "" || existing.Build != source || !reflect.DeepEqual(existing.Descriptor, descriptor) {
 			return empty, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device declaration changed", Hint: "run 'vm stack down' before rebuilding the device"}
 		}
 		return existing, nil
@@ -93,24 +95,32 @@ func (s Service) Ensure(ctx context.Context, stack, name, source string) (_ doma
 	if err := s.Build(ctx, source, d.Library); err != nil {
 		return empty, errors.Join(err, os.RemoveAll(directory))
 	}
-	configs := make([]transport.Config, 2)
-	for i, port := range descriptor.Ports {
-		configs[i], err = identity(port)
-		if err != nil {
-			return empty, errors.Join(err, os.RemoveAll(directory))
-		}
-	}
-	for i := range configs {
-		other := configs[1-i]
-		configs[i].PeerID, configs[i].PeerCertificate = other.BindingID, other.Certificate
-		// Abstract Unix sockets disappear when QEMU exits, including after a crash.
-		configs[i].Network, configs[i].Address, configs[i].Server = "unix", "@vmctl-device-"+id, i == 0
-		d.Ports = append(d.Ports, domain.DevicePort{Name: configs[i].Port, BindingID: configs[i].BindingID, Policy: configs[i]})
+	if err := preparePorts(&d); err != nil {
+		return empty, errors.Join(err, os.RemoveAll(directory))
 	}
 	if err := s.Store.AddDevice(ctx, d); err != nil {
 		return empty, errors.Join(err, os.RemoveAll(directory))
 	}
 	return s.Resolve(ctx, d.ID)
+}
+
+func preparePorts(d *domain.VirtualDevice) error {
+	configs := make([]transport.Config, len(d.Descriptor.Ports))
+	for i, port := range d.Descriptor.Ports {
+		config, err := identity(port)
+		if err != nil {
+			return err
+		}
+		configs[i] = config
+	}
+	for i := range configs {
+		other := configs[1-i]
+		configs[i].PeerID, configs[i].PeerCertificate = other.BindingID, other.Certificate
+		// Abstract Unix sockets disappear when QEMU exits, including after a crash.
+		configs[i].Network, configs[i].Address, configs[i].Server = "unix", "@vmctl-device-"+d.ID, i == 0
+		d.Ports = append(d.Ports, domain.DevicePort{Name: configs[i].Port, BindingID: configs[i].BindingID, Policy: configs[i]})
+	}
+	return nil
 }
 
 func identity(port string) (transport.Config, error) {

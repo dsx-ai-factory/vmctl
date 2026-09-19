@@ -96,7 +96,7 @@ func TestInvalidDeviceBindings(t *testing.T) {
 	}
 }
 
-func TestDeviceFieldsRequireVersionAndBuild(t *testing.T) {
+func TestDeviceFieldsRequireVersionAndSource(t *testing.T) {
 	path, _ := deviceStack(t)
 	for _, data := range []string{
 		"version: \"0.4\"\ndevices: {}\nvms: {node: {image: base}}\n",
@@ -107,8 +107,58 @@ func TestDeviceFieldsRequireVersionAndBuild(t *testing.T) {
 		}
 	}
 	_, err := decode(path, []byte("version: \"0.5\"\ndevices: {simple0: {}}\n"))
-	want := `device "simple0" requires a local name and build directory`
+	want := `device "simple0" requires exactly one of build or image`
 	if err == nil || err.Error() != want {
 		t.Fatalf("error=%v; want %s", err, want)
+	}
+}
+
+func TestDeviceImageStackRoundTrip(t *testing.T) {
+	for _, reference := range []string{"nvcr.io/acme/devices/simple:1.0.0", "nvcr.io/acme/devices/simple@sha256:" + strings.Repeat("a", 64)} {
+		t.Run(reference, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "vm.yaml")
+			data := "version: \"0.5\"\nname: lab\ndevices:\n  simple0:\n    image: " + reference + "\nvms:\n  node:\n    image: base\n    devices:\n      simple: {source: simple0, port: left}\n"
+			c, err := decode(path, []byte(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.Devices["simple0"].Image != reference || c.Devices["simple0"].Build != "" {
+				t.Fatal("image reference was treated as a local path")
+			}
+			encoded, err := Marshal(c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(encoded), "build:") {
+				t.Fatal("normalized image declaration contains build")
+			}
+			decoded, err := decode(path, encoded)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(c.Devices, decoded.Devices) || !reflect.DeepEqual(c.VMs["node"].Devices, decoded.VMs["node"].Devices) {
+				t.Fatal("image declaration or attachment changed on round trip")
+			}
+		})
+	}
+}
+
+func TestInvalidDeviceImageDeclarations(t *testing.T) {
+	for _, tt := range []struct{ declaration, want string }{
+		{`{build: ./simple, image: nvcr.io/acme/simple:1.0.0}`, `device "simple0" requires exactly one of build or image`},
+		{`{build: " ", image: nvcr.io/acme/simple:1.0.0}`, `device "simple0" requires exactly one of build or image`},
+		{`{image: " "}`, `device "simple0" requires exactly one of build or image`},
+		{`{image: simple:1.0.0}`, `device "simple0" image: registry reference must include an explicit registry host`},
+	} {
+		_, err := decode(filepath.Join(t.TempDir(), "vm.yaml"), []byte("version: \"0.5\"\ndevices:\n  simple0: "+tt.declaration+"\n"))
+		if err == nil || err.Error() != tt.want {
+			t.Fatalf("%s: error=%v, want %s", tt.declaration, err, tt.want)
+		}
+	}
+	for _, version := range []string{"0.1", "0.2", "0.3", "0.4"} {
+		_, err := decode("vm.yaml", []byte("version: \""+version+"\"\ndevices: {simple0: {image: nvcr.io/acme/simple:1.0.0}}\n"))
+		if err == nil || !strings.Contains(err.Error(), "devices require stack format 0.5") {
+			t.Fatalf("format %s: %v", version, err)
+		}
 	}
 }

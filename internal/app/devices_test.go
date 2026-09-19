@@ -5,10 +5,19 @@ package app
 
 import (
 	"context"
+	"io"
+	"log"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/google/go-containerregistry/pkg/registry"
+	"github.com/nvidia-dev/vmctl/internal/clients/deviceregistry"
+	"github.com/nvidia-dev/vmctl/internal/deviceartifact"
+	"github.com/nvidia-dev/vmctl/internal/deviceartifact/devicetest"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	vmstack "github.com/nvidia-dev/vmctl/internal/stack"
 	"github.com/nvidia-dev/vmctl/internal/state"
@@ -52,5 +61,67 @@ func TestNativeBindingAcceptsDefaultQ35MachineType(t *testing.T) {
 	}
 	if len(resolved.Devices) != 1 || resolved.Devices[0].Port != "left" || resolved.Devices[0].Source != "lab/simple0" || resolved.Devices[0].Policy.BindingID == "" {
 		t.Fatal("native binding was not resolved")
+	}
+}
+
+func TestStackDeviceImagesPrepareBindingsAndRejectUnknownPorts(t *testing.T) {
+	server := httptest.NewServer(registry.New(registry.Logger(log.New(io.Discard, "", 0))))
+	defer server.Close()
+	ref, err := name.NewTag(strings.TrimPrefix(server.URL, "http://")+"/simple:1.0.0", name.Insecure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := devicetest.Bundle("amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := deviceregistry.Client{}
+	if _, err := client.Push(t.Context(), ref, []deviceartifact.Bundle{b}, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, port := range []string{"left", "absent"} {
+		t.Run(port, func(t *testing.T) {
+			directory := t.TempDir()
+			runtime, err := NewRuntimeFactory(RuntimeDependencies{HostArchitecture: "amd64"})(t.Context(), Scope{StateDir: directory})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := runtime.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			runtime.DevicePackages.Registry = client
+			runtime.DevicePackages.Platform = b.Metadata.Platform
+			runtime.Devices.Build = func(context.Context, string, string) error {
+				t.Fatal("image declaration compiled source")
+				return nil
+			}
+			if err := runtime.Devices.Store.AddImage(t.Context(), domain.Image{ID: "base-id", Tag: "base", Hash: "sha256:base", Current: true, Arch: "amd64", CPUs: 1, MemoryMiB: 512}); err != nil {
+				t.Fatal(err)
+			}
+			config := vmstack.Config{Version: vmstack.FormatVersionV5, Name: "lab", Devices: map[string]vmstack.DeviceConfig{"simple0": {Image: ref.Name()}}, VMs: map[string]vmstack.VMConfig{"host0": {Image: "base", Devices: map[string]vmstack.VMDeviceConfig{"simple": {Source: "simple0", Port: port}}}}}
+			if err := config.Validate(); err != nil {
+				t.Fatal(err)
+			}
+			_, buildErr := runtime.Stacks.Build(t.Context(), StackBuildRequest{Config: config})
+			plan, upErr := runtime.Stacks.PrepareUp(t.Context(), StackUpRequest{Config: config})
+			if port == "absent" {
+				want := "device binding references an unknown port\n  VM: host0\n  device: simple0\n  port: absent\n  hint: use a port declared by the device image"
+				for _, err := range []error{buildErr, upErr} {
+					if err == nil || err.Error() != want {
+						t.Fatalf("unknown image port: %v; want %s", err, want)
+					}
+				}
+				return
+			}
+			if buildErr != nil || upErr != nil {
+				t.Fatalf("build=%v, up=%v", buildErr, upErr)
+			}
+			bindings := plan.request.Machines["host0"].Devices
+			if len(bindings) != 1 || bindings[0].Port != "left" || bindings[0].Source != "lab/simple0" || bindings[0].Policy.BindingID == "" || !strings.Contains(bindings[0].Library, "/device-packages/") {
+				t.Fatal("image binding was not prepared")
+			}
+		})
 	}
 }

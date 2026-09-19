@@ -15,14 +15,16 @@ type DeviceDescriptor struct {
 }
 
 type VirtualDevice struct {
-	Phase      string           `json:"phase"`
-	ID         string           `json:"id"`
-	Name       string           `json:"name"`
-	Stack      string           `json:"stack"`
-	Build      string           `json:"build"`
-	Library    string           `json:"library"`
-	Descriptor DeviceDescriptor `json:"descriptor"`
-	Ports      []DevicePort     `json:"ports"`
+	Phase       string           `json:"phase"`
+	ID          string           `json:"id"`
+	Name        string           `json:"name"`
+	Stack       string           `json:"stack"`
+	Build       string           `json:"build"`
+	Image       string           `json:"image,omitempty"`
+	ImageDigest string           `json:"image_digest,omitempty"`
+	Library     string           `json:"library"`
+	Descriptor  DeviceDescriptor `json:"descriptor"`
+	Ports       []DevicePort     `json:"ports"`
 }
 
 type DevicePort struct {

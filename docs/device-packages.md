@@ -1,0 +1,159 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+-->
+
+# Native device packages
+
+`vm devices` distributes prebuilt native device libraries through OCI registries,
+including NVCR. Pulling, listing, and republishing packages do not invoke Go,
+a C compiler, Docker, or device source code. Device authors compile releases in
+CI or a disposable development environment before publishing them.
+
+```sh
+# Uses the same registry credentials as image transfers.
+vm image login nvcr.io --username '$oauthtoken' --password-stdin
+
+# Select the package matching the host's OS and CPU architecture.
+vm devices pull nvcr.io/<org>/<team>/device-simple:1.0.0
+
+# Show locally available packages, including version and compatibility metadata.
+vm devices list
+vm devices list --json
+
+# Show published versions and host platforms in a specific repository.
+vm devices list nvcr.io/<org>/<team>/device-simple
+
+# Publish a prepared directory or republish a locally cached manifest digest.
+vm devices push ./release/simple nvcr.io/<org>/<team>/device-simple:1.0.0
+vm devices push sha256:<local-manifest-digest> nvcr.io/<org>/<team>/device-simple:copy
+```
+
+`vm device list` continues to inspect stack-owned device instances and their
+bindings. `vm devices list` lists reusable packages. Remote listing takes one
+device repository; it does not enumerate all repositories in an NVCR namespace.
+Registry hosts must be explicit. Remote listing reads manifests and metadata
+without downloading library layers.
+
+Pull and push print a manifest digest. A pull from a multi-platform release
+prints the selected platform's manifest digest. That digest can be pulled
+directly for reproducible deployment. Pull explicitly refreshes a local reference;
+previous content remains available by digest. Push refuses to change an existing
+tag unless `--replace` is provided. Publishing identical content is idempotent.
+
+## Publisher input
+
+A single-platform package directory contains `package.json` and `device.so`.
+Only the shared library is included in the layer; source files, peer identities,
+and stack configuration are not uploaded. A multi-platform release directory
+contains one package directory per host platform, for example:
+
+```text
+release/simple/
+  linux-amd64/package.json
+  linux-amd64/device.so
+  linux-arm64/package.json
+  linux-arm64/device.so
+```
+
+Publish the parent directory in one operation to create an OCI image index.
+All variants must describe the same device release and native ABI. Library
+digests and minimum libc versions may differ by platform. The publisher is
+responsible for testing the declared QEMU/frontend and libc compatibility.
+
+Example metadata (replace the library digest and size with the compiled file's
+SHA-256 and byte count):
+
+```json
+{
+  "schema": "vm.device/registry/v1",
+  "name": "simple",
+  "version": "1.0.0",
+  "platform": {"os": "linux", "architecture": "amd64", "variant": "v1"},
+  "runtime": {
+    "native_abi": 1,
+    "frontend": "vmctl-pci-v1",
+    "qemu_versions": ["9.2.4"]
+  },
+  "libc": {"name": "glibc", "minimum_version": "2.35"},
+  "guest_architectures": ["x86_64"],
+  "guest_machines": ["q35"],
+  "device": {
+    "abi": 1,
+    "name": "simple",
+    "ports": ["left", "right"],
+    "vendor_id": 4660,
+    "device_id": 4592,
+    "bar_size": 4096
+  },
+  "library": {"digest": "sha256:<compiled-library-sha256>", "size": 123456}
+}
+```
+
+The first package schema supports Linux amd64 with baseline v1 and Linux arm64
+with baseline v8. Host architecture describes the machine running QEMU, while
+guest architecture describes the emulated system. The prototype still requires
+x86_64 q35 guests. Device release versions, native ABI versions, and QEMU
+versions have separate meanings.
+
+Pull validates the schema, ABI declaration, host platform, manifest/config/layer
+digests, library digest and size, and the library's ELF architecture. It does not
+load or execute the library. QEMU and libc compatibility metadata describes
+publisher requirements; this command does not install or verify a QEMU runtime
+or all dynamic dependencies. Standard QEMU does not provide `vmctl-pci`.
+
+## Storage and interruption recovery
+
+Packages live in the selected state directory's `device-packages` cache, keyed
+by immutable manifest digest. Packages become visible only after their files
+have been verified and durably published. Incomplete installation directories
+are removed under the package cache claim when the next local package operation
+runs. A crash after content publication but before reference publication leaves
+a complete package discoverable by digest; pulling again repairs the reference.
+
+Local listing works offline. The cache is independent of stack instance teardown.
+
+## Use an image in a stack
+
+```yaml
+version: "0.5"
+name: lab
+devices:
+  simple0:
+    image: nvcr.io/<org>/<team>/device-simple:1.0.0
+vms:
+  host0:
+    image: my-vm-image
+    devices:
+      doorbell:
+        source: simple0
+        port: left
+```
+
+Each device requires exactly one of `image` or `build`. Existing local `build`
+declarations still work. VM attachments use `source` to select a declaration;
+their shape is unchanged.
+
+`vm stack build` and `vm stack up` resolve the host platform's cached package,
+pulling it if absent. They validate the package before registering the device
+and check attachment ports against its descriptor. Image consumption does not
+compile source. Configuration-only validation checks the reference syntax
+without contacting the registry.
+
+The device identity saves the selected platform manifest digest, visible in
+`vm device inspect`. Existing instances retain that digest when a tag moves,
+including after `vm devices pull` refreshes the local reference. Use an explicit
+digest in YAML for reproducible creation on other hosts. To update an existing
+stack under a mutable tag, pull the new package, run `vm stack down`, then build
+or apply the stack again. Teardown removes instance identities and bindings;
+it keeps cached packages. Cached identities work offline, and a missing package
+cache is restored by its saved digest rather than the current tag.
+
+## OCI representation
+
+The artifact uses `application/vnd.oci.image.manifest.v1+json`, with artifact type
+`application/vnd.vmctl.device.v1`, config type
+`application/vnd.vmctl.device.config.v1+json`, and one gzip tar layer of type
+`application/vnd.vmctl.device.layer.v1.tar+gzip`. The layer contains exactly one
+regular `device.so` file. Multi-platform releases use an OCI image index with
+OS, architecture, and CPU variant on each child descriptor.

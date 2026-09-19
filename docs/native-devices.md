@@ -5,6 +5,10 @@ SPDX-License-Identifier: Apache-2.0
 
 # Native virtual devices (prototype)
 
+Use [`vm devices` package commands](device-packages.md) to publish, pull, and
+list prebuilt native device packages. The instance commands below continue to
+manage stack declarations and their bindings.
+
 A virtual device declaration prepares an immutable Go shared library and peer
 identities. Each VM binding creates a native PCI endpoint inside that VM's QEMU
 process. There is no separate device daemon and no guest-side transport adapter.
@@ -21,7 +25,7 @@ version: "0.5"
 name: lab
 devices:
   simple0:
-    build: ./devices/simple
+    image: nvcr.io/<org>/<team>/device-simple:1.0.0
 vms:
   left0:
     image: my-image
@@ -37,6 +41,13 @@ vms:
         port: right
 ```
 
+Each declaration requires exactly one of `image` or `build`. `image` is an OCI
+reference with an explicit registry host and a tag or digest. `vm stack build`
+and `vm stack up` use the locally cached image, pulling it for the host platform
+when absent. No Go installation, compiler, or source checkout is needed to
+consume an image. Registry credentials are shared with `vm image login`.
+
+For local device development, replace `image` with `build: ./devices/simple`.
 `build` is relative to the stack file and names a Go main package containing
 `device.json`. The manifest declares ABI version 1, the model name, exactly two
 port names, PCI vendor/device IDs and BAR size. The checked-in simple manifest is
@@ -49,8 +60,9 @@ first. Each device port may have only one machine owner.
 missing declaration before binding machines. A declaration alone starts no
 process and opens no listener. `vm stack stop` stops the owning QEMUs and retains
 device identity. `vm stack down` destroys machines before removing device
-identity and artifacts, including when teardown uses the registered stack name.
-Build-only declarations are also discoverable and removable by stack name.
+identity and private build artifacts, including when teardown uses the registered
+stack name. Shared image packages stay cached for reuse. Declarations without
+VMs are also discoverable and removable by stack name.
 
 Teardown records its selected resource IDs before removing children. While it
 is pending, `vm stack list` and `vm stack inspect` show `deleting`; new stack
@@ -67,7 +79,13 @@ registration only after the selected children have been cleaned up; intentionall
 retained machines or networks keep the registration. Data volumes remain unless
 `--volumes` was selected, as before.
 
-Artifacts are immutable until teardown. After changing device source or a
+Image declarations save the selected platform manifest digest with the device
+identity. Updating a tag or running `vm devices pull` does not change an existing
+device. To adopt a new release under the same tag, pull it, tear the stack down,
+and build or apply the stack again. Existing devices can be reused offline;
+if their package cache is missing, recovery pulls the saved digest.
+
+Artifacts are immutable until teardown. After changing device image, source, or a
 binding, run `vm stack down`, then build and apply the stack again. An existing
 declaration is reused by `stack build`; it is not an incremental rebuild command
 in this prototype. Old 0.1–0.4 files keep their existing behavior; using devices
@@ -140,8 +158,9 @@ export PATH="/path/to/native-qemu/bin:$PATH"
 ```
 
 Save the stack above as `lab.yaml` in the checkout root and replace `my-image`
-with a prepared guest image. After starting the daemon with the native frontend
-in its PATH:
+with a prepared guest image. Set the device `image` to your published package,
+or use `build: ./devices/simple` to compile the checked-in model. After starting
+the daemon with the native frontend in its PATH:
 
 ```sh
 vm stack build -f lab.yaml

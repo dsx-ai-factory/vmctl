@@ -10,6 +10,7 @@ import (
 
 	"github.com/nvidia-dev/vmctl/internal/backend"
 	"github.com/nvidia-dev/vmctl/internal/device"
+	"github.com/nvidia-dev/vmctl/internal/devicepackage"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	vmimage "github.com/nvidia-dev/vmctl/internal/image"
 	"github.com/nvidia-dev/vmctl/internal/lifecycle"
@@ -65,21 +66,22 @@ type RuntimeFactory func(context.Context, Scope) (Runtime, error)
 
 // Runtime groups the typed application capabilities composed for one scope.
 type Runtime struct {
-	StateDir   string
-	VMDConfig  vmdconfig.VMDConfig
-	Machines   MachineService
-	Images     ImageService
-	System     SystemService
-	Networks   NetworkService
-	Devices    *device.Service
-	Volumes    VolumeService
-	Pairing    PairingService
-	Stacks     StackService
-	Host       HostService
-	Daemon     DaemonService
-	Completion CompletionService
-	Vsock      VsockService
-	Close      func() error
+	StateDir       string
+	VMDConfig      vmdconfig.VMDConfig
+	Machines       MachineService
+	Images         ImageService
+	System         SystemService
+	Networks       NetworkService
+	Devices        *device.Service
+	DevicePackages *devicepackage.Service
+	Volumes        VolumeService
+	Pairing        PairingService
+	Stacks         StackService
+	Host           HostService
+	Daemon         DaemonService
+	Completion     CompletionService
+	Vsock          VsockService
+	Close          func() error
 }
 
 type NetworkRuntime struct {

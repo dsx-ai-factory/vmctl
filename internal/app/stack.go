@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -616,11 +617,28 @@ func (s stackApplication) prepareDevices(ctx context.Context, config vmstack.Con
 	}
 	for _, resource := range order {
 		if resource.Kind == "device" {
-			d, err := s.config.Devices.Ensure(ctx, config.Name, resource.Name, config.Devices[resource.Name].Build)
+			declaration := config.Devices[resource.Name]
+			var d domain.VirtualDevice
+			var err error
+			if declaration.Image != "" {
+				d, err = s.config.Devices.EnsureImage(ctx, config.Name, resource.Name, declaration.Image)
+			} else {
+				d, err = s.config.Devices.Ensure(ctx, config.Name, resource.Name, declaration.Build)
+			}
 			if err != nil {
 				return nil, err
 			}
 			result[resource.Name] = d
+		}
+	}
+	// Image descriptors become available only after package resolution. Reject
+	// missing ports here so neither build nor up can silently omit a binding.
+	for _, machine := range vmstack.SortedKeys(config.VMs) {
+		for _, binding := range vmstack.SortedKeys(config.VMs[machine].Devices) {
+			a := config.VMs[machine].Devices[binding]
+			if !slices.Contains(result[a.Source].Descriptor.Ports, a.Port) {
+				return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device binding references an unknown port", Fields: []diagnostic.Field{{Label: "VM", Value: machine}, {Label: "device", Value: a.Source}, {Label: "port", Value: a.Port}}, Hint: "use a port declared by the device image"}
+			}
 		}
 	}
 	return result, nil

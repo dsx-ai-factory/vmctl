@@ -1,0 +1,97 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package device
+
+import (
+	"context"
+	"errors"
+	"os"
+	"reflect"
+
+	registryname "github.com/google/go-containerregistry/pkg/name"
+	"github.com/nvidia-dev/vmctl/internal/deviceartifact"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/identifier"
+	"github.com/nvidia-dev/vmctl/internal/ociregistry"
+)
+
+// EnsureImage pins a verified, host-compatible package to this device identity.
+// A tag is resolved only for a new identity; an existing identity always uses its
+// saved manifest digest, including when recovering an absent package cache.
+func (s Service) EnsureImage(ctx context.Context, stack, name, image string) (_ domain.VirtualDevice, returnErr error) {
+	release, err := s.Store.ClaimStackOperation(ctx, stack)
+	if err != nil {
+		return domain.VirtualDevice{}, err
+	}
+	defer func() { returnErr = errors.Join(returnErr, release()) }()
+	if err := s.Store.CheckStackActive(ctx, stack); err != nil {
+		return domain.VirtualDevice{}, err
+	}
+	var empty domain.VirtualDevice
+	if !ValidName(name) {
+		return empty, failure("invalid local device name", nil)
+	}
+	ref, err := ociregistry.ParseReference(image, false)
+	if err != nil {
+		return empty, failure("device image reference is invalid", err)
+	}
+	existing, err := s.Resolve(ctx, stack+"/"+name)
+	if err != nil && !errors.Is(err, identifier.ErrNotFound) {
+		return empty, err
+	}
+	if err == nil {
+		if existing.Phase != "ready" {
+			return empty, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device deletion is in progress", Fields: []diagnostic.Field{{Label: "device ID", Value: existing.ID}}, Hint: "retry 'vm stack down' to finish device cleanup"}
+		}
+		if existing.Build != "" || existing.Image != ref.Name() {
+			return empty, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device declaration changed", Hint: "run 'vm stack down' before rebuilding the device"}
+		}
+		if !deviceartifact.ValidDigest(existing.ImageDigest) {
+			return empty, failure("device image digest is invalid", nil)
+		}
+	}
+	if s.Packages == nil {
+		return empty, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "device package management is unavailable"}
+	}
+	target := ref.Name()
+	pullRef := ref
+	if existing.ID != "" {
+		target = existing.ImageDigest
+		pullRef = ref.Context().Digest(existing.ImageDigest)
+	}
+	entry, err := s.Packages.Resolve(ctx, target)
+	if errors.Is(err, identifier.ErrNotFound) {
+		// A package fetched by tag is also usable by its manifest digest,
+		// even when that exact reference has not been pulled before. Keep
+		// reference lookup first because index digests map to child manifests.
+		if digest, ok := pullRef.(registryname.Digest); ok {
+			entry, err = s.Packages.Resolve(ctx, digest.DigestStr())
+		}
+	}
+	if errors.Is(err, identifier.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
+		entry, err = s.Packages.Pull(ctx, pullRef)
+	}
+	if err != nil {
+		return empty, err
+	}
+	if existing.ID != "" {
+		if entry.Digest != existing.ImageDigest || entry.LibraryPath != existing.Library || !reflect.DeepEqual(entry.Metadata.Device, existing.Descriptor) {
+			return empty, failure("device image does not match its saved identity", nil)
+		}
+		return existing, nil
+	}
+	id, err := identifier.New()
+	if err != nil {
+		return empty, unavailable("device identity could not be created", err)
+	}
+	d := domain.VirtualDevice{ID: id, Name: stack + "/" + name, Stack: stack, Image: ref.Name(), ImageDigest: entry.Digest, Library: entry.LibraryPath, Descriptor: entry.Metadata.Device}
+	if err := preparePorts(&d); err != nil {
+		return empty, err
+	}
+	if err := s.Store.AddDevice(ctx, d); err != nil {
+		return empty, err
+	}
+	return s.Resolve(ctx, d.ID)
+}

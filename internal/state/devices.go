@@ -20,7 +20,7 @@ func (s *Store) ListDevices(ctx context.Context) ([]domain.VirtualDevice, error)
 }
 
 func listDevices(ctx context.Context, r sqlRunner) ([]domain.VirtualDevice, error) {
-	rows, err := r.QueryContext(ctx, `SELECT id, name, stack, build, library, descriptor, phase FROM virtual_devices ORDER BY name`)
+	rows, err := r.QueryContext(ctx, `SELECT id, name, stack, build, library, descriptor, phase, image, image_digest FROM virtual_devices ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -28,7 +28,7 @@ func listDevices(ctx context.Context, r sqlRunner) ([]domain.VirtualDevice, erro
 	for rows.Next() {
 		var d domain.VirtualDevice
 		var descriptor string
-		if err := rows.Scan(&d.ID, &d.Name, &d.Stack, &d.Build, &d.Library, &descriptor, &d.Phase); err != nil {
+		if err := rows.Scan(&d.ID, &d.Name, &d.Stack, &d.Build, &d.Library, &descriptor, &d.Phase, &d.Image, &d.ImageDigest); err != nil {
 			return nil, closeRows(err, rows)
 		}
 		if err := json.Unmarshal([]byte(descriptor), &d.Descriptor); err != nil {
@@ -81,7 +81,7 @@ func (s *Store) AddDevice(ctx context.Context, d domain.VirtualDevice) error {
 		if err != nil {
 			return err
 		}
-		if _, err := r.ExecContext(ctx, `INSERT INTO virtual_devices(id,name,stack,build,library,descriptor) VALUES(?,?,?,?,?,?)`, d.ID, d.Name, d.Stack, d.Build, d.Library, string(descriptor)); err != nil {
+		if _, err := r.ExecContext(ctx, `INSERT INTO virtual_devices(id,name,stack,build,library,descriptor,image,image_digest) VALUES(?,?,?,?,?,?,?,?)`, d.ID, d.Name, d.Stack, d.Build, d.Library, string(descriptor), d.Image, d.ImageDigest); err != nil {
 			return err
 		}
 		for _, p := range d.Ports {

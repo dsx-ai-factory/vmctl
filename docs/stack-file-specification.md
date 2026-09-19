@@ -131,7 +131,7 @@ vms:
 | `images` | mapping of image tag to image | 0.1 only | empty | Legacy locally buildable image declarations. It is rejected in 0.2, 0.3, 0.4, and 0.5. |
 | `networks` | mapping of local name to network | no | empty | Owned networks or aliases for external networks. |
 | `volumes` | mapping of local name to volume | no; 0.4 and 0.5 only | empty | Persistent stack-owned raw block volumes. |
-| `devices` | mapping of local name to device | no; 0.5 only | empty | Native device declarations with a required `build` directory. |
+| `devices` | mapping of local name to device | no; 0.5 only | empty | Native device declarations requiring exactly one of `image` or `build`. |
 | `vms` | mapping of local name to VM | no | empty | Machines managed by the stack. |
 
 The source path is not a YAML field. Relative paths are resolved from the
@@ -284,16 +284,27 @@ volume.
 
 ## Native devices (0.5 prototype)
 
-A top-level `devices.<name>` mapping has one required string field, `build`,
-resolved relative to the stack file. The directory contains a Go native device
-package and `device.json`. Device names and local binding names contain 1–64
+A top-level `devices.<name>` mapping requires exactly one string field:
+
+- `image`: an OCI device reference with an explicit registry host, such as
+  `nvcr.io/<org>/<team>/device-simple:1.0.0`. Tags and digests are accepted;
+  an omitted tag defaults to `latest`. Stack build and up use the local cache
+  or pull the host platform's package when absent. The created device identity
+  retains its manifest digest until teardown, even if the tag changes.
+- `build`: a directory resolved relative to the stack file, containing a Go
+  native device package and `device.json`. Existing build declarations retain
+  their behavior.
+
+Device names and local binding names contain 1–64
 ASCII letters, digits, `_`, `.`, or `-`, starting with a letter or digit.
 
 `vms.<machine>.devices.<binding>` contains required string fields `source` and
 `port`. `source` must name a top-level declaration; `port` must name one of that
 device manifest's two ports. A port may be bound once across the stack. The
 prototype accepts one device per x86_64 q35 VM. Unknown fields, declarations,
-and ports are rejected. The optional maps default to empty. Device source and
+and ports are rejected. Image port membership is checked after resolving its
+package during stack build or up; configuration validation requires no registry
+access. The optional maps default to empty. Device image, source, and
 binding changes require teardown and recreation; no new field is recognized by
 older stack formats. Format 0.5 retains the other 0.4 rules.
 
