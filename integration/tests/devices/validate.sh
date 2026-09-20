@@ -64,7 +64,7 @@ start_receiver() {
 send_receive() {
   local sender_state=$1 sender=$2 receiver_state=$3 receiver=$4
   local sender_index=${5:-0} receiver_index=${6:-0} sender_count=${7:-1} receiver_count=${8:-1}
-  start_receiver "$receiver_state" "$receiver" "$receiver_index" "$receiver_count" "$probe_layout"
+  start_receiver "$receiver_state" "$receiver" "$receiver_index" "$receiver_count"
   vm_for "$sender_state" shell "$sender" -- sudo bash /tmp/doorbell-guest.sh send "$sender_index" "$sender_count" "$probe_layout"
   finish_receivers
 }
@@ -187,11 +187,11 @@ vm_for "$RIGHT_STATE" stack up -f "$RIGHT_STACK"
 echo 'Testing TCP device pairing'
 exercise "$LEFT_STATE" "$RIGHT_STATE"
 restart_and_exercise "$LEFT_STATE" "$LEFT_STACK" "$RIGHT_STATE" "$RIGHT_STACK"
-echo 'SIMPLE_DEVICE_ACCEPTANCE_PASSED'
 
 # Setup-generated split-BAR attachments preserve their interface after restart.
 probe_layout=regions
-vm_for "$LOCAL_STATE" stack up -f "$TEST_DIR/regions.yaml"
+vm_for "$LOCAL_STATE" stack up -f "$REGIONS_STACK"
 exercise "$LOCAL_STATE" "$LOCAL_STATE"
-restart_and_exercise "$LOCAL_STATE" "$TEST_DIR/regions.yaml" "$LOCAL_STATE" "$TEST_DIR/regions.yaml"
-vm_for "$LOCAL_STATE" stack down --force -f "$TEST_DIR/regions.yaml"
+restart_and_exercise "$LOCAL_STATE" "$REGIONS_STACK" "$LOCAL_STATE" "$REGIONS_STACK"
+vm_for "$LOCAL_STATE" stack down --force -f "$REGIONS_STACK"
+echo 'SIMPLE_DEVICE_ACCEPTANCE_PASSED'

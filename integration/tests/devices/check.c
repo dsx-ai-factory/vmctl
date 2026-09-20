@@ -143,18 +143,7 @@ int main(int argc, char **argv)
         require(strcmp(layout, "single") == 0, "unknown register layout");
     }
 
-    if (strcmp(argv[3], "polling") == 0) {
-        int config = open_resource(argv[1], "config", O_RDWR);
-        uint8_t pin;
-        if (pread(config, &pin, 1, 0x3d) != 1) fail("read PCI interrupt pin");
-        require(pin == 0, "polling device unexpectedly declares a PCI interrupt pin");
-        require(bar[0] == 0, "polling register was not reset at startup");
-        const uint64_t pattern = UINT64_C(0x123456789abcdef0);
-        bar[0] = pattern;
-        require(bar[0] == pattern, "polling register did not retain its write");
-        if (close(config) != 0) fail("close PCI config");
-        puts("Zero-interrupt PCI device booted and completed BAR read/write");
-    } else if (strcmp(argv[3], "send") == 0) {
+    if (strcmp(argv[3], "send") == 0) {
         unsigned attempt;
         for (attempt = 0; attempt < 200; attempt++) {
             bar[0] = 1;

@@ -101,10 +101,6 @@ func openDMA(path string, backend device.Memory) (*deviceInstance, error) {
 	return &deviceInstance{Instance: i, memory: memory}, nil
 }
 
-func (d *definition) open(port string, peers device.Peers, expected *device.PCIInterface) (device.Model, error) {
-	return d.openDMA(port, peers, expected, nil)
-}
-
 func (d *definition) openDMA(port string, peers device.Peers, expected *device.PCIInterface, dma device.Memory) (device.Model, error) {
 	return d.openRuntime(port, peers, expected, dma, devicefs.Unavailable{})
 }
