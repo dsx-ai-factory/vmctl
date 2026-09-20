@@ -34,8 +34,12 @@ func TestDMAAndFilesystemCapabilitiesShareAttachmentLifetime(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	directory := t.TempDir()
+	if err := os.Chmod(directory, 0700); err != nil {
+		t.Fatal(err)
+	}
 	data, err := json.Marshal(devicecore.Configuration{
-		Configuration: transport.Configuration{Port: "test"}, Filesystem: t.TempDir(),
+		Configuration: transport.Configuration{Port: "test"}, Filesystem: directory,
 	})
 	if err != nil {
 		t.Fatal(err)
