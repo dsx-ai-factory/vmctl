@@ -23,8 +23,10 @@ on:
           - nico-deps-arm64
           - nico-images-amd64
           - nico-images-arm64
-          - nico-amd64
-          - nico-arm64
+          - nico-dpf-amd64
+          - nico-dpf-arm64
+          - nico-pxe-amd64
+          - nico-pxe-arm64
           - pxe
 
 permissions:

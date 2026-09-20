@@ -23,13 +23,12 @@ case "$build_version" in
     exit 2
     ;;
 esac
-
 complete=true
-for binary in forge-dpu-agent forge-dhcp-server forge-scout; do
+for binary in carbide-fmds forge-dpu-agent forge-dhcp-server forge-scout; do
   [ -x "$release_dir/$binary" ] || complete=false
 done
 if [ "$complete" = true ]; then
-  for binary in forge-dpu-agent forge-scout; do
+  for binary in carbide-fmds forge-dpu-agent forge-scout; do
     strings "$release_dir/$binary" | grep -Fq "$build_version" || complete=false
   done
 fi
@@ -51,7 +50,7 @@ docker run --rm \
   --volume "$cargo_home:/cargo" \
   "$builder_image" \
   cargo build --locked --release --target=aarch64-unknown-linux-gnu \
-    --bin forge-dpu-agent --bin forge-dhcp-server --bin forge-scout
+    --bin carbide-fmds --bin forge-dpu-agent --bin forge-dhcp-server --bin forge-scout
 
 docker run --rm \
   --volume "$source_dir:/carbide" \
@@ -60,9 +59,10 @@ docker run --rm \
   aarch64-linux-gnu-strip \
     /carbide/target-arm64-local/aarch64-unknown-linux-gnu/release/forge-dpu-agent \
     /carbide/target-arm64-local/aarch64-unknown-linux-gnu/release/forge-dhcp-server \
-    /carbide/target-arm64-local/aarch64-unknown-linux-gnu/release/forge-scout
+    /carbide/target-arm64-local/aarch64-unknown-linux-gnu/release/forge-scout \
+    /carbide/target-arm64-local/aarch64-unknown-linux-gnu/release/carbide-fmds
 
-for binary in forge-dpu-agent forge-scout; do
+for binary in carbide-fmds forge-dpu-agent forge-scout; do
   if ! strings "$release_dir/$binary" | grep -Fq "$build_version"; then
     echo "$binary did not embed required build version $build_version" >&2
     exit 1

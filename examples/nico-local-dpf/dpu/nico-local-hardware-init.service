@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+[Unit]
+Description=Present modeled BlueField hardware interfaces
+DefaultDependencies=no
+Wants=systemd-udev-settle.service
+After=systemd-udev-settle.service
+Before=cloud-init-local.service dpu-agent.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/vm/environment
+ExecStart=/usr/local/libexec/nico-local-hardware-init
+ExecStartPost=/sbin/mlnx-sf --restore
+RemainAfterExit=yes
+
+[Install]
+RequiredBy=cloud-init-local.service

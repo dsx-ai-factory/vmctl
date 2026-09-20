@@ -18,10 +18,17 @@ locals {
     "nico/images/arm64-services.Dockerfile",
     "nico/images/build-arm64-nico.sh",
     "nico/images/build-dhcp-server.sh",
+    "nico/images/build-dpf-services.sh",
     "nico/images/build-dpu-agent.sh",
+    "nico/images/cleanup-build-registry.sh",
     "nico/images/provision.sh",
     "nico/images/unbound.Dockerfile",
   ]
+}
+
+variable "nico_local_flint_binary" {
+  type    = string
+  default = "/dev/null"
 }
 
 variable "vm_ssh_authorized_key" {
@@ -147,6 +154,21 @@ build {
   provisioner "file" {
     source      = "../../images/build-dpu-agent.sh"
     destination = "/tmp/nico-build-dpu-agent"
+  }
+
+  provisioner "file" {
+    source      = "../../images/build-dpf-services.sh"
+    destination = "/tmp/nico-build-dpf-services"
+  }
+
+  provisioner "file" {
+    source      = "../../images/cleanup-build-registry.sh"
+    destination = "/tmp/nico-cleanup-build-registry"
+  }
+
+  provisioner "file" {
+    source      = var.nico_local_flint_binary
+    destination = "/tmp/nico-local-flint"
   }
 
   provisioner "file" {

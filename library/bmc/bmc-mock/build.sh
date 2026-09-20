@@ -67,14 +67,18 @@ source_dir=$work_dir/infra-controller-$BMC_MOCK_UPSTREAM_COMMIT
 }
 for patch_file in \
   configurable-dpu-firmware.patch \
-  persistent-libvirt-boot-order.patch; do
+  persistent-libvirt-boot-order.patch \
+  once-libvirt-boot-override.patch \
+  dpu-config-media.patch \
+  boot-once-virtual-media.patch \
+  hpe-warm-reset.patch; do
   patch --batch --fuzz=0 --directory "$source_dir" -p1 \
     <"$script_dir/$patch_file"
 done
 
 short_commit=$(printf '%s' "$BMC_MOCK_UPSTREAM_COMMIT" | cut -c1-12)
 docker buildx build --platform "$bmc_mock_platform" --push \
-  --build-arg "VERSION=vm-patched-$short_commit.$BMC_MOCK_DOWNSTREAM_REVISION" \
+  --build-arg "VERSION=vm-patched-$short_commit" \
   --build-arg "CI_COMMIT_SHORT_SHA=$short_commit" \
   --file "$source_dir/crates/bmc-mock/Dockerfile" \
   --tag "$image_reference" \

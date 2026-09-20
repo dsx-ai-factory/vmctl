@@ -25,6 +25,14 @@ func TestLiveRejectsExecutableOutsideDPUAllowlist(t *testing.T) {
 	}
 }
 
+func TestLiveAllowsVXLANFDBCommand(t *testing.T) {
+	client := &Live{runner: &recordingRunner{}}
+	if _, err := client.Run(t.Context(), "bridge", "fdb", "append",
+		"00:00:00:00:00:00", "dev", "nico-vxlan0", "dst", "10.120.0.22"); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+}
+
 func TestLivePreservesManagedSubprocessFailure(t *testing.T) {
 	cause := errors.New("OVS failed")
 	client := &Live{runner: &recordingRunner{err: cause}}

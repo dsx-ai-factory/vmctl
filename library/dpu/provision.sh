@@ -12,9 +12,15 @@ apt-get install -y --no-install-recommends \
   curl \
   libtss2-esys-3.0.2-0t64 \
   libtss2-tctildr0t64 \
+  linux-image-generic-hwe-24.04 \
   openvswitch-switch \
   openssl \
   podman
+
+# Keep Noble userspace for HBN's nsenter, with a kernel supplying software
+# RDMA and fwctl. Telemetry mounts the fwctl class before accessing devices.
+install -d -m 0755 /etc/modules-load.d
+printf '%s\n' fwctl >/etc/modules-load.d/vm-dpu.conf
 
 install -d -m 0755 \
   /etc/containers/registries.conf.d \

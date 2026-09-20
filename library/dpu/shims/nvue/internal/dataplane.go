@@ -7,14 +7,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"strconv"
 	"strings"
 )
 
 // Projection is the concrete OVS state derived from one NICo/NVUE revision.
 type Projection struct {
-	VLAN int `json:"vlan,omitempty"`
-	VNI  int `json:"vni"`
+	VLAN        int    `json:"vlan,omitempty"`
+	VNI         int    `json:"vni"`
+	HostGateway string `json:"host_gateway,omitempty"`
+	HostAddress string `json:"host_address,omitempty"`
 }
 
 // Runner invokes the fixed host tools behind the repository's client boundary.
@@ -172,9 +175,44 @@ func extractRoutedDataplane(config map[string]any, interfaces map[string]any) (*
 		if err != nil {
 			return nil, fmt.Errorf("NVUE VNI %q is not numeric", vniText)
 		}
-		return &Projection{VNI: vni}, nil
+		gateway, host, err := routedHostPair(hostInterface)
+		if err != nil {
+			return nil, err
+		}
+		return &Projection{
+			VNI:         vni,
+			HostGateway: gateway.String(),
+			HostAddress: host.String(),
+		}, nil
 	}
 	return nil, nil
+}
+
+func routedHostPair(hostInterface map[string]any) (netip.Addr, netip.Addr, error) {
+	addresses := objectValue(nestedValue(hostInterface, "ip", "address"))
+	var gateway netip.Addr
+	for text := range addresses {
+		prefix, err := netip.ParsePrefix(text)
+		if err != nil || !prefix.Addr().Is4() || prefix.Bits() != 31 {
+			continue
+		}
+		if gateway.IsValid() {
+			return netip.Addr{}, netip.Addr{}, fmt.Errorf("host routed interface must have exactly one IPv4 /31 address")
+		}
+		gateway = prefix.Addr()
+	}
+	if !gateway.IsValid() {
+		return netip.Addr{}, netip.Addr{}, fmt.Errorf("host routed interface must have exactly one IPv4 /31 address")
+	}
+	prefix, err := netip.ParsePrefix(gateway.String() + "/31")
+	if err != nil {
+		return netip.Addr{}, netip.Addr{}, fmt.Errorf("derive host routed prefix: %w", err)
+	}
+	host := prefix.Masked().Addr()
+	if host == gateway {
+		host = host.Next()
+	}
+	return gateway, host, nil
 }
 
 func nestedObject(root map[string]any, path ...string) map[string]any {

@@ -12,6 +12,7 @@ import (
 )
 
 var allowedExecutables = map[string]struct{}{
+	"bridge":    {},
 	"ip":        {},
 	"ovs-ofctl": {},
 	"ovs-vsctl": {},

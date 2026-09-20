@@ -1,0 +1,371 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+version: "0.1"
+name: nico-local-dpf
+
+images:
+  nico-local-dpf/host:
+    build: host
+  nico-local-dpf/bmc:
+    build: bmc
+
+networks:
+  nico-local-dpf-admin:
+    mtu: 1500
+  nico-local-dpf-oob-underlay:
+    mtu: 1500
+  nico-local-dpf-fabric:
+    mtu: 1500
+  nico-local-dpf-uplink-1:
+    mtu: 9216
+  nico-local-dpf-uplink-2:
+    mtu: 9216
+  nico-local-dpf-uplink-1b:
+    mtu: 9216
+  nico-local-dpf-uplink-2b:
+    mtu: 9216
+  nico-local-dpf-host-link-1:
+    mtu: 9000
+  nico-local-dpf-host-link-2:
+    mtu: 9000
+
+vms:
+  nico-local-dpf-tor:
+    image: nico-local-dpf/fabric:latest
+    firmware: host/output/host-firmware.fd
+    arch: host
+    accelerator: kvm
+    cpu_model: host
+    env:
+      NICO_LOCAL_HOST_COUNT:
+        value: "2"
+    nics:
+      - network: nico-local-dpf-uplink-1
+        mac: "52:54:00:30:00:01"
+      - network: nico-local-dpf-uplink-2
+        mac: "52:54:00:30:00:02"
+      - network: nico-local-dpf-uplink-1b
+        mac: "52:54:00:30:00:11"
+      - network: nico-local-dpf-uplink-2b
+        mac: "52:54:00:30:00:12"
+    allow_egress: true
+    wait_ready: true
+    ready_timeout: 5m
+
+  nico-local-dpf-nico:
+    image: nico-local-dpf/control-plane:latest
+    memory_mib: 24576
+    firmware: host/output/host-firmware.fd
+    nics:
+      - network: nico-local-dpf-admin
+        mac: "02:00:00:00:00:01"
+      - network: nico-local-dpf-oob-underlay
+        mac: "02:00:00:00:00:03"
+      - network: nico-local-dpf-fabric
+        mac: "02:00:00:00:00:02"
+    allow_egress: true
+    publish:
+      - host_port: 18443
+        guest_port: 30084
+        protocol: tcp
+      - host_port: 18388
+        guest_port: 30083
+        protocol: tcp
+      - host_port: 18082
+        guest_port: 30082
+        protocol: tcp
+      - host_port: 18088
+        guest_port: 30080
+        protocol: tcp
+    env:
+      NICO_ADMIN_MAC:
+        value: "02:00:00:00:00:01"
+      NICO_OOB_MAC:
+        value: "02:00:00:00:00:03"
+      NICO_FABRIC_MAC:
+        value: "02:00:00:00:00:02"
+      NICO_ADMIN_ADDRESS:
+        value: "192.168.49.250/24"
+      NICO_NETWORK_MTU:
+        value: "1500"
+      NICO_CONFIGURE_TOPOLOGY:
+        value: "true"
+      NICO_SITE_ADMIN_PREFIX:
+        value: 192.168.49.0/24
+      NICO_SITE_ADMIN_GATEWAY:
+        value: 192.168.49.1
+      NICO_SITE_BMC_PREFIX:
+        value: 192.168.50.0/24
+      NICO_SITE_BMC_GATEWAY:
+        value: 192.168.50.1
+      NICO_SITE_FABRIC_PREFIX:
+        value: 10.123.0.0/24
+      NICO_SITE_LOOPBACK_START:
+        value: 10.120.0.240
+      NICO_SITE_LOOPBACK_END:
+        value: 10.120.0.249
+      NICO_SITE_DHCP_VIP:
+        value: 192.168.49.200
+      NICO_SITE_API_VIP:
+        value: 192.168.49.221
+      NICO_SITE_DNS_VIPS:
+        value: 192.168.49.222,192.168.49.223
+      NICO_SITE_PXE_VIP:
+        value: 192.168.49.201
+      NICO_SITE_SSH_VIP:
+        value: 192.168.49.202
+      NICO_SITE_NTP_VIPS:
+        value: 192.168.49.203,192.168.49.204,192.168.49.205
+      NICO_SITE_UNBOUND_VIP:
+        value: 192.168.49.206
+      NICO_SITE_UPSTREAM_DNS:
+        value: 1.1.1.1
+      NICO_SITE_METALLB_INTERNAL_RANGE:
+        value: 192.168.49.200-192.168.49.220
+      NICO_SITE_METALLB_EXTERNAL_RANGE:
+        value: 192.168.49.221-192.168.49.230
+      NICO_DPF_K8S_API_VIP:
+        value: 192.168.50.250
+      NICO_DPF_K8S_API_PORT:
+        value: "16443"
+      NICO_DPF_DPU_INTERFACE:
+        value: nico-vm-oob
+      NICO_DPF_DPU_CLUSTER_VIP:
+        value: 192.168.50.232
+      NICO_DPF_HELM_REPOSITORY:
+        value: oci://192.168.49.250:32443/nico
+      NICO_DPF_SERVICE_REGISTRY:
+        value: 192.168.50.250:32000/nico
+      NICO_LOCAL_PXE_ADMIN_ORIGIN:
+        value: http://192.168.49.201:8080
+      NICO_LOCAL_DHCP_ADMIN_ADDRESS:
+        value: 192.168.49.200/24
+      NICO_LOCAL_DHCP_BMC_ADDRESS:
+        value: 192.168.50.200/24
+      NICO_LOCAL_BMC_PROXY_BMC_ADDRESS:
+        value: 192.168.50.210/24
+      NICO_LOCAL_PXE_ADMIN_TFTP_ADDRESS:
+        value: 192.168.49.231/24
+      NICO_LOCAL_PXE_ADMIN_HTTP_ADDRESS:
+        value: 192.168.49.201/32
+      NICO_LOCAL_PXE_BMC_TFTP_ADDRESS:
+        value: 192.168.50.231/24
+      NICO_LOCAL_PXE_BMC_HTTP_ADDRESS:
+        value: 192.168.50.201/32
+      NICO_LOCAL_API_FABRIC_ADDRESS:
+        value: 10.120.0.176/24
+      NICO_LOCAL_API_ADMIN_ADDRESS:
+        value: 192.168.49.176/24
+      NICO_LOCAL_API_BMC_ADDRESS:
+        value: 192.168.50.176/24
+      NICO_LOCAL_RELAY_ADMIN_IP:
+        value: 192.168.49.1
+      NICO_LOCAL_RELAY_BMC_IP:
+        value: 192.168.50.1
+      NICO_LOCAL_RELAY_ADMIN_ADDRESS:
+        value: 192.168.49.1/24
+      NICO_LOCAL_RELAY_BMC_ADDRESS:
+        value: 192.168.50.1/24
+      NICO_LOCAL_HOST_LEASES:
+        value: 02:00:00:01:00:02=192.168.49.5,02:00:00:02:00:02=192.168.49.6
+      NICO_LOCAL_HOST_COUNT:
+        value: "2"
+      NICO_LOCAL_PXE_BMC_TFTP_IP:
+        value: 192.168.50.231
+      NICO_LOCAL_PXE_BMC_BOOT_URL:
+        value: http://192.168.50.201:8080/public/blobs/internal/aarch64/scout.efi
+      NICO_LOCAL_HOST_ARCH:
+        valueFrom:
+          env: NICO_LOCAL_HOST_ARCH
+    wait_ready: true
+    ready_timeout: 45m
+
+  nico-local-dpf-host-1:
+    image: nico-local-dpf/host
+    # The native ARM Scout loader and its RAM filesystem exceed the 4 GiB budget.
+    memory_mib: 8192
+    depends_on: [nico-local-dpf-nico]
+    arch: host
+    smbios:
+      manufacturer: NICo Local
+      product: Tenant Host
+      serial: "020000010004"
+    nic_model: virtio-net-pci
+    firmware: host/output/host-firmware.fd
+    nics:
+      - network: nico-local-dpf-admin
+        mac: "02:00:00:01:00:02"
+      - network: nico-local-dpf-host-link-1
+        mac: "52:54:00:21:00:11"
+  nico-local-dpf-dpu-1:
+    image: nico-local-dpf/dpu-target
+    depends_on: [nico-local-dpf-nico, nico-local-dpf-tor]
+    arch: aarch64
+    cpus: 8
+    memory_mib: 8192
+    smbios:
+      manufacturer: Nvidia
+      product: BlueField-3 DPU
+      serial: MT020000010003
+    nic_model: virtio-net-pci
+    firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+    nics:
+      - network: nico-local-dpf-oob-underlay
+        mac: "02:00:00:01:00:03"
+      - network: nico-local-dpf-uplink-1
+        mac: "52:54:00:20:00:21"
+      - network: nico-local-dpf-host-link-1
+        mac: "52:54:00:21:00:21"
+      - network: nico-local-dpf-uplink-1b
+        mac: "52:54:00:22:00:21"
+    allow_egress: true
+    env:
+      DPU_CONTROL_MODE:
+        value: dpf
+      DPU_FACTORY_MAC:
+        value: "02:00:00:01:00:02"
+      NICO_CORE_API:
+        value: https://carbide-api.forge.
+      NICO_PXE_URL:
+        value: http://192.168.50.201:8080
+      NICO_DPF_REGISTRY:
+        value: 192.168.50.250:32000
+      NICO_SITE_ADMIN_PREFIX:
+        value: 192.168.49.0/24
+      NICO_SITE_BMC_GATEWAY:
+        value: 192.168.50.1
+
+  nico-local-dpf-host-bmc-1:
+    image: nico-local-dpf/bmc
+    firmware: host/output/host-firmware.fd
+    smbios:
+      manufacturer: NICo Local
+      product: Host BMC
+      serial: "1"
+    power_target: nico-local-dpf-host-1
+    nics:
+      - network: nico-local-dpf-oob-underlay
+        mac: "02:00:00:01:00:04"
+    allow_egress: true
+    env:
+      BMC_HARDWARE_PROFILE:
+        value: hpe_proliant_dl380a_gen11
+      BMC_DPU_COUNT:
+        value: "1"
+      BMC_MOCK_IMAGE:
+        value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm
+
+  nico-local-dpf-dpu-bmc-1:
+    image: nico-local-dpf/bmc
+    firmware: host/output/host-firmware.fd
+    smbios:
+      manufacturer: NICo Local
+      product: DPU BMC
+      serial: "1"
+    power_target: nico-local-dpf-dpu-1
+    nics:
+      - network: nico-local-dpf-oob-underlay
+        mac: "02:00:00:01:00:01"
+    allow_egress: true
+    env:
+      BMC_HARDWARE_PROFILE:
+        value: hpe_proliant_dl380a_gen11
+      BMC_DPU_COUNT:
+        value: "1"
+      BMC_MOCK_IMAGE:
+        value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm
+
+  nico-local-dpf-host-2:
+    image: nico-local-dpf/host
+    memory_mib: 8192
+    depends_on: [nico-local-dpf-nico]
+    arch: host
+    smbios:
+      manufacturer: NICo Local
+      product: Tenant Host
+      serial: "020000020004"
+    nic_model: virtio-net-pci
+    firmware: host/output/host-firmware.fd
+    nics:
+      - network: nico-local-dpf-admin
+        mac: "02:00:00:02:00:02"
+      - network: nico-local-dpf-host-link-2
+        mac: "52:54:00:21:00:12"
+  nico-local-dpf-dpu-2:
+    image: nico-local-dpf/dpu-target
+    depends_on: [nico-local-dpf-nico, nico-local-dpf-tor]
+    arch: aarch64
+    cpus: 8
+    memory_mib: 8192
+    smbios:
+      manufacturer: Nvidia
+      product: BlueField-3 DPU
+      serial: MT020000020003
+    nic_model: virtio-net-pci
+    firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+    nics:
+      - network: nico-local-dpf-oob-underlay
+        mac: "02:00:00:02:00:03"
+      - network: nico-local-dpf-uplink-2
+        mac: "52:54:00:20:00:22"
+      - network: nico-local-dpf-host-link-2
+        mac: "52:54:00:21:00:22"
+      - network: nico-local-dpf-uplink-2b
+        mac: "52:54:00:22:00:22"
+    allow_egress: true
+    env:
+      DPU_CONTROL_MODE:
+        value: dpf
+      DPU_FACTORY_MAC:
+        value: "02:00:00:02:00:02"
+      NICO_CORE_API:
+        value: https://carbide-api.forge.
+      NICO_PXE_URL:
+        value: http://192.168.50.201:8080
+      NICO_DPF_REGISTRY:
+        value: 192.168.50.250:32000
+      NICO_SITE_ADMIN_PREFIX:
+        value: 192.168.49.0/24
+      NICO_SITE_BMC_GATEWAY:
+        value: 192.168.50.1
+
+  nico-local-dpf-host-bmc-2:
+    image: nico-local-dpf/bmc
+    firmware: host/output/host-firmware.fd
+    smbios:
+      manufacturer: NICo Local
+      product: Host BMC
+      serial: "2"
+    power_target: nico-local-dpf-host-2
+    nics:
+      - network: nico-local-dpf-oob-underlay
+        mac: "02:00:00:02:00:04"
+    allow_egress: true
+    env:
+      BMC_HARDWARE_PROFILE:
+        value: hpe_proliant_dl380a_gen11
+      BMC_DPU_COUNT:
+        value: "1"
+      BMC_MOCK_IMAGE:
+        value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm
+
+  nico-local-dpf-dpu-bmc-2:
+    image: nico-local-dpf/bmc
+    firmware: host/output/host-firmware.fd
+    smbios:
+      manufacturer: NICo Local
+      product: DPU BMC
+      serial: "2"
+    power_target: nico-local-dpf-dpu-2
+    nics:
+      - network: nico-local-dpf-oob-underlay
+        mac: "02:00:00:02:00:01"
+    allow_egress: true
+    env:
+      BMC_HARDWARE_PROFILE:
+        value: hpe_proliant_dl380a_gen11
+      BMC_DPU_COUNT:
+        value: "1"
+      BMC_MOCK_IMAGE:
+        value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm

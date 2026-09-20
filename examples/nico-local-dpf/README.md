@@ -1,0 +1,190 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+-->
+
+# NICo DPF bare-hardware lab
+
+A prepared NICo/DPF control plane, an FRR ToR, and two modeled systems by default:
+each has a tenant host, an ARM64 DPU, and two BMCs. [vm.yaml](vm.yaml) defines
+the default 10 VMs. Hosts and DPUs start with empty disks and use native discovery,
+provisioning, and tenant allocation.
+
+Set `NICO_LOCAL_HOST_COUNT` to choose 2–8 systems before a fresh deployment.
+The upper limit is the single ToR's 16 managed NIC slots; each DPU needs two.
+Each adds a host, DPU, two BMCs, a host link, and two ToR uplinks. The scripts
+render `output/stack.yaml` from `vm.yaml` and retain its count for later commands;
+Python 3 with PyYAML is required. This is not live scaling: change the count
+only after teardown. Count changes alone do not require rebuilding images.
+The rendered DPUs use TCG with CPU model `max` on x86 hosts so DOCA OVS has
+the required ARM atomics; native ARM hosts use KVM with CPU model `host`.
+
+Full unassisted E2E acceptance remains incomplete. Component readiness and
+successful retained-lab networking are not substitutes for a clean full run.
+
+## Run
+
+Use the installed `vm` from PATH, its matching user daemon, and working KVM.
+Confirm the client/daemon paths match before VM operations:
+
+```sh
+command -v vm
+systemctl --user show vm-daemon.service -p MainPID -p ExecStart
+```
+
+Install missing build dependencies with `sudo vm host deps --install --build-tools`.
+Build the [packaged CNI image](cni-image/README.md), then from the repository root:
+
+```sh
+export NICO_LOCAL_OVS_CNI_ARTIFACTS=/absolute/path/to/cni-build-output
+./examples/nico-local-dpf/run.sh
+```
+
+`run.sh` prepares the images/lab, enrolls hardware, provisions and verifies
+DPF, then configures tenants. An optional argument or `NICO_VERSION` selects
+a tag/full commit; the argument wins.
+
+`NICO_LOCAL_DPF_ENROLL_WAIT_SECONDS` sets the per-DPU node-enrollment deadline
+(default 3600 seconds for emulated ARM). Queries are bounded, progress is
+reported periodically and on phase changes, and DPF errors fail early.
+`NICO_LOCAL_DPF_WAIT_SECONDS` sets DPU readiness and service waits (default
+2700 seconds). The run logs UTC stage timings and both DPUs' provisioning
+milestones; these are high-level observations, not CPU profiles.
+`NICO_LOCAL_VPC_WAIT_SECONDS` bounds each host's discovery and initialization
+waits and each tenant resource's readiness wait (default 600 seconds). DPU
+readiness can precede host discovery, so allocation refreshes the REST inventory
+until each host appears and finishes initialization before requesting an instance.
+
+For the full test flow, use `test.sh` instead of starting a second run:
+
+```sh
+./examples/nico-local-dpf/test.sh
+```
+
+It runs local regressions, provisioning, firmware/media/power checks, tenant
+traffic and control-plane restart recovery. Confirm earlier tests have stopped
+before starting another. Successful runs remove the lab unless
+`NICO_LOCAL_KEEP=true`; failures retain it for diagnosis. Clean up with:
+
+```sh
+./examples/nico-local-dpf/down.sh
+```
+
+## Ownership and boot flow
+
+NICo/DPF run pinned upstream software. Go shims under [src/](src/) model only
+missing hardware/firmware or protocol-preserving reachability. No fabricated
+joins, controller status, installer fallbacks or private shim-to-shim APIs.
+The only authorized downstream source patches are the five distinct
+[bmc-mock patches](../../library/bmc/bmc-mock/README.md).
+
+Host firmware chainloads NICo's unchanged ARM iPXE NBP; its embedded script
+calls NICo's boot API to select Scout, imager or tenant boot. DPF's Redfish
+update selects the exact BFB/config; the BMC boots installer media once,
+the installer writes the DPU OS, and the installed OS consumes DPF's seed.
+Native agents perform discovery and cluster enrollment.
+
+The lab BFB contains an LZ4-compressed tar of the raw disk, a checksum manifest,
+and readable DPF inventory. QCOW2 conversion runs once in the image build;
+the Go DPU installer stream-decompresses with Linux direct I/O, flushes the disk,
+and verifies the raw bytes by reading them back. Interrupted HTTP downloads resume
+using validated byte ranges; existing gzip BFBs remain readable.
+
+Native HBN/NVUE/FRR own routing; DPF/SFC own service chains and Argo owns their
+workloads. The legacy NVUE mock is disabled. Example-owned packaging is shared
+between the main deployment and focused tests:
+
+| Artifact | Hardware accommodation |
+|---|---|
+| [HBN chart](src/hbn-chart/README.md) | Discovery mounts and native HBN initialization/probes |
+| [Hardware-consumer chart](src/dpu-hardware-chart/README.md) | Native SFC/device-plugin access to modeled sysfs and OVS sockets |
+| [OVS CNI image](cni-image/README.md) | Modeled SF software ports and uplink MTU headroom |
+| [OVSDB adapter](src/ovsdb-proxy/README.md) | Modeled VF software ports created directly by SFC |
+
+## Images and configuration
+
+Build time prepares controllers, charts, registry content, cluster configuration,
+OS artifacts and shims. First boot supplies launch addresses, refreshes
+address/time-bound certificates and signed payloads, and starts prepared
+workloads. Known lab credentials remain unchanged.
+
+The control-plane image publishes/selects the CNI and example charts; first
+boot restores selection before discovery. Provisioning also reasserts the
+agent's chart-owned settings through a Kubernetes DaemonSet patch, without
+changing NICo source. For separate provisioning/verification commands, export
+`NICO_LOCAL_OVS_CNI_IMAGE` from the guest file
+`/usr/share/nico-local/ovs-cni/cni-cluster.ref`.
+
+The single-node API uses Kubernetes `Recreate` rollout configuration, reapplied
+after image-owned Helm upgrades. Its upstream chart source is unchanged.
+
+Treat images like Docker images: explicitly rebuild changed parents with
+`vm image build`, then their children. A child never rebuilds its parent.
+Changes outside a build directory (including shared chart/Go source) can
+require an explicit force rebuild. Local edits do not update running VMs.
+
+The management deps image enables Multus. DPU images start with loopback-only
+`99-loopback.conf`; DPF installs `00-multus.conf` with its Flannel delegate.
+Do not install a competing standalone Flannel CNI configuration.
+
+The example DPU image disables `needrestart` kernel-upgrade inspection, which
+is slow under ARM emulation. Service/library checks remain enabled, but this
+lab no longer reports pending kernel upgrades through `needrestart`.
+
+Each tenant host and DPU receives 8 GiB of RAM. The tenant-host budget includes
+the native Scout PXE loader and its in-memory root filesystem.
+
+## Networking and limits
+
+Admin uses `192.168.49.0/24`; OOB uses `192.168.50.0/24`.
+Each host's /31 peers with its DPU. Two independent uplinks per DPU peer with the
+[stock-FRR ToR](../../library/network/tor/README.md) using unnumbered BGP/EVPN.
+NICo assigns tenant networks and VTEPs; the ToR does not terminate tenant VNIs.
+Its fabric-port network configuration precedes the generic runtime DHCP rule,
+and the ToR parent preserves FRR's routes and next hops when networkd restarts.
+
+Modeled uplink CNI MTU is requested MTU + 50 for IPv4 VXLAN; tenant MTU is
+unchanged. Physical HBN uplinks use 9216 and host wires 9000. The host-link
+shim disables GRO for software OVS. Validate the actual DHCP-advertised MTU:
+the automated tenant verifier's 1500-byte pings do not prove jumbo/SSH success.
+Tenant allocation and traffic checks use hosts 1 and 2; additional hosts are
+enrolled and DPF-verified but left unallocated. Third-host isolation is not tested.
+
+Firmware inventory is synthetic. This does not model PCIe/DMA, physical
+sanitization, DPDK/DOCA offload performance, routed ACL/security-group
+enforcement, or tenant in-band API access through the ToR. VRF isolation is
+not proof of ACL enforcement.
+
+## Debug and focused tests
+
+| Endpoint on the VM host | Service |
+|---|---|
+| `https://nico-api.nico-local.test:18443/admin/` | NICo UI |
+| `http://127.0.0.1:18388/` | REST API |
+| `http://127.0.0.1:18082/` | Keycloak |
+| `http://127.0.0.1:18088/` | Temporal UI |
+
+Resolve `nico-api.nico-local.test` to `127.0.0.1`. DPU console/SSH login:
+`vm` / `nico-local`, passwordless sudo, direct root login disabled.
+Use `vm machine console nico-local-dpf-dpu-1`.
+
+Focused workflows: [CNI attachment](cni-attachment/README.md),
+[native HBN fidelity](hbn-fidelity/README.md), and
+[upstream HBN tests](hbn-upstream/README.md). These have narrower acceptance
+criteria than the full lab.
+
+The [fabric routing regression](tests/fabric-routing/README.md) uses two FRR
+peers to verify learned kernel routes and bidirectional traffic across networkd
+reconfiguration and restart, without restarting FRR or deploying NICo.
+
+The [SimX experiment](simx/README.md) prepares standalone ECPF or paired
+host/DPU configuration and probes native mlx5 inventory. Runtime integration
+and functional SimX compatibility remain unverified.
+
+Both [zero-trust and trusted-host flavor YAMLs](flavors/README.md) are included
+under `flavors/`. NICo continues to select its generated zero-trust flavor.
+Trusted-host provisioning remains experimental; the
+[investigation](trusted-host-investigation.md) records the remaining requirements.
+
+This disposable lab contains known credentials and signing material.
+Do not expose it to untrusted networks or publish its images to an untrusted registry.

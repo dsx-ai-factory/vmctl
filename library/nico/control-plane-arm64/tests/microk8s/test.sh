@@ -10,6 +10,7 @@ test_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 . "$VM_LIBRARY_TEST_HELPERS"
 
 library_test_task 'run shared ARM64 NICo control-plane checks' \
-  env NICO_LIBRARY_IMAGE=library/nico-arm64:latest \
+  env NICO_LIBRARY_IMAGE=library/nico-pxe-arm64:latest \
       NICO_LIBRARY_ARCH=aarch64 \
+      NICO_LIBRARY_PROVISIONING_MODE=pxe \
       "$test_dir/../../../control-plane/tests/microk8s/test.sh"

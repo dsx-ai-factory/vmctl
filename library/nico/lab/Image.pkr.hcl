@@ -13,7 +13,7 @@ packer {
 
 locals {
   control_plane_is_aarch64 = var.nico_control_plane_arch == "aarch64"
-  vm_from                  = local.control_plane_is_aarch64 ? "library/nico-arm64:latest" : "library/nico-amd64:latest"
+  vm_from                  = local.control_plane_is_aarch64 ? "library/nico-${var.nico_control_plane_contract}-arm64:latest" : "library/nico-${var.nico_control_plane_contract}-amd64:latest"
 }
 
 variable "nico_control_plane_arch" {
@@ -23,6 +23,70 @@ variable "nico_control_plane_arch" {
     condition     = contains(["x86_64", "aarch64"], var.nico_control_plane_arch)
     error_message = "NICo control-plane architecture must be x86_64 or aarch64."
   }
+}
+
+variable "nico_control_plane_contract" {
+  type    = string
+  default = "pxe"
+  validation {
+    condition     = contains(["dpf", "pxe"], var.nico_control_plane_contract)
+    error_message = "NICo control-plane contract must be dpf or pxe."
+  }
+}
+
+variable "nico_build_memory_mib" {
+  type    = number
+  default = 16384
+}
+
+variable "nico_build_cpus" {
+  type    = number
+  default = 8
+}
+
+variable "nico_local_bmc_proxy_binary" {
+  type    = string
+  default = "/dev/null"
+}
+
+variable "nico_local_dhcp_relay_binary" {
+  type    = string
+  default = "/dev/null"
+}
+
+variable "nico_local_registry_proxy_binary" {
+  type    = string
+  default = "/dev/null"
+}
+
+variable "nico_local_firmware_installer_binary" {
+  type    = string
+  default = "/dev/null"
+}
+
+variable "nico_local_installer_media_binary" {
+  type    = string
+  default = "/dev/null"
+}
+
+variable "nico_local_host_firmware_installer_binary" {
+  type    = string
+  default = "/dev/null"
+}
+
+variable "nico_local_dpu_image" {
+  type    = string
+  default = "/dev/null"
+}
+
+variable "nico_local_host_image" {
+  type    = string
+  default = "/dev/null"
+}
+
+variable "nico_local_ovs_cni_artifacts" {
+  type    = string
+  default = ""
 }
 
 variable "vm_ssh_authorized_key" {
@@ -60,8 +124,8 @@ source "qemu" "nico_lab" {
   disk_size            = "220G"
   output_directory     = "output/nico-lab"
   vm_name              = "nico-lab.qcow2"
-  memory               = 16384
-  cpus                 = 8
+  memory               = var.nico_build_memory_mib
+  cpus                 = var.nico_build_cpus
   ssh_username         = "vm"
   ssh_private_key_file = var.vm_ssh_private_key_file
   ssh_timeout          = "45m"
@@ -85,6 +149,7 @@ source "qemu" "nico_lab" {
           content: |
             NICO_CONFIGURE_RUNTIME=false
             NICO_LOCAL_HOST_ARCH=${var.nico_control_plane_arch}
+            NICO_DPF_HELM_REPOSITORY=oci://192.168.49.250:32443/nico
       disable_root: true
       ssh_pwauth: false
     CLOUD
@@ -135,6 +200,11 @@ build {
   }
 
   provisioner "file" {
+    source      = "boot-artifacts/host-disk-imaging.sh"
+    destination = "/tmp/nico-local-pxe-host-disk-imaging"
+  }
+
+  provisioner "file" {
     source      = "cmd/nico-local-tftpd/main.go"
     destination = "/tmp/nico-local-tftpd.go"
   }
@@ -170,6 +240,11 @@ build {
   }
 
   provisioner "file" {
+    source      = "configure-static-dpf.sh"
+    destination = "/tmp/nico-local-configure-static-dpf"
+  }
+
+  provisioner "file" {
     source      = "first-boot.sh"
     destination = "/tmp/nico-local-first-boot"
   }
@@ -177,6 +252,96 @@ build {
   provisioner "file" {
     source      = "publish-site-root.sh"
     destination = "/tmp/nico-local-publish-site-root"
+  }
+
+  provisioner "file" {
+    source      = "configure-host-os.sh"
+    destination = "/tmp/nico-local-configure-host-os"
+  }
+
+  provisioner "file" {
+    source      = "record-registration-state.py"
+    destination = "/tmp/nico-local-record-registration-state"
+  }
+
+  provisioner "file" {
+    source      = "start-site-agent.sh"
+    destination = "/tmp/nico-local-start-site-agent"
+  }
+
+  provisioner "file" {
+    source      = "enable-kine-debug.sh"
+    destination = "/tmp/nico-local-enable-kine-debug"
+  }
+
+  provisioner "file" {
+    source      = "configure-dpf-bfb.sh"
+    destination = "/tmp/nico-local-configure-dpf-bfb"
+  }
+
+  provisioner "file" {
+    source      = "dpu-kubectl.sh"
+    destination = "/tmp/nico-local-dpu-kubectl"
+  }
+
+  provisioner "file" {
+    source      = var.nico_local_bmc_proxy_binary
+    destination = "/tmp/nico-local-bmc-proxy"
+  }
+
+  provisioner "file" {
+    source      = var.nico_local_dhcp_relay_binary
+    destination = "/tmp/nico-local-dhcp-relay"
+  }
+
+  provisioner "file" {
+    source      = var.nico_local_registry_proxy_binary
+    destination = "/tmp/nico-local-registry-proxy"
+  }
+
+  provisioner "file" {
+    source      = var.nico_local_firmware_installer_binary
+    destination = "/tmp/nico-local-firmware-installer"
+  }
+
+  provisioner "file" {
+    source      = var.nico_local_installer_media_binary
+    destination = "/tmp/nico-local-installer-media"
+  }
+
+  provisioner "file" {
+    source      = var.nico_local_host_firmware_installer_binary
+    destination = "/tmp/nico-local-host-firmware-installer"
+  }
+
+  provisioner "file" {
+    source      = var.nico_local_dpu_image
+    destination = "/tmp/nico-local-dpu-image.vmi"
+  }
+
+  provisioner "file" {
+    source      = var.nico_local_host_image
+    destination = "/tmp/nico-local-host-image.vmi"
+  }
+
+  provisioner "file" {
+    source      = "enable-dpf-compatibility.sh"
+    destination = "/tmp/nico-local-enable-dpf-compatibility"
+  }
+
+  provisioner "file" {
+    source      = "nico-local-dpf-compatibility.service"
+    destination = "/tmp/nico-local-dpf-compatibility.service"
+  }
+
+  provisioner "file" {
+    source      = "nico-local-dpf-registry-proxy.service"
+    destination = "/tmp/nico-local-dpf-registry-proxy.service"
+  }
+
+  provisioner "file" {
+    source      = "nico-local-dpf-redfish-proxy@.service"
+    destination = "/tmp/nico-local-dpf-redfish-proxy@.service"
   }
 
   provisioner "file" {
@@ -190,8 +355,18 @@ build {
   }
 
   provisioner "file" {
+    source      = "k8s/dhcp-relay-dpf.yaml"
+    destination = "/tmp/nico-local-dhcp-relay-dpf.yaml"
+  }
+
+  provisioner "file" {
     source      = "k8s/pxe-patch.json"
     destination = "/tmp/nico-local-pxe-patch.json"
+  }
+
+  provisioner "file" {
+    source      = "k8s/pxe-dpf-patch.json"
+    destination = "/tmp/nico-local-pxe-dpf-patch.json"
   }
 
   provisioner "file" {
@@ -200,8 +375,18 @@ build {
   }
 
   provisioner "file" {
+    source      = "k8s/dpf-bfb-registry-service.yaml"
+    destination = "/tmp/nico-local-dpf-bfb-registry-service.yaml"
+  }
+
+  provisioner "file" {
     source      = "check-published-services.sh"
     destination = "/tmp/nico-local-check-published-services"
+  }
+
+  provisioner "file" {
+    source      = "quiesce-deployment.sh"
+    destination = "/tmp/nico-local-quiesce-deployment"
   }
 
   provisioner "file" {
@@ -229,13 +414,69 @@ build {
     destination = "/tmp/nico-bmc-mock-persistent-libvirt-boot-order.patch"
   }
 
-  provisioner "shell" {
-    execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
-    script          = "provision.sh"
+  provisioner "file" {
+    source      = "../../bmc/bmc-mock/once-libvirt-boot-override.patch"
+    destination = "/tmp/nico-bmc-mock-once-libvirt-boot-override.patch"
+  }
+
+  provisioner "file" {
+    source      = "../../bmc/bmc-mock/dpu-config-media.patch"
+    destination = "/tmp/nico-bmc-mock-dpu-config-media.patch"
+  }
+
+  provisioner "file" {
+    source      = "../../bmc/bmc-mock/boot-once-virtual-media.patch"
+    destination = "/tmp/nico-bmc-mock-boot-once-virtual-media.patch"
+  }
+
+  provisioner "file" {
+    source      = "../../bmc/bmc-mock/hpe-warm-reset.patch"
+    destination = "/tmp/nico-bmc-mock-hpe-warm-reset.patch"
   }
 
   provisioner "shell" {
-    execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
+    execute_command = "chmod +x '{{ .Path }}'; sudo env BUILDX_GIT_INFO=false BUILDX_GIT_LABELS=false BUILDX_GIT_CHECK_DIRTY=false GOFLAGS=-buildvcs=false '{{ .Path }}'"
+    script          = "provision.sh"
+  }
+
+  # Source-owned example chart, shared with the standalone upstream HBN fixture.
+  provisioner "file" {
+    source      = "../../../examples/nico-local-dpf/src/hbn-chart"
+    destination = "/tmp/"
+  }
+
+  provisioner "file" {
+    source      = "../../../examples/nico-local-dpf/src/dpu-hardware-chart"
+    destination = "/tmp/"
+  }
+
+  provisioner "file" {
+    source      = "../../../examples/nico-local-dpf/cni-image"
+    destination = "/tmp/"
+  }
+
+  provisioner "file" {
+    source      = "../../../examples/nico-local-dpf/configure-ovs-cni.sh"
+    destination = "/tmp/cni-image/configure.sh"
+  }
+
+  provisioner "file" {
+    source      = var.nico_local_ovs_cni_artifacts == "" ? "/dev/null" : "${var.nico_local_ovs_cni_artifacts}/cni-image.tar.gz"
+    destination = "/tmp/cni-image/cni-image.tar.gz"
+  }
+
+  provisioner "file" {
+    source      = var.nico_local_ovs_cni_artifacts == "" ? "/dev/null" : "${var.nico_local_ovs_cni_artifacts}/cni-image.id"
+    destination = "/tmp/cni-image/cni-image.id"
+  }
+
+  provisioner "file" {
+    source      = var.nico_local_ovs_cni_artifacts == "" ? "/dev/null" : "${var.nico_local_ovs_cni_artifacts}/cni-image.ref"
+    destination = "/tmp/cni-image/cni-image.ref"
+  }
+
+  provisioner "shell" {
+    execute_command = "chmod +x '{{ .Path }}'; sudo env BUILDX_GIT_INFO=false BUILDX_GIT_LABELS=false BUILDX_GIT_CHECK_DIRTY=false GOFLAGS=-buildvcs=false '{{ .Path }}'"
     script          = "finalize.sh"
   }
 }
@@ -243,8 +484,8 @@ build {
 locals {
   vm_format     = "qcow2"
   vm_arch       = var.nico_control_plane_arch
-  vm_cpus       = "8"
-  vm_memory_mib = "16384"
+  vm_cpus       = "${var.nico_build_cpus}"
+  vm_memory_mib = "${var.nico_build_memory_mib}"
   vm_ssh_user   = "vm"
-  vm_probes     = jsonencode({ version = 1, readiness = { provider = "ssh", timeout = "30s", user = "vm", command = ["sh", "-ceu", "ip -d link show dev nico-vm-admin | grep -q ' bridge '; ip -d link show dev nico-vm-fabric | grep -q ' bridge '; test -d /var/lib/vm/nico-last-cert-refresh; test ! -d /var/lib/vm/nico-cert-refresh; /snap/bin/microk8s status --wait-ready >/dev/null; test \"$(/snap/bin/microk8s kubectl get nodes -o name)\" = node/nico-control-plane; /snap/bin/microk8s kubectl rollout status deployment/nico-api -n nico-system --timeout=10s >/dev/null; /snap/bin/microk8s kubectl rollout status deployment/nico-rest-api -n nico-rest --timeout=10s >/dev/null; sudo /usr/local/libexec/nico-local-check-published-services >/dev/null"], attempts = 100, interval = "20s" } })
+  vm_probes     = jsonencode({ version = 1, readiness = { provider = "ssh", timeout = "30s", user = "vm", command = ["sh", "-ceu", "test -f /run/vm-nico-control-plane-ready; ip -d link show dev nico-vm-admin | grep -q ' bridge '; if grep -q '^NICO_OOB_MAC=' /etc/vm/environment; then ip -d link show dev nico-vm-oob | grep -q ' bridge '; fi; ip -d link show dev nico-vm-fabric | grep -q ' bridge '; test -d /var/lib/vm/nico-last-cert-refresh; test ! -d /var/lib/vm/nico-cert-refresh; /snap/bin/microk8s status --wait-ready >/dev/null; test \"$(/snap/bin/microk8s kubectl get nodes -o name)\" = node/nico-control-plane; /snap/bin/microk8s kubectl rollout status deployment/nico-api -n nico-system --timeout=10s >/dev/null; /snap/bin/microk8s kubectl rollout status deployment/nico-rest-api -n nico-rest --timeout=10s >/dev/null; sudo /usr/local/libexec/nico-local-check-published-services >/dev/null"], attempts = 100, interval = "20s" } })
 }

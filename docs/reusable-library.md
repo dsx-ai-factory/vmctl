@@ -165,6 +165,14 @@ NAT uses subnet offset 1, PXE offset 2, and DHCP offset 3. Each image installs
 its own first-boot hook plus the shared guest-environment dispatcher so runtime
 configuration is reapplied after later boots.
 
+The architecture-specific `library/tor-amd64` and `library/tor-arm64` images
+under `library/network/tor/` each derive directly from their matching Ubuntu
+root. They preinstall stock FRR and persistent kernel forwarding support but
+contain no site ASN, peers, addresses, or tenant configuration. Examples derive
+site-configured children from these library images rather than reinstalling
+FRR in an example-only root derivation. Their shared installer/configuration
+inputs are declared explicitly in each recipe; build parents manually first.
+
 ## Acceptance metadata
 
 `library/catalog.yaml` remains a small companion index for focused acceptance

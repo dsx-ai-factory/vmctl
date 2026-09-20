@@ -26,6 +26,15 @@ reclaim_build_space() {
 
 cloud-init status --wait
 /snap/bin/microk8s status --wait-ready
+if [[ "$image_arch" == amd64 ]]; then
+  systemctl restart systemd-binfmt.service
+  if [[ ! -r /proc/sys/fs/binfmt_misc/qemu-aarch64 ]] ||
+     ! grep -Fqx enabled /proc/sys/fs/binfmt_misc/qemu-aarch64; then
+    echo "ARM64 binfmt support is unavailable in the NICo image builder" >&2
+    echo "  expected registration: /proc/sys/fs/binfmt_misc/qemu-aarch64" >&2
+    exit 1
+  fi
+fi
 systemctl enable --now docker.service
 /usr/local/libexec/vm-nico-wait-registry
 
@@ -130,8 +139,10 @@ for image in "${rest_images[@]}"; do
 done
 
 install -m 0755 /tmp/nico-build-arm64 \
-  /tmp/nico-build-dhcp-server /tmp/nico-build-dpu-agent \
+  /tmp/nico-build-dhcp-server /tmp/nico-build-dpf-services \
+  /tmp/nico-build-dpu-agent \
   /usr/local/libexec/
+install -m 0755 /tmp/nico-local-flint "$source_dir/nico-local-flint"
 if [[ "$image_arch" == amd64 ]]; then
   install -m 0755 /tmp/nico-build-x86-pxe /usr/local/libexec/
 fi
@@ -142,11 +153,24 @@ NICO_BUILD_VERSION=v0.0.0-vm \
 if [[ "$image_arch" == amd64 ]]; then
   NICO_BUILD_VERSION=v0.0.0-vm \
     /usr/local/libexec/nico-build-x86-pxe "$source_dir"
+  bash /tmp/nico-cleanup-x86-pxe \
+    "$source_dir" /usr/share/nico/boot-artifacts/x86_64 /var/cache/nico-x86-pxe
 fi
 NICO_DHCP_SERVER_BUILD_IMAGE="$registry/forge-dhcp-server:$NICO_IMAGE_TAG" \
   /usr/local/libexec/nico-build-dhcp-server "$source_dir"
 NICO_DPU_AGENT_BUILD_IMAGE="$registry/forge-dpu-agent:$NICO_IMAGE_TAG" \
   /usr/local/libexec/nico-build-dpu-agent "$source_dir"
+NICO_DPF_BUILD_REGISTRY="$registry" \
+NICO_DPF_BUILD_IMAGE_TAG="$NICO_IMAGE_TAG" \
+  /usr/local/libexec/nico-build-dpf-services "$source_dir"
+# Fail the image build if FMDS lacks its metadata-routing executable.
+# Node or pod readiness cannot detect a missing executable in this payload.
+# FMDS targets the ARM DPU even when the control-plane builder is x86.
+# Kernel routing queries run in the ARM VM payload test: QEMU user-mode
+# on an x86 builder does not implement the RTM_GETRULE netlink request.
+docker run --rm --platform linux/arm64 --pull=always --network none --cap-drop=ALL --entrypoint /busybox/sh \
+  "$registry/carbide-fmds:$NICO_IMAGE_TAG" \
+  -ec 'test -x "$(command -v ip)"'
 docker buildx build --platform "linux/$image_arch" --push \
   --tag "$registry/nico-unbound:$NICO_IMAGE_TAG" \
   - < /tmp/nico-unbound.Dockerfile
@@ -182,11 +206,20 @@ else
   test ! -e /usr/share/nico/boot-artifacts/x86_64
 fi
 
+# Upstream publishes its Core builder into the same registry as the runtime
+# payloads. Remove that intermediate only after every image/chart push is done.
+bash /tmp/nico-cleanup-build-registry
+
 rm -rf \
   "$source_dir/target" \
   "$source_dir"/target-* \
   "$HOME/.cargo/git" \
   "$HOME/.cargo/registry"
+rm -f \
+  /tmp/nico-build-dpf-services \
+  /tmp/nico-cleanup-build-registry \
+  /tmp/nico-cleanup-x86-pxe \
+  /tmp/nico-local-flint
 apt-get clean
 rm -rf /var/lib/apt/lists/*
 reclaim_build_space

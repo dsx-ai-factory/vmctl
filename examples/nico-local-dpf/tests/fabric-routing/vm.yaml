@@ -1,0 +1,45 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+version: "0.1"
+name: FABRIC_TEST_NAME
+networks:
+  FABRIC_TEST_NAME-1: {mtu: 9216}
+  FABRIC_TEST_NAME-1b: {mtu: 9216}
+  FABRIC_TEST_NAME-2: {mtu: 9216}
+  FABRIC_TEST_NAME-2b: {mtu: 9216}
+vms:
+  FABRIC_TEST_NAME-tor:
+    image: FABRIC_TEST_IMAGE
+    arch: FABRIC_TEST_ARCH
+    accelerator: kvm
+    cpu_model: host
+    nics:
+      - {network: FABRIC_TEST_NAME-1, mac: "52:54:00:30:00:01"}
+      - {network: FABRIC_TEST_NAME-2, mac: "52:54:00:30:00:02"}
+      - {network: FABRIC_TEST_NAME-1b, mac: "52:54:00:30:00:11"}
+      - {network: FABRIC_TEST_NAME-2b, mac: "52:54:00:30:00:12"}
+    allow_egress: true
+    wait_ready: true
+    ready_timeout: 5m
+  FABRIC_TEST_NAME-peer1:
+    image: FABRIC_TEST_PEER_IMAGE
+    arch: FABRIC_TEST_ARCH
+    accelerator: kvm
+    cpu_model: host
+    nics:
+      - {network: FABRIC_TEST_NAME-1, mac: "52:54:00:40:00:01"}
+      - {network: FABRIC_TEST_NAME-1b, mac: "52:54:00:40:00:11"}
+    allow_egress: true
+    wait_ready: true
+    ready_timeout: 5m
+  FABRIC_TEST_NAME-peer2:
+    image: FABRIC_TEST_PEER_IMAGE
+    arch: FABRIC_TEST_ARCH
+    accelerator: kvm
+    cpu_model: host
+    nics:
+      - {network: FABRIC_TEST_NAME-2, mac: "52:54:00:40:00:02"}
+      - {network: FABRIC_TEST_NAME-2b, mac: "52:54:00:40:00:12"}
+    allow_egress: true
+    wait_ready: true
+    ready_timeout: 5m

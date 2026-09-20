@@ -10,7 +10,7 @@ networks:
 
 vms:
   nico:
-    image: library/nico-arm64:latest
+    image: library/nico-pxe-arm64:latest
     arch: aarch64
     firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
     nics:

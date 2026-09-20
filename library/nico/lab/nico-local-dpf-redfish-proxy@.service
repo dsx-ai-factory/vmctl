@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+[Unit]
+Description=NICo local DPF Redfish compatibility proxy %i
+After=nico-local-dpf-compatibility.service
+Requires=nico-local-dpf-compatibility.service
+
+[Service]
+ExecStart=/usr/local/libexec/nico-local-bmc-proxy %i /var/lib/nico-local/dpf-compatibility/redfish.crt /var/lib/nico-local/dpf-compatibility/redfish.key
+Restart=always
+RestartSec=1s
+
+[Install]
+WantedBy=multi-user.target

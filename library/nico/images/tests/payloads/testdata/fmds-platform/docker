@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+args = sys.argv[1:]
+assert args[0] == "run"
+assert "--rm" in args and "--pull=always" in args
+assert args[args.index("--network") + 1] == "none"
+assert "--cap-drop=ALL" in args
+assert args[args.index("--entrypoint") + 1] == "/busybox/sh"
+assert args[-3] == "localhost:32000/nico/carbide-fmds:nico-local"
+assert args[-2] == "-ec"
+
+platform = (args[args.index("--platform") + 1] if "--platform" in args
+            else os.environ["FMDS_TEST_HOST_PLATFORM"])
+if platform != "linux/arm64":
+    print(f"no matching manifest for {platform}", file=sys.stderr)
+    sys.exit(125)
+print(f"selected {platform}", flush=True)
+result = int(os.environ["FMDS_TEST_RESULT"])
+if result:
+    sys.exit(result)
+
+# Execute the real shell check with an isolated PATH. A foreign-kernel query
+# models the observed QEMU user-mode failure, not a missing ARM manifest.
+with tempfile.TemporaryDirectory() as directory:
+    ip = Path(directory) / "ip"
+    ip_state = os.environ["FMDS_TEST_IP_STATE"]
+    if ip_state != "missing":
+        ip.write_text("""#!/bin/sh
+case "$*" in
+  'rule show')
+    if [ "$FMDS_TEST_HOST_PLATFORM" != linux/arm64 ]; then
+      echo 'ip: write error: Operation not supported' >&2
+      exit 95
+    fi
+    ;;
+  'route show table 100') ;;
+  *) echo "unexpected ip invocation: $*" >&2; exit 2 ;;
+esac
+""")
+        ip.chmod(0o700 if ip_state == "executable" else 0o600)
+    result = subprocess.run(["/bin/sh", *args[-2:]],
+                            env=dict(os.environ, PATH=directory), timeout=5)
+    sys.exit(result.returncode)

@@ -34,6 +34,21 @@ check_slash_header() {
     && [[ "$(line "$file" 2)" == "// $LICENSE_ID" ]]
 }
 
+check_frr_header() {
+  local file=$1
+  # FRR's native configuration uses exclamation-mark comments.
+  check_hash_header "$file" || {
+    [[ "$(line "$file" 1)" == "! $COPYRIGHT" ]] \
+      && [[ "$(line "$file" 2)" == "! $LICENSE_ID" ]]
+  }
+}
+
+check_sidecar_header() {
+  local file=$1
+  [[ "$(line "$file" 1)" == "$COPYRIGHT" ]] \
+    && [[ "$(line "$file" 2)" == "$LICENSE_ID" ]]
+}
+
 check_markdown_header() {
   local file=$1
   [[ "$(line "$file" 1)" == '<!--' ]] \
@@ -73,7 +88,16 @@ source_files() {
 
 status=0
 while IFS= read -r -d '' file; do
+  # JSON cannot carry comments, and upstream fixtures must stay byte-for-byte
+  # intact. An adjacent SPDX sidecar records their license without changing them.
+  if [[ -f "$file.license" ]]; then
+    check_sidecar_header "$file.license" || { report_missing "$file.license"; status=1; }
+    continue
+  fi
   case "$file" in
+    */frr.conf)
+      check_frr_header "$file" || { report_missing "$file"; status=1; }
+      ;;
     *.go)
       check_slash_header "$file" || { report_missing "$file"; status=1; }
       ;;

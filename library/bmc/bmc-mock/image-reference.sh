@@ -27,10 +27,6 @@ esac
   echo "invalid pinned bmc-mock commit" >&2
   exit 1
 }
-case "$BMC_MOCK_DOWNSTREAM_REVISION" in
-  *[!0-9]*|'') echo "invalid bmc-mock downstream revision" >&2; exit 1 ;;
-esac
-
 short_commit=$(printf '%s' "$BMC_MOCK_UPSTREAM_COMMIT" | cut -c1-12)
-printf '%s/bmc-mock:nico-local-%s-vm%s\n' \
-  "$registry_namespace" "$short_commit" "$BMC_MOCK_DOWNSTREAM_REVISION"
+printf '%s/bmc-mock:nico-local-%s-vm\n' \
+  "$registry_namespace" "$short_commit"

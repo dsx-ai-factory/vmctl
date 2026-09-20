@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sriovdp-config
+  namespace: {{ .Release.Namespace }}
+  labels:
+  {{- include "sriov-device-plugin.labels" . | nindent 4 }}
+data:
+  config.json: {{ .Values.sriovdpConfig.configJson | toYaml | indent 1 }}
