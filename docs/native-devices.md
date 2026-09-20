@@ -97,7 +97,7 @@ requires explicitly selecting 0.5.
 
 The Go [device contract](../pkg/device/device.go) consists of BAR reads/writes,
 reset, an interrupt level, and an authorized set of peers. A model factory receives
-its local port, `device.Peers`, and `device.VMD`. Devices that need persistent
+its local port, `device.Host`, `device.Peers`, and `device.VMD`. Devices that need persistent
 files declare and use the [device filesystem](device-filesystem.md). The model implements:
 
 ```go
@@ -148,6 +148,58 @@ A device's main package only calls `native.Register(model.New)` during `init`
 and handles any registration error. The [native bootstrap](../pkg/device/native)
 owns all C/Go entrypoints, handles and shutdown. Device authors do not implement
 those entrypoints.
+
+### Host memory and DMA
+
+`Model` handles guest register accesses and interrupts; `Host` provides the
+attachment's hypervisor services; `Peers` communicates with other attachments.
+The `native` package owns registration and lifetime on behalf of vmctl. The
+daemon prepares attachments and membership, and is outside the DMA data path.
+
+```go
+type Host interface {
+    Memory() (Memory, error)
+}
+
+type Memory interface {
+    Read(address uint64, destination []byte) error
+    Write(address uint64, source []byte) error
+}
+```
+
+Factories have signature `func(port string, host device.Host, peers device.Peers)
+(device.Model, error)`. Acquire the memory capability with `host.Memory()` and
+handle its error before storing it in the model. Models that do not use host
+services can ignore `host`. Enable memory access with `"dma": true` alongside
+`pci` and `bars` in that port's `device.json` entry; omitted or false disables
+DMA. Package architectures must agree on this setting.
+
+QEMU supplies a transfer callback and the originating PCI instance's context;
+the SDK wraps them as `Memory`. Transfers use that function's PCI DMA address
+space, applying bus-master enablement and any configured guest IOMMU. Addresses
+are guest DMA addresses supplied by the driver. Each attachment accesses its
+own VM; attachments in the same VM share its RAM subject to PCI/IOMMU settings.
+MMIO accesses are rejected; PCI peer-to-peer DMA is outside this interface.
+
+Acquire `Memory` during construction, but transfer only synchronously from
+`Read`, `Write`, `Reset`, or `IRQ` on the frontend thread executing that callback.
+Background workers cannot enter QEMU's memory subsystem. Capabilities, including
+retained `Host` objects, are revoked on failed construction and close.
+
+Transfers copy raw bytes without endian conversion, accept at most 1 MiB per
+call, and reject address overflow. Empty buffers are no-ops during a live
+callback. A fault can leave a partially copied buffer: handle the error before
+using read data or reporting a write complete. Keep total callback work bounded.
+Errors preserve frontend transaction flags as `native.DMAFault` and support
+`errors.Is` against `native.ErrDMATransfer`, `native.ErrDMAUnavailable`, and
+`native.ErrDMADisabled`.
+
+DMA is an additive ABI 2 extension (`VMDeviceOpenDMA`); other ports retain
+`VMDeviceOpen`. A frontend without the DMA property, or a DMA-enabled library
+without the extension, fails at realization. `Host.Memory()` fails if the port
+was opened without DMA support or its instance has closed.
+
+### Frontend execution
 
 The [native QEMU frontend](../internal/clients/qemu/native/vmctl-pci.c) calls the Go model in the
 same process. It loads the library during device realization, after QEMU has
@@ -334,7 +386,8 @@ Each core queue holds at most 256 messages of up to 4096 bytes per peer.
 
 The ordinary Go suite also builds a fixture shared library and exercises every
 native ABI callback through a C loader, including independent BAR and instance
-state, interrupts,
+state, interrupts, DMA copies and faults, transfer bounds, worker/foreign-instance
+rejection, capability revocation,
 reset and close with two separately loaded libraries. Core tests cover three authenticated
 participants, addressed delivery, sender identity, repeated port names, per-peer
 ordering, queue isolation, fair receive and independent disconnects. These tests
@@ -349,7 +402,9 @@ in all six BARs, interrupts acknowledged through BAR0/BAR1/BAR5, restart and
 launch cleanup. CI builds the native frontend for this
 KVM-required case. Its test-only
 guest probe uses the existing Linux UIO driver; it adds no runtime transport
-component to the guest. See the case's README for local image input and setup.
+component to the guest. A separate test-only module allocates kernel DMA buffers
+and verifies copies, bus-master permissions, faults, MMIO rejection and the
+server port's lack of DMA. See the case's README for local image input and setup.
 The TCP case uses independent catalogs on one test host; it does not establish
 physical cross-host routing. Multi-peer broadcasting is covered by model tests;
 the three-port stack phase also checks both remaining DPU endpoints after the

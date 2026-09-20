@@ -94,6 +94,7 @@ func TestNativeAttachmentSelectsItsPortInterface(t *testing.T) {
 	server.PCI.ClassID = 0x0200
 	server.PCI.Revision = 1
 	server.BARs = []uint64{8192, 4096}
+	server.DMA = true
 	ports["server"] = server
 	var attachments []domain.DeviceAttachment
 	for _, port := range []string{"server", "client"} {

@@ -40,7 +40,7 @@ All platform variants of a package release must agree on the declaration.
 The factory receives `device.VMD` separately from peer messaging:
 
 ```go
-type Factory func(port string, peers device.Peers, vmd device.VMD) (device.Model, error)
+type Factory func(port string, host device.Host, peers device.Peers, vmd device.VMD) (device.Model, error)
 ```
 
 `vmd.FS()` returns `(device.FileSystem, error)`. Acquiring the capability does no

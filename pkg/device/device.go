@@ -62,6 +62,7 @@ type PCIIdentity struct {
 type PCIInterface struct {
 	PCI  PCIIdentity `json:"pci"`
 	BARs []uint64    `json:"bars"`
+	DMA  bool        `json:"dma,omitempty"`
 }
 
 // Model runs on QEMU's main thread. Read and Write describe little-endian
@@ -78,4 +79,35 @@ type Model interface {
 // Factory obtains capabilities without performing blocking I/O. Models with
 // workers implement Close() error to stop and join them before capability
 // revocation. File I/O belongs in workers rather than frontend callbacks.
-type Factory func(port string, peers Peers, vmd VMD) (Model, error)
+type Factory func(port string, host Host, peers Peers, vmd VMD) (Model, error)
+
+// Host supplies hypervisor services for the VM containing this attachment.
+// It is independent of Peers, which communicates with other attachments.
+type Host interface {
+	// Memory obtains this PCI function's DMA capability. It can be acquired in
+	// the factory, but transfers require a live device callback. An attachment
+	// that does not declare DMA receives an error instead of a capability.
+	Memory() (Memory, error)
+}
+
+// MaxDMATransfer bounds one synchronous copy to or from guest memory.
+const MaxDMATransfer = 1 << 20
+
+// Memory copies bytes in this PCI function's DMA address space. Addresses are
+// guest DMA addresses, never host pointers. The frontend applies PCI bus-master
+// enablement and any guest IOMMU translation.
+// Accesses to MMIO are rejected; this capability does not support peer-to-peer
+// PCI transactions.
+//
+// Calls are permitted only synchronously from Read, Write, Reset or IRQ, on the
+// frontend thread executing that callback. Factories, background goroutines and
+// closed instances cannot access guest memory. Each callback must do bounded
+// work; large queues must be processed over several callbacks.
+//
+// Buffers are borrowed only for the call and contain raw guest bytes, without
+// endian conversion. A failed transfer may have copied a prefix; callers must
+// handle the error before using a read result or reporting a write complete.
+type Memory interface {
+	Read(address uint64, destination []byte) error
+	Write(address uint64, source []byte) error
+}

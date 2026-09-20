@@ -10,11 +10,7 @@ import (
 )
 
 func TestRegistrationRequiresExactlyOneFactory(t *testing.T) {
-	t.Cleanup(func() {
-		registration.Lock()
-		registration.factory = nil
-		registration.Unlock()
-	})
+	t.Cleanup(resetRegistration)
 	if _, err := open("unused"); err == nil || err.Error() != "native device has no registered model factory" {
 		t.Fatalf("missing factory: %v", err)
 	}
@@ -22,11 +18,17 @@ func TestRegistrationRequiresExactlyOneFactory(t *testing.T) {
 	if err := Register(nil); err == nil || err.Error() != want {
 		t.Fatalf("nil factory: %v", err)
 	}
-	factory := func(string, device.Peers, device.VMD) (device.Model, error) { return nil, nil }
+	factory := func(string, device.Host, device.Peers, device.VMD) (device.Model, error) { return nil, nil }
 	if err := Register(factory); err != nil {
 		t.Fatal(err)
 	}
 	if err := Register(factory); err == nil || err.Error() != want {
 		t.Fatalf("duplicate factory: %v", err)
 	}
+}
+
+func resetRegistration() {
+	registration.Lock()
+	registration.factory = nil
+	registration.Unlock()
 }

@@ -28,12 +28,33 @@ func Register(factory device.Factory) error {
 	return nil
 }
 
-func open(path string) (*devicecore.Instance, error) {
+type deviceInstance struct {
+	*devicecore.Instance
+	memory *dmaAccess
+}
+
+func (i *deviceInstance) Close() error {
+	i.memory.closed.Store(true)
+	return i.Instance.Close()
+}
+
+func open(path string) (*deviceInstance, error) { return openDMA(path, nil) }
+
+func openDMA(path string, backend device.Memory) (*deviceInstance, error) {
 	registration.RLock()
 	factory := registration.factory
 	registration.RUnlock()
 	if factory == nil {
 		return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "native device has no registered model factory"}
 	}
-	return devicecore.Open(path, factory)
+	memory := &dmaAccess{backend: backend}
+	host := &attachmentHost{memory: memory}
+	i, err := devicecore.Open(path, func(port string, peers device.Peers, vmd device.VMD) (device.Model, error) {
+		return factory(port, host, peers, vmd)
+	})
+	if err != nil {
+		memory.closed.Store(true)
+		return nil, err
+	}
+	return &deviceInstance{Instance: i, memory: memory}, nil
 }
