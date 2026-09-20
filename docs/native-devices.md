@@ -138,9 +138,9 @@ bounded queues; a QEMU virtual-clock timer samples the interrupt level on the
 QEMU thread. No Go-created thread calls QEMU APIs. The Go runtime stays loaded
 until QEMU exits.
 
-The prototype supports Linux, x86_64 q35 guests, one native device per VM, one
-32-bit memory BAR, and INTx. Migration and hotplug are disabled. There is no
-shared-memory or zero-copy assumption between endpoints. Each endpoint owns its
+The prototype supports Linux hosts, x86_64 q35 and aarch64 virt guests, one
+native device per VM, one 32-bit memory BAR, and INTx. Migration and hotplug are
+disabled. There is no shared-memory or zero-copy assumption between endpoints. Each endpoint owns its
 local register state. Messages are ordered within a connection, but messages
 in flight are discarded on disconnect; there is no replay or failover. Protocols
 requiring delivery acknowledgements must implement them in the device model.

@@ -92,9 +92,13 @@ SHA-256 and byte count):
 
 The first package schema supports Linux amd64 with baseline v1 and Linux arm64
 with baseline v8. Host architecture describes the machine running QEMU, while
-guest architecture describes the emulated system. The prototype still requires
-x86_64 q35 guests. Device release versions, native ABI versions, and QEMU
-versions have separate meanings.
+guest architecture describes the emulated system. Packages may declare
+x86_64 q35 guests, aarch64 virt guests, or both. The existing
+`guest_architectures` and `guest_machines` arrays are sets of supported names;
+only these two architecture/machine pairs are valid. Startup checks the selected
+guest against the pinned package, including on restart. Existing x86-only
+packages keep their declared support. Device release versions, native ABI
+versions, and QEMU versions have separate meanings.
 
 Pull validates the schema, ABI declaration, host platform, manifest/config/layer
 digests, library digest and size, and the library's ELF architecture. It does not

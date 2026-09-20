@@ -20,7 +20,7 @@ device through BAR0 and unmasks INTx through PCI configuration space. See the
 The guest setup installs the matching kernel modules package if UIO is missing.
 There is no custom guest driver, network client or runtime library.
 
-Run on a prepared x86_64 KVM test host with the native QEMU frontend in the
+Run on a prepared x86_64 or aarch64 KVM test host with the native QEMU frontend in the
 daemon's PATH, Go, a C compiler with static libc, and the usual acceptance root
 digest/registry settings:
 
@@ -35,6 +35,12 @@ For an isolated local run without registry credentials, set
 created by `vm image export library/ubuntu-26.04-amd64:latest --output FILE`.
 CI always pulls its digest-pinned root. `VM_INTEGRATION_DEVICE_PORT` overrides
 the TCP test's loopback port (default 27444).
+
+On ARM, export `library/ubuntu-26.04-arm64:latest` and provide that archive with
+`VM_INTEGRATION_DEVICE_ROOT_ARCHIVE`. The case selects the ARM stack fixtures and
+compiles the same guest probe for the host architecture. Both architectures run
+the same enumeration, interrupt, pairing, restart and cleanup checks. The current
+CI matrix runs this case on x86_64; ARM requires a prepared ARM KVM test host.
 
 This case does not prove physical cross-host routing or multi-attachment stack
 support. The simple model unit tests cover broadcasts to several peers; core

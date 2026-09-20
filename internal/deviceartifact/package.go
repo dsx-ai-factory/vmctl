@@ -127,14 +127,43 @@ func (m Metadata) Validate() error {
 	if m.Libc.Name != "glibc" || !libcVersion.MatchString(m.Libc.MinimumVersion) {
 		return Invalid("device package requires a minimum glibc version", nil)
 	}
-	if len(m.GuestArchitectures) != 1 || m.GuestArchitectures[0] != "x86_64" || len(m.GuestMachines) != 1 || m.GuestMachines[0] != "q35" {
-		return Invalid("device package currently requires x86_64 q35 guests", nil)
+	if !validGuestPlatforms(m.GuestArchitectures, m.GuestMachines) {
+		return Invalid("device package requires x86_64 q35 or aarch64 virt guest platforms without duplicates", nil)
 	}
 	if err := ValidateDescriptor(m.Device); err != nil {
 		return err
 	}
 	if !ValidDigest(m.Library.Digest) || m.Library.Size <= 0 || m.Library.Size > MaxLibrarySize {
 		return Invalid("device package library digest or size is invalid", nil)
+	}
+	return nil
+}
+
+func validGuestPlatforms(architectures, machines []string) bool {
+	if len(architectures) == 0 || len(architectures) > 2 || len(machines) != len(architectures) {
+		return false
+	}
+	seen := make(map[string]bool)
+	for _, arch := range architectures {
+		if seen[arch] || (arch != "x86_64" && arch != "aarch64") {
+			return false
+		}
+		seen[arch] = true
+		machine := "q35"
+		if arch == "aarch64" {
+			machine = "virt"
+		}
+		if !slices.Contains(machines, machine) {
+			return false
+		}
+	}
+	return true
+}
+
+func CheckGuest(m Metadata, architecture, machine string) error {
+	validPair := (architecture == "x86_64" && machine == "q35") || (architecture == "aarch64" && machine == "virt")
+	if !validPair || !slices.Contains(m.GuestArchitectures, architecture) || !slices.Contains(m.GuestMachines, machine) {
+		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device package is incompatible with this guest", Fields: []diagnostic.Field{{Label: "guest architecture", Value: architecture}, {Label: "guest machine", Value: machine}, {Label: "supported architectures", Value: strings.Join(m.GuestArchitectures, ", ")}, {Label: "supported machines", Value: strings.Join(m.GuestMachines, ", ")}}}
 	}
 	return nil
 }

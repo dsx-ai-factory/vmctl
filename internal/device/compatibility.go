@@ -5,9 +5,12 @@ package device
 
 import (
 	"context"
+	"runtime"
 	"slices"
 	"strings"
 
+	"github.com/nvidia-dev/vmctl/internal/architecture"
+	"github.com/nvidia-dev/vmctl/internal/deviceartifact"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 )
@@ -37,6 +40,20 @@ func (s Service) QEMUVersionWarnings(ctx context.Context, machine domain.Machine
 		}
 		entry, err := s.Packages.Resolve(ctx, d.ImageDigest)
 		if err != nil {
+			return nil, err
+		}
+		isa, err := architecture.Resolve(machine.Arch, runtime.GOARCH)
+		if err != nil {
+			return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device guest architecture is unsupported", Cause: err}
+		}
+		guestMachine := strings.Split(machine.MachineType, ",")[0]
+		if guestMachine == "" {
+			guestMachine = "q35"
+			if isa == architecture.AArch64 {
+				guestMachine = "virt"
+			}
+		}
+		if err := deviceartifact.CheckGuest(entry.Metadata, isa, guestMachine); err != nil {
 			return nil, err
 		}
 		if actual == "" {

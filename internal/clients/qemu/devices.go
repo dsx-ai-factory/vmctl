@@ -39,8 +39,9 @@ func nativeDeviceArguments(request StartRequest, runtime Runtime, isa, machine s
 	if len(request.Devices) == 0 {
 		return nil, nil
 	}
-	if len(request.Devices) > 1 || isa != "x86_64" || strings.Split(machine, ",")[0] != "q35" {
-		return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "native devices currently require one device per x86_64 q35 guest"}
+	board := strings.Split(machine, ",")[0]
+	if len(request.Devices) > 1 || !((isa == "x86_64" && board == "q35") || (isa == "aarch64" && board == "virt")) {
+		return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "native PCI devices require at most one attachment per x86_64 q35 or aarch64 virt guest"}
 	}
 	var args []string
 	for i, d := range request.Devices {

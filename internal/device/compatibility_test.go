@@ -106,3 +106,68 @@ func TestQEMUVersionWarningsDoNotInventMismatchWhenProbeFails(t *testing.T) {
 		t.Fatalf("warnings = %v, error = %v", warnings, err)
 	}
 }
+
+func TestDeviceGuestCompatibilityUsesPinnedPackageBeforeProbingQEMU(t *testing.T) {
+	s, ref, _ := imageService(t)
+	d, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	machine := domain.Machine{Arch: "arm64", Devices: []domain.DeviceAttachment{{DeviceID: d.ID}}}
+	warnings, err := s.QEMUVersionWarnings(t.Context(), machine, func(context.Context, string) (string, error) {
+		t.Fatal("QEMU version was probed for an unsupported guest")
+		return "", nil
+	})
+	want := "device package is incompatible with this guest\n  guest architecture: aarch64\n  guest machine: virt\n  supported architectures: x86_64\n  supported machines: q35"
+	if err == nil || err.Error() != want || len(warnings) != 0 {
+		t.Fatalf("guest diagnostic = %v, warnings = %v", err, warnings)
+	}
+}
+
+func TestDeviceARMGuestCompatibilitySurvivesTagRefresh(t *testing.T) {
+	s, ref, stop := imageService(t)
+	b, err := devicetest.Bundle("amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Metadata.GuestArchitectures, b.Metadata.GuestMachines = []string{"aarch64"}, []string{"virt"}
+	b.Config, err = deviceartifact.Encode(b.Metadata)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Packages.Registry.Push(t.Context(), ref, []deviceartifact.Bundle{b}, true); err != nil {
+		t.Fatal(err)
+	}
+	d, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Refresh the tag to an x86-only release. Existing devices retain their
+	// original guest support even when the registry is no longer reachable.
+	b, err = devicetest.Bundle("amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Packages.Registry.Push(t.Context(), ref, []deviceartifact.Bundle{b}, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Packages.Pull(t.Context(), ref); err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	s.Packages.Registry = nil
+	for _, machineType := range []string{"", "virt", "virt,gic-version=3"} {
+		calls := 0
+		machine := domain.Machine{Arch: "arm64", MachineType: machineType, Devices: []domain.DeviceAttachment{{DeviceID: d.ID}}}
+		warnings, err := s.QEMUVersionWarnings(t.Context(), machine, func(_ context.Context, arch string) (string, error) {
+			calls++
+			if arch != "arm64" {
+				t.Fatalf("probed architecture = %q", arch)
+			}
+			return "9.2.4", nil
+		})
+		if err != nil || len(warnings) != 0 || calls != 1 {
+			t.Fatalf("%q: warnings=%v, calls=%d, error=%v", machineType, warnings, calls, err)
+		}
+	}
+}
