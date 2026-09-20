@@ -88,6 +88,38 @@ vms:
 `)
 }
 
+func TestThreePortStackRoundTripAndOwnership(t *testing.T) {
+	path, data := deviceStack(t)
+	descriptor := `{"abi":1,"name":"simple","ports":["left","right","server"],"vendor_id":4660,"device_id":4592,"bar_size":4096}`
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "simple", "device.json"), []byte(descriptor), 0600); err != nil {
+		t.Fatal(err)
+	}
+	data = append(data, []byte("      server:\n        source: simple0\n        port: server\n")...)
+	c, err := decode(path, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := decode(path, encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(c.VMs, decoded.VMs) || len(decoded.VMs["bmc0"].Devices) != 2 {
+		t.Fatal("three-port bindings changed in normalized output")
+	}
+	c.VMs["host0"].Devices["duplicate"] = VMDeviceConfig{Source: "simple0", Port: "server"}
+	want := `VM "bmc0" and VM "host0" both bind device port "simple0:server"`
+	if err := c.Validate(); err == nil || err.Error() != want {
+		t.Fatalf("duplicate ownership: %v; want %s", err, want)
+	}
+}
+
 func TestDeviceStackRoundTripAndResourceOrder(t *testing.T) {
 	path, data := deviceStack(t)
 	c, err := decode(path, data)

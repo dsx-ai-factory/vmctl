@@ -5,10 +5,13 @@ SPDX-License-Identifier: Apache-2.0
 
 # Core device acceptance
 
-This case uses only [`devices/simple`](../../../devices/simple). It checks:
+This case uses [`devices/simple`](../../../devices/simple) and a test-only
+three-port fixture wrapping the same doorbell model. It checks:
 
 - Guest PCI enumeration, BAR access, bidirectional broadcast interrupts, read-to-acknowledge and subsequent interrupts.
 - Automatic local pairing and explicit TCP/TLS pairing between independent catalogs on the same host.
+- One logical device attached to a host once and a DPU twice; every endpoint broadcasts to both peers and observes real PCI interrupts.
+- Continued delivery between the two DPU attachments while the host VM is stopped, followed by host reconnection.
 - Two devices in one VM, each paired with a separate peer VM, with no notification or interrupt on the idle pair.
 - Continued delivery on one pair while the other peer VM is stopped, followed by reconnection.
 - Stop/start with stable device identities and renewed interrupt delivery.
@@ -47,9 +50,18 @@ Both architectures run
 the same enumeration, interrupt, pairing, restart and cleanup checks. The current
 CI matrix runs this case on x86_64; ARM requires a prepared ARM KVM test host.
 
+Guest preparation disables scheduled APT timers and waits for any active APT
+job to finish. This prevents unattended upgrades from inhibiting the guest
+poweroff requests used by the restart and disconnect checks.
+
 The multiple-device phase uses three 1-vCPU, 1024-MiB VMs concurrently. The
 single-device local and TCP phases run separately and continue to check existing
-stack behavior. AMD64 and ARM fixtures cover the same topology.
+stack behavior. AMD64 and ARM fixtures cover the same topology. The three-port
+phase runs two
+1-vCPU, 1024-MiB VMs after the independent-pairs phase. Its test-only manifest
+uses ABI 1 and declares `host`, `dpu`, and `server` ports. The probe observes
+connected-peer count before sending a broadcast, and uses separate readiness
+markers for the two receivers in the DPU guest.
 
 This case does not prove physical cross-host routing or maximum-capacity PCI
 enumeration. The simple model unit tests cover broadcasts to several peers; core

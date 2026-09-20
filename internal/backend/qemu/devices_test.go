@@ -49,3 +49,24 @@ func TestNativePairPolicyBecomesCoreMembership(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeThreePortMembershipReachesLaunch(t *testing.T) {
+	attachment := domain.DeviceAttachment{Port: "dpu", Library: "/devices/model.so", Descriptor: domain.DeviceDescriptor{Ports: []string{"host", "dpu", "server"}}}
+	for _, remote := range []string{"host", "server"} {
+		attachment.Peers = append(attachment.Peers, transport.PeerConfig{Port: remote, Transport: transport.Config{BindingID: "dpu-id", Port: "dpu", PeerID: remote + "-id", Network: "unix", Address: "@" + remote}})
+	}
+	request := startRequest(domain.Machine{Devices: []domain.DeviceAttachment{attachment}}, domain.NetworkAttachment{}, backend.StartOptions{})
+	if got := request.Devices[0].Configuration; got.Port != "dpu" || !reflect.DeepEqual(got.Peers, attachment.Peers) {
+		t.Fatal("launch dropped or replaced authorized local peers")
+	}
+}
+
+func TestInvalidNativePortCountDoesNotBecomeEmptyMembership(t *testing.T) {
+	for _, ports := range [][]string{nil, {"host"}, {"a", "b", "c", "d"}} {
+		attachment := domain.DeviceAttachment{Port: "host", Descriptor: domain.DeviceDescriptor{Ports: ports}}
+		request := startRequest(domain.Machine{Devices: []domain.DeviceAttachment{attachment}}, domain.NetworkAttachment{}, backend.StartOptions{})
+		if err := request.Devices[0].Configuration.Validate(); err == nil {
+			t.Fatalf("invalid ports %q became valid empty membership", ports)
+		}
+	}
+}

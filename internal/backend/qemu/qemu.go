@@ -286,15 +286,18 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 		request.PortForwards = append(request.PortForwards, portForward(publication))
 	}
 	for _, attached := range machine.Devices {
-		// The current stack pairing workflow provisions two-ended devices. Adapt
-		// its persisted policy to core's general membership without changing it.
+		// Two-port devices retain their persisted pairing policy. Local devices
+		// with three ports supply membership derived from their own identities.
 		peerPort := ""
 		for _, port := range attached.Descriptor.Ports {
 			if port != attached.Port {
 				peerPort = port
 			}
 		}
-		configuration := transport.Configuration{Port: attached.Port, Peers: []transport.PeerConfig{{Port: peerPort, Transport: attached.Policy}}}
+		configuration := transport.Configuration{Port: attached.Port, Peers: attached.Peers}
+		if len(attached.Descriptor.Ports) != 3 {
+			configuration.Peers = []transport.PeerConfig{{Port: peerPort, Transport: attached.Policy}}
+		}
 		request.Devices = append(request.Devices, toolqemu.NativeDevice{Library: attached.Library, VendorID: attached.Descriptor.VendorID, DeviceID: attached.Descriptor.DeviceID, BARSize: attached.Descriptor.BARSize, Configuration: configuration})
 	}
 	for _, attached := range machine.Volumes {

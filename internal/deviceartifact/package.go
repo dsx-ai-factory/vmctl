@@ -94,9 +94,23 @@ func Invalid(summary string, cause error) error {
 	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: summary, Cause: cause}
 }
 
+func validPorts(ports []string) bool {
+	if len(ports) < 2 || len(ports) > 3 {
+		return false
+	}
+	seen := make(map[string]bool, len(ports))
+	for _, port := range ports {
+		if !ValidName(port) || seen[port] {
+			return false
+		}
+		seen[port] = true
+	}
+	return true
+}
+
 func ValidateDescriptor(d domain.DeviceDescriptor) error {
-	if d.ABI != 1 || !ValidName(d.Name) || len(d.Ports) != 2 || d.Ports[0] == d.Ports[1] || !ValidName(d.Ports[0]) || !ValidName(d.Ports[1]) || d.VendorID == 0 || d.DeviceID == 0 || d.BARSize < 4096 || d.BARSize > 1<<30 || d.BARSize&(d.BARSize-1) != 0 {
-		return Invalid("device manifest requires ABI 1, two distinct ports, PCI IDs and a power-of-two BAR size", nil)
+	if d.ABI != 1 || !ValidName(d.Name) || !validPorts(d.Ports) || d.VendorID == 0 || d.DeviceID == 0 || d.BARSize < 4096 || d.BARSize > 1<<30 || d.BARSize&(d.BARSize-1) != 0 {
+		return Invalid("device manifest requires ABI 1, two or three distinct ports, PCI IDs and a power-of-two BAR size", nil)
 	}
 	return nil
 }

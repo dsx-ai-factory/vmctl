@@ -21,7 +21,7 @@ type PeerConfig struct {
 }
 
 // Configuration describes one attachment's authorized membership. The stack
-// pairing service currently supplies a single member; core supports many.
+// pairing service supplies one member for pairs and two for local three-port devices.
 type Configuration struct {
 	Port  string       `json:"port"`
 	Peers []PeerConfig `json:"peers"`

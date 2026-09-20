@@ -17,6 +17,22 @@ expected=${3:-1}
 device=${devices[$index]}
 
 if [[ $1 == prepare ]]; then
+  # Scheduled upgrades can hold a shutdown inhibitor and reject the power key
+  # used by vm stop. Keep lifecycle checks deterministic in these disposable VMs.
+  systemctl disable --now apt-daily.timer apt-daily-upgrade.timer
+  for service in apt-daily.service apt-daily-upgrade.service; do
+    deadline=$((SECONDS + 600))
+    while :; do
+      state=$(systemctl show "$service" -p ActiveState --value)
+      case $state in
+        inactive|failed) break ;;
+        active|activating|deactivating) ;;
+        *) echo "Unexpected state for $service: $state" >&2; exit 1 ;;
+      esac
+      (( SECONDS < deadline )) || { echo "Timed out waiting for $service to finish." >&2; exit 1; }
+      sleep 1
+    done
+  done
   # UIO is only an interrupt observer for this test, not a device runtime.
   if ! modinfo uio_pci_generic >/dev/null 2>&1; then
     apt-get update
@@ -35,4 +51,4 @@ fi
 shopt -s nullglob
 uio=("$device"/uio/uio*)
 [[ ${#uio[@]} == 1 ]] || { echo 'Expected one UIO interrupt observer.' >&2; exit 1; }
-exec /tmp/doorbell-check "$device" "/dev/${uio[0]##*/}" "$1"
+exec /tmp/doorbell-check "$device" "/dev/${uio[0]##*/}" "$1" "/tmp/doorbell-ready-$index"

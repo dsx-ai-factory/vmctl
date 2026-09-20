@@ -105,6 +105,9 @@ func (s Service) Ensure(ctx context.Context, stack, name, source string) (_ doma
 }
 
 func preparePorts(d *domain.VirtualDevice) error {
+	if len(d.Descriptor.Ports) < 2 || len(d.Descriptor.Ports) > 3 {
+		return failure("device requires two or three ports", nil)
+	}
 	configs := make([]transport.Config, len(d.Descriptor.Ports))
 	for i, port := range d.Descriptor.Ports {
 		config, err := identity(port)
@@ -114,10 +117,13 @@ func preparePorts(d *domain.VirtualDevice) error {
 		configs[i] = config
 	}
 	for i := range configs {
-		other := configs[1-i]
-		configs[i].PeerID, configs[i].PeerCertificate = other.BindingID, other.Certificate
-		// Abstract Unix sockets disappear when QEMU exits, including after a crash.
-		configs[i].Network, configs[i].Address, configs[i].Server = "unix", "@vmctl-device-"+d.ID, i == 0
+		if len(configs) == 2 {
+			other := configs[1-i]
+			configs[i].PeerID, configs[i].PeerCertificate = other.BindingID, other.Certificate
+			// Abstract Unix sockets disappear when QEMU exits, including after a crash.
+			configs[i].Network, configs[i].Address, configs[i].Server = "unix", "@vmctl-device-"+d.ID, i == 0
+		}
+		// Three-port membership is derived from the persisted local identities.
 		d.Ports = append(d.Ports, domain.DevicePort{Name: configs[i].Port, BindingID: configs[i].BindingID, Policy: configs[i]})
 	}
 	return nil

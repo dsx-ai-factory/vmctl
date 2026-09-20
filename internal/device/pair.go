@@ -105,6 +105,9 @@ func (s Service) port(ctx context.Context, target string) (domain.VirtualDevice,
 	if err != nil {
 		return d, domain.DevicePort{}, err
 	}
+	if len(d.Descriptor.Ports) != 2 {
+		return d, domain.DevicePort{}, failure("cross-catalog device pairing requires a two-port device", nil)
+	}
 	for _, p := range d.Ports {
 		if p.Name == port {
 			return d, p, nil
