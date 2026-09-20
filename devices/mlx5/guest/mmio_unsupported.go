@@ -13,6 +13,8 @@ func unsupportedBAR() error {
 	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "Device control BAR access requires Linux and a cgo build"}
 }
 
+func OpenSnapshotBAR(string) (*BAR, error) { return nil, unsupportedBAR() }
+
 func OpenBAR(string) (*BAR, error)       { return nil, unsupportedBAR() }
 func (*BAR) Read(uint64) (uint64, error) { return 0, unsupportedBAR() }
 func (*BAR) Write(uint64, uint64) error  { return unsupportedBAR() }

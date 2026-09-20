@@ -7,7 +7,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
-	"path/filepath"
+	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/testfs"
 	"testing"
 	"time"
 
@@ -98,12 +98,12 @@ type rig struct {
 	backend   *Backend
 	mailboxes map[string]*control.Mailbox
 	peers     map[device.PeerID]*endpoint
-	path      string
+	path      device.FileSystem
 }
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	r := &rig{path: filepath.Join(t.TempDir(), "state.db"), mailboxes: map[string]*control.Mailbox{}, peers: map[device.PeerID]*endpoint{}}
+	r := &rig{path: testfs.New(t), mailboxes: map[string]*control.Mailbox{}, peers: map[device.PeerID]*endpoint{}}
 	if err := control.Initialize(t.Context(), r.path, control.ZeroTrust); err != nil {
 		t.Fatal(err)
 	}

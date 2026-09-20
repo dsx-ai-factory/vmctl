@@ -10,6 +10,8 @@ import (
 	"os"
 
 	"github.com/nvidia-dev/vmctl/devices/mlx5/control"
+	"github.com/nvidia-dev/vmctl/devices/mlx5/firmware"
+	"github.com/nvidia-dev/vmctl/devices/mlx5/management"
 	"github.com/nvidia-dev/vmctl/devices/mlx5/model"
 	"github.com/nvidia-dev/vmctl/devices/mlx5/packet"
 	"github.com/nvidia-dev/vmctl/pkg/device"
@@ -24,27 +26,44 @@ func SetupHost(s *native.Setup) error {
 
 // Setup declares a standalone client or server attachment. Clients retain the
 // mlx5 BAR0 contract and add a separate control BAR1; the server has only the
-// custom control BAR0 and packet BAR1. Attachment names are authenticated transport roles.
+// configuration snapshot BAR0, packet BAR1 and reserved BAR2. Attachment names
+// are authenticated transport roles.
 func Setup(s *native.Setup) error {
 	if s.Port() == "host" || s.Port() == "dpu" {
 		return setupClient(s, true)
 	}
+	if err := s.UseFilesystem(); err != nil {
+		return err
+	}
 	router := packet.NewRouter(s.Peers())
-	mailbox, err := control.NewMailbox(s.Port(), router.Control())
-	if err != nil {
+	authority := &firmware.Authority{}
+	if err := s.OnAttach(func() error {
+		filesystem, err := s.VMD().FS()
+		if err != nil {
+			return err
+		}
+		return authority.Start(filesystem, router)
+	}); err != nil {
 		return err
 	}
-	if err := s.PCI(device.PCIIdentity{VendorID: 0x1234, DeviceID: 0x11f2, ClassID: 0x0880, Revision: 1}); err != nil {
+	if err := s.OnClose(authority.Close); err != nil {
 		return err
 	}
-	if err := s.BAR(control.BARSize, mailbox.Read, mailbox.Write); err != nil {
+	if err := s.PCI(device.PCIIdentity{VendorID: 0x1234, DeviceID: 0x11f2, ClassID: 0x0880, Revision: 2}); err != nil {
+		return err
+	}
+	if err := s.BAR(control.BARSize, authority.Read, nil); err != nil {
 		return err
 	}
 	packets := packet.NewBAR(router.Packets())
 	if err := s.BAR(packet.BARSize, packets.Read, packets.Write); err != nil {
 		return err
 	}
-	if err := s.OnReset(func() { mailbox.Reset(); packets.Reset(); router.Reset() }); err != nil {
+	// Keep the reserved management BAR geometry; state authority is in-device.
+	if err := s.BAR(management.BARSize, func(uint64, uint32) uint64 { return 0 }, nil); err != nil {
+		return err
+	}
+	if err := s.OnReset(func() { packets.Reset(); router.Reset() }); err != nil {
 		return err
 	}
 	return s.Attach()
@@ -78,11 +97,28 @@ func setupClient(s *native.Setup, withControl bool) error {
 	reset := m.Reset
 	if withControl {
 		router := packet.NewRouter(s.Peers())
+		configuration := firmware.NewClient(router.Configuration(), s.Port() == "host")
+		if err := s.OnReady(func() bool {
+			c, ready := configuration.Poll()
+			if ready && s.Port() == "host" {
+				m.SetVFLimit(c.Effective.Functions())
+			}
+			return ready
+		}); err != nil {
+			return err
+		}
 		mailbox, err := control.NewMailbox(s.Port(), router.Control())
 		if err != nil {
 			return err
 		}
 		if err := s.BAR(control.BARSize, mailbox.Read, mailbox.Write); err != nil {
+			return err
+		}
+		gateway := management.NewGateway(router.Management())
+		if os.Getenv("VM_MLX5_TRACE") == "1" {
+			gateway.Trace = func(b []byte) { log.Printf("mlx5 management request=%x", b[:min(len(b), 320)]) }
+		}
+		if err := s.PCIVendorCapability(24, gateway.Read, gateway.Write); err != nil {
 			return err
 		}
 		functions := packet.NewFunctions(router.Packets())
@@ -94,7 +130,14 @@ func setupClient(s *native.Setup, withControl bool) error {
 		if s.Port() == "dpu" {
 			m.SetMAC([6]byte{2, 0, 0, 0, 0, 2})
 		}
-		reset = func() { m.Reset(); mailbox.Reset(); functions.Reset(); router.Reset() }
+		reset = func() {
+			m.Reset()
+			mailbox.Reset()
+			gateway.Reset()
+			functions.Reset()
+			router.Reset()
+			configuration.Reset()
+		}
 		if s.Port() == "host" {
 			if err := m.DeclareVFs(model.MaxVFs); err != nil {
 				return err
@@ -138,6 +181,15 @@ func setupClient(s *native.Setup, withControl bool) error {
 					return err
 				}
 				return vf.Attach()
+			}); err != nil {
+				return err
+			}
+			if err := s.VFCapacity(func() uint16 {
+				c, ready := configuration.Poll()
+				if !ready {
+					return 0
+				}
+				return c.Effective.Functions()
 			}); err != nil {
 				return err
 			}

@@ -78,13 +78,20 @@ func TestStandaloneControlAttachmentABI(t *testing.T) {
 	}
 	if len(descriptor.Ports) != 3 || len(descriptor.Ports["host"].BARs) != 2 || !descriptor.Ports["host"].DMA ||
 		len(descriptor.Ports["dpu"].BARs) != 2 || !descriptor.Ports["dpu"].DMA ||
-		len(descriptor.Ports["server"].BARs) != 2 || descriptor.Ports["server"].DMA || descriptor.Ports["server"].PCI.DeviceID != 0x11f2 {
+		len(descriptor.Ports["server"].BARs) != 3 || descriptor.Ports["server"].DMA || descriptor.Ports["server"].PCI.DeviceID != 0x11f2 {
 		t.Fatalf("control declaration: %s", data)
 	}
 	args := []string{library}
 	for _, port := range []string{"host", "dpu", "server"} {
 		endpoint := descriptor.Ports[port]
-		launch, err := json.Marshal(devicecore.Configuration{Configuration: transport.Configuration{Port: port}, Interface: &endpoint})
+		stateDirectory := ""
+		if descriptor.Filesystem {
+			stateDirectory = t.TempDir()
+			if err := os.Chmod(stateDirectory, 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		launch, err := json.Marshal(devicecore.Configuration{Configuration: transport.Configuration{Port: port}, Interface: &endpoint, Filesystem: stateDirectory})
 		if err != nil {
 			t.Fatal(err)
 		}

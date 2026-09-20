@@ -22,9 +22,12 @@ enable_function() {
     fi
 }
 
-command=${1:?expected install, client, or enable-server}
+command=${1:?expected install, client, find-client, or enable-server}
 shift
 case "$command" in
+    find-client)
+        find_function 0x15b3 0xa2d6
+        ;;
     client)
         client=$(find_function 0x15b3 0xa2d6)
         enable_function "$client"
@@ -59,19 +62,18 @@ case "$command" in
         printf 'dpu server: %s (1234:11f2, control BAR0)\n' "$server"
         install -m 0755 /tmp/mlx5-backend /usr/local/bin/mlx5-backend
         install -m 0644 /tmp/mlx5-backend@.service /etc/systemd/system/mlx5-backend@.service
-        install -d -m 0700 /var/lib/mlx5-backend/nic /etc/mlx5-backend
-        printf 'MLX5_SERVER_BAR=%s/resource0\nMLX5_PACKET_BAR=%s/resource1\n' "$server" "$server" > /etc/mlx5-backend/nic.conf
+        install -d -m 0700 /etc/mlx5-backend
+        printf 'MLX5_SERVER_BAR=%s/resource0\nMLX5_PACKET_BAR=%s/resource1\nMLX5_MANAGEMENT_BAR=%s/resource2\n' "$server" "$server" "$server" > /etc/mlx5-backend/nic.conf
         install -d /etc/systemd/system/mlx5-backend@nic.service.d
         cat > /etc/systemd/system/mlx5-backend@nic.service.d/standalone.conf <<'UNIT'
 [Service]
 ExecStartPre=/usr/local/libexec/mlx5-standalone enable-server ${MLX5_SERVER_BAR}
 ExecStart=
-ExecStart=/usr/local/bin/mlx5-backend serve --state /var/lib/mlx5-backend/nic/firmware.db --bar ${MLX5_SERVER_BAR} --packet-bar ${MLX5_PACKET_BAR}
+ExecStart=/usr/local/bin/mlx5-backend agent --bar ${MLX5_SERVER_BAR} --packet-bar ${MLX5_PACKET_BAR} --networking linux
 UNIT
-        mlx5-backend init --state /var/lib/mlx5-backend/nic/firmware.db --mode zero-trust
         systemctl daemon-reload
         systemctl enable --now mlx5-backend@nic.service
         systemctl is-active mlx5-backend@nic.service
         ;;
-    *) echo 'Expected install, client, or enable-server.' >&2; exit 2 ;;
+    *) echo 'Expected install, client, find-client, or enable-server.' >&2; exit 2 ;;
 esac

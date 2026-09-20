@@ -14,12 +14,19 @@ func (m *Model) DeclareVFs(count uint16) error {
 	if count == 0 || count > MaxVFs || m.parent != nil || m.enabled || m.vfCount != 0 {
 		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "mlx5 PF requires one declaration of one or two VFs before initialization"}
 	}
-	m.vfCount = count
+	m.vfCount, m.vfLimit = count, count
 	return nil
 }
 
+// SetVFLimit is used only before the PF is enabled, after reset configuration resolves.
+func (m *Model) SetVFLimit(count uint16) {
+	if !m.enabled {
+		m.vfLimit = min(count, m.vfCount)
+	}
+}
+
 func (m *Model) NewVF(index uint16, memory device.Memory) (*Model, error) {
-	if index >= m.vfCount || !m.vfEnabled[index] || m.vfs[index] != nil {
+	if index >= m.vfLimit || !m.vfEnabled[index] || m.vfs[index] != nil {
 		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "mlx5 VF must be enabled by its PF and not already attached"}
 	}
 	vf, err := New(memory)
@@ -40,7 +47,7 @@ func (m *Model) Close() {
 }
 
 func (m *Model) setVFEnabled(function uint16, enabled bool, out []byte) {
-	if m.parent != nil || function > m.vfCount || function == 0 {
+	if m.parent != nil || function > m.vfLimit || function == 0 {
 		out[0] = 3
 		return
 	}

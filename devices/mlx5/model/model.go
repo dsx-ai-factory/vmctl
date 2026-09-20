@@ -28,6 +28,7 @@ const (
 type Model struct {
 	function  uint16
 	parent    *Model
+	vfLimit   uint16
 	vfCount   uint16
 	vfEnabled [2]bool
 	vfs       [2]*Model

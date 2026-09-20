@@ -6,13 +6,15 @@ SPDX-License-Identifier: Apache-2.0
 # Standalone firmware control
 
 The standalone control path has no dependency on the DPF example. It provides
-one persistent privilege mode, generation-checked updates, and a DPU backend
-that serves authenticated client attachments through a custom PCI control BAR.
+persistent privilege and NVConfig state, generation-checked updates, and a
+device worker that serves authenticated client attachments. The DPU OS service
+queries committed configuration and derives its networking from effective state.
 The NIC packet path is described in [README.md](README.md).
 
 `mlx5.Setup` declares the `host`, `dpu`, and `server` roles. Host and DPU clients
 have the existing mlx5 firmware BAR0 plus a control BAR1. The server has a
-separate `1234:11f2` PCI function with control BAR0 and a separate packet BAR1; it does not bind mlx5.
+separate `1234:11f2` PCI function with snapshot BAR0, packet BAR1, and reserved
+BAR2; it does not bind mlx5. Client PFs expose a PCI vendor capability for MFT.
 The server obtains caller identity from the framework's peer membership.
 Client request bytes contain no caller identity or privilege flag.
 
@@ -24,25 +26,43 @@ authenticated local peer connections. The production entrypoint is
 
 ## State and process lifecycle
 
-`mlx5-backend init` explicitly creates an owner-only SQLite database. Startup
-with `serve` refuses missing or corrupt state and never initializes a default
-mode. Initialization refuses to overwrite an existing database. The parent
-directory must already exist; keep it private to the backend administrator.
+The server attachment declares `Setup.UseFilesystem()` and obtains `VMD.FS()`
+in `OnAttach`. Its worker reads and writes `firmware.json` through that capability;
+it never obtains a host path or file descriptor. The framework provides the
+logical device's namespace outside VM disks and immutable packages. Authenticated
+membership gives the logical device one server port, which owns all writes.
+New devices initialize once in zero-trust mode. Missing previously initialized
+or corrupt state fails closed. Metadata generation never starts the worker.
 
 `trusted-host` allows both client roles to change mode. In `zero-trust`, only
-the DPU client may change it. Both clients may query. Each accepted mode write
-increments the generation, and permission plus expected-generation checks are
-part of the same database update. SQLite uses full synchronous commits before
-the backend queues a successful response. An I/O failure terminates the backend
-and is rendered at its process boundary; it cannot become a successful ACK.
+the DPU client may change it. Both clients may query. Accepted mode changes
+increment generation immediately. Saved NVConfig updates and effective PCI
+activation also advance generation. Permission checks, writes and generation
+updates are serialized in the server. Each accepted change writes a complete
+snapshot, syncs it, atomically renames it, and syncs the containing directory
+before replying. Any persistence failure stops the authority; it cannot become
+an ACK. Storage IO runs outside frontend callbacks. Snapshots are limited to
+1 MiB, including durable reset tokens; reaching that bound is a terminal error.
 
-This custom protocol changes mode immediately. It does not implement vendor
-NVConfig, pending/next-boot values, or every BlueField privilege restriction.
-Future privileged firmware operations must consult this authority too. The
-mode database belongs to the logical device and must be retained across backend
-restarts. Client-function reset clears only local registers and pending command
-state. Reinstalling or deleting the DPU disk requires explicitly retaining or
-restoring its firmware database; no external device-state export exists yet.
+`NUM_OF_VFS` and `SRIOV_EN` are saved immediately, then activated at host function
+reset during VM restart. The authenticated host model supplies a durable reset
+token; retrying that token cannot activate a later write. PCI enumeration waits
+for the effective configuration, then exposes zero, one or two VFs of capacity.
+The DPU agent observes generation and recreates only the effective TAPs. Internal
+CPU mode is stored but does not change CPU topology.
+
+The DPU systemd service owns no firmware database. Its absence stops packet
+processing, while firmware commands continue through the running server model.
+Core device storage survives removal of a VM binding. The current CLI refuses
+`vm rm` for a stack-owned VM, so a stack-aware replacement operation is still
+required to verify complete DPU OS replacement through the public workflow. `vm stack down` explicitly removes
+the logical device and deletes its state. Do not use stack teardown for an OS-only
+replacement.
+
+The former guest-database `init` and `serve` commands have been removed. The
+prototype SQLite format has no automatic migration to the new device snapshot.
+An existing `firmware.db` prevents factory initialization; it is never replaced
+silently. Deploy this revision with a fresh logical device.
 
 ## Guest commands
 
@@ -56,18 +76,23 @@ Enable the server PCI function through its sysfs `enable` file before mapping
 it. Select its actual resource path below; BDFs depend on the guest topology.
 
 ```sh
-mkdir -p /var/lib/mlx5-backend/nic
-chmod 0700 /var/lib/mlx5-backend/nic
-mlx5-backend init --state /var/lib/mlx5-backend/nic/firmware.db --mode zero-trust
-mlx5-backend serve --state /var/lib/mlx5-backend/nic/firmware.db \
-  --bar /sys/bus/pci/devices/0000:01:00.0/resource0
+mlx5-backend agent --bar /sys/bus/pci/devices/0000:02:00.0/resource0 \
+  --packet-bar /sys/bus/pci/devices/0000:02:00.0/resource1 --networking linux
+mlx5-backend query --bar /sys/bus/pci/devices/0000:02:00.0/resource0
 ```
 
-The optional [systemd unit](guest/mlx5-backend@.service) runs one backend per
-device instance. Install the backend under `/usr/local/bin`, install the unit,
-and set `MLX5_SERVER_BAR` in `/etc/mlx5-backend/nic.conf`. Initialize its database
-explicitly before starting `mlx5-backend@nic.service`. The unit does not choose
-an initial mode or reset persisted state.
+The [systemd unit](guest/mlx5-backend@.service) runs the agent. Install the binary
+under `/usr/local/bin` and set `MLX5_SERVER_BAR` and `MLX5_PACKET_BAR` in
+`/etc/mlx5-backend/nic.conf`. No initialization command is needed in the guest.
+The standalone installer enables the server function before every service start.
+Linux bridges are `br-mlx5` for the host PF and `br-mlx5-1`/`br-mlx5-2` for VFs.
+The OS supplies uplinks and IP addressing. Select `--networking ovs` to use OVS
+bridges, or `none` when another service owns membership.
+
+Snapshot readers can share BAR0 with the agent. They compare generation before
+and after reading to reject a mixed snapshot. Missing firmware is retried;
+invalid configuration or a failed authority is terminal. The agent does not
+forward from guessed or stale defaults while configuration is unavailable.
 
 On an enabled client function, query before changing configuration:
 
@@ -91,7 +116,7 @@ an applied response while its outgoing queue is full, without applying the
 mutation again. Reconnect/crash recovery provides current-state queries, not
 durable replay of historical response IDs.
 
-## Control BAR version 1
+## Client control BAR version 1 (and legacy server mailbox)
 
 Registers and 32-byte messages are little-endian. Register accesses use aligned
 64-bit reads/writes; input/output buffers additionally accept aligned 1/2/4-byte
@@ -116,10 +141,30 @@ zero mode/generation. Mode is trusted-host=1 or zero-trust=2. Response status is
 OK=0, denied=1, conflict=2, invalid=3, unavailable=4. Source and destination
 identity are carried by the framework, outside guest messages.
 
-## Remaining NIC work
+## Vendor management compatibility
 
-The stock-driver probe still stops at unimplemented `ACCESS_REG`; this control
-increment does not add MSI-X, SR-IOV, packet queues, OVS configuration, or packet
-forwarding. The server daemon currently applies only privilege mode. Real
-PF/VF traffic through the DPU is tested by the standalone packet workflow;
-see the [verification record](README.md) for the forwarding proof.
+Stock-driver initialization, MSI-X, SR-IOV, and PF/VF packet forwarding are
+implemented and tested by the [standalone workflow](standalone/README.md).
+Official MFT tools use a separate PCI VSC/ICMD interface that reaches the same
+device worker through authenticated peers. Their privilege TLV reads and writes
+the existing mode row, so both interfaces observe one mode and generation.
+The [MFT workflow](standalone/MFT.md) documents the implemented register subset,
+permissions, persistence checks, and supported host-restart activation and remaining limitations.
+
+## Server snapshot BAR revision 2
+
+The server's current BAR0 is read-only. All fields use aligned little-endian
+64-bit accesses. Reading generation latches an immutable snapshot. Readers
+must read generation again after the remaining fields and retry if it changed.
+
+| Offset | Meaning |
+|---|---|
+| `0x00` | Signature `0x3147464335584c4d` |
+| `0x08` | Initializing=0, ready=1, failed=2 |
+| `0x10` | Committed configuration generation |
+| `0x18` | Trusted-host=1, zero-trust=2 |
+| `0x20` | Saved PCI settings: VF count in bits 0–15, SR-IOV enable in bit 32 |
+| `0x28` | Effective PCI settings with the same encoding |
+
+BAR1 retains the packet interface; BAR2 is reserved and inert. Guests cannot
+write a fabricated firmware response through either the snapshot or reserved BAR.

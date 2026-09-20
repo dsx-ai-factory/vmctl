@@ -65,12 +65,13 @@ func writeWire(registers Registers, offset uint64, data [control.WireSize]byte) 
 // Backend retains an applied response while an output queue is full. Retrying
 // transport must not apply a persistent mode change a second time.
 type Backend struct {
-	store     *control.Store
-	registers Registers
-	pending   bool
-	request   control.Request
-	role      control.Role
-	response  control.Response
+	Management *ManagementBackend
+	store      *control.Store
+	registers  Registers
+	pending    bool
+	request    control.Request
+	role       control.Role
+	response   control.Response
 }
 
 func NewBackend(store *control.Store, registers Registers) (*Backend, error) {
@@ -84,6 +85,11 @@ func NewBackend(store *control.Store, registers Registers) (*Backend, error) {
 }
 
 func (b *Backend) Step(ctx context.Context) error {
+	if b.Management != nil {
+		if err := b.Management.Step(ctx); err != nil {
+			return err
+		}
+	}
 	state, err := b.registers.Read(control.State)
 	if err != nil {
 		return err

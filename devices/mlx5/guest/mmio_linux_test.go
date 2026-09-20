@@ -65,3 +65,30 @@ func TestMMIOMappingByteOrderAndExclusiveAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSnapshotReadersShareMappingAndRejectWrites(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "resource0")
+	if err := os.WriteFile(path, make([]byte, control.BARSize), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		reader, err := OpenSnapshotBAR(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := reader.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		if err := reader.Write(0, 1); err == nil || err.Error() != "Device snapshot BAR is read only" {
+			t.Fatalf("write: %v", err)
+		}
+	}
+	if bar, err := OpenBAR(path); err == nil {
+		if err := bar.Close(); err != nil {
+			t.Fatal(err)
+		}
+		t.Fatal("writer bypassed readers")
+	}
+}

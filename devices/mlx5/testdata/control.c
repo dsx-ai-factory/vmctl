@@ -39,6 +39,11 @@ int main(int argc, char **argv)
         uint64_t handle = VMDeviceOpenDMA(argv[2+i], dma, 0, message, sizeof(message));
         if (!handle) { fprintf(stderr, "%s\n", message); return 3; }
         handles[i] = handle;
+        if (i == 2) {
+            if (VMDeviceRead(handle, 0, 0, 8) != UINT64_C(0x3147464335584c4d)) { return 9; }
+            VMDeviceWrite(handle, 0, 0x18, 1, 8);
+            continue;
+        }
         if (VMDeviceRead(handle, region, 0, 8) != UINT64_C(0x000000014d4c5835) ||
             VMDeviceRead(handle, region, 0x28, 8) != role) { return 4; }
         VMDeviceWrite(handle, region, 0x28, 2, 8);
@@ -52,8 +57,7 @@ int main(int argc, char **argv)
     /* All three instances coexist in one library, with separate registers. */
     VMDeviceReset(handles[0]);
     if (VMDeviceRead(handles[0], 1, 8, 8) != 0 ||
-        VMDeviceRead(handles[1], 1, 8, 8) != 3 ||
-        VMDeviceRead(handles[2], 0, 8, 8) != 0) { return 8; }
+        VMDeviceRead(handles[1], 1, 8, 8) != 3) { return 8; }
     for (unsigned i = 0; i < 3; i++) {
         VMDeviceReset(handles[i]);
         VMDeviceClose(handles[i]);

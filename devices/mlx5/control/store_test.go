@@ -5,17 +5,19 @@ package control
 
 import (
 	"errors"
+	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/testfs"
+	"github.com/nvidia-dev/vmctl/pkg/device"
+	"io/fs"
 	"os"
-	"path/filepath"
 	"sync"
 	"testing"
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 )
 
-func openTestStore(t *testing.T, mode Mode) (*Store, string) {
+func openTestStore(t *testing.T, mode Mode) (*Store, device.FileSystem) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "firmware.db")
+	path := testfs.New(t)
 	if err := Initialize(t.Context(), path, mode); err != nil {
 		t.Fatal(err)
 	}
@@ -81,19 +83,10 @@ func TestModeAuthorityAndPersistence(t *testing.T) {
 }
 
 func TestConcurrentModeUpdatesHaveOneWinner(t *testing.T) {
-	s, path := openTestStore(t, TrustedHost)
-	other, err := Open(t.Context(), path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if err := other.Close(); err != nil {
-			t.Error(err)
-		}
-	}()
+	s, _ := openTestStore(t, TrustedHost)
 	var wg sync.WaitGroup
 	results := make(chan Response, 2)
-	for _, store := range []*Store{s, other} {
+	for _, store := range []*Store{s, s} {
 		wg.Go(func() {
 			r, err := store.Handle(t.Context(), DPU, Request{Operation: SetMode, ID: 1, Mode: ZeroTrust, Generation: 1})
 			if err != nil {
@@ -115,14 +108,14 @@ func TestConcurrentModeUpdatesHaveOneWinner(t *testing.T) {
 }
 
 func TestStateFailuresDoNotInitializeOrAcknowledge(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "missing.db")
+	path := testfs.New(t)
 	if _, err := Open(t.Context(), path); err == nil {
 		t.Fatal("missing state was initialized")
 	}
-	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+	if _, err := fs.Stat(path, StateFile); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("missing state created: %v", err)
 	}
-	if err := os.WriteFile(path, []byte("broken firmware state"), 0600); err != nil {
+	if err := writeTestState(path, []byte("broken firmware state")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Open(t.Context(), path); err == nil {
@@ -138,7 +131,7 @@ func TestStateFailuresDoNotInitializeOrAcknowledge(t *testing.T) {
 }
 
 func TestModeDiagnostics(t *testing.T) {
-	err := Initialize(t.Context(), filepath.Join(t.TempDir(), "state"), 0)
+	err := Initialize(t.Context(), testfs.New(t), 0)
 	const expected = "Device initialization requires trusted-host or zero-trust mode"
 	if err == nil || err.Error() != expected || diagnostic.Primary(err).Code != diagnostic.CodeInvalidInput {
 		t.Fatalf("diagnostic: %v", err)
@@ -147,4 +140,13 @@ func TestModeDiagnostics(t *testing.T) {
 	if err == nil || err.Error() != "Device control mailbox requires a host, dpu, or server port and peer membership" {
 		t.Fatalf("mailbox diagnostic: %v", err)
 	}
+}
+
+func writeTestState(filesystem device.FileSystem, data []byte) error {
+	file, err := filesystem.OpenFile(StateFile, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	_, writeErr := file.Write(data)
+	return errors.Join(writeErr, file.Close())
 }

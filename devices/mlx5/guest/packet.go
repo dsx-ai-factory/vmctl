@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/devices/mlx5/control"
 	"github.com/nvidia-dev/vmctl/devices/mlx5/packet"
 	"github.com/nvidia-dev/vmctl/pkg/device"
 )
@@ -21,6 +22,7 @@ type PacketPort interface {
 }
 
 type PacketBackend struct {
+	open        func(role, function uint16) (PacketPort, error)
 	registers   Registers
 	ports       map[uint64]PacketPort
 	pending     []byte
@@ -29,6 +31,12 @@ type PacketBackend struct {
 }
 
 func NewPacketBackend(registers Registers, open func(role, function uint16) (PacketPort, error)) (*PacketBackend, error) {
+	return newPacketBackend(registers, open, 0)
+}
+func NewConfiguredPacketBackend(registers Registers, c control.Configuration, open func(role, function uint16) (PacketPort, error)) (*PacketBackend, error) {
+	return newPacketBackend(registers, open, c.Effective.Functions()+1)
+}
+func newPacketBackend(registers Registers, open func(role, function uint16) (PacketPort, error), hostFunctions uint16) (*PacketBackend, error) {
 	id, err := registers.Read(packet.Identity)
 	if err != nil {
 		return nil, err
@@ -43,7 +51,13 @@ func NewPacketBackend(registers Registers, open func(role, function uint16) (Pac
 	if counts>>32 != 0 || counts&0xffff == 0 || counts&0xffff > 64 || counts>>16 == 0 || counts>>16 > 64 {
 		return nil, failure("Device packet function counts are invalid", nil)
 	}
-	b := &PacketBackend{registers: registers, ports: make(map[uint64]PacketPort)}
+	if hostFunctions != 0 {
+		if uint64(hostFunctions) > counts&0xffff {
+			return nil, failure("Device configuration exceeds packet capacity", nil)
+		}
+		counts = counts & ^uint64(0xffff) | uint64(hostFunctions)
+	}
+	b := &PacketBackend{registers: registers, ports: make(map[uint64]PacketPort), open: open}
 	for role := uint16(1); role <= 2; role++ {
 		count := uint16((counts >> ((role - 1) * 16)) & 0xffff)
 		for function := uint16(0); function < count; function++ {
@@ -170,4 +184,42 @@ func (b *PacketBackend) Run(ctx context.Context, control *Backend) error {
 		case <-ticker.C:
 		}
 	}
+}
+
+// SetHostFunctions creates/removes only TAPs implemented by effective firmware
+// settings. Closing a TAP also drops queued frames addressed to that function.
+func (b *PacketBackend) SetHostFunctions(count uint16) error {
+	if count < 1 || count > 3 {
+		return failure("Device host function count is invalid", nil)
+	}
+	for fn := uint16(0); fn < 3; fn++ {
+		id := uint64(1)<<16 | uint64(fn)
+		if fn >= count {
+			if port := b.ports[id]; port != nil {
+				if err := port.Close(); err != nil {
+					return err
+				}
+				delete(b.ports, id)
+			}
+			if b.destination == id {
+				b.pending = nil
+			}
+		} else if b.ports[id] == nil {
+			port, err := b.open(1, fn)
+			if err != nil {
+				return err
+			}
+			b.ports[id] = port
+		}
+	}
+	b.order = nil
+	for role := uint64(1); role <= 2; role++ {
+		for fn := uint64(0); fn < 64; fn++ {
+			id := role<<16 | fn
+			if b.ports[id] != nil {
+				b.order = append(b.order, id)
+			}
+		}
+	}
+	return nil
 }

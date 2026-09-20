@@ -4,6 +4,7 @@
 
 set -euo pipefail
 readonly fixture=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+readonly stack=${MLX5_STACK:-"$fixture/vm.yaml"}
 readonly control=${1:?usage: test.sh /path/to/mlx5-control /path/to/mlx5-backend}
 readonly backend=${2:?usage: test.sh /path/to/mlx5-control /path/to/mlx5-backend}
 [[ -x $control && -x $backend ]]
@@ -13,7 +14,7 @@ command -v python3 >/dev/null
 cleanup() {
     local status=$?
     trap - EXIT
-    if ! vm stack down --force -f "$fixture/vm.yaml"; then
+    if ! vm stack down --force -f "$stack"; then
         echo 'Standalone stack cleanup failed.' >&2
         status=1
     fi
@@ -62,7 +63,7 @@ wait_client() {
     done
 }
 
-vm stack up -f "$fixture/vm.yaml"
+vm stack up -f "$stack"
 for machine in mlx5-host mlx5-dpu; do
     vm cp "$control" "$machine:/tmp/mlx5-control"
     vm cp "$fixture/guest.sh" "$machine:/tmp/mlx5-standalone"
@@ -88,9 +89,9 @@ vm shell mlx5-dpu -- sudo systemctl restart mlx5-backend@nic.service
 assert_state mlx5-host zero-trust 3 query
 assert_state mlx5-dpu zero-trust 3 query
 
-# Backend absence must time out, then permit fresh queries after recovery.
+# The OS service does not own firmware; controls work while it is stopped.
 vm shell mlx5-dpu -- sudo systemctl stop mlx5-backend@nic.service
-assert_rejected mlx5-host 'Device control request did not complete' query --timeout 250ms
+assert_state mlx5-host zero-trust 3 query
 vm shell mlx5-dpu -- sudo systemctl start mlx5-backend@nic.service
 wait_client mlx5-host
 assert_state mlx5-host zero-trust 3 query
@@ -115,3 +116,7 @@ vm shell mlx5-dpu -- sudo journalctl -u mlx5-backend@nic.service --no-pager -n 3
 printf 'MLX5_TRIPLE_ATTACHMENT_PASSED\n'
 bash "$fixture/packet-test.sh"
 bash "$fixture/vf-test.sh"
+
+if [[ ${MLX5_TEST_OVS:-0} == 1 ]]; then
+    bash "$fixture/ovs-test.sh"
+fi

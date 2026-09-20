@@ -37,16 +37,28 @@ import (
 // BAR maps a PCI sysfs resource file and holds an advisory exclusive lock for
 // cooperating control processes. Callers serialize access and own Close.
 type BAR struct {
-	data []byte
-	file *os.File
+	data     []byte
+	file     *os.File
+	readOnly bool
 }
 
-func OpenBAR(path string) (*BAR, error) {
-	f, err := os.OpenFile(path, os.O_RDWR|unix.O_SYNC, 0)
+func OpenBAR(path string) (*BAR, error) { return openBAR(path, false) }
+
+// OpenSnapshotBAR permits concurrent read-only observers. Snapshot readers
+// validate the generation before and after reading fields.
+func OpenSnapshotBAR(path string) (*BAR, error) { return openBAR(path, true) }
+func openBAR(path string, readOnly bool) (*BAR, error) {
+	access, claim, protection := os.O_RDWR|unix.O_SYNC, unix.LOCK_EX|unix.LOCK_NB, unix.PROT_READ|unix.PROT_WRITE
+	if readOnly {
+		access = os.O_RDONLY | unix.O_SYNC
+		claim = unix.LOCK_SH | unix.LOCK_NB
+		protection = unix.PROT_READ
+	}
+	f, err := os.OpenFile(path, access, 0)
 	if err != nil {
 		return nil, barError("Cannot open device control BAR", path, err)
 	}
-	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+	if err := unix.Flock(int(f.Fd()), claim); err != nil {
 		return nil, barError("Cannot exclusively claim device control BAR", path, errors.Join(err, f.Close()))
 	}
 	info, err := f.Stat()
@@ -56,11 +68,11 @@ func OpenBAR(path string) (*BAR, error) {
 	if info.Size() < control.BARSize {
 		return nil, barError("Device control BAR is smaller than 4096 bytes", path, f.Close())
 	}
-	data, err := unix.Mmap(int(f.Fd()), 0, control.BARSize, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
+	data, err := unix.Mmap(int(f.Fd()), 0, control.BARSize, protection, unix.MAP_SHARED)
 	if err != nil {
 		return nil, barError("Cannot map device control BAR", path, errors.Join(err, f.Close()))
 	}
-	return &BAR{data: data, file: f}, nil
+	return &BAR{data: data, file: f, readOnly: readOnly}, nil
 }
 
 func barError(summary, path string, cause error) error {
@@ -75,6 +87,9 @@ func (b *BAR) Read(offset uint64) (uint64, error) {
 }
 
 func (b *BAR) Write(offset, value uint64) error {
+	if b.readOnly {
+		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "Device snapshot BAR is read only"}
+	}
 	if offset%8 != 0 || len(b.data) != control.BARSize || offset > control.BARSize-8 {
 		return invalidBARAccess()
 	}

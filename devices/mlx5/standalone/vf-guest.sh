@@ -3,7 +3,9 @@
 # SPDX-License-Identifier: Apache-2.0
 
 set -euo pipefail
-readonly pf=$(readlink -f /sys/bus/pci/devices/0000:01:00.0)
+pf=$(/usr/local/libexec/mlx5-standalone find-client)
+pf=$(readlink -f "$pf")
+readonly pf
 case ${1:?expected enable, disable, host, or dpu} in
     enable)
         [[ $(cat "$pf/sriov_totalvfs") == 2 ]]
@@ -21,7 +23,8 @@ case ${1:?expected enable, disable, host, or dpu} in
             [[ $(cat "$vf/vendor") == 0x15b3 && $(cat "$vf/device") == 0x101e ]]
             printf 'MLX5_VF=%d PCI=%s DRIVER=mlx5_core\n' "$((index+1))" "${vf##*/}"
         done
-        lspci -nnk -s 01:
+        bdf=${pf##*/}
+        lspci -nnk -s "${bdf%:*}:"
         ;;
     disable)
         printf '0\n' > "$pf/sriov_numvfs"
@@ -50,7 +53,7 @@ case ${1:?expected enable, disable, host, or dpu} in
             [[ -d /sys/class/net/mlx5h$index ]]
             ip netns add "mlx5-peer$index"
             ip link add "mlx5-up$index" type veth peer name eth0 netns "mlx5-peer$index"
-            ip link add "br-mlx5-$index" type bridge
+            [[ -d /sys/class/net/br-mlx5-$index/bridge ]]
             ip link set "mlx5h$index" master "br-mlx5-$index"
             ip link set "mlx5-up$index" master "br-mlx5-$index"
             ip link set "mlx5h$index" up

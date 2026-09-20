@@ -7,9 +7,7 @@ Description=Standalone mlx5 device backend %i
 [Service]
 Type=simple
 EnvironmentFile=/etc/mlx5-backend/%i.conf
-StateDirectory=mlx5-backend/%i
-StateDirectoryMode=0700
-ExecStart=/usr/local/bin/mlx5-backend serve --state /var/lib/mlx5-backend/%i/firmware.db --bar ${MLX5_SERVER_BAR}
+ExecStart=/usr/local/bin/mlx5-backend agent --bar ${MLX5_SERVER_BAR} --packet-bar ${MLX5_PACKET_BAR} --networking linux
 Restart=on-failure
 RestartSec=2s
 

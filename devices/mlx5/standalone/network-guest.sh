@@ -8,7 +8,8 @@ case ${1:?expected host, dpu, or counters} in
         uname -r
         modinfo -F vermagic mlx5_core
         sha256sum "$(modinfo -F filename mlx5_core)"
-        functions=(/sys/bus/pci/devices/0000:01:00.0/net/*)
+        pf=$(/usr/local/libexec/mlx5-standalone find-client)
+        functions=("$pf"/net/*)
         [[ ${#functions[@]} == 1 && -d ${functions[0]} ]]
         interface=${functions[0]##*/}
         [[ $(basename "$(readlink -f "/sys/class/net/$interface/device/driver")") == mlx5_core ]]
@@ -22,7 +23,7 @@ case ${1:?expected host, dpu, or counters} in
         [[ -d /sys/class/net/mlx5h0 && -d /sys/class/net/mlx5d0 ]]
         ip netns add mlx5-peer
         ip link add mlx5-uplink type veth peer name eth0 netns mlx5-peer
-        ip link add br-mlx5 type bridge
+        [[ -d /sys/class/net/br-mlx5/bridge ]]
         ip link set mlx5h0 master br-mlx5
         ip link set mlx5-uplink master br-mlx5
         ip link set mlx5h0 up

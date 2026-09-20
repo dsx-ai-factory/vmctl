@@ -8,8 +8,10 @@ package packet
 import (
 	"bytes"
 	"encoding/binary"
+	"github.com/nvidia-dev/vmctl/devices/mlx5/management"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/pkg/device"
+	"sync"
 )
 
 const MaxFrame = 1522
@@ -17,24 +19,29 @@ const MaxFrame = 1522
 var magic = []byte{'M', 'L', 'X', '5', 'P', 'K', 'T', 1}
 
 type Router struct {
+	mu     sync.Mutex
 	peers  device.Peers
-	queues [2][]device.Message
+	queues [4][]device.Message
 }
 type channel struct {
 	router *Router
 	index  int
 }
 
-func NewRouter(peers device.Peers) *Router { return &Router{peers: peers} }
-func (r *Router) Control() device.Peers    { return channel{r, 0} }
-func (r *Router) Packets() device.Peers    { return channel{r, 1} }
-func (r *Router) Reset()                   { r.queues = [2][]device.Message{} }
-func (c channel) List() []device.PeerInfo  { return c.router.peers.List() }
+func NewRouter(peers device.Peers) *Router    { return &Router{peers: peers} }
+func (r *Router) Control() device.Peers       { return channel{r, 0} }
+func (r *Router) Packets() device.Peers       { return channel{r, 1} }
+func (r *Router) Management() device.Peers    { return channel{r, 2} }
+func (r *Router) Configuration() device.Peers { return channel{r, 3} }
+func (r *Router) Reset()                      { r.mu.Lock(); defer r.mu.Unlock(); r.queues = [4][]device.Message{} }
+func (c channel) List() []device.PeerInfo     { return c.router.peers.List() }
 func (c channel) TrySend(to device.PeerID, data []byte) device.SendResult {
 	return c.router.peers.TrySend(to, data)
 }
 func (c channel) TryReceive() (device.Message, bool) {
 	r := c.router
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	for range 64 {
 		if len(r.queues[c.index]) > 0 {
 			message := r.queues[c.index][0]
@@ -49,6 +56,10 @@ func (c channel) TryReceive() (device.Message, bool) {
 		index := 0
 		if len(message.Data) >= 8 && bytes.Equal(message.Data[:8], magic) {
 			index = 1
+		} else if len(message.Data) >= 8 && string(message.Data[:8]) == "MLX5CFG1" {
+			index = 3
+		} else if management.IsMessage(message.Data) {
+			index = 2
 		}
 		if len(r.queues[index]) < 128 {
 			r.queues[index] = append(r.queues[index], message)

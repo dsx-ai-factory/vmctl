@@ -14,16 +14,18 @@ disable/recreation checks.
 The production entrypoint, `cmd/mlx5-device`, declares one logical device with
 three attachments: a host client, a DPU client, and a DPU server. Run guest tests
 in the [standalone stack](standalone/README.md), independently of DPF. The
-[control protocol](CONTROL.md) keeps privilege mode in a DPU-owned SQLite
-database and authenticates attachment roles through vmctl membership.
+[control protocol](CONTROL.md) keeps privilege mode in a device-owned snapshot through `VMD.FS()`,
+outside VM disks, and authenticates attachment roles through vmctl membership.
 
 ## Device and packet path
 
 Clients expose `15b3:a2d6`, Ethernet class, a 1 MiB firmware BAR0, a 4 KiB control
 BAR1, and 32 MSI-X vectors in frontend-managed BAR5. The host declares two
 `15b3:101e` VFs. Each VF has independent command, memory-key, queue, interrupt,
-and DMA state. VF BAR1 has no PF management interface. The DPU server is a
-separate `1234:11f2` function with control BAR0 and packet BAR1.
+and DMA state. VF BAR1 has no PF management interface. Both client PFs also
+expose a 24-byte PCI vendor capability for MFT. The DPU server is a separate
+`1234:11f2` function with a read-only configuration BAR0, packet BAR1,
+and a reserved BAR2. The server model owns control and management requests.
 
 The model implements:
 
@@ -43,29 +45,58 @@ The model implements:
 The authenticated packet transport carries Ethernet frames tagged by function.
 The DPU service maps them to `mlx5h0` (host PF), `mlx5h1`/`mlx5h2` (host VFs),
 and `mlx5d0` (DPU client PF). These TAPs are nonpersistent and owned by the
-backend process. The DPU OS configures their addresses and Linux bridge or OVS
-membership. The service consumes packets arriving while a TAP is down as
+backend process. The DPU service restores their Linux bridge or OVS
+membership from effective device state; addresses and uplink policy belong to the OS. The service consumes packets arriving while a TAP is down as
 ordinary packet loss; errors on an active TAP remain terminal.
 
-`mlx5-backend serve --packet-bar RESOURCE1` enables this packet backend alongside
-its control BAR. The standalone workflow installs a systemd service override
-with both BAR paths. Restarting the service recreates its TAPs, so DPU networking
-policy must restore their configuration; persistent firmware mode survives.
+`mlx5-backend agent --bar RESOURCE0 --packet-bar RESOURCE1 --networking linux`
+queries firmware at startup and on generation changes. The systemd service has
+no database. Restarting it recreates the effective TAPs and their bridge
+membership. Use `--networking ovs` for OVS, or `none` for externally managed
+network membership. `mlx5-backend query --bar RESOURCE0` displays the same
+snapshot while the agent runs.
+
+Firmware uses the logical device's `VMD.FS()` namespace. Core tests
+verify retention after removing a VM attachment; the public stack CLI still
+needs a DPU-only replacement operation. Removing the logical device with stack
+teardown deletes its state. New devices initialize once in zero-trust mode. Missing previously
+initialized or corrupt state fails closed. Official management tools continue
+working while the DPU OS service is stopped, provided the server attachment runs.
 
 Unimplemented commands and offloads fail explicitly. This model does not yet
-provide RDMA, RShim, vendor NVConfig tools, hardware representor semantics, or
-complete hardware statistics. The custom privilege mode currently governs the
-custom control protocol. It does not claim to implement every BlueField access
-restriction. Firmware identity is `VMCTL_SOFTWARE`, not a released NVIDIA image.
+provide RDMA, RShim, hardware representor semantics, or complete hardware
+statistics. The [official MFT workflow](standalone/MFT.md) installs unchanged
+vendor binaries in both guests. The device implements their PCI VSC/ICMD path
+and the register/NVConfig subset for `mlxprivhost` mode and `mlxconfig`
+`INTERNAL_CPU_MODEL`, `NUM_OF_VFS`, and `SRIOV_EN`. Privilege uses the same
+authority as the custom control protocol. Individual BlueField restriction
+flags are rejected until their enforcement exists. Saved `NUM_OF_VFS` and `SRIOV_EN` take effect on host VM restart. The
+maximum remains two VFs; effective PCI capacity and DPU TAPs follow those settings. Firmware identity remains
+`VMCTL_SOFTWARE`.
 
 ## Verification
+
+The current revision uses the merged DMA, setup, filesystem, MSI-X, PCI vendor
+capability, and SR-IOV APIs. A fresh [standalone amd64 run](standalone/MFT.md#merged-framework-and-filesystem-verification-2026-09-20)
+passed official MFT state checks, PF/VF forwarding, isolation, VF recreation,
+and Linux bridge/OVS recovery after the `VMD.FS()` rebase. Native device race and
+ABI tests also passed on amd64 and Spark ARM64.
+
+The earlier prototype, after its ABI 2 rebase, the [amd64 standalone workflow](standalone/MFT.md#abi-2-rebase-verification-2026-09-20)
+also passed official MFT state checks, PF/VF forwarding and isolation, VF
+recreation, and Linux bridge/OVS recovery in a disposable nested-KVM VM.
 
 The byte layout reference is upstream Linux v6.12. Live acceptance uses Ubuntu
 26.04 Arm, kernel `7.0.0-30-generic`, KVM with host CPU passthrough, and the
 checkout's QEMU 9.2.4 frontend on Spark. Tests used an isolated daemon on Spark;
 the installed daemon was not replaced.
 
-On 2026-09-19, the complete checked-in standalone workflow passed from a fresh
+The [device-owned firmware verification](standalone/MFT.md#device-owned-firmware-verification-2026-09-19)
+adds official-tool reset activation, boot-time network reconciliation, and a
+separate OVS forwarding/service-recovery run. DPU OS replacement remains blocked
+by the stack CLI's ownership guard.
+
+The initial packet implementation was verified on 2026-09-19 from a fresh
 stack with exit status 0:
 
 - Both clients bound the stock `mlx5_core` driver and created netdevs. The host
@@ -102,6 +133,12 @@ module vermagic was `7.0.0-30-generic SMP preempt mod_unload modversions aarch64
 The workflow printed all four acceptance markers and removed both VMs.
 Follow-up VM, stack, and logical-device inventories were empty.
 
+The [initial official MFT acceptance](standalone/MFT.md#initial-mft-verification-2026-09-19) also
+passed with unchanged NVIDIA MFT `4.34.1-25`: shared privilege changes,
+device-side host denial, NVConfig persistence through backend and VM restarts,
+and the same PF/two-VF forwarding, isolation, and recreation tests. The custom
+control interface and official tools observed the same mode and generation.
+
 Host-safe tests exercise native C ABI loading, DMA errors, malformed command
 buffers, resource ownership, queue wrap/arming, packet integrity, bounded
 backpressure, function isolation and cleanup. A 20-second firmware-dispatch fuzz
@@ -113,7 +150,7 @@ go test ./devices/mlx5/... ./pkg/device/native ./internal/devicecore ./internal/
 go test -race ./devices/mlx5/... ./pkg/device/native
 ```
 
-The full Go suites in ordinary and recovery-instrumented builds, builder tests,
+For that initial implementation, the full Go suites in ordinary and recovery-instrumented builds, builder tests,
 targeted race tests, repository-wide vet (including recovery instrumentation),
 Staticcheck, Gosec, formatting, license checks, and native QEMU builds passed.
 Dynamic creation/removal of PFs and broader vendor management tooling remain

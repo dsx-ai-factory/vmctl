@@ -4,21 +4,41 @@
 package control
 
 import (
+	"bytes"
 	"context"
-	"database/sql"
+	"encoding/json"
 	"errors"
-	"net/url"
+	"io"
+	"io/fs"
+	"maps"
 	"os"
-	"path/filepath"
+	"sync"
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	_ "modernc.org/sqlite"
+	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 
-// Store owns nonvolatile device mode. No client reset path owns or removes it.
-// SQLite serializes writers, checks generation and permission in the same
-// statement, and makes a mode change durable before returning success.
-type Store struct{ db *sql.DB }
+const StateFile = "firmware.json"
+const maxStateBytes = 1 << 20
+
+type persistentState struct {
+	Version uint32 `json:"version"`
+	Snapshot
+	NV        map[uint32][]byte `json:"nv"`
+	Effective PCISettings       `json:"effective"`
+	Resets    map[uint64]bool   `json:"resets"`
+}
+
+// Store serializes requests from both clients at the server attachment. All
+// persistence uses the VMD filesystem. There must be only one writer per logical
+// device, selected by the server port, not by a host filesystem lock.
+type Store struct {
+	mu         sync.Mutex
+	filesystem device.FileSystem
+	state      persistentState
+	closed     bool
+	failed     error
+}
 
 func stateError(summary, path string, cause error) error {
 	fields := []diagnostic.Field(nil)
@@ -28,129 +48,222 @@ func stateError(summary, path string, cause error) error {
 	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: summary, Fields: fields, Cause: cause}
 }
 
-func connect(path string) (*Store, error) {
-	absolute, err := filepath.Abs(path)
-	if err != nil {
-		return nil, stateError("Cannot resolve device state file", path, err)
-	}
-	u := url.URL{Scheme: "file", Path: absolute}
-	q := url.Values{"mode": {"rw"}, "_pragma": {"busy_timeout(5000)", "synchronous(FULL)"}}
-	u.RawQuery = q.Encode()
-	db, err := sql.Open("sqlite", u.String())
-	if err != nil {
-		return nil, stateError("Cannot open device state", path, err)
-	}
-	db.SetMaxOpenConns(1)
-	return &Store{db: db}, nil
-}
-
-// Initialize explicitly creates a new device's state. Existing state is never
-// overwritten, including incomplete or corrupt state from an interrupted init.
-func Initialize(ctx context.Context, path string, mode Mode) (returnErr error) {
+// Initialize creates the fail-closed creation marker before writing factory
+// state. Neither existing state nor an interrupted initialization is replaced.
+func Initialize(ctx context.Context, filesystem device.FileSystem, mode Mode) error {
 	if !mode.Valid() {
 		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "Device initialization requires trusted-host or zero-trust mode"}
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600) // #nosec G304 -- Explicit administrator-selected state file; exclusive creation never replaces existing data.
-	if err != nil {
-		return stateError("Cannot create device state", path, err)
+	if err := ctx.Err(); err != nil {
+		return stateError("Cannot initialize device state", StateFile, err)
 	}
-	if err := f.Close(); err != nil {
-		return stateError("Cannot close new device state file", path, err)
+	if _, err := fs.Stat(filesystem, StateFile); err == nil {
+		return stateError("Cannot create device state", StateFile, fs.ErrExist)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return stateError("Cannot inspect device state", StateFile, err)
 	}
-	s, err := connect(path)
-	if err != nil {
+	// Never mistake a legacy prototype database for a new device.
+	if _, err := fs.Stat(filesystem, "firmware.db"); err == nil {
+		return stateError("Legacy device state requires explicit migration", "firmware.db", fs.ErrExist)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return stateError("Cannot inspect legacy device state", "firmware.db", err)
+	}
+	if err := createMarker(filesystem); err != nil {
 		return err
 	}
-	defer func() { returnErr = errors.Join(returnErr, s.Close()) }()
-	_, err = s.db.ExecContext(ctx, `BEGIN IMMEDIATE;
-CREATE TABLE firmware_state (
- id INTEGER PRIMARY KEY CHECK (id = 1),
- version INTEGER NOT NULL CHECK (version = 1),
- mode INTEGER NOT NULL CHECK (mode IN (1, 2)),
- generation INTEGER NOT NULL CHECK (generation > 0)
-);
-INSERT INTO firmware_state VALUES (1, 1, ?, 1);
-COMMIT;`, mode)
+	state := persistentState{Version: 1, Snapshot: Snapshot{Mode: mode, Generation: 1},
+		NV: map[uint32][]byte{}, Effective: PCISettings{SRIOV: true, VFs: 2}, Resets: map[uint64]bool{}}
+	return persist(filesystem, state)
+}
+
+func createMarker(filesystem device.FileSystem) error {
+	file, err := filesystem.OpenFile("initialized", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
-		return stateError("Cannot initialize device state", path, err)
+		return stateError("Cannot create device initialization marker", "initialized", err)
 	}
-	parent, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return stateError("Cannot open device state directory", path, err)
+	if err := errors.Join(file.Sync(), file.Close()); err != nil {
+		return stateError("Cannot persist device initialization marker", "initialized", err)
 	}
-	if err := errors.Join(parent.Sync(), parent.Close()); err != nil {
-		return stateError("Cannot persist device state directory", path, err)
+	if err := filesystem.Sync("."); err != nil {
+		return stateError("Cannot persist device initialization directory", ".", err)
 	}
 	return nil
 }
 
-// Open never initializes missing or corrupt firmware state implicitly.
-func Open(ctx context.Context, path string) (*Store, error) {
-	s, err := connect(path)
+// Open reads an existing snapshot; missing or invalid state never initializes
+// factory privileges. The runtime, rather than Store.Close, owns the filesystem.
+func Open(ctx context.Context, filesystem device.FileSystem) (*Store, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, stateError("Cannot open device state", StateFile, err)
+	}
+	file, err := filesystem.Open(StateFile)
 	if err != nil {
+		return nil, stateError("Cannot open device state", StateFile, err)
+	}
+	data, readErr := io.ReadAll(io.LimitReader(file, maxStateBytes+1))
+	if err := errors.Join(readErr, file.Close()); err != nil {
+		return nil, stateError("Cannot read device state", StateFile, err)
+	}
+	if len(data) > maxStateBytes {
+		return nil, stateError("Device firmware state exceeds its size limit", StateFile, nil)
+	}
+	var state persistentState
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&state); err != nil {
+		return nil, stateError("Cannot decode device state", StateFile, err)
+	}
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		return nil, stateError("Device firmware state contains trailing data", StateFile, err)
+	}
+	if err := validateState(state); err != nil {
 		return nil, err
 	}
-	if _, err := s.Query(ctx); err != nil {
-		return nil, errors.Join(err, s.Close())
+	if _, err := fs.Stat(filesystem, "initialized"); errors.Is(err, fs.ErrNotExist) {
+		if err := createMarker(filesystem); err != nil {
+			return nil, err
+		}
+	} else if err != nil {
+		return nil, stateError("Cannot inspect device initialization marker", "initialized", err)
 	}
-	return s, nil
+	return &Store{filesystem: filesystem, state: state}, nil
+}
+
+func validateState(state persistentState) error {
+	invalid := state.Version != 1 || !state.Mode.Valid() || state.Generation == 0 || state.Generation >= 1<<63 ||
+		state.NV == nil || state.Resets == nil || state.Effective.VFs > 2
+	for kind, data := range state.NV {
+		if !validNVData(kind, data) {
+			invalid = true
+		}
+	}
+	for token, seen := range state.Resets {
+		if token == 0 || !seen {
+			invalid = true
+		}
+	}
+	if invalid {
+		return &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "Device firmware state is invalid"}
+	}
+	return nil
+}
+
+// persist replaces a complete snapshot only after syncing its contents. An
+// acknowledged mutation has also synced the containing directory. A failed
+// write is terminal, including an ambiguous failure after rename.
+func persist(filesystem device.FileSystem, state persistentState) error {
+	if err := validateState(state); err != nil {
+		return err
+	}
+	data, err := json.Marshal(state)
+	if err != nil {
+		return stateError("Cannot encode device state", StateFile, err)
+	}
+	if len(data) > maxStateBytes {
+		return stateError("Device firmware state exceeds its size limit", StateFile, nil)
+	}
+	const pending = StateFile + ".pending"
+	file, err := filesystem.OpenFile(pending, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+	if err != nil {
+		return stateError("Cannot stage device state", pending, err)
+	}
+	n, writeErr := file.Write(data)
+	if writeErr == nil && n != len(data) {
+		writeErr = io.ErrShortWrite
+	}
+	if writeErr == nil {
+		writeErr = file.Sync()
+	}
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		return stateError("Cannot persist device state", pending, err)
+	}
+	if err := filesystem.Rename(pending, StateFile); err != nil {
+		return stateError("Cannot replace device state", StateFile, err)
+	}
+	if err := filesystem.Sync("."); err != nil {
+		return stateError("Cannot persist device state directory", ".", err)
+	}
+	return nil
 }
 
 func (s *Store) Close() error {
-	if err := s.db.Close(); err != nil {
-		return stateError("Cannot close device state", "", err)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
+	return nil
+}
+
+func (s *Store) available(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return stateError("Device state operation was canceled", "", err)
 	}
+	if s.closed {
+		return stateError("Device state is closed", "", fs.ErrClosed)
+	}
+	return s.failed
+}
+
+func (s *Store) copyState() persistentState {
+	next := s.state
+	next.NV = maps.Clone(next.NV)
+	next.Resets = maps.Clone(next.Resets)
+	return next
+}
+
+func (s *Store) commit(next persistentState) error {
+	if err := persist(s.filesystem, next); err != nil {
+		s.failed = err
+		return err
+	}
+	s.state = next
 	return nil
 }
 
 func (s *Store) Query(ctx context.Context) (Snapshot, error) {
-	var result Snapshot
-	var version int
-	if err := s.db.QueryRowContext(ctx, "SELECT version, mode, generation FROM firmware_state WHERE id = 1").Scan(&version, &result.Mode, &result.Generation); err != nil {
-		return Snapshot{}, stateError("Cannot read device state", "", err)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.available(ctx); err != nil {
+		return Snapshot{}, err
 	}
-	if version != 1 || !result.Mode.Valid() || result.Generation == 0 || result.Generation >= 1<<63 {
-		return Snapshot{}, &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "Device firmware state is invalid"}
-	}
-	return result, nil
+	return s.state.Snapshot, nil
 }
 
-// Handle receives a role from the trusted attachment boundary. It must never
-// be chosen from a CLI option or guest-controlled request field. Denied, stale,
-// and malformed commands are protocol results. Storage failures are terminal
-// errors for the owning backend, so a failed write cannot become an ACK.
+// Handle obtains the role from authenticated peer membership, never the request.
+// Permission and generation checks share the same lock as durable persistence.
 func (s *Store) Handle(ctx context.Context, role Role, request Request) (Response, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.available(ctx); err != nil {
+		return Response{}, err
+	}
+	return s.handle(role, request)
+}
+
+func (s *Store) handle(role Role, request Request) (Response, error) {
 	response := Response{Operation: request.Operation, ID: request.ID, Status: Invalid}
 	encoded := request.Encode()
 	if _, valid := DecodeRequest(encoded[:]); !valid || (role != Host && role != DPU) {
 		return response, nil
 	}
+	response.Snapshot = s.state.Snapshot
 	if request.Operation == QueryMode {
-		state, err := s.Query(ctx)
-		response.Status, response.Snapshot = OK, state
-		return response, err
-	}
-	result, err := s.db.ExecContext(ctx, `UPDATE firmware_state
-SET mode = ?, generation = generation + 1
-WHERE id = 1 AND version = 1 AND generation = ? AND (mode = ? OR ? = ?)`, request.Mode, request.Generation, TrustedHost, role, DPU)
-	if err != nil {
-		return Response{}, stateError("Cannot update device mode", "", err)
-	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return Response{}, stateError("Cannot inspect device mode update", "", err)
-	}
-	if count == 1 {
-		response.Status, response.Mode, response.Generation = OK, request.Mode, request.Generation+1
+		response.Status = OK
 		return response, nil
 	}
-	state, err := s.Query(ctx)
-	if err != nil {
+	if role == Host && s.state.Mode == ZeroTrust {
+		response.Status = Denied
+		return response, nil
+	}
+	if request.Generation != s.state.Generation {
+		response.Status = Conflict
+		return response, nil
+	}
+	next := s.copyState()
+	next.Mode, next.Generation = request.Mode, next.Generation+1
+	if err := s.commit(next); err != nil {
 		return Response{}, err
 	}
-	response.Snapshot, response.Status = state, Conflict
-	if role == Host && state.Mode == ZeroTrust {
-		response.Status = Denied
-	}
+	response.Status, response.Snapshot = OK, next.Snapshot
 	return response, nil
 }
