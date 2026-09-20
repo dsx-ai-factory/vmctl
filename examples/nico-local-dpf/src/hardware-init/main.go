@@ -6,6 +6,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -17,6 +18,8 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/nvidia-dev/vmctl/examples/nico-local-dpf/src/internal/hardwarestate"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/subprocess"
 )
 
 const (
@@ -115,7 +118,27 @@ func createMSTDevice(root, factoryMAC string) error {
 	return nil
 }
 
+func restorePhysicalP0(command func(string, ...string) error) error {
+	// Networkd rejects the modeled sysfs filesystem. First-boot setup raises
+	// this real link explicitly; restore it on later boots before overlaying
+	// sysfs so native DPF services still have a working physical uplink.
+	if err := command("ip", "link", "set", "dev", "p0", "up"); err != nil {
+		return &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "Cannot restore the physical DPU uplink",
+			Fields: []diagnostic.Field{{Label: "interface", Value: "p0"}}, Cause: err,
+		}
+	}
+	return nil
+}
+
 func prepareP0(root string) error {
+	if err := restorePhysicalP0(func(name string, args ...string) error {
+		return subprocess.Run(context.Background(), subprocess.Spec{
+			Operation: "restore physical DPU uplink", Executable: name, Arguments: args, CaptureOutput: true,
+		})
+	}); err != nil {
+		return err
+	}
 	p0 := filepath.Join(root, "p0")
 	if err := os.RemoveAll(p0); err != nil {
 		return fmt.Errorf("reset modeled p0 sysfs: %w", err)

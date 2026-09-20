@@ -4,6 +4,12 @@
 
 set -eu
 
+configure_bootstrap_cni() {
+  # Noble's Podman package supplies a usable CNI bridge. It lets kubelet start
+  # pods before DPF installs Multus, bypassing their service interfaces.
+  rm -f -- "$1/87-podman-bridge.conflist"
+}
+
 configure_containerd() {
   # NICo may power-cycle a DPU shortly after a pull. Commit unpacked image data
   # before reporting success; containerd 2.1+ requires local pull for sync-fs.
@@ -42,6 +48,12 @@ apt-get -o DPkg::Lock::Timeout=900 -o Dpkg::Options::=--force-confold install -y
   lldpd \
   socat
 
+# The DPU base supplies the HWE kernel and its software-RDMA/fwctl modules.
+# Validate both before publishing an image for native DPF services.
+modprobe rdma_rxe
+modprobe fwctl
+test -d /sys/class/fwctl
+
 install -d -m 0755 /etc/apt/keyrings
 curl --fail --silent --show-error --location \
   "https://pkgs.k8s.io/core:/stable:/$kubernetes_minor/deb/Release.key" |
@@ -59,6 +71,7 @@ install -d -m 0755 /etc/containerd
 containerd config default >/etc/containerd/config.toml
 configure_containerd /etc/containerd/config.toml
 install -d -m 0755 /etc/containerd/certs.d
+configure_bootstrap_cni /etc/cni/net.d
 
 cat >/etc/modules-load.d/kubernetes.conf <<'EOF'
 overlay

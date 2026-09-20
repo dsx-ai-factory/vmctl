@@ -97,7 +97,7 @@ class HardwareChartTests(unittest.TestCase):
             self.assertCountEqual((directory / "rollouts").read_text().splitlines(),
                                   [f'daemonset/{d["metadata"]["name"]}' for d in daemonsets])
 
-    def test_selection_changes_only_operator_chart_fields(self):
+    def test_selection_changes_only_charts_and_health_check_cpu_limit(self):
         with tempfile.TemporaryDirectory(prefix="nico-dpu-chart-owner-") as temp:
             directory = Path(temp)
             owner = {"metadata": {"name": "owner", "resourceVersion": "42"}, "spec": {
@@ -140,7 +140,9 @@ esac
                     patch = json.loads((directory / "patch.json").read_text())
                     reference = f'{repository}/{chart["name"]}:{chart["version"]}'
                     self.assertEqual(patch, {"metadata": {"resourceVersion": "42"}, "spec": {
-                        "sfcController": {"helmChart": reference}, "sriovDevicePlugin": {"helmChart": reference}}})
+                        "sfcController": {"helmChart": reference}, "sriovDevicePlugin": {"helmChart": reference},
+                        "monitoring": {"nodeProblemDetector": {"daemon": {"resources": {
+                            "limits": {"cpu": "2"}}}}}}})
 
 
 if __name__ == "__main__":

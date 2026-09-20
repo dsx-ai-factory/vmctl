@@ -1,5 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
+# Precede 10-netplan-runtime.network: its e* match also sees the enx* alternative
+# names retained by our renamed dpu* interfaces.
 [Match]
 Name=dpu*
 
@@ -10,4 +12,5 @@ MTUBytes=9216
 DHCP=no
 LinkLocalAddressing=ipv6
 IPv6AcceptRA=no
-IPForward=yes
+IPv4Forwarding=yes
+IPv6Forwarding=yes

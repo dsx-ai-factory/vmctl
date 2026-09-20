@@ -78,6 +78,8 @@ hbnSidecar:
   vxlanStartupProbe:
     enabled: true
     initialDelaySeconds: 10
+    # Allow the five-second OVS query plus process startup under ARM emulation.
+    timeoutSeconds: 10
     periodSeconds: 2
     failureThreshold: 90
 

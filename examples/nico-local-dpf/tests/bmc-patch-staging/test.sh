@@ -9,7 +9,7 @@ fixture=$(mktemp -d /tmp/nico-bmc-patch-staging.XXXXXXXX)
 trap 'rm -r -- "$fixture"' EXIT
 mapfile -t patches < <(sed -n '/^for patch_file in /,/^done/p' "$bmc/build.sh" |
   sed -n 's/^  \([a-z-]*\.patch\).*/\1/p')
-[[ ${#patches[@]} -eq 5 ]] || { echo 'Expected five distinct authorized BMC patches' >&2; exit 1; }
+[[ ${#patches[@]} -eq 6 ]] || { echo 'Expected six distinct BMC patches' >&2; exit 1; }
 for patch in "${patches[@]}"; do
   destination=$(awk -v wanted="../../bmc/bmc-mock/$patch" '
     /^  provisioner "file" \{/ { source=""; destination="" }
@@ -37,4 +37,4 @@ source <(sed -n '/^install -d -m 0755 \/usr\/local\/libexec\/nico-bmc-mock$/,/^b
 for patch in "${patches[@]}"; do
   cmp "$bmc/$patch" "$fixture/usr/local/libexec/nico-bmc-mock/$patch"
 done
-echo 'All five distinct BMC patches reach the image builder unchanged'
+echo 'All six distinct BMC patches reach the image builder unchanged'

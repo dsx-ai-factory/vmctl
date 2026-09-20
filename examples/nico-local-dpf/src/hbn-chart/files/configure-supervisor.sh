@@ -4,12 +4,8 @@
 
 set -eu
 config=${1:?HBN supervisor configuration path is required}
-# With hostPID, Supervisor is no longer PID 1. python-daemon consequently
-# detaches NVUE, and Supervisor starts duplicate instances against one store.
-sed -i 's|^command = /usr/bin/python3 /usr/sbin/nvued --daemon$|command = /usr/bin/python3 /usr/sbin/nvued|' "$config"
-grep -Fqx 'command = /usr/bin/python3 /usr/sbin/nvued' "$config"
 # nl2doca cannot offload into a veth. Leave it explicitly STOPPED instead of
-# reporting a waiting wrapper as healthy hardware. Preserve all other programs.
+# reporting a waiting wrapper as healthy hardware. Keep native NVUE programs.
 python3 - "$config" <<'PY'
 import configparser
 import sys
@@ -35,6 +31,15 @@ reload_sections = [name for name in config.sections()
 if len(reload_sections) != 1:
     sys.exit("expected one nl2doca reload program; inspect the HBN image version")
 config[reload_sections[0]]["command"] = "/usr/bin/supervisorctl stop nl2doca"
+# ARM emulation can outlast the native helper's wait for the NVUE socket.
+# Retry failure, not successful application; the native validator still bounds
+# startup and rejects invalid configuration. Do not replace either program.
+startup_sections = [name for name in config.sections()
+                    if name.replace(" ", "") == "program:nvued-startup"]
+if len(startup_sections) != 1:
+    sys.exit("expected one NVUE startup program; inspect the HBN image version")
+config[startup_sections[0]]["autorestart"] = "unexpected"
+config[startup_sections[0]]["exitcodes"] = "0"
 with open(path, "w") as stream:
     config.write(stream)
 PY

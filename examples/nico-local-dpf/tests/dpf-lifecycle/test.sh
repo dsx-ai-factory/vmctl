@@ -182,7 +182,7 @@ grep -Fq 'source      = "install-doca-openvswitch.sh"' "$image_recipe"
 grep -Fq 'sudo /tmp/install-nico-local-doca-openvswitch' "$image_recipe"
 grep -Fq 'doca-openvswitch-switch_3.4.0040-1.2604086_arm64.deb' \
   "$install_doca_openvswitch"
-grep -Fq '29f523274788bf349a7275460de917254c781e63cfe2e389aeb3bc1888587dcc' \
+grep -Fq '195ec6df3da20e19e163e2a7c313926d4fead4eff6678dc62a493f19f0bed68d' \
   "$install_doca_openvswitch"
 grep -Fq -- '--retry 6 --retry-all-errors --retry-delay 2' \
   "$install_doca_openvswitch"
@@ -200,7 +200,7 @@ fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
 cp "$test_dir/hbn-supervisor.conf" "$fixture/supervisord.conf"
 sh "$example_dir/src/hbn-chart/files/configure-supervisor.sh" "$fixture/supervisord.conf"
-grep -Fqx 'command = /usr/bin/python3 /usr/sbin/nvued' "$fixture/supervisord.conf"
+grep -Fqx 'command = /usr/bin/python3 /usr/sbin/nvued --daemon' "$fixture/supervisord.conf"
 grep -Fqx 'command = unrelated --daemon' "$fixture/supervisord.conf"
 cp "$fixture/supervisord.conf" "$fixture/expected.conf"
 sh "$example_dir/src/hbn-chart/files/configure-supervisor.sh" "$fixture/supervisord.conf"

@@ -5,11 +5,19 @@ remain intact except for example-owned hardware packaging; provenance is in
 [Chart.yaml](Chart.yaml). Published versions are immutable: bump the chart
 version when contents change.
 
-Adds `hostPID` (not `hostNetwork`), read-only discovery adapters/SF inventory,
-native-image Supervisor preparation, physical uplink MTU 9216 and real NVUE
-probes. Unsupported `nl2doca` stays stopped. A ConfigMap hash triggers rollout;
+Adds read-only discovery adapters/SF inventory, native-image Supervisor
+preparation, physical uplink MTU 9216 and real NVUE probes. Keeps native
+container-local PID namespaces and NVUE startup; neither `hostPID` nor
+`hostNetwork` is enabled. Unsupported `nl2doca` stays stopped. A ConfigMap hash triggers rollout;
 pod recreation needs no repair patch. Native inputs still own tenant networks,
 SF layout, credentials and HBN sidecar behavior.
+
+Supervisor retries a failed native `nvued-startup` helper when ARM emulation
+outlasts its socket wait. Successful application is not repeated; the native
+startup validator and its deadline remain enabled.
+
+`hbnSidecar.vxlanStartupProbe.timeoutSeconds` defaults to 10 so the five-second
+OVS query can complete under ARM emulation without weakening its readiness check.
 
 Fresh image builds publish/select this chart through NICo's
 `[dpf.services.doca_hbn]` fields; first boot restores selection.

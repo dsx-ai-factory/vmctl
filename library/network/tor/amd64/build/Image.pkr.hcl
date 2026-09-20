@@ -12,7 +12,7 @@ packer {
 locals {
   vm_name = "library/tor-amd64"
   vm_from = "library/ubuntu-26.04-amd64:latest"
-  vm_input_paths = ["network/tor/install.sh", "network/tor/frr.conf", "network/tor/forwarding.conf"]
+  vm_input_paths = ["network/tor/install.sh", "network/tor/frr.conf", "network/tor/forwarding.conf", "network/tor/networkd.conf"]
 }
 variable "vm_ssh_authorized_key" {
   type      = string
@@ -72,6 +72,10 @@ build {
   provisioner "file" {
     source      = "../../forwarding.conf"
     destination = "/tmp/vm-tor-forwarding.conf"
+  }
+  provisioner "file" {
+    source      = "../../networkd.conf"
+    destination = "/tmp/vm-tor-networkd.conf"
   }
   provisioner "shell" {
     execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"

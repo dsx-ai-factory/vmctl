@@ -6,6 +6,7 @@ example_dir=$(cd -- "$(dirname -- "$0")/../.." && pwd)
 fixture=$(mktemp -d /tmp/nico-hbn-reconciliation.XXXXXXXX)
 trap 'rm -r -- "$fixture"' EXIT
 namespace=dpf-operator-system
+wait_seconds=12
 helm=${HELM:-helm}
 bash "$example_dir/tests/hbn-chart/test-uplink-mtu.sh"
 source <(sed -n '/^wait_for_hbn_hardware() {/,/^}/p' "$example_dir/provision-dpf.sh")
@@ -13,7 +14,9 @@ host_kube(){ echo 'HBN readiness must not write Argo or pause reconciliation' >&
 dpu_kube(){
   case "$1 $2" in
     'get daemonsets') jq -s '{items:.}' "$fixture/daemonset.json" ;;
-    'rollout status') echo rollout >> "$fixture/operations" ;;
+    'rollout status')
+      [[ $* == *' --timeout=12s' ]] || return 1
+      echo rollout >> "$fixture/operations" ;;
     *) echo "Unexpected DPU operation: $1 $2" >&2; return 1 ;;
   esac
 }

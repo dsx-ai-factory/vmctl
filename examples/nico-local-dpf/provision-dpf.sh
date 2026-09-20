@@ -15,6 +15,11 @@ repo_root=$(cd -- "$example_dir/../.." && pwd)
 VM_BIN=${VM_BIN:-$(command -v vm || true)}
 namespace=${NICO_LOCAL_DPF_NAMESPACE:-dpf-operator-system}
 cluster=${NICO_LOCAL_DPF_CLUSTER:-carbide-dpf-cluster}
+wait_seconds=${NICO_LOCAL_DPF_WAIT_SECONDS:-2700}
+[[ $wait_seconds =~ ^[1-9][0-9]*$ ]] || {
+  echo 'NICO_LOCAL_DPF_WAIT_SECONDS must be positive decimal seconds' >&2
+  exit 1
+}
 host_kubectl=$example_dir/guest-kubectl.sh
 dpu_kubectl=$example_dir/guest-dpu-kubectl.sh
 
@@ -308,7 +313,7 @@ wait_for_hbn_hardware() {
   fi
   daemonset=$(jq -er '.metadata.name' <<<"$daemonset_json")
   dpu_kube rollout status "daemonset/$daemonset" -n "$namespace" \
-    --timeout=10m >/dev/null
+    --timeout="${wait_seconds}s" >/dev/null
 }
 
 wait_for_virtual_hardware_consumers() {
@@ -326,7 +331,7 @@ wait_for_virtual_hardware_consumers() {
       echo "  hint: select src/dpu-hardware-chart through DPFOperatorConfig; do not patch the DaemonSet" >&2
       return 1
     fi
-    dpu_kube rollout status "daemonset/$daemonset" -n "$namespace" --timeout=5m >/dev/null
+    dpu_kube rollout status "daemonset/$daemonset" -n "$namespace" --timeout="${wait_seconds}s" >/dev/null
   done
 }
 
@@ -430,7 +435,7 @@ VM_BIN="$VM_BIN" bash "$example_dir/check-native-stack.sh" false
 VM_BIN="$VM_BIN" bash "$example_dir/configure-ovs-cni.sh" "$NICO_LOCAL_OVS_CNI_IMAGE"
 
 host_kube wait --for=jsonpath='{.status.phase}'=Ready \
-  "dpucluster/$cluster" -n "$namespace" --timeout=15m >/dev/null
+  "dpucluster/$cluster" -n "$namespace" --timeout="${wait_seconds}s" >/dev/null
 verify_runtime_cluster_artifacts
 
 ensure_multus_crd
@@ -460,9 +465,9 @@ for number in $host_numbers; do
   dpu=${dpu_names[$number]}
   echo "waiting for DPF to provision $dpu and enroll it in $cluster"
   wait_for_dpu_node "$dpu"
-  dpu_kube wait --for=condition=Ready "node/$dpu" --timeout=10m >/dev/null
+  dpu_kube wait --for=condition=Ready "node/$dpu" --timeout="${wait_seconds}s" >/dev/null
   host_kube wait --for=jsonpath='{.status.phase}'=Ready \
-    "dpu/$dpu" -n "$namespace" --timeout=10m >/dev/null
+    "dpu/$dpu" -n "$namespace" --timeout="${wait_seconds}s" >/dev/null
 done
 
 echo "DPF provisioned $NICO_LOCAL_HOST_COUNT DPU VMs, enrolled their nodes, and reported every DPU Ready"

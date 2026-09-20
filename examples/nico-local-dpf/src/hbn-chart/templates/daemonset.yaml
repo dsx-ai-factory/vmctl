@@ -35,9 +35,6 @@ spec:
         checksum/hardware-configuration: {{ printf "%s\n%s" (.Files.Get "files/configure-supervisor.sh") (.Files.Get "files/configure-uplink-mtu.sh") | sha256sum }}
         {{- end }}
     spec:
-      {{- if .Values.labHardware.enabled }}
-      hostPID: true
-      {{- end }}
       {{- with toYaml .Values.serviceDaemonSet.nodeSelector }}
       affinity:
         nodeAffinity:
@@ -123,6 +120,7 @@ spec:
           exec:
             command: ["chroot", "/host", "sh", "-c", "p=$(ovs-vsctl --no-wait --timeout=5 --bare --columns=ofport list interface vxlan0); case \"$p\" in ''|*[!0-9]*) exit 1;; esac; [ \"$p\" -ge 1 ] && [ \"$p\" -le 65279 ]"]
           initialDelaySeconds: {{ .Values.hbnSidecar.vxlanStartupProbe.initialDelaySeconds }}
+          timeoutSeconds: {{ .Values.hbnSidecar.vxlanStartupProbe.timeoutSeconds }}
           periodSeconds: {{ .Values.hbnSidecar.vxlanStartupProbe.periodSeconds }}
           failureThreshold: {{ .Values.hbnSidecar.vxlanStartupProbe.failureThreshold }}
         {{- end }}

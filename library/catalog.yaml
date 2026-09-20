@@ -4,6 +4,9 @@
 version: "0.2"
 
 images:
+  ubuntu-24.04-arm64:
+    source: roots/ubuntu-24.04-arm64/build
+    test: roots/ubuntu-24.04-arm64/boots
   ubuntu-26.04-amd64:
     source: roots/ubuntu-26.04-amd64/build
     test: roots/ubuntu-26.04-amd64/boots
@@ -28,7 +31,7 @@ images:
     test: network/dhcp/leases
   dpu:
     source: dpu/build
-    parent: ubuntu-26.04-arm64
+    parent: ubuntu-24.04-arm64
     test: dpu/services
   nat:
     source: network/nat/build
@@ -79,6 +82,9 @@ images:
     parent: ubuntu-26.04-amd64
     test: network/pxe/services
 tests:
+  roots/ubuntu-24.04-arm64/boots:
+    source: roots/ubuntu-24.04-arm64/tests/boots
+    images: [ubuntu-24.04-arm64]
   roots/ubuntu-26.04-amd64/boots:
     source: roots/ubuntu-26.04-amd64/tests/boots
     images: [ubuntu-26.04-amd64]

@@ -183,7 +183,8 @@ vms:
 
   nico-local-dpf-host-1:
     image: nico-local-dpf/host
-    memory_mib: 4096
+    # The native ARM Scout loader and its RAM filesystem exceed the 4 GiB budget.
+    memory_mib: 8192
     depends_on: [nico-local-dpf-nico]
     arch: host
     smbios:
@@ -277,7 +278,7 @@ vms:
 
   nico-local-dpf-host-2:
     image: nico-local-dpf/host
-    memory_mib: 4096
+    memory_mib: 8192
     depends_on: [nico-local-dpf-nico]
     arch: host
     smbios:

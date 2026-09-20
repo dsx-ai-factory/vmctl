@@ -47,6 +47,13 @@ a tag/full commit; the argument wins.
 `NICO_LOCAL_DPF_ENROLL_WAIT_SECONDS` sets the per-DPU node-enrollment deadline
 (default 3600 seconds for emulated ARM). Queries are bounded, progress is
 reported periodically and on phase changes, and DPF errors fail early.
+`NICO_LOCAL_DPF_WAIT_SECONDS` sets DPU readiness and service waits (default
+2700 seconds). The run logs UTC stage timings and both DPUs' provisioning
+milestones; these are high-level observations, not CPU profiles.
+`NICO_LOCAL_VPC_WAIT_SECONDS` bounds each host's discovery and initialization
+waits and each tenant resource's readiness wait (default 600 seconds). DPU
+readiness can precede host discovery, so allocation refreshes the REST inventory
+until each host appears and finishes initialization before requesting an instance.
 
 For the full test flow, use `test.sh` instead of starting a second run:
 
@@ -124,12 +131,17 @@ The example DPU image disables `needrestart` kernel-upgrade inspection, which
 is slow under ARM emulation. Service/library checks remain enabled, but this
 lab no longer reports pending kernel upgrades through `needrestart`.
 
+Each tenant host and DPU receives 8 GiB of RAM. The tenant-host budget includes
+the native Scout PXE loader and its in-memory root filesystem.
+
 ## Networking and limits
 
 Admin uses `192.168.49.0/24`; OOB uses `192.168.50.0/24`.
 Each host's /31 peers with its DPU. Two independent uplinks per DPU peer with the
 [stock-FRR ToR](../../library/network/tor/README.md) using unnumbered BGP/EVPN.
 NICo assigns tenant networks and VTEPs; the ToR does not terminate tenant VNIs.
+Its fabric-port network configuration precedes the generic runtime DHCP rule,
+and the ToR parent preserves FRR's routes and next hops when networkd restarts.
 
 Modeled uplink CNI MTU is requested MTU + 50 for IPv4 VXLAN; tenant MTU is
 unchanged. Physical HBN uplinks use 9216 and host wires 9000. The host-link
@@ -160,6 +172,10 @@ Focused workflows: [CNI attachment](cni-attachment/README.md),
 [native HBN fidelity](hbn-fidelity/README.md), and
 [upstream HBN tests](hbn-upstream/README.md). These have narrower acceptance
 criteria than the full lab.
+
+The [fabric routing regression](tests/fabric-routing/README.md) uses two FRR
+peers to verify learned kernel routes and bidirectional traffic across networkd
+reconfiguration and restart, without restarting FRR or deploying NICo.
 
 The [SimX experiment](simx/README.md) prepares standalone ECPF or paired
 host/DPU configuration and probes native mlx5 inventory. Runtime integration

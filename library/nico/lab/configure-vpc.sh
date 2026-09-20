@@ -82,7 +82,7 @@ rest() {
   payload=${3:-}
   if [ -n "$payload" ]; then
     if response=$(printf 'header = "Authorization: Bearer %s"\n' "$token" |
-      curl --config - --fail-with-body --silent --show-error \
+      curl --config - --fail-with-body --silent --show-error --connect-timeout 5 --max-time 30 \
         --request "$method" \
         --header 'Content-Type: application/json' \
         --data "$payload" \
@@ -94,7 +94,7 @@ rest() {
     fi
   else
     if response=$(printf 'header = "Authorization: Bearer %s"\n' "$token" |
-      curl --config - --fail-with-body --silent --show-error \
+      curl --config - --fail-with-body --silent --show-error --connect-timeout 5 --max-time 30 \
         --request "$method" \
         "$REST_API$path"); then
       printf '%s\n' "$response"
@@ -151,9 +151,6 @@ targeted=$(printf '%s\n' "$tenant" |
   exit 1
 }
 
-expected_machines=$(rest GET '/expected-machine?pageSize=100')
-machines=$(rest GET '/machine?includeMetadata=true&pageSize=100')
-
 machine_id_for_expected_host() {
   name=$1
   serial=$2
@@ -195,26 +192,37 @@ report_expected_host_match() {
     }]' >&2
 }
 
+# DPU service readiness can precede Scout registration and REST inventory
+# propagation. Refresh both inventories until this host has been discovered.
+wait_for_expected_host() {
+  expected_name=$1
+  expected_serial=$2
+  discovery_deadline=$(( $(date +%s) + WAIT_SECONDS ))
+  while :; do
+    expected_machines=$(rest GET '/expected-machine?pageSize=100') || return 1
+    machines=$(rest GET '/machine?includeMetadata=true&pageSize=100') || return 1
+    if discovered_id=$(machine_id_for_expected_host "$expected_name" "$expected_serial"); then
+      printf '%s\n' "$discovered_id"
+      return 0
+    fi
+    if [ "$(date +%s)" -ge "$discovery_deadline" ]; then
+      echo "could not resolve discovered Expected Machine $expected_name with serial $expected_serial within ${WAIT_SECONDS}s" >&2
+      report_expected_host_match "$expected_serial"
+      return 1
+    fi
+    echo "Waiting for Scout discovery of $expected_name" >&2
+    sleep 5
+  done
+}
+
 HOST1_NAME="$MACHINE_PREFIX-host-1"
 HOST2_NAME="$MACHINE_PREFIX-host-2"
 HOST3_NAME="$MACHINE_PREFIX-host-3"
 
-host1_id=$(machine_id_for_expected_host "$HOST1_NAME" "$HOST1_SERIAL") || {
-  echo "could not resolve discovered Expected Machine $HOST1_NAME with serial $HOST1_SERIAL" >&2
-  report_expected_host_match "$HOST1_SERIAL"
-  exit 1
-}
-host2_id=$(machine_id_for_expected_host "$HOST2_NAME" "$HOST2_SERIAL") || {
-  echo "could not resolve discovered Expected Machine $HOST2_NAME with serial $HOST2_SERIAL" >&2
-  report_expected_host_match "$HOST2_SERIAL"
-  exit 1
-}
+host1_id=$(wait_for_expected_host "$HOST1_NAME" "$HOST1_SERIAL")
+host2_id=$(wait_for_expected_host "$HOST2_NAME" "$HOST2_SERIAL")
 if [ "$VERIFY_UNALLOCATED_HOST" = true ]; then
-  host3_id=$(machine_id_for_expected_host "$HOST3_NAME" "$HOST3_SERIAL") || {
-    echo "could not resolve discovered Expected Machine $HOST3_NAME with serial $HOST3_SERIAL" >&2
-    report_expected_host_match "$HOST3_SERIAL"
-    exit 1
-  }
+  host3_id=$(wait_for_expected_host "$HOST3_NAME" "$HOST3_SERIAL")
 fi
 
 host1=$(rest GET "/machine/$host1_id?includeMetadata=true")
@@ -402,6 +410,35 @@ instances_for_machine() {
   rest GET "/instance?machineId=$machine_id&pageSize=100"
 }
 
+wait_for_allocatable_machine() {
+  allocatable_id=$1
+  allocatable_name=$2
+  machine_deadline=$(( $(date +%s) + WAIT_SECONDS ))
+  while :; do
+    machine=$(rest GET "/machine/$allocatable_id?includeMetadata=true")
+    machine_status=$(printf '%s\n' "$machine" | jq -r '.status // "Unknown"')
+    controller_state=$(printf '%s\n' "$machine" | jq -r '.metadata.lifecycleState.value // "unknown"')
+    # Match NICo's existing allowUnhealthyMachine policy: health alerts may
+    # mask a Ready controller, but cannot bypass host initialization.
+    case "$machine_status:$controller_state" in
+      Ready:*|*:Ready*) return 0 ;;
+    esac
+    case "$machine_status" in
+      Initializing|Reset|Unknown) ;;
+      *)
+        echo "$allocatable_name cannot be allocated (status: $machine_status; controller state: $controller_state)" >&2
+        return 1
+        ;;
+    esac
+    if [ "$(date +%s)" -ge "$machine_deadline" ]; then
+      echo "$allocatable_name did not become allocatable within ${WAIT_SECONDS}s (status: $machine_status; controller state: $controller_state)" >&2
+      return 1
+    fi
+    echo "Waiting for $allocatable_name to become allocatable (status: $machine_status; controller state: $controller_state)" >&2
+    sleep 5
+  done
+}
+
 operating_systems=$(rest GET '/operating-system?pageSize=100')
 operating_system=$(printf '%s\n' "$operating_systems" |
   jq -ec --arg name "$OPERATING_SYSTEM_NAME" \
@@ -437,6 +474,7 @@ allocate_host() {
     echo "$machine_name is not free for allocation" >&2
     exit 1
   }
+  wait_for_allocatable_machine "$machine_id" "$machine_name"
 
   payload=$(jq -nc \
     --arg name "$MACHINE_PREFIX-instance-$number" \

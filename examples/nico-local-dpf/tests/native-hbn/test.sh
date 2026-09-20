@@ -164,7 +164,7 @@ import sys
 config = configparser.ConfigParser(interpolation=None)
 with open(sys.argv[1]) as stream:
     config.read_file(stream)
-assert config['program: nvued']['command'] == '/usr/bin/python3 /usr/sbin/nvued'
+assert config['program: nvued']['command'] == '/usr/bin/python3 /usr/sbin/nvued --daemon'
 assert config['program: unrelated']['command'] == 'unrelated --daemon'
 assert not config['program: nl2doca'].getboolean('autostart')
 assert not config['program: nl2doca'].getboolean('autorestart')

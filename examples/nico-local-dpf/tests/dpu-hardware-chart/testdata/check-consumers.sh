@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 namespace=dpf-operator-system
+wait_seconds=12
 source <(sed -n '/^wait_for_dpu_daemonset() {/,/^}/p' "$EXAMPLE/provision-dpf.sh")
 source <(sed -n '/^wait_for_virtual_hardware_consumers() {/,/^}/p' "$EXAMPLE/provision-dpf.sh")
 
@@ -21,7 +22,7 @@ dpu_kube() {
         "$CONSUMER_FIXTURE/daemonsets.json"
       ;;
     'rollout status')
-      [[ "$4 $5 $6" == "-n $namespace --timeout=5m" ]] || return 1
+      [[ "$4 $5 $6" == "-n $namespace --timeout=12s" ]] || return 1
       printf '%s\n' "$3" >>"$CONSUMER_FIXTURE/rollouts"
       ;;
     *) echo "Unexpected DPU operation: $*" >&2; return 1 ;;

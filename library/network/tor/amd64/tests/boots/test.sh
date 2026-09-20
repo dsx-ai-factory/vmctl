@@ -30,3 +30,6 @@ library_test_task 'validate generic ToR capability' vm shell tor -- sh -ceu '
 library_test_task 'restart stock FRR' vm shell tor -- sudo systemctl restart frr
 library_test_task 'wait for restarted FRR' wait_for_guest_service tor frr
 library_test_task 'verify restarted FRR responds' vm shell tor -- sudo vtysh -c 'show version'
+library_test_task 'preserve routing state across networkd restart' \
+  vm shell tor -- sudo env VM_TOR_ROUTING_TEST=1 bash -s \
+  <"$(dirname -- "${BASH_SOURCE[0]}")/../../../tests/preserve-routing.sh"

@@ -36,7 +36,8 @@ for patch_file in \
   persistent-libvirt-boot-order.patch \
   once-libvirt-boot-override.patch \
   dpu-config-media.patch \
-  boot-once-virtual-media.patch; do
+  boot-once-virtual-media.patch \
+  hpe-warm-reset.patch; do
   patch --batch --fuzz=0 --directory "$source_dir" -p1 \
     <"$script_dir/$patch_file"
 done

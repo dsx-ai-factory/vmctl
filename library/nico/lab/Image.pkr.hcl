@@ -429,6 +429,11 @@ build {
     destination = "/tmp/nico-bmc-mock-boot-once-virtual-media.patch"
   }
 
+  provisioner "file" {
+    source      = "../../bmc/bmc-mock/hpe-warm-reset.patch"
+    destination = "/tmp/nico-bmc-mock-hpe-warm-reset.patch"
+  }
+
   provisioner "shell" {
     execute_command = "chmod +x '{{ .Path }}'; sudo env BUILDX_GIT_INFO=false BUILDX_GIT_LABELS=false BUILDX_GIT_CHECK_DIRTY=false GOFLAGS=-buildvcs=false '{{ .Path }}'"
     script          = "provision.sh"

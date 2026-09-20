@@ -24,6 +24,8 @@ bash examples/nico-local-dpf/src/dpu-hardware-chart/tools/configure.sh \
 The selector changes `spec.sfcController.helmChart` and
 `spec.sriovDevicePlugin.helmChart` on DPFOperatorConfig with a resource-version
 guard. DPF enables the appropriate component and Argo owns rollout.
+It also sets `spec.monitoring.nodeProblemDetector.daemon.resources.limits.cpu`
+to two CPUs for ARM emulation, retaining native checks, timeouts and other resources.
 Bump the chart version before publishing changed contents.
 
 Run `python3 examples/nico-local-dpf/tests/dpu-hardware-chart/test.py` with

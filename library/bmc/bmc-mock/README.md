@@ -29,6 +29,13 @@ used by the reusable BMC image:
   read-only `ConfigCd` device when the libvirt callback backend is active. The
   BMC virsh shim translates that callback into the daemon's target-scoped
   virtual-media protocol; ordinary internal simulation remains unchanged.
+- [`hpe-warm-reset.patch`](hpe-warm-reset.patch) maps HPE Redfish
+  `GracefulRestart` requests to the backend's `ForceRestart`, matching
+  [iLO's documented reset behavior](https://servermanagementportal.ext.hpe.com/docs/redfishservices/ilos/ilo5/ilo5_304/ilo5_computersystem_resourcedefns304#actions).
+  NICo's HPE client uses `GracefulRestart` for a warm reset; the mock now issues
+  `virsh reset`, which the VM shim forwards as `ForceRestart` without waiting
+  for guest shutdown. The regression exercises the Redfish-to-backend path
+  for HPE, Dell, and a BlueField in an HPE host, including graceful shutdown.
 - [`image-reference.sh`](image-reference.sh) derives the default example tag
   from the upstream commit with a fixed `-vm` suffix and no revision counter.
 - [`build.sh`](build.sh) downloads only the pinned archive, verifies its digest,

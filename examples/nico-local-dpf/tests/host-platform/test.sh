@@ -34,6 +34,7 @@ host_recipe=$example_dir/host/Image.pkr.hcl
 bmc_recipe=$example_dir/bmc/Image.pkr.hcl
 control_plane_recipe=$repo_root/library/nico/lab/Image.pkr.hcl
 arm_root_recipe=$repo_root/library/roots/ubuntu-26.04-arm64/build/Image.pkr.hcl
+dpu_root_recipe=$repo_root/library/roots/ubuntu-24.04-arm64/build/Image.pkr.hcl
 dpu_recipe=$repo_root/library/dpu/build/Image.pkr.hcl
 example_dpu_recipe=$example_dir/dpu/Image.pkr.hcl
 stack=$example_dir/vm.yaml
@@ -56,7 +57,7 @@ grep -Fq -- '--dpu-bsp-firmware "$BMC_DPU_BSP_FIRMWARE"' \
   "$repo_root/library/bmc/run-bmc-mock.sh"
 grep -Fq 'vm_arch       = var.nico_control_plane_arch' \
   "$control_plane_recipe"
-for recipe in "$arm_root_recipe" "$dpu_recipe" "$example_dpu_recipe"; do
+for recipe in "$arm_root_recipe" "$dpu_root_recipe" "$dpu_recipe" "$example_dpu_recipe"; do
   grep -Eq 'accelerator[[:space:]]+= var.vm_accelerator' "$recipe"
   grep -Eq 'cpu_model[[:space:]]+= var.vm_cpu_model' "$recipe"
 done

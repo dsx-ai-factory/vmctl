@@ -8,6 +8,8 @@ apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends frr iproute2 jq
 install -o frr -g frr -m 0640 /tmp/vm-tor-frr.conf /etc/frr/frr.conf
 install -m 0644 /tmp/vm-tor-forwarding.conf /etc/sysctl.d/90-vm-tor-forwarding.conf
+install -d -m 0755 /etc/systemd/networkd.conf.d
+install -m 0644 /tmp/vm-tor-networkd.conf /etc/systemd/networkd.conf.d/90-vm-tor-routing.conf
 sed -i 's/^bgpd=no$/bgpd=yes/' /etc/frr/daemons
 vtysh -C -f /etc/frr/frr.conf
 systemctl enable frr.service

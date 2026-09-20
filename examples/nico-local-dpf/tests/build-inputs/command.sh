@@ -28,6 +28,10 @@ case "$(basename "$0")" in
       printf 'archive\n' >"${!#}"
     elif [[ $1 == image && $2 == build ]]; then
       recipe=${!#}
+      no_cache=false
+      for argument in "$@"; do
+        [[ $argument != --no-cache ]] || no_cache=true
+      done
       while [[ $1 != -t ]]; do shift; done
       printf 'image:%s\n' "$2" >>"$TEST_LOG"
       case "$2" in
@@ -39,6 +43,11 @@ case "$(basename "$0")" in
             test -s "$PKR_VAR_nico_local_dpu_image"
             test -s "$PKR_VAR_nico_local_host_image"
             [[ $PKR_VAR_nico_local_ovs_cni_artifacts == "$(realpath -- "$NICO_LOCAL_OVS_CNI_ARTIFACTS")" ]]
+            # External payloads do not change the recipe-directory cache key.
+            # A cache hit leaves the previously packaged DPU image in place.
+            if [[ $no_cache == true ]]; then
+              cp -- "$PKR_VAR_nico_local_dpu_image" "$TEST_PACKAGED_DPU_IMAGE"
+            fi
           }
           inputs=$(sed -n 's/^variable "\(nico_.*_binary\)".*/\1/p' "$recipe/Image.pkr.hcl")
           ;;

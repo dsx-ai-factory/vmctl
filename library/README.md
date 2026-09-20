@@ -180,7 +180,10 @@ an amd64 lab host, then pair the managed networks that should remain one
 guest-visible L2. Catalogs remain host-local; use the documented image
 export/import or registry workflow when another host needs an image. DHCP,
 NAT, and PXE select the amd64 root. BMC and NICo publish both amd64 and arm64
-variants, while the arm64 root is also the parent of `library/dpu`.
+variants on Ubuntu 26.04. `library/dpu` instead inherits from
+`library/ubuntu-24.04-arm64` to match BlueField's Ubuntu userspace for native HBN.
+The DPU image adds Ubuntu's HWE kernel for software RDMA and the `fwctl`
+interface required by native DOCA telemetry, and loads `fwctl` on boot.
 
 The NICo recipes are grouped under `library/nico/`. Each published
 control-plane chain has four qcow layers: the Ubuntu root followed by the
@@ -318,6 +321,8 @@ readiness probe 30 seconds per attempt so the same image remains usable when a
 native host falls back to slower TCG. Both Ubuntu 26.04 roots rely on the
 distribution's runtime-generated `sshd-vsock.socket` instead of carrying a
 second socat bridge for guest management.
+The Ubuntu 24.04 ARM root supplies `vm-vsock-ssh.service`, a socat bridge to
+local SSH, because that release does not generate the vsock socket.
 
 ## Image tests
 

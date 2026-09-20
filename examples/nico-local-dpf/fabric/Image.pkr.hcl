@@ -93,8 +93,8 @@ build {
     destination = "/tmp/nico-fabric-frr.conf"
   }
   provisioner "file" {
-    source      = "70-nico-fabric.network"
-    destination = "/tmp/70-nico-fabric.network"
+    source      = "05-nico-fabric.network"
+    destination = "/tmp/05-nico-fabric.network"
   }
   provisioner "shell" {
     inline = [
@@ -105,7 +105,7 @@ build {
       "sudo install -m 0644 /tmp/nico-local-fabric.service /etc/systemd/system/nico-local-fabric.service",
       "sudo install -o frr -g frr -m 0640 /tmp/nico-fabric-frr.conf /etc/frr/frr.conf",
       "sudo vtysh -C -f /etc/frr/frr.conf",
-      "sudo install -m 0644 /tmp/70-nico-fabric.network /etc/systemd/network/70-nico-fabric.network",
+      "sudo install -m 0644 /tmp/05-nico-fabric.network /etc/systemd/network/05-nico-fabric.network",
       "sudo systemctl enable frr.service nico-local-fabric.service",
       "sudo cloud-init clean --logs",
       "sudo rm -f /var/lib/dbus/machine-id",

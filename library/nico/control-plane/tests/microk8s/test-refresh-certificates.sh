@@ -39,6 +39,9 @@ for certificate in server.crt front-proxy-client.crt; do
       >"$refresh_dir/$certificate.sha256"
 done
 
+cp -a "$certificate_dir" "$work_dir/certs-seed"
+cp -a "$refresh_dir" "$work_dir/refresh-seed"
+
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
   -subj '/CN=nico-control-plane' \
   -addext 'subjectAltName=DNS:nico-control-plane,IP:192.168.50.250' \
@@ -50,6 +53,26 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
   -out "$new_certificate_dir/front-proxy-client.crt" >/dev/null 2>&1
 
 : >"$service_state/pending"
+cat >"$command_dir/maybe-fail" <<'SCRIPT'
+#!/bin/sh
+set -eu
+test "$*" = "${VM_NICO_REFRESH_TEST_TARGET:-}" || exit 0
+case "${VM_NICO_REFRESH_TEST_FAILURE:-}" in
+  busy-once)
+    test ! -f "$VM_NICO_REFRESH_TEST_STATE/failed-once" || exit 0
+    : >"$VM_NICO_REFRESH_TEST_STATE/failed-once"
+    ;;
+  busy-always) ;;
+  fatal)
+    echo 'certificate refresh failed: invalid certificate template' >&2
+    exit 17
+    ;;
+  *) exit 0 ;;
+esac
+echo 'error: snapctl: snap "microk8s" has "service-control" change in progress' >&2
+exit 42
+SCRIPT
+
 cat >"$command_dir/microk8s" <<'SCRIPT'
 #!/bin/sh
 set -eu
@@ -58,25 +81,16 @@ case "$*" in
   'status --wait-ready')
     test -f "$VM_NICO_REFRESH_TEST_STATE/settled"
     ;;
-  'refresh-certs --cert server.crt')
+  'refresh-certs --cert server.crt'|'refresh-certs --cert front-proxy-client.crt')
     test -f "$VM_NICO_REFRESH_TEST_STATE/settled" || {
       echo 'simulated overlapping service-control change' >&2
       exit 1
     }
     rm -f "$VM_NICO_REFRESH_TEST_STATE/settled"
     : >"$VM_NICO_REFRESH_TEST_STATE/pending"
-    cp "$VM_NICO_REFRESH_TEST_NEW_CERTS/server.crt" \
-      "$VM_NICO_CERTIFICATE_DIR/server.crt"
-    ;;
-  'refresh-certs --cert front-proxy-client.crt')
-    test -f "$VM_NICO_REFRESH_TEST_STATE/settled" || {
-      echo 'simulated overlapping service-control change' >&2
-      exit 1
-    }
-    rm -f "$VM_NICO_REFRESH_TEST_STATE/settled"
-    : >"$VM_NICO_REFRESH_TEST_STATE/pending"
-    cp "$VM_NICO_REFRESH_TEST_NEW_CERTS/front-proxy-client.crt" \
-      "$VM_NICO_CERTIFICATE_DIR/front-proxy-client.crt"
+    cp "$VM_NICO_REFRESH_TEST_NEW_CERTS/$3" "$VM_NICO_CERTIFICATE_DIR/$3"
+    # The watcher can collide AFTER generation, not just before the command.
+    "$VM_NICO_REFRESH_TEST_COMMAND_DIR/maybe-fail" "$@"
     ;;
   *) exit 2 ;;
 esac
@@ -97,12 +111,14 @@ case "$*" in
     test -f "$VM_NICO_REFRESH_TEST_STATE/settled"
     rm -f "$VM_NICO_REFRESH_TEST_STATE/settled"
     : >"$VM_NICO_REFRESH_TEST_STATE/pending"
+    "$VM_NICO_REFRESH_TEST_COMMAND_DIR/maybe-fail" "$@"
     ;;
   *) exit 2 ;;
 esac
 SCRIPT
-chmod +x "$command_dir/microk8s" "$command_dir/snap"
+chmod +x "$command_dir/microk8s" "$command_dir/snap" "$command_dir/maybe-fail"
 
+run_refresh() {
 VM_NICO_MICROK8S_COMMAND="$command_dir/microk8s" \
 VM_NICO_SNAP_COMMAND="$command_dir/snap" \
 VM_NICO_IP_COMMAND=true \
@@ -113,7 +129,11 @@ VM_NICO_LAST_CERTIFICATE_REFRESH_DIR="$last_refresh_dir" \
 VM_NICO_REFRESH_TEST_LOG="$command_log" \
 VM_NICO_REFRESH_TEST_STATE="$service_state" \
 VM_NICO_REFRESH_TEST_NEW_CERTS="$new_certificate_dir" \
+VM_NICO_REFRESH_TEST_COMMAND_DIR="$command_dir" \
   sh "$nico_dir/refresh-certificates.sh"
+}
+
+run_refresh
 
 cat >"$work_dir/commands.expected" <<'EOF'
 snap watch --last=service-control
@@ -135,3 +155,68 @@ grep -Fxq 'DNS.6 = nico-control-plane' "$certificate_dir/csr.conf.template"
 grep -Fxq 'IP.3 = 192.168.50.250' "$certificate_dir/csr.conf.template"
 openssl x509 -in "$certificate_dir/server.crt" -noout \
   -checkip 192.168.50.250 >/dev/null
+
+for target in 'refresh-certs --cert server.crt' \
+    'refresh-certs --cert front-proxy-client.crt' 'restart microk8s'; do
+  for failure in busy-once busy-always fatal; do
+    case_dir=$(mktemp -d "$work_dir/case.XXXXXX")
+    certificate_dir=$case_dir/certs
+    refresh_dir=$case_dir/refresh
+    last_refresh_dir=$case_dir/last-refresh
+    service_state=$case_dir/service-state
+    command_log=$case_dir/commands.log
+    cp -a "$work_dir/certs-seed" "$certificate_dir"
+    cp -a "$work_dir/refresh-seed" "$refresh_dir"
+    mkdir "$service_state"
+    : >"$service_state/pending"
+    result=0
+    VM_NICO_REFRESH_TEST_TARGET="$target" VM_NICO_REFRESH_TEST_FAILURE="$failure" \
+      run_refresh >"$case_dir/stdout" 2>"$case_dir/stderr" || result=$?
+    case "$target" in
+      refresh-certs*) command="microk8s $target" ;;
+      *) command="snap $target" ;;
+    esac
+    case "$failure" in
+      busy-once)
+        test "$result" -eq 0
+        attempts=2
+        test ! -e "$refresh_dir"
+        test -d "$last_refresh_dir"
+        ;;
+      busy-always)
+        test "$result" -eq 42
+        attempts=3
+        test -d "$refresh_dir"
+        test ! -e "$last_refresh_dir"
+        ;;
+      fatal)
+        test "$result" -eq 17
+        attempts=1
+        test -d "$refresh_dir"
+        test ! -e "$last_refresh_dir"
+        printf '%s\n' 'certificate refresh failed: invalid certificate template' \
+          >"$case_dir/expected-stderr"
+        cmp "$case_dir/expected-stderr" "$case_dir/stderr"
+        ;;
+    esac
+    test "$(grep -Fxc "$command" "$command_log")" -eq "$attempts"
+    if [ "$failure" != fatal ]; then
+      : >"$case_dir/expected-stderr"
+      attempt=1
+      while [ "$attempt" -le "$attempts" ]; do
+        if [ "$failure" = busy-once ] && [ "$attempt" -eq 2 ]; then
+          break
+        fi
+        printf '%s\n' 'error: snapctl: snap "microk8s" has "service-control" change in progress' \
+          >>"$case_dir/expected-stderr"
+        if [ "$attempt" -lt 3 ]; then
+          printf 'warning: MicroK8s service operation is busy (attempt %s/3); waiting before retry\n' \
+            "$attempt" >>"$case_dir/expected-stderr"
+        fi
+        attempt=$((attempt + 1))
+      done
+      cmp "$case_dir/expected-stderr" "$case_dir/stderr"
+    fi
+    printf 'PASS %s: %s\n' "$target" "$failure"
+  done
+done

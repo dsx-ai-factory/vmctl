@@ -31,6 +31,34 @@ wait_for_microk8s_service_control() {
   timeout --foreground 900 "$microk8s" status --wait-ready
 }
 
+retry_microk8s_service_change() (
+  # The certificate watcher can start a new restart after our readiness wait,
+  # including during refresh-certs itself. Retry only that service-control race.
+  attempt=1
+  while :; do
+    if output=$("$@" 2>&1); then
+      if [ -n "$output" ]; then
+        printf '%s\n' "$output"
+      fi
+      return 0
+    else
+      result=$?
+    fi
+    printf '%s\n' "$output" >&2
+    case "$output" in
+      *'snap "microk8s" has "service-control" change in progress'*) ;;
+      *) return "$result" ;;
+    esac
+    if [ "$attempt" -ge 3 ]; then
+      return "$result"
+    fi
+    printf 'warning: MicroK8s service operation is busy (attempt %s/3); waiting before retry\n' \
+      "$attempt" >&2
+    wait_for_microk8s_service_control
+    attempt=$((attempt + 1))
+  done
+)
+
 wait_for_microk8s_service_control
 
 placeholder_count=$(awk '$0 == "#MOREIPS" { count++ } END { print count + 0 }' \
@@ -76,7 +104,7 @@ else
 fi
 
 for certificate in server.crt front-proxy-client.crt; do
-  "$microk8s" refresh-certs --cert "$certificate"
+  retry_microk8s_service_change "$microk8s" refresh-certs --cert "$certificate"
   wait_for_microk8s_service_control
   current=$(openssl x509 -in "$certificate_dir/$certificate" -noout -fingerprint -sha256 |
     sed 's/^.*=//')
@@ -87,7 +115,7 @@ for certificate in server.crt front-proxy-client.crt; do
   fi
 done
 
-"$snap" restart microk8s
+retry_microk8s_service_change "$snap" restart microk8s
 wait_for_microk8s_service_control
 
 current_addresses=$(mktemp)

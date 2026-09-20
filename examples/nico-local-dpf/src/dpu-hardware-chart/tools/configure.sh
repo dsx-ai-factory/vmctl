@@ -23,7 +23,10 @@ kube(){ "$kubectl" --kubeconfig "$kubeconfig" --request-timeout=30s "$@"; }
 objects=$(kube get dpfoperatorconfigs -n "$namespace" -o json)
 owner=$(jq -cer '.items | if length == 1 then .[0] else error("expected one DPF operator configuration") end' <<<"$objects")
 name=$(jq -er '.metadata.name' <<<"$owner")
+# Avoid throttling native health checks past their short deadlines under TCG.
+# Merge only the CPU limit: keep native requests, memory, scripts and timeouts.
 patch=$(jq -ce --arg chart "$reference" '{metadata:{resourceVersion:.metadata.resourceVersion},spec:{
-  sfcController:{helmChart:$chart},sriovDevicePlugin:{helmChart:$chart}}}' <<<"$owner")
+  sfcController:{helmChart:$chart},sriovDevicePlugin:{helmChart:$chart},
+  monitoring:{nodeProblemDetector:{daemon:{resources:{limits:{cpu:"2"}}}}}}}' <<<"$owner")
 kube patch "dpfoperatorconfig/$name" -n "$namespace" --type=merge -p "$patch"
-echo 'Selected the hardware-adapter chart for native SFC and SR-IOV device-plugin workloads'
+echo 'Selected the hardware-adapter chart and native health-check CPU budget through DPF'

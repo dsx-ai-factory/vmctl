@@ -9,7 +9,7 @@ example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
 VM_BIN=${VM_BIN:-$(command -v vm || true)}
 namespace=${NICO_LOCAL_DPF_NAMESPACE:-dpf-operator-system}
-wait_seconds=${NICO_LOCAL_DPF_WAIT_SECONDS:-900}
+wait_seconds=${NICO_LOCAL_DPF_WAIT_SECONDS:-2700}
 
 host_kube() {
   VM_BIN="$VM_BIN" timeout 30s "$example_dir/guest-kubectl.sh" --request-timeout=20s "$@"
@@ -93,9 +93,10 @@ printf '%s' "$bfb_json" | jq -e '
 }
 
 expected_images='forge-dpu-agent forge-dhcp-server carbide-fmds otelcol-contrib'
+service_deadline=$(( $(date +%s) + wait_seconds ))
 for image in $expected_images; do
   found=false
-  for _attempt in $(seq 1 180); do
+  while [ "$(date +%s)" -lt "$service_deadline" ]; do
     if dpu_kube get pods -A -o json |
       jq -e --arg image "/$image:nico-local" --argjson count "$NICO_LOCAL_HOST_COUNT" \
         -f "$example_dir/dpu/ready-service-nodes.jq" \

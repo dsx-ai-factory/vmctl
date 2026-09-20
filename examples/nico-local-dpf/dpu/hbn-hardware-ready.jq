@@ -3,7 +3,8 @@
 # Read-only contract check. The chart, not this check, owns these fields.
 .spec.template as $pod |
 $pod.metadata.annotations["nico-local.nvidia.com/hbn-hardware"] == "v1" and
-($pod.spec | .hostPID == true and (.hostNetwork // false) == false and
+($pod.spec | (.hostPID // false) == false and (.shareProcessNamespace // false) == false and
+  (.hostNetwork // false) == false and
   any(.volumes[]; .name == "nico-sf-inventory" and
     .hostPath.path == "/var/lib/nico-local/hardware" and .hostPath.type == "Directory") and
   any(.containers[]; .name == "doca-hbn" and

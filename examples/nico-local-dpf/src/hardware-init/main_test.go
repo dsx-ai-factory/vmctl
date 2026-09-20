@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/nvidia-dev/vmctl/examples/nico-local-dpf/src/internal/hardwarestate"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 )
 
 func TestValidatePersistedSFStateDoesNotClearInventory(t *testing.T) {
@@ -192,5 +193,34 @@ func TestPrepareSFDriverReplacesMirrorWithoutWritingThroughToKernel(t *testing.T
 		if string(got) != "kernel control" {
 			t.Fatalf("real driver control was changed: %q", got)
 		}
+	}
+}
+
+func TestRestorePhysicalP0BringsRebootedUplinkUp(t *testing.T) {
+	up := false
+	err := restorePhysicalP0(func(name string, args ...string) error {
+		if name != "ip" || !reflect.DeepEqual(args, []string{"link", "set", "dev", "p0", "up"}) {
+			t.Fatalf("unexpected physical link operation: %s %v", name, args)
+		}
+		up = true
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !up {
+		t.Fatal("rebooted p0 remains down before its modeled sysfs hides it from networkd")
+	}
+}
+
+func TestRestorePhysicalP0PreservesFailure(t *testing.T) {
+	want := errors.New("permission denied")
+	err := restorePhysicalP0(func(string, ...string) error { return want })
+	if !errors.Is(err, want) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) {
+		t.Fatalf("restore error = %v, want classified and wrapped %v", err, want)
+	}
+	const message = "Cannot restore the physical DPU uplink\n  interface: p0\n  system error: permission denied"
+	if err.Error() != message {
+		t.Fatalf("restore error = %q, want %q", err.Error(), message)
 	}
 }

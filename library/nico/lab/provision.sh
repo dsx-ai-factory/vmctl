@@ -65,6 +65,8 @@ install -m 0644 /tmp/nico-bmc-mock-dpu-config-media.patch \
   /usr/local/libexec/nico-bmc-mock/dpu-config-media.patch
 install -m 0644 /tmp/nico-bmc-mock-boot-once-virtual-media.patch \
   /usr/local/libexec/nico-bmc-mock/boot-once-virtual-media.patch
+install -m 0644 /tmp/nico-bmc-mock-hpe-warm-reset.patch \
+  /usr/local/libexec/nico-bmc-mock/hpe-warm-reset.patch
 bmc_image=$(
   /usr/local/libexec/nico-bmc-mock/image-reference.sh localhost:32000/nico
 )

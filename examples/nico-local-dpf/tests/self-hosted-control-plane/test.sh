@@ -117,7 +117,7 @@ for shim in "${shim_names[@]}"; do
 done
 (cd "$repo_root" && go test ./examples/nico-local-dpf/src/...)
 
-test "$(grep -c 'memory_mib: 8192' "$example_dir/vm.yaml")" -eq 2
+test "$(grep -c 'memory_mib: 8192' "$example_dir/vm.yaml")" -eq 4
 # DPF API rollouts need room for the old and replacement API pods. Keep the
 # library builder, its runtime defaults and the example's final image aligned.
 for dpf_image in control-plane control-plane-dpf-arm64; do

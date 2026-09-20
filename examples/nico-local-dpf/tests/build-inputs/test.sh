@@ -24,7 +24,9 @@ for scenario in amd64 arm64 go-failure export-failure signal; do
   esac
   input_parent="$fixture/shared inputs"
   [[ $scenario != arm64 ]] || input_parent=""
+  printf 'previous DPU image\n' >"$fixture/packaged-dpu-image"
   if output=$(env TEST_SCENARIO="$scenario" TEST_LOG="$fixture/log" \
+    TEST_PACKAGED_DPU_IMAGE="$fixture/packaged-dpu-image" \
     PATH="$fixture/bin:$PATH" TMPDIR="$fixture/tmp" \
     NICO_LOCAL_INPUT_DIR="$input_parent" NICO_LOCAL_CARGO_HOME="$fixture/cargo" \
     NICO_LOCAL_OVS_CNI_ARTIFACTS="$fixture" \
@@ -57,9 +59,14 @@ for scenario in amd64 arm64 go-failure export-failure signal; do
   test ! -e "$workspace"
   grep -Fqx preserve "$fixture/shared inputs/keep"
   if [[ $expected == 0 ]]; then
+    grep -Fqx archive "$fixture/packaged-dpu-image" || {
+      echo 'Control-plane build reused a stale external DPU image' >&2
+      exit 1
+    }
     # Parents must still be requested explicitly, before their consumers.
     awk '
-      $0 == "image:library/dpu:latest" {parent=NR}
+      $0 == "image:library/ubuntu-24.04-arm64:latest" {root=NR}
+      $0 == "image:library/dpu:latest" {if (!root || root>=NR) exit 1; parent=NR}
       $0 == "image:nico-local-dpf/dpu-os" {if (!parent || parent>=NR) exit 1; dpu=NR}
       $0 == "image:nico-local-dpf/control-plane:latest" {if (!dpu || dpu>=NR) exit 1; checked=1}
       END {if (!checked) exit 1}

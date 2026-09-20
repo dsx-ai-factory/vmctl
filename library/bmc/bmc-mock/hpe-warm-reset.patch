@@ -1,0 +1,142 @@
+--- a/crates/bmc-mock/src/redfish/computer_system.rs
++++ b/crates/bmc-mock/src/redfish/computer_system.rs
+@@ -32,7 +32,7 @@
+ use crate::redfish::Builder;
+ use crate::{
+     BootOptionKind, Callbacks, LogServices, MachineRouterOptions, MockPowerState,
+-    POWER_CYCLE_DELAY, SetSystemPowerError, http, redfish,
++    POWER_CYCLE_DELAY, SetSystemPowerError, SystemPowerControl, http, redfish,
+ };
+ 
+ pub(super) fn collection() -> redfish::Collection<'static> {
+@@ -836,6 +836,16 @@
+             .into_response(StatusCode::BAD_REQUEST);
+     };
+ 
++    // iLO uses GracefulRestart for a warm reset, including when the OS is absent.
++    // NICo's HPE client translates ForceRestart to this wire action. Translate it
++    // back here so the backend resets the VM instead of waiting for ACPI shutdown.
++    let reset_type = match (state.bmc_vendor, reset_type) {
++        (redfish::oem::BmcVendor::Hpe, SystemPowerControl::GracefulRestart) => {
++            SystemPowerControl::ForceRestart
++        }
++        (_, reset_type) => reset_type,
++    };
++
+     // Reply with a failure if the power request is invalid for the current state.
+     // Note: This logic is duplicated with that in machine-a-tron's MachineStateMachine, because
+     // we don't want to block waiting for the power control implementation to reply. Doing so may
+--- a/crates/bmc-mock/src/libvirt.rs
++++ b/crates/bmc-mock/src/libvirt.rs
+@@ -753,6 +753,111 @@
+             .await
+             .unwrap();
+         response.status()
++    }
++
++    #[cfg(unix)]
++    #[tokio::test]
++    async fn redfish_reset_uses_vendor_power_semantics() {
++        use std::os::unix::fs::PermissionsExt;
++
++        use crate::machine_info::DpuSettings;
++        use crate::test_support::TEST_MAC_POOL;
++        use crate::{DpuMachineInfo, MachineInfo};
++
++        let dpu = {
++            let mut pool = TEST_MAC_POOL.lock().unwrap();
++            MachineInfo::Dpu(DpuMachineInfo::new(
++                HardwareType::HpeProliantDl380aGen11,
++                &mut pool,
++                DpuSettings::default(),
++            ))
++        };
++        for (profile, info, graceful_restart_command) in [
++            (
++                "hpe",
++                host_info(HardwareType::HpeProliantDl380aGen11),
++                "reset",
++            ),
++            ("dell", host_info(HardwareType::DellPowerEdgeR750), "reboot"),
++            ("bluefield-in-hpe", dpu, "reboot"),
++        ] {
++            let directory = tempfile::tempdir().unwrap();
++            let virsh_path = directory.path().join("virsh");
++            let commands = directory.path().join("power-commands");
++            fs::write(&commands, "").unwrap();
++            fs::write(
++                &virsh_path,
++                format!(
++                    r#"#!/bin/sh
++    case "$3" in
++      domstate) printf 'running\n' ;;
++      dumpxml) printf '<domain><os><boot dev="hd"/></os><devices/></domain>\n' ;;
++      define) exit 0 ;;
++      reset|reboot|shutdown|destroy) printf '%s\n' "$3" >> '{commands}' ;;
++      *) exit 1 ;;
++    esac
++    "#,
++                    commands = commands.display(),
++                ),
++            )
++            .unwrap();
++            fs::set_permissions(&virsh_path, fs::Permissions::from_mode(0o755)).unwrap();
++            let callbacks = Arc::new(LibvirtCallbacks::new(Config {
++                virsh_path,
++                uri: "vm:///system".to_string(),
++                domain: "test-machine".to_string(),
++                virtual_media_targets: BTreeMap::new(),
++            }));
++            let (router, state) = machine_router(
++                &info,
++                callbacks.clone(),
++                "test-machine".to_string(),
++                false,
++                MachineRouterOptions::default(),
++            );
++            callbacks.bind_state(&state).unwrap();
++            let response = router
++                .clone()
++                .oneshot(
++                    Request::builder()
++                        .uri("/redfish/v1/Systems")
++                        .body(Body::empty())
++                        .unwrap(),
++                )
++                .await
++                .unwrap();
++            assert_eq!(response.status(), StatusCode::OK);
++            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
++                .await
++                .unwrap();
++            let systems: serde_json::Value = serde_json::from_slice(&body).unwrap();
++            let system = systems["Members"][0]["@odata.id"].as_str().unwrap();
++            let reset_uri = format!("{system}/Actions/ComputerSystem.Reset");
++            for (action, expected) in [
++                ("GracefulRestart", graceful_restart_command),
++                ("ForceRestart", "reset"),
++                ("GracefulShutdown", "shutdown"),
++                ("ForceOff", "destroy"),
++            ] {
++                fs::write(&commands, "").unwrap();
++                assert_eq!(
++                    request(
++                        &router,
++                        Method::POST,
++                        &reset_uri,
++                        json!({"ResetType": action})
++                    )
++                    .await,
++                    StatusCode::OK,
++                    "{profile}: {action}",
++                );
++                assert_eq!(
++                    fs::read_to_string(&commands).unwrap(),
++                    format!("{expected}\n"),
++                    "{profile}: {action} must issue exactly one {expected} command",
++                );
++            }
++        }
+     }
+ 
+     #[cfg(unix)]

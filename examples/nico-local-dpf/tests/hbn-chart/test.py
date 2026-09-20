@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """Local Helm/config regressions. No Kubernetes, VM, registry writes or Git."""
+import configparser
 import copy
 import json
 import os
@@ -41,6 +42,41 @@ def select(mode, obj, check=True):
 
 
 class ChartTests(unittest.TestCase):
+    def test_native_startup_retries_failure_without_repeating_success(self):
+        fixture = (EXAMPLE / "tests/dpf-lifecycle/hbn-supervisor.conf").read_text()
+        original = configparser.ConfigParser(interpolation=None, strict=False)
+        original.read_string(fixture)
+        with tempfile.TemporaryDirectory(prefix="nico-hbn-startup-") as temp:
+            config = Path(temp) / "supervisord.conf"
+            config.write_text(fixture)
+            run("sh", str(CHART / "files/configure-supervisor.sh"), str(config))
+            prepared = config.read_text()
+            actual = configparser.ConfigParser(interpolation=None)
+            actual.read_string(prepared)
+            startup = actual["program: nvued-startup"]
+            self.assertEqual(startup["autorestart"], "unexpected")
+            self.assertEqual(startup["exitcodes"], "0")
+            self.assertEqual(startup["startsecs"], "0")
+            expected = dict(original["program: nvued-startup"],
+                            autorestart="unexpected", exitcodes="0")
+            self.assertEqual(dict(startup), expected)
+            for section in ("program: nvued", "program:startup-yaml-validator", "program: unrelated"):
+                self.assertEqual(dict(actual[section]), dict(original[section]))
+            run("sh", str(CHART / "files/configure-supervisor.sh"), str(config))
+            self.assertEqual(config.read_text(), prepared)
+
+    def test_vxlan_startup_probe_timeout(self):
+        for configured, expected in ((None, 10), (30, 30)):
+            with self.subTest(timeout=configured):
+                values = {} if configured is None else {
+                    "hbnSidecar": {"vxlanStartupProbe": {"timeoutSeconds": configured}}}
+                spec = daemonset(render(values))["spec"]["template"]["spec"]
+                sidecar = next(c for c in spec["initContainers"] if c["name"] == "hbn-sidecar")
+                probe = sidecar["startupProbe"]
+                self.assertEqual(probe.get("timeoutSeconds", 1), expected)
+                self.assertIn("--timeout=5", probe["exec"]["command"][-1])
+                self.assertIn("list interface vxlan0", probe["exec"]["command"][-1])
+
     def test_native_contract_and_hardware_for_both_layouts(self):
         for count in (17, 4):
             with self.subTest(sfs=count):
@@ -56,7 +92,8 @@ class ChartTests(unittest.TestCase):
                 spec = pod["spec"]
                 main = spec["containers"][0]
                 self.assertEqual(main["image"], "nvcr.io/nvidia/doca/doca_hbn:3.4.0-doca3.4.0")
-                self.assertTrue(spec["hostPID"])
+                self.assertFalse(spec.get("hostPID", False))
+                self.assertFalse(spec.get("shareProcessNamespace", False))
                 self.assertNotIn("hostNetwork", spec)
                 self.assertEqual(main["resources"]["requests"], values["resources"])
                 self.assertEqual(pod["metadata"]["annotations"]["k8s.v1.cni.cncf.io/networks"],
@@ -77,6 +114,11 @@ class ChartTests(unittest.TestCase):
                 self.assertEqual(objects["doca-hbn-hardware"]["data"]["configure-uplink-mtu.sh"],
                                  (CHART / "files/configure-uplink-mtu.sh").read_text())
                 run("jq", "-e", "-f", str(EXAMPLE / "dpu/hbn-hardware-ready.jq"), input=json.dumps(ds))
+                for field in ("hostPID", "shareProcessNamespace"):
+                    unsafe = copy.deepcopy(ds)
+                    unsafe["spec"]["template"]["spec"][field] = True
+                    self.assertNotEqual(run("jq", "-e", "-f", str(EXAMPLE / "dpu/hbn-hardware-ready.jq"),
+                                            input=json.dumps(unsafe), check=False).returncode, 0)
                 selected = run("jq", "-e", "-f", str(EXAMPLE / "dpu/native-hbn-daemonset.jq"),
                                input=json.dumps({"items": [ds]}))
                 self.assertEqual(json.loads(selected.stdout), ds)
@@ -91,7 +133,6 @@ class ChartTests(unittest.TestCase):
                 del objects["doca-hbn-hardware"]
                 del pod["metadata"]["annotations"]["nico-local.nvidia.com/hbn-hardware"]
                 del pod["metadata"]["annotations"]["checksum/hardware-configuration"]
-                del spec["hostPID"]
                 del main["startupProbe"], main["readinessProbe"]
                 spec["initContainers"] = [c for c in spec["initContainers"] if c["name"] != "nico-local-hbn-supervisor"]
                 spec["volumes"] = [v for v in spec["volumes"] if not v["name"].startswith("nico-")]
@@ -103,7 +144,13 @@ class ChartTests(unittest.TestCase):
                     original = render(values, chart=upstream)
                     for obj in original.values():
                         obj["metadata"]["labels"]["helm.sh/chart"] = f'{META["name"]}-{META["version"]}'
-                    self.assertEqual(native, original)
+                    # Our explicit emulation timeout is also applied when the
+                    # hardware mounts are disabled; upstream omits this field.
+                    comparable = copy.deepcopy(native)
+                    sidecar = next(c for c in daemonset(comparable)["spec"]["template"]["spec"]["initContainers"]
+                                   if c["name"] == "hbn-sidecar")
+                    del sidecar["startupProbe"]["timeoutSeconds"]
+                    self.assertEqual(comparable, original)
 
     def test_site_selection_preserves_every_other_field(self):
         source = '''# retained site comment

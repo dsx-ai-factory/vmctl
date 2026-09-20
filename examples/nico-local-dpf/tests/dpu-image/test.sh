@@ -6,6 +6,50 @@ set -euo pipefail
 example_dir=$(cd -- "$(dirname -- "$0")/../.." && pwd)
 image=$example_dir/dpu/Image.pkr.hcl
 
+# HBN's native initializer chroots into the DPU and uses its nsenter. Keep
+# the DPU on the BlueField Ubuntu release, with packages built for that ABI.
+repo_root=$(cd -- "$example_dir/../.." && pwd)
+grep -Fq 'vm_from = "library/ubuntu-24.04-arm64:latest"' \
+  "$repo_root/library/dpu/build/Image.pkr.hcl"
+python3 - "$repo_root/library" <<'PY'
+from pathlib import Path
+import sys
+import yaml
+
+library = Path(sys.argv[1])
+catalog = yaml.safe_load((library / "catalog.yaml").read_text())
+assert catalog["images"]["dpu"]["parent"] == "ubuntu-24.04-arm64"
+root = catalog["images"]["ubuntu-24.04-arm64"]
+assert (library / root["source"] / "Image.pkr.hcl").is_file()
+acceptance = catalog["tests"][root["test"]]
+assert acceptance["images"] == ["ubuntu-24.04-arm64"]
+assert (library / acceptance["source"] / "test.sh").is_file()
+PY
+grep -Fxq 'repository=https://linux.mellanox.com/public/repo/doca/3.4.0/ubuntu24.04/arm64-sbsa' \
+  "$example_dir/dpu/install-doca-openvswitch.sh"
+
+# Noble's cloud kernel lacks fwctl and omits software RDMA. The HWE image
+# includes both; the library's boot test verifies the actual kernel interfaces.
+dependency_install=$(awk '
+  /^apt-get .* install / {inside=1}
+  inside {print}
+  inside && !/\\$/ {exit}
+' "$repo_root/library/dpu/provision.sh")
+(
+  apt-get() {
+    local package
+    for package in "$@"; do
+      [[ $package != linux-image-generic-hwe-24.04 ]] || return 0
+    done
+    echo 'DPU image is missing the HWE kernel required by native services' >&2
+    return 1
+  }
+  eval "$dependency_install"
+)
+grep -Fxq 'modprobe rdma_rxe' "$example_dir/dpu/install-kubernetes.sh"
+grep -Fxq 'modprobe fwctl' "$example_dir/dpu/install-kubernetes.sh"
+grep -Fxq 'test -d /sys/class/fwctl' "$example_dir/dpu/install-kubernetes.sh"
+
 # Avoid the slow kernel-image scan under ARM emulation, not needrestart's
 # service/library checks. Evaluate the actual configuration as Perl.
 restart_config=90-nico-local-needrestart.conf

@@ -4,7 +4,7 @@
 
 set -eu
 
-repository=https://linux.mellanox.com/public/repo/doca/3.4.0/ubuntu26.04/arm64-sbsa
+repository=https://linux.mellanox.com/public/repo/doca/3.4.0/ubuntu24.04/arm64-sbsa
 work=$(mktemp -d /tmp/nico-local-doca-openvswitch.XXXXXX)
 trap 'rm -rf -- "$work"' EXIT HUP INT TERM
 
@@ -24,19 +24,22 @@ download() {
 
 download \
   doca-openvswitch-common_3.4.0040-1.2604086_arm64.deb \
-  06e99473736d4114a67c8a090e92311170ac7f27d68720ee35fa5a1c59c74ba4
+  11bd21639a51813520c814016d798c11ef82bba8dcdf90ec4778740c94a18836
 download \
   doca-openvswitch-switch_3.4.0040-1.2604086_arm64.deb \
-  29f523274788bf349a7275460de917254c781e63cfe2e389aeb3bc1888587dcc
+  195ec6df3da20e19e163e2a7c313926d4fead4eff6678dc62a493f19f0bed68d
 download \
   python3-doca-openvswitch_3.4.0040-1.2604086_arm64.deb \
-  fd8f2ef7585f455b163798dc4ab94bfa403769f50577f77a6fe02f5eac2350d6
+  5a9e3248caf19cd4662a64ee90003f7127661ea35f7cd8479689f4b9cdd13369
 download \
   ibverbs-providers_2604.0.7-1_arm64.deb \
-  84ee6052e91ee51116a7ff85f2a0e67c50f8196858ab18eacacb2b27023cc57e
+  b5e106da298712f95dee88b9065745de74d840dcf78fe26c9c119a7ddb68f23b
 download \
   libibverbs1_2604.0.7-1_arm64.deb \
-  df6591070b59aefb6265558d6d632bd11a5a96c5983a5c23c621e8138c4adc30
+  57e28b8d0eb73fbe026257141e27259b1ae122b8f597e8549baa435d686ff226
+download \
+  collectx_1.25.3-49320315-ubuntu24.04-aarch64-clxapi.deb \
+  de93ca0b25e1a952942ce3517ff5a7efb5e637c25e25c17aba91754ab0ee94c5
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update

@@ -213,11 +213,9 @@ build_images() (
   "$repo_root/library/bmc/build-inputs.sh" "$NICO_LOCAL_IMAGE_ARCH"
   build_native_image \
     -t "library/bmc-${NICO_LOCAL_IMAGE_ARCH}:latest" "$bmc_build"
-  if [[ "$NICO_LOCAL_IMAGE_ARCH" != arm64 ]]; then
-    "$VM_BIN" image build \
-      -t library/ubuntu-26.04-arm64:latest \
-      "$repo_root/library/roots/ubuntu-26.04-arm64/build"
-  fi
+  build_arm_image \
+    -t library/ubuntu-24.04-arm64:latest \
+    "$repo_root/library/roots/ubuntu-24.04-arm64/build"
   "$repo_root/library/dpu/build-inputs.sh"
   build_arm_image \
     -t library/dpu:latest "$repo_root/library/dpu/build"
@@ -232,13 +230,15 @@ build_images() (
   for proxy in bmc-proxy dhcp-relay registry-proxy installer-media; do
     build_binary "$NICO_LOCAL_IMAGE_ARCH" "$proxy"
   done
+  # Exported images and generated binaries live outside this recipe directory,
+  # so its cache key cannot detect changes to those embedded payloads.
   PKR_VAR_nico_control_plane_arch="$NICO_LOCAL_HOST_ARCH" \
     PKR_VAR_nico_control_plane_contract=dpf \
     PKR_VAR_nico_build_cpus=16 PKR_VAR_nico_build_memory_mib=32768 \
     PKR_VAR_nico_local_dpu_image="$input_dir/dpu-image.vmi" \
     PKR_VAR_nico_local_host_image="$input_dir/host-image.vmi" \
     PKR_VAR_nico_local_ovs_cni_artifacts="$cni_artifacts" \
-    build_native_image \
+    build_native_image --no-cache \
       -t nico-local-dpf/control-plane:latest "$repo_root/library/nico/lab"
   PKR_VAR_nico_host_arch="$NICO_LOCAL_HOST_ARCH" \
     PKR_VAR_nico_bmc_arch="$NICO_LOCAL_HOST_ARCH" \
