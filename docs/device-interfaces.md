@@ -104,3 +104,32 @@ platform support, libc requirements, and tested QEMU versions remain explicit
 Rebuild native libraries with this SDK when deploying the updated vmd: private
 launch configuration now includes the expected PCI interface. Stack YAML and
 the public ABI 2 register callbacks are unchanged. Legacy ABI 1 is unsupported.
+
+### MSI-X
+
+`setup.MSIX(vectorCount, pending)` selects 1–64 MSI-X vectors instead of INTx.
+`pending` returns a bit mask and consumes those notifications. It runs after
+BAR accesses and once per millisecond of guest virtual time while MSI-X is
+enabled. It must do bounded work and may use `Host().Memory()` when DMA is
+declared. The frontend owns masking, the pending-bit array, and delivery.
+Notifications for masked vectors are retained until the guest unmasks them;
+while MSI-X is disabled the model keeps its notifications until the next poll.
+
+MSI-X reserves BAR5, so model BARs must fit BAR0 through BAR4. Declaring INTx
+and MSI-X together is an error. The existing INTx default is unchanged for
+setups that do not call `MSIX`.
+
+Generated port metadata contains `"no_intx": true` and `"msix_vectors": N`.
+Direct-factory models declare the same fields and implement
+`device.MSIXModel`. Setting only `no_intx` supports devices without interrupts.
+The optional `VMDeviceMSIXPending` symbol extends native ABI 2 and is required
+only when MSI-X is declared. Packages and frontends using this feature must be
+rebuilt with this SDK. Reset clears the frontend table and pending bits; model
+reset handlers must also clear their pending notifications.
+
+Frontend contributors can run `python3 internal/clients/qemu/native/check.py
+/path/to/qemu-9.2.4` after the native build script configures that release tree.
+These C tests execute the frontend functions with stubbed QEMU services, without
+launching a VM. They cover interrupt selection, notification bounds, disabled
+MSI-X, reset, and restoration of the DMA callback owner. They do not replace
+live guest delivery tests.

@@ -9,6 +9,7 @@
 #include "hw/pci/pci.h"
 #include "hw/pci/pci_device.h"
 #include "hw/pci/pcie.h"
+#include "hw/pci/msix.h"
 #include "hw/qdev-properties.h"
 #include "qapi/error.h"
 #include "qemu/module.h"
@@ -43,6 +44,9 @@ struct VMCTLPCI {
     uint8_t revision;
     uint64_t bar_sizes[6];
     bool dma;
+    bool no_intx;
+    uint32_t msix_vectors;
+    bool msix_initialized;
     uint64_t handle;
     uint32_t (*abi)(void);
     uint64_t (*open)(char *, char *, uint32_t);
@@ -51,6 +55,7 @@ struct VMCTLPCI {
     void (*write)(uint64_t, uint32_t, uint64_t, uint64_t, uint32_t);
     void (*reset)(uint64_t);
     uint32_t (*irq)(uint64_t);
+    uint64_t (*msix_pending)(uint64_t);
     void (*close)(uint64_t);
 };
 
@@ -79,6 +84,20 @@ static uint32_t vmctl_dma(uintptr_t opaque, uint64_t address, void *buffer,
     return (uint32_t)result << 2;
 }
 
+static void vmctl_update_irq(VMCTLPCI *s)
+{
+    if (s->msix_vectors && msix_enabled(&s->parent_obj)) {
+        uint64_t pending = s->msix_pending(s->handle);
+        for (unsigned i = 0; i < s->msix_vectors; i++) {
+            if (pending & (1ULL << i)) {
+                msix_notify(&s->parent_obj, i);
+            }
+        }
+    } else if (!s->no_intx) {
+        pci_set_irq(&s->parent_obj, s->irq(s->handle) != 0);
+    }
+}
+
 static uint64_t vmctl_read(void *opaque, hwaddr offset, unsigned size)
 {
     VMCTLBar *bar = opaque;
@@ -86,7 +105,7 @@ static uint64_t vmctl_read(void *opaque, hwaddr offset, unsigned size)
     VMCTLPCI *previous = vmctl_dma_owner;
     vmctl_dma_owner = s;
     uint64_t result = s->read(s->handle, bar->index, offset, size);
-    pci_set_irq(&s->parent_obj, s->irq(s->handle) != 0);
+    vmctl_update_irq(s);
     vmctl_dma_owner = previous;
     return result;
 }
@@ -99,7 +118,7 @@ static void vmctl_write(void *opaque, hwaddr offset, uint64_t value,
     VMCTLPCI *previous = vmctl_dma_owner;
     vmctl_dma_owner = s;
     s->write(s->handle, bar->index, offset, value, size);
-    pci_set_irq(&s->parent_obj, s->irq(s->handle) != 0);
+    vmctl_update_irq(s);
     vmctl_dma_owner = previous;
 }
 
@@ -117,7 +136,7 @@ static void vmctl_poll(void *opaque)
     VMCTLPCI *previous = vmctl_dma_owner;
     vmctl_dma_owner = s;
     /* Go never calls QEMU from a Go-created thread. */
-    pci_set_irq(&s->parent_obj, s->irq(s->handle) != 0);
+    vmctl_update_irq(s);
     vmctl_dma_owner = previous;
     timer_mod(s->timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 1);
 }
@@ -130,7 +149,12 @@ static void vmctl_reset(DeviceState *dev)
         vmctl_dma_owner = s;
         s->reset(s->handle);
         vmctl_dma_owner = previous;
-        pci_set_irq(&s->parent_obj, 0);
+        if (!s->no_intx) {
+            pci_set_irq(&s->parent_obj, 0);
+        }
+        if (s->msix_initialized) {
+            msix_reset(&s->parent_obj);
+        }
     }
 }
 
@@ -156,6 +180,11 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
             error_setg(errp, "vmctl-pci requires contiguous power-of-two memory BARs from 4 KiB to 1 GiB");
             return;
         }
+    }
+    if (s->msix_vectors > 64 || (s->msix_vectors &&
+        (!s->no_intx || s->bar_sizes[5]))) {
+        error_setg(errp, "vmctl-pci MSI-X requires 1 to 64 vectors, no INTx and an unused BAR5");
+        return;
     }
     module = g_module_open(s->library, G_MODULE_BIND_LOCAL);
     if (!module) {
@@ -183,6 +212,9 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
     LOAD("VMDeviceWrite", write);
     LOAD("VMDeviceReset", reset);
     LOAD("VMDeviceIRQ", irq);
+    if (s->msix_vectors) {
+        LOAD("VMDeviceMSIXPending", msix_pending);
+    }
     LOAD("VMDeviceClose", close);
 #undef LOAD
     s->handle = s->dma ?
@@ -196,7 +228,7 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
     pci_config_set_device_id(pdev->config, s->device_id);
     pci_config_set_class(pdev->config, s->class_id);
     pdev->config[PCI_REVISION_ID] = s->revision;
-    pdev->config[PCI_INTERRUPT_PIN] = 1;
+    pdev->config[PCI_INTERRUPT_PIN] = s->no_intx ? 0 : 1;
     pcie_endpoint_cap_init(pdev, 0x80);
     for (unsigned i = 0; i < ARRAY_SIZE(s->bars) && s->bar_sizes[i]; i++) {
         VMCTLBar *bar = &s->bars[i];
@@ -207,15 +239,34 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
                               name, s->bar_sizes[i]);
         pci_register_bar(pdev, i, PCI_BASE_ADDRESS_SPACE_MEMORY, &bar->region);
     }
-    s->timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, vmctl_poll, s);
-    timer_mod(s->timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 1);
+    if (s->msix_vectors) {
+        if (msix_init_exclusive_bar(pdev, s->msix_vectors, 5, errp) < 0) {
+            s->close(s->handle);
+            s->handle = 0;
+            pcie_cap_exit(pdev);
+            return;
+        }
+        s->msix_initialized = true;
+        for (unsigned i = 0; i < s->msix_vectors; i++) {
+            msix_vector_use(pdev, i);
+        }
+    }
+    if (!s->no_intx || s->msix_vectors) {
+        s->timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, vmctl_poll, s);
+        timer_mod(s->timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 1);
+    }
 }
 
 static void vmctl_exit(PCIDevice *pdev)
 {
     VMCTLPCI *s = VMCTL_PCI(pdev);
-    timer_del(s->timer);
-    timer_free(s->timer);
+    if (s->timer) {
+        timer_del(s->timer);
+        timer_free(s->timer);
+    }
+    if (s->msix_initialized) {
+        msix_uninit_exclusive_bar(pdev);
+    }
     s->close(s->handle);
     s->handle = 0;
     pcie_cap_exit(pdev);
@@ -225,6 +276,8 @@ static Property vmctl_properties[] = {
     DEFINE_PROP_STRING("library", VMCTLPCI, library),
     DEFINE_PROP_STRING("config", VMCTLPCI, config),
     DEFINE_PROP_BOOL("dma", VMCTLPCI, dma, false),
+    DEFINE_PROP_BOOL("no-intx", VMCTLPCI, no_intx, false),
+    DEFINE_PROP_UINT32("msix-vectors", VMCTLPCI, msix_vectors, 0),
     DEFINE_PROP_UINT16("vendor-id", VMCTLPCI, vendor_id, 0),
     DEFINE_PROP_UINT16("device-id", VMCTLPCI, device_id, 0),
     DEFINE_PROP_UINT16("class-id", VMCTLPCI, class_id, 0),
