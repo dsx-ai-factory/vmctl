@@ -200,7 +200,7 @@ func mediaDevices(configured string) ([]string, error) {
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return nil, fmt.Errorf("inspect block device %s: %w", block, err)
 		}
-		readOnly, err := os.ReadFile(filepath.Join(block, "ro"))
+		readOnly, err := os.ReadFile(filepath.Join(block, "ro")) // #nosec G304 -- The path comes from enumerating local block-device sysfs and the attribute is the fixed ro filename.
 		if err != nil {
 			return nil, fmt.Errorf("read block device mode for %s: %w", block, err)
 		}
@@ -213,7 +213,7 @@ func mediaDevices(configured string) ([]string, error) {
 }
 
 func readMedium(device string) (result []byte, returnErr error) {
-	medium, err := os.Open(device)
+	medium, err := os.Open(device) // #nosec G304 -- The installer selects an attached provisioning device from local block-device discovery.
 	if err != nil {
 		return nil, fmt.Errorf("open provisioning medium %s: %w", device, err)
 	}
@@ -349,7 +349,7 @@ func installWithImage(ctx context.Context, target string, request provisionReque
 }
 
 func executeCommand(ctx context.Context, name string, arguments ...string) error {
-	command := exec.CommandContext(ctx, name, arguments...)
+	command := exec.CommandContext(ctx, name, arguments...) // #nosec G204 -- Callers select fixed installation utilities and pass argument vectors without a shell.
 	command.Stdout = os.Stdout
 	command.Stderr = os.Stderr
 	if err := command.Run(); err != nil {

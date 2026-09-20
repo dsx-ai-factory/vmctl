@@ -98,7 +98,7 @@ func createSF(directory string, number int, device string, trusted bool, getenv 
 		}
 		// CNI moves and renames the function endpoint into its pod. Do not
 		// create a replacement device or RDMA binding while it is allocated.
-		if _, err := os.Stat(filepath.Join(netSysfsRoot(getenv), functionNetdev)); errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Stat(filepath.Join(netSysfsRoot(getenv), functionNetdev)); errors.Is(err, os.ErrNotExist) { // #nosec G703 -- The netdev name is generated from the SF number under the boot-service sysfs root.
 			return nil
 		} else if err != nil {
 			return fmt.Errorf("inspect SF endpoint: %w", err)
@@ -152,11 +152,11 @@ func netSysfsRoot(getenv func(string) string) string {
 
 func ensureVethNetdevs(getenv func(string) string, command commandRunner, endpoint, representor, key string) error {
 	root := netSysfsRoot(getenv)
-	_, repErr := os.Stat(filepath.Join(root, representor))
+	_, repErr := os.Stat(filepath.Join(root, representor)) // #nosec G703 -- The representor is generated from an SF number under the boot-service sysfs root.
 	if repErr != nil && !errors.Is(repErr, os.ErrNotExist) {
 		return fmt.Errorf("inspect SF representor: %w", repErr)
 	}
-	_, endpointErr := os.Stat(filepath.Join(root, endpoint))
+	_, endpointErr := os.Stat(filepath.Join(root, endpoint)) // #nosec G703 -- The endpoint is generated from an SF number under the boot-service sysfs root.
 	if endpointErr != nil && !errors.Is(endpointErr, os.ErrNotExist) {
 		return fmt.Errorf("inspect SF endpoint: %w", endpointErr)
 	}
@@ -183,11 +183,11 @@ func ensureVethNetdevs(getenv func(string) string, command commandRunner, endpoi
 			return identityErr
 		}
 	} else {
-		index, err := os.ReadFile(filepath.Join(root, representor, "ifindex"))
+		index, err := os.ReadFile(filepath.Join(root, representor, "ifindex")) // #nosec G304,G703 -- The representor name is generated from the SF number and ifindex is a fixed sysfs attribute.
 		if err != nil {
 			return fmt.Errorf("read representor index: %w", err)
 		}
-		peer, err := os.ReadFile(filepath.Join(root, representor, "iflink"))
+		peer, err := os.ReadFile(filepath.Join(root, representor, "iflink")) // #nosec G304,G703 -- The representor name is generated from the SF number and iflink is a fixed sysfs attribute.
 		if err != nil {
 			return fmt.Errorf("read representor peer index: %w", err)
 		}
@@ -225,21 +225,21 @@ func prepareRepresentor(getenv func(string) string, mount bindMounter, device, n
 	}
 	source := filepath.Join(netRoot, netdev)
 	modeled := filepath.Join(root, "net", netdev)
-	if err := os.MkdirAll(modeled, 0o755); err != nil {
+	if err := os.MkdirAll(modeled, 0o755); err != nil { // #nosec G301,G703 -- The boot-service mirror and generated SF name identify a public sysfs discovery directory.
 		return fmt.Errorf("create modeled SF representor sysfs: %w", err)
 	}
 	for _, name := range []string{"address", "ifindex", "iflink", "mtu", "operstate", "type", "carrier", "dev_id", "dev_port"} {
-		value, err := os.ReadFile(filepath.Join(source, name))
+		value, err := os.ReadFile(filepath.Join(source, name)) // #nosec G304,G703 -- The SF name is generated and attribute names come from a fixed list under the boot-service sysfs root.
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
 			return fmt.Errorf("read SF representor sysfs attribute %s: %w", name, err)
 		}
-		if err := os.Chmod(filepath.Join(modeled, name), 0o644); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := os.Chmod(filepath.Join(modeled, name), 0o644); err != nil && !errors.Is(err, os.ErrNotExist) { // #nosec G302,G703 -- Only fixed sysfs attributes in the generated SF mirror are changed; public reads and root-only writes match sysfs.
 			return fmt.Errorf("make modeled SF representor attribute %s writable: %w", name, err)
 		}
-		if err := os.WriteFile(filepath.Join(modeled, name), value, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(modeled, name), value, 0o644); err != nil { // #nosec G306,G703 -- Only fixed sysfs attributes in the generated SF mirror are written; public reads match kernel sysfs.
 			return fmt.Errorf("write modeled SF representor attribute %s: %w", name, err)
 		}
 	}
@@ -247,19 +247,19 @@ func prepareRepresentor(getenv func(string) string, mount bindMounter, device, n
 		"phys_port_name": fmt.Sprintf("pf0sf%d\n", number),
 		"phys_switch_id": "020000000001\n",
 	} {
-		if err := os.Chmod(filepath.Join(modeled, name), 0o644); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := os.Chmod(filepath.Join(modeled, name), 0o644); err != nil && !errors.Is(err, os.ErrNotExist) { // #nosec G302,G703 -- Only fixed switch identity attributes in the generated SF mirror are changed; public reads match sysfs.
 			return fmt.Errorf("make modeled SF representor attribute %s writable: %w", name, err)
 		}
-		if err := os.WriteFile(filepath.Join(modeled, name), []byte(value), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(modeled, name), []byte(value), 0o644); err != nil { // #nosec G306,G703 -- Only fixed switch identity attributes in the generated SF mirror are written; public reads match sysfs.
 			return fmt.Errorf("write modeled SF representor attribute %s: %w", name, err)
 		}
 	}
 	parentNet := filepath.Join(root, "pci", "devices", device, "net")
-	if err := os.MkdirAll(parentNet, 0o755); err != nil {
+	if err := os.MkdirAll(parentNet, 0o755); err != nil { // #nosec G301,G703 -- The operator-selected PCI address and generated SF name identify a public modeled sysfs directory.
 		return fmt.Errorf("create modeled BlueField net directory: %w", err)
 	}
 	parentLink := filepath.Join(parentNet, netdev)
-	if err := os.Remove(parentLink); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := os.Remove(parentLink); err != nil && !errors.Is(err, os.ErrNotExist) { // #nosec G703 -- The link is a generated SF name beneath the operator-selected PCI device in the boot-service sysfs mirror.
 		return fmt.Errorf("replace modeled SF representor link: %w", err)
 	}
 	if err := os.Symlink(filepath.Join("/sys/class/net", netdev), parentLink); err != nil {
@@ -269,11 +269,11 @@ func prepareRepresentor(getenv func(string) string, mount bindMounter, device, n
 	if err != nil {
 		return fmt.Errorf("resolve SF representor sysfs directory: %w", err)
 	}
-	modeledInfo, err := os.Stat(modeled)
+	modeledInfo, err := os.Stat(modeled) // #nosec G703 -- The directory is the generated SF entry under the boot-service sysfs mirror.
 	if err != nil {
 		return fmt.Errorf("inspect modeled SF representor sysfs: %w", err)
 	}
-	targetInfo, err := os.Stat(target)
+	targetInfo, err := os.Stat(target) // #nosec G703 -- The path resolves the generated SF entry from the kernel sysfs root.
 	if err != nil {
 		return fmt.Errorf("inspect SF representor sysfs: %w", err)
 	}
@@ -292,7 +292,7 @@ func ensureSoftwareRDMA(getenv func(string) string, command commandRunner, netde
 		root = "/sys/class/infiniband"
 	}
 	device := fmt.Sprintf("rxe%d", number)
-	if _, err := os.Stat(filepath.Join(root, device)); err == nil {
+	if _, err := os.Stat(filepath.Join(root, device)); err == nil { // #nosec G703 -- The RDMA name is generated from the SF number under the boot-service RDMA sysfs root.
 		return nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("inspect modeled SF RDMA device %s: %w", device, err)
@@ -326,7 +326,7 @@ func pinSoftwareRDMADevice(getenv func(string) string, command commandRunner, pi
 	if err := command("udevadm", "settle", "--timeout=5"); err != nil {
 		return fmt.Errorf("wait for modeled SF RDMA device %s: %w", device, err)
 	}
-	if _, err := os.Stat(device); err != nil {
+	if _, err := os.Stat(device); err != nil { // #nosec G703 -- The device is a generated uverbs name under the boot-service device root.
 		return fmt.Errorf("inspect modeled SF RDMA device node %s: %w", device, err)
 	}
 	mounted, err := isMountPoint(getenv, device)
@@ -347,7 +347,7 @@ func isMountPoint(getenv func(string) string, target string) (bool, error) {
 	if mountInfo == "" {
 		mountInfo = "/proc/self/mountinfo"
 	}
-	content, err := os.ReadFile(mountInfo)
+	content, err := os.ReadFile(mountInfo) // #nosec G304 -- The privileged service selects the mountinfo path; the default is /proc/self/mountinfo.
 	if err != nil {
 		return false, fmt.Errorf("read mount information: %w", err)
 	}
@@ -408,42 +408,42 @@ func createAuxiliaryFiles(getenv func(string) string, auxiliary, device, netdev 
 	}
 	deviceDirectory := filepath.Join(root, "pci", "devices", device, auxiliary)
 	deviceDriver := filepath.Join(deviceDirectory, "driver")
-	if err := os.MkdirAll(deviceDriver, 0o755); err != nil {
+	if err := os.MkdirAll(deviceDriver, 0o755); err != nil { // #nosec G301,G703 -- The operator-selected PCI and generated auxiliary identities select a public directory in the boot-service sysfs mirror.
 		return fmt.Errorf("create modeled auxiliary device: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(deviceDriver, "unbind"), nil, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(deviceDriver, "unbind"), nil, 0o644); err != nil { // #nosec G306,G703 -- The fixed unbind control belongs to the generated auxiliary device; public reads and root-only writes match sysfs.
 		return fmt.Errorf("create modeled auxiliary unbind control: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(deviceDirectory, "sfnum"), []byte(strconv.Itoa(number)+"\n"), 0o444); err != nil {
+	if err := os.WriteFile(filepath.Join(deviceDirectory, "sfnum"), []byte(strconv.Itoa(number)+"\n"), 0o444); err != nil { // #nosec G306,G703 -- The fixed sfnum attribute belongs to the generated auxiliary device and is public hardware identity.
 		return fmt.Errorf("write modeled auxiliary SF number: %w", err)
 	}
 	rdmaDevice := fmt.Sprintf("rxe%d", number)
-	if err := os.MkdirAll(filepath.Join(deviceDirectory, "infiniband", rdmaDevice), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(deviceDirectory, "infiniband", rdmaDevice), 0o755); err != nil { // #nosec G301,G703 -- The RDMA directory is generated from the SF number under the boot-service sysfs mirror, with sysfs traversal permissions.
 		return fmt.Errorf("link modeled auxiliary RDMA device: %w", err)
 	}
 	netDirectory := filepath.Join(deviceDirectory, "net")
-	if err := os.MkdirAll(netDirectory, 0o755); err != nil {
+	if err := os.MkdirAll(netDirectory, 0o755); err != nil { // #nosec G301,G703 -- The fixed net directory belongs to a generated auxiliary device and mirrors sysfs traversal permissions.
 		return fmt.Errorf("create modeled auxiliary net directory: %w", err)
 	}
 	staleRepresentorLink := filepath.Join(netDirectory, fmt.Sprintf("pf0sf%d", number))
 	if staleRepresentorLink != filepath.Join(netDirectory, netdev) {
-		if err := os.Remove(staleRepresentorLink); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := os.Remove(staleRepresentorLink); err != nil && !errors.Is(err, os.ErrNotExist) { // #nosec G703 -- Only the generated legacy SF representor link under its auxiliary device is removed.
 			return fmt.Errorf("remove representor from auxiliary function netdevs: %w", err)
 		}
 	}
 	netLink := filepath.Join(netDirectory, netdev)
-	if err := os.Remove(netLink); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := os.Remove(netLink); err != nil && !errors.Is(err, os.ErrNotExist) { // #nosec G703 -- Only the generated SF endpoint link under its auxiliary device is replaced.
 		return fmt.Errorf("replace modeled auxiliary net link: %w", err)
 	}
 	if err := os.Symlink(filepath.Join("/sys/class/net", netdev), netLink); err != nil {
 		return fmt.Errorf("link modeled auxiliary net device: %w", err)
 	}
 	auxiliaryDevices := filepath.Join(root, "auxiliary", "devices")
-	if err := os.MkdirAll(auxiliaryDevices, 0o755); err != nil {
+	if err := os.MkdirAll(auxiliaryDevices, 0o755); err != nil { // #nosec G301 -- The fixed modeled auxiliary bus directory needs public traversal for device discovery.
 		return fmt.Errorf("create modeled auxiliary bus: %w", err)
 	}
 	busLink := filepath.Join(auxiliaryDevices, auxiliary)
-	if err := os.RemoveAll(busLink); err != nil {
+	if err := os.RemoveAll(busLink); err != nil { // #nosec G703 -- Only the generated auxiliary-device link beneath the boot-service sysfs mirror is replaced.
 		return fmt.Errorf("replace modeled auxiliary bus link: %w", err)
 	}
 	if err := os.Symlink(filepath.Join("/sys/bus/pci/devices", device, auxiliary), busLink); err != nil {
@@ -453,7 +453,7 @@ func createAuxiliaryFiles(getenv func(string) string, auxiliary, device, netdev 
 }
 
 func runCommand(name string, args ...string) error {
-	command := exec.Command(name, args...)
+	command := exec.Command(name, args...) // #nosec G204,G702 -- Callers select fixed system utilities and pass operator-selected device arguments directly without a shell.
 	if output, err := command.CombinedOutput(); err != nil {
 		return fmt.Errorf("%s: %w: %s", name, err, output)
 	}

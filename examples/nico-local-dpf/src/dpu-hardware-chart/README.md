@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # DPF hardware-consumer chart
 
 Packages native v26.4.0 SFC-controller and SR-IOV-device-plugin subcharts;

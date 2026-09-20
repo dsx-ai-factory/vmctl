@@ -223,18 +223,18 @@ func ensureIngress(name string, command runner) error {
 func representor(c config, netRoot string, mount func(string, string) error) error {
 	source := filepath.Join(netRoot, c.endpoint())
 	modeled := filepath.Join(c.sysfs, "net", c.endpoint())
-	if err := os.MkdirAll(modeled, 0o755); err != nil {
+	if err := os.MkdirAll(modeled, 0o755); err != nil { // #nosec G301,G703 -- The validated service sysfs root and generated VF identity select a public sysfs mirror directory.
 		return failure("Cannot create VF hardware attributes", modeled, err)
 	}
 	for _, name := range []string{"address", "ifindex", "iflink", "mtu", "operstate", "type", "carrier", "dev_id", "dev_port"} {
-		value, err := os.ReadFile(filepath.Join(source, name))
+		value, err := os.ReadFile(filepath.Join(source, name)) // #nosec G304,G703 -- The VF name is generated from bounded PF/VF numbers and sysfs attribute names come from a fixed list.
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) || (name == "carrier" && errors.Is(err, unix.EINVAL)) {
 				continue
 			}
 			return failure("Cannot read VF representor attribute", name, err)
 		}
-		if err := os.WriteFile(filepath.Join(modeled, name), value, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(modeled, name), value, 0o644); err != nil { // #nosec G306,G703 -- Only fixed sysfs attributes in the generated VF mirror are written; public reads match kernel sysfs.
 			return failure("Cannot write VF representor attribute", name, err)
 		}
 	}
@@ -242,7 +242,7 @@ func representor(c config, netRoot string, mount func(string, string) error) err
 		{"phys_port_name", fmt.Sprintf("c1pf%dvf%d\n", c.pf, c.vf)},
 		{"phys_switch_id", "020000000001\n"},
 	} {
-		if err := os.WriteFile(filepath.Join(modeled, attribute.name), []byte(attribute.value), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(modeled, attribute.name), []byte(attribute.value), 0o644); err != nil { // #nosec G306,G703 -- Only fixed switch identity attributes in the generated VF mirror are written; public reads match sysfs.
 			return failure("Cannot write VF switch identity", attribute.name, err)
 		}
 	}
@@ -250,11 +250,11 @@ func representor(c config, netRoot string, mount func(string, string) error) err
 	if err != nil {
 		return failure("Cannot resolve VF representor sysfs", source, err)
 	}
-	a, err := os.Stat(modeled)
+	a, err := os.Stat(modeled) // #nosec G703 -- The directory is the generated VF entry under the validated service sysfs root.
 	if err != nil {
 		return failure("Cannot inspect modeled VF sysfs", modeled, err)
 	}
-	b, err := os.Stat(target)
+	b, err := os.Stat(target) // #nosec G703 -- The path resolves the generated VF entry from the kernel sysfs root.
 	if err != nil {
 		return failure("Cannot inspect VF sysfs mount", target, err)
 	}

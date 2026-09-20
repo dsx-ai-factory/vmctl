@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # Modeled VF OVSDB adapter
 
 Native SFC inserts VF ports as `dpdk`; modeled kernel veths need `system`.

@@ -22,6 +22,14 @@ import (
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
+func TestInstanceRangeDiagnostic(t *testing.T) {
+	_, err := instanceFor("9")
+	want := `invalid Redfish instance "9": expected an integer from 1 through 8`
+	if err == nil || err.Error() != want {
+		t.Fatalf("instance diagnostic = %v, want %q", err, want)
+	}
+}
+
 func TestInstanceInventory(t *testing.T) {
 	for number := 1; number <= 8; number++ {
 		got, err := instanceFor(fmt.Sprint(number))

@@ -45,7 +45,7 @@ func run(args []string) error {
 }
 
 func readRequest(path string) (request installermedia.Request, result error) {
-	file, err := os.Open(path)
+	file, err := os.Open(path) // #nosec G304,G703 -- The local packaging CLI explicitly selects its bounded JSON request input file.
 	if err != nil {
 		return request, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "installer request cannot be opened", Cause: err}
 	}

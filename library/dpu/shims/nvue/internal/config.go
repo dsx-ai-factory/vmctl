@@ -23,7 +23,7 @@ const (
 	dhcpPort                   = "pf0hpf_if"
 	// Keep behavioral tunnel names disjoint from interfaces owned by real HBN.
 	// HBN commonly creates vxlan0 on br-hbn, while this shim owns br-vpc.
-	tunnelPortPrefix           = "nico-vxlan0"
+	tunnelPortPrefix = "nico-vxlan0"
 )
 
 // Config is the complete runtime contract for the standalone shim process.

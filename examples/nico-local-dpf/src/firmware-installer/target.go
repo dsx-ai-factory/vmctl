@@ -55,7 +55,7 @@ func validateBlockTarget(name, sysroot, mounts string) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("inspect target partition: %w", err)
 	}
-	ro, err := os.ReadFile(filepath.Join(path, "ro"))
+	ro, err := os.ReadFile(filepath.Join(path, "ro")) // #nosec G304 -- The path is the selected block device sysfs entry and the attribute name is fixed.
 	if err != nil {
 		return fmt.Errorf("inspect target write protection: %w", err)
 	}
@@ -72,7 +72,7 @@ func validateBlockTarget(name, sysroot, mounts string) error {
 			continue
 		}
 		block := filepath.Join(sysroot, entry.Name())
-		dev, err := os.ReadFile(filepath.Join(block, "dev"))
+		dev, err := os.ReadFile(filepath.Join(block, "dev")) // #nosec G304 -- Entries come from the kernel block-device directory and dev is a fixed sysfs attribute.
 		if err != nil {
 			return fmt.Errorf("read target device identity: %w", err)
 		}

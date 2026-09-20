@@ -84,7 +84,7 @@ func run(cfg config, cleanCloudInit func() error) error {
 	}
 	if cleanCloudInit == nil {
 		cleanCloudInit = func() error {
-			command := exec.Command(cfg.cloudInit, "clean", "--logs")
+			command := exec.Command(cfg.cloudInit, "clean", "--logs") // #nosec G204 -- The boot-service environment selects the cloud-init executable; its arguments are fixed and no shell is used.
 			if output, err := command.CombinedOutput(); err != nil {
 				return fmt.Errorf("reset cloud-init: %w: %s", err, strings.TrimSpace(string(output)))
 			}
@@ -113,7 +113,7 @@ func readConfigDriveUserdata(device, runtimeRoot string) (data []byte, result er
 	mounted := false
 	defer func() {
 		if mounted {
-			if output, err := exec.Command("umount", directory).CombinedOutput(); err != nil {
+			if output, err := exec.Command("umount", directory).CombinedOutput(); err != nil { // #nosec G204 -- The mount point is created by MkdirTemp and passed as a single argument to the fixed umount command.
 				result = errors.Join(result, fmt.Errorf("unmount VM config drive: %w: %s", err, strings.TrimSpace(string(output))))
 			}
 		}
@@ -121,7 +121,7 @@ func readConfigDriveUserdata(device, runtimeRoot string) (data []byte, result er
 			result = errors.Join(result, fmt.Errorf("remove VM config drive mount point: %w", err))
 		}
 	}()
-	command := exec.Command("mount", "--read-only", device, directory)
+	command := exec.Command("mount", "--read-only", device, directory) // #nosec G204 -- The device is resolved from the CIDATA label and the mount point is locally created; no shell is used.
 	if output, err := command.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("mount VM config drive: %w: %s", err, strings.TrimSpace(string(output)))
 	}
@@ -140,7 +140,7 @@ func readRegularFile(path string, limit int64) ([]byte, error) {
 	if info.Size() > limit {
 		return nil, fmt.Errorf("%s exceeds %d bytes", path, limit)
 	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- The boot service selects the path; it is checked as a bounded regular file before reading.
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
@@ -278,7 +278,7 @@ func mediaDevices(configured string) ([]string, error) {
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return nil, fmt.Errorf("inspect block device %s: %w", block, err)
 		}
-		readOnly, err := os.ReadFile(filepath.Join(block, "ro"))
+		readOnly, err := os.ReadFile(filepath.Join(block, "ro")) // #nosec G304 -- The path comes from local block-device sysfs discovery and the ro attribute is fixed.
 		if err != nil {
 			return nil, fmt.Errorf("read block device mode for %s: %w", block, err)
 		}
@@ -299,7 +299,7 @@ func extractBFCfg(device string) (payload, error) {
 		return payloadFromBFCfg([]byte(request.BFCfg), request.ID)
 	}
 	// Preserve compatibility with already-attached data-only ConfigCd payloads.
-	file, err := os.Open(device)
+	file, err := os.Open(device) // #nosec G304 -- The boot service or local block-device discovery selects the provisioning medium.
 	if err != nil {
 		return payload{}, fmt.Errorf("open medium: %w", err)
 	}
@@ -396,7 +396,7 @@ func readPayloadDirectory(root string) (payload, error) {
 		if info.Size() > limit {
 			return nil, fmt.Errorf("%s exceeds %d bytes", name, limit)
 		}
-		data, err := os.ReadFile(path)
+		data, err := os.ReadFile(path) // #nosec G304 -- The caller selects the media root and only the four fixed payload filenames are read.
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", name, err)
 		}
@@ -492,13 +492,13 @@ func sameFile(path string, expected []byte, mode os.FileMode) bool {
 	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != mode {
 		return false
 	}
-	actual, err := os.ReadFile(path)
+	actual, err := os.ReadFile(path) // #nosec G304 -- The installer compares a fixed cloud-init destination beneath its operator-selected target root.
 	return err == nil && bytes.Equal(actual, expected)
 }
 
 func writeAtomic(path string, data []byte, mode os.FileMode) (result error) {
 	directory := filepath.Dir(path)
-	if err := os.MkdirAll(directory, 0o755); err != nil {
+	if err := os.MkdirAll(directory, 0o755); err != nil { // #nosec G301 -- Cloud-init directories need public traversal; sensitive file permissions are set separately on each output.
 		return fmt.Errorf("create %s: %w", directory, err)
 	}
 	temporary, err := os.CreateTemp(directory, ".nico-dpf-seed-*")
@@ -530,7 +530,7 @@ func writeAtomic(path string, data []byte, mode os.FileMode) (result error) {
 	if err := os.Rename(name, path); err != nil {
 		return fmt.Errorf("replace %s: %w", path, err)
 	}
-	dir, err := os.Open(directory)
+	dir, err := os.Open(directory) // #nosec G304 -- The fixed seed/configuration destination directory is opened only to fsync the atomic replacement.
 	if err != nil {
 		return fmt.Errorf("open seed directory: %w", err)
 	}

@@ -147,7 +147,7 @@ func run(args []string, directory string, command runner, stdin io.Reader, stdou
 		return err
 	}
 	path := filepath.Join(directory, "sfs.json")
-	contents, err := os.ReadFile(path)
+	contents, err := os.ReadFile(path) // #nosec G304,G703 -- The privileged service environment selects the hardware-state directory and sfs.json is a fixed filename.
 	if err != nil {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable,
 			Summary: "Cannot read the modeled SF inventory", Cause: err,
@@ -174,7 +174,7 @@ func run(args []string, directory string, command runner, stdin io.Reader, stdou
 
 func ipCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	// Absolute path prevents recursion when this adapter is first in PATH.
-	command := exec.Command("/usr/sbin/ip", args...)
+	command := exec.Command("/usr/sbin/ip", args...) // #nosec G204,G702 -- This CLI intentionally delegates the caller argv to the fixed ip executable without a shell.
 	command.Stdin, command.Stdout, command.Stderr = stdin, stdout, stderr
 	if err := command.Run(); err != nil {
 		return failure(diagnostic.CodeUnavailable, "iproute2 command failed", err)

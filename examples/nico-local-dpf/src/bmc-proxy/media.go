@@ -92,7 +92,7 @@ func (m *mediaStore) ServeHTTP(response http.ResponseWriter, request *http.Reque
 		http.NotFound(response, request)
 		return
 	}
-	file, err := os.Open(filepath.Join(m.root, name))
+	file, err := os.Open(filepath.Join(m.root, name)) // #nosec G304,G703 -- The filename is exactly 64 lowercase hex characters plus .img, validated above, under the private media store.
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			log.Printf("bmc-proxy: open installer medium: %v", err)
@@ -137,7 +137,7 @@ func (m *mediaStore) markAccepted(id string) error {
 		return err
 	}
 	path := filepath.Join(m.root, "accepted.new")
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600) // #nosec G304 -- The fixed acceptance filename is inside the root-owned private installer store.
 	if err != nil {
 		return fmt.Errorf("stage installation acceptance: %w", err)
 	}
@@ -152,7 +152,7 @@ func (m *mediaStore) markAccepted(id string) error {
 }
 
 func syncDirectory(path string) (result error) {
-	directory, err := os.Open(path)
+	directory, err := os.Open(path) // #nosec G304 -- The caller supplies the private installer-store directory for fsync, not an HTTP request path.
 	if err != nil {
 		return fmt.Errorf("open installer store for synchronization: %w", err)
 	}

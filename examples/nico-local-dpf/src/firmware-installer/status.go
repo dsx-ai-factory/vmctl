@@ -145,7 +145,7 @@ func installedOSStatus(target, marker string, checkRoot func(string) error) (ins
 	if err := checkRoot(target); err != nil {
 		return installermedia.Status{}, err
 	}
-	raw, err := os.ReadFile(marker)
+	raw, err := os.ReadFile(marker) // #nosec G304 -- The boot service supplies the fixed installed-OS marker path; it is not taken from a status request.
 	if err != nil {
 		return installermedia.Status{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "installed OS identity cannot be read", Cause: err}
 	}

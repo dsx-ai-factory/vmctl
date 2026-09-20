@@ -230,7 +230,7 @@ func downloadImage(ctx context.Context, client *http.Client, tempDir string, sel
 }
 
 func qcowVirtualSize(path string) (size uint64, returnErr error) {
-	file, err := os.Open(path)
+	file, err := os.Open(path) // #nosec G304 -- The path is the installer-created staging file whose image checksum was verified before use.
 	if err != nil {
 		return 0, fmt.Errorf("open staged host image: %w", err)
 	}
@@ -254,7 +254,7 @@ func qcowVirtualSize(path string) (size uint64, returnErr error) {
 }
 
 func clearTargetTail(path string, imageSize uint64) (returnErr error) {
-	target, err := os.OpenFile(path, os.O_RDWR, 0)
+	target, err := os.OpenFile(path, os.O_RDWR, 0) // #nosec G304 -- The boot service selects the host target disk; opening that device for writing is the installer operation.
 	if err != nil {
 		return fmt.Errorf("open host target disk: %w", err)
 	}
@@ -270,7 +270,7 @@ func clearTargetTail(path string, imageSize uint64) (returnErr error) {
 	if targetSize < 0 || uint64(targetSize) < imageSize {
 		return fmt.Errorf("host target disk is smaller than the NICo image: target %d bytes, image %d bytes", targetSize, imageSize)
 	}
-	if _, err := target.Seek(int64(imageSize), io.SeekStart); err != nil {
+	if _, err := target.Seek(int64(imageSize), io.SeekStart); err != nil { // #nosec G115 -- imageSize is at most the nonnegative int64 targetSize checked above.
 		return fmt.Errorf("seek to host target tail: %w", err)
 	}
 	remaining := uint64(targetSize) - imageSize
@@ -292,7 +292,7 @@ func clearTargetTail(path string, imageSize uint64) (returnErr error) {
 }
 
 func executeCommand(ctx context.Context, name string, arguments ...string) error {
-	command := exec.CommandContext(ctx, name, arguments...)
+	command := exec.CommandContext(ctx, name, arguments...) // #nosec G204 -- Callers select fixed installation utilities and pass argument vectors without a shell.
 	command.Stdout = os.Stdout
 	command.Stderr = os.Stderr
 	if err := command.Run(); err != nil {

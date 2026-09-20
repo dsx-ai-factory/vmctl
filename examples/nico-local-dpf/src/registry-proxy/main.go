@@ -34,7 +34,7 @@ func run(args []string) error {
 	if upstream.Scheme != "http" || upstream.Host == "" || upstream.User != nil || upstream.Path != "" {
 		return errors.New("upstream registry must be a plain-HTTP origin without credentials or a path")
 	}
-	proxy := httputil.NewSingleHostReverseProxy(upstream)
+	proxy := httputil.NewSingleHostReverseProxy(upstream) // #nosec G704 -- The service operator selects and validates the upstream origin at startup; HTTP clients cannot change it.
 	proxy.ErrorHandler = func(response http.ResponseWriter, request *http.Request, proxyErr error) {
 		log.Printf("registry-proxy request failed: %v", proxyErr)
 		http.Error(response, "registry request failed", http.StatusBadGateway)

@@ -30,7 +30,7 @@ const (
 // its kernel, initrd or command line. A blank template cannot authorize an OS
 // installation: Prepare must add a valid request to a separate copy first.
 func CreateTemplate(efiPath, outputPath string) (result error) {
-	efi, err := os.Open(efiPath)
+	efi, err := os.Open(efiPath) // #nosec G304 -- The local packaging command explicitly selects the EFI input path; it is not a media-provided filename.
 	if err != nil {
 		return failure("installer EFI cannot be opened", err)
 	}
@@ -55,7 +55,7 @@ func CreateTemplate(efiPath, outputPath string) (result error) {
 		table := &gpt.Table{
 			LogicalSectorSize: 512, PhysicalSectorSize: 512, ProtectiveMBR: true,
 			Partitions: []*gpt.Partition{{
-				Index: 1, Start: partitionLBA, End: partitionLBA + uint64(espSize/512) - 1,
+				Index: 1, Start: partitionLBA, End: partitionLBA + uint64(espSize/512) - 1, // #nosec G115 -- The validated positive EFI size yields an ESP between 64 MiB and 2080 MiB.
 				Type: gpt.EFISystemPartition, Name: partitionName,
 			}},
 		}
@@ -105,7 +105,7 @@ func Prepare(templatePath, outputPath string, request Request) (result error) {
 	if err != nil {
 		return err
 	}
-	template, err := os.Open(templatePath)
+	template, err := os.Open(templatePath) // #nosec G304 -- The caller selects the local template; regular-file and maximum-size checks follow before copying.
 	if err != nil {
 		return failure("installer template cannot be opened", err)
 	}
@@ -140,7 +140,7 @@ func Prepare(templatePath, outputPath string, request Request) (result error) {
 // media content. found is false for unrelated media, including legacy raw
 // ConfigCd payloads; callers may retain their existing legacy reader.
 func ReadRequest(path string) (request Request, found bool, result error) {
-	file, err := os.Open(path)
+	file, err := os.Open(path) // #nosec G304 -- Callers select attached media or a private prepared-image path, never a filename from media contents.
 	if err != nil {
 		return Request{}, false, failure("provisioning medium cannot be opened", err)
 	}
@@ -187,7 +187,7 @@ func openFilesystem(file *os.File, readOnly bool) (*fat32.FileSystem, bool, erro
 	if selected == nil {
 		return nil, false, nil
 	}
-	fs, err := fat32.Read(filebackend.New(file, readOnly), int64(selected.End-selected.Start+1)*512, int64(selected.Start)*512, 512)
+	fs, err := fat32.Read(filebackend.New(file, readOnly), int64(selected.End-selected.Start+1)*512, int64(selected.Start)*512, 512) // #nosec G115 -- The selected partition starts at partitionLBA, ends after it, and is bounded by maxMediaSize above.
 	if err != nil {
 		return nil, true, failure("installer EFI filesystem cannot be read", err)
 	}
@@ -230,7 +230,7 @@ func writeFile(fs *fat32.FileSystem, path string, source io.Reader) (result erro
 }
 
 func createOutput(path string, write func(*os.File) error) (result error) {
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600) // #nosec G304 -- The caller explicitly selects the output; O_EXCL and mode 0600 prevent replacing an existing file.
 	if err != nil {
 		return failure("installer media output cannot be created", err)
 	}

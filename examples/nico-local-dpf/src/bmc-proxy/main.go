@@ -67,7 +67,7 @@ func instanceFor(value string) (instance, error) {
 		return instance{}, fmt.Errorf("invalid Redfish instance %q: %w", value, err)
 	}
 	if number < 1 || number > 8 || strconv.Itoa(number) != value {
-		return instance{}, fmt.Errorf("Redfish instance %q must be an integer from 1 through 8", value)
+		return instance{}, fmt.Errorf("invalid Redfish instance %q: expected an integer from 1 through 8", value)
 	}
 	return instance{
 		listenAddress: fmt.Sprintf("192.168.50.250:%d", 18442+number),
@@ -109,9 +109,9 @@ func run(args []string) error {
 		return err
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.TLSClientConfig = &tls.Config{ //nolint:gosec // The example BMC has a self-signed certificate.
+	transport.TLSClientConfig = &tls.Config{
 		MinVersion:         tls.VersionTLS12,
-		InsecureSkipVerify: true,
+		InsecureSkipVerify: true, // #nosec G402 -- The isolated example BMC uses a self-signed certificate; upstreamURL selects its OOB neighbor.
 	}
 	handler := &proxy{
 		instance: selected,
@@ -473,12 +473,12 @@ func (p *proxy) mediaCall(ctx context.Context, upstream *url.URL, headers http.H
 }
 
 func (p *proxy) do(ctx context.Context, method string, upstream *url.URL, headers http.Header, body []byte) (*http.Response, error) {
-	request, err := http.NewRequestWithContext(ctx, method, upstream.String(), bytes.NewReader(body))
+	request, err := http.NewRequestWithContext(ctx, method, upstream.String(), bytes.NewReader(body)) // #nosec G704 -- upstreamURL fixes the origin to the configured BMC MAC on the OOB network; only the request path is forwarded.
 	if err != nil {
 		return nil, fmt.Errorf("create virtual BMC request: %w", err)
 	}
 	copyRequestHeaders(request.Header, headers)
-	response, err := p.client.Do(request)
+	response, err := p.client.Do(request) // #nosec G704 -- The target is the configured virtual BMC neighbor, not a client-selected URL origin.
 	if err != nil {
 		return nil, fmt.Errorf("send virtual BMC request: %w", err)
 	}

@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # Upstream HBN tests on modeled hardware
 
 Runs unchanged upstream v26.4.0 HBN traffic/recovery cases in a standalone

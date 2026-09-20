@@ -183,7 +183,7 @@ func modeledDevice(sysfsRoot, modelRoot, deviceID string, linkKind func(string) 
 	if !os.SameFile(actualBus, exampleBus) {
 		return false, nil
 	}
-	sfNumber, err := os.ReadFile(filepath.Join(bus, deviceID, "sfnum"))
+	sfNumber, err := os.ReadFile(filepath.Join(bus, deviceID, "sfnum")) // #nosec G304 -- deviceID is checked against a canonical numeric mlx5_core.sf identifier before joining the fixed attribute name.
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil // Do not invent missing devices; let upstream fail.
 	}
@@ -201,7 +201,7 @@ func modeledDevice(sysfsRoot, modelRoot, deviceID string, linkKind func(string) 
 }
 
 func kernelLinkKind(name string) (string, error) {
-	command := exec.Command("/usr/sbin/ip", "-j", "-d", "link", "show", "dev", name)
+	command := exec.Command("/usr/sbin/ip", "-j", "-d", "link", "show", "dev", name) // #nosec G204 -- The interface name is generated from a parsed SF number and passed to the fixed ip command without a shell.
 	var stderr bytes.Buffer
 	command.Stderr = &stderr
 	output, err := command.Output()
@@ -226,7 +226,7 @@ func validateDelegate(path, digest, self string) error {
 	if !filepath.IsAbs(path) {
 		return failure(diagnostic.CodeInvalidInput, "CNI delegate must have an absolute path", nil)
 	}
-	contents, err := os.ReadFile(path)
+	contents, err := os.ReadFile(path) // #nosec G304,G703 -- The operator selects an absolute delegate path; its contents must match the pinned SHA-256 before execution.
 	if err != nil {
 		return failure(diagnostic.CodeUnavailable, "Cannot read upstream CNI executable", err)
 	}
@@ -234,7 +234,7 @@ func validateDelegate(path, digest, self string) error {
 	if hex.EncodeToString(actual[:]) != digest {
 		return failure(diagnostic.CodeConflict, "Upstream CNI executable does not match the pinned digest", nil)
 	}
-	info, err := os.Stat(path)
+	info, err := os.Stat(path) // #nosec G703 -- The absolute operator-selected delegate has already passed its pinned SHA-256 check.
 	if err != nil {
 		return failure(diagnostic.CodeUnavailable, "Cannot inspect upstream CNI executable", err)
 	}
@@ -249,7 +249,7 @@ func validateDelegate(path, digest, self string) error {
 }
 
 func invoke(path string, args []string, input []byte, stdout, stderr io.Writer) error {
-	command := exec.Command(path, args...)
+	command := exec.Command(path, args...) // #nosec G204,G702 -- execute validates the absolute delegate path and pinned SHA-256 before passing CNI arguments directly, without a shell.
 	command.Stdin = bytes.NewReader(input)
 	command.Stdout, command.Stderr = stdout, stderr
 	if err := command.Run(); err != nil {

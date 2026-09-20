@@ -50,7 +50,7 @@ func run(args []string, getenv func(string) string, command commandRunner) error
 }
 
 func runCommand(name string, args ...string) error {
-	command := exec.Command(name, args...)
+	command := exec.Command(name, args...) // #nosec G204,G702 -- The caller runs only ip link set with a stored SF name and a parsed MAC, without a shell.
 	if output, err := command.CombinedOutput(); err != nil {
 		return fmt.Errorf("%s: %w: %s", name, err, output)
 	}

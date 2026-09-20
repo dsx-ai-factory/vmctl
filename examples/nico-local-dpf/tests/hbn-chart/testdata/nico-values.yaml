@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 # NICo supplies the full 17-SF inventory; the hardware chart must not replace it.
 resources:
   memory: 6Gi

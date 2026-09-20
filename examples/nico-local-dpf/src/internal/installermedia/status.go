@@ -3,7 +3,7 @@
 
 package installermedia
 
-// Temporary lab replacement for the missing RShim/firmware status channel.
+// StatusPort exposes a temporary lab replacement for the missing RShim/firmware status channel.
 // This endpoint carries no provisioning configuration or credentials.
 const StatusPort = "18580"
 const StatusPath = "/installation-status"

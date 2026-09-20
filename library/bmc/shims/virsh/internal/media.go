@@ -208,7 +208,7 @@ func (c Client) replaceVirtualMedia(ctx context.Context, source *url.URL) (retur
 		return err
 	}
 	defer func() {
-		if cleanupErr := os.Remove(path); cleanupErr != nil && !errors.Is(cleanupErr, os.ErrNotExist) {
+		if cleanupErr := os.Remove(path); cleanupErr != nil && !errors.Is(cleanupErr, os.ErrNotExist) { // #nosec G703 -- downloadVirtualMedia returns an os.CreateTemp path, independent of the remote media filename.
 			returnErr = errors.Join(returnErr, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "temporary BMC virtual media cannot be removed", Cause: cleanupErr})
 		}
 	}()
@@ -228,7 +228,7 @@ func (c Client) replaceVirtualMedia(ctx context.Context, source *url.URL) (retur
 	if err := c.removeListedVirtualMedia(ctx, *listed.Media); err != nil {
 		return err
 	}
-	file, err := os.Open(path)
+	file, err := os.Open(path) // #nosec G304,G703 -- downloadVirtualMedia returns an os.CreateTemp path containing the bounded downloaded media.
 	if err != nil {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC virtual media cannot be opened for upload", Cause: err}
 	}

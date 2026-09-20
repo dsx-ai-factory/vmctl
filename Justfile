@@ -286,6 +286,7 @@ check-ci: actionlint check-fmt check-repository test-examples test check-static
 [group("check")]
 check-license:
     "{{ justfile_directory() }}/scripts/check-license-headers.sh"
+    bash "{{ justfile_directory() }}/scripts/check-license-headers-test.sh"
 
 # Validate every reusable-library test definition without starting a VM.
 [group("check")]

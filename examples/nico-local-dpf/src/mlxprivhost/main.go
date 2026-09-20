@@ -37,10 +37,10 @@ func run(args []string, getenv func(string) string) error {
 	if stateDirectory == "" {
 		stateDirectory = "/var/lib/nico-local/hardware"
 	}
-	if err := os.MkdirAll(stateDirectory, 0o755); err != nil {
+	if err := os.MkdirAll(stateDirectory, 0o755); err != nil { // #nosec G301 -- Firmware mode is public device-discovery data in a root-writable directory.
 		return fmt.Errorf("create modeled firmware state directory: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(stateDirectory, "privilege-mode"), []byte(mode+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(stateDirectory, "privilege-mode"), []byte(mode+"\n"), 0o644); err != nil { // #nosec G306 -- The fixed privilege-mode file is public hardware state; only root can write it.
 		return fmt.Errorf("record modeled privilege mode: %w", err)
 	}
 	return nil

@@ -102,5 +102,5 @@ func commandOutput(name string, args ...string) ([]byte, error) {
 }
 
 func writeReadyMarker() error {
-	return os.WriteFile(readyMarker, nil, 0o644)
+	return os.WriteFile(readyMarker, nil, 0o644) // #nosec G306 -- The empty readiness marker is public status; only root can write it.
 }

@@ -545,7 +545,7 @@ func appendOption(message []byte, code byte, value []byte) []byte {
 	}
 	result := make([]byte, 0, len(message)+len(value)+2)
 	result = append(result, message[:end]...)
-	result = append(result, code, byte(len(value)))
+	result = append(result, code, byte(len(value))) // #nosec G115 -- The guard above limits the option value to 255 bytes before encoding its one-byte length.
 	result = append(result, value...)
 	result = append(result, message[end:]...)
 	return result

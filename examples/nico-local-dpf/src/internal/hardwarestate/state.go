@@ -24,7 +24,7 @@ type SF struct {
 }
 
 func LoadSFs(directory string) ([]SF, error) {
-	contents, err := os.ReadFile(filepath.Join(directory, "sfs.json"))
+	contents, err := os.ReadFile(filepath.Join(directory, "sfs.json")) // #nosec G304 -- The privileged service selects the hardware-state directory; sfs.json is a fixed filename.
 	if os.IsNotExist(err) {
 		return []SF{}, nil
 	}
@@ -39,7 +39,7 @@ func LoadSFs(directory string) ([]SF, error) {
 }
 
 func SaveSFs(directory string, state []SF) error {
-	if err := os.MkdirAll(directory, 0o755); err != nil {
+	if err := os.MkdirAll(directory, 0o755); err != nil { // #nosec G301 -- Hardware inventory is public device-discovery data; only root can modify the directory.
 		return fmt.Errorf("create modeled hardware state directory: %w", err)
 	}
 	contents, err := json.MarshalIndent(state, "", "  ")

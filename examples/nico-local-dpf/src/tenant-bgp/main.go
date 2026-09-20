@@ -70,7 +70,7 @@ func main() {
 	err := configure(context.Background(), options{
 		configPath:  *configPath,
 		metadataURL: *metadataURL,
-		tenantASN:   uint32(*tenantASN),
+		tenantASN:   uint32(*tenantASN), // #nosec G115 -- The flag is checked for the nonzero uint32 range before this conversion.
 	}, dependencies{
 		runCommand:    commandOutput,
 		fetchMetadata: httpGet,
@@ -192,7 +192,7 @@ exit
 }
 
 func commandOutput(ctx context.Context, name string, args ...string) ([]byte, error) {
-	command := exec.CommandContext(ctx, name, args...)
+	command := exec.CommandContext(ctx, name, args...) // #nosec G204 -- Callers choose the fixed ip command; arguments are passed directly without a shell.
 	output, err := command.Output()
 	if err == nil {
 		return output, nil
@@ -288,7 +288,7 @@ func writeAtomic(path string, contents []byte, uid, gid int) (returnErr error) {
 	}
 	renamed = true
 
-	directoryHandle, err := os.Open(directory)
+	directoryHandle, err := os.Open(directory) // #nosec G304 -- The operator-selected FRR configuration directory is opened only to fsync the atomic replacement.
 	if err != nil {
 		return fmt.Errorf("open configuration directory: %w", err)
 	}

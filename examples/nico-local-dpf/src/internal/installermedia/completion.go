@@ -28,7 +28,7 @@ func Installed(path, id string) (installed bool, result error) {
 	if err := validateID(id); err != nil {
 		return false, err
 	}
-	file, err := os.Open(path)
+	file, err := os.Open(path) // #nosec G304 -- The installer supplies its validated target disk, not a path read from the installation marker.
 	if err != nil {
 		return false, failure("installed disk cannot be opened", err)
 	}
@@ -82,7 +82,7 @@ func MarkInstalled(path, id string) (result error) {
 	if err := validateID(id); err != nil {
 		return err
 	}
-	file, err := os.OpenFile(path, os.O_RDWR, 0)
+	file, err := os.OpenFile(path, os.O_RDWR, 0) // #nosec G304 -- The installer supplies its validated target disk for the completion marker.
 	if err != nil {
 		return failure("installed disk cannot be opened for completion", err)
 	}
@@ -137,7 +137,7 @@ func osEFI(file *os.File, readonly bool) (*fat32.FileSystem, bool, error) {
 	if selected.Start < 2 || selected.End < selected.Start || selected.End >= math.MaxInt64/512 {
 		return nil, false, invalid("installed EFI partition has invalid bounds")
 	}
-	fs, err := fat32.Read(filebackend.New(file, readonly), int64(selected.End-selected.Start+1)*512, int64(selected.Start)*512, 512)
+	fs, err := fat32.Read(filebackend.New(file, readonly), int64(selected.End-selected.Start+1)*512, int64(selected.Start)*512, 512) // #nosec G115 -- The bounds check above guarantees positive start and length, each representable as int64 bytes.
 	if err != nil {
 		return nil, false, failure("installed EFI filesystem cannot be read", err)
 	}

@@ -33,7 +33,7 @@ type diskManifest struct {
 
 // CreateBFB compresses an already-converted raw image. It never invokes QEMU.
 func CreateBFB(rawPath, inventoryPath, outputPath string) (result error) {
-	raw, err := os.Open(rawPath)
+	raw, err := os.Open(rawPath) // #nosec G304 -- The local packaging CLI explicitly supplies the raw image input path.
 	if err != nil {
 		return failure("raw DPU image cannot be opened", err)
 	}
@@ -53,7 +53,7 @@ func CreateBFB(rawPath, inventoryPath, outputPath string) (result error) {
 	if err != nil {
 		return failure("raw DPU manifest cannot be encoded", err)
 	}
-	inventory, err := os.ReadFile(inventoryPath)
+	inventory, err := os.ReadFile(inventoryPath) // #nosec G304 -- The local packaging CLI explicitly supplies the software inventory path.
 	if err != nil {
 		return failure("DPU software inventory cannot be read", err)
 	}
@@ -85,7 +85,7 @@ func CreateBFB(rawPath, inventoryPath, outputPath string) (result error) {
 	if _, err := compressed.Seek(0, io.SeekStart); err != nil {
 		return failure("compressed DPU disk cannot be rewound", err)
 	}
-	output, err := os.OpenFile(outputPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	output, err := os.OpenFile(outputPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644) // #nosec G302,G304 -- The operator selects a new output with O_EXCL; the BFB is a public image served to the lab, with root-only writes.
 	if err != nil {
 		return failure("DPU BFB cannot be created", err)
 	}
@@ -271,7 +271,7 @@ func copyRaw(ctx context.Context, output io.Writer, input io.Reader, size int64,
 	// Linux direct block I/O requires aligned addresses as well as aligned
 	// lengths/offsets. Keep the final sector-sized chunk aligned too.
 	backing := make([]byte, 1024*1024+4095)
-	offset := int((4096 - uintptr(unsafe.Pointer(&backing[0]))%4096) % 4096)
+	offset := int((4096 - uintptr(unsafe.Pointer(&backing[0]))%4096) % 4096) // #nosec G103 -- Only the address modulo 4096 is inspected; the aligned slice remains within the live backing allocation.
 	buffer := backing[offset : offset+1024*1024]
 	for remaining := size; remaining > 0; {
 		if err := ctx.Err(); err != nil {

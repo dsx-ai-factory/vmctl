@@ -1,7 +1,7 @@
-//go:build ovs_cni_linked && cni_cleanup_repro
-
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+
+//go:build ovs_cni_linked && cni_cleanup_repro
 
 package main
 

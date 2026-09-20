@@ -36,7 +36,7 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	if len(args) == 2 && args[0] == "probe" {
-		connection, err := net.DialTimeout("unix", args[1], time.Second)
+		connection, err := net.DialTimeout("unix", args[1], time.Second) // #nosec G704 -- This local health-probe CLI explicitly selects a Unix socket; network requests cannot supply the target.
 		if err != nil {
 			return failure("OVSDB adapter is not listening", args[1], err)
 		}
@@ -58,7 +58,7 @@ func run(ctx context.Context, args []string) error {
 }
 
 func prepareView(view, native string) error {
-	if err := os.MkdirAll(view, 0755); err != nil {
+	if err := os.MkdirAll(view, 0755); err != nil { // #nosec G301,G703 -- The service selects the private socket-view directory; OVS clients need traversal and only root can write it.
 		return failure("Cannot create private OVS socket view", view, err)
 	}
 	// Both Antrea and native ovs-ofctl use this path. A pathname symlink follows
@@ -77,7 +77,7 @@ func prepareView(view, native string) error {
 		}
 	}
 	socket := filepath.Join(view, "db.sock")
-	info, err := os.Lstat(socket)
+	info, err := os.Lstat(socket) // #nosec G703 -- The service selects the private view and db.sock is a fixed filename.
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -87,14 +87,14 @@ func prepareView(view, native string) error {
 	if info.Mode()&os.ModeSocket == 0 {
 		return conflict(socket)
 	}
-	connection, err := net.DialTimeout("unix", socket, time.Second)
+	connection, err := net.DialTimeout("unix", socket, time.Second) // #nosec G704 -- The fixed db.sock in the service-selected private view is probed locally to check whether it is stale.
 	if err == nil {
 		return errors.Join(conflict(socket), closeConnection(connection))
 	}
 	if !errors.Is(err, syscall.ECONNREFUSED) {
 		return failure("Cannot determine whether adapter socket is stale", socket, err)
 	}
-	if err := os.Remove(socket); err != nil {
+	if err := os.Remove(socket); err != nil { // #nosec G703 -- Only the fixed db.sock in the private view is removed, after checking it is a socket and its connect returns ECONNREFUSED.
 		return failure("Cannot remove stale private adapter socket", socket, err)
 	}
 	return nil

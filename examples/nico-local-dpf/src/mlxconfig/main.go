@@ -43,11 +43,11 @@ func run(args []string, output *os.File, getenv func(string) string) error {
 	if directory == "" {
 		directory = "/var/lib/nico-local/hardware"
 	}
-	if err := os.MkdirAll(filepath.Join(directory, "nvconfig"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(directory, "nvconfig"), 0o755); err != nil { // #nosec G301 -- Firmware state is public device-discovery data in a root-writable directory.
 		return fmt.Errorf("create modeled NVConfig state directory: %w", err)
 	}
 	device := strings.NewReplacer(":", "_", ".", "_").Replace(args[1])
-	if err := os.WriteFile(filepath.Join(directory, "nvconfig", device), []byte(operation+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(directory, "nvconfig", device), []byte(operation+"\n"), 0o644); err != nil { // #nosec G306,G703 -- The privileged CLI selects the device; all dots are replaced so parent traversal is impossible, and state is public read-only data.
 		return fmt.Errorf("record modeled NVConfig state: %w", err)
 	}
 	return nil
@@ -74,7 +74,7 @@ func queryCPUMode(device string, output *os.File, getenv func(string) string) er
 	if directory == "" {
 		directory = "/var/lib/nico-local/hardware"
 	}
-	config, err := os.ReadFile(filepath.Join(directory, "nvconfig", "0000_03_00_0"))
+	config, err := os.ReadFile(filepath.Join(directory, "nvconfig", "0000_03_00_0")) // #nosec G304 -- The state directory is selected by the privileged service and the PCI state filename is fixed.
 	if err != nil {
 		return fmt.Errorf("read modeled NVConfig for CPU mode: %w", err)
 	}
