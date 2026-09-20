@@ -133,3 +133,32 @@ These C tests execute the frontend functions with stubbed QEMU services, without
 launching a VM. They cover interrupt selection, notification bounds, disabled
 MSI-X, reset, and restoration of the DMA callback owner. They do not replace
 live guest delivery tests.
+
+### PCI vendor capability
+
+`setup.PCIVendorCapability(size, read, write)` adds one conventional PCI vendor
+capability of 4–32 bytes, including its three-byte header. Size must be a
+multiple of four. Reads are required; a nil write handler makes the payload
+read-only. Handlers receive aligned 1-, 2-, or 4-byte little-endian accesses
+with offsets relative to the capability, on the frontend dispatch thread.
+They must not block and may use declared DMA, as BAR handlers do.
+
+QEMU allocates the capability offset and owns the ID, linked-list pointer and
+length at bytes 0–2. It overlays those header bytes on reads and never passes
+them to the write handler. A write overlapping the header can still update
+payload byte 3. Payload accesses after close, beyond the declaration, or with
+unsupported width or alignment do not reach setup handlers. Reset must clear
+any model-owned payload state that should not survive a device reset.
+
+Generated port metadata contains `"pci_vendor_bytes": size`. Direct-factory
+models implement `device.PCIVendorModel` and declare the same size. The optional
+`VMDeviceReadPCIVendor` and `VMDeviceWritePCIVendor` symbols extend ABI 2; the
+frontend loads them only when this capability is declared. Rebuild packages
+and frontends using this feature with the current SDK.
+
+After configuring QEMU 9.2.4 with the native build script, run
+`python3 internal/clients/qemu/native/check.py /path/to/qemu-9.2.4` for frontend
+unit tests. They execute the actual config-space callbacks with stubbed QEMU
+services, covering header preservation, partial header writes, bounds, close,
+and restoration of the DMA callback owner. Live PCI enumeration is a separate
+acceptance check.

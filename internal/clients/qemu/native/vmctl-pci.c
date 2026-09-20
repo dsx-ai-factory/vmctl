@@ -47,6 +47,9 @@ struct VMCTLPCI {
     bool no_intx;
     uint32_t msix_vectors;
     bool msix_initialized;
+
+    uint32_t pci_vendor_bytes;
+    int pci_vendor_offset;
     uint64_t handle;
     uint32_t (*abi)(void);
     uint64_t (*open)(char *, char *, uint32_t);
@@ -56,8 +59,51 @@ struct VMCTLPCI {
     void (*reset)(uint64_t);
     uint32_t (*irq)(uint64_t);
     uint64_t (*msix_pending)(uint64_t);
+
+    uint64_t (*read_pci_vendor)(uint64_t, uint64_t, uint32_t);
+    void (*write_pci_vendor)(uint64_t, uint64_t, uint64_t, uint32_t);
     void (*close)(uint64_t);
 };
+
+static uint32_t vmctl_read_config(PCIDevice *pdev, uint32_t address, int length)
+{
+    VMCTLPCI *s = VMCTL_PCI(pdev);
+    uint32_t value = pci_default_read_config(pdev, address, length);
+    if (s->handle && s->pci_vendor_bytes && address >= s->pci_vendor_offset &&
+        address + length <= s->pci_vendor_offset + s->pci_vendor_bytes) {
+        uint32_t relative = address - s->pci_vendor_offset;
+        VMCTLPCI *previous = vmctl_dma_owner;
+        vmctl_dma_owner = s;
+        uint32_t payload = s->read_pci_vendor(s->handle, relative, length);
+        vmctl_dma_owner = previous;
+        for (unsigned i = 0; i < length; i++) {
+            if (relative + i >= 3) {
+                uint32_t mask = 0xffU << (8 * i);
+                value = (value & ~mask) | (payload & mask);
+            }
+        }
+    }
+    return value;
+}
+
+static void vmctl_write_config(PCIDevice *pdev, uint32_t address,
+                               uint32_t value, int length)
+{
+    VMCTLPCI *s = VMCTL_PCI(pdev);
+    pci_default_write_config(pdev, address, value, length);
+    if (s->handle && s->pci_vendor_bytes && address >= s->pci_vendor_offset &&
+        address + length <= s->pci_vendor_offset + s->pci_vendor_bytes) {
+        uint32_t relative = address - s->pci_vendor_offset;
+        VMCTLPCI *previous = vmctl_dma_owner;
+        vmctl_dma_owner = s;
+        if (relative >= 3) {
+            s->write_pci_vendor(s->handle, relative, value, length);
+        } else if (relative + length > 3) {
+            s->write_pci_vendor(s->handle, 3, value >> (8 * (3 - relative)), 1);
+        }
+        vmctl_dma_owner = previous;
+    }
+}
 
 static uint32_t vmctl_dma(uintptr_t opaque, uint64_t address, void *buffer,
                           uint32_t length, uint32_t write)
@@ -186,6 +232,11 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
         error_setg(errp, "vmctl-pci MSI-X requires 1 to 64 vectors, no INTx and an unused BAR5");
         return;
     }
+    if (s->pci_vendor_bytes && (s->pci_vendor_bytes < 4 ||
+        s->pci_vendor_bytes > 32 || s->pci_vendor_bytes % 4)) {
+        error_setg(errp, "vmctl-pci vendor capability requires 4 to 32 bytes in whole dwords");
+        return;
+    }
     module = g_module_open(s->library, G_MODULE_BIND_LOCAL);
     if (!module) {
         error_setg(errp, "load vmctl device library: %s", g_module_error());
@@ -215,6 +266,10 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
     if (s->msix_vectors) {
         LOAD("VMDeviceMSIXPending", msix_pending);
     }
+    if (s->pci_vendor_bytes) {
+        LOAD("VMDeviceReadPCIVendor", read_pci_vendor);
+        LOAD("VMDeviceWritePCIVendor", write_pci_vendor);
+    }
     LOAD("VMDeviceClose", close);
 #undef LOAD
     s->handle = s->dma ?
@@ -230,6 +285,18 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
     pdev->config[PCI_REVISION_ID] = s->revision;
     pdev->config[PCI_INTERRUPT_PIN] = s->no_intx ? 0 : 1;
     pcie_endpoint_cap_init(pdev, 0x80);
+    if (s->pci_vendor_bytes) {
+        s->pci_vendor_offset = pci_add_capability(pdev, PCI_CAP_ID_VNDR, 0,
+                                                  s->pci_vendor_bytes, errp);
+        if (s->pci_vendor_offset < 0) {
+            s->close(s->handle);
+            s->handle = 0;
+            pcie_cap_exit(pdev);
+            return;
+        }
+        pdev->config[s->pci_vendor_offset + 2] = s->pci_vendor_bytes;
+        memset(pdev->wmask + s->pci_vendor_offset, 0, s->pci_vendor_bytes);
+    }
     for (unsigned i = 0; i < ARRAY_SIZE(s->bars) && s->bar_sizes[i]; i++) {
         VMCTLBar *bar = &s->bars[i];
         g_autofree char *name = g_strdup_printf("vmctl-device-bar%u", i);
@@ -278,6 +345,8 @@ static Property vmctl_properties[] = {
     DEFINE_PROP_BOOL("dma", VMCTLPCI, dma, false),
     DEFINE_PROP_BOOL("no-intx", VMCTLPCI, no_intx, false),
     DEFINE_PROP_UINT32("msix-vectors", VMCTLPCI, msix_vectors, 0),
+
+    DEFINE_PROP_UINT32("pci-vendor-bytes", VMCTLPCI, pci_vendor_bytes, 0),
     DEFINE_PROP_UINT16("vendor-id", VMCTLPCI, vendor_id, 0),
     DEFINE_PROP_UINT16("device-id", VMCTLPCI, device_id, 0),
     DEFINE_PROP_UINT16("class-id", VMCTLPCI, class_id, 0),
@@ -302,6 +371,8 @@ static void vmctl_class_init(ObjectClass *klass, void *data)
     PCIDeviceClass *pc = PCI_DEVICE_CLASS(klass);
     pc->realize = vmctl_realize;
     pc->exit = vmctl_exit;
+    pc->config_read = vmctl_read_config;
+    pc->config_write = vmctl_write_config;
     dc->desc = "vmctl native Go PCI device (prototype)";
     dc->vmsd = &vmctl_vmstate;
     dc->hotpluggable = false;

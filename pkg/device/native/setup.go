@@ -31,6 +31,7 @@ type Setup struct {
 	port       string
 	peers      device.Peers
 	regions    []regionHandler
+	pciVendor  regionHandler
 	interrupts []func() bool
 	msix       func() uint64
 	reset      func()
