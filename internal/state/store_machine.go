@@ -108,6 +108,9 @@ func validateMachineVolumeReferencesFromList(machine domain.Machine, volumes []d
 // Clone's write transaction. Keeping the diagnostic here lets every command
 // adapter use the same catalog contract.
 func (*Store) ValidateMachineClone(machine domain.Machine) error {
+	if len(machine.Devices) != 0 {
+		return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "machine with native device bindings cannot be cloned", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Hint: "declare a new device and machine in a stack instead"}
+	}
 	if machine.State == domain.MachineStopped {
 		if machine.Runtime == nil {
 			return nil

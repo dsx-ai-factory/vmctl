@@ -250,6 +250,11 @@ func (c *CLI) emitApplicationEvent(ctx context.Context, event app.Event) error {
 			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "application warning is empty"}
 		}
 		return c.probeWarning(event.Err)
+	case app.EventDeviceQEMUVersionMismatch:
+		if event.Err == nil {
+			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "application warning is empty"}
+		}
+		return c.writeStderr("warning: %s\n", event.Err)
 	case app.EventImageExporting:
 		return c.writeStderr("Exporting %s for %s\n", event.Target, event.Reference)
 	case app.EventImagePushing:
@@ -288,18 +293,22 @@ func (c *CLI) network(_ context.Context, args []string) int {
 	return c.usageFail(unknownSubcommand("network", args[0], "create, list, inspect, export, unexport, reconcile, destroy, link, or pair"))
 }
 
-func (c *CLI) networkCreate(ctx context.Context, args []string, mtu int) int {
+func (c *CLI) networkCreate(ctx context.Context, args []string, mtu int, values []string) int {
 	if len(args) != 1 {
-		return c.usageFail(requiredInput("network name", "vm network create", "vm network create [--mtu <576-65535>] <name>"))
+		return c.usageFail(requiredInput("network name", "vm network create", "vm network create [--mtu <576-65535>] [--option forward-lldp=true|false] <name>"))
 	}
 	if mtu < 576 || mtu > 65535 {
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network MTU is invalid", Fields: []diagnostic.Field{{Label: "received MTU", Value: strconv.Itoa(mtu)}, {Label: "expected range", Value: "576–65535"}}})
+	}
+	options, err := parseNetworkOptions(values)
+	if err != nil {
+		return c.usageFail(err)
 	}
 	service := c.networkApplicationService()
 	if service.Create == nil {
 		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network create capability is unavailable"})
 	}
-	response, err := service.Create(ctx, app.CreateNetworkRequest{Name: args[0], MTU: mtu})
+	response, err := service.Create(ctx, app.CreateNetworkRequest{Name: args[0], MTU: mtu, Options: options})
 	if err != nil {
 		return c.fail(err)
 	}

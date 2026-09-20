@@ -28,8 +28,8 @@ func (c Config) Validate() error {
 	if strings.TrimSpace(c.Name) == "" {
 		return errors.New("stack name must not be empty")
 	}
-	if len(c.Images) == 0 && len(c.Networks) == 0 && len(c.Volumes) == 0 && len(c.VMs) == 0 {
-		return errors.New("stack must define at least one image, network, volume, or VM")
+	if len(c.Images) == 0 && len(c.Networks) == 0 && len(c.Volumes) == 0 && len(c.VMs) == 0 && len(c.Devices) == 0 {
+		return errors.New("stack must define at least one image, network, volume, device, or VM")
 	}
 	if version != FormatVersion && len(c.Images) != 0 {
 		return fmt.Errorf("stack format %s does not support top-level images; declare builds under each VM image", version)
@@ -51,10 +51,13 @@ func (c Config) Validate() error {
 		if network.External && network.Name == "" {
 			return fmt.Errorf("external network %q requires name", name)
 		}
+		if network.External && network.Options != nil {
+			return fmt.Errorf("external network %q cannot declare network options", name)
+		}
 		if network.Link == nil {
 			continue
 		}
-		if version != FormatVersionV3 && version != FormatVersionV4 {
+		if version != FormatVersionV3 && version != FormatVersionV4 && version != FormatVersionV5 {
 			return fmt.Errorf("network %q link requires stack format 0.3", name)
 		}
 		if network.External {
@@ -69,7 +72,7 @@ func (c Config) Validate() error {
 		}
 		linkOwners[iface] = name
 	}
-	if len(c.Volumes) != 0 && version != FormatVersionV4 {
+	if len(c.Volumes) != 0 && version != FormatVersionV4 && version != FormatVersionV5 {
 		return fmt.Errorf("top-level volumes require stack format 0.4")
 	}
 	for _, name := range SortedKeys(c.Volumes) {
@@ -120,7 +123,7 @@ func (c Config) Validate() error {
 		if vm.SMBIOS != nil && vm.SMBIOS.Manufacturer == "" && vm.SMBIOS.Product == "" && vm.SMBIOS.Serial == "" {
 			return fmt.Errorf("VM %q smbios must set at least one of manufacturer, product, or serial", name)
 		}
-		if len(vm.Volumes) != 0 && version != FormatVersionV4 {
+		if len(vm.Volumes) != 0 && version != FormatVersionV4 && version != FormatVersionV5 {
 			return fmt.Errorf("VM %q volumes require stack format 0.4", name)
 		}
 		for _, attachment := range vm.Volumes {
@@ -207,7 +210,10 @@ func (c Config) Validate() error {
 			powerOwners[vm.PowerTarget] = name
 		}
 	}
-	_, err := c.VMOrder()
+	if err := c.validateDevices(); err != nil {
+		return err
+	}
+	_, err := c.ResourceOrder()
 	return err
 }
 

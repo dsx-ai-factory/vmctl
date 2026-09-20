@@ -11,7 +11,7 @@ import (
 )
 
 func listNetworks(ctx context.Context, r sqlRunner) ([]domain.Network, error) {
-	rows, err := r.QueryContext(ctx, `SELECT id, name, bridge, mtu, namespace_pid, namespace_process_start_time, namespace_host_boot_id, created_at, stack
+	rows, err := r.QueryContext(ctx, `SELECT id, name, bridge, mtu, namespace_pid, namespace_process_start_time, namespace_host_boot_id, created_at, stack, forward_lldp
 FROM networks ORDER BY created_at, id`)
 	if err != nil {
 		return nil, fmt.Errorf("query networks: %w", err)
@@ -21,7 +21,7 @@ FROM networks ORDER BY created_at, id`)
 		var network domain.Network
 		var createdAt string
 		if err := rows.Scan(&network.ID, &network.Name, &network.Bridge, &network.MTU, &network.NamespacePID,
-			&network.NamespaceProcessStartTime, &network.NamespaceHostBootID, &createdAt, &network.Stack); err != nil {
+			&network.NamespaceProcessStartTime, &network.NamespaceHostBootID, &createdAt, &network.Stack, &network.Options.ForwardLLDP); err != nil {
 			return nil, closeRows(stateDecodeError(fmt.Errorf("decode network row: %w", err)), rows)
 		}
 		network.CreatedAt, err = parseTime(createdAt)
@@ -40,10 +40,13 @@ FROM networks ORDER BY created_at, id`)
 }
 
 func insertNetwork(ctx context.Context, r sqlRunner, network domain.Network) error {
+	if err := rejectStackNetworkCreation(ctx, r, network); err != nil {
+		return err
+	}
 	_, err := r.ExecContext(ctx, `INSERT INTO networks
-	(id, name, bridge, mtu, namespace_pid, namespace_process_start_time, namespace_host_boot_id, created_at, stack) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, network.ID,
+	(id, name, bridge, mtu, namespace_pid, namespace_process_start_time, namespace_host_boot_id, created_at, stack, forward_lldp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, network.ID,
 		network.Name, network.Bridge, network.MTU, network.NamespacePID, network.NamespaceProcessStartTime,
-		network.NamespaceHostBootID, formatTime(network.CreatedAt), network.Stack)
+		network.NamespaceHostBootID, formatTime(network.CreatedAt), network.Stack, network.Options.ForwardLLDP)
 	return err
 }
 

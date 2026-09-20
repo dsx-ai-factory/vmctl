@@ -456,6 +456,8 @@ func (c *Client) observeHostNetworkLinkLocked(link toolip.HostNetworkLink) tooli
 		observed.ExportPresent = true
 	}
 	current, bridgeExists := c.hostLinks[link.Bridge]
+	currentIdentity := current
+	currentIdentity.GroupForwardMask = link.GroupForwardMask
 	if bridgeExists {
 		observed.BridgePresent = true
 		observed.BridgeOwned = current.Alias == link.Alias
@@ -480,8 +482,10 @@ func (c *Client) observeHostNetworkLinkLocked(link toolip.HostNetworkLink) tooli
 		observed.State, observed.Detail = toolip.HostNetworkLinkPartial, "network export interface is absent"
 	case export.spec.Alias != link.ExportAlias || export.spec.MTU != link.MTU:
 		observed.State, observed.Detail = toolip.HostNetworkLinkConflict, "network export identity does not match"
-	case bridgeExists && current != link:
+	case bridgeExists && currentIdentity != link:
 		observed.State, observed.Detail = toolip.HostNetworkLinkConflict, "bridge ownership or configuration does not match"
+	case bridgeExists && current.GroupForwardMask != link.GroupForwardMask:
+		observed.State, observed.Detail = toolip.HostNetworkLinkPartial, "bridge group forwarding mask differs from the network options"
 	case bridgeExists && target.Master == link.Bridge:
 		observed.State = toolip.HostNetworkLinkReady
 	case !bridgeExists && target.Master == "":

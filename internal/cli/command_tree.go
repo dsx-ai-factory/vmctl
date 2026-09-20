@@ -138,8 +138,8 @@ func (c *CLI) networkCommand() *urfavecli.Command {
 		OnUsageError: frameworkUsageError,
 		Commands: []*urfavecli.Command{
 			commandLeaf("create", "create a network", "<name>", func(ctx context.Context, command *urfavecli.Command) int {
-				return c.networkCreate(ctx, command.Args().Slice(), command.Int("mtu"))
-			}, intOption("mtu", 1500, "network MTU")),
+				return c.networkCreate(ctx, command.Args().Slice(), command.Int("mtu"), command.StringSlice("option"))
+			}, intOption("mtu", 1500, "network MTU"), stringSliceOption("option", "repeatable network KEY=VALUE option (forward-lldp=true|false; default: false)")),
 			leaf("list", "list networks", "", c.networkList),
 			commandLeaf("inspect", "inspect a network", "<network>", func(ctx context.Context, command *urfavecli.Command) int {
 				return c.networkInspect(ctx, command.Args().Slice(), command.String("format"))
@@ -457,6 +457,8 @@ func (c *CLI) rootCommands() []*urfavecli.Command {
 		c.daemonActions(c.systemCommand()),
 		c.daemonActions(c.networkCommand()),
 		c.daemonActions(c.volumeCommand()),
+		c.daemonActions(c.deviceCommand()),
+		c.daemonActions(c.devicesCommand()),
 		c.stackCommand(),
 		c.localActions(leaf("completion", "generate a shell completion script", "<bash|zsh|fish>", c.completion)),
 		c.localProcessActions(leaf("doctor", "check host readiness", "", func(ctx context.Context, args []string) int {

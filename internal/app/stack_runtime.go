@@ -73,7 +73,8 @@ func (r *stackRuntime) CreateNetwork(ctx context.Context, value domain.Network) 
 	}
 	_, err := r.config.CreateNetwork(ctx, network.CreationRequest{
 		ID: value.ID, Name: value.Name, Bridge: value.Bridge, MTU: value.MTU,
-		Stack: value.Stack, CreatedAt: value.CreatedAt,
+		Options: value.Options,
+		Stack:   value.Stack, CreatedAt: value.CreatedAt,
 	})
 	return err
 }
@@ -166,6 +167,7 @@ func (r *stackRuntime) CreateMachine(ctx context.Context, resolved vmstack.Resol
 		now = time.Now
 	}
 	machine := machineFromResolvedSpec(resolved.Spec, now().UTC())
+	machine.Devices = append([]domain.DeviceAttachment(nil), resolved.Devices...)
 	machine.Volumes = append([]domain.VolumeAttachment(nil), resolved.Volumes...)
 	image := resolved.Image
 	opCtx, cancel := context.WithTimeout(ctx, r.config.VMDConfig.ActionTimeout)

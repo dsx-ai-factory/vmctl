@@ -36,6 +36,15 @@ type Store interface {
 	ListNetworkLinks(context.Context) ([]domain.NetworkLink, error)
 	NetworkLink(context.Context, string) (domain.NetworkLink, error)
 	ListNetworkPairs(context.Context) ([]domain.NetworkPair, error)
+	ListDevices(context.Context) ([]domain.VirtualDevice, error)
+	ClaimStackOperation(context.Context, string) (func() error, error)
+	CheckStackActive(context.Context, string) error
+	StackTeardown(context.Context, string) (domain.StackTeardown, error)
+	ListStackTeardowns(context.Context) ([]domain.StackTeardown, error)
+	BeginStackTeardown(context.Context, domain.StackTeardown) error
+	FinishStackTeardown(context.Context, string) error
+	AddNetwork(context.Context, domain.Network) error
+	CompleteStackNetworkRemoval(context.Context, string, string) error
 }
 
 // Runtime is the resource-service adapter composed by StackService. It keeps
@@ -63,10 +72,11 @@ type Runtime interface {
 }
 
 type StackService struct {
-	Store   Store
-	Runtime Runtime
-	NewID   func() (string, error)
-	Now     func() time.Time
+	RemoveDevice func(context.Context, string) error
+	Store        Store
+	Runtime      Runtime
+	NewID        func() (string, error)
+	Now          func() time.Time
 }
 
 func NewStackService(store Store, runtime Runtime) StackService {
@@ -125,6 +135,7 @@ type ResolvedMachine struct {
 	Accelerator  acceleration.Policy
 	WaitReady    bool
 	ReadyTimeout string
+	Devices      []domain.DeviceAttachment
 	Volumes      []domain.VolumeAttachment
 }
 
@@ -168,6 +179,9 @@ type Result struct {
 func (s StackService) ResolveUp(ctx context.Context, config Config) (UpTargets, error) {
 	if s.Store == nil {
 		return UpTargets{}, invalidStackOperation("stack store is unavailable")
+	}
+	if err := s.Store.CheckStackActive(ctx, config.Name); err != nil {
+		return UpTargets{}, err
 	}
 	newID := s.NewID
 	if newID == nil {
@@ -253,6 +267,9 @@ func (s StackService) ResolveUp(ctx context.Context, config Config) (UpTargets, 
 			if !configured.External && existing.MTU != configured.MTU {
 				return UpTargets{}, networkChanged(existing, configured.MTU)
 			}
+			if !configured.External && existing.Options != configured.networkOptions() {
+				return UpTargets{}, networkOptionsChanged(existing, configured.networkOptions())
+			}
 			if !configured.External {
 				link, linked := linksByNetwork[existing.ID]
 				if err := validateStackNetworkLink(config.Name, existing, configured, link, linked); err != nil {
@@ -284,7 +301,8 @@ func (s StackService) ResolveUp(ctx context.Context, config Config) (UpTargets, 
 		}
 		targets.networks[name] = domain.Network{
 			ID: id, Name: name, Bridge: vmnetwork.BridgeNameForID(id), MTU: configured.MTU,
-			Stack: config.Name, CreatedAt: now().UTC(),
+			Options: configured.networkOptions(),
+			Stack:   config.Name, CreatedAt: now().UTC(),
 		}
 		targets.networkNew[name] = true
 		targets.linkChecks[id] = nil
@@ -506,6 +524,18 @@ func adoptionError(resource, name, owner, requestedStack string) error {
 
 func networkChanged(existing domain.Network, requestedMTU int) error {
 	return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "stack network configuration changed", Fields: []diagnostic.Field{{Label: "network", Value: existing.Name}, {Label: "current MTU", Value: fmt.Sprint(existing.MTU)}, {Label: "requested MTU", Value: fmt.Sprint(requestedMTU)}}, Hint: "run 'vm stack down' before recreating it"}
+}
+
+func networkOptionsChanged(existing domain.Network, requested domain.NetworkOptions) error {
+	return &diagnostic.Error{
+		Code: diagnostic.CodeConflict, Summary: "stack network options changed",
+		Fields: []diagnostic.Field{
+			{Label: "network", Value: existing.Name},
+			{Label: "current forward-lldp", Value: fmt.Sprint(existing.Options.ForwardLLDP)},
+			{Label: "requested forward-lldp", Value: fmt.Sprint(requested.ForwardLLDP)},
+		},
+		Hint: "run 'vm stack down' before recreating it",
+	}
 }
 
 func machineChanged(machine, field string) error {

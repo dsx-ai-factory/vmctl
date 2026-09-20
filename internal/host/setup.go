@@ -175,7 +175,7 @@ func (m *SetupManager) packerRepository() (toolaptrepository.Repository, error) 
 		Name: "hashicorp", KeyURL: "https://apt.releases.hashicorp.com/gpg",
 		KeyPath: "/etc/apt/keyrings/hashicorp.asc", SourcePath: "/etc/apt/sources.list.d/hashicorp.sources",
 		ObsoleteSourcePaths: []string{"/etc/apt/sources.list.d/hashicorp.list"},
-		URI:                 "https://apt.releases.hashicorp.com", Suite: suite, Component: "main", Architecture: "amd64",
+		URI:                 "https://apt.releases.hashicorp.com", Suite: suite, Component: "main", Architecture: hostSetupArchitecture,
 	}
 	if err := repository.Validate(); err != nil {
 		return toolaptrepository.Repository{}, &diagnostic.Error{
@@ -641,8 +641,8 @@ func (m *SetupManager) validateHostPlatform() error {
 	if m.GOOS != "linux" {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "automatic host setup is not supported on this operating system", Fields: []diagnostic.Field{{Label: "expected operating system", Value: "linux"}, {Label: "observed operating system", Value: m.GOOS}}}
 	}
-	if m.GOARCH != "amd64" {
-		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "automatic host setup is not supported on this architecture", Fields: []diagnostic.Field{{Label: "expected architecture", Value: "amd64"}, {Label: "observed architecture", Value: m.GOARCH}}}
+	if !hostSetupSupported || m.GOARCH != hostSetupArchitecture {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "automatic host setup is not supported on this architecture", Fields: []diagnostic.Field{{Label: "expected architecture", Value: "amd64 or arm64"}, {Label: "observed architecture", Value: m.GOARCH}}}
 	}
 	return nil
 }

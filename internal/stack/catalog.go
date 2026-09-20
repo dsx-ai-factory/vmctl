@@ -21,6 +21,8 @@ type Deployment struct {
 	Machines     []domain.Machine         `json:"machines"`
 	Networks     []domain.Network         `json:"networks"`
 	Volumes      []domain.Volume          `json:"volumes"`
+	Devices      []domain.VirtualDevice   `json:"devices,omitempty"`
+	Teardown     *domain.StackTeardown    `json:"teardown,omitempty"`
 }
 
 func (s StackService) ListDeployments(ctx context.Context) ([]Deployment, error) {
@@ -43,6 +45,14 @@ func (s StackService) ListDeployments(ctx context.Context) ([]Deployment, error)
 	if err != nil {
 		return nil, err
 	}
+	devices, err := s.Store.ListDevices(ctx)
+	if err != nil {
+		return nil, err
+	}
+	plans, err := s.Store.ListStackTeardowns(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	byName := make(map[string]*Deployment)
 	ensure := func(name string) *Deployment {
@@ -57,6 +67,14 @@ func (s StackService) ListDeployments(ctx context.Context) ([]Deployment, error)
 		deployment := ensure(registration.Name)
 		deployment.Registration = registration
 		deployment.Registered = true
+	}
+	for _, device := range devices {
+		deployment := ensure(device.Stack)
+		deployment.Devices = append(deployment.Devices, device)
+	}
+	for _, plan := range plans {
+		deployment := ensure(plan.Stack)
+		deployment.Teardown = &plan
 	}
 	for _, machine := range machines {
 		if machine.Stack != "" {

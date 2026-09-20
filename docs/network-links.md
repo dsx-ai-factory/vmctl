@@ -24,6 +24,43 @@ and an internal Linux bridge, attaches the export and target to that bridge,
 and saves enough intent to recreate the VM-owned objects after runtime loss.
 The selected target remains externally owned.
 
+To forward LLDP advertisements between guests and the linked interface, enable
+the network option at creation:
+
+```sh
+vm network create --option forward-lldp=true fabric
+sudo vm network link create --interface fabric-uplink fabric
+vm network inspect fabric
+```
+
+`--option` accepts repeatable `KEY=VALUE` arguments. The supported option is
+`forward-lldp=true|false`, defaulting to `false`; unknown keys, duplicate keys,
+and values other than `true` or `false` are rejected. The setting persists with
+the network and applies to its guest bridge and the managed host-link bridge,
+including when either bridge is recreated. It also works on networks used only
+between guests, without a managed link. Inspection reports `FORWARD LLDP` in
+text output and `options.forward-lldp` in JSON.
+
+LLDP forwarding covers destination `01:80:c2:00:00:0e`. It does not enable LACP
+or change IP link-local configuration. Existing networks keep LLDP forwarding
+disabled; recreate a network to change its options. Any additional bridges
+outside vmctl must also permit LLDP for advertisements to cross them.
+
+Stacks expose the same option under each owned network:
+
+```yaml
+networks:
+  fabric:
+    options:
+      forward-lldp: true
+    link:
+      interface: fabric-uplink
+```
+
+The options mapping works in stack formats 0.1–0.4; the `link` mapping requires
+format 0.3 or 0.4. Changing `forward-lldp` requires `stack down` and recreation.
+External network references cannot declare options.
+
 ## Commands
 
 ```text

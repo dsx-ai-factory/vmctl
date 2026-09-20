@@ -16,6 +16,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/backend"
 	"github.com/nvidia-dev/vmctl/internal/bootselection"
 	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
+	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
@@ -26,6 +27,16 @@ import (
 type Backend struct {
 	Client toolqemu.Client
 	Config vmdconfig.VMDConfig
+}
+
+func (b *Backend) Version(ctx context.Context, architecture string) (string, error) {
+	client, ok := b.tool().(interface {
+		Version(context.Context, string) (string, error)
+	})
+	if !ok {
+		return "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "QEMU version inspection is unavailable"}
+	}
+	return client.Version(ctx, architecture)
 }
 
 var errInvalidPIDFile = toolqemu.ErrInvalidPIDFile
@@ -273,6 +284,21 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 	}
 	for _, publication := range machine.Publications {
 		request.PortForwards = append(request.PortForwards, portForward(publication))
+	}
+	for _, attached := range machine.Devices {
+		// Two-port devices retain their persisted pairing policy. Local devices
+		// with three ports supply membership derived from their own identities.
+		peerPort := ""
+		for _, port := range attached.Descriptor.Ports {
+			if port != attached.Port {
+				peerPort = port
+			}
+		}
+		configuration := transport.Configuration{Port: attached.Port, Peers: attached.Peers}
+		if len(attached.Descriptor.Ports) != 3 {
+			configuration.Peers = []transport.PeerConfig{{Port: peerPort, Transport: attached.Policy}}
+		}
+		request.Devices = append(request.Devices, toolqemu.NativeDevice{Library: attached.Library, VendorID: attached.Descriptor.VendorID, DeviceID: attached.Descriptor.DeviceID, BARSize: attached.Descriptor.BARSize, Configuration: configuration})
 	}
 	for _, attached := range machine.Volumes {
 		serial := domain.VolumeSerial(attached.VolumeID)

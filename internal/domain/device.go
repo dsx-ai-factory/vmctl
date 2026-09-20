@@ -1,0 +1,57 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package domain
+
+import "github.com/nvidia-dev/vmctl/internal/devicecore/transport"
+
+// MaximumNativeDeviceAttachments bounds the supported native PCI placement
+// window, slots 0x12 through 0x1e. Direct NICs can reduce the available capacity.
+const MaximumNativeDeviceAttachments = 13
+
+type DeviceDescriptor struct {
+	ABI      int      `json:"abi"`
+	Name     string   `json:"name"`
+	Ports    []string `json:"ports"`
+	VendorID uint16   `json:"vendor_id"`
+	DeviceID uint16   `json:"device_id"`
+	BARSize  uint64   `json:"bar_size"`
+}
+
+type VirtualDevice struct {
+	Phase       string           `json:"phase"`
+	ID          string           `json:"id"`
+	Name        string           `json:"name"`
+	Stack       string           `json:"stack"`
+	Build       string           `json:"build"`
+	Image       string           `json:"image,omitempty"`
+	ImageDigest string           `json:"image_digest,omitempty"`
+	Library     string           `json:"library"`
+	Descriptor  DeviceDescriptor `json:"descriptor"`
+	Ports       []DevicePort     `json:"ports"`
+}
+
+type DevicePort struct {
+	Name      string                 `json:"name"`
+	BindingID string                 `json:"binding_id"`
+	PeerID    string                 `json:"peer_id"`
+	PeerIDs   []string               `json:"peer_ids,omitempty"`
+	Network   string                 `json:"network"`
+	Address   string                 `json:"address"`
+	Server    bool                   `json:"server"`
+	MachineID string                 `json:"machine_id,omitempty"`
+	Policy    transport.Config       `json:"-"`
+	Peers     []transport.PeerConfig `json:"-"`
+	Offer     string                 `json:"-"`
+}
+
+type DeviceAttachment struct {
+	Name       string                 `json:"name"`
+	DeviceID   string                 `json:"device_id"`
+	Source     string                 `json:"source"`
+	Port       string                 `json:"port"`
+	Library    string                 `json:"library"`
+	Descriptor DeviceDescriptor       `json:"descriptor"`
+	Policy     transport.Config       `json:"-"`
+	Peers      []transport.PeerConfig `json:"-"`
+}

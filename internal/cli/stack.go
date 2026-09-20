@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -98,7 +99,15 @@ func (c *CLI) stack(ctx context.Context, args []string, options stackOptions) in
 			return c.stackDownRegistered(ctx, positionals[0], options.force, options.removeVolumes)
 		}
 	}
-	config, err := vmstack.Load(options.file)
+	file := options.file
+	if !filepath.IsAbs(file) {
+		directory, err := c.currentWorkingDirectory()
+		if err != nil {
+			return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stack working directory cannot be determined", Cause: err})
+		}
+		file = filepath.Join(directory, file)
+	}
+	config, err := vmstack.Load(file)
 	if err != nil {
 		return c.fail(err)
 	}
@@ -200,6 +209,9 @@ func (c *CLI) stackInspect(ctx context.Context, name string) int {
 }
 
 func (c *CLI) stackManifestStatus(deployment vmstack.Deployment) string {
+	if deployment.Teardown != nil {
+		return "deleting"
+	}
 	status, err := inspectStackManifestStatus(deployment)
 	if err != nil {
 		detail := strings.ReplaceAll(err.Error(), "\n", "\n  ")

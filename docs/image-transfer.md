@@ -37,7 +37,7 @@ known before streaming begins.
 
 ## Identity and versions
 
-New artifacts use identity version 4. Their SHA-256 identity covers the disk
+New artifacts use identity version 5. Their SHA-256 identity covers the disk
 content digest, parent hash, QCOW virtual size, disk format, architecture, CPU
 model, CPU and memory defaults, network-boot behavior, SSH user, probe
 registration, and the identity version. It excludes image names, local version
@@ -50,8 +50,47 @@ resolved when they are created.
 
 Existing identity-version-1 hashes remain local migration records. Existing
 identity-version-2 artifacts retain their hashes and are transferable roots.
-Version-3 and version-4 artifacts may be roots or QCOW children. See
+Version-3, version-4, and version-5 artifacts may be roots or QCOW children.
+A version-5 child may retain a version-2, version-3, or version-4 parent.
+Existing artifacts and cached builds keep their hashes and content digests;
+there is no automatic disk rewrite. See
 [image-layering.md](image-layering.md) for the build and retention contract.
+
+### Disk content digest
+
+New version-5 artifacts use `sha256-nz64k-v1:<hex>` for their disk content
+rather than the legacy whole-file `sha256:<hex>`. This digest excludes all-zero
+64 KiB logical blocks from hashing. It authenticates the file length and the
+positions of nonzero blocks, so moving data or truncating a zero tail changes
+the digest. Allocated zero bytes and filesystem holes are equivalent.
+
+The exact representation hashed by SHA-256 is the concatenation of:
+
+1. The ASCII bytes `vm.image.content/sha256-nz64k/v1` followed by one NUL byte.
+2. The logical file size and block size (65536), each an unsigned 64-bit
+   big-endian integer.
+3. For every block containing any nonzero byte, in ascending order: its
+   zero-based block index as an unsigned 64-bit big-endian integer, followed
+   by the 32 raw bytes of SHA-256 of that block. The final partial block uses
+   only its actual bytes, without padding.
+
+The stored value is the algorithm label, a colon, and the lowercase hexadecimal
+SHA-256 result. Verification uses filesystem data/hole extents when available
+and falls back to reading the logical stream when extent queries are unsupported.
+Import and publication compute the same representation while streaming bytes.
+This hashes the QCOW file bytes, including its metadata; it does not interpret
+guest free space or canonicalize different QCOW layouts.
+
+Identity versions 1–4 continue to use their original whole-file SHA-256 digest.
+OCI descriptors, OCI DiffIDs, and image-builder download checksums also remain
+standard SHA-256. The outer image identity remains `sha256:<hex>` and includes
+the versioned content digest.
+
+State migration 40 permits identity version 5 and preserves all existing
+artifact hashes, disk paths, and references. The normal migration backup is
+created before upgrading existing state. Older executables cannot open the
+upgraded state or import version-5 artifacts; update receivers before sharing
+newly built images. Existing version-2–4 artifacts remain transferable.
 
 ## Artifact envelope
 
@@ -106,7 +145,7 @@ guest filesystem.
 
 ## OCI registries
 
-The same `.vmi` stream can be stored in a Docker-compatible OCI Distribution
+The same immutable image chain can be stored in a Docker-compatible OCI Distribution
 registry:
 
 ```sh
@@ -184,7 +223,10 @@ The first failure cancels queued siblings, closes active response bodies,
 removes incomplete files, and prevents local publication. Transfers do not
 retain partial progress between commands. Push verifies the complete local
 chain before preparing and uploading blobs; registries skip payloads already
-present by digest.
+present by digest. OCI blobs are encoded directly from the managed disks.
+Whole layers are checked against their recorded content digest during encoding;
+split layers are checked in logical order from the prepared blobs before upload.
+The emitted blobs and manifests retain the existing deterministic encoding.
 
 Routine Go tests inject a smaller chunk policy and keep their fixtures below
 1 MiB. The `oci-registry` L0 case boots a VM running the pinned official
@@ -196,13 +238,18 @@ asserts that the remote v3 object contains one logical layer and two physical
 blobs, then pulls it through the CLI and verifies the original image identity.
 
 Temporary files are owner-only beneath the selected state directory and are
-removed after success or failure. At peak, push or pull can retain the local
-`.vmi`, the uncompressed logical disks, and all compressed physical blobs at
-once. Reserve at least the sum of those three representations; for
-incompressible disks, three times the logical payload size plus filesystem and
-archive headroom is a practical conservative estimate. Sparse QCOW files can
-require additional space when a filesystem does not preserve holes in staged
-copies.
+removed after success or failure. Push retains the existing managed disks and
+prepared compressed OCI blobs. Pull stages compressed blobs and decoded sparse
+disks, then publishes the decoded chain directly. These transfers avoid
+compressing and unpacking an intermediate local `.vmi` archive. A legacy
+registry object already containing a VMI is downloaded and decoded once.
+
+Reserve space for all compressed blobs during push. During pull, reserve space
+for compressed blobs, extracted disks, and new immutable copies that may coexist
+until transfer cleanup. For incompressible data, this is approximately one
+payload of additional space for push, or up to three for pull including the
+newly installed images, plus filesystem and archive headroom. Sparse disk
+allocation and reuse of existing immutable artifacts can reduce these totals.
 
 New clients continue to pull legacy `vm.image/v1` registry objects and
 `vm.image/registry/v2` chain objects. Older clients cannot pull v3 objects. A

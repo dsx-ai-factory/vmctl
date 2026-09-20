@@ -20,8 +20,8 @@ placement or pairing metadata, and `vm` does not synchronize the files. See the
 
 This guide explains lifecycle and operator workflows. The normative field
 reference is the [stack file specification](stack-file-specification.md).
-New stack files declare `version: "0.4"` at the document root. Existing 0.1,
-0.2, 0.3, and unversioned legacy 0.1 files remain accepted throughout the 1.x
+Native device stacks declare `version: "0.5"` at the document root. Existing 0.1,
+0.2, 0.3, 0.4, and unversioned legacy 0.1 files remain accepted throughout the 1.x
 release line, and `vm stack config` emits the effective explicit quoted marker.
 
 ```sh
@@ -45,7 +45,8 @@ vm volume rm <volume>
 
 `-f` defaults to `vm.yaml`. Relative build directories resolve from the
 directory containing that file, independent of the caller's current directory.
-Each directory must contain `Image.pkr.hcl`. Unknown fields, duplicate YAML
+Each image build directory must contain `Image.pkr.hcl`. Native device build
+directories contain `device.json` and Go source; see [native devices](native-devices.md). Unknown fields, duplicate YAML
 keys, aliases/anchors, invalid
 references, and dependency cycles are rejected before mutation. VM startup is
 topologically ordered by `depends_on`, with alphabetical ordering among ready
@@ -63,7 +64,7 @@ ownership markers and shown as `unregistered`. `stack inspect <stack-name>`
 shows the same source status together with the owned machine, network, and
 volume names.
 
-In formats 0.2, 0.3, and 0.4, each VM names an existing image tag or owns an
+In formats 0.2, 0.3, 0.4, and 0.5, each VM names an existing image tag or owns an
 inline image build. An inline build requires a path containing
 `Image.pkr.hcl`; its optional tag defaults to `<stack-name>/<VM-key>`. A VM may
 also set `arch`, `smbios`, `accelerator`, `cpu_model`, `nic_model`, `firmware`,
@@ -258,7 +259,22 @@ keys are rejected, and only one BMC may own a given target. Removing either
 machine removes the binding rather than retargeting a later machine with the
 same name.
 Networks declared under `networks` are owned by the stack by default and accept
-an optional `mtu`. Format 0.3 can connect an owned network to one existing L2
+an optional `mtu` and `options` mapping. To forward LLDP between guests, or
+through a managed link, use:
+
+```yaml
+networks:
+  fabric:
+    options:
+      forward-lldp: true
+```
+
+`forward-lldp` is a boolean that defaults to `false` in every supported stack
+format. Options are rejected on `external: true` references, which inherit the
+existing network's settings. Changing an owned network's effective options
+requires `stack down` before recreation. Existing stack files need no changes.
+
+Format 0.3 can connect an owned network to one existing L2
 interface in the current network namespace:
 
 ```yaml

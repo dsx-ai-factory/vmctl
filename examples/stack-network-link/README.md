@@ -8,6 +8,9 @@ SPDX-License-Identifier: Apache-2.0
 This focused format 0.3 example connects one owned managed network to an
 existing Ethernet interface named `admin-uplink`. The interface must already
 exist in the current network namespace, be up and unnumbered, and use MTU 1500.
+The `admin` network enables `options.forward-lldp` so LLDP advertisements can
+cross both managed bridges. The `private` network keeps the default of disabled
+LLDP forwarding. Changing the option requires `stack down` before recreation.
 
 ```sh
 vm stack validate -f examples/stack-network-link/vm.yaml

@@ -77,7 +77,7 @@ func TestHashRetainsVersionThreeCompatibility(t *testing.T) {
 func TestDescribeLayersRejectsMissingInheritedCPUModel(t *testing.T) {
 	root := domain.Image{
 		Format: "qcow2", Arch: "x86_64", CPUModel: "max", VirtualSizeBytes: 1 << 30,
-		ContentDigest: "sha256:" + strings.Repeat("a", 64), IdentityVersion: IdentityVersion,
+		ContentDigest: "sha256:" + strings.Repeat("a", 64), IdentityVersion: CPUModelIdentityVersion,
 	}
 	var err error
 	root.Hash, err = Hash(root)
@@ -86,7 +86,7 @@ func TestDescribeLayersRejectsMissingInheritedCPUModel(t *testing.T) {
 	}
 	child := domain.Image{
 		ParentHash: root.Hash, Format: "qcow2", Arch: "x86_64", VirtualSizeBytes: 1 << 30,
-		ContentDigest: "sha256:" + strings.Repeat("b", 64), IdentityVersion: IdentityVersion,
+		ContentDigest: "sha256:" + strings.Repeat("b", 64), IdentityVersion: CPUModelIdentityVersion,
 	}
 	child.Hash, err = Hash(child)
 	if err != nil {
@@ -107,7 +107,7 @@ func TestWriteReadRoundTrip(t *testing.T) {
 		Tag: "demo/base", Version: 3, DiskPath: sourcePath, Format: "qcow2",
 		Arch: "x86_64", CPUModel: "max", CPUs: 4, MemoryMiB: 4096, SSHUser: "ubuntu",
 		SizeBytes: int64(len(payload)), ContentDigest: digest(payload), Managed: true,
-		IdentityVersion: IdentityVersion, CreatedAt: time.Now().UTC().Truncate(time.Second),
+		IdentityVersion: CPUModelIdentityVersion, CreatedAt: time.Now().UTC().Truncate(time.Second),
 	}
 	hash, err := Hash(image)
 	if err != nil {
@@ -147,7 +147,7 @@ func TestWriteReadRoundTripReconstructsSparseDisk(t *testing.T) {
 	image := domain.Image{
 		Tag: "demo/sparse", Version: 1, DiskPath: sourcePath, Format: "qcow2",
 		Arch: "x86_64", SizeBytes: int64(len(payload)), ContentDigest: digest(payload),
-		Managed: true, IdentityVersion: IdentityVersion, CreatedAt: time.Now().UTC(),
+		Managed: true, IdentityVersion: CPUModelIdentityVersion, CreatedAt: time.Now().UTC(),
 	}
 	var err error
 	image.Hash, err = Hash(image)
@@ -223,7 +223,7 @@ func TestWriteReadLayeredBundleRoundTrip(t *testing.T) {
 	root := domain.Image{
 		DiskPath: rootPath, Format: "qcow2", Arch: "x86_64", CPUModel: "qemu64",
 		SizeBytes: int64(len(rootPayload)), VirtualSizeBytes: 8 << 30,
-		ContentDigest: digest(rootPayload), IdentityVersion: IdentityVersion,
+		ContentDigest: digest(rootPayload), IdentityVersion: CPUModelIdentityVersion,
 	}
 	var err error
 	root.Hash, err = Hash(root)
@@ -234,7 +234,7 @@ func TestWriteReadLayeredBundleRoundTrip(t *testing.T) {
 		Tag: "demo/app", Version: 2, CreatedAt: time.Unix(10, 0).UTC(),
 		ParentHash: root.Hash, DiskPath: childPath, Format: "qcow2", Arch: "x86_64", CPUModel: "max",
 		SizeBytes: int64(len(childPayload)), VirtualSizeBytes: 12 << 30,
-		ContentDigest: digest(childPayload), IdentityVersion: IdentityVersion,
+		ContentDigest: digest(childPayload), IdentityVersion: CPUModelIdentityVersion,
 	}
 	buildMetadata, err := buildinput.New(buildinput.Manifest{
 		Schema: buildinput.Schema, ParentOutputHash: root.Hash,
@@ -273,7 +273,7 @@ func TestReadRejectsTruncatedArtifact(t *testing.T) {
 	if err := os.WriteFile(path, payload, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	image := domain.Image{Tag: "base", Version: 1, DiskPath: path, Format: "raw", Arch: "x86_64", SizeBytes: int64(len(payload)), ContentDigest: digest(payload), IdentityVersion: IdentityVersion, CreatedAt: time.Now().UTC()}
+	image := domain.Image{Tag: "base", Version: 1, DiskPath: path, Format: "raw", Arch: "x86_64", SizeBytes: int64(len(payload)), ContentDigest: digest(payload), IdentityVersion: CPUModelIdentityVersion, CreatedAt: time.Now().UTC()}
 	hash, err := Hash(image)
 	if err != nil {
 		t.Fatal(err)
@@ -309,7 +309,7 @@ func TestReadRejectsTrailingData(t *testing.T) {
 	if err := os.WriteFile(path, payload, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	image := domain.Image{Tag: "base", Version: 1, DiskPath: path, Format: "raw", Arch: "x86_64", SizeBytes: int64(len(payload)), ContentDigest: digest(payload), IdentityVersion: IdentityVersion, CreatedAt: time.Now().UTC()}
+	image := domain.Image{Tag: "base", Version: 1, DiskPath: path, Format: "raw", Arch: "x86_64", SizeBytes: int64(len(payload)), ContentDigest: digest(payload), IdentityVersion: CPUModelIdentityVersion, CreatedAt: time.Now().UTC()}
 	hash, err := Hash(image)
 	if err != nil {
 		t.Fatal(err)

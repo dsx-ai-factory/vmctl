@@ -18,6 +18,8 @@ import (
 	toolqemuimg "github.com/nvidia-dev/vmctl/internal/clients/qemuimg"
 	toolsystemd "github.com/nvidia-dev/vmctl/internal/clients/systemd"
 	toolwireguard "github.com/nvidia-dev/vmctl/internal/clients/wireguard"
+	"github.com/nvidia-dev/vmctl/internal/device"
+	"github.com/nvidia-dev/vmctl/internal/devicepackage"
 	"github.com/nvidia-dev/vmctl/internal/disk"
 	"github.com/nvidia-dev/vmctl/internal/host"
 	vmimage "github.com/nvidia-dev/vmctl/internal/image"
@@ -27,9 +29,11 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/network"
 	"github.com/nvidia-dev/vmctl/internal/pairing"
 	"github.com/nvidia-dev/vmctl/internal/reconcile"
+	vmstack "github.com/nvidia-dev/vmctl/internal/stack"
 	"github.com/nvidia-dev/vmctl/internal/state"
 	"github.com/nvidia-dev/vmctl/internal/vmd"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
+	vmvolume "github.com/nvidia-dev/vmctl/internal/volume"
 	"github.com/nvidia-dev/vmctl/internal/vsock"
 )
 
@@ -69,11 +73,28 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 		mediaService := vmmedia.NewService(store)
 		resources := lifecycle.NewMachineService(store, nil, qemu, networks.Attachments, directoryConfig)
 		resources.SetMediaCleaner(mediaService)
+		packages, err := devicepackage.New(store)
+		if err != nil {
+			return reconcile.StartupRuntime{}, errors.Join(err, release())
+		}
+		devices := device.Service{Store: store, Packages: packages}
+		resources.SetStartCheck(deviceStartCheck(&devices, qemu.Version, nil))
 		machines.Restart = func(ctx context.Context, target string) error {
 			_, err := resources.ReconcileRestart(ctx, target)
 			return err
 		}
 		anchors := reconcile.AnchorReconciler{Store: store, IP: ip}
+		volumes := vmvolume.NewService(store)
+		networkResources := network.NewNetworkService(store, networks.Attachments)
+		exports := network.NewExportService(store, networks.Exports)
+		links := network.NewLinkService(store, networks.Links, exports)
+		stackRuntime := NewStackRuntime(StackRuntimeConfig{
+			VMDConfig: directoryConfig, Store: store,
+			StopMachine: resources.Stop, KillMachine: resources.Kill, DestroyMachine: resources.Destroy,
+			DestroyVolume: volumes.Destroy, DestroyNetwork: networkResources.Destroy, RemoveNetworkLink: links.RemoveOwned,
+		})
+		stacks := vmstack.NewStackService(store, stackRuntime)
+		stacks.RemoveDevice = devices.Remove
 		return reconcile.StartupRuntime{
 			Reconcile: func(ctx context.Context) error {
 				if monitor != nil {
@@ -81,6 +102,12 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 				}
 				ctx = logging.WithLogger(ctx, logger)
 				if err := mediaService.Reconcile(ctx); err != nil {
+					return err
+				}
+				if err := stacks.Reconcile(ctx); err != nil {
+					return err
+				}
+				if err := devices.Reconcile(ctx); err != nil {
 					return err
 				}
 				if err := machines.Reconcile(ctx); err != nil {
@@ -119,6 +146,7 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 	factory = NewRuntimeFactory(RuntimeDependencies{
 		OpenStore:   stores.Open,
 		Backend:     qemu,
+		QEMUVersion: qemu.Version,
 		Disk:        disks,
 		ObserveDisk: disks.Observe,
 		Network: func(store *state.Store) NetworkRuntime {

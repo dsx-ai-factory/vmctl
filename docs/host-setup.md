@@ -9,8 +9,9 @@ SPDX-License-Identifier: Apache-2.0
 invoking `sudo` itself. Read-only commands print the intended work. Mutating
 commands require both an explicit option and an already-root process.
 
-The automatic installation path currently supports Debian or Ubuntu on amd64
-through `apt-get`.
+The automatic installation path supports Debian or Ubuntu on amd64 and arm64
+through `apt-get`. The binary selects the matching APT repository architecture
+at build time.
 
 ## Dependency commands
 
@@ -126,5 +127,5 @@ CLI dispatch, privilege refusal, platform checks, dependency ordering,
 filesystem isolation, production/development modes, AppArmor, udev, module,
 and ACL effects are covered with deterministic tests and dry tool clients.
 Clean-host installation, reboot persistence, and distribution support beyond
-the stated Debian/Ubuntu amd64 boundary are not recorded as live acceptance in
-this repository.
+the stated Debian/Ubuntu amd64 and arm64 boundary are not recorded as live
+acceptance in this repository.

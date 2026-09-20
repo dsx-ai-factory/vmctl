@@ -33,7 +33,7 @@ type versionDocument struct {
 
 func currentFormats() supportedFormats {
 	return supportedFormats{
-		Stack:         []string{stack.FormatVersion, stack.FormatVersionV2, stack.FormatVersionV3, stack.FormatVersionV4},
+		Stack:         []string{stack.FormatVersion, stack.FormatVersionV2, stack.FormatVersionV3, stack.FormatVersionV4, stack.FormatVersionV5},
 		StateSchema:   state.SchemaVersion(),
 		ImageArtifact: []string{imageartifact.LegacySchema, imageartifact.Schema},
 		ImageRegistry: []string{
@@ -41,7 +41,7 @@ func currentFormats() supportedFormats {
 			ociregistry.RegistryV2ArtifactSchema,
 			ociregistry.ArtifactSchema,
 		},
-		ImageIdentity: []int{imageartifact.LegacyIdentityVersion, imageartifact.LayeredIdentityVersion, imageartifact.IdentityVersion},
+		ImageIdentity: []int{imageartifact.LegacyIdentityVersion, imageartifact.LayeredIdentityVersion, imageartifact.CPUModelIdentityVersion, imageartifact.IdentityVersion},
 		NetworkPairToken: []string{
 			strings.TrimSuffix(pairing.OfferPrefix, ":"),
 			strings.TrimSuffix(pairing.ResponsePrefix, ":"),

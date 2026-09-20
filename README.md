@@ -111,16 +111,16 @@ currently running executable at `/usr/local/bin/vm`. `vm` never invokes
 `sudo` or elevates itself. Run `vm setup` without `sudo` so the runtime daemon
 is registered for the current user.
 
-Use the archive matching the host architecture. Linux arm64 is a published
-manual/best-effort tier in 1.0; automatic dependency and host setup currently
-support Debian and Ubuntu on amd64. See the
+Use the archive matching the host architecture. Automatic dependency and host
+setup support Debian and Ubuntu on amd64 and arm64. Linux arm64 remains a
+best-effort runtime tier pending clean-host qualification. See the
 [compatibility policy](docs/compatibility.md) and [release process](RELEASE.md).
 
 ### Operator-managed Debian or Ubuntu packages
 
 Administrators who do not want `vm` to configure repositories or install
-packages can reproduce the supported amd64 dependency setup entirely through
-APT. This recipe uses `curl` only as an operator-facing download command; the
+packages can reproduce the supported amd64 and arm64 dependency setup entirely
+through APT. This recipe uses `curl` only as an operator-facing download command; the
 `vm` executable uses its Go HTTP client and does not execute `curl`, `gpg`, or
 `apt-key`:
 
@@ -130,7 +130,11 @@ sudo apt-get install -y ca-certificates curl
 
 . /etc/os-release
 suite="${UBUNTU_CODENAME:-${VERSION_CODENAME}}"
-test "$(dpkg --print-architecture)" = amd64
+architecture="$(dpkg --print-architecture)"
+case "$architecture" in
+  amd64|arm64) ;;
+  *) echo "Unsupported host architecture: $architecture" >&2; exit 1 ;;
+esac
 
 key_file="$(mktemp)"
 trap 'rm -f "$key_file"' EXIT
@@ -145,7 +149,7 @@ Types: deb
 URIs: https://apt.releases.hashicorp.com
 Suites: ${suite}
 Components: main
-Architectures: amd64
+Architectures: ${architecture}
 Signed-By: /etc/apt/keyrings/hashicorp.asc
 EOF
 sudo rm -f /etc/apt/sources.list.d/hashicorp.list
@@ -177,8 +181,8 @@ contract in [`docs/host-setup.md`](docs/host-setup.md).
 
 ## Development
 
-On Debian or Ubuntu, install the x86_64 host dependencies and production CLI
-with:
+On Debian or Ubuntu, install the amd64 or arm64 host dependencies and production
+CLI with:
 
 ```sh
 just install-host
