@@ -9,6 +9,8 @@ This case uses only [`devices/simple`](../../../devices/simple). It checks:
 
 - Guest PCI enumeration, BAR access, bidirectional broadcast interrupts, read-to-acknowledge and subsequent interrupts.
 - Automatic local pairing and explicit TCP/TLS pairing between independent catalogs on the same host.
+- Two devices in one VM, each paired with a separate peer VM, with no notification or interrupt on the idle pair.
+- Continued delivery on one pair while the other peer VM is stopped, followed by reconnection.
 - Stop/start with stable device identities and renewed interrupt delivery.
 - Removal of private launch configuration after each device realizes.
 - Stack cleanup, including partially completed setup or validation.
@@ -38,10 +40,17 @@ the TCP test's loopback port (default 27444).
 
 On ARM, export `library/ubuntu-26.04-arm64:latest` and provide that archive with
 `VM_INTEGRATION_DEVICE_ROOT_ARCHIVE`. The case selects the ARM stack fixtures and
-compiles the same guest probe for the host architecture. Both architectures run
+compiles the same guest probe for the host architecture. The ARM fixtures use
+`/usr/share/qemu-efi-aarch64/QEMU_EFI.fd`, as in the ARM root-image boot test;
+install the distribution's `qemu-efi-aarch64` package on the test host.
+Both architectures run
 the same enumeration, interrupt, pairing, restart and cleanup checks. The current
 CI matrix runs this case on x86_64; ARM requires a prepared ARM KVM test host.
 
-This case does not prove physical cross-host routing or multi-attachment stack
-support. The simple model unit tests cover broadcasts to several peers; core
+The multiple-device phase uses three 1-vCPU, 1024-MiB VMs concurrently. The
+single-device local and TCP phases run separately and continue to check existing
+stack behavior. AMD64 and ARM fixtures cover the same topology.
+
+This case does not prove physical cross-host routing or maximum-capacity PCI
+enumeration. The simple model unit tests cover broadcasts to several peers; core
 transport tests cover three authenticated participants.

@@ -41,8 +41,8 @@ func TestNativeDevicePlatformAndAttachmentLimits(t *testing.T) {
 		{"aarch64", "q35", 1, false},
 		{"x86_64", "virt", 1, false},
 		{"x86_64", "pc", 1, false},
-		{"x86_64", "q35", 2, false},
-		{"aarch64", "virt", 2, false},
+		{"x86_64", "q35", 2, true},
+		{"aarch64", "virt", 2, true},
 	} {
 		d := NativeDevice{Library: "/devices/simple.so", VendorID: 4660, DeviceID: 4592, BARSize: 4096}
 		devices := []NativeDevice{d}
@@ -54,7 +54,7 @@ func TestNativeDevicePlatformAndAttachmentLimits(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-		} else if err == nil || err.Error() != "native PCI devices require at most one attachment per x86_64 q35 or aarch64 virt guest" {
+		} else if err == nil || err.Error() != "native PCI devices require x86_64 q35 or aarch64 virt guests" {
 			t.Fatalf("%+v: diagnostic = %v", tc, err)
 		}
 	}

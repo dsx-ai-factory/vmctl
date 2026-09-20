@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/nvidia-dev/vmctl/internal/device"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/ociregistry"
 	"gopkg.in/yaml.v3"
@@ -54,8 +55,10 @@ func (c Config) validateDevices() error {
 		if len(vm.Devices) != 0 && c.Version != FormatVersionV5 {
 			return fmt.Errorf("VM %q devices require stack format 0.5", name)
 		}
-		if len(vm.Devices) > 1 {
-			return fmt.Errorf("VM %q supports one native device in this prototype", name)
+		if len(vm.Devices) > domain.MaximumNativeDeviceAttachments {
+			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "VM has too many native device attachments",
+				Fields: []diagnostic.Field{{Label: "VM", Value: name}, {Label: "attachments", Value: fmt.Sprint(len(vm.Devices))}, {Label: "maximum", Value: fmt.Sprint(domain.MaximumNativeDeviceAttachments)}},
+				Hint:   "split device attachments across VMs"}
 		}
 		for _, binding := range SortedKeys(vm.Devices) {
 			attachment := vm.Devices[binding]

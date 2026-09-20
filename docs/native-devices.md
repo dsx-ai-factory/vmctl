@@ -138,9 +138,16 @@ bounded queues; a QEMU virtual-clock timer samples the interrupt level on the
 QEMU thread. No Go-created thread calls QEMU APIs. The Go runtime stays loaded
 until QEMU exits.
 
-The prototype supports Linux hosts, x86_64 q35 and aarch64 virt guests, one
-native device per VM, one 32-bit memory BAR, and INTx. Migration and hotplug are
-disabled. There is no shared-memory or zero-copy assumption between endpoints. Each endpoint owns its
+The prototype supports Linux hosts, x86_64 q35 and aarch64 virt guests, up to 13
+native attachments per VM, one 32-bit memory BAR per attachment, and INTx.
+Attachments use the existing `vms.<name>.devices` map and are placed in binding-name
+order. Each gets its own PCI root port, model instance and private launch
+configuration. Root ports use available PCI slots `0x12` through `0x1e`; directly
+attached NICs and egress can reduce that capacity. Startup rejects attachments
+that do not fit. An unchanged configuration retains its placement across restart,
+and existing single-device stacks need no migration.
+
+Migration and hotplug are disabled. There is no shared-memory or zero-copy assumption between endpoints. Each endpoint owns its
 local register state. Messages are ordered within a connection, but messages
 in flight are discarded on disconnect; there is no replay or failover. Protocols
 requiring delivery acknowledgements must implement them in the device model.
@@ -244,17 +251,18 @@ notifications may reassert the interrupt. See the
 Each core queue holds at most 256 messages of up to 4096 bytes per peer.
 
 The ordinary Go suite also builds a fixture shared library and exercises every
-native ABI callback through a C loader. Core tests cover three authenticated
+native ABI callback through a C loader, including independent state, interrupts,
+reset and close with two separately loaded libraries. Core tests cover three authenticated
 participants, addressed delivery, sender identity, repeated port names, per-peer
 ordering, queue isolation, fair receive and independent disconnects. These tests
 run without a hypervisor.
 
 The default core acceptance case [`integration/tests/devices`](../integration/tests/devices)
 uses only `devices/simple`. `just test-acceptance devices` verifies real guest
-INTx delivery and acknowledgement, local and TCP pairing, restart and launch
-cleanup. CI builds the native frontend for this KVM-required case. Its test-only
+INTx delivery and acknowledgement, local and TCP pairing, two independent device
+pairs attached to one VM, restart and launch cleanup. CI builds the native frontend for this KVM-required case. Its test-only
 guest probe uses the existing Linux UIO driver; it adds no runtime transport
 component to the guest. See the case's README for local image input and setup.
 The TCP case uses independent catalogs on one test host; it does not establish
 physical cross-host routing. Multi-peer broadcasting is covered by model tests;
-the stack acceptance case uses two attachments.
+each stack device still has two ports and one peer per attachment.

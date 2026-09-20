@@ -52,7 +52,11 @@ func TestNativeBindingAcceptsDefaultGuestMachineType(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(source, "device.json"), []byte(`{"abi":1,"name":"simple","ports":["left","right"],"vendor_id":4660,"device_id":4592,"bar_size":4096}`), 0600); err != nil {
 				t.Fatal(err)
 			}
-			config := vmstack.Config{Version: vmstack.FormatVersionV5, Name: "lab", Devices: map[string]vmstack.DeviceConfig{"simple0": {Build: source}}, VMs: map[string]vmstack.VMConfig{"host0": {Image: "base", Devices: map[string]vmstack.VMDeviceConfig{"simple": {Source: "simple0", Port: "left"}}}}}
+			config := vmstack.Config{Version: vmstack.FormatVersionV5, Name: "lab",
+				Devices: map[string]vmstack.DeviceConfig{"simple0": {Build: source}, "simple1": {Build: source}},
+				VMs: map[string]vmstack.VMConfig{"host0": {Image: "base", Devices: map[string]vmstack.VMDeviceConfig{
+					"second": {Source: "simple0", Port: "left"}, "first": {Source: "simple1", Port: "right"},
+				}}}}
 			plan, err := runtime.Stacks.PrepareUp(t.Context(), StackUpRequest{Config: config})
 			if err != nil {
 				t.Fatal(err)
@@ -61,8 +65,12 @@ func TestNativeBindingAcceptsDefaultGuestMachineType(t *testing.T) {
 			if resolved.Spec.MachineType != "" {
 				t.Fatal("fixture must exercise the runtime's default machine selection")
 			}
-			if len(resolved.Devices) != 1 || resolved.Devices[0].Port != "left" || resolved.Devices[0].Source != "lab/simple0" || resolved.Devices[0].Policy.BindingID == "" {
-				t.Fatal("native binding was not resolved")
+			if len(resolved.Devices) != 2 || resolved.Devices[0].Name != "first" || resolved.Devices[0].Port != "right" || resolved.Devices[0].Source != "lab/simple1" || resolved.Devices[1].Name != "second" || resolved.Devices[1].Source != "lab/simple0" {
+				t.Fatal("native bindings were not resolved in binding-name order")
+			}
+			first, second := resolved.Devices[0], resolved.Devices[1]
+			if first.Library == second.Library || first.Policy.BindingID == "" || second.Policy.BindingID == "" || first.Policy.BindingID == second.Policy.BindingID || first.Policy.Address == second.Policy.Address {
+				t.Fatal("independent devices share a library, identity or transport address")
 			}
 		})
 	}

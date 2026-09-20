@@ -4,12 +4,59 @@
 package stack
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 )
+
+func TestMultipleDeviceStackBindings(t *testing.T) {
+	for _, count := range []int{2, 13, 14} {
+		t.Run(fmt.Sprint(count), func(t *testing.T) {
+			path, _ := deviceStack(t)
+			data := "version: \"0.5\"\nname: lab\ndevices:\n"
+			for i := 0; i < count; i++ {
+				data += fmt.Sprintf("  simple%d: {build: ./simple}\n", i)
+			}
+			data += "vms:\n  host:\n    image: base\n    devices:\n"
+			for i := 0; i < count; i++ {
+				data += fmt.Sprintf("      binding%d: {source: simple%d, port: left}\n", i, i)
+			}
+			c, err := decode(path, []byte(data))
+			if err == nil {
+				err = c.Validate()
+			}
+			if count == 14 {
+				want := "VM has too many native device attachments\n  VM: host\n  attachments: 14\n  maximum: 13\n  hint: split device attachments across VMs"
+				if err == nil || err.Error() != want {
+					t.Fatalf("error=%v; want %s", err, want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			encoded, err := Marshal(c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			decoded, err := decode(path, encoded)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(c.Devices, decoded.Devices) || !reflect.DeepEqual(c.VMs["host"].Devices, decoded.VMs["host"].Devices) {
+				t.Fatal("multiple declarations or bindings lost in normalized output")
+			}
+			vm := c.VMs["host"]
+			vm.Devices["binding1"] = vm.Devices["binding0"]
+			if err := c.Validate(); err == nil || err.Error() != `VM "host" and VM "host" both bind device port "simple0:left"` {
+				t.Fatalf("duplicate port within one VM: %v", err)
+			}
+		})
+	}
+}
 
 func deviceStack(t *testing.T) (string, []byte) {
 	t.Helper()

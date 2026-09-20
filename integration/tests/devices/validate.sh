@@ -22,15 +22,16 @@ cleanup_receiver() {
 trap cleanup_receiver EXIT
 
 prepare_guest() {
-  local state=$1 machine=$2
+  local state=$1 machine=$2 count=${3:-1} index
   vm_for "$state" cp "$VM_INTEGRATION_STATE_DIR/doorbell-check" "$machine:/tmp/doorbell-check"
   vm_for "$state" cp "$TEST_DIR/guest.sh" "$machine:/tmp/doorbell-guest.sh"
-  vm_for "$state" shell "$machine" -- sudo bash /tmp/doorbell-guest.sh prepare
+  for ((index = 0; index < count; index++)); do
+    vm_for "$state" shell "$machine" -- sudo bash /tmp/doorbell-guest.sh prepare "$index" "$count"
+  done
   vm_for "$state" inspect "$machine" | python3 -c '
-import json, os, sys
+import glob, json, os, sys
 machine = json.load(sys.stdin)
-path = os.path.join(os.path.dirname(machine["runtime"]["pid_file"]), "device-0.json")
-if os.path.lexists(path):
+for path in glob.glob(os.path.join(os.path.dirname(machine["runtime"]["pid_file"]), "device-*.json")):
     raise SystemExit("private device launch file was not removed: " + path)
 print("private device launch material removed")
 '
@@ -38,8 +39,9 @@ print("private device launch material removed")
 
 send_receive() {
   local sender_state=$1 sender=$2 receiver_state=$3 receiver=$4 ready=false
+  local sender_index=${5:-0} receiver_index=${6:-0} sender_count=${7:-1} receiver_count=${8:-1}
   vm_for "$receiver_state" shell "$receiver" -- sudo rm -f /tmp/doorbell-ready
-  vm_for "$receiver_state" shell "$receiver" -- sudo bash /tmp/doorbell-guest.sh receive &
+  vm_for "$receiver_state" shell "$receiver" -- sudo bash /tmp/doorbell-guest.sh receive "$receiver_index" "$receiver_count" &
   receiver_pid=$!
   for ((attempt = 0; attempt < 40; attempt++)); do
     if vm_for "$receiver_state" shell "$receiver" -- test -f /tmp/doorbell-ready; then
@@ -52,7 +54,7 @@ send_receive() {
     sleep 0.25
   done
   [[ $ready == true ]] || { echo 'Guest interrupt receiver did not become ready.' >&2; return 1; }
-  vm_for "$sender_state" shell "$sender" -- sudo bash /tmp/doorbell-guest.sh send
+  vm_for "$sender_state" shell "$sender" -- sudo bash /tmp/doorbell-guest.sh send "$sender_index" "$sender_count"
   local status=0
   wait "$receiver_pid" || status=$?
   receiver_pid=''
@@ -88,10 +90,53 @@ restart_and_exercise() {
   exercise "$left" "$right"
 }
 
+multiple_pair() {
+  local index=$1 peer=$2 idle_index=$3 idle_peer=$4
+  send_receive "$LOCAL_STATE" multiple-host "$LOCAL_STATE" "$peer" "$index" 0 2 1
+  vm_for "$LOCAL_STATE" shell multiple-host -- sudo bash /tmp/doorbell-guest.sh quiet "$idle_index" 2
+  vm_for "$LOCAL_STATE" shell "$idle_peer" -- sudo bash /tmp/doorbell-guest.sh quiet
+  send_receive "$LOCAL_STATE" "$peer" "$LOCAL_STATE" multiple-host 0 "$index" 1 2
+  vm_for "$LOCAL_STATE" shell multiple-host -- sudo bash /tmp/doorbell-guest.sh quiet "$idle_index" 2
+  vm_for "$LOCAL_STATE" shell "$idle_peer" -- sudo bash /tmp/doorbell-guest.sh quiet
+}
+
+exercise_multiple() {
+  prepare_guest "$LOCAL_STATE" multiple-host 2
+  prepare_guest "$LOCAL_STATE" multiple-first
+  prepare_guest "$LOCAL_STATE" multiple-second
+  for round in 1 2; do
+    echo "Independent pairs interrupt round $round"
+    multiple_pair 0 multiple-first 1 multiple-second
+    multiple_pair 1 multiple-second 0 multiple-first
+  done
+}
+
 echo 'Testing local device pairing'
 exercise "$LOCAL_STATE" "$LOCAL_STATE"
 restart_and_exercise "$LOCAL_STATE" "$LOCAL_STACK" "$LOCAL_STATE" "$LOCAL_STACK"
 vm_for "$LOCAL_STATE" stack down --force -f "$LOCAL_STACK"
+
+echo 'Testing two independent native devices in one VM'
+vm_for "$LOCAL_STATE" stack up -f "$MULTIPLE_STACK"
+exercise_multiple
+before_first=$(vm_for "$LOCAL_STATE" device inspect integration-multiple-devices/first)
+before_second=$(vm_for "$LOCAL_STATE" device inspect integration-multiple-devices/second)
+vm_for "$LOCAL_STATE" stack stop -f "$MULTIPLE_STACK"
+vm_for "$LOCAL_STATE" stack up -f "$MULTIPLE_STACK"
+[[ $before_first == "$(vm_for "$LOCAL_STATE" device inspect integration-multiple-devices/first)" ]] || {
+  echo 'First device identity changed across restart.' >&2; exit 1;
+}
+[[ $before_second == "$(vm_for "$LOCAL_STATE" device inspect integration-multiple-devices/second)" ]] || {
+  echo 'Second device identity changed across restart.' >&2; exit 1;
+}
+exercise_multiple
+# Disconnect one pair while the other remains active, then reconnect it.
+vm_for "$LOCAL_STATE" stop multiple-first
+send_receive "$LOCAL_STATE" multiple-host "$LOCAL_STATE" multiple-second 1 0 2 1
+send_receive "$LOCAL_STATE" multiple-second "$LOCAL_STATE" multiple-host 0 1 1 2
+vm_for "$LOCAL_STATE" stack up -f "$MULTIPLE_STACK"
+exercise_multiple
+vm_for "$LOCAL_STATE" stack down --force -f "$MULTIPLE_STACK"
 
 # Independent catalogs on one host exercise the public pairing handshake and
 # actual native TCP/TLS path. They do not test physical-host routing/firewalls.

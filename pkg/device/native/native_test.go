@@ -34,7 +34,19 @@ func TestSharedLibraryExportsCoreABI(t *testing.T) {
 	if err := os.WriteFile(config, []byte(`{"port":"test","peers":[]}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := subprocess.Run(t.Context(), subprocess.Spec{Operation: "exercise native ABI", Executable: driver, Arguments: []string{library, config}, CaptureOutput: true}); err != nil {
+	copyPath := filepath.Join(directory, "second.so")
+	data, err := os.ReadFile(library)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if err := os.WriteFile(copyPath, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, second := range []string{library, copyPath} {
+		t.Run(filepath.Base(second), func(t *testing.T) {
+			if err := subprocess.Run(t.Context(), subprocess.Spec{Operation: "exercise native ABI", Executable: driver, Arguments: []string{library, second, config}, CaptureOutput: true}); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

@@ -4,6 +4,7 @@
 package qemu
 
 import (
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -11,6 +12,27 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 )
+
+func TestNativeDevicesKeepIndependentMembership(t *testing.T) {
+	var attachments []domain.DeviceAttachment
+	for i := 0; i < 2; i++ {
+		attachments = append(attachments, domain.DeviceAttachment{
+			Port: "left", Library: fmt.Sprintf("/devices/%d.so", i),
+			Descriptor: domain.DeviceDescriptor{Ports: []string{"left", "right"}, VendorID: 4660, DeviceID: 4592, BARSize: 4096},
+			Policy:     transport.Config{Version: 1, BindingID: fmt.Sprintf("local%d", i), Port: "left", PeerID: fmt.Sprintf("remote%d", i), Network: "unix", Address: fmt.Sprintf("/run/device%d.sock", i), Server: true},
+		})
+	}
+	request := startRequest(domain.Machine{Devices: attachments}, domain.NetworkAttachment{}, backend.StartOptions{})
+	if len(request.Devices) != 2 {
+		t.Fatalf("devices=%d", len(request.Devices))
+	}
+	for i, got := range request.Devices {
+		want := attachments[i]
+		if got.Library != want.Library || got.VendorID != want.Descriptor.VendorID || got.DeviceID != want.Descriptor.DeviceID || got.BARSize != want.Descriptor.BARSize || got.Configuration.Port != want.Port || len(got.Configuration.Peers) != 1 || got.Configuration.Peers[0].Port != "right" || !reflect.DeepEqual(got.Configuration.Peers[0].Transport, want.Policy) {
+			t.Fatalf("device %d lost its library, PCI identity or peer authorization", i)
+		}
+	}
+}
 
 func TestNativePairPolicyBecomesCoreMembership(t *testing.T) {
 	for _, port := range []string{"host", "bmc"} {
