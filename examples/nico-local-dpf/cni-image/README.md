@@ -11,6 +11,14 @@ calling unchanged shipped CNI handlers. Modeled SFs use `system` instead of
 Marker and mirror plugins remain byte-identical. The linked binary needs no
 delegate; `NICO_OVS_CNI_UPSTREAM` affects only the diagnostic build.
 
+Before a modeled SF is reassigned across bridges, the adapter uses live OVSDB
+state to remove its obsolete port from the actual owning bridge. This runs
+under the SF ownership lock and requires the endpoint to be back in the DPU
+namespace; the native CNI owner check remains in force. Same-bridge handling
+stays native. A delayed DEL uses its native ADD cache to check current SF
+ownership and cannot reset a newer attachment. No bridge ownership file is
+introduced, and physical devices retain their native handlers.
+
 ## Build
 
 Use the pinned base in [Containerfile](Containerfile) and its unchanged

@@ -93,9 +93,14 @@ func TestSFNamespaceLifetime(t *testing.T) {
 	for _, container := range []string{"sf-first", "sf-reused", "sf-normal", "sf-partial", "sf-early", "sf-system"} {
 		t.Logf("lifecycle case: %s", container)
 		command("ip", "netns", "add", container)
-		input := []byte(`{"cniVersion":"0.4.0","type":"ovs","name":"sf-lifetime","bridge":"br-sfc","deviceID":"mlx5_core.sf.37","interface_type":"dpdk"}`)
+		input := []byte(fmt.Sprintf(`{"cniVersion":"0.4.0","type":"ovs","name":"sf-lifetime","bridge":"br-sfc","deviceID":"mlx5_core.sf.37","interface_type":"dpdk","socket_file":%q}`, socket))
 		if container == "sf-system" {
 			input = []byte(strings.Replace(string(input), `"dpdk"`, `"system"`, 1))
+		}
+		if container == "sf-first" {
+			// Model a reboot: the kernel SF is home, while OVS retains its old
+			// attachment on the other bridge. ADD must clear that row first.
+			command("ovs-vsctl", "--timeout=5", "--no-wait", "--db="+socket, "add-port", "br-hbn", "pf0sf37", "--", "set", "Port", "pf0sf37", "external_ids:owner=ovs-cni.network.kubevirt.io")
 		}
 		args := &skel.CmdArgs{ContainerID: container, Netns: "/run/netns/" + container, IfName: "p1_if", StdinData: input}
 		partialFailure := errors.New("native ADD failed")
@@ -106,6 +111,11 @@ func TestSFNamespaceLifetime(t *testing.T) {
 		err := adaptSFCall("ADD", args, func(string) (bool, error) { return true, nil }, func(a *skel.CmdArgs) error {
 			if a.Netns != args.Netns {
 				t.Fatalf("changed public CNI namespace: %s", a.Netns)
+			}
+			if container == "sf-first" {
+				if got := command("ovs-vsctl", "--timeout=5", "--no-wait", "--db="+socket, "--if-exists", "get", "Port", "pf0sf37", "name"); got != "" {
+					t.Fatalf("ADD retained cross-bridge attachment before native delegation: %q", got)
+				}
 			}
 			var conf ovstypes.NetConf
 			if err := json.Unmarshal(a.StdinData, &conf); err != nil {

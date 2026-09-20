@@ -82,7 +82,18 @@ func adaptSFCall(command string, args *skel.CmdArgs, modeled deviceProbe, next f
 				}
 			}
 			if device == "" {
-				return next(adapted)
+				// After a reboot the old pin is gone but native CNI's cache
+				// survives. Resolve it before allowing a late DEL to reach an
+				// SF that now has a different owner, even when DEL omits deviceID.
+				device, err = cachedSFDevice(adapted)
+				if err != nil {
+					return err
+				}
+				if device == "" {
+					return next(adapted)
+				}
+				// Take the lock even if no pin is visible yet: ADD may be
+				// publishing a new owner concurrently.
 			}
 		}
 		return withSFNamespace(root, device, command, adapted, next)
@@ -134,7 +145,7 @@ func withSFNamespace(root, device, command string, args *skel.CmdArgs, next func
 		if command == "DEL" {
 			// A concurrent DEL already completed and this SF was reallocated.
 			// Do not let an old cleanup touch its new owner.
-			return nil
+			return forgetSFCache(args)
 		}
 		return failure(diagnostic.CodeConflict, "Modeled SF is still owned by another attachment", nil)
 	}
@@ -156,6 +167,9 @@ func withSFNamespace(root, device, command string, args *skel.CmdArgs, next func
 			}
 		}
 		if err := pinSFNamespace(args.Netns, base); err != nil {
+			return err
+		}
+		if err := prepareSFPort(args, record); err != nil {
 			return err
 		}
 		return next(args)
