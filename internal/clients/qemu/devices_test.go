@@ -72,7 +72,7 @@ func TestNativeDeviceUsesPCIAndPrivateLaunchFile(t *testing.T) {
 
 func TestNativeDeviceRejectsUnsupportedGuest(t *testing.T) {
 	_, err := nativeDeviceArguments(StartRequest{Devices: []NativeDevice{{}}}, Runtime{}, "aarch64", "q35")
-	want := "native PCI devices require at most one attachment per x86_64 q35 or aarch64 virt guest"
+	want := "native PCI devices require x86_64 q35 or aarch64 virt guests"
 	if err == nil || err.Error() != want {
 		t.Fatalf("error=%v", err)
 	}

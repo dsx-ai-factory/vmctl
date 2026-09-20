@@ -3,14 +3,18 @@
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 
-device=''
+devices=()
 for path in /sys/bus/pci/devices/*; do
   if [[ $(cat "$path/vendor") == 0x1234 && $(cat "$path/device") == 0x11f0 ]]; then
-    [[ -z $device ]] || { echo 'More than one simple PCI device found.' >&2; exit 1; }
-    device=$path
+    devices+=("$path")
   fi
 done
-[[ -n $device ]] || { echo 'Simple PCI device not found.' >&2; exit 1; }
+# Sysfs glob order is PCI address order, matching the stack's binding-name order.
+index=${2:-0}
+expected=${3:-1}
+[[ ${#devices[@]} == "$expected" ]] || { echo "Expected $expected simple PCI devices; found ${#devices[@]}." >&2; exit 1; }
+[[ $index =~ ^[0-9]+$ && $index -lt ${#devices[@]} ]] || { echo 'Invalid device index.' >&2; exit 1; }
+device=${devices[$index]}
 
 if [[ $1 == prepare ]]; then
   # UIO is only an interrupt observer for this test, not a device runtime.

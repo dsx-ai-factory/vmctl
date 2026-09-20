@@ -14,6 +14,7 @@ import (
 
 	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
 	"golang.org/x/sys/unix"
 )
 
@@ -40,8 +41,14 @@ func nativeDeviceArguments(request StartRequest, runtime Runtime, isa, machine s
 		return nil, nil
 	}
 	board := strings.Split(machine, ",")[0]
-	if len(request.Devices) > 1 || !((isa == "x86_64" && board == "q35") || (isa == "aarch64" && board == "virt")) {
-		return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "native PCI devices require at most one attachment per x86_64 q35 or aarch64 virt guest"}
+	if !((isa == "x86_64" && board == "q35") || (isa == "aarch64" && board == "virt")) {
+		return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "native PCI devices require x86_64 q35 or aarch64 virt guests"}
+	}
+	slots := nativeDeviceSlots(request, isa)
+	if len(request.Devices) > len(slots) {
+		return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "native PCI device capacity is exhausted",
+			Fields: []diagnostic.Field{{Label: "requested attachments", Value: strconv.Itoa(len(request.Devices))}, {Label: "available slots", Value: strconv.Itoa(len(slots))}, {Label: "PCI slot range", Value: "0x12 through 0x1e"}},
+			Hint:   "reduce native device attachments or directly attached NICs"}
 	}
 	var args []string
 	for i, d := range request.Devices {
@@ -51,10 +58,38 @@ func nativeDeviceArguments(request StartRequest, runtime Runtime, isa, machine s
 		// QEMU's key/value parser escapes a literal comma by doubling it.
 		escape := func(s string) string { return strings.ReplaceAll(s, ",", ",,") }
 		config := filepath.Join(filepath.Dir(runtime.PIDFile), nativeConfigName(i))
-		args = append(args, "-device", "pcie-root-port,id=vm-native-port,chassis=33,slot=18,bus=pcie.0,addr=0x12",
-			"-device", fmt.Sprintf("vmctl-pci,id=vm-native-device,bus=vm-native-port,addr=0,library=%s,config=%s,vendor-id=%d,device-id=%d,bar-size=%d", escape(d.Library), escape(config), d.VendorID, d.DeviceID, d.BARSize))
+		suffix := ""
+		if i != 0 {
+			suffix = "-" + strconv.Itoa(i)
+		}
+		args = append(args, "-device", fmt.Sprintf("pcie-root-port,id=vm-native-port%s,chassis=%d,slot=%d,bus=pcie.0,addr=0x%x", suffix, 33+i, 18+i, slots[i]),
+			"-device", fmt.Sprintf("vmctl-pci,id=vm-native-device%s,bus=vm-native-port%s,addr=0,library=%s,config=%s,vendor-id=%d,device-id=%d,bar-size=%d", suffix, suffix, escape(d.Library), escape(config), d.VendorID, d.DeviceID, d.BARSize))
 	}
 	return args, nil
+}
+
+// Native root ports are emitted before QEMU auto-places disks. The window is
+// above the NIC hotplug root ports (0x10/0x11) and below q35's ICH9 slot (0x1f).
+// Legacy NICs and egress use explicit addresses; reserve those here as well.
+func nativeDeviceSlots(request StartRequest, isa string) []int {
+	occupied := make(map[string]bool)
+	if !supportsNetworkHotplugForHost(request, isa) {
+		for i, nic := range request.NICs {
+			if nic.Tap != "" {
+				occupied[pciAddress(i)] = true
+			}
+		}
+	}
+	if request.AllowEgress {
+		occupied[pciAddress(len(request.NICs))] = true
+	}
+	slots := make([]int, 0, domain.MaximumNativeDeviceAttachments)
+	for slot := 0x12; slot < 0x12+domain.MaximumNativeDeviceAttachments; slot++ {
+		if !occupied[fmt.Sprintf("0x%x", slot)] {
+			slots = append(slots, slot)
+		}
+	}
+	return slots
 }
 
 func writeDeviceConfigurations(directory *os.File, directoryPath string, devices []NativeDevice) error {

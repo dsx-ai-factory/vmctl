@@ -5,6 +5,10 @@ package domain
 
 import "github.com/nvidia-dev/vmctl/internal/devicecore/transport"
 
+// MaximumNativeDeviceAttachments bounds the supported native PCI placement
+// window, slots 0x12 through 0x1e. Direct NICs can reduce the available capacity.
+const MaximumNativeDeviceAttachments = 13
+
 type DeviceDescriptor struct {
 	ABI      int      `json:"abi"`
 	Name     string   `json:"name"`

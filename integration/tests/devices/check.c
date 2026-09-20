@@ -47,7 +47,7 @@ static void enable_interrupt(int config)
 
 int main(int argc, char **argv)
 {
-    require(argc == 4, "usage: doorbell-check PCI-SYSFS UIO-DEVICE send|receive");
+    require(argc == 4, "usage: doorbell-check PCI-SYSFS UIO-DEVICE send|receive|quiet");
     int resource = open_resource(argv[1], "resource0");
     volatile uint64_t *bar = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, resource, 0);
     if (bar == MAP_FAILED) fail("map BAR0");
@@ -62,6 +62,19 @@ int main(int argc, char **argv)
         }
         require(attempt < 200, "broadcast was not queued to the peer");
         puts("Broadcast queued to one peer");
+    } else if (strcmp(argv[3], "quiet") == 0) {
+        int config = open_resource(argv[1], "config");
+        int uio = open(argv[2], O_RDONLY | O_CLOEXEC);
+        if (uio < 0) fail("open UIO interrupt descriptor");
+        require(bar[1] == 0, "another pair delivered a notification to this endpoint");
+        enable_interrupt(config);
+        struct pollfd event = { .fd = uio, .events = POLLIN };
+        int result = poll(&event, 1, 250);
+        if (result < 0) fail("check isolated interrupt");
+        require(result == 0, "another pair asserted this endpoint's interrupt");
+        puts("Independent endpoint has no notification or interrupt");
+        if (close(uio) != 0) fail("close UIO descriptor");
+        if (close(config) != 0) fail("close PCI config");
     } else if (strcmp(argv[3], "receive") == 0) {
         int config = open_resource(argv[1], "config");
         int uio = open(argv[2], O_RDONLY | O_CLOEXEC);
