@@ -22,7 +22,7 @@ func TestRegistrationRequiresExactlyOneFactory(t *testing.T) {
 	if err := Register(nil); err == nil || err.Error() != want {
 		t.Fatalf("nil factory: %v", err)
 	}
-	factory := func(string, device.Peers) (device.Model, error) { return nil, nil }
+	factory := func(string, device.Peers, device.VMD) (device.Model, error) { return nil, nil }
 	if err := Register(factory); err != nil {
 		t.Fatal(err)
 	}

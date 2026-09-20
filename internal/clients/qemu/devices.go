@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/nvidia-dev/vmctl/internal/deviceartifact"
+	"github.com/nvidia-dev/vmctl/internal/devicecore"
 	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
@@ -21,9 +22,11 @@ import (
 )
 
 type NativeDevice struct {
-	Library       string
-	Interface     device.PCIInterface
-	Configuration transport.Configuration
+	Filesystem          bool
+	FilesystemDirectory string
+	Library             string
+	Interface           device.PCIInterface
+	Configuration       transport.Configuration
 }
 
 func nativeConfigName(index int) string { return "device-" + strconv.Itoa(index) + ".json" }
@@ -104,7 +107,16 @@ func writeDeviceConfigurations(directory *os.File, directoryPath string, devices
 		if err := d.Configuration.Validate(); err != nil {
 			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device peer authorization is invalid", Cause: err}
 		}
-		data, err := json.Marshal(d.Configuration) // #nosec G117 -- private launch material goes only to an owner-only runtime file, removed after device realization.
+		config := devicecore.Configuration{Configuration: d.Configuration}
+		if d.Filesystem {
+			if !filepath.IsAbs(d.FilesystemDirectory) {
+				return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device filesystem grant is missing"}
+			}
+			config.Filesystem = d.FilesystemDirectory
+		} else if d.FilesystemDirectory != "" {
+			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device filesystem was not declared"}
+		}
+		data, err := json.Marshal(config) // #nosec G117 -- private launch material goes only to an owner-only runtime file, removed after device realization.
 		if err != nil {
 			return &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "device launch configuration cannot be encoded", Cause: err}
 		}

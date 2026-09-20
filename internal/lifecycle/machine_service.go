@@ -56,7 +56,7 @@ func NewMachineService(store MachineServiceStore, disk MachineDisk, runtime back
 	if len(configs) > 0 && configs[0] != (vmdconfig.VMDConfig{}) {
 		config = configs[0]
 	}
-	transitions := transitionService{Store: store, Backend: runtime, Network: networks, Config: config}
+	transitions := transitionService{Store: store, StateDirectory: store.Dir(), Backend: runtime, Network: networks, Config: config}
 	publisher, _ := runtime.(backend.PortPublisher)
 	attacher, _ := runtime.(backend.NetworkAttacher)
 	attachmentObserver, _ := runtime.(backend.NetworkAttachmentObserver)

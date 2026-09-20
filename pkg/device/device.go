@@ -75,4 +75,7 @@ type Model interface {
 	IRQ() bool
 }
 
-type Factory func(port string, peers Peers) (Model, error)
+// Factory obtains capabilities without performing blocking I/O. Models with
+// workers implement Close() error to stop and join them before capability
+// revocation. File I/O belongs in workers rather than frontend callbacks.
+type Factory func(port string, peers Peers, vmd VMD) (Model, error)

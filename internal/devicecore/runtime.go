@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/nvidia-dev/vmctl/internal/devicefs"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 
 	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
@@ -20,7 +21,23 @@ import (
 
 type Instance struct {
 	device.Model
-	peers *transport.Peers
+	peers      *transport.Peers
+	filesystem *devicefs.Filesystem
+}
+
+// Configuration is private vmd launch data, never the public device API.
+type Configuration struct {
+	transport.Configuration
+	Filesystem string `json:"filesystem,omitempty"`
+}
+
+type services struct{ filesystem *devicefs.Filesystem }
+
+func (s services) FS() (device.FileSystem, error) {
+	if s.filesystem == nil {
+		return devicefs.Unavailable{}.FS()
+	}
+	return s.filesystem.FS()
 }
 
 func Open(path string, factory device.Factory) (_ *Instance, returnErr error) {
@@ -42,7 +59,7 @@ func Open(path string, factory device.Factory) (_ *Instance, returnErr error) {
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
-	var config transport.Configuration
+	var config Configuration
 	if err := decoder.Decode(&config); err != nil {
 		return nil, fmt.Errorf("decode device launch configuration: %w", err)
 	}
@@ -50,18 +67,46 @@ func Open(path string, factory device.Factory) (_ *Instance, returnErr error) {
 	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
 		return nil, errors.Join(errors.New("trailing device launch configuration"), err)
 	}
-	peers, err := transport.OpenPeers(config)
+	peers, err := transport.OpenPeers(config.Configuration)
 	if err != nil {
 		return nil, err
 	}
-	model, err := factory(config.Port, peers)
+	var filesystem *devicefs.Filesystem
+	vmd := services{}
+	if config.Filesystem != "" {
+		filesystem, err = devicefs.Open(config.Filesystem)
+		if err != nil {
+			return nil, errors.Join(err, peers.Close())
+		}
+		vmd.filesystem = filesystem
+	}
+	closeServices := func() error {
+		if filesystem != nil {
+			return errors.Join(filesystem.Close(), peers.Close())
+		}
+		return peers.Close()
+	}
+	model, err := factory(config.Port, peers, vmd)
 	if err != nil {
-		return nil, errors.Join(err, peers.Close())
+		return nil, errors.Join(err, closeServices())
 	}
 	if model == nil {
-		return nil, errors.Join(errors.New("device factory returned no model"), peers.Close())
+		return nil, errors.Join(errors.New("device factory returned no model"), closeServices())
 	}
-	return &Instance{Model: model, peers: peers}, nil
+	return &Instance{Model: model, peers: peers, filesystem: filesystem}, nil
 }
 
-func (i *Instance) Close() error { return i.peers.Close() }
+func (i *Instance) Close() error {
+	var result error
+	if model, ok := i.Model.(interface{ Close() error }); ok {
+		result = model.Close()
+	}
+	if i.filesystem != nil {
+		result = errors.Join(result, i.filesystem.Close())
+	}
+	result = errors.Join(result, i.peers.Close())
+	if result != nil {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "native device shutdown failed", Cause: result}
+	}
+	return nil
+}

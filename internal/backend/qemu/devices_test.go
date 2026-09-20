@@ -35,6 +35,21 @@ func TestNativeDevicesKeepIndependentMembership(t *testing.T) {
 	}
 }
 
+func TestNativeFilesystemGrantsFollowDeviceIdentity(t *testing.T) {
+	attachments := []domain.DeviceAttachment{
+		{DeviceID: "first", Port: "left", Descriptor: domain.DeviceDescriptor{Filesystem: true}},
+		{DeviceID: "first", Port: "right", Descriptor: domain.DeviceDescriptor{Filesystem: true}},
+		{DeviceID: "second", Port: "left", Descriptor: domain.DeviceDescriptor{Filesystem: true}},
+	}
+	options := backend.StartOptions{DeviceFilesystems: map[string]string{"first": "/private/first/files", "second": "/private/second/files"}}
+	request := startRequest(domain.Machine{Devices: attachments}, domain.NetworkAttachment{}, options)
+	for i, attached := range attachments {
+		if !request.Devices[i].Filesystem || request.Devices[i].FilesystemDirectory != options.DeviceFilesystems[attached.DeviceID] {
+			t.Fatal("filesystem grant changed")
+		}
+	}
+}
+
 func TestNativePairPolicyBecomesCoreMembership(t *testing.T) {
 	for _, port := range []string{"host", "bmc"} {
 		peerPort := "host"

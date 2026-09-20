@@ -188,3 +188,7 @@ The artifact uses `application/vnd.oci.image.manifest.v1+json`, with artifact ty
 `application/vnd.vmctl.device.layer.v1.tar+gzip`. The layer contains exactly one
 regular `device.so` file. Multi-platform releases use an OCI image index with
 OS, architecture, and CPU variant on each child descriptor.
+
+Devices may declare `filesystem: true` in their device descriptor to obtain the
+[vmd filesystem capability](device-filesystem.md). This declaration is shared
+across all platform variants and does not change the stack YAML schema.

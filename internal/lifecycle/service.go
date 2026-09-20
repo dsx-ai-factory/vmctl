@@ -14,6 +14,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/action"
 	"github.com/nvidia-dev/vmctl/internal/backend"
 	"github.com/nvidia-dev/vmctl/internal/bootselection"
+	"github.com/nvidia-dev/vmctl/internal/devicefs"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/invocation"
@@ -47,12 +48,13 @@ func IsAppliedTransitionContextError(err error) bool {
 }
 
 type transitionService struct {
-	Store       MachineStore
-	Backend     backend.VM
-	Network     network.Manager
-	Config      vmdconfig.VMDConfig
-	Now         func() time.Time
-	BeforeStart func(context.Context, domain.Machine) error
+	StateDirectory string
+	Store          MachineStore
+	Backend        backend.VM
+	Network        network.Manager
+	Config         vmdconfig.VMDConfig
+	Now            func() time.Time
+	BeforeStart    func(context.Context, domain.Machine) error
 }
 
 func (s transitionService) config() vmdconfig.VMDConfig {
@@ -75,6 +77,20 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 		if err := s.BeforeStart(ctx, machine); err != nil {
 			return domain.Machine{}, err
 		}
+	}
+	change.startOptions.DeviceFilesystems = nil
+	for _, attached := range machine.Devices {
+		if !attached.Descriptor.Filesystem {
+			continue
+		}
+		directory, err := devicefs.Path(s.StateDirectory, attached.DeviceID)
+		if err != nil {
+			return domain.Machine{}, err
+		}
+		if change.startOptions.DeviceFilesystems == nil {
+			change.startOptions.DeviceFilesystems = make(map[string]string)
+		}
+		change.startOptions.DeviceFilesystems[attached.DeviceID] = directory
 	}
 	bootOnceNetwork := machine.PendingBootOnceNetwork
 	mediaBoot := machine.PendingMediaBoot

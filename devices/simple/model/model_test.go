@@ -45,7 +45,7 @@ func TestBroadcast(t *testing.T) {
 		},
 		sent: make(map[device.PeerID][]byte),
 	}
-	m, err := New("left", p)
+	m, err := New("left", p, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestBroadcast(t *testing.T) {
 
 func TestReceiveInterrupt(t *testing.T) {
 	p := &peers{}
-	m, err := New("right", p)
+	m, err := New("right", p, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestReceiveInterrupt(t *testing.T) {
 
 func TestInvalidMessagesAndAccesses(t *testing.T) {
 	p := &peers{inbox: []device.Message{{}, {Data: []byte{0}}, {Data: []byte{1, 1}}}}
-	m, err := New("any-role", p)
+	m, err := New("any-role", p, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestInvalidMessagesAndAccesses(t *testing.T) {
 	if m.Read(0, 1, 8) != 0 || m.Read(0, Send, 8) != 0 {
 		t.Fatal("invalid access changed state")
 	}
-	if _, err := New("left", nil); err == nil {
+	if _, err := New("left", nil, nil); err == nil {
 		t.Fatal("nil peer interface was accepted")
 	}
 }

@@ -97,7 +97,8 @@ requires explicitly selecting 0.5.
 
 The Go [device contract](../pkg/device/device.go) consists of BAR reads/writes,
 reset, an interrupt level, and an authorized set of peers. A model factory receives
-its local port and `device.Peers`. The model implements:
+its local port, `device.Peers`, and `device.VMD`. Devices that need persistent
+files declare and use the [device filesystem](device-filesystem.md). The model implements:
 
 ```go
 type Model interface {

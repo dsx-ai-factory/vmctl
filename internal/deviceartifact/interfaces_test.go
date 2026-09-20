@@ -83,7 +83,7 @@ func TestInvalidPortDiagnosticIsDeterministic(t *testing.T) {
 }
 
 func TestReleaseRequiresMatchingPortInterfaces(t *testing.T) {
-	for _, field := range []string{"vendor", "device", "class", "revision", "size", "count", "port"} {
+	for _, field := range []string{"vendor", "device", "class", "revision", "size", "count", "port", "filesystem"} {
 		t.Run(field, func(t *testing.T) {
 			a, b := fixture(t).Metadata, fixture(t).Metadata
 			b.Platform.Architecture, b.Platform.Variant = "arm64", "v8"
@@ -92,6 +92,8 @@ func TestReleaseRequiresMatchingPortInterfaces(t *testing.T) {
 			}
 			p := b.Device.Ports["left"]
 			switch field {
+			case "filesystem":
+				b.Device.Filesystem = true
 			case "vendor":
 				p.PCI.VendorID++
 			case "device":

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 
 	"github.com/nvidia-dev/vmctl/internal/action"
 	"github.com/nvidia-dev/vmctl/internal/backend"
@@ -195,7 +196,7 @@ func validateCreationChange(change creationChange, request CreationRequest) erro
 	}
 	if request.Start && (change.startChange.operation != operationStart ||
 		change.startChange.target != (transitionTarget{MachineID: request.Machine.ID, CurrentState: domain.MachineStopped, ResultState: domain.MachineRunning}) ||
-		change.startChange.startOptions != normalizedOptions) {
+		!reflect.DeepEqual(change.startChange.startOptions, normalizedOptions)) {
 		return invalidCreationOperation("resolved start inputs are inconsistent")
 	}
 	return nil

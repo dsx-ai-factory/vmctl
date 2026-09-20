@@ -1,0 +1,76 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"sync/atomic"
+
+	"github.com/nvidia-dev/vmctl/pkg/device"
+	"github.com/nvidia-dev/vmctl/pkg/device/native"
+)
+
+type model struct {
+	value atomic.Uint64
+	stop  chan struct{}
+	done  chan error
+}
+
+func (m *model) Read(uint32, uint64, uint32) uint64 { return m.value.Load() }
+func (*model) Write(uint32, uint64, uint64, uint32) {}
+func (*model) Reset()                               {}
+func (*model) IRQ() bool                            { return false }
+func (m *model) Close() error                       { close(m.stop); return <-m.done }
+
+func (m *model) run(files device.FileSystem) (returnErr error) {
+	f, err := files.OpenFile("counter", os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return err
+	}
+	defer func() { returnErr = errors.Join(returnErr, f.Close()) }()
+	var data [8]byte
+	n, err := f.ReadAt(data[:], 0)
+	if err != nil && !(n == 0 && errors.Is(err, io.EOF)) {
+		return err
+	}
+	if n != 0 && n != len(data) {
+		return fmt.Errorf("invalid saved counter length: %d", n)
+	}
+	value := binary.LittleEndian.Uint64(data[:]) + 1
+	binary.LittleEndian.PutUint64(data[:], value)
+	if _, err := f.WriteAt(data[:], 0); err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	if err := files.Sync("."); err != nil {
+		return err
+	}
+	m.value.Store(value)
+	<-m.stop
+	return nil
+}
+
+func factory(_ string, _ device.Peers, vmd device.VMD) (device.Model, error) {
+	files, err := vmd.FS()
+	if err != nil {
+		return nil, err
+	}
+	m := &model{stop: make(chan struct{}), done: make(chan error, 1)}
+	go func() { m.done <- m.run(files) }()
+	return m, nil
+}
+
+func init() {
+	if err := native.Register(factory); err != nil {
+		log.Fatal(err)
+	}
+}
+func main() {}
