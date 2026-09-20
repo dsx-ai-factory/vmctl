@@ -5,9 +5,9 @@ package native
 
 import (
 	"errors"
-	"github.com/nvidia-dev/vmctl/internal/devicecore"
 	"testing"
 
+	"github.com/nvidia-dev/vmctl/internal/devicecore"
 	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 

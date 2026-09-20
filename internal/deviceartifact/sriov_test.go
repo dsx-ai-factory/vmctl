@@ -4,9 +4,10 @@
 package deviceartifact_test
 
 import (
+	"testing"
+
 	"github.com/nvidia-dev/vmctl/internal/deviceartifact"
 	"github.com/nvidia-dev/vmctl/pkg/device"
-	"testing"
 )
 
 func TestSRIOVInterfaceValidation(t *testing.T) {

@@ -5,10 +5,10 @@ package native
 
 import (
 	"errors"
-	"github.com/nvidia-dev/vmctl/internal/devicecore"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"reflect"
 
+	"github.com/nvidia-dev/vmctl/internal/devicecore"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 
