@@ -130,3 +130,16 @@ func TestNativeInterruptArguments(t *testing.T) {
 		})
 	}
 }
+
+func TestNativePCIVendorArguments(t *testing.T) {
+	for _, size := range []uint32{0, 24} {
+		p := device.PCIInterface{PCI: device.PCIIdentity{VendorID: 1, DeviceID: 2}, BARs: []uint64{4096}, PCIVendorBytes: size}
+		args, err := nativeDeviceArguments(StartRequest{Devices: []NativeDevice{{Library: "/devices/model.so", Interface: p}}}, Runtime{PIDFile: "/run/vm/qemu.pid"}, "aarch64", "virt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(strings.Join(args, " "), ",pci-vendor-bytes=24") != (size == 24) {
+			t.Fatalf("capability declaration lost: %v", args)
+		}
+	}
+}

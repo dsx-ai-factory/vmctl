@@ -79,6 +79,9 @@ func nativeDeviceArguments(request StartRequest, runtime Runtime, isa, machine s
 		if d.Interface.MSIXVectors != 0 {
 			frontend += fmt.Sprintf(",msix-vectors=%d", d.Interface.MSIXVectors)
 		}
+		if d.Interface.PCIVendorBytes != 0 {
+			frontend += fmt.Sprintf(",pci-vendor-bytes=%d", d.Interface.PCIVendorBytes)
+		}
 		if d.Interface.DMA {
 			frontend += ",dma=on"
 		}

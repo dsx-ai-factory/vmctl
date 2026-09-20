@@ -133,3 +133,18 @@ func VMDeviceMSIXPending(handle C.uint64_t) C.uint64_t {
 	}
 	return 0
 }
+
+//export VMDeviceReadPCIVendor
+func VMDeviceReadPCIVendor(handle C.uint64_t, offset C.uint64_t, size C.uint32_t) C.uint64_t {
+	if model, ok := instance(handle).Model.(device.PCIVendorModel); ok {
+		return C.uint64_t(model.ReadPCIVendor(uint64(offset), uint32(size)))
+	}
+	return 0
+}
+
+//export VMDeviceWritePCIVendor
+func VMDeviceWritePCIVendor(handle C.uint64_t, offset, value C.uint64_t, size C.uint32_t) {
+	if model, ok := instance(handle).Model.(device.PCIVendorModel); ok {
+		model.WritePCIVendor(uint64(offset), uint64(value), uint32(size))
+	}
+}

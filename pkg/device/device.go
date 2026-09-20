@@ -61,11 +61,12 @@ type PCIIdentity struct {
 // have one level INTx interrupt unless NoINTx is set. MSI-X reserves BAR5 for
 // the frontend-owned table and pending-bit array. The model owns register behavior.
 type PCIInterface struct {
-	PCI         PCIIdentity `json:"pci"`
-	BARs        []uint64    `json:"bars"`
-	DMA         bool        `json:"dma,omitempty"`
-	NoINTx      bool        `json:"no_intx,omitempty"`
-	MSIXVectors uint32      `json:"msix_vectors,omitempty"`
+	PCI            PCIIdentity `json:"pci"`
+	BARs           []uint64    `json:"bars"`
+	DMA            bool        `json:"dma,omitempty"`
+	NoINTx         bool        `json:"no_intx,omitempty"`
+	MSIXVectors    uint32      `json:"msix_vectors,omitempty"`
+	PCIVendorBytes uint32      `json:"pci_vendor_bytes,omitempty"`
 }
 
 // Model runs on QEMU's main thread. Read and Write describe little-endian
@@ -103,7 +104,8 @@ const MaxDMATransfer = 1 << 20
 // PCI transactions.
 //
 // Calls are permitted only synchronously from Read, Write, Reset, IRQ or
-// MSIXPending, on the frontend thread executing that callback. Factories, background goroutines and
+// MSIXPending or PCI vendor-capability callbacks, on the frontend thread.
+// Factories, background goroutines and
 // closed instances cannot access guest memory. Each callback must do bounded
 // work; large queues must be processed over several callbacks.
 //
@@ -121,3 +123,11 @@ type Memory interface {
 // masked notifications in its pending-bit array. Calls must be bounded and may
 // use this function's Memory capability, just like BAR callbacks.
 type MSIXModel interface{ MSIXPending() uint64 }
+
+// PCIVendorModel handles the payload of a standard PCI vendor capability.
+// Offsets are relative to its header; the frontend owns bytes 0–2. Callbacks
+// use little-endian values and run on the same dispatch thread as BAR accesses.
+type PCIVendorModel interface {
+	ReadPCIVendor(offset uint64, size uint32) uint64
+	WritePCIVendor(offset, value uint64, size uint32)
+}
