@@ -148,3 +148,32 @@ func VMDeviceWritePCIVendor(handle C.uint64_t, offset, value C.uint64_t, size C.
 		model.WritePCIVendor(uint64(offset), uint64(value), uint32(size))
 	}
 }
+
+// VMDeviceOpenVF is an optional ABI 2 extension. The child borrows its parent's
+// transport, so closing a VF never disconnects its siblings or physical function.
+//
+//export VMDeviceOpenVF
+func VMDeviceOpenVF(parent C.uint64_t, index C.uint16_t, transfer C.vm_device_dma_fn, opaque C.uintptr_t, message *C.char, capacity C.uint32_t) C.uint64_t {
+	var memory device.Memory
+	if transfer != nil {
+		memory = nativeDMA{transfer: transfer, opaque: opaque}
+	}
+	child, err := openVF(instance(parent), uint16(index), memory)
+	return opened(child, err, message, capacity)
+}
+
+//export VMDeviceReady
+func VMDeviceReady(handle C.uint64_t) C.uint32_t {
+	if m, ok := instance(handle).Model.(device.ReadyModel); ok && !m.Ready() {
+		return 0
+	}
+	return 1
+}
+
+//export VMDeviceVFCapacity
+func VMDeviceVFCapacity(handle C.uint64_t) C.uint16_t {
+	if m, ok := instance(handle).Model.(device.VFCapacityModel); ok {
+		return C.uint16_t(m.VFCapacity())
+	}
+	return 0
+}

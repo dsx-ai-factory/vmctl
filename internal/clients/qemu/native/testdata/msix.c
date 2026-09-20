@@ -31,6 +31,8 @@ int msix_enabled(PCIDevice *dev)
     return pci_get_word(dev->config + dev->msix_cap + PCI_MSIX_FLAGS) & PCI_MSIX_FLAGS_ENABLE;
 }
 
+void pcie_sriov_pf_reset(PCIDevice *dev) { abort(); }
+
 void msix_reset(PCIDevice *dev) { msix_resets++; }
 void msix_notify(PCIDevice *dev, unsigned vector)
 {

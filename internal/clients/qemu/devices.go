@@ -82,6 +82,15 @@ func nativeDeviceArguments(request StartRequest, runtime Runtime, isa, machine s
 		if d.Interface.PCIVendorBytes != 0 {
 			frontend += fmt.Sprintf(",pci-vendor-bytes=%d", d.Interface.PCIVendorBytes)
 		}
+		if d.Interface.DeferredReady {
+			frontend += ",deferred-ready=on"
+		}
+		if v := d.Interface.SRIOV; v != nil {
+			frontend += fmt.Sprintf(",sriov-vfs=%d,vf-device-id=%d", v.TotalVFs, v.DeviceID)
+			if v.Dynamic {
+				frontend += ",dynamic-vfs=on"
+			}
+		}
 		if d.Interface.DMA {
 			frontend += ",dma=on"
 		}
