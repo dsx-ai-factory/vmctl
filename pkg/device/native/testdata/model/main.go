@@ -34,7 +34,7 @@ func (m *model) IRQ() bool {
 	return false
 }
 
-func factory(port string, peers device.Peers) (device.Model, error) {
+func factory(port string, peers device.Peers, vmd device.VMD) (device.Model, error) {
 	if port != "test" || len(peers.List()) != 0 {
 		return nil, fmt.Errorf("unexpected attachment")
 	}

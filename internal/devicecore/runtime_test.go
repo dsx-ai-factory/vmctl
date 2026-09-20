@@ -25,7 +25,7 @@ func TestRuntimeSuppliesLogicalMembershipAndPreservesFactoryErrors(t *testing.T)
 	if err := os.WriteFile(path, []byte(`{"port":"standalone","peers":[]}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	instance, err := Open(path, func(port string, peers device.Peers) (device.Model, error) {
+	instance, err := Open(path, func(port string, peers device.Peers, vmd device.VMD) (device.Model, error) {
 		if port != "standalone" || len(peers.List()) != 0 {
 			t.Fatalf("port=%s peers=%v", port, peers.List())
 		}
@@ -41,11 +41,11 @@ func TestRuntimeSuppliesLogicalMembershipAndPreservesFactoryErrors(t *testing.T)
 		t.Fatal(err)
 	}
 	cause := errors.New("model rejected attachment")
-	_, err = Open(path, func(string, device.Peers) (device.Model, error) { return nil, cause })
+	_, err = Open(path, func(string, device.Peers, device.VMD) (device.Model, error) { return nil, cause })
 	if !errors.Is(err, cause) {
 		t.Fatalf("lost factory cause: %v", err)
 	}
-	_, err = Open(path, func(string, device.Peers) (device.Model, error) { return nil, nil })
+	_, err = Open(path, func(string, device.Peers, device.VMD) (device.Model, error) { return nil, nil })
 	if err == nil || !strings.Contains(err.Error(), "device factory returned no model") {
 		t.Fatalf("nil model: %v", err)
 	}
@@ -65,7 +65,7 @@ func TestRuntimeRejectsPublicAndMalformedConfiguration(t *testing.T) {
 			if err := os.WriteFile(path, []byte(tt.data), tt.mode); err != nil {
 				t.Fatal(err)
 			}
-			_, err := Open(path, func(string, device.Peers) (device.Model, error) {
+			_, err := Open(path, func(string, device.Peers, device.VMD) (device.Model, error) {
 				t.Fatal("invalid configuration reached model")
 				return nil, nil
 			})

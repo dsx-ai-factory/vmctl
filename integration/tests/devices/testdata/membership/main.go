@@ -69,8 +69,8 @@ func (m *membership) Reset() {
 }
 
 func init() {
-	if err := native.Register(func(port string, peers device.Peers) (device.Model, error) {
-		doorbell, err := model.New(port, peers)
+	if err := native.Register(func(port string, peers device.Peers, vmd device.VMD) (device.Model, error) {
+		doorbell, err := model.New(port, peers, vmd)
 		if err != nil {
 			return nil, err
 		}

@@ -24,7 +24,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/state"
 )
 
-func imageService(t *testing.T) (Service, name.Reference, func()) {
+func imageService(t *testing.T, filesystem ...bool) (Service, name.Reference, func()) {
 	t.Helper()
 	server := httptest.NewServer(registry.New(registry.Logger(log.New(io.Discard, "", 0))))
 	t.Cleanup(server.Close)
@@ -41,6 +41,13 @@ func imageService(t *testing.T) (Service, name.Reference, func()) {
 	b, err := devicetest.Bundle("amd64")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(filesystem) != 0 {
+		b.Metadata.Device.Filesystem = filesystem[0]
+		b.Config, err = deviceartifact.Encode(b.Metadata)
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	c := deviceregistry.Client{}
 	if _, err := c.Push(t.Context(), ref, []deviceartifact.Bundle{b}, false); err != nil {

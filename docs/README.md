@@ -81,3 +81,6 @@ runnable example, including smaller image-only and focused demonstrations.
 
 The root [README](../README.md) gives the product overview and
 [Getting Started](../GETTING_STARTED.md) is the primary hands-on walkthrough.
+
+- [Device filesystem](device-filesystem.md) defines the permitted vmd storage API
+  and its per-device lifetime.

@@ -75,7 +75,7 @@ func (s Service) Ensure(ctx context.Context, stack, name, source string) (_ doma
 		if existing.Image != "" || existing.Build != source || !reflect.DeepEqual(existing.Descriptor, descriptor) {
 			return empty, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device declaration changed", Hint: "run 'vm stack down' before rebuilding the device"}
 		}
-		return existing, nil
+		return existing, s.checkFilesystem(existing)
 	}
 	if !errors.Is(err, identifier.ErrNotFound) {
 		return empty, err
@@ -93,6 +93,9 @@ func (s Service) Ensure(ctx context.Context, stack, name, source string) (_ doma
 		return empty, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "native device compiler is unavailable"}
 	}
 	if err := s.Build(ctx, source, d.Library); err != nil {
+		return empty, errors.Join(err, os.RemoveAll(directory))
+	}
+	if err := s.prepareFilesystem(d); err != nil {
 		return empty, errors.Join(err, os.RemoveAll(directory))
 	}
 	if err := preparePorts(&d); err != nil {

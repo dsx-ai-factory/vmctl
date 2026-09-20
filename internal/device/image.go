@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"reflect"
 
 	registryname "github.com/google/go-containerregistry/pkg/name"
@@ -80,18 +81,22 @@ func (s Service) EnsureImage(ctx context.Context, stack, name, image string) (_ 
 		if entry.Digest != existing.ImageDigest || entry.LibraryPath != existing.Library || !reflect.DeepEqual(entry.Metadata.Device, existing.Descriptor) {
 			return empty, failure("device image does not match its saved identity", nil)
 		}
-		return existing, nil
+		return existing, s.checkFilesystem(existing)
 	}
 	id, err := identifier.New()
 	if err != nil {
 		return empty, unavailable("device identity could not be created", err)
 	}
 	d := domain.VirtualDevice{ID: id, Name: stack + "/" + name, Stack: stack, Image: ref.Name(), ImageDigest: entry.Digest, Library: entry.LibraryPath, Descriptor: entry.Metadata.Device}
+	directory := filepath.Join(s.Store.Dir(), "devices", id)
+	if err := s.prepareFilesystem(d); err != nil {
+		return empty, errors.Join(err, os.RemoveAll(directory))
+	}
 	if err := preparePorts(&d); err != nil {
-		return empty, err
+		return empty, errors.Join(err, os.RemoveAll(directory))
 	}
 	if err := s.Store.AddDevice(ctx, d); err != nil {
-		return empty, err
+		return empty, errors.Join(err, os.RemoveAll(directory))
 	}
 	return s.Resolve(ctx, d.ID)
 }

@@ -16,9 +16,10 @@ import (
 const MaximumNativeDeviceAttachments = 13
 
 type DeviceDescriptor struct {
-	ABI   int                            `json:"abi"`
-	Name  string                         `json:"name"`
-	Ports map[string]device.PCIInterface `json:"ports"`
+	Filesystem bool                           `json:"filesystem,omitempty"`
+	ABI        int                            `json:"abi"`
+	Name       string                         `json:"name"`
+	Ports      map[string]device.PCIInterface `json:"ports"`
 }
 
 // PortNames returns a stable order for provisioning and diagnostics.

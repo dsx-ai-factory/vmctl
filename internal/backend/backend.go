@@ -46,8 +46,10 @@ type RuntimeDiscoverer interface {
 }
 
 type StartOptions struct {
-	WaitForCloudInit bool
-	Accelerator      acceleration.Policy
+	// DeviceFilesystems contains vmd-derived private grants, never user paths.
+	DeviceFilesystems map[string]string
+	WaitForCloudInit  bool
+	Accelerator       acceleration.Policy
 }
 
 type PortPublisher interface {
