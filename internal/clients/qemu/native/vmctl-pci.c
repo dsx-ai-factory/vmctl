@@ -19,20 +19,28 @@
 #define TYPE_VMCTL_PCI "vmctl-pci"
 OBJECT_DECLARE_SIMPLE_TYPE(VMCTLPCI, VMCTL_PCI)
 
+typedef struct VMCTLBar {
+    MemoryRegion region;
+    VMCTLPCI *device;
+    uint32_t index;
+} VMCTLBar;
+
 struct VMCTLPCI {
     PCIDevice parent_obj;
-    MemoryRegion bar;
+    VMCTLBar bars[6];
     QEMUTimer *timer;
     char *library;
     char *config;
     uint16_t vendor_id;
     uint16_t device_id;
-    uint64_t bar_size;
+    uint16_t class_id;
+    uint8_t revision;
+    uint64_t bar_sizes[6];
     uint64_t handle;
     uint32_t (*abi)(void);
     uint64_t (*open)(char *, char *, uint32_t);
-    uint64_t (*read)(uint64_t, uint64_t, uint32_t);
-    void (*write)(uint64_t, uint64_t, uint64_t, uint32_t);
+    uint64_t (*read)(uint64_t, uint32_t, uint64_t, uint32_t);
+    void (*write)(uint64_t, uint32_t, uint64_t, uint64_t, uint32_t);
     void (*reset)(uint64_t);
     uint32_t (*irq)(uint64_t);
     void (*close)(uint64_t);
@@ -40,8 +48,9 @@ struct VMCTLPCI {
 
 static uint64_t vmctl_read(void *opaque, hwaddr offset, unsigned size)
 {
-    VMCTLPCI *s = opaque;
-    uint64_t result = s->read(s->handle, offset, size);
+    VMCTLBar *bar = opaque;
+    VMCTLPCI *s = bar->device;
+    uint64_t result = s->read(s->handle, bar->index, offset, size);
     pci_set_irq(&s->parent_obj, s->irq(s->handle) != 0);
     return result;
 }
@@ -49,8 +58,9 @@ static uint64_t vmctl_read(void *opaque, hwaddr offset, unsigned size)
 static void vmctl_write(void *opaque, hwaddr offset, uint64_t value,
                         unsigned size)
 {
-    VMCTLPCI *s = opaque;
-    s->write(s->handle, offset, value, size);
+    VMCTLBar *bar = opaque;
+    VMCTLPCI *s = bar->device;
+    s->write(s->handle, bar->index, offset, value, size);
     pci_set_irq(&s->parent_obj, s->irq(s->handle) != 0);
 }
 
@@ -85,10 +95,22 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
     GModule *module;
     char message[1024] = { 0 };
 
-    if (!s->library || !s->config || s->bar_size < 4096 ||
-        s->bar_size > (1ULL << 30) || (s->bar_size & (s->bar_size - 1))) {
-        error_setg(errp, "vmctl-pci requires a library, launch configuration and power-of-two BAR size");
+    if (!s->library || !s->config || !s->vendor_id || !s->device_id ||
+        !s->bar_sizes[0]) {
+        error_setg(errp, "vmctl-pci requires a library, launch configuration, PCI identity and memory BARs");
         return;
+    }
+    bool gap = false;
+    for (unsigned i = 0; i < ARRAY_SIZE(s->bars); i++) {
+        uint64_t size = s->bar_sizes[i];
+        if (!size) {
+            gap = true;
+            continue;
+        }
+        if (gap || size < 4096 || size > (1ULL << 30) || (size & (size - 1))) {
+            error_setg(errp, "vmctl-pci requires contiguous power-of-two memory BARs from 4 KiB to 1 GiB");
+            return;
+        }
     }
     module = g_module_open(s->library, G_MODULE_BIND_LOCAL);
     if (!module) {
@@ -104,6 +126,10 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
     } \
 } while (0)
     LOAD("VMDeviceABI", abi);
+    if (s->abi() != 2) {
+        error_setg(errp, "vmctl-pci requires device library ABI 2");
+        return;
+    }
     LOAD("VMDeviceOpen", open);
     LOAD("VMDeviceRead", read);
     LOAD("VMDeviceWrite", write);
@@ -111,10 +137,6 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
     LOAD("VMDeviceIRQ", irq);
     LOAD("VMDeviceClose", close);
 #undef LOAD
-    if (s->abi() != 1) {
-        error_setg(errp, "unsupported vmctl device library ABI");
-        return;
-    }
     s->handle = s->open(s->config, message, sizeof(message));
     if (!s->handle) {
         error_setg(errp, "initialize vmctl device: %s", message);
@@ -122,11 +144,19 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
     }
     pci_config_set_vendor_id(pdev->config, s->vendor_id);
     pci_config_set_device_id(pdev->config, s->device_id);
+    pci_config_set_class(pdev->config, s->class_id);
+    pdev->config[PCI_REVISION_ID] = s->revision;
     pdev->config[PCI_INTERRUPT_PIN] = 1;
     pcie_endpoint_cap_init(pdev, 0x80);
-    memory_region_init_io(&s->bar, OBJECT(s), &vmctl_ops, s,
-                          "vmctl-device-bar0", s->bar_size);
-    pci_register_bar(pdev, 0, PCI_BASE_ADDRESS_SPACE_MEMORY, &s->bar);
+    for (unsigned i = 0; i < ARRAY_SIZE(s->bars) && s->bar_sizes[i]; i++) {
+        VMCTLBar *bar = &s->bars[i];
+        g_autofree char *name = g_strdup_printf("vmctl-device-bar%u", i);
+        bar->device = s;
+        bar->index = i;
+        memory_region_init_io(&bar->region, OBJECT(s), &vmctl_ops, bar,
+                              name, s->bar_sizes[i]);
+        pci_register_bar(pdev, i, PCI_BASE_ADDRESS_SPACE_MEMORY, &bar->region);
+    }
     s->timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, vmctl_poll, s);
     timer_mod(s->timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 1);
 }
@@ -146,7 +176,14 @@ static Property vmctl_properties[] = {
     DEFINE_PROP_STRING("config", VMCTLPCI, config),
     DEFINE_PROP_UINT16("vendor-id", VMCTLPCI, vendor_id, 0),
     DEFINE_PROP_UINT16("device-id", VMCTLPCI, device_id, 0),
-    DEFINE_PROP_UINT64("bar-size", VMCTLPCI, bar_size, 0),
+    DEFINE_PROP_UINT16("class-id", VMCTLPCI, class_id, 0),
+    DEFINE_PROP_UINT8("revision", VMCTLPCI, revision, 0),
+    DEFINE_PROP_UINT64("bar0-size", VMCTLPCI, bar_sizes[0], 0),
+    DEFINE_PROP_UINT64("bar1-size", VMCTLPCI, bar_sizes[1], 0),
+    DEFINE_PROP_UINT64("bar2-size", VMCTLPCI, bar_sizes[2], 0),
+    DEFINE_PROP_UINT64("bar3-size", VMCTLPCI, bar_sizes[3], 0),
+    DEFINE_PROP_UINT64("bar4-size", VMCTLPCI, bar_sizes[4], 0),
+    DEFINE_PROP_UINT64("bar5-size", VMCTLPCI, bar_sizes[5], 0),
     DEFINE_PROP_END_OF_LIST(),
 };
 
@@ -161,8 +198,6 @@ static void vmctl_class_init(ObjectClass *klass, void *data)
     PCIDeviceClass *pc = PCI_DEVICE_CLASS(klass);
     pc->realize = vmctl_realize;
     pc->exit = vmctl_exit;
-    pc->revision = 0xff;
-    pc->class_id = PCI_CLASS_SYSTEM_OTHER;
     dc->desc = "vmctl native Go PCI device (prototype)";
     dc->vmsd = &vmctl_vmstate;
     dc->hotpluggable = false;

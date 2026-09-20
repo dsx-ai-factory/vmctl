@@ -99,7 +99,7 @@ func TestQEMUVersionWarningsDoNotInventMismatchWhenProbeFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	cause := errors.New("QEMU cannot be inspected")
-	warnings, err := s.QEMUVersionWarnings(t.Context(), domain.Machine{Devices: []domain.DeviceAttachment{{DeviceID: d.ID}}}, func(context.Context, string) (string, error) {
+	warnings, err := s.QEMUVersionWarnings(t.Context(), domain.Machine{Arch: "amd64", Devices: []domain.DeviceAttachment{{DeviceID: d.ID}}}, func(context.Context, string) (string, error) {
 		return "", cause
 	})
 	if !errors.Is(err, cause) || len(warnings) != 0 {

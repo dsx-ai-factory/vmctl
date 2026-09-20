@@ -52,7 +52,7 @@ func TestPackageRejectsIncompatibleMetadata(t *testing.T) {
 		want   string
 	}{
 		{"schema", func(m *deviceartifact.Metadata) { m.Schema = "future" }, "device package schema is unsupported"},
-		{"ABI", func(m *deviceartifact.Metadata) { m.Runtime.NativeABI = 2 }, "device package requires native ABI 1 and the vmctl-pci-v1 frontend"},
+		{"ABI", func(m *deviceartifact.Metadata) { m.Runtime.NativeABI = 99 }, "device package requires native ABI 2 and the vmctl-pci-v2 frontend"},
 		{"ISA", func(m *deviceartifact.Metadata) { m.Platform.Architecture = "riscv64" }, "device package requires a Linux amd64 or arm64 platform"},
 		{"CPU", func(m *deviceartifact.Metadata) { m.Platform.Variant = "v3" }, "device package requires the amd64 v1 or arm64 v8 CPU baseline"},
 		{"libc", func(m *deviceartifact.Metadata) { m.Libc.MinimumVersion = "" }, "device package requires a minimum glibc version"},

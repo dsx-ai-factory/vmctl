@@ -8,12 +8,14 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 
 func multipleNativeDevices(count int) []NativeDevice {
 	devices := make([]NativeDevice, count)
 	for i := range devices {
-		devices[i] = NativeDevice{Library: fmt.Sprintf("/devices/%d.so", i), VendorID: 4660, DeviceID: 4592, BARSize: 4096}
+		devices[i] = NativeDevice{Library: fmt.Sprintf("/devices/%d.so", i), Interface: device.PCIInterface{PCI: device.PCIIdentity{VendorID: 4660, DeviceID: 4592, ClassID: 2176, Revision: 255}, BARs: []uint64{4096}}}
 		devices[i].Configuration.Port = fmt.Sprintf("port-%d", i)
 	}
 	return devices

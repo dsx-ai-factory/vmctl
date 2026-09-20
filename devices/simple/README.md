@@ -11,7 +11,8 @@ membership, messaging, authentication and reconnection. There is no payload
 protocol or guest runtime component.
 
 The guest sees experimental PCI ID `1234:11f0`, a 4 KiB BAR0, and a level INTx
-interrupt. Registers require aligned 64-bit little-endian accesses:
+interrupt. Its ABI 2 manifest declares the same interface for `left` and
+`right`; the model handles BAR0. Registers require aligned 64-bit little-endian accesses:
 
 | Offset | Register | Write | Read |
 | --- | --- | --- | --- |
@@ -24,7 +25,7 @@ guest. A queued send is not a delivery guarantee; offline or full peers are
 skipped independently. Unrecognized reads return zero and writes are ignored.
 Reset clears local state; queued or in-flight notifications may reassert IRQ.
 
-The model broadcasts to all peers supplied by core, regardless of role. The
-current declaration/binding implementation permits two exclusive ports,
-`left` and `right`. Multi-peer broadcast is covered by the model's unit tests;
-the VM acceptance test uses two attachments without changing the stack schema.
+The model broadcasts to all peers supplied by core, regardless of role. Its manifest declares two exclusive ports, `left` and `right`. Multi-peer
+broadcast is covered by the model's unit tests. The VM acceptance suite also
+wraps this model in a three-port fixture with different PCI identities and BAR
+layouts, with no change to stack YAML.

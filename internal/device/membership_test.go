@@ -7,12 +7,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/nvidia-dev/vmctl/internal/deviceartifact/devicetest"
 	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
@@ -23,7 +25,7 @@ func threePortDevice(t *testing.T) (Service, domain.VirtualDevice) {
 	t.Helper()
 	s, _ := testService(t)
 	source := t.TempDir()
-	if err := os.WriteFile(filepath.Join(source, "device.json"), []byte(`{"abi":1,"name":"triple","ports":["host","dpu","server"],"vendor_id":4660,"device_id":4592,"bar_size":4096}`), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(source, "device.json"), []byte(`{"abi":2,"name":"triple","ports":{"host":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":2176,"revision":255},"bars":[4096]},"dpu":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":2176,"revision":255},"bars":[4096]},"server":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":2176,"revision":255},"bars":[4096]}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	d, err := s.Ensure(t.Context(), "lab", "triple", source)
@@ -180,7 +182,11 @@ func TestThreePortMembershipFailsClosed(t *testing.T) {
 		}
 	}
 	for _, count := range []int{0, 1, 4} {
-		d := domain.VirtualDevice{Descriptor: domain.DeviceDescriptor{Ports: make([]string, count)}}
+		names := make([]string, count)
+		for i := range names {
+			names[i] = fmt.Sprint(i)
+		}
+		d := domain.VirtualDevice{Descriptor: domain.DeviceDescriptor{Ports: devicetest.Ports(names...)}}
 		if err := preparePorts(&d); err == nil || err.Error() != "device requires two or three ports" {
 			t.Fatalf("port count %d: %v", count, err)
 		}

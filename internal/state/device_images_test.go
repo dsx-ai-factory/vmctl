@@ -14,7 +14,7 @@ import (
 func TestDeviceImageMigrationPreservesBuildAndPersistsPin(t *testing.T) {
 	dir := t.TempDir()
 	db := openStoreAtMigrationVersion(t, dir, 42)
-	if _, err := db.ExecContext(t.Context(), `INSERT INTO virtual_devices(id,name,stack,build,library,descriptor) VALUES('old','lab/old','lab','/source','/device.so','{"abi":1,"name":"simple"}')`); err != nil {
+	if _, err := db.ExecContext(t.Context(), `INSERT INTO virtual_devices(id,name,stack,build,library,descriptor) VALUES('old','lab/old','lab','/source','/device.so','{"abi":2,"name":"simple"}')`); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -28,7 +28,7 @@ func TestDeviceImageMigrationPreservesBuildAndPersistsPin(t *testing.T) {
 	if len(devices) != 1 || devices[0].Build != "/source" || devices[0].Image != "" || devices[0].ImageDigest != "" || devices[0].Library != "/device.so" || devices[0].Phase != "ready" {
 		t.Fatalf("migration changed existing build identity: %+v", devices)
 	}
-	d := domain.VirtualDevice{ID: "new", Name: "other/simple", Stack: "other", Image: "nvcr.io/acme/simple:1.0.0", ImageDigest: "sha256:" + strings.Repeat("a", 64), Library: "/cache/device.so", Descriptor: domain.DeviceDescriptor{ABI: 1, Name: "simple"}}
+	d := domain.VirtualDevice{ID: "new", Name: "other/simple", Stack: "other", Image: "nvcr.io/acme/simple:1.0.0", ImageDigest: "sha256:" + strings.Repeat("a", 64), Library: "/cache/device.so", Descriptor: domain.DeviceDescriptor{ABI: 2, Name: "simple"}}
 	if err := s.AddDevice(t.Context(), d); err != nil {
 		t.Fatal(err)
 	}

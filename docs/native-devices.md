@@ -12,7 +12,8 @@ manage stack declarations and their bindings.
 A virtual device declaration prepares an immutable Go shared library and peer
 identities. Each VM binding creates a native PCI endpoint inside that VM's QEMU
 process. There is no separate device daemon and no guest-side transport adapter.
-The guest discovers PCI configuration space, maps BAR0, and accesses registers.
+The guest discovers PCI configuration space, maps the declared memory BARs, and
+accesses registers.
 
 The minimal [simple device](../devices/simple) broadcasts an interrupt to its
 peers and acknowledges received interrupts through BAR0. The core integration
@@ -49,9 +50,10 @@ consume an image. Registry credentials are shared with `vm image login`.
 
 For local device development, replace `image` with `build: ./devices/simple`.
 `build` is relative to the stack file and names a Go main package containing
-`device.json`. The manifest declares ABI version 1, the model name, two or three
-distinct port names, PCI vendor/device IDs and BAR size. The checked-in simple manifest is
-an example. Device declarations and their artifacts precede dependent VMs in
+`device.json`. The manifest declares ABI version 2, the model name, and a map of two or three
+port names to PCI interfaces. Each port specifies its own vendor/device IDs,
+class, revision, and ordered BAR sizes. The checked-in simple manifest is an
+example. Device declarations and their artifacts precede dependent VMs in
 the resource order; VM `depends_on` continues to order machines. Binding both
 ends of a device does not create a VM dependency cycle. Either VM can start
 first. Each device port may have only one machine owner.
@@ -95,7 +97,21 @@ requires explicitly selecting 0.5.
 
 The Go [device contract](../pkg/device/device.go) consists of BAR reads/writes,
 reset, an interrupt level, and an authorized set of peers. A model factory receives
-its local port and `device.Peers`:
+its local port and `device.Peers`. The model implements:
+
+```go
+type Model interface {
+    Read(bar uint32, offset uint64, size uint32) uint64
+    Write(bar uint32, offset, value uint64, size uint32)
+    Reset()
+    IRQ() bool
+}
+```
+
+`bar` is the zero-based BAR index; `offset` is relative to that BAR. Reads and
+writes use little-endian values. Each attachment has independent model state
+and one level INTx interrupt, shared by its BARs. The peer capability is:
+
 
 ```go
 type Peers interface {
@@ -130,8 +146,7 @@ only to the model. The pairing CLI remains a two-port workflow.
 A device's main package only calls `native.Register(model.New)` during `init`
 and handles any registration error. The [native bootstrap](../pkg/device/native)
 owns all C/Go entrypoints, handles and shutdown. Device authors do not implement
-those entrypoints. Existing prototype device declarations must be torn down and
-rebuilt to pick up the new factory and private launch configuration.
+those entrypoints.
 
 The [native QEMU frontend](../internal/clients/qemu/native/vmctl-pci.c) calls the Go model in the
 same process. It loads the library during device realization, after QEMU has
@@ -141,13 +156,15 @@ QEMU thread. No Go-created thread calls QEMU APIs. The Go runtime stays loaded
 until QEMU exits.
 
 The prototype supports Linux hosts, x86_64 q35 and aarch64 virt guests, up to 13
-native attachments per VM, one 32-bit memory BAR per attachment, and INTx.
+native attachments per VM, one to six contiguous 32-bit memory BARs per
+attachment, and INTx. BAR sizes must be powers of two from 4 KiB through 1 GiB.
+All BARs are non-prefetchable memory; I/O BARs and 64-bit BARs are not supported.
 Attachments use the existing `vms.<name>.devices` map and are placed in binding-name
 order. Each gets its own PCI root port, model instance and private launch
 configuration. Root ports use available PCI slots `0x12` through `0x1e`; directly
 attached NICs and egress can reduce that capacity. Startup rejects attachments
 that do not fit. An unchanged configuration retains its placement across restart,
-and existing single-device stacks need no migration.
+with placement independent of each port's PCI identity and BAR layout.
 
 Migration and hotplug are disabled. There is no shared-memory or zero-copy assumption between endpoints. Each endpoint owns its
 local register state. Messages are ordered within a connection, but messages
@@ -211,8 +228,34 @@ vms:
       server: {source: link, port: server}
 ```
 
-The ABI 1 manifest declares `"ports": ["host", "dpu", "server"]`; its other
-PCI fields use the same format as a two-port device. Each attachment gets its
+An ABI 2 manifest can give each port a different interface:
+
+```json
+{
+  "abi": 2,
+  "name": "three-port",
+  "ports": {
+    "host": {
+      "pci": {"vendor_id": 4660, "device_id": 4593, "class_id": 2176, "revision": 1},
+      "bars": [4096]
+    },
+    "dpu": {
+      "pci": {"vendor_id": 4660, "device_id": 4594, "class_id": 512, "revision": 2},
+      "bars": [8192, 4096]
+    },
+    "server": {
+      "pci": {"vendor_id": 4660, "device_id": 4595, "class_id": 65280, "revision": 3},
+      "bars": [4096, 8192, 16384, 32768, 65536, 131072]
+    }
+  }
+}
+```
+
+The `ports` map is the authoritative list of ports. A binding's `port` selects
+both its model role and its PCI interface. Vendor and device IDs are nonzero
+16-bit values. `class_id` is the 16-bit base class/subclass; the programming
+interface is zero. `revision` is 8-bit. Each `bars` entry is a size in bytes,
+starting at BAR0; gaps are not allowed. Each attachment gets its
 own model instance, private identity, and two authenticated links. Port names
 have meaning only to the model. `vm device inspect` includes the authorized
 attachment IDs in `peer_ids`.
@@ -222,9 +265,7 @@ restarts. A launch contains only that attachment's private key and its peers'
 public certificates. Missing or inconsistent membership fails before launch.
 Stopping one attachment leaves the remaining pair connected.
 
-Existing two-port devices and explicit remote-pairing policies require no
-migration. Older vmctl releases reject three-port manifests. Three-port devices
-must share a catalog; `vm device pair` rejects them before changing membership.
+Three-port devices must share a catalog; `vm device pair` rejects them before changing membership.
 
 ## Pairing across hosts
 
@@ -291,7 +332,8 @@ notifications may reassert the interrupt. See the
 Each core queue holds at most 256 messages of up to 4096 bytes per peer.
 
 The ordinary Go suite also builds a fixture shared library and exercises every
-native ABI callback through a C loader, including independent state, interrupts,
+native ABI callback through a C loader, including independent BAR and instance
+state, interrupts,
 reset and close with two separately loaded libraries. Core tests cover three authenticated
 participants, addressed delivery, sender identity, repeated port names, per-peer
 ordering, queue isolation, fair receive and independent disconnects. These tests
@@ -301,7 +343,9 @@ The default core acceptance case [`integration/tests/devices`](../integration/te
 uses `devices/simple` and a three-port fixture wrapping its model.
 `just test-acceptance devices` verifies real guest INTx delivery and acknowledgement, local and TCP pairing, two independent device
 pairs attached to one VM, a three-port logical device across a host and two DPU
-attachments, restart and launch cleanup. CI builds the native frontend for this
+attachments, per-port identity and BAR size enumeration, independent registers
+in all six BARs, interrupts acknowledged through BAR0/BAR1/BAR5, restart and
+launch cleanup. CI builds the native frontend for this
 KVM-required case. Its test-only
 guest probe uses the existing Linux UIO driver; it adds no runtime transport
 component to the guest. See the case's README for local image input and setup.

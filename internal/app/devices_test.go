@@ -49,7 +49,7 @@ func TestNativeBindingAcceptsDefaultGuestMachineType(t *testing.T) {
 				t.Fatal(err)
 			}
 			source := t.TempDir()
-			if err := os.WriteFile(filepath.Join(source, "device.json"), []byte(`{"abi":1,"name":"simple","ports":["left","right"],"vendor_id":4660,"device_id":4592,"bar_size":4096}`), 0600); err != nil {
+			if err := os.WriteFile(filepath.Join(source, "device.json"), []byte(`{"abi":2,"name":"simple","ports":{"left":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":2176,"revision":255},"bars":[4096]},"right":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":2176,"revision":255},"bars":[4096]}}}`), 0600); err != nil {
 				t.Fatal(err)
 			}
 			config := vmstack.Config{Version: vmstack.FormatVersionV5, Name: "lab",

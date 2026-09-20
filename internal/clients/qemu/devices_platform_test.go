@@ -6,12 +6,14 @@ package qemu
 import (
 	"strings"
 	"testing"
+
+	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 
 func TestNativeDeviceOnARM64(t *testing.T) {
 	for _, arch := range []string{"arm64", "aarch64", "host", ""} {
 		t.Run(arch, func(t *testing.T) {
-			r := StartRequest{Architecture: arch, CPUs: 1, MemoryMiB: 512, Devices: []NativeDevice{{Library: "/devices/simple.so", VendorID: 4660, DeviceID: 4592, BARSize: 4096}}}
+			r := StartRequest{Architecture: arch, CPUs: 1, MemoryMiB: 512, Devices: []NativeDevice{{Library: "/devices/simple.so", Interface: device.PCIInterface{PCI: device.PCIIdentity{VendorID: 4660, DeviceID: 4592, ClassID: 2176, Revision: 255}, BARs: []uint64{4096}}}}}
 			binary, args, err := commandForHost(r, Runtime{PIDFile: "/run/vm/arm/qemu.pid"}, "arm64")
 			if err != nil {
 				t.Fatal(err)
@@ -20,7 +22,7 @@ func TestNativeDeviceOnARM64(t *testing.T) {
 				t.Fatalf("emulator = %q", binary)
 			}
 			joined := strings.Join(args, " ")
-			for _, want := range []string{"-machine virt", "pcie-root-port,id=vm-native-port", "bus=pcie.0,addr=0x12", "vmctl-pci,id=vm-native-device", "vendor-id=4660,device-id=4592,bar-size=4096"} {
+			for _, want := range []string{"-machine virt", "pcie-root-port,id=vm-native-port", "bus=pcie.0,addr=0x12", "vmctl-pci,id=vm-native-device", "vendor-id=4660,device-id=4592,class-id=2176,revision=255,bar0-size=4096"} {
 				if !strings.Contains(joined, want) {
 					t.Errorf("missing %q in %s", want, joined)
 				}
@@ -44,7 +46,7 @@ func TestNativeDevicePlatformAndAttachmentLimits(t *testing.T) {
 		{"x86_64", "q35", 2, true},
 		{"aarch64", "virt", 2, true},
 	} {
-		d := NativeDevice{Library: "/devices/simple.so", VendorID: 4660, DeviceID: 4592, BARSize: 4096}
+		d := NativeDevice{Library: "/devices/simple.so", Interface: device.PCIInterface{PCI: device.PCIIdentity{VendorID: 4660, DeviceID: 4592, ClassID: 2176, Revision: 255}, BARs: []uint64{4096}}}
 		devices := []NativeDevice{d}
 		if tc.count == 2 {
 			devices = append(devices, d)

@@ -5,7 +5,8 @@ set -euo pipefail
 
 devices=()
 for path in /sys/bus/pci/devices/*; do
-  if [[ $(cat "$path/vendor") == 0x1234 && $(cat "$path/device") == 0x11f0 ]]; then
+  if [[ $(cat "$path/vendor") == 0x1234 ]]; then
+    case $(cat "$path/device") in 0x11f0|0x11f1|0x11f2|0x11f3) ;; *) continue ;; esac
     devices+=("$path")
   fi
 done
@@ -15,6 +16,11 @@ expected=${3:-1}
 [[ ${#devices[@]} == "$expected" ]] || { echo "Expected $expected simple PCI devices; found ${#devices[@]}." >&2; exit 1; }
 [[ $index =~ ^[0-9]+$ && $index -lt ${#devices[@]} ]] || { echo 'Invalid device index.' >&2; exit 1; }
 device=${devices[$index]}
+bar=0
+case $(cat "$device/device") in
+  0x11f2) bar=1 ;;
+  0x11f3) bar=5 ;;
+esac
 
 if [[ $1 == prepare ]]; then
   # Scheduled upgrades can hold a shutdown inhibitor and reject the power key
@@ -44,11 +50,14 @@ if [[ $1 == prepare ]]; then
     printf '%s\n' "${device##*/}" >/sys/bus/pci/drivers_probe
   fi
   [[ $(basename "$(readlink "$device/driver")") == uio_pci_generic ]]
-  echo "Simple PCI endpoint: $device"
+  echo "Native PCI endpoint: $device"
+  if [[ $(cat "$device/device") != 0x11f0 ]]; then
+    /tmp/doorbell-check "$device" unused layout unused "$bar"
+  fi
   exit 0
 fi
 
 shopt -s nullglob
 uio=("$device"/uio/uio*)
 [[ ${#uio[@]} == 1 ]] || { echo 'Expected one UIO interrupt observer.' >&2; exit 1; }
-exec /tmp/doorbell-check "$device" "/dev/${uio[0]##*/}" "$1" "/tmp/doorbell-ready-$index"
+exec /tmp/doorbell-check "$device" "/dev/${uio[0]##*/}" "$1" "/tmp/doorbell-ready-$index" "$bar"

@@ -289,7 +289,7 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 		// Two-port devices retain their persisted pairing policy. Local devices
 		// with three ports supply membership derived from their own identities.
 		peerPort := ""
-		for _, port := range attached.Descriptor.Ports {
+		for _, port := range attached.Descriptor.PortNames() {
 			if port != attached.Port {
 				peerPort = port
 			}
@@ -298,7 +298,7 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 		if len(attached.Descriptor.Ports) != 3 {
 			configuration.Peers = []transport.PeerConfig{{Port: peerPort, Transport: attached.Policy}}
 		}
-		request.Devices = append(request.Devices, toolqemu.NativeDevice{Library: attached.Library, VendorID: attached.Descriptor.VendorID, DeviceID: attached.Descriptor.DeviceID, BARSize: attached.Descriptor.BARSize, Configuration: configuration})
+		request.Devices = append(request.Devices, toolqemu.NativeDevice{Library: attached.Library, Interface: attached.Descriptor.Ports[attached.Port], Configuration: configuration})
 	}
 	for _, attached := range machine.Volumes {
 		serial := domain.VolumeSerial(attached.VolumeID)

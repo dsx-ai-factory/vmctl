@@ -64,7 +64,7 @@ func deviceStack(t *testing.T) (string, []byte) {
 	if err := os.Mkdir(filepath.Join(directory, "simple"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(directory, "simple", "device.json"), []byte(`{"abi":1,"name":"simple","ports":["left","right"],"vendor_id":4660,"device_id":4592,"bar_size":4096}`), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(directory, "simple", "device.json"), []byte(`{"abi":2,"name":"simple","ports":{"left":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":2176,"revision":255},"bars":[4096]},"right":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":2176,"revision":255},"bars":[4096]}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	return filepath.Join(directory, "vm.yaml"), []byte(`version: "0.5"
@@ -90,7 +90,7 @@ vms:
 
 func TestThreePortStackRoundTripAndOwnership(t *testing.T) {
 	path, data := deviceStack(t)
-	descriptor := `{"abi":1,"name":"simple","ports":["left","right","server"],"vendor_id":4660,"device_id":4592,"bar_size":4096}`
+	descriptor := `{"abi":2,"name":"simple","ports":{"left":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":2176,"revision":255},"bars":[4096]},"right":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":2176,"revision":255},"bars":[4096]},"server":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":2176,"revision":255},"bars":[4096]}}}`
 	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "simple", "device.json"), []byte(descriptor), 0600); err != nil {
 		t.Fatal(err)
 	}

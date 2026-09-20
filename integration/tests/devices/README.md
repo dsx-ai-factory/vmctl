@@ -8,7 +8,8 @@ SPDX-License-Identifier: Apache-2.0
 This case uses [`devices/simple`](../../../devices/simple) and a test-only
 three-port fixture wrapping the same doorbell model. It checks:
 
-- Guest PCI enumeration, BAR access, bidirectional broadcast interrupts, read-to-acknowledge and subsequent interrupts.
+- Per-port PCI vendor/device/class/revision enumeration, BAR sizes and independent register access through all six BARs.
+- Guest BAR access, bidirectional broadcast interrupts, read-to-acknowledge and subsequent interrupts.
 - Automatic local pairing and explicit TCP/TLS pairing between independent catalogs on the same host.
 - One logical device attached to a host once and a DPU twice; every endpoint broadcasts to both peers and observes real PCI interrupts.
 - Continued delivery between the two DPU attachments while the host VM is stopped, followed by host reconnection.
@@ -20,7 +21,7 @@ three-port fixture wrapping the same doorbell model. It checks:
 
 `check.c` is a test-only guest probe. Linux's existing `uio_pci_generic` driver
 reports actual INTx delivery through `/dev/uio*`; the probe acknowledges the
-device through BAR0 and unmasks INTx through PCI configuration space. See the
+device through its doorbell BAR and unmasks INTx through PCI configuration space. See the
 [kernel UIO documentation](https://www.kernel.org/doc/html/latest/driver-api/uio-howto.html#generic-pci-uio-driver).
 The guest setup installs the matching kernel modules package if UIO is missing.
 There is no custom guest driver, network client or runtime library.
@@ -59,7 +60,11 @@ single-device local and TCP phases run separately and continue to check existing
 stack behavior. AMD64 and ARM fixtures cover the same topology. The three-port
 phase runs two
 1-vCPU, 1024-MiB VMs after the independent-pairs phase. Its test-only manifest
-uses ABI 1 and declares `host`, `dpu`, and `server` ports. The probe observes
+uses ABI 2 and declares `host`, `dpu`, and `server` ports with different
+vendor/device/class/revision tuples and one, two, and six BARs respectively.
+The probe checks each BAR's size and independent registers at offset 0x20 and
+the last eight bytes. Doorbells use BAR0, BAR1, and BAR5 respectively, so the
+interrupt rounds exercise indexed callbacks beyond BAR0. The probe observes
 connected-peer count before sending a broadcast, and uses separate readiness
 markers for the two receivers in the DPU guest.
 

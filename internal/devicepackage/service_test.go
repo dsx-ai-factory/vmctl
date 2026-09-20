@@ -64,7 +64,7 @@ func TestPullListsVerifiedPackageAndResolvesOfflineWithoutToolchain(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Digest != entry.Digest || got.Metadata.Runtime.NativeABI != 1 || got.LibraryPath == "" {
+	if got.Digest != entry.Digest || got.Metadata.Runtime.NativeABI != 2 || got.LibraryPath == "" {
 		t.Fatalf("entry=%+v", got)
 	}
 	if _, err := os.Stat(got.LibraryPath); err != nil {

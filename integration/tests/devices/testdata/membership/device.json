@@ -1,12 +1,45 @@
 {
-  "abi": 1,
+  "abi": 2,
   "name": "membership",
-  "ports": [
-    "host",
-    "dpu",
-    "server"
-  ],
-  "vendor_id": 4660,
-  "device_id": 4592,
-  "bar_size": 4096
+  "ports": {
+    "host": {
+      "pci": {
+        "vendor_id": 4660,
+        "device_id": 4593,
+        "class_id": 2176,
+        "revision": 1
+      },
+      "bars": [
+        4096
+      ]
+    },
+    "dpu": {
+      "pci": {
+        "vendor_id": 4660,
+        "device_id": 4594,
+        "class_id": 512,
+        "revision": 2
+      },
+      "bars": [
+        8192,
+        4096
+      ]
+    },
+    "server": {
+      "pci": {
+        "vendor_id": 4660,
+        "device_id": 4595,
+        "class_id": 65280,
+        "revision": 3
+      },
+      "bars": [
+        4096,
+        8192,
+        16384,
+        32768,
+        65536,
+        131072
+      ]
+    }
+  }
 }

@@ -15,12 +15,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 
 const (
@@ -94,23 +96,29 @@ func Invalid(summary string, cause error) error {
 	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: summary, Cause: cause}
 }
 
-func validPorts(ports []string) bool {
-	if len(ports) < 2 || len(ports) > 3 {
-		return false
+func ValidateDescriptor(d domain.DeviceDescriptor) error {
+	if d.ABI != 2 || !ValidName(d.Name) || len(d.Ports) < 2 || len(d.Ports) > 3 {
+		return Invalid("device manifest requires ABI 2 and two or three named PCI ports", nil)
 	}
-	seen := make(map[string]bool, len(ports))
-	for _, port := range ports {
-		if !ValidName(port) || seen[port] {
-			return false
+	for _, port := range d.PortNames() {
+		if !ValidName(port) {
+			return Invalid("device manifest requires ABI 2 and two or three named PCI ports", nil)
 		}
-		seen[port] = true
+		if err := ValidatePCIInterface(d.Ports[port]); err != nil {
+			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device port interface is invalid", Fields: []diagnostic.Field{{Label: "port", Value: port}}, Cause: err}
+		}
 	}
-	return true
+	return nil
 }
 
-func ValidateDescriptor(d domain.DeviceDescriptor) error {
-	if d.ABI != 1 || !ValidName(d.Name) || !validPorts(d.Ports) || d.VendorID == 0 || d.DeviceID == 0 || d.BARSize < 4096 || d.BARSize > 1<<30 || d.BARSize&(d.BARSize-1) != 0 {
-		return Invalid("device manifest requires ABI 1, two or three distinct ports, PCI IDs and a power-of-two BAR size", nil)
+func ValidatePCIInterface(p device.PCIInterface) error {
+	if p.PCI.VendorID == 0 || p.PCI.DeviceID == 0 || len(p.BARs) == 0 || len(p.BARs) > 6 {
+		return Invalid("device PCI interface requires nonzero vendor/device IDs and one to six memory BARs", nil)
+	}
+	for _, size := range p.BARs {
+		if size < 4096 || size > 1<<30 || size&(size-1) != 0 {
+			return Invalid("device memory BAR size must be a power of two from 4 KiB to 1 GiB", nil)
+		}
 	}
 	return nil
 }
@@ -130,8 +138,8 @@ func (m Metadata) Validate() error {
 	if (m.Platform.Architecture == "amd64" && m.Platform.Variant != "v1") || (m.Platform.Architecture == "arm64" && m.Platform.Variant != "v8") {
 		return Invalid("device package requires the amd64 v1 or arm64 v8 CPU baseline", nil)
 	}
-	if m.Runtime.NativeABI != 1 || m.Runtime.Frontend != "vmctl-pci-v1" || len(m.Runtime.QEMU) == 0 {
-		return Invalid("device package requires native ABI 1 and the vmctl-pci-v1 frontend", nil)
+	if m.Runtime.NativeABI != 2 || m.Runtime.Frontend != "vmctl-pci-v2" || len(m.Runtime.QEMU) == 0 {
+		return Invalid("device package requires native ABI 2 and the vmctl-pci-v2 frontend", nil)
 	}
 	for _, v := range m.Runtime.QEMU {
 		if !version.MatchString(v) {
@@ -243,7 +251,9 @@ func CheckHost(m Metadata, os, architecture string) error {
 
 func CompatibleRelease(a, b Metadata) bool {
 	// Platform-specific libc and library digests may differ across variants.
-	return a.Name == b.Name && a.Version == b.Version && a.Runtime.Frontend == b.Runtime.Frontend && a.Runtime.NativeABI == b.Runtime.NativeABI && slices.Equal(a.Runtime.QEMU, b.Runtime.QEMU) && slices.Equal(a.GuestArchitectures, b.GuestArchitectures) && slices.Equal(a.GuestMachines, b.GuestMachines) && a.Device.ABI == b.Device.ABI && a.Device.Name == b.Device.Name && slices.Equal(a.Device.Ports, b.Device.Ports) && a.Device.VendorID == b.Device.VendorID && a.Device.DeviceID == b.Device.DeviceID && a.Device.BARSize == b.Device.BARSize
+	return a.Name == b.Name && a.Version == b.Version && a.Runtime.Frontend == b.Runtime.Frontend && a.Runtime.NativeABI == b.Runtime.NativeABI && slices.Equal(a.Runtime.QEMU, b.Runtime.QEMU) && slices.Equal(a.GuestArchitectures, b.GuestArchitectures) && slices.Equal(a.GuestMachines, b.GuestMachines) && a.Device.ABI == b.Device.ABI && a.Device.Name == b.Device.Name && maps.EqualFunc(a.Device.Ports, b.Device.Ports, func(a, b device.PCIInterface) bool {
+		return a.PCI == b.PCI && slices.Equal(a.BARs, b.BARs)
+	})
 }
 
 func EncodeLayer(data []byte) ([]byte, error) {

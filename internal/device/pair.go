@@ -150,10 +150,7 @@ func compatible(d domain.VirtualDevice, p domain.DevicePort, t Token) error {
 	if t.Model != d.Descriptor.Name || t.Port == p.Name || t.BindingID == p.BindingID {
 		return failure("device pairing endpoints are incompatible", nil)
 	}
-	found := false
-	for _, port := range d.Descriptor.Ports {
-		found = found || port == t.Port
-	}
+	_, found := d.Descriptor.Ports[t.Port]
 	if !found {
 		return failure("device pairing peer port is unknown", nil)
 	}
@@ -241,7 +238,7 @@ func (s Service) Cancel(ctx context.Context, target string) error {
 		if other.Name != p.Name {
 			policy := p.Policy
 			policy.PeerID, policy.PeerCertificate = other.BindingID, other.Policy.Certificate
-			policy.Network, policy.Address, policy.Server = "unix", "@vmctl-device-"+d.ID, p.Name == d.Descriptor.Ports[0]
+			policy.Network, policy.Address, policy.Server = "unix", "@vmctl-device-"+d.ID, p.Name == d.Descriptor.PortNames()[0]
 			return s.Store.SetDevicePeer(ctx, d.ID, p.Name, p.Offer, "", p.Policy, policy)
 		}
 	}
