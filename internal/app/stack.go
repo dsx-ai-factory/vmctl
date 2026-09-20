@@ -336,8 +336,9 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 			Spec: spec, Image: image, Accelerator: accelerator, WaitReady: vm.WaitReady, ReadyTimeout: vm.ReadyTimeout,
 		}
 		resolvedMachine := plan.request.Machines[name]
-		if len(vm.Devices) != 0 && (spec.Arch != "x86_64" || spec.MachineType != "" && strings.Split(spec.MachineType, ",")[0] != "q35") {
-			return plan, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "native devices currently require x86_64 q35 guests"}
+		board := strings.Split(spec.MachineType, ",")[0]
+		if len(vm.Devices) != 0 && !((spec.Arch == "x86_64" && (board == "" || board == "q35")) || (spec.Arch == "aarch64" && (board == "" || board == "virt"))) {
+			return plan, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "native PCI devices require x86_64 q35 or aarch64 virt guests"}
 		}
 		for _, binding := range vmstack.SortedKeys(vm.Devices) {
 			configured := vm.Devices[binding]

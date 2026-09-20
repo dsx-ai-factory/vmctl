@@ -10,7 +10,15 @@ readonly LOCAL_STATE="$VM_INTEGRATION_STATE_DIR/local"
 readonly LEFT_STATE="$VM_INTEGRATION_STATE_DIR/left"
 readonly RIGHT_STATE="$VM_INTEGRATION_STATE_DIR/right"
 readonly DEVICE_NAME=integration-devices/doorbell
-readonly IMAGE_TAG=library/ubuntu-26.04-amd64:latest
+case $(uname -m) in
+  x86_64) device_arch=amd64; stack_suffix='' ;;
+  aarch64) device_arch=arm64; stack_suffix=-arm64 ;;
+  *) echo 'Native PCI device acceptance requires x86_64 or aarch64.' >&2; exit 1 ;;
+esac
+readonly IMAGE_TAG="library/ubuntu-26.04-${device_arch}:latest"
+readonly LOCAL_STACK="$TEST_DIR/vm${stack_suffix}.yaml"
+readonly LEFT_STACK="$TEST_DIR/left${stack_suffix}.yaml"
+readonly RIGHT_STACK="$TEST_DIR/right${stack_suffix}.yaml"
 
 vm_for() {
   local state=$1

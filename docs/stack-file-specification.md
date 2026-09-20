@@ -314,8 +314,8 @@ ASCII letters, digits, `_`, `.`, or `-`, starting with a letter or digit.
 `vms.<machine>.devices.<binding>` contains required string fields `source` and
 `port`. `source` must name a top-level declaration; `port` must name one of that
 device manifest's two ports. A port may be bound once across the stack. The
-prototype accepts one device per x86_64 q35 VM. Unknown fields, declarations,
-and ports are rejected. Image port membership is checked after resolving its
+prototype accepts one device per x86_64 q35 or aarch64 virt VM. Unknown fields,
+declarations, and ports are rejected. Image port membership is checked after resolving its
 package during stack build or up; configuration validation requires no registry
 access. The optional maps default to empty. Device image, source, and
 binding changes require teardown and recreation; no new field is recognized by

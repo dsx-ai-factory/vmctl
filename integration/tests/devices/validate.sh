@@ -90,8 +90,8 @@ restart_and_exercise() {
 
 echo 'Testing local device pairing'
 exercise "$LOCAL_STATE" "$LOCAL_STATE"
-restart_and_exercise "$LOCAL_STATE" "$TEST_DIR/vm.yaml" "$LOCAL_STATE" "$TEST_DIR/vm.yaml"
-vm_for "$LOCAL_STATE" stack down --force -f "$TEST_DIR/vm.yaml"
+restart_and_exercise "$LOCAL_STATE" "$LOCAL_STACK" "$LOCAL_STATE" "$LOCAL_STACK"
+vm_for "$LOCAL_STATE" stack down --force -f "$LOCAL_STACK"
 
 # Independent catalogs on one host exercise the public pairing handshake and
 # actual native TCP/TLS path. They do not test physical-host routing/firewalls.
@@ -99,15 +99,15 @@ for state in "$LEFT_STATE" "$RIGHT_STATE"; do
   vm_for "$LOCAL_STATE" image export --output - "$IMAGE_TAG" |
     vm_for "$state" image import --tag "$IMAGE_TAG" -
 done
-vm_for "$LEFT_STATE" stack build -f "$TEST_DIR/left.yaml"
-vm_for "$RIGHT_STATE" stack build -f "$TEST_DIR/right.yaml"
+vm_for "$LEFT_STATE" stack build -f "$LEFT_STACK"
+vm_for "$RIGHT_STATE" stack build -f "$RIGHT_STACK"
 address="127.0.0.1:${VM_INTEGRATION_DEVICE_PORT:-27444}"
 offer=$(vm_for "$LEFT_STATE" device pair offer --listen "$address" --advertise "$address" "$DEVICE_NAME:left")
 response=$(vm_for "$RIGHT_STATE" device pair accept "$DEVICE_NAME:right" "$offer")
 vm_for "$LEFT_STATE" device pair complete "$DEVICE_NAME:left" "$response"
-vm_for "$LEFT_STATE" stack up -f "$TEST_DIR/left.yaml"
-vm_for "$RIGHT_STATE" stack up -f "$TEST_DIR/right.yaml"
+vm_for "$LEFT_STATE" stack up -f "$LEFT_STACK"
+vm_for "$RIGHT_STATE" stack up -f "$RIGHT_STACK"
 echo 'Testing TCP device pairing'
 exercise "$LEFT_STATE" "$RIGHT_STATE"
-restart_and_exercise "$LEFT_STATE" "$TEST_DIR/left.yaml" "$RIGHT_STATE" "$TEST_DIR/right.yaml"
+restart_and_exercise "$LEFT_STATE" "$LEFT_STACK" "$RIGHT_STATE" "$RIGHT_STACK"
 echo 'SIMPLE_DEVICE_ACCEPTANCE_PASSED'

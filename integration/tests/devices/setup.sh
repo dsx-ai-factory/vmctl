@@ -7,8 +7,8 @@ set -euo pipefail
 # shellcheck source=../../scripts/lib.sh
 . "$TEST_DIR/../../scripts/lib.sh"
 
-[[ $(uname -m) == x86_64 && -r /dev/kvm && -w /dev/kvm ]] || {
-  echo 'Native PCI device acceptance requires x86_64 and usable KVM.' >&2
+[[ -r /dev/kvm && -w /dev/kvm ]] || {
+  echo 'Native PCI device acceptance requires usable KVM.' >&2
   exit 1
 }
 copy_identity "$LOCAL_STATE"
@@ -19,8 +19,11 @@ copy_identity "$RIGHT_STATE"
 # registry credentials. CI always consumes its published digest-pinned root.
 if [[ -n ${VM_INTEGRATION_DEVICE_ROOT_ARCHIVE:-} && ${GITHUB_ACTIONS:-} != true ]]; then
   vm_for "$LOCAL_STATE" image import --tag "$IMAGE_TAG" "$VM_INTEGRATION_DEVICE_ROOT_ARCHIVE"
-else
+elif [[ $device_arch == amd64 ]]; then
   pull_amd64_library_root "$VM_BINARY" "$LOCAL_STATE"
+else
+  echo 'ARM device acceptance requires VM_INTEGRATION_DEVICE_ROOT_ARCHIVE exported from library/ubuntu-26.04-arm64:latest.' >&2
+  exit 1
 fi
 cc -O2 -Wall -Wextra -Werror -static -o "$VM_INTEGRATION_STATE_DIR/doorbell-check" "$TEST_DIR/check.c"
-vm_for "$LOCAL_STATE" stack up -f "$TEST_DIR/vm.yaml"
+vm_for "$LOCAL_STATE" stack up -f "$LOCAL_STACK"

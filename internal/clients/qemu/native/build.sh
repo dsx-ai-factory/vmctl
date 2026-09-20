@@ -20,7 +20,7 @@ if ! rg -q 'vmctl-pci.c' "$source_dir/hw/misc/meson.build"; then
 fi
 mkdir -p "$source_dir/build-vmctl"
 cd "$source_dir/build-vmctl"
-../configure --prefix="$prefix" --target-list=x86_64-softmmu \
+../configure --prefix="$prefix" --target-list=x86_64-softmmu,aarch64-softmmu \
     --disable-docs --disable-werror \
     --disable-download --disable-gtk --disable-sdl --disable-vnc
 ninja -j "${VMCTL_QEMU_JOBS:-4}"
