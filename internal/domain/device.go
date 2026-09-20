@@ -32,23 +32,26 @@ type VirtualDevice struct {
 }
 
 type DevicePort struct {
-	Name      string           `json:"name"`
-	BindingID string           `json:"binding_id"`
-	PeerID    string           `json:"peer_id"`
-	Network   string           `json:"network"`
-	Address   string           `json:"address"`
-	Server    bool             `json:"server"`
-	MachineID string           `json:"machine_id,omitempty"`
-	Policy    transport.Config `json:"-"`
-	Offer     string           `json:"-"`
+	Name      string                 `json:"name"`
+	BindingID string                 `json:"binding_id"`
+	PeerID    string                 `json:"peer_id"`
+	PeerIDs   []string               `json:"peer_ids,omitempty"`
+	Network   string                 `json:"network"`
+	Address   string                 `json:"address"`
+	Server    bool                   `json:"server"`
+	MachineID string                 `json:"machine_id,omitempty"`
+	Policy    transport.Config       `json:"-"`
+	Peers     []transport.PeerConfig `json:"-"`
+	Offer     string                 `json:"-"`
 }
 
 type DeviceAttachment struct {
-	Name       string           `json:"name"`
-	DeviceID   string           `json:"device_id"`
-	Source     string           `json:"source"`
-	Port       string           `json:"port"`
-	Library    string           `json:"library"`
-	Descriptor DeviceDescriptor `json:"descriptor"`
-	Policy     transport.Config `json:"-"`
+	Name       string                 `json:"name"`
+	DeviceID   string                 `json:"device_id"`
+	Source     string                 `json:"source"`
+	Port       string                 `json:"port"`
+	Library    string                 `json:"library"`
+	Descriptor DeviceDescriptor       `json:"descriptor"`
+	Policy     transport.Config       `json:"-"`
+	Peers      []transport.PeerConfig `json:"-"`
 }

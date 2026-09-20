@@ -5,21 +5,26 @@ set -euo pipefail
 # shellcheck source=common.sh
 . "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
 
-receiver_pid=''
-cleanup_receiver() {
-  local status=$?
-  trap - EXIT
-  if [[ -n $receiver_pid ]]; then
-    # The guest probe has its own 30-second deadline. Reap its client before
-    # the owning harness tears the stack down, including after sender failure.
-    if ! wait "$receiver_pid"; then
+receiver_pids=()
+finish_receivers() {
+  local status=0 pid
+  for pid in "${receiver_pids[@]}"; do
+    if ! wait "$pid"; then
       echo 'Guest interrupt receiver failed.' >&2
       status=1
     fi
-  fi
+  done
+  receiver_pids=()
+  return "$status"
+}
+cleanup_receivers() {
+  local status=$?
+  trap - EXIT
+  # Each probe has its own deadline. Reap clients before stack cleanup.
+  finish_receivers || status=1
   exit "$status"
 }
-trap cleanup_receiver EXIT
+trap cleanup_receivers EXIT
 
 prepare_guest() {
   local state=$1 machine=$2 count=${3:-1} index
@@ -37,28 +42,30 @@ print("private device launch material removed")
 '
 }
 
-send_receive() {
-  local sender_state=$1 sender=$2 receiver_state=$3 receiver=$4 ready=false
-  local sender_index=${5:-0} receiver_index=${6:-0} sender_count=${7:-1} receiver_count=${8:-1}
-  vm_for "$receiver_state" shell "$receiver" -- sudo rm -f /tmp/doorbell-ready
-  vm_for "$receiver_state" shell "$receiver" -- sudo bash /tmp/doorbell-guest.sh receive "$receiver_index" "$receiver_count" &
-  receiver_pid=$!
+start_receiver() {
+  local state=$1 machine=$2 index=${3:-0} count=${4:-1} ready=false pid
+  local marker="/tmp/doorbell-ready-$index"
+  vm_for "$state" shell "$machine" -- sudo rm -f "$marker"
+  vm_for "$state" shell "$machine" -- sudo bash /tmp/doorbell-guest.sh receive "$index" "$count" &
+  pid=$!
+  receiver_pids+=("$pid")
   for ((attempt = 0; attempt < 40; attempt++)); do
-    if vm_for "$receiver_state" shell "$receiver" -- test -f /tmp/doorbell-ready; then
+    if vm_for "$state" shell "$machine" -- test -f "$marker"; then
       ready=true
       break
     fi
-    if ! kill -0 "$receiver_pid" 2>/dev/null; then
-      break
-    fi
+    if ! kill -0 "$pid" 2>/dev/null; then break; fi
     sleep 0.25
   done
   [[ $ready == true ]] || { echo 'Guest interrupt receiver did not become ready.' >&2; return 1; }
+}
+
+send_receive() {
+  local sender_state=$1 sender=$2 receiver_state=$3 receiver=$4
+  local sender_index=${5:-0} receiver_index=${6:-0} sender_count=${7:-1} receiver_count=${8:-1}
+  start_receiver "$receiver_state" "$receiver" "$receiver_index" "$receiver_count"
   vm_for "$sender_state" shell "$sender" -- sudo bash /tmp/doorbell-guest.sh send "$sender_index" "$sender_count"
-  local status=0
-  wait "$receiver_pid" || status=$?
-  receiver_pid=''
-  return "$status"
+  finish_receivers
 }
 
 exercise() {
@@ -137,6 +144,29 @@ send_receive "$LOCAL_STATE" multiple-second "$LOCAL_STATE" multiple-host 0 1 1 2
 vm_for "$LOCAL_STATE" stack up -f "$MULTIPLE_STACK"
 exercise_multiple
 vm_for "$LOCAL_STATE" stack down --force -f "$MULTIPLE_STACK"
+
+echo 'Testing one logical device across a host and two DPU attachments'
+vm_for "$LOCAL_STATE" stack up -f "$MEMBERSHIP_STACK"
+# shellcheck source=membership.sh
+. "$TEST_DIR/membership.sh"
+exercise_membership
+before_membership=$(vm_for "$LOCAL_STATE" device inspect integration-device-membership/link)
+vm_for "$LOCAL_STATE" stack stop -f "$MEMBERSHIP_STACK"
+vm_for "$LOCAL_STATE" stack up -f "$MEMBERSHIP_STACK"
+[[ $before_membership == "$(vm_for "$LOCAL_STATE" device inspect integration-device-membership/link)" ]] || {
+  echo 'Device membership changed across restart.' >&2; exit 1;
+}
+exercise_membership
+vm_for "$LOCAL_STATE" stop membership-host
+for index in 0 1; do
+  vm_for "$LOCAL_STATE" shell membership-dpu -- sudo bash /tmp/doorbell-guest.sh wait-one "$index" 2
+done
+send_receive "$LOCAL_STATE" membership-dpu "$LOCAL_STATE" membership-dpu 0 1 2 2
+send_receive "$LOCAL_STATE" membership-dpu "$LOCAL_STATE" membership-dpu 1 0 2 2
+vm_for "$LOCAL_STATE" stack up -f "$MEMBERSHIP_STACK"
+exercise_membership
+vm_for "$LOCAL_STATE" stack down --force -f "$MEMBERSHIP_STACK"
+echo 'THREE_PORT_MEMBERSHIP_PASSED'
 
 # Independent catalogs on one host exercise the public pairing handshake and
 # actual native TCP/TLS path. They do not test physical-host routing/firewalls.

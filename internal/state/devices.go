@@ -45,6 +45,9 @@ func listDevices(ctx context.Context, r sqlRunner) ([]domain.VirtualDevice, erro
 			return nil, err
 		}
 		result[i].Ports = ports
+		if err := result[i].HydrateLocalPeers(); err != nil {
+			return nil, err
+		}
 	}
 	return result, nil
 }
@@ -105,12 +108,19 @@ func (s *Store) SetDevicePeer(ctx context.Context, deviceID, port, expectedOffer
 		if err := requireReadyDevice(ctx, r, deviceID); err != nil {
 			return err
 		}
-		var stack string
-		if err := r.QueryRowContext(ctx, `SELECT stack FROM virtual_devices WHERE id = ?`, deviceID).Scan(&stack); err != nil {
+		var stack, descriptor string
+		if err := r.QueryRowContext(ctx, `SELECT stack, descriptor FROM virtual_devices WHERE id = ?`, deviceID).Scan(&stack, &descriptor); err != nil {
 			return err
 		}
 		if err := rejectStackTeardown(ctx, r, stack); err != nil {
 			return err
+		}
+		var d domain.DeviceDescriptor
+		if err := json.Unmarshal([]byte(descriptor), &d); err != nil {
+			return stateDecodeError(err)
+		}
+		if len(d.Ports) != 2 {
+			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "cross-catalog device pairing requires a two-port device"}
 		}
 		var attached int
 		if err := r.QueryRowContext(ctx, `SELECT count(*) FROM machine_device_bindings WHERE device_id = ? AND port = ?`, deviceID, port).Scan(&attached); err != nil {
@@ -205,5 +215,33 @@ JOIN virtual_device_ports p ON p.device_id=b.device_id AND p.port=b.port WHERE b
 		}
 		machine.Devices = append(machine.Devices, a)
 	}
-	return closeRows(rows.Err(), rows)
+	// Close the binding query before loading membership on this connection.
+	if err := closeRows(rows.Err(), rows); err != nil {
+		return err
+	}
+	devices := make(map[string]domain.VirtualDevice)
+	for i := range machine.Devices {
+		a := &machine.Devices[i]
+		if len(a.Descriptor.Ports) != 3 {
+			continue
+		}
+		d, ok := devices[a.DeviceID]
+		if !ok {
+			ports, err := loadDevicePorts(ctx, r, a.DeviceID)
+			if err != nil {
+				return err
+			}
+			d = domain.VirtualDevice{ID: a.DeviceID, Descriptor: a.Descriptor, Ports: ports}
+			if err := d.HydrateLocalPeers(); err != nil {
+				return err
+			}
+			devices[a.DeviceID] = d
+		}
+		for _, p := range d.Ports {
+			if p.Name == a.Port {
+				a.Peers = p.Peers
+			}
+		}
+	}
+	return nil
 }

@@ -47,7 +47,7 @@ static void enable_interrupt(int config)
 
 int main(int argc, char **argv)
 {
-    require(argc == 4, "usage: doorbell-check PCI-SYSFS UIO-DEVICE send|receive|quiet");
+    require(argc == 5, "usage: doorbell-check PCI-SYSFS UIO-DEVICE OPERATION READY-FILE");
     int resource = open_resource(argv[1], "resource0");
     volatile uint64_t *bar = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, resource, 0);
     if (bar == MAP_FAILED) fail("map BAR0");
@@ -62,6 +62,18 @@ int main(int argc, char **argv)
         }
         require(attempt < 200, "broadcast was not queued to the peer");
         puts("Broadcast queued to one peer");
+    } else if (strcmp(argv[3], "send-two") == 0) {
+        bar[0] = 1;
+        require(bar[0] == 2, "broadcast was not queued to both peers");
+        puts("Broadcast queued to two peers");
+    } else if (strcmp(argv[3], "wait-one") == 0 || strcmp(argv[3], "wait-two") == 0) {
+        uint64_t expected = strcmp(argv[3], "wait-two") == 0 ? 2 : 1;
+        unsigned attempt;
+        for (attempt = 0; attempt < 200 && bar[2] != expected; attempt++) {
+            if (usleep(100000) != 0) fail("wait for membership");
+        }
+        require(attempt < 200, "expected peers did not connect");
+        printf("Membership has %llu connected peers\n", (unsigned long long)expected);
     } else if (strcmp(argv[3], "quiet") == 0) {
         int config = open_resource(argv[1], "config");
         int uio = open(argv[2], O_RDONLY | O_CLOEXEC);
@@ -81,7 +93,7 @@ int main(int argc, char **argv)
         if (uio < 0) fail("open UIO interrupt descriptor");
         require(bar[1] == 0, "unexpected pending notification before send");
         enable_interrupt(config);
-        int ready = open("/tmp/doorbell-ready", O_WRONLY | O_CREAT | O_EXCL, 0600);
+        int ready = open(argv[4], O_WRONLY | O_CREAT | O_EXCL, 0600);
         if (ready < 0) fail("create receiver readiness marker");
         if (close(ready) != 0) fail("close readiness marker");
         struct pollfd event = { .fd = uio, .events = POLLIN };

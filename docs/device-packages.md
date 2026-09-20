@@ -100,6 +100,11 @@ guest against the pinned package, including on restart. Existing x86-only
 packages keep their declared support. Device release versions, native ABI
 versions, and QEMU versions have separate meanings.
 
+The ABI 1 device descriptor accepts two or three distinct port names. Three-port
+packages use the same binary interface and package schema, with membership
+prepared by a vmctl version supporting local three-port devices. Older releases
+reject those manifests; existing two-port packages retain their behavior.
+
 Pull validates the schema, ABI declaration, host platform, manifest/config/layer
 digests, library digest and size, and the library's ELF architecture. It does not
 load or execute the library or inspect the installed QEMU runtime.

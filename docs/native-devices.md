@@ -49,8 +49,8 @@ consume an image. Registry credentials are shared with `vm image login`.
 
 For local device development, replace `image` with `build: ./devices/simple`.
 `build` is relative to the stack file and names a Go main package containing
-`device.json`. The manifest declares ABI version 1, the model name, exactly two
-port names, PCI vendor/device IDs and BAR size. The checked-in simple manifest is
+`device.json`. The manifest declares ABI version 1, the model name, two or three
+distinct port names, PCI vendor/device IDs and BAR size. The checked-in simple manifest is
 an example. Device declarations and their artifacts precede dependent VMs in
 the resource order; VM `depends_on` continues to order machines. Binding both
 ends of a device does not create a VM dependency cycle. Either VM can start
@@ -122,8 +122,10 @@ credentials are internal to vmctl and absent from the device-facing API.
 
 The [simple model](../devices/simple/model/model.go) uses this API to broadcast
 notifications and maintain a pending interrupt. Core supports multiple peers,
-including repeated port names; the current stack declaration and pairing CLI
-still provision two-ended devices with exclusive port bindings.
+including repeated port names. Stack declarations support two or three distinct
+ports with exclusive attachment ownership. A three-port device connects each
+attachment to the other two within one local catalog; port names have meaning
+only to the model. The pairing CLI remains a two-port workflow.
 
 A device's main package only calls `native.Register(model.New)` during `init`
 and handles any registration error. The [native bootstrap](../pkg/device/native)
@@ -185,6 +187,44 @@ startup continues; a match stays quiet. See [device packages](device-packages.md
 for the version check and its limits.
 Only invoke QEMU through `vm` for VM operations. The shared library and native
 frontend are implementation code inside QEMU, not additional running services.
+
+## Local three-port devices
+
+A logical device can attach once to a host and twice to a DPU. Each binding
+selects the same `source` and a distinct declared port:
+
+```yaml
+version: "0.5"
+name: three-port-lab
+devices:
+  link:
+    build: ./three-port-device
+vms:
+  host:
+    image: host-image
+    devices:
+      client: {source: link, port: host}
+  dpu:
+    image: dpu-image
+    devices:
+      client: {source: link, port: dpu}
+      server: {source: link, port: server}
+```
+
+The ABI 1 manifest declares `"ports": ["host", "dpu", "server"]`; its other
+PCI fields use the same format as a two-port device. Each attachment gets its
+own model instance, private identity, and two authenticated links. Port names
+have meaning only to the model. `vm device inspect` includes the authorized
+attachment IDs in `peer_ids`.
+
+Identities are stored in the device catalog and retained across VM and daemon
+restarts. A launch contains only that attachment's private key and its peers'
+public certificates. Missing or inconsistent membership fails before launch.
+Stopping one attachment leaves the remaining pair connected.
+
+Existing two-port devices and explicit remote-pairing policies require no
+migration. Older vmctl releases reject three-port manifests. Three-port devices
+must share a catalog; `vm device pair` rejects them before changing membership.
 
 ## Pairing across hosts
 
@@ -258,11 +298,14 @@ ordering, queue isolation, fair receive and independent disconnects. These tests
 run without a hypervisor.
 
 The default core acceptance case [`integration/tests/devices`](../integration/tests/devices)
-uses only `devices/simple`. `just test-acceptance devices` verifies real guest
-INTx delivery and acknowledgement, local and TCP pairing, two independent device
-pairs attached to one VM, restart and launch cleanup. CI builds the native frontend for this KVM-required case. Its test-only
+uses `devices/simple` and a three-port fixture wrapping its model.
+`just test-acceptance devices` verifies real guest INTx delivery and acknowledgement, local and TCP pairing, two independent device
+pairs attached to one VM, a three-port logical device across a host and two DPU
+attachments, restart and launch cleanup. CI builds the native frontend for this
+KVM-required case. Its test-only
 guest probe uses the existing Linux UIO driver; it adds no runtime transport
 component to the guest. See the case's README for local image input and setup.
 The TCP case uses independent catalogs on one test host; it does not establish
 physical cross-host routing. Multi-peer broadcasting is covered by model tests;
-each stack device still has two ports and one peer per attachment.
+the three-port stack phase also checks both remaining DPU endpoints after the
+host disconnects, followed by host reconnection.

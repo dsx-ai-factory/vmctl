@@ -313,8 +313,8 @@ ASCII letters, digits, `_`, `.`, or `-`, starting with a letter or digit.
 
 `vms.<machine>.devices.<binding>` contains required string fields `source` and
 `port`. `source` must name a top-level declaration; `port` must name one of that
-device manifest's two ports. A port may be bound once across the stack. The
-prototype accepts up to 13 attachments per x86_64 q35 or aarch64 virt VM.
+device manifest's two or three distinct ports. A port may be bound once across
+the stack. The prototype accepts up to 13 attachments per x86_64 q35 or aarch64 virt VM.
 Attachments are placed in binding-name order, each on its own PCI root port in
 slots `0x12` through `0x1e`. Direct NICs and egress reserve any overlapping slots;
 startup rejects attachments beyond the remaining capacity. Existing single-device
@@ -327,6 +327,9 @@ older stack formats. Format 0.5 retains the other 0.4 rules.
 
 See [native-devices.md](native-devices.md) for the exact declaration, lifecycle,
 Go API, cross-host pairing, and simple broadcast interrupt register map.
+Three-port devices use the same fields and require one local catalog. Each
+attachment has two authenticated peers; multiple attachments may belong to one
+VM. Existing two-port stacks retain their pairing behavior without migration.
 
 ## Virtual machines
 
