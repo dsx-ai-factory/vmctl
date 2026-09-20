@@ -115,6 +115,9 @@ func ValidatePCIInterface(p device.PCIInterface) error {
 	if p.PCI.VendorID == 0 || p.PCI.DeviceID == 0 || len(p.BARs) == 0 || len(p.BARs) > 6 {
 		return Invalid("device PCI interface requires nonzero vendor/device IDs and one to six memory BARs", nil)
 	}
+	if p.MSIXVectors > 64 || (p.MSIXVectors != 0 && (!p.NoINTx || len(p.BARs) > 5)) {
+		return Invalid("device MSI-X requires 1 to 64 vectors, no INTx and BAR5 reserved for its table", nil)
+	}
 	for _, size := range p.BARs {
 		if size < 4096 || size > 1<<30 || size&(size-1) != 0 {
 			return Invalid("device memory BAR size must be a power of two from 4 KiB to 1 GiB", nil)
@@ -252,7 +255,7 @@ func CheckHost(m Metadata, os, architecture string) error {
 func CompatibleRelease(a, b Metadata) bool {
 	// Platform-specific libc and library digests may differ across variants.
 	return a.Name == b.Name && a.Version == b.Version && a.Runtime.Frontend == b.Runtime.Frontend && a.Runtime.NativeABI == b.Runtime.NativeABI && slices.Equal(a.Runtime.QEMU, b.Runtime.QEMU) && slices.Equal(a.GuestArchitectures, b.GuestArchitectures) && slices.Equal(a.GuestMachines, b.GuestMachines) && a.Device.ABI == b.Device.ABI && a.Device.Name == b.Device.Name && a.Device.Filesystem == b.Device.Filesystem && maps.EqualFunc(a.Device.Ports, b.Device.Ports, func(a, b device.PCIInterface) bool {
-		return a.PCI == b.PCI && slices.Equal(a.BARs, b.BARs) && a.DMA == b.DMA
+		return a.PCI == b.PCI && slices.Equal(a.BARs, b.BARs) && a.DMA == b.DMA && a.NoINTx == b.NoINTx && a.MSIXVectors == b.MSIXVectors
 	})
 }
 

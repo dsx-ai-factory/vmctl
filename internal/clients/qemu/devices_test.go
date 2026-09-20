@@ -108,3 +108,25 @@ func TestNativeDMARequiresPortOptIn(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeInterruptArguments(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		vectors uint32
+		noINTx  bool
+	}{
+		{"legacy", 0, false}, {"polling", 0, true}, {"MSI-X", 64, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := device.PCIInterface{PCI: device.PCIIdentity{VendorID: 1, DeviceID: 2}, BARs: []uint64{4096}, NoINTx: tc.noINTx, MSIXVectors: tc.vectors}
+			args, err := nativeDeviceArguments(StartRequest{Devices: []NativeDevice{{Library: "/devices/model.so", Interface: p}}}, Runtime{PIDFile: "/run/vm/qemu.pid"}, "aarch64", "virt")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := strings.Join(args, " ")
+			if strings.Contains(got, ",no-intx=on") != tc.noINTx || strings.Contains(got, ",msix-vectors=64") != (tc.vectors == 64) {
+				t.Fatalf("interrupt declaration lost: %s", got)
+			}
+		})
+	}
+}

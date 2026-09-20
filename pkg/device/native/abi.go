@@ -122,3 +122,14 @@ func VMDeviceClose(handle C.uint64_t) {
 	}
 	cgo.Handle(handle).Delete()
 }
+
+// VMDeviceMSIXPending is an optional ABI 2 extension, loaded only for devices
+// that declare MSI-X. QEMU owns interrupt masking and pending-bit delivery.
+//
+//export VMDeviceMSIXPending
+func VMDeviceMSIXPending(handle C.uint64_t) C.uint64_t {
+	if model, ok := instance(handle).Model.(device.MSIXModel); ok {
+		return C.uint64_t(model.MSIXPending())
+	}
+	return 0
+}

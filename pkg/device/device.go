@@ -58,11 +58,14 @@ type PCIIdentity struct {
 
 // PCIInterface declares one port's PCI identity and contiguous 32-bit memory
 // BARs. Each entry gives the size of that BAR, starting with BAR0. Interfaces
-// have one level INTx interrupt. The model owns register behavior, not placement.
+// have one level INTx interrupt unless NoINTx is set. MSI-X reserves BAR5 for
+// the frontend-owned table and pending-bit array. The model owns register behavior.
 type PCIInterface struct {
-	PCI  PCIIdentity `json:"pci"`
-	BARs []uint64    `json:"bars"`
-	DMA  bool        `json:"dma,omitempty"`
+	PCI         PCIIdentity `json:"pci"`
+	BARs        []uint64    `json:"bars"`
+	DMA         bool        `json:"dma,omitempty"`
+	NoINTx      bool        `json:"no_intx,omitempty"`
+	MSIXVectors uint32      `json:"msix_vectors,omitempty"`
 }
 
 // Model runs on QEMU's main thread. Read and Write describe little-endian
@@ -99,8 +102,8 @@ const MaxDMATransfer = 1 << 20
 // Accesses to MMIO are rejected; this capability does not support peer-to-peer
 // PCI transactions.
 //
-// Calls are permitted only synchronously from Read, Write, Reset or IRQ, on the
-// frontend thread executing that callback. Factories, background goroutines and
+// Calls are permitted only synchronously from Read, Write, Reset, IRQ or
+// MSIXPending, on the frontend thread executing that callback. Factories, background goroutines and
 // closed instances cannot access guest memory. Each callback must do bounded
 // work; large queues must be processed over several callbacks.
 //
@@ -111,3 +114,10 @@ type Memory interface {
 	Read(address uint64, destination []byte) error
 	Write(address uint64, source []byte) error
 }
+
+// MSIXModel supplies pending notifications on the frontend dispatch thread.
+// Each set bit requests the corresponding declared vector (at most 64). Polls
+// consume notifications only while MSI-X is enabled; the frontend preserves
+// masked notifications in its pending-bit array. Calls must be bounded and may
+// use this function's Memory capability, just like BAR callbacks.
+type MSIXModel interface{ MSIXPending() uint64 }

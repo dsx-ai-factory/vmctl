@@ -32,6 +32,7 @@ type Setup struct {
 	peers      device.Peers
 	regions    []regionHandler
 	interrupts []func() bool
+	msix       func() uint64
 	reset      func()
 	close      func() error
 	sealed     bool
@@ -132,10 +133,31 @@ func (s *Setup) INTx(level func() bool) error {
 	if level == nil {
 		return setupError("device interrupt requires a level handler")
 	}
+	if s.msix != nil {
+		return setupError("device INTx and MSI-X declarations are mutually exclusive")
+	}
 	if len(s.interrupts) != 0 {
 		return setupError("device PCI setup supports at most one interrupt")
 	}
 	s.interrupts = append(s.interrupts, level)
+	return nil
+}
+
+// MSIX declares 1–64 MSI-X vectors and a bounded notification poll callback.
+// The PCI frontend owns the table and pending-bit array in BAR5. Model memory
+// regions must therefore fit BAR0–BAR4. INTx and MSI-X are mutually exclusive.
+func (s *Setup) MSIX(vectors uint32, pending func() uint64) error {
+	if err := s.mutable(); err != nil {
+		return err
+	}
+	if vectors == 0 || vectors > 64 || pending == nil || s.msix != nil {
+		return setupError("device MSI-X requires one declaration of 1 to 64 vectors and a notification handler")
+	}
+	if len(s.interrupts) != 0 {
+		return setupError("device INTx and MSI-X declarations are mutually exclusive")
+	}
+	s.layout.NoINTx = true
+	s.layout.MSIXVectors, s.msix = vectors, pending
 	return nil
 }
 
@@ -239,6 +261,13 @@ func (m *attachedModel) Reset() {
 }
 func (m *attachedModel) IRQ() bool {
 	return !m.closed && len(m.interrupts) != 0 && m.interrupts[0]()
+}
+
+func (m *attachedModel) MSIXPending() uint64 {
+	if m.closed || m.msix == nil {
+		return 0
+	}
+	return m.msix() & (^uint64(0) >> (64 - m.layout.MSIXVectors))
 }
 
 func (m *attachedModel) Close() error {

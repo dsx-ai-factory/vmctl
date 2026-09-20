@@ -73,6 +73,12 @@ func nativeDeviceArguments(request StartRequest, runtime Runtime, isa, machine s
 		for bar, size := range d.Interface.BARs {
 			frontend += fmt.Sprintf(",bar%d-size=%d", bar, size)
 		}
+		if d.Interface.NoINTx {
+			frontend += ",no-intx=on"
+		}
+		if d.Interface.MSIXVectors != 0 {
+			frontend += fmt.Sprintf(",msix-vectors=%d", d.Interface.MSIXVectors)
+		}
 		if d.Interface.DMA {
 			frontend += ",dma=on"
 		}
