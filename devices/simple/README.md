@@ -10,6 +10,24 @@ Its Go model runs inside QEMU through `pkg/device/native`. Core supplies peer
 membership, messaging, authentication and reconnection. There is no payload
 protocol or guest runtime component.
 
+[`main.go`](main.go) demonstrates the ABI 2 setup lifecycle. It registers a
+callback for `left` and `right`, creates a fresh model, declares the PCI identity,
+binds a 4 KiB region to `Read`/`Write`, registers INTx and reset handlers, and
+returns `Attach()`. Attach freezes registration and returns control to QEMU.
+
+`device.json` is generated from those declarations. From the checkout root:
+
+```sh
+go run ./devices/simple > /tmp/simple-device.json
+mv /tmp/simple-device.json devices/simple/device.json
+```
+
+Run this after changing the hardware declaration and before compiling a release
+or using `vm stack build`. The executable generates metadata; the shared-library
+build serves the device. Consumers of an OCI image need neither Go nor this
+checkout. See [device interfaces](../../docs/device-interfaces.md) for the build
+flow and runtime descriptor checks.
+
 The guest sees experimental PCI ID `1234:11f0`, a 4 KiB BAR0, and a level INTx
 interrupt. Its ABI 2 manifest declares the same interface for `left` and
 `right`; the model handles BAR0. Registers require aligned 64-bit little-endian accesses:

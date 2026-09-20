@@ -84,3 +84,5 @@ The root [README](../README.md) gives the product overview and
 
 - [Device filesystem](device-filesystem.md) defines the permitted vmd storage API
   and its per-device lifetime.
+
+- [Device setup and attachment](device-interfaces.md)

@@ -4,16 +4,48 @@
 package native
 
 import (
+	"encoding/json"
+	"errors"
+	"io"
+	"reflect"
+	"slices"
 	"sync"
 
+	"github.com/nvidia-dev/vmctl/internal/deviceartifact"
 	"github.com/nvidia-dev/vmctl/internal/devicecore"
+	"github.com/nvidia-dev/vmctl/internal/devicefs"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 
 var registration struct {
 	sync.RWMutex
-	factory device.Factory
+	factory    device.Factory
+	definition *definition
+}
+
+type definition struct {
+	name  string
+	ports []string
+	setup SetupFunc
+}
+
+// RegisterSetup installs a self-describing ABI 2 device. Setup runs afresh for
+// each attachment. It must declare identical hardware during metadata generation
+// and runtime; runtime rejects a mismatch with the pinned interface descriptor.
+// Call this once from init; it is exclusive with Register.
+func RegisterSetup(name string, ports []string, setup SetupFunc) error {
+	registration.Lock()
+	defer registration.Unlock()
+	if setup == nil || registration.factory != nil || registration.definition != nil {
+		return setupError("native device must register exactly one model factory")
+	}
+	if !deviceartifact.ValidName(name) || !validPorts(ports) {
+		return setupError("native device setup requires a name and two or three distinct ports")
+	}
+	registration.definition = &definition{name: name, ports: slices.Clone(ports), setup: setup}
+	return nil
 }
 
 // Register installs the model factory during the device main package's init.
@@ -21,7 +53,7 @@ var registration struct {
 func Register(factory device.Factory) error {
 	registration.Lock()
 	defer registration.Unlock()
-	if factory == nil || registration.factory != nil {
+	if factory == nil || registration.factory != nil || registration.definition != nil {
 		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "native device must register exactly one model factory"}
 	}
 	registration.factory = factory
@@ -42,14 +74,24 @@ func open(path string) (*deviceInstance, error) { return openDMA(path, nil) }
 
 func openDMA(path string, backend device.Memory) (*deviceInstance, error) {
 	registration.RLock()
-	factory := registration.factory
+	factory, d := registration.factory, registration.definition
 	registration.RUnlock()
-	if factory == nil {
-		return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "native device has no registered model factory"}
+	if factory == nil && d == nil {
+		return nil, setupError("native device has no registered model factory")
 	}
 	memory := &dmaAccess{backend: backend}
 	host := &attachmentHost{memory: memory}
-	i, err := devicecore.Open(path, func(port string, peers device.Peers, vmd device.VMD) (device.Model, error) {
+	i, err := devicecore.OpenDeclared(path, func(port string, peers device.Peers, vmd device.VMD, expected *device.PCIInterface) (device.Model, error) {
+		if d != nil {
+			if expected != nil && expected.DMA && backend == nil {
+				return nil, dmaError(ErrDMADisabled)
+			}
+			var capability device.Memory
+			if backend != nil {
+				capability = memory
+			}
+			return d.openRuntime(port, peers, expected, capability, vmd)
+		}
 		return factory(port, host, peers, vmd)
 	})
 	if err != nil {
@@ -58,3 +100,97 @@ func openDMA(path string, backend device.Memory) (*deviceInstance, error) {
 	}
 	return &deviceInstance{Instance: i, memory: memory}, nil
 }
+
+func (d *definition) openDMA(port string, peers device.Peers, expected *device.PCIInterface, dma device.Memory) (device.Model, error) {
+	return d.openRuntime(port, peers, expected, dma, devicefs.Unavailable{})
+}
+func (d *definition) openRuntime(port string, peers device.Peers, expected *device.PCIInterface, dma device.Memory, vmd device.VMD) (device.Model, error) {
+	if !slices.Contains(d.ports, port) {
+		return nil, setupError("native device setup does not declare the selected port")
+	}
+	if expected == nil {
+		return nil, setupError("native device setup requires its expected interface")
+	}
+	if err := deviceartifact.ValidatePCIInterface(*expected); err != nil {
+		return nil, err
+	}
+	m, err := configureRuntime(port, peers, d.setup, dma, vmd)
+	if err != nil {
+		return nil, err
+	}
+	if !reflect.DeepEqual(m.description(), *expected) {
+		return nil, errors.Join(&diagnostic.Error{Code: diagnostic.CodeConflict,
+			Summary: "native device interface does not match its descriptor",
+			Fields:  []diagnostic.Field{{Label: "device", Value: d.name}, {Label: "port", Value: port}},
+			Hint:    "regenerate the device manifest and rebuild the device image from the same source"}, m.Close())
+	}
+	if m.filesystem {
+		if _, err := vmd.FS(); err != nil {
+			return nil, errors.Join(err, m.Close())
+		}
+	}
+	if m.onAttach != nil {
+		if err := m.onAttach(); err != nil {
+			return nil, errors.Join(err, m.Close())
+		}
+	}
+	return m, nil
+}
+
+// WriteDescriptor generates device.json from the registered setup. Use it from
+// the device executable's main during a producer build, never in the daemon or
+// during pull/list. No peer transport is opened. Every temporary model is closed.
+func WriteDescriptor(w io.Writer) error {
+	registration.RLock()
+	d := registration.definition
+	registration.RUnlock()
+	if d == nil {
+		return setupError("native device descriptor generation requires RegisterSetup")
+	}
+	descriptor := domain.DeviceDescriptor{ABI: 2, Name: d.name, Ports: make(map[string]device.PCIInterface, len(d.ports))}
+	for _, port := range d.ports {
+		m, err := configureDMA(port, metadataPeers{}, d.setup, metadataDMA{})
+		if err != nil {
+			return err
+		}
+		descriptor.Ports[port] = m.description()
+		descriptor.Filesystem = descriptor.Filesystem || m.filesystem
+		if err := m.Close(); err != nil {
+			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "native device metadata cleanup failed", Cause: err}
+		}
+	}
+	if err := deviceartifact.ValidateDescriptor(descriptor); err != nil {
+		return err
+	}
+	encoder := json.NewEncoder(w)
+	encoder.SetIndent("", "  ")
+	if err := encoder.Encode(descriptor); err != nil {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "native device descriptor cannot be written", Cause: err}
+	}
+	return nil
+}
+
+type metadataPeers struct{}
+
+func (metadataPeers) List() []device.PeerInfo                         { return nil }
+func (metadataPeers) TrySend(device.PeerID, []byte) device.SendResult { return device.SendUnauthorized }
+func (metadataPeers) TryReceive() (device.Message, bool)              { return device.Message{}, false }
+
+func validPorts(ports []string) bool {
+	if len(ports) < 2 || len(ports) > 3 {
+		return false
+	}
+	seen := make(map[string]bool, len(ports))
+	for _, port := range ports {
+		if !deviceartifact.ValidName(port) || seen[port] {
+			return false
+		}
+		seen[port] = true
+	}
+	return true
+}
+
+type metadataDMA struct{}
+
+func (metadataDMA) Read(uint64, []byte) error  { return dmaError(ErrDMAUnavailable) }
+func (metadataDMA) Write(uint64, []byte) error { return dmaError(ErrDMAUnavailable) }

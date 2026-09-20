@@ -409,3 +409,5 @@ The TCP case uses independent catalogs on one test host; it does not establish
 physical cross-host routing. Multi-peer broadcasting is covered by model tests;
 the three-port stack phase also checks both remaining DPU endpoints after the
 host disconnects, followed by host reconnection.
+
+The [setup and attachment API](device-interfaces.md) generates manifests from the same declarations used at runtime.

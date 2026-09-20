@@ -1,0 +1,106 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+-->
+
+# Device setup and attachment
+
+A native device declares each port's PCI interface with `native.RegisterSetup`.
+The same declarations generate `device.json` during the producer build and
+create a fresh model for each runtime attachment. `Attach()` validates and
+freezes the layout, then returns control to the frontend.
+
+```go
+func init() {
+    if err := native.RegisterSetup("doorbell", []string{"left", "right"}, setup); err != nil {
+        log.Fatal(err)
+    }
+}
+
+func setup(s *native.Setup) error {
+    var value uint64
+    if err := s.PCI(device.PCIIdentity{VendorID: 0x1234, DeviceID: 0x11f0}); err != nil {
+        return err
+    }
+    if err := s.BAR(4096,
+        func(uint64, uint32) uint64 { return value },
+        func(_ uint64, v uint64, _ uint32) { value = v }); err != nil {
+        return err
+    }
+    if err := s.INTx(func() bool { return value != 0 }); err != nil {
+        return err
+    }
+    if err := s.OnReset(func() { value = 0 }); err != nil {
+        return err
+    }
+    return s.Attach()
+}
+
+func main() {
+    if err := native.WriteDescriptor(os.Stdout); err != nil {
+        log.Fatal(err)
+    }
+}
+```
+
+## Declarations
+
+| Method | Purpose |
+| --- | --- |
+| `Port()` | Select behavior for the named attachment. |
+| `PCI(identity)` | Declare its PCI identity once. |
+| `BAR(size, read, write)` | Add one memory BAR; declaration order determines its index. |
+| `INTx(level)` | Register the optional interrupt-level callback. |
+| `EnableDMA()` | Opt this port into `Host().Memory()` guest-memory access. |
+| `UseFilesystem()` | Set the device-level `filesystem: true` manifest declaration. |
+| `OnReset(reset)` | Register the required reset callback. |
+| `OnAttach(start)` | Start runtime work after descriptor validation; skipped during metadata generation. |
+| `OnClose(close)` | Release resources and stop/join workers, including after initialization failure. |
+| `Attach()` | Validate and seal declarations; return immediately. |
+
+Each port has one to six power-of-two BARs, between 4 KiB and 1 GiB each.
+Handlers receive little-endian values and offsets within their BAR. A nil read
+returns zero; a nil write ignores writes; at least one handler is required.
+Without `INTx`, the callback level remains deasserted. PCI identity and BAR
+geometry must depend only on the port, not on connectivity or mutable state.
+Declarations after `Attach`, duplicate reset/cleanup/start handlers, and returning
+without `Attach` are errors. Native C ABI remains version 2.
+
+## Runtime capabilities and workers
+
+`Host()` supplies DMA, `Peers()` supplies authorized messaging, and `VMD()`
+supplies logical-device services. Acquire DMA after `EnableDMA`; transfers are
+allowed only inside a live frontend callback. Metadata generation provides an
+inert DMA capability, empty peers, and no filesystem.
+
+Declare persistent files with `UseFilesystem`. The generated manifest opts in
+for the whole logical device if any port declares it. In `OnAttach`, acquire
+`VMD().FS()` and start workers that perform file I/O through that capability.
+Register `OnClose` first and join those workers there. `OnAttach` must return
+promptly; it must not perform blocking file operations itself. See
+[device filesystems](device-filesystem.md) for durability and lifetime rules.
+
+The runtime checks the complete PCI interface against the packaged descriptor
+before calling `OnAttach`. A mismatch or missing required filesystem fails
+initialization and runs cleanup. Metadata generation calls setup and cleanup for
+each port, but never calls `OnAttach`; cleanup must tolerate workers not started.
+No callback may perform unbounded work or block on peers.
+
+## Producer workflow
+
+The [simple device](../devices/simple/main.go) demonstrates the API. Generate
+metadata and compile the library from the same checkout and SDK:
+
+```sh
+go run ./devices/simple > /tmp/simple-device.json
+mv /tmp/simple-device.json devices/simple/device.json
+```
+
+The executable writes metadata; its shared-library build runs `init` and serves
+attachments. Consumers of OCI packages need no compiler. Release versions,
+platform support, libc requirements, and tested QEMU versions remain explicit
+[package metadata](device-packages.md).
+
+Rebuild native libraries with this SDK when deploying the updated vmd: private
+launch configuration now includes the expected PCI interface. Stack YAML and
+the public ABI 2 register callbacks are unchanged. Legacy ABI 1 is unsupported.
