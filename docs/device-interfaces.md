@@ -126,3 +126,10 @@ The optional `VMDeviceMSIXPending` symbol extends native ABI 2 and is required
 only when MSI-X is declared. Packages and frontends using this feature must be
 rebuilt with this SDK. Reset clears the frontend table and pending bits; model
 reset handlers must also clear their pending notifications.
+
+Frontend contributors can run `python3 internal/clients/qemu/native/check.py
+/path/to/qemu-9.2.4` after the native build script configures that release tree.
+These C tests execute the frontend functions with stubbed QEMU services, without
+launching a VM. They cover interrupt selection, notification bounds, disabled
+MSI-X, reset, and restoration of the DMA callback owner. They do not replace
+live guest delivery tests.

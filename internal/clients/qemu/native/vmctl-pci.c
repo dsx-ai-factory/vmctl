@@ -149,7 +149,9 @@ static void vmctl_reset(DeviceState *dev)
         vmctl_dma_owner = s;
         s->reset(s->handle);
         vmctl_dma_owner = previous;
-        pci_set_irq(&s->parent_obj, 0);
+        if (!s->no_intx) {
+            pci_set_irq(&s->parent_obj, 0);
+        }
         if (s->msix_initialized) {
             msix_reset(&s->parent_obj);
         }

@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""Compile frontend unit tests against a configured QEMU 9.2.4 release tree."""
+import json
+import pathlib
+import shlex
+import subprocess
+import sys
+import tempfile
+
+
+def main():
+    if len(sys.argv) != 2:
+        raise ValueError("usage: check.py QEMU-9.2.4-SOURCE")
+    source = pathlib.Path(sys.argv[1]).resolve()
+    if (source / "VERSION").read_text().strip() != "9.2.4":
+        raise ValueError("expected QEMU 9.2.4 release source")
+    build = source / "build-vmctl"
+    commands = json.loads((build / "compile_commands.json").read_text())
+    entry = next(c for c in commands if c["file"].endswith("/vmctl-pci.c"))
+    original = shlex.split(entry["command"])
+    flags = []
+    skip = False
+    for arg in original:
+        if skip:
+            skip = False
+            continue
+        if arg in ("-o", "-MQ", "-MF"):
+            skip = True
+        elif arg not in ("-c", "-MD") and not arg.endswith("/vmctl-pci.c"):
+            flags.append(arg)
+    flags += ["-ffunction-sections", "-fdata-sections", "-Wno-unused-function", "-Werror"]
+    libraries = shlex.split(subprocess.check_output(
+        ["pkg-config", "--libs", "glib-2.0"], text=True))
+    with tempfile.TemporaryDirectory(prefix="vmctl-frontend-tests-") as temporary:
+        for fixture in sorted((pathlib.Path(__file__).parent / "testdata").glob("*.c")):
+            binary = str(pathlib.Path(temporary) / fixture.stem)
+            subprocess.run(flags + [str(fixture.resolve()), "-Wl,--gc-sections", "-o", binary] + libraries,
+                           cwd=build, check=True)
+            subprocess.run([binary], check=True)
+            print(f"PASS {fixture.name}", flush=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, StopIteration, subprocess.CalledProcessError) as error:
+        print(f"native frontend test failed: {error}", file=sys.stderr)
+        sys.exit(1)
