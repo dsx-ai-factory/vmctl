@@ -165,6 +165,7 @@ send_receive "$LOCAL_STATE" membership-dpu "$LOCAL_STATE" membership-dpu 0 1 2 2
 send_receive "$LOCAL_STATE" membership-dpu "$LOCAL_STATE" membership-dpu 1 0 2 2
 vm_for "$LOCAL_STATE" stack up -f "$MEMBERSHIP_STACK"
 exercise_membership
+bash "$TEST_DIR/dma.sh"
 vm_for "$LOCAL_STATE" stack down --force -f "$MEMBERSHIP_STACK"
 echo 'THREE_PORT_MEMBERSHIP_PASSED'
 

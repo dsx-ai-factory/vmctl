@@ -6,6 +6,13 @@ package native
 
 /*
 #include <stdint.h>
+
+typedef uint32_t (*vm_device_dma_fn)(uintptr_t, uint64_t, void *, uint32_t, uint32_t);
+static uint32_t vm_device_dma_call(vm_device_dma_fn transfer, uintptr_t opaque,
+                                 uint64_t address, void *buffer, uint32_t length,
+                                 uint32_t write) {
+    return transfer(opaque, address, buffer, length, write);
+}
 */
 import "C"
 
@@ -14,7 +21,8 @@ import (
 	"runtime/cgo"
 	"unsafe"
 
-	"github.com/nvidia-dev/vmctl/internal/devicecore"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 
 //export VMDeviceABI
@@ -23,6 +31,24 @@ func VMDeviceABI() C.uint32_t { return 2 }
 //export VMDeviceOpen
 func VMDeviceOpen(path *C.char, message *C.char, capacity C.uint32_t) C.uint64_t {
 	instance, err := open(C.GoString(path))
+	return opened(instance, err, message, capacity)
+}
+
+// VMDeviceOpenDMA extends ABI 2 without changing the register callback ABI.
+// The frontend owns opaque and must reject transfers outside the originating
+// instance's dispatched callbacks, including calls from other threads.
+//
+//export VMDeviceOpenDMA
+func VMDeviceOpenDMA(path *C.char, transfer C.vm_device_dma_fn, opaque C.uintptr_t, message *C.char, capacity C.uint32_t) C.uint64_t {
+	var memory device.Memory
+	if transfer != nil {
+		memory = nativeDMA{transfer: transfer, opaque: opaque}
+	}
+	i, err := openDMA(C.GoString(path), memory)
+	return opened(i, err, message, capacity)
+}
+
+func opened(instance *deviceInstance, err error, message *C.char, capacity C.uint32_t) C.uint64_t {
 	if err != nil {
 		if capacity > 0 {
 			buffer := unsafe.Slice((*byte)(unsafe.Pointer(message)), int(capacity))
@@ -34,9 +60,39 @@ func VMDeviceOpen(path *C.char, message *C.char, capacity C.uint32_t) C.uint64_t
 	return C.uint64_t(cgo.NewHandle(instance))
 }
 
-func instance(handle C.uint64_t) *devicecore.Instance {
-	return cgo.Handle(handle).Value().(*devicecore.Instance)
+func instance(handle C.uint64_t) *deviceInstance {
+	return cgo.Handle(handle).Value().(*deviceInstance)
 }
+
+type nativeDMA struct {
+	transfer C.vm_device_dma_fn
+	opaque   C.uintptr_t
+}
+
+func (d nativeDMA) copy(address uint64, data []byte, write C.uint32_t) error {
+	length := uint64(len(data))
+	if length > device.MaxDMATransfer {
+		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device DMA transfer exceeds its size or address limit"}
+	}
+	size := uint32(length)
+	var buffer unsafe.Pointer
+	if len(data) != 0 {
+		buffer = unsafe.Pointer(&data[0])
+	}
+	// C borrows the byte buffer only for the synchronous call and never retains
+	// Go memory. Bound length here before narrowing it for the C ABI.
+	status := C.vm_device_dma_call(d.transfer, d.opaque, C.uint64_t(address), buffer, C.uint32_t(size), write)
+	if status == 2 {
+		return dmaError(ErrDMAUnavailable)
+	}
+	if status != 0 {
+		return dmaError(&DMAFault{Status: uint32(status)})
+	}
+	return nil
+}
+
+func (d nativeDMA) Read(address uint64, data []byte) error  { return d.copy(address, data, 0) }
+func (d nativeDMA) Write(address uint64, data []byte) error { return d.copy(address, data, 1) }
 
 //export VMDeviceRead
 func VMDeviceRead(handle C.uint64_t, bar C.uint32_t, offset C.uint64_t, size C.uint32_t) C.uint64_t {

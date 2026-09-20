@@ -19,6 +19,12 @@
 #define TYPE_VMCTL_PCI "vmctl-pci"
 OBJECT_DECLARE_SIMPLE_TYPE(VMCTLPCI, VMCTL_PCI)
 
+typedef uint32_t (*VMCTLDMATransfer)(uintptr_t, uint64_t, void *, uint32_t, uint32_t);
+
+/* A Go worker must never enter QEMU's memory subsystem. Track the dispatched
+ * instance per OS thread, preserving the owner across nested callbacks. */
+static __thread VMCTLPCI *vmctl_dma_owner;
+
 typedef struct VMCTLBar {
     MemoryRegion region;
     VMCTLPCI *device;
@@ -36,9 +42,11 @@ struct VMCTLPCI {
     uint16_t class_id;
     uint8_t revision;
     uint64_t bar_sizes[6];
+    bool dma;
     uint64_t handle;
     uint32_t (*abi)(void);
     uint64_t (*open)(char *, char *, uint32_t);
+    uint64_t (*open_dma)(char *, VMCTLDMATransfer, uintptr_t, char *, uint32_t);
     uint64_t (*read)(uint64_t, uint32_t, uint64_t, uint32_t);
     void (*write)(uint64_t, uint32_t, uint64_t, uint64_t, uint32_t);
     void (*reset)(uint64_t);
@@ -46,12 +54,40 @@ struct VMCTLPCI {
     void (*close)(uint64_t);
 };
 
+static uint32_t vmctl_dma(uintptr_t opaque, uint64_t address, void *buffer,
+                          uint32_t length, uint32_t write)
+{
+    VMCTLPCI *s = (VMCTLPCI *)opaque;
+    /* Check the thread-local owner before dereferencing the retained opaque. */
+    if (vmctl_dma_owner != s || !s->dma || !s->handle) {
+        return 2;
+    }
+    if (length > (1U << 20) || write > 1 ||
+        (length && (!buffer || address > UINT64_MAX - (length - 1)))) {
+        return 1;
+    }
+    if (!length) {
+        return 0;
+    }
+    /* Restrict this capability to memory: a guest-supplied address must not
+     * recursively dispatch MMIO into this or another device model. */
+    MemTxAttrs attrs = MEMTXATTRS_UNSPECIFIED;
+    attrs.memory = 1;
+    MemTxResult result = pci_dma_rw(&s->parent_obj, address, buffer, length,
+        write ? DMA_DIRECTION_FROM_DEVICE : DMA_DIRECTION_TO_DEVICE, attrs);
+    /* Keep MemTxResult flags while reserving 1/2 for contract failures. */
+    return (uint32_t)result << 2;
+}
+
 static uint64_t vmctl_read(void *opaque, hwaddr offset, unsigned size)
 {
     VMCTLBar *bar = opaque;
     VMCTLPCI *s = bar->device;
+    VMCTLPCI *previous = vmctl_dma_owner;
+    vmctl_dma_owner = s;
     uint64_t result = s->read(s->handle, bar->index, offset, size);
     pci_set_irq(&s->parent_obj, s->irq(s->handle) != 0);
+    vmctl_dma_owner = previous;
     return result;
 }
 
@@ -60,8 +96,11 @@ static void vmctl_write(void *opaque, hwaddr offset, uint64_t value,
 {
     VMCTLBar *bar = opaque;
     VMCTLPCI *s = bar->device;
+    VMCTLPCI *previous = vmctl_dma_owner;
+    vmctl_dma_owner = s;
     s->write(s->handle, bar->index, offset, value, size);
     pci_set_irq(&s->parent_obj, s->irq(s->handle) != 0);
+    vmctl_dma_owner = previous;
 }
 
 static const MemoryRegionOps vmctl_ops = {
@@ -75,8 +114,11 @@ static const MemoryRegionOps vmctl_ops = {
 static void vmctl_poll(void *opaque)
 {
     VMCTLPCI *s = opaque;
+    VMCTLPCI *previous = vmctl_dma_owner;
+    vmctl_dma_owner = s;
     /* Go never calls QEMU from a Go-created thread. */
     pci_set_irq(&s->parent_obj, s->irq(s->handle) != 0);
+    vmctl_dma_owner = previous;
     timer_mod(s->timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 1);
 }
 
@@ -84,7 +126,10 @@ static void vmctl_reset(DeviceState *dev)
 {
     VMCTLPCI *s = VMCTL_PCI(dev);
     if (s->handle) {
+        VMCTLPCI *previous = vmctl_dma_owner;
+        vmctl_dma_owner = s;
         s->reset(s->handle);
+        vmctl_dma_owner = previous;
         pci_set_irq(&s->parent_obj, 0);
     }
 }
@@ -131,13 +176,18 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
         return;
     }
     LOAD("VMDeviceOpen", open);
+    if (s->dma) {
+        LOAD("VMDeviceOpenDMA", open_dma);
+    }
     LOAD("VMDeviceRead", read);
     LOAD("VMDeviceWrite", write);
     LOAD("VMDeviceReset", reset);
     LOAD("VMDeviceIRQ", irq);
     LOAD("VMDeviceClose", close);
 #undef LOAD
-    s->handle = s->open(s->config, message, sizeof(message));
+    s->handle = s->dma ?
+        s->open_dma(s->config, vmctl_dma, (uintptr_t)s, message, sizeof(message)) :
+        s->open(s->config, message, sizeof(message));
     if (!s->handle) {
         error_setg(errp, "initialize vmctl device: %s", message);
         return;
@@ -174,6 +224,7 @@ static void vmctl_exit(PCIDevice *pdev)
 static Property vmctl_properties[] = {
     DEFINE_PROP_STRING("library", VMCTLPCI, library),
     DEFINE_PROP_STRING("config", VMCTLPCI, config),
+    DEFINE_PROP_BOOL("dma", VMCTLPCI, dma, false),
     DEFINE_PROP_UINT16("vendor-id", VMCTLPCI, vendor_id, 0),
     DEFINE_PROP_UINT16("device-id", VMCTLPCI, device_id, 0),
     DEFINE_PROP_UINT16("class-id", VMCTLPCI, class_id, 0),

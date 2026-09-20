@@ -15,7 +15,7 @@ import (
 
 func TestDescriptorHasIndependentPortInterfaces(t *testing.T) {
 	const manifest = `{"abi":2,"name":"split","ports":{
-		"client":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":512,"revision":1},"bars":[4096]},
+		"client":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":512,"revision":1},"bars":[4096],"dma":true},
 		"server":{"pci":{"vendor_id":4660,"device_id":4593,"class_id":2176,"revision":2},"bars":[8192,4096]}
 	}}`
 	var descriptor domain.DeviceDescriptor
@@ -83,7 +83,7 @@ func TestInvalidPortDiagnosticIsDeterministic(t *testing.T) {
 }
 
 func TestReleaseRequiresMatchingPortInterfaces(t *testing.T) {
-	for _, field := range []string{"vendor", "device", "class", "revision", "size", "count", "port", "filesystem"} {
+	for _, field := range []string{"vendor", "device", "class", "revision", "size", "count", "port", "filesystem", "dma"} {
 		t.Run(field, func(t *testing.T) {
 			a, b := fixture(t).Metadata, fixture(t).Metadata
 			b.Platform.Architecture, b.Platform.Variant = "arm64", "v8"
@@ -94,6 +94,8 @@ func TestReleaseRequiresMatchingPortInterfaces(t *testing.T) {
 			switch field {
 			case "filesystem":
 				b.Device.Filesystem = true
+			case "dma":
+				p.DMA = true
 			case "vendor":
 				p.PCI.VendorID++
 			case "device":

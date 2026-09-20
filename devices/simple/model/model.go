@@ -21,7 +21,7 @@ type Model struct {
 	queued  uint64
 }
 
-func New(_ string, peers device.Peers, _ device.VMD) (device.Model, error) {
+func New(_ string, _ device.Host, peers device.Peers, _ device.VMD) (device.Model, error) {
 	if peers == nil {
 		return nil, fmt.Errorf("simple device requires a peer interface")
 	}

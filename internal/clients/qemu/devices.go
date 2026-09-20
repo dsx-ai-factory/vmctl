@@ -73,6 +73,9 @@ func nativeDeviceArguments(request StartRequest, runtime Runtime, isa, machine s
 		for bar, size := range d.Interface.BARs {
 			frontend += fmt.Sprintf(",bar%d-size=%d", bar, size)
 		}
+		if d.Interface.DMA {
+			frontend += ",dma=on"
+		}
 		args = append(args, "-device", fmt.Sprintf("pcie-root-port,id=vm-native-port%s,chassis=%d,slot=%d,bus=pcie.0,addr=0x%x", suffix, 33+i, 18+i, slots[i]), "-device", frontend)
 	}
 	return args, nil

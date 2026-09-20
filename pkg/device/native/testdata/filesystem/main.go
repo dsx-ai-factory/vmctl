@@ -58,7 +58,7 @@ func (m *model) run(files device.FileSystem) (returnErr error) {
 	return nil
 }
 
-func factory(_ string, _ device.Peers, vmd device.VMD) (device.Model, error) {
+func factory(_ string, _ device.Host, _ device.Peers, vmd device.VMD) (device.Model, error) {
 	files, err := vmd.FS()
 	if err != nil {
 		return nil, err

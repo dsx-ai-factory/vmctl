@@ -95,3 +95,16 @@ func TestNativeDeviceEmitsEveryBAR(t *testing.T) {
 		t.Fatal("invalid layout reached QEMU")
 	}
 }
+
+func TestNativeDMARequiresPortOptIn(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		p := device.PCIInterface{PCI: device.PCIIdentity{VendorID: 1, DeviceID: 2}, BARs: []uint64{4096}, DMA: enabled}
+		args, err := nativeDeviceArguments(StartRequest{Devices: []NativeDevice{{Library: "/devices/model.so", Interface: p}}}, Runtime{PIDFile: "/run/vm/qemu.pid"}, "aarch64", "virt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(strings.Join(args, " "), ",dma=on") != enabled {
+			t.Fatalf("DMA opt-in lost: enabled=%v arguments=%v", enabled, args)
+		}
+	}
+}

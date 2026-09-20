@@ -40,7 +40,7 @@ func (s services) FS() (device.FileSystem, error) {
 	return s.filesystem.FS()
 }
 
-func Open(path string, factory device.Factory) (_ *Instance, returnErr error) {
+func Open(path string, factory func(string, device.Peers, device.VMD) (device.Model, error)) (_ *Instance, returnErr error) {
 	defer func() {
 		if returnErr != nil && diagnostic.Primary(returnErr) == nil {
 			returnErr = &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "native device cannot initialize", Cause: returnErr}

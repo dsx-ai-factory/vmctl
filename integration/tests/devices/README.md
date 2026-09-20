@@ -17,6 +17,7 @@ three-port fixture wrapping the same doorbell model. It checks:
 - Continued delivery on one pair while the other peer VM is stopped, followed by reconnection.
 - Stop/start with stable device identities and renewed interrupt delivery.
 - Removal of private launch configuration after each device realizes.
+- Guest-memory DMA on the host and DPU clients, with bus-master permissions, fault handling and a non-DMA server attachment.
 - Stack cleanup, including partially completed setup or validation.
 
 `check.c` is a test-only guest probe. Linux's existing `uio_pci_generic` driver
@@ -24,7 +25,14 @@ reports actual INTx delivery through `/dev/uio*`; the probe acknowledges the
 device through its doorbell BAR and unmasks INTx through PCI configuration space. See the
 [kernel UIO documentation](https://www.kernel.org/doc/html/latest/driver-api/uio-howto.html#generic-pci-uio-driver).
 The guest setup installs the matching kernel modules package if UIO is missing.
-There is no custom guest driver, network client or runtime library.
+The DMA phase builds `dma-check.c` as a test-only kernel module inside each
+disposable guest, installing matching kernel headers and build tools. It
+allocates coherent buffers through Linux's DMA API and tests copies from 1 byte
+through 1 MiB, unaligned lengths, destination bounds, bus-master disable/enable,
+invalid addresses, overflow, oversized requests and MMIO rejection. Faults must
+leave the valid destination unchanged and allow a subsequent valid copy. The
+module is unloaded on success and failure. There is no guest network client or
+runtime library.
 
 Run on a prepared x86_64 or aarch64 KVM test host with the native QEMU frontend in the
 daemon's PATH, Go, a C compiler with static libc, and the usual acceptance root
@@ -67,6 +75,11 @@ the last eight bytes. Doorbells use BAR0, BAR1, and BAR5 respectively, so the
 interrupt rounds exercise indexed callbacks beyond BAR0. The probe observes
 connected-peer count before sending a broadcast, and uses separate readiness
 markers for the two receivers in the DPU guest.
+
+After the membership checks, `dma.sh` runs against the same two VMs. The host
+and DPU client ports declare DMA; the server port omits it. All three attachments
+must pass before teardown. This tests the normal PCI DMA address space without
+a guest IOMMU; it does not prove IOMMU isolation.
 
 This case does not prove physical cross-host routing or maximum-capacity PCI
 enumeration. The simple model unit tests cover broadcasts to several peers; core
