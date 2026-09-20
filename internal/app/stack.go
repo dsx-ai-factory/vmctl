@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -637,7 +636,7 @@ func (s stackApplication) prepareDevices(ctx context.Context, config vmstack.Con
 	for _, machine := range vmstack.SortedKeys(config.VMs) {
 		for _, binding := range vmstack.SortedKeys(config.VMs[machine].Devices) {
 			a := config.VMs[machine].Devices[binding]
-			if !slices.Contains(result[a.Source].Descriptor.Ports, a.Port) {
+			if _, declared := result[a.Source].Descriptor.Ports[a.Port]; !declared {
 				return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device binding references an unknown port", Fields: []diagnostic.Field{{Label: "VM", Value: machine}, {Label: "device", Value: a.Source}, {Label: "port", Value: a.Port}}, Hint: "use a port declared by the device image"}
 			}
 		}

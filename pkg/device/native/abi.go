@@ -18,7 +18,7 @@ import (
 )
 
 //export VMDeviceABI
-func VMDeviceABI() C.uint32_t { return 1 }
+func VMDeviceABI() C.uint32_t { return 2 }
 
 //export VMDeviceOpen
 func VMDeviceOpen(path *C.char, message *C.char, capacity C.uint32_t) C.uint64_t {
@@ -39,13 +39,13 @@ func instance(handle C.uint64_t) *devicecore.Instance {
 }
 
 //export VMDeviceRead
-func VMDeviceRead(handle C.uint64_t, offset C.uint64_t, size C.uint32_t) C.uint64_t {
-	return C.uint64_t(instance(handle).Read(uint64(offset), uint32(size)))
+func VMDeviceRead(handle C.uint64_t, bar C.uint32_t, offset C.uint64_t, size C.uint32_t) C.uint64_t {
+	return C.uint64_t(instance(handle).Read(uint32(bar), uint64(offset), uint32(size)))
 }
 
 //export VMDeviceWrite
-func VMDeviceWrite(handle C.uint64_t, offset, value C.uint64_t, size C.uint32_t) {
-	instance(handle).Write(uint64(offset), uint64(value), uint32(size))
+func VMDeviceWrite(handle C.uint64_t, bar C.uint32_t, offset, value C.uint64_t, size C.uint32_t) {
+	instance(handle).Write(uint32(bar), uint64(offset), uint64(value), uint32(size))
 }
 
 //export VMDeviceReset

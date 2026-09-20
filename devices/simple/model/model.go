@@ -42,8 +42,8 @@ func (m *Model) poll() {
 	}
 }
 
-func (m *Model) Read(offset uint64, size uint32) uint64 {
-	if size != 8 {
+func (m *Model) Read(bar uint32, offset uint64, size uint32) uint64 {
+	if bar != 0 || size != 8 {
 		return 0
 	}
 	switch offset {
@@ -59,8 +59,8 @@ func (m *Model) Read(offset uint64, size uint32) uint64 {
 	return 0
 }
 
-func (m *Model) Write(offset, _ uint64, size uint32) {
-	if offset != Send || size != 8 {
+func (m *Model) Write(bar uint32, offset, _ uint64, size uint32) {
+	if bar != 0 || offset != Send || size != 8 {
 		return
 	}
 	m.queued = 0

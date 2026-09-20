@@ -9,12 +9,13 @@ import (
 	"testing"
 
 	"github.com/nvidia-dev/vmctl/internal/deviceartifact"
+	"github.com/nvidia-dev/vmctl/internal/deviceartifact/devicetest"
 )
 
 func TestDevicePortMembership(t *testing.T) {
-	for _, ports := range [][]string{{"left", "right"}, {"host", "dpu", "server"}} {
+	for _, ports := range [][]string{{"left", "right"}, {"dpu", "host", "server"}} {
 		b := fixture(t)
-		b.Metadata.Device.Ports = ports
+		b.Metadata.Device.Ports = devicetest.Ports(ports...)
 		encoded, err := deviceartifact.Encode(b.Metadata)
 		if err != nil {
 			t.Fatal(err)
@@ -23,17 +24,17 @@ func TestDevicePortMembership(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !reflect.DeepEqual(decoded.Device.Ports, ports) {
+		if !reflect.DeepEqual(decoded.Device.PortNames(), ports) {
 			t.Fatal("package changed declared ports")
 		}
 	}
 }
 
 func TestInvalidDevicePorts(t *testing.T) {
-	for _, ports := range [][]string{nil, {"one"}, {"a", "b", "c", "d"}, {"same", "same"}, {"a", "b", "a"}, {"a", "a", "b"}, {"a", "b", "b"}, {"a", "b", ""}, {"a", "b", "../bad"}, {"a", "b", strings.Repeat("x", 65)}} {
+	for _, ports := range [][]string{nil, {"one"}, {"a", "b", "c", "d"}, {"a", "b", ""}, {"a", "b", "../bad"}, {"a", "b", strings.Repeat("x", 65)}} {
 		b := fixture(t)
-		b.Metadata.Device.Ports = ports
-		want := "device manifest requires ABI 1, two or three distinct ports, PCI IDs and a power-of-two BAR size"
+		b.Metadata.Device.Ports = devicetest.Ports(ports...)
+		want := "device manifest requires ABI 2 and two or three named PCI ports"
 		if err := b.Metadata.Validate(); err == nil || err.Error() != want {
 			t.Fatalf("ports=%q: %v; want %s", ports, err, want)
 		}

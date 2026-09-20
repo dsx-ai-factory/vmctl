@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/deviceartifact/devicetest"
 	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
@@ -18,7 +19,7 @@ import (
 func teardownDevice(t *testing.T, s *Store) domain.VirtualDevice {
 	t.Helper()
 	d := domain.VirtualDevice{ID: "device-id", Name: "lab/device", Stack: "lab", Build: "/source", Library: "/device.so",
-		Descriptor: domain.DeviceDescriptor{ABI: 1, Name: "simple", Ports: []string{"left", "right"}, VendorID: 4660, DeviceID: 4592, BARSize: 4096},
+		Descriptor: domain.DeviceDescriptor{ABI: 2, Name: "simple", Ports: devicetest.Ports("left", "right")},
 		Ports:      []domain.DevicePort{{Name: "left", BindingID: "left-id", Policy: transport.Config{Version: 1, BindingID: "left-id", Port: "left"}}}}
 	if err := s.AddDevice(t.Context(), d); err != nil {
 		t.Fatal(err)
@@ -206,7 +207,7 @@ func TestDeviceDeletionRacesAttachmentAcrossStores(t *testing.T) {
 func TestDeviceMigrationPreservesExistingIdentity(t *testing.T) {
 	dir := t.TempDir()
 	db := openStoreAtMigrationVersion(t, dir, 41)
-	if _, err := db.ExecContext(t.Context(), `INSERT INTO virtual_devices(id,name,stack,build,library,descriptor) VALUES('old','lab/old','lab','/source','/device.so','{"abi":1,"name":"simple"}')`); err != nil {
+	if _, err := db.ExecContext(t.Context(), `INSERT INTO virtual_devices(id,name,stack,build,library,descriptor) VALUES('old','lab/old','lab','/source','/device.so','{"abi":2,"name":"simple"}')`); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {

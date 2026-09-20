@@ -11,12 +11,28 @@ import (
 	"github.com/nvidia-dev/vmctl/pkg/device/native"
 )
 
-type model struct{ value uint64 }
+type model struct{ values [6]uint64 }
 
-func (m *model) Read(_ uint64, _ uint32) uint64  { return m.value }
-func (m *model) Write(_, value uint64, _ uint32) { m.value = value }
-func (m *model) Reset()                          { m.value = 0 }
-func (m *model) IRQ() bool                       { return m.value != 0 }
+func (m *model) Read(bar uint32, _ uint64, _ uint32) uint64 {
+	if bar >= uint32(len(m.values)) {
+		return 0
+	}
+	return m.values[bar]
+}
+func (m *model) Write(bar uint32, _, value uint64, _ uint32) {
+	if bar < uint32(len(m.values)) {
+		m.values[bar] = value
+	}
+}
+func (m *model) Reset() { m.values = [6]uint64{} }
+func (m *model) IRQ() bool {
+	for _, value := range m.values {
+		if value != 0 {
+			return true
+		}
+	}
+	return false
+}
 
 func factory(port string, peers device.Peers) (device.Model, error) {
 	if port != "test" || len(peers.List()) != 0 {

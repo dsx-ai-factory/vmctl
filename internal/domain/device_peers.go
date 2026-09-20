@@ -29,7 +29,8 @@ func (d *VirtualDevice) HydrateLocalPeers() error {
 	names, bindings := make(map[string]bool), make(map[string]bool)
 	for _, p := range d.Ports {
 		c := p.Policy
-		if p.Name == "" || !slices.Contains(d.Descriptor.Ports, p.Name) || names[p.Name] || p.BindingID == "" || bindings[p.BindingID] ||
+		_, declared := d.Descriptor.Ports[p.Name]
+		if p.Name == "" || !declared || names[p.Name] || p.BindingID == "" || bindings[p.BindingID] ||
 			c.Port != p.Name || c.BindingID != p.BindingID || c.PeerID != "" || len(c.PeerCertificate) != 0 || c.Network != "" || c.Address != "" || c.Server || p.Offer != "" {
 			return invalid(nil)
 		}

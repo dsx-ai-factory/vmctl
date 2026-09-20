@@ -5,7 +5,6 @@ package stack
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/nvidia-dev/vmctl/internal/device"
@@ -69,7 +68,8 @@ func (c Config) validateDevices() error {
 				return fmt.Errorf("VM %q references unknown device %q", name, attachment.Source)
 			}
 			d, local := descriptors[attachment.Source]
-			if !device.ValidName(attachment.Port) || (local && !slices.Contains(d.Ports, attachment.Port)) {
+			_, declared := d.Ports[attachment.Port]
+			if !device.ValidName(attachment.Port) || (local && !declared) {
 				return fmt.Errorf("VM %q device %q references unknown port %q", name, attachment.Source, attachment.Port)
 			}
 			key := attachment.Source + ":" + attachment.Port

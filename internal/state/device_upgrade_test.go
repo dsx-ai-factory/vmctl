@@ -40,7 +40,7 @@ VALUES (?,'/images/base.raw','raw','x86_64','',2,1024,0,'vm',4096,?,1,5,4096)`, 
 	if len(images) != 1 || images[0].IdentityVersion != 5 || images[0].Hash != hash || images[0].ContentDigest != digest {
 		t.Fatalf("device migrations changed existing image: %#v", images)
 	}
-	d := domain.VirtualDevice{ID: "device", Name: "lab/simple", Stack: "lab", Image: "nvcr.io/acme/simple:1.0.0", ImageDigest: "sha256:" + strings.Repeat("c", 64), Library: "/cache/device.so", Descriptor: domain.DeviceDescriptor{ABI: 1, Name: "simple"}}
+	d := domain.VirtualDevice{ID: "device", Name: "lab/simple", Stack: "lab", Image: "nvcr.io/acme/simple:1.0.0", ImageDigest: "sha256:" + strings.Repeat("c", 64), Library: "/cache/device.so", Descriptor: domain.DeviceDescriptor{ABI: 2, Name: "simple"}}
 	if err := store.AddDevice(t.Context(), d); err != nil {
 		t.Fatal(err)
 	}

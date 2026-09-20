@@ -3,20 +3,26 @@
 
 package domain
 
-import "github.com/nvidia-dev/vmctl/internal/devicecore/transport"
+import (
+	"maps"
+	"slices"
+
+	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
+	"github.com/nvidia-dev/vmctl/pkg/device"
+)
 
 // MaximumNativeDeviceAttachments bounds the supported native PCI placement
 // window, slots 0x12 through 0x1e. Direct NICs can reduce the available capacity.
 const MaximumNativeDeviceAttachments = 13
 
 type DeviceDescriptor struct {
-	ABI      int      `json:"abi"`
-	Name     string   `json:"name"`
-	Ports    []string `json:"ports"`
-	VendorID uint16   `json:"vendor_id"`
-	DeviceID uint16   `json:"device_id"`
-	BARSize  uint64   `json:"bar_size"`
+	ABI   int                            `json:"abi"`
+	Name  string                         `json:"name"`
+	Ports map[string]device.PCIInterface `json:"ports"`
 }
+
+// PortNames returns a stable order for provisioning and diagnostics.
+func (d DeviceDescriptor) PortNames() []string { return slices.Sorted(maps.Keys(d.Ports)) }
 
 type VirtualDevice struct {
 	Phase       string           `json:"phase"`

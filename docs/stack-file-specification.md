@@ -313,7 +313,8 @@ ASCII letters, digits, `_`, `.`, or `-`, starting with a letter or digit.
 
 `vms.<machine>.devices.<binding>` contains required string fields `source` and
 `port`. `source` must name a top-level declaration; `port` must name one of that
-device manifest's two or three distinct ports. A port may be bound once across
+ABI 2 device manifest's two or three named PCI interfaces. The selected port
+determines the attachment's PCI identity and BAR layout. A port may be bound once across
 the stack. The prototype accepts up to 13 attachments per x86_64 q35 or aarch64 virt VM.
 Attachments are placed in binding-name order, each on its own PCI root port in
 slots `0x12` through `0x1e`. Direct NICs and egress reserve any overlapping slots;

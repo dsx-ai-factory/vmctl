@@ -12,17 +12,17 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nvidia-dev/vmctl/internal/deviceartifact"
 	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/pkg/device"
 	"golang.org/x/sys/unix"
 )
 
 type NativeDevice struct {
 	Library       string
-	VendorID      uint16
-	DeviceID      uint16
-	BARSize       uint64
+	Interface     device.PCIInterface
 	Configuration transport.Configuration
 }
 
@@ -52,8 +52,11 @@ func nativeDeviceArguments(request StartRequest, runtime Runtime, isa, machine s
 	}
 	var args []string
 	for i, d := range request.Devices {
-		if !filepath.IsAbs(d.Library) || d.BARSize < 4096 || d.BARSize > 1<<30 || d.BARSize&(d.BARSize-1) != 0 || d.VendorID == 0 || d.DeviceID == 0 {
+		if !filepath.IsAbs(d.Library) {
 			return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "native PCI device configuration is invalid"}
+		}
+		if err := deviceartifact.ValidatePCIInterface(d.Interface); err != nil {
+			return nil, err
 		}
 		// QEMU's key/value parser escapes a literal comma by doubling it.
 		escape := func(s string) string { return strings.ReplaceAll(s, ",", ",,") }
@@ -62,8 +65,12 @@ func nativeDeviceArguments(request StartRequest, runtime Runtime, isa, machine s
 		if i != 0 {
 			suffix = "-" + strconv.Itoa(i)
 		}
-		args = append(args, "-device", fmt.Sprintf("pcie-root-port,id=vm-native-port%s,chassis=%d,slot=%d,bus=pcie.0,addr=0x%x", suffix, 33+i, 18+i, slots[i]),
-			"-device", fmt.Sprintf("vmctl-pci,id=vm-native-device%s,bus=vm-native-port%s,addr=0,library=%s,config=%s,vendor-id=%d,device-id=%d,bar-size=%d", suffix, suffix, escape(d.Library), escape(config), d.VendorID, d.DeviceID, d.BARSize))
+		pci := d.Interface.PCI
+		frontend := fmt.Sprintf("vmctl-pci,id=vm-native-device%s,bus=vm-native-port%s,addr=0,library=%s,config=%s,vendor-id=%d,device-id=%d,class-id=%d,revision=%d", suffix, suffix, escape(d.Library), escape(config), pci.VendorID, pci.DeviceID, pci.ClassID, pci.Revision)
+		for bar, size := range d.Interface.BARs {
+			frontend += fmt.Sprintf(",bar%d-size=%d", bar, size)
+		}
+		args = append(args, "-device", fmt.Sprintf("pcie-root-port,id=vm-native-port%s,chassis=%d,slot=%d,bus=pcie.0,addr=0x%x", suffix, 33+i, 18+i, slots[i]), "-device", frontend)
 	}
 	return args, nil
 }

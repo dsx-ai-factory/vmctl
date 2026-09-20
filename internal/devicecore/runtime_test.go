@@ -15,10 +15,10 @@ import (
 
 type testModel struct{}
 
-func (*testModel) Read(uint64, uint32) uint64   { return 0 }
-func (*testModel) Write(uint64, uint64, uint32) {}
-func (*testModel) Reset()                       {}
-func (*testModel) IRQ() bool                    { return false }
+func (*testModel) Read(uint32, uint64, uint32) uint64   { return 0 }
+func (*testModel) Write(uint32, uint64, uint64, uint32) {}
+func (*testModel) Reset()                               {}
+func (*testModel) IRQ() bool                            { return false }
 
 func TestRuntimeSuppliesLogicalMembershipAndPreservesFactoryErrors(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "launch.json")

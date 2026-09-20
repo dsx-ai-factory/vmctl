@@ -27,7 +27,7 @@ func TestThreePortStackBuildAndImageBindings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b.Metadata.Device.Ports = []string{"host", "dpu", "server"}
+	b.Metadata.Device.Ports = devicetest.Ports("host", "dpu", "server")
 	b.Config, err = deviceartifact.Encode(b.Metadata)
 	if err != nil {
 		t.Fatal(err)

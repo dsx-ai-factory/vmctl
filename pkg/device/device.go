@@ -47,12 +47,30 @@ type Peers interface {
 	TryReceive() (Message, bool)
 }
 
-// Model runs on QEMU's main thread. Read and Write describe little-endian BAR0
-// accesses. IRQ is a level, sampled on that same thread. No method may block on
-// its peers. Transport, authentication and reconnection belong to the framework.
+// PCIIdentity describes the identity exposed by one attachment. ClassID contains
+// the PCI base class and subclass; the programming interface is zero.
+type PCIIdentity struct {
+	VendorID uint16 `json:"vendor_id"`
+	DeviceID uint16 `json:"device_id"`
+	ClassID  uint16 `json:"class_id"`
+	Revision uint8  `json:"revision"`
+}
+
+// PCIInterface declares one port's PCI identity and contiguous 32-bit memory
+// BARs. Each entry gives the size of that BAR, starting with BAR0. Interfaces
+// have one level INTx interrupt. The model owns register behavior, not placement.
+type PCIInterface struct {
+	PCI  PCIIdentity `json:"pci"`
+	BARs []uint64    `json:"bars"`
+}
+
+// Model runs on QEMU's main thread. Read and Write describe little-endian
+// accesses within the selected BAR. IRQ is a level, sampled on that same thread.
+// No method may block on its peers. Transport, authentication and reconnection
+// belong to the framework.
 type Model interface {
-	Read(offset uint64, size uint32) uint64
-	Write(offset, value uint64, size uint32)
+	Read(bar uint32, offset uint64, size uint32) uint64
+	Write(bar uint32, offset, value uint64, size uint32)
 	Reset()
 	IRQ() bool
 }

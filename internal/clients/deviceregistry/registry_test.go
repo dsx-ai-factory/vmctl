@@ -54,7 +54,7 @@ func TestMultiPlatformRoundTripAndRemoteList(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !bytes.Equal(got.Library, want.Library) || got.Metadata.Platform != want.Metadata.Platform || got.Metadata.Runtime.Frontend != "vmctl-pci-v1" {
+		if !bytes.Equal(got.Library, want.Library) || got.Metadata.Platform != want.Metadata.Platform || got.Metadata.Runtime.Frontend != "vmctl-pci-v2" {
 			t.Fatal("package changed during round trip")
 		}
 		if _, err := deviceartifact.ValidateCached(got.Config, got.Manifest, got.Library, got.Digest); err != nil {

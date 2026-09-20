@@ -8,16 +8,18 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 
 func TestNativeDeviceUsesPCIAndPrivateLaunchFile(t *testing.T) {
-	r := StartRequest{Architecture: "x86_64", CPUs: 1, MemoryMiB: 512, Devices: []NativeDevice{{Library: "/devices/a,b.so", VendorID: 5555, DeviceID: 49875, BARSize: 1 << 20}}}
+	r := StartRequest{Architecture: "x86_64", CPUs: 1, MemoryMiB: 512, Devices: []NativeDevice{{Library: "/devices/a,b.so", Interface: device.PCIInterface{PCI: device.PCIIdentity{VendorID: 5555, DeviceID: 49875, ClassID: 2176, Revision: 255}, BARs: []uint64{1 << 20}}}}}
 	_, args, err := commandForHost(r, Runtime{PIDFile: "/run/vm/one/qemu.pid"}, "amd64")
 	if err != nil {
 		t.Fatal(err)
 	}
 	joined := strings.Join(args, " ")
-	for _, want := range []string{"pcie-root-port,id=vm-native-port", "vmctl-pci,id=vm-native-device", "library=/devices/a,,b.so", "config=/run/vm/one/device-0.json", "vendor-id=5555,device-id=49875,bar-size=1048576"} {
+	for _, want := range []string{"pcie-root-port,id=vm-native-port", "vmctl-pci,id=vm-native-device", "library=/devices/a,,b.so", "config=/run/vm/one/device-0.json", "vendor-id=5555,device-id=49875,class-id=2176,revision=255,bar0-size=1048576"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing %s", want)
 		}
@@ -75,5 +77,21 @@ func TestNativeDeviceRejectsUnsupportedGuest(t *testing.T) {
 	want := "native PCI devices require x86_64 q35 or aarch64 virt guests"
 	if err == nil || err.Error() != want {
 		t.Fatalf("error=%v", err)
+	}
+}
+
+func TestNativeDeviceEmitsEveryBAR(t *testing.T) {
+	p := device.PCIInterface{PCI: device.PCIIdentity{VendorID: 4660, DeviceID: 4593, ClassID: 512, Revision: 2}, BARs: []uint64{4096, 8192, 16384, 32768, 65536, 131072}}
+	args, err := nativeDeviceArguments(StartRequest{Devices: []NativeDevice{{Library: "/devices/model.so", Interface: p}}}, Runtime{PIDFile: "/run/vm/qemu.pid"}, "aarch64", "virt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "vendor-id=4660,device-id=4593,class-id=512,revision=2,bar0-size=4096,bar1-size=8192,bar2-size=16384,bar3-size=32768,bar4-size=65536,bar5-size=131072"
+	if !strings.Contains(strings.Join(args, " "), want) {
+		t.Fatalf("arguments lost an interface field: %v", args)
+	}
+	p.BARs[1] = 0
+	if _, err := nativeDeviceArguments(StartRequest{Devices: []NativeDevice{{Library: "/devices/model.so", Interface: p}}}, Runtime{}, "aarch64", "virt"); err == nil {
+		t.Fatal("invalid layout reached QEMU")
 	}
 }

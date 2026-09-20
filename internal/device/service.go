@@ -109,7 +109,7 @@ func preparePorts(d *domain.VirtualDevice) error {
 		return failure("device requires two or three ports", nil)
 	}
 	configs := make([]transport.Config, len(d.Descriptor.Ports))
-	for i, port := range d.Descriptor.Ports {
+	for i, port := range d.Descriptor.PortNames() {
 		config, err := identity(port)
 		if err != nil {
 			return err

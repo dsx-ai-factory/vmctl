@@ -71,20 +71,26 @@ SHA-256 and byte count):
   "version": "1.0.0",
   "platform": {"os": "linux", "architecture": "amd64", "variant": "v1"},
   "runtime": {
-    "native_abi": 1,
-    "frontend": "vmctl-pci-v1",
+    "native_abi": 2,
+    "frontend": "vmctl-pci-v2",
     "qemu_versions": ["9.2.4"]
   },
   "libc": {"name": "glibc", "minimum_version": "2.35"},
   "guest_architectures": ["x86_64"],
   "guest_machines": ["q35"],
   "device": {
-    "abi": 1,
+    "abi": 2,
     "name": "simple",
-    "ports": ["left", "right"],
-    "vendor_id": 4660,
-    "device_id": 4592,
-    "bar_size": 4096
+    "ports": {
+      "left": {
+        "pci": {"vendor_id": 4660, "device_id": 4592, "class_id": 2176, "revision": 255},
+        "bars": [4096]
+      },
+      "right": {
+        "pci": {"vendor_id": 4660, "device_id": 4592, "class_id": 2176, "revision": 255},
+        "bars": [4096]
+      }
+    }
   },
   "library": {"digest": "sha256:<compiled-library-sha256>", "size": 123456}
 }
@@ -100,10 +106,12 @@ guest against the pinned package, including on restart. Existing x86-only
 packages keep their declared support. Device release versions, native ABI
 versions, and QEMU versions have separate meanings.
 
-The ABI 1 device descriptor accepts two or three distinct port names. Three-port
-packages use the same binary interface and package schema, with membership
-prepared by a vmctl version supporting local three-port devices. Older releases
-reject those manifests; existing two-port packages retain their behavior.
+The ABI 2 device descriptor maps two or three port names to their PCI interfaces.
+Each port declares its own identity and one to six contiguous memory BAR sizes.
+The model receives the BAR index on every read and write. All platform variants
+of one release must agree on every port's PCI identity and ordered BAR layout.
+The native frontend checks the library's ABI before invoking its model callbacks.
+See [native devices](native-devices.md) for field meanings and size limits.
 
 Pull validates the schema, ABI declaration, host platform, manifest/config/layer
 digests, library digest and size, and the library's ELF architecture. It does not
