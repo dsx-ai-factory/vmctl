@@ -30,8 +30,8 @@ type Model struct {
 	parent    *Model
 	vfLimit   uint16
 	vfCount   uint16
-	vfEnabled [2]bool
-	vfs       [2]*Model
+	vfEnabled [MaxVFs]bool
+	vfs       [MaxVFs]*Model
 	port      portState
 	tables    map[uint32]*flowTable
 	rootTable uint32
@@ -128,7 +128,7 @@ func (m *Model) Write(offset, value uint64, size uint32) error {
 
 func (m *Model) Reset() {
 	m.queue, m.issi, m.enabled, m.initialized = 0, 0, false, false
-	m.vfEnabled = [2]bool{}
+	m.vfEnabled = [MaxVFs]bool{}
 	m.resetResources()
 }
 

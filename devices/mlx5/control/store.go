@@ -14,6 +14,7 @@ import (
 	"os"
 	"sync"
 
+	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/limits"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/pkg/device"
 )
@@ -132,7 +133,7 @@ func Open(ctx context.Context, filesystem device.FileSystem) (*Store, error) {
 
 func validateState(state persistentState) error {
 	invalid := state.Version != 1 || !state.Mode.Valid() || state.Generation == 0 || state.Generation >= 1<<63 ||
-		state.NV == nil || state.Resets == nil || state.Effective.VFs > 2
+		state.NV == nil || state.Resets == nil || state.Effective.VFs > limits.MaxVFs
 	for kind, data := range state.NV {
 		if !validNVData(kind, data) {
 			invalid = true

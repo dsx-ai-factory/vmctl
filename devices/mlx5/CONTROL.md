@@ -47,7 +47,8 @@ an ACK. Storage IO runs outside frontend callbacks. Snapshots are limited to
 `NUM_OF_VFS` and `SRIOV_EN` are saved immediately, then activated at host function
 reset during VM restart. The authenticated host model supplies a durable reset
 token; retrying that token cannot activate a later write. PCI enumeration waits
-for the effective configuration, then exposes zero, one or two VFs of capacity.
+for the effective configuration, then exposes zero through 16 VFs of capacity.
+The factory configuration enables SR-IOV with capacity for two VFs.
 The DPU agent observes generation and recreates only the effective TAPs. Internal
 CPU mode is stored but does not change CPU topology.
 

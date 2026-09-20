@@ -178,6 +178,7 @@ acceptance() {
         printf 'MLX5_DPU_OS_REPLACEMENT_SKIPPED: stack-aware VM replacement is not available.\n'
     fi
     printf 'MLX5_OFFICIAL_MFT_STATE_PASSED\n'
+    bash "$fixture/capacity-test.sh"
     bash "$fixture/packet-test.sh"
     bash "$fixture/vf-test.sh"
     vm shell mlx5-dpu -- sudo systemctl restart mlx5-backend@nic.service

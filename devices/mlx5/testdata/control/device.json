@@ -37,7 +37,7 @@
       "deferred_ready": true,
       "sriov": {
         "dynamic": true,
-        "total_vfs": 2,
+        "total_vfs": 16,
         "device_id": 4126
       },
       "pci_vendor_bytes": 24

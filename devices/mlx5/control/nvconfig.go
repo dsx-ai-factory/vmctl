@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+
+	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/limits"
 )
 
 const (
@@ -88,7 +90,7 @@ func (s *Store) NVConfig(ctx context.Context, role Role, kind uint32, write, fac
 		}
 		defaults = make([]byte, 20)
 		binary.BigEndian.PutUint32(defaults, 1<<31)
-		binary.BigEndian.PutUint32(defaults[4:], 0x80010002)
+		binary.BigEndian.PutUint32(defaults[4:], 0x80010000|limits.MaxVFs)
 	default:
 		return nil, 4, nil
 	}
@@ -139,7 +141,7 @@ func validNVData(kind uint32, data []byte) bool {
 			return false
 		}
 		v := binary.BigEndian.Uint32(data[4:])
-		return v & ^uint32(0x8000ffff) == 0 && v&0xffff <= 2 &&
+		return v & ^uint32(0x8000ffff) == 0 && v&0xffff <= limits.MaxVFs &&
 			binary.BigEndian.Uint32(data) & ^uint32(1<<31) == 0 && binary.BigEndian.Uint32(data[8:]) == 0
 	}
 	return false

@@ -78,6 +78,9 @@ underlying `mlxconfig get_raw` fails. It then checks:
 - After restart, Linux enumerates exactly one VF of capacity. Saving `SRIOV_EN=0`
   and restarting removes VF capacity while retaining the PF.
 - Restoring enabled/two-VF settings and restarting recovers both VFs.
+- Setting 16 VFs and restarting binds all 16 to stock `mlx5_core`. VF0 and
+  VF15 pass bidirectional ping/TCP and independent forwarding checks before
+  another reset restores the two-VF default.
 - A service restart restores forwarding without reapplying network setup scripts.
 - OVS replaces the Linux bridges and passes PF/VF forwarding and service recovery.
 
@@ -121,13 +124,41 @@ capabilities, and these NVConfig TLVs:
 | Host privilege, `0x07000083` | Shared `PRIVILEGED`/`RESTRICTED` mode; only DPU writes |
 | Internal CPU, `0x0000000c` | Stored `INTERNAL_CPU_MODEL` value and factory default; only DPU writes |
 | Global PCI, `0x00000080` | Saved `NUM_OF_VFS` and `SRIOV_EN`, activated at host restart; restricted host cannot write |
-| Global PCI capabilities, `0x00000081` | Read-only one-PF/two-VF capability |
+| Global PCI capabilities, `0x00000081` | Read-only one-PF/16-VF capability; factory configuration has two VFs |
 
 A GET accepts MFT's full 256-byte buffer and returns the actual TLV length.
 Unsupported registers, values, and methods fail explicitly. SET unavailable
 to a caller returns register status 6 (method not supported). There are no
 CLI shims, patched vendor binaries, synthetic sysfs files, or client-side
 persistent configuration copies.
+
+## Spark main runtime and 16-VF verification: 2026-09-20
+
+The complete standalone MFT workflow passed directly on Spark after installing
+`vm 1.0.0-dev.main.f3248193` and its matching native QEMU 9.2.4. Both guests used
+ARM64 KVM, Ubuntu 26.04, stock kernel `7.0.0-30-generic` and `mlx5_core`, and
+official MFT `4.34.1-25`.
+
+Official `mlxconfig` saved `NUM_OF_VFS=16` while active capacity remained two.
+After host restart, all 16 VFs enumerated and bound to `mlx5_core`. VF0 and VF15
+each passed bidirectional ping and 1 MiB TCP integrity checks through separate
+DPU Linux bridges. Removing VF15's bridge membership stopped only that path;
+VF0 remained reachable, and restoring membership recovered VF15. Saving two
+VFs and restarting the host removed the extra DPU TAPs.
+
+The same run then passed the default PF/two-VF forwarding, isolation,
+disable/recreation, and driver queue checks. Linux bridge and OVS 3.7.1
+forwarding both recovered after a backend service restart. OVS was installed
+from an existing ARM64 package bundle with downloads disabled. The workflow
+ended with `MLX5_SIXTEEN_VF_CAPACITY_FORWARDING_PASSED`,
+`MLX5_OVS_RECONCILE_FORWARDING_PASSED`, and `MLX5_OFFICIAL_MFT_EXIT=0`.
+
+The test VM and logical-device inventories were empty after teardown. All 13
+preexisting Spark lab QEMU processes retained their PID and start identity.
+Device race tests passed on amd64 and ARM64; the existing DPF example Go race
+tests also passed on ARM64. This verifies the standalone device, not a converted
+DPF stack. DPU OS replacement remains explicitly skipped at the CLI boundary
+described above.
 
 ## Merged framework and filesystem verification: 2026-09-20
 

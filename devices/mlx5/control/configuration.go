@@ -6,6 +6,8 @@ package control
 import (
 	"context"
 	"encoding/binary"
+
+	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/limits"
 )
 
 // PCISettings separates the requested next-reset configuration from the
@@ -30,7 +32,7 @@ func (p PCISettings) Word() uint64 {
 }
 func PCIFromWord(v uint64) (PCISettings, bool) {
 	p := PCISettings{SRIOV: v&(1<<32) != 0, VFs: uint16(v & 0xffff)}
-	return p, v & ^uint64(1<<32|0xffff) == 0 && p.VFs <= 2
+	return p, v & ^uint64(1<<32|0xffff) == 0 && p.VFs <= limits.MaxVFs
 }
 
 type Configuration struct {

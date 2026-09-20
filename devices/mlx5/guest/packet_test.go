@@ -6,6 +6,7 @@ package guest
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"github.com/nvidia-dev/vmctl/devices/mlx5/packet"
 	"github.com/nvidia-dev/vmctl/pkg/device"
 	"testing"
@@ -147,25 +148,61 @@ func TestPacketBackendClosesEarlierTAPOnCreateFailure(t *testing.T) {
 }
 
 func TestPacketBackendRoutesVFThroughItsOwnTAP(t *testing.T) {
-	backend, _, server, pfPorts := packetRig(t)
-	vf := packet.NewClient(server.network["host"], 1)
-	frame := bytes.Repeat([]byte{0x71}, 60)
-	if !vf.TryTransmit(frame) {
-		t.Fatal("VF send")
+	for _, function := range []uint16{1, 16} {
+		t.Run(fmt.Sprintf("VF%d", function-1), func(t *testing.T) {
+			backend, _, server, pfPorts := packetRig(t)
+			vf := packet.NewClient(server.network["host"], function)
+			frame := bytes.Repeat([]byte{0x71}, 60)
+			if !vf.TryTransmit(frame) {
+				t.Fatal("VF send")
+			}
+			if err := backend.Step(); err != nil {
+				t.Fatal(err)
+			}
+			port := backend.ports[1<<16|uint64(function)].(*framePort)
+			if len(port.tx) != 1 || !bytes.Equal(port.tx[0], frame) || len(pfPorts[1].tx) != 0 || len(pfPorts[2].tx) != 0 {
+				t.Fatal("VF packet reached another function")
+			}
+			port.rx = append(port.rx, frame)
+			if err := backend.Step(); err != nil {
+				t.Fatal(err)
+			}
+			if received, ok := vf.TryReceive(); !ok || !bytes.Equal(received, frame) {
+				t.Fatal("VF reply identity changed")
+			}
+		})
 	}
-	if err := backend.Step(); err != nil {
+}
+
+func TestPacketBackendReconcilesSixteenVFsAndDropsRemovedTraffic(t *testing.T) {
+	backend, _, _, _ := packetRig(t)
+	if err := backend.SetHostFunctions(17); err != nil {
 		t.Fatal(err)
 	}
-	port := backend.ports[1<<16|1].(*framePort)
-	if len(port.tx) != 1 || !bytes.Equal(port.tx[0], frame) || len(pfPorts[1].tx) != 0 || len(pfPorts[2].tx) != 0 {
-		t.Fatal("VF packet reached another function")
-	}
-	port.rx = append(port.rx, frame)
-	if err := backend.Step(); err != nil {
+	lastID := uint64(1<<16 | 16)
+	last := backend.ports[lastID].(*framePort)
+	first := backend.ports[1<<16|1]
+	backend.destination = lastID
+	backend.pending = make([]byte, 60)
+	if err := backend.SetHostFunctions(3); err != nil {
 		t.Fatal(err)
 	}
-	if received, ok := vf.TryReceive(); !ok || !bytes.Equal(received, frame) {
-		t.Fatal("VF reply identity changed")
+	if !last.closed || backend.ports[lastID] != nil || backend.pending != nil || len(backend.ports) != 4 {
+		t.Fatal("removed VF retained its TAP or queued traffic")
+	}
+	if backend.ports[1<<16|1] != first {
+		t.Fatal("retained VF TAP was replaced")
+	}
+	if err := backend.SetHostFunctions(17); err != nil {
+		t.Fatal(err)
+	}
+	if backend.ports[lastID] == nil || backend.ports[lastID] == last || len(backend.ports) != 18 {
+		t.Fatal("new capacity did not create fresh VF TAPs")
+	}
+	for _, count := range []uint16{0, 18} {
+		if err := backend.SetHostFunctions(count); err == nil || err.Error() != "Device host function count is invalid" {
+			t.Fatalf("count %d: %v", count, err)
+		}
 	}
 }
 

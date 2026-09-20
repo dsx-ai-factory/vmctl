@@ -70,11 +70,17 @@ vendor binaries in both guests. The device implements their PCI VSC/ICMD path
 and the register/NVConfig subset for `mlxprivhost` mode and `mlxconfig`
 `INTERNAL_CPU_MODEL`, `NUM_OF_VFS`, and `SRIOV_EN`. Privilege uses the same
 authority as the custom control protocol. Individual BlueField restriction
-flags are rejected until their enforcement exists. Saved `NUM_OF_VFS` and `SRIOV_EN` take effect on host VM restart. The
-maximum remains two VFs; effective PCI capacity and DPU TAPs follow those settings. Firmware identity remains
-`VMCTL_SOFTWARE`.
+flags are rejected until their enforcement exists. Saved `NUM_OF_VFS` and
+`SRIOV_EN` take effect on host VM restart. The maximum is 16 VFs, with capacity
+for two in the factory configuration. Effective PCI capacity and DPU TAPs
+follow those settings. Firmware identity remains `VMCTL_SOFTWARE`.
 
 ## Verification
+
+The [Spark run with main's installed runtime](standalone/MFT.md#spark-main-runtime-and-16-vf-verification-2026-09-20)
+passed the complete official MFT workflow, including 16-VF enumeration,
+VF0/VF15 traffic and isolation, restoration to two VFs, and PF/VF Linux
+bridge and OVS recovery. The DPF example conversion is separate work.
 
 The current revision uses the merged DMA, setup, filesystem, MSI-X, PCI vendor
 capability, and SR-IOV APIs. A fresh [standalone amd64 run](standalone/MFT.md#merged-framework-and-filesystem-verification-2026-09-20)

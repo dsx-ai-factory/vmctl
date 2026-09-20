@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 
 	"github.com/nvidia-dev/vmctl/devices/mlx5/control"
+	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/limits"
 	"github.com/nvidia-dev/vmctl/internal/clients/dpuovs"
 )
 
@@ -82,7 +83,7 @@ func (n Network) Apply(ctx context.Context, c control.Configuration) error {
 		}
 	}
 	if n.Kind == "ovs" {
-		for i := c.Effective.Functions() + 1; i <= 2; i++ {
+		for i := c.Effective.Functions() + 1; i <= limits.MaxVFs; i++ {
 			if err := run(ctx, "ovs-vsctl", "--timeout=5", "--if-exists", "del-port", bridgeName(i), fmt.Sprintf("mlx5h%d", i)); err != nil {
 				return err
 			}

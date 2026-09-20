@@ -70,7 +70,9 @@ directory containing `openvswitch-switch` and all missing dependency `.deb`
 packages for the guest's architecture and Ubuntu release. The workflow copies
 them into the guest and installs with downloading disabled.
 
-The packet service creates `mlx5h0`, `mlx5h1`, `mlx5h2`, and `mlx5d0`. The service creates Linux bridges and attaches the effective host TAPs. The
+With the factory configuration, the packet service creates `mlx5h0`, `mlx5h1`,
+`mlx5h2`, and `mlx5d0`. Configuring 16 VFs extends the host TAPs through
+`mlx5h16`. The service creates Linux bridges and attaches the effective host TAPs. The
 workflow supplies namespace uplinks and IP configuration. The agent also accepts
 `--networking ovs`; the default workflow uses Linux bridges. Hardware representor
 behavior is outside this subset.
@@ -92,7 +94,11 @@ in both guests, checks shared state and permissions through their native PCI
 gateway, and runs the same PF/VF packet workflows before teardown.
 
 The extended MFT workflow additionally checks saved versus effective state,
-one-VF and SR-IOV-disabled PCI enumeration after host restart. DPU OS
+one-VF and SR-IOV-disabled PCI enumeration after host restart. It then configures
+16 VFs through official `mlxconfig`, checks stock-driver binding on all 16,
+and tests bidirectional traffic and isolation on VF0 and VF15. A subsequent
+host reset restores the default capacity and removes the extra DPU TAPs.
+This stage prints `MLX5_SIXTEEN_VF_CAPACITY_FORWARDING_PASSED`. DPU OS
 replacement is currently blocked: `vm rm` refuses a stack-owned
 VM, while stack teardown removes the logical device too. The replacement
 acceptance runs only with `MLX5_TEST_DPU_REPLACEMENT=1` and currently fails at

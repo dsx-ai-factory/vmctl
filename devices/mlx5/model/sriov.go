@@ -4,15 +4,16 @@
 package model
 
 import (
+	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/limits"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 
-const MaxVFs = 2
+const MaxVFs = limits.MaxVFs
 
 func (m *Model) DeclareVFs(count uint16) error {
 	if count == 0 || count > MaxVFs || m.parent != nil || m.enabled || m.vfCount != 0 {
-		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "mlx5 PF requires one declaration of one or two VFs before initialization"}
+		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "mlx5 PF requires one declaration of 1 through 16 VFs before initialization"}
 	}
 	m.vfCount, m.vfLimit = count, count
 	return nil

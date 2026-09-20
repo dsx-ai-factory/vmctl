@@ -151,7 +151,7 @@ func TestInterruptedInitializationDoesNotRestoreFactoryState(t *testing.T) {
 func TestStateValidationFailsClosed(t *testing.T) {
 	for _, data := range []string{
 		`{"version":2,"mode":2,"generation":1,"nv":{},"effective":{},"resets":{}}`,
-		`{"version":1,"mode":2,"generation":1,"nv":{},"effective":{"num_vfs":3},"resets":{}}`,
+		`{"version":1,"mode":2,"generation":1,"nv":{},"effective":{"num_vfs":17},"resets":{}}`,
 		`{"version":1,"mode":2,"generation":1,"nv":{"128":"AA=="},"effective":{},"resets":{}}`,
 		`{"version":1,"mode":2,"generation":1,"nv":{},"effective":{},"resets":{"0":true}}`,
 	} {

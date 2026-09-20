@@ -22,12 +22,13 @@ type PacketPort interface {
 }
 
 type PacketBackend struct {
-	open        func(role, function uint16) (PacketPort, error)
-	registers   Registers
-	ports       map[uint64]PacketPort
-	pending     []byte
-	destination uint64
-	order       []uint64
+	open         func(role, function uint16) (PacketPort, error)
+	registers    Registers
+	ports        map[uint64]PacketPort
+	pending      []byte
+	destination  uint64
+	order        []uint64
+	hostCapacity uint16
 }
 
 func NewPacketBackend(registers Registers, open func(role, function uint16) (PacketPort, error)) (*PacketBackend, error) {
@@ -51,13 +52,14 @@ func newPacketBackend(registers Registers, open func(role, function uint16) (Pac
 	if counts>>32 != 0 || counts&0xffff == 0 || counts&0xffff > 64 || counts>>16 == 0 || counts>>16 > 64 {
 		return nil, failure("Device packet function counts are invalid", nil)
 	}
+	hostCapacity := uint16(counts & 0xffff)
 	if hostFunctions != 0 {
 		if uint64(hostFunctions) > counts&0xffff {
 			return nil, failure("Device configuration exceeds packet capacity", nil)
 		}
 		counts = counts & ^uint64(0xffff) | uint64(hostFunctions)
 	}
-	b := &PacketBackend{registers: registers, ports: make(map[uint64]PacketPort), open: open}
+	b := &PacketBackend{registers: registers, ports: make(map[uint64]PacketPort), open: open, hostCapacity: hostCapacity}
 	for role := uint16(1); role <= 2; role++ {
 		count := uint16((counts >> ((role - 1) * 16)) & 0xffff)
 		for function := uint16(0); function < count; function++ {
@@ -189,10 +191,10 @@ func (b *PacketBackend) Run(ctx context.Context, control *Backend) error {
 // SetHostFunctions creates/removes only TAPs implemented by effective firmware
 // settings. Closing a TAP also drops queued frames addressed to that function.
 func (b *PacketBackend) SetHostFunctions(count uint16) error {
-	if count < 1 || count > 3 {
+	if count < 1 || count > b.hostCapacity {
 		return failure("Device host function count is invalid", nil)
 	}
-	for fn := uint16(0); fn < 3; fn++ {
+	for fn := uint16(0); fn < b.hostCapacity; fn++ {
 		id := uint64(1)<<16 | uint64(fn)
 		if fn >= count {
 			if port := b.ports[id]; port != nil {

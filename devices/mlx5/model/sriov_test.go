@@ -74,9 +74,9 @@ func TestVFRequiresPFEnablementAndCannotManageSibling(t *testing.T) {
 }
 
 func TestSRIOVModelConfigurationDiagnostics(t *testing.T) {
-	for _, count := range []uint16{0, 3, 65535} {
+	for _, count := range []uint16{0, 17, 65535} {
 		m, _ := newTestModel(t)
-		if err := m.DeclareVFs(count); err == nil || err.Error() != "mlx5 PF requires one declaration of one or two VFs before initialization" {
+		if err := m.DeclareVFs(count); err == nil || err.Error() != "mlx5 PF requires one declaration of 1 through 16 VFs before initialization" {
 			t.Fatalf("VF capacity: %v", err)
 		}
 	}

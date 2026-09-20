@@ -3,7 +3,10 @@
 
 package packet
 
-import "github.com/nvidia-dev/vmctl/pkg/device"
+import (
+	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/limits"
+	"github.com/nvidia-dev/vmctl/pkg/device"
+)
 
 const (
 	BARSize        = 4096
@@ -17,7 +20,7 @@ const (
 	TXSubmit       = 0x30
 	TXResult       = 0x38
 	FunctionCounts = 0x40 // low 16 bits: host; next 16 bits: DPU (including PF)
-	HostFunctions  = 3
+	HostFunctions  = limits.MaxVFs + 1
 	DPUFunctions   = 1
 	RXData         = 0x100
 	TXData         = 0x800
