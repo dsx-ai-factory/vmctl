@@ -12,7 +12,7 @@ packer {
 }
 
 locals {
-  vm_name = "library/nico-arm64"
+  vm_name = "library/nico-pxe-arm64"
   vm_from = "library/nico-images-arm64:latest"
   vm_input_paths = [
     "nico/control-plane/configure-runtime.service",
@@ -20,8 +20,11 @@ locals {
     "nico/control-plane/configure-topology.sh",
     "nico/control-plane/first-boot.sh",
     "nico/control-plane/install-prerequisites.sh",
+    "nico/control-plane/record-network-state.sh",
     "nico/control-plane/metallb-config.yaml",
     "nico/control-plane/prepare-certificate-refresh.sh",
+    "nico/control-plane/preload-core-image.sh",
+    "nico/control-plane/configure-api-rollout.sh",
     "nico/control-plane/prepare-core-values.py",
     "nico/control-plane/prepare-keycloak.py",
     "nico/control-plane/prepare-prereqs-values.py",
@@ -110,8 +113,18 @@ build {
   sources = ["source.qemu.nico_control_plane"]
 
   provisioner "file" {
+    destination = "/tmp/nico-control-plane-defaults"
+    content     = "NICO_PROVISIONING_MODE='pxe'\n"
+  }
+
+  provisioner "file" {
     source      = "../../control-plane/first-boot.sh"
     destination = "/tmp/vm-nico-first-boot"
+  }
+
+  provisioner "file" {
+    source      = "../../control-plane/enable-bootstrap-token-auth.sh"
+    destination = "/tmp/vm-nico-enable-bootstrap-token-auth"
   }
 
   provisioner "file" {
@@ -175,8 +188,23 @@ build {
   }
 
   provisioner "file" {
+    source      = "../../control-plane/preload-core-image.sh"
+    destination = "/tmp/nico-preload-core-image"
+  }
+
+  provisioner "file" {
+    source      = "../../control-plane/configure-api-rollout.sh"
+    destination = "/tmp/nico-configure-api-rollout"
+  }
+
+  provisioner "file" {
     source      = "../../control-plane/install-prerequisites.sh"
     destination = "/tmp/vm-nico-install-prerequisites"
+  }
+
+  provisioner "file" {
+    source      = "../../control-plane/record-network-state.sh"
+    destination = "/tmp/vm-nico-record-network-state"
   }
 
   provisioner "shell" {

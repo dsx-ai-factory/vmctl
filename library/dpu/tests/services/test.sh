@@ -18,13 +18,16 @@ vm() {
 library_test_task 'validate DPU image layers' \
   validate_library_image_layers library/dpu:latest 2 'DPU image'
 library_test_task 'wait for DPU SSH-over-vsock service' \
-  wait_for_guest_service dpu sshd-vsock.socket
+  wait_for_guest_service dpu vm-vsock-ssh.service
 library_test_task 'wait for DPU Open vSwitch service' \
   wait_for_guest_service dpu openvswitch-switch
 library_test_task 'validate DPU software and configuration' vm shell dpu -- sh -ceu '
   . /etc/os-release
-  test "$VERSION_ID" = 26.04
+  test "$VERSION_ID" = 24.04
   test "$(uname -m)" = aarch64
+  # Software SFs and native DOCA telemetry need these kernel interfaces.
+  modinfo rdma_rxe >/dev/null
+  test -d /sys/class/fwctl
   command -v podman
   command -v ovs-vsctl
   command -v openssl

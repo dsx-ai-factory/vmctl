@@ -22,12 +22,18 @@ startup_error() {
 trap startup_error EXIT
 
 "$configure_runtime"
-"$deps_first_boot"
-"$configure_topology"
+# Replace MicroK8s' dynamic-IP certificate identity before Docker, Calico, and
+# NICo add addresses that would otherwise make the apiserver kicker restart
+# kubelite during topology rollout.
 "$refresh_certificates"
+"$deps_first_boot"
 
+# Certificate refresh restarts MicroK8s, which restarts Vault in a sealed state.
+# Unseal it before the topology rollout waits for nico-api, because nico-api
+# requires Vault during startup.
 timeout --foreground 970 "$systemctl_command" restart \
   vm-nico-vault-unseal.service
+"$configure_topology"
 timeout --foreground 900 "$microk8s" kubectl rollout status \
   deployment/nico-api -n nico-system --timeout=900s
 timeout --foreground 900 "$microk8s" kubectl rollout status \

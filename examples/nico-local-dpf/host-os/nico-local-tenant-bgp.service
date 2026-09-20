@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+[Unit]
+Description=Configure the NICo tenant BGP session
+Wants=network-online.target frr.service
+After=network-online.target frr.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/nico-local-tenant-bgp
+ExecStartPost=/usr/bin/systemctl restart frr.service
+RemainAfterExit=yes
+Restart=on-failure
+RestartSec=5s
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

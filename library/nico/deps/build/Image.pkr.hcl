@@ -28,7 +28,7 @@ variable "vm_ssh_private_key_file" {
 
 variable "microk8s_channel" {
   type    = string
-  default = "1.32/stable"
+  default = "1.34/stable"
 }
 
 variable "vm_parent_url" { type = string }
@@ -109,6 +109,21 @@ build {
   provisioner "file" {
     source      = "../wait-registry.sh"
     destination = "/tmp/vm-nico-wait-registry"
+  }
+
+  provisioner "file" {
+    source      = "../configure-containerd-storage.py"
+    destination = "/tmp/vm-nico-configure-containerd-storage"
+  }
+
+  provisioner "file" {
+    source      = "../cleanup-containerd-image.py"
+    destination = "/tmp/vm-nico-cleanup-containerd-image"
+  }
+
+  provisioner "file" {
+    source      = "../clean-apt-cache.sh"
+    destination = "/tmp/vm-nico-clean-apt-cache"
   }
 
   provisioner "shell" {

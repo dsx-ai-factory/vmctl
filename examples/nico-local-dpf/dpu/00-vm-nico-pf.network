@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# Internal PF receive queue. host-link owns MTU/frame headroom; never run
+# DHCP or link-local L3 here. Native service pods own tenant networking.
+[Match]
+Name=hostpf0 pfl0
+
+[Network]
+DHCP=no
+LinkLocalAddressing=no
+IPv6AcceptRA=no
+
+[Link]
+RequiredForOnline=no

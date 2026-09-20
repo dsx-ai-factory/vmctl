@@ -40,10 +40,13 @@ install that shared runtime payload.
 
 The NICo graph publishes amd64 and arm64 variants of
 `library/nico-deps-<architecture>:latest`,
-`library/nico-images-<architecture>:latest`, and
-`library/nico-<architecture>:latest` as separate artifacts,
-so consumers may select a build-stage or fully deployed layer without
-rebuilding it. `nico-local/control-plane:latest` is an example-owned derivation, not a
+`library/nico-images-<architecture>:latest`, and explicit control-plane
+contracts. `library/nico-dpf-amd64` and `library/nico-dpf-arm64` are the
+architecture-native DPF-backed control planes;
+`library/nico-pxe-amd64` and `library/nico-pxe-arm64` are their `--skip-dpf`
+siblings. Consumers therefore select both an
+architecture and an immutable provisioning contract rather than a build flag.
+`nico-local/control-plane:latest` is an example-owned derivation, not a
 catalog image: its recipe intentionally does not live beneath a literal
 `build/` directory, and the manual publication workflow does not offer it.
 
@@ -120,10 +123,12 @@ these VM environment values on first boot and reapply them on later boots:
 | `library/dhcp` | `DHCP_CIDR` | Configures a static service interface, serves offsets 10 through broadcast-minus-2, and forwards DNS through the configured upstream resolver. |
 | `library/dpu` | None | Supplies the ARM64 NICo DPU guest layer: workload prerequisites, agent launcher units, writable HBN layout, and the compiled NVUE/flint QEMU shims. |
 | `library/nat` | `NAT_CIDR` | Configures a static internal interface, exposes a forwarding resolver on that address, and masquerades through the DHCP-configured uplink. |
+| `library/tor-amd64`, `library/tor-arm64` | None until configured by a derived deployment | Preinstall stock FRR and generic IPv4/IPv6 forwarding; a site child owns BGP policy and fabric interfaces. |
 | `library/nico-deps-amd64`, `library/nico-deps-arm64` | None; build-stage image | Install and initialize native MicroK8s, its registry and required addons, and the NICo build/runtime toolchain. |
-| `library/nico-images-amd64`, `library/nico-images-arm64` | None; build-stage image | Clone NICo, build native upstream Core, REST, DNS, and Keycloak payloads plus the ARM64 DPU payloads and x86 PXE bundle, and retain them in the embedded registry. |
-| `library/nico-amd64`, `library/nico-arm64` | `NICO_ADMIN_MAC`, `NICO_FABRIC_MAC`, `NICO_ADMIN_ADDRESS` | Deploy the complete architecture-native single-node NICo stack from the matching `library/nico-images-*` image. The current supported address is `192.168.49.250/24`; `NICO_NETWORK_MTU` defaults to 1500, which is also the current deployed topology's supported MTU. |
-| `nico-local/control-plane` (example-only) | Same as `library/nico-*` | Adds the patched BMC mock, static PXE tooling and boot artifacts, and NICo-local integration on top of the clean control plane. The running example streams its site-specific DPU payload into this VM, so that payload and its CA are not captured in the control-plane image. It is built explicitly by the example and is not offered by the manual publication workflow. |
+| `library/nico-images-amd64`, `library/nico-images-arm64` | None; build-stage image | Clone NICo and build native upstream Core, REST, DNS, Keycloak, and DPF service payloads and charts plus the ARM64 DPU payloads. The AMD64 variant also builds the x86 PXE bundle. |
+| `library/nico-dpf-amd64`, `library/nico-dpf-arm64` | `NICO_ADMIN_MAC`, `NICO_FABRIC_MAC`, `NICO_ADMIN_ADDRESS` | Deploy complete architecture-native DPF-backed single-node NICo stacks from the matching `library/nico-images-*` parent. The current supported address is `192.168.49.250/24`; `NICO_NETWORK_MTU` defaults to 1500, which is also the current deployed topology's supported MTU. |
+| `library/nico-pxe-amd64`, `library/nico-pxe-arm64` | Same as `library/nico-dpf-*` | Deploy architecture-native single-node NICo stacks with `--skip-dpf` for PXE-managed DPU provisioning. |
+| `nico-local/control-plane` (example-only) | Same as its selected NICo parent | Adds the patched BMC mock, static PXE tooling and boot artifacts, and NICo-local integration on top of a fixed control-plane image. The running PXE example streams its site-specific DPU payload into this VM, so that payload and its CA are not captured in the control-plane image. It is built explicitly by the examples and is not offered by the manual publication workflow. |
 | `library/pxe` | `PXE_CIDR` | Configures a static service interface and renders matching iPXE/autoinstall URLs. |
 | `library/vmctl-dev` | None | Provides the current `vm` build on a doctor-verified, nested-KVM-ready 220 GiB host with Go, `just`, and `ripgrep`. |
 
@@ -175,13 +180,17 @@ an amd64 lab host, then pair the managed networks that should remain one
 guest-visible L2. Catalogs remain host-local; use the documented image
 export/import or registry workflow when another host needs an image. DHCP,
 NAT, and PXE select the amd64 root. BMC and NICo publish both amd64 and arm64
-variants, while the arm64 root is also the parent of `library/dpu`.
+variants on Ubuntu 26.04. `library/dpu` instead inherits from
+`library/ubuntu-24.04-arm64` to match BlueField's Ubuntu userspace for native HBN.
+The DPU image adds Ubuntu's HWE kernel for software RDMA and the `fwctl`
+interface required by native DOCA telemetry, and loads `fwctl` on boot.
 
-The NICo recipes are grouped under `library/nico/`. The published control-plane
-chain has four qcow layers: the Ubuntu root followed by the `deps/`, `images/`,
-and `control-plane/` derivations. The example-only `lab/` derivation adds a
-fifth qcow layer. OCI transport chunking is independent of these qcow backing
-layers and may produce a different number of OCI blobs.
+The NICo recipes are grouped under `library/nico/`. Each published
+control-plane chain has four qcow layers: the Ubuntu root followed by the
+`deps/` and `images/` derivations, then either `control-plane/` for DPF or
+`pxe/` for PXE. The example-only `lab/` derivation adds a fifth qcow layer.
+OCI transport chunking is independent of these qcow backing layers and may
+produce a different number of OCI blobs.
 
 `deps/` and `deps-arm64/` produce the architecture-suffixed
 `library/nico-deps-*` images and initialize MicroK8s and the build toolchain.
@@ -191,14 +200,20 @@ snap and cluster are created in that layer.
 `images/` and `images-arm64/` produce `library/nico-images-*`, fetch one exact upstream commit and
 performs the expensive image builds once, stores every required payload in the
 embedded registry, and retains the ARM64 Scout binary and pinned source
-revision. The two control-plane recipes produce `library/nico-*`, apply the single-node
-prerequisite configuration, and deploys the complete stack during image
-construction. These first three derivations contain no behavioral DPU or
-patched BMC payload. `lab/` produces the local `nico-local/control-plane` tag
-and adds the static example artifacts. The example streams its flattened DPU
-image into the running control plane, where it is published as the final PXE
-artifact layer. The control-plane image therefore does not capture the
-site-specific DPU disk or its CA. The example does not clone NICo or build its
+revision. `control-plane/` and `control-plane-dpf-arm64/` produce the
+architecture-native `library/nico-dpf-*` images, apply the single-node
+prerequisite configuration, and install the DPF operator, CRDs, and controllers
+during image construction. They do not create `DPFOperatorConfig`,
+`DPUCluster`, or enable DPF in NICo Core until first boot provides the final
+site topology. `pxe/` produces `library/nico-pxe-amd64`, while
+`control-plane-arm64/` produces `library/nico-pxe-arm64`; both deploy with
+`--skip-dpf`. These reusable derivations contain no behavioral DPU or patched
+BMC payload. `lab/` produces the local `nico-local/control-plane` tag from the
+parent explicitly selected by its example and adds the static example
+artifacts. The PXE example streams its flattened DPU image into the running
+control plane, where it is published as the final PXE artifact layer. No
+control-plane image therefore captures a site-specific DPU disk or its CA. The
+examples do not clone NICo or rebuild its
 upstream containers.
 
 The final image assigns 8 vCPUs, 16 GiB of memory, and a sparse 220 GiB disk.
@@ -217,8 +232,29 @@ chunking determine the actual storage and transfer size for a particular
 build; inspect the resulting manifest rather than treating virtual disk size
 or qcow layer count as OCI blob size or count.
 
-The deployed single-node profile currently bakes one internally consistent
-address plan into its NICo values and Kubernetes resources:
+The AMD64 payload build verifies its published x86 boot bundle, then removes
+the duplicate source-tree outputs and the PXE Cargo, sccache, and mkosi package
+caches before capturing the image. The pinned source, ARM installer profiles,
+published boot artifacts, and service registry remain available to child
+images. These savings require rebuilding the payload image and its children;
+cleaning a running VM cannot shrink its immutable parent layers.
+
+Both payload architectures also remove the intermediate `nico-buildcontainer`
+repository after the final image/chart push. The finalizer stops the embedded
+registry, runs its existing garbage collector against the same storage in a
+temporary Kubernetes job, then removes the job and restores the registry.
+Shared blobs and untagged manifests referenced by image indexes are retained.
+
+Both dependency architectures enable containerd's `discard_unpacked_layers`
+setting before workload addon setup. Kubernetes can retain unpacked runtime
+snapshots while collecting compressed cache layers. The direct NICo Core
+preload also runs guarded collection, since the CRI setting does not apply to
+`ctr` pulls. Rebuild from `nico-deps` through the payload, control plane, and
+final lab to place the savings in the layers that originally own those bytes.
+The disposable AMD64 experiment passed reboot and pod recreation checks;
+rebuilt allocation and transfer sizes remain unmeasured.
+
+The examples use this default topology:
 
 | Purpose | Address or range |
 | --- | --- |
@@ -229,19 +265,21 @@ address plan into its NICo values and Kubernetes resources:
 | BMC underlay | `192.168.50.0/24` |
 | Fabric | `10.120.0.0/24` |
 
-The MAC variables select whichever two runtime NICs back the admin and fabric
-bridges; they are not baked into the image. The address and MTU variables are
-exposed so cloud-init can construct those bridges, but changing only those
-values does not rewrite the deployed MetalLB, Multus, DHCP, DNS, PXE, and NICo
-site configuration. A derived image may support another plan by reconciling
-all of those inputs together.
+The runtime environment supplies the complete topology as one unit. On a DPF
+image's first configured boot, it creates `DPFOperatorConfig` and `DPUCluster`
+from those final values before enabling DPF in NICo Core. Those site resources
+are immutable for that machine: a later mismatch fails with an instruction to
+create a fresh control plane instead of partially rewriting generated
+tenant-cluster state. The MAC variables select whichever two runtime NICs back
+the admin and fabric bridges; they are not baked into the image.
 
 Multus gives selected NICo pods secondary interfaces on the guest-local
 `nico-vm-admin` and `nico-vm-fabric` bridges. Those interfaces place DHCP, PXE,
 BMC, API, and fabric traffic directly on the same guest-visible L2 networks as
 the modeled systems; no host-side network export is part of this topology.
 
-`library/nico-*` and `nico-local/control-plane` are debug/development images, not
+`library/nico-dpf-*`, `library/nico-pxe-*`, and the example control-plane
+images are debug/development images, not
 production control planes. They retain initialized single-node Vault state and
 its Kubernetes-managed unseal material. The lab also installs known disposable
 BMC, UEFI, factory, and Keycloak client credentials. Keep the images and their
@@ -270,9 +308,11 @@ The BMC layer packages an inert `bmc-mock` service unit, the exact public
 reference, hardware profile, machine role, instance index, DPU firmware tuple,
 topology, and decision to enable the service. The service bind-mounts the
 static shim into the pinned `bmc-mock` container as its `--virsh-path`. The
-shim calls vm's existing AF_VSOCK power protocol directly and supports the
-bounded virsh power surface only; boot override, virtual media, suspend,
-resume, and NMI are not part of this layer's contract.
+shim calls vm's existing AF_VSOCK protocols directly and supports only the
+bounded power, boot-order, and standard read-only `ConfigCd` surfaces required
+by the modeled hardware. It does not interpret DPF firmware requests or expose
+an arbitrary machine selector, state path, QMP socket, or general daemon API.
+Suspend, resume, and NMI are not part of this layer's contract.
 
 On x86_64, the ARM recipe and `vm` runtime use `cortex-a72` as the default TCG
 CPU. QEMU 10's synthetic `max` CPU can leave AAVMF spinning before disk boot;
@@ -281,6 +321,8 @@ readiness probe 30 seconds per attempt so the same image remains usable when a
 native host falls back to slower TCG. Both Ubuntu 26.04 roots rely on the
 distribution's runtime-generated `sshd-vsock.socket` instead of carrying a
 second socat bridge for guest management.
+The Ubuntu 24.04 ARM root supplies `vm-vsock-ssh.service`, a socat bridge to
+local SSH, because that release does not generate the vsock socket.
 
 ## Image tests
 
@@ -311,6 +353,7 @@ just test-library bmc/redfish-power
 just test-library nico/deps/toolchain
 just test-library nico/images/payloads
 just test-library nico/microk8s
+just test-library nico/pxe-microk8s
 just test-library network/pxe/services
 just test-library roots/ubuntu-26.04-arm64/boots
 just test-library agents/vmctl/host-ready

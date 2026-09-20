@@ -1,0 +1,65 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nico-local-dhcp-relay
+  namespace: nico-system
+  labels:
+    app.kubernetes.io/name: nico-local-dhcp-relay
+    app.kubernetes.io/part-of: nico-local
+spec:
+  strategy:
+    type: Recreate
+  # The final image captures discovery stopped; first boot activates it after
+  # runtime network attachment reconciliation.
+  replicas: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: nico-local-dhcp-relay
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: nico-local-dhcp-relay
+        app.kubernetes.io/part-of: nico-local
+      annotations:
+        k8s.v1.cni.cncf.io/networks: '@NICO_LOCAL_RELAY_NETWORKS@'
+    spec:
+      initContainers:
+        - name: enable-ipv4-forwarding
+          image: "@NICO_DHCP_IMAGE@"
+          imagePullPolicy: IfNotPresent
+          command: [sh, -c, "printf 1 >/proc/sys/net/ipv4/ip_forward"]
+          securityContext:
+            privileged: true
+      containers:
+        - name: relay
+          image: "@NICO_DHCP_IMAGE@"
+          imagePullPolicy: IfNotPresent
+          command: [/nico-local-dhcp-relay]
+          env:
+            - name: NICO_SITE_UNBOUND_VIP
+              value: "@NICO_SITE_UNBOUND_VIP@"
+            - name: NICO_LOCAL_HOST_LEASES
+              value: "@NICO_LOCAL_HOST_LEASES@"
+            - name: NICO_LOCAL_PXE_ADMIN_TFTP_IP
+              value: "@NICO_LOCAL_PXE_ADMIN_TFTP_IP@"
+            - name: NICO_LOCAL_PXE_BMC_TFTP_IP
+              value: "@NICO_LOCAL_PXE_BMC_TFTP_IP@"
+            - name: NICO_LOCAL_HOST_ARCH
+              value: "@NICO_LOCAL_HOST_ARCH@"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              add: [NET_ADMIN, NET_BIND_SERVICE, NET_RAW]
+              drop: [ALL]
+          volumeMounts:
+            - name: relay-binary
+              mountPath: /nico-local-dhcp-relay
+              readOnly: true
+      volumes:
+        - name: relay-binary
+          hostPath:
+            path: /usr/local/libexec/nico-local-dhcp-relay
+            type: File

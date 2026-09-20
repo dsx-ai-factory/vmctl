@@ -78,6 +78,12 @@ func TestThirdPartyProcessBoundariesDoNotExpand(t *testing.T) {
 			return err
 		}
 		if entry.IsDir() {
+			// Example-owned integration binaries deliberately adapt the external
+			// commands exercised by those examples. The internal/clients boundary
+			// is a core-code rule and must not force example adapters into core.
+			if filepath.Clean(path) == filepath.Join(root, "examples") {
+				return filepath.SkipDir
+			}
 			switch entry.Name() {
 			case ".git", ".state", "vendor":
 				return filepath.SkipDir

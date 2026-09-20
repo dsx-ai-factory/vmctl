@@ -15,7 +15,7 @@ spec:
     - name: https
       port: 443
       targetPort: 1079
-      nodePort: 30443
+      nodePort: 30084
       protocol: TCP
 ---
 apiVersion: v1

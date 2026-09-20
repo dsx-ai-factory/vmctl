@@ -76,7 +76,8 @@ func TestParseCommandRejectsUnboundedVirshCommandsAndTargets(t *testing.T) {
 		{name: "different target", arguments: []string{"reset", "chosen-by-guest"}},
 		{name: "arbitrary command", arguments: []string{"list", PowerTargetDomain}},
 		{name: "different boot target", arguments: []string{"dumpxml", "--inactive", "chosen-by-guest"}},
-		{name: "virtual media", arguments: []string{"domblklist", "--details", PowerTargetDomain}},
+		{name: "different virtual media target", arguments: []string{"detach-disk", PowerTargetDomain, "sdb", "--persistent"}},
+		{name: "firmware update callback", arguments: []string{"firmware-update", PowerTargetDomain, "DPU_OS", "HTTP", "http://example.test/image"}},
 		{name: "pause", arguments: []string{"suspend", PowerTargetDomain}},
 		{name: "extra argument", arguments: []string{"reset", PowerTargetDomain, "extra"}},
 	}

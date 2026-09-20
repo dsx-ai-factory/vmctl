@@ -34,6 +34,12 @@ if invalid_output=$("$DEPLOY" up --client /bin/true --state-dir "$TEST_DIR" --cp
 fi
 grep -Fq -- '--cpus must be a positive integer' <<<"$invalid_output"
 
+if invalid_output=$("$DEPLOY" up --client /bin/true --state-dir "$TEST_DIR" --memory-mib invalid 2>&1); then
+  printf '%s\n' 'deploy.sh accepted an invalid memory size' >&2
+  exit 1
+fi
+grep -Fq -- '--memory-mib must be a positive integer' <<<"$invalid_output"
+
 temporary_directory=$(mktemp -d)
 cleanup() {
   find "$temporary_directory" -depth -delete

@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+FROM nvcr.io/nvidia/doca/ovs-cni-plugin@sha256:162caeb599709a48bd847beadd9ea158b657158b64a7313ef9d9ea8862ead41e
+# The stock DPF installer still copies exactly its three normal plugins.
+# /marker, both mirror plugins, and upstream image contents are unchanged.
+COPY --chmod=0755 ovs /ovs
+COPY nico-ovs-cni-source.tar.gz /nico-ovs-cni-source.tar.gz
+COPY SHA256SUMS /nico-ovs-cni-SHA256SUMS

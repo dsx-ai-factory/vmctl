@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+import json
+import os
+from pathlib import Path
+import sys
+
+state_path = Path(os.environ["APT_CACHE_FIXTURE"]) / "state.json"
+state = json.loads(state_path.read_text())
+command = Path(sys.argv[0]).name
+status = 0
+if command == "apt-get":
+    assert sys.argv[1:] == ["clean"], sys.argv
+    index = min(state["attempts"], len(state["results"]) - 1)
+    status, message = state["results"][index]
+    state["attempts"] += 1
+    if message:
+        print(message, file=sys.stderr if status else sys.stdout)
+elif command == "sleep":
+    assert sys.argv[1:] == ["5"], sys.argv
+    state["sleeps"].append(5)
+else:
+    raise AssertionError(command)
+state_path.write_text(json.dumps(state))
+sys.exit(status)

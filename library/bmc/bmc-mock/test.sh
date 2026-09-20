@@ -33,7 +33,11 @@ tar -xzf "$archive" -C "$work_dir"
 source_dir=$work_dir/infra-controller-$BMC_MOCK_UPSTREAM_COMMIT
 for patch_file in \
   configurable-dpu-firmware.patch \
-  persistent-libvirt-boot-order.patch; do
+  persistent-libvirt-boot-order.patch \
+  once-libvirt-boot-override.patch \
+  dpu-config-media.patch \
+  boot-once-virtual-media.patch \
+  hpe-warm-reset.patch; do
   patch --batch --fuzz=0 --directory "$source_dir" -p1 \
     <"$script_dir/$patch_file"
 done

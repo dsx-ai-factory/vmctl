@@ -23,7 +23,7 @@ trap report_error EXIT
 . /etc/vm/environment
 /usr/local/libexec/vm-library-authorize-key
 
-channel=${VM_NICO_MICROK8S_CHANNEL:-1.32/stable}
+channel=${VM_NICO_MICROK8S_CHANNEL:-1.34/stable}
 case "$channel" in
   [0-9]*.[0-9]*/stable|[0-9]*.[0-9]*/candidate|[0-9]*.[0-9]*/beta|[0-9]*.[0-9]*/edge) ;;
   *)
@@ -42,7 +42,14 @@ if ! snap list microk8s >/dev/null 2>&1; then
 fi
 
 microk8s=/snap/bin/microk8s
+containerd_restart=/var/lib/vm/nico-containerd-storage-restart
+/usr/local/libexec/vm-nico-configure-containerd-storage \
+  /var/snap/microk8s/current/args/containerd-template.toml "$containerd_restart"
 snap start microk8s
+if [ -e "$containerd_restart" ]; then
+  snap restart microk8s.daemon-containerd
+  rm -f "$containerd_restart"
+fi
 timeout --foreground 900 "$microk8s" status --wait-ready
 
 /usr/local/libexec/vm-nico-enable-addons "$microk8s" \

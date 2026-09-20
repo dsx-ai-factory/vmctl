@@ -32,10 +32,12 @@ type Dialer interface {
 }
 
 type Client struct {
-	Dialer   Dialer
-	HostCID  uint32
-	Port     uint32
-	Deadline time.Duration
+	Dialer     Dialer
+	HTTPClient HTTPDoer
+	HostCID    uint32
+	Port       uint32
+	MediaPort  uint32
+	Deadline   time.Duration
 }
 
 type powerRequest struct {
@@ -100,6 +102,7 @@ type command struct {
 	renderXML       bool
 	domainXML       string
 	renderSelection bool
+	media           *mediaCommand
 }
 
 func (c Client) Run(ctx context.Context, arguments []string) (stdout string, returnErr error) {
@@ -113,6 +116,9 @@ func (c Client) Run(ctx context.Context, arguments []string) (stdout string, ret
 			return "", readErr
 		}
 		command.request.BootDevice = bootDevice
+	}
+	if command.media != nil {
+		return c.runMediaCommand(ctx, *command.media)
 	}
 	if c.Dialer == nil {
 		return "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC virsh shim is unavailable"}
@@ -233,6 +239,30 @@ func parseCommand(arguments []string) (command, error) {
 			request.OperationID = remaining[2]
 		}
 		return command{request: request, renderOperation: true}, nil
+	}
+	if len(remaining) == 3 && remaining[0] == "domblklist" && remaining[1] == "--details" {
+		if remaining[2] != PowerTargetDomain {
+			return command{}, invalidArguments("domain must be " + PowerTargetDomain)
+		}
+		return command{media: &mediaCommand{operation: mediaList}}, nil
+	}
+	if len(remaining) == 4 && remaining[0] == "detach-disk" && remaining[3] == "--persistent" {
+		if remaining[1] != PowerTargetDomain {
+			return command{}, invalidArguments("domain must be " + PowerTargetDomain)
+		}
+		if remaining[2] != ConfigMediaTarget {
+			return command{}, invalidArguments("virtual media target must be " + ConfigMediaTarget)
+		}
+		return command{media: &mediaCommand{operation: mediaDetach}}, nil
+	}
+	if len(remaining) == 4 && remaining[0] == "attach-device" && remaining[3] == "--persistent" {
+		if remaining[1] != PowerTargetDomain {
+			return command{}, invalidArguments("domain must be " + PowerTargetDomain)
+		}
+		if strings.TrimSpace(remaining[2]) == "" {
+			return command{}, invalidArguments("virtual media XML path is required")
+		}
+		return command{media: &mediaCommand{operation: mediaAttach, deviceXML: remaining[2]}}, nil
 	}
 	if len(remaining) != 2 {
 		return command{}, invalidArguments("expected one power command and the bound domain")

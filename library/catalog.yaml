@@ -4,6 +4,9 @@
 version: "0.2"
 
 images:
+  ubuntu-24.04-arm64:
+    source: roots/ubuntu-24.04-arm64/build
+    test: roots/ubuntu-24.04-arm64/boots
   ubuntu-26.04-amd64:
     source: roots/ubuntu-26.04-amd64/build
     test: roots/ubuntu-26.04-amd64/boots
@@ -28,12 +31,20 @@ images:
     test: network/dhcp/leases
   dpu:
     source: dpu/build
-    parent: ubuntu-26.04-arm64
+    parent: ubuntu-24.04-arm64
     test: dpu/services
   nat:
     source: network/nat/build
     parent: ubuntu-26.04-amd64
     test: network/nat/gateway
+  tor-amd64:
+    source: network/tor/amd64/build
+    parent: ubuntu-26.04-amd64
+    test: network/tor/amd64/boots
+  tor-arm64:
+    source: network/tor/arm64/build
+    parent: ubuntu-26.04-arm64
+    test: network/tor/arm64/boots
   nico-deps-amd64:
     source: nico/deps/build
     parent: ubuntu-26.04-amd64
@@ -50,11 +61,19 @@ images:
     source: nico/images-arm64/build
     parent: nico-deps-arm64
     test: nico/images-arm64/payloads
-  nico-amd64:
+  nico-dpf-amd64:
     source: nico/control-plane/build
     parent: nico-images-amd64
     test: nico/microk8s
-  nico-arm64:
+  nico-dpf-arm64:
+    source: nico/control-plane-dpf-arm64/build
+    parent: nico-images-arm64
+    test: nico/arm64/dpf-microk8s
+  nico-pxe-amd64:
+    source: nico/pxe/build
+    parent: nico-images-amd64
+    test: nico/pxe-microk8s
+  nico-pxe-arm64:
     source: nico/control-plane-arm64/build
     parent: nico-images-arm64
     test: nico/arm64/microk8s
@@ -63,6 +82,9 @@ images:
     parent: ubuntu-26.04-amd64
     test: network/pxe/services
 tests:
+  roots/ubuntu-24.04-arm64/boots:
+    source: roots/ubuntu-24.04-arm64/tests/boots
+    images: [ubuntu-24.04-arm64]
   roots/ubuntu-26.04-amd64/boots:
     source: roots/ubuntu-26.04-amd64/tests/boots
     images: [ubuntu-26.04-amd64]
@@ -151,12 +173,24 @@ tests:
   network/nat/gateway:
     source: network/nat/tests/gateway
     images: [nat]
+  network/tor/amd64/boots:
+    source: network/tor/amd64/tests/boots
+    images: [tor-amd64]
+  network/tor/arm64/boots:
+    source: network/tor/arm64/tests/boots
+    images: [tor-arm64]
   nico/microk8s:
     source: nico/control-plane/tests/microk8s
-    images: [nico-amd64]
+    images: [nico-dpf-amd64]
+  nico/arm64/dpf-microk8s:
+    source: nico/control-plane-dpf-arm64/tests/microk8s
+    images: [nico-dpf-arm64]
+  nico/pxe-microk8s:
+    source: nico/pxe/tests/microk8s
+    images: [nico-pxe-amd64]
   nico/arm64/microk8s:
     source: nico/control-plane-arm64/tests/microk8s
-    images: [nico-arm64]
+    images: [nico-pxe-arm64]
   nico/deps/toolchain:
     source: nico/deps/tests/toolchain
     images: [nico-deps-amd64]
@@ -165,7 +199,7 @@ tests:
     images: [nico-deps-arm64]
   nico/images/payloads:
     source: nico/images/tests/payloads
-    images: [nico-images-amd64]
+    images: [nico-images-amd64, dpu]
   nico/images-arm64/payloads:
     source: nico/images-arm64/tests/payloads
     images: [nico-images-arm64]

@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# Minimal template fixture: the helper may only render the default disk size.
+kind: PersistentVolumeClaim
+metadata:
+  name: registry-claim
+  namespace: container-registry
+spec:
+  resources:
+    requests:
+      storage: $DISKSIZE
+---
+kind: Deployment
+metadata:
+  name: registry
+spec:
+  template:
+    spec:
+      containers:
+        - name: registry
+          image: registry:2.8.1

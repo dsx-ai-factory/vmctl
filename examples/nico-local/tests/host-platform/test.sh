@@ -54,7 +54,7 @@ done
 [[ $(grep -Fc 'firmware: host/output/host-firmware.fd' "$stack") -eq 10 ]]
 grep -Fq 'PKR_VAR_nico_host_arch="$NICO_LOCAL_HOST_ARCH"' \
   "$example_dir/prepare.sh"
-grep -Fq 'library/nico-${NICO_LOCAL_IMAGE_ARCH}:latest' \
+grep -Fq 'library/nico-pxe-${NICO_LOCAL_IMAGE_ARCH}:latest' \
   "$example_dir/prepare.sh"
 grep -Fq 'library/bmc-${NICO_LOCAL_IMAGE_ARCH}:latest' \
   "$example_dir/prepare.sh"

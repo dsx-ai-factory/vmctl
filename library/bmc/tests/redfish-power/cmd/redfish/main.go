@@ -52,6 +52,7 @@ type config struct {
 	virshPath       string
 	dpuBMCFirmware  string
 	dpuUEFIFirmware string
+	dpuBSPFirmware  string
 	dpuCECFirmware  string
 	dpuNICFirmware  string
 }
@@ -128,6 +129,7 @@ func parseConfig(arguments []string) (config, error) {
 	flags.StringVar(&settings.virshPath, "virsh-path", "", "virsh-compatible executable")
 	flags.StringVar(&settings.dpuBMCFirmware, "dpu-bmc-firmware", "", "DPU BMC firmware")
 	flags.StringVar(&settings.dpuUEFIFirmware, "dpu-uefi-firmware", "", "DPU UEFI firmware")
+	flags.StringVar(&settings.dpuBSPFirmware, "dpu-bsp-firmware", "", "DPU BSP firmware")
 	flags.StringVar(&settings.dpuCECFirmware, "dpu-cec-firmware", "", "DPU CEC firmware")
 	flags.StringVar(&settings.dpuNICFirmware, "dpu-nic-firmware", "", "DPU NIC firmware")
 	if err := flags.Parse(arguments); err != nil {
@@ -157,7 +159,7 @@ func parseConfig(arguments []string) (config, error) {
 	if settings.virshPath != "/usr/local/libexec/vm-bmc-virsh" {
 		return config{}, fmt.Errorf("invalid bmc-mock virsh path: %q", settings.virshPath)
 	}
-	if settings.dpuBMCFirmware == "" || settings.dpuUEFIFirmware == "" || settings.dpuCECFirmware == "" || settings.dpuNICFirmware == "" {
+	if settings.dpuBMCFirmware == "" || settings.dpuUEFIFirmware == "" || settings.dpuBSPFirmware == "" || settings.dpuCECFirmware == "" || settings.dpuNICFirmware == "" {
 		return config{}, errors.New("bmc-mock DPU firmware versions are required")
 	}
 	return settings, nil

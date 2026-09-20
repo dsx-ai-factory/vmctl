@@ -12,6 +12,14 @@ host/DPU links prevent a host from bypassing its paired DPU, while the
 control-plane VM attaches NICo to the shared admin and fabric networks through
 guest-local Multus bridges.
 
+The sibling [`examples/nico-local-dpf`](../examples/nico-local-dpf) keeps the
+same virtual hardware boundary but uses DPF for DPU lifecycle and service
+scheduling. Provisioning mode is encoded by two immutable library artifacts:
+the architecture-native `library/nico-dpf-*` images install DPF, while the
+`library/nico-pxe-*` images install the explicit `--skip-dpf` path used by
+`nico-local`. Each pair shares its matching `library/nico-images-*` payload
+layer; none accepts a `USE_DPF` build or runtime switch.
+
 This accepted example favors a reproducible single-workstation deployment:
 x86_64 roles use KVM and arm64 DPU roles use TCG. It therefore demonstrates lab
 composition, not the performance-oriented heterogeneous-host path in the
@@ -38,6 +46,10 @@ The repository-built `vm daemon` owns local QEMU lifecycle. A BMC can request
 power only for its stack-declared `power_target`; the host derives that target
 from the calling guest's kernel-reported vsock CID. The BMC never receives a
 state path, QMP socket, arbitrary machine selector, or general daemon API.
+The reusable BMC boundary also exposes a standard read-only configuration-media
+slot. DPF-specific interpretation remains in the local DPF example's Redfish
+proxy: it translates the exact DPU-OS `SimpleUpdate` shape into a standard
+`ConfigCd` insertion while leaving boot and power with DPF.
 
 ## Simulated hardware
 
@@ -69,21 +81,30 @@ snapshot and bootstrap CA; it is not a substitute for Scout's
 `DiscoveryCompleted` transition.
 
 The NICo images are grouped under `library/nico/`. The amd64 recipes are
-`deps/`, `images/`, and `control-plane/`; the corresponding ARM64 recipes are
-`deps-arm64/`, `images-arm64/`, and `control-plane-arm64/`. They produce
-architecture-suffixed `library/nico-deps-*`, `library/nico-images-*`, and
-`library/nico-*` images. They initialize MicroK8s, fetch one
+`deps/`, `images/`, `control-plane/`, and `pxe/`; the corresponding ARM64
+recipes are `deps-arm64/`, `images-arm64/`, `control-plane-dpf-arm64/`, and
+`control-plane-arm64/`. They produce architecture-suffixed
+`library/nico-deps-*` and `library/nico-images-*` layers. The fixed
+control-plane contracts are the architecture-native
+`library/nico-dpf-{amd64,arm64}` and
+`library/nico-pxe-{amd64,arm64}` images. They initialize MicroK8s, fetch one
 selected upstream NICo tag or full commit, resolve and record its exact commit,
 build it, and deploy the retained payload into MicroK8s during image
-construction. The default NICo version matches the upstream revision used by
+construction. The DPF variants install the operator, CRDs, and prerequisites,
+but defer `DPFOperatorConfig`, `DPUCluster`, and NICo Core DPF activation until
+first boot supplies the final site topology. The default NICo version matches
+the upstream revision used by
 the patched `bmc-mock`; alternate versions do not move that independently
-integrity-checked mock pin. Those three images are catalog-owned and can be
-published manually under their explicit `latest` tags. The fourth `lab/`
-recipe produces the example-owned `nico-local/control-plane:latest` tag; it
+integrity-checked mock pin. Those four images are catalog-owned and can be
+published manually under their explicit `latest` tags. The `lab/` recipe
+produces the example-owned `nico-local/control-plane:latest` tag; it
 deliberately sits outside catalog discovery and is not offered by the manual
 publication workflow. It contains the patched BMC mock, static PXE payload,
 and lab integration.
-After that VM starts, the example streams the flattened behavioral DPU image
+At first boot, the runtime topology creates the DPF site resources once; a
+later topology mismatch is rejected instead of patching the generated tenant
+control plane, kubeconfig, certificates, or keepalived workload. After that VM
+starts, the example streams the flattened behavioral DPU image
 into it and publishes the DPU disk as a separate runtime PXE layer. The
 site-specific DPU CA is therefore not captured in the control-plane image.
 
@@ -122,13 +143,15 @@ installs the image-only `vm-bmc-virsh` Go shim. The patch adds four
 generated-machine firmware options, reconciles initial and updated persistent
 Redfish boot order through the existing bounded libvirt callback, and makes a
 failed reconciliation visible to the originating Redfish mutation. The shim
-implements the bounded
-power verbs plus the `dumpxml --inactive` and `define` boot-order sequence used
-for `Pxe` and `UefiHttp` one-shot overrides. It never sends a target identity.
+implements the bounded power verbs plus the `dumpxml --inactive` and `define`
+boot-order sequence used for `Pxe` and `UefiHttp` one-shot overrides. The DPF
+variant additionally accepts one DPU OS firmware callback that converts the
+existing BFB registry configuration into checksummed removable media and uses
+the daemon's authenticated media endpoint. It never sends a target identity.
 The `vm daemon` process derives the only authorized target from the caller's
 CID and `power_target` binding. General libvirt inventory, persistent boot
-overrides, virtual media, suspend, resume, and NMI are rejected rather than
-simulated.
+overrides, direct virsh virtual-media commands, suspend, resume, and NMI are
+rejected rather than simulated.
 
 ## Acceptance
 
