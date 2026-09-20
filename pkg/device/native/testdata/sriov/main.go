@@ -50,6 +50,9 @@ func setupFunction(s *native.Setup, id uint16) error {
 		return err
 	}
 	if id == 2 {
+		if err := s.PCIVendorCapability(4, func(uint64, uint32) uint64 { return 0xaa000000 }, nil); err != nil {
+			return err
+		}
 		if err := s.SRIOV(2, 3, func(vf *native.Setup, _ uint16) error { return setupFunction(vf, 3) }); err != nil {
 			return err
 		}

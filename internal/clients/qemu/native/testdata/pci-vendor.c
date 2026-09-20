@@ -19,6 +19,8 @@ Object *object_dynamic_cast_assert(Object *obj, const char *name,
     return obj;
 }
 
+uint16_t pcie_sriov_num_vfs(PCIDevice *dev) { return 0; }
+
 uint32_t pci_default_read_config(PCIDevice *dev, uint32_t address, int length)
 {
     uint32_t value = 0;

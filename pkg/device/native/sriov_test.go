@@ -42,6 +42,9 @@ func TestSRIOVFunctionsHaveIndependentDMAAndLifetimes(t *testing.T) {
 	pfMemory := &testDMA{}
 	pf, err := configureDMA("host", metadataPeers{}, func(s *Setup) error {
 		declaration = s
+		if err := s.PCIVendorCapability(24, func(uint64, uint32) uint64 { return 0 }, nil); err != nil {
+			return err
+		}
 		if err := configureFunction(s, 99, 2); err != nil {
 			return err
 		}

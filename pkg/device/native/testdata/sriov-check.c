@@ -30,6 +30,8 @@ int main(int argc, char **argv)
     uint16_t (*capacity)(uint64_t) = dlsym(library, "VMDeviceVFCapacity");
     void (*reset)(uint64_t) = dlsym(library, "VMDeviceReset");
     void (*close_device)(uint64_t) = dlsym(library, "VMDeviceClose");
+    uint64_t (*read_vendor)(uint64_t,uint64_t,uint32_t) = dlsym(library, "VMDeviceReadPCIVendor");
+    assert(read_vendor);
     assert(open_pf && open_vf && read_device && write_device && ready && capacity && reset && close_device);
     char message[1024] = {0};
     uint64_t pf = open_pf(argv[2], transfer, 100, message, sizeof(message));
@@ -43,6 +45,8 @@ int main(int argc, char **argv)
     uint64_t a = open_vf(pf, 0, transfer, 200, message, sizeof(message));
     uint64_t b = open_vf(pf, 1, transfer, 300, message, sizeof(message));
     assert(a && b && a != b);
+    assert(read_vendor(pf, 0, 4) == UINT64_C(0xaa000000));
+    assert(read_vendor(a, 0, 4) == 0 && read_vendor(b, 0, 4) == 0);
     assert(read_device(pf, 0, 0, 8) == 100);
     assert(read_device(a, 0, 0, 8) == 200);
     assert(read_device(b, 0, 0, 8) == 300);

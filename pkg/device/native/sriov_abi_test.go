@@ -31,7 +31,7 @@ func TestSharedLibrarySRIOV(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := filepath.Join(directory, "launch.json")
-	if err := os.WriteFile(config, []byte(`{"port":"test","peers":[],"interface":{"pci":{"vendor_id":1,"device_id":2},"bars":[4096],"dma":true,"no_intx":true,"msix_vectors":2,"deferred_ready":true,"sriov":{"total_vfs":2,"device_id":3,"dynamic":true}}}`), 0600); err != nil {
+	if err := os.WriteFile(config, []byte(`{"port":"test","peers":[],"interface":{"pci":{"vendor_id":1,"device_id":2},"bars":[4096],"dma":true,"no_intx":true,"msix_vectors":2,"deferred_ready":true,"pci_vendor_bytes":4,"sriov":{"total_vfs":2,"device_id":3,"dynamic":true}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := subprocess.Run(t.Context(), subprocess.Spec{Operation: "exercise native SR-IOV", Executable: driver, Arguments: []string{library, config}, CaptureOutput: true}); err != nil {

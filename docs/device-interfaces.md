@@ -166,11 +166,13 @@ acceptance check.
 ### SR-IOV and readiness
 
 `setup.SRIOV(total, deviceID, setupVF)` reserves 1–255 VFs on the PF's dedicated
-PCI bus. DMA and MSI-X are required. The callback creates each VF only when the
-guest enables it, using a zero-based index and that VF's own `Host().Memory()`.
+PCI bus. This implementation requires DMA and MSI-X. The callback creates each
+VF only when the guest enables it, using a zero-based index and that VF's own
+`Host().Memory()`.
 Each VF must declare the PF's BAR sizes, MSI-X count, vendor, class and revision,
-with the declared VF device ID. Nested SR-IOV and VF deferred readiness are not
-supported. VF workers start through `OnAttach` after geometry validation.
+with the declared VF device ID. The current frontend exposes vendor capabilities
+only on the PF; VFs do not inherit them. Nested SR-IOV and VF deferred readiness
+are not supported. VF workers start through `OnAttach` after geometry validation.
 
 VFs borrow the PF's peers and VMD services. Their models must coordinate shared
 peer-queue consumption. Declare filesystem requirements on the PF; retained

@@ -319,9 +319,9 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
         error_setg(errp, "vmctl-pci MSI-X requires 1 to 64 vectors, no INTx and an unused BAR5");
         return;
     }
-    if (s->pci_vendor_bytes && (s->pci_vendor_bytes < 4 ||
+    if (s->pci_vendor_bytes && (is_vf || s->pci_vendor_bytes < 4 ||
         s->pci_vendor_bytes > 32 || s->pci_vendor_bytes % 4)) {
-        error_setg(errp, "vmctl-pci vendor capability requires 4 to 32 bytes in whole dwords");
+        error_setg(errp, "vmctl-pci vendor capability requires a PF and 4 to 32 bytes in whole dwords");
         return;
     }
     if (s->sriov_vfs > 255 || (s->sriov_vfs &&

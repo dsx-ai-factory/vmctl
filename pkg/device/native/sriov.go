@@ -45,6 +45,7 @@ func (m *attachedModel) OpenVF(index uint16, dma device.Memory) (device.Model, e
 	expected.PCI.DeviceID = expected.SRIOV.DeviceID
 	expected.SRIOV = nil
 	expected.DeferredReady = false
+	expected.PCIVendorBytes = 0
 	if !reflect.DeepEqual(vf.description(), expected) {
 		return nil, errors.Join(setupError("device virtual function does not match its declared hardware geometry"), vf.Close())
 	}
