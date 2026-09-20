@@ -83,12 +83,23 @@ func TestInvalidPortDiagnosticIsDeterministic(t *testing.T) {
 }
 
 func TestReleaseRequiresMatchingPortInterfaces(t *testing.T) {
-	for _, field := range []string{"vendor", "device", "class", "revision", "size", "count", "port", "filesystem", "dma", "no_intx", "msix", "pci_vendor"} {
+	for _, field := range []string{"vendor", "device", "class", "revision", "size", "count", "port", "filesystem", "dma", "no_intx", "msix", "pci_vendor", "ready", "sriov", "vf_count", "vf_id", "vf_dynamic"} {
 		t.Run(field, func(t *testing.T) {
 			a, b := fixture(t).Metadata, fixture(t).Metadata
 			b.Platform.Architecture, b.Platform.Variant = "arm64", "v8"
 			if !deviceartifact.CompatibleRelease(a, b) {
 				t.Fatal("equivalent interfaces rejected")
+			}
+			if field == "vf_count" || field == "vf_id" || field == "vf_dynamic" {
+				for _, metadata := range []*deviceartifact.Metadata{&a, &b} {
+					iface := metadata.Device.Ports["left"]
+					iface.DMA, iface.NoINTx, iface.MSIXVectors = true, true, 2
+					iface.SRIOV = &device.SRIOV{TotalVFs: 2, DeviceID: 3}
+					metadata.Device.Ports["left"] = iface
+				}
+				if !deviceartifact.CompatibleRelease(a, b) {
+					t.Fatal("equivalent SR-IOV rejected")
+				}
 			}
 			p := b.Device.Ports["left"]
 			switch field {
@@ -101,6 +112,18 @@ func TestReleaseRequiresMatchingPortInterfaces(t *testing.T) {
 
 			case "pci_vendor":
 				p.PCIVendorBytes = 24
+
+			case "ready":
+				p.DeferredReady = true
+			case "sriov":
+				p.DMA, p.NoINTx, p.MSIXVectors = true, true, 2
+				p.SRIOV = &device.SRIOV{TotalVFs: 2, DeviceID: 3}
+			case "vf_count":
+				p.SRIOV.TotalVFs++
+			case "vf_id":
+				p.SRIOV.DeviceID++
+			case "vf_dynamic":
+				p.SRIOV.Dynamic = true
 			case "dma":
 				p.DMA = true
 			case "vendor":

@@ -111,7 +111,10 @@ func (i *Instance) Close() error {
 	if i.filesystem != nil {
 		result = errors.Join(result, i.filesystem.Close())
 	}
-	result = errors.Join(result, i.peers.Close())
+	// VFs borrow the PF's services; only their model belongs to this instance.
+	if i.peers != nil {
+		result = errors.Join(result, i.peers.Close())
+	}
 	if result != nil {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "native device shutdown failed", Cause: result}
 	}

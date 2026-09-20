@@ -18,6 +18,7 @@
 #include <gmodule.h>
 
 #define TYPE_VMCTL_PCI "vmctl-pci"
+#define TYPE_VMCTL_VF "vmctl-vf"
 OBJECT_DECLARE_SIMPLE_TYPE(VMCTLPCI, VMCTL_PCI)
 
 typedef uint32_t (*VMCTLDMATransfer)(uintptr_t, uint64_t, void *, uint32_t, uint32_t);
@@ -50,6 +51,12 @@ struct VMCTLPCI {
 
     uint32_t pci_vendor_bytes;
     int pci_vendor_offset;
+
+    uint16_t sriov_vfs;
+    uint16_t vf_device_id;
+    bool deferred_ready;
+    bool dynamic_vfs;
+    bool enumeration_ready;
     uint64_t handle;
     uint32_t (*abi)(void);
     uint64_t (*open)(char *, char *, uint32_t);
@@ -62,12 +69,41 @@ struct VMCTLPCI {
 
     uint64_t (*read_pci_vendor)(uint64_t, uint64_t, uint32_t);
     void (*write_pci_vendor)(uint64_t, uint64_t, uint64_t, uint32_t);
+    uint64_t (*open_vf)(uint64_t, uint16_t, VMCTLDMATransfer, uintptr_t, char *, uint32_t);
+    uint32_t (*ready)(uint64_t);
+    uint16_t (*vf_capacity)(uint64_t);
     void (*close)(uint64_t);
 };
+
+/* Readiness and capacity are sampled before enumeration, not on every read
+ * of an active device. Reset is the only way to reopen that decision. */
+static bool vmctl_enumeration_ready(VMCTLPCI *s)
+{
+    if (s->enumeration_ready) {
+        return true;
+    }
+    VMCTLPCI *previous = vmctl_dma_owner;
+    vmctl_dma_owner = NULL;
+    if (s->deferred_ready && !s->ready(s->handle)) {
+        vmctl_dma_owner = previous;
+        return false;
+    }
+    if (s->dynamic_vfs) {
+        uint16_t count = MIN(s->sriov_vfs, s->vf_capacity(s->handle));
+        pci_set_word(s->parent_obj.config + 0x100 + PCI_SRIOV_TOTAL_VF, count);
+        pci_set_word(s->parent_obj.config + 0x100 + PCI_SRIOV_INITIAL_VF, count);
+    }
+    vmctl_dma_owner = previous;
+    s->enumeration_ready = true;
+    return true;
+}
 
 static uint32_t vmctl_read_config(PCIDevice *pdev, uint32_t address, int length)
 {
     VMCTLPCI *s = VMCTL_PCI(pdev);
+    if (s->handle && !vmctl_enumeration_ready(s)) {
+        return address == 0 && length == 4 ? 0xffff0001U : 0xffffffffU;
+    }
     uint32_t value = pci_default_read_config(pdev, address, length);
     if (s->handle && s->pci_vendor_bytes && address >= s->pci_vendor_offset &&
         address + length <= s->pci_vendor_offset + s->pci_vendor_bytes) {
@@ -90,7 +126,39 @@ static void vmctl_write_config(PCIDevice *pdev, uint32_t address,
                                uint32_t value, int length)
 {
     VMCTLPCI *s = VMCTL_PCI(pdev);
+    if (s->handle && !vmctl_enumeration_ready(s)) {
+        return;
+    }
+    if (s->sriov_vfs) {
+        const unsigned control = 0x100 + PCI_SRIOV_CTRL;
+        const unsigned number = 0x100 + PCI_SRIOV_NUM_VF;
+        if (pci_get_word(pdev->config + control) & PCI_SRIOV_CTRL_VFE) {
+            /* NumVFs is read-only while VFs are enabled. */
+            for (unsigned i = 0; i < length; i++) {
+                if (address + i >= number && address + i < number + 2) {
+                    uint32_t mask = 0xffU << (8 * i);
+                    value = (value & ~mask) | ((uint32_t)pdev->config[address + i] << (8 * i));
+                }
+            }
+        }
+        if (address <= control && address + length > control) {
+            uint16_t count = pci_get_word(pdev->config + 0x100 + PCI_SRIOV_TOTAL_VF);
+            uint16_t requested = pci_get_word(pdev->config + number);
+            if (!requested || requested > count) {
+                value &= ~((uint32_t)PCI_SRIOV_CTRL_VFE << (8 * (control - address)));
+            }
+        }
+    }
     pci_default_write_config(pdev, address, value, length);
+    if (s->sriov_vfs) {
+        const unsigned control = 0x100 + PCI_SRIOV_CTRL;
+        uint16_t flags = pci_get_word(pdev->config + control);
+        uint16_t requested = pci_get_word(pdev->config + 0x100 + PCI_SRIOV_NUM_VF);
+        if ((flags & PCI_SRIOV_CTRL_VFE) && pcie_sriov_num_vfs(pdev) != requested) {
+            /* A failed VF setup must not leave a partially enabled group. */
+            pci_default_write_config(pdev, control, flags & ~PCI_SRIOV_CTRL_VFE, 2);
+        }
+    }
     if (s->handle && s->pci_vendor_bytes && address >= s->pci_vendor_offset &&
         address + length <= s->pci_vendor_offset + s->pci_vendor_bytes) {
         uint32_t relative = address - s->pci_vendor_offset;
@@ -191,6 +259,10 @@ static void vmctl_reset(DeviceState *dev)
 {
     VMCTLPCI *s = VMCTL_PCI(dev);
     if (s->handle) {
+        if (s->sriov_vfs) {
+            pcie_sriov_pf_reset(&s->parent_obj);
+        }
+        s->enumeration_ready = false;
         VMCTLPCI *previous = vmctl_dma_owner;
         vmctl_dma_owner = s;
         s->reset(s->handle);
@@ -209,6 +281,21 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
     VMCTLPCI *s = VMCTL_PCI(pdev);
     GModule *module;
     char message[1024] = { 0 };
+    bool is_vf = pci_is_vf(pdev);
+    VMCTLPCI *pf = NULL;
+    if (is_vf) {
+        pf = VMCTL_PCI(pcie_sriov_get_pf(pdev));
+        s->library = g_strdup(pf->library);
+        s->config = g_strdup(pf->config);
+        s->vendor_id = pf->vendor_id;
+        s->device_id = pf->vf_device_id;
+        s->class_id = pf->class_id;
+        s->revision = pf->revision;
+        s->no_intx = true;
+        s->msix_vectors = pf->msix_vectors;
+        s->dma = true;
+        memcpy(s->bar_sizes, pf->bar_sizes, sizeof(s->bar_sizes));
+    }
 
     if (!s->library || !s->config || !s->vendor_id || !s->device_id ||
         !s->bar_sizes[0]) {
@@ -232,9 +319,15 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
         error_setg(errp, "vmctl-pci MSI-X requires 1 to 64 vectors, no INTx and an unused BAR5");
         return;
     }
-    if (s->pci_vendor_bytes && (s->pci_vendor_bytes < 4 ||
+    if (s->pci_vendor_bytes && (is_vf || s->pci_vendor_bytes < 4 ||
         s->pci_vendor_bytes > 32 || s->pci_vendor_bytes % 4)) {
-        error_setg(errp, "vmctl-pci vendor capability requires 4 to 32 bytes in whole dwords");
+        error_setg(errp, "vmctl-pci vendor capability requires a PF and 4 to 32 bytes in whole dwords");
+        return;
+    }
+    if (s->sriov_vfs > 255 || (s->sriov_vfs &&
+        (!s->vf_device_id || !s->dma || !s->msix_vectors)) ||
+        (s->dynamic_vfs && !s->sriov_vfs)) {
+        error_setg(errp, "vmctl-pci SR-IOV requires 1 to 255 VFs, a VF device ID, DMA and MSI-X");
         return;
     }
     module = g_module_open(s->library, G_MODULE_BIND_LOCAL);
@@ -270,11 +363,25 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
         LOAD("VMDeviceReadPCIVendor", read_pci_vendor);
         LOAD("VMDeviceWritePCIVendor", write_pci_vendor);
     }
+    if (s->sriov_vfs || is_vf) {
+        LOAD("VMDeviceOpenVF", open_vf);
+    }
+    if (s->deferred_ready) {
+        LOAD("VMDeviceReady", ready);
+    }
+    if (s->dynamic_vfs) {
+        LOAD("VMDeviceVFCapacity", vf_capacity);
+    }
     LOAD("VMDeviceClose", close);
 #undef LOAD
-    s->handle = s->dma ?
-        s->open_dma(s->config, vmctl_dma, (uintptr_t)s, message, sizeof(message)) :
-        s->open(s->config, message, sizeof(message));
+    if (is_vf) {
+        s->handle = s->open_vf(pf->handle, pcie_sriov_vf_number(pdev),
+                              vmctl_dma, (uintptr_t)s, message, sizeof(message));
+    } else {
+        s->handle = s->dma ?
+            s->open_dma(s->config, vmctl_dma, (uintptr_t)s, message, sizeof(message)) :
+            s->open(s->config, message, sizeof(message));
+    }
     if (!s->handle) {
         error_setg(errp, "initialize vmctl device: %s", message);
         return;
@@ -304,10 +411,26 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
         bar->index = i;
         memory_region_init_io(&bar->region, OBJECT(s), &vmctl_ops, bar,
                               name, s->bar_sizes[i]);
-        pci_register_bar(pdev, i, PCI_BASE_ADDRESS_SPACE_MEMORY, &bar->region);
+        if (is_vf) {
+            pcie_sriov_vf_register_bar(pdev, i, &bar->region);
+        } else {
+            pci_register_bar(pdev, i, PCI_BASE_ADDRESS_SPACE_MEMORY, &bar->region);
+        }
     }
     if (s->msix_vectors) {
-        if (msix_init_exclusive_bar(pdev, s->msix_vectors, 5, errp) < 0) {
+        int result;
+        if (is_vf) {
+            memory_region_init(&pdev->msix_exclusive_bar, OBJECT(s), "vmctl-vf-msix", 4096);
+            result = msix_init(pdev, s->msix_vectors,
+                              &pdev->msix_exclusive_bar, 5, 0,
+                              &pdev->msix_exclusive_bar, 5, 2048, 0, errp);
+            if (!result) {
+                pcie_sriov_vf_register_bar(pdev, 5, &pdev->msix_exclusive_bar);
+            }
+        } else {
+            result = msix_init_exclusive_bar(pdev, s->msix_vectors, 5, errp);
+        }
+        if (result < 0) {
             s->close(s->handle);
             s->handle = 0;
             pcie_cap_exit(pdev);
@@ -318,6 +441,15 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
             msix_vector_use(pdev, i);
         }
     }
+    if (s->sriov_vfs) {
+        pcie_sriov_pf_init(pdev, 0x100, TYPE_VMCTL_VF, s->vf_device_id,
+                          s->sriov_vfs, s->sriov_vfs, 1, 1);
+        for (unsigned i = 0; i < ARRAY_SIZE(s->bars) && s->bar_sizes[i]; i++) {
+            pcie_sriov_pf_init_vf_bar(pdev, i, PCI_BASE_ADDRESS_SPACE_MEMORY,
+                                    s->bar_sizes[i]);
+        }
+        pcie_sriov_pf_init_vf_bar(pdev, 5, PCI_BASE_ADDRESS_SPACE_MEMORY, 4096);
+    }
     if (!s->no_intx || s->msix_vectors) {
         s->timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, vmctl_poll, s);
         timer_mod(s->timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 1);
@@ -327,6 +459,9 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
 static void vmctl_exit(PCIDevice *pdev)
 {
     VMCTLPCI *s = VMCTL_PCI(pdev);
+    if (s->sriov_vfs) {
+        pcie_sriov_pf_exit(pdev);
+    }
     if (s->timer) {
         timer_del(s->timer);
         timer_free(s->timer);
@@ -344,6 +479,10 @@ static Property vmctl_properties[] = {
     DEFINE_PROP_STRING("config", VMCTLPCI, config),
     DEFINE_PROP_BOOL("dma", VMCTLPCI, dma, false),
     DEFINE_PROP_BOOL("no-intx", VMCTLPCI, no_intx, false),
+    DEFINE_PROP_UINT16("sriov-vfs", VMCTLPCI, sriov_vfs, 0),
+    DEFINE_PROP_UINT16("vf-device-id", VMCTLPCI, vf_device_id, 0),
+    DEFINE_PROP_BOOL("deferred-ready", VMCTLPCI, deferred_ready, false),
+    DEFINE_PROP_BOOL("dynamic-vfs", VMCTLPCI, dynamic_vfs, false),
     DEFINE_PROP_UINT32("msix-vectors", VMCTLPCI, msix_vectors, 0),
 
     DEFINE_PROP_UINT32("pci-vendor-bytes", VMCTLPCI, pci_vendor_bytes, 0),
@@ -391,8 +530,23 @@ static const TypeInfo vmctl_info = {
     },
 };
 
+static void vmctl_vf_class_init(ObjectClass *klass, void *data)
+{
+    DeviceClass *dc = DEVICE_CLASS(klass);
+    dc->desc = "vmctl native Go SR-IOV virtual function";
+    dc->user_creatable = false;
+    dc->hotpluggable = true;
+}
+
+static const TypeInfo vmctl_vf_info = {
+    .name = TYPE_VMCTL_VF,
+    .parent = TYPE_VMCTL_PCI,
+    .class_init = vmctl_vf_class_init,
+};
+
 static void vmctl_register(void)
 {
     type_register_static(&vmctl_info);
+    type_register_static(&vmctl_vf_info);
 }
 type_init(vmctl_register)

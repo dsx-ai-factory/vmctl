@@ -143,3 +143,17 @@ func TestNativePCIVendorArguments(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeSRIOVArguments(t *testing.T) {
+	p := device.PCIInterface{PCI: device.PCIIdentity{VendorID: 1, DeviceID: 2}, BARs: []uint64{4096}, DMA: true, NoINTx: true, MSIXVectors: 4, DeferredReady: true, SRIOV: &device.SRIOV{TotalVFs: 255, DeviceID: 3, Dynamic: true}}
+	args, err := nativeDeviceArguments(StartRequest{Devices: []NativeDevice{{Library: "/devices/model.so", Interface: p}}}, Runtime{PIDFile: "/run/vm/qemu.pid"}, "aarch64", "virt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(args, " ")
+	for _, want := range []string{",sriov-vfs=255,vf-device-id=3", ",dynamic-vfs=on", ",deferred-ready=on", ",msix-vectors=4", ",dma=on"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %s: %v", want, args)
+		}
+	}
+}

@@ -162,3 +162,36 @@ unit tests. They execute the actual config-space callbacks with stubbed QEMU
 services, covering header preservation, partial header writes, bounds, close,
 and restoration of the DMA callback owner. Live PCI enumeration is a separate
 acceptance check.
+
+### SR-IOV and readiness
+
+`setup.SRIOV(total, deviceID, setupVF)` reserves 1–255 VFs on the PF's dedicated
+PCI bus. This implementation requires DMA and MSI-X. The callback creates each
+VF only when the guest enables it, using a zero-based index and that VF's own
+`Host().Memory()`.
+Each VF must declare the PF's BAR sizes, MSI-X count, vendor, class and revision,
+with the declared VF device ID. The current frontend exposes vendor capabilities
+only on the PF; VFs do not inherit them. Nested SR-IOV and VF deferred readiness
+are not supported. VF workers start through `OnAttach` after geometry validation.
+
+VFs borrow the PF's peers and VMD services. Their models must coordinate shared
+peer-queue consumption. Declare filesystem requirements on the PF; retained
+filesystem views are scoped to the PF's lifetime. Closing a VF joins its workers
+and revokes its DMA, without disconnecting siblings. The frontend closes all VFs
+before PF reset or close. A failed VF setup disables any partially created group.
+`NumVFs` cannot change while VFs are enabled.
+
+`setup.OnReady(poll)` delays enumeration with PCI Configuration Request Retry
+Status while workers initialize state. `setup.VFCapacity(count)` optionally
+narrows the maximum reserved by `SRIOV`. Both callbacks are nonblocking and may
+not use DMA. Readiness becomes latched on the first true result; capacity is
+sampled at that point, clamped to the reservation, and can be zero. Neither can
+change an enumerated device until reset. Reset handlers must clear readiness
+before starting another asynchronous initialization, if needed.
+
+Generated port metadata carries `deferred_ready` and an `sriov` object with
+`total_vfs`, `device_id`, and optional `dynamic`. Direct factories implement
+`device.VFModel`, `device.ReadyModel`, and `device.VFCapacityModel` as declared.
+The optional ABI 2 extensions are `VMDeviceOpenVF`, `VMDeviceReady`, and
+`VMDeviceVFCapacity`; VFs use the existing BAR, MSI-X, reset and close callbacks.
+Rebuild packages and frontends using these features with the current SDK.

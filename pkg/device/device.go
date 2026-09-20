@@ -66,6 +66,8 @@ type PCIInterface struct {
 	DMA            bool        `json:"dma,omitempty"`
 	NoINTx         bool        `json:"no_intx,omitempty"`
 	MSIXVectors    uint32      `json:"msix_vectors,omitempty"`
+	DeferredReady  bool        `json:"deferred_ready,omitempty"`
+	SRIOV          *SRIOV      `json:"sriov,omitempty"`
 	PCIVendorBytes uint32      `json:"pci_vendor_bytes,omitempty"`
 }
 
@@ -131,3 +133,27 @@ type PCIVendorModel interface {
 	ReadPCIVendor(offset uint64, size uint32) uint64
 	WritePCIVendor(offset, value uint64, size uint32)
 }
+
+// VFModel constructs a VF with an independent DMA capability. The frontend
+// closes all VFs before resetting or closing the PF. VF models may borrow the
+// PF's peers and VMD services; closing a VF must not close those shared services.
+type VFModel interface {
+	OpenVF(index uint16, memory Memory) (Model, error)
+}
+
+// SRIOV describes a PF's immutable reservation. One dedicated PCI bus supports
+// the PF plus at most 255 VFs. Dynamic capacity may narrow this at enumeration.
+type SRIOV struct {
+	Dynamic  bool   `json:"dynamic,omitempty"`
+	TotalVFs uint16 `json:"total_vfs"`
+	DeviceID uint16 `json:"device_id"`
+}
+
+// ReadyModel delays PCI enumeration until asynchronous initialization finishes.
+// The nonblocking callback is sampled on the frontend thread until true, once
+// per reset. It cannot use DMA; initialization workers use VMD services instead.
+type ReadyModel interface{ Ready() bool }
+
+// VFCapacityModel supplies a count bounded by SRIOV.TotalVFs. It is sampled once
+// when the PF becomes ready after each reset and must not block or use DMA.
+type VFCapacityModel interface{ VFCapacity() uint16 }

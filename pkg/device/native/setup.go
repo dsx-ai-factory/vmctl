@@ -34,6 +34,9 @@ type Setup struct {
 	pciVendor  regionHandler
 	interrupts []func() bool
 	msix       func() uint64
+	vfSetup    func(*Setup, uint16) error
+	ready      func() bool
+	vfCapacity func() uint16
 	reset      func()
 	close      func() error
 	sealed     bool
@@ -205,7 +208,12 @@ func (s *Setup) Attach() error {
 
 type attachedModel struct {
 	*Setup
-	closed bool
+	closed       bool
+	children     map[uint16]*attachedModel
+	parent       *attachedModel
+	vfIndex      uint16
+	readyLatched bool
+	vfLimit      uint16
 }
 
 func configure(port string, peers device.Peers, setup SetupFunc) (*attachedModel, error) {
@@ -257,6 +265,8 @@ func (m *attachedModel) Write(region uint32, offset, value uint64, size uint32) 
 
 func (m *attachedModel) Reset() {
 	if !m.closed {
+		m.readyLatched = false
+		m.vfLimit = 0
 		m.reset()
 	}
 }
@@ -277,6 +287,14 @@ func (m *attachedModel) Close() error {
 	}
 	m.closed = true
 	var result error
+	for index := uint16(0); index < 255; index++ {
+		if child := m.children[index]; child != nil {
+			result = errors.Join(result, child.Close())
+		}
+	}
+	if m.parent != nil {
+		delete(m.parent.children, m.vfIndex)
+	}
 	if m.dma != nil {
 		m.dma.closed.Store(true)
 	}
@@ -289,6 +307,10 @@ func (m *attachedModel) Close() error {
 func (m *attachedModel) description() device.PCIInterface {
 	d := m.layout
 	d.BARs = slices.Clone(d.BARs)
+	if d.SRIOV != nil {
+		value := *d.SRIOV
+		d.SRIOV = &value
+	}
 
 	return d
 }
