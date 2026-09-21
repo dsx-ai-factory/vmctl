@@ -36,7 +36,7 @@ func setupFunction(s *native.Setup, id uint16) error {
 		if value == 255 {
 			return errors.New("fixture event failed")
 		}
-		if err := memory.Write(0x100, []byte{byte(value)}); err != nil {
+		if err := memory.Write(0x100, []byte{byte(value & 0xff)}); err != nil {
 			return err
 		}
 		irq = 1
