@@ -267,10 +267,11 @@ func (c *CLI) hostCommand() *urfavecli.Command {
 			commandLeaf("setup", "configure the host for vm", "", func(ctx context.Context, command *urfavecli.Command) int {
 				return c.hostSetup(ctx, command.Args().Slice(), host.SetupOptions{
 					Apply: command.Bool("apply"), Development: command.Bool("development"),
-					SkipDeps: command.Bool("skip-deps"), UserID: command.Int("user-id"),
+					SkipDeps: command.Bool("skip-deps"), UserID: command.Int("user-id"), NativeDevices: command.Bool("native-devices"),
 				})
 			},
 				boolOption("apply", "apply the displayed host setup plan"), boolOption("development", "authorize the current executable path without installing it"),
+				boolOption("native-devices", "build and install QEMU with the native PCI frontend"),
 				boolOption("skip-deps", "skip host dependency installation"), intOption("user-id", 0, "device ACL user ID when not invoked through sudo")),
 		},
 	}

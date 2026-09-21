@@ -107,14 +107,23 @@ diagnosis.
 ## L1 host compatibility
 
 The compatibility matrix contains Debian 13, Ubuntu 22.04, Ubuntu 24.04,
-Ubuntu 26.04, and Rocky 10.2. Each matrix cell performs only this sequence:
+Ubuntu 26.04, and Rocky 10.2. Each matrix cell performs this sequence:
 
 1. Boot the selected minimal L1 image and verify its release identity.
 2. Copy the repository-built `vm` binary into the L1 host.
 3. Run `vm host setup --apply --user-id 1000`.
-4. Run `vm setup` and `vm doctor` twice.
-5. Verify `vm-daemon.service` is active.
-6. Run `vm network list` through the daemon.
+4. On Debian 13 and Ubuntu 24.04, run setup with `--native-devices`, then
+   reapply with `--native-devices --skip-deps` to verify and reuse the build.
+5. Run `vm setup` and `vm doctor` twice.
+6. Verify `vm-daemon.service` is active.
+7. Run `vm network list` through the daemon.
+
+Native setup compiles and verifies both QEMU guest architectures through the
+installed `vm` command, without a source checkout in L1. These two cells allow
+90 minutes per native setup invocation for TCG runners; default setup retains
+its existing deadline. The workflow runs on main pushes, nightly, and manually;
+it is not a pull-request merge gate. L0 device acceptance covers actual native
+device launches.
 
 Debian and Ubuntu begin without the runtime dependency set, so host setup must
 configure the Packer repository and install all required packages. Rocky is a
