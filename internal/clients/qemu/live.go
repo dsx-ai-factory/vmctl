@@ -48,6 +48,7 @@ type Process interface {
 }
 
 type Live struct {
+	NativeExecutable func(string) (string, error)
 	RuntimeDir       string
 	HostArchitecture string
 	Runner           Runner

@@ -255,6 +255,11 @@ run_base() {
   printf 'L1 host setup completed after %d seconds.\n' \
     "$((SECONDS - host_setup_started))"
 
+  if ! run_l1_native_setup "$VM_BINARY" "$state_dir" "$base"; then
+    failed_phase=native-host-setup
+    return 1
+  fi
+
   local cycle
   for cycle in 1 2; do
     if ! "$VM_BINARY" --state-dir "$state_dir" shell l1 -- /usr/local/bin/vm setup; then
