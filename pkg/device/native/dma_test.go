@@ -218,10 +218,3 @@ func TestDMASetupCapabilityAndRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
-
-type emptyModel struct{}
-
-func (*emptyModel) Read(uint32, uint64, uint32) uint64   { return 0 }
-func (*emptyModel) Write(uint32, uint64, uint64, uint32) {}
-func (*emptyModel) Reset()                               {}
-func (*emptyModel) IRQ() bool                            { return false }

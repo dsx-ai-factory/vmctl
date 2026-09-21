@@ -158,8 +158,10 @@ func setup(s *native.Setup) error {
 	if err := s.PCI(identity); err != nil {
 		return err
 	}
-	for bar, size := range sizes {
-		if err := s.BAR(size, func(offset uint64, size uint32) uint64 { return m.Read(uint32(bar), offset, size) }, func(offset, value uint64, size uint32) { m.Write(uint32(bar), offset, value, size) }); err != nil {
+	for bar := uint32(0); int(bar) < len(sizes); bar++ {
+		if err := s.BAR(sizes[bar],
+			func(offset uint64, size uint32) uint64 { return m.Read(bar, offset, size) },
+			func(offset, value uint64, size uint32) { m.Write(bar, offset, value, size) }); err != nil {
 			return err
 		}
 	}
