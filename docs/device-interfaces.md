@@ -237,6 +237,20 @@ with the declared VF device ID. The current frontend exposes vendor capabilities
 only on the PF; VFs do not inherit them. Nested SR-IOV and VF deferred readiness
 are not supported. VF workers start through `OnAttach` after geometry validation.
 
+If a VF's declarations differ from its expected interface, the error identifies
+the port, zero-based VF index, and first mismatched field, for example:
+
+```text
+device virtual function does not match its declared hardware geometry
+  port: host
+  VF index: 0
+  expected BAR0 size: 4096 bytes
+  actual BAR0 size: 8192 bytes
+  hint: update the VF setup to use the expected value
+```
+
+The failed VF is closed before any of its `OnAttach` workers start.
+
 VFs borrow the PF's peers and VMD services. Their models must coordinate shared
 peer-queue consumption. Declare filesystem requirements on the PF; retained
 filesystem views are scoped to the PF's lifetime. Closing a VF joins its workers
