@@ -336,7 +336,18 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 		}
 		resolvedMachine := plan.request.Machines[name]
 		board := strings.Split(spec.MachineType, ",")[0]
-		if len(vm.Devices) != 0 && !((spec.Arch == "x86_64" && (board == "" || board == "q35")) || (spec.Arch == "aarch64" && (board == "" || board == "virt"))) {
+		pciCount := 0
+		for _, attachment := range vm.Devices {
+			if !devices[attachment.Source].Descriptor.Ports[attachment.Port].Chip {
+				pciCount++
+			}
+		}
+		if pciCount > domain.MaximumNativeDeviceAttachments {
+			return plan, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "VM has too many native device attachments",
+				Fields: []diagnostic.Field{{Label: "VM", Value: name}, {Label: "attachments", Value: fmt.Sprint(pciCount)}, {Label: "maximum", Value: fmt.Sprint(domain.MaximumNativeDeviceAttachments)}},
+				Hint:   "split device attachments across VMs"}
+		}
+		if pciCount != 0 && !((spec.Arch == "x86_64" && (board == "" || board == "q35")) || (spec.Arch == "aarch64" && (board == "" || board == "virt"))) {
 			return plan, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "native PCI devices require x86_64 q35 or aarch64 virt guests"}
 		}
 		for _, binding := range vmstack.SortedKeys(vm.Devices) {

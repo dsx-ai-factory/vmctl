@@ -13,20 +13,35 @@ import (
 	"path/filepath"
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 
 func LifecycleSocket(qmp string) string { return filepath.Join(filepath.Dir(qmp), "lifecycle.sock") }
 
+type MachinePowerState string
+
+const (
+	MachinePowerOn     MachinePowerState = "on"
+	MachinePowerOff    MachinePowerState = "off"
+	MachinePowerPaused MachinePowerState = "paused"
+)
+
+type LifecycleKind string
+
+const (
+	LifecycleReset   LifecycleKind = "reset"
+	LifecycleStopped LifecycleKind = "stopped"
+	LifecyclePaused  LifecycleKind = "paused"
+	LifecycleResumed LifecycleKind = "resumed"
+)
+
 type LifecycleObservation struct {
-	Key   string
-	Kind  device.LifecycleKind
-	Power device.MachinePowerState
+	Kind  LifecycleKind
+	Power MachinePowerState
 }
 
 // WatchLifecycle uses the dedicated monitor created for authorized observers.
 // It keeps RESET separate from STOP/RESUME and never infers shutdown from EOF.
-func WatchLifecycle(ctx context.Context, socket string, ready func(device.MachinePowerState) error, emit func(LifecycleObservation) error) (returnErr error) {
+func WatchLifecycle(ctx context.Context, socket string, ready func(MachinePowerState) error, emit func(LifecycleObservation) error) (returnErr error) {
 	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	if err != nil {
 		return lifecycleObservationError(err)
@@ -54,7 +69,7 @@ func WatchLifecycle(ctx context.Context, socket string, ready func(device.Machin
 		return lifecycleObservationError(errors.New("missing QMP greeting"))
 	}
 	shutdown := false
-	power := device.MachinePowerOn
+	power := MachinePowerOn
 	handle := func(frame map[string]json.RawMessage) error {
 		var name string
 		if err := json.Unmarshal(frame["event"], &name); err != nil {
@@ -63,28 +78,17 @@ func WatchLifecycle(ctx context.Context, socket string, ready func(device.Machin
 		var event LifecycleObservation
 		switch name {
 		case "RESET":
-			event.Kind, event.Power = device.LifecycleReset, power
+			event.Kind, event.Power = LifecycleReset, power
 		case "SHUTDOWN":
-			event.Kind, event.Power = device.LifecycleStopped, device.MachinePowerOff
+			event.Kind, event.Power = LifecycleStopped, MachinePowerOff
 			shutdown = true
 		case "STOP":
-			event.Kind, event.Power = device.LifecyclePaused, device.MachinePowerPaused
+			event.Kind, event.Power = LifecyclePaused, MachinePowerPaused
 		case "RESUME":
-			event.Kind, event.Power = device.LifecycleResumed, device.MachinePowerOn
+			event.Kind, event.Power = LifecycleResumed, MachinePowerOn
 		default:
 			return nil
 		}
-		var stamp struct {
-			Seconds      int64 `json:"seconds"`
-			Microseconds int64 `json:"microseconds"`
-		}
-		if err := json.Unmarshal(frame["timestamp"], &stamp); err != nil {
-			return lifecycleObservationError(err)
-		}
-		if stamp.Seconds <= 0 || stamp.Microseconds < 0 || stamp.Microseconds >= 1000000 {
-			return lifecycleObservationError(errors.New("invalid QMP event timestamp"))
-		}
-		event.Key = fmt.Sprintf("%s/%d/%d", name, stamp.Seconds, stamp.Microseconds)
 		power = event.Power
 		return emit(event)
 	}
@@ -122,13 +126,13 @@ func WatchLifecycle(ctx context.Context, socket string, ready func(device.Machin
 	if err := json.Unmarshal(status, &state); err != nil {
 		return lifecycleObservationError(err)
 	}
-	power = device.MachinePowerOn
+	power = MachinePowerOn
 	switch state.Status {
 	case "running":
 	case "paused", "prelaunch":
-		power = device.MachinePowerPaused
+		power = MachinePowerPaused
 	case "shutdown":
-		power = device.MachinePowerOff
+		power = MachinePowerOff
 	default:
 		return lifecycleObservationError(fmt.Errorf("unsupported QMP run state %q", state.Status))
 	}

@@ -18,7 +18,6 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/invocation"
-	"github.com/nvidia-dev/vmctl/internal/lifecyclewire"
 	"github.com/nvidia-dev/vmctl/internal/logging"
 	"github.com/nvidia-dev/vmctl/internal/network"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
@@ -80,17 +79,14 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 		}
 	}
 	change.startOptions.DeviceFilesystems = nil
-	change.startOptions.DeviceLifecycleSockets = make(map[string]string)
+	change.startOptions.DeviceStateDirectory = s.StateDirectory
 	for _, attached := range machine.Devices {
-		if !attached.Descriptor.Filesystem && len(attached.Lifecycle) == 0 {
+		if !attached.Descriptor.Filesystem || attached.Descriptor.Ports[attached.Port].Chip {
 			continue
 		}
 		directory, err := devicefs.Path(s.StateDirectory, attached.DeviceID)
 		if err != nil {
 			return domain.Machine{}, err
-		}
-		if len(attached.Lifecycle) != 0 {
-			change.startOptions.DeviceLifecycleSockets[attached.DeviceID] = lifecyclewire.Socket(s.StateDirectory, attached.DeviceID)
 		}
 		if !attached.Descriptor.Filesystem {
 			continue

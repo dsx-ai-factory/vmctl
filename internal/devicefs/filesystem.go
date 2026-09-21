@@ -269,9 +269,15 @@ func (d directoryEntry) Info() (fs.FileInfo, error) {
 	return info, err
 }
 
-func (Unavailable) Lifecycle(context.Context) (device.LifecycleServices, error) {
-	return nil, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "device lifecycle access is not granted", Cause: fs.ErrPermission}
+func (Unavailable) Chip(context.Context, string) (device.ChipPower, error) {
+	return nil, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "device chip power is not granted", Cause: fs.ErrPermission}
 }
-func (s *Filesystem) Lifecycle(ctx context.Context) (device.LifecycleServices, error) {
-	return Unavailable{}.Lifecycle(ctx)
+func (Unavailable) WatchHost(context.Context, func(context.Context, device.HostEvent) error) error {
+	return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "device host observation is not granted", Cause: fs.ErrPermission}
+}
+func (s *Filesystem) Chip(ctx context.Context, port string) (device.ChipPower, error) {
+	return Unavailable{}.Chip(ctx, port)
+}
+func (s *Filesystem) WatchHost(ctx context.Context, notify func(context.Context, device.HostEvent) error) error {
+	return Unavailable{}.WatchHost(ctx, notify)
 }

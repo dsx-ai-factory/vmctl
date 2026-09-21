@@ -3,16 +3,7 @@
   "name": "power_reset_controller",
   "ports": {
     "chip": {
-      "pci": {
-        "vendor_id": 4660,
-        "device_id": 4593,
-        "class_id": 2176,
-        "revision": 255
-      },
-      "bars": [
-        4096
-      ],
-      "no_intx": true
+      "chip": true
     },
     "host": {
       "pci": {

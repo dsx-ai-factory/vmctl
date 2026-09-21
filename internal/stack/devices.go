@@ -56,7 +56,13 @@ func (c Config) validateDevices() error {
 		if len(vm.Devices) != 0 && c.Version != FormatVersionV5 {
 			return fmt.Errorf("VM %q devices require stack format 0.5", name)
 		}
-		pciCount := len(vm.Devices)
+		pciCount := 0
+		for _, attachment := range vm.Devices {
+			// Image interfaces are checked after package resolution during planning.
+			if descriptor, known := descriptors[attachment.Source]; known && !descriptor.Ports[attachment.Port].Chip {
+				pciCount++
+			}
+		}
 		if pciCount > domain.MaximumNativeDeviceAttachments {
 			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "VM has too many native device attachments",
 				Fields: []diagnostic.Field{{Label: "VM", Value: name}, {Label: "attachments", Value: fmt.Sprint(pciCount)}, {Label: "maximum", Value: fmt.Sprint(domain.MaximumNativeDeviceAttachments)}},

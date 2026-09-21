@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/nvidia-dev/vmctl/pkg/device"
 	"net"
 	"path/filepath"
 	"reflect"
@@ -69,8 +68,8 @@ func TestLifecycleQMPSeparatesResetPauseAndDisconnect(t *testing.T) {
 				}()
 			}()
 			var events []LifecycleObservation
-			err = WatchLifecycle(t.Context(), socket, func(power device.MachinePowerState) error {
-				if power != device.MachinePowerOn {
+			err = WatchLifecycle(t.Context(), socket, func(power MachinePowerState) error {
+				if power != MachinePowerOn {
 					return fmt.Errorf("snapshot power=%s", power)
 				}
 				return nil
@@ -84,18 +83,18 @@ func TestLifecycleQMPSeparatesResetPauseAndDisconnect(t *testing.T) {
 			if !shutdown && (err == nil || !strings.HasPrefix(err.Error(), "machine lifecycle observation failed")) {
 				t.Fatalf("disconnect error=%v", err)
 			}
-			want := []device.LifecycleKind{device.LifecyclePaused, device.LifecycleReset, device.LifecycleResumed}
+			want := []LifecycleKind{LifecyclePaused, LifecycleReset, LifecycleResumed}
 			if shutdown {
-				want = append(want, device.LifecycleStopped)
+				want = append(want, LifecycleStopped)
 			}
-			var kinds []device.LifecycleKind
+			var kinds []LifecycleKind
 			for _, event := range events {
 				kinds = append(kinds, event.Kind)
 			}
 			if !reflect.DeepEqual(kinds, want) {
 				t.Fatalf("events=%+v", events)
 			}
-			if events[1].Power != device.MachinePowerPaused {
+			if events[1].Power != MachinePowerPaused {
 				t.Fatal("reset unpaused the observed machine")
 			}
 		})
@@ -105,7 +104,7 @@ func TestLifecycleQMPSeparatesResetPauseAndDisconnect(t *testing.T) {
 func TestLifecycleConnectionCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	err := WatchLifecycle(ctx, filepath.Join(t.TempDir(), "missing"), func(device.MachinePowerState) error { return nil }, func(LifecycleObservation) error { return nil })
+	err := WatchLifecycle(ctx, filepath.Join(t.TempDir(), "missing"), func(MachinePowerState) error { return nil }, func(LifecycleObservation) error { return nil })
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("error=%v", err)
 	}

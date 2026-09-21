@@ -67,6 +67,7 @@ type RuntimeFactory func(context.Context, Scope) (Runtime, error)
 
 // Runtime groups the typed application capabilities composed for one scope.
 type Runtime struct {
+	ensureDeviceOn func(context.Context, string, func(context.Context) error) (domain.Machine, error)
 	StateDir       string
 	VMDConfig      vmdconfig.VMDConfig
 	Machines       MachineService

@@ -14,9 +14,16 @@ import (
 	"github.com/nvidia-dev/vmctl/pkg/device/native"
 )
 
-func init() { native.RegisterSetup("power_reset_controller", []string{"host", "chip"}, setup) }
+func init() {
+	if err := native.RegisterSetup("power_reset_controller", []string{"host", "chip"}, setup); err != nil {
+		log.Fatal(err)
+	}
+}
 
 func setup(d *native.Setup) error {
+	if d.Port() == "chip" {
+		return d.AttachChip()
+	}
 	if err := d.PCI(device.PCIIdentity{VendorID: 0x1234, DeviceID: 0x11f1, ClassID: 0x0880, Revision: 0xff}); err != nil {
 		return err
 	}
@@ -43,9 +50,6 @@ func setup(d *native.Setup) error {
 		return err
 	}
 	if err := d.OnAttach(func() error {
-		if d.Port() != "host" {
-			return nil
-		}
 		var ctx context.Context
 		ctx, cancel = context.WithCancel(context.Background())
 		finished = make(chan struct{})
@@ -66,21 +70,13 @@ func setup(d *native.Setup) error {
 	return d.Attach()
 }
 
-func run(ctx context.Context, vmd device.VMD) (returnErr error) {
-	services, err := vmd.Lifecycle(ctx)
+func run(ctx context.Context, vmd device.VMD) error {
+	chip, err := vmd.Chip(ctx, "chip")
 	if err != nil {
 		return err
 	}
-	defer func() { returnErr = errors.Join(returnErr, services.Close()) }()
-	host, err := services.Observer("host")
-	if err != nil {
-		return err
-	}
-	chip, err := services.Power("chip")
-	if err != nil {
-		return err
-	}
-	return (model.Controller{Host: host, Chip: chip}).Run(ctx, services.ActivationID())
+	controller := model.Controller{Chip: chip}
+	return vmd.WatchHost(ctx, controller.HostEvent)
 }
 
 func main() {

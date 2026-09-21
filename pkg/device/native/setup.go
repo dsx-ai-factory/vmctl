@@ -214,16 +214,29 @@ func (s *Setup) OnClose(close func() error) error {
 	return nil
 }
 
+// AttachChip declares a chip owned by vmd. It creates no guest PCI function,
+// model worker or peer connection. The host obtains its handle from VMD.Chip.
+func (s *Setup) AttachChip() error {
+	if err := s.mutable(); err != nil {
+		return err
+	}
+	if s.reset != nil || s.onAttach != nil || s.close != nil || s.filesystem {
+		return setupError("chip power port cannot declare native callbacks or filesystem access")
+	}
+	s.layout.Chip = true
+	return s.Attach()
+}
+
 // Attach validates and freezes the layout. It neither starts a loop nor blocks;
 // the setup callback must return so QEMU can finish realizing the device.
 func (s *Setup) Attach() error {
 	if err := s.mutable(); err != nil {
 		return err
 	}
-	if err := deviceartifact.ValidatePCIInterface(s.layout); err != nil {
+	if err := deviceartifact.ValidatePort(s.layout); err != nil {
 		return err
 	}
-	if s.reset == nil {
+	if s.reset == nil && !s.layout.Chip {
 		return setupError("device setup requires exactly one reset handler")
 	}
 	s.sealed, s.attached = true, true
@@ -288,7 +301,7 @@ func (m *attachedModel) Write(region uint32, offset, value uint64, size uint32) 
 }
 
 func (m *attachedModel) Reset() {
-	if !m.closed {
+	if !m.closed && m.reset != nil {
 		m.readyLatched = false
 		m.vfLimit = 0
 		m.reset()

@@ -146,3 +146,24 @@ func TestAttachFailureClosesModelAndRevokesDMA(t *testing.T) {
 		t.Fatalf("failed attachment retained DMA: %v", err)
 	}
 }
+
+func TestChipSetupHasNoNativeRuntime(t *testing.T) {
+	m, err := configure("chip", metadataPeers{}, func(s *Setup) error { return s.AttachChip() })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := m.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	if !m.description().Chip {
+		t.Fatal("chip declaration lost")
+	}
+	m.Reset() // Metadata has no PCI reset handler.
+	d := definition{name: "power", ports: []string{"host", "chip"}, setup: func(s *Setup) error { return s.AttachChip() }}
+	iface := m.description()
+	if _, err := d.openDMA("chip", metadataPeers{}, &iface, nil); err == nil || err.Error() != "chip power port has no PCI frontend" {
+		t.Fatal(err)
+	}
+}

@@ -121,7 +121,12 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 		}
 	}()
 	for i := range request.Devices {
-		request.Devices[i].Generation = runtime.Generation
+		if scope := request.Devices[i].Daemon; scope != nil {
+			copy := *scope
+			copy.Generation = runtime.Generation
+			copy.Socket = filepath.Join(c.RuntimeDir, "daemon.sock")
+			request.Devices[i].Daemon = &copy
+		}
 	}
 	if err := writeDeviceConfigurations(directory, directoryPath, request.Devices); err != nil {
 		return Runtime{}, err

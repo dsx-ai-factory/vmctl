@@ -11,11 +11,12 @@ paused chip is left alone. Startup also reconciles a host that is already
 powered on. The chip can shut down and remain off until the next host start or
 reset; this is not continuous desired-state enforcement.
 
-This is an ordinary native device with `host` and `chip` PCI ports. The host
-attachment runs the policy in an `OnAttach` worker using `VMD.Lifecycle(ctx)`
-and cancels/joins it in `OnClose`. The daemon executes authorized power requests;
-it does not supervise a separate controller process. See the
-[lifecycle interfaces](../../pkg/device/lifecycle.go).
+The native `host` attachment starts a worker in `OnAttach` and cancels and joins
+it in `OnClose`. It obtains `VMD.Chip(ctx, "chip")` and passes the policy callback
+to `VMD.WatchHost`. The daemon owns lifecycle observation and the chip power
+handle, even while the chip VM is off. The `chip` manifest port is declared with
+`AttachChip()` and has no PCI function or native worker. See the
+[device API](../../pkg/device/lifecycle.go).
 
 Add a top-level source and a binding to each VM in a format 0.5 stack:
 
@@ -35,10 +36,10 @@ vms:
 ```
 
 The build path is relative to the stack file. Use `vm stack build` and
-`vm stack up` with that file. Each binding consumes one native PCI slot and
-uses the normal native build and package format. The prototype has a minimal
-PCI function: BAR reads return zero, writes have no effect, and it raises no
-interrupts.
+`vm stack up` with that file. The host binding consumes one native PCI slot;
+the chip binding consumes none. The normal native build and package format is
+used. The host's minimal PCI function reads zero from its BAR, ignores writes,
+and raises no interrupts.
 
 Stack stop/down revoke lifecycle authority. A host stop/start creates a fresh
 native attachment and policy worker. Stopping only the chip through an ordinary
@@ -47,15 +48,14 @@ daemon connection failure, restart the host runtime; the failure is reported
 once in its QEMU log. A partial stack stop also revokes the stack's sessions,
 so restart the host attachment and run stack up afterward.
 
-`model.Controller` receives a host observer and a separate chip ensure-on
-capability. Its owner supplies a unique activation identity for initial
-reconciliation and cancels it when the native attachment closes. The controller
-waits for each accepted operation's completion and returns failures to its owner.
+`model.Controller` receives the chip power handle. Its host-event callback calls
+`EnsureOn(ctx)` and returns its result. VM identities, power state and operation
+locking belong to the daemon.
 
 Lifecycle events describe virtual machine hardware behavior. A new guest
 kernel, including a kexec transition, does not itself trigger an action. Peer
 reconnect, driver reload, PCI function reset, and pause/resume do not count as
-host system resets. Replayed events do not reapply old power-on requests.
+host system resets. There is no automatic reconnect or event replay.
 
 This initial policy does not model physical supply rails, PERST# timing,
 BlueField firmware reset preparation, or chip readiness before host PCI

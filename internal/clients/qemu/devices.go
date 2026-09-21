@@ -15,16 +15,15 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/deviceartifact"
 	"github.com/nvidia-dev/vmctl/internal/devicecore"
 	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
+	"github.com/nvidia-dev/vmctl/internal/deviceipc"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/lifecyclewire"
 	"github.com/nvidia-dev/vmctl/pkg/device"
 	"golang.org/x/sys/unix"
 )
 
 type NativeDevice struct {
-	LifecycleSocket     string
-	Generation          string
+	Daemon              *deviceipc.Configuration
 	Filesystem          bool
 	FilesystemDirectory string
 	Library             string
@@ -135,9 +134,9 @@ func writeDeviceConfigurations(directory *os.File, directoryPath string, devices
 			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device peer authorization is invalid", Cause: err}
 		}
 		config := devicecore.Configuration{Configuration: d.Configuration, Interface: &d.Interface}
-		if d.LifecycleSocket != "" {
-			config.Lifecycle = &lifecyclewire.Configuration{Socket: d.LifecycleSocket, Port: d.Configuration.Port, Generation: d.Generation}
-			if err := config.Lifecycle.Validate(d.Configuration.Port); err != nil {
+		if d.Daemon != nil {
+			config.Daemon = d.Daemon
+			if err := config.Daemon.Validate(d.Configuration.Port); err != nil {
 				return err
 			}
 		}

@@ -14,11 +14,11 @@ import (
 	"os"
 	"sync"
 
-	"github.com/nvidia-dev/vmctl/internal/devicecore/lifecycleclient"
+	"github.com/nvidia-dev/vmctl/internal/devicecore/daemonclient"
 	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
 	"github.com/nvidia-dev/vmctl/internal/devicefs"
+	"github.com/nvidia-dev/vmctl/internal/deviceipc"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/lifecyclewire"
 	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 
@@ -32,49 +32,76 @@ type Instance struct {
 // Configuration is private vmd launch data, never the public device API.
 type Configuration struct {
 	transport.Configuration
-	Lifecycle  *lifecyclewire.Configuration `json:"lifecycle,omitempty"`
-	Filesystem string                       `json:"filesystem,omitempty"`
-	Interface  *device.PCIInterface         `json:"interface,omitempty"`
+	Daemon     *deviceipc.Configuration `json:"daemon,omitempty"`
+	Filesystem string                   `json:"filesystem,omitempty"`
+	Interface  *device.PCIInterface     `json:"interface,omitempty"`
 }
 
 type services struct {
 	filesystem *devicefs.Filesystem
-	lifecycle  *lifecyclewire.Configuration
+	daemon     *deviceipc.Configuration
 	ctx        context.Context
 	cancel     context.CancelFunc
-	mu         sync.Mutex
-	clients    []device.LifecycleServices
+	gateOnce   sync.Once
+	gate       chan struct{}
+	client     *daemonclient.Client
 }
 
-func (s *services) Lifecycle(ctx context.Context) (device.LifecycleServices, error) {
-	if s.lifecycle == nil {
-		return devicefs.Unavailable{}.Lifecycle(ctx)
+func (s *services) connectionGate() chan struct{} {
+	s.gateOnce.Do(func() { s.gate = make(chan struct{}, 1) })
+	return s.gate
+}
+
+func (s *services) connection(ctx context.Context) (*daemonclient.Client, error) {
+	if s.daemon == nil {
+		return nil, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "device daemon access is not granted"}
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(s.ctx, cancel)
 	defer stop()
-	c, err := lifecycleclient.Open(ctx, *s.lifecycle)
+	gate := s.connectionGate()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case gate <- struct{}{}:
+	}
+	defer func() { <-gate }()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if s.client == nil {
+		c, err := daemonclient.Open(ctx, *s.daemon)
+		if err != nil {
+			return nil, err
+		}
+		s.client = c
+	}
+	return s.client, nil
+}
+func (s *services) Chip(ctx context.Context, port string) (device.ChipPower, error) {
+	c, err := s.connection(ctx)
 	if err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.ctx.Err() != nil {
-		return nil, errors.Join(s.ctx.Err(), c.Close())
+	return c.Chip(port)
+}
+func (s *services) WatchHost(ctx context.Context, notify func(context.Context, device.HostEvent) error) error {
+	c, err := s.connection(ctx)
+	if err != nil {
+		return err
 	}
-	s.clients = append(s.clients, c)
-	return c, nil
+	return c.WatchHost(ctx, notify)
 }
 func (s *services) close() error {
 	s.cancel()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var result error
-	for _, c := range s.clients {
-		result = errors.Join(result, c.Close())
+	gate := s.connectionGate()
+	gate <- struct{}{}
+	defer func() { <-gate }()
+	if s.client != nil {
+		return s.client.Close()
 	}
-	return result
+	return nil
 }
 
 func (s *services) FS() (device.FileSystem, error) {
@@ -117,8 +144,8 @@ func OpenDeclared(path string, factory func(string, device.Peers, device.VMD, *d
 	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
 		return nil, errors.Join(errors.New("trailing device launch configuration"), err)
 	}
-	if config.Lifecycle != nil {
-		if err := config.Lifecycle.Validate(config.Port); err != nil {
+	if config.Daemon != nil {
+		if err := config.Daemon.Validate(config.Port); err != nil {
 			return nil, err
 		}
 	}
@@ -128,7 +155,7 @@ func OpenDeclared(path string, factory func(string, device.Peers, device.VMD, *d
 	}
 	var filesystem *devicefs.Filesystem
 	serviceCtx, cancel := context.WithCancel(context.Background())
-	vmd := &services{lifecycle: config.Lifecycle, ctx: serviceCtx, cancel: cancel}
+	vmd := &services{daemon: config.Daemon, ctx: serviceCtx, cancel: cancel}
 	if config.Filesystem != "" {
 		filesystem, err = devicefs.Open(config.Filesystem)
 		if err != nil {

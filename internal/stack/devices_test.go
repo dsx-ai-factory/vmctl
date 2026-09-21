@@ -274,3 +274,26 @@ func TestControllerLifecycleGrantsRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestChipEndpointsDoNotConsumePCISlots(t *testing.T) {
+	path, _ := deviceStack(t)
+	manifest := `{"abi":2,"name":"simple","ports":{"left":{"pci":{"vendor_id":4660,"device_id":4592},"bars":[4096]},"right":{"chip":true}}}`
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "simple", "device.json"), []byte(manifest), 0600); err != nil {
+		t.Fatal(err)
+	}
+	data := "version: \"0.5\"\nname: lab\ndevices:\n"
+	for i := range 14 {
+		data += fmt.Sprintf("  simple%d: {build: ./simple}\n", i)
+	}
+	data += "vms:\n  chips:\n    image: base\n    devices:\n"
+	for i := range 14 {
+		data += fmt.Sprintf("      power%d: {source: simple%d, port: right, lifecycle: [ensure_on]}\n", i, i)
+	}
+	c, err := decode(path, []byte(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}

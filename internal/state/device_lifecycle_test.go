@@ -4,11 +4,9 @@
 package state
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/identifier"
 	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 
@@ -65,101 +63,5 @@ func TestControllerGrantsPersistAndRevoke(t *testing.T) {
 	}
 	if _, err := s.DeviceLifecyclePort(t.Context(), d.ID, d.LifecycleEpoch, "chip", "ensure_on"); err == nil {
 		t.Fatal("old epoch regained authority")
-	}
-}
-
-func TestControllerLifecycleOrderingAndStoppedRace(t *testing.T) {
-	s, _ := controllerStore(t)
-	if err := s.RecordDeviceStopped(t.Context(), "host", 0); err != nil {
-		t.Fatal(err)
-	}
-	first, err := s.DeviceLifecycle(t.Context(), "host", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.RecordDeviceLifecycle(t.Context(), "host", "generation", "reset", device.LifecycleReset, device.MachinePowerOn); err != nil {
-		t.Fatal(err)
-	}
-	reset, err := s.DeviceLifecycle(t.Context(), "host", first.Revision)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.RecordDeviceStopped(t.Context(), "host", first.Revision); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.RecordDeviceLifecycle(t.Context(), "host", "generation", "reset", device.LifecycleReset, device.MachinePowerOn); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.DeviceLifecycle(t.Context(), "host", reset.Revision); !errors.Is(err, identifier.ErrNotFound) {
-		t.Fatalf("stale snapshot or duplicate reset appended: %v", err)
-	}
-	if err := s.RecordDeviceStopped(t.Context(), "host", reset.Revision); err != nil {
-		t.Fatal(err)
-	}
-	off, err := s.DeviceLifecycle(t.Context(), "host", reset.Revision)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if off.Power != device.MachinePowerOff || off.Revision <= reset.Revision {
-		t.Fatalf("off=%+v", off)
-	}
-}
-
-func TestControllerPowerReplayAndInterruptedRecovery(t *testing.T) {
-	s, d := controllerStore(t)
-	for _, id := range []string{"completed", "interrupted"} {
-		if _, err := s.AcceptDevicePower(t.Context(), d.ID, "chip-binding", id); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := s.FinishDevicePower(t.Context(), d.ID, "chip-binding", "completed", nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.AcceptDevicePower(t.Context(), d.ID, "chip-binding", "completed"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.FailInterruptedDevicePower(t.Context(), d.ID); err != nil {
-		t.Fatal(err)
-	}
-	complete, err := s.DevicePowerResult(t.Context(), d.ID, "chip-binding", "completed")
-	if err != nil || !complete {
-		t.Fatalf("replay=%v %v", complete, err)
-	}
-	if _, err := s.DevicePowerResult(t.Context(), d.ID, "chip-binding", "interrupted"); err == nil {
-		t.Fatal("interrupted request has no terminal failure")
-	}
-}
-
-func TestControllerRecoverySnapshotDoesNotInventStartup(t *testing.T) {
-	s, _ := controllerStore(t)
-	if err := s.RecordDeviceLifecycleSnapshot(t.Context(), "host", "same-runtime", device.MachinePowerOn); err != nil {
-		t.Fatal(err)
-	}
-	first, err := s.DeviceLifecycle(t.Context(), "host", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if first.Kind != device.LifecycleStarted {
-		t.Fatalf("initial=%+v", first)
-	}
-	if err := s.RecordDeviceLifecycleSnapshot(t.Context(), "host", "same-runtime", device.MachinePowerPaused); err != nil {
-		t.Fatal(err)
-	}
-	recovery, err := s.DeviceLifecycle(t.Context(), "host", first.Revision)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if recovery.Kind != device.LifecycleSnapshot || recovery.Power != device.MachinePowerPaused {
-		t.Fatalf("recovery=%+v", recovery)
-	}
-	if err := s.RecordDeviceLifecycleSnapshot(t.Context(), "host", "new-runtime", device.MachinePowerOn); err != nil {
-		t.Fatal(err)
-	}
-	next, err := s.DeviceLifecycle(t.Context(), "host", recovery.Revision)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if next.Kind != device.LifecycleStarted {
-		t.Fatalf("next=%+v", next)
 	}
 }

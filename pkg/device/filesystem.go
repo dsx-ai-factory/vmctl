@@ -19,11 +19,17 @@ type VMD interface {
 	// device's namespace; different devices and catalogs have separate storage.
 	FS() (FileSystem, error)
 
-	// Lifecycle obtains the capabilities explicitly granted to this device's
-	// locally attached ports. Call from an OnAttach worker, never a PCI callback:
-	// connecting may wait for stack activation. Close the session on worker exit.
-	// The owning native attachment bounds the session's lifetime.
-	Lifecycle(context.Context) (LifecycleServices, error)
+	// Chip obtains the granted power handle for a local port. vmd owns the
+	// chip identity and power operation, including when the chip VM is off.
+	Chip(context.Context, string) (ChipPower, error)
+
+	// WatchHost calls notify once on attachment activation, then on actual VM
+	// system resets. It runs callbacks serially on the caller's worker and
+	// blocks until cancellation or failure. Use it from an OnAttach worker,
+	// never a PCI callback. Kexec, PCI reset, reconnect and pause/resume do not
+	// produce events. Callback failures terminate observation and are returned.
+	// There is one observation per attachment; sessions are not reconnected.
+	WatchHost(context.Context, func(context.Context, HostEvent) error) error
 }
 
 // FileSystem is the permitted device filesystem API. Names follow fs.ValidPath:
