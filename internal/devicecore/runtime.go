@@ -6,21 +6,25 @@ package devicecore
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"sync"
 
-	"github.com/nvidia-dev/vmctl/internal/devicefs"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-
+	"github.com/nvidia-dev/vmctl/internal/devicecore/daemonclient"
 	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
+	"github.com/nvidia-dev/vmctl/internal/devicefs"
+	"github.com/nvidia-dev/vmctl/internal/deviceipc"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 
 type Instance struct {
 	device.Model
+	services   *services
 	peers      *transport.Peers
 	filesystem *devicefs.Filesystem
 }
@@ -28,13 +32,79 @@ type Instance struct {
 // Configuration is private vmd launch data, never the public device API.
 type Configuration struct {
 	transport.Configuration
-	Filesystem string               `json:"filesystem,omitempty"`
-	Interface  *device.PCIInterface `json:"interface,omitempty"`
+	Daemon     *deviceipc.Configuration `json:"daemon,omitempty"`
+	Filesystem string                   `json:"filesystem,omitempty"`
+	Interface  *device.PCIInterface     `json:"interface,omitempty"`
 }
 
-type services struct{ filesystem *devicefs.Filesystem }
+type services struct {
+	filesystem *devicefs.Filesystem
+	daemon     *deviceipc.Configuration
+	ctx        context.Context
+	cancel     context.CancelFunc
+	gateOnce   sync.Once
+	gate       chan struct{}
+	client     *daemonclient.Client
+}
 
-func (s services) FS() (device.FileSystem, error) {
+func (s *services) connectionGate() chan struct{} {
+	s.gateOnce.Do(func() { s.gate = make(chan struct{}, 1) })
+	return s.gate
+}
+
+func (s *services) connection(ctx context.Context) (*daemonclient.Client, error) {
+	if s.daemon == nil {
+		return nil, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "device daemon access is not granted"}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(s.ctx, cancel)
+	defer stop()
+	gate := s.connectionGate()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case gate <- struct{}{}:
+	}
+	defer func() { <-gate }()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if s.client == nil {
+		c, err := daemonclient.Open(ctx, *s.daemon)
+		if err != nil {
+			return nil, err
+		}
+		s.client = c
+	}
+	return s.client, nil
+}
+func (s *services) Chip(ctx context.Context, port string) (device.ChipPower, error) {
+	c, err := s.connection(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return c.Chip(port)
+}
+func (s *services) WatchHost(ctx context.Context, notify func(context.Context, device.HostEvent) error) error {
+	c, err := s.connection(ctx)
+	if err != nil {
+		return err
+	}
+	return c.WatchHost(ctx, notify)
+}
+func (s *services) close() error {
+	s.cancel()
+	gate := s.connectionGate()
+	gate <- struct{}{}
+	defer func() { <-gate }()
+	if s.client != nil {
+		return s.client.Close()
+	}
+	return nil
+}
+
+func (s *services) FS() (device.FileSystem, error) {
 	if s.filesystem == nil {
 		return devicefs.Unavailable{}.FS()
 	}
@@ -74,24 +144,30 @@ func OpenDeclared(path string, factory func(string, device.Peers, device.VMD, *d
 	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
 		return nil, errors.Join(errors.New("trailing device launch configuration"), err)
 	}
+	if config.Daemon != nil {
+		if err := config.Daemon.Validate(config.Port); err != nil {
+			return nil, err
+		}
+	}
 	peers, err := transport.OpenPeers(config.Configuration)
 	if err != nil {
 		return nil, err
 	}
 	var filesystem *devicefs.Filesystem
-	vmd := services{}
+	serviceCtx, cancel := context.WithCancel(context.Background())
+	vmd := &services{daemon: config.Daemon, ctx: serviceCtx, cancel: cancel}
 	if config.Filesystem != "" {
 		filesystem, err = devicefs.Open(config.Filesystem)
 		if err != nil {
-			return nil, errors.Join(err, peers.Close())
+			return nil, errors.Join(err, vmd.close(), peers.Close())
 		}
 		vmd.filesystem = filesystem
 	}
 	closeServices := func() error {
 		if filesystem != nil {
-			return errors.Join(filesystem.Close(), peers.Close())
+			return errors.Join(vmd.close(), filesystem.Close(), peers.Close())
 		}
-		return peers.Close()
+		return errors.Join(vmd.close(), peers.Close())
 	}
 	model, err := factory(config.Port, peers, vmd, config.Interface)
 	if err != nil {
@@ -100,13 +176,16 @@ func OpenDeclared(path string, factory func(string, device.Peers, device.VMD, *d
 	if model == nil {
 		return nil, errors.Join(errors.New("device factory returned no model"), closeServices())
 	}
-	return &Instance{Model: model, peers: peers, filesystem: filesystem}, nil
+	return &Instance{Model: model, services: vmd, peers: peers, filesystem: filesystem}, nil
 }
 
 func (i *Instance) Close() error {
 	var result error
 	if model, ok := i.Model.(interface{ Close() error }); ok {
-		result = model.Close()
+		result = errors.Join(result, model.Close())
+	}
+	if i.services != nil {
+		result = errors.Join(result, i.services.close())
 	}
 	if i.filesystem != nil {
 		result = errors.Join(result, i.filesystem.Close())

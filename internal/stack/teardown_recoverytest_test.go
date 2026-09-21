@@ -39,7 +39,7 @@ func TestDeviceStackTeardownRecoversAfterEveryAction(t *testing.T) {
 						return action.Do(ctx, "remove test namespace", func() error { return os.RemoveAll(marker) })
 					}}
 				}
-				wantPlan := []string{"record stack teardown intent", "record virtual device deletion intent", "remove virtual device artifacts", "remove deleted virtual device state"}
+				wantPlan := []string{"set stack device lifecycle authority", "record stack teardown intent", "record virtual device deletion intent", "remove virtual device artifacts", "remove deleted virtual device state"}
 				if withNetwork {
 					wantPlan = append(wantPlan, "remove network state", "remove test namespace", "finish stack network cleanup")
 				}
@@ -48,6 +48,9 @@ func TestDeviceStackTeardownRecoversAfterEveryAction(t *testing.T) {
 					CancelAtActions: cancel,
 					New: func(t *testing.T) *deviceTeardownFixture {
 						f := newDeviceTeardownFixture(t)
+						if err := f.store.SetStackDeviceLifecycle(t.Context(), "lab", true); err != nil {
+							t.Fatal(err)
+						}
 						if withNetwork {
 							if err := f.store.AddNetwork(t.Context(), domain.Network{ID: "network", Name: "network", Stack: "lab"}); err != nil {
 								t.Fatal(err)

@@ -6,11 +6,12 @@ package vmd
 import (
 	"errors"
 
+	"github.com/nvidia-dev/vmctl/internal/deviceipc"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 )
 
 const (
-	protocolVersion              = 7
+	protocolVersion              = deviceipc.DaemonProtocolVersion
 	maximumPacketBytes           = 1 << 20
 	requestOperationCommand      = ""
 	requestOperationStateList    = "state-list"
@@ -19,6 +20,7 @@ const (
 )
 
 type request struct {
+	Device        *deviceipc.Attachment `json:"device,omitempty"`
 	Version       int                   `json:"version"`
 	Operation     string                `json:"operation,omitempty"`
 	Target        string                `json:"target,omitempty"`

@@ -15,6 +15,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/deviceartifact"
 	"github.com/nvidia-dev/vmctl/internal/devicecore"
 	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
+	"github.com/nvidia-dev/vmctl/internal/deviceipc"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/pkg/device"
@@ -22,6 +23,7 @@ import (
 )
 
 type NativeDevice struct {
+	Daemon              *deviceipc.Configuration
 	Filesystem          bool
 	FilesystemDirectory string
 	Library             string
@@ -132,6 +134,12 @@ func writeDeviceConfigurations(directory *os.File, directoryPath string, devices
 			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device peer authorization is invalid", Cause: err}
 		}
 		config := devicecore.Configuration{Configuration: d.Configuration, Interface: &d.Interface}
+		if d.Daemon != nil {
+			config.Daemon = d.Daemon
+			if err := config.Daemon.Validate(d.Configuration.Port); err != nil {
+				return err
+			}
+		}
 		if d.Filesystem {
 			if !filepath.IsAbs(d.FilesystemDirectory) {
 				return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device filesystem grant is missing"}

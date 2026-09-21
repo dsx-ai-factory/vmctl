@@ -83,13 +83,35 @@ func (e powerExecutor) Apply(ctx context.Context, directory, target, action stri
 	return err
 }
 
-func (e powerExecutor) withRuntime(ctx context.Context, directory string, config vmdconfig.VMDConfig, operation func(context.Context, MachineService) (MachineResponse, error)) (_ domain.Machine, returnErr error) {
+func (e powerExecutor) EnsureDeviceOn(ctx context.Context, directory, target string, authorize func(context.Context) error, config vmdconfig.VMDConfig) error {
+	_, err := e.withApplication(ctx, directory, config, "device power", func(ctx context.Context, runtime Runtime) (domain.Machine, error) {
+		if runtime.ensureDeviceOn == nil {
+			return domain.Machine{}, unavailableMachineOperation("ensure chip power")
+		}
+		return runtime.ensureDeviceOn(ctx, target, authorize)
+	})
+	return err
+}
+
+func (e powerExecutor) withRuntime(ctx context.Context, directory string, config vmdconfig.VMDConfig, operation func(context.Context, MachineService) (MachineResponse, error)) (domain.Machine, error) {
+	return e.withApplication(ctx, directory, config, "BMC power", func(ctx context.Context, runtime Runtime) (domain.Machine, error) {
+		response, err := operation(ctx, runtime.Machines)
+		return response.Machine, err
+	})
+}
+
+func (e powerExecutor) withApplication(ctx context.Context, directory string, config vmdconfig.VMDConfig, purpose string, operation func(context.Context, Runtime) (domain.Machine, error)) (_ domain.Machine, returnErr error) {
 	if e.factory == nil {
-		return domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power application runtime is unavailable"}
+		return domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: purpose + " application runtime is unavailable"}
 	}
 	defer func() {
 		if returnErr != nil {
-			returnErr = &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power operation could not be completed", Cause: returnErr, CauseSensitive: true}
+			code := diagnostic.CodeUnavailable
+			sensitive := purpose == "BMC power"
+			if d := diagnostic.Primary(returnErr); d != nil && !sensitive {
+				code = d.Code
+			}
+			returnErr = &diagnostic.Error{Code: code, Summary: purpose + " operation could not be completed", Cause: returnErr, CauseSensitive: sensitive}
 		}
 	}()
 	config = normalizedVMDConfig(config)
@@ -129,7 +151,7 @@ func (e powerExecutor) withRuntime(ctx context.Context, directory string, config
 	defer func() {
 		if runtime.Close != nil {
 			if closeErr := runtime.Close(); closeErr != nil {
-				cleanup := &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power application runtime could not be closed", Cause: closeErr}
+				cleanup := &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: purpose + " application runtime could not be closed", Cause: closeErr}
 				returnErr = errors.Join(returnErr, cleanup)
 			}
 		}
@@ -137,6 +159,5 @@ func (e powerExecutor) withRuntime(ctx context.Context, directory string, config
 	if err := ctx.Err(); err != nil {
 		return domain.Machine{}, err
 	}
-	response, err := operation(ctx, runtime.Machines)
-	return response.Machine, err
+	return operation(ctx, runtime)
 }
