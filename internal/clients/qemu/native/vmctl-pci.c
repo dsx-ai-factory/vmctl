@@ -51,6 +51,8 @@ struct VMCTLPCI {
 
     uint32_t pci_vendor_bytes;
     int pci_vendor_offset;
+    uint32_t pci_vpd_bytes;
+    int pci_vpd_offset;
 
     uint16_t sriov_vfs;
     uint16_t vf_device_id;
@@ -69,6 +71,7 @@ struct VMCTLPCI {
 
     uint64_t (*read_pci_vendor)(uint64_t, uint64_t, uint32_t);
     void (*write_pci_vendor)(uint64_t, uint64_t, uint64_t, uint32_t);
+    uint32_t (*read_pci_vpd)(uint64_t, uint32_t);
     uint64_t (*open_vf)(uint64_t, uint16_t, VMCTLDMATransfer, uintptr_t, char *, uint32_t);
     uint32_t (*ready)(uint64_t);
     uint16_t (*vf_capacity)(uint64_t);
@@ -122,6 +125,42 @@ static uint32_t vmctl_read_config(PCIDevice *pdev, uint32_t address, int length)
     return value;
 }
 
+static void vmctl_vpd_reset(VMCTLPCI *s)
+{
+    if (s->pci_vpd_offset > 0) {
+        memset(s->parent_obj.config + s->pci_vpd_offset + PCI_VPD_ADDR, 0, 6);
+    }
+}
+
+static void vmctl_vpd_write(VMCTLPCI *s, uint32_t address, int length)
+{
+    if (!s->handle || !s->pci_vpd_bytes) {
+        return;
+    }
+    unsigned command = s->pci_vpd_offset + PCI_VPD_ADDR;
+    /* Dispatch only when the completion/command flag byte is written. This
+     * also supports byte writes and a dword spanning the protected header. */
+    if (address > command + 1 || address + length <= command + 1) {
+        return;
+    }
+    uint8_t *config = s->parent_obj.config;
+    uint16_t offset = pci_get_word(config + command);
+    if (offset & PCI_VPD_ADDR_F) {
+        /* All data is read-only. Complete writes without changing it. */
+        pci_set_word(config + command, offset & ~PCI_VPD_ADDR_F);
+        return;
+    }
+    uint32_t data = UINT32_MAX;
+    if (offset < s->pci_vpd_bytes) {
+        VMCTLPCI *previous = vmctl_dma_owner;
+        vmctl_dma_owner = NULL;
+        data = s->read_pci_vpd(s->handle, offset);
+        vmctl_dma_owner = previous;
+    }
+    pci_set_long(config + s->pci_vpd_offset + PCI_VPD_DATA, data);
+    pci_set_word(config + command, offset | PCI_VPD_ADDR_F);
+}
+
 static void vmctl_write_config(PCIDevice *pdev, uint32_t address,
                                uint32_t value, int length)
 {
@@ -150,6 +189,7 @@ static void vmctl_write_config(PCIDevice *pdev, uint32_t address,
         }
     }
     pci_default_write_config(pdev, address, value, length);
+    vmctl_vpd_write(s, address, length);
     if (s->sriov_vfs) {
         const unsigned control = 0x100 + PCI_SRIOV_CTRL;
         uint16_t flags = pci_get_word(pdev->config + control);
@@ -263,6 +303,7 @@ static void vmctl_reset(DeviceState *dev)
             pcie_sriov_pf_reset(&s->parent_obj);
         }
         s->enumeration_ready = false;
+        vmctl_vpd_reset(s);
         VMCTLPCI *previous = vmctl_dma_owner;
         vmctl_dma_owner = s;
         s->reset(s->handle);
@@ -324,6 +365,11 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
         error_setg(errp, "vmctl-pci vendor capability requires a PF and 4 to 32 bytes in whole dwords");
         return;
     }
+    if (s->pci_vpd_bytes && (is_vf || s->pci_vpd_bytes < 4 ||
+        s->pci_vpd_bytes > 32768 || s->pci_vpd_bytes % 4)) {
+        error_setg(errp, "vmctl-pci VPD requires a PF and 4 bytes to 32 KiB in whole dwords");
+        return;
+    }
     if (s->sriov_vfs > 255 || (s->sriov_vfs &&
         (!s->vf_device_id || !s->dma || !s->msix_vectors)) ||
         (s->dynamic_vfs && !s->sriov_vfs)) {
@@ -362,6 +408,9 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
     if (s->pci_vendor_bytes) {
         LOAD("VMDeviceReadPCIVendor", read_pci_vendor);
         LOAD("VMDeviceWritePCIVendor", write_pci_vendor);
+    }
+    if (s->pci_vpd_bytes) {
+        LOAD("VMDeviceReadPCIVPD", read_pci_vpd);
     }
     if (s->sriov_vfs || is_vf) {
         LOAD("VMDeviceOpenVF", open_vf);
@@ -403,6 +452,21 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
         }
         pdev->config[s->pci_vendor_offset + 2] = s->pci_vendor_bytes;
         memset(pdev->wmask + s->pci_vendor_offset, 0, s->pci_vendor_bytes);
+    }
+    if (s->pci_vpd_bytes) {
+        s->pci_vpd_offset = pci_add_capability(pdev, PCI_CAP_ID_VPD, 0,
+                                               PCI_CAP_VPD_SIZEOF, errp);
+        if (s->pci_vpd_offset < 0) {
+            s->close(s->handle);
+            s->handle = 0;
+            pcie_cap_exit(pdev);
+            return;
+        }
+        memset(pdev->wmask + s->pci_vpd_offset, 0, PCI_CAP_VPD_SIZEOF);
+        /* VPD data transfers are dword aligned. Only the address and command
+         * are writable; the header and returned data stay frontend-owned. */
+        pci_set_word(pdev->wmask + s->pci_vpd_offset + PCI_VPD_ADDR, 0xfffc);
+        vmctl_vpd_reset(s);
     }
     for (unsigned i = 0; i < ARRAY_SIZE(s->bars) && s->bar_sizes[i]; i++) {
         VMCTLBar *bar = &s->bars[i];
@@ -486,6 +550,7 @@ static Property vmctl_properties[] = {
     DEFINE_PROP_UINT32("msix-vectors", VMCTLPCI, msix_vectors, 0),
 
     DEFINE_PROP_UINT32("pci-vendor-bytes", VMCTLPCI, pci_vendor_bytes, 0),
+    DEFINE_PROP_UINT32("pci-vpd-bytes", VMCTLPCI, pci_vpd_bytes, 0),
     DEFINE_PROP_UINT16("vendor-id", VMCTLPCI, vendor_id, 0),
     DEFINE_PROP_UINT16("device-id", VMCTLPCI, device_id, 0),
     DEFINE_PROP_UINT16("class-id", VMCTLPCI, class_id, 0),

@@ -163,6 +163,31 @@ services, covering header preservation, partial header writes, bounds, close,
 and restoration of the DMA callback owner. Live PCI enumeration is a separate
 acceptance check.
 
+### Read-only PCI Vital Product Data
+
+`setup.PCIVPD(size, read)` declares 4 bytes to 32 KiB of VPD in whole
+dwords. `read func(offset uint32) uint32` returns a little-endian dword at
+an aligned offset into the data. The model owns the VPD records, end tag,
+checksums, and identity. Prepare an in-memory snapshot before `OnReady`
+succeeds if identity is loaded through VMD or received from a peer. Reads run
+on the frontend thread and must not block, perform file I/O, or use DMA.
+
+The frontend allocates the standard VPD capability and owns its address,
+data, and completion registers. Linux exposes the contents through
+`/sys/bus/pci/devices/<BDF>/vpd`. Reads complete synchronously; out-of-range
+reads return all ones without calling the model. Writes complete without
+changing the read-only data. Reset clears the access registers; the model
+controls the lifetime of its identity. Each attachment has independent access
+registers, even when several attachments report the same logical identity.
+VPD is declared on PFs; VFs do not inherit it.
+
+Generated port metadata contains `"pci_vpd_bytes": size`. Direct-factory
+models implement `device.PCIVPDModel`. The optional `VMDeviceReadPCIVPD`
+symbol extends ABI 2 and is loaded only when VPD is declared. Packages using
+VPD require a frontend and SDK that support it; older metadata readers reject
+the unknown declaration. Device packages without VPD retain their existing
+interface. Stack YAML and core storage are unaffected.
+
 ### SR-IOV and readiness
 
 `setup.SRIOV(total, deviceID, setupVF)` reserves 1–255 VFs on the PF's dedicated

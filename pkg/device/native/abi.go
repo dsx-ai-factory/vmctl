@@ -134,6 +134,16 @@ func VMDeviceMSIXPending(handle C.uint64_t) C.uint64_t {
 	return 0
 }
 
+// VMDeviceReadPCIVPD is an optional ABI 2 extension for read-only PCI VPD.
+//
+//export VMDeviceReadPCIVPD
+func VMDeviceReadPCIVPD(handle C.uint64_t, offset C.uint32_t) C.uint32_t {
+	if model, ok := instance(handle).Model.(device.PCIVPDModel); ok {
+		return C.uint32_t(model.ReadPCIVPD(uint32(offset)))
+	}
+	return ^C.uint32_t(0)
+}
+
 //export VMDeviceReadPCIVendor
 func VMDeviceReadPCIVendor(handle C.uint64_t, offset C.uint64_t, size C.uint32_t) C.uint64_t {
 	if model, ok := instance(handle).Model.(device.PCIVendorModel); ok {

@@ -144,6 +144,25 @@ func TestNativePCIVendorArguments(t *testing.T) {
 	}
 }
 
+func TestNativePCIVPDArguments(t *testing.T) {
+	for _, arch := range []string{"x86_64", "aarch64"} {
+		machine := "q35"
+		if arch == "aarch64" {
+			machine = "virt"
+		}
+		for _, size := range []uint32{0, 256} {
+			p := device.PCIInterface{PCI: device.PCIIdentity{VendorID: 1, DeviceID: 2}, BARs: []uint64{4096}, PCIVPDBytes: size}
+			args, err := nativeDeviceArguments(StartRequest{Devices: []NativeDevice{{Library: "/devices/model.so", Interface: p}}}, Runtime{PIDFile: "/run/vm/qemu.pid"}, arch, machine)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(strings.Join(args, " "), ",pci-vpd-bytes=256") != (size == 256) {
+				t.Fatalf("VPD declaration lost: %v", args)
+			}
+		}
+	}
+}
+
 func TestNativeSRIOVArguments(t *testing.T) {
 	p := device.PCIInterface{PCI: device.PCIIdentity{VendorID: 1, DeviceID: 2}, BARs: []uint64{4096}, DMA: true, NoINTx: true, MSIXVectors: 4, DeferredReady: true, SRIOV: &device.SRIOV{TotalVFs: 255, DeviceID: 3, Dynamic: true}}
 	args, err := nativeDeviceArguments(StartRequest{Devices: []NativeDevice{{Library: "/devices/model.so", Interface: p}}}, Runtime{PIDFile: "/run/vm/qemu.pid"}, "aarch64", "virt")

@@ -6,6 +6,7 @@ set -euo pipefail
 . "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
 
 status=0
+vm_for "$LOCAL_STATE" stack down --force -f "$VPD_STACK" || status=$?
 vm_for "$LOCAL_STATE" stack down --force --remove-orphans -f "$MEMBERSHIP_STACK" || status=$?
 vm_for "$LOCAL_STATE" stack down --force --remove-orphans -f "$MULTIPLE_STACK" || status=$?
 vm_for "$LOCAL_STATE" stack down --force --remove-orphans -f "$LOCAL_STACK" || status=$?

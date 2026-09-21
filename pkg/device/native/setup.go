@@ -32,6 +32,7 @@ type Setup struct {
 	peers      device.Peers
 	regions    []regionHandler
 	pciVendor  regionHandler
+	pciVPD     func(uint32) uint32
 	interrupts []func() bool
 	msix       func() uint64
 	vfSetup    func(*Setup, uint16) error

@@ -170,6 +170,8 @@ bash "$TEST_DIR/dma.sh"
 vm_for "$LOCAL_STATE" stack down --force -f "$MEMBERSHIP_STACK"
 echo 'THREE_PORT_MEMBERSHIP_PASSED'
 
+bash "$TEST_DIR/vpd.sh"
+
 # Independent catalogs on one host exercise the public pairing handshake and
 # actual native TCP/TLS path. They do not test physical-host routing/firewalls.
 for state in "$LEFT_STATE" "$RIGHT_STATE"; do
