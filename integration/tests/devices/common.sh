@@ -18,6 +18,7 @@ esac
 readonly IMAGE_TAG="library/ubuntu-26.04-${device_arch}:latest"
 readonly LOCAL_STACK="$TEST_DIR/vm${stack_suffix}.yaml"
 readonly REGIONS_STACK="$TEST_DIR/regions${stack_suffix}.yaml"
+readonly VPD_STACK="$TEST_DIR/vpd${stack_suffix}.yaml"
 readonly MEMBERSHIP_STACK="$TEST_DIR/membership${stack_suffix}.yaml"
 readonly MULTIPLE_STACK="$TEST_DIR/multiple${stack_suffix}.yaml"
 readonly LEFT_STACK="$TEST_DIR/left${stack_suffix}.yaml"

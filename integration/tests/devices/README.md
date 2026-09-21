@@ -18,6 +18,9 @@ three-port fixture wrapping the same doorbell model. It checks:
 - Stop/start with stable device identities and renewed interrupt delivery.
 - Removal of private launch configuration after each device realizes.
 - Guest-memory DMA on the host and DPU clients, with bus-master permissions, fault handling and a non-DMA server attachment.
+- Read-only PCI VPD through Linux sysfs on two attachments, alongside PCIe,
+  MSI-X and vendor capabilities, including partial reads, checksum, ignored
+  writes and stable identity across stop/start.
 - Stack cleanup, including partially completed setup or validation.
 
 `check.c` is a test-only guest probe. Linux's existing `uio_pci_generic` driver
@@ -86,3 +89,19 @@ enumeration. The simple model unit tests cover broadcasts to several peers; core
 transport tests cover three authenticated participants.
 
 The setup-generated `regions.yaml` fixture separates send and receive registers into two BARs and repeats bidirectional interrupts after restart.
+
+The VPD phase uses the SDK's generic `pci-vpd` fixture. It has two attachments
+in a single 1-vCPU, 1024-MiB guest and needs no custom guest driver. After the
+normal image and SSH setup, it can also run independently:
+
+```sh
+bash integration/tests/devices/vpd.sh
+```
+
+Set `VM_INTEGRATION_STATE_DIR` to the prepared acceptance directory and use
+`vm` from PATH. The script owns its VPD stack and removes it on success or
+failure. It selects the AMD64 or ARM64 stack for the prepared host, reads
+`SN`, `PN`, and checksum records from the kernel's `vpd` file, checks raw PCI
+write completion without changing the read-only data, then repeats after a
+VM stop/start. The fixture identity is fixed test data; persistence and shared
+identity policy belong to individual device models.

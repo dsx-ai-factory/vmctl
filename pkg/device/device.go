@@ -69,6 +69,7 @@ type PCIInterface struct {
 	DeferredReady  bool        `json:"deferred_ready,omitempty"`
 	SRIOV          *SRIOV      `json:"sriov,omitempty"`
 	PCIVendorBytes uint32      `json:"pci_vendor_bytes,omitempty"`
+	PCIVPDBytes    uint32      `json:"pci_vpd_bytes,omitempty"`
 }
 
 // Model runs on QEMU's main thread. Read and Write describe little-endian
@@ -133,6 +134,12 @@ type PCIVendorModel interface {
 	ReadPCIVendor(offset uint64, size uint32) uint64
 	WritePCIVendor(offset, value uint64, size uint32)
 }
+
+// PCIVPDModel supplies read-only PCI Vital Product Data. Offsets are aligned
+// dword offsets into the declared data, not PCI configuration space. Values
+// are little endian. Reads run on the frontend thread and must not block or
+// use DMA. The model owns record encoding and identity persistence.
+type PCIVPDModel interface{ ReadPCIVPD(offset uint32) uint32 }
 
 // VFModel constructs a VF with an independent DMA capability. The frontend
 // closes all VFs before resetting or closing the PF. VF models may borrow the

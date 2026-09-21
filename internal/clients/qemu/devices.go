@@ -82,6 +82,9 @@ func nativeDeviceArguments(request StartRequest, runtime Runtime, isa, machine s
 		if d.Interface.PCIVendorBytes != 0 {
 			frontend += fmt.Sprintf(",pci-vendor-bytes=%d", d.Interface.PCIVendorBytes)
 		}
+		if d.Interface.PCIVPDBytes != 0 {
+			frontend += fmt.Sprintf(",pci-vpd-bytes=%d", d.Interface.PCIVPDBytes)
+		}
 		if d.Interface.DeferredReady {
 			frontend += ",deferred-ready=on"
 		}

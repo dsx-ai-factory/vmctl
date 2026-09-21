@@ -1,0 +1,36 @@
+{
+  "abi": 2,
+  "name": "pci-vpd-test",
+  "ports": {
+    "peer": {
+      "pci": {
+        "vendor_id": 4660,
+        "device_id": 4592,
+        "class_id": 0,
+        "revision": 0
+      },
+      "bars": [
+        4096
+      ],
+      "no_intx": true,
+      "msix_vectors": 2,
+      "pci_vendor_bytes": 8,
+      "pci_vpd_bytes": 64
+    },
+    "test": {
+      "pci": {
+        "vendor_id": 4660,
+        "device_id": 4592,
+        "class_id": 0,
+        "revision": 0
+      },
+      "bars": [
+        4096
+      ],
+      "no_intx": true,
+      "msix_vectors": 2,
+      "pci_vendor_bytes": 8,
+      "pci_vpd_bytes": 64
+    }
+  }
+}
