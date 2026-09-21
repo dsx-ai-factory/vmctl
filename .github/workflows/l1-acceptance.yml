@@ -127,7 +127,7 @@ jobs:
           esac
 
   l1-compatibility:
-    name: L1 compatibility (${{ matrix.base }})
+    name: L1 compatibility (${{ matrix.base }})${{ (matrix.base == 'debian-13' || matrix.base == 'ubuntu-24.04') && ' + native QEMU' || '' }}
     needs:
       - l1-image-build
     runs-on:

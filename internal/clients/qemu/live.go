@@ -49,6 +49,7 @@ type Process interface {
 
 type Live struct {
 	ObserveBeforeStart func(context.Context, StartRequest, Runtime) error
+	NativeExecutable   func(string) (string, error)
 	RuntimeDir         string
 	HostArchitecture   string
 	Runner             Runner

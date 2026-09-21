@@ -109,6 +109,12 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 	if err != nil {
 		return Runtime{}, err
 	}
+	if len(request.Devices) != 0 {
+		executable, err = c.nativeExecutable(executable)
+		if err != nil {
+			return Runtime{}, err
+		}
+	}
 	// -daemonize returns after device realization has consumed these files.
 	// Remove launch credentials on success and on every failed start path.
 	defer func() {
@@ -201,6 +207,12 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 			warn = warnKVMFallback
 		}
 		warn(fmt.Errorf("%w: %w", ErrKVMInitialization, runErr))
+		if len(request.Devices) != 0 {
+			fallbackExecutable, commandErr = c.nativeExecutable(fallbackExecutable)
+			if commandErr != nil {
+				return commandErr
+			}
+		}
 		executable, arguments = fallbackExecutable, fallbackArguments
 		fallbackErr := run()
 		if fallbackErr == nil {

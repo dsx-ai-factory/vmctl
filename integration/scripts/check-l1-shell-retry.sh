@@ -319,4 +319,69 @@ if [[ "$(tail -n 2 "$timeout_stderr")" != \
   exit 1
 fi
 
+# Native compilation gets a longer observation deadline, without replaying setup.
+: >"$host_setup_events"
+sleep_count=0
+clock_seconds=0
+sleep() {
+  sleep_count=$((sleep_count + 1))
+  clock_seconds=$((clock_seconds + 600))
+}
+if run_l1_host_setup host_setup_timeout_vm /state \
+    /usr/local/bin/vm host setup --apply --native-devices --user-id 1000 \
+    2>"$timeout_stderr"; then
+  printf 'Native setup unexpectedly ignored its deadline.\n' >&2
+  exit 1
+else
+  status=$?
+fi
+if [[ "$status" != 124 || "$clock_seconds" != 5400 \
+    || "$(grep -c ' systemd-run ' "$host_setup_events")" != 1 \
+    || "$(tail -n 2 "$timeout_stderr")" != \
+      $'L1 host setup did not finish within 5400 seconds.\n  unit: vm-l1-host-setup.service' ]]; then
+  printf 'Native setup did not enforce its extended deadline.\n' >&2
+  exit 1
+fi
+
+# Test the orchestration independently of a real guest or hypervisor.
+(
+  calls=()
+  fail_first=false
+  run_l1_host_setup() {
+    calls+=("$*")
+    if [[ "$fail_first" == true ]]; then
+      return 42
+    fi
+  }
+  for base in debian-13 ubuntu-24.04; do
+    calls=()
+    run_l1_native_setup fake-vm /state "$base"
+    if [[ "${#calls[@]}" != 2 \
+        || "${calls[0]}" != 'fake-vm /state /usr/local/bin/vm host setup --apply --user-id 1000 --native-devices' \
+        || "${calls[1]}" != "${calls[0]} --skip-deps" ]]; then
+      printf 'Native setup did not install and reapply on %s.\n' "$base" >&2
+      exit 1
+    fi
+  done
+  calls=()
+  for base in ubuntu-22.04 ubuntu-26.04 rocky-10.2; do
+    run_l1_native_setup fake-vm /state "$base"
+  done
+  if [[ "${#calls[@]}" != 0 ]]; then
+    printf 'Native setup ran outside its selected OS matrix.\n' >&2
+    exit 1
+  fi
+  fail_first=true
+  if run_l1_native_setup fake-vm /state debian-13; then
+    printf 'Native setup ignored installation failure.\n' >&2
+    exit 1
+  else
+    status=$?
+  fi
+  if [[ "$status" != 42 || "${#calls[@]}" != 1 ]]; then
+    printf 'Native setup did not preserve failure or skip reapplication.\n' >&2
+    exit 1
+  fi
+)
+
 printf 'L1 vm shell disconnect retry check passed.\n'

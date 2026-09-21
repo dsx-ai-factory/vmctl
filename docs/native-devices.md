@@ -224,7 +224,23 @@ local register state. Messages are ordered within a connection, but messages
 in flight are discarded on disconnect; there is no replay or failover. Protocols
 requiring delivery acknowledgements must implement them in the device model.
 
-## Building the native frontend
+## Installing the native frontend
+
+Install the managed runtime through host setup, then start the current daemon:
+
+```sh
+sudo vm host setup --apply --native-devices
+vm setup
+```
+
+Host setup builds the pinned QEMU release with the frontend embedded in `vm`,
+verifies both guest-architecture emulators, and activates it under
+`/usr/local/lib/vm/qemu/current`. Native-device VMs automatically use that runtime;
+no manual PATH change or source checkout is required. Reapplying setup reuses an
+unchanged build. See [host setup](host-setup.md#native-pci-device-runtime) for
+prerequisites and installation behavior.
+
+### Building a custom frontend for development
 
 Use a disposable vmctl test host for this workflow. The frontend is pinned to
 QEMU 9.2.4. Install a C toolchain, Meson, Ninja, pkg-config, Python, GLib, Pixman,
@@ -249,7 +265,9 @@ vm device inspect lab/simple0
 vm stack down -f lab.yaml
 ```
 
-The custom QEMU must be on the daemon's execution PATH. Building device code
+When no managed native runtime is installed, custom QEMU must be on the daemon's
+execution PATH. The managed runtime takes precedence for native-device VMs when
+present. Building device code
 also requires Go and a C compiler. Standard QEMU does not contain `vmctl-pci`.
 For image-backed devices, startup compares the selected QEMU version with the
 pinned image's `runtime.qemu_versions` metadata. A mismatch emits a warning and
