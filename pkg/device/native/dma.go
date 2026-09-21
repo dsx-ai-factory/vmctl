@@ -35,7 +35,10 @@ type dmaAccess struct {
 	closed  atomic.Bool
 }
 
-type attachmentHost struct{ memory *dmaAccess }
+type attachmentHost struct {
+	memory   *dmaAccess
+	notifier device.Notifier
+}
 
 func (h *attachmentHost) Memory() (device.Memory, error) {
 	if h.memory.closed.Load() {

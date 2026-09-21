@@ -28,6 +28,8 @@ type Setup struct {
 	vmd        device.VMD
 	filesystem bool
 	onAttach   func() error
+	onEvent    func() error
+	notifier   device.Notifier
 	port       string
 	peers      device.Peers
 	regions    []regionHandler
@@ -81,9 +83,9 @@ func (s *Setup) EnableDMA() error {
 // Host supplies runtime capabilities independently of peer messaging.
 func (s *Setup) Host() device.Host {
 	if s.dma == nil {
-		return &attachmentHost{memory: &dmaAccess{}}
+		return &attachmentHost{memory: &dmaAccess{}, notifier: s.notifier}
 	}
-	return &attachmentHost{memory: s.dma}
+	return &attachmentHost{memory: s.dma, notifier: s.notifier}
 }
 
 func (s *Setup) mutable() error {
@@ -262,7 +264,11 @@ func configureDMA(port string, peers device.Peers, setup SetupFunc, dma device.M
 }
 
 func configureRuntime(port string, peers device.Peers, setup SetupFunc, dma device.Memory, vmd device.VMD) (*attachedModel, error) {
-	s := &Setup{port: port, peers: peers, vmd: vmd, dma: &dmaAccess{backend: dma}}
+	return configureEvents(port, peers, setup, dma, vmd, nil)
+}
+
+func configureEvents(port string, peers device.Peers, setup SetupFunc, dma device.Memory, vmd device.VMD, notifier device.Notifier) (*attachedModel, error) {
+	s := &Setup{port: port, peers: peers, vmd: vmd, dma: &dmaAccess{backend: dma}, notifier: notifier}
 	err := setup(s)
 	s.sealed = true
 	if err == nil && !s.attached {
@@ -323,6 +329,9 @@ func (m *attachedModel) Close() error {
 		return nil
 	}
 	m.closed = true
+	if notifier, ok := m.notifier.(*eventNotifier); ok {
+		notifier.close()
+	}
 	var result error
 	for index := uint16(0); index < 255; index++ {
 		if child := m.children[index]; child != nil {

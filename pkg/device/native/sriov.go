@@ -33,12 +33,16 @@ func (s *Setup) SRIOV(total, deviceID uint16, setup func(*Setup, uint16) error) 
 }
 
 func (m *attachedModel) OpenVF(index uint16, dma device.Memory) (device.Model, error) {
+	return m.OpenVFEvents(index, dma, nil)
+}
+
+func (m *attachedModel) OpenVFEvents(index uint16, dma device.Memory, notifier device.Notifier) (device.Model, error) {
 	if m.closed || m.layout.SRIOV == nil || !m.Ready() || index >= m.VFCapacity() || m.children[index] != nil {
 		return nil, setupError("device virtual function is unavailable or already open")
 	}
-	vf, err := configureRuntime(m.Port(), m.peers, func(s *Setup) error {
+	vf, err := configureEvents(m.Port(), m.peers, func(s *Setup) error {
 		return m.vfSetup(s, index)
-	}, dma, m.vmd)
+	}, dma, m.vmd, notifier)
 	if err != nil {
 		return nil, err
 	}
@@ -94,6 +98,7 @@ func vfGeometryError(port string, index uint16, expected, actual device.PCIInter
 		difference(fmt.Sprintf("BAR%d size", i), fmt.Sprintf("%d bytes", expected.BARs[i]), fmt.Sprintf("%d bytes", actual.BARs[i]))
 	}
 	difference("DMA", state(expected.DMA), state(actual.DMA))
+	difference("event dispatch", state(expected.Events), state(actual.Events))
 	difference("INTx", state(!expected.NoINTx), state(!actual.NoINTx))
 	difference("MSI-X vector count", fmt.Sprint(expected.MSIXVectors), fmt.Sprint(actual.MSIXVectors))
 	difference("deferred readiness", state(expected.DeferredReady), state(actual.DeferredReady))
@@ -107,21 +112,47 @@ func vfGeometryError(port string, index uint16, expected, actual device.PCIInter
 }
 
 func openVF(parent *deviceInstance, index uint16, backend device.Memory) (*deviceInstance, error) {
+	return openVFEvents(parent, index, backend, nil)
+}
+
+func openVFEvents(parent *deviceInstance, index uint16, backend device.Memory, signal func()) (*deviceInstance, error) {
 	factory, ok := parent.Model.(device.VFModel)
 	if !ok || backend == nil || parent.memory.closed.Load() {
 		return nil, setupError("native device requires an SR-IOV-capable model and VF DMA")
 	}
 	memory := &dmaAccess{backend: backend}
-	model, err := factory.OpenVF(index, memory)
+	var notifier *eventNotifier
+	var model device.Model
+	var err error
+	if signal != nil {
+		notifier = &eventNotifier{signal: signal}
+		if eventFactory, ok := parent.Model.(device.EventVFModel); ok {
+			model, err = eventFactory.OpenVFEvents(index, memory, notifier)
+		} else {
+			err = setupError("event-driven device requires a VF event factory")
+		}
+	} else {
+		model, err = factory.OpenVF(index, memory)
+	}
 	if err == nil && model == nil {
 		err = setupError("native device VF factory returned no model")
 	}
 	if err != nil {
+		if notifier != nil {
+			notifier.close()
+		}
 		memory.closed.Store(true)
 		if diagnostic.Primary(err) == nil {
 			err = &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "native device virtual function cannot initialize", Cause: err}
 		}
 		return nil, err
 	}
-	return &deviceInstance{Instance: &devicecore.Instance{Model: model}, memory: memory}, nil
+	instance := &deviceInstance{Instance: &devicecore.Instance{Model: model}, memory: memory, notifier: notifier}
+	if notifier != nil {
+		if _, ok := model.(device.EventModel); !ok {
+			return nil, errors.Join(setupError("event-driven device requires an event handler"), instance.Close())
+		}
+		instance.startEvents(parent.Instance.SubscribePeerChanges())
+	}
+	return instance, nil
 }

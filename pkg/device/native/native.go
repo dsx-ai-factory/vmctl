@@ -49,10 +49,20 @@ func RegisterSetup(name string, ports []string, setup SetupFunc) error {
 
 type deviceInstance struct {
 	*devicecore.Instance
-	memory *dmaAccess
+	memory               *dmaAccess
+	notifier             *eventNotifier
+	eventStop, eventDone chan struct{}
 }
 
 func (i *deviceInstance) Close() error {
+	if i.notifier != nil {
+		i.notifier.close()
+	}
+	if i.eventStop != nil {
+		close(i.eventStop)
+		<-i.eventDone
+		i.eventStop = nil
+	}
 	i.memory.closed.Store(true)
 	return i.Instance.Close()
 }
@@ -60,6 +70,10 @@ func (i *deviceInstance) Close() error {
 func open(path string) (*deviceInstance, error) { return openDMA(path, nil) }
 
 func openDMA(path string, backend device.Memory) (*deviceInstance, error) {
+	return openEvents(path, backend, nil)
+}
+
+func openEvents(path string, backend device.Memory, signal func()) (*deviceInstance, error) {
 	registration.RLock()
 	d := registration.definition
 	registration.RUnlock()
@@ -67,7 +81,22 @@ func openDMA(path string, backend device.Memory) (*deviceInstance, error) {
 		return nil, setupError("native device has no registered setup callback")
 	}
 	memory := &dmaAccess{backend: backend}
+	var notifier *eventNotifier
+	if signal != nil {
+		notifier = &eventNotifier{signal: signal}
+	}
+	var notifications device.Notifier
+	if notifier != nil {
+		notifications = notifier
+	}
+	host := &attachmentHost{memory: memory, notifier: notifications}
+	events := false
 	i, err := devicecore.OpenDeclared(path, func(port string, peers device.Peers, vmd device.VMD, expected *device.PCIInterface) (device.Model, error) {
+		events = expected != nil && expected.Events
+		if events && notifier == nil {
+			_, err := host.Notifier()
+			return nil, err
+		}
 		if expected != nil && expected.DMA && backend == nil {
 			return nil, dmaError(ErrDMADisabled)
 		}
@@ -75,19 +104,33 @@ func openDMA(path string, backend device.Memory) (*deviceInstance, error) {
 		if backend != nil {
 			capability = memory
 		}
-		return d.openRuntime(port, peers, expected, capability, vmd)
+		return d.openRuntimeEvents(port, peers, expected, capability, vmd, notifications)
 	})
 	if err != nil {
+		if notifier != nil {
+			notifier.close()
+		}
 		memory.closed.Store(true)
 		return nil, err
 	}
-	return &deviceInstance{Instance: i, memory: memory}, nil
+	instance := &deviceInstance{Instance: i, memory: memory, notifier: notifier}
+	if events {
+		if _, ok := i.Model.(device.EventModel); !ok {
+			return nil, errors.Join(setupError("event-driven device requires an event handler"), instance.Close())
+		}
+		instance.startEvents(i.SubscribePeerChanges())
+	}
+	return instance, nil
 }
 
 func (d *definition) openDMA(port string, peers device.Peers, expected *device.PCIInterface, dma device.Memory) (device.Model, error) {
 	return d.openRuntime(port, peers, expected, dma, devicefs.Unavailable{})
 }
 func (d *definition) openRuntime(port string, peers device.Peers, expected *device.PCIInterface, dma device.Memory, vmd device.VMD) (device.Model, error) {
+	return d.openRuntimeEvents(port, peers, expected, dma, vmd, nil)
+}
+
+func (d *definition) openRuntimeEvents(port string, peers device.Peers, expected *device.PCIInterface, dma device.Memory, vmd device.VMD, notifier device.Notifier) (device.Model, error) {
 	if !slices.Contains(d.ports, port) {
 		return nil, setupError("native device setup does not declare the selected port")
 	}
@@ -97,7 +140,7 @@ func (d *definition) openRuntime(port string, peers device.Peers, expected *devi
 	if err := deviceartifact.ValidatePCIInterface(*expected); err != nil {
 		return nil, err
 	}
-	m, err := configureRuntime(port, peers, d.setup, dma, vmd)
+	m, err := configureEvents(port, peers, d.setup, dma, vmd, notifier)
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +175,7 @@ func WriteDescriptor(w io.Writer) error {
 	}
 	descriptor := domain.DeviceDescriptor{ABI: 2, Name: d.name, Ports: make(map[string]device.PCIInterface, len(d.ports))}
 	for _, port := range d.ports {
-		m, err := configureDMA(port, metadataPeers{}, d.setup, metadataDMA{})
+		m, err := configureEvents(port, metadataPeers{}, d.setup, metadataDMA{}, devicefs.Unavailable{}, &eventNotifier{signal: func() {}})
 		if err != nil {
 			return err
 		}

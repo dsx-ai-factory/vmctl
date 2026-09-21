@@ -8,6 +8,10 @@
 #define type_init(function)
 #include "../vmctl-pci.c"
 
+void qemu_bh_schedule(QEMUBH *bh) { abort(); }
+void qemu_bh_cancel(QEMUBH *bh) { abort(); }
+int msix_enabled(PCIDevice *dev) { return 0; }
+
 static bool ready_value, fail_vf;
 static uint16_t capacity_value, active_vfs;
 static unsigned capacity_calls, resets;
