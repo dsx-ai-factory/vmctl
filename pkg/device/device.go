@@ -83,16 +83,11 @@ type Model interface {
 	IRQ() bool
 }
 
-// Factory obtains capabilities without performing blocking I/O. Models with
-// workers implement Close() error to stop and join them before capability
-// revocation. File I/O belongs in workers rather than frontend callbacks.
-type Factory func(port string, host Host, peers Peers, vmd VMD) (Model, error)
-
 // Host supplies hypervisor services for the VM containing this attachment.
 // It is independent of Peers, which communicates with other attachments.
 type Host interface {
 	// Memory obtains this PCI function's DMA capability. It can be acquired in
-	// the factory, but transfers require a live device callback. An attachment
+	// setup, but transfers require a live device callback. An attachment
 	// that does not declare DMA receives an error instead of a capability.
 	Memory() (Memory, error)
 }
@@ -108,7 +103,7 @@ const MaxDMATransfer = 1 << 20
 //
 // Calls are permitted only synchronously from Read, Write, Reset, IRQ or
 // MSIXPending or PCI vendor-capability callbacks, on the frontend thread.
-// Factories, background goroutines and
+// Setup callbacks, background goroutines and
 // closed instances cannot access guest memory. Each callback must do bounded
 // work; large queues must be processed over several callbacks.
 //

@@ -14,6 +14,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/devicecore"
 	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
 	"github.com/nvidia-dev/vmctl/internal/subprocess"
+	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 
 func TestSharedLibraryFilesystemPersistsAcrossAttachments(t *testing.T) {
@@ -42,7 +43,8 @@ func TestSharedLibraryFilesystemPersistsAcrossAttachments(t *testing.T) {
 	}
 	for i, root := range []string{first, first, second} {
 		port := []string{"host", "dpu", "host"}[i]
-		config := devicecore.Configuration{Configuration: transport.Configuration{Port: port}, Filesystem: root}
+		config := devicecore.Configuration{Configuration: transport.Configuration{Port: port}, Filesystem: root,
+			Interface: &device.PCIInterface{PCI: device.PCIIdentity{VendorID: 0x1234, DeviceID: 0x11f0}, BARs: []uint64{4096}, NoINTx: true}}
 		data, err := json.Marshal(config)
 		if err != nil {
 			t.Fatal(err)

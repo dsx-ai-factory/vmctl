@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
 
 	"github.com/nvidia-dev/vmctl/devices/simple/model"
 	"github.com/nvidia-dev/vmctl/pkg/device"
@@ -115,39 +116,70 @@ func (m *membership) copyDMA() error {
 	return m.memory.Write(m.dma[1], buffer)
 }
 
-func init() {
-	if err := native.Register(func(port string, host device.Host, peers device.Peers, vmd device.VMD) (device.Model, error) {
-		doorbell, err := model.New(port, host, peers, vmd)
+func setup(s *native.Setup) error {
+	doorbell, err := model.New(s.Port(), s.Host(), s.Peers(), s.VMD())
+	if err != nil {
+		return err
+	}
+	var sizes []uint64
+	identity := device.PCIIdentity{VendorID: 0x1234}
+	switch s.Port() {
+	case "host":
+		sizes = []uint64{4096}
+		identity.DeviceID, identity.ClassID, identity.Revision = 0x11f1, 0x0880, 1
+	case "dpu":
+		sizes = []uint64{8192, 4096}
+		identity.DeviceID, identity.ClassID, identity.Revision = 0x11f2, 0x0200, 2
+	case "server":
+		sizes = []uint64{4096, 8192, 16384, 32768, 65536, 131072}
+		identity.DeviceID, identity.ClassID, identity.Revision = 0x11f3, 0xff00, 3
+	default:
+		return fmt.Errorf("unknown fixture port %q", s.Port())
+	}
+	m := &membership{Model: doorbell, peers: s.Peers(), sizes: sizes}
+	if s.Port() != "server" {
+		if err := s.EnableDMA(); err != nil {
+			return err
+		}
+		m.memory, err = s.Host().Memory()
 		if err != nil {
-			return nil, err
+			return err
 		}
-		var sizes []uint64
-		switch port {
-		case "host":
-			sizes = []uint64{4096}
-		case "dpu":
-			sizes = []uint64{8192, 4096}
-		case "server":
-			sizes = []uint64{4096, 8192, 16384, 32768, 65536, 131072}
-		default:
-			return nil, fmt.Errorf("unknown fixture port %q", port)
+	} else if err := s.OnAttach(func() error {
+		// Metadata generation supplies an inert capability to all ports; verify
+		// the server's lack of DMA only against the actual runtime grant.
+		if _, err := s.Host().Memory(); !errors.Is(err, native.ErrDMADisabled) {
+			return errors.Join(errors.New("server DMA opt-in violated"), err)
 		}
-		memory, err := host.Memory()
-		if port == "server" {
-			if err == nil {
-				return nil, errors.New("server unexpectedly received DMA access")
-			}
-			if !errors.Is(err, native.ErrDMADisabled) {
-				return nil, fmt.Errorf("server DMA opt-in violated: %w", err)
-			}
-			memory = nil // The server intentionally exercises a non-DMA attachment.
-		} else if err != nil {
-			return nil, err
-		}
-		return &membership{Model: doorbell, peers: peers, sizes: sizes, memory: memory}, nil
+		return nil
 	}); err != nil {
+		return err
+	}
+	if err := s.PCI(identity); err != nil {
+		return err
+	}
+	for bar, size := range sizes {
+		if err := s.BAR(size, func(offset uint64, size uint32) uint64 { return m.Read(uint32(bar), offset, size) }, func(offset, value uint64, size uint32) { m.Write(uint32(bar), offset, value, size) }); err != nil {
+			return err
+		}
+	}
+	if err := s.INTx(m.IRQ); err != nil {
+		return err
+	}
+	if err := s.OnReset(m.Reset); err != nil {
+		return err
+	}
+	return s.Attach()
+}
+
+func init() {
+	if err := native.RegisterSetup("membership", []string{"host", "dpu", "server"}, setup); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func main() {}
+func main() {
+	if err := native.WriteDescriptor(os.Stdout); err != nil {
+		log.Fatal(err)
+	}
+}

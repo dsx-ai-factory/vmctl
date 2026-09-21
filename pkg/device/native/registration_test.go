@@ -3,33 +3,27 @@
 
 package native
 
-import (
-	"testing"
+import "testing"
 
-	"github.com/nvidia-dev/vmctl/pkg/device"
-)
-
-func TestRegistrationRequiresExactlyOneFactory(t *testing.T) {
+func TestRegistrationRequiresExactlyOneSetup(t *testing.T) {
 	t.Cleanup(resetRegistration)
-	if _, err := open("unused"); err == nil || err.Error() != "native device has no registered model factory" {
-		t.Fatalf("missing factory: %v", err)
+	if _, err := open("unused"); err == nil || err.Error() != "native device has no registered setup callback" {
+		t.Fatalf("missing setup: %v", err)
 	}
-	want := "native device must register exactly one model factory"
-	if err := Register(nil); err == nil || err.Error() != want {
-		t.Fatalf("nil factory: %v", err)
+	want := "native device must register exactly one setup callback"
+	if err := RegisterSetup("test", []string{"left", "right"}, nil); err == nil || err.Error() != want {
+		t.Fatalf("nil setup: %v", err)
 	}
-	factory := func(string, device.Host, device.Peers, device.VMD) (device.Model, error) { return nil, nil }
-	if err := Register(factory); err != nil {
+	if err := RegisterSetup("test", []string{"left", "right"}, basicSetup); err != nil {
 		t.Fatal(err)
 	}
-	if err := Register(factory); err == nil || err.Error() != want {
-		t.Fatalf("duplicate factory: %v", err)
+	if err := RegisterSetup("test", []string{"left", "right"}, basicSetup); err == nil || err.Error() != want {
+		t.Fatalf("duplicate setup: %v", err)
 	}
 }
 
 func resetRegistration() {
 	registration.Lock()
-	registration.factory = nil
 	registration.definition = nil
 	registration.Unlock()
 }

@@ -95,24 +95,16 @@ requires explicitly selecting 0.5.
 
 ## Device code and QEMU
 
-The Go [device contract](../pkg/device/device.go) consists of BAR reads/writes,
-reset, an interrupt level, and an authorized set of peers. A model factory receives
-its local port, `device.Host`, `device.Peers`, and `device.VMD`. Devices that need persistent
-files declare and use the [device filesystem](device-filesystem.md). The model implements:
+The [setup and attachment API](device-interfaces.md) declares PCI hardware and
+binds BAR, reset, interrupt, and optional capability callbacks. Register one setup
+callback with `native.RegisterSetup(name, ports, setup)`. It receives a
+`*native.Setup`, which exposes the local port and `Host()`, `Peers()`, and `VMD()`
+capabilities. Devices that need persistent files declare and use the
+[device filesystem](device-filesystem.md).
 
-```go
-type Model interface {
-    Read(bar uint32, offset uint64, size uint32) uint64
-    Write(bar uint32, offset, value uint64, size uint32)
-    Reset()
-    IRQ() bool
-}
-```
-
-`bar` is the zero-based BAR index; `offset` is relative to that BAR. Reads and
-writes use little-endian values. Each attachment has independent model state
-and one level INTx interrupt, shared by its BARs. The peer capability is:
-
+BAR callbacks receive little-endian values and offsets relative to their BAR.
+Each attachment has independent model state. Declare INTx, MSI-X, or no
+interrupts through setup. The peer capability is:
 
 ```go
 type Peers interface {
@@ -144,14 +136,14 @@ ports with exclusive attachment ownership. A three-port device connects each
 attachment to the other two within one local catalog; port names have meaning
 only to the model. The pairing CLI remains a two-port workflow.
 
-A device's main package only calls `native.Register(model.New)` during `init`
-and handles any registration error. The [native bootstrap](../pkg/device/native)
-owns all C/Go entrypoints, handles and shutdown. Device authors do not implement
-those entrypoints.
+A device's main package calls `native.RegisterSetup` during `init` and
+`native.WriteDescriptor` from `main` to generate metadata. The
+[native bootstrap](../pkg/device/native) owns all C/Go entrypoints, handles and
+shutdown. Device authors supply setup callbacks and handle registration errors.
 
 ### Host memory and DMA
 
-`Model` handles guest register accesses and interrupts; `Host` provides the
+Setup handlers process guest register accesses and interrupts; `Host` provides the
 attachment's hypervisor services; `Peers` communicates with other attachments.
 The `native` package owns registration and lifetime on behalf of vmctl. The
 daemon prepares attachments and membership, and is outside the DMA data path.
@@ -167,12 +159,11 @@ type Memory interface {
 }
 ```
 
-Factories have signature `func(port string, host device.Host, peers device.Peers)
-(device.Model, error)`. Acquire the memory capability with `host.Memory()` and
-handle its error before storing it in the model. Models that do not use host
-services can ignore `host`. Enable memory access with `"dma": true` alongside
-`pci` and `bars` in that port's `device.json` entry; omitted or false disables
-DMA. Package architectures must agree on this setting.
+Call `setup.EnableDMA()` and acquire the memory capability with
+`setup.Host().Memory()`, handling its error before storing it in model state.
+Descriptor generation records `"dma": true` alongside `pci` and `bars` in that
+port's `device.json` entry. Omitting the declaration disables DMA. Package
+architectures must agree on this setting.
 
 QEMU supplies a transfer callback and the originating PCI instance's context;
 the SDK wraps them as `Memory`. Transfers use that function's PCI DMA address
@@ -182,7 +173,8 @@ own VM; attachments in the same VM share its RAM subject to PCI/IOMMU settings.
 MMIO accesses are rejected; PCI peer-to-peer DMA is outside this interface.
 
 Acquire `Memory` during construction, but transfer only synchronously from
-`Read`, `Write`, `Reset`, or `IRQ` on the frontend thread executing that callback.
+BAR, reset, INTx, MSI-X, or PCI vendor-capability handlers on the frontend
+thread executing that callback. Readiness and VPD handlers cannot use DMA.
 Background workers cannot enter QEMU's memory subsystem. Capabilities, including
 retained `Host` objects, are revoked on failed construction and close.
 
@@ -210,7 +202,8 @@ until QEMU exits.
 
 The prototype supports Linux hosts, x86_64 q35 and aarch64 virt guests, up to 13
 native attachments per VM, one to six contiguous 32-bit memory BARs per
-attachment, and INTx. BAR sizes must be powers of two from 4 KiB through 1 GiB.
+attachment, and a choice of INTx, MSI-X, or no interrupts. MSI-X reserves BAR5,
+leaving up to five model BARs. BAR sizes must be powers of two from 4 KiB through 1 GiB.
 All BARs are non-prefetchable memory; I/O BARs and 64-bit BARs are not supported.
 Attachments use the existing `vms.<name>.devices` map and are placed in binding-name
 order. Each gets its own PCI root port, model instance and private launch

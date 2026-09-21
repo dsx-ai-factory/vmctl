@@ -26,7 +26,13 @@ func (m *model) Read(uint32, uint64, uint32) uint64 { return m.value.Load() }
 func (*model) Write(uint32, uint64, uint64, uint32) {}
 func (*model) Reset()                               {}
 func (*model) IRQ() bool                            { return false }
-func (m *model) Close() error                       { close(m.stop); return <-m.done }
+func (m *model) Close() error {
+	if m.stop == nil {
+		return nil
+	}
+	close(m.stop)
+	return <-m.done
+}
 
 func (m *model) run(files device.FileSystem) (returnErr error) {
 	f, err := files.OpenFile("counter", os.O_CREATE|os.O_RDWR, 0600)
@@ -58,19 +64,48 @@ func (m *model) run(files device.FileSystem) (returnErr error) {
 	return nil
 }
 
-func factory(_ string, _ device.Host, _ device.Peers, vmd device.VMD) (device.Model, error) {
-	files, err := vmd.FS()
-	if err != nil {
-		return nil, err
+func setup(s *native.Setup) error {
+	m := &model{}
+	if err := s.UseFilesystem(); err != nil {
+		return err
 	}
-	m := &model{stop: make(chan struct{}), done: make(chan error, 1)}
-	go func() { m.done <- m.run(files) }()
-	return m, nil
+	if err := s.OnClose(m.Close); err != nil {
+		return err
+	}
+	if err := s.OnAttach(func() error {
+		files, err := s.VMD().FS()
+		if err != nil {
+			return err
+		}
+		m.stop, m.done = make(chan struct{}), make(chan error, 1)
+		go func() { m.done <- m.run(files) }()
+		return nil
+	}); err != nil {
+		return err
+	}
+	if err := s.PCI(device.PCIIdentity{VendorID: 0x1234, DeviceID: 0x11f0}); err != nil {
+		return err
+	}
+	if err := s.BAR(4096, func(offset uint64, size uint32) uint64 { return m.Read(0, offset, size) }, nil); err != nil {
+		return err
+	}
+	if err := s.NoInterrupts(); err != nil {
+		return err
+	}
+	if err := s.OnReset(m.Reset); err != nil {
+		return err
+	}
+	return s.Attach()
 }
 
 func init() {
-	if err := native.Register(factory); err != nil {
+	if err := native.RegisterSetup("filesystem-test", []string{"host", "dpu"}, setup); err != nil {
 		log.Fatal(err)
 	}
 }
-func main() {}
+
+func main() {
+	if err := native.WriteDescriptor(os.Stdout); err != nil {
+		log.Fatal(err)
+	}
+}

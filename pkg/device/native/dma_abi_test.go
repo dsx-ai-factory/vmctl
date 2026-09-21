@@ -31,7 +31,7 @@ func TestSharedLibraryDMA(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := filepath.Join(directory, "launch.json")
-	if err := os.WriteFile(config, []byte(`{"port":"test","peers":[]}`), 0600); err != nil {
+	if err := os.WriteFile(config, []byte(`{"port":"test","peers":[],"interface":{"pci":{"vendor_id":4660,"device_id":4592},"bars":[4096],"dma":true}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := subprocess.Run(t.Context(), subprocess.Spec{Operation: "exercise native DMA", Executable: driver, Arguments: []string{library, config}, CaptureOutput: true}); err != nil {
