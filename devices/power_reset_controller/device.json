@@ -1,0 +1,6 @@
+{
+  "controller": true,
+  "abi": 2,
+  "name": "power_reset_controller",
+  "ports": {"host": {}, "chip": {}}
+}

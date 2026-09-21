@@ -24,6 +24,9 @@ func (s StackService) Down(ctx context.Context, config Config, options DownOptio
 		return Result{}, err
 	}
 	defer func() { returnErr = errors.Join(returnErr, release()) }()
+	if err := s.Store.SetStackControllers(ctx, config.Name, false); err != nil {
+		return Result{}, err
+	}
 	pending, err := s.Store.StackTeardown(ctx, config.Name)
 	if err == nil {
 		if options.Force && !pending.Force {

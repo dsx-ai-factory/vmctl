@@ -48,18 +48,19 @@ type Process interface {
 }
 
 type Live struct {
-	RuntimeDir       string
-	HostArchitecture string
-	Runner           Runner
-	Monitor          Monitor
-	Process          Process
-	Now              func() time.Time
-	Stat             func(string) (os.FileInfo, error)
-	ReadFile         func(string) ([]byte, error)
-	KVMProbe         func() error
-	Warn             func(error)
-	InspectProcess   func(string) (runtimeprocess.Identity, bool, error)
-	InspectIdentity  func(int) (runtimeprocess.Identity, error)
+	ObserveBeforeStart func(context.Context, StartRequest, Runtime) error
+	RuntimeDir         string
+	HostArchitecture   string
+	Runner             Runner
+	Monitor            Monitor
+	Process            Process
+	Now                func() time.Time
+	Stat               func(string) (os.FileInfo, error)
+	ReadFile           func(string) ([]byte, error)
+	KVMProbe           func() error
+	Warn               func(error)
+	InspectProcess     func(string) (runtimeprocess.Identity, bool, error)
+	InspectIdentity    func(int) (runtimeprocess.Identity, error)
 }
 
 var _ Client = (*Live)(nil)

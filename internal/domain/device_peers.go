@@ -17,6 +17,9 @@ import (
 // Pair devices retain their persisted policies, including cross-catalog peers.
 // Each launch receives only its own private key and the other public identities.
 func (d *VirtualDevice) HydrateLocalPeers() error {
+	if d.Descriptor.Controller {
+		return nil
+	}
 	if len(d.Descriptor.Ports) != 3 {
 		return nil
 	}

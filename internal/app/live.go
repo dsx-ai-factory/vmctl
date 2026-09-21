@@ -15,10 +15,12 @@ import (
 	vmbuild "github.com/nvidia-dev/vmctl/internal/build"
 	toolip "github.com/nvidia-dev/vmctl/internal/clients/ip"
 	toolpacker "github.com/nvidia-dev/vmctl/internal/clients/packer"
+	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
 	toolqemuimg "github.com/nvidia-dev/vmctl/internal/clients/qemuimg"
 	toolsystemd "github.com/nvidia-dev/vmctl/internal/clients/systemd"
 	toolwireguard "github.com/nvidia-dev/vmctl/internal/clients/wireguard"
 	"github.com/nvidia-dev/vmctl/internal/device"
+	"github.com/nvidia-dev/vmctl/internal/devicecontroller"
 	"github.com/nvidia-dev/vmctl/internal/devicepackage"
 	"github.com/nvidia-dev/vmctl/internal/disk"
 	"github.com/nvidia-dev/vmctl/internal/host"
@@ -51,6 +53,27 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 	}
 	qemu := qemubackend.New(defaultQEMURuntimeDir(), config)
 	stores := state.NewSharedStores()
+	controllers := &devicecontroller.Service{Open: func(directory string, config vmdconfig.VMDConfig) (*state.Store, func() error, error) {
+		if err := validateStartupState(directory); err != nil {
+			return nil, nil, err
+		}
+		return stores.Open(directory, config)
+	}}
+	if client, ok := qemu.Client.(*toolqemu.Live); ok {
+		client.ObserveBeforeStart = controllers.BeforeStart
+	}
+	controllers.Ensure = func(ctx context.Context, store *state.Store, target string, authorize func(context.Context) error, config vmdconfig.VMDConfig) error {
+		networks := network.NewRuntimeServices(store, config)
+		resources := lifecycle.NewMachineService(store, nil, qemu, networks.Attachments, config)
+		packages, err := devicepackage.New(store)
+		if err != nil {
+			return err
+		}
+		devices := &device.Service{Store: store, Packages: packages}
+		resources.SetStartCheck(deviceStartCheck(devices, qemu.Version, nil))
+		_, err = resources.EnsureDeviceOn(ctx, target, authorize)
+		return err
+	}
 	disks := disk.NewCloner(toolqemuimg.NewLive())
 	vsockDialer := vsock.Dialer{}
 	priority := reconcile.NewBackgroundPriority(0)
@@ -190,9 +213,13 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 			server.SetStorePool(stores)
 			server.SetPowerReconcileRequester(background.RequestMachine)
 			server.SetLogFile(os.Stderr)
+			controllers.Registry = server.Registry
 			server.Ready = toolsystemd.NotifyReady
 			server.Background = func(ctx context.Context) error {
-				return runDaemonBackgroundServices(ctx, background.Run, monitor.Run)
+				if err := controllers.Prepare(ctx); err != nil {
+					return err
+				}
+				return runDaemonBackgroundServices(ctx, background.Run, monitor.Run, controllers.Run)
 			}
 			mediaStartup := reconcile.StartupService{
 				PerDirectoryTimeout: scope.VMDConfig.StartupReconciliationTimeout,

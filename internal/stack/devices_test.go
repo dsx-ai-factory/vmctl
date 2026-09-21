@@ -241,3 +241,39 @@ func TestInvalidDeviceImageDeclarations(t *testing.T) {
 		}
 	}
 }
+
+func TestControllerLifecycleGrantsRoundTrip(t *testing.T) {
+	path, data := deviceStack(t)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "simple", "device.json"), []byte(`{"abi":2,"name":"power","controller":true,"ports":{"left":{},"right":{}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	data = []byte(strings.ReplaceAll(string(data), "port: left", "port: left\n        lifecycle: [observe]"))
+	c, err := decode(path, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := decode(path, encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(c.VMs, got.VMs) {
+		t.Fatal("lifecycle grants lost")
+	}
+	for _, grants := range [][]string{{"restart"}, {"observe", "observe"}} {
+		a := c.VMs["host0"].Devices["simple"]
+		a.Lifecycle = grants
+		c.VMs["host0"].Devices["simple"] = a
+		err := c.Validate()
+		want := "device lifecycle grants must be unique observe or ensure_on values\n  VM: host0\n  attachment: simple"
+		if err == nil || err.Error() != want {
+			t.Fatalf("error=%v", err)
+		}
+	}
+}

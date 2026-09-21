@@ -19,6 +19,11 @@ The minimal [simple device](../devices/simple) broadcasts an interrupt to its
 peers and acknowledges received interrupts through BAR0. The core integration
 suite uses it to exercise native PCI, pairing and interrupt acknowledgement.
 
+For a device whose lifetime must span guest shutdowns, use the
+[logical controller SDK](device-lifecycle-design.md). A controller can observe
+host power/reset and ensure an attached chip VM is on without adding PCI
+functions or changing the existing native callback ABI.
+
 ## Stack declaration
 
 ```yaml

@@ -266,10 +266,21 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 }
 
 func (c *Live) configureOneShotBoot(ctx context.Context, request StartRequest, runtime Runtime, hostArchitecture string) error {
+	if request.ObserveLifecycle {
+		if c.ObserveBeforeStart == nil {
+			return &ControlError{Operation: "observe machine lifecycle", Socket: runtime.QMPPath, Cause: errors.New("daemon lifecycle observer is unavailable")}
+		}
+		if err := c.ObserveBeforeStart(ctx, request, runtime); err != nil {
+			return err
+		}
+	}
 	if request.BootOnceVolumeID != "" {
 		return c.configureOneShotMediaBoot(ctx, request, runtime)
 	}
 	if !needsOneShotNetworkBootDisarm(request, hostArchitecture) {
+		if request.ObserveLifecycle {
+			return c.monitor().Execute(ctx, runtime.QMPPath, "cont")
+		}
 		return nil
 	}
 	monitor := c.monitor()
@@ -348,7 +359,7 @@ func removeStartArtifacts(ctx context.Context, directory *os.File, directoryPath
 	artifacts := []struct {
 		artifact string
 		name     string
-	}{{"PID file", "qemu.pid"}, {"QMP socket", "qmp.sock"}, {"QEMU log", "qemu.log"}, {"serial console log", "serial.log"}, {"serial console socket", serialSocketName}}
+	}{{"PID file", "qemu.pid"}, {"QMP socket", "qmp.sock"}, {"lifecycle socket", "lifecycle.sock"}, {"QEMU log", "qemu.log"}, {"serial console log", "serial.log"}, {"serial console socket", serialSocketName}}
 	if guestAgent {
 		artifacts = append(artifacts, struct {
 			artifact string

@@ -107,3 +107,16 @@ func TestNativeAttachmentSelectsItsPortInterface(t *testing.T) {
 		}
 	}
 }
+
+func TestControllerAttachmentsOnlyEnableLifecycleObservation(t *testing.T) {
+	controller := domain.DeviceAttachment{Descriptor: domain.DeviceDescriptor{Controller: true}, Lifecycle: []string{"observe"}}
+	request := startRequest(domain.Machine{Devices: []domain.DeviceAttachment{controller}}, domain.NetworkAttachment{}, backend.StartOptions{})
+	if !request.ObserveLifecycle || len(request.Devices) != 0 {
+		t.Fatalf("request=%+v", request)
+	}
+	controller.Lifecycle = []string{"ensure_on"}
+	request = startRequest(domain.Machine{Devices: []domain.DeviceAttachment{controller}}, domain.NetworkAttachment{}, backend.StartOptions{})
+	if request.ObserveLifecycle || len(request.Devices) != 0 {
+		t.Fatalf("target gets observation or PCI device: %+v", request)
+	}
+}

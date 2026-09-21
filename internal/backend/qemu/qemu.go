@@ -286,6 +286,14 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 		request.PortForwards = append(request.PortForwards, portForward(publication))
 	}
 	for _, attached := range machine.Devices {
+		for _, grant := range attached.Lifecycle {
+			if grant == "observe" {
+				request.ObserveLifecycle = true
+			}
+		}
+		if attached.Descriptor.Controller {
+			continue
+		}
 		// Two-port devices retain their persisted pairing policy. Local devices
 		// with three ports supply membership derived from their own identities.
 		peerPort := ""
