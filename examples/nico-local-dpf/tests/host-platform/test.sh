@@ -96,3 +96,4 @@ grep -Fq 'test ! -e /forge-boot-artifacts/blobs/internal/x86_64' \
   "$example_dir/verify.sh"
 
 printf 'NICo-local DPF selects native control-plane, tenant-host, and BMC images.\n'
+python3 "$example_dir/tests/scout-memory/test.py"

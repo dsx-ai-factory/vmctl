@@ -20,6 +20,7 @@ verify_dpf=$example_dir/verify-dpf.sh
 relay_manifest=$repo_root/library/nico/lab/k8s/dhcp-relay-dpf.yaml
 
 (cd "$repo_root" && go test ./examples/nico-local-dpf/src/firmware-media)
+(cd "$repo_root" && go test ./examples/nico-local-dpf/src/ovs-ofctl)
 grep -Fq 'variable "nico_local_firmware_media_binary"' \
   "$image_recipe"
 grep -Fq 'source      = var.nico_local_firmware_media_binary' \
@@ -216,8 +217,9 @@ NICO_LOCAL_IP_COMMAND=$fixture/ip \
 NICO_LOCAL_DPU_KUBELET_DEFAULTS=$fixture/kubelet-defaults \
 NICO_LOCAL_DPU_KUBELET_NODE_IP_ATTEMPTS=1 \
   sh "$kubelet_node_ip" >/dev/null
-grep -Fqx 'KUBELET_EXTRA_ARGS=--node-ip=192.168.50.5' \
+grep -Fqx 'KUBELET_EXTRA_ARGS="--node-ip=192.168.50.5 --runtime-request-timeout=10m"' \
   "$fixture/kubelet-defaults"
+bash "$example_dir/tests/kubelet-runtime/test.sh"
 
 bash "$example_dir/tests/bmc-patch-staging/test.sh"
 

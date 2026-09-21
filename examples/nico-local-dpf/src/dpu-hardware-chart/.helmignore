@@ -1,3 +1,5 @@
 tools/
 __pycache__/
 *.pyc
+# Keep vendored source license metadata out of rendered subchart templates.
+*.license

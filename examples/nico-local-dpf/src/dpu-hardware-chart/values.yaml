@@ -6,6 +6,8 @@ sfc-controller:
   enabled: false
 sriov-device-plugin:
   enabled: false
+node-problem-detector:
+  enabled: false
 global:
   labHardware:
     enabled: true

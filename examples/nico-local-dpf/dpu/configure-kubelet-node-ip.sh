@@ -70,7 +70,10 @@ trap cleanup EXIT HUP INT TERM
 if [ -f "$defaults_file" ]; then
   awk '!/^[[:space:]]*KUBELET_EXTRA_ARGS=/' "$defaults_file" >"$temporary"
 fi
-printf 'KUBELET_EXTRA_ARGS=--node-ip=%s\n' "$node_ip" >>"$temporary"
+# HBN attaches 17 SF interfaces. RDMA namespace/sysfs work under ARM emulation
+# can exceed kubelet's default four-minute sandbox deadline and trigger costly
+# cleanup/retry cycles. CRI sandbox creation gets twice this request timeout.
+printf 'KUBELET_EXTRA_ARGS="--node-ip=%s --runtime-request-timeout=10m"\n' "$node_ip" >>"$temporary"
 chmod 0644 "$temporary"
 mv -f -- "$temporary" "$defaults_file"
 trap - EXIT HUP INT TERM

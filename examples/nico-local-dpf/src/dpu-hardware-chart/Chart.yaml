@@ -5,13 +5,17 @@ apiVersion: v2
 name: nico-local-dpu-hardware
 description: Native DPF hardware consumers with modeled sysfs and VF device providers
 type: application
-version: 0.2.0
+version: 0.4.0
 appVersion: v26.4.0
 annotations:
   nico-local.nvidia.com/upstream-chart: dpu-networking:v26.4.0
   nico-local.nvidia.com/upstream-sha256: 2ebadc697b8c61b36726e58ebd08daf8880f25606ca38d5bfb1c575c9c66c867
   nico-local.nvidia.com/upstream-repository: https://helm.ngc.nvidia.com/nvidia/doca
 dependencies:
+  - name: node-problem-detector
+    version: 0.1.0
+    repository: file://charts/node-problem-detector
+    condition: node-problem-detector.enabled
   - name: sfc-controller
     version: 0.1.0
     repository: file://charts/sfc-controller

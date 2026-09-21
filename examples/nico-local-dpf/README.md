@@ -78,8 +78,10 @@ joins, controller status, installer fallbacks or private shim-to-shim APIs.
 The only authorized downstream source patches are the five distinct
 [bmc-mock patches](../../library/bmc/bmc-mock/README.md).
 
-Host firmware chainloads NICo's unchanged ARM iPXE NBP; its embedded script
-calls NICo's boot API to select Scout, imager or tenant boot. DPF's Redfish
+Host firmware chainloads NICo's unchanged iPXE NBP for the host architecture;
+its embedded script calls NICo's boot API to select Scout, imager or tenant boot.
+The host installer binary and `qcow-imager.efi` use that same architecture;
+PXE initialization checks the complete bundle before serving it. DPF's Redfish
 update selects the exact BFB/config; the BMC boots installer media once,
 the installer writes the DPU OS, and the installed OS consumes DPF's seed.
 Native agents perform discovery and cluster enrollment.
@@ -131,8 +133,15 @@ The example DPU image disables `needrestart` kernel-upgrade inspection, which
 is slow under ARM emulation. Service/library checks remain enabled, but this
 lab no longer reports pending kernel upgrades through `needrestart`.
 
-Each tenant host and DPU receives 8 GiB of RAM. The tenant-host budget includes
-the native Scout PXE loader and its in-memory root filesystem.
+Each tenant host receives 16 GiB of RAM; each DPU receives 8 GiB. Scout downloads
+its approximately 1.8 GiB root filesystem into the loader's `/run` tmpfs, whose
+limit is about 20% of usable RAM. The host budget leaves space for that download
+and other runtime files; an 8 GiB host runs out of `/run` space during download.
+
+The DPU kubelet uses a ten-minute runtime request timeout (twenty minutes for
+sandbox creation) so HBN's 17 SF attachments can finish under ARM emulation.
+This avoids repeatedly canceling progressing network setup at the default
+four-minute sandbox deadline; DPF readiness still requires healthy services.
 
 ## Networking and limits
 

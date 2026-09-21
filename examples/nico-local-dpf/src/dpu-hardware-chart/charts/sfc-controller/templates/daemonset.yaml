@@ -89,6 +89,11 @@ spec:
           name: ovs-vsctl
         - mountPath: /usr/bin/ovs-ofctl
           name: ovs-ofctl
+        {{- if .Values.global.labHardware.enabled }}
+        - mountPath: /usr/local/libexec/nico-native-ovs-ofctl
+          name: nico-native-ovs-ofctl
+          readOnly: true
+        {{- end }}
         image: {{ .Values.controllerManager.manager.image.repository }}:{{ .Values.controllerManager.manager.image.tag
           | default .Chart.AppVersion }}
         securityContext:
@@ -172,9 +177,19 @@ spec:
           type: File
         name: ovs-vsctl
       - hostPath:
+          {{- if .Values.global.labHardware.enabled }}
+          path: /usr/local/libexec/nico-local-ovs-ofctl
+          {{- else }}
           path: {{ .Values.openvSwitchBinDir }}/ovs-ofctl
+          {{- end }}
           type: File
         name: ovs-ofctl
+      {{- if .Values.global.labHardware.enabled }}
+      - name: nico-native-ovs-ofctl
+        hostPath:
+          path: {{ .Values.openvSwitchBinDir }}/ovs-ofctl
+          type: File
+      {{- end }}
       - hostPath:
           path: {{ .Values.openvSwitchSharedLibraryDir }}
           type: Directory

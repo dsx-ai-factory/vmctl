@@ -51,7 +51,7 @@ locals {
   vm_format     = "qcow2"
   vm_arch       = var.nico_host_arch
   vm_cpus       = "1"
-  vm_memory_mib = "8192"
+  vm_memory_mib = "16384"
   vm_boot_once  = "network"
   vm_ssh_user   = "vm"
   vm_probes     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm" } })

@@ -104,7 +104,7 @@ for artifact in ipxe.efi qcow-imager.efi dpu-qcow-imager.efi scout.efi; do
   kube exec -n nico-system "$pxe_pod" -- test -s "/forge-boot-artifacts/blobs/internal/aarch64/$artifact"
 done
 if [ "$NICO_LOCAL_HOST_ARCH" = x86_64 ]; then
-  for artifact in ipxe.efi scout.efi scout.squashfs; do
+  for artifact in ipxe.efi qcow-imager.efi scout.efi scout.squashfs; do
     kube exec -n nico-system "$pxe_pod" -- test -s "/forge-boot-artifacts/blobs/internal/x86_64/$artifact"
   done
 else

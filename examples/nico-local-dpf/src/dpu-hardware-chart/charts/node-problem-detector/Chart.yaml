@@ -1,0 +1,6 @@
+apiVersion: v2
+appVersion: 0.1.0
+description: Node-problem-detector for DPU nodes
+name: node-problem-detector
+type: application
+version: 0.1.0

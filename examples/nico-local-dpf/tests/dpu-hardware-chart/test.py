@@ -28,6 +28,51 @@ def render(values, chart=CHART):
 
 
 class HardwareChartTests(unittest.TestCase):
+    def test_native_health_checks_unchanged_except_oom_journal_query(self):
+        values = {"node-problem-detector": {"enabled": True}}
+        rendered = render(values)
+        values["global"] = {"labHardware": {"enabled": False}}
+        baseline = render(values)
+        config, = [key for key in rendered if key.startswith("ConfigMap/")]
+        rendered[config]["data"]["check_ovs_oom.sh"] = baseline[config]["data"]["check_ovs_oom.sh"]
+        self.assertEqual(rendered, baseline)
+        if original := os.environ.get("DPF_UPSTREAM_CHART"):
+            self.assertEqual(render(values, original), baseline)
+
+    def test_ovs_oom_check_queries_kernel_and_preserves_failures(self):
+        rendered = render({"node-problem-detector": {"enabled": True}})
+        config, = [d for d in rendered.values() if d["kind"] == "ConfigMap"]
+        with tempfile.TemporaryDirectory(prefix="nico-ovs-oom-") as temp:
+            directory = Path(temp)
+            script = directory / "check.sh"
+            script.write_text(config["data"]["check_ovs_oom.sh"])
+            nsenter = directory / "nsenter"
+            nsenter.write_text('''#!/bin/bash
+set -euo pipefail
+printf '%s\\n' "$@" > "$TEST_DIRECTORY/arguments"
+cat "$TEST_DIRECTORY/journal"
+exit "${JOURNAL_EXIT:-0}"
+''')
+            nsenter.chmod(0o755)
+            env = dict(os.environ, PATH=f"{temp}:{os.environ['PATH']}", TEST_DIRECTORY=temp)
+            for log, journal_exit, expected in (
+                ("", 0, 0),
+                ("Out of memory: Killed process 42 (ovs-vswitchd)", 0, 1),
+                ("Out of memory: Killed process 43 (ovsdb-server)", 0, 1),
+                ("Out of memory: Killed process 44 (unrelated)", 0, 0),
+                ("", 1, 2),
+            ):
+                with self.subTest(log=log, journal_exit=journal_exit):
+                    (directory / "journal").write_text(log + "\n")
+                    result = subprocess.run(["bash", str(script)], text=True, capture_output=True,
+                                            env=dict(env, JOURNAL_EXIT=str(journal_exit)))
+                    self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                    arguments = (directory / "arguments").read_text().splitlines()
+                    self.assertIn("--dmesg", arguments)
+                    self.assertIn("--boot", arguments)
+                    self.assertIn("--no-pager", arguments)
+                    self.assertIn("5 minutes ago", arguments)
+
     def test_native_resources_are_unchanged_except_hardware_mounts(self):
         for component in ("sfc-controller", "sriov-device-plugin"):
             with self.subTest(component=component):
@@ -60,6 +105,17 @@ class HardwareChartTests(unittest.TestCase):
                     self.assertIn(native_volume, pod["volumes"])
                     pod["containers"][0]["volumeMounts"].remove(native_mount)
                     pod["volumes"].remove(native_volume)
+                    ofctl_mount = {"name": "nico-native-ovs-ofctl",
+                                   "mountPath": "/usr/local/libexec/nico-native-ovs-ofctl", "readOnly": True}
+                    ofctl_volume = {"name": "nico-native-ovs-ofctl", "hostPath": {
+                        "path": "/usr/bin/ovs-ofctl", "type": "File"}}
+                    self.assertIn(ofctl_mount, pod["containers"][0]["volumeMounts"])
+                    self.assertIn(ofctl_volume, pod["volumes"])
+                    pod["containers"][0]["volumeMounts"].remove(ofctl_mount)
+                    pod["volumes"].remove(ofctl_volume)
+                    ofctl, = [v for v in pod["volumes"] if v["name"] == "ovs-ofctl"]
+                    self.assertEqual(ofctl["hostPath"]["path"], "/usr/local/libexec/nico-local-ovs-ofctl")
+                    ofctl["hostPath"]["path"] = "/usr/bin/ovs-ofctl"
                     ovs, = [v for v in pod["volumes"] if v["name"] == "ovs"]
                     self.assertEqual(ovs["hostPath"], {"path": "/run/nico-local-ovs", "type": "Directory"})
                     ovs["hostPath"] = {"path": "/var/run/openvswitch"}
@@ -74,7 +130,7 @@ class HardwareChartTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="nico-dpu-chart-") as temp:
             run(HELM, "package", str(CHART), "--destination", temp)
             package, = Path(temp).glob("*.tgz")
-            for component in ("sfc-controller", "sriov-device-plugin"):
+            for component in ("sfc-controller", "sriov-device-plugin", "node-problem-detector"):
                 values = {component: {"enabled": True}}
                 self.assertEqual(render(values, package), render(values))
 
@@ -141,7 +197,7 @@ esac
                     reference = f'{repository}/{chart["name"]}:{chart["version"]}'
                     self.assertEqual(patch, {"metadata": {"resourceVersion": "42"}, "spec": {
                         "sfcController": {"helmChart": reference}, "sriovDevicePlugin": {"helmChart": reference},
-                        "monitoring": {"nodeProblemDetector": {"daemon": {"resources": {
+                        "monitoring": {"nodeProblemDetector": {"helmChart": reference, "daemon": {"resources": {
                             "limits": {"cpu": "2"}}}}}}})
 
 

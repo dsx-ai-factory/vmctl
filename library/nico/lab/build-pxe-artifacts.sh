@@ -24,11 +24,13 @@ host_arch=${NICO_LOCAL_HOST_ARCH:-$(uname -m)}
 case "$host_arch" in
   x86_64)
     image_arch=amd64
+    host_imager_profile=qcow-imager
     include_x86_pxe=true
-    artifact_description='Source-built x86 Scout bundle and ARM lab qcow imager'
+    artifact_description='Source-built x86 Scout and host imager, and ARM DPU imager'
     ;;
   aarch64)
     image_arch=arm64
+    host_imager_profile=qcow-imager-aarch64
     include_x86_pxe=false
     artifact_description='Source-built ARM64 Scout, iPXE, NICo host imager, and DPF DPU imager'
     ;;
@@ -208,6 +210,7 @@ if [[ "$builder_ready" == false ]]; then
 fi
 
 docker run --rm --privileged \
+  --env NICO_LOCAL_HOST_IMAGER_PROFILE="$host_imager_profile" \
   --volume "$source_dir:/source:ro" \
   --volume "$vendor_source:/vendor:ro" \
   --volume "$work_dir:/work" \
@@ -245,7 +248,7 @@ docker run --rm --privileged \
     if [ -x /work/qcow-host-extra/opt/forge/nico-local-host-firmware-installer ]; then
       /vendor/pxe/mkosi/bin/mkosi \
         --tools-tree= \
-        --profile qcow-imager-aarch64 \
+        --profile "$NICO_LOCAL_HOST_IMAGER_PROFILE" \
         --output-dir=/work/host-qcow-output \
         --package-cache-directory=/cache \
         --package=cloud-init \
@@ -303,10 +306,15 @@ install -d -m 0755 \
 install -m 0755 "$asset_root/nico-local-tftpd" \
   "$context_dir/usr/local/bin/nico-local-tftpd"
 if [[ "$build_host_installer" == true ]]; then
+  install -d -m 0755 "$context_dir/$host_arch"
   install -m 0644 "$work_dir/host-qcow-output/qcow-imager.efi" \
-    "$context_dir/aarch64/qcow-imager.efi"
+    "$context_dir/$host_arch/qcow-imager.efi"
   install -m 0644 "$work_dir/qcow-output/qcow-imager.efi" \
     "$context_dir/aarch64/dpu-qcow-imager.efi"
+  if [[ "$host_arch" == x86_64 ]]; then
+    install -m 0644 "$work_dir/qcow-output/qcow-imager.efi" \
+      "$context_dir/aarch64/qcow-imager.efi"
+  fi
   # Build the reusable media template here, alongside the static ARM UKI.
   # Request stamping is separate; normal NICo PXE never selects this medium.
   /usr/local/libexec/nico-local-installer-media template \
@@ -314,9 +322,9 @@ if [[ "$build_host_installer" == true ]]; then
     "$work_dir/dpu-installer-template.img"
   install -m 0644 "$work_dir/dpu-installer-template.img" \
     "$asset_root/dpu-installer-template.img"
-  if cmp -s "$context_dir/aarch64/qcow-imager.efi" \
+  if cmp -s "$context_dir/$host_arch/qcow-imager.efi" \
     "$context_dir/aarch64/dpu-qcow-imager.efi"; then
-    echo 'ARM64 host and DPU qcow imagers unexpectedly match' >&2
+    echo 'Host and DPU qcow imagers unexpectedly match' >&2
     exit 1
   fi
 else

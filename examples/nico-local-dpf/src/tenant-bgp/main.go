@@ -20,6 +20,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 )
 
 const (
@@ -112,7 +114,10 @@ func discover(ctx context.Context, opts options, deps dependencies) (bgpConfig, 
 		return bgpConfig{}, fmt.Errorf("metadata URL host must be an IPv4 address: %q", metadataBase.Hostname())
 	}
 
-	routeOutput, err := deps.runCommand(ctx, "ip", "-4", "-json", "route", "get", metadataIP.String())
+	// An ICMP redirect for FMDS can replace the resolved route's next hop
+	// with the metadata address. Read the matched FIB route to retain the
+	// DHCP gateway, which is the DPU's tenant BGP address.
+	routeOutput, err := deps.runCommand(ctx, "ip", "-4", "-json", "route", "get", "fibmatch", metadataIP.String())
 	if err != nil {
 		return bgpConfig{}, fmt.Errorf("resolve tenant route to FMDS: %w", err)
 	}
@@ -130,6 +135,18 @@ func discover(ctx context.Context, opts options, deps dependencies) (bgpConfig, 
 	gateway, err := netip.ParseAddr(routes[0].Gateway)
 	if err != nil || !gateway.Is4() {
 		return bgpConfig{}, fmt.Errorf("tenant route has invalid DPU gateway %q", routes[0].Gateway)
+	}
+	// A route through FMDS itself cannot identify the tenant's DPU BGP peer.
+	if gateway == metadataIP {
+		return bgpConfig{}, &diagnostic.Error{
+			Code:    diagnostic.CodeInvalidInput,
+			Summary: "Tenant route points to the metadata service",
+			Fields: []diagnostic.Field{
+				{Label: "metadata address", Value: metadataIP.String()},
+				{Label: "tenant interface", Value: routes[0].Device},
+			},
+			Hint: "Check that the tenant DHCP route uses the DPU tenant address as its gateway.",
+		}
 	}
 	if routes[0].Device == "" {
 		return bgpConfig{}, errors.New("tenant route has no interface")

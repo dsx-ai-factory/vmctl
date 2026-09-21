@@ -40,7 +40,8 @@ hbn() {
 }
 
 hbn_api() {
-  hbn "$1" curl -fsS --max-time 5 --unix-socket /run/nvue/nvue.sock \
+  # Native NVUE can need more than five seconds under ARM emulation.
+  hbn "$1" curl -fsS --max-time 30 --unix-socket /run/nvue/nvue.sock \
     "http://localhost/nvue_v1/$2"
 }
 

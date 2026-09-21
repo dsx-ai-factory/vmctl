@@ -36,6 +36,7 @@ variable "nico_local_hardware_init_binary" { type = string }
 variable "nico_local_host_link_binary" { type = string }
 variable "nico_local_vf_link_binary" { type = string }
 variable "nico_local_ovsdb_proxy_binary" { type = string }
+variable "nico_local_ovs_ofctl_binary" { type = string }
 variable "nico_local_mlxconfig_binary" { type = string }
 variable "nico_local_mlxdevm_binary" { type = string }
 variable "nico_local_mlxfwreset_binary" { type = string }
@@ -432,6 +433,10 @@ build {
     destination = "/tmp/nico-local-ovsdb-proxy"
   }
   provisioner "file" {
+    source      = var.nico_local_ovs_ofctl_binary
+    destination = "/tmp/nico-local-ovs-ofctl"
+  }
+  provisioner "file" {
     source      = "nico-local-ovsdb-proxy.service"
     destination = "/tmp/nico-local-ovsdb-proxy.service"
   }
@@ -563,6 +568,7 @@ build {
       "sudo install -m 0755 /tmp/nico-local-vf-link /usr/local/libexec/nico-local-vf-link",
       "sudo install -m 0644 /tmp/nico-local-vf-link@.service /etc/systemd/system/nico-local-vf-link@.service",
       "sudo install -m 0755 /tmp/nico-local-ovsdb-proxy /usr/local/libexec/nico-local-ovsdb-proxy",
+      "sudo install -m 0755 /tmp/nico-local-ovs-ofctl /usr/local/libexec/nico-local-ovs-ofctl",
       "sudo install -m 0644 /tmp/nico-local-ovsdb-proxy.service /etc/systemd/system/nico-local-ovsdb-proxy.service",
       "sudo install -m 0755 /tmp/nico-local-mlxconfig /usr/local/sbin/mlxconfig",
       "sudo install -m 0755 /tmp/nico-local-mlxdevm /opt/mellanox/iproute2/sbin/mlxdevm",
