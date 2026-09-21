@@ -11,10 +11,11 @@ paused chip is left alone. Startup also reconciles a host that is already
 powered on. The chip can shut down and remain off until the next host start or
 reset; this is not continuous desired-state enforcement.
 
-This is a runnable logical device with `host` and `chip` ports. The daemon
-supervises it independently of both guests using the scoped Go interfaces in
-[`pkg/device/lifecycle.go`](../../pkg/device/lifecycle.go) and the
-[`controller` worker SDK](../../pkg/device/controller/controller.go).
+This is an ordinary native device with `host` and `chip` PCI ports. The host
+attachment runs the policy in an `OnAttach` worker using `VMD.Lifecycle(ctx)`
+and cancels/joins it in `OnClose`. The daemon executes authorized power requests;
+it does not supervise a separate controller process. See the
+[lifecycle interfaces](../../pkg/device/lifecycle.go).
 
 Add a top-level source and a binding to each VM in a format 0.5 stack:
 
@@ -34,17 +35,22 @@ vms:
 ```
 
 The build path is relative to the stack file. Use `vm stack build` and
-`vm stack up` with that file. Logical bindings consume no PCI slots and can
-accompany an independent PCI device connecting the same VMs. Stack stop/down
-revoke controller authority; stack up activates it again. A worker failure is
-reported in daemon logs and requires another stack up to reactivate.
-Controllers currently support local builds, not OCI publication.
+`vm stack up` with that file. Each binding consumes one native PCI slot and
+uses the normal native build and package format. The prototype has a minimal
+PCI function: BAR reads return zero, writes have no effect, and it raises no
+interrupts.
 
-`model.Controller` receives a host observation capability and a separate chip
-ensure-on capability. Its owner runs `Run` outside either guest's QEMU process,
-supplies a unique activation identity for initial reconciliation, and cancels
-it on removal or teardown. The controller waits for each accepted operation's
-completion and returns failures to its owner for reporting.
+Stack stop/down revoke lifecycle authority. A host stop/start creates a fresh
+native attachment and policy worker. Stopping only the chip through an ordinary
+machine operation leaves the host policy running. After a terminal worker or
+daemon connection failure, restart the host runtime; the failure is reported
+once in its QEMU log. A partial stack stop also revokes the stack's sessions,
+so restart the host attachment and run stack up afterward.
+
+`model.Controller` receives a host observer and a separate chip ensure-on
+capability. Its owner supplies a unique activation identity for initial
+reconciliation and cancels it when the native attachment closes. The controller
+waits for each accepted operation's completion and returns failures to its owner.
 
 Lifecycle events describe virtual machine hardware behavior. A new guest
 kernel, including a kexec transition, does not itself trigger an action. Peer

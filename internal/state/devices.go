@@ -20,7 +20,7 @@ func (s *Store) ListDevices(ctx context.Context) ([]domain.VirtualDevice, error)
 }
 
 func listDevices(ctx context.Context, r sqlRunner) ([]domain.VirtualDevice, error) {
-	rows, err := r.QueryContext(ctx, `SELECT id, name, stack, build, library, descriptor, phase, image, image_digest, controller_epoch FROM virtual_devices ORDER BY name`)
+	rows, err := r.QueryContext(ctx, `SELECT id, name, stack, build, library, descriptor, phase, image, image_digest, lifecycle_epoch FROM virtual_devices ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -28,7 +28,7 @@ func listDevices(ctx context.Context, r sqlRunner) ([]domain.VirtualDevice, erro
 	for rows.Next() {
 		var d domain.VirtualDevice
 		var descriptor string
-		if err := rows.Scan(&d.ID, &d.Name, &d.Stack, &d.Build, &d.Library, &descriptor, &d.Phase, &d.Image, &d.ImageDigest, &d.ControllerEpoch); err != nil {
+		if err := rows.Scan(&d.ID, &d.Name, &d.Stack, &d.Build, &d.Library, &descriptor, &d.Phase, &d.Image, &d.ImageDigest, &d.LifecycleEpoch); err != nil {
 			return nil, closeRows(err, rows)
 		}
 		if err := json.Unmarshal([]byte(descriptor), &d.Descriptor); err != nil {
@@ -121,9 +121,6 @@ func (s *Store) SetDevicePeer(ctx context.Context, deviceID, port, expectedOffer
 		var d domain.DeviceDescriptor
 		if err := json.Unmarshal([]byte(descriptor), &d); err != nil {
 			return stateDecodeError(err)
-		}
-		if d.Controller {
-			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "logical controllers require local attachments"}
 		}
 		if len(d.Ports) != 2 {
 			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "cross-catalog device pairing requires a two-port device"}
@@ -235,7 +232,7 @@ JOIN virtual_device_ports p ON p.device_id=b.device_id AND p.port=b.port WHERE b
 	devices := make(map[string]domain.VirtualDevice)
 	for i := range machine.Devices {
 		a := &machine.Devices[i]
-		if a.Descriptor.Controller || len(a.Descriptor.Ports) != 3 {
+		if len(a.Descriptor.Ports) != 3 {
 			continue
 		}
 		d, ok := devices[a.DeviceID]

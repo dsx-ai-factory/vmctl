@@ -5,6 +5,7 @@
 package devicefs
 
 import (
+	"context"
 	"errors"
 	"io"
 	"io/fs"
@@ -266,4 +267,11 @@ func (d directoryEntry) Info() (fs.FileInfo, error) {
 		return err
 	})
 	return info, err
+}
+
+func (Unavailable) Lifecycle(context.Context) (device.LifecycleServices, error) {
+	return nil, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "device lifecycle access is not granted", Cause: fs.ErrPermission}
+}
+func (s *Filesystem) Lifecycle(ctx context.Context) (device.LifecycleServices, error) {
+	return Unavailable{}.Lifecycle(ctx)
 }

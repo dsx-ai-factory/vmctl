@@ -1,6 +1,30 @@
 {
-  "controller": true,
   "abi": 2,
   "name": "power_reset_controller",
-  "ports": {"host": {}, "chip": {}}
+  "ports": {
+    "chip": {
+      "pci": {
+        "vendor_id": 4660,
+        "device_id": 4593,
+        "class_id": 2176,
+        "revision": 255
+      },
+      "bars": [
+        4096
+      ],
+      "no_intx": true
+    },
+    "host": {
+      "pci": {
+        "vendor_id": 4660,
+        "device_id": 4593,
+        "class_id": 2176,
+        "revision": 255
+      },
+      "bars": [
+        4096
+      ],
+      "no_intx": true
+    }
+  }
 }

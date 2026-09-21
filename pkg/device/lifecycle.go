@@ -97,3 +97,12 @@ type PowerControl interface {
 type PowerOperation interface {
 	Wait(context.Context) error
 }
+
+// LifecycleServices exposes only this device's local attachment capabilities.
+// A session cannot address arbitrary machines or issue general daemon commands.
+type LifecycleServices interface {
+	ActivationID() string
+	Observer(port string) (MachineObserver, error)
+	Power(port string) (PowerControl, error)
+	Close() error
+}

@@ -169,24 +169,3 @@ func TestMetadataRejectsUnknownPCIFields(t *testing.T) {
 		t.Fatalf("error=%v, want %s", err, want)
 	}
 }
-
-func TestLogicalControllerManifestAndPackageBoundary(t *testing.T) {
-	d := domain.DeviceDescriptor{ABI: 2, Name: "power", Controller: true, Ports: map[string]device.PCIInterface{"host": {}, "chip": {}}}
-	if err := deviceartifact.ValidateDescriptor(d); err != nil {
-		t.Fatal(err)
-	}
-	d.Filesystem = true
-	want := "controller ports require logical interfaces without PCI or filesystem declarations"
-	if err := deviceartifact.ValidateDescriptor(d); err == nil || err.Error() != want {
-		t.Fatalf("manifest error=%v", err)
-	}
-	m := fixture(t).Metadata
-	m.Device.Controller = true
-	want = "controller packages are not supported; use a local build source"
-	if err := m.Validate(); err == nil || err.Error() != want {
-		t.Fatalf("package error=%v", err)
-	}
-	if deviceartifact.CompatibleRelease(fixture(t).Metadata, m) {
-		t.Fatal("PCI package and controller declared compatible")
-	}
-}

@@ -6,21 +6,25 @@ package devicecore
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"sync"
 
+	"github.com/nvidia-dev/vmctl/internal/devicecore/lifecycleclient"
+	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
 	"github.com/nvidia-dev/vmctl/internal/devicefs"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-
-	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
+	"github.com/nvidia-dev/vmctl/internal/lifecyclewire"
 	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 
 type Instance struct {
 	device.Model
+	services   *services
 	peers      *transport.Peers
 	filesystem *devicefs.Filesystem
 }
@@ -28,13 +32,52 @@ type Instance struct {
 // Configuration is private vmd launch data, never the public device API.
 type Configuration struct {
 	transport.Configuration
-	Filesystem string               `json:"filesystem,omitempty"`
-	Interface  *device.PCIInterface `json:"interface,omitempty"`
+	Lifecycle  *lifecyclewire.Configuration `json:"lifecycle,omitempty"`
+	Filesystem string                       `json:"filesystem,omitempty"`
+	Interface  *device.PCIInterface         `json:"interface,omitempty"`
 }
 
-type services struct{ filesystem *devicefs.Filesystem }
+type services struct {
+	filesystem *devicefs.Filesystem
+	lifecycle  *lifecyclewire.Configuration
+	ctx        context.Context
+	cancel     context.CancelFunc
+	mu         sync.Mutex
+	clients    []device.LifecycleServices
+}
 
-func (s services) FS() (device.FileSystem, error) {
+func (s *services) Lifecycle(ctx context.Context) (device.LifecycleServices, error) {
+	if s.lifecycle == nil {
+		return devicefs.Unavailable{}.Lifecycle(ctx)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(s.ctx, cancel)
+	defer stop()
+	c, err := lifecycleclient.Open(ctx, *s.lifecycle)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ctx.Err() != nil {
+		return nil, errors.Join(s.ctx.Err(), c.Close())
+	}
+	s.clients = append(s.clients, c)
+	return c, nil
+}
+func (s *services) close() error {
+	s.cancel()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var result error
+	for _, c := range s.clients {
+		result = errors.Join(result, c.Close())
+	}
+	return result
+}
+
+func (s *services) FS() (device.FileSystem, error) {
 	if s.filesystem == nil {
 		return devicefs.Unavailable{}.FS()
 	}
@@ -74,24 +117,30 @@ func OpenDeclared(path string, factory func(string, device.Peers, device.VMD, *d
 	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
 		return nil, errors.Join(errors.New("trailing device launch configuration"), err)
 	}
+	if config.Lifecycle != nil {
+		if err := config.Lifecycle.Validate(config.Port); err != nil {
+			return nil, err
+		}
+	}
 	peers, err := transport.OpenPeers(config.Configuration)
 	if err != nil {
 		return nil, err
 	}
 	var filesystem *devicefs.Filesystem
-	vmd := services{}
+	serviceCtx, cancel := context.WithCancel(context.Background())
+	vmd := &services{lifecycle: config.Lifecycle, ctx: serviceCtx, cancel: cancel}
 	if config.Filesystem != "" {
 		filesystem, err = devicefs.Open(config.Filesystem)
 		if err != nil {
-			return nil, errors.Join(err, peers.Close())
+			return nil, errors.Join(err, vmd.close(), peers.Close())
 		}
 		vmd.filesystem = filesystem
 	}
 	closeServices := func() error {
 		if filesystem != nil {
-			return errors.Join(filesystem.Close(), peers.Close())
+			return errors.Join(vmd.close(), filesystem.Close(), peers.Close())
 		}
-		return peers.Close()
+		return errors.Join(vmd.close(), peers.Close())
 	}
 	model, err := factory(config.Port, peers, vmd, config.Interface)
 	if err != nil {
@@ -100,13 +149,16 @@ func OpenDeclared(path string, factory func(string, device.Peers, device.VMD, *d
 	if model == nil {
 		return nil, errors.Join(errors.New("device factory returned no model"), closeServices())
 	}
-	return &Instance{Model: model, peers: peers, filesystem: filesystem}, nil
+	return &Instance{Model: model, services: vmd, peers: peers, filesystem: filesystem}, nil
 }
 
 func (i *Instance) Close() error {
 	var result error
 	if model, ok := i.Model.(interface{ Close() error }); ok {
-		result = model.Close()
+		result = errors.Join(result, model.Close())
+	}
+	if i.services != nil {
+		result = errors.Join(result, i.services.close())
 	}
 	if i.filesystem != nil {
 		result = errors.Join(result, i.filesystem.Close())

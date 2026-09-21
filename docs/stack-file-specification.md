@@ -326,12 +326,11 @@ access. The optional maps default to empty. Device image, source, and
 binding changes require teardown and recreation; no new field is recognized by
 older stack formats. Format 0.5 retains the other 0.4 rules.
 
-Logical controllers use the same `devices` declarations with a local `build`
-source. A binding may add optional `lifecycle: [observe, ensure_on]`; each grant
-is independent, omission grants neither, and unknown or duplicate grants are
-invalid. `observe` permits observing the bound VM. `ensure_on` permits starting
-it without restarting or unpausing an already powered-on VM. Logical controller
-ports add no PCI function and consume no PCI slot. See the
+A native device binding may add optional `lifecycle: [observe, ensure_on]`;
+each grant is independent, omission grants neither, and unknown or duplicate
+grants are invalid. `observe` permits observing the bound VM. `ensure_on`
+permits starting it without restarting or unpausing an already powered-on VM.
+The existing native attachment lifetime and PCI slot limits apply. See the
 [controller guide](device-lifecycle-design.md) for the complete two-VM example
 and activation/teardown behavior.
 

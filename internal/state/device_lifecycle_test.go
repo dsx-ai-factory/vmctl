@@ -5,17 +5,18 @@ package state
 
 import (
 	"errors"
+	"testing"
+
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
 	"github.com/nvidia-dev/vmctl/pkg/device"
-	"testing"
 )
 
 func controllerStore(t *testing.T) (*Store, domain.VirtualDevice) {
 	t.Helper()
 	s := MustNew(t.TempDir())
 	t.Cleanup(func() { closeTestResource(t, s) })
-	d := domain.VirtualDevice{ID: "controller", Name: "board/power", Stack: "board", Library: "/controller", Descriptor: domain.DeviceDescriptor{ABI: 2, Name: "power", Controller: true, Ports: map[string]device.PCIInterface{"host": {}, "chip": {}}}, Ports: []domain.DevicePort{{Name: "host", BindingID: "host-binding"}, {Name: "chip", BindingID: "chip-binding"}}}
+	d := domain.VirtualDevice{ID: "controller", Name: "board/power", Stack: "board", Library: "/controller", Descriptor: domain.DeviceDescriptor{ABI: 2, Name: "power", Ports: map[string]device.PCIInterface{"host": {}, "chip": {}}}, Ports: []domain.DevicePort{{Name: "host", BindingID: "host-binding"}, {Name: "chip", BindingID: "chip-binding"}}}
 	if err := s.AddDevice(t.Context(), d); err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +30,7 @@ func controllerStore(t *testing.T) (*Store, domain.VirtualDevice) {
 			t.Fatal(err)
 		}
 	}
-	if err := s.SetStackControllers(t.Context(), d.Stack, true); err != nil {
+	if err := s.SetStackDeviceLifecycle(t.Context(), d.Stack, true); err != nil {
 		t.Fatal(err)
 	}
 	devices, err := s.ListDevices(t.Context())
@@ -41,28 +42,28 @@ func controllerStore(t *testing.T) (*Store, domain.VirtualDevice) {
 
 func TestControllerGrantsPersistAndRevoke(t *testing.T) {
 	s, d := controllerStore(t)
-	p, err := s.ControllerPort(t.Context(), d.ID, d.ControllerEpoch, "chip", "ensure_on")
+	p, err := s.DeviceLifecyclePort(t.Context(), d.ID, d.LifecycleEpoch, "chip", "ensure_on")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if p.MachineID != "chip" || p.BindingID != "chip-binding" {
 		t.Fatalf("port=%+v", p)
 	}
-	_, err = s.ControllerPort(t.Context(), d.ID, d.ControllerEpoch, "host", "ensure_on")
-	want := "controller attachment authority is unavailable\n  device ID: controller\n  port: host\n  capability: ensure_on"
+	_, err = s.DeviceLifecyclePort(t.Context(), d.ID, d.LifecycleEpoch, "host", "ensure_on")
+	want := "device lifecycle attachment authority is unavailable\n  device ID: controller\n  port: host\n  capability: ensure_on"
 	if err == nil || err.Error() != want {
 		t.Fatalf("error=%v", err)
 	}
-	if err := s.SetStackControllers(t.Context(), d.Stack, false); err != nil {
+	if err := s.SetStackDeviceLifecycle(t.Context(), d.Stack, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ControllerPort(t.Context(), d.ID, d.ControllerEpoch, "chip", "ensure_on"); err == nil {
+	if _, err := s.DeviceLifecyclePort(t.Context(), d.ID, d.LifecycleEpoch, "chip", "ensure_on"); err == nil {
 		t.Fatal("revoked worker retained authority")
 	}
-	if err := s.SetStackControllers(t.Context(), d.Stack, true); err != nil {
+	if err := s.SetStackDeviceLifecycle(t.Context(), d.Stack, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ControllerPort(t.Context(), d.ID, d.ControllerEpoch, "chip", "ensure_on"); err == nil {
+	if _, err := s.DeviceLifecyclePort(t.Context(), d.ID, d.LifecycleEpoch, "chip", "ensure_on"); err == nil {
 		t.Fatal("old epoch regained authority")
 	}
 }
@@ -107,14 +108,14 @@ func TestControllerLifecycleOrderingAndStoppedRace(t *testing.T) {
 func TestControllerPowerReplayAndInterruptedRecovery(t *testing.T) {
 	s, d := controllerStore(t)
 	for _, id := range []string{"completed", "interrupted"} {
-		if err := s.AcceptDevicePower(t.Context(), d.ID, "chip-binding", id); err != nil {
+		if _, err := s.AcceptDevicePower(t.Context(), d.ID, "chip-binding", id); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if err := s.FinishDevicePower(t.Context(), d.ID, "chip-binding", "completed", nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AcceptDevicePower(t.Context(), d.ID, "chip-binding", "completed"); err != nil {
+	if _, err := s.AcceptDevicePower(t.Context(), d.ID, "chip-binding", "completed"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.FailInterruptedDevicePower(t.Context(), d.ID); err != nil {
@@ -160,14 +161,5 @@ func TestControllerRecoverySnapshotDoesNotInventStartup(t *testing.T) {
 	}
 	if next.Kind != device.LifecycleStarted {
 		t.Fatalf("next=%+v", next)
-	}
-}
-
-func TestControllerCannotBePairedAcrossCatalogs(t *testing.T) {
-	s, d := controllerStore(t)
-	p := d.Ports[0]
-	err := s.SetDevicePeer(t.Context(), d.ID, p.Name, "", "offer", p.Policy, p.Policy)
-	if err == nil || err.Error() != "logical controllers require local attachments" {
-		t.Fatalf("pairing error=%v", err)
 	}
 }

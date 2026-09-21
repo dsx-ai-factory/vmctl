@@ -244,9 +244,6 @@ func TestInvalidDeviceImageDeclarations(t *testing.T) {
 
 func TestControllerLifecycleGrantsRoundTrip(t *testing.T) {
 	path, data := deviceStack(t)
-	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "simple", "device.json"), []byte(`{"abi":2,"name":"power","controller":true,"ports":{"left":{},"right":{}}}`), 0600); err != nil {
-		t.Fatal(err)
-	}
 	data = []byte(strings.ReplaceAll(string(data), "port: left", "port: left\n        lifecycle: [observe]"))
 	c, err := decode(path, data)
 	if err != nil {

@@ -336,7 +336,7 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 		}
 		resolvedMachine := plan.request.Machines[name]
 		board := strings.Split(spec.MachineType, ",")[0]
-		if hasNativeDevice(vm.Devices, devices) && !((spec.Arch == "x86_64" && (board == "" || board == "q35")) || (spec.Arch == "aarch64" && (board == "" || board == "virt"))) {
+		if len(vm.Devices) != 0 && !((spec.Arch == "x86_64" && (board == "" || board == "q35")) || (spec.Arch == "aarch64" && (board == "" || board == "virt"))) {
 			return plan, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "native PCI devices require x86_64 q35 or aarch64 virt guests"}
 		}
 		for _, binding := range vmstack.SortedKeys(vm.Devices) {
@@ -642,13 +642,4 @@ func (s stackApplication) prepareDevices(ctx context.Context, config vmstack.Con
 		}
 	}
 	return result, nil
-}
-
-func hasNativeDevice(bindings map[string]vmstack.VMDeviceConfig, devices map[string]domain.VirtualDevice) bool {
-	for _, binding := range bindings {
-		if !devices[binding.Source].Descriptor.Controller {
-			return true
-		}
-	}
-	return false
 }

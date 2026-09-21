@@ -3,7 +3,7 @@
 
 -- +goose Up
 ALTER TABLE machine_device_bindings ADD COLUMN lifecycle TEXT NOT NULL DEFAULT '[]';
-ALTER TABLE virtual_devices ADD COLUMN controller_epoch TEXT NOT NULL DEFAULT '';
+ALTER TABLE virtual_devices ADD COLUMN lifecycle_epoch TEXT NOT NULL DEFAULT '';
 CREATE TABLE device_lifecycle_events (
     revision INTEGER PRIMARY KEY AUTOINCREMENT,
     machine_id TEXT NOT NULL REFERENCES machines(id) ON DELETE CASCADE,
@@ -26,5 +26,5 @@ CREATE TABLE device_power_requests (
 -- +goose Down
 DROP TABLE device_power_requests;
 DROP TABLE device_lifecycle_events;
-ALTER TABLE virtual_devices DROP COLUMN controller_epoch;
+ALTER TABLE virtual_devices DROP COLUMN lifecycle_epoch;
 ALTER TABLE machine_device_bindings DROP COLUMN lifecycle;

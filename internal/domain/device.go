@@ -16,7 +16,6 @@ import (
 const MaximumNativeDeviceAttachments = 13
 
 type DeviceDescriptor struct {
-	Controller bool                           `json:"controller,omitempty"`
 	Filesystem bool                           `json:"filesystem,omitempty"`
 	ABI        int                            `json:"abi"`
 	Name       string                         `json:"name"`
@@ -27,17 +26,17 @@ type DeviceDescriptor struct {
 func (d DeviceDescriptor) PortNames() []string { return slices.Sorted(maps.Keys(d.Ports)) }
 
 type VirtualDevice struct {
-	ControllerEpoch string           `json:"controller_epoch,omitempty"`
-	Phase           string           `json:"phase"`
-	ID              string           `json:"id"`
-	Name            string           `json:"name"`
-	Stack           string           `json:"stack"`
-	Build           string           `json:"build"`
-	Image           string           `json:"image,omitempty"`
-	ImageDigest     string           `json:"image_digest,omitempty"`
-	Library         string           `json:"library"`
-	Descriptor      DeviceDescriptor `json:"descriptor"`
-	Ports           []DevicePort     `json:"ports"`
+	LifecycleEpoch string           `json:"-"`
+	Phase          string           `json:"phase"`
+	ID             string           `json:"id"`
+	Name           string           `json:"name"`
+	Stack          string           `json:"stack"`
+	Build          string           `json:"build"`
+	Image          string           `json:"image,omitempty"`
+	ImageDigest    string           `json:"image_digest,omitempty"`
+	Library        string           `json:"library"`
+	Descriptor     DeviceDescriptor `json:"descriptor"`
+	Ports          []DevicePort     `json:"ports"`
 }
 
 type DevicePort struct {

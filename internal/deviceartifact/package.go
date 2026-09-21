@@ -16,7 +16,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -105,12 +104,6 @@ func ValidateDescriptor(d domain.DeviceDescriptor) error {
 		if !ValidName(port) {
 			return Invalid("device manifest requires ABI 2 and two or three named PCI ports", nil)
 		}
-		if d.Controller {
-			if !reflect.DeepEqual(d.Ports[port], device.PCIInterface{}) || d.Filesystem {
-				return Invalid("controller ports require logical interfaces without PCI or filesystem declarations", nil)
-			}
-			continue
-		}
 		if err := ValidatePCIInterface(d.Ports[port]); err != nil {
 			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device port interface is invalid", Fields: []diagnostic.Field{{Label: "port", Value: port}}, Cause: err}
 		}
@@ -143,9 +136,6 @@ func ValidatePCIInterface(p device.PCIInterface) error {
 }
 
 func (m Metadata) Validate() error {
-	if m.Device.Controller {
-		return Invalid("controller packages are not supported; use a local build source", nil)
-	}
 	if m.Schema != Schema {
 		return Invalid("device package schema is unsupported", nil)
 	}
@@ -273,7 +263,7 @@ func CheckHost(m Metadata, os, architecture string) error {
 
 func CompatibleRelease(a, b Metadata) bool {
 	// Platform-specific libc and library digests may differ across variants.
-	return a.Name == b.Name && a.Version == b.Version && a.Runtime.Frontend == b.Runtime.Frontend && a.Runtime.NativeABI == b.Runtime.NativeABI && slices.Equal(a.Runtime.QEMU, b.Runtime.QEMU) && slices.Equal(a.GuestArchitectures, b.GuestArchitectures) && slices.Equal(a.GuestMachines, b.GuestMachines) && a.Device.Controller == b.Device.Controller && a.Device.ABI == b.Device.ABI && a.Device.Name == b.Device.Name && a.Device.Filesystem == b.Device.Filesystem && maps.EqualFunc(a.Device.Ports, b.Device.Ports, func(a, b device.PCIInterface) bool {
+	return a.Name == b.Name && a.Version == b.Version && a.Runtime.Frontend == b.Runtime.Frontend && a.Runtime.NativeABI == b.Runtime.NativeABI && slices.Equal(a.Runtime.QEMU, b.Runtime.QEMU) && slices.Equal(a.GuestArchitectures, b.GuestArchitectures) && slices.Equal(a.GuestMachines, b.GuestMachines) && a.Device.ABI == b.Device.ABI && a.Device.Name == b.Device.Name && a.Device.Filesystem == b.Device.Filesystem && maps.EqualFunc(a.Device.Ports, b.Device.Ports, func(a, b device.PCIInterface) bool {
 		return a.PCI == b.PCI && slices.Equal(a.BARs, b.BARs) && a.DMA == b.DMA && a.NoINTx == b.NoINTx && a.MSIXVectors == b.MSIXVectors && a.DeferredReady == b.DeferredReady && sameSRIOV(a.SRIOV, b.SRIOV) && a.PCIVendorBytes == b.PCIVendorBytes && a.PCIVPDBytes == b.PCIVPDBytes
 	})
 }

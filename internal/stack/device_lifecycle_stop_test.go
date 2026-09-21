@@ -5,9 +5,10 @@ package stack
 import (
 	"context"
 	"fmt"
+	"testing"
+
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/state"
-	"testing"
 )
 
 type controllerFenceRuntime struct{ recordingRuntime }
@@ -18,7 +19,7 @@ func (r *controllerFenceRuntime) StopMachine(ctx context.Context, id string) (do
 		return domain.Machine{}, err
 	}
 	for _, d := range devices {
-		if d.ControllerEpoch != "" {
+		if d.LifecycleEpoch != "" {
 			return domain.Machine{}, fmt.Errorf("controller still has authority when stopping %s", id)
 		}
 	}
@@ -31,13 +32,13 @@ func TestStackStopRevokesControllersBeforeStoppingMachines(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if err := store.AddDevice(t.Context(), domain.VirtualDevice{ID: "power", Name: "board/power", Stack: "board", Descriptor: domain.DeviceDescriptor{Controller: true}}); err != nil {
+	if err := store.AddDevice(t.Context(), domain.VirtualDevice{ID: "power", Name: "board/power", Stack: "board", Descriptor: domain.DeviceDescriptor{}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Add(t.Context(), domain.Machine{ID: "host", Name: "host", Stack: "board", State: domain.MachineRunning}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SetStackControllers(t.Context(), "board", true); err != nil {
+	if err := store.SetStackDeviceLifecycle(t.Context(), "board", true); err != nil {
 		t.Fatal(err)
 	}
 	runtime := &controllerFenceRuntime{recordingRuntime{store: store}}

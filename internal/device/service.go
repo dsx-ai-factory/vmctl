@@ -89,9 +89,6 @@ func (s Service) Ensure(ctx context.Context, stack, name, source string) (_ doma
 		return empty, unavailable("device artifact directory cannot be created", err)
 	}
 	d := domain.VirtualDevice{ID: id, Name: stack + "/" + name, Stack: stack, Build: source, Library: filepath.Join(directory, "device.so"), Descriptor: descriptor}
-	if descriptor.Controller {
-		d.Library = filepath.Join(directory, "controller")
-	}
 	if s.Build == nil {
 		return empty, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "native device compiler is unavailable"}
 	}
@@ -116,22 +113,11 @@ func preparePorts(d *domain.VirtualDevice) error {
 	}
 	configs := make([]transport.Config, len(d.Descriptor.Ports))
 	for i, port := range d.Descriptor.PortNames() {
-		if d.Descriptor.Controller {
-			id, err := identifier.New()
-			if err != nil {
-				return unavailable("controller attachment identity could not be created", err)
-			}
-			d.Ports = append(d.Ports, domain.DevicePort{Name: port, BindingID: id, Policy: transport.Config{Version: 1, BindingID: id, Port: port}})
-			continue
-		}
 		config, err := identity(port)
 		if err != nil {
 			return err
 		}
 		configs[i] = config
-	}
-	if d.Descriptor.Controller {
-		return nil
 	}
 	for i := range configs {
 		if len(configs) == 2 {

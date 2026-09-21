@@ -4,6 +4,7 @@
 package device
 
 import (
+	"context"
 	"io"
 	"io/fs"
 )
@@ -17,6 +18,12 @@ type VMD interface {
 	// access fails with fs.ErrPermission. Local attachments share the logical
 	// device's namespace; different devices and catalogs have separate storage.
 	FS() (FileSystem, error)
+
+	// Lifecycle obtains the capabilities explicitly granted to this device's
+	// locally attached ports. Call from an OnAttach worker, never a PCI callback:
+	// connecting may wait for stack activation. Close the session on worker exit.
+	// The owning native attachment bounds the session's lifetime.
+	Lifecycle(context.Context) (LifecycleServices, error)
 }
 
 // FileSystem is the permitted device filesystem API. Names follow fs.ValidPath:

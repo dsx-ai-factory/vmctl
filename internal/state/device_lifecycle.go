@@ -16,9 +16,9 @@ import (
 	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 
-// SetStackControllers is called while the stack operation claim is held.
+// SetStackDeviceLifecycle is called while the stack operation claim is held.
 // Revocation is durable before stack stop or teardown touches a machine.
-func (s *Store) SetStackControllers(ctx context.Context, stack string, enabled bool) error {
+func (s *Store) SetStackDeviceLifecycle(ctx context.Context, stack string, enabled bool) error {
 	epoch := ""
 	if enabled {
 		var err error
@@ -27,18 +27,18 @@ func (s *Store) SetStackControllers(ctx context.Context, stack string, enabled b
 			return err
 		}
 	}
-	return s.write(ctx, "set stack controller authority", func(r *sql.Conn) error {
+	return s.write(ctx, "set stack device lifecycle authority", func(r *sql.Conn) error {
 		if enabled {
 			if err := rejectStackTeardown(ctx, r, stack); err != nil {
 				return err
 			}
 		}
-		_, err := r.ExecContext(ctx, `UPDATE virtual_devices SET controller_epoch=? WHERE stack=? AND json_extract(descriptor,'$.controller')=1`, epoch, stack)
+		_, err := r.ExecContext(ctx, `UPDATE virtual_devices SET lifecycle_epoch=CASE WHEN ?='' THEN '' WHEN lifecycle_epoch='' THEN ? ELSE lifecycle_epoch END WHERE stack=?`, epoch, epoch, stack)
 		return err
 	})
 }
 
-func (s *Store) ControllerPort(ctx context.Context, id, epoch, port, grant string) (domain.DevicePort, error) {
+func (s *Store) DeviceLifecyclePort(ctx context.Context, id, epoch, port, grant string) (domain.DevicePort, error) {
 	devices, err := s.ListDevices(ctx)
 	if err != nil {
 		return domain.DevicePort{}, err
@@ -47,7 +47,7 @@ func (s *Store) ControllerPort(ctx context.Context, id, epoch, port, grant strin
 		if d.ID != id {
 			continue
 		}
-		if d.Phase != "ready" || !d.Descriptor.Controller || epoch == "" || epoch != d.ControllerEpoch {
+		if d.Phase != "ready" || epoch == "" || epoch != d.LifecycleEpoch {
 			break
 		}
 		if err := s.CheckStackActive(ctx, d.Stack); err != nil {
@@ -55,7 +55,7 @@ func (s *Store) ControllerPort(ctx context.Context, id, epoch, port, grant strin
 		}
 		for _, p := range d.Ports {
 			if p.MachineID == "" {
-				return domain.DevicePort{}, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "controller attachment was removed"}
+				return domain.DevicePort{}, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "device lifecycle attachment was removed"}
 			}
 		}
 		for _, p := range d.Ports {
@@ -64,7 +64,7 @@ func (s *Store) ControllerPort(ctx context.Context, id, epoch, port, grant strin
 			}
 		}
 	}
-	return domain.DevicePort{}, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "controller attachment authority is unavailable", Fields: []diagnostic.Field{{Label: "device ID", Value: id}, {Label: "port", Value: port}, {Label: "capability", Value: grant}}}
+	return domain.DevicePort{}, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "device lifecycle attachment authority is unavailable", Fields: []diagnostic.Field{{Label: "device ID", Value: id}, {Label: "port", Value: port}, {Label: "capability", Value: grant}}}
 }
 
 func (s *Store) RecordDeviceLifecycle(ctx context.Context, machine, generation, key string, kind device.LifecycleKind, power device.MachinePowerState) error {
@@ -112,11 +112,11 @@ func (s *Store) RecordDeviceStopped(ctx context.Context, machine string, revisio
 	})
 }
 
-// FailInterruptedDevicePower gives accepted work from a previous worker a
-// terminal result. The supervisor calls this after the previous worker exits.
+// FailInterruptedDevicePower gives accepted work from a previous service a
+// terminal result. The broker calls this after the previous service exits.
 func (s *Store) FailInterruptedDevicePower(ctx context.Context, id string) error {
-	return s.write(ctx, "finish interrupted controller operations", func(r *sql.Conn) error {
-		_, err := r.ExecContext(ctx, `UPDATE device_power_requests SET status='failed',failure='controller stopped before power operation completed' WHERE device_id=? AND status='accepted'`, id)
+	return s.write(ctx, "finish interrupted device power operations", func(r *sql.Conn) error {
+		_, err := r.ExecContext(ctx, `UPDATE device_power_requests SET status='failed',failure='device lifecycle service stopped before power operation completed' WHERE device_id=? AND status='accepted'`, id)
 		return err
 	})
 }
@@ -138,15 +138,28 @@ func (s *Store) DeviceLifecycle(ctx context.Context, machine string, after uint6
 	})
 }
 
-func (s *Store) AcceptDevicePower(ctx context.Context, id, binding, request string) error {
+// AcceptDevicePower returns true only for the session that creates the request.
+// Replays share its durable outcome and must not launch or cancel another worker.
+func (s *Store) AcceptDevicePower(ctx context.Context, id, binding, request string) (bool, error) {
 	if request == "" || len(request) > 512 {
-		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "controller power request identity is invalid"}
+		return false, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device power request identity is invalid"}
 	}
-	return s.write(ctx, "accept controller power operation", func(r *sql.Conn) error {
-		_, err := r.ExecContext(ctx, `INSERT INTO device_power_requests(device_id,binding_id,request_id,status) VALUES(?,?,?,'accepted') ON CONFLICT DO NOTHING`, id, binding, request)
-		return err
+	var created bool
+	err := s.write(ctx, "accept device power operation", func(r *sql.Conn) error {
+		result, err := r.ExecContext(ctx, `INSERT INTO device_power_requests(device_id,binding_id,request_id,status) VALUES(?,?,?,'accepted') ON CONFLICT DO NOTHING`, id, binding, request)
+		if err != nil {
+			return err
+		}
+		rows, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		created = rows == 1
+		return nil
 	})
+	return created && err == nil, err
 }
+
 func (s *Store) DevicePowerResult(ctx context.Context, id, binding, request string) (bool, error) {
 	type result struct{ status, failure string }
 	r, err := readStore(ctx, s, func(r sqlRunner) (result, error) {
@@ -158,7 +171,7 @@ func (s *Store) DevicePowerResult(ctx context.Context, id, binding, request stri
 		return false, err
 	}
 	if r.status == "failed" {
-		return false, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "controller power operation failed", Fields: []diagnostic.Field{{Label: "failure", Value: r.failure}}}
+		return false, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "device power operation failed", Fields: []diagnostic.Field{{Label: "failure", Value: r.failure}}}
 	}
 	return r.status == "succeeded", nil
 }
@@ -167,7 +180,7 @@ func (s *Store) FinishDevicePower(ctx context.Context, id, binding, request stri
 	if failure != nil {
 		status, detail = "failed", failure.Error()
 	}
-	return s.write(ctx, "finish controller power operation", func(r *sql.Conn) error {
+	return s.write(ctx, "finish device power operation", func(r *sql.Conn) error {
 		_, err := r.ExecContext(ctx, `UPDATE device_power_requests SET status=?,failure=? WHERE device_id=? AND binding_id=? AND request_id=? AND status='accepted'`, status, detail, id, binding, request)
 		return err
 	})

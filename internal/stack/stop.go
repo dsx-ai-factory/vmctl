@@ -63,7 +63,7 @@ func (s StackService) Stop(ctx context.Context, config Config, selected []string
 	if s.Runtime == nil {
 		return Result{}, invalidStackOperation("stack runtime is unavailable")
 	}
-	if err := s.Store.SetStackControllers(ctx, config.Name, false); err != nil {
+	if err := s.Store.SetStackDeviceLifecycle(ctx, config.Name, false); err != nil {
 		return Result{}, err
 	}
 	result := Result{}

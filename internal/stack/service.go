@@ -39,7 +39,7 @@ type Store interface {
 	ListDevices(context.Context) ([]domain.VirtualDevice, error)
 	ClaimStackOperation(context.Context, string) (func() error, error)
 	CheckStackActive(context.Context, string) error
-	SetStackControllers(context.Context, string, bool) error
+	SetStackDeviceLifecycle(context.Context, string, bool) error
 	StackTeardown(context.Context, string) (domain.StackTeardown, error)
 	ListStackTeardowns(context.Context) ([]domain.StackTeardown, error)
 	BeginStackTeardown(context.Context, domain.StackTeardown) error

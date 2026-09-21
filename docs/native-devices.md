@@ -19,10 +19,10 @@ The minimal [simple device](../devices/simple) broadcasts an interrupt to its
 peers and acknowledges received interrupts through BAR0. The core integration
 suite uses it to exercise native PCI, pairing and interrupt acknowledgement.
 
-For a device whose lifetime must span guest shutdowns, use the
-[logical controller SDK](device-lifecycle-design.md). A controller can observe
-host power/reset and ensure an attached chip VM is on without adding PCI
-functions or changing the existing native callback ABI.
+Native device workers can use [scoped lifecycle services](device-lifecycle-design.md)
+through `VMD` to observe host power/reset and ensure an attached chip VM is on.
+The policy runs for the lifetime of its native attachment. Blocking lifecycle
+calls belong in an `OnAttach` worker that is canceled and joined by `OnClose`.
 
 ## Stack declaration
 

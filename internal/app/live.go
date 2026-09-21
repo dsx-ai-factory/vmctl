@@ -20,7 +20,7 @@ import (
 	toolsystemd "github.com/nvidia-dev/vmctl/internal/clients/systemd"
 	toolwireguard "github.com/nvidia-dev/vmctl/internal/clients/wireguard"
 	"github.com/nvidia-dev/vmctl/internal/device"
-	"github.com/nvidia-dev/vmctl/internal/devicecontroller"
+	"github.com/nvidia-dev/vmctl/internal/devicelifecycle"
 	"github.com/nvidia-dev/vmctl/internal/devicepackage"
 	"github.com/nvidia-dev/vmctl/internal/disk"
 	"github.com/nvidia-dev/vmctl/internal/host"
@@ -53,16 +53,16 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 	}
 	qemu := qemubackend.New(defaultQEMURuntimeDir(), config)
 	stores := state.NewSharedStores()
-	controllers := &devicecontroller.Service{Open: func(directory string, config vmdconfig.VMDConfig) (*state.Store, func() error, error) {
+	deviceLifecycle := &devicelifecycle.Service{Open: func(directory string, config vmdconfig.VMDConfig) (*state.Store, func() error, error) {
 		if err := validateStartupState(directory); err != nil {
 			return nil, nil, err
 		}
 		return stores.Open(directory, config)
 	}}
 	if client, ok := qemu.Client.(*toolqemu.Live); ok {
-		client.ObserveBeforeStart = controllers.BeforeStart
+		client.ObserveBeforeStart = deviceLifecycle.BeforeStart
 	}
-	controllers.Ensure = func(ctx context.Context, store *state.Store, target string, authorize func(context.Context) error, config vmdconfig.VMDConfig) error {
+	deviceLifecycle.Ensure = func(ctx context.Context, store *state.Store, target string, authorize func(context.Context) error, config vmdconfig.VMDConfig) error {
 		networks := network.NewRuntimeServices(store, config)
 		resources := lifecycle.NewMachineService(store, nil, qemu, networks.Attachments, config)
 		packages, err := devicepackage.New(store)
@@ -213,13 +213,13 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 			server.SetStorePool(stores)
 			server.SetPowerReconcileRequester(background.RequestMachine)
 			server.SetLogFile(os.Stderr)
-			controllers.Registry = server.Registry
+			deviceLifecycle.Registry = server.Registry
 			server.Ready = toolsystemd.NotifyReady
 			server.Background = func(ctx context.Context) error {
-				if err := controllers.Prepare(ctx); err != nil {
+				if err := deviceLifecycle.Prepare(ctx); err != nil {
 					return err
 				}
-				return runDaemonBackgroundServices(ctx, background.Run, monitor.Run, controllers.Run)
+				return runDaemonBackgroundServices(ctx, background.Run, monitor.Run, deviceLifecycle.Run)
 			}
 			mediaStartup := reconcile.StartupService{
 				PerDirectoryTimeout: scope.VMDConfig.StartupReconciliationTimeout,

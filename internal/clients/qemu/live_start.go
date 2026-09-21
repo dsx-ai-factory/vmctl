@@ -120,6 +120,9 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 			}
 		}
 	}()
+	for i := range request.Devices {
+		request.Devices[i].Generation = runtime.Generation
+	}
 	if err := writeDeviceConfigurations(directory, directoryPath, request.Devices); err != nil {
 		return Runtime{}, err
 	}

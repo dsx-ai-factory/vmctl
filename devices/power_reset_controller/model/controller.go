@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package model implements a directed host-to-chip power policy. The caller
-// runs it outside either guest's QEMU lifetime and supplies scoped capabilities.
+// runs it in the host native attachment's worker with scoped VMD capabilities.
 package model
 
 import (

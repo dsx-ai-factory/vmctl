@@ -5,10 +5,9 @@ SPDX-License-Identifier: Apache-2.0
 
 # Device lifecycle capability and controller integration
 
-Status: implemented for locally built logical devices. The author approved the
-stack shape below. Native PCI devices keep ABI 2 and their existing in-process
-callbacks. Lifecycle capabilities are supplied by the separate
-`pkg/device/controller` worker SDK.
+Status: implemented through the existing native device runtime and `VMD`.
+The author approved the stack shape below. Native devices retain ABI 2 and
+their existing attachment lifetime; no standalone device executable is needed.
 
 ## Initial policy
 
@@ -49,10 +48,18 @@ lifecycle boundary must reject stale authority before starting a VM.
 
 ## Runtime integration
 
-The daemon supervises one controller executable per active logical device,
-independently of either guest. It passes scoped capabilities over an inherited
-Unix socket. Controller code runs as trusted device code under the daemon's
-user; the capability API is not an operating-system sandbox.
+`power_reset_controller` is an ordinary native device. Its host attachment
+starts a background policy worker in `OnAttach` and cancels/joins it in
+`OnClose`. The chip attachment supplies the ordinary second PCI endpoint and
+does not start another policy worker. Both endpoints use the existing native
+build and packaging format.
+
+Workers obtain scoped capabilities through `VMD.Lifecycle(ctx)`. Private launch
+data selects an owner-only Unix socket for that device; the device model sees
+only handles for its declared ports. The daemon serves requests and validates
+the calling native attachment's runtime generation before power mutation.
+Closing the attachment's connection cancels its queued operations. Native code
+is trusted and is not an operating-system sandbox.
 
 Authorized observation uses a dedicated QMP connection. On a new QEMU runtime,
 observation connects while guest CPUs are paused, before execution begins.
@@ -61,24 +68,31 @@ Guest boot IDs and peer connection changes are not reset inputs. An unexpected
 QMP disconnection terminates observation rather than inventing a transition.
 Normal process exits are reconciled through the existing runtime machinery.
 
-The state database persists grants, event revisions, activation authority, and
+The state database persists grants, event revisions, lifecycle authority, and
 power-operation outcomes. Duplicate request IDs return the original outcome.
-An interrupted accepted request receives a terminal failure on worker recovery;
-a new activation separately reconciles the current host state. Failures stop
-the worker and appear in daemon logs. Run `vm stack up` to reactivate it.
+Interrupted requests receive a terminal failure. A new host attachment starts a
+new policy activation and reconciles the current host state once.
 
 Ensure-on uses the existing machine operation claim, checks for conflicting BMC
-operations, and revalidates its attachment authority at the mutation boundary.
-Stack stop/down revoke controller authority under the stack claim before
-stopping machines. Even stopping a selected subset disables the stack's
-controllers until the next stack up. Removing an attachment also revokes the
-worker's capabilities. Individual machine shutdown leaves the controller
-active, so a subsequent host power-on or system reset can power the chip on.
+operations, and revalidates both the source generation and target authority at
+the mutation boundary. Stack stop/down revoke lifecycle authority under the
+stack claim before stopping machines. Stopping a selected subset also revokes
+the stack's lifecycle sessions. Restart the host attachment after such a stop
+and run stack up to reactivate the policy. Shutting down only the chip through
+an ordinary machine operation leaves the host policy available for its next
+system reset. Shutting down the host ends its policy worker; starting the host
+creates another attachment and worker.
 
-All controller ports must be bound in the same stack and state catalog.
-Cross-catalog pairing is rejected. Initial support uses local `build` sources.
-Publishing controller executables as OCI device packages is not supported; native PCI OCI packages retain their
-current format. Existing native callbacks do not receive lifecycle capabilities.
+All lifecycle-controlled ports must be bound in the same stack and state
+catalog. The existing peer transport remains available, but cross-catalog peer
+pairing does not confer remote power authority. Native OCI packaging retains
+its existing format; there is no separate controller package kind.
+
+A terminal policy or daemon connection failure is reported once in the host's
+QEMU log. This initial implementation does not independently restart the policy
+worker after a daemon restart or connection failure. Restart the host runtime
+to create a new attachment. These failures are explicit, never synthesized as
+host reset events.
 
 ## Stack shape
 
@@ -111,15 +125,15 @@ only starting the bound machine. Omission grants neither. Unknown grants and
 duplicate grants are rejected. Device code requesting an ungranted
 capability receives a permission diagnostic.
 
-A source manifest declares `"controller": true` and two or three named logical
-ports with empty interfaces. `source` and `port` select that device and endpoint.
-A logical endpoint adds no guest-visible PCI function and consumes no PCI
-attachment slot. The controller can coexist with a separate native PCI device
-attached to the same host and chip VMs.
+The source uses the ordinary ABI 2 native manifest with `host` and `chip` PCI
+ports. Each attachment consumes one native PCI slot. The prototype declares a
+minimal function without interrupts; its BAR reads return zero and writes have
+no effect. Lifecycle calls run in its worker, outside PCI callbacks. The same
+VMD services can also be used by a more complete native device model.
 
 Existing format 0.5 stacks and PCI attachments keep their current behavior.
 Existing stack files need no migration; the database upgrades to schema 44 with
-empty grants and disabled controller authority. Older stack formats retain their
+empty grants and disabled lifecycle authority. Older stack formats retain their
 device-field restrictions.
 
 This provides eventual power coordination, not a readiness gate before host
