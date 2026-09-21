@@ -12,6 +12,7 @@ import (
 	"os"
 	"sync/atomic"
 
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/pkg/device"
 	"github.com/nvidia-dev/vmctl/pkg/device/native"
 )
@@ -19,7 +20,7 @@ import (
 type model struct {
 	value atomic.Uint64
 	stop  chan struct{}
-	done  chan error
+	done  chan struct{}
 }
 
 func (m *model) Read(uint32, uint64, uint32) uint64 { return m.value.Load() }
@@ -31,7 +32,8 @@ func (m *model) Close() error {
 		return nil
 	}
 	close(m.stop)
-	return <-m.done
+	<-m.done
+	return nil
 }
 
 func (m *model) run(files device.FileSystem) (returnErr error) {
@@ -43,7 +45,7 @@ func (m *model) run(files device.FileSystem) (returnErr error) {
 	var data [8]byte
 	n, err := f.ReadAt(data[:], 0)
 	if err != nil && !(n == 0 && errors.Is(err, io.EOF)) {
-		return err
+		return fmt.Errorf("read saved counter: %w", err)
 	}
 	if n != 0 && n != len(data) {
 		return fmt.Errorf("invalid saved counter length: %d", n)
@@ -77,8 +79,19 @@ func setup(s *native.Setup) error {
 		if err != nil {
 			return err
 		}
-		m.stop, m.done = make(chan struct{}), make(chan error, 1)
-		go func() { m.done <- m.run(files) }()
+		m.stop, m.done = make(chan struct{}), make(chan struct{})
+		go func() {
+			defer close(m.done)
+			// This worker entry point owns terminal reporting. Waiting until
+			// OnClose would hide initialization failures for the VM's lifetime.
+			if err := m.run(files); err != nil {
+				log.New(os.Stderr, "", 0).Print(&diagnostic.Error{
+					Code: diagnostic.CodeUnavailable, Summary: "native device worker failed",
+					Fields: []diagnostic.Field{{Label: "device", Value: "filesystem-test"}, {Label: "port", Value: s.Port()}},
+					Cause:  err,
+				})
+			}
+		}()
 		return nil
 	}); err != nil {
 		return err

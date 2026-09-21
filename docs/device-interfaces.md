@@ -91,6 +91,19 @@ initialization and runs cleanup. Metadata generation calls setup and cleanup for
 each port, but never calls `OnAttach`; cleanup must tolerate workers not started.
 No callback may perform unbounded work or block on peers.
 
+`OnAttach` returns synchronous startup errors to the frontend. The device owns
+errors from workers started there: propagate them to the worker's reporting
+boundary and log terminal failures to stderr as soon as they occur, with the
+device name, port, operation, and cause. Then let that worker exit. Do not leave
+an error unread in a channel until `OnClose`, or use `log.Fatal`/`os.Exit` from
+a worker: the library shares QEMU's process. `OnClose` still stops and joins
+workers and returns any unreported cleanup errors; it must not return a worker
+failure that has already been logged.
+
+`OnReady` only controls PCI enumeration. If asynchronous initialization fails,
+report its cause separately while leaving readiness false. Error reporting
+does not itself reset the device, remove its PCI function, or stop the VM.
+
 ## Producer workflow
 
 The [simple device](../devices/simple/main.go) demonstrates the API. Generate

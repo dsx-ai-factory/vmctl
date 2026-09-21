@@ -83,9 +83,12 @@ or DPU replacement command.
 
 Run filesystem operations in a worker. They may block and must not run in BAR,
 reset, or interrupt callbacks. Register an `OnClose` callback that stops and
-joins workers and returns terminal errors. It must tolerate workers not having
-started. Runtime shutdown calls `OnClose` before revoking the filesystem and
-closing remaining file handles. Subsequent operations fail with `fs.ErrClosed`,
+joins workers and returns unreported cleanup errors. Report terminal worker
+failures promptly at the worker's reporting boundary, with device and port
+context; waiting until shutdown can hide a failed initialization indefinitely.
+Do not return already-logged failures again from `OnClose`. Cleanup must tolerate
+workers not having started. Runtime shutdown calls `OnClose` before revoking the
+filesystem and closing remaining file handles. Subsequent operations fail with `fs.ErrClosed`,
 including writes through a previously opened handle. Closing one attachment leaves other
 attachments' capabilities usable.
 

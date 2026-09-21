@@ -359,6 +359,8 @@ func (s *Setup) UseFilesystem() error {
 // OnAttach registers runtime initialization after the complete setup matches
 // its packaged interface. Metadata generation never invokes it. Start workers
 // here without blocking the frontend, and stop/join them in OnClose.
+// Workers must report asynchronous failures when they occur, with device/port
+// context; do not defer reporting until OnClose or report the same error twice.
 func (s *Setup) OnAttach(start func() error) error {
 	if err := s.mutable(); err != nil {
 		return err
