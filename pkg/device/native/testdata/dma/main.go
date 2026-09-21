@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
 
 	"github.com/nvidia-dev/vmctl/pkg/device"
 	"github.com/nvidia-dev/vmctl/pkg/device/native"
@@ -26,17 +27,37 @@ func unavailable(memory device.Memory) error {
 	return nil
 }
 
-func factory(_ string, host device.Host, _ device.Peers, _ device.VMD) (device.Model, error) {
-	memory, err := host.Memory()
+func setup(s *native.Setup) error {
+	if err := s.EnableDMA(); err != nil {
+		return err
+	}
+	memory, err := s.Host().Memory()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if err := unavailable(memory); err != nil {
-		return nil, err
+		return err
 	}
-	m := &model{memory: memory, other: previous}
-	previous = memory
-	return m, nil
+	m := &model{memory: memory}
+	if err := s.OnAttach(func() error {
+		m.other, previous = previous, memory
+		return nil
+	}); err != nil {
+		return err
+	}
+	if err := s.PCI(device.PCIIdentity{VendorID: 0x1234, DeviceID: 0x11f0}); err != nil {
+		return err
+	}
+	if err := s.BAR(4096, func(offset uint64, size uint32) uint64 { return m.Read(0, offset, size) }, func(offset, value uint64, size uint32) { m.Write(0, offset, value, size) }); err != nil {
+		return err
+	}
+	if err := s.INTx(m.IRQ); err != nil {
+		return err
+	}
+	if err := s.OnReset(m.Reset); err != nil {
+		return err
+	}
+	return s.Attach()
 }
 
 func (m *model) Read(_ uint32, offset uint64, _ uint32) uint64 {
@@ -110,8 +131,12 @@ func (m *model) IRQ() bool {
 }
 
 func init() {
-	if err := native.Register(factory); err != nil {
+	if err := native.RegisterSetup("dma-test", []string{"test", "peer"}, setup); err != nil {
 		log.Fatal(err)
 	}
 }
-func main() {}
+func main() {
+	if err := native.WriteDescriptor(os.Stdout); err != nil {
+		log.Fatal(err)
+	}
+}

@@ -8,7 +8,8 @@ SPDX-License-Identifier: Apache-2.0
 A native device declares each port's PCI interface with `native.RegisterSetup`.
 The same declarations generate `device.json` during the producer build and
 create a fresh model for each runtime attachment. `Attach()` validates and
-freezes the layout, then returns control to the frontend.
+freezes the layout, then returns control to the frontend. `RegisterSetup` is the
+only registration entry point; device code supplies callbacks through `Setup`.
 
 ```go
 func init() {
@@ -51,6 +52,8 @@ func main() {
 | `PCI(identity)` | Declare its PCI identity once. |
 | `BAR(size, read, write)` | Add one memory BAR; declaration order determines its index. |
 | `INTx(level)` | Register the optional interrupt-level callback. |
+| `MSIX(vectors, pending)` | Declare MSI-X vectors and their notification callback. |
+| `NoInterrupts()` | Declare a PCI function with neither INTx nor MSI-X. |
 | `EnableDMA()` | Opt this port into `Host().Memory()` guest-memory access. |
 | `UseFilesystem()` | Set the device-level `filesystem: true` manifest declaration. |
 | `OnReset(reset)` | Register the required reset callback. |
@@ -61,8 +64,10 @@ func main() {
 Each port has one to six power-of-two BARs, between 4 KiB and 1 GiB each.
 Handlers receive little-endian values and offsets within their BAR. A nil read
 returns zero; a nil write ignores writes; at least one handler is required.
-Without `INTx`, the callback level remains deasserted. PCI identity and BAR
-geometry must depend only on the port, not on connectivity or mutable state.
+Omitting all interrupt declarations retains an INTx interface with its level
+permanently deasserted. `NoInterrupts` explicitly removes that interface; it is
+mutually exclusive with `INTx` and `MSIX`. PCI identity and BAR geometry must
+depend only on the port, not on connectivity or mutable state.
 Declarations after `Attach`, duplicate reset/cleanup/start handlers, and returning
 without `Attach` are errors. Native C ABI remains version 2.
 
@@ -86,6 +91,19 @@ initialization and runs cleanup. Metadata generation calls setup and cleanup for
 each port, but never calls `OnAttach`; cleanup must tolerate workers not started.
 No callback may perform unbounded work or block on peers.
 
+`OnAttach` returns synchronous startup errors to the frontend. The device owns
+errors from workers started there: propagate them to the worker's reporting
+boundary and log terminal failures to stderr as soon as they occur, with the
+device name, port, operation, and cause. Then let that worker exit. Do not leave
+an error unread in a channel until `OnClose`, or use `log.Fatal`/`os.Exit` from
+a worker: the library shares QEMU's process. `OnClose` still stops and joins
+workers and returns any unreported cleanup errors; it must not return a worker
+failure that has already been logged.
+
+`OnReady` only controls PCI enumeration. If asynchronous initialization fails,
+report its cause separately while leaving readiness false. Error reporting
+does not itself reset the device, remove its PCI function, or stop the VM.
+
 ## Producer workflow
 
 The [simple device](../devices/simple/main.go) demonstrates the API. Generate
@@ -101,9 +119,31 @@ attachments. Consumers of OCI packages need no compiler. Release versions,
 platform support, libc requirements, and tested QEMU versions remain explicit
 [package metadata](device-packages.md).
 
-Rebuild native libraries with this SDK when deploying the updated vmd: private
-launch configuration now includes the expected PCI interface. Stack YAML and
-the public ABI 2 register callbacks are unchanged. Legacy ABI 1 is unsupported.
+## Migrating from direct factories
+
+`native.Register` and `device.Factory` have been removed. Replace the factory
+registration with `native.RegisterSetup(name, ports, setup)`. In the setup callback:
+
+- Construct attachment-local model state using `Port()`, `Host()`, `Peers()`, and
+  `VMD()` as needed.
+- Declare the PCI identity and each BAR, binding model methods to their handlers.
+  Register interrupts and optional capabilities through the corresponding setup
+  methods; finish with `Attach()`.
+- Register reset and cleanup through `OnReset` and `OnClose`. Start workers in
+  `OnAttach`; cleanup must also handle metadata generation and failed setup,
+  where workers may never have started.
+- Use `WriteDescriptor` from the executable's `main` and regenerate `device.json`
+  before rebuilding the shared library. Keep hardware declarations independent
+  of runtime state so generation and attachment produce the same layout.
+
+This is a Go source compatibility break. The native C ABI remains version 2;
+stack YAML and device package metadata formats are unchanged. Newly built
+libraries require the expected PCI interface in their private launch configuration
+and reject mismatches before `OnAttach`. Already compiled libraries contain their
+own SDK code and do not acquire this validation merely by updating vmctl.
+Legacy ABI 1 remains unsupported.
+
+## Optional capabilities
 
 ### MSI-X
 
@@ -117,11 +157,11 @@ while MSI-X is disabled the model keeps its notifications until the next poll.
 
 MSI-X reserves BAR5, so model BARs must fit BAR0 through BAR4. Declaring INTx
 and MSI-X together is an error. The existing INTx default is unchanged for
-setups that do not call `MSIX`.
+setups that call neither `MSIX` nor `NoInterrupts`.
 
 Generated port metadata contains `"no_intx": true` and `"msix_vectors": N`.
-Direct-factory models declare the same fields and implement
-`device.MSIXModel`. Setting only `no_intx` supports devices without interrupts.
+`setup.NoInterrupts()` generates only `"no_intx": true`, without MSI-X vectors,
+for devices without interrupts.
 The optional `VMDeviceMSIXPending` symbol extends native ABI 2 and is required
 only when MSI-X is declared. Packages and frontends using this feature must be
 rebuilt with this SDK. Reset clears the frontend table and pending bits; model
@@ -150,8 +190,7 @@ payload byte 3. Payload accesses after close, beyond the declaration, or with
 unsupported width or alignment do not reach setup handlers. Reset must clear
 any model-owned payload state that should not survive a device reset.
 
-Generated port metadata contains `"pci_vendor_bytes": size`. Direct-factory
-models implement `device.PCIVendorModel` and declare the same size. The optional
+Generated port metadata contains `"pci_vendor_bytes": size`. The optional
 `VMDeviceReadPCIVendor` and `VMDeviceWritePCIVendor` symbols extend ABI 2; the
 frontend loads them only when this capability is declared. Rebuild packages
 and frontends using this feature with the current SDK.
@@ -181,10 +220,9 @@ controls the lifetime of its identity. Each attachment has independent access
 registers, even when several attachments report the same logical identity.
 VPD is declared on PFs; VFs do not inherit it.
 
-Generated port metadata contains `"pci_vpd_bytes": size`. Direct-factory
-models implement `device.PCIVPDModel`. The optional `VMDeviceReadPCIVPD`
-symbol extends ABI 2 and is loaded only when VPD is declared. Packages using
-VPD require a frontend and SDK that support it; older metadata readers reject
+Generated port metadata contains `"pci_vpd_bytes": size`. The optional
+`VMDeviceReadPCIVPD` symbol extends ABI 2 and is loaded only when VPD is declared.
+Packages using VPD require a frontend and SDK that support it; older metadata readers reject
 the unknown declaration. Device packages without VPD retain their existing
 interface. Stack YAML and core storage are unaffected.
 
@@ -198,6 +236,20 @@ Each VF must declare the PF's BAR sizes, MSI-X count, vendor, class and revision
 with the declared VF device ID. The current frontend exposes vendor capabilities
 only on the PF; VFs do not inherit them. Nested SR-IOV and VF deferred readiness
 are not supported. VF workers start through `OnAttach` after geometry validation.
+
+If a VF's declarations differ from its expected interface, the error identifies
+the port, zero-based VF index, and first mismatched field, for example:
+
+```text
+device virtual function does not match its declared hardware geometry
+  port: host
+  VF index: 0
+  expected BAR0 size: 4096 bytes
+  actual BAR0 size: 8192 bytes
+  hint: update the VF setup to use the expected value
+```
+
+The failed VF is closed before any of its `OnAttach` workers start.
 
 VFs borrow the PF's peers and VMD services. Their models must coordinate shared
 peer-queue consumption. Declare filesystem requirements on the PF; retained
@@ -215,8 +267,8 @@ change an enumerated device until reset. Reset handlers must clear readiness
 before starting another asynchronous initialization, if needed.
 
 Generated port metadata carries `deferred_ready` and an `sriov` object with
-`total_vfs`, `device_id`, and optional `dynamic`. Direct factories implement
-`device.VFModel`, `device.ReadyModel`, and `device.VFCapacityModel` as declared.
+`total_vfs`, `device_id`, and optional `dynamic`. Setup binds each declaration
+to its callback and validates the resulting interface before runtime work starts.
 The optional ABI 2 extensions are `VMDeviceOpenVF`, `VMDeviceReady`, and
 `VMDeviceVFCapacity`; VFs use the existing BAR, MSI-X, reset and close callbacks.
 Rebuild packages and frontends using these features with the current SDK.

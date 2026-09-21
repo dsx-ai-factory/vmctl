@@ -6,6 +6,7 @@ package main
 import (
 	"fmt"
 	"log"
+	"os"
 
 	"github.com/nvidia-dev/vmctl/pkg/device"
 	"github.com/nvidia-dev/vmctl/pkg/device/native"
@@ -34,19 +35,39 @@ func (m *model) IRQ() bool {
 	return false
 }
 
-func factory(port string, _ device.Host, peers device.Peers, vmd device.VMD) (device.Model, error) {
-	if port != "test" || len(peers.List()) != 0 {
-		return nil, fmt.Errorf("unexpected attachment")
+func setup(s *native.Setup) error {
+	if len(s.Peers().List()) != 0 {
+		return fmt.Errorf("unexpected attachment")
 	}
-	if peers.TrySend("unknown", []byte{1}) != device.SendUnauthorized {
-		return nil, fmt.Errorf("unauthorized destination accepted")
+	if s.Peers().TrySend("unknown", []byte{1}) != device.SendUnauthorized {
+		return fmt.Errorf("unauthorized destination accepted")
 	}
-	return &model{}, nil
+	m := &model{}
+	if err := s.PCI(device.PCIIdentity{VendorID: 0x1234, DeviceID: 0x11f0}); err != nil {
+		return err
+	}
+	for bar := range uint32(6) {
+		if err := s.BAR(4096, func(offset uint64, size uint32) uint64 { return m.Read(bar, offset, size) }, func(offset, value uint64, size uint32) { m.Write(bar, offset, value, size) }); err != nil {
+			return err
+		}
+	}
+	if err := s.INTx(m.IRQ); err != nil {
+		return err
+	}
+	if err := s.OnReset(m.Reset); err != nil {
+		return err
+	}
+	return s.Attach()
 }
 
 func init() {
-	if err := native.Register(factory); err != nil {
+	if err := native.RegisterSetup("model-test", []string{"test", "peer"}, setup); err != nil {
 		log.Fatal(err)
 	}
 }
-func main() {}
+
+func main() {
+	if err := native.WriteDescriptor(os.Stdout); err != nil {
+		log.Fatal(err)
+	}
+}

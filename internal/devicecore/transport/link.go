@@ -28,8 +28,10 @@ type Link struct {
 	tx        chan []byte
 	rx        chan []byte
 	cancel    context.CancelFunc
-	done      chan struct{}
+	done      chan error
 	listener  net.Listener
+	closeOnce sync.Once
+	closeErr  error
 }
 
 // Open starts the framework transport. A listening endpoint binds immediately;
@@ -40,7 +42,7 @@ func Open(c Config) (*Link, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &Link{tx: make(chan []byte, QueueSize), rx: make(chan []byte, QueueSize), done: make(chan struct{})}
+	l := &Link{tx: make(chan []byte, QueueSize), rx: make(chan []byte, QueueSize), done: make(chan error, 1)}
 	if c.Server {
 		l.listener, err = net.Listen(c.Network, c.Address)
 		if err != nil {
@@ -49,7 +51,7 @@ func Open(c Config) (*Link, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	l.cancel = cancel
-	go l.run(ctx, c, tlsConfig)
+	go func() { l.done <- l.run(ctx, c, tlsConfig) }()
 	return l, nil
 }
 
@@ -81,13 +83,14 @@ func (l *Link) TryReceive() ([]byte, bool) {
 }
 
 func (l *Link) Close() error {
-	l.cancel()
-	var err error
-	if l.listener != nil {
-		err = closeListener(l.listener)
-	}
-	<-l.done
-	return err
+	l.closeOnce.Do(func() {
+		l.cancel()
+		if l.listener != nil {
+			l.closeErr = closeListener(l.listener)
+		}
+		l.closeErr = errors.Join(l.closeErr, <-l.done)
+	})
+	return l.closeErr
 }
 
 func closeListener(listener net.Listener) error {
@@ -104,22 +107,35 @@ func closeConn(conn net.Conn) error {
 	return nil
 }
 
-func (l *Link) run(ctx context.Context, c Config, tc *tls.Config) {
-	defer close(l.done)
+// TLS handshake cancellation may also call Close. Cache the underlying result
+// so the session owner can still return that failure after joining cleanup.
+type sessionConn struct {
+	net.Conn
+	closeOnce sync.Once
+	closeErr  error
+}
+
+func (c *sessionConn) Close() error {
+	c.closeOnce.Do(func() { c.closeErr = c.Conn.Close() })
+	return c.closeErr
+}
+
+func (l *Link) run(ctx context.Context, c Config, tc *tls.Config) error {
 	for ctx.Err() == nil {
 		err := l.connect(ctx, c, tc)
 		if ctx.Err() != nil {
-			return
+			return err
 		}
 		if err != nil {
 			log.Printf("vmctl device transport: warning: %v; retrying", err)
 		}
 		select {
 		case <-ctx.Done():
-			return
+			return nil
 		case <-time.After(time.Second):
 		}
 	}
+	return nil
 }
 
 func (l *Link) connect(ctx context.Context, c Config, tc *tls.Config) (returnErr error) {
@@ -136,15 +152,39 @@ func (l *Link) connect(ctx context.Context, c Config, tc *tls.Config) (returnErr
 		raw, err = (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, c.Network, c.Address)
 	}
 	if err != nil {
-		return fmt.Errorf("connect device peer: %w", err)
+		return transportIOError(ctx, "connect device peer", err)
 	}
-	defer func() { returnErr = errors.Join(returnErr, closeConn(raw)) }()
+	raw = &sessionConn{Conn: raw}
+	var readErr chan error
+	var endSession context.CancelFunc
+	closed := make(chan error, 1)
 	stop := context.AfterFunc(ctx, func() {
-		if err := closeConn(raw); err != nil {
-			log.Printf("vmctl device transport: warning: %v", err)
-		}
+		closed <- closeConn(raw)
 	})
-	defer stop()
+	defer func() {
+		if endSession != nil {
+			endSession()
+		}
+		// Exactly one owner closes the connection. Join cancellation cleanup
+		// before returning so shutdown cannot lose it or report it twice.
+		if stop() {
+			returnErr = errors.Join(returnErr, closeConn(raw))
+		} else {
+			returnErr = errors.Join(returnErr, <-closed)
+		}
+		if readErr != nil {
+			returnErr = errors.Join(returnErr, <-readErr)
+		}
+		if endSession != nil {
+			// The reader must exit before queues are drained so an old session
+			// cannot leave a late message for its replacement.
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			l.connected = false
+			drain(l.tx)
+			drain(l.rx)
+		}
+	}()
 	var conn *tls.Conn
 	if c.Server {
 		conn = tls.Server(raw, tc)
@@ -155,48 +195,43 @@ func (l *Link) connect(ctx context.Context, c Config, tc *tls.Config) (returnErr
 	err = conn.HandshakeContext(handshakeCtx)
 	cancel()
 	if err != nil {
-		return fmt.Errorf("authenticate device peer: %w", err)
+		return transportIOError(ctx, "authenticate device peer", err)
 	}
 	l.mu.Lock()
 	l.connected = true
 	l.mu.Unlock()
-	defer func() {
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		l.connected = false
-		drain(l.tx)
-		drain(l.rx)
-	}()
 	session, end := context.WithCancel(ctx)
-	defer end()
-	readErr := make(chan error, 1)
-	go func() { readErr <- l.read(session, conn) }()
-	defer func() {
-		end()
-		returnErr = errors.Join(returnErr, closeConn(raw))
-		if readErr != nil {
-			returnErr = errors.Join(returnErr, <-readErr)
-		}
-	}()
+	endSession = end
+	readErr = make(chan error, 1)
+	go func(result chan<- error) { result <- l.read(session, conn) }(readErr)
 	for {
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return nil
 		case err := <-readErr:
 			readErr = nil
 			return err
 		case data := <-l.tx:
 			if err := conn.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
-				return fmt.Errorf("set device write deadline: %w", err)
+				return transportIOError(ctx, "set device write deadline", err)
 			}
 			frame := make([]byte, 4+len(data))
 			binary.BigEndian.PutUint32(frame, uint32(len(data))) // #nosec G115 -- TrySend enforces the 4096-byte maximum before queueing this message.
 			copy(frame[4:], data)
 			if _, err := conn.Write(frame); err != nil {
-				return fmt.Errorf("write device message: %w", err)
+				return transportIOError(ctx, "write device message", err)
 			}
 		}
 	}
+}
+
+// Suppress only the I/O interruption caused by our own cancellation. Cleanup
+// errors are joined separately and must survive even during normal shutdown.
+func transportIOError(ctx context.Context, operation string, err error) error {
+	if ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrClosedPipe)) {
+		return nil
+	}
+	return fmt.Errorf("%s: %w", operation, err)
 }
 
 func drain(queue chan []byte) {
@@ -213,7 +248,12 @@ func (l *Link) read(ctx context.Context, conn net.Conn) error {
 	for {
 		var header [4]byte
 		if _, err := io.ReadFull(conn, header[:]); err != nil {
-			return fmt.Errorf("read device frame: %w", err)
+			// EOF between frames is a peer disconnect. A truncated frame still
+			// returns io.ErrUnexpectedEOF and must reach the owning runner.
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return transportIOError(ctx, "read device frame", err)
 		}
 		size := binary.BigEndian.Uint32(header[:])
 		if size == 0 || size > MaxMessage {
@@ -221,12 +261,12 @@ func (l *Link) read(ctx context.Context, conn net.Conn) error {
 		}
 		data := make([]byte, size)
 		if _, err := io.ReadFull(conn, data); err != nil {
-			return fmt.Errorf("read device payload: %w", err)
+			return transportIOError(ctx, "read device payload", err)
 		}
 		select {
 		case l.rx <- data:
 		case <-ctx.Done():
-			return ctx.Err()
+			return nil
 		}
 	}
 }

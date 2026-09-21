@@ -17,37 +17,37 @@ import (
 )
 
 func TestDMAAndFilesystemCapabilitiesShareAttachmentLifetime(t *testing.T) {
-	t.Cleanup(resetRegistration)
 	var memory device.Memory
 	var filesystem device.FileSystem
-	if err := Register(func(_ string, host device.Host, _ device.Peers, vmd device.VMD) (device.Model, error) {
+	registerTestSetup(t, func(s *Setup) error {
+		if err := basicSetup(s); err != nil {
+			return err
+		}
+		if err := s.EnableDMA(); err != nil {
+			return err
+		}
 		var err error
-		memory, err = host.Memory()
+		memory, err = s.Host().Memory()
 		if err != nil {
-			return nil, err
+			return err
 		}
-		filesystem, err = vmd.FS()
-		if err != nil {
-			return nil, err
+		if err := s.UseFilesystem(); err != nil {
+			return err
 		}
-		return &emptyModel{}, nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+		if err := s.OnAttach(func() error {
+			var err error
+			filesystem, err = s.VMD().FS()
+			return err
+		}); err != nil {
+			return err
+		}
+		return s.Attach()
+	})
 	directory := t.TempDir()
 	if err := os.Chmod(directory, 0700); err != nil {
 		t.Fatal(err)
 	}
-	data, err := json.Marshal(devicecore.Configuration{
-		Configuration: transport.Configuration{Port: "test"}, Filesystem: directory,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "launch.json")
-	if err := os.WriteFile(path, data, 0600); err != nil {
-		t.Fatal(err)
-	}
+	path := writeDMATestConfig(t, directory, true)
 	instance, err := openDMA(path, &testDMA{})
 	if err != nil {
 		t.Fatal(err)
@@ -122,45 +122,61 @@ func TestDMAFaultPreservesFrontendResult(t *testing.T) {
 	}
 }
 
-func TestDMAFactoryCapabilityAndRevocation(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "launch.json")
-	if err := os.WriteFile(path, []byte(`{"port":"test","peers":[]}`), 0600); err != nil {
+func writeDMATestConfig(t *testing.T, filesystem string, dma bool) string {
+	t.Helper()
+	data, err := json.Marshal(devicecore.Configuration{
+		Configuration: transport.Configuration{Port: "left"}, Filesystem: filesystem,
+		Interface: &device.PCIInterface{PCI: device.PCIIdentity{VendorID: 0x1234, DeviceID: 0x11f0}, BARs: []uint64{4096}, DMA: dma},
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
+	path := filepath.Join(t.TempDir(), "launch.json")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestDMASetupCapabilityAndRevocation(t *testing.T) {
+	path := writeDMATestConfig(t, "", true)
 	for _, failure := range []bool{false, true} {
-		t.Run(map[bool]string{false: "close", true: "factory failure"}[failure], func(t *testing.T) {
-			t.Cleanup(resetRegistration)
+		t.Run(map[bool]string{false: "close", true: "setup failure"}[failure], func(t *testing.T) {
 			var retained device.Memory
 			var retainedHost device.Host
-			cause := errors.New("factory failed")
-			if err := Register(func(port string, host device.Host, peers device.Peers, _ device.VMD) (device.Model, error) {
-				if port != "test" || len(peers.List()) != 0 {
-					t.Fatal("factory lost port or membership")
+			cause := errors.New("setup failed")
+			registerTestSetup(t, func(s *Setup) error {
+				if s.Port() != "left" || len(s.Peers().List()) != 0 {
+					t.Fatal("setup lost port or membership")
 				}
-				memory, err := host.Memory()
-				if err != nil {
-					return nil, err
+				if err := basicSetup(s); err != nil {
+					return err
 				}
-				retained, retainedHost = memory, host
-				again, err := host.Memory()
+				if err := s.EnableDMA(); err != nil {
+					return err
+				}
+				memory, err := s.Host().Memory()
 				if err != nil {
-					return nil, err
+					return err
+				}
+				retained, retainedHost = memory, s.Host()
+				again, err := s.Host().Memory()
+				if err != nil {
+					return err
 				}
 				if again != memory {
 					t.Fatal("Memory returned another capability")
 				}
 				if failure {
-					return nil, cause
+					return cause
 				}
-				return &emptyModel{}, nil
-			}); err != nil {
-				t.Fatal(err)
-			}
+				return s.Attach()
+			})
 			backend := &testDMA{}
 			i, err := openDMA(path, backend)
 			if failure {
 				if !errors.Is(err, cause) {
-					t.Fatalf("factory error lost: %v", err)
+					t.Fatalf("setup error lost: %v", err)
 				}
 			} else {
 				if err != nil {
@@ -184,17 +200,17 @@ func TestDMAFactoryCapabilityAndRevocation(t *testing.T) {
 			}
 		})
 	}
-	t.Cleanup(resetRegistration)
-	if err := Register(func(_ string, host device.Host, _ device.Peers, _ device.VMD) (device.Model, error) {
-		memory, err := host.Memory()
+	registerTestSetup(t, func(s *Setup) error {
+		if err := basicSetup(s); err != nil {
+			return err
+		}
+		memory, err := s.Host().Memory()
 		if memory != nil || !errors.Is(err, ErrDMADisabled) || err.Error() != "native device cannot access guest memory\n  hint: declare DMA for this port in device.json and use a frontend with DMA support" {
 			t.Fatalf("undeclared DMA capability: memory=%v error=%v", memory, err)
 		}
-		return &emptyModel{}, nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	i, err := open(path)
+		return s.Attach()
+	})
+	i, err := open(writeDMATestConfig(t, "", false))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,10 +218,3 @@ func TestDMAFactoryCapabilityAndRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
-
-type emptyModel struct{}
-
-func (*emptyModel) Read(uint32, uint64, uint32) uint64   { return 0 }
-func (*emptyModel) Write(uint32, uint64, uint64, uint32) {}
-func (*emptyModel) Reset()                               {}
-func (*emptyModel) IRQ() bool                            { return false }

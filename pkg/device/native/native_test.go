@@ -37,10 +37,7 @@ func testSharedLibrary(t *testing.T, fixture string) {
 		t.Fatal(err)
 	}
 	config := filepath.Join(directory, "launch.json")
-	launch := `{"port":"test","peers":[]}`
-	if fixture == "setup" {
-		launch = `{"port":"test","peers":[],"interface":{"pci":{"vendor_id":4660,"device_id":4592},"bars":[4096,4096,4096,4096,4096,4096]}}`
-	}
+	launch := `{"port":"test","peers":[],"interface":{"pci":{"vendor_id":4660,"device_id":4592},"bars":[4096,4096,4096,4096,4096,4096]}}`
 	if err := os.WriteFile(config, []byte(launch), 0600); err != nil {
 		t.Fatal(err)
 	}

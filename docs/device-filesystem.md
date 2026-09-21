@@ -10,8 +10,9 @@ and write, including calls made by storage libraries, must use this capability.
 Direct host filesystem access is outside the supported API. Native code remains
 trusted and runs in QEMU's process; this contract does not claim process sandboxing.
 
-Declare the capability in the device's **device.json**, alongside its identity
-and ports:
+Call `setup.UseFilesystem()` in the device's [setup callback](device-interfaces.md).
+`native.WriteDescriptor` records the capability in **device.json**, alongside
+its identity and ports:
 
 ```json
 {
@@ -37,13 +38,12 @@ All platform variants of a package release must agree on the declaration.
 
 ## API
 
-The factory receives `device.VMD` separately from peer messaging:
+Setup exposes logical-device services through `setup.VMD()`, separately from
+peer messaging. After declaring `UseFilesystem`, acquire `setup.VMD().FS()`
+inside `OnAttach` and pass the capability to the workers started there.
+Metadata generation runs setup but skips `OnAttach` and grants no filesystem.
 
-```go
-type Factory func(port string, host device.Host, peers device.Peers, vmd device.VMD) (device.Model, error)
-```
-
-`vmd.FS()` returns `(device.FileSystem, error)`. Acquiring the capability does no
+`VMD().FS()` returns `(device.FileSystem, error)`. Acquiring the capability does no
 file I/O. Undeclared access fails with `fs.ErrPermission`. The filesystem embeds
 `io/fs.FS`, so `fs.ReadFile`, `fs.ReadDir`, `fs.Stat`, and `fs.WalkDir` work. Its
 writable operations are:
@@ -82,11 +82,14 @@ immutable-identity rules; this feature does not add a state-preserving upgrade
 or DPU replacement command.
 
 Run filesystem operations in a worker. They may block and must not run in BAR,
-reset, or interrupt callbacks. A model that starts workers must implement
-`Close() error`, stop and join them there, and return terminal errors. Runtime
-shutdown calls model Close before revoking the filesystem and closing remaining
-file handles. Subsequent operations fail with `fs.ErrClosed`, including writes
-through a previously opened handle. Closing one attachment leaves other
+reset, or interrupt callbacks. Register an `OnClose` callback that stops and
+joins workers and returns unreported cleanup errors. Report terminal worker
+failures promptly at the worker's reporting boundary, with device and port
+context; waiting until shutdown can hide a failed initialization indefinitely.
+Do not return already-logged failures again from `OnClose`. Cleanup must tolerate
+workers not having started. Runtime shutdown calls `OnClose` before revoking the
+filesystem and closing remaining file handles. Subsequent operations fail with `fs.ErrClosed`,
+including writes through a previously opened handle. Closing one attachment leaves other
 attachments' capabilities usable.
 
 Write and Close do not imply durability. For a durable replacement, write a
@@ -102,8 +105,8 @@ host filename directly needs an adapter or a different persistence format.
 
 ## Compatibility
 
-The native C ABI remains version 2. Libraries must use the current SDK to read the expected PCI interface in
-the private launch configuration. Go device sources must add the VMD
-factory parameter when rebuilding with this SDK. Storage-enabled packages need
-the updated vmd and SDK; their private filesystem grant is not understood by old
-native runtimes. No state database migration is required.
+The native C ABI remains version 2. Rebuilding old direct-factory sources requires
+[migrating to RegisterSetup](device-interfaces.md#migrating-from-direct-factories).
+Libraries built with this SDK validate the expected PCI interface in the private
+launch configuration. Storage-enabled packages also require a vmd and SDK that
+support the private filesystem grant. No state database migration is required.

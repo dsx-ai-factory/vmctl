@@ -141,6 +141,9 @@ func (s *Setup) INTx(level func() bool) error {
 	if s.msix != nil {
 		return setupError("device INTx and MSI-X declarations are mutually exclusive")
 	}
+	if s.layout.NoINTx {
+		return setupError("device no-interrupt declaration is mutually exclusive with INTx and MSI-X")
+	}
 	if len(s.interrupts) != 0 {
 		return setupError("device PCI setup supports at most one interrupt")
 	}
@@ -161,8 +164,28 @@ func (s *Setup) MSIX(vectors uint32, pending func() uint64) error {
 	if len(s.interrupts) != 0 {
 		return setupError("device INTx and MSI-X declarations are mutually exclusive")
 	}
+	if s.layout.NoINTx {
+		return setupError("device no-interrupt declaration is mutually exclusive with INTx and MSI-X")
+	}
 	s.layout.NoINTx = true
 	s.layout.MSIXVectors, s.msix = vectors, pending
+	return nil
+}
+
+// NoInterrupts declares a PCI function without INTx or MSI-X. It is mutually
+// exclusive with INTx and MSIX. Omitting all three retains the default INTx
+// interface with its interrupt level permanently deasserted.
+func (s *Setup) NoInterrupts() error {
+	if err := s.mutable(); err != nil {
+		return err
+	}
+	if len(s.interrupts) != 0 || s.msix != nil {
+		return setupError("device no-interrupt declaration is mutually exclusive with INTx and MSI-X")
+	}
+	if s.layout.NoINTx {
+		return setupError("device setup accepts exactly one no-interrupt declaration")
+	}
+	s.layout.NoINTx = true
 	return nil
 }
 
@@ -336,6 +359,8 @@ func (s *Setup) UseFilesystem() error {
 // OnAttach registers runtime initialization after the complete setup matches
 // its packaged interface. Metadata generation never invokes it. Start workers
 // here without blocking the frontend, and stop/join them in OnClose.
+// Workers must report asynchronous failures when they occur, with device/port
+// context; do not defer reporting until OnClose or report the same error twice.
 func (s *Setup) OnAttach(start func() error) error {
 	if err := s.mutable(); err != nil {
 		return err

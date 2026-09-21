@@ -161,7 +161,8 @@ func TestSRIOVRejectsMismatchedVFAndClosesIt(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if _, err := pf.OpenVF(0, &testDMA{}); err == nil || err.Error() != "device virtual function does not match its declared hardware geometry" {
+	const want = "device virtual function does not match its declared hardware geometry\n  port: host\n  VF index: 0\n  expected PCI device ID: 0x0003\n  actual PCI device ID: 0x11f0\n  hint: update the VF setup to use the expected value"
+	if _, err := pf.OpenVF(0, &testDMA{}); err == nil || err.Error() != want {
 		t.Fatalf("mismatch: %v", err)
 	}
 	if closes != 1 || len(pf.children) != 0 {

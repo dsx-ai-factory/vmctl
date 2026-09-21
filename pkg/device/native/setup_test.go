@@ -352,7 +352,7 @@ func TestSetupRegistrationAndDescriptorFailures(t *testing.T) {
 	if err := RegisterSetup("bad", []string{"left", "left"}, basicSetup); err == nil || err.Error() != "native device setup requires a name and two or three distinct ports" {
 		t.Fatalf("bad ports: %v", err)
 	}
-	if err := RegisterSetup("test", []string{"left", "right"}, nil); err == nil || err.Error() != "native device must register exactly one model factory" {
+	if err := RegisterSetup("test", []string{"left", "right"}, nil); err == nil || err.Error() != "native device must register exactly one setup callback" {
 		t.Fatalf("nil setup: %v", err)
 	}
 	registerTestSetup(t, func(s *Setup) error {
@@ -361,15 +361,8 @@ func TestSetupRegistrationAndDescriptorFailures(t *testing.T) {
 		}
 		return s.Attach()
 	})
-	for _, register := range []func() error{
-		func() error { return RegisterSetup("test", []string{"left", "right"}, basicSetup) },
-		func() error {
-			return Register(func(string, device.Host, device.Peers, device.VMD) (device.Model, error) { return nil, nil })
-		},
-	} {
-		if err := register(); err == nil || err.Error() != "native device must register exactly one model factory" {
-			t.Fatalf("duplicate registration: %v", err)
-		}
+	if err := RegisterSetup("test", []string{"left", "right"}, basicSetup); err == nil || err.Error() != "native device must register exactly one setup callback" {
+		t.Fatalf("duplicate registration: %v", err)
 	}
 	cause := errors.New("writer failed")
 	if err := WriteDescriptor(brokenWriter{cause}); !errors.Is(err, cause) || err.Error() != "native device descriptor cannot be written\n  system error: writer failed" {

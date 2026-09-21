@@ -5,6 +5,7 @@ package native
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 
 	"github.com/nvidia-dev/vmctl/internal/devicecore"
@@ -47,8 +48,9 @@ func (m *attachedModel) OpenVF(index uint16, dma device.Memory) (device.Model, e
 	expected.DeferredReady = false
 	expected.PCIVendorBytes = 0
 	expected.PCIVPDBytes = 0
-	if !reflect.DeepEqual(vf.description(), expected) {
-		return nil, errors.Join(setupError("device virtual function does not match its declared hardware geometry"), vf.Close())
+	actual := vf.description()
+	if !reflect.DeepEqual(actual, expected) {
+		return nil, errors.Join(vfGeometryError(m.Port(), index, expected, actual), vf.Close())
 	}
 	if vf.filesystem {
 		if _, err := m.vmd.FS(); err != nil {
@@ -66,6 +68,42 @@ func (m *attachedModel) OpenVF(index uint16, dma device.Memory) (device.Model, e
 	m.children[index] = vf
 	vf.parent, vf.vfIndex = m, index
 	return vf, nil
+}
+
+// Keep the full interface comparison as the rejection gate. Describe the first
+// mismatch in a stable order so the diagnostic fits the native ABI error buffer.
+func vfGeometryError(port string, index uint16, expected, actual device.PCIInterface) error {
+	fields := []diagnostic.Field{{Label: "port", Value: port}, {Label: "VF index", Value: fmt.Sprint(index)}}
+	difference := func(field, want, got string) {
+		if want != got && len(fields) == 2 {
+			fields = append(fields, diagnostic.Field{Label: "expected " + field, Value: want}, diagnostic.Field{Label: "actual " + field, Value: got})
+		}
+	}
+	state := func(enabled bool) string {
+		if enabled {
+			return "enabled"
+		}
+		return "disabled"
+	}
+	difference("PCI vendor ID", fmt.Sprintf("0x%04x", expected.PCI.VendorID), fmt.Sprintf("0x%04x", actual.PCI.VendorID))
+	difference("PCI device ID", fmt.Sprintf("0x%04x", expected.PCI.DeviceID), fmt.Sprintf("0x%04x", actual.PCI.DeviceID))
+	difference("PCI class ID", fmt.Sprintf("0x%04x", expected.PCI.ClassID), fmt.Sprintf("0x%04x", actual.PCI.ClassID))
+	difference("PCI revision", fmt.Sprintf("0x%02x", expected.PCI.Revision), fmt.Sprintf("0x%02x", actual.PCI.Revision))
+	difference("BAR count", fmt.Sprint(len(expected.BARs)), fmt.Sprint(len(actual.BARs)))
+	for i := range min(len(expected.BARs), len(actual.BARs)) {
+		difference(fmt.Sprintf("BAR%d size", i), fmt.Sprintf("%d bytes", expected.BARs[i]), fmt.Sprintf("%d bytes", actual.BARs[i]))
+	}
+	difference("DMA", state(expected.DMA), state(actual.DMA))
+	difference("INTx", state(!expected.NoINTx), state(!actual.NoINTx))
+	difference("MSI-X vector count", fmt.Sprint(expected.MSIXVectors), fmt.Sprint(actual.MSIXVectors))
+	difference("deferred readiness", state(expected.DeferredReady), state(actual.DeferredReady))
+	difference("nested SR-IOV", state(expected.SRIOV != nil), state(actual.SRIOV != nil))
+	difference("PCI vendor capability size", fmt.Sprintf("%d bytes", expected.PCIVendorBytes), fmt.Sprintf("%d bytes", actual.PCIVendorBytes))
+	difference("PCI VPD size", fmt.Sprintf("%d bytes", expected.PCIVPDBytes), fmt.Sprintf("%d bytes", actual.PCIVPDBytes))
+	return &diagnostic.Error{
+		Code: diagnostic.CodeInvalidInput, Summary: "device virtual function does not match its declared hardware geometry",
+		Fields: fields, Hint: "update the VF setup to use the expected value",
+	}
 }
 
 func openVF(parent *deviceInstance, index uint16, backend device.Memory) (*deviceInstance, error) {

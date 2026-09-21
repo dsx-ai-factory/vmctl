@@ -21,7 +21,6 @@ import (
 
 var registration struct {
 	sync.RWMutex
-	factory    device.Factory
 	definition *definition
 }
 
@@ -34,29 +33,17 @@ type definition struct {
 // RegisterSetup installs a self-describing ABI 2 device. Setup runs afresh for
 // each attachment. It must declare identical hardware during metadata generation
 // and runtime; runtime rejects a mismatch with the pinned interface descriptor.
-// Call this once from init; it is exclusive with Register.
+// Call this once from init. It is the only device registration entry point.
 func RegisterSetup(name string, ports []string, setup SetupFunc) error {
 	registration.Lock()
 	defer registration.Unlock()
-	if setup == nil || registration.factory != nil || registration.definition != nil {
-		return setupError("native device must register exactly one model factory")
+	if setup == nil || registration.definition != nil {
+		return setupError("native device must register exactly one setup callback")
 	}
 	if !deviceartifact.ValidName(name) || !validPorts(ports) {
 		return setupError("native device setup requires a name and two or three distinct ports")
 	}
 	registration.definition = &definition{name: name, ports: slices.Clone(ports), setup: setup}
-	return nil
-}
-
-// Register installs the model factory during the device main package's init.
-// vmctl owns the exported C ABI, handles, launch configuration and shutdown.
-func Register(factory device.Factory) error {
-	registration.Lock()
-	defer registration.Unlock()
-	if factory == nil || registration.factory != nil || registration.definition != nil {
-		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "native device must register exactly one model factory"}
-	}
-	registration.factory = factory
 	return nil
 }
 
@@ -74,25 +61,21 @@ func open(path string) (*deviceInstance, error) { return openDMA(path, nil) }
 
 func openDMA(path string, backend device.Memory) (*deviceInstance, error) {
 	registration.RLock()
-	factory, d := registration.factory, registration.definition
+	d := registration.definition
 	registration.RUnlock()
-	if factory == nil && d == nil {
-		return nil, setupError("native device has no registered model factory")
+	if d == nil {
+		return nil, setupError("native device has no registered setup callback")
 	}
 	memory := &dmaAccess{backend: backend}
-	host := &attachmentHost{memory: memory}
 	i, err := devicecore.OpenDeclared(path, func(port string, peers device.Peers, vmd device.VMD, expected *device.PCIInterface) (device.Model, error) {
-		if d != nil {
-			if expected != nil && expected.DMA && backend == nil {
-				return nil, dmaError(ErrDMADisabled)
-			}
-			var capability device.Memory
-			if backend != nil {
-				capability = memory
-			}
-			return d.openRuntime(port, peers, expected, capability, vmd)
+		if expected != nil && expected.DMA && backend == nil {
+			return nil, dmaError(ErrDMADisabled)
 		}
-		return factory(port, host, peers, vmd)
+		var capability device.Memory
+		if backend != nil {
+			capability = memory
+		}
+		return d.openRuntime(port, peers, expected, capability, vmd)
 	})
 	if err != nil {
 		memory.closed.Store(true)
