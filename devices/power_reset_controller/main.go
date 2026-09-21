@@ -39,7 +39,7 @@ func setup(d *native.Setup) error {
 		return err
 	}
 	var cancel context.CancelFunc
-	var finished chan struct{}
+	var finished <-chan struct{}
 	if err := d.OnClose(func() error {
 		if cancel != nil {
 			cancel()
@@ -50,24 +50,27 @@ func setup(d *native.Setup) error {
 		return err
 	}
 	if err := d.OnAttach(func() error {
-		var ctx context.Context
-		ctx, cancel = context.WithCancel(context.Background())
-		finished = make(chan struct{})
-		failures := make(chan error, 1)
-		go func() { failures <- run(ctx, d.VMD()) }()
-		// This is the native attachment's asynchronous reporting boundary. Report
-		// once when a worker fails; Close only cancels and joins it.
-		go func() {
-			defer close(finished)
-			if err := <-failures; err != nil && !errors.Is(err, context.Canceled) {
-				log.Printf("power_reset_controller host: %v", err)
-			}
-		}()
+		cancel, finished = startPolicy(d.VMD())
 		return nil
 	}); err != nil {
 		return err
 	}
 	return d.Attach()
+}
+
+func startPolicy(vmd device.VMD) (context.CancelFunc, <-chan struct{}) {
+	ctx, cancel := context.WithCancel(context.Background())
+	finished := make(chan struct{})
+	// This is the native attachment's asynchronous reporting boundary. Report
+	// once when a worker fails; Close only cancels and joins it.
+	go func() {
+		defer close(finished)
+		defer cancel()
+		if err := run(ctx, vmd); err != nil && !errors.Is(err, context.Canceled) {
+			log.Printf("power_reset_controller host: %v", err)
+		}
+	}()
+	return cancel, finished
 }
 
 func run(ctx context.Context, vmd device.VMD) error {

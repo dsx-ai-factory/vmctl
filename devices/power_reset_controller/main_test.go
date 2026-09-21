@@ -4,12 +4,16 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/pkg/device"
 	"github.com/nvidia-dev/vmctl/pkg/device/native"
 )
 
@@ -32,5 +36,78 @@ func TestMetadataUsesNativeSetupWithoutStartingPolicy(t *testing.T) {
 	}
 	if !reflect.DeepEqual(want, got) {
 		t.Fatalf("native declaration differs: %s", generated.Bytes())
+	}
+}
+
+type policyVMD struct {
+	device.VMD
+	chip  func(context.Context, string) (device.ChipPower, error)
+	watch func(context.Context, func(context.Context, device.HostEvent) error) error
+}
+
+func (v policyVMD) Chip(ctx context.Context, port string) (device.ChipPower, error) {
+	return v.chip(ctx, port)
+}
+
+func (v policyVMD) WatchHost(ctx context.Context, notify func(context.Context, device.HostEvent) error) error {
+	return v.watch(ctx, notify)
+}
+
+func TestPolicyReleasesContextWhenWorkerExits(t *testing.T) {
+	failed := errors.New("daemon unavailable")
+	for _, tt := range []struct {
+		name     string
+		chipErr  error
+		watchErr error
+	}{
+		{name: "chip failure", chipErr: failed},
+		{name: "watch failure", watchErr: failed},
+		{name: "watch completion"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			contexts := make(chan context.Context, 1)
+			cancel, finished := startPolicy(policyVMD{
+				chip: func(ctx context.Context, _ string) (device.ChipPower, error) {
+					contexts <- ctx
+					return nil, tt.chipErr
+				},
+				watch: func(context.Context, func(context.Context, device.HostEvent) error) error {
+					return tt.watchErr
+				},
+			})
+			defer cancel()
+			select {
+			case <-finished:
+			case <-time.After(5 * time.Second):
+				t.Fatal("policy worker did not exit")
+			}
+			if err := (<-contexts).Err(); !errors.Is(err, context.Canceled) {
+				t.Fatalf("context after worker exit = %v, want canceled", err)
+			}
+		})
+	}
+}
+
+func TestPolicyCancellationStopsWorker(t *testing.T) {
+	watching := make(chan struct{})
+	cancel, finished := startPolicy(policyVMD{
+		chip: func(context.Context, string) (device.ChipPower, error) { return nil, nil },
+		watch: func(ctx context.Context, _ func(context.Context, device.HostEvent) error) error {
+			close(watching)
+			<-ctx.Done()
+			return ctx.Err()
+		},
+	})
+	defer cancel()
+	select {
+	case <-watching:
+	case <-time.After(5 * time.Second):
+		t.Fatal("policy worker did not start watching")
+	}
+	cancel()
+	select {
+	case <-finished:
+	case <-time.After(5 * time.Second):
+		t.Fatal("canceled policy worker did not exit")
 	}
 }
