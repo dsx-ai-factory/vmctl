@@ -100,16 +100,17 @@ jobs:
       - name: Prepare VM environment
         uses: ./.github/actions/prep-environment
 
-      - name: Build native PCI frontend for device acceptance
+      - name: Install native PCI runtime through host setup
         if: matrix.test == 'devices'
         shell: bash
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y build-essential meson ninja-build pkg-config python3-venv \
-            libglib2.0-dev libpixman-1-dev zlib1g-dev libfdt-dev libslirp-dev
-          bash internal/clients/qemu/native/prepare.sh "$RUNNER_TEMP/native-qemu"
-          printf '%s/native-qemu/bin\n' "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          export GOBIN="$RUNNER_TEMP/native-device-tools/bin"
+          just install-vm
+          export PATH="$GOBIN:$PATH"
+          sudo env "PATH=$PATH" vm host setup --apply --native-devices --user-id "$(id -u)"
+          # Reapplication verifies and reuses the completed build.
+          sudo env "PATH=$PATH" vm host setup --apply --native-devices --skip-deps --user-id "$(id -u)"
 
       - name: Isolate Docker credentials
         run: printf 'DOCKER_CONFIG=%s/vm-docker\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"

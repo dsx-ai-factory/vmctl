@@ -39,15 +39,16 @@ leave the valid destination unchanged and allow a subsequent valid copy. The
 module is unloaded on success and failure. There is no guest network client or
 runtime library.
 
-Run on a prepared x86_64 or aarch64 KVM test host with the native QEMU frontend in the
-daemon's PATH, Go, a C compiler with static libc, and the usual acceptance root
-digest/registry settings:
+Run on a prepared x86_64 or aarch64 KVM test host with Go, a C compiler
+with static libc, and the usual acceptance root digest/registry settings:
 
 ```sh
-bash internal/clients/qemu/native/prepare.sh /path/to/native-qemu
-export PATH="/path/to/native-qemu/bin:$PATH"
+sudo vm host setup --apply --native-devices
 just test-acceptance devices
 ```
+
+CI installs and reapplies this managed runtime through host setup before running
+the device case. Native-device VMs discover it without a daemon PATH override.
 
 For an isolated local run without registry credentials, set
 `VM_INTEGRATION_DEVICE_ROOT_ARCHIVE` to an absolute image archive previously

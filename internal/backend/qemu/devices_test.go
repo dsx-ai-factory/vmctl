@@ -12,6 +12,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/deviceartifact/devicetest"
 	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 
 func TestNativeDevicesKeepIndependentMembership(t *testing.T) {
@@ -105,5 +106,39 @@ func TestNativeAttachmentSelectsItsPortInterface(t *testing.T) {
 		if !reflect.DeepEqual(request.Devices[i].Interface, ports[want]) {
 			t.Fatalf("attachment %d selected the wrong interface: %+v", i, request.Devices[i].Interface)
 		}
+	}
+}
+
+func TestNativeAttachmentsRetainPCIAndEnableLifecycleObservation(t *testing.T) {
+	controller := domain.DeviceAttachment{Descriptor: domain.DeviceDescriptor{}, Lifecycle: []string{"observe"}}
+	request := startRequest(domain.Machine{Devices: []domain.DeviceAttachment{controller}}, domain.NetworkAttachment{}, backend.StartOptions{})
+	if !request.ObserveLifecycle || len(request.Devices) != 1 {
+		t.Fatalf("request=%+v", request)
+	}
+	controller.Lifecycle = []string{"ensure_on"}
+	request = startRequest(domain.Machine{Devices: []domain.DeviceAttachment{controller}}, domain.NetworkAttachment{}, backend.StartOptions{})
+	if request.ObserveLifecycle || len(request.Devices) != 1 {
+		t.Fatalf("target gets observation or PCI device: %+v", request)
+	}
+}
+
+func TestChipEndpointCreatesNoNativeFrontendOrPeer(t *testing.T) {
+	descriptor := domain.DeviceDescriptor{Ports: map[string]device.PCIInterface{"host": {PCI: device.PCIIdentity{VendorID: 1, DeviceID: 2}, BARs: []uint64{4096}}, "chip": {Chip: true}}}
+	chip := domain.DeviceAttachment{DeviceID: "power", Port: "chip", Descriptor: descriptor, Lifecycle: []string{"ensure_on"}}
+	request := startRequest(domain.Machine{Devices: []domain.DeviceAttachment{chip}}, domain.NetworkAttachment{}, backend.StartOptions{})
+	if len(request.Devices) != 0 || request.ObserveLifecycle {
+		t.Fatalf("chip has frontend: %+v", request)
+	}
+	host := domain.DeviceAttachment{DeviceID: "power", Port: "host", Descriptor: descriptor, Lifecycle: []string{"observe"}}
+	request = startRequest(domain.Machine{Devices: []domain.DeviceAttachment{host}}, domain.NetworkAttachment{}, backend.StartOptions{DeviceStateDirectory: "/catalog"})
+	if len(request.Devices) != 1 || !request.ObserveLifecycle {
+		t.Fatalf("missing host frontend: %+v", request)
+	}
+	native := request.Devices[0]
+	if len(native.Configuration.Peers) != 0 {
+		t.Fatal("chip has peer transport")
+	}
+	if native.Daemon == nil || native.Daemon.DeviceID != "power" || native.Daemon.Directory != "/catalog" || native.Daemon.Port != "host" {
+		t.Fatalf("wrong scope: %+v", native.Daemon)
 	}
 }

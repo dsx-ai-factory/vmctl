@@ -5,6 +5,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log"
 	"net/http/httptest"
@@ -21,6 +22,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	vmstack "github.com/nvidia-dev/vmctl/internal/stack"
 	"github.com/nvidia-dev/vmctl/internal/state"
+	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 
 func TestNativeBindingAcceptsDefaultGuestMachineType(t *testing.T) {
@@ -133,6 +135,146 @@ func TestStackDeviceImagesPrepareBindingsAndRejectUnknownPorts(t *testing.T) {
 			bindings := plan.request.Machines["host0"].Devices
 			if len(bindings) != 1 || bindings[0].Port != "left" || bindings[0].PCIAddress != "0000:03:00.0" || bindings[0].Source != "lab/simple0" || bindings[0].Policy.BindingID == "" || !strings.Contains(bindings[0].Library, "/device-packages/") {
 				t.Fatal("image binding was not prepared")
+			}
+		})
+	}
+}
+
+func TestStackDeviceTagUpdateStagesWithoutApplyingDuringBuild(t *testing.T) {
+	server := httptest.NewServer(registry.New(registry.Logger(log.New(io.Discard, "", 0))))
+	defer server.Close()
+	ref, err := name.NewTag(strings.TrimPrefix(server.URL, "http://")+"/simple:1", name.Insecure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle, err := devicetest.Bundle("amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := deviceregistry.Client{}
+	if _, err := client.Push(t.Context(), ref, []deviceartifact.Bundle{bundle}, false); err != nil {
+		t.Fatal(err)
+	}
+	runtime, err := NewRuntimeFactory(RuntimeDependencies{HostArchitecture: "amd64"})(t.Context(), Scope{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := runtime.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	runtime.DevicePackages.Registry = client
+	runtime.DevicePackages.Platform = bundle.Metadata.Platform
+	if err := runtime.Devices.Store.AddImage(t.Context(), domain.Image{ID: "base-id", Tag: "base", Hash: "sha256:base", Current: true, Arch: "amd64", CPUs: 1, MemoryMiB: 512}); err != nil {
+		t.Fatal(err)
+	}
+	config := vmstack.Config{Version: vmstack.FormatVersionV5, Name: "lab", Devices: map[string]vmstack.DeviceConfig{"simple": {Image: ref.Name()}}, VMs: map[string]vmstack.VMConfig{"host": {Image: "base", Devices: map[string]vmstack.VMDeviceConfig{"dev": {Source: "simple", Port: "left"}}}}}
+	if _, err := runtime.Stacks.Build(t.Context(), StackBuildRequest{Config: config}); err != nil {
+		t.Fatal(err)
+	}
+	original, err := runtime.Devices.Resolve(t.Context(), "lab/simple")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle.Metadata.Version = "2.0.0"
+	bundle.Config, err = deviceartifact.Encode(bundle.Metadata)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := ref.Context().Tag("2")
+	if _, err := client.Push(t.Context(), next, []deviceartifact.Bundle{bundle}, false); err != nil {
+		t.Fatal(err)
+	}
+	config.Devices["simple"] = vmstack.DeviceConfig{Image: next.Name()}
+	if _, err := runtime.Stacks.Build(t.Context(), StackBuildRequest{Config: config}); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := runtime.Stacks.PrepareUp(t.Context(), StackUpRequest{Config: config})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.request.DeviceUpdates) != 1 {
+		t.Fatal("tag change did not produce an update")
+	}
+	update := plan.request.DeviceUpdates[0]
+	if update.Expected.ImageDigest != original.ImageDigest || update.Desired.ImageDigest == original.ImageDigest || plan.request.Machines["host"].Devices[0].Library != update.Desired.Library {
+		t.Fatal("update did not resolve the replacement package")
+	}
+	saved, err := runtime.Devices.Resolve(t.Context(), original.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.ImageDigest != original.ImageDigest || saved.Image != original.Image {
+		t.Fatal("build or prepare changed the live device")
+	}
+}
+
+func TestPackagedChipBindingsDoNotUsePCICapacity(t *testing.T) {
+	b, err := devicetest.Bundle("amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Metadata.Device.Ports["right"] = device.PCIInterface{Chip: true}
+	b.Config, err = deviceartifact.Encode(b.Metadata)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registryServer := httptest.NewServer(registry.New(registry.Logger(log.New(io.Discard, "", 0))))
+	defer registryServer.Close()
+	ref, err := name.NewTag(registryServer.Listener.Addr().String()+"/power:1.0.0", name.Insecure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := deviceregistry.Client{}
+	if _, err := client.Push(t.Context(), ref, []deviceartifact.Bundle{b}, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, scenario := range []struct{ port, arch, address string }{{"left", "amd64", ""}, {"right", "amd64", ""}, {"right", "arm64", ""}, {"right", "amd64", "0000:03:00.0"}} {
+		port := scenario.port
+		t.Run(port+"/"+scenario.arch+"/"+scenario.address, func(t *testing.T) {
+			runtime, err := NewRuntimeFactory(RuntimeDependencies{HostArchitecture: "amd64"})(t.Context(), Scope{StateDir: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := runtime.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			runtime.DevicePackages.Registry, runtime.DevicePackages.Platform = client, b.Metadata.Platform
+			if err := runtime.Devices.Store.AddImage(t.Context(), domain.Image{ID: "base-id", Tag: "base", Hash: "sha256:base", Current: true, Arch: scenario.arch, CPUs: 1, MemoryMiB: 512}); err != nil {
+				t.Fatal(err)
+			}
+			config := vmstack.Config{Version: vmstack.FormatVersionV5, Name: "lab", Devices: map[string]vmstack.DeviceConfig{}, VMs: map[string]vmstack.VMConfig{}}
+			vm := vmstack.VMConfig{Image: "base", Arch: scenario.arch, Devices: map[string]vmstack.VMDeviceConfig{}}
+			for i := range 14 {
+				id := fmt.Sprintf("device%d", i)
+				config.Devices[id] = vmstack.DeviceConfig{Image: ref.Name()}
+				vm.Devices[id] = vmstack.VMDeviceConfig{Source: id, Port: port}
+			}
+			if scenario.address != "" {
+				attachment := vm.Devices["device0"]
+				attachment.PCIAddress = scenario.address
+				vm.Devices["device0"] = attachment
+			}
+			config.VMs["node"] = vm
+			if err := config.Validate(); err != nil {
+				t.Fatalf("capacity checked before resolving interfaces: %v", err)
+			}
+			plan, err := runtime.Stacks.PrepareUp(t.Context(), StackUpRequest{Config: config})
+			if port == "left" {
+				want := "VM has too many native device attachments\n  VM: node\n  attachments: 14\n  maximum: 13\n  hint: split device attachments across VMs"
+				if err == nil || err.Error() != want {
+					t.Fatalf("error=%v; want %s", err, want)
+				}
+			} else if scenario.address != "" {
+				want := "power-only device port cannot have a PCI address\n  VM: node\n  attachment: device0\n  hint: omit pci_address from the power-only attachment"
+				if err == nil || err.Error() != want {
+					t.Fatalf("error=%v; want %s", err, want)
+				}
+			} else if err != nil || len(plan.request.Machines["node"].Devices) != 14 {
+				t.Fatalf("chip bindings: %v", err)
 			}
 		})
 	}

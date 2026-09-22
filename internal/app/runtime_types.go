@@ -16,7 +16,6 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/lifecycle"
 	"github.com/nvidia-dev/vmctl/internal/network"
 	"github.com/nvidia-dev/vmctl/internal/pairing"
-	"github.com/nvidia-dev/vmctl/internal/reconcile"
 	"github.com/nvidia-dev/vmctl/internal/state"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
@@ -67,6 +66,8 @@ type RuntimeFactory func(context.Context, Scope) (Runtime, error)
 
 // Runtime groups the typed application capabilities composed for one scope.
 type Runtime struct {
+	machinePower   lifecycle.PowerControl
+	ensureDeviceOn func(context.Context, string, func(context.Context) error) (domain.Machine, error)
 	StateDir       string
 	VMDConfig      vmdconfig.VMDConfig
 	Machines       MachineService
@@ -102,9 +103,9 @@ type ReconcileRuntime func(context.Context) error
 // the background. Requests are hints and must not block the calling command.
 type RequestRuntimeReconcile func(string, vmdconfig.VMDConfig)
 
-// ReconcilerFactory constructs the scoped reconciler after the network
-// runtime is known.
-type ReconcilerFactory func(*state.Store, network.Manager, reconcile.RestartReconciler) ReconcileRuntime
+// RecoveryFactory optionally decorates the shared machine lifecycle recovery capability.
+// Both exact-machine and directory recovery use the same capability.
+type RecoveryFactory func(lifecycle.Recovery) lifecycle.Recovery
 
 // WaitMachineReady waits using the first context and persists its observation
 // using the second, invocation-scoped context. Keeping those lifetimes
@@ -138,8 +139,7 @@ type RuntimeDependencies struct {
 	Disk               lifecycle.MachineDisk
 	ObserveDisk        ObserveMachineDisk
 	Network            NetworkRuntimeFactory
-	Reconciler         ReconcilerFactory
-	ReconcileMachine   func(context.Context, Scope, string) error
+	Recovery           RecoveryFactory
 	RequestReconcile   RequestRuntimeReconcile
 	Readiness          ReadinessFactory
 	Health             HealthFactory

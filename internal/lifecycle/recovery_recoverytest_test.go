@@ -3,7 +3,7 @@
 
 //go:build recoverytest
 
-package reconcile
+package lifecycle
 
 import (
 	"context"
@@ -26,6 +26,7 @@ import (
 	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
 	qemudry "github.com/nvidia-dev/vmctl/internal/clients/qemu/dryrun"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/reconcile"
 	"github.com/nvidia-dev/vmctl/internal/recoverymatrix"
 	"github.com/nvidia-dev/vmctl/internal/state"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
@@ -339,7 +340,7 @@ func TestReconcileDoesNotKillPendingRuntimePromotedWhileItWasObserved(t *testing
 		},
 	}
 
-	if err := New(reconcileStore, nil, observer).Reconcile(t.Context()); err != nil {
+	if err := newMachineRecovery(reconcileStore, nil, observer).Reconcile(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	stored, err := reconcileStore.Resolve(t.Context(), machine.ID)
@@ -390,7 +391,7 @@ func TestReconcileCleansPendingRuntimeAfterWorkerCrash(t *testing.T) {
 
 	backend := qemubackend.NewWithClient(client)
 	network := &recordingNetwork{}
-	if err := New(store, network, backend).Reconcile(t.Context()); err != nil {
+	if err := newMachineRecovery(store, network, backend).Reconcile(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	reconciled, err := store.Resolve(t.Context(), machineID)
@@ -456,20 +457,21 @@ func TestReconcileDoesNotForgetQEMUBeforePIDPublication(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	injector := recoverymatrix.NewInjector(recoverymatrix.Injection{Occurrence: 8, Phase: recoverymatrix.Before})
-	_, err = client.Start(action.WithController(t.Context(), injector), request)
-	if !errors.Is(err, recoverymatrix.ErrInjected) {
-		t.Fatalf("Start() error = %v, want injected failure after the fake QEMU launcher starts", err)
-	}
 	wantPlan := []string{
 		"create QEMU runtime directory",
 		"remove stale QEMU PID file",
 		"remove stale QEMU QMP socket",
+		"remove stale QEMU lifecycle socket",
 		"remove stale QEMU QEMU log",
 		"remove stale QEMU serial console log",
 		"remove stale QEMU serial console socket",
 		"start QEMU process",
 		"wait for fake QEMU PID publication",
+	}
+	injector := recoverymatrix.NewInjector(recoverymatrix.Injection{Occurrence: len(wantPlan), Phase: recoverymatrix.Before})
+	_, err = client.Start(action.WithController(t.Context(), injector), request)
+	if !errors.Is(err, recoverymatrix.ErrInjected) {
+		t.Fatalf("Start() error = %v, want injected failure after the fake QEMU launcher starts", err)
 	}
 	if !reflect.DeepEqual(injector.Plan(), wantPlan) {
 		t.Fatalf("injected action plan = %#v, want static plan %#v", injector.Plan(), wantPlan)
@@ -480,15 +482,15 @@ func TestReconcileDoesNotForgetQEMUBeforePIDPublication(t *testing.T) {
 
 	network := &recordingNetwork{}
 	backend := qemubackend.NewWithClient(client)
-	startup := StartupService{
-		Registry: startupRegistry{directories: []string{stateDirectory}},
-		Open: func(directory string, config vmdconfig.VMDConfig) (StartupRuntime, error) {
+	startup := reconcile.StartupService{
+		Registry: recoveryStartupRegistry{directories: []string{stateDirectory}},
+		Open: func(directory string, config vmdconfig.VMDConfig) (reconcile.StartupRuntime, error) {
 			restartedStore, openErr := state.New(directory, config)
 			if openErr != nil {
-				return StartupRuntime{}, openErr
+				return reconcile.StartupRuntime{}, openErr
 			}
-			reconciler := New(restartedStore, network, backend)
-			return StartupRuntime{Reconcile: reconciler.Reconcile, Close: restartedStore.Close}, nil
+			reconciler := newMachineRecovery(restartedStore, network, backend)
+			return reconcile.StartupRuntime{Reconcile: reconciler.Reconcile, Close: restartedStore.Close}, nil
 		},
 	}
 	report, err := startup.Reconcile(t.Context())
@@ -533,7 +535,7 @@ func TestReconcileDoesNotForgetQEMUBeforePIDPublication(t *testing.T) {
 		t.Fatalf("reconciliation released pending runtime networking before PID publication: %#v", network.released)
 	}
 
-	if err := New(restartedStore, network, backend).Reconcile(t.Context()); err != nil {
+	if err := newMachineRecovery(restartedStore, network, backend).Reconcile(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	reconciled, err = restartedStore.Resolve(t.Context(), machineID)
@@ -550,3 +552,7 @@ func TestReconcileDoesNotForgetQEMUBeforePIDPublication(t *testing.T) {
 		t.Fatalf("released pending runtime networking = %#v, want one release", network.released)
 	}
 }
+
+type recoveryStartupRegistry struct{ directories []string }
+
+func (r recoveryStartupRegistry) Directories() ([]string, error) { return r.directories, nil }

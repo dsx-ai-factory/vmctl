@@ -12,6 +12,7 @@ import (
 
 	"github.com/nvidia-dev/vmctl/internal/architecture"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/nativeqemu"
 	"github.com/nvidia-dev/vmctl/internal/subprocess"
 )
 
@@ -25,20 +26,35 @@ func systemEmulator(requested, host string) (string, string, error) {
 	return "qemu-system-" + isa, isa, nil
 }
 
-// Version inspects the same system emulator selected by the launch command,
-// using the daemon's executable search path. It never starts a guest.
+// Version inspects the emulator selected for native-device launches, preferring
+// the managed installation over the daemon PATH. It never starts a guest.
 func (c *Live) Version(ctx context.Context, guestArchitecture string) (string, error) {
 	host := c.HostArchitecture
 	if host == "" {
 		host = runtime.GOARCH
 	}
-	return readVersion(ctx, guestArchitecture, host, subprocess.Output)
+	return readVersionWithResolver(ctx, guestArchitecture, host, subprocess.Output, c.nativeExecutable)
 }
 
 func readVersion(ctx context.Context, guest, host string, output func(context.Context, subprocess.Spec) ([]byte, error)) (string, error) {
+	return readVersionWithResolver(ctx, guest, host, output, func(name string) (string, error) { return name, nil })
+}
+
+func (c *Live) nativeExecutable(name string) (string, error) {
+	if c.NativeExecutable != nil {
+		return c.NativeExecutable(name)
+	}
+	return nativeqemu.Resolve(name)
+}
+
+func readVersionWithResolver(ctx context.Context, guest, host string, output func(context.Context, subprocess.Spec) ([]byte, error), resolve func(string) (string, error)) (string, error) {
 	executable, _, err := systemEmulator(guest, host)
 	if err != nil {
 		return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "QEMU version cannot be selected for this architecture", Fields: []diagnostic.Field{{Label: "guest architecture", Value: guest}}, Cause: err}
+	}
+	executable, err = resolve(executable)
+	if err != nil {
+		return "", err
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()

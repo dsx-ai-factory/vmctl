@@ -17,6 +17,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/bootselection"
 	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
 	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
+	"github.com/nvidia-dev/vmctl/internal/deviceipc"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
@@ -286,6 +287,14 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 		request.PortForwards = append(request.PortForwards, portForward(publication))
 	}
 	for _, attached := range machine.Devices {
+		if attached.Descriptor.Ports[attached.Port].Chip {
+			continue
+		}
+		for _, grant := range attached.Lifecycle {
+			if grant == "observe" {
+				request.ObserveLifecycle = true
+			}
+		}
 		// Two-port devices retain their persisted pairing policy. Local devices
 		// with three ports supply membership derived from their own identities.
 		peerPort := ""
@@ -298,7 +307,19 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 		if len(attached.Descriptor.Ports) != 3 {
 			configuration.Peers = []transport.PeerConfig{{Port: peerPort, Transport: attached.Policy}}
 		}
-		request.Devices = append(request.Devices, toolqemu.NativeDevice{PCIAddress: attached.PCIAddress, Filesystem: attached.Descriptor.Filesystem, FilesystemDirectory: options.DeviceFilesystems[attached.DeviceID], Library: attached.Library, Interface: attached.Descriptor.Ports[attached.Port], Configuration: configuration})
+		var daemon *deviceipc.Configuration
+		if len(attached.Lifecycle) != 0 {
+			daemon = &deviceipc.Configuration{Attachment: deviceipc.Attachment{Directory: options.DeviceStateDirectory, DeviceID: attached.DeviceID, Port: attached.Port}}
+		}
+		// Power-only ports have no guest peer transport.
+		peers := make([]transport.PeerConfig, 0, len(configuration.Peers))
+		for _, peer := range configuration.Peers {
+			if !attached.Descriptor.Ports[peer.Port].Chip {
+				peers = append(peers, peer)
+			}
+		}
+		configuration.Peers = peers
+		request.Devices = append(request.Devices, toolqemu.NativeDevice{PCIAddress: attached.PCIAddress, Daemon: daemon, Filesystem: attached.Descriptor.Filesystem, FilesystemDirectory: options.DeviceFilesystems[attached.DeviceID], Library: attached.Library, Interface: attached.Descriptor.Ports[attached.Port], Configuration: configuration})
 	}
 	for _, attached := range machine.Volumes {
 		serial := domain.VolumeSerial(attached.VolumeID)

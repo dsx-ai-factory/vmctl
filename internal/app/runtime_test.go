@@ -14,7 +14,7 @@ import (
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/guestenv"
-	"github.com/nvidia-dev/vmctl/internal/network"
+	"github.com/nvidia-dev/vmctl/internal/lifecycle"
 	"github.com/nvidia-dev/vmctl/internal/reconcile"
 	"github.com/nvidia-dev/vmctl/internal/state"
 	"github.com/nvidia-dev/vmctl/internal/vmd"
@@ -85,11 +85,8 @@ func TestRuntimeFactoryRequestsBackgroundReconciliationOnlyForDaemonLists(t *tes
 	synchronous := 0
 	requested := 0
 	factory := NewRuntimeFactory(RuntimeDependencies{
-		Reconciler: func(*state.Store, network.Manager, reconcile.RestartReconciler) ReconcileRuntime {
-			return func(context.Context) error {
-				synchronous++
-				return nil
-			}
+		Recovery: func(machines lifecycle.Recovery) lifecycle.Recovery {
+			return countedRecovery{Recovery: machines, count: &synchronous}
 		},
 		RequestReconcile: func(string, vmdconfig.VMDConfig) { requested++ },
 	})
@@ -229,3 +226,10 @@ func TestDaemonBackgroundServicesValidateBeforeStarting(t *testing.T) {
 		t.Fatal("background service started before all dependencies were validated")
 	}
 }
+
+type countedRecovery struct {
+	lifecycle.Recovery
+	count *int
+}
+
+func (r countedRecovery) RecoverAll(context.Context) error { *r.count++; return nil }

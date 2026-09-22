@@ -13,6 +13,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/invocation"
+	"github.com/nvidia-dev/vmctl/internal/lifecycle"
 	"github.com/nvidia-dev/vmctl/internal/logging"
 	"github.com/nvidia-dev/vmctl/internal/reconcile"
 	"github.com/nvidia-dev/vmctl/internal/vmd"
@@ -83,15 +84,46 @@ func (e powerExecutor) Apply(ctx context.Context, directory, target, action stri
 	return err
 }
 
-func (e powerExecutor) withRuntime(ctx context.Context, directory string, config vmdconfig.VMDConfig, operation func(context.Context, MachineService) (MachineResponse, error)) (_ domain.Machine, returnErr error) {
+func (e powerExecutor) EnsureDeviceOn(ctx context.Context, directory, target string, authorize func(context.Context) error, config vmdconfig.VMDConfig) error {
+	_, err := e.withApplication(ctx, directory, config, "device power", func(ctx context.Context, runtime Runtime) (domain.Machine, error) {
+		if runtime.ensureDeviceOn == nil {
+			return domain.Machine{}, unavailableMachineOperation("ensure chip power")
+		}
+		return runtime.ensureDeviceOn(ctx, target, authorize)
+	})
+	return err
+}
+
+func (e powerExecutor) withRuntime(ctx context.Context, directory string, config vmdconfig.VMDConfig, operation func(context.Context, MachineService) (MachineResponse, error)) (domain.Machine, error) {
+	return e.withApplication(ctx, directory, config, "BMC power", func(ctx context.Context, runtime Runtime) (domain.Machine, error) {
+		response, err := operation(ctx, runtime.Machines)
+		return response.Machine, err
+	})
+}
+
+func (e powerExecutor) withApplication(ctx context.Context, directory string, config vmdconfig.VMDConfig, purpose string, operation func(context.Context, Runtime) (domain.Machine, error)) (_ domain.Machine, returnErr error) {
 	if e.factory == nil {
-		return domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power application runtime is unavailable"}
+		return domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: purpose + " application runtime is unavailable"}
 	}
 	defer func() {
 		if returnErr != nil {
-			returnErr = &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power operation could not be completed", Cause: returnErr, CauseSensitive: true}
+			code := diagnostic.CodeUnavailable
+			sensitive := purpose == "BMC power"
+			if d := diagnostic.Primary(returnErr); d != nil && !sensitive {
+				code = d.Code
+			}
+			returnErr = &diagnostic.Error{Code: code, Summary: purpose + " operation could not be completed", Cause: returnErr, CauseSensitive: sensitive}
 		}
 	}()
+	return e.withScopedApplication(ctx, directory, config, purpose, operation)
+}
+
+// withScopedApplication shares lifecycle construction and closure while leaving
+// existing durable-intent diagnostics intact for the broker's wire renderer.
+func (e powerExecutor) withScopedApplication(ctx context.Context, directory string, config vmdconfig.VMDConfig, purpose string, operation func(context.Context, Runtime) (domain.Machine, error)) (_ domain.Machine, returnErr error) {
+	if e.factory == nil {
+		return domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: purpose + " application runtime is unavailable"}
+	}
 	config = normalizedVMDConfig(config)
 	if err := config.Validate(); err != nil {
 		return domain.Machine{}, err
@@ -129,7 +161,7 @@ func (e powerExecutor) withRuntime(ctx context.Context, directory string, config
 	defer func() {
 		if runtime.Close != nil {
 			if closeErr := runtime.Close(); closeErr != nil {
-				cleanup := &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power application runtime could not be closed", Cause: closeErr}
+				cleanup := &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: purpose + " application runtime could not be closed", Cause: closeErr}
 				returnErr = errors.Join(returnErr, cleanup)
 			}
 		}
@@ -137,6 +169,34 @@ func (e powerExecutor) withRuntime(ctx context.Context, directory string, config
 	if err := ctx.Err(); err != nil {
 		return domain.Machine{}, err
 	}
-	response, err := operation(ctx, runtime.Machines)
-	return response.Machine, err
+	return operation(ctx, runtime)
+}
+
+func (e powerExecutor) RequestRestart(ctx context.Context, directory, target string, force bool, generation, operationID string, config vmdconfig.VMDConfig) (domain.Machine, error) {
+	return e.withScopedApplication(ctx, directory, config, "BMC power", func(ctx context.Context, runtime Runtime) (domain.Machine, error) {
+		if runtime.machinePower == nil {
+			return domain.Machine{}, unavailableMachineOperation("request restart")
+		}
+		return runtime.machinePower.RequestPowerRestart(ctx, target, force, generation, operationID)
+	})
+}
+
+func (e powerExecutor) RecoverRestart(ctx context.Context, directory string, operation domain.PowerOperation, config vmdconfig.VMDConfig) error {
+	_, err := e.withScopedApplication(ctx, directory, config, "BMC power", func(ctx context.Context, runtime Runtime) (domain.Machine, error) {
+		if runtime.machinePower == nil {
+			return domain.Machine{}, unavailableMachineOperation("recover restart")
+		}
+		return domain.Machine{}, runtime.machinePower.RecoverPowerRestart(ctx, operation)
+	})
+	return err
+}
+
+func (e powerExecutor) FailOperation(ctx context.Context, directory string, failure lifecycle.PowerFailure, config vmdconfig.VMDConfig) error {
+	_, err := e.withScopedApplication(ctx, directory, config, "BMC power", func(ctx context.Context, runtime Runtime) (domain.Machine, error) {
+		if runtime.machinePower == nil {
+			return domain.Machine{}, unavailableMachineOperation("finalize power operation")
+		}
+		return domain.Machine{}, runtime.machinePower.FailPowerOperation(ctx, failure)
+	})
+	return err
 }

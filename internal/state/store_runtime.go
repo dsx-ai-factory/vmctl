@@ -41,14 +41,7 @@ WHERE machine_id = ? AND generation = ? AND pid_file = ?
 	return swapped, err
 }
 
-type RuntimeSnapshot struct {
-	Generation       string
-	Phase            domain.RuntimePhase
-	PIDFile          string
-	PID              int
-	ProcessStartTime uint64
-	HostBootID       string
-}
+type RuntimeSnapshot = domain.RuntimeSnapshot
 
 // PreparePendingRuntimeCleanup atomically claims an exact pending runtime for
 // cleanup and records the observed process identity. The machine must still be

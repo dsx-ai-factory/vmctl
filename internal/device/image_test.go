@@ -22,6 +22,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/devicepackage"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/state"
+	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 
 func imageService(t *testing.T, filesystem ...bool) (Service, name.Reference, func()) {
@@ -243,5 +244,193 @@ func TestEnsureImageDiagnostics(t *testing.T) {
 				t.Fatalf("error=%v; want %s", err, want)
 			}
 		})
+	}
+}
+
+func TestPrepareImageStagesTagChangeWithoutChangingIdentity(t *testing.T) {
+	s, ref, _ := imageService(t, true)
+	original, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	retained := filepath.Join(s.Store.Dir(), "devices", original.ID, "files", "retained")
+	if err := os.WriteFile(retained, []byte("device data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	replacement := ref.Context().Tag("2.0.0")
+	b, err := devicetest.Bundle("amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Metadata.Version = "2.0.0"
+	b.Metadata.Device.Filesystem = true
+	b.Config, err = deviceartifact.Encode(b.Metadata)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Packages.Registry.Push(t.Context(), replacement, []deviceartifact.Bundle{b}, false); err != nil {
+		t.Fatal(err)
+	}
+	candidate, err := s.PrepareImage(t.Context(), "lab", "simple0", replacement.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if candidate.Image != replacement.Name() || candidate.ImageDigest == original.ImageDigest || candidate.Library == original.Library {
+		t.Fatal("replacement was not resolved")
+	}
+	saved, err := s.Resolve(t.Context(), original.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(saved, original) {
+		t.Fatal("preparation changed saved identity")
+	}
+	update := domain.DeviceImageUpdate{Expected: original, Desired: candidate}
+	if err := s.Store.UpdateDeviceImages(t.Context(), "lab", []domain.DeviceImageUpdate{update}); err != nil {
+		t.Fatal(err)
+	}
+	s.Packages.Registry = nil
+	again, err := s.PrepareImage(t.Context(), "lab", "simple0", replacement.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(again, candidate) {
+		t.Fatal("replacement was not pinned durably")
+	}
+	data, err := os.ReadFile(retained)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "device data" {
+		t.Fatal("update changed persistent device files")
+	}
+	if !reflect.DeepEqual(original.Ports, again.Ports) {
+		t.Fatal("update changed port identities")
+	}
+}
+
+func TestPrepareImageRejectsIncompatibleDescriptorBeforeMutation(t *testing.T) {
+	for _, change := range []string{"ports", "filesystem", "pci"} {
+		t.Run(change, func(t *testing.T) {
+			s, ref, _ := imageService(t)
+			original, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name())
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := devicetest.Bundle("amd64")
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch change {
+			case "ports":
+				b.Metadata.Device.Ports["third"] = b.Metadata.Device.Ports["left"]
+			case "filesystem":
+				b.Metadata.Device.Filesystem = true
+			case "pci":
+				p := b.Metadata.Device.Ports["left"]
+				p.BARs = []uint64{8192}
+				b.Metadata.Device.Ports["left"] = p
+			}
+			b.Config, err = deviceartifact.Encode(b.Metadata)
+			if err != nil {
+				t.Fatal(err)
+			}
+			replacement := ref.Context().Tag("2.0.0")
+			if _, err := s.Packages.Registry.Push(t.Context(), replacement, []deviceartifact.Bundle{b}, false); err != nil {
+				t.Fatal(err)
+			}
+			_, err = s.PrepareImage(t.Context(), "lab", "simple0", replacement.Name())
+			want := "device image is incompatible with its saved identity\n  device: lab/simple0\n  hint: use an image with the same device descriptor or run 'vm stack down' before recreating the device"
+			if err == nil || err.Error() != want {
+				t.Fatalf("error=%v; want %s", err, want)
+			}
+			saved, err := s.Resolve(t.Context(), original.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(saved, original) {
+				t.Fatal("incompatible package changed saved identity")
+			}
+		})
+	}
+}
+
+func TestPrepareImageRejectsUnsupportedAttachedGuest(t *testing.T) {
+	s, ref, _ := imageService(t)
+	original, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	machine := domain.Machine{ID: "host", Name: "host", Stack: "lab", Arch: "x86_64", State: domain.MachineStopped,
+		Devices: []domain.DeviceAttachment{{Name: "dev", DeviceID: original.ID, Source: original.Name, Port: "left", Library: original.Library, Descriptor: original.Descriptor}}}
+	if err := s.Store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	b, err := devicetest.Bundle("amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Metadata.GuestArchitectures = []string{"aarch64"}
+	b.Metadata.GuestMachines = []string{"virt"}
+	b.Config, err = deviceartifact.Encode(b.Metadata)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := ref.Context().Tag("arm-guests")
+	if _, err := s.Packages.Registry.Push(t.Context(), replacement, []deviceartifact.Bundle{b}, false); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.PrepareImage(t.Context(), "lab", "simple0", replacement.Name())
+	want := "device package is incompatible with this guest\n  guest architecture: x86_64\n  guest machine: q35\n  supported architectures: aarch64\n  supported machines: virt"
+	if err == nil || err.Error() != want {
+		t.Fatalf("error=%v want %s", err, want)
+	}
+	saved, err := s.Resolve(t.Context(), original.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.ImageDigest != original.ImageDigest {
+		t.Fatal("incompatible guest update changed package")
+	}
+}
+
+func TestPrepareImageDoesNotCheckGuestArchitectureForChipAttachments(t *testing.T) {
+	s, ref, _ := imageService(t)
+	bundle, err := devicetest.Bundle("amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle.Metadata.Device.Ports["right"] = device.PCIInterface{Chip: true}
+	bundle.Config, err = deviceartifact.Encode(bundle.Metadata)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Packages.Registry.Push(t.Context(), ref, []deviceartifact.Bundle{bundle}, true); err != nil {
+		t.Fatal(err)
+	}
+	original, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	machine := domain.Machine{ID: "chip-host", Name: "chip-host", Stack: "lab", Arch: "aarch64", MachineType: "virt", State: domain.MachineStopped,
+		Devices: []domain.DeviceAttachment{{Name: "chip", DeviceID: original.ID, Source: original.Name, Port: "right", Library: original.Library, Descriptor: original.Descriptor, Lifecycle: []string{"ensure_on"}}}}
+	if err := s.Store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	bundle.Metadata.Version = "2.0.0"
+	bundle.Config, err = deviceartifact.Encode(bundle.Metadata)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := ref.Context().Tag("2.0.0")
+	if _, err := s.Packages.Registry.Push(t.Context(), replacement, []deviceartifact.Bundle{bundle}, false); err != nil {
+		t.Fatal(err)
+	}
+	candidate, err := s.PrepareImage(t.Context(), "lab", "simple0", replacement.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if candidate.ID != original.ID || candidate.ImageDigest == original.ImageDigest {
+		t.Fatal("chip attachment prevented image update")
 	}
 }

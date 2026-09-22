@@ -10,7 +10,7 @@ list prebuilt native device packages. The instance commands below continue to
 manage stack declarations and their bindings.
 
 A virtual device declaration prepares an immutable Go shared library and peer
-identities. Each VM binding creates a native PCI endpoint inside that VM's QEMU
+identities. Each PCI binding creates a native endpoint inside that VM's QEMU
 process. There is no separate device daemon and no guest-side transport adapter.
 The guest discovers PCI configuration space, maps the declared memory BARs, and
 accesses registers.
@@ -18,6 +18,13 @@ accesses registers.
 The minimal [simple device](../devices/simple) broadcasts an interrupt to its
 peers and acknowledges received interrupts through BAR0. The core integration
 suite uses it to exercise native PCI, pairing and interrupt acknowledgement.
+
+Native device workers can use [scoped lifecycle services](device-lifecycle-design.md)
+through `VMD` to observe host power/reset and ensure an attached chip VM is on.
+The policy runs for the lifetime of its native attachment. Blocking lifecycle
+calls belong in an `OnAttach` worker that is canceled and joined by `OnClose`.
+A port declared with `AttachChip()` is a daemon-owned chip power endpoint; it
+creates no PCI function, consumes no PCI slot, and needs no running chip VM.
 
 ## Stack declaration
 
@@ -51,7 +58,7 @@ consume an image. Registry credentials are shared with `vm image login`.
 For local device development, replace `image` with `build: ./devices/simple`.
 `build` is relative to the stack file and names a Go main package containing
 `device.json`. The manifest declares ABI version 2, the model name, and a map of two or three
-port names to PCI interfaces. Each port specifies its own vendor/device IDs,
+port names to PCI interfaces or `{"chip": true}` power endpoints. Each PCI port specifies its own vendor/device IDs,
 class, revision, and ordered BAR sizes. The checked-in simple manifest is an
 example. Device declarations and their artifacts precede dependent VMs in
 the resource order; VM `depends_on` continues to order machines. Binding both
@@ -82,16 +89,27 @@ retained machines or networks keep the registration. Data volumes remain unless
 `--volumes` was selected, as before.
 
 Image declarations save the selected platform manifest digest with the device
-identity. Updating a tag or running `vm devices pull` does not change an existing
-device. To adopt a new release under the same tag, pull it, tear the stack down,
-and build or apply the stack again. Existing devices can be reused offline;
-if their package cache is missing, recovery pulls the saved digest.
+identity. Moving a registry tag or running `vm devices pull` does not change an
+existing device while its declared reference stays the same. Existing devices
+can be reused offline; if their package cache is missing, recovery pulls the
+saved digest.
 
-Artifacts are immutable until teardown. After changing device image, source, or a
-binding, run `vm stack down`, then build and apply the stack again. An existing
-declaration is reused by `stack build`; it is not an incremental rebuild command
-in this prototype. Old 0.1–0.4 files keep their existing behavior; using devices
-requires explicitly selecting 0.5.
+To update a device, change `devices.<name>.image` to the new tag or digest and
+run `vm stack up`. The replacement must retain the same device descriptor,
+including ports, PCI interfaces, and filesystem support. All attached running
+or frozen guests stop before the package switches and restart in dependency
+order. The existing restart prompt applies; use `--force` for non-interactive
+updates. Device identity, peer credentials, bindings, persistent device files,
+and VM disks survive. A reference change resolving to the same package does not
+restart guests. `stack build` caches and validates replacements without changing
+the package used by existing devices.
+
+After changing source, a binding, the device descriptor, or switching between
+`build` and `image`, run `vm stack down`, then build and apply the stack again.
+To adopt a new release under an unchanged mutable tag, pull it, tear the stack
+down, and build or apply it again. Source builds remain immutable for the
+lifetime of a device. Old 0.1–0.4 files keep their existing behavior; using
+devices requires explicitly selecting 0.5.
 
 ## Device code and QEMU
 
@@ -224,7 +242,23 @@ local register state. Messages are ordered within a connection, but messages
 in flight are discarded on disconnect; there is no replay or failover. Protocols
 requiring delivery acknowledgements must implement them in the device model.
 
-## Building the native frontend
+## Installing the native frontend
+
+Install the managed runtime through host setup, then start the current daemon:
+
+```sh
+sudo vm host setup --apply --native-devices
+vm setup
+```
+
+Host setup builds the pinned QEMU release with the frontend embedded in `vm`,
+verifies both guest-architecture emulators, and activates it under
+`/usr/local/lib/vm/qemu/current`. Native-device VMs automatically use that runtime;
+no manual PATH change or source checkout is required. Reapplying setup reuses an
+unchanged build. See [host setup](host-setup.md#native-pci-device-runtime) for
+prerequisites and installation behavior.
+
+### Building a custom frontend for development
 
 Use a disposable vmctl test host for this workflow. The frontend is pinned to
 QEMU 9.2.4. Install a C toolchain, Meson, Ninja, pkg-config, Python, GLib, Pixman,
@@ -249,7 +283,9 @@ vm device inspect lab/simple0
 vm stack down -f lab.yaml
 ```
 
-The custom QEMU must be on the daemon's execution PATH. Building device code
+When no managed native runtime is installed, custom QEMU must be on the daemon's
+execution PATH. The managed runtime takes precedence for native-device VMs when
+present. Building device code
 also requires Go and a C compiler. Standard QEMU does not contain `vmctl-pci`.
 For image-backed devices, startup compares the selected QEMU version with the
 pinned image's `runtime.qemu_versions` metadata. A mismatch emits a warning and

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-package reconcile
+package lifecycle
 
 import (
 	"context"
@@ -32,7 +32,7 @@ func TestUncertainMediaBootKeepsInspectionAvailableWithoutReplay(t *testing.T) {
 			if err := store.Add(t.Context(), machine); err != nil {
 				t.Fatal(err)
 			}
-			reconciler := Reconciler{Store: store,
+			reconciler := machineRecovery{Store: store,
 				Restart: func(context.Context, string) error { return errors.New("uncertain boot must not be restarted") },
 				Alive: func(domain.Machine) (bool, error) {
 					return false, errors.New("uncertain locator must remain available for explicit ForceOff")

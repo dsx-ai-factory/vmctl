@@ -45,7 +45,7 @@ func TestDevicePCIAddressSurvivesReload(t *testing.T) {
 
 func TestPCIAddressMigrationPreservesAutomaticBindings(t *testing.T) {
 	dir := t.TempDir()
-	db := openStoreAtMigrationVersion(t, dir, 43)
+	db := openStoreAtMigrationVersion(t, dir, 44)
 	if err := insertMachine(t.Context(), db, domain.Machine{ID: "machine", Name: "machine", Stack: "lab", State: domain.MachineStopped}); err != nil {
 		t.Fatal(err)
 	}

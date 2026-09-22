@@ -5,6 +5,7 @@
 package devicefs
 
 import (
+	"context"
 	"errors"
 	"io"
 	"io/fs"
@@ -266,4 +267,17 @@ func (d directoryEntry) Info() (fs.FileInfo, error) {
 		return err
 	})
 	return info, err
+}
+
+func (Unavailable) Chip(context.Context, string) (device.ChipPower, error) {
+	return nil, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "device chip power is not granted", Cause: fs.ErrPermission}
+}
+func (Unavailable) WatchHost(context.Context, func(context.Context, device.HostEvent) error) error {
+	return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "device host observation is not granted", Cause: fs.ErrPermission}
+}
+func (s *Filesystem) Chip(ctx context.Context, port string) (device.ChipPower, error) {
+	return Unavailable{}.Chip(ctx, port)
+}
+func (s *Filesystem) WatchHost(ctx context.Context, notify func(context.Context, device.HostEvent) error) error {
+	return Unavailable{}.WatchHost(ctx, notify)
 }

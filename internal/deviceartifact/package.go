@@ -104,14 +104,28 @@ func ValidateDescriptor(d domain.DeviceDescriptor) error {
 		if !ValidName(port) {
 			return Invalid("device manifest requires ABI 2 and two or three named PCI ports", nil)
 		}
-		if err := ValidatePCIInterface(d.Ports[port]); err != nil {
+		if err := ValidatePort(d.Ports[port]); err != nil {
 			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device port interface is invalid", Fields: []diagnostic.Field{{Label: "port", Value: port}}, Cause: err}
 		}
 	}
 	return nil
 }
 
+// ValidatePort accepts either a PCI function or a daemon-owned chip endpoint.
+func ValidatePort(p device.PCIInterface) error {
+	if !p.Chip {
+		return ValidatePCIInterface(p)
+	}
+	if p.PCI != (device.PCIIdentity{}) || len(p.BARs) != 0 || p.DMA || p.NoINTx || p.MSIXVectors != 0 || p.DeferredReady || p.SRIOV != nil || p.PCIVendorBytes != 0 || p.PCIVPDBytes != 0 {
+		return Invalid("chip power port cannot declare a PCI interface", nil)
+	}
+	return nil
+}
+
 func ValidatePCIInterface(p device.PCIInterface) error {
+	if p.Chip {
+		return Invalid("chip power port has no PCI frontend", nil)
+	}
 	if p.PCI.VendorID == 0 || p.PCI.DeviceID == 0 || len(p.BARs) == 0 || len(p.BARs) > 6 {
 		return Invalid("device PCI interface requires nonzero vendor/device IDs and one to six memory BARs", nil)
 	}
@@ -264,7 +278,7 @@ func CheckHost(m Metadata, os, architecture string) error {
 func CompatibleRelease(a, b Metadata) bool {
 	// Platform-specific libc and library digests may differ across variants.
 	return a.Name == b.Name && a.Version == b.Version && a.Runtime.Frontend == b.Runtime.Frontend && a.Runtime.NativeABI == b.Runtime.NativeABI && slices.Equal(a.Runtime.QEMU, b.Runtime.QEMU) && slices.Equal(a.GuestArchitectures, b.GuestArchitectures) && slices.Equal(a.GuestMachines, b.GuestMachines) && a.Device.ABI == b.Device.ABI && a.Device.Name == b.Device.Name && a.Device.Filesystem == b.Device.Filesystem && maps.EqualFunc(a.Device.Ports, b.Device.Ports, func(a, b device.PCIInterface) bool {
-		return a.PCI == b.PCI && slices.Equal(a.BARs, b.BARs) && a.DMA == b.DMA && a.NoINTx == b.NoINTx && a.MSIXVectors == b.MSIXVectors && a.DeferredReady == b.DeferredReady && sameSRIOV(a.SRIOV, b.SRIOV) && a.PCIVendorBytes == b.PCIVendorBytes && a.PCIVPDBytes == b.PCIVPDBytes
+		return a.Chip == b.Chip && a.PCI == b.PCI && slices.Equal(a.BARs, b.BARs) && a.DMA == b.DMA && a.NoINTx == b.NoINTx && a.MSIXVectors == b.MSIXVectors && a.DeferredReady == b.DeferredReady && sameSRIOV(a.SRIOV, b.SRIOV) && a.PCIVendorBytes == b.PCIVendorBytes && a.PCIVPDBytes == b.PCIVPDBytes
 	})
 }
 

@@ -39,6 +39,7 @@ func (r fixedStateRegistry) Configuration(string) (vmdconfig.VMDConfig, error) {
 }
 
 type recordingPowerExecutor struct {
+	storedPowerLifecycle
 	machines      map[string]domain.Machine
 	inspectErrors map[string]error
 	actions       []string
@@ -555,6 +556,7 @@ func TestPowerServiceReturnsBrokerFailureForDaemonLoggingAfterSafeResponse(t *te
 }
 
 type timeoutPowerExecutor struct {
+	storedPowerLifecycle
 	bmc         domain.Machine
 	target      domain.Machine
 	targetCalls int

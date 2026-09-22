@@ -19,9 +19,18 @@ import (
 )
 
 // EnsureImage pins a verified, host-compatible package to this device identity.
-// A tag is resolved only for a new identity; an existing identity always uses its
-// saved manifest digest, including when recovering an absent package cache.
-func (s Service) EnsureImage(ctx context.Context, stack, name, image string) (_ domain.VirtualDevice, returnErr error) {
+// Existing references retain their saved manifest digest.
+func (s Service) EnsureImage(ctx context.Context, stack, name, image string) (domain.VirtualDevice, error) {
+	return s.prepareImage(ctx, stack, name, image, false)
+}
+
+// PrepareImage verifies a replacement without changing the saved device. New
+// declarations are materialized normally; existing references remain pinned.
+func (s Service) PrepareImage(ctx context.Context, stack, name, image string) (domain.VirtualDevice, error) {
+	return s.prepareImage(ctx, stack, name, image, true)
+}
+
+func (s Service) prepareImage(ctx context.Context, stack, name, image string, allowUpdate bool) (_ domain.VirtualDevice, returnErr error) {
 	release, err := s.Store.ClaimStackOperation(ctx, stack)
 	if err != nil {
 		return domain.VirtualDevice{}, err
@@ -46,7 +55,7 @@ func (s Service) EnsureImage(ctx context.Context, stack, name, image string) (_ 
 		if existing.Phase != "ready" {
 			return empty, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device deletion is in progress", Fields: []diagnostic.Field{{Label: "device ID", Value: existing.ID}}, Hint: "retry 'vm stack down' to finish device cleanup"}
 		}
-		if existing.Build != "" || existing.Image != ref.Name() {
+		if existing.Build != "" || (!allowUpdate && existing.Image != ref.Name()) {
 			return empty, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device declaration changed", Hint: "run 'vm stack down' before rebuilding the device"}
 		}
 		if !deviceartifact.ValidDigest(existing.ImageDigest) {
@@ -58,7 +67,7 @@ func (s Service) EnsureImage(ctx context.Context, stack, name, image string) (_ 
 	}
 	target := ref.Name()
 	pullRef := ref
-	if existing.ID != "" {
+	if existing.ID != "" && existing.Image == ref.Name() {
 		target = existing.ImageDigest
 		pullRef = ref.Context().Digest(existing.ImageDigest)
 	}
@@ -76,6 +85,29 @@ func (s Service) EnsureImage(ctx context.Context, stack, name, image string) (_ 
 	}
 	if err != nil {
 		return empty, err
+	}
+	if existing.ID != "" && existing.Image != ref.Name() {
+		if !reflect.DeepEqual(entry.Metadata.Device, existing.Descriptor) {
+			return empty, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device image is incompatible with its saved identity",
+				Fields: []diagnostic.Field{{Label: "device", Value: existing.Name}},
+				Hint:   "use an image with the same device descriptor or run 'vm stack down' before recreating the device"}
+		}
+		machines, err := s.Store.List(ctx)
+		if err != nil {
+			return empty, err
+		}
+		for _, machine := range machines {
+			for _, attachment := range machine.Devices {
+				if attachment.DeviceID == existing.ID && !existing.Descriptor.Ports[attachment.Port].Chip {
+					if err := checkImageGuest(entry.Metadata, machine); err != nil {
+						return empty, err
+					}
+					break
+				}
+			}
+		}
+		existing.Image, existing.ImageDigest, existing.Library = ref.Name(), entry.Digest, entry.LibraryPath
+		return existing, s.checkFilesystem(existing)
 	}
 	if existing.ID != "" {
 		if entry.Digest != existing.ImageDigest || entry.LibraryPath != existing.Library || !reflect.DeepEqual(entry.Metadata.Device, existing.Descriptor) {

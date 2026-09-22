@@ -241,3 +241,87 @@ func TestInvalidDeviceImageDeclarations(t *testing.T) {
 		}
 	}
 }
+
+func TestControllerLifecycleGrantsRoundTrip(t *testing.T) {
+	path, data := deviceStack(t)
+	data = []byte(strings.ReplaceAll(string(data), "port: left", "port: left\n        lifecycle: [observe]"))
+	c, err := decode(path, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := decode(path, encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(c.VMs, got.VMs) {
+		t.Fatal("lifecycle grants lost")
+	}
+	for _, grants := range [][]string{{"restart"}, {"observe", "observe"}} {
+		a := c.VMs["host0"].Devices["simple"]
+		a.Lifecycle = grants
+		c.VMs["host0"].Devices["simple"] = a
+		err := c.Validate()
+		want := "device lifecycle grants must be unique observe or ensure_on values\n  VM: host0\n  attachment: simple"
+		if err == nil || err.Error() != want {
+			t.Fatalf("error=%v", err)
+		}
+	}
+}
+
+func TestChipEndpointsDoNotConsumePCISlots(t *testing.T) {
+	path, _ := deviceStack(t)
+	manifest := `{"abi":2,"name":"simple","ports":{"left":{"pci":{"vendor_id":4660,"device_id":4592},"bars":[4096]},"right":{"chip":true}}}`
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "simple", "device.json"), []byte(manifest), 0600); err != nil {
+		t.Fatal(err)
+	}
+	data := "version: \"0.5\"\nname: lab\ndevices:\n"
+	for i := range 14 {
+		data += fmt.Sprintf("  simple%d: {build: ./simple}\n", i)
+	}
+	data += "vms:\n  chips:\n    image: base\n    devices:\n"
+	for i := range 14 {
+		data += fmt.Sprintf("      power%d: {source: simple%d, port: right, lifecycle: [ensure_on]}\n", i, i)
+	}
+	c, err := decode(path, []byte(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestChipPCIAddressSelection(t *testing.T) {
+	path, _ := deviceStack(t)
+	manifest := `{"abi":2,"name":"simple","ports":{"left":{"pci":{"vendor_id":4660,"device_id":4592},"bars":[4096]},"right":{"chip":true}}}`
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "simple", "device.json"), []byte(manifest), 0600); err != nil {
+		t.Fatal(err)
+	}
+	data := "version: \"0.5\"\nname: lab\ndevices:\n"
+	for i := range 14 {
+		data += fmt.Sprintf("  simple%d: {build: ./simple}\n", i)
+	}
+	data += "vms:\n  chips:\n    image: base\n    devices:\n      nic: {source: simple0, port: left, pci_address: \"0000:03:00.0\"}\n"
+	for i := range 14 {
+		data += fmt.Sprintf("      power%d: {source: simple%d, port: right}\n", i, i)
+	}
+	c, err := decode(path, []byte(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	attachment := c.VMs["chips"].Devices["power0"]
+	attachment.PCIAddress = "0000:02:00.0"
+	c.VMs["chips"].Devices["power0"] = attachment
+	err = c.Validate()
+	want := "power-only device port cannot have a PCI address\n  VM: chips\n  attachment: power0\n  hint: omit pci_address from the power-only attachment"
+	if err == nil || err.Error() != want {
+		t.Fatalf("error=%v; want %s", err, want)
+	}
+}

@@ -118,7 +118,9 @@ digests, library digest and size, and the library's ELF architecture. It does no
 load or execute the library or inspect the installed QEMU runtime.
 
 Before starting a VM with an image-backed device, `vm` reads the version of the
-QEMU executable selected for that guest architecture from the daemon's PATH. If
+QEMU executable selected for that guest architecture. It uses the managed native
+runtime installed by `vm host setup --apply --native-devices` when present, or
+the daemon's PATH otherwise. If
 it is absent from the image's `runtime.qemu_versions` list, `vm` warns with the
 machine, device, pinned image digest, required versions, and selected version.
 The mismatch does not block startup. A matching version produces no warning.
@@ -172,13 +174,38 @@ compile source. Configuration-only validation checks the reference syntax
 without contacting the registry.
 
 The device identity saves the selected platform manifest digest, visible in
-`vm device inspect`. Existing instances retain that digest when a tag moves,
-including after `vm devices pull` refreshes the local reference. Use an explicit
-digest in YAML for reproducible creation on other hosts. To update an existing
-stack under a mutable tag, pull the new package, run `vm stack down`, then build
-or apply the stack again. Teardown removes instance identities and bindings;
-it keeps cached packages. Cached identities work offline, and a missing package
-cache is restored by its saved digest rather than the current tag.
+`vm device inspect`. Existing instances retain that digest when a registry tag
+moves, including after `vm devices pull` refreshes the local reference. Use an
+explicit digest in YAML for reproducible creation on other hosts.
+
+To update an existing device, change its YAML `image` reference to another tag
+or digest and run `vm stack up`:
+
+```yaml
+devices:
+  simple0:
+    image: nvcr.io/<org>/<team>/device-simple:2.0.0
+```
+
+The replacement is verified before guests stop. Its device descriptor must
+match the existing one, including ports, PCI interfaces, and filesystem support.
+All attached running or frozen guests stop before the package switches, then
+restart once in dependency order. Interactive use asks for restart confirmation;
+non-interactive use requires `vm stack up --force`. Device identities, peer
+credentials, bindings, persistent device files, and VM disks are preserved.
+Changing only the reference to the same package requires no restart.
+`stack build` caches a replacement without applying it to an existing device.
+
+Every attached machine must still appear in the stack file. If a stop fails,
+the saved packages remain unchanged. If startup fails after the atomic package
+switch, the replacement stays pinned. Correct the reported failure and rerun
+`vm stack up` to resume. Updates do not automatically roll back guest state.
+
+An unchanged mutable tag remains pinned. To adopt newer content under that same
+reference, pull it, run `vm stack down`, then build or apply the stack again.
+Teardown removes instance identities and bindings; it keeps cached packages.
+Cached identities work offline, and a missing package cache is restored by its
+saved digest rather than the current tag.
 
 ## OCI representation
 

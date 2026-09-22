@@ -114,15 +114,38 @@ stage_l1_vm_binary() {
     sudo install --mode=0755 /dev/stdin /usr/local/bin/vm <"$source_binary"
 }
 
+# Keep source-build coverage on two clean APT distributions. Other cells still
+# exercise the default setup path, including Rocky's manual dependencies.
+run_l1_native_setup() {
+  local vm_binary=$1 state_dir=$2 base=$3
+  case "$base" in
+    debian-13|ubuntu-24.04) ;;
+    *) return 0 ;;
+  esac
+  printf 'Installing native QEMU on %s\n' "$base" || return
+  run_l1_host_setup "$vm_binary" "$state_dir" \
+    /usr/local/bin/vm host setup --apply --user-id 1000 --native-devices || return
+  printf 'Verifying native QEMU reuse on %s\n' "$base" || return
+  run_l1_host_setup "$vm_binary" "$state_dir" \
+    /usr/local/bin/vm host setup --apply --user-id 1000 --native-devices --skip-deps
+}
+
 run_l1_host_setup() {
   if [[ "$#" -lt 3 ]]; then
     printf 'L1 host setup requires a vm binary, state directory, and command.\n' >&2
     return 1
   fi
-  local vm_binary=$1 state_dir=$2 started_at deadline
+  local vm_binary=$1 state_dir=$2 started_at deadline argument
+  local timeout_seconds=$L1_HOST_SETUP_TIMEOUT_SECONDS
   shift 2
+  for argument in "$@"; do
+    if [[ "$argument" == --native-devices ]]; then
+      # Source compilation can be slow on TCG-only L1 runners.
+      timeout_seconds=5400
+    fi
+  done
   started_at=$(l1_now_seconds) || return
-  deadline=$((started_at + L1_HOST_SETUP_TIMEOUT_SECONDS))
+  deadline=$((started_at + timeout_seconds))
   local -a shell_command=(
     "$vm_binary" --state-dir "$state_dir" shell l1 --
   )
@@ -163,12 +186,12 @@ run_l1_host_setup() {
         now=$(l1_now_seconds) || return
         if ((now >= deadline)); then
           printf 'L1 host setup did not finish within %d seconds.\n' \
-            "$L1_HOST_SETUP_TIMEOUT_SECONDS" >&2
+            "$timeout_seconds" >&2
           printf '  unit: %s\n' "$L1_HOST_SETUP_UNIT" >&2
           return 124
         fi
         printf 'vm shell disconnected with status 255 while observing L1 host setup; retrying attempt %d before the %d-second deadline\n' \
-          "$((attempt + 1))" "$L1_HOST_SETUP_TIMEOUT_SECONDS" >&2 || return
+          "$((attempt + 1))" "$timeout_seconds" >&2 || return
         sleep "$L1_VM_SHELL_RETRY_DELAY_SECONDS" || return
         continue
       fi
@@ -232,7 +255,7 @@ run_l1_host_setup() {
       now=$(l1_now_seconds) || return
       if ((now >= deadline)); then
         printf 'L1 host setup did not finish within %d seconds.\n' \
-          "$L1_HOST_SETUP_TIMEOUT_SECONDS" >&2
+          "$timeout_seconds" >&2
         printf '  unit: %s\n' "$L1_HOST_SETUP_UNIT" >&2
         return 124
       fi

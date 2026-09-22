@@ -116,6 +116,10 @@ func decode(abs string, data []byte) (Config, error) {
 		config.Volumes[name] = configured
 	}
 	for name, vm := range config.VMs {
+		for binding, attachment := range vm.Devices {
+			sort.Strings(attachment.Lifecycle)
+			vm.Devices[binding] = attachment
+		}
 		if vm.ImageBuild != nil {
 			vm.ImageBuild.Path = resolvePath(base, vm.ImageBuild.Path)
 			if vm.Image == "" && !vm.imageTagSet {

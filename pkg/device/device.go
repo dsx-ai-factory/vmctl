@@ -61,8 +61,10 @@ type PCIIdentity struct {
 // have one level INTx interrupt unless NoINTx is set. MSI-X reserves BAR5 for
 // the frontend-owned table and pending-bit array. The model owns register behavior.
 type PCIInterface struct {
-	PCI            PCIIdentity `json:"pci"`
-	BARs           []uint64    `json:"bars"`
+	// Chip declares a VM-backed chip power endpoint with no PCI presentation.
+	Chip           bool        `json:"chip,omitempty"`
+	PCI            PCIIdentity `json:"pci,omitzero"`
+	BARs           []uint64    `json:"bars,omitempty"`
 	DMA            bool        `json:"dma,omitempty"`
 	NoINTx         bool        `json:"no_intx,omitempty"`
 	MSIXVectors    uint32      `json:"msix_vectors,omitempty"`

@@ -297,6 +297,19 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 	if err != nil {
 		return plan, err
 	}
+	for _, name := range vmstack.SortedKeys(devices) {
+		desired := devices[name]
+		if desired.Image == "" {
+			continue
+		}
+		expected, err := s.config.Devices.Resolve(ctx, desired.ID)
+		if err != nil {
+			return plan, err
+		}
+		if expected.Image != desired.Image {
+			plan.request.DeviceUpdates = append(plan.request.DeviceUpdates, domain.DeviceImageUpdate{Expected: expected, Desired: desired})
+		}
+	}
 	plannedNetworks := plan.targets.Networks()
 	for _, name := range vmstack.SortedKeys(request.Config.VMs) {
 		vm := request.Config.VMs[name]
@@ -336,15 +349,36 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 		}
 		resolvedMachine := plan.request.Machines[name]
 		board := strings.Split(spec.MachineType, ",")[0]
-		if len(vm.Devices) != 0 && !((spec.Arch == "x86_64" && (board == "" || board == "q35")) || (spec.Arch == "aarch64" && (board == "" || board == "virt"))) {
+		pciCount := 0
+		for _, attachment := range vm.Devices {
+			if !devices[attachment.Source].Descriptor.Ports[attachment.Port].Chip {
+				pciCount++
+			}
+		}
+		if pciCount > domain.MaximumNativeDeviceAttachments {
+			return plan, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "VM has too many native device attachments",
+				Fields: []diagnostic.Field{{Label: "VM", Value: name}, {Label: "attachments", Value: fmt.Sprint(pciCount)}, {Label: "maximum", Value: fmt.Sprint(domain.MaximumNativeDeviceAttachments)}},
+				Hint:   "split device attachments across VMs"}
+		}
+		if pciCount != 0 && !((spec.Arch == "x86_64" && (board == "" || board == "q35")) || (spec.Arch == "aarch64" && (board == "" || board == "virt"))) {
 			return plan, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "native PCI devices require x86_64 q35 or aarch64 virt guests"}
 		}
 		for _, binding := range vmstack.SortedKeys(vm.Devices) {
 			configured := vm.Devices[binding]
 			d := devices[configured.Source]
+			if d.Descriptor.Ports[configured.Port].Chip && configured.PCIAddress != "" {
+				return plan, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "power-only device port cannot have a PCI address",
+					Fields: []diagnostic.Field{{Label: "VM", Value: name}, {Label: "attachment", Value: binding}},
+					Hint:   "omit pci_address from the power-only attachment"}
+			}
+			if !d.Descriptor.Ports[configured.Port].Chip {
+				if err := s.config.Devices.CheckImageGuest(ctx, d, domain.Machine{Arch: spec.Arch, MachineType: spec.MachineType}); err != nil {
+					return plan, err
+				}
+			}
 			for _, port := range d.Ports {
 				if port.Name == configured.Port {
-					resolvedMachine.Devices = append(resolvedMachine.Devices, domain.DeviceAttachment{PCIAddress: configured.PCIAddress, Name: binding, DeviceID: d.ID, Source: d.Name, Port: port.Name, Library: d.Library, Descriptor: d.Descriptor, Policy: port.Policy, Peers: port.Peers})
+					resolvedMachine.Devices = append(resolvedMachine.Devices, domain.DeviceAttachment{PCIAddress: configured.PCIAddress, Lifecycle: append([]string(nil), configured.Lifecycle...), Name: binding, DeviceID: d.ID, Source: d.Name, Port: port.Name, Library: d.Library, Descriptor: d.Descriptor, Policy: port.Policy, Peers: port.Peers})
 				}
 			}
 		}
@@ -621,7 +655,7 @@ func (s stackApplication) prepareDevices(ctx context.Context, config vmstack.Con
 			var d domain.VirtualDevice
 			var err error
 			if declaration.Image != "" {
-				d, err = s.config.Devices.EnsureImage(ctx, config.Name, resource.Name, declaration.Image)
+				d, err = s.config.Devices.PrepareImage(ctx, config.Name, resource.Name, declaration.Image)
 			} else {
 				d, err = s.config.Devices.Ensure(ctx, config.Name, resource.Name, declaration.Build)
 			}

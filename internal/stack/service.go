@@ -37,8 +37,11 @@ type Store interface {
 	NetworkLink(context.Context, string) (domain.NetworkLink, error)
 	ListNetworkPairs(context.Context) ([]domain.NetworkPair, error)
 	ListDevices(context.Context) ([]domain.VirtualDevice, error)
+	ValidateDeviceImageUpdates(context.Context, string, []domain.DeviceImageUpdate) error
+	UpdateDeviceImages(context.Context, string, []domain.DeviceImageUpdate) error
 	ClaimStackOperation(context.Context, string) (func() error, error)
 	CheckStackActive(context.Context, string) error
+	SetStackDeviceLifecycle(context.Context, string, bool) error
 	StackTeardown(context.Context, string) (domain.StackTeardown, error)
 	ListStackTeardowns(context.Context) ([]domain.StackTeardown, error)
 	BeginStackTeardown(context.Context, domain.StackTeardown) error
@@ -145,6 +148,7 @@ type MachineResources struct {
 }
 
 type UpRequest struct {
+	DeviceUpdates     []domain.DeviceImageUpdate
 	Config            Config
 	Machines          map[string]ResolvedMachine
 	RestartAuthorized bool

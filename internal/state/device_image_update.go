@@ -1,0 +1,117 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package state
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"reflect"
+	"sort"
+
+	"github.com/nvidia-dev/vmctl/internal/deviceartifact"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+)
+
+// ValidateDeviceImageUpdates checks the snapshot without requiring stopped
+// guests. UpdateDeviceImages repeats this check inside its write transaction.
+func (s *Store) ValidateDeviceImageUpdates(ctx context.Context, stack string, updates []domain.DeviceImageUpdate) error {
+	devices, err := s.ListDevices(ctx)
+	if err != nil {
+		return err
+	}
+	return validateDeviceImageUpdates(stack, devices, updates)
+}
+
+func validateDeviceImageUpdates(stack string, devices []domain.VirtualDevice, updates []domain.DeviceImageUpdate) error {
+	byID := make(map[string]domain.VirtualDevice, len(devices))
+	for _, d := range devices {
+		byID[d.ID] = d
+	}
+	seen := make(map[string]bool)
+	for _, update := range updates {
+		expected, desired := update.Expected, update.Desired
+		current, ok := byID[expected.ID]
+		if !ok || seen[expected.ID] || !reflect.DeepEqual(current, expected) {
+			return deviceImageUpdateConflict(expected.Name, "saved device or bindings changed")
+		}
+		seen[expected.ID] = true
+		if expected.Stack != stack || expected.Phase != "ready" || expected.Image == "" || expected.Build != "" || desired.Image == "" || !deviceartifact.ValidDigest(desired.ImageDigest) || desired.Library == "" {
+			return deviceImageUpdateConflict(expected.Name, "device is not eligible for an image update")
+		}
+		// Only the reference, immutable package digest, and library can change.
+		desired.Image, desired.ImageDigest, desired.Library = expected.Image, expected.ImageDigest, expected.Library
+		if !reflect.DeepEqual(desired, expected) {
+			return deviceImageUpdateConflict(expected.Name, "device identity, descriptor, or bindings changed")
+		}
+	}
+	return nil
+}
+
+// UpdateDeviceImages switches the entire set atomically. Lifecycle claims fence
+// starts that have read old metadata but have not yet published runtime state.
+func (s *Store) UpdateDeviceImages(ctx context.Context, stack string, updates []domain.DeviceImageUpdate) (returnErr error) {
+	machineIDs := make(map[string]bool)
+	for _, update := range updates {
+		for _, port := range update.Expected.Ports {
+			if port.MachineID != "" {
+				machineIDs[port.MachineID] = true
+			}
+		}
+	}
+	ids := make([]string, 0, len(machineIDs))
+	for id := range machineIDs {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		release, err := s.ClaimMachineOperation(ctx, id)
+		if err != nil {
+			return err
+		}
+		defer func() { returnErr = errors.Join(returnErr, release()) }()
+	}
+	return s.write(ctx, "update device images", func(r *sql.Conn) error {
+		if err := rejectStackTeardown(ctx, r, stack); err != nil {
+			return err
+		}
+		devices, err := listDevices(ctx, r)
+		if err != nil {
+			return err
+		}
+		if err := validateDeviceImageUpdates(stack, devices, updates); err != nil {
+			return err
+		}
+		machines, err := listMachines(ctx, r)
+		if err != nil {
+			return err
+		}
+		for _, update := range updates {
+			if update.Expected.ImageDigest == update.Desired.ImageDigest && update.Expected.Library == update.Desired.Library {
+				continue
+			}
+			for _, machine := range machines {
+				for _, a := range machine.Devices {
+					if a.DeviceID == update.Expected.ID && (machine.State != domain.MachineStopped || machine.Runtime != nil || machine.Restart != nil) {
+						return deviceImageUpdateConflict(update.Expected.Name, "an attached machine is not fully stopped")
+					}
+				}
+			}
+		}
+		for _, update := range updates {
+			d := update.Desired
+			if _, err := r.ExecContext(ctx, `UPDATE virtual_devices SET image=?, image_digest=?, library=? WHERE id=?`, d.Image, d.ImageDigest, d.Library, d.ID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func deviceImageUpdateConflict(name, reason string) error {
+	return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device image update cannot be applied",
+		Fields: []diagnostic.Field{{Label: "device", Value: name}, {Label: "reason", Value: reason}},
+		Hint:   "inspect the stack and retry 'vm stack up'"}
+}

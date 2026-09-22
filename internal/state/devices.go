@@ -20,7 +20,7 @@ func (s *Store) ListDevices(ctx context.Context) ([]domain.VirtualDevice, error)
 }
 
 func listDevices(ctx context.Context, r sqlRunner) ([]domain.VirtualDevice, error) {
-	rows, err := r.QueryContext(ctx, `SELECT id, name, stack, build, library, descriptor, phase, image, image_digest FROM virtual_devices ORDER BY name`)
+	rows, err := r.QueryContext(ctx, `SELECT id, name, stack, build, library, descriptor, phase, image, image_digest, lifecycle_epoch FROM virtual_devices ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -28,7 +28,7 @@ func listDevices(ctx context.Context, r sqlRunner) ([]domain.VirtualDevice, erro
 	for rows.Next() {
 		var d domain.VirtualDevice
 		var descriptor string
-		if err := rows.Scan(&d.ID, &d.Name, &d.Stack, &d.Build, &d.Library, &descriptor, &d.Phase, &d.Image, &d.ImageDigest); err != nil {
+		if err := rows.Scan(&d.ID, &d.Name, &d.Stack, &d.Build, &d.Library, &descriptor, &d.Phase, &d.Image, &d.ImageDigest, &d.LifecycleEpoch); err != nil {
 			return nil, closeRows(err, rows)
 		}
 		if err := json.Unmarshal([]byte(descriptor), &d.Descriptor); err != nil {
@@ -53,7 +53,7 @@ func listDevices(ctx context.Context, r sqlRunner) ([]domain.VirtualDevice, erro
 }
 
 func loadDevicePorts(ctx context.Context, r sqlRunner, id string) ([]domain.DevicePort, error) {
-	rows, err := r.QueryContext(ctx, `SELECT p.port, p.binding_id, p.policy, p.offer, COALESCE(b.machine_id, '')
+	rows, err := r.QueryContext(ctx, `SELECT p.port, p.binding_id, p.policy, p.offer, COALESCE(b.machine_id, ''), COALESCE(b.lifecycle, '[]')
 FROM virtual_device_ports p LEFT JOIN machine_device_bindings b ON b.device_id = p.device_id AND b.port = p.port
 WHERE p.device_id = ? ORDER BY p.port`, id)
 	if err != nil {
@@ -62,11 +62,14 @@ WHERE p.device_id = ? ORDER BY p.port`, id)
 	var result []domain.DevicePort
 	for rows.Next() {
 		var p domain.DevicePort
-		var policy string
-		if err := rows.Scan(&p.Name, &p.BindingID, &policy, &p.Offer, &p.MachineID); err != nil {
+		var policy, grants string
+		if err := rows.Scan(&p.Name, &p.BindingID, &policy, &p.Offer, &p.MachineID, &grants); err != nil {
 			return nil, closeRows(err, rows)
 		}
 		if err := json.Unmarshal([]byte(policy), &p.Policy); err != nil {
+			return nil, closeRows(stateDecodeError(err), rows)
+		}
+		if err := json.Unmarshal([]byte(grants), &p.Lifecycle); err != nil {
 			return nil, closeRows(stateDecodeError(err), rows)
 		}
 		p.PeerID, p.Network, p.Address, p.Server = p.Policy.PeerID, p.Policy.Network, p.Policy.Address, p.Policy.Server
@@ -187,7 +190,11 @@ func syncMachineDevices(ctx context.Context, r sqlRunner, machine domain.Machine
 		if offer != "" {
 			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device pairing is incomplete", Hint: "complete or cancel the device pairing offer before attaching it"}
 		}
-		if _, err := r.ExecContext(ctx, `INSERT INTO machine_device_bindings(machine_id,name,device_id,port,pci_address) VALUES(?,?,?,?,?)`, machine.ID, a.Name, a.DeviceID, a.Port, a.PCIAddress); err != nil {
+		grants, err := json.Marshal(a.Lifecycle)
+		if err != nil {
+			return err
+		}
+		if _, err := r.ExecContext(ctx, `INSERT INTO machine_device_bindings(machine_id,name,device_id,port,lifecycle,pci_address) VALUES(?,?,?,?,?,?)`, machine.ID, a.Name, a.DeviceID, a.Port, string(grants), a.PCIAddress); err != nil {
 			return err
 		}
 	}
@@ -195,7 +202,7 @@ func syncMachineDevices(ctx context.Context, r sqlRunner, machine domain.Machine
 }
 
 func hydrateMachineDevices(ctx context.Context, r sqlRunner, machine *domain.Machine) error {
-	rows, err := r.QueryContext(ctx, `SELECT b.name,b.device_id,d.name,b.port,d.library,d.descriptor,p.policy,b.pci_address
+	rows, err := r.QueryContext(ctx, `SELECT b.name,b.device_id,d.name,b.port,d.library,d.descriptor,p.policy,b.lifecycle,b.pci_address
 FROM machine_device_bindings b JOIN virtual_devices d ON d.id=b.device_id
 JOIN virtual_device_ports p ON p.device_id=b.device_id AND p.port=b.port WHERE b.machine_id=? ORDER BY b.name`, machine.ID)
 	if err != nil {
@@ -203,14 +210,17 @@ JOIN virtual_device_ports p ON p.device_id=b.device_id AND p.port=b.port WHERE b
 	}
 	for rows.Next() {
 		var a domain.DeviceAttachment
-		var descriptor, policy string
-		if err := rows.Scan(&a.Name, &a.DeviceID, &a.Source, &a.Port, &a.Library, &descriptor, &policy, &a.PCIAddress); err != nil {
+		var descriptor, policy, grants string
+		if err := rows.Scan(&a.Name, &a.DeviceID, &a.Source, &a.Port, &a.Library, &descriptor, &policy, &grants, &a.PCIAddress); err != nil {
 			return closeRows(err, rows)
 		}
 		if err := json.Unmarshal([]byte(descriptor), &a.Descriptor); err != nil {
 			return closeRows(stateDecodeError(err), rows)
 		}
 		if err := json.Unmarshal([]byte(policy), &a.Policy); err != nil {
+			return closeRows(stateDecodeError(err), rows)
+		}
+		if err := json.Unmarshal([]byte(grants), &a.Lifecycle); err != nil {
 			return closeRows(stateDecodeError(err), rows)
 		}
 		machine.Devices = append(machine.Devices, a)

@@ -92,12 +92,45 @@ nonzero `--user-id`.
 read-only invocation performs no package, filesystem, AppArmor, udev, module,
 ACL, or database mutation.
 
+## Native PCI device runtime
+
+Opt in to the native-device frontend when reviewing or applying host setup:
+
+```sh
+vm host setup --native-devices
+sudo vm host setup --apply --native-devices
+vm setup
+```
+
+The first command only prints the plan. Applying it installs the compiler and
+QEMU build dependencies, downloads and checksum-verifies the pinned QEMU 9.2.4
+release, and builds the `vmctl-pci` frontend for x86_64 and aarch64 guests.
+The frontend and build recipes are embedded in `vm`; no checkout is required.
+The first installation needs network access, build disk space, and time to compile
+QEMU. `--skip-deps` skips APT installation but still prepares native QEMU, so
+its build prerequisites must already be installed.
+
+Completed builds live under `/usr/local/lib/vm/qemu/`, identified by the host
+architecture and embedded build inputs. Setup verifies both emulators before
+atomically activating the build through the `current` symlink. Reapplying the
+same build verifies and reuses it. Failed builds leave the active installation
+unchanged; previous completed builds remain available to running VMs. Use
+`--native-devices` again when upgrading `vm` to install a changed frontend.
+
+Native-device launches and their QEMU version checks automatically select this
+managed runtime. Ordinary VMs continue using QEMU from the daemon's PATH.
+No service PATH override is needed; `vm setup` starts the newly installed daemon.
+When no managed installation exists, native-device launches retain the existing
+custom-QEMU-on-PATH workflow. A broken managed installation is an error rather
+than a fallback to another emulator.
+
 ## Owned host artifacts
 
 Depending on mode, setup owns these administrator-visible paths:
 
 ```text
 /usr/local/bin/vm
+/usr/local/lib/vm/qemu/
 /etc/apparmor.d/usr.local.bin.vm
 /etc/apparmor.d/vm-dev
 /etc/udev/rules.d/70-vm-uaccess-<uid>.rules

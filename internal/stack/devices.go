@@ -4,7 +4,10 @@
 package stack
 
 import (
+	"context"
 	"fmt"
+	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/nvidia-dev/vmctl/internal/device"
@@ -19,9 +22,10 @@ type DeviceConfig struct {
 	Image string `yaml:"image,omitempty"`
 }
 type VMDeviceConfig struct {
-	PCIAddress string `yaml:"pci_address,omitempty"`
-	Source     string `yaml:"source"`
-	Port       string `yaml:"port"`
+	PCIAddress string   `yaml:"pci_address,omitempty"`
+	Lifecycle  []string `yaml:"lifecycle,omitempty"`
+	Source     string   `yaml:"source"`
+	Port       string   `yaml:"port"`
 }
 
 func (c Config) validateDevices() error {
@@ -55,20 +59,36 @@ func (c Config) validateDevices() error {
 		if len(vm.Devices) != 0 && c.Version != FormatVersionV5 {
 			return fmt.Errorf("VM %q devices require stack format 0.5", name)
 		}
-		if len(vm.Devices) > domain.MaximumNativeDeviceAttachments {
+		pciCount := 0
+		for _, attachment := range vm.Devices {
+			// Image interfaces are checked after package resolution during planning.
+			if descriptor, known := descriptors[attachment.Source]; known && !descriptor.Ports[attachment.Port].Chip {
+				pciCount++
+			}
+		}
+		if pciCount > domain.MaximumNativeDeviceAttachments {
 			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "VM has too many native device attachments",
-				Fields: []diagnostic.Field{{Label: "VM", Value: name}, {Label: "attachments", Value: fmt.Sprint(len(vm.Devices))}, {Label: "maximum", Value: fmt.Sprint(domain.MaximumNativeDeviceAttachments)}},
+				Fields: []diagnostic.Field{{Label: "VM", Value: name}, {Label: "attachments", Value: fmt.Sprint(pciCount)}, {Label: "maximum", Value: fmt.Sprint(domain.MaximumNativeDeviceAttachments)}},
 				Hint:   "split device attachments across VMs"}
 		}
 		var addresses []string
 		for _, binding := range SortedKeys(vm.Devices) {
-			addresses = append(addresses, vm.Devices[binding].PCIAddress)
+			if address := vm.Devices[binding].PCIAddress; address != "" {
+				addresses = append(addresses, address)
+			}
 		}
 		if _, err := domain.NativePCIBuses(addresses); err != nil {
 			return fmt.Errorf("VM %q: %w", name, err)
 		}
 		for _, binding := range SortedKeys(vm.Devices) {
 			attachment := vm.Devices[binding]
+			seenGrants := make(map[string]bool)
+			for _, grant := range attachment.Lifecycle {
+				if (grant != "observe" && grant != "ensure_on") || seenGrants[grant] {
+					return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device lifecycle grants must be unique observe or ensure_on values", Fields: []diagnostic.Field{{Label: "VM", Value: name}, {Label: "attachment", Value: binding}}}
+				}
+				seenGrants[grant] = true
+			}
 			if !device.ValidName(binding) {
 				return fmt.Errorf("VM %q device binding %q is invalid", name, binding)
 			}
@@ -79,6 +99,11 @@ func (c Config) validateDevices() error {
 			_, declared := d.Ports[attachment.Port]
 			if !device.ValidName(attachment.Port) || (local && !declared) {
 				return fmt.Errorf("VM %q device %q references unknown port %q", name, attachment.Source, attachment.Port)
+			}
+			if local && d.Ports[attachment.Port].Chip && attachment.PCIAddress != "" {
+				return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "power-only device port cannot have a PCI address",
+					Fields: []diagnostic.Field{{Label: "VM", Value: name}, {Label: "attachment", Value: binding}},
+					Hint:   "omit pci_address from the power-only attachment"}
 			}
 			key := attachment.Source + ":" + attachment.Port
 			if owner, ok := owners[key]; ok {
@@ -149,9 +174,62 @@ func sameDeviceAttachments(left, right []domain.DeviceAttachment) bool {
 	}
 	for i, a := range left {
 		b := right[i]
-		if a.Name != b.Name || a.DeviceID != b.DeviceID || a.Port != b.Port || a.PCIAddress != b.PCIAddress || a.Library != b.Library {
+		if a.Name != b.Name || a.DeviceID != b.DeviceID || a.Port != b.Port || a.PCIAddress != b.PCIAddress || a.Library != b.Library || a.Source != b.Source || !reflect.DeepEqual(a.Descriptor, b.Descriptor) || !sameLifecycleGrants(a.Lifecycle, b.Lifecycle) {
 			return false
 		}
 	}
 	return true
+}
+
+// planDeviceUpdates rejects stale snapshots and omitted consumers before any
+// restart. In particular, an orphan must not silently keep the old package.
+func (s StackService) planDeviceUpdates(ctx context.Context, config Config, targets UpTargets, request UpRequest) (map[string]bool, error) {
+	affected := make(map[string]bool)
+	if len(request.DeviceUpdates) == 0 {
+		return affected, nil
+	}
+	if err := s.Store.ValidateDeviceImageUpdates(ctx, config.Name, request.DeviceUpdates); err != nil {
+		return nil, err
+	}
+	byID := make(map[string]string)
+	for name, target := range targets.machines {
+		byID[target.ID] = name
+	}
+	for _, update := range request.DeviceUpdates {
+		for _, port := range update.Expected.Ports {
+			if port.MachineID == "" {
+				continue
+			}
+			name, ok := byID[port.MachineID]
+			if !ok {
+				return nil, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device image update has an undeclared attached machine",
+					Fields: []diagnostic.Field{{Label: "device", Value: update.Expected.Name}, {Label: "machine ID", Value: port.MachineID}},
+					Hint:   "restore the attached machine to the stack file or remove it before updating the device"}
+			}
+			if update.Expected.ImageDigest != update.Desired.ImageDigest || update.Expected.Library != update.Desired.Library {
+				affected[name] = true
+			}
+		}
+	}
+	return affected, nil
+}
+
+func updatedDeviceAttachments(saved []domain.DeviceAttachment, updates []domain.DeviceImageUpdate) []domain.DeviceAttachment {
+	result := append([]domain.DeviceAttachment(nil), saved...)
+	for i := range result {
+		for _, update := range updates {
+			if result[i].DeviceID == update.Expected.ID {
+				result[i].Library = update.Desired.Library
+				result[i].Descriptor = update.Desired.Descriptor
+			}
+		}
+	}
+	return result
+}
+
+func sameLifecycleGrants(a, b []string) bool {
+	a, b = slices.Clone(a), slices.Clone(b)
+	slices.Sort(a)
+	slices.Sort(b)
+	return slices.Equal(a, b)
 }

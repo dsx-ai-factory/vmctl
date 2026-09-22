@@ -354,12 +354,19 @@ In every accepted stack format, changing a VM's effective `cpus` or
 `memory_mib` value preserves its identity, disk, and other configuration. A
 stopped VM saves the new resources before it starts. A running or frozen VM is
 stopped, updated, and restarted once; live CPU and memory hotplug are not
-performed. When resource or network
+performed. When resource, device image, or network
 reconciliation requires one or more running guests to restart, interactive
 `stack up` prompts once before network or machine mutation.
 Non-interactive use requires `stack up --force`, which skips confirmation and
 force-stops the affected guests before restarting them. Appended NICs hot-plug
 without a restart when the saved runtime supports live attachment.
+In format 0.5, changing a device's `image` reference applies a compatible package
+update while preserving device identity, bindings, persistent device files,
+and VM disks. All affected guests stop before shared device packages switch;
+starts follow dependency order. Unchanged references remain pinned even if
+registry tags move. See [device packages](device-packages.md#use-an-image-in-a-stack)
+for compatibility requirements and retry behavior.
+
 `stack down -f <path>` stops and deletes only stack-owned machines and networks
 declared by the selected file. Persistent volumes are retained unless
 `--volumes` is explicit. A resource carrying the same stack ownership marker
