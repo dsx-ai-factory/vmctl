@@ -11,6 +11,7 @@ import (
 	"math/bits"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/statistics"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/pkg/device"
 )
@@ -26,6 +27,8 @@ const (
 )
 
 type Model struct {
+	statistics    *statistics.Collection
+	stats         *statistics.Counters
 	function      uint16
 	parent        *Model
 	sf            *subfunction
@@ -150,6 +153,7 @@ func (m *Model) Reset() {
 	for i := range m.sfs {
 		if child := m.sfs[i].model; child != nil {
 			child.Reset()
+			child.stats.Queue(0)
 		}
 	}
 	m.sfs = [MaxSFs]subfunction{}

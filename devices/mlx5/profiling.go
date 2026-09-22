@@ -9,12 +9,13 @@ import (
 	"os"
 
 	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/profiling"
+	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/statistics"
 	"github.com/nvidia-dev/vmctl/pkg/device/native"
 )
 
 // Attach the profiler to the existing lifecycle, including cleanup after a
 // failed attach. VFs share their PF's lifetime and do not acquire extra owners.
-func profilingLifecycle(s *native.Setup, start, closeDevice func() error) error {
+func profilingLifecycle(s *native.Setup, start, closeDevice func() error, counters *statistics.Collection) error {
 	var lease *profiling.Lease
 	if err := s.OnClose(func() error {
 		return errors.Join(lease.Close(), closeDevice())
@@ -28,8 +29,17 @@ func profilingLifecycle(s *native.Setup, start, closeDevice func() error) error 
 			return err
 		}
 		if lease != nil {
+			lease.Observe(s.Port(), counters)
 			log.Printf("mlx5 pprof pid=%d port=%s url=%s", os.Getpid(), s.Port(), lease.URL())
 		}
 		return start()
 	})
+}
+
+// Disabled profiling allocates no packet counters.
+func profilingStatistics() *statistics.Collection {
+	if os.Getenv("VM_MLX5_PPROF") != "1" {
+		return nil
+	}
+	return &statistics.Collection{}
 }

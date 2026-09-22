@@ -6,6 +6,7 @@ package profiling
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
 	"net"
@@ -14,11 +15,13 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"sort"
 	"strconv"
 	"sync"
 	"syscall"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/statistics"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 )
 
@@ -69,6 +72,55 @@ func (l *Lease) URL() string {
 	return l.server.url
 }
 
+type observation struct {
+	ID         uint64
+	Attachment string                 `json:"attachment"`
+	Counters   *statistics.Collection `json:"-"`
+}
+
+// Observe binds counters to the attachment's profiling lease. Different device
+// instances may use the same port name; snapshots preserve separate entries.
+func (l *Lease) Observe(attachment string, counters *statistics.Collection) {
+	if l == nil || counters == nil {
+		return
+	}
+	l.server.statsMu.Lock()
+	defer l.server.statsMu.Unlock()
+	if l.server.statistics == nil {
+		l.server.statistics = make(map[*Lease]observation)
+	}
+	if existing, ok := l.server.statistics[l]; ok {
+		l.server.statistics[l] = observation{existing.ID, attachment, counters}
+	} else {
+		l.server.nextObservation++
+		l.server.statistics[l] = observation{l.server.nextObservation, attachment, counters}
+	}
+}
+
+func (s *server) serveStatistics(w http.ResponseWriter, r *http.Request) {
+	s.statsMu.Lock()
+	entries := make([]observation, 0, len(s.statistics))
+	for _, entry := range s.statistics {
+		entries = append(entries, entry)
+	}
+	s.statsMu.Unlock()
+	sort.Slice(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
+	type snapshot struct {
+		ID         uint64                       `json:"id"`
+		Attachment string                       `json:"attachment"`
+		Groups     map[string]map[string]uint64 `json:"groups"`
+	}
+	result := make([]snapshot, 0, len(entries))
+	for _, entry := range entries {
+		result = append(result, snapshot{entry.ID, entry.Attachment, entry.Counters.Snapshot()})
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	if err := json.NewEncoder(w).Encode(result); err != nil {
+		log.Printf("warning: %v", failure("cannot write mlx5 statistics response", err))
+	}
+}
+
 // Close releases one owner, cancels active captures on the final release, and
 // waits for their sampling and SIGPROF cleanup before allowing another listener.
 func (l *Lease) Close() error {
@@ -78,6 +130,9 @@ func (l *Lease) Close() error {
 	l.once.Do(func() {
 		shared.Lock()
 		defer shared.Unlock()
+		l.server.statsMu.Lock()
+		delete(l.server.statistics, l)
+		l.server.statsMu.Unlock()
 		shared.owners--
 		if shared.owners == 0 {
 			l.err = l.server.close()
@@ -88,11 +143,14 @@ func (l *Lease) Close() error {
 }
 
 type server struct {
-	http    *http.Server
-	url     string
-	cancel  context.CancelFunc
-	done    chan struct{}
-	capture sync.Mutex
+	http            *http.Server
+	url             string
+	cancel          context.CancelFunc
+	done            chan struct{}
+	capture         sync.Mutex
+	statsMu         sync.Mutex
+	statistics      map[*Lease]observation
+	nextObservation uint64
 }
 
 func start() (*server, error) {
@@ -103,6 +161,7 @@ func start() (*server, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &server{url: "http://" + listener.Addr().String(), cancel: cancel, done: make(chan struct{})}
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /debug/mlx5/stats", s.serveStatistics)
 	// Use an explicit mux. Do not expose cmdline, arbitrary handlers from the
 	// default mux, or a remotely accessible listener inside the hypervisor.
 	for _, name := range []string{"heap", "allocs", "goroutine", "threadcreate", "mutex", "block"} {

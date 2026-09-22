@@ -8,11 +8,14 @@ package packet
 import (
 	"bytes"
 	"encoding/binary"
+	"strconv"
+	"sync"
+
 	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/limits"
+	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/statistics"
 	"github.com/nvidia-dev/vmctl/devices/mlx5/management"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/pkg/device"
-	"sync"
 )
 
 const MaxFrame = limits.MaxFrame
@@ -23,6 +26,7 @@ type Router struct {
 	mu       sync.Mutex
 	peers    device.Peers
 	queues   [4][]device.Message
+	stats    [4]*statistics.Counters
 	changed  chan struct{}
 	notifier device.Notifier
 }
@@ -33,6 +37,13 @@ type channel struct {
 
 func NewRouter(peers device.Peers) *Router {
 	return &Router{peers: peers, changed: make(chan struct{}, 1)}
+}
+
+// SetStatistics assigns optional counters before workers are attached.
+func (r *Router) SetStatistics(c *statistics.Collection) {
+	for i, name := range []string{"control", "packets", "management", "configuration"} {
+		r.stats[i] = c.Group("router/" + name)
+	}
 }
 
 // SetNotifier binds the frontend wake capability before workers are attached.
@@ -59,8 +70,16 @@ func (r *Router) Control() device.Peers       { return channel{r, 0} }
 func (r *Router) Packets() device.Peers       { return channel{r, 1} }
 func (r *Router) Management() device.Peers    { return channel{r, 2} }
 func (r *Router) Configuration() device.Peers { return channel{r, 3} }
-func (r *Router) Reset()                      { r.mu.Lock(); defer r.mu.Unlock(); r.queues = [4][]device.Message{} }
-func (c channel) List() []device.PeerInfo     { return c.router.peers.List() }
+func (r *Router) Reset() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.queues = [4][]device.Message{}
+	for _, stats := range r.stats {
+		stats.Queue(0)
+		stats.Add(statistics.Resets, 1)
+	}
+}
+func (c channel) List() []device.PeerInfo { return c.router.peers.List() }
 func (c channel) TrySend(to device.PeerID, data []byte) device.SendResult {
 	return c.router.peers.TrySend(to, data)
 }
@@ -73,6 +92,7 @@ func (c channel) TryReceive() (device.Message, bool) {
 			message := r.queues[c.index][0]
 			r.queues[c.index][0] = device.Message{}
 			r.queues[c.index] = r.queues[c.index][1:]
+			r.stats[c.index].Queue(uint64(len(r.queues[c.index])))
 			return message, true
 		}
 		message, ok := r.peers.TryReceive()
@@ -89,9 +109,12 @@ func (c channel) TryReceive() (device.Message, bool) {
 		}
 		if len(r.queues[index]) < 128 {
 			r.queues[index] = append(r.queues[index], message)
+			r.stats[index].Queue(uint64(len(r.queues[index])))
 			if index != c.index {
 				r.Notify()
 			}
+		} else {
+			r.stats[index].Add(statistics.QueueFullDrops, 1)
 		}
 	}
 	r.Notify() // The bounded demultiplexer may still have unread input.
@@ -185,25 +208,33 @@ func (c *Client) Close() {
 // Functions preserves packets for every active PCI function while one function
 // polls the shared transport. Each function owns a bounded independent queue.
 type Functions struct {
-	peers     device.Peers
-	active    [64]bool
-	queues    [64][]device.Message
-	notifiers [64]device.Notifier
-	waiting   [64]bool
+	statistics *statistics.Collection
+	stats      [64]*statistics.Counters
+	peers      device.Peers
+	active     [64]bool
+	queues     [64][]device.Message
+	notifiers  [64]device.Notifier
+	waiting    [64]bool
 }
 
-func NewFunctions(peers device.Peers) *Functions { return &Functions{peers: framePeers(peers)} }
+func NewFunctions(peers device.Peers) *Functions            { return &Functions{peers: framePeers(peers)} }
+func (f *Functions) SetStatistics(c *statistics.Collection) { f.statistics = c }
 func (f *Functions) SetNotifier(function uint16, notifier device.Notifier) {
 	f.notifiers[function] = notifier
 }
 func (f *Functions) Reset() {
 	f.queues = [64][]device.Message{}
+	for _, stats := range f.stats {
+		stats.Queue(0)
+		stats.Add(statistics.Resets, 1)
+	}
 	f.peers.(*frameTransport).reset()
 	f.wakeSenders()
 }
 func (f *Functions) Discard(function uint16) {
 	if function < 64 {
 		f.queues[function] = nil
+		f.stats[function].Queue(0)
 		f.waiting[function] = false
 		f.peers.(*frameTransport).discard(function)
 		if f.peers.(*frameTransport).pending == nil {
@@ -224,6 +255,7 @@ func (f *Functions) Open(function uint16) (*Client, error) {
 		return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "Device packet function is unavailable or already open"}
 	}
 	f.active[function] = true
+	f.stats[function] = f.statistics.Group("transport/" + strconv.Itoa(int(function)))
 	// Fragment once at the shared transport, so concurrent functions cannot
 	// interleave partial frames in the receiver's per-peer assembly slot.
 	c := &Client{peers: functionPeers{f, function}, function: function}
@@ -266,6 +298,7 @@ func (p functionPeers) TryReceive() (device.Message, bool) {
 			message := f.queues[p.function][0]
 			f.queues[p.function][0] = device.Message{}
 			f.queues[p.function] = f.queues[p.function][1:]
+			f.stats[p.function].Queue(uint64(len(f.queues[p.function])))
 			return message, true
 		}
 		message, ok := f.peers.TryReceive()
@@ -273,8 +306,13 @@ func (p functionPeers) TryReceive() (device.Message, bool) {
 			return device.Message{}, false
 		}
 		function, _, valid := decode(message.Data)
-		if valid && message.From == server && f.active[function] && len(f.queues[function]) < 128 {
+		if valid && message.From == server && f.active[function] {
+			if len(f.queues[function]) >= 128 {
+				f.stats[function].Add(statistics.QueueFullDrops, 1)
+				continue
+			}
 			f.queues[function] = append(f.queues[function], message)
+			f.stats[function].Queue(uint64(len(f.queues[function])))
 			if function != p.function {
 				if n := f.notifiers[function]; n != nil {
 					n.Notify()

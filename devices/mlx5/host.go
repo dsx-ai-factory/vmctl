@@ -37,7 +37,9 @@ func Setup(s *native.Setup) error {
 	if err := s.UseFilesystem(); err != nil {
 		return err
 	}
+	counters := profilingStatistics()
 	router := packet.NewRouter(s.Peers())
+	router.SetStatistics(counters)
 	authority := &firmware.Authority{}
 	if err := profilingLifecycle(s, func() error {
 		filesystem, err := s.VMD().FS()
@@ -45,7 +47,7 @@ func Setup(s *native.Setup) error {
 			return err
 		}
 		return authority.Start(filesystem, router)
-	}, authority.Close); err != nil {
+	}, authority.Close, counters); err != nil {
 		return err
 	}
 	if err := s.PCI(device.PCIIdentity{VendorID: 0x1234, DeviceID: 0x11f2, ClassID: 0x0880, Revision: 2}); err != nil {
@@ -89,6 +91,8 @@ func setupClient(s *native.Setup, withControl bool) error {
 	if err != nil {
 		return err
 	}
+	counters := profilingStatistics()
+	m.SetStatistics(counters)
 	var packetClient *packet.Client
 	if err := profilingLifecycle(s, func() error { return nil }, func() error {
 		if packetClient != nil {
@@ -96,7 +100,7 @@ func setupClient(s *native.Setup, withControl bool) error {
 		}
 		m.Close()
 		return nil
-	}); err != nil {
+	}, counters); err != nil {
 		return err
 	}
 	if err := declareClientHardware(s, m, 0xa2d6); err != nil {
@@ -105,6 +109,7 @@ func setupClient(s *native.Setup, withControl bool) error {
 	reset := m.Reset
 	if withControl {
 		router := packet.NewRouter(s.Peers())
+		router.SetStatistics(counters)
 		notifier, err := s.Host().Notifier()
 		if err != nil {
 			return err
@@ -161,6 +166,7 @@ func setupClient(s *native.Setup, withControl bool) error {
 			return err
 		}
 		functions := packet.NewFunctions(router.Packets())
+		functions.SetStatistics(counters)
 		packetClient, err = functions.Open(0)
 		if err != nil {
 			return err

@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 
 	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/limits"
+	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/statistics"
 )
 
 // PacketLink connects a function to the DPU server. False applies backpressure;
@@ -39,6 +40,7 @@ func (m *Model) transmit(id uint32, sq *nicObject) (bool, error) {
 	if err != nil || !available {
 		if err == nil {
 			sq.wait = waitCompletion
+			m.stats.Add(statistics.TXCompletionWaits, 1)
 		}
 		return false, err
 	}
@@ -54,6 +56,7 @@ func (m *Model) transmit(id uint32, sq *nicObject) (bool, error) {
 	// destination instead of stopping all of them with the PF uplink.
 	if opcode != 0 && m.fdbRoot == 0 && !m.linkUp() {
 		sq.wait = waitLink
+		m.stats.Add(statistics.TXLinkWaits, 1)
 		return false, nil
 	}
 	ds := int(ctrl[7] & 63)
@@ -92,8 +95,11 @@ func (m *Model) transmit(id uint32, sq *nicObject) (bool, error) {
 		}
 		if !queued {
 			sq.wait = waitTransport
+			m.stats.Add(statistics.TXTransportWaits, 1)
 			return false, nil
 		}
+		m.stats.Add(statistics.TXPackets, 1)
+		m.stats.Add(statistics.TXBytes, uint64(len(sq.pending[sq.sent])))
 		sq.sent++
 	}
 	sq.pending = nil
@@ -166,12 +172,20 @@ func (m *Model) receive(rq *nicObject, frame []byte, flowTag uint32) error {
 		return dmaFailure("read receive producer", err)
 	}
 	pending := (binary.BigEndian.Uint32(producer[:]) - (rq.consumer & 0xffff)) & 0xffff
-	if pending == 0 || pending > uint32(1)<<rq.ring.logSize {
+	if pending == 0 {
+		m.stats.Add(statistics.RXNoBuffer, 1)
+		return nil
+	}
+	if pending > uint32(1)<<rq.ring.logSize {
+		m.stats.Add(statistics.RXInvalidProducer, 1)
 		return nil
 	}
 	cqn := get32(rq.context, "rqc", "cqn")
 	available, err := m.cqAvailable(cqn)
 	if err != nil || !available {
+		if err == nil {
+			m.stats.Add(statistics.RXCompletionFull, 1)
+		}
 		return err
 	}
 	wqe := make([]byte, 1<<rq.ring.logStride)
@@ -199,6 +213,7 @@ func (m *Model) receive(rq *nicObject, frame []byte, flowTag uint32) error {
 			continue
 		}
 		if !m.keyAllows(key, pd, true) {
+			m.stats.Add(statistics.RXProtectionError, 1)
 			event[63] = 0xe0
 			event[55] = 4
 			break
@@ -209,6 +224,9 @@ func (m *Model) receive(rq *nicObject, frame []byte, flowTag uint32) error {
 		remaining = remaining[n:]
 	}
 	if len(remaining) != 0 {
+		if event[55] != 4 {
+			m.stats.Add(statistics.RXBufferTooSmall, 1)
+		}
 		event[63] = 0xe0
 		event[55] = 1
 	}
@@ -216,5 +234,12 @@ func (m *Model) receive(rq *nicObject, frame []byte, flowTag uint32) error {
 	binary.BigEndian.PutUint32(event[56:60], flowTag)
 	binary.BigEndian.PutUint16(event[60:62], uint16(rq.consumer&0xffff))
 	rq.consumer++
-	return m.completePacket(cqn, event)
+	if err := m.completePacket(cqn, event); err != nil {
+		return err
+	}
+	if event[63] == 0x20 {
+		m.stats.Add(statistics.RXPackets, 1)
+		m.stats.Add(statistics.RXBytes, uint64(len(frame)))
+	}
+	return nil
 }

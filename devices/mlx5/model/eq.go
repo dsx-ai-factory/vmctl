@@ -5,6 +5,8 @@ package model
 
 import (
 	"encoding/binary"
+
+	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/statistics"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 )
 
@@ -29,6 +31,10 @@ func (m *Model) resetResources() {
 	m.tables = make(map[uint32]*flowTable)
 	m.rootTable, m.fdbRoot = 0, 0
 	m.switchPackets = nil
+	if m.sf == nil {
+		m.stats.Queue(0)
+	}
+	m.stats.Add(statistics.Resets, 1)
 	m.cancelPacketWork()
 	m.mkeys = make(map[uint32][]byte)
 	m.cqs = make(map[uint32]*completionQueue)
@@ -41,9 +47,16 @@ func (m *Model) resetResources() {
 func (m *Model) MSIXPending() uint64 {
 	pending := m.pending
 	m.pending = 0
+	if !m.sfSupported {
+		return pending
+	}
+	// SFs share this PF's MSI-X table and cannot own child functions. Read
+	// their pending bits directly instead of scanning 63 empty slots per SF.
+	// VFs retain their independent interrupt ownership and are not consumed.
 	for i := range m.sfs {
 		if child := m.sfs[i].model; child != nil {
-			pending |= child.MSIXPending()
+			pending |= child.pending
+			child.pending = 0
 		}
 	}
 	return pending

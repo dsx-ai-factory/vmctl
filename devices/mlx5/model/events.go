@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/limits"
+	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/statistics"
 	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 
@@ -188,6 +189,7 @@ func (w packetWork) run() (bool, error) {
 		}
 		m.switchPackets[0] = switchPacket{}
 		m.switchPackets = m.switchPackets[1:]
+		m.stats.Queue(uint64(len(m.switchPackets)))
 		m.resumeTransport()
 		return len(m.switchPackets) != 0, err
 	default:
@@ -199,15 +201,19 @@ func (w packetWork) run() (bool, error) {
 			return false, nil
 		}
 		if len(frame) < 14 || len(frame) > limits.MaxFrame {
+			m.stats.Add(statistics.RXInvalidFrame, 1)
 			return true, nil
 		}
 		if m.fdbRoot != 0 {
-			m.enqueueSwitch(0xffff, 0, frame)
+			if !m.enqueueSwitch(0xffff, 0, frame) {
+				m.stats.Add(statistics.SwitchIngressFull, 1)
+			}
 			return true, nil
 		}
 		rqn, flowTag := m.steerMatch(packetMatch(frame))
 		rq := m.objects[resourceKey{0x908, rqn}]
 		if rq == nil || get(rq.context, "rqc", "state") != 1 {
+			m.stats.Add(statistics.RXNoQueue, 1)
 			return true, nil
 		}
 		if err := m.receive(rq, frame, flowTag); err != nil {

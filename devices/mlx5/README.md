@@ -132,7 +132,24 @@ curl --fail 'http://127.0.0.1:6060/debug/pprof/allocs?seconds=30' -o allocs.ppro
 curl --fail 'http://127.0.0.1:6060/debug/pprof/mutex?seconds=30' -o mutex.pprof
 curl --fail 'http://127.0.0.1:6060/debug/pprof/block?seconds=30' -o block.pprof
 curl --fail 'http://127.0.0.1:6060/debug/pprof/trace?seconds=1' -o trace.out
+curl --fail 'http://127.0.0.1:6060/debug/mlx5/stats' -o packet-stats.json
 ```
+
+Packet statistics are enabled with the same profiling setting. Each attachment
+has a process-local ID and separate groups for PFs, VF function IDs, SF function
+IDs, transport functions and router channels. Counters distinguish dropped
+frames (including missing receive buffers, full receive completion queues and
+software queue overflow) from backpressure attempts that retain a packet for
+retry. They also report software queue depth and its observed maximum; these
+are not the guest's DMA ring capacities. RX packet/byte totals count successful
+receive completions and TX totals count frames accepted from a send queue.
+
+Take before/after snapshots for a benchmark. Counters and queue maxima survive
+device/function resets for the attachment's lifetime; `resets` identifies those
+transitions. Closing the attachment removes its statistics. Snapshots sample
+atomic values independently and never access guest memory. Disabled profiling
+allocates no counters. OS/OVS socket drops and packets rejected outside these
+instrumented queues still require host and guest counters.
 
 `goroutine` and `threadcreate` snapshots are also available. Timed captures use
 integer durations from 1 to 60 seconds; traces are limited to 5 seconds. CPU,

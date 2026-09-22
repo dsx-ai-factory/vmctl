@@ -121,7 +121,8 @@ func (m *Model) sfCommand(op uint16, in, out []byte) error {
 			return err
 		}
 		child.parent, child.function, child.sf = m, function, sf
-		child.link = &sfPacketLink{parent: m, function: function}
+		child.SetStatistics(m.statistics)
+		child.link = &sfPacketLink{parent: m, function: function, stats: child.stats}
 		child.Trace = m.Trace
 		child.resetResources()
 		sf.model = child
@@ -191,6 +192,7 @@ func (m *Model) setSFState(function uint16, state byte) error {
 		m.discardSFPackets(function)
 		if sf.model != nil {
 			sf.model.link.(*sfPacketLink).rx = nil
+			sf.model.stats.Queue(0)
 		}
 	}
 	return m.notifySFState(function)

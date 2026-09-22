@@ -6,6 +6,7 @@ package mlx5_test
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -120,6 +121,22 @@ func testNativeProfiling(t *testing.T, library, config string) {
 			t.Fatalf("profile response: %d %s", response.StatusCode, data)
 		}
 		return data
+	}
+
+	var observations []struct {
+		Attachment string
+		Groups     map[string]map[string]uint64
+	}
+	if err := json.Unmarshal(get("/debug/mlx5/stats"), &observations); err != nil {
+		t.Fatal(err)
+	}
+	if len(observations) != 2 {
+		t.Fatalf("native attachments missing statistics: %v", observations)
+	}
+	for _, observation := range observations {
+		if len(observation.Groups) == 0 {
+			t.Fatalf("native attachment has no counter groups: %v", observation)
+		}
 	}
 	send("1")
 	if line := next(); line != "one-closed" {

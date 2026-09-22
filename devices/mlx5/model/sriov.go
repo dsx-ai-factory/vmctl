@@ -35,6 +35,7 @@ func (m *Model) NewVF(index uint16, memory device.Memory) (*Model, error) {
 		return nil, err
 	}
 	vf.parent, vf.function = m, index+1
+	vf.SetStatistics(m.statistics)
 	vf.resetResources()
 	m.vfs[index] = vf
 	return vf, nil

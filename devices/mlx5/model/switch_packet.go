@@ -6,6 +6,8 @@ package model
 import (
 	"bytes"
 	"slices"
+
+	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/statistics"
 )
 
 type switchPacket struct {
@@ -18,6 +20,7 @@ type sfPacketLink struct {
 	parent   *Model
 	function uint16
 	rx       [][]byte
+	stats    *statistics.Counters
 }
 
 func (l *sfPacketLink) TryTransmit(frame []byte) bool {
@@ -31,6 +34,7 @@ func (l *sfPacketLink) TryReceive() ([]byte, bool) {
 	frame := l.rx[0]
 	l.rx[0] = nil
 	l.rx = l.rx[1:]
+	l.stats.Queue(uint64(len(l.rx)))
 	l.parent.schedule(packetWork{model: l.parent, kind: workSwitch})
 	return frame, true
 }
@@ -45,9 +49,11 @@ func (m *Model) switchVportExists(vport uint16) bool {
 
 func (m *Model) enqueueSwitch(source uint16, sqn uint32, frame []byte) bool {
 	if len(m.switchPackets) >= 128 {
+		m.stats.Add(statistics.QueueFullRejections, 1)
 		return false
 	}
 	m.switchPackets = append(m.switchPackets, switchPacket{source, sqn, bytes.Clone(frame)})
+	m.stats.Queue(uint64(len(m.switchPackets)))
 	m.schedule(packetWork{model: m, kind: workSwitch})
 	return true
 }
@@ -77,20 +83,24 @@ func (m *Model) discardSFPackets(function uint16) {
 		hit := m.lookupFlow(m.fdbRoot, switchMatch(packet))
 		return hit != nil && hit.kind == 0 && hit.destination == uint32(function)
 	})
+	m.stats.Queue(uint64(len(m.switchPackets)))
 }
 
 func (m *Model) forwardSwitch(packet switchPacket) (bool, error) {
 	match := switchMatch(packet)
 	hit := m.lookupFlow(m.fdbRoot, match)
 	if hit == nil {
+		m.stats.Add(statistics.SwitchNoMatch, 1)
 		return true, nil
 	}
 	if hit.kind != 0 {
+		m.stats.Add(statistics.SwitchUnavailable, 1)
 		return true, nil
 	}
 	switch hit.destination {
 	case 0xffff:
 		if !m.linkUp() {
+			m.stats.Add(statistics.SwitchUnavailable, 1)
 			return true, nil
 		}
 		return m.link.TryTransmit(packet.frame), nil
@@ -98,6 +108,7 @@ func (m *Model) forwardSwitch(packet switchPacket) (bool, error) {
 		rqn, flowTag := m.steerMatch(match)
 		rq := m.objects[resourceKey{0x908, rqn}]
 		if rq == nil || get(rq.context, "rqc", "state") != 1 {
+			m.stats.Add(statistics.RXNoQueue, 1)
 			return true, nil
 		}
 		if err := m.receive(rq, packet.frame, flowTag); err != nil {
@@ -106,17 +117,21 @@ func (m *Model) forwardSwitch(packet switchPacket) (bool, error) {
 		}
 	default:
 		if hit.destination > 65535 {
+			m.stats.Add(statistics.SwitchUnavailable, 1)
 			return true, nil
 		}
 		sf := m.sfFor(uint16(hit.destination))
 		if sf == nil || sf.model == nil || sf.state != sfInUse || !sf.model.initialized || !sf.model.linkUp() {
+			m.stats.Add(statistics.SwitchUnavailable, 1)
 			return true, nil
 		}
 		link := sf.model.link.(*sfPacketLink)
 		if len(link.rx) >= 128 {
+			sf.model.stats.Add(statistics.QueueFullRejections, 1)
 			return false, nil
 		}
 		link.rx = append(link.rx, bytes.Clone(packet.frame))
+		sf.model.stats.Queue(uint64(len(link.rx)))
 		sf.model.schedule(packetWork{model: sf.model, kind: workReceive})
 	}
 	return true, nil
