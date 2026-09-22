@@ -22,6 +22,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/devicepackage"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/state"
+	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 
 func imageService(t *testing.T, filesystem ...bool) (Service, name.Reference, func()) {
@@ -390,5 +391,46 @@ func TestPrepareImageRejectsUnsupportedAttachedGuest(t *testing.T) {
 	}
 	if saved.ImageDigest != original.ImageDigest {
 		t.Fatal("incompatible guest update changed package")
+	}
+}
+
+func TestPrepareImageDoesNotCheckGuestArchitectureForChipAttachments(t *testing.T) {
+	s, ref, _ := imageService(t)
+	bundle, err := devicetest.Bundle("amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle.Metadata.Device.Ports["right"] = device.PCIInterface{Chip: true}
+	bundle.Config, err = deviceartifact.Encode(bundle.Metadata)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Packages.Registry.Push(t.Context(), ref, []deviceartifact.Bundle{bundle}, true); err != nil {
+		t.Fatal(err)
+	}
+	original, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	machine := domain.Machine{ID: "chip-host", Name: "chip-host", Stack: "lab", Arch: "aarch64", MachineType: "virt", State: domain.MachineStopped,
+		Devices: []domain.DeviceAttachment{{Name: "chip", DeviceID: original.ID, Source: original.Name, Port: "right", Library: original.Library, Descriptor: original.Descriptor, Lifecycle: []string{"ensure_on"}}}}
+	if err := s.Store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	bundle.Metadata.Version = "2.0.0"
+	bundle.Config, err = deviceartifact.Encode(bundle.Metadata)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := ref.Context().Tag("2.0.0")
+	if _, err := s.Packages.Registry.Push(t.Context(), replacement, []deviceartifact.Bundle{bundle}, false); err != nil {
+		t.Fatal(err)
+	}
+	candidate, err := s.PrepareImage(t.Context(), "lab", "simple0", replacement.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if candidate.ID != original.ID || candidate.ImageDigest == original.ImageDigest {
+		t.Fatal("chip attachment prevented image update")
 	}
 }

@@ -14,11 +14,16 @@ import (
 
 // Stop validates the selected stack machines, then stops the running machines
 // in reverse dependency order.
-func (s StackService) Stop(ctx context.Context, config Config, selected []string) (Result, error) {
+func (s StackService) Stop(ctx context.Context, config Config, selected []string) (_ Result, returnErr error) {
 	if s.Store == nil {
 		return Result{}, invalidStackOperation("stack store is unavailable")
 	}
 
+	release, err := s.Store.ClaimStackOperation(ctx, config.Name)
+	if err != nil {
+		return Result{}, err
+	}
+	defer func() { returnErr = errors.Join(returnErr, release()) }()
 	wanted := make(map[string]bool, len(selected))
 	for _, name := range selected {
 		if _, ok := config.VMs[name]; !ok {
@@ -57,6 +62,9 @@ func (s StackService) Stop(ctx context.Context, config Config, selected []string
 
 	if s.Runtime == nil {
 		return Result{}, invalidStackOperation("stack runtime is unavailable")
+	}
+	if err := s.Store.SetStackDeviceLifecycle(ctx, config.Name, false); err != nil {
+		return Result{}, err
 	}
 	result := Result{}
 	for _, machine := range machines {

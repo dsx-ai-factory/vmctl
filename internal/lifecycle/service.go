@@ -79,13 +79,17 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 		}
 	}
 	change.startOptions.DeviceFilesystems = nil
+	change.startOptions.DeviceStateDirectory = s.StateDirectory
 	for _, attached := range machine.Devices {
-		if !attached.Descriptor.Filesystem {
+		if !attached.Descriptor.Filesystem || attached.Descriptor.Ports[attached.Port].Chip {
 			continue
 		}
 		directory, err := devicefs.Path(s.StateDirectory, attached.DeviceID)
 		if err != nil {
 			return domain.Machine{}, err
+		}
+		if !attached.Descriptor.Filesystem {
+			continue
 		}
 		if change.startOptions.DeviceFilesystems == nil {
 			change.startOptions.DeviceFilesystems = make(map[string]string)

@@ -21,14 +21,18 @@ import (
 	toolapt "github.com/nvidia-dev/vmctl/internal/clients/apt"
 	toolaptrepository "github.com/nvidia-dev/vmctl/internal/clients/aptrepository"
 	toolmodule "github.com/nvidia-dev/vmctl/internal/clients/module"
+	"github.com/nvidia-dev/vmctl/internal/clients/qemu/native"
 	tooludev "github.com/nvidia-dev/vmctl/internal/clients/udev"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/nativeqemu"
 )
 
 var RuntimePackages = []string{
 	"qemu-system-x86", "qemu-system-arm", "qemu-efi-aarch64", "qemu-utils", "ipxe-qemu", "iproute2", "openssh-client",
 	"acl", "util-linux", "wireguard-tools", "apparmor", "packer",
 }
+
+var nativeQEMUPackages = []string{"build-essential", "meson", "ninja-build", "pkg-config", "python3-venv", "libglib2.0-dev", "libpixman-1-dev", "zlib1g-dev", "libfdt-dev", "libslirp-dev", "curl", "xz-utils", "ripgrep"}
 
 var BuildPackages = []string{"xorriso", "qemu-user-binfmt", "gcc-aarch64-linux-gnu"}
 
@@ -40,13 +44,15 @@ const (
 )
 
 type SetupOptions struct {
-	Apply       bool
-	Development bool
-	SkipDeps    bool
-	UserID      int
+	Apply         bool
+	Development   bool
+	SkipDeps      bool
+	NativeDevices bool
+	UserID        int
 }
 
 type SetupManager struct {
+	InstallNative func(context.Context) error
 	Stdout        io.Writer
 	Stderr        io.Writer
 	Apt           toolapt.Client
@@ -352,6 +358,16 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 			return err
 		}
 	}
+	if options.NativeDevices {
+		if err := m.write("Native QEMU: %s (build %s)\n", nativeqemu.Root, native.BuildID()); err != nil {
+			return err
+		}
+		if !options.SkipDeps {
+			if err := m.write("Native QEMU build dependencies: %s\n", strings.Join(nativeQEMUPackages, " ")); err != nil {
+				return err
+			}
+		}
+	}
 	if !options.Apply {
 		appArmorABI4Available, err := m.appArmorABI4Available()
 		if err != nil {
@@ -360,13 +376,32 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 		if err := m.writeSetupPolicies(profilePath, appArmorABI4Available, uid); err != nil {
 			return err
 		}
-		return m.write("No changes made. Re-run with `sudo vm host setup --apply` after reviewing this plan.\n")
+		command := "sudo vm host setup --apply"
+		if options.NativeDevices {
+			command += " --native-devices"
+		}
+		return m.write("No changes made. Re-run with `%s` after reviewing this plan.\n", command)
 	}
 	if m.effectiveUID() != 0 {
 		return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "host setup requires root", Hint: "retry with 'sudo vm host setup --apply'"}
 	}
 	if !options.SkipDeps {
 		if err := m.Dependencies(ctx, true, false); err != nil {
+			return err
+		}
+	}
+	if options.NativeDevices {
+		if !options.SkipDeps {
+			if err := m.handleAptDependencyError(m.apt().Install(ctx, nativeQEMUPackages), aptInstallOperation); err != nil {
+				return err
+			}
+		}
+		install := m.InstallNative
+		if install == nil {
+			installer := nativeqemu.Installer{Root: m.target(nativeqemu.Root), Builder: native.Builder{Stdout: m.Stdout, Stderr: m.Stderr}}
+			install = installer.Install
+		}
+		if err := action.Do(ctx, "install native QEMU frontend", func() error { return install(ctx) }); err != nil {
 			return err
 		}
 	}

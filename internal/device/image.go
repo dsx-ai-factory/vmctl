@@ -98,7 +98,7 @@ func (s Service) prepareImage(ctx context.Context, stack, name, image string, al
 		}
 		for _, machine := range machines {
 			for _, attachment := range machine.Devices {
-				if attachment.DeviceID == existing.ID {
+				if attachment.DeviceID == existing.ID && !existing.Descriptor.Ports[attachment.Port].Chip {
 					if err := checkImageGuest(entry.Metadata, machine); err != nil {
 						return empty, err
 					}

@@ -95,6 +95,7 @@ type NICBackendCleaner interface {
 }
 
 type StartRequest struct {
+	ObserveLifecycle   bool
 	ID                 string
 	Generation         string
 	BootID             string

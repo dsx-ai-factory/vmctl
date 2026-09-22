@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/nvidia-dev/vmctl/internal/device"
@@ -21,8 +22,9 @@ type DeviceConfig struct {
 	Image string `yaml:"image,omitempty"`
 }
 type VMDeviceConfig struct {
-	Source string `yaml:"source"`
-	Port   string `yaml:"port"`
+	Lifecycle []string `yaml:"lifecycle,omitempty"`
+	Source    string   `yaml:"source"`
+	Port      string   `yaml:"port"`
 }
 
 func (c Config) validateDevices() error {
@@ -56,13 +58,27 @@ func (c Config) validateDevices() error {
 		if len(vm.Devices) != 0 && c.Version != FormatVersionV5 {
 			return fmt.Errorf("VM %q devices require stack format 0.5", name)
 		}
-		if len(vm.Devices) > domain.MaximumNativeDeviceAttachments {
+		pciCount := 0
+		for _, attachment := range vm.Devices {
+			// Image interfaces are checked after package resolution during planning.
+			if descriptor, known := descriptors[attachment.Source]; known && !descriptor.Ports[attachment.Port].Chip {
+				pciCount++
+			}
+		}
+		if pciCount > domain.MaximumNativeDeviceAttachments {
 			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "VM has too many native device attachments",
-				Fields: []diagnostic.Field{{Label: "VM", Value: name}, {Label: "attachments", Value: fmt.Sprint(len(vm.Devices))}, {Label: "maximum", Value: fmt.Sprint(domain.MaximumNativeDeviceAttachments)}},
+				Fields: []diagnostic.Field{{Label: "VM", Value: name}, {Label: "attachments", Value: fmt.Sprint(pciCount)}, {Label: "maximum", Value: fmt.Sprint(domain.MaximumNativeDeviceAttachments)}},
 				Hint:   "split device attachments across VMs"}
 		}
 		for _, binding := range SortedKeys(vm.Devices) {
 			attachment := vm.Devices[binding]
+			seenGrants := make(map[string]bool)
+			for _, grant := range attachment.Lifecycle {
+				if (grant != "observe" && grant != "ensure_on") || seenGrants[grant] {
+					return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device lifecycle grants must be unique observe or ensure_on values", Fields: []diagnostic.Field{{Label: "VM", Value: name}, {Label: "attachment", Value: binding}}}
+				}
+				seenGrants[grant] = true
+			}
 			if !device.ValidName(binding) {
 				return fmt.Errorf("VM %q device binding %q is invalid", name, binding)
 			}
@@ -143,7 +159,7 @@ func sameDeviceAttachments(left, right []domain.DeviceAttachment) bool {
 	}
 	for i, a := range left {
 		b := right[i]
-		if a.Name != b.Name || a.DeviceID != b.DeviceID || a.Port != b.Port || a.Library != b.Library || a.Source != b.Source || !reflect.DeepEqual(a.Descriptor, b.Descriptor) {
+		if a.Name != b.Name || a.DeviceID != b.DeviceID || a.Port != b.Port || a.Library != b.Library || a.Source != b.Source || !reflect.DeepEqual(a.Descriptor, b.Descriptor) || !sameLifecycleGrants(a.Lifecycle, b.Lifecycle) {
 			return false
 		}
 	}
@@ -194,4 +210,11 @@ func updatedDeviceAttachments(saved []domain.DeviceAttachment, updates []domain.
 		}
 	}
 	return result
+}
+
+func sameLifecycleGrants(a, b []string) bool {
+	a, b = slices.Clone(a), slices.Clone(b)
+	slices.Sort(a)
+	slices.Sort(b)
+	return slices.Equal(a, b)
 }

@@ -317,7 +317,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			AllowReadinessWithoutProbe: dependencies.AllowReadinessWithoutProbe,
 			ManagedSSHPublicKey:        resolveManagedSSHPublicKey,
 		})
-		return Runtime{StateDir: store.Dir(), VMDConfig: config, Machines: machines, Images: images, System: system, Networks: networks, Volumes: volumes, Devices: deviceService, DevicePackages: devicePackages, Pairing: pairs, Stacks: stacks, Host: hostService, Daemon: daemonService, Completion: completion, Vsock: vsockService, Close: closeStore}, nil
+		return Runtime{ensureDeviceOn: resourceService.EnsureDeviceOn, StateDir: store.Dir(), VMDConfig: config, Machines: machines, Images: images, System: system, Networks: networks, Volumes: volumes, Devices: deviceService, DevicePackages: devicePackages, Pairing: pairs, Stacks: stacks, Host: hostService, Daemon: daemonService, Completion: completion, Vsock: vsockService, Close: closeStore}, nil
 	}
 }
 

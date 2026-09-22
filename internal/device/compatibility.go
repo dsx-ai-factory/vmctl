@@ -24,7 +24,7 @@ func (s Service) QEMUVersionWarnings(ctx context.Context, machine domain.Machine
 	var actual string
 	seen := make(map[string]bool)
 	for _, binding := range machine.Devices {
-		if seen[binding.DeviceID] {
+		if binding.Descriptor.Ports[binding.Port].Chip || seen[binding.DeviceID] {
 			continue
 		}
 		seen[binding.DeviceID] = true

@@ -118,7 +118,9 @@ digests, library digest and size, and the library's ELF architecture. It does no
 load or execute the library or inspect the installed QEMU runtime.
 
 Before starting a VM with an image-backed device, `vm` reads the version of the
-QEMU executable selected for that guest architecture from the daemon's PATH. If
+QEMU executable selected for that guest architecture. It uses the managed native
+runtime installed by `vm host setup --apply --native-devices` when present, or
+the daemon's PATH otherwise. If
 it is absent from the image's `runtime.qemu_versions` list, `vm` warns with the
 machine, device, pinned image digest, required versions, and selected version.
 The mismatch does not block startup. A matching version produces no warning.

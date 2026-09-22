@@ -417,3 +417,50 @@ func TestStackDeviceAndResourceUpdateRestartsEachGuestOnce(t *testing.T) {
 		t.Fatalf("effects=%v want %v", r.events, want)
 	}
 }
+
+func TestStackDeviceImageUpdatePreservesLifecycleAuthority(t *testing.T) {
+	s, c, _, request, r := deviceUpdateFixture(t, domain.MachineRunning)
+	for _, id := range []string{"a", "b"} {
+		machine, err := r.store.Update(t.Context(), id, func(m *domain.Machine) error {
+			m.Devices[0].Lifecycle = []string{"observe", "ensure_on"}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		resolved := request.Machines[id]
+		resolved.Devices[0].Lifecycle = machine.Devices[0].Lifecycle
+		request.Machines[id] = resolved
+	}
+	if err := r.store.SetStackDeviceLifecycle(t.Context(), c.Name, true); err != nil {
+		t.Fatal(err)
+	}
+	devices, err := r.store.ListDevices(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	update := &request.DeviceUpdates[0]
+	update.Expected = devices[0]
+	update.Desired.LifecycleEpoch = devices[0].LifecycleEpoch
+	update.Desired.Ports = devices[0].Ports
+	targets, err := s.ResolveUp(t.Context(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.RestartAuthorized = true
+	if _, err := s.Up(t.Context(), c, targets, request); err != nil {
+		t.Fatal(err)
+	}
+	devices, err = r.store.ListDevices(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(devices[0], update.Desired) {
+		t.Fatal("image update changed lifecycle authority or bindings")
+	}
+	for _, port := range devices[0].Ports {
+		if _, err := r.store.DeviceLifecyclePort(t.Context(), devices[0].ID, devices[0].LifecycleEpoch, port.Name, "ensure_on"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

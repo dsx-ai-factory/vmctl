@@ -400,3 +400,48 @@ func TestPowerExecutorDrivesLifecycleThroughSharedApplicationRuntime(t *testing.
 		}
 	}
 }
+
+func TestDevicePowerExecutorUsesSharedLifecycleAndRechecksAuthority(t *testing.T) {
+	config := vmdconfig.Default()
+	directory := t.TempDir()
+	stores := state.NewSharedStores()
+	store, release, err := stores.Open(directory, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := errors.Join(release(), stores.Close()); err != nil {
+			t.Error(err)
+		}
+	})
+	machine := domain.Machine{ID: "chip-id", Name: "chip", DiskPath: "/images/chip.qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024, State: domain.MachineStopped}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	backend := qemudry.New(t.TempDir())
+	executor := powerExecutor{factory: NewRuntimeFactory(RuntimeDependencies{OpenStore: stores.Open, Backend: qemubackend.NewWithClient(backend)})}
+	authorize := func(context.Context) error { return nil }
+	if err := executor.EnsureDeviceOn(t.Context(), directory, machine.ID, authorize, config); err != nil {
+		t.Fatal(err)
+	}
+	first, err := store.Resolve(t.Context(), machine.ID)
+	if err != nil || first.State != domain.MachineRunning || first.Runtime == nil {
+		t.Fatalf("off chip did not start: %+v %v", first, err)
+	}
+	if err := executor.EnsureDeviceOn(t.Context(), directory, machine.ID, authorize, config); err != nil {
+		t.Fatal(err)
+	}
+	second, err := store.Resolve(t.Context(), machine.ID)
+	if err != nil || second.Runtime.Generation != first.Runtime.Generation {
+		t.Fatalf("running chip restarted: %v", err)
+	}
+	denied := &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "chip authority revoked"}
+	err = executor.EnsureDeviceOn(t.Context(), directory, machine.ID, func(context.Context) error { return denied }, config)
+	if !errors.Is(err, denied) || diagnostic.Primary(err).Code != diagnostic.CodePermission {
+		t.Fatalf("lost authorization error: %v", err)
+	}
+	want := "device power operation could not be completed\n  system error: chip authority revoked"
+	if err.Error() != want {
+		t.Fatalf("error=%q; want %q", err, want)
+	}
+}

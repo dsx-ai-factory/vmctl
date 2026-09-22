@@ -28,4 +28,4 @@ printf '%s  %s\n' \
     "$work/qemu.tar.xz" | sha256sum --check --status
 tar -xJf "$work/qemu.tar.xz" -C "$work"
 bash "$script_dir/build.sh" "$work/qemu-9.2.4" "$prefix"
-printf 'Native QEMU installed in %s; add its bin directory to the daemon PATH.\n' "$prefix"
+printf 'Native QEMU build prepared for %s.\n' "$prefix"

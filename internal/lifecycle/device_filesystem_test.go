@@ -54,3 +54,18 @@ func TestLaunchDerivesFilesystemGrantsFromCatalogIdentity(t *testing.T) {
 		})
 	}
 }
+
+func TestLaunchDerivesDeviceStateDirectory(t *testing.T) {
+	root := t.TempDir()
+	stop := errors.New("stop before runtime launch")
+	b := &filesystemBackend{stop: stop}
+	s := transitionService{Backend: b, StateDirectory: root}
+	m := domain.Machine{ID: "host"}
+	change := transitionChange{operation: operationStart, startOptions: backend.StartOptions{DeviceStateDirectory: "/untrusted"}}
+	if _, err := s.executeStart(t.Context(), change, m); !errors.Is(err, stop) {
+		t.Fatal(err)
+	}
+	if b.options.DeviceStateDirectory != root {
+		t.Fatalf("scope=%v", b.options.DeviceStateDirectory)
+	}
+}

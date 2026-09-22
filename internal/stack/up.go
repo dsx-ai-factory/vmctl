@@ -389,6 +389,9 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 	if err := s.Runtime.InspectNetworkExports(ctx, request.Config); err != nil {
 		return result, err
 	}
+	if err := s.Store.SetStackDeviceLifecycle(ctx, config.Name, true); err != nil {
+		return result, err
+	}
 	return result, nil
 }
 

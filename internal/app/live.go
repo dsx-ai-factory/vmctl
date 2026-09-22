@@ -15,6 +15,7 @@ import (
 	vmbuild "github.com/nvidia-dev/vmctl/internal/build"
 	toolip "github.com/nvidia-dev/vmctl/internal/clients/ip"
 	toolpacker "github.com/nvidia-dev/vmctl/internal/clients/packer"
+	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
 	toolqemuimg "github.com/nvidia-dev/vmctl/internal/clients/qemuimg"
 	toolsystemd "github.com/nvidia-dev/vmctl/internal/clients/systemd"
 	toolwireguard "github.com/nvidia-dev/vmctl/internal/clients/wireguard"
@@ -221,9 +222,18 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 				report, err := startup.Schedule(ctx)
 				return append(mediaReport.Warnings, report.Warnings...), err
 			}
+			bindDeviceHost := func(run func(context.Context) error) func(context.Context) error {
+				return func(ctx context.Context) error {
+					if client, ok := qemu.Client.(*toolqemu.Live); ok {
+						client.ObserveBeforeStart = server.ObserveDeviceHost
+						defer func() { client.ObserveBeforeStart = nil }()
+					}
+					return run(ctx)
+				}
+			}
 			return NewDaemonService(DaemonServiceConfig{
 				InstallResolved: setup.Install, UninstallResolved: setup.Uninstall,
-				ServeResolved: server.Serve, ServeCommandsResolved: server.ServeCommands,
+				ServeResolved: bindDeviceHost(server.Serve), ServeCommandsResolved: bindDeviceHost(server.ServeCommands),
 			})
 		},
 		DialVsock:        vsockDialer.DialContext,

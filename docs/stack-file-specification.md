@@ -307,7 +307,7 @@ A top-level `devices.<name>` mapping requires exactly one string field:
   if that registry tag moves. Changing the declared reference stages an update
   applied by `stack up` after guest restart confirmation.
 - `build`: a directory resolved relative to the stack file, containing a Go
-  native device package and `device.json`. Existing build declarations retain
+  device package and `device.json`. Existing build declarations retain
   their behavior.
 
 Device names and local binding names contain 1–64
@@ -315,9 +315,9 @@ ASCII letters, digits, `_`, `.`, or `-`, starting with a letter or digit.
 
 `vms.<machine>.devices.<binding>` contains required string fields `source` and
 `port`. `source` must name a top-level declaration; `port` must name one of that
-ABI 2 device manifest's two or three named PCI interfaces. The selected port
+ABI 2 device manifest's two or three named interfaces. For native PCI devices, the selected port
 determines the attachment's PCI identity and BAR layout. A port may be bound once across
-the stack. The prototype accepts up to 13 attachments per x86_64 q35 or aarch64 virt VM.
+the stack. The prototype accepts up to 13 native PCI attachments per x86_64 q35 or aarch64 virt VM.
 Attachments are placed in binding-name order, each on its own PCI root port in
 slots `0x12` through `0x1e`. Direct NICs and egress reserve any overlapping slots;
 startup rejects attachments beyond the remaining capacity. Existing single-device
@@ -339,6 +339,14 @@ an existing device. Source and binding changes, switching between `build` and
 `image`, and incompatible device descriptors still require teardown and
 recreation. Existing 0.5 files need no migration; no new field is recognized by
 older stack formats. Format 0.5 retains the other 0.4 rules.
+
+A native device binding may add optional `lifecycle: [observe, ensure_on]`;
+each grant is independent, omission grants neither, and unknown or duplicate
+grants are invalid. `observe` permits observing the bound VM. `ensure_on`
+permits starting it without restarting or unpausing an already powered-on VM.
+The existing native attachment lifetime and PCI slot limits apply. See the
+[controller guide](device-lifecycle-design.md) for the complete two-VM example
+and activation/teardown behavior.
 
 See [native-devices.md](native-devices.md) for the exact declaration, lifecycle,
 Go API, cross-host pairing, and simple broadcast interrupt register map.
@@ -364,7 +372,7 @@ Each `vms` key is the stack-local VM name.
 | `max_nic_slots` | integer | no | `8` | Managed NIC capacity, from 1 through 16 and not less than the declared NIC count. |
 | `nics` | ordered list of NICs | no | one NIC on `default` | Guest network attachments in PCI/device order. |
 | `volumes` | ordered list of volume attachments | no; 0.4 and 0.5 only | empty | Additional persistent raw block devices declared at the top level. |
-| `devices` | mapping of local binding name to device attachment | no; 0.5 only | empty | Each attachment requires `source` (a top-level device) and `port` (a declared device port). |
+| `devices` | mapping of local binding name to device attachment | no; 0.5 only | empty | Each attachment requires `source` (a top-level device) and `port` (a declared device port); optional `lifecycle` lists independent `observe` / `ensure_on` grants. |
 | `allow_egress` | boolean | no | `false` | Permit host-mediated VM egress. Required when `publish` is non-empty. |
 | `publish` | list of publications | no | empty | Host TCP ports forwarded to guest TCP ports. |
 | `env` | mapping of name to environment value | no | empty | First-boot guest environment values. |
