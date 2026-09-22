@@ -89,16 +89,27 @@ retained machines or networks keep the registration. Data volumes remain unless
 `--volumes` was selected, as before.
 
 Image declarations save the selected platform manifest digest with the device
-identity. Updating a tag or running `vm devices pull` does not change an existing
-device. To adopt a new release under the same tag, pull it, tear the stack down,
-and build or apply the stack again. Existing devices can be reused offline;
-if their package cache is missing, recovery pulls the saved digest.
+identity. Moving a registry tag or running `vm devices pull` does not change an
+existing device while its declared reference stays the same. Existing devices
+can be reused offline; if their package cache is missing, recovery pulls the
+saved digest.
 
-Artifacts are immutable until teardown. After changing device image, source, or a
-binding, run `vm stack down`, then build and apply the stack again. An existing
-declaration is reused by `stack build`; it is not an incremental rebuild command
-in this prototype. Old 0.1–0.4 files keep their existing behavior; using devices
-requires explicitly selecting 0.5.
+To update a device, change `devices.<name>.image` to the new tag or digest and
+run `vm stack up`. The replacement must retain the same device descriptor,
+including ports, PCI interfaces, and filesystem support. All attached running
+or frozen guests stop before the package switches and restart in dependency
+order. The existing restart prompt applies; use `--force` for non-interactive
+updates. Device identity, peer credentials, bindings, persistent device files,
+and VM disks survive. A reference change resolving to the same package does not
+restart guests. `stack build` caches and validates replacements without changing
+the package used by existing devices.
+
+After changing source, a binding, the device descriptor, or switching between
+`build` and `image`, run `vm stack down`, then build and apply the stack again.
+To adopt a new release under an unchanged mutable tag, pull it, tear the stack
+down, and build or apply it again. Source builds remain immutable for the
+lifetime of a device. Old 0.1–0.4 files keep their existing behavior; using
+devices requires explicitly selecting 0.5.
 
 ## Device code and QEMU
 
