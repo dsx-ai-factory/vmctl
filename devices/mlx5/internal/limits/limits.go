@@ -7,3 +7,8 @@ package limits
 // MaxVFs is the device capacity. Saved NVConfig chooses the number exposed
 // after host reset; the factory configuration continues to expose two VFs.
 const MaxVFs = 16
+
+// MaxMTU is the largest Linux Ethernet payload. mlx5's PMTU includes the
+// Ethernet header, VLAN tag and FCS, which mlx5e subtracts from max_mtu.
+const MaxMTU = 9216
+const MaxFrame = MaxMTU + 22

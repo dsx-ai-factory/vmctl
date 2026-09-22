@@ -1,0 +1,39 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+version: "0.5"
+name: nico-mlx5-test
+devices:
+  nic:
+    build: ../../../../devices/mlx5/cmd/mlx5-device
+vms:
+  nico-mlx5-test-host:
+    image: library/ubuntu-26.04-arm64:latest
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    firmware: /usr/share/AAVMF/AAVMF_CODE.fd
+    cpus: 1
+    memory_mib: 1024
+    wait_ready: true
+    ready_timeout: 5m
+    devices:
+      nic:
+        source: nic
+        port: host
+  nico-mlx5-test-dpu:
+    image: library/ubuntu-26.04-arm64:latest
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    firmware: /usr/share/AAVMF/AAVMF_CODE.fd
+    cpus: 2
+    memory_mib: 2048
+    wait_ready: true
+    ready_timeout: 5m
+    devices:
+      nic-client:
+        source: nic
+        port: dpu
+      nic-server:
+        source: nic
+        port: server

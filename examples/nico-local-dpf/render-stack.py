@@ -25,6 +25,7 @@ def render(count):
                     if name in (f"{PREFIX}-nico", f"{PREFIX}-tor")}
     stack["networks"] = {name: network for name, network in stack["networks"].items()
                          if name in (f"{PREFIX}-admin", f"{PREFIX}-oob-underlay", f"{PREFIX}-fabric")}
+    stack["devices"] = {}
     tor = stack["vms"][f"{PREFIX}-tor"]
     tor["nics"] = []
     tor["max_nic_slots"] = max(8, count * 2)
@@ -38,7 +39,7 @@ def render(count):
         for suffix in ("", "b"):
             network = f"{PREFIX}-uplink-{number}{suffix}"
             stack["networks"][network] = {"mtu": 9216}
-        stack["networks"][f"{PREFIX}-host-link-{number}"] = {"mtu": 9000}
+        stack["devices"][f"nic-{number}"] = {"build": str(EXAMPLE / "../../devices/mlx5/cmd/mlx5-device")}
         for role, template in templates.items():
             vm = copy.deepcopy(template)
             vm["smbios"]["serial"] = {
@@ -57,6 +58,8 @@ def render(count):
                 else:
                     mac[5] = f"{int(mac[5], 16) + number - 1:02x}"
                 nic["mac"] = ":".join(mac)
+            for attachment in vm.get("devices", {}).values():
+                attachment["source"] = f"nic-{number}"
             if role == "dpu":
                 # DOCA OVS needs LSE atomics absent from the default Cortex-A72.
                 vm["cpu_model"] = "host" if native_arm else "max"
@@ -68,9 +71,10 @@ def render(count):
             tor["nics"].append({"network": f"{PREFIX}-uplink-{number}{suffix}",
                                 "mac": f"52:54:00:30:00:{number + offset:02x}"})
     # The rendered file lives under output/; preserve source-relative paths.
-    for image in stack["images"].values():
-        image["build"] = str(EXAMPLE / image["build"])
     for vm in stack["vms"].values():
+        if isinstance(vm["image"], dict):
+            build = vm["image"]["build"]
+            build["path"] = str(EXAMPLE / build["path"])
         vm["firmware"] = str(EXAMPLE / vm["firmware"])
     return stack
 

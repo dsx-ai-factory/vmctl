@@ -9,6 +9,7 @@ import (
 	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/testfs"
 	"github.com/nvidia-dev/vmctl/devices/mlx5/packet"
 	"github.com/nvidia-dev/vmctl/pkg/device"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -19,6 +20,8 @@ type testPeer struct {
 	network  map[device.PeerID]*testPeer
 	incoming chan device.Message
 	full     atomic.Bool
+	mu       sync.Mutex
+	watches  map[*testSubscription]bool
 }
 
 func (p *testPeer) List() []device.PeerInfo {
@@ -40,6 +43,7 @@ func (p *testPeer) TrySend(to device.PeerID, b []byte) device.SendResult {
 	}
 	select {
 	case other.incoming <- device.Message{From: p.id, Data: bytes.Clone(b)}:
+		other.notify()
 		return device.SendQueued
 	default:
 		return device.SendFull
@@ -120,6 +124,7 @@ func TestAuthorityOwnsStateWithoutGuestAndSurvivesReattachment(t *testing.T) {
 		t.Fatal("backpressure repeated mutation")
 	}
 	n["server"].full.Store(false)
+	n["server"].notify()
 	if r := waitResponse(t, n["dpu"]); r.Status != control.OK {
 		t.Fatalf("DPU update: %+v", r)
 	}
@@ -216,4 +221,40 @@ func startTestAuthority(t *testing.T, filesystem device.FileSystem, router *pack
 		t.Fatal(err)
 	}
 	return authority
+}
+
+type testSubscription struct {
+	owner   *testPeer
+	changed chan struct{}
+}
+
+func (s *testSubscription) Changes() <-chan struct{} { return s.changed }
+func (s *testSubscription) Close() {
+	s.owner.mu.Lock()
+	defer s.owner.mu.Unlock()
+	if s.owner.watches[s] {
+		delete(s.owner.watches, s)
+		close(s.changed)
+	}
+}
+func (p *testPeer) Subscribe() device.PeerSubscription {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.watches == nil {
+		p.watches = make(map[*testSubscription]bool)
+	}
+	s := &testSubscription{p, make(chan struct{}, 1)}
+	p.watches[s] = true
+	s.changed <- struct{}{}
+	return s
+}
+func (p *testPeer) notify() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for s := range p.watches {
+		select {
+		case s.changed <- struct{}{}:
+		default:
+		}
+	}
 }

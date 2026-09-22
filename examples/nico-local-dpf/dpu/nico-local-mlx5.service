@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Connect mlx5 device functions to DPF intercept bridges
+After=openvswitch-switch.service nico-local-hardware-init.service
+Requires=openvswitch-switch.service
+PartOf=openvswitch-switch.service
+
+[Service]
+Type=simple
+RuntimeDirectory=nico-local-mlx5
+ExecStart=/usr/local/libexec/run-mlx5-dpf
+Restart=on-failure
+RestartSec=2s
+
+[Install]
+WantedBy=multi-user.target

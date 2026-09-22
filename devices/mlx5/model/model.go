@@ -26,20 +26,31 @@ const (
 )
 
 type Model struct {
-	function  uint16
-	parent    *Model
-	vfLimit   uint16
-	vfCount   uint16
-	vfEnabled [MaxVFs]bool
-	vfs       [MaxVFs]*Model
-	port      portState
-	tables    map[uint32]*flowTable
-	rootTable uint32
-	link      PacketLink
-	mkeys     map[uint32][]byte
-	cqs       map[uint32]*completionQueue
-	objects   map[resourceKey]*nicObject
-	started   time.Time
+	function      uint16
+	parent        *Model
+	sf            *subfunction
+	sfSupported   bool
+	sfs           [MaxSFs]subfunction
+	vfLimit       uint16
+	vfCount       uint16
+	vfEnabled     [MaxVFs]bool
+	vfs           [MaxVFs]*Model
+	port          portState
+	switchID      uint64
+	tables        map[uint32]*flowTable
+	rootTable     uint32
+	fdbRoot       uint32
+	switchPackets []switchPacket
+	notifier      device.Notifier
+	dispatching   bool
+	ready         []packetWork
+	queued        map[packetWork]bool
+	blocked       map[packetWork]waitReason
+	link          PacketLink
+	mkeys         map[uint32][]byte
+	cqs           map[uint32]*completionQueue
+	objects       map[resourceKey]*nicObject
+	started       time.Time
 	// Trace observes bounded command metadata; nil disables tracing.
 	Trace       func(opcode, modifier uint16, input []byte, outputSize int, status byte)
 	memory      device.Memory
@@ -104,6 +115,15 @@ func (m *Model) Write(offset, value uint64, size uint32) error {
 			binary.LittleEndian.PutUint64(db[:], value)
 			return m.armCQ(uar, db)
 		}
+		if size == 4 && doorbell >= 0x800 && doorbell < 0x1000 && doorbell%0x100 == 4 {
+			m.ringSQ(uar, word>>8)
+		}
+		// Each BlueFlame half begins with the WQE control segment.
+		if size == 8 && doorbell >= 0x800 && doorbell < 0x1000 && doorbell%0x100 == 0 {
+			var db [8]byte
+			binary.LittleEndian.PutUint64(db[:], value)
+			m.ringSQ(uar, binary.BigEndian.Uint32(db[4:])>>8)
+		}
 		return nil
 	}
 	if size != 4 {
@@ -127,6 +147,12 @@ func (m *Model) Write(offset, value uint64, size uint32) error {
 }
 
 func (m *Model) Reset() {
+	for i := range m.sfs {
+		if child := m.sfs[i].model; child != nil {
+			child.Reset()
+		}
+	}
+	m.sfs = [MaxSFs]subfunction{}
 	m.queue, m.issi, m.enabled, m.initialized = 0, 0, false, false
 	m.vfEnabled = [MaxVFs]bool{}
 	m.resetResources()
@@ -145,6 +171,15 @@ func (m *Model) execute(address uint64) error {
 	if descriptor[63]&1 == 0 {
 		return nil // software owns this entry; duplicate doorbells are inert
 	}
+	// Completion subscriptions are those present when the command starts.
+	// In particular CREATE_EQ is polled while no command EQ exists; posting
+	// into the EQ it creates would replay an already-consumed command at arm.
+	var completionEQs uint32
+	for id, eq := range m.eqs {
+		if eq.mask[0]&(1<<10) != 0 {
+			completionEQs |= uint32(1) << (id - 1)
+		}
+	}
 	status, err := m.command(&descriptor)
 	if err != nil {
 		// If the descriptor remains writable, release it with a firmware delivery
@@ -156,7 +191,14 @@ func (m *Model) execute(address uint64) error {
 	}
 	var data [32]byte
 	binary.BigEndian.PutUint32(data[:4], uint32(1)<<uint((address-m.queue)/commandStride))
-	return m.postEvent(0x0a, data)
+	for id := byte(1); id <= 32; id++ {
+		if eq := m.eqs[id]; eq != nil && completionEQs&(uint32(1)<<(id-1)) != 0 {
+			if err := m.emitEvent(eq, 0x0a, 0, data); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (m *Model) complete(address uint64, descriptor *[commandStride]byte, status byte) error {

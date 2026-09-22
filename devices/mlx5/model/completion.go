@@ -17,6 +17,7 @@ func (m *Model) armCQ(uar uint32, doorbell [8]byte) error {
 	}
 	cq.armConsumer = ci
 	cq.armed = true
+	m.resumeCompletion(id)
 	return m.notifyCQ(id, cq)
 }
 

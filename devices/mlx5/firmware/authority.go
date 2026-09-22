@@ -10,7 +10,6 @@ import (
 	"errors"
 	"io/fs"
 	"sync/atomic"
-	"time"
 
 	"github.com/nvidia-dev/vmctl/devices/mlx5/control"
 	"github.com/nvidia-dev/vmctl/devices/mlx5/management"
@@ -20,22 +19,27 @@ import (
 )
 
 const (
-	Signature    = 0x3147464335584c4d
+	Signature    = 0x3347464335584c4d
 	Identity     = 0
 	State        = 8
 	Generation   = 16 // reading this latches an immutable configuration
 	Mode         = 24
 	SavedPCI     = 32
 	EffectivePCI = 40
+	DeviceID     = 48
+	Serial       = 56 // four little-endian words, zero-padded after SerialLength
 )
 
 type Authority struct {
-	current atomic.Pointer[control.Configuration]
-	failed  atomic.Bool
-	latched *control.Configuration // frontend thread only
-	cancel  context.CancelFunc
-	done    chan error
+	current  atomic.Pointer[control.Configuration]
+	failed   atomic.Bool
+	latched  *control.Configuration // frontend thread only
+	cancel   context.CancelFunc
+	done     chan error
+	notifier device.Notifier
 }
+
+func (a *Authority) SetNotifier(n device.Notifier) { a.notifier = n }
 
 // Start runs only from OnAttach. File I/O belongs to the worker, and the
 // server attachment is the logical device's sole state writer.
@@ -43,13 +47,21 @@ func (a *Authority) Start(filesystem device.FileSystem, router *packet.Router) e
 	if a.done != nil {
 		return storageError("Device authority is already started", nil)
 	}
+	subscription, err := router.Subscribe()
+	if err != nil {
+		return err
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.cancel, a.done = cancel, make(chan error, 1)
 	go func() {
-		err := a.run(ctx, filesystem, router)
+		defer subscription.Close()
+		err := a.run(ctx, filesystem, router, subscription.Changes())
 		if err != nil {
 			a.failed.Store(true)
 			a.current.Store(nil)
+			if a.notifier != nil {
+				a.notifier.Notify()
+			}
 		}
 		a.done <- err
 	}()
@@ -70,7 +82,7 @@ func storageError(summary string, cause error) error {
 	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: summary, Cause: cause}
 }
 
-func (a *Authority) run(ctx context.Context, filesystem device.FileSystem, router *packet.Router) (returnErr error) {
+func (a *Authority) run(ctx context.Context, filesystem device.FileSystem, router *packet.Router, changes <-chan struct{}) (returnErr error) {
 	if _, err := fs.Stat(filesystem, control.StateFile); errors.Is(err, fs.ErrNotExist) {
 		if err := control.Initialize(ctx, filesystem, control.ZeroTrust); err != nil {
 			return err
@@ -83,28 +95,28 @@ func (a *Authority) run(ctx context.Context, filesystem device.FileSystem, route
 		return err
 	}
 	defer func() { returnErr = errors.Join(returnErr, store.Close()) }()
-	err = a.serve(ctx, store, router)
+	err = a.serve(ctx, store, router, changes)
 	if errors.Is(err, context.Canceled) && ctx.Err() != nil {
 		return nil
 	}
 	return err
 }
 
-func (a *Authority) serve(ctx context.Context, store *control.Store, router *packet.Router) error {
+func (a *Authority) serve(ctx context.Context, store *control.Store, router *packet.Router, changes <-chan struct{}) error {
 	if err := a.publish(ctx, store); err != nil {
 		return err
 	}
 	channels := []device.Peers{router.Control(), router.Management(), router.Configuration()}
 	pending := make([]*device.Message, len(channels))
-	ticker := time.NewTicker(time.Millisecond)
-	defer ticker.Stop()
 	for {
+		progress := false
 		for i, peers := range channels {
 			if pending[i] == nil {
 				message, ok := peers.TryReceive()
 				if !ok {
 					continue
 				}
+				progress = true
 				role := caller(peers, message.From)
 				if role == 0 {
 					continue
@@ -126,14 +138,25 @@ func (a *Authority) serve(ctx context.Context, store *control.Store, router *pac
 			case device.SendFull: // retain the completed reply; never repeat a write
 			case device.SendQueued, device.SendDisconnected:
 				pending[i] = nil
+				progress = true
 			default:
 				return storageError("Device authority cannot send a response", nil)
 			}
 		}
+		if progress {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			continue
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-ticker.C:
+		case _, ok := <-changes:
+			if !ok {
+				return storageError("Device authority peer notifications closed", nil)
+			}
+		case <-router.Changes():
 		}
 	}
 }
@@ -156,7 +179,10 @@ func (a *Authority) publish(ctx context.Context, store *control.Store) error {
 	if err != nil {
 		return err
 	}
-	a.current.Store(&c)
+	previous := a.current.Swap(&c)
+	if a.notifier != nil && (previous == nil || previous.Generation != c.Generation) {
+		a.notifier.Notify()
+	}
 	return nil
 }
 func (a *Authority) handle(ctx context.Context, store *control.Store, channel int, role control.Role, data []byte) ([]byte, error) {
@@ -233,6 +259,16 @@ func (a *Authority) Read(offset uint64, size uint32) uint64 {
 	if a.latched == nil {
 		return 0
 	}
+	if offset >= Serial && offset < Serial+32 && offset%8 == 0 {
+		var word uint64
+		for i := uint64(0); i < 8; i++ {
+			index := offset - Serial + i
+			if index < uint64(len(a.latched.Serial)) {
+				word |= uint64(a.latched.Serial[index]) << (i * 8)
+			}
+		}
+		return word
+	}
 	switch offset {
 	case Mode:
 		return uint64(a.latched.Mode)
@@ -240,6 +276,8 @@ func (a *Authority) Read(offset uint64, size uint32) uint64 {
 		return a.latched.Saved.Word()
 	case EffectivePCI:
 		return a.latched.Effective.Word()
+	case DeviceID:
+		return uint64(a.latched.DeviceID)
 	}
 	return 0
 }

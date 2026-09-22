@@ -54,24 +54,6 @@ jq '.items[0].metadata.labels={}' "$scratch/roots.json" > "$scratch/unowned.json
 if assert_suite_roots "$scratch/unowned.json"; then
   echo 'Non-suite resources incorrectly accepted for reset' >&2; exit 1
 fi
-jq -n '{kind:"DPUFlavor",spec:{nvconfig:[{device:"*",parameters:["NUM_OF_VFS=16"]}],
-  configFiles:[{path:"/keep",raw:"native config"},
-    {path:"/etc/systemd/system/nico-local-vf-link@.service.d/40-wire-lock.conf",raw:"obsolete image override"},
-    {path:"/usr/local/libexec/vm-first-boot",raw:"#!/bin/sh\nsystemctl restart nico-local-hardware-init.service\n"}]}}' > "$scratch/flavor.json"
-jq -f "$example/hbn-upstream/vf-flavor.jq" "$scratch/flavor.json" > "$scratch/prepared.json"
-jq -f "$example/hbn-upstream/vf-flavor.jq" "$scratch/prepared.json" > "$scratch/again.json"
-cmp "$scratch/prepared.json" "$scratch/again.json"
-jq -e '.spec | .nvconfig[0].parameters == ["NUM_OF_VFS=16"] and
-  (.configFiles | length == 5) and
-  any(.configFiles[]; .path == "/keep" and .raw == "native config") and
-  any(.configFiles[]; .path == "/usr/local/libexec/vm-first-boot" and
-    .raw == "#!/bin/sh\nsystemctl daemon-reload\nsystemctl restart nico-local-hardware-init.service\n") and
-  any(.configFiles[]; .path == "/etc/nico-local/vfs/pf1vf3.conf" and .raw == "SIDE=dpu\nWIRE=host0\nPF=1\nVF=3\n")' \
-  "$scratch/prepared.json" >/dev/null
-# A fixture override must not hide stale OS image contents.
-jq -e '.spec.configFiles | all(
-  .path!="/etc/systemd/system/nico-local-vf-link@.service.d/40-wire-lock.conf")' "$scratch/prepared.json" >/dev/null
-
 # SFC controllers run on the DPUs and own ServiceInterface finalizers. The
 # operator must uninstall service chains BEFORE it deallocates those nodes.
 # Deleting the DPUSet first strands ServiceInterfaces in the target API.

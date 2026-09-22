@@ -26,6 +26,7 @@ type nicObject struct {
 	consumer uint32
 	pending  [][]byte
 	sent     int
+	wait     waitReason
 }
 type completionQueue struct {
 	context     [64]byte
@@ -142,7 +143,7 @@ func (m *Model) cqCommand(op uint16, in, out []byte) {
 		out[0] = 3
 		return
 	}
-	for id := uint32(1); id <= 64; id++ {
+	for id := uint32(1); id <= m.objectLimit(0x400); id++ {
 		if m.cqs[id] == nil {
 			cq := &completionQueue{ring: ring}
 			copy(cq.context[:], ctx)
@@ -183,6 +184,7 @@ func (m *Model) objectCommand(op uint16, in, out []byte) {
 			out[0] = 6
 			return
 		}
+		m.cancelSQ(id, obj)
 		delete(m.objects, key)
 		return
 	}
@@ -212,6 +214,9 @@ func (m *Model) objectCommand(op uint16, in, out []byte) {
 			set(obj.context, layout, "state", state)
 			if kind == 0x908 && mask&2 != 0 {
 				set(obj.context, layout, "vsd", get(ctx, layout, "vsd"))
+			}
+			if kind == 0x904 && state != 1 {
+				m.cancelSQ(id, obj)
 			}
 			if state == 0 {
 				obj.consumer = 0
@@ -303,7 +308,7 @@ func (m *Model) objectCommand(op uint16, in, out []byte) {
 		obj.context = ctx
 		return
 	}
-	for id := uint32(1); id <= 64; id++ {
+	for id := uint32(1); id <= m.objectLimit(kind); id++ {
 		key := resourceKey{kind, id}
 		if m.objects[key] == nil {
 			m.objects[key] = &nicObject{context: ctx, ring: ring}

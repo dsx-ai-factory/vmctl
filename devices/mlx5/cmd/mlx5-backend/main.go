@@ -69,11 +69,16 @@ func runAgent(ctx context.Context, args []string) (returnErr error) {
 		}
 		return nil
 	}
-	packetBAR, err := guest.OpenBAR(*packetResource)
+	packetBAR, err := guest.OpenPacketBAR(*packetResource)
 	if err != nil {
 		return err
 	}
 	defer func() { returnErr = errors.Join(returnErr, packetBAR.Close()) }()
+	waiter, err := guest.OpenInterruptWaiter(ctx, *packetResource)
+	if err != nil {
+		return err
+	}
+	defer func() { returnErr = errors.Join(returnErr, waiter.Close()) }()
 	configuration, err := guest.WaitConfiguration(ctx, bar)
 	if err != nil {
 		return err
@@ -84,8 +89,8 @@ func runAgent(ctx context.Context, args []string) (returnErr error) {
 	}
 	defer func() { returnErr = errors.Join(returnErr, packets.Close()) }()
 	network := guest.Network{Kind: *networking}
-	agent := guest.Agent{Configuration: bar, Packets: packets, Apply: network.Apply}
-	if err := agent.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+	agent := guest.Agent{Configuration: bar, Packets: packets, Waiter: waiter, Apply: network.Apply}
+	if err := agent.Run(ctx); !errors.Is(err, context.Canceled) {
 		return err
 	}
 	return nil

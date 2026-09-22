@@ -3,7 +3,11 @@
 
 package model
 
-import "encoding/binary"
+import (
+	"encoding/binary"
+
+	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/limits"
+)
 
 // packetHeaders locates the outer IP and transport headers. Unadvertised tunnel
 // and IPv6 extension offloads are rejected; ordinary non-offloaded frames pass.
@@ -110,11 +114,11 @@ func checksumPacket(frame []byte, flags byte) bool {
 // Each segment receives its own IP length/ID, TCP sequence/flags and checksums.
 func segmentTCP(frame []byte, mss int) ([][]byte, bool) {
 	ip, tcp, proto, ok := packetHeaders(frame)
-	if !ok || proto != 6 || len(frame) < tcp+20 || mss < 1 || mss > 1500 || len(frame) > 65536 {
+	if !ok || proto != 6 || len(frame) < tcp+20 || mss < 1 || len(frame) > 65536 {
 		return nil, false
 	}
 	header := tcp + int(frame[tcp+12]>>4)*4
-	if header < tcp+20 || header > len(frame) {
+	if header < tcp+20 || header > len(frame) || mss > limits.MaxFrame-header {
 		return nil, false
 	}
 	payload := frame[header:]

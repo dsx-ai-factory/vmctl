@@ -6,12 +6,38 @@
 package guest
 
 import (
+	"bytes"
 	"errors"
 	"net"
 	"testing"
 
 	"golang.org/x/sys/unix"
 )
+
+func TestTAPReadPreservesJumboFrameAndOversizeDetection(t *testing.T) {
+	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_DGRAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for _, fd := range fds {
+			if err := unix.Close(fd); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	port := tapPort{fd: fds[0]}
+	for _, size := range []int{1572, 9238, 9239} {
+		frame := bytes.Repeat([]byte{0x57}, size)
+		if n, err := unix.Write(fds[1], frame); err != nil || n != len(frame) {
+			t.Fatalf("send: %d %v", n, err)
+		}
+		got, ok, err := port.ReadFrame()
+		if err != nil || !ok || !bytes.Equal(got, frame) {
+			t.Fatalf("truncated %d-byte frame to %d: %v", size, len(got), err)
+		}
+	}
+}
 
 func TestTAPDownDropsPacketsButActiveIOFailureIsTerminal(t *testing.T) {
 	for _, cause := range []error{unix.EIO, unix.ENETDOWN} {

@@ -9,6 +9,10 @@ The final framework and `VMD.FS()` rebase passed the complete standalone
 workflow described below. The device uses a fresh logical-device snapshot;
 prototype SQLite state is not automatically migrated.
 
+The subsequent PCI VPD change adds a device-owned serial in snapshot schema 3.
+Real guest VPD and reset checks passed on Spark with merged-main runtime
+`063ca7ac`. It requires a fresh logical device and a runtime with PCI VPD
+support. Full DPF provisioning is a separate acceptance workflow.
 
 The compatibility target is unchanged NVIDIA `mlxprivhost`, `mlxconfig`, and
 `mlxreg` tools in both client guests. The host and DPU client functions should
@@ -67,6 +71,8 @@ privilege reads, because `mlxprivhost query` can report `PRIVILEGED` when its
 underlying `mlxconfig get_raw` fails. It then checks:
 
 - Both clients initially observe `RESTRICTED`.
+- Both kernel `vpd` files report the server's serial, unchanged after VM
+  restarts and the 16-VF capacity workflow.
 - A raw host privilege write and a restricted-host NVConfig write are denied
   by the server, even when the tool's own role check is bypassed.
 - DPU `mlxprivhost privilege` becomes visible to both clients.
@@ -131,6 +137,20 @@ Unsupported registers, values, and methods fail explicitly. SET unavailable
 to a caller returns register status 6 (method not supported). There are no
 CLI shims, patched vendor binaries, synthetic sysfs files, or client-side
 persistent configuration copies.
+
+## Spark PCI VPD verification: 2026-09-20
+
+On merged-main runtime `063ca7ac`, both clients' real Linux PCI VPD files
+matched the server's persisted serial before and after complete guest
+stop/start. The standalone workflow also passed PF/two-VF forwarding,
+isolation, VF recreation, and driver queue checks.
+
+A second fresh device passed official MFT queries, restricted-host denials,
+persisted settings, reset activation, and 16-VF forwarding. Its serial remained
+stable across the configuration resets. The remaining duplicate standalone
+checks were stopped to proceed with full DPF testing, so this run does not
+claim a fresh OVS recovery result. Both test VMs and their device were removed;
+all 13 existing Spark lab VM process identities remained unchanged.
 
 ## Spark main runtime and 16-VF verification: 2026-09-20
 

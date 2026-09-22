@@ -18,8 +18,8 @@ type configFrame struct {
 }
 
 func (f configFrame) encode() []byte {
-	b := make([]byte, 64)
-	copy(b, "MLX5CFG1")
+	b := make([]byte, 96)
+	copy(b, "MLX5CFG3")
 	binary.LittleEndian.PutUint64(b[8:], f.id)
 	if f.reply {
 		b[16] = 1
@@ -31,11 +31,13 @@ func (f configFrame) encode() []byte {
 	binary.LittleEndian.PutUint64(b[32:], uint64(f.config.Mode))
 	binary.LittleEndian.PutUint64(b[40:], f.config.Saved.Word())
 	binary.LittleEndian.PutUint64(b[48:], f.config.Effective.Word())
+	binary.LittleEndian.PutUint32(b[56:], f.config.DeviceID)
+	copy(b[64:], f.config.Serial)
 	return b
 }
 func decodeConfig(b []byte) (configFrame, bool) {
 	f := configFrame{}
-	if len(b) != 64 || string(b[:8]) != "MLX5CFG1" || b[16] > 1 || b[17] > 1 {
+	if len(b) != 96 || string(b[:8]) != "MLX5CFG3" || b[16] > 1 || b[17] > 1 {
 		return f, false
 	}
 	for _, v := range b[18:24] {
@@ -43,12 +45,27 @@ func decodeConfig(b []byte) (configFrame, bool) {
 			return f, false
 		}
 	}
-	for _, v := range b[56:] {
+	for _, v := range b[60:64] {
+		if v != 0 {
+			return f, false
+		}
+	}
+	for _, v := range b[64+control.SerialLength:] {
 		if v != 0 {
 			return f, false
 		}
 	}
 	f.id, f.reply, f.activate = binary.LittleEndian.Uint64(b[8:]), b[16] == 1, b[17] == 1
+	f.config.DeviceID = binary.LittleEndian.Uint32(b[56:])
+	if f.reply {
+		f.config.Serial = string(b[64 : 64+control.SerialLength])
+	} else {
+		for _, v := range b[64 : 64+control.SerialLength] {
+			if v != 0 {
+				return f, false
+			}
+		}
+	}
 	f.config.Generation = binary.LittleEndian.Uint64(b[24:])
 	mode := binary.LittleEndian.Uint64(b[32:])
 	f.config.Mode = control.Mode(mode & 0xffffffff)
@@ -57,7 +74,7 @@ func decodeConfig(b []byte) (configFrame, bool) {
 	f.config.Effective, activeOK = control.PCIFromWord(binary.LittleEndian.Uint64(b[48:]))
 	valid := f.id != 0 && savedOK && activeOK
 	if f.reply {
-		valid = valid && mode <= 2 && f.config.Mode.Valid() && f.config.Generation > 0 && f.config.Generation < 1<<63
+		valid = valid && f.config.DeviceID != 0 && control.ValidSerial(f.config.Serial) && mode <= 2 && f.config.Mode.Valid() && f.config.Generation > 0 && f.config.Generation < 1<<63
 	} else {
 		valid = valid && f.config == (control.Configuration{})
 	}

@@ -5,7 +5,8 @@ package model
 
 import (
 	"encoding/binary"
-	"errors"
+
+	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/limits"
 )
 
 // PacketLink connects a function to the DPU server. False applies backpressure;
@@ -17,58 +18,8 @@ type PacketLink interface {
 
 func (m *Model) SetPacketLink(link PacketLink) { m.link = link }
 
-// PollPackets executes at most 32 TX WQEs and 32 received frames per callback.
-// A DMA failure puts the affected work queue into error before returning it.
-func (m *Model) PollPackets() error {
-	if !m.initialized {
-		return nil
-	}
-	var result error
-	budget := 32
-	for id := uint32(1); id <= 64 && budget > 0; id++ {
-		sq := m.objects[resourceKey{0x904, id}]
-		if sq == nil || get(sq.context, "sqc", "state") != 1 {
-			continue
-		}
-		for budget > 0 {
-			budget--
-			progress, err := m.transmit(id, sq)
-			if err != nil {
-				set(sq.context, "sqc", "state", 3)
-				result = errors.Join(result, err)
-				break
-			}
-			if !progress {
-				break
-			}
-		}
-	}
-	if !m.linkUp() {
-		return result
-	}
-	for range 32 {
-		frame, ok := m.link.TryReceive()
-		if !ok {
-			break
-		}
-		if len(frame) < 14 || len(frame) > 1522 {
-			continue
-		}
-		// Receive steering supplies a queue only after a programmed rule matches.
-		rqn := m.steer(frame)
-		rq := m.objects[resourceKey{0x908, rqn}]
-		if rq == nil || get(rq.context, "rqc", "state") != 1 {
-			continue
-		}
-		if err := m.receive(rqn, rq, frame); err != nil {
-			set(rq.context, "rqc", "state", 3)
-			result = errors.Join(result, err)
-		}
-	}
-	return result
-}
-
 func (m *Model) transmit(id uint32, sq *nicObject) (bool, error) {
+	sq.wait = waitNone
 	wq := sq.context[48:]
 	var producer [4]byte
 	if err := m.memory.Read(get(wq, "wq", "dbr_addr")+4, producer[:]); err != nil {
@@ -86,6 +37,9 @@ func (m *Model) transmit(id uint32, sq *nicObject) (bool, error) {
 	cqn := get32(sq.context, "sqc", "cqn")
 	available, err := m.cqAvailable(cqn)
 	if err != nil || !available {
+		if err == nil {
+			sq.wait = waitCompletion
+		}
 		return false, err
 	}
 	var ctrl [16]byte
@@ -95,7 +49,11 @@ func (m *Model) transmit(id uint32, sq *nicObject) (bool, error) {
 	opcode := ctrl[3]
 	// Internal NOPs bootstrap mlx5e receive polling before it raises the
 	// port. Complete them without carrier while retaining packet backpressure.
-	if opcode != 0 && !m.linkUp() {
+	// Switchdev representor SQs share the PF's command/DMA context, but
+	// connect to independent virtual ports. Check carrier at the FDB
+	// destination instead of stopping all of them with the PF uplink.
+	if opcode != 0 && m.fdbRoot == 0 && !m.linkUp() {
+		sq.wait = waitLink
 		return false, nil
 	}
 	ds := int(ctrl[7] & 63)
@@ -126,7 +84,14 @@ func (m *Model) transmit(id uint32, sq *nicObject) (bool, error) {
 		return false, m.completePacket(cqn, event)
 	}
 	for sq.sent < len(sq.pending) {
-		if !m.link.TryTransmit(sq.pending[sq.sent]) {
+		queued := false
+		if m.fdbRoot != 0 {
+			queued = m.enqueueSwitch(0, id, sq.pending[sq.sent])
+		} else {
+			queued = m.link.TryTransmit(sq.pending[sq.sent])
+		}
+		if !queued {
+			sq.wait = waitTransport
 			return false, nil
 		}
 		sq.sent++
@@ -188,13 +153,13 @@ func (m *Model) sendFrames(sq *nicObject, wqe []byte) ([][]byte, bool, error) {
 		frames, ok := segmentTCP(frame, int(binary.BigEndian.Uint16(wqe[22:24])))
 		return frames, ok, nil
 	}
-	if len(frame) > 1522 || !checksumPacket(frame, wqe[20]) {
+	if len(frame) > limits.MaxFrame || !checksumPacket(frame, wqe[20]) {
 		return nil, false, nil
 	}
 	return [][]byte{frame}, true, nil
 }
 
-func (m *Model) receive(id uint32, rq *nicObject, frame []byte) error {
+func (m *Model) receive(rq *nicObject, frame []byte, flowTag uint32) error {
 	wq := rq.context[48:]
 	var producer [4]byte
 	if err := m.memory.Read(get(wq, "wq", "dbr_addr"), producer[:]); err != nil {
@@ -225,7 +190,8 @@ func (m *Model) receive(id uint32, rq *nicObject, frame []byte) error {
 	}
 	for offset := 0; offset+16 <= len(wqe) && len(remaining) > 0; offset += 16 {
 		ds := wqe[offset : offset+16]
-		length := int(binary.BigEndian.Uint32(ds[:4]))
+		// Bit 31 is MLX5_HW_START_PADDING, not part of the posted capacity.
+		length := int(binary.BigEndian.Uint32(ds[:4]) & 0x7fffffff)
 		key := binary.BigEndian.Uint32(ds[4:8])
 		address := binary.BigEndian.Uint64(ds[8:])
 		n := min(length, len(remaining))
@@ -247,7 +213,7 @@ func (m *Model) receive(id uint32, rq *nicObject, frame []byte) error {
 		event[55] = 1
 	}
 	binary.BigEndian.PutUint32(event[44:48], uint32(len(frame)&0xffff))
-	binary.BigEndian.PutUint32(event[56:60], id)
+	binary.BigEndian.PutUint32(event[56:60], flowTag)
 	binary.BigEndian.PutUint16(event[60:62], uint16(rq.consumer&0xffff))
 	rq.consumer++
 	return m.completePacket(cqn, event)

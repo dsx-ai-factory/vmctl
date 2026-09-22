@@ -6,12 +6,16 @@ package control
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
 	"maps"
 	"os"
+	"strings"
 	"sync"
 
 	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/limits"
@@ -23,7 +27,9 @@ const StateFile = "firmware.json"
 const maxStateBytes = 1 << 20
 
 type persistentState struct {
-	Version uint32 `json:"version"`
+	Version  uint32 `json:"version"`
+	DeviceID uint32 `json:"device_id"`
+	Serial   string `json:"serial"`
 	Snapshot
 	NV        map[uint32][]byte `json:"nv"`
 	Effective PCISettings       `json:"effective"`
@@ -72,7 +78,13 @@ func Initialize(ctx context.Context, filesystem device.FileSystem, mode Mode) er
 	if err := createMarker(filesystem); err != nil {
 		return err
 	}
-	state := persistentState{Version: 1, Snapshot: Snapshot{Mode: mode, Generation: 1},
+	var identity [16]byte
+	for binary.LittleEndian.Uint32(identity[:]) == 0 {
+		if _, err := rand.Read(identity[:]); err != nil {
+			return stateError("Cannot create device identity", StateFile, err)
+		}
+	}
+	state := persistentState{Version: 3, DeviceID: binary.LittleEndian.Uint32(identity[:]), Serial: "VM" + strings.ToUpper(hex.EncodeToString(identity[4:])), Snapshot: Snapshot{Mode: mode, Generation: 1},
 		NV: map[uint32][]byte{}, Effective: PCISettings{SRIOV: true, VFs: 2}, Resets: map[uint64]bool{}}
 	return persist(filesystem, state)
 }
@@ -132,7 +144,7 @@ func Open(ctx context.Context, filesystem device.FileSystem) (*Store, error) {
 }
 
 func validateState(state persistentState) error {
-	invalid := state.Version != 1 || !state.Mode.Valid() || state.Generation == 0 || state.Generation >= 1<<63 ||
+	invalid := state.Version != 3 || state.DeviceID == 0 || !ValidSerial(state.Serial) || !state.Mode.Valid() || state.Generation == 0 || state.Generation >= 1<<63 ||
 		state.NV == nil || state.Resets == nil || state.Effective.VFs > limits.MaxVFs
 	for kind, data := range state.NV {
 		if !validNVData(kind, data) {

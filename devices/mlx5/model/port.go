@@ -6,6 +6,8 @@ package model
 import (
 	"bytes"
 	"encoding/binary"
+
+	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/limits"
 )
 
 type portState struct {
@@ -21,6 +23,10 @@ func (m *Model) SetMAC(mac [6]byte) { m.port.mac = mac; copy(m.port.context[246:
 
 func (m *Model) initPort() {
 	mac := m.port.mac
+	nodeGUID := uint64(0x0200000000000001)
+	if m.sf != nil {
+		nodeGUID = get(m.port.context[:], "nic_vport_context", "node_guid")
+	}
 	if mac == [6]byte{} {
 		mac = [6]byte{2, 0, 0, 0, 0, 1}
 	}
@@ -28,7 +34,13 @@ func (m *Model) initPort() {
 	m.SetMAC(mac)
 	set(m.port.context[:], "nic_vport_context", "mtu", 1522)
 	set(m.port.context[:], "nic_vport_context", "system_image_guid", 0x0200000000000001)
-	set(m.port.context[:], "nic_vport_context", "node_guid", 0x0200000000000001)
+	if m.switchID != 0 {
+		set(m.port.context[:], "nic_vport_context", "system_image_guid", m.switchID)
+	}
+	if m.sf != nil {
+		set(m.port.context[:], "nic_vport_context", "system_image_guid", m.parent.switchID)
+	}
+	set(m.port.context[:], "nic_vport_context", "node_guid", nodeGUID)
 	set(m.port.context[:], "nic_vport_context", "port_guid", 0x0200000000000001)
 }
 
@@ -48,11 +60,31 @@ func (m *Model) portCommand(op uint16, in, out []byte) error {
 		out[0] = 0x51
 		return nil
 	}
-	if !m.initialized {
+	if !m.initialized && m.sf == nil {
 		out[0] = 4
 		return nil
 	}
-	if in[8] != 0 || binary.BigEndian.Uint16(in[10:12]) != 0 || binary.BigEndian.Uint16(in[6:8]) != 0 {
+	modifier := binary.BigEndian.Uint16(in[6:8])
+	if modifier != 0 && !(m.sfSupported && (op == 0x750 || op == 0x751) && modifier == 1) {
+		out[0] = 3
+		return nil
+	}
+	if in[8] == 0x80 && m.sfSupported {
+		vport := binary.BigEndian.Uint16(in[10:12])
+		target := m
+		if vport != 0 && vport != 0xffff {
+			sf := m.sfFor(vport)
+			if sf == nil || sf.model == nil {
+				out[0] = 3
+				return nil
+			}
+			target = sf.model
+		}
+		request := bytes.Clone(in)
+		clear(request[6:12])
+		return target.portCommand(op, request, out)
+	}
+	if in[8] != 0 || binary.BigEndian.Uint16(in[10:12]) != 0 {
 		out[0] = 3
 		return nil
 	}
@@ -91,14 +123,21 @@ func (m *Model) portCommand(op uint16, in, out []byte) error {
 		selector := in[12:16]
 		ctx := in[256:]
 		mask := binary.BigEndian.Uint32(selector)
-		if mask&^uint32(0x5c) != 0 {
+		allowed := uint32(0x5c)
+		if m.sf != nil {
+			allowed |= 0x200 // MAC-derived node GUID assigned by the SF manager.
+		}
+		if mask&^allowed != 0 {
 			out[0] = 3
 			return nil
 		}
 		next := m.port
+		if get(selector, "modify_nic_vport_field_select", "node_guid") != 0 {
+			set(next.context[:], "nic_vport_context", "node_guid", get(ctx, "nic_vport_context", "node_guid"))
+		}
 		if get(selector, "modify_nic_vport_field_select", "mtu") != 0 {
 			mtu := get(ctx, "nic_vport_context", "mtu")
-			if mtu < 64 || mtu > 1522 {
+			if mtu < 64 || mtu > limits.MaxFrame {
 				out[0] = 3
 				return nil
 			}
@@ -177,13 +216,13 @@ func (m *Model) portRegister(id uint16, write bool, in, out []byte) {
 	case 0x5003:
 		if write {
 			mtu := get(payload, layout, "admin_mtu")
-			if mtu < 64 || mtu > 1522 {
+			if mtu < 64 || mtu > limits.MaxFrame {
 				out[0] = 3
 				return
 			}
 			m.port.mtu = uint16(mtu)
 		}
-		set(reply, layout, "max_mtu", 1522)
+		set(reply, layout, "max_mtu", limits.MaxFrame)
 		set(reply, layout, "admin_mtu", uint64(m.port.mtu))
 		set(reply, layout, "oper_mtu", uint64(m.port.mtu))
 	case 0x5004:
@@ -226,6 +265,11 @@ func (m *Model) notifyPortChange(wasUp bool) error {
 	subtype := byte(1) // DOWN
 	if m.linkUp() {
 		subtype = 4 // ACTIVE
+		owner := m.dispatchOwner()
+		if owner.notifier != nil {
+			owner.notifier.Notify()
+		}
+		m.schedule(packetWork{model: m, kind: workReceive})
 	}
 	var data [32]byte
 	data[8] = 1 << 4 // local port 1

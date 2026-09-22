@@ -45,6 +45,7 @@ vm cp "$backend" mlx5-dpu:/tmp/mlx5-backend
 vm cp "$fixture/../guest/mlx5-backend@.service" mlx5-dpu:/tmp/mlx5-backend@.service
 vm shell mlx5-host -- sudo bash /tmp/mlx5-standalone install host
 vm shell mlx5-dpu -- sudo bash /tmp/mlx5-standalone install dpu
+serial=$(bash "$fixture/identity-test.sh")
 for machine in mlx5-host mlx5-dpu; do
     vm shell "$machine" -- sudo bash /tmp/mft-install.sh /tmp/mft.deb
 done
@@ -172,6 +173,7 @@ acceptance() {
     firmware mlx5-host capacity 2
     assert_configuration 2 2 1 1
     printf 'MLX5_RESET_CONFIGURATION_PASSED\n'
+    bash "$fixture/identity-test.sh" "$serial"
     if [[ ${MLX5_TEST_DPU_REPLACEMENT:-0} == 1 ]]; then
         replace_dpu
     else
@@ -179,6 +181,7 @@ acceptance() {
     fi
     printf 'MLX5_OFFICIAL_MFT_STATE_PASSED\n'
     bash "$fixture/capacity-test.sh"
+    bash "$fixture/identity-test.sh" "$serial"
     bash "$fixture/packet-test.sh"
     bash "$fixture/vf-test.sh"
     vm shell mlx5-dpu -- sudo systemctl restart mlx5-backend@nic.service
@@ -191,7 +194,7 @@ if [[ $failure == 0 ]]; then
     # Run in a separate strict shell: testing a shell function with `if !`
     # would disable errexit inside its body and hide failed assertions.
     export -f action wait_mode firmware assert_configuration replace_dpu acceptance
-    export fixture stack control backend package results
+    export fixture stack control backend package results serial
     if ! bash -euo pipefail -c acceptance; then
         failure=1
     fi

@@ -8,27 +8,53 @@ package packet
 import (
 	"bytes"
 	"encoding/binary"
+	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/limits"
 	"github.com/nvidia-dev/vmctl/devices/mlx5/management"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/pkg/device"
 	"sync"
 )
 
-const MaxFrame = 1522
+const MaxFrame = limits.MaxFrame
 
 var magic = []byte{'M', 'L', 'X', '5', 'P', 'K', 'T', 1}
 
 type Router struct {
-	mu     sync.Mutex
-	peers  device.Peers
-	queues [4][]device.Message
+	mu       sync.Mutex
+	peers    device.Peers
+	queues   [4][]device.Message
+	changed  chan struct{}
+	notifier device.Notifier
 }
 type channel struct {
 	router *Router
 	index  int
 }
 
-func NewRouter(peers device.Peers) *Router    { return &Router{peers: peers} }
+func NewRouter(peers device.Peers) *Router {
+	return &Router{peers: peers, changed: make(chan struct{}, 1)}
+}
+
+// SetNotifier binds the frontend wake capability before workers are attached.
+func (r *Router) SetNotifier(n device.Notifier) { r.notifier = n }
+func (r *Router) Changes() <-chan struct{}      { return r.changed }
+func (r *Router) Subscribe() (device.PeerSubscription, error) {
+	peers, ok := r.peers.(device.ObservablePeers)
+	if !ok {
+		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "Device packet transport requires peer notifications"}
+	}
+	return peers.Subscribe(), nil
+}
+func (r *Router) Notify() {
+	select {
+	case r.changed <- struct{}{}:
+	default:
+	}
+	if r.notifier != nil {
+		r.notifier.Notify()
+	}
+}
+func (c channel) Notify()                     { c.router.Notify() }
 func (r *Router) Control() device.Peers       { return channel{r, 0} }
 func (r *Router) Packets() device.Peers       { return channel{r, 1} }
 func (r *Router) Management() device.Peers    { return channel{r, 2} }
@@ -51,20 +77,24 @@ func (c channel) TryReceive() (device.Message, bool) {
 		}
 		message, ok := r.peers.TryReceive()
 		if !ok {
-			break
+			return device.Message{}, false
 		}
 		index := 0
-		if len(message.Data) >= 8 && bytes.Equal(message.Data[:8], magic) {
+		if len(message.Data) >= 8 && (bytes.Equal(message.Data[:8], magic) || string(message.Data[:8]) == fragmentMagic) {
 			index = 1
-		} else if len(message.Data) >= 8 && string(message.Data[:8]) == "MLX5CFG1" {
+		} else if len(message.Data) >= 8 && string(message.Data[:8]) == "MLX5CFG3" {
 			index = 3
 		} else if management.IsMessage(message.Data) {
 			index = 2
 		}
 		if len(r.queues[index]) < 128 {
 			r.queues[index] = append(r.queues[index], message)
+			if index != c.index {
+				r.Notify()
+			}
 		}
 	}
+	r.Notify() // The bounded demultiplexer may still have unread input.
 	return device.Message{}, false
 }
 
@@ -111,7 +141,7 @@ type Client struct {
 }
 
 func NewClient(peers device.Peers, function uint16) *Client {
-	return &Client{peers: peers, function: function}
+	return &Client{peers: framePeers(peers), function: function}
 }
 func (c *Client) TryTransmit(frame []byte) bool {
 	if c.closed {
@@ -121,7 +151,8 @@ func (c *Client) TryTransmit(frame []byte) bool {
 	if server == "" {
 		return false
 	}
-	return c.peers.TrySend(server, encode(c.function, frame)) == device.SendQueued
+	wire := encode(c.function, frame)
+	return wire != nil && c.peers.TrySend(server, wire) == device.SendQueued
 }
 func (c *Client) TryReceive() ([]byte, bool) {
 	if c.closed {
@@ -138,6 +169,7 @@ func (c *Client) TryReceive() ([]byte, bool) {
 			return frame, true
 		}
 	}
+	notifyPeers(c.peers)
 	return nil, false
 }
 
@@ -153,16 +185,38 @@ func (c *Client) Close() {
 // Functions preserves packets for every active PCI function while one function
 // polls the shared transport. Each function owns a bounded independent queue.
 type Functions struct {
-	peers  device.Peers
-	active [64]bool
-	queues [64][]device.Message
+	peers     device.Peers
+	active    [64]bool
+	queues    [64][]device.Message
+	notifiers [64]device.Notifier
+	waiting   [64]bool
 }
 
-func NewFunctions(peers device.Peers) *Functions { return &Functions{peers: peers} }
-func (f *Functions) Reset()                      { f.queues = [64][]device.Message{} }
+func NewFunctions(peers device.Peers) *Functions { return &Functions{peers: framePeers(peers)} }
+func (f *Functions) SetNotifier(function uint16, notifier device.Notifier) {
+	f.notifiers[function] = notifier
+}
+func (f *Functions) Reset() {
+	f.queues = [64][]device.Message{}
+	f.peers.(*frameTransport).reset()
+	f.wakeSenders()
+}
 func (f *Functions) Discard(function uint16) {
 	if function < 64 {
 		f.queues[function] = nil
+		f.waiting[function] = false
+		f.peers.(*frameTransport).discard(function)
+		if f.peers.(*frameTransport).pending == nil {
+			f.wakeSenders()
+		}
+	}
+}
+
+func (f *Functions) wakeSenders() {
+	for function, waiting := range f.waiting {
+		if waiting && f.notifiers[function] != nil {
+			f.notifiers[function].Notify()
+		}
 	}
 }
 func (f *Functions) Open(function uint16) (*Client, error) {
@@ -170,8 +224,10 @@ func (f *Functions) Open(function uint16) (*Client, error) {
 		return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "Device packet function is unavailable or already open"}
 	}
 	f.active[function] = true
-	c := NewClient(functionPeers{f, function}, function)
-	c.onClose = func() { f.active[function] = false; f.queues[function] = nil }
+	// Fragment once at the shared transport, so concurrent functions cannot
+	// interleave partial frames in the receiver's per-peer assembly slot.
+	c := &Client{peers: functionPeers{f, function}, function: function}
+	c.onClose = func() { f.active[function] = false; f.notifiers[function] = nil; f.Discard(function) }
 	return c, nil
 }
 
@@ -180,9 +236,27 @@ type functionPeers struct {
 	function uint16
 }
 
+func (p functionPeers) Notify() {
+	if n := p.owner.notifiers[p.function]; n != nil {
+		n.Notify()
+	}
+}
+
 func (p functionPeers) List() []device.PeerInfo { return p.owner.peers.List() }
 func (p functionPeers) TrySend(to device.PeerID, data []byte) device.SendResult {
-	return p.owner.peers.TrySend(to, data)
+	f := p.owner
+	result := f.peers.TrySend(to, data)
+	// A fragmented frame owns the shared wire until its final fragment. Other
+	// functions wait for that owner as well as transport capacity, and must
+	// be woken even if finishing the frame did not fill the transport queue.
+	if result == device.SendInvalid && f.peers.(*frameTransport).pending != nil {
+		result = device.SendFull
+	}
+	f.waiting[p.function] = result == device.SendFull
+	if result == device.SendQueued || result == device.SendDisconnected {
+		f.wakeSenders()
+	}
+	return result
 }
 func (p functionPeers) TryReceive() (device.Message, bool) {
 	f := p.owner
@@ -196,12 +270,24 @@ func (p functionPeers) TryReceive() (device.Message, bool) {
 		}
 		message, ok := f.peers.TryReceive()
 		if !ok {
-			break
+			return device.Message{}, false
 		}
 		function, _, valid := decode(message.Data)
 		if valid && message.From == server && f.active[function] && len(f.queues[function]) < 128 {
 			f.queues[function] = append(f.queues[function], message)
+			if function != p.function {
+				if n := f.notifiers[function]; n != nil {
+					n.Notify()
+				}
+			}
 		}
 	}
+	p.Notify()
 	return device.Message{}, false
+}
+
+func notifyPeers(peers device.Peers) {
+	if n, ok := peers.(interface{ Notify() }); ok {
+		n.Notify()
+	}
 }

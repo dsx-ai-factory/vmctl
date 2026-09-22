@@ -9,10 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"os"
 	"strings"
+
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 )
 
 const (
@@ -22,18 +23,20 @@ const (
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout, os.ReadFile); err != nil {
-		log.Printf("flint: %v", err)
+		if _, writeErr := fmt.Fprintln(os.Stderr, err); writeErr != nil {
+			panic(errors.Join(err, writeErr))
+		}
 		os.Exit(1)
 	}
 }
 
 func run(args []string, output io.Writer, readFile func(string) ([]byte, error)) error {
 	if !isQuery(args) {
-		return errors.New("only 'flint -d /dev/mst/mt41692_pciconf0 q full' is supported by the virtual firmware")
+		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "Unsupported board inventory operation", Hint: "use flint -d /dev/mst/mt41692_pciconf0 q full"}
 	}
 	firmwareState, err := readFile(args[1])
 	if err != nil {
-		return fmt.Errorf("read modeled MST firmware state: %w", err)
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "Cannot read board inventory", Cause: err}
 	}
 	factoryMAC := strings.TrimSpace(string(firmwareState))
 	report, err := query(factoryMAC)
@@ -41,7 +44,7 @@ func run(args []string, output io.Writer, readFile func(string) ([]byte, error))
 		return err
 	}
 	if _, err := io.WriteString(output, report); err != nil {
-		return fmt.Errorf("write firmware VPD report: %w", err)
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "Cannot write board inventory", Cause: err}
 	}
 	return nil
 }
@@ -53,7 +56,7 @@ func isQuery(args []string) bool {
 func query(factoryMAC string) (string, error) {
 	mac, err := net.ParseMAC(factoryMAC)
 	if err != nil || len(mac) != 6 {
-		return "", fmt.Errorf("invalid DPU factory MAC %q", factoryMAC)
+		return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "DPU factory MAC is invalid", Cause: err}
 	}
 	return fmt.Sprintf(
 		"FW Version: %s\nFW Release Date: 2026-01-01\nPart Number: VM-NICO-DPU\nDescription: %s\nProduct Version: %s\nBase MAC: %s 1\n",

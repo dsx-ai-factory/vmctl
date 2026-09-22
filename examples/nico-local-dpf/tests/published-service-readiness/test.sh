@@ -8,6 +8,7 @@ test_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo_root=$(cd -- "$test_dir/../../../.." && pwd)
 check_services=$repo_root/library/nico/lab/check-published-services.sh
 python3 "$test_dir/test-port-map.py"
+bash "$test_dir/test-rest-url.sh"
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
 

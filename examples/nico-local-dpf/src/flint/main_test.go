@@ -50,3 +50,11 @@ func TestRunRejectsUnknownMSTDevice(t *testing.T) {
 		t.Fatal("run() error = nil, want unsupported-device error")
 	}
 }
+
+func TestInventoryFailurePreservesCause(t *testing.T) {
+	sentinel := errors.New("inventory missing")
+	err := run([]string{"-d", "/dev/mst/mt41692_pciconf0", "q", "full"}, &bytes.Buffer{}, func(string) ([]byte, error) { return nil, sentinel })
+	if !errors.Is(err, sentinel) || err.Error() != "Cannot read board inventory\n  system error: inventory missing" {
+		t.Fatalf("err=%v", err)
+	}
+}

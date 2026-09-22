@@ -46,6 +46,9 @@ func (m *Model) dispatch(input, output []byte) error {
 	case 0x805:
 		minIn, minOut = 32, 32
 	default:
+		if opcode == opAllocSF || opcode == opDeallocSF || opcode == opQueryVHCA || opcode == opModifyVHCA {
+			return m.sfCommand(opcode, input, output)
+		}
 		if opcode == 0x750 || opcode == 0x751 || opcode == 0x754 || opcode == 0x755 {
 			return m.portCommand(opcode, input, output)
 		}
@@ -84,10 +87,17 @@ func (m *Model) dispatch(input, output []byte) error {
 			return nil
 		}
 		if function != 0 {
+			if m.sfFor(function) != nil {
+				return m.enableSF(function, opcode == opEnableHCA, output)
+			}
 			m.setVFEnabled(function, opcode == opEnableHCA, output)
 			return nil
 		}
-		if m.parent != nil && !m.parent.vfEnabled[m.function-1] {
+		if m.sf != nil && (m.sf.state < sfActive || opcode == opEnableHCA && m.sf.state == sfTeardown) {
+			output[0] = 4
+			return nil
+		}
+		if m.parent != nil && m.sf == nil && !m.parent.vfEnabled[m.function-1] {
 			output[0] = 4
 			return nil
 		}
@@ -103,6 +113,16 @@ func (m *Model) dispatch(input, output []byte) error {
 		if !m.enabled {
 			m.issi = 0
 			m.resetResources()
+		}
+		if m.sf != nil {
+			state := byte(sfInUse)
+			if !m.enabled {
+				state = sfActive
+				if m.sf.state == sfTeardown {
+					state = sfAllocated
+				}
+			}
+			return m.parent.setSFState(m.function, state)
 		}
 	case opQueryISSI:
 		binary.BigEndian.PutUint16(output[10:12], m.issi)
@@ -130,8 +150,7 @@ func (m *Model) dispatch(input, output []byte) error {
 		case 0:
 			caps := m.caps
 			if modifier&1 == 0 {
-				caps = generalCaps()
-				set(caps[:], "cmd_hca_cap", "vhca_id", uint64(m.function)+1)
+				caps = m.maximumCaps()
 			}
 			copy(output[16:], caps[:])
 		case 1:
@@ -143,12 +162,20 @@ func (m *Model) dispatch(input, output []byte) error {
 			for name, value := range map[string]uint64{"ft_support": 1, "flow_modify_en": 1, "modify_root": 1, "identified_miss_table_mode": 1, "flow_table_modify": 1, "reset_root_to_default": 1, "log_max_ft_size": 16, "max_ft_level": 128, "log_max_ft_num": 6, "log_max_destination": 0, "log_max_flow": 12} {
 				set(properties, "flow_table_prop_layout", name, value)
 			}
+			if m.sfSupported {
+				set(properties, "flow_table_prop_layout", "log_max_ft_num", m.objectLimitLog(0x930))
+			}
 			for _, sectionName := range []string{"ft_field_support", "ft_field_bitmask_support"} {
+				if m.sfSupported {
+					set(section(properties, "flow_table_prop_layout", sectionName), "flow_table_fields_supported", "source_eswitch_port", 1)
+				}
 				supported := section(properties, "flow_table_prop_layout", sectionName)
 				for _, name := range []string{"outer_dmac", "outer_smac", "outer_ether_type", "outer_ip_version", "outer_first_prio", "outer_first_cfi", "outer_first_vid", "outer_sip", "outer_dip", "outer_frag", "outer_ip_protocol", "outer_ip_ecn", "outer_ip_dscp", "outer_udp_sport", "outer_udp_dport", "outer_tcp_sport", "outer_tcp_dport", "outer_tcp_flags"} {
 					set(supported, "flow_table_fields_supported", name, 1)
 				}
 			}
+		case 8, 9:
+			m.switchCaps(modifier>>1, output)
 		default:
 			output[0] = 2
 		}

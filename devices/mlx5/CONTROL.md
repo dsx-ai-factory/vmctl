@@ -15,6 +15,8 @@ The NIC packet path is described in [README.md](README.md).
 have the existing mlx5 firmware BAR0 plus a control BAR1. The server has a
 separate `1234:11f2` PCI function with snapshot BAR0, packet BAR1, and reserved
 BAR2; it does not bind mlx5. Client PFs expose a PCI vendor capability for MFT.
+They also expose standard read-only PCI VPD containing the same device-owned
+serial number. The server and VFs do not declare VPD.
 The server obtains caller identity from the framework's peer membership.
 Client request bytes contain no caller identity or privilege flag.
 
@@ -152,7 +154,7 @@ the existing mode row, so both interfaces observe one mode and generation.
 The [MFT workflow](standalone/MFT.md) documents the implemented register subset,
 permissions, persistence checks, and supported host-restart activation and remaining limitations.
 
-## Server snapshot BAR revision 2
+## Server snapshot BAR revision 3
 
 The server's current BAR0 is read-only. All fields use aligned little-endian
 64-bit accesses. Reading generation latches an immutable snapshot. Readers
@@ -160,12 +162,56 @@ must read generation again after the remaining fields and retry if it changed.
 
 | Offset | Meaning |
 |---|---|
-| `0x00` | Signature `0x3147464335584c4d` |
+| `0x00` | Signature `0x3347464335584c4d` (`MLX5CFG3`) |
 | `0x08` | Initializing=0, ready=1, failed=2 |
 | `0x10` | Committed configuration generation |
 | `0x18` | Trusted-host=1, zero-trust=2 |
 | `0x20` | Saved PCI settings: VF count in bits 0–15, SR-IOV enable in bit 32 |
 | `0x28` | Effective PCI settings with the same encoding |
+| `0x30` | Persistent device identity (nonzero 32-bit MAC prefix) |
+| `0x38`–`0x57` | Immutable ASCII serial: 26 bytes followed by six zero bytes |
 
 BAR1 retains the packet interface; BAR2 is reserved and inert. Guests cannot
 write a fabricated firmware response through either the snapshot or reserved BAR.
+
+## Server packet BAR revision 3
+
+BAR1 reports signature `0x00000003504b5435`. Packet and backend binaries must
+use the same revision. Existing packet data, routing and submission registers
+retain their layout. Two aligned little-endian 64-bit registers drive INTx:
+
+| Offset | Access | Meaning |
+|---|---|---|
+| `0x48` | Read | Current notification sequence |
+| `0x50` | Write | Acknowledge a previously observed sequence |
+
+INTx remains asserted while the current sequence differs from the acknowledged
+sequence. Packet arrivals, peer/capacity changes and firmware publications
+advance it. Reset requests reconciliation. A stale or future acknowledgment
+cannot clear a newer event.
+
+The backend reads the sequence before reconciling configuration and draining
+packets, then acknowledges that sequence. It unmasks the PCI INTx disable bit
+and blocks on the UIO interrupt descriptor together with ready TAP descriptors.
+The `uio_pci_generic` kernel handler masks each delivered interrupt until this
+unmask. A concurrent device event remains asserted and wakes the next wait.
+TAP input is omitted from the wait set while an earlier outgoing frame awaits
+transport capacity; a blocked TAP output is included for writable readiness.
+
+## Persisted identity
+
+Device firmware state uses JSON schema 3. Each new logical device gets a
+persisted random 32-bit MAC prefix and a serial consisting of `VM` followed by
+24 uppercase hexadecimal digits from 96 random bits. MACs are `02:<identity bytes>:<function>`;
+host PF is function 0, VFs are 1–16, and the DPU client is 255. Server snapshot
+BAR offset `0x30` exposes the identity, and the private client configuration
+protocol is `MLX5CFG3`. Older prototype schemas must be recreated; they are
+rejected without replacing their state.
+
+Both clients obtain the serial from that authority before becoming ready and
+cache an identical 128-byte VPD image. The standard records contain an identifier,
+part number (`PN`), serial (`SN`), read-only checksum (`RV`), and end tag. Linux
+exposes the records through `/sys/bus/pci/devices/<BDF>/vpd`. Reading VPD never
+performs filesystem IO or DMA. Mode changes, NVConfig activation, function reset,
+and server restart preserve the serial. `mlx5-backend query` reports it in its
+`serial` field. No guest CLI or stack field sets the serial.

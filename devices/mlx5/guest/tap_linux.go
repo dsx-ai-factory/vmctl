@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"golang.org/x/sys/unix"
 	"net"
+
+	"github.com/nvidia-dev/vmctl/devices/mlx5/packet"
 )
 
 type tapPort struct {
@@ -44,6 +46,8 @@ func OpenTAP(role, function uint16) (PacketPort, error) {
 	return &tapPort{fd: fd, name: request.Name(), write: unix.Write, link: net.InterfaceByName}, nil
 }
 
+func (t *tapPort) PollFD() int { return t.fd }
+
 func (t *tapPort) Close() error {
 	if err := unix.Close(t.fd); err != nil {
 		return failure("Cannot close device TAP interface", err)
@@ -51,7 +55,9 @@ func (t *tapPort) Close() error {
 	return nil
 }
 func (t *tapPort) ReadFrame() ([]byte, bool, error) {
-	var frame [2048]byte
+	// Read one byte beyond the limit so oversized packets are rejected by the
+	// backend rather than truncated into an apparently valid maximum frame.
+	var frame [packet.MaxFrame + 1]byte
 	n, err := unix.Read(t.fd, frame[:])
 	if errors.Is(err, unix.EAGAIN) || errors.Is(err, unix.EWOULDBLOCK) {
 		return nil, false, nil

@@ -94,3 +94,48 @@ func TestSavedEffectiveConfigurationAndResetReplay(t *testing.T) {
 	}
 
 }
+
+func TestDeviceIdentityIsUniqueAndPersistent(t *testing.T) {
+	first, filesystem := openTestStore(t, ZeroTrust)
+	second, _ := openTestStore(t, ZeroTrust)
+	a, err := first.Configuration(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := second.Configuration(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.DeviceID == 0 || a.DeviceID == b.DeviceID || !ValidSerial(a.Serial) || !ValidSerial(b.Serial) || a.Serial == b.Serial {
+		t.Fatalf("device identity collision: %v %v", a, b)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(t.Context(), filesystem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := reopened.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	after, err := reopened.Activate(t.Context(), 77)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.DeviceID != a.DeviceID || after.Serial != a.Serial {
+		t.Fatal("reset changed device identity")
+	}
+	seen := map[[6]byte]bool{}
+	for _, c := range []Configuration{a, b} {
+		for _, fn := range []byte{0, 1, 2, 16, 255} {
+			mac := c.MAC(fn)
+			if mac[0] != 2 || seen[mac] {
+				t.Fatalf("invalid/duplicate MAC: %x", mac)
+			}
+			seen[mac] = true
+		}
+	}
+}

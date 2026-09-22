@@ -42,7 +42,7 @@ func (m *Model) NewVF(index uint16, memory device.Memory) (*Model, error) {
 
 func (m *Model) Close() {
 	m.Reset()
-	if m.parent != nil && m.parent.vfs[m.function-1] == m {
+	if m.parent != nil && m.sf == nil && m.parent.vfs[m.function-1] == m {
 		m.parent.vfs[m.function-1] = nil
 	}
 }

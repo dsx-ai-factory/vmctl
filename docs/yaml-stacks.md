@@ -360,9 +360,10 @@ reconciliation requires one or more running guests to restart, interactive
 Non-interactive use requires `stack up --force`, which skips confirmation and
 force-stops the affected guests before restarting them. Appended NICs hot-plug
 without a restart when the saved runtime supports live attachment.
-In format 0.5, changing a device's `image` reference applies a compatible package
-update while preserving device identity, bindings, persistent device files,
-and VM disks. All affected guests stop before shared device packages switch;
+In format 0.5, changing a device's `image` reference, or replacing its `build`
+field with `image`, applies a compatible package update while preserving device
+identity, bindings, persistent device files, and VM disks. All affected guests
+stop before shared device packages switch;
 starts follow dependency order. Unchanged references remain pinned even if
 registry tags move. See [device packages](device-packages.md#use-an-image-in-a-stack)
 for compatibility requirements and retry behavior.

@@ -22,13 +22,14 @@ type eventQueue struct {
 }
 
 func (m *Model) resetResources() {
-	m.caps = generalCaps()
-	set(m.caps[:], "cmd_hca_cap", "vhca_id", uint64(m.function)+1)
+	m.caps = m.maximumCaps()
 	m.initPort()
 	m.resources = make(map[resourceKey]bool)
 	m.eqs = make(map[byte]*eventQueue)
 	m.tables = make(map[uint32]*flowTable)
-	m.rootTable = 0
+	m.rootTable, m.fdbRoot = 0, 0
+	m.switchPackets = nil
+	m.cancelPacketWork()
 	m.mkeys = make(map[uint32][]byte)
 	m.cqs = make(map[uint32]*completionQueue)
 	m.objects = make(map[resourceKey]*nicObject)
@@ -37,7 +38,16 @@ func (m *Model) resetResources() {
 }
 
 // MSIXPending transfers interrupt requests to the frontend on its owning thread.
-func (m *Model) MSIXPending() uint64 { pending := m.pending; m.pending = 0; return pending }
+func (m *Model) MSIXPending() uint64 {
+	pending := m.pending
+	m.pending = 0
+	for i := range m.sfs {
+		if child := m.sfs[i].model; child != nil {
+			pending |= child.MSIXPending()
+		}
+	}
+	return pending
+}
 
 func (m *Model) eqCommand(op uint16, in, out []byte) error {
 	if op != 0x301 {

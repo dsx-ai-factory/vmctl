@@ -64,9 +64,6 @@ spec:
           mountPath: /sys
           readOnly: true
           mountPropagation: HostToContainer
-        - name: nico-native-ovs
-          mountPath: /run/nico-native-ovs
-          readOnly: true
         {{- end }}
         - mountPath: /var/run/secrets/kubernetes.io/serviceaccount
           name: kube-api-access
@@ -125,10 +122,6 @@ spec:
         hostPath:
           path: /sys
           type: Directory
-      - name: nico-native-ovs
-        hostPath:
-          path: {{ .Values.openvSwitchRunDir }}
-          type: Directory
       {{- end }}
       - name: kube-api-access
         projected:
@@ -161,12 +154,7 @@ spec:
           path: /var/run/dbus/system_bus_socket
       - name: ovs
         hostPath:
-          {{- if .Values.global.labHardware.enabled }}
-          path: /run/nico-local-ovs
-          type: Directory
-          {{- else }}
           path: {{ .Values.openvSwitchRunDir }}
-          {{- end }}
       - hostPath:
           path: {{ .Values.openvSwitchBinDir }}/ovs-vsctl
           type: File

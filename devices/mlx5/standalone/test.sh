@@ -75,6 +75,7 @@ vm shell mlx5-dpu -- sudo bash /tmp/mlx5-standalone install dpu
 
 wait_client mlx5-host
 wait_client mlx5-dpu
+serial=$(bash "$fixture/identity-test.sh")
 assert_state mlx5-host zero-trust 1 query
 assert_state mlx5-dpu zero-trust 1 query
 assert_rejected mlx5-host 'Device mode denies this host operation' set-mode --mode trusted-host --generation 1
@@ -114,6 +115,7 @@ assert_state mlx5-host zero-trust 5 query
 vm shell mlx5-dpu -- sudo systemctl is-active mlx5-backend@nic.service
 vm shell mlx5-dpu -- sudo journalctl -u mlx5-backend@nic.service --no-pager -n 30
 printf 'MLX5_TRIPLE_ATTACHMENT_PASSED\n'
+bash "$fixture/identity-test.sh" "$serial"
 bash "$fixture/packet-test.sh"
 bash "$fixture/vf-test.sh"
 

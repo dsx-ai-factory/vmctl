@@ -12,6 +12,19 @@ pxe_example=$repo_root/examples/nico-local
 section_keys() {
   section=$1
   file=$2
+  if [[ $section == images ]]; then
+    python3 - "$file" <<'PY'
+import sys, yaml
+with open(sys.argv[1]) as source:
+    stack = yaml.safe_load(source)
+tags = set(stack.get("images", {}))
+for vm in stack["vms"].values():
+    if isinstance(vm["image"], dict):
+        tags.add(vm["image"]["tag"])
+print("\n".join(sorted(tags)))
+PY
+    return
+  fi
   awk -v section="$section:" '
     $0 == section { inside = 1; next }
     inside && /^[^ ]/ { exit }

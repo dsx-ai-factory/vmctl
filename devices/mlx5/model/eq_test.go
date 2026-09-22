@@ -250,3 +250,48 @@ func TestPortAdminChangesNotifyDriverAndKeepVportPolicy(t *testing.T) {
 		}
 	}
 }
+
+// Linux creates its command EQ in polling mode, then enables the IRQ and
+// switches subsequent commands to events. CREATE_EQ must not complete in the
+// new queue: that polled command may already have been freed when it is armed.
+func TestCreatingCommandEQDoesNotEnqueueItsOwnCompletion(t *testing.T) {
+	m, mem := newTestModel(t)
+	m.enabled, m.initialized = true, true
+	firmware(t, m, 0x802, make([]byte, 16), 16)
+	for id := byte(1); id <= 2; id++ {
+		input := make([]byte, 280)
+		binary.BigEndian.PutUint16(input, 0x301)
+		input[28], input[31], input[39] = 2, 2, 3
+		binary.BigEndian.PutUint64(input[88:], 1<<10)
+		page := uint64(0x20000) + uint64(id-1)*0x1000
+		binary.BigEndian.PutUint64(input[272:], page)
+		for index := range 4 {
+			mem.data[page+uint64(index)*64+63] = 1
+		}
+		descriptor := request(mem, 0, 0x301, 16)
+		binary.BigEndian.PutUint32(descriptor[4:], uint32(len(input)))
+		binary.BigEndian.PutUint64(descriptor[8:], 0x4000)
+		copy(descriptor[16:32], input[:16])
+		chain(mem, 0x4000, len(input)-16, descriptor[60])
+		copy(mem.data[0x4000:], input[16:])
+		signDescriptor(descriptor)
+		writeBE(t, m, commandDoorbell, 1)
+		if descriptor[63] != 0 || descriptor[32] != 0 || descriptor[43] != id {
+			t.Fatalf("create EQ %d: %x", id, descriptor)
+		}
+		if m.eqs[id].producer != 0 || mem.data[page+63] != 1 {
+			t.Fatalf("CREATE_EQ completed into new EQ %d", id)
+		}
+		writeBE(t, m, 0x2040, uint32(id)<<24)
+		if id == 1 {
+			if m.MSIXPending() != 0 {
+				t.Fatal("arming new command EQ replayed polled completion")
+			}
+		} else {
+			// Creating another queue still completes in the already-existing one.
+			if m.eqs[1].producer != 1 || binary.BigEndian.Uint32(mem.data[0x20020:]) != 1 || m.MSIXPending() != 8 {
+				t.Fatal("existing command EQ lost CREATE_EQ completion")
+			}
+		}
+	}
+}

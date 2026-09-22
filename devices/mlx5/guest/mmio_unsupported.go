@@ -14,6 +14,7 @@ func unsupportedBAR() error {
 }
 
 func OpenSnapshotBAR(string) (*BAR, error) { return nil, unsupportedBAR() }
+func OpenPacketBAR(string) (*BAR, error)   { return nil, unsupportedBAR() }
 
 func OpenBAR(string) (*BAR, error)       { return nil, unsupportedBAR() }
 func (*BAR) Read(uint64) (uint64, error) { return 0, unsupportedBAR() }

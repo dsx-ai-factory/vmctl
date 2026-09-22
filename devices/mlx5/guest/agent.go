@@ -5,6 +5,7 @@ package guest
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"log"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/nvidia-dev/vmctl/devices/mlx5/control"
 	"github.com/nvidia-dev/vmctl/devices/mlx5/firmware"
+	"github.com/nvidia-dev/vmctl/devices/mlx5/packet"
 )
 
 var ErrDeviceNotReady = errors.New("device firmware is not ready")
@@ -72,14 +74,37 @@ func readConfiguration(bar Registers) (control.Configuration, error) {
 	if err != nil {
 		return c, err
 	}
+	identityID, err := bar.Read(firmware.DeviceID)
+	if err != nil {
+		return c, err
+	}
+	var serial [32]byte
+	for offset := uint64(0); offset < uint64(len(serial)); offset += 8 {
+		word, err := bar.Read(firmware.Serial + offset)
+		if err != nil {
+			return c, err
+		}
+		binary.LittleEndian.PutUint64(serial[offset:], word)
+	}
+	c.Serial = string(serial[:control.SerialLength])
+	for _, value := range serial[control.SerialLength:] {
+		if value != 0 {
+			return control.Configuration{}, failure("Device configuration snapshot is invalid", nil)
+		}
+	}
 	c.Generation, c.Mode = generation, control.Mode(mode&0xffffffff)
 	var savedOK, effectiveOK bool
 	c.Saved, savedOK = control.PCIFromWord(saved)
 	c.Effective, effectiveOK = control.PCIFromWord(effective)
-	if generation >= 1<<63 || mode > 2 || !c.Mode.Valid() || !savedOK || !effectiveOK {
+	if identityID == 0 || identityID > 0xffffffff || !control.ValidSerial(c.Serial) || generation >= 1<<63 || mode > 2 || !c.Mode.Valid() || !savedOK || !effectiveOK {
 		return control.Configuration{}, failure("Device configuration snapshot is invalid", nil)
 	}
+	c.DeviceID = uint32(identityID)
 	return c, nil
+}
+
+type PacketWaiter interface {
+	Wait(context.Context, *PacketBackend) error
 }
 
 // Agent reconciles derived OS networking after querying the authoritative
@@ -88,10 +113,24 @@ type Agent struct {
 	Configuration Registers
 	Packets       *PacketBackend
 	Apply         func(context.Context, control.Configuration) error
+	Waiter        PacketWaiter
 	applied       uint64
 }
 
 func (a *Agent) Step(ctx context.Context) error {
+	if a.applied != 0 {
+		state, err := a.Configuration.Read(firmware.State)
+		if err != nil {
+			return err
+		}
+		generation, err := a.Configuration.Read(firmware.Generation)
+		if err != nil {
+			return err
+		}
+		if state == 1 && generation == a.applied {
+			return a.Packets.Step()
+		}
+	}
 	c, err := ReadConfiguration(a.Configuration)
 	if err != nil {
 		return err
@@ -111,29 +150,30 @@ func (a *Agent) Step(ctx context.Context) error {
 	return a.Packets.Step()
 }
 func (a *Agent) Run(ctx context.Context) error {
-	ticker := time.NewTicker(time.Millisecond)
-	defer ticker.Stop()
+	if a.Waiter == nil {
+		return failure("Device backend requires interrupt and TAP readiness", nil)
+	}
 	for {
-		err := a.Step(ctx)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		sequence, err := a.Packets.registers.Read(packet.EventSequence)
 		if err != nil {
+			return err
+		}
+		if err := a.Step(ctx); err != nil {
 			if !errors.Is(err, ErrDeviceNotReady) {
 				return err
 			}
-			// Do not forward using stale configuration while the authority is absent.
+			// The authority's next publication wakes us. Never forward with
+			// stale configuration or manufacture periodic recovery traffic.
 			log.Printf("warning: %v", err)
-			retry := time.NewTimer(time.Second)
-			select {
-			case <-ctx.Done():
-				retry.Stop()
-				return ctx.Err()
-			case <-retry.C:
-			}
-			continue
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ticker.C:
+		if err := a.Packets.registers.Write(packet.EventAck, sequence); err != nil {
+			return err
+		}
+		if err := a.Waiter.Wait(ctx, a.Packets); err != nil {
+			return err
 		}
 	}
 }

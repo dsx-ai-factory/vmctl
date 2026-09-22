@@ -26,10 +26,12 @@ import "C"
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"unsafe"
 
 	"github.com/nvidia-dev/vmctl/devices/mlx5/control"
+	"github.com/nvidia-dev/vmctl/devices/mlx5/packet"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"golang.org/x/sys/unix"
 )
@@ -42,12 +44,15 @@ type BAR struct {
 	readOnly bool
 }
 
-func OpenBAR(path string) (*BAR, error) { return openBAR(path, false) }
+func OpenBAR(path string) (*BAR, error) { return openBAR(path, false, control.BARSize) }
+
+// OpenPacketBAR maps the versioned packet mailbox, including jumbo buffers.
+func OpenPacketBAR(path string) (*BAR, error) { return openBAR(path, false, packet.BARSize) }
 
 // OpenSnapshotBAR permits concurrent read-only observers. Snapshot readers
 // validate the generation before and after reading fields.
-func OpenSnapshotBAR(path string) (*BAR, error) { return openBAR(path, true) }
-func openBAR(path string, readOnly bool) (*BAR, error) {
+func OpenSnapshotBAR(path string) (*BAR, error) { return openBAR(path, true, control.BARSize) }
+func openBAR(path string, readOnly bool, size int) (*BAR, error) {
 	access, claim, protection := os.O_RDWR|unix.O_SYNC, unix.LOCK_EX|unix.LOCK_NB, unix.PROT_READ|unix.PROT_WRITE
 	if readOnly {
 		access = os.O_RDONLY | unix.O_SYNC
@@ -65,10 +70,14 @@ func openBAR(path string, readOnly bool) (*BAR, error) {
 	if err != nil {
 		return nil, barError("Cannot inspect device control BAR", path, errors.Join(err, f.Close()))
 	}
-	if info.Size() < control.BARSize {
-		return nil, barError("Device control BAR is smaller than 4096 bytes", path, f.Close())
+	if info.Size() < int64(size) {
+		kind := "control"
+		if size == packet.BARSize {
+			kind = "packet"
+		}
+		return nil, barError(fmt.Sprintf("Device %s BAR is smaller than %d bytes", kind, size), path, f.Close())
 	}
-	data, err := unix.Mmap(int(f.Fd()), 0, control.BARSize, protection, unix.MAP_SHARED)
+	data, err := unix.Mmap(int(f.Fd()), 0, size, protection, unix.MAP_SHARED)
 	if err != nil {
 		return nil, barError("Cannot map device control BAR", path, errors.Join(err, f.Close()))
 	}
@@ -80,7 +89,7 @@ func barError(summary, path string, cause error) error {
 }
 
 func (b *BAR) Read(offset uint64) (uint64, error) {
-	if offset%8 != 0 || len(b.data) != control.BARSize || offset > control.BARSize-8 {
+	if offset%8 != 0 || len(b.data) < 8 || offset > uint64(len(b.data))-8 {
 		return 0, invalidBARAccess()
 	}
 	return uint64(C.mlx5_control_read(unsafe.Pointer(&b.data[offset]))), nil
@@ -90,7 +99,7 @@ func (b *BAR) Write(offset, value uint64) error {
 	if b.readOnly {
 		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "Device snapshot BAR is read only"}
 	}
-	if offset%8 != 0 || len(b.data) != control.BARSize || offset > control.BARSize-8 {
+	if offset%8 != 0 || len(b.data) < 8 || offset > uint64(len(b.data))-8 {
 		return invalidBARAccess()
 	}
 	C.mlx5_control_write(unsafe.Pointer(&b.data[offset]), C.uint64_t(value))

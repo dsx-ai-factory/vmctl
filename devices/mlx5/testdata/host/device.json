@@ -12,8 +12,9 @@
       "bars": [
         1048576
       ],
-      "no_intx": true,
       "dma": true,
+      "events": true,
+      "no_intx": true,
       "msix_vectors": 32
     },
     "unused": {
@@ -26,8 +27,9 @@
       "bars": [
         1048576
       ],
-      "no_intx": true,
       "dma": true,
+      "events": true,
+      "no_intx": true,
       "msix_vectors": 32
     }
   }

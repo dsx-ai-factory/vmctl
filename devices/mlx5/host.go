@@ -6,6 +6,7 @@
 package mlx5
 
 import (
+	"encoding/binary"
 	"log"
 	"os"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/nvidia-dev/vmctl/devices/mlx5/management"
 	"github.com/nvidia-dev/vmctl/devices/mlx5/model"
 	"github.com/nvidia-dev/vmctl/devices/mlx5/packet"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/pkg/device"
 	"github.com/nvidia-dev/vmctl/pkg/device/native"
 )
@@ -37,16 +39,13 @@ func Setup(s *native.Setup) error {
 	}
 	router := packet.NewRouter(s.Peers())
 	authority := &firmware.Authority{}
-	if err := s.OnAttach(func() error {
+	if err := profilingLifecycle(s, func() error {
 		filesystem, err := s.VMD().FS()
 		if err != nil {
 			return err
 		}
 		return authority.Start(filesystem, router)
-	}); err != nil {
-		return err
-	}
-	if err := s.OnClose(authority.Close); err != nil {
+	}, authority.Close); err != nil {
 		return err
 	}
 	if err := s.PCI(device.PCIIdentity{VendorID: 0x1234, DeviceID: 0x11f2, ClassID: 0x0880, Revision: 2}); err != nil {
@@ -56,6 +55,15 @@ func Setup(s *native.Setup) error {
 		return err
 	}
 	packets := packet.NewBAR(router.Packets())
+	notifier, err := s.OnEvent(func() error { packets.HandleEvents(); return nil })
+	if err != nil {
+		return err
+	}
+	router.SetNotifier(notifier)
+	authority.SetNotifier(notifier)
+	if err := s.INTx(packets.IRQ); err != nil {
+		return err
+	}
 	if err := s.BAR(packet.BARSize, packets.Read, packets.Write); err != nil {
 		return err
 	}
@@ -82,7 +90,7 @@ func setupClient(s *native.Setup, withControl bool) error {
 		return err
 	}
 	var packetClient *packet.Client
-	if err := s.OnClose(func() error {
+	if err := profilingLifecycle(s, func() error { return nil }, func() error {
 		if packetClient != nil {
 			packetClient.Close()
 		}
@@ -97,11 +105,30 @@ func setupClient(s *native.Setup, withControl bool) error {
 	reset := m.Reset
 	if withControl {
 		router := packet.NewRouter(s.Peers())
+		notifier, err := s.Host().Notifier()
+		if err != nil {
+			return err
+		}
+		router.SetNotifier(notifier)
 		configuration := firmware.NewClient(router.Configuration(), s.Port() == "host")
+		var vpd [control.VPDSize]byte
+		if err := s.PCIVPD(control.VPDSize, func(offset uint32) uint32 {
+			return binary.LittleEndian.Uint32(vpd[offset:])
+		}); err != nil {
+			return err
+		}
 		if err := s.OnReady(func() bool {
 			c, ready := configuration.Poll()
-			if ready && s.Port() == "host" {
-				m.SetVFLimit(c.Effective.Functions())
+			if ready {
+				vpd = c.VPD()
+				if s.Port() == "host" {
+					m.SetVFLimit(c.Effective.Functions())
+					m.SetMAC(c.MAC(0))
+				} else {
+					m.SetMAC(c.MAC(255))
+					// A locally assigned GUID derives from the persisted device ID.
+					m.SetSwitchManager(0x0200000000000000 | uint64(c.DeviceID))
+				}
 			}
 			return ready
 		}); err != nil {
@@ -113,6 +140,18 @@ func setupClient(s *native.Setup, withControl bool) error {
 		}
 		if err := s.BAR(control.BARSize, mailbox.Read, mailbox.Write); err != nil {
 			return err
+		}
+		if s.Port() == "dpu" {
+			if err := m.DeclareSFs(); err != nil {
+				return err
+			}
+			if err := s.BAR(model.SFBARSize, m.ReadSF, func(offset, value uint64, size uint32) {
+				if err := m.WriteSF(offset, value, size); err != nil {
+					log.Printf("warning: %v", err)
+				}
+			}); err != nil {
+				return err
+			}
 		}
 		gateway := management.NewGateway(router.Management())
 		if os.Getenv("VM_MLX5_TRACE") == "1" {
@@ -126,10 +165,8 @@ func setupClient(s *native.Setup, withControl bool) error {
 		if err != nil {
 			return err
 		}
+		functions.SetNotifier(0, notifier)
 		m.SetPacketLink(packetClient)
-		if s.Port() == "dpu" {
-			m.SetMAC([6]byte{2, 0, 0, 0, 0, 2})
-		}
 		reset = func() {
 			m.Reset()
 			mailbox.Reset()
@@ -137,6 +174,7 @@ func setupClient(s *native.Setup, withControl bool) error {
 			functions.Reset()
 			router.Reset()
 			configuration.Reset()
+			vpd = [control.VPDSize]byte{}
 		}
 		if s.Port() == "host" {
 			if err := m.DeclareVFs(model.MaxVFs); err != nil {
@@ -175,8 +213,17 @@ func setupClient(s *native.Setup, withControl bool) error {
 				if err != nil {
 					return err
 				}
+				childNotifier, err := vf.Host().Notifier()
+				if err != nil {
+					return err
+				}
+				functions.SetNotifier(index+1, childNotifier)
 				child.SetPacketLink(client)
-				child.SetMAC([6]byte{2, 0, 0, 1, 0, byte((index + 1) & 0xff)})
+				c, ready := configuration.Poll()
+				if !ready {
+					return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "mlx5 VF opened before device identity is ready"}
+				}
+				child.SetMAC(c.MAC(byte((index + 1) & 0xff)))
 				if err := vf.OnReset(func() { child.Reset(); functions.Discard(index + 1) }); err != nil {
 					return err
 				}
@@ -223,12 +270,19 @@ func declareClientHardware(s *native.Setup, m *model.Model, deviceID uint16) err
 	if err := s.BAR(model.BARSize, m.Read, write); err != nil {
 		return err
 	}
-	if err := s.MSIX(model.MSIXVectors, func() uint64 {
-		if err := m.PollPackets(); err != nil {
+	notifier, err := s.OnEvent(func() error {
+		if err := m.HandleEvents(); err != nil {
+			// The affected queue has entered its guest-visible error state.
+			// Driver recovery owns that queue; other queues keep forwarding.
 			log.Printf("warning: %v", err)
 		}
-		return m.MSIXPending()
-	}); err != nil {
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	m.SetNotifier(notifier)
+	if err := s.MSIX(model.MSIXVectors, m.MSIXPending); err != nil {
 		return err
 	}
 	return nil

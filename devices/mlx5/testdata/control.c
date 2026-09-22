@@ -7,7 +7,9 @@
 #include <stdio.h>
 
 typedef uint32_t (*dma_fn)(uintptr_t, uint64_t, void *, uint32_t, uint32_t);
-typedef uint64_t (*open_fn)(char *, dma_fn, uintptr_t, char *, uint32_t);
+typedef void (*notify_fn)(uintptr_t);
+typedef uint64_t (*open_fn)(char *, dma_fn, notify_fn, uintptr_t, char *, uint32_t);
+static void notify(uintptr_t opaque) { (void)opaque; }
 typedef uint64_t (*read_fn)(uint64_t, uint32_t, uint64_t, uint32_t);
 typedef void (*write_fn)(uint64_t, uint32_t, uint64_t, uint64_t, uint32_t);
 typedef void (*handle_fn)(uint64_t);
@@ -26,7 +28,7 @@ int main(int argc, char **argv)
     if (argc != 5) { return 2; }
     void *library = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
     if (!library) { fprintf(stderr, "%s\n", dlerror()); return 1; }
-    LOAD(VMDeviceOpenDMA, open_fn);
+    LOAD(VMDeviceOpenEvents, open_fn);
     LOAD(VMDeviceRead, read_fn);
     LOAD(VMDeviceWrite, write_fn);
     LOAD(VMDeviceReset, handle_fn);
@@ -36,11 +38,11 @@ int main(int argc, char **argv)
     for (unsigned i = 0; i < 3; i++) {
         unsigned region = i < 2 ? 1 : 0;
         uint64_t role = i + 1;
-        uint64_t handle = VMDeviceOpenDMA(argv[2+i], dma, 0, message, sizeof(message));
+        uint64_t handle = VMDeviceOpenEvents(argv[2+i], dma, notify, 0, message, sizeof(message));
         if (!handle) { fprintf(stderr, "%s\n", message); return 3; }
         handles[i] = handle;
         if (i == 2) {
-            if (VMDeviceRead(handle, 0, 0, 8) != UINT64_C(0x3147464335584c4d)) { return 9; }
+            if (VMDeviceRead(handle, 0, 0, 8) != UINT64_C(0x3347464335584c4d)) { return 9; }
             VMDeviceWrite(handle, 0, 0x18, 1, 8);
             continue;
         }

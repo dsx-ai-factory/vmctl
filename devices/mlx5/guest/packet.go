@@ -4,11 +4,9 @@
 package guest
 
 import (
-	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/nvidia-dev/vmctl/devices/mlx5/control"
 	"github.com/nvidia-dev/vmctl/devices/mlx5/packet"
@@ -29,6 +27,8 @@ type PacketBackend struct {
 	destination  uint64
 	order        []uint64
 	hostCapacity uint16
+	rxBlocked    uint64
+	ready        map[uint64]bool // nil drains all sources on initial startup
 }
 
 func NewPacketBackend(registers Registers, open func(role, function uint16) (PacketPort, error)) (*PacketBackend, error) {
@@ -90,6 +90,7 @@ func (b *PacketBackend) Close() error {
 }
 
 func (b *PacketBackend) Step() error {
+	b.rxBlocked = 0
 	for range 16 {
 		length, err := b.registers.Read(packet.RXLength)
 		if err != nil {
@@ -120,6 +121,7 @@ func (b *PacketBackend) Step() error {
 				return err
 			}
 			if !accepted {
+				b.rxBlocked = origin
 				break
 			}
 		}
@@ -129,6 +131,9 @@ func (b *PacketBackend) Step() error {
 	}
 	for _, id := range b.order {
 		if len(b.pending) == 0 {
+			if b.ready != nil && !b.ready[id] {
+				continue
+			}
 			frame, ok, err := b.ports[id].ReadFrame()
 			if err != nil {
 				return err
@@ -168,24 +173,6 @@ func (b *PacketBackend) Step() error {
 		}
 	}
 	return nil
-}
-
-func (b *PacketBackend) Run(ctx context.Context, control *Backend) error {
-	ticker := time.NewTicker(time.Millisecond)
-	defer ticker.Stop()
-	for {
-		if err := control.Step(ctx); err != nil {
-			return err
-		}
-		if err := b.Step(); err != nil {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ticker.C:
-		}
-	}
 }
 
 // SetHostFunctions creates/removes only TAPs implemented by effective firmware

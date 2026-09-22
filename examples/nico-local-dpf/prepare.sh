@@ -25,6 +25,14 @@ done
 source "$repo_root/library/bmc/bmc-mock/source.env"
 source "$example_dir/host-platform.sh"
 nico_local_select_host_platform
+: "${NICO_LOCAL_MFT_ARM64_DEB:?Set the official MFT 4.34.1-25 ARM64 package path}"
+if [[ "$NICO_LOCAL_IMAGE_ARCH" == arm64 ]]; then
+  NICO_LOCAL_MFT_HOST_DEB=$NICO_LOCAL_MFT_ARM64_DEB
+else
+  : "${NICO_LOCAL_MFT_HOST_DEB:?Set the official MFT 4.34.1-25 AMD64 package path}"
+fi
+NICO_LOCAL_MFT_ARM64_DEB=$(realpath -- "$NICO_LOCAL_MFT_ARM64_DEB")
+NICO_LOCAL_MFT_HOST_DEB=$(realpath -- "$NICO_LOCAL_MFT_HOST_DEB")
 default_nico_version=$BMC_MOCK_UPSTREAM_COMMIT
 if [[ "$#" -eq 1 ]]; then
   nico_version=$1
@@ -188,7 +196,8 @@ build_images() (
   build_native_image \
     -t "library/nico-deps-${NICO_LOCAL_IMAGE_ARCH}:latest" "$nico_deps_build"
   build_binary arm64 flint
-  PKR_VAR_nico_version="$nico_revision" \
+  PKR_VAR_nico_local_flint_binary="$input_dir/flint" \
+    PKR_VAR_nico_version="$nico_revision" \
     PKR_VAR_vm_accelerator=kvm PKR_VAR_vm_cpu_model=host \
     "$VM_BIN" image build \
       -t "library/nico-images-${NICO_LOCAL_IMAGE_ARCH}:latest" "$nico_images_build"
@@ -196,20 +205,29 @@ build_images() (
     -t "library/nico-dpf-${NICO_LOCAL_IMAGE_ARCH}:latest" \
     "$nico_control_plane_build"
   build_binary "$NICO_LOCAL_IMAGE_ARCH" tenant-bgp
-  build_binary "$NICO_LOCAL_IMAGE_ARCH" vf-link -buildvcs=false
+  export PKR_VAR_nico_local_mft_package=$NICO_LOCAL_MFT_HOST_DEB
   PKR_VAR_nico_host_arch="$NICO_LOCAL_HOST_ARCH" \
     build_native_image \
       -t nico-local-dpf/host-os "$example_dir/host-os"
 
   export PKR_VAR_nico_scout_binary=$input_dir/forge-scout
-  build_binary arm64 vf-link -buildvcs=false
   for hardware_command in \
-    devlink firmware-media hardware-init host-link mlxconfig mlxdevm mlxfwreset \
-    mlnx-sf mlxprivhost platform-detect firmware-installer host-firmware-installer; do
+    firmware-media hardware-init mlxconfig mlxfwreset mlxprivhost \
+    platform-detect firmware-installer host-firmware-installer; do
     build_binary arm64 "$hardware_command"
   done
-  build_binary arm64 hbn-ip -buildvcs=false
-  build_binary arm64 ovsdb-proxy -buildvcs=false
+  # The MMIO implementation uses C volatile accesses. Cross-building the DPU
+  # agent on amd64 requires an ARM64 C compiler; Spark builds it natively.
+  mlx5_cc=${CC:-cc}
+  if [[ "$NICO_LOCAL_IMAGE_ARCH" != arm64 ]]; then
+    mlx5_cc=${NICO_LOCAL_ARM64_CC:-aarch64-linux-gnu-gcc}
+  fi
+  command -v "$mlx5_cc" >/dev/null || {
+    echo "ARM64 C compiler is unavailable: $mlx5_cc" >&2; exit 1;
+  }
+  GOOS=linux GOARCH=arm64 CGO_ENABLED=1 CGO_LDFLAGS=-static CC="$mlx5_cc" \
+    go build -buildvcs=false -tags netgo,osusergo -trimpath -o "$input_dir/mlx5-dpf" "$example_dir/src/mlx5-dpf"
+  export PKR_VAR_nico_local_mlx5_dpf_binary=$input_dir/mlx5-dpf
   "$repo_root/library/bmc/build-inputs.sh" "$NICO_LOCAL_IMAGE_ARCH"
   build_native_image \
     -t "library/bmc-${NICO_LOCAL_IMAGE_ARCH}:latest" "$bmc_build"
@@ -219,6 +237,7 @@ build_images() (
   "$repo_root/library/dpu/build-inputs.sh"
   build_arm_image \
     -t library/dpu:latest "$repo_root/library/dpu/build"
+  export PKR_VAR_nico_local_mft_package=$NICO_LOCAL_MFT_ARM64_DEB
   build_arm_image \
     -t nico-local-dpf/dpu-os "$example_dir/dpu"
   "$VM_BIN" image export --flatten nico-local-dpf/dpu-os \
@@ -254,7 +273,7 @@ VM_BIN="$VM_BIN" "$example_dir/start-power-controller.sh"
 # so preparation can use the published endpoint without replacing its pod.
 VM_BIN="$VM_BIN" "$example_dir/get-token.sh" |
   NICO_REST_TOKEN_FILE=- \
-  NICO_REST_URL=http://127.0.0.1:18388/v2/org/ncx/nico \
+  NICO_REST_URL=${NICO_LOCAL_REST_API:-http://127.0.0.1:18388/v2/org/ncx/nico} \
     "$repo_root/library/nico/lab/wait-rest-api.sh"
 
 # The control-plane finalizer rolls nico-pxe after publishing the mutable DPU

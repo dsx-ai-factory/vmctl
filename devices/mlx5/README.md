@@ -10,6 +10,8 @@ DPU forwarding. The host PF sends and receives Ethernet frames
 through a DPU Linux bridge with an unchanged `mlx5_core`/`mlx5e` driver. Two real
 SR-IOV VFs also pass bidirectional traffic, forwarding isolation, and
 disable/recreation checks.
+The DPU also supports [native Ethernet SFs and software OVS](standalone/SF.md)
+through the stock driver's auxiliary devices and representors.
 
 The production entrypoint, `cmd/mlx5-device`, declares one logical device with
 three attachments: a host client, a DPU client, and a DPU server. Run guest tests
@@ -22,9 +24,10 @@ outside VM disks, and authenticates attachment roles through vmctl membership.
 Clients expose `15b3:a2d6`, Ethernet class, a 1 MiB firmware BAR0, a 4 KiB control
 BAR1, and 32 MSI-X vectors in frontend-managed BAR5. The host declares two
 `15b3:101e` VFs. Each VF has independent command, memory-key, queue, interrupt,
-and DMA state. VF BAR1 has no PF management interface. Both client PFs also
+and DMA state. VF BAR1 has no PF management interface. The DPU client adds a
+64 MiB BAR2 containing 63 independent SF windows. Both client PFs
 expose a 24-byte PCI vendor capability for MFT. The DPU server is a separate
-`1234:11f2` function with a read-only configuration BAR0, packet BAR1,
+`1234:11f2` function with a read-only configuration BAR0, a 32 KiB packet BAR1,
 and a reserved BAR2. The server model owns control and management requests.
 
 The model implements:
@@ -33,16 +36,30 @@ The model implements:
   and polling/event completions with payload-before-ownership ordering.
 - HCA initialization, capability negotiation, port administration and link
   events, PD/UAR/transport-domain allocation, and physical memory keys.
+- A DPU-client switch-manager identity derived from the persisted device ID,
+  allowing the native driver to expose `phys_switch_id`. Bounded e-switch
+  steering connects native SFs to their software representors. TC, tunnel and
+  RDMA acceleration are not advertised; host PFs and VFs do not advertise switch
+  management.
 - MSI-X event queues; cyclic send/receive queues; 64/128-byte completion
   entries; TIS/TIR/RQT resources; and bounded receive flow-table steering.
 - Internal NOP completions while the link is down, allowing the stock driver's
   receive queues to start before it raises the port.
 - Scatter/gather Ethernet DMA, checksums, bounded TCP segmentation, receive
-  VLAN stripping, resource ownership checks, and transport backpressure.
+  VLAN stripping, MTUs up to 9216, resource ownership checks, and transport
+  backpressure. Interfaces retain a default MTU of 1500.
 - Declared SR-IOV capacity, PF-controlled VF enable/disable, separate PCI
   functions, and per-function packet demultiplexing.
 
 The authenticated packet transport carries Ethernet frames tagged by function.
+Jumbo frames use bounded device-local fragments within the core's 4 KiB peer
+message limit. Packet mailbox version 3 requires rebuilding the device and DPU
+backend together; an old mailbox version is rejected.
+The device uses the framework event API: SQ doorbells schedule the addressed
+queue, peer notifications announce packets and capacity, and CQ rearming
+resumes queues blocked on completions. SF work shares a bounded PF dispatch
+budget; VF work executes in its own DMA context. Idle interrupt inspection
+does not scan queue memory.
 The DPU service maps them to `mlx5h0` (host PF), `mlx5h1`/`mlx5h2` (host VFs),
 and `mlx5d0` (DPU client PF). These TAPs are nonpersistent and owned by the
 backend process. The DPU service restores their Linux bridge or OVS
@@ -56,6 +73,14 @@ membership. Use `--networking ovs` for OVS, or `none` for externally managed
 network membership. `mlx5-backend query --bar RESOURCE0` displays the same
 snapshot while the agent runs.
 
+The server exposes a level-triggered INTx interrupt through Linux
+`uio_pci_generic`. The service loads that module, binds only the server PCI
+function, and waits on its UIO descriptor and TAP readiness. Generation-based
+acknowledgments preserve notifications arriving during a drain. The firmware
+worker waits on peer changes; neither it nor the packet service uses a periodic
+packet timer. Initial firmware discovery and bounded management-command
+timeouts remain separate startup/control operations.
+
 Firmware uses the logical device's `VMD.FS()` namespace. Core tests
 verify retention after removing a VM attachment; the public stack CLI still
 needs a DPU-only replacement operation. Removing the logical device with stack
@@ -64,7 +89,7 @@ initialized or corrupt state fails closed. Official management tools continue
 working while the DPU OS service is stopped, provided the server attachment runs.
 
 Unimplemented commands and offloads fail explicitly. This model does not yet
-provide RDMA, RShim, hardware representor semantics, or complete hardware
+provide RDMA, RShim, or complete hardware
 statistics. The [official MFT workflow](standalone/MFT.md) installs unchanged
 vendor binaries in both guests. The device implements their PCI VSC/ICMD path
 and the register/NVConfig subset for `mlxprivhost` mode and `mlxconfig`
@@ -74,6 +99,56 @@ flags are rejected until their enforcement exists. Saved `NUM_OF_VFS` and
 `SRIOV_EN` take effect on host VM restart. The maximum is 16 VFs, with capacity
 for two in the factory configuration. Effective PCI capacity and DPU TAPs
 follow those settings. Firmware identity remains `VMCTL_SOFTWARE`.
+
+## Profiling
+
+Set `VM_MLX5_PPROF=1` in the environment of the `vm` command that starts the
+VMs to enable device profiling, for example:
+
+```sh
+VM_MLX5_PPROF=1 vm stack up -f vm.yaml
+```
+
+An already running QEMU process retains its current device library and settings.
+Each process reports `mlx5 pprof pid=... port=... url=http://127.0.0.1:...`
+in its QEMU log when the attachment starts (`runtime.log_path` in
+`vm ps --format json`). The host client has its
+own endpoint; DPU client and server attachments in one QEMU process share one
+endpoint. VFs do not create more listeners. Profiling is disabled by default,
+and descriptor generation never starts it.
+
+Use the reported URL on the machine running QEMU, or forward its port over SSH:
+
+```sh
+ssh -N -L 6060:127.0.0.1:REPORTED_PORT spark
+```
+
+In another terminal, capture profiles with the Go tools or save them locally:
+
+```sh
+go tool pprof 'http://127.0.0.1:6060/debug/pprof/profile?seconds=30'
+curl --fail 'http://127.0.0.1:6060/debug/pprof/heap' -o heap.pprof
+curl --fail 'http://127.0.0.1:6060/debug/pprof/allocs?seconds=30' -o allocs.pprof
+curl --fail 'http://127.0.0.1:6060/debug/pprof/mutex?seconds=30' -o mutex.pprof
+curl --fail 'http://127.0.0.1:6060/debug/pprof/block?seconds=30' -o block.pprof
+curl --fail 'http://127.0.0.1:6060/debug/pprof/trace?seconds=1' -o trace.out
+```
+
+`goroutine` and `threadcreate` snapshots are also available. Timed captures use
+integer durations from 1 to 60 seconds; traces are limited to 5 seconds. CPU,
+mutex and block captures default to 30 seconds; traces default to 1 second.
+Overlapping timed captures return HTTP 409. Mutex sampling (one in five events)
+and block sampling (one millisecond rate) are enabled only during their respective
+captures. Canceling a request or closing the final attachment ends its capture
+and restores sampling. No device profile files are written to the host filesystem.
+
+The listener is an opt-in local debugging interface, accessible to other local
+processes. Profiles describe the shared Go runtime inside QEMU, including all
+mlx5 attachments in it. CPU capture temporarily enables Go's `SIGPROF` handling
+for the shared library; do not run another process-wide CPU profiler concurrently.
+Use host and guest measurements alongside pprof to investigate QEMU/KVM, OVS and
+scheduler costs outside this Go runtime. Compare final performance with profiling
+disabled, since sampling itself adds overhead.
 
 ## Verification
 

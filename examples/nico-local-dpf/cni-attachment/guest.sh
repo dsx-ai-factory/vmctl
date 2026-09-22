@@ -10,9 +10,14 @@ device=$3
 [[ $work == /tmp/nico-cni-attachment.* && -x $work/ovs ]]
 [[ $pod_uid == disposable || $pod_uid =~ ^[0-9a-f-]{36}$ ]]
 [[ $device =~ ^mlx5_core.sf\.([0-9]+)$ ]]
-sfnum=${BASH_REMATCH[1]}
-endpoint=sf$sfnum
-representor=pf0sf$sfnum
+aux=/sys/bus/auxiliary/devices/$device
+sfnum=$(cat "$aux/sfnum")
+parent=$(dirname "$(readlink -f "$aux")")
+endpoint=$(basename "$(find "$aux/net" -mindepth 1 -maxdepth 1 -print -quit)")
+representor=$(devlink -j port show | jq -er --arg device "pci/${parent##*/}/" --argjson number "$sfnum" '
+  [.port | to_entries[] | select(.key | startswith($device)) |
+   select(.value.flavour == "pcisf" and .value.sfnum == $number) | .value.netdev] |
+  if length == 1 then .[0] else error("expected one native SF representor") end')
 suffix=${work##*.}
 bridge=ct${suffix:0:8}
 namespace=nico-cni-$suffix
@@ -45,8 +50,7 @@ cleanup() {
       cleanup_failed=true
     fi
   fi
-  # Never remove a namespace while it still owns the reserved SF: removing
-  # that namespace would destroy both ends of its veth, including the host rep.
+  # Return the reserved SF explicitly before removing the test namespace.
   if [[ $namespace_created == true ]]; then
     for name in "$CNI_IFNAME" "$endpoint"; do
       if ip -n "$namespace" link show dev "$name" >/dev/null 2>&1; then

@@ -10,6 +10,7 @@ import (
 )
 
 type flowTable struct {
+	kind    byte
 	context []byte
 	groups  map[uint32]*flowGroup
 	entries map[uint32]*flowEntry
@@ -24,6 +25,7 @@ type flowEntry struct {
 	value       []byte
 	action      uint64
 	destination uint32
+	flowTag     uint32
 	kind        byte
 }
 
@@ -42,7 +44,7 @@ func (m *Model) flowCommand(op uint16, in, out []byte) error {
 		out[0] = 4
 		return nil
 	}
-	if in[8] != 0 || binary.BigEndian.Uint16(in[10:12]) != 0 || in[16] != 0 {
+	if in[8] != 0 || binary.BigEndian.Uint16(in[10:12]) != 0 || (in[16] != 0 && (in[16] != 4 || !m.sfSupported)) {
 		out[0] = 3
 		return nil
 	}
@@ -53,6 +55,10 @@ func (m *Model) flowCommand(op uint16, in, out []byte) error {
 	}
 	id := binary.BigEndian.Uint32(in[20:24]) & 0xffffff
 	ft := m.tables[id]
+	if ft != nil && ft.kind != in[16] {
+		out[0] = 3
+		return nil
+	}
 	if op != 0x930 && ft == nil && !(op == 0x92f && mod == 1) {
 		out[0] = 5
 		return nil
@@ -60,18 +66,22 @@ func (m *Model) flowCommand(op uint16, in, out []byte) error {
 	switch op {
 	case 0x930:
 		ctx := in[24:64]
-		if get(ctx, "flow_table_context", "log_size") > 16 || get(ctx, "flow_table_context", "level") >= 128 || ctx[0]&0xf0 != 0 {
+		maxLevel := uint64(128)
+		if in[16] == 4 {
+			maxLevel = 255
+		}
+		if get(ctx, "flow_table_context", "log_size") > 16 || get(ctx, "flow_table_context", "level") >= maxLevel || ctx[0]&0xf0 != 0 {
 			out[0] = 3
 			return nil
 		}
 		next := get32(ctx, "flow_table_context", "table_miss_id")
-		if get(ctx, "flow_table_context", "table_miss_action") == 1 && m.tables[next] == nil {
+		if get(ctx, "flow_table_context", "table_miss_action") == 1 && (m.tables[next] == nil || m.tables[next].kind != in[16]) {
 			out[0] = 5
 			return nil
 		}
-		for id := uint32(1); id <= 64; id++ {
+		for id := uint32(1); id <= m.objectLimit(0x930); id++ {
 			if m.tables[id] == nil {
-				m.tables[id] = &flowTable{context: bytes.Clone(ctx), groups: make(map[uint32]*flowGroup), entries: make(map[uint32]*flowEntry)}
+				m.tables[id] = &flowTable{kind: in[16], context: bytes.Clone(ctx), groups: make(map[uint32]*flowGroup), entries: make(map[uint32]*flowEntry)}
 				binary.BigEndian.PutUint32(out[8:12], id)
 				return nil
 			}
@@ -79,12 +89,20 @@ func (m *Model) flowCommand(op uint16, in, out []byte) error {
 		out[0] = 0xf
 	case 0x92f:
 		if mod == 1 {
-			m.rootTable = 0
+			if in[16] == 4 {
+				m.fdbRoot = 0
+			} else {
+				m.rootTable = 0
+			}
 		} else {
-			m.rootTable = id
+			if in[16] == 4 {
+				m.fdbRoot = id
+			} else {
+				m.rootTable = id
+			}
 		}
 	case 0x931:
-		if len(ft.groups) != 0 || len(ft.entries) != 0 || m.rootTable == id {
+		if len(ft.groups) != 0 || len(ft.entries) != 0 {
 			out[0] = 6
 			return nil
 		}
@@ -101,11 +119,17 @@ func (m *Model) flowCommand(op uint16, in, out []byte) error {
 			}
 		}
 		delete(m.tables, id)
+		if m.fdbRoot == id {
+			m.fdbRoot = 0
+		}
+		if m.rootTable == id {
+			m.rootTable = 0
+		}
 	case 0x93c:
 		// MODIFY_FLOW_TABLE places its context at byte 24, like CREATE.
 		ctx := in[24:64]
 		next := get32(ctx, "flow_table_context", "table_miss_id")
-		if get(ctx, "flow_table_context", "table_miss_action") == 1 && (m.tables[next] == nil || get(m.tables[next].context, "flow_table_context", "level") <= get(ft.context, "flow_table_context", "level")) {
+		if get(ctx, "flow_table_context", "table_miss_action") == 1 && (m.tables[next] == nil || m.tables[next].kind != ft.kind || get(m.tables[next].context, "flow_table_context", "level") <= get(ft.context, "flow_table_context", "level")) {
 			out[0] = 3
 			return nil
 		}
@@ -116,7 +140,7 @@ func (m *Model) flowCommand(op uint16, in, out []byte) error {
 		end := get32(in, "create_flow_group_in", "end_flow_index")
 		mask := section(in, "create_flow_group_in", "match_criteria")
 		enabled := get(in, "create_flow_group_in", "match_criteria_enable")
-		if start > end || uint64(end) >= uint64(1)<<get(ft.context, "flow_table_context", "log_size") || enabled > 1 || !validMatchMask(mask) {
+		if start > end || uint64(end) >= uint64(1)<<get(ft.context, "flow_table_context", "log_size") || (enabled > 1 && (!m.sfSupported || enabled > 3)) || !m.validFlowMask(mask) {
 			out[0] = 3
 			return nil
 		}
@@ -177,23 +201,40 @@ func (m *Model) flowCommand(op uint16, in, out []byte) error {
 			out[0] = 0xf
 			return nil
 		}
-		entry := &flowEntry{group: groupID, value: bytes.Clone(section(ctx, "flow_context", "match_value")), action: action}
+		entry := &flowEntry{group: groupID, value: bytes.Clone(section(ctx, "flow_context", "match_value")), action: action, flowTag: get32(ctx, "flow_context", "flow_tag")}
 		if action == 4 {
 			if count != 1 {
 				out[0] = 3
 				return nil
 			}
 			dest := ctx[768:776]
+			if dest[4]&0x7f != 0 || dest[5] != 0 || dest[4]&0x80 != 0 && get(dest, "dest_format_struct", "destination_eswitch_owner_vhca_id") != get(m.caps[:], "cmd_hca_cap", "vhca_id") {
+				out[0] = 3
+				return nil
+			}
 			entry.kind = dest[0]
 			entry.destination = binary.BigEndian.Uint32(dest[:4]) & 0xffffff
 			switch entry.kind {
+			case 0:
+				if entry.destination > 65535 {
+					out[0] = 3
+					return nil
+				}
+				if ft.kind != 4 || !m.switchVportExists(uint16(entry.destination)) {
+					out[0] = 3
+					return nil
+				}
 			case 1:
 				next := m.tables[entry.destination]
-				if next == nil || get(next.context, "flow_table_context", "level") <= get(ft.context, "flow_table_context", "level") {
+				if next == nil || next.kind != ft.kind || get(next.context, "flow_table_context", "level") <= get(ft.context, "flow_table_context", "level") {
 					out[0] = 3
 					return nil
 				}
 			case 2:
+				if ft.kind != 0 {
+					out[0] = 3
+					return nil
+				}
 				if m.objects[resourceKey{0x900, entry.destination}] == nil {
 					out[0] = 5
 					return nil
@@ -299,13 +340,11 @@ func packetMatch(frame []byte) [512]byte {
 	return match
 }
 
-func (m *Model) steer(frame []byte) uint32 {
-	match := packetMatch(frame)
-	table := m.rootTable
+func (m *Model) lookupFlow(table uint32, match [512]byte) *flowEntry {
 	for range 64 {
 		ft := m.tables[table]
 		if ft == nil {
-			return 0
+			return nil
 		}
 		var hit *flowEntry
 		for _, index := range ft.indices {
@@ -325,34 +364,42 @@ func (m *Model) steer(frame []byte) uint32 {
 		}
 		if hit == nil {
 			if get(ft.context, "flow_table_context", "table_miss_action") != 1 {
-				return 0
+				return nil
 			}
 			table = get32(ft.context, "flow_table_context", "table_miss_id")
 			continue
 		}
 		if hit.action == 2 {
-			return 0
+			return nil
 		}
 		if hit.kind == 1 {
 			table = hit.destination
 			continue
 		}
-		tir := m.objects[resourceKey{0x900, hit.destination}]
-		if tir == nil {
-			return 0
-		}
-		if get(tir.context, "tirc", "disp_type") == 0 {
-			return get32(tir.context, "tirc", "inline_rqn")
-		}
-		rqt := m.objects[resourceKey{0x916, get32(tir.context, "tirc", "indirect_table")}]
-		if rqt == nil {
-			return 0
-		}
-		count := get(rqt.context, "rqtc", "rqt_actual_size")
-		hash := rssHash(tir.context, match)
-		return binary.BigEndian.Uint32(rqt.context[240+(uint64(hash)&(count-1))*4:]) & 0xffffff
+		return hit
 	}
-	return 0
+	return nil
+}
+
+func (m *Model) steerMatch(match [512]byte) (uint32, uint32) {
+	hit := m.lookupFlow(m.rootTable, match)
+	if hit == nil || hit.kind != 2 {
+		return 0, 0
+	}
+	tir := m.objects[resourceKey{0x900, hit.destination}]
+	if tir == nil {
+		return 0, 0
+	}
+	if get(tir.context, "tirc", "disp_type") == 0 {
+		return get32(tir.context, "tirc", "inline_rqn"), hit.flowTag
+	}
+	rqt := m.objects[resourceKey{0x916, get32(tir.context, "tirc", "indirect_table")}]
+	if rqt == nil {
+		return 0, 0
+	}
+	count := get(rqt.context, "rqtc", "rqt_actual_size")
+	hash := rssHash(tir.context, match)
+	return binary.BigEndian.Uint32(rqt.context[240+(uint64(hash)&(count-1))*4:]) & 0xffffff, hit.flowTag
 }
 
 func rssHash(tir []byte, match [512]byte) uint32 {

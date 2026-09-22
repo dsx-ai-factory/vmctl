@@ -3,7 +3,7 @@
 # Transparent host wire: the tenant and native HBN/DHCP/FMDS pods own L3.
 # Match before the base image's wildcard DHCP configuration.
 [Match]
-Name=host0
+Name=mlx5h* mlx5d*
 
 [Network]
 DHCP=no
@@ -12,5 +12,5 @@ IPv6AcceptRA=no
 
 [Link]
 # Capacity of the modeled host wire, not a tenant DHCP/OS MTU override.
-MTUBytes=9000
+MTUBytes=1500
 RequiredForOnline=no

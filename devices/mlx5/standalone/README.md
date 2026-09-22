@@ -14,7 +14,11 @@ framework example. It has one host VM, one DPU VM, and one logical device:
 | `mlx5-dpu` | `dpu` | `15b3:a2d6` | BAR1 |
 | `mlx5-dpu` | `server` | `1234:11f2` | BAR0 |
 
-Both clients access the same persistent mode authority. The DPU runs
+The separate [native SF acceptance](SF.md) uses this same triple attachment to
+verify stock-driver SF allocation, representors and software OVS forwarding.
+
+Both clients access the same persistent mode authority and expose its single
+persisted serial through standard PCI VPD. The DPU runs
 `mlx5-backend@nic.service`, which queries device-owned firmware state outside
 the VM disks and reconciles Linux bridges and effective TAPs. Attachment
 identities and connections are managed by vmctl. The server authenticates each
@@ -22,7 +26,9 @@ client's role through that membership; guest request bytes cannot choose it.
 
 The supplied [vm.yaml](vm.yaml) uses Arm KVM and the Ubuntu 26.04 Arm library
 image, as used on Spark. The host needs the native vmctl QEMU frontend and a
-matching vm daemon/client with stack 0.5 triple-attachment support. For x86_64,
+matching vm daemon/client with stack 0.5 triple-attachment, PCI VPD, and device
+event support. The DPU kernel must provide `uio_pci_generic`; the service loads
+it and binds the server attachment for blocking interrupt waits. For x86_64,
 set `MLX5_STACK` to the absolute path of [vm-amd64.yaml](vm-amd64.yaml); it
 uses Ubuntu 26.04 amd64 and q35 with the same three attachments. Guest binaries must match guest Linux
 architecture and include cgo MMIO support.
@@ -47,6 +53,8 @@ service start. The device initializes zero-trust mode only on first creation. It
 - Shared queries, DPU mode changes, host denial in zero-trust mode, host writes
   in trusted-host mode, and rejection of a stale generation.
 - Persistent mode across backend restart and complete host/DPU VM stop/start.
+- Matching client serials read from the kernel's real `vpd` files and the
+  server snapshot, unchanged after complete host/DPU VM stop/start.
 - Firmware queries and management commands continue while the OS service is stopped.
 - DPU administration while the host VM is off, and automatic backend startup
   after the DPU VM restarts.
@@ -55,6 +63,8 @@ Packet acceptance then verifies the PF and two VFs with stock `mlx5_core`:
 
 - Bidirectional ping and 1 MiB TCP echo integrity, with connections initiated
   from each side and packet counters observed at the DPU TAPs.
+- PF forwarding at MTU 9216, including unfragmented IP packets and TCP through
+  the device's inter-attachment transport and server packet BAR.
 - Bridge removal stops traffic and bridge restoration recovers it.
 - Two real VF PCI functions, stock driver binding, and `virtfn`/`physfn` links.
 - Separate namespaces and DPU bridges deliberately reuse the same IP addresses.
@@ -74,11 +84,12 @@ With the factory configuration, the packet service creates `mlx5h0`, `mlx5h1`,
 `mlx5h2`, and `mlx5d0`. Configuring 16 VFs extends the host TAPs through
 `mlx5h16`. The service creates Linux bridges and attaches the effective host TAPs. The
 workflow supplies namespace uplinks and IP configuration. The agent also accepts
-`--networking ovs`; the default workflow uses Linux bridges. Hardware representor
-behavior is outside this subset.
+`--networking ovs`; the default workflow uses Linux bridges. Native DPU SF
+representors are covered by `sf-test.sh`.
 
-Success prints `MLX5_TRIPLE_ATTACHMENT_PASSED`,
-`MLX5_PF_DPU_FORWARDING_PASSED`, `MLX5_DRIVER_QUEUE_HEALTH_PASSED`, and
+Success prints `MLX5_VPD_PASSED` for each client, `MLX5_TRIPLE_ATTACHMENT_PASSED`,
+`MLX5_PF_JUMBO_FORWARDING_PASSED`, `MLX5_PF_DPU_FORWARDING_PASSED`,
+`MLX5_DRIVER_QUEUE_HEALTH_PASSED`, and
 `MLX5_VF_DPU_FORWARDING_PASSED` before teardown. Teardown explicitly removes the
 logical device and its firmware state. Core tests cover retention when a VM's
 attachment is removed. Unit and native ABI

@@ -34,6 +34,9 @@ func (p *endpoint) List() []device.PeerInfo {
 	return result
 }
 func (p *endpoint) TrySend(to device.PeerID, data []byte) device.SendResult {
+	if len(data) == 0 || len(data) > device.MaxMessageSize {
+		return device.SendInvalid
+	}
 	if p.full {
 		return device.SendFull
 	}

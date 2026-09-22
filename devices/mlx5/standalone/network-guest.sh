@@ -3,7 +3,22 @@
 # SPDX-License-Identifier: Apache-2.0
 
 set -euo pipefail
-case ${1:?expected host, dpu, or counters} in
+case ${1:?expected host, dpu, host-mtu, dpu-mtu, or counters} in
+    host-mtu|dpu-mtu)
+        mtu=${2:?expected MTU}
+        [[ $mtu == 1500 || $mtu == 9216 ]]
+        if [[ $1 == host-mtu ]]; then
+            pf=$(/usr/local/libexec/mlx5-standalone find-client)
+            functions=("$pf"/net/*)
+            [[ ${#functions[@]} == 1 && -d ${functions[0]} ]]
+            ip link set "${functions[0]##*/}" mtu "$mtu"
+        else
+            for interface in mlx5h0 mlx5d0 mlx5-uplink br-mlx5; do
+                ip link set "$interface" mtu "$mtu"
+            done
+            ip -n mlx5-peer link set eth0 mtu "$mtu"
+        fi
+        ;;
     host)
         uname -r
         modinfo -F vermagic mlx5_core
@@ -41,5 +56,5 @@ case ${1:?expected host, dpu, or counters} in
         [[ $(cat /sys/class/net/mlx5h0/statistics/rx_packets) -gt 10 ]]
         [[ $(cat /sys/class/net/mlx5h0/statistics/tx_packets) -gt 10 ]]
         ;;
-    *) echo 'Expected host, dpu, or counters.' >&2; exit 2 ;;
+    *) echo 'Expected host, dpu, host-mtu, dpu-mtu, or counters.' >&2; exit 2 ;;
 esac
