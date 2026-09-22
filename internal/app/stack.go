@@ -297,6 +297,19 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 	if err != nil {
 		return plan, err
 	}
+	for _, name := range vmstack.SortedKeys(devices) {
+		desired := devices[name]
+		if desired.Image == "" {
+			continue
+		}
+		expected, err := s.config.Devices.Resolve(ctx, desired.ID)
+		if err != nil {
+			return plan, err
+		}
+		if expected.Image != desired.Image {
+			plan.request.DeviceUpdates = append(plan.request.DeviceUpdates, domain.DeviceImageUpdate{Expected: expected, Desired: desired})
+		}
+	}
 	plannedNetworks := plan.targets.Networks()
 	for _, name := range vmstack.SortedKeys(request.Config.VMs) {
 		vm := request.Config.VMs[name]
@@ -342,6 +355,9 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 		for _, binding := range vmstack.SortedKeys(vm.Devices) {
 			configured := vm.Devices[binding]
 			d := devices[configured.Source]
+			if err := s.config.Devices.CheckImageGuest(ctx, d, domain.Machine{Arch: spec.Arch, MachineType: spec.MachineType}); err != nil {
+				return plan, err
+			}
 			for _, port := range d.Ports {
 				if port.Name == configured.Port {
 					resolvedMachine.Devices = append(resolvedMachine.Devices, domain.DeviceAttachment{Name: binding, DeviceID: d.ID, Source: d.Name, Port: port.Name, Library: d.Library, Descriptor: d.Descriptor, Policy: port.Policy, Peers: port.Peers})
@@ -621,7 +637,7 @@ func (s stackApplication) prepareDevices(ctx context.Context, config vmstack.Con
 			var d domain.VirtualDevice
 			var err error
 			if declaration.Image != "" {
-				d, err = s.config.Devices.EnsureImage(ctx, config.Name, resource.Name, declaration.Image)
+				d, err = s.config.Devices.PrepareImage(ctx, config.Name, resource.Name, declaration.Image)
 			} else {
 				d, err = s.config.Devices.Ensure(ctx, config.Name, resource.Name, declaration.Build)
 			}

@@ -137,3 +137,73 @@ func TestStackDeviceImagesPrepareBindingsAndRejectUnknownPorts(t *testing.T) {
 		})
 	}
 }
+
+func TestStackDeviceTagUpdateStagesWithoutApplyingDuringBuild(t *testing.T) {
+	server := httptest.NewServer(registry.New(registry.Logger(log.New(io.Discard, "", 0))))
+	defer server.Close()
+	ref, err := name.NewTag(strings.TrimPrefix(server.URL, "http://")+"/simple:1", name.Insecure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle, err := devicetest.Bundle("amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := deviceregistry.Client{}
+	if _, err := client.Push(t.Context(), ref, []deviceartifact.Bundle{bundle}, false); err != nil {
+		t.Fatal(err)
+	}
+	runtime, err := NewRuntimeFactory(RuntimeDependencies{HostArchitecture: "amd64"})(t.Context(), Scope{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := runtime.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	runtime.DevicePackages.Registry = client
+	runtime.DevicePackages.Platform = bundle.Metadata.Platform
+	if err := runtime.Devices.Store.AddImage(t.Context(), domain.Image{ID: "base-id", Tag: "base", Hash: "sha256:base", Current: true, Arch: "amd64", CPUs: 1, MemoryMiB: 512}); err != nil {
+		t.Fatal(err)
+	}
+	config := vmstack.Config{Version: vmstack.FormatVersionV5, Name: "lab", Devices: map[string]vmstack.DeviceConfig{"simple": {Image: ref.Name()}}, VMs: map[string]vmstack.VMConfig{"host": {Image: "base", Devices: map[string]vmstack.VMDeviceConfig{"dev": {Source: "simple", Port: "left"}}}}}
+	if _, err := runtime.Stacks.Build(t.Context(), StackBuildRequest{Config: config}); err != nil {
+		t.Fatal(err)
+	}
+	original, err := runtime.Devices.Resolve(t.Context(), "lab/simple")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle.Metadata.Version = "2.0.0"
+	bundle.Config, err = deviceartifact.Encode(bundle.Metadata)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := ref.Context().Tag("2")
+	if _, err := client.Push(t.Context(), next, []deviceartifact.Bundle{bundle}, false); err != nil {
+		t.Fatal(err)
+	}
+	config.Devices["simple"] = vmstack.DeviceConfig{Image: next.Name()}
+	if _, err := runtime.Stacks.Build(t.Context(), StackBuildRequest{Config: config}); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := runtime.Stacks.PrepareUp(t.Context(), StackUpRequest{Config: config})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.request.DeviceUpdates) != 1 {
+		t.Fatal("tag change did not produce an update")
+	}
+	update := plan.request.DeviceUpdates[0]
+	if update.Expected.ImageDigest != original.ImageDigest || update.Desired.ImageDigest == original.ImageDigest || plan.request.Machines["host"].Devices[0].Library != update.Desired.Library {
+		t.Fatal("update did not resolve the replacement package")
+	}
+	saved, err := runtime.Devices.Resolve(t.Context(), original.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.ImageDigest != original.ImageDigest || saved.Image != original.Image {
+		t.Fatal("build or prepare changed the live device")
+	}
+}

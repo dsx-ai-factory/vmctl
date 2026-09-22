@@ -42,18 +42,7 @@ func (s Service) QEMUVersionWarnings(ctx context.Context, machine domain.Machine
 		if err != nil {
 			return nil, err
 		}
-		isa, err := architecture.Resolve(machine.Arch, runtime.GOARCH)
-		if err != nil {
-			return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device guest architecture is unsupported", Cause: err}
-		}
-		guestMachine := strings.Split(machine.MachineType, ",")[0]
-		if guestMachine == "" {
-			guestMachine = "q35"
-			if isa == architecture.AArch64 {
-				guestMachine = "virt"
-			}
-		}
-		if err := deviceartifact.CheckGuest(entry.Metadata, isa, guestMachine); err != nil {
+		if err := checkImageGuest(entry.Metadata, machine); err != nil {
 			return nil, err
 		}
 		if actual == "" {
@@ -74,4 +63,38 @@ func (s Service) QEMUVersionWarnings(ctx context.Context, machine domain.Machine
 		}
 	}
 	return warnings, nil
+}
+
+func checkImageGuest(metadata deviceartifact.Metadata, machine domain.Machine) error {
+	isa, err := architecture.Resolve(machine.Arch, runtime.GOARCH)
+	if err != nil {
+		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device guest architecture is unsupported", Cause: err}
+	}
+	guestMachine := strings.Split(machine.MachineType, ",")[0]
+	if guestMachine == "" {
+		guestMachine = "q35"
+		if isa == architecture.AArch64 {
+			guestMachine = "virt"
+		}
+	}
+	if err := deviceartifact.CheckGuest(metadata, isa, guestMachine); err != nil {
+		return err
+	}
+	return nil
+}
+
+// CheckImageGuest validates the candidate package against a planned consumer,
+// before stack reconciliation stops any existing guests.
+func (s Service) CheckImageGuest(ctx context.Context, d domain.VirtualDevice, machine domain.Machine) error {
+	if d.Image == "" {
+		return nil
+	}
+	if s.Packages == nil {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "device package management is unavailable"}
+	}
+	entry, err := s.Packages.Resolve(ctx, d.ImageDigest)
+	if err != nil {
+		return err
+	}
+	return checkImageGuest(entry.Metadata, machine)
 }

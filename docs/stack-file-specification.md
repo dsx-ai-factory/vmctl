@@ -303,7 +303,9 @@ A top-level `devices.<name>` mapping requires exactly one string field:
   `nvcr.io/<org>/<team>/device-simple:1.0.0`. Tags and digests are accepted;
   an omitted tag defaults to `latest`. Stack build and up use the local cache
   or pull the host platform's package when absent. The created device identity
-  retains its manifest digest until teardown, even if the tag changes.
+  retains its manifest digest while the declared reference is unchanged, even
+  if that registry tag moves. Changing the declared reference stages an update
+  applied by `stack up` after guest restart confirmation.
 - `build`: a directory resolved relative to the stack file, containing a Go
   native device package and `device.json`. Existing build declarations retain
   their behavior.
@@ -322,8 +324,20 @@ startup rejects attachments beyond the remaining capacity. Existing single-devic
 stacks need no changes. Unknown fields,
 declarations, and ports are rejected. Image port membership is checked after resolving its
 package during stack build or up; configuration validation requires no registry
-access. The optional maps default to empty. Device image, source, and
-binding changes require teardown and recreation; no new field is recognized by
+access. The optional maps default to empty. Changing `devices.<name>.image`
+updates the existing device when the replacement has the same device descriptor
+(including ports, PCI interfaces, and filesystem support). Device identity,
+peer credentials, bindings, persistent device files, and VM disks are retained.
+All attached running or frozen VMs stop before any replacement is committed,
+then start in dependency order using the existing restart confirmation or
+`stack up --force`. References resolving to the same package do not require a
+restart. Stopped consumers use the replacement on their next start.
+
+`stack build` verifies and caches replacements without applying them to existing
+devices. Unchanged references stay pinned; pulling a moved tag does not update
+an existing device. Source and binding changes, switching between `build` and
+`image`, and incompatible device descriptors still require teardown and
+recreation. Existing 0.5 files need no migration; no new field is recognized by
 older stack formats. Format 0.5 retains the other 0.4 rules.
 
 See [native-devices.md](native-devices.md) for the exact declaration, lifecycle,

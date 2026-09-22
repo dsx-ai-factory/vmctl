@@ -4,7 +4,9 @@
 package stack
 
 import (
+	"context"
 	"fmt"
+	"reflect"
 	"strings"
 
 	"github.com/nvidia-dev/vmctl/internal/device"
@@ -141,9 +143,55 @@ func sameDeviceAttachments(left, right []domain.DeviceAttachment) bool {
 	}
 	for i, a := range left {
 		b := right[i]
-		if a.Name != b.Name || a.DeviceID != b.DeviceID || a.Port != b.Port || a.Library != b.Library {
+		if a.Name != b.Name || a.DeviceID != b.DeviceID || a.Port != b.Port || a.Library != b.Library || a.Source != b.Source || !reflect.DeepEqual(a.Descriptor, b.Descriptor) {
 			return false
 		}
 	}
 	return true
+}
+
+// planDeviceUpdates rejects stale snapshots and omitted consumers before any
+// restart. In particular, an orphan must not silently keep the old package.
+func (s StackService) planDeviceUpdates(ctx context.Context, config Config, targets UpTargets, request UpRequest) (map[string]bool, error) {
+	affected := make(map[string]bool)
+	if len(request.DeviceUpdates) == 0 {
+		return affected, nil
+	}
+	if err := s.Store.ValidateDeviceImageUpdates(ctx, config.Name, request.DeviceUpdates); err != nil {
+		return nil, err
+	}
+	byID := make(map[string]string)
+	for name, target := range targets.machines {
+		byID[target.ID] = name
+	}
+	for _, update := range request.DeviceUpdates {
+		for _, port := range update.Expected.Ports {
+			if port.MachineID == "" {
+				continue
+			}
+			name, ok := byID[port.MachineID]
+			if !ok {
+				return nil, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device image update has an undeclared attached machine",
+					Fields: []diagnostic.Field{{Label: "device", Value: update.Expected.Name}, {Label: "machine ID", Value: port.MachineID}},
+					Hint:   "restore the attached machine to the stack file or remove it before updating the device"}
+			}
+			if update.Expected.ImageDigest != update.Desired.ImageDigest || update.Expected.Library != update.Desired.Library {
+				affected[name] = true
+			}
+		}
+	}
+	return affected, nil
+}
+
+func updatedDeviceAttachments(saved []domain.DeviceAttachment, updates []domain.DeviceImageUpdate) []domain.DeviceAttachment {
+	result := append([]domain.DeviceAttachment(nil), saved...)
+	for i := range result {
+		for _, update := range updates {
+			if result[i].DeviceID == update.Expected.ID {
+				result[i].Library = update.Desired.Library
+				result[i].Descriptor = update.Desired.Descriptor
+			}
+		}
+	}
+	return result
 }

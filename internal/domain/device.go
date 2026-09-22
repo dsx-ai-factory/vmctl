@@ -62,3 +62,10 @@ type DeviceAttachment struct {
 	Policy     transport.Config       `json:"-"`
 	Peers      []transport.PeerConfig `json:"-"`
 }
+
+// DeviceImageUpdate stages a verified package replacement against an exact
+// catalog snapshot. Bindings and the device descriptor must remain unchanged.
+type DeviceImageUpdate struct {
+	Expected VirtualDevice
+	Desired  VirtualDevice
+}
