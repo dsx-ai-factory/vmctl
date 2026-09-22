@@ -31,12 +31,13 @@ func TestVMConfigFieldsDeclareStackDiffEffect(t *testing.T) {
 	}
 
 	for field, want := range map[string]stackDiffEffect{
-		"CPUs":      stackDiffRestart,
-		"MemoryMiB": stackDiffRestart,
-		"NICs":      stackDiffReconcile,
-		"Firmware":  stackDiffRecreate,
-		"Volumes":   stackDiffRecreate,
-		"WaitReady": stackDiffNone,
+		"CPUs":          stackDiffRestart,
+		"MemoryMiB":     stackDiffRestart,
+		"NICs":          stackDiffReconcile,
+		"Firmware":      stackDiffRecreate,
+		"FirmwareImage": stackDiffRecreate,
+		"Volumes":       stackDiffRecreate,
+		"WaitReady":     stackDiffNone,
 	} {
 		definition, ok := typeOfConfig.FieldByName(field)
 		if !ok {

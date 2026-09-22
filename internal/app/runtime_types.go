@@ -12,6 +12,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/device"
 	"github.com/nvidia-dev/vmctl/internal/devicepackage"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/firmwarepackage"
 	vmimage "github.com/nvidia-dev/vmctl/internal/image"
 	"github.com/nvidia-dev/vmctl/internal/lifecycle"
 	"github.com/nvidia-dev/vmctl/internal/network"
@@ -67,23 +68,24 @@ type RuntimeFactory func(context.Context, Scope) (Runtime, error)
 
 // Runtime groups the typed application capabilities composed for one scope.
 type Runtime struct {
-	ensureDeviceOn func(context.Context, string, func(context.Context) error) (domain.Machine, error)
-	StateDir       string
-	VMDConfig      vmdconfig.VMDConfig
-	Machines       MachineService
-	Images         ImageService
-	System         SystemService
-	Networks       NetworkService
-	Devices        *device.Service
-	DevicePackages *devicepackage.Service
-	Volumes        VolumeService
-	Pairing        PairingService
-	Stacks         StackService
-	Host           HostService
-	Daemon         DaemonService
-	Completion     CompletionService
-	Vsock          VsockService
-	Close          func() error
+	ensureDeviceOn   func(context.Context, string, func(context.Context) error) (domain.Machine, error)
+	StateDir         string
+	VMDConfig        vmdconfig.VMDConfig
+	Machines         MachineService
+	Images           ImageService
+	System           SystemService
+	Networks         NetworkService
+	Devices          *device.Service
+	DevicePackages   *devicepackage.Service
+	FirmwarePackages *firmwarepackage.Service
+	Volumes          VolumeService
+	Pairing          PairingService
+	Stacks           StackService
+	Host             HostService
+	Daemon           DaemonService
+	Completion       CompletionService
+	Vsock            VsockService
+	Close            func() error
 }
 
 type NetworkRuntime struct {

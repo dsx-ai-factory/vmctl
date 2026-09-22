@@ -136,7 +136,12 @@ TCG fallback, `kvm` requires usable KVM, and `tcg` forces software emulation.
 Changing the policy of a running or frozen stack VM uses the same restart
 confirmation flow as other stack changes that must recycle a guest.
 
-`firmware` selects the QEMU firmware file for a stack VM. Relative paths are
+In format `0.5`, `firmware: {image: registry.example.com/team/uefi:1.0.0}`
+selects a verified OCI boot firmware package for the guest architecture. Each
+VM pins its package digest; a new reference requires VM recreation. See
+[firmware packages](firmware-packages.md) for publishing and cache behavior.
+
+A string `firmware` value selects the QEMU firmware file for a stack VM. Relative paths are
 resolved from the directory containing the stack file. For example, a host
 with Ubuntu's OVMF package can request UEFI firmware explicitly:
 

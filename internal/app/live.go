@@ -22,6 +22,8 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/device"
 	"github.com/nvidia-dev/vmctl/internal/devicepackage"
 	"github.com/nvidia-dev/vmctl/internal/disk"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/firmwarepackage"
 	"github.com/nvidia-dev/vmctl/internal/host"
 	vmimage "github.com/nvidia-dev/vmctl/internal/image"
 	"github.com/nvidia-dev/vmctl/internal/lifecycle"
@@ -79,7 +81,16 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 			return reconcile.StartupRuntime{}, errors.Join(err, release())
 		}
 		devices := device.Service{Store: store, Packages: packages}
-		resources.SetStartCheck(deviceStartCheck(&devices, qemu.Version, nil))
+		firmwarePackages, err := firmwarepackage.New(store)
+		if err != nil {
+			return reconcile.StartupRuntime{}, errors.Join(err, release())
+		}
+		resources.SetStartCheck(func(ctx context.Context, machine domain.Machine) error {
+			if err := firmwarePackages.CheckMachine(ctx, machine); err != nil {
+				return err
+			}
+			return deviceStartCheck(&devices, qemu.Version, nil)(ctx, machine)
+		})
 		machines.Restart = func(ctx context.Context, target string) error {
 			_, err := resources.ReconcileRestart(ctx, target)
 			return err

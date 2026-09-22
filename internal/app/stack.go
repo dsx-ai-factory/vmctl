@@ -9,14 +9,17 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/architecture"
 	"github.com/nvidia-dev/vmctl/internal/device"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/firmwarepackage"
 	"github.com/nvidia-dev/vmctl/internal/guestenv"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
 	"github.com/nvidia-dev/vmctl/internal/machinespec"
@@ -58,6 +61,7 @@ type StackService struct {
 }
 
 type StackServiceConfig struct {
+	FirmwarePackages           *firmwarepackage.Service
 	VMDConfig                  vmdconfig.VMDConfig
 	ResolveUpResolved          ResolveStackUp
 	UpResolved                 ApplyResolvedStackUp
@@ -211,6 +215,9 @@ func (s stackApplication) build(ctx context.Context, request StackBuildRequest) 
 			return StackBuildResponse{}, &diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "stack build target not found", Fields: []diagnostic.Field{{Label: "stack", Value: request.Config.Name}, {Label: "requested target", Value: target}}, Hint: "select a buildable image tag or VM"}
 		}
 	}
+	if err := s.prepareFirmwareBuild(ctx, request); err != nil {
+		return StackBuildResponse{}, err
+	}
 	response := StackBuildResponse{Images: make([]domain.Image, 0, len(buildTargets))}
 	for _, tag := range vmstack.SortedKeys(buildTargets) {
 		build := builds[tag]
@@ -327,6 +334,20 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 		spec, err := s.resolveMachineSpec(ctx, request.Config, name, vm, target.ID, &image, environments[name], plannedNetworks)
 		if err != nil {
 			return plan, err
+		}
+		if vm.FirmwareImage != nil {
+			digest := ""
+			if previous, ok := plan.targets.Firmware(name); ok && previous.FirmwareImage == vm.FirmwareImage.Image {
+				digest = previous.FirmwareDigest
+			}
+			entry, err := s.config.FirmwarePackages.Prepare(ctx, vm.FirmwareImage.Image, digest, spec.Arch, spec.MachineType)
+			if err != nil {
+				return plan, err
+			}
+			spec.Firmware = entry.FirmwarePath
+			spec.FirmwareImage = vm.FirmwareImage.Image
+			spec.FirmwareDigest = entry.Digest
+			spec.Provenance.Fields[machinespec.FieldFirmware] = machinespec.SourceStack
 		}
 		if managed {
 			if err := applyManagedSSHPublicKey(&spec, managedKey); err != nil {
@@ -671,4 +692,52 @@ func (s stackApplication) prepareDevices(ctx context.Context, config vmstack.Con
 		}
 	}
 	return result, nil
+}
+
+func (s stackApplication) prepareFirmwareBuild(ctx context.Context, request StackBuildRequest) error {
+	var existing []domain.Machine
+	needed := false
+	for _, vm := range request.Config.VMs {
+		if vm.FirmwareImage != nil {
+			needed = true
+		}
+	}
+	if !needed {
+		return nil
+	}
+	if s.config.ListMachines != nil {
+		var err error
+		existing, err = s.config.ListMachines(ctx)
+		if err != nil {
+			return err
+		}
+	}
+	for _, name := range vmstack.SortedKeys(request.Config.VMs) {
+		vm := request.Config.VMs[name]
+		if vm.FirmwareImage == nil {
+			continue
+		}
+		if len(request.Targets) != 0 && !slices.Contains(request.Targets, name) && !slices.Contains(request.Targets, vm.Image) {
+			continue
+		}
+		host := s.config.HostArchitecture
+		if host == "" {
+			host = "x86_64"
+		}
+		arch, err := architecture.Resolve(vm.Arch, host)
+		if err != nil {
+			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "firmware guest architecture is invalid", Cause: err}
+		}
+		digest := ""
+		for _, m := range existing {
+			if m.Stack == request.Config.Name && m.Name == name && m.FirmwareImage == vm.FirmwareImage.Image {
+				digest = m.FirmwareDigest
+				break
+			}
+		}
+		if _, err := s.config.FirmwarePackages.Prepare(ctx, vm.FirmwareImage.Image, digest, arch, ""); err != nil {
+			return err
+		}
+	}
+	return nil
 }

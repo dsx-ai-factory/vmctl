@@ -19,6 +19,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/devicepackage"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/firmwarepackage"
 	"github.com/nvidia-dev/vmctl/internal/identity"
 	vmimage "github.com/nvidia-dev/vmctl/internal/image"
 	"github.com/nvidia-dev/vmctl/internal/lifecycle"
@@ -90,11 +91,21 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		if err != nil {
 			return Runtime{}, errors.Join(err, closeStore())
 		}
+		firmwarePackages, err := firmwarepackage.New(store)
+		if err != nil {
+			return Runtime{}, errors.Join(err, closeStore())
+		}
 		deviceService.Packages = devicePackages
 		resourceService := lifecycle.NewMachineService(store, dependencies.Disk, dependencies.Backend, networkManager, config)
-		if dependencies.QEMUVersion != nil {
-			resourceService.SetStartCheck(deviceStartCheck(deviceService, dependencies.QEMUVersion, scope.Emit))
-		}
+		resourceService.SetStartCheck(func(ctx context.Context, machine domain.Machine) error {
+			if err := firmwarePackages.CheckMachine(ctx, machine); err != nil {
+				return err
+			}
+			if dependencies.QEMUVersion != nil {
+				return deviceStartCheck(deviceService, dependencies.QEMUVersion, scope.Emit)(ctx, machine)
+			}
+			return nil
+		})
 		recoverRestart := func(ctx context.Context, target string) error {
 			_, err := resourceService.ReconcileRestart(ctx, target)
 			return err
@@ -296,6 +307,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		stackResourceService.RemoveDevice = deviceService.Remove
 		stacks := NewStackService(StackServiceConfig{
 			Devices:                   deviceService,
+			FirmwarePackages:          firmwarePackages,
 			VMDConfig:                 config,
 			ResolveUpResolved:         stackResourceService.ResolveUp,
 			UpResolved:                stackResourceService.Up,
@@ -317,7 +329,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			AllowReadinessWithoutProbe: dependencies.AllowReadinessWithoutProbe,
 			ManagedSSHPublicKey:        resolveManagedSSHPublicKey,
 		})
-		return Runtime{ensureDeviceOn: resourceService.EnsureDeviceOn, StateDir: store.Dir(), VMDConfig: config, Machines: machines, Images: images, System: system, Networks: networks, Volumes: volumes, Devices: deviceService, DevicePackages: devicePackages, Pairing: pairs, Stacks: stacks, Host: hostService, Daemon: daemonService, Completion: completion, Vsock: vsockService, Close: closeStore}, nil
+		return Runtime{ensureDeviceOn: resourceService.EnsureDeviceOn, StateDir: store.Dir(), VMDConfig: config, Machines: machines, Images: images, System: system, Networks: networks, Volumes: volumes, Devices: deviceService, DevicePackages: devicePackages, FirmwarePackages: firmwarePackages, Pairing: pairs, Stacks: stacks, Host: hostService, Daemon: daemonService, Completion: completion, Vsock: vsockService, Close: closeStore}, nil
 	}
 }
 
