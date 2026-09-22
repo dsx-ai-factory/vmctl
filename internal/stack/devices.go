@@ -22,9 +22,10 @@ type DeviceConfig struct {
 	Image string `yaml:"image,omitempty"`
 }
 type VMDeviceConfig struct {
-	Lifecycle []string `yaml:"lifecycle,omitempty"`
-	Source    string   `yaml:"source"`
-	Port      string   `yaml:"port"`
+	PCIAddress string   `yaml:"pci_address,omitempty"`
+	Lifecycle  []string `yaml:"lifecycle,omitempty"`
+	Source     string   `yaml:"source"`
+	Port       string   `yaml:"port"`
 }
 
 func (c Config) validateDevices() error {
@@ -70,6 +71,15 @@ func (c Config) validateDevices() error {
 				Fields: []diagnostic.Field{{Label: "VM", Value: name}, {Label: "attachments", Value: fmt.Sprint(pciCount)}, {Label: "maximum", Value: fmt.Sprint(domain.MaximumNativeDeviceAttachments)}},
 				Hint:   "split device attachments across VMs"}
 		}
+		var addresses []string
+		for _, binding := range SortedKeys(vm.Devices) {
+			if address := vm.Devices[binding].PCIAddress; address != "" {
+				addresses = append(addresses, address)
+			}
+		}
+		if _, err := domain.NativePCIBuses(addresses); err != nil {
+			return fmt.Errorf("VM %q: %w", name, err)
+		}
 		for _, binding := range SortedKeys(vm.Devices) {
 			attachment := vm.Devices[binding]
 			seenGrants := make(map[string]bool)
@@ -89,6 +99,11 @@ func (c Config) validateDevices() error {
 			_, declared := d.Ports[attachment.Port]
 			if !device.ValidName(attachment.Port) || (local && !declared) {
 				return fmt.Errorf("VM %q device %q references unknown port %q", name, attachment.Source, attachment.Port)
+			}
+			if local && d.Ports[attachment.Port].Chip && attachment.PCIAddress != "" {
+				return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "power-only device port cannot have a PCI address",
+					Fields: []diagnostic.Field{{Label: "VM", Value: name}, {Label: "attachment", Value: binding}},
+					Hint:   "omit pci_address from the power-only attachment"}
 			}
 			key := attachment.Source + ":" + attachment.Port
 			if owner, ok := owners[key]; ok {
@@ -159,7 +174,7 @@ func sameDeviceAttachments(left, right []domain.DeviceAttachment) bool {
 	}
 	for i, a := range left {
 		b := right[i]
-		if a.Name != b.Name || a.DeviceID != b.DeviceID || a.Port != b.Port || a.Library != b.Library || a.Source != b.Source || !reflect.DeepEqual(a.Descriptor, b.Descriptor) || !sameLifecycleGrants(a.Lifecycle, b.Lifecycle) {
+		if a.Name != b.Name || a.DeviceID != b.DeviceID || a.Port != b.Port || a.PCIAddress != b.PCIAddress || a.Library != b.Library || a.Source != b.Source || !reflect.DeepEqual(a.Descriptor, b.Descriptor) || !sameLifecycleGrants(a.Lifecycle, b.Lifecycle) {
 			return false
 		}
 	}

@@ -114,7 +114,7 @@ func TestStackDeviceImagesPrepareBindingsAndRejectUnknownPorts(t *testing.T) {
 			if err := runtime.Devices.Store.AddImage(t.Context(), domain.Image{ID: "base-id", Tag: "base", Hash: "sha256:base", Current: true, Arch: "amd64", CPUs: 1, MemoryMiB: 512}); err != nil {
 				t.Fatal(err)
 			}
-			config := vmstack.Config{Version: vmstack.FormatVersionV5, Name: "lab", Devices: map[string]vmstack.DeviceConfig{"simple0": {Image: ref.Name()}}, VMs: map[string]vmstack.VMConfig{"host0": {Image: "base", Devices: map[string]vmstack.VMDeviceConfig{"simple": {Source: "simple0", Port: port}}}}}
+			config := vmstack.Config{Version: vmstack.FormatVersionV5, Name: "lab", Devices: map[string]vmstack.DeviceConfig{"simple0": {Image: ref.Name()}}, VMs: map[string]vmstack.VMConfig{"host0": {Image: "base", Devices: map[string]vmstack.VMDeviceConfig{"simple": {Source: "simple0", Port: port, PCIAddress: "0000:03:00.0"}}}}}
 			if err := config.Validate(); err != nil {
 				t.Fatal(err)
 			}
@@ -133,7 +133,7 @@ func TestStackDeviceImagesPrepareBindingsAndRejectUnknownPorts(t *testing.T) {
 				t.Fatalf("build=%v, up=%v", buildErr, upErr)
 			}
 			bindings := plan.request.Machines["host0"].Devices
-			if len(bindings) != 1 || bindings[0].Port != "left" || bindings[0].Source != "lab/simple0" || bindings[0].Policy.BindingID == "" || !strings.Contains(bindings[0].Library, "/device-packages/") {
+			if len(bindings) != 1 || bindings[0].Port != "left" || bindings[0].PCIAddress != "0000:03:00.0" || bindings[0].Source != "lab/simple0" || bindings[0].Policy.BindingID == "" || !strings.Contains(bindings[0].Library, "/device-packages/") {
 				t.Fatal("image binding was not prepared")
 			}
 		})
@@ -230,9 +230,9 @@ func TestPackagedChipBindingsDoNotUsePCICapacity(t *testing.T) {
 	if _, err := client.Push(t.Context(), ref, []deviceartifact.Bundle{b}, false); err != nil {
 		t.Fatal(err)
 	}
-	for _, scenario := range []struct{ port, arch string }{{"left", "amd64"}, {"right", "amd64"}, {"right", "arm64"}} {
+	for _, scenario := range []struct{ port, arch, address string }{{"left", "amd64", ""}, {"right", "amd64", ""}, {"right", "arm64", ""}, {"right", "amd64", "0000:03:00.0"}} {
 		port := scenario.port
-		t.Run(port+"/"+scenario.arch, func(t *testing.T) {
+		t.Run(port+"/"+scenario.arch+"/"+scenario.address, func(t *testing.T) {
 			runtime, err := NewRuntimeFactory(RuntimeDependencies{HostArchitecture: "amd64"})(t.Context(), Scope{StateDir: t.TempDir()})
 			if err != nil {
 				t.Fatal(err)
@@ -253,6 +253,11 @@ func TestPackagedChipBindingsDoNotUsePCICapacity(t *testing.T) {
 				config.Devices[id] = vmstack.DeviceConfig{Image: ref.Name()}
 				vm.Devices[id] = vmstack.VMDeviceConfig{Source: id, Port: port}
 			}
+			if scenario.address != "" {
+				attachment := vm.Devices["device0"]
+				attachment.PCIAddress = scenario.address
+				vm.Devices["device0"] = attachment
+			}
 			config.VMs["node"] = vm
 			if err := config.Validate(); err != nil {
 				t.Fatalf("capacity checked before resolving interfaces: %v", err)
@@ -260,6 +265,11 @@ func TestPackagedChipBindingsDoNotUsePCICapacity(t *testing.T) {
 			plan, err := runtime.Stacks.PrepareUp(t.Context(), StackUpRequest{Config: config})
 			if port == "left" {
 				want := "VM has too many native device attachments\n  VM: node\n  attachments: 14\n  maximum: 13\n  hint: split device attachments across VMs"
+				if err == nil || err.Error() != want {
+					t.Fatalf("error=%v; want %s", err, want)
+				}
+			} else if scenario.address != "" {
+				want := "power-only device port cannot have a PCI address\n  VM: node\n  attachment: device0\n  hint: omit pci_address from the power-only attachment"
 				if err == nil || err.Error() != want {
 					t.Fatalf("error=%v; want %s", err, want)
 				}

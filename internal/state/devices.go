@@ -194,7 +194,7 @@ func syncMachineDevices(ctx context.Context, r sqlRunner, machine domain.Machine
 		if err != nil {
 			return err
 		}
-		if _, err := r.ExecContext(ctx, `INSERT INTO machine_device_bindings(machine_id,name,device_id,port,lifecycle) VALUES(?,?,?,?,?)`, machine.ID, a.Name, a.DeviceID, a.Port, string(grants)); err != nil {
+		if _, err := r.ExecContext(ctx, `INSERT INTO machine_device_bindings(machine_id,name,device_id,port,lifecycle,pci_address) VALUES(?,?,?,?,?,?)`, machine.ID, a.Name, a.DeviceID, a.Port, string(grants), a.PCIAddress); err != nil {
 			return err
 		}
 	}
@@ -202,7 +202,7 @@ func syncMachineDevices(ctx context.Context, r sqlRunner, machine domain.Machine
 }
 
 func hydrateMachineDevices(ctx context.Context, r sqlRunner, machine *domain.Machine) error {
-	rows, err := r.QueryContext(ctx, `SELECT b.name,b.device_id,d.name,b.port,d.library,d.descriptor,p.policy,b.lifecycle
+	rows, err := r.QueryContext(ctx, `SELECT b.name,b.device_id,d.name,b.port,d.library,d.descriptor,p.policy,b.lifecycle,b.pci_address
 FROM machine_device_bindings b JOIN virtual_devices d ON d.id=b.device_id
 JOIN virtual_device_ports p ON p.device_id=b.device_id AND p.port=b.port WHERE b.machine_id=? ORDER BY b.name`, machine.ID)
 	if err != nil {
@@ -211,7 +211,7 @@ JOIN virtual_device_ports p ON p.device_id=b.device_id AND p.port=b.port WHERE b
 	for rows.Next() {
 		var a domain.DeviceAttachment
 		var descriptor, policy, grants string
-		if err := rows.Scan(&a.Name, &a.DeviceID, &a.Source, &a.Port, &a.Library, &descriptor, &policy, &grants); err != nil {
+		if err := rows.Scan(&a.Name, &a.DeviceID, &a.Source, &a.Port, &a.Library, &descriptor, &policy, &grants, &a.PCIAddress); err != nil {
 			return closeRows(err, rows)
 		}
 		if err := json.Unmarshal([]byte(descriptor), &a.Descriptor); err != nil {

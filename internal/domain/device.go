@@ -55,6 +55,7 @@ type DevicePort struct {
 }
 
 type DeviceAttachment struct {
+	PCIAddress string                 `json:"pci_address,omitempty"`
 	Lifecycle  []string               `json:"lifecycle,omitempty"`
 	Name       string                 `json:"name"`
 	DeviceID   string                 `json:"device_id"`

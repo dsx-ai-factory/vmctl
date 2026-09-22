@@ -366,6 +366,11 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 		for _, binding := range vmstack.SortedKeys(vm.Devices) {
 			configured := vm.Devices[binding]
 			d := devices[configured.Source]
+			if d.Descriptor.Ports[configured.Port].Chip && configured.PCIAddress != "" {
+				return plan, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "power-only device port cannot have a PCI address",
+					Fields: []diagnostic.Field{{Label: "VM", Value: name}, {Label: "attachment", Value: binding}},
+					Hint:   "omit pci_address from the power-only attachment"}
+			}
 			if !d.Descriptor.Ports[configured.Port].Chip {
 				if err := s.config.Devices.CheckImageGuest(ctx, d, domain.Machine{Arch: spec.Arch, MachineType: spec.MachineType}); err != nil {
 					return plan, err
@@ -373,7 +378,7 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 			}
 			for _, port := range d.Ports {
 				if port.Name == configured.Port {
-					resolvedMachine.Devices = append(resolvedMachine.Devices, domain.DeviceAttachment{Lifecycle: append([]string(nil), configured.Lifecycle...), Name: binding, DeviceID: d.ID, Source: d.Name, Port: port.Name, Library: d.Library, Descriptor: d.Descriptor, Policy: port.Policy, Peers: port.Peers})
+					resolvedMachine.Devices = append(resolvedMachine.Devices, domain.DeviceAttachment{PCIAddress: configured.PCIAddress, Lifecycle: append([]string(nil), configured.Lifecycle...), Name: binding, DeviceID: d.ID, Source: d.Name, Port: port.Name, Library: d.Library, Descriptor: d.Descriptor, Policy: port.Policy, Peers: port.Peers})
 				}
 			}
 		}

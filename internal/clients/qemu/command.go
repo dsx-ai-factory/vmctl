@@ -201,7 +201,7 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 			maxSlots = 8
 		}
 		for slot := 0; slot < maxSlots; slot++ {
-			args = append(args, "-device", rootPort(slot))
+			args = append(args, "-device", rootPortAt(slot, explicitNativePlacement(request)))
 		}
 	}
 	nicModel := request.NICModel
@@ -366,8 +366,11 @@ func configuredAcceleration(machineType string) string {
 	return ""
 }
 
-func rootPort(slot int) string {
+func rootPortAt(slot int, explicitNative bool) string {
 	address := 0x10 + slot/8
+	if explicitNative {
+		address += 2
+	}
 	function := slot % 8
 	device := fmt.Sprintf("pcie-root-port,id=nic-slot-%d,chassis=%d,slot=%d,addr=0x%x.%d", slot, slot+1, slot+1, address, function)
 	if function == 0 {

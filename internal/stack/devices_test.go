@@ -297,3 +297,31 @@ func TestChipEndpointsDoNotConsumePCISlots(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestChipPCIAddressSelection(t *testing.T) {
+	path, _ := deviceStack(t)
+	manifest := `{"abi":2,"name":"simple","ports":{"left":{"pci":{"vendor_id":4660,"device_id":4592},"bars":[4096]},"right":{"chip":true}}}`
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "simple", "device.json"), []byte(manifest), 0600); err != nil {
+		t.Fatal(err)
+	}
+	data := "version: \"0.5\"\nname: lab\ndevices:\n"
+	for i := range 14 {
+		data += fmt.Sprintf("  simple%d: {build: ./simple}\n", i)
+	}
+	data += "vms:\n  chips:\n    image: base\n    devices:\n      nic: {source: simple0, port: left, pci_address: \"0000:03:00.0\"}\n"
+	for i := range 14 {
+		data += fmt.Sprintf("      power%d: {source: simple%d, port: right}\n", i, i)
+	}
+	c, err := decode(path, []byte(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	attachment := c.VMs["chips"].Devices["power0"]
+	attachment.PCIAddress = "0000:02:00.0"
+	c.VMs["chips"].Devices["power0"] = attachment
+	err = c.Validate()
+	want := "power-only device port cannot have a PCI address\n  VM: chips\n  attachment: power0\n  hint: omit pci_address from the power-only attachment"
+	if err == nil || err.Error() != want {
+		t.Fatalf("error=%v; want %s", err, want)
+	}
+}
