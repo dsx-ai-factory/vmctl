@@ -15,6 +15,8 @@ three-port fixture wrapping the same doorbell model. It checks:
 - Continued delivery between the two DPU attachments while the host VM is stopped, followed by host reconnection.
 - Two devices in one VM, each paired with a separate peer VM, with no notification or interrupt on the idle pair.
 - Continued delivery on one pair while the other peer VM is stopped, followed by reconnection.
+- Explicit guest PCI placement at `0000:03:00.0`, automatic placement at
+  `0000:01:00.0`, and stable addresses across stop/start.
 - Stop/start with stable device identities and renewed interrupt delivery.
 - Removal of private launch configuration after each device realizes.
 - Guest-memory DMA on the host and DPU clients, with bus-master permissions, fault handling and a non-DMA server attachment.

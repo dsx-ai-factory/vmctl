@@ -207,10 +207,17 @@ leaving up to five model BARs. BAR sizes must be powers of two from 4 KiB throug
 All BARs are non-prefetchable memory; I/O BARs and 64-bit BARs are not supported.
 Attachments use the existing `vms.<name>.devices` map and are placed in binding-name
 order. Each gets its own PCI root port, model instance and private launch
-configuration. Root ports use available PCI slots `0x12` through `0x1e`; directly
+configuration. With no `pci_address` overrides, root ports use available PCI slots `0x12` through `0x1e`; directly
 attached NICs and egress can reduce that capacity. Startup rejects attachments
 that do not fit. An unchanged configuration retains its placement across restart,
-with placement independent of each port's PCI identity and BAR layout.
+with placement independent of each port's PCI identity and BAR layout. Attachments
+may set `pci_address: "0000:03:00.0"` alongside `source` and `port` to select
+the guest-visible endpoint address. Supported endpoints range from
+`0000:01:00.0` through `0000:0d:00.0`. Explicit addresses are reserved first;
+automatic attachments then take incrementing free buses in binding-name order.
+Overrides use a dedicated layout that can change other automatic addresses;
+see the [stack specification](stack-file-specification.md) for conflicts and
+compatibility rules. Changing an override requires teardown and recreation.
 
 Migration and hotplug are disabled. There is no shared-memory or zero-copy assumption between endpoints. Each endpoint owns its
 local register state. Messages are ordered within a connection, but messages

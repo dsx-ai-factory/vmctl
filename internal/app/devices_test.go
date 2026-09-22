@@ -112,7 +112,7 @@ func TestStackDeviceImagesPrepareBindingsAndRejectUnknownPorts(t *testing.T) {
 			if err := runtime.Devices.Store.AddImage(t.Context(), domain.Image{ID: "base-id", Tag: "base", Hash: "sha256:base", Current: true, Arch: "amd64", CPUs: 1, MemoryMiB: 512}); err != nil {
 				t.Fatal(err)
 			}
-			config := vmstack.Config{Version: vmstack.FormatVersionV5, Name: "lab", Devices: map[string]vmstack.DeviceConfig{"simple0": {Image: ref.Name()}}, VMs: map[string]vmstack.VMConfig{"host0": {Image: "base", Devices: map[string]vmstack.VMDeviceConfig{"simple": {Source: "simple0", Port: port}}}}}
+			config := vmstack.Config{Version: vmstack.FormatVersionV5, Name: "lab", Devices: map[string]vmstack.DeviceConfig{"simple0": {Image: ref.Name()}}, VMs: map[string]vmstack.VMConfig{"host0": {Image: "base", Devices: map[string]vmstack.VMDeviceConfig{"simple": {Source: "simple0", Port: port, PCIAddress: "0000:03:00.0"}}}}}
 			if err := config.Validate(); err != nil {
 				t.Fatal(err)
 			}
@@ -131,7 +131,7 @@ func TestStackDeviceImagesPrepareBindingsAndRejectUnknownPorts(t *testing.T) {
 				t.Fatalf("build=%v, up=%v", buildErr, upErr)
 			}
 			bindings := plan.request.Machines["host0"].Devices
-			if len(bindings) != 1 || bindings[0].Port != "left" || bindings[0].Source != "lab/simple0" || bindings[0].Policy.BindingID == "" || !strings.Contains(bindings[0].Library, "/device-packages/") {
+			if len(bindings) != 1 || bindings[0].Port != "left" || bindings[0].PCIAddress != "0000:03:00.0" || bindings[0].Source != "lab/simple0" || bindings[0].Policy.BindingID == "" || !strings.Contains(bindings[0].Library, "/device-packages/") {
 				t.Fatal("image binding was not prepared")
 			}
 		})

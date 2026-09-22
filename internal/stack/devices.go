@@ -19,8 +19,9 @@ type DeviceConfig struct {
 	Image string `yaml:"image,omitempty"`
 }
 type VMDeviceConfig struct {
-	Source string `yaml:"source"`
-	Port   string `yaml:"port"`
+	PCIAddress string `yaml:"pci_address,omitempty"`
+	Source     string `yaml:"source"`
+	Port       string `yaml:"port"`
 }
 
 func (c Config) validateDevices() error {
@@ -58,6 +59,13 @@ func (c Config) validateDevices() error {
 			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "VM has too many native device attachments",
 				Fields: []diagnostic.Field{{Label: "VM", Value: name}, {Label: "attachments", Value: fmt.Sprint(len(vm.Devices))}, {Label: "maximum", Value: fmt.Sprint(domain.MaximumNativeDeviceAttachments)}},
 				Hint:   "split device attachments across VMs"}
+		}
+		var addresses []string
+		for _, binding := range SortedKeys(vm.Devices) {
+			addresses = append(addresses, vm.Devices[binding].PCIAddress)
+		}
+		if _, err := domain.NativePCIBuses(addresses); err != nil {
+			return fmt.Errorf("VM %q: %w", name, err)
 		}
 		for _, binding := range SortedKeys(vm.Devices) {
 			attachment := vm.Devices[binding]
@@ -141,7 +149,7 @@ func sameDeviceAttachments(left, right []domain.DeviceAttachment) bool {
 	}
 	for i, a := range left {
 		b := right[i]
-		if a.Name != b.Name || a.DeviceID != b.DeviceID || a.Port != b.Port || a.Library != b.Library {
+		if a.Name != b.Name || a.DeviceID != b.DeviceID || a.Port != b.Port || a.PCIAddress != b.PCIAddress || a.Library != b.Library {
 			return false
 		}
 	}

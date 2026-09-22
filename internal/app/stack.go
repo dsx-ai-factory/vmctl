@@ -344,7 +344,7 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 			d := devices[configured.Source]
 			for _, port := range d.Ports {
 				if port.Name == configured.Port {
-					resolvedMachine.Devices = append(resolvedMachine.Devices, domain.DeviceAttachment{Name: binding, DeviceID: d.ID, Source: d.Name, Port: port.Name, Library: d.Library, Descriptor: d.Descriptor, Policy: port.Policy, Peers: port.Peers})
+					resolvedMachine.Devices = append(resolvedMachine.Devices, domain.DeviceAttachment{PCIAddress: configured.PCIAddress, Name: binding, DeviceID: d.ID, Source: d.Name, Port: port.Name, Library: d.Library, Descriptor: d.Descriptor, Policy: port.Policy, Peers: port.Peers})
 				}
 			}
 		}

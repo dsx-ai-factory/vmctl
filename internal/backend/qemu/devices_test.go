@@ -18,7 +18,7 @@ func TestNativeDevicesKeepIndependentMembership(t *testing.T) {
 	var attachments []domain.DeviceAttachment
 	for i := 0; i < 2; i++ {
 		attachments = append(attachments, domain.DeviceAttachment{
-			Port: "left", Library: fmt.Sprintf("/devices/%d.so", i),
+			Port: "left", Library: fmt.Sprintf("/devices/%d.so", i), PCIAddress: fmt.Sprintf("0000:%02x:00.0", i+2),
 			Descriptor: domain.DeviceDescriptor{Ports: devicetest.Ports("left", "right")},
 			Policy:     transport.Config{Version: 1, BindingID: fmt.Sprintf("local%d", i), Port: "left", PeerID: fmt.Sprintf("remote%d", i), Network: "unix", Address: fmt.Sprintf("/run/device%d.sock", i), Server: true},
 		})
@@ -29,7 +29,7 @@ func TestNativeDevicesKeepIndependentMembership(t *testing.T) {
 	}
 	for i, got := range request.Devices {
 		want := attachments[i]
-		if got.Library != want.Library || !reflect.DeepEqual(got.Interface, want.Descriptor.Ports[want.Port]) || got.Configuration.Port != want.Port || len(got.Configuration.Peers) != 1 || got.Configuration.Peers[0].Port != "right" || !reflect.DeepEqual(got.Configuration.Peers[0].Transport, want.Policy) {
+		if got.PCIAddress != want.PCIAddress || got.Library != want.Library || !reflect.DeepEqual(got.Interface, want.Descriptor.Ports[want.Port]) || got.Configuration.Port != want.Port || len(got.Configuration.Peers) != 1 || got.Configuration.Peers[0].Port != "right" || !reflect.DeepEqual(got.Configuration.Peers[0].Transport, want.Policy) {
 			t.Fatalf("device %d lost its library, PCI identity or peer authorization", i)
 		}
 	}
