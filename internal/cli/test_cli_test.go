@@ -31,7 +31,6 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/pairing"
 	vmprobe "github.com/nvidia-dev/vmctl/internal/probe"
 	"github.com/nvidia-dev/vmctl/internal/readiness"
-	vmreconcile "github.com/nvidia-dev/vmctl/internal/reconcile"
 	vmshell "github.com/nvidia-dev/vmctl/internal/shell"
 	"github.com/nvidia-dev/vmctl/internal/state"
 	"github.com/nvidia-dev/vmctl/internal/vmd"
@@ -143,12 +142,8 @@ func newTestCLI(stdout, stderr io.Writer) *testCLI {
 		return nil
 	}
 	c.Reconciler = runtimeReconcilerFunc(func(ctx context.Context) error {
-		var observers []vmreconcile.RuntimeObserver
-		if observer, ok := c.Backend.(vmreconcile.RuntimeObserver); ok {
-			observers = append(observers, observer)
-		}
-		reconciler := vmreconcile.New(c.Store, c.Network, observers...)
-		return reconciler.Reconcile(ctx)
+		machines := lifecycle.NewMachineService(c.Store, c.Disk, c.Backend, c.Network)
+		return machines.RecoverAll(ctx)
 	})
 	return c
 }
@@ -212,11 +207,11 @@ func (c *testCLI) runtimeFactory() app.RuntimeFactory {
 			}
 			return app.NetworkRuntime{Attachments: attachments, Exports: exports, Links: links, Pairs: pairs}
 		},
-		Reconciler: func(store *state.Store, manager vmnetwork.Manager, _ vmreconcile.RestartReconciler) app.ReconcileRuntime {
+		Recovery: func(_ lifecycle.Recovery) lifecycle.Recovery {
 			if c.Reconciler == nil {
 				return nil
 			}
-			return c.Reconciler.Reconcile
+			return cliFixtureRecovery{RuntimeReconciler: c.Reconciler}
 		},
 		Readiness: func(store *state.Store, emit app.EmitEvent) app.WaitMachineReady {
 			if c.Ready != nil {
@@ -383,3 +378,10 @@ func saveTestObservation(ctx context.Context, store *state.Store, target string,
 	})
 	return err
 }
+
+// Presentation fixtures may supply saved snapshots without a live provider.
+// They explicitly replace both recovery paths instead of leaving one live.
+type cliFixtureRecovery struct{ RuntimeReconciler }
+
+func (r cliFixtureRecovery) RecoverAll(ctx context.Context) error { return r.Reconcile(ctx) }
+func (cliFixtureRecovery) Recover(context.Context, string) error  { return nil }

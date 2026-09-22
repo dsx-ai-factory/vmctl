@@ -25,7 +25,6 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
 	"github.com/nvidia-dev/vmctl/internal/invocation"
-	"github.com/nvidia-dev/vmctl/internal/reconcile"
 	"github.com/nvidia-dev/vmctl/internal/recoverymatrix"
 	"github.com/nvidia-dev/vmctl/internal/state"
 )
@@ -208,7 +207,7 @@ func TestImageNetworkBootSelectionSurvivesStartRecovery(t *testing.T) {
 						fixture.service = NewMachineService(store, nil, qemubackend.NewWithClient(fixture.runtime), nil)
 					},
 					Recover: func(ctx context.Context, fixture *imageBootRecoveryFixture) error {
-						recovery := reconcile.New(fixture.store, nil, qemubackend.NewWithClient(fixture.runtime))
+						recovery := newMachineRecovery(fixture.store, nil, qemubackend.NewWithClient(fixture.runtime))
 						if err := recovery.ReconcileMachine(ctx, recoveryMachineID); err != nil {
 							return err
 						}
@@ -516,7 +515,7 @@ func TestForcedRestartSkipsConcurrentRuntimeReconciliationAcrossStores(t *testin
 	reconcileDone := make(chan error, concurrentReconciliations)
 	for _, store := range reconcileStores {
 		go func() {
-			reconciler := reconcile.New(store, nil, observer)
+			reconciler := newMachineRecovery(store, nil, observer)
 			recovery := NewMachineService(store, nil, runtime, nil)
 			reconciler.Restart = func(ctx context.Context, target string) error {
 				_, err := recovery.ReconcileRestart(ctx, target)
@@ -772,7 +771,7 @@ func runCanceledForcedRestart(t *testing.T, runtime *delayedRestartLaunchBackend
 
 func reconcileCanceledRestart(ctx context.Context, store *state.Store, network *delayedRestartNetwork, runtime *delayedRestartLaunchBackend) error {
 	service := NewMachineService(store, nil, runtime, network)
-	reconciler := reconcile.New(store, network, runtime)
+	reconciler := newMachineRecovery(store, network, runtime)
 	reconciler.Restart = func(ctx context.Context, target string) error {
 		_, err := service.ReconcileRestart(ctx, target)
 		return err

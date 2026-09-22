@@ -19,7 +19,6 @@ import (
 	qemudry "github.com/nvidia-dev/vmctl/internal/clients/qemu/dryrun"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/lifecycle"
-	"github.com/nvidia-dev/vmctl/internal/reconcile"
 	"github.com/nvidia-dev/vmctl/internal/recoverymatrix"
 	"github.com/nvidia-dev/vmctl/internal/state"
 )
@@ -135,12 +134,7 @@ func (f *restartRecoveryFixture) resources() lifecycle.MachineService {
 
 func (f *restartRecoveryFixture) reconcile(ctx context.Context) error {
 	resources := f.resources()
-	reconciler := reconcile.New(f.store, f.network, f.provider)
-	reconciler.Restart = func(ctx context.Context, target string) error {
-		_, err := resources.ReconcileRestart(ctx, target)
-		return err
-	}
-	return reconciler.Reconcile(ctx)
+	return resources.RecoverAll(ctx)
 }
 
 func (f *restartRecoveryFixture) service() MachineService {
@@ -333,9 +327,9 @@ func newOrphanRecoveryFixture(t *testing.T) orphanRecoveryFixture {
 }
 
 func (f orphanRecoveryFixture) service() MachineService {
-	reconciler := reconcile.New(f.store, nil, f.runtime)
+	reconciler := lifecycle.NewMachineService(f.store, nil, f.runtime, nil)
 	return NewMachineService(MachineServiceConfig{
-		Reconcile:    reconciler.Reconcile,
+		Reconcile:    reconciler.RecoverAll,
 		ListResolved: f.store.List,
 	})
 }

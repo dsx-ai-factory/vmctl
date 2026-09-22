@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-package reconcile
+package lifecycle
 
 import (
 	"context"
@@ -14,8 +14,19 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/logging"
 	"github.com/nvidia-dev/vmctl/internal/network"
-	"github.com/nvidia-dev/vmctl/internal/state"
 )
+
+// RecoveryStore exposes the atomic state operations needed by machine recovery.
+// External effect ordering and recovery decisions belong to MachineService.
+type RecoveryStore interface {
+	List(context.Context) ([]domain.Machine, error)
+	MachineByID(context.Context, string) (domain.Machine, error)
+	Update(context.Context, string, func(*domain.Machine) error) (domain.Machine, error)
+	TryClaimMachineOperation(context.Context, string) (func() error, bool, error)
+	CompareAndSwapMachineRuntimeIdentity(context.Context, string, string, string, domain.ProcessIdentity) (bool, error)
+	PreparePendingRuntimeCleanup(context.Context, string, domain.RuntimeSnapshot, domain.ProcessIdentity) (bool, error)
+	ReconcileRuntimes(context.Context, map[string]domain.RuntimeSnapshot) ([]domain.Machine, error)
+}
 
 type RuntimeAlive func(domain.Machine) (bool, error)
 
@@ -37,8 +48,8 @@ type RuntimeCleaner interface {
 
 type RestartReconciler func(context.Context, string) error
 
-type Reconciler struct {
-	Store    *state.Store
+type machineRecovery struct {
+	Store    RecoveryStore
 	Network  network.Manager
 	Alive    RuntimeAlive
 	Observer RuntimeObserver
@@ -49,8 +60,8 @@ type Reconciler struct {
 	Restart  RestartReconciler
 }
 
-func New(store *state.Store, manager network.Manager, observers ...RuntimeObserver) Reconciler {
-	reconciler := Reconciler{Store: store, Network: manager, Alive: QEMUAlive}
+func newMachineRecovery(store RecoveryStore, manager network.Manager, observers ...RuntimeObserver) machineRecovery {
+	reconciler := machineRecovery{Store: store, Network: manager, Alive: QEMUAlive}
 	if len(observers) != 0 {
 		reconciler.Observer = observers[0]
 		if identity, ok := observers[0].(RuntimeIdentityObserver); ok {
@@ -69,7 +80,7 @@ func New(store *state.Store, manager network.Manager, observers ...RuntimeObserv
 	return reconciler
 }
 
-func (r Reconciler) Reconcile(ctx context.Context) error {
+func (r machineRecovery) Reconcile(ctx context.Context) error {
 	if err := r.reconcileRestarts(ctx); err != nil {
 		return err
 	}
@@ -99,7 +110,7 @@ func (r Reconciler) Reconcile(ctx context.Context) error {
 // ReconcileMachine repairs one exact machine without walking or claiming
 // unrelated catalog entries. Process-exit notifications use this path so
 // recovery cost does not grow with the number of VMs in the state directory.
-func (r Reconciler) ReconcileMachine(ctx context.Context, machineID string) error {
+func (r machineRecovery) ReconcileMachine(ctx context.Context, machineID string) error {
 	machine, err := r.Store.MachineByID(ctx, machineID)
 	if err != nil {
 		return err
@@ -148,7 +159,7 @@ func (r Reconciler) ReconcileMachine(ctx context.Context, machineID string) erro
 	return r.Restart(ctx, machine.ID)
 }
 
-func (r Reconciler) reconcileRestarts(ctx context.Context) error {
+func (r machineRecovery) reconcileRestarts(ctx context.Context) error {
 	machines, err := r.Store.List(ctx)
 	if err != nil {
 		return err
@@ -171,7 +182,7 @@ func (r Reconciler) reconcileRestarts(ctx context.Context) error {
 	return nil
 }
 
-func (r Reconciler) reconcileMissingRuntimes(ctx context.Context) error {
+func (r machineRecovery) reconcileMissingRuntimes(ctx context.Context) error {
 	machines, err := r.Store.List(ctx)
 	if err != nil {
 		return err
@@ -189,7 +200,7 @@ func (r Reconciler) reconcileMissingRuntimes(ctx context.Context) error {
 	return nil
 }
 
-func (r Reconciler) reconcileMissingRuntime(ctx context.Context, machineID string) error {
+func (r machineRecovery) reconcileMissingRuntime(ctx context.Context, machineID string) error {
 	machine, err := r.Store.MachineByID(ctx, machineID)
 	if err != nil {
 		return err
@@ -227,7 +238,7 @@ func (r Reconciler) reconcileMissingRuntime(ctx context.Context, machineID strin
 	return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "machine has an orphaned runtime", Fields: fields, Hint: "inspect the machine runtime directory before retrying"}
 }
 
-func (r Reconciler) adoptDiscoveredRuntime(ctx context.Context, machine domain.Machine, discovered backend.RuntimeDiscovery) error {
+func (r machineRecovery) adoptDiscoveredRuntime(ctx context.Context, machine domain.Machine, discovered backend.RuntimeDiscovery) error {
 	if machine.PendingMediaBoot != nil || machine.MediaBootAttempt != nil && machine.MediaBootAttempt.State == domain.MediaBootUncertain {
 		return bootselection.Uncertain(machine)
 	}
@@ -275,7 +286,7 @@ func (r Reconciler) adoptDiscoveredRuntime(ctx context.Context, machine domain.M
 	return diagnostic.WithRelated(err, observeErr)
 }
 
-func (r Reconciler) reconcileRunningRuntime(ctx context.Context, machineID string) error {
+func (r machineRecovery) reconcileRunningRuntime(ctx context.Context, machineID string) error {
 	machine, err := r.Store.MachineByID(ctx, machineID)
 	if err != nil {
 		return err
@@ -337,23 +348,23 @@ func (r Reconciler) reconcileRunningRuntime(ctx context.Context, machineID strin
 			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "cleaning machine runtime could not be stopped during reconciliation", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "runtime generation", Value: machine.Runtime.Generation}}, Cause: err}
 		}
 	}
-	snapshot := state.RuntimeSnapshot{
+	snapshot := domain.RuntimeSnapshot{
 		Generation: machine.Runtime.Generation, Phase: machine.Runtime.Phase, PIDFile: machine.Runtime.PIDFile, PID: machine.Runtime.PID,
 		ProcessStartTime: machine.Runtime.ProcessStartTime, HostBootID: machine.Runtime.HostBootID,
 	}
 	if r.Network != nil {
-		if err := r.Network.Release(ctx, runtimeAttachment(machine.Runtime)); err != nil {
+		if err := r.Network.Release(ctx, recoveryRuntimeAttachment(machine.Runtime)); err != nil {
 			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stale machine runtime could not be reconciled", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "stage", Value: "release machine networking"}, {Label: "saved state", Value: string(machine.State)}, {Label: "observed runtime state", Value: "stopped"}}, Hint: "inspect the machine and its network interfaces before retrying", Cause: err}
 		}
 	}
-	_, err = r.Store.ReconcileRuntimes(ctx, map[string]state.RuntimeSnapshot{machine.ID: snapshot})
+	_, err = r.Store.ReconcileRuntimes(ctx, map[string]domain.RuntimeSnapshot{machine.ID: snapshot})
 	if err == nil {
 		return nil
 	}
 	return &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "stale machine runtime was cleaned but its saved state could not be updated", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "saved state", Value: "running"}, {Label: "observed runtime state", Value: "stopped"}}, Hint: "resolve the state database problem and retry machine inspection", Cause: err}
 }
 
-func (r Reconciler) reconcilePendingRuntimes(ctx context.Context) error {
+func (r machineRecovery) reconcilePendingRuntimes(ctx context.Context) error {
 	machines, err := r.Store.List(ctx)
 	if err != nil {
 		return err
@@ -371,7 +382,7 @@ func (r Reconciler) reconcilePendingRuntimes(ctx context.Context) error {
 	return nil
 }
 
-func (r Reconciler) withMachineOperationClaim(ctx context.Context, machineID string, reconcile func() error) (returnErr error) {
+func (r machineRecovery) withMachineOperationClaim(ctx context.Context, machineID string, reconcile func() error) (returnErr error) {
 	release, acquired, err := r.Store.TryClaimMachineOperation(ctx, machineID)
 	if err != nil {
 		return err
@@ -391,7 +402,7 @@ func (r Reconciler) withMachineOperationClaim(ctx context.Context, machineID str
 	return reconcile()
 }
 
-func (r Reconciler) reconcilePendingRuntime(ctx context.Context, machineID string) error {
+func (r machineRecovery) reconcilePendingRuntime(ctx context.Context, machineID string) error {
 	machine, err := r.Store.MachineByID(ctx, machineID)
 	if err != nil {
 		return err
@@ -486,7 +497,7 @@ func (r Reconciler) reconcilePendingRuntime(ctx context.Context, machineID strin
 	if alive {
 		cleanupIdentity = identity
 	}
-	expected := state.RuntimeSnapshot{
+	expected := domain.RuntimeSnapshot{
 		Generation: machine.Runtime.Generation, Phase: machine.Runtime.Phase, PIDFile: machine.Runtime.PIDFile,
 		PID: savedIdentity.PID, ProcessStartTime: savedIdentity.StartTime, HostBootID: savedIdentity.HostBootID,
 	}
@@ -522,18 +533,18 @@ func (r Reconciler) reconcilePendingRuntime(ctx context.Context, machineID strin
 	}
 
 	if r.Network != nil {
-		if err := r.Network.Release(ctx, runtimeAttachment(machine.Runtime)); err != nil {
+		if err := r.Network.Release(ctx, recoveryRuntimeAttachment(machine.Runtime)); err != nil {
 			return &diagnostic.Error{
 				Code: diagnostic.CodeUnavailable, Summary: "pending machine runtime networking could not be released during reconciliation",
 				Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Cause: err,
 			}
 		}
 	}
-	snapshot := state.RuntimeSnapshot{
+	snapshot := domain.RuntimeSnapshot{
 		Generation: machine.Runtime.Generation, Phase: machine.Runtime.Phase, PIDFile: machine.Runtime.PIDFile, PID: machine.Runtime.PID,
 		ProcessStartTime: machine.Runtime.ProcessStartTime, HostBootID: machine.Runtime.HostBootID,
 	}
-	reconciled, err := r.Store.ReconcileRuntimes(ctx, map[string]state.RuntimeSnapshot{machine.ID: snapshot})
+	reconciled, err := r.Store.ReconcileRuntimes(ctx, map[string]domain.RuntimeSnapshot{machine.ID: snapshot})
 	if err != nil {
 		return &diagnostic.Error{
 			Code: diagnostic.CodeInternal, Summary: "pending machine runtime was cleaned but its saved state could not be updated",
@@ -551,7 +562,7 @@ func (r Reconciler) reconcilePendingRuntime(ctx context.Context, machineID strin
 	return nil
 }
 
-func runtimeAttachment(runtime *domain.Runtime) domain.NetworkAttachment {
+func recoveryRuntimeAttachment(runtime *domain.Runtime) domain.NetworkAttachment {
 	attachment := domain.NetworkAttachment{NamespacePID: runtime.NamespacePID}
 	for _, nic := range runtime.NICs {
 		attachment.NICs = append(attachment.NICs, domain.NICAttachment{
@@ -567,4 +578,37 @@ func QEMUAlive(machine domain.Machine) (bool, error) {
 		return false, nil
 	}
 	return toolqemu.ProcessAlive(machine.Runtime.PIDFile)
+}
+
+// Recovery is the lifecycle capability consumed by reconciliation schedulers.
+// Recover operates on an exact canonical ID and never replays caller intent.
+type Recovery interface {
+	Recover(context.Context, string) error
+	RecoverAll(context.Context) error
+}
+
+var _ Recovery = MachineService{}
+
+func (s MachineService) recovery() machineRecovery {
+	var observers []RuntimeObserver
+	if observer, ok := s.transitions.Backend.(RuntimeObserver); ok {
+		observers = append(observers, observer)
+	}
+	recovery := newMachineRecovery(s.store, s.transitions.Network, observers...)
+	recovery.Restart = func(ctx context.Context, id string) error {
+		_, err := s.ReconcileRestart(ctx, id)
+		return err
+	}
+	return recovery
+}
+
+// Recover repairs one machine using its saved intent and observed process identity.
+// It skips an active claim and preserves uncertain one-shot boot attempts.
+func (s MachineService) Recover(ctx context.Context, id string) error {
+	return s.recovery().ReconcileMachine(ctx, id)
+}
+
+// RecoverAll retains restart, orphan, pending-launch and running-runtime ordering.
+func (s MachineService) RecoverAll(ctx context.Context) error {
+	return s.recovery().Reconcile(ctx)
 }

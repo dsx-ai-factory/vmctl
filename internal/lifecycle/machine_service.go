@@ -33,12 +33,15 @@ type MachineService struct {
 }
 
 type MachineServiceStore interface {
+	RecoveryStore
 	CreationStore
 	CloneStore
 	PublicationStore
 	DestructionStore
 	ClaimMachineOperation(context.Context, string) (func() error, error)
 	PowerOperation(context.Context, string) (domain.PowerOperation, error)
+	FailPowerOperation(context.Context, string, string, string, domain.PowerAction, string) error
+	FailPowerRestart(context.Context, string, string, string, domain.PowerAction, string) error
 }
 
 type machineOperationTryClaimer interface {
@@ -51,12 +54,33 @@ type machineControlContextStore interface {
 	MachineControlNeedsCleanup(context.Context) bool
 }
 
+// MachineDependencies is the complete construction-time lifecycle policy.
+// The same value is used for foreground, device, BMC and recovery entry points.
+type MachineDependencies struct {
+	Store       MachineServiceStore
+	Disk        MachineDisk
+	Backend     backend.VM
+	Network     network.Manager
+	Config      vmdconfig.VMDConfig
+	BeforeStart func(context.Context, domain.Machine) error
+	Media       MediaCleaner
+}
+
 func NewMachineService(store MachineServiceStore, disk MachineDisk, runtime backend.VM, networks network.Manager, configs ...vmdconfig.VMDConfig) MachineService {
 	config := vmdconfig.Default()
 	if len(configs) > 0 && configs[0] != (vmdconfig.VMDConfig{}) {
 		config = configs[0]
 	}
-	transitions := transitionService{Store: store, StateDirectory: store.Dir(), Backend: runtime, Network: networks, Config: config}
+	return NewMachineServiceWithDependencies(MachineDependencies{Store: store, Disk: disk, Backend: runtime, Network: networks, Config: config})
+}
+
+func NewMachineServiceWithDependencies(deps MachineDependencies) MachineService {
+	store, disk, runtime, networks := deps.Store, deps.Disk, deps.Backend, deps.Network
+	config := deps.Config
+	if config == (vmdconfig.VMDConfig{}) {
+		config = vmdconfig.Default()
+	}
+	transitions := transitionService{Store: store, StateDirectory: store.Dir(), Backend: runtime, Network: networks, Config: config, BeforeStart: deps.BeforeStart}
 	publisher, _ := runtime.(backend.PortPublisher)
 	attacher, _ := runtime.(backend.NetworkAttacher)
 	attachmentObserver, _ := runtime.(backend.NetworkAttachmentObserver)
@@ -71,26 +95,10 @@ func NewMachineService(store MachineServiceStore, disk MachineDisk, runtime back
 		transitions:  transitions,
 		publications: publications,
 		destruction: destructionService{
-			Store: store, Transitions: transitions, Publications: publications,
+			Store: store, Transitions: transitions, Publications: publications, Media: deps.Media,
 		},
 		attachments: attachmentService{Store: store, Runtime: attacher, Observer: attachmentObserver, Cleaner: attachmentCleaner, Networks: nicManager, NetworkObserver: nicObserver, Transitions: transitions},
 	}
-}
-
-// SetMediaCleaner binds relationship-owned virtual-media cleanup to machine
-// destruction without changing the constructor used by lightweight services
-// and tests that do not provide BMC media capabilities.
-func (s *MachineService) SetMediaCleaner(cleaner MediaCleaner) {
-	s.destruction.Media = cleaner
-}
-
-// SetStartCheck installs a check before runtime and network preparation on every
-// launch path, including creation, explicit start, restart and recovery.
-func (s *MachineService) SetStartCheck(check func(context.Context, domain.Machine) error) {
-	s.transitions.BeforeStart = check
-	s.creation.lifecycle.BeforeStart = check
-	s.destruction.Transitions.BeforeStart = check
-	s.attachments.Transitions.BeforeStart = check
 }
 
 func (s MachineService) ReconcileNetworkAttachments(ctx context.Context, target string) (domain.Machine, error) {

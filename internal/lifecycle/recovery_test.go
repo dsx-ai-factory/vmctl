@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-package reconcile
+package lifecycle
 
 import (
 	"context"
@@ -80,7 +80,7 @@ func TestReconcileReturnsRuntimeObservationFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	cause := errors.New("process inspection failed")
-	reconciler := Reconciler{Store: store, Network: &recordingNetwork{}, Alive: func(domain.Machine) (bool, error) {
+	reconciler := machineRecovery{Store: store, Network: &recordingNetwork{}, Alive: func(domain.Machine) (bool, error) {
 		return false, cause
 	}}
 	if err := reconciler.Reconcile(t.Context()); !errors.Is(err, cause) {
@@ -112,7 +112,7 @@ func TestReconcileAdoptsUniqueLiveDiscoveredRuntime(t *testing.T) {
 		}},
 		discovered: []backend.RuntimeDiscovery{discovered},
 	}
-	if err := New(store, nil, observer).Reconcile(t.Context()); err != nil {
+	if err := newMachineRecovery(store, nil, observer).Reconcile(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	current, resolveErr := store.Resolve(t.Context(), machine.ID)
@@ -135,7 +135,7 @@ func TestReconcileRefusesDiscoveredRuntimeWithIncompleteIdentity(t *testing.T) {
 		QMPPath: "/runtime/machine/runtime-generation/qmp.sock",
 		PID:     4242,
 	}}
-	err := New(store, nil, discoveryObserver{discovered: []backend.RuntimeDiscovery{discovered}}).Reconcile(t.Context())
+	err := newMachineRecovery(store, nil, discoveryObserver{discovered: []backend.RuntimeDiscovery{discovered}}).Reconcile(t.Context())
 	want := "discovered machine runtime cannot be adopted safely\n" +
 		"  machine: node\n" +
 		"  runtime generation: runtime-generation\n" +
@@ -159,7 +159,7 @@ func TestReconcileDoesNotChooseBetweenMultipleDiscoveredRuntimes(t *testing.T) {
 		{Alive: true, Runtime: domain.Runtime{Generation: "first", PIDFile: "/runtime/first/qemu.pid", PID: 41}},
 		{Alive: true, Runtime: domain.Runtime{Generation: "second", PIDFile: "/runtime/second/qemu.pid", PID: 42}},
 	}
-	err := New(store, nil, discoveryObserver{discovered: discovered}).Reconcile(t.Context())
+	err := newMachineRecovery(store, nil, discoveryObserver{discovered: discovered}).Reconcile(t.Context())
 	want := "machine has an orphaned runtime\n" +
 		"  machine: node\n" +
 		"  saved state: stopped\n" +
@@ -180,7 +180,7 @@ func TestReconcileConfirmsStoppedMachineWhenDiscoveryFindsNothing(t *testing.T) 
 	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
 	}
-	if err := New(store, nil, discoveryObserver{}).Reconcile(t.Context()); err != nil {
+	if err := newMachineRecovery(store, nil, discoveryObserver{}).Reconcile(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -201,7 +201,7 @@ func TestReconcileStopsStaleMachinesAndCleansRuntime(t *testing.T) {
 		}
 	}
 	network := &recordingNetwork{}
-	reconciler := Reconciler{
+	reconciler := machineRecovery{
 		Store: store, Network: network,
 		Alive: func(machine domain.Machine) (bool, error) { return machine.ID == "alive", nil },
 	}
@@ -233,7 +233,7 @@ func TestReconcileMachineDoesNotInspectUnrelatedMachines(t *testing.T) {
 	}
 	network := &recordingNetwork{}
 	observed := []string{}
-	reconciler := Reconciler{
+	reconciler := machineRecovery{
 		Store: store, Network: network,
 		Alive: func(machine domain.Machine) (bool, error) {
 			observed = append(observed, machine.ID)
@@ -266,7 +266,7 @@ func TestReconcileBackfillsIdentityForLiveLegacyRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 	identity := domain.ProcessIdentity{PID: 4242, StartTime: 91, HostBootID: "host-boot"}
-	reconciler := New(store, &recordingNetwork{}, identityObserver{identity: identity, alive: true})
+	reconciler := newMachineRecovery(store, &recordingNetwork{}, identityObserver{identity: identity, alive: true})
 	if err := reconciler.Reconcile(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +304,7 @@ func TestReconcilePreventsRuntimeGenerationReplacementDuringObservation(t *testi
 	}
 	reconcileResult := make(chan error, 1)
 	go func() {
-		reconciler := New(firstStore, nil, qemubackend.NewWithClient(client))
+		reconciler := newMachineRecovery(firstStore, nil, qemubackend.NewWithClient(client))
 		reconcileResult <- reconciler.Reconcile(t.Context())
 	}()
 	select {
@@ -376,7 +376,7 @@ func TestReconcileSkipsLockedMachineAndContinuesCatalog(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
 	defer cancel()
-	if err := (&Reconciler{Store: store, Alive: func(domain.Machine) (bool, error) { return false, nil }}).Reconcile(ctx); err != nil {
+	if err := (&machineRecovery{Store: store, Alive: func(domain.Machine) (bool, error) { return false, nil }}).Reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}
 	lockedAfter, err := store.MachineByID(t.Context(), locked.ID)
@@ -401,7 +401,7 @@ func TestReconcileRejectsIncompleteLiveProcessIdentity(t *testing.T) {
 	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
 	}
-	reconciler := New(store, &recordingNetwork{}, identityObserver{
+	reconciler := newMachineRecovery(store, &recordingNetwork{}, identityObserver{
 		identity: domain.ProcessIdentity{PID: 4242}, alive: true,
 	})
 	err := reconciler.Reconcile(t.Context())
@@ -424,7 +424,7 @@ func TestReconcileReportsUnavailablePendingRuntimeCleaner(t *testing.T) {
 		t.Fatal(err)
 	}
 	identity := domain.ProcessIdentity{PID: 4242, StartTime: 91, HostBootID: "host-boot"}
-	err := New(store, &recordingNetwork{}, identityObserver{identity: identity, alive: true}).Reconcile(t.Context())
+	err := newMachineRecovery(store, &recordingNetwork{}, identityObserver{identity: identity, alive: true}).Reconcile(t.Context())
 	want := "pending machine runtime cannot be cleaned during reconciliation\n" +
 		"  machine: node\n" +
 		"  hint: retry with the QEMU runtime cleanup provider available"
@@ -447,7 +447,7 @@ func TestReconcilePreservesUnresolvedPendingRuntimeWhileLaunchIsPresent(t *testi
 		t.Fatal(err)
 	}
 	network := &recordingNetwork{}
-	if err := New(store, network, identityObserver{launchPresent: true}).Reconcile(t.Context()); err != nil {
+	if err := newMachineRecovery(store, network, identityObserver{launchPresent: true}).Reconcile(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	current, err := store.Resolve(t.Context(), machine.ID)
@@ -470,7 +470,7 @@ func TestReconcilePreservesUnresolvedPendingRuntimeAfterLaunchInspectionFailure(
 	}
 	cause := errors.New("process inventory unavailable")
 	network := &recordingNetwork{}
-	err := New(store, network, identityObserver{launchErr: cause}).Reconcile(t.Context())
+	err := newMachineRecovery(store, network, identityObserver{launchErr: cause}).Reconcile(t.Context())
 	want := "pending machine runtime launch could not be inspected during reconciliation\n" +
 		"  machine: node\n" +
 		"  system error: process inventory unavailable"
@@ -480,5 +480,64 @@ func TestReconcilePreservesUnresolvedPendingRuntimeAfterLaunchInspectionFailure(
 	current, resolveErr := store.Resolve(t.Context(), machine.ID)
 	if resolveErr != nil || current.Runtime == nil || len(network.released) != 0 {
 		t.Fatalf("unresolved pending machine/network after inspection failure = %#v/%#v, %v", current, network.released, resolveErr)
+	}
+}
+
+type observedRecoveryBackend struct {
+	backend.VM
+	observed []string
+}
+
+func (b *observedRecoveryBackend) Alive(_ context.Context, machine domain.Machine) (bool, error) {
+	b.observed = append(b.observed, machine.ID)
+	return false, nil
+}
+
+func TestMachineServiceRecoveryOwnsClaimsAndExactRuntimeCleanup(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	for _, id := range []string{"busy", "target"} {
+		if err := store.Add(t.Context(), domain.Machine{ID: id, Name: id, State: domain.MachineRunning,
+			Runtime: &domain.Runtime{Generation: id, Phase: domain.RuntimeRunning, PIDFile: "/runtime/" + id + "/qemu.pid",
+				NICs: []domain.RuntimeNIC{{AttachmentID: id + "-nic", Slot: 2, NetworkID: "network", Tap: id + "-tap"}}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	release, err := store.ClaimMachineOperation(t.Context(), "busy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := release(); err != nil {
+			t.Error(err)
+		}
+	}()
+	provider := &observedRecoveryBackend{}
+	network := &recordingNetwork{}
+	var machines Recovery = NewMachineService(store, nil, provider, network)
+	if err := machines.Recover(t.Context(), "busy"); err != nil {
+		t.Fatal(err)
+	}
+	if err := machines.Recover(t.Context(), "target"); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(provider.observed, []string{"target"}) || len(network.released) != 1 {
+		t.Fatalf("observed = %v, released = %#v", provider.observed, network.released)
+	}
+	nic := network.released[0].NICs[0]
+	if nic.AttachmentID != "target-nic" || nic.Slot != 2 {
+		t.Fatalf("cleanup lost the exact NIC identity: %#v", nic)
+	}
+	target, err := store.Resolve(t.Context(), "target")
+	if err != nil || target.State != domain.MachineStopped || target.Runtime != nil {
+		t.Fatalf("target after recovery = %#v, %v", target, err)
+	}
+	busy, err := store.Resolve(t.Context(), "busy")
+	if err != nil || busy.State != domain.MachineRunning || busy.Runtime == nil {
+		t.Fatalf("busy machine changed = %#v, %v", busy, err)
 	}
 }
