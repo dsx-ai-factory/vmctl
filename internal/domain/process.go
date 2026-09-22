@@ -14,3 +14,14 @@ type ProcessIdentity struct {
 func (i ProcessIdentity) Complete() bool {
 	return i.PID > 0 && i.StartTime > 0 && i.HostBootID != ""
 }
+
+// RuntimeSnapshot identifies one observed runtime for conditional recovery writes.
+// It carries domain identity rather than a database or provider handle.
+type RuntimeSnapshot struct {
+	Generation       string
+	Phase            RuntimePhase
+	PIDFile          string
+	PID              int
+	ProcessStartTime uint64
+	HostBootID       string
+}

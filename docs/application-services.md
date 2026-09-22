@@ -161,3 +161,31 @@ Changes at this boundary must preserve:
 Adding an application capability does not authorize a CLI compatibility,
 stack YAML schema, or persistent-state change. Those contracts retain their
 own approval and migration requirements.
+
+## Shared machine lifecycle
+
+`internal/lifecycle.MachineService` is the owner of machine transition and
+runtime-recovery policy. CLI and stack application services, the scoped BMC
+executor, and authorized device requests all use that service. Background
+reconciliation schedules work; it calls `Recover` for one canonical machine ID
+or `RecoverAll` for a directory instead of manipulating QEMU, networking, or
+machine runtime records itself. Network-anchor reconciliation remains owned by
+the network recovery path.
+
+Recovery is distinct from replaying a start or restart request. The machine
+service selects completion, cleanup, or an uncertain outcome from durable
+intent and exact runtime identity. It preserves active operation claims,
+foreground force-request priority, and one-shot media boot review semantics.
+Unexpected process exits do not imply permission to restart a guest.
+
+Foreground and background composition use the same machine-resource factory.
+`MachineDependencies` supplies launch checks and media cleanup at construction;
+these policies are shared by every internal transition implementation and are
+not patched into individual launch paths after construction.
+
+The BMC broker retains transport authentication, operation admission,
+coalescing, and worker scheduling. Its scoped executor delegates restart
+reservation, recovery of accepted restart intent, and terminal failure cleanup
+to the machine lifecycle service. Device authority is still rechecked under the
+machine claim. These boundaries do not change CLI output, stack YAML, persistent
+schema, or the lifetime of successfully detached runtimes.

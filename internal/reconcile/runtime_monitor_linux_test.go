@@ -14,7 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/backend"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/lifecycle"
 	runtimeprocess "github.com/nvidia-dev/vmctl/internal/reconcile/process"
 	"github.com/nvidia-dev/vmctl/internal/state"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
@@ -224,17 +226,8 @@ func TestRuntimeExitMonitorReconcilesKilledRuntimeWithoutForegroundRequest(t *te
 	network := &runtimeExitRecoveryNetwork{released: make(chan domain.NetworkAttachment, 1)}
 	inspector := runtimeprocess.Live()
 	background := NewBackgroundService(func(string, vmdconfig.VMDConfig) (StartupRuntime, error) {
-		reconciler := Reconciler{
-			Store: store, Network: network,
-			Alive: func(machine domain.Machine) (bool, error) {
-				expected := runtimeprocess.Identity{
-					PID: machine.Runtime.PID, StartTime: machine.Runtime.ProcessStartTime, HostBootID: machine.Runtime.HostBootID,
-				}
-				matched, _, matchErr := inspector.Match(expected)
-				return matched, matchErr
-			},
-		}
-		return StartupRuntime{Reconcile: reconciler.Reconcile, ReconcileMachine: reconciler.ReconcileMachine}, nil
+		machines := lifecycle.NewMachineService(store, nil, exitRecoveryRuntime{inspect: inspector}, network)
+		return StartupRuntime{Reconcile: machines.RecoverAll, ReconcileMachine: machines.Recover}, nil
 	})
 	registered := make(chan struct{}, 1)
 	monitor := NewRuntimeExitMonitor(testStoreOpener(store), background.Request, nil)
@@ -355,4 +348,15 @@ func assertSignaledProcessExit(t *testing.T, command *exec.Cmd, signal syscall.S
 	if !ok || !status.Signaled() || status.Signal() != signal {
 		t.Fatalf("runtime helper status = %#v, want signal %s", exitErr.Sys(), signal)
 	}
+}
+
+// The monitor only schedules; the machine service owns runtime cleanup.
+type exitRecoveryRuntime struct {
+	backend.VM
+	inspect runtimeprocess.Inspector
+}
+
+func (r exitRecoveryRuntime) Alive(_ context.Context, machine domain.Machine) (bool, error) {
+	matched, _, err := r.inspect.Match(runtimeprocess.Identity{PID: machine.Runtime.PID, StartTime: machine.Runtime.ProcessStartTime, HostBootID: machine.Runtime.HostBootID})
+	return matched, err
 }

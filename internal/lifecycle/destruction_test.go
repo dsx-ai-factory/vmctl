@@ -49,8 +49,7 @@ func TestMachineDestructionRemovesOwnedVirtualMedia(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service := NewMachineService(store, nil, &fakeBackend{}, nil)
-	service.SetMediaCleaner(mediaService)
+	service := NewMachineServiceWithDependencies(MachineDependencies{Store: store, Backend: &fakeBackend{}, Media: mediaService})
 	if _, err := service.Destroy(t.Context(), DestructionRequest{Target: bmc.ID}); err != nil {
 		t.Fatal(err)
 	}

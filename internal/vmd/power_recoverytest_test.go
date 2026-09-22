@@ -241,6 +241,7 @@ func (r *powerTimeoutRuntime) completeLaunch() {
 }
 
 type lifecyclePowerExecutor struct {
+	storedPowerLifecycle
 	store   *state.Store
 	service lifecycle.MachineService
 }
@@ -297,12 +298,7 @@ func TestPowerBrokerAcknowledgesCommittedRestartBeforeBackgroundReconciliationCo
 				store: store, service: lifecycle.NewMachineService(store, nil, runtime, nil, config),
 			}
 			background := reconcile.NewBackgroundService(func(string, vmdconfig.VMDConfig) (reconcile.StartupRuntime, error) {
-				reconciler := reconcile.New(store, nil, runtime)
-				reconciler.Restart = func(ctx context.Context, target string) error {
-					_, err := executor.service.ReconcileRestart(ctx, target)
-					return err
-				}
-				return reconcile.StartupRuntime{ReconcileMachine: reconciler.ReconcileMachine}, nil
+				return reconcile.StartupRuntime{ReconcileMachine: executor.service.Recover}, nil
 			})
 			backgroundCtx, cancelBackground := context.WithCancel(t.Context())
 			backgroundDone := make(chan error, 1)

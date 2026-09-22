@@ -91,23 +91,17 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			return Runtime{}, errors.Join(err, closeStore())
 		}
 		deviceService.Packages = devicePackages
-		resourceService := lifecycle.NewMachineService(store, dependencies.Disk, dependencies.Backend, networkManager, config)
-		if dependencies.QEMUVersion != nil {
-			resourceService.SetStartCheck(deviceStartCheck(deviceService, dependencies.QEMUVersion, scope.Emit))
-		}
-		recoverRestart := func(ctx context.Context, target string) error {
-			_, err := resourceService.ReconcileRestart(ctx, target)
-			return err
+		mediaResourceService := vmmedia.NewService(store)
+		resourceService := newMachineResources(store, dependencies.Disk, dependencies.Backend, networkManager, config, deviceService, dependencies.QEMUVersion, mediaResourceService, scope.Emit)
+		var recovery lifecycle.Recovery = resourceService
+		if dependencies.Recovery != nil {
+			recovery = dependencies.Recovery(resourceService)
 		}
 		var reconcile ReconcileRuntime
-		if dependencies.Reconciler != nil {
-			reconcile = dependencies.Reconciler(store, networkManager, recoverRestart)
-		}
 		var reconcileMachine func(context.Context, string) error
-		if dependencies.ReconcileMachine != nil {
-			reconcileMachine = func(ctx context.Context, target string) error {
-				return dependencies.ReconcileMachine(ctx, scope, target)
-			}
+		if recovery != nil {
+			reconcile = recovery.RecoverAll
+			reconcileMachine = recovery.Recover
 		}
 		var requestReconcile func()
 		if scope.DaemonRequest && dependencies.RequestReconcile != nil {
@@ -132,8 +126,6 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		registryTransfer := ociregistry.NewTransferService(store.Dir(), imageResourceService, config)
 		networkResourceService := network.NewNetworkService(store, networkManager)
 		volumeResourceService := vmvolume.NewService(store)
-		mediaResourceService := vmmedia.NewService(store)
-		resourceService.SetMediaCleaner(mediaResourceService)
 		networkExportService := network.NewExportService(store, networkRuntime.Exports)
 		networkLinkService := network.NewLinkService(store, networkRuntime.Links, networkExportService)
 		networkObservationService := network.NewObservationService(store, networkRuntime.Exports, reconcileRuntimeAdapter{reconcile: reconcile}, config)
@@ -317,7 +309,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			AllowReadinessWithoutProbe: dependencies.AllowReadinessWithoutProbe,
 			ManagedSSHPublicKey:        resolveManagedSSHPublicKey,
 		})
-		return Runtime{ensureDeviceOn: resourceService.EnsureDeviceOn, StateDir: store.Dir(), VMDConfig: config, Machines: machines, Images: images, System: system, Networks: networks, Volumes: volumes, Devices: deviceService, DevicePackages: devicePackages, Pairing: pairs, Stacks: stacks, Host: hostService, Daemon: daemonService, Completion: completion, Vsock: vsockService, Close: closeStore}, nil
+		return Runtime{machinePower: resourceService, ensureDeviceOn: resourceService.EnsureDeviceOn, StateDir: store.Dir(), VMDConfig: config, Machines: machines, Images: images, System: system, Networks: networks, Volumes: volumes, Devices: deviceService, DevicePackages: devicePackages, Pairing: pairs, Stacks: stacks, Host: hostService, Daemon: daemonService, Completion: completion, Vsock: vsockService, Close: closeStore}, nil
 	}
 }
 
