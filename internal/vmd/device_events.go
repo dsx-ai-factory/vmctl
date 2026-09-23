@@ -5,11 +5,11 @@ package vmd
 
 import (
 	"context"
+	"path/filepath"
 	"sync"
 
 	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/invocation"
 	"github.com/nvidia-dev/vmctl/internal/state"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 	"github.com/nvidia-dev/vmctl/pkg/device"
@@ -62,8 +62,23 @@ func (s *deviceServices) close() {
 // ObserveDeviceHost connects QMP before a new VM's CPUs run. This hook is owned
 // by vmd; neither the device model nor a discovery loop observes VM processes.
 func (s *Server) ObserveDeviceHost(ctx context.Context, request toolqemu.StartRequest, runtime toolqemu.Runtime) error {
-	directory, ok := invocation.Directory(ctx)
-	if !ok {
+	// Use the same catalog identity sent to native attachments. Invocation
+	// directories are CLI working directories, not the selected state catalog;
+	// background starts may have no invocation at all.
+	var directory string
+	for _, attachment := range request.Devices {
+		if attachment.Daemon == nil {
+			continue
+		}
+		if !filepath.IsAbs(attachment.Daemon.Directory) {
+			return deviceFailure("device host has no state directory", nil)
+		}
+		if directory != "" && directory != attachment.Daemon.Directory {
+			return deviceFailure("device host attachments have different state directories", nil)
+		}
+		directory = attachment.Daemon.Directory
+	}
+	if directory == "" {
 		return deviceFailure("device host has no state directory", nil)
 	}
 	_, err := s.devices.watch(ctx, directory, request.ID, runtime.Generation, runtime.QMPPath)
