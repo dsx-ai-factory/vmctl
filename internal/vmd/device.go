@@ -272,15 +272,11 @@ func (s *Server) ensureDeviceOn(ctx context.Context, scope deviceScope, port str
 	if expected.MachineID == "" || target.BindingID != expected.BindingID || target.MachineID != expected.MachineID {
 		return devicePermission("device chip attachment identity changed")
 	}
-	// Keep source removal serialized with a queued start. The executor claims
-	// the target; claiming it here too would deadlock for a self-bound handle.
-	if scope.source.MachineID != target.MachineID {
-		releaseSource, err := store.ClaimMachineOperation(ctx, scope.source.MachineID)
-		if err != nil {
-			return err
-		}
-		defer func() { returnErr = errors.Join(returnErr, releaseSource()) }()
-	}
+	// The source machine may be the machine whose lifecycle event invoked this
+	// request. Its restart/stop operation already owns that machine claim, so
+	// acquiring it here would deadlock the lifecycle callback against its caller.
+	// Lifecycle authority is durable and the executor claims the target before
+	// starting it; those checks serialize source removal with the queued start.
 	return s.devices.executor.EnsureDeviceOn(ctx, scope.attachment.Directory, target.MachineID, func(ctx context.Context) error {
 		if err := scope.authorizeSource(ctx, store); err != nil {
 			return err
