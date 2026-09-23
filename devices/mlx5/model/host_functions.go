@@ -23,6 +23,7 @@ type hostFunctions struct {
 	hello       bool
 	total       uint16
 	count       uint16
+	reported    uint16
 	desired     uint16
 	barrier     bool
 	ports       [MaxVFs + 1]*Model
@@ -132,14 +133,17 @@ func (m *Model) setHostFunctionCount(count uint16) error {
 		return nil
 	}
 	next := count
-	// Linux's native event handler requires 0 -> N or N -> 0, including when
-	// a reset/reconnect coalesces an intervening disable and re-enable.
 	if h.count != 0 && h.count != count {
-		next = 0
-		h.barrier = true
 		for function := uint16(1); function <= h.count; function++ {
 			m.discardHostFunction(function)
 		}
+	}
+	// Preserve Linux's 0 -> N / N -> 0 lifecycle for a set it has queried.
+	// Before first discovery, coalesced events must expose the latest set:
+	// the driver may not yet have registered its function-change handler.
+	if h.reported != 0 && h.reported != count {
+		next = 0
+		h.barrier = true
 	}
 	if h.count == next {
 		return nil
@@ -173,6 +177,7 @@ func (m *Model) queryHostFunctions(in, out []byte) error {
 		return nil
 	}
 	h := m.hostFunctions
+	h.reported = h.count
 	binary.BigEndian.PutUint16(out[18:], h.count)
 	binary.BigEndian.PutUint16(out[20:], h.total)
 	if !h.gate {

@@ -174,6 +174,7 @@ func (m *Model) Reset() {
 	if h := m.hostFunctions; h != nil {
 		h.hello, h.dirty = true, true
 		h.count, h.desired = 0, 0
+		h.reported = 0
 		h.barrier = false
 		h.pending = nil
 	}

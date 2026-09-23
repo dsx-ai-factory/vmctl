@@ -202,6 +202,12 @@ func TestHostTopologyBackpressureAuthenticationAndReconnect(t *testing.T) {
 }
 func TestHostVFCountChangeRetainsZeroBarrier(t *testing.T) {
 	_, dpu, _, _ := hostFunctionPair(t)
+	if err := dpu.setHostFunctionCount(6); err != nil {
+		t.Fatal(err)
+	}
+	if n := hostVFCount(t, dpu); n != 6 {
+		t.Fatalf("initial observed count: %d", n)
+	}
 	for _, n := range []uint16{6, 0, 4, 4} {
 		if err := dpu.setHostFunctionCount(n); err != nil {
 			t.Fatal(err)
@@ -212,6 +218,21 @@ func TestHostVFCountChangeRetainsZeroBarrier(t *testing.T) {
 	}
 	if n := hostVFCount(t, dpu); n != 4 {
 		t.Fatalf("replacement count: %d", n)
+	}
+}
+
+func TestInitialHostFunctionQueryUsesLatestTopology(t *testing.T) {
+	_, dpu, _, _ := hostFunctionPair(t)
+	// Host firmware probes and resets can run before the DPU enters
+	// switchdev. Its first discovery must return the currently attached set,
+	// rather than a teardown barrier for VFs it never observed.
+	for _, n := range []uint16{2, 0, 1, 0, 2, 0, 16, 0, 16} {
+		if err := dpu.setHostFunctionCount(n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := hostVFCount(t, dpu); n != 16 {
+		t.Fatalf("initial discovery returned stale topology: %d", n)
 	}
 }
 

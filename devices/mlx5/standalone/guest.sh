@@ -41,6 +41,9 @@ native_port() {
         fi
         [[ ${#matches[@]} == 0 && $SECONDS -lt $deadline ]] || {
             printf 'Expected one native %s representor; found %s.\n' "$port" "${#matches[@]}" >&2
+            if ! devlink port show >&2; then echo 'Could not inspect devlink ports.' >&2; fi
+            if ! ip -details link show >&2; then echo 'Could not inspect interfaces.' >&2; fi
+            if ! dmesg | tail -n 120 >&2; then echo 'Could not inspect kernel log.' >&2; fi
             return 1
         }
         sleep 1
