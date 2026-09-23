@@ -29,7 +29,6 @@ stop_observer() {
 trap stop_observer EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-nico_timed_stage sf-budget "$example_dir/configure-dpf-topology.sh"
 nico_timed_stage enrollment "$example_dir/enroll.sh"
 nico_timed_stage dpu-provisioning "$example_dir/provision-dpf.sh"
 nico_timed_stage dpf-services-ready "$example_dir/verify-dpf.sh"

@@ -19,9 +19,9 @@ Prepare these before starting a case, never as assistance during the run:
   with the hardware shims/units. Runtime changes are lost on reprovisioning.
 - Publish/select the shared [HBN chart](../src/hbn-chart/README.md) and
   [hardware-consumer chart](../src/dpu-hardware-chart/README.md).
-- The pinned upstream suite expects two host PFs. The mlx5 device currently
-  exposes one; this suite's full hardware contract is not supported. The old
-  veth/VLAN VF fixture has been removed.
+- Configure host VF3 units for both PFs under `/etc/nico-local/vfs/`, using
+  the actual host–DPU wire. [vf-flavor.jq](vf-flavor.jq) adds matching DPU
+  configuration to a new input DPUFlavor; existing flavors are immutable.
 - Ensure both workers can pull or already cache the unchanged ARM64
   `mirror.gcr.io/nicolaka/netshoot:v0.13`. The cases hardcode this reference;
   `NETUTILS_IMAGE` does not override it.
@@ -91,8 +91,13 @@ HBN Ready, and BMC neighbor-cache misses; readiness alone is insufficient.
 
 ## Hardware-level checks
 
-Use the [mlx5 device test](../tests/mlx5-device/README.md) to check real PF/VF
-DMA, independent OVS intercepts and backend recovery in a disposable pair.
-It does not claim the upstream suite's two-PF or throughput requirements.
+The OS-owned `host-link`/`vf-link` shims separate PF/VF reception over the
+shared wire; the [OVSDB adapter](../src/ovsdb-proxy/README.md) handles SFC's VF
+port creation. Do not substitute precreated ports, tenant routes or repair loops.
+
+Use [VF guest checks](../tests/vf-link/guest.sh) for packet/channel/MTU checks,
+[userspace OVS checks](../tests/vf-link/userspace-ovs.sh) for PF/VF leakage, and
+[cross-VM checks](../tests/vf-link/cross-vm.sh) for both PFs on both host/DPU pairs.
+These mutate test endpoints and belong between upstream runs.
 Local regressions: `tests/native-hbn/test.sh` and `tests/hbn-upstream/test.sh`,
 relative to this example. Hardware checks are not upstream-suite passes.

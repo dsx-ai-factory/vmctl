@@ -101,18 +101,11 @@ class ChartTests(unittest.TestCase):
                 self.assertEqual([c["name"] for c in spec["initContainers"]],
                                  ["hbn-init", "nico-local-hbn-supervisor", "hbn-sidecar"])
                 self.assertEqual(spec["initContainers"][1]["image"], main["image"])
-                self.assertNotIn("securityContext", spec["initContainers"][1])
                 self.assertIn("sh /configuration/configure-uplink-mtu.sh 9216",
-                              spec["initContainers"][0]["args"][0])
-                self.assertIn("mount -o rw,remount /sys &&\n",
-                              spec["initContainers"][0]["args"][0])
-                hardware_mount = next(m for m in spec["initContainers"][0]["volumeMounts"]
-                                      if m["mountPath"] == "/configuration")
-                self.assertEqual(hardware_mount, {"name": "nico-local-hbn-supervisor-script",
-                                                 "mountPath": "/configuration", "readOnly": True})
+                              spec["initContainers"][1]["command"][2])
                 for container in (main, spec["initContainers"][0]):
                     mounts = {m["name"]: m for m in container["volumeMounts"]}
-                    for name in ("nico-platform-detect",):
+                    for name in ("nico-hbn-ip", "nico-platform-detect", "nico-sf-inventory"):
                         self.assertTrue(mounts[name]["readOnly"])
                         self.assertNotIn("subPath", mounts[name])
                 self.assertIn("/run/nvue/nvue.sock", main["readinessProbe"]["exec"]["command"])
@@ -120,14 +113,6 @@ class ChartTests(unittest.TestCase):
                                  (CHART / "files/configure-supervisor.sh").read_text())
                 self.assertEqual(objects["doca-hbn-hardware"]["data"]["configure-uplink-mtu.sh"],
                                  (CHART / "files/configure-uplink-mtu.sh").read_text())
-                rotation = objects["doca-hbn-hardware"]["data"]["nvued-logrotate.conf"]
-                self.assertEqual(rotation, (CHART / "files/nvued-logrotate.conf").read_text())
-                self.assertEqual(rotation.count("pkill -HUP -x rsyslogd"), 2)
-                rotation_mount = next(m for m in main["volumeMounts"]
-                                      if m["mountPath"] == "/etc/logrotate.d/nvued")
-                self.assertEqual(rotation_mount, {"name": "nico-local-hbn-supervisor-script",
-                                                 "mountPath": "/etc/logrotate.d/nvued",
-                                                 "subPath": "nvued-logrotate.conf", "readOnly": True})
                 run("jq", "-e", "-f", str(EXAMPLE / "dpu/hbn-hardware-ready.jq"), input=json.dumps(ds))
                 for field in ("hostPID", "shareProcessNamespace"):
                     unsafe = copy.deepcopy(ds)
@@ -153,9 +138,6 @@ class ChartTests(unittest.TestCase):
                 spec["volumes"] = [v for v in spec["volumes"] if not v["name"].startswith("nico-")]
                 for c in [main, spec["initContainers"][0]]:
                     c["volumeMounts"] = [m for m in c["volumeMounts"] if not m["name"].startswith("nico-")]
-                spec["initContainers"][0]["args"][0] = spec["initContainers"][0]["args"][0].replace(
-                    "sh /configuration/configure-uplink-mtu.sh 9216\n", "").replace(
-                    "mount -o rw,remount /sys &&\n", "mount -o rw,remount /sys\n")
                 self.assertEqual(objects, native)
                 # Optional exact comparison to the pinned original archive.
                 if upstream := os.environ.get("HBN_UPSTREAM_CHART"):

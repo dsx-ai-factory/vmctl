@@ -12,6 +12,4 @@ data:
     {{- .Files.Get "files/configure-supervisor.sh" | nindent 4 }}
   configure-uplink-mtu.sh: |
     {{- .Files.Get "files/configure-uplink-mtu.sh" | nindent 4 }}
-  nvued-logrotate.conf: |
-    {{- .Files.Get "files/nvued-logrotate.conf" | nindent 4 }}
 {{- end }}

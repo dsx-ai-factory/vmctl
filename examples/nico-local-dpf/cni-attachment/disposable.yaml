@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+version: "0.1"
+name: CNI_DISPOSABLE_NAME
+networks:
+  CNI_DISPOSABLE_NAME:
+    mtu: 9000
+vms:
+  CNI_DISPOSABLE_NAME:
+    image: library/ubuntu-26.04-arm64:latest
+    firmware: /usr/share/AAVMF/AAVMF_CODE.fd
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    cpus: 4
+    memory_mib: 8192
+    nics:
+      - network: CNI_DISPOSABLE_NAME
+    allow_egress: true
+    wait_ready: true
+    ready_timeout: 5m

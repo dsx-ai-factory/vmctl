@@ -13,10 +13,10 @@ name = "00-vm-nico-host.network"
 config = configparser.ConfigParser()
 with (directory / name).open() as stream:
     config.read_file(stream)
-assert config["Match"]["Name"] == "mlx5h* mlx5d*"
+assert config["Match"]["Name"] == "host0"
 for key in ("DHCP", "LinkLocalAddressing", "IPv6AcceptRA"):
     assert config["Network"][key] == "no", key
-assert config["Link"]["MTUBytes"] == "1500"
+assert config["Link"]["MTUBytes"] == "9000"
 assert config["Link"]["RequiredForOnline"] == "no"
 assert name < "10-netplan-runtime.network"
 recipe = (directory / "Image.pkr.hcl").read_text()
@@ -26,11 +26,11 @@ pf_name = "00-vm-nico-pf.network"
 pf = configparser.ConfigParser()
 with (directory / pf_name).open() as stream:
     pf.read_file(stream)
-assert pf["Match"]["Name"].split() == ["br-vpc", "br-vf*"]
+assert pf["Match"]["Name"].split() == ["hostpf0", "pfl0"]
 for key in ("DHCP", "LinkLocalAddressing", "IPv6AcceptRA"):
     assert pf["Network"][key] == "no", key
 assert "MTUBytes" not in pf["Link"]  # the hardware shim owns frame capacity
 assert f'source      = "{pf_name}"' in recipe
 assert f'sudo install -m 0644 /tmp/{pf_name} /etc/systemd/network/{pf_name}' in recipe
 PY
-echo 'DPU device TAPs has no DHCP client or L3 address; native service pods own tenant networking.'
+echo 'DPU host-facing wire has no DHCP client or L3 address; native service pods own tenant networking.'

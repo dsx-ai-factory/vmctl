@@ -33,7 +33,8 @@ sriovdpConfig:
             "deviceType": "auxNetDevice",
             "selectors": [{
                 "vendors": ["15b3"],
-                "isRdma": false,
+                "pfNames": ["p0#1-100"],
+                "isRdma": true,
                 "auxTypes": ["sf"],
                 "needVhostNet": true
             }]
@@ -56,7 +57,7 @@ sriovdpConfig:
             "selectors": [{
                 "vendors": ["15b3"],
                 "pfNames": ["p0", "p1"],
-                "isRdma": false,
+                "isRdma": true,
                 "needVhostNet": true
             }]
         }]

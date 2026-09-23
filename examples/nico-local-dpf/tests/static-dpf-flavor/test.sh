@@ -30,7 +30,7 @@ jq -n '{
     },
     spec:{
       dpuMode:"zero-trust",
-      nvconfig:[{device:"*", parameters:["HIDE_PORT2_PF=True","PF_TOTAL_SF=63","NUM_OF_VFS=16"]}],
+      nvconfig:[{device:"*", parameters:["HIDE_PORT2_PF=True"]}],
       grub:{kernelParameters:["earlycon=pl011,0x13010000"]},
       ovs:{rawConfigScript:"upstream hardware OVS configuration"}
     },
@@ -155,7 +155,6 @@ NICO_LOCAL_KUBECONFIG=$work_dir/kubeconfig \
 jq -e '
   .items[0].metadata.name == "carbide-dpu-flavor-test" and
   .items[0].spec.grub.kernelParameters == [] and
-  .items[0].spec.nvconfig[0].parameters == ["HIDE_PORT2_PF=True","PF_TOTAL_SF=63","NUM_OF_VFS=16"] and
   (.items[0].spec.ovs.rawConfigScript | contains("datapath_type=system") | not) and
   (.items[0].spec.ovs.rawConfigScript | contains("set bridge br-sfc datapath_type=netdev")) and
   (.items[0].spec.ovs.rawConfigScript | contains("set bridge br-hbn datapath_type=netdev")) and
@@ -171,18 +170,6 @@ NICO_LOCAL_KUBECTL_BIN=$work_dir/kubectl \
 NICO_LOCAL_KUBECONFIG=$work_dir/kubeconfig \
   bash "$configure" >/dev/null
 [[ $(wc -l <"$work_dir/operations") -eq 1 ]]
-
-# Preserve the NICo-owned capacity even when it differs from this example's
-# current device profile. Hardware adaptation must never rewrite that policy.
-jq '(.items[0].spec.nvconfig[0].parameters[] | select(. == "PF_TOTAL_SF=63")) = "PF_TOTAL_SF=97"' \
-  "$work_dir/flavors.json" >"$work_dir/sf-policy.json"
-FAKE_DPUS='{"items":[{"spec":{"dpuFlavor":"carbide-dpu-flavor-test"}}]}' \
-  FAKE_FLAVORS=$work_dir/sf-policy.json FAKE_OPERATIONS=$work_dir/sf-operations \
-  NICO_LOCAL_KUBECTL_BIN=$work_dir/kubectl NICO_LOCAL_KUBECONFIG=$work_dir/kubeconfig \
-  bash "$configure" >/dev/null
-jq -e '.items[0].spec.nvconfig[0].parameters | index("PF_TOTAL_SF=97") != null' \
-  "$work_dir/sf-policy.json" >/dev/null
-[[ ! -e "$work_dir/sf-operations" ]]
 
 # Execute the actual physical-port adapter, with command boundaries recorded.
 ovs_script=$(jq -r '.items[0].spec.ovs.rawConfigScript' "$work_dir/flavors.json")

@@ -20,7 +20,7 @@ VM_BIN=${VM_BIN:-$(command -v vm || true)}
 
 VM_BIN="$VM_BIN" "$example_dir/get-token.sh" |
   NICO_REST_TOKEN_FILE=- \
-  NICO_REST_URL=${NICO_LOCAL_REST_API:-http://127.0.0.1:18388/v2/org/ncx/nico} \
+  NICO_REST_URL=http://127.0.0.1:18388/v2/org/ncx/nico \
   NICO_LOCAL_EXPECTED_MACHINE_DPF=true \
   NICO_LOCAL_EXPECTED_MACHINE_COUNT="$NICO_LOCAL_HOST_COUNT" \
   NICO_LOCAL_EXPECTED_MACHINE_PREFIX=nico-local-dpf \

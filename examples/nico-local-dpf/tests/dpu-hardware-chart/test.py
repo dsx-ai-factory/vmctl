@@ -53,21 +53,19 @@ class HardwareChartTests(unittest.TestCase):
                     self.assertEqual(len(pod["containers"]), 1)
                     self.assertNotIn("initContainers", pod)
                     self.assertTrue(pod["hostNetwork"])
+                    native_mount = {"name": "nico-native-ovs", "mountPath": "/run/nico-native-ovs", "readOnly": True}
+                    native_volume = {"name": "nico-native-ovs", "hostPath": {
+                        "path": "/var/run/openvswitch", "type": "Directory"}}
+                    self.assertIn(native_mount, pod["containers"][0]["volumeMounts"])
+                    self.assertIn(native_volume, pod["volumes"])
+                    pod["containers"][0]["volumeMounts"].remove(native_mount)
+                    pod["volumes"].remove(native_volume)
                     ovs, = [v for v in pod["volumes"] if v["name"] == "ovs"]
-                    self.assertEqual(ovs["hostPath"], {"path": "/var/run/openvswitch"})
+                    self.assertEqual(ovs["hostPath"], {"path": "/run/nico-local-ovs", "type": "Directory"})
+                    ovs["hostPath"] = {"path": "/var/run/openvswitch"}
                 self.assertEqual(rendered, baseline)
                 if original := os.environ.get("DPF_UPSTREAM_CHART"):
                     self.assertEqual(render(values, original), baseline)
-
-    def test_native_sf_resource_uses_ethernet_and_dynamic_pf_names(self):
-        objects = render({"sriov-device-plugin": {"enabled": True}})
-        config = objects["ConfigMap/sriovdp-config"]["data"]["config.json"]
-        sf = next(r for r in json.loads(config)["resourceList"] if r["resourceName"] == "bf_sf")
-        self.assertEqual(sf["deviceType"], "auxNetDevice")
-        self.assertEqual(sf["selectors"][0]["auxTypes"], ["sf"])
-        self.assertEqual(sf["selectors"][0]["vendors"], ["15b3"])
-        self.assertFalse(sf["selectors"][0]["isRdma"])
-        self.assertNotIn("pfNames", sf["selectors"][0])
 
     def test_disabled_by_default_and_package_matches_source(self):
         self.assertEqual(render({}), {})

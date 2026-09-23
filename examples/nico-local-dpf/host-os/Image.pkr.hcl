@@ -28,8 +28,7 @@ variable "nico_host_arch" {
 variable "nico_local_tenant_bgp_binary" {
   type = string
 }
-
-variable "nico_local_mft_package" { type = string }
+variable "nico_local_vf_link_binary" { type = string }
 
 variable "vm_ssh_authorized_key" {
   type      = string
@@ -107,12 +106,12 @@ build {
     destination = "/tmp/nico-local-tenant-bgp"
   }
   provisioner "file" {
-    source      = var.nico_local_mft_package
-    destination = "/tmp/nico-local-mft.deb"
+    source      = var.nico_local_vf_link_binary
+    destination = "/tmp/nico-local-vf-link"
   }
   provisioner "file" {
-    source      = "../../../devices/mlx5/standalone/mft-install.sh"
-    destination = "/tmp/nico-local-install-mft"
+    source      = "../dpu/nico-local-vf-link@.service"
+    destination = "/tmp/nico-local-vf-link@.service"
   }
   provisioner "shell" {
     inline = [
@@ -123,12 +122,12 @@ build {
       "sudo install -m 0644 /tmp/91-nico-local-fmds.cfg /etc/cloud/cloud.cfg.d/91-nico-local-fmds.cfg",
       "sudo install -m 0644 /tmp/05-nico-local-admin.network /etc/systemd/network/05-nico-local-admin.network",
       "sudo install -m 0755 /tmp/nico-local-tenant-bgp /usr/local/libexec/nico-local-tenant-bgp",
+      "sudo install -m 0755 /tmp/nico-local-vf-link /usr/local/libexec/nico-local-vf-link",
+      "sudo install -m 0644 /tmp/nico-local-vf-link@.service /etc/systemd/system/nico-local-vf-link@.service",
       "sudo install -m 0644 /tmp/nico-local-tenant-bgp.service /etc/systemd/system/nico-local-tenant-bgp.service",
       "sudo sed -i 's/^bgpd=no/bgpd=yes/' /etc/frr/daemons",
       "sudo systemctl daemon-reload",
       "sudo systemctl enable frr.service nico-local-tenant-bgp.service",
-      "sudo rm -f /usr/local/sbin/mlxconfig /usr/local/sbin/mlxprivhost /usr/local/sbin/mlxfwreset",
-      "sudo bash /tmp/nico-local-install-mft /tmp/nico-local-mft.deb",
       "sudo cloud-init clean --logs",
       "sudo rm -f /var/lib/dbus/machine-id",
       "sudo truncate -s 0 /etc/machine-id"

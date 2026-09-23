@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-# DPF intercept bridges carry device traffic; never run
+# Internal PF receive queue. host-link owns MTU/frame headroom; never run
 # DHCP or link-local L3 here. Native service pods own tenant networking.
 [Match]
-Name=br-vpc br-vf*
+Name=hostpf0 pfl0
 
 [Network]
 DHCP=no

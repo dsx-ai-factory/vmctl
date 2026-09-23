@@ -116,6 +116,54 @@ func TestInvokePreservesEnvironmentAndExit(t *testing.T) {
 	}
 }
 
+func TestDeviceRecognition(t *testing.T) {
+	root := t.TempDir()
+	sys := filepath.Join(root, "sys")
+	model := filepath.Join(root, "model")
+	bus := filepath.Join(model, "auxiliary", "devices")
+	if err := os.MkdirAll(filepath.Join(bus, "mlx5_core.sf.26"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(sys, "bus", "auxiliary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(bus, filepath.Join(sys, "bus", "auxiliary", "devices")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bus, "mlx5_core.sf.26", "sfnum"), []byte("26\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		id, kind string
+		want     bool
+	}{
+		{"mlx5_core.sf.26", "veth", true}, {"mlx5_core.sf.26", "dummy", false},
+		{"mlx5_core.sf.27", "veth", false}, {"0000:03:00.0", "veth", false},
+		{"mlx5_core.sf.../26", "veth", false}, {"mlx5_core.sf.026", "veth", false},
+	} {
+		t.Run(tc.id+tc.kind, func(t *testing.T) {
+			got, err := modeledDevice(sys, model, tc.id, func(name string) (string, error) {
+				if name != "pf0sf26" {
+					t.Fatalf("unexpected representor %s", name)
+				}
+				return tc.kind, nil
+			})
+			if err != nil || got != tc.want {
+				t.Fatalf("modeled=%v err=%v", got, err)
+			}
+		})
+	}
+	// Same names on a different (physical) bus must not be translated.
+	other := filepath.Join(root, "other")
+	if err := os.MkdirAll(filepath.Join(other, "auxiliary", "devices"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got, err := modeledDevice(sys, other, "mlx5_core.sf.26", func(string) (string, error) { t.Fatal("queried unrelated bus"); return "", nil })
+	if got || err != nil {
+		t.Fatalf("physical bus modeled=%v err=%v", got, err)
+	}
+}
+
 func TestDelegateDigestAndRecursion(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "upstream")
 	data := []byte("pinned executable")

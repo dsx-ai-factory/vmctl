@@ -6,15 +6,18 @@ SPDX-License-Identifier: Apache-2.0
 # Example-owned OVS CNI image
 
 Replaces only `/ovs` with the [linked Go adapter](../src/ovs-cni/linked.go),
-calling unchanged shipped CNI handlers. Native SFs use `system` instead of
-`dpdk`; uplinks receive the [lab MTU allowance](../README.md#networking-and-limits).
+calling unchanged shipped CNI handlers. Modeled SFs use `system` instead of
+`dpdk`; modeled uplinks receive the [lab MTU allowance](../README.md#networking-and-limits).
 Marker and mirror plugins remain byte-identical. The linked binary needs no
 delegate; `NICO_OVS_CNI_UPSTREAM` affects only the diagnostic build.
 
-Native SF devices and representors are discovered through kernel sysfs. The
-kernel owns their lifetime when a pod namespace disappears. No synthetic sysfs,
-SF inventory file or namespace pin is needed. ADD, CHECK and DEL retain the
-upstream handlers; the adapter selects software OVS ports and uplink MTU.
+Before a modeled SF is reassigned across bridges, the adapter uses live OVSDB
+state to remove its obsolete port from the actual owning bridge. This runs
+under the SF ownership lock and requires the endpoint to be back in the DPU
+namespace; the native CNI owner check remains in force. Same-bridge handling
+stays native. A delayed DEL uses its native ADD cache to check current SF
+ownership and cannot reset a newer attachment. No bridge ownership file is
+introduced, and physical devices retain their native handlers.
 
 ## Build
 
@@ -53,6 +56,7 @@ bash examples/nico-local-dpf/install-ovs-cni.sh "$output"
 export NICO_LOCAL_OVS_CNI_IMAGE=$(cat "$output/cni-cluster.ref")
 ```
 
-The [CNI diagnostic](../cni-attachment/README.md) checks a reserved native SF. Publication or isolated CHECK success
+The [disposable CNI fixture](../cni-attachment/README.md) checks image
+installation and lifecycle independently. Publication or isolated CHECK success
 does not prove a Multus/DPF rollout; `verify-dpf.sh` checks all configured DPU nodes
 and their selected CNI image, and tenant traffic remains a separate gate.

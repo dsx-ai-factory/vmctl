@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+[Unit]
+Description=Adapt modeled VF providers for native SFC OVSDB requests
+Wants=ovsdb-server.service
+After=ovsdb-server.service
+
+[Service]
+ExecStart=/usr/local/libexec/nico-local-ovsdb-proxy /run/nico-local-ovs /run/nico-native-ovs
+RuntimeDirectory=nico-local-ovs
+RuntimeDirectoryMode=0755
+# SFC bind-mounts the directory. Keep its inode across stop/start and crashes.
+RuntimeDirectoryPreserve=yes
+# Match the native directory's path inside SFC, without changing host sockets.
+BindReadOnlyPaths=/var/run/openvswitch:/run/nico-native-ovs
+Restart=on-failure
+RestartSec=2s
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

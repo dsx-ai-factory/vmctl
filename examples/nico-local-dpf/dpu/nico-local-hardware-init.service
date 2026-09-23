@@ -2,18 +2,17 @@
 # SPDX-License-Identifier: Apache-2.0
 
 [Unit]
-Description=Prepare board inventory and native Ethernet SFs
+Description=Present modeled BlueField hardware interfaces
 DefaultDependencies=no
 Wants=systemd-udev-settle.service
 After=systemd-udev-settle.service
-Before=cloud-init-local.service dpu-agent.service kubelet.service
+Before=cloud-init-local.service dpu-agent.service
 
 [Service]
 Type=oneshot
-TimeoutStartSec=300
 EnvironmentFile=-/etc/vm/environment
 ExecStart=/usr/local/libexec/nico-local-hardware-init
-ExecStartPost=/usr/local/libexec/nico-local-native-sfs
+ExecStartPost=/sbin/mlnx-sf --restore
 RemainAfterExit=yes
 
 [Install]

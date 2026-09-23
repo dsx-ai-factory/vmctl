@@ -46,24 +46,9 @@ dependency_install=$(awk '
   }
   eval "$dependency_install"
 )
-grep -Fxq 'modprobe mlx5_core' "$example_dir/dpu/install-kubernetes.sh"
+grep -Fxq 'modprobe rdma_rxe' "$example_dir/dpu/install-kubernetes.sh"
 grep -Fxq 'modprobe fwctl' "$example_dir/dpu/install-kubernetes.sh"
 grep -Fxq 'test -d /sys/class/fwctl' "$example_dir/dpu/install-kubernetes.sh"
-
-# Native SF endpoints and representors belong to DPF/CNI. Prevent the base
-# image's wildcard DHCP rule from installing tenant routes in the DPU OS.
-network_policy=00-nico-native-mlx5.network
-python3 - "$example_dir/dpu/$network_policy" <<'PY'
-import configparser
-import sys
-policy = configparser.ConfigParser(interpolation=None)
-with open(sys.argv[1]) as source:
-    policy.read_file(source)
-assert set(policy['Match']['Driver'].split()) == {'mlx5_core', 'mlx5e_rep'}
-assert policy['Link'].getboolean('Unmanaged')
-PY
-grep -Fq "source = \"$network_policy\"" "$image"
-grep -Fq "sudo install -m 0644 /tmp/$network_policy /etc/systemd/network/$network_policy" "$image"
 
 # Avoid the slow kernel-image scan under ARM emulation, not needrestart's
 # service/library checks. Evaluate the actual configuration as Perl.
@@ -194,45 +179,16 @@ done
 grep -Fq 'DPU_CONTROL_MODE=$${DPU_CONTROL_MODE:-dpf}' "$image"
 grep -Fq '[ "$DPU_CONTROL_MODE" = dpf ]' "$image"
 grep -Fq 'systemctl restart nico-local-hardware-init.service' "$image"
-grep -Fq 'systemctl enable --now nico-local-mlx5.service' "$image"
+grep -Fq 'systemctl enable --now nico-local-host-link.service' "$image"
 grep -Fq 'systemctl disable --now nico-hardware-shim.service' "$image"
 grep -Fq '/usr/local/libexec/run-nico-dpu-scout' "$image"
-for adapter in platform_detect firmware_media mlx5_dpf; do
+for adapter in hbn_ip platform_detect firmware_media ovsdb_proxy; do
   grep -Fq "source      = var.nico_local_${adapter}_binary" "$image"
 done
-grep -Fxq 'PartOf=openvswitch-switch.service' "$example_dir/dpu/nico-local-mlx5.service"
-grep -Fxq 'ExecStart=/usr/local/libexec/run-mlx5-dpf' "$example_dir/dpu/nico-local-mlx5.service"
-
-# Execute first boot's environment publication with only the inputs retained
-# by the mlx5 topology. An expansion of the retired host-wire MAC must not
-# prevent first boot from reaching the device daemon startup.
-runtime_environment=$(awk '
-  /^      append_environment \\$/ {inside=1}
-  inside {sub(/^      /, ""); print}
-  inside && /NICO_SITE_BMC_GATEWAY "\$NICO_SITE_BMC_GATEWAY"/ {exit}
-' "$image")
-(
-  unset DPU_HOST_MAC
-  DPU_ADMIN_MAC=02:00:00:01:00:03
-  DPU_FACTORY_MAC=02:00:00:01:00:02
-  DPU_FABRIC_MAC=52:54:00:20:00:21
-  DPU_SECOND_UPLINK_MAC=52:54:00:22:00:21
-  DPU_CONTROL_MODE=dpf
-  DPU_MACHINE_INTERFACE_ID=interface-1
-  NICO_CORE_API=https://carbide-api.forge.
-  NICO_DPF_REGISTRY=192.168.50.250:32000
-  NICO_PXE_URL=http://192.168.50.201:8080
-  NICO_SITE_ADMIN_PREFIX=192.168.49.0/24
-  NICO_SITE_BMC_GATEWAY=192.168.50.1
-  published=false
-  append_environment() {
-    [[ $# -gt 0 && $(( $# % 2 )) == 0 ]] || return 1
-    published=true
-  }
-  eval "$runtime_environment"
-  [[ $published == true ]] || {
-    echo 'DPU runtime environment was not published' >&2
-    exit 1
-  }
-)
+grep -Fq 'systemctl enable nico-local-ovsdb-proxy.service' "$image"
+grep -Fq 'build_binary arm64 ovsdb-proxy -buildvcs=false' "$example_dir/prepare.sh"
+proxy_unit=$example_dir/dpu/nico-local-ovsdb-proxy.service
+grep -Fxq 'RuntimeDirectoryPreserve=yes' "$proxy_unit"
+grep -Fxq 'BindReadOnlyPaths=/var/run/openvswitch:/run/nico-native-ovs' "$proxy_unit"
+grep -Fxq 'ExecStart=/usr/local/libexec/nico-local-ovsdb-proxy /run/nico-local-ovs /run/nico-native-ovs' "$proxy_unit"
 echo 'DPU image has one native DPF path; hardware adapters and Scout are retained'

@@ -7,7 +7,7 @@ if ($nodes | length) == 0 then $allow_empty else
   all(range(1;$count + 1); . as $n |
     any($nodes[]; .name == ("nico-local-dpf-dpu-" + ($n|tostring)) and
       any(.nics[]; .slot == 1 and .network_name == ("nico-local-dpf-uplink-" + ($n|tostring))) and
-      any(.nics[]; .slot == 2 and .network_name == ("nico-local-dpf-uplink-" + ($n|tostring) + "b")))) and
+      any(.nics[]; .slot == 3 and .network_name == ("nico-local-dpf-uplink-" + ($n|tostring) + "b")))) and
   any($nodes[]; .name == "nico-local-dpf-tor" and
     ([.nics[].network_name] | sort) ==
       ([range(1;$count + 1) | tostring as $n | "", "b" |

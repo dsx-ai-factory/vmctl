@@ -35,7 +35,7 @@ spec:
         {{- end }}
         {{- if .Values.labHardware.enabled }}
         nico-local.nvidia.com/hbn-hardware: "v1"
-        checksum/hardware-configuration: {{ printf "%s\n%s\n%s" (.Files.Get "files/configure-supervisor.sh") (.Files.Get "files/configure-uplink-mtu.sh") (.Files.Get "files/nvued-logrotate.conf") | sha256sum }}
+        checksum/hardware-configuration: {{ printf "%s\n%s" (.Files.Get "files/configure-supervisor.sh") (.Files.Get "files/configure-uplink-mtu.sh") | sha256sum }}
         {{- end }}
     spec:
       {{- with toYaml .Values.serviceDaemonSet.nodeSelector }}
@@ -54,11 +54,8 @@ spec:
         - |
           /initbootstrap.sh && \
           python3 /ovs-cached-mac-flush.py --chroot=/host && \
-          mount -o rw,remount /sys{{ if .Values.labHardware.enabled }} &&{{ end }}
+          mount -o rw,remount /sys
           # /sys is mounted in read-only mode therefore we are using remount to change it to read-write mode
-          {{- if .Values.labHardware.enabled }}
-          sh /configuration/configure-uplink-mtu.sh {{ .Values.labHardware.uplinkMTU }}
-          {{- end }}
         env:
         - name: HOSTNAME
           valueFrom:
@@ -78,9 +75,6 @@ spec:
         volumeMounts:
         {{- if .Values.labHardware.enabled }}
         {{- include "hbn.hardwareMounts" . | nindent 8 }}
-        - name: nico-local-hbn-supervisor-script
-          mountPath: /configuration
-          readOnly: true
         {{- end }}
         - mountPath: /host
           name: host
@@ -109,6 +103,7 @@ spec:
         - |
           cp /etc/supervisor/supervisord.conf /prepared/supervisord.conf
           sh /configuration/configure.sh /prepared/supervisord.conf
+          sh /configuration/configure-uplink-mtu.sh {{ .Values.labHardware.uplinkMTU }}
         volumeMounts:
         - name: nico-local-hbn-supervisor
           mountPath: /prepared
@@ -214,10 +209,6 @@ spec:
           mountPath: /etc/supervisor/supervisord.conf
           subPath: supervisord.conf
           readOnly: true
-        - name: nico-local-hbn-supervisor-script
-          mountPath: /etc/logrotate.d/nvued
-          subPath: nvued-logrotate.conf
-          readOnly: true
         {{- end }}
         - mountPath: /etc/network
           name: eni
@@ -248,10 +239,19 @@ spec:
         operator: Exists
       volumes:
       {{- if .Values.labHardware.enabled }}
+      - name: nico-hbn-ip
+        hostPath:
+          path: /usr/local/libexec/nico-local-hbn-ip
+          type: File
       - name: nico-platform-detect
         hostPath:
           path: /usr/local/libexec/nico-local-platform-detect
           type: File
+      # Mount the directory: mlnx-sf atomically replaces the inventory file.
+      - name: nico-sf-inventory
+        hostPath:
+          path: /var/lib/nico-local/hardware
+          type: Directory
       - name: nico-local-hbn-supervisor
         emptyDir: {}
       - name: nico-local-hbn-supervisor-script

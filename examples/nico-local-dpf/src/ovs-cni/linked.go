@@ -27,9 +27,9 @@ func adaptCall(command string, args *skel.CmdArgs, modeled deviceProbe, next fun
 
 func linkedHandler(command string, next func(*skel.CmdArgs) error) func(*skel.CmdArgs) error {
 	return func(args *skel.CmdArgs) error {
-		return adaptCall(command, args, func(id string) (bool, error) {
-			return nativeDevice("/sys", id)
-		}, next)
+		return adaptSFCall(command, args, func(id string) (bool, error) {
+			return modeledDevice("/sys", "/run/nico-local-hardware-sysfs", id, kernelLinkKind)
+		}, next, "/run/nico-local-sf-netns")
 	}
 }
 

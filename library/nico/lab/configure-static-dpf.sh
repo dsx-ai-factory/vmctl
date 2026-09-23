@@ -62,8 +62,8 @@ configure_physical_uplinks() {
 
 configure_intercept_bridges() {
   # Match the fixed PF/VF inventory rendered by prepare-core-values.py. The
-  # mlx5h0 PF TAP is attached by the device backend. Each VF has its own
-  # TAP and intercept bridge, with no VLAN transport wire.
+  # isolated hostpf0 endpoint is attached by host-link, never the raw host0
+  # PF/VF transport wire; unmodeled VFs have no fake netdev.
   # These are transparent representor boundaries. DPF owns the patch pairs,
   # br-sfc flows and service chains; HBN owns all tenant L3/EVPN behavior.
   local vf bridge patch
@@ -79,8 +79,8 @@ configure_intercept_bridges() {
 ovs-vsctl --timeout 15 --if-exists del-br ovsbr1
 ovs-vsctl --timeout 15 --if-exists del-br ovsbr2
 ovs-vsctl --timeout 15 set Open_vSwitch . other_config:hw-offload=false
-# Native HBN uses the userspace OVS datapath on native Ethernet SFs. Keep this
-# DPF-executed script aligned with the image's mlx5 device backend:
+# Native HBN uses the userspace OVS datapath on modeled SF veths. Keep this
+# DPF-executed script aligned with the image's host-link hardware setup:
 # DPF runs it after VM first boot and would otherwise revert those bridges.
 ovs-vsctl --timeout 15 set Open_vSwitch . other_config:default-datapath-type=netdev
 systemctl restart openvswitch-switch.service

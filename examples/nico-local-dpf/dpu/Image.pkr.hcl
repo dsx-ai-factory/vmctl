@@ -15,8 +15,6 @@ locals {
   vm_from = "library/dpu:latest"
 }
 
-variable "nico_local_mft_package" { type = string }
-
 variable "vm_ssh_authorized_key" {
   type      = string
   sensitive = true
@@ -31,14 +29,19 @@ variable "nico_scout_binary" {
   type = string
 }
 
-variable "nico_local_flint_binary" { type = string }
-variable "nico_local_mlxconfig_binary" { type = string }
-variable "nico_local_mlxfwreset_binary" { type = string }
-variable "nico_local_mlxprivhost_binary" { type = string }
+variable "nico_local_devlink_binary" { type = string }
 variable "nico_local_firmware_media_binary" { type = string }
 variable "nico_local_firmware_installer_binary" { type = string }
 variable "nico_local_hardware_init_binary" { type = string }
-variable "nico_local_mlx5_dpf_binary" { type = string }
+variable "nico_local_host_link_binary" { type = string }
+variable "nico_local_vf_link_binary" { type = string }
+variable "nico_local_ovsdb_proxy_binary" { type = string }
+variable "nico_local_mlxconfig_binary" { type = string }
+variable "nico_local_mlxdevm_binary" { type = string }
+variable "nico_local_mlxfwreset_binary" { type = string }
+variable "nico_local_mlnx_sf_binary" { type = string }
+variable "nico_local_mlxprivhost_binary" { type = string }
+variable "nico_local_hbn_ip_binary" { type = string }
 variable "nico_local_platform_detect_binary" { type = string }
 
 variable "vm_parent_url" { type = string }
@@ -112,18 +115,6 @@ build {
   sources = ["source.qemu.dpu"]
 
   provisioner "file" {
-    source = "native-sfs.py"
-    destination = "/tmp/nico-local-native-sfs"
-  }
-  provisioner "file" {
-    source = "10-nico-native-mlx5.link"
-    destination = "/tmp/10-nico-native-mlx5.link"
-  }
-  provisioner "file" {
-    source = "00-nico-native-mlx5.network"
-    destination = "/tmp/00-nico-native-mlx5.network"
-  }
-  provisioner "file" {
     destination = "/tmp/nico-local-defaults"
     content     = <<-ENVIRONMENT
       DPU_CONTROL_MODE='dpf'
@@ -139,7 +130,6 @@ build {
       trap 'printf "%s\n" "VM-BEHAVIORAL-DPU/1 ERROR" >/dev/console' EXIT
       . /etc/vm/nico-local-defaults
       . /etc/vm/environment
-      /usr/local/libexec/vm-library-authorize-key
 
       DPU_CONTROL_MODE=$${DPU_CONTROL_MODE:-dpf}
       [ "$DPU_CONTROL_MODE" = dpf ] || {
@@ -182,8 +172,13 @@ build {
         echo "DPU fabric interface was not found in PCI slot 4" >&2
         exit 1
       }
+      host_interface=$(interface_for_pci_slot 00:07.0) || {
+        echo "DPU host interface was not found in PCI slot 7" >&2
+        exit 1
+      }
       DPU_ADMIN_MAC=$(cat "/sys/class/net/$admin_interface/address")
       DPU_FABRIC_MAC=$(cat "/sys/class/net/$fabric_interface/address")
+      DPU_HOST_MAC=$(cat "/sys/class/net/$host_interface/address")
       DPU_SERIAL=$(cat /sys/class/dmi/id/product_serial)
 
       DPU_SECOND_UPLINK_MAC=$(secondary_fabric_mac "$DPU_FACTORY_MAC")
@@ -192,9 +187,11 @@ build {
         exit 1
       }
 
+      rename_interface "$host_interface" host0
       rename_interface "$fabric_interface" fabric0
 
       systemctl start openvswitch-switch
+      ip link set dev host0 up
       ip link set dev fabric0 up
 
       : "$${NICO_DPF_REGISTRY:?NICO_DPF_REGISTRY is required in DPF mode}"
@@ -213,7 +210,7 @@ build {
       ip link set dev p0 up
       ip link set dev p1 up
       # systemd reads its EnvironmentFile, not this shell's local variables.
-      # Publish the SMBIOS serial for the retained board inventory adapters.
+      # Publish the SMBIOS serial before hardware-init models the PCI VPD.
       append_environment DPU_SERIAL "$DPU_SERIAL"
       # Cloud-init may just have written hardware service drop-ins.
       systemctl daemon-reload
@@ -244,6 +241,13 @@ build {
 
       [Link]
       Name=p1
+      EOF
+      cat >/etc/systemd/network/00-vm-nico-host.link <<EOF
+      [Match]
+      MACAddress=$DPU_HOST_MAC
+
+      [Link]
+      Name=host0
       EOF
       cat >/etc/systemd/network/00-vm-nico-fabric.network <<EOF
       [Match]
@@ -309,6 +313,7 @@ build {
         }
       fi
       append_environment \
+        DPU_HOST_MAC "$DPU_HOST_MAC" \
         DPU_ADMIN_MAC "$DPU_ADMIN_MAC" \
         DPU_FACTORY_MAC "$DPU_FACTORY_MAC" \
         DPU_FABRIC_MAC "$DPU_FABRIC_MAC" \
@@ -325,7 +330,7 @@ build {
       [machine]
       interface-id = "$DPU_MACHINE_INTERFACE_ID"
       EOF
-      systemctl enable --now nico-local-mlx5.service
+      systemctl enable --now nico-local-host-link.service
       systemctl disable --now nico-hardware-shim.service
       /usr/local/libexec/run-nico-dpu-scout
 
@@ -391,11 +396,6 @@ build {
   }
 
   provisioner "file" {
-    source      = "20-mlx5-vf-macs.conf"
-    destination = "/tmp/20-mlx5-vf-macs.conf"
-  }
-
-  provisioner "file" {
     source      = var.nico_local_firmware_media_binary
     destination = "/tmp/nico-local-dpf-media-seed"
   }
@@ -405,6 +405,10 @@ build {
     destination = "/tmp/nico-local-dpf-media-seed.service"
   }
 
+  provisioner "file" {
+    source      = var.nico_local_devlink_binary
+    destination = "/tmp/nico-local-devlink"
+  }
 
   provisioner "file" {
     source      = var.nico_local_hardware_init_binary
@@ -412,15 +416,55 @@ build {
   }
 
   provisioner "file" {
-    source      = var.nico_local_mlx5_dpf_binary
-    destination = "/tmp/nico-local-mlx5-dpf"
+    source      = var.nico_local_host_link_binary
+    destination = "/tmp/nico-local-host-link"
+  }
+  provisioner "file" {
+    source      = var.nico_local_vf_link_binary
+    destination = "/tmp/nico-local-vf-link"
+  }
+  provisioner "file" {
+    source      = "nico-local-vf-link@.service"
+    destination = "/tmp/nico-local-vf-link@.service"
+  }
+  provisioner "file" {
+    source      = var.nico_local_ovsdb_proxy_binary
+    destination = "/tmp/nico-local-ovsdb-proxy"
+  }
+  provisioner "file" {
+    source      = "nico-local-ovsdb-proxy.service"
+    destination = "/tmp/nico-local-ovsdb-proxy.service"
   }
 
+  provisioner "file" {
+    source      = var.nico_local_mlxconfig_binary
+    destination = "/tmp/nico-local-mlxconfig"
+  }
 
+  provisioner "file" {
+    source      = var.nico_local_mlxdevm_binary
+    destination = "/tmp/nico-local-mlxdevm"
+  }
 
+  provisioner "file" {
+    source      = var.nico_local_mlxfwreset_binary
+    destination = "/tmp/nico-local-mlxfwreset"
+  }
 
+  provisioner "file" {
+    source      = var.nico_local_mlnx_sf_binary
+    destination = "/tmp/nico-local-mlnx-sf"
+  }
 
+  provisioner "file" {
+    source      = var.nico_local_mlxprivhost_binary
+    destination = "/tmp/nico-local-mlxprivhost"
+  }
 
+  provisioner "file" {
+    source      = var.nico_local_hbn_ip_binary
+    destination = "/tmp/nico-local-hbn-ip"
+  }
 
   provisioner "file" {
     source      = var.nico_local_platform_detect_binary
@@ -448,13 +492,8 @@ build {
   }
 
   provisioner "file" {
-    source      = "run-mlx5-dpf.sh"
-    destination = "/tmp/run-mlx5-dpf"
-  }
-
-  provisioner "file" {
-    source      = "nico-local-mlx5.service"
-    destination = "/tmp/nico-local-mlx5.service"
+    source      = "nico-local-host-link.service"
+    destination = "/tmp/nico-local-host-link.service"
   }
 
   provisioner "file" {
@@ -482,34 +521,9 @@ build {
     destination = "/tmp/90-nico-local-needrestart.conf"
   }
 
-  provisioner "file" {
-    source      = var.nico_local_flint_binary
-    destination = "/tmp/nico-local-flint"
-  }
-  provisioner "file" {
-    source      = var.nico_local_mlxconfig_binary
-    destination = "/tmp/nico-local-mlxconfig"
-  }
-  provisioner "file" {
-    source      = var.nico_local_mlxfwreset_binary
-    destination = "/tmp/nico-local-mlxfwreset"
-  }
-  provisioner "file" {
-    source      = var.nico_local_mlxprivhost_binary
-    destination = "/tmp/nico-local-mlxprivhost"
-  }
-  provisioner "file" {
-    source      = var.nico_local_mft_package
-    destination = "/tmp/nico-local-mft.deb"
-  }
-  provisioner "file" {
-    source      = "../../../devices/mlx5/standalone/mft-install.sh"
-    destination = "/tmp/nico-local-install-mft"
-  }
   provisioner "shell" {
     inline = [
       "sudo cloud-init status --wait",
-      "command -v ethtool",
       "echo 'network: {config: disabled}' | sudo tee /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg >/dev/null",
       "sudo rm -f /etc/netplan/50-cloud-init.yaml",
       "sudo systemctl mask systemd-networkd-wait-online.service",
@@ -517,8 +531,6 @@ build {
       "sudo install -m 0644 /tmp/nico-local-defaults /etc/vm/nico-local-defaults",
       "sudo install -m 0644 /tmp/00-vm-nico-host.network /etc/systemd/network/00-vm-nico-host.network",
       "sudo install -m 0644 /tmp/00-vm-nico-pf.network /etc/systemd/network/00-vm-nico-pf.network",
-      "sudo install -m 0644 /tmp/10-nico-native-mlx5.link /etc/systemd/network/10-nico-native-mlx5.link",
-      "sudo install -m 0644 /tmp/00-nico-native-mlx5.network /etc/systemd/network/00-nico-native-mlx5.network",
       "sudo install -m 0755 /tmp/vm-first-boot /usr/local/libexec/vm-first-boot",
       "sudo install -m 0644 /tmp/vm-interface-discovery /usr/local/libexec/vm-interface-discovery",
       "sudo install -m 0644 /tmp/vm-machine-interface-id /usr/local/libexec/vm-machine-interface-id",
@@ -545,32 +557,33 @@ build {
       "sudo install -m 0755 /tmp/nico-local-firmware-installer /usr/local/libexec/nico-local-firmware-installer",
       "sudo install -m 0644 /tmp/nico-local-firmware-status.service /etc/systemd/system/nico-local-firmware-status.service",
       "sudo systemctl enable nico-local-firmware-status.service",
-      "sudo install -m 0755 /tmp/nico-local-native-sfs /usr/local/libexec/nico-local-native-sfs",
+      "sudo install -m 0755 /tmp/nico-local-devlink /usr/local/sbin/devlink",
       "sudo install -m 0755 /tmp/nico-local-hardware-init /usr/local/libexec/nico-local-hardware-init",
-      "sudo install -m 0755 /tmp/nico-local-mlx5-dpf /usr/local/libexec/nico-local-mlx5-dpf",
-      "sudo install -m 0755 /tmp/run-mlx5-dpf /usr/local/libexec/run-mlx5-dpf",
+      "sudo install -m 0755 /tmp/nico-local-host-link /usr/local/libexec/nico-local-host-link",
+      "sudo install -m 0755 /tmp/nico-local-vf-link /usr/local/libexec/nico-local-vf-link",
+      "sudo install -m 0644 /tmp/nico-local-vf-link@.service /etc/systemd/system/nico-local-vf-link@.service",
+      "sudo install -m 0755 /tmp/nico-local-ovsdb-proxy /usr/local/libexec/nico-local-ovsdb-proxy",
+      "sudo install -m 0644 /tmp/nico-local-ovsdb-proxy.service /etc/systemd/system/nico-local-ovsdb-proxy.service",
+      "sudo install -m 0755 /tmp/nico-local-mlxconfig /usr/local/sbin/mlxconfig",
+      "sudo install -m 0755 /tmp/nico-local-mlxdevm /opt/mellanox/iproute2/sbin/mlxdevm",
+      "sudo install -m 0755 /tmp/nico-local-mlxfwreset /usr/local/sbin/mlxfwreset",
+      "sudo install -m 0755 /tmp/nico-local-mlnx-sf /sbin/mlnx-sf",
+      "sudo install -m 0755 /tmp/nico-local-mlxprivhost /usr/local/sbin/mlxprivhost",
+      "sudo install -m 0755 /tmp/nico-local-hbn-ip /usr/local/libexec/nico-local-hbn-ip",
       "sudo install -m 0755 /tmp/nico-local-platform-detect /usr/local/libexec/nico-local-platform-detect",
       "sudo sh /tmp/configure-hbn-apparmor",
       "sudo install -m 0644 /tmp/nico-local-hardware-init.service /etc/systemd/system/nico-local-hardware-init.service",
-      "sudo install -d /etc/systemd/system/dpu-agent.service.d",
-      "sudo install -m 0644 /tmp/20-mlx5-vf-macs.conf /etc/systemd/system/dpu-agent.service.d/20-mlx5-vf-macs.conf",
-      "sudo install -m 0644 /tmp/nico-local-mlx5.service /etc/systemd/system/nico-local-mlx5.service",
+      "sudo install -m 0644 /tmp/nico-local-host-link.service /etc/systemd/system/nico-local-host-link.service",
       "sudo install -m 0644 /tmp/01-nico-local-debug.conf /etc/ssh/sshd_config.d/01-nico-local-debug.conf",
       "sudo usermod --password '$6$nico-local$xo3fngUjtfH1By4rOXECl3eVlIFd49XBnm.Qc7C8RsVgshrKLJLFwbfttzDR7Pf.sj/3oDG8c0msYdILHp/a/0' vm",
       "sudo systemctl enable nico-local-hardware-init.service",
+      "sudo systemctl enable nico-local-ovsdb-proxy.service",
       "sudo systemctl enable nico-local-dpf-media-seed.service",
       "sudo install -m 0755 /tmp/configure-nico-local-kubelet-node-ip /usr/local/libexec/nico-local-configure-kubelet-node-ip",
       "sudo install -m 0644 /tmp/10-nico-local-runtime-dns.conf /etc/systemd/network/10-netplan-runtime.network.d/10-nico-local-dns.conf",
       "sudo install -d -m 0700 /opt/forge",
       "sudo install -d -m 0755 /etc/containers/registries.conf.d",
       "sudo ln -sfn /run/systemd/resolve/resolv.conf /etc/resolv.conf",
-      "sudo rm -f /usr/local/sbin/mlxconfig /usr/local/sbin/mlxprivhost /usr/local/sbin/mlxfwreset /usr/local/bin/flint /usr/local/bin/nico-hardware-shim",
-      "sudo systemctl disable nico-hardware-shim.service",
-      "sudo bash /tmp/nico-local-install-mft /tmp/nico-local-mft.deb",
-      "sudo install -m 0755 /tmp/nico-local-flint /usr/local/bin/flint",
-      "sudo install -m 0755 /tmp/nico-local-mlxconfig /usr/local/sbin/mlxconfig",
-      "sudo install -m 0755 /tmp/nico-local-mlxfwreset /usr/local/sbin/mlxfwreset",
-      "sudo install -m 0755 /tmp/nico-local-mlxprivhost /usr/local/sbin/mlxprivhost",
       "sudo cloud-init clean --logs",
       "sudo rm -f /var/lib/dbus/machine-id",
       "sudo truncate -s 0 /etc/machine-id"
@@ -585,5 +598,5 @@ locals {
   vm_cpus       = "4"
   vm_memory_mib = "8192"
   vm_ssh_user   = "vm"
-  vm_probes     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm", command = ["sh", "-ceu", "systemctl is-active --quiet containerd.service; systemctl is-active --quiet nico-local-mlx5.service; test -f /run/nico-local-mlx5/ready; systemctl is-active --quiet nico-local-dpf-media-seed.service; ip -4 -o address show dev oob_net0 scope global | grep -q ."], attempts = 100, interval = "2s", timeout = "3s" } })
+  vm_probes     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm", command = ["sh", "-ceu", "systemctl is-active --quiet containerd.service; systemctl is-active --quiet nico-local-host-link.service; systemctl is-active --quiet nico-local-dpf-media-seed.service; ip -4 -o address show dev oob_net0 scope global | grep -q ."], attempts = 100, interval = "2s", timeout = "3s" } })
 }

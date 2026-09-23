@@ -23,7 +23,7 @@ for network in \
   nico-local-dpf-oob-underlay \
   nico-local-dpf-fabric \
   $(for number in $host_numbers; do
-    printf 'nico-local-dpf-uplink-%s nico-local-dpf-uplink-%sb\n' "$number" "$number"
+    printf 'nico-local-dpf-uplink-%s nico-local-dpf-uplink-%sb nico-local-dpf-host-link-%s\n' "$number" "$number" "$number"
   done); do
   "$VM_BIN" network inspect --format json "$network" |
     jq -e --arg network "$network" \

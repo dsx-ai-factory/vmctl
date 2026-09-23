@@ -37,7 +37,8 @@ assert_has_networks() {
 
 grep -Fqx 'name: nico-local-dpf' "$stack"
 for network in \
-  nico-local-dpf-admin nico-local-dpf-oob-underlay nico-local-dpf-fabric; do
+  nico-local-dpf-admin nico-local-dpf-oob-underlay nico-local-dpf-fabric \
+  nico-local-dpf-host-link-1 nico-local-dpf-host-link-2; do
   grep -Fq "  $network:" "$stack"
 done
 if grep -Fq 'nico-local-dpf-bmc-admin' "$stack"; then
@@ -49,10 +50,10 @@ assert_has_networks nico-local-dpf-nico \
   nico-local-dpf-admin nico-local-dpf-oob-underlay nico-local-dpf-fabric
 for number in 1 2; do
   assert_has_networks "nico-local-dpf-host-$number" \
-    nico-local-dpf-admin
+    nico-local-dpf-admin "nico-local-dpf-host-link-$number"
   assert_has_networks "nico-local-dpf-dpu-$number" \
     nico-local-dpf-oob-underlay "nico-local-dpf-uplink-$number" \
-    "nico-local-dpf-uplink-${number}b"
+    "nico-local-dpf-host-link-$number" "nico-local-dpf-uplink-${number}b"
   assert_has_networks "nico-local-dpf-host-bmc-$number" nico-local-dpf-oob-underlay
   assert_has_networks "nico-local-dpf-dpu-bmc-$number" nico-local-dpf-oob-underlay
 done
@@ -60,7 +61,7 @@ assert_has_networks nico-local-dpf-tor \
   nico-local-dpf-uplink-1 nico-local-dpf-uplink-2 \
   nico-local-dpf-uplink-1b nico-local-dpf-uplink-2b
 test "$(grep -Fc 'image: nico-local-dpf/dpu-target' "$stack")" -eq 2
-test "$(grep -Fc 'tag: nico-local-dpf/host' "$stack")" -eq 2
+test "$(grep -Fc 'image: nico-local-dpf/host' "$stack")" -eq 2
 test ! -e "$example_dir/nico-bootstrap.vm.yaml"
 
 grep -Fq 'NICO_OOB_MAC:' "$stack"
@@ -74,8 +75,7 @@ grep -Fq 'name: vm-oob' "$lab_dir/k8s/networks.yaml"
 grep -Fq 'interface:"admin"' "$lab_dir/attach-nico.sh"
 grep -Fq 'interface:"oob"' "$lab_dir/attach-nico.sh"
 
-python3 "$example_dir/tests/dpu-agent-vf-macs/test.py"
-if rg -n -g '!20-mlx5-vf-macs.conf' -- '--skip-[a-z-]+' \
+if rg -n -- '--skip-[a-z-]+' \
     "$example_dir/prepare.sh" "$example_dir/provision-dpf.sh" \
     "$example_dir/dpu" "$example_dir/src" "$lab_dir"; then
   echo 'NICo-local DPF contains a forbidden skip flag' >&2
@@ -107,8 +107,8 @@ if find "$repo_root/library/nico" "$example_dir" -type f -name '*.patch' \
 fi
 
 shim_names=(
-  bmc-proxy dhcp-relay firmware-installer firmware-media hardware-init mlx5-dpf
-  flint mlxconfig mlxfwreset mlxprivhost platform-detect ovs-cni
+  bmc-proxy dhcp-relay firmware-installer firmware-media flint devlink hardware-init host-link
+  mlxconfig mlxdevm mlxfwreset mlnx-sf mlxprivhost hbn-ip platform-detect ovs-cni
   registry-proxy installer-media
 )
 for shim in "${shim_names[@]}"; do
@@ -131,7 +131,7 @@ grep -Fq 'NICO_DPF_HELM_REPOSITORY=oci://192.168.49.250:32443/nico' \
 
 grep -Fq 'source      = var.nico_local_firmware_media_binary' \
   "$example_dir/dpu/Image.pkr.hcl"
-grep -Fq 'source      = var.nico_local_mlx5_dpf_binary' \
+grep -Fq 'source      = var.nico_local_host_link_binary' \
   "$example_dir/dpu/Image.pkr.hcl"
 grep -Fq 'source      = var.nico_local_dhcp_relay_binary' "$lab_dir/Image.pkr.hcl"
 grep -Fq 'source      = var.nico_local_firmware_installer_binary' "$lab_dir/Image.pkr.hcl"

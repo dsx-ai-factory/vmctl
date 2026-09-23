@@ -30,7 +30,6 @@ for scenario in amd64 arm64 go-failure export-failure signal; do
     PATH="$fixture/bin:$PATH" TMPDIR="$fixture/tmp" \
     NICO_LOCAL_INPUT_DIR="$input_parent" NICO_LOCAL_CARGO_HOME="$fixture/cargo" \
     NICO_LOCAL_OVS_CNI_ARTIFACTS="$fixture" \
-    NICO_LOCAL_ARM64_CC=cc NICO_LOCAL_MFT_ARM64_DEB=/test/arm64.deb NICO_LOCAL_MFT_HOST_DEB=/test/host.deb \
     NICO_LOCAL_IMAGE_ARCH="$arch" NICO_LOCAL_HOST_ARCH="$arch" \
     bash -euc '
       example_dir=$1
@@ -72,7 +71,7 @@ for scenario in amd64 arm64 go-failure export-failure signal; do
       $0 == "image:nico-local-dpf/control-plane:latest" {if (!dpu || dpu>=NR) exit 1; checked=1}
       END {if (!checked) exit 1}
     ' "$fixture/log"
-    [[ $(grep -c '^go:' "$fixture/log") == 15 ]]
+    [[ $(grep -c '^go:' "$fixture/log") == 22 ]]
   fi
   : >"$fixture/log"
 done

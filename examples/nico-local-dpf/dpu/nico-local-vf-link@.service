@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+[Unit]
+Description=Present modeled VF hardware channel %i
+After=systemd-udev-settle.service nico-local-hardware-init.service
+PartOf=nico-local-hardware-init.service
+Before=containerd.service kubelet.service snap.microk8s.daemon-kubelite.service
+ConditionPathExists=/etc/nico-local/vfs/%i.conf
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/nico-local/vfs/%i.conf
+# VFs share the wire's clsact qdisc. Serialize its check/create and setup,
+# without replacing any traffic-control state belonging to another VF.
+ExecStart=/usr/bin/flock /run/lock/nico-local-vf-link-${WIRE}.lock /usr/local/libexec/nico-local-vf-link --side ${SIDE} --wire ${WIRE} --pf ${PF} --vf ${VF}
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+[Unit]
+Description=Present modeled DPU-to-host link
+After=openvswitch-switch.service
+Requires=openvswitch-switch.service
+PartOf=openvswitch-switch.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/nico-local-host-link
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

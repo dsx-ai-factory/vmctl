@@ -10,35 +10,16 @@ remain intact except for example-owned hardware packaging; provenance is in
 [Chart.yaml](Chart.yaml). Published versions are immutable: bump the chart
 version when contents change.
 
-Uses native SF parent metadata and the board platform adapter, with Supervisor
+Adds read-only discovery adapters/SF inventory, native-image Supervisor
 preparation, physical uplink MTU 9216 and real NVUE probes. Keeps native
 container-local PID namespaces and NVUE startup; neither `hostPID` nor
 `hostNetwork` is enabled. Unsupported `nl2doca` stays stopped. A ConfigMap hash triggers rollout;
 pod recreation needs no repair patch. Native inputs still own tenant networks,
 SF layout, credentials and HBN sidecar behavior.
 
-The existing privileged HBN initializer queries representors in the DPU network
-namespace through its mounted `/host/proc/1/ns/net`. Endpoint discovery stays in
-the pod namespace; changing filesystem roots alone cannot expose the DPU's
-devlink ports. Representor lookup and receive-offload setup run in that DPU
-namespace; the separate Supervisor preparation container needs no additional
-privileges.
-
-The initializer disables kernel GRO on `p0`, `p1`, and the two discovered HBN
-uplink representors. The example's OVS userspace datapath does not enable
-userspace TSO, so GRO aggregates can exceed its receive buffers and be dropped.
-HBN's native SF endpoints keep their offloads. Queue sizes and device offload
-capabilities are unchanged.
-
 Supervisor retries a failed native `nvued-startup` helper when ARM emulation
 outlasts its socket wait. Successful application is not repeated; the native
 startup validator and its deadline remain enabled.
-
-The example supplies NVUE log rotation with `pkill`, which is present in the
-pinned HBN image; its stock hook uses the missing `killall` binary. The DPU
-image's AppArmor configuration permits the vendor rotation helper under a
-confined child profile. Without working rotation, the rsyslog outchannel stops
-at 1 MiB and the startup validator can miss NVUE's configuration-applied event.
 
 `hbnSidecar.vxlanStartupProbe.timeoutSeconds` defaults to 10 so the five-second
 OVS query can complete under ARM emulation without weakening its readiness check.

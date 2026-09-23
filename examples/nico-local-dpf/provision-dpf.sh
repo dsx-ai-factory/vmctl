@@ -327,7 +327,7 @@ wait_for_virtual_hardware_consumers() {
         any(.containers[].volumeMounts[]; .name == "nico-host-sys" and
           .mountPath == "/sys" and .readOnly == true and .mountPropagation == "HostToContainer")
       ' <<<"$document" >/dev/null; then
-      echo "$component is missing its chart-owned native sysfs mount" >&2
+      echo "$component is missing its chart-owned modeled sysfs mount" >&2
       echo "  hint: select src/dpu-hardware-chart through DPFOperatorConfig; do not patch the DaemonSet" >&2
       return 1
     fi
@@ -430,7 +430,6 @@ wait_for_dpu_node() {
 }
 
 VM_BIN="$VM_BIN" bash "$example_dir/check-native-stack.sh" false
-VM_BIN="$VM_BIN" bash "$example_dir/configure-dpf-topology.sh"
 
 : "${NICO_LOCAL_OVS_CNI_IMAGE:?Set the immutable image published by cni-image/publish.sh}"
 VM_BIN="$VM_BIN" bash "$example_dir/configure-ovs-cni.sh" "$NICO_LOCAL_OVS_CNI_IMAGE"
@@ -443,6 +442,7 @@ ensure_multus_crd
 configure_flannel_interface
 configure_virtual_network_attachments
 wait_for_virtual_hardware_consumers
+VM_BIN="$VM_BIN" bash "$example_dir/configure-dpf-topology.sh"
 # The modeled CNI uplinks supply requested MTU + 50 bytes of IPv4 VXLAN
 # headroom. Keep NICo's service-chain MTUs authoritative across recreation.
 configure_virtual_host_interface

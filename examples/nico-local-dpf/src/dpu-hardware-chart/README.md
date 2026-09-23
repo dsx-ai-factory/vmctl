@@ -7,13 +7,13 @@ SPDX-License-Identifier: Apache-2.0
 
 Packages native v26.4.0 SFC-controller and SR-IOV-device-plugin subcharts;
 provenance is in [Chart.yaml](Chart.yaml). It adds read-only host sysfs mounts
-with `HostToContainer` propagation so containers see the native auxiliary devices. The SF selector requests
-Ethernet resources without RDMA and does not assume a fixed PF interface name.
+with `HostToContainer` propagation so containers see modeled hardware.
+The OS must prepare those attributes and make host sysfs shared.
 
-SFC connects directly to the native OVSDB and OpenFlow sockets. The mlx5
-backend attaches device TAPs to intercept bridges; no proxy rewrites SFC
-transactions. Neither component's image, forwarding policy
-or readiness is replaced.
+SFC also mounts the OS-owned [OVSDB adapter](../ovsdb-proxy/README.md) sockets;
+native OpenFlow remains directly connected. Install that OS support before
+selecting the chart. Neither component's image, device selection, forwarding
+policy or readiness is replaced.
 
 Fresh lab images publish/select this chart. For a retained management control
 plane, publish/select between tests:
