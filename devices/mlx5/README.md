@@ -193,8 +193,8 @@ disabled, since sampling itself adds overhead.
 The [Spark run with main's installed runtime](standalone/MFT.md#spark-main-runtime-and-16-vf-verification-2026-09-20)
 passed the complete official MFT workflow, including 16-VF enumeration,
 VF0/VF15 traffic and isolation, restoration to two VFs, and PF/VF Linux
-bridge and OVS recovery. The example now uses the device and native SFs; full
-DPF/OVN userspace networking still requires the unimplemented DOCA/DPDK path.
+bridge and OVS recovery. The DPF example conversion is a separate follow-up;
+full DPF/OVN userspace networking requires the unimplemented DOCA/DPDK path.
 
 The current revision uses the merged DMA, setup, filesystem, MSI-X, PCI vendor
 capability, and SR-IOV APIs. A fresh [standalone amd64 run](standalone/MFT.md#merged-framework-and-filesystem-verification-2026-09-20)
