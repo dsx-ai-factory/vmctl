@@ -41,6 +41,9 @@ for index in 0 1 2; do
         [[ $SECONDS -lt $deadline ]] || { journalctl -u mlx5-backend@nic.service --no-pager -n 30; exit 1; }
         sleep 1
     done
+    representor=$(/usr/local/libexec/mlx5-standalone native-port "$index")
+    ovs-vsctl --timeout=5 --may-exist add-port "$bridge" "$representor"
+    ip link set "$representor" up
     ovs-vsctl --timeout=5 --may-exist add-port "$bridge" "$uplink"
     ip link set "$uplink" up
 done

@@ -22,9 +22,49 @@ enable_function() {
     fi
 }
 
-command=${1:?expected install, client, find-client, or enable-server}
+native_port() {
+    local function=${1:?expected host function number} port path deadline=$((SECONDS+60))
+    [[ $function =~ ^[0-9]+$ && $function -le 16 ]]
+    port=c1pf0
+    if [[ $function != 0 ]]; then port=c1pf0vf$((function-1)); fi
+    local -a matches
+    while :; do
+        matches=()
+        for path in /sys/class/net/*; do
+            if [[ -r $path/phys_port_name ]] && [[ $(cat "$path/phys_port_name" 2>/dev/null) == "$port" ]]; then
+                matches+=("${path##*/}")
+            fi
+        done
+        if [[ ${#matches[@]} == 1 ]]; then
+            printf '%s\n' "${matches[0]}"
+            return
+        fi
+        [[ ${#matches[@]} == 0 && $SECONDS -lt $deadline ]] || {
+            printf 'Expected one native %s representor; found %s.\n' "$port" "${#matches[@]}" >&2
+            return 1
+        }
+        sleep 1
+    done
+}
+
+command=${1:?expected standalone guest command}
 shift
 case "$command" in
+    native-prepare)
+        find_function 0x1234 0x11f2 >/dev/null
+        printf 'blacklist mlx5_ib\n' > /etc/modprobe.d/mlx5-ethernet-only.conf
+        if [[ -d /sys/module/mlx5_ib ]]; then rmmod mlx5_ib; fi
+        client=$(find_function 0x15b3 0xa2d6)
+        devlink dev eswitch set "pci/${client##*/}" mode switchdev
+        ;;
+    native-port)
+        native_port "$@"
+        ;;
+    native-link)
+        interface=$(native_port "${1:?expected function number}")
+        shift
+        ip link set "$interface" "$@"
+        ;;
     find-client)
         find_function 0x15b3 0xa2d6
         ;;

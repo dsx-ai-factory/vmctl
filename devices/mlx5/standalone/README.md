@@ -62,9 +62,9 @@ service start. The device initializes zero-trust mode only on first creation. It
 Packet acceptance then verifies the PF and two VFs with stock `mlx5_core`:
 
 - Bidirectional ping and 1 MiB TCP echo integrity, with connections initiated
-  from each side and packet counters observed at the DPU TAPs.
+  from each side and packet counters observed at the namespace endpoints.
 - PF forwarding at MTU 9216, including unfragmented IP packets and TCP through
-  the device's inter-attachment transport and server packet BAR.
+  the device's host/DPU transport and native representor queues.
 - Bridge removal stops traffic and bridge restoration recovers it.
 - Two real VF PCI functions, stock driver binding, and `virtfn`/`physfn` links.
 - Separate namespaces and DPU bridges deliberately reuse the same IP addresses.
@@ -80,12 +80,15 @@ directory containing `openvswitch-switch` and all missing dependency `.deb`
 packages for the guest's architecture and Ubuntu release. The workflow copies
 them into the guest and installs with downloading disabled.
 
-With the factory configuration, the packet service creates `mlx5h0`, `mlx5h1`,
-`mlx5h2`, and `mlx5d0`. Configuring 16 VFs extends the host TAPs through
-`mlx5h16`. The service creates Linux bridges and attaches the effective host TAPs. The
-workflow supplies namespace uplinks and IP configuration. The agent also accepts
-`--networking ovs`; the default workflow uses Linux bridges. Native DPU SF
-representors are covered by `sf-test.sh`.
+The workflow selects the Ethernet-only DPU profile and enables switchdev through
+native `devlink`. It discovers host representors by their kernel
+`phys_port_name` (`c1pf0` and `c1pf0vfN`), then attaches them to the service-created
+Linux bridges or software OVS bridges. It repeats discovery and attachment after
+VF recreation. Namespace uplinks and IP configuration belong to this test's OS
+setup. The service's legacy host TAPs remain unused; its `mlx5d0` TAP is the
+external uplink backend. Hardware representor counters are not implemented, so
+packet assertions use actual delivery, TCP integrity and namespace endpoint
+counters. Native DPU SF representors are covered by `sf-test.sh`.
 
 Success prints `MLX5_VPD_PASSED` for each client, `MLX5_TRIPLE_ATTACHMENT_PASSED`,
 `MLX5_PF_JUMBO_FORWARDING_PASSED`, `MLX5_PF_DPU_FORWARDING_PASSED`,

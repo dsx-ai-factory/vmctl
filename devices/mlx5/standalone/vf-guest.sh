@@ -50,24 +50,28 @@ case ${1:?expected enable, disable, host, or dpu} in
         ;;
     dpu)
         for index in 1 2; do
-            [[ -d /sys/class/net/mlx5h$index ]]
-            ip netns add "mlx5-peer$index"
-            ip link add "mlx5-up$index" type veth peer name eth0 netns "mlx5-peer$index"
+            representor=$(/usr/local/libexec/mlx5-standalone native-port "$index")
+            if [[ ! -d /sys/class/net/mlx5-up$index ]]; then
+                ip netns add "mlx5-peer$index"
+                ip link add "mlx5-up$index" type veth peer name eth0 netns "mlx5-peer$index"
+                ip -n "mlx5-peer$index" address add 198.18.0.1/24 dev eth0
+            fi
             [[ -d /sys/class/net/br-mlx5-$index/bridge ]]
-            ip link set "mlx5h$index" master "br-mlx5-$index"
+            ip link set "$representor" master "br-mlx5-$index"
             ip link set "mlx5-up$index" master "br-mlx5-$index"
-            ip link set "mlx5h$index" up
+            ip link set "$representor" up
             ip link set "mlx5-up$index" up
             ip link set "br-mlx5-$index" up
             ip -n "mlx5-peer$index" link set lo up
             ip -n "mlx5-peer$index" link set eth0 up
-            ip -n "mlx5-peer$index" address add 198.18.0.1/24 dev eth0
         done
         ;;
     counters)
         for index in 0 1 2; do
-            rx=$(cat "/sys/class/net/mlx5h$index/statistics/rx_packets")
-            tx=$(cat "/sys/class/net/mlx5h$index/statistics/tx_packets")
+            namespace=mlx5-peer$index
+            if [[ $index == 0 ]]; then namespace=mlx5-peer; fi
+            rx=$(ip netns exec "$namespace" cat /sys/class/net/eth0/statistics/rx_packets)
+            tx=$(ip netns exec "$namespace" cat /sys/class/net/eth0/statistics/tx_packets)
             printf 'DPU_FUNCTION=%d RX_PACKETS=%s TX_PACKETS=%s\n' "$index" "$rx" "$tx"
             [[ $rx -gt 10 && $tx -gt 10 ]]
         done

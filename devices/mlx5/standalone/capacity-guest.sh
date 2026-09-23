@@ -27,8 +27,12 @@ case ${1:?expected host, dpu, or cleanup} in
         done
         ;;
     dpu)
+        /usr/local/libexec/mlx5-standalone native-prepare
         for function in 1 16; do
-            [[ -d /sys/class/net/mlx5h$function && -d /sys/class/net/br-mlx5-$function/bridge ]]
+            representor=$(/usr/local/libexec/mlx5-standalone native-port "$function")
+            [[ -d /sys/class/net/br-mlx5-$function/bridge ]]
+            ip link set "$representor" master "br-mlx5-$function"
+            ip link set "$representor" up
             ip netns add "capacity-dpu-$function"
             ip link add "capacity$function" type veth peer name eth0 netns "capacity-dpu-$function"
             ip link set "capacity$function" master "br-mlx5-$function"

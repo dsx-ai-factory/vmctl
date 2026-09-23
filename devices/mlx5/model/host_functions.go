@@ -47,10 +47,15 @@ func (m *Model) hostTrusted() bool {
 }
 
 // ConfigureHostFunctions connects the host PF and embedded switch manager.
-// The immutable capacity and MAC prefix come from the device's activated state.
+// The host's PCI capacity and MAC prefix come from activated device state.
+// The DPU reserves the hardware maximum so a host-only restart can activate a
+// larger saved VF count without resetting the embedded manager.
 func (m *Model) ConfigureHostFunctions(peers device.Peers, embedded, trusted bool, total uint16, mac [6]byte) {
 	if m.enabled || m.parent != nil {
 		return
+	}
+	if embedded {
+		total = MaxVFs
 	}
 	if h := m.hostFunctions; h != nil {
 		h.total, h.trusted = min(total, MaxVFs), trusted

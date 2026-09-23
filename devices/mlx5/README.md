@@ -37,7 +37,8 @@ The model implements:
   events, PD/UAR/transport-domain allocation, and physical memory keys.
 - A DPU-client switch-manager identity derived from the persisted device ID,
   allowing the native driver to expose `phys_switch_id`. Bounded e-switch
-  steering connects native SFs and remote host PF/VFs to their representors. TC, tunnel and
+  steering connects native SFs and remote host PF/VFs to their representors. The DPU reserves all 16 host VF slots, so
+  activating a larger host VF limit requires only the host restart. TC, tunnel and
   RDMA acceleration are not advertised; host PFs and VFs do not advertise switch
   management.
 - MSI-X event queues; cyclic send/receive queues; 64/128-byte completion
@@ -192,7 +193,8 @@ disabled, since sampling itself adds overhead.
 The [Spark run with main's installed runtime](standalone/MFT.md#spark-main-runtime-and-16-vf-verification-2026-09-20)
 passed the complete official MFT workflow, including 16-VF enumeration,
 VF0/VF15 traffic and isolation, restoration to two VFs, and PF/VF Linux
-bridge and OVS recovery. The DPF example conversion is separate work.
+bridge and OVS recovery. The example now uses the device and native SFs; full
+DPF/OVN userspace networking still requires the unimplemented DOCA/DPDK path.
 
 The current revision uses the merged DMA, setup, filesystem, MSI-X, PCI vendor
 capability, and SR-IOV APIs. A fresh [standalone amd64 run](standalone/MFT.md#merged-framework-and-filesystem-verification-2026-09-20)

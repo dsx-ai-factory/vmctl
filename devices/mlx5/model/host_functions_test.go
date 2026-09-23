@@ -214,6 +214,31 @@ func TestHostVFCountChangeRetainsZeroBarrier(t *testing.T) {
 		t.Fatalf("replacement count: %d", n)
 	}
 }
+
+func TestEmbeddedCapacitySurvivesHostOnlyConfigurationRestart(t *testing.T) {
+	host, dpu, hp, dp := hostFunctionPair(t)
+	host.ConfigureHostFunctions(hp, false, true, 2, [6]byte{2, 1, 2, 3, 4, 0})
+	dpu.ConfigureHostFunctions(dp, true, true, 2, [6]byte{2, 1, 2, 3, 4, 0})
+	dpu.enabled, dpu.initialized = true, true
+	if n := hostVFCount(t, dpu); n != 0 {
+		t.Fatalf("initial VF count: %d", n)
+	}
+	// Activating saved NUM_OF_VFS on the host must not require a DPU reset.
+	host.ConfigureHostFunctions(hp, false, true, MaxVFs, [6]byte{2, 1, 2, 3, 4, 0})
+	host.enabled, host.initialized = true, true
+	for i := range MaxVFs {
+		host.vfEnabled[i] = true
+	}
+	vf, err := host.NewVF(MaxVFs-1, host.memory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vf.Close()
+	exchangeHostFunctions(t, host, dpu, 3)
+	if n := hostVFCount(t, dpu); n != MaxVFs {
+		t.Fatalf("DPU lost host-only capacity activation: %d", n)
+	}
+}
 func TestPFDisableRejectsAllEnabledVFs(t *testing.T) {
 	m, _ := newTestModel(t)
 	if err := m.DeclareVFs(MaxVFs); err != nil {

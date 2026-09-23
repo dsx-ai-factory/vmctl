@@ -8,7 +8,6 @@ readonly fixture=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 for machine in mlx5-host mlx5-dpu; do
     vm cp "$fixture/vf-guest.sh" "$machine:/tmp/mlx5-vf"
 done
-vm shell mlx5-dpu -- sudo bash /tmp/mlx5-vf dpu
 
 traffic() {
     local index=$1 iteration=$2
@@ -25,20 +24,21 @@ traffic() {
 for iteration in initial recreated; do
     vm shell mlx5-host -- sudo bash /tmp/mlx5-vf enable
     vm shell mlx5-host -- sudo bash /tmp/mlx5-vf host
+    vm shell mlx5-dpu -- sudo bash /tmp/mlx5-vf dpu
     traffic 1 "$iteration"
     traffic 2 "$iteration"
     vm shell mlx5-host -- ping -c 3 -W 3 198.18.0.1
     if [[ $iteration == initial ]]; then
         # All three isolated paths deliberately reuse the same IP addresses.
         # Removing only VF1's DPU bridge must affect neither PF nor VF2.
-        vm shell mlx5-dpu -- sudo ip link set mlx5h1 nomaster
+        vm shell mlx5-dpu -- sudo /usr/local/libexec/mlx5-standalone native-link 1 nomaster
         if vm shell mlx5-host -- sudo ip netns exec mlx5-vf1 ping -c 2 -W 2 198.18.0.1; then
             echo 'VF1 traffic escaped its DPU forwarding path.' >&2
             exit 1
         fi
         vm shell mlx5-host -- ping -c 3 -W 3 198.18.0.1
         vm shell mlx5-host -- sudo ip netns exec mlx5-vf2 ping -c 3 -W 3 198.18.0.1
-        vm shell mlx5-dpu -- sudo ip link set mlx5h1 master br-mlx5-1
+        vm shell mlx5-dpu -- sudo /usr/local/libexec/mlx5-standalone native-link 1 master br-mlx5-1
         vm shell mlx5-host -- sudo ip netns exec mlx5-vf1 ping -c 3 -W 3 198.18.0.1
     fi
     vm shell mlx5-host -- sudo bash /tmp/mlx5-vf disable
