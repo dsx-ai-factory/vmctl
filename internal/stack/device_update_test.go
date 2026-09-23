@@ -57,7 +57,7 @@ func (r *deviceUpdateRuntime) StartMachine(ctx context.Context, id string, wait 
 	return r.recordingRuntime.StartMachine(ctx, id, wait, accelerator)
 }
 
-func deviceUpdateFixture(t *testing.T, status domain.MachineState, fromBuild ...bool) (StackService, Config, UpTargets, UpRequest, *deviceUpdateRuntime) {
+func deviceUpdateFixture(t *testing.T, status domain.MachineState) (StackService, Config, UpTargets, UpRequest, *deviceUpdateRuntime) {
 	t.Helper()
 	store := state.MustNew(t.TempDir())
 	t.Cleanup(func() {
@@ -67,9 +67,6 @@ func deviceUpdateFixture(t *testing.T, status domain.MachineState, fromBuild ...
 	})
 	d := domain.VirtualDevice{ID: "device", Name: "demo/shared", Stack: "demo", Image: "registry.example.com/device:1", ImageDigest: "sha256:" + strings.Repeat("a", 64), Library: "/old.so",
 		Descriptor: domain.DeviceDescriptor{ABI: 2, Name: "simple", Ports: map[string]device.PCIInterface{"left": {}, "right": {}}}, Ports: []domain.DevicePort{{Name: "left", BindingID: "left"}, {Name: "right", BindingID: "right"}}}
-	if len(fromBuild) != 0 && fromBuild[0] {
-		d.Build, d.Image, d.ImageDigest = "/source", "", ""
-	}
 	if err := store.AddDevice(t.Context(), d); err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +98,6 @@ func deviceUpdateFixture(t *testing.T, status domain.MachineState, fromBuild ...
 	}
 	expected := devices[0]
 	desired := expected
-	desired.Build = ""
 	desired.Image, desired.ImageDigest, desired.Library = config.Devices["shared"].Image, "sha256:"+strings.Repeat("b", 64), "/new.so"
 	request.DeviceUpdates = []domain.DeviceImageUpdate{{Expected: expected, Desired: desired}}
 	runtime := &deviceUpdateRuntime{recordingRuntime: &recordingRuntime{store: store}, t: t, updates: request.DeviceUpdates}
@@ -111,72 +107,6 @@ func deviceUpdateFixture(t *testing.T, status domain.MachineState, fromBuild ...
 		t.Fatal(err)
 	}
 	return service, config, targets, request, runtime
-}
-
-func TestStackDeviceBuildMigration(t *testing.T) {
-	for _, phase := range []string{"success", "stop failure", "start failure"} {
-		t.Run(phase, func(t *testing.T) {
-			s, c, targets, request, r := deviceUpdateFixture(t, domain.MachineRunning, true)
-			request.RestartAuthorized = true
-			failure := errors.New("injected failure")
-			if phase == "stop failure" {
-				r.stopErr = failure
-			} else if phase == "start failure" {
-				r.startErr = failure
-			}
-			_, err := s.Up(t.Context(), c, targets, request)
-			if phase == "success" {
-				if err != nil {
-					t.Fatal(err)
-				}
-				want := []string{"stop:b", "stop:a", "start:a", "start:b", "inspect-exports:demo"}
-				if !reflect.DeepEqual(r.events, want) {
-					t.Fatalf("migration events=%v want %v", r.events, want)
-				}
-			} else {
-				if !errors.Is(err, failure) {
-					t.Fatalf("migration failure: %v", err)
-				}
-				saved, err := r.store.ListDevices(t.Context())
-				if err != nil {
-					t.Fatal(err)
-				}
-				want := request.DeviceUpdates[0].Desired
-				if phase == "stop failure" {
-					want = request.DeviceUpdates[0].Expected
-				} else {
-					request.DeviceUpdates = nil
-				}
-				if saved[0].Build != want.Build || saved[0].ImageDigest != want.ImageDigest {
-					t.Fatal("failure left inconsistent build/image state")
-				}
-				r.stopErr, r.startErr = nil, nil
-				targets, err = s.ResolveUp(t.Context(), c)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if _, err := s.Up(t.Context(), c, targets, request); err != nil {
-					t.Fatal(err)
-				}
-			}
-			saved, err := r.store.ListDevices(t.Context())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if saved[0].ID != "device" || saved[0].Build != "" || saved[0].Image != c.Devices["shared"].Image {
-				t.Fatal("migration did not preserve identity and clear the source build")
-			}
-			for _, id := range []string{"a", "b"} {
-				machine, err := r.store.Resolve(t.Context(), id)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if machine.DiskPath != "/retained-"+id || machine.Devices[0].DeviceID != "device" || machine.Devices[0].Library != "/new.so" {
-					t.Fatal("migration changed the VM disk or device binding")
-				}
-			}
-		})
-	}
 }
 
 func TestStackDeviceUpdateStopsAllConsumersBeforeSwitch(t *testing.T) {
@@ -292,7 +222,7 @@ func TestStackDeviceUpdateRejectsOrphanBeforeStopping(t *testing.T) {
 }
 
 func TestDeviceImageUpdateFencesActiveRuntimeAndStalePlans(t *testing.T) {
-	for _, scenario := range []string{"running", "runtime", "stale", "identity", "bindings", "ineligible", "source destination"} {
+	for _, scenario := range []string{"running", "runtime", "stale", "identity", "bindings", "ineligible"} {
 		t.Run(scenario, func(t *testing.T) {
 			_, _, _, request, r := deviceUpdateFixture(t, domain.MachineStopped)
 			updates := request.DeviceUpdates
@@ -313,9 +243,6 @@ func TestDeviceImageUpdateFencesActiveRuntimeAndStalePlans(t *testing.T) {
 				reason = "saved device or bindings changed"
 			case "ineligible":
 				updates[0].Desired.Image = ""
-				reason = "device is not eligible for an image update"
-			case "source destination":
-				updates[0].Desired.Build = "/another-source"
 				reason = "device is not eligible for an image update"
 			case "identity":
 				updates[0].Desired.ID = "replacement"

@@ -24,9 +24,8 @@ func (s Service) EnsureImage(ctx context.Context, stack, name, image string) (do
 	return s.prepareImage(ctx, stack, name, image, false)
 }
 
-// PrepareImage verifies an image replacement or source-to-image migration
-// without changing the saved device. New declarations are materialized normally;
-// existing image references remain pinned.
+// PrepareImage verifies a replacement without changing the saved device. New
+// declarations are materialized normally; existing references remain pinned.
 func (s Service) PrepareImage(ctx context.Context, stack, name, image string) (domain.VirtualDevice, error) {
 	return s.prepareImage(ctx, stack, name, image, true)
 }
@@ -56,10 +55,10 @@ func (s Service) prepareImage(ctx context.Context, stack, name, image string, al
 		if existing.Phase != "ready" {
 			return empty, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device deletion is in progress", Fields: []diagnostic.Field{{Label: "device ID", Value: existing.ID}}, Hint: "retry 'vm stack down' to finish device cleanup"}
 		}
-		if !allowUpdate && (existing.Build != "" || existing.Image != ref.Name()) {
+		if existing.Build != "" || (!allowUpdate && existing.Image != ref.Name()) {
 			return empty, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device declaration changed", Hint: "run 'vm stack down' before rebuilding the device"}
 		}
-		if existing.Build == "" && !deviceartifact.ValidDigest(existing.ImageDigest) {
+		if !deviceartifact.ValidDigest(existing.ImageDigest) {
 			return empty, failure("device image digest is invalid", nil)
 		}
 	}
@@ -107,7 +106,7 @@ func (s Service) prepareImage(ctx context.Context, stack, name, image string, al
 				}
 			}
 		}
-		existing.Build, existing.Image, existing.ImageDigest, existing.Library = "", ref.Name(), entry.Digest, entry.LibraryPath
+		existing.Image, existing.ImageDigest, existing.Library = ref.Name(), entry.Digest, entry.LibraryPath
 		return existing, s.checkFilesystem(existing)
 	}
 	if existing.ID != "" {

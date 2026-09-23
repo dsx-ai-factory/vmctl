@@ -189,9 +189,6 @@ devices:
 
 The replacement is verified before guests stop. Its device descriptor must
 match the existing one, including ports, PCI interfaces, and filesystem support.
-An existing source-built device can use the same update flow: replace its
-`devices.<name>.build` field with `devices.<name>.image`. The verified image
-replaces the source-built artifact while retaining the existing logical device.
 All attached running or frozen guests stop before the package switches, then
 restart once in dependency order. Interactive use asks for restart confirmation;
 non-interactive use requires `vm stack up --force`. Device identities, peer

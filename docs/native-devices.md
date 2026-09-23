@@ -95,9 +95,7 @@ can be reused offline; if their package cache is missing, recovery pulls the
 saved digest.
 
 To update a device, change `devices.<name>.image` to the new tag or digest and
-run `vm stack up`. A source-built device can migrate to an image by replacing
-`devices.<name>.build` with `devices.<name>.image` in the same way.
-The replacement must retain the same device descriptor,
+run `vm stack up`. The replacement must retain the same device descriptor,
 including ports, PCI interfaces, and filesystem support. All attached running
 or frozen guests stop before the package switches and restart in dependency
 order. The existing restart prompt applies; use `--force` for non-interactive
@@ -106,11 +104,11 @@ and VM disks survive. A reference change resolving to the same package does not
 restart guests. `stack build` caches and validates replacements without changing
 the package used by existing devices.
 
-After changing source, a binding, the device descriptor, or switching from
-`image` to `build`, run `vm stack down`, then build and apply the stack again.
+After changing source, a binding, the device descriptor, or switching between
+`build` and `image`, run `vm stack down`, then build and apply the stack again.
 To adopt a new release under an unchanged mutable tag, pull it, tear the stack
-down, and build or apply it again. Source artifacts remain pinned until migration
-to an image or teardown. Old 0.1–0.4 files keep their existing behavior; using
+down, and build or apply it again. Source builds remain immutable for the
+lifetime of a device. Old 0.1–0.4 files keep their existing behavior; using
 devices requires explicitly selecting 0.5.
 
 ## Device code and QEMU

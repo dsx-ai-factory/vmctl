@@ -343,9 +343,8 @@ stack files require no migration.
 Unknown fields,
 declarations, and ports are rejected. Image port membership is checked after resolving its
 package during stack build or up; configuration validation requires no registry
-access. The optional maps default to empty. Changing `devices.<name>.image`,
-or replacing `devices.<name>.build` with `devices.<name>.image`, updates the
-existing device when the replacement has the same device descriptor
+access. The optional maps default to empty. Changing `devices.<name>.image`
+updates the existing device when the replacement has the same device descriptor
 (including ports, PCI interfaces, and filesystem support). Device identity,
 peer credentials, bindings, persistent device files, and VM disks are retained.
 All attached running or frozen VMs stop before any replacement is committed,
@@ -355,8 +354,8 @@ restart. Stopped consumers use the replacement on their next start.
 
 `stack build` verifies and caches replacements without applying them to existing
 devices. Unchanged references stay pinned; pulling a moved tag does not update
-an existing device. Source and binding changes, switching from `image` to
-`build`, and incompatible device descriptors still require teardown and
+an existing device. Source and binding changes, switching between `build` and
+`image`, and incompatible device descriptors still require teardown and
 recreation. Existing 0.5 files need no migration; no new field is recognized by
 older stack formats. Format 0.5 retains the other 0.4 rules.
 
