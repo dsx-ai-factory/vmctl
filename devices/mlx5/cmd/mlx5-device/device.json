@@ -1,0 +1,65 @@
+{
+  "filesystem": true,
+  "abi": 2,
+  "name": "mlx5",
+  "ports": {
+    "dpu": {
+      "pci": {
+        "vendor_id": 5555,
+        "device_id": 41686,
+        "class_id": 512,
+        "revision": 0
+      },
+      "bars": [
+        1048576,
+        4096,
+        67108864
+      ],
+      "dma": true,
+      "events": true,
+      "no_intx": true,
+      "msix_vectors": 32,
+      "deferred_ready": true,
+      "pci_vendor_bytes": 24,
+      "pci_vpd_bytes": 128
+    },
+    "host": {
+      "pci": {
+        "vendor_id": 5555,
+        "device_id": 41686,
+        "class_id": 512,
+        "revision": 0
+      },
+      "bars": [
+        1048576,
+        4096
+      ],
+      "dma": true,
+      "events": true,
+      "no_intx": true,
+      "msix_vectors": 32,
+      "deferred_ready": true,
+      "sriov": {
+        "dynamic": true,
+        "total_vfs": 16,
+        "device_id": 4126
+      },
+      "pci_vendor_bytes": 24,
+      "pci_vpd_bytes": 128
+    },
+    "server": {
+      "pci": {
+        "vendor_id": 4660,
+        "device_id": 4594,
+        "class_id": 2176,
+        "revision": 2
+      },
+      "bars": [
+        4096,
+        32768,
+        4096
+      ],
+      "events": true
+    }
+  }
+}

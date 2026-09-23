@@ -1,0 +1,374 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+// Package packet transports Ethernet frames between native client functions and
+// the DPU server. Authentication comes from peer membership, never frame bytes.
+package packet
+
+import (
+	"bytes"
+	"encoding/binary"
+	"strconv"
+	"sync"
+
+	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/limits"
+	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/statistics"
+	"github.com/nvidia-dev/vmctl/devices/mlx5/management"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/pkg/device"
+)
+
+const MaxFrame = limits.MaxFrame
+
+var magic = []byte{'M', 'L', 'X', '5', 'P', 'K', 'T', 1}
+
+type Router struct {
+	mu       sync.Mutex
+	peers    device.Peers
+	queues   [5][]device.Message
+	stats    [5]*statistics.Counters
+	changed  chan struct{}
+	notifier device.Notifier
+}
+type channel struct {
+	router *Router
+	index  int
+}
+
+func NewRouter(peers device.Peers) *Router {
+	return &Router{peers: peers, changed: make(chan struct{}, 1)}
+}
+
+// SetStatistics assigns optional counters before workers are attached.
+func (r *Router) SetStatistics(c *statistics.Collection) {
+	for i, name := range []string{"control", "packets", "management", "configuration", "host-functions"} {
+		r.stats[i] = c.Group("router/" + name)
+	}
+}
+
+// SetNotifier binds the frontend wake capability before workers are attached.
+func (r *Router) SetNotifier(n device.Notifier) { r.notifier = n }
+func (r *Router) Changes() <-chan struct{}      { return r.changed }
+func (r *Router) Subscribe() (device.PeerSubscription, error) {
+	peers, ok := r.peers.(device.ObservablePeers)
+	if !ok {
+		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "Device packet transport requires peer notifications"}
+	}
+	return peers.Subscribe(), nil
+}
+func (r *Router) Notify() {
+	select {
+	case r.changed <- struct{}{}:
+	default:
+	}
+	if r.notifier != nil {
+		r.notifier.Notify()
+	}
+}
+func (c channel) Notify()                     { c.router.Notify() }
+func (r *Router) Control() device.Peers       { return channel{r, 0} }
+func (r *Router) Packets() device.Peers       { return channel{r, 1} }
+func (r *Router) Management() device.Peers    { return channel{r, 2} }
+func (r *Router) Configuration() device.Peers { return channel{r, 3} }
+func (r *Router) HostFunctions() device.Peers { return channel{r, 4} }
+func (r *Router) Reset() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.queues = [5][]device.Message{}
+	for _, stats := range r.stats {
+		stats.Queue(0)
+		stats.Add(statistics.Resets, 1)
+	}
+}
+func (c channel) List() []device.PeerInfo { return c.router.peers.List() }
+func (c channel) TrySend(to device.PeerID, data []byte) device.SendResult {
+	return c.router.peers.TrySend(to, data)
+}
+func (c channel) TryReceive() (device.Message, bool) {
+	r := c.router
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for range 64 {
+		if len(r.queues[c.index]) > 0 {
+			message := r.queues[c.index][0]
+			r.queues[c.index][0] = device.Message{}
+			r.queues[c.index] = r.queues[c.index][1:]
+			r.stats[c.index].Queue(uint64(len(r.queues[c.index])))
+			return message, true
+		}
+		message, ok := r.peers.TryReceive()
+		if !ok {
+			return device.Message{}, false
+		}
+		index := 0
+		if len(message.Data) >= 8 && (bytes.Equal(message.Data[:8], magic) || string(message.Data[:8]) == fragmentMagic) {
+			index = 1
+		} else if len(message.Data) >= 8 && string(message.Data[:8]) == "MLX5CFG3" {
+			index = 3
+		} else if len(message.Data) >= 8 && string(message.Data[:8]) == "MLX5HST1" {
+			index = 4
+		} else if management.IsMessage(message.Data) {
+			index = 2
+		}
+		if len(r.queues[index]) < 128 {
+			r.queues[index] = append(r.queues[index], message)
+			r.stats[index].Queue(uint64(len(r.queues[index])))
+			if index != c.index {
+				r.Notify()
+			}
+		} else {
+			r.stats[index].Add(statistics.QueueFullDrops, 1)
+		}
+	}
+	r.Notify() // The bounded demultiplexer may still have unread input.
+	return device.Message{}, false
+}
+
+func encode(function uint16, frame []byte) []byte {
+	if len(frame) < 14 || len(frame) > MaxFrame || function > 63 {
+		return nil
+	}
+	wire := make([]byte, 16+len(frame))
+	copy(wire, magic)
+	binary.LittleEndian.PutUint16(wire[8:10], function)
+	binary.LittleEndian.PutUint16(wire[10:12], uint16(len(frame)&0xffff))
+	copy(wire[16:], frame)
+	return wire
+}
+func decode(wire []byte) (uint16, []byte, bool) {
+	if len(wire) < 30 || len(wire) > 16+MaxFrame || !bytes.Equal(wire[:8], magic) || binary.LittleEndian.Uint32(wire[12:16]) != 0 {
+		return 0, nil, false
+	}
+	fn := binary.LittleEndian.Uint16(wire[8:10])
+	length := int(binary.LittleEndian.Uint16(wire[10:12]))
+	if fn > 63 || length != len(wire)-16 {
+		return 0, nil, false
+	}
+	return fn, wire[16:], true
+}
+func peerFor(peers device.Peers, port string) device.PeerID {
+	var id device.PeerID
+	for _, peer := range peers.List() {
+		if peer.Port == port {
+			if id != "" {
+				return ""
+			}
+			id = peer.ID
+		}
+	}
+	return id
+}
+
+type Client struct {
+	peers     device.Peers
+	function  uint16
+	role      string
+	closed    bool
+	onClose   func()
+	onDiscard func()
+}
+
+func NewClient(peers device.Peers, function uint16) *Client {
+	return &Client{peers: framePeers(peers), function: function, role: "server"}
+}
+func (c *Client) TryTransmit(frame []byte) bool {
+	if c.closed {
+		return false
+	}
+	server := peerFor(c.peers, c.role)
+	if server == "" {
+		return false
+	}
+	wire := encode(c.function, frame)
+	return wire != nil && c.peers.TrySend(server, wire) == device.SendQueued
+}
+func (c *Client) TryReceive() ([]byte, bool) {
+	if c.closed {
+		return nil, false
+	}
+	server := peerFor(c.peers, c.role)
+	for range 32 {
+		message, ok := c.peers.TryReceive()
+		if !ok {
+			return nil, false
+		}
+		fn, frame, valid := decode(message.Data)
+		if valid && message.From == server && fn == c.function {
+			return frame, true
+		}
+	}
+	notifyPeers(c.peers)
+	return nil, false
+}
+
+func (c *Client) Close() {
+	if !c.closed {
+		c.closed = true
+		if c.onClose != nil {
+			c.onClose()
+		}
+	}
+}
+
+// Discard releases queued packets on function reset without closing the route.
+func (c *Client) Discard() {
+	if !c.closed && c.onDiscard != nil {
+		c.onDiscard()
+	}
+}
+
+// Functions preserves packets for every active PCI function while one function
+// polls the shared transport. Each function owns a bounded independent queue.
+type Functions struct {
+	statistics *statistics.Collection
+	stats      [64]*statistics.Counters
+	peers      device.Peers
+	active     [64]bool
+	queues     [64][]device.Message
+	notifiers  [64]device.Notifier
+	waiting    [64]bool
+	routes     map[functionRoute]uint16
+}
+
+type functionRoute struct {
+	role     string
+	function uint16
+}
+
+func NewFunctions(peers device.Peers) *Functions            { return &Functions{peers: framePeers(peers)} }
+func (f *Functions) SetStatistics(c *statistics.Collection) { f.statistics = c }
+func (f *Functions) SetNotifier(function uint16, notifier device.Notifier) {
+	f.notifiers[function] = notifier
+}
+func (f *Functions) Reset() {
+	f.queues = [64][]device.Message{}
+	for _, stats := range f.stats {
+		stats.Queue(0)
+		stats.Add(statistics.Resets, 1)
+	}
+	f.peers.(*frameTransport).reset()
+	f.wakeSenders()
+}
+func (f *Functions) Discard(function uint16) {
+	if function < 64 {
+		f.queues[function] = nil
+		f.stats[function].Queue(0)
+		f.waiting[function] = false
+		for route, slot := range f.routes {
+			if slot == function {
+				f.peers.(*frameTransport).discardPeer(peerFor(f.peers, route.role), route.function)
+			}
+		}
+		if f.peers.(*frameTransport).pending == nil {
+			f.wakeSenders()
+		}
+	}
+}
+
+func (f *Functions) wakeSenders() {
+	for function, waiting := range f.waiting {
+		if waiting && f.notifiers[function] != nil {
+			f.notifiers[function].Notify()
+		}
+	}
+}
+func (f *Functions) Open(function uint16) (*Client, error) {
+	return f.OpenPeer(function, function, "server")
+}
+
+// OpenPeer separates the local queue slot from the authenticated remote role
+// and wire function. The DPU's uplink and host PF both use wire function zero.
+func (f *Functions) OpenPeer(slot, function uint16, role string) (*Client, error) {
+	route := functionRoute{role, function}
+	_, exists := f.routes[route]
+	if slot >= 64 || function >= 64 || f.active[slot] || exists || (role != "server" && role != "host" && role != "dpu") {
+		return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "Device packet function is unavailable or already open"}
+	}
+	if f.routes == nil {
+		f.routes = make(map[functionRoute]uint16)
+	}
+	f.routes[route] = slot
+	f.active[slot] = true
+	f.stats[slot] = f.statistics.Group("transport/" + strconv.Itoa(int(slot)))
+	// Fragment once at the shared transport, so concurrent functions cannot
+	// interleave partial frames in the receiver's per-peer assembly slot.
+	c := &Client{peers: functionPeers{f, slot}, function: function, role: role}
+	c.onDiscard = func() { f.Discard(slot) }
+	c.onClose = func() { f.Discard(slot); delete(f.routes, route); f.active[slot] = false; f.notifiers[slot] = nil }
+	return c, nil
+}
+
+type functionPeers struct {
+	owner    *Functions
+	function uint16
+}
+
+func (p functionPeers) Notify() {
+	if n := p.owner.notifiers[p.function]; n != nil {
+		n.Notify()
+	}
+}
+
+func (p functionPeers) List() []device.PeerInfo { return p.owner.peers.List() }
+func (p functionPeers) TrySend(to device.PeerID, data []byte) device.SendResult {
+	f := p.owner
+	result := f.peers.TrySend(to, data)
+	// A fragmented frame owns the shared wire until its final fragment. Other
+	// functions wait for that owner as well as transport capacity, and must
+	// be woken even if finishing the frame did not fill the transport queue.
+	if result == device.SendInvalid && f.peers.(*frameTransport).pending != nil {
+		result = device.SendFull
+	}
+	f.waiting[p.function] = result == device.SendFull
+	if result == device.SendQueued || result == device.SendDisconnected {
+		f.wakeSenders()
+	}
+	return result
+}
+func (p functionPeers) TryReceive() (device.Message, bool) {
+	f := p.owner
+	members := f.peers.List()
+	for range 64 {
+		if len(f.queues[p.function]) != 0 {
+			message := f.queues[p.function][0]
+			f.queues[p.function][0] = device.Message{}
+			f.queues[p.function] = f.queues[p.function][1:]
+			f.stats[p.function].Queue(uint64(len(f.queues[p.function])))
+			return message, true
+		}
+		message, ok := f.peers.TryReceive()
+		if !ok {
+			return device.Message{}, false
+		}
+		wireFunction, _, valid := decode(message.Data)
+		role := ""
+		for _, member := range members {
+			if member.ID == message.From {
+				role = member.Port
+				break
+			}
+		}
+		function, routed := f.routes[functionRoute{role, wireFunction}]
+		if valid && routed && message.From == peerFor(f.peers, role) && f.active[function] {
+			if len(f.queues[function]) >= 128 {
+				f.stats[function].Add(statistics.QueueFullDrops, 1)
+				continue
+			}
+			f.queues[function] = append(f.queues[function], message)
+			f.stats[function].Queue(uint64(len(f.queues[function])))
+			if function != p.function {
+				if n := f.notifiers[function]; n != nil {
+					n.Notify()
+				}
+			}
+		}
+	}
+	p.Notify()
+	return device.Message{}, false
+}
+
+func notifyPeers(peers device.Peers) {
+	if n, ok := peers.(interface{ Notify() }); ok {
+		n.Notify()
+	}
+}
