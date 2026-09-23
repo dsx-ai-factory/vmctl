@@ -19,6 +19,7 @@ runtime_dns_dropin=$example_dir/dpu/10-nico-local-runtime-dns.conf
 verify_dpf=$example_dir/verify-dpf.sh
 relay_manifest=$repo_root/library/nico/lab/k8s/dhcp-relay-dpf.yaml
 
+python3 "$example_dir/tests/dpu-startup/test.py"
 (cd "$repo_root" && go test ./examples/nico-local-dpf/src/firmware-media)
 grep -Fq 'variable "nico_local_firmware_media_binary"' \
   "$image_recipe"

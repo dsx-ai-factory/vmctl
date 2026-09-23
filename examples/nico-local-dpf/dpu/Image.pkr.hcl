@@ -139,6 +139,7 @@ build {
       trap 'printf "%s\n" "VM-BEHAVIORAL-DPU/1 ERROR" >/dev/console' EXIT
       . /etc/vm/nico-local-defaults
       . /etc/vm/environment
+      /usr/local/libexec/vm-library-authorize-key
 
       DPU_CONTROL_MODE=$${DPU_CONTROL_MODE:-dpf}
       [ "$DPU_CONTROL_MODE" = dpf ] || {
