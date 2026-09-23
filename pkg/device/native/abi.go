@@ -8,6 +8,10 @@ package native
 #include <stdint.h>
 
 typedef uint32_t (*vm_device_dma_fn)(uintptr_t, uint64_t, void *, uint32_t, uint32_t);
+typedef void (*vm_device_notify_fn)(uintptr_t);
+static void vm_device_notify_call(vm_device_notify_fn notify, uintptr_t opaque) {
+    notify(opaque);
+}
 static uint32_t vm_device_dma_call(vm_device_dma_fn transfer, uintptr_t opaque,
                                  uint64_t address, void *buffer, uint32_t length,
                                  uint32_t write) {
@@ -48,13 +52,44 @@ func VMDeviceOpenDMA(path *C.char, transfer C.vm_device_dma_fn, opaque C.uintptr
 	return opened(i, err, message, capacity)
 }
 
+// VMDeviceOpenEvents supplies an asynchronous scheduling callback. It may be
+// called from workers, so it must only schedule frontend work, never run it.
+// Close revokes and joins users of this callback before returning to QEMU.
+//
+//export VMDeviceOpenEvents
+func VMDeviceOpenEvents(path *C.char, transfer C.vm_device_dma_fn, notify C.vm_device_notify_fn, opaque C.uintptr_t, message *C.char, capacity C.uint32_t) C.uint64_t {
+	var memory device.Memory
+	if transfer != nil {
+		memory = nativeDMA{transfer: transfer, opaque: opaque}
+	}
+	var signal func()
+	if notify != nil {
+		signal = func() { C.vm_device_notify_call(notify, opaque) }
+	}
+	i, err := openEvents(C.GoString(path), memory, signal)
+	return opened(i, err, message, capacity)
+}
+
+//export VMDeviceHandleEvents
+func VMDeviceHandleEvents(handle C.uint64_t, message *C.char, capacity C.uint32_t) C.uint32_t {
+	if err := instance(handle).HandleEvents(); err != nil {
+		writeMessage(err, message, capacity)
+		return 1
+	}
+	return 0
+}
+
+func writeMessage(err error, message *C.char, capacity C.uint32_t) {
+	if capacity > 0 {
+		buffer := unsafe.Slice((*byte)(unsafe.Pointer(message)), int(capacity))
+		n := copy(buffer[:len(buffer)-1], err.Error())
+		buffer[n] = 0
+	}
+}
+
 func opened(instance *deviceInstance, err error, message *C.char, capacity C.uint32_t) C.uint64_t {
 	if err != nil {
-		if capacity > 0 {
-			buffer := unsafe.Slice((*byte)(unsafe.Pointer(message)), int(capacity))
-			n := copy(buffer[:len(buffer)-1], err.Error())
-			buffer[n] = 0
-		}
+		writeMessage(err, message, capacity)
 		return 0
 	}
 	return C.uint64_t(cgo.NewHandle(instance))
@@ -169,6 +204,20 @@ func VMDeviceOpenVF(parent C.uint64_t, index C.uint16_t, transfer C.vm_device_dm
 		memory = nativeDMA{transfer: transfer, opaque: opaque}
 	}
 	child, err := openVF(instance(parent), uint16(index), memory)
+	return opened(child, err, message, capacity)
+}
+
+//export VMDeviceOpenVFEvents
+func VMDeviceOpenVFEvents(parent C.uint64_t, index C.uint16_t, transfer C.vm_device_dma_fn, notify C.vm_device_notify_fn, opaque C.uintptr_t, message *C.char, capacity C.uint32_t) C.uint64_t {
+	var memory device.Memory
+	if transfer != nil {
+		memory = nativeDMA{transfer: transfer, opaque: opaque}
+	}
+	var signal func()
+	if notify != nil {
+		signal = func() { C.vm_device_notify_call(notify, opaque) }
+	}
+	child, err := openVFEvents(instance(parent), uint16(index), memory, signal)
 	return opened(child, err, message, capacity)
 }
 

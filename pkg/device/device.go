@@ -66,6 +66,7 @@ type PCIInterface struct {
 	PCI            PCIIdentity `json:"pci,omitzero"`
 	BARs           []uint64    `json:"bars,omitempty"`
 	DMA            bool        `json:"dma,omitempty"`
+	Events         bool        `json:"events,omitempty"`
 	NoINTx         bool        `json:"no_intx,omitempty"`
 	MSIXVectors    uint32      `json:"msix_vectors,omitempty"`
 	DeferredReady  bool        `json:"deferred_ready,omitempty"`
@@ -92,6 +93,8 @@ type Host interface {
 	// setup, but transfers require a live device callback. An attachment
 	// that does not declare DMA receives an error instead of a capability.
 	Memory() (Memory, error)
+	// Notifier obtains the frontend wakeup capability declared by OnEvent.
+	Notifier() (Notifier, error)
 }
 
 // MaxDMATransfer bounds one synchronous copy to or from guest memory.
@@ -104,7 +107,7 @@ const MaxDMATransfer = 1 << 20
 // PCI transactions.
 //
 // Calls are permitted only synchronously from Read, Write, Reset, IRQ or
-// MSIXPending or PCI vendor-capability callbacks, on the frontend thread.
+// MSIXPending, HandleEvents or PCI vendor-capability callbacks, on the frontend thread.
 // Setup callbacks, background goroutines and
 // closed instances cannot access guest memory. Each callback must do bounded
 // work; large queues must be processed over several callbacks.

@@ -16,6 +16,8 @@
 #include "qapi/error.h"
 #include "qemu/module.h"
 #include "qemu/timer.h"
+#include "qemu/main-loop.h"
+#include "qemu/error-report.h"
 #include "migration/vmstate.h"
 #include <gmodule.h>
 
@@ -24,6 +26,7 @@
 OBJECT_DECLARE_SIMPLE_TYPE(VMCTLPCI, VMCTL_PCI)
 
 typedef uint32_t (*VMCTLDMATransfer)(uintptr_t, uint64_t, void *, uint32_t, uint32_t);
+typedef void (*VMCTLNotify)(uintptr_t);
 
 /* A Go worker must never enter QEMU's memory subsystem. Track the dispatched
  * instance per OS thread, preserving the owner across nested callbacks. */
@@ -39,6 +42,9 @@ struct VMCTLPCI {
     PCIDevice parent_obj;
     VMCTLBar bars[6];
     QEMUTimer *timer;
+    QEMUBH *event_bh;
+    bool events;
+    bool events_failed;
     char *library;
     char *config;
     uint16_t vendor_id;
@@ -65,6 +71,9 @@ struct VMCTLPCI {
     uint32_t (*abi)(void);
     uint64_t (*open)(char *, char *, uint32_t);
     uint64_t (*open_dma)(char *, VMCTLDMATransfer, uintptr_t, char *, uint32_t);
+    uint64_t (*open_events)(char *, VMCTLDMATransfer, VMCTLNotify, uintptr_t, char *, uint32_t);
+    uint64_t (*open_vf_events)(uint64_t, uint16_t, VMCTLDMATransfer, VMCTLNotify, uintptr_t, char *, uint32_t);
+    uint32_t (*handle_events)(uint64_t, char *, uint32_t);
     uint64_t (*read)(uint64_t, uint32_t, uint64_t, uint32_t);
     void (*write)(uint64_t, uint32_t, uint64_t, uint64_t, uint32_t);
     void (*reset)(uint64_t);
@@ -190,7 +199,13 @@ static void vmctl_write_config(PCIDevice *pdev, uint32_t address,
             }
         }
     }
+    bool was_msix_enabled = s->events && s->msix_vectors && msix_enabled(pdev);
     pci_default_write_config(pdev, address, value, length);
+    if (s->event_bh && !s->events_failed && s->msix_vectors &&
+        !was_msix_enabled && msix_enabled(pdev)) {
+        /* A completion retained while disabled needs no new device event. */
+        qemu_bh_schedule(s->event_bh);
+    }
     vmctl_vpd_write(s, address, length);
     if (s->sriov_vfs) {
         const unsigned control = 0x100 + PCI_SRIOV_CTRL;
@@ -297,10 +312,54 @@ static void vmctl_poll(void *opaque)
     timer_mod(s->timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 1);
 }
 
+/* The sole callback Go may invoke from a worker: schedule, never dispatch.
+ * VMDeviceClose revokes this capability before event_bh is deleted. */
+static void vmctl_notify(uintptr_t opaque)
+{
+    VMCTLPCI *s = (VMCTLPCI *)opaque;
+    qemu_bh_schedule(s->event_bh);
+}
+
+static void vmctl_handle_events(void *opaque)
+{
+    VMCTLPCI *s = opaque;
+    if (!s->handle || s->events_failed) {
+        return;
+    }
+    char message[1024] = {0};
+    VMCTLPCI *previous = vmctl_dma_owner;
+    vmctl_dma_owner = s;
+    uint32_t result = s->handle_events(s->handle, message, sizeof(message));
+    if (!result) {
+        vmctl_update_irq(s);
+    }
+    vmctl_dma_owner = previous;
+    if (result) {
+        s->events_failed = true;
+        qemu_bh_cancel(s->event_bh);
+        error_report("%s", message);
+    }
+}
+
+static void vmctl_close_model(VMCTLPCI *s)
+{
+    if (s->handle) {
+        s->close(s->handle);
+        s->handle = 0;
+    }
+    if (s->event_bh) {
+        qemu_bh_delete(s->event_bh);
+        s->event_bh = NULL;
+    }
+}
+
 static void vmctl_reset(DeviceState *dev)
 {
     VMCTLPCI *s = VMCTL_PCI(dev);
     if (s->handle) {
+        if (s->event_bh) {
+            qemu_bh_cancel(s->event_bh);
+        }
         if (s->sriov_vfs) {
             pcie_sriov_pf_reset(&s->parent_obj);
         }
@@ -335,6 +394,7 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
         s->class_id = pf->class_id;
         s->revision = pf->revision;
         s->no_intx = true;
+        s->events = pf->events;
         s->msix_vectors = pf->msix_vectors;
         s->dma = true;
         memcpy(s->bar_sizes, pf->bar_sizes, sizeof(s->bar_sizes));
@@ -424,8 +484,25 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
         LOAD("VMDeviceVFCapacity", vf_capacity);
     }
     LOAD("VMDeviceClose", close);
+    if (s->events) {
+        LOAD("VMDeviceOpenEvents", open_events);
+        LOAD("VMDeviceHandleEvents", handle_events);
+        if (s->sriov_vfs || is_vf) {
+            LOAD("VMDeviceOpenVFEvents", open_vf_events);
+        }
+    }
 #undef LOAD
-    if (is_vf) {
+    if (s->events) {
+        s->event_bh = qemu_bh_new_guarded(vmctl_handle_events, s,
+                                         &DEVICE(s)->mem_reentrancy_guard);
+        if (is_vf) {
+            s->handle = s->open_vf_events(pf->handle, pcie_sriov_vf_number(pdev),
+                vmctl_dma, vmctl_notify, (uintptr_t)s, message, sizeof(message));
+        } else {
+            s->handle = s->open_events(s->config, s->dma ? vmctl_dma : NULL,
+                vmctl_notify, (uintptr_t)s, message, sizeof(message));
+        }
+    } else if (is_vf) {
         s->handle = s->open_vf(pf->handle, pcie_sriov_vf_number(pdev),
                               vmctl_dma, (uintptr_t)s, message, sizeof(message));
     } else {
@@ -434,6 +511,7 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
             s->open(s->config, message, sizeof(message));
     }
     if (!s->handle) {
+        vmctl_close_model(s);
         error_setg(errp, "initialize vmctl device: %s", message);
         return;
     }
@@ -447,8 +525,7 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
         s->pci_vendor_offset = pci_add_capability(pdev, PCI_CAP_ID_VNDR, 0,
                                                   s->pci_vendor_bytes, errp);
         if (s->pci_vendor_offset < 0) {
-            s->close(s->handle);
-            s->handle = 0;
+            vmctl_close_model(s);
             pcie_cap_exit(pdev);
             return;
         }
@@ -459,8 +536,7 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
         s->pci_vpd_offset = pci_add_capability(pdev, PCI_CAP_ID_VPD, 0,
                                                PCI_CAP_VPD_SIZEOF, errp);
         if (s->pci_vpd_offset < 0) {
-            s->close(s->handle);
-            s->handle = 0;
+            vmctl_close_model(s);
             pcie_cap_exit(pdev);
             return;
         }
@@ -497,8 +573,7 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
             result = msix_init_exclusive_bar(pdev, s->msix_vectors, 5, errp);
         }
         if (result < 0) {
-            s->close(s->handle);
-            s->handle = 0;
+            vmctl_close_model(s);
             pcie_cap_exit(pdev);
             return;
         }
@@ -516,7 +591,7 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
         }
         pcie_sriov_pf_init_vf_bar(pdev, 5, PCI_BASE_ADDRESS_SPACE_MEMORY, 4096);
     }
-    if (!s->no_intx || s->msix_vectors) {
+    if (!s->events && (!s->no_intx || s->msix_vectors)) {
         s->timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, vmctl_poll, s);
         timer_mod(s->timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 1);
     }
@@ -535,8 +610,7 @@ static void vmctl_exit(PCIDevice *pdev)
     if (s->msix_initialized) {
         msix_uninit_exclusive_bar(pdev);
     }
-    s->close(s->handle);
-    s->handle = 0;
+    vmctl_close_model(s);
     pcie_cap_exit(pdev);
 }
 
@@ -544,6 +618,7 @@ static Property vmctl_properties[] = {
     DEFINE_PROP_STRING("library", VMCTLPCI, library),
     DEFINE_PROP_STRING("config", VMCTLPCI, config),
     DEFINE_PROP_BOOL("dma", VMCTLPCI, dma, false),
+    DEFINE_PROP_BOOL("events", VMCTLPCI, events, false),
     DEFINE_PROP_BOOL("no-intx", VMCTLPCI, no_intx, false),
     DEFINE_PROP_UINT16("sriov-vfs", VMCTLPCI, sriov_vfs, 0),
     DEFINE_PROP_UINT16("vf-device-id", VMCTLPCI, vf_device_id, 0),

@@ -160,6 +160,19 @@ func TestWrongPeerRejectedBeforeDeviceReceivesData(t *testing.T) {
 	if left.Connected() || left.Pending() != 0 {
 		t.Fatal("unauthorized peer reached the device channel")
 	}
+	// Client-side rejection can precede the listener finishing its handshake.
+	// A valid exchange proves the listener recovered and completes rejection
+	// processing before cleanup cancels it.
+	right := openLink(t, policyFor(t, d, "right"))
+	waitFor(t, "authorized peer after rejection", func() bool { return left.Connected() && right.Connected() })
+	if right.TrySend([]byte("authorized")) != devapi.SendQueued {
+		t.Fatal("authorized send failed after rejection")
+	}
+	waitFor(t, "authorized payload after rejection", func() bool { return left.Pending() == 1 })
+	data, ok := left.TryReceive()
+	if !ok || string(data) != "authorized" {
+		t.Fatalf("incorrect authorized payload after rejection: %q", data)
+	}
 }
 
 func TestCrossHostPairingAndBindingPersistence(t *testing.T) {

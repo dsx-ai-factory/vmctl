@@ -103,6 +103,9 @@ func nativeDeviceArguments(request StartRequest, runtime Runtime, isa, machine s
 		if d.Interface.NoINTx {
 			frontend += ",no-intx=on"
 		}
+		if d.Interface.Events {
+			frontend += ",events=on"
+		}
 		if d.Interface.MSIXVectors != 0 {
 			frontend += fmt.Sprintf(",msix-vectors=%d", d.Interface.MSIXVectors)
 		}
