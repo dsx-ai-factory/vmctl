@@ -12,6 +12,7 @@ import (
 	"time"
 
 	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
+	"github.com/nvidia-dev/vmctl/internal/deviceipc"
 	"github.com/nvidia-dev/vmctl/internal/invocation"
 	"github.com/nvidia-dev/vmctl/pkg/device"
 )
@@ -72,16 +73,33 @@ func TestDaemonDeliversOnlySystemResetFromQMP(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	requestCtx, end := context.WithTimeout(invocation.WithProcessState(ctx, "/catalog", nil), time.Second)
+	// CLI working directories are independent of the selected state catalog.
+	requestCtx, end := context.WithTimeout(invocation.WithProcessState(ctx, "/checkout", nil), time.Second)
 	defer end()
-	if err := server.ObserveDeviceHost(requestCtx, toolqemu.StartRequest{ID: "host"}, toolqemu.Runtime{Generation: "generation", QMPPath: qmp}); err != nil {
+	request := toolqemu.StartRequest{ID: "host", Devices: []toolqemu.NativeDevice{{Daemon: &deviceipc.Configuration{
+		Attachment: deviceipc.Attachment{Directory: "/catalog"},
+	}}}}
+	if err := server.ObserveDeviceHost(requestCtx, request, toolqemu.Runtime{Generation: "generation", QMPPath: qmp}); err != nil {
 		t.Fatal(err)
 	}
 	server.devices.mu.Lock()
 	w := server.devices.watches["/catalog\x00host"]
 	server.devices.mu.Unlock()
 	if w == nil {
-		t.Fatal("observer missing")
+		t.Fatal("observer missing from state catalog; working directory must not select watcher identity")
+	}
+	// Attachment must reuse the pre-start observer. A second connection to the
+	// single-client lifecycle monitor would wait forever for its QMP greeting.
+	attached, err := server.devices.watch(requestCtx, "/catalog", "host", "generation", qmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attached != w {
+		t.Fatal("attachment did not reuse the pre-start observer")
+	}
+	// Background starts do not carry CLI process state.
+	if err := server.ObserveDeviceHost(ctx, request, toolqemu.Runtime{Generation: "generation", QMPPath: qmp}); err != nil {
+		t.Fatal(err)
 	}
 	sub, release := server.devices.subscribe(ctx, w)
 	defer release()
@@ -107,6 +125,33 @@ func TestDaemonDeliversOnlySystemResetFromQMP(t *testing.T) {
 	case event := <-sub.events:
 		t.Fatalf("extra host event: %s", event)
 	default:
+	}
+}
+
+func TestDeviceHostRejectsInvalidStateDirectory(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		directories []string
+		want        string
+	}{
+		{name: "missing", want: "device host has no state directory"},
+		{name: "empty", directories: []string{""}, want: "device host has no state directory"},
+		{name: "relative", directories: []string{".state"}, want: "device host has no state directory"},
+		{name: "conflicting", directories: []string{"/catalog", "/other"}, want: "device host attachments have different state directories"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			request := toolqemu.StartRequest{ID: "host", Devices: []toolqemu.NativeDevice{{}}}
+			for _, directory := range tt.directories {
+				request.Devices = append(request.Devices, toolqemu.NativeDevice{Daemon: &deviceipc.Configuration{
+					Attachment: deviceipc.Attachment{Directory: directory},
+				}})
+			}
+			server := &Server{}
+			ctx := invocation.WithProcessState(t.Context(), "/checkout", nil)
+			if err := server.ObserveDeviceHost(ctx, request, toolqemu.Runtime{}); err == nil || err.Error() != tt.want {
+				t.Fatalf("error = %v, want %q", err, tt.want)
+			}
+		})
 	}
 }
 
