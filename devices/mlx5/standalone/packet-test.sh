@@ -20,14 +20,14 @@ vm shell mlx5-host -- sudo systemd-run --unit mlx5-tcp-host --collect \
     python3 /tmp/mlx5-traffic.py serve 198.18.0.2
 vm shell mlx5-dpu -- sudo ip netns exec mlx5-peer python3 /tmp/mlx5-traffic.py test 198.18.0.2
 vm shell mlx5-dpu -- sudo bash /tmp/mlx5-network counters
-vm shell mlx5-dpu -- sudo /usr/local/libexec/mlx5-standalone native-link 0 nomaster
+vm shell mlx5-dpu -- sudo /usr/local/libexec/mlx5-standalone native-detach 0
 if vm shell mlx5-host -- ping -c 2 -W 2 198.18.0.1; then
     echo 'Traffic unexpectedly survived removal of DPU bridge forwarding.' >&2
     exit 1
 fi
-vm shell mlx5-dpu -- sudo /usr/local/libexec/mlx5-standalone native-link 0 master br-mlx5
+vm shell mlx5-dpu -- sudo /usr/local/libexec/mlx5-standalone native-attach 0 br-mlx5
 vm shell mlx5-host -- ping -c 4 -W 3 198.18.0.1
-# Exercise real inter-attachment fragmentation and the server packet BAR with
+# Exercise real inter-attachment fragmentation and native representor queues with
 # frames exceeding the core peer transport's 4 KiB message limit.
 vm shell mlx5-host -- sudo bash /tmp/mlx5-network host-mtu 9216
 vm shell mlx5-dpu -- sudo bash /tmp/mlx5-network dpu-mtu 9216

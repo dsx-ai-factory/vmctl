@@ -88,7 +88,7 @@ underlying `mlxconfig get_raw` fails. It then checks:
   VF15 pass bidirectional ping/TCP and independent forwarding checks before
   another reset restores the two-VF default.
 - A service restart restores forwarding without reapplying network setup scripts.
-- OVS replaces the Linux bridges and passes PF/VF forwarding and service recovery.
+- Software OVS forwards through native PF/VF representors and recovers after service restart.
 
 DPU OS replacement is a separate, currently blocked acceptance check. The CLI
 refuses `vm rm` for a stack-owned VM; stack teardown also removes the device.
@@ -317,3 +317,18 @@ VSC removed that blocker. Protocol layouts follow the vendor's
 [VSC implementation](https://github.com/Mellanox/mstflint/blob/master/mtcr_ul/mtcr_ul_com.c)
 and [ICMD implementation](https://github.com/Mellanox/mstflint/blob/master/mtcr_ul/mtcr_ul_icmd_cif.c),
 with live checks against the pinned binary package above.
+
+## Native representor merge qualification (2026-09-23)
+
+The earlier Linux-bridge results above exercised the legacy TAP packet path.
+They do not qualify native representor attachment to Linux bridges. A fresh
+Spark run with stock kernel 7.0.0-30-generic and unchanged MFT 4.34.1-25 passed
+firmware state, privilege, serial persistence, reset, and 16-VF enumeration,
+then failed when attaching a native representor to a Linux bridge. The driver
+requires eswitch metadata offload that this device does not implement.
+
+The standalone workflows now use software OVS from startup, with hardware
+offload disabled. Ping, bidirectional TCP integrity, jumbo frames, isolated
+forwarding, and VF recreation remain required. This is a narrower supported
+networking profile; it does not turn the failed Linux-bridge run into a pass.
+Fresh qualification of this profile is pending.

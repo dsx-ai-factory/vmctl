@@ -8,18 +8,7 @@ readonly fixture
 # vf-test.sh leaves both VFs disabled after proving their removal.
 vm shell mlx5-host -- sudo bash /tmp/mlx5-vf enable
 vm shell mlx5-host -- sudo bash /tmp/mlx5-vf host
-vm cp "$fixture/ovs-guest.sh" mlx5-dpu:/tmp/mlx5-ovs.sh
-if [[ -n ${MLX5_OVS_DEB_DIR:-} ]]; then
-    packages=("$MLX5_OVS_DEB_DIR"/*.deb)
-    [[ -f ${packages[0]} ]]
-    vm shell mlx5-dpu -- sudo install -d -m 1777 /tmp/mlx5-ovs-debs
-    for package in "${packages[@]}"; do
-        vm cp "$package" "mlx5-dpu:/tmp/mlx5-ovs-debs/${package##*/}"
-    done
-    vm shell mlx5-dpu -- sudo bash /tmp/mlx5-ovs.sh /tmp/mlx5-ovs-debs
-else
-    vm shell mlx5-dpu -- sudo bash /tmp/mlx5-ovs.sh
-fi
+vm shell mlx5-dpu -- sudo bash /tmp/mlx5-vf dpu
 check_paths() {
     vm shell mlx5-host -- ping -c 4 -W 3 198.18.0.1
     vm shell mlx5-dpu -- sudo ip netns exec mlx5-peer ping -c 4 -W 3 198.18.0.2

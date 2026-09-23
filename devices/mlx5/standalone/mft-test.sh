@@ -24,6 +24,19 @@ readonly results
 cleanup() {
     local result=$?
     trap - EXIT
+    if [[ $result != 0 ]]; then
+        for machine in mlx5-host mlx5-dpu; do
+            if ! vm shell "$machine" -- sudo bash -c '
+                failed=0
+                for command in "dmesg" "devlink port show" "ip -details link show" "journalctl -u mlx5-backend@nic.service --no-pager -n 100"; do
+                    bash -c "$command" || failed=1
+                done
+                exit "$failed"
+            ' > "$results/$machine-failure.log" 2>&1; then
+                printf 'Warning: incomplete failure diagnostics for %s.\n' "$machine" >&2
+            fi
+        done
+    fi
     if ! vm stack down --force -f "$stack"; then
         echo 'MFT stack cleanup failed.' >&2
         result=1
@@ -44,6 +57,7 @@ done
 vm cp "$backend" mlx5-dpu:/tmp/mlx5-backend
 vm cp "$fixture/../guest/mlx5-backend@.service" mlx5-dpu:/tmp/mlx5-backend@.service
 vm shell mlx5-host -- sudo bash /tmp/mlx5-standalone install host
+bash "$fixture/ovs-install.sh"
 vm shell mlx5-dpu -- sudo bash /tmp/mlx5-standalone install dpu
 serial=$(bash "$fixture/identity-test.sh")
 for machine in mlx5-host mlx5-dpu; do
@@ -103,6 +117,7 @@ replace_dpu() {
     vm cp "$fixture/mft-install.sh" mlx5-dpu:/tmp/mft-install.sh
     vm cp "$fixture/mft-actions.sh" mlx5-dpu:/var/tmp/mft-actions.sh
     vm cp "$fixture/firmware-guest.sh" mlx5-dpu:/var/tmp/firmware-guest.sh
+    bash "$fixture/ovs-install.sh"
     vm shell mlx5-dpu -- sudo bash /tmp/mlx5-standalone install dpu
     vm shell mlx5-dpu -- sudo bash /tmp/mft-install.sh /tmp/mft.deb
     after=$(vm device inspect mlx5-standalone/nic)

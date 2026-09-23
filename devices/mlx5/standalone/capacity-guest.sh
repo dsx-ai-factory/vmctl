@@ -30,12 +30,12 @@ case ${1:?expected host, dpu, or cleanup} in
         /usr/local/libexec/mlx5-standalone native-prepare
         for function in 1 16; do
             representor=$(/usr/local/libexec/mlx5-standalone native-port "$function")
-            [[ -d /sys/class/net/br-mlx5-$function/bridge ]]
-            ip link set "$representor" master "br-mlx5-$function"
+            ovs-vsctl --timeout=5 br-exists "br-mlx5-$function"
+            ovs-vsctl --timeout=5 --may-exist add-port "br-mlx5-$function" "$representor"
             ip link set "$representor" up
             ip netns add "capacity-dpu-$function"
             ip link add "capacity$function" type veth peer name eth0 netns "capacity-dpu-$function"
-            ip link set "capacity$function" master "br-mlx5-$function"
+            ovs-vsctl --timeout=5 --may-exist add-port "br-mlx5-$function" "capacity$function"
             ip link set "capacity$function" up
             ip -n "capacity-dpu-$function" link set lo up
             ip -n "capacity-dpu-$function" link set eth0 up
@@ -44,6 +44,7 @@ case ${1:?expected host, dpu, or cleanup} in
         ;;
     cleanup)
         for function in 1 16; do
+            ovs-vsctl --timeout=5 del-port "capacity$function"
             ip netns delete "capacity-dpu-$function"
         done
         [[ ! -e /sys/class/net/mlx5h16 ]]

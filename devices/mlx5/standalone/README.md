@@ -20,7 +20,7 @@ verify stock-driver SF allocation, representors and software OVS forwarding.
 Both clients access the same persistent mode authority and expose its single
 persisted serial through standard PCI VPD. The DPU runs
 `mlx5-backend@nic.service`, which queries device-owned firmware state outside
-the VM disks and reconciles Linux bridges and effective TAPs. Attachment
+the VM disks and reconciles software OVS bridges and effective TAPs. Attachment
 identities and connections are managed by vmctl. The server authenticates each
 client's role through that membership; guest request bytes cannot choose it.
 
@@ -73,8 +73,8 @@ Packet acceptance then verifies the PF and two VFs with stock `mlx5_core`:
   while the PF remains usable.
 - Driver receive queues start without timeout recovery.
 
-Set `MLX5_TEST_OVS=1` when running `test.sh` to additionally install OVS, switch
-the OS bridge policy, and verify PF/VF forwarding and service-restart recovery.
+The workflow installs software OVS before starting the backend and verifies
+PF/VF forwarding and service-restart recovery. Hardware offload is disabled.
 For a guest without package-server access, set `MLX5_OVS_DEB_DIR` to a host
 directory containing `openvswitch-switch` and all missing dependency `.deb`
 packages for the guest's architecture and Ubuntu release. The workflow copies
@@ -83,12 +83,17 @@ them into the guest and installs with downloading disabled.
 The workflow selects the Ethernet-only DPU profile and enables switchdev through
 native `devlink`. It discovers host representors by their kernel
 `phys_port_name` (`c1pf0` and `c1pf0vfN`), then attaches them to the service-created
-Linux bridges or software OVS bridges. It repeats discovery and attachment after
+software OVS bridges. It repeats discovery and attachment after
 VF recreation. Namespace uplinks and IP configuration belong to this test's OS
 setup. The service's legacy host TAPs remain unused; its `mlx5d0` TAP is the
 external uplink backend. Hardware representor counters are not implemented, so
 packet assertions use actual delivery, TCP integrity and namespace endpoint
 counters. Native DPU SF representors are covered by `sf-test.sh`.
+
+Native representors cannot currently attach directly to Linux bridges. The
+stock driver requires eswitch metadata offload for that operation, which the
+device does not advertise or implement. The older TAP-based Linux-bridge
+verification below does not qualify this native representor path.
 
 Success prints `MLX5_VPD_PASSED` for each client, `MLX5_TRIPLE_ATTACHMENT_PASSED`,
 `MLX5_PF_JUMBO_FORWARDING_PASSED`, `MLX5_PF_DPU_FORWARDING_PASSED`,

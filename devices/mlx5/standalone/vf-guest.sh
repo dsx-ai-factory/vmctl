@@ -56,9 +56,9 @@ case ${1:?expected enable, disable, host, or dpu} in
                 ip link add "mlx5-up$index" type veth peer name eth0 netns "mlx5-peer$index"
                 ip -n "mlx5-peer$index" address add 198.18.0.1/24 dev eth0
             fi
-            [[ -d /sys/class/net/br-mlx5-$index/bridge ]]
-            ip link set "$representor" master "br-mlx5-$index"
-            ip link set "mlx5-up$index" master "br-mlx5-$index"
+            ovs-vsctl --timeout=5 br-exists "br-mlx5-$index"
+            ovs-vsctl --timeout=5 --may-exist add-port "br-mlx5-$index" "$representor"
+            ovs-vsctl --timeout=5 --may-exist add-port "br-mlx5-$index" "mlx5-up$index"
             ip link set "$representor" up
             ip link set "mlx5-up$index" up
             ip link set "br-mlx5-$index" up

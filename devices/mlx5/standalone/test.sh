@@ -71,6 +71,7 @@ done
 vm cp "$backend" mlx5-dpu:/tmp/mlx5-backend
 vm cp "$fixture/../guest/mlx5-backend@.service" mlx5-dpu:/tmp/mlx5-backend@.service
 vm shell mlx5-host -- sudo bash /tmp/mlx5-standalone install host
+bash "$fixture/ovs-install.sh"
 vm shell mlx5-dpu -- sudo bash /tmp/mlx5-standalone install dpu
 
 wait_client mlx5-host
@@ -119,6 +120,4 @@ bash "$fixture/identity-test.sh" "$serial"
 bash "$fixture/packet-test.sh"
 bash "$fixture/vf-test.sh"
 
-if [[ ${MLX5_TEST_OVS:-0} == 1 ]]; then
-    bash "$fixture/ovs-test.sh"
-fi
+bash "$fixture/ovs-test.sh"

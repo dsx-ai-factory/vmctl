@@ -41,16 +41,16 @@ case ${1:?expected host, dpu, host-mtu, dpu-mtu, or counters} in
         [[ -d /sys/class/net/mlx5d0 ]]
         ip netns add mlx5-peer
         ip link add mlx5-uplink type veth peer name eth0 netns mlx5-peer
-        [[ -d /sys/class/net/br-mlx5/bridge ]]
-        ip link set "$representor" master br-mlx5
-        ip link set mlx5-uplink master br-mlx5
+        ovs-vsctl --timeout=5 br-exists br-mlx5
+        ovs-vsctl --timeout=5 --may-exist add-port br-mlx5 "$representor"
+        ovs-vsctl --timeout=5 --may-exist add-port br-mlx5 mlx5-uplink
         ip link set "$representor" up
         ip link set mlx5-uplink up
         ip link set br-mlx5 up
         ip netns exec mlx5-peer ip link set lo up
         ip netns exec mlx5-peer ip link set eth0 up
         ip netns exec mlx5-peer ip address add 198.18.0.1/24 dev eth0
-        bridge link show master br-mlx5
+        ovs-vsctl --timeout=5 list-ports br-mlx5
         ;;
     counters)
         # Namespace endpoint counters observe actual delivered traffic;

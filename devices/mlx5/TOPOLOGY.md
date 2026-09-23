@@ -62,7 +62,8 @@ Official MFT tools use the native PCI management path to that same authority.
 The host PF supports up to 16 VFs. The DPU client exposes native remote host
 representors and up to 63 Ethernet SFs through the stock mlx5 driver. Host
 packets travel directly to the DPU client's firmware switch and representor
-queues. Linux bridges or software OVS own forwarding policy. The DPU server's
+queues. Software OVS owns forwarding policy. Native Linux-bridge attachment requires
+unimplemented metadata offload and is unsupported. The DPU server's
 packet BAR and guest service provide the separate external uplink TAP.
 
 ```mermaid
@@ -70,7 +71,7 @@ flowchart LR
     H[Host PF and VFs] <-->|PCI DMA and MSI-X| N[Host mlx5 model]
     N <-->|Authenticated frames| C[DPU mlx5 model]
     C <-->|PCI DMA and MSI-X| R[Native host and SF representors]
-    R <--> L[DPU Linux bridges or software OVS]
+    R <--> L[DPU software OVS]
     L <--> P[Network peers]
     C <-->|Uplink frames| S[DPU server attachment]
     S <--> B[mlx5-backend service and uplink TAP]

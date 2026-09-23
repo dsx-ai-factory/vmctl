@@ -63,10 +63,14 @@ case "$command" in
     native-port)
         native_port "$@"
         ;;
-    native-link)
+    native-attach)
         interface=$(native_port "${1:?expected function number}")
-        shift
-        ip link set "$interface" "$@"
+        ovs-vsctl --timeout=5 --may-exist add-port "${2:?expected OVS bridge}" "$interface"
+        ip link set "$interface" up
+        ;;
+    native-detach)
+        interface=$(native_port "${1:?expected function number}")
+        ovs-vsctl --timeout=5 del-port "$interface"
         ;;
     find-client)
         find_function 0x15b3 0xa2d6
@@ -109,10 +113,14 @@ case "$command" in
         printf 'MLX5_SERVER_BAR=%s/resource0\nMLX5_PACKET_BAR=%s/resource1\nMLX5_MANAGEMENT_BAR=%s/resource2\n' "$server" "$server" "$server" > /etc/mlx5-backend/nic.conf
         install -d /etc/systemd/system/mlx5-backend@nic.service.d
         cat > /etc/systemd/system/mlx5-backend@nic.service.d/standalone.conf <<'UNIT'
+[Unit]
+Requires=openvswitch-switch.service
+After=openvswitch-switch.service
+
 [Service]
 ExecStartPre=/usr/local/libexec/mlx5-standalone enable-server ${MLX5_SERVER_BAR}
 ExecStart=
-ExecStart=/usr/local/bin/mlx5-backend agent --bar ${MLX5_SERVER_BAR} --packet-bar ${MLX5_PACKET_BAR} --networking linux
+ExecStart=/usr/local/bin/mlx5-backend agent --bar ${MLX5_SERVER_BAR} --packet-bar ${MLX5_PACKET_BAR} --networking ovs
 UNIT
         systemctl daemon-reload
         systemctl enable --now mlx5-backend@nic.service
