@@ -104,9 +104,10 @@ attachment is removed. Unit and native ABI
 tests additionally cover malformed requests, source spoofing, queue pressure,
 storage failures, and independent function reset.
 
-PF and two-VF forwarding, isolation, and VF recreation passed on Spark in the
-prototype and in a fresh amd64 nested-KVM run after the final framework and
-`VMD.FS()` rebase; see the device [verification record](MFT.md#merged-framework-and-filesystem-verification-2026-09-20).
+The main-based native representor profile passed a fresh Spark run, including
+16-VF capacity, PF jumbo traffic, VF isolation/recreation and OVS service
+recovery; see the [verification record](MFT.md#native-representor-merge-qualification-2026-09-23).
+Earlier amd64 and Linux-bridge results cover the legacy TAP implementation.
 
 The [official MFT workflow](MFT.md) installs pinned NVIDIA management tools
 in both guests, checks shared state and permissions through their native PCI

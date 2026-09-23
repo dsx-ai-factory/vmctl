@@ -7,8 +7,9 @@ SPDX-License-Identifier: Apache-2.0
 
 This device implements a stock-driver NIC with host PF/VF allocation and
 DPU forwarding. The DPU's embedded switch manager exposes native host PF/VF
-representors to the unchanged `mlx5_core`/`mlx5e` driver. Linux bridges or
-software OVS select how those representors forward traffic.
+representors to the unchanged `mlx5_core`/`mlx5e` driver. Software OVS
+selects how those representors forward traffic. Direct native Linux-bridge
+attachment requires metadata offload that is not implemented.
 The DPU also supports [native Ethernet SFs and software OVS](standalone/SF.md)
 through the stock driver's auxiliary devices and representors.
 
@@ -68,7 +69,7 @@ Host PF/VF frames travel directly to the DPU client's firmware FDB, which
 delivers them through native representor receive queues. Representor transmit
 rules select the corresponding host function's independent DMA context. The
 driver identifies these remote ports as `c1pf0` and `c1pf0vfN`; interface names
-remain OS policy. Configure their Linux bridge or OVS membership in the DPU OS.
+remain OS policy. Configure their software OVS membership in the DPU OS.
 Trusted-host mode also permits the host PF to configure VF MAC addresses and
 function GUIDs through native vport commands; zero-trust
 mode rejects those remote-function writes. The authority pushes committed
@@ -87,11 +88,12 @@ and owned by the backend process. Addresses and uplink policy belong to the OS.
 The service consumes packets arriving while a TAP is down as
 ordinary packet loss; errors on an active TAP remain terminal.
 
-`mlx5-backend agent --bar RESOURCE0 --packet-bar RESOURCE1 --networking linux`
+`mlx5-backend agent --bar RESOURCE0 --packet-bar RESOURCE1 --networking ovs`
 queries firmware at startup and on generation changes. The systemd service has
 no database. Restarting it recreates the effective TAPs and their bridge
-membership. Use `--networking ovs` for OVS, or `none` for externally managed
-network membership. `mlx5-backend query --bar RESOURCE0` displays the same
+membership. Use `--networking none` for externally managed membership.
+The legacy `linux` backend configures TAP bridges only; it does not enable
+native representor attachment to a Linux bridge. `mlx5-backend query --bar RESOURCE0` displays the same
 snapshot while the agent runs.
 
 The server exposes a level-triggered INTx interrupt through Linux
@@ -189,6 +191,14 @@ scheduler costs outside this Go runtime. Compare final performance with profilin
 disabled, since sampling itself adds overhead.
 
 ## Verification
+
+The [native representor qualification](standalone/MFT.md#native-representor-merge-qualification-2026-09-23)
+passed firmware state/reset checks, all 16 VF bindings, PF/VF forwarding, jumbo
+packets, isolation, VF recreation and OVS recovery. A separate fresh stack
+passed all 63 native SF activations and forwarding/recreation. Direct
+Linux-bridge attachment remains unsupported. The
+older PF/VF results below used the legacy TAP path and do not establish native
+Linux-bridge support.
 
 The [Spark run with main's installed runtime](standalone/MFT.md#spark-main-runtime-and-16-vf-verification-2026-09-20)
 passed the complete official MFT workflow, including 16-VF enumeration,

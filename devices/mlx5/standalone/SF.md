@@ -91,6 +91,16 @@ For removal, set the port function `state inactive`, wait for the auxiliary
 device to disappear, and delete the devlink port. Normal OVS and namespace
 configuration is owned by the DPU OS.
 
+## Main-based merge verification, 2026-09-23
+
+A fresh Spark stack passed both success markers with the device rebased on
+main's merged event API. The test discovered and activated all 63 native SF
+Ethernet drivers using stock kernel 7.0.0-30-generic and OVS 3.7.1. Both
+forwarding cycles passed bidirectional ping, MTU 9216, four 1 MiB TCP integrity
+checks, OVS isolation/recovery, and SF removal/recreation. The workflow exited
+zero and removed its two VMs and logical device. The retained DPF stack was
+not modified.
+
 ## Spark verification, 2026-09-20
 
 The standalone Spark run passed both markers with Ubuntu 26.04 Arm,
