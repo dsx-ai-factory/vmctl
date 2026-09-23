@@ -18,8 +18,16 @@ func (m *Model) SetSwitchManager(guid uint64) {
 func (m *Model) maximumCaps() [256]byte {
 	caps := generalCaps()
 	set(caps[:], "cmd_hca_cap", "vhca_id", uint64(m.function)+1)
+	if m.embedded {
+		// Host PF/VFs own IDs 1 through MaxVFs+1. Keep the manager's ID
+		// distinct and its devlink port indexes within the signed CLI range.
+		set(caps[:], "cmd_hca_cap", "vhca_id", MaxVFs+2)
+	}
 	if m.switchID != 0 {
 		set(caps[:], "cmd_hca_cap", "eswitch_manager", 1)
+	}
+	if m.hostFunctions != nil && !m.embedded && m.hostFunctions.trusted {
+		set(caps[:], "cmd_hca_cap", "vport_group_manager", 1)
 	}
 	if m.sfSupported {
 		// The PF owns the receive steering and queues for all representors.
@@ -50,7 +58,7 @@ func (m *Model) objectLimit(kind uint16) uint32 {
 		// Include the uplink and host representors. mlx5e builds receive
 		// steering for every possible channel, even when only one is active.
 		// MSI-X bounds that channel count independently of the guest CPU count.
-		const vports = MaxSFs + 2
+		const vports = MaxSFs + MaxVFs + 3
 		switch kind {
 		case 0x900:
 			// Eleven RSS TIRs, direct channels, and one PTP TIR per vport.
@@ -86,6 +94,11 @@ func (m *Model) switchCaps(group uint16, out []byte) {
 	if m.switchID == 0 {
 		out[0] = 2
 		return
+	}
+	if m.embedded && group == 9 {
+		// ESW_FUNCTIONS_CHANGED. The embedded manager owns vport 0xfffe,
+		// but must not advertise an additional ECPF representor to itself.
+		out[19] = 0x40
 	}
 	if !m.sfSupported || group != 8 {
 		return

@@ -39,6 +39,8 @@ func (m *Model) dispatch(input, output []byte) error {
 		minOut = 272
 	case 0x102:
 		minIn = 32
+	case 0x203:
+		minOut = 32
 	case 0x301:
 		minIn = 280
 	case 0x303:
@@ -46,6 +48,9 @@ func (m *Model) dispatch(input, output []byte) error {
 	case 0x805:
 		minIn, minOut = 32, 32
 	default:
+		if opcode == 0x740 {
+			return m.queryHostFunctions(input, output)
+		}
 		if opcode == opAllocSF || opcode == opDeallocSF || opcode == opQueryVHCA || opcode == opModifyVHCA {
 			return m.sfCommand(opcode, input, output)
 		}
@@ -69,7 +74,7 @@ func (m *Model) dispatch(input, output []byte) error {
 		output[0] = 0x51
 		return nil
 	}
-	if opcode == opEnableHCA || opcode == opDisableHCA || opcode == opQueryPages || opcode == opQueryISSI || opcode == opSetISSI {
+	if opcode == opEnableHCA || opcode == opDisableHCA || opcode == opQueryPages || opcode == opQueryISSI || opcode == opSetISSI || opcode == 0x203 {
 		if len(input) != 16 {
 			output[0] = 0x50
 			return nil
@@ -82,7 +87,17 @@ func (m *Model) dispatch(input, output []byte) error {
 	switch opcode {
 	case opEnableHCA, opDisableHCA:
 		function := binary.BigEndian.Uint16(input[10:12])
-		if binary.BigEndian.Uint16(input[8:10]) != 0 {
+		if m.embedded && function == 0 && input[8] == 0 && input[9] == 0 {
+			m.hostFunctions.gate = opcode == opEnableHCA
+			m.hostFunctions.gateDirty = true
+			m.hostFunctionsChanged()
+			return nil
+		}
+		flag := byte(0)
+		if m.embedded && function == 0 {
+			flag = 0x80
+		}
+		if input[8] != flag || input[9] != 0 {
 			output[0] = 3
 			return nil
 		}
@@ -101,15 +116,20 @@ func (m *Model) dispatch(input, output []byte) error {
 			output[0] = 4
 			return nil
 		}
-		if opcode == opDisableHCA && (m.vfEnabled[0] || m.vfEnabled[1]) {
-			output[0] = 6
-			return nil
+		if opcode == opDisableHCA {
+			for _, enabled := range m.vfEnabled {
+				if enabled {
+					output[0] = 6
+					return nil
+				}
+			}
 		}
 		if m.enabled == (opcode == opEnableHCA) || opcode == opDisableHCA && m.initialized {
 			output[0] = 4
 			return nil
 		}
 		m.enabled = opcode == opEnableHCA
+		m.hostFunctionsChanged()
 		if !m.enabled {
 			m.issi = 0
 			m.resetResources()
@@ -138,12 +158,26 @@ func (m *Model) dispatch(input, output []byte) error {
 			output[0] = 4
 			return nil
 		}
-		if modifier < 1 || modifier > 3 || binary.BigEndian.Uint32(input[8:12]) != 0 {
+		flag := uint32(0)
+		if m.embedded {
+			flag = 0x80000000
+		}
+		if modifier < 1 || modifier > 3 || binary.BigEndian.Uint32(input[8:12]) != flag {
 			output[0] = 3
 		}
 	case 0x100:
 		if !m.enabled {
 			output[0] = 4
+			return nil
+		}
+		if input[8] != 0 || binary.BigEndian.Uint16(input[10:12]) != 0 {
+			if !m.embedded || input[8] != 0x80 || input[9] != 0 || binary.BigEndian.Uint16(input[10:12]) > m.hostFunctions.total || modifier>>1 != 0 {
+				output[0] = 3
+				return nil
+			}
+			caps := generalCaps()
+			set(caps[:], "cmd_hca_cap", "vhca_id", uint64(binary.BigEndian.Uint16(input[10:12]))+1)
+			copy(output[16:], caps[:])
 			return nil
 		}
 		switch modifier >> 1 {
@@ -185,12 +219,14 @@ func (m *Model) dispatch(input, output []byte) error {
 			return nil
 		}
 		proposed := bytes.Clone(input[16:272])
-		// Only page geometry and the driver's bounded QP profile are writable.
+		// Page geometry, the bounded QP profile, and signature-error drain
+		// policy are writable. The DOCA Ethernet driver sets drain_sigerr
+		// even without RDMA. Retain that policy without enabling QP commands.
 		if get(proposed, "cmd_hca_cap", "log_uar_page_sz") > 4 || get(proposed, "cmd_hca_cap", "log_max_qp") > get(m.caps[:], "cmd_hca_cap", "log_max_qp") {
 			output[0] = 3
 			return nil
 		}
-		for _, name := range []string{"log_uar_page_sz", "log_max_qp"} {
+		for _, name := range []string{"log_uar_page_sz", "log_max_qp", "drain_sigerr"} {
 			set(proposed, "cmd_hca_cap", name, get(m.caps[:], "cmd_hca_cap", name))
 		}
 		if !bytes.Equal(proposed, m.caps[:]) || !allZero(input[272:]) {
@@ -204,6 +240,7 @@ func (m *Model) dispatch(input, output []byte) error {
 			return nil
 		}
 		m.initialized = true
+		m.hostFunctionsChanged()
 	case 0x103:
 		if !m.initialized {
 			output[0] = 4
@@ -218,6 +255,7 @@ func (m *Model) dispatch(input, output []byte) error {
 			return nil
 		}
 		m.initialized = false
+		m.hostFunctionsChanged()
 	case 0x101:
 		if !m.initialized {
 			output[0] = 4
@@ -227,6 +265,18 @@ func (m *Model) dispatch(input, output []byte) error {
 		copy(output[256:272], "VMCTL_SOFTWARE")
 	case 0x805:
 		return m.accessRegister(input, output)
+	case 0x203: // QUERY_SPECIAL_CONTEXTS
+		if !allZero(input[2:6]) || !allZero(input[8:16]) {
+			output[0] = 3
+			return nil
+		}
+		if !m.enabled || !m.initialized {
+			output[0] = 4
+			return nil
+		}
+		// The DOCA Ethernet driver queries these even without RDMA. None
+		// of the optional special-memory-key capabilities is advertised:
+		// return an empty inventory without allocating keys or DMA access.
 	default:
 		if !m.initialized {
 			output[0] = 4
@@ -264,6 +314,7 @@ func generalCaps() [256]byte {
 		"max_wqe_sz_sq": 1024, "max_wqe_sz_rq": 256, "log_bf_reg_size": 9,
 		"log_max_current_uc_list": 6, "log_max_current_mc_list": 6, "log_max_vlan_list": 6,
 		"native_port_num": 1,
+		"drain_sigerr":    1,
 	} {
 		set(caps[:], "cmd_hca_cap", name, value)
 	}

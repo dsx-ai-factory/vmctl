@@ -84,11 +84,13 @@ func decodeConfig(b []byte) (configFrame, bool) {
 // Client polls only during frontend callbacks. Reset obtains one new durable
 // activation token; retries retain it. No default is invented while disconnected.
 type Client struct {
-	peers   device.Peers
-	host    bool
-	request configFrame
-	sent    time.Time
-	current *control.Configuration
+	peers     device.Peers
+	host      bool
+	request   configFrame
+	sent      time.Time
+	current   *control.Configuration
+	connected bool
+	refresh   bool
 }
 
 func NewClient(peers device.Peers, host bool) *Client {
@@ -104,16 +106,19 @@ func (c *Client) Reset() {
 	c.request = configFrame{id: id, activate: c.host}
 	c.sent = time.Time{}
 	c.current = nil
+	c.refresh = true
 }
 func (c *Client) Poll() (*control.Configuration, bool) {
-	if c.current != nil {
-		return c.current, true
-	}
 	var server device.PeerID
+	connected := false
 	for _, p := range c.peers.List() {
 		if p.Port == "server" {
 			server = p.ID
+			connected = p.Connected
 		}
+	}
+	if connected != c.connected {
+		c.connected, c.refresh, c.sent = connected, true, time.Time{}
 	}
 	if server == "" {
 		return nil, false
@@ -124,15 +129,25 @@ func (c *Client) Poll() (*control.Configuration, bool) {
 			break
 		}
 		f, valid := decodeConfig(message.Data)
-		if valid && message.From == server && f.reply && f.id == c.request.id && f.activate == c.request.activate {
+		if valid && message.From == server && f.reply && f.id == c.request.id && f.activate == c.request.activate && (c.current == nil || f.config.Generation >= c.current.Generation) {
 			c.current = &f.config
-			return c.current, true
+			c.refresh = false
 		}
+	}
+	if c.current != nil && !c.refresh {
+		return c.current, true
 	}
 	if time.Since(c.sent) >= time.Second {
 		if c.peers.TrySend(server, c.request.encode()) == device.SendQueued {
 			c.sent = time.Now()
 		}
 	}
-	return nil, false
+	return c.current, c.current != nil
+}
+
+// Trusted consumes authority updates in the caller's frontend callback and
+// denies protected writes while reconnecting or when the authority is absent.
+func (c *Client) Trusted() bool {
+	configuration, ready := c.Poll()
+	return ready && c.connected && !c.refresh && configuration.Mode == control.TrustedHost
 }

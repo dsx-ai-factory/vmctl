@@ -89,7 +89,7 @@ func (m *Model) transmit(id uint32, sq *nicObject) (bool, error) {
 	for sq.sent < len(sq.pending) {
 		queued := false
 		if m.fdbRoot != 0 {
-			queued = m.enqueueSwitch(0, id, sq.pending[sq.sent])
+			queued = m.enqueueSwitch(m.managerVport(), id, sq.pending[sq.sent])
 		} else {
 			queued = m.link.TryTransmit(sq.pending[sq.sent])
 		}

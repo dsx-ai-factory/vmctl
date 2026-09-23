@@ -27,33 +27,40 @@ const (
 )
 
 type Model struct {
-	statistics    *statistics.Collection
-	stats         *statistics.Counters
-	function      uint16
-	parent        *Model
-	sf            *subfunction
-	sfSupported   bool
-	sfs           [MaxSFs]subfunction
-	vfLimit       uint16
-	vfCount       uint16
-	vfEnabled     [MaxVFs]bool
-	vfs           [MaxVFs]*Model
-	port          portState
-	switchID      uint64
-	tables        map[uint32]*flowTable
-	rootTable     uint32
-	fdbRoot       uint32
-	switchPackets []switchPacket
-	notifier      device.Notifier
-	dispatching   bool
-	ready         []packetWork
-	queued        map[packetWork]bool
-	blocked       map[packetWork]waitReason
-	link          PacketLink
-	mkeys         map[uint32][]byte
-	cqs           map[uint32]*completionQueue
-	objects       map[resourceKey]*nicObject
-	started       time.Time
+	statistics        *statistics.Collection
+	stats             *statistics.Counters
+	function          uint16
+	parent            *Model
+	sf                *subfunction
+	sfSupported       bool
+	sfs               [MaxSFs]subfunction
+	vfLimit           uint16
+	vfCount           uint16
+	vfEnabled         [MaxVFs]bool
+	vfs               [MaxVFs]*Model
+	hostFunctions     *hostFunctions
+	hostPrivilege     func() bool
+	embedded          bool
+	remoteHostPort    bool
+	pendingHostPolicy bool
+	pendingPortChange bool
+	portWasUp         bool
+	port              portState
+	switchID          uint64
+	tables            map[uint32]*flowTable
+	rootTable         uint32
+	fdbRoot           uint32
+	switchPackets     []switchPacket
+	notifier          device.Notifier
+	dispatching       bool
+	ready             []packetWork
+	queued            map[packetWork]bool
+	blocked           map[packetWork]waitReason
+	link              PacketLink
+	mkeys             map[uint32][]byte
+	cqs               map[uint32]*completionQueue
+	objects           map[resourceKey]*nicObject
+	started           time.Time
 	// Trace observes bounded command metadata; nil disables tracing.
 	Trace       func(opcode, modifier uint16, input []byte, outputSize int, status byte)
 	memory      device.Memory
@@ -85,6 +92,10 @@ func (m *Model) Read(offset uint64, size uint32) uint64 {
 	}
 	var value uint32
 	switch offset {
+	case 0x1fc:
+		if m.embedded {
+			value = 1 << 23 // ECPU in the initialization segment.
+		}
 	case 0x04:
 		value = 5 << 16 // command interface revision, not a claimed firmware release
 	case 0x1010:
@@ -159,7 +170,15 @@ func (m *Model) Reset() {
 	m.sfs = [MaxSFs]subfunction{}
 	m.queue, m.issi, m.enabled, m.initialized = 0, 0, false, false
 	m.vfEnabled = [MaxVFs]bool{}
+	m.pendingPortChange = false
+	if h := m.hostFunctions; h != nil {
+		h.hello, h.dirty = true, true
+		h.count, h.desired = 0, 0
+		h.barrier = false
+		h.pending = nil
+	}
 	m.resetResources()
+	m.hostFunctionsChanged()
 }
 
 func dmaFailure(operation string, cause error) error {

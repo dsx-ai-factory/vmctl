@@ -46,15 +46,15 @@ func (p *frameTransport) reset() {
 	p.incoming = make(map[device.PeerID]assembly)
 }
 
-func (p *frameTransport) discard(function uint16) {
+func (p *frameTransport) discardPeer(target device.PeerID, function uint16) {
 	belongs := func(wire []byte) bool {
 		return len(wire) >= 10 && bytes.Equal(wire[:8], magic) && binary.LittleEndian.Uint16(wire[8:]) == function
 	}
-	if belongs(p.pending) {
+	if (target == "" || p.target == target) && belongs(p.pending) {
 		p.pending = nil
 	}
 	for peer, part := range p.incoming {
-		if belongs(part.data) {
+		if (target == "" || peer == target) && belongs(part.data) {
 			delete(p.incoming, peer)
 		}
 	}
@@ -66,7 +66,7 @@ func (p *frameTransport) TrySend(to device.PeerID, wire []byte) device.SendResul
 		return device.SendInvalid
 	}
 	if p.pending != nil && p.target != to {
-		p.pending = nil // A replacement peer cannot finish the old peer's frame.
+		return device.SendFull // Another role cannot interrupt a partial frame.
 	}
 	if p.pending == nil {
 		if len(wire) <= device.MaxMessageSize {

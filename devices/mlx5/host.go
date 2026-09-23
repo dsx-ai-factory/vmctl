@@ -94,9 +94,13 @@ func setupClient(s *native.Setup, withControl bool) error {
 	counters := profilingStatistics()
 	m.SetStatistics(counters)
 	var packetClient *packet.Client
+	var hostClients []*packet.Client
 	if err := profilingLifecycle(s, func() error { return nil }, func() error {
 		if packetClient != nil {
 			packetClient.Close()
+		}
+		for _, client := range hostClients {
+			client.Close()
 		}
 		m.Close()
 		return nil
@@ -116,6 +120,9 @@ func setupClient(s *native.Setup, withControl bool) error {
 		}
 		router.SetNotifier(notifier)
 		configuration := firmware.NewClient(router.Configuration(), s.Port() == "host")
+		if s.Port() == "host" {
+			m.SetHostPrivilege(configuration.Trusted)
+		}
 		var vpd [control.VPDSize]byte
 		if err := s.PCIVPD(control.VPDSize, func(offset uint32) uint32 {
 			return binary.LittleEndian.Uint32(vpd[offset:])
@@ -133,6 +140,10 @@ func setupClient(s *native.Setup, withControl bool) error {
 					m.SetMAC(c.MAC(255))
 					// A locally assigned GUID derives from the persisted device ID.
 					m.SetSwitchManager(0x0200000000000000 | uint64(c.DeviceID))
+				}
+				m.ConfigureHostFunctions(router.HostFunctions(), s.Port() == "dpu", c.Mode == control.TrustedHost, c.Effective.Functions(), c.MAC(0))
+				for function, client := range hostClients {
+					m.SetHostFunctionLink(uint16(function), client)
 				}
 			}
 			return ready
@@ -167,12 +178,26 @@ func setupClient(s *native.Setup, withControl bool) error {
 		}
 		functions := packet.NewFunctions(router.Packets())
 		functions.SetStatistics(counters)
-		packetClient, err = functions.Open(0)
+		role := "server"
+		if s.Port() == "host" {
+			role = "dpu"
+		}
+		packetClient, err = functions.OpenPeer(0, 0, role)
 		if err != nil {
 			return err
 		}
 		functions.SetNotifier(0, notifier)
 		m.SetPacketLink(packetClient)
+		if s.Port() == "dpu" {
+			for function := uint16(0); function <= model.MaxVFs; function++ {
+				client, err := functions.OpenPeer(function+1, function, "host")
+				if err != nil {
+					return err
+				}
+				hostClients = append(hostClients, client)
+				functions.SetNotifier(function+1, notifier)
+			}
+		}
 		reset = func() {
 			m.Reset()
 			mailbox.Reset()
@@ -215,7 +240,7 @@ func setupClient(s *native.Setup, withControl bool) error {
 				if err := vf.BAR(control.BARSize, func(uint64, uint32) uint64 { return 0 }, nil); err != nil {
 					return err
 				}
-				client, err = functions.Open(index + 1)
+				client, err = functions.OpenPeer(index+1, index+1, "dpu")
 				if err != nil {
 					return err
 				}

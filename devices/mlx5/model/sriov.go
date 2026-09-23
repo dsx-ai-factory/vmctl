@@ -35,9 +35,13 @@ func (m *Model) NewVF(index uint16, memory device.Memory) (*Model, error) {
 		return nil, err
 	}
 	vf.parent, vf.function = m, index+1
+	if m.hostFunctions != nil {
+		vf.pendingHostPolicy = m.hostFunctions.policy[index+1] != 0
+	}
 	vf.SetStatistics(m.statistics)
 	vf.resetResources()
 	m.vfs[index] = vf
+	m.hostFunctionsChanged()
 	return vf, nil
 }
 
@@ -45,6 +49,7 @@ func (m *Model) Close() {
 	m.Reset()
 	if m.parent != nil && m.sf == nil && m.parent.vfs[m.function-1] == m {
 		m.parent.vfs[m.function-1] = nil
+		m.parent.hostFunctionsChanged()
 	}
 }
 

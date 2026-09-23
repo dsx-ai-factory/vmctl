@@ -27,6 +27,7 @@ const (
 	workSend workKind = iota
 	workReceive
 	workSwitch
+	workHostReceive
 )
 
 // SFs share the PF dispatch/DMA owner. VFs have their own scheduler, even when
@@ -133,7 +134,26 @@ func (m *Model) HandleEvents() error {
 	// A peer notification may announce this attachment's RX or restored TX
 	// capacity. An empty RX check never reads guest memory or another SF.
 	owner.schedule(packetWork{model: m, kind: workReceive})
-	var result error
+	result := m.handleHostFunctions()
+	if m.pendingPortChange {
+		m.pendingPortChange = false
+		result = errors.Join(result, m.notifyPortChange(m.portWasUp))
+	}
+	if m.pendingHostPolicy {
+		m.pendingHostPolicy = false
+		owner := m
+		if m.parent != nil {
+			owner = m.parent
+		}
+		result = errors.Join(result, owner.applyHostPolicy(m, m.function))
+	}
+	if m.embedded && m.hostFunctions != nil && m.hostFunctions.gate && m.fdbRoot != 0 {
+		for function, link := range m.hostFunctions.links {
+			if link != nil && uint16(function) <= m.hostFunctions.count && m.hostFunctions.ports[function].enabled {
+				owner.schedule(packetWork{model: m, id: uint32(function), kind: workHostReceive})
+			}
+		}
+	}
 	for budget := 0; budget < 64 && len(owner.ready) != 0; budget++ {
 		work := owner.ready[0]
 		owner.ready[0] = packetWork{}
@@ -157,6 +177,22 @@ func (m *Model) HandleEvents() error {
 func (w packetWork) run() (bool, error) {
 	m := w.model
 	switch w.kind {
+	case workHostReceive:
+		if w.id > MaxVFs || m.hostFunctions == nil || m.hostFunctions.links[w.id] == nil {
+			return false, nil
+		}
+		if len(m.switchPackets) >= 128 {
+			if m.blocked == nil {
+				m.blocked = make(map[packetWork]waitReason)
+			}
+			m.blocked[w] = waitTransport
+			return false, nil
+		}
+		frame, ok := m.hostFunctions.links[w.id].TryReceive()
+		if ok {
+			m.enqueueSwitch(uint16(w.id), 0, frame)
+		}
+		return ok, nil
 	case workSend:
 		if m.objects[resourceKey{0x904, w.id}] != w.sq || get(w.sq.context, "sqc", "state") != 1 {
 			return false, nil

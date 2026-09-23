@@ -20,6 +20,7 @@ type testPeer struct {
 	network  map[device.PeerID]*testPeer
 	incoming chan device.Message
 	full     atomic.Bool
+	offline  atomic.Bool
 	mu       sync.Mutex
 	watches  map[*testSubscription]bool
 }
@@ -28,7 +29,7 @@ func (p *testPeer) List() []device.PeerInfo {
 	var out []device.PeerInfo
 	for _, id := range []device.PeerID{"host", "dpu", "server"} {
 		if id != p.id {
-			out = append(out, device.PeerInfo{ID: id, Port: string(id)})
+			out = append(out, device.PeerInfo{ID: id, Port: string(id), Connected: !p.network[id].offline.Load()})
 		}
 	}
 	return out
@@ -257,4 +258,51 @@ func (p *testPeer) notify() {
 		default:
 		}
 	}
+}
+
+func TestNativePrivilegeTracksCommittedModeWithoutReset(t *testing.T) {
+	network := testNetwork()
+	authority := startTestAuthority(t, testfs.New(t), packet.NewRouter(network["server"]))
+	defer func() {
+		if err := authority.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	client := NewClient(packet.NewRouter(network["host"]).Configuration(), true)
+	until(t, func() bool { _, ready := client.Poll(); return ready })
+	if client.Trusted() {
+		t.Fatal("factory mode granted native host privileges")
+	}
+	send(t, network["dpu"], control.Request{Operation: control.SetMode, ID: 10, Generation: 1, Mode: control.TrustedHost})
+	if r := waitResponse(t, network["dpu"]); r.Status != control.OK {
+		t.Fatalf("grant: %+v", r)
+	}
+	until(t, client.Trusted)
+	old := *client.current
+	send(t, network["dpu"], control.Request{Operation: control.SetMode, ID: 11, Generation: 2, Mode: control.ZeroTrust})
+	if r := waitResponse(t, network["dpu"]); r.Status != control.OK {
+		t.Fatalf("revoke: %+v", r)
+	}
+	until(t, func() bool { return !client.Trusted() })
+	// Neither an old authority reply nor another attachment can restore trust.
+	stale := client.request
+	stale.reply = true
+	stale.config = old
+	network["host"].incoming <- device.Message{From: "server", Data: stale.encode()}
+	stale.config.Generation = 4
+	network["host"].incoming <- device.Message{From: "dpu", Data: stale.encode()}
+	if client.Trusted() {
+		t.Fatal("stale or unauthenticated update restored privilege")
+	}
+	send(t, network["dpu"], control.Request{Operation: control.SetMode, ID: 12, Generation: 3, Mode: control.TrustedHost})
+	if r := waitResponse(t, network["dpu"]); r.Status != control.OK {
+		t.Fatalf("grant: %+v", r)
+	}
+	until(t, client.Trusted)
+	network["server"].offline.Store(true)
+	if client.Trusted() {
+		t.Fatal("disconnected authority retained native host privilege")
+	}
+	network["server"].offline.Store(false)
+	until(t, client.Trusted)
 }

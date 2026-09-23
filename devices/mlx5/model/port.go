@@ -15,11 +15,16 @@ type portState struct {
 	lists      [3][]byte
 	admin      byte
 	vportAdmin byte
+	eswAdmin   byte
 	mtu        uint16
 	mac        [6]byte
 }
 
-func (m *Model) SetMAC(mac [6]byte) { m.port.mac = mac; copy(m.port.context[246:252], mac[:]) }
+func (m *Model) SetMAC(mac [6]byte) {
+	m.port.mac = mac
+	copy(m.port.context[246:252], mac[:])
+	m.hostFunctionsChanged()
+}
 
 func (m *Model) initPort() {
 	mac := m.port.mac
@@ -30,7 +35,7 @@ func (m *Model) initPort() {
 	if mac == [6]byte{} {
 		mac = [6]byte{2, 0, 0, 0, 0, 1}
 	}
-	m.port = portState{admin: 1, vportAdmin: 2, mtu: 1522}
+	m.port = portState{admin: 1, vportAdmin: 2, eswAdmin: 2, mtu: 1522}
 	m.SetMAC(mac)
 	set(m.port.context[:], "nic_vport_context", "mtu", 1522)
 	set(m.port.context[:], "nic_vport_context", "system_image_guid", 0x0200000000000001)
@@ -69,10 +74,24 @@ func (m *Model) portCommand(op uint16, in, out []byte) error {
 		out[0] = 3
 		return nil
 	}
-	if in[8] == 0x80 && m.sfSupported {
+	if in[8] == 0x80 && (m.sfSupported || m.hostFunctions != nil) {
 		vport := binary.BigEndian.Uint16(in[10:12])
 		target := m
-		if vport != 0 && vport != 0xffff {
+		remote := false
+		if h := m.hostFunctions; h != nil && vport <= h.total {
+			if m.embedded {
+				target, remote = h.ports[vport], true
+			} else if !m.hostTrusted() {
+				out[0] = 3
+				return nil
+			} else if vport != 0 {
+				target = m.vfs[vport-1]
+				if target == nil {
+					out[0] = 3
+					return nil
+				}
+			}
+		} else if vport != m.managerVport() && vport != 0xffff {
 			sf := m.sfFor(vport)
 			if sf == nil || sf.model == nil {
 				out[0] = 3
@@ -82,7 +101,37 @@ func (m *Model) portCommand(op uint16, in, out []byte) error {
 		}
 		request := bytes.Clone(in)
 		clear(request[6:12])
-		return target.portCommand(op, request, out)
+		if target.parent == m && target.sf == nil && op == 0x751 {
+			state := in[15] >> 4
+			if state > 2 {
+				out[0] = 3
+				return nil
+			}
+			// A PF command may change policy, but only the VF's own callback
+			// may DMA its link-state event into the guest's event queue.
+			if !target.pendingPortChange {
+				target.portWasUp = target.linkUp()
+			}
+			target.port.eswAdmin, target.pendingPortChange = state, true
+			if target.notifier != nil {
+				target.notifier.Notify()
+			}
+			m.hostFunctionsChanged()
+			return nil
+		}
+		if err := target.portCommand(op, request, out); err != nil {
+			return err
+		}
+		if remote && out[0] == 0 && (op == 0x751 || op == 0x755 && binary.BigEndian.Uint32(in[12:16])&^uint32(0x20) != 0) {
+			mask := uint32(1)
+			if op == 0x755 {
+				mask = binary.BigEndian.Uint32(in[12:16]) & 0x348
+			}
+			m.hostFunctions.policy[vport] |= mask
+			m.hostFunctions.policyDirty[vport] = true
+			m.hostFunctionsChanged()
+		}
+		return nil
 	}
 	if in[8] != 0 || binary.BigEndian.Uint16(in[10:12]) != 0 {
 		out[0] = 3
@@ -123,15 +172,23 @@ func (m *Model) portCommand(op uint16, in, out []byte) error {
 		selector := in[12:16]
 		ctx := in[256:]
 		mask := binary.BigEndian.Uint32(selector)
-		allowed := uint32(0x5c)
-		if m.sf != nil {
-			allowed |= 0x200 // MAC-derived node GUID assigned by the SF manager.
+		allowed := uint32(0x7c) // Ethernet context and change events.
+		if m.sf != nil || m.remoteHostPort || m.parent != nil {
+			allowed |= 0x300 // Function GUIDs assigned by the manager.
 		}
 		if mask&^allowed != 0 {
 			out[0] = 3
 			return nil
 		}
 		next := m.port
+		if get(selector, "modify_nic_vport_field_select", "change_event") != 0 {
+			for _, name := range []string{"arm_change_event", "event_on_mtu", "event_on_promisc_change", "event_on_vlan_change", "event_on_mc_address_change", "event_on_uc_address_change"} {
+				set(next.context[:], "nic_vport_context", name, get(ctx, "nic_vport_context", name))
+			}
+		}
+		if get(selector, "modify_nic_vport_field_select", "port_guid") != 0 {
+			set(next.context[:], "nic_vport_context", "port_guid", get(ctx, "nic_vport_context", "port_guid"))
+		}
 		if get(selector, "modify_nic_vport_field_select", "node_guid") != 0 {
 			set(next.context[:], "nic_vport_context", "node_guid", get(ctx, "nic_vport_context", "node_guid"))
 		}
@@ -171,6 +228,7 @@ func (m *Model) portCommand(op uint16, in, out []byte) error {
 			next.lists[kind] = bytes.Clone(ctx[256:])
 		}
 		m.port = next
+		m.hostFunctionsChanged()
 	}
 	return nil
 }
@@ -255,7 +313,17 @@ func (m *Model) portRegister(id uint16, write bool, in, out []byte) {
 
 // Physical PAOS state and virtual-port policy have different DOWN/AUTO values.
 func (m *Model) linkUp() bool {
-	return m.port.admin == 1 && m.port.vportAdmin != 0 && m.link != nil
+	owner := m
+	if m.parent != nil && m.sf == nil {
+		owner = m.parent
+	}
+	if h := owner.hostFunctions; h != nil && !owner.embedded && !h.gate {
+		return false
+	}
+	if m.remoteHostPort && !m.enabled {
+		return false
+	}
+	return m.port.admin == 1 && m.port.vportAdmin != 0 && m.port.eswAdmin != 0 && m.link != nil
 }
 
 func (m *Model) notifyPortChange(wasUp bool) error {

@@ -40,7 +40,10 @@ func (l *sfPacketLink) TryReceive() ([]byte, bool) {
 }
 
 func (m *Model) switchVportExists(vport uint16) bool {
-	if vport == 0 || vport == 0xffff {
+	if vport == m.managerVport() || vport == 0xffff {
+		return true
+	}
+	if m.embedded && m.hostFunctions != nil && vport <= m.hostFunctions.total {
 		return true
 	}
 	sf := m.sfFor(vport)
@@ -97,14 +100,14 @@ func (m *Model) forwardSwitch(packet switchPacket) (bool, error) {
 		m.stats.Add(statistics.SwitchUnavailable, 1)
 		return true, nil
 	}
-	switch hit.destination {
-	case 0xffff:
+	switch {
+	case hit.destination == 0xffff:
 		if !m.linkUp() {
 			m.stats.Add(statistics.SwitchUnavailable, 1)
 			return true, nil
 		}
 		return m.link.TryTransmit(packet.frame), nil
-	case 0:
+	case hit.destination == uint32(m.managerVport()):
 		rqn, flowTag := m.steerMatch(match)
 		rq := m.objects[resourceKey{0x908, rqn}]
 		if rq == nil || get(rq.context, "rqc", "state") != 1 {
@@ -116,6 +119,15 @@ func (m *Model) forwardSwitch(packet switchPacket) (bool, error) {
 			return true, err
 		}
 	default:
+		if m.embedded && m.hostFunctions != nil && hit.destination <= uint32(m.hostFunctions.total) {
+			h := m.hostFunctions
+			link := h.links[hit.destination]
+			if hit.destination > uint32(h.count) || link == nil || !h.gate || !h.ports[hit.destination].enabled || h.ports[hit.destination].port.vportAdmin == 0 {
+				m.stats.Add(statistics.SwitchUnavailable, 1)
+				return true, nil
+			}
+			return link.TryTransmit(packet.frame), nil
+		}
 		if hit.destination > 65535 {
 			m.stats.Add(statistics.SwitchUnavailable, 1)
 			return true, nil

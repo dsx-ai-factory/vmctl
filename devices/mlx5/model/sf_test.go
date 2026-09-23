@@ -28,7 +28,18 @@ func sfRequest(function uint16, size int) []byte {
 }
 
 func TestSFNativeLifecycleAndAuthority(t *testing.T) {
+	for _, embedded := range []bool{false, true} {
+		name := "pf"
+		if embedded {
+			name = "embedded"
+		}
+		t.Run(name, func(t *testing.T) { testSFNativeLifecycleAndAuthority(t, embedded) })
+	}
+}
+
+func testSFNativeLifecycleAndAuthority(t *testing.T, embedded bool) {
 	m, _ := sfManager(t)
+	m.embedded = embedded
 	const function = 0x8000
 	command := sfRequest(function, 16)
 	for _, step := range []struct {

@@ -6,10 +6,9 @@ SPDX-License-Identifier: Apache-2.0
 # Software mlx5 NIC and DPU backend
 
 This device implements a stock-driver NIC with host PF/VF allocation and
-DPU forwarding. The host PF sends and receives Ethernet frames
-through a DPU Linux bridge with an unchanged `mlx5_core`/`mlx5e` driver. Two real
-SR-IOV VFs also pass bidirectional traffic, forwarding isolation, and
-disable/recreation checks.
+DPU forwarding. The DPU's embedded switch manager exposes native host PF/VF
+representors to the unchanged `mlx5_core`/`mlx5e` driver. Linux bridges or
+software OVS select how those representors forward traffic.
 The DPU also supports [native Ethernet SFs and software OVS](standalone/SF.md)
 through the stock driver's auxiliary devices and representors.
 
@@ -22,8 +21,8 @@ outside VM disks, and authenticates attachment roles through vmctl membership.
 ## Device and packet path
 
 Clients expose `15b3:a2d6`, Ethernet class, a 1 MiB firmware BAR0, a 4 KiB control
-BAR1, and 32 MSI-X vectors in frontend-managed BAR5. The host declares two
-`15b3:101e` VFs. Each VF has independent command, memory-key, queue, interrupt,
+BAR1, and 32 MSI-X vectors in frontend-managed BAR5. The host reserves up to 16
+`15b3:101e` VFs, with two enabled in the factory configuration. Each VF has independent command, memory-key, queue, interrupt,
 and DMA state. VF BAR1 has no PF management interface. The DPU client adds a
 64 MiB BAR2 containing 63 independent SF windows. Both client PFs
 expose a 24-byte PCI vendor capability for MFT. The DPU server is a separate
@@ -38,7 +37,7 @@ The model implements:
   events, PD/UAR/transport-domain allocation, and physical memory keys.
 - A DPU-client switch-manager identity derived from the persisted device ID,
   allowing the native driver to expose `phys_switch_id`. Bounded e-switch
-  steering connects native SFs to their software representors. TC, tunnel and
+  steering connects native SFs and remote host PF/VFs to their representors. TC, tunnel and
   RDMA acceleration are not advertised; host PFs and VFs do not advertise switch
   management.
 - MSI-X event queues; cyclic send/receive queues; 64/128-byte completion
@@ -50,6 +49,10 @@ The model implements:
   backpressure. Interfaces retain a default MTU of 1500.
 - Declared SR-IOV capacity, PF-controlled VF enable/disable, separate PCI
   functions, and per-function packet demultiplexing.
+- Embedded-CPU identity, `QUERY_ESW_FUNCTIONS`, remote host capability/vport
+  queries, and native e-switch function-change events. PCI attachment publishes
+  the complete enabled VF set; disconnect and last-VF removal withdraw it.
+  Reconnect exchanges a fresh snapshot through peer notifications.
 
 The authenticated packet transport carries Ethernet frames tagged by function.
 Jumbo frames use bounded device-local fragments within the core's 4 KiB peer
@@ -60,10 +63,27 @@ queue, peer notifications announce packets and capacity, and CQ rearming
 resumes queues blocked on completions. SF work shares a bounded PF dispatch
 budget; VF work executes in its own DMA context. Idle interrupt inspection
 does not scan queue memory.
-The DPU service maps them to `mlx5h0` (host PF), `mlx5h1`/`mlx5h2` (host VFs),
-and `mlx5d0` (DPU client PF). These TAPs are nonpersistent and owned by the
-backend process. The DPU service restores their Linux bridge or OVS
-membership from effective device state; addresses and uplink policy belong to the OS. The service consumes packets arriving while a TAP is down as
+Host PF/VF frames travel directly to the DPU client's firmware FDB, which
+delivers them through native representor receive queues. Representor transmit
+rules select the corresponding host function's independent DMA context. The
+driver identifies these remote ports as `c1pf0` and `c1pf0vfN`; interface names
+remain OS policy. Configure their Linux bridge or OVS membership in the DPU OS.
+Trusted-host mode also permits the host PF to configure VF MAC addresses and
+function GUIDs through native vport commands; zero-trust
+mode rejects those remote-function writes. The authority pushes committed
+configuration generations to attached clients, so revoking host privilege is
+checked on subsequent native commands without resetting the device. Protected
+writes are denied while the authority is disconnected or being rediscovered.
+Linux caches capabilities when its driver starts; granting privileges may
+require restarting that driver to expose its administrative operations.
+The DPU retains e-switch ownership. Linux operations that require the host to
+own that switch, including `ip link set PF vf N state ...`, remain unavailable
+from the host.
+
+The DPU service's `mlx5d0` TAP remains the uplink backend. Its existing
+`mlx5hN` TAPs are unused by the native representor path. TAPs are nonpersistent
+and owned by the backend process. Addresses and uplink policy belong to the OS.
+The service consumes packets arriving while a TAP is down as
 ordinary packet loss; errors on an active TAP remain terminal.
 
 `mlx5-backend agent --bar RESOURCE0 --packet-bar RESOURCE1 --networking linux`

@@ -108,6 +108,7 @@ func (a *Authority) serve(ctx context.Context, store *control.Store, router *pac
 	}
 	channels := []device.Peers{router.Control(), router.Management(), router.Configuration()}
 	pending := make([]*device.Message, len(channels))
+	watchers := make(map[device.PeerID]configFrame)
 	for {
 		progress := false
 		for i, peers := range channels {
@@ -129,6 +130,11 @@ func (a *Authority) serve(ctx context.Context, store *control.Store, router *pac
 					continue
 				}
 				pending[i] = &device.Message{From: message.From, Data: reply}
+				if i == 2 {
+					if frame, valid := decodeConfig(reply); valid {
+						watchers[message.From] = frame
+					}
+				}
 				if err := a.publish(ctx, store); err != nil {
 					return err
 				}
@@ -141,6 +147,33 @@ func (a *Authority) serve(ctx context.Context, store *control.Store, router *pac
 				progress = true
 			default:
 				return storageError("Device authority cannot send a response", nil)
+			}
+		}
+		// Successful discovery subscribes that authenticated attachment to
+		// later committed generations. Capacity notifications retry a full
+		// queue without replaying the management write or adding a timer.
+		for _, peer := range router.Configuration().List() {
+			frame, exists := watchers[peer.ID]
+			if !exists {
+				continue
+			}
+			if !peer.Connected {
+				frame.config.Generation = 0
+				watchers[peer.ID] = frame
+				continue
+			}
+			current := a.current.Load()
+			if current == nil || frame.config.Generation == current.Generation {
+				continue
+			}
+			frame.config = *current
+			switch router.Configuration().TrySend(peer.ID, frame.encode()) {
+			case device.SendQueued:
+				watchers[peer.ID] = frame
+				progress = true
+			case device.SendFull, device.SendDisconnected:
+			default:
+				return storageError("Device authority cannot send a configuration update", nil)
 			}
 		}
 		if progress {

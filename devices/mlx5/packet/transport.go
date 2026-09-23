@@ -25,8 +25,8 @@ var magic = []byte{'M', 'L', 'X', '5', 'P', 'K', 'T', 1}
 type Router struct {
 	mu       sync.Mutex
 	peers    device.Peers
-	queues   [4][]device.Message
-	stats    [4]*statistics.Counters
+	queues   [5][]device.Message
+	stats    [5]*statistics.Counters
 	changed  chan struct{}
 	notifier device.Notifier
 }
@@ -41,7 +41,7 @@ func NewRouter(peers device.Peers) *Router {
 
 // SetStatistics assigns optional counters before workers are attached.
 func (r *Router) SetStatistics(c *statistics.Collection) {
-	for i, name := range []string{"control", "packets", "management", "configuration"} {
+	for i, name := range []string{"control", "packets", "management", "configuration", "host-functions"} {
 		r.stats[i] = c.Group("router/" + name)
 	}
 }
@@ -70,10 +70,11 @@ func (r *Router) Control() device.Peers       { return channel{r, 0} }
 func (r *Router) Packets() device.Peers       { return channel{r, 1} }
 func (r *Router) Management() device.Peers    { return channel{r, 2} }
 func (r *Router) Configuration() device.Peers { return channel{r, 3} }
+func (r *Router) HostFunctions() device.Peers { return channel{r, 4} }
 func (r *Router) Reset() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.queues = [4][]device.Message{}
+	r.queues = [5][]device.Message{}
 	for _, stats := range r.stats {
 		stats.Queue(0)
 		stats.Add(statistics.Resets, 1)
@@ -104,6 +105,8 @@ func (c channel) TryReceive() (device.Message, bool) {
 			index = 1
 		} else if len(message.Data) >= 8 && string(message.Data[:8]) == "MLX5CFG3" {
 			index = 3
+		} else if len(message.Data) >= 8 && string(message.Data[:8]) == "MLX5HST1" {
+			index = 4
 		} else if management.IsMessage(message.Data) {
 			index = 2
 		}
@@ -157,20 +160,22 @@ func peerFor(peers device.Peers, port string) device.PeerID {
 }
 
 type Client struct {
-	peers    device.Peers
-	function uint16
-	closed   bool
-	onClose  func()
+	peers     device.Peers
+	function  uint16
+	role      string
+	closed    bool
+	onClose   func()
+	onDiscard func()
 }
 
 func NewClient(peers device.Peers, function uint16) *Client {
-	return &Client{peers: framePeers(peers), function: function}
+	return &Client{peers: framePeers(peers), function: function, role: "server"}
 }
 func (c *Client) TryTransmit(frame []byte) bool {
 	if c.closed {
 		return false
 	}
-	server := peerFor(c.peers, "server")
+	server := peerFor(c.peers, c.role)
 	if server == "" {
 		return false
 	}
@@ -181,7 +186,7 @@ func (c *Client) TryReceive() ([]byte, bool) {
 	if c.closed {
 		return nil, false
 	}
-	server := peerFor(c.peers, "server")
+	server := peerFor(c.peers, c.role)
 	for range 32 {
 		message, ok := c.peers.TryReceive()
 		if !ok {
@@ -205,6 +210,13 @@ func (c *Client) Close() {
 	}
 }
 
+// Discard releases queued packets on function reset without closing the route.
+func (c *Client) Discard() {
+	if !c.closed && c.onDiscard != nil {
+		c.onDiscard()
+	}
+}
+
 // Functions preserves packets for every active PCI function while one function
 // polls the shared transport. Each function owns a bounded independent queue.
 type Functions struct {
@@ -215,6 +227,12 @@ type Functions struct {
 	queues     [64][]device.Message
 	notifiers  [64]device.Notifier
 	waiting    [64]bool
+	routes     map[functionRoute]uint16
+}
+
+type functionRoute struct {
+	role     string
+	function uint16
 }
 
 func NewFunctions(peers device.Peers) *Functions            { return &Functions{peers: framePeers(peers)} }
@@ -236,7 +254,11 @@ func (f *Functions) Discard(function uint16) {
 		f.queues[function] = nil
 		f.stats[function].Queue(0)
 		f.waiting[function] = false
-		f.peers.(*frameTransport).discard(function)
+		for route, slot := range f.routes {
+			if slot == function {
+				f.peers.(*frameTransport).discardPeer(peerFor(f.peers, route.role), route.function)
+			}
+		}
 		if f.peers.(*frameTransport).pending == nil {
 			f.wakeSenders()
 		}
@@ -251,15 +273,28 @@ func (f *Functions) wakeSenders() {
 	}
 }
 func (f *Functions) Open(function uint16) (*Client, error) {
-	if function >= 64 || f.active[function] {
+	return f.OpenPeer(function, function, "server")
+}
+
+// OpenPeer separates the local queue slot from the authenticated remote role
+// and wire function. The DPU's uplink and host PF both use wire function zero.
+func (f *Functions) OpenPeer(slot, function uint16, role string) (*Client, error) {
+	route := functionRoute{role, function}
+	_, exists := f.routes[route]
+	if slot >= 64 || function >= 64 || f.active[slot] || exists || (role != "server" && role != "host" && role != "dpu") {
 		return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "Device packet function is unavailable or already open"}
 	}
-	f.active[function] = true
-	f.stats[function] = f.statistics.Group("transport/" + strconv.Itoa(int(function)))
+	if f.routes == nil {
+		f.routes = make(map[functionRoute]uint16)
+	}
+	f.routes[route] = slot
+	f.active[slot] = true
+	f.stats[slot] = f.statistics.Group("transport/" + strconv.Itoa(int(slot)))
 	// Fragment once at the shared transport, so concurrent functions cannot
 	// interleave partial frames in the receiver's per-peer assembly slot.
-	c := &Client{peers: functionPeers{f, function}, function: function}
-	c.onClose = func() { f.active[function] = false; f.notifiers[function] = nil; f.Discard(function) }
+	c := &Client{peers: functionPeers{f, slot}, function: function, role: role}
+	c.onDiscard = func() { f.Discard(slot) }
+	c.onClose = func() { f.Discard(slot); delete(f.routes, route); f.active[slot] = false; f.notifiers[slot] = nil }
 	return c, nil
 }
 
@@ -292,7 +327,7 @@ func (p functionPeers) TrySend(to device.PeerID, data []byte) device.SendResult 
 }
 func (p functionPeers) TryReceive() (device.Message, bool) {
 	f := p.owner
-	server := peerFor(f.peers, "server")
+	members := f.peers.List()
 	for range 64 {
 		if len(f.queues[p.function]) != 0 {
 			message := f.queues[p.function][0]
@@ -305,8 +340,16 @@ func (p functionPeers) TryReceive() (device.Message, bool) {
 		if !ok {
 			return device.Message{}, false
 		}
-		function, _, valid := decode(message.Data)
-		if valid && message.From == server && f.active[function] {
+		wireFunction, _, valid := decode(message.Data)
+		role := ""
+		for _, member := range members {
+			if member.ID == message.From {
+				role = member.Port
+				break
+			}
+		}
+		function, routed := f.routes[functionRoute{role, wireFunction}]
+		if valid && routed && message.From == peerFor(f.peers, role) && f.active[function] {
 			if len(f.queues[function]) >= 128 {
 				f.stats[function].Add(statistics.QueueFullDrops, 1)
 				continue
