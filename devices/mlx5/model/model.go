@@ -49,6 +49,8 @@ type Model struct {
 	portWasUp         bool
 	port              portState
 	switchID          uint64
+	flowCounters      map[uint32]*flowCounter
+	meters            map[uint32]*meterObject
 	tables            map[uint32]*flowTable
 	rootTable         uint32
 	fdbRoot           uint32

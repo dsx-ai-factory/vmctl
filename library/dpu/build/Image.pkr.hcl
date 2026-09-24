@@ -63,10 +63,10 @@ source "qemu" "dpu" {
   format               = "qcow2"
   use_backing_file     = true
   skip_compaction      = true
-  disk_size            = "8G"
+  disk_size            = "16G"
   output_directory     = "output/dpu"
   vm_name              = "dpu.qcow2"
-  memory               = 2048
+  memory               = 4096
   cpus                 = 2
   ssh_username         = "vm"
   ssh_private_key_file = var.vm_ssh_private_key_file
@@ -123,6 +123,11 @@ build {
   provisioner "file" {
     source      = "../vm-nico-agent-filesystem.conf"
     destination = "/tmp/vm-nico-agent-filesystem.conf"
+  }
+
+  provisioner "file" {
+    source      = "../install-mlx5-driver.sh"
+    destination = "/tmp/install-mlx5-driver.sh"
   }
 
   provisioner "shell" {

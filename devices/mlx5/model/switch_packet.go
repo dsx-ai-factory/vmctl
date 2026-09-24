@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"slices"
+	"time"
 
 	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/limits"
 	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/statistics"
@@ -140,6 +141,9 @@ func (m *Model) validFlowMask(mask []byte) bool {
 		return validMatchMask(mask)
 	}
 	copyMask := bytes.Clone(mask)
+	for i := 208; i < 240; i++ {
+		copyMask[i] = 0
+	}
 	set(copyMask[64:], "fte_match_set_misc", "source_sqn", 0)
 	set(copyMask[64:], "fte_match_set_misc", "source_port", 0)
 	return validMatchMask(copyMask)
@@ -225,8 +229,17 @@ func (m *Model) pendingSwitchPackets() []switchPacket {
 // nothing blocks indefinitely anymore, and they are cheap insurance against
 // any future destination type that needs to hold instead of drop.
 func (m *Model) forwardSwitch(packet switchPacket) (bool, error) {
-	match := switchMatch(packet)
-	hit := m.lookupFlow(m.fdbRoot, match)
+	hit, match, evaluation := m.evaluateFlow(m.fdbRoot, switchMatch(packet), packet.frame, time.Now())
+	// Every path commits the flow's meter/counter evaluation except a
+	// transient software-queue-full drop: that is an artifact of our own
+	// backpressure limits, not a real hardware forwarding decision, and
+	// must not consume meter credit or increment flow counters.
+	backpressured := false
+	defer func() {
+		if !backpressured {
+			evaluation.commit()
+		}
+	}()
 	if hit == nil {
 		m.stats.Add(statistics.SwitchNoMatch, 1)
 		return true, nil
@@ -242,7 +255,9 @@ func (m *Model) forwardSwitch(packet switchPacket) (bool, error) {
 			return true, nil
 		}
 		if !m.link.TryTransmit(packet.frame) {
+			backpressured = true
 			m.stats.Add(statistics.QueueFullDrops, 1)
+			return true, nil
 		}
 		return true, nil
 	case hit.destination == uint32(m.managerVport()):
@@ -266,6 +281,7 @@ func (m *Model) forwardSwitch(packet switchPacket) (bool, error) {
 				return true, nil
 			}
 			if !link.TryTransmit(packet.frame) {
+				backpressured = true
 				m.stats.Add(statistics.QueueFullDrops, 1)
 				return true, nil
 			}
@@ -283,6 +299,7 @@ func (m *Model) forwardSwitch(packet switchPacket) (bool, error) {
 		}
 		link := sf.model.link.(*sfPacketLink)
 		if len(link.rx) >= limits.SoftwareQueueDepth {
+			backpressured = true
 			sf.model.stats.Add(statistics.QueueFullRejections, 1)
 			return true, nil
 		}

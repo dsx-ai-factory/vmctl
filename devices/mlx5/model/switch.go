@@ -30,6 +30,11 @@ func (m *Model) maximumCaps() [256]byte {
 		set(caps[:], "cmd_hca_cap", "vport_group_manager", 1)
 	}
 	if m.sfSupported {
+		set(caps[:], "cmd_hca_cap", "general_obj_types", 1<<meterObjectType)
+		set(caps[:], "cmd_hca_cap", "qos", 1)
+		set(caps[:], "cmd_hca_cap", "max_flow_counter_15_0", flowCounterLimit)
+		set(caps[:], "cmd_hca_cap", "flow_counter_bulk_alloc", 1)
+		set(caps[:], "cmd_hca_cap", "log_max_flow_counter_bulk", 7)
 		// The PF owns the receive steering and queues for all representors.
 		for name, kind := range map[string]uint16{
 			"log_max_tir": 0x900, "log_max_rqt": 0x916,
@@ -110,12 +115,14 @@ func (m *Model) switchCaps(group uint16, out []byte) {
 		"reset_root_to_default": 1, "log_max_ft_size": 16,
 		"max_ft_level": 255, "log_max_ft_num": m.objectLimitLog(0x930),
 		"log_max_destination": 0, "log_max_flow": 12,
+		"execute_aso": 1, "flow_counter": 1, "log_max_flow_counter": 0,
+		"ignore_flow_level": 1,
 	} {
 		set(properties, "flow_table_prop_layout", name, value)
 	}
 	for _, sectionName := range []string{"ft_field_support", "ft_field_bitmask_support"} {
 		supported := section(properties, "flow_table_prop_layout", sectionName)
-		for _, name := range []string{"outer_dmac", "source_eswitch_port"} {
+		for _, name := range []string{"outer_dmac", "source_eswitch_port", "metadata_reg_c_0", "metadata_reg_c_1", "metadata_reg_c_2", "metadata_reg_c_3", "metadata_reg_c_4", "metadata_reg_c_5", "metadata_reg_c_6", "metadata_reg_c_7"} {
 			set(supported, "flow_table_fields_supported", name, 1)
 		}
 	}

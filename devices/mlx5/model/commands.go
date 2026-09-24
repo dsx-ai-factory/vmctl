@@ -51,6 +51,12 @@ func (m *Model) dispatch(input, output []byte) error {
 	case 0x805:
 		minIn, minOut = 32, 32
 	default:
+		if opcode >= 0x939 && opcode <= 0x93b {
+			return m.flowCounterCommand(opcode, input, output)
+		}
+		if opcode >= 0xa00 && opcode <= 0xa03 {
+			return m.meterCommand(opcode, input, output)
+		}
 		if opcode == 0x740 {
 			return m.queryHostFunctions(input, output)
 		}
@@ -214,6 +220,15 @@ func (m *Model) dispatch(input, output []byte) error {
 					set(supported, "flow_table_fields_supported", name, 1)
 				}
 			}
+		case 12:
+			if !m.sfSupported {
+				output[0] = 2
+				break
+			}
+			// QoS meter allocation: single-object granularity, ranges up to
+			// 64 objects, 256 objects per function. Other QoS features absent.
+			output[16+37] = 6
+			output[16+38] = 8
 		case 8, 9:
 			m.switchCaps(modifier>>1, output)
 		default:
@@ -256,7 +271,7 @@ func (m *Model) dispatch(input, output []byte) error {
 			output[0] = 3
 			return nil
 		}
-		if len(m.eqs) != 0 || len(m.resources) != 0 || len(m.mkeys) != 0 || len(m.cqs) != 0 || len(m.objects) != 0 || len(m.tables) != 0 || len(m.qCounters) != 0 {
+		if len(m.eqs) != 0 || len(m.resources) != 0 || len(m.mkeys) != 0 || len(m.cqs) != 0 || len(m.objects) != 0 || len(m.tables) != 0 || len(m.qCounters) != 0 || len(m.meters) != 0 || len(m.flowCounters) != 0 {
 			output[0] = 6
 			return nil
 		}
@@ -386,6 +401,12 @@ func (m *Model) resourceCommand(op uint16, in, out []byte) {
 			return
 		}
 		if kind == 0x800 {
+			for _, meter := range m.meters {
+				if meter.pd == id {
+					out[0] = 6
+					return
+				}
+			}
 			for _, ctx := range m.mkeys {
 				if get(ctx, "mkc", "pd") == uint64(id) {
 					out[0] = 6

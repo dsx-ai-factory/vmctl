@@ -67,7 +67,7 @@ func (m *Model) transmit(id uint32, sq *nicObject) (bool, error) {
 	// Switchdev representor SQs share the PF's command/DMA context, but
 	// connect to independent virtual ports. Check carrier at the FDB
 	// destination instead of stopping all of them with the PF uplink.
-	if opcode != 0 && m.fdbRoot == 0 && !m.linkUp() {
+	if opcode != 0 && opcode != 0x2d && m.fdbRoot == 0 && !m.linkUp() {
 		sq.wait = waitLink
 		m.stats.Add(statistics.TXLinkWaits, 1)
 		return false, nil
@@ -81,7 +81,11 @@ func (m *Model) transmit(id uint32, sq *nicObject) (bool, error) {
 			return false, err
 		}
 		var frames [][]byte
-		frames, valid, err = m.sendFrames(sq, wqe)
+		if opcode == 0x2d {
+			valid = m.writeMeterASO(sq, wqe)
+		} else {
+			frames, valid, err = m.sendFrames(sq, wqe)
+		}
 		if err != nil {
 			return false, err
 		}
@@ -90,7 +94,7 @@ func (m *Model) transmit(id uint32, sq *nicObject) (bool, error) {
 			sq.sent = 0
 		}
 	}
-	if !valid || opcode != 0 && opcode != 0x0a && opcode != 0x0e {
+	if !valid || opcode != 0 && opcode != 0x0a && opcode != 0x0e && opcode != 0x2d {
 		var event [64]byte
 		event[63] = 0xd0
 		event[55] = 2

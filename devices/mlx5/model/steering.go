@@ -41,6 +41,8 @@ func significantWords(mask []byte) []int {
 }
 
 type flowEntry struct {
+	meter       *meterAction
+	counter     uint32
 	group       uint32
 	value       []byte
 	action      uint64
@@ -160,7 +162,7 @@ func (m *Model) flowCommand(op uint16, in, out []byte) error {
 		end := get32(in, "create_flow_group_in", "end_flow_index")
 		mask := section(in, "create_flow_group_in", "match_criteria")
 		enabled := get(in, "create_flow_group_in", "match_criteria_enable")
-		if start > end || uint64(end) >= uint64(1)<<get(ft.context, "flow_table_context", "log_size") || (enabled > 1 && (!m.sfSupported || enabled > 3)) || !m.validFlowMask(mask) {
+		if start > end || uint64(end) >= uint64(1)<<get(ft.context, "flow_table_context", "log_size") || (enabled > 1 && (!m.sfSupported || enabled&^11 != 0)) || !m.validFlowMask(mask) {
 			out[0] = 3
 			return nil
 		}
@@ -210,7 +212,9 @@ func (m *Model) flowCommand(op uint16, in, out []byte) error {
 		group := ft.groups[groupID]
 		count := get(ctx, "flow_context", "destination_list_size")
 		action := get(ctx, "flow_context", "action")
-		if group == nil || index < group.start || index > group.end || count > 1 || get(ctx, "flow_context", "extended_destination") != 0 || get(ctx, "flow_context", "flow_counter_list_size") != 0 || action != 2 && action != 4 || uint64(len(in)) != 832+count*8 {
+		counters := get(ctx, "flow_context", "flow_counter_list_size")
+		baseAction := action &^ (uint64(8) | 0x4000)
+		if group == nil || index < group.start || index > group.end || count > 1 || get(ctx, "flow_context", "extended_destination") != 0 || counters > 1 || baseAction != 2 && baseAction != 4 || uint64(len(in)) != 832+(count+counters)*8 || (action&8 != 0) != (counters == 1) || (baseAction == 2 && count != 0) {
 			out[0] = 3
 			return nil
 		}
@@ -223,7 +227,30 @@ func (m *Model) flowCommand(op uint16, in, out []byte) error {
 			return nil
 		}
 		entry := &flowEntry{group: groupID, value: bytes.Clone(section(ctx, "flow_context", "match_value")), action: action, flowTag: get32(ctx, "flow_context", "flow_tag")}
-		if action == 4 {
+		if action&0x4000 != 0 {
+			var valid bool
+			entry.meter, valid = m.parseMeterAction(ctx)
+			if !valid || ft.kind != 4 {
+				out[0] = 3
+				return nil
+			}
+		} else if !allZero(ctx[576:608]) {
+			out[0] = 3
+			return nil
+		}
+		if counters == 1 {
+			if ft.kind != 4 {
+				out[0] = 3
+				return nil
+			}
+			position := 768 + int(count)*8
+			entry.counter = binary.BigEndian.Uint32(ctx[position : position+4])
+			if m.flowCounters[entry.counter] == nil || !allZero(ctx[position+4:position+8]) {
+				out[0] = 3
+				return nil
+			}
+		}
+		if baseAction == 4 {
 			if count != 1 {
 				out[0] = 3
 				return nil
@@ -247,7 +274,7 @@ func (m *Model) flowCommand(op uint16, in, out []byte) error {
 				}
 			case 1:
 				next := m.tables[entry.destination]
-				if next == nil || next.kind != ft.kind || get(next.context, "flow_table_context", "level") <= get(ft.context, "flow_table_context", "level") {
+				if next == nil || next.kind != ft.kind || (get(in, "set_fte_in", "ignore_flow_level") == 0 || ft.kind != 4) && get(next.context, "flow_table_context", "level") <= get(ft.context, "flow_table_context", "level") {
 					out[0] = 3
 					return nil
 				}
@@ -380,10 +407,15 @@ func matchesFlow(match *[512]byte, words []int, mask, value []byte) bool {
 }
 
 func (m *Model) lookupFlow(table uint32, match [512]byte) *flowEntry {
+	hit, _ := m.walkFlow(table, match, nil)
+	return hit
+}
+
+func (m *Model) walkFlow(table uint32, match [512]byte, visit func(*flowEntry, *[512]byte)) (*flowEntry, [512]byte) {
 	for range 64 {
 		ft := m.tables[table]
 		if ft == nil {
-			return nil
+			return nil, match
 		}
 		var hit *flowEntry
 		for _, index := range ft.indices {
@@ -396,21 +428,24 @@ func (m *Model) lookupFlow(table uint32, match [512]byte) *flowEntry {
 		}
 		if hit == nil {
 			if get(ft.context, "flow_table_context", "table_miss_action") != 1 {
-				return nil
+				return nil, match
 			}
 			table = get32(ft.context, "flow_table_context", "table_miss_id")
 			continue
 		}
-		if hit.action == 2 {
-			return nil
+		if visit != nil {
+			visit(hit, &match)
+		}
+		if hit.action&2 != 0 {
+			return nil, match
 		}
 		if hit.kind == 1 {
 			table = hit.destination
 			continue
 		}
-		return hit
+		return hit, match
 	}
-	return nil
+	return nil, match
 }
 
 func (m *Model) steerMatch(match [512]byte) (uint32, uint32) {

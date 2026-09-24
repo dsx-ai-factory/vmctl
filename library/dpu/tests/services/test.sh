@@ -25,6 +25,13 @@ library_test_task 'validate DPU software and configuration' vm shell dpu -- sh -
   . /etc/os-release
   test "$VERSION_ID" = 24.04
   test "$(uname -m)" = aarch64
+  expected_kernel=$(sed -n "s/^kernel=//p" /usr/share/vm/dpu-driver)
+  test "$(uname -r)" = "$expected_kernel"
+  case "$(modinfo -F filename mlx5_core)" in
+    */updates/dkms/*) ;;
+    *) echo "DPU booted the stock mlx5 driver" >&2; exit 1 ;;
+  esac
+  test "$(dpkg-query -W -f="\${Version}" mlnx-ofed-kernel-dkms)" = 25.10.OFED.25.10.3.1.8.1-1
   # Software SFs and native DOCA telemetry need these kernel interfaces.
   modinfo rdma_rxe >/dev/null
   test -d /sys/class/fwctl
