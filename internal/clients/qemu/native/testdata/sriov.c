@@ -8,14 +8,73 @@
 #define type_init(function)
 #include "../vmctl-pci.c"
 
-void qemu_bh_schedule(QEMUBH *bh) { abort(); }
-void qemu_bh_cancel(QEMUBH *bh) { abort(); }
+struct QEMUBH { QEMUBHFunc *callback; VMCTLPCI *owner; bool scheduled; };
+static unsigned bh_created, bh_deleted, event_calls;
+QEMUBH *qemu_bh_new_full(QEMUBHFunc *cb, void *opaque, const char *name,
+                         MemReentrancyGuard *guard)
+{
+    QEMUBH *bh = calloc(1, sizeof(*bh));
+    assert(bh);
+    bh->callback = cb;
+    bh->owner = opaque;
+    bh_created++;
+    return bh;
+}
+void qemu_bh_schedule(QEMUBH *bh) { assert(bh); bh->scheduled = true; }
+void qemu_bh_cancel(QEMUBH *bh) { bh->scheduled = false; }
+void qemu_bh_delete(QEMUBH *bh)
+{
+    assert(!bh->owner->handle); /* The model revokes notify before deletion. */
+    bh_deleted++;
+    free(bh);
+}
+void error_report(const char *fmt, ...) { abort(); }
+void msix_notify(PCIDevice *dev, unsigned vector) { abort(); }
 int msix_enabled(PCIDevice *dev) { return 0; }
 
 static bool ready_value, fail_vf;
 static uint16_t capacity_value, active_vfs;
-static unsigned capacity_calls, resets;
+static unsigned capacity_calls, resets, opens, closes, warnings;
+static bool fail_backend;
 static VMCTLPCI *active;
+void warn_report(const char *fmt, ...) { warnings++; }
+MemTxResult address_space_rw(AddressSpace *as, hwaddr addr, MemTxAttrs attrs,
+                             void *buf, hwaddr len, bool is_write)
+{
+    abort();
+}
+static uint64_t open_model(uint64_t parent, uint16_t index, VMCTLDMATransfer transfer,
+                           uintptr_t opaque, char *message, uint32_t size)
+{
+    assert(parent == 1 && active->enumeration_ready && index < capacity_value);
+    opens++;
+    if (fail_backend && index == 1) {
+        snprintf(message, size, "fixture backend failure");
+        return 0;
+    }
+    return index + 2;
+}
+static uint64_t open_event_model(uint64_t parent, uint16_t index,
+                                 VMCTLDMATransfer transfer, VMCTLNotify notify,
+                                 uintptr_t opaque, char *message, uint32_t size)
+{
+    VMCTLPCI *vf = (VMCTLPCI *)opaque;
+    assert(vf->event_bh && !vf->events_failed);
+    notify(opaque);
+    assert(vf->event_bh->scheduled);
+    return open_model(parent, index, transfer, opaque, message, size);
+}
+static uint32_t handle_event_model(uint64_t handle, char *message, uint32_t size)
+{
+    assert(vmctl_dma_owner && vmctl_dma_owner->handle == handle);
+    event_calls++;
+    return 0;
+}
+static void close_model(uint64_t handle)
+{
+    assert(handle >= 2 && handle <= 5);
+    closes++;
+}
 Object *object_dynamic_cast_assert(Object *obj, const char *name,
                                   const char *file, int line, const char *func)
 {
@@ -74,7 +133,14 @@ static uint16_t capacity_model(uint64_t handle)
 }
 int main(void)
 {
-    VMCTLPCI device = {0}, previous = {0};
+    VMCTLPCI device = {0}, previous = {0}, children[4] = {0};
+    PCIDevice *vfs[4];
+    for (unsigned i = 0; i < 4; i++) {
+        vfs[i] = &children[i].parent_obj;
+        children[i].open_vf = open_model;
+        children[i].close = close_model;
+    }
+    device.parent_obj.exp.sriov_pf.vf = vfs;
     uint8_t config[PCIE_CONFIG_SPACE_SIZE] = {0};
     device.parent_obj.config = config;
     device.handle = 1;
@@ -91,6 +157,7 @@ int main(void)
     vmctl_write_config(&device.parent_obj, 0x100 + PCI_SRIOV_NUM_VF, 2, 2);
     assert(pci_get_word(config + 0x100 + PCI_SRIOV_NUM_VF) == 0);
     assert(capacity_calls == 0 && vmctl_dma_owner == &previous);
+    assert(opens == 0 && closes == 0);
     ready_value = true;
     capacity_value = 2;
     assert(vmctl_read_config(&device.parent_obj, 0, 4) == 0x123411f0);
@@ -104,11 +171,18 @@ int main(void)
     assert(active_vfs == 0 && !(config[0x100 + PCI_SRIOV_CTRL] & PCI_SRIOV_CTRL_VFE));
     vmctl_write_config(&device.parent_obj, 0x100 + PCI_SRIOV_NUM_VF, 2, 2);
     vmctl_write_config(&device.parent_obj, 0x100 + PCI_SRIOV_CTRL, PCI_SRIOV_CTRL_VFE, 2);
-    assert(active_vfs == 2);
+    assert(active_vfs == 2 && opens == 2 && closes == 0);
+    assert(children[0].handle == 2 && children[1].handle == 3);
     vmctl_write_config(&device.parent_obj, 0x100 + PCI_SRIOV_NUM_VF, 1, 2);
     assert(pci_get_word(config + 0x100 + PCI_SRIOV_NUM_VF) == 2);
     vmctl_write_config(&device.parent_obj, 0x100 + PCI_SRIOV_CTRL, 0, 2);
     assert(active_vfs == 0);
+    assert(closes == 2 && !children[0].handle && !children[1].handle);
+    fail_backend = true;
+    vmctl_write_config(&device.parent_obj, 0x100 + PCI_SRIOV_CTRL, PCI_SRIOV_CTRL_VFE, 2);
+    assert(active_vfs == 0 && warnings == 1 && closes == 3);
+    assert(!children[0].handle && !children[1].handle);
+    fail_backend = false;
     fail_vf = true;
     vmctl_write_config(&device.parent_obj, 0x100 + PCI_SRIOV_CTRL, PCI_SRIOV_CTRL_VFE, 2);
     assert(active_vfs == 0 && !(config[0x100 + PCI_SRIOV_CTRL] & PCI_SRIOV_CTRL_VFE));
@@ -117,10 +191,36 @@ int main(void)
     assert(active_vfs == 2);
     vmctl_reset((DeviceState *)&device);
     assert(resets == 1 && active_vfs == 0 && vmctl_dma_owner == &previous);
+    assert(closes == 7 && !children[0].handle && !children[1].handle);
     assert(vmctl_read_config(&device.parent_obj, 0, 4) == 0xffff0001U);
     ready_value = true;
     capacity_value = 255;
     assert(vmctl_read_config(&device.parent_obj, 0x100 + PCI_SRIOV_TOTAL_VF, 2) == 4);
     assert(capacity_calls == 2 && vmctl_dma_owner == &previous);
+    for (unsigned i = 0; i < 4; i++) {
+        children[i].events = children[i].no_intx = true;
+        children[i].open_vf_events = open_event_model;
+        children[i].handle_events = handle_event_model;
+    }
+    vmctl_write_config(&device.parent_obj, 0x100 + PCI_SRIOV_NUM_VF, 2, 2);
+    for (unsigned cycle = 0; cycle < 2; cycle++) {
+        vmctl_write_config(&device.parent_obj, 0x100 + PCI_SRIOV_CTRL, PCI_SRIOV_CTRL_VFE, 2);
+        assert(active_vfs == 2);
+        for (unsigned i = 0; i < 2; i++) {
+            QEMUBH *bh = children[i].event_bh;
+            assert(bh && bh->scheduled);
+            bh->callback(bh->owner);
+        }
+        children[0].events_failed = true;
+        vmctl_write_config(&device.parent_obj, 0x100 + PCI_SRIOV_CTRL, 0, 2);
+        assert(active_vfs == 0 && !children[0].event_bh && !children[1].event_bh);
+    }
+    assert(bh_created == 4 && bh_deleted == 4 && event_calls == 4);
+    fail_backend = true;
+    vmctl_write_config(&device.parent_obj, 0x100 + PCI_SRIOV_CTRL, PCI_SRIOV_CTRL_VFE, 2);
+    assert(active_vfs == 0 && warnings == 2);
+    assert(bh_created == 6 && bh_deleted == 6);
+    assert(!children[0].handle && !children[1].handle);
+    assert(!children[0].event_bh && !children[1].event_bh);
     return 0;
 }

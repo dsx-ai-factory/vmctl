@@ -9,6 +9,13 @@
 #define type_init(function)
 #include "../vmctl-pci.c"
 
+QEMUBH *qemu_bh_new_full(QEMUBHFunc *cb, void *opaque, const char *name,
+                         MemReentrancyGuard *guard) { abort(); }
+MemTxResult address_space_rw(AddressSpace *as, hwaddr addr, MemTxAttrs attrs,
+                             void *buf, hwaddr len, bool is_write) { abort(); }
+void warn_report(const char *fmt, ...) { abort(); }
+
+
 static VMCTLPCI *active;
 static unsigned intx_calls, reset_calls, msix_resets, polls;
 static uint64_t pending_bits, delivered;

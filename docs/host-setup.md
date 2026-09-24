@@ -103,8 +103,10 @@ vm setup
 ```
 
 The first command only prints the plan. Applying it installs the compiler and
-QEMU build dependencies, downloads and checksum-verifies the pinned QEMU 9.2.4
+QEMU build dependencies, downloads and checksum-verifies the pinned QEMU 10.2.4
 release, and builds the `vmctl-pci` frontend for x86_64 and aarch64 guests.
+This release includes ARM nested KVM support for the `virt` machine with
+`virtualization=on`; the ARM host kernel must also support nested KVM.
 The frontend and build recipes are embedded in `vm`; no checkout is required.
 The first installation needs network access, build disk space, and time to compile
 QEMU. `--skip-deps` skips APT installation but still prepares native QEMU, so

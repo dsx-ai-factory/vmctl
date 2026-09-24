@@ -4,7 +4,7 @@
  * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
- * Native PCI frontend for vmctl's in-process Go device ABI, QEMU 9.2.
+ * Native PCI frontend for vmctl's in-process Go device ABI, QEMU 10.2.
  * Load Go only at realize: QEMU has already completed -daemonize's fork.
  */
 #include "qemu/osdep.h"
@@ -172,6 +172,55 @@ static void vmctl_vpd_write(VMCTLPCI *s, uint32_t address, int length)
     pci_set_word(config + command, offset | PCI_VPD_ADDR_F);
 }
 
+static uint32_t vmctl_dma(uintptr_t opaque, uint64_t address, void *buffer,
+                          uint32_t length, uint32_t write);
+
+static void vmctl_notify(uintptr_t opaque);
+static void vmctl_handle_events(void *opaque);
+static void vmctl_close_model(VMCTLPCI *s);
+
+static void vmctl_close_vfs(VMCTLPCI *s)
+{
+    PCIDevice **vfs = s->parent_obj.exp.sriov_pf.vf;
+    if (!vfs) {
+        return;
+    }
+    for (unsigned i = 0; i < s->sriov_vfs; i++) {
+        VMCTLPCI *vf = VMCTL_PCI(vfs[i]);
+        vmctl_close_model(vf);
+        vf->events_failed = false;
+        if (vf->msix_initialized) {
+            msix_reset(&vf->parent_obj);
+        }
+    }
+}
+
+/* Config writes cannot return an error. Report a failed backend once and
+ * leave the entire VF group disabled so the guest can retry activation. */
+static bool vmctl_open_vfs(VMCTLPCI *s, uint16_t count)
+{
+    for (unsigned i = 0; i < count; i++) {
+        VMCTLPCI *vf = VMCTL_PCI(s->parent_obj.exp.sriov_pf.vf[i]);
+        char message[1024] = {0};
+        if (vf->events) {
+            vf->event_bh = qemu_bh_new_guarded(vmctl_handle_events, vf,
+                                            &DEVICE(vf)->mem_reentrancy_guard);
+            vf->handle = vf->open_vf_events(s->handle, i, vmctl_dma,
+                vmctl_notify, (uintptr_t)vf, message, sizeof(message));
+        } else {
+            vf->handle = vf->open_vf(s->handle, i, vmctl_dma, (uintptr_t)vf,
+                                     message, sizeof(message));
+        }
+        if (!vf->handle) {
+            warn_report("vmctl virtual function could not be enabled\n"
+                        "  VF index: %u\n  system error: %s", i, message);
+            vmctl_close_vfs(s);
+            return false;
+        }
+    }
+    return true;
+}
+
 static void vmctl_write_config(PCIDevice *pdev, uint32_t address,
                                uint32_t value, int length)
 {
@@ -194,8 +243,11 @@ static void vmctl_write_config(PCIDevice *pdev, uint32_t address,
         if (address <= control && address + length > control) {
             uint16_t count = pci_get_word(pdev->config + 0x100 + PCI_SRIOV_TOTAL_VF);
             uint16_t requested = pci_get_word(pdev->config + number);
-            if (!requested || requested > count) {
-                value &= ~((uint32_t)PCI_SRIOV_CTRL_VFE << (8 * (control - address)));
+            uint32_t enable = (uint32_t)PCI_SRIOV_CTRL_VFE << (8 * (control - address));
+            bool was_enabled = pci_get_word(pdev->config + control) & PCI_SRIOV_CTRL_VFE;
+            if (!requested || requested > count ||
+                ((value & enable) && !was_enabled && !vmctl_open_vfs(s, requested))) {
+                value &= ~enable;
             }
         }
     }
@@ -214,6 +266,9 @@ static void vmctl_write_config(PCIDevice *pdev, uint32_t address,
         if ((flags & PCI_SRIOV_CTRL_VFE) && pcie_sriov_num_vfs(pdev) != requested) {
             /* A failed VF setup must not leave a partially enabled group. */
             pci_default_write_config(pdev, control, flags & ~PCI_SRIOV_CTRL_VFE, 2);
+        }
+        if (!(pci_get_word(pdev->config + control) & PCI_SRIOV_CTRL_VFE)) {
+            vmctl_close_vfs(s);
         }
     }
     if (s->handle && s->pci_vendor_bytes && address >= s->pci_vendor_offset &&
@@ -257,6 +312,9 @@ static uint32_t vmctl_dma(uintptr_t opaque, uint64_t address, void *buffer,
 
 static void vmctl_update_irq(VMCTLPCI *s)
 {
+    if (!s->handle) {
+        return;
+    }
     if (s->msix_vectors && msix_enabled(&s->parent_obj)) {
         uint64_t pending = s->msix_pending(s->handle);
         for (unsigned i = 0; i < s->msix_vectors; i++) {
@@ -362,6 +420,7 @@ static void vmctl_reset(DeviceState *dev)
         }
         if (s->sriov_vfs) {
             pcie_sriov_pf_reset(&s->parent_obj);
+            vmctl_close_vfs(s);
         }
         s->enumeration_ready = false;
         vmctl_vpd_reset(s);
@@ -492,28 +551,24 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
         }
     }
 #undef LOAD
-    if (s->events) {
-        s->event_bh = qemu_bh_new_guarded(vmctl_handle_events, s,
-                                         &DEVICE(s)->mem_reentrancy_guard);
-        if (is_vf) {
-            s->handle = s->open_vf_events(pf->handle, pcie_sriov_vf_number(pdev),
-                vmctl_dma, vmctl_notify, (uintptr_t)s, message, sizeof(message));
-        } else {
+    /* QEMU 10.2 realizes every VF with its PF. Backend VF models must wait
+     * until the guest enables them, after deferred PF readiness and capacity. */
+    if (!is_vf) {
+        if (s->events) {
+            s->event_bh = qemu_bh_new_guarded(vmctl_handle_events, s,
+                                            &DEVICE(s)->mem_reentrancy_guard);
             s->handle = s->open_events(s->config, s->dma ? vmctl_dma : NULL,
                 vmctl_notify, (uintptr_t)s, message, sizeof(message));
+        } else {
+            s->handle = s->dma ?
+                s->open_dma(s->config, vmctl_dma, (uintptr_t)s, message, sizeof(message)) :
+                s->open(s->config, message, sizeof(message));
         }
-    } else if (is_vf) {
-        s->handle = s->open_vf(pf->handle, pcie_sriov_vf_number(pdev),
-                              vmctl_dma, (uintptr_t)s, message, sizeof(message));
-    } else {
-        s->handle = s->dma ?
-            s->open_dma(s->config, vmctl_dma, (uintptr_t)s, message, sizeof(message)) :
-            s->open(s->config, message, sizeof(message));
-    }
-    if (!s->handle) {
-        vmctl_close_model(s);
-        error_setg(errp, "initialize vmctl device: %s", message);
-        return;
+        if (!s->handle) {
+            vmctl_close_model(s);
+            error_setg(errp, "initialize vmctl device: %s", message);
+            return;
+        }
     }
     pci_config_set_vendor_id(pdev->config, s->vendor_id);
     pci_config_set_device_id(pdev->config, s->device_id);
@@ -553,11 +608,7 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
         bar->index = i;
         memory_region_init_io(&bar->region, OBJECT(s), &vmctl_ops, bar,
                               name, s->bar_sizes[i]);
-        if (is_vf) {
-            pcie_sriov_vf_register_bar(pdev, i, &bar->region);
-        } else {
-            pci_register_bar(pdev, i, PCI_BASE_ADDRESS_SPACE_MEMORY, &bar->region);
-        }
+        pci_register_bar(pdev, i, PCI_BASE_ADDRESS_SPACE_MEMORY, &bar->region);
     }
     if (s->msix_vectors) {
         int result;
@@ -567,7 +618,8 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
                               &pdev->msix_exclusive_bar, 5, 0,
                               &pdev->msix_exclusive_bar, 5, 2048, 0, errp);
             if (!result) {
-                pcie_sriov_vf_register_bar(pdev, 5, &pdev->msix_exclusive_bar);
+                pci_register_bar(pdev, 5, PCI_BASE_ADDRESS_SPACE_MEMORY,
+                                 &pdev->msix_exclusive_bar);
             }
         } else {
             result = msix_init_exclusive_bar(pdev, s->msix_vectors, 5, errp);
@@ -583,8 +635,16 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
         }
     }
     if (s->sriov_vfs) {
-        pcie_sriov_pf_init(pdev, 0x100, TYPE_VMCTL_VF, s->vf_device_id,
-                          s->sriov_vfs, s->sriov_vfs, 1, 1);
+        if (!pcie_sriov_pf_init(pdev, 0x100, TYPE_VMCTL_VF, s->vf_device_id,
+                                s->sriov_vfs, s->sriov_vfs, 1, 1, errp)) {
+            if (s->msix_initialized) {
+                msix_uninit_exclusive_bar(pdev);
+                s->msix_initialized = false;
+            }
+            vmctl_close_model(s);
+            pcie_cap_exit(pdev);
+            return;
+        }
         for (unsigned i = 0; i < ARRAY_SIZE(s->bars) && s->bar_sizes[i]; i++) {
             pcie_sriov_pf_init_vf_bar(pdev, i, PCI_BASE_ADDRESS_SPACE_MEMORY,
                                     s->bar_sizes[i]);
@@ -601,6 +661,8 @@ static void vmctl_exit(PCIDevice *pdev)
 {
     VMCTLPCI *s = VMCTL_PCI(pdev);
     if (s->sriov_vfs) {
+        /* QEMU owns the full preallocated array, including hidden VFs. */
+        pci_set_word(pdev->config + 0x100 + PCI_SRIOV_TOTAL_VF, s->sriov_vfs);
         pcie_sriov_pf_exit(pdev);
     }
     if (s->timer) {
@@ -614,7 +676,7 @@ static void vmctl_exit(PCIDevice *pdev)
     pcie_cap_exit(pdev);
 }
 
-static Property vmctl_properties[] = {
+static const Property vmctl_properties[] = {
     DEFINE_PROP_STRING("library", VMCTLPCI, library),
     DEFINE_PROP_STRING("config", VMCTLPCI, config),
     DEFINE_PROP_BOOL("dma", VMCTLPCI, dma, false),
@@ -638,7 +700,6 @@ static Property vmctl_properties[] = {
     DEFINE_PROP_UINT64("bar3-size", VMCTLPCI, bar_sizes[3], 0),
     DEFINE_PROP_UINT64("bar4-size", VMCTLPCI, bar_sizes[4], 0),
     DEFINE_PROP_UINT64("bar5-size", VMCTLPCI, bar_sizes[5], 0),
-    DEFINE_PROP_END_OF_LIST(),
 };
 
 static const VMStateDescription vmctl_vmstate = {
@@ -646,7 +707,7 @@ static const VMStateDescription vmctl_vmstate = {
     .unmigratable = 1,
 };
 
-static void vmctl_class_init(ObjectClass *klass, void *data)
+static void vmctl_class_init(ObjectClass *klass, const void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(klass);
     PCIDeviceClass *pc = PCI_DEVICE_CLASS(klass);
@@ -672,7 +733,7 @@ static const TypeInfo vmctl_info = {
     },
 };
 
-static void vmctl_vf_class_init(ObjectClass *klass, void *data)
+static void vmctl_vf_class_init(ObjectClass *klass, const void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(klass);
     dc->desc = "vmctl native Go SR-IOV virtual function";

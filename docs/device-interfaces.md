@@ -234,7 +234,7 @@ rebuilt with this SDK. Reset clears the frontend table and pending bits; model
 reset handlers must also clear their pending notifications.
 
 Frontend contributors can run `python3 internal/clients/qemu/native/check.py
-/path/to/qemu-9.2.4` after the native build script configures that release tree.
+/path/to/qemu-10.2.4` after the native build script configures that release tree.
 These C tests execute the frontend functions with stubbed QEMU services, without
 launching a VM. They cover interrupt selection, notification bounds, disabled
 MSI-X, reset, and restoration of the DMA callback owner. They do not replace
@@ -261,8 +261,8 @@ Generated port metadata contains `"pci_vendor_bytes": size`. The optional
 frontend loads them only when this capability is declared. Rebuild packages
 and frontends using this feature with the current SDK.
 
-After configuring QEMU 9.2.4 with the native build script, run
-`python3 internal/clients/qemu/native/check.py /path/to/qemu-9.2.4` for frontend
+After configuring QEMU 10.2.4 with the native build script, run
+`python3 internal/clients/qemu/native/check.py /path/to/qemu-10.2.4` for frontend
 unit tests. They execute the actual config-space callbacks with stubbed QEMU
 services, covering header preservation, partial header writes, bounds, close,
 and restoration of the DMA callback owner. Live PCI enumeration is a separate
