@@ -27,6 +27,8 @@ const (
 )
 
 type Model struct {
+	counters          ethernetCounters
+	vportCounterBase  ethernetCounters
 	statistics        *statistics.Collection
 	stats             *statistics.Counters
 	function          uint16

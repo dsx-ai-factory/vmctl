@@ -56,6 +56,16 @@ The model implements:
   the complete enabled VF set; disconnect and last-VF removal withdraw it.
   Reconnect exchanges a fresh snapshot through peer notifications.
 
+Firmware statistics queries support `QUERY_VPORT_COUNTER` and read-only PPCNT
+IEEE 802.3, RFC 2863, RFC 2819, per-priority, and physical-error groups. Counters
+track successful software packet transfers per function, including Ethernet
+unicast/multicast/broadcast classes and VLAN PCP before receive VLAN stripping.
+Vport read-and-clear leaves PPCNT totals intact. These counters are independent
+of optional profiling. PHY errors, collisions, and pause events remain zero
+because the model does not simulate them; unsupported register groups and PPCNT
+writes still return errors. These are software-function statistics, not measurements
+of a physical wire.
+
 The authenticated packet transport carries Ethernet frames tagged by function.
 Jumbo frames use bounded device-local fragments within the core's 4 KiB peer
 message limit. Packet mailbox version 3 requires rebuilding the device and DPU

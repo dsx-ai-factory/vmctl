@@ -126,7 +126,11 @@ func (m *Model) forwardSwitch(packet switchPacket) (bool, error) {
 				m.stats.Add(statistics.SwitchUnavailable, 1)
 				return true, nil
 			}
-			return link.TryTransmit(packet.frame), nil
+			if !link.TryTransmit(packet.frame) {
+				return false, nil
+			}
+			h.ports[hit.destination].counters.rx.record(packet.frame)
+			return true, nil
 		}
 		if hit.destination > 65535 {
 			m.stats.Add(statistics.SwitchUnavailable, 1)
