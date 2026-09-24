@@ -190,6 +190,7 @@ func (w packetWork) run() (bool, error) {
 		}
 		frame, ok := m.hostFunctions.links[w.id].TryReceive()
 		if ok {
+			m.hostFunctions.ports[w.id].counters.tx.record(frame)
 			m.enqueueSwitch(uint16(w.id), 0, frame)
 		}
 		return ok, nil
