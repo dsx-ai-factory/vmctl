@@ -62,18 +62,19 @@ type Model struct {
 	objects           map[resourceKey]*nicObject
 	started           time.Time
 	// Trace observes bounded command metadata; nil disables tracing.
-	Trace       func(opcode, modifier uint16, input []byte, outputSize int, status byte)
-	memory      device.Memory
-	queue       uint64
-	enabled     bool
-	issi        uint16
-	initialized bool
-	hostEndian  byte
-	caps        [256]byte
-	resources   map[resourceKey]bool
-	qCounters   map[uint32]bool
-	eqs         map[byte]*eventQueue
-	pending     uint64
+	Trace           func(opcode, modifier uint16, input []byte, outputSize int, status byte)
+	memory          device.Memory
+	queue           uint64
+	enabled         bool
+	issi            uint16
+	initialized     bool
+	hostEndian      byte
+	caps            [256]byte
+	nodeDescription [64]byte
+	resources       map[resourceKey]bool
+	qCounters       map[uint32]bool
+	eqs             map[byte]*eventQueue
+	pending         uint64
 }
 
 func New(memory device.Memory) (*Model, error) {

@@ -349,6 +349,15 @@ func (m *Model) accessRegister(input, output []byte) error {
 			m.hostEndian = input[16]
 		}
 		output[16] = m.hostEndian
+	case 0x6001:
+		if len(input) != 80 || len(output) != 80 {
+			output[0] = 3
+			return nil
+		}
+		if modifier == 0 {
+			copy(m.nodeDescription[:], input[16:80])
+		}
+		copy(output[16:80], m.nodeDescription[:])
 	default:
 		wasUp := m.linkUp()
 		m.portRegister(id, modifier == 0, input, output)
