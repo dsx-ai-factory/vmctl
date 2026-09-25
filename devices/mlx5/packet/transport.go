@@ -104,7 +104,7 @@ func (c channel) TryReceive() (device.Message, bool) {
 			return message, true
 		}
 		if r.pending != nil {
-			if len(r.queues[r.pendingIndex]) >= 128 {
+			if len(r.queues[r.pendingIndex]) >= limits.SoftwareQueueDepth {
 				return device.Message{}, false
 			}
 			r.queues[r.pendingIndex] = append(r.queues[r.pendingIndex], *r.pending)
@@ -129,7 +129,7 @@ func (c channel) TryReceive() (device.Message, bool) {
 		} else if management.IsMessage(message.Data) {
 			index = 2
 		}
-		if len(r.queues[index]) < 128 {
+		if len(r.queues[index]) < limits.SoftwareQueueDepth {
 			r.queues[index] = append(r.queues[index], message)
 			r.stats[index].Queue(uint64(len(r.queues[index])))
 			if index != c.index {
@@ -370,7 +370,7 @@ func (p functionPeers) TryReceive() (device.Message, bool) {
 			return message, true
 		}
 		if f.pending != nil {
-			if len(f.queues[f.pendingFunction]) >= 128 {
+			if len(f.queues[f.pendingFunction]) >= limits.SoftwareQueueDepth {
 				return device.Message{}, false
 			}
 			f.queues[f.pendingFunction] = append(f.queues[f.pendingFunction], *f.pending)
@@ -397,7 +397,7 @@ func (p functionPeers) TryReceive() (device.Message, bool) {
 		}
 		function, routed := f.routes[functionRoute{role, wireFunction}]
 		if valid && routed && message.From == peerFor(f.peers, role) && f.active[function] {
-			if len(f.queues[function]) >= 128 {
+			if len(f.queues[function]) >= limits.SoftwareQueueDepth {
 				// The message is already off the wire and cannot be put back.
 				// Hold it instead of dropping it; demultiplexing stops until
 				// the target function's queue drains.

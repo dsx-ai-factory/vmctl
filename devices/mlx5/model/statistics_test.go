@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"testing"
 
+	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/limits"
 	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/statistics"
 )
 
@@ -62,7 +63,7 @@ func TestSwitchStatisticsSeparateIngressLossFromBackpressure(t *testing.T) {
 	table, group := switchTestTable(t, m, 4)
 	switchTestRule(t, m, table, group, 0, 0, 0, 0, 0xffff)
 	link.blocked = true
-	for range 128 {
+	for range limits.SoftwareQueueDepth {
 		if !m.enqueueSwitch(0, 0, ethernetFrame()) {
 			t.Fatal("queue filled early")
 		}
@@ -72,12 +73,12 @@ func TestSwitchStatisticsSeparateIngressLossFromBackpressure(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := c.Snapshot()["pf"]
-	if got["switch_ingress_full_drops"] != 1 || got["queue_full_rejections"] != 1 || got["queue_depth"] != 128 || got["queue_peak"] != 128 {
+	if got["switch_ingress_full_drops"] != 1 || got["queue_full_rejections"] != 1 || got["queue_depth"] != limits.SoftwareQueueDepth || got["queue_peak"] != limits.SoftwareQueueDepth {
 		t.Fatalf("full switch snapshot: %v", got)
 	}
 	m.Reset()
 	got = c.Snapshot()["pf"]
-	if got["queue_depth"] != 0 || got["queue_peak"] != 128 || got["switch_ingress_full_drops"] != 1 || got["resets"] != 1 {
+	if got["queue_depth"] != 0 || got["queue_peak"] != limits.SoftwareQueueDepth || got["switch_ingress_full_drops"] != 1 || got["resets"] != 1 {
 		t.Fatalf("reset lost lifetime counters: %v", got)
 	}
 }

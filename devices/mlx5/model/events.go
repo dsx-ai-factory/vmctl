@@ -181,7 +181,7 @@ func (w packetWork) run() (bool, error) {
 		if w.id > MaxVFs || m.hostFunctions == nil || m.hostFunctions.links[w.id] == nil {
 			return false, nil
 		}
-		if len(m.switchPackets) >= 128 {
+		if len(m.switchPackets) >= limits.SoftwareQueueDepth {
 			if m.blocked == nil {
 				m.blocked = make(map[packetWork]waitReason)
 			}

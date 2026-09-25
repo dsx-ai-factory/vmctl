@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"slices"
 
+	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/limits"
 	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/statistics"
 )
 
@@ -51,7 +52,7 @@ func (m *Model) switchVportExists(vport uint16) bool {
 }
 
 func (m *Model) enqueueSwitch(source uint16, sqn uint32, frame []byte) bool {
-	if len(m.switchPackets) >= 128 {
+	if len(m.switchPackets) >= limits.SoftwareQueueDepth {
 		m.stats.Add(statistics.QueueFullRejections, 1)
 		return false
 	}
@@ -144,7 +145,7 @@ func (m *Model) forwardSwitch(packet switchPacket) (bool, error) {
 			return true, nil
 		}
 		link := sf.model.link.(*sfPacketLink)
-		if len(link.rx) >= 128 {
+		if len(link.rx) >= limits.SoftwareQueueDepth {
 			sf.model.stats.Add(statistics.QueueFullRejections, 1)
 			return false, nil
 		}
