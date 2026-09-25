@@ -16,11 +16,21 @@ func TestReceiveStatisticsDistinguishBufferAndCompletionDrops(t *testing.T) {
 	m.SetStatistics(c)
 	rq := m.objects[resourceKey{0x908, 1}]
 	frame := ethernetFrame()
-	for _, producer := range []uint32{0, 5, 1} {
-		binary.BigEndian.PutUint32(mem.data[0x30018:], producer)
+	// No posted WQE and a full CQ are retryable: the switch may hold the
+	// frame instead of treating it as delivered. An invalid producer is a
+	// guest-driver fault that retrying cannot fix, so it still consumes.
+	for _, step := range []struct {
+		producer uint32
+		consumed bool
+	}{{0, false}, {5, true}, {1, false}} {
+		binary.BigEndian.PutUint32(mem.data[0x30018:], step.producer)
 		m.cqs[2].producer = 4
-		if err := m.receive(rq, frame, 0); err != nil {
+		consumed, err := m.receive(rq, frame, 0)
+		if err != nil {
 			t.Fatal(err)
+		}
+		if consumed != step.consumed {
+			t.Fatalf("producer=%d: consumed=%v, want %v", step.producer, consumed, step.consumed)
 		}
 	}
 	m.cqs[2].producer = 0
@@ -28,8 +38,10 @@ func TestReceiveStatisticsDistinguishBufferAndCompletionDrops(t *testing.T) {
 	binary.BigEndian.PutUint32(wqe, 64)
 	binary.BigEndian.PutUint32(wqe[4:], 0x144)
 	binary.BigEndian.PutUint64(wqe[8:], 0x61000)
-	if err := m.receive(rq, frame, 0); err != nil {
+	if consumed, err := m.receive(rq, frame, 0); err != nil {
 		t.Fatal(err)
+	} else if !consumed {
+		t.Fatal("successful receive must report consumed")
 	}
 	got := c.Snapshot()["pf"]
 	for name, want := range map[string]uint64{"rx_no_buffer_drops": 1, "rx_invalid_producer_drops": 1, "rx_completion_full_drops": 1, "rx_packets": 1, "rx_bytes": 60} {

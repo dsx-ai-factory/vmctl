@@ -10,7 +10,10 @@ import (
 	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 
-func TestRouterStatisticsCountOverflowWithoutCountingQueuedFrames(t *testing.T) {
+// A full router channel queue used to drop the overflow message outright,
+// with no backpressure to the sender. Overflow must instead be held and
+// delivered once the channel's queue drains, never dropped.
+func TestRouterStatisticsHoldsOverflowInsteadOfDroppingIt(t *testing.T) {
 	raw := &peers{}
 	for range 130 {
 		raw.rx = append(raw.rx, device.Message{From: "server", Data: encode(0, make([]byte, 60))})
@@ -22,21 +25,25 @@ func TestRouterStatisticsCountOverflowWithoutCountingQueuedFrames(t *testing.T) 
 		router.Control().TryReceive()
 	}
 	got := c.Snapshot()["router/packets"]
-	if got["queue_full_drops"] != 2 || got["queue_depth"] != 128 || got["queue_peak"] != 128 {
+	if got["queue_full_drops"] != 0 || got["queue_depth"] != 128 || got["queue_peak"] != 128 {
 		t.Fatalf("overflow: %v", got)
 	}
-	for range 128 {
+	for range 130 {
 		if _, ok := router.Packets().TryReceive(); !ok {
-			t.Fatal("overflow lost a previously queued packet")
+			t.Fatal("overflow lost a message instead of holding it for delivery")
 		}
 	}
 	got = c.Snapshot()["router/packets"]
-	if got["queue_depth"] != 0 || got["queue_full_drops"] != 2 {
+	if got["queue_depth"] != 0 || got["queue_full_drops"] != 0 {
 		t.Fatalf("drain: %v", got)
 	}
 }
 
-func TestFunctionStatisticsCountOverflowAndResetDepth(t *testing.T) {
+// A full per-function queue used to drop the overflow message outright: this
+// is the transport-layer counterpart of a starved mlx5 receive queue, and it
+// had no backpressure at all. Overflow must instead be held and delivered
+// once the target function's queue drains, never dropped.
+func TestFunctionStatisticsHoldsOverflowInsteadOfDroppingIt(t *testing.T) {
 	raw := &peers{members: []device.PeerInfo{{ID: "server", Port: "server"}}}
 	for range 130 {
 		raw.rx = append(raw.rx, device.Message{From: "server", Data: encode(1, make([]byte, 60))})
@@ -58,12 +65,21 @@ func TestFunctionStatisticsCountOverflowAndResetDepth(t *testing.T) {
 		pf.TryReceive()
 	}
 	got := c.Snapshot()["transport/1"]
-	if got["queue_full_drops"] != 2 || got["queue_depth"] != 128 {
+	if got["queue_full_drops"] != 0 || got["queue_depth"] != 128 {
 		t.Fatalf("overflow: %v", got)
+	}
+	for range 130 {
+		if _, ok := vf.TryReceive(); !ok {
+			t.Fatal("overflow lost a message instead of holding it for delivery")
+		}
+	}
+	got = c.Snapshot()["transport/1"]
+	if got["queue_depth"] != 0 || got["queue_full_drops"] != 0 {
+		t.Fatalf("drain: %v", got)
 	}
 	f.Reset()
 	got = c.Snapshot()["transport/1"]
-	if got["queue_depth"] != 0 || got["queue_peak"] != 128 || got["queue_full_drops"] != 2 {
+	if got["queue_depth"] != 0 || got["queue_peak"] != 128 || got["queue_full_drops"] != 0 {
 		t.Fatalf("reset: %v", got)
 	}
 }

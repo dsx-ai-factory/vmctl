@@ -156,6 +156,61 @@ func TestNativeSFRepresentorForwardingAndIsolation(t *testing.T) {
 	}
 }
 
+// Regression for HANDOFF.md Finding 1: two VMaaS guests on different mock
+// hosts lost 173-306 frames per iperf run on the host-VF -> DPU-representor
+// hop, with no interface, qdisc, or OVS drop counter moving anywhere along
+// the path. forwardSwitch used to treat any receive() outcome as delivered
+// and discard the switchPacket, so a momentarily unarmed RQ silently ate the
+// frame. It must instead behave like the SF/VF representor path a few lines
+// below: leave the frame queued and retry once the RQ gets a posted WQE,
+// rather than losing it with nothing to show for it anywhere in the path.
+func TestSwitchRetriesManagerVportDeliveryDuringRQStarvation(t *testing.T) {
+	m, mem, _ := packetFixture(t)
+	m.sfSupported = true
+	fdb, group := switchTestTable(t, m, 4)
+	switchTestRule(t, m, fdb, group, 0, 0, 7, 0, 0)
+	td := mustCommand(t, m, 0x816, make([]byte, 16))
+	in := make([]byte, 272)
+	set(in[32:], "tirc", "transport_domain", uint64(td))
+	set(in[32:], "tirc", "inline_rqn", 1)
+	tir := mustCommand(t, m, 0x900, in)
+	nic, nicGroup := switchTestTable(t, m, 0)
+	switchTestRule(t, m, nic, nicGroup, 0, 0, 7, 2, tir)
+	frame := ethernetFrame()
+
+	// No WQE has been posted: the producer doorbell stays at its zero default,
+	// so the RQ is starved exactly as in the reported loss.
+	if !m.enqueueSwitch(0, 7, frame) {
+		t.Fatal("switch queue rejected the first frame")
+	}
+	if err := m.HandleEvents(); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.switchPackets) != 1 {
+		t.Fatalf("starved RQ dropped the frame instead of retrying: queue depth %d", len(m.switchPackets))
+	}
+	if m.cqs[2].producer != 0 {
+		t.Fatal("undelivered frame produced a completion")
+	}
+
+	// Post a WQE and ring its doorbell, then let HandleEvents retry the
+	// blocked delivery the same way a subsequent guest or peer event would.
+	wqe := mem.data[0x51000:0x51010]
+	binary.BigEndian.PutUint32(wqe, 2048)
+	binary.BigEndian.PutUint32(wqe[4:], 0x144)
+	binary.BigEndian.PutUint64(wqe[8:], 0x61000)
+	binary.BigEndian.PutUint32(mem.data[0x30018:], 1)
+	if err := m.HandleEvents(); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.switchPackets) != 0 {
+		t.Fatal("frame never left the switch queue once a WQE was posted")
+	}
+	if m.cqs[2].producer != 1 || !bytes.Equal(mem.data[0x61000:0x61000+len(frame)], frame) {
+		t.Fatal("retried frame did not reach the receive queue")
+	}
+}
+
 func TestRepresentorTransmitDoesNotDependOnUplinkCarrier(t *testing.T) {
 	for _, state := range []string{"physical-down", "virtual-down"} {
 		t.Run(state, func(t *testing.T) {

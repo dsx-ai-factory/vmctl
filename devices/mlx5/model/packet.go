@@ -166,33 +166,42 @@ func (m *Model) sendFrames(sq *nicObject, wqe []byte) ([][]byte, bool, error) {
 	return [][]byte{frame}, true, nil
 }
 
-func (m *Model) receive(rq *nicObject, frame []byte, flowTag uint32) error {
+// receive delivers frame into rq's next posted WQE. The first return value
+// reports whether the frame was consumed: false means the RQ has no posted
+// WQE or its CQ is momentarily full, and the caller may hold the frame for
+// retry instead of treating it as delivered. Every other drop (malformed
+// producer, protection fault, undersized buffer) is a guest-driver condition
+// that retrying cannot fix, so it counts as consumed.
+func (m *Model) receive(rq *nicObject, frame []byte, flowTag uint32) (bool, error) {
 	wireFrame := frame
 	wq := rq.context[48:]
 	var producer [4]byte
 	if err := m.memory.Read(get(wq, "wq", "dbr_addr"), producer[:]); err != nil {
-		return dmaFailure("read receive producer", err)
+		return true, dmaFailure("read receive producer", err)
 	}
 	pending := (binary.BigEndian.Uint32(producer[:]) - (rq.consumer & 0xffff)) & 0xffff
 	if pending == 0 {
 		m.stats.Add(statistics.RXNoBuffer, 1)
-		return nil
+		m.countOutOfBuffer(rq)
+		return false, nil
 	}
 	if pending > uint32(1)<<rq.ring.logSize {
 		m.stats.Add(statistics.RXInvalidProducer, 1)
-		return nil
+		return true, nil
 	}
 	cqn := get32(rq.context, "rqc", "cqn")
 	available, err := m.cqAvailable(cqn)
-	if err != nil || !available {
-		if err == nil {
-			m.stats.Add(statistics.RXCompletionFull, 1)
-		}
-		return err
+	if err != nil {
+		return true, err
+	}
+	if !available {
+		m.stats.Add(statistics.RXCompletionFull, 1)
+		m.countOutOfBuffer(rq)
+		return false, nil
 	}
 	wqe := make([]byte, 1<<rq.ring.logStride)
 	if err := m.ringTransfer(rq.ring, uint64(rq.consumer)<<rq.ring.logStride, wqe, false); err != nil {
-		return err
+		return true, err
 	}
 	pd := get32(wq, "wq", "pd")
 	remaining := frame
@@ -221,7 +230,7 @@ func (m *Model) receive(rq *nicObject, frame []byte, flowTag uint32) error {
 			break
 		}
 		if err := m.memory.Write(address, remaining[:n]); err != nil {
-			return dmaFailure("write Ethernet receive data", err)
+			return true, dmaFailure("write Ethernet receive data", err)
 		}
 		remaining = remaining[n:]
 	}
@@ -237,12 +246,12 @@ func (m *Model) receive(rq *nicObject, frame []byte, flowTag uint32) error {
 	binary.BigEndian.PutUint16(event[60:62], uint16(rq.consumer&0xffff))
 	rq.consumer++
 	if err := m.completePacket(cqn, event); err != nil {
-		return err
+		return true, err
 	}
 	if event[63] == 0x20 {
 		m.counters.rx.record(wireFrame)
 		m.stats.Add(statistics.RXPackets, 1)
 		m.stats.Add(statistics.RXBytes, uint64(len(frame)))
 	}
-	return nil
+	return true, nil
 }

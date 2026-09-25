@@ -253,7 +253,9 @@ func (w packetWork) run() (bool, error) {
 			m.stats.Add(statistics.RXNoQueue, 1)
 			return true, nil
 		}
-		if err := m.receive(rq, frame, flowTag); err != nil {
+		// Ingress from the external link cannot be un-received: a starved RQ
+		// drops here immediately, matching real hardware's rx_out_of_buffer.
+		if _, err := m.receive(rq, frame, flowTag); err != nil {
 			set(rq.context, "rqc", "state", 3)
 			return true, err
 		}

@@ -114,10 +114,12 @@ func (m *Model) forwardSwitch(packet switchPacket) (bool, error) {
 			m.stats.Add(statistics.RXNoQueue, 1)
 			return true, nil
 		}
-		if err := m.receive(rq, packet.frame, flowTag); err != nil {
+		consumed, err := m.receive(rq, packet.frame, flowTag)
+		if err != nil {
 			set(rq.context, "rqc", "state", 3)
 			return true, err
 		}
+		return consumed, nil
 	default:
 		if m.embedded && m.hostFunctions != nil && hit.destination <= uint32(m.hostFunctions.total) {
 			h := m.hostFunctions
