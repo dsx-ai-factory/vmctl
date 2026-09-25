@@ -71,6 +71,7 @@ type Model struct {
 	hostEndian  byte
 	caps        [256]byte
 	resources   map[resourceKey]bool
+	qCounters   map[uint32]bool
 	eqs         map[byte]*eventQueue
 	pending     uint64
 }
