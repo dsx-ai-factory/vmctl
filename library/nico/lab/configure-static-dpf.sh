@@ -87,10 +87,20 @@ systemctl restart openvswitch-switch.service
 
 ovs-vsctl --timeout 15 --may-exist add-br br-sfc
 ovs-vsctl --timeout 15 set bridge br-sfc datapath_type=netdev fail_mode=secure
+# The internal bridge port otherwise auto-configures to the minimum MTU
+# across every attached interface, including patch-port peers several
+# hops away (e.g. an SF port left at the 1500 default). That silently
+# caps the whole br-sfc mesh below the jumbo physical uplinks configured
+# in configure_physical_uplinks, forcing software GSO segmentation for
+# any tenant traffic crossing it.
+ovs-vsctl --timeout 15 set interface br-sfc mtu_request=9216
 configure_physical_uplinks
 
 ovs-vsctl --timeout 15 --may-exist add-br br-hbn
 ovs-vsctl --timeout 15 set bridge br-hbn datapath_type=netdev fail_mode=secure
+# Same auto-MTU pitfall as br-sfc above; HBN owns tenant L3/EVPN traffic
+# so it must match the jumbo path too.
+ovs-vsctl --timeout 15 set interface br-hbn mtu_request=9216
 configure_intercept_bridges
 
 mapfile -t oob_addresses < <(
