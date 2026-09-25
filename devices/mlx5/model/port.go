@@ -257,6 +257,8 @@ func (m *Model) portRegister(id uint16, write bool, in, out []byte) {
 		layout = "ptys_reg"
 	case 0x5006:
 		layout = "paos_reg"
+	case 0x5008:
+		layout = "ppcnt_reg"
 	default:
 		out[0] = 2
 		return
@@ -321,6 +323,26 @@ func (m *Model) portRegister(id uint16, write bool, in, out []byte) {
 			status = 1
 		}
 		set(reply, layout, "oper_status", status)
+	case 0x5008:
+		if write {
+			out[0] = 3
+			return
+		}
+		// Every ConnectX ASIC always carries IEEE 802.3 (0), RFC 2863 (1), and
+		// RFC 2819 (2) counters; the stock driver queries these three
+		// unconditionally at netdev bring-up, independent of PCAM/MCAM
+		// capability discovery, which this model does not advertise. Richer
+		// groups (per-priority, physical layer, ...) stay behind those
+		// unadvertised capability bits, so the driver never requests them.
+		switch get(payload, layout, "grp") {
+		case 0, 1, 2:
+			// This model does not track per-packet traffic statistics, so
+			// every counter reads zero; only the register transaction itself
+			// is modeled.
+		default:
+			out[0] = 3
+			return
+		}
 	}
 }
 

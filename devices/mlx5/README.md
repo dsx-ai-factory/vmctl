@@ -51,6 +51,14 @@ The model implements:
   backpressure. Interfaces retain a default MTU of 1500.
 - Declared SR-IOV capacity, PF-controlled VF enable/disable, separate PCI
   functions, and per-function packet demultiplexing.
+- Q counter allocation, deallocation, and always-zero query, with an
+  advertised `max_qp_cnt`. This lets the stock driver's IB representor load
+  succeed on kernel 7.0, where `mlx5_ib` is not blacklisted; the stock driver
+  otherwise fails `ALLOC_Q_COUNTER`, which fails the representor probe and can
+  reach a driver unwind bug when tearing an eswitch representor back down.
+- ACCESS_REG PPCNT (always-present IEEE 802.3/RFC 2863/RFC 2819 groups,
+  always-zero counters) and NODE_DESC, both queried unconditionally by the
+  stock driver during representor and RDMA device bring-up on kernel 7.0.
 - Embedded-CPU identity, `QUERY_ESW_FUNCTIONS`, remote host capability/vport
   queries, and native e-switch function-change events. PCI attachment publishes
   the complete enabled VF set; disconnect and last-VF removal withdraw it.

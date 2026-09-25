@@ -9,11 +9,14 @@ import (
 )
 
 const (
-	opEnableHCA  = 0x104
-	opDisableHCA = 0x105
-	opQueryPages = 0x107
-	opQueryISSI  = 0x10a
-	opSetISSI    = 0x10b
+	opEnableHCA       = 0x104
+	opDisableHCA      = 0x105
+	opQueryPages      = 0x107
+	opQueryISSI       = 0x10a
+	opSetISSI         = 0x10b
+	opAllocQCounter   = 0x771
+	opDeallocQCounter = 0x772
+	opQueryQCounter   = 0x773
 )
 
 // dispatch validates complete command buffers before changing function state.
@@ -50,6 +53,9 @@ func (m *Model) dispatch(input, output []byte) error {
 	default:
 		if opcode == 0x740 {
 			return m.queryHostFunctions(input, output)
+		}
+		if opcode == opAllocQCounter || opcode == opDeallocQCounter || opcode == opQueryQCounter {
+			return m.qCounterCommand(opcode, input, output)
 		}
 		if opcode == opAllocSF || opcode == opDeallocSF || opcode == opQueryVHCA || opcode == opModifyVHCA {
 			return m.sfCommand(opcode, input, output)
@@ -250,7 +256,7 @@ func (m *Model) dispatch(input, output []byte) error {
 			output[0] = 3
 			return nil
 		}
-		if len(m.eqs) != 0 || len(m.resources) != 0 || len(m.mkeys) != 0 || len(m.cqs) != 0 || len(m.objects) != 0 || len(m.tables) != 0 {
+		if len(m.eqs) != 0 || len(m.resources) != 0 || len(m.mkeys) != 0 || len(m.cqs) != 0 || len(m.objects) != 0 || len(m.tables) != 0 || len(m.qCounters) != 0 {
 			output[0] = 6
 			return nil
 		}
@@ -315,6 +321,7 @@ func generalCaps() [256]byte {
 		"log_max_current_uc_list": 6, "log_max_current_mc_list": 6, "log_max_vlan_list": 6,
 		"native_port_num": 1,
 		"drain_sigerr":    1,
+		"max_qp_cnt":      qCounterLimit,
 	} {
 		set(caps[:], "cmd_hca_cap", name, value)
 	}
@@ -345,6 +352,15 @@ func (m *Model) accessRegister(input, output []byte) error {
 			m.hostEndian = input[16]
 		}
 		output[16] = m.hostEndian
+	case 0x6001:
+		if len(input) != 80 || len(output) != 80 {
+			output[0] = 3
+			return nil
+		}
+		if modifier == 0 {
+			copy(m.nodeDescription[:], input[16:80])
+		}
+		copy(output[16:80], m.nodeDescription[:])
 	default:
 		wasUp := m.linkUp()
 		m.portRegister(id, modifier == 0, input, output)

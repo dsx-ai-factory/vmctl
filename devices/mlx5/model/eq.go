@@ -29,6 +29,7 @@ func (m *Model) resetResources() {
 	m.caps = m.maximumCaps()
 	m.initPort()
 	m.resources = make(map[resourceKey]bool)
+	m.qCounters = make(map[uint32]bool)
 	m.eqs = make(map[byte]*eventQueue)
 	m.tables = make(map[uint32]*flowTable)
 	m.rootTable, m.fdbRoot = 0, 0
