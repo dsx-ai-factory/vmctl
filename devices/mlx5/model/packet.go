@@ -98,6 +98,7 @@ func (m *Model) transmit(id uint32, sq *nicObject) (bool, error) {
 			m.stats.Add(statistics.TXTransportWaits, 1)
 			return false, nil
 		}
+		m.counters.tx.record(sq.pending[sq.sent])
 		m.stats.Add(statistics.TXPackets, 1)
 		m.stats.Add(statistics.TXBytes, uint64(len(sq.pending[sq.sent])))
 		sq.sent++
@@ -166,6 +167,7 @@ func (m *Model) sendFrames(sq *nicObject, wqe []byte) ([][]byte, bool, error) {
 }
 
 func (m *Model) receive(rq *nicObject, frame []byte, flowTag uint32) error {
+	wireFrame := frame
 	wq := rq.context[48:]
 	var producer [4]byte
 	if err := m.memory.Read(get(wq, "wq", "dbr_addr"), producer[:]); err != nil {
@@ -238,6 +240,7 @@ func (m *Model) receive(rq *nicObject, frame []byte, flowTag uint32) error {
 		return err
 	}
 	if event[63] == 0x20 {
+		m.counters.rx.record(wireFrame)
 		m.stats.Add(statistics.RXPackets, 1)
 		m.stats.Add(statistics.RXBytes, uint64(len(frame)))
 	}

@@ -314,11 +314,26 @@ func TestNativeHostVFRepresentorForwarding(t *testing.T) {
 	binary.BigEndian.PutUint64(mem.data[0x51008:], 0x61000)
 	binary.BigEndian.PutUint32(mem.data[0x30018:], 1)
 	// Use the existing RX queue/DMA/CQ path, with the remote host source port.
-	if ok, err := m.forwardSwitch(switchPacket{6, 0, frame}); err != nil || !ok {
-		t.Fatalf("VF representor RX: %v", err)
+	link.rx = append(link.rx, frame)
+	if more, err := (packetWork{model: m, id: 6, kind: workHostReceive}).run(); err != nil || !more {
+		t.Fatalf("host ingress: more=%v err=%v", more, err)
+	}
+	if _, err := (packetWork{model: m, kind: workSwitch}).run(); err != nil {
+		t.Fatal(err)
 	}
 	if m.cqs[2].producer != 1 || !bytes.Equal(mem.data[0x61000:0x61000+len(frame)], frame) {
 		t.Fatal("host VF frame missed the native representor RX queue")
+	}
+	query := make([]byte, 32)
+	query[8], query[11] = 0x80, 6
+	out := firmware(t, m, 0x770, query, 528)
+	if out[0] != 0 || binary.BigEndian.Uint64(out[144:]) != 1 || binary.BigEndian.Uint64(out[160:]) != 1 {
+		t.Fatalf("remote vport counters or backpressure accounting: %x", out[144:176])
+	}
+	query[11] = 5
+	out = firmware(t, m, 0x770, query, 528)
+	if out[0] != 0 || !allZero(out[16:]) {
+		t.Fatal("remote counters crossed vports")
 	}
 }
 

@@ -60,7 +60,7 @@ func (m *Model) dispatch(input, output []byte) error {
 		if opcode == opAllocSF || opcode == opDeallocSF || opcode == opQueryVHCA || opcode == opModifyVHCA {
 			return m.sfCommand(opcode, input, output)
 		}
-		if opcode == 0x750 || opcode == 0x751 || opcode == 0x754 || opcode == 0x755 {
+		if opcode == 0x750 || opcode == 0x751 || opcode == 0x754 || opcode == 0x755 || opcode == 0x770 {
 			return m.portCommand(opcode, input, output)
 		}
 		if _, ok := flowCommands[opcode]; ok {
@@ -340,6 +340,9 @@ func (m *Model) accessRegister(input, output []byte) error {
 		return nil
 	}
 	switch id {
+	case 0x5008:
+		m.portCounters(modifier == 0, input, output)
+		return nil
 	case 0x7004:
 		if len(input) != 32 || len(output) != 32 || !allZero(input[17:]) || input[16]&0x7f != 0 {
 			output[0] = 3

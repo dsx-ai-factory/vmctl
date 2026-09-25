@@ -51,6 +51,9 @@ func (m *Model) initPort() {
 
 func (m *Model) portCommand(op uint16, in, out []byte) error {
 	minIn, minOut := 16, 16
+	if op == 0x770 {
+		minIn, minOut = 32, 528
+	}
 	if op == 0x754 {
 		minOut = 272
 	}
@@ -63,6 +66,10 @@ func (m *Model) portCommand(op uint16, in, out []byte) error {
 	}
 	if len(out) < minOut {
 		out[0] = 0x51
+		return nil
+	}
+	if op == 0x770 && (!allZero(in[2:6]) || in[9] > 1 || !allZero(in[12:24]) || in[24]&0x7f != 0 || !allZero(in[25:32])) {
+		out[0] = 3
 		return nil
 	}
 	if !m.initialized && m.sf == nil {
@@ -98,6 +105,10 @@ func (m *Model) portCommand(op uint16, in, out []byte) error {
 				return nil
 			}
 			target = sf.model
+		}
+		if target == nil {
+			out[0] = 3
+			return nil
 		}
 		request := bytes.Clone(in)
 		clear(request[6:12])
@@ -138,6 +149,8 @@ func (m *Model) portCommand(op uint16, in, out []byte) error {
 		return nil
 	}
 	switch op {
+	case 0x770:
+		m.queryVportCounters(in, out)
 	case 0x750:
 		out[15] = m.port.vportAdmin << 4
 		if m.linkUp() {

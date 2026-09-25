@@ -24,6 +24,8 @@ type eventQueue struct {
 }
 
 func (m *Model) resetResources() {
+	m.counters = ethernetCounters{}
+	m.vportCounterBase = ethernetCounters{}
 	m.caps = m.maximumCaps()
 	m.initPort()
 	m.resources = make(map[resourceKey]bool)
