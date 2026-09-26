@@ -7,7 +7,6 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/nvidia-dev/vmctl/internal/deviceartifact"
 	"github.com/nvidia-dev/vmctl/internal/devicefs"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/pkg/device"
@@ -235,7 +234,7 @@ func (s *Setup) Attach() error {
 	if err := s.mutable(); err != nil {
 		return err
 	}
-	if err := deviceartifact.ValidatePort(s.layout); err != nil {
+	if err := device.ValidatePort(s.layout); err != nil {
 		return err
 	}
 	if s.reset == nil && !s.layout.Chip {

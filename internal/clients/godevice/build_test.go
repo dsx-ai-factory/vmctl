@@ -58,30 +58,17 @@ func TestBuildOutputDependsOnlyOnCompiledCode(t *testing.T) {
 	}
 }
 
-// Cached packages are keyed by these inputs, so changing how Build invokes
-// the compiler must change them.
-func TestInputsIncludeBuildFlags(t *testing.T) {
-	source := t.TempDir()
-	if err := os.WriteFile(filepath.Join(source, "go.mod"), []byte("module example.com/device\n\ngo 1.24\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(source, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	inputs, err := ListInputs(t.Context(), source)
+// Cached packages are keyed by the toolchain settings, so changing how Build
+// invokes the compiler must change them.
+func TestToolchainIncludesBuildFlags(t *testing.T) {
+	toolchain, err := Compiler{}.Toolchain(t.Context(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := inputs.Environment["vmctl:build-flags"], strings.Join(buildFlags, " "); got != want || !strings.Contains(got, "-ldflags=-buildid=") {
+	if got, want := toolchain["vmctl:build-flags"], strings.Join(buildFlags, " "); got != want || !strings.Contains(got, "-ldflags=-buildid=") {
 		t.Fatalf("build flags input=%q want %q", got, want)
 	}
-	var local []string
-	for _, p := range inputs.Packages {
-		if !p.Standard {
-			local = append(local, p.ImportPath)
-		}
-	}
-	if inputs.Environment["GOVERSION"] == "" || len(local) != 1 || local[0] != "example.com/device" {
-		t.Fatalf("GOVERSION=%q non-standard packages=%v", inputs.Environment["GOVERSION"], local)
+	if toolchain["GOVERSION"] == "" || toolchain["CGO_ENABLED"] != "1" {
+		t.Fatalf("toolchain=%v", toolchain)
 	}
 }

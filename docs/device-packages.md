@@ -38,6 +38,17 @@ vm devices push sha256:<local-manifest-digest> nvcr.io/<org>/<team>/device-simpl
 host Go toolchain and C compiler and installs the result in the local package
 cache. It prints the package's manifest digest.
 
+A device is its own Go module: the directory, or one of its parents, contains
+the device's `go.mod`. The device imports only the device SDK,
+`github.com/nvidia-dev/vmctl/pkg/device` and `pkg/device/native`, and never
+another device. `vm` embeds that SDK and compiles every device against it, so
+no vmctl checkout or module download is needed and the SDK always matches the
+installed `vm`. The build works on a private copy of the module whose `go.mod`
+requires the embedded SDK; the device's own `go.mod` and `go.sum` are never
+changed. Its `go.mod` may also keep a `replace` of vmctl to a local checkout
+for editing and testing outside `vm`. A device that imports any other vmctl
+package fails to compile.
+
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `--tag`, `-t` | none | Also record the package under this local `registry/repository:tag` reference. The registry host is not contacted. |
@@ -55,20 +66,22 @@ tree. The rest of the metadata is filled in for the host:
 | `libc.minimum_version` | The newest `GLIBC_` symbol version the compiled library imports. |
 | `guest_architectures`, `guest_machines` | Both `x86_64`/`q35` and `aarch64`/`virt`. |
 
-Builds are cached by their inputs, like image builds. Before compiling,
-`vm devices build` asks the Go toolchain which packages the device uses and
-hashes every file it compiles or embeds from locally editable modules, each
-module's `go.mod` and `go.sum`, the version and checksum of each module-cache
-dependency, the Go version and target settings (`GOARCH`, CPU level, `CC`, cgo
-flags, and `GOFLAGS`), and `--version`. When a previous build with the same
-hash is still cached, its package is reused without compiling. Changing any
-input, including a package imported from elsewhere in the module, builds
-again. The C compiler's own version is not part of the hash. Compiled output
-is also reproducible and is linked without a build ID, so an edit that leaves
-the compiled code unchanged, such as a comment, yields the same digest and
-does not restart a stack's guests. cgo names generated symbols after the
-contents of files that `import "C"`, so any edit to those files changes the
-digest.
+Builds are cached like image builds, which are keyed by their build
+directory. A device's key is the hash of its whole module directory, excluding
+`.git`, with the embedded SDK's hash as an additional input. It also covers the
+main package's path within the module, the Go version and target settings
+(`GOARCH`, CPU level, `CC`, cgo flags, and `GOFLAGS`), the compiler flags, and
+`--version`. When a previous build with the same key is still cached, its
+package is reused without compiling, so any file change in the module, or a
+different `vm` SDK, builds again. The C compiler's own version is not part of
+the key. Dependencies outside the module are identified by the versions and
+checksums in its `go.mod` and `go.sum`.
+
+Compiled output is reproducible and linked without a build ID, so an edit that
+leaves the compiled code unchanged, such as a comment, rebuilds to the same
+digest and does not restart a stack's guests. cgo names generated symbols
+after the contents of files that `import "C"`, so any edit to those files
+changes the digest.
 Earlier builds remain available by digest. A tagged build can be used directly by a stack, without a
 registry:
 

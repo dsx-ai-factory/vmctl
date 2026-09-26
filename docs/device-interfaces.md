@@ -184,8 +184,10 @@ the interface declared by setup, then compiles the shared library, which runs
 `init` and serves attachments. The interface is recorded only in the package;
 nothing is generated into the source tree. vmctl passes it to QEMU before the
 library is loaded, and the runtime rejects a library whose setup declares
-anything else. Stack `build` declarations use the same builder. Consumers of
-OCI packages need no compiler. See [device packages](device-packages.md) for
+anything else. Stack `build` declarations use the same builder. The device is
+its own Go module that imports only the SDK packages, `pkg/device` and
+`pkg/device/native`, never another device; `vm` compiles it against the SDK
+embedded in the `vm` binary. Consumers of OCI packages need no compiler. See [device packages](device-packages.md) for
 the recorded package metadata.
 
 ## Migrating from direct factories

@@ -16,7 +16,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/buildinput"
 	"github.com/nvidia-dev/vmctl/internal/clients/godevice"
 	"github.com/nvidia-dev/vmctl/internal/clients/qemu/native"
 	"github.com/nvidia-dev/vmctl/internal/deviceartifact"
@@ -47,7 +46,7 @@ func TestBuildInstallsPackageWithoutRegistryAndTracksContent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, err := s.Build(t.Context(), BuildRequest{Source: t.TempDir(), Reference: ref})
+	first, err := s.Build(t.Context(), BuildRequest{Source: devicetest.Module(t), Reference: ref})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,12 +62,12 @@ func TestBuildInstallsPackageWithoutRegistryAndTracksContent(t *testing.T) {
 	if err != nil || resolved.Digest != first.Digest {
 		t.Fatalf("resolved=%+v err=%v", resolved, err)
 	}
-	again, err := s.Build(t.Context(), BuildRequest{Source: t.TempDir()})
+	again, err := s.Build(t.Context(), BuildRequest{Source: devicetest.Module(t)})
 	if err != nil || again.Digest != first.Digest || again.Reference != "" {
 		t.Fatalf("identical rebuild=%+v err=%v, want digest %s", again, err, first.Digest)
 	}
 	compiler.Revision = 1
-	changed, err := s.Build(t.Context(), BuildRequest{Source: t.TempDir(), Reference: ref, Version: "1.2.3"})
+	changed, err := s.Build(t.Context(), BuildRequest{Source: devicetest.Module(t), Reference: ref, Version: "1.2.3"})
 	if err != nil || changed.Digest == first.Digest || changed.Metadata.Version != "1.2.3" {
 		t.Fatalf("changed rebuild=%+v err=%v", changed, err)
 	}
@@ -83,7 +82,7 @@ func TestBuildInstallsPackageWithoutRegistryAndTracksContent(t *testing.T) {
 func TestBuildReusesPackageForUnchangedInputs(t *testing.T) {
 	compiler := devicetest.NewCompiler()
 	s := buildFixture(t, compiler)
-	source := t.TempDir()
+	source := devicetest.Module(t)
 	first, err := s.Build(t.Context(), BuildRequest{Source: source})
 	if err != nil {
 		t.Fatal(err)
@@ -119,86 +118,125 @@ func TestBuildReusesPackageForUnchangedInputs(t *testing.T) {
 	}
 }
 
-func TestBuildDoesNotCacheInputsChangedDuringCompile(t *testing.T) {
+// Builds compile a private copy of the module, so an edit made while
+// compiling is not attributed to the package being built.
+func TestBuildDoesNotCacheEditsMadeDuringCompile(t *testing.T) {
 	compiler := devicetest.NewCompiler()
-	compiler.DuringBuild = func() { compiler.Revision = 1 }
 	s := buildFixture(t, compiler)
-	source := t.TempDir()
+	source := devicetest.Module(t)
+	model := filepath.Join(source, "model.go")
+	write := func(data string) {
+		t.Helper()
+		if err := os.WriteFile(model, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("package main // before\n")
+	compiler.DuringBuild = func() { write("package main // during\n") }
 	if _, err := s.Build(t.Context(), BuildRequest{Source: source}); err != nil {
 		t.Fatal(err)
 	}
 	compiler.DuringBuild = nil
-	compiler.Revision = 0
 	if _, err := s.Build(t.Context(), BuildRequest{Source: source}); err != nil || compiler.Builds != 2 {
-		t.Fatalf("inputs that changed while compiling were cached: builds=%d err=%v", compiler.Builds, err)
+		t.Fatalf("an edit made while compiling was treated as built: builds=%d err=%v", compiler.Builds, err)
 	}
+	write("package main // before\n")
 	if _, err := s.Build(t.Context(), BuildRequest{Source: source}); err != nil || compiler.Builds != 2 {
-		t.Fatalf("stable inputs were not cached: builds=%d err=%v", compiler.Builds, err)
+		t.Fatalf("the source actually compiled first was not cached: builds=%d err=%v", compiler.Builds, err)
 	}
 }
 
-func TestInputHashCoversLocalFilesAndModuleVersions(t *testing.T) {
-	module := t.TempDir()
-	for name, data := range map[string]string{"go.mod": "module example.com/device\n", "go.sum": "", "main.go": "package main\n", "model/model.go": "package model\n", "README.md": "unused\n"} {
-		if err := os.MkdirAll(filepath.Dir(filepath.Join(module, name)), 0700); err != nil {
+// The whole device module is the build directory for change detection, like
+// an image build directory; the embedded SDK is an additional input.
+func TestInputHashCoversTheDeviceModule(t *testing.T) {
+	s := buildFixture(t, devicetest.NewCompiler())
+	root := devicetest.Module(t)
+	source := filepath.Join(root, "cmd", "device")
+	for name, data := range map[string]string{"cmd/device/main.go": "package main\n", "model/model.go": "package model\n", ".git/HEAD": "ref: main\n"} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(module, name), []byte(data), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(data), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	local := &godevice.Module{Path: "example.com/device", Dir: module, GoMod: filepath.Join(module, "go.mod")}
-	dependency := &godevice.Module{Path: "example.com/dependency", Version: "v1.0.0", Sum: "h1:one", Dir: "/nonexistent/module/cache"}
-	inputs := godevice.Inputs{Environment: map[string]string{"GOVERSION": "go1.26.7"}, Packages: []godevice.Package{
-		{ImportPath: "fmt", Standard: true, Dir: "/nonexistent/goroot/fmt", GoFiles: []string{"print.go"}},
-		{ImportPath: "example.com/device", Dir: module, Module: local, GoFiles: []string{"main.go"}},
-		{ImportPath: "example.com/device/model", Dir: filepath.Join(module, "model"), Module: local, GoFiles: []string{"model.go"}},
-		{ImportPath: "example.com/dependency", Dir: "/nonexistent/module/cache", Module: dependency, GoFiles: []string{"dependency.go"}},
-	}}
-	hash := func() string {
+	found, err := moduleRoot(source)
+	if err != nil || found != root {
+		t.Fatalf("module root=%q err=%v want %q", found, err, root)
+	}
+	sdk := "sha256:" + strings.Repeat("a", 64)
+	hash := func(sdk string) string {
 		t.Helper()
-		metadata, err := buildinput.Calculate(t.Context(), inputRequest(inputs, map[string]string{}))
+		key, err := s.inputHash(t.Context(), source, root, DevelopmentVersion, sdk)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return metadata.Hash
+		return key
 	}
-	original := hash()
-	if err := os.WriteFile(filepath.Join(module, "README.md"), []byte("changed\n"), 0600); err != nil {
+	original := hash(sdk)
+	if err := os.WriteFile(filepath.Join(root, ".git", "HEAD"), []byte("ref: other\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if hash() != original {
-		t.Fatal("a file outside the build changed the hash")
+	if hash(sdk) != original {
+		t.Fatal("VCS metadata changed the hash")
 	}
-	for _, change := range []struct {
-		name  string
-		apply func()
-	}{
-		{"imported package source", func() {
-			if err := os.WriteFile(filepath.Join(module, "model", "model.go"), []byte("package model // changed\n"), 0600); err != nil {
-				t.Fatal(err)
-			}
-		}},
-		{"go.sum", func() {
-			if err := os.WriteFile(filepath.Join(module, "go.sum"), []byte("example.com/dependency v1.0.0 h1:one\n"), 0600); err != nil {
-				t.Fatal(err)
-			}
-		}},
-		{"module version", func() { dependency.Version, dependency.Sum = "v1.0.1", "h1:two" }},
-		{"toolchain", func() { inputs.Environment["GOVERSION"] = "go1.26.8" }},
-	} {
-		before := hash()
-		change.apply()
-		if hash() == before {
-			t.Errorf("%s did not change the hash", change.name)
+	if hash("sha256:"+strings.Repeat("b", 64)) == original {
+		t.Fatal("a different SDK did not change the hash")
+	}
+	for _, name := range []string{"model/model.go", "README.md", "go.mod"} {
+		before := hash(sdk)
+		if err := os.WriteFile(filepath.Join(root, name), []byte("// changed "+name+"\n"), 0600); err != nil {
+			t.Fatal(err)
 		}
+		if hash(sdk) == before {
+			t.Errorf("changing %s outside the main package did not change the hash", name)
+		}
+	}
+}
+
+func TestBuildKeysEachMainPackageInAModule(t *testing.T) {
+	sources := devicetest.Sources{}
+	s := buildFixture(t, sources)
+	root := devicetest.Module(t)
+	left, right := filepath.Join(root, "left"), filepath.Join(root, "right")
+	for _, dir := range []string{left, right} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		sources.Register(t, dir, devicetest.NewCompiler())
+	}
+	sources[right].Descriptor.Name = "other"
+	first, err := s.Build(t.Context(), BuildRequest{Source: left})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.Build(t.Context(), BuildRequest{Source: right})
+	if err != nil || second.Digest == first.Digest || second.Metadata.Name != "other" || sources[right].Builds != 1 {
+		t.Fatalf("second main package reused the first: %+v err=%v", second.Metadata.Device, err)
+	}
+}
+
+func TestModuleRootRejectsMissingAndVmctlModules(t *testing.T) {
+	loose := t.TempDir()
+	if _, err := moduleRoot(loose); err == nil || !strings.Contains(err.Error(), "device build source is not in a Go module") {
+		t.Fatalf("module-less source: %v", err)
+	}
+	inside := filepath.Join(t.TempDir(), "device")
+	if err := os.MkdirAll(inside, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(inside), "go.mod"), []byte("module github.com/nvidia-dev/vmctl\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := moduleRoot(inside); err == nil || !strings.Contains(err.Error(), "device must be its own Go module") {
+		t.Fatalf("vmctl module source: %v", err)
 	}
 }
 
 func TestBuildRejectsGeneratedInterfaceBeforeCompiling(t *testing.T) {
 	compiler := devicetest.NewCompiler("only")
 	s := buildFixture(t, compiler)
-	source := t.TempDir()
+	source := devicetest.Module(t)
 	_, err := s.Build(t.Context(), BuildRequest{Source: source})
 	want := "native device declares an invalid interface\n  source directory: " + source + "\n  hint: fix the device's setup declarations"
 	if err == nil || err.Error() != want {
@@ -250,15 +288,6 @@ func TestBuildRealDeviceIsReproducibleAndDescribedBySetup(t *testing.T) {
 	}
 	if first.Digest != third.Digest {
 		t.Fatalf("rebuild changed digest: %s != %s", first.Digest, third.Digest)
-	}
-	inputs, err := godevice.ListInputs(t.Context(), source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.ContainsFunc(inputs.Packages, func(p godevice.Package) bool {
-		return p.ImportPath == "github.com/nvidia-dev/vmctl/pkg/device/native" && len(p.CgoFiles) != 0
-	}) {
-		t.Fatal("device inputs omit the imported native SDK package")
 	}
 	d := first.Metadata.Device
 	left, right := d.Ports["left"], d.Ports["right"]
@@ -316,7 +345,7 @@ type countingCompiler struct {
 	builds int
 }
 
-func (c *countingCompiler) Build(ctx context.Context, source, output string) error {
+func (c *countingCompiler) Build(ctx context.Context, module godevice.Module, output string) error {
 	c.builds++
-	return c.Compiler.Build(ctx, source, output)
+	return c.Compiler.Build(ctx, module, output)
 }

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"testing"
 
@@ -62,7 +63,7 @@ type Compiler struct {
 	DuringBuild func()
 }
 
-func (c *Compiler) Build(_ context.Context, _ string, output string) error {
+func (c *Compiler) Build(_ context.Context, _ godevice.Module, output string) error {
 	c.Builds++
 	if c.DuringBuild != nil {
 		c.DuringBuild()
@@ -74,18 +75,18 @@ func (c *Compiler) Build(_ context.Context, _ string, output string) error {
 	return os.WriteFile(output, append(b.Library, c.Revision), 0600)
 }
 
-func (c *Compiler) Describe(context.Context, string) ([]byte, error) {
+func (c *Compiler) Describe(context.Context, godevice.Module) ([]byte, error) {
 	return json.Marshal(c.Descriptor)
 }
 
-// Inputs reports the fixture's source state as toolchain settings, so any
+// Toolchain reports the fixture's source state as toolchain settings, so any
 // change to Revision or Descriptor changes the build input hash.
-func (c *Compiler) Inputs(context.Context, string) (godevice.Inputs, error) {
+func (c *Compiler) Toolchain(context.Context, string) (map[string]string, error) {
 	descriptor, err := json.Marshal(c.Descriptor)
 	if err != nil {
-		return godevice.Inputs{}, err
+		return nil, err
 	}
-	return godevice.Inputs{Environment: map[string]string{"fixture-revision": fmt.Sprint(c.Revision), "fixture-descriptor": string(descriptor)}}, nil
+	return map[string]string{"fixture-revision": fmt.Sprint(c.Revision), "fixture-descriptor": string(descriptor)}, nil
 }
 
 // NewCompiler describes the simple fixture device with the named ports.
@@ -101,43 +102,71 @@ func NewCompiler(ports ...string) *Compiler {
 // Sources routes each device source directory to its own fake compiler.
 type Sources map[string]*Compiler
 
+// compiler finds the fixture registered for source, or for the private copy
+// of its module that the builder compiles, by its fixture.id marker.
 func (s Sources) compiler(source string) (*Compiler, error) {
-	if c, ok := s[source]; ok {
-		return c, nil
+	for directory := source; ; directory = filepath.Dir(directory) {
+		id, err := os.ReadFile(filepath.Join(directory, "fixture.id")) // #nosec G304 -- test fixture marker beside a test-created source
+		if err == nil {
+			if c, ok := s[string(id)]; ok {
+				return c, nil
+			}
+		}
+		if filepath.Dir(directory) == directory {
+			return nil, fmt.Errorf("no fixture compiler for %s", source)
+		}
 	}
-	return nil, fmt.Errorf("no fixture compiler for %s", source)
 }
 
-func (s Sources) Build(ctx context.Context, source, output string) error {
-	c, err := s.compiler(source)
+// Register makes directory, and copies of it, build with c.
+func (s Sources) Register(t testing.TB, directory string, c *Compiler) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(directory, "fixture.id"), []byte(directory), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s[directory] = c
+}
+
+func (s Sources) Build(ctx context.Context, module godevice.Module, output string) error {
+	c, err := s.compiler(module.Source)
 	if err != nil {
 		return err
 	}
-	return c.Build(ctx, source, output)
+	return c.Build(ctx, module, output)
 }
 
-func (s Sources) Inputs(ctx context.Context, source string) (godevice.Inputs, error) {
-	c, err := s.compiler(source)
-	if err != nil {
-		return godevice.Inputs{}, err
-	}
-	return c.Inputs(ctx, source)
-}
-
-func (s Sources) Describe(ctx context.Context, source string) ([]byte, error) {
+func (s Sources) Toolchain(ctx context.Context, source string) (map[string]string, error) {
 	c, err := s.compiler(source)
 	if err != nil {
 		return nil, err
 	}
-	return c.Describe(ctx, source)
+	return c.Toolchain(ctx, source)
+}
+
+func (s Sources) Describe(ctx context.Context, module godevice.Module) ([]byte, error) {
+	c, err := s.compiler(module.Source)
+	if err != nil {
+		return nil, err
+	}
+	return c.Describe(ctx, module)
 }
 
 // Add creates a source directory whose setup declares descriptor.
 func (s Sources) Add(t testing.TB, descriptor domain.DeviceDescriptor) (string, *Compiler) {
 	t.Helper()
-	source := t.TempDir()
-	s[source] = &Compiler{Descriptor: descriptor}
+	source := Module(t)
+	s.Register(t, source, &Compiler{Descriptor: descriptor})
 	return source, s[source]
+}
+
+// Module creates an empty device module directory.
+func Module(t testing.TB) string {
+	t.Helper()
+	source := t.TempDir()
+	if err := os.WriteFile(filepath.Join(source, "go.mod"), []byte("module example.com/fixture\n\ngo 1.26\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return source
 }
 
 // Simple describes the two-port simple fixture device.

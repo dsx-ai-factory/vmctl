@@ -11,11 +11,9 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/nvidia-dev/vmctl/internal/deviceartifact"
 	"github.com/nvidia-dev/vmctl/internal/devicecore"
 	"github.com/nvidia-dev/vmctl/internal/devicefs"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 
@@ -40,7 +38,7 @@ func RegisterSetup(name string, ports []string, setup SetupFunc) error {
 	if setup == nil || registration.definition != nil {
 		return setupError("native device must register exactly one setup callback")
 	}
-	if !deviceartifact.ValidName(name) || !validPorts(ports) {
+	if !device.ValidName(name) || !validPorts(ports) {
 		return setupError("native device setup requires a name and two or three distinct ports")
 	}
 	registration.definition = &definition{name: name, ports: slices.Clone(ports), setup: setup}
@@ -137,7 +135,7 @@ func (d *definition) openRuntimeEvents(port string, peers device.Peers, expected
 	if expected == nil {
 		return nil, setupError("native device setup requires its expected interface")
 	}
-	if err := deviceartifact.ValidatePCIInterface(*expected); err != nil {
+	if err := device.ValidatePCIInterface(*expected); err != nil {
 		return nil, err
 	}
 	m, err := configureEvents(port, peers, d.setup, dma, vmd, notifier)
@@ -175,7 +173,7 @@ func WriteDescriptor(w io.Writer) error {
 	if d == nil {
 		return setupError("native device descriptor generation requires RegisterSetup")
 	}
-	descriptor := domain.DeviceDescriptor{ABI: 2, Name: d.name, Ports: make(map[string]device.PCIInterface, len(d.ports))}
+	descriptor := device.Descriptor{ABI: 2, Name: d.name, Ports: make(map[string]device.PCIInterface, len(d.ports))}
 	for _, port := range d.ports {
 		m, err := configureEvents(port, metadataPeers{}, d.setup, metadataDMA{}, devicefs.Unavailable{}, &eventNotifier{signal: func() {}})
 		if err != nil {
@@ -187,7 +185,7 @@ func WriteDescriptor(w io.Writer) error {
 			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "native device metadata cleanup failed", Cause: err}
 		}
 	}
-	if err := deviceartifact.ValidateDescriptor(descriptor); err != nil {
+	if err := device.ValidateDescriptor(descriptor); err != nil {
 		return err
 	}
 	encoder := json.NewEncoder(w)
@@ -210,7 +208,7 @@ func validPorts(ports []string) bool {
 	}
 	seen := make(map[string]bool, len(ports))
 	for _, port := range ports {
-		if !deviceartifact.ValidName(port) || seen[port] {
+		if !device.ValidName(port) || seen[port] {
 			return false
 		}
 		seen[port] = true

@@ -55,10 +55,13 @@ not part of the core compatibility promise.
 - `vm devices build`, which compiles a native device's Go main package into
   the local package cache without a registry. The package's interface is
   generated from the device's setup callbacks; checked-in `device.json` files
-  are no longer used. Builds are cached by a hash of their Go inputs, so
-  stack `build` device declarations can use the same builder on every build
-  and up, and a changed build output is applied like a changed
-  image reference, with guest restart confirmation.
+  are no longer used. Devices are their own Go modules and compile against
+  a device-only SDK embedded in `vm`, so no vmctl checkout or download is
+  needed. Builds are cached like image builds, by a hash of the device's
+  module directory with the SDK hash as an additional input, so stack
+  `build` device declarations can use the same builder on every build and
+  up, and a changed build output is applied like a changed image reference,
+  with guest restart confirmation.
 
 ### Upgrade and compatibility
 

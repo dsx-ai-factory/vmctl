@@ -5,8 +5,10 @@ SPDX-License-Identifier: Apache-2.0
 
 # Core device acceptance
 
-This case uses [`devices/simple`](../../../devices/simple) and a test-only
-three-port fixture wrapping the same doorbell model. It checks:
+This case uses [`devices/simple`](../../../devices/simple) and test-only
+fixtures wrapping a copy of the same doorbell model. The fixtures in
+[`testdata`](testdata) form one Go module, because devices do not import one
+another; `membership` and `regions` are its two device main packages. It checks:
 
 - Per-port PCI vendor/device/class/revision enumeration, BAR sizes and independent register access through all six BARs.
 - Guest BAR access, bidirectional broadcast interrupts, read-to-acknowledge and subsequent interrupts.

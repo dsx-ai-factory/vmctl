@@ -4,11 +4,9 @@
 package godevice
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"runtime"
 	"strings"
 
@@ -16,126 +14,108 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/subprocess"
 )
 
+// SDKModule is the import path the device SDK is resolved from.
+const SDKModule = "github.com/nvidia-dev/vmctl"
+
 // Compiler builds native devices from a Go main package with the host toolchain.
 type Compiler struct{}
 
-func (Compiler) Build(ctx context.Context, source, output string) error {
-	return Build(ctx, source, output)
+// Module selects a device's main package within a private copy of its Go
+// module. Root is that copy, which Compiler edits to require the SDK from
+// SDK, a directory given relative to Root so that the path recorded in the
+// library's build information does not depend on where the SDK is stored.
+type Module struct {
+	Source string
+	Root   string
+	SDK    string
 }
 
-func (Compiler) Describe(ctx context.Context, source string) ([]byte, error) {
-	return Describe(ctx, source)
-}
-
-// buildFlags select the compiled output; Inputs reports them so a change
-// invalidates packages cached from earlier flags.
+// buildFlags select the compiled output; Toolchain reports them so a change
+// invalidates packages cached from earlier flags. The build ID is omitted
+// because it hashes source bytes, so it would give comment-only edits a new
+// package digest and restart the device's guests.
 var buildFlags = []string{"-buildvcs=false", "-trimpath", "-ldflags=-buildid=", "-buildmode=c-shared"}
 
 func environment() []string {
-	return []string{"CGO_ENABLED=1", "GOOS=linux", "GOARCH=" + runtime.GOARCH}
+	// A go.work file must not redirect the device or SDK modules.
+	return []string{"CGO_ENABLED=1", "GOOS=linux", "GOARCH=" + runtime.GOARCH, "GOWORK=off"}
 }
 
-// Build links without a build ID. The ID hashes source bytes, so it would give
-// comment-only edits a new package digest and restart the device's guests.
+// Build compiles source against the module requirements it declares. Tests
+// use it for devices inside a vmctl checkout; vm uses Compiler.Build.
 func Build(ctx context.Context, source, output string) error {
+	return build(ctx, source, nil, output)
+}
+
+func build(ctx context.Context, source string, modfile []string, output string) error {
+	arguments := append(append(append([]string{"build"}, modfile...), buildFlags...), "-o", output, ".")
 	err := subprocess.Run(ctx, subprocess.Spec{Operation: "build native device", Executable: "go",
-		Arguments: append(append([]string{"build"}, buildFlags...), "-o", output, "."),
-		Directory: source, Environment: environment(), CaptureOutput: true})
+		Arguments: arguments, Directory: source, Environment: environment(), CaptureOutput: true})
 	if err != nil {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "native device build failed", Fields: []diagnostic.Field{{Label: "source directory", Value: source}}, Hint: "install Go and a C compiler, fix any reported compile error, then retry", Cause: err}
 	}
 	return nil
 }
 
+func (Compiler) Build(ctx context.Context, module Module, output string) error {
+	modfile, err := module.modfile(ctx)
+	if err != nil {
+		return err
+	}
+	return build(ctx, module.Source, modfile, output)
+}
+
 // Describe runs the device's main package, which writes the interface declared
 // by its registered setup. Callers must decode and validate the output.
-func Describe(ctx context.Context, source string) ([]byte, error) {
-	output, err := subprocess.Output(ctx, subprocess.Spec{Operation: "describe native device", Executable: "go",
-		Arguments: []string{"run", "-buildvcs=false", "-trimpath", "."},
-		Directory: source, Environment: environment(), CaptureOutput: true})
+func (Compiler) Describe(ctx context.Context, module Module) ([]byte, error) {
+	modfile, err := module.modfile(ctx)
 	if err != nil {
-		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "native device interface cannot be generated", Fields: []diagnostic.Field{{Label: "source directory", Value: source}},
+		return nil, err
+	}
+	output, err := subprocess.Output(ctx, subprocess.Spec{Operation: "describe native device", Executable: "go",
+		Arguments: append(append([]string{"run"}, modfile...), "-buildvcs=false", "-trimpath", "."),
+		Directory: module.Source, Environment: environment(), CaptureOutput: true})
+	if err != nil {
+		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "native device interface cannot be generated", Fields: []diagnostic.Field{{Label: "source directory", Value: module.Source}},
 			Hint: "make main call native.WriteDescriptor(os.Stdout) and fix any reported setup error", Cause: err}
 	}
 	return output, nil
 }
 
-// Module is the subset of 'go list' module metadata that identifies its content.
-type Module struct {
-	Path    string
-	Version string
-	Sum     string
-	Dir     string
-	GoMod   string
-	Replace *Module
-}
-
-// Package is the subset of 'go list -json' naming the files its build reads.
-type Package struct {
-	ImportPath string
-	Dir        string
-	Standard   bool
-	Module     *Module
-
-	GoFiles, CgoFiles, CFiles, CXXFiles, MFiles, HFiles, FFiles, SFiles, SwigFiles, SwigCXXFiles, SysoFiles, EmbedFiles []string
-}
-
-// Files lists every file of the package that the go command compiles or embeds.
-func (p Package) Files() []string {
-	var files []string
-	for _, group := range [][]string{p.GoFiles, p.CgoFiles, p.CFiles, p.CXXFiles, p.MFiles, p.HFiles, p.FFiles, p.SFiles, p.SwigFiles, p.SwigCXXFiles, p.SysoFiles, p.EmbedFiles} {
-		files = append(files, group...)
+// modfile makes the module copy require the SDK from Module.SDK and returns
+// the go command flags that let it complete the copy's go.sum.
+func (m Module) modfile(ctx context.Context) ([]string, error) {
+	err := subprocess.Run(ctx, subprocess.Spec{Operation: "select device SDK", Executable: "go",
+		Arguments: []string{"mod", "edit", "-require=" + SDKModule + "@v0.0.0", "-replace=" + SDKModule + "=" + m.SDK},
+		Directory: m.Root, Environment: environment(), CaptureOutput: true})
+	if err != nil {
+		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "device module cannot use the vmctl device SDK", Fields: []diagnostic.Field{{Label: "source directory", Value: m.Source}}, Cause: err}
 	}
-	return files
-}
-
-// Inputs are the packages and toolchain settings that determine a device build.
-type Inputs struct {
-	Packages    []Package
-	Environment map[string]string
+	return []string{"-mod=mod"}, nil
 }
 
 // environmentInputs are the go env values that change compiled output.
 var environmentInputs = []string{"GOVERSION", "GOOS", "GOARCH", "GOAMD64", "GOARM64", "GOEXPERIMENT", "GOFLAGS", "CGO_ENABLED", "CC", "CXX", "CGO_CFLAGS", "CGO_CPPFLAGS", "CGO_CXXFLAGS", "CGO_LDFLAGS", "GOTOOLCHAIN"}
 
-func (Compiler) Inputs(ctx context.Context, source string) (Inputs, error) {
-	return ListInputs(ctx, source)
-}
-
-// ListInputs asks the go command which files a device build reads, using the
-// same environment as Build.
-func ListInputs(ctx context.Context, source string) (Inputs, error) {
-	failure := func(err error) error {
-		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "native device build inputs cannot be listed", Fields: []diagnostic.Field{{Label: "source directory", Value: source}},
-			Hint: "install Go, fix any reported package error, then retry", Cause: err}
-	}
-	listed, err := subprocess.Output(ctx, subprocess.Spec{Operation: "list native device inputs", Executable: "go",
-		Arguments: []string{"list", "-buildvcs=false", "-deps", "-json", "."}, Directory: source, Environment: environment(), CaptureOutput: true})
-	if err != nil {
-		return Inputs{}, failure(err)
-	}
-	var inputs Inputs
-	decoder := json.NewDecoder(bytes.NewReader(listed))
-	for {
-		var p Package
-		if err := decoder.Decode(&p); errors.Is(err, io.EOF) {
-			break
-		} else if err != nil {
-			return Inputs{}, failure(err)
-		}
-		inputs.Packages = append(inputs.Packages, p)
-	}
+// Toolchain reports the toolchain settings and build flags that determine a
+// device build from source, using the same environment as Build.
+func (Compiler) Toolchain(ctx context.Context, source string) (map[string]string, error) {
 	settings, err := subprocess.Output(ctx, subprocess.Spec{Operation: "read native device toolchain settings", Executable: "go",
 		Arguments: append([]string{"env", "-json"}, environmentInputs...), Directory: source, Environment: environment(), CaptureOutput: true})
+	failure := func(err error) error {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "native device toolchain cannot be inspected", Fields: []diagnostic.Field{{Label: "source directory", Value: source}},
+			Hint: "install Go, then retry", Cause: err}
+	}
 	if err != nil {
-		return Inputs{}, failure(err)
+		return nil, failure(err)
 	}
-	if err := json.Unmarshal(settings, &inputs.Environment); err != nil {
-		return Inputs{}, failure(err)
+	var toolchain map[string]string
+	if err := json.Unmarshal(settings, &toolchain); err != nil {
+		return nil, failure(err)
 	}
-	if inputs.Environment == nil {
-		return Inputs{}, failure(errors.New("go env returned no settings"))
+	if toolchain == nil {
+		return nil, failure(errors.New("go env returned no settings"))
 	}
-	inputs.Environment["vmctl:build-flags"] = strings.Join(buildFlags, " ")
-	return inputs, nil
+	toolchain["vmctl:build-flags"] = strings.Join(buildFlags, " ")
+	return toolchain, nil
 }

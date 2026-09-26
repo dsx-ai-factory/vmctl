@@ -56,10 +56,11 @@ when absent. No Go installation, compiler, or source checkout is needed to
 consume an image. Registry credentials are shared with `vm image login`.
 
 For local device development, replace `image` with `build: ./devices/simple`.
-`build` is relative to the stack file and names the device's Go main package.
+`build` is relative to the stack file and names the device's Go main package,
+inside the device's own Go module.
 `vm stack build` and `vm stack up` build it into the local package cache on
 every run, exactly as [`vm devices build`](device-packages.md#build-a-package)
-does. Unchanged inputs reuse the cached package without compiling. The
+does. An unchanged module reuses the cached package without compiling. The
 interface always comes from the device's setup callbacks. The
 interface declares ABI version 2, the model name, and a map of two or three
 port names to PCI interfaces or `{"chip": true}` power endpoints. Each PCI port specifies its own vendor/device IDs,
@@ -108,8 +109,8 @@ restart guests. `stack build` caches and validates replacements without changing
 the package used by existing devices.
 
 Build declarations follow the same rules. Every `vm stack build` and
-`vm stack up` hashes the build's inputs; unchanged inputs select the same cached
-package and leave the device and its guests alone. When the output changes,
+`vm stack up` hashes the device's module; an unchanged module selects the same
+cached package and leaves the device and its guests alone. When the output changes,
 `vm stack up` applies it exactly like a changed image reference, and
 `vm stack build` stages it without applying it. Changing the build directory,
 or switching between `build` and `image`, is also an update. Devices created by

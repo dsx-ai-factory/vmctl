@@ -23,7 +23,9 @@ vm devices build ./devices/simple --tag localhost/simple:dev
 ```
 
 Stacks can instead declare `build: ./devices/simple`, which every
-`vm stack build` and `vm stack up` rebuilds when its Go inputs have changed. Consumers of an OCI image need neither Go
+`vm stack build` and `vm stack up` rebuilds when the module has changed. The
+device is its own Go module; its `go.mod` replaces vmctl with this checkout
+for `go test`, while `vm` compiles it against its embedded SDK. Consumers of an OCI image need neither Go
 nor this checkout. See [device interfaces](../../docs/device-interfaces.md) for the build
 flow and runtime descriptor checks.
 

@@ -35,9 +35,9 @@ type Registry interface {
 // Compiler turns a device's Go main package into a shared library and the
 // interface its registered setup declares.
 type Compiler interface {
-	Build(ctx context.Context, source, library string) error
-	Describe(ctx context.Context, source string) ([]byte, error)
-	Inputs(ctx context.Context, source string) (godevice.Inputs, error)
+	Build(ctx context.Context, module godevice.Module, library string) error
+	Describe(ctx context.Context, module godevice.Module) ([]byte, error)
+	Toolchain(ctx context.Context, source string) (map[string]string, error)
 }
 
 type Service struct {
