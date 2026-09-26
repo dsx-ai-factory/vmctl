@@ -15,7 +15,7 @@ import (
 
 func TestQEMUVersionWarningsMatchPinnedImage(t *testing.T) {
 	s, ref, stop := imageService(t)
-	d, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name())
+	d, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func TestQEMUVersionWarningsMatchPinnedImage(t *testing.T) {
 	if _, err := s.Packages.Pull(t.Context(), ref); err != nil {
 		t.Fatal(err)
 	}
-	newDevice, err := s.EnsureImage(t.Context(), "other", "simple0", ref.Name())
+	newDevice, err := s.EnsureImage(t.Context(), "other", "simple0", ref.Name(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestQEMUVersionWarningsSkipMachinesWithoutDeviceImages(t *testing.T) {
 
 func TestQEMUVersionWarningsDoNotInventMismatchWhenProbeFails(t *testing.T) {
 	s, ref, _ := imageService(t)
-	d, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name())
+	d, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestQEMUVersionWarningsDoNotInventMismatchWhenProbeFails(t *testing.T) {
 
 func TestDeviceGuestCompatibilityUsesPinnedPackageBeforeProbingQEMU(t *testing.T) {
 	s, ref, _ := imageService(t)
-	d, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name())
+	d, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestDeviceARMGuestCompatibilitySurvivesTagRefresh(t *testing.T) {
 	if _, err := s.Packages.Registry.Push(t.Context(), ref, []deviceartifact.Bundle{b}, true); err != nil {
 		t.Fatal(err)
 	}
-	d, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name())
+	d, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}

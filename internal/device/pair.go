@@ -246,7 +246,7 @@ func (s Service) Cancel(ctx context.Context, target string) error {
 			policy.Network, policy.Address, policy.Server = "unix", "@vmctl-device-"+d.ID, p.Name == d.Descriptor.PortNames()[0]
 			// Restore the same-host shared-memory handle this port had before
 			// the withdrawn offer moved it to a cross-host tcp policy.
-			policy.SharedMemory = &transport.SharedMemoryConfig{Path: sharedMemoryPath(s.deviceDirectory(d.ID)), Size: domain.SharedMemorySegmentSize}
+			policy.SharedMemory = &transport.SharedMemoryConfig{Path: sharedMemoryPath(s.deviceDirectory(d.ID)), Size: d.ResolvedSharedMemoryBytes()}
 			return s.Store.SetDevicePeer(ctx, d.ID, p.Name, p.Offer, "", p.Policy, policy)
 		}
 	}

@@ -50,7 +50,9 @@ func (s Service) Resolve(ctx context.Context, name string) (domain.VirtualDevice
 
 // Ensure materializes the declaration before any machine binding. Artifacts are
 // immutable for that declaration's lifetime; stack down removes its identity.
-func (s Service) Ensure(ctx context.Context, stack, name, source string) (_ domain.VirtualDevice, returnErr error) {
+// sharedMemoryBytes is the stack's declared shared-memory size for this
+// device, or 0 to use vmctl's own default (domain.SharedMemorySegmentSize).
+func (s Service) Ensure(ctx context.Context, stack, name, source string, sharedMemoryBytes int) (_ domain.VirtualDevice, returnErr error) {
 	release, err := s.Store.ClaimStackOperation(ctx, stack)
 	if err != nil {
 		return domain.VirtualDevice{}, err
@@ -72,7 +74,7 @@ func (s Service) Ensure(ctx context.Context, stack, name, source string) (_ doma
 		if existing.Phase != "ready" {
 			return empty, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device deletion is in progress", Fields: []diagnostic.Field{{Label: "device ID", Value: existing.ID}}, Hint: "retry 'vm stack down' to finish device cleanup"}
 		}
-		if existing.Image != "" || existing.Build != source || !reflect.DeepEqual(existing.Descriptor, descriptor) {
+		if existing.Image != "" || existing.Build != source || existing.SharedMemoryBytes != sharedMemoryBytes || !reflect.DeepEqual(existing.Descriptor, descriptor) {
 			return empty, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device declaration changed", Hint: "run 'vm stack down' before rebuilding the device"}
 		}
 		return existing, s.checkFilesystem(existing)
@@ -88,7 +90,7 @@ func (s Service) Ensure(ctx context.Context, stack, name, source string) (_ doma
 	if err := os.MkdirAll(directory, 0700); err != nil {
 		return empty, unavailable("device artifact directory cannot be created", err)
 	}
-	d := domain.VirtualDevice{ID: id, Name: stack + "/" + name, Stack: stack, Build: source, Library: filepath.Join(directory, "device.so"), Descriptor: descriptor}
+	d := domain.VirtualDevice{ID: id, Name: stack + "/" + name, Stack: stack, Build: source, Library: filepath.Join(directory, "device.so"), Descriptor: descriptor, SharedMemoryBytes: sharedMemoryBytes}
 	if s.Build == nil {
 		return empty, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "native device compiler is unavailable"}
 	}
@@ -119,8 +121,9 @@ func preparePorts(d *domain.VirtualDevice, directory string) error {
 		}
 		configs[i] = config
 	}
+	size := d.ResolvedSharedMemoryBytes()
 	if len(configs) == 2 {
-		shm, err := createSharedMemory(sharedMemoryPath(directory), domain.SharedMemorySegmentSize)
+		shm, err := createSharedMemory(sharedMemoryPath(directory), size)
 		if err != nil {
 			return err
 		}
@@ -142,7 +145,7 @@ func preparePorts(d *domain.VirtualDevice, directory string) error {
 		for i := range configs {
 			for j := i + 1; j < len(configs); j++ {
 				path := domain.SharedMemoryPairPath(d.ID, configs[i].BindingID, configs[j].BindingID)
-				if _, err := createSharedMemory(path, domain.SharedMemorySegmentSize); err != nil {
+				if _, err := createSharedMemory(path, size); err != nil {
 					return err
 				}
 			}

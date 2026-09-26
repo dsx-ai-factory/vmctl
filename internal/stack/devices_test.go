@@ -175,6 +175,42 @@ func TestInvalidDeviceBindings(t *testing.T) {
 	}
 }
 
+func TestDeviceSharedMemoryBytesValidation(t *testing.T) {
+	path, data := deviceStack(t)
+	cases := []struct {
+		name    string
+		field   string
+		wantErr string
+	}{
+		{"default omitted", "", ""},
+		{"valid", "shared_memory_bytes: 8192", ""},
+		{"not a multiple of 4096", "shared_memory_bytes: 5000", "shared_memory_bytes must be a multiple of 4096"},
+		{"below minimum", "shared_memory_bytes: 4095", "shared_memory_bytes must be a multiple of 4096"},
+		{"above maximum", fmt.Sprintf("shared_memory_bytes: %d", (64<<20)+4096), "shared_memory_bytes must be a multiple of 4096"},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			modified := data
+			if tt.field != "" {
+				modified = []byte(strings.Replace(string(data), "build: ./simple", "build: ./simple\n    "+tt.field, 1))
+			}
+			c, err := decode(path, modified)
+			if err == nil {
+				err = c.Validate()
+			}
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("error=%v; want %s", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestDeviceFieldsRequireVersionAndSource(t *testing.T) {
 	path, _ := deviceStack(t)
 	for _, data := range []string{

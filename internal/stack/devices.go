@@ -20,7 +20,23 @@ import (
 type DeviceConfig struct {
 	Build string `yaml:"build,omitempty"`
 	Image string `yaml:"image,omitempty"`
+	// SharedMemoryBytes overrides vmctl's default shared-memory segment
+	// size for this device's peer transport. Zero (the default) means
+	// vmctl's own generic default (domain.SharedMemorySegmentSize); devices
+	// never see or choose this, only the stack author does.
+	SharedMemoryBytes int `yaml:"shared_memory_bytes,omitempty"`
 }
+
+// minSharedMemoryBytes and maxSharedMemoryBytes bound a stack-declared
+// shared-memory override. The minimum keeps every ring's data region
+// comfortably above sharedmem.ringHeaderSize once split in half for duplex
+// traffic; the maximum keeps a mistyped value from allocating an
+// unreasonable amount of host memory per device pair.
+const (
+	minSharedMemoryBytes = 4096
+	maxSharedMemoryBytes = 64 << 20
+)
+
 type VMDeviceConfig struct {
 	PCIAddress string   `yaml:"pci_address,omitempty"`
 	Lifecycle  []string `yaml:"lifecycle,omitempty"`
@@ -40,6 +56,9 @@ func (c Config) validateDevices() error {
 		}
 		if (configured.Build == "") == (configured.Image == "") || (strings.TrimSpace(configured.Build) == "" && strings.TrimSpace(configured.Image) == "") {
 			return fmt.Errorf("device %q requires exactly one of build or image", name)
+		}
+		if bytes := configured.SharedMemoryBytes; bytes != 0 && (bytes < minSharedMemoryBytes || bytes > maxSharedMemoryBytes || bytes%4096 != 0) {
+			return fmt.Errorf("device %q shared_memory_bytes must be a multiple of 4096 from %d to %d", name, minSharedMemoryBytes, maxSharedMemoryBytes)
 		}
 		if configured.Image != "" {
 			if _, err := ociregistry.ParseReference(configured.Image, false); err != nil {

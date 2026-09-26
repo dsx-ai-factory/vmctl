@@ -28,7 +28,7 @@ func threePortDevice(t *testing.T) (Service, domain.VirtualDevice) {
 	if err := os.WriteFile(filepath.Join(source, "device.json"), []byte(`{"abi":2,"name":"triple","ports":{"host":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":2176,"revision":255},"bars":[4096]},"dpu":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":2176,"revision":255},"bars":[4096]},"server":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":2176,"revision":255},"bars":[4096]}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	d, err := s.Ensure(t.Context(), "lab", "triple", source)
+	d, err := s.Ensure(t.Context(), "lab", "triple", source, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

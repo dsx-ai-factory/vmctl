@@ -237,10 +237,18 @@ Overrides use a dedicated layout that can change other automatic addresses;
 see the [stack specification](stack-file-specification.md) for conflicts and
 compatibility rules. Changing an override requires teardown and recreation.
 
-Migration and hotplug are disabled. There is no shared-memory or zero-copy assumption between endpoints. Each endpoint owns its
-local register state. Messages are ordered within a connection, but messages
-in flight are discarded on disconnect; there is no replay or failover. Protocols
-requiring delivery acknowledgements must implement them in the device model.
+Migration and hotplug are disabled. Each endpoint owns its local register state.
+Messages are ordered within a connection, but messages in flight are discarded
+on disconnect; there is no replay or failover. Protocols requiring delivery
+acknowledgements must implement them in the device model.
+
+Same-host peers may additionally negotiate a shared-memory ring after their
+mTLS handshake, avoiding a socket round trip per message; this is an opt-in
+data-path optimization vmctl offers transparently, never something the device
+model configures or is even aware of, and any failure to negotiate or use it
+falls back to the ordinary socket path silently. A stack can set
+`shared_memory_bytes` on a `devices.<name>` declaration to override the
+segment's default size (see [Stack file specification](stack-file-specification.md)).
 
 ## Installing the native frontend
 

@@ -19,18 +19,20 @@ import (
 )
 
 // EnsureImage pins a verified, host-compatible package to this device identity.
-// Existing references retain their saved manifest digest.
-func (s Service) EnsureImage(ctx context.Context, stack, name, image string) (domain.VirtualDevice, error) {
-	return s.prepareImage(ctx, stack, name, image, false)
+// Existing references retain their saved manifest digest. sharedMemoryBytes is
+// the stack's declared shared-memory size for this device, or 0 for vmctl's
+// own default (domain.SharedMemorySegmentSize).
+func (s Service) EnsureImage(ctx context.Context, stack, name, image string, sharedMemoryBytes int) (domain.VirtualDevice, error) {
+	return s.prepareImage(ctx, stack, name, image, sharedMemoryBytes, false)
 }
 
 // PrepareImage verifies a replacement without changing the saved device. New
 // declarations are materialized normally; existing references remain pinned.
-func (s Service) PrepareImage(ctx context.Context, stack, name, image string) (domain.VirtualDevice, error) {
-	return s.prepareImage(ctx, stack, name, image, true)
+func (s Service) PrepareImage(ctx context.Context, stack, name, image string, sharedMemoryBytes int) (domain.VirtualDevice, error) {
+	return s.prepareImage(ctx, stack, name, image, sharedMemoryBytes, true)
 }
 
-func (s Service) prepareImage(ctx context.Context, stack, name, image string, allowUpdate bool) (_ domain.VirtualDevice, returnErr error) {
+func (s Service) prepareImage(ctx context.Context, stack, name, image string, sharedMemoryBytes int, allowUpdate bool) (_ domain.VirtualDevice, returnErr error) {
 	release, err := s.Store.ClaimStackOperation(ctx, stack)
 	if err != nil {
 		return domain.VirtualDevice{}, err
@@ -55,7 +57,7 @@ func (s Service) prepareImage(ctx context.Context, stack, name, image string, al
 		if existing.Phase != "ready" {
 			return empty, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device deletion is in progress", Fields: []diagnostic.Field{{Label: "device ID", Value: existing.ID}}, Hint: "retry 'vm stack down' to finish device cleanup"}
 		}
-		if existing.Build != "" || (!allowUpdate && existing.Image != ref.Name()) {
+		if existing.Build != "" || existing.SharedMemoryBytes != sharedMemoryBytes || (!allowUpdate && existing.Image != ref.Name()) {
 			return empty, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device declaration changed", Hint: "run 'vm stack down' before rebuilding the device"}
 		}
 		if !deviceartifact.ValidDigest(existing.ImageDigest) {
@@ -119,7 +121,7 @@ func (s Service) prepareImage(ctx context.Context, stack, name, image string, al
 	if err != nil {
 		return empty, unavailable("device identity could not be created", err)
 	}
-	d := domain.VirtualDevice{ID: id, Name: stack + "/" + name, Stack: stack, Image: ref.Name(), ImageDigest: entry.Digest, Library: entry.LibraryPath, Descriptor: entry.Metadata.Device}
+	d := domain.VirtualDevice{ID: id, Name: stack + "/" + name, Stack: stack, Image: ref.Name(), ImageDigest: entry.Digest, Library: entry.LibraryPath, Descriptor: entry.Metadata.Device, SharedMemoryBytes: sharedMemoryBytes}
 	directory := filepath.Join(s.Store.Dir(), "devices", id)
 	if err := os.MkdirAll(directory, 0700); err != nil {
 		return empty, unavailable("device artifact directory cannot be created", err)

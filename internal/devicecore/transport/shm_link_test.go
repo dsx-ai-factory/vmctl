@@ -73,7 +73,7 @@ func TestSharedMemoryNegotiatedAndUsedEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	half := len(mem) / 2
-	if binary.LittleEndian.Uint64(mem[half : half+8]) == 0 {
+	if binary.LittleEndian.Uint64(mem[half:half+8]) == 0 {
 		t.Fatal("shared memory ring write cursor never advanced: the socket path was used instead")
 	}
 }

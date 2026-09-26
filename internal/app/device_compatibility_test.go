@@ -86,7 +86,7 @@ func TestRuntimeDeviceQEMUVersionWarningBeforeLaunch(t *testing.T) {
 			})
 			runtime.DevicePackages.Registry = client
 			runtime.DevicePackages.Platform = bundle.Metadata.Platform
-			d, err := runtime.Devices.EnsureImage(t.Context(), "lab", "simple0", ref.Name())
+			d, err := runtime.Devices.EnsureImage(t.Context(), "lab", "simple0", ref.Name(), 0)
 			if err != nil {
 				t.Fatal(err)
 			}

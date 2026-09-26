@@ -37,6 +37,22 @@ type VirtualDevice struct {
 	Library        string           `json:"library"`
 	Descriptor     DeviceDescriptor `json:"descriptor"`
 	Ports          []DevicePort     `json:"ports"`
+	// SharedMemoryBytes is a stack-attachment choice, not part of the
+	// device package's own declaration: unlike Descriptor, it is not
+	// checked for equality against an existing device and it is not part
+	// of a pulled image's metadata. Zero means vmctl's own default
+	// (SharedMemorySegmentSize).
+	SharedMemoryBytes int `json:"shared_memory_bytes,omitempty"`
+}
+
+// ResolvedSharedMemoryBytes is the size preparePorts and HydrateLocalPeers
+// both use: the stack's own declared override, or vmctl's generic default
+// when the stack did not choose one.
+func (d VirtualDevice) ResolvedSharedMemoryBytes() int {
+	if d.SharedMemoryBytes != 0 {
+		return d.SharedMemoryBytes
+	}
+	return SharedMemorySegmentSize
 }
 
 type DevicePort struct {
