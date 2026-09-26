@@ -290,6 +290,35 @@ func TestPairingRejectsWrongRoleAndResponse(t *testing.T) {
 	}
 }
 
+func TestCancelRestoresSharedMemoryHandle(t *testing.T) {
+	s, d := testService(t)
+	before := policyFor(t, d, "left")
+	if before.SharedMemory == nil {
+		t.Fatal("two-port device did not offer shared memory")
+	}
+	if _, err := s.Offer(t.Context(), "lab/simple0:left", "127.0.0.1:41416", "127.0.0.1:41416"); err != nil {
+		t.Fatal(err)
+	}
+	offered, err := s.Resolve(t.Context(), d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if policyFor(t, offered, "left").SharedMemory != nil {
+		t.Fatal("cross-host tcp offer kept a same-host shared-memory handle")
+	}
+	if err := s.Cancel(t.Context(), "lab/simple0:left"); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := s.Resolve(t.Context(), d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := policyFor(t, restored, "left")
+	if after.Network != "unix" || after.SharedMemory == nil || *after.SharedMemory != *before.SharedMemory {
+		t.Fatalf("cancel did not restore the original shared-memory handle: %+v", after)
+	}
+}
+
 func TestPairingRejectsStaleAuthorizationUpdate(t *testing.T) {
 	s, d := testService(t)
 	p := d.Ports[0]

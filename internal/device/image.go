@@ -121,10 +121,13 @@ func (s Service) prepareImage(ctx context.Context, stack, name, image string, al
 	}
 	d := domain.VirtualDevice{ID: id, Name: stack + "/" + name, Stack: stack, Image: ref.Name(), ImageDigest: entry.Digest, Library: entry.LibraryPath, Descriptor: entry.Metadata.Device}
 	directory := filepath.Join(s.Store.Dir(), "devices", id)
+	if err := os.MkdirAll(directory, 0700); err != nil {
+		return empty, unavailable("device artifact directory cannot be created", err)
+	}
 	if err := s.prepareFilesystem(d); err != nil {
 		return empty, errors.Join(err, os.RemoveAll(directory))
 	}
-	if err := preparePorts(&d); err != nil {
+	if err := preparePorts(&d, directory); err != nil {
 		return empty, errors.Join(err, os.RemoveAll(directory))
 	}
 	if err := s.Store.AddDevice(ctx, d); err != nil {

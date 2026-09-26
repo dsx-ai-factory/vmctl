@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
 )
@@ -139,7 +140,9 @@ func (s Service) Offer(ctx context.Context, target, listen, advertise string) (s
 		return "", err
 	}
 	policy := p.Policy
-	policy.Network, policy.Address, policy.Server = "tcp", listen, true
+	// A same-host shared-memory handle from the original unix pairing has no
+	// meaning once the peer moves to a separate physical host over tcp.
+	policy.Network, policy.Address, policy.Server, policy.SharedMemory = "tcp", listen, true, nil
 	if err := s.Store.SetDevicePeer(ctx, d.ID, p.Name, p.Offer, token, p.Policy, policy); err != nil {
 		return "", err
 	}
@@ -186,7 +189,9 @@ func (s Service) Accept(ctx context.Context, target, offer string) (string, erro
 	}
 	policy := p.Policy
 	policy.PeerID, policy.PeerCertificate = t.BindingID, t.Certificate
-	policy.Network, policy.Address, policy.Server = "tcp", t.Address, false
+	// A same-host shared-memory handle from the original unix pairing has no
+	// meaning once the peer moves to a separate physical host over tcp.
+	policy.Network, policy.Address, policy.Server, policy.SharedMemory = "tcp", t.Address, false, nil
 	if err := s.Store.SetDevicePeer(ctx, d.ID, p.Name, p.Offer, "", p.Policy, policy); err != nil {
 		return "", err
 	}
@@ -239,6 +244,9 @@ func (s Service) Cancel(ctx context.Context, target string) error {
 			policy := p.Policy
 			policy.PeerID, policy.PeerCertificate = other.BindingID, other.Policy.Certificate
 			policy.Network, policy.Address, policy.Server = "unix", "@vmctl-device-"+d.ID, p.Name == d.Descriptor.PortNames()[0]
+			// Restore the same-host shared-memory handle this port had before
+			// the withdrawn offer moved it to a cross-host tcp policy.
+			policy.SharedMemory = &transport.SharedMemoryConfig{Path: sharedMemoryPath(s.deviceDirectory(d.ID)), Size: sharedMemorySegmentSize}
 			return s.Store.SetDevicePeer(ctx, d.ID, p.Name, p.Offer, "", p.Policy, policy)
 		}
 	}

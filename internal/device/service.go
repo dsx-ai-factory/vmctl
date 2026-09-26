@@ -98,7 +98,7 @@ func (s Service) Ensure(ctx context.Context, stack, name, source string) (_ doma
 	if err := s.prepareFilesystem(d); err != nil {
 		return empty, errors.Join(err, os.RemoveAll(directory))
 	}
-	if err := preparePorts(&d); err != nil {
+	if err := preparePorts(&d, directory); err != nil {
 		return empty, errors.Join(err, os.RemoveAll(directory))
 	}
 	if err := s.Store.AddDevice(ctx, d); err != nil {
@@ -107,7 +107,15 @@ func (s Service) Ensure(ctx context.Context, stack, name, source string) (_ doma
 	return s.Resolve(ctx, d.ID)
 }
 
-func preparePorts(d *domain.VirtualDevice) error {
+// sharedMemorySegmentSize is the fixed size of the shared-memory ring vmctl
+// offers to every same-host two-port device pair. It is a generic transport
+// tuning knob, not a per-device setting: devices never see or choose it,
+// they only get the resulting handle through transport.Config.SharedMemory,
+// and negotiation already falls back to the unix socket if it goes unused
+// or a peer declines it.
+const sharedMemorySegmentSize = 1 << 20 // 1 MiB
+
+func preparePorts(d *domain.VirtualDevice, directory string) error {
 	if len(d.Descriptor.Ports) < 2 || len(d.Descriptor.Ports) > 3 {
 		return failure("device requires two or three ports", nil)
 	}
@@ -119,17 +127,56 @@ func preparePorts(d *domain.VirtualDevice) error {
 		}
 		configs[i] = config
 	}
-	for i := range configs {
-		if len(configs) == 2 {
+	if len(configs) == 2 {
+		shm, err := createSharedMemory(sharedMemoryPath(directory), sharedMemorySegmentSize)
+		if err != nil {
+			return err
+		}
+		for i := range configs {
 			other := configs[1-i]
 			configs[i].PeerID, configs[i].PeerCertificate = other.BindingID, other.Certificate
 			// Abstract Unix sockets disappear when QEMU exits, including after a crash.
 			configs[i].Network, configs[i].Address, configs[i].Server = "unix", "@vmctl-device-"+d.ID, i == 0
+			configs[i].SharedMemory = shm
 		}
+	}
+	for i := range configs {
 		// Three-port membership is derived from the persisted local identities.
 		d.Ports = append(d.Ports, domain.DevicePort{Name: configs[i].Port, BindingID: configs[i].BindingID, Policy: configs[i]})
 	}
 	return nil
+}
+
+// sharedMemoryPath is the deterministic location of a two-port device's
+// shared-memory backing file, derived from its own artifact directory so
+// any caller holding the device ID can reconstruct it without persisting
+// the path separately (for example, Cancel restoring a same-host pairing
+// after a cross-host offer is withdrawn).
+func sharedMemoryPath(directory string) string {
+	return filepath.Join(directory, "shm")
+}
+
+// deviceDirectory is the artifact directory vmctl created for a device ID
+// during Ensure/EnsureImage, and the root every other per-device file (the
+// build library, filesystem, shared-memory segment) is stored beneath.
+func (s Service) deviceDirectory(id string) string {
+	return filepath.Join(s.Store.Dir(), "devices", id)
+}
+
+// createSharedMemory creates and sizes the backing file vmctl offers as a
+// shared-memory ring to both peers of a two-port device. It lives under the
+// device's own artifact directory, so removing that directory (device.Remove)
+// already cleans it up; nothing else creates, truncates, or resizes it.
+func createSharedMemory(path string, size int) (*transport.SharedMemoryConfig, error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, unavailable("shared memory segment could not be created", err)
+	}
+	defer f.Close()
+	if err := f.Truncate(int64(size)); err != nil {
+		return nil, unavailable("shared memory segment could not be sized", err)
+	}
+	return &transport.SharedMemoryConfig{Path: path, Size: size}, nil
 }
 
 func identity(port string) (transport.Config, error) {

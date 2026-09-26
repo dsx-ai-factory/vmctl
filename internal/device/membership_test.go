@@ -187,7 +187,7 @@ func TestThreePortMembershipFailsClosed(t *testing.T) {
 			names[i] = fmt.Sprint(i)
 		}
 		d := domain.VirtualDevice{Descriptor: domain.DeviceDescriptor{Ports: devicetest.Ports(names...)}}
-		if err := preparePorts(&d); err == nil || err.Error() != "device requires two or three ports" {
+		if err := preparePorts(&d, ""); err == nil || err.Error() != "device requires two or three ports" {
 			t.Fatalf("port count %d: %v", count, err)
 		}
 	}
