@@ -34,7 +34,7 @@ func (m *Model) resetResources() {
 	m.eqs = make(map[byte]*eventQueue)
 	m.tables = make(map[uint32]*flowTable)
 	m.rootTable, m.fdbRoot = 0, 0
-	m.switchPackets = nil
+	m.switchFlows, m.switchFlowOrder, m.switchNextFlow, m.switchDepth = nil, nil, 0, 0
 	if m.sf == nil {
 		m.stats.Queue(0)
 	}

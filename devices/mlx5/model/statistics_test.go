@@ -68,13 +68,32 @@ func TestSwitchStatisticsSeparateIngressLossFromBackpressure(t *testing.T) {
 			t.Fatal("queue filled early")
 		}
 	}
+	// Check ingress rejection in isolation, via the external-link work item
+	// directly instead of HandleEvents: HandleEvents also runs workSwitch in
+	// the same pass, which would start draining the just-filled queue (drops
+	// are prompt now, not held) before this assertion ever saw it genuinely
+	// full.
 	link.rx = append(link.rx, ethernetFrame())
-	if err := m.HandleEvents(); err != nil {
+	if _, err := (packetWork{model: m, kind: workReceive}).run(); err != nil {
 		t.Fatal(err)
 	}
 	got := c.Snapshot()["pf"]
-	if got["switch_ingress_full_drops"] != 1 || got["queue_full_rejections"] != 1 || got["queue_depth"] != limits.SoftwareQueueDepth || got["queue_peak"] != limits.SoftwareQueueDepth {
+	if got["switch_ingress_full_drops"] != 1 || got["queue_full_rejections"] != 1 {
 		t.Fatalf("full switch snapshot: %v", got)
+	}
+	// Every already-admitted frame gets its own delivery attempt and drains
+	// on it instead of blocking the queue: the destination stays
+	// unavailable throughout, so each one is dropped and counted, never
+	// held. Keep calling HandleEvents until the backlog is gone instead of
+	// assuming one call's budget covers the whole queue.
+	for got["queue_depth"] != 0 {
+		if err := m.HandleEvents(); err != nil {
+			t.Fatal(err)
+		}
+		got = c.Snapshot()["pf"]
+	}
+	if got["queue_full_drops"] != limits.SoftwareQueueDepth || got["queue_peak"] != limits.SoftwareQueueDepth {
+		t.Fatalf("drained switch snapshot: %v", got)
 	}
 	m.Reset()
 	got = c.Snapshot()["pf"]

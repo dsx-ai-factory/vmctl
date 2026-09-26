@@ -17,13 +17,26 @@ type PacketLink interface {
 	TryReceive() ([]byte, bool)
 }
 
+// Fields touched on every packet resolve once here instead of on every
+// transmit()/receive() call; the fastest packet path is called once per
+// frame, and a map lookup by (layout, name) on every field access is
+// measurable at that rate.
+var (
+	wqDbrAddr = field("wq", "dbr_addr")
+	wqPd      = field("wq", "pd")
+	sqcState  = field("sqc", "state")
+	sqcCqn    = field32("sqc", "cqn")
+	rqcCqn    = field32("rqc", "cqn")
+	rqcVsd    = field("rqc", "vsd")
+)
+
 func (m *Model) SetPacketLink(link PacketLink) { m.link = link }
 
 func (m *Model) transmit(id uint32, sq *nicObject) (bool, error) {
 	sq.wait = waitNone
 	wq := sq.context[48:]
 	var producer [4]byte
-	if err := m.memory.Read(get(wq, "wq", "dbr_addr")+4, producer[:]); err != nil {
+	if err := m.memory.Read(getField(wq, wqDbrAddr)+4, producer[:]); err != nil {
 		return false, dmaFailure("read send producer", err)
 	}
 	pc := binary.BigEndian.Uint32(producer[:]) & 0xffff
@@ -32,10 +45,10 @@ func (m *Model) transmit(id uint32, sq *nicObject) (bool, error) {
 		return false, nil
 	}
 	if pending > uint32(1)<<sq.ring.logSize {
-		set(sq.context, "sqc", "state", 3)
+		setField(sq.context, sqcState, 3)
 		return false, nil
 	}
-	cqn := get32(sq.context, "sqc", "cqn")
+	cqn := get32Field(sq.context, sqcCqn)
 	available, err := m.cqAvailable(cqn)
 	if err != nil || !available {
 		if err == nil {
@@ -83,7 +96,7 @@ func (m *Model) transmit(id uint32, sq *nicObject) (bool, error) {
 		event[55] = 2
 		binary.BigEndian.PutUint32(event[56:60], uint32(opcode)<<24|id)
 		binary.BigEndian.PutUint16(event[60:62], uint16(sq.consumer&0xffff))
-		set(sq.context, "sqc", "state", 3)
+		setField(sq.context, sqcState, 3)
 		return false, m.completePacket(cqn, event)
 	}
 	for sq.sent < len(sq.pending) {
@@ -135,7 +148,7 @@ func (m *Model) sendFrames(sq *nicObject, wqe []byte) ([][]byte, bool, error) {
 		dataOffset += ((inline - 2 + 15) / 16) * 16
 	}
 	frame := append([]byte(nil), wqe[30:30+inline]...)
-	pd := get32(sq.context[48:], "wq", "pd")
+	pd := get32Field(sq.context[48:], wqPd)
 	for offset := dataOffset; offset+16 <= len(wqe); offset += 16 {
 		ds := wqe[offset : offset+16]
 		length := int(binary.BigEndian.Uint32(ds[:4]))
@@ -176,7 +189,7 @@ func (m *Model) receive(rq *nicObject, frame []byte, flowTag uint32) (bool, erro
 	wireFrame := frame
 	wq := rq.context[48:]
 	var producer [4]byte
-	if err := m.memory.Read(get(wq, "wq", "dbr_addr"), producer[:]); err != nil {
+	if err := m.memory.Read(getField(wq, wqDbrAddr), producer[:]); err != nil {
 		return true, dmaFailure("read receive producer", err)
 	}
 	pending := (binary.BigEndian.Uint32(producer[:]) - (rq.consumer & 0xffff)) & 0xffff
@@ -189,7 +202,7 @@ func (m *Model) receive(rq *nicObject, frame []byte, flowTag uint32) (bool, erro
 		m.stats.Add(statistics.RXInvalidProducer, 1)
 		return true, nil
 	}
-	cqn := get32(rq.context, "rqc", "cqn")
+	cqn := get32Field(rq.context, rqcCqn)
 	available, err := m.cqAvailable(cqn)
 	if err != nil {
 		return true, err
@@ -203,11 +216,11 @@ func (m *Model) receive(rq *nicObject, frame []byte, flowTag uint32) (bool, erro
 	if err := m.ringTransfer(rq.ring, uint64(rq.consumer)<<rq.ring.logStride, wqe, false); err != nil {
 		return true, err
 	}
-	pd := get32(wq, "wq", "pd")
+	pd := get32Field(wq, wqPd)
 	remaining := frame
 	var event [64]byte
 	event[63] = 0x20
-	if get(rq.context, "rqc", "vsd") == 0 && binary.BigEndian.Uint16(frame[12:14]) == 0x8100 && len(frame) >= 18 {
+	if getField(rq.context, rqcVsd) == 0 && binary.BigEndian.Uint16(frame[12:14]) == 0x8100 && len(frame) >= 18 {
 		event[29] |= 1
 		copy(event[30:32], frame[14:16])
 		frame = append(append([]byte(nil), frame[:12]...), frame[16:]...)

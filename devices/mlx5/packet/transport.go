@@ -88,6 +88,20 @@ func (r *Router) Reset() {
 	}
 }
 func (c channel) List() []device.PeerInfo { return c.router.peers.List() }
+
+// Subscribe satisfies device.ObservablePeers so callers that only need to
+// know when peer state might have changed - not the full membership on every
+// check - can wait for a signal instead of polling List() every cycle. A
+// channel whose underlying peers is not observable falls back to a
+// subscription that never fires; callers must treat that as "always recheck",
+// not "nothing ever changes".
+func (c channel) Subscribe() device.PeerSubscription {
+	sub, err := c.router.Subscribe()
+	if err != nil {
+		return nil
+	}
+	return sub
+}
 func (c channel) TrySend(to device.PeerID, data []byte) device.SendResult {
 	return c.router.peers.TrySend(to, data)
 }
@@ -189,6 +203,21 @@ type Client struct {
 	closed    bool
 	onClose   func()
 	onDiscard func()
+	// server and serverResolved cache peerFor(peers, role): role never
+	// changes after construction, and peer membership is fixed once peers
+	// is built, so this only needs resolving once instead of calling
+	// List() - and its fresh-slice allocation - on every send and receive.
+	server         device.PeerID
+	serverResolved bool
+}
+
+// resolvedServer is peerFor(c.peers, c.role), cached after the first call.
+func (c *Client) resolvedServer() device.PeerID {
+	if !c.serverResolved {
+		c.server = peerFor(c.peers, c.role)
+		c.serverResolved = true
+	}
+	return c.server
 }
 
 func NewClient(peers device.Peers, function uint16) *Client {
@@ -198,7 +227,7 @@ func (c *Client) TryTransmit(frame []byte) bool {
 	if c.closed {
 		return false
 	}
-	server := peerFor(c.peers, c.role)
+	server := c.resolvedServer()
 	if server == "" {
 		return false
 	}
@@ -209,7 +238,7 @@ func (c *Client) TryReceive() ([]byte, bool) {
 	if c.closed {
 		return nil, false
 	}
-	server := peerFor(c.peers, c.role)
+	server := c.resolvedServer()
 	for range 32 {
 		message, ok := c.peers.TryReceive()
 		if !ok {
@@ -257,6 +286,47 @@ type Functions struct {
 	// it is delivered, preserving order on the shared transport.
 	pending         *device.Message
 	pendingFunction uint16
+	// portByID and idByPort cache peers.List()'s membership, in both
+	// directions. Peer membership is fixed once Peers is constructed (only
+	// its per-member Connected status can change later, which neither of
+	// these read), so resolving it once here avoids calling List() - and its
+	// fresh-slice allocation - on every demultiplexed message.
+	portByID map[device.PeerID]string
+	idByPort map[string]device.PeerID
+}
+
+// resolvePeers populates portByID and idByPort from peers.List() the first
+// time either is needed. idByPort stores "" for a port shared by more than
+// one peer, matching peerFor's ambiguous-port contract.
+func (f *Functions) resolvePeers() {
+	if f.portByID != nil {
+		return
+	}
+	f.portByID = make(map[device.PeerID]string)
+	f.idByPort = make(map[string]device.PeerID)
+	seen := make(map[string]bool)
+	for _, member := range f.peers.List() {
+		f.portByID[member.ID] = member.Port
+		if seen[member.Port] {
+			f.idByPort[member.Port] = ""
+		} else {
+			f.idByPort[member.Port] = member.ID
+			seen[member.Port] = true
+		}
+	}
+}
+
+// portFor resolves a peer ID to its port.
+func (f *Functions) portFor(id device.PeerID) string {
+	f.resolvePeers()
+	return f.portByID[id]
+}
+
+// peerFor resolves a port to its unique peer ID, or "" if the port is
+// unassigned or shared by more than one peer.
+func (f *Functions) peerFor(port string) device.PeerID {
+	f.resolvePeers()
+	return f.idByPort[port]
 }
 
 type functionRoute struct {
@@ -360,7 +430,6 @@ func (p functionPeers) TrySend(to device.PeerID, data []byte) device.SendResult 
 }
 func (p functionPeers) TryReceive() (device.Message, bool) {
 	f := p.owner
-	members := f.peers.List()
 	for range 64 {
 		if len(f.queues[p.function]) != 0 {
 			message := f.queues[p.function][0]
@@ -388,15 +457,9 @@ func (p functionPeers) TryReceive() (device.Message, bool) {
 			return device.Message{}, false
 		}
 		wireFunction, _, valid := decode(message.Data)
-		role := ""
-		for _, member := range members {
-			if member.ID == message.From {
-				role = member.Port
-				break
-			}
-		}
+		role := f.portFor(message.From)
 		function, routed := f.routes[functionRoute{role, wireFunction}]
-		if valid && routed && message.From == peerFor(f.peers, role) && f.active[function] {
+		if valid && routed && message.From == f.peerFor(role) && f.active[function] {
 			if len(f.queues[function]) >= limits.SoftwareQueueDepth {
 				// The message is already off the wire and cannot be put back.
 				// Hold it instead of dropping it; demultiplexing stops until
