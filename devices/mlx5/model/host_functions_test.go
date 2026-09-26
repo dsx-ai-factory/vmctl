@@ -9,6 +9,7 @@ import (
 	"math/bits"
 	"testing"
 
+	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/statistics"
 	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 
@@ -298,8 +299,13 @@ func TestNativeHostVFRepresentorForwarding(t *testing.T) {
 		t.Fatal("VF representor TX isolation failed")
 	}
 	link.blocked = true
-	if ok, err := m.forwardSwitch(switchPacket{0xfffe, 7, frame}); err != nil || ok {
-		t.Fatalf("VF backpressure: %v", err)
+	c := &statistics.Collection{}
+	m.SetStatistics(c)
+	if ok, err := m.forwardSwitch(switchPacket{0xfffe, 7, frame}); err != nil || !ok {
+		t.Fatalf("VF backpressure: consumed=%v error=%v", ok, err)
+	}
+	if got := c.Snapshot()["pf"]["queue_full_drops"]; got != 1 {
+		t.Fatalf("VF backpressure was not dropped and counted: queue_full_drops=%d", got)
 	}
 	link.blocked = false
 	td := mustCommand(t, m, 0x816, make([]byte, 16))

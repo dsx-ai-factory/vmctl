@@ -214,10 +214,12 @@ func (w packetWork) run() (bool, error) {
 	case workSwitch:
 		// Round-robin across flow queues starting after the last one served,
 		// trying each once: a destination that cannot take one flow's packet
-		// right now (an RQ with no posted WQE, a peer's send queue at
-		// capacity) must never block delivery to unrelated flows queued
-		// behind it. Only when every currently-queued flow is stuck does this
-		// work item itself go blocked, exactly like the single-queue case did.
+		// right now must never block delivery to unrelated flows queued
+		// behind it. forwardSwitch always reports every packet consumed now
+		// (it drops and counts instead of holding), so in practice every
+		// attempt below succeeds on the first flow tried; the loop and the
+		// final blocked-fallback stay as defense in depth for any future
+		// destination type that needs to hold instead of drop.
 		var errs error
 		for i := 0; i < len(m.switchFlowOrder); i++ {
 			idx := (m.switchNextFlow + i) % len(m.switchFlowOrder)

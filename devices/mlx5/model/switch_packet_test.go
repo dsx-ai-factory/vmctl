@@ -8,6 +8,8 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"testing"
+
+	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/statistics"
 )
 
 func TestStockDriverSwitchdevSlowFDBLevel(t *testing.T) {
@@ -144,8 +146,13 @@ func TestNativeSFRepresentorForwardingAndIsolation(t *testing.T) {
 		t.Fatalf("representor receive flow tag: got %x, want ffffff", tag)
 	}
 	uplink.blocked = true
-	if ok, err := m.forwardSwitch(switchPacket{0, 9, frame}); err != nil || ok {
-		t.Fatalf("uplink backpressure: %v", err)
+	c := &statistics.Collection{}
+	m.SetStatistics(c)
+	if ok, err := m.forwardSwitch(switchPacket{0, 9, frame}); err != nil || !ok {
+		t.Fatalf("uplink backpressure: consumed=%v error=%v", ok, err)
+	}
+	if got := c.Snapshot()["pf"]["queue_full_drops"]; got != 1 {
+		t.Fatalf("uplink backpressure was not dropped and counted: queue_full_drops=%d", got)
 	}
 	uplink.blocked = false
 	if ok, err := m.forwardSwitch(switchPacket{0, 9, frame}); err != nil || !ok {
@@ -160,12 +167,25 @@ func TestNativeSFRepresentorForwardingAndIsolation(t *testing.T) {
 // hosts lost 173-306 frames per iperf run on the host-VF -> DPU-representor
 // hop, with no interface, qdisc, or OVS drop counter moving anywhere along
 // the path. forwardSwitch used to treat any receive() outcome as delivered
-// and discard the switchPacket, so a momentarily unarmed RQ silently ate the
-// frame. It must instead behave like the SF/VF representor path a few lines
-// below: leave the frame queued and retry once the RQ gets a posted WQE,
-// rather than losing it with nothing to show for it anywhere in the path.
-func TestSwitchRetriesManagerVportDeliveryDuringRQStarvation(t *testing.T) {
-	m, mem, _ := packetFixture(t)
+// and discard the switchPacket with no accounting anywhere, which is what
+// this test originally guarded against by asserting the frame was instead
+// held for retry. That hold-and-retry replacement later proved actively
+// harmful under concurrent flows (see
+// TestSwitchRoundRobinsAcrossFlowsInsteadOfDrainingOneFirst and PR #210's
+// mlx5 real-hardware findings): a destination
+// that is only briefly unarmed could still take tens of seconds to drain a
+// backlog built up behind one held frame, which TCP reads as sustained loss.
+// receive() already counts this against statistics.RXNoBuffer (and the
+// guest-visible Q counter, if one is bound) on its very first attempt,
+// which is what actually fixes the original bug: the drop is visible,
+// exactly like real hardware's rx_out_of_buffer. Holding and retrying
+// indefinitely added nothing to that visibility. So the switch must behave
+// like the direct external-link ingress path a few lines below in
+// events.go already does: drop promptly, once, with the drop counted.
+func TestSwitchDropsManagerVportDeliveryDuringRQStarvation(t *testing.T) {
+	m, _, _ := packetFixture(t)
+	c := &statistics.Collection{}
+	m.SetStatistics(c)
 	m.sfSupported = true
 	fdb, group := switchTestTable(t, m, 4)
 	switchTestRule(t, m, fdb, group, 0, 0, 7, 0, 0)
@@ -186,96 +206,57 @@ func TestSwitchRetriesManagerVportDeliveryDuringRQStarvation(t *testing.T) {
 	if err := m.HandleEvents(); err != nil {
 		t.Fatal(err)
 	}
-	if len(m.pendingSwitchPackets()) != 1 {
-		t.Fatalf("starved RQ dropped the frame instead of retrying: queue depth %d", len(m.pendingSwitchPackets()))
+	if len(m.pendingSwitchPackets()) != 0 {
+		t.Fatalf("starved RQ held the frame instead of dropping it promptly: queue depth %d", len(m.pendingSwitchPackets()))
 	}
 	if m.cqs[2].producer != 0 {
-		t.Fatal("undelivered frame produced a completion")
+		t.Fatal("dropped frame produced a completion")
 	}
-
-	// Post a WQE and ring its doorbell, then let HandleEvents retry the
-	// blocked delivery the same way a subsequent guest or peer event would.
-	wqe := mem.data[0x51000:0x51010]
-	binary.BigEndian.PutUint32(wqe, 2048)
-	binary.BigEndian.PutUint32(wqe[4:], 0x144)
-	binary.BigEndian.PutUint64(wqe[8:], 0x61000)
-	binary.BigEndian.PutUint32(mem.data[0x30018:], 1)
-	if err := m.HandleEvents(); err != nil {
-		t.Fatal(err)
-	}
-	if len(m.pendingSwitchPackets()) != 0 {
-		t.Fatal("frame never left the switch queue once a WQE was posted")
-	}
-	if m.cqs[2].producer != 1 || !bytes.Equal(mem.data[0x61000:0x61000+len(frame)], frame) {
-		t.Fatal("retried frame did not reach the receive queue")
+	if got := c.Snapshot()["pf"]["rx_no_buffer_drops"]; got != 1 {
+		t.Fatalf("rx_no_buffer_drops = %d, want 1: the drop must be counted, not silent", got)
 	}
 }
 
 // Regression for the concurrent-stream collapse found testing PR #210 on
-// real mlx5 hardware: with one shared switchPackets FIFO, a single flow
-// stalled on a momentarily starved RQ blocked every other flow queued
-// behind it too, even flows bound for a completely different, healthy
-// destination. Under concurrent TCP streams that produced sustained,
-// system-wide stalls - TCP interpreted the resulting delay as loss and
-// pinned every stream's congestion window at its minimum, collapsing
-// aggregate throughput far below what a single stream alone achieved, even
-// though the underlying frames were never actually dropped. Per-flow queues
-// fix this: only the stalled flow's own delivery should wait.
-func TestSwitchFlowQueuesPreventHeadOfLineBlocking(t *testing.T) {
-	m, mem, uplink := packetFixture(t)
-	m.sfSupported = true
-	fdb, group := switchTestTable(t, m, 4)
-	switchTestRule(t, m, fdb, group, 0, 0, 7, 0, 0)
-	switchTestRule(t, m, fdb, group, 1, 0, 9, 0, 0xffff)
-	td := mustCommand(t, m, 0x816, make([]byte, 16))
-	in := make([]byte, 272)
-	set(in[32:], "tirc", "transport_domain", uint64(td))
-	set(in[32:], "tirc", "inline_rqn", 1)
-	tir := mustCommand(t, m, 0x900, in)
-	nic, nicGroup := switchTestTable(t, m, 0)
-	switchTestRule(t, m, nic, nicGroup, 0, 0, 7, 2, tir)
+// real mlx5 hardware: with one shared switchPackets FIFO, a large backlog on
+// one flow made every unrelated flow queued behind it wait its entire
+// length before getting a turn, not just a proportional share of dispatch
+// time. Combined with a destination that was briefly unable to accept
+// delivery (fixed separately - see TestSwitchDropsManagerVportDeliveryDuringRQStarvation),
+// this produced sustained, system-wide stalls that TCP read as loss,
+// collapsing aggregate throughput under concurrent streams far below what a
+// single stream alone achieved. Per-flow queues fix the ordering half of
+// this: an unrelated flow must not wait behind another flow's entire
+// backlog, even once nothing can hold indefinitely anymore.
+func TestSwitchRoundRobinsAcrossFlowsInsteadOfDrainingOneFirst(t *testing.T) {
+	m, _, _ := packetFixture(t)
+	// No steering rules are programmed, so every packet is an immediate,
+	// side-effect-free SwitchNoMatch consume: only dispatch order matters
+	// here, not delivery.
+	busy := ethernetFrame()
+	quiet := ethernetFrame()
+	quiet[7] = 0xaa // distinct source MAC: a different flow key than busy's frame.
 
-	starved := ethernetFrame()
-	healthy := ethernetFrame()
-	healthy[7] = 0xaa // distinct source MAC: a different flow key than starved's frame.
-
-	// Queue the flow that will stall (no WQE posted, matching
-	// TestSwitchRetriesManagerVportDeliveryDuringRQStarvation) ahead of an
-	// unrelated, immediately deliverable flow.
-	if !m.enqueueSwitch(0, 7, starved) {
-		t.Fatal("switch queue rejected the starved flow's frame")
+	const busyBacklog = 100
+	for i := 0; i < busyBacklog; i++ {
+		if !m.enqueueSwitch(0, 0, busy) {
+			t.Fatalf("switch queue rejected packet %d of the busy flow", i)
+		}
 	}
-	if !m.enqueueSwitch(0, 9, healthy) {
-		t.Fatal("switch queue rejected the healthy flow's frame")
-	}
-	if err := m.HandleEvents(); err != nil {
-		t.Fatal(err)
-	}
-	if len(uplink.tx) != 1 || !bytes.Equal(uplink.tx[0], healthy) {
-		t.Fatal("an unrelated flow was blocked behind a stalled destination's head-of-line packet")
-	}
-	if len(m.pendingSwitchPackets()) != 1 {
-		t.Fatalf("starved flow's own frame should still be queued: depth %d", len(m.pendingSwitchPackets()))
-	}
-	if m.cqs[2].producer != 0 {
-		t.Fatal("undelivered starved frame produced a completion")
+	if !m.enqueueSwitch(0, 0, quiet) {
+		t.Fatal("switch queue rejected the quiet flow's frame")
 	}
 
-	// Post a WQE for the starved flow and confirm it still drains once its
-	// destination is ready, the same way the single-flow case already did.
-	wqe := mem.data[0x51000:0x51010]
-	binary.BigEndian.PutUint32(wqe, 2048)
-	binary.BigEndian.PutUint32(wqe[4:], 0x144)
-	binary.BigEndian.PutUint64(wqe[8:], 0x61000)
-	binary.BigEndian.PutUint32(mem.data[0x30018:], 1)
-	if err := m.HandleEvents(); err != nil {
-		t.Fatal(err)
+	// A single FIFO would drain the busy flow's entire backlog - enqueued
+	// first - before ever reaching the quiet flow's one packet. Round-robin
+	// service must reach it far sooner: within its first couple of turns.
+	for i := 0; i < 2; i++ {
+		if _, err := (packetWork{model: m, kind: workSwitch}).run(); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if len(m.pendingSwitchPackets()) != 0 {
-		t.Fatal("starved flow's frame never left the switch queue once a WQE was posted")
-	}
-	if m.cqs[2].producer != 1 || !bytes.Equal(mem.data[0x61000:0x61000+len(starved)], starved) {
-		t.Fatal("retried frame did not reach the receive queue")
+	if len(m.pendingSwitchPackets()) != busyBacklog-1 {
+		t.Fatalf("quiet flow's frame waited behind the busy flow's entire backlog: depth %d, want %d", len(m.pendingSwitchPackets()), busyBacklog-1)
 	}
 }
 

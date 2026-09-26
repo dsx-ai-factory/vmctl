@@ -206,6 +206,24 @@ func (m *Model) pendingSwitchPackets() []switchPacket {
 	return all
 }
 
+// forwardSwitch delivers one packet to its steered destination and always
+// reports it consumed, even when the destination could not accept it right
+// now: every such case counts the drop against a real statistic first
+// (receive's countOutOfBuffer/RXNoBuffer, or QueueFullDrops here), which is
+// what makes it visible to the guest driver, matching real hardware's
+// rx_out_of_buffer semantics. An earlier version held an unconsumed packet
+// for indefinite retry instead of dropping it. That added nothing beyond
+// what the counters above already provide, and proved actively harmful
+// under concurrent flows on real mlx5 hardware (PR #210's testing): a
+// destination that is only briefly unable to accept one packet could still
+// back up a queue for tens of seconds, which TCP reads as sustained loss and
+// answers by pinning every affected stream's congestion window at its
+// minimum - far worse than the clean, prompt loss real hardware produces
+// under genuine buffer exhaustion. Drop once, promptly, counted; never hold.
+// The per-flow queues above stay in place independent of this: they keep
+// unrelated flows from waiting behind each other's turn in line even though
+// nothing blocks indefinitely anymore, and they are cheap insurance against
+// any future destination type that needs to hold instead of drop.
 func (m *Model) forwardSwitch(packet switchPacket) (bool, error) {
 	match := switchMatch(packet)
 	hit := m.lookupFlow(m.fdbRoot, match)
@@ -223,7 +241,10 @@ func (m *Model) forwardSwitch(packet switchPacket) (bool, error) {
 			m.stats.Add(statistics.SwitchUnavailable, 1)
 			return true, nil
 		}
-		return m.link.TryTransmit(packet.frame), nil
+		if !m.link.TryTransmit(packet.frame) {
+			m.stats.Add(statistics.QueueFullDrops, 1)
+		}
+		return true, nil
 	case hit.destination == uint32(m.managerVport()):
 		rqn, flowTag := m.steerMatch(match)
 		rq := m.objects[resourceKey{0x908, rqn}]
@@ -231,12 +252,11 @@ func (m *Model) forwardSwitch(packet switchPacket) (bool, error) {
 			m.stats.Add(statistics.RXNoQueue, 1)
 			return true, nil
 		}
-		consumed, err := m.receive(rq, packet.frame, flowTag)
-		if err != nil {
+		if _, err := m.receive(rq, packet.frame, flowTag); err != nil {
 			set(rq.context, "rqc", "state", 3)
 			return true, err
 		}
-		return consumed, nil
+		return true, nil
 	default:
 		if m.embedded && m.hostFunctions != nil && hit.destination <= uint32(m.hostFunctions.total) {
 			h := m.hostFunctions
@@ -246,7 +266,8 @@ func (m *Model) forwardSwitch(packet switchPacket) (bool, error) {
 				return true, nil
 			}
 			if !link.TryTransmit(packet.frame) {
-				return false, nil
+				m.stats.Add(statistics.QueueFullDrops, 1)
+				return true, nil
 			}
 			h.ports[hit.destination].counters.rx.record(packet.frame)
 			return true, nil
@@ -263,7 +284,7 @@ func (m *Model) forwardSwitch(packet switchPacket) (bool, error) {
 		link := sf.model.link.(*sfPacketLink)
 		if len(link.rx) >= limits.SoftwareQueueDepth {
 			sf.model.stats.Add(statistics.QueueFullRejections, 1)
-			return false, nil
+			return true, nil
 		}
 		link.rx = append(link.rx, bytes.Clone(packet.frame))
 		sf.model.stats.Queue(uint64(len(link.rx)))
