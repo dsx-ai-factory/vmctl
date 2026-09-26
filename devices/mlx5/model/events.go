@@ -239,7 +239,7 @@ func (w packetWork) run() (bool, error) {
 			if len(q.packets) == 0 {
 				m.pruneEmptySwitchFlows()
 			}
-			m.stats.Queue(uint64(m.switchDepth))
+			m.stats.Queue(uint64(m.switchDepth)) // #nosec G115 -- switchDepth only ever moves by matched +1/-1 pairs bounded by SoftwareQueueDepth; never negative.
 			m.resumeTransport()
 			return m.switchDepth != 0, errs
 		}

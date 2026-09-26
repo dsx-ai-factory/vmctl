@@ -130,7 +130,7 @@ func (m *Model) enqueueSwitch(source uint16, sqn uint32, frame []byte) bool {
 	}
 	q.packets = append(q.packets, switchPacket{source, sqn, bytes.Clone(frame)})
 	m.switchDepth++
-	m.stats.Queue(uint64(m.switchDepth))
+	m.stats.Queue(uint64(m.switchDepth)) // #nosec G115 -- switchDepth only ever moves by matched +1/-1 pairs bounded by SoftwareQueueDepth; never negative.
 	m.schedule(packetWork{model: m, kind: workSwitch})
 	return true
 }
@@ -170,7 +170,7 @@ func (m *Model) discardSFPackets(function uint16) {
 		m.switchDepth -= before - len(q.packets)
 	}
 	m.pruneEmptySwitchFlows()
-	m.stats.Queue(uint64(m.switchDepth))
+	m.stats.Queue(uint64(m.switchDepth)) // #nosec G115 -- switchDepth only ever moves by matched +1/-1 pairs bounded by SoftwareQueueDepth; never negative.
 }
 
 // pruneEmptySwitchFlows drops flow queues that have drained completely, so a

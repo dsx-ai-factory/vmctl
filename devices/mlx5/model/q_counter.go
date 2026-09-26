@@ -24,7 +24,7 @@ const qCounterOutOfBufferOffset = 0x30
 // completion space against the RQ's bound Q counter, if any, matching real
 // mlx5 hardware's rx_out_of_buffer semantics.
 func (m *Model) countOutOfBuffer(rq *nicObject) {
-	id := uint32(get(rq.context, "rqc", "counter_set_id"))
+	id := uint32(get(rq.context, "rqc", "counter_set_id")) // #nosec G115 -- counter_set_id is an 8-bit wire field.
 	if id == 0 || !m.qCounters[id] {
 		return
 	}
@@ -90,6 +90,10 @@ func (m *Model) qCounterCommand(op uint16, in, out []byte) error {
 			out[0] = 5
 			return nil
 		}
+		// #nosec G115 -- query_q_counter_out's out_of_buffer wire field is
+		// defined as 32 bits (mlx5_ifc.h); real hardware counters of this
+		// width wrap the same way on overflow, so truncating here matches
+		// hardware semantics rather than losing information unexpectedly.
 		binary.BigEndian.PutUint32(out[qCounterOutOfBufferOffset:qCounterOutOfBufferOffset+4], uint32(m.qCounterOutOfBuffer[id]))
 		if in[24]&0x80 != 0 {
 			delete(m.qCounterOutOfBuffer, id)

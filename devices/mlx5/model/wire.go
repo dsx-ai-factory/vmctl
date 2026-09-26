@@ -79,7 +79,7 @@ func setField(b []byte, f wireField, value uint64) {
 		start := f.offset / 8
 		n := f.width / 8
 		for i := 0; i < n; i++ {
-			b[start+i] = byte(value >> uint(8*(n-1-i)))
+			b[start+i] = byte(value >> uint(8*(n-1-i))) // #nosec G115 -- extracting one byte of value; truncation is the intended operation, not an overflow.
 		}
 		return
 	}
