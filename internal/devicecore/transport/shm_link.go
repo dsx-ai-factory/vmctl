@@ -38,17 +38,54 @@ func openSharedMemory(path string, size int) ([]byte, error) {
 	return unix.Mmap(int(f.Fd()), 0, size, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
 }
 
+// splitSharedRingPair divides one mapped segment into two independent
+// halves, each a true single-producer single-consumer ring for one
+// direction: a Link is duplex, and sharedRing's own contract requires
+// exactly one writer and one reader for its whole lifetime, so the two
+// peers of a session can never share a single ring both ways without both
+// becoming writers (and readers) of the same cursors. c.Server picks which
+// half each side writes, matching the existing convention that the two
+// sides of a pair already agree on a Server/client role from their
+// BindingID ordering - both processes derive the same split independently,
+// with no extra negotiation. Only the half this call returns as write is
+// reset: it is the only half this process will ever write to, so resetting
+// it here (before any application data or the ready-byte handshake) can
+// never race the peer, which only ever reads it, and guarantees a fresh
+// session never delivers a frame left over from a prior, torn-down one.
+func splitSharedRingPair(mem []byte, server bool) (write, read *sharedRing, err error) {
+	if len(mem)%2 != 0 {
+		mem = mem[:len(mem)-1]
+	}
+	half := len(mem) / 2
+	firstMem, secondMem := mem[:half], mem[half:]
+	first, err := newSharedRing(firstMem)
+	if err != nil {
+		return nil, nil, err
+	}
+	second, err := newSharedRing(secondMem)
+	if err != nil {
+		return nil, nil, err
+	}
+	if server {
+		resetSharedRing(firstMem)
+		return first, second, nil
+	}
+	resetSharedRing(secondMem)
+	return second, first, nil
+}
+
 // negotiateSharedMemory runs once per session, right after the TLS
 // handshake and before any application message is sent or received. It
-// maps the configured shared memory (if any), exchanges one byte with the
-// peer over the now-authenticated connection confirming both sides are
-// ready to use it, and returns a ring only if both sides agree. Any
-// failure at any step - no configuration, mapping failure, a peer that
-// declines - falls back to the existing socket-framed path silently; this
-// never fails the connection. The returned cleanup func is always safe to
-// call and always unmaps if anything was mapped, whether or not the ring
-// was ultimately used.
-func negotiateSharedMemory(c Config, conn net.Conn) (ring *sharedRing, cleanup func()) {
+// maps the configured shared memory (if any), splits it into this
+// session's write and read rings, exchanges one byte with the peer over
+// the now-authenticated connection confirming both sides are ready to use
+// it, and returns rings only if both sides agree. Any failure at any step
+// - no configuration, mapping failure, a peer that declines - falls back
+// to the existing socket-framed path silently; this never fails the
+// connection. The returned cleanup func is always safe to call and always
+// unmaps if anything was mapped, whether or not the rings were ultimately
+// used.
+func negotiateSharedMemory(c Config, conn net.Conn) (write, read *sharedRing, cleanup func()) {
 	var mem []byte
 	cleanup = func() {
 		if mem != nil {
@@ -59,24 +96,24 @@ func negotiateSharedMemory(c Config, conn net.Conn) (ring *sharedRing, cleanup f
 		var err error
 		mem, err = openSharedMemory(c.SharedMemory.Path, c.SharedMemory.Size)
 		if err == nil {
-			ring, err = newSharedRing(mem)
+			write, read, err = splitSharedRingPair(mem, c.Server)
 		}
 		if err != nil {
-			mem, ring = nil, nil
+			mem, write, read = nil, nil, nil
 		}
 	}
 	ready := byte(0)
-	if ring != nil {
+	if write != nil {
 		ready = 1
 	}
 	if _, err := conn.Write([]byte{ready}); err != nil {
 		cleanup()
-		return nil, func() {}
+		return nil, nil, func() {}
 	}
 	var peerReady [1]byte
 	if _, err := io.ReadFull(conn, peerReady[:]); err != nil || peerReady[0] == 0 {
 		cleanup()
-		return nil, func() {}
+		return nil, nil, func() {}
 	}
-	return ring, cleanup
+	return write, read, cleanup
 }

@@ -219,12 +219,12 @@ func (l *Link) connect(ctx context.Context, c Config, tc *tls.Config) (returnErr
 	l.connected = true
 	l.mu.Unlock()
 	l.changes.notify()
-	ring, closeRing := negotiateSharedMemory(c, conn)
+	writeRing, readRing, closeRing := negotiateSharedMemory(c, conn)
 	defer closeRing()
 	session, end := context.WithCancel(ctx)
 	endSession = end
 	readErr = make(chan error, 1)
-	go func(result chan<- error) { result <- l.read(session, conn, ring) }(readErr)
+	go func(result chan<- error) { result <- l.read(session, conn, readRing) }(readErr)
 	for {
 		select {
 		case <-ctx.Done():
@@ -238,7 +238,7 @@ func (l *Link) connect(ctx context.Context, c Config, tc *tls.Config) (returnErr
 				return transportIOError(ctx, "set device write deadline", err)
 			}
 			var frame []byte
-			if ring != nil && ring.TryWrite(data) {
+			if writeRing != nil && writeRing.TryWrite(data) {
 				frame = make([]byte, 4)
 				binary.BigEndian.PutUint32(frame, ringSignal)
 			} else {
