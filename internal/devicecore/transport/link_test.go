@@ -167,7 +167,7 @@ func TestPeerDisconnectDoesNotHideTruncatedFrames(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			link := &Link{rx: make(chan []byte, 1)}
-			err := link.read(t.Context(), readerConn{input: bytes.NewReader(tc.data)})
+			err := link.read(t.Context(), readerConn{input: bytes.NewReader(tc.data)}, nil)
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("read failure = %v, want %v", err, tc.want)
 			}

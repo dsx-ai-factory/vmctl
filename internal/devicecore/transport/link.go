@@ -219,10 +219,12 @@ func (l *Link) connect(ctx context.Context, c Config, tc *tls.Config) (returnErr
 	l.connected = true
 	l.mu.Unlock()
 	l.changes.notify()
+	ring, closeRing := negotiateSharedMemory(c, conn)
+	defer closeRing()
 	session, end := context.WithCancel(ctx)
 	endSession = end
 	readErr = make(chan error, 1)
-	go func(result chan<- error) { result <- l.read(session, conn) }(readErr)
+	go func(result chan<- error) { result <- l.read(session, conn, ring) }(readErr)
 	for {
 		select {
 		case <-ctx.Done():
@@ -235,9 +237,15 @@ func (l *Link) connect(ctx context.Context, c Config, tc *tls.Config) (returnErr
 			if err := conn.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
 				return transportIOError(ctx, "set device write deadline", err)
 			}
-			frame := make([]byte, 4+len(data))
-			binary.BigEndian.PutUint32(frame, uint32(len(data))) // #nosec G115 -- TrySend enforces the 4096-byte maximum before queueing this message.
-			copy(frame[4:], data)
+			var frame []byte
+			if ring != nil && ring.TryWrite(data) {
+				frame = make([]byte, 4)
+				binary.BigEndian.PutUint32(frame, ringSignal)
+			} else {
+				frame = make([]byte, 4+len(data))
+				binary.BigEndian.PutUint32(frame, uint32(len(data))) // #nosec G115 -- TrySend enforces the 4096-byte maximum before queueing this message.
+				copy(frame[4:], data)
+			}
 			if _, err := conn.Write(frame); err != nil {
 				return transportIOError(ctx, "write device message", err)
 			}
@@ -264,7 +272,10 @@ func drain(queue chan []byte) {
 	}
 }
 
-func (l *Link) read(ctx context.Context, conn net.Conn) error {
+// read consumes framed messages from conn. ring is non-nil only once both
+// peers have negotiated shared memory for this session; a ringSignal frame
+// then means "the payload is in the ring," not "read N more bytes here."
+func (l *Link) read(ctx context.Context, conn net.Conn, ring *sharedRing) error {
 	for {
 		var header [4]byte
 		if _, err := io.ReadFull(conn, header[:]); err != nil {
@@ -276,12 +287,21 @@ func (l *Link) read(ctx context.Context, conn net.Conn) error {
 			return transportIOError(ctx, "read device frame", err)
 		}
 		size := binary.BigEndian.Uint32(header[:])
-		if size == 0 || size > MaxMessage {
-			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device peer sent an invalid frame length"}
-		}
-		data := make([]byte, size)
-		if _, err := io.ReadFull(conn, data); err != nil {
-			return transportIOError(ctx, "read device payload", err)
+		var data []byte
+		if ring != nil && size == ringSignal {
+			var ok bool
+			data, ok = ring.TryRead()
+			if !ok {
+				return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device peer signaled a shared-memory frame that was never published"}
+			}
+		} else {
+			if size == 0 || size > MaxMessage {
+				return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device peer sent an invalid frame length"}
+			}
+			data = make([]byte, size)
+			if _, err := io.ReadFull(conn, data); err != nil {
+				return transportIOError(ctx, "read device payload", err)
+			}
 		}
 		select {
 		case l.rx <- data:

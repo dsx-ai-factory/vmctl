@@ -14,19 +14,32 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 )
 
+// SharedMemoryConfig names a POSIX shared-memory object vmctl has already
+// created and sized for exactly one peer pair. It is only ever populated
+// alongside a "unix" Network: shared memory has no meaning across the "tcp"
+// case's separate physical hosts. Offering it is not a promise it will be
+// used - both sides negotiate that after authenticating - and either side
+// missing, rejecting, or failing to map it falls back to the Network/Address
+// connection, never a hard failure.
+type SharedMemoryConfig struct {
+	Path string `json:"path"`
+	Size int    `json:"size"`
+}
+
 // Config is private launch material produced by vmctl, never by a device model.
 // Certificate and PeerCertificate contain DER; PrivateKey contains PKCS8 DER.
 type Config struct {
-	Version         int    `json:"version"`
-	BindingID       string `json:"binding_id"`
-	Port            string `json:"port"`
-	PeerID          string `json:"peer_id"`
-	Certificate     []byte `json:"certificate"`
-	PrivateKey      []byte `json:"private_key"`
-	PeerCertificate []byte `json:"peer_certificate"`
-	Network         string `json:"network"`
-	Address         string `json:"address"`
-	Server          bool   `json:"server"`
+	Version         int                 `json:"version"`
+	BindingID       string              `json:"binding_id"`
+	Port            string              `json:"port"`
+	PeerID          string              `json:"peer_id"`
+	Certificate     []byte              `json:"certificate"`
+	PrivateKey      []byte              `json:"private_key"`
+	PeerCertificate []byte              `json:"peer_certificate"`
+	Network         string              `json:"network"`
+	Address         string              `json:"address"`
+	Server          bool                `json:"server"`
+	SharedMemory    *SharedMemoryConfig `json:"shared_memory,omitempty"`
 }
 
 func (c Config) TLS() (_ *tls.Config, returnErr error) {
