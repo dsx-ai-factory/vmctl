@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"runtime"
+	"strings"
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/subprocess"
@@ -26,13 +27,19 @@ func (Compiler) Describe(ctx context.Context, source string) ([]byte, error) {
 	return Describe(ctx, source)
 }
 
+// buildFlags select the compiled output; Inputs reports them so a change
+// invalidates packages cached from earlier flags.
+var buildFlags = []string{"-buildvcs=false", "-trimpath", "-ldflags=-buildid=", "-buildmode=c-shared"}
+
 func environment() []string {
 	return []string{"CGO_ENABLED=1", "GOOS=linux", "GOARCH=" + runtime.GOARCH}
 }
 
+// Build links without a build ID. The ID hashes source bytes, so it would give
+// comment-only edits a new package digest and restart the device's guests.
 func Build(ctx context.Context, source, output string) error {
 	err := subprocess.Run(ctx, subprocess.Spec{Operation: "build native device", Executable: "go",
-		Arguments: []string{"build", "-buildvcs=false", "-trimpath", "-buildmode=c-shared", "-o", output, "."},
+		Arguments: append(append([]string{"build"}, buildFlags...), "-o", output, "."),
 		Directory: source, Environment: environment(), CaptureOutput: true})
 	if err != nil {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "native device build failed", Fields: []diagnostic.Field{{Label: "source directory", Value: source}}, Hint: "install Go and a C compiler, fix any reported compile error, then retry", Cause: err}
@@ -126,5 +133,9 @@ func ListInputs(ctx context.Context, source string) (Inputs, error) {
 	if err := json.Unmarshal(settings, &inputs.Environment); err != nil {
 		return Inputs{}, failure(err)
 	}
+	if inputs.Environment == nil {
+		return Inputs{}, failure(errors.New("go env returned no settings"))
+	}
+	inputs.Environment["vmctl:build-flags"] = strings.Join(buildFlags, " ")
 	return inputs, nil
 }

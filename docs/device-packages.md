@@ -64,7 +64,11 @@ flags, and `GOFLAGS`), and `--version`. When a previous build with the same
 hash is still cached, its package is reused without compiling. Changing any
 input, including a package imported from elsewhere in the module, builds
 again. The C compiler's own version is not part of the hash. Compiled output
-is also reproducible, so rebuilding identical inputs yields the same digest.
+is also reproducible and is linked without a build ID, so an edit that leaves
+the compiled code unchanged, such as a comment, yields the same digest and
+does not restart a stack's guests. cgo names generated symbols after the
+contents of files that `import "C"`, so any edit to those files changes the
+digest.
 Earlier builds remain available by digest. A tagged build can be used directly by a stack, without a
 registry:
 
