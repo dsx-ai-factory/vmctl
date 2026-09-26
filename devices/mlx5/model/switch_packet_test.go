@@ -186,8 +186,8 @@ func TestSwitchRetriesManagerVportDeliveryDuringRQStarvation(t *testing.T) {
 	if err := m.HandleEvents(); err != nil {
 		t.Fatal(err)
 	}
-	if len(m.switchPackets) != 1 {
-		t.Fatalf("starved RQ dropped the frame instead of retrying: queue depth %d", len(m.switchPackets))
+	if len(m.pendingSwitchPackets()) != 1 {
+		t.Fatalf("starved RQ dropped the frame instead of retrying: queue depth %d", len(m.pendingSwitchPackets()))
 	}
 	if m.cqs[2].producer != 0 {
 		t.Fatal("undelivered frame produced a completion")
@@ -203,10 +203,78 @@ func TestSwitchRetriesManagerVportDeliveryDuringRQStarvation(t *testing.T) {
 	if err := m.HandleEvents(); err != nil {
 		t.Fatal(err)
 	}
-	if len(m.switchPackets) != 0 {
+	if len(m.pendingSwitchPackets()) != 0 {
 		t.Fatal("frame never left the switch queue once a WQE was posted")
 	}
 	if m.cqs[2].producer != 1 || !bytes.Equal(mem.data[0x61000:0x61000+len(frame)], frame) {
+		t.Fatal("retried frame did not reach the receive queue")
+	}
+}
+
+// Regression for the concurrent-stream collapse found testing PR #210 on
+// real mlx5 hardware: with one shared switchPackets FIFO, a single flow
+// stalled on a momentarily starved RQ blocked every other flow queued
+// behind it too, even flows bound for a completely different, healthy
+// destination. Under concurrent TCP streams that produced sustained,
+// system-wide stalls - TCP interpreted the resulting delay as loss and
+// pinned every stream's congestion window at its minimum, collapsing
+// aggregate throughput far below what a single stream alone achieved, even
+// though the underlying frames were never actually dropped. Per-flow queues
+// fix this: only the stalled flow's own delivery should wait.
+func TestSwitchFlowQueuesPreventHeadOfLineBlocking(t *testing.T) {
+	m, mem, uplink := packetFixture(t)
+	m.sfSupported = true
+	fdb, group := switchTestTable(t, m, 4)
+	switchTestRule(t, m, fdb, group, 0, 0, 7, 0, 0)
+	switchTestRule(t, m, fdb, group, 1, 0, 9, 0, 0xffff)
+	td := mustCommand(t, m, 0x816, make([]byte, 16))
+	in := make([]byte, 272)
+	set(in[32:], "tirc", "transport_domain", uint64(td))
+	set(in[32:], "tirc", "inline_rqn", 1)
+	tir := mustCommand(t, m, 0x900, in)
+	nic, nicGroup := switchTestTable(t, m, 0)
+	switchTestRule(t, m, nic, nicGroup, 0, 0, 7, 2, tir)
+
+	starved := ethernetFrame()
+	healthy := ethernetFrame()
+	healthy[7] = 0xaa // distinct source MAC: a different flow key than starved's frame.
+
+	// Queue the flow that will stall (no WQE posted, matching
+	// TestSwitchRetriesManagerVportDeliveryDuringRQStarvation) ahead of an
+	// unrelated, immediately deliverable flow.
+	if !m.enqueueSwitch(0, 7, starved) {
+		t.Fatal("switch queue rejected the starved flow's frame")
+	}
+	if !m.enqueueSwitch(0, 9, healthy) {
+		t.Fatal("switch queue rejected the healthy flow's frame")
+	}
+	if err := m.HandleEvents(); err != nil {
+		t.Fatal(err)
+	}
+	if len(uplink.tx) != 1 || !bytes.Equal(uplink.tx[0], healthy) {
+		t.Fatal("an unrelated flow was blocked behind a stalled destination's head-of-line packet")
+	}
+	if len(m.pendingSwitchPackets()) != 1 {
+		t.Fatalf("starved flow's own frame should still be queued: depth %d", len(m.pendingSwitchPackets()))
+	}
+	if m.cqs[2].producer != 0 {
+		t.Fatal("undelivered starved frame produced a completion")
+	}
+
+	// Post a WQE for the starved flow and confirm it still drains once its
+	// destination is ready, the same way the single-flow case already did.
+	wqe := mem.data[0x51000:0x51010]
+	binary.BigEndian.PutUint32(wqe, 2048)
+	binary.BigEndian.PutUint32(wqe[4:], 0x144)
+	binary.BigEndian.PutUint64(wqe[8:], 0x61000)
+	binary.BigEndian.PutUint32(mem.data[0x30018:], 1)
+	if err := m.HandleEvents(); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.pendingSwitchPackets()) != 0 {
+		t.Fatal("starved flow's frame never left the switch queue once a WQE was posted")
+	}
+	if m.cqs[2].producer != 1 || !bytes.Equal(mem.data[0x61000:0x61000+len(starved)], starved) {
 		t.Fatal("retried frame did not reach the receive queue")
 	}
 }
@@ -242,10 +310,10 @@ func TestRepresentorTransmitDoesNotDependOnUplinkCarrier(t *testing.T) {
 			if progress, err := m.transmit(1, sq); err != nil || !progress {
 				t.Fatalf("representor stalled behind down uplink: progress=%v wait=%v error=%v", progress, sq.wait, err)
 			}
-			if len(m.switchPackets) != 1 || m.cqs[1].producer != 1 {
+			if len(m.pendingSwitchPackets()) != 1 || m.cqs[1].producer != 1 {
 				t.Fatal("representor send did not enqueue and complete")
 			}
-			if consumed, err := m.forwardSwitch(m.switchPackets[0]); err != nil || !consumed {
+			if consumed, err := m.forwardSwitch(m.pendingSwitchPackets()[0]); err != nil || !consumed {
 				t.Fatalf("representor forwarding: consumed=%v error=%v", consumed, err)
 			}
 			if got, ok := child.link.TryReceive(); !ok || !bytes.Equal(got, frame) {
@@ -283,7 +351,7 @@ func TestSFDetachPreservesPeerPackets(t *testing.T) {
 	}
 	mustCommand(t, m, 0x105, sfRequest(0x8000, 16))
 	mustCommand(t, m.sfs[0].model, 0x105, make([]byte, 16))
-	if len(m.switchPackets) != 2 || m.switchPackets[0].source != 0x8001 || m.switchPackets[1].sqn != 8 {
+	if len(m.pendingSwitchPackets()) != 2 || m.pendingSwitchPackets()[0].source != 0x8001 || m.pendingSwitchPackets()[1].sqn != 8 {
 		t.Fatal("SF detach must discard its packets while retaining peer traffic")
 	}
 }

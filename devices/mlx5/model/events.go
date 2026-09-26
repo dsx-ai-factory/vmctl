@@ -181,7 +181,7 @@ func (w packetWork) run() (bool, error) {
 		if w.id > MaxVFs || m.hostFunctions == nil || m.hostFunctions.links[w.id] == nil {
 			return false, nil
 		}
-		if len(m.switchPackets) >= limits.SoftwareQueueDepth {
+		if m.switchDepth >= limits.SoftwareQueueDepth {
 			if m.blocked == nil {
 				m.blocked = make(map[packetWork]waitReason)
 			}
@@ -212,23 +212,43 @@ func (w packetWork) run() (bool, error) {
 		}
 		return progress, nil
 	case workSwitch:
-		if len(m.switchPackets) == 0 {
-			return false, nil
+		// Round-robin across flow queues starting after the last one served,
+		// trying each once: a destination that cannot take one flow's packet
+		// right now (an RQ with no posted WQE, a peer's send queue at
+		// capacity) must never block delivery to unrelated flows queued
+		// behind it. Only when every currently-queued flow is stuck does this
+		// work item itself go blocked, exactly like the single-queue case did.
+		var errs error
+		for i := 0; i < len(m.switchFlowOrder); i++ {
+			idx := (m.switchNextFlow + i) % len(m.switchFlowOrder)
+			q := m.switchFlows[m.switchFlowOrder[idx]]
+			if q == nil || len(q.packets) == 0 {
+				continue
+			}
+			consumed, err := m.forwardSwitch(q.packets[0])
+			errs = errors.Join(errs, err)
+			if !consumed {
+				continue
+			}
+			q.packets[0] = switchPacket{}
+			q.packets = q.packets[1:]
+			m.switchDepth--
+			m.switchNextFlow = (idx + 1) % len(m.switchFlowOrder)
+			if len(q.packets) == 0 {
+				m.pruneEmptySwitchFlows()
+			}
+			m.stats.Queue(uint64(m.switchDepth))
+			m.resumeTransport()
+			return m.switchDepth != 0, errs
 		}
-		consumed, err := m.forwardSwitch(m.switchPackets[0])
-		if !consumed {
+		if m.switchDepth != 0 {
 			owner := m.dispatchOwner()
 			if owner.blocked == nil {
 				owner.blocked = make(map[packetWork]waitReason)
 			}
 			owner.blocked[w] = waitTransport
-			return false, err
 		}
-		m.switchPackets[0] = switchPacket{}
-		m.switchPackets = m.switchPackets[1:]
-		m.stats.Queue(uint64(len(m.switchPackets)))
-		m.resumeTransport()
-		return len(m.switchPackets) != 0, err
+		return false, errs
 	default:
 		if !m.linkUp() {
 			return false, nil

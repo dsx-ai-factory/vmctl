@@ -52,7 +52,10 @@ type Model struct {
 	tables            map[uint32]*flowTable
 	rootTable         uint32
 	fdbRoot           uint32
-	switchPackets     []switchPacket
+	switchFlows       map[flowKey]*switchFlowQueue
+	switchFlowOrder   []flowKey
+	switchNextFlow    int
+	switchDepth       int
 	notifier          device.Notifier
 	dispatching       bool
 	ready             []packetWork
