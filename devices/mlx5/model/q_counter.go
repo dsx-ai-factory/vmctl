@@ -11,9 +11,25 @@ import "encoding/binary"
 const qCounterLimit = 64
 
 // qCounterQueryOutSize is the wire size of query_q_counter_out: a status
-// header followed by zeroed RoCE/transport statistics fields. This model
-// tracks only allocation, not traffic, so every counter reads zero.
+// header followed by RoCE/transport statistics fields. Only out_of_buffer
+// (offset 0x30, struct mlx5_ifc_query_q_counter_out_bits) is live; every
+// other field is untracked RoCE/transport state and reads zero.
 const qCounterQueryOutSize = 256
+
+// qCounterOutOfBufferOffset is out_of_buffer's byte offset within
+// query_q_counter_out, a 32-bit counter per Linux v6.12 mlx5_ifc.h.
+const qCounterOutOfBufferOffset = 0x30
+
+// countOutOfBuffer records an RQ receive dropped for lack of a posted WQE or
+// completion space against the RQ's bound Q counter, if any, matching real
+// mlx5 hardware's rx_out_of_buffer semantics.
+func (m *Model) countOutOfBuffer(rq *nicObject) {
+	id := uint32(get(rq.context, "rqc", "counter_set_id")) // #nosec G115 -- counter_set_id is an 8-bit wire field.
+	if id == 0 || !m.qCounters[id] {
+		return
+	}
+	m.qCounterOutOfBuffer[id]++
+}
 
 func (m *Model) qCounterCommand(op uint16, in, out []byte) error {
 	if len(in) < 16 {
@@ -58,6 +74,7 @@ func (m *Model) qCounterCommand(op uint16, in, out []byte) error {
 			return nil
 		}
 		delete(m.qCounters, id)
+		delete(m.qCounterOutOfBuffer, id)
 		return nil
 	case opQueryQCounter:
 		if len(in) != 32 || !allZero(in[8:24]) || in[24]&0x7f != 0 || !allZero(in[25:31]) {
@@ -73,8 +90,14 @@ func (m *Model) qCounterCommand(op uint16, in, out []byte) error {
 			out[0] = 5
 			return nil
 		}
-		// Every counter field beyond the status header is already zero;
-		// clear (in[24]&0x80) is a no-op against an always-zero counter.
+		// #nosec G115 -- query_q_counter_out's out_of_buffer wire field is
+		// defined as 32 bits (mlx5_ifc.h); real hardware counters of this
+		// width wrap the same way on overflow, so truncating here matches
+		// hardware semantics rather than losing information unexpectedly.
+		binary.BigEndian.PutUint32(out[qCounterOutOfBufferOffset:qCounterOutOfBufferOffset+4], uint32(m.qCounterOutOfBuffer[id]))
+		if in[24]&0x80 != 0 {
+			delete(m.qCounterOutOfBuffer, id)
+		}
 		return nil
 	}
 	return nil

@@ -242,7 +242,7 @@ func TestSFDisableDiscardsPacketsBeforeReuse(t *testing.T) {
 	mustCommand(t, m, 0x105, command)
 	mustCommand(t, child, 0x105, make([]byte, 16))
 	mustCommand(t, m, 0x104, command)
-	if len(link.rx) != 0 || len(m.switchPackets) != 0 {
+	if len(link.rx) != 0 || len(m.pendingSwitchPackets()) != 0 {
 		t.Fatal("reused SF retained packets from a previous driver")
 	}
 }

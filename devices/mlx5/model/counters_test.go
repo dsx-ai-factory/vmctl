@@ -87,12 +87,12 @@ func TestFirmwareCountersTrackPacketsWithoutProfiling(t *testing.T) {
 		t.Fatalf("transmitted %d packets", len(link.tx))
 	}
 	for _, frame := range frames {
-		if err := m.receive(m.objects[resourceKey{0x908, 1}], frame, 0); err != nil {
+		if _, err := m.receive(m.objects[resourceKey{0x908, 1}], frame, 0); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// No receive buffer remains. This packet must not count as received.
-	if err := m.receive(m.objects[resourceKey{0x908, 1}], frames[0], 0); err != nil {
+	if _, err := m.receive(m.objects[resourceKey{0x908, 1}], frames[0], 0); err != nil {
 		t.Fatal(err)
 	}
 	out := firmware(t, m, 0x770, make([]byte, 32), 528)

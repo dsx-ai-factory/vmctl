@@ -297,7 +297,7 @@ func TestReceiveScattersAcrossFlaggedBuffers(t *testing.T) {
 				binary.BigEndian.PutUint64(ds[8:], uint64(address))
 			}
 			binary.BigEndian.PutUint32(mem.data[0x30018:], 1)
-			if err := m.receive(rq, frame, 0xffffff); err != nil {
+			if _, err := m.receive(rq, frame, 0xffffff); err != nil {
 				t.Fatal(err)
 			}
 			offset := 0

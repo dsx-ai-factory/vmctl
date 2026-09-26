@@ -19,7 +19,27 @@ type flowTable struct {
 type flowGroup struct {
 	start, end uint32
 	mask       []byte
+	// words holds the byte offset of every 8-byte span of mask that is not
+	// all zero, computed once when the group is created. A rule typically
+	// matches a handful of header fields out of the 512-byte match_criteria,
+	// so this lets the per-packet lookup visit only the spans that can ever
+	// affect the result instead of scanning the whole mask on every match.
+	words []int
 }
+
+// significantWords returns the byte offset of every 8-byte span of mask that
+// is not all zero. mask is always 512 bytes (match_criteria's fixed wire
+// width), so this never leaves a partial trailing span unexamined.
+func significantWords(mask []byte) []int {
+	var words []int
+	for i := 0; i+8 <= len(mask); i += 8 {
+		if binary.BigEndian.Uint64(mask[i:i+8]) != 0 {
+			words = append(words, i)
+		}
+	}
+	return words
+}
+
 type flowEntry struct {
 	group       uint32
 	value       []byte
@@ -155,7 +175,8 @@ func (m *Model) flowCommand(op uint16, in, out []byte) error {
 		}
 		for group := uint32(1); group <= 64; group++ {
 			if ft.groups[group] == nil {
-				ft.groups[group] = &flowGroup{start, end, bytes.Clone(mask)}
+				cloned := bytes.Clone(mask)
+				ft.groups[group] = &flowGroup{start, end, cloned, significantWords(cloned)}
 				binary.BigEndian.PutUint32(out[8:12], group)
 				return nil
 			}
@@ -340,6 +361,24 @@ func packetMatch(frame []byte) [512]byte {
 	return match
 }
 
+// matchesFlow compares match against a rule's mask and value 8 bytes at a
+// time, visiting only the group's precomputed significant words. A
+// zero-masked byte can never affect the result, so visiting only spans where
+// the mask is nonzero changes no matching semantics; it only avoids work
+// across the mostly-unmasked bytes a real rule leaves as "don't care" in the
+// 512-byte match_criteria/match_value structs.
+func matchesFlow(match *[512]byte, words []int, mask, value []byte) bool {
+	for _, i := range words {
+		maskWord := binary.BigEndian.Uint64(mask[i : i+8])
+		matchWord := binary.BigEndian.Uint64(match[i : i+8])
+		valueWord := binary.BigEndian.Uint64(value[i : i+8])
+		if matchWord&maskWord != valueWord&maskWord {
+			return false
+		}
+	}
+	return true
+}
+
 func (m *Model) lookupFlow(table uint32, match [512]byte) *flowEntry {
 	for range 64 {
 		ft := m.tables[table]
@@ -349,15 +388,8 @@ func (m *Model) lookupFlow(table uint32, match [512]byte) *flowEntry {
 		var hit *flowEntry
 		for _, index := range ft.indices {
 			entry := ft.entries[index]
-			mask := ft.groups[entry.group].mask
-			matches := true
-			for i, v := range mask {
-				if match[i]&v != entry.value[i]&v {
-					matches = false
-					break
-				}
-			}
-			if matches {
+			group := ft.groups[entry.group]
+			if matchesFlow(&match, group.words, group.mask, entry.value) {
 				hit = entry
 				break
 			}
