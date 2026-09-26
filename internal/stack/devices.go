@@ -25,6 +25,12 @@ type DeviceConfig struct {
 	// vmctl's own generic default (domain.SharedMemorySegmentSize); devices
 	// never see or choose this, only the stack author does.
 	SharedMemoryBytes int `yaml:"shared_memory_bytes,omitempty"`
+	// DisableSharedMemory turns off the shared-memory data path entirely for
+	// this device's peer transport, falling back to the unix socket alone.
+	// Same-host peers negotiate shared memory transparently and already
+	// fall back to the socket on any failure; this is for deployments that
+	// want that never attempted at all, not a correctness switch.
+	DisableSharedMemory bool `yaml:"disable_shared_memory,omitempty"`
 }
 
 // minSharedMemoryBytes and maxSharedMemoryBytes bound a stack-declared
@@ -59,6 +65,9 @@ func (c Config) validateDevices() error {
 		}
 		if bytes := configured.SharedMemoryBytes; bytes != 0 && (bytes < minSharedMemoryBytes || bytes > maxSharedMemoryBytes || bytes%4096 != 0) {
 			return fmt.Errorf("device %q shared_memory_bytes must be a multiple of 4096 from %d to %d", name, minSharedMemoryBytes, maxSharedMemoryBytes)
+		}
+		if configured.DisableSharedMemory && configured.SharedMemoryBytes != 0 {
+			return fmt.Errorf("device %q cannot set both disable_shared_memory and shared_memory_bytes", name)
 		}
 		if configured.Image != "" {
 			if _, err := ociregistry.ParseReference(configured.Image, false); err != nil {

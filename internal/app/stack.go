@@ -655,9 +655,9 @@ func (s stackApplication) prepareDevices(ctx context.Context, config vmstack.Con
 			var d domain.VirtualDevice
 			var err error
 			if declaration.Image != "" {
-				d, err = s.config.Devices.PrepareImage(ctx, config.Name, resource.Name, declaration.Image, declaration.SharedMemoryBytes)
+				d, err = s.config.Devices.PrepareImage(ctx, config.Name, resource.Name, declaration.Image, declaration.SharedMemoryBytes, declaration.DisableSharedMemory)
 			} else {
-				d, err = s.config.Devices.Ensure(ctx, config.Name, resource.Name, declaration.Build, declaration.SharedMemoryBytes)
+				d, err = s.config.Devices.Ensure(ctx, config.Name, resource.Name, declaration.Build, declaration.SharedMemoryBytes, declaration.DisableSharedMemory)
 			}
 			if err != nil {
 				return nil, err

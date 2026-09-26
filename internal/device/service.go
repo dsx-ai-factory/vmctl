@@ -52,7 +52,8 @@ func (s Service) Resolve(ctx context.Context, name string) (domain.VirtualDevice
 // immutable for that declaration's lifetime; stack down removes its identity.
 // sharedMemoryBytes is the stack's declared shared-memory size for this
 // device, or 0 to use vmctl's own default (domain.SharedMemorySegmentSize).
-func (s Service) Ensure(ctx context.Context, stack, name, source string, sharedMemoryBytes int) (_ domain.VirtualDevice, returnErr error) {
+// disableSharedMemory turns the data path off entirely for this device.
+func (s Service) Ensure(ctx context.Context, stack, name, source string, sharedMemoryBytes int, disableSharedMemory bool) (_ domain.VirtualDevice, returnErr error) {
 	release, err := s.Store.ClaimStackOperation(ctx, stack)
 	if err != nil {
 		return domain.VirtualDevice{}, err
@@ -74,7 +75,7 @@ func (s Service) Ensure(ctx context.Context, stack, name, source string, sharedM
 		if existing.Phase != "ready" {
 			return empty, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device deletion is in progress", Fields: []diagnostic.Field{{Label: "device ID", Value: existing.ID}}, Hint: "retry 'vm stack down' to finish device cleanup"}
 		}
-		if existing.Image != "" || existing.Build != source || existing.SharedMemoryBytes != sharedMemoryBytes || !reflect.DeepEqual(existing.Descriptor, descriptor) {
+		if existing.Image != "" || existing.Build != source || existing.SharedMemoryBytes != sharedMemoryBytes || existing.SharedMemoryDisabled != disableSharedMemory || !reflect.DeepEqual(existing.Descriptor, descriptor) {
 			return empty, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device declaration changed", Hint: "run 'vm stack down' before rebuilding the device"}
 		}
 		return existing, s.checkFilesystem(existing)
@@ -90,7 +91,7 @@ func (s Service) Ensure(ctx context.Context, stack, name, source string, sharedM
 	if err := os.MkdirAll(directory, 0700); err != nil {
 		return empty, unavailable("device artifact directory cannot be created", err)
 	}
-	d := domain.VirtualDevice{ID: id, Name: stack + "/" + name, Stack: stack, Build: source, Library: filepath.Join(directory, "device.so"), Descriptor: descriptor, SharedMemoryBytes: sharedMemoryBytes}
+	d := domain.VirtualDevice{ID: id, Name: stack + "/" + name, Stack: stack, Build: source, Library: filepath.Join(directory, "device.so"), Descriptor: descriptor, SharedMemoryBytes: sharedMemoryBytes, SharedMemoryDisabled: disableSharedMemory}
 	if s.Build == nil {
 		return empty, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "native device compiler is unavailable"}
 	}
@@ -121,11 +122,14 @@ func preparePorts(d *domain.VirtualDevice, directory string) error {
 		}
 		configs[i] = config
 	}
-	size := d.ResolvedSharedMemoryBytes()
 	if len(configs) == 2 {
-		shm, err := createSharedMemory(sharedMemoryPath(directory), size)
-		if err != nil {
-			return err
+		var shm *transport.SharedMemoryConfig
+		if !d.SharedMemoryDisabled {
+			var err error
+			shm, err = createSharedMemory(sharedMemoryPath(directory), d.ResolvedSharedMemoryBytes())
+			if err != nil {
+				return err
+			}
 		}
 		for i := range configs {
 			other := configs[1-i]
@@ -135,13 +139,14 @@ func preparePorts(d *domain.VirtualDevice, directory string) error {
 			configs[i].SharedMemory = shm
 		}
 	}
-	if len(configs) == 3 {
+	if len(configs) == 3 && !d.SharedMemoryDisabled {
 		// Three-port pairing is never persisted - HydrateLocalPeers recomputes
 		// it fresh from identities on every load - so its shared-memory
 		// segments must exist wherever that recomputed path points, not
 		// under this device's own (store-directory-relative) artifact
 		// directory. Create all three pairs' segments now so they are ready
 		// the first time HydrateLocalPeers offers them.
+		size := d.ResolvedSharedMemoryBytes()
 		for i := range configs {
 			for j := i + 1; j < len(configs); j++ {
 				path := domain.SharedMemoryPairPath(d.ID, configs[i].BindingID, configs[j].BindingID)

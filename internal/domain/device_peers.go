@@ -81,7 +81,9 @@ func (d *VirtualDevice) HydrateLocalPeers() error {
 			// listener role is unrelated to the model's client/server port roles.
 			digest := sha256.Sum256([]byte(d.ID + "\x00" + first + "\x00" + second))
 			c.Network, c.Address = "unix", fmt.Sprintf("@vmctl-device-%x", digest)
-			c.SharedMemory = &transport.SharedMemoryConfig{Path: SharedMemoryPairPath(d.ID, c.BindingID, c.PeerID), Size: d.ResolvedSharedMemoryBytes()}
+			if !d.SharedMemoryDisabled {
+				c.SharedMemory = &transport.SharedMemoryConfig{Path: SharedMemoryPairPath(d.ID, c.BindingID, c.PeerID), Size: d.ResolvedSharedMemoryBytes()}
+			}
 			p.Peers = append(p.Peers, transport.PeerConfig{Port: other.Name, Transport: c})
 			p.PeerIDs = append(p.PeerIDs, other.BindingID)
 		}

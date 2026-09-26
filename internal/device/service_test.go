@@ -7,6 +7,8 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -35,7 +37,7 @@ func testService(t *testing.T) (Service, domain.VirtualDevice) {
 	s := Service{Store: store, Build: func(_ context.Context, _ string, path string) error {
 		return os.WriteFile(path, []byte("test-artifact"), 0600)
 	}}
-	d, err := s.Ensure(t.Context(), "lab", "simple0", source, 0)
+	d, err := s.Ensure(t.Context(), "lab", "simple0", source, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +307,7 @@ func TestEnsureUsesDeclaredSharedMemorySize(t *testing.T) {
 		return os.WriteFile(path, []byte("test-artifact"), 0600)
 	}}
 	const declared = 8192
-	d, err := s.Ensure(t.Context(), "lab", "simple0", source, declared)
+	d, err := s.Ensure(t.Context(), "lab", "simple0", source, declared, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,8 +322,37 @@ func TestEnsureUsesDeclaredSharedMemorySize(t *testing.T) {
 	if info.Size() != declared {
 		t.Fatalf("backing file size = %d, want %d", info.Size(), declared)
 	}
-	if _, err := s.Ensure(t.Context(), "lab", "simple0", source, declared*2); err == nil || err.Error() != "device declaration changed\n  hint: run 'vm stack down' before rebuilding the device" {
+	if _, err := s.Ensure(t.Context(), "lab", "simple0", source, declared*2, false); err == nil || err.Error() != "device declaration changed\n  hint: run 'vm stack down' before rebuilding the device" {
 		t.Fatalf("changed shared memory size was not rejected as a declaration change: %v", err)
+	}
+}
+
+func TestEnsureDisablesSharedMemoryEntirely(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	source := t.TempDir()
+	if err := os.WriteFile(filepath.Join(source, "device.json"), []byte(`{"abi":2,"name":"simple","ports":{"left":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":2176,"revision":255},"bars":[4096]},"right":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":2176,"revision":255},"bars":[4096]}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := Service{Store: store, Build: func(_ context.Context, _ string, path string) error {
+		return os.WriteFile(path, []byte("test-artifact"), 0600)
+	}}
+	d, err := s.Ensure(t.Context(), "lab", "simple0", source, 0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left := policyFor(t, d, "left"); left.SharedMemory != nil {
+		t.Fatalf("shared memory offered despite disable_shared_memory: %+v", left.SharedMemory)
+	}
+	if _, err := os.Stat(sharedMemoryPath(filepath.Join(store.Dir(), "devices", d.ID))); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("backing file created despite disable_shared_memory: %v", err)
+	}
+	if _, err := s.Ensure(t.Context(), "lab", "simple0", source, 0, false); err == nil {
+		t.Fatal("re-enabling shared memory on an existing device was not rejected as a declaration change")
 	}
 }
 

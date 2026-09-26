@@ -20,7 +20,7 @@ func (s *Store) ListDevices(ctx context.Context) ([]domain.VirtualDevice, error)
 }
 
 func listDevices(ctx context.Context, r sqlRunner) ([]domain.VirtualDevice, error) {
-	rows, err := r.QueryContext(ctx, `SELECT id, name, stack, build, library, descriptor, phase, image, image_digest, lifecycle_epoch, shared_memory_bytes FROM virtual_devices ORDER BY name`)
+	rows, err := r.QueryContext(ctx, `SELECT id, name, stack, build, library, descriptor, phase, image, image_digest, lifecycle_epoch, shared_memory_bytes, shared_memory_disabled FROM virtual_devices ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -28,7 +28,7 @@ func listDevices(ctx context.Context, r sqlRunner) ([]domain.VirtualDevice, erro
 	for rows.Next() {
 		var d domain.VirtualDevice
 		var descriptor string
-		if err := rows.Scan(&d.ID, &d.Name, &d.Stack, &d.Build, &d.Library, &descriptor, &d.Phase, &d.Image, &d.ImageDigest, &d.LifecycleEpoch, &d.SharedMemoryBytes); err != nil {
+		if err := rows.Scan(&d.ID, &d.Name, &d.Stack, &d.Build, &d.Library, &descriptor, &d.Phase, &d.Image, &d.ImageDigest, &d.LifecycleEpoch, &d.SharedMemoryBytes, &d.SharedMemoryDisabled); err != nil {
 			return nil, closeRows(err, rows)
 		}
 		if err := json.Unmarshal([]byte(descriptor), &d.Descriptor); err != nil {
@@ -87,7 +87,7 @@ func (s *Store) AddDevice(ctx context.Context, d domain.VirtualDevice) error {
 		if err != nil {
 			return err
 		}
-		if _, err := r.ExecContext(ctx, `INSERT INTO virtual_devices(id,name,stack,build,library,descriptor,image,image_digest,shared_memory_bytes) VALUES(?,?,?,?,?,?,?,?,?)`, d.ID, d.Name, d.Stack, d.Build, d.Library, string(descriptor), d.Image, d.ImageDigest, d.SharedMemoryBytes); err != nil {
+		if _, err := r.ExecContext(ctx, `INSERT INTO virtual_devices(id,name,stack,build,library,descriptor,image,image_digest,shared_memory_bytes,shared_memory_disabled) VALUES(?,?,?,?,?,?,?,?,?,?)`, d.ID, d.Name, d.Stack, d.Build, d.Library, string(descriptor), d.Image, d.ImageDigest, d.SharedMemoryBytes, d.SharedMemoryDisabled); err != nil {
 			return err
 		}
 		for _, p := range d.Ports {
@@ -202,18 +202,20 @@ func syncMachineDevices(ctx context.Context, r sqlRunner, machine domain.Machine
 }
 
 func hydrateMachineDevices(ctx context.Context, r sqlRunner, machine *domain.Machine) error {
-	rows, err := r.QueryContext(ctx, `SELECT b.name,b.device_id,d.name,b.port,d.library,d.descriptor,p.policy,b.lifecycle,b.pci_address,d.shared_memory_bytes
+	rows, err := r.QueryContext(ctx, `SELECT b.name,b.device_id,d.name,b.port,d.library,d.descriptor,p.policy,b.lifecycle,b.pci_address,d.shared_memory_bytes,d.shared_memory_disabled
 FROM machine_device_bindings b JOIN virtual_devices d ON d.id=b.device_id
 JOIN virtual_device_ports p ON p.device_id=b.device_id AND p.port=b.port WHERE b.machine_id=? ORDER BY b.name`, machine.ID)
 	if err != nil {
 		return err
 	}
 	sharedMemoryBytes := make(map[string]int)
+	sharedMemoryDisabled := make(map[string]bool)
 	for rows.Next() {
 		var a domain.DeviceAttachment
 		var descriptor, policy, grants string
 		var deviceSharedMemoryBytes int
-		if err := rows.Scan(&a.Name, &a.DeviceID, &a.Source, &a.Port, &a.Library, &descriptor, &policy, &grants, &a.PCIAddress, &deviceSharedMemoryBytes); err != nil {
+		var deviceSharedMemoryDisabled bool
+		if err := rows.Scan(&a.Name, &a.DeviceID, &a.Source, &a.Port, &a.Library, &descriptor, &policy, &grants, &a.PCIAddress, &deviceSharedMemoryBytes, &deviceSharedMemoryDisabled); err != nil {
 			return closeRows(err, rows)
 		}
 		if err := json.Unmarshal([]byte(descriptor), &a.Descriptor); err != nil {
@@ -226,6 +228,7 @@ JOIN virtual_device_ports p ON p.device_id=b.device_id AND p.port=b.port WHERE b
 			return closeRows(stateDecodeError(err), rows)
 		}
 		sharedMemoryBytes[a.DeviceID] = deviceSharedMemoryBytes
+		sharedMemoryDisabled[a.DeviceID] = deviceSharedMemoryDisabled
 		machine.Devices = append(machine.Devices, a)
 	}
 	// Close the binding query before loading membership on this connection.
@@ -244,7 +247,7 @@ JOIN virtual_device_ports p ON p.device_id=b.device_id AND p.port=b.port WHERE b
 			if err != nil {
 				return err
 			}
-			d = domain.VirtualDevice{ID: a.DeviceID, Descriptor: a.Descriptor, Ports: ports, SharedMemoryBytes: sharedMemoryBytes[a.DeviceID]}
+			d = domain.VirtualDevice{ID: a.DeviceID, Descriptor: a.Descriptor, Ports: ports, SharedMemoryBytes: sharedMemoryBytes[a.DeviceID], SharedMemoryDisabled: sharedMemoryDisabled[a.DeviceID]}
 			if err := d.HydrateLocalPeers(); err != nil {
 				return err
 			}

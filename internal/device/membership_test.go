@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -28,7 +29,7 @@ func threePortDevice(t *testing.T) (Service, domain.VirtualDevice) {
 	if err := os.WriteFile(filepath.Join(source, "device.json"), []byte(`{"abi":2,"name":"triple","ports":{"host":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":2176,"revision":255},"bars":[4096]},"dpu":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":2176,"revision":255},"bars":[4096]},"server":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":2176,"revision":255},"bars":[4096]}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	d, err := s.Ensure(t.Context(), "lab", "triple", source, 0)
+	d, err := s.Ensure(t.Context(), "lab", "triple", source, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,6 +40,33 @@ func TestThreePortProvisioning(t *testing.T) {
 	_, d := threePortDevice(t)
 	if len(d.Ports) != 3 {
 		t.Fatalf("ports=%d; want 3", len(d.Ports))
+	}
+}
+
+func TestThreePortDisablesSharedMemoryEntirely(t *testing.T) {
+	s, _ := testService(t)
+	source := t.TempDir()
+	if err := os.WriteFile(filepath.Join(source, "device.json"), []byte(`{"abi":2,"name":"triple","ports":{"host":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":2176,"revision":255},"bars":[4096]},"dpu":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":2176,"revision":255},"bars":[4096]},"server":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":2176,"revision":255},"bars":[4096]}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	d, err := s.Ensure(t.Context(), "lab", "triple", source, 0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range d.Ports {
+		for _, peer := range p.Peers {
+			if peer.Transport.SharedMemory != nil {
+				t.Fatalf("port %s peer %s offered shared memory despite disable_shared_memory: %+v", p.Name, peer.Port, peer.Transport.SharedMemory)
+			}
+		}
+	}
+	for i := range d.Ports {
+		for j := i + 1; j < len(d.Ports); j++ {
+			path := domain.SharedMemoryPairPath(d.ID, d.Ports[i].BindingID, d.Ports[j].BindingID)
+			if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("shared memory segment created for %s<->%s despite disable_shared_memory: %v", d.Ports[i].Name, d.Ports[j].Name, err)
+			}
+		}
 	}
 }
 

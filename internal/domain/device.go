@@ -37,17 +37,19 @@ type VirtualDevice struct {
 	Library        string           `json:"library"`
 	Descriptor     DeviceDescriptor `json:"descriptor"`
 	Ports          []DevicePort     `json:"ports"`
-	// SharedMemoryBytes is a stack-attachment choice, not part of the
-	// device package's own declaration: unlike Descriptor, it is not
-	// checked for equality against an existing device and it is not part
-	// of a pulled image's metadata. Zero means vmctl's own default
+	// SharedMemoryBytes and SharedMemoryDisabled are stack-attachment
+	// choices, not part of the device package's own declaration: unlike
+	// Descriptor, neither is checked for equality against an existing
+	// image's metadata. Zero SharedMemoryBytes means vmctl's own default
 	// (SharedMemorySegmentSize).
-	SharedMemoryBytes int `json:"shared_memory_bytes,omitempty"`
+	SharedMemoryBytes    int  `json:"shared_memory_bytes,omitempty"`
+	SharedMemoryDisabled bool `json:"shared_memory_disabled,omitempty"`
 }
 
 // ResolvedSharedMemoryBytes is the size preparePorts and HydrateLocalPeers
 // both use: the stack's own declared override, or vmctl's generic default
-// when the stack did not choose one.
+// when the stack did not choose one. It is meaningless when
+// SharedMemoryDisabled is set - callers must check that first.
 func (d VirtualDevice) ResolvedSharedMemoryBytes() int {
 	if d.SharedMemoryBytes != 0 {
 		return d.SharedMemoryBytes

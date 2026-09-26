@@ -187,6 +187,8 @@ func TestDeviceSharedMemoryBytesValidation(t *testing.T) {
 		{"not a multiple of 4096", "shared_memory_bytes: 5000", "shared_memory_bytes must be a multiple of 4096"},
 		{"below minimum", "shared_memory_bytes: 4095", "shared_memory_bytes must be a multiple of 4096"},
 		{"above maximum", fmt.Sprintf("shared_memory_bytes: %d", (64<<20)+4096), "shared_memory_bytes must be a multiple of 4096"},
+		{"disabled alone", "disable_shared_memory: true", ""},
+		{"disabled with a size", "disable_shared_memory: true\n    shared_memory_bytes: 8192", "cannot set both disable_shared_memory and shared_memory_bytes"},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {

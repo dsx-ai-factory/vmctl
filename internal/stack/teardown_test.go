@@ -36,7 +36,7 @@ func newDeviceTeardownFixture(t *testing.T) *deviceTeardownFixture {
 		t.Fatal(err)
 	}
 	f.compose()
-	d, err := f.devices.Ensure(t.Context(), "lab", "device", f.source, 0)
+	d, err := f.devices.Ensure(t.Context(), "lab", "device", f.source, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestDeviceTeardownRetainsStackAndResumesWithoutManifest(t *testing.T) {
 	if err != nil || !deployment.Registered || deployment.Teardown == nil {
 		t.Fatalf("lost stack cleanup intent: %+v, %v", deployment, err)
 	}
-	if _, err := f.devices.Ensure(t.Context(), "lab", "another", f.source, 0); err == nil {
+	if _, err := f.devices.Ensure(t.Context(), "lab", "another", f.source, 0, false); err == nil {
 		t.Fatal("built a new child during teardown")
 	}
 	if err := os.RemoveAll(f.source); err != nil {
@@ -151,7 +151,7 @@ func TestStaleTeardownWorkerDoesNotDeleteNewStack(t *testing.T) {
 	if _, err := f.stacks.DownRegistered(t.Context(), "lab", DownOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	replacement, err := f.devices.Ensure(t.Context(), "lab", "device", f.source, 0)
+	replacement, err := f.devices.Ensure(t.Context(), "lab", "device", f.source, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}

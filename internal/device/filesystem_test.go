@@ -39,11 +39,11 @@ func TestFilesystemFollowsLogicalIdentityAndExplicitRemoval(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(source, "device.json"), data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	first, err := s.Ensure(t.Context(), "lab", "persistent", source, 0)
+	first, err := s.Ensure(t.Context(), "lab", "persistent", source, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := s.Ensure(t.Context(), "lab", "other", source, 0)
+	second, err := s.Ensure(t.Context(), "lab", "other", source, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestFilesystemFollowsLogicalIdentityAndExplicitRemoval(t *testing.T) {
 	if _, err := s.Store.Remove(t.Context(), machine.ID); err != nil {
 		t.Fatal(err)
 	}
-	again, err := s.Ensure(t.Context(), "lab", "persistent", source, 0)
+	again, err := s.Ensure(t.Context(), "lab", "persistent", source, 0, false)
 	if err != nil || again.ID != first.ID {
 		t.Fatalf("identity changed: %v", err)
 	}
@@ -95,18 +95,18 @@ func TestFilesystemFollowsLogicalIdentityAndExplicitRemoval(t *testing.T) {
 	if err := os.RemoveAll(deviceDirectory(t, s, second)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Ensure(t.Context(), "lab", "other", source, 0); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := s.Ensure(t.Context(), "lab", "other", source, 0, false); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("missing established storage reset: %v", err)
 	}
 }
 
 func TestFilesystemIsIndependentOfSharedImagePackage(t *testing.T) {
 	s, ref, stop := imageService(t, true)
-	first, err := s.EnsureImage(t.Context(), "one", "device", ref.Name(), 0)
+	first, err := s.EnsureImage(t.Context(), "one", "device", ref.Name(), 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := s.EnsureImage(t.Context(), "two", "device", ref.Name(), 0)
+	second, err := s.EnsureImage(t.Context(), "two", "device", ref.Name(), 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestFilesystemIsIndependentOfSharedImagePackage(t *testing.T) {
 	}
 	stop()
 	s.Packages.Registry = nil
-	if _, err := s.EnsureImage(t.Context(), "one", "device", ref.Name(), 0); err != nil {
+	if _, err := s.EnsureImage(t.Context(), "one", "device", ref.Name(), 0, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Remove(t.Context(), first.ID); err != nil {

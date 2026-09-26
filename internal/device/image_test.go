@@ -63,7 +63,7 @@ func imageService(t *testing.T, filesystem ...bool) (Service, name.Reference, fu
 func TestEnsureImagePullsAndReusesOfflineWithoutToolchain(t *testing.T) {
 	s, ref, stop := imageService(t)
 	t.Setenv("PATH", t.TempDir())
-	d, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name(), 0)
+	d, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name(), 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,12 +72,12 @@ func TestEnsureImagePullsAndReusesOfflineWithoutToolchain(t *testing.T) {
 	}
 	stop()
 	s.Packages.Registry = nil
-	again, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name(), 0)
+	again, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name(), 0, false)
 	if err != nil || !reflect.DeepEqual(d, again) {
 		t.Fatalf("offline identity changed: %v", err)
 	}
 	// A different stack can consume the saved reference offline as well.
-	other, err := s.EnsureImage(t.Context(), "other", "simple0", ref.Name(), 0)
+	other, err := s.EnsureImage(t.Context(), "other", "simple0", ref.Name(), 0, false)
 	if err != nil || other.ID == d.ID || other.Library != d.Library {
 		t.Fatalf("shared package: %v", err)
 	}
@@ -87,14 +87,14 @@ func TestEnsureImagePullsAndReusesOfflineWithoutToolchain(t *testing.T) {
 	if _, err := os.Stat(other.Library); err != nil {
 		t.Fatal("teardown removed the shared library:", err)
 	}
-	if _, err := s.EnsureImage(t.Context(), "other", "simple0", ref.Name(), 0); err != nil {
+	if _, err := s.EnsureImage(t.Context(), "other", "simple0", ref.Name(), 0, false); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestEnsureImagePinsTagAcrossRefreshAndCacheLoss(t *testing.T) {
 	s, ref, _ := imageService(t)
-	original, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name(), 0)
+	original, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name(), 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,21 +122,21 @@ func TestEnsureImagePinsTagAcrossRefreshAndCacheLoss(t *testing.T) {
 		}
 	})
 	s.Store, s.Packages.Store = store, store
-	again, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name(), 0)
+	again, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name(), 0, false)
 	if err != nil || !reflect.DeepEqual(again, original) {
 		t.Fatalf("tag refresh changed existing identity: %v", err)
 	}
 	if err := os.RemoveAll(filepath.Dir(original.Library)); err != nil {
 		t.Fatal(err)
 	}
-	again, err = s.EnsureImage(t.Context(), "lab", "simple0", ref.Name(), 0)
+	again, err = s.EnsureImage(t.Context(), "lab", "simple0", ref.Name(), 0, false)
 	if err != nil || !reflect.DeepEqual(again, original) {
 		t.Fatalf("cache recovery did not pull pinned digest: %v", err)
 	}
 	if err := s.Remove(t.Context(), original.ID); err != nil {
 		t.Fatal(err)
 	}
-	replacement, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name(), 0)
+	replacement, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name(), 0, false)
 	if err != nil || replacement.ID == original.ID || replacement.ImageDigest != updated.Digest {
 		t.Fatalf("recreated device did not use refreshed tag: %v", err)
 	}
@@ -144,18 +144,18 @@ func TestEnsureImagePinsTagAcrossRefreshAndCacheLoss(t *testing.T) {
 
 func TestEnsureImageRejectsDeclarationChangesAndCorruption(t *testing.T) {
 	s, ref, _ := imageService(t)
-	d, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name(), 0)
+	d, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name(), 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := "device declaration changed\n  hint: run 'vm stack down' before rebuilding the device"
-	if _, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Context().Tag("different").Name(), 0); err == nil || err.Error() != want {
+	if _, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Context().Tag("different").Name(), 0, false); err == nil || err.Error() != want {
 		t.Fatalf("changed reference: %v", err)
 	}
 	if err := os.WriteFile(d.Library, []byte("corrupt"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name(), 0); err == nil {
+	if _, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name(), 0, false); err == nil {
 		t.Fatal("corrupt package was accepted")
 	}
 	content, err := os.ReadFile(d.Library)
@@ -166,7 +166,7 @@ func TestEnsureImageRejectsDeclarationChangesAndCorruption(t *testing.T) {
 
 func TestEnsureImageCannotReplaceBuildDeclaration(t *testing.T) {
 	s, d := testService(t)
-	_, err := s.EnsureImage(t.Context(), "lab", "simple0", "nvcr.io/acme/simple:1.0.0", 0)
+	_, err := s.EnsureImage(t.Context(), "lab", "simple0", "nvcr.io/acme/simple:1.0.0", 0, false)
 	want := "device declaration changed\n  hint: run 'vm stack down' before rebuilding the device"
 	if err == nil || err.Error() != want {
 		t.Fatalf("build replaced with image: %v", err)
@@ -182,7 +182,7 @@ func TestEnsureImageHonorsTeardownFenceBeforePull(t *testing.T) {
 	if err := s.Store.BeginStackTeardown(t.Context(), domain.StackTeardown{Stack: "lab"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name(), 0); err == nil || !strings.Contains(err.Error(), "stack teardown is in progress") {
+	if _, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name(), 0, false); err == nil || !strings.Contains(err.Error(), "stack teardown is in progress") {
 		t.Fatalf("teardown fence: %v", err)
 	}
 	entries, err := s.Packages.List(t.Context())
@@ -204,7 +204,7 @@ func TestEnsureImageAcceptsExplicitDigestFromCache(t *testing.T) {
 	digestRef := ref.Context().Digest(entry.Digest)
 	stop()
 	s.Packages.Registry = nil
-	d, err := s.EnsureImage(t.Context(), "lab", "simple0", digestRef.Name(), 0)
+	d, err := s.EnsureImage(t.Context(), "lab", "simple0", digestRef.Name(), 0, false)
 	if err != nil || d.Image != digestRef.Name() || d.ImageDigest != entry.Digest {
 		t.Fatalf("cached explicit digest: %v", err)
 	}
@@ -240,7 +240,7 @@ func TestEnsureImageDiagnostics(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if _, err := s.EnsureImage(t.Context(), "lab", "simple0", reference, 0); err == nil || err.Error() != want {
+			if _, err := s.EnsureImage(t.Context(), "lab", "simple0", reference, 0, false); err == nil || err.Error() != want {
 				t.Fatalf("error=%v; want %s", err, want)
 			}
 		})
@@ -249,7 +249,7 @@ func TestEnsureImageDiagnostics(t *testing.T) {
 
 func TestPrepareImageStagesTagChangeWithoutChangingIdentity(t *testing.T) {
 	s, ref, _ := imageService(t, true)
-	original, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name(), 0)
+	original, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name(), 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +271,7 @@ func TestPrepareImageStagesTagChangeWithoutChangingIdentity(t *testing.T) {
 	if _, err := s.Packages.Registry.Push(t.Context(), replacement, []deviceartifact.Bundle{b}, false); err != nil {
 		t.Fatal(err)
 	}
-	candidate, err := s.PrepareImage(t.Context(), "lab", "simple0", replacement.Name(), 0)
+	candidate, err := s.PrepareImage(t.Context(), "lab", "simple0", replacement.Name(), 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,7 +290,7 @@ func TestPrepareImageStagesTagChangeWithoutChangingIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Packages.Registry = nil
-	again, err := s.PrepareImage(t.Context(), "lab", "simple0", replacement.Name(), 0)
+	again, err := s.PrepareImage(t.Context(), "lab", "simple0", replacement.Name(), 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +313,7 @@ func TestPrepareImageRejectsIncompatibleDescriptorBeforeMutation(t *testing.T) {
 	for _, change := range []string{"ports", "filesystem", "pci"} {
 		t.Run(change, func(t *testing.T) {
 			s, ref, _ := imageService(t)
-			original, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name(), 0)
+			original, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name(), 0, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -339,7 +339,7 @@ func TestPrepareImageRejectsIncompatibleDescriptorBeforeMutation(t *testing.T) {
 			if _, err := s.Packages.Registry.Push(t.Context(), replacement, []deviceartifact.Bundle{b}, false); err != nil {
 				t.Fatal(err)
 			}
-			_, err = s.PrepareImage(t.Context(), "lab", "simple0", replacement.Name(), 0)
+			_, err = s.PrepareImage(t.Context(), "lab", "simple0", replacement.Name(), 0, false)
 			want := "device image is incompatible with its saved identity\n  device: lab/simple0\n  hint: use an image with the same device descriptor or run 'vm stack down' before recreating the device"
 			if err == nil || err.Error() != want {
 				t.Fatalf("error=%v; want %s", err, want)
@@ -357,7 +357,7 @@ func TestPrepareImageRejectsIncompatibleDescriptorBeforeMutation(t *testing.T) {
 
 func TestPrepareImageRejectsUnsupportedAttachedGuest(t *testing.T) {
 	s, ref, _ := imageService(t)
-	original, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name(), 0)
+	original, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name(), 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +380,7 @@ func TestPrepareImageRejectsUnsupportedAttachedGuest(t *testing.T) {
 	if _, err := s.Packages.Registry.Push(t.Context(), replacement, []deviceartifact.Bundle{b}, false); err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.PrepareImage(t.Context(), "lab", "simple0", replacement.Name(), 0)
+	_, err = s.PrepareImage(t.Context(), "lab", "simple0", replacement.Name(), 0, false)
 	want := "device package is incompatible with this guest\n  guest architecture: x86_64\n  guest machine: q35\n  supported architectures: aarch64\n  supported machines: virt"
 	if err == nil || err.Error() != want {
 		t.Fatalf("error=%v want %s", err, want)
@@ -408,7 +408,7 @@ func TestPrepareImageDoesNotCheckGuestArchitectureForChipAttachments(t *testing.
 	if _, err := s.Packages.Registry.Push(t.Context(), ref, []deviceartifact.Bundle{bundle}, true); err != nil {
 		t.Fatal(err)
 	}
-	original, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name(), 0)
+	original, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name(), 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -426,7 +426,7 @@ func TestPrepareImageDoesNotCheckGuestArchitectureForChipAttachments(t *testing.
 	if _, err := s.Packages.Registry.Push(t.Context(), replacement, []deviceartifact.Bundle{bundle}, false); err != nil {
 		t.Fatal(err)
 	}
-	candidate, err := s.PrepareImage(t.Context(), "lab", "simple0", replacement.Name(), 0)
+	candidate, err := s.PrepareImage(t.Context(), "lab", "simple0", replacement.Name(), 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}

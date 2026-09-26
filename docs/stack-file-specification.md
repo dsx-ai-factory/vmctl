@@ -310,15 +310,23 @@ A top-level `devices.<name>` mapping requires exactly one string field:
   device package and `device.json`. Existing build declarations retain
   their behavior.
 
-It also accepts an optional integer field:
+It also accepts two optional fields controlling the shared-memory data path
+(see [Native devices](native-devices.md)); a declaration may set at most one
+of them:
 
-- `shared_memory_bytes`: overrides the size of the shared-memory ring vmctl
-  offers same-host peers of this device for their optional post-handshake
-  data-path optimization (see [Native devices](native-devices.md)). Must be a
-  multiple of 4096 from 4096 to 67108864 (64 MiB); omitted or `0` uses vmctl's
-  own default. Devices never see or choose this value themselves. Changing it
-  on an existing device requires teardown and recreation, the same as any
-  other declaration change.
+- `shared_memory_bytes` (integer): overrides the size of the shared-memory
+  ring vmctl offers same-host peers of this device for their optional
+  post-handshake data-path optimization. Must be a multiple of 4096 from 4096
+  to 67108864 (64 MiB); omitted or `0` uses vmctl's own default.
+- `disable_shared_memory` (boolean): turns the shared-memory data path off
+  entirely for this device, falling back to the unix socket alone. Same-host
+  peers already negotiate shared memory transparently and fall back to the
+  socket on any failure on their own; this is for deployments that want that
+  never attempted in the first place.
+
+Devices never see or choose either value themselves. Changing either on an
+existing device requires teardown and recreation, the same as any other
+declaration change.
 
 Device names and local binding names contain 1–64
 ASCII letters, digits, `_`, `.`, or `-`, starting with a letter or digit.
