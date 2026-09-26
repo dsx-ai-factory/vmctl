@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/nvidia-dev/vmctl/internal/device"
+	"github.com/nvidia-dev/vmctl/internal/deviceartifact/devicetest"
+	"github.com/nvidia-dev/vmctl/internal/devicepackage"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
 	"github.com/nvidia-dev/vmctl/internal/state"
@@ -21,23 +23,26 @@ type deviceTeardownFixture struct {
 	devices device.Service
 	stacks  StackService
 	source  string
+	sources devicetest.Sources
 	device  domain.VirtualDevice
 }
 
 func newDeviceTeardownFixture(t *testing.T) *deviceTeardownFixture {
 	t.Helper()
-	f := &deviceTeardownFixture{store: state.MustNew(t.TempDir()), source: t.TempDir()}
+	f := &deviceTeardownFixture{store: state.MustNew(t.TempDir()), sources: devicetest.Sources{}}
 	t.Cleanup(func() {
 		if err := f.store.Close(); err != nil {
 			t.Error(err)
 		}
 	})
-	if err := os.WriteFile(filepath.Join(f.source, "device.json"), []byte(`{"abi":2,"name":"simple","ports":{"left":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":2176,"revision":255},"bars":[4096]},"right":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":2176,"revision":255},"bars":[4096]}}}`), 0600); err != nil {
+	f.source, _ = f.sources.Add(t, devicetest.Simple())
+	f.compose()
+	d, err := f.devices.PrepareBuild(t.Context(), "lab", "device", f.source)
+	if err != nil {
 		t.Fatal(err)
 	}
-	f.compose()
-	d, err := f.devices.Ensure(t.Context(), "lab", "device", f.source)
-	if err != nil {
+	// Device-owned artifacts, such as filesystem state, live beside the identity.
+	if err := os.MkdirAll(filepath.Join(f.artifacts(d), "files"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	f.device = d
@@ -48,11 +53,13 @@ func newDeviceTeardownFixture(t *testing.T) *deviceTeardownFixture {
 }
 
 func (f *deviceTeardownFixture) compose() {
-	f.devices = device.Service{Store: f.store, Build: func(_ context.Context, _ string, output string) error {
-		return os.WriteFile(output, []byte("library"), 0600)
-	}}
+	f.devices = device.Service{Store: f.store, Packages: &devicepackage.Service{Store: f.store, Platform: devicepackage.HostPlatform(), Compiler: f.sources}}
 	f.stacks = NewStackService(f.store, &recordingRuntime{})
 	f.stacks.RemoveDevice = f.devices.Remove
+}
+
+func (f *deviceTeardownFixture) artifacts(d domain.VirtualDevice) string {
+	return filepath.Join(f.store.Dir(), "devices", d.ID)
 }
 
 func (f *deviceTeardownFixture) reopen(t *testing.T) {
@@ -67,7 +74,7 @@ func (f *deviceTeardownFixture) reopen(t *testing.T) {
 
 func TestDeviceTeardownRetainsStackAndResumesWithoutManifest(t *testing.T) {
 	f := newDeviceTeardownFixture(t)
-	directory := filepath.Dir(f.device.Library)
+	directory := f.artifacts(f.device)
 	if err := os.Chmod(directory, 0500); err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +94,7 @@ func TestDeviceTeardownRetainsStackAndResumesWithoutManifest(t *testing.T) {
 	if err != nil || !deployment.Registered || deployment.Teardown == nil {
 		t.Fatalf("lost stack cleanup intent: %+v, %v", deployment, err)
 	}
-	if _, err := f.devices.Ensure(t.Context(), "lab", "another", f.source); err == nil {
+	if _, err := f.devices.PrepareBuild(t.Context(), "lab", "another", f.source); err == nil {
 		t.Fatal("built a new child during teardown")
 	}
 	if err := os.RemoveAll(f.source); err != nil {
@@ -122,7 +129,7 @@ func TestBuildOnlyDeviceCanBeTornDownByName(t *testing.T) {
 	if _, err := f.stacks.DownRegistered(t.Context(), "lab", DownOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(f.device.Library); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(f.artifacts(f.device)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("artifacts remain: %v", err)
 	}
 }
@@ -151,7 +158,7 @@ func TestStaleTeardownWorkerDoesNotDeleteNewStack(t *testing.T) {
 	if _, err := f.stacks.DownRegistered(t.Context(), "lab", DownOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	replacement, err := f.devices.Ensure(t.Context(), "lab", "device", f.source)
+	replacement, err := f.devices.PrepareBuild(t.Context(), "lab", "device", f.source)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,6 +12,7 @@ import (
 
 	registryname "github.com/google/go-containerregistry/pkg/name"
 	"github.com/nvidia-dev/vmctl/internal/deviceartifact"
+	"github.com/nvidia-dev/vmctl/internal/devicepackage"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
@@ -21,16 +22,35 @@ import (
 // EnsureImage pins a verified, host-compatible package to this device identity.
 // Existing references retain their saved manifest digest.
 func (s Service) EnsureImage(ctx context.Context, stack, name, image string) (domain.VirtualDevice, error) {
-	return s.prepareImage(ctx, stack, name, image, false)
+	return s.prepare(ctx, stack, name, origin{image: image}, false)
 }
 
 // PrepareImage verifies a replacement without changing the saved device. New
 // declarations are materialized normally; existing references remain pinned.
 func (s Service) PrepareImage(ctx context.Context, stack, name, image string) (domain.VirtualDevice, error) {
-	return s.prepareImage(ctx, stack, name, image, true)
+	return s.prepare(ctx, stack, name, origin{image: image}, true)
 }
 
-func (s Service) prepareImage(ctx context.Context, stack, name, image string, allowUpdate bool) (_ domain.VirtualDevice, returnErr error) {
+// PrepareBuild builds source into the package cache on every call, reusing the
+// cached package when its inputs are unchanged. Like a changed image reference, a changed package is verified and returned as a
+// replacement without changing the saved device. New declarations are
+// materialized normally; identical output keeps the saved package.
+func (s Service) PrepareBuild(ctx context.Context, stack, name, source string) (domain.VirtualDevice, error) {
+	return s.prepare(ctx, stack, name, origin{build: source}, true)
+}
+
+// origin is the declaration selecting a device's package: exactly one of a
+// registry reference or a local source directory.
+type origin struct{ image, build string }
+
+func (o origin) kind() string {
+	if o.build != "" {
+		return "build"
+	}
+	return "image"
+}
+
+func (s Service) prepare(ctx context.Context, stack, name string, declared origin, allowUpdate bool) (_ domain.VirtualDevice, returnErr error) {
 	release, err := s.Store.ClaimStackOperation(ctx, stack)
 	if err != nil {
 		return domain.VirtualDevice{}, err
@@ -43,9 +63,13 @@ func (s Service) prepareImage(ctx context.Context, stack, name, image string, al
 	if !ValidName(name) {
 		return empty, failure("invalid local device name", nil)
 	}
-	ref, err := ociregistry.ParseReference(image, false)
-	if err != nil {
-		return empty, failure("device image reference is invalid", err)
+	var ref registryname.Reference
+	if declared.image != "" {
+		ref, err = ociregistry.ParseReference(declared.image, false)
+		if err != nil {
+			return empty, failure("device image reference is invalid", err)
+		}
+		declared.image = ref.Name()
 	}
 	existing, err := s.Resolve(ctx, stack+"/"+name)
 	if err != nil && !errors.Is(err, identifier.ErrNotFound) {
@@ -55,16 +79,33 @@ func (s Service) prepareImage(ctx context.Context, stack, name, image string, al
 		if existing.Phase != "ready" {
 			return empty, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device deletion is in progress", Fields: []diagnostic.Field{{Label: "device ID", Value: existing.ID}}, Hint: "retry 'vm stack down' to finish device cleanup"}
 		}
-		if existing.Build != "" || (!allowUpdate && existing.Image != ref.Name()) {
+		if !allowUpdate && (existing.Image != declared.image || existing.Build != declared.build) {
 			return empty, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device declaration changed", Hint: "run 'vm stack down' before rebuilding the device"}
 		}
-		if !deviceartifact.ValidDigest(existing.ImageDigest) {
+		if existing.ImageDigest != "" && !deviceartifact.ValidDigest(existing.ImageDigest) {
 			return empty, failure("device image digest is invalid", nil)
 		}
 	}
 	if s.Packages == nil {
 		return empty, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "device package management is unavailable"}
 	}
+	var entry deviceartifact.Entry
+	if declared.build != "" {
+		entry, err = s.Packages.Build(ctx, devicepackage.BuildRequest{Source: declared.build})
+	} else {
+		entry, err = s.resolveImage(ctx, existing, ref)
+	}
+	if err != nil {
+		return empty, err
+	}
+	if existing.ID == "" {
+		return s.create(ctx, stack, name, declared, entry)
+	}
+	return s.adopt(ctx, existing, declared, entry)
+}
+
+// resolveImage keeps an unchanged reference pinned to its saved digest.
+func (s Service) resolveImage(ctx context.Context, existing domain.VirtualDevice, ref registryname.Reference) (deviceartifact.Entry, error) {
 	target := ref.Name()
 	pullRef := ref
 	if existing.ID != "" && existing.Image == ref.Name() {
@@ -83,43 +124,66 @@ func (s Service) prepareImage(ctx context.Context, stack, name, image string, al
 	if errors.Is(err, identifier.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
 		entry, err = s.Packages.Pull(ctx, pullRef)
 	}
-	if err != nil {
-		return empty, err
-	}
-	if existing.ID != "" && existing.Image != ref.Name() {
-		if !reflect.DeepEqual(entry.Metadata.Device, existing.Descriptor) {
-			return empty, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device image is incompatible with its saved identity",
-				Fields: []diagnostic.Field{{Label: "device", Value: existing.Name}},
-				Hint:   "use an image with the same device descriptor or run 'vm stack down' before recreating the device"}
-		}
-		machines, err := s.Store.List(ctx)
+	return entry, err
+}
+
+// adopt returns the saved device when its package is unchanged, otherwise the
+// verified replacement. Callers persist replacements as device image updates.
+func (s Service) adopt(ctx context.Context, existing domain.VirtualDevice, declared origin, entry deviceartifact.Entry) (domain.VirtualDevice, error) {
+	sameOrigin := existing.Image == declared.image && existing.Build == declared.build
+	if sameOrigin && existing.ImageDigest == "" {
+		// Devices built before build packages were cached have no digest.
+		// Keep a matching artifact in place rather than restarting its guests.
+		same, err := sameLibrary(existing.Library, entry.Metadata.Library.Digest)
 		if err != nil {
-			return empty, err
+			return domain.VirtualDevice{}, err
 		}
-		for _, machine := range machines {
-			for _, attachment := range machine.Devices {
-				if attachment.DeviceID == existing.ID && !existing.Descriptor.Ports[attachment.Port].Chip {
-					if err := checkImageGuest(entry.Metadata, machine); err != nil {
-						return empty, err
-					}
-					break
+		if same && reflect.DeepEqual(entry.Metadata.Device, existing.Descriptor) {
+			return existing, s.checkFilesystem(existing)
+		}
+	}
+	if sameOrigin && entry.Digest == existing.ImageDigest {
+		if entry.LibraryPath != existing.Library || !reflect.DeepEqual(entry.Metadata.Device, existing.Descriptor) {
+			return domain.VirtualDevice{}, failure("device "+declared.kind()+" does not match its saved identity", nil)
+		}
+		return existing, s.checkFilesystem(existing)
+	}
+	if sameOrigin && declared.image != "" {
+		return domain.VirtualDevice{}, failure("device image does not match its saved identity", nil)
+	}
+	if !reflect.DeepEqual(entry.Metadata.Device, existing.Descriptor) {
+		hint := "use an image with the same device descriptor or run 'vm stack down' before recreating the device"
+		if declared.build != "" {
+			hint = "keep the device's ports and interfaces unchanged or run 'vm stack down' before recreating the device"
+		}
+		return domain.VirtualDevice{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device " + declared.kind() + " is incompatible with its saved identity",
+			Fields: []diagnostic.Field{{Label: "device", Value: existing.Name}}, Hint: hint}
+	}
+	machines, err := s.Store.List(ctx)
+	if err != nil {
+		return domain.VirtualDevice{}, err
+	}
+	for _, machine := range machines {
+		for _, attachment := range machine.Devices {
+			if attachment.DeviceID == existing.ID && !existing.Descriptor.Ports[attachment.Port].Chip {
+				if err := checkImageGuest(entry.Metadata, machine); err != nil {
+					return domain.VirtualDevice{}, err
 				}
+				break
 			}
 		}
-		existing.Image, existing.ImageDigest, existing.Library = ref.Name(), entry.Digest, entry.LibraryPath
-		return existing, s.checkFilesystem(existing)
 	}
-	if existing.ID != "" {
-		if entry.Digest != existing.ImageDigest || entry.LibraryPath != existing.Library || !reflect.DeepEqual(entry.Metadata.Device, existing.Descriptor) {
-			return empty, failure("device image does not match its saved identity", nil)
-		}
-		return existing, s.checkFilesystem(existing)
-	}
+	existing.Image, existing.Build, existing.ImageDigest, existing.Library = declared.image, declared.build, entry.Digest, entry.LibraryPath
+	return existing, s.checkFilesystem(existing)
+}
+
+func (s Service) create(ctx context.Context, stack, name string, declared origin, entry deviceartifact.Entry) (domain.VirtualDevice, error) {
+	var empty domain.VirtualDevice
 	id, err := identifier.New()
 	if err != nil {
 		return empty, unavailable("device identity could not be created", err)
 	}
-	d := domain.VirtualDevice{ID: id, Name: stack + "/" + name, Stack: stack, Image: ref.Name(), ImageDigest: entry.Digest, Library: entry.LibraryPath, Descriptor: entry.Metadata.Device}
+	d := domain.VirtualDevice{ID: id, Name: stack + "/" + name, Stack: stack, Image: declared.image, Build: declared.build, ImageDigest: entry.Digest, Library: entry.LibraryPath, Descriptor: entry.Metadata.Device}
 	directory := filepath.Join(s.Store.Dir(), "devices", id)
 	if err := s.prepareFilesystem(d); err != nil {
 		return empty, errors.Join(err, os.RemoveAll(directory))
@@ -131,4 +195,15 @@ func (s Service) prepareImage(ctx context.Context, stack, name, image string, al
 		return empty, errors.Join(err, os.RemoveAll(directory))
 	}
 	return s.Resolve(ctx, d.ID)
+}
+
+func sameLibrary(path, digest string) (bool, error) {
+	data, err := os.ReadFile(path) // #nosec G304 -- path is the daemon-owned artifact recorded for this device.
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "device library cannot be read", Fields: []diagnostic.Field{{Label: "expected path", Value: path}}, Cause: err}
+	}
+	return deviceartifact.Digest(data) == digest, nil
 }

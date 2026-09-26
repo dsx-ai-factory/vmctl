@@ -73,7 +73,7 @@ The multiple-device phase uses three 1-vCPU, 1024-MiB VMs concurrently. The
 single-device local and TCP phases run separately and continue to check existing
 stack behavior. AMD64 and ARM fixtures cover the same topology. The three-port
 phase runs two
-1-vCPU, 1024-MiB VMs after the independent-pairs phase. Its test-only manifest
+1-vCPU, 1024-MiB VMs after the independent-pairs phase. Its test-only fixture
 uses ABI 2 and declares `host`, `dpu`, and `server` ports with different
 vendor/device/class/revision tuples and one, two, and six BARs respectively.
 The probe checks each BAR's size and independent registers at offset 0x20 and

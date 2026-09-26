@@ -366,7 +366,7 @@ func (m *attachedModel) description() device.PCIInterface {
 func (s *Setup) VMD() device.VMD { return s.vmd }
 
 // UseFilesystem declares the device-level filesystem requirement. A declaration
-// on any port makes generated device.json opt in for the whole logical device.
+// on any port opts the whole logical device's package in.
 func (s *Setup) UseFilesystem() error {
 	if err := s.mutable(); err != nil {
 		return err

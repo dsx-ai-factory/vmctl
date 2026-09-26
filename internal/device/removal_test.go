@@ -14,7 +14,14 @@ import (
 
 func TestRemovalRetainsOwnershipUntilArtifactCleanupCompletes(t *testing.T) {
 	s, d := testService(t)
-	directory := filepath.Dir(d.Library)
+	// Legacy source builds kept their library here; filesystem devices keep files.
+	directory := filepath.Join(s.Store.Dir(), "devices", d.ID)
+	if err := os.MkdirAll(directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, "device.so"), []byte("legacy"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Chmod(directory, 0500); err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +46,11 @@ func TestRemovalRetainsOwnershipUntilArtifactCleanupCompletes(t *testing.T) {
 	if err := s.RemoveStack(t.Context(), "lab"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(d.Library); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("retry left library behind: %v", err)
+	if _, err := os.Stat(directory); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("retry left device artifacts behind: %v", err)
+	}
+	// Built packages are shared cache content, independent of stack teardown.
+	if _, err := os.Stat(d.Library); err != nil {
+		t.Fatalf("teardown removed the cached package: %v", err)
 	}
 }

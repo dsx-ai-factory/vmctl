@@ -52,6 +52,13 @@ not part of the core compatibility promise.
 - Crash-recoverable named-volume creation and deletion, stable guest block
   identities, explicit `stack down --volumes` cleanup, and volume list/inspect
   output containing the absolute raw backing-file path.
+- `vm devices build`, which compiles a native device's Go main package into
+  the local package cache without a registry. The package's interface is
+  generated from the device's setup callbacks; checked-in `device.json` files
+  are no longer used. Builds are cached by a hash of their Go inputs, so
+  stack `build` device declarations can use the same builder on every build
+  and up, and a changed build output is applied like a changed
+  image reference, with guest restart confirmation.
 
 ### Upgrade and compatibility
 

@@ -38,11 +38,11 @@ func validateDeviceImageUpdates(stack string, devices []domain.VirtualDevice, up
 			return deviceImageUpdateConflict(expected.Name, "saved device or bindings changed")
 		}
 		seen[expected.ID] = true
-		if expected.Stack != stack || expected.Phase != "ready" || expected.Image == "" || expected.Build != "" || desired.Image == "" || !deviceartifact.ValidDigest(desired.ImageDigest) || desired.Library == "" {
+		if expected.Stack != stack || expected.Phase != "ready" || !singleOrigin(expected) || !singleOrigin(desired) || !deviceartifact.ValidDigest(desired.ImageDigest) || desired.Library == "" {
 			return deviceImageUpdateConflict(expected.Name, "device is not eligible for an image update")
 		}
-		// Only the reference, immutable package digest, and library can change.
-		desired.Image, desired.ImageDigest, desired.Library = expected.Image, expected.ImageDigest, expected.Library
+		// Only the image or build source, immutable package digest, and library can change.
+		desired.Image, desired.Build, desired.ImageDigest, desired.Library = expected.Image, expected.Build, expected.ImageDigest, expected.Library
 		if !reflect.DeepEqual(desired, expected) {
 			return deviceImageUpdateConflict(expected.Name, "device identity, descriptor, or bindings changed")
 		}
@@ -102,13 +102,17 @@ func (s *Store) UpdateDeviceImages(ctx context.Context, stack string, updates []
 		}
 		for _, update := range updates {
 			d := update.Desired
-			if _, err := r.ExecContext(ctx, `UPDATE virtual_devices SET image=?, image_digest=?, library=? WHERE id=?`, d.Image, d.ImageDigest, d.Library, d.ID); err != nil {
+			if _, err := r.ExecContext(ctx, `UPDATE virtual_devices SET image=?, build=?, image_digest=?, library=? WHERE id=?`, d.Image, d.Build, d.ImageDigest, d.Library, d.ID); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
 }
+
+// singleOrigin reports whether a device is selected by exactly one of a registry
+// reference or a local build directory.
+func singleOrigin(d domain.VirtualDevice) bool { return (d.Image == "") != (d.Build == "") }
 
 func deviceImageUpdateConflict(name, reason string) error {
 	return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device image update cannot be applied",

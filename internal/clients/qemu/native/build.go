@@ -30,6 +30,9 @@ var buildScript string
 //go:embed vmctl-pci.c
 var frontend string
 
+// QEMUVersion is the upstream release that prepare.sh and build.sh pin.
+const QEMUVersion = "10.2.4"
+
 // BuildID changes whenever the pinned source, frontend, recipe, or host ISA changes.
 func BuildID() string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(runtime.GOARCH+"\x00"+prepareScript+"\x00"+buildScript+"\x00"+frontend)))

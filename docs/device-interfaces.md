@@ -6,8 +6,9 @@ SPDX-License-Identifier: Apache-2.0
 # Device setup and attachment
 
 A native device declares each port's PCI interface with `native.RegisterSetup`.
-The same declarations generate `device.json` during the producer build and
-create a fresh model for each runtime attachment. `Attach()` validates and
+The same declarations produce the package's interface descriptor when
+`vm devices build` runs the device's `main`, and create a fresh model for each
+runtime attachment. `Attach()` validates and
 freezes the layout, then returns control to the frontend. `RegisterSetup` is the
 only registration entry point; device code supplies callbacks through `Setup`.
 
@@ -169,20 +170,23 @@ and close the model before destroying that callback's context. Event-enabled
 packages require the updated frontend and SDK. Stack YAML is unchanged, and
 existing devices retain their current execution model until they opt in.
 
-## Producer workflow
+## Build workflow
 
-The [simple device](../devices/simple/main.go) demonstrates the API. Generate
-metadata and compile the library from the same checkout and SDK:
+The [simple device](../devices/simple/main.go) demonstrates the API. Build its
+package into the local package cache:
 
 ```sh
-go run ./devices/simple > /tmp/simple-device.json
-mv /tmp/simple-device.json devices/simple/device.json
+vm devices build ./devices/simple --tag localhost/simple:dev
 ```
 
-The executable writes metadata; its shared-library build runs `init` and serves
-attachments. Consumers of OCI packages need no compiler. Release versions,
-platform support, libc requirements, and tested QEMU versions remain explicit
-[package metadata](device-packages.md).
+The build runs the package's `main`, whose `native.WriteDescriptor` call writes
+the interface declared by setup, then compiles the shared library, which runs
+`init` and serves attachments. The interface is recorded only in the package;
+nothing is generated into the source tree. vmctl passes it to QEMU before the
+library is loaded, and the runtime rejects a library whose setup declares
+anything else. Stack `build` declarations use the same builder. Consumers of
+OCI packages need no compiler. See [device packages](device-packages.md) for
+the recorded package metadata.
 
 ## Migrating from direct factories
 
@@ -197,8 +201,8 @@ registration with `native.RegisterSetup(name, ports, setup)`. In the setup callb
 - Register reset and cleanup through `OnReset` and `OnClose`. Start workers in
   `OnAttach`; cleanup must also handle metadata generation and failed setup,
   where workers may never have started.
-- Use `WriteDescriptor` from the executable's `main` and regenerate `device.json`
-  before rebuilding the shared library. Keep hardware declarations independent
+- Call `WriteDescriptor` from the executable's `main`; `vm devices build` and
+  stack `build` declarations run it. Keep hardware declarations independent
   of runtime state so generation and attachment produce the same layout.
 
 This is a Go source compatibility break. The native C ABI remains version 2;

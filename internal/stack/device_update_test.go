@@ -59,6 +59,13 @@ func (r *deviceUpdateRuntime) StartMachine(ctx context.Context, id string, wait 
 
 func deviceUpdateFixture(t *testing.T, status domain.MachineState) (StackService, Config, UpTargets, UpRequest, *deviceUpdateRuntime) {
 	t.Helper()
+	return deviceUpdateFixtureFrom(t, status, "")
+}
+
+// deviceUpdateFixtureFrom selects a legacy source-built device without a
+// package digest when source is nonempty, otherwise an image-backed device.
+func deviceUpdateFixtureFrom(t *testing.T, status domain.MachineState, source string) (StackService, Config, UpTargets, UpRequest, *deviceUpdateRuntime) {
+	t.Helper()
 	store := state.MustNew(t.TempDir())
 	t.Cleanup(func() {
 		if err := store.Close(); err != nil {
@@ -67,10 +74,15 @@ func deviceUpdateFixture(t *testing.T, status domain.MachineState) (StackService
 	})
 	d := domain.VirtualDevice{ID: "device", Name: "demo/shared", Stack: "demo", Image: "registry.example.com/device:1", ImageDigest: "sha256:" + strings.Repeat("a", 64), Library: "/old.so",
 		Descriptor: domain.DeviceDescriptor{ABI: 2, Name: "simple", Ports: map[string]device.PCIInterface{"left": {}, "right": {}}}, Ports: []domain.DevicePort{{Name: "left", BindingID: "left"}, {Name: "right", BindingID: "right"}}}
+	declaration := DeviceConfig{Image: "registry.example.com/device:2"}
+	if source != "" {
+		d.Image, d.ImageDigest, d.Build = "", "", source
+		declaration = DeviceConfig{Build: source}
+	}
 	if err := store.AddDevice(t.Context(), d); err != nil {
 		t.Fatal(err)
 	}
-	config := Config{Name: "demo", Devices: map[string]DeviceConfig{"shared": {Image: "registry.example.com/device:2"}}, VMs: map[string]VMConfig{"a": {}, "b": {DependsOn: []string{"a"}}}}
+	config := Config{Name: "demo", Devices: map[string]DeviceConfig{"shared": declaration}, VMs: map[string]VMConfig{"a": {}, "b": {DependsOn: []string{"a"}}}}
 	request := UpRequest{Config: config, Machines: make(map[string]ResolvedMachine)}
 	for i, name := range []string{"a", "b"} {
 		m := matchingStackMachine(status, nil)
@@ -98,7 +110,7 @@ func deviceUpdateFixture(t *testing.T, status domain.MachineState) (StackService
 	}
 	expected := devices[0]
 	desired := expected
-	desired.Image, desired.ImageDigest, desired.Library = config.Devices["shared"].Image, "sha256:"+strings.Repeat("b", 64), "/new.so"
+	desired.Image, desired.Build, desired.ImageDigest, desired.Library = declaration.Image, declaration.Build, "sha256:"+strings.Repeat("b", 64), "/new.so"
 	request.DeviceUpdates = []domain.DeviceImageUpdate{{Expected: expected, Desired: desired}}
 	runtime := &deviceUpdateRuntime{recordingRuntime: &recordingRuntime{store: store}, t: t, updates: request.DeviceUpdates}
 	service := NewStackService(store, runtime)
@@ -159,6 +171,29 @@ func TestStackDeviceUpdateStopsAllConsumersBeforeSwitch(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestStackDeviceSourceRebuildRestartsConsumersLikeTagUpdate(t *testing.T) {
+	source := t.TempDir()
+	s, c, targets, request, r := deviceUpdateFixtureFrom(t, domain.MachineRunning, source)
+	var restart *GuestRestartRequiredError
+	if _, err := s.Up(t.Context(), c, targets, request); !errors.As(err, &restart) || !reflect.DeepEqual(restart.Machines, []string{"a", "b"}) {
+		t.Fatalf("restart=%v", err)
+	}
+	request.RestartAuthorized = true
+	if _, err := s.Up(t.Context(), c, targets, request); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"stop:b", "stop:a", "start:a", "start:b", "inspect-exports:demo"}; !reflect.DeepEqual(r.events, want) {
+		t.Fatalf("events=%v want %v", r.events, want)
+	}
+	saved, err := r.store.ListDevices(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved[0].Build != source || saved[0].Image != "" || saved[0].ImageDigest != request.DeviceUpdates[0].Desired.ImageDigest || saved[0].Library != "/new.so" {
+		t.Fatalf("saved=%+v", saved[0])
 	}
 }
 

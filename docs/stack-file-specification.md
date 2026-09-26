@@ -306,9 +306,15 @@ A top-level `devices.<name>` mapping requires exactly one string field:
   retains its manifest digest while the declared reference is unchanged, even
   if that registry tag moves. Changing the declared reference stages an update
   applied by `stack up` after guest restart confirmation.
-- `build`: a directory resolved relative to the stack file, containing a Go
-  device package and `device.json`. Existing build declarations retain
-  their behavior.
+- `build`: a directory resolved relative to the stack file, containing the
+  device's Go main package. Stack build and up build it into the local
+  package cache on every run, reusing the cached package while its Go inputs
+  are unchanged; the device's interface comes from its setup
+  callbacks. The created device identity retains its package digest while the
+  build output is unchanged. A changed build output or directory stages an
+  update applied by `stack up` after guest restart confirmation, like a changed
+  `image` reference. Devices created by earlier versions keep their artifact
+  until their build output changes.
 
 Device names and local binding names contain 1–64
 ASCII letters, digits, `_`, `.`, or `-`, starting with a letter or digit.

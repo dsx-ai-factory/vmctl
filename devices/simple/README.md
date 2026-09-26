@@ -15,21 +15,20 @@ callback for `left` and `right`, creates a fresh model, declares the PCI identit
 binds a 4 KiB region to `Read`/`Write`, registers INTx and reset handlers, and
 returns `Attach()`. Attach freezes registration and returns control to QEMU.
 
-`device.json` is generated from those declarations. From the checkout root:
+The package's interface is generated from those declarations when it is built.
+From the checkout root:
 
 ```sh
-go run ./devices/simple > /tmp/simple-device.json
-mv /tmp/simple-device.json devices/simple/device.json
+vm devices build ./devices/simple --tag localhost/simple:dev
 ```
 
-Run this after changing the hardware declaration and before compiling a release
-or using `vm stack build`. The executable generates metadata; the shared-library
-build serves the device. Consumers of an OCI image need neither Go nor this
-checkout. See [device interfaces](../../docs/device-interfaces.md) for the build
+Stacks can instead declare `build: ./devices/simple`, which every
+`vm stack build` and `vm stack up` rebuilds when its Go inputs have changed. Consumers of an OCI image need neither Go
+nor this checkout. See [device interfaces](../../docs/device-interfaces.md) for the build
 flow and runtime descriptor checks.
 
 The guest sees experimental PCI ID `1234:11f0`, a 4 KiB BAR0, and a level INTx
-interrupt. Its ABI 2 manifest declares the same interface for `left` and
+interrupt. Its setup declares the same interface for `left` and
 `right`; the model handles BAR0. Registers require aligned 64-bit little-endian accesses:
 
 | Offset | Register | Write | Read |
@@ -43,7 +42,7 @@ guest. A queued send is not a delivery guarantee; offline or full peers are
 skipped independently. Unrecognized reads return zero and writes are ignored.
 Reset clears local state; queued or in-flight notifications may reassert IRQ.
 
-The model broadcasts to all peers supplied by core, regardless of role. Its manifest declares two exclusive ports, `left` and `right`. Multi-peer
+The model broadcasts to all peers supplied by core, regardless of role. It declares two exclusive ports, `left` and `right`. Multi-peer
 broadcast is covered by the model's unit tests. The VM acceptance suite also
 wraps this model in a three-port fixture with different PCI identities and BAR
 layouts, with no change to stack YAML.

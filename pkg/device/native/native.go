@@ -148,7 +148,7 @@ func (d *definition) openRuntimeEvents(port string, peers device.Peers, expected
 		return nil, errors.Join(&diagnostic.Error{Code: diagnostic.CodeConflict,
 			Summary: "native device interface does not match its descriptor",
 			Fields:  []diagnostic.Field{{Label: "device", Value: d.name}, {Label: "port", Value: port}},
-			Hint:    "regenerate the device manifest and rebuild the device image from the same source"}, m.Close())
+			Hint:    "rebuild the device package from this source with 'vm devices build'"}, m.Close())
 	}
 	if m.filesystem {
 		if _, err := vmd.FS(); err != nil {
@@ -163,9 +163,11 @@ func (d *definition) openRuntimeEvents(port string, peers device.Peers, expected
 	return m, nil
 }
 
-// WriteDescriptor generates device.json from the registered setup. Use it from
-// the device executable's main during a producer build, never in the daemon or
-// during pull/list. No peer transport is opened. Every temporary model is closed.
+// WriteDescriptor writes the interface declared by the registered setup. Call
+// it from the device's main; 'vm devices build' runs main to record the result
+// in the package, and vmctl passes it to QEMU before loading the library. It is
+// never called by the daemon or during pull/list. No peer transport is opened.
+// Every temporary model is closed.
 func WriteDescriptor(w io.Writer) error {
 	registration.RLock()
 	d := registration.definition

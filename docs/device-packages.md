@@ -5,12 +5,15 @@ SPDX-License-Identifier: Apache-2.0
 
 # Native device packages
 
-`vm devices` distributes prebuilt native device libraries through OCI registries,
-including NVCR. Pulling, listing, and republishing packages do not invoke Go,
-a C compiler, Docker, or device source code. Device authors compile releases in
-CI or a disposable development environment before publishing them.
+`vm devices` builds native device libraries into a local package cache and
+distributes them through OCI registries, including NVCR. Pulling, listing, and
+republishing packages do not invoke Go, a C compiler, Docker, or device source
+code. Only `vm devices build` compiles source.
 
 ```sh
+# Compile a device into the local cache; no registry is involved.
+vm devices build ./devices/simple --tag localhost/simple:dev
+
 # Uses the same registry credentials as image transfers.
 vm image login nvcr.io --username '$oauthtoken' --password-stdin
 
@@ -28,6 +31,53 @@ vm devices list nvcr.io/<org>/<team>/device-simple
 vm devices push ./release/simple nvcr.io/<org>/<team>/device-simple:1.0.0
 vm devices push sha256:<local-manifest-digest> nvcr.io/<org>/<team>/device-simple:copy
 ```
+
+## Build a package
+
+`vm devices build <directory>` compiles a device's Go main package with the
+host Go toolchain and C compiler and installs the result in the local package
+cache. It prints the package's manifest digest.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--tag`, `-t` | none | Also record the package under this local `registry/repository:tag` reference. The registry host is not contacted. |
+| `--version` | `0.0.0-dev` | Release version recorded in the package metadata. |
+
+The build runs the package's `main`, which must call
+`native.WriteDescriptor(os.Stdout)`, to record the interface declared by the
+device's setup callbacks. No `device.json` is read or written in the source
+tree. The rest of the metadata is filled in for the host:
+
+| Field | Value |
+| --- | --- |
+| `platform` | The host OS and architecture, with the portable `v1` (amd64) or `v8` (arm64) baseline. |
+| `runtime.qemu_versions` | The QEMU release used by the managed native runtime. |
+| `libc.minimum_version` | The newest `GLIBC_` symbol version the compiled library imports. |
+| `guest_architectures`, `guest_machines` | Both `x86_64`/`q35` and `aarch64`/`virt`. |
+
+Builds are cached by their inputs, like image builds. Before compiling,
+`vm devices build` asks the Go toolchain which packages the device uses and
+hashes every file it compiles or embeds from locally editable modules, each
+module's `go.mod` and `go.sum`, the version and checksum of each module-cache
+dependency, the Go version and target settings (`GOARCH`, CPU level, `CC`, cgo
+flags, and `GOFLAGS`), and `--version`. When a previous build with the same
+hash is still cached, its package is reused without compiling. Changing any
+input, including a package imported from elsewhere in the module, builds
+again. The C compiler's own version is not part of the hash. Compiled output
+is also reproducible, so rebuilding identical inputs yields the same digest.
+Earlier builds remain available by digest. A tagged build can be used directly by a stack, without a
+registry:
+
+```yaml
+devices:
+  simple0:
+    image: localhost/simple:dev
+```
+
+Like any image reference, an existing device stays pinned to the digest it was
+created with when the tag later moves. For continuous local development, use a
+`build` declaration instead; see [native devices](native-devices.md). Publish
+a local build with `vm devices push sha256:<digest> <registry/repository:tag>`.
 
 `vm device list` continues to inspect stack-owned device instances and their
 bindings. `vm devices list` lists reusable packages. Remote listing takes one
@@ -163,9 +213,11 @@ vms:
         port: left
 ```
 
-Each device requires exactly one of `image` or `build`. Existing local `build`
-declarations still work. VM attachments use `source` to select a declaration;
-their shape is unchanged.
+Each device requires exactly one of `image` or `build`. A `build` declaration
+is built into this cache by every `vm stack build` and `vm stack up`, reusing
+the cached package when its inputs are unchanged, and a changed build output is applied like the image update
+described below. VM attachments use `source` to select a declaration; their
+shape is unchanged.
 
 `vm stack build` and `vm stack up` resolve the host platform's cached package,
 pulling it if absent. They validate the package before registering the device

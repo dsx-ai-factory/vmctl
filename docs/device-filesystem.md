@@ -11,8 +11,8 @@ Direct host filesystem access is outside the supported API. Native code remains
 trusted and runs in QEMU's process; this contract does not claim process sandboxing.
 
 Call `setup.UseFilesystem()` in the device's [setup callback](device-interfaces.md).
-`native.WriteDescriptor` records the capability in **device.json**, alongside
-its identity and ports:
+`vm devices build` records the capability in the package's device descriptor,
+alongside its identity and ports:
 
 ```json
 {

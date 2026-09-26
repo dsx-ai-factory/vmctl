@@ -8,8 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -24,11 +22,8 @@ import (
 func threePortDevice(t *testing.T) (Service, domain.VirtualDevice) {
 	t.Helper()
 	s, _ := testService(t)
-	source := t.TempDir()
-	if err := os.WriteFile(filepath.Join(source, "device.json"), []byte(`{"abi":2,"name":"triple","ports":{"host":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":2176,"revision":255},"bars":[4096]},"dpu":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":2176,"revision":255},"bars":[4096]},"server":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":2176,"revision":255},"bars":[4096]}}}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	d, err := s.Ensure(t.Context(), "lab", "triple", source)
+	source, _ := s.Packages.Compiler.(devicetest.Sources).Add(t, domain.DeviceDescriptor{ABI: 2, Name: "triple", Ports: devicetest.Ports("host", "dpu", "server")})
+	d, err := s.PrepareBuild(t.Context(), "lab", "triple", source)
 	if err != nil {
 		t.Fatal(err)
 	}

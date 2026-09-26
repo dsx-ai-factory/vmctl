@@ -46,7 +46,7 @@ vm volume rm <volume>
 `-f` defaults to `vm.yaml`. Relative build directories resolve from the
 directory containing that file, independent of the caller's current directory.
 Each image build directory must contain `Image.pkr.hcl`. Native device build
-directories contain `device.json` and Go source; see [native devices](native-devices.md). Unknown fields, duplicate YAML
+directories contain the device's Go main package; see [native devices](native-devices.md). Unknown fields, duplicate YAML
 keys, aliases/anchors, invalid
 references, and dependency cycles are rejected before mutation. VM startup is
 topologically ordered by `depends_on`, with alphabetical ordering among ready
