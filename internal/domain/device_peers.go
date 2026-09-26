@@ -6,12 +6,39 @@ package domain
 import (
 	"crypto/sha256"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 )
+
+// SharedMemorySegmentSize is the fixed size of the shared-memory ring vmctl
+// offers to every peer pair, two-port or three-port alike. It is a generic
+// transport tuning knob, not a per-device setting: devices never see or
+// choose it, they only get the resulting handle through
+// transport.Config.SharedMemory, and negotiation already falls back to the
+// unix socket if it goes unused, missing, or a peer declines it.
+const SharedMemorySegmentSize = 1 << 20 // 1 MiB
+
+// SharedMemoryPairPath is the deterministic, store-independent location
+// vmctl uses for the shared-memory segment backing one unordered pair of
+// device peer identities. Three-port membership is never persisted - it is
+// recomputed from identities on every load by HydrateLocalPeers, which has
+// no filesystem context - so this depends only on the identities the pair
+// already carries, exactly like the unix socket address already does, and
+// lives under a fixed OS location instead of the caller-specific store
+// directory a persisted policy (the two-port case) can use instead.
+func SharedMemoryPairPath(deviceID, bindingA, bindingB string) string {
+	first, second := bindingA, bindingB
+	if second < first {
+		first, second = second, first
+	}
+	digest := sha256.Sum256([]byte(deviceID + "\x00" + first + "\x00" + second))
+	return filepath.Join(os.TempDir(), "vmctl-device-shm", fmt.Sprintf("%x", digest))
+}
 
 // HydrateLocalPeers derives three-port membership from durable identities.
 // Pair devices retain their persisted policies, including cross-catalog peers.
@@ -54,6 +81,7 @@ func (d *VirtualDevice) HydrateLocalPeers() error {
 			// listener role is unrelated to the model's client/server port roles.
 			digest := sha256.Sum256([]byte(d.ID + "\x00" + first + "\x00" + second))
 			c.Network, c.Address = "unix", fmt.Sprintf("@vmctl-device-%x", digest)
+			c.SharedMemory = &transport.SharedMemoryConfig{Path: SharedMemoryPairPath(d.ID, c.BindingID, c.PeerID), Size: SharedMemorySegmentSize}
 			p.Peers = append(p.Peers, transport.PeerConfig{Port: other.Name, Transport: c})
 			p.PeerIDs = append(p.PeerIDs, other.BindingID)
 		}

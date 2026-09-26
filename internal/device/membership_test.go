@@ -42,6 +42,39 @@ func TestThreePortProvisioning(t *testing.T) {
 	}
 }
 
+func TestThreePortSharedMemoryCoversEveryPairAndIsRemoved(t *testing.T) {
+	s, d := threePortDevice(t)
+	paths := make(map[string]bool)
+	for _, p := range d.Ports {
+		if len(p.Peers) != 2 {
+			t.Fatalf("port %s has %d peers, want 2", p.Name, len(p.Peers))
+		}
+		for _, peer := range p.Peers {
+			if peer.Transport.SharedMemory == nil {
+				t.Fatalf("port %s peer %s did not offer shared memory", p.Name, peer.Port)
+			}
+			if peer.Transport.SharedMemory.Size != domain.SharedMemorySegmentSize {
+				t.Fatalf("unexpected shared memory size: %d", peer.Transport.SharedMemory.Size)
+			}
+			if _, err := os.Stat(peer.Transport.SharedMemory.Path); err != nil {
+				t.Fatalf("shared memory segment missing on disk: %v", err)
+			}
+			paths[peer.Transport.SharedMemory.Path] = true
+		}
+	}
+	if len(paths) != 3 {
+		t.Fatalf("expected one segment per unordered pair, got %d distinct paths: %v", len(paths), paths)
+	}
+	if err := s.Remove(t.Context(), d.ID); err != nil {
+		t.Fatal(err)
+	}
+	for path := range paths {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("shared memory segment survived device removal: %s", path)
+		}
+	}
+}
+
 func TestThreeLocalIdentitiesSurviveReopenAndAuthenticate(t *testing.T) {
 	s, d := threePortDevice(t)
 	byPort := make(map[string]domain.DevicePort)

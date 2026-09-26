@@ -107,14 +107,6 @@ func (s Service) Ensure(ctx context.Context, stack, name, source string) (_ doma
 	return s.Resolve(ctx, d.ID)
 }
 
-// sharedMemorySegmentSize is the fixed size of the shared-memory ring vmctl
-// offers to every same-host two-port device pair. It is a generic transport
-// tuning knob, not a per-device setting: devices never see or choose it,
-// they only get the resulting handle through transport.Config.SharedMemory,
-// and negotiation already falls back to the unix socket if it goes unused
-// or a peer declines it.
-const sharedMemorySegmentSize = 1 << 20 // 1 MiB
-
 func preparePorts(d *domain.VirtualDevice, directory string) error {
 	if len(d.Descriptor.Ports) < 2 || len(d.Descriptor.Ports) > 3 {
 		return failure("device requires two or three ports", nil)
@@ -128,7 +120,7 @@ func preparePorts(d *domain.VirtualDevice, directory string) error {
 		configs[i] = config
 	}
 	if len(configs) == 2 {
-		shm, err := createSharedMemory(sharedMemoryPath(directory), sharedMemorySegmentSize)
+		shm, err := createSharedMemory(sharedMemoryPath(directory), domain.SharedMemorySegmentSize)
 		if err != nil {
 			return err
 		}
@@ -138,6 +130,22 @@ func preparePorts(d *domain.VirtualDevice, directory string) error {
 			// Abstract Unix sockets disappear when QEMU exits, including after a crash.
 			configs[i].Network, configs[i].Address, configs[i].Server = "unix", "@vmctl-device-"+d.ID, i == 0
 			configs[i].SharedMemory = shm
+		}
+	}
+	if len(configs) == 3 {
+		// Three-port pairing is never persisted - HydrateLocalPeers recomputes
+		// it fresh from identities on every load - so its shared-memory
+		// segments must exist wherever that recomputed path points, not
+		// under this device's own (store-directory-relative) artifact
+		// directory. Create all three pairs' segments now so they are ready
+		// the first time HydrateLocalPeers offers them.
+		for i := range configs {
+			for j := i + 1; j < len(configs); j++ {
+				path := domain.SharedMemoryPairPath(d.ID, configs[i].BindingID, configs[j].BindingID)
+				if _, err := createSharedMemory(path, domain.SharedMemorySegmentSize); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	for i := range configs {
@@ -163,11 +171,17 @@ func (s Service) deviceDirectory(id string) string {
 	return filepath.Join(s.Store.Dir(), "devices", id)
 }
 
-// createSharedMemory creates and sizes the backing file vmctl offers as a
-// shared-memory ring to both peers of a two-port device. It lives under the
-// device's own artifact directory, so removing that directory (device.Remove)
-// already cleans it up; nothing else creates, truncates, or resizes it.
+// createSharedMemory creates and sizes a backing file vmctl offers as a
+// shared-memory ring to two peers. A two-port device's segment lives under
+// the device's own artifact directory, so removing that directory
+// (device.Remove) already cleans it up. A three-port device's segments use
+// SharedMemoryPairPath instead (see preparePorts), a fixed OS location
+// independent of any store directory, so removePairSharedMemory cleans
+// those up explicitly. Nothing else creates, truncates, or resizes either.
 func createSharedMemory(path string, size int) (*transport.SharedMemoryConfig, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return nil, unavailable("shared memory segment directory could not be created", err)
+	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return nil, unavailable("shared memory segment could not be created", err)
@@ -177,6 +191,24 @@ func createSharedMemory(path string, size int) (*transport.SharedMemoryConfig, e
 		return nil, unavailable("shared memory segment could not be sized", err)
 	}
 	return &transport.SharedMemoryConfig{Path: path, Size: size}, nil
+}
+
+// removePairSharedMemory removes every three-port device's pair-keyed
+// shared-memory segment. Two-port devices need nothing here: their single
+// segment lives under the artifact directory Remove already deletes.
+func removePairSharedMemory(d domain.VirtualDevice) error {
+	if len(d.Ports) != 3 {
+		return nil
+	}
+	for i := range d.Ports {
+		for j := i + 1; j < len(d.Ports); j++ {
+			path := domain.SharedMemoryPairPath(d.ID, d.Ports[i].BindingID, d.Ports[j].BindingID)
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func identity(port string) (transport.Config, error) {
@@ -235,8 +267,15 @@ func (s Service) Remove(ctx context.Context, id string) (returnErr error) {
 	if id == "" || id == "." || id == ".." || filepath.Base(id) != id {
 		return failure("device artifact identity is invalid", nil)
 	}
+	existing, err := s.Resolve(ctx, id)
+	if err != nil {
+		return err
+	}
 	directory := filepath.Join(s.Store.Dir(), "devices", id)
 	if err := action.Do(ctx, "remove virtual device artifacts", func() error {
+		if err := removePairSharedMemory(existing); err != nil {
+			return err
+		}
 		if err := os.RemoveAll(directory); err != nil {
 			return err
 		}
