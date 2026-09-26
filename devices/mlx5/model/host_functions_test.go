@@ -493,3 +493,68 @@ func TestNativeHostWriteRechecksAuthorityAfterRevocation(t *testing.T) {
 		t.Fatal("native command retained revoked privilege")
 	}
 }
+
+type observablePeers struct {
+	list    []device.PeerInfo
+	changes chan struct{}
+}
+
+func (p *observablePeers) List() []device.PeerInfo { return p.list }
+func (p *observablePeers) TrySend(device.PeerID, []byte) device.SendResult {
+	return device.SendQueued
+}
+func (p *observablePeers) TryReceive() (device.Message, bool) { return device.Message{}, false }
+func (p *observablePeers) Subscribe() device.PeerSubscription {
+	return observableSubscription{p.changes}
+}
+
+type observableSubscription struct{ changes chan struct{} }
+
+func (s observableSubscription) Changes() <-chan struct{} { return s.changes }
+func (s observableSubscription) Close()                   {}
+
+// Regression: handleHostFunctions used to call peers.List() - and its
+// fresh-slice allocation - on every single call, unconditionally. It must
+// instead skip rechecking connectivity unless its subscription actually
+// signals a change, while still catching a signaled change immediately.
+func TestHandleHostFunctionsSkipsRecheckWithoutSubscriptionSignal(t *testing.T) {
+	dpu, _ := newTestModel(t)
+	if err := dpu.DeclareSFs(); err != nil {
+		t.Fatal(err)
+	}
+	dpu.SetSwitchManager(0x0200000012345678)
+	peers := &observablePeers{
+		list:    []device.PeerInfo{{ID: "host", Port: "host", Connected: true}},
+		changes: make(chan struct{}, 1),
+	}
+	peers.changes <- struct{}{} // PeerSubscription starts with one notification.
+	dpu.ConfigureHostFunctions(peers, true, true, MaxVFs, [6]byte{2, 1, 2, 3, 4, 0})
+	dpu.enabled, dpu.initialized = true, true
+
+	if err := dpu.handleHostFunctions(); err != nil {
+		t.Fatal(err)
+	}
+	if !dpu.hostFunctions.connected {
+		t.Fatal("initial subscription signal must trigger the first recheck")
+	}
+
+	// The peer disconnects without a notification: handleHostFunctions must
+	// not see it yet, proving it skipped peers.List() instead of always
+	// calling it.
+	peers.list = []device.PeerInfo{{ID: "host", Port: "host", Connected: false}}
+	if err := dpu.handleHostFunctions(); err != nil {
+		t.Fatal(err)
+	}
+	if !dpu.hostFunctions.connected {
+		t.Fatal("handleHostFunctions rechecked connectivity without a subscription signal")
+	}
+
+	// Signal a change: now it must be picked up.
+	peers.changes <- struct{}{}
+	if err := dpu.handleHostFunctions(); err != nil {
+		t.Fatal(err)
+	}
+	if dpu.hostFunctions.connected {
+		t.Fatal("handleHostFunctions did not recheck connectivity after a subscription signal")
+	}
+}

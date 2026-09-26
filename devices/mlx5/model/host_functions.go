@@ -16,24 +16,32 @@ import (
 // All access runs on the owning frontend thread, including guest DMA and EQs.
 // No filesystem, background worker, or polling timer is involved.
 type hostFunctions struct {
-	peers       device.Peers
-	peer        device.PeerID
-	connected   bool
-	dirty       bool
-	hello       bool
-	total       uint16
-	count       uint16
-	reported    uint16
-	desired     uint16
-	barrier     bool
-	ports       [MaxVFs + 1]*Model
-	links       [MaxVFs + 1]PacketLink
-	policy      [MaxVFs + 1]uint32
-	policyDirty [MaxVFs + 1]bool
-	gate        bool
-	gateDirty   bool
-	trusted     bool
-	pending     [][]byte
+	peers device.Peers
+	// subscription reports when peer membership or connectivity might have
+	// changed, so handleHostFunctions can skip peers.List()'s allocation on
+	// every call and only recheck when something actually happened.
+	// subscribeAttempted is set on the first attempt regardless of outcome,
+	// so an unobservable peers only falls back to checking every call
+	// once, not repeatedly.
+	subscription       device.PeerSubscription
+	subscribeAttempted bool
+	peer               device.PeerID
+	connected          bool
+	dirty              bool
+	hello              bool
+	total              uint16
+	count              uint16
+	reported           uint16
+	desired            uint16
+	barrier            bool
+	ports              [MaxVFs + 1]*Model
+	links              [MaxVFs + 1]PacketLink
+	policy             [MaxVFs + 1]uint32
+	policyDirty        [MaxVFs + 1]bool
+	gate               bool
+	gateDirty          bool
+	trusted            bool
+	pending            [][]byte
 }
 
 // SetHostPrivilege binds the existing firmware authority to native PF writes.
@@ -218,36 +226,52 @@ func (m *Model) handleHostFunctions() error {
 	if !m.embedded && m.hostPrivilege != nil {
 		h.trusted = m.hostTrusted()
 	}
-	role := "dpu"
-	if m.embedded {
-		role = "host"
+	if !h.subscribeAttempted {
+		h.subscribeAttempted = true
+		if obs, ok := h.peers.(device.ObservablePeers); ok {
+			h.subscription = obs.Subscribe()
+		}
 	}
-	var peer device.PeerID
-	connected := false
-	for _, p := range h.peers.List() {
-		if p.Port == role {
-			if peer != "" {
-				peer = ""
-				connected = false
-				break
-			}
-			peer, connected = p.ID, p.Connected
+	recheck := h.subscription == nil
+	if h.subscription != nil {
+		select {
+		case <-h.subscription.Changes():
+			recheck = true
+		default:
 		}
 	}
 	var result error
-	if peer != h.peer || connected != h.connected {
-		h.peer, h.connected, h.hello, h.dirty = peer, connected, true, true
-		h.pending = nil
+	if recheck {
+		role := "dpu"
 		if m.embedded {
-			for function := range h.ports {
-				h.ports[function].enabled = false
-				m.discardHostFunction(uint16(function))
+			role = "host"
+		}
+		var peer device.PeerID
+		connected := false
+		for _, p := range h.peers.List() {
+			if p.Port == role {
+				if peer != "" {
+					peer = ""
+					connected = false
+					break
+				}
+				peer, connected = p.ID, p.Connected
 			}
-			result = errors.Join(result, m.setHostFunctionCount(0))
-			for i, mask := range h.policy {
-				h.policyDirty[i] = mask != 0
+		}
+		if peer != h.peer || connected != h.connected {
+			h.peer, h.connected, h.hello, h.dirty = peer, connected, true, true
+			h.pending = nil
+			if m.embedded {
+				for function := range h.ports {
+					h.ports[function].enabled = false
+					m.discardHostFunction(uint16(function))
+				}
+				result = errors.Join(result, m.setHostFunctionCount(0))
+				for i, mask := range h.policy {
+					h.policyDirty[i] = mask != 0
+				}
+				h.gateDirty = true
 			}
-			h.gateDirty = true
 		}
 	}
 	for budget := 0; budget < 64; budget++ {
@@ -256,7 +280,7 @@ func (m *Model) handleHostFunctions() error {
 			break
 		}
 		b := message.Data
-		if !connected || message.From != peer || len(b) < 16 || string(b[:8]) != "MLX5HST1" || (b[8] != 3 && !allZero(b[12:16])) {
+		if !h.connected || message.From != h.peer || len(b) < 16 || string(b[:8]) != "MLX5HST1" || (b[8] != 3 && !allZero(b[12:16])) {
 			continue
 		}
 		switch b[8] {
@@ -349,10 +373,10 @@ func (m *Model) handleHostFunctions() error {
 			m.notifier.Notify()
 		}
 	}
-	if !connected {
+	if !h.connected {
 		return result
 	}
-	send := func(b []byte) bool { return h.peers.TrySend(peer, b) == device.SendQueued }
+	send := func(b []byte) bool { return h.peers.TrySend(h.peer, b) == device.SendQueued }
 	if h.hello {
 		if !send(hostFrame(0)) {
 			return result
