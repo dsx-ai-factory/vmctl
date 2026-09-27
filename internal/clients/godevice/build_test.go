@@ -72,3 +72,25 @@ func TestToolchainIncludesBuildFlags(t *testing.T) {
 		t.Fatalf("toolchain=%v", toolchain)
 	}
 }
+
+// A resolved managed toolchain is used, and never switches toolchains.
+func TestCompilerUsesManagedToolchainLocally(t *testing.T) {
+	bin := t.TempDir()
+	managed := filepath.Join(bin, "go")
+	script := "#!/bin/sh\nprintf '{\"GOVERSION\":\"go1.99.0\",\"GOTOOLCHAIN\":\"%s\"}' \"$GOTOOLCHAIN\"\n"
+	if err := os.WriteFile(managed, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	compiler := Compiler{Resolve: func() (string, error) { return managed, nil }}
+	toolchain, err := compiler.Toolchain(t.Context(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if toolchain["GOVERSION"] != "go1.99.0" || toolchain["GOTOOLCHAIN"] != "local" {
+		t.Fatalf("toolchain = %v", toolchain)
+	}
+	unmanaged := Compiler{Resolve: func() (string, error) { return "", nil }}
+	if toolchain, err := unmanaged.Toolchain(t.Context(), t.TempDir()); err != nil || toolchain["GOVERSION"] == "go1.99.0" {
+		t.Fatalf("PATH fallback toolchain = %v, %v", toolchain, err)
+	}
+}

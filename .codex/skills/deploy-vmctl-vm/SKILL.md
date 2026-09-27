@@ -145,6 +145,13 @@ changes are the code under test. Require the nested KVM and vsock checks to
 pass. The image already contains the full runtime and image-build dependency
 set; do not reinstall host packages during ordinary deployment.
 
+Native PCI device tests also need the managed QEMU frontend, whose build
+dependencies the image does not contain. For those tests, apply host setup with
+`--native-devices` and without `--skip-deps`; it installs the dependencies and
+builds QEMU, which takes several minutes. Device builds from source additionally
+need `--device-builds`; the image already contains its C compiler and Go
+toolchain.
+
 ## Run real tests
 
 Use only the checkout-built inner CLI for image builds and VM operations:

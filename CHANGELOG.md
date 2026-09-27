@@ -62,6 +62,10 @@ not part of the core compatibility promise.
   `build` device declarations can use the same builder on every build and
   up, and a changed build output is applied like a changed image reference,
   with guest restart confirmation.
+- `vm host setup --device-builds`, which installs a C compiler and a managed,
+  checksum-verified Go toolchain matching `vm` for native device builds.
+  `vm doctor` reports optional `cc` and `go` checks with the expected Go
+  version.
 
 ### Upgrade and compatibility
 

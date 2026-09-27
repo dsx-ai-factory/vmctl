@@ -21,6 +21,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/clients/godevice"
 	"github.com/nvidia-dev/vmctl/internal/deviceartifact"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/gotoolchain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
 	"github.com/nvidia-dev/vmctl/internal/ociregistry"
 	"github.com/nvidia-dev/vmctl/internal/state"
@@ -52,7 +53,7 @@ func New(store *state.Store) (*Service, error) {
 	if err != nil {
 		return nil, localError("device registry credentials cannot be located", "", err)
 	}
-	return &Service{Store: store, Platform: HostPlatform(), Compiler: godevice.Compiler{}, Registry: deviceregistry.Client{Keychain: ociregistry.StoreKeychain{Store: credentials, Fallback: authn.DefaultKeychain}}}, nil
+	return &Service{Store: store, Platform: HostPlatform(), Compiler: godevice.Compiler{Resolve: gotoolchain.Resolve}, Registry: deviceregistry.Client{Keychain: ociregistry.StoreKeychain{Store: credentials, Fallback: authn.DefaultKeychain}}}, nil
 }
 
 // HostPlatform is the portable package baseline for this host's CPU architecture.

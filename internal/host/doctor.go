@@ -11,7 +11,9 @@ import (
 	"runtime"
 	"syscall"
 
+	"github.com/nvidia-dev/vmctl/internal/clients/godevice"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/gotoolchain"
 	"github.com/nvidia-dev/vmctl/internal/hostcheck"
 )
 
@@ -26,9 +28,13 @@ type Check struct {
 
 type Inspector struct {
 	Commands hostcheck.Client
-	Stat     func(string) (os.FileInfo, error)
-	Access   func(string, uint32) error
-	GOOS     string
+	// ManagedGo returns the managed Go toolchain, or "" when none is installed.
+	ManagedGo func() (string, error)
+	// GoVersion reports a go executable's release, such as go1.26.7.
+	GoVersion func(context.Context, string) (string, error)
+	Stat      func(string) (os.FileInfo, error)
+	Access    func(string, uint32) error
+	GOOS      string
 }
 
 type ReadinessReport struct {
@@ -54,7 +60,7 @@ func (s ReadinessService) Inspect(ctx context.Context) (ReadinessReport, error) 
 			Fields: []diagnostic.Field{{Label: "problem", Value: "inspector dependencies are incomplete"}},
 		}
 	}
-	checks, err := s.Inspector.Checks()
+	checks, err := s.Inspector.Checks(ctx)
 	if err != nil {
 		return ReadinessReport{}, err
 	}
@@ -70,10 +76,10 @@ func (s ReadinessService) Inspect(ctx context.Context) (ReadinessReport, error) 
 }
 
 func NewInspector() Inspector {
-	return Inspector{Commands: hostcheck.NewLive(), Stat: os.Stat, Access: syscall.Access, GOOS: runtime.GOOS}
+	return Inspector{Commands: hostcheck.NewLive(), ManagedGo: gotoolchain.Resolve, GoVersion: godevice.Version, Stat: os.Stat, Access: syscall.Access, GOOS: runtime.GOOS}
 }
 
-func (i Inspector) Checks() ([]Check, error) {
+func (i Inspector) Checks(ctx context.Context) ([]Check, error) {
 	checks := []Check{{
 		Name:     "linux",
 		Required: true,
@@ -96,9 +102,34 @@ func (i Inspector) Checks() ([]Check, error) {
 		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "host command availability could not be inspected", Cause: err}
 	}
 	for _, command := range commands {
+		// Device builds prefer the managed toolchain, which is not on PATH.
+		if command.Name == "go" && i.ManagedGo != nil {
+			managed, err := i.ManagedGo()
+			if err != nil {
+				return nil, err
+			}
+			if managed != "" {
+				command.Available, command.Path = true, managed
+			}
+		}
 		detail := command.Path
 		if !command.Available {
 			detail = command.Executable + " not found on PATH"
+			if command.Name == "go" || command.Name == "cc" {
+				detail += "; to build devices, run 'sudo vm host setup --apply --device-builds'"
+			}
+		}
+		if command.Name == "go" {
+			// Name the release device builds expect so users can install it.
+			expected := "go" + gotoolchain.Version
+			detail += "; device builds expect " + expected
+			if command.Available && i.GoVersion != nil {
+				reported, err := i.GoVersion(ctx, command.Path)
+				if err != nil {
+					return nil, err
+				}
+				detail = command.Path + " reports " + reported + "; device builds expect " + expected
+			}
 		}
 		checks = append(checks, Check{Name: command.Name, Required: command.Required, OK: command.Available, Detail: detail})
 	}
