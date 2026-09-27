@@ -1,0 +1,189 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package model
+
+import (
+	"encoding/binary"
+	"time"
+)
+
+const meterObjectType = 0x24
+const meterObjectLimit = 256
+
+// Each ASO object contains two independent meters. The command namespace and
+// protection domain belong to this function, just like its queues and mkeys.
+type meterObject struct {
+	base, count, pd uint32
+	credit          [2]meterCredit
+	data            [64]byte
+}
+
+func (m *Model) meterCommand(op uint16, in, out []byte) error {
+	if len(in) < 16 {
+		out[0] = 0x50
+		return nil
+	}
+	if len(out) < 16 {
+		out[0] = 0x51
+		return nil
+	}
+	if !m.initialized {
+		out[0] = 4
+		return nil
+	}
+	if !allZero(in[2:6]) || binary.BigEndian.Uint16(in[6:8]) != meterObjectType {
+		out[0] = 3
+		return nil
+	}
+	id := binary.BigEndian.Uint32(in[8:12])
+	param := binary.BigEndian.Uint32(in[12:16])
+	if op == 0xa00 {
+		if len(in) != 144 {
+			out[0] = 0x50
+			return nil
+		}
+		// Bounded, aligned ranges; aliases and cross-VHCA access are absent.
+		log := param >> 24
+		if id != 0 || log > 6 || param&0xffffff != 0 || !allZero(in[16:32]) || in[32] != 0 || !allZero(in[36:]) {
+			out[0] = 3
+			return nil
+		}
+		pd := binary.BigEndian.Uint32(in[32:36])
+		if !m.resources[resourceKey{0x800, pd}] {
+			out[0] = 5
+			return nil
+		}
+		count := uint32(1) << log
+		for base := uint32(0); base+count <= meterObjectLimit; base += count {
+			free := true
+			for n := uint32(0); n < count; n++ {
+				if m.meters[base+n] != nil {
+					free = false
+					break
+				}
+			}
+			if !free {
+				continue
+			}
+			for n := uint32(0); n < count; n++ {
+				m.meters[base+n] = &meterObject{base: base, count: count, pd: pd}
+			}
+			binary.BigEndian.PutUint32(out[8:12], base)
+			return nil
+		}
+		out[0] = 0xf
+		return nil
+	}
+	if len(in) != 16 {
+		out[0] = 0x50
+		return nil
+	}
+	obj := m.meters[id]
+	if obj == nil || obj.base != id {
+		out[0] = 5
+		return nil
+	}
+	switch op {
+	case 0xa02:
+		if param >= obj.count {
+			out[0] = 3
+			return nil
+		}
+		if len(out) < 144 {
+			out[0] = 0x51
+			return nil
+		}
+		obj = m.meters[id+param]
+		binary.BigEndian.PutUint32(out[8:12], id)
+		binary.BigEndian.PutUint32(out[32:36], obj.pd)
+		copy(out[80:144], obj.data[:])
+	case 0xa03:
+		if param != 0 {
+			out[0] = 3
+			return nil
+		}
+		for _, table := range m.tables {
+			for _, entry := range table.entries {
+				if entry.meter != nil && entry.meter.id >= id && entry.meter.id < id+obj.count {
+					out[0] = 6
+					return nil
+				}
+			}
+		}
+		for n := uint32(0); n < obj.count; n++ {
+			delete(m.meters, id+n)
+		}
+	default:
+		// Meter parameters are programmed through ACCESS_ASO, not MODIFY.
+		out[0] = 2
+	}
+	return nil
+}
+
+// writeMeterASO implements the byte-mask, unconditional write used to program
+// representor meters. Validate the entire update before changing either meter.
+// Other ASO operations fail explicitly rather than completing a partial write.
+func (m *Model) writeMeterASO(sq *nicObject, wqe []byte) bool {
+	if len(wqe) != 128 || wqe[0] != 2 {
+		return false
+	}
+	obj := m.meters[binary.BigEndian.Uint32(wqe[12:16])]
+	if obj == nil || obj.pd != get32(sq.context[48:], "wq", "pd") {
+		return false
+	}
+	ctrl := wqe[16:64]
+	if !allZero(ctrl[:12]) || ctrl[12] != 0x40 || ctrl[13] != 0x11 || ctrl[14] != 0 || ctrl[15] != 0x40 || !allZero(ctrl[16:40]) {
+		return false
+	}
+	mask := binary.BigEndian.Uint64(ctrl[40:48])
+	data := obj.data
+	for i := range data {
+		if mask&(uint64(1)<<(63-i)) != 0 {
+			data[i] = wqe[64+i]
+		}
+	}
+	for offset := 0; offset < 64; offset += 32 {
+		p := data[offset : offset+32]
+		// Initial implementation accepts single-bucket, green-start packet meters.
+		if p[0] != 0 && p[0] != 0xa3 {
+			return false
+		}
+		if !allZero(p[1:8]) || p[8] > 31 || p[10] > 31 || !allZero(p[12:]) {
+			return false
+		}
+	}
+	for i := range obj.credit {
+		if mask&(uint64(0xffffffff)<<(32*(1-i))) != 0 {
+			obj.credit[i] = meterCredit{}
+		}
+	}
+	obj.data = data
+	return true
+}
+
+// meterCredit uses bytes as tokens. Packet mode charges 128 bytes per packet;
+// CIR is encoded in bits/s, while CBS is encoded in bytes. Elapsed time comes
+// from a monotonic clock supplied by the packet-processing boundary.
+type meterCredit struct {
+	tokens  float64
+	updated time.Time
+}
+
+func (c meterCredit) consume(parameters []byte, cost float64, now time.Time) (meterCredit, bool) {
+	capacity := float64(uint64(parameters[9]) << parameters[8])
+	if c.updated.IsZero() {
+		c.tokens = capacity
+	} else if now.After(c.updated) {
+		rate := float64(uint64(parameters[11])*1_000_000_000) / float64(uint64(1)<<parameters[10])
+		c.tokens = min(capacity, c.tokens+now.Sub(c.updated).Seconds()*rate)
+	}
+	if now.After(c.updated) {
+		c.updated = now
+	}
+	if c.tokens < cost {
+		return c, false
+	}
+	c.tokens -= cost
+	return c, true
+}

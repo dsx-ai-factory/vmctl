@@ -33,6 +33,8 @@ func (m *Model) resetResources() {
 	m.qCounterOutOfBuffer = make(map[uint32]uint64)
 	m.eqs = make(map[byte]*eventQueue)
 	m.tables = make(map[uint32]*flowTable)
+	m.meters = make(map[uint32]*meterObject)
+	m.flowCounters = make(map[uint32]*flowCounter)
 	m.rootTable, m.fdbRoot = 0, 0
 	m.switchFlows, m.switchFlowOrder, m.switchNextFlow, m.switchDepth = nil, nil, 0, 0
 	if m.sf == nil {

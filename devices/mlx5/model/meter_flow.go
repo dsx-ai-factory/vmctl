@@ -1,0 +1,84 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package model
+
+import (
+	"encoding/binary"
+	"time"
+)
+
+type meterAction struct {
+	id              uint32
+	index, register byte
+}
+
+// Evaluating a route is speculative until its destination accepts the packet.
+// Keep credits and counters in a transaction so transport retries and teardown
+// lookups cannot consume another token or count the same packet twice.
+type flowEvaluation struct {
+	meters   map[*meterObject][2]meterCredit
+	counters []*flowCounter
+	octets   uint64
+}
+
+func (e *flowEvaluation) commit() {
+	for meter, credits := range e.meters {
+		meter.credit = credits
+	}
+	for _, counter := range e.counters {
+		counter.packets++
+		counter.octets += e.octets
+	}
+}
+
+func (m *Model) parseMeterAction(ctx []byte) (*meterAction, bool) {
+	slots := ctx[576:608]
+	if !allZero(slots[8:]) {
+		return nil, false
+	}
+	first := binary.BigEndian.Uint32(slots[:4])
+	control := binary.BigEndian.Uint32(slots[4:8])
+	id := first & 0xffffff
+	if first&0xff000000 != 0x80000000 || m.meters[id] == nil || control&0x0ffffffe != 0x02000004 || control>>28 > 7 {
+		return nil, false
+	}
+	return &meterAction{id: id, index: byte(control & 1), register: byte(control >> 28)}, true
+}
+
+func (m *Model) evaluateFlow(table uint32, match [512]byte, frame []byte, now time.Time) (*flowEntry, [512]byte, *flowEvaluation) {
+	evaluation := &flowEvaluation{octets: uint64(len(frame))}
+	hit, match := m.walkFlow(table, match, func(entry *flowEntry, match *[512]byte) {
+		if action := entry.meter; action != nil {
+			object := m.meters[action.id]
+			color := uint64(0)
+			if object != nil {
+				parameters := object.data[int(action.index)*32 : int(action.index+1)*32]
+				if parameters[0]&0x80 == 0 {
+					color = 2
+				} else {
+					credits, exists := evaluation.meters[object]
+					if !exists {
+						credits = object.credit
+					}
+					next, green := credits[action.index].consume(parameters, 128, now)
+					credits[action.index] = next
+					if evaluation.meters == nil {
+						evaluation.meters = make(map[*meterObject][2]meterCredit)
+					}
+					evaluation.meters[object] = credits
+					if green {
+						color = 2
+					}
+				}
+			}
+			offset := 192 + 16 + 4*(7-int(action.register))
+			value := binary.BigEndian.Uint32(match[offset : offset+4])
+			binary.BigEndian.PutUint32(match[offset:offset+4], value&^3|uint32(color))
+		}
+		if counter := m.flowCounters[entry.counter]; counter != nil {
+			evaluation.counters = append(evaluation.counters, counter)
+		}
+	})
+	return hit, match, evaluation
+}

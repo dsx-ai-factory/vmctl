@@ -64,6 +64,40 @@ The model implements:
   the complete enabled VF set; disconnect and last-VF removal withdraw it.
   Reconnect exchanges a fresh snapshot through peer notifications.
 
+### Representor miss meters
+
+The switch manager implements flow-meter ASO objects (`0x24`), unconditional
+byte-mask ACCESS_ASO writes, one execute-ASO action per FDB entry, metadata
+register color matching, and one flow counter per entry. Counter allocation
+supports single counters and aligned groups of 128, with 256 counters per
+function and bulk reads of up to 128 slots. Unallocated slots in a bulk read
+return zero; referenced allocations cannot be freed. Objects contain two
+independent single-bucket meters; allocation ranges are bounded to 64 objects
+and the function to 256 objects. Meter programming completes without carrier.
+Packet-mode meters charge 128 internal bytes per packet. Transport retries do not consume credit
+or increment counters until the packet is accepted or dropped. Referenced
+meters, counters, and protection domains cannot be freed.
+
+This supports the vendor representor `rep_config/miss_rl_cfg` command path.
+The stock Ubuntu driver does not supply that interface. The
+[library DPU image](../../library/dpu/install-mlx5-driver.sh) installs unmodified,
+SHA256-pinned DOCA 3.2.3 runtime packages with Ubuntu 24.04's 6.8 generic kernel
+and matching headers. Vendor kernel source stays in the guest runtime package;
+it is not copied into this source tree. Other ASO object types, conditional or
+readback WQEs, byte-mode or dual-bucket meters, and NIC-RX execute-ASO are unsupported and
+return errors.
+
+Model regression tests cover allocation, programming, packet coloring, burst
+exhaustion/refill, drop counters, lifetime checks, and transport backpressure.
+Station ARM64 nested-KVM acceptance with the vendor driver on kernel 6.8.0-142
+passed installation, nonzero sysfs configuration, disable/re-enable, counter
+clear, and guest restart. At 1 packet/s with a burst of 2, a 200-frame burst
+delivered 2 frames and counted 198 drops; disabling the meter delivered all 200.
+Two bursts separated by 2.2 seconds delivered 4 frames and counted 396 drops.
+The test interfaces disable DHCP and IPv6 to isolate the measured traffic.
+These checks validate representor miss metering, not general OVS meter offload
+or OVN/VPC forwarding.
+
 Firmware statistics queries support `QUERY_VPORT_COUNTER` and read-only PPCNT
 IEEE 802.3, RFC 2863, RFC 2819, per-priority, and physical-error groups. Counters
 track successful software packet transfers per function, including Ethernet
