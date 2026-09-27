@@ -38,8 +38,9 @@ func setup(d *native.Setup) error {
 	return d.Attach()
 }
 
-// The producer runs this executable to generate device.json. QEMU loads its
-// shared-library build, which runs init and invokes setup for each attachment.
+// 'vm devices build' runs this executable to record the declared interface.
+// QEMU loads its shared-library build, which runs init and invokes setup for
+// each attachment.
 func main() {
 	if err := native.WriteDescriptor(os.Stdout); err != nil {
 		log.Fatal(err)

@@ -5,8 +5,10 @@ SPDX-License-Identifier: Apache-2.0
 
 # Core device acceptance
 
-This case uses [`devices/simple`](../../../devices/simple) and a test-only
-three-port fixture wrapping the same doorbell model. It checks:
+This case uses [`devices/simple`](../../../devices/simple) and test-only
+fixtures wrapping a copy of the same doorbell model. The fixtures in
+[`testdata`](testdata) form one Go module, because devices do not import one
+another; `membership` and `regions` are its two device main packages. It checks:
 
 - Per-port PCI vendor/device/class/revision enumeration, BAR sizes and independent register access through all six BARs.
 - Guest BAR access, bidirectional broadcast interrupts, read-to-acknowledge and subsequent interrupts.
@@ -73,7 +75,7 @@ The multiple-device phase uses three 1-vCPU, 1024-MiB VMs concurrently. The
 single-device local and TCP phases run separately and continue to check existing
 stack behavior. AMD64 and ARM fixtures cover the same topology. The three-port
 phase runs two
-1-vCPU, 1024-MiB VMs after the independent-pairs phase. Its test-only manifest
+1-vCPU, 1024-MiB VMs after the independent-pairs phase. Its test-only fixture
 uses ABI 2 and declares `host`, `dpu`, and `server` ports with different
 vendor/device/class/revision tuples and one, two, and six BARs respectively.
 The probe checks each BAR's size and independent registers at offset 0x20 and

@@ -205,7 +205,7 @@ func TestDMASetupCapabilityAndRevocation(t *testing.T) {
 			return err
 		}
 		memory, err := s.Host().Memory()
-		if memory != nil || !errors.Is(err, ErrDMADisabled) || err.Error() != "native device cannot access guest memory\n  hint: declare DMA for this port in device.json and use a frontend with DMA support" {
+		if memory != nil || !errors.Is(err, ErrDMADisabled) || err.Error() != "native device cannot access guest memory\n  hint: call EnableDMA in this port's setup and use a frontend with DMA support" {
 			t.Fatalf("undeclared DMA capability: memory=%v error=%v", memory, err)
 		}
 		return s.Attach()

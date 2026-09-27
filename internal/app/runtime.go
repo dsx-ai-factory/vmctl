@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/nvidia-dev/vmctl/internal/backend"
-	"github.com/nvidia-dev/vmctl/internal/clients/godevice"
 	"github.com/nvidia-dev/vmctl/internal/commandlog"
 	"github.com/nvidia-dev/vmctl/internal/device"
 	"github.com/nvidia-dev/vmctl/internal/devicepackage"
@@ -85,7 +84,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			networkRuntime = dependencies.Network(store)
 		}
 		networkManager := networkRuntime.Attachments
-		deviceService := &device.Service{Store: store, Build: godevice.Build}
+		deviceService := &device.Service{Store: store}
 		devicePackages, err := devicepackage.New(store)
 		if err != nil {
 			return Runtime{}, errors.Join(err, closeStore())

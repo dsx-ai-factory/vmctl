@@ -7,7 +7,6 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/nvidia-dev/vmctl/internal/deviceartifact"
 	"github.com/nvidia-dev/vmctl/internal/devicefs"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/pkg/device"
@@ -235,7 +234,7 @@ func (s *Setup) Attach() error {
 	if err := s.mutable(); err != nil {
 		return err
 	}
-	if err := deviceartifact.ValidatePort(s.layout); err != nil {
+	if err := device.ValidatePort(s.layout); err != nil {
 		return err
 	}
 	if s.reset == nil && !s.layout.Chip {
@@ -366,7 +365,7 @@ func (m *attachedModel) description() device.PCIInterface {
 func (s *Setup) VMD() device.VMD { return s.vmd }
 
 // UseFilesystem declares the device-level filesystem requirement. A declaration
-// on any port makes generated device.json opt in for the whole logical device.
+// on any port opts the whole logical device's package in.
 func (s *Setup) UseFilesystem() error {
 	if err := s.mutable(); err != nil {
 		return err

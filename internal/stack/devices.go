@@ -6,6 +6,7 @@ package stack
 import (
 	"context"
 	"fmt"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -32,7 +33,6 @@ func (c Config) validateDevices() error {
 	if len(c.Devices) != 0 && c.Version != FormatVersionV5 {
 		return fmt.Errorf("devices require stack format 0.5")
 	}
-	descriptors := make(map[string]domain.DeviceDescriptor)
 	for _, name := range SortedKeys(c.Devices) {
 		configured := c.Devices[name]
 		if !device.ValidName(name) {
@@ -47,29 +47,18 @@ func (c Config) validateDevices() error {
 			}
 			continue
 		}
-		descriptor, err := device.LoadDescriptor(configured.Build)
-		if err != nil {
-			return fmt.Errorf("device %q: %w", name, err)
+		// The interface comes from the built package; ports are checked during planning.
+		if info, err := os.Stat(configured.Build); err != nil || !info.IsDir() {
+			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device build source is not a directory",
+				Fields: []diagnostic.Field{{Label: "device", Value: name}, {Label: "expected path", Value: configured.Build}},
+				Hint:   "set build to the device's Go main package directory, relative to the stack file", Cause: err}
 		}
-		descriptors[name] = descriptor
 	}
 	owners := make(map[string]string)
 	for _, name := range SortedKeys(c.VMs) {
 		vm := c.VMs[name]
 		if len(vm.Devices) != 0 && c.Version != FormatVersionV5 {
 			return fmt.Errorf("VM %q devices require stack format 0.5", name)
-		}
-		pciCount := 0
-		for _, attachment := range vm.Devices {
-			// Image interfaces are checked after package resolution during planning.
-			if descriptor, known := descriptors[attachment.Source]; known && !descriptor.Ports[attachment.Port].Chip {
-				pciCount++
-			}
-		}
-		if pciCount > domain.MaximumNativeDeviceAttachments {
-			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "VM has too many native device attachments",
-				Fields: []diagnostic.Field{{Label: "VM", Value: name}, {Label: "attachments", Value: fmt.Sprint(pciCount)}, {Label: "maximum", Value: fmt.Sprint(domain.MaximumNativeDeviceAttachments)}},
-				Hint:   "split device attachments across VMs"}
 		}
 		var addresses []string
 		for _, binding := range SortedKeys(vm.Devices) {
@@ -95,15 +84,8 @@ func (c Config) validateDevices() error {
 			if _, ok := c.Devices[attachment.Source]; !ok {
 				return fmt.Errorf("VM %q references unknown device %q", name, attachment.Source)
 			}
-			d, local := descriptors[attachment.Source]
-			_, declared := d.Ports[attachment.Port]
-			if !device.ValidName(attachment.Port) || (local && !declared) {
+			if !device.ValidName(attachment.Port) {
 				return fmt.Errorf("VM %q device %q references unknown port %q", name, attachment.Source, attachment.Port)
-			}
-			if local && d.Ports[attachment.Port].Chip && attachment.PCIAddress != "" {
-				return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "power-only device port cannot have a PCI address",
-					Fields: []diagnostic.Field{{Label: "VM", Value: name}, {Label: "attachment", Value: binding}},
-					Hint:   "omit pci_address from the power-only attachment"}
 			}
 			key := attachment.Source + ":" + attachment.Port
 			if owner, ok := owners[key]; ok {

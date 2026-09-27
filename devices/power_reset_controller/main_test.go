@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
 	"reflect"
 	"testing"
 	"time"
@@ -23,17 +22,14 @@ func TestMetadataUsesNativeSetupWithoutStartingPolicy(t *testing.T) {
 	if err := native.WriteDescriptor(&generated); err != nil {
 		t.Fatal(err)
 	}
-	declared, err := os.ReadFile("device.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var want, got domain.DeviceDescriptor
-	if err := json.Unmarshal(declared, &want); err != nil {
-		t.Fatal(err)
-	}
+	var got domain.DeviceDescriptor
 	if err := json.Unmarshal(generated.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
+	want := domain.DeviceDescriptor{ABI: 2, Name: "power_reset_controller", Ports: map[string]device.PCIInterface{
+		"chip": {Chip: true},
+		"host": {PCI: device.PCIIdentity{VendorID: 0x1234, DeviceID: 0x11f1, ClassID: 0x0880, Revision: 0xff}, BARs: []uint64{4096}, NoINTx: true},
+	}}
 	if !reflect.DeepEqual(want, got) {
 		t.Fatalf("native declaration differs: %s", generated.Bytes())
 	}

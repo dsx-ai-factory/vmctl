@@ -18,6 +18,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/nvidia-dev/vmctl/internal/clients/deviceregistry"
+	"github.com/nvidia-dev/vmctl/internal/clients/godevice"
 	"github.com/nvidia-dev/vmctl/internal/deviceartifact"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
@@ -31,9 +32,18 @@ type Registry interface {
 	List(context.Context, name.Repository) ([]deviceartifact.Entry, error)
 }
 
+// Compiler turns a device's Go main package into a shared library and the
+// interface its registered setup declares.
+type Compiler interface {
+	Build(ctx context.Context, module godevice.Module, library string) error
+	Describe(ctx context.Context, module godevice.Module) ([]byte, error)
+	Toolchain(ctx context.Context, source string) (map[string]string, error)
+}
+
 type Service struct {
 	Store    *state.Store
 	Registry Registry
+	Compiler Compiler
 	Platform deviceartifact.Platform
 }
 
@@ -42,11 +52,16 @@ func New(store *state.Store) (*Service, error) {
 	if err != nil {
 		return nil, localError("device registry credentials cannot be located", "", err)
 	}
+	return &Service{Store: store, Platform: HostPlatform(), Compiler: godevice.Compiler{}, Registry: deviceregistry.Client{Keychain: ociregistry.StoreKeychain{Store: credentials, Fallback: authn.DefaultKeychain}}}, nil
+}
+
+// HostPlatform is the portable package baseline for this host's CPU architecture.
+func HostPlatform() deviceartifact.Platform {
 	variant := "v1"
 	if runtime.GOARCH == "arm64" {
 		variant = "v8"
 	}
-	return &Service{Store: store, Platform: deviceartifact.Platform{OS: runtime.GOOS, Architecture: runtime.GOARCH, Variant: variant}, Registry: deviceregistry.Client{Keychain: ociregistry.StoreKeychain{Store: credentials, Fallback: authn.DefaultKeychain}}}, nil
+	return deviceartifact.Platform{OS: runtime.GOOS, Architecture: runtime.GOARCH, Variant: variant}
 }
 
 func localError(summary, path string, cause error) error {
@@ -182,7 +197,16 @@ func (s *Service) load(digest string) (deviceartifact.Bundle, error) {
 }
 
 func (s *Service) references() (map[string]string, error) {
-	path := filepath.Join(s.root(), "references.json")
+	return s.index("references.json", "device package references")
+}
+
+func (s *Service) saveReferences(refs map[string]string) error {
+	return s.saveIndex("references.json", "device package references", refs)
+}
+
+// index reads a small digest-valued map published atomically in the cache.
+func (s *Service) index(file, subject string) (map[string]string, error) {
+	path := filepath.Join(s.root(), file)
 	data, err := readFile(path, 4<<20)
 	if errors.Is(err, os.ErrNotExist) {
 		return make(map[string]string), nil
@@ -190,44 +214,44 @@ func (s *Service) references() (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	var refs map[string]string
-	if err := json.Unmarshal(data, &refs); err != nil {
-		return nil, localError("device package references are invalid", path, err)
+	var entries map[string]string
+	if err := json.Unmarshal(data, &entries); err != nil {
+		return nil, localError(subject+" are invalid", path, err)
 	}
-	if refs == nil {
-		return nil, deviceartifact.Invalid("device package references are invalid", nil)
+	if entries == nil {
+		return nil, deviceartifact.Invalid(subject+" are invalid", nil)
 	}
-	for _, digest := range refs {
+	for _, digest := range entries {
 		if !deviceartifact.ValidDigest(digest) {
-			return nil, deviceartifact.Invalid("device package reference digest is invalid", nil)
+			return nil, deviceartifact.Invalid(subject+" contain an invalid digest", nil)
 		}
 	}
-	return refs, nil
+	return entries, nil
 }
 
-func (s *Service) saveReferences(refs map[string]string) (returnErr error) {
-	data, err := json.Marshal(refs)
+func (s *Service) saveIndex(file, subject string, entries map[string]string) (returnErr error) {
+	data, err := json.Marshal(entries)
 	if err != nil {
-		return localError("device package references cannot be encoded", s.root(), err)
+		return localError(subject+" cannot be encoded", s.root(), err)
 	}
 	f, err := os.CreateTemp(s.root(), ".refs-")
 	if err != nil {
-		return localError("device package references cannot be staged", s.root(), err)
+		return localError(subject+" cannot be staged", s.root(), err)
 	}
 	path := f.Name()
 	defer func() {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			returnErr = errors.Join(returnErr, localError("device package reference staging cannot be removed", path, err))
+			returnErr = errors.Join(returnErr, localError(subject+" staging cannot be removed", path, err))
 		}
 	}()
 	if _, err := f.Write(data); err != nil {
-		return localError("device package references cannot be written", path, errors.Join(err, f.Close()))
+		return localError(subject+" cannot be written", path, errors.Join(err, f.Close()))
 	}
 	if err := errors.Join(f.Sync(), f.Close()); err != nil {
-		return localError("device package references cannot be synchronized", path, err)
+		return localError(subject+" cannot be synchronized", path, err)
 	}
-	if err := os.Rename(path, filepath.Join(s.root(), "references.json")); err != nil {
-		return localError("device package references cannot be published", path, err)
+	if err := os.Rename(path, filepath.Join(s.root(), file)); err != nil {
+		return localError(subject+" cannot be published", path, err)
 	}
 	return syncDir(s.root())
 }
@@ -251,43 +275,7 @@ func (s *Service) Pull(ctx context.Context, ref name.Reference) (_ deviceartifac
 	if _, err := deviceartifact.ValidateCached(b.Config, b.Manifest, b.Library, b.Digest); err != nil {
 		return deviceartifact.Entry{}, err
 	}
-	destination := s.directory(b.Digest)
-	if _, err := os.Lstat(destination); errors.Is(err, os.ErrNotExist) {
-		stage, err := os.MkdirTemp(s.root(), ".install-")
-		if err != nil {
-			return deviceartifact.Entry{}, localError("device package installation cannot be staged", s.root(), err)
-		}
-		defer func() {
-			if err := os.RemoveAll(stage); err != nil {
-				returnErr = errors.Join(returnErr, localError("device package staging cannot be removed", stage, err))
-			}
-		}()
-		if err := syncDir(s.root()); err != nil {
-			return deviceartifact.Entry{}, err
-		}
-		for _, item := range []struct {
-			name string
-			data []byte
-		}{{"package.json", b.Config}, {"manifest.json", b.Manifest}, {"device.so", b.Library}} {
-			if err := writeFile(filepath.Join(stage, item.name), item.data); err != nil {
-				return deviceartifact.Entry{}, err
-			}
-		}
-		if err := syncDir(stage); err != nil {
-			return deviceartifact.Entry{}, err
-		}
-		if err := ctx.Err(); err != nil {
-			return deviceartifact.Entry{}, localError("device package installation was canceled", destination, err)
-		}
-		if err := os.Rename(stage, destination); err != nil {
-			return deviceartifact.Entry{}, localError("device package installation cannot be published", destination, err)
-		}
-		if err := syncDir(s.root()); err != nil {
-			return deviceartifact.Entry{}, err
-		}
-	} else if err != nil {
-		return deviceartifact.Entry{}, localError("device package cache cannot be inspected", destination, err)
-	} else if _, err := s.load(b.Digest); err != nil {
+	if err := s.install(ctx, b); err != nil {
 		return deviceartifact.Entry{}, err
 	}
 	refs, err := s.references()
@@ -298,7 +286,52 @@ func (s *Service) Pull(ctx context.Context, ref name.Reference) (_ deviceartifac
 	if err := s.saveReferences(refs); err != nil {
 		return deviceartifact.Entry{}, err
 	}
-	return deviceartifact.Entry{Reference: ref.Name(), Digest: b.Digest, Metadata: b.Metadata, LibraryPath: filepath.Join(destination, "device.so")}, nil
+	return deviceartifact.Entry{Reference: ref.Name(), Digest: b.Digest, Metadata: b.Metadata, LibraryPath: filepath.Join(s.directory(b.Digest), "device.so")}, nil
+}
+
+// install publishes a verified bundle under its manifest digest. The caller
+// holds the cache claim. Existing content is revalidated rather than replaced.
+func (s *Service) install(ctx context.Context, b deviceartifact.Bundle) (returnErr error) {
+	destination := s.directory(b.Digest)
+	if _, err := os.Lstat(destination); errors.Is(err, os.ErrNotExist) {
+		stage, err := os.MkdirTemp(s.root(), ".install-")
+		if err != nil {
+			return localError("device package installation cannot be staged", s.root(), err)
+		}
+		defer func() {
+			if err := os.RemoveAll(stage); err != nil {
+				returnErr = errors.Join(returnErr, localError("device package staging cannot be removed", stage, err))
+			}
+		}()
+		if err := syncDir(s.root()); err != nil {
+			return err
+		}
+		for _, item := range []struct {
+			name string
+			data []byte
+		}{{"package.json", b.Config}, {"manifest.json", b.Manifest}, {"device.so", b.Library}} {
+			if err := writeFile(filepath.Join(stage, item.name), item.data); err != nil {
+				return err
+			}
+		}
+		if err := syncDir(stage); err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return localError("device package installation was canceled", destination, err)
+		}
+		if err := os.Rename(stage, destination); err != nil {
+			return localError("device package installation cannot be published", destination, err)
+		}
+		if err := syncDir(s.root()); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return localError("device package cache cannot be inspected", destination, err)
+	} else if _, err := s.load(b.Digest); err != nil {
+		return err
+	}
+	return nil
 }
 
 func (s *Service) Resolve(ctx context.Context, target string) (_ deviceartifact.Entry, returnErr error) {
