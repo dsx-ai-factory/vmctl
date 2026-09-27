@@ -27,6 +27,8 @@ const (
 )
 
 type Model struct {
+	// givenPages holds page addresses the driver gave with MANAGE_PAGES.
+	givenPages        []uint64
 	counters          ethernetCounters
 	vportCounterBase  ethernetCounters
 	statistics        *statistics.Collection

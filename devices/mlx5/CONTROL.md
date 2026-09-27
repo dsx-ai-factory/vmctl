@@ -69,8 +69,9 @@ silently. Deploy this revision with a fresh logical device.
 
 ## Guest commands
 
-Build with `just build`, and provision `mlx5-backend` and `mlx5-control` into the
-guest's PATH. These programs access the simulated PCI functions inside guests;
+Build them from the mlx5 module with
+`go -C devices/mlx5 build -o "$PWD/build/mlx5/" ./cmd/mlx5-control ./cmd/mlx5-backend`,
+and provision `mlx5-backend` and `mlx5-control` into the guest's PATH. These programs access the simulated PCI functions inside guests;
 they are not commands to run against physical mlx5 devices on the development
 host. The control CLI is a bring-up tool, not a replacement implementation of
 NVIDIA's vendor management commands.
