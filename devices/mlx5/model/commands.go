@@ -499,15 +499,16 @@ func (m *Model) managePages(modifier uint16, input, output []byte) {
 		output[0] = 3
 		return
 	}
-	entries := uint64(binary.BigEndian.Uint32(input[12:16]))
+	requested := binary.BigEndian.Uint32(input[12:16])
+	entries := int(requested)
 	switch modifier {
 	case 0:
 	case 1:
-		if uint64(len(input)-16) < entries*8 {
+		if len(input)-16 < entries*8 {
 			output[0] = 0x50
 			return
 		}
-		if uint64(len(m.givenPages))+entries > maxGivenPages {
+		if len(m.givenPages)+entries > maxGivenPages {
 			output[0] = 3
 			return
 		}
@@ -521,17 +522,17 @@ func (m *Model) managePages(modifier uint16, input, output []byte) {
 			m.givenPages = append(m.givenPages, binary.BigEndian.Uint64(input[16+8*i:]))
 		}
 	case 2:
-		if uint64(len(output)-16) < entries*8 {
+		if len(output)-16 < entries*8 {
 			output[0] = 0x51
 			return
 		}
-		taken := min(entries, uint64(len(m.givenPages)))
-		for i := range taken {
+		var taken uint32
+		for ; taken < requested && len(m.givenPages) > 0; taken++ {
 			last := len(m.givenPages) - 1
-			binary.BigEndian.PutUint64(output[16+8*i:], m.givenPages[last])
+			binary.BigEndian.PutUint64(output[16+8*taken:], m.givenPages[last])
 			m.givenPages = m.givenPages[:last]
 		}
-		binary.BigEndian.PutUint32(output[8:12], uint32(taken))
+		binary.BigEndian.PutUint32(output[8:12], taken)
 	default:
 		output[0] = 3
 	}
