@@ -29,6 +29,9 @@ native_port() {
     if [[ $function != 0 ]]; then port=c1pf0vf$((function-1)); fi
     local -a matches
     while :; do
+        # A new representor first appears under a temporary kernel name such
+        # as eth0; wait for udev to apply its persistent name before reading it.
+        udevadm settle --timeout=30
         matches=()
         for path in /sys/class/net/*; do
             if [[ -r $path/phys_port_name ]] && [[ $(cat "$path/phys_port_name" 2>/dev/null) == "$port" ]]; then
