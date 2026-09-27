@@ -327,9 +327,10 @@ backpressure, function isolation and cleanup. A 20-second firmware-dispatch fuzz
 run completed over 250,000 executions. Use the repository build and checks:
 
 ```sh
-just build
-go test ./devices/mlx5/... ./pkg/device/native ./internal/devicecore ./internal/clients/qemu
-go test -race ./devices/mlx5/... ./pkg/device/native
+go -C devices/mlx5 test ./...
+go test ./pkg/device/native ./internal/devicecore ./internal/clients/qemu
+go -C devices/mlx5 test -race ./...
+go test -race ./pkg/device/native
 ```
 
 For that initial implementation, the full Go suites in ordinary and recovery-instrumented builds, builder tests,

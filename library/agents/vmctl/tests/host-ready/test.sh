@@ -34,6 +34,8 @@ library_test_task 'validate vmctl development host' vm shell vmctl-dev -- \
     set -- $(df -B1 --output=size /)
     test "$2" -ge "$MINIMUM_ROOT_BYTES"
     command -v go
+    command -v cc
+    test -x /usr/local/lib/vm/go/current/go/bin/go
     command -v just
     command -v rg
     command -v vm

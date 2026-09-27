@@ -52,6 +52,9 @@ var baseRequirements = []Check{
 	{Name: "systemctl", Executable: "systemctl", Required: true},
 	{Name: "wireguard", Executable: "wg", Required: true},
 	{Name: "packer", Executable: "packer", Required: true},
+	// Building native devices from source; published device packages need neither.
+	{Name: "cc", Executable: "cc"},
+	{Name: "go", Executable: "go"},
 }
 
 func requirementsForHost(hostArchitecture string) []Check {

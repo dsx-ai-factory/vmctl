@@ -12,6 +12,7 @@ const (
 	opEnableHCA       = 0x104
 	opDisableHCA      = 0x105
 	opQueryPages      = 0x107
+	opManagePages     = 0x108
 	opQueryISSI       = 0x10a
 	opSetISSI         = 0x10b
 	opAllocQCounter   = 0x771
@@ -33,7 +34,7 @@ func (m *Model) dispatch(input, output []byte) error {
 		minOut = 12
 	case opQueryISSI:
 		minOut = 112
-	case opQueryPages, opSetISSI, 0x103, 0x302, 0x800, 0x801, 0x802, 0x803, 0x816, 0x817:
+	case opQueryPages, opManagePages, opSetISSI, 0x103, 0x302, 0x800, 0x801, 0x802, 0x803, 0x816, 0x817:
 	case 0x100:
 		minOut = 4112
 	case 0x109:
@@ -92,7 +93,7 @@ func (m *Model) dispatch(input, output []byte) error {
 			return nil
 		}
 	}
-	if modifier != 0 && opcode != opQueryPages && opcode != 0x100 && opcode != 0x805 {
+	if modifier != 0 && opcode != opQueryPages && opcode != opManagePages && opcode != 0x100 && opcode != 0x805 {
 		output[0] = 3
 		return nil
 	}
@@ -165,6 +166,8 @@ func (m *Model) dispatch(input, output []byte) error {
 			return nil
 		}
 		m.issi = 1
+	case opManagePages:
+		m.managePages(modifier, input, output)
 	case opQueryPages:
 		if !m.enabled {
 			output[0] = 4
@@ -472,4 +475,65 @@ func (m *Model) resourceCommand(op uint16, in, out []byte) {
 		}
 	}
 	out[0] = 0xf
+}
+
+// maxGivenPages bounds the driver pages a function holds, which is 8 MiB of
+// addresses; the device itself never requests pages.
+const maxGivenPages = 1 << 20
+
+// managePages accepts pages that the driver gives, returns them when it takes
+// them back, and acknowledges allocation-failure notices. QUERY_PAGES reports
+// no demand, but some drivers still give that count, including an empty
+// boot-page give, which real firmware accepts.
+func (m *Model) managePages(modifier uint16, input, output []byte) {
+	if !m.enabled {
+		output[0] = 4
+		return
+	}
+	flag := uint32(0)
+	if m.embedded {
+		flag = 0x80000000
+	}
+	// Pages belong to this function; function_id is zero.
+	if binary.BigEndian.Uint32(input[8:12]) != flag {
+		output[0] = 3
+		return
+	}
+	requested := binary.BigEndian.Uint32(input[12:16])
+	entries := int(requested)
+	switch modifier {
+	case 0:
+	case 1:
+		if len(input)-16 < entries*8 {
+			output[0] = 0x50
+			return
+		}
+		if len(m.givenPages)+entries > maxGivenPages {
+			output[0] = 3
+			return
+		}
+		for i := range entries {
+			if binary.BigEndian.Uint64(input[16+8*i:])&0xfff != 0 {
+				output[0] = 3
+				return
+			}
+		}
+		for i := range entries {
+			m.givenPages = append(m.givenPages, binary.BigEndian.Uint64(input[16+8*i:]))
+		}
+	case 2:
+		if len(output)-16 < entries*8 {
+			output[0] = 0x51
+			return
+		}
+		var taken uint32
+		for ; taken < requested && len(m.givenPages) > 0; taken++ {
+			last := len(m.givenPages) - 1
+			binary.BigEndian.PutUint64(output[16+8*taken:], m.givenPages[last])
+			m.givenPages = m.givenPages[:last]
+		}
+		binary.BigEndian.PutUint32(output[8:12], taken)
+	default:
+		output[0] = 3
+	}
 }

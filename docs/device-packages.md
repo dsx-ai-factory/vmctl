@@ -36,7 +36,9 @@ vm devices push sha256:<local-manifest-digest> nvcr.io/<org>/<team>/device-simpl
 
 `vm devices build <directory>` compiles a device's Go main package with the
 host Go toolchain and C compiler and installs the result in the local package
-cache. It prints the package's manifest digest.
+cache. It prints the package's manifest digest. Install both tools with
+`sudo vm host setup --apply --device-builds`; see
+[host setup](host-setup.md#native-device-build-tools).
 
 A device is its own Go module: the directory, or one of its parents, contains
 the device's `go.mod`. The device imports only the device SDK,

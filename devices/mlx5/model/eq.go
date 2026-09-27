@@ -24,6 +24,7 @@ type eventQueue struct {
 }
 
 func (m *Model) resetResources() {
+	m.givenPages = nil
 	m.counters = ethernetCounters{}
 	m.vportCounterBase = ethernetCounters{}
 	m.caps = m.maximumCaps()

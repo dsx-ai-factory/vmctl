@@ -33,11 +33,12 @@ set `MLX5_STACK` to the absolute path of [vm-amd64.yaml](vm-amd64.yaml); it
 uses Ubuntu 26.04 amd64 and q35 with the same three attachments. Guest binaries must match guest Linux
 architecture and include cgo MMIO support.
 
-Build the checkout with `just build` and make its `mlx5-control` and
-`mlx5-backend` guest binaries available. With the matching test `vm` in PATH:
+Build the `mlx5-control` and `mlx5-backend` guest binaries from the mlx5 module,
+which is separate from vmctl's own build. With the matching test `vm` in PATH:
 
 ```sh
-./devices/mlx5/standalone/test.sh /path/to/mlx5-control /path/to/mlx5-backend
+go -C devices/mlx5 build -o "$PWD/build/mlx5/" ./cmd/mlx5-control ./cmd/mlx5-backend
+./devices/mlx5/standalone/test.sh build/mlx5/mlx5-control build/mlx5/mlx5-backend
 ```
 
 The same `MLX5_STACK` override applies to `mft-test.sh`.
