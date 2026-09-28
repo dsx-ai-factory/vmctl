@@ -62,7 +62,6 @@ grep -Fq 'source      = "nico-local-dpf.modules.conf"' "$image_recipe"
 grep -Fq '/etc/modules-load.d/nico-local-dpf.conf' "$image_recipe"
 grep -Fqx 'fwctl' "$modules_load"
 grep -Fqx 'mlx5_fwctl' "$modules_load"
-grep -Fqx 'rdma_rxe' "$modules_load"
 if grep -Eq '^After=.*local-fs.target' "$service"; then
   echo 'DPU media consumer cannot depend on local-fs.target before cloud-init-local' >&2
   exit 1

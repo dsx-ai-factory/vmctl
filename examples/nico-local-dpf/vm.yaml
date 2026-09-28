@@ -1,14 +1,14 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-version: "0.1"
+version: "0.5"
 name: nico-local-dpf
 
-images:
-  nico-local-dpf/host:
-    build: host
-  nico-local-dpf/bmc:
-    build: bmc
+devices:
+  mlx5nic-1:
+    build: ../../devices/mlx5/cmd/mlx5-device
+  mlx5nic-2:
+    build: ../../devices/mlx5/cmd/mlx5-device
 
 networks:
   nico-local-dpf-admin:
@@ -25,10 +25,6 @@ networks:
     mtu: 9216
   nico-local-dpf-uplink-2b:
     mtu: 9216
-  nico-local-dpf-host-link-1:
-    mtu: 9000
-  nico-local-dpf-host-link-2:
-    mtu: 9000
 
 vms:
   nico-local-dpf-tor:
@@ -183,7 +179,10 @@ vms:
     ready_timeout: 45m
 
   nico-local-dpf-host-1:
-    image: nico-local-dpf/host
+    image:
+      tag: nico-local-dpf/host
+      build:
+        path: host
     # VMaaS capacity and EL2 exposure on native ARM (see README prerequisites).
     cpus: 8
     memory_mib: 32768
@@ -201,8 +200,10 @@ vms:
     nics:
       - network: nico-local-dpf-admin
         mac: "02:00:00:01:00:02"
-      - network: nico-local-dpf-host-link-1
-        mac: "52:54:00:21:00:11"
+    devices:
+      nic:
+        source: mlx5nic-1
+        port: host
   nico-local-dpf-dpu-1:
     image: nico-local-dpf/dpu-target
     depends_on: [nico-local-dpf-nico, nico-local-dpf-tor]
@@ -220,10 +221,15 @@ vms:
         mac: "02:00:00:01:00:03"
       - network: nico-local-dpf-uplink-1
         mac: "52:54:00:20:00:21"
-      - network: nico-local-dpf-host-link-1
-        mac: "52:54:00:21:00:21"
       - network: nico-local-dpf-uplink-1b
         mac: "52:54:00:22:00:21"
+    devices:
+      nic-client:
+        source: mlx5nic-1
+        port: dpu
+      nic-server:
+        source: mlx5nic-1
+        port: server
     allow_egress: true
     env:
       DPU_CONTROL_MODE:
@@ -242,7 +248,12 @@ vms:
         value: 192.168.50.1
 
   nico-local-dpf-host-bmc-1:
-    image: nico-local-dpf/bmc
+    image:
+      tag: nico-local-dpf/bmc
+      build:
+        path: bmc
+        args:
+          nico_bmc_arch: aarch64
     firmware: host/output/host-firmware.fd
     smbios:
       manufacturer: NICo Local
@@ -262,7 +273,12 @@ vms:
         value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm
 
   nico-local-dpf-dpu-bmc-1:
-    image: nico-local-dpf/bmc
+    image:
+      tag: nico-local-dpf/bmc
+      build:
+        path: bmc
+        args:
+          nico_bmc_arch: aarch64
     firmware: host/output/host-firmware.fd
     smbios:
       manufacturer: NICo Local
@@ -282,7 +298,10 @@ vms:
         value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm
 
   nico-local-dpf-host-2:
-    image: nico-local-dpf/host
+    image:
+      tag: nico-local-dpf/host
+      build:
+        path: host
     cpus: 8
     memory_mib: 32768
     accelerator: kvm
@@ -299,8 +318,10 @@ vms:
     nics:
       - network: nico-local-dpf-admin
         mac: "02:00:00:02:00:02"
-      - network: nico-local-dpf-host-link-2
-        mac: "52:54:00:21:00:12"
+    devices:
+      nic:
+        source: mlx5nic-2
+        port: host
   nico-local-dpf-dpu-2:
     image: nico-local-dpf/dpu-target
     depends_on: [nico-local-dpf-nico, nico-local-dpf-tor]
@@ -318,10 +339,15 @@ vms:
         mac: "02:00:00:02:00:03"
       - network: nico-local-dpf-uplink-2
         mac: "52:54:00:20:00:22"
-      - network: nico-local-dpf-host-link-2
-        mac: "52:54:00:21:00:22"
       - network: nico-local-dpf-uplink-2b
         mac: "52:54:00:22:00:22"
+    devices:
+      nic-client:
+        source: mlx5nic-2
+        port: dpu
+      nic-server:
+        source: mlx5nic-2
+        port: server
     allow_egress: true
     env:
       DPU_CONTROL_MODE:
@@ -340,7 +366,12 @@ vms:
         value: 192.168.50.1
 
   nico-local-dpf-host-bmc-2:
-    image: nico-local-dpf/bmc
+    image:
+      tag: nico-local-dpf/bmc
+      build:
+        path: bmc
+        args:
+          nico_bmc_arch: aarch64
     firmware: host/output/host-firmware.fd
     smbios:
       manufacturer: NICo Local
@@ -360,7 +391,12 @@ vms:
         value: 192.168.50.250:32000/nico/bmc-mock:nico-local-cefabca687c5-vm
 
   nico-local-dpf-dpu-bmc-2:
-    image: nico-local-dpf/bmc
+    image:
+      tag: nico-local-dpf/bmc
+      build:
+        path: bmc
+        args:
+          nico_bmc_arch: aarch64
     firmware: host/output/host-firmware.fd
     smbios:
       manufacturer: NICo Local

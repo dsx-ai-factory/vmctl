@@ -35,7 +35,7 @@ fi
 native_stack=$(jq -n '{machines:([
   range(1;3) | tostring as $n | {name:("nico-local-dpf-dpu-" + $n),nics:[
     {slot:1,network_name:("nico-local-dpf-uplink-" + $n)},
-    {slot:3,network_name:("nico-local-dpf-uplink-" + $n + "b")}]}
+    {slot:2,network_name:("nico-local-dpf-uplink-" + $n + "b")}]}
 ] + [{name:"nico-local-dpf-tor",nics:[range(1;3) | tostring as $n | "", "b" |
   {network_name:("nico-local-dpf-uplink-" + $n + .)}]}])}')
 jq -e --argjson count 2 --argjson allow_empty false -f "$example_dir/dpu/native-stack.jq" <<< "$native_stack" >/dev/null
@@ -43,7 +43,7 @@ if jq '.machines[0].nics[0].network_name="nico-local-dpf-fabric"' <<< "$native_s
     jq -e --argjson count 2 --argjson allow_empty true -f "$example_dir/dpu/native-stack.jq" >/dev/null; then
   echo 'old shared-fabric stack passed native preflight' >&2; exit 1
 fi
-if jq '(.machines[] | select(.name == "nico-local-dpf-dpu-2").nics) |= map(select(.slot != 3))' <<< "$native_stack" |
+if jq '(.machines[] | select(.name == "nico-local-dpf-dpu-2").nics) |= map(select(.slot != 2))' <<< "$native_stack" |
     jq -e --argjson count 2 --argjson allow_empty false -f "$example_dir/dpu/native-stack.jq" >/dev/null; then
   echo 'missing second DPU uplink passed native preflight' >&2; exit 1
 fi

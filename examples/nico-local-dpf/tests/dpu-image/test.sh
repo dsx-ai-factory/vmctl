@@ -28,8 +28,8 @@ PY
 grep -Fxq 'repository=https://linux.mellanox.com/public/repo/doca/3.4.0/ubuntu24.04/arm64-sbsa' \
   "$example_dir/dpu/install-doca-openvswitch.sh"
 
-# Noble's cloud kernel lacks fwctl and omits software RDMA. The HWE image
-# includes both; the library's boot test verifies the actual kernel interfaces.
+# Noble's cloud kernel lacks fwctl. The HWE image includes it; the library's
+# boot test verifies the actual kernel interface.
 dependency_install=$(awk '
   /^apt-get .* install / {inside=1}
   inside {print}
@@ -46,7 +46,6 @@ dependency_install=$(awk '
   }
   eval "$dependency_install"
 )
-grep -Fxq 'modprobe rdma_rxe' "$example_dir/dpu/install-kubernetes.sh"
 grep -Fxq 'modprobe fwctl' "$example_dir/dpu/install-kubernetes.sh"
 grep -Fxq 'test -d /sys/class/fwctl' "$example_dir/dpu/install-kubernetes.sh"
 

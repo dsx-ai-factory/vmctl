@@ -108,7 +108,7 @@ fi
 
 shim_names=(
   bmc-proxy dhcp-relay firmware-installer firmware-media flint devlink hardware-init host-link
-  mlxconfig mlxdevm mlxfwreset mlnx-sf mlxprivhost hbn-ip platform-detect ovs-cni
+  hbn-ip platform-detect ovs-cni
   registry-proxy installer-media
 )
 for shim in "${shim_names[@]}"; do

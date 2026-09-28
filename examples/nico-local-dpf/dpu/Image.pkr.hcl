@@ -36,11 +36,6 @@ variable "nico_local_hardware_init_binary" { type = string }
 variable "nico_local_host_link_binary" { type = string }
 variable "nico_local_vf_link_binary" { type = string }
 variable "nico_local_ovsdb_proxy_binary" { type = string }
-variable "nico_local_mlxconfig_binary" { type = string }
-variable "nico_local_mlxdevm_binary" { type = string }
-variable "nico_local_mlxfwreset_binary" { type = string }
-variable "nico_local_mlnx_sf_binary" { type = string }
-variable "nico_local_mlxprivhost_binary" { type = string }
 variable "nico_local_hbn_ip_binary" { type = string }
 variable "nico_local_platform_detect_binary" { type = string }
 
@@ -437,31 +432,6 @@ build {
   }
 
   provisioner "file" {
-    source      = var.nico_local_mlxconfig_binary
-    destination = "/tmp/nico-local-mlxconfig"
-  }
-
-  provisioner "file" {
-    source      = var.nico_local_mlxdevm_binary
-    destination = "/tmp/nico-local-mlxdevm"
-  }
-
-  provisioner "file" {
-    source      = var.nico_local_mlxfwreset_binary
-    destination = "/tmp/nico-local-mlxfwreset"
-  }
-
-  provisioner "file" {
-    source      = var.nico_local_mlnx_sf_binary
-    destination = "/tmp/nico-local-mlnx-sf"
-  }
-
-  provisioner "file" {
-    source      = var.nico_local_mlxprivhost_binary
-    destination = "/tmp/nico-local-mlxprivhost"
-  }
-
-  provisioner "file" {
     source      = var.nico_local_hbn_ip_binary
     destination = "/tmp/nico-local-hbn-ip"
   }
@@ -564,11 +534,6 @@ build {
       "sudo install -m 0644 /tmp/nico-local-vf-link@.service /etc/systemd/system/nico-local-vf-link@.service",
       "sudo install -m 0755 /tmp/nico-local-ovsdb-proxy /usr/local/libexec/nico-local-ovsdb-proxy",
       "sudo install -m 0644 /tmp/nico-local-ovsdb-proxy.service /etc/systemd/system/nico-local-ovsdb-proxy.service",
-      "sudo install -m 0755 /tmp/nico-local-mlxconfig /usr/local/sbin/mlxconfig",
-      "sudo install -m 0755 /tmp/nico-local-mlxdevm /opt/mellanox/iproute2/sbin/mlxdevm",
-      "sudo install -m 0755 /tmp/nico-local-mlxfwreset /usr/local/sbin/mlxfwreset",
-      "sudo install -m 0755 /tmp/nico-local-mlnx-sf /sbin/mlnx-sf",
-      "sudo install -m 0755 /tmp/nico-local-mlxprivhost /usr/local/sbin/mlxprivhost",
       "sudo install -m 0755 /tmp/nico-local-hbn-ip /usr/local/libexec/nico-local-hbn-ip",
       "sudo install -m 0755 /tmp/nico-local-platform-detect /usr/local/libexec/nico-local-platform-detect",
       "sudo sh /tmp/configure-hbn-apparmor",

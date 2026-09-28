@@ -13,7 +13,7 @@ if [[ ${ID:-} != ubuntu || ${VERSION_ID:-} != 24.04 || $(dpkg --print-architectu
 fi
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get install -y --no-install-recommends curl ca-certificates linux-image-generic linux-headers-generic
+apt-get install -y --no-install-recommends curl ca-certificates linux-image-generic linux-headers-generic mstflint
 
 driver_dir=$(mktemp -d /var/tmp/vm-dpu-driver.XXXXXX)
 trap 'rm -rf -- "$driver_dir"' EXIT

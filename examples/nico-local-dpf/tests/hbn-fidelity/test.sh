@@ -103,6 +103,5 @@ for topology in direct tor; do
 done
 (cd "$repo_root" && go test -buildvcs=false \
   ./examples/nico-local-dpf/src/hbn-ip \
-  ./examples/nico-local-dpf/src/mlnx-sf \
   ./examples/nico-local-dpf/src/internal/hardwarestate)
 echo 'HBN fidelity configuration, discovery, and lifecycle regressions passed.'

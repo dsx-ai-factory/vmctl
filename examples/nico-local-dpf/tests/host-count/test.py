@@ -57,10 +57,13 @@ class HostCountTest(unittest.TestCase):
 
     def test_default_matches_checked_in_topology(self):
         expected = yaml.safe_load((EXAMPLE / "vm.yaml").read_text())
-        for image in expected["images"].values():
-            image["build"] = str(EXAMPLE / image["build"])
+        for device in expected["devices"].values():
+            device["build"] = str(EXAMPLE / device["build"])
         for vm in expected["vms"].values():
             vm["firmware"] = str(EXAMPLE / vm["firmware"])
+            image = vm.get("image")
+            if isinstance(image, dict) and "build" in image:
+                image["build"]["path"] = str(EXAMPLE / image["build"]["path"])
         expected["vms"][f"{PREFIX}-tor"]["max_nic_slots"] = 8
         for number in (1, 2):
             expected["vms"][f"{PREFIX}-dpu-{number}"].update(
@@ -78,7 +81,7 @@ class HostCountTest(unittest.TestCase):
             with self.subTest(count=count):
                 stack = RENDERER.render(count)
                 self.assertEqual(len(stack["vms"]), 2 + 4 * count)
-                self.assertEqual(len(stack["networks"]), 3 + 3 * count)
+                self.assertEqual(len(stack["networks"]), 3 + 2 * count)
                 nics = [nic for vm in stack["vms"].values() for nic in vm["nics"]]
                 self.assertEqual(len(nics), len({nic["mac"] for nic in nics}))
                 self.assertTrue(all(nic["network"] in stack["networks"] for nic in nics))
