@@ -54,7 +54,7 @@ func TestHostCommandThroughNativeDMA(t *testing.T) {
 	if err := subprocess.Run(t.Context(), subprocess.Spec{Operation: "compile mlx5 command probe", Executable: "cc", Arguments: []string{"-Wall", "-Wextra", "-Werror", "-o", probe, "testdata/command.c", "-ldl"}, CaptureOutput: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := subprocess.Run(t.Context(), subprocess.Spec{Operation: "exercise mlx5 host DMA commands", Executable: probe, Arguments: []string{library, config}, CaptureOutput: true}); err != nil {
+	if err := subprocess.Run(t.Context(), subprocess.Spec{Operation: "exercise mlx5 host DMA commands", Executable: probe, Arguments: []string{library, config, "0"}, CaptureOutput: true}); err != nil {
 		t.Fatal(err)
 	}
 	t.Run("shared library profiling", func(t *testing.T) {
@@ -74,6 +74,21 @@ func TestHostCommandThroughNativeDMA(t *testing.T) {
 // capability, mlx5_core's own kernel probe fails first, before mlxprivhost
 // ever runs (reproduced live via dmesg: "mlx5_pci_vsc_init: Failed to get
 // valid vendor specific ID", "probe of 0000:02:00.0 failed").
+//
+// It also proves this PF gets the same control/SF-bearing shape as dpu
+// (VPD, control BAR, SF BAR), not a bare stub. Real mlx5_core's
+// eswitch-manager check requires a nonzero vport count, which only exists
+// once host functions are configured; a bare PF with no VFs/SFs genuinely
+// has nothing to switch, so real hardware's eswitch mode transition rejects
+// it (reproduced live: `devlink dev eswitch set ... mode switchdev` failed
+// with "Operation not supported" and issued zero commands to the mock,
+// before the SF/host-functions wiring below was added). Its packet peer is
+// still deliberately absent: it always reports link down, like an unplugged
+// cable, independent of this PCI/eswitch capability. Full eswitch-manager
+// identity requires a live server peer to configure (see
+// devices/mlx5/standalone/vm-eswitch-debug.yaml for live verification); this
+// isolated harness has none, so eswitch_manager reads back unset here, same
+// as the isolated host fixture below.
 func TestSecondPhysicalPortIsAnIndependentPF(t *testing.T) {
 	source, err := filepath.Abs("testdata/dpu-b")
 	if err != nil {
@@ -97,8 +112,8 @@ func TestSecondPhysicalPortIsAnIndependentPF(t *testing.T) {
 	}
 	endpoint := descriptor.Ports["dpu-b"]
 	if !endpoint.DMA || endpoint.PCI.VendorID != 0x15b3 || endpoint.PCI.DeviceID != 0xa2d6 || endpoint.PCI.ClassID != 0x0200 ||
-		len(endpoint.BARs) != 1 || endpoint.BARs[0] != 1<<20 || endpoint.PCIVPDBytes != 0 {
-		t.Fatalf("second physical port must be its own bare mlx5 PF, not a control/SF-bearing client: %+v", endpoint)
+		len(endpoint.BARs) != 3 || endpoint.BARs[0] != 1<<20 || endpoint.PCIVPDBytes == 0 || !endpoint.DeferredReady {
+		t.Fatalf("second physical port must have the same control/SF-bearing shape as dpu: %+v", endpoint)
 	}
 	if endpoint.PCIVendorBytes != 24 {
 		t.Fatalf("second physical port must declare the PCI vendor-specific capability mlxprivhost reads: %+v", endpoint)
@@ -115,7 +130,7 @@ func TestSecondPhysicalPortIsAnIndependentPF(t *testing.T) {
 	if err := subprocess.Run(t.Context(), subprocess.Spec{Operation: "compile mlx5 command probe", Executable: "cc", Arguments: []string{"-Wall", "-Wextra", "-Werror", "-o", probe, "testdata/command.c", "-ldl"}, CaptureOutput: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := subprocess.Run(t.Context(), subprocess.Spec{Operation: "exercise mlx5 second-port DMA commands", Executable: probe, Arguments: []string{library, config}, CaptureOutput: true}); err != nil {
+	if err := subprocess.Run(t.Context(), subprocess.Spec{Operation: "exercise mlx5 second-port DMA commands", Executable: probe, Arguments: []string{library, config, "0"}, CaptureOutput: true}); err != nil {
 		t.Fatal(err)
 	}
 }

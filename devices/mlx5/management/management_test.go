@@ -159,6 +159,29 @@ func TestOfficialRegisterPathSharesModeAndPersistsAtServer(t *testing.T) {
 			t.Fatalf("caller privilege capability: %x status=%d", out, status)
 		}
 	}
+	// mlxconfig reset sends MNVIA SET with an eight-byte, zeroed payload.
+	if _, status := exchange(dpu, 0x9024, 2, nv(control.NVInternalCPU, make([]byte, 16))); status != 0 {
+		t.Fatalf("write pending CPU mode: %d", status)
+	}
+	for _, tc := range []struct {
+		gateway *management.Gateway
+		method  byte
+		data    []byte
+		want    byte
+	}{
+		{host, 2, make([]byte, 8), control.NVWriteDenied},
+		{dpu, 1, make([]byte, 8), 6},
+		{dpu, 2, []byte{0, 0, 0, 1, 0, 0, 0, 0}, 7},
+		{dpu, 2, make([]byte, 4), 7},
+		{dpu, 2, make([]byte, 8), 0},
+	} {
+		if _, status := exchange(tc.gateway, 0x9033, tc.method, tc.data); status != tc.want {
+			t.Fatalf("MNVIA method=%d payload=%x: status=%d want=%d", tc.method, tc.data, status, tc.want)
+		}
+	}
+	if out, status := exchange(dpu, 0x9024, 1, nv(control.NVInternalCPU, make([]byte, 16))); status != 0 || binary.BigEndian.Uint32(out[12:]) != 1 {
+		t.Fatalf("reset did not restore pending CPU default: %x status=%d", out, status)
+	}
 	// Exact MNVDA GET shape sent by official MFT 4.34.1: the caller
 	// supplies capacity 256, not the TLV's 12-byte stored value length.
 	getPCI := nv(control.NVGlobalPCI, make([]byte, 256))
@@ -166,6 +189,32 @@ func TestOfficialRegisterPathSharesModeAndPersistsAtServer(t *testing.T) {
 	pci, status := exchange(host, 0x9024, 1, getPCI)
 	if status != 0 || binary.BigEndian.Uint32(pci)&0x1ff != 12 || binary.BigEndian.Uint32(pci[16:]) != 0x80000002 {
 		t.Fatalf("full-size MFT read buffer: %x, %d", pci, status)
+	}
+	// Captured mstconfig -e query headers: NEXT=0, CURRENT=1,
+	// FACTORY=2. MFT reads CURRENT internal CPU state after set_raw.
+	for _, tc := range []struct {
+		name   string
+		header uint32
+		method byte
+		status byte
+	}{
+		{"factory", 0x02890100, 1, 0},
+		{"current CPU configuration", 0x02490100, 1, 0},
+		{"reserved", 0x02c90100, 1, 7},
+		{"factory write denied", 0x02890100, 2, 7},
+		{"current write denied", 0x02490100, 2, 7},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := nv(control.NVInternalCPU, make([]byte, 256))
+			binary.BigEndian.PutUint32(in, tc.header)
+			out, status := exchange(dpu, 0x9024, tc.method, in)
+			if status != tc.status {
+				t.Fatalf("status=%d, want %d", status, tc.status)
+			}
+			if status == 0 && (binary.BigEndian.Uint32(out)&0x1ff != 16 || binary.BigEndian.Uint32(out[12:]) != 1) {
+				t.Fatalf("internal CPU TLV: %x", out)
+			}
+		})
 	}
 	priv := nv(control.NVHostPrivilege, make([]byte, 4))
 	if _, status := exchange(host, 0x9024, 2, priv); status != control.NVWriteDenied {
@@ -182,7 +231,7 @@ func TestOfficialRegisterPathSharesModeAndPersistsAtServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state.Mode != control.TrustedHost || state.Generation != 2 {
+	if state.Mode != control.TrustedHost || state.Generation != 4 {
 		t.Fatalf("split mode authority: %+v", state)
 	}
 	// Official mlxconfig SET includes sriov_valid, independently of the
@@ -204,7 +253,7 @@ func TestOfficialRegisterPathSharesModeAndPersistsAtServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state.Generation != 4 {
+	if state.Generation != 6 {
 		t.Fatalf("backpressure reapplied write: %+v", state)
 	}
 	network.full = false
@@ -232,6 +281,26 @@ func TestOfficialRegisterPathSharesModeAndPersistsAtServer(t *testing.T) {
 	if _, status := exchange(host, 0x9024, 2, nv(control.NVGlobalPCI, make([]byte, 12))); status != control.NVWriteDenied {
 		t.Fatalf("restricted host changed NVConfig: %d", status)
 	}
+	// A saved next-boot change must not masquerade as the active CPU profile.
+	if _, status := exchange(dpu, 0x9024, 2, nv(control.NVInternalCPU, make([]byte, 16))); status != 0 {
+		t.Fatalf("save CPU configuration: %d", status)
+	}
+	currentCPU := nv(control.NVInternalCPU, make([]byte, 256))
+	binary.BigEndian.PutUint32(currentCPU, 0x02490100)
+	current, status := exchange(dpu, 0x9024, 1, currentCPU)
+	if status != 0 || binary.BigEndian.Uint32(current[12:]) != 1 {
+		t.Fatalf("current CPU configuration followed pending NV write: %x, %d", current, status)
+	}
+	next, status := exchange(dpu, 0x9024, 1, nv(control.NVInternalCPU, make([]byte, 256)))
+	if status != 0 || binary.BigEndian.Uint32(next[12:]) != 0 {
+		t.Fatalf("pending CPU configuration lost: %x, %d", next, status)
+	}
+	unsupported := nv(control.NVGlobalPCI, make([]byte, 256))
+	binary.BigEndian.PutUint32(unsupported, 0x02490100)
+	if _, status := exchange(dpu, 0x9024, 1, unsupported); status != 7 {
+		t.Fatalf("unmodeled current configuration accepted: %d", status)
+	}
+
 }
 
 func TestGatewayRejectsMalformedCommandsAndSpoofedOrLateResponses(t *testing.T) {

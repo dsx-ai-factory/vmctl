@@ -24,7 +24,11 @@ func (m *Model) maximumCaps() [256]byte {
 		set(caps[:], "cmd_hca_cap", "vhca_id", MaxVFs+2)
 	}
 	if m.switchID != 0 {
+		// Real mlx5_core's eswitch-manager check requires both bits together;
+		// an eswitch manager identity alone does not imply trusted host
+		// functions, which is a separate host-provisioning concern below.
 		set(caps[:], "cmd_hca_cap", "eswitch_manager", 1)
+		set(caps[:], "cmd_hca_cap", "vport_group_manager", 1)
 	}
 	if m.hostFunctions != nil && !m.embedded && m.hostFunctions.trusted {
 		set(caps[:], "cmd_hca_cap", "vport_group_manager", 1)

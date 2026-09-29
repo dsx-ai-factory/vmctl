@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+[Unit]
+Description=Initialize native DPU management devices
+DefaultDependencies=no
+Wants=systemd-udev-settle.service
+After=systemd-modules-load.service systemd-udev-settle.service systemd-tmpfiles-setup-dev.service
+Before=cloud-init-local.service nico-local-hardware-init.service dpu-agent.service vm-nico-dpu-agent.service
+ConditionPathExistsGlob=/sys/bus/pci/drivers/mlx5_core/0000:*
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/mst start
+# The legacy flint fixture is only for guests without native mlx5 hardware.
+# Never remove a real MST character device or a populated legacy fixture.
+ExecStartPost=/usr/bin/find /dev/mst -maxdepth 1 -type f -name mt41692_pciconf0 -empty -delete
+RemainAfterExit=yes
+
+[Install]
+WantedBy=sysinit.target

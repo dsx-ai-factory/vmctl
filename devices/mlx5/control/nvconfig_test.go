@@ -105,3 +105,50 @@ func TestNVConfigInvalidWritesDoNotChangeState(t *testing.T) {
 		t.Fatal("storage failure acknowledged")
 	}
 }
+
+func TestNVResetPersistsDefaultsWithoutChangingActiveMode(t *testing.T) {
+	store, path := openTestStore(t, ZeroTrust)
+	for kind, data := range map[uint32][]byte{NVInternalCPU: make([]byte, 16), NVGlobalPCI: make([]byte, 12)} {
+		if _, status, err := store.NVConfig(t.Context(), DPU, kind, true, false, data); err != nil || status != 0 {
+			t.Fatalf("write %x: status=%d err=%v", kind, status, err)
+		}
+	}
+	if status, err := store.ResetNVConfig(t.Context(), Host); err != nil || status != NVWriteDenied {
+		t.Fatalf("host reset: %d %v", status, err)
+	}
+	if out, status, err := store.NVConfig(t.Context(), DPU, NVInternalCPU, false, false, make([]byte, 16)); err != nil || status != 0 || binary.BigEndian.Uint32(out) != 0 {
+		t.Fatalf("denied reset mutated pending state: %x %d %v", out, status, err)
+	}
+	if status, err := store.ResetNVConfig(t.Context(), DPU); err != nil || status != 0 {
+		t.Fatalf("DPU reset: %d %v", status, err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ResetNVConfig(t.Context(), DPU); err == nil {
+		t.Fatal("closed store reset acknowledged")
+	}
+	reopened, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := reopened.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	for kind, size := range map[uint32]int{NVInternalCPU: 16, NVGlobalPCI: 12} {
+		got, status, err := reopened.NVConfig(t.Context(), DPU, kind, false, false, make([]byte, size))
+		if err != nil || status != 0 {
+			t.Fatalf("read reset state: %d %v", status, err)
+		}
+		want, status, err := reopened.NVConfig(t.Context(), DPU, kind, false, true, make([]byte, size))
+		if err != nil || status != 0 || !bytes.Equal(got, want) {
+			t.Fatalf("reset %x not persisted: %x want %x status=%d err=%v", kind, got, want, status, err)
+		}
+	}
+	state, err := reopened.Query(t.Context())
+	if err != nil || state.Mode != ZeroTrust {
+		t.Fatalf("active mode changed: %+v %v", state, err)
+	}
+}

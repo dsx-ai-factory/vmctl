@@ -33,6 +33,16 @@ func access(ctx context.Context, store *control.Store, role control.Role, reg ui
 	// GET methods never write NV state. Unsupported registers/methods are
 	// explicit protocol errors, not successful zero-filled responses.
 	switch reg {
+	case 0x9033: // MNVIA: invalidate all saved configuration, SET only.
+		if !write {
+			return 6, nil
+		}
+		// Target 0 is ALL; bits 4..8 identify the writer. Other fields
+		// are reserved (mstflint reg_access_hca_mnvia_reg_ext).
+		if len(data) != 8 || binary.BigEndian.Uint32(data)&^uint32(0x1f0) != 0 || binary.BigEndian.Uint32(data[4:]) != 0 {
+			return 7, nil
+		}
+		return store.ResetNVConfig(ctx, role)
 	case 0x9034: // MNVGC
 		if write {
 			return 6, nil
@@ -102,10 +112,16 @@ func access(ctx context.Context, store *control.Store, role control.Role, reg ui
 			return 7, nil
 		}
 		mode := (header >> 22) & 3
-		if mode > 1 || write && mode != 0 {
+		// MNVDA access modes are NEXT=0, CURRENT=1, FACTORY=2.
+		// MFT also reads CURRENT internal-CPU configuration after set_raw,
+		// even when MNVGC does not advertise general current-setting reads.
+		currentCPU := mode == 1 && kind == control.NVInternalCPU
+		if mode != 0 && mode != 2 && !currentCPU || write && mode != 0 {
 			return 7, nil
 		}
-		out, status, err := store.NVConfig(ctx, role, kind, write, mode == 1, data[12:12+length])
+		// The modeled CPU remains embedded; pending NV writes do not change
+		// that active profile. Its current value equals the factory profile.
+		out, status, err := store.NVConfig(ctx, role, kind, write, mode == 2 || currentCPU, data[12:12+length])
 		if err != nil || status != 0 {
 			return status, err
 		}

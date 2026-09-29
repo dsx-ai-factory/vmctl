@@ -21,14 +21,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/subprocess"
 )
 
-const (
-	defaultSysfsRoot   = "/run/nico-local-hardware-sysfs"
-	physicalDevice     = "0000:03:00.0"
-	blueField3ID       = "0xa2dc\n"
-	mellanoxVendorID   = "0x15b3\n"
-	ethernetClassID    = "0x020000\n"
-	blueField3Modalias = "pci:v000015B3d0000A2DCsv000015B3sd0000A2DCbc02sc00i00\n"
-)
+const defaultSysfsRoot = "/run/nico-local-hardware-sysfs"
 
 func main() {
 	if err := run(os.Getenv); err != nil {
@@ -50,6 +43,15 @@ func run(getenv func(string) string) error {
 	if err := detachModeledSysfs(physicalP0, unix.Unmount); err != nil {
 		return err
 	}
+	driver, err := filepath.EvalSymlinks("/sys/class/net/p0/device/driver")
+	if err != nil {
+		return fmt.Errorf("resolve physical p0 driver: %w", err)
+	}
+	if filepath.Base(driver) == "mlx5_core" {
+		// Native mlx5 owns its netdev and auxiliary devices. Overlaying
+		// either would hide kernel objects from DPF and sriovnet.
+		return nil
+	}
 	root := getenv("NICO_LOCAL_HARDWARE_SYSFS_ROOT")
 	if root == "" {
 		root = defaultSysfsRoot
@@ -62,9 +64,6 @@ func run(getenv func(string) string) error {
 		return err
 	}
 	if err := prepareP0(root); err != nil {
-		return err
-	}
-	if err := preparePCIDevices(root, getenv("DPU_SERIAL")); err != nil {
 		return err
 	}
 	if err := prepareAuxiliaryBus(root); err != nil {
@@ -142,8 +141,8 @@ func prepareP0(root string) error {
 			return fmt.Errorf("write modeled p0 sysfs attribute %s: %w", name, err)
 		}
 	}
-	if err := os.Symlink("/sys/bus/pci/devices/"+physicalDevice, filepath.Join(p0, "device")); err != nil {
-		return fmt.Errorf("create modeled p0 device link: %w", err)
+	if err := linkPhysicalDevice("/sys/class/net/p0", p0); err != nil {
+		return err
 	}
 	resolved, err := filepath.EvalSymlinks("/sys/class/net/p0")
 	if err != nil {
@@ -160,56 +159,14 @@ func netdevAttributeUnavailable(name string, err error) bool {
 		(name == "carrier" && errors.Is(err, unix.EINVAL))
 }
 
-func preparePCIDevices(root, serial string) error {
-	source := filepath.Join(root, "pci", "devices")
-	if err := mirrorSymlinkDirectory("/sys/bus/pci/devices", source); err != nil {
-		return err
+// Preserve the kernel device association instead of inventing a PCI endpoint.
+func linkPhysicalDevice(netdev, mirror string) error {
+	device, err := filepath.EvalSymlinks(filepath.Join(netdev, "device"))
+	if err != nil {
+		return fmt.Errorf("resolve physical network device: %w", err)
 	}
-	fakeDevice := filepath.Join(source, physicalDevice)
-	if err := os.MkdirAll(filepath.Join(fakeDevice, "net"), 0o755); err != nil { // #nosec G301 -- Modeled PCI discovery directories must match kernel sysfs traversal permissions.
-		return fmt.Errorf("create modeled BlueField PCI device: %w", err)
-	}
-	if err := writePCIIdentity(fakeDevice, serial); err != nil {
-		return err
-	}
-	if err := os.Symlink("/sys/class/net/p0", filepath.Join(fakeDevice, "net", "p0")); err != nil {
-		return fmt.Errorf("link modeled BlueField PCI device to p0: %w", err)
-	}
-	if err := unix.Mount(source, "/sys/bus/pci/devices", "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
-		return fmt.Errorf("attach modeled PCI devices: %w", err)
-	}
-	return nil
-}
-
-func writePCIIdentity(deviceDirectory, serial string) error {
-	serial = strings.TrimSpace(serial)
-	if serial == "" {
-		return errors.New("DPU_SERIAL is required to model BlueField PCI VPD")
-	}
-	if len(serial) > 255 {
-		return fmt.Errorf("DPU_SERIAL is too long for a PCI VPD SN record: %d bytes", len(serial))
-	}
-	for name, value := range map[string]string{
-		"class":            ethernetClassID,
-		"device":           blueField3ID,
-		"modalias":         blueField3Modalias,
-		"subsystem_device": blueField3ID,
-		"subsystem_vendor": mellanoxVendorID,
-		"vendor":           mellanoxVendorID,
-	} {
-		if err := os.WriteFile(filepath.Join(deviceDirectory, name), []byte(value), 0o444); err != nil { // #nosec G306 -- The fixed PCI identity attributes are intentionally readable by all device-discovery consumers.
-			return fmt.Errorf("write modeled BlueField PCI %s: %w", name, err)
-		}
-	}
-	if err := os.Symlink("/sys/bus/pci/drivers/mlx5_core", filepath.Join(deviceDirectory, "driver")); err != nil {
-		return fmt.Errorf("link modeled BlueField PCI driver: %w", err)
-	}
-	recordLength := len(serial) + 3
-	vpd := []byte{0x90, byte(recordLength), byte(recordLength >> 8), 'S', 'N', byte(len(serial))} // #nosec G115 -- The serial is limited to 255 bytes above; the record length is encoded as two little-endian bytes.
-	vpd = append(vpd, serial...)
-	vpd = append(vpd, 0x78)
-	if err := os.WriteFile(filepath.Join(deviceDirectory, "vpd"), vpd, 0o444); err != nil { // #nosec G306 -- PCI VPD is public hardware identity, matching the kernel sysfs read-only permissions.
-		return fmt.Errorf("write modeled BlueField PCI VPD: %w", err)
+	if err := os.Symlink(device, filepath.Join(mirror, "device")); err != nil {
+		return fmt.Errorf("link physical network device: %w", err)
 	}
 	return nil
 }

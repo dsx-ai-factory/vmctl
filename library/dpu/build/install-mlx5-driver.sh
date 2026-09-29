@@ -54,7 +54,11 @@ modinfo -k "$kernel" fwctl >/dev/null
 modinfo -k "$kernel" mst_pci >/dev/null
 modinfo -k "$kernel" mst_pciconf >/dev/null
 install -d -m 0755 /etc/modprobe.d /etc/default/grub.d
-printf '%s\n' 'blacklist mlx5_ib' >/etc/modprobe.d/mlx5-ethernet-only.conf
+# openibd explicitly loads mlx5_ib, bypassing a module blacklist. Keep its
+# mlx5 loader disabled and let modules-load/udev load the Ethernet driver.
+sed -i '/^[[:space:]]*MLX5_LOAD=/d' /etc/infiniband/openib.conf
+printf '%s\n' 'MLX5_LOAD=no' >>/etc/infiniband/openib.conf
+printf '%s\n' 'blacklist mlx5_ib' 'install mlx5_ib /bin/false' >/etc/modprobe.d/mlx5-ethernet-only.conf
 # Match the kernel checked above even if the base image contains another ABI.
 printf 'GRUB_DEFAULT="Advanced options for Ubuntu>Ubuntu, with Linux %s"\n' "$kernel" >/etc/default/grub.d/60-vm-dpu-kernel.cfg
 update-initramfs -u -k "$kernel"

@@ -36,13 +36,26 @@ static void prepare(uint16_t opcode, unsigned out_size)
     entry[7] = 16;
     entry[16] = opcode >> 8;
     entry[17] = opcode & 255;
-    entry[59] = out_size;
+    entry[58] = out_size >> 8;
+    entry[59] = out_size & 255;
     entry[60] = 0x42;
     entry[63] = 1;
     if (out_size > 16) {
-        entry[54] = 0x80; /* output mailbox DMA address 0x8000 */
-        memset(memory + 0x8000, 0, 576);
-        memory[0x823d] = 0x42;
+        /* Chained 576-byte output mailboxes, 1024-aligned, base 0x8000. Each
+         * block needs a big-endian sequence number at byte 568, a token byte
+         * at 573 matching entry[60], and a big-endian next-block address at
+         * byte 560 (zero on the last block). */
+        entry[54] = 0x80;
+        unsigned data_len = out_size - 16;
+        unsigned blocks = (data_len + 511) / 512;
+        for (unsigned i = 0; i < blocks; i++) {
+            unsigned char *block = memory + 0x8000 + i * 1024;
+            memset(block, 0, 576);
+            block[571] = (unsigned char)i;
+            block[573] = 0x42;
+            uint64_t next = (i + 1 < blocks) ? (uint64_t)(0x8000 + (i + 1) * 1024) : 0;
+            for (int b = 0; b < 8; b++) { block[560 + b] = (unsigned char)(next >> (8 * (7 - b))); }
+        }
     }
     unsigned char checksum = 0xff;
     for (unsigned i = 0; i < 64; i++) { checksum ^= entry[i]; }
@@ -54,7 +67,8 @@ static void prepare(uint16_t opcode, unsigned out_size)
 
 int main(int argc, char **argv)
 {
-    if (argc != 3) { return 2; }
+    if (argc != 4) { return 2; }
+    int want_eswitch_manager = argv[3][0] == '1';
     void *library = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
     if (!library) { fprintf(stderr, "%s\n", dlerror()); return 1; }
     LOAD(VMDeviceOpenEvents, open_fn);
@@ -79,6 +93,15 @@ int main(int argc, char **argv)
     prepare(0xffff, 16); /* unknown commands must fail explicitly */
     VMDeviceWrite(handle, 0, 0x18, 0x01000000, 4);
     if (memory[0x103f] != 0 || memory[0x1020] != 2) { return 7; }
+    /* QUERY_HCA_CAP, op_mod 0: maximum general_hca_cap. The device requires a
+     * full 4096-byte (8-block) output mailbox for this opcode regardless of
+     * the capability struct's real 256-byte size. eswitch_manager is wire bit
+     * 0x1a7, byte 52 of that struct, landing in block 0 at guest offset
+     * 0x8000 + 52 = 0x8034, LSB. */
+    prepare(0x100, 16 + 4096);
+    VMDeviceWrite(handle, 0, 0x18, 0x01000000, 4);
+    if (memory[0x103f] != 0 || memory[0x1020] != 0) { return 9; }
+    if (!!(memory[0x8034] & 1) != want_eswitch_manager) { return 10; }
     VMDeviceReset(handle);
     if (VMDeviceRead(handle, 0, 0x14, 4) != 0x56000000) { return 8; }
     dispatching = 0;

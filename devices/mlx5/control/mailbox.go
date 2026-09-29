@@ -57,7 +57,7 @@ func portRole(port string) Role {
 	switch port {
 	case "host":
 		return Host
-	case "dpu":
+	case "dpu", "dpu-b":
 		return DPU
 	case "server":
 		return Server

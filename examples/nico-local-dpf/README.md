@@ -22,6 +22,22 @@ the required ARM atomics; native ARM hosts use KVM with CPU model `host`.
 Full unassisted E2E acceptance remains incomplete. Component readiness and
 successful retained-lab networking are not substitutes for a clean full run.
 
+The native mlx5 uplinks are named `p0` and `p1`; the virtio fabric transports
+are named `p0virt` and `p1virt`. The DPU image initializes both native PCI
+functions in switchdev before hardware discovery and the DPF agent. This
+creates PCI-owned PF representors for DPF discovery; physical uplink devlink
+entries may remain auxiliary-owned. Native netdev and auxiliary sysfs objects
+are not overlaid by the legacy hardware shim.
+
+This boot setup establishes management discovery, not complete fabric
+connectivity. OVS client/server transport wiring and the second native uplink's
+packet peer remain unfinished. Validate naming and PCI discovery on a running
+deployment with:
+
+```sh
+bash examples/nico-local-dpf/tests/native-switchdev/test.sh nico-local-dpf-dpu-1 nico-local-dpf-dpu-2
+```
+
 ## Run
 
 Use the installed `vm` from PATH, its matching user daemon, and working KVM.

@@ -71,13 +71,23 @@ func (b *BAR) poll() {
 		if !valid {
 			continue
 		}
+		// dpu-b has no packet peer wire (see host.go), so role 3 is never
+		// actually observed here yet. This single shared rx path still
+		// serializes every origin into one stream with no more than this
+		// role tag distinguishing them — effectively one global eswitch view
+		// here rather than an independent one per physical port, even though
+		// each port's model already carries its own independent eswitch/
+		// vport identity.
 		role := uint64(0)
 		for _, peer := range b.peers.List() {
 			if peer.ID == message.From {
-				if peer.Port == "host" {
+				switch peer.Port {
+				case "host":
 					role = 1
-				} else if peer.Port == "dpu" {
+				case "dpu":
 					role = 2
+				case "dpu-b":
+					role = 3
 				}
 			}
 		}
@@ -160,12 +170,15 @@ func (b *BAR) Write(offset, value uint64, size uint32) {
 			b.result = device.SendInvalid
 			role := b.destination >> 16
 			fn := b.destination & 0xffff
-			if role < 1 || role > 2 || fn > 63 || b.txLength < 14 || b.txLength > MaxFrame {
+			if role < 1 || role > 3 || fn > 63 || b.txLength < 14 || b.txLength > MaxFrame {
 				return
 			}
 			port := "host"
-			if role == 2 {
+			switch role {
+			case 2:
 				port = "dpu"
+			case 3:
+				port = "dpu-b"
 			}
 			peer := peerFor(b.peers, port)
 			if peer == "" {

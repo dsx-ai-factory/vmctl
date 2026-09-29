@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"log"
 	"os"
+	"path/filepath"
 
 	"github.com/nvidia-dev/vmctl/devices/mlx5/control"
 	"github.com/nvidia-dev/vmctl/devices/mlx5/firmware"
@@ -31,15 +32,17 @@ func SetupHost(s *native.Setup) error {
 // configuration snapshot BAR0, packet BAR1 and reserved BAR2. Attachment names
 // are authenticated transport roles.
 func Setup(s *native.Setup) error {
-	if s.Port() == "host" || s.Port() == "dpu" {
-		return setupClient(s, true)
-	}
-	if s.Port() == "dpu-b" {
+	if s.Port() == "host" || s.Port() == "dpu" || s.Port() == "dpu-b" {
 		// Real BlueField hardware exposes a second physical port as its own PCI
 		// function, not a second port on the first function's PF: dpu-agent's PF
-		// enumeration assumes one physical port per function. This function has
-		// no peer wire, so it always reports link down, like an unplugged cable.
-		return setupClient(s, false)
+		// enumeration assumes one physical port per function. dpu-b gets the
+		// same control-plane machinery as dpu (SFs, host functions, eswitch
+		// manager identity) so it presents as a real, independent PF instead of
+		// a bare stub — real eswitch-manager checks require a nonzero vport
+		// count, which only exists once host functions are configured. It has
+		// no packet peer wire, so it always reports link down, like an
+		// unplugged cable; that is orthogonal to eswitch/PCI capability.
+		return setupClient(s, true)
 	}
 	if err := s.UseFilesystem(); err != nil {
 		return err
@@ -118,19 +121,6 @@ func setupClient(s *native.Setup, withControl bool) error {
 		return err
 	}
 	reset := m.Reset
-	if !withControl && s.Port() == "dpu-b" {
-		// mlxprivhost et al. identify BlueField hardware by reading a chip
-		// device-ID register (0xf0014, e.g. 0x214 for BlueField-2) through the
-		// PCI vendor-specific capability, not through PCI vendor:device ID or
-		// any embedded-CPU signal. Reproduced live: without this capability,
-		// mlx5_core's own probe fails first ("mlx5_pci_vsc_init: Failed to get
-		// valid vendor specific ID"), before mlxprivhost ever runs.
-		gateway := management.NewGateway(s.Peers())
-		if err := s.PCIVendorCapability(24, gateway.Read, gateway.Write); err != nil {
-			return err
-		}
-		reset = func() { m.Reset(); gateway.Reset() }
-	}
 	if withControl {
 		router := packet.NewRouter(s.Peers())
 		router.SetStatistics(counters)
@@ -161,7 +151,7 @@ func setupClient(s *native.Setup, withControl bool) error {
 					// A locally assigned GUID derives from the persisted device ID.
 					m.SetSwitchManager(0x0200000000000000 | uint64(c.DeviceID))
 				}
-				m.ConfigureHostFunctions(router.HostFunctions(), s.Port() == "dpu", c.Mode == control.TrustedHost, c.Effective.Functions(), c.MAC(0))
+				m.ConfigureHostFunctions(router.HostFunctions(), s.Port() == "dpu" || s.Port() == "dpu-b", c.Mode == control.TrustedHost, c.Effective.Functions(), c.MAC(0))
 				for function, client := range hostClients {
 					m.SetHostFunctionLink(uint16(function), client)
 				}
@@ -177,7 +167,7 @@ func setupClient(s *native.Setup, withControl bool) error {
 		if err := s.BAR(control.BARSize, mailbox.Read, mailbox.Write); err != nil {
 			return err
 		}
-		if s.Port() == "dpu" {
+		if s.Port() == "dpu" || s.Port() == "dpu-b" {
 			if err := m.DeclareSFs(); err != nil {
 				return err
 			}
@@ -190,24 +180,28 @@ func setupClient(s *native.Setup, withControl bool) error {
 			}
 		}
 		gateway := management.NewGateway(router.Management())
-		if os.Getenv("VM_MLX5_TRACE") == "1" {
-			gateway.Trace = func(b []byte) { log.Printf("mlx5 management request=%x", b[:min(len(b), 320)]) }
+		if tl := traceLogger(s); tl != nil {
+			gateway.Trace = func(b []byte) { tl.Printf("mlx5 management request=%x", b[:min(len(b), 320)]) }
 		}
 		if err := s.PCIVendorCapability(24, gateway.Read, gateway.Write); err != nil {
 			return err
 		}
 		functions := packet.NewFunctions(router.Packets())
 		functions.SetStatistics(counters)
-		role := "server"
-		if s.Port() == "host" {
-			role = "dpu"
+		if s.Port() != "dpu-b" {
+			// dpu-b has no packet peer wire: it always reports link down, like
+			// an unplugged cable, independent of its eswitch/SF/VF capability.
+			role := "server"
+			if s.Port() == "host" {
+				role = "dpu"
+			}
+			packetClient, err = functions.OpenPeer(0, 0, role)
+			if err != nil {
+				return err
+			}
+			functions.SetNotifier(0, notifier)
+			m.SetPacketLink(packetClient)
 		}
-		packetClient, err = functions.OpenPeer(0, 0, role)
-		if err != nil {
-			return err
-		}
-		functions.SetNotifier(0, notifier)
-		m.SetPacketLink(packetClient)
 		if s.Port() == "dpu" {
 			for function := uint16(0); function <= model.MaxVFs; function++ {
 				client, err := functions.OpenPeer(function+1, function, "host")
@@ -299,12 +293,30 @@ func setupClient(s *native.Setup, withControl bool) error {
 	return s.Attach()
 }
 
+// traceLogger returns a logger writing to VM_MLX5_TRACE_DIR/mlx5-trace-<port>.log,
+// one file per port. QEMU daemonizes with no captured stdio, so log.Printf
+// output from a dlopen'd device plugin has nowhere to land; tracing needs its
+// own file to be observable at all.
+func traceLogger(s *native.Setup) *log.Logger {
+	dir := os.Getenv("VM_MLX5_TRACE_DIR")
+	if dir == "" {
+		return nil
+	}
+	path := filepath.Join(dir, "mlx5-trace-"+s.Port()+".log")
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+	if err != nil {
+		log.Printf("warning: cannot open mlx5 trace file %s: %v", path, err)
+		return nil
+	}
+	return log.New(f, "", log.LstdFlags|log.Lmicroseconds)
+}
+
 func declareClientHardware(s *native.Setup, m *model.Model, deviceID uint16) error {
-	if os.Getenv("VM_MLX5_TRACE") == "1" {
+	if tl := traceLogger(s); tl != nil {
 		m.Trace = func(op, mod uint16, input []byte, outSize int, status byte) {
-			log.Printf("mlx5 command opcode=%#x modifier=%#x input=%d output=%d status=%#x", op, mod, len(input), outSize, status)
+			tl.Printf("mlx5 command opcode=%#x modifier=%#x input=%d output=%d status=%#x", op, mod, len(input), outSize, status)
 			if status != 0 || op == 0x805 || op == 0x750 {
-				log.Printf("mlx5 request prefix=%x", input[:min(len(input), 384)])
+				tl.Printf("mlx5 request prefix=%x", input[:min(len(input), 384)])
 			}
 		}
 	}

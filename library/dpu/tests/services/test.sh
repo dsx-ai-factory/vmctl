@@ -34,6 +34,11 @@ library_test_task 'validate DPU software and configuration' vm shell dpu -- sh -
   test "$(dpkg-query -W -f="\${Version}" mlnx-ofed-kernel-dkms)" = 25.10.OFED.25.10.3.1.8.1-1
   # Software SFs and native DOCA telemetry need these kernel interfaces.
   modinfo rdma_rxe >/dev/null
+  test ! -d /sys/module/mlx5_ib
+  . /etc/infiniband/openib.conf
+  test "$MLX5_LOAD" = no
+  modprobe -n mlx5_ib | grep -F "install /bin/false" >/dev/null
+  systemctl is-enabled --quiet vm-dpu-mst.service
   test -d /sys/class/fwctl
   command -v podman
   command -v ovs-vsctl

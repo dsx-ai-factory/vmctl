@@ -126,6 +126,11 @@ build {
   }
 
   provisioner "file" {
+    source      = "../vm-dpu-mst.service"
+    destination = "/tmp/vm-dpu-mst.service"
+  }
+
+  provisioner "file" {
     source      = "install-mlx5-driver.sh"
     destination = "/tmp/install-mlx5-driver.sh"
   }

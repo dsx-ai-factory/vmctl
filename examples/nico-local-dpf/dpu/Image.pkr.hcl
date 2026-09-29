@@ -197,23 +197,23 @@ build {
         *[!A-Za-z0-9.:-]*|'') echo "invalid NICO_DPF_REGISTRY" >&2; exit 1 ;;
       esac
       rename_interface "$admin_interface" oob_net0
-      rename_interface fabric0 p0
-      rename_interface "$second_fabric_interface" p1
+      rename_interface fabric0 p0virt
+      rename_interface "$second_fabric_interface" p1virt
       ip link set dev oob_net0 up
-      ip link set dev p0 up
-      ip link set dev p1 up
+      ip link set dev p0virt up
+      ip link set dev p1virt up
       # systemd reads its EnvironmentFile, not this shell's local variables.
       # Publish the SMBIOS serial before hardware-init models the PCI VPD.
       append_environment DPU_SERIAL "$DPU_SERIAL"
       # Cloud-init may just have written hardware service drop-ins.
       systemctl daemon-reload
       systemctl restart nico-local-hardware-init.service
-      # p0 is a transparent wire to HBN's p0_if SF, not a host VTEP.
+      # Virtio interfaces carry the external fabric transport; native mlx5 owns p0/p1.
       # Native HBN/FRR own loopbacks, BGP, routing, and VXLAN encapsulation.
-      ip address flush dev p0
-      ip link set dev p0 mtu 9216
-      ip address flush dev p1
-      ip link set dev p1 mtu 9216
+      ip address flush dev p0virt
+      ip link set dev p0virt mtu 9216
+      ip address flush dev p1virt
+      ip link set dev p1virt mtu 9216
       cat >/etc/systemd/network/00-vm-nico-admin.link <<EOF
       [Match]
       MACAddress=$DPU_ADMIN_MAC
@@ -226,14 +226,14 @@ build {
       MACAddress=$DPU_FABRIC_MAC
 
       [Link]
-      Name=p0
+      Name=p0virt
       EOF
       cat >/etc/systemd/network/00-vm-nico-fabric-secondary.link <<EOF
       [Match]
       MACAddress=$DPU_SECOND_UPLINK_MAC
 
       [Link]
-      Name=p1
+      Name=p1virt
       EOF
       cat >/etc/systemd/network/00-vm-nico-host.link <<EOF
       [Match]
@@ -244,7 +244,7 @@ build {
       EOF
       cat >/etc/systemd/network/00-vm-nico-fabric.network <<EOF
       [Match]
-      Name=p0 p1
+      Name=p0 p1 p0virt p1virt
 
       [Network]
       DHCP=no
@@ -435,6 +435,15 @@ build {
   }
 
   provisioner "file" {
+    source      = "nico-local-native-network"
+    destination = "/tmp/nico-local-native-network"
+  }
+  provisioner "file" {
+    source      = "nico-local-native-network.service"
+    destination = "/tmp/nico-local-native-network.service"
+  }
+
+  provisioner "file" {
     source      = "nico-local-hardware-init.service"
     destination = "/tmp/nico-local-hardware-init.service"
   }
@@ -527,6 +536,9 @@ build {
       "sudo install -m 0644 /tmp/nico-local-host-link.service /etc/systemd/system/nico-local-host-link.service",
       "sudo install -m 0644 /tmp/01-nico-local-debug.conf /etc/ssh/sshd_config.d/01-nico-local-debug.conf",
       "sudo usermod --password '$6$nico-local$xo3fngUjtfH1By4rOXECl3eVlIFd49XBnm.Qc7C8RsVgshrKLJLFwbfttzDR7Pf.sj/3oDG8c0msYdILHp/a/0' vm",
+      "sudo install -m 0755 /tmp/nico-local-native-network /usr/local/libexec/nico-local-native-network",
+      "sudo install -m 0644 /tmp/nico-local-native-network.service /etc/systemd/system/nico-local-native-network.service",
+      "sudo systemctl enable nico-local-native-network.service",
       "sudo systemctl enable nico-local-hardware-init.service",
       "sudo systemctl enable nico-local-ovsdb-proxy.service",
       "sudo systemctl enable nico-local-dpf-media-seed.service",

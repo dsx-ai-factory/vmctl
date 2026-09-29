@@ -135,6 +135,30 @@ func (s *Store) NVConfig(ctx context.Context, role Role, kind uint32, write, fac
 	return defaults, 0, nil
 }
 
+// ResetNVConfig invalidates saved next-boot configuration. Active mode and
+// applied resources remain owned by the runtime control protocol.
+func (s *Store) ResetNVConfig(ctx context.Context, role Role) (byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.available(ctx); err != nil {
+		return 0, err
+	}
+	// Reset includes embedded-CPU settings, which hosts cannot write.
+	if role != DPU {
+		return NVWriteDenied, nil
+	}
+	if len(s.state.NV) == 0 {
+		return 0, nil
+	}
+	next := s.copyState()
+	clear(next.NV)
+	next.Generation++
+	if err := s.commit(next); err != nil {
+		return 0, err
+	}
+	return 0, nil
+}
+
 func validNVData(kind uint32, data []byte) bool {
 	switch kind {
 	case NVInternalCPU:

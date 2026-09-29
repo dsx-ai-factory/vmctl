@@ -20,7 +20,7 @@ apt-get install -y --no-install-recommends \
 # miss_rl_cfg. Its runtime DKMS package also supplies fwctl for telemetry.
 bash /tmp/install-mlx5-driver.sh
 install -d -m 0755 /etc/modules-load.d
-printf '%s\n' fwctl >/etc/modules-load.d/vm-dpu.conf
+printf '%s\n' mlx5_core fwctl >/etc/modules-load.d/vm-dpu.conf
 
 install -d -m 0755 \
   /etc/containers/registries.conf.d \
@@ -30,6 +30,7 @@ install -d -m 0755 \
 install -m 0755 /tmp/nico-hardware-shim /usr/local/bin/nico-hardware-shim
 install -m 0755 /tmp/nico-flint /usr/local/bin/flint
 install -m 0644 \
+  /tmp/vm-dpu-mst.service \
   /tmp/nico-hardware-shim.service \
   /tmp/vm-nico-dpu-agent.service \
   /tmp/vm-nico-dhcp-server.service \
@@ -41,7 +42,7 @@ systemd-tmpfiles --create /usr/lib/tmpfiles.d/vm-nico-agent-filesystem.conf
 
 # Consumers enable the NICo services only after installing their site trust,
 # agent image references, credentials, and machine topology.
-systemctl enable openvswitch-switch
+systemctl enable openvswitch-switch vm-dpu-mst.service
 
 # Child builds and final VMs must see their own NoCloud instance identity.
 cloud-init clean --logs

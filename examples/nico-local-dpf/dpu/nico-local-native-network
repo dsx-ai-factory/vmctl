@@ -1,0 +1,46 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+set -eu
+
+# The image builder has no native device. Runtime topology supplies both PFs.
+[ -d /sys/bus/pci/devices/0000:01:00.0/net ] || exit 0
+
+rename_link() {
+  current=$1 target=$2
+  if [ "$current" != "$target" ]; then
+    ip link set dev "$current" down
+    ip link set dev "$current" name "$target"
+  fi
+  ip link set dev "$target" up
+}
+
+# Upgrade an existing shim deployment before assigning its names to mlx5.
+if [ -e /sys/class/net/p0 ]; then
+  old_p0=$(readlink -f /sys/class/net/p0)
+  if mountpoint -q "$old_p0"; then umount "$old_p0"; fi
+fi
+for path in /sys/bus/auxiliary/devices /sys/bus/auxiliary/drivers; do
+  if mountpoint -q "$path"; then umount "$path"; fi
+done
+for port in 0 1; do
+  if [ -e /sys/class/net/p$port ]; then
+    driver=$(basename "$(readlink -f /sys/class/net/p$port/device/driver)")
+    if [ "$driver" = virtio_net ]; then rename_link p$port p${port}virt; fi
+  fi
+  pci=0000:01:00.$port
+  test "$(basename "$(readlink -f /sys/bus/pci/devices/$pci/driver)")" = mlx5_core
+  uplink=
+  for path in /sys/bus/pci/devices/$pci/net/*; do
+    [ -e "$path" ] || continue
+    # Both emulated PFs currently report physical port 0. Representors have
+    # different phys_port_name values and must never inherit uplink names.
+    if [ "$(cat "$path/phys_port_name")" = p0 ]; then
+      test -z "$uplink"
+      uplink=$(basename "$path")
+    fi
+  done
+  test -n "$uplink"
+  rename_link "$uplink" p$port
+  devlink dev eswitch set pci/$pci mode switchdev
+done
