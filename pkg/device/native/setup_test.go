@@ -349,7 +349,7 @@ func TestSetupRegistrationAndDescriptorFailures(t *testing.T) {
 	if err := WriteDescriptor(io.Discard); err == nil || err.Error() != "native device descriptor generation requires RegisterSetup" {
 		t.Fatalf("no setup: %v", err)
 	}
-	if err := RegisterSetup("bad", []string{"left", "left"}, basicSetup); err == nil || err.Error() != "native device setup requires a name and two or three distinct ports" {
+	if err := RegisterSetup("bad", []string{"left", "left"}, basicSetup); err == nil || err.Error() != "native device setup requires a name and at least one distinct port" {
 		t.Fatalf("bad ports: %v", err)
 	}
 	if err := RegisterSetup("test", []string{"left", "right"}, nil); err == nil || err.Error() != "native device must register exactly one setup callback" {

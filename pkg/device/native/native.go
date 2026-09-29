@@ -39,7 +39,7 @@ func RegisterSetup(name string, ports []string, setup SetupFunc) error {
 		return setupError("native device must register exactly one setup callback")
 	}
 	if !device.ValidName(name) || !validPorts(ports) {
-		return setupError("native device setup requires a name and two or three distinct ports")
+		return setupError("native device setup requires a name and at least one distinct port")
 	}
 	registration.definition = &definition{name: name, ports: slices.Clone(ports), setup: setup}
 	return nil
@@ -203,7 +203,7 @@ func (metadataPeers) TrySend(device.PeerID, []byte) device.SendResult { return d
 func (metadataPeers) TryReceive() (device.Message, bool)              { return device.Message{}, false }
 
 func validPorts(ports []string) bool {
-	if len(ports) < 2 || len(ports) > 3 {
+	if len(ports) < 1 {
 		return false
 	}
 	seen := make(map[string]bool, len(ports))

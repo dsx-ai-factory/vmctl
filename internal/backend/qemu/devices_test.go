@@ -79,12 +79,47 @@ func TestNativeThreePortMembershipReachesLaunch(t *testing.T) {
 }
 
 func TestInvalidNativePortCountDoesNotBecomeEmptyMembership(t *testing.T) {
-	for _, ports := range [][]string{nil, {"host"}, {"a", "b", "c", "d"}} {
+	// A zero-port descriptor is structurally corrupt: the attachment's own
+	// "host" port cannot exist in it. A four-port descriptor is a legitimate
+	// shape, but with no persisted Peers (HydrateLocalPeers never ran here),
+	// an empty membership would wrongly look "correct" instead of corrupt.
+	for _, ports := range [][]string{nil, {"a", "b", "c", "d"}} {
 		attachment := domain.DeviceAttachment{Port: "host", Descriptor: domain.DeviceDescriptor{Ports: devicetest.Ports(ports...)}}
 		request := startRequest(domain.Machine{Devices: []domain.DeviceAttachment{attachment}}, domain.NetworkAttachment{}, backend.StartOptions{})
 		if err := request.Devices[0].Configuration.Validate(); err == nil {
 			t.Fatalf("invalid ports %q became valid empty membership", ports)
 		}
+	}
+}
+
+func TestSinglePortDeviceHasNoPeers(t *testing.T) {
+	// Unlike three-or-more-port devices, a single-port device has no other
+	// port to peer with; an empty membership is the correct, valid shape.
+	attachment := domain.DeviceAttachment{Port: "host", Descriptor: domain.DeviceDescriptor{Ports: devicetest.Ports("host")}}
+	request := startRequest(domain.Machine{Devices: []domain.DeviceAttachment{attachment}}, domain.NetworkAttachment{}, backend.StartOptions{})
+	if err := request.Devices[0].Configuration.Validate(); err != nil {
+		t.Fatalf("single-port device should have valid empty membership: %v", err)
+	}
+	if len(request.Devices[0].Configuration.Peers) != 0 {
+		t.Fatalf("single-port device should have no peers: %+v", request.Devices[0].Configuration.Peers)
+	}
+}
+
+func TestFourPortDeviceUsesItsHydratedMembership(t *testing.T) {
+	// Real launches only reach here after HydrateLocalPeers has populated
+	// Peers with the full N-1 set; this must pass through unchanged, not be
+	// collapsed into the two-port single-peer fallback.
+	hydrated := []transport.PeerConfig{
+		{Port: "dpu", Transport: transport.Config{PeerID: "p-dpu"}},
+		{Port: "server", Transport: transport.Config{PeerID: "p-server"}},
+		{Port: "dpu-b", Transport: transport.Config{PeerID: "p-dpu-b"}},
+	}
+	attachment := domain.DeviceAttachment{
+		Port: "host", Descriptor: domain.DeviceDescriptor{Ports: devicetest.Ports("host", "dpu", "server", "dpu-b")}, Peers: hydrated,
+	}
+	request := startRequest(domain.Machine{Devices: []domain.DeviceAttachment{attachment}}, domain.NetworkAttachment{}, backend.StartOptions{})
+	if !reflect.DeepEqual(request.Devices[0].Configuration.Peers, hydrated) {
+		t.Fatalf("four-port device must use its hydrated membership unchanged: %+v", request.Devices[0].Configuration.Peers)
 	}
 }
 

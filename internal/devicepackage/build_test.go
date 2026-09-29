@@ -234,7 +234,7 @@ func TestModuleRootRejectsMissingAndVmctlModules(t *testing.T) {
 }
 
 func TestBuildRejectsGeneratedInterfaceBeforeCompiling(t *testing.T) {
-	compiler := devicetest.NewCompiler("only")
+	compiler := devicetest.NewCompiler("../bad")
 	s := buildFixture(t, compiler)
 	source := devicetest.Module(t)
 	_, err := s.Build(t.Context(), BuildRequest{Source: source})

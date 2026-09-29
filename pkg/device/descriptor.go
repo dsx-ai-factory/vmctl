@@ -32,14 +32,14 @@ func invalid(summary string) error {
 	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: summary}
 }
 
-// ValidateDescriptor checks an ABI 2 descriptor with two or three valid ports.
+// ValidateDescriptor checks an ABI 2 descriptor with at least one valid port.
 func ValidateDescriptor(d Descriptor) error {
-	if d.ABI != 2 || !ValidName(d.Name) || len(d.Ports) < 2 || len(d.Ports) > 3 {
-		return invalid("device manifest requires ABI 2 and two or three named PCI ports")
+	if d.ABI != 2 || !ValidName(d.Name) || len(d.Ports) < 1 {
+		return invalid("device manifest requires ABI 2 and at least one named PCI port")
 	}
 	for _, port := range d.PortNames() {
 		if !ValidName(port) {
-			return invalid("device manifest requires ABI 2 and two or three named PCI ports")
+			return invalid("device manifest requires ABI 2 and at least one named PCI port")
 		}
 		if err := ValidatePort(d.Ports[port]); err != nil {
 			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device port interface is invalid", Fields: []diagnostic.Field{{Label: "port", Value: port}}, Cause: err}

@@ -269,3 +269,45 @@ func TestPartialPeerStartupClosesOpenedListeners(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestMixedRoleParticipantConnectsBothDirections reproduces the four-port
+// mlx5nic topology's exact shape: one attachment (X, standing in for "dpu-b")
+// is simultaneously the server for one peer and the client for another,
+// within a single Peers object. Every prior test's "hub" is server for all
+// its peers, or client for all its peers, never both at once.
+func TestMixedRoleParticipantConnectsBothDirections(t *testing.T) {
+	xIdentity := identityForTest(t, "x")
+	yIdentity := identityForTest(t, "y")
+	zIdentity := identityForTest(t, "z")
+	// X is server relative to Y (X listens, Y dials).
+	xForY, yForX := pairForTest(xIdentity, yIdentity)
+	// Z is server relative to X (Z listens, X dials) - X is the client here.
+	zForX, xForZ := pairForTest(zIdentity, xIdentity)
+
+	x := openPeersForTest(t, Configuration{Port: "x", Peers: []PeerConfig{xForY, xForZ}})
+	y := openPeersForTest(t, Configuration{Port: "y", Peers: []PeerConfig{yForX}})
+	z := openPeersForTest(t, Configuration{Port: "z", Peers: []PeerConfig{zForX}})
+
+	waitForTest(t, "mixed-role participant connects as both server and client", func() bool {
+		xMembers := x.List()
+		return len(xMembers) == 2 && xMembers[0].Connected && xMembers[1].Connected &&
+			y.List()[0].Connected && z.List()[0].Connected
+	})
+
+	yID := device.PeerID(yIdentity.BindingID)
+	zID := device.PeerID(zIdentity.BindingID)
+	if got := x.TrySend(yID, []byte("to-y")); got != device.SendQueued {
+		t.Fatalf("x->y send (x as server for this pair): %v", got)
+	}
+	if got := x.TrySend(zID, []byte("to-z")); got != device.SendQueued {
+		t.Fatalf("x->z send (x as client for this pair): %v", got)
+	}
+	waitForTest(t, "y receives from x", func() bool {
+		message, ok := y.TryReceive()
+		return ok && string(message.Data) == "to-y"
+	})
+	waitForTest(t, "z receives from x", func() bool {
+		message, ok := z.TryReceive()
+		return ok && string(message.Data) == "to-z"
+	})
+}

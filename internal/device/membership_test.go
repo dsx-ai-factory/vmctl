@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -176,15 +175,9 @@ func TestThreePortMembershipFailsClosed(t *testing.T) {
 			t.Fatalf("corrupt membership: %v", err)
 		}
 	}
-	for _, count := range []int{0, 1, 4} {
-		names := make([]string, count)
-		for i := range names {
-			names[i] = fmt.Sprint(i)
-		}
-		d := domain.VirtualDevice{Descriptor: domain.DeviceDescriptor{Ports: devicetest.Ports(names...)}}
-		if err := preparePorts(&d); err == nil || err.Error() != "device requires two or three ports" {
-			t.Fatalf("port count %d: %v", count, err)
-		}
+	d := domain.VirtualDevice{Descriptor: domain.DeviceDescriptor{Ports: devicetest.Ports()}}
+	if err := preparePorts(&d); err == nil || err.Error() != "device requires at least one port" {
+		t.Fatalf("port count 0: %v", err)
 	}
 }
 

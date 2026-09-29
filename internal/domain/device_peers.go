@@ -13,17 +13,19 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 )
 
-// HydrateLocalPeers derives three-port membership from durable identities.
-// Pair devices retain their persisted policies, including cross-catalog peers.
-// Each launch receives only its own private key and the other public identities.
+// HydrateLocalPeers derives all-pairs membership for devices with three or
+// more ports from durable identities. Pair (two-port) devices instead retain
+// their persisted policies, including cross-catalog peers, since a pairwise
+// wire has exactly one peer and needs no membership list. Each launch
+// receives only its own private key and the other public identities.
 func (d *VirtualDevice) HydrateLocalPeers() error {
-	if len(d.Descriptor.Ports) != 3 {
+	if len(d.Descriptor.Ports) < 3 {
 		return nil
 	}
 	invalid := func(cause error) error {
 		return &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "local device membership is invalid", Fields: []diagnostic.Field{{Label: "device ID", Value: d.ID}}, Cause: cause}
 	}
-	if d.ID == "" || len(d.Ports) != 3 {
+	if d.ID == "" || len(d.Ports) != len(d.Descriptor.Ports) {
 		return invalid(nil)
 	}
 	names, bindings := make(map[string]bool), make(map[string]bool)

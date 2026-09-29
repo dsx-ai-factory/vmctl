@@ -47,8 +47,8 @@ func (s Service) Resolve(ctx context.Context, name string) (domain.VirtualDevice
 }
 
 func preparePorts(d *domain.VirtualDevice) error {
-	if len(d.Descriptor.Ports) < 2 || len(d.Descriptor.Ports) > 3 {
-		return failure("device requires two or three ports", nil)
+	if len(d.Descriptor.Ports) < 1 {
+		return failure("device requires at least one port", nil)
 	}
 	configs := make([]transport.Config, len(d.Descriptor.Ports))
 	for i, port := range d.Descriptor.PortNames() {
