@@ -168,8 +168,7 @@ Resolve `nico-api.nico-local.test` to `127.0.0.1`. DPU console/SSH login:
 `vm` / `nico-local`, passwordless sudo, direct root login disabled.
 Use `vm machine console nico-local-dpf-dpu-1`.
 
-Focused workflows: [CNI attachment](cni-attachment/README.md),
-[native HBN fidelity](hbn-fidelity/README.md), and
+Focused workflows: [CNI attachment](cni-attachment/README.md) and
 [upstream HBN tests](hbn-upstream/README.md). These have narrower acceptance
 criteria than the full lab.
 

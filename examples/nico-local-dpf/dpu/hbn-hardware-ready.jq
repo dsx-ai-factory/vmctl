@@ -11,7 +11,7 @@ $pod.metadata.annotations["nico-local.nvidia.com/hbn-hardware"] == "v1" and
     (.startupProbe.exec.command | index("/run/nvue/nvue.sock")) != null and
     (.readinessProbe.exec.command | index("/run/nvue/nvue.sock")) != null and
     ([.volumeMounts[] | select(.name | startswith("nico-"))] |
-      length == 4 and all(.[]; .readOnly == true))) and
+      length == 3 and all(.[]; .readOnly == true))) and
   (.initContainers | map(.name)) as $init |
   ($init | index("hbn-init")) != null and
   ($init | index("nico-local-hbn-supervisor")) != null and

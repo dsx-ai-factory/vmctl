@@ -20,6 +20,16 @@ const (
 	NVInternalCPU   uint32 = 0x0000000c
 	NVGlobalPCI     uint32 = 0x00000080
 	NVGlobalPCICap  uint32 = 0x00000081
+
+	// hostPrivilegeLimited is the real mstprivhost protocol's LIMITED bit:
+	// mode is ZeroTrust whenever it is set, PRIVILEGED otherwise.
+	hostPrivilegeLimited uint32 = 0x10000000
+	// hostPrivilegeRestrictionMask covers mstprivhost's four independent
+	// per-function restriction bits (disable_port_owner, disable_counter_rd,
+	// disable_tracer, disable_rshim). The real DPF dpuagent always sets all
+	// four alongside hostPrivilegeLimited; this model accepts them without
+	// yet enforcing their individual hardware behavior.
+	hostPrivilegeRestrictionMask uint32 = 0x0f
 )
 
 // NVConfig owns the supported MFT nonvolatile TLVs. The host privilege TLV
@@ -49,13 +59,14 @@ func (s *Store) NVConfig(ctx context.Context, role Role, kind uint32, write, fac
 				return nil, NVWriteDenied, nil
 			}
 			value := binary.BigEndian.Uint32(data)
-			// Individual restriction bits require additional hardware behavior.
-			// Reject them explicitly until that behavior is implemented.
-			if value != 0 && value != 0x10000000 {
+			// Only the LIMITED bit and the known per-function restriction
+			// bits are accepted; anything else is an unmodeled hardware
+			// behavior request.
+			if value&^(hostPrivilegeLimited|hostPrivilegeRestrictionMask) != 0 {
 				return nil, 7, nil
 			}
 			mode := TrustedHost
-			if value != 0 {
+			if value&hostPrivilegeLimited != 0 {
 				mode = ZeroTrust
 			}
 			response, err := s.handle(role, Request{Operation: SetMode, ID: 1, Generation: state.Generation, Mode: mode})

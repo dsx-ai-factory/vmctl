@@ -29,14 +29,12 @@ variable "nico_scout_binary" {
   type = string
 }
 
-variable "nico_local_devlink_binary" { type = string }
 variable "nico_local_firmware_media_binary" { type = string }
 variable "nico_local_firmware_installer_binary" { type = string }
 variable "nico_local_hardware_init_binary" { type = string }
 variable "nico_local_host_link_binary" { type = string }
 variable "nico_local_vf_link_binary" { type = string }
 variable "nico_local_ovsdb_proxy_binary" { type = string }
-variable "nico_local_hbn_ip_binary" { type = string }
 variable "nico_local_platform_detect_binary" { type = string }
 
 variable "vm_parent_url" { type = string }
@@ -401,11 +399,6 @@ build {
   }
 
   provisioner "file" {
-    source      = var.nico_local_devlink_binary
-    destination = "/tmp/nico-local-devlink"
-  }
-
-  provisioner "file" {
     source      = var.nico_local_hardware_init_binary
     destination = "/tmp/nico-local-hardware-init"
   }
@@ -429,11 +422,6 @@ build {
   provisioner "file" {
     source      = "nico-local-ovsdb-proxy.service"
     destination = "/tmp/nico-local-ovsdb-proxy.service"
-  }
-
-  provisioner "file" {
-    source      = var.nico_local_hbn_ip_binary
-    destination = "/tmp/nico-local-hbn-ip"
   }
 
   provisioner "file" {
@@ -527,14 +515,12 @@ build {
       "sudo install -m 0755 /tmp/nico-local-firmware-installer /usr/local/libexec/nico-local-firmware-installer",
       "sudo install -m 0644 /tmp/nico-local-firmware-status.service /etc/systemd/system/nico-local-firmware-status.service",
       "sudo systemctl enable nico-local-firmware-status.service",
-      "sudo install -m 0755 /tmp/nico-local-devlink /usr/local/sbin/devlink",
       "sudo install -m 0755 /tmp/nico-local-hardware-init /usr/local/libexec/nico-local-hardware-init",
       "sudo install -m 0755 /tmp/nico-local-host-link /usr/local/libexec/nico-local-host-link",
       "sudo install -m 0755 /tmp/nico-local-vf-link /usr/local/libexec/nico-local-vf-link",
       "sudo install -m 0644 /tmp/nico-local-vf-link@.service /etc/systemd/system/nico-local-vf-link@.service",
       "sudo install -m 0755 /tmp/nico-local-ovsdb-proxy /usr/local/libexec/nico-local-ovsdb-proxy",
       "sudo install -m 0644 /tmp/nico-local-ovsdb-proxy.service /etc/systemd/system/nico-local-ovsdb-proxy.service",
-      "sudo install -m 0755 /tmp/nico-local-hbn-ip /usr/local/libexec/nico-local-hbn-ip",
       "sudo install -m 0755 /tmp/nico-local-platform-detect /usr/local/libexec/nico-local-platform-detect",
       "sudo sh /tmp/configure-hbn-apparmor",
       "sudo install -m 0644 /tmp/nico-local-hardware-init.service /etc/systemd/system/nico-local-hardware-init.service",

@@ -107,8 +107,8 @@ if find "$repo_root/library/nico" "$example_dir" -type f -name '*.patch' \
 fi
 
 shim_names=(
-  bmc-proxy dhcp-relay firmware-installer firmware-media flint devlink hardware-init host-link
-  hbn-ip platform-detect ovs-cni
+  bmc-proxy dhcp-relay firmware-installer firmware-media flint hardware-init host-link
+  platform-detect ovs-cni
   registry-proxy installer-media
 )
 for shim in "${shim_names[@]}"; do

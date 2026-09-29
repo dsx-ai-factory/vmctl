@@ -80,7 +80,7 @@ meters, counters, and protection domains cannot be freed.
 
 This supports the vendor representor `rep_config/miss_rl_cfg` command path.
 The stock Ubuntu driver does not supply that interface. The
-[library DPU image](../../library/dpu/install-mlx5-driver.sh) installs unmodified,
+[library DPU image](../../library/dpu/build/install-mlx5-driver.sh) installs unmodified,
 SHA256-pinned DOCA 3.2.3 runtime packages with Ubuntu 24.04's 6.8 generic kernel
 and matching headers. Vendor kernel source stays in the guest runtime package;
 it is not copied into this source tree. Other ASO object types, conditional or

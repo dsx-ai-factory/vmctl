@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// hardware-init presents the sysfs and MST firmware boundaries that BlueField
-// software expects while retaining real Linux netdevs for the dataplane.
+// hardware-init presents the sysfs boundaries that BlueField software
+// expects while retaining real Linux netdevs for the dataplane.
 package main
 
 import (
@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,7 +23,6 @@ import (
 
 const (
 	defaultSysfsRoot   = "/run/nico-local-hardware-sysfs"
-	defaultMSTRoot     = "/dev/mst"
 	physicalDevice     = "0000:03:00.0"
 	blueField3ID       = "0xa2dc\n"
 	mellanoxVendorID   = "0x15b3\n"
@@ -63,13 +61,6 @@ func run(getenv func(string) string) error {
 	if err := validatePersistedSFState(stateDirectory); err != nil {
 		return err
 	}
-	mstRoot := getenv("NICO_LOCAL_HARDWARE_MST_ROOT")
-	if mstRoot == "" {
-		mstRoot = defaultMSTRoot
-	}
-	if err := createMSTDevice(mstRoot, getenv("DPU_FACTORY_MAC")); err != nil {
-		return err
-	}
 	if err := prepareP0(root); err != nil {
 		return err
 	}
@@ -99,21 +90,6 @@ func detachModeledSysfs(physicalP0 string, unmount func(string, int) error) erro
 			!errors.Is(err, unix.EINVAL) && !errors.Is(err, unix.ENOENT) {
 			return fmt.Errorf("detach modeled sysfs at %s: %w", target, err)
 		}
-	}
-	return nil
-}
-
-func createMSTDevice(root, factoryMAC string) error {
-	mac, err := net.ParseMAC(strings.TrimSpace(factoryMAC))
-	if err != nil || len(mac) != 6 {
-		return fmt.Errorf("invalid DPU factory MAC %q", factoryMAC)
-	}
-	if err := os.MkdirAll(root, 0o755); err != nil { // #nosec G301 -- Modeled MST discovery must be traversable by device consumers; only root can write the directory.
-		return fmt.Errorf("create modeled MST directory: %w", err)
-	}
-	device := filepath.Join(root, "mt41692_pciconf0")
-	if err := os.WriteFile(device, []byte(mac.String()+"\n"), 0o600); err != nil {
-		return fmt.Errorf("write modeled MST firmware state: %w", err)
 	}
 	return nil
 }

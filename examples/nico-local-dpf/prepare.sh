@@ -204,11 +204,10 @@ build_images() (
   export PKR_VAR_nico_scout_binary=$input_dir/forge-scout
   build_binary arm64 vf-link -buildvcs=false
   for hardware_command in \
-    devlink firmware-media hardware-init host-link \
+    firmware-media hardware-init host-link \
     platform-detect firmware-installer host-firmware-installer; do
     build_binary arm64 "$hardware_command"
   done
-  build_binary arm64 hbn-ip -buildvcs=false
   build_binary arm64 ovsdb-proxy -buildvcs=false
   "$repo_root/library/bmc/build-inputs.sh" "$NICO_LOCAL_IMAGE_ARCH"
   build_native_image \

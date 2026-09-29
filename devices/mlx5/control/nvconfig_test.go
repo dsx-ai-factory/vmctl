@@ -45,6 +45,20 @@ func TestNVConfigPermissionsDefaultsAndPersistence(t *testing.T) {
 	if _, status, err := reopened.NVConfig(t.Context(), DPU, NVHostPrivilege, true, false, make([]byte, 4)); err != nil || status != 0 {
 		t.Fatalf("grant: status=%d, %v", status, err)
 	}
+	// The real DPF dpuagent always ORs LIMITED with all four disable_* bits
+	// (mstprivhost's -disable_rshim/-disable_tracer/-disable_counter_rd/
+	// -disable_port_owner), not LIMITED alone.
+	restrictAllFunctions := make([]byte, 4)
+	binary.BigEndian.PutUint32(restrictAllFunctions, 0x1000000f)
+	if _, status, err := reopened.NVConfig(t.Context(), DPU, NVHostPrivilege, true, false, restrictAllFunctions); err != nil || status != 0 {
+		t.Fatalf("restrict with all function bits: status=%d, %v", status, err)
+	}
+	if out, status, err := reopened.NVConfig(t.Context(), DPU, NVHostPrivilege, false, false, make([]byte, 4)); err != nil || status != 0 || binary.BigEndian.Uint32(out) != 0x10000000 {
+		t.Fatalf("post-restrict query: %x status=%d, %v", out, status, err)
+	}
+	if _, status, err := reopened.NVConfig(t.Context(), DPU, NVHostPrivilege, true, false, make([]byte, 4)); err != nil || status != 0 {
+		t.Fatalf("grant: status=%d, %v", status, err)
+	}
 	if _, status, err := reopened.NVConfig(t.Context(), Host, NVGlobalPCI, true, false, factory); err != nil || status != 0 {
 		t.Fatalf("trusted host write: status=%d, %v", status, err)
 	}
@@ -67,7 +81,7 @@ func TestNVConfigInvalidWritesDoNotChangeState(t *testing.T) {
 		status  byte
 	}{
 		{"factory privilege", NVHostPrivilege, true, make([]byte, 4), NVWriteDenied},
-		{"unsupported restriction", NVHostPrivilege, false, []byte{0x10, 0, 0, 1}, 7},
+		{"unmodeled restriction bit", NVHostPrivilege, false, []byte{0x10, 0, 0, 0x10}, 7},
 		{"short privilege", NVHostPrivilege, false, nil, 7},
 		{"read only capability", NVGlobalPCICap, false, make([]byte, 20), NVWriteDenied},
 		{"unknown TLV", 0xffff, false, make([]byte, 4), 4},

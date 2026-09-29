@@ -138,26 +138,6 @@ func TestWritePCIIdentityRequiresSerialNumber(t *testing.T) {
 	}
 }
 
-func TestCreateMSTDevicePersistsFactoryMAC(t *testing.T) {
-	directory := t.TempDir()
-	if err := createMSTDevice(directory, "02:00:00:01:00:02"); err != nil {
-		t.Fatalf("createMSTDevice() error = %v", err)
-	}
-	contents, err := os.ReadFile(filepath.Join(directory, "mt41692_pciconf0"))
-	if err != nil {
-		t.Fatalf("read modeled MST device: %v", err)
-	}
-	if string(contents) != "02:00:00:01:00:02\n" {
-		t.Fatalf("modeled MST state = %q", contents)
-	}
-}
-
-func TestCreateMSTDeviceRejectsInvalidFactoryMAC(t *testing.T) {
-	if err := createMSTDevice(t.TempDir(), "not-a-mac"); err == nil {
-		t.Fatal("createMSTDevice() error = nil, want invalid factory MAC error")
-	}
-}
-
 func TestPrepareSFDriverReplacesMirrorWithoutWritingThroughToKernel(t *testing.T) {
 	root := t.TempDir()
 	original := filepath.Join(root, "original")

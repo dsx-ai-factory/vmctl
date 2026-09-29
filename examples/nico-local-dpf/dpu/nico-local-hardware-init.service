@@ -11,8 +11,11 @@ Before=cloud-init-local.service dpu-agent.service
 [Service]
 Type=oneshot
 EnvironmentFile=-/etc/vm/environment
+# mst start loads the MFT mst_pci/mst_pciconf kernel modules and creates the
+# real /dev/mst/<name> device node that mlxprivhost (called by dpu-agent)
+# and mlxconfig require.
+ExecStartPre=/usr/bin/mst start
 ExecStart=/usr/local/libexec/nico-local-hardware-init
-ExecStartPost=/sbin/mlnx-sf --restore
 RemainAfterExit=yes
 
 [Install]

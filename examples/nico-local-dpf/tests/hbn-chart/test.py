@@ -105,7 +105,7 @@ class ChartTests(unittest.TestCase):
                               spec["initContainers"][1]["command"][2])
                 for container in (main, spec["initContainers"][0]):
                     mounts = {m["name"]: m for m in container["volumeMounts"]}
-                    for name in ("nico-hbn-ip", "nico-platform-detect", "nico-sf-inventory"):
+                    for name in ("nico-platform-detect", "nico-sf-inventory"):
                         self.assertTrue(mounts[name]["readOnly"])
                         self.assertNotIn("subPath", mounts[name])
                 self.assertIn("/run/nvue/nvue.sock", main["readinessProbe"]["exec"]["command"])

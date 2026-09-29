@@ -239,10 +239,6 @@ spec:
         operator: Exists
       volumes:
       {{- if .Values.labHardware.enabled }}
-      - name: nico-hbn-ip
-        hostPath:
-          path: /usr/local/libexec/nico-local-hbn-ip
-          type: File
       - name: nico-platform-detect
         hostPath:
           path: /usr/local/libexec/nico-local-platform-detect

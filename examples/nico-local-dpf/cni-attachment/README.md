@@ -27,7 +27,7 @@ is active. Prepare a directory containing:
 
 - ARM64 `ovs` and `hardware-init` built from this example, plus the real
   vendor `mlnx-sf` binary from the `mlnx-tools` package installed by
-  [install-mlx5-driver.sh](../../../library/dpu/install-mlx5-driver.sh)
+  [install-mlx5-driver.sh](../../../library/dpu/build/install-mlx5-driver.sh)
   (e.g. copied out of a built `library/dpu` image).
 - Pinned, unchanged `ovs-upstream` from the [CNI base image](../cni-image/Containerfile).
 - Static IPAM binary `static` (SHA-256
