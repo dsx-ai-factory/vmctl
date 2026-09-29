@@ -235,12 +235,14 @@ vms:
       nic-client:
         source: mlx5nic-1
         port: dpu
+        pci_address: "0000:01:00.0"
       nic-server:
         source: mlx5nic-1
         port: server
       nic-fabric-b:
         source: mlx5nic-1
         port: dpu-b
+        pci_address: "0000:01:00.1"
     allow_egress: true
     env:
       DPU_CONTROL_MODE:
@@ -360,12 +362,14 @@ vms:
       nic-client:
         source: mlx5nic-2
         port: dpu
+        pci_address: "0000:01:00.0"
       nic-server:
         source: mlx5nic-2
         port: server
       nic-fabric-b:
         source: mlx5nic-2
         port: dpu-b
+        pci_address: "0000:01:00.1"
     allow_egress: true
     env:
       DPU_CONTROL_MODE:

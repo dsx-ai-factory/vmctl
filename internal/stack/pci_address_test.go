@@ -71,3 +71,34 @@ func TestPCIAddressChangesAttachmentIdentity(t *testing.T) {
 		t.Fatal("unchanged address differs")
 	}
 }
+
+func TestMultifunctionPCIAddressRoundTrip(t *testing.T) {
+	input := `version: "0.5"
+name: multifunction
+devices:
+  nic: {image: nvcr.io/0494871591892252/devtech-core/test-nic:latest}
+vms:
+  dpu:
+    image: base
+    devices:
+      pf0: {source: nic, port: dpu, pci_address: "0000:01:00.0"}
+      pf1: {source: nic, port: dpu-b, pci_address: "0000:01:00.1"}
+`
+	config, err := decode("/work/vm.yaml", []byte(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	normalized, err := Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := decode("/work/vm.yaml", normalized)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for binding, address := range map[string]string{"pf0": "0000:01:00.0", "pf1": "0000:01:00.1"} {
+		if again.VMs["dpu"].Devices[binding].PCIAddress != address {
+			t.Fatalf("%s address lost", binding)
+		}
+	}
+}

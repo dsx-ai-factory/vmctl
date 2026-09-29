@@ -125,3 +125,21 @@ VM, while stack teardown removes the logical device too. The replacement
 acceptance runs only with `MLX5_TEST_DPU_REPLACEMENT=1` and currently fails at
 that CLI boundary. The default run prints an explicit replacement-skip marker;
 core storage retention is covered by host-safe tests.
+
+## DPU multifunction topology
+
+`vm-multifunction.yaml` boots the vendor DPU OS with `dpu` at
+`0000:01:00.0` and `dpu-b` at `0000:01:00.1`. Both PFs share one PCI
+slot, matching DPF's discovery grouping. The controller port belongs to the
+same logical device. This rig uses the existing `library/dpu:latest` image.
+
+```sh
+vm stack up -f devices/mlx5/standalone/vm-multifunction.yaml
+vm shell mlx5-multifunction -- lspci -Dnnk -d 15b3:
+vm shell mlx5-multifunction -- sudo mst start
+vm shell mlx5-multifunction -- sudo mst status -v
+vm stack down -f devices/mlx5/standalone/vm-multifunction.yaml --force
+```
+
+Expect two BlueField PFs at the addresses above, both bound to `mlx5_core`.
+This topology check does not enable switchdev or alter the DPU OS image.

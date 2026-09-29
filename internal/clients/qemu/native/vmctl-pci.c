@@ -63,6 +63,7 @@ struct VMCTLPCI {
     int pci_vpd_offset;
 
     uint16_t sriov_vfs;
+    uint16_t vf_offset;
     uint16_t vf_device_id;
     bool deferred_ready;
     bool dynamic_vfs;
@@ -636,7 +637,7 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
     }
     if (s->sriov_vfs) {
         if (!pcie_sriov_pf_init(pdev, 0x100, TYPE_VMCTL_VF, s->vf_device_id,
-                                s->sriov_vfs, s->sriov_vfs, 1, 1, errp)) {
+                                s->sriov_vfs, s->sriov_vfs, s->vf_offset, 1, errp)) {
             if (s->msix_initialized) {
                 msix_uninit_exclusive_bar(pdev);
                 s->msix_initialized = false;
@@ -683,6 +684,7 @@ static const Property vmctl_properties[] = {
     DEFINE_PROP_BOOL("events", VMCTLPCI, events, false),
     DEFINE_PROP_BOOL("no-intx", VMCTLPCI, no_intx, false),
     DEFINE_PROP_UINT16("sriov-vfs", VMCTLPCI, sriov_vfs, 0),
+    DEFINE_PROP_UINT16("vf-offset", VMCTLPCI, vf_offset, 1),
     DEFINE_PROP_UINT16("vf-device-id", VMCTLPCI, vf_device_id, 0),
     DEFINE_PROP_BOOL("deferred-ready", VMCTLPCI, deferred_ready, false),
     DEFINE_PROP_BOOL("dynamic-vfs", VMCTLPCI, dynamic_vfs, false),

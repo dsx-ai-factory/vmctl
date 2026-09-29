@@ -243,7 +243,7 @@ that do not fit. An unchanged configuration retains its placement across restart
 with placement independent of each port's PCI identity and BAR layout. Attachments
 may set `pci_address: "0000:03:00.0"` alongside `source` and `port` to select
 the guest-visible endpoint address. Supported endpoints range from
-`0000:01:00.0` through `0000:0d:00.0`. Explicit addresses are reserved first;
+`0000:01:00.0` through `0000:0d:00.7`. Explicit addresses are reserved first;
 automatic attachments then take incrementing free buses in binding-name order.
 Overrides use a dedicated layout that can change other automatic addresses;
 see the [stack specification](stack-file-specification.md) for conflicts and

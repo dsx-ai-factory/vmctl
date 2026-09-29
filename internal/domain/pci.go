@@ -15,13 +15,14 @@ import (
 func NativePCIBuses(addresses []string) ([]int, error) {
 	buses := make([]int, len(addresses))
 	used := make(map[int]bool)
+	seen := make(map[string]bool)
 	for i, address := range addresses {
 		if address == "" {
 			continue
 		}
 		bus := 0
 		for candidate := 1; candidate <= MaximumNativeDeviceAttachments; candidate++ {
-			if address == fmt.Sprintf("0000:%02x:00.0", candidate) {
+			if len(address) == 12 && address[:11] == fmt.Sprintf("0000:%02x:00.", candidate) && address[11] >= '0' && address[11] <= '7' {
 				bus = candidate
 				break
 			}
@@ -29,14 +30,22 @@ func NativePCIBuses(addresses []string) ([]int, error) {
 		if bus == 0 {
 			return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "native PCI address is unsupported",
 				Fields: []diagnostic.Field{{Label: "PCI address", Value: address}},
-				Hint:   "use an address from 0000:01:00.0 through 0000:0d:00.0, or omit pci_address for automatic placement"}
+				Hint:   "use an address from 0000:01:00.0 through 0000:0d:00.7 with function zero present on each bus, or omit pci_address for automatic placement"}
 		}
-		if used[bus] {
+		if seen[address] {
 			return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "native PCI address is assigned more than once",
 				Fields: []diagnostic.Field{{Label: "PCI address", Value: address}},
 				Hint:   "choose a different pci_address for each device in the VM"}
 		}
+		seen[address] = true
 		used[bus], buses[i] = true, bus
+	}
+	for bus := 1; bus <= MaximumNativeDeviceAttachments; bus++ {
+		if used[bus] && !seen[fmt.Sprintf("0000:%02x:00.0", bus)] {
+			return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "native PCI function zero is missing",
+				Fields: []diagnostic.Field{{Label: "PCI address", Value: fmt.Sprintf("0000:%02x:00.0", bus)}},
+				Hint:   "assign function zero explicitly before using other functions on the same bus"}
+		}
 	}
 	if len(used) == 0 {
 		return nil, nil

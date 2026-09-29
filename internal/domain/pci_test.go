@@ -17,6 +17,7 @@ func TestNativePCIBuses(t *testing.T) {
 		{"legacy", []string{"", ""}, nil},
 		{"later reservation", []string{"", "0000:01:00.0", ""}, []int{2, 1, 3}},
 		{"DPF", []string{"", "0000:03:00.0", "", ""}, []int{1, 3, 2, 4}},
+		{"multifunction", []string{"0000:01:00.1", "", "0000:01:00.0", "0000:01:00.7"}, []int{1, 2, 1, 1}},
 		{"highest", []string{"0000:0d:00.0", ""}, []int{13, 1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -32,9 +33,9 @@ func TestNativePCIBuses(t *testing.T) {
 }
 
 func TestNativePCIAddressDiagnostics(t *testing.T) {
-	for _, address := range []string{"03:00.0", "0001:03:00.0", "0000:00:00.0", "0000:0e:00.0", "0000:03:01.0", "0000:03:00.1", "0000:0D:00.0", " 0000:03:00.0"} {
+	for _, address := range []string{"03:00.0", "0001:03:00.0", "0000:00:00.0", "0000:0e:00.0", "0000:03:01.0", "0000:03:00.8", "0000:0D:00.0", " 0000:03:00.0"} {
 		_, err := NativePCIBuses([]string{address})
-		want := "native PCI address is unsupported\n  PCI address: " + address + "\n  hint: use an address from 0000:01:00.0 through 0000:0d:00.0, or omit pci_address for automatic placement"
+		want := "native PCI address is unsupported\n  PCI address: " + address + "\n  hint: use an address from 0000:01:00.0 through 0000:0d:00.7 with function zero present on each bus, or omit pci_address for automatic placement"
 		if err == nil || err.Error() != want {
 			t.Fatalf("error=%v want %s", err, want)
 		}
@@ -48,6 +49,14 @@ func TestNativePCIAddressDiagnostics(t *testing.T) {
 	addresses[13] = "0000:01:00.0"
 	_, err = NativePCIBuses(addresses)
 	want = "native PCI address capacity is exhausted\n  hint: reduce native device attachments to at most 13 per VM"
+	if err == nil || err.Error() != want {
+		t.Fatalf("error=%v want %s", err, want)
+	}
+}
+
+func TestNativePCIMissingFunctionZero(t *testing.T) {
+	_, err := NativePCIBuses([]string{"", "0000:02:00.1"})
+	want := "native PCI function zero is missing\n  PCI address: 0000:02:00.0\n  hint: assign function zero explicitly before using other functions on the same bus"
 	if err == nil || err.Error() != want {
 		t.Fatalf("error=%v want %s", err, want)
 	}
