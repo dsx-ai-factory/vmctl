@@ -17,6 +17,10 @@ networks:
     mtu: 1500
   nico-local-dpf-fabric:
     mtu: 1500
+  nico-local-dpf-host-link-1:
+    mtu: 9000
+  nico-local-dpf-host-link-2:
+    mtu: 9000
   nico-local-dpf-uplink-1:
     mtu: 9216
   nico-local-dpf-uplink-2:
@@ -200,6 +204,8 @@ vms:
     nics:
       - network: nico-local-dpf-admin
         mac: "02:00:00:01:00:02"
+      - network: nico-local-dpf-host-link-1
+        mac: "52:54:00:21:00:11"
     devices:
       nic:
         source: mlx5nic-1
@@ -223,6 +229,8 @@ vms:
         mac: "52:54:00:20:00:21"
       - network: nico-local-dpf-uplink-1b
         mac: "52:54:00:22:00:21"
+      - network: nico-local-dpf-host-link-1
+        mac: "52:54:00:21:00:21"
     devices:
       nic-client:
         source: mlx5nic-1
@@ -230,6 +238,9 @@ vms:
       nic-server:
         source: mlx5nic-1
         port: server
+      nic-fabric-b:
+        source: mlx5nic-1
+        port: dpu-b
     allow_egress: true
     env:
       DPU_CONTROL_MODE:
@@ -318,6 +329,8 @@ vms:
     nics:
       - network: nico-local-dpf-admin
         mac: "02:00:00:02:00:02"
+      - network: nico-local-dpf-host-link-2
+        mac: "52:54:00:21:00:12"
     devices:
       nic:
         source: mlx5nic-2
@@ -341,6 +354,8 @@ vms:
         mac: "52:54:00:20:00:22"
       - network: nico-local-dpf-uplink-2b
         mac: "52:54:00:22:00:22"
+      - network: nico-local-dpf-host-link-2
+        mac: "52:54:00:21:00:22"
     devices:
       nic-client:
         source: mlx5nic-2
@@ -348,6 +363,9 @@ vms:
       nic-server:
         source: mlx5nic-2
         port: server
+      nic-fabric-b:
+        source: mlx5nic-2
+        port: dpu-b
     allow_egress: true
     env:
       DPU_CONTROL_MODE:

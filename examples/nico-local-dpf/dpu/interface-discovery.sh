@@ -23,6 +23,20 @@ interface_for_pci_slot() {
   return 1
 }
 
+# The host-facing NIC's PCI slot shifts whenever native device attachments
+# (e.g. the mlx5 mock) are added ahead of it. Resolve the explicitly modeled
+# hardware identity instead of a fixed PCI slot.
+host_link_mac() {
+  case "$1" in
+    02:00:00:0[1-8]:00:02)
+      number=${1#02:00:00:0}
+      number=${number%:00:02}
+      printf '52:54:00:21:00:%02x\n' "$((32 + number))"
+      ;;
+    *) echo "unknown DPU factory identity: $1" >&2; return 1 ;;
+  esac
+}
+
 # A second uplink must not be confused with the egress NIC occupying that PCI
 # slot in an older stack. Resolve the explicitly modeled hardware identity.
 secondary_fabric_mac() {

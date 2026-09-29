@@ -165,13 +165,13 @@ build {
         echo "DPU fabric interface was not found in PCI slot 4" >&2
         exit 1
       }
-      host_interface=$(interface_for_pci_slot 00:07.0) || {
-        echo "DPU host interface was not found in PCI slot 7" >&2
-        exit 1
-      }
       DPU_ADMIN_MAC=$(cat "/sys/class/net/$admin_interface/address")
       DPU_FABRIC_MAC=$(cat "/sys/class/net/$fabric_interface/address")
-      DPU_HOST_MAC=$(cat "/sys/class/net/$host_interface/address")
+      DPU_HOST_MAC=$(host_link_mac "$DPU_FACTORY_MAC")
+      host_interface=$(interface_for_mac "$DPU_HOST_MAC") || {
+        echo "DPU host interface was not found by its configured MAC" >&2
+        exit 1
+      }
       DPU_SERIAL=$(cat /sys/class/dmi/id/product_serial)
 
       DPU_SECOND_UPLINK_MAC=$(secondary_fabric_mac "$DPU_FACTORY_MAC")

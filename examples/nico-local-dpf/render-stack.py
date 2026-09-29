@@ -40,6 +40,7 @@ def render(count):
         for suffix in ("", "b"):
             network = f"{PREFIX}-uplink-{number}{suffix}"
             stack["networks"][network] = {"mtu": 9216}
+        stack["networks"][f"{PREFIX}-host-link-{number}"] = {"mtu": 9000}
         stack["devices"][f"mlx5nic-{number}"] = copy.deepcopy(device_template)
         for role, template in templates.items():
             vm = copy.deepcopy(template)

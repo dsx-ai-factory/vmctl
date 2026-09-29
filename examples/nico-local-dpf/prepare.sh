@@ -224,7 +224,9 @@ build_images() (
     --output "$input_dir/dpu-image.vmi"
   "$VM_BIN" image export --flatten nico-local-dpf/host-os \
     --output "$input_dir/host-image.vmi"
-  build_arm_image \
+  # Exported dpu-image.vmi lives outside this recipe directory, so its cache
+  # key cannot detect changes to that embedded payload.
+  build_arm_image --no-cache \
     -t nico-local-dpf/dpu-target "$example_dir/dpu-target"
   for proxy in bmc-proxy dhcp-relay registry-proxy installer-media; do
     build_binary "$NICO_LOCAL_IMAGE_ARCH" "$proxy"
