@@ -34,6 +34,13 @@ func Setup(s *native.Setup) error {
 	if s.Port() == "host" || s.Port() == "dpu" {
 		return setupClient(s, true)
 	}
+	if s.Port() == "dpu-b" {
+		// Real BlueField hardware exposes a second physical port as its own PCI
+		// function, not a second port on the first function's PF: dpu-agent's PF
+		// enumeration assumes one physical port per function. This function has
+		// no peer wire, so it always reports link down, like an unplugged cable.
+		return setupClient(s, false)
+	}
 	if err := s.UseFilesystem(); err != nil {
 		return err
 	}
@@ -111,6 +118,19 @@ func setupClient(s *native.Setup, withControl bool) error {
 		return err
 	}
 	reset := m.Reset
+	if !withControl && s.Port() == "dpu-b" {
+		// mlxprivhost et al. identify BlueField hardware by reading a chip
+		// device-ID register (0xf0014, e.g. 0x214 for BlueField-2) through the
+		// PCI vendor-specific capability, not through PCI vendor:device ID or
+		// any embedded-CPU signal. Reproduced live: without this capability,
+		// mlx5_core's own probe fails first ("mlx5_pci_vsc_init: Failed to get
+		// valid vendor specific ID"), before mlxprivhost ever runs.
+		gateway := management.NewGateway(s.Peers())
+		if err := s.PCIVendorCapability(24, gateway.Read, gateway.Write); err != nil {
+			return err
+		}
+		reset = func() { m.Reset(); gateway.Reset() }
+	}
 	if withControl {
 		router := packet.NewRouter(s.Peers())
 		router.SetStatistics(counters)
