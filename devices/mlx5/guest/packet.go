@@ -59,8 +59,16 @@ func newPacketBackend(registers Registers, open func(role, function uint16) (Pac
 		}
 		counts = counts & ^uint64(0xffff) | uint64(hostFunctions)
 	}
+	secondary, err := registers.Read(packet.SecondaryFunctions)
+	if err != nil {
+		return nil, err
+	}
+	if secondary > 64 {
+		return nil, failure("Device secondary packet function count is invalid", nil)
+	}
+	counts |= secondary << 32
 	b := &PacketBackend{registers: registers, ports: make(map[uint64]PacketPort), open: open, hostCapacity: hostCapacity}
-	for role := uint16(1); role <= 2; role++ {
+	for role := uint16(1); role <= 3; role++ {
 		count := uint16((counts >> ((role - 1) * 16)) & 0xffff)
 		for function := uint16(0); function < count; function++ {
 			port, err := open(role, function)
@@ -77,7 +85,7 @@ func newPacketBackend(registers Registers, open func(role, function uint16) (Pac
 
 func (b *PacketBackend) Close() error {
 	var result error
-	for _, role := range []uint64{1, 2} {
+	for _, role := range []uint64{1, 2, 3} {
 		for fn := uint64(0); fn < 64; fn++ {
 			id := role<<16 | fn
 			if port := b.ports[id]; port != nil {
@@ -202,7 +210,7 @@ func (b *PacketBackend) SetHostFunctions(count uint16) error {
 		}
 	}
 	b.order = nil
-	for role := uint64(1); role <= 2; role++ {
+	for role := uint64(1); role <= 3; role++ {
 		for fn := uint64(0); fn < 64; fn++ {
 			id := role<<16 | fn
 			if b.ports[id] != nil {

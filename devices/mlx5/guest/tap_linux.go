@@ -28,6 +28,8 @@ func OpenTAP(role, function uint16) (PacketPort, error) {
 	prefix := "h"
 	if role == 2 {
 		prefix = "d"
+	} else if role == 3 {
+		prefix = "b"
 	} else if role != 1 {
 		return nil, failure("Invalid device TAP role", nil)
 	}

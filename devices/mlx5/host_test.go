@@ -83,8 +83,7 @@ func TestHostCommandThroughNativeDMA(t *testing.T) {
 // it (reproduced live: `devlink dev eswitch set ... mode switchdev` failed
 // with "Operation not supported" and issued zero commands to the mock,
 // before the SF/host-functions wiring below was added). Its packet peer is
-// still deliberately absent: it always reports link down, like an unplugged
-// cable, independent of this PCI/eswitch capability. Full eswitch-manager
+// routed independently through the server as role 3. Full eswitch-manager
 // identity requires a live server peer to configure (see
 // devices/mlx5/standalone/vm-eswitch-debug.yaml for live verification); this
 // isolated harness has none, so eswitch_manager reads back unset here, same

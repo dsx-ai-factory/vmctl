@@ -13,12 +13,16 @@ import (
 )
 
 type packetRegisters struct {
-	bar    *packet.BAR
-	result *uint64
-	counts *uint64
+	bar       *packet.BAR
+	result    *uint64
+	counts    *uint64
+	secondary *uint64
 }
 
 func (r packetRegisters) Read(offset uint64) (uint64, error) {
+	if offset == packet.SecondaryFunctions && r.secondary != nil {
+		return *r.secondary, nil
+	}
 	if offset == packet.FunctionCounts && r.counts != nil {
 		return *r.counts, nil
 	}
@@ -191,7 +195,7 @@ func TestPacketBackendReconcilesSixteenVFsAndDropsRemovedTraffic(t *testing.T) {
 	if err := backend.SetHostFunctions(3); err != nil {
 		t.Fatal(err)
 	}
-	if !last.closed || backend.ports[lastID] != nil || backend.pending != nil || len(backend.ports) != 4 {
+	if !last.closed || backend.ports[lastID] != nil || backend.pending != nil || len(backend.ports) != 5 {
 		t.Fatal("removed VF retained its TAP or queued traffic")
 	}
 	if backend.ports[1<<16|1] != first {
@@ -200,7 +204,7 @@ func TestPacketBackendReconcilesSixteenVFsAndDropsRemovedTraffic(t *testing.T) {
 	if err := backend.SetHostFunctions(17); err != nil {
 		t.Fatal(err)
 	}
-	if backend.ports[lastID] == nil || backend.ports[lastID] == last || len(backend.ports) != 18 {
+	if backend.ports[lastID] == nil || backend.ports[lastID] == last || len(backend.ports) != 19 {
 		t.Fatal("new capacity did not create fresh VF TAPs")
 	}
 	for _, count := range []uint16{0, 18} {
@@ -217,5 +221,68 @@ func TestPacketBackendRejectsInvalidFunctionCounts(t *testing.T) {
 		if err == nil || err.Error() != "Device packet function counts are invalid" {
 			t.Fatalf("counts %x: %v", counts, err)
 		}
+	}
+}
+
+func TestPhysicalUplinksKeepIndependentOriginsAndDestinations(t *testing.T) {
+	backend, _, server, ports := packetRig(t)
+	server.network["dpu-b"] = &endpoint{id: "dpu-b", port: "dpu-b", network: server.network}
+	clients := []*packet.Client{packet.NewClient(server.network["dpu"], 0), packet.NewClient(server.network["dpu-b"], 0)}
+	// Identical Ethernet bytes must not merge two physical origins.
+	frame := bytes.Repeat([]byte{0x42}, 9238)
+	for i, client := range clients {
+		if !client.TryTransmit(frame) {
+			t.Fatal("transmit")
+		}
+		if err := backend.Step(); err != nil {
+			t.Fatal(err)
+		}
+		role := uint16(i + 2)
+		if ports[role] == nil || len(ports[role].tx) != 1 || !bytes.Equal(ports[role].tx[0], frame) {
+			t.Fatalf("wrong uplink TAP for role %d", role)
+		}
+	}
+	if err := backend.SetHostFunctions(1); err != nil {
+		t.Fatal(err)
+	}
+	for i := range clients {
+		role := uint16(i + 2)
+		ports[role].rx = append(ports[role].rx, frame)
+		if err := backend.Step(); err != nil {
+			t.Fatal(err)
+		}
+		got, ok := clients[i].TryReceive()
+		if !ok || !bytes.Equal(got, frame) {
+			t.Fatalf("missing reply for uplink %d", i)
+		}
+		if _, leaked := clients[1-i].TryReceive(); leaked {
+			t.Fatal("reply crossed physical uplinks")
+		}
+	}
+}
+
+func TestSecondaryPacketCountCompatibility(t *testing.T) {
+	for _, count := range []uint64{0, 65} {
+		t.Run(fmt.Sprint(count), func(t *testing.T) {
+			registers := packetRegisters{bar: packet.NewBAR(&endpoint{network: map[device.PeerID]*endpoint{}}), secondary: &count}
+			b, err := NewPacketBackend(registers, func(role, function uint16) (PacketPort, error) {
+				if role == 3 {
+					t.Fatal("opened secondary TAP for unsupported count")
+				}
+				return &framePort{}, nil
+			})
+			if count == 65 {
+				if err == nil {
+					t.Fatal("accepted invalid count")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := b.Close(); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

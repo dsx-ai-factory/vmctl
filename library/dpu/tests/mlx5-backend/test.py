@@ -31,6 +31,14 @@ class BackendTests(unittest.TestCase):
             self.assertIn('other_config:doca-init=false', commands[1])
             self.assertIn('--unixctl=/run/mlx5-ovs/vswitchd.ctl', commands[2])
 
+    def test_database_readiness_precedes_dependents(self):
+        unit = (ROOT / "mlx5-ovsdb.service").read_text()
+        self.assertIn("Type=forking", unit)
+        self.assertIn("PIDFile=/run/mlx5-ovs/ovsdb.pid", unit)
+        command = next(line for line in unit.splitlines() if line.startswith("ExecStart="))
+        self.assertIn("--detach", command)
+        self.assertIn("--pidfile=/run/mlx5-ovs/ovsdb.pid", command)
+
     def test_image_carries_backend(self):
         image = (ROOT / 'build/Image.pkr.hcl').read_text()
         provision = (ROOT / 'provision.sh').read_text()

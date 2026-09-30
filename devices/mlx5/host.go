@@ -188,9 +188,8 @@ func setupClient(s *native.Setup, withControl bool) error {
 		}
 		functions := packet.NewFunctions(router.Packets())
 		functions.SetStatistics(counters)
-		if s.Port() != "dpu-b" {
-			// dpu-b has no packet peer wire: it always reports link down, like
-			// an unplugged cable, independent of its eswitch/SF/VF capability.
+		{
+			// Each DPU PF has its own authenticated packet peer identity.
 			role := "server"
 			if s.Port() == "host" {
 				role = "dpu"

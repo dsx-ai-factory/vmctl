@@ -9,24 +9,25 @@ import (
 )
 
 const (
-	BARSize         = 32768
-	Signature       = 0x00000003504b5435
-	Identity        = 0x00
-	RXLength        = 0x08
-	RXOrigin        = 0x10
-	RXAck           = 0x18
-	TXLength        = 0x20
-	TXDestination   = 0x28
-	TXSubmit        = 0x30
-	TXResult        = 0x38
-	FunctionCounts  = 0x40 // low 16 bits: host; next 16 bits: DPU (including PF)
-	EventSequence   = 0x48 // generation of packet, configuration or capacity hints
-	EventAck        = 0x50 // acknowledge only the sequence observed before draining
-	HostFunctions   = limits.MaxVFs + 1
-	DPUFunctions    = 1
-	RXData          = 0x100
-	TXData          = 0x4000
-	frameBufferSize = (MaxFrame + 7) &^ 7 // 64-bit guest MMIO transfers.
+	BARSize            = 32768
+	Signature          = 0x00000003504b5435
+	Identity           = 0x00
+	RXLength           = 0x08
+	RXOrigin           = 0x10
+	RXAck              = 0x18
+	TXLength           = 0x20
+	TXDestination      = 0x28
+	TXSubmit           = 0x30
+	TXResult           = 0x38
+	FunctionCounts     = 0x40 // low 16 bits: host; next 16 bits: DPU (including PF)
+	EventSequence      = 0x48 // generation of packet, configuration or capacity hints
+	EventAck           = 0x50 // acknowledge only the sequence observed before draining
+	SecondaryFunctions = 0x58 // dpu-b function count; zero on older devices
+	HostFunctions      = limits.MaxVFs + 1
+	DPUFunctions       = 1
+	RXData             = 0x100
+	TXData             = 0x4000
+	frameBufferSize    = (MaxFrame + 7) &^ 7 // 64-bit guest MMIO transfers.
 )
 
 type BAR struct {
@@ -71,13 +72,7 @@ func (b *BAR) poll() {
 		if !valid {
 			continue
 		}
-		// dpu-b has no packet peer wire (see host.go), so role 3 is never
-		// actually observed here yet. This single shared rx path still
-		// serializes every origin into one stream with no more than this
-		// role tag distinguishing them — effectively one global eswitch view
-		// here rather than an independent one per physical port, even though
-		// each port's model already carries its own independent eswitch/
-		// vport identity.
+		// Derive origin from authenticated peer membership, not frame bytes.
 		role := uint64(0)
 		for _, peer := range b.peers.List() {
 			if peer.ID == message.From {
@@ -115,6 +110,8 @@ func (b *BAR) Read(offset uint64, size uint32) uint64 {
 		switch offset {
 		case Identity:
 			return Signature
+		case SecondaryFunctions:
+			return DPUFunctions
 		case FunctionCounts:
 			return DPUFunctions<<16 | HostFunctions
 		case RXLength:

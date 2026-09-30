@@ -41,7 +41,8 @@ are not overlaid by the legacy hardware shim.
 The DPU OS ships `mlx5-backend.service`, which discovers the server PCI
 attachment and drains its packet BAR into guest TAPs. DPF boot starts the
 service after naming the virtio transports. A private software OVS instance
-connects `mlx5d0` to `p0virt` on `br-mlx5-wire`, using a `netdev` datapath and
+connects `mlx5d0` to `p0virt` on `br-mlx5-wire`, and `mlx5b0` to `p1virt`
+on `br-mlx5-wire1`. Each bridge has independent flow rules, a `netdev` datapath and
 `hw-offload=false`. Its database is `/run/mlx5-ovs/db.sock`; Ubuntu OVS binaries
 are preserved under `/opt/mlx5-ovs` before DPF installs its own DOCA OVS.
 The DPF-facing OVS also runs in software, with DOCA and DPDK initialization
@@ -49,9 +50,8 @@ disabled by the flavor.
 Building the backend requires an ARM64 C compiler (`aarch64-linux-gnu-gcc`,
 or `DPU_CC`) because PCI MMIO access requires CGO.
 
-The second native uplink's packet peer and forwarding DOCA flow-programming
-requests to the server remain unfinished. The backend currently supplies the
-first uplink's packet transport, not full DOCA offload. Run
+Forwarding DOCA flow-programming requests to the server remains unfinished.
+The backend supplies both physical uplinks' packet transport, not full DOCA offload. Run
 `library/dpu/tests/mlx5-backend/packet.py` as root inside a deployed DPU to
 verify a tagged frame traverses native `p0` through the server and software OVS
 to `p0virt`. Validate naming and PCI discovery on a running deployment with:

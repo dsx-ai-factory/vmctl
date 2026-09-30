@@ -47,7 +47,7 @@ func TestAgentUsesEffectiveStateOnBootAndGenerationChange(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if !reflect.DeepEqual(applied, []uint16{2}) || len(packets.ports) != 4 {
+	if !reflect.DeepEqual(applied, []uint16{2}) || len(packets.ports) != 5 {
 		t.Fatal("saved settings became effective before reset")
 	}
 	registers[firmware.Generation] = 8
@@ -55,7 +55,7 @@ func TestAgentUsesEffectiveStateOnBootAndGenerationChange(t *testing.T) {
 	if err := agent.Step(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(applied, []uint16{2, 1}) || len(packets.ports) != 3 {
+	if !reflect.DeepEqual(applied, []uint16{2, 1}) || len(packets.ports) != 4 {
 		t.Fatal("reset did not reconcile TAPs")
 	}
 	registers[firmware.State] = 0

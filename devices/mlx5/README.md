@@ -134,7 +134,11 @@ The DPU retains e-switch ownership. Linux operations that require the host to
 own that switch, including `ip link set PF vf N state ...`, remain unavailable
 from the host.
 
-The DPU service's `mlx5d0` TAP remains the uplink backend. Its existing
+The DPU service exposes independent uplink TAPs: `mlx5d0` for `dpu` (p0),
+and `mlx5b0` for `dpu-b` (p1). The packet BAR derives the origin from authenticated
+peer membership and routes replies by the same identity; Ethernet bytes are
+unchanged. Register `0x58` advertises the secondary PF's function count (zero
+on older devices). Its existing
 `mlx5hN` TAPs are unused by the native representor path. TAPs are nonpersistent
 and owned by the backend process. Addresses and uplink policy belong to the OS.
 The service consumes packets arriving while a TAP is down as
