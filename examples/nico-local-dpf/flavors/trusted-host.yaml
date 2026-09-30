@@ -22,7 +22,9 @@ spec:
     - WITH_NIC_FW_UPDATE=yes
   # Generic ARM virtual hardware has none of the BlueField-specific GRUB inputs.
   grub:
-    kernelParameters: []
+    kernelParameters:
+      - hugepagesz=2048kB
+      - hugepages=512
   nvconfig:
     - device: '*'
       parameters:
@@ -68,10 +70,17 @@ spec:
         ip link show dev "$uplink" >/dev/null
       done
 
+      # The first provisioning pass runs before the GRUB hugepage reservation applies.
+      # Keep 1 GiB for DPDK in these 8 GiB DPU guests; validate actual allocation.
+      sysctl -w vm.nr_hugepages=512
+      test "$(cat /proc/sys/vm/nr_hugepages)" -ge 512
       ovs-vsctl --timeout 15 --if-exists del-br ovsbr1
       ovs-vsctl --timeout 15 --if-exists del-br ovsbr2
-      ovs-vsctl --timeout 15 set Open_vSwitch . other_config:hw-offload=false
-      ovs-vsctl --timeout 15 set Open_vSwitch . other_config:default-datapath-type=netdev
+      ovs-vsctl --timeout 15 set Open_vSwitch . other_config:doca-init=true \
+        other_config:dpdk-max-memzones=50000 other_config:hw-offload=true \
+        other_config:pmd-quiet-idle=true other_config:max-idle=20000 \
+        other_config:max-revalidator=5000
+      ovs-vsctl --timeout 15 remove Open_vSwitch . other_config default-datapath-type
       systemctl restart openvswitch-switch.service
 
       for bridge in br-sfc br-hbn; do
@@ -80,8 +89,7 @@ spec:
       done
       for uplink in p0 p1; do
         ovs-vsctl --timeout 15 --may-exist add-port br-sfc "$uplink" \
-          -- set interface "$uplink" type=system mtu_request=9216 \
-          -- clear interface "$uplink" options \
+          -- set interface "$uplink" type=dpdk mtu_request=9216 \
           -- set port "$uplink" external_ids:dpf-type=physical
       done
 

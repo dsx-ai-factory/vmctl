@@ -22,6 +22,13 @@ the required ARM atomics; native ARM hosts use KVM with CPU model `host`.
 Full unassisted E2E acceptance remains incomplete. Component readiness and
 successful retained-lab networking are not substitutes for a clean full run.
 
+The flavors retain the BlueField multiport and DOCA contract: DOCA initialization,
+hardware-offload requests, DPDK uplinks, and the native NVConfig settings. The
+software implementation behind the emulated device must fulfill those requests.
+Virtio fabric transport interfaces are backend connections, not substitutions
+for the flavor's native `p0`/`p1` ports. Passing flavor-generation tests does not
+establish DOCA runtime compatibility or end-to-end forwarding.
+
 The native mlx5 uplinks are named `p0` and `p1`; the virtio fabric transports
 are named `p0virt` and `p1virt`. The DPU image initializes both native PCI
 functions in switchdev before hardware discovery and the DPF agent. This

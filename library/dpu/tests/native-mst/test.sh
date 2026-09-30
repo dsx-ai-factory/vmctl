@@ -13,6 +13,9 @@ vm() {
 library_test_task 'wait for native DPU MST setup' \
   wait_for_guest_service dpu vm-dpu-mst.service
 library_test_task 'validate Ethernet-only native DPU management' vm shell dpu -- sudo sh -ceu '
+  test -x /usr/sbin/mlxdevm
+  PATH=/usr/sbin:/usr/bin:/sbin:/bin mlxdevm -V
+  mlxdevm --json port show
   test -d /sys/module/mlx5_core
   test ! -d /sys/module/mlx5_ib
   . /etc/infiniband/openib.conf

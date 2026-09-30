@@ -55,6 +55,30 @@ class HostCountTest(unittest.TestCase):
                         self.assertEqual(dpu["arch"], "aarch64")
                         self.assertEqual(dpu.get("cpus"), 8)
 
+    def test_each_host_controls_only_its_own_dpu(self):
+        for count in (2, 3, 8):
+            stack = RENDERER.render(count)
+            for number in range(1, count + 1):
+                source = f"board-power-{number}"
+                self.assertTrue(stack["devices"][source]["build"].endswith("devices/power_reset_controller"))
+                bindings = [(name, device) for name, vm in stack["vms"].items()
+                            for device in vm.get("devices", {}).values()
+                            if device["source"] == source]
+                self.assertEqual(len(bindings), 2)
+                for role, port, grant in (("host", "host", "observe"), ("dpu", "chip", "ensure_on")):
+                    binding = stack["vms"][f"{PREFIX}-{role}-{number}"]["devices"]["board_power"]
+                    self.assertEqual(binding, {"source": source, "port": port, "lifecycle": [grant]})
+                self.assertEqual(stack["vms"][f"{PREFIX}-host-{number}"]["devices"]["nic"]["source"],
+                                 f"mlx5nic-{number}")
+
+    def test_dpu_pfs_match_bluefield_addresses(self):
+        for count in (2, 8):
+            stack = RENDERER.render(count)
+            for number in range(1, count + 1):
+                devices = stack["vms"][f"{PREFIX}-dpu-{number}"]["devices"]
+                addresses = sorted(d["pci_address"] for d in devices.values() if "pci_address" in d)
+                self.assertEqual(addresses, ["0000:03:00.0", "0000:03:00.1"])
+
     def test_default_matches_checked_in_topology(self):
         expected = yaml.safe_load((EXAMPLE / "vm.yaml").read_text())
         for device in expected["devices"].values():
@@ -81,7 +105,7 @@ class HostCountTest(unittest.TestCase):
             with self.subTest(count=count):
                 stack = RENDERER.render(count)
                 self.assertEqual(len(stack["vms"]), 2 + 4 * count)
-                self.assertEqual(len(stack["networks"]), 3 + 2 * count)
+                self.assertEqual(len(stack["networks"]), 3 + 3 * count)
                 nics = [nic for vm in stack["vms"].values() for nic in vm["nics"]]
                 self.assertEqual(len(nics), len({nic["mac"] for nic in nics}))
                 self.assertTrue(all(nic["network"] in stack["networks"] for nic in nics))

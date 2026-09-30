@@ -42,9 +42,9 @@ read -r -d '' ovs_script <<'SCRIPT' || true
 set -euo pipefail
 
 configure_physical_uplinks() {
-  # The two virtio wires are real Linux netdevs, not mlx5 DPDK devices.
-  # Validate both before changing OVS. DPF's AddPort preserves an existing
-  # port in this bridge, so native SFC remains the forwarding owner.
+  # p0/p1 are native mlx5 uplinks; p0virt/p1virt are backend transports.
+  # Validate both before changing OVS. Preserve native device options; an existing
+  # port remains owned by native SFC. DOCA requests are part of the device contract.
   local uplink
   for uplink in p0 p1; do
     ip link show dev "$uplink" >/dev/null || {
@@ -54,8 +54,7 @@ configure_physical_uplinks() {
   done
   for uplink in p0 p1; do
     ovs-vsctl --timeout 15 --may-exist add-port br-sfc "$uplink" \
-      -- set interface "$uplink" type=system mtu_request=9216 \
-      -- clear interface "$uplink" options \
+      -- set interface "$uplink" type=dpdk mtu_request=9216 \
       -- set port "$uplink" external_ids:dpf-type=physical || return
   done
 }
@@ -76,13 +75,17 @@ configure_intercept_bridges() {
   done
 }
 
+# The first provisioning pass runs before the GRUB hugepage reservation applies.
+# Keep 1 GiB for DPDK in these 8 GiB DPU guests; validate actual allocation.
+sysctl -w vm.nr_hugepages=512
+test "$(cat /proc/sys/vm/nr_hugepages)" -ge 512
 ovs-vsctl --timeout 15 --if-exists del-br ovsbr1
 ovs-vsctl --timeout 15 --if-exists del-br ovsbr2
-ovs-vsctl --timeout 15 set Open_vSwitch . other_config:hw-offload=false
-# Native HBN uses the userspace OVS datapath on modeled SF veths. Keep this
-# DPF-executed script aligned with the image's host-link hardware setup:
-# DPF runs it after VM first boot and would otherwise revert those bridges.
-ovs-vsctl --timeout 15 set Open_vSwitch . other_config:default-datapath-type=netdev
+ovs-vsctl --timeout 15 set Open_vSwitch . other_config:doca-init=true \
+  other_config:dpdk-max-memzones=50000 other_config:hw-offload=true \
+  other_config:pmd-quiet-idle=true other_config:max-idle=20000 \
+  other_config:max-revalidator=5000
+ovs-vsctl --timeout 15 remove Open_vSwitch . other_config default-datapath-type
 systemctl restart openvswitch-switch.service
 
 ovs-vsctl --timeout 15 --may-exist add-br br-sfc
@@ -128,7 +131,7 @@ replacement_names=$(jq -c --arg script "$ovs_script" '
   [.items[] | select(.spec.dpuMode == "zero-trust" and
     any(.spec.nvconfig[]?.parameters[]?; . == "HIDE_PORT2_PF=True")) |
     select(.spec.ovs.rawConfigScript != $script or
-      (.spec.grub.kernelParameters // [] | length) != 0) | .metadata.name]
+      (.spec.grub.kernelParameters // []) != ["hugepagesz=2048kB", "hugepages=512"]) | .metadata.name]
 ' <<<"$flavors")
 api_replicas=
 restore_api() {
@@ -228,7 +231,7 @@ for flavor in "${flavor_names[@]}"; do
   needs_replacement=$(jq --arg name "$flavor" --arg script "$ovs_script" '
     any(.items[]; .metadata.name == $name and
       (.spec.ovs.rawConfigScript != $script or
-        (.spec.grub.kernelParameters // [] | length) != 0))
+        (.spec.grub.kernelParameters // []) != ["hugepagesz=2048kB", "hugepages=512"]))
   ' <<<"$flavors")
   referenced=$(jq --arg name "$flavor" 'any(.items[]; .spec.dpuFlavor == $name)' <<<"$dpus")
   set_referenced=$(jq --arg name "$flavor" 'any(.items[]; .spec.dpuTemplate.spec.dpuFlavor == $name)' <<<"$dpusets")
@@ -252,8 +255,8 @@ for flavor in "${flavor_names[@]}"; do
     .items[] | select(.metadata.name == $name)
   ' <<<"$flavors")
   current_script=$(jq -r '.spec.ovs.rawConfigScript // ""' <<<"$current")
-  current_grub_parameters=$(jq '.spec.grub.kernelParameters // [] | length' <<<"$current")
-  if [[ "$current_script" == "$ovs_script" && "$current_grub_parameters" -eq 0 ]]; then
+  current_grub_parameters=$(jq -c '.spec.grub.kernelParameters // []' <<<"$current")
+  if [[ "$current_script" == "$ovs_script" && "$current_grub_parameters" == '["hugepagesz=2048kB","hugepages=512"]' ]]; then
     continue
   fi
 
@@ -265,7 +268,7 @@ for flavor in "${flavor_names[@]}"; do
   # The existing object's finalizers remain intact for normal DPF deletion.
   replacement=$(jq -c --arg script "$ovs_script" '
     .spec.ovs.rawConfigScript = $script |
-    .spec.grub.kernelParameters = [] |
+    .spec.grub.kernelParameters = ["hugepagesz=2048kB", "hugepages=512"] |
     del(
       .metadata.creationTimestamp,
       .metadata.generation,

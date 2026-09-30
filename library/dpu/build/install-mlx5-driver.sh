@@ -33,8 +33,14 @@ done <<'PACKAGES'
 2454ce98caa6a56ae3edcc9fd1adb4a1171259f08ca412da0b629e860e7e8517 mlnx-tools_2510.0.24-1_arm64.deb
 e7ce7d699ea4efc3fa74a541657b19e3603fe7a3d1f6885eeb6190b079dd594e kernel-mft-dkms_4.34.1.25-1_all.deb
 5a42f6e47957c2c80b4c08b0087da2aa088d958d1a72eda1fb29275d979f8afe mft_4.34.1-25_arm64.deb
+1ddfae79191d66ce2ca11e7f61ddf15075b51a0d24685ca5c8071dfe654156f0 mlnx-iproute2_2510.0.11-1_arm64.deb
 PACKAGES
 apt-get install -y --no-install-recommends "$driver_dir/"*.deb
+
+# mlnx-sf and dpu-agent invoke mlxdevm by name from a system service.
+# Expose only that vendor CLI without replacing the system iproute2 tools.
+ln -sfn /opt/mellanox/iproute2/sbin/mlxdevm /usr/sbin/mlxdevm
+mlxdevm -V
 
 # Select the installed GA kernel, not the running builder kernel. Refuse a
 # successful build if DKMS left the stock mlx5 module as the selected driver.

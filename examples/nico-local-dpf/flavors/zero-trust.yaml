@@ -107,7 +107,9 @@ spec:
         [Install]
         WantedBy=multi-user.target
   grub:
-    kernelParameters: []
+    kernelParameters:
+      - hugepagesz=2048kB
+      - hugepages=512
   nvconfig:
     - device: '*'
       parameters:
@@ -133,9 +135,9 @@ spec:
       set -euo pipefail
 
       configure_physical_uplinks() {
-        # The two virtio wires are real Linux netdevs, not mlx5 DPDK devices.
-        # Validate both before changing OVS. DPF's AddPort preserves an existing
-        # port in this bridge, so native SFC remains the forwarding owner.
+        # p0/p1 are native mlx5 uplinks; p0virt/p1virt are backend transports.
+        # Validate both before changing OVS. Preserve native device options; an existing
+        # port remains owned by native SFC. DOCA requests are part of the device contract.
         local uplink
         for uplink in p0 p1; do
           ip link show dev "$uplink" >/dev/null || {
@@ -145,8 +147,7 @@ spec:
         done
         for uplink in p0 p1; do
           ovs-vsctl --timeout 15 --may-exist add-port br-sfc "$uplink" \
-            -- set interface "$uplink" type=system mtu_request=9216 \
-            -- clear interface "$uplink" options \
+            -- set interface "$uplink" type=dpdk mtu_request=9216 \
             -- set port "$uplink" external_ids:dpf-type=physical || return
         done
       }
@@ -167,13 +168,17 @@ spec:
         done
       }
 
+      # The first provisioning pass runs before the GRUB hugepage reservation applies.
+      # Keep 1 GiB for DPDK in these 8 GiB DPU guests; validate actual allocation.
+      sysctl -w vm.nr_hugepages=512
+      test "$(cat /proc/sys/vm/nr_hugepages)" -ge 512
       ovs-vsctl --timeout 15 --if-exists del-br ovsbr1
       ovs-vsctl --timeout 15 --if-exists del-br ovsbr2
-      ovs-vsctl --timeout 15 set Open_vSwitch . other_config:hw-offload=false
-      # Native HBN uses the userspace OVS datapath on modeled SF veths. Keep this
-      # DPF-executed script aligned with the image's host-link hardware setup:
-      # DPF runs it after VM first boot and would otherwise revert those bridges.
-      ovs-vsctl --timeout 15 set Open_vSwitch . other_config:default-datapath-type=netdev
+      ovs-vsctl --timeout 15 set Open_vSwitch . other_config:doca-init=true \
+        other_config:dpdk-max-memzones=50000 other_config:hw-offload=true \
+        other_config:pmd-quiet-idle=true other_config:max-idle=20000 \
+        other_config:max-revalidator=5000
+      ovs-vsctl --timeout 15 remove Open_vSwitch . other_config default-datapath-type
       systemctl restart openvswitch-switch.service
 
       ovs-vsctl --timeout 15 --may-exist add-br br-sfc

@@ -10,6 +10,11 @@ devices:
   mlx5nic-2:
     build: ../../devices/mlx5/cmd/mlx5-device
 
+  board-power-1:
+    build: ../../devices/power_reset_controller
+  board-power-2:
+    build: ../../devices/power_reset_controller
+
 networks:
   nico-local-dpf-admin:
     mtu: 1500
@@ -207,6 +212,10 @@ vms:
       - network: nico-local-dpf-host-link-1
         mac: "52:54:00:21:00:11"
     devices:
+      board_power:
+        source: board-power-1
+        port: host
+        lifecycle: [observe]
       nic:
         source: mlx5nic-1
         port: host
@@ -232,17 +241,21 @@ vms:
       - network: nico-local-dpf-host-link-1
         mac: "52:54:00:21:00:21"
     devices:
+      board_power:
+        source: board-power-1
+        port: chip
+        lifecycle: [ensure_on]
       nic-client:
         source: mlx5nic-1
         port: dpu
-        pci_address: "0000:01:00.0"
+        pci_address: "0000:03:00.0"
       nic-server:
         source: mlx5nic-1
         port: server
       nic-fabric-b:
         source: mlx5nic-1
         port: dpu-b
-        pci_address: "0000:01:00.1"
+        pci_address: "0000:03:00.1"
     allow_egress: true
     env:
       DPU_CONTROL_MODE:
@@ -334,6 +347,10 @@ vms:
       - network: nico-local-dpf-host-link-2
         mac: "52:54:00:21:00:12"
     devices:
+      board_power:
+        source: board-power-2
+        port: host
+        lifecycle: [observe]
       nic:
         source: mlx5nic-2
         port: host
@@ -359,17 +376,21 @@ vms:
       - network: nico-local-dpf-host-link-2
         mac: "52:54:00:21:00:22"
     devices:
+      board_power:
+        source: board-power-2
+        port: chip
+        lifecycle: [ensure_on]
       nic-client:
         source: mlx5nic-2
         port: dpu
-        pci_address: "0000:01:00.0"
+        pci_address: "0000:03:00.0"
       nic-server:
         source: mlx5nic-2
         port: server
       nic-fabric-b:
         source: mlx5nic-2
         port: dpu-b
-        pci_address: "0000:01:00.1"
+        pci_address: "0000:03:00.1"
     allow_egress: true
     env:
       DPU_CONTROL_MODE:

@@ -22,6 +22,7 @@ def render(count):
     templates = {role: stack["vms"][f"{PREFIX}-{role}-1"]
                  for role in ("host", "dpu", "host-bmc", "dpu-bmc")}
     device_template = stack["devices"]["mlx5nic-1"]
+    power_template = stack["devices"]["board-power-1"]
     stack["vms"] = {name: vm for name, vm in stack["vms"].items()
                     if name in (f"{PREFIX}-nico", f"{PREFIX}-tor")}
     stack["networks"] = {name: network for name, network in stack["networks"].items()
@@ -42,6 +43,7 @@ def render(count):
             stack["networks"][network] = {"mtu": 9216}
         stack["networks"][f"{PREFIX}-host-link-{number}"] = {"mtu": 9000}
         stack["devices"][f"mlx5nic-{number}"] = copy.deepcopy(device_template)
+        stack["devices"][f"board-power-{number}"] = copy.deepcopy(power_template)
         for role, template in templates.items():
             vm = copy.deepcopy(template)
             vm["smbios"]["serial"] = {
@@ -66,7 +68,8 @@ def render(count):
                 vm["cpu_model"] = "host"
                 vm["firmware"] = "host/output/host-firmware.fd"
             for device in vm.get("devices", {}).values():
-                device["source"] = f"mlx5nic-{number}"
+                source = device["source"]
+                device["source"] = f"{source.rsplit('-', 1)[0]}-{number}"
             if role == "dpu":
                 # DOCA OVS needs LSE atomics absent from the default Cortex-A72.
                 vm["cpu_model"] = "host" if native_arm else "max"

@@ -4,7 +4,7 @@
 set -eu
 
 # The image builder has no native device. Runtime topology supplies both PFs.
-[ -d /sys/bus/pci/devices/0000:01:00.0/net ] || exit 0
+[ -d /sys/bus/pci/devices/0000:03:00.0/net ] || exit 0
 
 rename_link() {
   current=$1 target=$2
@@ -28,7 +28,7 @@ for port in 0 1; do
     driver=$(basename "$(readlink -f /sys/class/net/p$port/device/driver)")
     if [ "$driver" = virtio_net ]; then rename_link p$port p${port}virt; fi
   fi
-  pci=0000:01:00.$port
+  pci=0000:03:00.$port
   test "$(basename "$(readlink -f /sys/bus/pci/devices/$pci/driver)")" = mlx5_core
   uplink=
   for path in /sys/bus/pci/devices/$pci/net/*; do
