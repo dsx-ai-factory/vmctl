@@ -345,7 +345,7 @@ func declareClientHardware(s *native.Setup, m *model.Model, deviceID uint16) err
 		return err
 	}
 	m.SetNotifier(notifier)
-	if err := s.MSIX(model.MSIXVectors, m.MSIXPending); err != nil {
+	if err := s.MSIXWords(model.MSIXVectors, m.MSIXPendingWord); err != nil {
 		return err
 	}
 	return nil

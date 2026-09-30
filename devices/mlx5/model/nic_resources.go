@@ -21,6 +21,7 @@ var nicCommands = map[uint16]commandShape{
 }
 
 type nicObject struct {
+	owner    uint16
 	context  []byte
 	ring     dmaRing
 	consumer uint32
@@ -172,10 +173,11 @@ func objectKind(op uint16) (kind uint16, action int, layout string) {
 
 func (m *Model) objectCommand(op uint16, in, out []byte) {
 	kind, action, layout := objectKind(op)
+	uid := binary.BigEndian.Uint16(in[2:4])
 	id := binary.BigEndian.Uint32(in[8:12]) & 0xffffff
 	key := resourceKey{kind, id}
 	obj := m.objects[key]
-	if action != 0 && obj == nil {
+	if action != 0 && (obj == nil || obj.owner != uid) {
 		out[0] = 5
 		return
 	}
@@ -257,12 +259,12 @@ func (m *Model) objectCommand(op uint16, in, out []byte) {
 			return
 		}
 	case 0x912:
-		if !m.resources[resourceKey{0x816, get32(ctx, layout, "transport_domain")}] {
+		if key := (resourceKey{0x816, get32(ctx, layout, "transport_domain")}); !m.resources[key] || m.resourceOwners[key] != uid {
 			out[0] = 3
 			return
 		}
 	case 0x900:
-		if !m.resources[resourceKey{0x816, get32(ctx, layout, "transport_domain")}] {
+		if key := (resourceKey{0x816, get32(ctx, layout, "transport_domain")}); !m.resources[key] || m.resourceOwners[key] != uid {
 			out[0] = 3
 			return
 		}
@@ -311,7 +313,7 @@ func (m *Model) objectCommand(op uint16, in, out []byte) {
 	for id := uint32(1); id <= m.objectLimit(kind); id++ {
 		key := resourceKey{kind, id}
 		if m.objects[key] == nil {
-			m.objects[key] = &nicObject{context: ctx, ring: ring}
+			m.objects[key] = &nicObject{context: ctx, ring: ring, owner: uid}
 			binary.BigEndian.PutUint32(out[8:12], id)
 			return
 		}

@@ -19,6 +19,7 @@ void warn_report(const char *fmt, ...) { abort(); }
 static VMCTLPCI *active;
 static unsigned intx_calls, reset_calls, msix_resets, polls;
 static uint64_t pending_bits, delivered;
+static uint64_t high_delivered[3];
 struct QEMUBH { bool scheduled; bool deleted; };
 static unsigned events, failures, closes;
 static bool continue_event, fail_event;
@@ -84,8 +85,9 @@ void pcie_sriov_pf_reset(PCIDevice *dev) { abort(); }
 void msix_reset(PCIDevice *dev) { msix_resets++; }
 void msix_notify(PCIDevice *dev, unsigned vector)
 {
-    assert(vector < 64);
-    delivered |= UINT64_C(1) << vector;
+    assert(vector < 228);
+    if (vector < 64) delivered |= UINT64_C(1) << vector;
+    else high_delivered[vector / 64 - 1] |= UINT64_C(1) << (vector % 64);
 }
 
 static void reset_model(uint64_t handle)
@@ -110,8 +112,25 @@ static uint64_t pending_model(uint64_t handle)
     return value;
 }
 
+static uint64_t pending_word_model(uint64_t handle, uint32_t word)
+{
+    assert(handle == 1 && word < 4);
+    return UINT64_MAX;
+}
+
 int main(void)
 {
+    /* Table and pending bits must fit disjointly in the advertised VF BAR. */
+    const unsigned vectors[] = {1, 64, 128, 129, 228, 256, 2048};
+    for (unsigned i = 0; i < ARRAY_SIZE(vectors); i++) {
+        uint64_t pba = vmctl_vf_msix_pba_offset(vectors[i]);
+        uint64_t size = vmctl_vf_msix_bar_size(vectors[i]);
+        assert(pba >= vectors[i] * PCI_MSIX_ENTRY_SIZE);
+        assert((pba & 7) == 0);
+        assert(pba + ((vectors[i] + 63) / 64) * 8 <= size);
+        assert(size >= 4096 && (size & (size - 1)) == 0);
+    }
+
     VMCTLPCI device = {0}, previous = {0};
     uint8_t config[PCI_CONFIG_SPACE_SIZE] = {0};
     device.parent_obj.config = config;
@@ -143,6 +162,12 @@ int main(void)
     pending_bits = UINT64_MAX;
     vmctl_update_irq(&device);
     assert(delivered == 3); /* Never dispatch undeclared vectors. */
+
+    device.msix_vectors = 228;
+    device.msix_pending_word = pending_word_model;
+    vmctl_update_irq(&device);
+    assert(high_delivered[0] == UINT64_MAX && high_delivered[1] == UINT64_MAX);
+    assert(high_delivered[2] == ((UINT64_C(1) << 36) - 1));
 
     device.msix_vectors = 0;
     device.msix_initialized = false;

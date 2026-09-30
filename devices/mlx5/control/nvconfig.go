@@ -100,10 +100,17 @@ func (s *Store) NVConfig(ctx context.Context, role Role, kind uint32, write, fac
 			return nil, NVWriteDenied, nil
 		}
 		defaults = make([]byte, 20)
-		binary.BigEndian.PutUint32(defaults, 1<<31)
-		binary.BigEndian.PutUint32(defaults[4:], 0x80010000|limits.MaxVFs)
+		binary.BigEndian.PutUint32(defaults, 1<<31|1<<28|1<<26|1<<14|1<<13)
+		binary.BigEndian.PutUint32(defaults[4:], 0x98010000|limits.MaxVFs)
+		binary.BigEndian.PutUint32(defaults[8:], 228<<12)
 	default:
-		return nil, 4, nil
+		defaults = nvProfile(kind)
+		if defaults == nil {
+			return nil, 4, nil
+		}
+		if write && NVSupport(kind)&2 == 0 {
+			return nil, NVWriteDenied, nil
+		}
 	}
 	if len(data) < len(defaults) || write && len(data) != len(defaults) {
 		return nil, 7, nil
@@ -176,8 +183,8 @@ func validNVData(kind uint32, data []byte) bool {
 			return false
 		}
 		v := binary.BigEndian.Uint32(data[4:])
-		return v & ^uint32(0x8000ffff) == 0 && v&0xffff <= limits.MaxVFs &&
-			binary.BigEndian.Uint32(data) & ^uint32(1<<31) == 0 && binary.BigEndian.Uint32(data[8:]) == 0
+		return v & ^uint32(0x9001ffff) == 0 && v&0xffff <= limits.MaxVFs &&
+			binary.BigEndian.Uint32(data) & ^uint32(1<<31|1<<28|1<<20|1<<19) == 0 && binary.BigEndian.Uint32(data[8:]) == 0
 	}
-	return false
+	return validNVProfile(kind, data)
 }

@@ -35,7 +35,7 @@ type Setup struct {
 	pciVendor  regionHandler
 	pciVPD     func(uint32) uint32
 	interrupts []func() bool
-	msix       func() uint64
+	msix       func(uint32) uint64
 	vfSetup    func(*Setup, uint16) error
 	ready      func() bool
 	vfCapacity func() uint16
@@ -161,6 +161,31 @@ func (s *Setup) MSIX(vectors uint32, pending func() uint64) error {
 	}
 	if vectors == 0 || vectors > 64 || pending == nil || s.msix != nil {
 		return setupError("device MSI-X requires one declaration of 1 to 64 vectors and a notification handler")
+	}
+	if len(s.interrupts) != 0 {
+		return setupError("device INTx and MSI-X declarations are mutually exclusive")
+	}
+	if s.layout.NoINTx {
+		return setupError("device no-interrupt declaration is mutually exclusive with INTx and MSI-X")
+	}
+	s.layout.NoINTx = true
+	s.layout.MSIXVectors, s.msix = vectors, func(word uint32) uint64 {
+		if word == 0 {
+			return pending()
+		}
+		return 0
+	}
+	return nil
+}
+
+// MSIXWords declares up to 2048 vectors. Each callback consumes one 64-vector
+// pending word; word 0 contains vectors 0..63. The frontend polls words in order.
+func (s *Setup) MSIXWords(vectors uint32, pending func(uint32) uint64) error {
+	if err := s.mutable(); err != nil {
+		return err
+	}
+	if vectors == 0 || vectors > 2048 || pending == nil || s.msix != nil {
+		return setupError("device MSI-X requires one declaration of 1 to 2048 vectors and a word notification handler")
 	}
 	if len(s.interrupts) != 0 {
 		return setupError("device INTx and MSI-X declarations are mutually exclusive")
@@ -316,11 +341,13 @@ func (m *attachedModel) IRQ() bool {
 	return !m.closed && len(m.interrupts) != 0 && m.interrupts[0]()
 }
 
-func (m *attachedModel) MSIXPending() uint64 {
-	if m.closed || m.msix == nil {
+func (m *attachedModel) MSIXPending() uint64 { return m.MSIXPendingWord(0) }
+func (m *attachedModel) MSIXPendingWord(word uint32) uint64 {
+	if m.closed || m.msix == nil || word >= (m.layout.MSIXVectors+63)/64 {
 		return 0
 	}
-	return m.msix() & (^uint64(0) >> (64 - m.layout.MSIXVectors))
+	count := min(uint32(64), m.layout.MSIXVectors-word*64)
+	return m.msix(word) & (^uint64(0) >> (64 - count))
 }
 
 func (m *attachedModel) Close() error {

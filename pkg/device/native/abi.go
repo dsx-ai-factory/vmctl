@@ -169,6 +169,19 @@ func VMDeviceMSIXPending(handle C.uint64_t) C.uint64_t {
 	return 0
 }
 
+// VMDeviceMSIXPendingWord is an optional ABI 2 extension for more than 64 vectors.
+//
+//export VMDeviceMSIXPendingWord
+func VMDeviceMSIXPendingWord(handle C.uint64_t, word C.uint32_t) C.uint64_t {
+	if model, ok := instance(handle).Model.(device.MSIXWordModel); ok {
+		return C.uint64_t(model.MSIXPendingWord(uint32(word)))
+	}
+	if word == 0 {
+		return VMDeviceMSIXPending(handle)
+	}
+	return 0
+}
+
 // VMDeviceReadPCIVPD is an optional ABI 2 extension for read-only PCI VPD.
 //
 //export VMDeviceReadPCIVPD

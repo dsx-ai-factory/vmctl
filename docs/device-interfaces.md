@@ -53,7 +53,8 @@ func main() {
 | `PCI(identity)` | Declare its PCI identity once. |
 | `BAR(size, read, write)` | Add one memory BAR; declaration order determines its index. |
 | `INTx(level)` | Register the optional interrupt-level callback. |
-| `MSIX(vectors, pending)` | Declare MSI-X vectors and their notification callback. |
+| `MSIX(vectors, pending)` | Declare up to 64 MSI-X vectors and their notification callback. |
+| `MSIXWords(vectors, pending)` | Declare up to 2048 MSI-X vectors with a callback per 64-vector word. |
 | `NoInterrupts()` | Declare a PCI function with neither INTx nor MSI-X. |
 | `EnableDMA()` | Opt this port into `Host().Memory()` guest-memory access. |
 | `UseFilesystem()` | Set the device-level `filesystem: true` manifest declaration. |
@@ -227,6 +228,11 @@ Notifications for masked vectors are retained until the guest unmasks them;
 while MSI-X is disabled the model keeps its notifications. Event-driven ports
 check them when the guest enables MSI-X, without requiring another device event.
 
+`setup.MSIXWords(vectorCount, pendingWord)` supports 1–2048 vectors. Its callback
+receives a zero-based word index, consumes notifications only for that word,
+and returns a 64-bit mask. The frontend polls each declared word; unused bits
+in the last word are masked by the SDK.
+
 MSI-X reserves BAR5, so model BARs must fit BAR0 through BAR4. Declaring INTx
 and MSI-X together is an error. The existing INTx default is unchanged for
 setups that call neither `MSIX` nor `NoInterrupts`.
@@ -235,7 +241,9 @@ Generated port metadata contains `"no_intx": true` and `"msix_vectors": N`.
 `setup.NoInterrupts()` generates only `"no_intx": true`, without MSI-X vectors,
 for devices without interrupts.
 The optional `VMDeviceMSIXPending` symbol extends native ABI 2 and is required
-only when MSI-X is declared. Packages and frontends using this feature must be
+only when MSI-X is declared. Devices with more than 64 vectors additionally
+require `VMDeviceMSIXPendingWord`; existing compiled devices with at most 64
+vectors remain compatible with the updated frontend. Packages and frontends using this feature must be
 rebuilt with this SDK. Reset clears the frontend table and pending bits; model
 reset handlers must also clear their pending notifications.
 

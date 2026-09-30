@@ -298,3 +298,36 @@ func TestSFManagerSetsNodeGUIDAfterMAC(t *testing.T) {
 		t.Fatal("SF GUID configuration changed PF identity")
 	}
 }
+
+func TestSFParentQueriesAllocatedCapabilities(t *testing.T) {
+	for _, embedded := range []bool{false, true} {
+		m, _ := sfManager(t)
+		m.embedded = embedded
+		in := sfRequest(SFBaseID, 16)
+		in[8] = 0x80
+		if out := firmware(t, m, 0x100, in, 4112); out[0] != 3 {
+			t.Fatal("unallocated SF accepted")
+		}
+		mustCommand(t, m, opAllocSF, sfRequest(SFBaseID, 16))
+		for _, modifier := range []uint16{0, 1} {
+			binary.BigEndian.PutUint16(in[6:8], modifier)
+			out := firmware(t, m, 0x100, in, 4112)
+			want := m.sfs[0].model.caps
+			if modifier == 0 {
+				want = m.sfs[0].model.maximumCaps()
+			}
+			if out[0] != 0 || !bytes.Equal(out[16:272], want[:]) {
+				t.Fatalf("SF capabilities: %x", out[:32])
+			}
+		}
+		in[9] = 1
+		if out := firmware(t, m, 0x100, in, 4112); out[0] != 3 {
+			t.Fatal("reserved bits accepted")
+		}
+		in[9] = 0
+		mustCommand(t, m, opDeallocSF, sfRequest(SFBaseID, 16))
+		if out := firmware(t, m, 0x100, in, 4112); out[0] != 3 {
+			t.Fatal("deallocated SF accepted")
+		}
+	}
+}

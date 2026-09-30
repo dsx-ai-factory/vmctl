@@ -15,7 +15,7 @@ func TestMSIXPendingAggregatesEverySFWithoutConsumingVFInterrupts(t *testing.T) 
 	}
 	vf := &Model{parent: m, pending: 8}
 	m.vfs[0] = vf
-	if got := m.MSIXPending(); got != 0xffffffff {
+	if got := m.MSIXPending(); got != (uint64(1)<<MaxSFs)-1 {
 		t.Fatalf("aggregated interrupts: %x", got)
 	}
 	if m.MSIXPending() != 0 {

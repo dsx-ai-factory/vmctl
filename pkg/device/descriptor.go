@@ -67,8 +67,8 @@ func ValidatePCIInterface(p PCIInterface) error {
 	if p.PCI.VendorID == 0 || p.PCI.DeviceID == 0 || len(p.BARs) == 0 || len(p.BARs) > 6 {
 		return invalid("device PCI interface requires nonzero vendor/device IDs and one to six memory BARs")
 	}
-	if p.MSIXVectors > 64 || (p.MSIXVectors != 0 && (!p.NoINTx || len(p.BARs) > 5)) {
-		return invalid("device MSI-X requires 1 to 64 vectors, no INTx and BAR5 reserved for its table")
+	if p.MSIXVectors > 2048 || (p.MSIXVectors != 0 && (!p.NoINTx || len(p.BARs) > 5)) {
+		return invalid("device MSI-X requires 1 to 2048 vectors, no INTx and BAR5 reserved for its table")
 	}
 	if n := p.PCIVendorBytes; n != 0 && (n < 4 || n > 32 || n%4 != 0) {
 		return invalid("device PCI vendor capability requires 4 to 32 bytes in whole dwords")

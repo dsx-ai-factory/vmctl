@@ -77,7 +77,7 @@ func access(ctx context.Context, store *control.Store, role control.Role, reg ui
 		}
 		clear(data)
 		binary.BigEndian.PutUint32(data, 0x214)
-		binary.BigEndian.PutUint32(data[4:], 1<<16)
+		binary.BigEndian.PutUint32(data[4:], 2<<16) // MGIR num_ports: both physical uplinks.
 		binary.BigEndian.PutUint32(data[8:], 0x214)
 		copy(data[48:64], "VMCTL_SOFTWARE")
 	case 0x9030: // MNVQC
@@ -88,14 +88,7 @@ func access(ctx context.Context, store *control.Store, role control.Role, reg ui
 			return 7, nil
 		}
 		kind := binary.BigEndian.Uint32(data)
-		var flags uint32
-		switch kind {
-		case control.NVHostPrivilege, control.NVInternalCPU, control.NVGlobalPCI:
-			flags = 3
-		case control.NVGlobalPCICap:
-			flags = 1
-		}
-		binary.BigEndian.PutUint32(data[4:], flags)
+		binary.BigEndian.PutUint32(data[4:], control.NVSupport(kind))
 	case 0x9024: // MNVDA
 		if len(data) < 12 {
 			return 7, nil

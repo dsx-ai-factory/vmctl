@@ -5,6 +5,32 @@ package native
 
 import "testing"
 
+func TestMSIXWordsPreservesHighVectorsAndMasksLastWord(t *testing.T) {
+	s := &Setup{}
+	words := [4]uint64{1, 1 << 63, 2, ^uint64(0)}
+	if err := s.MSIXWords(228, func(word uint32) uint64 { value := words[word]; words[word] = 0; return value }); err != nil {
+		t.Fatal(err)
+	}
+	m := &attachedModel{Setup: s}
+	for word, want := range []uint64{1, 1 << 63, 2, (1 << 36) - 1} {
+		if got := m.MSIXPendingWord(uint32(word)); got != want {
+			t.Fatalf("word %d=%x want=%x", word, got, want)
+		}
+		if got := m.MSIXPendingWord(uint32(word)); got != 0 {
+			t.Fatalf("replayed word %d=%x", word, got)
+		}
+	}
+	if got := m.MSIXPendingWord(4); got != 0 {
+		t.Fatalf("out-of-range word=%x", got)
+	}
+	if err := m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.MSIXPendingWord(0); got != 0 {
+		t.Fatalf("closed callback=%x", got)
+	}
+}
+
 func TestMSIXDeclarationDispatchAndSeal(t *testing.T) {
 	var declaration *Setup
 	pending := uint64(0xff)

@@ -80,6 +80,7 @@ struct VMCTLPCI {
     void (*reset)(uint64_t);
     uint32_t (*irq)(uint64_t);
     uint64_t (*msix_pending)(uint64_t);
+    uint64_t (*msix_pending_word)(uint64_t, uint32_t);
 
     uint64_t (*read_pci_vendor)(uint64_t, uint64_t, uint32_t);
     void (*write_pci_vendor)(uint64_t, uint64_t, uint64_t, uint32_t);
@@ -317,10 +318,14 @@ static void vmctl_update_irq(VMCTLPCI *s)
         return;
     }
     if (s->msix_vectors && msix_enabled(&s->parent_obj)) {
-        uint64_t pending = s->msix_pending(s->handle);
-        for (unsigned i = 0; i < s->msix_vectors; i++) {
-            if (pending & (1ULL << i)) {
-                msix_notify(&s->parent_obj, i);
+        for (unsigned base = 0; base < s->msix_vectors; base += 64) {
+            uint64_t pending = s->msix_vectors > 64
+                ? s->msix_pending_word(s->handle, base / 64)
+                : s->msix_pending(s->handle);
+            for (unsigned bit = 0; bit < 64 && base + bit < s->msix_vectors; bit++) {
+                if (pending & (1ULL << bit)) {
+                    msix_notify(&s->parent_obj, base + bit);
+                }
             }
         }
     } else if (!s->no_intx) {
@@ -438,6 +443,22 @@ static void vmctl_reset(DeviceState *dev)
     }
 }
 
+/* VF BAR apertures must match the PF's SR-IOV sizing, including wide tables. */
+static uint32_t vmctl_vf_msix_pba_offset(uint32_t vectors)
+{
+    return MAX(2048U, vectors * PCI_MSIX_ENTRY_SIZE);
+}
+
+static uint64_t vmctl_vf_msix_bar_size(uint32_t vectors)
+{
+    uint64_t end = vmctl_vf_msix_pba_offset(vectors) + ((vectors + 63) / 64) * 8;
+    uint64_t size = 4096;
+    while (size < end) {
+        size <<= 1;
+    }
+    return size;
+}
+
 static void vmctl_realize(PCIDevice *pdev, Error **errp)
 {
     VMCTLPCI *s = VMCTL_PCI(pdev);
@@ -477,9 +498,9 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
             return;
         }
     }
-    if (s->msix_vectors > 64 || (s->msix_vectors &&
+    if (s->msix_vectors > 2048 || (s->msix_vectors &&
         (!s->no_intx || s->bar_sizes[5]))) {
-        error_setg(errp, "vmctl-pci MSI-X requires 1 to 64 vectors, no INTx and an unused BAR5");
+        error_setg(errp, "vmctl-pci MSI-X requires 1 to 2048 vectors, no INTx and an unused BAR5");
         return;
     }
     if (s->pci_vendor_bytes && (is_vf || s->pci_vendor_bytes < 4 ||
@@ -526,6 +547,9 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
     LOAD("VMDeviceIRQ", irq);
     if (s->msix_vectors) {
         LOAD("VMDeviceMSIXPending", msix_pending);
+        if (s->msix_vectors > 64) {
+            LOAD("VMDeviceMSIXPendingWord", msix_pending_word);
+        }
     }
     if (s->pci_vendor_bytes) {
         LOAD("VMDeviceReadPCIVendor", read_pci_vendor);
@@ -614,10 +638,12 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
     if (s->msix_vectors) {
         int result;
         if (is_vf) {
-            memory_region_init(&pdev->msix_exclusive_bar, OBJECT(s), "vmctl-vf-msix", 4096);
+            memory_region_init(&pdev->msix_exclusive_bar, OBJECT(s), "vmctl-vf-msix",
+                               vmctl_vf_msix_bar_size(s->msix_vectors));
             result = msix_init(pdev, s->msix_vectors,
                               &pdev->msix_exclusive_bar, 5, 0,
-                              &pdev->msix_exclusive_bar, 5, 2048, 0, errp);
+                              &pdev->msix_exclusive_bar, 5,
+                              vmctl_vf_msix_pba_offset(s->msix_vectors), 0, errp);
             if (!result) {
                 pci_register_bar(pdev, 5, PCI_BASE_ADDRESS_SPACE_MEMORY,
                                  &pdev->msix_exclusive_bar);
@@ -650,7 +676,8 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
             pcie_sriov_pf_init_vf_bar(pdev, i, PCI_BASE_ADDRESS_SPACE_MEMORY,
                                     s->bar_sizes[i]);
         }
-        pcie_sriov_pf_init_vf_bar(pdev, 5, PCI_BASE_ADDRESS_SPACE_MEMORY, 4096);
+        pcie_sriov_pf_init_vf_bar(pdev, 5, PCI_BASE_ADDRESS_SPACE_MEMORY,
+                                  vmctl_vf_msix_bar_size(s->msix_vectors));
     }
     if (!s->events && (!s->no_intx || s->msix_vectors)) {
         s->timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, vmctl_poll, s);

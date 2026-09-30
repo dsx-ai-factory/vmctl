@@ -127,6 +127,9 @@ type Memory interface {
 // use this function's Memory capability, just like BAR callbacks.
 type MSIXModel interface{ MSIXPending() uint64 }
 
+// MSIXWordModel extends notification polling beyond 64 vectors.
+type MSIXWordModel interface{ MSIXPendingWord(uint32) uint64 }
+
 // PCIVendorModel handles the payload of a standard PCI vendor capability.
 // Offsets are relative to its header; the frontend owns bytes 0–2. Callbacks
 // use little-endian values and run on the same dispatch thread as BAR accesses.
