@@ -27,6 +27,10 @@ const (
 )
 
 type Model struct {
+	// givenPages holds page addresses the driver gave with MANAGE_PAGES.
+	givenPages        []uint64
+	counters          ethernetCounters
+	vportCounterBase  ethernetCounters
 	statistics        *statistics.Collection
 	stats             *statistics.Counters
 	function          uint16
@@ -47,10 +51,15 @@ type Model struct {
 	portWasUp         bool
 	port              portState
 	switchID          uint64
+	flowCounters      map[uint32]*flowCounter
+	meters            map[uint32]*meterObject
 	tables            map[uint32]*flowTable
 	rootTable         uint32
 	fdbRoot           uint32
-	switchPackets     []switchPacket
+	switchFlows       map[flowKey]*switchFlowQueue
+	switchFlowOrder   []flowKey
+	switchNextFlow    int
+	switchDepth       int
 	notifier          device.Notifier
 	dispatching       bool
 	ready             []packetWork
@@ -62,17 +71,20 @@ type Model struct {
 	objects           map[resourceKey]*nicObject
 	started           time.Time
 	// Trace observes bounded command metadata; nil disables tracing.
-	Trace       func(opcode, modifier uint16, input []byte, outputSize int, status byte)
-	memory      device.Memory
-	queue       uint64
-	enabled     bool
-	issi        uint16
-	initialized bool
-	hostEndian  byte
-	caps        [256]byte
-	resources   map[resourceKey]bool
-	eqs         map[byte]*eventQueue
-	pending     uint64
+	Trace               func(opcode, modifier uint16, input []byte, outputSize int, status byte)
+	memory              device.Memory
+	queue               uint64
+	enabled             bool
+	issi                uint16
+	initialized         bool
+	hostEndian          byte
+	caps                [256]byte
+	nodeDescription     [64]byte
+	resources           map[resourceKey]bool
+	qCounters           map[uint32]bool
+	qCounterOutOfBuffer map[uint32]uint64
+	eqs                 map[byte]*eventQueue
+	pending             uint64
 }
 
 func New(memory device.Memory) (*Model, error) {

@@ -50,7 +50,7 @@ func TestSharedLibraryRejectsMissingAndMismatchedDescriptors(t *testing.T) {
 	}
 	valid := filepath.Join(directory, "valid.json")
 	writeConfig(valid, newInterface())
-	const mismatch = "native device interface does not match its descriptor\n  device: model-test\n  port: test\n  hint: regenerate the device manifest and rebuild the device image from the same source"
+	const mismatch = "native device interface does not match its descriptor\n  device: model-test\n  port: test\n  hint: rebuild the device package from this source with 'vm devices build'"
 	for _, tc := range []struct {
 		name   string
 		change func(*device.PCIInterface) *device.PCIInterface

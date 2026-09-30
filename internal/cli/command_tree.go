@@ -268,10 +268,12 @@ func (c *CLI) hostCommand() *urfavecli.Command {
 				return c.hostSetup(ctx, command.Args().Slice(), host.SetupOptions{
 					Apply: command.Bool("apply"), Development: command.Bool("development"),
 					SkipDeps: command.Bool("skip-deps"), UserID: command.Int("user-id"), NativeDevices: command.Bool("native-devices"),
+					DeviceBuilds: command.Bool("device-builds"),
 				})
 			},
 				boolOption("apply", "apply the displayed host setup plan"), boolOption("development", "authorize the current executable path without installing it"),
 				boolOption("native-devices", "build and install QEMU with the native PCI frontend"),
+				boolOption("device-builds", "install the Go toolchain and C compiler that build native devices"),
 				boolOption("skip-deps", "skip host dependency installation"), intOption("user-id", 0, "device ACL user ID when not invoked through sudo")),
 		},
 	}

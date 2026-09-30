@@ -4,13 +4,13 @@
 package device
 
 import (
-	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/nvidia-dev/vmctl/internal/deviceartifact/devicetest"
 	"github.com/nvidia-dev/vmctl/internal/devicefs"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 )
@@ -31,19 +31,12 @@ func TestFilesystemFollowsLogicalIdentityAndExplicitRemoval(t *testing.T) {
 	}
 	descriptor := stateless.Descriptor
 	descriptor.Filesystem = true
-	data, err := json.Marshal(descriptor)
+	source, _ := s.Packages.Compiler.(devicetest.Sources).Add(t, descriptor)
+	first, err := s.PrepareBuild(t.Context(), "lab", "persistent", source)
 	if err != nil {
 		t.Fatal(err)
 	}
-	source := t.TempDir()
-	if err := os.WriteFile(filepath.Join(source, "device.json"), data, 0600); err != nil {
-		t.Fatal(err)
-	}
-	first, err := s.Ensure(t.Context(), "lab", "persistent", source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := s.Ensure(t.Context(), "lab", "other", source)
+	second, err := s.PrepareBuild(t.Context(), "lab", "other", source)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +66,7 @@ func TestFilesystemFollowsLogicalIdentityAndExplicitRemoval(t *testing.T) {
 	if _, err := s.Store.Remove(t.Context(), machine.ID); err != nil {
 		t.Fatal(err)
 	}
-	again, err := s.Ensure(t.Context(), "lab", "persistent", source)
+	again, err := s.PrepareBuild(t.Context(), "lab", "persistent", source)
 	if err != nil || again.ID != first.ID {
 		t.Fatalf("identity changed: %v", err)
 	}
@@ -95,7 +88,7 @@ func TestFilesystemFollowsLogicalIdentityAndExplicitRemoval(t *testing.T) {
 	if err := os.RemoveAll(deviceDirectory(t, s, second)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Ensure(t.Context(), "lab", "other", source); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := s.PrepareBuild(t.Context(), "lab", "other", source); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("missing established storage reset: %v", err)
 	}
 }

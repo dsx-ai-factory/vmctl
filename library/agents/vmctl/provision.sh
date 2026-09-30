@@ -30,10 +30,10 @@ fi
 
 install -m 0755 /tmp/vm-current /usr/local/bin/vm
 /usr/local/bin/vm host deps --install --build-tools
-apt-get install -y --no-install-recommends golang-go just ripgrep
+apt-get install -y --no-install-recommends golang-go build-essential just ripgrep
 usermod --append --groups kvm vm
 loginctl enable-linger vm
-/usr/local/bin/vm host setup --apply --skip-deps --user-id "$VM_USER_ID"
+/usr/local/bin/vm host setup --apply --skip-deps --device-builds --user-id "$VM_USER_ID"
 
 test -r /dev/kvm && test -w /dev/kvm
 test -r /dev/vhost-vsock && test -w /dev/vhost-vsock

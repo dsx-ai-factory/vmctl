@@ -4,13 +4,9 @@
 package app
 
 import (
-	"context"
-	"encoding/json"
 	"io"
 	"log"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/google/go-containerregistry/pkg/name"
@@ -54,25 +50,14 @@ func TestThreePortStackBuildAndImageBindings(t *testing.T) {
 				}
 			})
 			runtime.DevicePackages.Registry, runtime.DevicePackages.Platform = client, b.Metadata.Platform
-			runtime.Devices.Build = func(_ context.Context, _ string, output string) error {
-				if kind != "build" {
-					t.Fatal("image declaration compiled source")
-				}
-				return os.WriteFile(output, []byte("test library"), 0600)
-			}
+			sources := devicetest.Sources{}
+			runtime.DevicePackages.Compiler = sources
 			if err := runtime.Devices.Store.AddImage(t.Context(), domain.Image{ID: "base-id", Tag: "base", Hash: "sha256:base", Current: true, Arch: "amd64", CPUs: 1, MemoryMiB: 512}); err != nil {
 				t.Fatal(err)
 			}
 			declaration := vmstack.DeviceConfig{Image: ref.Name()}
 			if kind == "build" {
-				source := t.TempDir()
-				data, err := json.Marshal(b.Metadata.Device)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(filepath.Join(source, "device.json"), data, 0600); err != nil {
-					t.Fatal(err)
-				}
+				source, _ := sources.Add(t, b.Metadata.Device)
 				declaration = vmstack.DeviceConfig{Build: source}
 			}
 			config := vmstack.Config{Version: vmstack.FormatVersionV5, Name: "lab", Devices: map[string]vmstack.DeviceConfig{"link": declaration}, VMs: map[string]vmstack.VMConfig{

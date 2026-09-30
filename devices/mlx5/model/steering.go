@@ -19,8 +19,30 @@ type flowTable struct {
 type flowGroup struct {
 	start, end uint32
 	mask       []byte
+	// words holds the byte offset of every 8-byte span of mask that is not
+	// all zero, computed once when the group is created. A rule typically
+	// matches a handful of header fields out of the 512-byte match_criteria,
+	// so this lets the per-packet lookup visit only the spans that can ever
+	// affect the result instead of scanning the whole mask on every match.
+	words []int
 }
+
+// significantWords returns the byte offset of every 8-byte span of mask that
+// is not all zero. mask is always 512 bytes (match_criteria's fixed wire
+// width), so this never leaves a partial trailing span unexamined.
+func significantWords(mask []byte) []int {
+	var words []int
+	for i := 0; i+8 <= len(mask); i += 8 {
+		if binary.BigEndian.Uint64(mask[i:i+8]) != 0 {
+			words = append(words, i)
+		}
+	}
+	return words
+}
+
 type flowEntry struct {
+	meter       *meterAction
+	counter     uint32
 	group       uint32
 	value       []byte
 	action      uint64
@@ -140,7 +162,7 @@ func (m *Model) flowCommand(op uint16, in, out []byte) error {
 		end := get32(in, "create_flow_group_in", "end_flow_index")
 		mask := section(in, "create_flow_group_in", "match_criteria")
 		enabled := get(in, "create_flow_group_in", "match_criteria_enable")
-		if start > end || uint64(end) >= uint64(1)<<get(ft.context, "flow_table_context", "log_size") || (enabled > 1 && (!m.sfSupported || enabled > 3)) || !m.validFlowMask(mask) {
+		if start > end || uint64(end) >= uint64(1)<<get(ft.context, "flow_table_context", "log_size") || (enabled > 1 && (!m.sfSupported || enabled&^11 != 0)) || !m.validFlowMask(mask) {
 			out[0] = 3
 			return nil
 		}
@@ -155,7 +177,8 @@ func (m *Model) flowCommand(op uint16, in, out []byte) error {
 		}
 		for group := uint32(1); group <= 64; group++ {
 			if ft.groups[group] == nil {
-				ft.groups[group] = &flowGroup{start, end, bytes.Clone(mask)}
+				cloned := bytes.Clone(mask)
+				ft.groups[group] = &flowGroup{start, end, cloned, significantWords(cloned)}
 				binary.BigEndian.PutUint32(out[8:12], group)
 				return nil
 			}
@@ -189,7 +212,9 @@ func (m *Model) flowCommand(op uint16, in, out []byte) error {
 		group := ft.groups[groupID]
 		count := get(ctx, "flow_context", "destination_list_size")
 		action := get(ctx, "flow_context", "action")
-		if group == nil || index < group.start || index > group.end || count > 1 || get(ctx, "flow_context", "extended_destination") != 0 || get(ctx, "flow_context", "flow_counter_list_size") != 0 || action != 2 && action != 4 || uint64(len(in)) != 832+count*8 {
+		counters := get(ctx, "flow_context", "flow_counter_list_size")
+		baseAction := action &^ (uint64(8) | 0x4000)
+		if group == nil || index < group.start || index > group.end || count > 1 || get(ctx, "flow_context", "extended_destination") != 0 || counters > 1 || baseAction != 2 && baseAction != 4 || uint64(len(in)) != 832+(count+counters)*8 || (action&8 != 0) != (counters == 1) || (baseAction == 2 && count != 0) {
 			out[0] = 3
 			return nil
 		}
@@ -202,7 +227,30 @@ func (m *Model) flowCommand(op uint16, in, out []byte) error {
 			return nil
 		}
 		entry := &flowEntry{group: groupID, value: bytes.Clone(section(ctx, "flow_context", "match_value")), action: action, flowTag: get32(ctx, "flow_context", "flow_tag")}
-		if action == 4 {
+		if action&0x4000 != 0 {
+			var valid bool
+			entry.meter, valid = m.parseMeterAction(ctx)
+			if !valid || ft.kind != 4 {
+				out[0] = 3
+				return nil
+			}
+		} else if !allZero(ctx[576:608]) {
+			out[0] = 3
+			return nil
+		}
+		if counters == 1 {
+			if ft.kind != 4 {
+				out[0] = 3
+				return nil
+			}
+			position := 768 + int(count)*8
+			entry.counter = binary.BigEndian.Uint32(ctx[position : position+4])
+			if m.flowCounters[entry.counter] == nil || !allZero(ctx[position+4:position+8]) {
+				out[0] = 3
+				return nil
+			}
+		}
+		if baseAction == 4 {
 			if count != 1 {
 				out[0] = 3
 				return nil
@@ -226,7 +274,7 @@ func (m *Model) flowCommand(op uint16, in, out []byte) error {
 				}
 			case 1:
 				next := m.tables[entry.destination]
-				if next == nil || next.kind != ft.kind || get(next.context, "flow_table_context", "level") <= get(ft.context, "flow_table_context", "level") {
+				if next == nil || next.kind != ft.kind || (get(in, "set_fte_in", "ignore_flow_level") == 0 || ft.kind != 4) && get(next.context, "flow_table_context", "level") <= get(ft.context, "flow_table_context", "level") {
 					out[0] = 3
 					return nil
 				}
@@ -340,45 +388,64 @@ func packetMatch(frame []byte) [512]byte {
 	return match
 }
 
+// matchesFlow compares match against a rule's mask and value 8 bytes at a
+// time, visiting only the group's precomputed significant words. A
+// zero-masked byte can never affect the result, so visiting only spans where
+// the mask is nonzero changes no matching semantics; it only avoids work
+// across the mostly-unmasked bytes a real rule leaves as "don't care" in the
+// 512-byte match_criteria/match_value structs.
+func matchesFlow(match *[512]byte, words []int, mask, value []byte) bool {
+	for _, i := range words {
+		maskWord := binary.BigEndian.Uint64(mask[i : i+8])
+		matchWord := binary.BigEndian.Uint64(match[i : i+8])
+		valueWord := binary.BigEndian.Uint64(value[i : i+8])
+		if matchWord&maskWord != valueWord&maskWord {
+			return false
+		}
+	}
+	return true
+}
+
 func (m *Model) lookupFlow(table uint32, match [512]byte) *flowEntry {
+	hit, _ := m.walkFlow(table, match, nil)
+	return hit
+}
+
+func (m *Model) walkFlow(table uint32, match [512]byte, visit func(*flowEntry, *[512]byte)) (*flowEntry, [512]byte) {
 	for range 64 {
 		ft := m.tables[table]
 		if ft == nil {
-			return nil
+			return nil, match
 		}
 		var hit *flowEntry
 		for _, index := range ft.indices {
 			entry := ft.entries[index]
-			mask := ft.groups[entry.group].mask
-			matches := true
-			for i, v := range mask {
-				if match[i]&v != entry.value[i]&v {
-					matches = false
-					break
-				}
-			}
-			if matches {
+			group := ft.groups[entry.group]
+			if matchesFlow(&match, group.words, group.mask, entry.value) {
 				hit = entry
 				break
 			}
 		}
 		if hit == nil {
 			if get(ft.context, "flow_table_context", "table_miss_action") != 1 {
-				return nil
+				return nil, match
 			}
 			table = get32(ft.context, "flow_table_context", "table_miss_id")
 			continue
 		}
-		if hit.action == 2 {
-			return nil
+		if visit != nil {
+			visit(hit, &match)
+		}
+		if hit.action&2 != 0 {
+			return nil, match
 		}
 		if hit.kind == 1 {
 			table = hit.destination
 			continue
 		}
-		return hit
+		return hit, match
 	}
-	return nil
+	return nil, match
 }
 
 func (m *Model) steerMatch(match [512]byte) (uint32, uint32) {

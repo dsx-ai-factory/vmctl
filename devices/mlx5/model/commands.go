@@ -9,11 +9,15 @@ import (
 )
 
 const (
-	opEnableHCA  = 0x104
-	opDisableHCA = 0x105
-	opQueryPages = 0x107
-	opQueryISSI  = 0x10a
-	opSetISSI    = 0x10b
+	opEnableHCA       = 0x104
+	opDisableHCA      = 0x105
+	opQueryPages      = 0x107
+	opManagePages     = 0x108
+	opQueryISSI       = 0x10a
+	opSetISSI         = 0x10b
+	opAllocQCounter   = 0x771
+	opDeallocQCounter = 0x772
+	opQueryQCounter   = 0x773
 )
 
 // dispatch validates complete command buffers before changing function state.
@@ -30,7 +34,7 @@ func (m *Model) dispatch(input, output []byte) error {
 		minOut = 12
 	case opQueryISSI:
 		minOut = 112
-	case opQueryPages, opSetISSI, 0x103, 0x302, 0x800, 0x801, 0x802, 0x803, 0x816, 0x817:
+	case opQueryPages, opManagePages, opSetISSI, 0x103, 0x302, 0x800, 0x801, 0x802, 0x803, 0x816, 0x817:
 	case 0x100:
 		minOut = 4112
 	case 0x109:
@@ -48,13 +52,22 @@ func (m *Model) dispatch(input, output []byte) error {
 	case 0x805:
 		minIn, minOut = 32, 32
 	default:
+		if opcode >= 0x939 && opcode <= 0x93b {
+			return m.flowCounterCommand(opcode, input, output)
+		}
+		if opcode >= 0xa00 && opcode <= 0xa03 {
+			return m.meterCommand(opcode, input, output)
+		}
 		if opcode == 0x740 {
 			return m.queryHostFunctions(input, output)
+		}
+		if opcode == opAllocQCounter || opcode == opDeallocQCounter || opcode == opQueryQCounter {
+			return m.qCounterCommand(opcode, input, output)
 		}
 		if opcode == opAllocSF || opcode == opDeallocSF || opcode == opQueryVHCA || opcode == opModifyVHCA {
 			return m.sfCommand(opcode, input, output)
 		}
-		if opcode == 0x750 || opcode == 0x751 || opcode == 0x754 || opcode == 0x755 {
+		if opcode == 0x750 || opcode == 0x751 || opcode == 0x754 || opcode == 0x755 || opcode == 0x770 {
 			return m.portCommand(opcode, input, output)
 		}
 		if _, ok := flowCommands[opcode]; ok {
@@ -80,7 +93,7 @@ func (m *Model) dispatch(input, output []byte) error {
 			return nil
 		}
 	}
-	if modifier != 0 && opcode != opQueryPages && opcode != 0x100 && opcode != 0x805 {
+	if modifier != 0 && opcode != opQueryPages && opcode != opManagePages && opcode != 0x100 && opcode != 0x805 {
 		output[0] = 3
 		return nil
 	}
@@ -153,6 +166,8 @@ func (m *Model) dispatch(input, output []byte) error {
 			return nil
 		}
 		m.issi = 1
+	case opManagePages:
+		m.managePages(modifier, input, output)
 	case opQueryPages:
 		if !m.enabled {
 			output[0] = 4
@@ -208,6 +223,15 @@ func (m *Model) dispatch(input, output []byte) error {
 					set(supported, "flow_table_fields_supported", name, 1)
 				}
 			}
+		case 12:
+			if !m.sfSupported {
+				output[0] = 2
+				break
+			}
+			// QoS meter allocation: single-object granularity, ranges up to
+			// 64 objects, 256 objects per function. Other QoS features absent.
+			output[16+37] = 6
+			output[16+38] = 8
 		case 8, 9:
 			m.switchCaps(modifier>>1, output)
 		default:
@@ -250,7 +274,7 @@ func (m *Model) dispatch(input, output []byte) error {
 			output[0] = 3
 			return nil
 		}
-		if len(m.eqs) != 0 || len(m.resources) != 0 || len(m.mkeys) != 0 || len(m.cqs) != 0 || len(m.objects) != 0 || len(m.tables) != 0 {
+		if len(m.eqs) != 0 || len(m.resources) != 0 || len(m.mkeys) != 0 || len(m.cqs) != 0 || len(m.objects) != 0 || len(m.tables) != 0 || len(m.qCounters) != 0 || len(m.meters) != 0 || len(m.flowCounters) != 0 {
 			output[0] = 6
 			return nil
 		}
@@ -315,6 +339,7 @@ func generalCaps() [256]byte {
 		"log_max_current_uc_list": 6, "log_max_current_mc_list": 6, "log_max_vlan_list": 6,
 		"native_port_num": 1,
 		"drain_sigerr":    1,
+		"max_qp_cnt":      qCounterLimit,
 	} {
 		set(caps[:], "cmd_hca_cap", name, value)
 	}
@@ -333,6 +358,9 @@ func (m *Model) accessRegister(input, output []byte) error {
 		return nil
 	}
 	switch id {
+	case 0x5008:
+		m.portCounters(modifier == 0, input, output)
+		return nil
 	case 0x7004:
 		if len(input) != 32 || len(output) != 32 || !allZero(input[17:]) || input[16]&0x7f != 0 {
 			output[0] = 3
@@ -342,6 +370,15 @@ func (m *Model) accessRegister(input, output []byte) error {
 			m.hostEndian = input[16]
 		}
 		output[16] = m.hostEndian
+	case 0x6001:
+		if len(input) != 80 || len(output) != 80 {
+			output[0] = 3
+			return nil
+		}
+		if modifier == 0 {
+			copy(m.nodeDescription[:], input[16:80])
+		}
+		copy(output[16:80], m.nodeDescription[:])
 	default:
 		wasUp := m.linkUp()
 		m.portRegister(id, modifier == 0, input, output)
@@ -367,6 +404,12 @@ func (m *Model) resourceCommand(op uint16, in, out []byte) {
 			return
 		}
 		if kind == 0x800 {
+			for _, meter := range m.meters {
+				if meter.pd == id {
+					out[0] = 6
+					return
+				}
+			}
 			for _, ctx := range m.mkeys {
 				if get(ctx, "mkc", "pd") == uint64(id) {
 					out[0] = 6
@@ -432,4 +475,65 @@ func (m *Model) resourceCommand(op uint16, in, out []byte) {
 		}
 	}
 	out[0] = 0xf
+}
+
+// maxGivenPages bounds the driver pages a function holds, which is 8 MiB of
+// addresses; the device itself never requests pages.
+const maxGivenPages = 1 << 20
+
+// managePages accepts pages that the driver gives, returns them when it takes
+// them back, and acknowledges allocation-failure notices. QUERY_PAGES reports
+// no demand, but some drivers still give that count, including an empty
+// boot-page give, which real firmware accepts.
+func (m *Model) managePages(modifier uint16, input, output []byte) {
+	if !m.enabled {
+		output[0] = 4
+		return
+	}
+	flag := uint32(0)
+	if m.embedded {
+		flag = 0x80000000
+	}
+	// Pages belong to this function; function_id is zero.
+	if binary.BigEndian.Uint32(input[8:12]) != flag {
+		output[0] = 3
+		return
+	}
+	requested := binary.BigEndian.Uint32(input[12:16])
+	entries := int(requested)
+	switch modifier {
+	case 0:
+	case 1:
+		if len(input)-16 < entries*8 {
+			output[0] = 0x50
+			return
+		}
+		if len(m.givenPages)+entries > maxGivenPages {
+			output[0] = 3
+			return
+		}
+		for i := range entries {
+			if binary.BigEndian.Uint64(input[16+8*i:])&0xfff != 0 {
+				output[0] = 3
+				return
+			}
+		}
+		for i := range entries {
+			m.givenPages = append(m.givenPages, binary.BigEndian.Uint64(input[16+8*i:]))
+		}
+	case 2:
+		if len(output)-16 < entries*8 {
+			output[0] = 0x51
+			return
+		}
+		var taken uint32
+		for ; taken < requested && len(m.givenPages) > 0; taken++ {
+			last := len(m.givenPages) - 1
+			binary.BigEndian.PutUint64(output[16+8*taken:], m.givenPages[last])
+			m.givenPages = m.givenPages[:last]
+		}
+		binary.BigEndian.PutUint32(output[8:12], taken)
+	default:
+		output[0] = 3
+	}
 }

@@ -29,6 +29,12 @@ type Router struct {
 	stats    [5]*statistics.Counters
 	changed  chan struct{}
 	notifier device.Notifier
+	// pending holds one demultiplexed message that arrived for a channel
+	// whose queue was already full. It is not on the wire and cannot be put
+	// back, so it is held here instead of dropped; demultiplexing stops until
+	// it is delivered, preserving order on the shared transport.
+	pending      *device.Message
+	pendingIndex int
 }
 type channel struct {
 	router *Router
@@ -75,12 +81,27 @@ func (r *Router) Reset() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.queues = [5][]device.Message{}
+	r.pending = nil
 	for _, stats := range r.stats {
 		stats.Queue(0)
 		stats.Add(statistics.Resets, 1)
 	}
 }
 func (c channel) List() []device.PeerInfo { return c.router.peers.List() }
+
+// Subscribe satisfies device.ObservablePeers so callers that only need to
+// know when peer state might have changed - not the full membership on every
+// check - can wait for a signal instead of polling List() every cycle. A
+// channel whose underlying peers is not observable falls back to a
+// subscription that never fires; callers must treat that as "always recheck",
+// not "nothing ever changes".
+func (c channel) Subscribe() device.PeerSubscription {
+	sub, err := c.router.Subscribe()
+	if err != nil {
+		return nil
+	}
+	return sub
+}
 func (c channel) TrySend(to device.PeerID, data []byte) device.SendResult {
 	return c.router.peers.TrySend(to, data)
 }
@@ -96,6 +117,18 @@ func (c channel) TryReceive() (device.Message, bool) {
 			r.stats[c.index].Queue(uint64(len(r.queues[c.index])))
 			return message, true
 		}
+		if r.pending != nil {
+			if len(r.queues[r.pendingIndex]) >= limits.SoftwareQueueDepth {
+				return device.Message{}, false
+			}
+			r.queues[r.pendingIndex] = append(r.queues[r.pendingIndex], *r.pending)
+			r.stats[r.pendingIndex].Queue(uint64(len(r.queues[r.pendingIndex])))
+			if r.pendingIndex != c.index {
+				r.Notify()
+			}
+			r.pending = nil
+			continue
+		}
 		message, ok := r.peers.TryReceive()
 		if !ok {
 			return device.Message{}, false
@@ -110,14 +143,18 @@ func (c channel) TryReceive() (device.Message, bool) {
 		} else if management.IsMessage(message.Data) {
 			index = 2
 		}
-		if len(r.queues[index]) < 128 {
+		if len(r.queues[index]) < limits.SoftwareQueueDepth {
 			r.queues[index] = append(r.queues[index], message)
 			r.stats[index].Queue(uint64(len(r.queues[index])))
 			if index != c.index {
 				r.Notify()
 			}
 		} else {
-			r.stats[index].Add(statistics.QueueFullDrops, 1)
+			// The message is already off the wire and cannot be put back.
+			// Hold it instead of dropping it; demultiplexing stops until
+			// the target channel's queue drains.
+			r.pending, r.pendingIndex = &message, index
+			return device.Message{}, false
 		}
 	}
 	r.Notify() // The bounded demultiplexer may still have unread input.
@@ -166,6 +203,21 @@ type Client struct {
 	closed    bool
 	onClose   func()
 	onDiscard func()
+	// server and serverResolved cache peerFor(peers, role): role never
+	// changes after construction, and peer membership is fixed once peers
+	// is built, so this only needs resolving once instead of calling
+	// List() - and its fresh-slice allocation - on every send and receive.
+	server         device.PeerID
+	serverResolved bool
+}
+
+// resolvedServer is peerFor(c.peers, c.role), cached after the first call.
+func (c *Client) resolvedServer() device.PeerID {
+	if !c.serverResolved {
+		c.server = peerFor(c.peers, c.role)
+		c.serverResolved = true
+	}
+	return c.server
 }
 
 func NewClient(peers device.Peers, function uint16) *Client {
@@ -175,7 +227,7 @@ func (c *Client) TryTransmit(frame []byte) bool {
 	if c.closed {
 		return false
 	}
-	server := peerFor(c.peers, c.role)
+	server := c.resolvedServer()
 	if server == "" {
 		return false
 	}
@@ -186,7 +238,7 @@ func (c *Client) TryReceive() ([]byte, bool) {
 	if c.closed {
 		return nil, false
 	}
-	server := peerFor(c.peers, c.role)
+	server := c.resolvedServer()
 	for range 32 {
 		message, ok := c.peers.TryReceive()
 		if !ok {
@@ -228,6 +280,53 @@ type Functions struct {
 	notifiers  [64]device.Notifier
 	waiting    [64]bool
 	routes     map[functionRoute]uint16
+	// pending holds one demultiplexed message that arrived for a function
+	// whose queue was already full. It is not on the wire and cannot be put
+	// back, so it is held here instead of dropped; demultiplexing stops until
+	// it is delivered, preserving order on the shared transport.
+	pending         *device.Message
+	pendingFunction uint16
+	// portByID and idByPort cache peers.List()'s membership, in both
+	// directions. Peer membership is fixed once Peers is constructed (only
+	// its per-member Connected status can change later, which neither of
+	// these read), so resolving it once here avoids calling List() - and its
+	// fresh-slice allocation - on every demultiplexed message.
+	portByID map[device.PeerID]string
+	idByPort map[string]device.PeerID
+}
+
+// resolvePeers populates portByID and idByPort from peers.List() the first
+// time either is needed. idByPort stores "" for a port shared by more than
+// one peer, matching peerFor's ambiguous-port contract.
+func (f *Functions) resolvePeers() {
+	if f.portByID != nil {
+		return
+	}
+	f.portByID = make(map[device.PeerID]string)
+	f.idByPort = make(map[string]device.PeerID)
+	seen := make(map[string]bool)
+	for _, member := range f.peers.List() {
+		f.portByID[member.ID] = member.Port
+		if seen[member.Port] {
+			f.idByPort[member.Port] = ""
+		} else {
+			f.idByPort[member.Port] = member.ID
+			seen[member.Port] = true
+		}
+	}
+}
+
+// portFor resolves a peer ID to its port.
+func (f *Functions) portFor(id device.PeerID) string {
+	f.resolvePeers()
+	return f.portByID[id]
+}
+
+// peerFor resolves a port to its unique peer ID, or "" if the port is
+// unassigned or shared by more than one peer.
+func (f *Functions) peerFor(port string) device.PeerID {
+	f.resolvePeers()
+	return f.idByPort[port]
 }
 
 type functionRoute struct {
@@ -242,6 +341,7 @@ func (f *Functions) SetNotifier(function uint16, notifier device.Notifier) {
 }
 func (f *Functions) Reset() {
 	f.queues = [64][]device.Message{}
+	f.pending = nil
 	for _, stats := range f.stats {
 		stats.Queue(0)
 		stats.Add(statistics.Resets, 1)
@@ -254,6 +354,9 @@ func (f *Functions) Discard(function uint16) {
 		f.queues[function] = nil
 		f.stats[function].Queue(0)
 		f.waiting[function] = false
+		if f.pending != nil && f.pendingFunction == function {
+			f.pending = nil
+		}
 		for route, slot := range f.routes {
 			if slot == function {
 				f.peers.(*frameTransport).discardPeer(peerFor(f.peers, route.role), route.function)
@@ -327,7 +430,6 @@ func (p functionPeers) TrySend(to device.PeerID, data []byte) device.SendResult 
 }
 func (p functionPeers) TryReceive() (device.Message, bool) {
 	f := p.owner
-	members := f.peers.List()
 	for range 64 {
 		if len(f.queues[p.function]) != 0 {
 			message := f.queues[p.function][0]
@@ -336,23 +438,34 @@ func (p functionPeers) TryReceive() (device.Message, bool) {
 			f.stats[p.function].Queue(uint64(len(f.queues[p.function])))
 			return message, true
 		}
+		if f.pending != nil {
+			if len(f.queues[f.pendingFunction]) >= limits.SoftwareQueueDepth {
+				return device.Message{}, false
+			}
+			f.queues[f.pendingFunction] = append(f.queues[f.pendingFunction], *f.pending)
+			f.stats[f.pendingFunction].Queue(uint64(len(f.queues[f.pendingFunction])))
+			if f.pendingFunction != p.function {
+				if n := f.notifiers[f.pendingFunction]; n != nil {
+					n.Notify()
+				}
+			}
+			f.pending = nil
+			continue
+		}
 		message, ok := f.peers.TryReceive()
 		if !ok {
 			return device.Message{}, false
 		}
 		wireFunction, _, valid := decode(message.Data)
-		role := ""
-		for _, member := range members {
-			if member.ID == message.From {
-				role = member.Port
-				break
-			}
-		}
+		role := f.portFor(message.From)
 		function, routed := f.routes[functionRoute{role, wireFunction}]
-		if valid && routed && message.From == peerFor(f.peers, role) && f.active[function] {
-			if len(f.queues[function]) >= 128 {
-				f.stats[function].Add(statistics.QueueFullDrops, 1)
-				continue
+		if valid && routed && message.From == f.peerFor(role) && f.active[function] {
+			if len(f.queues[function]) >= limits.SoftwareQueueDepth {
+				// The message is already off the wire and cannot be put back.
+				// Hold it instead of dropping it; demultiplexing stops until
+				// the target function's queue drains.
+				f.pending, f.pendingFunction = &message, function
+				return device.Message{}, false
 			}
 			f.queues[function] = append(f.queues[function], message)
 			f.stats[function].Queue(uint64(len(f.queues[function])))

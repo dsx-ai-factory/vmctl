@@ -9,7 +9,7 @@ import (
 	"log"
 	"os"
 
-	"github.com/nvidia-dev/vmctl/devices/simple/model"
+	"github.com/nvidia-dev/vmctl/integration/tests/devices/testdata/model"
 	"github.com/nvidia-dev/vmctl/pkg/device"
 	"github.com/nvidia-dev/vmctl/pkg/device/native"
 )

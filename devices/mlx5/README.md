@@ -51,10 +51,62 @@ The model implements:
   backpressure. Interfaces retain a default MTU of 1500.
 - Declared SR-IOV capacity, PF-controlled VF enable/disable, separate PCI
   functions, and per-function packet demultiplexing.
+- Q counter allocation, deallocation, and always-zero query, with an
+  advertised `max_qp_cnt`. This lets the stock driver's IB representor load
+  succeed on kernel 7.0, where `mlx5_ib` is not blacklisted; the stock driver
+  otherwise fails `ALLOC_Q_COUNTER`, which fails the representor probe and can
+  reach a driver unwind bug when tearing an eswitch representor back down.
+- ACCESS_REG PPCNT (always-present IEEE 802.3/RFC 2863/RFC 2819 groups,
+  always-zero counters) and NODE_DESC, both queried unconditionally by the
+  stock driver during representor and RDMA device bring-up on kernel 7.0.
 - Embedded-CPU identity, `QUERY_ESW_FUNCTIONS`, remote host capability/vport
   queries, and native e-switch function-change events. PCI attachment publishes
   the complete enabled VF set; disconnect and last-VF removal withdraw it.
   Reconnect exchanges a fresh snapshot through peer notifications.
+
+### Representor miss meters
+
+The switch manager implements flow-meter ASO objects (`0x24`), unconditional
+byte-mask ACCESS_ASO writes, one execute-ASO action per FDB entry, metadata
+register color matching, and one flow counter per entry. Counter allocation
+supports single counters and aligned groups of 128, with 256 counters per
+function and bulk reads of up to 128 slots. Unallocated slots in a bulk read
+return zero; referenced allocations cannot be freed. Objects contain two
+independent single-bucket meters; allocation ranges are bounded to 64 objects
+and the function to 256 objects. Meter programming completes without carrier.
+Packet-mode meters charge 128 internal bytes per packet. Transport retries do not consume credit
+or increment counters until the packet is accepted or dropped. Referenced
+meters, counters, and protection domains cannot be freed.
+
+This supports the vendor representor `rep_config/miss_rl_cfg` command path.
+The stock Ubuntu driver does not supply that interface. The
+[library DPU image](../../library/dpu/install-mlx5-driver.sh) installs unmodified,
+SHA256-pinned DOCA 3.2.3 runtime packages with Ubuntu 24.04's 6.8 generic kernel
+and matching headers. Vendor kernel source stays in the guest runtime package;
+it is not copied into this source tree. Other ASO object types, conditional or
+readback WQEs, byte-mode or dual-bucket meters, and NIC-RX execute-ASO are unsupported and
+return errors.
+
+Model regression tests cover allocation, programming, packet coloring, burst
+exhaustion/refill, drop counters, lifetime checks, and transport backpressure.
+Station ARM64 nested-KVM acceptance with the vendor driver on kernel 6.8.0-142
+passed installation, nonzero sysfs configuration, disable/re-enable, counter
+clear, and guest restart. At 1 packet/s with a burst of 2, a 200-frame burst
+delivered 2 frames and counted 198 drops; disabling the meter delivered all 200.
+Two bursts separated by 2.2 seconds delivered 4 frames and counted 396 drops.
+The test interfaces disable DHCP and IPv6 to isolate the measured traffic.
+These checks validate representor miss metering, not general OVS meter offload
+or OVN/VPC forwarding.
+
+Firmware statistics queries support `QUERY_VPORT_COUNTER` and read-only PPCNT
+IEEE 802.3, RFC 2863, RFC 2819, per-priority, and physical-error groups. Counters
+track successful software packet transfers per function, including Ethernet
+unicast/multicast/broadcast classes and VLAN PCP before receive VLAN stripping.
+Vport read-and-clear leaves PPCNT totals intact. These counters are independent
+of optional profiling. PHY errors, collisions, and pause events remain zero
+because the model does not simulate them; unsupported register groups and PPCNT
+writes still return errors. These are software-function statistics, not measurements
+of a physical wire.
 
 The authenticated packet transport carries Ethernet frames tagged by function.
 Jumbo frames use bounded device-local fragments within the core's 4 KiB peer
@@ -275,9 +327,10 @@ backpressure, function isolation and cleanup. A 20-second firmware-dispatch fuzz
 run completed over 250,000 executions. Use the repository build and checks:
 
 ```sh
-just build
-go test ./devices/mlx5/... ./pkg/device/native ./internal/devicecore ./internal/clients/qemu
-go test -race ./devices/mlx5/... ./pkg/device/native
+go -C devices/mlx5 test ./...
+go test ./pkg/device/native ./internal/devicecore ./internal/clients/qemu
+go -C devices/mlx5 test -race ./...
+go test -race ./pkg/device/native
 ```
 
 For that initial implementation, the full Go suites in ordinary and recovery-instrumented builds, builder tests,

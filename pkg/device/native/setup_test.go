@@ -331,7 +331,7 @@ func TestGeneratedDescriptorMatchesRuntimeAndRejectsDrift(t *testing.T) {
 	endpoint.BARs[0] *= 2
 	writeConfig(&endpoint)
 	_, err = open(path)
-	want := "native device interface does not match its descriptor\n  device: test\n  port: left\n  hint: regenerate the device manifest and rebuild the device image from the same source"
+	want := "native device interface does not match its descriptor\n  device: test\n  port: left\n  hint: rebuild the device package from this source with 'vm devices build'"
 	if err == nil || err.Error() != want || closed != 4 {
 		t.Fatalf("drift error=%v closed=%d", err, closed)
 	}

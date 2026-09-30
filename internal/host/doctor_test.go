@@ -40,7 +40,7 @@ func testInspector(commands []hostcheck.Check) Inspector {
 
 func requireChecks(t *testing.T, inspector Inspector) []Check {
 	t.Helper()
-	checks, err := inspector.Checks()
+	checks, err := inspector.Checks(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

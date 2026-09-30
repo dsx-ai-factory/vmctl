@@ -51,6 +51,9 @@ func (m *Model) initPort() {
 
 func (m *Model) portCommand(op uint16, in, out []byte) error {
 	minIn, minOut := 16, 16
+	if op == 0x770 {
+		minIn, minOut = 32, 528
+	}
 	if op == 0x754 {
 		minOut = 272
 	}
@@ -63,6 +66,10 @@ func (m *Model) portCommand(op uint16, in, out []byte) error {
 	}
 	if len(out) < minOut {
 		out[0] = 0x51
+		return nil
+	}
+	if op == 0x770 && (!allZero(in[2:6]) || in[9] > 1 || !allZero(in[12:24]) || in[24]&0x7f != 0 || !allZero(in[25:32])) {
+		out[0] = 3
 		return nil
 	}
 	if !m.initialized && m.sf == nil {
@@ -98,6 +105,10 @@ func (m *Model) portCommand(op uint16, in, out []byte) error {
 				return nil
 			}
 			target = sf.model
+		}
+		if target == nil {
+			out[0] = 3
+			return nil
 		}
 		request := bytes.Clone(in)
 		clear(request[6:12])
@@ -138,6 +149,8 @@ func (m *Model) portCommand(op uint16, in, out []byte) error {
 		return nil
 	}
 	switch op {
+	case 0x770:
+		m.queryVportCounters(in, out)
 	case 0x750:
 		out[15] = m.port.vportAdmin << 4
 		if m.linkUp() {
@@ -244,6 +257,8 @@ func (m *Model) portRegister(id uint16, write bool, in, out []byte) {
 		layout = "ptys_reg"
 	case 0x5006:
 		layout = "paos_reg"
+	case 0x5008:
+		layout = "ppcnt_reg"
 	default:
 		out[0] = 2
 		return
@@ -308,6 +323,26 @@ func (m *Model) portRegister(id uint16, write bool, in, out []byte) {
 			status = 1
 		}
 		set(reply, layout, "oper_status", status)
+	case 0x5008:
+		if write {
+			out[0] = 3
+			return
+		}
+		// Every ConnectX ASIC always carries IEEE 802.3 (0), RFC 2863 (1), and
+		// RFC 2819 (2) counters; the stock driver queries these three
+		// unconditionally at netdev bring-up, independent of PCAM/MCAM
+		// capability discovery, which this model does not advertise. Richer
+		// groups (per-priority, physical layer, ...) stay behind those
+		// unadvertised capability bits, so the driver never requests them.
+		switch get(payload, layout, "grp") {
+		case 0, 1, 2:
+			// This model does not track per-packet traffic statistics, so
+			// every counter reads zero; only the register transaction itself
+			// is modeled.
+		default:
+			out[0] = 3
+			return
+		}
 	}
 }
 

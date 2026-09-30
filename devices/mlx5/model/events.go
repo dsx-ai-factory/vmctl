@@ -181,7 +181,7 @@ func (w packetWork) run() (bool, error) {
 		if w.id > MaxVFs || m.hostFunctions == nil || m.hostFunctions.links[w.id] == nil {
 			return false, nil
 		}
-		if len(m.switchPackets) >= 128 {
+		if m.switchDepth >= limits.SoftwareQueueDepth {
 			if m.blocked == nil {
 				m.blocked = make(map[packetWork]waitReason)
 			}
@@ -190,6 +190,7 @@ func (w packetWork) run() (bool, error) {
 		}
 		frame, ok := m.hostFunctions.links[w.id].TryReceive()
 		if ok {
+			m.hostFunctions.ports[w.id].counters.tx.record(frame)
 			m.enqueueSwitch(uint16(w.id), 0, frame)
 		}
 		return ok, nil
@@ -211,23 +212,45 @@ func (w packetWork) run() (bool, error) {
 		}
 		return progress, nil
 	case workSwitch:
-		if len(m.switchPackets) == 0 {
-			return false, nil
+		// Round-robin across flow queues starting after the last one served,
+		// trying each once: a destination that cannot take one flow's packet
+		// right now must never block delivery to unrelated flows queued
+		// behind it. forwardSwitch always reports every packet consumed now
+		// (it drops and counts instead of holding), so in practice every
+		// attempt below succeeds on the first flow tried; the loop and the
+		// final blocked-fallback stay as defense in depth for any future
+		// destination type that needs to hold instead of drop.
+		var errs error
+		for i := 0; i < len(m.switchFlowOrder); i++ {
+			idx := (m.switchNextFlow + i) % len(m.switchFlowOrder)
+			q := m.switchFlows[m.switchFlowOrder[idx]]
+			if q == nil || len(q.packets) == 0 {
+				continue
+			}
+			consumed, err := m.forwardSwitch(q.packets[0])
+			errs = errors.Join(errs, err)
+			if !consumed {
+				continue
+			}
+			q.packets[0] = switchPacket{}
+			q.packets = q.packets[1:]
+			m.switchDepth--
+			m.switchNextFlow = (idx + 1) % len(m.switchFlowOrder)
+			if len(q.packets) == 0 {
+				m.pruneEmptySwitchFlows()
+			}
+			m.stats.Queue(uint64(m.switchDepth)) // #nosec G115 -- switchDepth only ever moves by matched +1/-1 pairs bounded by SoftwareQueueDepth; never negative.
+			m.resumeTransport()
+			return m.switchDepth != 0, errs
 		}
-		consumed, err := m.forwardSwitch(m.switchPackets[0])
-		if !consumed {
+		if m.switchDepth != 0 {
 			owner := m.dispatchOwner()
 			if owner.blocked == nil {
 				owner.blocked = make(map[packetWork]waitReason)
 			}
 			owner.blocked[w] = waitTransport
-			return false, err
 		}
-		m.switchPackets[0] = switchPacket{}
-		m.switchPackets = m.switchPackets[1:]
-		m.stats.Queue(uint64(len(m.switchPackets)))
-		m.resumeTransport()
-		return len(m.switchPackets) != 0, err
+		return false, errs
 	default:
 		if !m.linkUp() {
 			return false, nil
@@ -252,7 +275,9 @@ func (w packetWork) run() (bool, error) {
 			m.stats.Add(statistics.RXNoQueue, 1)
 			return true, nil
 		}
-		if err := m.receive(rq, frame, flowTag); err != nil {
+		// Ingress from the external link cannot be un-received: a starved RQ
+		// drops here immediately, matching real hardware's rx_out_of_buffer.
+		if _, err := m.receive(rq, frame, flowTag); err != nil {
 			set(rq.context, "rqc", "state", 3)
 			return true, err
 		}

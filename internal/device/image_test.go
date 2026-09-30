@@ -4,7 +4,6 @@
 package device
 
 import (
-	"context"
 	"io"
 	"log"
 	"net/http/httptest"
@@ -54,10 +53,7 @@ func imageService(t *testing.T, filesystem ...bool) (Service, name.Reference, fu
 	if _, err := c.Push(t.Context(), ref, []deviceartifact.Bundle{b}, false); err != nil {
 		t.Fatal(err)
 	}
-	return Service{Store: store, Packages: &devicepackage.Service{Store: store, Registry: c, Platform: b.Metadata.Platform}, Build: func(context.Context, string, string) error {
-		t.Fatal("image declaration invoked a compiler")
-		return nil
-	}}, ref, server.Close
+	return Service{Store: store, Packages: &devicepackage.Service{Store: store, Registry: c, Platform: b.Metadata.Platform, Compiler: devicetest.Sources{}}}, ref, server.Close
 }
 
 func TestEnsureImagePullsAndReusesOfflineWithoutToolchain(t *testing.T) {

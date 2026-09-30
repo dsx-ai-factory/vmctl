@@ -9,6 +9,7 @@ import (
 	"math/bits"
 	"testing"
 
+	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/statistics"
 	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 
@@ -298,8 +299,13 @@ func TestNativeHostVFRepresentorForwarding(t *testing.T) {
 		t.Fatal("VF representor TX isolation failed")
 	}
 	link.blocked = true
-	if ok, err := m.forwardSwitch(switchPacket{0xfffe, 7, frame}); err != nil || ok {
-		t.Fatalf("VF backpressure: %v", err)
+	c := &statistics.Collection{}
+	m.SetStatistics(c)
+	if ok, err := m.forwardSwitch(switchPacket{0xfffe, 7, frame}); err != nil || !ok {
+		t.Fatalf("VF backpressure: consumed=%v error=%v", ok, err)
+	}
+	if got := c.Snapshot()["pf"]["queue_full_drops"]; got != 1 {
+		t.Fatalf("VF backpressure was not dropped and counted: queue_full_drops=%d", got)
 	}
 	link.blocked = false
 	td := mustCommand(t, m, 0x816, make([]byte, 16))
@@ -314,11 +320,26 @@ func TestNativeHostVFRepresentorForwarding(t *testing.T) {
 	binary.BigEndian.PutUint64(mem.data[0x51008:], 0x61000)
 	binary.BigEndian.PutUint32(mem.data[0x30018:], 1)
 	// Use the existing RX queue/DMA/CQ path, with the remote host source port.
-	if ok, err := m.forwardSwitch(switchPacket{6, 0, frame}); err != nil || !ok {
-		t.Fatalf("VF representor RX: %v", err)
+	link.rx = append(link.rx, frame)
+	if more, err := (packetWork{model: m, id: 6, kind: workHostReceive}).run(); err != nil || !more {
+		t.Fatalf("host ingress: more=%v err=%v", more, err)
+	}
+	if _, err := (packetWork{model: m, kind: workSwitch}).run(); err != nil {
+		t.Fatal(err)
 	}
 	if m.cqs[2].producer != 1 || !bytes.Equal(mem.data[0x61000:0x61000+len(frame)], frame) {
 		t.Fatal("host VF frame missed the native representor RX queue")
+	}
+	query := make([]byte, 32)
+	query[8], query[11] = 0x80, 6
+	out := firmware(t, m, 0x770, query, 528)
+	if out[0] != 0 || binary.BigEndian.Uint64(out[144:]) != 1 || binary.BigEndian.Uint64(out[160:]) != 1 {
+		t.Fatalf("remote vport counters or backpressure accounting: %x", out[144:176])
+	}
+	query[11] = 5
+	out = firmware(t, m, 0x770, query, 528)
+	if out[0] != 0 || !allZero(out[16:]) {
+		t.Fatal("remote counters crossed vports")
 	}
 }
 
@@ -476,5 +497,70 @@ func TestNativeHostWriteRechecksAuthorityAfterRevocation(t *testing.T) {
 	in[507] = 13
 	if out := firmware(t, host, 0x755, in, 16); out[0] != 3 || vf.port.mac[5] != 12 {
 		t.Fatal("native command retained revoked privilege")
+	}
+}
+
+type observablePeers struct {
+	list    []device.PeerInfo
+	changes chan struct{}
+}
+
+func (p *observablePeers) List() []device.PeerInfo { return p.list }
+func (p *observablePeers) TrySend(device.PeerID, []byte) device.SendResult {
+	return device.SendQueued
+}
+func (p *observablePeers) TryReceive() (device.Message, bool) { return device.Message{}, false }
+func (p *observablePeers) Subscribe() device.PeerSubscription {
+	return observableSubscription{p.changes}
+}
+
+type observableSubscription struct{ changes chan struct{} }
+
+func (s observableSubscription) Changes() <-chan struct{} { return s.changes }
+func (s observableSubscription) Close()                   {}
+
+// Regression: handleHostFunctions used to call peers.List() - and its
+// fresh-slice allocation - on every single call, unconditionally. It must
+// instead skip rechecking connectivity unless its subscription actually
+// signals a change, while still catching a signaled change immediately.
+func TestHandleHostFunctionsSkipsRecheckWithoutSubscriptionSignal(t *testing.T) {
+	dpu, _ := newTestModel(t)
+	if err := dpu.DeclareSFs(); err != nil {
+		t.Fatal(err)
+	}
+	dpu.SetSwitchManager(0x0200000012345678)
+	peers := &observablePeers{
+		list:    []device.PeerInfo{{ID: "host", Port: "host", Connected: true}},
+		changes: make(chan struct{}, 1),
+	}
+	peers.changes <- struct{}{} // PeerSubscription starts with one notification.
+	dpu.ConfigureHostFunctions(peers, true, true, MaxVFs, [6]byte{2, 1, 2, 3, 4, 0})
+	dpu.enabled, dpu.initialized = true, true
+
+	if err := dpu.handleHostFunctions(); err != nil {
+		t.Fatal(err)
+	}
+	if !dpu.hostFunctions.connected {
+		t.Fatal("initial subscription signal must trigger the first recheck")
+	}
+
+	// The peer disconnects without a notification: handleHostFunctions must
+	// not see it yet, proving it skipped peers.List() instead of always
+	// calling it.
+	peers.list = []device.PeerInfo{{ID: "host", Port: "host", Connected: false}}
+	if err := dpu.handleHostFunctions(); err != nil {
+		t.Fatal(err)
+	}
+	if !dpu.hostFunctions.connected {
+		t.Fatal("handleHostFunctions rechecked connectivity without a subscription signal")
+	}
+
+	// Signal a change: now it must be picked up.
+	peers.changes <- struct{}{}
+	if err := dpu.handleHostFunctions(); err != nil {
+		t.Fatal(err)
+	}
+	if dpu.hostFunctions.connected {
+		t.Fatal("handleHostFunctions did not recheck connectivity after a subscription signal")
 	}
 }

@@ -297,7 +297,7 @@ func TestReceiveScattersAcrossFlaggedBuffers(t *testing.T) {
 				binary.BigEndian.PutUint64(ds[8:], uint64(address))
 			}
 			binary.BigEndian.PutUint32(mem.data[0x30018:], 1)
-			if err := m.receive(rq, frame, 0xffffff); err != nil {
+			if _, err := m.receive(rq, frame, 0xffffff); err != nil {
 				t.Fatal(err)
 			}
 			offset := 0
@@ -468,7 +468,7 @@ func TestStockDriverSixteenBlockSendWQE(t *testing.T) {
 }
 
 func FuzzFirmwareDispatchBounds(f *testing.F) {
-	for _, op := range []uint16{0x100, 0x109, 0x200, 0x301, 0x400, 0x750, 0x754, 0x755, 0x805, 0x900, 0x904, 0x908, 0x916, 0x930, 0x933, 0x936} {
+	for _, op := range []uint16{0x100, 0x109, 0x200, 0x301, 0x400, 0x750, 0x754, 0x755, 0x770, 0x805, 0x900, 0x904, 0x908, 0x916, 0x930, 0x933, 0x936} {
 		seed := make([]byte, 1024)
 		binary.BigEndian.PutUint16(seed, op)
 		f.Add(seed, uint16(1024))

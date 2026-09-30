@@ -95,8 +95,47 @@ func TestDevicePackageCommandsRoundTrip(t *testing.T) {
 	}
 }
 
+func TestDeviceBuildCommandCachesAndTagsPackage(t *testing.T) {
+	store, err := state.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	sources := devicetest.Sources{}
+	source, _ := sources.Add(t, devicetest.Simple())
+	packages := &devicepackage.Service{Store: store, Platform: devicepackage.HostPlatform(), Compiler: sources}
+	factory := func(_ context.Context, _ app.Scope) (app.Runtime, error) {
+		return app.Runtime{StateDir: store.Dir(), DevicePackages: packages, Close: func() error { return nil }}, nil
+	}
+	run := func(args ...string) string {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		c := NewWithRuntimeFactory(&stdout, &stderr, factory)
+		if code := c.Run(t.Context(), append([]string{"--state-dir", store.Dir(), "devices"}, args...)); code != 0 {
+			t.Fatalf("%v code=%d stderr=%s", args, code, stderr.String())
+		}
+		return stdout.String()
+	}
+	t.Chdir(filepath.Dir(source))
+	digest := strings.TrimSpace(run("build", filepath.Base(source), "--tag", "localhost/simple:dev", "--version", "1.2.3"))
+	if !deviceartifact.ValidDigest(digest) {
+		t.Fatalf("build output=%q", digest)
+	}
+	var entries []deviceartifact.Entry
+	if err := json.Unmarshal([]byte(run("list", "--json")), &entries); err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Digest != digest || entries[0].Reference != "localhost/simple:dev" || entries[0].Metadata.Version != "1.2.3" {
+		t.Fatalf("entries=%+v", entries)
+	}
+}
+
 func TestDevicePackageCommandUsage(t *testing.T) {
-	for _, args := range [][]string{{"devices", "pull"}, {"devices", "push", "only-one"}, {"devices", "pull", "not-a-registry"}, {"devices", "push", "source", "nvcr.io/org/device@sha256:" + strings.Repeat("a", 64)}} {
+	for _, args := range [][]string{{"devices", "build"}, {"devices", "build", "source", "--tag", "nvcr.io/org/device@sha256:" + strings.Repeat("a", 64)}, {"devices", "pull"}, {"devices", "push", "only-one"}, {"devices", "pull", "not-a-registry"}, {"devices", "push", "source", "nvcr.io/org/device@sha256:" + strings.Repeat("a", 64)}} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			dir := t.TempDir()

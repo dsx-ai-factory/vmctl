@@ -4,9 +4,11 @@
 package buildinput
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -89,5 +91,36 @@ func writeBuildInput(t *testing.T, root, relative, content string, mode os.FileM
 	}
 	if err := os.WriteFile(path, []byte(content), mode); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Image builds pass no additional hash; their canonical manifests, and so
+// their cache keys, must be unchanged by the optional field.
+func TestAdditionalHashIsOptionalAndKeyed(t *testing.T) {
+	directory := t.TempDir()
+	writeBuildInput(t, directory, "Image.pkr.hcl", "recipe", 0o600)
+	request := Request{Sources: []Source{{Kind: "file", Root: directory, Path: directory}}}
+	image, err := Calculate(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(image.Manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "additionalHash") {
+		t.Fatalf("empty additional hash changed the canonical manifest: %s", encoded)
+	}
+	request.AdditionalHash = "sha256:" + strings.Repeat("b", 64)
+	device, err := Calculate(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if device.Hash == image.Hash || device.Manifest.AdditionalHash != request.AdditionalHash || Validate(device) != nil {
+		t.Fatalf("additional hash was not part of the key: %#v", device)
+	}
+	request.AdditionalHash = "not-a-digest"
+	if _, err := Calculate(t.Context(), request); err == nil {
+		t.Fatal("accepted an invalid additional hash")
 	}
 }

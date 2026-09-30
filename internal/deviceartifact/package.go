@@ -86,67 +86,23 @@ type Entry struct {
 	LibraryPath string   `json:"-"`
 }
 
-var localName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 var version = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$`)
 var libcVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+(\.[0-9]+)?$`)
 
-func ValidName(name string) bool { return localName.MatchString(name) }
+// ValidName delegates to the device SDK, which owns the descriptor rules.
+func ValidName(name string) bool { return device.ValidName(name) }
+
+// ValidateDescriptor delegates to the device SDK.
+func ValidateDescriptor(d domain.DeviceDescriptor) error { return device.ValidateDescriptor(d) }
+
+// ValidatePort delegates to the device SDK.
+func ValidatePort(p device.PCIInterface) error { return device.ValidatePort(p) }
+
+// ValidatePCIInterface delegates to the device SDK.
+func ValidatePCIInterface(p device.PCIInterface) error { return device.ValidatePCIInterface(p) }
 
 func Invalid(summary string, cause error) error {
 	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: summary, Cause: cause}
-}
-
-func ValidateDescriptor(d domain.DeviceDescriptor) error {
-	if d.ABI != 2 || !ValidName(d.Name) || len(d.Ports) < 2 || len(d.Ports) > 3 {
-		return Invalid("device manifest requires ABI 2 and two or three named PCI ports", nil)
-	}
-	for _, port := range d.PortNames() {
-		if !ValidName(port) {
-			return Invalid("device manifest requires ABI 2 and two or three named PCI ports", nil)
-		}
-		if err := ValidatePort(d.Ports[port]); err != nil {
-			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device port interface is invalid", Fields: []diagnostic.Field{{Label: "port", Value: port}}, Cause: err}
-		}
-	}
-	return nil
-}
-
-// ValidatePort accepts either a PCI function or a daemon-owned chip endpoint.
-func ValidatePort(p device.PCIInterface) error {
-	if !p.Chip {
-		return ValidatePCIInterface(p)
-	}
-	if p.PCI != (device.PCIIdentity{}) || len(p.BARs) != 0 || p.DMA || p.NoINTx || p.MSIXVectors != 0 || p.DeferredReady || p.SRIOV != nil || p.PCIVendorBytes != 0 || p.PCIVPDBytes != 0 {
-		return Invalid("chip power port cannot declare a PCI interface", nil)
-	}
-	return nil
-}
-
-func ValidatePCIInterface(p device.PCIInterface) error {
-	if p.Chip {
-		return Invalid("chip power port has no PCI frontend", nil)
-	}
-	if p.PCI.VendorID == 0 || p.PCI.DeviceID == 0 || len(p.BARs) == 0 || len(p.BARs) > 6 {
-		return Invalid("device PCI interface requires nonzero vendor/device IDs and one to six memory BARs", nil)
-	}
-	if p.MSIXVectors > 64 || (p.MSIXVectors != 0 && (!p.NoINTx || len(p.BARs) > 5)) {
-		return Invalid("device MSI-X requires 1 to 64 vectors, no INTx and BAR5 reserved for its table", nil)
-	}
-	if n := p.PCIVendorBytes; n != 0 && (n < 4 || n > 32 || n%4 != 0) {
-		return Invalid("device PCI vendor capability requires 4 to 32 bytes in whole dwords", nil)
-	}
-	if n := p.PCIVPDBytes; n != 0 && (n < 4 || n > 32768 || n%4 != 0) {
-		return Invalid("device PCI VPD requires 4 bytes to 32 KiB in whole dwords", nil)
-	}
-	if v := p.SRIOV; v != nil && (v.TotalVFs == 0 || v.TotalVFs > 255 || v.DeviceID == 0 || !p.DMA || p.MSIXVectors == 0) {
-		return Invalid("device SR-IOV requires 1 to 255 VFs, a VF device ID, DMA and MSI-X", nil)
-	}
-	for _, size := range p.BARs {
-		if size < 4096 || size > 1<<30 || size&(size-1) != 0 {
-			return Invalid("device memory BAR size must be a power of two from 4 KiB to 1 GiB", nil)
-		}
-	}
-	return nil
 }
 
 func (m Metadata) Validate() error {

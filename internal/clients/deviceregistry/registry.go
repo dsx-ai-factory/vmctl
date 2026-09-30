@@ -133,6 +133,24 @@ func encode(bundle deviceartifact.Bundle) (v1.Image, error) {
 	return image{Image: base, config: config}, nil
 }
 
+// Encode supplies the single-platform manifest and digest that Push would
+// publish, so a locally built package is addressed exactly like a pulled one.
+func Encode(bundle deviceartifact.Bundle) (deviceartifact.Bundle, error) {
+	img, err := encode(bundle)
+	if err != nil {
+		return deviceartifact.Bundle{}, err
+	}
+	config, err := img.RawConfigFile()
+	if err != nil {
+		return deviceartifact.Bundle{}, deviceartifact.Invalid("device package metadata cannot be encoded", err)
+	}
+	manifest, err := img.RawManifest()
+	if err != nil {
+		return deviceartifact.Bundle{}, deviceartifact.Invalid("device package manifest cannot be encoded", err)
+	}
+	return deviceartifact.ValidateCached(config, manifest, bundle.Library, deviceartifact.Digest(manifest))
+}
+
 func (c Client) Push(ctx context.Context, ref name.Reference, bundles []deviceartifact.Bundle, replace bool) (string, error) {
 	if _, ok := ref.(name.Tag); !ok {
 		return "", deviceartifact.Invalid("device push requires a tagged registry reference", nil)
