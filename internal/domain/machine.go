@@ -38,6 +38,8 @@ type Machine struct {
 	SMBIOSSerial           string              `json:"smbios_serial,omitempty"`
 	NICModel               string              `json:"nic_model,omitempty"`
 	Firmware               string              `json:"firmware,omitempty"`
+	FirmwareImage          string              `json:"firmware_image,omitempty"`
+	FirmwareDigest         string              `json:"firmware_digest,omitempty"`
 	CPUs                   int                 `json:"cpus"`
 	MemoryMiB              int                 `json:"memory_mib"`
 	MaxNICSlots            int                 `json:"max_nic_slots"`

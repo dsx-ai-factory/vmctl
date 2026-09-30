@@ -22,6 +22,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/device"
 	"github.com/nvidia-dev/vmctl/internal/devicepackage"
 	"github.com/nvidia-dev/vmctl/internal/disk"
+	"github.com/nvidia-dev/vmctl/internal/firmwarepackage"
 	"github.com/nvidia-dev/vmctl/internal/host"
 	vmimage "github.com/nvidia-dev/vmctl/internal/image"
 	"github.com/nvidia-dev/vmctl/internal/logging"
@@ -75,7 +76,11 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 			return reconcile.StartupRuntime{}, errors.Join(err, release())
 		}
 		devices := device.Service{Store: store, Packages: packages}
-		resources := newMachineResources(store, nil, qemu, networks.Attachments, directoryConfig, &devices, qemu.Version, mediaService, nil)
+		firmwarePackages, err := firmwarepackage.New(store)
+		if err != nil {
+			return reconcile.StartupRuntime{}, errors.Join(err, release())
+		}
+		resources := newMachineResources(store, nil, qemu, networks.Attachments, directoryConfig, &devices, qemu.Version, firmwarePackages, mediaService, nil)
 		anchors := reconcile.AnchorReconciler{Store: store, IP: ip}
 		volumes := vmvolume.NewService(store)
 		networkResources := network.NewNetworkService(store, networks.Attachments)

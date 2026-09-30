@@ -15,6 +15,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/architecture"
 	vmbuild "github.com/nvidia-dev/vmctl/internal/build"
 	vmimage "github.com/nvidia-dev/vmctl/internal/image"
+	"github.com/nvidia-dev/vmctl/internal/ociregistry"
 )
 
 func (c Config) Validate() error {
@@ -91,6 +92,18 @@ func (c Config) Validate() error {
 	buildOwners := make(map[string]string)
 	for _, name := range SortedKeys(c.VMs) {
 		vm := c.VMs[name]
+		if vm.FirmwareImage != nil {
+			if version != FormatVersionV5 {
+				return fmt.Errorf("VM %q firmware image requires stack format 0.5", name)
+			}
+			if vm.Firmware != "" || strings.TrimSpace(vm.FirmwareImage.Image) == "" {
+				return fmt.Errorf("VM %q firmware requires exactly one path or image", name)
+			}
+			if _, err := ociregistry.ParseReference(vm.FirmwareImage.Image, false); err != nil {
+				return fmt.Errorf("VM %q firmware image: %w", name, err)
+			}
+		}
+
 		if strings.TrimSpace(vm.Image) == "" {
 			if vm.imageTagSet {
 				return fmt.Errorf("VM %q image tag must not be empty", name)

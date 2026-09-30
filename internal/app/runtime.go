@@ -18,6 +18,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/devicepackage"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/firmwarepackage"
 	"github.com/nvidia-dev/vmctl/internal/identity"
 	vmimage "github.com/nvidia-dev/vmctl/internal/image"
 	"github.com/nvidia-dev/vmctl/internal/lifecycle"
@@ -89,9 +90,13 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		if err != nil {
 			return Runtime{}, errors.Join(err, closeStore())
 		}
+		firmwarePackages, err := firmwarepackage.New(store)
+		if err != nil {
+			return Runtime{}, errors.Join(err, closeStore())
+		}
 		deviceService.Packages = devicePackages
 		mediaResourceService := vmmedia.NewService(store)
-		resourceService := newMachineResources(store, dependencies.Disk, dependencies.Backend, networkManager, config, deviceService, dependencies.QEMUVersion, mediaResourceService, scope.Emit)
+		resourceService := newMachineResources(store, dependencies.Disk, dependencies.Backend, networkManager, config, deviceService, dependencies.QEMUVersion, firmwarePackages, mediaResourceService, scope.Emit)
 		var recovery lifecycle.Recovery = resourceService
 		if dependencies.Recovery != nil {
 			recovery = dependencies.Recovery(resourceService)
@@ -287,6 +292,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		stackResourceService.RemoveDevice = deviceService.Remove
 		stacks := NewStackService(StackServiceConfig{
 			Devices:                   deviceService,
+			FirmwarePackages:          firmwarePackages,
 			VMDConfig:                 config,
 			ResolveUpResolved:         stackResourceService.ResolveUp,
 			UpResolved:                stackResourceService.Up,
@@ -308,7 +314,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			AllowReadinessWithoutProbe: dependencies.AllowReadinessWithoutProbe,
 			ManagedSSHPublicKey:        resolveManagedSSHPublicKey,
 		})
-		return Runtime{machinePower: resourceService, ensureDeviceOn: resourceService.EnsureDeviceOn, StateDir: store.Dir(), VMDConfig: config, Machines: machines, Images: images, System: system, Networks: networks, Volumes: volumes, Devices: deviceService, DevicePackages: devicePackages, Pairing: pairs, Stacks: stacks, Host: hostService, Daemon: daemonService, Completion: completion, Vsock: vsockService, Close: closeStore}, nil
+		return Runtime{machinePower: resourceService, ensureDeviceOn: resourceService.EnsureDeviceOn, StateDir: store.Dir(), VMDConfig: config, Machines: machines, Images: images, System: system, Networks: networks, Volumes: volumes, Devices: deviceService, DevicePackages: devicePackages, FirmwarePackages: firmwarePackages, Pairing: pairs, Stacks: stacks, Host: hostService, Daemon: daemonService, Completion: completion, Vsock: vsockService, Close: closeStore}, nil
 	}
 }
 

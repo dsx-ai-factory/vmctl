@@ -369,7 +369,7 @@ func machineFromResolvedSpec(spec machinespec.ResolvedMachineSpec, createdAt tim
 		Image: spec.Image.Tag, BackingImageID: spec.Image.ID, BackingImageHash: spec.Image.Hash,
 		Arch: spec.Arch, MachineType: spec.MachineType, CPUModel: spec.CPUModel,
 		SMBIOSManufacturer: spec.SMBIOSManufacturer, SMBIOSProduct: spec.SMBIOSProduct, SMBIOSSerial: spec.SMBIOSSerial,
-		CPUs: spec.CPUs, MemoryMiB: spec.MemoryMiB, MaxNICSlots: spec.MaxNICSlots, NICModel: spec.NICModel, Firmware: spec.Firmware,
+		CPUs: spec.CPUs, MemoryMiB: spec.MemoryMiB, MaxNICSlots: spec.MaxNICSlots, NICModel: spec.NICModel, Firmware: spec.Firmware, FirmwareImage: spec.FirmwareImage, FirmwareDigest: spec.FirmwareDigest,
 		NICs: append([]domain.MachineNIC(nil), spec.NICs...), AllowEgress: spec.AllowEgress,
 		Publications: append([]domain.PortPublication(nil), spec.Publications...),
 		Env:          maps.Clone(spec.Environment), BootOnceNetwork: spec.BootOnceNetwork,

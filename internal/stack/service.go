@@ -602,3 +602,13 @@ func machineOwnershipError(machine, requested, existing string) error {
 func networkPairDependency(stateDir, network, pairID string) error {
 	return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network cannot be deleted while it belongs to a pair", Fields: []diagnostic.Field{{Label: "network", Value: network}, {Label: "network pair", Value: pairID}}, Hint: fmt.Sprintf("run 'sudo vm --state-dir %q network pair remove %s' first, then retry deletion", stateDir, pairID)}
 }
+
+// Firmware returns the registered firmware identity for immutable pin resolution.
+func (t UpTargets) Firmware(name string) (domain.Machine, bool) {
+	target, ok := t.machines[name]
+	if !ok || target.existing == nil {
+		return domain.Machine{}, false
+	}
+	m := target.existing
+	return domain.Machine{Firmware: m.Firmware, FirmwareImage: m.FirmwareImage, FirmwareDigest: m.FirmwareDigest}, true
+}
