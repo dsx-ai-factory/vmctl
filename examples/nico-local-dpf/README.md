@@ -136,8 +136,8 @@ between the main deployment and focused tests:
 |---|---|
 | [HBN chart](src/hbn-chart/README.md) | Discovery mounts and native HBN initialization/probes |
 | [Hardware-consumer chart](src/dpu-hardware-chart/README.md) | Native SFC/device-plugin access to modeled sysfs and OVS sockets |
-| [OVS CNI image](cni-image/README.md) | Modeled SF software ports and uplink MTU headroom |
-| [OVSDB adapter](src/ovsdb-proxy/README.md) | Modeled VF software ports created directly by SFC |
+| [OVS CNI image](cni-image/README.md) | Native and modeled SF software ports and uplink MTU headroom |
+| [OVSDB adapter](src/ovsdb-proxy/README.md) | Uplink, SF, and modeled VF software ports created by SFC |
 
 ## Images and configuration
 
@@ -222,6 +222,14 @@ Both [zero-trust and trusted-host flavor YAMLs](flavors/README.md) are included
 under `flavors/`. NICo continues to select its generated zero-trust flavor.
 Trusted-host provisioning remains experimental; the
 [investigation](trusted-host-investigation.md) records the remaining requirements.
+
+The DPF control-plane bootstrap seeds per-DPU BMC credentials as `root` /
+`0penBmc` for the configured host count before enrollment. The disposable BMC
+mocks reset their account state on restart; pre-seeding avoids discovery rotating
+the DPU password away from that default. DPU Redfish verification scripts use the
+same default. Existing deployments with rotated credentials need their per-DPU
+records updated through NICo's credential API, which also clears authentication
+lockouts; rebuilding the example does not repair an already-provisioned database.
 
 This disposable lab contains known credentials and signing material.
 Do not expose it to untrusted networks or publish its images to an untrusted registry.

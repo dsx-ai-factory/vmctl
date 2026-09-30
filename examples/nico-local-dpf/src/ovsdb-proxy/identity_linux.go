@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -32,8 +33,15 @@ func ownedVF(link linkIdentity) bool {
 // Read the actual kernel identity, not the example's synthetic sysfs mount.
 // hostNetwork puts this process in the same network namespace as SFC and OVS.
 func modeledVF(name string) (bool, error) {
+	return modeledVFAt("/sys/class/net", name)
+}
+
+func modeledVFAt(root, name string) (bool, error) {
 	if name == "p0" || name == "p1" {
-		return nativeUplink("/sys/class/net", name)
+		return nativeUplink(root, name)
+	}
+	if sfName.MatchString(name) {
+		return nativeSF(root, name)
 	}
 	if !strings.HasPrefix(name, "pf") || !strings.Contains(name, "vf") {
 		return false, nil
@@ -122,4 +130,68 @@ func nativeUplink(root, name string) (bool, error) {
 	// the two PFs as p0 and p1. Representor identities must still be rejected.
 	physical := strings.TrimSpace(string(port))
 	return physical == "p0" || physical == "p1", nil
+}
+
+// SFC uses the PCI bus/function and physical SF identity in its port name.
+// Find the representor by that identity even before udev finishes renaming it.
+// Keep the requested OVS name: udev supplies that Linux name, and SFC/HBN use
+// it in subsequent queries. OVS retries opening system netdevs as they appear.
+var sfName = regexp.MustCompile(`^en([0-9]+)f([0-7])pf([01])sf(0|[1-9][0-9]*)$`)
+var pciParent = regexp.MustCompile(`^0000:([0-9a-f]{2}):00\.([0-7])$`)
+
+func nativeSF(root, name string) (bool, error) {
+	identity := sfName.FindStringSubmatch(name)
+	if identity == nil {
+		return false, nil
+	}
+	bus, err := strconv.ParseUint(identity[1], 10, 8)
+	if err != nil {
+		return false, failure("Cannot decode SF PCI bus", name, err)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return false, failure("Cannot inspect SF interfaces", name, err)
+	}
+	for _, entry := range entries {
+		path := filepath.Join(root, entry.Name())
+		driver, err := os.Readlink(filepath.Join(path, "device/driver"))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return false, failure("Cannot inspect SF driver", entry.Name(), err)
+		}
+		if filepath.Base(driver) != "mlx5_core" {
+			continue
+		}
+		device, err := filepath.EvalSymlinks(filepath.Join(path, "device"))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return false, failure("Cannot inspect SF PCI parent", entry.Name(), err)
+		}
+		parent := pciParent.FindStringSubmatch(filepath.Base(device))
+		if parent == nil || parent[2] != identity[2] {
+			continue
+		}
+		parentBus, err := strconv.ParseUint(parent[1], 16, 8)
+		if err != nil {
+			return false, failure("Cannot decode SF PCI parent", entry.Name(), err)
+		}
+		if parentBus != bus {
+			continue
+		}
+		port, err := os.ReadFile(filepath.Join(path, "phys_port_name"))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return false, failure("Cannot read SF port identity", entry.Name(), err)
+		}
+		if strings.TrimSpace(string(port)) == "pf"+identity[3]+"sf"+identity[4] {
+			return true, nil
+		}
+	}
+	return false, nil
 }

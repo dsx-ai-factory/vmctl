@@ -112,3 +112,53 @@ func TestLinkedCallLeavesMalformedInputToUpstream(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestNativeSFReachesStockAsSystemWithoutSyntheticLifetime(t *testing.T) {
+	for _, command := range []string{"ADD", "CHECK"} {
+		args := &skel.CmdArgs{IfName: "p0_if", Netns: "/missing/native-netns", StdinData: []byte(`{"type":"ovs","deviceID":"mlx5_core.sf.2","interface_type":"dpdk","mtu":1500}`)}
+		called := false
+		err := adaptDeviceCall(command, args, func(string) (bool, error) { return true, nil }, func(string) (bool, error) { return false, nil }, func(adapted *skel.CmdArgs) error {
+			called = true
+			var conf ovstypes.NetConf
+			if err := json.Unmarshal(adapted.StdinData, &conf); err != nil {
+				return err
+			}
+			if conf.InterfaceType != "system" || conf.MTU != 1550 {
+				t.Fatalf("native request not translated: %s", adapted.StdinData)
+			}
+			return nil
+		}, t.TempDir())
+		if err != nil || !called {
+			t.Fatalf("error=%v called=%v", err, called)
+		}
+	}
+}
+
+func TestNativePortPreparationPrecedesADDOnly(t *testing.T) {
+	for _, command := range []string{"ADD", "CHECK", "DEL"} {
+		calls := []string{}
+		args := &skel.CmdArgs{}
+		handler := nativePortHandler(command, func(got *skel.CmdArgs) error {
+			if got != args {
+				t.Fatal("CNI arguments changed")
+			}
+			calls = append(calls, "upstream")
+			return nil
+		}, func(*skel.CmdArgs) error { calls = append(calls, "prepare"); return nil })
+		if err := handler(args); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"upstream"}
+		if command == "ADD" {
+			want = []string{"prepare", "upstream"}
+		}
+		if !reflect.DeepEqual(calls, want) {
+			t.Fatalf("%s: %v want %v", command, calls, want)
+		}
+	}
+	want := errors.New("old attachment still active")
+	err := nativePortHandler("ADD", func(*skel.CmdArgs) error { t.Fatal("upstream ran after failed preparation"); return nil }, func(*skel.CmdArgs) error { return want })(&skel.CmdArgs{})
+	if !errors.Is(err, want) {
+		t.Fatalf("lost preparation error: %v", err)
+	}
+}

@@ -13,7 +13,7 @@ number=${1:-1}
 target=nico-local-dpf-dpu-$number
 bmc=nico-local-dpf-dpu-bmc-$number
 media_path=/redfish/v1/Systems/Bluefield/VirtualMedia/ConfigCd
-credentials=${NICO_LOCAL_BMC_USERNAME:-root}:${NICO_LOCAL_BMC_PASSWORD:-nico-local-rotated}
+credentials=${NICO_LOCAL_BMC_USERNAME:-root}:${NICO_LOCAL_BMC_PASSWORD:-0penBmc}
 
 redfish() {
   "$VM_BIN" shell "$bmc" -- curl --fail --silent --show-error --insecure \

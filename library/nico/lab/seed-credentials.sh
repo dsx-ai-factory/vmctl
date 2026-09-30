@@ -12,6 +12,13 @@ registry=${NICO_LOCAL_REGISTRY_ENDPOINT:?NICO_LOCAL_REGISTRY_ENDPOINT is require
 tag=${NICO_LOCAL_NICO_TAG:-nico-local}
 api_hostname=${NICO_LOCAL_CORE_HOSTNAME:-nico-api.nico-system.svc.cluster.local}
 namespace=nico-system
+# DPF lab mocks reset their account state on restart. Seed per-DPU factory
+# credentials before discovery so NICo does not rotate these disposable BMCs.
+dpu_count=${NICO_LOCAL_MOCK_DPU_COUNT:-0}
+case "$dpu_count" in
+  0|[2-8]) ;;
+  *) echo 'NICO_LOCAL_MOCK_DPU_COUNT must be 0 or an integer from 2 through 8' >&2; exit 2 ;;
+esac
 
 work_dir=$(mktemp -d "${TMPDIR:-/tmp}/nico-local-credentials.XXXXXX")
 case "$work_dir" in
@@ -132,6 +139,11 @@ spec:
               add_once credential add-uefi --kind=dpu --password="\$DPU_UEFI"
               add_once credential add-host-factory-default --vendor=dell --username=root --password="\$HOST_FACTORY"
               add_once credential add-dpu-factory-default --model=bf3 --username=root --password="\$DPU_FACTORY"
+              for number in \$(seq 1 "$dpu_count"); do
+                mac=\$(printf '02:00:00:%02d:00:01' "\$number")
+                "\$cli" credential add-bmc --kind=bmc-root --username=root \
+                  --password="\$DPU_FACTORY" --mac-address="\$mac"
+              done
           env:
             - name: API_URL
               value: "https://$api_hostname:443"
