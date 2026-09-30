@@ -182,8 +182,9 @@ Its fabric-port network configuration precedes the generic runtime DHCP rule,
 and the ToR parent preserves FRR's routes and next hops when networkd restarts.
 
 Modeled uplink CNI MTU is requested MTU + 50 for IPv4 VXLAN; tenant MTU is
-unchanged. Physical HBN uplinks use 9216 and host wires 9000. The host-link
-shim disables GRO for software OVS. Validate the actual DHCP-advertised MTU:
+unchanged. HBN uplink and host PF/VF representors use hardware MTU 9216,
+including when CNI initially requests 1500 and HBN later raises its endpoint.
+Host wires use 9000. The host-link shim disables GRO for software OVS. Validate the actual DHCP-advertised MTU:
 the automated tenant verifier's 1500-byte pings do not prove jumbo/SSH success.
 Tenant allocation and traffic checks use hosts 1 and 2; additional hosts are
 enrolled and DPF-verified but left unallocated. Third-host isolation is not tested.

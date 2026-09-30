@@ -11,16 +11,17 @@ case "$mtu" in ''|*[!0-9]*) fail 'invalid hardware MTU' ;; esac
 net_sysfs=${NICO_LOCAL_NET_SYSFS_ROOT:-/sys/class/net}
 host_net_sysfs=${NICO_LOCAL_HOST_NET_SYSFS_ROOT:-/host/sys/class/net}
 
-# CNI sets both ends of an SF veth to the initial service MTU. Native HBN may
-# subsequently raise the pod endpoint to 9216. The userspace OVS transport
-# enforces the representor MTU, dropping larger BGP updates and
-# encapsulated traffic if it stays at 1550. Keep the two uplink transports at
-# hardware capacity; do not change any tenant endpoint or routing policy.
-# Resolve native SFs by SF number and PCI parent; legacy veths use ifindex.
-# Validate both before making one atomic OVSDB update.
+# CNI initially requests MTU 1500. HBN subsequently raises its SF endpoints,
+# but software OVS still enforces the representor's original MTU. Give uplink
+# and host PF/VF transports hardware capacity without changing endpoint MTUs
+# or routing policy. Resolve native SFs by SF number and PCI parent; legacy
+# veths use ifindex. Validate every peer before one atomic OVSDB update.
 set -- set interface p0 "mtu_request=$mtu" -- set interface p1 "mtu_request=$mtu"
-previous=
-for endpoint in p0_if p1_if; do
+seen=" "
+for endpoint in p0_if p1_if pf0hpf_if "$net_sysfs"/pf*vf*_if; do
+  case "$endpoint" in
+    "$net_sysfs"/*) [ -d "$endpoint" ] || continue; endpoint=${endpoint##*/} ;;
+  esac
   if [ -f "$net_sysfs/$endpoint/device/sfnum" ]; then
     sfnum=$(cat "$net_sysfs/$endpoint/device/sfnum") || fail "cannot read $endpoint SF number"
     case "$sfnum" in ''|*[!0-9]*) fail "invalid $endpoint SF number" ;; esac
@@ -50,8 +51,8 @@ for endpoint in p0_if p1_if; do
     esac
     case "$number" in ''|*[!0-9]*) fail "$endpoint has an ambiguous SF representor" ;; esac
   fi
-  [ "$peer" != "$previous" ] || fail 'uplinks share a representor'
-  previous=$peer
+  case "$seen" in *" $peer "*) fail 'HBN endpoints share a representor' ;; esac
+  seen="$seen$peer "
   set -- "$@" -- set interface "$peer" "mtu_request=$mtu"
 done
 chroot /host /usr/bin/ovs-vsctl --timeout=15 "$@" || fail 'OVSDB MTU update failed'
