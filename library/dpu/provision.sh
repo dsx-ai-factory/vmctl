@@ -16,6 +16,13 @@ apt-get install -y --no-install-recommends \
   openssl \
   podman
 
+# Preserve software OVS before DPF installs its own DOCA OVS binaries.
+install -d -m 0755 /opt/mlx5-ovs/bin
+for tool in ovs-vswitchd ovsdb-server ovsdb-tool ovs-vsctl ovs-ofctl ovs-appctl; do
+  install -m 0755 "$(command -v "$tool")" "/opt/mlx5-ovs/bin/$tool"
+done
+install -m 0644 /usr/share/openvswitch/vswitch.ovsschema /opt/mlx5-ovs/vswitch.ovsschema
+
 # Keep Noble userspace for HBN and use the vendor driver for representor
 # miss_rl_cfg. Its runtime DKMS package also supplies fwctl for telemetry.
 bash /tmp/install-mlx5-driver.sh
@@ -28,6 +35,10 @@ install -d -m 0755 \
   /usr/lib/tmpfiles.d \
   /var/lib/hbn
 install -m 0755 /tmp/nico-hardware-shim /usr/local/bin/nico-hardware-shim
+install -d -m 0755 /usr/local/libexec
+install -m 0755 /tmp/mlx5-backend /usr/local/bin/mlx5-backend
+install -m 0755 /tmp/mlx5-backend-start /tmp/mlx5-backend-network /tmp/mlx5-ovsdb-prepare /usr/local/libexec/
+install -m 0644 /tmp/mlx5-backend.service /tmp/mlx5-ovs.service /tmp/mlx5-ovsdb.service /etc/systemd/system/
 install -m 0755 /tmp/nico-flint /usr/local/bin/flint
 install -m 0644 \
   /tmp/vm-dpu-mst.service \

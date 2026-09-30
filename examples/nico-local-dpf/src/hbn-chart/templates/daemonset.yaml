@@ -243,11 +243,6 @@ spec:
         hostPath:
           path: /usr/local/libexec/nico-local-platform-detect
           type: File
-      # Mount the directory: mlnx-sf atomically replaces the inventory file.
-      - name: nico-sf-inventory
-        hostPath:
-          path: /var/lib/nico-local/hardware
-          type: Directory
       - name: nico-local-hbn-supervisor
         emptyDir: {}
       - name: nico-local-hbn-supervisor-script

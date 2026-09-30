@@ -22,12 +22,14 @@ the required ARM atomics; native ARM hosts use KVM with CPU model `host`.
 Full unassisted E2E acceptance remains incomplete. Component readiness and
 successful retained-lab networking are not substitutes for a clean full run.
 
-The flavors retain the BlueField multiport and DOCA contract: DOCA initialization,
-hardware-offload requests, DPDK uplinks, and the native NVConfig settings. The
-software implementation behind the emulated device must fulfill those requests.
-Virtio fabric transport interfaces are backend connections, not substitutions
-for the flavor's native `p0`/`p1` ports. Passing flavor-generation tests does not
-establish DOCA runtime compatibility or end-to-end forwarding.
+The software-forwarding flavors disable DOCA initialization, DPDK initialization,
+and hardware offload. Native `p0`/`p1` ports use OVS `type=system` with DPDK
+options cleared. Multiport, native mlx5 topology and NVConfig remain intact.
+DPF/HBN bridges use the kernel `system` datapath, while the device backend has
+its own `netdev` datapath. Two userspace OVS instances cannot share the same
+`ovs-netdev` interface. The DPF OVS service uses the preserved Ubuntu software
+binary rather than the vendor DOCA binary. The SFC adapter translates native
+physical-port recreation as well as modeled VF providers.
 
 The native mlx5 uplinks are named `p0` and `p1`; the virtio fabric transports
 are named `p0virt` and `p1virt`. The DPU image initializes both native PCI
@@ -36,10 +38,23 @@ creates PCI-owned PF representors for DPF discovery; physical uplink devlink
 entries may remain auxiliary-owned. Native netdev and auxiliary sysfs objects
 are not overlaid by the legacy hardware shim.
 
-This boot setup establishes management discovery, not complete fabric
-connectivity. OVS client/server transport wiring and the second native uplink's
-packet peer remain unfinished. Validate naming and PCI discovery on a running
-deployment with:
+The DPU OS ships `mlx5-backend.service`, which discovers the server PCI
+attachment and drains its packet BAR into guest TAPs. DPF boot starts the
+service after naming the virtio transports. A private software OVS instance
+connects `mlx5d0` to `p0virt` on `br-mlx5-wire`, using a `netdev` datapath and
+`hw-offload=false`. Its database is `/run/mlx5-ovs/db.sock`; Ubuntu OVS binaries
+are preserved under `/opt/mlx5-ovs` before DPF installs its own DOCA OVS.
+The DPF-facing OVS also runs in software, with DOCA and DPDK initialization
+disabled by the flavor.
+Building the backend requires an ARM64 C compiler (`aarch64-linux-gnu-gcc`,
+or `DPU_CC`) because PCI MMIO access requires CGO.
+
+The second native uplink's packet peer and forwarding DOCA flow-programming
+requests to the server remain unfinished. The backend currently supplies the
+first uplink's packet transport, not full DOCA offload. Run
+`library/dpu/tests/mlx5-backend/packet.py` as root inside a deployed DPU to
+verify a tagged frame traverses native `p0` through the server and software OVS
+to `p0virt`. Validate naming and PCI discovery on a running deployment with:
 
 ```sh
 bash examples/nico-local-dpf/tests/native-switchdev/test.sh nico-local-dpf-dpu-1 nico-local-dpf-dpu-2
@@ -154,7 +169,7 @@ The example DPU image disables `needrestart` kernel-upgrade inspection, which
 is slow under ARM emulation. Service/library checks remain enabled, but this
 lab no longer reports pending kernel upgrades through `needrestart`.
 
-Each tenant host and DPU receives 8 GiB of RAM. The tenant-host budget includes
+Each tenant host receives 8 GiB of RAM and each DPU receives 12 GiB. The tenant-host budget includes
 the native Scout PXE loader and its in-memory root filesystem.
 
 ## Networking and limits

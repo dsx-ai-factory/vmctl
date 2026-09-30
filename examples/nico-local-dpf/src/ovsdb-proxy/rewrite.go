@@ -59,6 +59,9 @@ func rewrite(message json.RawMessage, modeled vfLookup) (json.RawMessage, error)
 			continue
 		}
 		row["type"] = json.RawMessage(`"system"`)
+		if name == "p0" || name == "p1" {
+			row["options"] = json.RawMessage(`["map",[]]`)
+		}
 		op["row"], err = json.Marshal(row)
 		if err != nil {
 			return nil, protocolError(err)

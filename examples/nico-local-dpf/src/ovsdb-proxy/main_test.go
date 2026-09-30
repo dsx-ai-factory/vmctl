@@ -286,3 +286,39 @@ func TestSocketViewPreservesNativeAndRestarts(t *testing.T) {
 		t.Fatal("removed a non-socket file")
 	}
 }
+
+func TestNativeUplinkProviderAndIdentity(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"p0", "p1"} {
+		dir := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Join(dir, "device"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("/drivers/mlx5_core", filepath.Join(dir, "device/driver")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "phys_port_name"), []byte("p0\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		owned, err := nativeUplink(root, name)
+		if err != nil || !owned {
+			t.Fatalf("uplink %s: %t %v", name, owned, err)
+		}
+		request := strings.ReplaceAll(insertVF, "pf0vf3", name)
+		request = strings.Replace(request, `["map",[]]`, `["map",[["dpdk-devargs","0000:03:00.0"]]]`, 1)
+		got, err := rewrite([]byte(request), func(n string) (bool, error) { return nativeUplink(root, n) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Contains(got, []byte(`"type":"system"`)) || bytes.Contains(got, []byte("dpdk-devargs")) {
+			t.Fatalf("bad software uplink: %s", got)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "phys_port_name"), []byte("pf0vf0\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		owned, err = nativeUplink(root, name)
+		if err != nil || owned {
+			t.Fatalf("foreign port accepted: %t %v", owned, err)
+		}
+	}
+}

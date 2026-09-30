@@ -135,7 +135,7 @@ class HostCountTest(unittest.TestCase):
                 for number in range(1, count + 1):
                     self.assertGreaterEqual(vms[f"{PREFIX}-host-{number}"].get("memory_mib"), 8192,
                                             "Scout loader and its RAM root filesystem need at least 8 GiB")
-                    self.assertEqual(vms[f"{PREFIX}-dpu-{number}"].get("memory_mib"), 8192)
+                    self.assertEqual(vms[f"{PREFIX}-dpu-{number}"].get("memory_mib"), 12288)
 
     def test_frr_peers_and_health_follow_count(self):
         for count in (2, 3, 4, 8):

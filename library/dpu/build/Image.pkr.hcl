@@ -135,6 +135,42 @@ build {
     destination = "/tmp/install-mlx5-driver.sh"
   }
 
+  provisioner "file" {
+    source      = "../output/shims/mlx5-backend"
+    destination = "/tmp/mlx5-backend"
+    generated   = true
+  }
+
+  provisioner "file" {
+    source      = "../mlx5-backend-start"
+    destination = "/tmp/mlx5-backend-start"
+  }
+
+  provisioner "file" {
+    source      = "../mlx5-backend-network"
+    destination = "/tmp/mlx5-backend-network"
+  }
+
+  provisioner "file" {
+    source      = "../mlx5-ovsdb-prepare"
+    destination = "/tmp/mlx5-ovsdb-prepare"
+  }
+
+  provisioner "file" {
+    source      = "../mlx5-ovsdb.service"
+    destination = "/tmp/mlx5-ovsdb.service"
+  }
+
+  provisioner "file" {
+    source      = "../mlx5-ovs.service"
+    destination = "/tmp/mlx5-ovs.service"
+  }
+
+  provisioner "file" {
+    source      = "../mlx5-backend.service"
+    destination = "/tmp/mlx5-backend.service"
+  }
+
   provisioner "shell" {
     execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
     script          = "../provision.sh"

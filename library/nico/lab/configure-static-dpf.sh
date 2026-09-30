@@ -43,8 +43,8 @@ set -euo pipefail
 
 configure_physical_uplinks() {
   # p0/p1 are native mlx5 uplinks; p0virt/p1virt are backend transports.
-  # Validate both before changing OVS. Preserve native device options; an existing
-  # port remains owned by native SFC. DOCA requests are part of the device contract.
+  # Validate both before changing OVS. Use Linux ports for software forwarding;
+  # discard stale DPDK device arguments from an earlier accelerated flavor.
   local uplink
   for uplink in p0 p1; do
     ip link show dev "$uplink" >/dev/null || {
@@ -54,7 +54,8 @@ configure_physical_uplinks() {
   done
   for uplink in p0 p1; do
     ovs-vsctl --timeout 15 --may-exist add-port br-sfc "$uplink" \
-      -- set interface "$uplink" type=dpdk mtu_request=9216 \
+      -- set interface "$uplink" type=system mtu_request=9216 \
+      -- clear interface "$uplink" options \
       -- set port "$uplink" external_ids:dpf-type=physical || return
   done
 }
@@ -70,26 +71,28 @@ configure_intercept_bridges() {
     if (( vf == -1 )); then bridge=br-vpc; patch=phost
     else bridge=br-vf$vf; patch=pvf$vf; fi
     ovs-vsctl --timeout 15 --may-exist add-br "$bridge" || return
-    ovs-vsctl --timeout 15 set bridge "$bridge" datapath_type=netdev fail_mode=standalone || return
+    ovs-vsctl --timeout 15 set bridge "$bridge" datapath_type=system fail_mode=standalone || return
     ovs-vsctl --timeout 15 br-set-external-id "$bridge" bridge-uplink "$patch" || return
   done
 }
 
 # The first provisioning pass runs before the GRUB hugepage reservation applies.
-# Keep 1 GiB for DPDK in these 8 GiB DPU guests; validate actual allocation.
+# Retain the existing HBN hugepage reservation during this forwarding transition.
 sysctl -w vm.nr_hugepages=512
 test "$(cat /proc/sys/vm/nr_hugepages)" -ge 512
+sed -i 's/^OVS_DOCA=.*/OVS_DOCA="no"/' /etc/mellanox/mlnx-ovs.conf
 ovs-vsctl --timeout 15 --if-exists del-br ovsbr1
 ovs-vsctl --timeout 15 --if-exists del-br ovsbr2
-ovs-vsctl --timeout 15 set Open_vSwitch . other_config:doca-init=true \
-  other_config:dpdk-max-memzones=50000 other_config:hw-offload=true \
+ovs-vsctl --timeout 15 set Open_vSwitch . other_config:doca-init=false \
+  other_config:dpdk-init=false other_config:hw-offload=false \
   other_config:pmd-quiet-idle=true other_config:max-idle=20000 \
   other_config:max-revalidator=5000
-ovs-vsctl --timeout 15 remove Open_vSwitch . other_config default-datapath-type
+ovs-vsctl --timeout 15 set Open_vSwitch . other_config:default-datapath-type=system
+modprobe openvswitch
 systemctl restart openvswitch-switch.service
 
 ovs-vsctl --timeout 15 --may-exist add-br br-sfc
-ovs-vsctl --timeout 15 set bridge br-sfc datapath_type=netdev fail_mode=secure
+ovs-vsctl --timeout 15 set bridge br-sfc datapath_type=system fail_mode=secure
 # The internal bridge port otherwise auto-configures to the minimum MTU
 # across every attached interface, including patch-port peers several
 # hops away (e.g. an SF port left at the 1500 default). That silently
@@ -100,7 +103,7 @@ ovs-vsctl --timeout 15 set interface br-sfc mtu_request=9216
 configure_physical_uplinks
 
 ovs-vsctl --timeout 15 --may-exist add-br br-hbn
-ovs-vsctl --timeout 15 set bridge br-hbn datapath_type=netdev fail_mode=secure
+ovs-vsctl --timeout 15 set bridge br-hbn datapath_type=system fail_mode=secure
 # Same auto-MTU pitfall as br-sfc above; HBN owns tenant L3/EVPN traffic
 # so it must match the jumbo path too.
 ovs-vsctl --timeout 15 set interface br-hbn mtu_request=9216
@@ -269,6 +272,7 @@ for flavor in "${flavor_names[@]}"; do
   replacement=$(jq -c --arg script "$ovs_script" '
     .spec.ovs.rawConfigScript = $script |
     .spec.grub.kernelParameters = ["hugepagesz=2048kB", "hugepages=512"] |
+    (.spec.configFiles[] | select(.path == "/etc/mellanox/mlnx-ovs.conf") | .raw) |= gsub("OVS_DOCA=\"yes\""; "OVS_DOCA=\"no\"") |
     del(
       .metadata.creationTimestamp,
       .metadata.generation,

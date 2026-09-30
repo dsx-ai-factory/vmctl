@@ -5,6 +5,9 @@ package main
 
 import (
 	"encoding/binary"
+	"errors"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"syscall"
@@ -29,6 +32,9 @@ func ownedVF(link linkIdentity) bool {
 // Read the actual kernel identity, not the example's synthetic sysfs mount.
 // hostNetwork puts this process in the same network namespace as SFC and OVS.
 func modeledVF(name string) (bool, error) {
+	if name == "p0" || name == "p1" {
+		return nativeUplink("/sys/class/net", name)
+	}
 	if !strings.HasPrefix(name, "pf") || !strings.Contains(name, "vf") {
 		return false, nil
 	}
@@ -89,4 +95,31 @@ func linkKind(data []byte) (string, error) {
 		data = data[aligned:]
 	}
 	return "", nil
+}
+
+// Native uplinks are Linux ports in the software-forwarding flavor. Verify
+// driver and physical-port identity; a similarly named virtio device is foreign.
+func nativeUplink(root, name string) (bool, error) {
+	if name != "p0" && name != "p1" {
+		return false, nil
+	}
+	path := filepath.Join(root, name)
+	driver, err := os.Readlink(filepath.Join(path, "device/driver"))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, failure("Cannot inspect native uplink driver", name, err)
+	}
+	if filepath.Base(driver) != "mlx5_core" {
+		return false, nil
+	}
+	port, err := os.ReadFile(filepath.Join(path, "phys_port_name"))
+	if err != nil {
+		return false, failure("Cannot read native uplink port identity", name, err)
+	}
+	// Each emulated PF exposes physical port zero; OS naming distinguishes
+	// the two PFs as p0 and p1. Representor identities must still be rejected.
+	physical := strings.TrimSpace(string(port))
+	return physical == "p0" || physical == "p1", nil
 }

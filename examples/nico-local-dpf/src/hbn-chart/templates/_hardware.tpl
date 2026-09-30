@@ -4,9 +4,6 @@ SPDX-License-Identifier: Apache-2.0 */}}
 - name: nico-platform-detect
   mountPath: /usr/bin/platform-detect
   readOnly: true
-- name: nico-sf-inventory
-  mountPath: /var/lib/nico-local/hardware
-  readOnly: true
 {{- end -}}
 
 {{- define "hbn.nvueProbe" -}}

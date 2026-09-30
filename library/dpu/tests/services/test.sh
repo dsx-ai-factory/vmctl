@@ -45,6 +45,10 @@ library_test_task 'validate DPU software and configuration' vm shell dpu -- sh -
   command -v openssl
   command -v nico-hardware-shim
   command -v flint
+  command -v mlx5-backend
+  test -x /opt/mlx5-ovs/bin/ovs-vswitchd
+  test -e /opt/mlx5-ovs/vswitch.ovsschema
+  systemctl cat mlx5-backend.service mlx5-ovs.service mlx5-ovsdb.service >/dev/null
   test -e /dev/mst/mt41692_pciconf0
   DPU_FACTORY_MAC=02:00:00:01:00:02 \
     flint -d /dev/mst/mt41692_pciconf0 q full | \

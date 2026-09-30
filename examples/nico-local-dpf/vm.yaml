@@ -224,7 +224,7 @@ vms:
     depends_on: [nico-local-dpf-nico, nico-local-dpf-tor]
     arch: aarch64
     cpus: 8
-    memory_mib: 8192
+    memory_mib: 12288
     smbios:
       manufacturer: Nvidia
       product: BlueField-3 DPU
@@ -359,7 +359,7 @@ vms:
     depends_on: [nico-local-dpf-nico, nico-local-dpf-tor]
     arch: aarch64
     cpus: 8
-    memory_mib: 8192
+    memory_mib: 12288
     smbios:
       manufacturer: Nvidia
       product: BlueField-3 DPU

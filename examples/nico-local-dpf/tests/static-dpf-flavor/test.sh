@@ -157,15 +157,15 @@ NICO_LOCAL_KUBECONFIG=$work_dir/kubeconfig \
 jq -e '
   .items[0].metadata.name == "carbide-dpu-flavor-test" and
   .items[0].spec.grub.kernelParameters == ["hugepagesz=2048kB", "hugepages=512"] and
-  (.items[0].spec.ovs.rawConfigScript | contains("datapath_type=system") | not) and
-  (.items[0].spec.ovs.rawConfigScript | contains("set bridge br-sfc datapath_type=netdev")) and
-  (.items[0].spec.ovs.rawConfigScript | contains("set bridge br-hbn datapath_type=netdev")) and
-  (.items[0].spec.ovs.rawConfigScript | contains("remove Open_vSwitch . other_config default-datapath-type")) and
+  (.items[0].spec.ovs.rawConfigScript | contains("datapath_type=netdev") | not) and
+  (.items[0].spec.ovs.rawConfigScript | contains("set bridge br-sfc datapath_type=system")) and
+  (.items[0].spec.ovs.rawConfigScript | contains("set bridge br-hbn datapath_type=system")) and
+  (.items[0].spec.ovs.rawConfigScript | contains("set Open_vSwitch . other_config:default-datapath-type=system")) and
   (.items[0].spec.ovs.rawConfigScript | contains("configure_physical_uplinks")) and
-  (.items[0].spec.ovs.rawConfigScript | contains("other_config:hw-offload=true")) and
-  (.items[0].spec.ovs.rawConfigScript | contains("other_config:doca-init=true")) and
-  (.items[0].spec.ovs.rawConfigScript | contains("other_config:dpdk-max-memzones=50000")) and
-  (.items[0].spec.ovs.rawConfigScript | contains("other_config:hw-offload=false") | not)
+  (.items[0].spec.ovs.rawConfigScript | contains("other_config:hw-offload=false")) and
+  (.items[0].spec.ovs.rawConfigScript | contains("other_config:doca-init=false")) and
+  (.items[0].spec.ovs.rawConfigScript | contains("other_config:dpdk-init=false")) and
+  (.items[0].spec.ovs.rawConfigScript | contains("other_config:hw-offload=true") | not)
 ' "$work_dir/flavors.json" >/dev/null
 [[ $(wc -l <"$work_dir/operations") -eq 1 ]]
 
@@ -188,7 +188,9 @@ import yaml
 example = pathlib.Path(sys.argv[1])
 configured = json.loads(pathlib.Path(sys.argv[2]).read_text())["items"][0]["spec"]
 original = json.loads(pathlib.Path(sys.argv[3]).read_text())["items"][0]["spec"]
-for key in ("nvconfig", "configFiles", "dpuMode"):
+generated_files = {entry["path"]: entry["raw"] for entry in configured["configFiles"]}
+assert 'OVS_DOCA="no"' in generated_files["/etc/mellanox/mlnx-ovs.conf"]
+for key in ("nvconfig", "dpuMode"):
     assert configured[key] == original[key], f"hardware contract changed: {key}"
 for name in ("zero-trust", "trusted-host"):
     spec = yaml.safe_load((example / "flavors" / (name + ".yaml")).read_text())["spec"]
@@ -196,15 +198,15 @@ for name in ("zero-trust", "trusted-host"):
     subprocess.run(["bash", "-n"], input=script, text=True, check=True)
     assert spec["grub"]["kernelParameters"] == ["hugepagesz=2048kB", "hugepages=512"]
     assert "sysctl -w vm.nr_hugepages=512" in script
-    assert "other_config:doca-init=true" in script
-    assert "other_config:hw-offload=true" in script
-    assert "type=dpdk mtu_request=9216" in script
-    assert "hw-offload=false" not in script
-    assert '-- clear interface "$uplink" options' not in script
+    assert "other_config:doca-init=false" in script
+    assert "other_config:hw-offload=false" in script
+    assert "type=system mtu_request=9216" in script
+    assert "hw-offload=true" not in script
+    assert '-- clear interface "$uplink" options' in script
     assert "LAG_RESOURCE_ALLOCATION=1" in spec["nvconfig"][0]["parameters"]
     files = {entry["path"]: entry["raw"] for entry in spec["configFiles"]}
     assert 'ENABLE_ESWITCH_MULTIPORT="yes"' in files["/etc/mellanox/mlnx-bf.conf"]
-    assert 'OVS_DOCA="yes"' in files["/etc/mellanox/mlnx-ovs.conf"]
+    assert 'OVS_DOCA="no"' in files["/etc/mellanox/mlnx-ovs.conf"]
     if name == "zero-trust":
         assert script.rstrip("\n") == configured["ovs"]["rawConfigScript"].rstrip("\n"), "reference and generated flavor diverged"
 PY
@@ -215,7 +217,7 @@ ovs-vsctl() { calls+=("$*"); }
 configure_physical_uplinks
 [[ ${#calls[@]} == 2 ]]
 for index in 0 1; do
-  expected="--timeout 15 --may-exist add-port br-sfc p$index -- set interface p$index type=dpdk mtu_request=9216 -- set port p$index external_ids:dpf-type=physical"
+  expected="--timeout 15 --may-exist add-port br-sfc p$index -- set interface p$index type=system mtu_request=9216 -- clear interface p$index options -- set port p$index external_ids:dpf-type=physical"
   [[ ${calls[$index]} == "$expected" ]]
 done
 calls=()
@@ -235,7 +237,7 @@ for vf in {-1..13}; do
   else bridge=br-vf$vf; patch=pvf$vf; fi
   offset=$(( (vf + 1) * 3 ))
   [[ ${calls[$offset]} == "--timeout 15 --may-exist add-br $bridge" ]]
-  [[ ${calls[$((offset + 1))]} == "--timeout 15 set bridge $bridge datapath_type=netdev fail_mode=standalone" ]]
+  [[ ${calls[$((offset + 1))]} == "--timeout 15 set bridge $bridge datapath_type=system fail_mode=standalone" ]]
   [[ ${calls[$((offset + 2))]} == "--timeout 15 br-set-external-id $bridge bridge-uplink $patch" ]]
 done
 

@@ -26,22 +26,22 @@ class AppliedFlavorTests(unittest.TestCase):
         return result.stdout.strip()
 
     def test_ovs_doca_requests(self):
-        expected = {"doca-init": "true", "dpdk-max-memzones": "50000",
-                    "hw-offload": "true", "pmd-quiet-idle": "true",
+        expected = {"doca-init": "false", "dpdk-init": "false",
+                    "hw-offload": "false", "pmd-quiet-idle": "true",
                     "max-idle": "20000", "max-revalidator": "5000"}
         for key, value in expected.items():
             with self.subTest(key=key):
                 self.assertEqual(self.command("ovs-vsctl", "get", "Open_vSwitch", ".",
                                               "other_config:" + key).strip('"'), value)
         self.assertEqual(self.command("ovs-vsctl", "--if-exists", "get", "Open_vSwitch", ".",
-                                      "other_config:default-datapath-type"), "")
+                                      "other_config:default-datapath-type").strip('"'), "system")
 
     def test_native_uplinks_and_transport(self):
         for name in ("p0", "p1"):
             with self.subTest(name=name):
                 path = pathlib.Path("/sys/class/net") / name
                 self.assertIn("mlx5_core", str((path / "device/driver").resolve()))
-                self.assertEqual(self.command("ovs-vsctl", "get", "Interface", name, "type"), "dpdk")
+                self.assertEqual(self.command("ovs-vsctl", "get", "Interface", name, "type"), "system")
                 self.assertEqual(self.command("ovs-vsctl", "get", "Interface", name, "mtu_request"), "9216")
                 self.assertEqual(self.command("ovs-vsctl", "get", "Port", name,
                                               "external_ids:dpf-type").strip('"'), "physical")
@@ -53,7 +53,7 @@ class AppliedFlavorTests(unittest.TestCase):
     def test_ovs_bridges(self):
         for name in ("br-sfc", "br-hbn", "br-vpc", *(f"br-vf{i}" for i in range(14))):
             with self.subTest(name=name):
-                self.assertEqual(self.command("ovs-vsctl", "get", "Bridge", name, "datapath_type"), "netdev")
+                self.assertEqual(self.command("ovs-vsctl", "get", "Bridge", name, "datapath_type"), "system")
                 mode = "secure" if name in ("br-sfc", "br-hbn") else "standalone"
                 self.assertEqual(self.command("ovs-vsctl", "get", "Bridge", name, "fail_mode"), mode)
 

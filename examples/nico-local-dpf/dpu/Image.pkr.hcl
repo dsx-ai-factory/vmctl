@@ -214,6 +214,7 @@ build {
       ip link set dev p0virt mtu 9216
       ip address flush dev p1virt
       ip link set dev p1virt mtu 9216
+      systemctl enable --now mlx5-backend.service
       cat >/etc/systemd/network/00-vm-nico-admin.link <<EOF
       [Match]
       MACAddress=$DPU_ADMIN_MAC
@@ -420,6 +421,11 @@ build {
     destination = "/tmp/nico-local-ovsdb-proxy"
   }
   provisioner "file" {
+    source      = "10-nico-software-ovs.conf"
+    destination = "/tmp/10-nico-software-ovs.conf"
+  }
+
+  provisioner "file" {
     source      = "nico-local-ovsdb-proxy.service"
     destination = "/tmp/nico-local-ovsdb-proxy.service"
   }
@@ -529,6 +535,8 @@ build {
       "sudo install -m 0755 /tmp/nico-local-vf-link /usr/local/libexec/nico-local-vf-link",
       "sudo install -m 0644 /tmp/nico-local-vf-link@.service /etc/systemd/system/nico-local-vf-link@.service",
       "sudo install -m 0755 /tmp/nico-local-ovsdb-proxy /usr/local/libexec/nico-local-ovsdb-proxy",
+      "sudo install -d -m 0755 /etc/systemd/system/ovs-vswitchd.service.d",
+      "sudo install -m 0644 /tmp/10-nico-software-ovs.conf /etc/systemd/system/ovs-vswitchd.service.d/10-nico-software-ovs.conf",
       "sudo install -m 0644 /tmp/nico-local-ovsdb-proxy.service /etc/systemd/system/nico-local-ovsdb-proxy.service",
       "sudo install -m 0755 /tmp/nico-local-platform-detect /usr/local/libexec/nico-local-platform-detect",
       "sudo sh /tmp/configure-hbn-apparmor",

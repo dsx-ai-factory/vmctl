@@ -69,3 +69,21 @@ for scenario in missing absent ambiguous unrelated duplicate lookup-error update
   fi
 done
 echo 'HBN uplink transports retain hardware MTU; invalid peers fail before mutation'
+
+# Native SFs have no veth peer: match SF number and PCI parent, allowing udev names.
+mkdir -p "$fixture/native/0000:03:00.0" "$fixture/pod" "$fixture/host"
+for spec in p0_if:38:en3f0pf0sf38 p1_if:7:en3f0pf0sf7; do
+  IFS=: read -r endpoint number representor <<<"$spec"
+  mkdir -p "$fixture/native/0000:03:00.0/sf.$number" "$fixture/pod/$endpoint" "$fixture/host/$representor"
+  echo "$number" >"$fixture/native/0000:03:00.0/sf.$number/sfnum"
+  ln -s "$fixture/native/0000:03:00.0/sf.$number" "$fixture/pod/$endpoint/device"
+  ln -s "$fixture/native/0000:03:00.0" "$fixture/host/$representor/device"
+  echo "pf0sf$number" >"$fixture/host/$representor/phys_port_name"
+done
+(
+  export NICO_LOCAL_NET_SYSFS_ROOT="$fixture/pod" NICO_LOCAL_HOST_NET_SYSFS_ROOT="$fixture/host"
+  chroot() { printf '%s\n' "$*" >"$fixture/native-update"; }
+  set -- 9216
+  source "$script"
+)
+grep -Fq 'set interface en3f0pf0sf38 mtu_request=9216 -- set interface en3f0pf0sf7 mtu_request=9216' "$fixture/native-update"
