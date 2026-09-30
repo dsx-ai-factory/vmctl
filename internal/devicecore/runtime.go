@@ -29,6 +29,12 @@ type Instance struct {
 	filesystem *devicefs.Filesystem
 }
 
+// SubscribePeerChanges creates an independent notification stream. A VF uses
+// its parent's instance to subscribe to the borrowed peer transport.
+func (i *Instance) SubscribePeerChanges() device.PeerSubscription {
+	return i.peers.Subscribe()
+}
+
 // Configuration is private vmd launch data, never the public device API.
 type Configuration struct {
 	transport.Configuration

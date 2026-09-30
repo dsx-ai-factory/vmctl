@@ -12,6 +12,8 @@ import (
 	"testing"
 )
 
+// The PCI attachment limit depends on each port's kind, which only the built
+// package declares; planning enforces it.
 func TestMultipleDeviceStackBindings(t *testing.T) {
 	for _, count := range []int{2, 13, 14} {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {
@@ -27,13 +29,6 @@ func TestMultipleDeviceStackBindings(t *testing.T) {
 			c, err := decode(path, []byte(data))
 			if err == nil {
 				err = c.Validate()
-			}
-			if count == 14 {
-				want := "VM has too many native device attachments\n  VM: host\n  attachments: 14\n  maximum: 13\n  hint: split device attachments across VMs"
-				if err == nil || err.Error() != want {
-					t.Fatalf("error=%v; want %s", err, want)
-				}
-				return
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -64,9 +59,6 @@ func deviceStack(t *testing.T) (string, []byte) {
 	if err := os.Mkdir(filepath.Join(directory, "simple"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(directory, "simple", "device.json"), []byte(`{"abi":2,"name":"simple","ports":{"left":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":2176,"revision":255},"bars":[4096]},"right":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":2176,"revision":255},"bars":[4096]}}}`), 0600); err != nil {
-		t.Fatal(err)
-	}
 	return filepath.Join(directory, "vm.yaml"), []byte(`version: "0.5"
 name: lab
 devices:
@@ -90,10 +82,6 @@ vms:
 
 func TestThreePortStackRoundTripAndOwnership(t *testing.T) {
 	path, data := deviceStack(t)
-	descriptor := `{"abi":2,"name":"simple","ports":{"left":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":2176,"revision":255},"bars":[4096]},"right":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":2176,"revision":255},"bars":[4096]},"server":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":2176,"revision":255},"bars":[4096]}}}`
-	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "simple", "device.json"), []byte(descriptor), 0600); err != nil {
-		t.Fatal(err)
-	}
 	data = append(data, []byte("      server:\n        source: simple0\n        port: server\n")...)
 	c, err := decode(path, data)
 	if err != nil {
@@ -158,7 +146,6 @@ func TestInvalidDeviceBindings(t *testing.T) {
 	cases := []struct{ name, old, new, want string }{
 		{"version", `version: "0.5"`, `version: "0.4"`, "devices require stack format 0.5"},
 		{"source", "source: simple0", "source: missing", "references unknown device"},
-		{"port", "port: left", "port: absent", "references unknown port"},
 		{"duplicate", "port: right", "port: left", "both bind device port"},
 		{"unknown field", "port: left", "port: left\n        socket: wrong", "field socket not found"},
 	}
@@ -275,25 +262,15 @@ func TestControllerLifecycleGrantsRoundTrip(t *testing.T) {
 	}
 }
 
-func TestChipEndpointsDoNotConsumePCISlots(t *testing.T) {
-	path, _ := deviceStack(t)
-	manifest := `{"abi":2,"name":"simple","ports":{"left":{"pci":{"vendor_id":4660,"device_id":4592},"bars":[4096]},"right":{"chip":true}}}`
-	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "simple", "device.json"), []byte(manifest), 0600); err != nil {
-		t.Fatal(err)
+func TestDeviceBuildRequiresSourceDirectory(t *testing.T) {
+	path, data := deviceStack(t)
+	c, err := decode(path, []byte(strings.Replace(string(data), "build: ./simple", "build: ./missing", 1)))
+	if err == nil {
+		err = c.Validate()
 	}
-	data := "version: \"0.5\"\nname: lab\ndevices:\n"
-	for i := range 14 {
-		data += fmt.Sprintf("  simple%d: {build: ./simple}\n", i)
-	}
-	data += "vms:\n  chips:\n    image: base\n    devices:\n"
-	for i := range 14 {
-		data += fmt.Sprintf("      power%d: {source: simple%d, port: right, lifecycle: [ensure_on]}\n", i, i)
-	}
-	c, err := decode(path, []byte(data))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Validate(); err != nil {
-		t.Fatal(err)
+	source := filepath.Join(filepath.Dir(path), "missing")
+	want := "device build source is not a directory\n  device: simple0\n  expected path: " + source + "\n  hint: set build to the device's Go main package directory, relative to the stack file"
+	if err == nil || err.Error() != want {
+		t.Fatalf("error=%v; want %s", err, want)
 	}
 }

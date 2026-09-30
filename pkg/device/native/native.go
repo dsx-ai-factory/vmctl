@@ -11,11 +11,9 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/nvidia-dev/vmctl/internal/deviceartifact"
 	"github.com/nvidia-dev/vmctl/internal/devicecore"
 	"github.com/nvidia-dev/vmctl/internal/devicefs"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 
@@ -40,7 +38,7 @@ func RegisterSetup(name string, ports []string, setup SetupFunc) error {
 	if setup == nil || registration.definition != nil {
 		return setupError("native device must register exactly one setup callback")
 	}
-	if !deviceartifact.ValidName(name) || !validPorts(ports) {
+	if !device.ValidName(name) || !validPorts(ports) {
 		return setupError("native device setup requires a name and two or three distinct ports")
 	}
 	registration.definition = &definition{name: name, ports: slices.Clone(ports), setup: setup}
@@ -49,10 +47,20 @@ func RegisterSetup(name string, ports []string, setup SetupFunc) error {
 
 type deviceInstance struct {
 	*devicecore.Instance
-	memory *dmaAccess
+	memory               *dmaAccess
+	notifier             *eventNotifier
+	eventStop, eventDone chan struct{}
 }
 
 func (i *deviceInstance) Close() error {
+	if i.notifier != nil {
+		i.notifier.close()
+	}
+	if i.eventStop != nil {
+		close(i.eventStop)
+		<-i.eventDone
+		i.eventStop = nil
+	}
 	i.memory.closed.Store(true)
 	return i.Instance.Close()
 }
@@ -60,6 +68,10 @@ func (i *deviceInstance) Close() error {
 func open(path string) (*deviceInstance, error) { return openDMA(path, nil) }
 
 func openDMA(path string, backend device.Memory) (*deviceInstance, error) {
+	return openEvents(path, backend, nil)
+}
+
+func openEvents(path string, backend device.Memory, signal func()) (*deviceInstance, error) {
 	registration.RLock()
 	d := registration.definition
 	registration.RUnlock()
@@ -67,7 +79,22 @@ func openDMA(path string, backend device.Memory) (*deviceInstance, error) {
 		return nil, setupError("native device has no registered setup callback")
 	}
 	memory := &dmaAccess{backend: backend}
+	var notifier *eventNotifier
+	if signal != nil {
+		notifier = &eventNotifier{signal: signal}
+	}
+	var notifications device.Notifier
+	if notifier != nil {
+		notifications = notifier
+	}
+	host := &attachmentHost{memory: memory, notifier: notifications}
+	events := false
 	i, err := devicecore.OpenDeclared(path, func(port string, peers device.Peers, vmd device.VMD, expected *device.PCIInterface) (device.Model, error) {
+		events = expected != nil && expected.Events
+		if events && notifier == nil {
+			_, err := host.Notifier()
+			return nil, err
+		}
 		if expected != nil && expected.DMA && backend == nil {
 			return nil, dmaError(ErrDMADisabled)
 		}
@@ -75,29 +102,43 @@ func openDMA(path string, backend device.Memory) (*deviceInstance, error) {
 		if backend != nil {
 			capability = memory
 		}
-		return d.openRuntime(port, peers, expected, capability, vmd)
+		return d.openRuntimeEvents(port, peers, expected, capability, vmd, notifications)
 	})
 	if err != nil {
+		if notifier != nil {
+			notifier.close()
+		}
 		memory.closed.Store(true)
 		return nil, err
 	}
-	return &deviceInstance{Instance: i, memory: memory}, nil
+	instance := &deviceInstance{Instance: i, memory: memory, notifier: notifier}
+	if events {
+		if _, ok := i.Model.(device.EventModel); !ok {
+			return nil, errors.Join(setupError("event-driven device requires an event handler"), instance.Close())
+		}
+		instance.startEvents(i.SubscribePeerChanges())
+	}
+	return instance, nil
 }
 
 func (d *definition) openDMA(port string, peers device.Peers, expected *device.PCIInterface, dma device.Memory) (device.Model, error) {
 	return d.openRuntime(port, peers, expected, dma, devicefs.Unavailable{})
 }
 func (d *definition) openRuntime(port string, peers device.Peers, expected *device.PCIInterface, dma device.Memory, vmd device.VMD) (device.Model, error) {
+	return d.openRuntimeEvents(port, peers, expected, dma, vmd, nil)
+}
+
+func (d *definition) openRuntimeEvents(port string, peers device.Peers, expected *device.PCIInterface, dma device.Memory, vmd device.VMD, notifier device.Notifier) (device.Model, error) {
 	if !slices.Contains(d.ports, port) {
 		return nil, setupError("native device setup does not declare the selected port")
 	}
 	if expected == nil {
 		return nil, setupError("native device setup requires its expected interface")
 	}
-	if err := deviceartifact.ValidatePCIInterface(*expected); err != nil {
+	if err := device.ValidatePCIInterface(*expected); err != nil {
 		return nil, err
 	}
-	m, err := configureRuntime(port, peers, d.setup, dma, vmd)
+	m, err := configureEvents(port, peers, d.setup, dma, vmd, notifier)
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +146,7 @@ func (d *definition) openRuntime(port string, peers device.Peers, expected *devi
 		return nil, errors.Join(&diagnostic.Error{Code: diagnostic.CodeConflict,
 			Summary: "native device interface does not match its descriptor",
 			Fields:  []diagnostic.Field{{Label: "device", Value: d.name}, {Label: "port", Value: port}},
-			Hint:    "regenerate the device manifest and rebuild the device image from the same source"}, m.Close())
+			Hint:    "rebuild the device package from this source with 'vm devices build'"}, m.Close())
 	}
 	if m.filesystem {
 		if _, err := vmd.FS(); err != nil {
@@ -120,9 +161,11 @@ func (d *definition) openRuntime(port string, peers device.Peers, expected *devi
 	return m, nil
 }
 
-// WriteDescriptor generates device.json from the registered setup. Use it from
-// the device executable's main during a producer build, never in the daemon or
-// during pull/list. No peer transport is opened. Every temporary model is closed.
+// WriteDescriptor writes the interface declared by the registered setup. Call
+// it from the device's main; 'vm devices build' runs main to record the result
+// in the package, and vmctl passes it to QEMU before loading the library. It is
+// never called by the daemon or during pull/list. No peer transport is opened.
+// Every temporary model is closed.
 func WriteDescriptor(w io.Writer) error {
 	registration.RLock()
 	d := registration.definition
@@ -130,9 +173,9 @@ func WriteDescriptor(w io.Writer) error {
 	if d == nil {
 		return setupError("native device descriptor generation requires RegisterSetup")
 	}
-	descriptor := domain.DeviceDescriptor{ABI: 2, Name: d.name, Ports: make(map[string]device.PCIInterface, len(d.ports))}
+	descriptor := device.Descriptor{ABI: 2, Name: d.name, Ports: make(map[string]device.PCIInterface, len(d.ports))}
 	for _, port := range d.ports {
-		m, err := configureDMA(port, metadataPeers{}, d.setup, metadataDMA{})
+		m, err := configureEvents(port, metadataPeers{}, d.setup, metadataDMA{}, devicefs.Unavailable{}, &eventNotifier{signal: func() {}})
 		if err != nil {
 			return err
 		}
@@ -142,7 +185,7 @@ func WriteDescriptor(w io.Writer) error {
 			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "native device metadata cleanup failed", Cause: err}
 		}
 	}
-	if err := deviceartifact.ValidateDescriptor(descriptor); err != nil {
+	if err := device.ValidateDescriptor(descriptor); err != nil {
 		return err
 	}
 	encoder := json.NewEncoder(w)
@@ -165,7 +208,7 @@ func validPorts(ports []string) bool {
 	}
 	seen := make(map[string]bool, len(ports))
 	for _, port := range ports {
-		if !deviceartifact.ValidName(port) || seen[port] {
+		if !device.ValidName(port) || seen[port] {
 			return false
 		}
 		seen[port] = true

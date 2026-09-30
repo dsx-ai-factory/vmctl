@@ -23,7 +23,6 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/lifecycle"
 	"github.com/nvidia-dev/vmctl/internal/media"
-	"github.com/nvidia-dev/vmctl/internal/reconcile"
 	"github.com/nvidia-dev/vmctl/internal/recoverymatrix"
 	"github.com/nvidia-dev/vmctl/internal/state"
 )
@@ -144,8 +143,8 @@ func TestStackMediaSurvivesRecoveryAtEveryNICUpdateAction(t *testing.T) {
 					f.store = store
 				},
 				Recover: func(ctx context.Context, f *stackMediaRecoveryFixture) error {
-					recovery := reconcile.New(f.store, nil, qemubackend.NewWithClient(f.qemu))
-					if err := recovery.ReconcileMachine(ctx, f.before.ID); err != nil {
+					recovery := lifecycle.NewMachineService(f.store, nil, qemubackend.NewWithClient(f.qemu), nil)
+					if err := recovery.Recover(ctx, f.before.ID); err != nil {
 						return err
 					}
 					return f.up(ctx)

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/nvidia-dev/vmctl/internal/deviceartifact"
 	"github.com/nvidia-dev/vmctl/internal/devicefs"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/pkg/device"
@@ -28,6 +27,8 @@ type Setup struct {
 	vmd        device.VMD
 	filesystem bool
 	onAttach   func() error
+	onEvent    func() error
+	notifier   device.Notifier
 	port       string
 	peers      device.Peers
 	regions    []regionHandler
@@ -81,9 +82,9 @@ func (s *Setup) EnableDMA() error {
 // Host supplies runtime capabilities independently of peer messaging.
 func (s *Setup) Host() device.Host {
 	if s.dma == nil {
-		return &attachmentHost{memory: &dmaAccess{}}
+		return &attachmentHost{memory: &dmaAccess{}, notifier: s.notifier}
 	}
-	return &attachmentHost{memory: s.dma}
+	return &attachmentHost{memory: s.dma, notifier: s.notifier}
 }
 
 func (s *Setup) mutable() error {
@@ -233,7 +234,7 @@ func (s *Setup) Attach() error {
 	if err := s.mutable(); err != nil {
 		return err
 	}
-	if err := deviceartifact.ValidatePort(s.layout); err != nil {
+	if err := device.ValidatePort(s.layout); err != nil {
 		return err
 	}
 	if s.reset == nil && !s.layout.Chip {
@@ -262,7 +263,11 @@ func configureDMA(port string, peers device.Peers, setup SetupFunc, dma device.M
 }
 
 func configureRuntime(port string, peers device.Peers, setup SetupFunc, dma device.Memory, vmd device.VMD) (*attachedModel, error) {
-	s := &Setup{port: port, peers: peers, vmd: vmd, dma: &dmaAccess{backend: dma}}
+	return configureEvents(port, peers, setup, dma, vmd, nil)
+}
+
+func configureEvents(port string, peers device.Peers, setup SetupFunc, dma device.Memory, vmd device.VMD, notifier device.Notifier) (*attachedModel, error) {
+	s := &Setup{port: port, peers: peers, vmd: vmd, dma: &dmaAccess{backend: dma}, notifier: notifier}
 	err := setup(s)
 	s.sealed = true
 	if err == nil && !s.attached {
@@ -323,6 +328,9 @@ func (m *attachedModel) Close() error {
 		return nil
 	}
 	m.closed = true
+	if notifier, ok := m.notifier.(*eventNotifier); ok {
+		notifier.close()
+	}
 	var result error
 	for index := uint16(0); index < 255; index++ {
 		if child := m.children[index]; child != nil {
@@ -357,7 +365,7 @@ func (m *attachedModel) description() device.PCIInterface {
 func (s *Setup) VMD() device.VMD { return s.vmd }
 
 // UseFilesystem declares the device-level filesystem requirement. A declaration
-// on any port makes generated device.json opt in for the whole logical device.
+// on any port opts the whole logical device's package in.
 func (s *Setup) UseFilesystem() error {
 	if err := s.mutable(); err != nil {
 		return err

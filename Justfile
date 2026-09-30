@@ -10,6 +10,8 @@ staticcheck_version := "v0.8.0-rc.1"
 go_os := "linux"
 go_arch := "amd64"
 go_archive := "go" + go_version + "." + go_os + "-" + go_arch + ".tar.gz"
+# Native devices are separate Go modules compiled against the embedded device SDK.
+device_modules := `find devices integration pkg -name go.mod -not -path '*/.work/*' -exec dirname {} \; | sort | tr '\n' ' '`
 
 import 'examples/.Just'
 import 'integration/.Just'
@@ -122,6 +124,7 @@ install-vm: _require-go
 test-short: _require-go
     go test ./...
     go -C tools/builder test ./...
+    for module in {{ device_modules }}; do go -C "{{ justfile_directory() }}/$module" test ./...; done
 
 # Run every host-safe Go test, including the recovery-instrumented build.
 [group("test")]
@@ -164,6 +167,7 @@ test-compat base:
 [group("test")]
 test-race: _require-go
     go test -race ./...
+    for module in {{ device_modules }}; do go -C "{{ justfile_directory() }}/$module" test -race ./...; done
 
 # List the available reusable-library test keys.
 [group("test")]
@@ -190,6 +194,7 @@ require-library-kvm:
 vet: _require-go
     go vet ./...
     go -C tools/builder vet ./...
+    for module in {{ device_modules }}; do go -C "{{ justfile_directory() }}/$module" vet ./...; done
 
 # Run Go's static analysis with recovery instrumentation enabled.
 [group("check")]
@@ -232,12 +237,14 @@ gosec: _require-go _require-gosec
         -quiet -nosec-require-rules -nosec-require-justification ./...
     cd tools/builder && "{{ justfile_directory() }}/build/tools/gosec" \
         -quiet -nosec-require-rules -nosec-require-justification ./...
+    for module in {{ device_modules }}; do (cd "{{ justfile_directory() }}/$module" && "{{ justfile_directory() }}/build/tools/gosec" -quiet -nosec-require-rules -nosec-require-justification ./...); done
 
 # Run the full configured Staticcheck suite.
 [group("check")]
 staticcheck: _require-go _require-staticcheck
     "{{ justfile_directory() }}/build/tools/staticcheck" ./...
     cd tools/builder && "{{ justfile_directory() }}/build/tools/staticcheck" ./...
+    for module in {{ device_modules }}; do (cd "{{ justfile_directory() }}/$module" && "{{ justfile_directory() }}/build/tools/staticcheck" ./...); done
 
 # Verify that every Go source file has canonical formatting.
 [group("check")]

@@ -1,0 +1,129 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package model
+
+import "math/bits"
+
+// SetSwitchManager gives the DPU client its device-owned switch identity before
+// HCA enablement. A zero identity leaves switch management unavailable.
+func (m *Model) SetSwitchManager(guid uint64) {
+	if !m.enabled && m.parent == nil {
+		m.switchID = guid
+		m.caps = m.maximumCaps()
+		m.initPort()
+	}
+}
+
+func (m *Model) maximumCaps() [256]byte {
+	caps := generalCaps()
+	set(caps[:], "cmd_hca_cap", "vhca_id", uint64(m.function)+1)
+	if m.embedded {
+		// Host PF/VFs own IDs 1 through MaxVFs+1. Keep the manager's ID
+		// distinct and its devlink port indexes within the signed CLI range.
+		set(caps[:], "cmd_hca_cap", "vhca_id", MaxVFs+2)
+	}
+	if m.switchID != 0 {
+		set(caps[:], "cmd_hca_cap", "eswitch_manager", 1)
+	}
+	if m.hostFunctions != nil && !m.embedded && m.hostFunctions.trusted {
+		set(caps[:], "cmd_hca_cap", "vport_group_manager", 1)
+	}
+	if m.sfSupported {
+		set(caps[:], "cmd_hca_cap", "general_obj_types", 1<<meterObjectType)
+		set(caps[:], "cmd_hca_cap", "qos", 1)
+		set(caps[:], "cmd_hca_cap", "max_flow_counter_15_0", flowCounterLimit)
+		set(caps[:], "cmd_hca_cap", "flow_counter_bulk_alloc", 1)
+		set(caps[:], "cmd_hca_cap", "log_max_flow_counter_bulk", 7)
+		// The PF owns the receive steering and queues for all representors.
+		for name, kind := range map[string]uint16{
+			"log_max_tir": 0x900, "log_max_rqt": 0x916,
+			"log_max_cq": 0x400, "log_max_rq": 0x908, "log_max_sq": 0x904,
+		} {
+			set(caps[:], "cmd_hca_cap", name, m.objectLimitLog(kind))
+		}
+		if m.switchID != 0 {
+			set(caps[:], "cmd_hca_cap", "vport_group_manager", 1)
+		}
+		for name, value := range map[string]uint64{
+			"sf": 1, "max_num_sf": MaxSFs, "log_max_sf": 6,
+			"sf_base_id": SFBaseID, "log_min_sf_size": 8,
+			"vhca_state": 1, "event_on_vhca_state_allocated": 1,
+			"event_on_vhca_state_active": 1, "event_on_vhca_state_in_use": 1,
+			"event_on_vhca_state_teardown_request": 1,
+		} {
+			set(caps[:], "cmd_hca_cap", name, value)
+		}
+	}
+	return caps
+}
+
+func (m *Model) objectLimit(kind uint16) uint32 {
+	if m.sfSupported {
+		// Include the uplink and host representors. mlx5e builds receive
+		// steering for every possible channel, even when only one is active.
+		// MSI-X bounds that channel count independently of the guest CPU count.
+		const vports = MaxSFs + MaxVFs + 3
+		switch kind {
+		case 0x900:
+			// Eleven RSS TIRs, direct channels, and one PTP TIR per vport.
+			return 1 << bits.Len32(vports*(11+MSIXVectors+1)-1)
+		case 0x916:
+			// One RSS RQT, direct channels, and one PTP RQT per vport.
+			return 1 << bits.Len32(vports*(1+MSIXVectors+1)-1)
+		case 0x930:
+			return 1 << bits.Len32(vports*3-1)
+		case 0x400:
+			// Drop CQ plus RX, TX, control and async-control CQs per channel.
+			return 1 << bits.Len32(vports*(1+MSIXVectors*4)-1)
+		case 0x904:
+			// One traffic class plus both internal-control SQs per channel.
+			return 1 << bits.Len32(vports*MSIXVectors*3-1)
+		case 0x908:
+			// Drop RQ plus one receive queue per channel.
+			return 1 << bits.Len32(vports*(1+MSIXVectors)-1)
+		}
+	}
+	return 64
+}
+
+func (m *Model) objectLimitLog(kind uint16) uint64 {
+	// #nosec G115 -- bits.Len32 returns a nonnegative value no greater than 32.
+	return uint64(bits.Len32(m.objectLimit(kind) >> 1))
+}
+
+// Switchdev's slow path still requires a firmware FDB: its rules send frames
+// to software representors and inject their outgoing packets into a vport.
+// No tunnel, header-rewrite, RDMA or packet-processing acceleration is claimed.
+func (m *Model) switchCaps(group uint16, out []byte) {
+	if m.switchID == 0 {
+		out[0] = 2
+		return
+	}
+	if m.embedded && group == 9 {
+		// ESW_FUNCTIONS_CHANGED. The embedded manager owns vport 0xfffe,
+		// but must not advertise an additional ECPF representor to itself.
+		out[19] = 0x40
+	}
+	if !m.sfSupported || group != 8 {
+		return
+	}
+	properties := out[16+64 : 16+128]
+	for name, value := range map[string]uint64{
+		"ft_support": 1, "flow_modify_en": 1, "modify_root": 1,
+		"identified_miss_table_mode": 1, "flow_table_modify": 1,
+		"reset_root_to_default": 1, "log_max_ft_size": 16,
+		"max_ft_level": 255, "log_max_ft_num": m.objectLimitLog(0x930),
+		"log_max_destination": 0, "log_max_flow": 12,
+		"execute_aso": 1, "flow_counter": 1, "log_max_flow_counter": 0,
+		"ignore_flow_level": 1,
+	} {
+		set(properties, "flow_table_prop_layout", name, value)
+	}
+	for _, sectionName := range []string{"ft_field_support", "ft_field_bitmask_support"} {
+		supported := section(properties, "flow_table_prop_layout", sectionName)
+		for _, name := range []string{"outer_dmac", "source_eswitch_port", "metadata_reg_c_0", "metadata_reg_c_1", "metadata_reg_c_2", "metadata_reg_c_3", "metadata_reg_c_4", "metadata_reg_c_5", "metadata_reg_c_6", "metadata_reg_c_7"} {
+			set(supported, "flow_table_fields_supported", name, 1)
+		}
+	}
+}

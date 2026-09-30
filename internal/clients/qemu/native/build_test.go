@@ -9,11 +9,20 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/subprocess"
 )
+
+func TestQEMUVersionMatchesPinnedRecipes(t *testing.T) {
+	for name, script := range map[string]string{"prepare.sh": prepareScript, "build.sh": buildScript} {
+		if !strings.Contains(script, "qemu-"+QEMUVersion+".tar.xz") && !strings.Contains(script, "== "+QEMUVersion+" ]]") {
+			t.Errorf("%s does not pin QEMU %s", name, QEMUVersion)
+		}
+	}
+}
 
 func TestBuildUsesEmbeddedSourcesAndCleansUpOnFailure(t *testing.T) {
 	for _, fail := range []bool{false, true} {

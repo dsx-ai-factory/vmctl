@@ -1,0 +1,127 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+-->
+
+# Standalone host and DPU acceptance
+
+All mlx5 guest acceptance belongs in this stack, independently of the DPF
+framework example. It has one host VM, one DPU VM, and one logical device:
+
+| Guest | Attachment | PCI function | Control BAR |
+|---|---|---|---|
+| `mlx5-host` | `host` | `15b3:a2d6` | BAR1 |
+| `mlx5-dpu` | `dpu` | `15b3:a2d6` | BAR1 |
+| `mlx5-dpu` | `server` | `1234:11f2` | BAR0 |
+
+The separate [native SF acceptance](SF.md) uses this same triple attachment to
+verify stock-driver SF allocation, representors and software OVS forwarding.
+
+Both clients access the same persistent mode authority and expose its single
+persisted serial through standard PCI VPD. The DPU runs
+`mlx5-backend@nic.service`, which queries device-owned firmware state outside
+the VM disks and reconciles software OVS bridges and effective TAPs. Attachment
+identities and connections are managed by vmctl. The server authenticates each
+client's role through that membership; guest request bytes cannot choose it.
+
+The supplied [vm.yaml](vm.yaml) uses Arm KVM and the Ubuntu 26.04 Arm library
+image, as used on Spark. The host needs the native vmctl QEMU frontend and a
+matching vm daemon/client with stack 0.5 triple-attachment, PCI VPD, and device
+event support. The DPU kernel must provide `uio_pci_generic`; the service loads
+it and binds the server attachment for blocking interrupt waits. For x86_64,
+set `MLX5_STACK` to the absolute path of [vm-amd64.yaml](vm-amd64.yaml); it
+uses Ubuntu 26.04 amd64 and q35 with the same three attachments. Guest binaries must match guest Linux
+architecture and include cgo MMIO support.
+
+Build the `mlx5-control` and `mlx5-backend` guest binaries from the mlx5 module,
+which is separate from vmctl's own build. With the matching test `vm` in PATH:
+
+```sh
+go -C devices/mlx5 build -o "$PWD/build/mlx5/" ./cmd/mlx5-control ./cmd/mlx5-backend
+./devices/mlx5/standalone/test.sh build/mlx5/mlx5-control build/mlx5/mlx5-backend
+```
+
+The same `MLX5_STACK` override applies to `mft-test.sh`.
+
+Run this in a disposable test catalog: the workflow owns the
+`mlx5-standalone` stack and tears it down on success or failure. It provisions
+the guest binaries and systemd unit, enables the server PCI function at every
+service start. The device initializes zero-trust mode only on first creation. It checks:
+
+- One client in the host and separate client/server PCI functions in the DPU.
+  Probes discover the PF by vendor/device identity; the amd64 fixture also
+  covers PCI placement beyond bus 01.
+- Shared queries, DPU mode changes, host denial in zero-trust mode, host writes
+  in trusted-host mode, and rejection of a stale generation.
+- Persistent mode across backend restart and complete host/DPU VM stop/start.
+- Matching client serials read from the kernel's real `vpd` files and the
+  server snapshot, unchanged after complete host/DPU VM stop/start.
+- Firmware queries and management commands continue while the OS service is stopped.
+- DPU administration while the host VM is off, and automatic backend startup
+  after the DPU VM restarts.
+
+Packet acceptance then verifies the PF and two VFs with stock `mlx5_core`:
+
+- Bidirectional ping and 1 MiB TCP echo integrity, with connections initiated
+  from each side and packet counters observed at the namespace endpoints.
+- PF forwarding at MTU 9216, including unfragmented IP packets and TCP through
+  the device's host/DPU transport and native representor queues.
+- Bridge removal stops traffic and bridge restoration recovers it.
+- Two real VF PCI functions, stock driver binding, and `virtfn`/`physfn` links.
+- Separate namespaces and DPU bridges deliberately reuse the same IP addresses.
+  Removing VF1 forwarding must leave the PF and VF2 operational.
+- Disabling and recreating VFs clears their hardware state and restores traffic,
+  while the PF remains usable.
+- Driver receive queues start without timeout recovery.
+
+The workflow installs software OVS before starting the backend and verifies
+PF/VF forwarding and service-restart recovery. Hardware offload is disabled.
+For a guest without package-server access, set `MLX5_OVS_DEB_DIR` to a host
+directory containing `openvswitch-switch` and all missing dependency `.deb`
+packages for the guest's architecture and Ubuntu release. The workflow copies
+them into the guest and installs with downloading disabled.
+
+The workflow selects the Ethernet-only DPU profile and enables switchdev through
+native `devlink`. It discovers host representors by their kernel
+`phys_port_name` (`c1pf0` and `c1pf0vfN`), then attaches them to the service-created
+software OVS bridges. It repeats discovery and attachment after
+VF recreation. Namespace uplinks and IP configuration belong to this test's OS
+setup. The service's legacy host TAPs remain unused; its `mlx5d0` TAP is the
+external uplink backend. Hardware representor counters are not implemented, so
+packet assertions use actual delivery, TCP integrity and namespace endpoint
+counters. Native DPU SF representors are covered by `sf-test.sh`.
+
+Native representors cannot currently attach directly to Linux bridges. The
+stock driver requires eswitch metadata offload for that operation, which the
+device does not advertise or implement. The older TAP-based Linux-bridge
+verification below does not qualify this native representor path.
+
+Success prints `MLX5_VPD_PASSED` for each client, `MLX5_TRIPLE_ATTACHMENT_PASSED`,
+`MLX5_PF_JUMBO_FORWARDING_PASSED`, `MLX5_PF_DPU_FORWARDING_PASSED`,
+`MLX5_DRIVER_QUEUE_HEALTH_PASSED`, and
+`MLX5_VF_DPU_FORWARDING_PASSED` before teardown. Teardown explicitly removes the
+logical device and its firmware state. Core tests cover retention when a VM's
+attachment is removed. Unit and native ABI
+tests additionally cover malformed requests, source spoofing, queue pressure,
+storage failures, and independent function reset.
+
+The main-based native representor profile passed a fresh Spark run, including
+16-VF capacity, PF jumbo traffic, VF isolation/recreation and OVS service
+recovery; see the [verification record](MFT.md#native-representor-merge-qualification-2026-09-23).
+Earlier amd64 and Linux-bridge results cover the legacy TAP implementation.
+
+The [official MFT workflow](MFT.md) installs pinned NVIDIA management tools
+in both guests, checks shared state and permissions through their native PCI
+gateway, and runs the same PF/VF packet workflows before teardown.
+
+The extended MFT workflow additionally checks saved versus effective state,
+one-VF and SR-IOV-disabled PCI enumeration after host restart. It then configures
+16 VFs through official `mlxconfig`, checks stock-driver binding on all 16,
+and tests bidirectional traffic and isolation on VF0 and VF15. A subsequent
+host reset restores the default capacity and removes the extra DPU TAPs.
+This stage prints `MLX5_SIXTEEN_VF_CAPACITY_FORWARDING_PASSED`. DPU OS
+replacement is currently blocked: `vm rm` refuses a stack-owned
+VM, while stack teardown removes the logical device too. The replacement
+acceptance runs only with `MLX5_TEST_DPU_REPLACEMENT=1` and currently fails at
+that CLI boundary. The default run prints an explicit replacement-skip marker;
+core storage retention is covered by host-safe tests.

@@ -306,22 +306,48 @@ A top-level `devices.<name>` mapping requires exactly one string field:
   retains its manifest digest while the declared reference is unchanged, even
   if that registry tag moves. Changing the declared reference stages an update
   applied by `stack up` after guest restart confirmation.
-- `build`: a directory resolved relative to the stack file, containing a Go
-  device package and `device.json`. Existing build declarations retain
-  their behavior.
+- `build`: a directory resolved relative to the stack file, containing the
+  device's Go main package within the device's own Go module. Stack build and
+  up build it into the local package cache on every run, against the device
+  SDK embedded in `vm`, reusing the cached package while the module is
+  unchanged; the device's interface comes from its setup
+  callbacks. The created device identity retains its package digest while the
+  build output is unchanged. A changed build output or directory stages an
+  update applied by `stack up` after guest restart confirmation, like a changed
+  `image` reference. Devices created by earlier versions keep their artifact
+  until their build output changes.
 
 Device names and local binding names contain 1–64
 ASCII letters, digits, `_`, `.`, or `-`, starting with a letter or digit.
 
 `vms.<machine>.devices.<binding>` contains required string fields `source` and
-`port`. `source` must name a top-level declaration; `port` must name one of that
-ABI 2 device manifest's two or three named interfaces. For native PCI devices, the selected port
+`port`, and optional string `pci_address`. `source` must name a top-level
+declaration; `port` must name one of that ABI 2 device manifest's two or three
+named interfaces. For native PCI devices, the selected port
 determines the attachment's PCI identity and BAR layout. A port may be bound once across
 the stack. The prototype accepts up to 13 native PCI attachments per x86_64 q35 or aarch64 virt VM.
-Attachments are placed in binding-name order, each on its own PCI root port in
-slots `0x12` through `0x1e`. Direct NICs and egress reserve any overlapping slots;
+When every attachment omits `pci_address` (or sets it to an empty string),
+attachments retain their existing placement in binding-name order, each on its
+own PCI root port in slots `0x12` through `0x1e`. Direct NICs and egress reserve any overlapping slots;
 startup rejects attachments beyond the remaining capacity. Existing single-device
-stacks need no changes. Unknown fields,
+stacks need no changes.
+
+`pci_address: "0000:03:00.0"` selects the endpoint address visible inside the
+guest, not the root-port address. Supported addresses are lowercase
+`0000:01:00.0` through `0000:0d:00.0`: domain zero, buses 1–13, slot zero,
+function zero. When any attachment selects an address, all explicit addresses
+are reserved first. Remaining attachments receive incrementing free buses
+starting at 1 in binding-name order, skipping reservations. Duplicate and
+unsupported addresses are rejected. Power-only device ports cannot select a PCI
+address. This topology reserves all 13 native buses,
+including unused ones, ahead of hotplug NIC buses. Its root slots `0x10`–`0x11`
+(and `0x12`–`0x13` for hotplug NICs) cannot overlap directly attached NICs or
+egress; conflicting configurations are rejected before launch. Introducing an
+override can change automatic device and NIC addresses within that VM.
+Changing or removing an override requires teardown and recreation. Existing
+stack files require no migration.
+
+Unknown fields,
 declarations, and ports are rejected. Image port membership is checked after resolving its
 package during stack build or up; configuration validation requires no registry
 access. The optional maps default to empty. Changing `devices.<name>.image`
@@ -372,7 +398,7 @@ Each `vms` key is the stack-local VM name.
 | `max_nic_slots` | integer | no | `8` | Managed NIC capacity, from 1 through 16 and not less than the declared NIC count. |
 | `nics` | ordered list of NICs | no | one NIC on `default` | Guest network attachments in PCI/device order. |
 | `volumes` | ordered list of volume attachments | no; 0.4 and 0.5 only | empty | Additional persistent raw block devices declared at the top level. |
-| `devices` | mapping of local binding name to device attachment | no; 0.5 only | empty | Each attachment requires `source` (a top-level device) and `port` (a declared device port); optional `lifecycle` lists independent `observe` / `ensure_on` grants. |
+| `devices` | mapping of local binding name to device attachment | no; 0.5 only | empty | Each attachment requires `source` (a top-level device) and `port` (a declared device port); optional `pci_address` selects a guest endpoint address and optional `lifecycle` lists independent `observe` / `ensure_on` grants. |
 | `allow_egress` | boolean | no | `false` | Permit host-mediated VM egress. Required when `publish` is non-empty. |
 | `publish` | list of publications | no | empty | Host TCP ports forwarded to guest TCP ports. |
 | `env` | mapping of name to environment value | no | empty | First-boot guest environment values. |

@@ -22,11 +22,9 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/device"
 	"github.com/nvidia-dev/vmctl/internal/devicepackage"
 	"github.com/nvidia-dev/vmctl/internal/disk"
-	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/firmwarepackage"
 	"github.com/nvidia-dev/vmctl/internal/host"
 	vmimage "github.com/nvidia-dev/vmctl/internal/image"
-	"github.com/nvidia-dev/vmctl/internal/lifecycle"
 	"github.com/nvidia-dev/vmctl/internal/logging"
 	vmmedia "github.com/nvidia-dev/vmctl/internal/media"
 	"github.com/nvidia-dev/vmctl/internal/network"
@@ -72,10 +70,7 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 		}
 		ip := toolip.NewLive(directoryConfig)
 		networks := network.NewRuntimeServicesWithClients(store, ip, toolwireguard.NewLive(ip))
-		machines := reconcile.New(store, networks.Attachments, qemu)
 		mediaService := vmmedia.NewService(store)
-		resources := lifecycle.NewMachineService(store, nil, qemu, networks.Attachments, directoryConfig)
-		resources.SetMediaCleaner(mediaService)
 		packages, err := devicepackage.New(store)
 		if err != nil {
 			return reconcile.StartupRuntime{}, errors.Join(err, release())
@@ -85,16 +80,7 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 		if err != nil {
 			return reconcile.StartupRuntime{}, errors.Join(err, release())
 		}
-		resources.SetStartCheck(func(ctx context.Context, machine domain.Machine) error {
-			if err := firmwarePackages.CheckMachine(ctx, machine); err != nil {
-				return err
-			}
-			return deviceStartCheck(&devices, qemu.Version, nil)(ctx, machine)
-		})
-		machines.Restart = func(ctx context.Context, target string) error {
-			_, err := resources.ReconcileRestart(ctx, target)
-			return err
-		}
+		resources := newMachineResources(store, nil, qemu, networks.Attachments, directoryConfig, &devices, qemu.Version, firmwarePackages, mediaService, nil)
 		anchors := reconcile.AnchorReconciler{Store: store, IP: ip}
 		volumes := vmvolume.NewService(store)
 		networkResources := network.NewNetworkService(store, networks.Attachments)
@@ -122,7 +108,7 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 				if err := devices.Reconcile(ctx); err != nil {
 					return err
 				}
-				if err := machines.Reconcile(ctx); err != nil {
+				if err := resources.RecoverAll(ctx); err != nil {
 					return err
 				}
 				return anchors.Reconcile(ctx)
@@ -131,25 +117,10 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 				if monitor != nil {
 					defer monitor.Request(directory, directoryConfig)
 				}
-				return machines.ReconcileMachine(logging.WithLogger(ctx, logger), machineID)
+				return resources.Recover(logging.WithLogger(ctx, logger), machineID)
 			},
 			Close: release,
 		}, nil
-	}
-	reconcileMachine := func(ctx context.Context, scope Scope, machineID string) (returnErr error) {
-		runtime, err := openReconcileRuntime(scope.StateDir, scope.VMDConfig)
-		if err != nil {
-			return err
-		}
-		defer func() {
-			if runtime.Close != nil {
-				returnErr = errors.Join(returnErr, runtime.Close())
-			}
-		}()
-		if runtime.ReconcileMachine == nil {
-			return errors.New("machine reconciliation operation is unavailable")
-		}
-		return runtime.ReconcileMachine(ctx, machineID)
 	}
 	background := reconcile.NewBackgroundService(openReconcileRuntime, priority)
 	monitor = reconcile.NewRuntimeExitMonitor(stores.Open, background.Request, priority)
@@ -165,16 +136,6 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 			services := network.NewRuntimeServices(store, config)
 			return NetworkRuntime{Attachments: services.Attachments, Exports: services.Exports, Links: services.Links, Pairs: services.Pairs}
 		},
-		Reconciler: func(store *state.Store, manager network.Manager, recoverRestart reconcile.RestartReconciler) ReconcileRuntime {
-			var observers []reconcile.RuntimeObserver
-			if observer, ok := any(qemu).(reconcile.RuntimeObserver); ok {
-				observers = append(observers, observer)
-			}
-			service := reconcile.New(store, manager, observers...)
-			service.Restart = recoverRestart
-			return service.Reconcile
-		},
-		ReconcileMachine: reconcileMachine,
 		RequestReconcile: background.Request,
 		Readiness:        newProbeReadinessFactory(vsock.Dialer{}),
 		Health:           newProbeHealthFactory(vsock.Dialer{}),

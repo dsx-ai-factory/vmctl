@@ -10,13 +10,18 @@ import (
 	"text/tabwriter"
 
 	"github.com/nvidia-dev/vmctl/internal/deviceartifact"
+	"github.com/nvidia-dev/vmctl/internal/devicepackage"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/ociregistry"
 	urfavecli "github.com/urfave/cli/v3"
 )
 
 func (c *CLI) devicesCommand() *urfavecli.Command {
-	return &urfavecli.Command{Name: "devices", Usage: "pull, publish, and list reusable device packages", OnUsageError: frameworkUsageError, Commands: []*urfavecli.Command{
+	return &urfavecli.Command{Name: "devices", Usage: "build, pull, publish, and list reusable device packages", OnUsageError: frameworkUsageError, Commands: []*urfavecli.Command{
+		commandLeaf("build", "compile a device's Go main package into the local package cache", "<directory>", func(ctx context.Context, cmd *urfavecli.Command) int {
+			return c.devicesBuild(ctx, cmd.Args().Slice(), cmd.String("tag"), cmd.String("version"))
+		}, stringOption("tag", "", "also record the package under this local registry/repository:tag reference", "t"),
+			stringOption("version", "", "release version recorded in the package metadata (default "+devicepackage.DevelopmentVersion+")")),
 		leaf("pull", "download the device package for this host", "<registry/repository[:tag|@digest]>", c.devicesPull),
 		commandLeaf("push", "publish prebuilt device packages", "<directory|digest> <registry/repository:tag>", func(ctx context.Context, cmd *urfavecli.Command) int {
 			return c.devicesPush(ctx, cmd.Args().Slice(), cmd.Bool("replace"))
@@ -29,6 +34,39 @@ func (c *CLI) devicesCommand() *urfavecli.Command {
 
 func (c *CLI) devicesUnavailable() int {
 	return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "device package management is unavailable"})
+}
+
+func (c *CLI) devicesBuild(ctx context.Context, args []string, tag, version string) int {
+	const command = "vm devices build"
+	if len(args) != 1 {
+		return c.usageFail(requiredInput("device source directory", command, command+" <directory> [--tag registry/repository:tag] [--version version]"))
+	}
+	request := devicepackage.BuildRequest{Source: args[0], Version: version}
+	if tag != "" {
+		ref, err := ociregistry.ParseReference(tag, true)
+		if err != nil {
+			return c.usageFail(deviceartifact.Invalid("device registry reference is invalid", err))
+		}
+		request.Reference = ref
+	}
+	if c.application.DevicePackages == nil {
+		return c.devicesUnavailable()
+	}
+	if !filepath.IsAbs(request.Source) {
+		directory, err := c.currentWorkingDirectory()
+		if err != nil {
+			return c.fail(err)
+		}
+		request.Source = filepath.Join(directory, request.Source)
+	}
+	entry, err := c.application.DevicePackages.Build(ctx, request)
+	if err != nil {
+		return c.fail(err)
+	}
+	if err := c.writeStdout("%s\n", entry.Digest); err != nil {
+		return c.fail(err)
+	}
+	return 0
 }
 
 func (c *CLI) devicesPull(ctx context.Context, args []string) int {

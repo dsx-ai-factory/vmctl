@@ -13,7 +13,6 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
-	"reflect"
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/action"
@@ -27,7 +26,6 @@ import (
 
 type Service struct {
 	Store    *state.Store
-	Build    func(context.Context, string, string) error
 	Packages *devicepackage.Service
 }
 
@@ -46,65 +44,6 @@ func (s Service) Resolve(ctx context.Context, name string) (domain.VirtualDevice
 		}
 	}
 	return domain.VirtualDevice{}, &diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "virtual device not found", Fields: []diagnostic.Field{{Label: "device", Value: name}}, Hint: "run 'vm stack build' to prepare the device declaration", Cause: identifier.ErrNotFound}
-}
-
-// Ensure materializes the declaration before any machine binding. Artifacts are
-// immutable for that declaration's lifetime; stack down removes its identity.
-func (s Service) Ensure(ctx context.Context, stack, name, source string) (_ domain.VirtualDevice, returnErr error) {
-	release, err := s.Store.ClaimStackOperation(ctx, stack)
-	if err != nil {
-		return domain.VirtualDevice{}, err
-	}
-	defer func() { returnErr = errors.Join(returnErr, release()) }()
-	if err := s.Store.CheckStackActive(ctx, stack); err != nil {
-		return domain.VirtualDevice{}, err
-	}
-	var empty domain.VirtualDevice
-	if !ValidName(name) {
-		return empty, failure("invalid local device name", nil)
-	}
-	descriptor, err := LoadDescriptor(source)
-	if err != nil {
-		return empty, err
-	}
-	existing, err := s.Resolve(ctx, stack+"/"+name)
-	if err == nil {
-		if existing.Phase != "ready" {
-			return empty, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device deletion is in progress", Fields: []diagnostic.Field{{Label: "device ID", Value: existing.ID}}, Hint: "retry 'vm stack down' to finish device cleanup"}
-		}
-		if existing.Image != "" || existing.Build != source || !reflect.DeepEqual(existing.Descriptor, descriptor) {
-			return empty, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device declaration changed", Hint: "run 'vm stack down' before rebuilding the device"}
-		}
-		return existing, s.checkFilesystem(existing)
-	}
-	if !errors.Is(err, identifier.ErrNotFound) {
-		return empty, err
-	}
-	id, err := identifier.New()
-	if err != nil {
-		return empty, unavailable("device identity could not be created", err)
-	}
-	directory := filepath.Join(s.Store.Dir(), "devices", id)
-	if err := os.MkdirAll(directory, 0700); err != nil {
-		return empty, unavailable("device artifact directory cannot be created", err)
-	}
-	d := domain.VirtualDevice{ID: id, Name: stack + "/" + name, Stack: stack, Build: source, Library: filepath.Join(directory, "device.so"), Descriptor: descriptor}
-	if s.Build == nil {
-		return empty, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "native device compiler is unavailable"}
-	}
-	if err := s.Build(ctx, source, d.Library); err != nil {
-		return empty, errors.Join(err, os.RemoveAll(directory))
-	}
-	if err := s.prepareFilesystem(d); err != nil {
-		return empty, errors.Join(err, os.RemoveAll(directory))
-	}
-	if err := preparePorts(&d); err != nil {
-		return empty, errors.Join(err, os.RemoveAll(directory))
-	}
-	if err := s.Store.AddDevice(ctx, d); err != nil {
-		return empty, errors.Join(err, os.RemoveAll(directory))
-	}
-	return s.Resolve(ctx, d.ID)
 }
 
 func preparePorts(d *domain.VirtualDevice) error {

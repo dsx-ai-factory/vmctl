@@ -24,6 +24,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/clients/qemu/native"
 	tooludev "github.com/nvidia-dev/vmctl/internal/clients/udev"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/gotoolchain"
 	"github.com/nvidia-dev/vmctl/internal/nativeqemu"
 )
 
@@ -35,6 +36,9 @@ var RuntimePackages = []string{
 var nativeQEMUPackages = []string{"build-essential", "meson", "ninja-build", "pkg-config", "python3-venv", "libglib2.0-dev", "libpixman-1-dev", "zlib1g-dev", "libfdt-dev", "libslirp-dev", "curl", "xz-utils", "ripgrep"}
 
 var BuildPackages = []string{"xorriso", "qemu-user-binfmt", "gcc-aarch64-linux-gnu"}
+
+// deviceBuildPackages supply the C compiler that native device builds use.
+var deviceBuildPackages = []string{"build-essential"}
 
 const (
 	appArmorABI4Path        = "/etc/apparmor.d/abi/4.0"
@@ -48,11 +52,15 @@ type SetupOptions struct {
 	Development   bool
 	SkipDeps      bool
 	NativeDevices bool
-	UserID        int
+	// DeviceBuilds installs the managed Go toolchain and a C compiler for
+	// 'vm devices build' and stack build declarations.
+	DeviceBuilds bool
+	UserID       int
 }
 
 type SetupManager struct {
 	InstallNative func(context.Context) error
+	InstallGo     func(context.Context) error
 	Stdout        io.Writer
 	Stderr        io.Writer
 	Apt           toolapt.Client
@@ -368,6 +376,16 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 			}
 		}
 	}
+	if options.DeviceBuilds {
+		if err := m.write("Device build Go toolchain: %s (Go %s)\n", gotoolchain.Root, gotoolchain.Version); err != nil {
+			return err
+		}
+		if !options.SkipDeps {
+			if err := m.write("Device build dependencies: %s\n", strings.Join(deviceBuildPackages, " ")); err != nil {
+				return err
+			}
+		}
+	}
 	if !options.Apply {
 		appArmorABI4Available, err := m.appArmorABI4Available()
 		if err != nil {
@@ -379,6 +397,9 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 		command := "sudo vm host setup --apply"
 		if options.NativeDevices {
 			command += " --native-devices"
+		}
+		if options.DeviceBuilds {
+			command += " --device-builds"
 		}
 		return m.write("No changes made. Re-run with `%s` after reviewing this plan.\n", command)
 	}
@@ -402,6 +423,20 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 			install = installer.Install
 		}
 		if err := action.Do(ctx, "install native QEMU frontend", func() error { return install(ctx) }); err != nil {
+			return err
+		}
+	}
+	if options.DeviceBuilds {
+		if !options.SkipDeps {
+			if err := m.handleAptDependencyError(m.apt().Install(ctx, deviceBuildPackages), aptInstallOperation); err != nil {
+				return err
+			}
+		}
+		install := m.InstallGo
+		if install == nil {
+			install = gotoolchain.Installer{Root: m.target(gotoolchain.Root)}.Install
+		}
+		if err := action.Do(ctx, "install Go toolchain", func() error { return install(ctx) }); err != nil {
 			return err
 		}
 	}

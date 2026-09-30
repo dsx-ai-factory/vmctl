@@ -14,7 +14,6 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/backend"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/invocation"
-	"github.com/nvidia-dev/vmctl/internal/reconcile"
 	"github.com/nvidia-dev/vmctl/internal/state"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
@@ -155,7 +154,7 @@ func TestDisconnectedRestartDoesNotResumeDuringReconciliation(t *testing.T) {
 	if machine.Restart != nil || !machine.PendingBootOnceNetwork || machine.Runtime.Phase != domain.RuntimeRunning {
 		t.Fatalf("canceled restart = %#v, want original runtime and reserved boot restored without restart intent", machine)
 	}
-	runner := reconcile.New(store, nil, runtime)
+	runner := newMachineRecovery(store, nil, runtime)
 	runner.Restart = func(ctx context.Context, target string) error {
 		_, err := service.ReconcileRestart(ctx, target)
 		return err
@@ -292,7 +291,7 @@ func TestDisconnectedForceWaiterRelinquishesPreemptedControl(t *testing.T) {
 			if machine.Restart != nil || !machine.PendingBootOnceNetwork || machine.Runtime == nil || machine.Runtime.Phase != domain.RuntimeRunning || machine.State != domain.MachineRunning {
 				t.Fatalf("abandoned force left pending restart: %#v", machine)
 			}
-			runner := reconcile.New(store, nil, runtime)
+			runner := newMachineRecovery(store, nil, runtime)
 			runner.Restart = func(ctx context.Context, target string) error {
 				_, err := service.ReconcileRestart(ctx, target)
 				return err

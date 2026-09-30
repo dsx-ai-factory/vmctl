@@ -8,6 +8,23 @@
 #define type_init(function)
 #include "../vmctl-pci.c"
 
+QEMUBH *qemu_bh_new_full(QEMUBHFunc *cb, void *opaque, const char *name,
+                         MemReentrancyGuard *guard) { abort(); }
+void qemu_bh_delete(QEMUBH *bh) { abort(); }
+void error_report(const char *fmt, ...) { abort(); }
+void msix_notify(PCIDevice *dev, unsigned vector) { abort(); }
+void pci_set_irq(PCIDevice *dev, int level) { abort(); }
+MemTxResult address_space_rw(AddressSpace *as, hwaddr addr, MemTxAttrs attrs,
+                             void *buf, hwaddr len, bool is_write) { abort(); }
+
+
+void qemu_bh_schedule(QEMUBH *bh) { abort(); }
+void qemu_bh_cancel(QEMUBH *bh) { abort(); }
+int msix_enabled(PCIDevice *dev) { return 0; }
+
+void warn_report(const char *fmt, ...) { abort(); }
+void msix_reset(PCIDevice *dev) { abort(); }
+
 static VMCTLPCI *active;
 static unsigned reads, writes;
 static uint32_t last_offset, last_size;

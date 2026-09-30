@@ -22,10 +22,10 @@ cleanup() {
 }
 trap cleanup EXIT
 curl --fail --location --retry 3 --output "$work/qemu.tar.xz" \
-    https://download.qemu.org/qemu-9.2.4.tar.xz
+    https://download.qemu.org/qemu-10.2.4.tar.xz
 printf '%s  %s\n' \
-    f3cc1c4eabfdb288218ac3e33763dbe9e276d8bc890b867a2335d58de2ddd39a \
+    821b545b92f165e57dddccac5077d76d4d436a226595b8813ad59306bbfd0746 \
     "$work/qemu.tar.xz" | sha256sum --check --status
 tar -xJf "$work/qemu.tar.xz" -C "$work"
-bash "$script_dir/build.sh" "$work/qemu-9.2.4" "$prefix"
+bash "$script_dir/build.sh" "$work/qemu-10.2.4" "$prefix"
 printf 'Native QEMU build prepared for %s.\n' "$prefix"

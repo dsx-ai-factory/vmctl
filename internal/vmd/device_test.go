@@ -184,14 +184,33 @@ func TestDevicePowerHandleWorksWhileChipIsOff(t *testing.T) {
 	if calls.Load() != 1 {
 		t.Fatal("unexpected reconciliation")
 	}
+	releaseHost, err := store.ClaimMachineOperation(t.Context(), "host")
+	if err != nil {
+		t.Fatal(err)
+	}
 	server.devices.publish(w, device.HostReset)
+	resetBeforeRelease := false
 	select {
 	case event := <-events:
 		if event != device.HostReset {
 			t.Fatal(event)
 		}
+		resetBeforeRelease = true
 	case <-time.After(time.Second):
-		t.Fatal("no reset")
+	}
+	if err := releaseHost(); err != nil {
+		t.Fatal(err)
+	}
+	if !resetBeforeRelease {
+		select {
+		case event := <-events:
+			if event != device.HostReset {
+				t.Fatal(event)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("reset remained blocked after source claim release")
+		}
+		t.Fatal("reset power request waited for the host lifecycle claim")
 	}
 	if calls.Load() != 2 {
 		t.Fatal("reset did not reconcile")

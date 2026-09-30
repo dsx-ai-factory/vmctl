@@ -3,6 +3,7 @@
 package app
 
 import (
+	"context"
 	"io"
 	"log"
 	"net/http/httptest"
@@ -111,5 +112,50 @@ func TestStackFirmwarePinsGuestVariantAndRequiresRecreation(t *testing.T) {
 	}
 	if err := runtime.FirmwarePackages.CheckMachine(t.Context(), loaded); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRuntimeFirmwareCheckPreventsLaunch(t *testing.T) {
+	for _, withVersionReader := range []bool{false, true} {
+		name := "without QEMU version reader"
+		if withVersionReader {
+			name = "with QEMU version reader"
+		}
+		t.Run(name, func(t *testing.T) {
+			var events []string
+			dependencies := RuntimeDependencies{Backend: versionWarningBackend{events: &events}}
+			if withVersionReader {
+				dependencies.QEMUVersion = func(context.Context, string) (string, error) {
+					events = append(events, "probe")
+					return "9.2.4", nil
+				}
+			}
+			runtime, err := NewRuntimeFactory(dependencies)(t.Context(), Scope{StateDir: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := runtime.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			machine := domain.Machine{
+				ID: "machine-id", Name: "node", Arch: "x86_64", State: domain.MachineStopped,
+				FirmwareImage: "registry.example.com/team/uefi:1.0.0",
+			}
+			if err := runtime.Devices.Store.Add(t.Context(), machine); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := runtime.Machines.Start(t.Context(), StartMachineRequest{Target: machine.ID}); err == nil || err.Error() != "saved firmware package digest is missing" {
+				t.Fatalf("start error = %v, want missing firmware digest", err)
+			}
+			saved, err := runtime.Devices.Store.Resolve(t.Context(), machine.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if saved.State != domain.MachineStopped || saved.Runtime != nil || len(events) != 0 {
+				t.Fatalf("invalid firmware reached launch: machine=%+v, events=%v", saved, events)
+			}
+		})
 	}
 }

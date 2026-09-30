@@ -27,6 +27,7 @@ vms:
       second:
         source: second
         port: left
+        pci_address: "0000:03:00.0"
   multiple-first:
     image: library/ubuntu-26.04-amd64:latest
     accelerator: kvm

@@ -68,6 +68,7 @@ type Peers struct {
 	byID    map[device.PeerID]*Link
 	mu      sync.Mutex
 	next    int
+	changes notifications
 }
 
 var _ device.Peers = (*Peers)(nil)
@@ -80,7 +81,7 @@ func OpenPeers(config Configuration) (*Peers, error) {
 	configs := slices.Clone(config.Peers)
 	slices.SortFunc(configs, func(a, b PeerConfig) int { return strings.Compare(a.Transport.PeerID, b.Transport.PeerID) })
 	for _, config := range configs {
-		link, err := Open(config.Transport)
+		link, err := open(config.Transport, &p.changes)
 		if err != nil {
 			return nil, errors.Join(err, p.Close())
 		}
@@ -99,6 +100,8 @@ func (p *Peers) List() []device.PeerInfo {
 	}
 	return result
 }
+
+func (p *Peers) Subscribe() device.PeerSubscription { return p.changes.subscribe() }
 
 func (p *Peers) TrySend(to device.PeerID, data []byte) device.SendResult {
 	link, ok := p.byID[to]
@@ -126,5 +129,6 @@ func (p *Peers) Close() error {
 	for _, member := range p.members {
 		err = errors.Join(err, member.link.Close())
 	}
+	p.changes.close()
 	return err
 }

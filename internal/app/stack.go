@@ -306,14 +306,13 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 	}
 	for _, name := range vmstack.SortedKeys(devices) {
 		desired := devices[name]
-		if desired.Image == "" {
-			continue
-		}
 		expected, err := s.config.Devices.Resolve(ctx, desired.ID)
 		if err != nil {
 			return plan, err
 		}
-		if expected.Image != desired.Image {
+		// A changed image reference or rebuilt source package is applied through
+		// the same verified update; an unchanged package leaves the device as-is.
+		if expected.Image != desired.Image || expected.Build != desired.Build || expected.ImageDigest != desired.ImageDigest || expected.Library != desired.Library {
 			plan.request.DeviceUpdates = append(plan.request.DeviceUpdates, domain.DeviceImageUpdate{Expected: expected, Desired: desired})
 		}
 	}
@@ -387,6 +386,11 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 		for _, binding := range vmstack.SortedKeys(vm.Devices) {
 			configured := vm.Devices[binding]
 			d := devices[configured.Source]
+			if d.Descriptor.Ports[configured.Port].Chip && configured.PCIAddress != "" {
+				return plan, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "power-only device port cannot have a PCI address",
+					Fields: []diagnostic.Field{{Label: "VM", Value: name}, {Label: "attachment", Value: binding}},
+					Hint:   "omit pci_address from the power-only attachment"}
+			}
 			if !d.Descriptor.Ports[configured.Port].Chip {
 				if err := s.config.Devices.CheckImageGuest(ctx, d, domain.Machine{Arch: spec.Arch, MachineType: spec.MachineType}); err != nil {
 					return plan, err
@@ -394,7 +398,7 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 			}
 			for _, port := range d.Ports {
 				if port.Name == configured.Port {
-					resolvedMachine.Devices = append(resolvedMachine.Devices, domain.DeviceAttachment{Lifecycle: append([]string(nil), configured.Lifecycle...), Name: binding, DeviceID: d.ID, Source: d.Name, Port: port.Name, Library: d.Library, Descriptor: d.Descriptor, Policy: port.Policy, Peers: port.Peers})
+					resolvedMachine.Devices = append(resolvedMachine.Devices, domain.DeviceAttachment{PCIAddress: configured.PCIAddress, Lifecycle: append([]string(nil), configured.Lifecycle...), Name: binding, DeviceID: d.ID, Source: d.Name, Port: port.Name, Library: d.Library, Descriptor: d.Descriptor, Policy: port.Policy, Peers: port.Peers})
 				}
 			}
 		}
@@ -673,7 +677,7 @@ func (s stackApplication) prepareDevices(ctx context.Context, config vmstack.Con
 			if declaration.Image != "" {
 				d, err = s.config.Devices.PrepareImage(ctx, config.Name, resource.Name, declaration.Image)
 			} else {
-				d, err = s.config.Devices.Ensure(ctx, config.Name, resource.Name, declaration.Build)
+				d, err = s.config.Devices.PrepareBuild(ctx, config.Name, resource.Name, declaration.Build)
 			}
 			if err != nil {
 				return nil, err
@@ -687,7 +691,7 @@ func (s stackApplication) prepareDevices(ctx context.Context, config vmstack.Con
 		for _, binding := range vmstack.SortedKeys(config.VMs[machine].Devices) {
 			a := config.VMs[machine].Devices[binding]
 			if _, declared := result[a.Source].Descriptor.Ports[a.Port]; !declared {
-				return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device binding references an unknown port", Fields: []diagnostic.Field{{Label: "VM", Value: machine}, {Label: "device", Value: a.Source}, {Label: "port", Value: a.Port}}, Hint: "use a port declared by the device image"}
+				return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device binding references an unknown port", Fields: []diagnostic.Field{{Label: "VM", Value: machine}, {Label: "device", Value: a.Source}, {Label: "port", Value: a.Port}}, Hint: "use a port declared by the device"}
 			}
 		}
 	}

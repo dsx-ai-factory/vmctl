@@ -9,9 +9,57 @@
 #define type_init(function)
 #include "../vmctl-pci.c"
 
+QEMUBH *qemu_bh_new_full(QEMUBHFunc *cb, void *opaque, const char *name,
+                         MemReentrancyGuard *guard) { abort(); }
+MemTxResult address_space_rw(AddressSpace *as, hwaddr addr, MemTxAttrs attrs,
+                             void *buf, hwaddr len, bool is_write) { abort(); }
+void warn_report(const char *fmt, ...) { abort(); }
+
+
 static VMCTLPCI *active;
 static unsigned intx_calls, reset_calls, msix_resets, polls;
 static uint64_t pending_bits, delivered;
+struct QEMUBH { bool scheduled; bool deleted; };
+static unsigned events, failures, closes;
+static bool continue_event, fail_event;
+void qemu_bh_schedule(QEMUBH *bh) { assert(!bh->deleted); bh->scheduled = true; }
+void qemu_bh_cancel(QEMUBH *bh) { bh->scheduled = false; }
+void qemu_bh_delete(QEMUBH *bh) { assert(closes == 1); bh->deleted = true; }
+void error_report(const char *format, ...) { failures++; }
+uint16_t pcie_sriov_num_vfs(PCIDevice *dev) { return 0; }
+void pci_default_write_config(PCIDevice *dev, uint32_t address,
+                              uint32_t value, int length)
+{
+    for (unsigned i = 0; i < length; i++) {
+        dev->config[address + i] = value >> (8 * i);
+    }
+}
+static uint32_t event_model(uint64_t handle, char *message, uint32_t capacity)
+{
+    assert(handle == 1 && vmctl_dma_owner == active);
+    events++;
+    if (continue_event) {
+        continue_event = false;
+        vmctl_notify((uintptr_t)active);
+    }
+    if (fail_event) {
+        snprintf(message, capacity, "terminal event error");
+        return 1;
+    }
+    return 0;
+}
+static void close_model(uint64_t handle)
+{
+    assert(handle == 1 && !active->event_bh->deleted);
+    closes++;
+}
+static void dispatch(VMCTLPCI *s)
+{
+    if (s->event_bh->scheduled) {
+        s->event_bh->scheduled = false;
+        vmctl_handle_events(s);
+    }
+}
 
 Object *object_dynamic_cast_assert(Object *obj, const char *name,
                                   const char *file, int line, const char *func)
@@ -105,5 +153,54 @@ int main(void)
     vmctl_update_irq(&device);
     vmctl_reset((DeviceState *)&device);
     assert(intx_calls == 2 && reset_calls == 2 && msix_resets == 1);
+    /* Worker notification only schedules; dispatch owns DMA and interrupts. */
+    QEMUBH bh = {0};
+    device.event_bh = &bh;
+    device.events = true;
+    device.handle_events = event_model;
+    device.close = close_model;
+    device.msix_vectors = 2;
+    device.msix_initialized = true;
+    device.no_intx = true;
+    device.enumeration_ready = true;
+    vmctl_dma_owner = &previous;
+    delivered = 0;
+    pending_bits = 1;
+    continue_event = true;
+    vmctl_notify((uintptr_t)&device);
+    vmctl_notify((uintptr_t)&device);
+    assert(events == 0 && delivered == 0 && vmctl_dma_owner == &previous);
+    dispatch(&device);
+    assert(events == 1 && delivered == 1 && vmctl_dma_owner == &previous);
+    dispatch(&device);
+    assert(events == 2 && !bh.scheduled); /* Continuation, then idle. */
+    for (unsigned i = 0; i < 100; i++) dispatch(&device);
+    assert(events == 2);
+
+    pci_set_word(config + device.parent_obj.msix_cap + PCI_MSIX_FLAGS, 0);
+    pending_bits = 2;
+    delivered = 0;
+    vmctl_notify((uintptr_t)&device);
+    dispatch(&device);
+    assert(pending_bits == 2 && delivered == 0);
+    /* Enabling MSI-X releases a completion even with no new queue work. */
+    vmctl_write_config(&device.parent_obj,
+        device.parent_obj.msix_cap + PCI_MSIX_FLAGS, PCI_MSIX_FLAGS_ENABLE, 2);
+    assert(bh.scheduled);
+    dispatch(&device);
+    assert(pending_bits == 0 && delivered == 2 && vmctl_dma_owner == &previous);
+
+    vmctl_notify((uintptr_t)&device);
+    vmctl_reset((DeviceState *)&device);
+    assert(!bh.scheduled && vmctl_dma_owner == &previous);
+    fail_event = continue_event = true;
+    vmctl_notify((uintptr_t)&device);
+    dispatch(&device);
+    assert(failures == 1 && device.events_failed && !bh.scheduled);
+    vmctl_notify((uintptr_t)&device);
+    dispatch(&device);
+    assert(failures == 1);
+    vmctl_close_model(&device);
+    assert(closes == 1 && device.handle == 0 && !device.event_bh && bh.deleted);
     return 0;
 }

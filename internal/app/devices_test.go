@@ -4,13 +4,10 @@
 package app
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"log"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -38,9 +35,8 @@ func TestNativeBindingAcceptsDefaultGuestMachineType(t *testing.T) {
 					t.Error(err)
 				}
 			})
-			runtime.Devices.Build = func(_ context.Context, _ string, output string) error {
-				return os.WriteFile(output, []byte("test library"), 0600)
-			}
+			sources := devicetest.Sources{}
+			runtime.DevicePackages.Compiler = sources
 			store := state.MustNew(directory)
 			t.Cleanup(func() {
 				if err := store.Close(); err != nil {
@@ -50,10 +46,7 @@ func TestNativeBindingAcceptsDefaultGuestMachineType(t *testing.T) {
 			if err := store.AddImage(t.Context(), domain.Image{ID: "base-id", Tag: "base", Hash: "sha256:base", Current: true, Arch: arch, CPUs: 1, MemoryMiB: 512}); err != nil {
 				t.Fatal(err)
 			}
-			source := t.TempDir()
-			if err := os.WriteFile(filepath.Join(source, "device.json"), []byte(`{"abi":2,"name":"simple","ports":{"left":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":2176,"revision":255},"bars":[4096]},"right":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":2176,"revision":255},"bars":[4096]}}}`), 0600); err != nil {
-				t.Fatal(err)
-			}
+			source, _ := sources.Add(t, devicetest.Simple())
 			config := vmstack.Config{Version: vmstack.FormatVersionV5, Name: "lab",
 				Devices: map[string]vmstack.DeviceConfig{"simple0": {Build: source}, "simple1": {Build: source}},
 				VMs: map[string]vmstack.VMConfig{"host0": {Image: "base", Devices: map[string]vmstack.VMDeviceConfig{
@@ -71,8 +64,9 @@ func TestNativeBindingAcceptsDefaultGuestMachineType(t *testing.T) {
 				t.Fatal("native bindings were not resolved in binding-name order")
 			}
 			first, second := resolved.Devices[0], resolved.Devices[1]
-			if first.Library == second.Library || first.Policy.BindingID == "" || second.Policy.BindingID == "" || first.Policy.BindingID == second.Policy.BindingID || first.Policy.Address == second.Policy.Address {
-				t.Fatal("independent devices share a library, identity or transport address")
+			// Identical source shares one immutable cached package, like an image.
+			if first.Library != second.Library || first.DeviceID == second.DeviceID || first.Policy.BindingID == "" || second.Policy.BindingID == "" || first.Policy.BindingID == second.Policy.BindingID || first.Policy.Address == second.Policy.Address {
+				t.Fatal("independent devices share an identity or transport address")
 			}
 		})
 	}
@@ -107,21 +101,19 @@ func TestStackDeviceImagesPrepareBindingsAndRejectUnknownPorts(t *testing.T) {
 			})
 			runtime.DevicePackages.Registry = client
 			runtime.DevicePackages.Platform = b.Metadata.Platform
-			runtime.Devices.Build = func(context.Context, string, string) error {
-				t.Fatal("image declaration compiled source")
-				return nil
-			}
+			// Image declarations never compile source.
+			runtime.DevicePackages.Compiler = devicetest.Sources{}
 			if err := runtime.Devices.Store.AddImage(t.Context(), domain.Image{ID: "base-id", Tag: "base", Hash: "sha256:base", Current: true, Arch: "amd64", CPUs: 1, MemoryMiB: 512}); err != nil {
 				t.Fatal(err)
 			}
-			config := vmstack.Config{Version: vmstack.FormatVersionV5, Name: "lab", Devices: map[string]vmstack.DeviceConfig{"simple0": {Image: ref.Name()}}, VMs: map[string]vmstack.VMConfig{"host0": {Image: "base", Devices: map[string]vmstack.VMDeviceConfig{"simple": {Source: "simple0", Port: port}}}}}
+			config := vmstack.Config{Version: vmstack.FormatVersionV5, Name: "lab", Devices: map[string]vmstack.DeviceConfig{"simple0": {Image: ref.Name()}}, VMs: map[string]vmstack.VMConfig{"host0": {Image: "base", Devices: map[string]vmstack.VMDeviceConfig{"simple": {Source: "simple0", Port: port, PCIAddress: "0000:03:00.0"}}}}}
 			if err := config.Validate(); err != nil {
 				t.Fatal(err)
 			}
 			_, buildErr := runtime.Stacks.Build(t.Context(), StackBuildRequest{Config: config})
 			plan, upErr := runtime.Stacks.PrepareUp(t.Context(), StackUpRequest{Config: config})
 			if port == "absent" {
-				want := "device binding references an unknown port\n  VM: host0\n  device: simple0\n  port: absent\n  hint: use a port declared by the device image"
+				want := "device binding references an unknown port\n  VM: host0\n  device: simple0\n  port: absent\n  hint: use a port declared by the device"
 				for _, err := range []error{buildErr, upErr} {
 					if err == nil || err.Error() != want {
 						t.Fatalf("unknown image port: %v; want %s", err, want)
@@ -133,7 +125,7 @@ func TestStackDeviceImagesPrepareBindingsAndRejectUnknownPorts(t *testing.T) {
 				t.Fatalf("build=%v, up=%v", buildErr, upErr)
 			}
 			bindings := plan.request.Machines["host0"].Devices
-			if len(bindings) != 1 || bindings[0].Port != "left" || bindings[0].Source != "lab/simple0" || bindings[0].Policy.BindingID == "" || !strings.Contains(bindings[0].Library, "/device-packages/") {
+			if len(bindings) != 1 || bindings[0].Port != "left" || bindings[0].PCIAddress != "0000:03:00.0" || bindings[0].Source != "lab/simple0" || bindings[0].Policy.BindingID == "" || !strings.Contains(bindings[0].Library, "/device-packages/") {
 				t.Fatal("image binding was not prepared")
 			}
 		})
@@ -210,6 +202,60 @@ func TestStackDeviceTagUpdateStagesWithoutApplyingDuringBuild(t *testing.T) {
 	}
 }
 
+// A rebuilt source directory must behave like a changed image tag: staged by
+// build, planned as a verified update, and a no-op when the output is unchanged.
+func TestStackDeviceSourceChangeStagesUpdateLikeTag(t *testing.T) {
+	runtime, err := NewRuntimeFactory(RuntimeDependencies{HostArchitecture: "amd64"})(t.Context(), Scope{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := runtime.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	sources := devicetest.Sources{}
+	runtime.DevicePackages.Compiler = sources
+	if err := runtime.Devices.Store.AddImage(t.Context(), domain.Image{ID: "base-id", Tag: "base", Hash: "sha256:base", Current: true, Arch: "amd64", CPUs: 1, MemoryMiB: 512}); err != nil {
+		t.Fatal(err)
+	}
+	source, compiler := sources.Add(t, devicetest.Simple())
+	config := vmstack.Config{Version: vmstack.FormatVersionV5, Name: "lab", Devices: map[string]vmstack.DeviceConfig{"simple": {Build: source}}, VMs: map[string]vmstack.VMConfig{"host": {Image: "base", Devices: map[string]vmstack.VMDeviceConfig{"dev": {Source: "simple", Port: "left"}}}}}
+	if _, err := runtime.Stacks.Build(t.Context(), StackBuildRequest{Config: config}); err != nil {
+		t.Fatal(err)
+	}
+	original, err := runtime.Devices.Resolve(t.Context(), "lab/simple")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := runtime.Stacks.PrepareUp(t.Context(), StackUpRequest{Config: config})
+	if err != nil || len(plan.request.DeviceUpdates) != 0 {
+		t.Fatalf("unchanged source planned updates=%+v err=%v", plan.request.DeviceUpdates, err)
+	}
+	compiler.Revision = 1
+	if _, err := runtime.Stacks.Build(t.Context(), StackBuildRequest{Config: config}); err != nil {
+		t.Fatal(err)
+	}
+	plan, err = runtime.Stacks.PrepareUp(t.Context(), StackUpRequest{Config: config})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.request.DeviceUpdates) != 1 {
+		t.Fatal("source change did not produce an update")
+	}
+	update := plan.request.DeviceUpdates[0]
+	if update.Expected.ImageDigest != original.ImageDigest || update.Desired.ImageDigest == original.ImageDigest || update.Desired.Build != source || plan.request.Machines["host"].Devices[0].Library != update.Desired.Library {
+		t.Fatal("update did not resolve the rebuilt package")
+	}
+	saved, err := runtime.Devices.Resolve(t.Context(), original.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.ImageDigest != original.ImageDigest || saved.Library != original.Library {
+		t.Fatal("build or prepare changed the live device")
+	}
+}
+
 func TestPackagedChipBindingsDoNotUsePCICapacity(t *testing.T) {
 	b, err := devicetest.Bundle("amd64")
 	if err != nil {
@@ -230,9 +276,9 @@ func TestPackagedChipBindingsDoNotUsePCICapacity(t *testing.T) {
 	if _, err := client.Push(t.Context(), ref, []deviceartifact.Bundle{b}, false); err != nil {
 		t.Fatal(err)
 	}
-	for _, scenario := range []struct{ port, arch string }{{"left", "amd64"}, {"right", "amd64"}, {"right", "arm64"}} {
+	for _, scenario := range []struct{ port, arch, address string }{{"left", "amd64", ""}, {"right", "amd64", ""}, {"right", "arm64", ""}, {"right", "amd64", "0000:03:00.0"}} {
 		port := scenario.port
-		t.Run(port+"/"+scenario.arch, func(t *testing.T) {
+		t.Run(port+"/"+scenario.arch+"/"+scenario.address, func(t *testing.T) {
 			runtime, err := NewRuntimeFactory(RuntimeDependencies{HostArchitecture: "amd64"})(t.Context(), Scope{StateDir: t.TempDir()})
 			if err != nil {
 				t.Fatal(err)
@@ -253,6 +299,11 @@ func TestPackagedChipBindingsDoNotUsePCICapacity(t *testing.T) {
 				config.Devices[id] = vmstack.DeviceConfig{Image: ref.Name()}
 				vm.Devices[id] = vmstack.VMDeviceConfig{Source: id, Port: port}
 			}
+			if scenario.address != "" {
+				attachment := vm.Devices["device0"]
+				attachment.PCIAddress = scenario.address
+				vm.Devices["device0"] = attachment
+			}
 			config.VMs["node"] = vm
 			if err := config.Validate(); err != nil {
 				t.Fatalf("capacity checked before resolving interfaces: %v", err)
@@ -260,6 +311,11 @@ func TestPackagedChipBindingsDoNotUsePCICapacity(t *testing.T) {
 			plan, err := runtime.Stacks.PrepareUp(t.Context(), StackUpRequest{Config: config})
 			if port == "left" {
 				want := "VM has too many native device attachments\n  VM: node\n  attachments: 14\n  maximum: 13\n  hint: split device attachments across VMs"
+				if err == nil || err.Error() != want {
+					t.Fatalf("error=%v; want %s", err, want)
+				}
+			} else if scenario.address != "" {
+				want := "power-only device port cannot have a PCI address\n  VM: node\n  attachment: device0\n  hint: omit pci_address from the power-only attachment"
 				if err == nil || err.Error() != want {
 					t.Fatalf("error=%v; want %s", err, want)
 				}

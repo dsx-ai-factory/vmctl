@@ -23,26 +23,38 @@ const MaxMessage = device.MaxMessageSize
 const QueueSize = 256
 
 type Link struct {
-	mu        sync.Mutex
-	connected bool
-	tx        chan []byte
-	rx        chan []byte
-	cancel    context.CancelFunc
-	done      chan error
-	listener  net.Listener
-	closeOnce sync.Once
-	closeErr  error
+	mu          sync.Mutex
+	connected   bool
+	tx          chan []byte
+	rx          chan []byte
+	cancel      context.CancelFunc
+	done        chan error
+	listener    net.Listener
+	closeOnce   sync.Once
+	closeErr    error
+	changes     *notifications
+	ownChanges  bool
+	sendBlocked bool
 }
 
 // Open starts the framework transport. A listening endpoint binds immediately;
 // a connecting endpoint can start before its peer. Authentication finishes before
 // Connected becomes true or any application message is delivered.
 func Open(c Config) (*Link, error) {
+	l, err := open(c, &notifications{})
+	if err != nil {
+		return nil, err
+	}
+	l.ownChanges = true
+	return l, nil
+}
+
+func open(c Config, changes *notifications) (*Link, error) {
 	tlsConfig, err := c.TLS()
 	if err != nil {
 		return nil, err
 	}
-	l := &Link{tx: make(chan []byte, QueueSize), rx: make(chan []byte, QueueSize), done: make(chan error, 1)}
+	l := &Link{tx: make(chan []byte, QueueSize), rx: make(chan []byte, QueueSize), done: make(chan error, 1), changes: changes}
 	if c.Server {
 		l.listener, err = net.Listen(c.Network, c.Address)
 		if err != nil {
@@ -70,6 +82,7 @@ func (l *Link) TrySend(data []byte) device.SendResult {
 	case l.tx <- append([]byte(nil), data...):
 		return device.SendQueued
 	default:
+		l.sendBlocked = true
 		return device.SendFull
 	}
 }
@@ -89,6 +102,9 @@ func (l *Link) Close() error {
 			l.closeErr = closeListener(l.listener)
 		}
 		l.closeErr = errors.Join(l.closeErr, <-l.done)
+		if l.ownChanges {
+			l.changes.close()
+		}
 	})
 	return l.closeErr
 }
@@ -181,8 +197,10 @@ func (l *Link) connect(ctx context.Context, c Config, tc *tls.Config) (returnErr
 			l.mu.Lock()
 			defer l.mu.Unlock()
 			l.connected = false
+			l.sendBlocked = false
 			drain(l.tx)
 			drain(l.rx)
+			l.changes.notify()
 		}
 	}()
 	var conn *tls.Conn
@@ -200,6 +218,7 @@ func (l *Link) connect(ctx context.Context, c Config, tc *tls.Config) (returnErr
 	l.mu.Lock()
 	l.connected = true
 	l.mu.Unlock()
+	l.changes.notify()
 	session, end := context.WithCancel(ctx)
 	endSession = end
 	readErr = make(chan error, 1)
@@ -212,6 +231,7 @@ func (l *Link) connect(ctx context.Context, c Config, tc *tls.Config) (returnErr
 			readErr = nil
 			return err
 		case data := <-l.tx:
+			l.sendCapacityRestored()
 			if err := conn.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
 				return transportIOError(ctx, "set device write deadline", err)
 			}
@@ -265,8 +285,18 @@ func (l *Link) read(ctx context.Context, conn net.Conn) error {
 		}
 		select {
 		case l.rx <- data:
+			l.changes.notify()
 		case <-ctx.Done():
 			return nil
 		}
+	}
+}
+
+func (l *Link) sendCapacityRestored() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.sendBlocked {
+		l.sendBlocked = false
+		l.changes.notify()
 	}
 }

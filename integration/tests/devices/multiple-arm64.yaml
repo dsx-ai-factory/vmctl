@@ -28,6 +28,7 @@ vms:
       second:
         source: second
         port: left
+        pci_address: "0000:03:00.0"
   multiple-first:
     image: library/ubuntu-26.04-arm64:latest
     firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd

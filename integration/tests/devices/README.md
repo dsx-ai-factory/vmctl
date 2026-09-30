@@ -5,8 +5,10 @@ SPDX-License-Identifier: Apache-2.0
 
 # Core device acceptance
 
-This case uses [`devices/simple`](../../../devices/simple) and a test-only
-three-port fixture wrapping the same doorbell model. It checks:
+This case uses [`devices/simple`](../../../devices/simple) and test-only
+fixtures wrapping a copy of the same doorbell model. The fixtures in
+[`testdata`](testdata) form one Go module, because devices do not import one
+another; `membership` and `regions` are its two device main packages. It checks:
 
 - Per-port PCI vendor/device/class/revision enumeration, BAR sizes and independent register access through all six BARs.
 - Guest BAR access, bidirectional broadcast interrupts, read-to-acknowledge and subsequent interrupts.
@@ -15,6 +17,8 @@ three-port fixture wrapping the same doorbell model. It checks:
 - Continued delivery between the two DPU attachments while the host VM is stopped, followed by host reconnection.
 - Two devices in one VM, each paired with a separate peer VM, with no notification or interrupt on the idle pair.
 - Continued delivery on one pair while the other peer VM is stopped, followed by reconnection.
+- Explicit guest PCI placement at `0000:03:00.0`, automatic placement at
+  `0000:01:00.0`, and stable addresses across stop/start.
 - Stop/start with stable device identities and renewed interrupt delivery.
 - Removal of private launch configuration after each device realizes.
 - Guest-memory DMA on the host and DPU clients, with bus-master permissions, fault handling and a non-DMA server attachment.
@@ -71,7 +75,7 @@ The multiple-device phase uses three 1-vCPU, 1024-MiB VMs concurrently. The
 single-device local and TCP phases run separately and continue to check existing
 stack behavior. AMD64 and ARM fixtures cover the same topology. The three-port
 phase runs two
-1-vCPU, 1024-MiB VMs after the independent-pairs phase. Its test-only manifest
+1-vCPU, 1024-MiB VMs after the independent-pairs phase. Its test-only fixture
 uses ABI 2 and declares `host`, `dpu`, and `server` ports with different
 vendor/device/class/revision tuples and one, two, and six BARs respectively.
 The probe checks each BAR's size and independent registers at offset 0x20 and

@@ -319,7 +319,7 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 			}
 		}
 		configuration.Peers = peers
-		request.Devices = append(request.Devices, toolqemu.NativeDevice{Daemon: daemon, Filesystem: attached.Descriptor.Filesystem, FilesystemDirectory: options.DeviceFilesystems[attached.DeviceID], Library: attached.Library, Interface: attached.Descriptor.Ports[attached.Port], Configuration: configuration})
+		request.Devices = append(request.Devices, toolqemu.NativeDevice{PCIAddress: attached.PCIAddress, Daemon: daemon, Filesystem: attached.Descriptor.Filesystem, FilesystemDirectory: options.DeviceFilesystems[attached.DeviceID], Library: attached.Library, Interface: attached.Descriptor.Ports[attached.Port], Configuration: configuration})
 	}
 	for _, attached := range machine.Volumes {
 		serial := domain.VolumeSerial(attached.VolumeID)

@@ -46,11 +46,31 @@ vm volume rm <volume>
 `-f` defaults to `vm.yaml`. Relative build directories resolve from the
 directory containing that file, independent of the caller's current directory.
 Each image build directory must contain `Image.pkr.hcl`. Native device build
-directories contain `device.json` and Go source; see [native devices](native-devices.md). Unknown fields, duplicate YAML
+directories contain the device's Go main package; see [native devices](native-devices.md). Unknown fields, duplicate YAML
 keys, aliases/anchors, invalid
 references, and dependency cycles are rejected before mutation. VM startup is
 topologically ordered by `depends_on`, with alphabetical ordering among ready
 peers.
+
+A native device attachment can request an exact guest PCI address:
+
+```yaml
+vms:
+  dpu:
+    image: library/ubuntu-26.04-amd64:latest
+    devices:
+      nic-client:
+        source: nic
+        port: client
+        pci_address: "0000:03:00.0"
+```
+
+Here `nic` names a top-level device declaration in a format 0.5 stack.
+Omit `pci_address` to retain automatic placement. Explicit addresses are reserved
+before automatic assignments, which advance through free buses in binding-name
+order. Supported endpoints are `0000:01:00.0` through `0000:0d:00.0`;
+see the [placement rules](stack-file-specification.md) for topology
+constraints. Changing placement requires teardown and recreation.
 
 `stack up` records the stack name, absolute manifest path, manifest content
 digest, and dependency order before it begins resource effects. Reapplying the

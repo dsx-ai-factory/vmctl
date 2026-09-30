@@ -18,6 +18,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/invocation"
+	"github.com/nvidia-dev/vmctl/internal/lifecycle"
 	"github.com/nvidia-dev/vmctl/internal/reconcile"
 	"github.com/nvidia-dev/vmctl/internal/state"
 	"github.com/nvidia-dev/vmctl/internal/vmd"
@@ -180,8 +181,12 @@ func TestPowerBrokerForceRestartDoesNotReconcileUnrelatedMachines(t *testing.T) 
 			return nil
 		},
 	})
-	executor := powerExecutor{factory: func(context.Context, Scope) (Runtime, error) {
-		return Runtime{Machines: service}, nil
+	executor := powerExecutor{factory: func(_ context.Context, scope Scope) (Runtime, error) {
+		current, err := state.New(scope.StateDir, scope.VMDConfig)
+		if err != nil {
+			return Runtime{}, err
+		}
+		return Runtime{Machines: service, machinePower: lifecycle.NewMachineService(current, nil, nil, nil, scope.VMDConfig), Close: current.Close}, nil
 	}}
 	var requested []string
 	reconcileRequested := make(chan struct{}, 1)
@@ -443,5 +448,60 @@ func TestDevicePowerExecutorUsesSharedLifecycleAndRechecksAuthority(t *testing.T
 	want := "device power operation could not be completed\n  system error: chip authority revoked"
 	if err.Error() != want {
 		t.Fatalf("error=%q; want %q", err, want)
+	}
+}
+
+type recordingMachinePower struct {
+	lifecycle.PowerControl
+	calls []string
+	cause error
+}
+
+func (p *recordingMachinePower) RequestPowerRestart(_ context.Context, target string, force bool, generation, operationID string) (domain.Machine, error) {
+	if target != "target" || !force || generation != "original" || operationID != "operation" {
+		return domain.Machine{}, errors.New("restart request lost its runtime or operation identity")
+	}
+	p.calls = append(p.calls, "reserve")
+	return domain.Machine{ID: target}, p.cause
+}
+
+func (p *recordingMachinePower) RecoverPowerRestart(_ context.Context, operation domain.PowerOperation) error {
+	if operation.ID != "operation" || operation.TargetMachineID != "target" {
+		return errors.New("recovery lost its operation identity")
+	}
+	p.calls = append(p.calls, "recover")
+	return p.cause
+}
+
+func (p *recordingMachinePower) FailPowerOperation(_ context.Context, failure lifecycle.PowerFailure) error {
+	if failure.Operation.ID != "operation" || failure.Code != "deadline" {
+		return errors.New("finalization lost its operation or failure")
+	}
+	p.calls = append(p.calls, "fail")
+	return p.cause
+}
+
+func TestPowerExecutorUsesScopedLifecycleForDurableIntent(t *testing.T) {
+	cause := &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "BMC restart intent was replaced by another operation"}
+	control := &recordingMachinePower{cause: cause}
+	closed := 0
+	executor := powerExecutor{factory: func(_ context.Context, scope Scope) (Runtime, error) {
+		if scope.StateDir != "/state" || !scope.DaemonRequest {
+			t.Fatalf("incorrect lifecycle scope: %#v", scope)
+		}
+		return Runtime{machinePower: control, Close: func() error { closed++; return nil }}, nil
+	}}
+	config := vmdconfig.Default()
+	operation := domain.PowerOperation{ID: "operation", TargetMachineID: "target"}
+	_, reserveErr := executor.RequestRestart(t.Context(), "/state", "target", true, "original", "operation", config)
+	recoverErr := executor.RecoverRestart(t.Context(), "/state", operation, config)
+	failErr := executor.FailOperation(t.Context(), "/state", lifecycle.PowerFailure{Operation: operation, Code: "deadline"}, config)
+	for _, err := range []error{reserveErr, recoverErr, failErr} {
+		if !errors.Is(err, cause) || err.Error() != cause.Error() {
+			t.Fatalf("lifecycle cause was lost: %v", err)
+		}
+	}
+	if closed != 3 || !reflect.DeepEqual(control.calls, []string{"reserve", "recover", "fail"}) {
+		t.Fatalf("calls = %v, runtimes closed = %d", control.calls, closed)
 	}
 }

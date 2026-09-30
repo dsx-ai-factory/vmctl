@@ -42,6 +42,9 @@ type Manifest struct {
 	Inputs           []Input    `json:"inputs"`
 	Arguments        []Argument `json:"arguments,omitempty"`
 	ParentOutputHash string     `json:"parentOutputHash,omitempty"`
+	// AdditionalHash identifies an input supplied by vmctl rather than the
+	// build directory. Image builds leave it empty, so their keys are unchanged.
+	AdditionalHash string `json:"additionalHash,omitempty"`
 }
 
 type Metadata struct {
@@ -64,6 +67,7 @@ type Request struct {
 	Sources          []Source
 	Arguments        map[string]string
 	ParentOutputHash string
+	AdditionalHash   string
 }
 
 func Calculate(ctx context.Context, request Request) (Metadata, error) {
@@ -91,7 +95,7 @@ func Calculate(ctx context.Context, request Request) (Metadata, error) {
 	sort.Slice(arguments, func(i, j int) bool { return arguments[i].Name < arguments[j].Name })
 	return New(Manifest{
 		Schema: Schema, Inputs: ordered, Arguments: arguments,
-		ParentOutputHash: request.ParentOutputHash,
+		ParentOutputHash: request.ParentOutputHash, AdditionalHash: request.AdditionalHash,
 	})
 }
 
@@ -146,6 +150,9 @@ func ValidateManifest(manifest Manifest) error {
 	}
 	if manifest.ParentOutputHash != "" && !validDigest(manifest.ParentOutputHash) {
 		return fmt.Errorf("image build parent output hash is invalid")
+	}
+	if manifest.AdditionalHash != "" && !validDigest(manifest.AdditionalHash) {
+		return fmt.Errorf("build additional input hash is invalid")
 	}
 	return nil
 }

@@ -56,11 +56,15 @@ when absent. No Go installation, compiler, or source checkout is needed to
 consume an image. Registry credentials are shared with `vm image login`.
 
 For local device development, replace `image` with `build: ./devices/simple`.
-`build` is relative to the stack file and names a Go main package containing
-`device.json`. The manifest declares ABI version 2, the model name, and a map of two or three
+`build` is relative to the stack file and names the device's Go main package,
+inside the device's own Go module.
+`vm stack build` and `vm stack up` build it into the local package cache on
+every run, exactly as [`vm devices build`](device-packages.md#build-a-package)
+does. An unchanged module reuses the cached package without compiling. The
+interface always comes from the device's setup callbacks. The
+interface declares ABI version 2, the model name, and a map of two or three
 port names to PCI interfaces or `{"chip": true}` power endpoints. Each PCI port specifies its own vendor/device IDs,
-class, revision, and ordered BAR sizes. The checked-in simple manifest is an
-example. Device declarations and their artifacts precede dependent VMs in
+class, revision, and ordered BAR sizes. Device declarations and their artifacts precede dependent VMs in
 the resource order; VM `depends_on` continues to order machines. Binding both
 ends of a device does not create a VM dependency cycle. Either VM can start
 first. Each device port may have only one machine owner.
@@ -70,7 +74,7 @@ missing declaration before binding machines. A declaration alone starts no
 process and opens no listener. `vm stack stop` stops the owning QEMUs and retains
 device identity. `vm stack down` destroys machines before removing device
 identity and private build artifacts, including when teardown uses the registered
-stack name. Shared image packages stay cached for reuse. Declarations without
+stack name. Built and pulled packages stay cached for reuse. Declarations without
 VMs are also discoverable and removable by stack name.
 
 Teardown records its selected resource IDs before removing children. While it
@@ -104,11 +108,18 @@ and VM disks survive. A reference change resolving to the same package does not
 restart guests. `stack build` caches and validates replacements without changing
 the package used by existing devices.
 
-After changing source, a binding, the device descriptor, or switching between
-`build` and `image`, run `vm stack down`, then build and apply the stack again.
+Build declarations follow the same rules. Every `vm stack build` and
+`vm stack up` hashes the device's module; an unchanged module selects the same
+cached package and leaves the device and its guests alone. When the output changes,
+`vm stack up` applies it exactly like a changed image reference, and
+`vm stack build` stages it without applying it. Changing the build directory,
+or switching between `build` and `image`, is also an update. Devices created by
+earlier vmctl versions keep their artifact until their build output changes.
+
+After changing a binding or the device descriptor, such as its ports or PCI
+interfaces, run `vm stack down`, then build and apply the stack again.
 To adopt a new release under an unchanged mutable tag, pull it, tear the stack
-down, and build or apply it again. Source builds remain immutable for the
-lifetime of a device. Old 0.1–0.4 files keep their existing behavior; using
+down, and build or apply it again. Old 0.1–0.4 files keep their existing behavior; using
 devices requires explicitly selecting 0.5.
 
 ## Device code and QEMU
@@ -155,7 +166,8 @@ attachment to the other two within one local catalog; port names have meaning
 only to the model. The pairing CLI remains a two-port workflow.
 
 A device's main package calls `native.RegisterSetup` during `init` and
-`native.WriteDescriptor` from `main` to generate metadata. The
+`native.WriteDescriptor` from `main`, which `vm devices build` runs to record
+the declared interface. The
 [native bootstrap](../pkg/device/native) owns all C/Go entrypoints, handles and
 shutdown. Device authors supply setup callbacks and handle registration errors.
 
@@ -180,7 +192,7 @@ type Memory interface {
 Call `setup.EnableDMA()` and acquire the memory capability with
 `setup.Host().Memory()`, handling its error before storing it in model state.
 Descriptor generation records `"dma": true` alongside `pci` and `bars` in that
-port's `device.json` entry. Omitting the declaration disables DMA. Package
+port's descriptor entry. Omitting the declaration disables DMA. Package
 architectures must agree on this setting.
 
 QEMU supplies a transfer callback and the originating PCI instance's context;
@@ -225,10 +237,17 @@ leaving up to five model BARs. BAR sizes must be powers of two from 4 KiB throug
 All BARs are non-prefetchable memory; I/O BARs and 64-bit BARs are not supported.
 Attachments use the existing `vms.<name>.devices` map and are placed in binding-name
 order. Each gets its own PCI root port, model instance and private launch
-configuration. Root ports use available PCI slots `0x12` through `0x1e`; directly
+configuration. With no `pci_address` overrides, root ports use available PCI slots `0x12` through `0x1e`; directly
 attached NICs and egress can reduce that capacity. Startup rejects attachments
 that do not fit. An unchanged configuration retains its placement across restart,
-with placement independent of each port's PCI identity and BAR layout.
+with placement independent of each port's PCI identity and BAR layout. Attachments
+may set `pci_address: "0000:03:00.0"` alongside `source` and `port` to select
+the guest-visible endpoint address. Supported endpoints range from
+`0000:01:00.0` through `0000:0d:00.0`. Explicit addresses are reserved first;
+automatic attachments then take incrementing free buses in binding-name order.
+Overrides use a dedicated layout that can change other automatic addresses;
+see the [stack specification](stack-file-specification.md) for conflicts and
+compatibility rules. Changing an override requires teardown and recreation.
 
 Migration and hotplug are disabled. There is no shared-memory or zero-copy assumption between endpoints. Each endpoint owns its
 local register state. Messages are ordered within a connection, but messages
@@ -253,8 +272,13 @@ prerequisites and installation behavior.
 
 ### Building a custom frontend for development
 
+Run `python3 internal/clients/qemu/native/test_build.py` to check release
+selection and frontend build wiring without compiling QEMU. After configuring
+the release tree, run `python3 internal/clients/qemu/native/check.py /path/to/qemu-10.2.4`
+to compile and run the native frontend regression tests.
+
 Use a disposable vmctl test host for this workflow. The frontend is pinned to
-QEMU 9.2.4. Install a C toolchain, Meson, Ninja, pkg-config, Python, GLib, Pixman,
+QEMU 10.2.4. Install a C toolchain, Meson, Ninja, pkg-config, Python, GLib, Pixman,
 zlib, libfdt and libslirp development packages there. The preparation script
 downloads the pinned release, verifies its checksum and compiles the frontend:
 

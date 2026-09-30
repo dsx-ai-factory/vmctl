@@ -4,17 +4,16 @@
 package device
 
 import (
-	"context"
 	"crypto/tls"
 	"encoding/json"
 	"net"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/deviceartifact/devicetest"
 	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
+	"github.com/nvidia-dev/vmctl/internal/devicepackage"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/state"
 	devapi "github.com/nvidia-dev/vmctl/pkg/device"
@@ -28,14 +27,10 @@ func testService(t *testing.T) (Service, domain.VirtualDevice) {
 			t.Error(err)
 		}
 	})
-	source := t.TempDir()
-	if err := os.WriteFile(filepath.Join(source, "device.json"), []byte(`{"abi":2,"name":"simple","ports":{"left":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":2176,"revision":255},"bars":[4096]},"right":{"pci":{"vendor_id":4660,"device_id":4592,"class_id":2176,"revision":255},"bars":[4096]}}}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	s := Service{Store: store, Build: func(_ context.Context, _ string, path string) error {
-		return os.WriteFile(path, []byte("test-artifact"), 0600)
-	}}
-	d, err := s.Ensure(t.Context(), "lab", "simple0", source)
+	sources := devicetest.Sources{}
+	s := Service{Store: store, Packages: &devicepackage.Service{Store: store, Platform: devicepackage.HostPlatform(), Compiler: sources}}
+	source, _ := sources.Add(t, devicetest.Simple())
+	d, err := s.PrepareBuild(t.Context(), "lab", "simple0", source)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,6 +154,19 @@ func TestWrongPeerRejectedBeforeDeviceReceivesData(t *testing.T) {
 	}
 	if left.Connected() || left.Pending() != 0 {
 		t.Fatal("unauthorized peer reached the device channel")
+	}
+	// Client-side rejection can precede the listener finishing its handshake.
+	// A valid exchange proves the listener recovered and completes rejection
+	// processing before cleanup cancels it.
+	right := openLink(t, policyFor(t, d, "right"))
+	waitFor(t, "authorized peer after rejection", func() bool { return left.Connected() && right.Connected() })
+	if right.TrySend([]byte("authorized")) != devapi.SendQueued {
+		t.Fatal("authorized send failed after rejection")
+	}
+	waitFor(t, "authorized payload after rejection", func() bool { return left.Pending() == 1 })
+	data, ok := left.TryReceive()
+	if !ok || string(data) != "authorized" {
+		t.Fatalf("incorrect authorized payload after rejection: %q", data)
 	}
 }
 

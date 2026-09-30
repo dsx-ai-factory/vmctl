@@ -21,7 +21,7 @@ type startCheckDisk struct {
 }
 
 func TestMachineStartCheckCoversEveryLaunch(t *testing.T) {
-	for _, operation := range []string{"create", "start", "restart", "recover restart"} {
+	for _, operation := range []string{"create", "start", "restart", "recover restart", "recover", "device"} {
 		t.Run(operation, func(t *testing.T) {
 			store := state.MustNew(t.TempDir())
 			t.Cleanup(func() {
@@ -31,14 +31,13 @@ func TestMachineStartCheckCoversEveryLaunch(t *testing.T) {
 			})
 			var events []string
 			disk := startCheckDisk{creationDisk: creationDisk{events: &events, path: "/unused/disk.qcow2"}}
-			service := NewMachineService(store, disk, orderedBackend{events: &events}, orderedNetwork{events: &events})
-			service.SetStartCheck(func(_ context.Context, m domain.Machine) error {
+			service := NewMachineServiceWithDependencies(MachineDependencies{Store: store, Disk: disk, Backend: orderedBackend{events: &events}, Network: orderedNetwork{events: &events}, BeforeStart: func(_ context.Context, m domain.Machine) error {
 				if m.Name != "node" {
 					t.Fatalf("checked wrong machine: %q", m.Name)
 				}
 				events = append(events, "check-version")
 				return nil
-			})
+			}})
 			machine := domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineStopped}
 			var started domain.Machine
 			var err error
@@ -60,7 +59,7 @@ func TestMachineStartCheckCoversEveryLaunch(t *testing.T) {
 				request.Machine.BackingImageHash = image.Hash
 				started, err = service.Create(t.Context(), request)
 			} else {
-				if operation != "start" {
+				if operation != "start" && operation != "device" {
 					machine.State = domain.MachineRunning
 					machine.Runtime = &domain.Runtime{Generation: "original", Phase: domain.RuntimeRunning, QMPPath: "/qmp"}
 				}
@@ -70,16 +69,25 @@ func TestMachineStartCheckCoversEveryLaunch(t *testing.T) {
 				switch operation {
 				case "start":
 					started, err = service.Start(t.Context(), machine.ID)
+				case "device":
+					started, err = service.EnsureDeviceOn(t.Context(), machine.ID, func(context.Context) error { return nil })
 				case "restart":
 					started, err = service.Restart(t.Context(), machine.ID, true)
-				case "recover restart":
+				case "recover restart", "recover":
 					if _, err := service.RequestRestart(t.Context(), machine.ID, true); err != nil {
 						t.Fatal(err)
 					}
 					if len(events) != 0 {
 						t.Fatal("request acceptance must not inspect or start QEMU")
 					}
-					started, err = service.ReconcileRestart(t.Context(), machine.ID)
+					if operation == "recover" {
+						err = service.Recover(t.Context(), machine.ID)
+						if err == nil {
+							started, err = store.Resolve(t.Context(), machine.ID)
+						}
+					} else {
+						started, err = service.ReconcileRestart(t.Context(), machine.ID)
+					}
 				}
 			}
 			if err != nil || started.State != domain.MachineRunning {
@@ -88,7 +96,7 @@ func TestMachineStartCheckCoversEveryLaunch(t *testing.T) {
 			want := []string{"check-version", "prepare-network", "start-runtime"}
 			if operation == "create" {
 				want = append([]string{"prepare-machine-disk"}, want...)
-			} else if operation != "start" {
+			} else if operation != "start" && operation != "device" {
 				want = append([]string{"kill-runtime", "release-network"}, want...)
 			}
 			if !reflect.DeepEqual(events, want) {
@@ -110,9 +118,8 @@ func TestMachineStartCheckFailurePreventsLaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 	var events []string
-	service := NewMachineService(store, nil, orderedBackend{events: &events}, orderedNetwork{events: &events})
 	cause := errors.New("version inspection failed")
-	service.SetStartCheck(func(context.Context, domain.Machine) error { return cause })
+	service := NewMachineServiceWithDependencies(MachineDependencies{Store: store, Backend: orderedBackend{events: &events}, Network: orderedNetwork{events: &events}, BeforeStart: func(context.Context, domain.Machine) error { return cause }})
 	if _, err := service.Start(t.Context(), machine.ID); !errors.Is(err, cause) {
 		t.Fatalf("start error = %v", err)
 	}

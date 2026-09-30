@@ -39,7 +39,7 @@ func TestFirmwarePinSurvivesReopenAndCanBeCleared(t *testing.T) {
 }
 func TestFirmwareMigrationPreservesExistingPath(t *testing.T) {
 	dir := t.TempDir()
-	db := openStoreAtMigrationVersion(t, dir, 44)
+	db := openStoreAtMigrationVersion(t, dir, 45)
 	if _, err := db.ExecContext(t.Context(), `INSERT INTO machines (`+machineColumns+`) VALUES (
  ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		"host", "host", "", nil, "", "", "x86_64", "", "", "", "", "", "", "/firmware/OVMF.fd", 2, 512, 0, 0, 0, 42, "vm", "stopped", "2026-09-21T00:00:00Z", "", "", 8); err != nil {
@@ -55,7 +55,7 @@ func TestFirmwareMigrationPreservesExistingPath(t *testing.T) {
 	if m.Firmware != "/firmware/OVMF.fd" || m.FirmwareImage != "" || m.FirmwareDigest != "" {
 		t.Fatalf("migration changed firmware: %+v", m)
 	}
-	if backups := migrationBackups(t, dir, 44, 45); len(backups) != 1 {
+	if backups := migrationBackups(t, dir, 45, 46); len(backups) != 1 {
 		t.Fatalf("backups=%v", backups)
 	}
 }

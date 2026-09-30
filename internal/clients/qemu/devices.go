@@ -23,6 +23,7 @@ import (
 )
 
 type NativeDevice struct {
+	PCIAddress          string
 	Daemon              *deviceipc.Configuration
 	Filesystem          bool
 	FilesystemDirectory string
@@ -49,13 +50,33 @@ func nativeDeviceArguments(request StartRequest, runtime Runtime, isa, machine s
 	if !((isa == "x86_64" && board == "q35") || (isa == "aarch64" && board == "virt")) {
 		return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "native PCI devices require x86_64 q35 or aarch64 virt guests"}
 	}
+	addresses := make([]string, len(request.Devices))
+	for i, d := range request.Devices {
+		addresses[i] = d.PCIAddress
+	}
+	buses, err := domain.NativePCIBuses(addresses)
+	if err != nil {
+		return nil, err
+	}
 	slots := nativeDeviceSlots(request, isa)
-	if len(request.Devices) > len(slots) {
+	if buses == nil && len(request.Devices) > len(slots) {
 		return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "native PCI device capacity is exhausted",
 			Fields: []diagnostic.Field{{Label: "requested attachments", Value: strconv.Itoa(len(request.Devices))}, {Label: "available slots", Value: strconv.Itoa(len(slots))}, {Label: "PCI slot range", Value: "0x12 through 0x1e"}},
 			Hint:   "reduce native device attachments or directly attached NICs"}
 	}
 	var args []string
+	if buses != nil {
+		if err := validateExplicitNativeSlots(request, isa); err != nil {
+			return nil, err
+		}
+		// Reserve every downstream bus, including gaps. Firmware enumerates
+		// these root ports before NIC ports in ascending PCI function order.
+		// Keep the default bus reservation: an explicit zero makes SeaBIOS
+		// emit invalid subordinate bus numbers, which Linux then renumbers.
+		for bus := 1; bus <= domain.MaximumNativeDeviceAttachments; bus++ {
+			args = append(args, "-device", fmt.Sprintf("pcie-root-port,id=vm-native-bus-%d,chassis=%d,slot=%d,bus=pcie.0,addr=0x%x.%d,multifunction=on", bus, 32+bus, 17+bus, 0x10+(bus-1)/8, (bus-1)%8))
+		}
+	}
 	for i, d := range request.Devices {
 		if !filepath.IsAbs(d.Library) {
 			return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "native PCI device configuration is invalid"}
@@ -70,13 +91,20 @@ func nativeDeviceArguments(request StartRequest, runtime Runtime, isa, machine s
 		if i != 0 {
 			suffix = "-" + strconv.Itoa(i)
 		}
+		port := "vm-native-port" + suffix
+		if buses != nil {
+			port = fmt.Sprintf("vm-native-bus-%d", buses[i])
+		}
 		pci := d.Interface.PCI
-		frontend := fmt.Sprintf("vmctl-pci,id=vm-native-device%s,bus=vm-native-port%s,addr=0,library=%s,config=%s,vendor-id=%d,device-id=%d,class-id=%d,revision=%d", suffix, suffix, escape(d.Library), escape(config), pci.VendorID, pci.DeviceID, pci.ClassID, pci.Revision)
+		frontend := fmt.Sprintf("vmctl-pci,id=vm-native-device%s,bus=%s,addr=0,library=%s,config=%s,vendor-id=%d,device-id=%d,class-id=%d,revision=%d", suffix, port, escape(d.Library), escape(config), pci.VendorID, pci.DeviceID, pci.ClassID, pci.Revision)
 		for bar, size := range d.Interface.BARs {
 			frontend += fmt.Sprintf(",bar%d-size=%d", bar, size)
 		}
 		if d.Interface.NoINTx {
 			frontend += ",no-intx=on"
+		}
+		if d.Interface.Events {
+			frontend += ",events=on"
 		}
 		if d.Interface.MSIXVectors != 0 {
 			frontend += fmt.Sprintf(",msix-vectors=%d", d.Interface.MSIXVectors)
@@ -99,7 +127,10 @@ func nativeDeviceArguments(request StartRequest, runtime Runtime, isa, machine s
 		if d.Interface.DMA {
 			frontend += ",dma=on"
 		}
-		args = append(args, "-device", fmt.Sprintf("pcie-root-port,id=vm-native-port%s,chassis=%d,slot=%d,bus=pcie.0,addr=0x%x", suffix, 33+i, 18+i, slots[i]), "-device", frontend)
+		if buses == nil {
+			args = append(args, "-device", fmt.Sprintf("pcie-root-port,id=vm-native-port%s,chassis=%d,slot=%d,bus=pcie.0,addr=0x%x", suffix, 33+i, 18+i, slots[i]))
+		}
+		args = append(args, "-device", frontend)
 	}
 	return args, nil
 }

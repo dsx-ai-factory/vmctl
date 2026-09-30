@@ -6,8 +6,9 @@ SPDX-License-Identifier: Apache-2.0
 # Device setup and attachment
 
 A native device declares each port's PCI interface with `native.RegisterSetup`.
-The same declarations generate `device.json` during the producer build and
-create a fresh model for each runtime attachment. `Attach()` validates and
+The same declarations produce the package's interface descriptor when
+`vm devices build` runs the device's `main`, and create a fresh model for each
+runtime attachment. `Attach()` validates and
 freezes the layout, then returns control to the frontend. `RegisterSetup` is the
 only registration entry point; device code supplies callbacks through `Setup`.
 
@@ -56,6 +57,7 @@ func main() {
 | `NoInterrupts()` | Declare a PCI function with neither INTx nor MSI-X. |
 | `EnableDMA()` | Opt this port into `Host().Memory()` guest-memory access. |
 | `UseFilesystem()` | Set the device-level `filesystem: true` manifest declaration. |
+| `OnEvent(handler)` | Declare event-driven execution and obtain a worker-safe notifier. |
 | `OnReset(reset)` | Register the required reset callback. |
 | `OnAttach(start)` | Start runtime work after descriptor validation; skipped during metadata generation. |
 | `OnClose(close)` | Release resources and stop/join workers, including after initialization failure. |
@@ -73,8 +75,8 @@ without `Attach` are errors. Native C ABI remains version 2.
 
 ## Runtime capabilities and workers
 
-`Host()` supplies DMA, `Peers()` supplies authorized messaging, and `VMD()`
-supplies logical-device services. Acquire DMA after `EnableDMA`; transfers are
+`Host()` supplies DMA and event notifications, `Peers()` supplies authorized
+messaging, and `VMD()` supplies logical-device services. Acquire DMA after `EnableDMA`; transfers are
 allowed only inside a live frontend callback. Metadata generation provides an
 inert DMA capability, empty peers, and no filesystem.
 
@@ -104,20 +106,89 @@ failure that has already been logged.
 report its cause separately while leaving readiness false. Error reporting
 does not itself reset the device, remove its PCI function, or stop the VM.
 
-## Producer workflow
+## Event-driven execution
 
-The [simple device](../devices/simple/main.go) demonstrates the API. Generate
-metadata and compile the library from the same checkout and SDK:
+`OnEvent(handler)` declares `"events": true` in the generated port descriptor
+and returns a `device.Notifier`. The handler runs on the owning frontend thread,
+where it may use that PCI function's DMA capability and update interrupt state.
+Workers call `Notify()` after publishing work into a synchronized queue. Notify
+only schedules a deferred callback; it never runs device logic, transfers guest
+memory, or injects interrupts on the worker's thread.
 
-```sh
-go run ./devices/simple > /tmp/simple-device.json
-mv /tmp/simple-device.json devices/simple/device.json
+Notifications coalesce. Treat them as a request to inspect current state, rather
+than one callback per message. Drain a bounded batch and notify again if work
+remains. A notification arriving during the handler schedules another callback.
+Event-enabled ports have no periodic interrupt timer. Guest BAR accesses still
+run their normal handlers and update interrupts immediately.
+
+```go
+var notify device.Notifier
+var err error
+notify, err = s.OnEvent(func() error {
+    for range 64 { // Choose a budget appropriate to the device.
+        message, ok := s.Peers().TryReceive()
+        if !ok {
+            return nil
+        }
+        if err := process(message); err != nil {
+            return err
+        }
+    }
+    notify.Notify() // A bounded continuation checks for remaining work.
+    return nil
+})
+if err != nil {
+    return err
+}
 ```
 
-The executable writes metadata; its shared-library build runs `init` and serves
-attachments. Consumers of OCI packages need no compiler. Release versions,
-platform support, libc requirements, and tested QEMU versions remain explicit
-[package metadata](device-packages.md).
+Peer arrivals, connection changes, and restored send capacity after `SendFull`
+automatically notify event-enabled attachments. An initial notification reconciles
+state already present at attachment. When a worker owns peer messages, it can
+assert `device.ObservablePeers` and call `Subscribe()` instead of sleeping and
+retrying. Each subscription has its own coalesced `Changes()` channel and must be
+closed by its owner. Subscriptions carry hints, not copies of messages: PFs, VFs,
+and workers must still coordinate who calls `TryReceive`. Runtime peer objects
+implement this optional interface; metadata peers have no live notifications.
+
+Register cleanup before starting workers in `OnAttach`, then stop and join them
+in `OnClose`. Metadata generation never starts workers or invokes the handler.
+Close revokes the notifier before model cleanup, and retained notifiers become
+inert. Reset discards stale hints and requests fresh reconciliation after the
+model's reset callback. A handler error is rendered once and permanently stops
+event dispatch for that attachment; reset does not reactivate it. Recreate the
+attachment after correcting the failure.
+
+Each VF receives its own notifier and memory capability. Closing one VF does
+not revoke its PF or siblings. Native setup enforces the same event declaration
+for PF and VF geometry and binds each handler and notifier to its attachment.
+
+This is an optional native ABI 2 extension: `VMDeviceOpenEvents`,
+`VMDeviceHandleEvents`, and, for SR-IOV, `VMDeviceOpenVFEvents`. The frontend must
+supply a thread-safe scheduling callback, dispatch on the owning frontend thread,
+and close the model before destroying that callback's context. Event-enabled
+packages require the updated frontend and SDK. Stack YAML is unchanged, and
+existing devices retain their current execution model until they opt in.
+
+## Build workflow
+
+The [simple device](../devices/simple/main.go) demonstrates the API. Build its
+package into the local package cache:
+
+```sh
+vm devices build ./devices/simple --tag localhost/simple:dev
+```
+
+The build runs the package's `main`, whose `native.WriteDescriptor` call writes
+the interface declared by setup, then compiles the shared library, which runs
+`init` and serves attachments. The interface is recorded only in the package;
+nothing is generated into the source tree. vmctl passes it to QEMU before the
+library is loaded, and the runtime rejects a library whose setup declares
+anything else. Stack `build` declarations use the same builder. The device is
+its own Go module that imports only the SDK packages, `pkg/device` and
+`pkg/device/native`, never another device; `vm` compiles it against the SDK
+embedded in the `vm` binary. Consumers of OCI packages need no compiler. See [device packages](device-packages.md) for
+the recorded package metadata.
 
 ## Migrating from direct factories
 
@@ -132,8 +203,8 @@ registration with `native.RegisterSetup(name, ports, setup)`. In the setup callb
 - Register reset and cleanup through `OnReset` and `OnClose`. Start workers in
   `OnAttach`; cleanup must also handle metadata generation and failed setup,
   where workers may never have started.
-- Use `WriteDescriptor` from the executable's `main` and regenerate `device.json`
-  before rebuilding the shared library. Keep hardware declarations independent
+- Call `WriteDescriptor` from the executable's `main`; `vm devices build` and
+  stack `build` declarations run it. Keep hardware declarations independent
   of runtime state so generation and attachment produce the same layout.
 
 This is a Go source compatibility break. The native C ABI remains version 2;
@@ -149,11 +220,12 @@ Legacy ABI 1 remains unsupported.
 
 `setup.MSIX(vectorCount, pending)` selects 1–64 MSI-X vectors instead of INTx.
 `pending` returns a bit mask and consumes those notifications. It runs after
-BAR accesses and once per millisecond of guest virtual time while MSI-X is
-enabled. It must do bounded work and may use `Host().Memory()` when DMA is
-declared. The frontend owns masking, the pending-bit array, and delivery.
+BAR accesses and after event dispatch while MSI-X is enabled. Setups without
+`OnEvent` also sample it once per millisecond of guest virtual time. It must do
+bounded work and may use `Host().Memory()` when DMA is declared. The frontend owns masking, the pending-bit array, and delivery.
 Notifications for masked vectors are retained until the guest unmasks them;
-while MSI-X is disabled the model keeps its notifications until the next poll.
+while MSI-X is disabled the model keeps its notifications. Event-driven ports
+check them when the guest enables MSI-X, without requiring another device event.
 
 MSI-X reserves BAR5, so model BARs must fit BAR0 through BAR4. Declaring INTx
 and MSI-X together is an error. The existing INTx default is unchanged for
@@ -168,7 +240,7 @@ rebuilt with this SDK. Reset clears the frontend table and pending bits; model
 reset handlers must also clear their pending notifications.
 
 Frontend contributors can run `python3 internal/clients/qemu/native/check.py
-/path/to/qemu-9.2.4` after the native build script configures that release tree.
+/path/to/qemu-10.2.4` after the native build script configures that release tree.
 These C tests execute the frontend functions with stubbed QEMU services, without
 launching a VM. They cover interrupt selection, notification bounds, disabled
 MSI-X, reset, and restoration of the DMA callback owner. They do not replace
@@ -195,8 +267,8 @@ Generated port metadata contains `"pci_vendor_bytes": size`. The optional
 frontend loads them only when this capability is declared. Rebuild packages
 and frontends using this feature with the current SDK.
 
-After configuring QEMU 9.2.4 with the native build script, run
-`python3 internal/clients/qemu/native/check.py /path/to/qemu-9.2.4` for frontend
+After configuring QEMU 10.2.4 with the native build script, run
+`python3 internal/clients/qemu/native/check.py /path/to/qemu-10.2.4` for frontend
 unit tests. They execute the actual config-space callbacks with stubbed QEMU
 services, covering header preservation, partial header writes, bounds, close,
 and restoration of the DMA callback owner. Live PCI enumeration is a separate

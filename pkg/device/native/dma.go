@@ -35,7 +35,10 @@ type dmaAccess struct {
 	closed  atomic.Bool
 }
 
-type attachmentHost struct{ memory *dmaAccess }
+type attachmentHost struct {
+	memory   *dmaAccess
+	notifier device.Notifier
+}
 
 func (h *attachmentHost) Memory() (device.Memory, error) {
 	if h.memory.closed.Load() {
@@ -44,7 +47,7 @@ func (h *attachmentHost) Memory() (device.Memory, error) {
 	if h.memory.backend == nil {
 		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable,
 			Summary: "native device cannot access guest memory", Cause: ErrDMADisabled,
-			Hint: "declare DMA for this port in device.json and use a frontend with DMA support"}
+			Hint: "call EnableDMA in this port's setup and use a frontend with DMA support"}
 	}
 	return h.memory, nil
 }

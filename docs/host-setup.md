@@ -103,8 +103,10 @@ vm setup
 ```
 
 The first command only prints the plan. Applying it installs the compiler and
-QEMU build dependencies, downloads and checksum-verifies the pinned QEMU 9.2.4
+QEMU build dependencies, downloads and checksum-verifies the pinned QEMU 10.2.4
 release, and builds the `vmctl-pci` frontend for x86_64 and aarch64 guests.
+This release includes ARM nested KVM support for the `virt` machine with
+`virtualization=on`; the ARM host kernel must also support nested KVM.
 The frontend and build recipes are embedded in `vm`; no checkout is required.
 The first installation needs network access, build disk space, and time to compile
 QEMU. `--skip-deps` skips APT installation but still prepares native QEMU, so
@@ -124,6 +126,32 @@ When no managed installation exists, native-device launches retain the existing
 custom-QEMU-on-PATH workflow. A broken managed installation is an error rather
 than a fallback to another emulator.
 
+## Native device build tools
+
+Hosts that compile native devices, with `vm devices build` or a stack `build`
+declaration, need Go and a C compiler. Hosts that only run published device
+packages need neither. Opt in when reviewing or applying host setup:
+
+```sh
+vm host setup --device-builds
+sudo vm host setup --apply --device-builds
+```
+
+Applying it installs `build-essential` for the C compiler and a managed Go
+toolchain. Setup downloads the official release of the Go version `vm` was
+built with, verifies its pinned size and SHA-256, unpacks only its regular
+files and directories, confirms the toolchain reports that version, and
+atomically activates it through `/usr/local/lib/vm/go/current`. Reapplying
+reuses a verified installation; a failed installation leaves the active one
+unchanged. `--skip-deps` skips `build-essential` but still installs Go. Combine
+the flag with `--native-devices` to set up both at once.
+
+Device builds use the managed toolchain with `GOTOOLCHAIN=local`, so they never
+download another toolchain. Without it they use `go` from the daemon's PATH,
+which must satisfy the embedded device SDK. `vm doctor` reports optional `cc`
+and `go` checks, including the Go version device builds expect and the version
+the selected `go` reports.
+
 ## Owned host artifacts
 
 Depending on mode, setup owns these administrator-visible paths:
@@ -131,6 +159,7 @@ Depending on mode, setup owns these administrator-visible paths:
 ```text
 /usr/local/bin/vm
 /usr/local/lib/vm/qemu/
+/usr/local/lib/vm/go/
 /etc/apparmor.d/usr.local.bin.vm
 /etc/apparmor.d/vm-dev
 /etc/udev/rules.d/70-vm-uaccess-<uid>.rules

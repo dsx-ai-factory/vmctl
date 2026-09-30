@@ -68,7 +68,7 @@ func TestDeviceStackTeardownRecoversAfterEveryAction(t *testing.T) {
 						return err
 					},
 					BeforeRecover: func(t *testing.T, f *deviceTeardownFixture) {
-						if _, err := os.Stat(f.device.Library); err == nil {
+						if _, err := os.Stat(f.artifacts(f.device)); err == nil {
 							if _, err := f.devices.Resolve(t.Context(), f.device.ID); err != nil {
 								t.Fatalf("artifact lost its owner: %v", err)
 							}
@@ -121,7 +121,7 @@ func TestDeviceStackTeardownRecoversAfterEveryAction(t *testing.T) {
 						if _, err := f.devices.Resolve(t.Context(), f.device.ID); !errors.Is(err, identifier.ErrNotFound) {
 							t.Fatalf("device remains: %v", err)
 						}
-						if _, err := os.Stat(f.device.Library); !errors.Is(err, os.ErrNotExist) {
+						if _, err := os.Stat(f.artifacts(f.device)); !errors.Is(err, os.ErrNotExist) {
 							t.Fatalf("artifact remains: %v", err)
 						}
 					},

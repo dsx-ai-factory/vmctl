@@ -176,3 +176,16 @@ func TestNativeSRIOVArguments(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeEventsRequirePortOptIn(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		p := device.PCIInterface{PCI: device.PCIIdentity{VendorID: 1, DeviceID: 2}, BARs: []uint64{4096}, Events: enabled}
+		args, err := nativeDeviceArguments(StartRequest{Devices: []NativeDevice{{Library: "/devices/model.so", Interface: p}}}, Runtime{PIDFile: "/run/vm/qemu.pid"}, "aarch64", "virt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(strings.Join(args, " "), ",events=on") != enabled {
+			t.Fatalf("event opt-in lost: %v", args)
+		}
+	}
+}

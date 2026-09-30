@@ -4,9 +4,6 @@
 package domain
 
 import (
-	"maps"
-	"slices"
-
 	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
 	"github.com/nvidia-dev/vmctl/pkg/device"
 )
@@ -15,15 +12,8 @@ import (
 // window, slots 0x12 through 0x1e. Direct NICs can reduce the available capacity.
 const MaximumNativeDeviceAttachments = 13
 
-type DeviceDescriptor struct {
-	Filesystem bool                           `json:"filesystem,omitempty"`
-	ABI        int                            `json:"abi"`
-	Name       string                         `json:"name"`
-	Ports      map[string]device.PCIInterface `json:"ports"`
-}
-
-// PortNames returns a stable order for provisioning and diagnostics.
-func (d DeviceDescriptor) PortNames() []string { return slices.Sorted(maps.Keys(d.Ports)) }
+// DeviceDescriptor is the SDK's device interface declaration.
+type DeviceDescriptor = device.Descriptor
 
 type VirtualDevice struct {
 	LifecycleEpoch string           `json:"-"`
@@ -55,6 +45,7 @@ type DevicePort struct {
 }
 
 type DeviceAttachment struct {
+	PCIAddress string                 `json:"pci_address,omitempty"`
 	Lifecycle  []string               `json:"lifecycle,omitempty"`
 	Name       string                 `json:"name"`
 	DeviceID   string                 `json:"device_id"`
