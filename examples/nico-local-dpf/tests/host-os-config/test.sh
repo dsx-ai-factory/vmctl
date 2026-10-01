@@ -137,7 +137,7 @@ EOF
   "GET "*'/ipblock?'*)
     if [ -f "$REST_STATE_DIR/ipblock" ]; then
       jq -nc --arg block "$block_id" --arg site "$site_id" \
-        '[{id:$block,name:"nico-local-site-network",tenantId:null,siteId:$site,prefix:"10.123.0.0",prefixLength:24}]'
+        '[{id:$block,name:"nico-local-site-network",tenantId:null,siteId:$site,prefix:"10.123.0.0",prefixLength:29}]'
     else
       printf '[]\n'
     fi
@@ -146,14 +146,14 @@ EOF
     printf '%s\n' "POST ipblock" >>"$REST_STATE_DIR/mutations"
     jq -e --arg site "$site_id" '
       .name == "nico-local-site-network" and .siteId == $site and
-      .prefix == "10.123.0.0" and .prefixLength == 24 and
+      .prefix == "10.123.0.0" and .prefixLength == 29 and
       .routingType == "DatacenterOnly" and .protocolVersion == "IPv4"
     ' <<EOF >/dev/null
 $body
 EOF
     : >"$REST_STATE_DIR/ipblock"
     jq -nc --arg block "$block_id" --arg site "$site_id" \
-      '{id:$block,name:"nico-local-site-network",tenantId:null,siteId:$site,prefix:"10.123.0.0",prefixLength:24}'
+      '{id:$block,name:"nico-local-site-network",tenantId:null,siteId:$site,prefix:"10.123.0.0",prefixLength:29}'
     ;;
   "GET "*'/allocation?'*)
     if [ -f "$REST_STATE_DIR/allocation" ]; then

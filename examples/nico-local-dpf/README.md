@@ -181,6 +181,24 @@ NICo assigns tenant networks and VTEPs; the ToR does not terminate tenant VNIs.
 Its fabric-port network configuration precedes the generic runtime DHCP rule,
 and the ToR parent preserves FRR's routes and next hops when networkd restarts.
 
+The NICo site fabric pool is `10.123.0.0/24`. The lab reserves only
+`10.123.0.0/29` as its provider block and allocates that entire `/29` to its
+tenant, leaving the rest of the pool available for separate provider blocks.
+Both image-time host OS configuration and launch-time tenant configuration
+default to this smaller block. Set `NICO_LOCAL_SITE_IP_PREFIX_LENGTH` in both
+workflows to override the provider block size.
+
+Existing images and running labs with a `/24` provider block are not migrated
+automatically. Rebuild and recreate the lab to apply the smaller default.
+For continued use of an existing `/24` block, explicitly set
+`NICO_LOCAL_SITE_IP_PREFIX_LENGTH=24` when configuring the tenant; that preserves
+the old reservation and does not free space.
+
+LaunchLayer still needs a non-overlapping provider block that it can reserve
+whole, with `nico_site_prefix` set explicitly to that prefix. Reducing the lab
+reservation does not make the full `10.123.0.0/24` available to LaunchLayer,
+and this example still configures only one site fabric prefix.
+
 Modeled uplink CNI MTU is requested MTU + 50 for IPv4 VXLAN; tenant MTU is
 unchanged. HBN uplink and host PF/VF representors use hardware MTU 9216,
 including when CNI initially requests 1500 and HBN later raises its endpoint.

@@ -18,7 +18,7 @@ site_wait=${NICO_LOCAL_SITE_WAIT_SECONDS:-300}
 }
 site_ip_block_name=${NICO_LOCAL_SITE_IP_BLOCK_NAME:-nico-local-site-network}
 site_ip_prefix=${NICO_LOCAL_SITE_IP_PREFIX:-10.123.0.0}
-site_ip_prefix_length=${NICO_LOCAL_SITE_IP_PREFIX_LENGTH:-24}
+site_ip_prefix_length=${NICO_LOCAL_SITE_IP_PREFIX_LENGTH:-29}
 tenant_prefix_length=${NICO_LOCAL_VPC_PREFIX_LENGTH:-29}
 allocation_name=${NICO_LOCAL_ALLOCATION_NAME:-nico-local-network-allocation}
 
