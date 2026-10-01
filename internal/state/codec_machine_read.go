@@ -78,6 +78,11 @@ func scanMachine(row scanner) (domain.Machine, error) {
 }
 
 func hydrateMachine(ctx context.Context, r sqlRunner, machine *domain.Machine) error {
+	err := r.QueryRowContext(ctx, "SELECT image,digest FROM machine_firmware WHERE machine_id = ?", machine.ID).Scan(&machine.FirmwareImage, &machine.FirmwareDigest)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("load machine firmware pin: %w", err)
+	}
+
 	if err := hydrateMachineDevices(ctx, r, machine); err != nil {
 		return err
 	}

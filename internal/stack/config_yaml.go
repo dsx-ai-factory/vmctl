@@ -23,6 +23,7 @@ func (vm *VMConfig) UnmarshalYAML(node *yaml.Node) error {
 	type wire struct {
 		plainVMConfig `yaml:",inline"`
 		Image         yaml.Node `yaml:"image"`
+		Firmware      yaml.Node `yaml:"firmware"`
 	}
 	data, err := yaml.Marshal(node)
 	if err != nil {
@@ -66,6 +67,21 @@ func (vm *VMConfig) UnmarshalYAML(node *yaml.Node) error {
 	default:
 		return fmt.Errorf("line %d: field %q must be a string or build mapping", decoded.Image.Line, "image")
 	}
+	switch decoded.Firmware.Kind {
+	case 0:
+	case yaml.ScalarNode:
+		if decoded.Firmware.Tag != "!!str" {
+			return fmt.Errorf("line %d: firmware must be a path or image mapping", decoded.Firmware.Line)
+		}
+		result.Firmware = decoded.Firmware.Value
+	case yaml.MappingNode:
+		if len(decoded.Firmware.Content) != 2 || decoded.Firmware.Content[0].Value != "image" || decoded.Firmware.Content[1].Tag != "!!str" || strings.TrimSpace(decoded.Firmware.Content[1].Value) == "" {
+			return fmt.Errorf("line %d: firmware mapping requires exactly one nonempty image string", decoded.Firmware.Line)
+		}
+		result.FirmwareImage = &FirmwareImageConfig{Image: decoded.Firmware.Content[1].Value}
+	default:
+		return fmt.Errorf("line %d: firmware must be a path or image mapping", decoded.Firmware.Line)
+	}
 	*vm = result
 	return nil
 }
@@ -89,12 +105,17 @@ func (vm VMConfig) MarshalYAML() (any, error) {
 	type wire struct {
 		plainVMConfig `yaml:",inline"`
 		Image         any `yaml:"image,omitempty"`
+		Firmware      any `yaml:"firmware,omitempty"`
 	}
 	image := any(vm.Image)
 	if vm.imageObject || vm.ImageBuild != nil {
 		image = vmImageObject{Tag: vm.Image, Build: vm.ImageBuild}
 	}
-	return wire{plainVMConfig: plainVMConfig(vm), Image: image}, nil
+	firmware := any(vm.Firmware)
+	if vm.FirmwareImage != nil {
+		firmware = vm.FirmwareImage
+	}
+	return wire{plainVMConfig: plainVMConfig(vm), Image: image, Firmware: firmware}, nil
 }
 
 func (v *EnvValue) UnmarshalYAML(node *yaml.Node) error {

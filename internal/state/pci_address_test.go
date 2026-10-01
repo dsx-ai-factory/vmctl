@@ -4,8 +4,9 @@
 package state
 
 import (
-	"github.com/nvidia-dev/vmctl/internal/domain"
 	"testing"
+
+	"github.com/nvidia-dev/vmctl/internal/domain"
 )
 
 func TestDevicePCIAddressSurvivesReload(t *testing.T) {
@@ -46,7 +47,10 @@ func TestDevicePCIAddressSurvivesReload(t *testing.T) {
 func TestPCIAddressMigrationPreservesAutomaticBindings(t *testing.T) {
 	dir := t.TempDir()
 	db := openStoreAtMigrationVersion(t, dir, 44)
-	if err := insertMachine(t.Context(), db, domain.Machine{ID: "machine", Name: "machine", Stack: "lab", State: domain.MachineStopped}); err != nil {
+	// Populate the old schema directly; today's writer requires later tables.
+	if _, err := db.ExecContext(t.Context(), `INSERT INTO machines
+(id,name,image,disk_path,arch,machine_type,cpu_model,nic_model,firmware,cpus,memory_mib,allow_egress,boot_once_network,vsock_cid,ssh_user,state,created_at,stack)
+VALUES ('machine','machine','','','x86_64','','','','',1,512,0,0,0,'vm','stopped','2026-09-21T00:00:00Z','lab')`); err != nil {
 		t.Fatal(err)
 	}
 	for _, statement := range []string{

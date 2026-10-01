@@ -107,6 +107,8 @@ type ResolvedMachineSpec struct {
 	MaxNICSlots        int
 	NICModel           string
 	Firmware           string
+	FirmwareImage      string
+	FirmwareDigest     string
 
 	NICs         []domain.MachineNIC
 	AllowEgress  bool

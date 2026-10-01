@@ -389,10 +389,11 @@ Each `vms` key is the stack-local VM name.
 | `image` | string or 0.2/0.3/0.4/0.5 build mapping | yes | none | Existing image catalog tag, or inline image build. |
 | `arch` | string | no | `host` | Guest ISA selection. |
 | `accelerator` | string | no | `auto` | QEMU accelerator policy: `auto`, `kvm`, or `tcg`. |
+| `machine_type` | string | no | architecture-specific runtime default | QEMU machine selection and properties; changes preserve the VM and use the restart confirmation flow. |
 | `cpu_model` | string | no | image or runtime default | Final QEMU CPU model expression override, such as `max` or `max,+feature`. |
 | `smbios` | mapping | no | empty platform identity | SMBIOS system and baseboard identity override. |
 | `nic_model` | string | no | runtime platform default | QEMU NIC model and optional device properties. |
-| `firmware` | string path | no | runtime platform default | QEMU firmware file. |
+| `firmware` | string path or mapping (0.5) | no | runtime platform default | QEMU boot firmware file or OCI package. |
 | `cpus` | integer | no | image or runtime defaults | Restart-mutable positive virtual CPU override; zero means unset. |
 | `memory_mib` | integer | no | image or runtime defaults | Restart-mutable positive memory override in MiB; zero means unset. |
 | `max_nic_slots` | integer | no | `8` | Managed NIC capacity, from 1 through 16 and not less than the declared NIC count. |
@@ -413,6 +414,13 @@ Each `vms` key is the stack-local VM name.
 paths become absolute during normalization. `cpu_model` is passed to QEMU as
 one `-cpu` expression and has higher precedence than both the inherited image
 default and vm's platform default.
+
+In format `0.5`, `vms.<name>.firmware` may instead be a mapping with exactly
+one required string field, `image`, containing an OCI tag or digest reference.
+Packages are selected for the guest architecture and pinned by digest when the
+VM is created. Changing the reference requires VM recreation. See
+[firmware packages](firmware-packages.md) for the package format and commands.
+Older formats accept only the existing path string.
 
 `accelerator` is available in every accepted stack format without a format
 version bump. Omitting it is equivalent to `auto`, which prefers KVM for a

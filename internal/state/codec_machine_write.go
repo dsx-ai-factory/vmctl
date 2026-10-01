@@ -63,6 +63,15 @@ WHERE id = ?`,
 }
 
 func syncMachineChildren(ctx context.Context, r sqlRunner, machine domain.Machine) error {
+	if _, err := r.ExecContext(ctx, "DELETE FROM machine_firmware WHERE machine_id = ?", machine.ID); err != nil {
+		return fmt.Errorf("remove machine firmware pin: %w", err)
+	}
+	if machine.FirmwareImage != "" {
+		if _, err := r.ExecContext(ctx, "INSERT INTO machine_firmware (machine_id,image,digest) VALUES (?,?,?)", machine.ID, machine.FirmwareImage, machine.FirmwareDigest); err != nil {
+			return fmt.Errorf("save machine firmware pin: %w", err)
+		}
+	}
+
 	if err := syncMachineDevices(ctx, r, machine); err != nil {
 		return err
 	}

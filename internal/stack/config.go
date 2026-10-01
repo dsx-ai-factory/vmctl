@@ -99,31 +99,32 @@ type VMVolumeConfig struct {
 // orchestration-only, reconcile has field-specific behavior, restart preserves
 // the machine but recycles an active guest, and recreate requires stack teardown.
 type VMConfig struct {
-	Image        string                    `yaml:"-" stackdiff:"recreate"`
-	ImageBuild   *VMImageBuildConfig       `yaml:"-" stackdiff:"recreate"`
-	imageObject  bool                      `yaml:"-"`
-	imageTagSet  bool                      `yaml:"-"`
-	Arch         string                    `yaml:"arch,omitempty" stackdiff:"recreate"`
-	Accelerator  string                    `yaml:"accelerator,omitempty" stackdiff:"restart"`
-	MachineType  string                    `yaml:"machine_type,omitempty" stackdiff:"restart"`
-	CPUModel     string                    `yaml:"cpu_model,omitempty" stackdiff:"recreate"`
-	SMBIOS       *SMBIOSConfig             `yaml:"smbios,omitempty" stackdiff:"recreate"`
-	NICModel     string                    `yaml:"nic_model,omitempty" stackdiff:"recreate"`
-	Firmware     string                    `yaml:"firmware,omitempty" stackdiff:"recreate"`
-	CPUs         int                       `yaml:"cpus,omitempty" stackdiff:"restart"`
-	MemoryMiB    int                       `yaml:"memory_mib,omitempty" stackdiff:"restart"`
-	MaxNICSlots  *int                      `yaml:"max_nic_slots,omitempty" stackdiff:"recreate"`
-	NICs         []NICConfig               `yaml:"nics,omitempty" stackdiff:"reconcile"`
-	Devices      map[string]VMDeviceConfig `yaml:"devices,omitempty" stackdiff:"recreate"`
-	Volumes      []VMVolumeConfig          `yaml:"volumes,omitempty" stackdiff:"recreate"`
-	AllowEgress  bool                      `yaml:"allow_egress,omitempty" stackdiff:"recreate"`
-	Publish      []PortPublicationConfig   `yaml:"publish,omitempty" stackdiff:"recreate"`
-	Env          map[string]EnvValue       `yaml:"env,omitempty" stackdiff:"recreate"`
-	WaitReady    bool                      `yaml:"wait_ready,omitempty" stackdiff:"none"`
-	ReadyTimeout string                    `yaml:"ready_timeout,omitempty" stackdiff:"none"`
-	Probes       *ProbeConfig              `yaml:"probes,omitempty" stackdiff:"recreate"`
-	DependsOn    []string                  `yaml:"depends_on,omitempty" stackdiff:"none"`
-	PowerTarget  string                    `yaml:"power_target,omitempty" stackdiff:"none"`
+	Image         string                    `yaml:"-" stackdiff:"recreate"`
+	ImageBuild    *VMImageBuildConfig       `yaml:"-" stackdiff:"recreate"`
+	imageObject   bool                      `yaml:"-"`
+	imageTagSet   bool                      `yaml:"-"`
+	Arch          string                    `yaml:"arch,omitempty" stackdiff:"recreate"`
+	Accelerator   string                    `yaml:"accelerator,omitempty" stackdiff:"restart"`
+	MachineType   string                    `yaml:"machine_type,omitempty" stackdiff:"restart"`
+	CPUModel      string                    `yaml:"cpu_model,omitempty" stackdiff:"recreate"`
+	SMBIOS        *SMBIOSConfig             `yaml:"smbios,omitempty" stackdiff:"recreate"`
+	NICModel      string                    `yaml:"nic_model,omitempty" stackdiff:"recreate"`
+	FirmwareImage *FirmwareImageConfig      `yaml:"-" stackdiff:"recreate"`
+	Firmware      string                    `yaml:"-" stackdiff:"recreate"`
+	CPUs          int                       `yaml:"cpus,omitempty" stackdiff:"restart"`
+	MemoryMiB     int                       `yaml:"memory_mib,omitempty" stackdiff:"restart"`
+	MaxNICSlots   *int                      `yaml:"max_nic_slots,omitempty" stackdiff:"recreate"`
+	NICs          []NICConfig               `yaml:"nics,omitempty" stackdiff:"reconcile"`
+	Devices       map[string]VMDeviceConfig `yaml:"devices,omitempty" stackdiff:"recreate"`
+	Volumes       []VMVolumeConfig          `yaml:"volumes,omitempty" stackdiff:"recreate"`
+	AllowEgress   bool                      `yaml:"allow_egress,omitempty" stackdiff:"recreate"`
+	Publish       []PortPublicationConfig   `yaml:"publish,omitempty" stackdiff:"recreate"`
+	Env           map[string]EnvValue       `yaml:"env,omitempty" stackdiff:"recreate"`
+	WaitReady     bool                      `yaml:"wait_ready,omitempty" stackdiff:"none"`
+	ReadyTimeout  string                    `yaml:"ready_timeout,omitempty" stackdiff:"none"`
+	Probes        *ProbeConfig              `yaml:"probes,omitempty" stackdiff:"recreate"`
+	DependsOn     []string                  `yaml:"depends_on,omitempty" stackdiff:"none"`
+	PowerTarget   string                    `yaml:"power_target,omitempty" stackdiff:"none"`
 }
 
 type SMBIOSConfig struct {
@@ -162,4 +163,8 @@ type EnvValueSource struct {
 
 type ProbeConfig struct {
 	Override *domain.ProbeOverride `yaml:"-"`
+}
+
+type FirmwareImageConfig struct {
+	Image string `yaml:"image"`
 }
