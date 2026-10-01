@@ -33,8 +33,9 @@ func run(args []string, output io.Writer, readFile func(string) ([]byte, error))
 	}
 	statePath := args[1]
 	if args[1] == "/dev/mst/mt41686_pciconf0" {
-		// Native MST nodes are character devices, not legacy MAC fixtures.
-		statePath = "/sys/class/net/p0/address"
+		// Factory identity is fixed by the lab, independently of the live
+		// uplink address programmed by the driver or network controller.
+		statePath = "/run/udev/nico-local/factory-mac"
 	}
 	firmwareState, err := readFile(statePath)
 	if err != nil {

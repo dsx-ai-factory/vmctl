@@ -123,6 +123,11 @@ build {
       trap 'printf "%s\n" "VM-BEHAVIORAL-DPU/1 ERROR" >/dev/console' EXIT
       . /etc/vm/nico-local-defaults
       . /etc/vm/environment
+      # Publish the immutable lab identity before discovery or agents start.
+      : "$${DPU_FACTORY_MAC:?DPU_FACTORY_MAC is required}"
+      install -d -m 0755 /run/udev/nico-local
+      printf '%s\n' "$DPU_FACTORY_MAC" >/run/udev/nico-local/factory-mac
+      chmod 0644 /run/udev/nico-local/factory-mac
 
       DPU_CONTROL_MODE=$${DPU_CONTROL_MODE:-dpf}
       [ "$DPU_CONTROL_MODE" = dpf ] || {

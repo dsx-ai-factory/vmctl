@@ -51,18 +51,31 @@ func TestRunRejectsUnknownMSTDevice(t *testing.T) {
 	}
 }
 
-func TestNativeMSTQueryReadsUplinkIdentity(t *testing.T) {
-	var output bytes.Buffer
-	err := run([]string{"-d", "/dev/mst/mt41686_pciconf0", "q", "full"}, &output, func(path string) ([]byte, error) {
-		if path != "/sys/class/net/p0/address" {
-			t.Fatalf("read path = %q", path)
+func TestNativeMSTQueryKeepsFactoryIdentityAcrossUplinkChanges(t *testing.T) {
+	for _, live := range []string{"02:11:22:33:44:55", "02:aa:bb:cc:dd:ee"} {
+		var output bytes.Buffer
+		err := run([]string{"-d", "/dev/mst/mt41686_pciconf0", "q", "full"}, &output, func(path string) ([]byte, error) {
+			switch path {
+			case "/run/udev/nico-local/factory-mac":
+				return []byte("02:00:00:02:00:02\n"), nil
+			case "/sys/class/net/p0/address":
+				return []byte(live), nil
+			default:
+				return nil, os.ErrNotExist
+			}
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
-		return []byte("02:00:00:02:00:03\n"), nil
-	})
-	if err != nil {
-		t.Fatal(err)
+		if !strings.Contains(output.String(), "Base MAC: 020000020002 1") {
+			t.Fatalf("factory identity followed live MAC %s: %s", live, output.String())
+		}
 	}
-	if !strings.Contains(output.String(), "Base MAC: 020000020003 1") {
-		t.Fatal(output.String())
+}
+
+func TestNativeMSTQueryFailsWithoutFactoryIdentity(t *testing.T) {
+	err := run([]string{"-d", "/dev/mst/mt41686_pciconf0", "q", "full"}, &bytes.Buffer{}, func(string) ([]byte, error) { return nil, os.ErrNotExist })
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing factory identity: %v", err)
 	}
 }
