@@ -21,7 +21,7 @@ func (c *CLI) imageCommand() *urfavecli.Command {
 		Flags:     listOptions,
 		Action: commandActionFor(func(ctx context.Context, command *urfavecli.Command) int {
 			if command.Args().Present() {
-				return c.usageFail(unknownSubcommand("image", command.Args().First(), "build, tag, list, layers, rm, export, import, login, logout, push, pull, inspect, or prune"))
+				return c.usageFail(unknownSubcommand("image", command.Args().First(), "build, capture, tag, list, layers, rm, export, import, login, logout, push, pull, inspect, or prune"))
 			}
 			return c.imagesList(ctx, command.Args().Slice(), command.Bool("quiet"), command.FullName())
 		}),
@@ -30,6 +30,9 @@ func (c *CLI) imageCommand() *urfavecli.Command {
 			commandLeaf("build", "build and tag an image", "<directory>", func(ctx context.Context, command *urfavecli.Command) int {
 				return c.buildImage(ctx, command.Args().Slice(), command.String("t"), command.String("from"), command.StringSlice("arg"), command.Bool("no-cache"), "vm image build")
 			}, stringOption("t", "", "image tag"), stringOption("from", "", "parent image name or hash"), stringSliceOption("arg", "repeatable Packer variable NAME=VALUE"), boolOption("no-cache", "build even when inputs match the current image")),
+			commandLeaf("capture", "capture a running machine as an image layer", "<machine>", func(ctx context.Context, command *urfavecli.Command) int {
+				return c.imageCapture(ctx, command.Args().Slice(), command.String("t"))
+			}, stringOption("t", "", "image tag")),
 			c.imageTagCommand(),
 			commandLeaf("list", "list images", "", func(ctx context.Context, command *urfavecli.Command) int {
 				return c.imagesList(ctx, command.Args().Slice(), command.Bool("quiet"), command.FullName())

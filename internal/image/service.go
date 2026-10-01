@@ -70,6 +70,7 @@ type ImageService struct {
 	Machines MachineDestroyer
 	Builder  Builder
 	Disks    qemuimg.Client
+	Capturer DiskCapturer
 
 	MachineTimeout time.Duration
 	ensureIdentity func(context.Context, string) (identity.Identity, error)

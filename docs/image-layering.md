@@ -17,6 +17,42 @@ vm image layers applications/web
 
 `vm build` remains a compatible top-level spelling of `vm image build`.
 
+## Capture a running VM
+
+Capture a point-in-time root disk layer and publish it with the normal registry
+workflow:
+
+```sh
+vm image capture -t applications/saved my-machine
+vm image layers applications/saved
+vm image push applications/saved nvcr.io/0494871591892252/devtech-core/saved:latest
+```
+
+The machine must be running or frozen and have a managed QCOW2 backing image.
+Capture pins the exact immutable image hash recorded when the machine was
+created, even if its original image tag now selects another version. The new
+layer uses that hash as its `parentHash`; push includes the complete ancestor
+chain, so pull does not need to discover external parents.
+
+QEMU copies the root disk at a point in time while the machine remains in its
+existing power state. Lifecycle changes are serialized with capture. This is
+a crash-consistent disk image: flush or quiesce applications beforehand when
+application consistency is required. RAM, attached volumes, config drives,
+and device state are not captured. Files already written to the root disk,
+including machine-specific configuration and credentials, are retained.
+
+The captured image retains the machine's architecture, CPU model, CPU and
+memory defaults, SSH user, and image probe registration. It has no Packer
+build-cache metadata. It can be launched, used as a build parent, exported,
+or pushed like a built image. Repeated captures remain children of the VM's
+original immutable parent.
+
+On failure, capture does not publish a local tag. It retains its private
+staging directory and reports its location because a disconnected QEMU job
+may still own the output file. Remove that directory only after confirming
+the source VM has stopped. A cleanup failure after successful publication
+is reported separately and the published image remains available.
+
 ## Build cache
 
 Every successful build records a `vm.image.build-input/v1` JSON payload on the
