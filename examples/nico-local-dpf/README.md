@@ -22,6 +22,44 @@ the required ARM atomics; native ARM hosts use KVM with CPU model `host`.
 Full unassisted E2E acceptance remains incomplete. Component readiness and
 successful retained-lab networking are not substitutes for a clean full run.
 
+The software-forwarding flavors disable DOCA initialization, DPDK initialization,
+and hardware offload. Native `p0`/`p1` ports use OVS `type=system` with DPDK
+options cleared. Multiport, native mlx5 topology and NVConfig remain intact.
+DPF/HBN bridges use the kernel `system` datapath, while the device backend has
+its own `netdev` datapath. Two userspace OVS instances cannot share the same
+`ovs-netdev` interface. The DPF OVS service uses the preserved Ubuntu software
+binary rather than the vendor DOCA binary. The SFC adapter translates native
+physical-port recreation as well as modeled VF providers.
+
+The native mlx5 uplinks are named `p0` and `p1`; the virtio fabric transports
+are named `p0virt` and `p1virt`. The DPU image initializes both native PCI
+functions in switchdev before hardware discovery and the DPF agent. This
+creates PCI-owned PF representors for DPF discovery; physical uplink devlink
+entries may remain auxiliary-owned. Native netdev and auxiliary sysfs objects
+are not overlaid by the legacy hardware shim.
+
+The DPU OS ships `mlx5-backend.service`, which discovers the server PCI
+attachment and drains its packet BAR into guest TAPs. DPF boot starts the
+service after naming the virtio transports. A private software OVS instance
+connects `mlx5d0` to `p0virt` on `br-mlx5-wire`, and `mlx5b0` to `p1virt`
+on `br-mlx5-wire1`. Each bridge has independent flow rules, a `netdev` datapath and
+`hw-offload=false`. Its database is `/run/mlx5-ovs/db.sock`; Ubuntu OVS binaries
+are preserved under `/opt/mlx5-ovs` before DPF installs its own DOCA OVS.
+The DPF-facing OVS also runs in software, with DOCA and DPDK initialization
+disabled by the flavor.
+Building the backend requires an ARM64 C compiler (`aarch64-linux-gnu-gcc`,
+or `DPU_CC`) because PCI MMIO access requires CGO.
+
+Forwarding DOCA flow-programming requests to the server remains unfinished.
+The backend supplies both physical uplinks' packet transport, not full DOCA offload. Run
+`library/dpu/tests/mlx5-backend/packet.py` as root inside a deployed DPU to
+verify a tagged frame traverses native `p0` through the server and software OVS
+to `p0virt`. Validate naming and PCI discovery on a running deployment with:
+
+```sh
+bash examples/nico-local-dpf/tests/native-switchdev/live-test.sh nico-local-dpf-dpu-1 nico-local-dpf-dpu-2
+```
+
 ## Run
 
 Use the installed `vm` from PATH, its matching user daemon, and working KVM.
@@ -98,8 +136,8 @@ between the main deployment and focused tests:
 |---|---|
 | [HBN chart](src/hbn-chart/README.md) | Discovery mounts and native HBN initialization/probes |
 | [Hardware-consumer chart](src/dpu-hardware-chart/README.md) | Native SFC/device-plugin access to modeled sysfs and OVS sockets |
-| [OVS CNI image](cni-image/README.md) | Modeled SF software ports and uplink MTU headroom |
-| [OVSDB adapter](src/ovsdb-proxy/README.md) | Modeled VF software ports created directly by SFC |
+| [OVS CNI image](cni-image/README.md) | Native and modeled SF software ports and uplink MTU headroom |
+| [OVSDB adapter](src/ovsdb-proxy/README.md) | Uplink, SF, and modeled VF software ports created by SFC |
 
 ## Images and configuration
 
@@ -131,7 +169,7 @@ The example DPU image disables `needrestart` kernel-upgrade inspection, which
 is slow under ARM emulation. Service/library checks remain enabled, but this
 lab no longer reports pending kernel upgrades through `needrestart`.
 
-Each tenant host and DPU receives 8 GiB of RAM. The tenant-host budget includes
+Each tenant host receives 8 GiB of RAM and each DPU receives 12 GiB. The tenant-host budget includes
 the native Scout PXE loader and its in-memory root filesystem.
 
 ## Networking and limits
@@ -144,8 +182,9 @@ Its fabric-port network configuration precedes the generic runtime DHCP rule,
 and the ToR parent preserves FRR's routes and next hops when networkd restarts.
 
 Modeled uplink CNI MTU is requested MTU + 50 for IPv4 VXLAN; tenant MTU is
-unchanged. Physical HBN uplinks use 9216 and host wires 9000. The host-link
-shim disables GRO for software OVS. Validate the actual DHCP-advertised MTU:
+unchanged. HBN uplink and host PF/VF representors use hardware MTU 9216,
+including when CNI initially requests 1500 and HBN later raises its endpoint.
+Host wires use 9000. The host-link shim disables GRO for software OVS. Validate the actual DHCP-advertised MTU:
 the automated tenant verifier's 1500-byte pings do not prove jumbo/SSH success.
 Tenant allocation and traffic checks use hosts 1 and 2; additional hosts are
 enrolled and DPF-verified but left unallocated. Third-host isolation is not tested.
@@ -168,8 +207,7 @@ Resolve `nico-api.nico-local.test` to `127.0.0.1`. DPU console/SSH login:
 `vm` / `nico-local`, passwordless sudo, direct root login disabled.
 Use `vm machine console nico-local-dpf-dpu-1`.
 
-Focused workflows: [CNI attachment](cni-attachment/README.md),
-[native HBN fidelity](hbn-fidelity/README.md), and
+Focused workflows: [CNI attachment](cni-attachment/README.md) and
 [upstream HBN tests](hbn-upstream/README.md). These have narrower acceptance
 criteria than the full lab.
 
@@ -185,6 +223,14 @@ Both [zero-trust and trusted-host flavor YAMLs](flavors/README.md) are included
 under `flavors/`. NICo continues to select its generated zero-trust flavor.
 Trusted-host provisioning remains experimental; the
 [investigation](trusted-host-investigation.md) records the remaining requirements.
+
+The DPF control-plane bootstrap seeds per-DPU BMC credentials as `root` /
+`0penBmc` for the configured host count before enrollment. The disposable BMC
+mocks reset their account state on restart; pre-seeding avoids discovery rotating
+the DPU password away from that default. DPU Redfish verification scripts use the
+same default. Existing deployments with rotated credentials need their per-DPU
+records updated through NICo's credential API, which also clears authentication
+lockouts; rebuilding the example does not repair an already-provisioned database.
 
 This disposable lab contains known credentials and signing material.
 Do not expose it to untrusted networks or publish its images to an untrusted registry.
@@ -206,3 +252,21 @@ require recreation through the normal stack lifecycle. Check guest KVM initializ
 and `/dev/kvm` before deploying VMaaS workloads. The setting does not install
 KubeVirt or provision tenant instances. Image build CPU and memory defaults
 remain independent of these runtime allocations.
+
+### DPU GRO
+
+The DPU image enables `nico-local-disable-gro.timer` at boot. It disables
+Generic Receive Offload (GRO) on non-loopback interfaces in the DPU and its
+pod network namespaces, including HBN endpoints and representors. Each pass
+rediscovers namespaces and interfaces, so pod recreation is covered within
+15 seconds after the preceding pass completes. The control-plane and host
+images are unchanged. This is a software data-path accommodation, not a
+BlueField performance setting.
+
+Inspect failures with `journalctl -u nico-local-disable-gro.service` inside
+the DPU. A failed pass is reported; the timer retries with fresh discovery.
+Run the local regression tests with:
+
+```bash
+python3 examples/nico-local-dpf/tests/disable-gro/test.py
+```

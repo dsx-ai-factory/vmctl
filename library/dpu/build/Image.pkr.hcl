@@ -126,8 +126,64 @@ build {
   }
 
   provisioner "file" {
-    source      = "../install-mlx5-driver.sh"
+    source      = "../vm-dpu-mst.service"
+    destination = "/tmp/vm-dpu-mst.service"
+  }
+
+  provisioner "file" {
+    source      = "install-mlx5-driver.sh"
     destination = "/tmp/install-mlx5-driver.sh"
+  }
+
+  provisioner "file" {
+    source      = "../../../devices/mlx5/guest/dma-driver/mlx5_packet_dma.c"
+    destination = "/tmp/mlx5_packet_dma.c"
+  }
+
+  provisioner "file" {
+    source      = "../../../devices/mlx5/guest/dma-driver/Makefile"
+    destination = "/tmp/mlx5-packet-dma.Makefile"
+  }
+
+  provisioner "file" {
+    source      = "../../../devices/mlx5/guest/dma-driver/dkms.conf"
+    destination = "/tmp/mlx5-packet-dma.dkms.conf"
+  }
+
+  provisioner "file" {
+    source      = "../output/shims/mlx5-backend"
+    destination = "/tmp/mlx5-backend"
+    generated   = true
+  }
+
+  provisioner "file" {
+    source      = "../mlx5-backend-start"
+    destination = "/tmp/mlx5-backend-start"
+  }
+
+  provisioner "file" {
+    source      = "../mlx5-backend-network"
+    destination = "/tmp/mlx5-backend-network"
+  }
+
+  provisioner "file" {
+    source      = "../mlx5-ovsdb-prepare"
+    destination = "/tmp/mlx5-ovsdb-prepare"
+  }
+
+  provisioner "file" {
+    source      = "../mlx5-ovsdb.service"
+    destination = "/tmp/mlx5-ovsdb.service"
+  }
+
+  provisioner "file" {
+    source      = "../mlx5-ovs.service"
+    destination = "/tmp/mlx5-ovs.service"
+  }
+
+  provisioner "file" {
+    source      = "../mlx5-backend.service"
+    destination = "/tmp/mlx5-backend.service"
   }
 
   provisioner "shell" {

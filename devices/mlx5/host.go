@@ -9,6 +9,8 @@ import (
 	"encoding/binary"
 	"log"
 	"os"
+	"path/filepath"
+	"time"
 
 	"github.com/nvidia-dev/vmctl/devices/mlx5/control"
 	"github.com/nvidia-dev/vmctl/devices/mlx5/firmware"
@@ -31,7 +33,16 @@ func SetupHost(s *native.Setup) error {
 // configuration snapshot BAR0, packet BAR1 and reserved BAR2. Attachment names
 // are authenticated transport roles.
 func Setup(s *native.Setup) error {
-	if s.Port() == "host" || s.Port() == "dpu" {
+	if s.Port() == "host" || s.Port() == "dpu" || s.Port() == "dpu-b" {
+		// Real BlueField hardware exposes a second physical port as its own PCI
+		// function, not a second port on the first function's PF: dpu-agent's PF
+		// enumeration assumes one physical port per function. dpu-b gets the
+		// same control-plane machinery as dpu (SFs, host functions, eswitch
+		// manager identity) so it presents as a real, independent PF instead of
+		// a bare stub — real eswitch-manager checks require a nonzero vport
+		// count, which only exists once host functions are configured. It has
+		// no packet peer wire, so it always reports link down, like an
+		// unplugged cable; that is orthogonal to eswitch/PCI capability.
 		return setupClient(s, true)
 	}
 	if err := s.UseFilesystem(); err != nil {
@@ -41,13 +52,30 @@ func Setup(s *native.Setup) error {
 	router := packet.NewRouter(s.Peers())
 	router.SetStatistics(counters)
 	authority := &firmware.Authority{}
+	var timing *eventTiming
+	if os.Getenv("VM_MLX5_PEER_TIMING") == "1" {
+		if tl := traceLogger(s); tl != nil {
+			timing = &eventTiming{logger: tl}
+		}
+	}
 	if err := profilingLifecycle(s, func() error {
 		filesystem, err := s.VMD().FS()
 		if err != nil {
 			return err
 		}
-		return authority.Start(filesystem, router)
-	}, authority.Close, counters); err != nil {
+		if err := authority.Start(filesystem, router); err != nil {
+			return err
+		}
+		if timing != nil {
+			return timing.startPeer(s.Peers())
+		}
+		return nil
+	}, func() error {
+		if timing != nil {
+			timing.closePeer()
+		}
+		return authority.Close()
+	}, counters); err != nil {
 		return err
 	}
 	if err := s.PCI(device.PCIIdentity{VendorID: 0x1234, DeviceID: 0x11f2, ClassID: 0x0880, Revision: 2}); err != nil {
@@ -56,10 +84,27 @@ func Setup(s *native.Setup) error {
 	if err := s.BAR(control.BARSize, authority.Read, nil); err != nil {
 		return err
 	}
-	packets := packet.NewBAR(router.Packets())
-	notifier, err := s.OnEvent(func() error { packets.HandleEvents(); return nil })
+	if err := s.EnableDMA(); err != nil {
+		return err
+	}
+	memory, err := s.Host().Memory()
 	if err != nil {
 		return err
+	}
+	packets := packet.NewDMABAR(router.Packets(), memory)
+	notifier, err := s.OnEvent(func() error {
+		if timing != nil {
+			defer timing.begin()()
+		}
+		packets.HandleEvents()
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if timing != nil {
+		timing.next = notifier
+		notifier = timing
 	}
 	router.SetNotifier(notifier)
 	authority.SetNotifier(notifier)
@@ -95,7 +140,16 @@ func setupClient(s *native.Setup, withControl bool) error {
 	m.SetStatistics(counters)
 	var packetClient *packet.Client
 	var hostClients []*packet.Client
-	if err := profilingLifecycle(s, func() error { return nil }, func() error {
+	var timing *eventTiming
+	if err := profilingLifecycle(s, func() error {
+		if timing != nil && os.Getenv("VM_MLX5_PEER_TIMING") == "1" {
+			return timing.startPeer(s.Peers())
+		}
+		return nil
+	}, func() error {
+		if timing != nil {
+			timing.closePeer()
+		}
 		if packetClient != nil {
 			packetClient.Close()
 		}
@@ -107,7 +161,7 @@ func setupClient(s *native.Setup, withControl bool) error {
 	}, counters); err != nil {
 		return err
 	}
-	if err := declareClientHardware(s, m, 0xa2d6); err != nil {
+	if err := declareClientHardware(s, m, 0xa2d6, &timing); err != nil {
 		return err
 	}
 	reset := m.Reset
@@ -141,7 +195,7 @@ func setupClient(s *native.Setup, withControl bool) error {
 					// A locally assigned GUID derives from the persisted device ID.
 					m.SetSwitchManager(0x0200000000000000 | uint64(c.DeviceID))
 				}
-				m.ConfigureHostFunctions(router.HostFunctions(), s.Port() == "dpu", c.Mode == control.TrustedHost, c.Effective.Functions(), c.MAC(0))
+				m.ConfigureHostFunctions(router.HostFunctions(), s.Port() == "dpu" || s.Port() == "dpu-b", c.Mode == control.TrustedHost, c.Effective.Functions(), c.MAC(0))
 				for function, client := range hostClients {
 					m.SetHostFunctionLink(uint16(function), client)
 				}
@@ -157,7 +211,7 @@ func setupClient(s *native.Setup, withControl bool) error {
 		if err := s.BAR(control.BARSize, mailbox.Read, mailbox.Write); err != nil {
 			return err
 		}
-		if s.Port() == "dpu" {
+		if s.Port() == "dpu" || s.Port() == "dpu-b" {
 			if err := m.DeclareSFs(); err != nil {
 				return err
 			}
@@ -170,24 +224,27 @@ func setupClient(s *native.Setup, withControl bool) error {
 			}
 		}
 		gateway := management.NewGateway(router.Management())
-		if os.Getenv("VM_MLX5_TRACE") == "1" {
-			gateway.Trace = func(b []byte) { log.Printf("mlx5 management request=%x", b[:min(len(b), 320)]) }
+		if tl := traceLogger(s); tl != nil {
+			gateway.Trace = func(b []byte) { tl.Printf("mlx5 management request=%x", b[:min(len(b), 320)]) }
 		}
 		if err := s.PCIVendorCapability(24, gateway.Read, gateway.Write); err != nil {
 			return err
 		}
 		functions := packet.NewFunctions(router.Packets())
 		functions.SetStatistics(counters)
-		role := "server"
-		if s.Port() == "host" {
-			role = "dpu"
+		{
+			// Each DPU PF has its own authenticated packet peer identity.
+			role := "server"
+			if s.Port() == "host" {
+				role = "dpu"
+			}
+			packetClient, err = functions.OpenPeer(0, 0, role)
+			if err != nil {
+				return err
+			}
+			functions.SetNotifier(0, notifier)
+			m.SetPacketLink(packetClient)
 		}
-		packetClient, err = functions.OpenPeer(0, 0, role)
-		if err != nil {
-			return err
-		}
-		functions.SetNotifier(0, notifier)
-		m.SetPacketLink(packetClient)
 		if s.Port() == "dpu" {
 			for function := uint16(0); function <= model.MaxVFs; function++ {
 				client, err := functions.OpenPeer(function+1, function, "host")
@@ -233,7 +290,7 @@ func setupClient(s *native.Setup, withControl bool) error {
 				}); err != nil {
 					return err
 				}
-				if err := declareClientHardware(vf, child, 0x101e); err != nil {
+				if err := declareClientHardware(vf, child, 0x101e, nil); err != nil {
 					return err
 				}
 				// VFs preserve BAR geometry but cannot issue PF management requests.
@@ -279,12 +336,32 @@ func setupClient(s *native.Setup, withControl bool) error {
 	return s.Attach()
 }
 
-func declareClientHardware(s *native.Setup, m *model.Model, deviceID uint16) error {
-	if os.Getenv("VM_MLX5_TRACE") == "1" {
+// traceLogger returns a logger writing to VM_MLX5_TRACE_DIR/mlx5-trace-<port>.log,
+// one file per port. QEMU daemonizes with no captured stdio, so log.Printf
+// output from a dlopen'd device plugin has nowhere to land; tracing needs its
+// own file to be observable at all.
+func traceLogger(s *native.Setup) *log.Logger {
+	dir := os.Getenv("VM_MLX5_TRACE_DIR")
+	if dir == "" {
+		return nil
+	}
+	path := filepath.Join(dir, "mlx5-trace-"+s.Port()+".log")
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600) // #nosec G304,G703 -- The operator selects the trace directory; the port comes from this device package's declared ports.
+	if err != nil {
+		log.Printf("warning: cannot open mlx5 trace file %q: %q", path, err) // #nosec G706 -- Quoted formatting escapes newlines in the operator-selected path and OS error.
+		return nil
+	}
+	return log.New(f, "", log.LstdFlags|log.Lmicroseconds)
+}
+
+func declareClientHardware(s *native.Setup, m *model.Model, deviceID uint16, timingOut **eventTiming) error {
+	tl := traceLogger(s)
+	if tl != nil {
+
 		m.Trace = func(op, mod uint16, input []byte, outSize int, status byte) {
-			log.Printf("mlx5 command opcode=%#x modifier=%#x input=%d output=%d status=%#x", op, mod, len(input), outSize, status)
+			tl.Printf("mlx5 command opcode=%#x modifier=%#x input=%d output=%d status=%#x", op, mod, len(input), outSize, status)
 			if status != 0 || op == 0x805 || op == 0x750 {
-				log.Printf("mlx5 request prefix=%x", input[:min(len(input), 384)])
+				tl.Printf("mlx5 request prefix=%x", input[:min(len(input), 384)])
 			}
 		}
 	}
@@ -292,6 +369,14 @@ func declareClientHardware(s *native.Setup, m *model.Model, deviceID uint16) err
 		return err
 	}
 	write := func(offset, value uint64, size uint32) {
+		if tl != nil {
+			started := time.Now()
+			defer func() {
+				if elapsed := time.Since(started); elapsed >= 10*time.Millisecond {
+					tl.Printf("mlx5 bar-write pid=%d offset=%#x service_us=%d", os.Getpid(), offset, elapsed.Microseconds())
+				}
+			}()
+		}
 		if err := m.Write(offset, value, size); err != nil {
 			// Recoverable guest DMA failure: the command gets a delivery error
 			// when possible, and the driver owns recovery/reset policy.
@@ -301,7 +386,17 @@ func declareClientHardware(s *native.Setup, m *model.Model, deviceID uint16) err
 	if err := s.BAR(model.BARSize, m.Read, write); err != nil {
 		return err
 	}
+	var timing *eventTiming
+	if tl != nil {
+		timing = &eventTiming{logger: tl}
+		if timingOut != nil {
+			*timingOut = timing
+		}
+	}
 	notifier, err := s.OnEvent(func() error {
+		if timing != nil {
+			defer timing.begin()()
+		}
 		if err := m.HandleEvents(); err != nil {
 			// The affected queue has entered its guest-visible error state.
 			// Driver recovery owns that queue; other queues keep forwarding.
@@ -312,8 +407,12 @@ func declareClientHardware(s *native.Setup, m *model.Model, deviceID uint16) err
 	if err != nil {
 		return err
 	}
+	if timing != nil {
+		timing.next = notifier
+		notifier = timing
+	}
 	m.SetNotifier(notifier)
-	if err := s.MSIX(model.MSIXVectors, m.MSIXPending); err != nil {
+	if err := s.MSIXWords(model.MSIXVectors, m.MSIXPendingWord); err != nil {
 		return err
 	}
 	return nil

@@ -7,6 +7,8 @@ package main
 
 import (
 	"errors"
+	"fmt"
+	"github.com/containernetworking/cni/pkg/skel"
 	"os"
 	"os/exec"
 	"strings"
@@ -51,7 +53,21 @@ func TestSFPortCrossBridgeReplacement(t *testing.T) {
 			}
 			vsctl("add-port", tc.from, port, "--", "set", "Port", port, "external_ids:owner="+tc.owner)
 			before := vsctl("get", "Port", port, "_uuid")
-			err := reconcileSFPort(driver, tc.to, port, func() (bool, error) { return tc.home, nil })
+			args := &skel.CmdArgs{StdinData: []byte(fmt.Sprintf(`{"type":"ovs","deviceID":"mlx5_core.sf.2","interface_type":"system","bridge":%q,"socket_file":%q}`, tc.to, socket))}
+			// Exercise the production native pre-ADD path. Only kernel identity
+			// discovery is substituted; all bridge queries/deletions are real.
+			err := nativePortHandler("ADD", func(*skel.CmdArgs) error {
+				present, err := driver.IsPortPresent(port)
+				if err != nil {
+					return err
+				}
+				if present && tc.remove {
+					return (&ovsdb.OvsBridgeDriver{OvsDriver: *driver, OvsBridgeName: tc.to}).DeletePort(port)
+				}
+				return nil
+			}, func(args *skel.CmdArgs) error {
+				return prepareNativeSFPort(args, func(string) (bool, error) { return true, nil }, func(string) (string, error) { return port, nil }, func(string) (bool, error) { return tc.home, nil })
+			})(args)
 			if tc.want == "" {
 				if err != nil {
 					t.Fatal(err)

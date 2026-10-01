@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+set -euo pipefail
+# This private database must never inherit DPF's DOCA/offload configuration.
+vsctl=(/opt/mlx5-ovs/bin/ovs-vsctl --timeout=10 --db=unix:/run/mlx5-ovs/db.sock)
+for ((attempt=0; attempt<60; attempt++)); do
+    if [[ -e /sys/class/net/mlx5d0 && -e /sys/class/net/p0virt && -e /sys/class/net/mlx5b0 && -e /sys/class/net/p1virt ]]; then break; fi
+    sleep 1
+done
+[[ -e /sys/class/net/mlx5d0 && -e /sys/class/net/p0virt && -e /sys/class/net/mlx5b0 && -e /sys/class/net/p1virt ]] || {
+    echo 'Expected mlx5 uplink TAPs and p0virt/p1virt transports are missing.' >&2; exit 1;
+}
+# These interfaces represent packet wires, not a GSO-aware host stack. GRO
+# can merge VXLAN/TCP bursts into frames larger than the backend mailbox MTU.
+# Disable it before private OVS forwards ingress packets to the backend TAPs.
+for port in p0virt p1virt; do
+    ethtool -K "$port" gro off
+done
+"${vsctl[@]}" set Open_vSwitch . other_config:hw-offload=false other_config:doca-init=false
+# TAPs are recreated on backend restart. Commit removal separately so OVS
+# closes the previous interface socket before opening the new ifindex.
+"${vsctl[@]}" --if-exists del-port mlx5d0
+"${vsctl[@]}" --may-exist add-br br-mlx5-wire -- set Bridge br-mlx5-wire datapath_type=netdev \
+    -- --may-exist add-port br-mlx5-wire mlx5d0 -- --may-exist add-port br-mlx5-wire p0virt
+"${vsctl[@]}" --if-exists del-port mlx5b0
+"${vsctl[@]}" --may-exist add-br br-mlx5-wire1 -- set Bridge br-mlx5-wire1 datapath_type=netdev \
+    -- --may-exist add-port br-mlx5-wire1 mlx5b0 -- --may-exist add-port br-mlx5-wire1 p1virt
+for port in mlx5d0 p0virt br-mlx5-wire mlx5b0 p1virt br-mlx5-wire1; do
+    ip link set dev "$port" mtu 9216
+    ip link set dev "$port" up
+done

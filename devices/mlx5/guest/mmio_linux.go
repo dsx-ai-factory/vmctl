@@ -27,7 +27,10 @@ import "C"
 import (
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"os"
+	"path/filepath"
 	"unsafe"
 
 	"github.com/nvidia-dev/vmctl/devices/mlx5/control"
@@ -42,12 +45,132 @@ type BAR struct {
 	data     []byte
 	file     *os.File
 	readOnly bool
+	bulk     *packetDMAFile
 }
 
 func OpenBAR(path string) (*BAR, error) { return openBAR(path, false, control.BARSize) }
 
 // OpenPacketBAR maps the versioned packet mailbox, including jumbo buffers.
-func OpenPacketBAR(path string) (*BAR, error) { return openBAR(path, false, packet.BARSize) }
+func OpenPacketBAR(path string) (*BAR, error) {
+	b, err := openBAR(path, false, packet.BARSize)
+	if err != nil {
+		return nil, err
+	}
+	mode := os.Getenv("VM_MLX5_PACKET_COPY")
+	if mode != "" && mode != "dma" && mode != "mmio" {
+		return nil, failure("Invalid packet copy mode; expected dma or mmio", b.Close())
+	}
+	features, err := b.Read(packet.Features)
+	if err != nil {
+		return nil, errors.Join(err, b.Close())
+	}
+	if mode != "mmio" && features&packet.FeatureDMA != 0 {
+		node := filepath.Join("/dev", "mlx5-packet-"+filepath.Base(filepath.Dir(path)))
+		f, err := os.OpenFile(node, os.O_RDWR, 0)
+		if err == nil {
+			b.bulk = &packetDMAFile{file: f}
+			ready, err := b.Read(packet.BatchRXReady)
+			if err != nil {
+				return nil, errors.Join(err, b.Close())
+			}
+			if features&packet.FeatureBatchRX != 0 && ready == 1 {
+				b.bulk.batch = make([]byte, packet.BatchSize)
+			}
+			if features&packet.FeatureBatchTX != 0 && os.Getenv("VM_MLX5_PACKET_TX_BATCH") != "0" {
+				ready, err := b.Read(packet.BatchTXReady)
+				if err != nil {
+					return nil, errors.Join(err, b.Close())
+				}
+				b.bulk.txBatch = ready == 1
+			}
+		} else if mode == "dma" || !errors.Is(err, os.ErrNotExist) {
+			return nil, barError("Cannot open device packet DMA buffers", node, errors.Join(err, b.Close()))
+		}
+	}
+	if mode == "dma" && b.bulk == nil {
+		return nil, failure("Device packet DMA is unavailable", b.Close())
+	}
+	if b.bulk != nil {
+		log.Printf("mlx5 packet transport: DMA buffers")
+		if b.bulk.batch != nil {
+			log.Printf("mlx5 packet transport: batch RX (up to %d frames)", packet.BatchCount)
+		}
+		if b.bulk.txBatch {
+			log.Printf("mlx5 packet transport: batch TX (up to %d frames)", packet.BatchCount)
+		}
+	} else {
+		log.Printf("mlx5 packet transport: MMIO payload copy")
+	}
+	return b, nil
+}
+
+type packetDMAFile struct {
+	file    *os.File
+	batch   []byte
+	txBatch bool
+}
+
+func (b *BAR) PacketTXBatchBuffers() PacketTXBatchBuffers {
+	if b.bulk == nil || !b.bulk.txBatch {
+		return nil
+	}
+	return b.bulk
+}
+func (d *packetDMAFile) WritePacketBatch(data []byte) error {
+	if len(data) != packet.BatchSize {
+		return failure("Device TX batch has an invalid size", nil)
+	}
+	n, err := d.file.Write(data)
+	if err == nil && n != len(data) {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		return failure("Cannot transmit device DMA packet batch", err)
+	}
+	return nil
+}
+
+func (b *BAR) PacketBatchBuffers() PacketBatchBuffers {
+	if b.bulk == nil || b.bulk.batch == nil {
+		return nil
+	}
+	return b.bulk
+}
+
+func (d *packetDMAFile) ReadPacketBatch() ([]byte, error) {
+	n, err := d.file.Read(d.batch)
+	if err != nil {
+		return nil, failure("Cannot receive device DMA packet batch", err)
+	}
+	return d.batch[:n], nil
+}
+
+func (b *BAR) PacketBuffers() PacketBuffers {
+	if b.bulk == nil {
+		return nil
+	}
+	return b.bulk
+}
+func (d *packetDMAFile) ReadPacket(frame []byte) error {
+	n, err := d.file.Read(frame)
+	if err == nil && n != len(frame) {
+		err = io.ErrUnexpectedEOF
+	}
+	if err != nil {
+		return failure("Cannot receive device DMA packet", err)
+	}
+	return nil
+}
+func (d *packetDMAFile) WritePacket(frame []byte) error {
+	n, err := d.file.Write(frame)
+	if err == nil && n != len(frame) {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		return failure("Cannot transmit device DMA packet", err)
+	}
+	return nil
+}
 
 // OpenSnapshotBAR permits concurrent read-only observers. Snapshot readers
 // validate the generation before and after reading fields.
@@ -111,6 +234,14 @@ func invalidBARAccess() error {
 }
 
 func (b *BAR) Close() error {
+	// Closing the kernel endpoint revokes DMA addresses before buffers are freed.
+	if b.bulk != nil {
+		err := b.bulk.file.Close()
+		b.bulk = nil
+		if err != nil {
+			return errors.Join(failure("Cannot release device packet DMA buffers", err), b.Close())
+		}
+	}
 	if b.data == nil {
 		return nil
 	}

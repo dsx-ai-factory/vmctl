@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+[Unit]
+Description=Software e-switch transport for the emulated mlx5 backend
+Requires=mlx5-ovsdb.service
+After=mlx5-ovsdb.service
+[Service]
+ExecStartPre=/opt/mlx5-ovs/bin/ovs-vsctl --timeout=10 --db=unix:/run/mlx5-ovs/db.sock --no-wait init
+ExecStartPre=/opt/mlx5-ovs/bin/ovs-vsctl --timeout=10 --db=unix:/run/mlx5-ovs/db.sock --no-wait set Open_vSwitch . other_config:hw-offload=false other_config:doca-init=false
+ExecStart=/opt/mlx5-ovs/bin/ovs-vswitchd unix:/run/mlx5-ovs/db.sock --unixctl=/run/mlx5-ovs/vswitchd.ctl --no-chdir
+Restart=on-failure

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// ovsdb-proxy adapts modeled VF device providers, not SFC policy or lifecycle.
+// ovsdb-proxy adapts modeled Linux device providers, not SFC policy or lifecycle.
 package main
 
 import (

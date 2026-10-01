@@ -29,19 +29,12 @@ variable "nico_scout_binary" {
   type = string
 }
 
-variable "nico_local_devlink_binary" { type = string }
 variable "nico_local_firmware_media_binary" { type = string }
 variable "nico_local_firmware_installer_binary" { type = string }
 variable "nico_local_hardware_init_binary" { type = string }
 variable "nico_local_host_link_binary" { type = string }
 variable "nico_local_vf_link_binary" { type = string }
 variable "nico_local_ovsdb_proxy_binary" { type = string }
-variable "nico_local_mlxconfig_binary" { type = string }
-variable "nico_local_mlxdevm_binary" { type = string }
-variable "nico_local_mlxfwreset_binary" { type = string }
-variable "nico_local_mlnx_sf_binary" { type = string }
-variable "nico_local_mlxprivhost_binary" { type = string }
-variable "nico_local_hbn_ip_binary" { type = string }
 variable "nico_local_platform_detect_binary" { type = string }
 
 variable "vm_parent_url" { type = string }
@@ -130,6 +123,11 @@ build {
       trap 'printf "%s\n" "VM-BEHAVIORAL-DPU/1 ERROR" >/dev/console' EXIT
       . /etc/vm/nico-local-defaults
       . /etc/vm/environment
+      # Publish the immutable lab identity before discovery or agents start.
+      : "$${DPU_FACTORY_MAC:?DPU_FACTORY_MAC is required}"
+      install -d -m 0755 /run/udev/nico-local
+      printf '%s\n' "$DPU_FACTORY_MAC" >/run/udev/nico-local/factory-mac
+      chmod 0644 /run/udev/nico-local/factory-mac
 
       DPU_CONTROL_MODE=$${DPU_CONTROL_MODE:-dpf}
       [ "$DPU_CONTROL_MODE" = dpf ] || {
@@ -172,13 +170,13 @@ build {
         echo "DPU fabric interface was not found in PCI slot 4" >&2
         exit 1
       }
-      host_interface=$(interface_for_pci_slot 00:07.0) || {
-        echo "DPU host interface was not found in PCI slot 7" >&2
-        exit 1
-      }
       DPU_ADMIN_MAC=$(cat "/sys/class/net/$admin_interface/address")
       DPU_FABRIC_MAC=$(cat "/sys/class/net/$fabric_interface/address")
-      DPU_HOST_MAC=$(cat "/sys/class/net/$host_interface/address")
+      DPU_HOST_MAC=$(host_link_mac "$DPU_FACTORY_MAC")
+      host_interface=$(interface_for_mac "$DPU_HOST_MAC") || {
+        echo "DPU host interface was not found by its configured MAC" >&2
+        exit 1
+      }
       DPU_SERIAL=$(cat /sys/class/dmi/id/product_serial)
 
       DPU_SECOND_UPLINK_MAC=$(secondary_fabric_mac "$DPU_FACTORY_MAC")
@@ -204,23 +202,24 @@ build {
         *[!A-Za-z0-9.:-]*|'') echo "invalid NICO_DPF_REGISTRY" >&2; exit 1 ;;
       esac
       rename_interface "$admin_interface" oob_net0
-      rename_interface fabric0 p0
-      rename_interface "$second_fabric_interface" p1
+      rename_interface fabric0 p0virt
+      rename_interface "$second_fabric_interface" p1virt
       ip link set dev oob_net0 up
-      ip link set dev p0 up
-      ip link set dev p1 up
+      ip link set dev p0virt up
+      ip link set dev p1virt up
       # systemd reads its EnvironmentFile, not this shell's local variables.
       # Publish the SMBIOS serial before hardware-init models the PCI VPD.
       append_environment DPU_SERIAL "$DPU_SERIAL"
       # Cloud-init may just have written hardware service drop-ins.
       systemctl daemon-reload
       systemctl restart nico-local-hardware-init.service
-      # p0 is a transparent wire to HBN's p0_if SF, not a host VTEP.
+      # Virtio interfaces carry the external fabric transport; native mlx5 owns p0/p1.
       # Native HBN/FRR own loopbacks, BGP, routing, and VXLAN encapsulation.
-      ip address flush dev p0
-      ip link set dev p0 mtu 9216
-      ip address flush dev p1
-      ip link set dev p1 mtu 9216
+      ip address flush dev p0virt
+      ip link set dev p0virt mtu 9216
+      ip address flush dev p1virt
+      ip link set dev p1virt mtu 9216
+      systemctl enable --now mlx5-backend.service
       cat >/etc/systemd/network/00-vm-nico-admin.link <<EOF
       [Match]
       MACAddress=$DPU_ADMIN_MAC
@@ -233,14 +232,14 @@ build {
       MACAddress=$DPU_FABRIC_MAC
 
       [Link]
-      Name=p0
+      Name=p0virt
       EOF
       cat >/etc/systemd/network/00-vm-nico-fabric-secondary.link <<EOF
       [Match]
       MACAddress=$DPU_SECOND_UPLINK_MAC
 
       [Link]
-      Name=p1
+      Name=p1virt
       EOF
       cat >/etc/systemd/network/00-vm-nico-host.link <<EOF
       [Match]
@@ -251,7 +250,7 @@ build {
       EOF
       cat >/etc/systemd/network/00-vm-nico-fabric.network <<EOF
       [Match]
-      Name=p0 p1
+      Name=p0 p1 p0virt p1virt
 
       [Network]
       DHCP=no
@@ -381,6 +380,21 @@ build {
   }
 
   provisioner "file" {
+    source      = "disable-gro.py"
+    destination = "/tmp/nico-local-disable-gro"
+  }
+
+  provisioner "file" {
+    source      = "nico-local-disable-gro.service"
+    destination = "/tmp/nico-local-disable-gro.service"
+  }
+
+  provisioner "file" {
+    source      = "nico-local-disable-gro.timer"
+    destination = "/tmp/nico-local-disable-gro.timer"
+  }
+
+  provisioner "file" {
     source      = "install-kubernetes.sh"
     destination = "/tmp/install-nico-local-kubernetes"
   }
@@ -406,11 +420,6 @@ build {
   }
 
   provisioner "file" {
-    source      = var.nico_local_devlink_binary
-    destination = "/tmp/nico-local-devlink"
-  }
-
-  provisioner "file" {
     source      = var.nico_local_hardware_init_binary
     destination = "/tmp/nico-local-hardware-init"
   }
@@ -432,38 +441,13 @@ build {
     destination = "/tmp/nico-local-ovsdb-proxy"
   }
   provisioner "file" {
+    source      = "10-nico-software-ovs.conf"
+    destination = "/tmp/10-nico-software-ovs.conf"
+  }
+
+  provisioner "file" {
     source      = "nico-local-ovsdb-proxy.service"
     destination = "/tmp/nico-local-ovsdb-proxy.service"
-  }
-
-  provisioner "file" {
-    source      = var.nico_local_mlxconfig_binary
-    destination = "/tmp/nico-local-mlxconfig"
-  }
-
-  provisioner "file" {
-    source      = var.nico_local_mlxdevm_binary
-    destination = "/tmp/nico-local-mlxdevm"
-  }
-
-  provisioner "file" {
-    source      = var.nico_local_mlxfwreset_binary
-    destination = "/tmp/nico-local-mlxfwreset"
-  }
-
-  provisioner "file" {
-    source      = var.nico_local_mlnx_sf_binary
-    destination = "/tmp/nico-local-mlnx-sf"
-  }
-
-  provisioner "file" {
-    source      = var.nico_local_mlxprivhost_binary
-    destination = "/tmp/nico-local-mlxprivhost"
-  }
-
-  provisioner "file" {
-    source      = var.nico_local_hbn_ip_binary
-    destination = "/tmp/nico-local-hbn-ip"
   }
 
   provisioner "file" {
@@ -474,6 +458,15 @@ build {
   provisioner "file" {
     source      = "configure-hbn-apparmor.sh"
     destination = "/tmp/configure-hbn-apparmor"
+  }
+
+  provisioner "file" {
+    source      = "nico-local-native-network"
+    destination = "/tmp/nico-local-native-network"
+  }
+  provisioner "file" {
+    source      = "nico-local-native-network.service"
+    destination = "/tmp/nico-local-native-network.service"
   }
 
   provisioner "file" {
@@ -557,25 +550,27 @@ build {
       "sudo install -m 0755 /tmp/nico-local-firmware-installer /usr/local/libexec/nico-local-firmware-installer",
       "sudo install -m 0644 /tmp/nico-local-firmware-status.service /etc/systemd/system/nico-local-firmware-status.service",
       "sudo systemctl enable nico-local-firmware-status.service",
-      "sudo install -m 0755 /tmp/nico-local-devlink /usr/local/sbin/devlink",
       "sudo install -m 0755 /tmp/nico-local-hardware-init /usr/local/libexec/nico-local-hardware-init",
       "sudo install -m 0755 /tmp/nico-local-host-link /usr/local/libexec/nico-local-host-link",
       "sudo install -m 0755 /tmp/nico-local-vf-link /usr/local/libexec/nico-local-vf-link",
       "sudo install -m 0644 /tmp/nico-local-vf-link@.service /etc/systemd/system/nico-local-vf-link@.service",
       "sudo install -m 0755 /tmp/nico-local-ovsdb-proxy /usr/local/libexec/nico-local-ovsdb-proxy",
+      "sudo install -d -m 0755 /etc/systemd/system/ovs-vswitchd.service.d",
+      "sudo install -m 0644 /tmp/10-nico-software-ovs.conf /etc/systemd/system/ovs-vswitchd.service.d/10-nico-software-ovs.conf",
       "sudo install -m 0644 /tmp/nico-local-ovsdb-proxy.service /etc/systemd/system/nico-local-ovsdb-proxy.service",
-      "sudo install -m 0755 /tmp/nico-local-mlxconfig /usr/local/sbin/mlxconfig",
-      "sudo install -m 0755 /tmp/nico-local-mlxdevm /opt/mellanox/iproute2/sbin/mlxdevm",
-      "sudo install -m 0755 /tmp/nico-local-mlxfwreset /usr/local/sbin/mlxfwreset",
-      "sudo install -m 0755 /tmp/nico-local-mlnx-sf /sbin/mlnx-sf",
-      "sudo install -m 0755 /tmp/nico-local-mlxprivhost /usr/local/sbin/mlxprivhost",
-      "sudo install -m 0755 /tmp/nico-local-hbn-ip /usr/local/libexec/nico-local-hbn-ip",
       "sudo install -m 0755 /tmp/nico-local-platform-detect /usr/local/libexec/nico-local-platform-detect",
       "sudo sh /tmp/configure-hbn-apparmor",
       "sudo install -m 0644 /tmp/nico-local-hardware-init.service /etc/systemd/system/nico-local-hardware-init.service",
       "sudo install -m 0644 /tmp/nico-local-host-link.service /etc/systemd/system/nico-local-host-link.service",
       "sudo install -m 0644 /tmp/01-nico-local-debug.conf /etc/ssh/sshd_config.d/01-nico-local-debug.conf",
       "sudo usermod --password '$6$nico-local$xo3fngUjtfH1By4rOXECl3eVlIFd49XBnm.Qc7C8RsVgshrKLJLFwbfttzDR7Pf.sj/3oDG8c0msYdILHp/a/0' vm",
+      "sudo install -m 0755 /tmp/nico-local-native-network /usr/local/libexec/nico-local-native-network",
+      "sudo install -m 0644 /tmp/nico-local-native-network.service /etc/systemd/system/nico-local-native-network.service",
+      "sudo install -m 0755 /tmp/nico-local-disable-gro /usr/local/libexec/nico-local-disable-gro",
+      "sudo install -m 0644 /tmp/nico-local-disable-gro.service /etc/systemd/system/nico-local-disable-gro.service",
+      "sudo install -m 0644 /tmp/nico-local-disable-gro.timer /etc/systemd/system/nico-local-disable-gro.timer",
+      "sudo systemctl enable nico-local-disable-gro.timer",
+      "sudo systemctl enable nico-local-native-network.service",
       "sudo systemctl enable nico-local-hardware-init.service",
       "sudo systemctl enable nico-local-ovsdb-proxy.service",
       "sudo systemctl enable nico-local-dpf-media-seed.service",

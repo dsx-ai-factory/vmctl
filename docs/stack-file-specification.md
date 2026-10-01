@@ -334,8 +334,11 @@ stacks need no changes.
 
 `pci_address: "0000:03:00.0"` selects the endpoint address visible inside the
 guest, not the root-port address. Supported addresses are lowercase
-`0000:01:00.0` through `0000:0d:00.0`: domain zero, buses 1–13, slot zero,
-function zero. When any attachment selects an address, all explicit addresses
+`0000:01:00.0` through `0000:0d:00.7`: domain zero, buses 1–13, slot zero,
+functions zero through seven. Functions sharing a bus share one PCI slot and
+root port; function zero must be explicitly present on that bus. For example,
+`0000:01:00.0` and `0000:01:00.1` expose two PFs of one device.
+When any attachment selects an address, all explicit addresses
 are reserved first. Remaining attachments receive incrementing free buses
 starting at 1 in binding-name order, skipping reservations. Duplicate and
 unsupported addresses are rejected. Power-only device ports cannot select a PCI
@@ -345,7 +348,10 @@ including unused ones, ahead of hotplug NIC buses. Its root slots `0x10`–`0x11
 egress; conflicting configurations are rejected before launch. Introducing an
 override can change automatic device and NIC addresses within that VM.
 Changing or removing an override requires teardown and recreation. Existing
-stack files require no migration.
+stack files require no migration. On a shared bus, slot zero is reserved for
+PFs and VFs receive disjoint address ranges starting at slot one, with at most
+248 VFs in total across the attached PFs. Single-PF buses retain their existing
+VF layout.
 
 Unknown fields,
 declarations, and ports are rejected. Image port membership is checked after resolving its

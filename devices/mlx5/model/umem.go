@@ -1,0 +1,77 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+package model
+
+import "encoding/binary"
+
+// userMemory retains the driver's pinned guest page list. Registration alone
+// grants no access: queue creation must validate the owner and requested extent.
+type userMemory struct {
+	owner     uint16
+	pageShift uint
+	offset    uint32
+	pages     []uint64
+}
+
+func (m *Model) userMemoryCommand(op uint16, in, out []byte) error {
+	if len(out) < 16 {
+		out[0] = 0x51
+		return nil
+	}
+	if !m.initialized {
+		out[0] = 4
+		return nil
+	}
+	uid := binary.BigEndian.Uint16(in[2:4])
+	if uid == 0 || !m.userContexts[uid] {
+		out[0] = 3
+		return nil
+	}
+	if op == 0xa0a {
+		if len(in) != 16 || !allZero(in[4:8]) || in[8] != 0 || !allZero(in[12:]) {
+			out[0] = 3
+			return nil
+		}
+		id := binary.BigEndian.Uint32(in[8:12])
+		memory := m.userMemory[id]
+		if memory == nil || memory.owner != uid {
+			out[0] = 5
+			return nil
+		}
+		delete(m.userMemory, id)
+		return nil
+	}
+	if len(in) < 56 {
+		out[0] = 0x50
+		return nil
+	}
+	// The fixed header is 16 bytes followed by a 32-byte UMEM context.
+	// ATS and all reserved fields are unsupported. MTT entries retain R/W bits.
+	count := binary.BigEndian.Uint64(in[40:48])
+	shift := uint(in[35]) + 12
+	offset := binary.BigEndian.Uint32(in[36:40])
+	if !allZero(in[4:35]) || in[35] > 18 || count == 0 || count > 4096 ||
+		uint64(len(in))-48 != count*8 || uint64(offset) >= uint64(1)<<shift {
+		out[0] = 3
+		return nil
+	}
+	pages := make([]uint64, count)
+	for i := range pages {
+		page := binary.BigEndian.Uint64(in[48+i*8 : 56+i*8])
+		base := page &^ uint64(3)
+		if page&3 == 0 || base&((uint64(1)<<shift)-1) != 0 || base > ^uint64(0)-(uint64(1)<<shift) {
+			out[0] = 3
+			return nil
+		}
+		pages[i] = page
+	}
+	for id := uint32(1); id < 64; id++ {
+		if m.userMemory[id] == nil {
+			m.userMemory[id] = &userMemory{owner: uid, pageShift: shift, offset: offset, pages: pages}
+			binary.BigEndian.PutUint32(out[8:12], id)
+			return nil
+		}
+	}
+	out[0] = 0xf
+	return nil
+}

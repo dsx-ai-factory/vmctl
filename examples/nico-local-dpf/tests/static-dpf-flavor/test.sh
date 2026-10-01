@@ -30,7 +30,9 @@ jq -n '{
     },
     spec:{
       dpuMode:"zero-trust",
-      nvconfig:[{device:"*", parameters:["HIDE_PORT2_PF=True"]}],
+      nvconfig:[{device:"*", parameters:["HIDE_PORT2_PF=True", "LAG_RESOURCE_ALLOCATION=1", "PF_NUM_PF_MSIX=228"]}],
+      configFiles:[{path:"/etc/mellanox/mlnx-bf.conf",raw:"ENABLE_ESWITCH_MULTIPORT=\"yes\"\n"},
+                   {path:"/etc/mellanox/mlnx-ovs.conf",raw:"OVS_DOCA=\"yes\"\n"}],
       grub:{kernelParameters:["earlycon=pl011,0x13010000"]},
       ovs:{rawConfigScript:"upstream hardware OVS configuration"}
     },
@@ -154,13 +156,16 @@ NICO_LOCAL_KUBECONFIG=$work_dir/kubeconfig \
 
 jq -e '
   .items[0].metadata.name == "carbide-dpu-flavor-test" and
-  .items[0].spec.grub.kernelParameters == [] and
-  (.items[0].spec.ovs.rawConfigScript | contains("datapath_type=system") | not) and
-  (.items[0].spec.ovs.rawConfigScript | contains("set bridge br-sfc datapath_type=netdev")) and
-  (.items[0].spec.ovs.rawConfigScript | contains("set bridge br-hbn datapath_type=netdev")) and
-  (.items[0].spec.ovs.rawConfigScript | contains("other_config:default-datapath-type=netdev")) and
+  .items[0].spec.grub.kernelParameters == ["hugepagesz=2048kB", "hugepages=512"] and
+  (.items[0].spec.ovs.rawConfigScript | contains("datapath_type=netdev") | not) and
+  (.items[0].spec.ovs.rawConfigScript | contains("set bridge br-sfc datapath_type=system")) and
+  (.items[0].spec.ovs.rawConfigScript | contains("set bridge br-hbn datapath_type=system")) and
+  (.items[0].spec.ovs.rawConfigScript | contains("set Open_vSwitch . other_config:default-datapath-type=system")) and
   (.items[0].spec.ovs.rawConfigScript | contains("configure_physical_uplinks")) and
-  (.items[0].spec.ovs.rawConfigScript | contains("other_config:hw-offload=false"))
+  (.items[0].spec.ovs.rawConfigScript | contains("other_config:hw-offload=false")) and
+  (.items[0].spec.ovs.rawConfigScript | contains("other_config:doca-init=false")) and
+  (.items[0].spec.ovs.rawConfigScript | contains("other_config:dpdk-init=false")) and
+  (.items[0].spec.ovs.rawConfigScript | contains("other_config:hw-offload=true") | not)
 ' "$work_dir/flavors.json" >/dev/null
 [[ $(wc -l <"$work_dir/operations") -eq 1 ]]
 
@@ -173,6 +178,38 @@ NICO_LOCAL_KUBECONFIG=$work_dir/kubeconfig \
 
 # Execute the actual physical-port adapter, with command boundaries recorded.
 ovs_script=$(jq -r '.items[0].spec.ovs.rawConfigScript' "$work_dir/flavors.json")
+python3 - "$example_dir" "$work_dir/flavors.json" "$work_dir/original-flavors.json" <<'PY'
+import json
+import pathlib
+import subprocess
+import sys
+import yaml
+
+example = pathlib.Path(sys.argv[1])
+configured = json.loads(pathlib.Path(sys.argv[2]).read_text())["items"][0]["spec"]
+original = json.loads(pathlib.Path(sys.argv[3]).read_text())["items"][0]["spec"]
+generated_files = {entry["path"]: entry["raw"] for entry in configured["configFiles"]}
+assert 'OVS_DOCA="no"' in generated_files["/etc/mellanox/mlnx-ovs.conf"]
+for key in ("nvconfig", "dpuMode"):
+    assert configured[key] == original[key], f"hardware contract changed: {key}"
+for name in ("zero-trust", "trusted-host"):
+    spec = yaml.safe_load((example / "flavors" / (name + ".yaml")).read_text())["spec"]
+    script = spec["ovs"]["rawConfigScript"]
+    subprocess.run(["bash", "-n"], input=script, text=True, check=True)
+    assert spec["grub"]["kernelParameters"] == ["hugepagesz=2048kB", "hugepages=512"]
+    assert "sysctl -w vm.nr_hugepages=512" in script
+    assert "other_config:doca-init=false" in script
+    assert "other_config:hw-offload=false" in script
+    assert "type=system mtu_request=9216" in script
+    assert "hw-offload=true" not in script
+    assert '-- clear interface "$uplink" options' in script
+    assert "LAG_RESOURCE_ALLOCATION=1" in spec["nvconfig"][0]["parameters"]
+    files = {entry["path"]: entry["raw"] for entry in spec["configFiles"]}
+    assert 'ENABLE_ESWITCH_MULTIPORT="yes"' in files["/etc/mellanox/mlnx-bf.conf"]
+    assert 'OVS_DOCA="no"' in files["/etc/mellanox/mlnx-ovs.conf"]
+    if name == "zero-trust":
+        assert script.rstrip("\n") == configured["ovs"]["rawConfigScript"].rstrip("\n"), "reference and generated flavor diverged"
+PY
 source <(sed -n '/^configure_physical_uplinks() {/,/^}/p' <<<"$ovs_script")
 calls=()
 ip() { [[ "$*" == 'link show dev p0' || "$*" == 'link show dev p1' ]]; }
@@ -200,7 +237,7 @@ for vf in {-1..13}; do
   else bridge=br-vf$vf; patch=pvf$vf; fi
   offset=$(( (vf + 1) * 3 ))
   [[ ${calls[$offset]} == "--timeout 15 --may-exist add-br $bridge" ]]
-  [[ ${calls[$((offset + 1))]} == "--timeout 15 set bridge $bridge datapath_type=netdev fail_mode=standalone" ]]
+  [[ ${calls[$((offset + 1))]} == "--timeout 15 set bridge $bridge datapath_type=system fail_mode=standalone" ]]
   [[ ${calls[$((offset + 2))]} == "--timeout 15 br-set-external-id $bridge bridge-uplink $patch" ]]
 done
 

@@ -69,7 +69,7 @@ grep -Fq 'host_destination=$artifact_root/host-image' "$repo_root/library/nico/l
 grep -Fq 'dpu_destination=$artifact_root/dpu-image' "$repo_root/library/nico/lab/k8s/pxe-dpf-patch.json"
 grep -Fq 'dpu-qcow-imager.efi' "$repo_root/library/nico/lab/k8s/pxe-dpf-patch.json"
 
-test "$(grep -Fc 'image: nico-local-dpf/host' "$stack")" -eq 2
+test "$(grep -Ec '^[[:space:]]+(image|tag): nico-local-dpf/host$' "$stack")" -eq 2
 test "$(grep -Fc 'image: nico-local-dpf/dpu-target' "$stack")" -eq 2
 test "$(grep -Fc 'image: nico-local-dpf/dpu-os' "$stack")" -eq 0
 grep -Fq 'NICO_LOCAL_PXE_ADMIN_ORIGIN:' "$stack"

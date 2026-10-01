@@ -122,7 +122,7 @@ func TestSFWindowsAndSharedInterrupts(t *testing.T) {
 	if m.queue != 0x1000 || m.sfs[1].model.queue != 0x7000 {
 		t.Fatal("SF command queue aliases PF")
 	}
-	m.sfs[1].model.pending = 1 << 19
+	m.sfs[1].model.notifyEQ(&eventQueue{vector: 19, producer: 1, armed: true})
 	if m.MSIXPending() != 1<<19 || m.MSIXPending() != 0 {
 		t.Fatal("SF interrupt was not delivered exactly once through shared PCI MSI-X")
 	}
@@ -296,5 +296,85 @@ func TestSFManagerSetsNodeGUIDAfterMAC(t *testing.T) {
 	clear(in[8:12])
 	if out := firmware(t, m, 0x755, in, 16); out[0] != 3 {
 		t.Fatal("SF GUID configuration changed PF identity")
+	}
+}
+
+func TestSFParentQueriesAllocatedCapabilities(t *testing.T) {
+	for _, embedded := range []bool{false, true} {
+		m, _ := sfManager(t)
+		m.embedded = embedded
+		in := sfRequest(SFBaseID, 16)
+		in[8] = 0x80
+		if out := firmware(t, m, 0x100, in, 4112); out[0] != 3 {
+			t.Fatal("unallocated SF accepted")
+		}
+		mustCommand(t, m, opAllocSF, sfRequest(SFBaseID, 16))
+		for _, modifier := range []uint16{0, 1} {
+			binary.BigEndian.PutUint16(in[6:8], modifier)
+			out := firmware(t, m, 0x100, in, 4112)
+			want := m.sfs[0].model.caps
+			if modifier == 0 {
+				want = m.sfs[0].model.maximumCaps()
+			}
+			if out[0] != 0 || !bytes.Equal(out[16:272], want[:]) {
+				t.Fatalf("SF capabilities: %x", out[:32])
+			}
+		}
+		in[9] = 1
+		if out := firmware(t, m, 0x100, in, 4112); out[0] != 3 {
+			t.Fatal("reserved bits accepted")
+		}
+		in[9] = 0
+		mustCommand(t, m, opDeallocSF, sfRequest(SFBaseID, 16))
+		if out := firmware(t, m, 0x100, in, 4112); out[0] != 3 {
+			t.Fatal("deallocated SF accepted")
+		}
+	}
+}
+
+func TestSFDefaultMACsAreConsecutiveAndStable(t *testing.T) {
+	m, _ := sfManager(t)
+	m.SetMAC([6]byte{2, 0x12, 0x34, 0x56, 0x78, 0xff})
+	for i := uint16(0); i < MaxSFs; i++ {
+		function := uint16(SFBaseID) + i
+		request := sfRequest(function, 16)
+		mustCommand(t, m, opAllocSF, request)
+		child := m.sfs[i].model
+		want := [6]byte{2, 0x12, 0x34, 0x56, 0xf9, byte(i - 1)}
+		if i == 0 {
+			want = [6]byte{2, 0x12, 0x34, 0x56, 0xf8, 0xff}
+		}
+		check := func() {
+			t.Helper()
+			out := firmware(t, m, 0x754, func() []byte {
+				in := sfRequest(function, 16)
+				in[8] = 0x80
+				return in
+			}(), 272)
+			if out[0] != 0 || !bytes.Equal(out[262:268], want[:]) {
+				t.Fatalf("SF %d MAC: got %x (status %d), want %x", i, out[262:268], out[0], want)
+			}
+		}
+		check()
+		child.Reset()
+		check()
+		mustCommand(t, m, opDeallocSF, request)
+		mustCommand(t, m, opAllocSF, request)
+		check()
+	}
+}
+
+func TestSFConfiguredMACSurvivesReset(t *testing.T) {
+	m, _ := sfManager(t)
+	mustCommand(t, m, opAllocSF, sfRequest(SFBaseID, 16))
+	in := sfRequest(SFBaseID, 512)
+	in[8], in[15] = 0x80, 8
+	want := []byte{2, 9, 8, 7, 6, 5}
+	copy(in[502:508], want)
+	mustCommand(t, m, 0x755, in)
+	child := m.sfs[0].model
+	child.Reset()
+	if !bytes.Equal(child.port.mac[:], want) {
+		t.Fatalf("reset replaced configured MAC: %x", child.port.mac)
 	}
 }

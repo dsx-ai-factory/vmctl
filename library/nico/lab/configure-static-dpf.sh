@@ -42,9 +42,9 @@ read -r -d '' ovs_script <<'SCRIPT' || true
 set -euo pipefail
 
 configure_physical_uplinks() {
-  # The two virtio wires are real Linux netdevs, not mlx5 DPDK devices.
-  # Validate both before changing OVS. DPF's AddPort preserves an existing
-  # port in this bridge, so native SFC remains the forwarding owner.
+  # p0/p1 are native mlx5 uplinks; p0virt/p1virt are backend transports.
+  # Validate both before changing OVS. Use Linux ports for software forwarding;
+  # discard stale DPDK device arguments from an earlier accelerated flavor.
   local uplink
   for uplink in p0 p1; do
     ip link show dev "$uplink" >/dev/null || {
@@ -71,22 +71,28 @@ configure_intercept_bridges() {
     if (( vf == -1 )); then bridge=br-vpc; patch=phost
     else bridge=br-vf$vf; patch=pvf$vf; fi
     ovs-vsctl --timeout 15 --may-exist add-br "$bridge" || return
-    ovs-vsctl --timeout 15 set bridge "$bridge" datapath_type=netdev fail_mode=standalone || return
+    ovs-vsctl --timeout 15 set bridge "$bridge" datapath_type=system fail_mode=standalone || return
     ovs-vsctl --timeout 15 br-set-external-id "$bridge" bridge-uplink "$patch" || return
   done
 }
 
+# The first provisioning pass runs before the GRUB hugepage reservation applies.
+# Retain the existing HBN hugepage reservation during this forwarding transition.
+sysctl -w vm.nr_hugepages=512
+test "$(cat /proc/sys/vm/nr_hugepages)" -ge 512
+sed -i 's/^OVS_DOCA=.*/OVS_DOCA="no"/' /etc/mellanox/mlnx-ovs.conf
 ovs-vsctl --timeout 15 --if-exists del-br ovsbr1
 ovs-vsctl --timeout 15 --if-exists del-br ovsbr2
-ovs-vsctl --timeout 15 set Open_vSwitch . other_config:hw-offload=false
-# Native HBN uses the userspace OVS datapath on modeled SF veths. Keep this
-# DPF-executed script aligned with the image's host-link hardware setup:
-# DPF runs it after VM first boot and would otherwise revert those bridges.
-ovs-vsctl --timeout 15 set Open_vSwitch . other_config:default-datapath-type=netdev
+ovs-vsctl --timeout 15 set Open_vSwitch . other_config:doca-init=false \
+  other_config:dpdk-init=false other_config:hw-offload=false \
+  other_config:pmd-quiet-idle=true other_config:max-idle=20000 \
+  other_config:max-revalidator=5000
+ovs-vsctl --timeout 15 set Open_vSwitch . other_config:default-datapath-type=system
+modprobe openvswitch
 systemctl restart openvswitch-switch.service
 
 ovs-vsctl --timeout 15 --may-exist add-br br-sfc
-ovs-vsctl --timeout 15 set bridge br-sfc datapath_type=netdev fail_mode=secure
+ovs-vsctl --timeout 15 set bridge br-sfc datapath_type=system fail_mode=secure
 # The internal bridge port otherwise auto-configures to the minimum MTU
 # across every attached interface, including patch-port peers several
 # hops away (e.g. an SF port left at the 1500 default). That silently
@@ -97,7 +103,7 @@ ovs-vsctl --timeout 15 set interface br-sfc mtu_request=9216
 configure_physical_uplinks
 
 ovs-vsctl --timeout 15 --may-exist add-br br-hbn
-ovs-vsctl --timeout 15 set bridge br-hbn datapath_type=netdev fail_mode=secure
+ovs-vsctl --timeout 15 set bridge br-hbn datapath_type=system fail_mode=secure
 # Same auto-MTU pitfall as br-sfc above; HBN owns tenant L3/EVPN traffic
 # so it must match the jumbo path too.
 ovs-vsctl --timeout 15 set interface br-hbn mtu_request=9216
@@ -128,7 +134,7 @@ replacement_names=$(jq -c --arg script "$ovs_script" '
   [.items[] | select(.spec.dpuMode == "zero-trust" and
     any(.spec.nvconfig[]?.parameters[]?; . == "HIDE_PORT2_PF=True")) |
     select(.spec.ovs.rawConfigScript != $script or
-      (.spec.grub.kernelParameters // [] | length) != 0) | .metadata.name]
+      (.spec.grub.kernelParameters // []) != ["hugepagesz=2048kB", "hugepages=512"]) | .metadata.name]
 ' <<<"$flavors")
 api_replicas=
 restore_api() {
@@ -228,7 +234,7 @@ for flavor in "${flavor_names[@]}"; do
   needs_replacement=$(jq --arg name "$flavor" --arg script "$ovs_script" '
     any(.items[]; .metadata.name == $name and
       (.spec.ovs.rawConfigScript != $script or
-        (.spec.grub.kernelParameters // [] | length) != 0))
+        (.spec.grub.kernelParameters // []) != ["hugepagesz=2048kB", "hugepages=512"]))
   ' <<<"$flavors")
   referenced=$(jq --arg name "$flavor" 'any(.items[]; .spec.dpuFlavor == $name)' <<<"$dpus")
   set_referenced=$(jq --arg name "$flavor" 'any(.items[]; .spec.dpuTemplate.spec.dpuFlavor == $name)' <<<"$dpusets")
@@ -252,8 +258,8 @@ for flavor in "${flavor_names[@]}"; do
     .items[] | select(.metadata.name == $name)
   ' <<<"$flavors")
   current_script=$(jq -r '.spec.ovs.rawConfigScript // ""' <<<"$current")
-  current_grub_parameters=$(jq '.spec.grub.kernelParameters // [] | length' <<<"$current")
-  if [[ "$current_script" == "$ovs_script" && "$current_grub_parameters" -eq 0 ]]; then
+  current_grub_parameters=$(jq -c '.spec.grub.kernelParameters // []' <<<"$current")
+  if [[ "$current_script" == "$ovs_script" && "$current_grub_parameters" == '["hugepagesz=2048kB","hugepages=512"]' ]]; then
     continue
   fi
 
@@ -265,7 +271,8 @@ for flavor in "${flavor_names[@]}"; do
   # The existing object's finalizers remain intact for normal DPF deletion.
   replacement=$(jq -c --arg script "$ovs_script" '
     .spec.ovs.rawConfigScript = $script |
-    .spec.grub.kernelParameters = [] |
+    .spec.grub.kernelParameters = ["hugepagesz=2048kB", "hugepages=512"] |
+    (.spec.configFiles[] | select(.path == "/etc/mellanox/mlnx-ovs.conf") | .raw) |= gsub("OVS_DOCA=\"yes\""; "OVS_DOCA=\"no\"") |
     del(
       .metadata.creationTimestamp,
       .metadata.generation,

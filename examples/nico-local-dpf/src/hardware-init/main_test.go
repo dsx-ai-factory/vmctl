@@ -4,7 +4,6 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -85,76 +84,33 @@ func TestNetdevAttributeUnavailableAllowsDownCarrier(t *testing.T) {
 	}
 }
 
-func TestWritePCIIdentityModelsBlueField3AndSerialNumber(t *testing.T) {
-	directory := t.TempDir()
-	const serial = "MT020000010003"
-
-	if err := writePCIIdentity(directory, serial); err != nil {
-		t.Fatalf("writePCIIdentity() error = %v", err)
-	}
-	deviceID, err := os.ReadFile(filepath.Join(directory, "device"))
-	if err != nil {
-		t.Fatalf("read device ID: %v", err)
-	}
-	if string(deviceID) != blueField3ID {
-		t.Fatalf("device ID = %q, want %q", deviceID, blueField3ID)
-	}
-	for name, want := range map[string]string{
-		"class":            ethernetClassID,
-		"modalias":         blueField3Modalias,
-		"subsystem_device": blueField3ID,
-		"subsystem_vendor": mellanoxVendorID,
-		"vendor":           mellanoxVendorID,
-	} {
-		contents, err := os.ReadFile(filepath.Join(directory, name))
-		if err != nil {
-			t.Fatalf("read %s: %v", name, err)
-		}
-		if string(contents) != want {
-			t.Fatalf("%s = %q, want %q", name, contents, want)
+func TestLinkPhysicalDevicePreservesKernelAssociation(t *testing.T) {
+	root := t.TempDir()
+	netdev, mirror, device := filepath.Join(root, "netdev"), filepath.Join(root, "mirror"), filepath.Join(root, "virtio3")
+	for _, path := range []string{netdev, mirror, device} {
+		if err := os.Mkdir(path, 0755); err != nil {
+			t.Fatal(err)
 		}
 	}
-	driver, err := os.Readlink(filepath.Join(directory, "driver"))
+	if err := os.Symlink(device, filepath.Join(netdev, "device")); err != nil {
+		t.Fatal(err)
+	}
+	if err := linkPhysicalDevice(netdev, mirror); err != nil {
+		t.Fatal(err)
+	}
+	got, err := filepath.EvalSymlinks(filepath.Join(mirror, "device"))
 	if err != nil {
-		t.Fatalf("read driver link: %v", err)
+		t.Fatal(err)
 	}
-	if driver != "/sys/bus/pci/drivers/mlx5_core" {
-		t.Fatalf("driver link = %q", driver)
-	}
-	vpd, err := os.ReadFile(filepath.Join(directory, "vpd"))
-	if err != nil {
-		t.Fatalf("read VPD: %v", err)
-	}
-	wantVPD := append([]byte{0x90, 17, 0, 'S', 'N', 14}, []byte(serial)...)
-	wantVPD = append(wantVPD, 0x78)
-	if !bytes.Equal(vpd, wantVPD) {
-		t.Fatalf("VPD = %v, want %v", vpd, wantVPD)
+	if got != device {
+		t.Fatalf("device = %q, want real kernel device %q", got, device)
 	}
 }
 
-func TestWritePCIIdentityRequiresSerialNumber(t *testing.T) {
-	if err := writePCIIdentity(t.TempDir(), " \n\t"); err == nil {
-		t.Fatal("writePCIIdentity() error = nil, want missing serial error")
-	}
-}
-
-func TestCreateMSTDevicePersistsFactoryMAC(t *testing.T) {
-	directory := t.TempDir()
-	if err := createMSTDevice(directory, "02:00:00:01:00:02"); err != nil {
-		t.Fatalf("createMSTDevice() error = %v", err)
-	}
-	contents, err := os.ReadFile(filepath.Join(directory, "mt41692_pciconf0"))
-	if err != nil {
-		t.Fatalf("read modeled MST device: %v", err)
-	}
-	if string(contents) != "02:00:00:01:00:02\n" {
-		t.Fatalf("modeled MST state = %q", contents)
-	}
-}
-
-func TestCreateMSTDeviceRejectsInvalidFactoryMAC(t *testing.T) {
-	if err := createMSTDevice(t.TempDir(), "not-a-mac"); err == nil {
-		t.Fatal("createMSTDevice() error = nil, want invalid factory MAC error")
+func TestLinkPhysicalDevicePreservesMissingDeviceError(t *testing.T) {
+	err := linkPhysicalDevice(t.TempDir(), t.TempDir())
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("error = %v, want missing device", err)
 	}
 }
 

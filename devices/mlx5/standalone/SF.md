@@ -32,6 +32,14 @@ limit, not the largest SF number. SF allocation and queue state are volatile
 HCA resources. DPU OS configuration recreates them after reset. Persistent
 firmware mode and identity continue to belong to the logical device's filesystem.
 
+Default SF MAC addresses are consecutive: the parent PF MAC plus `0x8000`
+plus the SF allocation-slot index. Addition wraps within the lower 40 bits;
+the first byte is retained with the locally administered unicast bits set.
+This reserves a range separate from the host PF/VF low-byte addresses and
+prevents SF services from sharing the old fallback MAC. Reallocating the same
+slot derives the same default, while a MAC explicitly programmed through devlink
+survives an SF reset. The software SF number does not determine this default.
+
 ## Acceptance workflow
 
 Use the same disposable catalog and matching installed `vm` described in the

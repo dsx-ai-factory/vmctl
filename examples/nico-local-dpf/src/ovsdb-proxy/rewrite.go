@@ -13,7 +13,7 @@ import (
 type object map[string]json.RawMessage
 type vfLookup func(string) (bool, error)
 
-// Rewrite only the native SFC insertion of a positively identified modeled VF.
+// Rewrite only the native SFC insertion of a positively identified modeled VF, native uplink, or SF representor.
 // Deletion, UUID-based updates, MTU, options, and all other tables remain native.
 // RawMessage preserves unknown fields and numbers (including large RPC IDs).
 func rewrite(message json.RawMessage, modeled vfLookup) (json.RawMessage, error) {
@@ -59,6 +59,9 @@ func rewrite(message json.RawMessage, modeled vfLookup) (json.RawMessage, error)
 			continue
 		}
 		row["type"] = json.RawMessage(`"system"`)
+		if name == "p0" || name == "p1" || sfName.MatchString(name) {
+			row["options"] = json.RawMessage(`["map",[]]`)
+		}
 		op["row"], err = json.Marshal(row)
 		if err != nil {
 			return nil, protocolError(err)

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -77,7 +78,31 @@ func nativeDeviceArguments(request StartRequest, runtime Runtime, isa, machine s
 			args = append(args, "-device", fmt.Sprintf("pcie-root-port,id=vm-native-bus-%d,chassis=%d,slot=%d,bus=pcie.0,addr=0x%x.%d,multifunction=on", bus, 32+bus, 17+bus, 0x10+(bus-1)/8, (bus-1)%8))
 		}
 	}
+	order := make([]int, len(request.Devices))
+	functions := make([]int, len(request.Devices))
+	counts := make(map[int]int)
 	for i, d := range request.Devices {
+		order[i] = i
+		if buses != nil {
+			counts[buses[i]]++
+		}
+		if d.PCIAddress != "" {
+			functions[i] = int(d.PCIAddress[11] - '0')
+		}
+	}
+	if buses != nil {
+		sort.SliceStable(order, func(i, j int) bool {
+			a, b := order[i], order[j]
+			if buses[a] != buses[b] {
+				return buses[a] < buses[b]
+			}
+			return functions[a] < functions[b]
+		})
+	}
+	// Reserve slot zero for PFs; shared-bus VFs occupy disjoint ranges above it.
+	nextVF := make(map[int]int)
+	for _, i := range order {
+		d := request.Devices[i]
 		if !filepath.IsAbs(d.Library) {
 			return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "native PCI device configuration is invalid"}
 		}
@@ -96,7 +121,15 @@ func nativeDeviceArguments(request StartRequest, runtime Runtime, isa, machine s
 			port = fmt.Sprintf("vm-native-bus-%d", buses[i])
 		}
 		pci := d.Interface.PCI
-		frontend := fmt.Sprintf("vmctl-pci,id=vm-native-device%s,bus=%s,addr=0,library=%s,config=%s,vendor-id=%d,device-id=%d,class-id=%d,revision=%d", suffix, port, escape(d.Library), escape(config), pci.VendorID, pci.DeviceID, pci.ClassID, pci.Revision)
+		addr := "0"
+		if functions[i] != 0 {
+			addr = fmt.Sprintf("0.%d", functions[i])
+		}
+		frontend := fmt.Sprintf("vmctl-pci,id=vm-native-device%s,bus=%s,addr=%s,library=%s,config=%s,vendor-id=%d,device-id=%d,class-id=%d,revision=%d", suffix, port, addr, escape(d.Library), escape(config), pci.VendorID, pci.DeviceID, pci.ClassID, pci.Revision)
+		shared := buses != nil && counts[buses[i]] > 1
+		if shared {
+			frontend += ",multifunction=on"
+		}
 		for bar, size := range d.Interface.BARs {
 			frontend += fmt.Sprintf(",bar%d-size=%d", bar, size)
 		}
@@ -120,6 +153,21 @@ func nativeDeviceArguments(request StartRequest, runtime Runtime, isa, machine s
 		}
 		if v := d.Interface.SRIOV; v != nil {
 			frontend += fmt.Sprintf(",sriov-vfs=%d,vf-device-id=%d", v.TotalVFs, v.DeviceID)
+			if shared {
+				bus := buses[i]
+				start := nextVF[bus]
+				if start == 0 {
+					start = 8
+				}
+				end := start + int(v.TotalVFs)
+				if end > 256 {
+					return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "native PCI VF address capacity is exhausted",
+						Fields: []diagnostic.Field{{Label: "PCI bus", Value: fmt.Sprintf("0000:%02x", bus)}},
+						Hint:   "reduce total VF capacity on this bus to at most 248 or place PFs on separate buses"}
+				}
+				frontend += fmt.Sprintf(",vf-offset=%d", start-functions[i])
+				nextVF[bus] = end
+			}
 			if v.Dynamic {
 				frontend += ",dynamic-vfs=on"
 			}

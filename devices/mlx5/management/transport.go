@@ -104,7 +104,7 @@ func (s *Server) poll() {
 			switch peer.Port {
 			case "host":
 				role = control.Host
-			case "dpu":
+			case "dpu", "dpu-b":
 				role = control.DPU
 			}
 		}

@@ -46,7 +46,6 @@ grep -Fq 'nico_machine_interface_id_from_user_data' "$image_recipe"
 grep -Fq '/usr/local/libexec/run-nico-dpu-scout' "$image_recipe"
 grep -Fq 'interface-id = "$DPU_MACHINE_INTERFACE_ID"' "$image_recipe"
 grep -Fq 'EnvironmentFile=-/etc/vm/environment' "$hardware_init_service"
-grep -Fq 'ExecStartPost=/sbin/mlnx-sf --restore' "$hardware_init_service"
 test "$(grep -Fc 'NICO_SITE_ADMIN_PREFIX:' "$example_dir/vm.yaml")" -eq 3
 test "$(grep -Fc 'NICO_SITE_BMC_GATEWAY:' "$example_dir/vm.yaml")" -eq 3
 test "$(grep -Fc 'DPU_FACTORY_MAC:' "$example_dir/vm.yaml")" -eq 2
@@ -62,7 +61,6 @@ grep -Fq 'source      = "nico-local-dpf.modules.conf"' "$image_recipe"
 grep -Fq '/etc/modules-load.d/nico-local-dpf.conf' "$image_recipe"
 grep -Fqx 'fwctl' "$modules_load"
 grep -Fqx 'mlx5_fwctl' "$modules_load"
-grep -Fqx 'rdma_rxe' "$modules_load"
 if grep -Eq '^After=.*local-fs.target' "$service"; then
   echo 'DPU media consumer cannot depend on local-fs.target before cloud-init-local' >&2
   exit 1

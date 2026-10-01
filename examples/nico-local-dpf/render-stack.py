@@ -21,6 +21,8 @@ def render(count):
     native_arm = platform.machine() in ("aarch64", "arm64")
     templates = {role: stack["vms"][f"{PREFIX}-{role}-1"]
                  for role in ("host", "dpu", "host-bmc", "dpu-bmc")}
+    device_template = stack["devices"]["mlx5nic-1"]
+    power_template = stack["devices"]["board-power-1"]
     stack["vms"] = {name: vm for name, vm in stack["vms"].items()
                     if name in (f"{PREFIX}-nico", f"{PREFIX}-tor")}
     stack["networks"] = {name: network for name, network in stack["networks"].items()
@@ -34,11 +36,14 @@ def render(count):
     control["env"]["NICO_LOCAL_HOST_LEASES"]["value"] = ",".join(
         f"02:00:00:{number:02x}:00:02=192.168.49.{number + 4}"
         for number in range(1, count + 1))
+    stack["devices"] = {}
     for number in range(1, count + 1):
         for suffix in ("", "b"):
             network = f"{PREFIX}-uplink-{number}{suffix}"
             stack["networks"][network] = {"mtu": 9216}
         stack["networks"][f"{PREFIX}-host-link-{number}"] = {"mtu": 9000}
+        stack["devices"][f"mlx5nic-{number}"] = copy.deepcopy(device_template)
+        stack["devices"][f"board-power-{number}"] = copy.deepcopy(power_template)
         for role, template in templates.items():
             vm = copy.deepcopy(template)
             vm["smbios"]["serial"] = {
@@ -62,6 +67,9 @@ def render(count):
                 vm.pop("machine_type", None)
                 vm["cpu_model"] = "host"
                 vm["firmware"] = "host/output/host-firmware.fd"
+            for device in vm.get("devices", {}).values():
+                source = device["source"]
+                device["source"] = f"{source.rsplit('-', 1)[0]}-{number}"
             if role == "dpu":
                 # DOCA OVS needs LSE atomics absent from the default Cortex-A72.
                 vm["cpu_model"] = "host" if native_arm else "max"
@@ -73,10 +81,14 @@ def render(count):
             tor["nics"].append({"network": f"{PREFIX}-uplink-{number}{suffix}",
                                 "mac": f"52:54:00:30:00:{number + offset:02x}"})
     # The rendered file lives under output/; preserve source-relative paths.
-    for image in stack["images"].values():
-        image["build"] = str(EXAMPLE / image["build"])
+    for device in stack.get("devices", {}).values():
+        if "build" in device:
+            device["build"] = str(EXAMPLE / device["build"])
     for vm in stack["vms"].values():
         vm["firmware"] = str(EXAMPLE / vm["firmware"])
+        image = vm.get("image")
+        if isinstance(image, dict) and "build" in image:
+            image["build"]["path"] = str(EXAMPLE / image["build"]["path"])
     return stack
 
 

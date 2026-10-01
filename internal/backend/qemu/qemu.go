@@ -296,16 +296,31 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 			}
 		}
 		// Two-port devices retain their persisted pairing policy. Local devices
-		// with three ports supply membership derived from their own identities.
-		peerPort := ""
-		for _, port := range attached.Descriptor.PortNames() {
-			if port != attached.Port {
-				peerPort = port
-			}
-		}
+		// with three or more ports supply membership derived from their own
+		// identities (HydrateLocalPeers), already the full N-1 peer set: an
+		// empty list here means hydration was skipped or the persisted state
+		// is corrupt, not that the device legitimately has no peers.
 		configuration := transport.Configuration{Port: attached.Port, Peers: attached.Peers}
-		if len(attached.Descriptor.Ports) != 3 {
+		switch len(attached.Descriptor.Ports) {
+		case 2:
+			peerPort := ""
+			for _, port := range attached.Descriptor.PortNames() {
+				if port != attached.Port {
+					peerPort = port
+				}
+			}
 			configuration.Peers = []transport.PeerConfig{{Port: peerPort, Transport: attached.Policy}}
+		case 1:
+			// No other port exists to peer with; an empty membership is correct.
+		default:
+			if len(configuration.Peers) == 0 {
+				// A device with three or more ports always has a non-empty N-1
+				// peer set once HydrateLocalPeers has run; an empty one here means
+				// hydration was skipped or the persisted state is corrupt. Force
+				// Configuration.Validate to reject it below, the same way it
+				// already rejects other malformed membership.
+				configuration.Peers = []transport.PeerConfig{{}}
+			}
 		}
 		var daemon *deviceipc.Configuration
 		if len(attached.Lifecycle) != 0 {

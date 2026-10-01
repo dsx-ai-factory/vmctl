@@ -49,34 +49,6 @@ func TestHostAndUplinkFunctionZeroRemainIsolated(t *testing.T) {
 	}
 }
 
-func TestConcurrentRemoteRolesPreservePartialFrames(t *testing.T) {
-	raw := &limitedPeers{peers: peers{members: []device.PeerInfo{{ID: "h", Port: "host"}, {ID: "s", Port: "server"}}, result: device.SendQueued}, budget: 1}
-	f := NewFunctions(raw)
-	host, err := f.OpenPeer(1, 0, "host")
-	if err != nil {
-		t.Fatal(err)
-	}
-	uplink, err := f.Open(0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	frame := bytes.Repeat([]byte{7}, 9238)
-	if host.TryTransmit(frame) {
-		t.Fatal("partial frame completed")
-	}
-	raw.budget = 8
-	if uplink.TryTransmit(make([]byte, 60)) {
-		t.Fatal("uplink interrupted the host's frame")
-	}
-	uplink.Close()
-	if !host.TryTransmit(frame) {
-		t.Fatal("closing a different role discarded partial host frame")
-	}
-	if len(raw.tx) != 3 {
-		t.Fatalf("partial frame restarted or lost: fragments=%d", len(raw.tx))
-	}
-}
-
 func TestHostStateChannelDoesNotConsumePacketsOrConfiguration(t *testing.T) {
 	hostState := append([]byte("MLX5HST1"), make([]byte, 8)...)
 	config := append([]byte("MLX5CFG3"), make([]byte, 88)...)

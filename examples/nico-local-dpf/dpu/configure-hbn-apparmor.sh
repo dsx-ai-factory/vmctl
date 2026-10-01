@@ -22,3 +22,37 @@ for daemon in bgpd staticd bfdd; do
     fi
   done
 done
+# HBN rsyslog rotates NVUE logs synchronously at 1 MiB. If rotation is denied,
+# logging stalls and the startup validator kills HBN after ten minutes because
+# it never observes the successful startup message. Keep helpers confined under
+# rsyslog's profile; do not use an unconfined execution transition.
+profile=usr.sbin.rsyslogd
+if [ -f "$directory/$profile" ]; then
+  grep -Eq "include.*<local/$profile>" "$directory/$profile" || {
+    echo "rsyslog AppArmor profile lacks its local include: $directory/$profile" >&2
+    exit 1
+  }
+  install -d -m 0755 "$directory/local"
+  override="$directory/local/$profile"
+  while IFS= read -r rule; do
+    if [ ! -f "$override" ] || ! grep -Fqx "$rule" "$override"; then
+      printf '%s\n' "$rule" >> "$override"
+    fi
+  done <<'RULES'
+# NICo-local HBN log rotation, inherited confinement.
+signal (receive) peer=unconfined,
+signal (receive) peer=runc,
+signal (send, receive) peer=rsyslogd,
+/{usr/,}sbin/rotate_now rix,
+/{usr/,}sbin/logrotate rix,
+/{usr/,}bin/{sh,dash,bash,cat,logger,gzip} rix,
+/etc/logrotate.conf rk,
+/etc/logrotate.d/ r,
+/etc/logrotate.d/** rk,
+/var/lib/logrotate/ rw,
+/var/lib/logrotate/** rwk,
+/var/log/** rwk,
+@{PROC}/ r,
+@{PROC}/[0-9]*/{stat,status,comm,cmdline} r,
+RULES
+fi

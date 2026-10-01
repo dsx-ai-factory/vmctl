@@ -4,6 +4,7 @@
 package guest
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -15,6 +16,49 @@ import (
 	"testing"
 	"time"
 )
+
+func TestAgentDrainsReadyTAPsBeforeInterruptRearm(t *testing.T) {
+	packets, _, _, ports := packetRig(t)
+	for range 32 {
+		ports[1].rx = append(ports[1].rx, bytes.Repeat([]byte{1}, 100))
+	}
+	for range 7 {
+		ports[2].rx = append(ports[2].rx, bytes.Repeat([]byte{2}, 100))
+	}
+	// The second source becomes ready after the last readiness poll.
+	packets.ready = map[uint64]bool{1 << 16: true}
+	stop := errors.New("idle wait reached")
+	waits := 0
+	a := Agent{Configuration: snapshotRegisters{firmware.State: 1, firmware.Generation: 1}, Packets: packets, applied: 1,
+		Waiter: packetWaitFunc(func(context.Context, *PacketBackend) error {
+			waits++
+			if len(ports[1].rx) != 0 || len(ports[2].rx) != 0 {
+				return errors.New("rearmed interrupts with known queued traffic")
+			}
+			return stop
+		})}
+	if err := a.Run(t.Context()); !errors.Is(err, stop) {
+		t.Fatal(err)
+	}
+	if waits != 1 {
+		t.Fatalf("idle wait count %d", waits)
+	}
+}
+
+func TestAgentYieldsWhenPacketTransportIsFull(t *testing.T) {
+	packets, _, server, ports := packetRig(t)
+	ports[1].rx = append(ports[1].rx, bytes.Repeat([]byte{1}, 100))
+	server.full = true
+	stop := errors.New("capacity wait reached")
+	a := Agent{Configuration: snapshotRegisters{firmware.State: 1, firmware.Generation: 1}, Packets: packets, applied: 1,
+		Waiter: packetWaitFunc(func(context.Context, *PacketBackend) error { return stop })}
+	if err := a.Run(t.Context()); !errors.Is(err, stop) {
+		t.Fatal(err)
+	}
+	if packets.more || len(packets.pending) == 0 {
+		t.Fatal("blocked transport did not retain packet and sleep")
+	}
+}
 
 type snapshotRegisters map[uint64]uint64
 
@@ -47,7 +91,7 @@ func TestAgentUsesEffectiveStateOnBootAndGenerationChange(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if !reflect.DeepEqual(applied, []uint16{2}) || len(packets.ports) != 4 {
+	if !reflect.DeepEqual(applied, []uint16{2}) || len(packets.ports) != 5 {
 		t.Fatal("saved settings became effective before reset")
 	}
 	registers[firmware.Generation] = 8
@@ -55,7 +99,7 @@ func TestAgentUsesEffectiveStateOnBootAndGenerationChange(t *testing.T) {
 	if err := agent.Step(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(applied, []uint16{2, 1}) || len(packets.ports) != 3 {
+	if !reflect.DeepEqual(applied, []uint16{2, 1}) || len(packets.ports) != 4 {
 		t.Fatal("reset did not reconcile TAPs")
 	}
 	registers[firmware.State] = 0

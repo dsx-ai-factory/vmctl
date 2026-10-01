@@ -20,6 +20,16 @@ const (
 	NVInternalCPU   uint32 = 0x0000000c
 	NVGlobalPCI     uint32 = 0x00000080
 	NVGlobalPCICap  uint32 = 0x00000081
+
+	// hostPrivilegeLimited is the real mstprivhost protocol's LIMITED bit:
+	// mode is ZeroTrust whenever it is set, PRIVILEGED otherwise.
+	hostPrivilegeLimited uint32 = 0x10000000
+	// hostPrivilegeRestrictionMask covers mstprivhost's four independent
+	// per-function restriction bits (disable_port_owner, disable_counter_rd,
+	// disable_tracer, disable_rshim). The real DPF dpuagent always sets all
+	// four alongside hostPrivilegeLimited; this model accepts them without
+	// yet enforcing their individual hardware behavior.
+	hostPrivilegeRestrictionMask uint32 = 0x0f
 )
 
 // NVConfig owns the supported MFT nonvolatile TLVs. The host privilege TLV
@@ -49,13 +59,14 @@ func (s *Store) NVConfig(ctx context.Context, role Role, kind uint32, write, fac
 				return nil, NVWriteDenied, nil
 			}
 			value := binary.BigEndian.Uint32(data)
-			// Individual restriction bits require additional hardware behavior.
-			// Reject them explicitly until that behavior is implemented.
-			if value != 0 && value != 0x10000000 {
+			// Only the LIMITED bit and the known per-function restriction
+			// bits are accepted; anything else is an unmodeled hardware
+			// behavior request.
+			if value&^(hostPrivilegeLimited|hostPrivilegeRestrictionMask) != 0 {
 				return nil, 7, nil
 			}
 			mode := TrustedHost
-			if value != 0 {
+			if value&hostPrivilegeLimited != 0 {
 				mode = ZeroTrust
 			}
 			response, err := s.handle(role, Request{Operation: SetMode, ID: 1, Generation: state.Generation, Mode: mode})
@@ -89,10 +100,17 @@ func (s *Store) NVConfig(ctx context.Context, role Role, kind uint32, write, fac
 			return nil, NVWriteDenied, nil
 		}
 		defaults = make([]byte, 20)
-		binary.BigEndian.PutUint32(defaults, 1<<31)
-		binary.BigEndian.PutUint32(defaults[4:], 0x80010000|limits.MaxVFs)
+		binary.BigEndian.PutUint32(defaults, 1<<31|1<<28|1<<26|1<<14|1<<13)
+		binary.BigEndian.PutUint32(defaults[4:], 0x98010000|limits.MaxVFs)
+		binary.BigEndian.PutUint32(defaults[8:], 228<<12)
 	default:
-		return nil, 4, nil
+		defaults = nvProfile(kind)
+		if defaults == nil {
+			return nil, 4, nil
+		}
+		if write && NVSupport(kind)&2 == 0 {
+			return nil, NVWriteDenied, nil
+		}
 	}
 	if len(data) < len(defaults) || write && len(data) != len(defaults) {
 		return nil, 7, nil
@@ -124,6 +142,30 @@ func (s *Store) NVConfig(ctx context.Context, role Role, kind uint32, write, fac
 	return defaults, 0, nil
 }
 
+// ResetNVConfig invalidates saved next-boot configuration. Active mode and
+// applied resources remain owned by the runtime control protocol.
+func (s *Store) ResetNVConfig(ctx context.Context, role Role) (byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.available(ctx); err != nil {
+		return 0, err
+	}
+	// Reset includes embedded-CPU settings, which hosts cannot write.
+	if role != DPU {
+		return NVWriteDenied, nil
+	}
+	if len(s.state.NV) == 0 {
+		return 0, nil
+	}
+	next := s.copyState()
+	clear(next.NV)
+	next.Generation++
+	if err := s.commit(next); err != nil {
+		return 0, err
+	}
+	return 0, nil
+}
+
 func validNVData(kind uint32, data []byte) bool {
 	switch kind {
 	case NVInternalCPU:
@@ -141,8 +183,8 @@ func validNVData(kind uint32, data []byte) bool {
 			return false
 		}
 		v := binary.BigEndian.Uint32(data[4:])
-		return v & ^uint32(0x8000ffff) == 0 && v&0xffff <= limits.MaxVFs &&
-			binary.BigEndian.Uint32(data) & ^uint32(1<<31) == 0 && binary.BigEndian.Uint32(data[8:]) == 0
+		return v & ^uint32(0x9001ffff) == 0 && v&0xffff <= limits.MaxVFs &&
+			binary.BigEndian.Uint32(data) & ^uint32(1<<31|1<<28|1<<20|1<<19) == 0 && binary.BigEndian.Uint32(data[8:]) == 0
 	}
-	return false
+	return validNVProfile(kind, data)
 }

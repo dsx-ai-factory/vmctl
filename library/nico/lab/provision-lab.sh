@@ -112,6 +112,7 @@ fi
 KUBECTL_BIN=$kubectl \
 KUBECONFIG=$kubeconfig \
 NICO_LOCAL_REGISTRY_ENDPOINT=localhost:32000 \
+NICO_LOCAL_MOCK_DPU_COUNT=${host_count:-0} \
   "$assets/seed-credentials.sh"
 
 if [[ "$provisioning_mode" == dpf ]]; then

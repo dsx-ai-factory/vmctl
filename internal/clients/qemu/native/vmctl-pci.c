@@ -8,6 +8,7 @@
  * Load Go only at realize: QEMU has already completed -daemonize's fork.
  */
 #include "qemu/osdep.h"
+#include "qemu/host-utils.h"
 #include "hw/pci/pci.h"
 #include "hw/pci/pci_device.h"
 #include "hw/pci/pcie.h"
@@ -18,6 +19,7 @@
 #include "qemu/timer.h"
 #include "qemu/main-loop.h"
 #include "qemu/error-report.h"
+#include "qemu/rcu.h"
 #include "migration/vmstate.h"
 #include <gmodule.h>
 
@@ -43,8 +45,14 @@ struct VMCTLPCI {
     VMCTLBar bars[6];
     QEMUTimer *timer;
     QEMUBH *event_bh;
+    QEMUBH *irq_bh;
     bool events;
     bool events_failed;
+    bool lockless;
+    bool coalesced_eq;
+    bool coalesced_uar;
+    /* Readers pin handle/BH lifetime; Go serializes actual model access. */
+    GRWLock callback_lifetime;
     char *library;
     char *config;
     uint16_t vendor_id;
@@ -63,12 +71,14 @@ struct VMCTLPCI {
     int pci_vpd_offset;
 
     uint16_t sriov_vfs;
+    uint16_t vf_offset;
     uint16_t vf_device_id;
     bool deferred_ready;
     bool dynamic_vfs;
     bool enumeration_ready;
     uint64_t handle;
     uint32_t (*abi)(void);
+    uint32_t (*serialized_callbacks)(void);
     uint64_t (*open)(char *, char *, uint32_t);
     uint64_t (*open_dma)(char *, VMCTLDMATransfer, uintptr_t, char *, uint32_t);
     uint64_t (*open_events)(char *, VMCTLDMATransfer, VMCTLNotify, uintptr_t, char *, uint32_t);
@@ -76,9 +86,12 @@ struct VMCTLPCI {
     uint32_t (*handle_events)(uint64_t, char *, uint32_t);
     uint64_t (*read)(uint64_t, uint32_t, uint64_t, uint32_t);
     void (*write)(uint64_t, uint32_t, uint64_t, uint64_t, uint32_t);
+    uint64_t (*read_msix)(uint64_t, uint32_t, uint64_t, uint32_t, uint64_t *, uint32_t);
+    void (*write_msix)(uint64_t, uint32_t, uint64_t, uint64_t, uint32_t, uint64_t *, uint32_t);
     void (*reset)(uint64_t);
     uint32_t (*irq)(uint64_t);
     uint64_t (*msix_pending)(uint64_t);
+    uint64_t (*msix_pending_word)(uint64_t, uint32_t);
 
     uint64_t (*read_pci_vendor)(uint64_t, uint64_t, uint32_t);
     void (*write_pci_vendor)(uint64_t, uint64_t, uint64_t, uint32_t);
@@ -178,6 +191,15 @@ static uint32_t vmctl_dma(uintptr_t opaque, uint64_t address, void *buffer,
 static void vmctl_notify(uintptr_t opaque);
 static void vmctl_handle_events(void *opaque);
 static void vmctl_close_model(VMCTLPCI *s);
+static void vmctl_deliver_irq(void *opaque);
+static void vmctl_prepare_irq(VMCTLPCI *s)
+{
+    if (s->events && s->msix_vectors &&
+        g_strcmp0(g_getenv("VM_NATIVE_DEFER_MSIX"), "1") == 0) {
+        s->irq_bh = qemu_bh_new_guarded(vmctl_deliver_irq, s,
+                                      &DEVICE(s)->mem_reentrancy_guard);
+    }
+}
 
 static void vmctl_close_vfs(VMCTLPCI *s)
 {
@@ -202,6 +224,8 @@ static bool vmctl_open_vfs(VMCTLPCI *s, uint16_t count)
     for (unsigned i = 0; i < count; i++) {
         VMCTLPCI *vf = VMCTL_PCI(s->parent_obj.exp.sriov_pf.vf[i]);
         char message[1024] = {0};
+        g_rw_lock_writer_lock(&vf->callback_lifetime);
+        vmctl_prepare_irq(vf);
         if (vf->events) {
             vf->event_bh = qemu_bh_new_guarded(vmctl_handle_events, vf,
                                             &DEVICE(vf)->mem_reentrancy_guard);
@@ -211,6 +235,7 @@ static bool vmctl_open_vfs(VMCTLPCI *s, uint16_t count)
             vf->handle = vf->open_vf(s->handle, i, vmctl_dma, (uintptr_t)vf,
                                      message, sizeof(message));
         }
+        g_rw_lock_writer_unlock(&vf->callback_lifetime);
         if (!vf->handle) {
             warn_report("vmctl virtual function could not be enabled\n"
                         "  VF index: %u\n  system error: %s", i, message);
@@ -285,6 +310,37 @@ static void vmctl_write_config(PCIDevice *pdev, uint32_t address,
     }
 }
 
+/* Experimental lockless DMA never enters a slow MMIO/IOMMU path while Go
+ * owns its model mutex. Mapping pins RAM across address-space updates. */
+static MemTxResult vmctl_dma_ram(VMCTLPCI *s, uint64_t address, void *buffer,
+                                uint32_t length, bool write)
+{
+    RCU_READ_LOCK_GUARD();
+    uint8_t *bytes = buffer;
+    dma_barrier(pci_get_address_space(&s->parent_obj),
+                write ? DMA_DIRECTION_FROM_DEVICE : DMA_DIRECTION_TO_DEVICE);
+    while (length) {
+        MemoryRegionCache cache = {0};
+        int64_t mapped = address_space_cache_init(&cache,
+            pci_get_address_space(&s->parent_obj), address, length, write);
+        if (mapped <= 0 || !cache.ptr || !memory_region_is_ram(cache.mrs.mr)) {
+            address_space_cache_destroy(&cache);
+            return MEMTX_ACCESS_ERROR;
+        }
+        if (write) {
+            memcpy(cache.ptr, bytes, mapped);
+            address_space_cache_invalidate(&cache, 0, mapped);
+        } else {
+            memcpy(bytes, cache.ptr, mapped);
+        }
+        address_space_cache_destroy(&cache);
+        address += mapped;
+        bytes += mapped;
+        length -= mapped;
+    }
+    return MEMTX_OK;
+}
+
 static uint32_t vmctl_dma(uintptr_t opaque, uint64_t address, void *buffer,
                           uint32_t length, uint32_t write)
 {
@@ -304,22 +360,31 @@ static uint32_t vmctl_dma(uintptr_t opaque, uint64_t address, void *buffer,
      * recursively dispatch MMIO into this or another device model. */
     MemTxAttrs attrs = MEMTXATTRS_UNSPECIFIED;
     attrs.memory = 1;
-    MemTxResult result = pci_dma_rw(&s->parent_obj, address, buffer, length,
-        write ? DMA_DIRECTION_FROM_DEVICE : DMA_DIRECTION_TO_DEVICE, attrs);
+    MemTxResult result = s->lockless
+        ? vmctl_dma_ram(s, address, buffer, length, write)
+        : pci_dma_rw(&s->parent_obj, address, buffer, length,
+            write ? DMA_DIRECTION_FROM_DEVICE : DMA_DIRECTION_TO_DEVICE, attrs);
     /* Keep MemTxResult flags while reserving 1/2 for contract failures. */
     return (uint32_t)result << 2;
 }
 
 static void vmctl_update_irq(VMCTLPCI *s)
 {
+    if (s->irq_bh) {
+        qemu_bh_cancel(s->irq_bh);
+    }
     if (!s->handle) {
         return;
     }
     if (s->msix_vectors && msix_enabled(&s->parent_obj)) {
-        uint64_t pending = s->msix_pending(s->handle);
-        for (unsigned i = 0; i < s->msix_vectors; i++) {
-            if (pending & (1ULL << i)) {
-                msix_notify(&s->parent_obj, i);
+        for (unsigned base = 0; base < s->msix_vectors; base += 64) {
+            uint64_t pending = s->msix_vectors > 64
+                ? s->msix_pending_word(s->handle, base / 64)
+                : s->msix_pending(s->handle);
+            for (unsigned bit = 0; bit < 64 && base + bit < s->msix_vectors; bit++) {
+                if (pending & (1ULL << bit)) {
+                    msix_notify(&s->parent_obj, base + bit);
+                }
             }
         }
     } else if (!s->no_intx) {
@@ -327,15 +392,75 @@ static void vmctl_update_irq(VMCTLPCI *s)
     }
 }
 
+static void vmctl_deliver_msix_words(VMCTLPCI *s, const uint64_t *pending)
+{
+    for (unsigned base = 0; base < s->msix_vectors; base += 64) {
+        uint64_t bits = pending[base / 64];
+        while (bits) {
+            unsigned bit = ctz64(bits);
+            bits &= bits - 1;
+            if (base + bit < s->msix_vectors) {
+                msix_notify(&s->parent_obj, base + bit);
+            }
+        }
+    }
+}
+
+/* Coalesce interrupt queries at the main-loop boundary. MMIO still executes
+ * under the normal BQL; DMA ownership and guest-visible register results are
+ * unchanged. INTx keeps its immediate level semantics. */
+static void vmctl_deliver_irq(void *opaque)
+{
+    VMCTLPCI *s = opaque;
+    VMCTLPCI *previous = vmctl_dma_owner;
+    vmctl_dma_owner = s;
+    vmctl_update_irq(s);
+    vmctl_dma_owner = previous;
+}
+
+static void vmctl_request_irq(VMCTLPCI *s)
+{
+    if (s->irq_bh && msix_enabled(&s->parent_obj)) {
+        qemu_bh_schedule(s->irq_bh);
+    } else {
+        vmctl_update_irq(s);
+    }
+}
+
 static uint64_t vmctl_read(void *opaque, hwaddr offset, unsigned size)
 {
     VMCTLBar *bar = opaque;
     VMCTLPCI *s = bar->device;
+    if (s->lockless) {
+        g_rw_lock_reader_lock(&s->callback_lifetime);
+    }
+    if (!s->handle) {
+        if (s->lockless) {
+            g_rw_lock_reader_unlock(&s->callback_lifetime);
+        }
+        return UINT64_MAX;
+    }
     VMCTLPCI *previous = vmctl_dma_owner;
     vmctl_dma_owner = s;
-    uint64_t result = s->read(s->handle, bar->index, offset, size);
-    vmctl_update_irq(s);
+    uint64_t result;
+    if (!s->lockless && !s->irq_bh && s->read_msix &&
+        s->msix_vectors && msix_enabled(&s->parent_obj)) {
+        uint64_t pending[32] = {0};
+        result = s->read_msix(s->handle, bar->index, offset, size,
+                              pending, (s->msix_vectors + 63) / 64);
+        vmctl_deliver_msix_words(s, pending);
+    } else {
+        result = s->read(s->handle, bar->index, offset, size);
+        if (s->lockless) {
+            qemu_bh_schedule(s->event_bh);
+        } else {
+            vmctl_request_irq(s);
+        }
+    }
     vmctl_dma_owner = previous;
+    if (s->lockless) {
+        g_rw_lock_reader_unlock(&s->callback_lifetime);
+    }
     return result;
 }
 
@@ -344,11 +469,35 @@ static void vmctl_write(void *opaque, hwaddr offset, uint64_t value,
 {
     VMCTLBar *bar = opaque;
     VMCTLPCI *s = bar->device;
+    if (s->lockless) {
+        g_rw_lock_reader_lock(&s->callback_lifetime);
+    }
+    if (!s->handle) {
+        if (s->lockless) {
+            g_rw_lock_reader_unlock(&s->callback_lifetime);
+        }
+        return;
+    }
     VMCTLPCI *previous = vmctl_dma_owner;
     vmctl_dma_owner = s;
-    s->write(s->handle, bar->index, offset, value, size);
-    vmctl_update_irq(s);
+    if (!s->lockless && !s->irq_bh && s->write_msix &&
+        s->msix_vectors && msix_enabled(&s->parent_obj)) {
+        uint64_t pending[32] = {0};
+        s->write_msix(s->handle, bar->index, offset, value, size,
+                       pending, (s->msix_vectors + 63) / 64);
+        vmctl_deliver_msix_words(s, pending);
+    } else {
+        s->write(s->handle, bar->index, offset, value, size);
+        if (s->lockless) {
+            qemu_bh_schedule(s->event_bh);
+        } else {
+            vmctl_request_irq(s);
+        }
+    }
     vmctl_dma_owner = previous;
+    if (s->lockless) {
+        g_rw_lock_reader_unlock(&s->callback_lifetime);
+    }
 }
 
 static const MemoryRegionOps vmctl_ops = {
@@ -359,9 +508,52 @@ static const MemoryRegionOps vmctl_ops = {
     .impl = { .min_access_size = 1, .max_access_size = 8 },
 };
 
+/* Experimental mlx5 SF mailbox layout: only the first UAR's EQ consumer
+ * doorbells are posted. Command, CQ and SQ doorbells remain synchronous.
+ * KVM drains posted writes before ordinary MMIO; peer callbacks and reset
+ * also flush explicitly so they never inspect stale EQ arm state. */
+static void vmctl_coalesce_sf_eq(VMCTLPCI *s, unsigned bar)
+{
+    /* Experimental packet-doorbell posting. A timer drains otherwise idle
+     * rings so the first SQ kick cannot wait forever for another MMIO access.
+     * Keep firmware mailboxes (the first two pages) synchronous. */
+    if (!s->lockless && s->events && !pci_is_vf(&s->parent_obj) &&
+        s->vendor_id == 0x15b3 &&
+        g_strcmp0(getenv("VM_NATIVE_MLX5_COALESCE_UAR"), "1") == 0 &&
+        ((bar == 0 && s->bar_sizes[bar] == (UINT64_C(1) << 20)) ||
+         (bar == 2 && s->bar_sizes[bar] == (UINT64_C(64) << 20)))) {
+        unsigned windows = bar == 2 ? 64 : 1;
+        for (unsigned sf = 0; sf < windows; sf++) {
+            memory_region_add_coalescing(&s->bars[bar].region,
+                ((uint64_t)sf << 20) + 0x2000, (UINT64_C(1) << 20) - 0x2000);
+        }
+        s->coalesced_eq = s->coalesced_uar = true;
+        return;
+    }
+    if (s->lockless || s->vendor_id != 0x15b3 || bar != 2 ||
+        s->bar_sizes[bar] != (UINT64_C(64) << 20) ||
+        g_strcmp0(getenv("VM_NATIVE_MLX5_COALESCE_EQ"), "1") != 0) {
+        return;
+    }
+    for (unsigned sf = 0; sf < 64; sf++) {
+        memory_region_add_coalescing(&s->bars[bar].region,
+                                    ((uint64_t)sf << 20) + 0x2040, 12);
+    }
+    s->coalesced_eq = true;
+}
+
 static void vmctl_poll(void *opaque)
 {
     VMCTLPCI *s = opaque;
+    if (s->coalesced_uar) {
+        /* Timer callbacks enter without the device I/O guard. Draining SQ
+         * kicks schedules the normal guarded event callback through Notify. */
+        qemu_flush_coalesced_mmio_buffer();
+        if (s->events) {
+            timer_mod(s->timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 1);
+            return;
+        }
+    }
     VMCTLPCI *previous = vmctl_dma_owner;
     vmctl_dma_owner = s;
     /* Go never calls QEMU from a Go-created thread. */
@@ -399,22 +591,53 @@ static void vmctl_handle_events(void *opaque)
     }
 }
 
+/* Posted MMIO must drain before the event callback enters the device guard.
+ * A guarded BH would engage it before this flush and reject the queued writes
+ * as recursive I/O. Preserve the same guard around the actual model callback. */
+static void vmctl_dispatch_events(void *opaque)
+{
+    VMCTLPCI *s = opaque;
+    MemReentrancyGuard *guard = &DEVICE(s)->mem_reentrancy_guard;
+    if (s->coalesced_eq) {
+        qemu_flush_coalesced_mmio_buffer();
+    }
+    bool previous = guard->engaged_in_io;
+    guard->engaged_in_io = true;
+    vmctl_handle_events(s);
+    guard->engaged_in_io = previous;
+}
+
 static void vmctl_close_model(VMCTLPCI *s)
 {
+    if (s->coalesced_eq) {
+        qemu_flush_coalesced_mmio_buffer();
+    }
+    g_rw_lock_writer_lock(&s->callback_lifetime);
     if (s->handle) {
         s->close(s->handle);
         s->handle = 0;
+    }
+    if (s->irq_bh) {
+        qemu_bh_delete(s->irq_bh);
+        s->irq_bh = NULL;
     }
     if (s->event_bh) {
         qemu_bh_delete(s->event_bh);
         s->event_bh = NULL;
     }
+    g_rw_lock_writer_unlock(&s->callback_lifetime);
 }
 
 static void vmctl_reset(DeviceState *dev)
 {
     VMCTLPCI *s = VMCTL_PCI(dev);
+    if (s->coalesced_eq) {
+        qemu_flush_coalesced_mmio_buffer();
+    }
     if (s->handle) {
+        if (s->irq_bh) {
+            qemu_bh_cancel(s->irq_bh);
+        }
         if (s->event_bh) {
             qemu_bh_cancel(s->event_bh);
         }
@@ -437,6 +660,22 @@ static void vmctl_reset(DeviceState *dev)
     }
 }
 
+/* VF BAR apertures must match the PF's SR-IOV sizing, including wide tables. */
+static uint32_t vmctl_vf_msix_pba_offset(uint32_t vectors)
+{
+    return MAX(2048U, vectors * PCI_MSIX_ENTRY_SIZE);
+}
+
+static uint64_t vmctl_vf_msix_bar_size(uint32_t vectors)
+{
+    uint64_t end = vmctl_vf_msix_pba_offset(vectors) + ((vectors + 63) / 64) * 8;
+    uint64_t size = 4096;
+    while (size < end) {
+        size <<= 1;
+    }
+    return size;
+}
+
 static void vmctl_realize(PCIDevice *pdev, Error **errp)
 {
     VMCTLPCI *s = VMCTL_PCI(pdev);
@@ -444,6 +683,7 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
     char message[1024] = { 0 };
     bool is_vf = pci_is_vf(pdev);
     VMCTLPCI *pf = NULL;
+    s->lockless = g_strcmp0(g_getenv("VM_NATIVE_LOCKLESS_IO"), "1") == 0;
     if (is_vf) {
         pf = VMCTL_PCI(pcie_sriov_get_pf(pdev));
         s->library = g_strdup(pf->library);
@@ -476,9 +716,9 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
             return;
         }
     }
-    if (s->msix_vectors > 64 || (s->msix_vectors &&
+    if (s->msix_vectors > 2048 || (s->msix_vectors &&
         (!s->no_intx || s->bar_sizes[5]))) {
-        error_setg(errp, "vmctl-pci MSI-X requires 1 to 64 vectors, no INTx and an unused BAR5");
+        error_setg(errp, "vmctl-pci MSI-X requires 1 to 2048 vectors, no INTx and an unused BAR5");
         return;
     }
     if (s->pci_vendor_bytes && (is_vf || s->pci_vendor_bytes < 4 ||
@@ -521,10 +761,18 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
     }
     LOAD("VMDeviceRead", read);
     LOAD("VMDeviceWrite", write);
+    if (g_strcmp0(getenv("VM_NATIVE_FUSED_MSIX"), "1") == 0) {
+        /* Older device packages retain the separate callback path. */
+        g_module_symbol(module, "VMDeviceReadMSIX", (gpointer *)&s->read_msix);
+        g_module_symbol(module, "VMDeviceWriteMSIX", (gpointer *)&s->write_msix);
+    }
     LOAD("VMDeviceReset", reset);
     LOAD("VMDeviceIRQ", irq);
     if (s->msix_vectors) {
         LOAD("VMDeviceMSIXPending", msix_pending);
+        if (s->msix_vectors > 64) {
+            LOAD("VMDeviceMSIXPendingWord", msix_pending_word);
+        }
     }
     if (s->pci_vendor_bytes) {
         LOAD("VMDeviceReadPCIVendor", read_pci_vendor);
@@ -550,13 +798,24 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
             LOAD("VMDeviceOpenVFEvents", open_vf_events);
         }
     }
+    if (s->lockless) {
+        if (!s->events) {
+            error_setg(errp, "lockless native I/O requires event dispatch");
+            return;
+        }
+        LOAD("VMDeviceSerializedCallbacks", serialized_callbacks);
+        if (s->serialized_callbacks() != 1) {
+            error_setg(errp, "lockless native I/O requires serialized model callbacks");
+            return;
+        }
+    }
 #undef LOAD
     /* QEMU 10.2 realizes every VF with its PF. Backend VF models must wait
      * until the guest enables them, after deferred PF readiness and capacity. */
     if (!is_vf) {
+        vmctl_prepare_irq(s);
         if (s->events) {
-            s->event_bh = qemu_bh_new_guarded(vmctl_handle_events, s,
-                                            &DEVICE(s)->mem_reentrancy_guard);
+            s->event_bh = qemu_bh_new(vmctl_dispatch_events, s);
             s->handle = s->open_events(s->config, s->dma ? vmctl_dma : NULL,
                 vmctl_notify, (uintptr_t)s, message, sizeof(message));
         } else {
@@ -608,15 +867,21 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
         bar->index = i;
         memory_region_init_io(&bar->region, OBJECT(s), &vmctl_ops, bar,
                               name, s->bar_sizes[i]);
+        if (s->lockless) {
+            memory_region_enable_lockless_io(&bar->region);
+        }
         pci_register_bar(pdev, i, PCI_BASE_ADDRESS_SPACE_MEMORY, &bar->region);
+        vmctl_coalesce_sf_eq(s, i);
     }
     if (s->msix_vectors) {
         int result;
         if (is_vf) {
-            memory_region_init(&pdev->msix_exclusive_bar, OBJECT(s), "vmctl-vf-msix", 4096);
+            memory_region_init(&pdev->msix_exclusive_bar, OBJECT(s), "vmctl-vf-msix",
+                               vmctl_vf_msix_bar_size(s->msix_vectors));
             result = msix_init(pdev, s->msix_vectors,
                               &pdev->msix_exclusive_bar, 5, 0,
-                              &pdev->msix_exclusive_bar, 5, 2048, 0, errp);
+                              &pdev->msix_exclusive_bar, 5,
+                              vmctl_vf_msix_pba_offset(s->msix_vectors), 0, errp);
             if (!result) {
                 pci_register_bar(pdev, 5, PCI_BASE_ADDRESS_SPACE_MEMORY,
                                  &pdev->msix_exclusive_bar);
@@ -636,7 +901,7 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
     }
     if (s->sriov_vfs) {
         if (!pcie_sriov_pf_init(pdev, 0x100, TYPE_VMCTL_VF, s->vf_device_id,
-                                s->sriov_vfs, s->sriov_vfs, 1, 1, errp)) {
+                                s->sriov_vfs, s->sriov_vfs, s->vf_offset, 1, errp)) {
             if (s->msix_initialized) {
                 msix_uninit_exclusive_bar(pdev);
                 s->msix_initialized = false;
@@ -649,9 +914,10 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
             pcie_sriov_pf_init_vf_bar(pdev, i, PCI_BASE_ADDRESS_SPACE_MEMORY,
                                     s->bar_sizes[i]);
         }
-        pcie_sriov_pf_init_vf_bar(pdev, 5, PCI_BASE_ADDRESS_SPACE_MEMORY, 4096);
+        pcie_sriov_pf_init_vf_bar(pdev, 5, PCI_BASE_ADDRESS_SPACE_MEMORY,
+                                  vmctl_vf_msix_bar_size(s->msix_vectors));
     }
-    if (!s->events && (!s->no_intx || s->msix_vectors)) {
+    if (s->coalesced_uar || (!s->events && (!s->no_intx || s->msix_vectors))) {
         s->timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, vmctl_poll, s);
         timer_mod(s->timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 1);
     }
@@ -683,6 +949,7 @@ static const Property vmctl_properties[] = {
     DEFINE_PROP_BOOL("events", VMCTLPCI, events, false),
     DEFINE_PROP_BOOL("no-intx", VMCTLPCI, no_intx, false),
     DEFINE_PROP_UINT16("sriov-vfs", VMCTLPCI, sriov_vfs, 0),
+    DEFINE_PROP_UINT16("vf-offset", VMCTLPCI, vf_offset, 1),
     DEFINE_PROP_UINT16("vf-device-id", VMCTLPCI, vf_device_id, 0),
     DEFINE_PROP_BOOL("deferred-ready", VMCTLPCI, deferred_ready, false),
     DEFINE_PROP_BOOL("dynamic-vfs", VMCTLPCI, dynamic_vfs, false),
@@ -722,10 +989,22 @@ static void vmctl_class_init(ObjectClass *klass, const void *data)
     device_class_set_props(dc, vmctl_properties);
 }
 
+static void vmctl_instance_init(Object *obj)
+{
+    g_rw_lock_init(&VMCTL_PCI(obj)->callback_lifetime);
+}
+
+static void vmctl_instance_finalize(Object *obj)
+{
+    g_rw_lock_clear(&VMCTL_PCI(obj)->callback_lifetime);
+}
+
 static const TypeInfo vmctl_info = {
     .name = TYPE_VMCTL_PCI,
     .parent = TYPE_PCI_DEVICE,
     .instance_size = sizeof(VMCTLPCI),
+    .instance_init = vmctl_instance_init,
+    .instance_finalize = vmctl_instance_finalize,
     .class_init = vmctl_class_init,
     .interfaces = (InterfaceInfo[]) {
         { INTERFACE_PCIE_DEVICE },

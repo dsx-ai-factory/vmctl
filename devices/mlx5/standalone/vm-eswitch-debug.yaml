@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Single-VM rig for hand-iterating on the DPU's second physical port (p1,
+# "dpu-b") entering devlink switchdev mode. dpu-b now gets the same
+# control-plane machinery as dpu (SFs, host functions, eswitch manager
+# identity), which requires a live "server" peer to configure — so this VM
+# also attaches the server port from the same device, on itself.
+version: "0.5"
+name: mlx5-eswitch-debug
+devices:
+  nic:
+    build: ../cmd/mlx5-device
+vms:
+  mlx5-dpu-b:
+    # Match the DPF lab's DPU parent: Ubuntu 24.04, vendor mlx5 and MFT.
+    image: library/dpu:latest
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    firmware: /usr/share/AAVMF/AAVMF_CODE.fd
+    cpus: 2
+    memory_mib: 4096
+    allow_egress: true
+    wait_ready: true
+    ready_timeout: 5m
+    devices:
+      nic-dpu-b:
+        source: nic
+        port: dpu-b
+      nic-server:
+        source: nic
+        port: server

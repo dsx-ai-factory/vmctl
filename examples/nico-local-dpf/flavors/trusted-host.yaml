@@ -22,7 +22,9 @@ spec:
     - WITH_NIC_FW_UPDATE=yes
   # Generic ARM virtual hardware has none of the BlueField-specific GRUB inputs.
   grub:
-    kernelParameters: []
+    kernelParameters:
+      - hugepagesz=2048kB
+      - hugepages=512
   nvconfig:
     - device: '*'
       parameters:
@@ -53,7 +55,7 @@ spec:
       permissions: '0644'
       raw: |
         CREATE_OVS_BRIDGES="no"
-        OVS_DOCA="yes"
+        OVS_DOCA="no"
     - path: /etc/mellanox/mlnx-sf.conf
       operation: override
       permissions: '0644'
@@ -68,15 +70,24 @@ spec:
         ip link show dev "$uplink" >/dev/null
       done
 
+      # The first provisioning pass runs before the GRUB hugepage reservation applies.
+      # Retain the existing HBN hugepage reservation during this forwarding transition.
+      sysctl -w vm.nr_hugepages=512
+      test "$(cat /proc/sys/vm/nr_hugepages)" -ge 512
+      sed -i 's/^OVS_DOCA=.*/OVS_DOCA="no"/' /etc/mellanox/mlnx-ovs.conf
       ovs-vsctl --timeout 15 --if-exists del-br ovsbr1
       ovs-vsctl --timeout 15 --if-exists del-br ovsbr2
-      ovs-vsctl --timeout 15 set Open_vSwitch . other_config:hw-offload=false
-      ovs-vsctl --timeout 15 set Open_vSwitch . other_config:default-datapath-type=netdev
+      ovs-vsctl --timeout 15 set Open_vSwitch . other_config:doca-init=false \
+        other_config:dpdk-init=false other_config:hw-offload=false \
+        other_config:pmd-quiet-idle=true other_config:max-idle=20000 \
+        other_config:max-revalidator=5000
+      ovs-vsctl --timeout 15 set Open_vSwitch . other_config:default-datapath-type=system
+      modprobe openvswitch
       systemctl restart openvswitch-switch.service
 
       for bridge in br-sfc br-hbn; do
         ovs-vsctl --timeout 15 --may-exist add-br "$bridge"
-        ovs-vsctl --timeout 15 set bridge "$bridge" datapath_type=netdev fail_mode=secure
+        ovs-vsctl --timeout 15 set bridge "$bridge" datapath_type=system fail_mode=secure
       done
       for uplink in p0 p1; do
         ovs-vsctl --timeout 15 --may-exist add-port br-sfc "$uplink" \

@@ -3,14 +3,21 @@ SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All 
 SPDX-License-Identifier: Apache-2.0
 -->
 
-# Modeled VF OVSDB adapter
+# Software OVSDB adapter
 
-Native SFC inserts VF ports as `dpdk`; modeled kernel veths need `system`.
-This shim changes only that field on Interface insertions whose real netlink
-name/type and `nico-vf-link:dpu:WIRE:PF:VF` alias prove modeled ownership.
-Foreign devices and all other transactions retain native behavior; lookup
-errors fail the request. No ports, routes, readiness or repair loops are invented.
-The CNI adapter cannot cover SFC's direct OVSDB path.
+Native SFC requests DPDK ports; the emulated DPU uses Linux `system` ports.
+The adapter translates Interface insertions for modeled VF veths, native mlx5
+uplinks, and native SF representors. VF ownership comes from real netlink
+identity and the `nico-vf-link:dpu:WIRE:PF:VF` alias. Uplinks and SFs are
+verified using their driver and physical port identity; SFs also match the
+PCI bus/function encoded in SFC's name.
+
+SF lookup works before and after udev renames the representor. The requested
+name stays unchanged so SFC and HBN can query it after the rename. Native
+uplink and SF DPDK options are cleared when selecting the Linux provider.
+Foreign devices and other transactions retain native behavior; lookup errors
+fail the request. Existing DPDK rows require one-time repair when upgrading a
+running deployment. The CNI adapter cannot cover SFC's direct OVSDB path.
 
 The DPU image owns `nico-local-ovsdb-proxy.service` and its private socket
 directory. The [hardware chart](../dpu-hardware-chart/README.md) mounts it into

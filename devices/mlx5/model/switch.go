@@ -24,7 +24,11 @@ func (m *Model) maximumCaps() [256]byte {
 		set(caps[:], "cmd_hca_cap", "vhca_id", MaxVFs+2)
 	}
 	if m.switchID != 0 {
+		// Real mlx5_core's eswitch-manager check requires both bits together;
+		// an eswitch manager identity alone does not imply trusted host
+		// functions, which is a separate host-provisioning concern below.
 		set(caps[:], "cmd_hca_cap", "eswitch_manager", 1)
+		set(caps[:], "cmd_hca_cap", "vport_group_manager", 1)
 	}
 	if m.hostFunctions != nil && !m.embedded && m.hostFunctions.trusted {
 		set(caps[:], "cmd_hca_cap", "vport_group_manager", 1)
@@ -55,10 +59,19 @@ func (m *Model) maximumCaps() [256]byte {
 			set(caps[:], "cmd_hca_cap", name, value)
 		}
 	}
+	if m.sf != nil {
+		set(caps[:], "cmd_hca_cap", "log_max_cq", m.objectLimitLog(0x400))
+	}
 	return caps
 }
 
 func (m *Model) objectLimit(kind uint16) uint32 {
+	if m.sf != nil && kind == 0x400 {
+		// MTU changes open replacement channels before closing the old set.
+		// Each channel needs RX, TX and two control CQs, plus a drop CQ.
+		// Bound both sets by the device completion-vector budget.
+		return 1 << bits.Len32(1+2*MSIXVectors*4-1)
+	}
 	if m.sfSupported {
 		// Include the uplink and host representors. mlx5e builds receive
 		// steering for every possible channel, even when only one is active.

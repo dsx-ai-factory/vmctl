@@ -35,6 +35,14 @@ case "$(basename "$0")" in
       while [[ $1 != -t ]]; do shift; done
       printf 'image:%s\n' "$2" >>"$TEST_LOG"
       case "$2" in
+        library/dpu:latest|nico-local-dpf/dpu-os)
+          [[ $no_cache == true ]] || {
+            printf 'DPU image can reuse stale external binaries: %s\n' "$2" >&2
+            exit 44
+          }
+          ;;
+      esac
+      case "$2" in
         library/nico-images-*) inputs=nico_local_flint_binary ;;
         nico-local-dpf/host-os) inputs=nico_local_tenant_bgp_binary ;;
         nico-local-dpf/dpu-os|nico-local-dpf/control-plane:latest)

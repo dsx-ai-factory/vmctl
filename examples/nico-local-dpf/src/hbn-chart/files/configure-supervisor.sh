@@ -9,6 +9,7 @@ config=${1:?HBN supervisor configuration path is required}
 python3 - "$config" <<'PY'
 import configparser
 import sys
+import shlex
 
 path = sys.argv[1]
 # Supervisor permits duplicate sections (the HBN 3.4 image contains two
@@ -40,6 +41,16 @@ if len(startup_sections) != 1:
     sys.exit("expected one NVUE startup program; inspect the HBN image version")
 config[startup_sections[0]]["autorestart"] = "unexpected"
 config[startup_sections[0]]["exitcodes"] = "0"
+# The pinned HBN image ships a logrotate hook calling absent killall.
+# Use rsyslog's own PID file, before starting the daemon on every container boot.
+rsyslog_sections = [name for name in config.sections()
+                   if name.replace(" ", "") == "program:rsyslog"]
+if len(rsyslog_sections) != 1:
+    sys.exit("expected one rsyslog program; inspect the HBN image version")
+rotation = 's|killall -q -HUP rsyslogd|kill -HUP "$(cat /run/rsyslogd.pid)"|g'
+config[rsyslog_sections[0]]["command"] = "/bin/sh -ec " + shlex.quote(
+    "sed -i " + shlex.quote(rotation) +
+    " /etc/logrotate.d/nvued; exec /usr/sbin/rsyslogd -n")
 with open(path, "w") as stream:
     config.write(stream)
 PY

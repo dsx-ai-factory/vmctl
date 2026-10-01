@@ -17,6 +17,7 @@ import (
 
 type testPeer struct {
 	id       device.PeerID
+	roster   []device.PeerID
 	network  map[device.PeerID]*testPeer
 	incoming chan device.Message
 	full     atomic.Bool
@@ -27,7 +28,7 @@ type testPeer struct {
 
 func (p *testPeer) List() []device.PeerInfo {
 	var out []device.PeerInfo
-	for _, id := range []device.PeerID{"host", "dpu", "server"} {
+	for _, id := range p.roster {
 		if id != p.id {
 			out = append(out, device.PeerInfo{ID: id, Port: string(id), Connected: !p.network[id].offline.Load()})
 		}
@@ -59,9 +60,15 @@ func (p *testPeer) TryReceive() (device.Message, bool) {
 	}
 }
 func testNetwork() map[device.PeerID]*testPeer {
+	return testNetworkWithRoster("host", "dpu", "server")
+}
+
+// testNetworkWithRoster builds a network with an arbitrary peer set, so tests
+// can exercise callers beyond the original fixed three-port membership.
+func testNetworkWithRoster(roster ...device.PeerID) map[device.PeerID]*testPeer {
 	n := map[device.PeerID]*testPeer{}
-	for _, id := range []device.PeerID{"host", "dpu", "server"} {
-		n[id] = &testPeer{id: id, network: n, incoming: make(chan device.Message, 128)}
+	for _, id := range roster {
+		n[id] = &testPeer{id: id, roster: roster, network: n, incoming: make(chan device.Message, 128)}
 	}
 	return n
 }
@@ -141,6 +148,29 @@ func TestAuthorityOwnsStateWithoutGuestAndSurvivesReattachment(t *testing.T) {
 	}
 	if a.Read(Generation, 8) != 2 || a.Read(Mode, 8) != uint64(control.TrustedHost) {
 		t.Fatal("OS snapshot differs")
+	}
+}
+
+// TestAuthorityAnswersTheDPUsSecondPhysicalPort reproduces a bug found live:
+// the second physical port ("dpu-b") is the same embedded management domain
+// as "dpu", just a different PCI function on the same board, but the
+// authority's caller-role lookup only recognized "host" and "dpu". A request
+// from any other authenticated peer silently matched no role and was
+// dropped without a reply, which on real hardware surfaced as mlxprivhost's
+// "ICMD ICM not available" after its own request timed out — the peer
+// connection itself was healthy throughout.
+func TestAuthorityAnswersTheDPUsSecondPhysicalPort(t *testing.T) {
+	n := testNetworkWithRoster("host", "dpu", "dpu-b", "server")
+	a := startTestAuthority(t, testfs.New(t), packet.NewRouter(n["server"]))
+	t.Cleanup(func() {
+		if err := a.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	until(t, func() bool { return a.Read(State, 8) == 1 })
+	send(t, n["dpu-b"], control.Request{Operation: control.SetMode, ID: 1, Generation: 1, Mode: control.TrustedHost})
+	if r := waitResponse(t, n["dpu-b"]); r.Status != control.OK {
+		t.Fatalf("dpu-b's request must be answered like dpu's: %+v", r)
 	}
 }
 

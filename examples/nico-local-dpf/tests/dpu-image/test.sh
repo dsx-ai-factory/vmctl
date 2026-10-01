@@ -28,8 +28,8 @@ PY
 grep -Fxq 'repository=https://linux.mellanox.com/public/repo/doca/3.4.0/ubuntu24.04/arm64-sbsa' \
   "$example_dir/dpu/install-doca-openvswitch.sh"
 
-# Noble's cloud kernel lacks fwctl and omits software RDMA. The HWE image
-# includes both; the library's boot test verifies the actual kernel interfaces.
+# Noble's cloud kernel lacks fwctl. The HWE image includes it; the library's
+# boot test verifies the actual kernel interface.
 dependency_install=$(awk '
   /^apt-get .* install / {inside=1}
   inside {print}
@@ -46,7 +46,6 @@ dependency_install=$(awk '
   }
   eval "$dependency_install"
 )
-grep -Fxq 'modprobe rdma_rxe' "$example_dir/dpu/install-kubernetes.sh"
 grep -Fxq 'modprobe fwctl' "$example_dir/dpu/install-kubernetes.sh"
 grep -Fxq 'test -d /sys/class/fwctl' "$example_dir/dpu/install-kubernetes.sh"
 
@@ -100,9 +99,9 @@ build_bootcmd=$(awk '
 )
 
 # BlueField ships a loopback-only bootstrap config; DPF installs Multus's
-# primary config later. Preserve the upstream payload, including the absent
-# network name: this must not become a usable standalone pod network.
-jq -e '. == {cniVersion:"0.3.1",type:"loopback"}' \
+# primary config later. Keep a named loopback-only bootstrap config; it must
+# not become a usable standalone pod network.
+jq -e '. == {cniVersion:"0.3.1",name:"dpf-bootstrap-loopback",type:"loopback"}' \
   "$example_dir/dpu/99-loopback.conf" >/dev/null
 grep -Fq 'source      = "99-loopback.conf"' "$image"
 grep -Fq 'destination = "/tmp/99-loopback.conf"' "$image"
@@ -182,7 +181,7 @@ grep -Fq 'systemctl restart nico-local-hardware-init.service' "$image"
 grep -Fq 'systemctl enable --now nico-local-host-link.service' "$image"
 grep -Fq 'systemctl disable --now nico-hardware-shim.service' "$image"
 grep -Fq '/usr/local/libexec/run-nico-dpu-scout' "$image"
-for adapter in hbn_ip platform_detect firmware_media ovsdb_proxy; do
+for adapter in platform_detect firmware_media ovsdb_proxy; do
   grep -Fq "source      = var.nico_local_${adapter}_binary" "$image"
 done
 grep -Fq 'systemctl enable nico-local-ovsdb-proxy.service' "$image"

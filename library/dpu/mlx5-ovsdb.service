@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+[Unit]
+Description=Private software OVS database for the emulated mlx5 backend
+[Service]
+Type=forking
+PIDFile=/run/mlx5-ovs/ovsdb.pid
+RuntimeDirectory=mlx5-ovs
+StateDirectory=mlx5-ovs
+ExecStartPre=/usr/local/libexec/mlx5-ovsdb-prepare
+ExecStart=/opt/mlx5-ovs/bin/ovsdb-server /var/lib/mlx5-ovs/conf.db --remote=punix:/run/mlx5-ovs/db.sock --unixctl=/run/mlx5-ovs/ovsdb.ctl --no-chdir --detach --pidfile=/run/mlx5-ovs/ovsdb.pid
+Restart=on-failure

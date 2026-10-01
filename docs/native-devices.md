@@ -243,7 +243,7 @@ that do not fit. An unchanged configuration retains its placement across restart
 with placement independent of each port's PCI identity and BAR layout. Attachments
 may set `pci_address: "0000:03:00.0"` alongside `source` and `port` to select
 the guest-visible endpoint address. Supported endpoints range from
-`0000:01:00.0` through `0000:0d:00.0`. Explicit addresses are reserved first;
+`0000:01:00.0` through `0000:0d:00.7`. Explicit addresses are reserved first;
 automatic attachments then take incrementing free buses in binding-name order.
 Overrides use a dedicated layout that can change other automatic addresses;
 see the [stack specification](stack-file-specification.md) for conflicts and
@@ -435,7 +435,7 @@ notifications may reassert the interrupt. See the
 
 ## Testing
 
-Each core queue holds at most 256 messages of up to 4096 bytes per peer.
+Each core queue holds at most 256 messages of up to 10 KiB per peer.
 
 The ordinary Go suite also builds a fixture shared library and exercises every
 native ABI callback through a C loader, including independent BAR and instance

@@ -20,6 +20,9 @@ import (
 
 const MaxFrame = limits.MaxFrame
 
+// Reject builds against an older SDK that cannot carry one complete jumbo frame.
+var _ [device.MaxMessageSize - 16 - MaxFrame]byte
+
 var magic = []byte{'M', 'L', 'X', '5', 'P', 'K', 'T', 1}
 
 type Router struct {
@@ -134,7 +137,7 @@ func (c channel) TryReceive() (device.Message, bool) {
 			return device.Message{}, false
 		}
 		index := 0
-		if len(message.Data) >= 8 && (bytes.Equal(message.Data[:8], magic) || string(message.Data[:8]) == fragmentMagic) {
+		if len(message.Data) >= 8 && bytes.Equal(message.Data[:8], magic) {
 			index = 1
 		} else if len(message.Data) >= 8 && string(message.Data[:8]) == "MLX5CFG3" {
 			index = 3
@@ -221,7 +224,7 @@ func (c *Client) resolvedServer() device.PeerID {
 }
 
 func NewClient(peers device.Peers, function uint16) *Client {
-	return &Client{peers: framePeers(peers), function: function, role: "server"}
+	return &Client{peers: peers, function: function, role: "server"}
 }
 func (c *Client) TryTransmit(frame []byte) bool {
 	if c.closed {
@@ -234,6 +237,7 @@ func (c *Client) TryTransmit(frame []byte) bool {
 	wire := encode(c.function, frame)
 	return wire != nil && c.peers.TrySend(server, wire) == device.SendQueued
 }
+
 func (c *Client) TryReceive() ([]byte, bool) {
 	if c.closed {
 		return nil, false
@@ -334,7 +338,7 @@ type functionRoute struct {
 	function uint16
 }
 
-func NewFunctions(peers device.Peers) *Functions            { return &Functions{peers: framePeers(peers)} }
+func NewFunctions(peers device.Peers) *Functions            { return &Functions{peers: peers} }
 func (f *Functions) SetStatistics(c *statistics.Collection) { f.statistics = c }
 func (f *Functions) SetNotifier(function uint16, notifier device.Notifier) {
 	f.notifiers[function] = notifier
@@ -346,7 +350,6 @@ func (f *Functions) Reset() {
 		stats.Queue(0)
 		stats.Add(statistics.Resets, 1)
 	}
-	f.peers.(*frameTransport).reset()
 	f.wakeSenders()
 }
 func (f *Functions) Discard(function uint16) {
@@ -357,14 +360,7 @@ func (f *Functions) Discard(function uint16) {
 		if f.pending != nil && f.pendingFunction == function {
 			f.pending = nil
 		}
-		for route, slot := range f.routes {
-			if slot == function {
-				f.peers.(*frameTransport).discardPeer(peerFor(f.peers, route.role), route.function)
-			}
-		}
-		if f.peers.(*frameTransport).pending == nil {
-			f.wakeSenders()
-		}
+		f.wakeSenders()
 	}
 }
 
@@ -393,8 +389,7 @@ func (f *Functions) OpenPeer(slot, function uint16, role string) (*Client, error
 	f.routes[route] = slot
 	f.active[slot] = true
 	f.stats[slot] = f.statistics.Group("transport/" + strconv.Itoa(int(slot)))
-	// Fragment once at the shared transport, so concurrent functions cannot
-	// interleave partial frames in the receiver's per-peer assembly slot.
+	// Each frame is one atomic peer message, independent of other functions.
 	c := &Client{peers: functionPeers{f, slot}, function: function, role: role}
 	c.onDiscard = func() { f.Discard(slot) }
 	c.onClose = func() { f.Discard(slot); delete(f.routes, route); f.active[slot] = false; f.notifiers[slot] = nil }
@@ -416,12 +411,6 @@ func (p functionPeers) List() []device.PeerInfo { return p.owner.peers.List() }
 func (p functionPeers) TrySend(to device.PeerID, data []byte) device.SendResult {
 	f := p.owner
 	result := f.peers.TrySend(to, data)
-	// A fragmented frame owns the shared wire until its final fragment. Other
-	// functions wait for that owner as well as transport capacity, and must
-	// be woken even if finishing the frame did not fill the transport queue.
-	if result == device.SendInvalid && f.peers.(*frameTransport).pending != nil {
-		result = device.SendFull
-	}
 	f.waiting[p.function] = result == device.SendFull
 	if result == device.SendQueued || result == device.SendDisconnected {
 		f.wakeSenders()

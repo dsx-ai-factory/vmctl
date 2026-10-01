@@ -25,7 +25,10 @@ Use the matching installed `vm` on Spark or another ARM64 KVM host, with
 jq, tar and cached `library/ubuntu-26.04-arm64:latest`. Verify no earlier test
 is active. Prepare a directory containing:
 
-- ARM64 `ovs`, `hardware-init`, and `mlnx-sf` built from this example.
+- ARM64 `ovs` and `hardware-init` built from this example, plus the real
+  vendor `mlnx-sf` binary from the `mlnx-tools` package installed by
+  [install-mlx5-driver.sh](../../../library/dpu/build/install-mlx5-driver.sh)
+  (e.g. copied out of a built `library/dpu` image).
 - Pinned, unchanged `ovs-upstream` from the [CNI base image](../cni-image/Containerfile).
 - Static IPAM binary `static` (SHA-256
   `895ef6c5457b5061f4f8c7cb5549062d18ffef01a20d7ea312352e55f4673453`).

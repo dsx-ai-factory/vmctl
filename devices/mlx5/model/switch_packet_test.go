@@ -500,3 +500,30 @@ func TestSFManagerHasQueueCapacityForAllRepresentors(t *testing.T) {
 		})
 	}
 }
+
+func TestSFMTUChangeCanOverlapCompletionQueues(t *testing.T) {
+	m, _, _ := packetFixture(t)
+	m.sf = &subfunction{}
+	m.caps = m.maximumCaps()
+	in := make([]byte, 280)
+	copy(in[16:80], m.cqs[1].context[:])
+	binary.BigEndian.PutUint64(in[272:], 0x70000)
+	// Eight open channels plus eight replacement channels and a drop CQ.
+	const needed = 1 + 2*8*4
+	for i := 2; i < needed; i++ {
+		mustCommand(t, m, 0x400, in)
+	}
+	if len(m.cqs) != needed {
+		t.Fatalf("got %d CQs, want %d", len(m.cqs), needed)
+	}
+	if capacity := 1 << get(m.caps[:], "cmd_hca_cap", "log_max_cq"); capacity < needed {
+		t.Fatalf("advertised CQ capacity %d cannot support MTU reconfiguration", capacity)
+	}
+	// Closing the old set must make IDs available for the next reconfiguration.
+	remove := make([]byte, 16)
+	binary.BigEndian.PutUint32(remove[8:], needed)
+	mustCommand(t, m, 0x401, remove)
+	if id := mustCommand(t, m, 0x400, in); id != needed {
+		t.Fatalf("CQ was not reused: %d", id)
+	}
+}

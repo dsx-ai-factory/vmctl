@@ -61,7 +61,7 @@ assert_has_networks nico-local-dpf-tor \
   nico-local-dpf-uplink-1 nico-local-dpf-uplink-2 \
   nico-local-dpf-uplink-1b nico-local-dpf-uplink-2b
 test "$(grep -Fc 'image: nico-local-dpf/dpu-target' "$stack")" -eq 2
-test "$(grep -Fc 'image: nico-local-dpf/host' "$stack")" -eq 2
+test "$(grep -Ec '^[[:space:]]+(image|tag): nico-local-dpf/host$' "$stack")" -eq 2
 test ! -e "$example_dir/nico-bootstrap.vm.yaml"
 
 grep -Fq 'NICO_OOB_MAC:' "$stack"
@@ -107,8 +107,8 @@ if find "$repo_root/library/nico" "$example_dir" -type f -name '*.patch' \
 fi
 
 shim_names=(
-  bmc-proxy dhcp-relay firmware-installer firmware-media flint devlink hardware-init host-link
-  mlxconfig mlxdevm mlxfwreset mlnx-sf mlxprivhost hbn-ip platform-detect ovs-cni
+  bmc-proxy dhcp-relay firmware-installer firmware-media flint hardware-init host-link
+  platform-detect ovs-cni
   registry-proxy installer-media
 )
 for shim in "${shim_names[@]}"; do
@@ -117,7 +117,9 @@ for shim in "${shim_names[@]}"; do
 done
 (cd "$repo_root" && go test ./examples/nico-local-dpf/src/...)
 
-test "$(grep -c 'memory_mib: 8192' "$example_dir/vm.yaml")" -eq 4
+# VMaaS hosts use 32 GiB; native MFT and DPF services need 12 GiB per DPU.
+test "$(grep -c 'memory_mib: 32768' "$example_dir/vm.yaml")" -eq 2
+test "$(grep -c 'memory_mib: 12288' "$example_dir/vm.yaml")" -eq 2
 # DPF API rollouts need room for the old and replacement API pods. Keep the
 # library builder, its runtime defaults and the example's final image aligned.
 for dpf_image in control-plane control-plane-dpf-arm64; do
@@ -197,7 +199,7 @@ fi
 
 grep -Fq 'get dpuflavors' "$lab_dir/configure-static-dpf.sh"
 grep -Fq 'rawConfigScript' "$lab_dir/configure-static-dpf.sh"
-grep -Fq 'datapath_type=netdev' "$lab_dir/configure-static-dpf.sh"
+grep -Fq 'datapath_type=system' "$lab_dir/configure-static-dpf.sh"
 if rg -n 'resourceType[=:].*veth|DPUServiceNAD.*veth' \
     "$example_dir/provision-dpf.sh" "$lab_dir"; then
   echo 'example rewrites a DPF service resource type' >&2

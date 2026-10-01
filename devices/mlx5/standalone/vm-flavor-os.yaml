@@ -1,0 +1,32 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# DPF discovers these two PFs as one DPU using their shared PCI bus/slot.
+version: "0.5"
+name: mlx5-flavor-os
+devices:
+  nic:
+    build: ../cmd/mlx5-device
+vms:
+  mlx5-flavor-os:
+    image: nico-local-dpf/dpu-os
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    firmware: /usr/share/AAVMF/AAVMF_CODE.fd
+    cpus: 4
+    memory_mib: 8192
+    allow_egress: true
+    wait_ready: false
+    devices:
+      pf0:
+        source: nic
+        port: dpu
+        pci_address: "0000:01:00.0"
+      pf1:
+        source: nic
+        port: dpu-b
+        pci_address: "0000:01:00.1"
+      controller:
+        source: nic
+        port: server

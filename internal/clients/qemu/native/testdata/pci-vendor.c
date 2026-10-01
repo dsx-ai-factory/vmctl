@@ -7,6 +7,7 @@
 #undef type_init
 #define type_init(function)
 #include "../vmctl-pci.c"
+void qemu_flush_coalesced_mmio_buffer(void) {}
 
 QEMUBH *qemu_bh_new_full(QEMUBHFunc *cb, void *opaque, const char *name,
                          MemReentrancyGuard *guard) { abort(); }

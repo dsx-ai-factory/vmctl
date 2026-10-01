@@ -21,7 +21,7 @@ type Message struct {
 
 type SendResult uint8
 
-const MaxMessageSize = 4096
+const MaxMessageSize = 10 * 1024
 
 const (
 	SendInvalid      SendResult = iota // Empty or oversized payload.
@@ -126,6 +126,9 @@ type Memory interface {
 // masked notifications in its pending-bit array. Calls must be bounded and may
 // use this function's Memory capability, just like BAR callbacks.
 type MSIXModel interface{ MSIXPending() uint64 }
+
+// MSIXWordModel extends notification polling beyond 64 vectors.
+type MSIXWordModel interface{ MSIXPendingWord(uint32) uint64 }
 
 // PCIVendorModel handles the payload of a standard PCI vendor capability.
 // Offsets are relative to its header; the frontend owns bytes 0–2. Callbacks

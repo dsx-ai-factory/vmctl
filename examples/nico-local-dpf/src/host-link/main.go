@@ -36,8 +36,8 @@ func main() {
 }
 
 func run(commandRun commandRunner, markReady readyWriter, preparePF func() error) error {
-	// The modeled virtio host port feeds an OVS userspace system port without
-	// userspace TSO. GRO can combine valid tenant TCP frames into oversized
+	// Keep the modeled virtio transport compatible with the packet backend.
+	// GRO can combine valid tenant TCP frames into oversized
 	// packets before OVS sees them, losing bursts even when the wire MTUs fit.
 	// Keep this virtual-hardware accommodation at ingress, before attaching
 	// the PF endpoint; do not change tenant offloads, MTU, routing, or HBN policy.
@@ -54,10 +54,10 @@ func run(commandRun commandRunner, markReady readyWriter, preparePF func() error
 	}
 	commands := []command{
 		{name: "ovs-vsctl", args: []string{"--may-exist", "add-br", "br-vpc"}},
-		{name: "ovs-vsctl", args: []string{"set", "Open_vSwitch", ".", "other_config:default-datapath-type=netdev"}},
-		{name: "ovs-vsctl", args: []string{"set", "bridge", "br-vpc", "datapath_type=netdev"}},
-		{name: "ovs-vsctl", args: []string{"--if-exists", "set", "bridge", "br-sfc", "datapath_type=netdev"}},
-		{name: "ovs-vsctl", args: []string{"--if-exists", "set", "bridge", "br-hbn", "datapath_type=netdev"}},
+		{name: "ovs-vsctl", args: []string{"set", "Open_vSwitch", ".", "other_config:default-datapath-type=system"}},
+		{name: "ovs-vsctl", args: []string{"set", "bridge", "br-vpc", "datapath_type=system"}},
+		{name: "ovs-vsctl", args: []string{"--if-exists", "set", "bridge", "br-sfc", "datapath_type=system"}},
+		{name: "ovs-vsctl", args: []string{"--if-exists", "set", "bridge", "br-hbn", "datapath_type=system"}},
 		{name: "ovs-vsctl", args: []string{"set-fail-mode", "br-vpc", "standalone"}},
 		{name: "ovs-vsctl", args: []string{"set", "bridge", "br-vpc", "stp_enable=false"}},
 		// Retire the old raw-wire attachment and replace it atomically. The

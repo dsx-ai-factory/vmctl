@@ -10,6 +10,26 @@ import (
 	"testing"
 )
 
+func TestHighMSIXVectorNotificationAndReset(t *testing.T) {
+	m, _ := newTestModel(t)
+	for _, vector := range []uint{63, 64, 127, 128, 227} {
+		m.notifyEQ(&eventQueue{vector: vector, producer: 1, armed: true})
+	}
+	for word, want := range []uint64{1 << 63, 1 | 1<<63, 1, 1 << 35} {
+		if got := m.MSIXPendingWord(uint32(word)); got != want {
+			t.Fatalf("word %d=%x want=%x", word, got, want)
+		}
+		if got := m.MSIXPendingWord(uint32(word)); got != 0 {
+			t.Fatalf("word %d repeated=%x", word, got)
+		}
+	}
+	m.notifyEQ(&eventQueue{vector: 227, producer: 1, armed: true})
+	m.Reset()
+	if got := m.MSIXPendingWord(3); got != 0 {
+		t.Fatalf("reset retained high IRQ=%x", got)
+	}
+}
+
 func firmware(t *testing.T, m *Model, op uint16, in []byte, outSize int) []byte {
 	t.Helper()
 	binary.BigEndian.PutUint16(in, op)
@@ -33,7 +53,7 @@ func TestHCACapabilitiesAndLifecycle(t *testing.T) {
 	}
 	m.issi = 1
 	caps := firmware(t, m, 0x100, make([]byte, 16), 4112)
-	if caps[0] != 0 || caps[16+31]&15 != 5 || caps[16+55] != 1 {
+	if caps[0] != 0 || get(caps[16:], "cmd_hca_cap", "log_max_eq") != 8 || caps[16+55] != 1 {
 		t.Fatalf("capabilities: %x", caps[:80])
 	}
 	proposed := append(make([]byte, 16), caps[16:]...)

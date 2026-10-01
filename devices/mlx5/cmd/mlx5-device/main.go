@@ -12,7 +12,7 @@ import (
 )
 
 func init() {
-	if err := native.RegisterSetup("mlx5", []string{"host", "dpu", "server"}, mlx5.Setup); err != nil {
+	if err := native.RegisterSetup("mlx5", []string{"host", "dpu", "server", "dpu-b"}, mlx5.Setup); err != nil {
 		log.Fatal(err)
 	}
 }

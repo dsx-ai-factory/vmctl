@@ -151,24 +151,36 @@ func (m *Model) sendFrames(sq *nicObject, wqe []byte) ([][]byte, bool, error) {
 	if inline > 2 {
 		dataOffset += ((inline - 2 + 15) / 16) * 16
 	}
-	frame := append([]byte(nil), wqe[30:30+inline]...)
+	// Validate all fragments before DMA and size the frame once. Growing the
+	// slice for each fragment repeatedly copies jumbo/TSO packets and creates
+	// avoidable garbage while the frontend holds its callback lock.
 	pd := get32Field(sq.context[48:], wqPd)
+	total := inline
 	for offset := dataOffset; offset+16 <= len(wqe); offset += 16 {
 		ds := wqe[offset : offset+16]
 		length := int(binary.BigEndian.Uint32(ds[:4]))
-		key := binary.BigEndian.Uint32(ds[4:8])
-		address := binary.BigEndian.Uint64(ds[8:])
 		if length == 0 {
 			continue
 		}
-		if length > 65536-len(frame) || !m.keyAllows(key, pd, false) {
+		if length > 65536-total || !m.keyAllows(binary.BigEndian.Uint32(ds[4:8]), pd, false) {
 			return nil, false, nil
 		}
-		start := len(frame)
-		frame = append(frame, make([]byte, length)...)
-		if err := m.memory.Read(address, frame[start:]); err != nil {
+		total += length
+	}
+	frame := make([]byte, total)
+	copy(frame, wqe[30:30+inline])
+	start := inline
+	for offset := dataOffset; offset+16 <= len(wqe); offset += 16 {
+		ds := wqe[offset : offset+16]
+		length := int(binary.BigEndian.Uint32(ds[:4]))
+		if length == 0 {
+			continue
+		}
+		address := binary.BigEndian.Uint64(ds[8:])
+		if err := m.memory.Read(address, frame[start:start+length]); err != nil {
 			return nil, false, dmaFailure("read Ethernet send data", err)
 		}
+		start += length
 	}
 	if len(frame) < 14 {
 		return nil, false, nil

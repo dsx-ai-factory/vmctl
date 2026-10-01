@@ -200,7 +200,10 @@ func caller(peers device.Peers, id device.PeerID) control.Role {
 			switch peer.Port {
 			case "host":
 				return control.Host
-			case "dpu":
+			case "dpu", "dpu-b":
+				// dpu-b is the DPU's second physical port: the same embedded
+				// management domain as "dpu", just a different physical PCI
+				// function on the same board.
 				return control.DPU
 			}
 		}

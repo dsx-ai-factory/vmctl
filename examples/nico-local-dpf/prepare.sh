@@ -204,11 +204,10 @@ build_images() (
   export PKR_VAR_nico_scout_binary=$input_dir/forge-scout
   build_binary arm64 vf-link -buildvcs=false
   for hardware_command in \
-    devlink firmware-media hardware-init host-link mlxconfig mlxdevm mlxfwreset \
-    mlnx-sf mlxprivhost platform-detect firmware-installer host-firmware-installer; do
+    firmware-media hardware-init host-link \
+    platform-detect firmware-installer host-firmware-installer; do
     build_binary arm64 "$hardware_command"
   done
-  build_binary arm64 hbn-ip -buildvcs=false
   build_binary arm64 ovsdb-proxy -buildvcs=false
   "$repo_root/library/bmc/build-inputs.sh" "$NICO_LOCAL_IMAGE_ARCH"
   build_native_image \
@@ -217,15 +216,19 @@ build_images() (
     -t library/ubuntu-24.04-arm64:latest \
     "$repo_root/library/roots/ubuntu-24.04-arm64/build"
   "$repo_root/library/dpu/build-inputs.sh"
-  build_arm_image \
+  # Both recipes consume generated binaries outside their recipe directories.
+  # Reusing the recipe cache can silently retain an older backend or OVSDB shim.
+  build_arm_image --no-cache \
     -t library/dpu:latest "$repo_root/library/dpu/build"
-  build_arm_image \
+  build_arm_image --no-cache \
     -t nico-local-dpf/dpu-os "$example_dir/dpu"
   "$VM_BIN" image export --flatten nico-local-dpf/dpu-os \
     --output "$input_dir/dpu-image.vmi"
   "$VM_BIN" image export --flatten nico-local-dpf/host-os \
     --output "$input_dir/host-image.vmi"
-  build_arm_image \
+  # Exported dpu-image.vmi lives outside this recipe directory, so its cache
+  # key cannot detect changes to that embedded payload.
+  build_arm_image --no-cache \
     -t nico-local-dpf/dpu-target "$example_dir/dpu-target"
   for proxy in bmc-proxy dhcp-relay registry-proxy installer-media; do
     build_binary "$NICO_LOCAL_IMAGE_ARCH" "$proxy"

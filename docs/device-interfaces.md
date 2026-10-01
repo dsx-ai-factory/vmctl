@@ -53,7 +53,8 @@ func main() {
 | `PCI(identity)` | Declare its PCI identity once. |
 | `BAR(size, read, write)` | Add one memory BAR; declaration order determines its index. |
 | `INTx(level)` | Register the optional interrupt-level callback. |
-| `MSIX(vectors, pending)` | Declare MSI-X vectors and their notification callback. |
+| `MSIX(vectors, pending)` | Declare up to 64 MSI-X vectors and their notification callback. |
+| `MSIXWords(vectors, pending)` | Declare up to 2048 MSI-X vectors with a callback per 64-vector word. |
 | `NoInterrupts()` | Declare a PCI function with neither INTx nor MSI-X. |
 | `EnableDMA()` | Opt this port into `Host().Memory()` guest-memory access. |
 | `UseFilesystem()` | Set the device-level `filesystem: true` manifest declaration. |
@@ -227,6 +228,11 @@ Notifications for masked vectors are retained until the guest unmasks them;
 while MSI-X is disabled the model keeps its notifications. Event-driven ports
 check them when the guest enables MSI-X, without requiring another device event.
 
+`setup.MSIXWords(vectorCount, pendingWord)` supports 1–2048 vectors. Its callback
+receives a zero-based word index, consumes notifications only for that word,
+and returns a 64-bit mask. The frontend polls each declared word; unused bits
+in the last word are masked by the SDK.
+
 MSI-X reserves BAR5, so model BARs must fit BAR0 through BAR4. Declaring INTx
 and MSI-X together is an error. The existing INTx default is unchanged for
 setups that call neither `MSIX` nor `NoInterrupts`.
@@ -235,9 +241,38 @@ Generated port metadata contains `"no_intx": true` and `"msix_vectors": N`.
 `setup.NoInterrupts()` generates only `"no_intx": true`, without MSI-X vectors,
 for devices without interrupts.
 The optional `VMDeviceMSIXPending` symbol extends native ABI 2 and is required
-only when MSI-X is declared. Packages and frontends using this feature must be
+only when MSI-X is declared. Devices with more than 64 vectors additionally
+require `VMDeviceMSIXPendingWord`; existing compiled devices with at most 64
+vectors remain compatible with the updated frontend. Packages and frontends using this feature must be
 rebuilt with this SDK. Reset clears the frontend table and pending bits; model
 reset handlers must also clear their pending notifications.
+
+The optional ABI 2 symbols `VMDeviceReadMSIX` and `VMDeviceWriteMSIX` combine
+a BAR access with pending-word collection under one PF-family callback lock.
+The caller supplies storage for at most 32 words and retains ownership of
+interrupt delivery. The experimental frontend setting `VM_NATIVE_FUSED_MSIX=1`
+uses them only with MSI-X enabled, normal locked I/O, and immediate interrupt
+delivery. Missing symbols retain the separate callbacks. This setting changes
+neither guest registers nor MSI-X masking and requires a package rebuilt with
+the updated installed `vm` SDK.
+
+For the current mlx5 SF BAR layout, `VM_NATIVE_MLX5_COALESCE_EQ=1` is an
+experimental KVM posted-write option. It registers only the 12-byte EQ
+consumer-doorbell range at offset `0x2040` in each of the 64 one-MiB SF
+windows in BAR 2. It requires normal locked I/O, vendor `0x15b3`, and a 64-MiB
+BAR 2. It does not post command, SQ, or CQ doorbells. The frontend drains posted
+writes before packet callbacks enter the device reentrancy guard, and before
+reset or close. This option is specific to that device layout, defaults off,
+and requires live guest validation; it is not a generic ABI guarantee.
+
+`VM_NATIVE_MLX5_COALESCE_UAR=1` extends that experiment to packet queue
+doorbells: UAR space after the first two pages of a one-MiB PF BAR 0 and each
+SF window of BAR 2. Firmware mailboxes stay synchronous, and VFs are excluded.
+This mode adds a one-millisecond virtual-clock flush timer per participating
+PF, because a posted first-packet SQ kick might otherwise have no subsequent
+access to drain it. The timer drains writes; it does not poll the Go model for
+interrupts. Actual dispatch latency also depends on host scheduling. This
+option defaults off and needs separate latency and throughput validation.
 
 Frontend contributors can run `python3 internal/clients/qemu/native/check.py
 /path/to/qemu-10.2.4` after the native build script configures that release tree.

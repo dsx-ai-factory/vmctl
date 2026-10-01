@@ -81,10 +81,15 @@ type Model struct {
 	caps                [256]byte
 	nodeDescription     [64]byte
 	resources           map[resourceKey]bool
+	resourceOwners      map[resourceKey]uint16
 	qCounters           map[uint32]bool
 	qCounterOutOfBuffer map[uint32]uint64
 	eqs                 map[byte]*eventQueue
 	pending             uint64
+	pendingHigh         [3]uint64
+	pendingSFs          uint64 // SF slots with newly queued interrupts
+	userContexts        map[uint16]bool
+	userMemory          map[uint32]*userMemory
 }
 
 func New(memory device.Memory) (*Model, error) {

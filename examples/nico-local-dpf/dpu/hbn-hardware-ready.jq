@@ -2,17 +2,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # Read-only contract check. The chart, not this check, owns these fields.
 .spec.template as $pod |
+($pod.spec.initContainers | map(.name)) as $init |
 $pod.metadata.annotations["nico-local.nvidia.com/hbn-hardware"] == "v1" and
 ($pod.spec | (.hostPID // false) == false and (.shareProcessNamespace // false) == false and
   (.hostNetwork // false) == false and
-  any(.volumes[]; .name == "nico-sf-inventory" and
-    .hostPath.path == "/var/lib/nico-local/hardware" and .hostPath.type == "Directory") and
   any(.containers[]; .name == "doca-hbn" and
     (.startupProbe.exec.command | index("/run/nvue/nvue.sock")) != null and
     (.readinessProbe.exec.command | index("/run/nvue/nvue.sock")) != null and
     ([.volumeMounts[] | select(.name | startswith("nico-"))] |
-      length == 4 and all(.[]; .readOnly == true))) and
-  (.initContainers | map(.name)) as $init |
+      length == 2 and all(.[]; .readOnly == true))) and
   ($init | index("hbn-init")) != null and
   ($init | index("nico-local-hbn-supervisor")) != null and
   ($init | index("hbn-sidecar")) != null and

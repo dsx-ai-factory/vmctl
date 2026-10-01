@@ -199,6 +199,45 @@ unmask. A concurrent device event remains asserted and wakes the next wait.
 TAP input is omitted from the wait set while an earlier outgoing frame awaits
 transport capacity; a blocked TAP output is included for writable readiness.
 
+### Optional bulk packet DMA
+
+The server advertises DMA buffers through bit 0 of the feature register. All
+registers below are aligned little-endian 64-bit values; an older server reads
+zero at the feature offset and continues using the existing packet data window.
+
+| Offset | Access | Meaning |
+|---|---|---|
+| `0x60` | Read | Features: bit 0 enables packet DMA |
+| `0x68` | Write | TX buffer DMA address; zero selects the legacy data window |
+| `0x70` | Write | RX buffer DMA address; zero disables RX fetch |
+| `0x78` | Write | Write 1 to copy the pending RX frame into the RX buffer |
+| `0x80` | Read | RX fetch result: 1 means copied successfully |
+
+TX submission reads the complete frame from the TX buffer in one device memory
+operation. RX fetch copies the complete pending frame in one operation and
+leaves it pending until the existing RX acknowledgment. Routing tags and queue
+backpressure are unchanged. DMA occurs synchronously during doorbell handling,
+never from a peer notification.
+
+The `mlx5_packet_dma` guest module binds the server PCI function and provides
+the UIO interrupt plus an exclusive `/dev/mlx5-packet-<BDF>` endpoint. It owns
+one coherent buffer per direction. Closing the endpoint revokes the addresses
+with a register readback before freeing memory. Userspace reads and writes the
+endpoint; no userspace physical addresses are exposed.
+
+`mlx5-backend` automatically uses this endpoint when available. Set
+`VM_MLX5_PACKET_COPY=dma` to require it, or `VM_MLX5_PACKET_COPY=mmio` to use
+the original payload window for comparison. This changes packet copying between
+the backend and emulated server; the TAP and OVS forwarding paths are unchanged.
+The DPU image installs the module through DKMS and loads it before the backend.
+
+The private OVS wire interfaces `p0virt` and `p1virt` must have GRO disabled.
+They carry individual Ethernet frames; the mailbox does not carry GSO metadata.
+Receive coalescing can otherwise turn valid VXLAN/TCP bursts into packets larger
+than the mailbox frame limit, losing traffic between the wire ingress and the
+backend TAP. `mlx5-backend-network` disables GRO before attaching those wires on
+every backend start. This leaves tenant and HBN offload settings unchanged.
+
 ## Persisted identity
 
 Device firmware state uses JSON schema 3. Each new logical device gets a

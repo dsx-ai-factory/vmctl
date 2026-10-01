@@ -80,7 +80,7 @@ meters, counters, and protection domains cannot be freed.
 
 This supports the vendor representor `rep_config/miss_rl_cfg` command path.
 The stock Ubuntu driver does not supply that interface. The
-[library DPU image](../../library/dpu/install-mlx5-driver.sh) installs unmodified,
+[library DPU image](../../library/dpu/build/install-mlx5-driver.sh) installs unmodified,
 SHA256-pinned DOCA 3.2.3 runtime packages with Ubuntu 24.04's 6.8 generic kernel
 and matching headers. Vendor kernel source stays in the guest runtime package;
 it is not copied into this source tree. Other ASO object types, conditional or
@@ -109,9 +109,18 @@ writes still return errors. These are software-function statistics, not measurem
 of a physical wire.
 
 The authenticated packet transport carries Ethernet frames tagged by function.
-Jumbo frames use bounded device-local fragments within the core's 4 KiB peer
-message limit. Packet mailbox version 3 requires rebuilding the device and DPU
+Each frame uses one atomic message within the core's 10 KiB peer message
+limit, including its 16-byte function header. Oversized frames are rejected;
+there is no transport fragmentation or reassembly. Rebuild and restart all
+peers together when upgrading from the fragmented transport. Packet mailbox version 3 requires rebuilding the device and DPU
 backend together; an old mailbox version is rejected.
+With the packet DMA helper installed, feature-negotiated receive and transmit
+batches transfer up to 16 frames per synchronous DMA operation. Each frame
+retains its function and remains a separate peer datagram. Transmit completion
+reports the accepted prefix; the backend retains unsent frames under
+backpressure. Older helpers fall back to single-frame transmission. Set
+`VM_MLX5_PACKET_TX_BATCH=0` in the backend service environment to compare that
+path without rebuilding the device.
 The device uses the framework event API: SQ doorbells schedule the addressed
 queue, peer notifications announce packets and capacity, and CQ rearming
 resumes queues blocked on completions. SF work shares a bounded PF dispatch
@@ -134,7 +143,11 @@ The DPU retains e-switch ownership. Linux operations that require the host to
 own that switch, including `ip link set PF vf N state ...`, remain unavailable
 from the host.
 
-The DPU service's `mlx5d0` TAP remains the uplink backend. Its existing
+The DPU service exposes independent uplink TAPs: `mlx5d0` for `dpu` (p0),
+and `mlx5b0` for `dpu-b` (p1). The packet BAR derives the origin from authenticated
+peer membership and routes replies by the same identity; Ethernet bytes are
+unchanged. Register `0x58` advertises the secondary PF's function count (zero
+on older devices). Its existing
 `mlx5hN` TAPs are unused by the native representor path. TAPs are nonpersistent
 and owned by the backend process. Addresses and uplink policy belong to the OS.
 The service consumes packets arriving while a TAP is down as

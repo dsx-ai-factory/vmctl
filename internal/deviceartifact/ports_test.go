@@ -13,7 +13,7 @@ import (
 )
 
 func TestDevicePortMembership(t *testing.T) {
-	for _, ports := range [][]string{{"left", "right"}, {"dpu", "host", "server"}} {
+	for _, ports := range [][]string{{"one"}, {"left", "right"}, {"dpu", "host", "server"}, {"a", "b", "c", "d"}} {
 		b := fixture(t)
 		b.Metadata.Device.Ports = devicetest.Ports(ports...)
 		encoded, err := deviceartifact.Encode(b.Metadata)
@@ -31,10 +31,10 @@ func TestDevicePortMembership(t *testing.T) {
 }
 
 func TestInvalidDevicePorts(t *testing.T) {
-	for _, ports := range [][]string{nil, {"one"}, {"a", "b", "c", "d"}, {"a", "b", ""}, {"a", "b", "../bad"}, {"a", "b", strings.Repeat("x", 65)}} {
+	for _, ports := range [][]string{nil, {"a", "b", ""}, {"a", "b", "../bad"}, {"a", "b", strings.Repeat("x", 65)}} {
 		b := fixture(t)
 		b.Metadata.Device.Ports = devicetest.Ports(ports...)
-		want := "device manifest requires ABI 2 and two or three named PCI ports"
+		want := "device manifest requires ABI 2 and at least one named PCI port"
 		if err := b.Metadata.Validate(); err == nil || err.Error() != want {
 			t.Fatalf("ports=%q: %v; want %s", ports, err, want)
 		}

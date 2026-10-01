@@ -113,6 +113,27 @@ func TestPacketBARAuthenticatedOriginAndBackpressure(t *testing.T) {
 	}
 }
 
+func TestPacketBARRecognizesDPUBOrigin(t *testing.T) {
+	frame := make([]byte, 60)
+	for i := range frame {
+		frame[i] = byte(i)
+	}
+	raw := &peers{members: []device.PeerInfo{{ID: "h", Port: "host"}, {ID: "b", Port: "dpu-b"}}, rx: []device.Message{{From: "b", Data: encode(0, frame)}}, result: device.SendQueued}
+	bar := NewBAR(raw)
+	if bar.Read(RXLength, 8) != 60 || bar.Read(RXOrigin, 8) != 3<<16 {
+		t.Fatal("dpu-b origin not recognized")
+	}
+	for offset := uint64(0); offset < 64; offset += 8 {
+		bar.Write(TXData+offset, 0xaabbccdd, 8)
+	}
+	bar.Write(TXLength, 60, 8)
+	bar.Write(TXDestination, 3<<16, 8)
+	bar.Write(TXSubmit, 1, 8)
+	if len(raw.tx) != 1 || raw.tx[0].From != "b" {
+		t.Fatal("wrong packet destination for dpu-b")
+	}
+}
+
 func TestFrameValidation(t *testing.T) {
 	valid := encode(0, make([]byte, 60))
 	for _, change := range []func([]byte){func(b []byte) { b[0] = 0 }, func(b []byte) { b[10]-- }, func(b []byte) { b[12] = 1 }, func(b []byte) { b[9] = 255 }} {

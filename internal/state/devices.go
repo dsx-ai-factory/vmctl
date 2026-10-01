@@ -232,7 +232,7 @@ JOIN virtual_device_ports p ON p.device_id=b.device_id AND p.port=b.port WHERE b
 	devices := make(map[string]domain.VirtualDevice)
 	for i := range machine.Devices {
 		a := &machine.Devices[i]
-		if len(a.Descriptor.Ports) != 3 {
+		if len(a.Descriptor.Ports) < 3 {
 			continue
 		}
 		d, ok := devices[a.DeviceID]

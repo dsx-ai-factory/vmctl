@@ -12,8 +12,8 @@ import (
 )
 
 func init() {
-	// Both test ports exercise the PF in isolation; this is not a DPU endpoint.
-	if err := native.RegisterSetup("mlx5-host-test", []string{"host", "unused"}, mlx5.SetupHost); err != nil {
+	// Exercises the PF in isolation; this is not a DPU endpoint.
+	if err := native.RegisterSetup("mlx5-host-test", []string{"host"}, mlx5.SetupHost); err != nil {
 		log.Fatal(err)
 	}
 }

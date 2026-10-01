@@ -121,6 +121,18 @@ func (m *Model) sfCommand(op uint16, in, out []byte) error {
 			return err
 		}
 		child.parent, child.function, child.sf = m, function, sf
+		// Keep SF defaults outside the host PF/VF low-byte range. Allocation
+		// slots have consecutive, repeatable addresses; resets retain any MAC
+		// subsequently programmed through MODIFY_NIC_VPORT_CONTEXT.
+		mac := m.port.mac
+		carry := uint32(function)
+		for i := len(mac) - 1; i > 0; i-- {
+			carry += uint32(mac[i])
+			mac[i] = byte(carry & 0xff)
+			carry >>= 8
+		}
+		mac[0] = (mac[0] | 2) & 0xfe
+		child.SetMAC(mac)
 		child.SetStatistics(m.statistics)
 		child.link = &sfPacketLink{parent: m, function: function, stats: child.stats}
 		child.Trace = m.Trace

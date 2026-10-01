@@ -81,7 +81,7 @@ func bindServerUIO(directory string) error {
 	}
 	driver, err := os.Readlink(filepath.Join(directory, "driver"))
 	if err == nil {
-		if filepath.Base(driver) != "uio_pci_generic" {
+		if filepath.Base(driver) != "uio_pci_generic" && filepath.Base(driver) != "mlx5_packet_dma" {
 			return failure("Device server is already bound to another driver", nil)
 		}
 		return nil

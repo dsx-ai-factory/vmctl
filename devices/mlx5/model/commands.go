@@ -26,7 +26,48 @@ func (m *Model) dispatch(input, output []byte) error {
 	opcode := binary.BigEndian.Uint16(input[:2])
 	modifier := binary.BigEndian.Uint16(input[6:8])
 	if m.Trace != nil {
-		defer func() { m.Trace(opcode, modifier, input, len(output), output[0]) }()
+		wireInput := input
+		defer func() { m.Trace(opcode, modifier, wireInput, len(output), output[0]) }()
+	}
+	if opcode == 0xa08 || opcode == 0xa0a {
+		return m.userMemoryCommand(opcode, input, output)
+	}
+	if opcode == 0xa04 || opcode == 0xa06 {
+		return m.userContextCommand(opcode, input, output)
+	}
+	// User contexts may query capabilities and allocate owned protection domains,
+	// UARs, transport domains, and transmit interfaces. Other object classes
+	// remain unavailable to user commands.
+	if uid := binary.BigEndian.Uint16(input[2:4]); uid != 0 {
+		sharedResource := uid == 0xffff && (opcode == 0x301 || opcode == 0x302 || opcode == 0x303 ||
+			opcode == opAllocQCounter || opcode == opDeallocQCounter || opcode == opQueryQCounter)
+		if !sharedResource {
+			if !m.userContexts[uid] {
+				output[0] = 3
+				return nil
+			}
+			if opcode == 0x800 || opcode == 0x801 || opcode == 0x802 || opcode == 0x803 || opcode == 0x816 || opcode == 0x817 {
+				if len(input) != 16 || len(output) < 16 || !allZero(input[4:8]) || input[8] != 0 || !allZero(input[12:]) || (opcode&1 == 0 && !allZero(input[8:12])) {
+					output[0] = 3
+					return nil
+				}
+				if !m.initialized {
+					output[0] = 4
+					return nil
+				}
+				m.resourceCommand(opcode, input, output)
+				return nil
+			}
+			if opcode == 0x912 || opcode == 0x914 || opcode == 0x915 {
+				return m.nicCommand(opcode, input, output)
+			}
+			if opcode != 0x100 {
+				output[0] = 2
+				return nil
+			}
+		}
+		input = bytes.Clone(input)
+		clear(input[2:4])
 	}
 	minIn, minOut := 16, 16
 	switch opcode {
@@ -34,7 +75,7 @@ func (m *Model) dispatch(input, output []byte) error {
 		minOut = 12
 	case opQueryISSI:
 		minOut = 112
-	case opQueryPages, opManagePages, opSetISSI, 0x103, 0x302, 0x800, 0x801, 0x802, 0x803, 0x816, 0x817:
+	case opQueryPages, opManagePages, opSetISSI, 0x103, 0x302, 0x800, 0x801, 0x802, 0x803, 0x80e, 0x80f, 0x816, 0x817:
 	case 0x100:
 		minOut = 4112
 	case 0x109:
@@ -57,6 +98,9 @@ func (m *Model) dispatch(input, output []byte) error {
 		}
 		if opcode >= 0xa00 && opcode <= 0xa03 {
 			return m.meterCommand(opcode, input, output)
+		}
+		if opcode == 0x765 {
+			return m.queryEthernetPKeys(input, output)
 		}
 		if opcode == 0x740 {
 			return m.queryHostFunctions(input, output)
@@ -186,7 +230,16 @@ func (m *Model) dispatch(input, output []byte) error {
 			return nil
 		}
 		if input[8] != 0 || binary.BigEndian.Uint16(input[10:12]) != 0 {
-			if !m.embedded || input[8] != 0x80 || input[9] != 0 || binary.BigEndian.Uint16(input[10:12]) > m.hostFunctions.total || modifier>>1 != 0 {
+			function := binary.BigEndian.Uint16(input[10:12])
+			if sf := m.sfFor(function); sf != nil && sf.model != nil && sf.state != sfInvalid && input[8] == 0x80 && input[9] == 0 && modifier>>1 == 0 {
+				caps := sf.model.caps
+				if modifier&1 == 0 {
+					caps = sf.model.maximumCaps()
+				}
+				copy(output[16:], caps[:])
+				return nil
+			}
+			if !m.embedded || m.hostFunctions == nil || input[8] != 0x80 || input[9] != 0 || binary.BigEndian.Uint16(input[10:12]) > m.hostFunctions.total || modifier>>1 != 0 {
 				output[0] = 3
 				return nil
 			}
@@ -328,7 +381,7 @@ func allZero(b []byte) bool {
 func generalCaps() [256]byte {
 	var caps [256]byte
 	for name, value := range map[string]uint64{
-		"port_type": 1, "num_ports": 1, "log_max_eq": 5, "log_max_eq_sz": 15,
+		"port_type": 1, "num_ports": 1, "log_max_eq": 8, "log_max_eq_sz": 15,
 		"log_max_pd": 6, "log_max_transport_domain": 6, "log_max_qp": 6,
 		"num_of_uars_per_page": 1,
 		"eth_net_offloads":     1, "nic_flow_table": 1, "log_max_cq": 6, "log_max_cq_sz": 15,
@@ -339,7 +392,10 @@ func generalCaps() [256]byte {
 		"log_max_current_uc_list": 6, "log_max_current_mc_list": 6, "log_max_vlan_list": 6,
 		"native_port_num": 1,
 		"drain_sigerr":    1,
-		"max_qp_cnt":      qCounterLimit,
+		// The vendor raw-Ethernet verbs profile requires two XRCD handles
+		// even with RoCE disabled. Domains do not enable QP transports.
+		"xrc": 1, "log_max_xrcd": 6, "log_max_uctx": 6,
+		"max_qp_cnt": qCounterLimit,
 	} {
 		set(caps[:], "cmd_hca_cap", name, value)
 	}
@@ -395,11 +451,19 @@ type resourceKey struct {
 }
 
 func (m *Model) resourceCommand(op uint16, in, out []byte) {
+	uid := binary.BigEndian.Uint16(in[2:4])
+	if op == 0x80e || op == 0x80f {
+		// Only the kernel UID and the 24-bit domain identifier are modeled.
+		if len(in) != 16 || !allZero(in[2:8]) || !allZero(in[12:]) || in[8] != 0 || (op == 0x80e && !allZero(in[8:12])) {
+			out[0] = 3
+			return
+		}
+	}
 	kind := op &^ 1
 	if op&1 != 0 {
 		id := binary.BigEndian.Uint32(in[8:12]) & 0xffffff
 		key := resourceKey{kind, id}
-		if !m.resources[key] {
+		if !m.resources[key] || m.resourceOwners[key] != uid {
 			out[0] = 5
 			return
 		}
@@ -456,6 +520,7 @@ func (m *Model) resourceCommand(op uint16, in, out []byte) {
 			}
 		}
 		delete(m.resources, key)
+		delete(m.resourceOwners, key)
 		return
 	}
 	limit := uint32(64)
@@ -470,6 +535,7 @@ func (m *Model) resourceCommand(op uint16, in, out []byte) {
 		key := resourceKey{kind, id}
 		if !m.resources[key] {
 			m.resources[key] = true
+			m.resourceOwners[key] = uid
 			binary.BigEndian.PutUint32(out[8:12], id)
 			return
 		}

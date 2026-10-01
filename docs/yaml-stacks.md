@@ -68,7 +68,7 @@ vms:
 Here `nic` names a top-level device declaration in a format 0.5 stack.
 Omit `pci_address` to retain automatic placement. Explicit addresses are reserved
 before automatic assignments, which advance through free buses in binding-name
-order. Supported endpoints are `0000:01:00.0` through `0000:0d:00.0`;
+order. Supported endpoints are `0000:01:00.0` through `0000:0d:00.7`;
 see the [placement rules](stack-file-specification.md) for topology
 constraints. Changing placement requires teardown and recreation.
 

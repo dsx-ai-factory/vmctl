@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+[Unit]
+Description=Emulated mlx5 server packet backend
+Requires=mlx5-ovs.service
+After=mlx5-ovs.service
+[Service]
+ExecStart=/usr/local/libexec/mlx5-backend-start
+ExecStartPost=/usr/local/libexec/mlx5-backend-network
+TimeoutStartSec=90
+Restart=on-failure
+RestartSec=5
+[Install]
+WantedBy=multi-user.target

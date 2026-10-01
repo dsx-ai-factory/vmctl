@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+set -euo pipefail
+if [[ ! -e /var/lib/mlx5-ovs/conf.db ]]; then
+    /opt/mlx5-ovs/bin/ovsdb-tool create /var/lib/mlx5-ovs/conf.db /opt/mlx5-ovs/vswitch.ovsschema
+fi

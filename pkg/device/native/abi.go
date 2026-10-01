@@ -32,6 +32,12 @@ import (
 //export VMDeviceABI
 func VMDeviceABI() C.uint32_t { return 2 }
 
+// VMDeviceSerializedCallbacks advertises PF-family serialization to frontends.
+// The frontend still owns callback lifetime and QEMU DMA/interrupt safety.
+//
+//export VMDeviceSerializedCallbacks
+func VMDeviceSerializedCallbacks() C.uint32_t { return 1 }
+
 //export VMDeviceOpen
 func VMDeviceOpen(path *C.char, message *C.char, capacity C.uint32_t) C.uint64_t {
 	instance, err := open(C.GoString(path))
@@ -72,7 +78,12 @@ func VMDeviceOpenEvents(path *C.char, transfer C.vm_device_dma_fn, notify C.vm_d
 
 //export VMDeviceHandleEvents
 func VMDeviceHandleEvents(handle C.uint64_t, message *C.char, capacity C.uint32_t) C.uint32_t {
-	if err := instance(handle).HandleEvents(); err != nil {
+	i := instance(handle)
+	guard := i.callbackFamily()
+	guard.callbackMu.Lock()
+	defer guard.callbackMu.Unlock()
+
+	if err := i.HandleEvents(); err != nil {
 		writeMessage(err, message, capacity)
 		return 1
 	}
@@ -131,20 +142,64 @@ func (d nativeDMA) Write(address uint64, data []byte) error { return d.copy(addr
 
 //export VMDeviceRead
 func VMDeviceRead(handle C.uint64_t, bar C.uint32_t, offset C.uint64_t, size C.uint32_t) C.uint64_t {
-	return C.uint64_t(instance(handle).Read(uint32(bar), uint64(offset), uint32(size)))
+	i := instance(handle)
+	guard := i.callbackFamily()
+	guard.callbackMu.Lock()
+	defer guard.callbackMu.Unlock()
+
+	return C.uint64_t(i.Read(uint32(bar), uint64(offset), uint32(size)))
 }
 
 //export VMDeviceWrite
 func VMDeviceWrite(handle C.uint64_t, bar C.uint32_t, offset, value C.uint64_t, size C.uint32_t) {
-	instance(handle).Write(uint32(bar), uint64(offset), uint64(value), uint32(size))
+	i := instance(handle)
+	guard := i.callbackFamily()
+	guard.callbackMu.Lock()
+	defer guard.callbackMu.Unlock()
+
+	i.Write(uint32(bar), uint64(offset), uint64(value), uint32(size))
+}
+
+// VMDeviceReadMSIX combines a BAR read and synchronous MSI-X inspection
+// in one C/Go crossing and one PF-family critical section (optional ABI 2).
+// The frontend calls these only when MSI-X is enabled, with at most 32 words
+// (PCI's 2048-vector limit), while it still owns interrupt delivery.
+//
+//export VMDeviceReadMSIX
+func VMDeviceReadMSIX(handle C.uint64_t, bar C.uint32_t, offset C.uint64_t, size C.uint32_t, pending *C.uint64_t, words C.uint32_t) C.uint64_t {
+	return C.uint64_t(instance(handle).readMSIX(uint32(bar), uint64(offset), uint32(size), msixOutput(pending, words)))
+}
+
+//export VMDeviceWriteMSIX
+func VMDeviceWriteMSIX(handle C.uint64_t, bar C.uint32_t, offset, value C.uint64_t, size C.uint32_t, pending *C.uint64_t, words C.uint32_t) {
+	instance(handle).writeMSIX(uint32(bar), uint64(offset), uint64(value), uint32(size), msixOutput(pending, words))
+}
+
+func msixOutput(pending *C.uint64_t, words C.uint32_t) []uint64 {
+	if pending == nil || words == 0 || words > 32 {
+		return nil
+	}
+	return unsafe.Slice((*uint64)(unsafe.Pointer(pending)), int(words))
 }
 
 //export VMDeviceReset
-func VMDeviceReset(handle C.uint64_t) { instance(handle).Reset() }
+func VMDeviceReset(handle C.uint64_t) {
+	i := instance(handle)
+	guard := i.callbackFamily()
+	guard.callbackMu.Lock()
+	defer guard.callbackMu.Unlock()
+
+	i.Reset()
+}
 
 //export VMDeviceIRQ
 func VMDeviceIRQ(handle C.uint64_t) C.uint32_t {
-	if instance(handle).IRQ() {
+	i := instance(handle)
+	guard := i.callbackFamily()
+	guard.callbackMu.Lock()
+	defer guard.callbackMu.Unlock()
+
+	if i.IRQ() {
 		return 1
 	}
 	return 0
@@ -152,7 +207,12 @@ func VMDeviceIRQ(handle C.uint64_t) C.uint32_t {
 
 //export VMDeviceClose
 func VMDeviceClose(handle C.uint64_t) {
-	if err := instance(handle).Close(); err != nil {
+	i := instance(handle)
+	guard := i.callbackFamily()
+	guard.callbackMu.Lock()
+	defer guard.callbackMu.Unlock()
+
+	if err := i.Close(); err != nil {
 		log.Printf("vmctl device shutdown: %v", err)
 	}
 	cgo.Handle(handle).Delete()
@@ -163,8 +223,33 @@ func VMDeviceClose(handle C.uint64_t) {
 //
 //export VMDeviceMSIXPending
 func VMDeviceMSIXPending(handle C.uint64_t) C.uint64_t {
-	if model, ok := instance(handle).Model.(device.MSIXModel); ok {
+	i := instance(handle)
+	guard := i.callbackFamily()
+	guard.callbackMu.Lock()
+	defer guard.callbackMu.Unlock()
+
+	if model, ok := i.Model.(device.MSIXModel); ok {
 		return C.uint64_t(model.MSIXPending())
+	}
+	return 0
+}
+
+// VMDeviceMSIXPendingWord is an optional ABI 2 extension for more than 64 vectors.
+//
+//export VMDeviceMSIXPendingWord
+func VMDeviceMSIXPendingWord(handle C.uint64_t, word C.uint32_t) C.uint64_t {
+	i := instance(handle)
+	guard := i.callbackFamily()
+	guard.callbackMu.Lock()
+	defer guard.callbackMu.Unlock()
+
+	if model, ok := i.Model.(device.MSIXWordModel); ok {
+		return C.uint64_t(model.MSIXPendingWord(uint32(word)))
+	}
+	if word == 0 {
+		if model, ok := i.Model.(device.MSIXModel); ok {
+			return C.uint64_t(model.MSIXPending())
+		}
 	}
 	return 0
 }
@@ -173,7 +258,12 @@ func VMDeviceMSIXPending(handle C.uint64_t) C.uint64_t {
 //
 //export VMDeviceReadPCIVPD
 func VMDeviceReadPCIVPD(handle C.uint64_t, offset C.uint32_t) C.uint32_t {
-	if model, ok := instance(handle).Model.(device.PCIVPDModel); ok {
+	i := instance(handle)
+	guard := i.callbackFamily()
+	guard.callbackMu.Lock()
+	defer guard.callbackMu.Unlock()
+
+	if model, ok := i.Model.(device.PCIVPDModel); ok {
 		return C.uint32_t(model.ReadPCIVPD(uint32(offset)))
 	}
 	return ^C.uint32_t(0)
@@ -181,7 +271,12 @@ func VMDeviceReadPCIVPD(handle C.uint64_t, offset C.uint32_t) C.uint32_t {
 
 //export VMDeviceReadPCIVendor
 func VMDeviceReadPCIVendor(handle C.uint64_t, offset C.uint64_t, size C.uint32_t) C.uint64_t {
-	if model, ok := instance(handle).Model.(device.PCIVendorModel); ok {
+	i := instance(handle)
+	guard := i.callbackFamily()
+	guard.callbackMu.Lock()
+	defer guard.callbackMu.Unlock()
+
+	if model, ok := i.Model.(device.PCIVendorModel); ok {
 		return C.uint64_t(model.ReadPCIVendor(uint64(offset), uint32(size)))
 	}
 	return 0
@@ -189,7 +284,12 @@ func VMDeviceReadPCIVendor(handle C.uint64_t, offset C.uint64_t, size C.uint32_t
 
 //export VMDeviceWritePCIVendor
 func VMDeviceWritePCIVendor(handle C.uint64_t, offset, value C.uint64_t, size C.uint32_t) {
-	if model, ok := instance(handle).Model.(device.PCIVendorModel); ok {
+	i := instance(handle)
+	guard := i.callbackFamily()
+	guard.callbackMu.Lock()
+	defer guard.callbackMu.Unlock()
+
+	if model, ok := i.Model.(device.PCIVendorModel); ok {
 		model.WritePCIVendor(uint64(offset), uint64(value), uint32(size))
 	}
 }
@@ -199,16 +299,26 @@ func VMDeviceWritePCIVendor(handle C.uint64_t, offset, value C.uint64_t, size C.
 //
 //export VMDeviceOpenVF
 func VMDeviceOpenVF(parent C.uint64_t, index C.uint16_t, transfer C.vm_device_dma_fn, opaque C.uintptr_t, message *C.char, capacity C.uint32_t) C.uint64_t {
+	i := instance(parent)
+	guard := i.callbackFamily()
+	guard.callbackMu.Lock()
+	defer guard.callbackMu.Unlock()
+
 	var memory device.Memory
 	if transfer != nil {
 		memory = nativeDMA{transfer: transfer, opaque: opaque}
 	}
-	child, err := openVF(instance(parent), uint16(index), memory)
+	child, err := openVF(i, uint16(index), memory)
 	return opened(child, err, message, capacity)
 }
 
 //export VMDeviceOpenVFEvents
 func VMDeviceOpenVFEvents(parent C.uint64_t, index C.uint16_t, transfer C.vm_device_dma_fn, notify C.vm_device_notify_fn, opaque C.uintptr_t, message *C.char, capacity C.uint32_t) C.uint64_t {
+	i := instance(parent)
+	guard := i.callbackFamily()
+	guard.callbackMu.Lock()
+	defer guard.callbackMu.Unlock()
+
 	var memory device.Memory
 	if transfer != nil {
 		memory = nativeDMA{transfer: transfer, opaque: opaque}
@@ -217,13 +327,18 @@ func VMDeviceOpenVFEvents(parent C.uint64_t, index C.uint16_t, transfer C.vm_dev
 	if notify != nil {
 		signal = func() { C.vm_device_notify_call(notify, opaque) }
 	}
-	child, err := openVFEvents(instance(parent), uint16(index), memory, signal)
+	child, err := openVFEvents(i, uint16(index), memory, signal)
 	return opened(child, err, message, capacity)
 }
 
 //export VMDeviceReady
 func VMDeviceReady(handle C.uint64_t) C.uint32_t {
-	if m, ok := instance(handle).Model.(device.ReadyModel); ok && !m.Ready() {
+	i := instance(handle)
+	guard := i.callbackFamily()
+	guard.callbackMu.Lock()
+	defer guard.callbackMu.Unlock()
+
+	if m, ok := i.Model.(device.ReadyModel); ok && !m.Ready() {
 		return 0
 	}
 	return 1
@@ -231,7 +346,12 @@ func VMDeviceReady(handle C.uint64_t) C.uint32_t {
 
 //export VMDeviceVFCapacity
 func VMDeviceVFCapacity(handle C.uint64_t) C.uint16_t {
-	if m, ok := instance(handle).Model.(device.VFCapacityModel); ok {
+	i := instance(handle)
+	guard := i.callbackFamily()
+	guard.callbackMu.Lock()
+	defer guard.callbackMu.Unlock()
+
+	if m, ok := i.Model.(device.VFCapacityModel); ok {
 		return C.uint16_t(m.VFCapacity())
 	}
 	return 0
