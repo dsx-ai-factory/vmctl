@@ -26,22 +26,14 @@ func adaptCall(command string, args *skel.CmdArgs, modeled deviceProbe, next fun
 	return next(&adapted)
 }
 
-func adaptDeviceCall(command string, args *skel.CmdArgs, native, modeled deviceProbe, next func(*skel.CmdArgs) error, root string) error {
-	return adaptCall(command, args, native, func(adapted *skel.CmdArgs) error {
-		return adaptSFCall(command, adapted, modeled, next, root)
-	})
-}
-
 func linkedHandler(command string, next func(*skel.CmdArgs) error) func(*skel.CmdArgs) error {
 	next = nativePortHandler(command, next, func(args *skel.CmdArgs) error {
 		return prepareNativeSFPort(args, func(id string) (bool, error) { return nativeSFDevice("/sys", id) }, sriov.GetNetRepresentor, nativeSFAtHome)
 	})
 	return func(args *skel.CmdArgs) error {
-		return adaptDeviceCall(command, args, func(id string) (bool, error) {
+		return adaptCall(command, args, func(id string) (bool, error) {
 			return nativeSFDevice("/sys", id)
-		}, func(id string) (bool, error) {
-			return modeledDevice("/sys", "/run/nico-local-hardware-sysfs", id, kernelLinkKind)
-		}, next, "/run/nico-local-sf-netns")
+		}, next)
 	}
 }
 

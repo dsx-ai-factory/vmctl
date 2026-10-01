@@ -14,14 +14,6 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 )
 
-// Called under the SF namespace lock, before native ADD moves the endpoint.
-// After reboot the modeled endpoint is back on the DPU, but its previous OVS
-// row can remain. Native ADD deletes through the requested destination bridge;
-// that transaction fails when the old row belongs to another bridge.
-func prepareSFPort(args *skel.CmdArgs, record *sfNamespace) error {
-	return preparePort(args, record.Representor, record.atHome)
-}
-
 func preparePort(args *skel.CmdArgs, representor string, atHome func() (bool, error)) error {
 	conf, err := config.LoadConf(args.StdinData)
 	if err != nil {

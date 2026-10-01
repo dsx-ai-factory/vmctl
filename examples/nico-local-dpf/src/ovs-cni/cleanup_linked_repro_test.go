@@ -35,8 +35,8 @@ func TestReproDELAfterNamespaceLoss(t *testing.T) {
 	if _, err := os.Stat(netns); !os.IsNotExist(err) {
 		t.Fatalf("fixture namespace must already be gone, stat error: %v", err)
 	}
-	if _, err := kernelLinkKind("pf0sf35"); err == nil {
-		t.Fatal("fixture representor must already be gone")
+	if _, err := os.Stat("/sys/class/net/pf0sf35"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("fixture representor must already be gone: %v", err)
 	} else {
 		t.Logf("confirmed missing kernel representor: %v", err)
 	}

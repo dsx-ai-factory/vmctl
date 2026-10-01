@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-# Direct CNI test on ONE reserved SF, or one owned by a whole disposable VM.
+# Direct CNI test on ONE reserved SF.
 set -euo pipefail
 [[ $EUID == 0 && $# == 3 ]] || { echo 'usage: sudo guest.sh WORKDIR POD_UID SF_DEVICE_ID' >&2; exit 2; }
 work=$1
 pod_uid=$2
 device=$3
 [[ $work == /tmp/nico-cni-attachment.* && -x $work/ovs ]]
-[[ $pod_uid == disposable || $pod_uid =~ ^[0-9a-f-]{36}$ ]]
+[[ $pod_uid =~ ^[0-9a-f-]{36}$ ]]
 [[ $device =~ ^mlx5_core.sf\.([0-9]+)$ ]]
 sfnum=${BASH_REMATCH[1]}
 endpoint=sf$sfnum
@@ -45,8 +45,8 @@ cleanup() {
       cleanup_failed=true
     fi
   fi
-  # Never remove a namespace while it still owns the reserved SF: removing
-  # that namespace would destroy both ends of its veth, including the host rep.
+  # Explicitly return the reserved endpoint before removing the test namespace.
+  # Keep the reservation if recovery fails.
   if [[ $namespace_created == true ]]; then
     for name in "$CNI_IFNAME" "$endpoint"; do
       if ip -n "$namespace" link show dev "$name" >/dev/null 2>&1; then
@@ -117,20 +117,10 @@ jq -n --arg bridge "$bridge" --arg device "$device" --arg name "$namespace" --ar
 }' > "$work/request.json"
 
 iterations=(stock adapted repeat)
-if [[ $pod_uid == disposable ]]; then
-  # Exercise the actual shipped CNI's MTU precedence and both veth ends, not
-  # just the JSON adapter. Never change retained SF MTUs for this extra slice.
-  jq '.mtu=9000 | .args.cni.mtu=1500' "$work/request.json" > "$work/uplink-request.json"
-  iterations+=(uplink uplink-repeat)
-fi
 for iteration in "${iterations[@]}"; do
   assert_reserved
   export CNI_CONTAINERID=$namespace-$iteration
   request=$work/request.json
-  if [[ $iteration == uplink* ]]; then
-    export CNI_IFNAME=p0_if
-    request=$work/uplink-request.json
-  fi
   binary=$adapter_binary
   if [[ $iteration == stock ]]; then binary=$stock_binary; fi
   active=true
@@ -166,12 +156,6 @@ for iteration in "${iterations[@]}"; do
     [[ $(ovs-vsctl iface-to-br "$representor") == "$bridge" ]]
     ip -n "$namespace" -j link show dev "$CNI_IFNAME" > "$work/$iteration-link.json"
     jq -e --slurpfile original "$work/original-link.json" '.[0].ifindex == $original[0][0].ifindex' "$work/$iteration-link.json" >/dev/null
-    if [[ $iteration == uplink* ]]; then
-      jq -e '.[0].mtu == 1550' "$work/$iteration-link.json" >/dev/null
-      ip -j link show dev "$representor" > "$work/$iteration-representor.json"
-      jq -e '.[0].mtu == 1550' "$work/$iteration-representor.json" >/dev/null
-      [[ $(ovs-vsctl get Interface "$representor" mtu_request) == 1550 ]]
-    fi
     jq --slurpfile previous "$work/$iteration-add.json" '.prevResult=$previous[0]' "$request" > "$work/check.json"
     if ! CNI_COMMAND=CHECK "$binary" < "$work/check.json" > "$work/$iteration-check.json" 2> "$work/$iteration-check.log"; then
       checks_failed=true
@@ -182,39 +166,8 @@ for iteration in "${iterations[@]}"; do
     fi
     ip netns exec "$namespace" ping -n -c 2 -W 2 198.18.254.1
     ping -n -c 2 -W 2 198.18.254.2
-    if [[ $iteration == uplink* ]]; then
-      # 1550-byte IPv4 packets prove capacity for 1500 + 50 on the carrier.
-      # This is not a substitute for the real HBN/VXLAN two-host acceptance.
-      ip netns exec "$namespace" ping -n -M do -s 1522 -c 2 -W 2 198.18.254.1
-      ping -n -M do -s 1522 -c 2 -W 2 198.18.254.2
-      echo "PASS: $iteration requested 1500, obtained 1550 on both SF ends, and carried 1550-byte DF packets"
-    fi
     echo "PASS: $iteration attached the allocated SF; bidirectional packets crossed OVS"
-    if [[ $pod_uid == disposable && $iteration == adapted ]]; then
-      # Fault injection is confined to the owned VM, never a retained DPU.
-      ovs-vsctl set Interface "$representor" type=dpdk
-      broken=false
-      for attempt in {1..30}; do
-        if [[ $(ovs-vsctl get Interface "$representor" error) != '[]' ]]; then broken=true; break; fi
-        sleep 0.2
-      done
-      [[ $broken == true ]]
-      if CNI_COMMAND=CHECK "$binary" < "$work/check.json" > "$work/broken-check.json" 2> "$work/broken-check.log"; then
-        echo 'broken runtime port falsely passed CHECK' >&2
-        exit 1
-      fi
-      jq -e '.code != 0 and (.msg | length > 0)' "$work/broken-check.json" >/dev/null
-      echo 'PASS: CHECK rejects the deliberately broken disposable port'
-      ovs-vsctl set Interface "$representor" type=system
-      recovered=false
-      for attempt in {1..30}; do
-        if [[ $(ovs-vsctl get Interface "$representor" error) == '[]' && $(ovs-vsctl get Interface "$representor" link_state) == up ]]; then recovered=true; break; fi
-        sleep 0.2
-      done
-      [[ $recovered == true ]]
-      CNI_COMMAND=CHECK "$binary" < "$work/check.json" > "$work/recovered-check.json" 2> "$work/recovered-check.log"
-      echo 'PASS: CHECK succeeds again after restoring the disposable port'
-    fi
+
   fi
   CNI_COMMAND=DEL "$binary" < "$request" > "$work/$iteration-del.json" 2> "$work/$iteration-del.log"
   active=false

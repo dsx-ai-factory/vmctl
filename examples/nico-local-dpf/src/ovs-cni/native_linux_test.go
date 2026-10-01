@@ -69,3 +69,25 @@ func TestNativeSFTranslation(t *testing.T) {
 		})
 	}
 }
+
+// Old synthetic auxiliary entries have no native PCI/driver identity.
+func TestSyntheticSFFallsThroughWithoutAdaptation(t *testing.T) {
+	root := t.TempDir()
+	device := filepath.Join(root, "bus/auxiliary/devices/mlx5_core.sf.26")
+	if err := os.MkdirAll(device, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(device, "sfnum"), []byte("26\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	input := []byte(`{"type":"ovs","deviceID":"mlx5_core.sf.26","interface_type":"dpdk","mtu":1500}`)
+	for _, command := range []string{"ADD", "CHECK", "DEL"} {
+		output, err := translate(command, "p0_if", input, func(id string) (bool, error) { return nativeSFDevice(root, id) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(output) != string(input) {
+			t.Fatalf("%s adapted synthetic SF: %s", command, output)
+		}
+	}
+}
