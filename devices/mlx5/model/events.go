@@ -64,6 +64,9 @@ func (m *Model) schedule(work packetWork) {
 
 func (m *Model) ringSQ(uar, id uint32) {
 	sq := m.objects[resourceKey{0x904, id}]
+	if sq == nil {
+		sq = m.objects[resourceKey{0x500, id}]
+	}
 	if sq == nil || get(sq.context, "sqc", "state") != 1 || get(sq.context[48:], "wq", "uar_page") != uint64(uar) {
 		return
 	}
@@ -195,7 +198,11 @@ func (w packetWork) run() (bool, error) {
 		}
 		return ok, nil
 	case workSend:
-		if m.objects[resourceKey{0x904, w.id}] != w.sq || get(w.sq.context, "sqc", "state") != 1 {
+		kind := uint16(0x904)
+		if w.sq.registrationOnly {
+			kind = 0x500
+		}
+		if m.objects[resourceKey{kind, w.id}] != w.sq || get(w.sq.context, "sqc", "state") != 1 {
 			return false, nil
 		}
 		progress, err := m.transmit(w.id, w.sq)

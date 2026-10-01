@@ -29,6 +29,12 @@ func (m *Model) dispatch(input, output []byte) error {
 		wireInput := input
 		defer func() { m.Trace(opcode, modifier, wireInput, len(output), output[0]) }()
 	}
+	if opcode >= 0x500 && opcode <= 0x504 || opcode == 0x50a {
+		return m.kernelUMRQP(opcode, input, output)
+	}
+	if opcode == 0x705 || opcode == 0x706 || opcode == 0x90c || opcode == 0x90e {
+		return m.kernelReceiveResource(opcode, input, output)
+	}
 	if opcode == 0xa08 || opcode == 0xa0a {
 		return m.userMemoryCommand(opcode, input, output)
 	}
@@ -58,7 +64,7 @@ func (m *Model) dispatch(input, output []byte) error {
 				m.resourceCommand(opcode, input, output)
 				return nil
 			}
-			if opcode == 0x912 || opcode == 0x914 || opcode == 0x915 {
+			if (opcode >= 0x900 && opcode <= 0x90b) || (opcode >= 0x916 && opcode <= 0x919) || opcode == 0x400 || opcode == 0x401 || opcode == 0x402 || opcode == 0x912 || opcode == 0x914 || opcode == 0x915 {
 				return m.nicCommand(opcode, input, output)
 			}
 			if opcode != 0x100 {
@@ -385,7 +391,7 @@ func generalCaps() [256]byte {
 		"log_max_pd": 6, "log_max_transport_domain": 6, "log_max_qp": 6,
 		"num_of_uars_per_page": 1,
 		"eth_net_offloads":     1, "nic_flow_table": 1, "log_max_cq": 6, "log_max_cq_sz": 15,
-		"log_max_mkey": 6, "log_max_mrw_sz": 64, "log_max_rq": 6, "log_max_sq": 6, "log_max_tir": 6, "log_max_tis": 6, "log_max_rqt": 6, "log_max_rqt_size": 7,
+		"log_max_srq_sz": 1, "log_max_srq": 1, "log_max_mkey": 6, "log_max_mrw_sz": 64, "log_max_rq": 6, "log_max_sq": 6, "log_max_tir": 6, "log_max_tis": 6, "log_max_rqt": 6, "log_max_rqt_size": 7,
 		"basic_cyclic_rcv_wqe": 1, "log_max_wq_sz": 10, "log_max_qp_sz": 10,
 		"log_min_stride_sz_rq": 4, "log_max_stride_sz_rq": 8, "log_min_stride_sz_sq": 6, "log_max_stride_sz_sq": 6,
 		"max_wqe_sz_sq": 1024, "max_wqe_sz_rq": 256, "log_bf_reg_size": 9,
@@ -482,6 +488,10 @@ func (m *Model) resourceCommand(op uint16, in, out []byte) {
 			}
 		}
 		for objectKey, obj := range m.objects {
+			if (kind == 0x800 && obj.reservedPD == id) || (kind == 0x80e && obj.reservedXRCD == id) {
+				out[0] = 6
+				return
+			}
 			if kind == 0x816 && (objectKey.kind == 0x900 || objectKey.kind == 0x912) {
 				layout := "tirc"
 				if objectKey.kind == 0x912 {
@@ -492,7 +502,7 @@ func (m *Model) resourceCommand(op uint16, in, out []byte) {
 					return
 				}
 			}
-			if (kind == 0x800 || kind == 0x802) && (objectKey.kind == 0x904 || objectKey.kind == 0x908) {
+			if (kind == 0x800 || kind == 0x802) && (objectKey.kind == 0x904 || objectKey.kind == 0x908 || objectKey.kind == 0x500) {
 				name := "pd"
 				if kind == 0x802 {
 					name = "uar_page"

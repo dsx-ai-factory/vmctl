@@ -22,21 +22,19 @@ type PacketLink interface {
 // frame, and a map lookup by (layout, name) on every field access is
 // measurable at that rate.
 var (
-	wqDbrAddr = field("wq", "dbr_addr")
-	wqPd      = field("wq", "pd")
-	sqcState  = field("sqc", "state")
-	sqcCqn    = field32("sqc", "cqn")
-	rqcCqn    = field32("rqc", "cqn")
-	rqcVsd    = field("rqc", "vsd")
+	wqPd     = field("wq", "pd")
+	sqcState = field("sqc", "state")
+	sqcCqn   = field32("sqc", "cqn")
+	rqcCqn   = field32("rqc", "cqn")
+	rqcVsd   = field("rqc", "vsd")
 )
 
 func (m *Model) SetPacketLink(link PacketLink) { m.link = link }
 
 func (m *Model) transmit(id uint32, sq *nicObject) (bool, error) {
 	sq.wait = waitNone
-	wq := sq.context[48:]
 	var producer [4]byte
-	if err := m.memory.Read(getField(wq, wqDbrAddr)+4, producer[:]); err != nil {
+	if err := m.memory.Read(sq.doorbell+4, producer[:]); err != nil {
 		return false, dmaFailure("read send producer", err)
 	}
 	pc := binary.BigEndian.Uint32(producer[:]) & 0xffff
@@ -67,21 +65,23 @@ func (m *Model) transmit(id uint32, sq *nicObject) (bool, error) {
 	// Switchdev representor SQs share the PF's command/DMA context, but
 	// connect to independent virtual ports. Check carrier at the FDB
 	// destination instead of stopping all of them with the PF uplink.
-	if opcode != 0 && opcode != 0x2d && m.fdbRoot == 0 && !m.linkUp() {
+	if !sq.registrationOnly && opcode != 0 && opcode != 0x2d && m.fdbRoot == 0 && !m.linkUp() {
 		sq.wait = waitLink
 		m.stats.Add(statistics.TXLinkWaits, 1)
 		return false, nil
 	}
 	ds := int(ctrl[7] & 63)
 	blocks := uint32((ds + 3) / 4)
-	valid := ds > 0 && blocks <= pending && binary.BigEndian.Uint32(ctrl[4:8])>>8 == id && uint32(binary.BigEndian.Uint16(ctrl[1:3])) == sq.consumer&0xffff
+	valid := (!sq.registrationOnly || opcode == 0x25) && ds > 0 && blocks <= pending && binary.BigEndian.Uint32(ctrl[4:8])>>8 == id && uint32(binary.BigEndian.Uint16(ctrl[1:3])) == sq.consumer&0xffff
 	if sq.pending == nil && valid && opcode != 0 {
 		wqe := make([]byte, ds*16)
 		if err := m.ringTransfer(sq.ring, uint64(sq.consumer)*64, wqe, false); err != nil {
 			return false, err
 		}
 		var frames [][]byte
-		if opcode == 0x2d {
+		if opcode == 0x25 {
+			valid, err = m.applyUMR(sq, wqe)
+		} else if opcode == 0x2d {
 			valid = m.writeMeterASO(sq, wqe)
 		} else {
 			frames, valid, err = m.sendFrames(sq, wqe)
@@ -94,7 +94,7 @@ func (m *Model) transmit(id uint32, sq *nicObject) (bool, error) {
 			sq.sent = 0
 		}
 	}
-	if !valid || opcode != 0 && opcode != 0x0a && opcode != 0x0e && opcode != 0x2d {
+	if !valid || opcode != 0 && opcode != 0x0a && opcode != 0x0e && opcode != 0x2d && opcode != 0x25 {
 		var event [64]byte
 		event[63] = 0xd0
 		event[55] = 2
@@ -162,7 +162,7 @@ func (m *Model) sendFrames(sq *nicObject, wqe []byte) ([][]byte, bool, error) {
 		if length == 0 {
 			continue
 		}
-		if length > 65536-total || !m.keyAllows(binary.BigEndian.Uint32(ds[4:8]), pd, false) {
+		if length > 65536-total || !m.keyRange(binary.BigEndian.Uint32(ds[4:8]), pd, binary.BigEndian.Uint64(ds[8:]), uint64(length), false) {
 			return nil, false, nil
 		}
 		total += length
@@ -177,8 +177,8 @@ func (m *Model) sendFrames(sq *nicObject, wqe []byte) ([][]byte, bool, error) {
 			continue
 		}
 		address := binary.BigEndian.Uint64(ds[8:])
-		if err := m.memory.Read(address, frame[start:start+length]); err != nil {
-			return nil, false, dmaFailure("read Ethernet send data", err)
+		if ok, err := m.keyTransfer(binary.BigEndian.Uint32(ds[4:8]), pd, address, frame[start:start+length], false); err != nil || !ok {
+			return nil, false, err
 		}
 		start += length
 	}
@@ -205,7 +205,7 @@ func (m *Model) receive(rq *nicObject, frame []byte, flowTag uint32) (bool, erro
 	wireFrame := frame
 	wq := rq.context[48:]
 	var producer [4]byte
-	if err := m.memory.Read(getField(wq, wqDbrAddr), producer[:]); err != nil {
+	if err := m.memory.Read(rq.doorbell, producer[:]); err != nil {
 		return true, dmaFailure("read receive producer", err)
 	}
 	pending := (binary.BigEndian.Uint32(producer[:]) - (rq.consumer & 0xffff)) & 0xffff
@@ -252,14 +252,14 @@ func (m *Model) receive(rq *nicObject, frame []byte, flowTag uint32) (bool, erro
 		if n == 0 {
 			continue
 		}
-		if !m.keyAllows(key, pd, true) {
+		if !m.keyRange(key, pd, address, uint64(n), true) {
 			m.stats.Add(statistics.RXProtectionError, 1)
 			event[63] = 0xe0
 			event[55] = 4
 			break
 		}
-		if err := m.memory.Write(address, remaining[:n]); err != nil {
-			return true, dmaFailure("write Ethernet receive data", err)
+		if ok, err := m.keyTransfer(key, pd, address, remaining[:n], true); err != nil || !ok {
+			return true, err
 		}
 		remaining = remaining[n:]
 	}

@@ -5,6 +5,17 @@ SPDX-License-Identifier: Apache-2.0
 
 # DPU flavors
 
+An additional [DOCA probe draft](doca-probe-v1.yaml) is available for a
+disposable compatibility investigation. It derives from DPF v26.4.0's
+`test/objects/infrastructure/dpuflavor-hbn-ovn.yaml`, with a separate resource
+name, zero-trust mode, 16 VFs, 63 SF capacity, and 512 hugepages. It requests
+DOCA initialization, hardware offload, and DPDK ports on `netdev` bridges.
+It is not live-validated or selected by NICo and does not preserve all of the
+NICo-specific intercept configuration in the normal zero-trust flavor.
+It requires the vendor OVS-DOCA runtime; changing a flavor alone does not
+remove the DPU image's software-OVS service override or port adapters.
+Do not apply its OVS script to an existing software-forwarding deployment.
+
 Both DPF v26.4.0 flavor definitions live with the example:
 
 | Definition | Resource name | DPU mode | Intended install interface |

@@ -46,6 +46,7 @@ func (m *Model) resetResources() {
 	m.stats.Add(statistics.Resets, 1)
 	m.cancelPacketWork()
 	m.mkeys = make(map[uint32][]byte)
+	m.mkeyPages = make(map[uint32][]uint64)
 	m.cqs = make(map[uint32]*completionQueue)
 	m.objects = make(map[resourceKey]*nicObject)
 	m.pending = 0
