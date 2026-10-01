@@ -269,7 +269,19 @@ The [Spark run with main's installed runtime](standalone/MFT.md#spark-main-runti
 passed the complete official MFT workflow, including 16-VF enumeration,
 VF0/VF15 traffic and isolation, restoration to two VFs, and PF/VF Linux
 bridge and OVS recovery. The DPF example conversion is a separate follow-up;
-full DPF/OVN userspace networking requires the unimplemented DOCA/DPDK path.
+standalone DPDK packet queues are supported, but native vendor DPF/HBN
+acceptance is still pending. The DPF startup script loads `mlx5_ib` before
+switchdev so both PF verbs ports exist. Kernel UMR memory registration accepts
+zero-filled 64-byte translation padding without expanding a key's bounds;
+errored registration queues deliver flush completions so the driver can recover.
+
+The tested vendor OVS 3.4.0040 build uses its DOCA provider for `dpdk` ports.
+With these fixes, the private DPU probe attaches the PF to DPDK and advances
+to DOCA flow-port creation, which fails querying the eSwitch manager's vport
+metadata ID. This is not a general DPDK dependency on DOCA. The vendor-installed
+OVS remains the integration target; an upstream-only test does not establish
+DPF acceptance. Keep the existing system-port translation until vendor OVS,
+HBN/SFC reconciliation, tenant traffic/isolation, and restart recovery pass.
 
 The current revision uses the merged DMA, setup, filesystem, MSI-X, PCI vendor
 capability, and SR-IOV APIs. A fresh [standalone amd64 run](standalone/MFT.md#merged-framework-and-filesystem-verification-2026-09-20)

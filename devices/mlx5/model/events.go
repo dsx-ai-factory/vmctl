@@ -67,7 +67,7 @@ func (m *Model) ringSQ(uar, id uint32) {
 	if sq == nil {
 		sq = m.objects[resourceKey{0x500, id}]
 	}
-	if sq == nil || get(sq.context, "sqc", "state") != 1 || get(sq.context[48:], "wq", "uar_page") != uint64(uar) {
+	if sq == nil || !sq.sendRunnable() || get(sq.context[48:], "wq", "uar_page") != uint64(uar) {
 		return
 	}
 	m.schedule(packetWork{model: m, sq: sq, id: id})
@@ -202,7 +202,7 @@ func (w packetWork) run() (bool, error) {
 		if w.sq.registrationOnly {
 			kind = 0x500
 		}
-		if m.objects[resourceKey{kind, w.id}] != w.sq || get(w.sq.context, "sqc", "state") != 1 {
+		if m.objects[resourceKey{kind, w.id}] != w.sq || !w.sq.sendRunnable() {
 			return false, nil
 		}
 		progress, err := m.transmit(w.id, w.sq)

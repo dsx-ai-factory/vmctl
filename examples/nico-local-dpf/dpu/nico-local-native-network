@@ -6,6 +6,12 @@ set -eu
 # The image builder has no native device. Runtime topology supplies both PFs.
 [ -d /sys/bus/pci/devices/0000:03:00.0/net ] || exit 0
 
+# Register RDMA representor callbacks before either PF enters switchdev.
+# Loading mlx5_ib afterward leaves no PF verbs device for the DPDK/DOCA PMD.
+# The base Ethernet-only image blocks automatic loading; this DPF workflow
+# explicitly requires the userspace control interface supplied by mlx5_ib.
+modprobe --ignore-install mlx5_ib
+
 rename_link() {
   current=$1 target=$2
   if [ "$current" != "$target" ]; then

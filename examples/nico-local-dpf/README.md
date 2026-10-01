@@ -38,6 +38,18 @@ creates PCI-owned PF representors for DPF discovery; physical uplink devlink
 entries may remain auxiliary-owned. Native netdev and auxiliary sysfs objects
 are not overlaid by the legacy hardware shim.
 
+The DPF startup script explicitly loads `mlx5_ib` before entering switchdev.
+This overrides the base image's automatic-load block for this workflow: the
+driver must register its RDMA representor callbacks before switchdev creates
+the PFs' verbs devices. Loading it afterward can leave those devices absent
+even though Ethernet links and Kubernetes readiness look healthy. This is a
+DPDK/DOCA control-interface prerequisite, not a claim of full RDMA or DOCA
+offload support. Check both PFs after reboot with:
+
+```sh
+bash examples/nico-local-dpf/tests/rdma-startup/live-test.sh nico-local-dpf-dpu-1
+```
+
 The DPU OS ships `mlx5-backend.service`, which discovers the server PCI
 attachment and drains its packet BAR into guest TAPs. DPF boot starts the
 service after naming the virtio transports. A private software OVS instance

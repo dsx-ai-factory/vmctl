@@ -44,7 +44,12 @@ func (m *Model) applyUMR(sq *nicObject, w []byte) (bool, error) {
 	if flags&0x10 != 0 {
 		offset = (uint64(binary.BigEndian.Uint32(w[32:36]))<<16 | uint64(binary.BigEndian.Uint16(w[22:24]))) * 2
 	}
-	if offset > uint64(len(pages)) || count > uint64(len(pages))-offset {
+	// The kernel transfers MTTs in 64-byte units even when the key has
+	// fewer entries. Permit only the final alignment padding; it must be
+	// zero and must never extend the key's translation capacity.
+	capacity := uint64(len(pages))
+	padded := (capacity + 7) &^ uint64(7)
+	if offset > capacity || count > padded-offset {
 		return false, nil
 	}
 	var data []byte
@@ -65,8 +70,12 @@ func (m *Model) applyUMR(sq *nicObject, w []byte) (bool, error) {
 			}
 		}
 	}
+	entries := min(count, capacity-offset)
+	if !allZero(data[entries*8:]) {
+		return false, nil
+	}
 	next := append([]uint64(nil), pages...)
-	for i := uint64(0); i < count; i++ {
+	for i := uint64(0); i < entries; i++ {
 		next[offset+i] = binary.BigEndian.Uint64(data[i*8:])
 	}
 	if get(ctx, "mkc", "free") == 0 {

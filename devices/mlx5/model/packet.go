@@ -31,6 +31,13 @@ var (
 
 func (m *Model) SetPacketLink(link PacketLink) { m.link = link }
 
+func (sq *nicObject) sendRunnable() bool {
+	state := getField(sq.context, sqcState)
+	// Kernel UMR recovery posts a barrier to the errored QP and waits for
+	// WR_FLUSH_ERR before resetting it. No payload DMA is allowed here.
+	return state == 1 || sq.registrationOnly && state == 3
+}
+
 func (m *Model) transmit(id uint32, sq *nicObject) (bool, error) {
 	sq.wait = waitNone
 	var producer [4]byte
@@ -72,6 +79,9 @@ func (m *Model) transmit(id uint32, sq *nicObject) (bool, error) {
 	}
 	ds := int(ctrl[7] & 63)
 	blocks := uint32((ds + 3) / 4)
+	if sq.registrationOnly && getField(sq.context, sqcState) == 3 {
+		return m.failSend(id, sq, ctrl[:], min(max(blocks, 1), pending), 5)
+	}
 	valid := (!sq.registrationOnly || opcode == 0x25) && ds > 0 && blocks <= pending && binary.BigEndian.Uint32(ctrl[4:8])>>8 == id && uint32(binary.BigEndian.Uint16(ctrl[1:3])) == sq.consumer&0xffff
 	if sq.pending == nil && valid && opcode != 0 {
 		wqe := make([]byte, ds*16)
@@ -95,6 +105,9 @@ func (m *Model) transmit(id uint32, sq *nicObject) (bool, error) {
 		}
 	}
 	if !valid || opcode != 0 && opcode != 0x0a && opcode != 0x0e && opcode != 0x2d && opcode != 0x25 {
+		if sq.registrationOnly {
+			return m.failSend(id, sq, ctrl[:], min(max(blocks, 1), pending), 2)
+		}
 		var event [64]byte
 		event[63] = 0xd0
 		event[55] = 2
@@ -134,6 +147,22 @@ func (m *Model) transmit(id uint32, sq *nicObject) (bool, error) {
 			return false, err
 		}
 	}
+	return true, nil
+}
+
+func (m *Model) failSend(id uint32, sq *nicObject, ctrl []byte, blocks uint32, syndrome byte) (bool, error) {
+	var event [64]byte
+	event[63] = 0xd0
+	event[55] = syndrome
+	binary.BigEndian.PutUint32(event[56:60], uint32(ctrl[3])<<24|id)
+	binary.BigEndian.PutUint16(event[60:62], uint16(sq.consumer&0xffff))
+	if err := m.completePacket(get32Field(sq.context, sqcCqn), event); err != nil {
+		return false, err
+	}
+	sq.consumer += blocks
+	sq.pending = nil
+	sq.sent = 0
+	setField(sq.context, sqcState, 3)
 	return true, nil
 }
 

@@ -32,9 +32,11 @@ func TestUMRRegistersTranslatedPacketMemory(t *testing.T) {
 	m, mem, _ := packetFixture(t)
 	in := make([]byte, 272)
 	c := in[16:80]
-	for name, value := range map[string]uint64{"free": 1, "access_mode_1_0": 1, "umr_en": 1, "pd": 1, "qpn": 0xffffff, "mkey_7_0": 0x45, "log_page_size": 12, "translations_octword_size": 4} {
+	for name, value := range map[string]uint64{"free": 1, "access_mode_1_0": 1, "umr_en": 1, "pd": 1, "qpn": 0xffffff, "mkey_7_0": 0x45, "log_page_size": 12, "translations_octword_size": 2} {
 		set(c, "mkc", name, value)
 	}
+	// A four-entry key still receives the kernel's eight-entry (64-byte)
+	// UMR DMA block. Padding must not expand its accessible translation table.
 	id := mustCommand(t, m, 0x200, in)
 	sq := m.objects[resourceKey{0x904, 1}]
 	sq.registrationOnly = true
@@ -66,6 +68,19 @@ func TestUMRRegistersTranslatedPacketMemory(t *testing.T) {
 	if mem.data[0x4003f] != 0 {
 		t.Fatal("UMR failed completion")
 	}
+	if len(m.mkeyPages[id]) != 4 {
+		t.Fatal("alignment padding expanded key capacity")
+	}
+	// Padding cannot smuggle additional translations past the key boundary.
+	paddedRequest := bytes.Clone(w)
+	paddedRequest[16] = 0x40
+	binary.BigEndian.PutUint64(mem.data[0x80020:], 0xa0003)
+	if ok, err := m.applyUMR(sq, paddedRequest); err != nil {
+		t.Fatal(err)
+	} else if ok {
+		t.Fatal("accepted nonzero translation padding")
+	}
+	clear(mem.data[0x80020:0x80028])
 	// A failed update must not publish a changed context or translation table.
 	for _, change := range []func([]byte){
 		func(b []byte) { b[16] = 0x20 }, // Key is already registered.
