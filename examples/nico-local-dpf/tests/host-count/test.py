@@ -19,6 +19,26 @@ PREFIX = "nico-local-dpf"
 
 
 class HostCountTest(unittest.TestCase):
+    def test_vmaas_hosts_and_control_plane_capacity(self):
+        for architecture in ("aarch64", "x86_64"):
+            with patch("platform.machine", return_value=architecture):
+                stack = RENDERER.render(3)
+            control = stack["vms"][f"{PREFIX}-nico"]
+            self.assertEqual((control["cpus"], control["memory_mib"]), (32, 49152))
+            for number in range(1, 4):
+                host = stack["vms"][f"{PREFIX}-host-{number}"]
+                self.assertEqual((host["cpus"], host["memory_mib"]), (8, 32768))
+                self.assertEqual(host["accelerator"], "kvm")
+                if architecture == "aarch64":
+                    self.assertEqual(host["machine_type"], "virt,virtualization=on")
+                    self.assertEqual(host["cpu_model"], "host,sve=off")
+                    self.assertEqual(host["firmware"], "/opt/qemu-efi-aarch64/QEMU_EFI.fd")
+                else:
+                    self.assertNotIn("machine_type", host)
+                    self.assertEqual(host["cpu_model"], "host")
+                for role in ("dpu", "host-bmc", "dpu-bmc"):
+                    self.assertNotIn("machine_type", stack["vms"][f"{PREFIX}-{role}-{number}"])
+
     def test_dpu_cpu_supports_doca_atomics_without_forcing_native_emulation(self):
         for architecture, accelerator, cpu in (
             ("x86_64", "tcg", "max"), ("amd64", "tcg", "max"),
@@ -45,6 +65,11 @@ class HostCountTest(unittest.TestCase):
         for number in (1, 2):
             expected["vms"][f"{PREFIX}-dpu-{number}"].update(
                 cpu_model="max", accelerator="tcg")
+        for number in (1, 2):
+            host = expected["vms"][f"{PREFIX}-host-{number}"]
+            host.pop("machine_type")
+            host["cpu_model"] = "host"
+            host["firmware"] = str(EXAMPLE / "host/output/host-firmware.fd")
         with patch("platform.machine", return_value="x86_64"):
             self.assertEqual(RENDERER.render(2), expected)
 
@@ -79,7 +104,7 @@ class HostCountTest(unittest.TestCase):
         for count in (2, 3, 4, 8):
             with self.subTest(count=count):
                 vms = RENDERER.render(count)["vms"]
-                self.assertEqual(vms[f"{PREFIX}-nico"].get("memory_mib"), 24576)
+                self.assertEqual(vms[f"{PREFIX}-nico"].get("memory_mib"), 49152)
                 for number in range(1, count + 1):
                     self.assertGreaterEqual(vms[f"{PREFIX}-host-{number}"].get("memory_mib"), 8192,
                                             "Scout loader and its RAM root filesystem need at least 8 GiB")

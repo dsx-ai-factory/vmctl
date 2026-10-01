@@ -105,6 +105,7 @@ type VMConfig struct {
 	imageTagSet   bool                      `yaml:"-"`
 	Arch          string                    `yaml:"arch,omitempty" stackdiff:"recreate"`
 	Accelerator   string                    `yaml:"accelerator,omitempty" stackdiff:"restart"`
+	MachineType   string                    `yaml:"machine_type,omitempty" stackdiff:"restart"`
 	CPUModel      string                    `yaml:"cpu_model,omitempty" stackdiff:"recreate"`
 	SMBIOS        *SMBIOSConfig             `yaml:"smbios,omitempty" stackdiff:"recreate"`
 	NICModel      string                    `yaml:"nic_model,omitempty" stackdiff:"recreate"`

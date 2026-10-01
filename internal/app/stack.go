@@ -503,7 +503,7 @@ func (s stackApplication) resolveMachineSpec(ctx context.Context, config vmstack
 		Image: image, ImageSource: machinespec.SourceStack,
 		NICs: nics, Publications: publications,
 		Overrides: machinespec.Overrides{
-			Arch: vm.Arch, CPUModel: vm.CPUModel, NICModel: vm.NICModel, SMBIOSManufacturer: smbios.Manufacturer, SMBIOSProduct: smbios.Product, SMBIOSSerial: smbios.Serial, Firmware: vm.Firmware, CPUs: vm.CPUs, MemoryMiB: vm.MemoryMiB,
+			Arch: vm.Arch, MachineType: vm.MachineType, CPUModel: vm.CPUModel, NICModel: vm.NICModel, SMBIOSManufacturer: smbios.Manufacturer, SMBIOSProduct: smbios.Product, SMBIOSSerial: smbios.Serial, Firmware: vm.Firmware, CPUs: vm.CPUs, MemoryMiB: vm.MemoryMiB,
 			MaxNICSlots: maxNICSlots, MaxNICSlotsSet: vm.MaxNICSlots != nil, AllowEgress: vm.AllowEgress,
 			Environment: environment, ProbeOverride: probeOverride, Source: machinespec.SourceStack,
 		},
@@ -739,7 +739,7 @@ func (s stackApplication) prepareFirmwareBuild(ctx context.Context, request Stac
 				break
 			}
 		}
-		if _, err := s.config.FirmwarePackages.Prepare(ctx, vm.FirmwareImage.Image, digest, arch, ""); err != nil {
+		if _, err := s.config.FirmwarePackages.Prepare(ctx, vm.FirmwareImage.Image, digest, arch, vm.MachineType); err != nil {
 			return err
 		}
 	}

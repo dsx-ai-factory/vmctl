@@ -272,3 +272,24 @@ func TestResolveCopiesMutableInputs(t *testing.T) {
 		t.Fatal("mutation did not exercise copied NIC storage")
 	}
 }
+
+func TestResolveMachineTypeOverride(t *testing.T) {
+	for _, machineType := range []string{"", "virt,virtualization=on"} {
+		input := Input{ID: "id", Name: "nested", HostArchitecture: "aarch64", Source: SourceStack,
+			Overrides: Overrides{MachineType: machineType, Source: SourceStack}}
+		resolved, err := Resolve(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resolved.MachineType != machineType {
+			t.Fatalf("machine type = %q, want %q", resolved.MachineType, machineType)
+		}
+		wantSource := SourcePlatform
+		if machineType != "" {
+			wantSource = SourceStack
+		}
+		if resolved.Provenance.Fields[FieldMachineType] != wantSource {
+			t.Fatal("incorrect machine type provenance")
+		}
+	}
+}

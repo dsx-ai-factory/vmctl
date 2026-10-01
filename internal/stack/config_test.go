@@ -31,6 +31,7 @@ func TestVMConfigFieldsDeclareStackDiffEffect(t *testing.T) {
 	}
 
 	for field, want := range map[string]stackDiffEffect{
+		"MachineType":   stackDiffRestart,
 		"CPUs":          stackDiffRestart,
 		"MemoryMiB":     stackDiffRestart,
 		"NICs":          stackDiffReconcile,
@@ -64,11 +65,12 @@ func TestMachineSpecStackDiffEffectsComeFromVMConfigTags(t *testing.T) {
 	}
 
 	for field, want := range map[machinespec.Field]stackDiffEffect{
-		machinespec.FieldCPUs:     stackDiffRestart,
-		machinespec.FieldMemory:   stackDiffRestart,
-		machinespec.FieldNICs:     stackDiffReconcile,
-		machinespec.FieldFirmware: stackDiffRecreate,
-		machinespec.FieldIdentity: stackDiffRecreate,
+		machinespec.FieldCPUs:        stackDiffRestart,
+		machinespec.FieldMemory:      stackDiffRestart,
+		machinespec.FieldNICs:        stackDiffReconcile,
+		machinespec.FieldFirmware:    stackDiffRecreate,
+		machinespec.FieldMachineType: stackDiffRestart,
+		machinespec.FieldIdentity:    stackDiffRecreate,
 	} {
 		if got := stackDiffEffectForMachineField(field); got != want {
 			t.Errorf("stack diff effect for %q = %q, want %q", field, got, want)
@@ -153,6 +155,7 @@ vms:
     image: demo/node
     arch: arm64
     cpu_model: max
+    machine_type: virt,virtualization=on
     max_nic_slots: 12
     nic_model: virtio-net-pci,romfile=/usr/lib/ipxe/qemu/efi-virtio.rom
     smbios:
@@ -184,6 +187,9 @@ vms:
 	}
 	if got, want := config.VMs["node"].Arch, "aarch64"; got != want {
 		t.Fatalf("architecture = %q, want %q", got, want)
+	}
+	if got, want := config.VMs["node"].MachineType, "virt,virtualization=on"; got != want {
+		t.Fatalf("machine type = %q, want %q", got, want)
 	}
 	if got, want := config.VMs["node"].CPUModel, "max"; got != want {
 		t.Fatalf("CPU model = %q, want %q", got, want)
@@ -233,6 +239,9 @@ vms:
 	}
 	if !strings.Contains(string(normalized), "arch: aarch64") {
 		t.Fatalf("normalized config did not emit architecture:\n%s", normalized)
+	}
+	if !strings.Contains(string(normalized), "machine_type: virt,virtualization=on") {
+		t.Fatalf("normalized machine type missing: %s", normalized)
 	}
 	if !strings.Contains(string(normalized), "cpu_model: max") {
 		t.Fatalf("normalized config did not emit CPU model:\n%s", normalized)
@@ -604,6 +613,7 @@ func TestLoadRejectsUnknownFieldsAliasesAndCycles(t *testing.T) {
 		"architecture type": "vms:\n  node: {image: x, arch: 64}\n",
 		"accelerator":       "vms:\n  node: {image: x, accelerator: hvf}\n",
 		"accelerator type":  "vms:\n  node: {image: x, accelerator: 64}\n",
+		"Machine type":      "vms:\n  node: {image: x, machine_type: 64}\n",
 		"CPU model type":    "vms:\n  node: {image: x, cpu_model: 64}\n",
 		"unknown SMBIOS":    "vms:\n  node: {image: x, smbios: {vendor: Nvidia}}\n",
 		"SMBIOS value type": "vms:\n  node: {image: x, smbios: {manufacturer: 42}}\n",
