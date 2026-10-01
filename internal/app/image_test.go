@@ -160,3 +160,18 @@ func TestImagePushTranslatesProgressIntoApplicationEvents(t *testing.T) {
 		t.Fatalf("events = %#v", events)
 	}
 }
+
+func TestCaptureImageForwardsImmutableCaptureRequest(t *testing.T) {
+	var got vmimage.CaptureRequest
+	service := NewImageService(ImageServiceConfig{CaptureResolved: func(ctx context.Context, request vmimage.CaptureRequest) (domain.Image, error) {
+		if _, ok := ctx.Deadline(); !ok {
+			t.Error("capture lacks timeout")
+		}
+		got = request
+		return domain.Image{Hash: "sha256:captured", ParentHash: "sha256:parent"}, nil
+	}})
+	response, err := service.Capture(t.Context(), CaptureImageRequest{Target: "node", Tag: "saved"})
+	if err != nil || got.Target != "node" || got.Tag != "saved" || response.Image.ParentHash != "sha256:parent" {
+		t.Fatalf("capture: %#v %#v %v", got, response, err)
+	}
+}

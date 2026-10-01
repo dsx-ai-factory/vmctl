@@ -204,3 +204,27 @@ func (c *CLI) imagesPrune(ctx context.Context, args []string) int {
 func (c *CLI) imageApplicationService() app.ImageService {
 	return c.application.Images
 }
+
+func (c *CLI) imageCapture(ctx context.Context, args []string, tag string) int {
+	const command = "vm image capture"
+	const usage = "vm image capture -t <tag> <machine>"
+	if len(args) == 0 {
+		return c.usageFail(requiredInput("machine", command, usage))
+	}
+	if len(args) > 1 {
+		return c.usageFail(unexpectedArguments(command, args[1:], usage))
+	}
+	if tag == "" {
+		return c.usageFail(requiredInput("image tag", command, usage))
+	}
+	service := c.imageApplicationService()
+	if service.Capture == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "image capture capability is unavailable"})
+	}
+	response, err := service.Capture(ctx, app.CaptureImageRequest{Target: args[0], Tag: tag})
+	if err != nil {
+		return c.fail(err)
+	}
+	c.printStdout(response.Image.Hash)
+	return 0
+}

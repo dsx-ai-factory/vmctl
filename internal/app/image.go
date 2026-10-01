@@ -16,6 +16,9 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
+type CaptureImageRequest = vmimage.CaptureRequest
+type CaptureImage func(context.Context, CaptureImageRequest) (ImageResponse, error)
+
 type BuildImage func(context.Context, BuildImageRequest) (ImageResponse, error)
 type TagImage func(context.Context, TagImageRequest) (ImageResponse, error)
 type ListImages func(context.Context, ListImagesRequest) (ListImagesResponse, error)
@@ -46,6 +49,7 @@ type PullResolvedImage func(context.Context, ociregistry.PullRequest) (ociregist
 type InspectResolvedImage func(context.Context, ociregistry.InspectRequest) (ociregistry.Metadata, error)
 
 type ImageService struct {
+	Capture       CaptureImage
 	Build         BuildImage
 	Tag           TagImage
 	List          ListImages
@@ -63,6 +67,7 @@ type ImageService struct {
 
 type ImageServiceConfig struct {
 	VMDConfig       vmdconfig.VMDConfig
+	CaptureResolved func(context.Context, vmimage.CaptureRequest) (domain.Image, error)
 	BuildResolved   BuildResolvedImage
 	TagResolved     TagResolvedImage
 	ListResolved    ListResolvedImages
@@ -180,7 +185,7 @@ func NewImageService(config ImageServiceConfig) ImageService {
 	config.VMDConfig = normalizedVMDConfig(config.VMDConfig)
 	service := imageApplication{config: config}
 	return ImageService{
-		Build: service.build, Tag: service.tag, List: service.list, Layers: service.layers,
+		Capture: service.capture, Build: service.build, Tag: service.tag, List: service.list, Layers: service.layers,
 		Delete: service.delete, Prune: service.prune,
 		Export: service.export, Import: service.importImage,
 		Login: service.login, Logout: service.logout, Push: service.push, Pull: service.pull, InspectRemote: service.inspectRemote,
@@ -391,4 +396,14 @@ func (p *imageProgress) result(operationErr error) error {
 
 func unavailableImageOperation(operation string) error {
 	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "image operation is unavailable", Fields: []diagnostic.Field{{Label: "operation", Value: operation}}}
+}
+
+func (s imageApplication) capture(ctx context.Context, request CaptureImageRequest) (ImageResponse, error) {
+	if s.config.CaptureResolved == nil {
+		return ImageResponse{}, unavailableImageOperation("capture")
+	}
+	operationCtx, cancel := context.WithTimeout(ctx, s.config.VMDConfig.ImageBuildTimeout)
+	defer cancel()
+	image, err := s.config.CaptureResolved(operationCtx, request)
+	return ImageResponse{Image: image}, err
 }
