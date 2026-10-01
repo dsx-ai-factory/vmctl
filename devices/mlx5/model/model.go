@@ -87,6 +87,7 @@ type Model struct {
 	eqs                 map[byte]*eventQueue
 	pending             uint64
 	pendingHigh         [3]uint64
+	pendingSFs          uint64 // SF slots with newly queued interrupts
 	userContexts        map[uint16]bool
 	userMemory          map[uint32]*userMemory
 }

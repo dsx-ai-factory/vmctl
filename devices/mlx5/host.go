@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/nvidia-dev/vmctl/devices/mlx5/control"
 	"github.com/nvidia-dev/vmctl/devices/mlx5/firmware"
@@ -51,13 +52,30 @@ func Setup(s *native.Setup) error {
 	router := packet.NewRouter(s.Peers())
 	router.SetStatistics(counters)
 	authority := &firmware.Authority{}
+	var timing *eventTiming
+	if os.Getenv("VM_MLX5_PEER_TIMING") == "1" {
+		if tl := traceLogger(s); tl != nil {
+			timing = &eventTiming{logger: tl}
+		}
+	}
 	if err := profilingLifecycle(s, func() error {
 		filesystem, err := s.VMD().FS()
 		if err != nil {
 			return err
 		}
-		return authority.Start(filesystem, router)
-	}, authority.Close, counters); err != nil {
+		if err := authority.Start(filesystem, router); err != nil {
+			return err
+		}
+		if timing != nil {
+			return timing.startPeer(s.Peers())
+		}
+		return nil
+	}, func() error {
+		if timing != nil {
+			timing.closePeer()
+		}
+		return authority.Close()
+	}, counters); err != nil {
 		return err
 	}
 	if err := s.PCI(device.PCIIdentity{VendorID: 0x1234, DeviceID: 0x11f2, ClassID: 0x0880, Revision: 2}); err != nil {
@@ -66,10 +84,27 @@ func Setup(s *native.Setup) error {
 	if err := s.BAR(control.BARSize, authority.Read, nil); err != nil {
 		return err
 	}
-	packets := packet.NewBAR(router.Packets())
-	notifier, err := s.OnEvent(func() error { packets.HandleEvents(); return nil })
+	if err := s.EnableDMA(); err != nil {
+		return err
+	}
+	memory, err := s.Host().Memory()
 	if err != nil {
 		return err
+	}
+	packets := packet.NewDMABAR(router.Packets(), memory)
+	notifier, err := s.OnEvent(func() error {
+		if timing != nil {
+			defer timing.begin()()
+		}
+		packets.HandleEvents()
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if timing != nil {
+		timing.next = notifier
+		notifier = timing
 	}
 	router.SetNotifier(notifier)
 	authority.SetNotifier(notifier)
@@ -105,7 +140,16 @@ func setupClient(s *native.Setup, withControl bool) error {
 	m.SetStatistics(counters)
 	var packetClient *packet.Client
 	var hostClients []*packet.Client
-	if err := profilingLifecycle(s, func() error { return nil }, func() error {
+	var timing *eventTiming
+	if err := profilingLifecycle(s, func() error {
+		if timing != nil && os.Getenv("VM_MLX5_PEER_TIMING") == "1" {
+			return timing.startPeer(s.Peers())
+		}
+		return nil
+	}, func() error {
+		if timing != nil {
+			timing.closePeer()
+		}
 		if packetClient != nil {
 			packetClient.Close()
 		}
@@ -117,7 +161,7 @@ func setupClient(s *native.Setup, withControl bool) error {
 	}, counters); err != nil {
 		return err
 	}
-	if err := declareClientHardware(s, m, 0xa2d6); err != nil {
+	if err := declareClientHardware(s, m, 0xa2d6, &timing); err != nil {
 		return err
 	}
 	reset := m.Reset
@@ -246,7 +290,7 @@ func setupClient(s *native.Setup, withControl bool) error {
 				}); err != nil {
 					return err
 				}
-				if err := declareClientHardware(vf, child, 0x101e); err != nil {
+				if err := declareClientHardware(vf, child, 0x101e, nil); err != nil {
 					return err
 				}
 				// VFs preserve BAR geometry but cannot issue PF management requests.
@@ -310,8 +354,10 @@ func traceLogger(s *native.Setup) *log.Logger {
 	return log.New(f, "", log.LstdFlags|log.Lmicroseconds)
 }
 
-func declareClientHardware(s *native.Setup, m *model.Model, deviceID uint16) error {
-	if tl := traceLogger(s); tl != nil {
+func declareClientHardware(s *native.Setup, m *model.Model, deviceID uint16, timingOut **eventTiming) error {
+	tl := traceLogger(s)
+	if tl != nil {
+
 		m.Trace = func(op, mod uint16, input []byte, outSize int, status byte) {
 			tl.Printf("mlx5 command opcode=%#x modifier=%#x input=%d output=%d status=%#x", op, mod, len(input), outSize, status)
 			if status != 0 || op == 0x805 || op == 0x750 {
@@ -323,6 +369,14 @@ func declareClientHardware(s *native.Setup, m *model.Model, deviceID uint16) err
 		return err
 	}
 	write := func(offset, value uint64, size uint32) {
+		if tl != nil {
+			started := time.Now()
+			defer func() {
+				if elapsed := time.Since(started); elapsed >= 10*time.Millisecond {
+					tl.Printf("mlx5 bar-write pid=%d offset=%#x service_us=%d", os.Getpid(), offset, elapsed.Microseconds())
+				}
+			}()
+		}
 		if err := m.Write(offset, value, size); err != nil {
 			// Recoverable guest DMA failure: the command gets a delivery error
 			// when possible, and the driver owns recovery/reset policy.
@@ -332,7 +386,17 @@ func declareClientHardware(s *native.Setup, m *model.Model, deviceID uint16) err
 	if err := s.BAR(model.BARSize, m.Read, write); err != nil {
 		return err
 	}
+	var timing *eventTiming
+	if tl != nil {
+		timing = &eventTiming{logger: tl}
+		if timingOut != nil {
+			*timingOut = timing
+		}
+	}
 	notifier, err := s.OnEvent(func() error {
+		if timing != nil {
+			defer timing.begin()()
+		}
 		if err := m.HandleEvents(); err != nil {
 			// The affected queue has entered its guest-visible error state.
 			// Driver recovery owns that queue; other queues keep forwarding.
@@ -342,6 +406,10 @@ func declareClientHardware(s *native.Setup, m *model.Model, deviceID uint16) err
 	})
 	if err != nil {
 		return err
+	}
+	if timing != nil {
+		timing.next = notifier
+		notifier = timing
 	}
 	m.SetNotifier(notifier)
 	if err := s.MSIXWords(model.MSIXVectors, m.MSIXPendingWord); err != nil {

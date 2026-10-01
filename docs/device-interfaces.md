@@ -247,6 +247,33 @@ vectors remain compatible with the updated frontend. Packages and frontends usin
 rebuilt with this SDK. Reset clears the frontend table and pending bits; model
 reset handlers must also clear their pending notifications.
 
+The optional ABI 2 symbols `VMDeviceReadMSIX` and `VMDeviceWriteMSIX` combine
+a BAR access with pending-word collection under one PF-family callback lock.
+The caller supplies storage for at most 32 words and retains ownership of
+interrupt delivery. The experimental frontend setting `VM_NATIVE_FUSED_MSIX=1`
+uses them only with MSI-X enabled, normal locked I/O, and immediate interrupt
+delivery. Missing symbols retain the separate callbacks. This setting changes
+neither guest registers nor MSI-X masking and requires a package rebuilt with
+the updated installed `vm` SDK.
+
+For the current mlx5 SF BAR layout, `VM_NATIVE_MLX5_COALESCE_EQ=1` is an
+experimental KVM posted-write option. It registers only the 12-byte EQ
+consumer-doorbell range at offset `0x2040` in each of the 64 one-MiB SF
+windows in BAR 2. It requires normal locked I/O, vendor `0x15b3`, and a 64-MiB
+BAR 2. It does not post command, SQ, or CQ doorbells. The frontend drains posted
+writes before packet callbacks enter the device reentrancy guard, and before
+reset or close. This option is specific to that device layout, defaults off,
+and requires live guest validation; it is not a generic ABI guarantee.
+
+`VM_NATIVE_MLX5_COALESCE_UAR=1` extends that experiment to packet queue
+doorbells: UAR space after the first two pages of a one-MiB PF BAR 0 and each
+SF window of BAR 2. Firmware mailboxes stay synchronous, and VFs are excluded.
+This mode adds a one-millisecond virtual-clock flush timer per participating
+PF, because a posted first-packet SQ kick might otherwise have no subsequent
+access to drain it. The timer drains writes; it does not poll the Go model for
+interrupts. Actual dispatch latency also depends on host scheduling. This
+option defaults off and needs separate latency and throughput validation.
+
 Frontend contributors can run `python3 internal/clients/qemu/native/check.py
 /path/to/qemu-10.2.4` after the native build script configures that release tree.
 These C tests execute the frontend functions with stubbed QEMU services, without

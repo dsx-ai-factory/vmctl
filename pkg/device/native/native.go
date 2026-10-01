@@ -46,6 +46,10 @@ func RegisterSetup(name string, ports []string, setup SetupFunc) error {
 }
 
 type deviceInstance struct {
+	// ABI callbacks share a guard across a PF and its VFs. Model workers must
+	// still use notifications rather than entering the model themselves.
+	callbackMu sync.Mutex
+	family     *deviceInstance
 	*devicecore.Instance
 	memory               *dmaAccess
 	notifier             *eventNotifier

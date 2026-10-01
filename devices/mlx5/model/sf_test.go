@@ -122,7 +122,7 @@ func TestSFWindowsAndSharedInterrupts(t *testing.T) {
 	if m.queue != 0x1000 || m.sfs[1].model.queue != 0x7000 {
 		t.Fatal("SF command queue aliases PF")
 	}
-	m.sfs[1].model.pending = 1 << 19
+	m.sfs[1].model.notifyEQ(&eventQueue{vector: 19, producer: 1, armed: true})
 	if m.MSIXPending() != 1<<19 || m.MSIXPending() != 0 {
 		t.Fatal("SF interrupt was not delivered exactly once through shared PCI MSI-X")
 	}

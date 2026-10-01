@@ -136,6 +136,21 @@ build {
   }
 
   provisioner "file" {
+    source      = "../../../devices/mlx5/guest/dma-driver/mlx5_packet_dma.c"
+    destination = "/tmp/mlx5_packet_dma.c"
+  }
+
+  provisioner "file" {
+    source      = "../../../devices/mlx5/guest/dma-driver/Makefile"
+    destination = "/tmp/mlx5-packet-dma.Makefile"
+  }
+
+  provisioner "file" {
+    source      = "../../../devices/mlx5/guest/dma-driver/dkms.conf"
+    destination = "/tmp/mlx5-packet-dma.dkms.conf"
+  }
+
+  provisioner "file" {
     source      = "../output/shims/mlx5-backend"
     destination = "/tmp/mlx5-backend"
     generated   = true

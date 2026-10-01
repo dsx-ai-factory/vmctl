@@ -56,13 +56,23 @@ func (p *framePort) WriteFrame(frame []byte) (bool, error) {
 func (p *framePort) Close() error { p.closed = true; return nil }
 
 func packetRig(t *testing.T) (*PacketBackend, *packet.Client, *endpoint, map[uint16]*framePort) {
+	return packetRigMode(t, false)
+}
+func packetRigMode(t *testing.T, dma bool) (*PacketBackend, *packet.Client, *endpoint, map[uint16]*framePort) {
 	t.Helper()
 	network := map[device.PeerID]*endpoint{}
 	for _, port := range []string{"host", "dpu", "server"} {
 		id := device.PeerID(port)
 		network[id] = &endpoint{id: id, port: port, network: network}
 	}
-	registers := packetRegisters{bar: packet.NewBAR(network["server"])}
+	var registers Registers = packetRegisters{bar: packet.NewBAR(network["server"])}
+	if dma {
+		memory := &bulkTestMemory{}
+		b := packet.NewDMABAR(network["server"], memory)
+		b.Write(packet.TXAddress, 0x1000, 8)
+		b.Write(packet.RXAddress, 0x2000, 8)
+		registers = &bulkTestRegisters{packetRegisters: packetRegisters{bar: b}, memory: memory}
+	}
 	ports := map[uint16]*framePort{}
 	backend, err := NewPacketBackend(registers, func(role, function uint16) (PacketPort, error) {
 		p := &framePort{}
@@ -83,47 +93,49 @@ func packetRig(t *testing.T) (*PacketBackend, *packet.Client, *endpoint, map[uin
 }
 
 func TestPacketBackendBidirectionalTransferAndBackpressure(t *testing.T) {
-	for _, size := range []int{60, 1572, 9238} {
-		t.Run(fmt.Sprint(size), func(t *testing.T) {
-			backend, host, server, ports := packetRig(t)
-			frame := bytes.Repeat([]byte{0x42}, size)
-			if !host.TryTransmit(frame) {
-				t.Fatal("send")
-			}
-			ports[1].full = true
-			if err := backend.Step(); err != nil {
-				t.Fatal(err)
-			}
-			if len(ports[1].tx) != 0 {
-				t.Fatal("ignored TAP backpressure")
-			}
-			ports[1].full = false
-			if err := backend.Step(); err != nil {
-				t.Fatal(err)
-			}
-			if len(ports[1].tx) != 1 || !bytes.Equal(ports[1].tx[0], frame) || len(ports[2].tx) != 0 {
-				t.Fatal("wrong TAP packet or origin")
-			}
-			ports[1].rx = append(ports[1].rx, frame)
-			server.full = true
-			if err := backend.Step(); err != nil {
-				t.Fatal(err)
-			}
-			if _, ok := host.TryReceive(); ok || backend.pending == nil {
-				t.Fatal("ignored device backpressure")
-			}
-			server.full = false
-			if err := backend.Step(); err != nil {
-				t.Fatal(err)
-			}
-			received, ok := host.TryReceive()
-			if !ok || !bytes.Equal(received, frame) {
-				t.Fatal("host RX frame")
-			}
-			if backend.pending != nil {
-				t.Fatal("pending frame retained after acceptance")
-			}
-		})
+	for _, dma := range []bool{false, true} {
+		for _, size := range []int{60, 1572, 9238} {
+			t.Run(fmt.Sprintf("dma=%v/size=%d", dma, size), func(t *testing.T) {
+				backend, host, server, ports := packetRigMode(t, dma)
+				frame := bytes.Repeat([]byte{0x42}, size)
+				if !host.TryTransmit(frame) {
+					t.Fatal("send")
+				}
+				ports[1].full = true
+				if err := backend.Step(); err != nil {
+					t.Fatal(err)
+				}
+				if len(ports[1].tx) != 0 {
+					t.Fatal("ignored TAP backpressure")
+				}
+				ports[1].full = false
+				if err := backend.Step(); err != nil {
+					t.Fatal(err)
+				}
+				if len(ports[1].tx) != 1 || !bytes.Equal(ports[1].tx[0], frame) || len(ports[2].tx) != 0 {
+					t.Fatal("wrong TAP packet or origin")
+				}
+				ports[1].rx = append(ports[1].rx, frame)
+				server.full = true
+				if err := backend.Step(); err != nil {
+					t.Fatal(err)
+				}
+				if _, ok := host.TryReceive(); ok || backend.pending == nil {
+					t.Fatal("ignored device backpressure")
+				}
+				server.full = false
+				if err := backend.Step(); err != nil {
+					t.Fatal(err)
+				}
+				received, ok := host.TryReceive()
+				if !ok || !bytes.Equal(received, frame) {
+					t.Fatal("host RX frame")
+				}
+				if backend.pending != nil {
+					t.Fatal("pending frame retained after acceptance")
+				}
+			})
+		}
 	}
 }
 

@@ -21,9 +21,8 @@ import sys
 
 directory = Path(sys.argv[1])
 networks = [json.loads(p.read_text()) for p in directory.iterdir()]
-assert not any(n.get("name") for n in networks), \
-    "Bootstrap must not let Kubernetes pods bypass DPF's Multus network"
-assert networks == [{"cniVersion": "0.3.1", "type": "loopback"}]
+assert networks == [{"cniVersion": "0.3.1", "name": "dpf-bootstrap-loopback", "type": "loopback"}], \
+    "Bootstrap needs a named loopback network, without the inherited Podman bridge"
 PY
 
 # Repeating preparation must preserve the network subsequently owned by DPF.

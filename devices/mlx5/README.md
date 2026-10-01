@@ -109,9 +109,18 @@ writes still return errors. These are software-function statistics, not measurem
 of a physical wire.
 
 The authenticated packet transport carries Ethernet frames tagged by function.
-Jumbo frames use bounded device-local fragments within the core's 4 KiB peer
-message limit. Packet mailbox version 3 requires rebuilding the device and DPU
+Each frame uses one atomic message within the core's 10 KiB peer message
+limit, including its 16-byte function header. Oversized frames are rejected;
+there is no transport fragmentation or reassembly. Rebuild and restart all
+peers together when upgrading from the fragmented transport. Packet mailbox version 3 requires rebuilding the device and DPU
 backend together; an old mailbox version is rejected.
+With the packet DMA helper installed, feature-negotiated receive and transmit
+batches transfer up to 16 frames per synchronous DMA operation. Each frame
+retains its function and remains a separate peer datagram. Transmit completion
+reports the accepted prefix; the backend retains unsent frames under
+backpressure. Older helpers fall back to single-frame transmission. Set
+`VM_MLX5_PACKET_TX_BATCH=0` in the backend service environment to compare that
+path without rebuilding the device.
 The device uses the framework event API: SQ doorbells schedule the addressed
 queue, peer notifications announce packets and capacity, and CQ rearming
 resumes queues blocked on completions. SF work shares a bounded PF dispatch

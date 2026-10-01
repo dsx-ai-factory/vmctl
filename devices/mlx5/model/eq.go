@@ -5,6 +5,7 @@ package model
 
 import (
 	"encoding/binary"
+	"math/bits"
 
 	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/statistics"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
@@ -49,6 +50,7 @@ func (m *Model) resetResources() {
 	m.objects = make(map[resourceKey]*nicObject)
 	m.pending = 0
 	m.pendingHigh = [3]uint64{}
+	m.pendingSFs = 0
 	m.userContexts = make(map[uint16]bool)
 	m.userMemory = make(map[uint32]*userMemory)
 	m.hostEndian = 0
@@ -60,24 +62,30 @@ func (m *Model) MSIXPendingWord(word uint32) uint64 {
 	if word >= 4 {
 		return 0
 	}
-	consume := func(target *Model) uint64 {
-		if word == 0 {
-			value := target.pending
-			target.pending = 0
-			return value
+	// Notifications identify dirty SFs. Collect all four words together so
+	// idle BAR accesses never scan the full SF array, and high-word reads
+	// do not repeat work already done for the low word.
+	for m.pendingSFs != 0 {
+		slot := bits.TrailingZeros64(m.pendingSFs)
+		m.pendingSFs &^= uint64(1) << slot
+		child := m.sfs[slot].model
+		if child == nil {
+			continue
 		}
-		value := target.pendingHigh[word-1]
-		target.pendingHigh[word-1] = 0
-		return value
-	}
-	pending := consume(m)
-	if m.sfSupported {
-		for i := range m.sfs {
-			if child := m.sfs[i].model; child != nil {
-				pending |= consume(child)
-			}
+		m.pending |= child.pending
+		child.pending = 0
+		for i := range m.pendingHigh {
+			m.pendingHigh[i] |= child.pendingHigh[i]
+			child.pendingHigh[i] = 0
 		}
 	}
+	if word == 0 {
+		pending := m.pending
+		m.pending = 0
+		return pending
+	}
+	pending := m.pendingHigh[word-1]
+	m.pendingHigh[word-1] = 0
 	return pending
 }
 
@@ -161,6 +169,9 @@ func (m *Model) notifyEQ(eq *eventQueue) {
 			m.pending |= uint64(1) << eq.vector
 		} else {
 			m.pendingHigh[eq.vector/64-1] |= uint64(1) << (eq.vector % 64)
+		}
+		if m.sf != nil {
+			m.parent.pendingSFs |= uint64(1) << (m.function - SFBaseID)
 		}
 		eq.armed = false
 	}

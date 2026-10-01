@@ -216,9 +216,11 @@ build_images() (
     -t library/ubuntu-24.04-arm64:latest \
     "$repo_root/library/roots/ubuntu-24.04-arm64/build"
   "$repo_root/library/dpu/build-inputs.sh"
-  build_arm_image \
+  # Both recipes consume generated binaries outside their recipe directories.
+  # Reusing the recipe cache can silently retain an older backend or OVSDB shim.
+  build_arm_image --no-cache \
     -t library/dpu:latest "$repo_root/library/dpu/build"
-  build_arm_image \
+  build_arm_image --no-cache \
     -t nico-local-dpf/dpu-os "$example_dir/dpu"
   "$VM_BIN" image export --flatten nico-local-dpf/dpu-os \
     --output "$input_dir/dpu-image.vmi"

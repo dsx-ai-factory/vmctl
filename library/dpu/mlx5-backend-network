@@ -12,6 +12,12 @@ done
 [[ -e /sys/class/net/mlx5d0 && -e /sys/class/net/p0virt && -e /sys/class/net/mlx5b0 && -e /sys/class/net/p1virt ]] || {
     echo 'Expected mlx5 uplink TAPs and p0virt/p1virt transports are missing.' >&2; exit 1;
 }
+# These interfaces represent packet wires, not a GSO-aware host stack. GRO
+# can merge VXLAN/TCP bursts into frames larger than the backend mailbox MTU.
+# Disable it before private OVS forwards ingress packets to the backend TAPs.
+for port in p0virt p1virt; do
+    ethtool -K "$port" gro off
+done
 "${vsctl[@]}" set Open_vSwitch . other_config:hw-offload=false other_config:doca-init=false
 # TAPs are recreated on backend restart. Commit removal separately so OVS
 # closes the previous interface socket before opening the new ifindex.

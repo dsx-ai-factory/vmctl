@@ -435,7 +435,7 @@ notifications may reassert the interrupt. See the
 
 ## Testing
 
-Each core queue holds at most 256 messages of up to 4096 bytes per peer.
+Each core queue holds at most 256 messages of up to 10 KiB per peer.
 
 The ordinary Go suite also builds a fixture shared library and exercises every
 native ABI callback through a C loader, including independent BAR and instance

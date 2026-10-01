@@ -7,6 +7,7 @@
 #undef type_init
 #define type_init(function)
 #include "../vmctl-pci.c"
+void qemu_flush_coalesced_mmio_buffer(void) {}
 
 struct QEMUBH { QEMUBHFunc *callback; VMCTLPCI *owner; bool scheduled; };
 static unsigned bh_created, bh_deleted, event_calls;
@@ -31,6 +32,18 @@ void qemu_bh_delete(QEMUBH *bh)
 void error_report(const char *fmt, ...) { abort(); }
 void msix_notify(PCIDevice *dev, unsigned vector) { abort(); }
 int msix_enabled(PCIDevice *dev) { return 0; }
+
+/* This fixture never performs DMA, including the optional RAM-cache path. */
+QEMU_DEFINE_CO_TLS(struct rcu_reader_data, rcu_reader)
+unsigned long rcu_gp_ctr;
+QemuEvent rcu_gp_event;
+void qemu_event_set(QemuEvent *event) { abort(); }
+int64_t address_space_cache_init(MemoryRegionCache *cache, AddressSpace *as,
+                                 hwaddr addr, hwaddr len, bool is_write)
+{ abort(); }
+void address_space_cache_invalidate(MemoryRegionCache *cache, hwaddr addr,
+                                     hwaddr len) { abort(); }
+void address_space_cache_destroy(MemoryRegionCache *cache) { abort(); }
 
 static bool ready_value, fail_vf;
 static uint16_t capacity_value, active_vfs;

@@ -236,7 +236,7 @@ func (l *Link) connect(ctx context.Context, c Config, tc *tls.Config) (returnErr
 				return transportIOError(ctx, "set device write deadline", err)
 			}
 			frame := make([]byte, 4+len(data))
-			binary.BigEndian.PutUint32(frame, uint32(len(data))) // #nosec G115 -- TrySend enforces the 4096-byte maximum before queueing this message.
+			binary.BigEndian.PutUint32(frame, uint32(len(data))) // #nosec G115 -- TrySend enforces the MaxMessageSize maximum before queueing this message.
 			copy(frame[4:], data)
 			if _, err := conn.Write(frame); err != nil {
 				return transportIOError(ctx, "write device message", err)

@@ -21,7 +21,7 @@ type Message struct {
 
 type SendResult uint8
 
-const MaxMessageSize = 4096
+const MaxMessageSize = 10 * 1024
 
 const (
 	SendInvalid      SendResult = iota // Empty or oversized payload.

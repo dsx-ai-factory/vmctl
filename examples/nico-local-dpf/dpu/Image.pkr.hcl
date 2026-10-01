@@ -375,6 +375,21 @@ build {
   }
 
   provisioner "file" {
+    source      = "disable-gro.py"
+    destination = "/tmp/nico-local-disable-gro"
+  }
+
+  provisioner "file" {
+    source      = "nico-local-disable-gro.service"
+    destination = "/tmp/nico-local-disable-gro.service"
+  }
+
+  provisioner "file" {
+    source      = "nico-local-disable-gro.timer"
+    destination = "/tmp/nico-local-disable-gro.timer"
+  }
+
+  provisioner "file" {
     source      = "install-kubernetes.sh"
     destination = "/tmp/install-nico-local-kubernetes"
   }
@@ -546,6 +561,10 @@ build {
       "sudo usermod --password '$6$nico-local$xo3fngUjtfH1By4rOXECl3eVlIFd49XBnm.Qc7C8RsVgshrKLJLFwbfttzDR7Pf.sj/3oDG8c0msYdILHp/a/0' vm",
       "sudo install -m 0755 /tmp/nico-local-native-network /usr/local/libexec/nico-local-native-network",
       "sudo install -m 0644 /tmp/nico-local-native-network.service /etc/systemd/system/nico-local-native-network.service",
+      "sudo install -m 0755 /tmp/nico-local-disable-gro /usr/local/libexec/nico-local-disable-gro",
+      "sudo install -m 0644 /tmp/nico-local-disable-gro.service /etc/systemd/system/nico-local-disable-gro.service",
+      "sudo install -m 0644 /tmp/nico-local-disable-gro.timer /etc/systemd/system/nico-local-disable-gro.timer",
+      "sudo systemctl enable nico-local-disable-gro.timer",
       "sudo systemctl enable nico-local-native-network.service",
       "sudo systemctl enable nico-local-hardware-init.service",
       "sudo systemctl enable nico-local-ovsdb-proxy.service",

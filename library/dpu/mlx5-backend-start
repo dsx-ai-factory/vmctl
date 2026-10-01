@@ -12,5 +12,6 @@ done
 [[ ${#matches[@]} == 1 ]] || { echo 'Expected exactly one mlx5 server PCI attachment.' >&2; exit 1; }
 server=${matches[0]}
 if [[ $(cat "$server/enable") == 0 ]]; then printf '1\n' >"$server/enable"; fi
+modprobe mlx5_packet_dma
 modprobe uio_pci_generic
 exec /usr/local/bin/mlx5-backend agent --bar "$server/resource0" --packet-bar "$server/resource1" --networking none

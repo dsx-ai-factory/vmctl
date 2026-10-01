@@ -4,98 +4,13 @@
 package packet
 
 import (
-	"bytes"
 	"github.com/nvidia-dev/vmctl/pkg/device"
 	"testing"
 )
 
-func TestFinishingFragmentedFrameWakesOtherFunction(t *testing.T) {
-	raw := &limitedPeers{peers: peers{members: []device.PeerInfo{{ID: "s", Port: "server"}}, result: device.SendQueued}, budget: 1}
-	f := NewFunctions(raw)
-	a, err := f.Open(0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := f.Open(1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	n := &notificationCount{}
-	f.SetNotifier(1, n)
-	large := bytes.Repeat([]byte{1}, 9238)
-	if a.TryTransmit(large) {
-		t.Fatal("partial frame reported complete")
-	}
-	raw.budget = 8
-	other := bytes.Repeat([]byte{2}, 9238)
-	if b.TryTransmit(other) {
-		t.Fatal("another function bypassed partial frame")
-	}
-	raw.budget = 8
-	if !a.TryTransmit(large) {
-		t.Fatal("fragment owner did not resume")
-	}
-	if n.calls != 1 {
-		t.Fatalf("waiting function was not woken: %d", n.calls)
-	}
-	if !b.TryTransmit(other) {
-		t.Fatal("waiting function could not resume")
-	}
-	for i := range raw.tx {
-		raw.tx[i].From = "host"
-	}
-	receiver := framePeers(&peers{members: []device.PeerInfo{{ID: "host", Port: "host"}}, rx: raw.tx})
-	for function, want := range [][]byte{large, other} {
-		message, ok := receiver.TryReceive()
-		if !ok || message.From != "host" || !bytes.Equal(message.Data, encode(uint16(function), want)) {
-			t.Fatalf("concurrent function %d lost or corrupted its frame", function)
-		}
-	}
-	if _, ok := receiver.TryReceive(); ok {
-		t.Fatal("duplicate jumbo frame")
-	}
-}
-
 type notificationCount struct{ calls int }
 
 func (n *notificationCount) Notify() { n.calls++ }
-
-func TestDiscardingFragmentOwnerWakesOtherFunction(t *testing.T) {
-	for _, operation := range []string{"reset", "discard", "close"} {
-		t.Run(operation, func(t *testing.T) {
-			raw := &limitedPeers{peers: peers{members: []device.PeerInfo{{ID: "s", Port: "server"}}, result: device.SendQueued}, budget: 1}
-			f := NewFunctions(raw)
-			a, err := f.Open(0)
-			if err != nil {
-				t.Fatal(err)
-			}
-			b, err := f.Open(1)
-			if err != nil {
-				t.Fatal(err)
-			}
-			n := &notificationCount{}
-			f.SetNotifier(1, n)
-			if a.TryTransmit(bytes.Repeat([]byte{1}, 9238)) || b.TryTransmit(make([]byte, 60)) {
-				t.Fatal("partial frame did not block both functions")
-			}
-			switch operation {
-			case "reset":
-				f.Reset()
-			case "discard":
-				f.Discard(0)
-			case "close":
-				a.Close()
-			}
-			if n.calls != 1 {
-				t.Fatalf("waiting function wakeups=%d", n.calls)
-			}
-			raw.budget = 1
-			if !b.TryTransmit(make([]byte, 60)) {
-				t.Fatal("discarded frame still owns shared transport")
-			}
-		})
-	}
-}
 
 func TestGenerationAckPreservesConcurrentInterrupt(t *testing.T) {
 	b := NewBAR(&peers{})

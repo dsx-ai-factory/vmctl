@@ -10,6 +10,7 @@ cloud-init status --wait
 apt-get update
 apt-get install -y --no-install-recommends \
   curl \
+  ethtool \
   libtss2-esys-3.0.2-0t64 \
   libtss2-tctildr0t64 \
   openvswitch-switch \
@@ -26,6 +27,14 @@ install -m 0644 /usr/share/openvswitch/vswitch.ovsschema /opt/mlx5-ovs/vswitch.o
 # Keep Noble userspace for HBN and use the vendor driver for representor
 # miss_rl_cfg. Its runtime DKMS package also supplies fwctl for telemetry.
 bash /tmp/install-mlx5-driver.sh
+install -d -m 0755 /usr/src/mlx5-packet-dma-1.0
+install -m 0644 /tmp/mlx5_packet_dma.c /usr/src/mlx5-packet-dma-1.0/
+install -m 0644 /tmp/mlx5-packet-dma.Makefile /usr/src/mlx5-packet-dma-1.0/Makefile
+install -m 0644 /tmp/mlx5-packet-dma.dkms.conf /usr/src/mlx5-packet-dma-1.0/dkms.conf
+packet_kernel=$(sed -n 's/^kernel=//p' /usr/share/vm/dpu-driver)
+dkms add -m mlx5-packet-dma -v 1.0
+dkms build -m mlx5-packet-dma -v 1.0 -k "$packet_kernel"
+dkms install -m mlx5-packet-dma -v 1.0 -k "$packet_kernel"
 install -d -m 0755 /etc/modules-load.d
 printf '%s\n' mlx5_core fwctl >/etc/modules-load.d/vm-dpu.conf
 

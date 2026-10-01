@@ -147,7 +147,7 @@ func openVFEvents(parent *deviceInstance, index uint16, backend device.Memory, s
 		}
 		return nil, err
 	}
-	instance := &deviceInstance{Instance: &devicecore.Instance{Model: model}, memory: memory, notifier: notifier}
+	instance := &deviceInstance{Instance: &devicecore.Instance{Model: model}, memory: memory, notifier: notifier, family: parent.callbackFamily()}
 	if notifier != nil {
 		if _, ok := model.(device.EventModel); !ok {
 			return nil, errors.Join(setupError("event-driven device requires an event handler"), instance.Close())

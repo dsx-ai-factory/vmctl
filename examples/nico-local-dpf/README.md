@@ -252,3 +252,21 @@ require recreation through the normal stack lifecycle. Check guest KVM initializ
 and `/dev/kvm` before deploying VMaaS workloads. The setting does not install
 KubeVirt or provision tenant instances. Image build CPU and memory defaults
 remain independent of these runtime allocations.
+
+### DPU GRO
+
+The DPU image enables `nico-local-disable-gro.timer` at boot. It disables
+Generic Receive Offload (GRO) on non-loopback interfaces in the DPU and its
+pod network namespaces, including HBN endpoints and representors. Each pass
+rediscovers namespaces and interfaces, so pod recreation is covered within
+15 seconds after the preceding pass completes. The control-plane and host
+images are unchanged. This is a software data-path accommodation, not a
+BlueField performance setting.
+
+Inspect failures with `journalctl -u nico-local-disable-gro.service` inside
+the DPU. A failed pass is reported; the timer retries with fresh discovery.
+Run the local regression tests with:
+
+```bash
+python3 examples/nico-local-dpf/tests/disable-gro/test.py
+```

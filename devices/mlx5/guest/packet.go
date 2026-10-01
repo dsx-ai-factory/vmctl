@@ -19,16 +19,37 @@ type PacketPort interface {
 	Close() error
 }
 
+// PacketBuffers transfers packet payloads without per-word MMIO. Registers
+// retain ownership, routing, completion status and backpressure semantics.
+type PacketBuffers interface {
+	ReadPacket([]byte) error
+	WritePacket([]byte) error
+}
+
+type PacketBatchBuffers interface {
+	ReadPacketBatch() ([]byte, error)
+}
+
+type PacketTXBatchBuffers interface{ WritePacketBatch([]byte) error }
+
 type PacketBackend struct {
-	open         func(role, function uint16) (PacketPort, error)
-	registers    Registers
-	ports        map[uint64]PacketPort
-	pending      []byte
-	destination  uint64
-	order        []uint64
-	hostCapacity uint16
-	rxBlocked    uint64
-	ready        map[uint64]bool // nil drains all sources on initial startup
+	txBatchBuffers    PacketTXBatchBuffers
+	txBatch           []byte
+	txCount, txCursor int
+	more              bool // bounded work made progress; drain before rearming interrupts
+	batchBuffers      PacketBatchBuffers
+	batch             []byte
+	batchNext         int
+	buffers           PacketBuffers
+	open              func(role, function uint16) (PacketPort, error)
+	registers         Registers
+	ports             map[uint64]PacketPort
+	pending           []byte
+	destination       uint64
+	order             []uint64
+	hostCapacity      uint16
+	rxBlocked         uint64
+	ready             map[uint64]bool // nil drains all sources on initial startup
 }
 
 func NewPacketBackend(registers Registers, open func(role, function uint16) (PacketPort, error)) (*PacketBackend, error) {
@@ -68,6 +89,15 @@ func newPacketBackend(registers Registers, open func(role, function uint16) (Pac
 	}
 	counts |= secondary << 32
 	b := &PacketBackend{registers: registers, ports: make(map[uint64]PacketPort), open: open, hostCapacity: hostCapacity}
+	if provider, ok := registers.(interface{ PacketBuffers() PacketBuffers }); ok {
+		b.buffers = provider.PacketBuffers()
+	}
+	if provider, ok := registers.(interface{ PacketBatchBuffers() PacketBatchBuffers }); ok {
+		b.batchBuffers = provider.PacketBatchBuffers()
+	}
+	if provider, ok := registers.(interface{ PacketTXBatchBuffers() PacketTXBatchBuffers }); ok {
+		b.txBatchBuffers = provider.PacketTXBatchBuffers()
+	}
 	for role := uint16(1); role <= 3; role++ {
 		count := uint16((counts >> ((role - 1) * 16)) & 0xffff)
 		for function := uint16(0); function < count; function++ {
@@ -98,44 +128,17 @@ func (b *PacketBackend) Close() error {
 }
 
 func (b *PacketBackend) Step() error {
+	b.more = false
 	b.rxBlocked = 0
-	for range 16 {
-		length, err := b.registers.Read(packet.RXLength)
-		if err != nil {
+	if b.batchBuffers != nil {
+		if err := b.receiveBatch(); err != nil {
 			return err
 		}
-		if length == 0 {
-			break
-		}
-		origin, err := b.registers.Read(packet.RXOrigin)
-		if err != nil {
-			return err
-		}
-		if length < 14 || length > packet.MaxFrame {
-			return failure("Device packet length is invalid", nil)
-		}
-		port := b.ports[origin]
-		if port != nil {
-			frame := make([]byte, (int(length)+7)&^7)
-			for offset := 0; offset < len(frame); offset += 8 {
-				value, err := b.registers.Read(packet.RXData + uint64(offset))
-				if err != nil {
-					return err
-				}
-				binary.LittleEndian.PutUint64(frame[offset:], value)
-			}
-			accepted, err := port.WriteFrame(frame[:length])
-			if err != nil {
-				return err
-			}
-			if !accepted {
-				b.rxBlocked = origin
-				break
-			}
-		}
-		if err := b.registers.Write(packet.RXAck, 1); err != nil {
-			return err
-		}
+	} else if err := b.receiveSingle(); err != nil {
+		return err
+	}
+	if b.txBatchBuffers != nil {
+		return b.transmitBatch()
 	}
 	for _, id := range b.order {
 		if len(b.pending) == 0 {
@@ -155,11 +158,17 @@ func (b *PacketBackend) Step() error {
 			b.pending = frame
 			b.destination = id
 		}
-		padded := make([]byte, (len(b.pending)+7)&^7)
-		copy(padded, b.pending)
-		for offset := 0; offset < len(padded); offset += 8 {
-			if err := b.registers.Write(packet.TXData+uint64(offset), binary.LittleEndian.Uint64(padded[offset:])); err != nil {
+		if b.buffers != nil {
+			if err := b.buffers.WritePacket(b.pending); err != nil {
 				return err
+			}
+		} else {
+			padded := make([]byte, (len(b.pending)+7)&^7)
+			copy(padded, b.pending)
+			for offset := 0; offset < len(padded); offset += 8 {
+				if err := b.registers.Write(packet.TXData+uint64(offset), binary.LittleEndian.Uint64(padded[offset:])); err != nil {
+					return err
+				}
 			}
 		}
 		for _, write := range [][2]uint64{{packet.TXLength, uint64(len(b.pending))}, {packet.TXDestination, b.destination}, {packet.TXSubmit, 1}} {
@@ -174,6 +183,7 @@ func (b *PacketBackend) Step() error {
 		switch result {
 		case uint64(device.SendQueued), uint64(device.SendDisconnected):
 			b.pending = nil
+			b.more = true
 		case uint64(device.SendFull):
 			return nil
 		default:
@@ -218,5 +228,56 @@ func (b *PacketBackend) SetHostFunctions(count uint16) error {
 			}
 		}
 	}
+	return nil
+}
+
+func (b *PacketBackend) receiveSingle() error {
+	processed := 0
+	for range 16 {
+		length, err := b.registers.Read(packet.RXLength)
+		if err != nil {
+			return err
+		}
+		if length == 0 {
+			break
+		}
+		origin, err := b.registers.Read(packet.RXOrigin)
+		if err != nil {
+			return err
+		}
+		if length < 14 || length > packet.MaxFrame {
+			return failure("Device packet length is invalid", nil)
+		}
+		port := b.ports[origin]
+		if port != nil {
+			frame := make([]byte, (int(length)+7)&^7)
+			if b.buffers != nil {
+				if err := b.buffers.ReadPacket(frame[:length]); err != nil {
+					return err
+				}
+			} else {
+				for offset := 0; offset < len(frame); offset += 8 {
+					value, err := b.registers.Read(packet.RXData + uint64(offset))
+					if err != nil {
+						return err
+					}
+					binary.LittleEndian.PutUint64(frame[offset:], value)
+				}
+			}
+			accepted, err := port.WriteFrame(frame[:length])
+			if err != nil {
+				return err
+			}
+			if !accepted {
+				b.rxBlocked = origin
+				break
+			}
+		}
+		if err := b.registers.Write(packet.RXAck, 1); err != nil {
+			return err
+		}
+		processed++
+	}
+	b.more = processed == 16
 	return nil
 }

@@ -161,6 +161,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		keepDraining := false
 		if err := a.Step(ctx); err != nil {
 			if !errors.Is(err, ErrDeviceNotReady) {
 				return err
@@ -168,9 +169,18 @@ func (a *Agent) Run(ctx context.Context) error {
 			// The authority's next publication wakes us. Never forward with
 			// stale configuration or manufacture periodic recovery traffic.
 			log.Printf("warning: %v", err)
+		} else {
+			keepDraining = a.Packets.more
 		}
 		if err := a.Packets.registers.Write(packet.EventAck, sequence); err != nil {
 			return err
+		}
+		if keepDraining {
+			// No interrupt rearm is needed to service already-known work.
+			// Refresh all nonblocking TAP sources so a busy source cannot
+			// starve one that became ready since the previous poll.
+			a.Packets.ready = nil
+			continue
 		}
 		if err := a.Waiter.Wait(ctx, a.Packets); err != nil {
 			return err

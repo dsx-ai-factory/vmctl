@@ -154,7 +154,7 @@ func TestStandaloneControlAttachmentABI(t *testing.T) {
 	}
 	if len(descriptor.Ports) != 3 || len(descriptor.Ports["host"].BARs) != 2 || !descriptor.Ports["host"].DMA ||
 		len(descriptor.Ports["dpu"].BARs) != 3 || !descriptor.Ports["dpu"].DMA ||
-		len(descriptor.Ports["server"].BARs) != 3 || descriptor.Ports["server"].DMA || descriptor.Ports["server"].PCI.DeviceID != 0x11f2 {
+		len(descriptor.Ports["server"].BARs) != 3 || !descriptor.Ports["server"].DMA || descriptor.Ports["server"].PCI.DeviceID != 0x11f2 {
 		t.Fatalf("control declaration: %s", data)
 	}
 	if descriptor.Ports["host"].PCIVPDBytes != 128 || descriptor.Ports["dpu"].PCIVPDBytes != 128 || descriptor.Ports["server"].PCIVPDBytes != 0 {

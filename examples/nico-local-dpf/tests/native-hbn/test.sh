@@ -165,6 +165,19 @@ config = configparser.ConfigParser(interpolation=None)
 with open(sys.argv[1]) as stream:
     config.read_file(stream)
 assert config['program: nvued']['command'] == '/usr/bin/python3 /usr/sbin/nvued --daemon'
+import shlex
+import subprocess
+import tempfile
+from pathlib import Path
+command = shlex.split(config['program: rsyslog']['command'])
+assert command[:2] == ['/bin/sh', '-ec']
+with tempfile.TemporaryDirectory() as directory:
+    hook = Path(directory) / 'nvued'
+    hook.write_text('killall -q -HUP rsyslogd\n')
+    script = command[2].replace('/etc/logrotate.d/nvued', str(hook))
+    script = script.replace('exec /usr/sbin/rsyslogd -n', ':')
+    subprocess.run(['/bin/sh', '-ec', script], check=True)
+    assert hook.read_text() == 'kill -HUP "$(cat /run/rsyslogd.pid)"\n'
 assert config['program: unrelated']['command'] == 'unrelated --daemon'
 assert not config['program: nl2doca'].getboolean('autostart')
 assert not config['program: nl2doca'].getboolean('autorestart')
@@ -176,10 +189,14 @@ assert not config['program: decrypt-user-add'].getboolean('autostart')
 PY
 mkdir "$fixture/apparmor"
 printf '%s\n' 'include if exists <local/bgpd>' > "$fixture/apparmor/bgpd"
+printf '%s\n' '#include <local/usr.sbin.rsyslogd>' > "$fixture/apparmor/usr.sbin.rsyslogd"
 sh "$example_dir/dpu/configure-hbn-apparmor.sh" "$fixture/apparmor"
 sh "$example_dir/dpu/configure-hbn-apparmor.sh" "$fixture/apparmor"
 [[ $(grep -Fc 'signal (receive) peer=unconfined,' "$fixture/apparmor/local/bgpd") == 1 ]]
 [[ $(grep -Fc 'signal (receive) peer=runc,' "$fixture/apparmor/local/bgpd") == 1 ]]
+[[ $(grep -Fc '/{usr/,}sbin/rotate_now rix,' "$fixture/apparmor/local/usr.sbin.rsyslogd") == 1 ]]
+[[ $(grep -Fc 'signal (receive) peer=runc,' "$fixture/apparmor/local/usr.sbin.rsyslogd") == 1 ]]
+[[ $(grep -Fc '/var/lib/logrotate/** rwk,' "$fixture/apparmor/local/usr.sbin.rsyslogd") == 1 ]]
 printf '%s\n' 'unexpected profile' > "$fixture/apparmor/staticd"
 if sh "$example_dir/dpu/configure-hbn-apparmor.sh" "$fixture/apparmor" >/dev/null 2>&1; then
   echo 'missing local AppArmor include was accepted' >&2
