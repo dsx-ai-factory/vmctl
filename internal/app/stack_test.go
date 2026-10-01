@@ -69,7 +69,7 @@ func TestStackServicePreparesCanonicalMachineWithoutCLI(t *testing.T) {
 		Version: vmstack.FormatVersionV4, Name: "demo",
 		Volumes: map[string]vmstack.VolumeConfig{"data": {Size: "1GiB"}},
 		VMs: map[string]vmstack.VMConfig{"node": {
-			Image: "demo/base", Accelerator: "tcg", CPUModel: "max", CPUs: 4,
+			Image: "demo/base", Accelerator: "tcg", MachineType: "q35", CPUModel: "max", CPUs: 4,
 			Volumes: []vmstack.VMVolumeConfig{{Source: "data", ReadOnly: true}},
 			Env: map[string]vmstack.EnvValue{
 				"ROLE":                               {Value: &value},
@@ -89,7 +89,7 @@ func TestStackServicePreparesCanonicalMachineWithoutCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resolved.Image.ID != image.ID || resolved.Accelerator != acceleration.TCG || resolved.Spec.CPUModel != "max" || resolved.Spec.CPUs != 4 || resolved.Spec.Arch != "x86_64" || resolved.Spec.Environment["ROLE"] != value || resolved.Spec.Environment[guestenv.SSHAuthorizedKeyEnvironment] != strings.TrimSpace(string(publicKey)) {
+	if resolved.Image.ID != image.ID || resolved.Accelerator != acceleration.TCG || resolved.Spec.MachineType != "q35" || resolved.Spec.CPUModel != "max" || resolved.Spec.CPUs != 4 || resolved.Spec.Arch != "x86_64" || resolved.Spec.Environment["ROLE"] != value || resolved.Spec.Environment[guestenv.SSHAuthorizedKeyEnvironment] != strings.TrimSpace(string(publicKey)) {
 		t.Fatalf("resolved machine = %#v", resolved)
 	}
 	if resolved.Spec.Provenance.Environment[guestenv.SSHAuthorizedKeyEnvironment] != machinespec.SourcePlatform {

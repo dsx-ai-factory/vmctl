@@ -188,3 +188,20 @@ Trusted-host provisioning remains experimental; the
 
 This disposable lab contains known credentials and signing material.
 Do not expose it to untrusted networks or publish its images to an untrusted registry.
+
+### VMaaS host defaults
+
+The managed hosts default to 8 vCPUs and 32 GiB each; the control plane uses
+32 vCPUs and 48 GiB. On native ARM, hosts use `machine_type: virt,virtualization=on`, `cpu_model: host,sve=off`, and
+`/opt/qemu-efi-aarch64/QEMU_EFI.fd`. Install EL2-capable edk2 2025.11 firmware
+at that path and use QEMU 10.1+ with a nested-KVM-capable host kernel before
+starting this stack. Station uses `kvm-arm.mode=nested`. These ARM defaults
+are in `vm.yaml`; `render-stack.py` selects the existing native x86 machine
+and firmware settings when run on x86. It preserves VMaaS sizing on both
+architectures. An x86 host must independently expose VMX/SVM to its guests.
+
+Existing ARM host VMs require recreation through the normal stack lifecycle
+to change machine type, CPU model, or firmware. Check guest KVM initialization
+and `/dev/kvm` before deploying VMaaS workloads. The setting does not install
+KubeVirt or provision tenant instances. Image build CPU and memory defaults
+remain independent of these runtime allocations.

@@ -55,7 +55,8 @@ vms:
 
   nico-local-dpf-nico:
     image: nico-local-dpf/control-plane:latest
-    memory_mib: 24576
+    cpus: 32
+    memory_mib: 49152
     firmware: host/output/host-firmware.fd
     nics:
       - network: nico-local-dpf-admin
@@ -183,8 +184,12 @@ vms:
 
   nico-local-dpf-host-1:
     image: nico-local-dpf/host
-    # The native ARM Scout loader and its RAM filesystem exceed the 4 GiB budget.
-    memory_mib: 8192
+    # VMaaS capacity and EL2 exposure on native ARM (see README prerequisites).
+    cpus: 8
+    memory_mib: 32768
+    accelerator: kvm
+    machine_type: virt,virtualization=on
+    cpu_model: host,sve=off
     depends_on: [nico-local-dpf-nico]
     arch: host
     smbios:
@@ -192,7 +197,7 @@ vms:
       product: Tenant Host
       serial: "020000010004"
     nic_model: virtio-net-pci
-    firmware: host/output/host-firmware.fd
+    firmware: /opt/qemu-efi-aarch64/QEMU_EFI.fd
     nics:
       - network: nico-local-dpf-admin
         mac: "02:00:00:01:00:02"
@@ -278,7 +283,11 @@ vms:
 
   nico-local-dpf-host-2:
     image: nico-local-dpf/host
-    memory_mib: 8192
+    cpus: 8
+    memory_mib: 32768
+    accelerator: kvm
+    machine_type: virt,virtualization=on
+    cpu_model: host,sve=off
     depends_on: [nico-local-dpf-nico]
     arch: host
     smbios:
@@ -286,7 +295,7 @@ vms:
       product: Tenant Host
       serial: "020000020004"
     nic_model: virtio-net-pci
-    firmware: host/output/host-firmware.fd
+    firmware: /opt/qemu-efi-aarch64/QEMU_EFI.fd
     nics:
       - network: nico-local-dpf-admin
         mac: "02:00:00:02:00:02"

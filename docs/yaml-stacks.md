@@ -87,7 +87,7 @@ volume names.
 In formats 0.2, 0.3, 0.4, and 0.5, each VM names an existing image tag or owns an
 inline image build. An inline build requires a path containing
 `Image.pkr.hcl`; its optional tag defaults to `<stack-name>/<VM-key>`. A VM may
-also set `arch`, `smbios`, `accelerator`, `cpu_model`, `nic_model`, `firmware`,
+also set `arch`, `smbios`, `accelerator`, `machine_type`, `cpu_model`, `nic_model`, `firmware`,
 `cpus`, `memory_mib`, `max_nic_slots`, `nics`, `volumes`, `allow_egress`, `env`,
 `wait_ready`, `ready_timeout`, `probes`, `depends_on`, and `power_target`.
 `vm stack build` explicitly builds each unique inline image. Plain `stack up`
@@ -408,3 +408,34 @@ bindings. Guest environment values are plaintext rather than protected secrets.
 Changed immutable machine definitions require an explicit stack teardown and
 recreation. Bind mounts and source-spanned diagnostic work remain separately
 scoped in project issues.
+
+### Machine type and nested ARM virtualization
+
+`vms.<name>.machine_type` is an optional string passed as QEMU's machine
+selection, including comma-separated machine properties. Omit it (or use an
+empty string) to keep the existing architecture-specific default; existing
+stacks need no migration. Non-string values are rejected. Select a machine
+supported by the guest architecture and installed QEMU. Changing this field
+requires recreating the VM. Accelerator selection remains governed by
+`accelerator`; do not specify a conflicting `accel` property.
+
+For an ARM64 host exposing EL2 for nested KVM:
+
+```yaml
+vms:
+  worker:
+    image: library/ubuntu-arm64:latest
+    arch: aarch64
+    accelerator: kvm
+    machine_type: virt,virtualization=on
+    cpu_model: host,sve=off
+    firmware: /opt/qemu-efi-aarch64/QEMU_EFI.fd
+    cpus: 8
+    memory_mib: 32768
+```
+
+This requires compatible host hardware and a kernel configured for nested KVM,
+QEMU 10.1 or newer, and EL2-capable firmware. The Station lab uses
+`kvm-arm.mode=nested` and edk2 2025.11; its kernel needs `sve=off` to avoid an
+unsupported EL2 register access during guest boot. Verify KVM availability
+inside the guest before provisioning nested workloads.
