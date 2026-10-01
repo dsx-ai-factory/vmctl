@@ -389,6 +389,7 @@ Each `vms` key is the stack-local VM name.
 | `image` | string or 0.2/0.3/0.4/0.5 build mapping | yes | none | Existing image catalog tag, or inline image build. |
 | `arch` | string | no | `host` | Guest ISA selection. |
 | `accelerator` | string | no | `auto` | QEMU accelerator policy: `auto`, `kvm`, or `tcg`. |
+| `machine_type` | string | no | architecture-specific runtime default | QEMU machine selection and properties; changes preserve the VM and use the restart confirmation flow. |
 | `cpu_model` | string | no | image or runtime default | Final QEMU CPU model expression override, such as `max` or `max,+feature`. |
 | `smbios` | mapping | no | empty platform identity | SMBIOS system and baseboard identity override. |
 | `nic_model` | string | no | runtime platform default | QEMU NIC model and optional device properties. |

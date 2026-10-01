@@ -57,6 +57,11 @@ def render(count):
                 else:
                     mac[5] = f"{int(mac[5], 16) + number - 1:02x}"
                 nic["mac"] = ":".join(mac)
+            if role == "host" and not native_arm:
+                # The EL2/SVE settings and newer ARM firmware are ARM-specific.
+                vm.pop("machine_type", None)
+                vm["cpu_model"] = "host"
+                vm["firmware"] = "host/output/host-firmware.fd"
             if role == "dpu":
                 # DOCA OVS needs LSE atomics absent from the default Cortex-A72.
                 vm["cpu_model"] = "host" if native_arm else "max"

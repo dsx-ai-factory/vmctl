@@ -143,8 +143,9 @@ type ResolvedMachine struct {
 }
 
 type MachineResources struct {
-	CPUs      int
-	MemoryMiB int
+	MachineType string
+	CPUs        int
+	MemoryMiB   int
 }
 
 type UpRequest struct {

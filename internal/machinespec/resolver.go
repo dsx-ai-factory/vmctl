@@ -114,6 +114,10 @@ func Resolve(input Input) (ResolvedMachineSpec, error) {
 		resolved.Firmware = input.Overrides.Firmware
 		resolved.Provenance.Fields[FieldFirmware] = overrideSource
 	}
+	if input.Overrides.MachineType != "" {
+		resolved.MachineType = input.Overrides.MachineType
+		resolved.Provenance.Fields[FieldMachineType] = overrideSource
+	}
 	if input.Overrides.CPUModel != "" {
 		resolved.CPUModel = input.Overrides.CPUModel
 		resolved.Provenance.Fields[FieldCPUModel] = overrideSource

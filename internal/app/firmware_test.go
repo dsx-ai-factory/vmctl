@@ -61,13 +61,23 @@ func TestStackFirmwarePinsGuestVariantAndRequiresRecreation(t *testing.T) {
 	if err := store.AddImage(t.Context(), domain.Image{ID: "base-id", Tag: "base", Hash: "sha256:base", Current: true, Arch: "arm64", CPUs: 1, MemoryMiB: 512}); err != nil {
 		t.Fatal(err)
 	}
-	config := vmstack.Config{Version: vmstack.FormatVersionV5, Name: "lab", VMs: map[string]vmstack.VMConfig{"host": {Image: "base", Arch: "arm64", FirmwareImage: &vmstack.FirmwareImageConfig{Image: ref.Name()}}}}
+	config := vmstack.Config{Version: vmstack.FormatVersionV5, Name: "lab", VMs: map[string]vmstack.VMConfig{"host": {Image: "base", Arch: "arm64", MachineType: "virt,virtualization=on", FirmwareImage: &vmstack.FirmwareImageConfig{Image: ref.Name()}}}}
+	application := stackApplication{config: StackServiceConfig{FirmwarePackages: runtime.FirmwarePackages, HostArchitecture: "amd64"}}
+	if err := application.prepareFirmwareBuild(t.Context(), StackBuildRequest{Config: config}); err != nil {
+		t.Fatal(err)
+	}
+	incompatible := config.VMs["host"]
+	incompatible.MachineType = "unsupported-board,virtualization=on"
+	incompatibleConfig := vmstack.Config{Version: vmstack.FormatVersionV5, Name: "lab", VMs: map[string]vmstack.VMConfig{"host": incompatible}}
+	if err := application.prepareFirmwareBuild(t.Context(), StackBuildRequest{Config: incompatibleConfig}); err == nil || !strings.Contains(err.Error(), "firmware package is incompatible with this guest") {
+		t.Fatalf("incompatible machine type error = %v", err)
+	}
 	plan, err := runtime.Stacks.PrepareUp(t.Context(), StackUpRequest{Config: config})
 	if err != nil {
 		t.Fatal(err)
 	}
 	spec := plan.request.Machines["host"].Spec
-	if spec.Arch != "aarch64" || spec.FirmwareDigest == "" || spec.FirmwareImage != ref.Name() || spec.Firmware == "" {
+	if spec.MachineType != "virt,virtualization=on" || spec.Arch != "aarch64" || spec.FirmwareDigest == "" || spec.FirmwareImage != ref.Name() || spec.Firmware == "" {
 		t.Fatalf("spec=%+v", spec)
 	}
 	saved := machineFromResolvedSpec(spec, time.Now())
