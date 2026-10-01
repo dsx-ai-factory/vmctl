@@ -124,7 +124,9 @@ func (m *Model) transmit(id uint32, sq *nicObject) (bool, error) {
 	sq.sent = 0
 	counter := sq.consumer
 	sq.consumer += blocks
-	if ctrl[11]&0xc != 0 {
+	// Modes 0 and 1 report errors only; modes 2 and 3 also report success.
+	// DPDK uses mode 1 between signaled requests and tracks only their CQEs.
+	if ctrl[11]&0x8 != 0 {
 		var event [64]byte
 		binary.BigEndian.PutUint32(event[56:60], uint32(opcode)<<24|id)
 		binary.BigEndian.PutUint16(event[60:62], uint16(counter&0xffff))

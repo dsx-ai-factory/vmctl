@@ -66,6 +66,27 @@ func TestUMRRegistersTranslatedPacketMemory(t *testing.T) {
 	if mem.data[0x4003f] != 0 {
 		t.Fatal("UMR failed completion")
 	}
+	// A failed update must not publish a changed context or translation table.
+	for _, change := range []func([]byte){
+		func(b []byte) { b[16] = 0x20 }, // Key is already registered.
+		func(b []byte) { b[24] = 0x80 }, // Unsupported update-mask bit.
+		func(b []byte) { binary.BigEndian.PutUint16(b[20:], 0xffff) },
+		func(b []byte) { set(b[64:128], "mkc", "pd", 0xffffff) },
+		func(b []byte) { binary.BigEndian.PutUint32(b[132:], 0x145) },
+	} {
+		request := bytes.Clone(w)
+		request[16] = 0x40
+		change(request)
+		old := bytes.Clone(m.mkeys[id])
+		if ok, err := m.applyUMR(sq, request); err != nil {
+			t.Fatal(err)
+		} else if ok {
+			t.Fatal("invalid UMR update accepted")
+		}
+		if !bytes.Equal(old, m.mkeys[id]) || m.mkeyPages[id][0] != 0x60003 {
+			t.Fatal("failed UMR changed memory registration")
+		}
+	}
 	key := id<<8 | 0x45
 	data := []byte{1, 2, 3, 4}
 	if ok, err := m.keyTransfer(key, 1, 0x100000ffe, data, true); err != nil {
