@@ -12,6 +12,7 @@ import (
 // function's PCI DMA context, including page and ring-boundary crossings.
 type dmaRing struct {
 	pages                         []uint64
+	baseOffset                    uint64
 	pageShift, logSize, logStride uint
 }
 
@@ -44,9 +45,10 @@ func (m *Model) ringTransfer(r dmaRing, offset uint64, data []byte, write bool) 
 	}
 	for len(data) > 0 {
 		offset &= size - 1
-		index := offset >> r.pageShift
-		address := r.pages[index] + (offset & ((1 << r.pageShift) - 1))
-		n := min(uint64(len(data)), (1<<r.pageShift)-(offset&((1<<r.pageShift)-1)), size-offset)
+		physicalOffset := offset + r.baseOffset
+		index := physicalOffset >> r.pageShift
+		address := r.pages[index] + (physicalOffset & ((1 << r.pageShift) - 1))
+		n := min(uint64(len(data)), (1<<r.pageShift)-(physicalOffset&((1<<r.pageShift)-1)), size-offset)
 		var err error
 		if write {
 			err = m.memory.Write(address, data[:n])

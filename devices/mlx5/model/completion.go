@@ -44,7 +44,7 @@ func (m *Model) cqAvailable(id uint32) (bool, error) {
 		return false, nil
 	}
 	var db [4]byte
-	if err := m.memory.Read(get(cq.context[:], "cqc", "dbr_addr"), db[:]); err != nil {
+	if err := m.memory.Read(cq.doorbell, db[:]); err != nil {
 		return false, dmaFailure("read completion consumer", err)
 	}
 	ci := binary.BigEndian.Uint32(db[:]) & 0xffffff

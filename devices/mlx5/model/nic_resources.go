@@ -12,29 +12,39 @@ type commandShape struct{ input, output int }
 
 var nicCommands = map[uint16]commandShape{
 	0x200: {272, 16}, 0x201: {16, 272}, 0x202: {16, 16},
-	0x400: {280, 16}, 0x401: {16, 16}, 0x402: {16, 272},
+	0x400: {272, 16}, 0x401: {16, 16}, 0x402: {16, 272},
 	0x900: {272, 16}, 0x901: {272, 16}, 0x902: {16, 16}, 0x903: {16, 272},
-	0x904: {280, 16}, 0x905: {272, 16}, 0x906: {16, 16}, 0x907: {16, 272},
-	0x908: {280, 16}, 0x909: {272, 16}, 0x90a: {16, 16}, 0x90b: {16, 272},
+	0x904: {272, 16}, 0x905: {272, 16}, 0x906: {16, 16}, 0x907: {16, 272},
+	0x908: {272, 16}, 0x909: {272, 16}, 0x90a: {16, 16}, 0x90b: {16, 272},
 	0x912: {192, 16}, 0x914: {16, 16}, 0x915: {16, 192},
 	0x916: {276, 16}, 0x917: {276, 16}, 0x918: {16, 16}, 0x919: {16, 272},
 }
 
 type nicObject struct {
-	owner    uint16
-	context  []byte
-	ring     dmaRing
-	consumer uint32
-	pending  [][]byte
-	sent     int
-	wait     waitReason
+	qpState                              byte
+	registrationOnly                     bool
+	reservedReceiveCQ                    uint32
+	reservedReceive                      resourceKey
+	reservedPD, reservedCQ, reservedXRCD uint32
+	umem, doorbellUMEM                   uint32
+	doorbell                             uint64
+	owner                                uint16
+	context                              []byte
+	ring                                 dmaRing
+	consumer                             uint32
+	pending                              [][]byte
+	sent                                 int
+	wait                                 waitReason
 }
 type completionQueue struct {
-	context     [64]byte
-	ring        dmaRing
-	producer    uint32
-	armed       bool
-	armConsumer uint32
+	owner              uint16
+	umem, doorbellUMEM uint32
+	doorbell           uint64
+	context            [64]byte
+	ring               dmaRing
+	producer           uint32
+	armed              bool
+	armConsumer        uint32
 }
 
 func (m *Model) nicCommand(op uint16, in, out []byte) error {
@@ -76,19 +86,27 @@ func (m *Model) mkeyCommand(op uint16, in, out []byte) {
 		}
 		if op == 0x202 {
 			delete(m.mkeys, id)
+			delete(m.mkeyPages, id)
 		} else {
 			copy(out[16:80], ctx)
 		}
 		return
 	}
 	ctx := section(in, "create_mkey_in", "memory_key_mkey_entry")
-	if get(ctx, "mkc", "access_mode_1_0") != 0 || get(ctx, "mkc", "access_mode_4_2") != 0 || get(ctx, "mkc", "free") != 0 || get(ctx, "mkc", "length64") != 1 || get(ctx, "mkc", "qpn") != 0xffffff || !m.resources[resourceKey{0x800, get32(ctx, "mkc", "pd")}] {
+	mode := get(ctx, "mkc", "access_mode_1_0")
+	physical := mode == 0 && get(ctx, "mkc", "free") == 0 && get(ctx, "mkc", "length64") == 1
+	pages := get(ctx, "mkc", "translations_octword_size") * 2
+	mtt := mode == 1 && get(ctx, "mkc", "free") == 1 && get(ctx, "mkc", "umr_en") == 1 && get(ctx, "mkc", "length64") == 0 && pages > 0 && pages <= 65536
+	if (!physical && !mtt) || get(ctx, "mkc", "access_mode_4_2") != 0 || get(ctx, "mkc", "qpn") != 0xffffff || !m.resources[resourceKey{0x800, get32(ctx, "mkc", "pd")}] || len(in) != 272 || get(in, "create_mkey_in", "mkey_umem_valid") != 0 || get(in, "create_mkey_in", "translations_octword_actual_size") != 0 {
 		out[0] = 3
 		return
 	}
 	for id := uint32(1); id <= 64; id++ {
 		if m.mkeys[id] == nil {
 			m.mkeys[id] = bytes.Clone(ctx)
+			if mtt {
+				m.mkeyPages[id] = make([]uint64, pages)
+			}
 			binary.BigEndian.PutUint32(out[8:12], id)
 			return
 		}
@@ -98,7 +116,7 @@ func (m *Model) mkeyCommand(op uint16, in, out []byte) {
 
 func (m *Model) keyAllows(key, pd uint32, write bool) bool {
 	ctx := m.mkeys[key>>8]
-	if ctx == nil || get(ctx, "mkc", "mkey_7_0") != uint64(key&255) || get(ctx, "mkc", "pd") != uint64(pd) {
+	if ctx == nil || get(ctx, "mkc", "free") != 0 || get(ctx, "mkc", "mkey_7_0") != uint64(key&255) || get(ctx, "mkc", "pd") != uint64(pd) {
 		return false
 	}
 	permission := "lr"
@@ -109,15 +127,20 @@ func (m *Model) keyAllows(key, pd uint32, write bool) bool {
 }
 
 func (m *Model) cqCommand(op uint16, in, out []byte) {
+	uid := binary.BigEndian.Uint16(in[2:4])
 	id := binary.BigEndian.Uint32(in[8:12]) & 0xffffff
 	if op != 0x400 {
 		cq := m.cqs[id]
-		if cq == nil {
+		if cq == nil || cq.owner != uid {
 			out[0] = 5
 			return
 		}
 		if op == 0x401 {
 			for key, obj := range m.objects {
+				if obj.reservedCQ == id || obj.reservedReceiveCQ == id {
+					out[0] = 6
+					return
+				}
 				if key.kind == 0x904 || key.kind == 0x908 {
 					layout := "sqc"
 					if key.kind == 0x908 {
@@ -139,6 +162,22 @@ func (m *Model) cqCommand(op uint16, in, out []byte) {
 	ctx := in[16:80]
 	logStride := uint(get(ctx, "cqc", "cqe_sz")) + 6
 	ring, ok := parseRing(in[272:], uint(get(ctx, "cqc", "log_page_size")), uint(get(ctx, "cqc", "log_cq_size")), logStride)
+	doorbell := get(ctx, "cqc", "dbr_addr")
+	var umem, dbUMEM uint32
+	if uid != 0 {
+		umem = get32(in, "create_cq_in", "cq_umem_id")
+		dbUMEM = get32(ctx, "cqc", "dbr_umem_id")
+		ring, ok = m.userRing(uid, umem, get(in, "create_cq_in", "cq_umem_offset"), uint(get(ctx, "cqc", "log_cq_size")), logStride, 2)
+		db, dbOK := m.userRing(uid, dbUMEM, doorbell, 0, 3, 1)
+		if !dbOK || len(db.pages) != 1 || len(in) != 272 || get(in, "create_cq_in", "cq_umem_valid") != 1 || get(ctx, "cqc", "dbr_umem_valid") != 1 || m.resourceOwners[resourceKey{0x802, get32(ctx, "cqc", "uar_page")}] != uid {
+			out[0] = 3
+			return
+		}
+		doorbell = db.pages[0] + db.baseOffset
+	} else if get(in, "create_cq_in", "cq_umem_valid") != 0 || get(ctx, "cqc", "dbr_umem_valid") != 0 {
+		out[0] = 3
+		return
+	}
 	eqn := get(ctx, "cqc", "c_eqn_or_apu_element")
 	if !ok || logStride > 7 || eqn > 255 || m.eqs[byte(eqn)] == nil || !m.resources[resourceKey{0x802, get32(ctx, "cqc", "uar_page")}] || get(ctx, "cqc", "page_offset") != 0 || get(ctx, "cqc", "cqe_comp_en") != 0 || get(ctx, "cqc", "dbr_addr")&7 != 0 {
 		out[0] = 3
@@ -146,7 +185,7 @@ func (m *Model) cqCommand(op uint16, in, out []byte) {
 	}
 	for id := uint32(1); id <= m.objectLimit(0x400); id++ {
 		if m.cqs[id] == nil {
-			cq := &completionQueue{ring: ring}
+			cq := &completionQueue{ring: ring, owner: uid, umem: umem, doorbellUMEM: dbUMEM, doorbell: doorbell}
 			copy(cq.context[:], ctx)
 			m.cqs[id] = cq
 			binary.BigEndian.PutUint32(out[8:12], id)
@@ -240,21 +279,38 @@ func (m *Model) objectCommand(op uint16, in, out []byte) {
 		}
 	}
 	var ring dmaRing
+	var umem, dbUMEM uint32
+	var doorbell uint64
 	switch kind {
 	case 0x904, 0x908:
 		wq := ctx[48:]
 		cq := get32(ctx, layout, "cqn")
 		var ok bool
 		ring, ok = parseRing(wq[192:], uint(get(wq, "wq", "log_wq_pg_sz")), uint(get(wq, "wq", "log_wq_sz")), uint(get(wq, "wq", "log_wq_stride")))
-		if !ok || get(wq, "wq", "wq_type") != 1 || (!m.resources[resourceKey{0x800, get32(wq, "wq", "pd")}] && !(kind == 0x908 && get(wq, "wq", "pd") == 0)) || m.cqs[cq] == nil || get(ctx, layout, "state") != 0 || get(wq, "wq", "page_offset") != 0 || get(wq, "wq", "dbr_addr")&7 != 0 {
+		doorbell = get(wq, "wq", "dbr_addr")
+		if uid != 0 {
+			umem = get32(wq, "wq", "wq_umem_id")
+			dbUMEM = get32(wq, "wq", "dbr_umem_id")
+			ring, ok = m.userRing(uid, umem, get(wq, "wq", "wq_umem_offset"), uint(get(wq, "wq", "log_wq_sz")), uint(get(wq, "wq", "log_wq_stride")), 1)
+			db, dbOK := m.userRing(uid, dbUMEM, doorbell, 0, 3, 1)
+			if !dbOK || len(db.pages) != 1 || len(in) != 272 || get(wq, "wq", "wq_umem_valid") != 1 || get(wq, "wq", "dbr_umem_valid") != 1 || m.resourceOwners[resourceKey{0x800, get32(wq, "wq", "pd")}] != uid {
+				out[0] = 3
+				return
+			}
+			doorbell = db.pages[0] + db.baseOffset
+		} else if get(wq, "wq", "wq_umem_valid") != 0 || get(wq, "wq", "dbr_umem_valid") != 0 {
 			out[0] = 3
 			return
 		}
-		if kind == 0x904 && (ring.logStride != 6 || !m.resources[resourceKey{0x802, get32(wq, "wq", "uar_page")}]) {
+		if !ok || get(wq, "wq", "wq_type") != 1 || (!m.resources[resourceKey{0x800, get32(wq, "wq", "pd")}] && !(kind == 0x908 && get(wq, "wq", "pd") == 0)) || m.cqs[cq] == nil || m.cqs[cq].owner != uid || get(ctx, layout, "state") != 0 || get(wq, "wq", "page_offset") != 0 || get(wq, "wq", "dbr_addr")&7 != 0 {
 			out[0] = 3
 			return
 		}
-		if kind == 0x904 && (get(ctx, layout, "tis_lst_sz") > 1 || get(ctx, layout, "tis_lst_sz") == 1 && m.objects[resourceKey{0x912, get32(ctx, layout, "tis_num_0")}] == nil) {
+		if kind == 0x904 && (ring.logStride != 6 || !m.resources[resourceKey{0x802, get32(wq, "wq", "uar_page")}] || m.resourceOwners[resourceKey{0x802, get32(wq, "wq", "uar_page")}] != uid) {
+			out[0] = 3
+			return
+		}
+		if kind == 0x904 && (get(ctx, layout, "tis_lst_sz") > 1 || get(ctx, layout, "tis_lst_sz") == 1 && (m.objects[resourceKey{0x912, get32(ctx, layout, "tis_num_0")}] == nil || m.objects[resourceKey{0x912, get32(ctx, layout, "tis_num_0")}].owner != uid)) {
 			out[0] = 3
 			return
 		}
@@ -264,18 +320,20 @@ func (m *Model) objectCommand(op uint16, in, out []byte) {
 			return
 		}
 	case 0x900:
-		if key := (resourceKey{0x816, get32(ctx, layout, "transport_domain")}); !m.resources[key] || m.resourceOwners[key] != uid {
+		// DPDK creates its drop TIR before transmit initialization, using the
+		// default receive domain (zero). Nondefault domains remain owner-bound.
+		if key := (resourceKey{0x816, get32(ctx, layout, "transport_domain")}); key.id != 0 && (!m.resources[key] || m.resourceOwners[key] != uid) {
 			out[0] = 3
 			return
 		}
 		mode := get(ctx, layout, "disp_type")
 		if mode == 0 {
-			if m.objects[resourceKey{0x908, get32(ctx, layout, "inline_rqn")}] == nil {
+			if target := m.objects[resourceKey{0x908, get32(ctx, layout, "inline_rqn")}]; target == nil || target.owner != uid {
 				out[0] = 3
 				return
 			}
 		} else if mode == 1 {
-			if m.objects[resourceKey{0x916, get32(ctx, layout, "indirect_table")}] == nil {
+			if target := m.objects[resourceKey{0x916, get32(ctx, layout, "indirect_table")}]; target == nil || target.owner != uid {
 				out[0] = 3
 				return
 			}
@@ -300,7 +358,7 @@ func (m *Model) objectCommand(op uint16, in, out []byte) {
 		}
 		for i := uint64(0); i < count; i++ {
 			rqn := binary.BigEndian.Uint32(ctx[240+i*4:]) & 0xffffff
-			if m.objects[resourceKey{0x908, rqn}] == nil {
+			if rq := m.objects[resourceKey{0x908, rqn}]; rq == nil || rq.owner != uid {
 				out[0] = 3
 				return
 			}
@@ -313,7 +371,7 @@ func (m *Model) objectCommand(op uint16, in, out []byte) {
 	for id := uint32(1); id <= m.objectLimit(kind); id++ {
 		key := resourceKey{kind, id}
 		if m.objects[key] == nil {
-			m.objects[key] = &nicObject{context: ctx, ring: ring, owner: uid}
+			m.objects[key] = &nicObject{context: ctx, ring: ring, owner: uid, umem: umem, doorbellUMEM: dbUMEM, doorbell: doorbell}
 			binary.BigEndian.PutUint32(out[8:12], id)
 			return
 		}

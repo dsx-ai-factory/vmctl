@@ -38,6 +38,18 @@ func (m *Model) userMemoryCommand(op uint16, in, out []byte) error {
 			out[0] = 5
 			return nil
 		}
+		for _, cq := range m.cqs {
+			if cq.umem == id || cq.doorbellUMEM == id {
+				out[0] = 6
+				return nil
+			}
+		}
+		for _, obj := range m.objects {
+			if obj.umem == id || obj.doorbellUMEM == id {
+				out[0] = 6
+				return nil
+			}
+		}
 		delete(m.userMemory, id)
 		return nil
 	}
@@ -74,4 +86,31 @@ func (m *Model) userMemoryCommand(op uint16, in, out []byte) error {
 	}
 	out[0] = 0xf
 	return nil
+}
+
+// userRing resolves an owned UMEM extent into the same guest-physical ring used
+// by kernel queues. Permissions are checked before any DMA can be performed.
+func (m *Model) userRing(uid uint16, id uint32, offset uint64, logSize, logStride uint, access uint64) (dmaRing, bool) {
+	memory := m.userMemory[id]
+	if memory == nil || memory.owner != uid || logSize > 15 || logStride > 8 || logSize+logStride > 24 {
+		return dmaRing{}, false
+	}
+	size := uint64(1) << (logSize + logStride)
+	capacity := uint64(len(memory.pages)) << memory.pageShift
+	if offset > capacity || uint64(memory.offset) > capacity-offset {
+		return dmaRing{}, false
+	}
+	start := offset + uint64(memory.offset)
+	if size > capacity-start {
+		return dmaRing{}, false
+	}
+	first, last := start>>memory.pageShift, (start+size-1)>>memory.pageShift
+	r := dmaRing{pageShift: memory.pageShift, logSize: logSize, logStride: logStride, baseOffset: start & ((uint64(1) << memory.pageShift) - 1)}
+	for _, page := range memory.pages[first : last+1] {
+		if page&access != access {
+			return dmaRing{}, false
+		}
+		r.pages = append(r.pages, page&^uint64(3))
+	}
+	return r, true
 }

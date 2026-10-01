@@ -67,6 +67,7 @@ type Model struct {
 	blocked           map[packetWork]waitReason
 	link              PacketLink
 	mkeys             map[uint32][]byte
+	mkeyPages         map[uint32][]uint64
 	cqs               map[uint32]*completionQueue
 	objects           map[resourceKey]*nicObject
 	started           time.Time
