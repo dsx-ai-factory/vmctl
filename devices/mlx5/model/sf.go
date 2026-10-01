@@ -128,7 +128,7 @@ func (m *Model) sfCommand(op uint16, in, out []byte) error {
 		carry := uint32(function)
 		for i := len(mac) - 1; i > 0; i-- {
 			carry += uint32(mac[i])
-			mac[i] = byte(carry)
+			mac[i] = byte(carry & 0xff)
 			carry >>= 8
 		}
 		mac[0] = (mac[0] | 2) & 0xfe

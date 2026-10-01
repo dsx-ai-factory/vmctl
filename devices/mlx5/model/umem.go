@@ -51,7 +51,7 @@ func (m *Model) userMemoryCommand(op uint16, in, out []byte) error {
 	shift := uint(in[35]) + 12
 	offset := binary.BigEndian.Uint32(in[36:40])
 	if !allZero(in[4:35]) || in[35] > 18 || count == 0 || count > 4096 ||
-		uint64(len(in)-48) != count*8 || uint64(offset) >= uint64(1)<<shift {
+		uint64(len(in))-48 != count*8 || uint64(offset) >= uint64(1)<<shift {
 		out[0] = 3
 		return nil
 	}

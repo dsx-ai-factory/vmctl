@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
 package packet
@@ -35,8 +35,8 @@ func (b *BAR) fetchBatch(value uint64) error {
 				break
 			}
 			offset := 8 + count*BatchSlotSize
-			binary.LittleEndian.PutUint32(b.batch[offset:], uint32(b.rxLength)) // bounded by MaxFrame
-			binary.LittleEndian.PutUint32(b.batch[offset+4:], uint32(b.origin)) // role/function fits 32 bits
+			binary.LittleEndian.PutUint32(b.batch[offset:], uint32(b.rxLength)) // #nosec G115 -- poll only stages frames accepted by decode, bounded by MaxFrame.
+			binary.LittleEndian.PutUint32(b.batch[offset+4:], uint32(b.origin)) // #nosec G115 -- poll combines role 1..3 and a uint16 function into a 32-bit origin.
 			copy(b.batch[offset+8:], b.rx[:b.rxLength])
 			b.rxLength, b.origin = 0, 0
 			count++

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
 package guest
@@ -47,15 +47,15 @@ func (b *PacketBackend) transmitBatch() error {
 		}
 		misses = 0
 		slot := b.txBatch[8+b.txCount*packet.BatchSlotSize:]
-		binary.LittleEndian.PutUint32(slot, uint32(len(frame)))
-		binary.LittleEndian.PutUint32(slot[4:], uint32(id))
+		binary.LittleEndian.PutUint32(slot, uint32(len(frame))) // #nosec G115 -- The frame length is checked above against 14..MaxFrame.
+		binary.LittleEndian.PutUint32(slot[4:], uint32(id))     // #nosec G115 -- Port IDs combine role 1..3 with a uint16 function.
 		copy(slot[8:], frame)
 		b.txCount++
 	}
 	if b.txCount == 0 {
 		return nil
 	}
-	binary.LittleEndian.PutUint32(b.txBatch, uint32(b.txCount))
+	binary.LittleEndian.PutUint32(b.txBatch, uint32(b.txCount)) // #nosec G115 -- txCount is maintained between zero and BatchCount (16).
 	if err := b.txBatchBuffers.WritePacketBatch(b.txBatch); err != nil {
 		return err
 	}
@@ -66,7 +66,7 @@ func (b *PacketBackend) transmitBatch() error {
 	if err != nil {
 		return err
 	}
-	consumed, status := int(uint32(result)), result>>32
+	consumed, status := int(uint32(result&0xffffffff)), result>>32
 	if consumed > b.txCount || (status != uint64(device.SendQueued) && status != uint64(device.SendFull)) || (status == uint64(device.SendQueued) && consumed != b.txCount) || (status == uint64(device.SendFull) && consumed == b.txCount) {
 		return failure("Device packet batch completion is invalid", fmt.Errorf("transport result %#x for %d frames", result, b.txCount))
 	}

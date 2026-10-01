@@ -69,7 +69,7 @@ func nativeSFDevice(root, id string) (bool, error) {
 		if pci != parent {
 			continue
 		}
-		port, err := os.ReadFile(filepath.Join(link, "phys_port_name"))
+		port, err := os.ReadFile(filepath.Join(link, "phys_port_name")) // #nosec G304 -- The sysfs root is caller-controlled; interface names come from ReadDir and the attribute is fixed.
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}

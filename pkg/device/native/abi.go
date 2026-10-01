@@ -160,8 +160,8 @@ func VMDeviceWrite(handle C.uint64_t, bar C.uint32_t, offset, value C.uint64_t, 
 	i.Write(uint32(bar), uint64(offset), uint64(value), uint32(size))
 }
 
-// Optional ABI 2 extensions combine a BAR access and synchronous MSI-X
-// inspection in one C/Go crossing and one PF-family critical section.
+// VMDeviceReadMSIX combines a BAR read and synchronous MSI-X inspection
+// in one C/Go crossing and one PF-family critical section (optional ABI 2).
 // The frontend calls these only when MSI-X is enabled, with at most 32 words
 // (PCI's 2048-vector limit), while it still owns interrupt delivery.
 //

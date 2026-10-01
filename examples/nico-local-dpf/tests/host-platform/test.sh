@@ -67,7 +67,8 @@ if grep -Fq 'file:output/' "$example_dpu_recipe"; then
   exit 1
 fi
 [[ $(grep -Fc 'arch: host' "$stack") -eq 3 ]]
-[[ $(grep -Fc 'firmware: host/output/host-firmware.fd' "$stack") -eq 8 ]]
+[[ $(grep -Fc 'firmware: host/output/host-firmware.fd' "$stack") -eq 6 ]]
+[[ $(grep -Fc 'firmware: /opt/qemu-efi-aarch64/QEMU_EFI.fd' "$stack") -eq 2 ]]
 grep -Fq 'PKR_VAR_nico_host_arch="$NICO_LOCAL_HOST_ARCH"' \
   "$example_dir/prepare.sh"
 grep -Fq 'PKR_VAR_nico_control_plane_arch="$NICO_LOCAL_HOST_ARCH"' \

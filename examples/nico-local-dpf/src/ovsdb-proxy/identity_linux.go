@@ -122,7 +122,7 @@ func nativeUplink(root, name string) (bool, error) {
 	if filepath.Base(driver) != "mlx5_core" {
 		return false, nil
 	}
-	port, err := os.ReadFile(filepath.Join(path, "phys_port_name"))
+	port, err := os.ReadFile(filepath.Join(path, "phys_port_name")) // #nosec G304 -- The sysfs root is caller-controlled; name is restricted to p0 or p1 and the attribute is fixed.
 	if err != nil {
 		return false, failure("Cannot read native uplink port identity", name, err)
 	}
@@ -182,7 +182,7 @@ func nativeSF(root, name string) (bool, error) {
 		if parentBus != bus {
 			continue
 		}
-		port, err := os.ReadFile(filepath.Join(path, "phys_port_name"))
+		port, err := os.ReadFile(filepath.Join(path, "phys_port_name")) // #nosec G304 -- The sysfs root is caller-controlled; interface names come from ReadDir and the attribute is fixed.
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}

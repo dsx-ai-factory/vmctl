@@ -346,9 +346,9 @@ func traceLogger(s *native.Setup) *log.Logger {
 		return nil
 	}
 	path := filepath.Join(dir, "mlx5-trace-"+s.Port()+".log")
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600) // #nosec G304,G703 -- The operator selects the trace directory; the port comes from this device package's declared ports.
 	if err != nil {
-		log.Printf("warning: cannot open mlx5 trace file %s: %v", path, err)
+		log.Printf("warning: cannot open mlx5 trace file %q: %q", path, err) // #nosec G706 -- Quoted formatting escapes newlines in the operator-selected path and OS error.
 		return nil
 	}
 	return log.New(f, "", log.LstdFlags|log.Lmicroseconds)

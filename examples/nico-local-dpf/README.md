@@ -57,7 +57,7 @@ verify a tagged frame traverses native `p0` through the server and software OVS
 to `p0virt`. Validate naming and PCI discovery on a running deployment with:
 
 ```sh
-bash examples/nico-local-dpf/tests/native-switchdev/test.sh nico-local-dpf-dpu-1 nico-local-dpf-dpu-2
+bash examples/nico-local-dpf/tests/native-switchdev/live-test.sh nico-local-dpf-dpu-1 nico-local-dpf-dpu-2
 ```
 
 ## Run
