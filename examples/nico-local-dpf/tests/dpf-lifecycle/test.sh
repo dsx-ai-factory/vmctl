@@ -45,7 +45,7 @@ grep -Fq 'Gateway=$NICO_SITE_BMC_GATEWAY' "$image_recipe"
 grep -Fq 'nico_machine_interface_id_from_user_data' "$image_recipe"
 grep -Fq '/usr/local/libexec/run-nico-dpu-scout' "$image_recipe"
 grep -Fq 'interface-id = "$DPU_MACHINE_INTERFACE_ID"' "$image_recipe"
-grep -Fq 'EnvironmentFile=-/etc/vm/environment' "$hardware_init_service"
+! grep -Fq 'EnvironmentFile=' "$hardware_init_service"
 test "$(grep -Fc 'NICO_SITE_ADMIN_PREFIX:' "$example_dir/vm.yaml")" -eq 3
 test "$(grep -Fc 'NICO_SITE_BMC_GATEWAY:' "$example_dir/vm.yaml")" -eq 3
 test "$(grep -Fc 'DPU_FACTORY_MAC:' "$example_dir/vm.yaml")" -eq 2

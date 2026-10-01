@@ -15,19 +15,7 @@ rename_link() {
   ip link set dev "$target" up
 }
 
-# Upgrade an existing shim deployment before assigning its names to mlx5.
-if [ -e /sys/class/net/p0 ]; then
-  old_p0=$(readlink -f /sys/class/net/p0)
-  if mountpoint -q "$old_p0"; then umount "$old_p0"; fi
-fi
-for path in /sys/bus/auxiliary/devices /sys/bus/auxiliary/drivers; do
-  if mountpoint -q "$path"; then umount "$path"; fi
-done
 for port in 0 1; do
-  if [ -e /sys/class/net/p$port ]; then
-    driver=$(basename "$(readlink -f /sys/class/net/p$port/device/driver)")
-    if [ "$driver" = virtio_net ]; then rename_link p$port p${port}virt; fi
-  fi
   pci=0000:03:00.$port
   test "$(basename "$(readlink -f /sys/bus/pci/devices/$pci/driver)")" = mlx5_core
   uplink=

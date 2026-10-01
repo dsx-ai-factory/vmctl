@@ -117,7 +117,7 @@ func TestNativeSFReachesStockAsSystemWithoutSyntheticLifetime(t *testing.T) {
 	for _, command := range []string{"ADD", "CHECK"} {
 		args := &skel.CmdArgs{IfName: "p0_if", Netns: "/missing/native-netns", StdinData: []byte(`{"type":"ovs","deviceID":"mlx5_core.sf.2","interface_type":"dpdk","mtu":1500}`)}
 		called := false
-		err := adaptDeviceCall(command, args, func(string) (bool, error) { return true, nil }, func(string) (bool, error) { return false, nil }, func(adapted *skel.CmdArgs) error {
+		err := adaptCall(command, args, func(string) (bool, error) { return true, nil }, func(adapted *skel.CmdArgs) error {
 			called = true
 			var conf ovstypes.NetConf
 			if err := json.Unmarshal(adapted.StdinData, &conf); err != nil {
@@ -127,7 +127,7 @@ func TestNativeSFReachesStockAsSystemWithoutSyntheticLifetime(t *testing.T) {
 				t.Fatalf("native request not translated: %s", adapted.StdinData)
 			}
 			return nil
-		}, t.TempDir())
+		})
 		if err != nil || !called {
 			t.Fatalf("error=%v called=%v", err, called)
 		}

@@ -46,4 +46,4 @@ done
 echo 'CONFIRMED: namespace destruction removed the kernel veth representor'
 vsctl port-to-br pf0sf35
 echo 'CONFIRMED: its OVS Port row still belongs to br-hbn'
-"$1" -test.v -test.timeout=60s -test.run 'TestRepro(DELAfterNamespaceLoss|NativeCrossBridgeReuse)$|TestSFNamespace|TestSFPortCrossBridgeReplacement'
+"$1" -test.v -test.timeout=60s -test.run 'TestRepro(DELAfterNamespaceLoss|NativeCrossBridgeReuse)$|TestSFPortCrossBridgeReplacement'

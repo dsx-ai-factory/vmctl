@@ -11,26 +11,12 @@ import (
 	"testing"
 )
 
-func TestRunUsesModeledMSTStateForFirmwareVPD(t *testing.T) {
-	t.Parallel()
-	var output bytes.Buffer
-	err := run(
-		[]string{"-d", "/dev/mst/mt41692_pciconf0", "q", "full"},
-		&output,
-		func(path string) ([]byte, error) {
-			if path != "/dev/mst/mt41692_pciconf0" {
-				t.Fatalf("read path = %q", path)
-			}
-			return []byte("02:00:00:01:00:02\n"), nil
-		},
-	)
-	if err != nil {
-		t.Fatalf("run() error = %v", err)
-	}
-	for _, want := range []string{"BlueField-3 DPU", "32.47.2682", "Base MAC: 020000010002 1"} {
-		if !strings.Contains(output.String(), want) {
-			t.Errorf("firmware report is missing %q:\n%s", want, output.String())
-		}
+func TestRunRejectsLegacyMSTWithoutReadingState(t *testing.T) {
+	if err := run([]string{"-d", "/dev/mst/mt41692_pciconf0", "q", "full"}, &bytes.Buffer{}, func(string) ([]byte, error) {
+		t.Fatal("legacy request read firmware state")
+		return nil, nil
+	}); err == nil {
+		t.Fatal("legacy MST query accepted")
 	}
 }
 
@@ -75,6 +61,9 @@ func TestNativeMSTQueryKeepsFactoryIdentityAcrossUplinkChanges(t *testing.T) {
 
 func TestNativeMSTQueryFailsWithoutFactoryIdentity(t *testing.T) {
 	err := run([]string{"-d", "/dev/mst/mt41686_pciconf0", "q", "full"}, &bytes.Buffer{}, func(string) ([]byte, error) { return nil, os.ErrNotExist })
+	if err == nil || err.Error() != "read DPU factory identity: file does not exist" {
+		t.Fatalf("missing identity diagnostic: %v", err)
+	}
 	if !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("missing factory identity: %v", err)
 	}

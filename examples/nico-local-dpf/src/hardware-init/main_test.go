@@ -5,178 +5,62 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
+	"strings"
 	"testing"
-
-	"golang.org/x/sys/unix"
-
-	"github.com/nvidia-dev/vmctl/examples/nico-local-dpf/src/internal/hardwarestate"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 )
 
-func TestValidatePersistedSFStateDoesNotClearInventory(t *testing.T) {
-	directory := t.TempDir()
-	want := []hardwarestate.SF{{
-		Key: "pci/0000:03:00.0/229383", Netdev: "sf7",
-		AuxDev: "mlx5_core.sf.7", Device: "0000:03:00.0", Number: 7,
-	}}
-	if err := hardwarestate.SaveSFs(directory, want); err != nil {
-		t.Fatalf("save SF state: %v", err)
-	}
-	if err := validatePersistedSFState(directory); err != nil {
-		t.Fatalf("validatePersistedSFState() error = %v", err)
-	}
-	got, err := hardwarestate.LoadSFs(directory)
-	if err != nil {
-		t.Fatalf("load SF state: %v", err)
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("SF state = %#v, want %#v", got, want)
-	}
-}
-
-func TestDetachModeledSysfsAllowsFirstStartAndCleansRestartMounts(t *testing.T) {
-	var targets []string
-	unmount := func(target string, flags int) error {
-		if flags != 0 {
-			t.Fatalf("unmount flags = %d, want 0", flags)
-		}
-		targets = append(targets, target)
-		if target == "/sys/bus/auxiliary/devices" {
-			return unix.EINVAL
-		}
-		return nil
-	}
-
-	if err := detachModeledSysfs("/sys/devices/example/net/p0", unmount); err != nil {
-		t.Fatalf("detachModeledSysfs() error = %v", err)
-	}
-	want := []string{
-		"/sys/devices/example/net/p0",
-		"/sys/bus/auxiliary/drivers",
-		"/sys/bus/auxiliary/devices",
-		"/sys/bus/pci/devices",
-	}
-	if !reflect.DeepEqual(targets, want) {
-		t.Fatalf("unmount targets = %#v, want %#v", targets, want)
-	}
-}
-
-func TestDetachModeledSysfsReturnsUnmountFailure(t *testing.T) {
-	want := errors.New("permission denied")
-	err := detachModeledSysfs("/sys/devices/example/net/p0", func(string, int) error {
-		return want
-	})
-	if !errors.Is(err, want) {
-		t.Fatalf("detachModeledSysfs() error = %v, want wrapped %v", err, want)
-	}
-}
-
-func TestNetdevAttributeUnavailableAllowsDownCarrier(t *testing.T) {
-	err := &os.PathError{Op: "read", Path: "/sys/class/net/p0/carrier", Err: unix.EINVAL}
-	if !netdevAttributeUnavailable("carrier", err) {
-		t.Fatal("down netdev carrier must be treated as an unavailable optional attribute")
-	}
-	if netdevAttributeUnavailable("address", err) {
-		t.Fatal("EINVAL for a required netdev attribute must remain an error")
-	}
-}
-
-func TestLinkPhysicalDevicePreservesKernelAssociation(t *testing.T) {
-	root := t.TempDir()
-	netdev, mirror, device := filepath.Join(root, "netdev"), filepath.Join(root, "mirror"), filepath.Join(root, "virtio3")
-	for _, path := range []string{netdev, mirror, device} {
-		if err := os.Mkdir(path, 0755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.Symlink(device, filepath.Join(netdev, "device")); err != nil {
-		t.Fatal(err)
-	}
-	if err := linkPhysicalDevice(netdev, mirror); err != nil {
-		t.Fatal(err)
-	}
-	got, err := filepath.EvalSymlinks(filepath.Join(mirror, "device"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got != device {
-		t.Fatalf("device = %q, want real kernel device %q", got, device)
-	}
-}
-
-func TestLinkPhysicalDevicePreservesMissingDeviceError(t *testing.T) {
-	err := linkPhysicalDevice(t.TempDir(), t.TempDir())
-	if !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("error = %v, want missing device", err)
-	}
-}
-
-func TestPrepareSFDriverReplacesMirrorWithoutWritingThroughToKernel(t *testing.T) {
-	root := t.TempDir()
-	original := filepath.Join(root, "original")
-	if err := os.Mkdir(original, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	control := filepath.Join(original, "bind")
-	if err := os.WriteFile(control, []byte("kernel control"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	driver := filepath.Join(root, "mlx5_core.sf")
-	if err := os.Symlink(original, driver); err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		if err := prepareSFDriver(driver); err != nil {
-			t.Fatal(err)
-		}
-		info, err := os.Lstat(driver)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !info.IsDir() {
-			t.Fatal("modeled SF driver is still a symlink; mounting the mirror makes it self-referential")
-		}
-		if err := os.WriteFile(filepath.Join(driver, "bind"), []byte("mlx5_core.sf.7"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		got, err := os.ReadFile(control)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if string(got) != "kernel control" {
-			t.Fatalf("real driver control was changed: %q", got)
-		}
-	}
-}
-
-func TestRestorePhysicalP0BringsRebootedUplinkUp(t *testing.T) {
-	up := false
-	err := restorePhysicalP0(func(name string, args ...string) error {
-		if name != "ip" || !reflect.DeepEqual(args, []string{"link", "set", "dev", "p0", "up"}) {
-			t.Fatalf("unexpected physical link operation: %s %v", name, args)
-		}
-		up = true
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !up {
-		t.Fatal("rebooted p0 remains down before its modeled sysfs hides it from networkd")
-	}
-}
-
-func TestRestorePhysicalP0PreservesFailure(t *testing.T) {
-	want := errors.New("permission denied")
-	err := restorePhysicalP0(func(string, ...string) error { return want })
-	if !errors.Is(err, want) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) {
-		t.Fatalf("restore error = %v, want classified and wrapped %v", err, want)
-	}
-	const message = "Cannot restore the physical DPU uplink\n  interface: p0\n  system error: permission denied"
-	if err.Error() != message {
-		t.Fatalf("restore error = %q, want %q", err.Error(), message)
+func TestNativeUplinksRequired(t *testing.T) {
+	for _, tc := range []struct{ name, first, second, want string }{
+		{"native", "mlx5_core", "mlx5_core", ""},
+		{"missing first", "", "mlx5_core", "p0"},
+		{"missing second", "mlx5_core", "", "p1"},
+		{"legacy virtio", "virtio_net", "mlx5_core", "actual driver: virtio_net"},
+		{"foreign second", "mlx5_core", "virtio_net", "actual driver: virtio_net"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			for i, driver := range []string{tc.first, tc.second} {
+				if driver == "" {
+					continue
+				}
+				name := []string{"p0", "p1"}[i]
+				device := filepath.Join(root, name, "device")
+				target := filepath.Join(root, "drivers", driver)
+				for _, path := range []string{device, target} {
+					if err := os.MkdirAll(path, 0755); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.Symlink(target, filepath.Join(device, "driver")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := run(root)
+			if tc.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error=%v, want %q", err, tc.want)
+			}
+			if strings.HasPrefix(tc.want, "actual driver:") {
+				name := "p0"
+				if tc.second == "virtio_net" {
+					name = "p1"
+				}
+				want := fmt.Sprintf("DPU uplink must use the native mlx5 driver\n  interface: %s\n  actual driver: virtio_net\n  system error: expected mlx5_core", name)
+				if err.Error() != want {
+					t.Fatalf("error=%q want %q", err.Error(), want)
+				}
+			}
+			if (tc.first == "" || tc.second == "") && !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("missing cause: %v", err)
+			}
+		})
 	}
 }

@@ -208,7 +208,7 @@ build {
       ip link set dev p0virt up
       ip link set dev p1virt up
       # systemd reads its EnvironmentFile, not this shell's local variables.
-      # Publish the SMBIOS serial before hardware-init models the PCI VPD.
+      # Publish the SMBIOS serial for services consuming DPU identity.
       append_environment DPU_SERIAL "$DPU_SERIAL"
       # Cloud-init may just have written hardware service drop-ins.
       systemctl daemon-reload

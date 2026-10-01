@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// ovs-cni adapts modeled SF lifetime, port types and uplink MTU headroom around
+// ovs-cni adapts native SF port types and uplink MTU headroom around
 // the unchanged CNI. Tenant-facing interfaces keep their requested MTU.
 // It does not allocate devices or program forwarding.
 package main
@@ -18,7 +18,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
-	"strings"
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 )
@@ -78,7 +77,7 @@ func translate(command, ifName string, input []byte, modeled deviceProbe) ([]byt
 		return input, nil
 	}
 	if request.InterfaceType == "system" {
-		return input, nil // Already adapted, but the SF still needs its lifetime pin.
+		return input, nil // Already adapted.
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(input, &fields); err != nil {
@@ -152,76 +151,6 @@ func run(command, ifName string, stdin io.Reader, stdout, stderr io.Writer, mode
 	return upstream(adapted, stdout, stderr)
 }
 
-// Recognition uses the exposed hardware filesystem, not another example's
-// private inventory. The bus must be the example's bind-mounted bus, the SF
-// must exist, and the representor must be a real kernel veth. Its function
-// endpoint may already be renamed/moved during CHECK. DEL bypasses discovery.
-func modeledDevice(sysfsRoot, modelRoot, deviceID string, linkKind func(string) (string, error)) (bool, error) {
-	const prefix = "mlx5_core.sf."
-	if !strings.HasPrefix(deviceID, prefix) {
-		return false, nil
-	}
-	number, err := strconv.ParseUint(strings.TrimPrefix(deviceID, prefix), 10, 32)
-	if err != nil || deviceID != prefix+strconv.FormatUint(number, 10) {
-		return false, nil // Unsupported IDs are still validated by upstream.
-	}
-	bus := filepath.Join(sysfsRoot, "bus", "auxiliary", "devices")
-	actualBus, err := os.Stat(bus)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, failure(diagnostic.CodeUnavailable, "Cannot inspect auxiliary bus", err)
-	}
-	exampleBus, err := os.Stat(filepath.Join(modelRoot, "auxiliary", "devices"))
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, failure(diagnostic.CodeUnavailable, "Cannot inspect modeled auxiliary bus", err)
-	}
-	if !os.SameFile(actualBus, exampleBus) {
-		return false, nil
-	}
-	sfNumber, err := os.ReadFile(filepath.Join(bus, deviceID, "sfnum")) // #nosec G304 -- deviceID is checked against a canonical numeric mlx5_core.sf identifier before joining the fixed attribute name.
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil // Do not invent missing devices; let upstream fail.
-	}
-	if err != nil {
-		return false, failure(diagnostic.CodeUnavailable, "Cannot inspect modeled SF", err)
-	}
-	if strings.TrimSpace(string(sfNumber)) != strconv.FormatUint(number, 10) {
-		return false, failure(diagnostic.CodeCorrupt, "Modeled SF number does not match device ID", nil)
-	}
-	kind, err := linkKind("pf0sf" + strconv.FormatUint(number, 10))
-	if err != nil {
-		return false, err
-	}
-	return kind == "veth", nil
-}
-
-func kernelLinkKind(name string) (string, error) {
-	command := exec.Command("/usr/sbin/ip", "-j", "-d", "link", "show", "dev", name) // #nosec G204 -- The interface name is generated from a parsed SF number and passed to the fixed ip command without a shell.
-	var stderr bytes.Buffer
-	command.Stderr = &stderr
-	output, err := command.Output()
-	if err != nil {
-		return "", failure(diagnostic.CodeUnavailable, "Cannot inspect SF representor", err)
-	}
-	var links []struct {
-		Info struct {
-			Kind string `json:"info_kind"`
-		} `json:"linkinfo"`
-	}
-	if err := json.Unmarshal(output, &links); err != nil {
-		return "", failure(diagnostic.CodeCorrupt, "Cannot decode SF representor link data", err)
-	}
-	if len(links) != 1 {
-		return "", failure(diagnostic.CodeCorrupt, "Expected exactly one SF representor", nil)
-	}
-	return links[0].Info.Kind, nil
-}
-
 func validateDelegate(path, digest, self string) error {
 	if !filepath.IsAbs(path) {
 		return failure(diagnostic.CodeInvalidInput, "CNI delegate must have an absolute path", nil)
@@ -272,7 +201,7 @@ func execute() error {
 	}
 	return run(os.Getenv("CNI_COMMAND"), os.Getenv("CNI_IFNAME"), os.Stdin, os.Stdout, os.Stderr,
 		func(id string) (bool, error) {
-			return modeledDevice("/sys", "/run/nico-local-hardware-sysfs", id, kernelLinkKind)
+			return nativeSFDevice("/sys", id)
 		}, func(input []byte, stdout, stderr io.Writer) error {
 			return invoke(path, os.Args[1:], input, stdout, stderr)
 		})

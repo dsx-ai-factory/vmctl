@@ -34,30 +34,6 @@ for mode in success existing create-failure wait-failure transfer-failure guest-
       (.metadata.annotations // {} | has("k8s.v1.cni.cncf.io/networks") | not)' "$CNI_TEST_RESERVATION" >/dev/null
   fi
 done
-export CNI_TEST_SLICE=$slice_dir CNI_TEST_PAYLOAD=$fixture/payload
-mkdir "$CNI_TEST_PAYLOAD"
-for binary in ovs ovs-upstream static hardware-init mlnx-sf install-doca-openvswitch.sh; do
-  cp /usr/bin/true "$CNI_TEST_PAYLOAD/$binary"
-done
-for mode in success validate-failure invalid-machines machine-collision network-collision up-failure transfer-failure guest-failure artifact-failure cleanup-failure; do
-  export CNI_TEST_MODE=$mode CNI_TEST_CALLS=$fixture/disposable-$mode.calls
-  result=0
-  bash "$test_dir/disposable-fixture.sh" > "$fixture/disposable-$mode.log" 2>&1 || result=$?
-  if [[ ($mode == success && $result != 0) || ($mode != success && $result == 0) ]]; then
-    cat "$fixture/disposable-$mode.log" >&2
-    echo "unexpected disposable exit $result for $mode" >&2
-    exit 1
-  fi
-  case $mode in
-    validate-failure|invalid-machines|machine-collision|network-collision)
-      if grep -q 'down --force' "$CNI_TEST_CALLS"; then echo 'cleanup without VM ownership' >&2; exit 1; fi
-      ;;
-    *) [[ $(grep -c 'down --force' "$CNI_TEST_CALLS") == 1 ]] ;;
-  esac
-  if [[ $mode == guest-failure ]]; then grep -q 'sudo tar -cf' "$CNI_TEST_CALLS"; fi
-done
-# The disposable guard needs both an owned work directory and this VM's
-# identity. A missing marker or copied marker from another VM must fail.
 source "$slice_dir/ownership.sh"
 printf '%s\n' '[{"addr_info":[]}]' > "$fixture/addresses.json"
 assert_unconfigured_endpoint "$fixture/addresses.json"
@@ -71,16 +47,5 @@ for address in \
   jq -n --argjson address "$address" '[{addr_info:[$address]}]' > "$fixture/addresses.json"
   if assert_unconfigured_endpoint "$fixture/addresses.json"; then echo 'configured endpoint falsely accepted' >&2; exit 1; fi
 done
-mkdir "$fixture/ownership"
-printf '%s\n' "$fixture/ownership" > "$fixture/marker"
-printf '%s\n' 'machine-one' > "$fixture/machine-id"
-cp "$fixture/machine-id" "$fixture/ownership/disposable-machine-id"
-assert_disposable_owner "$fixture/ownership" "$fixture/marker" "$fixture/machine-id"
-if assert_disposable_owner "$fixture/ownership" "$fixture/missing" "$fixture/machine-id"; then exit 1; fi
-printf '%s\n' 'wrong-work-directory' > "$fixture/marker"
-if assert_disposable_owner "$fixture/ownership" "$fixture/marker" "$fixture/machine-id"; then exit 1; fi
-printf '%s\n' "$fixture/ownership" > "$fixture/marker"
-printf '%s\n' 'machine-two' > "$fixture/machine-id"
-if assert_disposable_owner "$fixture/ownership" "$fixture/marker" "$fixture/machine-id"; then exit 1; fi
 (cd "$repo_root" && go test -buildvcs=false -race ./examples/nico-local-dpf/src/ovs-cni)
-echo 'CNI adapter, ownership, reservation and disposable-lifecycle regressions passed.'
+echo 'CNI adapter, ownership, reservation regressions passed.'

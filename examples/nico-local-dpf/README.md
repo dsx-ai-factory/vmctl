@@ -136,7 +136,7 @@ between the main deployment and focused tests:
 |---|---|
 | [HBN chart](src/hbn-chart/README.md) | Discovery mounts and native HBN initialization/probes |
 | [Hardware-consumer chart](src/dpu-hardware-chart/README.md) | Native SFC/device-plugin access to modeled sysfs and OVS sockets |
-| [OVS CNI image](cni-image/README.md) | Native and modeled SF software ports and uplink MTU headroom |
+| [OVS CNI image](cni-image/README.md) | Native SF software ports and uplink MTU headroom |
 | [OVSDB adapter](src/ovsdb-proxy/README.md) | Uplink, SF, and modeled VF software ports created by SFC |
 
 ## Images and configuration

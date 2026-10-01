@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 [Unit]
-Description=Present modeled BlueField hardware interfaces
+Description=Verify native BlueField uplinks
 DefaultDependencies=no
 Wants=systemd-udev-settle.service
 After=systemd-udev-settle.service
@@ -10,7 +10,6 @@ Before=cloud-init-local.service dpu-agent.service
 
 [Service]
 Type=oneshot
-EnvironmentFile=-/etc/vm/environment
 # mst start loads the MFT mst_pci/mst_pciconf kernel modules and creates the
 # real /dev/mst/<name> device node that mlxprivhost (called by dpu-agent)
 # and mlxconfig require.
