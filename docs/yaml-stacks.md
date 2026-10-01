@@ -416,7 +416,10 @@ selection, including comma-separated machine properties. Omit it (or use an
 empty string) to keep the existing architecture-specific default; existing
 stacks need no migration. Non-string values are rejected. Select a machine
 supported by the guest architecture and installed QEMU. Changing this field
-requires recreating the VM. Accelerator selection remains governed by
+uses the stack restart path: stop the guest, save the new machine type, and
+start it again while preserving its identity and disks. A running guest requires
+the usual restart confirmation (or `vm stack up --force`). An in-guest reboot
+alone does not apply the new QEMU machine settings. Accelerator selection remains governed by
 `accelerator`; do not specify a conflicting `accel` property.
 
 For an ARM64 host exposing EL2 for nested KVM:

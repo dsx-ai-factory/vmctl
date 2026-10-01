@@ -15,8 +15,9 @@ import (
 var ErrMachineResourcesChanged = errors.New("machine resources changed during operation")
 
 type StackMachineResources struct {
-	CPUs      int
-	MemoryMiB int
+	MachineType string
+	CPUs        int
+	MemoryMiB   int
 }
 
 // UpdateStackResources replaces the restart-mutable resources of a stopped
@@ -51,18 +52,19 @@ func (s MachineService) updateStackResources(ctx context.Context, target, stack 
 			Hint:   "retry 'vm stack up' so it can reconcile the complete resource change",
 		}
 	}
-	current := StackMachineResources{CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB}
+	current := StackMachineResources{MachineType: machine.MachineType, CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB}
 	if current == desired {
 		return machine, nil
 	}
 	if current != expected {
-		return domain.Machine{}, stackResourceChangeError(machine, stack, expected, "saved CPU or memory configuration changed")
+		return domain.Machine{}, stackResourceChangeError(machine, stack, expected, "saved machine type, CPU, or memory configuration changed")
 	}
 	return s.store.Update(ctx, machine.ID, func(latest *domain.Machine) error {
-		latestResources := StackMachineResources{CPUs: latest.CPUs, MemoryMiB: latest.MemoryMiB}
+		latestResources := StackMachineResources{MachineType: latest.MachineType, CPUs: latest.CPUs, MemoryMiB: latest.MemoryMiB}
 		if latest.Stack != stack || latest.State != domain.MachineStopped || latest.Runtime != nil || latestResources != expected {
 			return stackResourceChangeError(*latest, stack, expected, "saved machine state or resources changed")
 		}
+		latest.MachineType = desired.MachineType
 		latest.CPUs = desired.CPUs
 		latest.MemoryMiB = desired.MemoryMiB
 		return nil

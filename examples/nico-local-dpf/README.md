@@ -200,8 +200,9 @@ are in `vm.yaml`; `render-stack.py` selects the existing native x86 machine
 and firmware settings when run on x86. It preserves VMaaS sizing on both
 architectures. An x86 host must independently expose VMX/SVM to its guests.
 
-Existing ARM host VMs require recreation through the normal stack lifecycle
-to change machine type, CPU model, or firmware. Check guest KVM initialization
+Changing only `machine_type` uses a full stop/start through `vm stack up`,
+preserving the host identity and disk. CPU model and firmware changes still
+require recreation through the normal stack lifecycle. Check guest KVM initialization
 and `/dev/kvm` before deploying VMaaS workloads. The setting does not install
 KubeVirt or provision tenant instances. Image build CPU and memory defaults
 remain independent of these runtime allocations.

@@ -35,7 +35,7 @@ func TestVMConfigFieldsDeclareStackDiffEffect(t *testing.T) {
 		"MemoryMiB":   stackDiffRestart,
 		"NICs":        stackDiffReconcile,
 		"Firmware":    stackDiffRecreate,
-		"MachineType": stackDiffRecreate,
+		"MachineType": stackDiffRestart,
 		"Volumes":     stackDiffRecreate,
 		"WaitReady":   stackDiffNone,
 	} {
@@ -68,7 +68,7 @@ func TestMachineSpecStackDiffEffectsComeFromVMConfigTags(t *testing.T) {
 		machinespec.FieldMemory:      stackDiffRestart,
 		machinespec.FieldNICs:        stackDiffReconcile,
 		machinespec.FieldFirmware:    stackDiffRecreate,
-		machinespec.FieldMachineType: stackDiffRecreate,
+		machinespec.FieldMachineType: stackDiffRestart,
 		machinespec.FieldIdentity:    stackDiffRecreate,
 	} {
 		if got := stackDiffEffectForMachineField(field); got != want {
