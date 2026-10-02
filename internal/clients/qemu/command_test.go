@@ -325,3 +325,27 @@ func TestCommandHugeTLBBacking(t *testing.T) {
 		t.Fatalf("error=%v, want %q", err, want)
 	}
 }
+
+// Keep root disks compatible with hosts where io_uring is unavailable.
+func TestCommandRootDiskUsesDefaultAIO(t *testing.T) {
+	for _, arch := range []string{"amd64", "arm64"} {
+		t.Run(arch, func(t *testing.T) {
+			_, args, err := commandForHost(StartRequest{Name: "node", Architecture: arch, CPUs: 2, MemoryMiB: 1024, DiskPath: "/root.qcow2"}, Runtime{}, arch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for i := 0; i+1 < len(args); i++ {
+				if args[i] == "-drive" && strings.HasPrefix(args[i+1], "file=/root.qcow2,") {
+					found = true
+					if strings.Contains(args[i+1], ",aio=") || !strings.Contains(args[i+1], ",cache=none") {
+						t.Fatalf("root disk must retain direct I/O without forcing an AIO backend: %s", args[i+1])
+					}
+				}
+			}
+			if !found {
+				t.Fatal("root disk was not configured")
+			}
+		})
+	}
+}
