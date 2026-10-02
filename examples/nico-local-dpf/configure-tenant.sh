@@ -10,6 +10,8 @@ repo_root=$(cd -- "$example_dir/../.." && pwd)
 
 # Install the return path before instance allocation can trigger PXE.
 python3 "$example_dir/configure-service-uplink.py"
+python3 "$example_dir/configure-service-bgp.py"
+python3 "$example_dir/verify-service-bgp.py"
 
 "$example_dir/get-token.sh" |
   NICO_REST_TOKEN_FILE=- \

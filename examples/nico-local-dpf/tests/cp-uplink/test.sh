@@ -6,3 +6,5 @@ test_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 python3 "$test_dir/test.py"
 
 python3 "$test_dir/test-routing.py"
+
+python3 "$test_dir/test-bgp.py"

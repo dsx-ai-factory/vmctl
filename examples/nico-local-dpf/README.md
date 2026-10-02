@@ -195,8 +195,38 @@ Keep these settings consistent across preparation and allocation. Changing an
 installed routing drop-in fails with a migration hint, preserving retained routes.
 The drop-ins survive reboot and regeneration of the CP base network file.
 
-ToR service advertisements and tenant EVPN return-route import still need a
-tenant-aware routing configuration. The image does not bake in the handoff's single-tenant VNI, route targets, or prefixes.
+After transit setup, `prepare.sh` and `configure-tenant.sh` configure and verify
+MetalLB BGP peering: the control-plane speaker uses ASN 64512 and the ToR uses
+ASN 65000. `configure-service-bgp.py` reads the two live MetalLB pools and selects
+the single control-plane node. The fabric image installs the FRR configuration
+helper; rebuilding the generic ToR parent is unnecessary. The resulting managed
+block persists in `/etc/frr/frr.conf`, survives fabric boot configuration, and
+applies the additional FRR configuration without restarting DPU sessions.
+Changing its peer or pool filter requires a planned migration; rerunning identical configuration is safe.
+
+MetalLB retains L2 advertisements and additionally advertises individual service
+`/32` routes over the transit. The ToR accepts only host routes within
+`vip-pool-internal` and `vip-pool-external`, and exports no routes to MetalLB.
+The ToR does not join Kubernetes. These are service VIP routes, not pod CIDRs.
+Check the session and installed routes with:
+
+```sh
+python3 examples/nico-local-dpf/verify-service-bgp.py
+```
+
+For an isolated MicroK8s/MetalLB and actual fabric-image acceptance run:
+
+```sh
+vm image build -t nico-local-dpf/fabric:latest examples/nico-local-dpf/fabric
+python3 examples/nico-local-dpf/tests/service-bgp/run.py
+```
+
+This requires the native `library/nico-deps` image and downloads the MetalLB
+addon and a small HTTP workload. It removes its test stack on success or failure.
+Local configuration regressions run with `bash examples/nico-local-dpf/tests/cp-uplink/test.sh`.
+
+Tenant EVPN return-route import still needs tenant-aware routing configuration.
+The image does not bake in a single-tenant VNI, route targets, or prefixes.
 Tenant DNS/PXE access and LL registration are not established by link readiness.
 
 Rebuild the fabric image before deploying this topology. Existing VMs are not

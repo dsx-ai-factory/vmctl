@@ -100,12 +100,17 @@ build {
     source      = "05-nico-cp-uplink.network"
     destination = "/tmp/05-nico-cp-uplink.network"
   }
+  provisioner "file" {
+    source      = "service-bgp.py"
+    destination = "/tmp/nico-service-bgp.py"
+  }
   # The builder has only its SSH NIC. Validate FRR here; required topology
   # discovery runs at deployed boot before the readiness marker is created.
   provisioner "shell" {
     inline = [
       "sudo cloud-init status --wait",
       "sudo dpkg-query -W frr",
+      "sudo install -m 0755 /tmp/nico-service-bgp.py /usr/local/libexec/nico-local-service-bgp",
       "sudo install -m 0755 /tmp/nico-fabric-first-boot /usr/local/libexec/nico-local-fabric",
       "sudo install -m 0644 /tmp/nico-fabric-peers.awk /usr/local/libexec/nico-local-fabric-peers.awk",
       "sudo install -m 0644 /tmp/nico-local-fabric.service /etc/systemd/system/nico-local-fabric.service",
