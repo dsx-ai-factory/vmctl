@@ -25,6 +25,7 @@ type eventQueue struct {
 }
 
 func (m *Model) resetResources() {
+	m.preboot = prebootState{}
 	m.givenPages = nil
 	m.counters = ethernetCounters{}
 	m.vportCounterBase = ethernetCounters{}

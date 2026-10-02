@@ -224,6 +224,9 @@ func setupClient(s *native.Setup, withControl bool) error {
 			}
 		}
 		gateway := management.NewGateway(router.Management())
+		if s.Port() == "host" {
+			gateway.PrebootRead, gateway.PrebootWrite = m.ReadPreboot, m.WritePreboot
+		}
 		if tl := traceLogger(s); tl != nil {
 			gateway.Trace = func(b []byte) { tl.Printf("mlx5 management request=%x", b[:min(len(b), 320)]) }
 		}

@@ -147,6 +147,10 @@ func (m *Model) HandleEvents() error {
 		}
 		result = errors.Join(result, owner.applyHostPolicy(m, m.function))
 	}
+	if m.preboot.active {
+		m.cancelPacketWork()
+		return errors.Join(result, m.handlePreboot())
+	}
 	if m.embedded && m.hostFunctions != nil && m.hostFunctions.gate && m.fdbRoot != 0 {
 		for function, link := range m.hostFunctions.links {
 			if link != nil && uint16(function) <= m.hostFunctions.count && m.hostFunctions.ports[function].enabled {

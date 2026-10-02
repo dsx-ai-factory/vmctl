@@ -148,6 +148,15 @@ func nativeDeviceArguments(request StartRequest, runtime Runtime, isa, machine s
 		if d.Interface.PCIVPDBytes != 0 {
 			frontend += fmt.Sprintf(",pci-vpd-bytes=%d", d.Interface.PCIVPDBytes)
 		}
+		if d.Interface.PCIROMBytes != 0 {
+			frontend += fmt.Sprintf(",pci-rom-bytes=%d", d.Interface.PCIROMBytes)
+		}
+		if request.BootOnceNetwork {
+			bootDevice, selected := oneShotNetworkBootDevice(request, isa)
+			if selected && bootDevice == nativeDeviceID(i) {
+				frontend += ",bootindex=1"
+			}
+		}
 		if d.Interface.DeferredReady {
 			frontend += ",deferred-ready=on"
 		}
@@ -181,6 +190,22 @@ func nativeDeviceArguments(request StartRequest, runtime Runtime, isa, machine s
 		args = append(args, "-device", frontend)
 	}
 	return args, nil
+}
+
+func nativeDeviceID(index int) string {
+	if index == 0 {
+		return "vm-native-device"
+	}
+	return "vm-native-device-" + strconv.Itoa(index)
+}
+
+func hasDeferredNativeDevices(request StartRequest) bool {
+	for _, d := range request.Devices {
+		if d.Interface.DeferredReady {
+			return true
+		}
+	}
+	return false
 }
 
 // Native root ports are emitted before QEMU auto-places disks. The window is

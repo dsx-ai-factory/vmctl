@@ -214,7 +214,7 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		nicModel = "virtio-net-pci"
 	}
 	nextFD := 3
-	indexedNetworkBootAssigned := false
+	indexedNetworkBootAssigned := indexedNetworkBoot && strings.HasPrefix(networkBootDeviceID, "vm-native-device")
 	for index, nic := range request.NICs {
 		if nic.Tap == "" {
 			continue
@@ -266,7 +266,7 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 	if request.ObserveLifecycle {
 		args = append(args, "-qmp", "unix:"+LifecycleSocket(qemuRuntime.QMPPath)+",server=on,wait=off")
 	}
-	if request.ObserveLifecycle || request.BootOnceVolumeID != "" || indexedNetworkBoot && request.DiskPath != "" && indexedNetworkBootAssigned {
+	if request.ObserveLifecycle || hasDeferredNativeDevices(request) || request.BootOnceVolumeID != "" || indexedNetworkBoot && request.DiskPath != "" && indexedNetworkBootAssigned {
 		// QEMU snapshots the indexed device list into fw_cfg during its
 		// initial reset. Keep the CPUs paused until Start removes the selected
 		// device's runtime index; the snapshot selects it now, while the next
@@ -321,6 +321,11 @@ func oneShotNetworkBootDevice(request StartRequest, hostArchitecture string) (st
 	}
 	if request.AllowEgress {
 		return oneShotNetworkBootDeviceID, true
+	}
+	for i, d := range request.Devices {
+		if d.Interface.PCI.ClassID == 0x0200 && d.Interface.PCIROMBytes != 0 {
+			return nativeDeviceID(i), true
+		}
 	}
 	return "", false
 }

@@ -73,7 +73,12 @@ type PCIInterface struct {
 	SRIOV          *SRIOV      `json:"sriov,omitempty"`
 	PCIVendorBytes uint32      `json:"pci_vendor_bytes,omitempty"`
 	PCIVPDBytes    uint32      `json:"pci_vpd_bytes,omitempty"`
+	PCIROMBytes    uint32      `json:"pci_rom_bytes,omitempty"`
 }
+
+// PCIROMModel exposes immutable PCI expansion ROM bytes. The frontend owns
+// the ROM BAR and its enable/address registers, independently of ordinary BARs.
+type PCIROMModel interface{ ReadPCIROM(uint64, uint32) uint64 }
 
 // Model runs on QEMU's main thread. Read and Write describe little-endian
 // accesses within the selected BAR. IRQ is a level, sampled on that same thread.

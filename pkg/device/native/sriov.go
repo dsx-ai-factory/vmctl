@@ -52,6 +52,7 @@ func (m *attachedModel) OpenVFEvents(index uint16, dma device.Memory, notifier d
 	expected.DeferredReady = false
 	expected.PCIVendorBytes = 0
 	expected.PCIVPDBytes = 0
+	expected.PCIROMBytes = 0
 	actual := vf.description()
 	if !reflect.DeepEqual(actual, expected) {
 		return nil, errors.Join(vfGeometryError(m.Port(), index, expected, actual), vf.Close())
@@ -105,6 +106,7 @@ func vfGeometryError(port string, index uint16, expected, actual device.PCIInter
 	difference("nested SR-IOV", state(expected.SRIOV != nil), state(actual.SRIOV != nil))
 	difference("PCI vendor capability size", fmt.Sprintf("%d bytes", expected.PCIVendorBytes), fmt.Sprintf("%d bytes", actual.PCIVendorBytes))
 	difference("PCI VPD size", fmt.Sprintf("%d bytes", expected.PCIVPDBytes), fmt.Sprintf("%d bytes", actual.PCIVPDBytes))
+	difference("PCI option ROM size", fmt.Sprintf("%d bytes", expected.PCIROMBytes), fmt.Sprintf("%d bytes", actual.PCIROMBytes))
 	return &diagnostic.Error{
 		Code: diagnostic.CodeInvalidInput, Summary: "device virtual function does not match its declared hardware geometry",
 		Fields: fields, Hint: "update the VF setup to use the expected value",
