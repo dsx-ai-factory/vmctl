@@ -68,4 +68,6 @@ $(cat /var/lib/vm/nico-last-cert-refresh/build-addresses)
 EOF
 '
 
+VM_BIN="$VM_BIN" python3 "$example_dir/verify-service-bgp.py"
+
 echo "NICo pods recovered after restart without rotating again or leaking host addresses"
