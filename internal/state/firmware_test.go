@@ -55,7 +55,7 @@ func TestFirmwareMigrationPreservesExistingPath(t *testing.T) {
 	if m.Firmware != "/firmware/OVMF.fd" || m.FirmwareImage != "" || m.FirmwareDigest != "" {
 		t.Fatalf("migration changed firmware: %+v", m)
 	}
-	if backups := migrationBackups(t, dir, 45, 46); len(backups) != 1 {
+	if backups := migrationBackups(t, dir, 45, latestSchemaVersion); len(backups) != 1 {
 		t.Fatalf("backups=%v", backups)
 	}
 }

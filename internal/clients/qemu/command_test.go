@@ -303,3 +303,25 @@ func TestCommandReservesConfiguredQ35NICSlots(t *testing.T) {
 		t.Fatalf("QEMU args reserved more than three NIC slots: %s", joined)
 	}
 }
+
+func TestCommandHugeTLBBacking(t *testing.T) {
+	for _, arch := range []string{"amd64", "arm64"} {
+		for _, enabled := range []bool{false, true} {
+			_, args, err := commandForHost(StartRequest{Name: "node", Architecture: arch, CPUs: 2, MemoryMiB: 327680, HugetlbBacked: enabled}, Runtime{}, arch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			joined := strings.Join(args, " ")
+			for _, setting := range []string{"memory-backend=vm-ram", "-object memory-backend-memfd,id=vm-ram,size=327680M,hugetlb=on,prealloc=on"} {
+				if strings.Contains(joined, setting) != enabled {
+					t.Fatalf("arch=%s enabled=%t: %s", arch, enabled, joined)
+				}
+			}
+		}
+	}
+	_, _, err := commandForHost(StartRequest{Architecture: "arm64", MachineType: "virt,memory-backend=custom", HugetlbBacked: true}, Runtime{}, "arm64")
+	want := "HugeTLB backing conflicts with the machine memory backend\n  hint: remove memory-backend from machine_type when hugetlb_backed is true"
+	if err == nil || err.Error() != want {
+		t.Fatalf("error=%v, want %q", err, want)
+	}
+}

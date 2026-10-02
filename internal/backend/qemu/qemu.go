@@ -255,7 +255,7 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 	request := toolqemu.StartRequest{
 		ID: machine.ID, Name: machine.Name, Architecture: machine.Arch, MachineType: machine.MachineType,
 		CPUModel: machine.CPUModel, SMBIOSManufacturer: machine.SMBIOSManufacturer, SMBIOSProduct: machine.SMBIOSProduct, SMBIOSSerial: machine.SMBIOSSerial, NICModel: machine.NICModel, Firmware: machine.Firmware,
-		CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, MaxNICSlots: machine.MaxNICSlots, DiskPath: diskPath, ConfigDrivePath: machine.ConfigDrivePath,
+		CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, HugetlbBacked: machine.HugetlbBacked, MaxNICSlots: machine.MaxNICSlots, DiskPath: diskPath, ConfigDrivePath: machine.ConfigDrivePath,
 		// Lifecycle selects the request for this launch, including a reserved
 		// restart. The image default was already seeded at machine creation.
 		BootOnceNetwork: machine.PendingBootOnceNetwork, VsockCID: machine.VsockCID,

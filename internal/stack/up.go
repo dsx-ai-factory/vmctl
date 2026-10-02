@@ -190,6 +190,7 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 		expected := resolved.Spec
 		expected.NICs = append([]domain.MachineNIC(nil), target.existing.NICs...)
 		expected.CPUs = target.existing.CPUs
+		expected.HugetlbBacked = target.existing.HugetlbBacked
 		expected.MemoryMiB = target.existing.MemoryMiB
 		expected.MachineType = target.existing.MachineType
 		if _, different := machinespec.FirstMachineDifference(expected, current); different {
@@ -479,15 +480,15 @@ type stackMachineResourcePlan struct {
 
 func planStackMachineResources(spec machinespec.ResolvedMachineSpec, machine domain.Machine) (stackMachineResourcePlan, error) {
 	plan := stackMachineResourcePlan{
-		expected: MachineResources{MachineType: machine.MachineType, CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB},
-		desired:  MachineResources{MachineType: spec.MachineType, CPUs: spec.CPUs, MemoryMiB: spec.MemoryMiB},
+		expected: MachineResources{MachineType: machine.MachineType, CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, HugetlbBacked: machine.HugetlbBacked},
+		desired:  MachineResources{MachineType: spec.MachineType, CPUs: spec.CPUs, MemoryMiB: spec.MemoryMiB, HugetlbBacked: spec.HugetlbBacked},
 	}
 	withoutNICChange := spec
 	withoutNICChange.NICs = append([]domain.MachineNIC(nil), machine.NICs...)
 	for _, field := range machinespec.MachineDifferences(withoutNICChange, machine) {
 		switch stackDiffEffectForMachineField(field) {
 		case stackDiffRestart:
-			if field != machinespec.FieldCPUs && field != machinespec.FieldMemory && field != machinespec.FieldMachineType {
+			if field != machinespec.FieldHugetlbBacked && field != machinespec.FieldCPUs && field != machinespec.FieldMemory && field != machinespec.FieldMachineType {
 				return stackMachineResourcePlan{}, invalidStackOperation(fmt.Sprintf("restart-mutable field %q has no stack reconciler", field))
 			}
 		case stackDiffRecreate:

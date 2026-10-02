@@ -102,6 +102,17 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 			cpuModel = "qemu64"
 		}
 	}
+	if request.HugetlbBacked {
+		for _, property := range strings.Split(machineType, ",")[1:] {
+			if strings.HasPrefix(property, "memory-backend=") {
+				return "", nil, &diagnostic.Error{
+					Code: diagnostic.CodeInvalidInput, Summary: "HugeTLB backing conflicts with the machine memory backend",
+					Hint: "remove memory-backend from machine_type when hugetlb_backed is true",
+				}
+			}
+		}
+		machineType += ",memory-backend=vm-ram"
+	}
 	args := []string{
 		"-name", request.Name,
 		"-machine", machineType,
@@ -118,6 +129,11 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		// Native PCI devices do not count as QEMU network configuration.
 		// Suppress its implicit NIC and user networking for zero-NIC guests.
 		args = append(args, "-nic", "none")
+	}
+	if request.HugetlbBacked {
+		// Use the host's default HugeTLB page size and allocate the entire
+		// guest RAM before boot. Never fall back to ordinary pages.
+		args = append(args, "-object", fmt.Sprintf("memory-backend-memfd,id=vm-ram,size=%dM,hugetlb=on,prealloc=on", request.MemoryMiB))
 	}
 	nativeArgs, err := nativeDeviceArguments(request, qemuRuntime, guestISA, machineType)
 	if err != nil {
@@ -155,10 +171,10 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 			}
 			args = append(args,
 				"-object", "iothread,id=vm-root-io",
-				"-drive", "file="+request.DiskPath+",if=none,id=vm-root-disk,format=qcow2,cache=none",
+				"-drive", "file="+request.DiskPath+",if=none,id=vm-root-disk,format=qcow2,cache=none,aio=io_uring",
 				"-device", "virtio-blk-pci,id=vm-root-device,drive=vm-root-disk,bootindex="+strconv.Itoa(bootIndex)+",iothread=vm-root-io")
 		} else {
-			args = append(args, "-drive", "file="+request.DiskPath+",if=virtio,format=qcow2,cache=none")
+			args = append(args, "-drive", "file="+request.DiskPath+",if=virtio,format=qcow2,cache=none,aio=io_uring")
 		}
 	}
 	if request.ConfigDrivePath != "" {
