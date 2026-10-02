@@ -251,6 +251,7 @@ build_images() (
 build_images
 
 "$VM_BIN" stack up -f "$stack_file"
+VM_BIN="$VM_BIN" python3 "$example_dir/configure-service-uplink.py"
 VM_BIN="$VM_BIN" "$example_dir/start-power-controller.sh"
 
 # The control-plane first-boot service starts REST only after Keycloak is ready,

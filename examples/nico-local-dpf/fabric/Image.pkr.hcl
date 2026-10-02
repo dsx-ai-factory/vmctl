@@ -96,6 +96,12 @@ build {
     source      = "05-nico-fabric.network"
     destination = "/tmp/05-nico-fabric.network"
   }
+  provisioner "file" {
+    source      = "05-nico-cp-uplink.network"
+    destination = "/tmp/05-nico-cp-uplink.network"
+  }
+  # The builder has only its SSH NIC. Validate FRR here; required topology
+  # discovery runs at deployed boot before the readiness marker is created.
   provisioner "shell" {
     inline = [
       "sudo cloud-init status --wait",
@@ -106,6 +112,7 @@ build {
       "sudo install -o frr -g frr -m 0640 /tmp/nico-fabric-frr.conf /etc/frr/frr.conf",
       "sudo vtysh -C -f /etc/frr/frr.conf",
       "sudo install -m 0644 /tmp/05-nico-fabric.network /etc/systemd/network/05-nico-fabric.network",
+      "sudo install -m 0644 /tmp/05-nico-cp-uplink.network /etc/systemd/network/05-nico-cp-uplink.network",
       "sudo systemctl enable frr.service nico-local-fabric.service",
       "sudo cloud-init clean --logs",
       "sudo rm -f /var/lib/dbus/machine-id",

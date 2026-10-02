@@ -8,6 +8,9 @@ example_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 . "$example_dir/topology.sh"
 repo_root=$(cd -- "$example_dir/../.." && pwd)
 
+# Install the return path before instance allocation can trigger PXE.
+python3 "$example_dir/configure-service-uplink.py"
+
 "$example_dir/get-token.sh" |
   NICO_REST_TOKEN_FILE=- \
   NICO_LOCAL_REST_API=${NICO_LOCAL_REST_API:-http://127.0.0.1:18388/v2/org/ncx/nico} \
