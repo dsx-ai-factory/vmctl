@@ -59,7 +59,7 @@ initialized state is an error. Configuration changes are durable before success
 is acknowledged and carry a generation to reject stale concurrent writes.
 Official MFT tools use the native PCI management path to that same authority.
 
-The host PF supports up to 16 VFs. The DPU client exposes native remote host
+The host PF supports up to 32 VFs. The DPU client exposes native remote host
 representors and up to 63 Ethernet SFs through the stock mlx5 driver. Host
 packets travel directly to the DPU client's firmware switch and representor
 queues. Software OVS owns forwarding policy. Native Linux-bridge attachment requires

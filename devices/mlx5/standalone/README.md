@@ -116,10 +116,10 @@ gateway, and runs the same PF/VF packet workflows before teardown.
 
 The extended MFT workflow additionally checks saved versus effective state,
 one-VF and SR-IOV-disabled PCI enumeration after host restart. It then configures
-16 VFs through official `mlxconfig`, checks stock-driver binding on all 16,
-and tests bidirectional traffic and isolation on VF0 and VF15. A subsequent
+32 VFs through official `mlxconfig`, checks stock-driver binding on all 32,
+and tests bidirectional traffic and isolation on VF0 and VF31. A subsequent
 host reset restores the default capacity and removes the extra DPU TAPs.
-This stage prints `MLX5_SIXTEEN_VF_CAPACITY_FORWARDING_PASSED`. DPU OS
+This stage prints `MLX5_THIRTY_TWO_VF_CAPACITY_FORWARDING_PASSED`. DPU OS
 replacement is currently blocked: `vm rm` refuses a stack-owned
 VM, while stack teardown removes the logical device too. The replacement
 acceptance runs only with `MLX5_TEST_DPU_REPLACEMENT=1` and currently fails at

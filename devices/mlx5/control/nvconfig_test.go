@@ -86,7 +86,7 @@ func TestNVConfigInvalidWritesDoNotChangeState(t *testing.T) {
 		{"read only capability", NVGlobalPCICap, false, make([]byte, 20), NVWriteDenied},
 		{"unknown TLV", 0xffff, false, make([]byte, 4), 4},
 		{"CPU reserved field", NVInternalCPU, false, []byte{0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 7},
-		{"excess VF count", NVGlobalPCI, false, []byte{0, 0, 0, 0, 0x80, 0, 0, 17, 0, 0, 0, 0}, 7},
+		{"excess VF count", NVGlobalPCI, false, []byte{0, 0, 0, 0, 0x80, 0, 0, 33, 0, 0, 0, 0}, 7},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, status, err := store.NVConfig(t.Context(), DPU, tc.kind, true, tc.factory, tc.data); err != nil || status != tc.status {
