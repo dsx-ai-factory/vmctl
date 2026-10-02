@@ -154,10 +154,11 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 				bootIndex = 2
 			}
 			args = append(args,
-				"-drive", "file="+request.DiskPath+",if=none,id=vm-root-disk,format=qcow2",
-				"-device", "virtio-blk-pci,id=vm-root-device,drive=vm-root-disk,bootindex="+strconv.Itoa(bootIndex))
+				"-object", "iothread,id=vm-root-io",
+				"-drive", "file="+request.DiskPath+",if=none,id=vm-root-disk,format=qcow2,cache=none",
+				"-device", "virtio-blk-pci,id=vm-root-device,drive=vm-root-disk,bootindex="+strconv.Itoa(bootIndex)+",iothread=vm-root-io")
 		} else {
-			args = append(args, "-drive", "file="+request.DiskPath+",if=virtio,format=qcow2")
+			args = append(args, "-drive", "file="+request.DiskPath+",if=virtio,format=qcow2,cache=none")
 		}
 	}
 	if request.ConfigDrivePath != "" {

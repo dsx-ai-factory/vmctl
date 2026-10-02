@@ -58,6 +58,36 @@ func TestCommandAttachesRawVolumesWithStableIdentityAndAccessMode(t *testing.T) 
 	}
 }
 
+func TestCommandRootDiskUsesDedicatedIOThread(t *testing.T) {
+	for _, arch := range []string{"amd64", "arm64"} {
+		for _, disk := range []string{"", "/state/machines/node/disk.qcow2"} {
+			t.Run(arch+disk, func(t *testing.T) {
+				request := StartRequest{Name: "node", Architecture: arch, CPUs: 2, MemoryMiB: 1024, DiskPath: disk}
+				_, args, err := commandForHost(request, Runtime{}, arch)
+				if err != nil {
+					t.Fatal(err)
+				}
+				objects, attached := 0, 0
+				for i := 0; i+1 < len(args); i++ {
+					if args[i] == "-object" && args[i+1] == "iothread,id=vm-root-io" {
+						objects++
+					}
+					if args[i] == "-device" && strings.HasPrefix(args[i+1], "virtio-blk-pci,id=vm-root-device,") && strings.Contains(args[i+1], ",iothread=vm-root-io") {
+						attached++
+					}
+				}
+				want := 0
+				if disk != "" {
+					want = 1
+				}
+				if objects != want || attached != want {
+					t.Fatalf("root IOThread objects = %d, attached devices = %d; want %d each: %v", objects, attached, want, args)
+				}
+			})
+		}
+	}
+}
+
 func TestCommandSelectsAccelerationForHostAndGuestArchitectures(t *testing.T) {
 	tests := []struct {
 		name             string
