@@ -58,7 +58,7 @@ func (c Config) Validate() error {
 		if network.Link == nil {
 			continue
 		}
-		if version != FormatVersionV3 && version != FormatVersionV4 && version != FormatVersionV5 {
+		if version != FormatVersionV3 && version != FormatVersionV4 && version != FormatVersionV5 && version != FormatVersionV6 {
 			return fmt.Errorf("network %q link requires stack format 0.3", name)
 		}
 		if network.External {
@@ -73,7 +73,7 @@ func (c Config) Validate() error {
 		}
 		linkOwners[iface] = name
 	}
-	if len(c.Volumes) != 0 && version != FormatVersionV4 && version != FormatVersionV5 {
+	if len(c.Volumes) != 0 && version != FormatVersionV4 && version != FormatVersionV5 && version != FormatVersionV6 {
 		return fmt.Errorf("top-level volumes require stack format 0.4")
 	}
 	for _, name := range SortedKeys(c.Volumes) {
@@ -93,7 +93,7 @@ func (c Config) Validate() error {
 	for _, name := range SortedKeys(c.VMs) {
 		vm := c.VMs[name]
 		if vm.FirmwareImage != nil {
-			if version != FormatVersionV5 {
+			if version != FormatVersionV5 && version != FormatVersionV6 {
 				return fmt.Errorf("VM %q firmware image requires stack format 0.5", name)
 			}
 			if vm.Firmware != "" || strings.TrimSpace(vm.FirmwareImage.Image) == "" {
@@ -136,7 +136,7 @@ func (c Config) Validate() error {
 		if vm.SMBIOS != nil && vm.SMBIOS.Manufacturer == "" && vm.SMBIOS.Product == "" && vm.SMBIOS.Serial == "" {
 			return fmt.Errorf("VM %q smbios must set at least one of manufacturer, product, or serial", name)
 		}
-		if len(vm.Volumes) != 0 && version != FormatVersionV4 && version != FormatVersionV5 {
+		if len(vm.Volumes) != 0 && version != FormatVersionV4 && version != FormatVersionV5 && version != FormatVersionV6 {
 			return fmt.Errorf("VM %q volumes require stack format 0.4", name)
 		}
 		for _, attachment := range vm.Volumes {

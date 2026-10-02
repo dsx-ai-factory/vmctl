@@ -28,6 +28,7 @@ const (
 	FormatVersionV3 = "0.3"
 	FormatVersionV4 = "0.4"
 	FormatVersionV5 = "0.5"
+	FormatVersionV6 = "0.6"
 )
 
 type ImageConfig struct {

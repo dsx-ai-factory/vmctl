@@ -114,6 +114,11 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		"-qmp", "unix:" + qemuRuntime.QMPPath + ",server=on,wait=off",
 		"-D", qemuRuntime.LogPath,
 	}
+	if len(request.NICs) == 0 && !request.AllowEgress {
+		// Native PCI devices do not count as QEMU network configuration.
+		// Suppress its implicit NIC and user networking for zero-NIC guests.
+		args = append(args, "-nic", "none")
+	}
 	nativeArgs, err := nativeDeviceArguments(request, qemuRuntime, guestISA, machineType)
 	if err != nil {
 		return "", nil, err

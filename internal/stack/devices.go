@@ -30,7 +30,7 @@ type VMDeviceConfig struct {
 }
 
 func (c Config) validateDevices() error {
-	if len(c.Devices) != 0 && c.Version != FormatVersionV5 {
+	if len(c.Devices) != 0 && c.Version != FormatVersionV5 && c.Version != FormatVersionV6 {
 		return fmt.Errorf("devices require stack format 0.5")
 	}
 	for _, name := range SortedKeys(c.Devices) {
@@ -57,7 +57,7 @@ func (c Config) validateDevices() error {
 	owners := make(map[string]string)
 	for _, name := range SortedKeys(c.VMs) {
 		vm := c.VMs[name]
-		if len(vm.Devices) != 0 && c.Version != FormatVersionV5 {
+		if len(vm.Devices) != 0 && c.Version != FormatVersionV5 && c.Version != FormatVersionV6 {
 			return fmt.Errorf("VM %q devices require stack format 0.5", name)
 		}
 		var addresses []string
@@ -100,7 +100,7 @@ func (c Config) validateDevices() error {
 // Reject even empty declarations in old formats: merely recognizing the new
 // field would otherwise change their formerly strict schemas.
 func validateDeviceFieldVersions(document *yaml.Node, version string) error {
-	if version == FormatVersionV5 || document.Kind != yaml.DocumentNode || len(document.Content) == 0 {
+	if version == FormatVersionV5 || version == FormatVersionV6 || document.Kind != yaml.DocumentNode || len(document.Content) == 0 {
 		return nil
 	}
 	root := document.Content[0]

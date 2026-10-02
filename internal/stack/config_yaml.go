@@ -115,7 +115,20 @@ func (vm VMConfig) MarshalYAML() (any, error) {
 	if vm.FirmwareImage != nil {
 		firmware = vm.FirmwareImage
 	}
-	return wire{plainVMConfig: plainVMConfig(vm), Image: image, Firmware: firmware}, nil
+	result := wire{plainVMConfig: plainVMConfig(vm), Image: image, Firmware: firmware}
+	if vm.NICs != nil && len(vm.NICs) == 0 {
+		// Preserve an explicit empty list: omitting it would restore the
+		// default NIC when a format 0.6 normalized file is loaded again.
+		var node yaml.Node
+		if err := node.Encode(result); err != nil {
+			return nil, err
+		}
+		node.Content = append(node.Content,
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "nics"},
+			&yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"})
+		return &node, nil
+	}
+	return result, nil
 }
 
 func (v *EnvValue) UnmarshalYAML(node *yaml.Node) error {

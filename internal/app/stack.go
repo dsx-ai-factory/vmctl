@@ -252,7 +252,7 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 			return plan, err
 		}
 	}
-	if request.Config.Version == vmstack.FormatVersionV2 || request.Config.Version == vmstack.FormatVersionV3 || request.Config.Version == vmstack.FormatVersionV4 || request.Config.Version == vmstack.FormatVersionV5 {
+	if request.Config.Version == vmstack.FormatVersionV2 || request.Config.Version == vmstack.FormatVersionV3 || request.Config.Version == vmstack.FormatVersionV4 || request.Config.Version == vmstack.FormatVersionV5 || request.Config.Version == vmstack.FormatVersionV6 {
 		if request.RebuildImages {
 			if _, err := s.resolveImages(ctx, request.Config, false); err != nil {
 				return plan, err
@@ -290,7 +290,7 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 			}
 		}
 	}
-	if request.Config.Version == vmstack.FormatVersionV2 || request.Config.Version == vmstack.FormatVersionV3 || request.Config.Version == vmstack.FormatVersionV4 || request.Config.Version == vmstack.FormatVersionV5 {
+	if request.Config.Version == vmstack.FormatVersionV2 || request.Config.Version == vmstack.FormatVersionV3 || request.Config.Version == vmstack.FormatVersionV4 || request.Config.Version == vmstack.FormatVersionV5 || request.Config.Version == vmstack.FormatVersionV6 {
 		plan.targets, err = s.config.ResolveUpResolved(ctx, request.Config)
 		if err != nil {
 			return plan, err
