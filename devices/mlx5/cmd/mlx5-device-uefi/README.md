@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # mlx5 with stock ARM64 UEFI
 
 This device package supplies the existing upstream iPXE `golan` Ethernet driver

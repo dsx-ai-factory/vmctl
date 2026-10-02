@@ -147,14 +147,14 @@ func (m *Model) WritePreboot(address, value uint32) {
 		p.tx.low = value
 		p.tx.consumer, p.tx.producer = 0, 0
 	case 0x88:
-		p.tx.producer = uint16(value >> 8)
+		p.tx.producer = uint16((value >> 8) & 0xffff)
 	case 0xc0:
 		p.rx.high = value
 	case 0xc4:
 		p.rx.low = value
 		p.rx.consumer, p.rx.producer = 0, 0
 	case 0xc8:
-		p.rx.producer = uint16(value >> 8)
+		p.rx.producer = uint16((value >> 8) & 0xffff)
 	}
 	if m.notifier != nil {
 		m.notifier.Notify()
@@ -167,9 +167,9 @@ func (m *Model) prebootDoorbell(offset, value uint64, size uint32) {
 	}
 	low := offset & 0xfff
 	if (size == 8 || size == 4) && (low == 0x800 || low == 0x900) {
-		word := bits.ReverseBytes32(uint32(value))
+		word := bits.ReverseBytes32(uint32(value & 0xffffffff))
 		if word&0xff == 0x0a {
-			m.preboot.tx.producer = uint16(word>>8) + 1
+			m.preboot.tx.producer = uint16((word>>8)&0xffff) + 1
 			if m.notifier != nil {
 				m.notifier.Notify()
 			}
@@ -250,7 +250,7 @@ func (m *Model) handlePreboot() (result error) {
 				}
 			}
 			if m.link.TryTransmit(frame) {
-				if err := m.completePreboot(true, p.tx.consumer, uint32(len(frame))); err != nil {
+				if err := m.completePreboot(true, p.tx.consumer, n+14); err != nil {
 					return err
 				}
 				p.tx.consumer++
@@ -266,7 +266,8 @@ func (m *Model) handlePreboot() (result error) {
 			frame, ok := m.link.TryReceive()
 			if ok {
 				progress = true
-				if len(frame) < 14 || len(frame) > limits.MaxFrame {
+				frameLength := len(frame)
+				if frameLength < 14 || frameLength > limits.MaxFrame {
 					continue
 				}
 				broadcast := bytes.Equal(frame[:6], []byte{255, 255, 255, 255, 255, 255})
@@ -286,7 +287,7 @@ func (m *Model) handlePreboot() (result error) {
 				if err := m.memory.Write(address, frame); err != nil {
 					return dmaFailure("write preboot receive payload", err)
 				}
-				if err := m.completePreboot(false, p.rx.consumer, uint32(len(frame))); err != nil {
+				if err := m.completePreboot(false, p.rx.consumer, uint32(frameLength)); err != nil {
 					return err
 				}
 				p.rx.consumer++

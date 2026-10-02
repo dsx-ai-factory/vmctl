@@ -16,13 +16,13 @@ func (s *Setup) PCIOptionROM(image []byte) error {
 	if len(s.pciROM) != 0 || len(image) < 512 || len(image) > 16<<20 || len(image)%512 != 0 || image[0] != 0x55 || image[1] != 0xaa {
 		return setupError("device PCI option ROM requires one image with a 0x55aa signature, 512-byte alignment and size from 512 bytes to 16 MiB")
 	}
-	size := 1 << bits.Len(uint(len(image)-1))
+	size := uint32(1) << bits.Len(uint(len(image)-1))
 	s.pciROM = make([]byte, size)
 	copy(s.pciROM, image)
-	for i := len(image); i < size; i++ {
+	for i := len(image); i < len(s.pciROM); i++ {
 		s.pciROM[i] = 0xff
 	}
-	s.layout.PCIROMBytes = uint32(size)
+	s.layout.PCIROMBytes = size
 	return nil
 }
 
