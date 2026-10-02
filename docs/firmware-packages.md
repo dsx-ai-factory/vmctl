@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # Boot firmware packages
 
-Stack format `0.5` can select boot firmware from an OCI registry:
+Stack formats `0.5` and `0.6` can select boot firmware from an OCI registry:
 
 ```yaml
 version: "0.5"
@@ -33,7 +33,7 @@ data before recreating a VM.
 
 Existing `firmware: ./OVMF.fd` paths and omitted firmware settings retain their
 behavior in every supported stack format. Relative paths resolve against the
-stack file. Firmware mappings require format `0.5`; existing files need no
+stack file. Firmware mappings require format `0.5` or `0.6`; existing files need no
 migration.
 
 ## Package commands

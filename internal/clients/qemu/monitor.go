@@ -52,6 +52,20 @@ func (m qmpMonitor) SetBootIndex(ctx context.Context, socket, deviceID string, b
 	return err
 }
 
+func (m qmpMonitor) NativeReady(ctx context.Context, socket, deviceID string) (bool, error) {
+	result, err := m.execute(ctx, socket, "qom-get", map[string]any{
+		"path": "/machine/peripheral/" + deviceID, "property": "enumeration-ready",
+	})
+	if err != nil {
+		return false, err
+	}
+	var ready bool
+	if err := json.Unmarshal(result, &ready); err != nil {
+		return false, fmt.Errorf("decode QMP native device readiness response: %w", err)
+	}
+	return ready, nil
+}
+
 func (m qmpMonitor) HumanMonitorCommand(ctx context.Context, socket, command string) (string, error) {
 	result, err := m.execute(ctx, socket, "human-monitor-command", map[string]any{"command-line": command})
 	if err != nil {

@@ -286,6 +286,9 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 }
 
 func (c *Live) configureOneShotBoot(ctx context.Context, request StartRequest, runtime Runtime, hostArchitecture string) error {
+	if err := c.waitForNativeDevices(ctx, request, runtime); err != nil {
+		return err
+	}
 	if request.ObserveLifecycle {
 		if c.ObserveBeforeStart == nil {
 			return &ControlError{Operation: "observe machine lifecycle", Socket: runtime.QMPPath, Cause: errors.New("daemon lifecycle observer is unavailable")}
@@ -298,7 +301,7 @@ func (c *Live) configureOneShotBoot(ctx context.Context, request StartRequest, r
 		return c.configureOneShotMediaBoot(ctx, request, runtime)
 	}
 	if !needsOneShotNetworkBootDisarm(request, hostArchitecture) {
-		if request.ObserveLifecycle {
+		if request.ObserveLifecycle || hasDeferredNativeDevices(request) {
 			return c.monitor().Execute(ctx, runtime.QMPPath, "cont")
 		}
 		return nil
@@ -321,6 +324,43 @@ func (c *Live) configureOneShotBoot(ctx context.Context, request StartRequest, r
 		return monitor.Execute(ctx, runtime.QMPPath, "cont")
 	}); err != nil {
 		return &ControlError{Operation: "resume after configuring one-shot network boot", Socket: runtime.QMPPath, Cause: err}
+	}
+	return nil
+}
+
+// Poll while guest CPUs are paused. Peer transport and device event callbacks
+// remain live, so PCI identity and capacity settle before stock firmware scans.
+func (c *Live) waitForNativeDevices(ctx context.Context, request StartRequest, runtime Runtime) error {
+	if !hasDeferredNativeDevices(request) {
+		return nil
+	}
+	monitor, ok := c.monitor().(NativeReadinessMonitor)
+	if !ok {
+		return &ControlError{Operation: "wait for native PCI devices", Socket: runtime.QMPPath, Cause: errors.New("QMP monitor does not support native device readiness")}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for i, d := range request.Devices {
+		if !d.Interface.DeferredReady {
+			continue
+		}
+		id := nativeDeviceID(i)
+		for {
+			ready, err := monitor.NativeReady(ctx, runtime.QMPPath, id)
+			if err != nil {
+				return &ControlError{Operation: "wait for native PCI device " + id, Socket: runtime.QMPPath, Cause: err}
+			}
+			if ready {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return &ControlError{Operation: "wait for native PCI device " + id, Socket: runtime.QMPPath, Cause: ctx.Err()}
+			case <-ticker.C:
+			}
+		}
 	}
 	return nil
 }

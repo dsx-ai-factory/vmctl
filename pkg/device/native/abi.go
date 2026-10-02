@@ -269,6 +269,18 @@ func VMDeviceReadPCIVPD(handle C.uint64_t, offset C.uint32_t) C.uint32_t {
 	return ^C.uint32_t(0)
 }
 
+//export VMDeviceReadPCIROM
+func VMDeviceReadPCIROM(handle C.uint64_t, offset C.uint64_t, size C.uint32_t) C.uint64_t {
+	i := instance(handle)
+	guard := i.callbackFamily()
+	guard.callbackMu.Lock()
+	defer guard.callbackMu.Unlock()
+	if model, ok := i.Model.(device.PCIROMModel); ok {
+		return C.uint64_t(model.ReadPCIROM(uint64(offset), uint32(size)))
+	}
+	return ^C.uint64_t(0)
+}
+
 //export VMDeviceReadPCIVendor
 func VMDeviceReadPCIVendor(handle C.uint64_t, offset C.uint64_t, size C.uint32_t) C.uint64_t {
 	i := instance(handle)

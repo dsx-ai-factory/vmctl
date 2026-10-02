@@ -23,6 +23,10 @@ type Gateway struct {
 	deadline                                time.Time
 	// Trace observes a complete submitted register request, when enabled.
 	Trace func([]byte)
+	// Preboot exposes the NIC's Ethernet boot registers in VSC address space 4.
+	// These callbacks share the frontend's serialized device context.
+	PrebootRead  func(uint32) uint32
+	PrebootWrite func(uint32, uint32)
 }
 
 func NewGateway(peers device.Peers) *Gateway {
@@ -45,6 +49,10 @@ func (g *Gateway) Read(offset uint64, size uint32) uint64 {
 		switch g.space {
 		case 1, 2, 3, 10:
 			v |= 1 << 29
+		case 4:
+			if g.PrebootRead != nil && g.PrebootWrite != nil {
+				v |= 1 << 29
+			}
 		}
 	case 8:
 		g.ticket++
@@ -62,6 +70,12 @@ func (g *Gateway) Read(offset uint64, size uint32) uint64 {
 	return uint64(v>>(8*(offset%4))) & (uint64(1)<<(size*8) - 1)
 }
 func (g *Gateway) Write(offset, value uint64, size uint32) {
+	// The space selector is a 16-bit field; firmware drivers need not write
+	// the adjacent, read-only status bytes.
+	if offset == 4 && size == 2 {
+		g.space = uint32(value & 0xffff)
+		return
+	}
 	if size != 4 || offset%4 != 0 {
 		return
 	}
@@ -94,6 +108,10 @@ func (g *Gateway) Write(offset, value uint64, size uint32) {
 
 func (g *Gateway) readSpace(address uint32) uint32 {
 	switch g.space {
+	case 4:
+		if g.PrebootRead != nil {
+			return g.PrebootRead(address)
+		}
 	case 2:
 		switch address {
 		case 0xf0014:
@@ -123,6 +141,10 @@ func (g *Gateway) readSpace(address uint32) uint32 {
 }
 func (g *Gateway) writeSpace(address, value uint32) {
 	switch g.space {
+	case 4:
+		if g.PrebootWrite != nil {
+			g.PrebootWrite(address, value)
+		}
 	case 10:
 		if address == 0 && (value == 0 || g.icmdSemaphore == 0) {
 			g.icmdSemaphore = value

@@ -26,6 +26,10 @@ type BootIndexMonitor interface {
 	SetBootIndex(context.Context, string, string, int) error
 }
 
+type NativeReadinessMonitor interface {
+	NativeReady(context.Context, string, string) (bool, error)
+}
+
 type StatusMonitor interface {
 	Status(context.Context, string) (RuntimeState, error)
 }

@@ -34,6 +34,7 @@ type Setup struct {
 	regions    []regionHandler
 	pciVendor  regionHandler
 	pciVPD     func(uint32) uint32
+	pciROM     []byte
 	interrupts []func() bool
 	msix       func(uint32) uint64
 	vfSetup    func(*Setup, uint16) error

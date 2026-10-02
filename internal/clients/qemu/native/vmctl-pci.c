@@ -14,6 +14,7 @@
 #include "hw/pci/pcie.h"
 #include "hw/pci/msix.h"
 #include "hw/qdev-properties.h"
+#include "system/system.h"
 #include "qapi/error.h"
 #include "qemu/module.h"
 #include "qemu/timer.h"
@@ -69,6 +70,9 @@ struct VMCTLPCI {
     int pci_vendor_offset;
     uint32_t pci_vpd_bytes;
     int pci_vpd_offset;
+    uint32_t pci_rom_bytes;
+    MemoryRegion option_rom;
+    int32_t bootindex;
 
     uint16_t sriov_vfs;
     uint16_t vf_offset;
@@ -96,6 +100,7 @@ struct VMCTLPCI {
     uint64_t (*read_pci_vendor)(uint64_t, uint64_t, uint32_t);
     void (*write_pci_vendor)(uint64_t, uint64_t, uint64_t, uint32_t);
     uint32_t (*read_pci_vpd)(uint64_t, uint32_t);
+    uint64_t (*read_pci_rom)(uint64_t, uint64_t, uint32_t);
     uint64_t (*open_vf)(uint64_t, uint16_t, VMCTLDMATransfer, uintptr_t, char *, uint32_t);
     uint32_t (*ready)(uint64_t);
     uint16_t (*vf_capacity)(uint64_t);
@@ -147,6 +152,32 @@ static uint32_t vmctl_read_config(PCIDevice *pdev, uint32_t address, int length)
         }
     }
     return value;
+}
+
+static uint64_t vmctl_rom_read(void *opaque, hwaddr offset, unsigned size)
+{
+    VMCTLPCI *s = opaque;
+    return s->handle ? s->read_pci_rom(s->handle, offset, size) : UINT64_MAX;
+}
+
+static void vmctl_rom_write(void *opaque, hwaddr offset, uint64_t value,
+                            unsigned size)
+{
+    /* Expansion ROM contents are immutable, including across function reset. */
+}
+
+static const MemoryRegionOps vmctl_rom_ops = {
+    .read = vmctl_rom_read,
+    .write = vmctl_rom_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = { .min_access_size = 1, .max_access_size = 8, .unaligned = true },
+    .impl = { .min_access_size = 1, .max_access_size = 8, .unaligned = true },
+};
+
+static bool vmctl_get_ready(Object *obj, Error **errp)
+{
+    VMCTLPCI *s = VMCTL_PCI(obj);
+    return s->handle && vmctl_enumeration_ready(s);
 }
 
 static void vmctl_vpd_reset(VMCTLPCI *s)
@@ -731,6 +762,12 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
         error_setg(errp, "vmctl-pci VPD requires a PF and 4 bytes to 32 KiB in whole dwords");
         return;
     }
+    if (s->pci_rom_bytes && (is_vf || s->pci_rom_bytes < 512 ||
+        s->pci_rom_bytes > (16U << 20) ||
+        (s->pci_rom_bytes & (s->pci_rom_bytes - 1)))) {
+        error_setg(errp, "vmctl-pci option ROM requires a PF and a power-of-two size from 512 bytes to 16 MiB");
+        return;
+    }
     if (s->sriov_vfs > 255 || (s->sriov_vfs &&
         (!s->vf_device_id || !s->dma || !s->msix_vectors)) ||
         (s->dynamic_vfs && !s->sriov_vfs)) {
@@ -780,6 +817,9 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
     }
     if (s->pci_vpd_bytes) {
         LOAD("VMDeviceReadPCIVPD", read_pci_vpd);
+    }
+    if (s->pci_rom_bytes) {
+        LOAD("VMDeviceReadPCIROM", read_pci_rom);
     }
     if (s->sriov_vfs || is_vf) {
         LOAD("VMDeviceOpenVF", open_vf);
@@ -835,6 +875,12 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
     pdev->config[PCI_REVISION_ID] = s->revision;
     pdev->config[PCI_INTERRUPT_PIN] = s->no_intx ? 0 : 1;
     pcie_endpoint_cap_init(pdev, 0x80);
+    if (s->pci_rom_bytes) {
+        memory_region_init_io(&s->option_rom, OBJECT(s), &vmctl_rom_ops, s,
+                              "vmctl-option-rom", s->pci_rom_bytes);
+        pci_register_bar(pdev, PCI_ROM_SLOT, PCI_BASE_ADDRESS_SPACE_MEMORY,
+                         &s->option_rom);
+    }
     if (s->pci_vendor_bytes) {
         s->pci_vendor_offset = pci_add_capability(pdev, PCI_CAP_ID_VNDR, 0,
                                                   s->pci_vendor_bytes, errp);
@@ -957,6 +1003,7 @@ static const Property vmctl_properties[] = {
 
     DEFINE_PROP_UINT32("pci-vendor-bytes", VMCTLPCI, pci_vendor_bytes, 0),
     DEFINE_PROP_UINT32("pci-vpd-bytes", VMCTLPCI, pci_vpd_bytes, 0),
+    DEFINE_PROP_UINT32("pci-rom-bytes", VMCTLPCI, pci_rom_bytes, 0),
     DEFINE_PROP_UINT16("vendor-id", VMCTLPCI, vendor_id, 0),
     DEFINE_PROP_UINT16("device-id", VMCTLPCI, device_id, 0),
     DEFINE_PROP_UINT16("class-id", VMCTLPCI, class_id, 0),
@@ -987,11 +1034,14 @@ static void vmctl_class_init(ObjectClass *klass, const void *data)
     dc->hotpluggable = false;
     device_class_set_legacy_reset(dc, vmctl_reset);
     device_class_set_props(dc, vmctl_properties);
+    object_class_property_add_bool(klass, "enumeration-ready", vmctl_get_ready, NULL);
 }
 
 static void vmctl_instance_init(Object *obj)
 {
     g_rw_lock_init(&VMCTL_PCI(obj)->callback_lifetime);
+    device_add_bootindex_property(obj, &VMCTL_PCI(obj)->bootindex,
+                                 "bootindex", NULL, DEVICE(obj));
 }
 
 static void vmctl_instance_finalize(Object *obj)
