@@ -2,6 +2,9 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 set -eu
+# A failed reconfiguration must not leave a stale readiness marker.
+rm -f /run/nico-fabric-ready
+sys_class_net=${NICO_FABRIC_SYS_CLASS_NET:-/sys/class/net}
 host_count=${NICO_LOCAL_HOST_COUNT:-2}
 case "$host_count" in
   [2-8]) ;;
@@ -15,7 +18,7 @@ for link in $(seq 1 "$host_count"); do
   [ "$suffix" != b ] || offset=16
   mac=$(printf '52:54:00:30:00:%02x' "$((link + offset))")
   interface=
-  for entry in /sys/class/net/*; do
+  for entry in "$sys_class_net"/*; do
     [ "$(cat "$entry/address")" = "$mac" ] || continue
     interface=${entry##*/}
     break
@@ -31,6 +34,26 @@ for link in $(seq 1 "$host_count"); do
   ip link set dev "dpu$number" mtu 9216 up
  done
 done
+# The service-facing link is mandatory and uses the control-plane MTU.
+mac=52:54:00:30:00:fe
+interface=
+for entry in "$sys_class_net"/*; do
+  [ "$(cat "$entry/address")" = "$mac" ] || continue
+  interface=${entry##*/}
+  break
+done
+[ -n "$interface" ] || {
+  printf '%s\n' 'fabric control-plane uplink is missing' \
+    "  expected MAC: $mac" \
+    '  expected network: nico-local-dpf-fabric' \
+    '  hint: attach the required control-plane uplink to the ToR' >&2
+  exit 1
+}
+if [ "$interface" != cp-uplink ]; then
+  ip link set dev "$interface" down
+  ip link set dev "$interface" name cp-uplink
+fi
+ip link set dev cp-uplink mtu 1500 up
 systemctl restart systemd-networkd
 # Only lab wiring is count-dependent; retain the image's native BGP policies.
 config=$(mktemp)

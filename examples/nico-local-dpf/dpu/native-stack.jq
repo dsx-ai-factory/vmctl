@@ -11,5 +11,5 @@ if ($nodes | length) == 0 then $allow_empty else
   any($nodes[]; .name == "nico-local-dpf-tor" and
     ([.nics[].network_name] | sort) ==
       ([range(1;$count + 1) | tostring as $n | "", "b" |
-        "nico-local-dpf-uplink-" + $n + .] | sort))
+        "nico-local-dpf-uplink-" + $n + .] + ["nico-local-dpf-fabric"] | sort))
 end

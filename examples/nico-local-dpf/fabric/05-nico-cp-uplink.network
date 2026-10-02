@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# Match before the generic runtime DHCP configuration, including alternative names.
+[Match]
+Name=cp-uplink
+
+[Link]
+MTUBytes=1500
+
+[Network]
+DHCP=no
+LinkLocalAddressing=ipv6
+IPv6AcceptRA=no
+IPv4Forwarding=yes
+IPv6Forwarding=yes

@@ -15,8 +15,8 @@ PREFIX = "nico-local-dpf"
 
 
 def render(count):
-    if not 2 <= count <= 8:
-        raise ValueError("NICO_LOCAL_HOST_COUNT must be an integer from 2 through 8")
+    if not 2 <= count <= 7:
+        raise ValueError("NICO_LOCAL_HOST_COUNT must be an integer from 2 through 7")
     stack = yaml.safe_load((EXAMPLE / "vm.yaml").read_text())
     native_arm = platform.machine() in ("aarch64", "arm64")
     templates = {role: stack["vms"][f"{PREFIX}-{role}-1"]
@@ -29,7 +29,7 @@ def render(count):
                          if name in (f"{PREFIX}-admin", f"{PREFIX}-oob-underlay", f"{PREFIX}-fabric")}
     tor = stack["vms"][f"{PREFIX}-tor"]
     tor["nics"] = []
-    tor["max_nic_slots"] = max(8, count * 2)
+    tor["max_nic_slots"] = max(8, count * 2 + 1)
     tor.setdefault("env", {})["NICO_LOCAL_HOST_COUNT"] = {"value": str(count)}
     control = stack["vms"][f"{PREFIX}-nico"]
     control["env"]["NICO_LOCAL_HOST_COUNT"] = {"value": str(count)}
@@ -80,6 +80,8 @@ def render(count):
         for number in range(1, count + 1):
             tor["nics"].append({"network": f"{PREFIX}-uplink-{number}{suffix}",
                                 "mac": f"52:54:00:30:00:{number + offset:02x}"})
+    tor["nics"].append({"network": f"{PREFIX}-fabric",
+                        "mac": "52:54:00:30:00:fe"})
     # The rendered file lives under output/; preserve source-relative paths.
     for device in stack.get("devices", {}).values():
         if "build" in device:

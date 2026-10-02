@@ -114,6 +114,10 @@ def main():
                          if line.strip().startswith("Network File:")]
         if network_files != ["/etc/systemd/network/05-nico-fabric.network"] * 4:
             raise RuntimeError("Fabric ports did not all select their dedicated network configuration")
+        cp_status = guest("tor", "cp-network-selection",
+                          "networkctl --no-pager --lines=0 status cp-uplink").stdout
+        if "Network File: /etc/systemd/network/05-nico-cp-uplink.network" not in cp_status:
+            raise RuntimeError("Control-plane uplink did not select its dedicated network configuration")
         success = True
     finally:
         try:

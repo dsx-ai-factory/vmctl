@@ -10,6 +10,9 @@ connected through two independent uplinks. The peers advertise loopback /32s
 through unnumbered BGP. It checks the ToR's learned **kernel** routes and
 bidirectional 1500-byte DF pings before and after both `networkctl reconfigure`
 and a `systemd-networkd` restart. FRR's processes must remain unchanged.
+The ToR also has its required control-plane uplink on a separate test network;
+this fixture does not emulate the control-plane services.
+
 It also checks that all four fabric ports select their dedicated configuration
 despite their `enx*` alternative names.
 

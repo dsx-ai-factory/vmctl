@@ -14,7 +14,7 @@ class DualUplinkTest(unittest.TestCase):
     def test_links_are_separate_and_existing_identities_are_preserved(self):
         stack = yaml.safe_load((EXAMPLE / "vm.yaml").read_text())
         tor = stack["vms"]["nico-local-dpf-tor"]["nics"]
-        self.assertEqual(len(tor), 4)
+        self.assertEqual(len(tor), 5)
         addresses = []
         for number in range(1, 3):
             with self.subTest(number=number):
@@ -22,8 +22,8 @@ class DualUplinkTest(unittest.TestCase):
                 expected = [
                     ("nico-local-dpf-oob-underlay", f"02:00:00:0{number}:00:03"),
                     (f"nico-local-dpf-uplink-{number}", f"52:54:00:20:00:2{number}"),
-                    (f"nico-local-dpf-host-link-{number}", f"52:54:00:21:00:2{number}"),
                     (f"nico-local-dpf-uplink-{number}b", f"52:54:00:22:00:2{number}"),
+                    (f"nico-local-dpf-host-link-{number}", f"52:54:00:21:00:2{number}"),
                 ]
                 self.assertEqual([(nic["network"], nic["mac"]) for nic in dpu["nics"]], expected)
                 # No config-drive environment changes: these require recreation
