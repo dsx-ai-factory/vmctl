@@ -140,9 +140,20 @@ func addUplinkHeadroom(fields map[string]json.RawMessage, requested int, fromArg
 }
 
 func run(command, ifName string, stdin io.Reader, stdout, stderr io.Writer, modeled deviceProbe, upstream delegate) error {
+	return runWithMode(command, ifName, stdin, stdout, stderr, modeled, upstream, func() (bool, error) { return false, nil })
+}
+
+func runWithMode(command, ifName string, stdin io.Reader, stdout, stderr io.Writer, modeled deviceProbe, upstream delegate, mode func() (bool, error)) error {
 	input, err := io.ReadAll(stdin)
 	if err != nil {
 		return failure(diagnostic.CodeUnavailable, "Cannot read CNI request", err)
+	}
+	native, err := mode()
+	if err != nil {
+		return err
+	}
+	if native {
+		return upstream(input, stdout, stderr)
 	}
 	adapted, err := translate(command, ifName, input, modeled)
 	if err != nil {
@@ -199,12 +210,12 @@ func execute() error {
 	if err := validateDelegate(path, upstreamSHA256, self); err != nil {
 		return err
 	}
-	return run(os.Getenv("CNI_COMMAND"), os.Getenv("CNI_IFNAME"), os.Stdin, os.Stdout, os.Stderr,
+	return runWithMode(os.Getenv("CNI_COMMAND"), os.Getenv("CNI_IFNAME"), os.Stdin, os.Stdout, os.Stderr,
 		func(id string) (bool, error) {
 			return nativeSFDevice("/sys", id)
 		}, func(input []byte, stdout, stderr io.Writer) error {
 			return invoke(path, os.Args[1:], input, stdout, stderr)
-		})
+		}, nativeCanaryMode)
 }
 
 func externalMain() {

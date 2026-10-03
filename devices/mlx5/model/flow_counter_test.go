@@ -55,7 +55,9 @@ func TestFlowCounterBulkBoundsAndAtomicErrors(t *testing.T) {
 	alloc := make([]byte, 16)
 	alloc[15] = 1
 	first := mustCommand(t, m, 0x939, alloc)
-	mustCommand(t, m, 0x939, alloc)
+	for i := 1; i < flowCounterLimit/flowCounterBulk; i++ {
+		mustCommand(t, m, 0x939, alloc)
+	}
 	if out := firmware(t, m, 0x939, alloc, 16); out[0] != 0xf || len(m.flowCounters) != flowCounterLimit {
 		t.Fatal("bulk allocation exceeded capacity")
 	}

@@ -4,14 +4,18 @@
 
 set -eu
 config=${1:?HBN supervisor configuration path is required}
+# Native nodes retain the image's real nl2doca and reload settings.
+# Always prepare from the original image config, never a software-modified copy.
 # nl2doca cannot offload into a veth. Leave it explicitly STOPPED instead of
 # reporting a waiting wrapper as healthy hardware. Keep native NVUE programs.
-python3 - "$config" <<'PY'
+python3 - "$config" "${NICO_NATIVE_HOST_ROOT:-/host}/etc/nico-local-doca-on" <<'PY'
 import configparser
 import sys
 import shlex
+from pathlib import Path
 
 path = sys.argv[1]
+native = Path(sys.argv[2]).is_file()
 # Supervisor permits duplicate sections (the HBN 3.4 image contains two
 # decrypt-user-add sections). Preserve its last-value-wins merge semantics.
 config = configparser.ConfigParser(interpolation=None, strict=False)
@@ -21,8 +25,9 @@ sections = [name for name in config.sections()
             if name.replace(" ", "") == "program:nl2doca"]
 if len(sections) != 1:
     sys.exit("expected one nl2doca supervisor program; inspect the HBN image version")
-config[sections[0]]["autostart"] = "false"
-config[sections[0]]["autorestart"] = "false"
+if not native:
+    config[sections[0]]["autostart"] = "false"
+    config[sections[0]]["autorestart"] = "false"
 # Native NVUE starts the reload program on apply. The physical reload helper
 # explicitly starts a stopped nl2doca, overriding autostart=false. On modeled
 # hardware, keep the real offload daemon stopped at this configuration boundary
@@ -31,7 +36,8 @@ reload_sections = [name for name in config.sections()
                    if name.replace(" ", "") == "program:nl2doca-reload"]
 if len(reload_sections) != 1:
     sys.exit("expected one nl2doca reload program; inspect the HBN image version")
-config[reload_sections[0]]["command"] = "/usr/bin/supervisorctl stop nl2doca"
+if not native:
+    config[reload_sections[0]]["command"] = "/usr/bin/supervisorctl stop nl2doca"
 # ARM emulation can outlast the native helper's wait for the NVUE socket.
 # Retry failure, not successful application; the native validator still bounds
 # startup and rejects invalid configuration. Do not replace either program.

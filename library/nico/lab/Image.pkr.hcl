@@ -245,6 +245,16 @@ build {
   }
 
   provisioner "file" {
+    source      = "restore-ready.sh"
+    destination = "/tmp/vm-nico-restore-ready"
+  }
+
+  provisioner "file" {
+    source      = "vm-nico-restore-ready.service"
+    destination = "/tmp/vm-nico-restore-ready.service"
+  }
+
+  provisioner "file" {
     source      = "first-boot.sh"
     destination = "/tmp/nico-local-first-boot"
   }

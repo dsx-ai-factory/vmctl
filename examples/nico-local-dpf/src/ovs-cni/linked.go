@@ -15,7 +15,7 @@ import (
 
 // Preserve the upstream CNI skeleton and handlers. Hardware adaptation is
 // example-owned; no second executable, installed helper, or runtime extraction
-// is required. cni-image/build-linked.sh supplies the pinned, unchanged source.
+// is required. cni-image/build-linked.sh supplies pinned source plus the tracked ownership cleanup patch.
 func adaptCall(command string, args *skel.CmdArgs, modeled deviceProbe, next func(*skel.CmdArgs) error) error {
 	input, err := translate(command, args.IfName, args.StdinData, modeled)
 	if err != nil {
@@ -26,14 +26,25 @@ func adaptCall(command string, args *skel.CmdArgs, modeled deviceProbe, next fun
 	return next(&adapted)
 }
 
-func linkedHandler(command string, next func(*skel.CmdArgs) error) func(*skel.CmdArgs) error {
-	next = nativePortHandler(command, next, func(args *skel.CmdArgs) error {
-		return prepareNativeSFPort(args, func(id string) (bool, error) { return nativeSFDevice("/sys", id) }, sriov.GetNetRepresentor, nativeSFAtHome)
-	})
+func linkedHandler(command string, upstream func(*skel.CmdArgs) error) func(*skel.CmdArgs) error {
+	return linkedModeHandler(command, upstream, nativeCanaryMode,
+		func(id string) (bool, error) { return nativeSFDevice("/sys", id) },
+		func(args *skel.CmdArgs) error {
+			return prepareNativeSFPort(args, func(id string) (bool, error) { return nativeSFDevice("/sys", id) }, sriov.GetNetRepresentor, nativeSFAtHome)
+		})
+}
+
+func linkedModeHandler(command string, upstream func(*skel.CmdArgs) error, mode func() (bool, error), modeled deviceProbe, prepare func(*skel.CmdArgs) error) func(*skel.CmdArgs) error {
+	adapted := nativePortHandler(command, upstream, prepare)
 	return func(args *skel.CmdArgs) error {
-		return adaptCall(command, args, func(id string) (bool, error) {
-			return nativeSFDevice("/sys", id)
-		}, next)
+		native, err := mode()
+		if err != nil {
+			return err
+		}
+		if native {
+			return upstream(args)
+		}
+		return adaptCall(command, args, modeled, adapted)
 	}
 }
 

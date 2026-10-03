@@ -1,0 +1,655 @@
+--- before/pkg/ovsdb/ovsdb.go
++++ after/pkg/ovsdb/ovsdb.go
+@@ -24,7 +24,9 @@
+ 	"log"
+ 	"os/exec"
+ 	"reflect"
++	"sort"
+ 	"strings"
++	"time"
+ 
+ 	current "github.com/containernetworking/cni/pkg/types/100"
+ 
+@@ -79,6 +81,7 @@
+ 
+ 	// Name of the OVS bridge
+ 	OvsBridgeName string
++	createdPorts  map[string]*OwnedPort
+ }
+ 
+ // constants used to identify if a mirror is a comsumer or a producer
+@@ -289,11 +292,15 @@
+ // CreatePort Create an internal port in OVS
+ func (ovsd *OvsBridgeDriver) CreatePort(intfName, contNetnsPath, contIfaceName, ovnPortName, dpfId string, contIface *current.Interface, ofportRequest uint, vlanTag uint, trunks []uint, portType string, mtu int, intfType string, contPodUid string) error {
+ 	condition := ovsdb.NewCondition("name", ovsdb.ConditionEqual, intfName)
+-	row, _ := ovsd.findByCondition("Port", condition, nil)
+-	if row != nil { // Port is already created so skip the creation
+-		// TODO check if it is on the right bridge and create by the CNI
+-		return nil
+-	}
++	rows, err := ovsd.cleanupTransact([]ovsdb.Operation{{Op: "select", Table: "Port", Where: []ovsdb.Condition{condition}, Columns: []string{"_uuid"}}})
++	if err != nil {
++		return err
++	}
++	if len(rows[0].Rows) != 0 {
++		return fmt.Errorf("Port %q already exists; refusing to adopt another operation's row", intfName)
++	}
++	// A concurrent same-name insert is rejected by the Port.name unique index;
++	// only this transaction's returned UUID can enter createdPorts.
+ 
+ 	if ofportRequest == 0 {
+ 		usedPorts, err := ovsd.getUsedOFPorts()
+@@ -320,8 +327,36 @@
+ 	} else {
+ 		operations = []ovsdb.Operation{*intfOp, *portOp, *mutateOp}
+ 	}
+-	_, err = ovsd.ovsdbTransact(operations)
+-	return err
++	result, err := ovsd.cleanupTransact(operations)
++	if err != nil {
++		return err
++	}
++	// Port insert is immediately before Bridge attachment (and after Interface
++	// insert), independently of the optional ofport wait operation.
++	uuid := result[len(operations)-2].UUID
++	if uuid.GoUUID == "" {
++		return fmt.Errorf("Port insert returned no UUID")
++	}
++	if ovsd.createdPorts == nil {
++		ovsd.createdPorts = make(map[string]*OwnedPort)
++	}
++	ovsd.createdPorts[intfName] = &OwnedPort{row: ovsdb.Row{"_uuid": uuid, "name": intfName, "external_ids": portOp.Row["external_ids"]}}
++	return nil
++}
++
++func (ovsd *OvsBridgeDriver) RollbackCreatedPorts() error {
++	var failures []error
++	names := make([]string, 0, len(ovsd.createdPorts))
++	for name := range ovsd.createdPorts {
++		names = append(names, name)
++	}
++	sort.Strings(names)
++	for _, name := range names {
++		if err := ovsd.DeleteOwnedPort(ovsd.createdPorts[name]); err != nil {
++			failures = append(failures, err)
++		}
++	}
++	return errors.Join(failures...)
+ }
+ 
+ func runOVSVsctl(args ...string) error {
+@@ -443,8 +478,19 @@
+ 	} else {
+ 		operations = []ovsdb.Operation{*intfOp, *portOp, *mutateOp}
+ 	}
+-	_, err = ovsd.ovsdbTransact(operations)
+-	return err
++	result, err := ovsd.cleanupTransact(operations)
++	if err != nil {
++		return err
++	}
++	uuid := result[len(operations)-2].UUID
++	if uuid.GoUUID == "" {
++		return fmt.Errorf("patch Port insert returned no UUID")
++	}
++	if ovsd.createdPorts == nil {
++		ovsd.createdPorts = make(map[string]*OwnedPort)
++	}
++	ovsd.createdPorts[portOnBrA] = &OwnedPort{row: ovsdb.Row{"_uuid": uuid, "name": portOnBrA, "external_ids": portOp.Row["external_ids"]}}
++	return nil
+ }
+ 
+ // CreatePatch Create an patch between two bridges based on port name port in OVS
+@@ -466,36 +512,101 @@
+ }
+ 
+ // DeletePort Delete a port from OVS
+-func (ovsd *OvsBridgeDriver) DeletePort(intfName string) error {
+-	condition := ovsdb.NewCondition("name", ovsdb.ConditionEqual, intfName)
+-	row, err := ovsd.findByCondition("Port", condition, nil)
+-	if err != nil {
+-		return err
+-	}
+-
+-	externalIDs, err := getExternalIDs(row)
+-	if err != nil {
+-		return fmt.Errorf("get external ids: %v", err)
+-	}
+-	if externalIDs["owner"] != ovsPortOwner {
+-		return fmt.Errorf("port not created by ovs-cni")
+-	}
+-
+-	// We make a select transaction using the interface name
+-	// Then get the Port UUID from it
+-	portUUID := row["_uuid"].(ovsdb.UUID)
+-
+-	intfOp := deleteInterfaceOperation(intfName)
+-
+-	portOp := deletePortOperation(intfName)
+-
+-	mutateOp := detachPortOperation(portUUID, ovsd.OvsBridgeName)
+-
+-	// Perform OVS transaction
+-	operations := []ovsdb.Operation{*intfOp, *portOp, *mutateOp}
+-
+-	_, err = ovsd.ovsdbTransact(operations)
+-	return err
++// OwnedPort is an operation snapshot, not a name-based deletion capability.
++type OwnedPort struct{ row ovsdb.Row }
++type portTransaction func([]ovsdb.Operation) ([]ovsdb.OperationResult, error)
++
++func (ovsd *OvsBridgeDriver) cleanupTransact(ops []ovsdb.Operation) ([]ovsdb.OperationResult, error) {
++	ctx, cancel := context.WithTimeout(context.Background(), 7*time.Second)
++	defer cancel()
++	result, err := ovsd.OvsClient.Transact(ctx, ops...)
++	if err != nil {
++		return nil, fmt.Errorf("OVS cleanup transaction: %w", err)
++	}
++	if len(result) != len(ops) {
++		return nil, fmt.Errorf("OVS cleanup returned %d results for %d operations", len(result), len(ops))
++	}
++	for _, r := range result {
++		if r.Error != "" {
++			return nil, fmt.Errorf("OVS cleanup: %s: %s", r.Error, r.Details)
++		}
++	}
++	return result, nil
++}
++
++func capturePort(tx portTransaction, name, pod, netns, iface string, strict bool) (*OwnedPort, error) {
++	result, err := tx([]ovsdb.Operation{{Op: "select", Table: "Port", Where: []ovsdb.Condition{ovsdb.NewCondition("name", ovsdb.ConditionEqual, name)}, Columns: []string{"_uuid", "name", "external_ids"}}})
++	if err != nil {
++		return nil, err
++	}
++	if len(result) != 1 {
++		return nil, fmt.Errorf("unexpected Port query result")
++	}
++	if len(result[0].Rows) == 0 {
++		return nil, nil
++	}
++	if len(result[0].Rows) != 1 {
++		return nil, fmt.Errorf("ambiguous Port %q", name)
++	}
++	row := result[0].Rows[0]
++	ids, err := getExternalIDs(row)
++	if err != nil {
++		return nil, err
++	}
++	uuid, ok := row["_uuid"].(ovsdb.UUID)
++	if !ok || uuid.GoUUID == "" {
++		return nil, fmt.Errorf("Port %q has no UUID", name)
++	}
++	if ids["owner"] != ovsPortOwner {
++		return nil, fmt.Errorf("Port %q is not owned by ovs-cni", name)
++	}
++	if strict && (pod == "" || netns == "" || iface == "" || ids["contPodUid"] != pod || ids["contNetns"] != netns || ids["contIface"] != iface) {
++		return nil, fmt.Errorf("Port %q belongs to another CNI operation", name)
++	}
++	return &OwnedPort{row: row}, nil
++}
++
++func (ovsd *OvsBridgeDriver) CaptureOwnedPort(name, pod, netns, iface string) (*OwnedPort, error) {
++	return capturePort(ovsd.cleanupTransact, name, pod, netns, iface, true)
++}
++func deleteCapturedPort(tx portTransaction, port *OwnedPort) error {
++	if port == nil {
++		return nil
++	}
++	uuid := port.row["_uuid"].(ovsdb.UUID)
++	condition := ovsdb.NewCondition("_uuid", ovsdb.ConditionEqual, uuid)
++	zero := 0
++	ids := ovsdb.OvsSet{GoSet: []interface{}{uuid}}
++	// Wait guards the same UUID and full ownership snapshot inside the atomic
++	// transaction. Detach from actual references, never the configured bridge.
++	ops := []ovsdb.Operation{
++		{Op: "wait", Table: "Port", Where: []ovsdb.Condition{condition}, Columns: []string{"_uuid", "name", "external_ids"}, Until: "==", Rows: []ovsdb.Row{port.row}, Timeout: &zero},
++		{Op: "mutate", Table: "Bridge", Where: []ovsdb.Condition{ovsdb.NewCondition("ports", ovsdb.ConditionIncludes, ids)}, Mutations: []ovsdb.Mutation{*ovsdb.NewMutation("ports", ovsdb.MutateOperationDelete, ids)}},
++		{Op: "delete", Table: "Port", Where: []ovsdb.Condition{condition}},
++	}
++	if _, err := tx(ops); err != nil {
++		// A transport deadline can occur after commit. Only absence of this exact
++		// UUID proves completion; never retry deletion by the reusable port name.
++		result, readErr := tx([]ovsdb.Operation{{Op: "select", Table: "Port", Where: []ovsdb.Condition{condition}, Columns: []string{"_uuid"}}})
++		if readErr != nil {
++			return errors.Join(fmt.Errorf("delete Port failed: %w", err), fmt.Errorf("verification failed: %w", readErr))
++		}
++		if len(result) == 1 && len(result[0].Rows) == 0 {
++			return nil
++		}
++		return err
++	}
++	return nil
++}
++func (ovsd *OvsBridgeDriver) DeleteOwnedPort(port *OwnedPort) error {
++	return deleteCapturedPort(ovsd.cleanupTransact, port)
++}
++func (ovsd *OvsBridgeDriver) DeletePort(name string) error {
++	port, err := capturePort(ovsd.cleanupTransact, name, "", "", "", false)
++	if err != nil {
++		return err
++	}
++	return ovsd.DeleteOwnedPort(port)
+ }
+ 
+ func getExternalIDs(row map[string]interface{}) (map[string]string, error) {
+--- before/pkg/plugin/plugin.go
++++ after/pkg/plugin/plugin.go
+@@ -274,7 +274,7 @@
+ }
+ 
+ // CmdAdd add handler for attaching container into network
+-func CmdAdd(args *skel.CmdArgs) error {
++func CmdAdd(args *skel.CmdArgs) (err error) {
+ 	logCall("ADD", args)
+ 
+ 	envArgs, err := getEnvArgs(args.Args)
+@@ -403,6 +403,15 @@
+ 		}
+ 	}
+ 
++	// Check native ownership before any legacy stale-port cleanup can run.
++	var previous *ovsdb.OwnedPort
++	if netconf.InterfaceType == "dpdk" {
++		previous, err = ovsBridgeDriver.CaptureOwnedPort(hostIface.Name, contPodUid, args.Netns, args.IfName)
++		if err != nil {
++			return err
++		}
++	}
++
+ 	if err := ovsBridgeDriver.CleanupStaleHbn(contIface.Name); err != nil {
+ 		return err
+ 	}
+@@ -413,49 +422,38 @@
+ 
+ 	dpfId += "/" + contIface.Name
+ 
+-	found, _ := ovsDriver.IsPortPresent(hostIface.Name)
+-
+-	if found {
+-		log.Printf("CmdAdd port already managed by OVS trying to remove it: %v", hostIface.Name)
+-		if err := removeOvsPort(ovsBridgeDriver, hostIface.Name); err != nil {
+-			return err
+-		}
+-	}
+-
++	// Existing representor rows may belong to a different pod after reboot.
++	// Never use generic owner/name deletion to claim those rows.
++	if netconf.InterfaceType == "dpdk" {
++		if err = ovsBridgeDriver.DeleteOwnedPort(previous); err != nil {
++			return err
++		}
++	} else {
++		found, inspectErr := ovsDriver.IsPortPresent(hostIface.Name)
++		if inspectErr != nil {
++			return inspectErr
++		}
++		if found {
++			if err = removeOvsPort(ovsBridgeDriver, hostIface.Name); err != nil {
++				return err
++			}
++		}
++	}
++
++	// Install rollback before attachment: attachment can create the Port then
++	// fail while bringing up the netdev or constructing patch ports.
++	defer func() {
++		if err != nil {
++			if cleanupErr := ovsBridgeDriver.RollbackCreatedPorts(); cleanupErr != nil {
++				log.Printf("Failed operation-owned OVS rollback: %v", cleanupErr)
++			}
++		}
++	}()
+ 	if err = attachIfaceToBridge(ovsBridgeDriver, hostIface.Name, contIface,
+-		netconf.OfportRequest, vlanTagNum, trunks,
+-		portType, netconf.InterfaceType, mtu, args.Netns,
++		netconf.OfportRequest, vlanTagNum, trunks, portType, netconf.InterfaceType, mtu, args.Netns,
+ 		ovnPort, contPodUid, dpfId); err != nil {
+ 		return err
+ 	}
+-	defer func() {
+-		if err != nil {
+-			// Unlike veth pair, OVS port will not be automatically removed
+-			// if the following IPAM configuration fails and netns gets removed.
+-			portName, portFound, err := getOvsPortForContIface(ovsBridgeDriver, args.IfName, args.Netns)
+-			if err != nil {
+-				log.Printf("Failed best-effort cleanup: %v", err)
+-			}
+-			if portFound {
+-				if err := removeOvsPort(ovsBridgeDriver, portName); err != nil {
+-					log.Printf("Failed best-effort cleanup: %v", err)
+-				}
+-				// TODO: HACK Check if there is a port added on br-hbn in order to delete a patches between br-sfc <-> br-hbn
+-				if ovsBridgeDriver.OvsBridgeName == ovsdb.HbnBridge {
+-					portOnBrA := fmt.Sprintf("p%s%s", portName, "brhbn")
+-					portOnBrB := fmt.Sprintf("p%s%s", portName, "brsfc")
+-					if err := removeOvsPort(ovsBridgeDriver, portOnBrA); err != nil {
+-						log.Printf("Failed best-effort cleanup: %v\n", err)
+-					}
+-					ovsBridgeDriver.OvsBridgeName = ovsdb.SfcBridge
+-					if err := removeOvsPort(ovsBridgeDriver, portOnBrB); err != nil {
+-						log.Printf("Failed best-effort cleanup: %v\n", err)
+-					}
+-					ovsBridgeDriver.OvsBridgeName = ovsdb.HbnBridge
+-				}
+-			}
+-		}
+-	}()
+ 
+ 	result := &current.Result{
+ 		Interfaces: []*current.Interface{hostIface, contIface},
+--- before/pkg/ovsdb/cleanup_owned_test.go
++++ after/pkg/ovsdb/cleanup_owned_test.go
+@@ -0,0 +1,200 @@
++package ovsdb
++
++import (
++	"context"
++	"errors"
++	"reflect"
++	"testing"
++
++	"github.com/ovn-org/libovsdb/client"
++	wire "github.com/ovn-org/libovsdb/ovsdb"
++)
++
++type cleanupDB struct {
++	client.Client
++	row     wire.Row
++	bridge  string
++	linked  bool
++	timeout bool
++	commit  bool
++	before  func()
++}
++
++func (d *cleanupDB) Transact(_ context.Context, ops ...wire.Operation) ([]wire.OperationResult, error) {
++	if d.before != nil && ops[0].Op != "select" {
++		f := d.before
++		d.before = nil
++		f()
++	}
++	result := make([]wire.OperationResult, len(ops))
++	row := d.row
++	linked := d.linked
++	matches := func(where []wire.Condition) bool {
++		if row == nil {
++			return false
++		}
++		for _, c := range where {
++			if !reflect.DeepEqual(row[c.Column], c.Value) {
++				return false
++			}
++		}
++		return true
++	}
++	for i, op := range ops {
++		switch op.Op {
++		case "select":
++			if matches(op.Where) {
++				result[i].Rows = []wire.Row{row}
++			}
++		case "wait":
++			if !matches(op.Where) || !reflect.DeepEqual(op.Rows, []wire.Row{row}) {
++				result[i].Error = "timed out"
++				return result, nil
++			}
++		case "mutate":
++			if op.Table != "Bridge" {
++				return nil, errors.New("unexpected table")
++			}
++			for _, c := range op.Where {
++				if c.Column == "name" && c.Value == d.bridge {
++					linked = false
++				}
++				if c.Column == "ports" && c.Function == wire.ConditionIncludes && row != nil {
++					set := c.Value.(wire.OvsSet)
++					if len(set.GoSet) == 1 && reflect.DeepEqual(set.GoSet[0], row["_uuid"]) {
++						linked = false
++					}
++				}
++			}
++		case "delete":
++			if op.Table == "Port" && matches(op.Where) {
++				row = nil
++			}
++		default:
++			return nil, errors.New("unexpected operation")
++		}
++	}
++	if row == nil && linked {
++		result[len(result)-1].Error = "referential integrity violation"
++		return result, nil
++	}
++	if d.timeout && ops[0].Op != "select" {
++		if d.commit {
++			d.row = row
++			d.linked = linked
++		}
++		return nil, context.DeadlineExceeded
++	}
++	d.row = row
++	d.linked = linked
++	return result, nil
++}
++func cleanupFixture() (*OvsBridgeDriver, *cleanupDB) {
++	ids := wire.OvsMap{GoMap: map[interface{}]interface{}{"owner": ovsPortOwner, "contPodUid": "pod", "contNetns": "ns", "contIface": "eth0"}}
++	db := &cleanupDB{row: wire.Row{"_uuid": wire.UUID{GoUUID: "00000000-0000-0000-0000-000000000001"}, "name": "sf0", "external_ids": ids}, bridge: "actual", linked: true}
++	return &OvsBridgeDriver{OvsDriver: OvsDriver{OvsClient: db}, OvsBridgeName: "configured"}, db
++}
++func TestCleanupActualBridge(t *testing.T) {
++	d, db := cleanupFixture()
++	if err := d.DeletePort("sf0"); err != nil {
++		t.Fatal(err)
++	}
++	if db.row != nil || db.linked {
++		t.Fatal("port or bridge reference remains")
++	}
++}
++func TestCleanupOwnedGuards(t *testing.T) {
++	for _, bad := range []string{"pod", "ns", "iface", "missing"} {
++		t.Run(bad, func(t *testing.T) {
++			d, db := cleanupFixture()
++			pod, ns, iface := "pod", "ns", "eth0"
++			switch bad {
++			case "pod":
++				pod = "other"
++			case "ns":
++				ns = "other"
++			case "iface":
++				iface = "other"
++			case "missing":
++				pod = ""
++			}
++			if _, err := d.CaptureOwnedPort("sf0", pod, ns, iface); err == nil {
++				t.Fatal("foreign operation accepted")
++			}
++			if db.row == nil || !db.linked {
++				t.Fatal("foreign row mutated")
++			}
++		})
++	}
++}
++func TestCleanupCapturedUUIDAndOwnershipRace(t *testing.T) {
++	for _, replace := range []bool{false, true} {
++		t.Run(map[bool]string{false: "ownerChange", true: "sameNameReplacement"}[replace], func(t *testing.T) {
++			d, db := cleanupFixture()
++			p, err := d.CaptureOwnedPort("sf0", "pod", "ns", "eth0")
++			if err != nil {
++				t.Fatal(err)
++			}
++			db.before = func() {
++				row := wire.Row{}
++				for k, v := range db.row {
++					row[k] = v
++				}
++				if replace {
++					row["_uuid"] = wire.UUID{GoUUID: "00000000-0000-0000-0000-000000000002"}
++				} else {
++					row["external_ids"] = wire.OvsMap{GoMap: map[interface{}]interface{}{"owner": ovsPortOwner, "contPodUid": "other"}}
++				}
++				db.row = row
++			}
++			err = d.DeleteOwnedPort(p)
++			if !replace && err == nil {
++				t.Fatal("owner race accepted")
++			}
++			if db.row == nil || !db.linked {
++				t.Fatal("replacement was deleted")
++			}
++		})
++	}
++}
++func TestCleanupTimeoutVerification(t *testing.T) {
++	for _, commit := range []bool{false, true} {
++		t.Run(map[bool]string{false: "notCommitted", true: "committed"}[commit], func(t *testing.T) {
++			d, db := cleanupFixture()
++			p, err := d.CaptureOwnedPort("sf0", "pod", "ns", "eth0")
++			if err != nil {
++				t.Fatal(err)
++			}
++			db.timeout = true
++			db.commit = commit
++			err = d.DeleteOwnedPort(p)
++			if commit && err != nil {
++				t.Fatal(err)
++			}
++			if !commit && !errors.Is(err, context.DeadlineExceeded) {
++				t.Fatalf("lost uncommitted timeout: %v", err)
++			}
++			if (db.row == nil) != commit {
++				t.Fatal("incorrect final state")
++			}
++		})
++	}
++}
++
++func TestCleanupVerificationPreservesBothErrors(t *testing.T) {
++	d, _ := cleanupFixture()
++	p, err := d.CaptureOwnedPort("sf0", "pod", "ns", "eth0")
++	if err != nil {
++		t.Fatal(err)
++	}
++	verifyErr := errors.New("verification transport failed")
++	err = deleteCapturedPort(func(ops []wire.Operation) ([]wire.OperationResult, error) {
++		if ops[0].Op == "select" {
++			return nil, verifyErr
++		}
++		return nil, context.DeadlineExceeded
++	}, p)
++	if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, verifyErr) {
++		t.Fatalf("lost error cause: %v", err)
++	}
++}
+--- before/pkg/ovsdb/cleanup_integration_test.go
++++ after/pkg/ovsdb/cleanup_integration_test.go
+@@ -0,0 +1,110 @@
++package ovsdb
++
++import (
++	"bytes"
++	current "github.com/containernetworking/cni/pkg/types/100"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strings"
++	"testing"
++	"time"
++)
++
++// Uses a private userspace database only: no ovs-vswitchd, kernel devices,
++// privileges, or deployed socket. Supply an extracted OVS package tree.
++func TestCleanupPrivateOVSDB(t *testing.T) {
++	root := os.Getenv("CNI_CLEANUP_OVS_ROOT")
++	if root == "" {
++		t.Skip("private OVS tools not supplied")
++	}
++	dir := t.TempDir()
++	db := filepath.Join(dir, "conf.db")
++	sock := filepath.Join(dir, "db.sock")
++	ctl := filepath.Join(dir, "ctl")
++	run := func(tool string, args ...string) string {
++		t.Helper()
++		out, err := exec.Command(filepath.Join(root, tool), args...).CombinedOutput()
++		if err != nil {
++			t.Fatalf("%s: %v: %s", tool, err, out)
++		}
++		return strings.TrimSpace(string(out))
++	}
++	run("usr/bin/ovsdb-tool", "create", db, filepath.Join(root, "usr/share/openvswitch/vswitch.ovsschema"))
++	var logs bytes.Buffer
++	server := exec.Command(filepath.Join(root, "usr/sbin/ovsdb-server"), "--no-chdir", "--unixctl="+ctl, "--remote=punix:"+sock, db)
++	server.Stdout = &logs
++	server.Stderr = &logs
++	if err := server.Start(); err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() {
++		run("usr/bin/ovs-appctl", "-t", ctl, "exit")
++		if err := server.Wait(); err != nil {
++			t.Errorf("server: %v: %s", err, logs.String())
++		}
++	})
++	for i := 0; i < 100; i++ {
++		if _, err := os.Stat(sock); err == nil {
++			break
++		}
++		time.Sleep(10 * time.Millisecond)
++	}
++	vs := func(args ...string) string {
++		t.Helper()
++		return run("usr/bin/ovs-vsctl", append([]string{"--no-wait", "--timeout=3", "--db=unix:" + sock}, args...)...)
++	}
++	vs("add-br", "actual")
++	vs("add-br", "configured")
++	vs("add-port", "actual", "sf0", "--", "set", "Port", "sf0", "external_ids:owner="+ovsPortOwner, "external_ids:contPodUid=pod", "external_ids:contNetns=ns", "external_ids:contIface=eth0")
++	driver, err := NewOvsBridgeDriver("configured", "unix:"+sock)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer driver.OvsClient.Close()
++	if err := driver.DeletePort("sf0"); err != nil {
++		t.Fatal(err)
++	}
++	if got := vs("--if-exists", "get", "Port", "sf0", "name"); got != "" {
++		t.Fatalf("Port remains %q", got)
++	}
++	if got := vs("--if-exists", "get", "Interface", "sf0", "name"); got != "" {
++		t.Fatalf("Interface strong-reference GC failed %q", got)
++	}
++	// Model the next failure boundary: CreatePort committed but LinkSetUp fails.
++	// Rollback must use the UUID returned by insert, not a later name lookup.
++	if err := driver.CreatePort("sf1", "ns", "eth0", "", "", &current.Interface{Name: "eth0"}, 0, 0, nil, "trunk", 9000, "system", "pod"); err != nil {
++		t.Fatal(err)
++	}
++	if err := driver.CreatePort("sf1", "other", "eth0", "", "", &current.Interface{Name: "eth0"}, 0, 0, nil, "trunk", 9000, "system", "other"); err == nil {
++		t.Fatal("CreatePort adopted existing row")
++	}
++	token := driver.createdPorts["sf1"]
++	if token == nil {
++		t.Fatal("insert UUID was not captured")
++	}
++	if err := driver.CreatePatch("sf1", "eth0", "actual", "configured"); err != nil {
++		t.Fatal(err)
++	}
++	if err := driver.RollbackCreatedPorts(); err != nil {
++		t.Fatal(err)
++	}
++	for _, name := range []string{"psf1actual", "psf1configured"} {
++		if got := vs("--if-exists", "get", "Port", name, "name"); got != "" {
++			t.Fatalf("patch rollback left %s", name)
++		}
++	}
++	if got := vs("--if-exists", "get", "Port", "sf1", "name"); got != "" {
++		t.Fatal("rollback left created Port")
++	}
++	vs("add-port", "actual", "sf1", "--", "set", "Port", "sf1", "external_ids:owner="+ovsPortOwner, "external_ids:contPodUid=other", "external_ids:contNetns=other", "external_ids:contIface=eth0")
++	if _, err := driver.CaptureOwnedPort("sf1", "pod", "ns", "eth0"); err == nil {
++		t.Fatal("foreign pod accepted")
++	}
++	if err := driver.DeleteOwnedPort(token); err != nil {
++		t.Fatal(err)
++	}
++	if got := vs("port-to-br", "sf1"); got != "actual" {
++		t.Fatal("old UUID deleted replacement")
++	}
++}

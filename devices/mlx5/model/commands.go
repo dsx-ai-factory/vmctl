@@ -29,15 +29,32 @@ func (m *Model) dispatch(input, output []byte) error {
 		wireInput := input
 		defer func() { m.Trace(opcode, modifier, wireInput, len(output), output[0]) }()
 	}
+	if opcode >= 0x500 && opcode <= 0x504 || opcode == 0x50a {
+		return m.kernelUMRQP(opcode, input, output)
+	}
+	if opcode == 0x705 || opcode == 0x706 || opcode == 0x90c || opcode == 0x90e {
+		return m.kernelReceiveResource(opcode, input, output)
+	}
 	if opcode == 0xa08 || opcode == 0xa0a {
 		return m.userMemoryCommand(opcode, input, output)
 	}
 	if opcode == 0xa04 || opcode == 0xa06 {
 		return m.userContextCommand(opcode, input, output)
 	}
-	// User contexts may query capabilities and allocate owned protection domains,
-	// UARs, transport domains, and transmit interfaces. Other object classes
-	// remain unavailable to user commands.
+	if opcode >= 0xa00 && opcode <= 0xa03 && modifier == meterObjectType {
+		return m.meterCommand(opcode, input, output)
+	}
+	if opcode >= 0xa00 && opcode <= 0xa03 && hwsLeafType(modifier) {
+		return m.hwsLeafCommand(opcode, input, output)
+	}
+	if binary.BigEndian.Uint16(input[2:4]) == sharedSteeringUID {
+		if _, ok := flowCommands[opcode]; ok {
+			return m.flowCommand(opcode, input, output)
+		}
+	}
+	// Dispatch owned userspace objects without erasing their UID. Only generic
+	// read-only capability queries are normalized below; privileged switch roots
+	// and ingress configuration remain kernel-only.
 	if uid := binary.BigEndian.Uint16(input[2:4]); uid != 0 {
 		sharedResource := uid == 0xffff && (opcode == 0x301 || opcode == 0x302 || opcode == 0x303 ||
 			opcode == opAllocQCounter || opcode == opDeallocQCounter || opcode == opQueryQCounter)
@@ -58,8 +75,29 @@ func (m *Model) dispatch(input, output []byte) error {
 				m.resourceCommand(opcode, input, output)
 				return nil
 			}
-			if opcode == 0x912 || opcode == 0x914 || opcode == 0x915 {
+			if opcode >= 0x200 && opcode <= 0x202 {
+				return m.registeredKeyCommand(opcode, input, output)
+			}
+			if opcode >= 0x900 && opcode <= 0x903 || opcode >= 0x908 && opcode <= 0x90b {
+				return m.ownedReceiveCommand(opcode, input, output)
+			}
+			if opcode >= 0x400 && opcode <= 0x402 || opcode >= 0x904 && opcode <= 0x907 {
+				return m.devxQueueCommand(opcode, input, output)
+			}
+			if (opcode >= 0x900 && opcode <= 0x90b) || (opcode >= 0x916 && opcode <= 0x919) || opcode == 0x400 || opcode == 0x401 || opcode == 0x402 || opcode == 0x912 || opcode == 0x914 || opcode == 0x915 {
 				return m.nicCommand(opcode, input, output)
+			}
+			if opcode == 0x752 {
+				return m.eswVportCommand(opcode, input, output)
+			}
+			if _, ok := flowCommands[opcode]; ok && opcode != 0x92f {
+				return m.flowCommand(opcode, input, output)
+			}
+			if opcode == 0x940 || opcode == 0x941 {
+				return m.modifyHeaderCommand(opcode, input, output)
+			}
+			if opcode >= 0x939 && opcode <= 0x93b {
+				return m.flowCounterCommand(opcode, input, output)
 			}
 			if opcode != 0x100 {
 				output[0] = 2
@@ -77,6 +115,11 @@ func (m *Model) dispatch(input, output []byte) error {
 		minOut = 112
 	case opQueryPages, opManagePages, opSetISSI, 0x103, 0x302, 0x800, 0x801, 0x802, 0x803, 0x80e, 0x80f, 0x816, 0x817:
 	case 0x100:
+		defer func() {
+			if input[8] == 0 && input[9] == 0 && binary.BigEndian.Uint16(input[10:12]) == 0 {
+				m.experimentalHWSGates(modifier>>1, output)
+			}
+		}()
 		minOut = 4112
 	case 0x109:
 		minIn = 4112
@@ -93,6 +136,12 @@ func (m *Model) dispatch(input, output []byte) error {
 	case 0x805:
 		minIn, minOut = 32, 32
 	default:
+		if opcode == 0x752 || opcode == 0x753 {
+			return m.eswVportCommand(opcode, input, output)
+		}
+		if opcode == 0x940 || opcode == 0x941 {
+			return m.modifyHeaderCommand(opcode, input, output)
+		}
 		if opcode >= 0x939 && opcode <= 0x93b {
 			return m.flowCounterCommand(opcode, input, output)
 		}
@@ -229,6 +278,10 @@ func (m *Model) dispatch(input, output []byte) error {
 			output[0] = 4
 			return nil
 		}
+		if modifier>>1 == 0x20 || modifier>>1 == 0x1b {
+			m.hwsCapabilityQuery(modifier>>1, input, output)
+			return nil
+		}
 		if input[8] != 0 || binary.BigEndian.Uint16(input[10:12]) != 0 {
 			function := binary.BigEndian.Uint16(input[10:12])
 			if sf := m.sfFor(function); sf != nil && sf.model != nil && sf.state != sfInvalid && input[8] == 0x80 && input[9] == 0 && modifier>>1 == 0 {
@@ -270,6 +323,9 @@ func (m *Model) dispatch(input, output []byte) error {
 			for _, sectionName := range []string{"ft_field_support", "ft_field_bitmask_support"} {
 				if m.sfSupported {
 					set(section(properties, "flow_table_prop_layout", sectionName), "flow_table_fields_supported", "source_eswitch_port", 1)
+					if m.switchID != 0 {
+						set(section(properties, "flow_table_prop_layout", sectionName), "flow_table_fields_supported", "metadata_reg_c_0", 1)
+					}
 				}
 				supported := section(properties, "flow_table_prop_layout", sectionName)
 				for _, name := range []string{"outer_dmac", "outer_smac", "outer_ether_type", "outer_ip_version", "outer_first_prio", "outer_first_cfi", "outer_first_vid", "outer_sip", "outer_dip", "outer_frag", "outer_ip_protocol", "outer_ip_ecn", "outer_ip_dscp", "outer_udp_sport", "outer_udp_dport", "outer_tcp_sport", "outer_tcp_dport", "outer_tcp_flags"} {
@@ -282,9 +338,9 @@ func (m *Model) dispatch(input, output []byte) error {
 				break
 			}
 			// QoS meter allocation: single-object granularity, ranges up to
-			// 64 objects, 256 objects per function. Other QoS features absent.
-			output[16+37] = 6
-			output[16+38] = 8
+			// 8192 objects, 8192 objects per function. Other QoS features absent.
+			output[16+37] = meterObjectMaxLog
+			output[16+38] = meterObjectMaxLog
 		case 8, 9:
 			m.switchCaps(modifier>>1, output)
 		default:
@@ -306,7 +362,10 @@ func (m *Model) dispatch(input, output []byte) error {
 		for _, name := range []string{"log_uar_page_sz", "log_max_qp", "drain_sigerr"} {
 			set(proposed, "cmd_hca_cap", name, get(m.caps[:], "cmd_hca_cap", name))
 		}
-		if !bytes.Equal(proposed, m.caps[:]) || !allZero(input[272:]) {
+		expected := make([]byte, 4112)
+		copy(expected[16:272], m.caps[:])
+		m.experimentalHWSGates(0, expected)
+		if !bytes.Equal(proposed, expected[16:272]) || !allZero(input[272:]) {
 			output[0] = 3
 			return nil
 		}
@@ -327,7 +386,7 @@ func (m *Model) dispatch(input, output []byte) error {
 			output[0] = 3
 			return nil
 		}
-		if len(m.eqs) != 0 || len(m.resources) != 0 || len(m.mkeys) != 0 || len(m.cqs) != 0 || len(m.objects) != 0 || len(m.tables) != 0 || len(m.qCounters) != 0 || len(m.meters) != 0 || len(m.flowCounters) != 0 {
+		if len(m.eqs) != 0 || len(m.resources) != 0 || len(m.mkeys) != 0 || len(m.cqs) != 0 || len(m.objects) != 0 || len(m.tables) != 0 || len(m.qCounters) != 0 || len(m.meters) != 0 || len(m.flowCounters) != 0 || len(m.modifyHeaders) != 0 || len(m.hwsLeaves) != 0 {
 			output[0] = 6
 			return nil
 		}
@@ -381,11 +440,11 @@ func allZero(b []byte) bool {
 func generalCaps() [256]byte {
 	var caps [256]byte
 	for name, value := range map[string]uint64{
-		"port_type": 1, "num_ports": 1, "log_max_eq": 8, "log_max_eq_sz": 15,
+		"hca_cap_2": 1, "port_type": 1, "num_ports": 1, "log_max_eq": 8, "log_max_eq_sz": 15,
 		"log_max_pd": 6, "log_max_transport_domain": 6, "log_max_qp": 6,
 		"num_of_uars_per_page": 1,
 		"eth_net_offloads":     1, "nic_flow_table": 1, "log_max_cq": 6, "log_max_cq_sz": 15,
-		"log_max_mkey": 6, "log_max_mrw_sz": 64, "log_max_rq": 6, "log_max_sq": 6, "log_max_tir": 6, "log_max_tis": 6, "log_max_rqt": 6, "log_max_rqt_size": 7,
+		"log_max_srq_sz": 1, "log_max_srq": 1, "log_max_mkey": 6, "log_max_mrw_sz": 64, "log_max_rq": 6, "log_max_sq": 6, "log_max_tir": 6, "log_max_tis": 6, "log_max_rqt": 6, "log_max_rqt_size": 7,
 		"basic_cyclic_rcv_wqe": 1, "log_max_wq_sz": 10, "log_max_qp_sz": 10,
 		"log_min_stride_sz_rq": 4, "log_max_stride_sz_rq": 8, "log_min_stride_sz_sq": 6, "log_max_stride_sz_sq": 6,
 		"max_wqe_sz_sq": 1024, "max_wqe_sz_rq": 256, "log_bf_reg_size": 9,
@@ -468,6 +527,10 @@ func (m *Model) resourceCommand(op uint16, in, out []byte) {
 			return
 		}
 		if kind == 0x800 {
+			if m.rtcReferences(0x800, id) {
+				out[0] = 6
+				return
+			}
 			for _, meter := range m.meters {
 				if meter.pd == id {
 					out[0] = 6
@@ -482,6 +545,10 @@ func (m *Model) resourceCommand(op uint16, in, out []byte) {
 			}
 		}
 		for objectKey, obj := range m.objects {
+			if (kind == 0x800 && obj.reservedPD == id) || (kind == 0x80e && obj.reservedXRCD == id) {
+				out[0] = 6
+				return
+			}
 			if kind == 0x816 && (objectKey.kind == 0x900 || objectKey.kind == 0x912) {
 				layout := "tirc"
 				if objectKey.kind == 0x912 {
@@ -492,7 +559,7 @@ func (m *Model) resourceCommand(op uint16, in, out []byte) {
 					return
 				}
 			}
-			if (kind == 0x800 || kind == 0x802) && (objectKey.kind == 0x904 || objectKey.kind == 0x908) {
+			if (kind == 0x800 || kind == 0x802) && (objectKey.kind == 0x904 || objectKey.kind == 0x908 || objectKey.kind == 0x500) {
 				name := "pd"
 				if kind == 0x802 {
 					name = "uar_page"

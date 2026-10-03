@@ -140,6 +140,16 @@ func (m *Model) sfCommand(op uint16, in, out []byte) error {
 		sf.model = child
 		return m.setSFState(function, sfAllocated)
 	case opDeallocSF:
+		if m.stcReferencesVport(function) {
+			out[0] = 6
+			return nil
+		}
+		for _, table := range m.tables {
+			if table.kind == 3 && table.vport == function {
+				out[0] = 6
+				return nil
+			}
+		}
 		if !allZero(in[12:]) {
 			out[0] = 3
 			return nil

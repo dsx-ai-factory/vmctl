@@ -13,7 +13,8 @@ version when contents change.
 Adds read-only discovery adapters/SF inventory, native-image Supervisor
 preparation, physical uplink MTU 9216 and real NVUE probes. Keeps native
 container-local PID namespaces and NVUE startup; neither `hostPID` nor
-`hostNetwork` is enabled. Unsupported `nl2doca` stays stopped. A ConfigMap hash triggers rollout;
+`hostNetwork` is enabled. Software-mode nodes keep `nl2doca` stopped. Nodes with
+`/etc/nico-local-doca-on` retain the vendor daemon and reload helper. A ConfigMap hash triggers rollout;
 pod recreation needs no repair patch. Native inputs still own tenant networks,
 SF layout, credentials and HBN sidecar behavior.
 

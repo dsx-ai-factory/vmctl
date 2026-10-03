@@ -5,11 +5,14 @@ package model
 
 import "encoding/binary"
 
-const flowCounterLimit = 256
-const flowCounterIDLimit = 512 // Includes alignment gaps; capacity remains 256.
+const flowCounterLimit = 32768
+const flowCounterIDLimit = 2 * flowCounterLimit // Bounded alignment gaps; capacity counts occupied slots.
 const flowCounterBulk = 128
+const flowCounterMaxLog = 15 // GENERAL_DEVICE_2 PD/log allocation; total capacity unchanged.
 
 type flowCounter struct {
+	owner           uint16
+	pd              uint32
 	packets, octets uint64
 	base, count     uint32
 }
@@ -31,27 +34,54 @@ func (m *Model) flowCounterCommand(op uint16, in, out []byte) error {
 		out[0] = 4
 		return nil
 	}
-	if !allZero(in[2:8]) {
+	uid, owned := m.steeringOwner(in)
+	if !owned || !allZero(in[4:8]) {
 		out[0] = 3
 		return nil
 	}
 	if op == 0x939 {
-		if !allZero(in[8:15]) || in[15] > 1 {
+		pd := binary.BigEndian.Uint32(in[8:12])
+		log := in[14]
+		if pd > 0xffffff || !allZero(in[12:14]) || log > flowCounterMaxLog || in[15] > 1 || log != 0 && in[15] != 0 || pd != 0 && (!m.resources[resourceKey{0x800, pd}] || m.resourceOwners[resourceKey{0x800, pd}] != uid) {
 			out[0] = 3
 			return nil
 		}
-		count := uint32(1)
+		count := uint32(1) << log
 		if in[15] == 1 {
 			count = flowCounterBulk
 		}
-		if len(m.flowCounters)+int(count) > flowCounterLimit {
+		// PD allocations reserve whole ASO groups, including holes. Legacy
+		// counters may not occupy those holes and expose foreign group members.
+		span := count
+		if pd != 0 {
+			span = max(span, 4)
+		}
+		occupied := len(m.flowCounters)
+		var protected [][2]uint32
+		for id, counter := range m.flowCounters {
+			if id == counter.base && counter.pd != 0 {
+				n := max(counter.count, 4)
+				occupied += int(n - counter.count)
+				protected = append(protected, [2]uint32{id, id + n})
+			}
+		}
+		if occupied+int(span) > flowCounterLimit {
 			out[0] = 0xf
 			return nil
 		}
 		// Reserve ID zero, which represents no counter in flow entries.
-		for base := count; base+count <= flowCounterIDLimit; base += count {
+		for base := span; base+span <= flowCounterIDLimit; base += span {
 			free := true
-			for id := base; id < base+count; id++ {
+			for _, extent := range protected {
+				if base < extent[1] && extent[0] < base+span {
+					free = false
+					break
+				}
+			}
+			if !free {
+				continue
+			}
+			for id := base; id < base+span; id++ {
 				if m.flowCounters[id] != nil {
 					free = false
 					break
@@ -61,7 +91,7 @@ func (m *Model) flowCounterCommand(op uint16, in, out []byte) error {
 				continue
 			}
 			for id := base; id < base+count; id++ {
-				m.flowCounters[id] = &flowCounter{base: base, count: count}
+				m.flowCounters[id] = &flowCounter{owner: uid, pd: pd, base: base, count: count}
 			}
 			binary.BigEndian.PutUint32(out[8:12], base)
 			return nil
@@ -79,8 +109,16 @@ func (m *Model) flowCounterCommand(op uint16, in, out []byte) error {
 			out[0] = 5
 			return nil
 		}
+		if counter.owner != uid {
+			out[0] = 3
+			return nil
+		}
 		if !allZero(in[12:]) {
 			out[0] = 3
+			return nil
+		}
+		if m.stcReferences(0x14, id, counter.count) {
+			out[0] = 6
 			return nil
 		}
 		for _, table := range m.tables {
@@ -114,6 +152,14 @@ func (m *Model) flowCounterCommand(op uint16, in, out []byte) error {
 	if len(out) < 16+int(count)*16 {
 		out[0] = 0x51
 		return nil
+	}
+	// Validate the whole range before returning or clearing any counters. A
+	// sparse bulk read may include unallocated IDs, never a foreign owner.
+	for n := uint32(0); n < count; n++ {
+		if counter := m.flowCounters[id+n]; counter != nil && counter.owner != uid {
+			out[0] = 3
+			return nil
+		}
 	}
 	for n := uint32(0); n < count; n++ {
 		offset := 16 + int(n)*16

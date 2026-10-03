@@ -141,6 +141,10 @@ install -m 0755 /tmp/nico-local-seed-credentials \
   /usr/share/nico-local/seed-credentials.sh
 install -m 0755 /tmp/nico-local-provision-lab \
   /usr/share/nico-local/provision-lab.sh
+install -m 0755 /tmp/vm-nico-restore-ready /usr/local/libexec/vm-nico-restore-ready
+install -m 0644 /tmp/vm-nico-restore-ready.service /etc/systemd/system/vm-nico-restore-ready.service
+systemctl enable vm-nico-restore-ready.service
+
 install -m 0755 /tmp/nico-local-first-boot \
   /usr/local/libexec/vm-first-boot
 install -m 0755 /tmp/nico-local-publish-site-root \

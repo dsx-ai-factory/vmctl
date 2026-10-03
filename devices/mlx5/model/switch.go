@@ -118,9 +118,17 @@ func (m *Model) switchCaps(group uint16, out []byte) {
 		// but must not advertise an additional ECPF representor to itself.
 		out[19] = 0x40
 	}
+	if m.sfSupported && group == 9 {
+		// esw_uplink_ingress_acl (e_switch_cap bit8).
+		out[17] |= 0x80
+	}
 	if !m.sfSupported || group != 8 {
 		return
 	}
+	// C0 can pass from the FDB into the manager NIC receive pipeline. Other
+	// vports explicitly reject a nonzero pass mask until their links carry it.
+	out[16] = 1
+	m.ingressCaps(out)
 	properties := out[16+64 : 16+128]
 	for name, value := range map[string]uint64{
 		"ft_support": 1, "flow_modify_en": 1, "modify_root": 1,
@@ -137,6 +145,26 @@ func (m *Model) switchCaps(group uint16, out []byte) {
 		supported := section(properties, "flow_table_prop_layout", sectionName)
 		for _, name := range []string{"outer_dmac", "source_eswitch_port", "metadata_reg_c_0", "metadata_reg_c_1", "metadata_reg_c_2", "metadata_reg_c_3", "metadata_reg_c_4", "metadata_reg_c_5", "metadata_reg_c_6", "metadata_reg_c_7"} {
 			set(supported, "flow_table_fields_supported", name, 1)
+		}
+	}
+}
+
+// Ingress ACLs support firmware-managed ALLOW/DROP and SET-C0 only. Keep HWS,
+// VLAN manipulation, counters, ASO and egress ACL capabilities unset.
+func (m *Model) ingressCaps(out []byte) {
+	properties := out[16+128 : 16+192]
+	for name, value := range map[string]uint64{
+		"ft_support": 1, "flow_modify_en": 1, "modify_root": 1,
+		"identified_miss_table_mode": 1, "flow_table_modify": 1, "reset_root_to_default": 1,
+		"log_max_ft_size": 16, "max_ft_level": 64, "log_max_ft_num": m.objectLimitLog(0x930),
+		"log_max_modify_header_context": 7, "max_modify_header_actions": 8, "log_max_flow": 12,
+	} {
+		set(properties, "flow_table_prop_layout", name, value)
+	}
+	for _, name := range []string{"ft_field_support", "ft_field_bitmask_support"} {
+		supported := section(properties, "flow_table_prop_layout", name)
+		for _, field := range []string{"outer_dmac", "metadata_reg_c_0"} {
+			set(supported, "flow_table_fields_supported", field, 1)
 		}
 	}
 }

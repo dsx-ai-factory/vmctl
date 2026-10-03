@@ -38,7 +38,7 @@ func TestSwitchRecoversAfterJumboQueueFull(t *testing.T) {
 	m.SetPacketLink(packet.NewClient(peers, 0))
 	a := bytes.Repeat([]byte{0x41}, 9000)
 	copy(a, ethernetFrame())
-	if consumed, err := m.forwardSwitch(switchPacket{0, 9, a}); err != nil || !consumed {
+	if consumed, err := m.forwardSwitch(switchPacket{source: 0, sqn: 9, frame: a}); err != nil || !consumed {
 		t.Fatalf("first packet: consumed=%v err=%v", consumed, err)
 	}
 	if len(peers.sent) != 0 {
@@ -50,7 +50,7 @@ func TestSwitchRecoversAfterJumboQueueFull(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		b := bytes.Repeat([]byte{byte(0x42 + i)}, 9000)
 		copy(b, ethernetFrame())
-		if consumed, err := m.forwardSwitch(switchPacket{0, 9, b}); err != nil || !consumed {
+		if consumed, err := m.forwardSwitch(switchPacket{source: 0, sqn: 9, frame: b}); err != nil || !consumed {
 			t.Fatalf("later packet: consumed=%v err=%v", consumed, err)
 		}
 	}
