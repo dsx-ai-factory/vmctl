@@ -108,6 +108,33 @@ def main():
         verify("after-reconfigure")
         guest("tor", "networkd-restart", "systemctl restart systemd-networkd; sleep 3")
         verify("after-restart")
+        # Reach the ToR's user-network gateway from routed peer loopbacks. A
+        # host route overrides each peer's own connected management subnet.
+        gateway = json.loads(guest("tor", "nat-default",
+                                  "ip -j -4 route show default").stdout)[0]['gateway']
+        for n in (1, 2):
+            guest(f"peer{n}", f"nat-egress-{n}",
+                  # FRR prefers the peer's own DHCP route (distance zero).
+                  "ip route del default proto dhcp\n"
+                  "for attempt in $(seq 1 30); do\n"
+                  "  route=$(ip -4 route show default proto bgp)\n"
+                  "  [ -z \"$route\" ] || break\n"
+                  "  sleep 1\n"
+                  "done\n"
+                  "test -n \"$route\"\n"
+                  "nhid=$(ip -j -4 route show default proto bgp | "
+                  "python3 -c 'import json,sys; print(json.load(sys.stdin)[0][\"nhid\"])')\n"
+                  f"ip route replace {gateway}/32 nhid \"$nhid\"\n"
+                  f"ping -I 10.120.254.{n} -c 3 -W 2 {gateway}\n")
+        nat = json.loads(guest("tor", "nat-counters",
+                              "nft -j list table ip nico_cluster_nat").stdout)
+        counters = [expr['counter']['packets'] for item in nat['nftables']
+                    for expr in item.get('rule', {}).get('expr', []) if 'counter' in expr]
+        if not counters or sum(counters) < 2:
+            raise RuntimeError('Peer egress did not traverse cluster NAT')
+        guest("tor", "nat-reapply", "/usr/local/libexec/nico-local-cluster-nat")
+        guest("peer1", "nat-after-reapply", f"ping -I 10.120.254.1 -c 3 -W 2 {gateway}")
+        print('PASS: both peers use ToR default routing and NAT; reapplication succeeds', flush=True)
         # The generic e* rule must not match these ports through their enx aliases.
         status = guest("tor", "network-selection", "networkctl --no-pager --lines=0 status dpu1 dpu1b dpu2 dpu2b").stdout
         network_files = [line.split(":", 1)[1].strip() for line in status.splitlines()

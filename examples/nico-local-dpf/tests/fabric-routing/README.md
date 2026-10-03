@@ -12,6 +12,9 @@ bidirectional 1500-byte DF pings before and after both `networkctl reconfigure`
 and a `systemd-networkd` restart. FRR's processes must remain unchanged.
 The ToR also has its required control-plane uplink on a separate test network;
 this fixture does not emulate the control-plane services.
+Both peers must learn a default route and reach the ToR's management gateway
+from their routed loopbacks. NAT counters confirm traversal, and the test repeats
+traffic after reapplying NAT. This needs no external Internet endpoint.
 
 It also checks that all four fabric ports select their dedicated configuration
 despite their `enx*` alternative names.

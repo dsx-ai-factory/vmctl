@@ -77,6 +77,10 @@ source "qemu" "fabric" {
 build {
   sources = ["source.qemu.fabric"]
   provisioner "file" {
+    source      = "nat.py"
+    destination = "/tmp/nico-cluster-nat.py"
+  }
+  provisioner "file" {
     source      = "first-boot.sh"
     destination = "/tmp/nico-fabric-first-boot"
   }
@@ -109,6 +113,9 @@ build {
   provisioner "shell" {
     inline = [
       "sudo cloud-init status --wait",
+      "sudo apt-get update",
+      "sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nftables python3",
+      "sudo install -m 0755 /tmp/nico-cluster-nat.py /usr/local/libexec/nico-local-cluster-nat",
       "sudo dpkg-query -W frr",
       "sudo install -m 0755 /tmp/nico-service-bgp.py /usr/local/libexec/nico-local-service-bgp",
       "sudo install -m 0755 /tmp/nico-fabric-first-boot /usr/local/libexec/nico-local-fabric",

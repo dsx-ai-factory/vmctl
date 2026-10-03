@@ -179,6 +179,18 @@ Admin uses `192.168.49.0/24`; OOB uses `192.168.50.0/24`.
 Each host's /31 peers with its DPU. Two independent uplinks per DPU peer with the
 [stock-FRR ToR](../../library/network/tor/README.md) using unnumbered BGP/EVPN.
 NICo assigns tenant networks and VTEPs; the ToR does not terminate tenant VNIs.
+The fabric image provides IPv4 NAT for cluster traffic routed into its DPU and
+control-plane links. On each boot it discovers the management default-route
+interface, enables forwarding, and atomically installs masquerading in its own
+`nico_cluster_nat` nftables table before declaring readiness. It preserves other
+firewall tables and does not restrict NAT to one tenant allocation. FRR announces
+the existing IPv4 default route to the DPU peers; the MetalLB peer's export filter
+continues to deny all routes. IPv6 is not masqueraded.
+Cluster nodes must route egress through the ToR, and the ToR must have return
+routes to their source addresses. This does not supply tenant EVPN termination
+or change nodes that already use their own management egress. Unlike station's
+VRF-specific patch, this routed topology does not make a second pass through a
+VRF veth pair and therefore needs no separate conntrack zone.
 The ToR also always connects to `nico-local-dpf-fabric`, the control plane's
 `nico-vm-fabric` segment. This separate 1500-byte service-facing uplink has MAC
 `52:54:00:30:00:fe`; boot discovers it by MAC and names it `cp-uplink`. Missing
@@ -224,6 +236,8 @@ python3 examples/nico-local-dpf/tests/service-bgp/run.py
 This requires the native `library/nico-deps` image and downloads the MetalLB
 addon and a small HTTP workload. It removes its test stack on success or failure.
 Local configuration regressions run with `bash examples/nico-local-dpf/tests/cp-uplink/test.sh`.
+NAT regressions run with `python3 examples/nico-local-dpf/tests/fabric-nat/test.py`;
+the fabric-routing acceptance workflow also checks both peers' NAT egress.
 
 Tenant EVPN return-route import still needs tenant-aware routing configuration.
 The image does not bake in a single-tenant VNI, route targets, or prefixes.
