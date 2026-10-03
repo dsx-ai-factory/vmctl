@@ -24,6 +24,9 @@ import (
 )
 
 type NativeDevice struct {
+	NetworkFile         *os.File
+	NetworkRequired     bool
+	NetworkFD           int
 	PCIAddress          string
 	Daemon              *deviceipc.Configuration
 	Filesystem          bool
@@ -103,6 +106,9 @@ func nativeDeviceArguments(request StartRequest, runtime Runtime, isa, machine s
 	nextVF := make(map[int]int)
 	for _, i := range order {
 		d := request.Devices[i]
+		if d.NetworkRequired && d.NetworkFile == nil {
+			return nil, &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "device network descriptor is missing"}
+		}
 		if !filepath.IsAbs(d.Library) {
 			return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "native PCI device configuration is invalid"}
 		}
@@ -237,7 +243,10 @@ func writeDeviceConfigurations(directory *os.File, directoryPath string, devices
 		if err := d.Configuration.Validate(); err != nil {
 			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device peer authorization is invalid", Cause: err}
 		}
-		config := devicecore.Configuration{Configuration: d.Configuration, Interface: &d.Interface}
+		config := devicecore.Configuration{Configuration: d.Configuration, Interface: &d.Interface, NetworkFD: d.NetworkFD}
+		if d.NetworkFD != 0 && (!d.Interface.Network || d.NetworkFD < 3) {
+			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device network grant is invalid"}
+		}
 		if d.Daemon != nil {
 			config.Daemon = d.Daemon
 			if err := config.Daemon.Validate(d.Configuration.Port); err != nil {

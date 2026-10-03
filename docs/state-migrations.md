@@ -177,3 +177,14 @@ Earlier unmerged device-preview builds used migration numbers 39–41 for these
 device changes. Those preview databases do not have the migration history of
 released builds. Use the matching preview binary to clean up their resources,
 then use a fresh disposable state directory for the updated preview.
+
+Migration 47 adds `machine_hugetlb`, preserving each machine’s optional HugeTLB
+memory setting. Existing machines default to ordinary memory backing.
+
+Migration 48 adds `machine_nics.native_device`, defaulting to an empty string.
+An empty value retains the existing guest-NIC behavior. A nonempty value names
+the native device binding that consumes the managed uplink instead of creating
+another guest PCI NIC. Runtime TAP and namespace records continue to use the
+existing cleanup lifecycle. Native uplink slots are outside the managed guest
+PCI NIC slot range. Stop and remove stacks using native uplinks before downgrading
+to a binary that does not understand these bindings.

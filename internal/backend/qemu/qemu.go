@@ -239,6 +239,10 @@ func runtimeResult(runtime toolqemu.Runtime, attachment domain.NetworkAttachment
 			AttachmentID: nic.AttachmentID, Slot: nic.Slot, NetworkID: nic.NetworkID, Tap: nic.Tap,
 			NamespacePID: nic.NamespacePID, DeviceID: deviceID(nic.Slot), NetdevID: netdevID(nic.Slot), Phase: domain.RuntimeNICAttached,
 		})
+		if nic.NativeDevice != "" {
+			result.NICs[len(result.NICs)-1].DeviceID = ""
+			result.NICs[len(result.NICs)-1].NetdevID = ""
+		}
 		if result.NamespacePID == 0 {
 			result.NamespacePID = nic.NamespacePID
 		}
@@ -277,6 +281,9 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 	}
 	for _, attachmentNIC := range attachment.NICs {
 		desired := desiredByNetwork[attachmentNIC.NetworkID]
+		if desired.NativeDevice != "" {
+			continue
+		}
 		nic := toolqemu.NIC{
 			AttachmentID: desired.AttachmentID, Slot: desired.Slot, DeviceID: deviceID(desired.Slot), NetdevID: netdevID(desired.Slot),
 			Model: machine.NICModel, Tap: attachmentNIC.Tap, File: attachmentNIC.TapFile, NamespacePID: attachmentNIC.NamespacePID, MAC: desired.MAC,
@@ -334,7 +341,15 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 			}
 		}
 		configuration.Peers = peers
-		request.Devices = append(request.Devices, toolqemu.NativeDevice{PCIAddress: attached.PCIAddress, Daemon: daemon, Filesystem: attached.Descriptor.Filesystem, FilesystemDirectory: options.DeviceFilesystems[attached.DeviceID], Library: attached.Library, Interface: attached.Descriptor.Ports[attached.Port], Configuration: configuration})
+		var uplink *os.File
+		networkRequired := false
+		for _, nic := range attachment.NICs {
+			if desiredByNetwork[nic.NetworkID].NativeDevice == attached.Name {
+				uplink = nic.TapFile
+				networkRequired = true
+			}
+		}
+		request.Devices = append(request.Devices, toolqemu.NativeDevice{NetworkFile: uplink, NetworkRequired: networkRequired, PCIAddress: attached.PCIAddress, Daemon: daemon, Filesystem: attached.Descriptor.Filesystem, FilesystemDirectory: options.DeviceFilesystems[attached.DeviceID], Library: attached.Library, Interface: attached.Descriptor.Ports[attached.Port], Configuration: configuration})
 	}
 	for _, attached := range machine.Volumes {
 		serial := domain.VolumeSerial(attached.VolumeID)

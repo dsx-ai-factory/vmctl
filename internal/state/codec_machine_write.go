@@ -204,8 +204,8 @@ func syncMachineNICs(ctx context.Context, r sqlRunner, machine domain.Machine) e
 	}
 	for ordinal, nic := range machine.NICs {
 		if _, err := r.ExecContext(ctx, `INSERT INTO machine_nics (
-machine_id, ordinal, attachment_id, slot, network_id, network_name, mac, ip) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			machine.ID, ordinal, nic.AttachmentID, nic.Slot, nic.NetworkID, nic.NetworkName, nic.MAC, nic.IP); err != nil {
+machine_id, ordinal, attachment_id, slot, network_id, network_name, mac, ip, native_device) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			machine.ID, ordinal, nic.AttachmentID, nic.Slot, nic.NetworkID, nic.NetworkName, nic.MAC, nic.IP, nic.NativeDevice); err != nil {
 			return err
 		}
 	}

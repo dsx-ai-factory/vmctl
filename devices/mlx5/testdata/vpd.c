@@ -3,8 +3,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include <dlfcn.h>
+#include <errno.h>
+#include <time.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -13,6 +16,7 @@ typedef void (*notify_fn)(uintptr_t);
 typedef uint64_t (*open_fn)(char *, dma_fn, notify_fn, uintptr_t, char *, uint32_t);
 static void notify(uintptr_t opaque) { (void)opaque; }
 typedef uint64_t (*read_fn)(uint64_t, uint32_t, uint64_t, uint32_t);
+typedef uint64_t (*rom_fn)(uint64_t, uint64_t, uint32_t);
 typedef uint32_t (*vpd_fn)(uint64_t, uint32_t);
 typedef uint32_t (*ready_fn)(uint64_t);
 typedef void (*handle_fn)(uint64_t);
@@ -23,6 +27,16 @@ static uint32_t dma(uintptr_t opaque, uint64_t address, void *data, uint32_t len
     return 1;
 }
 
+/* Go runtime signals can interrupt the native probe's readiness wait. */
+static int wait_tick(void)
+{
+    struct timespec remaining = { .tv_sec = 0, .tv_nsec = 1000000 };
+    while (nanosleep(&remaining, &remaining) != 0) {
+        if (errno != EINTR) { return -1; }
+    }
+    return 0;
+}
+
 #define CHECK(condition) do { if (!(condition)) { \
     fprintf(stderr, "VPD check failed at line %d: %s\n", __LINE__, #condition); \
     result = 1; goto cleanup; } } while (0)
@@ -31,12 +45,15 @@ static uint32_t dma(uintptr_t opaque, uint64_t address, void *data, uint32_t len
 
 int main(int argc, char **argv)
 {
-    if (argc != 5) { return 2; }
+    if (argc != 5 && argc != 6) { return 2; }
+    unsigned count = (unsigned)argc - 3;
+    unsigned rom_bytes = (unsigned)strtoul(argv[2], NULL, 10);
     void *library = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
     if (!library) { fprintf(stderr, "%s\n", dlerror()); return 1; }
     LOAD(VMDeviceOpenEvents, open_fn);
     LOAD(VMDeviceRead, read_fn);
     LOAD(VMDeviceReadPCIVPD, vpd_fn);
+    LOAD(VMDeviceReadPCIROM, rom_fn);
     LOAD(VMDeviceReady, ready_fn);
     LOAD(VMDeviceReset, handle_fn);
     LOAD(VMDeviceClose, handle_fn);
@@ -46,28 +63,37 @@ int main(int argc, char **argv)
     int result = 0;
     for (unsigned boot = 0; boot < 2; boot++) {
         /* Reopen the same authority namespace to prove durable identity. */
-        for (unsigned n = 0; n < 3; n++) {
-            unsigned i = (n + 2) % 3;
-            handles[i] = VMDeviceOpenEvents(argv[2+i], dma, notify, 0, message, sizeof(message));
+        for (unsigned n = 0; n < count; n++) {
+            unsigned i = (n + count - 1) % count;
+            handles[i] = VMDeviceOpenEvents(argv[3+i], dma, notify, 0, message, sizeof(message));
             if (!handles[i]) { fprintf(stderr, "%s\n", message); }
             CHECK(handles[i]);
         }
+        int has_server = count == 3 && VMDeviceReadPCIVPD(handles[2], 0) == UINT32_MAX;
         for (unsigned reset = 0; reset < 2; reset++) {
+            if (rom_bytes) {
+                CHECK(VMDeviceReadPCIROM(handles[0], 0, 2) == 0xaa55);
+                CHECK(VMDeviceReadPCIROM(handles[0], rom_bytes, 1) == UINT64_MAX);
+                for (unsigned i = 1; i < count; i++) {
+                    CHECK(VMDeviceReadPCIROM(handles[i], 0, 2) == UINT64_MAX);
+                }
+            }
             unsigned attempt;
             for (attempt = 0; attempt < 30000; attempt++) {
                 uint32_t host = VMDeviceReady(handles[0]);
                 uint32_t dpu = VMDeviceReady(handles[1]);
-                if (host && dpu) { break; }
-                CHECK(usleep(1000) == 0);
+                if (host && dpu && (has_server || count < 3 || VMDeviceReady(handles[2]))) { break; }
+                CHECK(wait_tick() == 0);
             }
             CHECK(attempt < 30000);
             uint8_t data[128];
             for (unsigned offset = 0; offset < sizeof(data); offset += 4) {
                 uint32_t value = VMDeviceReadPCIVPD(handles[0], offset);
                 CHECK(value == VMDeviceReadPCIVPD(handles[1], offset));
+                if (!has_server && count == 3) { CHECK(value == VMDeviceReadPCIVPD(handles[2], offset)); }
                 for (unsigned b = 0; b < 4; b++) { data[offset+b] = value >> (b*8); }
             }
-            CHECK(VMDeviceReadPCIVPD(handles[2], 0) == UINT32_MAX);
+            if (has_server) { CHECK(VMDeviceReadPCIVPD(handles[2], 0) == UINT32_MAX); }
             CHECK(VMDeviceReadPCIVPD(handles[0], 128) == UINT32_MAX);
             if (boot == 0 && reset == 0) { memcpy(original, data, sizeof(data)); }
             CHECK(memcmp(original, data, sizeof(data)) == 0);
@@ -79,9 +105,9 @@ int main(int argc, char **argv)
             uint8_t checksum = 0;
             for (unsigned i = 0; i < end; i++) { checksum += data[i]; }
             CHECK(checksum == 0);
-            CHECK(VMDeviceRead(handles[2], 0, 0x10, 8) != 0);
-            uint8_t serial[32];
-            for (unsigned i = 0; i < sizeof(serial); i += 8) {
+            if (has_server) { CHECK(VMDeviceRead(handles[2], 0, 0x10, 8) != 0); }
+            uint8_t serial[32] = {0};
+            for (unsigned i = 0; has_server && i < sizeof(serial); i += 8) {
                 uint64_t word = VMDeviceRead(handles[2], 0, 0x38+i, 8);
                 for (unsigned b = 0; b < 8; b++) { serial[i+b] = word >> (b*8); }
             }
@@ -89,7 +115,9 @@ int main(int argc, char **argv)
             for (offset += 3; offset < end; offset += 3 + data[offset+2]) {
                 CHECK(offset + 3 <= end && offset + 3 + data[offset+2] <= end);
                 if (data[offset] == 'S' && data[offset+1] == 'N') {
-                    CHECK(data[offset+2] == 26 && memcmp(data+offset+3, serial, 26) == 0);
+                    CHECK(data[offset+2] == 26);
+                    if (has_server) { CHECK(memcmp(data+offset+3, serial, 26) == 0); }
+                    else { memcpy(serial, data+offset+3, 26); }
                     found++;
                 }
             }
@@ -97,7 +125,7 @@ int main(int argc, char **argv)
             VMDeviceReset(handles[0]);
             VMDeviceReset(handles[1]);
         }
-        for (unsigned i = 0; i < 3; i++) { VMDeviceClose(handles[i]); handles[i] = 0; }
+        for (unsigned i = 0; i < count; i++) { VMDeviceClose(handles[i]); handles[i] = 0; }
     }
     puts("shared mlx5 VPD survived client resets and authority reattachment");
 cleanup:

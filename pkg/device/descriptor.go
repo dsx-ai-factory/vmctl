@@ -53,7 +53,7 @@ func ValidatePort(p PCIInterface) error {
 	if !p.Chip {
 		return ValidatePCIInterface(p)
 	}
-	if p.PCI != (PCIIdentity{}) || len(p.BARs) != 0 || p.DMA || p.NoINTx || p.MSIXVectors != 0 || p.DeferredReady || p.SRIOV != nil || p.PCIVendorBytes != 0 || p.PCIVPDBytes != 0 || p.PCIROMBytes != 0 {
+	if p.Network || p.PCI != (PCIIdentity{}) || len(p.BARs) != 0 || p.DMA || p.NoINTx || p.MSIXVectors != 0 || p.DeferredReady || p.SRIOV != nil || p.PCIVendorBytes != 0 || p.PCIVPDBytes != 0 || p.PCIROMBytes != 0 {
 		return invalid("chip power port cannot declare a PCI interface")
 	}
 	return nil

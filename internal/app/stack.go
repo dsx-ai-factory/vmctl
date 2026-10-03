@@ -386,6 +386,9 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 		for _, binding := range vmstack.SortedKeys(vm.Devices) {
 			configured := vm.Devices[binding]
 			d := devices[configured.Source]
+			if configured.Network != "" && !d.Descriptor.Ports[configured.Port].Network {
+				return plan, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device port does not support a network uplink", Fields: []diagnostic.Field{{Label: "VM", Value: name}, {Label: "attachment", Value: binding}, {Label: "port", Value: configured.Port}}}
+			}
 			if d.Descriptor.Ports[configured.Port].Chip && configured.PCIAddress != "" {
 				return plan, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "power-only device port cannot have a PCI address",
 					Fields: []diagnostic.Field{{Label: "VM", Value: name}, {Label: "attachment", Value: binding}},
@@ -511,9 +514,17 @@ func (s stackApplication) resolveMachineSpec(ctx context.Context, config vmstack
 }
 
 func (s stackApplication) resolveMachineNICs(ctx context.Context, config vmstack.Config, machineName string, vm vmstack.VMConfig, machineID string, networks map[string]domain.Network) ([]domain.MachineNIC, error) {
-	nics := make([]domain.MachineNIC, 0, len(vm.NICs))
+	requests := append([]vmstack.NICConfig(nil), vm.NICs...)
+	bindings := make(map[int]string)
+	for _, binding := range vmstack.SortedKeys(vm.Devices) {
+		if name := vm.Devices[binding].Network; name != "" {
+			bindings[len(requests)] = binding
+			requests = append(requests, vmstack.NICConfig{Network: name})
+		}
+	}
+	nics := make([]domain.MachineNIC, 0, len(requests))
 	attached := make(map[string]struct{}, len(vm.NICs))
-	for _, requested := range vm.NICs {
+	for index, requested := range requests {
 		networkName := vmstack.NICNetworkName(requested.Network, config.Networks)
 		if _, duplicate := attached[networkName]; duplicate {
 			return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network is attached more than once", Fields: []diagnostic.Field{{Label: "machine", Value: machineName}, {Label: "network", Value: networkName}}, Hint: "specify each network only once"}
@@ -534,7 +545,10 @@ func (s stackApplication) resolveMachineNICs(ctx context.Context, config vmstack
 			}
 			mac = requestedValue
 		}
-		nics = append(nics, domain.MachineNIC{NetworkID: resolved.ID, NetworkName: resolved.Name, MAC: mac, IP: requested.IP})
+		if bindings[index] != "" {
+			mac = ""
+		} // The native model owns its Ethernet identity.
+		nics = append(nics, domain.MachineNIC{NativeDevice: bindings[index], NetworkID: resolved.ID, NetworkName: resolved.Name, MAC: mac, IP: requested.IP})
 		attached[networkName] = struct{}{}
 	}
 	return nics, nil
