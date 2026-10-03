@@ -75,10 +75,17 @@ func access(ctx context.Context, store *control.Store, role control.Role, reg ui
 		if len(data) != 160 {
 			return 7, nil
 		}
+		configuration, err := store.Configuration(ctx)
+		if err != nil {
+			return 0, err
+		}
 		clear(data)
 		binary.BigEndian.PutUint32(data, 0x214)
 		binary.BigEndian.PutUint32(data[4:], 2<<16) // MGIR num_ports: both physical uplinks.
 		binary.BigEndian.PutUint32(data[8:], 0x214)
+		// MGIR manufacturing_base_mac occupies bytes 18 through 23.
+		mac := configuration.MAC(0)
+		copy(data[18:24], mac[:])
 		copy(data[48:64], "VMCTL_SOFTWARE")
 	case 0x9030: // MNVQC
 		if write {

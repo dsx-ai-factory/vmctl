@@ -86,6 +86,23 @@ func (s *Store) NVConfig(ctx context.Context, role Role, kind uint32, write, fac
 	}
 	var defaults []byte
 	switch kind {
+	case NVBaseMACGUID, NVBaseMACGUIDCap:
+		if write {
+			return nil, NVWriteDenied, nil
+		}
+		if kind == NVBaseMACGUID {
+			// tools_open_nv_base_mac_guid: two big-endian MAC words,
+			// followed by an unused GUID. The board owns this identity.
+			defaults = make([]byte, 16)
+			mac := s.configuration().MAC(0)
+			copy(defaults[2:8], mac[:])
+		} else {
+			// Reserve the complete function-address suffix for this board.
+			// GUID support is not advertised by the Ethernet-only model.
+			defaults = make([]byte, 8)
+			binary.BigEndian.PutUint32(defaults, 1<<31)
+			binary.BigEndian.PutUint32(defaults[4:], 256)
+		}
 	case NVInternalCPU:
 		if write && role != DPU {
 			return nil, NVWriteDenied, nil
