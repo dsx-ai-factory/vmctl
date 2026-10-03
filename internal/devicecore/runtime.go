@@ -104,8 +104,7 @@ func (s *services) WatchHost(ctx context.Context, notify func(context.Context, d
 }
 func (s *services) close() error {
 	s.cancel()
-	var networkErr error
-	networkErr = s.closeNetwork()
+	networkErr := s.closeNetwork()
 	gate := s.connectionGate()
 	gate <- struct{}{}
 	defer func() { <-gate }()
