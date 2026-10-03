@@ -63,6 +63,14 @@ WHERE id = ?`,
 }
 
 func syncMachineChildren(ctx context.Context, r sqlRunner, machine domain.Machine) error {
+	if _, err := r.ExecContext(ctx, "DELETE FROM machine_hugetlb WHERE machine_id = ?", machine.ID); err != nil {
+		return fmt.Errorf("remove machine HugeTLB setting: %w", err)
+	}
+	if machine.HugetlbBacked {
+		if _, err := r.ExecContext(ctx, "INSERT INTO machine_hugetlb (machine_id) VALUES (?)", machine.ID); err != nil {
+			return fmt.Errorf("save machine HugeTLB setting: %w", err)
+		}
+	}
 	if _, err := r.ExecContext(ctx, "DELETE FROM machine_firmware WHERE machine_id = ?", machine.ID); err != nil {
 		return fmt.Errorf("remove machine firmware pin: %w", err)
 	}

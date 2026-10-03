@@ -109,6 +109,7 @@ type StartRequest struct {
 	NICModel           string
 	Firmware           string
 	CPUs               int
+	HugetlbBacked      bool
 	MemoryMiB          int
 	MaxNICSlots        int
 	DiskPath           string
