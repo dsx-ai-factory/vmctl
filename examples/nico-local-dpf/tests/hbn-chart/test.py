@@ -101,7 +101,7 @@ class ChartTests(unittest.TestCase):
                 self.assertEqual([c["name"] for c in spec["initContainers"]],
                                  ["hbn-init", "nico-local-hbn-supervisor", "hbn-sidecar"])
                 self.assertEqual(spec["initContainers"][1]["image"], main["image"])
-                self.assertIn("sh /configuration/configure-uplink-mtu.sh 9216",
+                self.assertIn("sh /configuration/configure-uplink-mtu.sh 9100",
                               spec["initContainers"][1]["command"][2])
                 for container in (main, spec["initContainers"][0]):
                     mounts = {m["name"]: m for m in container["volumeMounts"]}

@@ -72,3 +72,17 @@ software because genuine shared-FDB/multiport support remains unimplemented.
 See [the acceptance record](../native-doca-acceptance.md) for measured behavior
 and recovery limitations. The reference does not automatically change NICo's
 generated flavor selection or roll out the live stack.
+
+## Spark native DOCA profile
+
+[doca-on-v4.yaml](doca-on-v4.yaml) captures the tested unified-device setup:
+stock OVS CNI, direct fabric ports, disabled software backend, and vendor OVS
+startup gated until its native configuration is written. The DPU image supplies
+the initializer and selects DMFS before switchdev. Transport MTU is 9100,
+leaving room for DOCA overhead while carrying 9000-byte tenant packets.
+The version 3 definition remains available for existing consumers.
+
+`NICO_LOCAL_PROFILE=spark` selects this spec while constructing a fresh control
+plane image, through the existing guarded flavor configuration workflow. It
+refuses to replace flavors referenced by enrolled hardware. This is not a
+live-stack migration command.

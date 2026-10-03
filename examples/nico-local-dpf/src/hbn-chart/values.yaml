@@ -6,7 +6,7 @@
 # Example hardware only; native networking and image values below are unchanged.
 labHardware:
   enabled: true
-  uplinkMTU: 9216
+  uplinkMTU: 9100
 
 # configuration for the service
 serviceDaemonSet:

@@ -84,6 +84,11 @@ variable "nico_local_host_image" {
   default = "/dev/null"
 }
 
+variable "nico_local_native_doca_spec" {
+  type    = string
+  default = "/dev/null"
+}
+
 variable "nico_local_ovs_cni_artifacts" {
   type    = string
   default = ""
@@ -237,6 +242,11 @@ build {
   provisioner "file" {
     source      = "provision-lab.sh"
     destination = "/tmp/nico-local-provision-lab"
+  }
+
+  provisioner "file" {
+    source      = var.nico_local_native_doca_spec
+    destination = "/tmp/nico-local-native-doca-spec.json"
   }
 
   provisioner "file" {

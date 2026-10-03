@@ -10,6 +10,9 @@ set -euo pipefail
 }
 
 example_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+if [[ ${NICO_LOCAL_PROFILE:-software} == spark ]]; then
+  export NICO_LOCAL_HOST_COUNT=3
+fi
 . "$example_dir/topology.sh"
 repo_root=$(cd -- "$example_dir/../.." && pwd)
 : "${NICO_LOCAL_OVS_CNI_ARTIFACTS:?Set the directory produced by cni-image/build-image.sh}"
@@ -25,6 +28,10 @@ done
 source "$repo_root/library/bmc/bmc-mock/source.env"
 source "$example_dir/host-platform.sh"
 nico_local_select_host_platform
+if [[ ${NICO_LOCAL_PROFILE:-software} == spark && $NICO_LOCAL_IMAGE_ARCH != arm64 ]]; then
+  echo "the Spark profile must be built on a native ARM64 host" >&2
+  exit 2
+fi
 default_nico_version=$BMC_MOCK_UPSTREAM_COMMIT
 if [[ "$#" -eq 1 ]]; then
   nico_version=$1
@@ -131,7 +138,13 @@ fi
 VM_BIN="$VM_BIN" bash "$example_dir/check-native-stack.sh" true
 
 install -d -m 0755 "$example_dir/output"
-python3 "$example_dir/render-stack.py" >"$example_dir/output/stack.yaml.tmp"
+renderer=render-stack.py
+case ${NICO_LOCAL_PROFILE:-software} in
+  software) ;;
+  spark) renderer=render-spark.py ;;
+  *) echo "unknown NICO_LOCAL_PROFILE" >&2; exit 2 ;;
+esac
+python3 "$example_dir/$renderer" >"$example_dir/output/stack.yaml.tmp"
 mv -- "$example_dir/output/stack.yaml.tmp" "$example_dir/output/stack.yaml"
 stack_file=$example_dir/output/stack.yaml
 
@@ -154,6 +167,16 @@ build_images() (
   trap 'exit 129' HUP
   trap 'exit 130' INT
   trap 'exit 143' TERM
+
+  native_spec=/dev/null
+  if [[ ${NICO_LOCAL_PROFILE:-software} == spark ]]; then
+    native_spec=$input_dir/native-doca-spec.json
+    python3 - "$example_dir/flavors/doca-on-v4.yaml" "$native_spec" <<'PYTHON'
+import json, pathlib, sys, yaml
+spec = yaml.safe_load(pathlib.Path(sys.argv[1]).read_text())["spec"]
+pathlib.Path(sys.argv[2]).write_text(json.dumps(spec))
+PYTHON
+  fi
 
   build_binary() {
     local arch=$1 name=$2
@@ -240,6 +263,7 @@ build_images() (
     PKR_VAR_nico_build_cpus=16 PKR_VAR_nico_build_memory_mib=32768 \
     PKR_VAR_nico_local_dpu_image="$input_dir/dpu-image.vmi" \
     PKR_VAR_nico_local_host_image="$input_dir/host-image.vmi" \
+    PKR_VAR_nico_local_native_doca_spec="$native_spec" \
     PKR_VAR_nico_local_ovs_cni_artifacts="$cni_artifacts" \
     build_native_image --no-cache \
       -t nico-local-dpf/control-plane:latest "$repo_root/library/nico/lab"
