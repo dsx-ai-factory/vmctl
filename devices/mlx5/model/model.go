@@ -70,6 +70,7 @@ type Model struct {
 	mkeys             map[uint32][]byte
 	cqs               map[uint32]*completionQueue
 	objects           map[resourceKey]*nicObject
+	nextNICIDs        map[uint16]uint32
 	started           time.Time
 	// Trace observes bounded command metadata; nil disables tracing.
 	Trace               func(opcode, modifier uint16, input []byte, outputSize int, status byte)

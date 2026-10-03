@@ -24,7 +24,7 @@ enable_function() {
 
 native_port() {
     local function=${1:?expected host function number} port path deadline=$((SECONDS+60))
-    [[ $function =~ ^[0-9]+$ && $function -le 16 ]]
+    [[ $function =~ ^[0-9]+$ && $function -le 32 ]]
     port=c1pf0
     if [[ $function != 0 ]]; then port=c1pf0vf$((function-1)); fi
     local -a matches

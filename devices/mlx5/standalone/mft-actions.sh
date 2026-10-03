@@ -56,7 +56,7 @@ PY
     privilege|restrict) run mlxprivhost -d "$client" "$1" ;;
     nv)
         expected=${2:?expected VF count}
-        [[ $expected =~ ^([0-9]|1[0-6])$ ]]
+        [[ $expected =~ ^([0-9]|[12][0-9]|3[0-2])$ ]]
         run mlxconfig -d "$client" query NUM_OF_VFS
         grep -Eq "^[[:space:]]*NUM_OF_VFS[[:space:]]+$expected[[:space:]]*$" "$output.out"
         ;;

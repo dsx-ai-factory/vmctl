@@ -8,6 +8,36 @@ import (
 	"testing"
 )
 
+func TestThirtyTwoVFsHaveIndependentFirmwareResources(t *testing.T) {
+	pf, memory := newTestModel(t)
+	if err := pf.DeclareVFs(32); err != nil {
+		t.Fatal(err)
+	}
+	pf.enabled, pf.initialized = true, true
+	identities := map[uint64]bool{}
+	for index := uint16(0); index < 32; index++ {
+		command := make([]byte, 16)
+		binary.BigEndian.PutUint16(command[10:], index+1)
+		if out := firmware(t, pf, 0x104, command, 12); out[0] != 0 {
+			t.Fatalf("enable VF %d: %x", index, out)
+		}
+		vf, err := pf.NewVF(index, memory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer vf.Close()
+		vf.enabled, vf.initialized = true, true
+		id := get(vf.caps[:], "cmd_hca_cap", "vhca_id")
+		if identities[id] {
+			t.Fatalf("VF %d aliases identity %d", index, id)
+		}
+		identities[id] = true
+		if out := firmware(t, vf, 0x800, make([]byte, 16), 16); out[0] != 0 || out[11] != 1 {
+			t.Fatalf("VF %d independent PD namespace: %x", index, out)
+		}
+	}
+}
+
 func TestVFRequiresPFEnablementAndCannotManageSibling(t *testing.T) {
 	pf, memory := newTestModel(t)
 	if err := pf.DeclareVFs(2); err != nil {
@@ -74,9 +104,9 @@ func TestVFRequiresPFEnablementAndCannotManageSibling(t *testing.T) {
 }
 
 func TestSRIOVModelConfigurationDiagnostics(t *testing.T) {
-	for _, count := range []uint16{0, 17, 65535} {
+	for _, count := range []uint16{0, 33, 65535} {
 		m, _ := newTestModel(t)
-		if err := m.DeclareVFs(count); err == nil || err.Error() != "mlx5 PF requires one declaration of 1 through 16 VFs before initialization" {
+		if err := m.DeclareVFs(count); err == nil || err.Error() != "mlx5 PF requires one declaration of 1 through 32 VFs before initialization" {
 			t.Fatalf("VF capacity: %v", err)
 		}
 	}

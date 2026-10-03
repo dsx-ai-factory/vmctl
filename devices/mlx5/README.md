@@ -184,7 +184,7 @@ and the register/NVConfig subset for `mlxprivhost` mode and `mlxconfig`
 `INTERNAL_CPU_MODEL`, `NUM_OF_VFS`, and `SRIOV_EN`. Privilege uses the same
 authority as the custom control protocol. Individual BlueField restriction
 flags are rejected until their enforcement exists. Saved `NUM_OF_VFS` and
-`SRIOV_EN` take effect on host VM restart. The maximum is 16 VFs, with capacity
+`SRIOV_EN` take effect on host VM restart. The maximum is 32 VFs, with capacity
 for two in the factory configuration. Effective PCI capacity and DPU TAPs
 follow those settings. Firmware identity remains `VMCTL_SOFTWARE`.
 
