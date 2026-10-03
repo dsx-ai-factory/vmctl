@@ -54,17 +54,24 @@ install -d "$checkout"
 tar -C "$repo_root" -cf - examples/nico-local-dpf/src/ovs-cni internal/diagnostic |
   tar -xf - -C "$checkout"
 export GOTOOLCHAIN=local GO111MODULE=off GOPROXY=off GOPATH=$work/gopath
+# Build the control executable before applying example-owned changes.
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 "$go_binary" build -buildvcs=false -trimpath \
+  -tags=no_openssl -o "$output/ovs-stock-rebuilt" github.com/k8snetworkplumbingwg/ovs-cni/cmd/plugin
+(cd "$work/gopath" && sha256sum --quiet -c "$work/archive-go.sha256")
+# Fail closed on changed context, rather than fuzzing onto another version.
+patch --batch --forward --fuzz=0 --dry-run -p1 -d "$upstream" < "$slice_dir/patches/0001-owned-port-cleanup.patch"
+patch --batch --forward --fuzz=0 -p1 -d "$upstream" < "$slice_dir/patches/0001-owned-port-cleanup.patch"
+(cd "$work/gopath" && rg --files -g '*.go' | LC_ALL=C sort | xargs sha256sum) > "$work/patched-go.sha256"
+"$go_binary" test -buildvcs=false -race -run '^TestCleanup' -tags=no_openssl github.com/k8snetworkplumbingwg/ovs-cni/pkg/ovsdb
 package=github.com/nvidia-dev/vmctl/examples/nico-local-dpf/src/ovs-cni
 "$go_binary" test -buildvcs=false -race -tags=ovs_cni_linked,no_openssl "$package"
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 "$go_binary" build -buildvcs=false -trimpath \
   -tags=ovs_cni_linked,no_openssl -o "$output/ovs" "$package"
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 "$go_binary" build -buildvcs=false -trimpath \
-  -tags=no_openssl -o "$output/ovs-stock-rebuilt" github.com/k8snetworkplumbingwg/ovs-cni/cmd/plugin
-(cd "$work/gopath" && sha256sum --quiet -c "$work/archive-go.sha256")
+(cd "$work/gopath" && sha256sum --quiet -c "$work/patched-go.sha256")
 # Ship the exact complete source/build inputs alongside the binary. The base
 # image's original source archive, marker and mirror plugins remain intact.
 tar -czf "$output/nico-ovs-cni-source.tar.gz" -C "$work/gopath" src \
-  -C "$slice_dir" build-linked.sh assets.tsv Containerfile
+  -C "$slice_dir" build-linked.sh assets.tsv Containerfile patches README.md -C "$work" archive-go.sha256 patched-go.sha256
 install -m 0644 "$slice_dir/Containerfile" "$output/Containerfile"
 (cd "$output" && sha256sum ovs ovs-stock-rebuilt nico-ovs-cni-source.tar.gz) | tee "$output/SHA256SUMS"
-printf 'PASS: source-linked ARM64 CNI built without modifying archived Go sources\n'
+printf 'PASS: source-linked ARM64 CNI built with verified archive and tracked cleanup patch\n'

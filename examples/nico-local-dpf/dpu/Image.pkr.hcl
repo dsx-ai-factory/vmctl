@@ -461,6 +461,11 @@ build {
   }
 
   provisioner "file" {
+    source      = "native-ovs.sh"
+    destination = "/tmp/nico-local-native-ovs"
+  }
+
+  provisioner "file" {
     source      = "nico-local-native-network"
     destination = "/tmp/nico-local-native-network"
   }
@@ -565,6 +570,7 @@ build {
       "sudo install -m 0644 /tmp/01-nico-local-debug.conf /etc/ssh/sshd_config.d/01-nico-local-debug.conf",
       "sudo usermod --password '$6$nico-local$xo3fngUjtfH1By4rOXECl3eVlIFd49XBnm.Qc7C8RsVgshrKLJLFwbfttzDR7Pf.sj/3oDG8c0msYdILHp/a/0' vm",
       "sudo install -m 0755 /tmp/nico-local-native-network /usr/local/libexec/nico-local-native-network",
+      "sudo install -m 0755 /tmp/nico-local-native-ovs /usr/local/libexec/nico-local-native-ovs",
       "sudo install -m 0644 /tmp/nico-local-native-network.service /etc/systemd/system/nico-local-native-network.service",
       "sudo install -m 0755 /tmp/nico-local-disable-gro /usr/local/libexec/nico-local-disable-gro",
       "sudo install -m 0644 /tmp/nico-local-disable-gro.service /etc/systemd/system/nico-local-disable-gro.service",

@@ -37,9 +37,13 @@ func (m *Model) resetResources() {
 	m.qCounterOutOfBuffer = make(map[uint32]uint64)
 	m.eqs = make(map[byte]*eventQueue)
 	m.tables = make(map[uint32]*flowTable)
+	m.modifyHeaders = make(map[uint32]*modifyHeader)
+	m.hwsLeaves = make(map[resourceKey]*hwsLeaf)
+	m.ingressRoots = make(map[uint16]uint32)
+	m.managerC0Pass = false
 	m.meters = make(map[uint32]*meterObject)
 	m.flowCounters = make(map[uint32]*flowCounter)
-	m.rootTable, m.fdbRoot = 0, 0
+	m.rootTable, m.fdbRoot, m.txRoot = 0, 0, 0
 	m.switchFlows, m.switchFlowOrder, m.switchNextFlow, m.switchDepth = nil, nil, 0, 0
 	if m.sf == nil {
 		m.stats.Queue(0)
@@ -47,6 +51,8 @@ func (m *Model) resetResources() {
 	m.stats.Add(statistics.Resets, 1)
 	m.cancelPacketWork()
 	m.mkeys = make(map[uint32][]byte)
+	m.mkeyPages = make(map[uint32][]uint64)
+	m.registeredKeys = make(map[uint32]*registeredKey)
 	m.cqs = make(map[uint32]*completionQueue)
 	m.objects = make(map[resourceKey]*nicObject)
 	m.nextNICIDs = make(map[uint16]uint32)

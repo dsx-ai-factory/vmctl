@@ -52,10 +52,15 @@ type Model struct {
 	portWasUp         bool
 	port              portState
 	switchID          uint64
+	hwsLeaves         map[resourceKey]*hwsLeaf
 	flowCounters      map[uint32]*flowCounter
 	meters            map[uint32]*meterObject
 	tables            map[uint32]*flowTable
+	modifyHeaders     map[uint32]*modifyHeader
+	ingressRoots      map[uint16]uint32
+	managerC0Pass     bool
 	rootTable         uint32
+	txRoot            uint32
 	fdbRoot           uint32
 	switchFlows       map[flowKey]*switchFlowQueue
 	switchFlowOrder   []flowKey
@@ -68,6 +73,8 @@ type Model struct {
 	blocked           map[packetWork]waitReason
 	link              PacketLink
 	mkeys             map[uint32][]byte
+	mkeyPages         map[uint32][]uint64
+	registeredKeys    map[uint32]*registeredKey
 	cqs               map[uint32]*completionQueue
 	objects           map[resourceKey]*nicObject
 	nextNICIDs        map[uint16]uint32

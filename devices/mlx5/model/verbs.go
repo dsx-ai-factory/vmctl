@@ -40,7 +40,7 @@ func (m *Model) queryEthernetPKeys(in, out []byte) error {
 	return nil
 }
 
-// userContextCommand implements the bounded discovery context used by DEVX.
+// userContextCommand implements the bounded ownership context used by DEVX.
 // Capability flags remain zero; dispatch permits only implemented owned objects.
 func (m *Model) userContextCommand(op uint16, in, out []byte) error {
 	size := 16
@@ -83,6 +83,42 @@ func (m *Model) userContextCommand(op uint16, in, out []byte) error {
 		}
 		for _, memory := range m.userMemory {
 			if memory.owner == uid {
+				out[0] = 6
+				return nil
+			}
+		}
+		for _, table := range m.tables {
+			if table.owner == uid {
+				out[0] = 6
+				return nil
+			}
+		}
+		for _, header := range m.modifyHeaders {
+			if header.owner == uid {
+				out[0] = 6
+				return nil
+			}
+		}
+		for _, meter := range m.meters {
+			if meter.owner == uid {
+				out[0] = 6
+				return nil
+			}
+		}
+		for _, counter := range m.flowCounters {
+			if counter.owner == uid {
+				out[0] = 6
+				return nil
+			}
+		}
+		for _, leaf := range m.hwsLeaves {
+			if leaf.owner == uid {
+				out[0] = 6
+				return nil
+			}
+		}
+		for _, cq := range m.cqs {
+			if cq.owner == uid {
 				out[0] = 6
 				return nil
 			}

@@ -1,0 +1,517 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package model
+
+import (
+	"encoding/binary"
+	"hash/crc32"
+	"math/bits"
+)
+
+// OFED hws/send.h: control(16), GTA control(48), STE data(64). Only single
+// hash-indexed SELECT tags, by-offset/hash-split slots, and default NOP slots
+// plus DROP/local HIT execute.
+// Storage is bounded by the shared STE allocation; no ICM addresses are exposed.
+type hwsEntry struct {
+	slot    uint32
+	stc     *hwsLeaf
+	offsets [5]uint32
+	used    uint8
+	flow    flowEntry
+}
+
+// OFED definer.c reverses DW0..5 into regular tag bytes20..0 and BYTE0..7
+// into bytes31..24. Jumbo mask bytes and unknown masked parser fields fail.
+func (m *Model) selectTag(def *hwsLeaf, match [512]byte) ([32]byte, bool) {
+	var tag [32]byte
+	if !allZero(def.context[84:96]) {
+		return tag, false
+	}
+	var hl [1024]byte
+	// OFED definer.h: registers.register_c_0 is byte592; source_gvmi
+	// is byte114, translated from vport through the queried VHCA identity.
+	copy(hl[592:596], match[236:240])
+	copy(hl[596:600], match[232:236]) // C1 follows C0 in OFED definer.h.
+	copy(hl[584:588], match[228:232]) // C2
+	copy(hl[588:592], match[224:228]) // C3
+	copy(hl[576:580], match[220:224]) // C4
+	copy(hl[580:584], match[216:220]) // C5
+	copy(hl[568:572], match[212:216]) // C6
+	copy(hl[572:576], match[208:212]) // C7
+	if get(match[:], "fte_match_set_lyr_2_4", "ip_version") == 4 {
+		copy(hl[256:260], match[44:48])
+		copy(hl[260:264], match[60:64])
+	} else if get(match[:], "fte_match_set_lyr_2_4", "ip_version") == 6 {
+		copy(hl[272:288], match[48:64])
+		copy(hl[304:320], match[32:48])
+	}
+	family := get(match[:], "fte_match_set_lyr_2_4", "ip_version")
+	if family == 4 || family == 6 {
+		hl[59] = byte(get(match[:], "fte_match_set_lyr_2_4", "ip_protocol"))
+	}
+	switch get(match[:], "fte_match_set_lyr_2_4", "ip_protocol") {
+	case 6:
+		copy(hl[96:100], match[20:24])
+	case 17:
+		copy(hl[96:100], match[28:32])
+	}
+	gvmi, knownSource := m.sourceGVMI(uint16(get(match[64:], "fte_match_set_misc", "source_port")))
+	binary.BigEndian.PutUint16(hl[114:116], gvmi)
+	for _, f := range []struct {
+		name     string
+		at, size int
+	}{{"dmac_47_16", 0, 4}, {"dmac_15_0", 4, 2}, {"ethertype", 6, 2}, {"smac_47_16", 32, 4}, {"smac_15_0", 36, 2}} {
+		v := get(match[:], "fte_match_set_lyr_2_4", f.name)
+		for i := f.size - 1; i >= 0; i-- {
+			hl[f.at+i] = byte(v)
+			v >>= 8
+		}
+	}
+	for _, pair := range []struct{ matchAt, hlAt int }{{0, 0}, {128, 16}} {
+		l3, bwc, extended := selectHeaderTypes(match[pair.matchAt : pair.matchAt+64])
+		hl[pair.hlAt+9] = l3<<4 | bwc<<2
+		hl[pair.hlAt+12] = extended << 4
+	}
+	// HWS definer.h eth_l2_outer: fragmented is HL8 bit4;
+	// first VLAN qualifier is HL9 bits1:0 (NONE0, SVLAN1, CVLAN2).
+	hl[8] = byte(get(match[:], "fte_match_set_lyr_2_4", "frag")) << 4
+	if get(match[:], "fte_match_set_lyr_2_4", "svlan_tag") != 0 {
+		hl[9] |= 1
+	} else if get(match[:], "fte_match_set_lyr_2_4", "cvlan_tag") != 0 {
+		hl[9] |= 2
+	}
+	selectors := [32]int{}
+	for i, at := range []int{35, 34, 33, 32, 39, 38} {
+		for j := 0; j < 4; j++ {
+			selectors[(5-i)*4+j] = int(def.context[at])*4 + j
+		}
+	}
+	for i, at := range []int{51, 50, 49, 48, 55, 54, 53, 52} {
+		selectors[31-i] = int(def.context[at])
+	}
+	for i, src := range selectors {
+		mask := def.context[96+i]
+		if mask == 0 {
+			continue
+		}
+		if !(src == 8 && mask & ^byte(0x10) == 0 || src == 9 && mask & ^byte(0x3f) == 0 || src == 25 && mask & ^byte(0x3c) == 0 || (src == 12 || src == 28) && mask & ^byte(0xf0) == 0 || src < 8 || src == 59 || src >= 32 && src < 38 || src >= 96 && src < 100 || src >= 256 && src < 264 || src >= 272 && src < 288 || src >= 304 && src < 320 || src >= 592 && src < 600 || src >= 568 && src < 592 || src >= 114 && src < 116 && knownSource) {
+			return tag, false
+		}
+		tag[i] = hl[src] & mask
+	}
+	return tag, true
+}
+
+// Primary HWS definer.h eth_l2 layout and definer.c ptype conversion:
+// L3 family and backward-compatible L4 are distinct from extended L4.
+// Live vendor RTC5 tags confirm ESP BWC3/extended0 and ICMP BWC0/extended3.
+// AH and unsupported protocols retain unknown L4 classification.
+func selectHeaderTypes(header []byte) (l3, bwc, extended byte) {
+	switch get(header, "fte_match_set_lyr_2_4", "ip_version") {
+	case 4:
+		l3 = 1
+	case 6:
+		l3 = 2
+	default:
+		return
+	}
+	if get(header, "fte_match_set_lyr_2_4", "frag") != 0 {
+		return
+	}
+	switch get(header, "fte_match_set_lyr_2_4", "ip_protocol") {
+	case 6:
+		bwc, extended = 1, 1
+	case 17:
+		bwc, extended = 2, 2
+	case 50:
+		bwc = 3
+	case 1:
+		if l3 == 1 {
+			extended = 3
+		}
+	case 58:
+		if l3 == 2 {
+			extended = 3
+		}
+
+	}
+	return
+}
+
+// Defer mutation until CQ ownership publication, so a failed CQ DMA cannot
+// install a rule without consuming its WQE. No guest DMA occurs in commit.
+func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), bool) {
+	if len(w) != 128 || !allZero(w[40:64]) || !allZero(w[68:84]) {
+		return nil, false
+	}
+	opIndex := binary.BigEndian.Uint32(w[16:20])
+	op, index := opIndex>>28, opIndex&0xfffffff
+	if op > 1 {
+		return nil, false
+	}
+	rtc := m.hwsLeaves[resourceKey{hwsRTC, binary.BigEndian.Uint32(w[12:16])}]
+	if rtc == nil || rtc.owner != sq.owner || !m.validRTC(sq.owner, rtc.context[:]) || binary.BigEndian.Uint32(rtc.context[16:20])&0xffffff != get32(sq.context[48:], "wq", "pd") {
+		return nil, false
+	}
+	def := m.rtcDefiner(rtc.owner, binary.BigEndian.Uint32(rtc.context[28:32]))
+	var validationMatch [512]byte
+	set(validationMatch[64:], "fte_match_set_misc", "source_port", uint64(m.managerVport()))
+	if _, ok := m.selectTag(def, validationMatch); !ok {
+		return nil, false
+	}
+	var key [32]byte
+	for i := range key {
+		key[i] = w[96+i] & def.context[96+i]
+	}
+	ste := m.hwsLeaves[resourceKey{hwsSTE, binary.BigEndian.Uint32(rtc.context[36:40])}]
+	direct := rtc.context[16]&0xc0 == 0x40
+	start := binary.BigEndian.Uint32(rtc.context[40:44])
+	count := uint32(1) << (rtc.context[22] + rtc.context[23])
+	if direct && index >= count || !direct && index != 0 {
+		return nil, false
+	}
+	old := rtc.entries[key]
+	if direct {
+		old = rtc.indexed[index]
+		// An overlapping RTC must not replace storage owned by another graph.
+		if occupied := ste.slots[start+index]; occupied != nil && occupied != old {
+			return nil, false
+		}
+	}
+	if op != 0 {
+		if !allZero(w[20:40]) || !allZero(w[64:68]) || !allZero(w[84:96]) || old == nil {
+			return nil, false
+		}
+		return func() {
+			if direct {
+				delete(rtc.indexed, index)
+			} else {
+				delete(rtc.entries, key)
+			}
+			delete(ste.slots, old.slot)
+		}, true
+	}
+	stc := m.hwsLeaves[resourceKey{hwsSTC, binary.BigEndian.Uint32(rtc.context[32:36])}]
+	entry := &hwsEntry{stc: stc}
+	entry.flow.reparse = rtc.context[16]&0x30 == 0x10
+	combo := binary.BigEndian.Uint32(w[20:24]) >> 29
+	for i, pos := range []byte{0, 3, 5, 6, 7} {
+		if i == 4 && (entry.flow.etherType != nil || entry.flow.metadata != nil || entry.flow.pattern != nil || entry.flow.headerInsert != nil || entry.flow.meter != nil) {
+			if !allZero(w[36:40]) {
+				return nil, false
+			}
+			continue // SET consumes DW6+DW7; there is no DW7 STC.
+		}
+		offset := binary.BigEndian.Uint32(w[20+i*4 : 24+i*4])
+		if i == 0 {
+			if combo != 4 && combo != 3 {
+				return nil, false
+			}
+			offset &= (1 << 29) - 1
+		}
+		if offset >= stc.count {
+			return nil, false
+		}
+		ctx, ok := stc.actions[offset]
+		if !ok || ctx[18] != pos || ctx[17] != rtc.context[25] {
+			return nil, false
+		}
+		entry.offsets[i] = offset
+		entry.used |= 1 << i
+		if i == 0 && ctx[19] == 0x14 {
+			// action.c setter_ctrl_ctr supplies a counter offset in STE DW0.
+			// It is relative to the STC's counter ID, within the same bulk.
+			if rtc.context[25] == 0 {
+				return nil, false
+			} // RX accounting is not implemented here.
+			target := binary.BigEndian.Uint32(ctx[32:36])
+			base := m.flowCounters[target]
+			delta := binary.BigEndian.Uint32(w[64:68])
+			if base == nil || base.owner != rtc.owner || target < base.base || target-base.base >= base.count || delta >= base.count-(target-base.base) {
+				return nil, false
+			}
+			counter := m.flowCounters[target+delta]
+			pd := binary.BigEndian.Uint32(rtc.context[16:20]) & 0xffffff
+			if counter == nil || counter.owner != rtc.owner || counter.base != base.base || counter.pd != 0 && counter.pd != pd {
+				return nil, false
+			}
+			entry.flow.counter = target + delta
+			continue
+		}
+		if i == 2 && ctx[19] == 0x0c {
+			value := binary.BigEndian.Uint32(w[84:88])
+			if value > 0xffffff || (rtc.context[25] != 0 && rtc.context[25] != 0xa) {
+				return nil, false
+			}
+			entry.flow.tag = &value
+			continue
+		}
+		if i == 3 && ctx[19] == 0x12 {
+			base := binary.BigEndian.Uint32(ctx[32:36])
+			offset := binary.BigEndian.Uint32(w[88:92])
+			control := binary.BigEndian.Uint32(w[92:96])
+			// The supported a3 profile is color-blind: its GREEN start color
+			// overrides the rule input before token policing. Vendor core-meter
+			// entries use RED input; YELLOW/UNDEFINED remain unsupported.
+			object := m.meters[base]
+			if ctx[36] != 0x52 || rtc.context[25] != 0xa && rtc.context[25] != 0xb && rtc.context[25] != 0xc || object == nil || object.owner != rtc.owner || object.pd != binary.BigEndian.Uint32(rtc.context[16:20])&0xffffff || offset > 0xffffff || uint64(base-object.base)+uint64(offset) >= uint64(object.count) || control>>1 != 0 && control>>1 != 2 {
+				return nil, false
+			}
+			selected := m.meters[base+offset]
+			if selected == nil || selected.owner != rtc.owner || selected.pd != object.pd || selected.base != object.base {
+				return nil, false
+			}
+			// Primary DPDK HWS color matchers consume low0xff and share
+			// upper24 with meter IDs (flow_dv_translate_item_meter_color).
+			// This is the proven consumer contract, not a raw PRM write-mask quote.
+			entry.flow.meter = &meterAction{id: base + offset, index: byte(control & 1), register: 5, colorMask: 0xff}
+			continue
+		}
+		if i == 3 && ctx[19] == 0x0b {
+			aid := binary.BigEndian.Uint32(ctx[36:40])
+			offset := binary.BigEndian.Uint32(w[92:96])
+			pd := binary.BigEndian.Uint32(rtc.context[16:20]) & 0xffffff
+			if !m.validHeaderInsertBinding(rtc.owner, aid, offset, &pd) {
+				return nil, false
+			}
+			arg := m.hwsLeaves[resourceKey{hwsARG, aid}]
+			entry.flow.headerInsert = &headerInsertEdit{argument: arg, offset: (aid%arg.count + offset) * 64}
+			entry.flow.reparse = entry.flow.reparse || ctx[16] == 2
+			continue
+		}
+		if i == 3 && ctx[19] == 0x0e {
+			pid, aid := binary.BigEndian.Uint32(ctx[32:36]), binary.BigEndian.Uint32(ctx[36:40])
+			argOffset := binary.BigEndian.Uint32(w[92:96])
+			pd := binary.BigEndian.Uint32(rtc.context[16:20]) & 0xffffff
+			if !m.validPatternBinding(rtc.owner, pid, aid, argOffset, &pd) {
+				return nil, false
+			}
+			arg := m.hwsLeaves[resourceKey{hwsARG, aid}]
+			entry.flow.pattern = &patternEdit{pattern: m.hwsLeaves[resourceKey{hwsPattern, pid}], argument: arg, offset: (aid%arg.count + argOffset) * 64}
+			entry.flow.reparse = entry.flow.reparse || ctx[16] == 2
+			continue
+		}
+		if i == 3 && (ctx[19] == 6 || ctx[19] == 5) {
+			value := binary.BigEndian.Uint32(w[92:96])
+			if ctx[19] == 6 && binary.BigEndian.Uint16(ctx[32:34]) == 0x1003 {
+				if value > 0xffff {
+					return nil, false
+				}
+				entry.flow.etherType = &etherTypeEdit{value: uint16(value), reparse: ctx[16] == 2}
+			} else {
+				action := append([]byte(nil), ctx[32:40]...)
+				if ctx[19] == 6 {
+					// Inline SET takes its value from STE DW7, including zero.
+					// Public action.c setter_modify_header supplies even shared
+					// constants there. Vendor inline SET (type 33) uses the runtime
+					// setter; its mirror template 10560000ffffffff supplies
+					// indices 0..15.
+					// This supersedes the earlier descriptor-constant inference;
+					// the stored STC stays unchanged. DW6 remains reserved below.
+					binary.BigEndian.PutUint32(action[4:], value)
+				} else if value != 0 {
+					return nil, false
+				}
+				decoded, ok := parseHWSMetadataAction(action)
+				if !ok || decoded.fromHashResult && !direct {
+					return nil, false
+				}
+				entry.flow.metadata = &decoded
+				entry.flow.reparse = entry.flow.reparse || ctx[16] == 2
+			}
+			continue
+		}
+		if i != 1 {
+			if ctx[19] != 0 {
+				return nil, false
+			}
+			continue
+		}
+		switch ctx[19] {
+		case 0x82, 0x87:
+			target := binary.BigEndian.Uint32(ctx[32:36])
+			table := m.tables[target]
+			if table == nil || (table.owner != rtc.owner && !m.sharedAnchorTarget(rtc.owner, table)) || table.kind != hwsFlowTableKind(rtc.context[25]) || table.vport != 0 {
+				return nil, false
+			}
+			if ctx[19] == 0x87 {
+				if (rtc.context[25] != 0xa && rtc.context[25] != 0xb && rtc.context[25] != 0xc) || table.owner != rtc.owner || table.kind != 4 || !table.rtc {
+					return nil, false
+				}
+				entry.flow.fdbRX = true
+			}
+			entry.flow.action, entry.flow.kind, entry.flow.destination = 4, 1, target
+		case 0x81:
+			target := binary.BigEndian.Uint32(ctx[32:36])
+			tir := m.objects[resourceKey{0x900, target}]
+			if (rtc.context[25] != 0 && rtc.context[25] != 0xa) || tir == nil || tir.owner != rtc.owner {
+				return nil, false
+			}
+			if !m.tirReceiveOwned(tir, rtc.owner, binary.BigEndian.Uint32(rtc.context[16:20])&0xffffff, true) {
+				return nil, false
+			}
+			entry.flow.action, entry.flow.kind, entry.flow.destination = 4, 2, target
+		case 0x84:
+			switch rtc.context[25] {
+			case 1:
+				entry.flow.action = 1 // Native NIC_TX ALLOW continues to wire.
+			case 0:
+				entry.flow.action = 2 // Native NIC_RX terminal drop.
+			case 0xa, 0xb, 0xc:
+				// Experimental nv_hws MISS compatibility; see hws_stc.go.
+				entry.flow.action = 4
+				entry.flow.destination = uint32(m.managerVport())
+			default:
+				return nil, false
+			}
+		case 0x83:
+			entry.flow.action = 2
+		case 0x85, 0x86:
+			if !m.validSTCDestination(ctx[19], ctx[32:48]) {
+				return nil, false
+			}
+			entry.flow.action = 4
+			entry.flow.destination = uint32(binary.BigEndian.Uint16(ctx[34:36]))
+			if ctx[19] == 0x86 {
+				entry.flow.destination = 0xffff
+			}
+		default:
+			return nil, false
+		}
+	}
+	if entry.flow.counter != 0 {
+		entry.flow.action |= 8 // HIT decoding above must not erase COUNTER.
+	} else if !allZero(w[64:68]) {
+		return nil, false
+	}
+	if entry.flow.tag == nil && !allZero(w[84:88]) {
+		return nil, false
+	}
+	edited := entry.flow.etherType != nil || entry.flow.metadata != nil || entry.flow.pattern != nil || entry.flow.headerInsert != nil || entry.flow.meter != nil
+	if entry.flow.meter == nil && !allZero(w[88:92]) || edited && combo != 3 || !edited && (combo != 4 || !allZero(w[92:96])) {
+		return nil, false
+	}
+	if direct {
+		entry.slot = start + index
+	} else if old != nil {
+		entry.slot = old.slot
+	} else {
+		start := binary.BigEndian.Uint32(rtc.context[40:44])
+		end := start + (uint32(1) << (rtc.context[22] + rtc.context[23]))
+		entry.slot = end
+		for slot := start; slot < end; slot++ {
+			if ste.slots[slot] == nil {
+				entry.slot = slot
+				break
+			}
+		}
+		if entry.slot == end {
+			return nil, false
+		}
+	}
+	return func() {
+		if rtc.entries == nil {
+			rtc.entries = make(map[[32]byte]*hwsEntry)
+		}
+		if ste.slots == nil {
+			ste.slots = make(map[uint32]*hwsEntry)
+		}
+		if direct {
+			if rtc.indexed == nil {
+				rtc.indexed = make(map[uint32]*hwsEntry)
+			}
+			rtc.indexed[index] = entry
+		} else {
+			rtc.entries[key] = entry
+		}
+		ste.slots[entry.slot] = entry
+	}, true
+}
+func (m *Model) activeSTC(stc *hwsLeaf, offset uint32) bool {
+	for key, ste := range m.hwsLeaves {
+		if key.kind != hwsSTE || key.id%ste.count != 0 {
+			continue
+		}
+		for _, entry := range ste.slots {
+			if entry.stc != stc {
+				continue
+			}
+			for i, used := range entry.offsets {
+				if entry.used&(1<<i) != 0 && used == offset {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+func (m *Model) rtcMatch(ft *flowTable, match [512]byte) (*flowEntry, uint32, bool) {
+	hit, miss, ok, _ := m.rtcMatchHash(ft, match)
+	return hit, miss, ok
+}
+
+func (m *Model) rtcMatchHash(ft *flowTable, match [512]byte) (*flowEntry, uint32, bool, uint32) {
+	return m.rtcMatchHashDirection(ft, match, false)
+}
+
+func (m *Model) rtcMatchHashDirection(ft *flowTable, match [512]byte, forceRX bool) (*flowEntry, uint32, bool, uint32) {
+	slot := 1
+	if forceRX || ft.kind == 0 || ft.kind == 1 || get(match[64:], "fte_match_set_misc", "source_port") == 0xffff {
+		slot = 0
+	}
+	id := ft.rtcs[slot]
+	if id == 0 {
+		// Vendor end FTs are RTC-capable before a next matcher is attached.
+		// An unbound slot follows the FT miss; a dangling nonzero RTC fails shut.
+		return nil, 0, true, 0
+	}
+	rtc := m.hwsLeaves[resourceKey{hwsRTC, id}]
+	if rtc == nil {
+		return nil, 0, false, 0
+	}
+	def := m.rtcDefiner(rtc.owner, binary.BigEndian.Uint32(rtc.context[28:32]))
+	if def == nil {
+		return nil, 0, false, 0
+	}
+	tag, ok := m.selectTag(def, match)
+	if !ok {
+		return nil, 0, false, 0
+	}
+	hash := hwsTagHash(tag)
+	entry := rtc.entries[tag]
+	if rtc.context[16]&0xc0 == 0x40 {
+		entry = rtc.indexed[hash&((uint32(1)<<rtc.context[23])-1)]
+	}
+	if entry != nil {
+		return &entry.flow, 0, true, hash
+	}
+	return nil, binary.BigEndian.Uint32(rtc.context[44:48]), true, 0
+}
+
+// OFED hws/vport.c: uplink GVMI is zero; manager uses its own VHCA;
+// other functions use QUERY_HCA_CAP(other_function). Match the identities
+// returned by our command path rather than treating a vport number as GVMI.
+func (m *Model) sourceGVMI(port uint16) (uint16, bool) {
+	if port == 0xffff {
+		return 0, true
+	}
+	if port == m.managerVport() {
+		return uint16(get(m.caps[:], "cmd_hca_cap", "vhca_id")), true
+	}
+	if sf := m.sfFor(port); sf != nil && sf.model != nil && sf.state != sfInvalid {
+		return uint16(get(sf.model.caps[:], "cmd_hca_cap", "vhca_id")), true
+	}
+	if m.embedded && m.hostFunctions != nil && port <= m.hostFunctions.total {
+		return port + 1, true
+	}
+	return 0, false
+}
+
+// DPDK mlx5dr_crc32_calc starts reflected IEEE CRC at zero without a final
+// XOR, then converts the CRC bytes from big endian. rule_hash_calculate masks
+// this value to the table's row count. Keep this distinct from Go's standard
+// checksum initial/final complements.
+func hwsTagHash(tag [32]byte) uint32 {
+	return bits.ReverseBytes32(^crc32.Update(^uint32(0), crc32.IEEETable, tag[:]))
+}

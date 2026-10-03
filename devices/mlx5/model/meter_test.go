@@ -215,7 +215,7 @@ func meterFlowFixture(t *testing.T) (*Model, *testLink, uint32, uint32, uint32) 
 
 func TestMeterFlowColorDropAndCounters(t *testing.T) {
 	m, link, meter, counter, table := meterFlowFixture(t)
-	packet := switchPacket{0, 1, ethernetFrame()}
+	packet := switchPacket{source: 0, sqn: 1, frame: ethernetFrame()}
 	for range 3 {
 		if ok, err := m.forwardSwitch(packet); err != nil || !ok {
 			t.Fatalf("forward: %v %v", ok, err)
@@ -247,7 +247,7 @@ func TestMeterFlowColorDropAndCounters(t *testing.T) {
 
 func TestMeterBackpressureAndInspectionDoNotConsumeCredit(t *testing.T) {
 	m, link, meter, counter, _ := meterFlowFixture(t)
-	packet := switchPacket{0, 1, ethernetFrame()}
+	packet := switchPacket{source: 0, sqn: 1, frame: ethernetFrame()}
 	c := &statistics.Collection{}
 	m.SetStatistics(c)
 	link.blocked = true
@@ -283,7 +283,7 @@ func TestMeterCapabilities(t *testing.T) {
 	in := make([]byte, 16)
 	in[7] = 25
 	out := firmware(t, m, 0x100, in, 4112)
-	if out[0] != 0 || out[16+36] != 0 || out[16+37] != 6 || out[16+38] != 8 {
+	if out[0] != 0 || out[16+36] != 0 || out[16+37] != 13 || out[16+38] != 13 {
 		t.Fatalf("meter allocation limits: %x", out[:56])
 	}
 	in[7] = 17
@@ -304,7 +304,7 @@ func TestMeterObjectMalformedCommands(t *testing.T) {
 	}{
 		{"short", 143, 0, 0, 0x50}, {"long", 145, 0, 0, 0x50},
 		{"unknown type", 144, 7, 0x25, 3}, {"alias", 144, 12, 0x80, 3},
-		{"range limit", 144, 12, 7, 3}, {"UID", 144, 3, 1, 3},
+		{"range limit", 144, 12, 14, 3}, {"UID", 144, 3, 1, 3},
 		{"unknown PD", 144, 35, 255, 5}, {"reserved", 144, 80, 1, 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -338,8 +338,30 @@ Linux-bridge support.
 The [Spark run with main's installed runtime](standalone/MFT.md#spark-main-runtime-and-16-vf-verification-2026-09-20)
 passed the complete official MFT workflow, including 16-VF enumeration,
 VF0/VF15 traffic and isolation, restoration to two VFs, and PF/VF Linux
-bridge and OVS recovery. The DPF example conversion is a separate follow-up;
-full DPF/OVN userspace networking requires the unimplemented DOCA/DPDK path.
+bridge and OVS recovery. The DPF startup script loads `mlx5_ib` before
+switchdev so both PF verbs ports exist. Kernel UMR memory registration accepts
+zero-filled 64-byte translation padding without expanding a key's bounds;
+errored registration queues deliver flush completions so the driver can recover.
+
+The tested vendor OVS 3.4.0040 build uses its DOCA provider for `dpdk` ports.
+A native DPU canary now initializes the PF uplinks, host-PF representor and SF
+representors without system-port translation. Native HBN/SFC reconciliation,
+routed UDP through the service chain, IPv6 neighbor discovery and BGP sessions
+were exercised. A same-PF reflection test delivered ten packets and reported
+nine DOCA-offloaded packets after initial flow installation. These results do
+not establish shared-FDB or cross-uplink hardware offload, or complete DPF
+compatibility across every topology and protocol.
+
+The manager exposes experimental HWS capabilities backed by bounded model
+execution: owned RTC/STE/STC/ARG resources, selected header and metadata fields,
+RSS, paired hairpin queues, counters, meters, and specific edit/encapsulation
+actions. Unsupported descriptors and resource combinations fail closed.
+Encapsulation accepts the implemented Ethernet/IPv4/UDP/VXLAN header profile;
+inner fragmentation, general extension-header parsing and arbitrary tunnel or
+edit combinations remain outside that profile. Resource quotas, ownership and
+DMA bounds apply to native and kernel callers. Restart recovery and cleanup
+still require the documented CNI/controller integration; this capability surface
+is not a claim of full NIC hardware equivalence.
 
 The current revision uses the merged DMA, setup, filesystem, MSI-X, PCI vendor
 capability, and SR-IOV APIs. A fresh [standalone amd64 run](standalone/MFT.md#merged-framework-and-filesystem-verification-2026-09-20)

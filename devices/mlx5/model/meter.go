@@ -9,11 +9,13 @@ import (
 )
 
 const meterObjectType = 0x24
-const meterObjectLimit = 256
+const meterObjectMaxLog = 13
+const meterObjectLimit = 1 << meterObjectMaxLog
 
 // Each ASO object contains two independent meters. The command namespace and
 // protection domain belong to this function, just like its queues and mkeys.
 type meterObject struct {
+	owner           uint16
 	base, count, pd uint32
 	credit          [2]meterCredit
 	data            [64]byte
@@ -32,7 +34,8 @@ func (m *Model) meterCommand(op uint16, in, out []byte) error {
 		out[0] = 4
 		return nil
 	}
-	if !allZero(in[2:6]) || binary.BigEndian.Uint16(in[6:8]) != meterObjectType {
+	uid, validOwner := m.steeringOwner(in)
+	if !validOwner || !allZero(in[4:6]) || binary.BigEndian.Uint16(in[6:8]) != meterObjectType {
 		out[0] = 3
 		return nil
 	}
@@ -45,13 +48,17 @@ func (m *Model) meterCommand(op uint16, in, out []byte) error {
 		}
 		// Bounded, aligned ranges; aliases and cross-VHCA access are absent.
 		log := param >> 24
-		if id != 0 || log > 6 || param&0xffffff != 0 || !allZero(in[16:32]) || in[32] != 0 || !allZero(in[36:]) {
+		if id != 0 || log > meterObjectMaxLog || param&0xffffff != 0 || !allZero(in[16:32]) || in[32] != 0 || !allZero(in[36:]) {
 			out[0] = 3
 			return nil
 		}
 		pd := binary.BigEndian.Uint32(in[32:36])
 		if !m.resources[resourceKey{0x800, pd}] {
 			out[0] = 5
+			return nil
+		}
+		if m.resourceOwners[resourceKey{0x800, pd}] != uid {
+			out[0] = 3
 			return nil
 		}
 		count := uint32(1) << log
@@ -67,7 +74,7 @@ func (m *Model) meterCommand(op uint16, in, out []byte) error {
 				continue
 			}
 			for n := uint32(0); n < count; n++ {
-				m.meters[base+n] = &meterObject{base: base, count: count, pd: pd}
+				m.meters[base+n] = &meterObject{owner: uid, base: base, count: count, pd: pd}
 			}
 			binary.BigEndian.PutUint32(out[8:12], base)
 			return nil
@@ -82,6 +89,10 @@ func (m *Model) meterCommand(op uint16, in, out []byte) error {
 	obj := m.meters[id]
 	if obj == nil || obj.base != id {
 		out[0] = 5
+		return nil
+	}
+	if obj.owner != uid {
+		out[0] = 3
 		return nil
 	}
 	switch op {
@@ -101,6 +112,10 @@ func (m *Model) meterCommand(op uint16, in, out []byte) error {
 	case 0xa03:
 		if param != 0 {
 			out[0] = 3
+			return nil
+		}
+		if m.stcReferences(0x12, id, obj.count) {
+			out[0] = 6
 			return nil
 		}
 		for _, table := range m.tables {
@@ -125,16 +140,24 @@ func (m *Model) meterCommand(op uint16, in, out []byte) error {
 // representor meters. Validate the entire update before changing either meter.
 // Other ASO operations fail explicitly rather than completing a partial write.
 func (m *Model) writeMeterASO(sq *nicObject, wqe []byte) bool {
+	commit, valid := m.prepareMeterASO(sq, wqe)
+	if valid {
+		commit()
+	}
+	return valid
+}
+
+func (m *Model) prepareMeterASO(sq *nicObject, wqe []byte) (func(), bool) {
 	if len(wqe) != 128 || wqe[0] != 2 {
-		return false
+		return nil, false
 	}
 	obj := m.meters[binary.BigEndian.Uint32(wqe[12:16])]
-	if obj == nil || obj.pd != get32(sq.context[48:], "wq", "pd") {
-		return false
+	if obj == nil || obj.owner != sq.owner || obj.pd != get32(sq.context[48:], "wq", "pd") {
+		return nil, false
 	}
 	ctrl := wqe[16:64]
 	if !allZero(ctrl[:12]) || ctrl[12] != 0x40 || ctrl[13] != 0x11 || ctrl[14] != 0 || ctrl[15] != 0x40 || !allZero(ctrl[16:40]) {
-		return false
+		return nil, false
 	}
 	mask := binary.BigEndian.Uint64(ctrl[40:48])
 	data := obj.data
@@ -147,19 +170,20 @@ func (m *Model) writeMeterASO(sq *nicObject, wqe []byte) bool {
 		p := data[offset : offset+32]
 		// Initial implementation accepts single-bucket, green-start packet meters.
 		if p[0] != 0 && p[0] != 0xa3 {
-			return false
+			return nil, false
 		}
 		if !allZero(p[1:8]) || p[8] > 31 || p[10] > 31 || !allZero(p[12:]) {
-			return false
+			return nil, false
 		}
 	}
-	for i := range obj.credit {
-		if mask&(uint64(0xffffffff)<<(32*(1-i))) != 0 {
-			obj.credit[i] = meterCredit{}
+	return func() {
+		for i := range obj.credit {
+			if mask&(uint64(0xffffffff)<<(32*(1-i))) != 0 {
+				obj.credit[i] = meterCredit{}
+			}
 		}
-	}
-	obj.data = data
-	return true
+		obj.data = data
+	}, true
 }
 
 // meterCredit uses bytes as tokens. Packet mode charges 128 bytes per packet;

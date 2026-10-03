@@ -292,7 +292,7 @@ func TestNativeHostVFRepresentorForwarding(t *testing.T) {
 	switchTestRule(t, m, fdb, group, 0, 0xfffe, 7, 0, 6)
 	switchTestRule(t, m, fdb, group, 1, 6, 0, 0, 0xfffe)
 	frame := ethernetFrame()
-	if ok, err := m.forwardSwitch(switchPacket{0xfffe, 7, frame}); err != nil || !ok {
+	if ok, err := m.forwardSwitch(switchPacket{source: 0xfffe, sqn: 7, frame: frame}); err != nil || !ok {
 		t.Fatalf("VF representor TX: %v", err)
 	}
 	if len(link.tx) != 1 || !bytes.Equal(link.tx[0], frame) || len(sibling.tx) != 0 {
@@ -301,7 +301,7 @@ func TestNativeHostVFRepresentorForwarding(t *testing.T) {
 	link.blocked = true
 	c := &statistics.Collection{}
 	m.SetStatistics(c)
-	if ok, err := m.forwardSwitch(switchPacket{0xfffe, 7, frame}); err != nil || !ok {
+	if ok, err := m.forwardSwitch(switchPacket{source: 0xfffe, sqn: 7, frame: frame}); err != nil || !ok {
 		t.Fatalf("VF backpressure: consumed=%v error=%v", ok, err)
 	}
 	if got := c.Snapshot()["pf"]["queue_full_drops"]; got != 1 {

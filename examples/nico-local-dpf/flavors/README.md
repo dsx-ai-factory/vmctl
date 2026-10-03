@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # DPU flavors
 
-Both DPF v26.4.0 flavor definitions live with the example:
+The DPF v26.4.0 reference flavors live with the example:
 
 | Definition | Resource name | DPU mode | Intended install interface |
 |---|---|---|---|
@@ -50,3 +50,25 @@ provisioning requires `installViaHostAgent` in the DPFOperatorConfig.
 exists; use a new versioned name when changing an existing spec. Migrate any
 consumers through their provisioning owner instead of force-replacing an
 in-use flavor.
+
+## Native DOCA experiment
+
+[doca-on-v3.yaml](doca-on-v3.yaml) selects the installed vendor OVS with native
+DPDK ports and real HBN offload. It requires a DPU image built from this checkout,
+which installs `nico-local-native-ovs`, and the patched CNI build described in
+[the CNI image workflow](../cni-image/README.md). The software flavors remain
+unchanged. Version 3 uses a new immutable resource name; do not overwrite an
+existing version 2 resource or change a live DPU merely to register this file.
+
+The initializer selects the real host-PF representor, matches the CNI's probe
+options, and waits for valid uplink/host-PF ofports. A retry never automatically
+restarts healthy vendor OVS. A configuration mismatch requires an explicit
+transition. Native networking selects kernel DMFS before switchdev while
+userspace DOCA uses the modeled HWS path.
+
+This is bounded experimental support: CT offload is disabled, the flow limit is
+128, and 512 hugepages are reserved. Cross-uplink traffic still forwards through
+software because genuine shared-FDB/multiport support remains unimplemented.
+See [the acceptance record](../native-doca-acceptance.md) for measured behavior
+and recovery limitations. The reference does not automatically change NICo's
+generated flavor selection or roll out the live stack.

@@ -28,6 +28,7 @@ const (
 	workReceive
 	workSwitch
 	workHostReceive
+	workHairpin
 )
 
 // SFs share the PF dispatch/DMA owner. VFs have their own scheduler, even when
@@ -64,7 +65,10 @@ func (m *Model) schedule(work packetWork) {
 
 func (m *Model) ringSQ(uar, id uint32) {
 	sq := m.objects[resourceKey{0x904, id}]
-	if sq == nil || get(sq.context, "sqc", "state") != 1 || get(sq.context[48:], "wq", "uar_page") != uint64(uar) {
+	if sq == nil {
+		sq = m.objects[resourceKey{0x500, id}]
+	}
+	if sq == nil || !sq.sendRunnable() || get(sq.context[48:], "wq", "uar_page") != uint64(uar) {
 		return
 	}
 	m.schedule(packetWork{model: m, sq: sq, id: id})
@@ -198,8 +202,14 @@ func (w packetWork) run() (bool, error) {
 			m.enqueueSwitch(uint16(w.id), 0, frame)
 		}
 		return ok, nil
+	case workHairpin:
+		return m.processHairpin(w.id, w.sq), nil
 	case workSend:
-		if m.objects[resourceKey{0x904, w.id}] != w.sq || get(w.sq.context, "sqc", "state") != 1 {
+		kind := uint16(0x904)
+		if w.sq.registrationOnly {
+			kind = 0x500
+		}
+		if m.objects[resourceKey{kind, w.id}] != w.sq || !w.sq.sendRunnable() {
 			return false, nil
 		}
 		progress, err := m.transmit(w.id, w.sq)
@@ -278,7 +288,7 @@ func (w packetWork) run() (bool, error) {
 			}
 			return true, nil
 		}
-		rqn, flowTag := m.steerMatch(packetMatch(frame))
+		rqn, flowTag, registerB, frame, match := m.steerPacket(packetMatch(frame), frame, 0)
 		rq := m.objects[resourceKey{0x908, rqn}]
 		if rq == nil || get(rq.context, "rqc", "state") != 1 {
 			m.stats.Add(statistics.RXNoQueue, 1)
@@ -286,7 +296,7 @@ func (w packetWork) run() (bool, error) {
 		}
 		// Ingress from the external link cannot be un-received: a starved RQ
 		// drops here immediately, matching real hardware's rx_out_of_buffer.
-		if _, err := m.receive(rq, frame, flowTag); err != nil {
+		if _, err := m.dispatchReceive(rq, frame, flowTag, registerB, match, 0); err != nil {
 			set(rq.context, "rqc", "state", 3)
 			return true, err
 		}
