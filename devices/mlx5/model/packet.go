@@ -30,7 +30,19 @@ var (
 	rqcVsd    = field("rqc", "vsd")
 )
 
-func (m *Model) SetPacketLink(link PacketLink) { m.link = link }
+func (m *Model) SetPacketLink(link PacketLink) {
+	m.link = link
+	if gated, ok := link.(interface{ SetReceiveReady(func() bool) }); ok {
+		// Preboot owns its own receive rings before the normal HCA is ready.
+		gated.SetReceiveReady(func() bool { return m.preboot.active || m.linkUp() })
+	}
+}
+
+func (m *Model) discardLinkPackets() {
+	if link, ok := m.link.(interface{ Discard() }); ok {
+		link.Discard()
+	}
+}
 
 func (m *Model) transmit(id uint32, sq *nicObject) (bool, error) {
 	sq.wait = waitNone

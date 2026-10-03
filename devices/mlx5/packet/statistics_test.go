@@ -4,6 +4,7 @@
 package packet
 
 import (
+	"encoding/binary"
 	"testing"
 
 	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/limits"
@@ -15,10 +16,31 @@ import (
 // leave 2 further messages to demultiplex past that point.
 const overflowMessages = limits.SoftwareQueueDepth + 2
 
-// A full router channel queue used to drop the overflow message outright,
-// with no backpressure to the sender. Overflow must instead be held and
-// delivered once the channel's queue drains, never dropped.
-func TestRouterStatisticsHoldsOverflowInsteadOfDroppingIt(t *testing.T) {
+func TestRouterControlOverflowRemainsLossless(t *testing.T) {
+	raw := &peers{}
+	for i := range overflowMessages {
+		data := make([]byte, 4)
+		binary.BigEndian.PutUint32(data, uint32(i))
+		raw.rx = append(raw.rx, device.Message{From: "server", Data: data})
+	}
+	c := &statistics.Collection{}
+	router := NewRouter(raw)
+	router.SetStatistics(c)
+	for range overflowMessages/64 + 1 {
+		router.Packets().TryReceive()
+	}
+	for i := range overflowMessages {
+		message, ok := router.Control().TryReceive()
+		if !ok || len(message.Data) != 4 || binary.BigEndian.Uint32(message.Data) != uint32(i) {
+			t.Fatalf("control message %d lost or reordered", i)
+		}
+	}
+	if got := c.Snapshot()["router/control"]; got["queue_full_drops"] != 0 || got["queue_depth"] != 0 {
+		t.Fatalf("control overflow: %v", got)
+	}
+}
+
+func TestRouterStatisticsCountsPacketOverflowDrops(t *testing.T) {
 	raw := &peers{}
 	for range overflowMessages {
 		raw.rx = append(raw.rx, device.Message{From: "server", Data: encode(0, make([]byte, 60))})
@@ -30,25 +52,21 @@ func TestRouterStatisticsHoldsOverflowInsteadOfDroppingIt(t *testing.T) {
 		router.Control().TryReceive()
 	}
 	got := c.Snapshot()["router/packets"]
-	if got["queue_full_drops"] != 0 || got["queue_depth"] != limits.SoftwareQueueDepth || got["queue_peak"] != limits.SoftwareQueueDepth {
+	if got["queue_full_drops"] != 2 || got["queue_depth"] != limits.SoftwareQueueDepth || got["queue_peak"] != limits.SoftwareQueueDepth {
 		t.Fatalf("overflow: %v", got)
 	}
-	for range overflowMessages {
+	for range limits.SoftwareQueueDepth {
 		if _, ok := router.Packets().TryReceive(); !ok {
-			t.Fatal("overflow lost a message instead of holding it for delivery")
+			t.Fatal("lost a retained packet")
 		}
 	}
 	got = c.Snapshot()["router/packets"]
-	if got["queue_depth"] != 0 || got["queue_full_drops"] != 0 {
+	if got["queue_depth"] != 0 || got["queue_full_drops"] != 2 {
 		t.Fatalf("drain: %v", got)
 	}
 }
 
-// A full per-function queue used to drop the overflow message outright: this
-// is the transport-layer counterpart of a starved mlx5 receive queue, and it
-// had no backpressure at all. Overflow must instead be held and delivered
-// once the target function's queue drains, never dropped.
-func TestFunctionStatisticsHoldsOverflowInsteadOfDroppingIt(t *testing.T) {
+func TestFunctionStatisticsCountsOverflowDrops(t *testing.T) {
 	raw := &peers{members: []device.PeerInfo{{ID: "server", Port: "server"}}}
 	for range overflowMessages {
 		raw.rx = append(raw.rx, device.Message{From: "server", Data: encode(1, make([]byte, 60))})
@@ -70,21 +88,21 @@ func TestFunctionStatisticsHoldsOverflowInsteadOfDroppingIt(t *testing.T) {
 		pf.TryReceive()
 	}
 	got := c.Snapshot()["transport/1"]
-	if got["queue_full_drops"] != 0 || got["queue_depth"] != limits.SoftwareQueueDepth {
+	if got["queue_full_drops"] != 2 || got["queue_depth"] != limits.SoftwareQueueDepth {
 		t.Fatalf("overflow: %v", got)
 	}
-	for range overflowMessages {
+	for range limits.SoftwareQueueDepth {
 		if _, ok := vf.TryReceive(); !ok {
-			t.Fatal("overflow lost a message instead of holding it for delivery")
+			t.Fatal("lost a retained packet")
 		}
 	}
 	got = c.Snapshot()["transport/1"]
-	if got["queue_depth"] != 0 || got["queue_full_drops"] != 0 {
+	if got["queue_depth"] != 0 || got["queue_full_drops"] != 2 {
 		t.Fatalf("drain: %v", got)
 	}
 	f.Reset()
 	got = c.Snapshot()["transport/1"]
-	if got["queue_depth"] != 0 || got["queue_peak"] != limits.SoftwareQueueDepth || got["queue_full_drops"] != 0 {
+	if got["queue_depth"] != 0 || got["queue_peak"] != limits.SoftwareQueueDepth || got["queue_full_drops"] != 2 {
 		t.Fatalf("reset: %v", got)
 	}
 }

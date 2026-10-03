@@ -15,6 +15,6 @@ const MaxFrame = MaxMTU + 22
 
 // SoftwareQueueDepth bounds the internal switch, transport demultiplexer, and
 // representor software queues. It has no hardware ring-size counterpart;
-// these queues now hold under backpressure instead of dropping on overflow,
-// so raising it absorbs more burst before a producer has to wait.
+// packet queues drop overflow to isolate congested destinations, while reliable
+// control queues retain backpressure. Raising it absorbs larger bursts.
 const SoftwareQueueDepth = 1024
