@@ -33,6 +33,8 @@ func access(ctx context.Context, store *control.Store, role control.Role, reg ui
 	// GET methods never write NV state. Unsupported registers/methods are
 	// explicit protocol errors, not successful zero-filled responses.
 	switch reg {
+	case 0x907f, 0x9060, 0x9061, 0x9062, 0x9063, 0x9064:
+		return componentRegister(reg, write, data), nil
 	case 0x9033: // MNVIA: invalidate all saved configuration, SET only.
 		if !write {
 			return 6, nil
