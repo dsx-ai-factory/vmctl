@@ -3,7 +3,10 @@
 
 package management
 
-import "encoding/binary"
+import (
+	"encoding/binary"
+	"math"
+)
 
 // componentRegister implements the read-only firmware inventory used by flint.
 // Wire layouts follow Mellanox/mstflint tools_layouts/reg_access_hca_layouts.
@@ -57,7 +60,7 @@ func componentRegister(reg uint16, write bool, data []byte) byte {
 			return 7
 		}
 		size = min(size, uint64(len(info))-offset)
-		if size > uint64(len(data)-24) {
+		if size > uint64(len(data))-24 {
 			return 7
 		}
 		clear(data[24:])
@@ -86,14 +89,19 @@ func componentRegister(reg uint16, write bool, data []byte) byte {
 			return 7
 		}
 		value += "\x00"
-		offset := int(binary.BigEndian.Uint16(data[8:]))
-		size := int(binary.BigEndian.Uint16(data[10:]))
-		if offset > len(value) || size > len(data)-16 {
+		valueLength := len(value)
+		if valueLength > math.MaxUint16 {
 			return 7
 		}
-		size = min(size, len(value)-offset)
-		binary.BigEndian.PutUint16(data[6:], uint16(len(value)))
-		binary.BigEndian.PutUint16(data[10:], uint16(size))
+		length := uint16(valueLength)
+		offset := binary.BigEndian.Uint16(data[8:])
+		size := binary.BigEndian.Uint16(data[10:])
+		if offset > length || int(size) > len(data)-16 {
+			return 7
+		}
+		size = min(size, length-offset)
+		binary.BigEndian.PutUint16(data[6:], length)
+		binary.BigEndian.PutUint16(data[10:], size)
 		clear(data[16:])
 		copy(data[16:], value[offset:offset+size])
 	}
