@@ -130,6 +130,7 @@ func (m *Model) cqCommand(op uint16, in, out []byte) {
 				}
 			}
 			delete(m.cqs, id)
+			m.releaseNICID(0x400, id)
 		} else {
 			copy(out[16:80], cq.context[:])
 			set(out[16:80], "cqc", "producer_counter", uint64(cq.producer&0xffffff))
@@ -144,14 +145,12 @@ func (m *Model) cqCommand(op uint16, in, out []byte) {
 		out[0] = 3
 		return
 	}
-	for id := uint32(1); id <= m.objectLimit(0x400); id++ {
-		if m.cqs[id] == nil {
-			cq := &completionQueue{ring: ring}
-			copy(cq.context[:], ctx)
-			m.cqs[id] = cq
-			binary.BigEndian.PutUint32(out[8:12], id)
-			return
-		}
+	if id := m.allocateNICID(0x400); id != 0 {
+		cq := &completionQueue{ring: ring}
+		copy(cq.context[:], ctx)
+		m.cqs[id] = cq
+		binary.BigEndian.PutUint32(out[8:12], id)
+		return
 	}
 	out[0] = 0xf
 }
@@ -188,6 +187,7 @@ func (m *Model) objectCommand(op uint16, in, out []byte) {
 		}
 		m.cancelSQ(id, obj)
 		delete(m.objects, key)
+		m.releaseNICID(kind, id)
 		return
 	}
 	if action == 3 {
@@ -310,13 +310,10 @@ func (m *Model) objectCommand(op uint16, in, out []byte) {
 		obj.context = ctx
 		return
 	}
-	for id := uint32(1); id <= m.objectLimit(kind); id++ {
-		key := resourceKey{kind, id}
-		if m.objects[key] == nil {
-			m.objects[key] = &nicObject{context: ctx, ring: ring, owner: uid}
-			binary.BigEndian.PutUint32(out[8:12], id)
-			return
-		}
+	if id := m.allocateNICID(kind); id != 0 {
+		m.objects[resourceKey{kind, id}] = &nicObject{context: ctx, ring: ring, owner: uid}
+		binary.BigEndian.PutUint32(out[8:12], id)
+		return
 	}
 	out[0] = 0xf
 }
@@ -352,4 +349,30 @@ func (m *Model) objectReferenced(kind uint16, id uint32) bool {
 		}
 	}
 	return false
+}
+
+// allocateNICID preserves lowest-free-ID allocation without scanning the occupied
+// prefix again for every queue. Deletion rewinds the hint, and reset clears it.
+func (m *Model) allocateNICID(kind uint16) uint32 {
+	if m.nextNICIDs == nil {
+		m.nextNICIDs = make(map[uint16]uint32)
+	}
+	limit := m.objectLimit(kind)
+	for id := max(uint32(1), m.nextNICIDs[kind]); id <= limit; id++ {
+		occupied := m.objects[resourceKey{kind, id}] != nil
+		if kind == 0x400 {
+			occupied = m.cqs[id] != nil
+		}
+		if !occupied {
+			m.nextNICIDs[kind] = id + 1
+			return id
+		}
+	}
+	return 0
+}
+
+func (m *Model) releaseNICID(kind uint16, id uint32) {
+	if id < m.nextNICIDs[kind] {
+		m.nextNICIDs[kind] = id
+	}
 }

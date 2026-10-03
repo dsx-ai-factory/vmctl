@@ -13,7 +13,7 @@ const MaxVFs = limits.MaxVFs
 
 func (m *Model) DeclareVFs(count uint16) error {
 	if count == 0 || count > MaxVFs || m.parent != nil || m.enabled || m.vfCount != 0 {
-		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "mlx5 PF requires one declaration of 1 through 16 VFs before initialization"}
+		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "mlx5 PF requires one declaration of 1 through 32 VFs before initialization"}
 	}
 	m.vfCount, m.vfLimit = count, count
 	return nil

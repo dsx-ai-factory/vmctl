@@ -11,19 +11,19 @@ for machine in mlx5-host mlx5-dpu; do
     vm cp "$fixture/traffic.py" "$machine:/var/tmp/mlx5-capacity-traffic.py"
 done
 
-vm shell mlx5-dpu -- sudo bash /var/tmp/mft-actions.sh set-nv 16
+vm shell mlx5-dpu -- sudo bash /var/tmp/mft-actions.sh set-nv 32
 vm shell mlx5-host -- sudo bash /var/tmp/firmware-guest.sh capacity 2
 vm stop mlx5-host
 vm start mlx5-host
 deadline=$((SECONDS+180))
-until vm shell mlx5-host -- sudo bash /var/tmp/mft-actions.sh nv 16; do
+until vm shell mlx5-host -- sudo bash /var/tmp/mft-actions.sh nv 32; do
     [[ $SECONDS -lt $deadline ]] || exit 1
     sleep 2
 done
-vm shell mlx5-host -- sudo bash /var/tmp/firmware-guest.sh capacity 16
+vm shell mlx5-host -- sudo bash /var/tmp/firmware-guest.sh capacity 32
 vm shell mlx5-host -- sudo bash /var/tmp/mlx5-capacity host
 vm shell mlx5-dpu -- sudo bash /var/tmp/mlx5-capacity dpu
-for function in 1 16; do
+for function in 1 32; do
     vm shell mlx5-host -- sudo ip netns exec "capacity-host-$function" ping -c 3 -W 3 198.18.16.1
     vm shell mlx5-dpu -- sudo ip netns exec "capacity-dpu-$function" ping -c 3 -W 3 198.18.16.2
     vm shell mlx5-dpu -- sudo systemd-run --unit "mlx5-capacity-dpu-$function" --collect \
@@ -33,15 +33,15 @@ for function in 1 16; do
         ip netns exec "capacity-host-$function" python3 /var/tmp/mlx5-capacity-traffic.py serve 198.18.16.2
     vm shell mlx5-dpu -- sudo ip netns exec "capacity-dpu-$function" python3 /var/tmp/mlx5-capacity-traffic.py test 198.18.16.2
 done
-# Both paths use the same IP addresses. Removing VF15's path must leave VF0 up.
-vm shell mlx5-dpu -- sudo /usr/local/libexec/mlx5-standalone native-detach 16
-if vm shell mlx5-host -- sudo ip netns exec capacity-host-16 ping -c 2 -W 2 198.18.16.1; then
-    echo 'VF15 traffic escaped its DPU forwarding path.' >&2
+# Both paths use the same IP addresses. Removing VF31's path must leave VF0 up.
+vm shell mlx5-dpu -- sudo /usr/local/libexec/mlx5-standalone native-detach 32
+if vm shell mlx5-host -- sudo ip netns exec capacity-host-32 ping -c 2 -W 2 198.18.16.1; then
+    echo 'VF31 traffic escaped its DPU forwarding path.' >&2
     exit 1
 fi
 vm shell mlx5-host -- sudo ip netns exec capacity-host-1 ping -c 3 -W 3 198.18.16.1
-vm shell mlx5-dpu -- sudo /usr/local/libexec/mlx5-standalone native-attach 16 br-mlx5-16
-vm shell mlx5-host -- sudo ip netns exec capacity-host-16 ping -c 3 -W 3 198.18.16.1
+vm shell mlx5-dpu -- sudo /usr/local/libexec/mlx5-standalone native-attach 32 br-mlx5-32
+vm shell mlx5-host -- sudo ip netns exec capacity-host-32 ping -c 3 -W 3 198.18.16.1
 
 vm shell mlx5-dpu -- sudo bash /var/tmp/mft-actions.sh set-nv 2
 vm stop mlx5-host
@@ -53,4 +53,4 @@ until vm shell mlx5-host -- sudo bash /var/tmp/mft-actions.sh nv 2; do
 done
 vm shell mlx5-host -- sudo bash /var/tmp/firmware-guest.sh capacity 2
 vm shell mlx5-dpu -- sudo bash /var/tmp/mlx5-capacity cleanup
-printf 'MLX5_SIXTEEN_VF_CAPACITY_FORWARDING_PASSED\n'
+printf 'MLX5_THIRTY_TWO_VF_CAPACITY_FORWARDING_PASSED\n'
