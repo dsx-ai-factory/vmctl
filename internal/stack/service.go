@@ -143,9 +143,10 @@ type ResolvedMachine struct {
 }
 
 type MachineResources struct {
-	MachineType string
-	CPUs        int
-	MemoryMiB   int
+	MachineType   string
+	CPUs          int
+	HugetlbBacked bool
+	MemoryMiB     int
 }
 
 type UpRequest struct {
@@ -561,6 +562,8 @@ func machineDriftLabel(field machinespec.Field) string {
 		return "CPU model"
 	case machinespec.FieldCPUs:
 		return "CPU count"
+	case machinespec.FieldHugetlbBacked:
+		return "HugeTLB memory backing"
 	case machinespec.FieldMemory:
 		return "memory"
 	case machinespec.FieldNICModel:

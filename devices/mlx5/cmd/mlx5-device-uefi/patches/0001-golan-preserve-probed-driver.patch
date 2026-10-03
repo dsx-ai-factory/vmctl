@@ -1,0 +1,66 @@
+--- a/src/drivers/infiniband/golan.c
++++ b/src/drivers/infiniband/golan.c
+@@ -2595,6 +2595,12 @@
+ }
+ /**************************************************************************/
+ 
++/* Bind successful NODNIC probes to their own removal callback.  Firmware
++ * PCI services may already be unavailable when ExitBootServices removes
++ * this device, so removal must not repeat the capability query.
++ */
++static struct pci_driver golan_nodnic_driver;
++
+ static int golan_probe ( struct pci_device *pci ) {
+ 	int rc = -ENOTSUP;
+ 
+@@ -2609,6 +2615,8 @@
+ 	if ( shomron_nodnic_is_supported ( pci ) ) {
+ 		DBG ( "%s: Using NODNIC driver\n", __FUNCTION__ );
+ 		rc = flexboot_nodnic_probe ( pci, &shomron_nodnic_callbacks, NULL );
++		if ( rc == 0 )
++			pci->driver = &golan_nodnic_driver;
+ 	} else {
+ 		DBG ( "%s: Using normal driver\n", __FUNCTION__ );
+ 		rc = golan_probe_normal ( pci );
+@@ -2617,22 +2625,6 @@
+ probe_done:
+ 	DBG ( "%s: rc = %d\n", __FUNCTION__, rc );
+ 	return rc;
+-}
+-
+-static void golan_remove ( struct pci_device *pci ) {
+-	DBG ( "%s: start\n", __FUNCTION__ );
+-
+-	if ( ! shomron_nodnic_is_supported ( pci ) ) {
+-		DBG ( "%s: Using normal driver remove\n", __FUNCTION__ );
+-		golan_remove_normal ( pci );
+-		return;
+-	}
+-
+-	DBG ( "%s: Using NODNIC driver remove\n", __FUNCTION__ );
+-
+-	flexboot_nodnic_remove ( pci );
+-
+-	DBG ( "%s: end\n", __FUNCTION__ );
+ }
+ 
+ static struct pci_device_id golan_nics[] = {
+@@ -2650,9 +2642,17 @@
+ 	PCI_ROM ( 0x15b3, 0xa2dc, "BlueField-3", "BlueField-3 network controller HCA driver, DevID 41692", 0 ),
+ };
+ 
++/* Not registered separately: selected only after a successful NODNIC probe. */
++static struct pci_driver golan_nodnic_driver = {
++	.ids		= golan_nics,
++	.id_count	= (sizeof(golan_nics) / sizeof(golan_nics[0])),
++	.probe		= golan_probe,
++	.remove		= flexboot_nodnic_remove,
++};
++
+ struct pci_driver golan_driver __pci_driver = {
+ 	.ids		= golan_nics,
+ 	.id_count	= (sizeof(golan_nics) / sizeof(golan_nics[0])),
+ 	.probe		= golan_probe,
+-	.remove		= golan_remove,
++	.remove		= golan_remove_normal,
+ };

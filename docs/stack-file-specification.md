@@ -404,6 +404,7 @@ Each `vms` key is the stack-local VM name.
 | `firmware` | string path or mapping (0.5 and 0.6) | no | runtime platform default | QEMU boot firmware file or OCI package. |
 | `cpus` | integer | no | image or runtime defaults | Restart-mutable positive virtual CPU override; zero means unset. |
 | `memory_mib` | integer | no | image or runtime defaults | Restart-mutable positive memory override in MiB; zero means unset. |
+| `hugetlb_backed` | boolean | no | `false` | Preallocate guest RAM from the host default-size HugeTLB pool; changes restart the VM while preserving its identity and disk. |
 | `max_nic_slots` | integer | no | `8` | Managed NIC capacity, from 1 through 16 and not less than the declared NIC count. |
 | `nics` | ordered list of NICs | no | one NIC on `default` when omitted or null | Guest network attachments in PCI/device order. In 0.6, an explicit empty list disables ordinary managed NICs. |
 | `volumes` | ordered list of volume attachments | no; 0.4, 0.5, and 0.6 only | empty | Additional persistent raw block devices declared at the top level. |

@@ -41,6 +41,7 @@ type Machine struct {
 	FirmwareImage          string              `json:"firmware_image,omitempty"`
 	FirmwareDigest         string              `json:"firmware_digest,omitempty"`
 	CPUs                   int                 `json:"cpus"`
+	HugetlbBacked          bool                `json:"hugetlb_backed,omitempty"`
 	MemoryMiB              int                 `json:"memory_mib"`
 	MaxNICSlots            int                 `json:"max_nic_slots"`
 	NICs                   []MachineNIC        `json:"nics"`
