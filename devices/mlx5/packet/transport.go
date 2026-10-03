@@ -32,10 +32,8 @@ type Router struct {
 	stats    [5]*statistics.Counters
 	changed  chan struct{}
 	notifier device.Notifier
-	// pending holds one demultiplexed message that arrived for a channel
-	// whose queue was already full. It is not on the wire and cannot be put
-	// back, so it is held here instead of dropped; demultiplexing stops until
-	// it is delivered, preserving order on the shared transport.
+	// Retain overflow only for reliable control channels. Packet overflow
+	// must be dropped so a stalled receiver cannot block shared transport.
 	pending      *device.Message
 	pendingIndex int
 }
@@ -152,6 +150,10 @@ func (c channel) TryReceive() (device.Message, bool) {
 			if index != c.index {
 				r.Notify()
 			}
+		} else if index == 1 {
+			// Ethernet ingress is lossy: preserve control-plane progress when
+			// the packet consumer is stalled, including a link-down VF.
+			r.stats[index].Add(statistics.QueueFullDrops, 1)
 		} else {
 			// The message is already off the wire and cannot be put back.
 			// Hold it instead of dropping it; demultiplexing stops until
@@ -200,12 +202,14 @@ func peerFor(peers device.Peers, port string) device.PeerID {
 }
 
 type Client struct {
-	peers     device.Peers
-	function  uint16
-	role      string
-	closed    bool
-	onClose   func()
-	onDiscard func()
+	peers          device.Peers
+	function       uint16
+	role           string
+	closed         bool
+	onClose        func()
+	onDiscard      func()
+	receiveReady   func() bool
+	onReceiveReady func(func() bool)
 	// server and serverResolved cache peerFor(peers, role): role never
 	// changes after construction, and peer membership is fixed once peers
 	// is built, so this only needs resolving once instead of calling
@@ -249,12 +253,21 @@ func (c *Client) TryReceive() ([]byte, bool) {
 			return nil, false
 		}
 		fn, frame, valid := decode(message.Data)
-		if valid && message.From == server && fn == c.function {
+		if valid && message.From == server && fn == c.function && (c.receiveReady == nil || c.receiveReady()) {
 			return frame, true
 		}
 	}
 	notifyPeers(c.peers)
 	return nil, false
+}
+
+// SetReceiveReady gates packet ingress without changing the route or control
+// traffic. The predicate runs on the frontend thread and must not perform DMA.
+func (c *Client) SetReceiveReady(ready func() bool) {
+	c.receiveReady = ready
+	if c.onReceiveReady != nil {
+		c.onReceiveReady(ready)
+	}
 }
 
 func (c *Client) Close() {
@@ -266,30 +279,25 @@ func (c *Client) Close() {
 	}
 }
 
-// Discard releases queued packets on function reset without closing the route.
+// Discard releases queued packets on reset or link down without closing the route.
 func (c *Client) Discard() {
 	if !c.closed && c.onDiscard != nil {
 		c.onDiscard()
 	}
 }
 
-// Functions preserves packets for every active PCI function while one function
-// polls the shared transport. Each function owns a bounded independent queue.
+// Functions routes packets to bounded independent queues. Overflow drops only
+// the arriving packet for the full function, never stalls the shared transport.
 type Functions struct {
-	statistics *statistics.Collection
-	stats      [64]*statistics.Counters
-	peers      device.Peers
-	active     [64]bool
-	queues     [64][]device.Message
-	notifiers  [64]device.Notifier
-	waiting    [64]bool
-	routes     map[functionRoute]uint16
-	// pending holds one demultiplexed message that arrived for a function
-	// whose queue was already full. It is not on the wire and cannot be put
-	// back, so it is held here instead of dropped; demultiplexing stops until
-	// it is delivered, preserving order on the shared transport.
-	pending         *device.Message
-	pendingFunction uint16
+	statistics   *statistics.Collection
+	stats        [64]*statistics.Counters
+	peers        device.Peers
+	active       [64]bool
+	receiveReady [64]func() bool
+	queues       [64][]device.Message
+	notifiers    [64]device.Notifier
+	waiting      [64]bool
+	routes       map[functionRoute]uint16
 	// portByID and idByPort cache peers.List()'s membership, in both
 	// directions. Peer membership is fixed once Peers is constructed (only
 	// its per-member Connected status can change later, which neither of
@@ -345,7 +353,6 @@ func (f *Functions) SetNotifier(function uint16, notifier device.Notifier) {
 }
 func (f *Functions) Reset() {
 	f.queues = [64][]device.Message{}
-	f.pending = nil
 	for _, stats := range f.stats {
 		stats.Queue(0)
 		stats.Add(statistics.Resets, 1)
@@ -357,9 +364,6 @@ func (f *Functions) Discard(function uint16) {
 		f.queues[function] = nil
 		f.stats[function].Queue(0)
 		f.waiting[function] = false
-		if f.pending != nil && f.pendingFunction == function {
-			f.pending = nil
-		}
 		f.wakeSenders()
 	}
 }
@@ -392,7 +396,14 @@ func (f *Functions) OpenPeer(slot, function uint16, role string) (*Client, error
 	// Each frame is one atomic peer message, independent of other functions.
 	c := &Client{peers: functionPeers{f, slot}, function: function, role: role}
 	c.onDiscard = func() { f.Discard(slot) }
-	c.onClose = func() { f.Discard(slot); delete(f.routes, route); f.active[slot] = false; f.notifiers[slot] = nil }
+	c.onReceiveReady = func(ready func() bool) { f.receiveReady[slot] = ready }
+	c.onClose = func() {
+		f.Discard(slot)
+		delete(f.routes, route)
+		f.active[slot] = false
+		f.notifiers[slot] = nil
+		f.receiveReady[slot] = nil
+	}
 	return c, nil
 }
 
@@ -427,20 +438,6 @@ func (p functionPeers) TryReceive() (device.Message, bool) {
 			f.stats[p.function].Queue(uint64(len(f.queues[p.function])))
 			return message, true
 		}
-		if f.pending != nil {
-			if len(f.queues[f.pendingFunction]) >= limits.SoftwareQueueDepth {
-				return device.Message{}, false
-			}
-			f.queues[f.pendingFunction] = append(f.queues[f.pendingFunction], *f.pending)
-			f.stats[f.pendingFunction].Queue(uint64(len(f.queues[f.pendingFunction])))
-			if f.pendingFunction != p.function {
-				if n := f.notifiers[f.pendingFunction]; n != nil {
-					n.Notify()
-				}
-			}
-			f.pending = nil
-			continue
-		}
 		message, ok := f.peers.TryReceive()
 		if !ok {
 			return device.Message{}, false
@@ -449,12 +446,20 @@ func (p functionPeers) TryReceive() (device.Message, bool) {
 		role := f.portFor(message.From)
 		function, routed := f.routes[functionRoute{role, wireFunction}]
 		if valid && routed && message.From == f.peerFor(role) && f.active[function] {
+			// A down VF need never run its receive callback again. Check its
+			// policy while demultiplexing, before it can accumulate packets.
+			if ready := f.receiveReady[function]; ready != nil && !ready() {
+				if len(f.queues[function]) != 0 {
+					f.Discard(function)
+				}
+				f.stats[function].Add(statistics.RXLinkDownDrops, 1)
+				continue
+			}
 			if len(f.queues[function]) >= limits.SoftwareQueueDepth {
-				// The message is already off the wire and cannot be put back.
-				// Hold it instead of dropping it; demultiplexing stops until
-				// the target function's queue drains.
-				f.pending, f.pendingFunction = &message, function
-				return device.Message{}, false
+				// A VF may never drain (for example, while its link is down).
+				// Holding its overflow would block the PF and every other VF.
+				f.stats[function].Add(statistics.QueueFullDrops, 1)
+				continue
 			}
 			f.queues[function] = append(f.queues[function], message)
 			f.stats[function].Queue(uint64(len(f.queues[function])))

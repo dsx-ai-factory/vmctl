@@ -164,6 +164,23 @@ limit, including its 16-byte function header. Oversized frames are rejected;
 there is no transport fragmentation or reassembly. Rebuild and restart all
 peers together when upgrading from the fragmented transport. Packet mailbox version 3 requires rebuilding the device and DPU
 backend together; an old mailbox version is rejected.
+
+On link down, the function's queued receive packets are discarded. Incoming
+packets for a down function are dropped during transport demultiplexing, even
+if its driver never runs again, and counted in `transport/<function>/rx_link_down_drops`.
+Link up restores packet reception without replaying the discarded backlog.
+Preboot reception remains available through its own receive rings.
+
+Receive packet queues must not backpressure the shared transport. A full PF/VF
+queue drops the arriving packet for that function and increments its
+`transport/<function>/queue_full_drops` counter; queued packets retain their
+order. In particular, an unused or link-down VF may never drain its queue:
+holding its overflow would stall the PF and every other VF, eventually causing
+Unix socket write timeouts and peer resets. The shared packet-router queue also
+drops overflow, counted under `router/packets/queue_full_drops`, so packet
+congestion cannot block control messages. These counters are available when
+profiling is enabled. Reliable control channels retain their backpressure.
+
 With the packet DMA helper installed, feature-negotiated receive and transmit
 batches transfer up to 16 frames per synchronous DMA operation. Each frame
 retains its function and remains a separate peer datagram. Transmit completion

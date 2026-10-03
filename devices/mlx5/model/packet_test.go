@@ -188,7 +188,11 @@ func TestInternalSendCompletionWhileLinkDown(t *testing.T) {
 			if m.cqs[1].producer != 1 || m.MSIXPending() != 8 {
 				t.Fatal("link down blocked internal send completion")
 			}
-			if len(link.tx) != 0 || len(link.rx) != 1 {
+			remaining := 0
+			if reason == "disconnected" {
+				remaining = 1 // The detached link is no longer owned by the model.
+			}
+			if len(link.tx) != 0 || len(link.rx) != remaining {
 				t.Fatal("link down allowed packet traffic")
 			}
 			m.port.admin, m.port.vportAdmin = 1, 2

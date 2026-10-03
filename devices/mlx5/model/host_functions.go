@@ -364,6 +364,16 @@ func (m *Model) handleHostFunctions() error {
 		case 4:
 			if !m.embedded && len(b) == 16 && b[9] <= 1 && allZero(b[10:]) {
 				h.gate = b[9] == 1
+				if !h.gate {
+					// Retire packets before a subsequent gate-open message can
+					// coalesce this transition. No VF DMA is performed here.
+					m.discardLinkPackets()
+					for _, vf := range m.vfs {
+						if vf != nil {
+							vf.discardLinkPackets()
+						}
+					}
+				}
 				if m.notifier != nil {
 					m.notifier.Notify()
 				}

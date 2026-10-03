@@ -256,12 +256,17 @@ func (w packetWork) run() (bool, error) {
 		}
 		return false, errs
 	default:
-		if !m.linkUp() {
+		if m.link == nil {
 			return false, nil
 		}
 		frame, ok := m.link.TryReceive()
 		if !ok {
 			return false, nil
+		}
+		if !m.linkUp() {
+			// Keep draining non-gated packet links while down, without DMA.
+			m.stats.Add(statistics.RXLinkDownDrops, 1)
+			return true, nil
 		}
 		if len(frame) < 14 || len(frame) > limits.MaxFrame {
 			m.stats.Add(statistics.RXInvalidFrame, 1)
