@@ -19,7 +19,8 @@ Build the ROM before building the device package:
 
 The script downloads and verifies a pinned iPXE source archive. Building on
 an x86 host requires the `aarch64-linux-gnu-` cross compiler; `CROSS` can override
-that prefix. Standard iPXE build dependencies, curl, Python 3, make, and tar
+that prefix. Standard iPXE build dependencies, curl, Python 3, make, tar, patch,
+and a host C compiler (`HOST_CC`, default `cc`)
 are required. `IPXE_BUILD_DIR`, `IPXE_JOBS`, and `IPXE_DEBUG` are optional.
 Generated ROM bytes, their hash and provenance (`rom/SOURCE.json`), and the iPXE
 license are kept outside Git. The generated ROM is embedded by Go when the
@@ -28,9 +29,22 @@ distributed ROM.
 
 The build uses upstream `CONFIG=qemu`. This selects `EFI_DOWNGRADE_UX`, leaving
 boot selection and the first HTTP download to UEFI's network stack instead of
-installing iPXE's competing LoadFile boot service. No iPXE driver source changes
-or proprietary NVIDIA option ROM are required. The generated ROM is unsigned;
+installing iPXE's competing LoadFile boot service. A local patch binds each
+successful NODNIC probe to its own removal callback. Upstream re-queries PCI
+capabilities during removal; a failed query at `ExitBootServices` can select
+normal-driver cleanup for NODNIC private state and crash the firmware.
+The patch avoids that teardown-time query, without changing normal-driver
+cleanup. Its SHA-256 is recorded in `rom/SOURCE.json`, and patched source trees
+are cached separately by patch hash. No proprietary NVIDIA option ROM is used.
+The generated ROM is unsigned;
 the tested firmware has Secure Boot disabled.
+
+The ROM build runs `test-driver-dispatch.py` with the host C compiler before
+cross-compiling. It compiles the actual iPXE probe/remove dispatch with mocked
+hardware operations and covers capability changes, mixed driver modes, and
+failed probes. It fails on the unpatched pinned source. A live regression must
+chainload an ARM64 Linux kernel and initramfs through the native NIC and reach
+Linux past `ExitBootServices`; an iPXE banner alone does not exercise teardown.
 
 Point the existing stack device build entry at this directory. A blank host
 can use `firmware: /usr/share/AAVMF/AAVMF_CODE.fd`, `arch: aarch64`, and an
