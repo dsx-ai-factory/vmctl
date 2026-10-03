@@ -6,7 +6,7 @@
 set -euo pipefail
 client=''
 for path in /sys/bus/pci/devices/*; do
-    if [[ $(cat "$path/vendor") == 0x15b3 && $(cat "$path/device") == 0xa2d6 ]]; then
+    if [[ $(cat "$path/vendor") == 0x15b3 && $(cat "$path/device") == 0xa2dc ]]; then
         [[ -z $client ]] || { echo 'Multiple client PFs.' >&2; exit 1; }
         client=${path##*/}
     fi

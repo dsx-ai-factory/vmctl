@@ -61,6 +61,8 @@ type PCIIdentity struct {
 // have one level INTx interrupt unless NoINTx is set. MSI-X reserves BAR5 for
 // the frontend-owned table and pending-bit array. The model owns register behavior.
 type PCIInterface struct {
+	// Network declares one optional managed Ethernet uplink, without another PCI function.
+	Network bool `json:"network,omitempty"`
 	// Chip declares a VM-backed chip power endpoint with no PCI presentation.
 	Chip           bool        `json:"chip,omitempty"`
 	PCI            PCIIdentity `json:"pci,omitzero"`

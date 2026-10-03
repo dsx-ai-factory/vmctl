@@ -74,7 +74,18 @@ func checkMachineConflicts(machine domain.Machine, existing []domain.Machine, ex
 	}
 	networks := make(map[string]struct{}, len(machine.NICs))
 	macs := make(map[string]struct{}, len(machine.NICs))
+	nativeBindings := make(map[string]bool)
 	for _, nic := range machine.NICs {
+		if nic.NativeDevice != "" {
+			found := false
+			for _, attached := range machine.Devices {
+				found = found || attached.Name == nic.NativeDevice
+			}
+			if !found || nativeBindings[nic.NativeDevice] {
+				return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "native device network binding is invalid", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "attachment", Value: nic.NativeDevice}}}
+			}
+			nativeBindings[nic.NativeDevice] = true
+		}
 		networkIdentity := nic.NetworkID
 		if networkIdentity == "" {
 			networkIdentity = nic.NetworkName

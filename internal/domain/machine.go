@@ -151,6 +151,7 @@ const (
 )
 
 type MachineNIC struct {
+	NativeDevice string `json:"native_device,omitempty"`
 	AttachmentID string `json:"attachment_id"`
 	Slot         int    `json:"slot"`
 	NetworkID    string `json:"network_id"`
@@ -166,8 +167,8 @@ type MachineNIC struct {
 func NormalizeMachineNICs(machine *Machine) {
 	if machine.MaxNICSlots == 0 {
 		machine.MaxNICSlots = DefaultMaxNICSlots
-		if len(machine.NICs) > machine.MaxNICSlots {
-			machine.MaxNICSlots = len(machine.NICs)
+		if GuestNICCount(machine.NICs) > machine.MaxNICSlots {
+			machine.MaxNICSlots = GuestNICCount(machine.NICs)
 		}
 	}
 	used := make(map[int]struct{}, len(machine.NICs))
@@ -187,7 +188,11 @@ func NormalizeMachineNICs(machine *Machine) {
 		if nic.AttachmentID == "" {
 			nic.AttachmentID = nic.NetworkName
 		}
-		for slot := 0; ; slot++ {
+		start := 0
+		if nic.NativeDevice != "" {
+			start = MaximumMaxNICSlots
+		}
+		for slot := start; ; slot++ {
 			if _, exists := used[slot]; exists {
 				continue
 			}
@@ -223,10 +228,10 @@ func NormalizeMachineNICs(machine *Machine) {
 			runtimeNIC.AttachmentID = desired.AttachmentID
 			runtimeNIC.Slot = desired.Slot
 		}
-		if runtimeNIC.DeviceID == "" {
+		if runtimeNIC.DeviceID == "" && desired.NativeDevice == "" {
 			runtimeNIC.DeviceID = fmt.Sprintf("nic-device-%d", runtimeNIC.Slot)
 		}
-		if runtimeNIC.NetdevID == "" {
+		if runtimeNIC.NetdevID == "" && desired.NativeDevice == "" {
 			runtimeNIC.NetdevID = fmt.Sprintf("nic-netdev-%d", runtimeNIC.Slot)
 		}
 		if runtimeNIC.Phase == "" {
@@ -252,3 +257,14 @@ const (
 	RuntimeNICPrepared RuntimeNICPhase = "prepared"
 	RuntimeNICAttached RuntimeNICPhase = "attached"
 )
+
+// GuestNICCount excludes native device uplinks, which consume no managed PCI NIC slot.
+func GuestNICCount(nics []MachineNIC) int {
+	count := 0
+	for _, nic := range nics {
+		if nic.NativeDevice == "" {
+			count++
+		}
+	}
+	return count
+}

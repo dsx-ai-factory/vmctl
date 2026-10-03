@@ -10,8 +10,8 @@ framework example. It has one host VM, one DPU VM, and one logical device:
 
 | Guest | Attachment | PCI function | Control BAR |
 |---|---|---|---|
-| `mlx5-host` | `host` | `15b3:a2d6` | BAR1 |
-| `mlx5-dpu` | `dpu` | `15b3:a2d6` | BAR1 |
+| `mlx5-host` | `host` | `15b3:a2dc` | BAR1 |
+| `mlx5-dpu` | `dpu` | `15b3:a2dc` | BAR1 |
 | `mlx5-dpu` | `server` | `1234:11f2` | BAR0 |
 
 The separate [native SF acceptance](SF.md) uses this same triple attachment to

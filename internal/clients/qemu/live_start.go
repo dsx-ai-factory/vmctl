@@ -134,14 +134,20 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 			request.Devices[i].Daemon = &copy
 		}
 	}
-	if err := writeDeviceConfigurations(directory, directoryPath, request.Devices); err != nil {
-		return Runtime{}, err
-	}
 	files := make([]*os.File, 0, len(request.NICs))
 	for _, nic := range request.NICs {
 		if nic.File != nil {
 			files = append(files, nic.File)
 		}
+	}
+	for i := range request.Devices {
+		if f := request.Devices[i].NetworkFile; f != nil {
+			request.Devices[i].NetworkFD = 3 + len(files)
+			files = append(files, f)
+		}
+	}
+	if err := writeDeviceConfigurations(directory, directoryPath, request.Devices); err != nil {
+		return Runtime{}, err
 	}
 	runner := c.Runner
 	if runner == nil {

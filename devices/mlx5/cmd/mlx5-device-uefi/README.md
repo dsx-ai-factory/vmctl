@@ -22,8 +22,9 @@ an x86 host requires the `aarch64-linux-gnu-` cross compiler; `CROSS` can overri
 that prefix. Standard iPXE build dependencies, curl, Python 3, make, tar, patch,
 and a host C compiler (`HOST_CC`, default `cc`)
 are required. `IPXE_BUILD_DIR`, `IPXE_JOBS`, and `IPXE_DEBUG` are optional.
-Generated ROM bytes, their hash and provenance (`rom/SOURCE.json`), and the iPXE
-license are kept outside Git. The generated ROM is embedded by Go when the
+Generated ROM bytes, their hash and provenance (`../../internal/optionrom/rom/SOURCE.json`), and the iPXE
+license are generated in `../../internal/optionrom/rom/` and kept outside Git.
+This directory is shared with the consolidated `mlx5-direct` entrypoint. The generated ROM is embedded by Go when the
 device package is built. Keep the corresponding source archive with any
 distributed ROM.
 
@@ -34,7 +35,7 @@ successful NODNIC probe to its own removal callback. Upstream re-queries PCI
 capabilities during removal; a failed query at `ExitBootServices` can select
 normal-driver cleanup for NODNIC private state and crash the firmware.
 The patch avoids that teardown-time query, without changing normal-driver
-cleanup. Its SHA-256 is recorded in `rom/SOURCE.json`, and patched source trees
+cleanup. Its SHA-256 is recorded in `../../internal/optionrom/rom/SOURCE.json`, and patched source trees
 are cached separately by patch hash. No proprietary NVIDIA option ROM is used.
 The generated ROM is unsigned;
 the tested firmware has Secure Boot disabled.

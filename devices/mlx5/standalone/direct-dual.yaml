@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+version: "0.5"
+name: mlx5-direct
+networks:
+  mlx5-direct-fabric:
+    mtu: 9216
+  mlx5-direct-fabric-b:
+    mtu: 9216
+devices:
+  nic:
+    build: ../cmd/mlx5-direct
+vms:
+  mlx5-direct-host:
+    image: library/ubuntu-26.04-amd64:latest
+    arch: x86_64
+    accelerator: kvm
+    cpu_model: host
+    cpus: 1
+    memory_mib: 1024
+    nics: []
+    wait_ready: true
+    devices:
+      nic:
+        source: nic
+        port: host
+  mlx5-direct-dpu:
+    image: library/ubuntu-26.04-amd64:latest
+    arch: x86_64
+    accelerator: kvm
+    cpu_model: host
+    cpus: 2
+    memory_mib: 2048
+    nics: []
+    allow_egress: true
+    wait_ready: true
+    devices:
+      nic:
+        source: nic
+        port: dpu
+        network: mlx5-direct-fabric
+      nic-b:
+        source: nic
+        port: dpu-b
+        network: mlx5-direct-fabric-b
+  mlx5-direct-peer:
+    image: library/ubuntu-26.04-amd64:latest
+    arch: x86_64
+    accelerator: kvm
+    cpu_model: host
+    cpus: 1
+    memory_mib: 1024
+    nics:
+      - network: mlx5-direct-fabric
+        mac: "02:00:00:44:00:01"
+      - network: mlx5-direct-fabric-b
+        mac: "02:00:00:45:00:01"
+    wait_ready: true

@@ -546,6 +546,14 @@ func planStackMachineNICs(spec machinespec.ResolvedMachineSpec, machine domain.M
 			nic.AttachmentID = nic.NetworkName
 		}
 		nic.Slot = lowestFreeStackNICSlot(usedSlots, machine.MaxNICSlots)
+		if nic.NativeDevice != "" {
+			for slot := domain.MaximumMaxNICSlots; ; slot++ {
+				if _, used := usedSlots[slot]; !used {
+					nic.Slot = slot
+					break
+				}
+			}
+		}
 		if nic.Slot < 0 {
 			return stackMachineNICPlan{}, &diagnostic.Error{
 				Code: diagnostic.CodeConflict, Summary: "stack machine has no available managed NIC slots",
@@ -560,12 +568,16 @@ func planStackMachineNICs(spec machinespec.ResolvedMachineSpec, machine domain.M
 	removed := len(retained) != len(machine.NICs)
 	plan.membershipChanged = removed || len(plan.additions) != 0
 	active := machine.State == domain.MachineRunning || machine.State == domain.MachineFrozen
-	plan.recycle = active && (removed || hasPreparedStackNIC(machine) || len(plan.additions) != 0 && !stackMachineCanAttachLive(machine))
+	nativeAddition := false
+	for _, nic := range plan.additions {
+		nativeAddition = nativeAddition || nic.NativeDevice != ""
+	}
+	plan.recycle = active && (removed || nativeAddition || hasPreparedStackNIC(machine) || len(plan.additions) != 0 && !stackMachineCanAttachLive(machine))
 	return plan, nil
 }
 
 func sameStackNICConfiguration(current, requested domain.MachineNIC) bool {
-	return current.NetworkID == requested.NetworkID && current.NetworkName == requested.NetworkName &&
+	return current.NativeDevice == requested.NativeDevice && current.NetworkID == requested.NetworkID && current.NetworkName == requested.NetworkName &&
 		current.MAC == requested.MAC && current.IP == requested.IP
 }
 

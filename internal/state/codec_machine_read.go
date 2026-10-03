@@ -130,14 +130,14 @@ FROM machine_port_publications WHERE machine_id = ? ORDER BY protocol, host_port
 	if err := publicationRows.Err(); err != nil {
 		return fmt.Errorf("read port publications for machine %q: %w", machine.Name, err)
 	}
-	nicRows, err := r.QueryContext(ctx, `SELECT attachment_id, slot, network_id, network_name, mac, ip
+	nicRows, err := r.QueryContext(ctx, `SELECT attachment_id, slot, network_id, network_name, mac, ip, native_device
 FROM machine_nics WHERE machine_id = ? ORDER BY ordinal`, machine.ID)
 	if err != nil {
 		return fmt.Errorf("load NICs for machine %q: %w", machine.Name, err)
 	}
 	for nicRows.Next() {
 		var nic domain.MachineNIC
-		if err := nicRows.Scan(&nic.AttachmentID, &nic.Slot, &nic.NetworkID, &nic.NetworkName, &nic.MAC, &nic.IP); err != nil {
+		if err := nicRows.Scan(&nic.AttachmentID, &nic.Slot, &nic.NetworkID, &nic.NetworkName, &nic.MAC, &nic.IP, &nic.NativeDevice); err != nil {
 			primary := stateDecodeError(fmt.Errorf("decode NIC for machine %q: %w", machine.Name, err))
 			return closeRows(primary, nicRows)
 		}
