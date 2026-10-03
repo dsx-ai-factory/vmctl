@@ -344,3 +344,44 @@ Run the local regression tests with:
 ```bash
 python3 examples/nico-local-dpf/tests/disable-gro/test.py
 ```
+
+## Tested Spark native DOCA profile
+
+The three-host profile from the October 3 bandwidth test uses the unified mlx5
+device directly on both fabric links, vendor DOCA OVS and the unchanged stock
+OVS CNI. It retains the virtio bootstrap/OOB links. It uses 1 vCPU/8 GiB per host,
+8 vCPUs/12 GiB per DPU and 16 vCPUs/24 GiB for the control plane.
+
+On Spark, export the stock CNI, then use the normal build and provisioning flow:
+
+```sh
+output=$(mktemp -d /tmp/nico-stock-cni.XXXXXXXX)
+bash examples/nico-local-dpf/cni-image/export-stock.sh "$output"
+export NICO_LOCAL_OVS_CNI_ARTIFACTS="$output"
+export NICO_LOCAL_PROFILE=spark
+export NICO_LOCAL_HOST_COUNT=3
+bash examples/nico-local-dpf/run.sh
+```
+
+This builds new images and provisions a fresh lab. It does not migrate a running
+software deployment. The renderer is also available for inspection with
+`python3 examples/nico-local-dpf/render-spark.py`; run it on Spark when using
+its generated firmware paths. No stack schema fields are added by the profile.
+
+The profile selects [DOCA flavor v4](flavors/doca-on-v4.yaml) during image
+construction. HBN chart 0.1.7 and native OVS use MTU 9100 on transports so
+DOCA's extra 50 bytes fit the modeled 9216 limit. Native SF interfaces are
+excluded from the base image's broad DHCP match. The control-plane transit
+and service BGP setup remain part of the normal tenant workflow.
+
+Measured host 1 → host 2: **1.331 Gbit/s**; reverse: **1.225 Gbit/s**.
+Each run used one TCP stream for 30 seconds after a 3-second warmup, default
+MSS, and had zero retransmits. Both hosts used `mlx5_core` on `ens19np0`.
+Unfragmented 1500- and 9000-byte IP packets passed in both directions.
+
+The live test required acknowledgement of completed DPU reboots and one NICo
+DPU-agent restart after it fell back to embedded FMDS before external FMDS
+started. These NICo lifecycle issues are not fixed by this profile. Host 2's
+REST instance status was still Provisioning at test completion, despite a
+working tenant network. The locally updated build workflow has regression
+coverage but has not yet undergone a fresh full image build and deployment.

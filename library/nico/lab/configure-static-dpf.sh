@@ -120,6 +120,13 @@ fi
 ovs-vsctl --timeout 15 set Open_vSwitch . "external_ids:ovn-encap-ip=${oob_addresses[0]}"
 SCRIPT
 
+native_spec=null
+native_file=${NICO_LOCAL_NATIVE_DOCA_SPEC:-/tmp/nico-local-native-doca-spec.json}
+if [[ -s $native_file ]]; then
+  native_spec=$(jq -ce 'select(.dpuMode == "zero-trust" and (.configFiles | type == "array") and (.ovs.rawConfigScript | type == "string"))' "$native_file")
+  ovs_script=$(jq -r '.ovs.rawConfigScript' <<<"$native_spec")
+fi
+
 mapfile -t flavor_names < <(jq -r '.items[] | select(
   .spec.dpuMode == "zero-trust" and
   any(.spec.nvconfig[]?.parameters[]?; . == "HIDE_PORT2_PF=True")
@@ -130,10 +137,10 @@ deployments=$(kube get dpudeployments -n "$namespace" -o json)
 # The prepared parent already ran NICo's DPF initialization, which creates a
 # DPUDeployment even without hardware. Only image construction may release
 # those future references; ordinary invocations retain the in-use refusal.
-replacement_names=$(jq -c --arg script "$ovs_script" '
+replacement_names=$(jq -c --arg script "$ovs_script" --argjson native "$native_spec" '
   [.items[] | select(.spec.dpuMode == "zero-trust" and
     any(.spec.nvconfig[]?.parameters[]?; . == "HIDE_PORT2_PF=True")) |
-    select(.spec.ovs.rawConfigScript != $script or
+    select(($native != null and .spec != $native) or .spec.ovs.rawConfigScript != $script or
       (.spec.grub.kernelParameters // []) != ["hugepagesz=2048kB", "hugepages=512"]) | .metadata.name]
 ' <<<"$flavors")
 api_replicas=
@@ -231,9 +238,9 @@ fi
 # Preflight every replacement before mutating any flavor. This is an image
 # construction step, not an enrolled-cluster migration mechanism.
 for flavor in "${flavor_names[@]}"; do
-  needs_replacement=$(jq --arg name "$flavor" --arg script "$ovs_script" '
+  needs_replacement=$(jq --arg name "$flavor" --arg script "$ovs_script" --argjson native "$native_spec" '
     any(.items[]; .metadata.name == $name and
-      (.spec.ovs.rawConfigScript != $script or
+      (($native != null and .spec != $native) or .spec.ovs.rawConfigScript != $script or
         (.spec.grub.kernelParameters // []) != ["hugepagesz=2048kB", "hugepages=512"]))
   ' <<<"$flavors")
   referenced=$(jq --arg name "$flavor" 'any(.items[]; .spec.dpuFlavor == $name)' <<<"$dpus")
@@ -259,7 +266,7 @@ for flavor in "${flavor_names[@]}"; do
   ' <<<"$flavors")
   current_script=$(jq -r '.spec.ovs.rawConfigScript // ""' <<<"$current")
   current_grub_parameters=$(jq -c '.spec.grub.kernelParameters // []' <<<"$current")
-  if [[ "$current_script" == "$ovs_script" && "$current_grub_parameters" == '["hugepagesz=2048kB","hugepages=512"]' ]]; then
+  if [[ $(jq --argjson native "$native_spec" '$native == null or .spec == $native' <<<"$current") == true && "$current_script" == "$ovs_script" && "$current_grub_parameters" == '["hugepagesz=2048kB","hugepages=512"]' ]]; then
     continue
   fi
 
@@ -269,10 +276,11 @@ for flavor in "${flavor_names[@]}"; do
   # There are no enrolled DPUs while the lab image is constructed.
   # New-object metadata must not copy the old object's controller finalizers.
   # The existing object's finalizers remain intact for normal DPF deletion.
-  replacement=$(jq -c --arg script "$ovs_script" '
+  replacement=$(jq -c --arg script "$ovs_script" --argjson native "$native_spec" '
+    if $native != null then .spec = $native else
     .spec.ovs.rawConfigScript = $script |
     .spec.grub.kernelParameters = ["hugepagesz=2048kB", "hugepages=512"] |
-    (.spec.configFiles[] | select(.path == "/etc/mellanox/mlnx-ovs.conf") | .raw) |= gsub("OVS_DOCA=\"yes\""; "OVS_DOCA=\"no\"") |
+    (.spec.configFiles[] | select(.path == "/etc/mellanox/mlnx-ovs.conf") | .raw) |= gsub("OVS_DOCA=\"yes\""; "OVS_DOCA=\"no\"") end |
     del(
       .metadata.creationTimestamp,
       .metadata.generation,

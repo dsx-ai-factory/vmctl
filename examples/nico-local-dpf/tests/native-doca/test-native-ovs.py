@@ -40,7 +40,7 @@ elif cmd=='ovs-vsctl':
 class Native(unittest.TestCase):
  def setUp(self):
   self.tmp=tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
-  self.p=pathlib.Path(self.tmp.name); (self.p/'bin').mkdir()
+  self.p=pathlib.Path(self.tmp.name); (self.p/'bin').mkdir(); (self.p/'run').mkdir()
   for name in ['devlink','ip','systemctl','sysctl','ovs-vsctl','sleep']:
    f=self.p/'bin'/name; f.write_text(MOCK); f.chmod(0o755)
   for name,content in [('etc/nico-local-doca-on','yes'),('etc/mellanox/mlnx-ovs.conf','OTHER=keep\nOVS_DOCA="no"\n'),('proc/sys/vm/nr_hugepages','512')]:
@@ -54,7 +54,8 @@ class Native(unittest.TestCase):
    r=self.run_script(); self.assertEqual(r.returncode,0,r.stderr)
   calls=self.log(); self.assertEqual(sum(c==['systemctl','start','ovs-vswitchd.service'] for c in calls),1)
   self.assertFalse(any('restart' in c or 'stop' in c or 'del-br' in c or 'del-flows' in c for c in calls))
-  self.assertTrue(any('mtu_request=9000' in c for c in calls))
+  self.assertTrue(any('mtu_request=9100' in c for c in calls))
+  self.assertTrue((self.p/'run/nico-native-ovs-configured').is_file())
   self.assertTrue(any('phost' in c for c in calls)); self.assertTrue(any('pvf13' in c for c in calls))
   self.assertEqual((self.p/'etc/mellanox/mlnx-ovs.conf').read_text(),'OTHER=keep\nOVS_DOCA="yes"\n')
  def test_cni_common_probe_options(self):
@@ -70,7 +71,7 @@ class Native(unittest.TestCase):
   self.assertEqual(len(matches),1)
   call=matches[0]
   self.assertIn('br-vpc',call); self.assertIn('hostpf0',call)
-  self.assertIn('type=dpdk',call); self.assertIn('mtu_request=9000',call)
+  self.assertIn('type=dpdk',call); self.assertIn('mtu_request=9100',call)
   self.assertLess(calls.index(call),calls.index(['systemctl','start','ovs-vswitchd.service']))
   self.assertFalse(any('clear' in c or 'del-port' in c for c in calls))
  def test_hostpf_readiness_required(self):

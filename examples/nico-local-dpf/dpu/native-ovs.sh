@@ -64,18 +64,19 @@ for vf in {-1..13}; do
 done
 for port in p0 p1; do
   case $port in p0) pci=0000:03:00.0;; p1) pci=0000:03:00.1;; esac
-  vsctl --may-exist add-port br-sfc "$port" -- set Interface "$port" type=dpdk mtu_request=9000 "options:dpdk-devargs=$pci,$probe_options" -- set Port "$port" external_ids:dpf-type=physical
+  vsctl --may-exist add-port br-sfc "$port" -- set Interface "$port" type=dpdk mtu_request=9100 "options:dpdk-devargs=$pci,$probe_options" -- set Port "$port" external_ids:dpf-type=physical
 done
 # Bind the real host PF representor before the vendor starts. The controller-
 # qualified spelling triggers legacy DPDK matching/association failures.
 # Keep the existing OVS port identity and any controller-owned external IDs.
-vsctl --may-exist add-port br-vpc hostpf0 -- set Interface hostpf0 type=dpdk mtu_request=9000 "options:dpdk-devargs=0000:03:00.0,$probe_options,representor=pf0vf65535"
+vsctl --may-exist add-port br-vpc hostpf0 -- set Interface hostpf0 type=dpdk mtu_request=9100 "options:dpdk-devargs=0000:03:00.0,$probe_options,representor=pf0vf65535"
 addresses=$(ip -4 -o address show dev oob_net0 scope global)
 addresses=$(awk 'NF >= 4 {sub(/\/.*/, "", $4); print $4}' <<<"$addresses")
 [[ -n $addresses ]] || fail 'missing global oob_net0 IPv4 address'
 mapfile -t addresses <<<"$addresses"
 [[ ${#addresses[@]} == 1 ]] || fail 'expected one global oob_net0 IPv4 address'
 vsctl set Open_vSwitch . "external_ids:ovn-encap-ip=${addresses[0]}"
+: > "$root/run/nico-native-ovs-configured"
 if ! systemctl is-active --quiet ovs-vswitchd.service; then systemctl start ovs-vswitchd.service; fi
 for bridge in br-sfc br-hbn br-vpc br-vf{0..13}; do ovs-vsctl --timeout=15 br-exists "$bridge"; done
 

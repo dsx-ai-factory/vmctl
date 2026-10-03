@@ -14,11 +14,12 @@ EXAMPLE = Path(__file__).resolve().parent
 PREFIX = "nico-local-dpf"
 
 
-def render(count):
+def render(count, native_arm=None):
     if not 2 <= count <= 7:
         raise ValueError("NICO_LOCAL_HOST_COUNT must be an integer from 2 through 7")
     stack = yaml.safe_load((EXAMPLE / "vm.yaml").read_text())
-    native_arm = platform.machine() in ("aarch64", "arm64")
+    if native_arm is None:
+        native_arm = platform.machine() in ("aarch64", "arm64")
     templates = {role: stack["vms"][f"{PREFIX}-{role}-1"]
                  for role in ("host", "dpu", "host-bmc", "dpu-bmc")}
     device_template = stack["devices"]["mlx5nic-1"]

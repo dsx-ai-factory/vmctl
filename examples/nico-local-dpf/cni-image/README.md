@@ -102,3 +102,13 @@ existing compile error referencing missing `EnvArgs.MTU`; the build does not
 hide or edit that mismatch. Adapter tests compile and exercise the production
 plugin, while cleanup tests run separately. These checks are not a complete
 Multus lifecycle or concurrent controller rollout test.
+
+## Stock CNI for the Spark DOCA profile
+
+Use `bash examples/nico-local-dpf/cni-image/export-stock.sh OUTPUT_DIRECTORY`
+with an empty existing directory. This pulls the pinned ARM64 vendor image,
+exports it without building or replacing any binary, and produces the same
+artifact layout consumed by `prepare.sh` and `publish.sh`. Set
+`NICO_LOCAL_PROFILE=spark` and use these artifacts for the native profile.
+The publisher verifies the archive config digest before selecting the mirrored
+image. The linked adapter above remains available for software forwarding.
