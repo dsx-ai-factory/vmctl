@@ -503,10 +503,16 @@ func TestSFManagerHasQueueCapacityForAllRepresentors(t *testing.T) {
 				t.Fatal("queue allocation exceeded advertised capacity")
 			}
 			remove := make([]byte, 16)
-			binary.BigEndian.PutUint32(remove[8:], uint32(capacity))
-			mustCommand(t, m, removeOp, remove)
-			if got := mustCommand(t, m, tc.kind, in); got != uint32(capacity) {
-				t.Fatalf("freed queue was not reusable: %d", got)
+			// Free the highest ID before a lower hole: allocation must rewind
+			// and reuse the lowest available ID, even after exhaustion.
+			for _, id := range []uint32{uint32(capacity), uint32(capacity / 2)} {
+				binary.BigEndian.PutUint32(remove[8:], id)
+				mustCommand(t, m, removeOp, remove)
+			}
+			for _, want := range []uint32{uint32(capacity / 2), uint32(capacity)} {
+				if got := mustCommand(t, m, tc.kind, in); got != want {
+					t.Fatalf("freed queue ID = %d, want lowest free ID %d", got, want)
+				}
 			}
 		})
 	}
