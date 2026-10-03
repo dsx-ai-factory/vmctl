@@ -13,7 +13,8 @@ vms:
     accelerator: kvm
     cpu_model: host
     cpus: 1
-    memory_mib: 1024
+    # 32-VF enumeration and concurrent udev workers exceed 1 GiB.
+    memory_mib: 2048
     allow_egress: true
     wait_ready: true
     ready_timeout: 5m

@@ -60,6 +60,7 @@ PY
         run mlxconfig -d "$client" query NUM_OF_VFS
         grep -Eq "^[[:space:]]*NUM_OF_VFS[[:space:]]+$expected[[:space:]]*$" "$output.out"
         ;;
+    reset-nv) run mlxconfig -d "$client" --yes reset ;;
     set-nv) run mlxconfig -d "$client" --yes set "NUM_OF_VFS=${2:?expected VF count}" ;;
     set-sriov) run mlxconfig -d "$client" --yes set "SRIOV_EN=${2:?expected enable bit}" "NUM_OF_VFS=${3:?expected VF count}" ;;
     deny-nv) denied mlxconfig -d "$client" --yes set NUM_OF_VFS=2 ;;

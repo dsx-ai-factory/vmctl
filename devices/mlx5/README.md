@@ -237,6 +237,9 @@ flags are rejected until their enforcement exists. Saved `NUM_OF_VFS` and
 `SRIOV_EN` take effect on host VM restart. The maximum is 32 VFs, with capacity
 for two in the factory configuration. Effective PCI capacity and DPU TAPs
 follow those settings. Firmware identity remains `VMCTL_SOFTWARE`.
+The read-only firmware inventory supports `flint -d <PCI-address> q full`;
+both clients report the device's persisted factory MAC, independently of live
+Linux interface MAC overrides. Flash burning and image reads are unsupported.
 
 ## Profiling
 

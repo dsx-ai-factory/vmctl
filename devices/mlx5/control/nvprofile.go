@@ -6,6 +6,8 @@ package control
 import "encoding/binary"
 
 const (
+	NVBaseMACGUID    uint32 = 0x00000002
+	NVBaseMACGUIDCap uint32 = 0x00000003
 	NVInternalCPUCap uint32 = 0x0000000d
 	NVPower          uint32 = 0x00000088
 	NVPowerCap       uint32 = 0x00000089
@@ -20,7 +22,7 @@ func NVSupport(kind uint32) uint32 {
 	switch kind {
 	case NVHostPrivilege, NVInternalCPU, NVGlobalPCI, NVPower, NVLinkPort1, NVLinkPort2:
 		return 3
-	case NVGlobalPCICap, NVInternalCPUCap, NVPowerCap:
+	case NVGlobalPCICap, NVInternalCPUCap, NVPowerCap, NVBaseMACGUID, NVBaseMACGUIDCap:
 		return 1
 	}
 	if kind == NVPFPCI || kind == NVPFPCI|1<<10 {

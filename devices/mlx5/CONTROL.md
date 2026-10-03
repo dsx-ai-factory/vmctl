@@ -255,3 +255,24 @@ exposes the records through `/sys/bus/pci/devices/<BDF>/vpd`. Reading VPD never
 performs filesystem IO or DMA. Mode changes, NVConfig activation, function reset,
 and server restart preserve the serial. `mlx5-backend query` reports it in its
 `serial` field. No guest CLI or stack field sets the serial.
+
+### Factory MAC queries
+
+The management register path exposes the device-owned, persisted `MAC(0)` as
+MGIR's manufacturing base MAC and the MNVDA base-MAC/GUID TLV (`0x00000002`).
+The matching capability TLV (`0x00000003`) reserves the 256-address function
+suffix range. GUID support is not advertised. Host and DPU queries report the
+same board identity; factory and next-setting reads agree. These TLVs are
+read-only, and NV configuration resets preserve the identity.
+
+These encodings follow upstream mstflint's `FwCompsMgr::extractMacsGuids` and
+`queryFwInfo` in
+<https://github.com/Mellanox/mstflint/blob/master/fw_comps_mgr/fw_comps_mgr.cpp>.
+The read-only firmware-component inventory (`MCAM`, `MCQS`, `MCQI`, and
+`MQIS`) lets unmodified `flint -d <device> q full` reach those identity queries.
+The software component reports version zero and `VMCTL_SOFTWARE`; firmware
+burning and flash-image reads are rejected. The [MFT acceptance workflow](standalone/MFT.md#flint-firmware-inventory)
+checks both clients, live interface MAC overrides, and guest resets. The NICo
+lab wrapper remains pending separate provisioning qualification. No stack
+fields or stored identity format change here; this reads the identity already
+owned by the device.

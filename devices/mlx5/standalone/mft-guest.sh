@@ -40,6 +40,7 @@ probe() {
         failure=1
     fi
 }
+probe flint -d "$client" q full
 probe mcra "$client" 0xf0014.0:16
 probe mlxreg -d "$client" --reg_name MNVGC --get
 probe mlxreg -d "$client" --reg_name MMHI --get
