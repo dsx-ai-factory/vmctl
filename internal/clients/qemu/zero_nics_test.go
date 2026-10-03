@@ -16,7 +16,7 @@ func TestZeroNICCommandDisablesImplicitNetworking(t *testing.T) {
 			r := StartRequest{Architecture: arch, CPUs: 1, MemoryMiB: 512}
 			if native {
 				r.Devices = []NativeDevice{{Library: "/devices/mlx5.so", Interface: device.PCIInterface{
-					PCI: device.PCIIdentity{VendorID: 0x15b3, DeviceID: 0xa2d6, ClassID: 0x0200}, BARs: []uint64{1 << 20},
+					PCI: device.PCIIdentity{VendorID: 0x15b3, DeviceID: 0xa2dc, ClassID: 0x0200}, BARs: []uint64{1 << 20},
 				}}}
 			}
 			_, args, err := commandForHost(r, Runtime{PIDFile: "/run/vm/qemu.pid"}, arch)

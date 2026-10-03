@@ -15,7 +15,7 @@ import (
 )
 
 func TestDirectDualPortNativeAuthority(t *testing.T) {
-	if _, err := os.Stat("internal/optionrom/rom/15b3a2d6.efirom"); err != nil {
+	if _, err := os.Stat("internal/optionrom/rom/15b3a2dc.efirom"); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			t.Skip("build the generated ARM64 ROM with cmd/mlx5-device-uefi/build-rom.sh to run native direct-device integration")
 		}
@@ -44,8 +44,8 @@ func TestDirectDualPortNativeAuthority(t *testing.T) {
 		t.Fatalf("ARM64 boot ROM must be present only on the host: %s", data)
 	}
 	for _, port := range []string{"host", "dpu", "dpu-b"} {
-		if descriptor.Ports[port].PCI.VendorID != 0x15b3 {
-			t.Fatal("non-mlx5 PCI function")
+		if descriptor.Ports[port].PCI.VendorID != 0x15b3 || descriptor.Ports[port].PCI.DeviceID != 0xa2dc {
+			t.Fatalf("%s must expose the BlueField-3 PF identity: %+v", port, descriptor.Ports[port].PCI)
 		}
 	}
 	legacyData, err := subprocess.Output(t.Context(), subprocess.Spec{Operation: "describe UEFI mlx5", Executable: "go", Arguments: []string{"run", "../mlx5-device-uefi"}, Directory: source})

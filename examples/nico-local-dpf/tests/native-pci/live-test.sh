@@ -10,7 +10,7 @@ for guest in "${@:-nico-local-dpf-dpu-1}"; do
     for function in 0 1; do
       path=/sys/bus/pci/devices/0000:01:00.$function
       test "$(cat "$path/vendor")" = 0x15b3
-      test "$(cat "$path/device")" = 0xa2d6
+      test "$(cat "$path/device")" = 0xa2dc
       test "$(basename "$(readlink -f "$path/driver")")" = mlx5_core
     done
     printf "NATIVE_DPU_PCI_PASSED\n"

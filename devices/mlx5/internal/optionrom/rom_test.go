@@ -15,7 +15,7 @@ import (
 )
 
 func TestGeneratedARM64ROM(t *testing.T) {
-	image, err := files.ReadFile("rom/15b3a2d6.efirom")
+	image, err := files.ReadFile("rom/15b3a2dc.efirom")
 	if errors.Is(err, fs.ErrNotExist) {
 		t.Skip("build the generated ARM64 ROM with cmd/mlx5-device-uefi/build-rom.sh to validate the image")
 	}
@@ -30,7 +30,7 @@ func TestGeneratedARM64ROM(t *testing.T) {
 		t.Fatal("ROM must contain an ARM64 EFI driver")
 	}
 	pcir := int(word(24))
-	if pcir+24 > len(image) || string(image[pcir:pcir+4]) != "PCIR" || word(pcir+4) != 0x15b3 || word(pcir+6) != 0xa2d6 || image[pcir+20] != 3 {
+	if pcir+24 > len(image) || string(image[pcir:pcir+4]) != "PCIR" || word(pcir+4) != 0x15b3 || word(pcir+6) != 0xa2dc || image[pcir+20] != 3 {
 		t.Fatal("ROM must target the mlx5 PCI function with EFI code")
 	}
 	provenance, err := files.ReadFile("rom/SOURCE.json")

@@ -57,7 +57,7 @@ versions. It does not replace the guest's stock `mlx5_core` driver. The probe
 uses MFT's [direct PCI access](https://docs.nvidia.com/networking/display/mftv421/running%2Bmst%2Bin%2Ban%2Benvironment%2Bwithout%2Ba%2Bkernel),
 without installing or loading MST kernel modules.
 
-Both guests exercise their `15b3:a2d6` client PF, discovered from real PCI
+Both guests exercise their `15b3:a2dc` client PF, discovered from real PCI
 sysfs. The `1234:11f2` server is reserved for the DPU backend. The probe runs:
 
 - `mcra BDF 0xf0014.0:16`, expecting BlueField-2 identity `0x214`.

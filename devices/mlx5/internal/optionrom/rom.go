@@ -29,7 +29,7 @@ func Attach(s *native.Setup) error {
 }
 
 func load(source fs.FS) ([]byte, error) {
-	image, err := fs.ReadFile(source, "rom/15b3a2d6.efirom")
+	image, err := fs.ReadFile(source, "rom/15b3a2dc.efirom")
 	if err != nil {
 		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "mlx5 UEFI ROM is unavailable", Hint: "run devices/mlx5/cmd/mlx5-device-uefi/build-rom.sh before building the device", Cause: err}
 	}

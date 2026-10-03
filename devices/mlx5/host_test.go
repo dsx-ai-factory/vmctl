@@ -39,7 +39,7 @@ func TestHostCommandThroughNativeDMA(t *testing.T) {
 		t.Fatalf("descriptor: %s", data)
 	}
 	endpoint := descriptor.Ports["host"]
-	if !endpoint.DMA || endpoint.PCI.VendorID != 0x15b3 || endpoint.PCI.DeviceID != 0xa2d6 || endpoint.PCI.ClassID != 0x0200 || !endpoint.NoINTx || endpoint.MSIXVectors != 228 || len(endpoint.BARs) != 1 || endpoint.BARs[0] != 1<<20 {
+	if !endpoint.DMA || endpoint.PCI.VendorID != 0x15b3 || endpoint.PCI.DeviceID != 0xa2dc || endpoint.PCI.ClassID != 0x0200 || !endpoint.NoINTx || endpoint.MSIXVectors != 228 || len(endpoint.BARs) != 1 || endpoint.BARs[0] != 1<<20 {
 		t.Fatalf("PF bring-up declaration: %+v", endpoint)
 	}
 	launch, err := json.Marshal(devicecore.Configuration{Configuration: transport.Configuration{Port: "host"}, Interface: &endpoint})
@@ -110,7 +110,7 @@ func TestSecondPhysicalPortIsAnIndependentPF(t *testing.T) {
 		t.Fatalf("descriptor: %s", data)
 	}
 	endpoint := descriptor.Ports["dpu-b"]
-	if !endpoint.DMA || endpoint.PCI.VendorID != 0x15b3 || endpoint.PCI.DeviceID != 0xa2d6 || endpoint.PCI.ClassID != 0x0200 ||
+	if !endpoint.DMA || endpoint.PCI.VendorID != 0x15b3 || endpoint.PCI.DeviceID != 0xa2dc || endpoint.PCI.ClassID != 0x0200 ||
 		len(endpoint.BARs) != 3 || endpoint.BARs[0] != 1<<20 || endpoint.PCIVPDBytes == 0 || !endpoint.DeferredReady {
 		t.Fatalf("second physical port must have the same control/SF-bearing shape as dpu: %+v", endpoint)
 	}

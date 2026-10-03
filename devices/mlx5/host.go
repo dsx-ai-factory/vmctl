@@ -213,7 +213,7 @@ func setupClientMode(s *native.Setup, withControl, direct bool) error {
 	}, counters); err != nil {
 		return err
 	}
-	if err := declareClientHardware(s, m, 0xa2d6, &timing, func() error {
+	if err := declareClientHardware(s, m, 0xa2dc, &timing, func() error {
 		if uplink != nil {
 			select {
 			case err := <-uplink.Errors():

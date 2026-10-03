@@ -71,7 +71,7 @@ management changes from the second physical port.
 
 ## Device and packet path
 
-Clients expose `15b3:a2d6`, Ethernet class, a 1 MiB firmware BAR0, a 4 KiB control
+Clients expose `15b3:a2dc`, Ethernet class, a 1 MiB firmware BAR0, a 4 KiB control
 BAR1, and 32 MSI-X vectors in frontend-managed BAR5. The host reserves up to 16
 `15b3:101e` VFs, with two enabled in the factory configuration. Each VF has independent command, memory-key, queue, interrupt,
 and DMA state. VF BAR1 has no PF management interface. The DPU client adds a

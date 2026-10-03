@@ -16,7 +16,7 @@ import (
 
 func romDevice(class uint16) NativeDevice {
 	return NativeDevice{Library: "/devices/rom.so", Interface: device.PCIInterface{
-		PCI:  device.PCIIdentity{VendorID: 0x15b3, DeviceID: 0xa2d6, ClassID: class},
+		PCI:  device.PCIIdentity{VendorID: 0x15b3, DeviceID: 0xa2dc, ClassID: class},
 		BARs: []uint64{4096}, PCIROMBytes: 262144, DeferredReady: true,
 	}}
 }
