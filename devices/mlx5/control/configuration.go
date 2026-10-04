@@ -36,6 +36,7 @@ func PCIFromWord(v uint64) (PCISettings, bool) {
 }
 
 type Configuration struct {
+	BaseMAC [6]byte `json:"base_mac,omitzero"`
 	Snapshot
 	DeviceID  uint32      `json:"device_id"`
 	Serial    string      `json:"serial"`
@@ -58,7 +59,7 @@ func (s *Store) configuration() Configuration {
 		word := binary.BigEndian.Uint32(data[4:])
 		saved = PCISettings{SRIOV: word>>31 != 0, VFs: uint16(word & 0xffff)}
 	}
-	return Configuration{DeviceID: s.state.DeviceID, Serial: s.state.Serial, Snapshot: s.state.Snapshot, Saved: saved, Effective: s.state.Effective}
+	return Configuration{BaseMAC: s.state.BaseMAC, DeviceID: s.state.DeviceID, Serial: s.state.Serial, Snapshot: s.state.Snapshot, Saved: saved, Effective: s.state.Effective}
 }
 
 // Activate applies saved PCI settings once per durable host reset token.
@@ -90,5 +91,15 @@ func (s *Store) Activate(ctx context.Context, token uint64) (Configuration, erro
 // MAC reserves one stable address per host function and a separate DPU client.
 // The random device prefix is persisted before any client becomes ready.
 func (c Configuration) MAC(function byte) [6]byte {
-	return [6]byte{2, byte(c.DeviceID >> 24), byte((c.DeviceID >> 16) & 0xff), byte((c.DeviceID >> 8) & 0xff), byte(c.DeviceID & 0xff), function}
+	if c.BaseMAC == ([6]byte{}) {
+		return [6]byte{2, byte(c.DeviceID >> 24), byte((c.DeviceID >> 16) & 0xff), byte((c.DeviceID >> 8) & 0xff), byte(c.DeviceID & 0xff), function}
+	}
+	mac := c.BaseMAC
+	carry := uint16(function)
+	for i := len(mac) - 1; i >= 0; i-- {
+		carry += uint16(mac[i])
+		mac[i] = byte(carry & 255)
+		carry >>= 8
+	}
+	return mac
 }

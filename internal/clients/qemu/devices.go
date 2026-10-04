@@ -24,6 +24,7 @@ import (
 )
 
 type NativeDevice struct {
+	Parameters          map[string]string
 	NetworkFile         *os.File
 	NetworkRequired     bool
 	NetworkFD           int
@@ -243,7 +244,7 @@ func writeDeviceConfigurations(directory *os.File, directoryPath string, devices
 		if err := d.Configuration.Validate(); err != nil {
 			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device peer authorization is invalid", Cause: err}
 		}
-		config := devicecore.Configuration{Configuration: d.Configuration, Interface: &d.Interface, NetworkFD: d.NetworkFD}
+		config := devicecore.Configuration{Parameters: d.Parameters, Configuration: d.Configuration, Interface: &d.Interface, NetworkFD: d.NetworkFD}
 		if d.NetworkFD != 0 && (!d.Interface.Network || d.NetworkFD < 3) {
 			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device network grant is invalid"}
 		}

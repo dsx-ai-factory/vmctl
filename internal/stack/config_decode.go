@@ -345,6 +345,18 @@ func rejectCoercedStrings(node *yaml.Node) error {
 					}
 				}
 			}
+			if key.Value == "parameters" {
+				if value.Kind != yaml.MappingNode {
+					return fmt.Errorf("line %d: device parameters must be a string mapping", value.Line)
+				}
+				for i := 0; i+1 < len(value.Content); i += 2 {
+					k, v := value.Content[i], value.Content[i+1]
+					if k.Kind != yaml.ScalarNode || k.Tag != "!!str" || k.Value == "" || v.Kind != yaml.ScalarNode || v.Tag != "!!str" {
+						return fmt.Errorf("line %d: device parameters require nonempty string keys and string values", k.Line)
+					}
+				}
+				continue
+			}
 			if key.Value == "args" && value.Kind == yaml.MappingNode {
 				for argumentIndex := 0; argumentIndex+1 < len(value.Content); argumentIndex += 2 {
 					argumentName, argumentValue := value.Content[argumentIndex], value.Content[argumentIndex+1]

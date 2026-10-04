@@ -453,3 +453,25 @@ future work.
 - [Ethernet reception](https://github.com/torvalds/linux/blob/v6.12/drivers/net/ethernet/mellanox/mlx5/core/en_rx.c).
 - [Driver SR-IOV lifecycle](https://github.com/torvalds/linux/blob/v6.12/drivers/net/ethernet/mellanox/mlx5/core/sriov.c).
 - [QEMU SR-IOV frontend](https://github.com/qemu/qemu/blob/v9.2.4/hw/pci/pcie_sriov.c).
+
+## Factory MAC configuration
+
+Set `parameters.mac` on the top-level shared mlx5 device declaration:
+
+```yaml
+devices:
+  mlx5nic-1:
+    build: ../../devices/mlx5/cmd/mlx5-direct
+    parameters:
+      mac: "02:00:00:01:00:02"
+```
+
+The value is the host PF's factory MAC, also reported by MGIR and the MFT Flint
+base-MAC queries. Function addresses are this base plus the function number;
+reserve 256 consecutive unicast addresses per device. Zero, multicast, EUI-64,
+and ranges crossing into multicast space are rejected. The address persists
+through resets and firmware configuration resets. Changing it through `stack up`
+restarts every attached VM and persists the new MAC before clients become ready.
+Removing the parameter also restarts attachments but retains the last persisted
+MAC. Omitting it on a new device generates an identity as before; existing
+unconfigured devices keep their saved identities.

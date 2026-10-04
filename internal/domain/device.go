@@ -16,17 +16,18 @@ const MaximumNativeDeviceAttachments = 13
 type DeviceDescriptor = device.Descriptor
 
 type VirtualDevice struct {
-	LifecycleEpoch string           `json:"-"`
-	Phase          string           `json:"phase"`
-	ID             string           `json:"id"`
-	Name           string           `json:"name"`
-	Stack          string           `json:"stack"`
-	Build          string           `json:"build"`
-	Image          string           `json:"image,omitempty"`
-	ImageDigest    string           `json:"image_digest,omitempty"`
-	Library        string           `json:"library"`
-	Descriptor     DeviceDescriptor `json:"descriptor"`
-	Ports          []DevicePort     `json:"ports"`
+	Parameters     map[string]string `json:"parameters,omitempty"`
+	LifecycleEpoch string            `json:"-"`
+	Phase          string            `json:"phase"`
+	ID             string            `json:"id"`
+	Name           string            `json:"name"`
+	Stack          string            `json:"stack"`
+	Build          string            `json:"build"`
+	Image          string            `json:"image,omitempty"`
+	ImageDigest    string            `json:"image_digest,omitempty"`
+	Library        string            `json:"library"`
+	Descriptor     DeviceDescriptor  `json:"descriptor"`
+	Ports          []DevicePort      `json:"ports"`
 }
 
 type DevicePort struct {
@@ -45,6 +46,7 @@ type DevicePort struct {
 }
 
 type DeviceAttachment struct {
+	Parameters map[string]string      `json:"parameters,omitempty"`
 	PCIAddress string                 `json:"pci_address,omitempty"`
 	Lifecycle  []string               `json:"lifecycle,omitempty"`
 	Name       string                 `json:"name"`
@@ -57,7 +59,7 @@ type DeviceAttachment struct {
 	Peers      []transport.PeerConfig `json:"-"`
 }
 
-// DeviceImageUpdate stages a verified package replacement against an exact
+// DeviceImageUpdate stages a verified package or parameter update against an exact
 // catalog snapshot. Bindings and the device descriptor must remain unchanged.
 type DeviceImageUpdate struct {
 	Expected VirtualDevice

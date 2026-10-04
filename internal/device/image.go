@@ -6,6 +6,7 @@ package device
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -21,27 +22,37 @@ import (
 
 // EnsureImage pins a verified, host-compatible package to this device identity.
 // Existing references retain their saved manifest digest.
-func (s Service) EnsureImage(ctx context.Context, stack, name, image string) (domain.VirtualDevice, error) {
-	return s.prepare(ctx, stack, name, origin{image: image}, false)
+func (s Service) EnsureImage(ctx context.Context, stack, name, image string, parameters ...map[string]string) (domain.VirtualDevice, error) {
+	return s.prepare(ctx, stack, name, origin{image: image, parameters: firstParameters(parameters)}, false)
 }
 
 // PrepareImage verifies a replacement without changing the saved device. New
 // declarations are materialized normally; existing references remain pinned.
-func (s Service) PrepareImage(ctx context.Context, stack, name, image string) (domain.VirtualDevice, error) {
-	return s.prepare(ctx, stack, name, origin{image: image}, true)
+func (s Service) PrepareImage(ctx context.Context, stack, name, image string, parameters ...map[string]string) (domain.VirtualDevice, error) {
+	return s.prepare(ctx, stack, name, origin{image: image, parameters: firstParameters(parameters)}, true)
 }
 
 // PrepareBuild builds source into the package cache on every call, reusing the
 // cached package when its inputs are unchanged. Like a changed image reference, a changed package is verified and returned as a
 // replacement without changing the saved device. New declarations are
 // materialized normally; identical output keeps the saved package.
-func (s Service) PrepareBuild(ctx context.Context, stack, name, source string) (domain.VirtualDevice, error) {
-	return s.prepare(ctx, stack, name, origin{build: source}, true)
+func (s Service) PrepareBuild(ctx context.Context, stack, name, source string, parameters ...map[string]string) (domain.VirtualDevice, error) {
+	return s.prepare(ctx, stack, name, origin{build: source, parameters: firstParameters(parameters)}, true)
 }
 
 // origin is the declaration selecting a device's package: exactly one of a
 // registry reference or a local source directory.
-type origin struct{ image, build string }
+type origin struct {
+	image, build string
+	parameters   map[string]string
+}
+
+func firstParameters(parameters []map[string]string) map[string]string {
+	if len(parameters) == 0 {
+		return nil
+	}
+	return maps.Clone(parameters[0])
+}
 
 func (o origin) kind() string {
 	if o.build != "" {
@@ -76,6 +87,9 @@ func (s Service) prepare(ctx context.Context, stack, name string, declared origi
 		return empty, err
 	}
 	if err == nil {
+		if !allowUpdate && !maps.Equal(existing.Parameters, declared.parameters) {
+			return empty, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device parameters changed", Fields: []diagnostic.Field{{Label: "device", Value: existing.Name}}, Hint: "run 'vm stack up' to apply parameter changes and restart attached machines"}
+		}
 		if existing.Phase != "ready" {
 			return empty, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device deletion is in progress", Fields: []diagnostic.Field{{Label: "device ID", Value: existing.ID}}, Hint: "retry 'vm stack down' to finish device cleanup"}
 		}
@@ -130,6 +144,7 @@ func (s Service) resolveImage(ctx context.Context, existing domain.VirtualDevice
 // adopt returns the saved device when its package is unchanged, otherwise the
 // verified replacement. Callers persist replacements as device image updates.
 func (s Service) adopt(ctx context.Context, existing domain.VirtualDevice, declared origin, entry deviceartifact.Entry) (domain.VirtualDevice, error) {
+	existing.Parameters = maps.Clone(declared.parameters)
 	sameOrigin := existing.Image == declared.image && existing.Build == declared.build
 	if sameOrigin && existing.ImageDigest == "" {
 		// Devices built before build packages were cached have no digest.
@@ -183,7 +198,7 @@ func (s Service) create(ctx context.Context, stack, name string, declared origin
 	if err != nil {
 		return empty, unavailable("device identity could not be created", err)
 	}
-	d := domain.VirtualDevice{ID: id, Name: stack + "/" + name, Stack: stack, Image: declared.image, Build: declared.build, ImageDigest: entry.Digest, Library: entry.LibraryPath, Descriptor: entry.Metadata.Device}
+	d := domain.VirtualDevice{Parameters: maps.Clone(declared.parameters), ID: id, Name: stack + "/" + name, Stack: stack, Image: declared.image, Build: declared.build, ImageDigest: entry.Digest, Library: entry.LibraryPath, Descriptor: entry.Metadata.Device}
 	directory := filepath.Join(s.Store.Dir(), "devices", id)
 	if err := s.prepareFilesystem(d); err != nil {
 		return empty, errors.Join(err, os.RemoveAll(directory))

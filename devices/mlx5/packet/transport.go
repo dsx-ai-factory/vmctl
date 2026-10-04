@@ -137,7 +137,7 @@ func (c channel) TryReceive() (device.Message, bool) {
 		index := 0
 		if len(message.Data) >= 8 && bytes.Equal(message.Data[:8], magic) {
 			index = 1
-		} else if len(message.Data) >= 8 && string(message.Data[:8]) == "MLX5CFG3" {
+		} else if len(message.Data) >= 8 && string(message.Data[:8]) == "MLX5CFG4" {
 			index = 3
 		} else if len(message.Data) >= 8 && string(message.Data[:8]) == "MLX5HST1" {
 			index = 4

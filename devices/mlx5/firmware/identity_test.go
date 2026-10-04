@@ -75,7 +75,7 @@ func TestConfigurationWireRejectsInvalidSerialAndReservedBytes(t *testing.T) {
 	if got, valid := decodeConfig(encoded); !valid || got != frame {
 		t.Fatalf("valid serial did not survive transport: %+v %v", got, valid)
 	}
-	for _, offset := range []int{0, 18, 23, 60, 63, 64, 65, 66, 89, 90, 95} {
+	for _, offset := range []int{0, 18, 23, 60, 63, 64, 65, 66, 89, 90, 95, 96, 102, 103} {
 		invalid := append([]byte(nil), encoded...)
 		invalid[offset] = 0xff
 		if _, valid := decodeConfig(invalid); valid {

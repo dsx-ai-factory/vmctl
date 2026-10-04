@@ -44,6 +44,7 @@ def render(count, native_arm=None):
             stack["networks"][network] = {"mtu": 9216}
         stack["networks"][f"{PREFIX}-host-link-{number}"] = {"mtu": 9000}
         stack["devices"][f"mlx5nic-{number}"] = copy.deepcopy(device_template)
+        stack["devices"][f"mlx5nic-{number}"]["parameters"]["mac"] = f"02:00:00:{number:02x}:00:02"
         stack["devices"][f"board-power-{number}"] = copy.deepcopy(power_template)
         for role, template in templates.items():
             vm = copy.deepcopy(template)
