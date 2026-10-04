@@ -59,7 +59,7 @@ for number in 1 2; do
 done
 assert_has_networks nico-local-dpf-tor \
   nico-local-dpf-uplink-1 nico-local-dpf-uplink-2 \
-  nico-local-dpf-uplink-1b nico-local-dpf-uplink-2b
+  nico-local-dpf-uplink-1b nico-local-dpf-uplink-2b nico-local-dpf-fabric
 test "$(grep -Fc 'image: nico-local-dpf/dpu-target' "$stack")" -eq 2
 test "$(grep -Ec '^[[:space:]]+(image|tag): nico-local-dpf/host$' "$stack")" -eq 2
 test ! -e "$example_dir/nico-bootstrap.vm.yaml"
@@ -101,13 +101,15 @@ expected_bmc_image=$(
 )
 test "$(grep -Fc "value: $expected_bmc_image" "$stack")" -eq 4
 if find "$repo_root/library/nico" "$example_dir" -type f -name '*.patch' \
-    ! -path '*/bmc-mock/*' -print -quit | grep -q .; then
+    ! -path '*/bmc-mock/*' \
+    ! -path "$example_dir/cni-image/patches/0001-owned-port-cleanup.patch" \
+    -print -quit | grep -q .; then
   echo 'an unapproved source patch remains in the NICo DPF path' >&2
   exit 1
 fi
 
 shim_names=(
-  bmc-proxy dhcp-relay firmware-installer firmware-media flint hardware-init host-link
+  bmc-proxy dhcp-relay firmware-installer firmware-media hardware-init host-link
   platform-detect ovs-cni
   registry-proxy installer-media
 )

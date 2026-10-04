@@ -210,10 +210,8 @@ PYTHON
     -t nico-local-dpf/fabric:latest "$example_dir/fabric"
   build_native_image \
     -t "library/nico-deps-${NICO_LOCAL_IMAGE_ARCH}:latest" "$nico_deps_build"
-  build_binary arm64 flint
   PKR_VAR_nico_version="$nico_revision" \
-    PKR_VAR_vm_accelerator=kvm PKR_VAR_vm_cpu_model=host \
-    "$VM_BIN" image build \
+    build_native_image \
       -t "library/nico-images-${NICO_LOCAL_IMAGE_ARCH}:latest" "$nico_images_build"
   build_native_image \
     -t "library/nico-dpf-${NICO_LOCAL_IMAGE_ARCH}:latest" \

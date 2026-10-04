@@ -349,7 +349,9 @@ python3 examples/nico-local-dpf/tests/disable-gro/test.py
 
 The three-host profile from the October 3 bandwidth test uses the unified mlx5
 device directly on both fabric links, vendor DOCA OVS and the unchanged stock
-OVS CNI. It retains the virtio bootstrap/OOB links. It uses 1 vCPU/8 GiB per host,
+OVS CNI. Both the DPU OS and NICo agent use checksum-pinned vendor MFT
+4.34.1 Flint for firmware inventory; the device supplies its software release
+and persistent factory MAC through firmware registers. It retains the virtio bootstrap/OOB links. It uses 1 vCPU/8 GiB per host,
 8 vCPUs/12 GiB per DPU and 16 vCPUs/24 GiB for the control plane.
 
 On Spark, export the stock CNI, then use the normal build and provisioning flow:

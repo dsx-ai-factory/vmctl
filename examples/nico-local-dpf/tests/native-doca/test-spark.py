@@ -11,10 +11,25 @@ import yaml
 EXAMPLE = Path(__file__).resolve().parents[2]
 
 class Spark(unittest.TestCase):
+    def test_spark_hosts_use_example_firmware(self):
+        stack = runpy.run_path(str(EXAMPLE / 'render-spark.py'))['render']()
+        for n in range(1, 4):
+            host = stack['vms'][f'nico-local-dpf-host-{n}']
+            self.assertEqual(host['firmware'], str(EXAMPLE / 'host/output/host-firmware.fd'))
+            self.assertEqual(host['cpu_model'], 'host')
+            self.assertNotIn('machine_type', host)
+
+    def test_native_authority_starts_before_host(self):
+        stack = runpy.run_path(str(EXAMPLE / 'render-spark.py'))['render']()
+        for n in range(1, 4):
+            host = stack['vms'][f'nico-local-dpf-host-{n}']
+            self.assertIn(f'nico-local-dpf-dpu-{n}', host['depends_on'])
+
     def test_direct_fabric_and_retained_bootstrap(self):
         stack = runpy.run_path(str(EXAMPLE / 'render-spark.py'))['render']()
         self.assertEqual(len(stack['vms']), 14)
         for n in range(1, 4):
+            self.assertTrue(stack['devices'][f'mlx5nic-{n}']['build'].endswith('/cmd/mlx5-direct'))
             dpu = stack['vms'][f'nico-local-dpf-dpu-{n}']
             self.assertEqual((dpu['cpus'], dpu['memory_mib']), (8, 12288))
             self.assertNotIn('nic-server', dpu['devices'])

@@ -43,7 +43,6 @@ case "$(basename "$0")" in
           ;;
       esac
       case "$2" in
-        library/nico-images-*) inputs=nico_local_flint_binary ;;
         nico-local-dpf/host-os) inputs=nico_local_tenant_bgp_binary ;;
         nico-local-dpf/dpu-os|nico-local-dpf/control-plane:latest)
           [[ $2 != nico-local-dpf/control-plane:latest ]] || {
