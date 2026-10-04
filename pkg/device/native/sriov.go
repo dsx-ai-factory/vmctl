@@ -42,7 +42,7 @@ func (m *attachedModel) OpenVFEvents(index uint16, dma device.Memory, notifier d
 	}
 	vf, err := configureEvents(m.Port(), m.peers, func(s *Setup) error {
 		return m.vfSetup(s, index)
-	}, dma, m.vmd, notifier)
+	}, dma, m.vmd, notifier, m.parameters)
 	if err != nil {
 		return nil, err
 	}

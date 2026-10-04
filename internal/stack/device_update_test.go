@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"strings"
 	"testing"
@@ -44,7 +45,7 @@ func (r *deviceUpdateRuntime) StartMachine(ctx context.Context, id string, wait 
 		found := false
 		for _, d := range devices {
 			if d.ID == update.Desired.ID {
-				found = d.ImageDigest == update.Desired.ImageDigest
+				found = d.ImageDigest == update.Desired.ImageDigest && maps.Equal(d.Parameters, update.Desired.Parameters)
 			}
 		}
 		if !found {

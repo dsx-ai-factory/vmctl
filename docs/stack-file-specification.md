@@ -299,7 +299,7 @@ volume.
 
 ## Native devices (0.5 and 0.6 prototype)
 
-A top-level `devices.<name>` mapping requires exactly one string field:
+A top-level `devices.<name>` mapping requires exactly one of these string fields:
 
 - `image`: an OCI device reference with an explicit registry host, such as
   `nvcr.io/<org>/<team>/device-simple:1.0.0`. Tags and digests are accepted;
@@ -321,6 +321,24 @@ A top-level `devices.<name>` mapping requires exactly one string field:
 
 Device names and local binding names contain 1–64
 ASCII letters, digits, `_`, `.`, or `-`, starting with a letter or digit.
+
+A declaration also accepts optional `parameters`, a mapping of nonempty string
+keys to string values. It defaults to empty and belongs to the shared device,
+not an individual VM attachment. Values are passed unchanged to the device's
+`Setup.Parameter(name)` accessor. The device owns value validation. Parameters
+are applied through `stack up`: changing or removing values restarts all
+attached VMs together. The catalog switches only after every attachment is
+stopped, then VMs start in dependency order. A failed stop leaves the saved
+parameters unchanged. Existing devices migrate with empty
+parameters and preserve their firmware state.
+
+```yaml
+devices:
+  mlx5nic-1:
+    build: ../../devices/mlx5/cmd/mlx5-direct
+    parameters:
+      mac: "02:00:00:01:00:02"
+```
 
 `vms.<machine>.devices.<binding>` contains required string fields `source` and
 `port`, and optional strings `pci_address` and `network`. `source` must name a top-level

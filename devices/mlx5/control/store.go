@@ -27,9 +27,10 @@ const StateFile = "firmware.json"
 const maxStateBytes = 1 << 20
 
 type persistentState struct {
-	Version  uint32 `json:"version"`
-	DeviceID uint32 `json:"device_id"`
-	Serial   string `json:"serial"`
+	BaseMAC  [6]byte `json:"base_mac,omitzero"`
+	Version  uint32  `json:"version"`
+	DeviceID uint32  `json:"device_id"`
+	Serial   string  `json:"serial"`
 	Snapshot
 	NV        map[uint32][]byte `json:"nv"`
 	Effective PCISettings       `json:"effective"`
@@ -58,6 +59,15 @@ func stateError(summary, path string, cause error) error {
 // Initialize creates the fail-closed creation marker before writing factory
 // state. Neither existing state nor an interrupted initialization is replaced.
 func Initialize(ctx context.Context, filesystem device.FileSystem, mode Mode) error {
+	return InitializeMAC(ctx, filesystem, mode, [6]byte{})
+}
+
+// InitializeMAC sets an optional factory MAC once, before any client is ready.
+// Zero preserves the legacy generated identity.
+func InitializeMAC(ctx context.Context, filesystem device.FileSystem, mode Mode, mac [6]byte) error {
+	if mac != ([6]byte{}) && !ValidFactoryMAC(mac) {
+		return invalidFactoryMAC()
+	}
 	if !mode.Valid() {
 		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "Device initialization requires trusted-host or zero-trust mode"}
 	}
@@ -84,7 +94,7 @@ func Initialize(ctx context.Context, filesystem device.FileSystem, mode Mode) er
 			return stateError("Cannot create device identity", StateFile, err)
 		}
 	}
-	state := persistentState{Version: 3, DeviceID: binary.LittleEndian.Uint32(identity[:]), Serial: "VM" + strings.ToUpper(hex.EncodeToString(identity[4:])), Snapshot: Snapshot{Mode: mode, Generation: 1},
+	state := persistentState{BaseMAC: mac, Version: 3, DeviceID: binary.LittleEndian.Uint32(identity[:]), Serial: "VM" + strings.ToUpper(hex.EncodeToString(identity[4:])), Snapshot: Snapshot{Mode: mode, Generation: 1},
 		NV: map[uint32][]byte{}, Effective: PCISettings{SRIOV: true, VFs: 2}, Resets: map[uint64]bool{}}
 	return persist(filesystem, state)
 }
@@ -144,7 +154,7 @@ func Open(ctx context.Context, filesystem device.FileSystem) (*Store, error) {
 }
 
 func validateState(state persistentState) error {
-	invalid := state.Version != 3 || state.DeviceID == 0 || !ValidSerial(state.Serial) || !state.Mode.Valid() || state.Generation == 0 || state.Generation >= 1<<63 ||
+	invalid := (state.BaseMAC != ([6]byte{}) && !ValidFactoryMAC(state.BaseMAC)) || state.Version != 3 || state.DeviceID == 0 || !ValidSerial(state.Serial) || !state.Mode.Valid() || state.Generation == 0 || state.Generation >= 1<<63 ||
 		state.NV == nil || state.Resets == nil || state.Effective.VFs > limits.MaxVFs
 	for kind, data := range state.NV {
 		if !validNVData(kind, data) {

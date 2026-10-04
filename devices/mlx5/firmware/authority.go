@@ -28,15 +28,17 @@ const (
 	EffectivePCI = 40
 	DeviceID     = 48
 	Serial       = 56 // four little-endian words, zero-padded after SerialLength
+	FactoryMAC   = 88 // six little-endian bytes, zero means legacy generated identity
 )
 
 type Authority struct {
-	current  atomic.Pointer[control.Configuration]
-	failed   atomic.Bool
-	latched  *control.Configuration // frontend thread only
-	cancel   context.CancelFunc
-	done     chan error
-	notifier device.Notifier
+	FactoryMAC [6]byte
+	current    atomic.Pointer[control.Configuration]
+	failed     atomic.Bool
+	latched    *control.Configuration // frontend thread only
+	cancel     context.CancelFunc
+	done       chan error
+	notifier   device.Notifier
 }
 
 func (a *Authority) SetNotifier(n device.Notifier) { a.notifier = n }
@@ -84,7 +86,7 @@ func storageError(summary string, cause error) error {
 
 func (a *Authority) run(ctx context.Context, filesystem device.FileSystem, router *packet.Router, changes <-chan struct{}) (returnErr error) {
 	if _, err := fs.Stat(filesystem, control.StateFile); errors.Is(err, fs.ErrNotExist) {
-		if err := control.Initialize(ctx, filesystem, control.ZeroTrust); err != nil {
+		if err := control.InitializeMAC(ctx, filesystem, control.ZeroTrust, a.FactoryMAC); err != nil {
 			return err
 		}
 	} else if err != nil {
@@ -95,6 +97,11 @@ func (a *Authority) run(ctx context.Context, filesystem device.FileSystem, route
 		return err
 	}
 	defer func() { returnErr = errors.Join(returnErr, store.Close()) }()
+	if a.FactoryMAC != ([6]byte{}) {
+		if err := store.ConfigureFactoryMAC(ctx, a.FactoryMAC); err != nil {
+			return err
+		}
+	}
 	err = a.serve(ctx, store, router, changes)
 	if errors.Is(err, context.Canceled) && ctx.Err() != nil {
 		return nil
@@ -312,6 +319,12 @@ func (a *Authority) Read(offset uint64, size uint32) uint64 {
 		return a.latched.Saved.Word()
 	case EffectivePCI:
 		return a.latched.Effective.Word()
+	case FactoryMAC:
+		var word uint64
+		for i, value := range a.latched.BaseMAC {
+			word |= uint64(value) << (8 * i)
+		}
+		return word
 	case DeviceID:
 		return uint64(a.latched.DeviceID)
 	}

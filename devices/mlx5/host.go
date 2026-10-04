@@ -51,7 +51,11 @@ func Setup(s *native.Setup) error {
 	counters := profilingStatistics()
 	router := packet.NewRouter(s.Peers())
 	router.SetStatistics(counters)
-	authority := &firmware.Authority{}
+	factoryMAC, err := configuredFactoryMAC(s)
+	if err != nil {
+		return err
+	}
+	authority := &firmware.Authority{FactoryMAC: factoryMAC}
 	var timing *eventTiming
 	if os.Getenv("VM_MLX5_PEER_TIMING") == "1" {
 		if tl := traceLogger(s); tl != nil {
@@ -145,6 +149,9 @@ func setupClient(s *native.Setup, withControl bool) error {
 	return setupClientMode(s, withControl, false)
 }
 func setupClientMode(s *native.Setup, withControl, direct bool) error {
+	if _, err := configuredFactoryMAC(s); err != nil {
+		return err
+	}
 	if err := s.EnableDMA(); err != nil {
 		return err
 	}
@@ -237,7 +244,11 @@ func setupClientMode(s *native.Setup, withControl, direct bool) error {
 		controlRouter := router
 		var controlPeers, managementPeers, configPeers device.Peers
 		if direct && s.Port() == "dpu" {
-			authority = &firmware.Authority{}
+			factoryMAC, err := configuredFactoryMAC(s)
+			if err != nil {
+				return err
+			}
+			authority = &firmware.Authority{FactoryMAC: factoryMAC}
 			authority.SetNotifier(notifier)
 			authorityRouter, controlRouter, err = firmware.LocalAuthority(router, s.Peers(), notifier)
 			if err != nil {

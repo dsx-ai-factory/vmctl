@@ -93,7 +93,7 @@ func openEvents(path string, backend device.Memory, signal func()) (*deviceInsta
 	}
 	host := &attachmentHost{memory: memory, notifier: notifications}
 	events := false
-	i, err := devicecore.OpenDeclared(path, func(port string, peers device.Peers, vmd device.VMD, expected *device.PCIInterface) (device.Model, error) {
+	i, err := devicecore.OpenParameterized(path, func(port string, peers device.Peers, vmd device.VMD, expected *device.PCIInterface, parameters map[string]string) (device.Model, error) {
 		events = expected != nil && expected.Events
 		if events && notifier == nil {
 			_, err := host.Notifier()
@@ -106,7 +106,7 @@ func openEvents(path string, backend device.Memory, signal func()) (*deviceInsta
 		if backend != nil {
 			capability = memory
 		}
-		return d.openRuntimeEvents(port, peers, expected, capability, vmd, notifications)
+		return d.openRuntimeEvents(port, peers, expected, capability, vmd, notifications, parameters)
 	})
 	if err != nil {
 		if notifier != nil {
@@ -132,7 +132,7 @@ func (d *definition) openRuntime(port string, peers device.Peers, expected *devi
 	return d.openRuntimeEvents(port, peers, expected, dma, vmd, nil)
 }
 
-func (d *definition) openRuntimeEvents(port string, peers device.Peers, expected *device.PCIInterface, dma device.Memory, vmd device.VMD, notifier device.Notifier) (device.Model, error) {
+func (d *definition) openRuntimeEvents(port string, peers device.Peers, expected *device.PCIInterface, dma device.Memory, vmd device.VMD, notifier device.Notifier, parameters ...map[string]string) (device.Model, error) {
 	if !slices.Contains(d.ports, port) {
 		return nil, setupError("native device setup does not declare the selected port")
 	}
@@ -142,7 +142,7 @@ func (d *definition) openRuntimeEvents(port string, peers device.Peers, expected
 	if err := device.ValidatePCIInterface(*expected); err != nil {
 		return nil, err
 	}
-	m, err := configureEvents(port, peers, d.setup, dma, vmd, notifier)
+	m, err := configureEvents(port, peers, d.setup, dma, vmd, notifier, parameters...)
 	if err != nil {
 		return nil, err
 	}

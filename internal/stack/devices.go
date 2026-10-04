@@ -6,6 +6,7 @@ package stack
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"reflect"
 	"slices"
@@ -19,8 +20,9 @@ import (
 )
 
 type DeviceConfig struct {
-	Build string `yaml:"build,omitempty"`
-	Image string `yaml:"image,omitempty"`
+	Parameters map[string]string `yaml:"parameters,omitempty"`
+	Build      string            `yaml:"build,omitempty"`
+	Image      string            `yaml:"image,omitempty"`
 }
 type VMDeviceConfig struct {
 	Network    string   `yaml:"network,omitempty"`
@@ -162,7 +164,7 @@ func sameDeviceAttachments(left, right []domain.DeviceAttachment) bool {
 	}
 	for i, a := range left {
 		b := right[i]
-		if a.Name != b.Name || a.DeviceID != b.DeviceID || a.Port != b.Port || a.PCIAddress != b.PCIAddress || a.Library != b.Library || a.Source != b.Source || !reflect.DeepEqual(a.Descriptor, b.Descriptor) || !sameLifecycleGrants(a.Lifecycle, b.Lifecycle) {
+		if !maps.Equal(a.Parameters, b.Parameters) || a.Name != b.Name || a.DeviceID != b.DeviceID || a.Port != b.Port || a.PCIAddress != b.PCIAddress || a.Library != b.Library || a.Source != b.Source || !reflect.DeepEqual(a.Descriptor, b.Descriptor) || !sameLifecycleGrants(a.Lifecycle, b.Lifecycle) {
 			return false
 		}
 	}
@@ -194,7 +196,7 @@ func (s StackService) planDeviceUpdates(ctx context.Context, config Config, targ
 					Fields: []diagnostic.Field{{Label: "device", Value: update.Expected.Name}, {Label: "machine ID", Value: port.MachineID}},
 					Hint:   "restore the attached machine to the stack file or remove it before updating the device"}
 			}
-			if update.Expected.ImageDigest != update.Desired.ImageDigest || update.Expected.Library != update.Desired.Library {
+			if update.Expected.ImageDigest != update.Desired.ImageDigest || update.Expected.Library != update.Desired.Library || !maps.Equal(update.Expected.Parameters, update.Desired.Parameters) {
 				affected[name] = true
 			}
 		}
@@ -207,6 +209,7 @@ func updatedDeviceAttachments(saved []domain.DeviceAttachment, updates []domain.
 	for i := range result {
 		for _, update := range updates {
 			if result[i].DeviceID == update.Expected.ID {
+				result[i].Parameters = maps.Clone(update.Desired.Parameters)
 				result[i].Library = update.Desired.Library
 				result[i].Descriptor = update.Desired.Descriptor
 			}

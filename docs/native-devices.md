@@ -128,7 +128,14 @@ The [setup and attachment API](device-interfaces.md) declares PCI hardware and
 binds BAR, reset, interrupt, and optional capability callbacks. Register one setup
 callback with `native.RegisterSetup(name, ports, setup)`. It receives a
 `*native.Setup`, which exposes the local port and `Host()`, `Peers()`, and `VMD()`
-capabilities. Devices that need persistent files declare and use the
+capabilities. `value, configured := setup.Parameter("mac")` reads a host-configured
+string supplied by the shared device declaration's optional `parameters` map.
+All attachments, including VFs, see the same values. Metadata generation has no
+instance parameters, so they must not change the declared hardware interface.
+Validate device-specific values during setup and preserve factory identity in
+the device's storage. Parameters are configuration, not a secret interface.
+
+Devices that need persistent files declare and use the
 [device filesystem](device-filesystem.md).
 
 BAR callbacks receive little-endian values and offsets relative to their BAR.

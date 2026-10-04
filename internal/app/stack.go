@@ -312,7 +312,7 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 		}
 		// A changed image reference or rebuilt source package is applied through
 		// the same verified update; an unchanged package leaves the device as-is.
-		if expected.Image != desired.Image || expected.Build != desired.Build || expected.ImageDigest != desired.ImageDigest || expected.Library != desired.Library {
+		if expected.Image != desired.Image || expected.Build != desired.Build || expected.ImageDigest != desired.ImageDigest || expected.Library != desired.Library || !maps.Equal(expected.Parameters, desired.Parameters) {
 			plan.request.DeviceUpdates = append(plan.request.DeviceUpdates, domain.DeviceImageUpdate{Expected: expected, Desired: desired})
 		}
 	}
@@ -401,7 +401,7 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 			}
 			for _, port := range d.Ports {
 				if port.Name == configured.Port {
-					resolvedMachine.Devices = append(resolvedMachine.Devices, domain.DeviceAttachment{PCIAddress: configured.PCIAddress, Lifecycle: append([]string(nil), configured.Lifecycle...), Name: binding, DeviceID: d.ID, Source: d.Name, Port: port.Name, Library: d.Library, Descriptor: d.Descriptor, Policy: port.Policy, Peers: port.Peers})
+					resolvedMachine.Devices = append(resolvedMachine.Devices, domain.DeviceAttachment{Parameters: d.Parameters, PCIAddress: configured.PCIAddress, Lifecycle: append([]string(nil), configured.Lifecycle...), Name: binding, DeviceID: d.ID, Source: d.Name, Port: port.Name, Library: d.Library, Descriptor: d.Descriptor, Policy: port.Policy, Peers: port.Peers})
 				}
 			}
 		}
@@ -689,9 +689,9 @@ func (s stackApplication) prepareDevices(ctx context.Context, config vmstack.Con
 			var d domain.VirtualDevice
 			var err error
 			if declaration.Image != "" {
-				d, err = s.config.Devices.PrepareImage(ctx, config.Name, resource.Name, declaration.Image)
+				d, err = s.config.Devices.PrepareImage(ctx, config.Name, resource.Name, declaration.Image, declaration.Parameters)
 			} else {
-				d, err = s.config.Devices.PrepareBuild(ctx, config.Name, resource.Name, declaration.Build)
+				d, err = s.config.Devices.PrepareBuild(ctx, config.Name, resource.Name, declaration.Build, declaration.Parameters)
 			}
 			if err != nil {
 				return nil, err

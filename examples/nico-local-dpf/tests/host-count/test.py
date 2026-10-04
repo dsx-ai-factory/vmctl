@@ -19,6 +19,14 @@ PREFIX = "nico-local-dpf"
 
 
 class HostCountTest(unittest.TestCase):
+    def test_factory_mac_matches_bmc_expected_host_mac(self):
+        for count in (2, 3, 7):
+            stack = RENDERER.render(count)
+            for number in range(1, count + 1):
+                mac = stack["devices"][f"mlx5nic-{number}"]["parameters"]["mac"]
+                self.assertEqual(mac, f"02:00:00:{number:02x}:00:02")
+                self.assertEqual(mac, stack["vms"][f"{PREFIX}-host-{number}"]["nics"][0]["mac"])
+
     def test_vmaas_hosts_and_control_plane_capacity(self):
         for architecture in ("aarch64", "x86_64"):
             with patch("platform.machine", return_value=architecture):

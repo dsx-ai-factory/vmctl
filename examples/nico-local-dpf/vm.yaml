@@ -6,8 +6,12 @@ name: nico-local-dpf
 
 devices:
   mlx5nic-1:
+    parameters:
+      mac: "02:00:00:01:00:02"
     build: ../../devices/mlx5/cmd/mlx5-device
   mlx5nic-2:
+    parameters:
+      mac: "02:00:00:02:00:02"
     build: ../../devices/mlx5/cmd/mlx5-device
 
   board-power-1:
