@@ -54,10 +54,18 @@ func TestConsolidatedAuthorityLocalDPUAndRemoteHost(t *testing.T) {
 		return true
 	})
 	until(t, host.Trusted)
+	if _, ready := host.Available(); !ready {
+		t.Fatal("connected authority unavailable")
+	}
 	network["dpu"].offline.Store(true)
 	if host.Trusted() {
 		t.Fatal("disconnected authority retained privilege")
 	}
+	if _, ready := host.Available(); ready {
+		t.Fatal("disconnected authority retained readiness")
+	}
+	network["dpu"].offline.Store(false)
+	until(t, func() bool { _, ready := host.Available(); return ready })
 }
 func TestLocalAuthorityRejectsUnauthorizedAndBoundsQueues(t *testing.T) {
 	network := testNetworkWithRoster("host", "dpu")

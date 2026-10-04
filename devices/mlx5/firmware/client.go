@@ -159,3 +159,10 @@ func (c *Client) Trusted() bool {
 	configuration, ready := c.Poll()
 	return ready && c.connected && !c.refresh && configuration.Mode == control.TrustedHost
 }
+
+// Available reports live authority readiness, including reconnect refresh.
+// Poll alone can return the last configuration while its peer is disconnected.
+func (c *Client) Available() (*control.Configuration, bool) {
+	configuration, ready := c.Poll()
+	return configuration, ready && c.connected && !c.refresh
+}

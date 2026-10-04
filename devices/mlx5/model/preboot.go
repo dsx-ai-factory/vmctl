@@ -52,6 +52,9 @@ func (m *Model) ReadPreboot(address uint32) uint32 {
 	p := &m.preboot
 	switch address {
 	case 0x1fc:
+		if !m.firmwareAvailable() {
+			return 1<<26 | 1<<31
+		}
 		return 1 << 26
 	case 0x240:
 		return prebootBase
@@ -109,6 +112,9 @@ func (m *Model) ReadPreboot(address uint32) uint32 {
 }
 
 func (m *Model) WritePreboot(address, value uint32) {
+	if !m.firmwareAvailable() {
+		return
+	}
 	p := &m.preboot
 	if address == 0x14 {
 		if value&(1<<8) != 0 && p.active {

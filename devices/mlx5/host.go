@@ -266,14 +266,20 @@ func setupClientMode(s *native.Setup, withControl, direct bool) error {
 			m.SetHostPrivilege(configuration.Trusted)
 		}
 		var vpd [control.VPDSize]byte
+		var refreshConfiguration func() bool
 		if err := s.PCIVPD(control.VPDSize, func(offset uint32) uint32 {
+			if refreshConfiguration != nil {
+				refreshConfiguration()
+			}
 			return binary.LittleEndian.Uint32(vpd[offset:])
 		}); err != nil {
 			return err
 		}
-		if err := s.OnReady(func() bool {
-			c, ready := configuration.Poll()
-			if ready {
+		var applied *control.Configuration
+		refreshConfiguration = func() bool {
+			c, ready := configuration.Available()
+			if ready && c != applied {
+				applied = c
 				vpd = c.VPD()
 				if s.Port() == "host" {
 					m.SetVFLimit(c.Effective.Functions())
@@ -293,7 +299,15 @@ func setupClientMode(s *native.Setup, withControl, direct bool) error {
 				}
 			}
 			return ready
-		}); err != nil {
+		}
+		if s.Port() == "host" {
+			m.SetFirmwareReady(refreshConfiguration)
+			// Preserve the declared PCI interface, but never make VM startup
+			// depend on firmware running in another VM.
+			if err := s.OnReady(func() bool { return true }); err != nil {
+				return err
+			}
+		} else if err := s.OnReady(refreshConfiguration); err != nil {
 			return err
 		}
 		mailbox, err := control.NewMailbox(s.Port(), controlPeers)
@@ -363,6 +377,7 @@ func setupClientMode(s *native.Setup, withControl, direct bool) error {
 				controlRouter.Reset()
 			}
 			configuration.Reset()
+			applied = nil
 			vpd = [control.VPDSize]byte{}
 		}
 		if s.Port() == "host" {
