@@ -52,12 +52,12 @@ func (m *Model) kernelUMRQP(op uint16, in, out []byte) error {
 			out[0] = 0x50
 			return nil
 		}
-		if obj.qpState != byte(op-0x502) {
+		if uint16(obj.qpState)+0x502 != op {
 			out[0] = 4
 			return nil
 		}
 		if op == 0x502 {
-			pd := uint32(getField(in[24:256], wireField{0x28, 24}))
+			pd := get32Field(in[24:256], wireField{0x28, 24})
 			if !m.resources[resourceKey{0x800, pd}] || m.resourceOwners[resourceKey{0x800, pd}] != 0 {
 				out[0] = 3
 				return nil
@@ -77,8 +77,8 @@ func (m *Model) kernelUMRQP(op uint16, in, out []byte) error {
 	}
 	c := in[24:256]
 	q := func(offset, width int) uint64 { return getField(c, wireField{offset, width}) }
-	pd, uar := uint32(q(0x28, 24)), uint32(q(0x68, 24))
-	sendCQ, recvCQ := uint32(q(0x3e8, 24)), uint32(q(0x4e8, 24))
+	pd, uar := get32Field(c, wireField{0x28, 24}), get32Field(c, wireField{0x68, 24})
+	sendCQ, recvCQ := get32Field(c, wireField{0x3e8, 24}), get32Field(c, wireField{0x4e8, 24})
 	dbr := q(0x500, 64)
 	if q(0, 4) != 0 || q(8, 8) != 12 || q(0x49, 4) != 0 || q(0x50, 1) != 0 || q(0x494, 6) != 0 || q(0x683, 1) != 0 || dbr&7 != 0 {
 		out[0] = 3
@@ -103,9 +103,9 @@ func (m *Model) kernelUMRQP(op uint16, in, out []byte) error {
 	switch q(0x565, 3) {
 	case 0: // Test/empty private receive queue, with no receive WQEs.
 	case 1:
-		receive = resourceKey{0x705, uint32(q(0x568, 24))}
+		receive = resourceKey{0x705, get32Field(c, wireField{0x568, 24})}
 	case 3:
-		if id := uint32(q(0x568, 24)); id != 0 {
+		if id := get32Field(c, wireField{0x568, 24}); id != 0 {
 			receive = resourceKey{0x90c, id}
 		}
 	default:

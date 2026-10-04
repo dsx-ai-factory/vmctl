@@ -48,7 +48,7 @@ func (m *Model) selectTag(def *hwsLeaf, match [512]byte) ([32]byte, bool) {
 	}
 	family := get(match[:], "fte_match_set_lyr_2_4", "ip_version")
 	if family == 4 || family == 6 {
-		hl[59] = byte(get(match[:], "fte_match_set_lyr_2_4", "ip_protocol"))
+		hl[59] = byte(get(match[:], "fte_match_set_lyr_2_4", "ip_protocol") & 0xff)
 	}
 	switch get(match[:], "fte_match_set_lyr_2_4", "ip_protocol") {
 	case 6:
@@ -56,7 +56,7 @@ func (m *Model) selectTag(def *hwsLeaf, match [512]byte) ([32]byte, bool) {
 	case 17:
 		copy(hl[96:100], match[28:32])
 	}
-	gvmi, knownSource := m.sourceGVMI(uint16(get(match[64:], "fte_match_set_misc", "source_port")))
+	gvmi, knownSource := m.sourceGVMI(uint16(get(match[64:], "fte_match_set_misc", "source_port") & 0xffff))
 	binary.BigEndian.PutUint16(hl[114:116], gvmi)
 	for _, f := range []struct {
 		name     string
@@ -75,7 +75,7 @@ func (m *Model) selectTag(def *hwsLeaf, match [512]byte) ([32]byte, bool) {
 	}
 	// HWS definer.h eth_l2_outer: fragmented is HL8 bit4;
 	// first VLAN qualifier is HL9 bits1:0 (NONE0, SVLAN1, CVLAN2).
-	hl[8] = byte(get(match[:], "fte_match_set_lyr_2_4", "frag")) << 4
+	hl[8] = byte(get(match[:], "fte_match_set_lyr_2_4", "frag")&0xff) << 4
 	if get(match[:], "fte_match_set_lyr_2_4", "svlan_tag") != 0 {
 		hl[9] |= 1
 	} else if get(match[:], "fte_match_set_lyr_2_4", "cvlan_tag") != 0 {
@@ -497,10 +497,10 @@ func (m *Model) sourceGVMI(port uint16) (uint16, bool) {
 		return 0, true
 	}
 	if port == m.managerVport() {
-		return uint16(get(m.caps[:], "cmd_hca_cap", "vhca_id")), true
+		return uint16(get(m.caps[:], "cmd_hca_cap", "vhca_id") & 0xffff), true
 	}
 	if sf := m.sfFor(port); sf != nil && sf.model != nil && sf.state != sfInvalid {
-		return uint16(get(sf.model.caps[:], "cmd_hca_cap", "vhca_id")), true
+		return uint16(get(sf.model.caps[:], "cmd_hca_cap", "vhca_id") & 0xffff), true
 	}
 	if m.embedded && m.hostFunctions != nil && port <= m.hostFunctions.total {
 		return port + 1, true

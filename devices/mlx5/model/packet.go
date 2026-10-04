@@ -280,7 +280,7 @@ func (m *Model) sendFrames(sq *nicObject, wqe []byte) ([][]byte, bool, error) {
 		if length == 0 {
 			continue
 		}
-		if length > 65536-total || !m.keyRange(binary.BigEndian.Uint32(ds[4:8]), pd, binary.BigEndian.Uint64(ds[8:]), uint64(length), false) {
+		if length > 65536-total || !m.keyRange(binary.BigEndian.Uint32(ds[4:8]), pd, binary.BigEndian.Uint64(ds[8:]), uint64(binary.BigEndian.Uint32(ds[:4])), false) {
 			return nil, false, nil
 		}
 		total += length

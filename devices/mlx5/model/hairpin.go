@@ -204,7 +204,7 @@ func (m *Model) clearHairpin(kind uint16, id uint32, obj *nicObject) {
 		m.switchDepth -= before - len(q.packets)
 	}
 	m.pruneEmptySwitchFlows()
-	m.stats.Queue(uint64(m.switchDepth))
+	m.stats.Queue(uint64(m.switchDepth)) // #nosec G115 -- matched enqueue/dequeue accounting keeps switchDepth nonnegative, bounded by SoftwareQueueDepth.
 	owner := m.dispatchOwner()
 	work := packetWork{model: m, sq: sq, id: sqn, kind: workHairpin}
 	delete(owner.queued, work)

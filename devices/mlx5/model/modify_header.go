@@ -150,7 +150,7 @@ func parseMetadataAction(a []byte) (metadataSet, bool) {
 	if !ok {
 		return result, false
 	}
-	mask := uint32((uint64(1) << n) - 1)
+	mask := ^uint32(0) >> (32 - n)
 	switch a[0] >> 4 {
 	case 1:
 		result = metadataSet{mask: mask << offset, value: (binary.BigEndian.Uint32(a[4:]) & mask) << offset, dst: at}

@@ -144,12 +144,13 @@ func (m *Model) receiveKeyWrite(uid uint16, key, pd uint32, address uint64, data
 	offset := registered.offset + address - get(m.mkeys[key>>8], "mkc", "start_addr")
 	size := uint64(1) << memory.pageShift
 	for len(data) > 0 {
-		n := min(len(data), int(size-(offset&(size-1))))
+		chunk := min(uint64(len(data)), size-(offset&(size-1)))
+		n := int(chunk) // #nosec G115 -- chunk is bounded by len(data).
 		physical := (memory.pages[offset>>memory.pageShift] &^ uint64(3)) + (offset & (size - 1))
 		if err := m.memory.Write(physical, data[:n]); err != nil {
 			return false, dmaFailure("write registered receive data", err)
 		}
-		offset += uint64(n)
+		offset += chunk
 		data = data[n:]
 	}
 	return true, nil
