@@ -176,7 +176,7 @@ type patternEdit struct {
 // RFC1624 equation3: preserve any existing checksum error by applying only
 // the changed words, rather than recomputing over arbitrary input bytes.
 func checksumDelta(c uint16, old, new uint32) uint16 {
-	sum := uint32(^c) + uint32(^uint16(old>>16)) + uint32(uint16(new>>16)) + uint32(^uint16(old)) + uint32(uint16(new))
+	sum := uint32(^c) + uint32(^uint16(old>>16)) + uint32(uint16(new>>16)) + uint32(^uint16(old&0xffff)) + uint32(uint16(new&0xffff))
 	for sum>>16 != 0 {
 		sum = (sum & 0xffff) + (sum >> 16)
 	}
@@ -455,7 +455,7 @@ func (p *flowPacket) replaceIPv4Header(ops [][8]byte, args []byte) bool {
 	// newly inserted temporary headers can be reparsed after every operation.
 	frame := make([]byte, 0, len(p.frame)+20)
 	frame = append(frame, p.frame[:ip]...)
-	binary.BigEndian.PutUint16(frame[etherAt:etherAt+2], uint16(binary.BigEndian.Uint32(args[4:8])))
+	binary.BigEndian.PutUint16(frame[etherAt:etherAt+2], uint16(binary.BigEndian.Uint32(args[4:8])&0xffff))
 	for i := 1; i <= 10; i++ {
 		frame = append(frame, args[i*8+4:i*8+8]...)
 	}
@@ -508,7 +508,7 @@ func (p *flowPacket) restoreSavedProtocol(match *[512]byte) bool {
 		return false
 	}
 	control := binary.BigEndian.Uint32(match[220:224])
-	protocol := byte(control >> 16)
+	protocol := byte((control >> 16) & 0xff)
 	length := int(control&0xffff) - 20
 	if length < 0 || length > len(frame)-(ip+40) {
 		return false
@@ -583,14 +583,14 @@ func (p *flowPacket) restoreIPv6Fields(args []byte, match *[512]byte) bool {
 	}
 	header := frame[ip : ip+40]
 	control := binary.BigEndian.Uint32(match[220:224])
-	protocol := byte(control >> 16)
+	protocol := byte((control >> 16) & 0xff)
 	if binary.BigEndian.Uint32(header[:4]) != 0x60000000 || !allZero(header[4:6]) || header[6] != protocol || header[7] != 0 || binary.BigEndian.Uint32(header[8:12]) != 0x0064ff9b || !allZero(header[12:24]) || binary.BigEndian.Uint32(header[24:28]) != 0x0064ff9b || !allZero(header[28:40]) {
 		return false
 	}
-	total := uint16(control)
+	total := uint16(control & 0xffff)
 	// ADD is a 16-bit operation; take its low16 argument, including wrap,
 	// then validate the observed translation's supported final packet extent.
-	length := uint16(uint32(total) + binary.BigEndian.Uint32(args[52:56]))
+	length := uint16((uint32(total) + binary.BigEndian.Uint32(args[52:56])) & 0xffff)
 	if total < 20 || int(length) != int(total)-20 || int(length) > len(frame)-ip-40 {
 		return false
 	}
@@ -628,7 +628,7 @@ func (p *flowPacket) restoreIPv6Fields(args []byte, match *[512]byte) bool {
 	frame = append([]byte(nil), frame...)
 	header = frame[ip : ip+40]
 	binary.BigEndian.PutUint16(header[4:6], length)
-	header[7] = byte(binary.BigEndian.Uint32(args[12:16]))
+	header[7] = byte(binary.BigEndian.Uint32(args[12:16]) & 0xff)
 	traffic := byte(control >> 24) // Literal captured COPY; no compensating TOS rotation.
 	header[0] = header[0]&0xf0 | traffic>>4
 	header[1] = header[1]&0x0f | traffic<<4
@@ -725,7 +725,7 @@ func (p *flowPacket) saveIPv6Fields(args []byte, match *[512]byte) bool {
 	binary.BigEndian.PutUint32(next[216:220], binary.BigEndian.Uint32(frame[ip+20:ip+24]))
 	binary.BigEndian.PutUint32(next[228:232], binary.BigEndian.Uint32(frame[ip+36:ip+40]))
 	traffic := (frame[ip]&15)<<4 | frame[ip+1]>>4
-	binary.BigEndian.PutUint32(next[220:224], uint32(traffic)<<24|uint32(protocol)<<16|uint32(length))
+	binary.BigEndian.PutUint32(next[220:224], uint32(traffic)<<24|uint32(protocol)<<16|uint32(binary.BigEndian.Uint16(frame[ip+4:ip+6])))
 	frame = append([]byte(nil), frame...)
 	for i := 0; i < 8; i++ {
 		at := ip + 8 + i*4
@@ -784,7 +784,7 @@ func (p *flowPacket) replaceIPv6Header(args []byte) bool {
 	}
 	result := make([]byte, 0, len(frame)-20)
 	result = append(result, frame[:ip]...)
-	binary.BigEndian.PutUint16(result[ip-2:ip], uint16(binary.BigEndian.Uint32(args[4:8])))
+	binary.BigEndian.PutUint16(result[ip-2:ip], uint16(binary.BigEndian.Uint32(args[4:8])&0xffff))
 	for i := 1; i <= 5; i++ {
 		result = append(result, args[i*8+4:i*8+8]...)
 	}
@@ -805,7 +805,7 @@ func (p *flowPacket) restoreIPv4Protocol(match *[512]byte, ip int) bool {
 		return false
 	}
 	control := binary.BigEndian.Uint32(match[220:224])
-	protocol := byte(control >> 16)
+	protocol := byte((control >> 16) & 0xff)
 	length := int(control & 0xffff)
 	l4 := ip + 20
 	if length > len(frame)-l4 {
@@ -881,12 +881,12 @@ func (p *flowPacket) restoreIPv4Fields(args []byte, match *[512]byte) bool {
 	}
 	header := frame[ip : ip+20]
 	control := binary.BigEndian.Uint32(match[220:224])
-	protocol := byte(control >> 16)
+	protocol := byte((control >> 16) & 0xff)
 	if binary.BigEndian.Uint32(header[:4]) != 0x45000000 || binary.BigEndian.Uint32(header[4:8]) != 0x00004000 || header[8] != 0 || header[9] != protocol || binary.BigEndian.Uint16(header[10:12]) != checksumDelta(0x7aff, 0, uint32(protocol)) || !allZero(header[12:]) {
 		return false
 	}
-	payload := uint16(control)
-	total := uint16(uint32(payload) + binary.BigEndian.Uint32(args[68:72]))
+	payload := uint16(control & 0xffff)
+	total := uint16((uint32(payload) + binary.BigEndian.Uint32(args[68:72])) & 0xffff)
 	if uint32(total) != uint32(payload)+20 || int(total) > len(frame)-ip {
 		return false
 	}
@@ -921,7 +921,7 @@ func (p *flowPacket) restoreIPv4Fields(args []byte, match *[512]byte) bool {
 	// Literal COPY offsets: C4[31:26]→DSCP and C4[25:24]→ECN.
 	updated[1] = byte((control>>26)&63)<<2 | byte((control>>24)&3)
 	binary.BigEndian.PutUint16(updated[2:4], total)
-	updated[8] = byte(binary.BigEndian.Uint32(args[12:16]))
+	updated[8] = byte(binary.BigEndian.Uint32(args[12:16]) & 0xff)
 	binary.BigEndian.PutUint32(updated[12:16], source)
 	binary.BigEndian.PutUint32(updated[16:20], dest)
 	ipCheck := binary.BigEndian.Uint16(header[10:12])

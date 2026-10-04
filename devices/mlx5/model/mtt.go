@@ -55,7 +55,7 @@ func (m *Model) applyUMR(sq *nicObject, w []byte) (bool, error) {
 	var data []byte
 	if count != 0 {
 		if flags&0x80 != 0 {
-			if uint64(len(w)-128) < count*8 {
+			if uint64(len(w)) < 128+count*8 {
 				return false, nil
 			}
 			data = w[128 : 128+count*8]
@@ -144,7 +144,7 @@ func (m *Model) keyTransfer(key, pd uint32, address uint64, data []byte, write b
 			size := uint64(1) << shift
 			base := get(ctx, "mkc", "start_addr") & ^(size - 1)
 			physical = (m.mkeyPages[key>>8][(address-base)>>shift] & ^uint64(3)) + (address & (size - 1))
-			n = min(n, int(size-(address&(size-1))))
+			n = int(min(uint64(n), size-(address&(size-1)))) // #nosec G115 -- min is bounded by the nonnegative slice length n.
 		}
 		var err error
 		if write {

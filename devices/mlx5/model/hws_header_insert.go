@@ -128,10 +128,10 @@ func (p *flowPacket) insertHeader(edit *headerInsertEdit) bool {
 	header[15] &= 0xfc
 	clear(header[18:20])
 	clear(header[24:26])
-	binary.BigEndian.PutUint16(header[16:], uint16(len(p.frame)+headerInsertSize-14))
+	binary.BigEndian.PutUint16(header[16:], uint16(len(p.frame)+headerInsertSize-14)) // #nosec G115 -- frame plus header is bounded by limits.MaxFrame, below 65536.
 	binary.BigEndian.PutUint16(header[24:], checksum(header[14:34], 0))
 	binary.BigEndian.PutUint16(header[34:], entropy)
-	binary.BigEndian.PutUint16(header[38:], uint16(len(p.frame)+headerInsertSize-34))
+	binary.BigEndian.PutUint16(header[38:], uint16(len(p.frame)+headerInsertSize-34)) // #nosec G115 -- frame plus header is bounded by limits.MaxFrame, below 65536.
 	clear(header[40:42])
 	result := make([]byte, 0, len(p.frame)+headerInsertSize)
 	result = append(result, header...)

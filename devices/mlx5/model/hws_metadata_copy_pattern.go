@@ -51,7 +51,7 @@ func (p *flowPacket) copyMetadataToHeaders(ops [][8]byte, match *[512]byte) bool
 	}
 	// DMAC47:16 offsets16/8 select bytes0..2; the lower three MAC bytes survive.
 	c3, c4 := binary.BigEndian.Uint32(match[224:228]), binary.BigEndian.Uint32(match[220:224])
-	binary.BigEndian.PutUint16(scratch.frame[:2], uint16(c4))
+	binary.BigEndian.PutUint16(scratch.frame[:2], uint16(c4&0xffff))
 	scratch.frame[2] = byte(c3 >> 24)
 	set(next[:], "fte_match_set_lyr_2_4", "dmac_47_16", uint64(binary.BigEndian.Uint32(scratch.frame[:4])))
 	*p, *match = scratch, next

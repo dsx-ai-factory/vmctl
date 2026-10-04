@@ -167,7 +167,7 @@ func (m *Model) stcReferences(action byte, base, count uint32) bool {
 func (m *Model) validSTCDestination(action byte, param []byte) bool {
 	owner := binary.BigEndian.Uint16(param[:2])
 	port := binary.BigEndian.Uint16(param[2:4])
-	local := uint16(get(m.caps[:], "cmd_hca_cap", "vhca_id"))
+	local := uint16(get(m.caps[:], "cmd_hca_cap", "vhca_id") & 0xffff)
 	if param[4]&0x7f != 0 || !allZero(param[5:]) ||
 		param[4]&0x80 != 0 && owner != local ||
 		param[4]&0x80 == 0 && owner != 0 && owner != local {
