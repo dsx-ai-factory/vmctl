@@ -161,3 +161,48 @@ func TestFlintStringsCanBeReadInChunks(t *testing.T) {
 		}
 	}
 }
+
+// NICo requires vendor Flint to report both numeric version and release date.
+func TestFlintSoftwareReleaseInventory(t *testing.T) {
+	for _, pending := range []byte{0, 0x80} {
+		info := make([]byte, 148)
+		info[0], info[11] = pending, 1
+		binary.BigEndian.PutUint16(info[22:], 128)
+		status, err := access(t.Context(), nil, control.DPU, 0x9061, false, info)
+		if err != nil || status != 0 {
+			t.Fatalf("query: status=%d err=%v", status, err)
+		}
+		payload := info[24:]
+		if binary.BigEndian.Uint32(payload[4:]) != 0x01000000 {
+			t.Fatalf("software release version: %x", payload[4:8])
+		}
+		if payload[0]&0x20 == 0 || !bytes.Equal(payload[12:16], []byte{0x20, 0x26, 0x10, 0x03}) {
+			t.Fatalf("software release date: flags=%x date=%x", payload[0], payload[12:16])
+		}
+		if string(bytes.TrimRight(payload[32:], "\x00")) != "VMCTL_SOFTWARE" {
+			t.Fatal("software identity must not claim vendor firmware")
+		}
+	}
+}
+
+func TestFlintDescriptionIdentifiesDPU(t *testing.T) {
+	for _, tc := range []struct {
+		role control.Role
+		want string
+	}{
+		{control.DPU, "vmctl modeled BlueField-3 DPU"},
+		{control.Host, "vmctl modeled mlx5 device"},
+	} {
+		data := make([]byte, 80)
+		data[3] = 2
+		binary.BigEndian.PutUint16(data[10:], 64)
+		status, err := access(t.Context(), nil, tc.role, 0x9064, false, data)
+		if err != nil || status != 0 {
+			t.Fatalf("description: status=%d error=%v", status, err)
+		}
+		got := string(bytes.TrimRight(data[16:], "\x00"))
+		if got != tc.want {
+			t.Fatalf("role %v description = %q, want %q", tc.role, got, tc.want)
+		}
+	}
+}

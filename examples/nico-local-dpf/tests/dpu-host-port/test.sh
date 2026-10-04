@@ -5,6 +5,7 @@ set -euo pipefail
 example_dir=$(cd -- "$(dirname -- "$0")/../.." && pwd)
 python3 - "$example_dir/dpu" <<'PY'
 import configparser
+import fnmatch
 import pathlib
 import sys
 
@@ -26,7 +27,11 @@ pf_name = "00-vm-nico-pf.network"
 pf = configparser.ConfigParser()
 with (directory / pf_name).open() as stream:
     pf.read_file(stream)
-assert pf["Match"]["Name"].split() == ["hostpf0", "pfl0"]
+patterns = pf["Match"]["Name"].split()
+for interface in ("hostpf0", "pfl0", "en3f0pf0sf4", "en3f1pf0sf17", "enp3s0f0s0", "enp3s0f0s63"):
+    assert any(fnmatch.fnmatchcase(interface, p) for p in patterns), interface
+for interface in ("oob_net0", "eth0", "enp3s0f0", "enp3s0f1"):
+    assert not any(fnmatch.fnmatchcase(interface, p) for p in patterns), interface
 for key in ("DHCP", "LinkLocalAddressing", "IPv6AcceptRA"):
     assert pf["Network"][key] == "no", key
 assert "MTUBytes" not in pf["Link"]  # the hardware shim owns frame capacity

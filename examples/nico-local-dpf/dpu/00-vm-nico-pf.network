@@ -3,7 +3,7 @@
 # Internal PF receive queue and native SF endpoints. host-link owns MTU/frame headroom; never run
 # DHCP or link-local L3 here. Native service pods own tenant networking.
 [Match]
-Name=hostpf0 pfl0 en*sf*
+Name=hostpf0 pfl0 en*sf* enp*s*f*s*
 
 [Network]
 DHCP=no

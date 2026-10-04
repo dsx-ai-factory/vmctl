@@ -6,12 +6,14 @@ package management
 import (
 	"encoding/binary"
 	"math"
+
+	"github.com/nvidia-dev/vmctl/devices/mlx5/control"
 )
 
 // componentRegister implements the read-only firmware inventory used by flint.
 // Wire layouts follow Mellanox/mstflint tools_layouts/reg_access_hca_layouts.
 // The sole boot component is the software model, not a flashable NVIDIA image.
-func componentRegister(reg uint16, write bool, data []byte) byte {
+func componentRegister(role control.Role, reg uint16, write bool, data []byte) byte {
 	if write {
 		return 6
 	}
@@ -47,7 +49,13 @@ func componentRegister(reg uint16, write bool, data []byte) byte {
 			binary.BigEndian.PutUint32(info[:], 3) // capabilities and version only
 			// No image bytes, read enable, write size, or update capacity.
 		case 1:
-			info[3] = 15 // Includes the terminating NUL.
+			// Software-model release, not a released NVIDIA firmware version.
+			// Vendor Flint omits numeric version/date when these are zero;
+			// NICo requires both fields during hardware enumeration.
+			info[0] = 0x20                                    // build_time_valid
+			info[3] = 15                                      // Includes the terminating NUL.
+			binary.BigEndian.PutUint32(info[4:], 0x01000000)  // 1.0.0
+			binary.BigEndian.PutUint32(info[12:], 0x20261003) // BCD 2026-10-03
 			copy(info[32:], "VMCTL_SOFTWARE")
 		default:
 			return 7
@@ -83,6 +91,10 @@ func componentRegister(reg uint16, write bool, data []byte) byte {
 			value = "VMCTL_SOFTWARE"
 		case 2:
 			value = "vmctl modeled mlx5 device"
+			// NICo discovers DPUs from the vendor Flint description.
+			if role == control.DPU {
+				value = "vmctl modeled BlueField-3 DPU"
+			}
 		case 3, 4:
 			value = "VMCTL_SOFTWARE"
 		default:

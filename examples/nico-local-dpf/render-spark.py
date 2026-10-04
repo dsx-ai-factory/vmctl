@@ -15,8 +15,13 @@ def render():
     control = stack['vms']['nico-local-dpf-nico']
     control.update(cpus=16, memory_mib=24576)
     for number in range(1, 4):
+        stack['devices'][f'mlx5nic-{number}']['build'] = str(EXAMPLE / '../../devices/mlx5/cmd/mlx5-direct')
         host = stack['vms'][f'nico-local-dpf-host-{number}']
-        host.update(cpus=1, memory_mib=8192)
+        host.update(cpus=1, memory_mib=8192, cpu_model='host',
+                    firmware=str(EXAMPLE / 'host/output/host-firmware.fd'))
+        # This profile reproduces the tenant dataplane lab, without nested VMs.
+        host.pop('machine_type', None)
+        host['depends_on'].append(f'nico-local-dpf-dpu-{number}')
         dpu = stack['vms'][f'nico-local-dpf-dpu-{number}']
         dpu.update(cpus=8, memory_mib=12288, accelerator='kvm', cpu_model='host')
         dpu['devices'].pop('nic-server')
