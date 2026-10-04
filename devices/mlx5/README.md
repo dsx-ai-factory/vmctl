@@ -114,6 +114,14 @@ The model implements:
   the complete enabled VF set; disconnect and last-VF removal withdraw it.
   Reconnect exchanges a fresh snapshot through peer notifications.
 
+Host PCI attachment does not wait for the firmware authority. While the server
+(or direct-mode primary DPU) is absent, the host initialization segment reports
+firmware initializing and command writes remain inactive. Guest register reads
+consume the authority configuration when it becomes available, without blocking
+VM startup or adding a background poller. A disconnect restores the initializing
+state until a fresh configuration arrives; guest drivers own recovery after
+their initialization timeout.
+
 ### Representor miss meters
 
 The switch manager implements flow-meter ASO objects (`0x24`), unconditional

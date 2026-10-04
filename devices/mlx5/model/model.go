@@ -45,6 +45,7 @@ type Model struct {
 	vfs               [MaxVFs]*Model
 	hostFunctions     *hostFunctions
 	hostPrivilege     func() bool
+	firmwareReady     func() bool
 	embedded          bool
 	remoteHostPort    bool
 	pendingHostPolicy bool
@@ -110,17 +111,30 @@ func New(memory device.Memory) (*Model, error) {
 	return m, nil
 }
 
+// SetFirmwareReady separates guest firmware availability from PCI attachment.
+// The callback runs synchronously on the frontend, never waits for a peer, and
+// may consume a newly arrived authority configuration before returning true.
+func (m *Model) SetFirmwareReady(ready func() bool) { m.firmwareReady = ready }
+
+func (m *Model) firmwareAvailable() bool {
+	return m.firmwareReady == nil || m.firmwareReady()
+}
+
 // Read returns little-endian BAR values, as required by the native frontend.
 // The register bytes themselves follow mlx5's big-endian initialization segment.
 func (m *Model) Read(offset uint64, size uint32) uint64 {
 	if size != 4 || offset%4 != 0 || offset >= BARSize {
 		return 0
 	}
+	available := m.firmwareAvailable()
 	var value uint32
 	switch offset {
 	case 0x1fc:
+		if !available {
+			value |= 1 << 31
+		}
 		if m.embedded {
-			value = 1 << 23 // ECPU in the initialization segment.
+			value |= 1 << 23 // ECPU in the initialization segment.
 		}
 	case 0x04:
 		value = 5 << 16 // command interface revision, not a claimed firmware release
@@ -140,6 +154,9 @@ func (m *Model) Read(offset uint64, size uint32) uint64 {
 // receive mlx5 delivery status, not a Go error.
 func (m *Model) Write(offset, value uint64, size uint32) error {
 	if (size != 4 && size != 8) || offset%uint64(size) != 0 || offset >= BARSize {
+		return nil
+	}
+	if !m.firmwareAvailable() {
 		return nil
 	}
 	if m.preboot.active {
