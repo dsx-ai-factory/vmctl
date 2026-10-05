@@ -46,12 +46,12 @@ func TestHWSRTCGraphAndBinding(t *testing.T) {
 	table[16], table[26] = 4, 0x80
 	tid := mustCommand(t, m, 0x930, table)
 	mustCommand(t, m, 0x93c, rtcBind(uid, tid, rx, tx))
-	ownerStatus(t, m, 0xa03, hwsRequest(uid, 0x41, rx, 16), 16, 6)
+	assertDestroyReference(t, m, 0xa03, hwsRequest(uid, 0x41, rx, 16))
 	for _, ref := range []struct {
 		kind uint16
 		at   int
 	}{{0x18, 44}, {0x40, 48}, {0x42, 52}} {
-		ownerStatus(t, m, 0xa03, hwsRequest(uid, ref.kind, binary.BigEndian.Uint32(rxin[ref.at:]), 16), 16, 6)
+		assertDestroyReference(t, m, 0xa03, hwsRequest(uid, ref.kind, binary.BigEndian.Uint32(rxin[ref.at:]), 16))
 	}
 	pd := steeringRequest(uid, 16)
 	copy(pd[8:12], rxin[32:36])
@@ -154,7 +154,7 @@ func TestHWSRTCMissAndKernelTable(t *testing.T) {
 	destroy := make([]byte, 64)
 	destroy[16] = 4
 	binary.BigEndian.PutUint32(destroy[20:], miss)
-	ownerStatus(t, m, 0x931, destroy, 16, 6)
+	assertDestroyReference(t, m, 0x931, destroy)
 	table[26] = 0x80
 	binary.BigEndian.PutUint32(table[48:], rtc)
 	id := mustCommand(t, m, 0x930, table)

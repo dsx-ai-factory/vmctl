@@ -23,42 +23,42 @@ type meterObject struct {
 
 func (m *Model) meterCommand(op uint16, in, out []byte) error {
 	if len(in) < 16 {
-		out[0] = 0x50
+		m.resourceFailure(out, 0x50)
 		return nil
 	}
 	if len(out) < 16 {
-		out[0] = 0x51
+		m.resourceFailure(out, 0x51)
 		return nil
 	}
 	if !m.initialized {
-		out[0] = 4
+		m.resourceFailure(out, 4)
 		return nil
 	}
 	uid, validOwner := m.steeringOwner(in)
 	if !validOwner || !allZero(in[4:6]) || binary.BigEndian.Uint16(in[6:8]) != meterObjectType {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	id := binary.BigEndian.Uint32(in[8:12])
 	param := binary.BigEndian.Uint32(in[12:16])
 	if op == 0xa00 {
 		if len(in) != 144 {
-			out[0] = 0x50
+			m.resourceFailure(out, 0x50)
 			return nil
 		}
 		// Bounded, aligned ranges; aliases and cross-VHCA access are absent.
 		log := param >> 24
 		if id != 0 || log > meterObjectMaxLog || param&0xffffff != 0 || !allZero(in[16:32]) || in[32] != 0 || !allZero(in[36:]) {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		pd := binary.BigEndian.Uint32(in[32:36])
 		if !m.resources[resourceKey{0x800, pd}] {
-			out[0] = 5
+			m.resourceFailure(out, 5)
 			return nil
 		}
 		if m.resourceOwners[resourceKey{0x800, pd}] != uid {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		count := uint32(1) << log
@@ -79,30 +79,30 @@ func (m *Model) meterCommand(op uint16, in, out []byte) error {
 			binary.BigEndian.PutUint32(out[8:12], base)
 			return nil
 		}
-		out[0] = 0xf
+		m.resourceFailure(out, 0xf)
 		return nil
 	}
 	if len(in) != 16 {
-		out[0] = 0x50
+		m.resourceFailure(out, 0x50)
 		return nil
 	}
 	obj := m.meters[id]
 	if obj == nil || obj.base != id {
-		out[0] = 5
+		m.resourceFailure(out, 5)
 		return nil
 	}
 	if obj.owner != uid {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	switch op {
 	case 0xa02:
 		if param >= obj.count {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		if len(out) < 144 {
-			out[0] = 0x51
+			m.resourceFailure(out, 0x51)
 			return nil
 		}
 		obj = m.meters[id+param]
@@ -111,17 +111,17 @@ func (m *Model) meterCommand(op uint16, in, out []byte) error {
 		copy(out[80:144], obj.data[:])
 	case 0xa03:
 		if param != 0 {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		if m.stcReferences(0x12, id, obj.count) {
-			out[0] = 6
+			m.resourceFailure(out, 6)
 			return nil
 		}
 		for _, table := range m.tables {
 			for _, entry := range table.entries {
 				if entry.meter != nil && entry.meter.id >= id && entry.meter.id < id+obj.count {
-					out[0] = 6
+					m.resourceFailure(out, 6)
 					return nil
 				}
 			}
@@ -131,7 +131,7 @@ func (m *Model) meterCommand(op uint16, in, out []byte) error {
 		}
 	default:
 		// Meter parameters are programmed through ACCESS_ASO, not MODIFY.
-		out[0] = 2
+		m.resourceFailure(out, 2)
 	}
 	return nil
 }

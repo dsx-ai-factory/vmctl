@@ -125,7 +125,7 @@ func TestHWSC1SelectQueuedConstantAndMasks(t *testing.T) {
 			binary.BigEndian.PutUint32(mem.data[0x30000:], m.cqs[1].producer)
 			userPostGTA(t, m, mem, uar, sq, gtaWQE(sq, rtc, 8, true, ethernetFrame()))
 			check(false)
-			ownerStatus(t, m, 0xa03, hwsRequest(uid, hwsDefiner, did, 16), 16, 6)
+			assertDestroyReference(t, m, 0xa03, hwsRequest(uid, hwsDefiner, did, 16))
 		})
 	}
 }

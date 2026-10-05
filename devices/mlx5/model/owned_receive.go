@@ -12,17 +12,17 @@ import (
 // then a direct TIR with that UID. DevX UMEM RQ rings are a separate mode.
 func (m *Model) ownedReceiveCommand(op uint16, in, out []byte) error {
 	if len(out) < 16 {
-		out[0] = 0x51
+		m.resourceFailure(out, 0x51)
 		return nil
 	}
 	if !m.initialized {
-		out[0] = 4
+		m.resourceFailure(out, 4)
 		return nil
 	}
 	uid := binary.BigEndian.Uint16(in[2:4])
 	kind, action, layout := objectKind(op)
 	if uid == 0 || !m.userContexts[uid] || !allZero(in[4:8]) {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 
@@ -38,12 +38,12 @@ func (m *Model) ownedReceiveCommand(op uint16, in, out []byte) error {
 			size = 280
 		}
 		if len(in) < size || !allZero(in[8:32]) {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		if kind == 0x900 {
 			if len(in) != 272 {
-				out[0] = 3
+				m.resourceFailure(out, 3)
 				return nil
 			}
 			clean := bytes.Clone(in[32:])
@@ -58,12 +58,12 @@ func (m *Model) ownedReceiveCommand(op uint16, in, out []byte) error {
 			// with an empty selector; ordinary outer tuples use rssHash.
 			hash := get(in[32:], "tirc", "rx_hash_fn")
 			if hash != 0 && (hash != 2 || targetKind != 0x916) {
-				out[0] = 3
+				m.resourceFailure(out, 3)
 				return nil
 			}
 			if hash == 2 {
 				if !validRSSSelectors(in[32:]) {
-					out[0] = 3
+					m.resourceFailure(out, 3)
 					return nil
 				}
 				clear(section(clean, "tirc", "rx_hash_field_selector_outer"))
@@ -73,7 +73,7 @@ func (m *Model) ownedReceiveCommand(op uint16, in, out []byte) error {
 			}
 			rq := m.objects[resourceKey{targetKind, targetID}]
 			if !allZero(clean) || rq == nil || rq.owner != uid {
-				out[0] = 3
+				m.resourceFailure(out, 3)
 				return nil
 			}
 		} else {
@@ -89,7 +89,7 @@ func (m *Model) ownedReceiveCommand(op uint16, in, out []byte) error {
 			stride := get(wq, "wq", "log_wq_stride")
 			pd := get32(wq, "wq", "pd")
 			if !allZero(clean) || !allZero(wc) || stride < 4 || stride > 8 || !m.resources[resourceKey{0x800, pd}] || m.resourceOwners[resourceKey{0x800, pd}] != uid {
-				out[0] = 3
+				m.resourceFailure(out, 3)
 				return nil
 			}
 		}
@@ -99,23 +99,23 @@ func (m *Model) ownedReceiveCommand(op uint16, in, out []byte) error {
 			size = 272
 		}
 		if len(in) != size || !allZero(in[12:16]) || in[8]&15 != 0 {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		if action == 1 {
 			if kind == 0x900 {
-				out[0] = 2
+				m.resourceFailure(out, 2)
 				return nil
 			}
 			clean := bytes.Clone(in[32:])
 			state := get(clean, layout, "state")
 			set(clean, layout, "state", 0)
 			if !allZero(in[16:32]) || !allZero(clean) || state != 0 && state != 1 && state != 3 {
-				out[0] = 3
+				m.resourceFailure(out, 3)
 				return nil
 			}
 		} else if in[8] != 0 {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 	}

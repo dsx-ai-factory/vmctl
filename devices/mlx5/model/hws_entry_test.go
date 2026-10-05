@@ -78,7 +78,7 @@ func TestHWSKernelFTEAuthorizesUserspacePacketEntry(t *testing.T) {
 	destroy := steeringRequest(uid, 64)
 	destroy[16] = 4
 	binary.BigEndian.PutUint32(destroy[20:], target)
-	ownerStatus(t, m, 0x931, destroy, 16, 6)
+	assertDestroyReference(t, m, 0x931, destroy)
 	userPostGTA(t, m, mem, uar, sqn, gtaWQE(sqn, rtc, 2, true, frame))
 	forward()
 	if len(link.tx) != 1 {
@@ -173,7 +173,7 @@ func TestHWSKernelEntryReplacementReleasesTarget(t *testing.T) {
 	ownerStatus(t, m, 0x931, destroy, 16, 0)
 	binary.BigEndian.PutUint16(destroy[2:], other)
 	binary.BigEndian.PutUint32(destroy[20:], replacement)
-	ownerStatus(t, m, 0x931, destroy, 16, 6)
+	assertDestroyReference(t, m, 0x931, destroy)
 	revoke := steeringRequest(other, 64)
 	revoke[16] = 4
 	binary.BigEndian.PutUint32(revoke[20:], root)

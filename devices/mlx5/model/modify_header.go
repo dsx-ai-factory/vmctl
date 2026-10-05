@@ -38,40 +38,40 @@ func (a metadataSet) apply(match *[512]byte) {
 // Other fields/actions remain unsupported.
 func (m *Model) modifyHeaderCommand(op uint16, in, out []byte) error {
 	if len(in) < 16 {
-		out[0] = 0x50
+		m.resourceFailure(out, 0x50)
 		return nil
 	}
 	if len(out) < 16 {
-		out[0] = 0x51
+		m.resourceFailure(out, 0x51)
 		return nil
 	}
 	if !m.initialized {
-		out[0] = 4
+		m.resourceFailure(out, 4)
 		return nil
 	}
 	uid, owned := m.steeringOwner(in)
 	if !owned || !m.sfSupported || m.switchID == 0 || !allZero(in[4:8]) {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	if op == 0x941 {
 		if len(in) != 16 || !allZero(in[12:]) {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		id := binary.BigEndian.Uint32(in[8:12])
 		if m.modifyHeaders[id] == nil {
-			out[0] = 5
+			m.resourceFailure(out, 5)
 			return nil
 		}
 		if m.modifyHeaders[id].owner != uid {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		for _, table := range m.tables {
 			for _, entry := range table.entries {
 				if entry.modifyHeader == id {
-					out[0] = 6
+					m.resourceFailure(out, 6)
 					return nil
 				}
 			}
@@ -81,7 +81,7 @@ func (m *Model) modifyHeaderCommand(op uint16, in, out []byte) error {
 	}
 	count := int(in[15])
 	if !allZero(in[8:12]) || (in[12] != 4 && in[12] != 3 && in[12] != 0 && in[12] != 1) || uid != 0 && in[12] == 3 || !allZero(in[13:15]) || count == 0 || count > 8 || len(in) != 16+8*count {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	actions := make([]metadataSet, 0, count)
@@ -94,7 +94,7 @@ func (m *Model) modifyHeaderCommand(op uint16, in, out []byte) error {
 			action, valid = metadataSet{fromRegisterA: true, dst: 232}, true
 		}
 		if !valid {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		actions = append(actions, action)
@@ -106,7 +106,7 @@ func (m *Model) modifyHeaderCommand(op uint16, in, out []byte) error {
 			return nil
 		}
 	}
-	out[0] = 0xf
+	m.resourceFailure(out, 0xf)
 	return nil
 }
 

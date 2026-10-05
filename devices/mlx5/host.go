@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"github.com/nvidia-dev/vmctl/devices/mlx5/control"
@@ -58,7 +59,11 @@ func Setup(s *native.Setup) error {
 	authority := &firmware.Authority{FactoryMAC: factoryMAC}
 	var timing *eventTiming
 	if os.Getenv("VM_MLX5_PEER_TIMING") == "1" {
-		if tl := traceLogger(s); tl != nil {
+		tl, err := traceLogger(s)
+		if err != nil {
+			return err
+		}
+		if tl != nil && debugLogging(s) {
 			timing = &eventTiming{logger: tl}
 		}
 	}
@@ -333,7 +338,11 @@ func setupClientMode(s *native.Setup, withControl, direct bool) error {
 		if s.Port() == "host" {
 			gateway.PrebootRead, gateway.PrebootWrite = m.ReadPreboot, m.WritePreboot
 		}
-		if tl := traceLogger(s); tl != nil {
+		tl, err := traceLogger(s)
+		if err != nil {
+			return err
+		}
+		if tl != nil && debugLogging(s) {
 			gateway.Trace = func(b []byte) { tl.Printf("mlx5 management request=%x", b[:min(len(b), 320)]) }
 		}
 		if err := s.PCIVendorCapability(24, gateway.Read, gateway.Write); err != nil {
@@ -452,29 +461,61 @@ func setupClientMode(s *native.Setup, withControl, direct bool) error {
 	return s.Attach()
 }
 
-// traceLogger returns a logger writing to VM_MLX5_TRACE_DIR/mlx5-trace-<port>.log,
-// one file per port. QEMU daemonizes with no captured stdio, so log.Printf
-// output from a dlopen'd device plugin has nowhere to land; tracing needs its
-// own file to be observable at all.
-func traceLogger(s *native.Setup) *log.Logger {
-	dir := os.Getenv("VM_MLX5_TRACE_DIR")
-	if dir == "" {
-		return nil
-	}
-	path := filepath.Join(dir, "mlx5-trace-"+s.Port()+".log")
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600) // #nosec G304,G703 -- The operator selects the trace directory; the port comes from this device package's declared ports.
+// traceLogger is controlled by the device's log_level parameter. Files are
+// isolated by process and port, so independently booted devices do not mix logs.
+func traceLogger(s *native.Setup) (*log.Logger, error) {
+	value, _ := s.Parameter("log_level")
+	level, err := parseLogLevel(value)
 	if err != nil {
-		log.Printf("warning: cannot open mlx5 trace file %q: %q", path, err) // #nosec G706 -- Quoted formatting escapes newlines in the operator-selected path and OS error.
-		return nil
+		return nil, err
 	}
-	return log.New(f, "", log.LstdFlags|log.Lmicroseconds)
+	if level == "off" {
+		return nil, nil
+	}
+	return traceLoggerAt(filepath.Join(os.TempDir(), "mlx5-trace", strconv.Itoa(os.Getpid())), s.Port())
+}
+
+func parseLogLevel(value string) (string, error) {
+	switch value {
+	case "":
+		return "off", nil
+	case "off", "error", "debug":
+		return value, nil
+	default:
+		return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "mlx5 log level is invalid", Fields: []diagnostic.Field{{Label: "log level", Value: value}}, Hint: "set parameters.log_level to off, error, or debug"}
+	}
+}
+
+func debugLogging(s *native.Setup) bool {
+	value, _ := s.Parameter("log_level")
+	return value == "debug"
+}
+
+func traceLoggerAt(dir, port string) (*log.Logger, error) {
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "cannot create mlx5 log directory", Fields: []diagnostic.Field{{Label: "directory", Value: dir}}, Cause: err}
+	}
+	path := filepath.Join(dir, "mlx5-trace-"+port+".log")
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600) // #nosec G304,G703 -- Directory is host-controlled; port is declared by this device.
+	if err != nil {
+		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "cannot open mlx5 log file", Fields: []diagnostic.Field{{Label: "log file", Value: path}}, Cause: err}
+	}
+	return log.New(f, "", log.LstdFlags|log.Lmicroseconds), nil
 }
 
 func declareClientHardware(s *native.Setup, m *model.Model, deviceID uint16, timingOut **eventTiming, checks ...func() error) error {
-	tl := traceLogger(s)
+	tl, err := traceLogger(s)
+	if err != nil {
+		return err
+	}
+	debug := debugLogging(s)
 	if tl != nil {
-
+		m.ResourceTrace = tl.Printf
+		m.ResourceTraceAll = debug
 		m.Trace = func(op, mod uint16, input []byte, outSize int, status byte) {
+			if !debug && status == 0 {
+				return
+			}
 			tl.Printf("mlx5 command opcode=%#x modifier=%#x input=%d output=%d status=%#x", op, mod, len(input), outSize, status)
 			if status != 0 || op == 0x805 || op == 0x750 {
 				tl.Printf("mlx5 request prefix=%x", input[:min(len(input), 384)])
@@ -485,7 +526,7 @@ func declareClientHardware(s *native.Setup, m *model.Model, deviceID uint16, tim
 		return err
 	}
 	write := func(offset, value uint64, size uint32) {
-		if tl != nil {
+		if tl != nil && debug {
 			started := time.Now()
 			defer func() {
 				if elapsed := time.Since(started); elapsed >= 10*time.Millisecond {
@@ -503,7 +544,7 @@ func declareClientHardware(s *native.Setup, m *model.Model, deviceID uint16, tim
 		return err
 	}
 	var timing *eventTiming
-	if tl != nil {
+	if tl != nil && debug {
 		timing = &eventTiming{logger: tl}
 		if timingOut != nil {
 			*timingOut = timing

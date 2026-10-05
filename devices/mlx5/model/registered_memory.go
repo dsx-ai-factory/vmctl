@@ -18,27 +18,27 @@ type registeredKey struct {
 // sets mkey_umem_valid. Only bounded MTT mappings are accepted, never PA/KLM.
 func (m *Model) registeredKeyCommand(op uint16, in, out []byte) error {
 	if len(out) < 16 {
-		out[0] = 0x51
+		m.resourceFailure(out, 0x51)
 		return nil
 	}
 	if !m.initialized {
-		out[0] = 4
+		m.resourceFailure(out, 4)
 		return nil
 	}
 	uid := binary.BigEndian.Uint16(in[2:4])
 	if uid == 0 || !m.userContexts[uid] || !allZero(in[4:8]) {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	if op != 0x200 {
 		if len(in) != 16 || in[8] != 0 || !allZero(in[12:]) {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		id := binary.BigEndian.Uint32(in[8:12])
 		key := m.registeredKeys[id]
 		if key == nil || key.owner != uid {
-			out[0] = 5
+			m.resourceFailure(out, 5)
 			return nil
 		}
 		if op == 0x202 {
@@ -47,14 +47,14 @@ func (m *Model) registeredKeyCommand(op uint16, in, out []byte) error {
 			return nil
 		}
 		if len(out) < 272 {
-			out[0] = 0x51
+			m.resourceFailure(out, 0x51)
 			return nil
 		}
 		copy(out[16:80], m.mkeys[id])
 		return nil
 	}
 	if len(in) != 272 || !allZero(in[8:12]) || in[12] != 0xc0 || !allZero(in[13:16]) || !allZero(in[80:96]) || !allZero(in[112:]) {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	ctx := in[16:80]
@@ -66,20 +66,20 @@ func (m *Model) registeredKeyCommand(op uint16, in, out []byte) error {
 	mid := binary.BigEndian.Uint32(in[100:104])
 	memory := m.userMemory[mid]
 	if !allZero(clean) || get(ctx, "mkc", "access_mode_1_0") != 1 || get(ctx, "mkc", "qpn") != 0xffffff || !m.resources[resourceKey{0x800, pd}] || m.resourceOwners[resourceKey{0x800, pd}] != uid || memory == nil || memory.owner != uid || get(ctx, "mkc", "log_page_size") != uint64(memory.pageShift) {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	start, length := get(ctx, "mkc", "start_addr"), get(ctx, "mkc", "len")
 	offset := binary.BigEndian.Uint64(in[104:112])
 	mapped, ok := umemExtent(memory, offset, length)
 	if !ok || length == 0 || start > ^uint64(0)-length || start&((1<<memory.pageShift)-1) != mapped&((1<<memory.pageShift)-1) {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	pages := ((mapped & ((1 << memory.pageShift) - 1)) + length + (1 << memory.pageShift) - 1) >> memory.pageShift
 	words := (pages + 1) / 2
 	if uint64(binary.BigEndian.Uint32(in[96:100])) != words || get(ctx, "mkc", "translations_octword_size") != words {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	for id := uint32(1); id <= 64; id++ {
@@ -90,7 +90,7 @@ func (m *Model) registeredKeyCommand(op uint16, in, out []byte) error {
 			return nil
 		}
 	}
-	out[0] = 0xf
+	m.resourceFailure(out, 0xf)
 	return nil
 }
 

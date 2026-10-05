@@ -55,16 +55,16 @@ func (m *Model) Close() {
 
 func (m *Model) setVFEnabled(function uint16, enabled bool, out []byte) {
 	if m.parent != nil || function > m.vfLimit || function == 0 {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return
 	}
 	index := function - 1
 	if !m.initialized || m.vfEnabled[index] == enabled {
-		out[0] = 4
+		m.resourceFailure(out, 4)
 		return
 	}
 	if !enabled && m.vfs[index] != nil {
-		out[0] = 6
+		m.resourceFailure(out, 6)
 		return
 	}
 	m.vfEnabled[index] = enabled

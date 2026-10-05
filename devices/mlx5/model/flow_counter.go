@@ -23,27 +23,27 @@ func (m *Model) flowCounterCommand(op uint16, in, out []byte) error {
 		size = 32
 	}
 	if len(in) != size {
-		out[0] = 0x50
+		m.resourceFailure(out, 0x50)
 		return nil
 	}
 	if len(out) < 16 {
-		out[0] = 0x51
+		m.resourceFailure(out, 0x51)
 		return nil
 	}
 	if !m.initialized {
-		out[0] = 4
+		m.resourceFailure(out, 4)
 		return nil
 	}
 	uid, owned := m.steeringOwner(in)
 	if !owned || !allZero(in[4:8]) {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	if op == 0x939 {
 		pd := binary.BigEndian.Uint32(in[8:12])
 		log := in[14]
 		if pd > 0xffffff || !allZero(in[12:14]) || log > flowCounterMaxLog || in[15] > 1 || log != 0 && in[15] != 0 || pd != 0 && (!m.resources[resourceKey{0x800, pd}] || m.resourceOwners[resourceKey{0x800, pd}] != uid) {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		count := uint32(1) << log
@@ -66,7 +66,7 @@ func (m *Model) flowCounterCommand(op uint16, in, out []byte) error {
 			}
 		}
 		if occupied+int(span) > flowCounterLimit {
-			out[0] = 0xf
+			m.resourceFailure(out, 0xf)
 			return nil
 		}
 		// Reserve ID zero, which represents no counter in flow entries.
@@ -96,7 +96,7 @@ func (m *Model) flowCounterCommand(op uint16, in, out []byte) error {
 			binary.BigEndian.PutUint32(out[8:12], base)
 			return nil
 		}
-		out[0] = 0xf
+		m.resourceFailure(out, 0xf)
 		return nil
 	}
 	id := binary.BigEndian.Uint32(in[8:12])
@@ -106,25 +106,25 @@ func (m *Model) flowCounterCommand(op uint16, in, out []byte) error {
 	counter := m.flowCounters[id]
 	if op == 0x93a {
 		if counter == nil || counter.base != id {
-			out[0] = 5
+			m.resourceFailure(out, 5)
 			return nil
 		}
 		if counter.owner != uid {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		if !allZero(in[12:]) {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		if m.stcReferences(0x14, id, counter.count) {
-			out[0] = 6
+			m.resourceFailure(out, 6)
 			return nil
 		}
 		for _, table := range m.tables {
 			for _, entry := range table.entries {
 				if entry.counter >= id && entry.counter < id+counter.count {
-					out[0] = 6
+					m.resourceFailure(out, 6)
 					return nil
 				}
 			}
@@ -136,28 +136,28 @@ func (m *Model) flowCounterCommand(op uint16, in, out []byte) error {
 	}
 	count := uint32(binary.BigEndian.Uint16(in[26:28]))
 	if !allZero(in[8:24]) || in[24]&0x7f != 0 || in[25] != 0 || count > flowCounterBulk {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	if count == 0 {
 		if counter == nil {
-			out[0] = 5
+			m.resourceFailure(out, 5)
 			return nil
 		}
 		count = 1
 	} else if id%4 != 0 || id >= flowCounterIDLimit || count > flowCounterIDLimit-id {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	if len(out) < 16+int(count)*16 {
-		out[0] = 0x51
+		m.resourceFailure(out, 0x51)
 		return nil
 	}
 	// Validate the whole range before returning or clearing any counters. A
 	// sparse bulk read may include unallocated IDs, never a foreign owner.
 	for n := uint32(0); n < count; n++ {
 		if counter := m.flowCounters[id+n]; counter != nil && counter.owner != uid {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 	}

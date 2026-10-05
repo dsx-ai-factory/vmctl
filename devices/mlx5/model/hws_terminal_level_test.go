@@ -50,7 +50,7 @@ func TestHWSFDBTerminalLevelCapturedForwardAndLifetime(t *testing.T) {
 	remove := steeringRequest(uid, 64)
 	remove[16] = 4
 	binary.BigEndian.PutUint32(remove[20:], terminal)
-	ownerStatus(t, m, 0x931, remove, 16, 6)
+	assertDestroyReference(t, m, 0x931, remove)
 	other := steeringUID(t, m)
 	foreign := mustCommand(t, m, 0x930, terminalFDBRequest(t, other))
 	ownerStatus(t, m, 0xa01, stcModify(uid, sid, 7, 0x82, 3, foreign), 16, 3)

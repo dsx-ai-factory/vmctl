@@ -181,7 +181,7 @@ func TestHWSNICTransmitDropOwnershipAndRootRevocation(t *testing.T) {
 	d := steeringRequest(uid, 64)
 	d[16] = 1
 	binary.BigEndian.PutUint32(d[20:], target)
-	ownerStatus(t, m, 0x931, d, 16, 6)
+	assertDestroyReference(t, m, 0x931, d)
 	revoke := make([]byte, 64)
 	revoke[7], revoke[16] = 1, 1
 	mustCommand(t, m, 0x92f, revoke)

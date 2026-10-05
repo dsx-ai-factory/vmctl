@@ -211,8 +211,8 @@ func TestHWSMetadataCopyPatternQueued(t *testing.T) {
 	bad := bytes.Clone(st)
 	binary.BigEndian.PutUint16(bad[2:], other)
 	ownerStatus(t, m, 0xa01, bad, 16, 3)
-	ownerStatus(t, m, 0xa03, hwsRequest(uid, hwsPattern, pat, 16), 16, 6)
-	ownerStatus(t, m, 0xa03, hwsRequest(uid, hwsARG, arg, 16), 16, 6)
+	assertDestroyReference(t, m, 0xa03, hwsRequest(uid, hwsPattern, pat, 16))
+	assertDestroyReference(t, m, 0xa03, hwsRequest(uid, hwsARG, arg, 16))
 	if !m.validPatternBinding(uid, pat, arg, 1, &pd) || m.validPatternBinding(uid, pat, arg, 2, &pd) || m.validPatternBinding(uid, pat, arg, ^uint32(0), &pd) || m.validPatternBinding(other, pat, arg, 0, &pd) {
 		t.Fatal("COPY ARG binding extent/owner")
 	}

@@ -134,7 +134,7 @@ func TestHWSMirrorHighIDsQueueAndReferences(t *testing.T) {
 	rtc := mustCommand(t, m, 0xa00, rtcIn)
 	mustCommand(t, m, 0x93c, rtcBind(uid, target, 0, rtc))
 	for kind, id := range ids {
-		ownerStatus(t, m, 0xa03, hwsRequest(uid, kind, id, 16), 16, 6)
+		assertDestroyReference(t, m, 0xa03, hwsRequest(uid, kind, id, 16))
 	}
 	w := gtaWQE(sqn, rtc, 0, false, ethernetFrame())
 	for i := 0; i < 5; i++ {

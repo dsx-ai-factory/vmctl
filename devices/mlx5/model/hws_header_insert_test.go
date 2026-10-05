@@ -177,7 +177,7 @@ func TestHWSHeaderInsertQueuedARG(t *testing.T) {
 		sid := binary.BigEndian.Uint32(m.hwsLeaves[resourceKey{hwsRTC, rtc}].context[32:])
 		st := insertSTC67(uid, sid, 5, arg+1)
 		mustCommand(t, m, 0xa01, st)
-		ownerStatus(t, m, 0xa03, hwsRequest(uid, hwsARG, arg, 16), 16, 6)
+		assertDestroyReference(t, m, 0xa03, hwsRequest(uid, hwsARG, arg, 16))
 		other := steeringUID(t, m)
 		bad := bytes.Clone(st)
 		binary.BigEndian.PutUint16(bad[2:], other)

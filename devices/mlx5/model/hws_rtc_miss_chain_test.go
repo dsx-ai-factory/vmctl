@@ -31,7 +31,7 @@ func TestHWSRTCMissCapturedEnabledEndTable(t *testing.T) {
 	del := steeringRequest(uid, 64)
 	del[16] = 4
 	binary.BigEndian.PutUint32(del[20:], end)
-	ownerStatus(t, m, 0x931, del, 16, 6)
+	assertDestroyReference(t, m, 0x931, del)
 	for _, foreign := range []uint32{graphTable(t, m, steeringUID(t, m), 254, true), 0xffffff} {
 		bad := bytes.Clone(in)
 		binary.BigEndian.PutUint32(bad[60:], foreign)

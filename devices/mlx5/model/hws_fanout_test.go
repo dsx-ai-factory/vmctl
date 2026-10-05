@@ -54,7 +54,7 @@ func TestHWSFanoutCapturedRTCAndLifetime(t *testing.T) {
 			t.Fatal("changed replica")
 		}
 	}
-	ownerStatus(t, m, 0x931, fanoutTableIn(uid, targets[15]), 16, 6)
+	assertDestroyReference(t, m, 0x931, fanoutTableIn(uid, targets[15]))
 	before := m.tables[source].entries[0]
 	for _, bad := range []string{"duplicate", "foreign", "missing", "seventeen", "reserved", "mask", "self", "vport", "no_ignore"} {
 		change := bytes.Clone(in)

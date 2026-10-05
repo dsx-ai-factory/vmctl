@@ -483,3 +483,41 @@ restarts every attached VM and persists the new MAC before clients become ready.
 Removing the parameter also restarts attachments but retains the last persisted
 MAC. Omitting it on a new device generates an identity as before; existing
 unconfigured devices keep their saved identities.
+
+### Resource lifecycle design
+
+The accepted cleanup design is [explicit retirement, reference release, and
+reclamation](../../docs/design.md#device-resource-retirement-and-reclamation).
+A destroy request retires its resource and decrements its outgoing targets'
+reference counts. Only retired resources with zero remaining incoming references
+are reclaimed; live targets are never recursively deleted. IDs remain reserved
+until reclamation. The model applies this lifecycle to userspace HWS objects,
+RTC flow tables, hairpin queues, and UARs. Other resource families retain their
+existing dependency checks. Regression tests cover the captured DOCA cleanup
+cycle, shared targets, destruction order, ID reuse, and stopping execution through
+retired resources. Live crash recovery must also verify release of the old user
+context and replacement DOCA offloads, without a DPU reboot or larger limits.
+
+### Resource diagnostics
+
+Set `parameters.log_level` on an mlx5 device to `off` (the default), `error`,
+or `debug`. This is a device parameter, shared by its attachments; changing it
+uses the normal device update workflow and restarts attached machines.
+
+```yaml
+devices:
+  mlx5nic-3:
+    build: ../../devices/mlx5/cmd/mlx5-direct
+    parameters:
+      mac: "02:00:00:03:00:02"
+      log_level: debug
+```
+
+`error` records rejected commands and their rejection sites. Busy and exhausted
+responses also dump resource ownership and dependency descriptors. `debug` adds
+successful command request/response headers, management commands, and timing.
+Logs are written on the hypervisor host under its temporary directory, normally
+`/tmp/mlx5-trace/<process-id>/mlx5-trace-<port>.log`, with owner-only permissions.
+The directory is created automatically. Invalid levels or an unusable log path
+fail device setup rather than silently disabling requested diagnostics.
+`VM_MLX5_TRACE_DIR` is no longer used; configure the device parameter instead.

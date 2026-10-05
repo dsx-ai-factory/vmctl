@@ -43,8 +43,8 @@ func TestHWSPatternQueuedPacketAndLifecycle(t *testing.T) {
 	st := stcModify(uid, sid, 5, 0x0e, 6, pat)
 	binary.BigEndian.PutUint32(st[52:], arg)
 	mustCommand(t, m, 0xa01, st)
-	ownerStatus(t, m, 0xa03, hwsRequest(uid, hwsPattern, pat, 16), 16, 6)
-	ownerStatus(t, m, 0xa03, hwsRequest(uid, hwsARG, arg, 16), 16, 6)
+	assertDestroyReference(t, m, 0xa03, hwsRequest(uid, hwsPattern, pat, 16))
+	assertDestroyReference(t, m, 0xa03, hwsRequest(uid, hwsARG, arg, 16))
 	frame := patternUDP(t)
 	original := bytes.Clone(frame)
 	// Use nonzero DW7 to prove 64-byte indexing. Slots 0/1 contain poison.

@@ -32,7 +32,7 @@ func TestHWSUnboundPopulatedRTCDestroy(t *testing.T) {
 			neighbor := &hwsEntry{slot: ste.count - 1}
 			ste.slots[neighbor.slot] = neighbor
 			destroy := hwsRequest(0, hwsRTC, rtc, 16)
-			ownerStatus(t, m, 0xa03, destroy, 16, 6)
+			assertDestroyReference(t, m, 0xa03, destroy)
 			if m.hwsLeaves[resourceKey{hwsRTC, rtc}] != leaf {
 				t.Fatal("bound rejection changed RTC")
 			}

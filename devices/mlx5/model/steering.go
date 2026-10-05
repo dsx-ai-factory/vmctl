@@ -68,15 +68,15 @@ var flowCommands = map[uint16]int{0x92f: 64, 0x930: 64, 0x931: 64, 0x933: 1024, 
 
 func (m *Model) flowCommand(op uint16, in, out []byte) error {
 	if len(in) < flowCommands[op] {
-		out[0] = 0x50
+		m.resourceFailure(out, 0x50)
 		return nil
 	}
 	if len(out) < 16 {
-		out[0] = 0x51
+		m.resourceFailure(out, 0x51)
 		return nil
 	}
 	if !m.initialized {
-		out[0] = 4
+		m.resourceFailure(out, 4)
 		return nil
 	}
 	if m.rtcTableCommand(op, in, out) {
@@ -89,27 +89,27 @@ func (m *Model) flowCommand(op uint16, in, out []byte) error {
 	vport, valid := m.flowVport(in)
 	if !owned || !valid || uid != 0 && (in[16] == 3 || op == 0x92f || in[16] == 4 && m.switchID == 0) ||
 		(in[16] == 3 || uid != 0) && !(validFirmwareFlowCommand(op, in) || m.sharedAnchorOwner(uid) && validSharedFlowCommand(op, in)) {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	mod := binary.BigEndian.Uint16(in[6:8])
 	if mod != 0 && !(op == 0x936 && mod == 1) && !(op == 0x92f && mod == 1) {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	id := binary.BigEndian.Uint32(in[20:24]) & 0xffffff
 	ft := m.tables[id]
 	sharedAdmin := uid == 0 && ft != nil && m.sharedAnchorOwner(ft.owner) && op != 0x92f && op != 0x930
 	if sharedAdmin && !validSharedFlowCommand(op, in) {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	if ft != nil && (ft.owner != uid && !sharedAdmin || ft.kind != in[16] || ft.vport != vport) {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	if op != 0x930 && ft == nil && !(op == 0x92f && mod == 1) {
-		out[0] = 5
+		m.resourceFailure(out, 5)
 		return nil
 	}
 	switch op {
@@ -125,25 +125,25 @@ func (m *Model) flowCommand(op uint16, in, out []byte) error {
 			maxLevel = 256
 		}
 		if get(ctx, "flow_table_context", "log_size") > 16 || get(ctx, "flow_table_context", "level") >= maxLevel || ctx[0]&0xf0 != 0 {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		next := get32(ctx, "flow_table_context", "table_miss_id")
 		if get(ctx, "flow_table_context", "table_miss_action") == 1 && (m.tables[next] == nil || m.tables[next].rtc || m.tables[next].owner != uid || m.tables[next].kind != in[16] || m.tables[next].vport != vport || (in[16] == 3 || uid != 0) && get(m.tables[next].context, "flow_table_context", "level") <= get(ctx, "flow_table_context", "level")) {
-			out[0] = 5
+			m.resourceFailure(out, 5)
 			return nil
 		}
 		if id := m.freeFlowTableID(in[16]); id != 0 {
 			candidate := &flowTable{owner: uid, kind: in[16], vport: vport, context: bytes.Clone(ctx), groups: make(map[uint32]*flowGroup), entries: make(map[uint32]*flowEntry)}
 			if !m.validRTCMissGraph(id, candidate) {
-				out[0] = 3
+				m.resourceFailure(out, 3)
 				return nil
 			}
 			m.tables[id] = candidate
 			binary.BigEndian.PutUint32(out[8:12], id)
 			return nil
 		}
-		out[0] = 0xf
+		m.resourceFailure(out, 0xf)
 	case 0x92f:
 		if in[16] == 3 {
 			if mod == 1 {
@@ -171,22 +171,26 @@ func (m *Model) flowCommand(op uint16, in, out []byte) error {
 			}
 		}
 	case 0x931:
+		if uid != 0 && uid != sharedSteeringUID && ft.rtc {
+			m.retireTable(id, ft)
+			return nil
+		}
 		if m.stcReferences(0x82, id, 1) || m.stcReferences(0x87, id, 1) || m.rtcReferences(0x930, id) {
-			out[0] = 6
+			m.resourceFailure(out, 6)
 			return nil
 		}
 		if len(ft.groups) != 0 || len(ft.entries) != 0 {
-			out[0] = 6
+			m.resourceFailure(out, 6)
 			return nil
 		}
 		for _, other := range m.tables {
 			if get(other.context, "flow_table_context", "table_miss_action") == 1 && get(other.context, "flow_table_context", "table_miss_id") == uint64(id) {
-				out[0] = 6
+				m.resourceFailure(out, 6)
 				return nil
 			}
 			for _, entry := range other.entries {
 				if entry.kind == 1 && entry.destination == id || slices.Contains(entry.branches, id) {
-					out[0] = 6
+					m.resourceFailure(out, 6)
 					return nil
 				}
 			}
@@ -209,7 +213,7 @@ func (m *Model) flowCommand(op uint16, in, out []byte) error {
 		ctx := in[24:64]
 		next := get32(ctx, "flow_table_context", "table_miss_id")
 		if get(ctx, "flow_table_context", "table_miss_action") == 1 && (m.tables[next] == nil || m.tables[next].rtc || m.tables[next].owner != uid || m.tables[next].kind != ft.kind || m.tables[next].vport != ft.vport || get(m.tables[next].context, "flow_table_context", "level") <= get(ft.context, "flow_table_context", "level")) {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		candidate := *ft
@@ -217,7 +221,7 @@ func (m *Model) flowCommand(op uint16, in, out []byte) error {
 		set(candidate.context, "flow_table_context", "table_miss_action", get(ctx, "flow_table_context", "table_miss_action"))
 		set(candidate.context, "flow_table_context", "table_miss_id", uint64(next))
 		if !m.validRTCMissGraph(id, &candidate) {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		ft.context = candidate.context
@@ -227,7 +231,7 @@ func (m *Model) flowCommand(op uint16, in, out []byte) error {
 		mask := section(in, "create_flow_group_in", "match_criteria")
 		enabled := get(in, "create_flow_group_in", "match_criteria_enable")
 		if start > end || uint64(end) >= uint64(1)<<get(ft.context, "flow_table_context", "log_size") || (enabled > 1 && (!m.sfSupported || enabled&^11 != 0)) || !m.validFlowMask(mask) {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		if enabled == 0 {
@@ -235,7 +239,7 @@ func (m *Model) flowCommand(op uint16, in, out []byte) error {
 		}
 		for _, group := range ft.groups {
 			if start <= group.end && end >= group.start {
-				out[0] = 3
+				m.resourceFailure(out, 3)
 				return nil
 			}
 		}
@@ -247,16 +251,16 @@ func (m *Model) flowCommand(op uint16, in, out []byte) error {
 				return nil
 			}
 		}
-		out[0] = 0xf
+		m.resourceFailure(out, 0xf)
 	case 0x934:
 		group := binary.BigEndian.Uint32(in[24:28])
 		if ft.groups[group] == nil {
-			out[0] = 5
+			m.resourceFailure(out, 5)
 			return nil
 		}
 		for _, entry := range ft.entries {
 			if entry.group == group {
-				out[0] = 6
+				m.resourceFailure(out, 6)
 				return nil
 			}
 		}
@@ -264,7 +268,7 @@ func (m *Model) flowCommand(op uint16, in, out []byte) error {
 	case 0x938:
 		index := binary.BigEndian.Uint32(in[32:36])
 		if ft.entries[index] == nil {
-			out[0] = 5
+			m.resourceFailure(out, 5)
 			return nil
 		}
 		delete(ft.entries, index)
@@ -279,55 +283,55 @@ func (m *Model) flowCommand(op uint16, in, out []byte) error {
 		counters := get(ctx, "flow_context", "flow_counter_list_size")
 		baseAction := action &^ (uint64(8) | 0x4000 | 0x40)
 		if group == nil || index < group.start || index > group.end || count > 16 || count > 1 && ft.kind != 4 || get(ctx, "flow_context", "extended_destination") != 0 || counters > 1 || baseAction != 2 && baseAction != 4 && !((ft.kind == 3 || ft.kind == 1) && baseAction == 1) || uint64(len(in)) != 832+(count+counters)*8 || (action&8 != 0) != (counters == 1) || (baseAction != 4 && count != 0) {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		if mod == 0 && ft.entries[index] != nil || mod == 1 && ft.entries[index] == nil {
-			out[0] = 4
+			m.resourceFailure(out, 4)
 			return nil
 		}
 		if ft.entries[index] == nil && len(ft.entries) >= 4096 {
-			out[0] = 0xf
+			m.resourceFailure(out, 0xf)
 			return nil
 		}
 		entry := &flowEntry{group: groupID, value: bytes.Clone(section(ctx, "flow_context", "match_value")), action: action, flowTag: get32(ctx, "flow_context", "flow_tag")}
 		modifyID := get32(ctx, "flow_context", "modify_header_id")
 		if action&0x40 != 0 {
 			if m.modifyHeaders[modifyID] == nil || m.modifyHeaders[modifyID].owner != uid || m.modifyHeaders[modifyID].kind != ft.kind || action&0x4000 != 0 {
-				out[0] = 3
+				m.resourceFailure(out, 3)
 				return nil
 			}
 			entry.modifyHeader = modifyID
 		} else if modifyID != 0 {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		if action&0x4000 != 0 {
 			var valid bool
 			entry.meter, valid = m.parseMeterAction(ctx)
 			if !valid || ft.kind != 4 || uid != 0 {
-				out[0] = 3
+				m.resourceFailure(out, 3)
 				return nil
 			}
 		} else if !allZero(ctx[576:608]) {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		if counters == 1 {
 			if ft.kind != 4 && ft.kind != 1 {
-				out[0] = 3
+				m.resourceFailure(out, 3)
 				return nil
 			}
 			position := 768 + int(count)*8
 			entry.counter = binary.BigEndian.Uint32(ctx[position : position+4])
 			if m.flowCounters[entry.counter] == nil || m.flowCounters[entry.counter].owner != uid || !allZero(ctx[position+4:position+8]) {
-				out[0] = 3
+				m.resourceFailure(out, 3)
 				return nil
 			}
 		}
 		if baseAction == 4 {
 			if count == 0 {
-				out[0] = 3
+				m.resourceFailure(out, 3)
 				return nil
 			}
 			if count > 1 {
@@ -336,7 +340,7 @@ func (m *Model) flowCommand(op uint16, in, out []byte) error {
 				// ignore_flow_level. This does not extend kernel RTC authority.
 				// Duplicate destinations remain unsupported in this bounded slice.
 				if get(in, "set_fte_in", "ignore_flow_level") != 1 {
-					out[0] = 3
+					m.resourceFailure(out, 3)
 					return nil
 				}
 				for i := uint64(0); i < count; i++ {
@@ -344,7 +348,7 @@ func (m *Model) flowCommand(op uint16, in, out []byte) error {
 					id := binary.BigEndian.Uint32(dest[:4]) & 0xffffff
 					next := m.tables[id]
 					if dest[0] != 1 || !allZero(dest[4:]) || next == nil || next.owner != uid || next.kind != ft.kind || next.vport != ft.vport || id == binary.BigEndian.Uint32(in[20:24]) || slices.Contains(entry.branches, id) {
-						out[0] = 3
+						m.resourceFailure(out, 3)
 						return nil
 					}
 					entry.branches = append(entry.branches, id)
@@ -352,7 +356,7 @@ func (m *Model) flowCommand(op uint16, in, out []byte) error {
 			} else {
 				dest := ctx[768:776]
 				if dest[4]&0x7f != 0 || dest[5] != 0 || dest[4]&0x80 != 0 && get(dest, "dest_format_struct", "destination_eswitch_owner_vhca_id") != get(m.caps[:], "cmd_hca_cap", "vhca_id") {
-					out[0] = 3
+					m.resourceFailure(out, 3)
 					return nil
 				}
 				entry.kind = dest[0]
@@ -360,34 +364,34 @@ func (m *Model) flowCommand(op uint16, in, out []byte) error {
 				switch entry.kind {
 				case 0:
 					if entry.destination > 65535 {
-						out[0] = 3
+						m.resourceFailure(out, 3)
 						return nil
 					}
 					if ft.kind != 4 || !m.switchVportExists(uint16(entry.destination)) {
-						out[0] = 3
+						m.resourceFailure(out, 3)
 						return nil
 					}
 				case 1:
 					next := m.tables[entry.destination]
 					if next == nil || (next.rtc || next.owner != uid) && !m.kernelRTCEntry(ft, next, in, dest) && !m.sharedAnchorContinuation(ft, next, in, dest) || next.kind != ft.kind || next.vport != ft.vport || (get(in, "set_fte_in", "ignore_flow_level") == 0 || ft.kind != 4 && !m.sharedAnchorOwner(ft.owner)) && get(next.context, "flow_table_context", "level") <= get(ft.context, "flow_table_context", "level") {
-						out[0] = 3
+						m.resourceFailure(out, 3)
 						return nil
 					}
 				case 2:
 					if ft.kind != 0 {
-						out[0] = 3
+						m.resourceFailure(out, 3)
 						return nil
 					}
 					if m.objects[resourceKey{0x900, entry.destination}] == nil {
-						out[0] = 5
+						m.resourceFailure(out, 5)
 						return nil
 					}
 					if m.objects[resourceKey{0x900, entry.destination}].owner != uid && !m.kernelTIREntry(ft, entry, in, dest) {
-						out[0] = 3
+						m.resourceFailure(out, 3)
 						return nil
 					}
 				default:
-					out[0] = 3
+					m.resourceFailure(out, 3)
 					return nil
 				}
 			}
@@ -399,7 +403,7 @@ func (m *Model) flowCommand(op uint16, in, out []byte) error {
 				mask&1 == 0 && (entry.action != old.action || entry.modifyHeader != old.modifyHeader) ||
 				mask&2 == 0 && entry.flowTag != old.flowTag ||
 				mask&4 == 0 && (entry.kind != old.kind || entry.destination != old.destination || !slices.Equal(entry.branches, old.branches)) {
-				out[0] = 3
+				m.resourceFailure(out, 3)
 				return nil
 			}
 		}

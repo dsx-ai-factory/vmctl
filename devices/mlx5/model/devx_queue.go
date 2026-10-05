@@ -14,16 +14,16 @@ import (
 // NOP and the supported GTA STE subset execute; other opcodes complete as errors.
 func (m *Model) devxQueueCommand(op uint16, in, out []byte) error {
 	if len(out) < 16 {
-		out[0] = 0x51
+		m.resourceFailure(out, 0x51)
 		return nil
 	}
 	if !m.initialized {
-		out[0] = 4
+		m.resourceFailure(out, 4)
 		return nil
 	}
 	uid, owned := m.steeringOwner(in)
 	if !owned || uid == 0 || !allZero(in[4:8]) {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	if op >= 0x400 && op <= 0x402 {
@@ -32,7 +32,7 @@ func (m *Model) devxQueueCommand(op uint16, in, out []byte) error {
 				return m.nicCommand(op, in, out)
 			}
 			if len(in) < 280 || !allZero(in[8:16]) || !allZero(in[80:272]) {
-				out[0] = 3
+				m.resourceFailure(out, 3)
 				return nil
 			}
 			ctx := bytes.Clone(in[16:80])
@@ -41,11 +41,11 @@ func (m *Model) devxQueueCommand(op uint16, in, out []byte) error {
 			}
 			uar := get32(in[16:80], "cqc", "uar_page")
 			if !allZero(ctx) || !m.resources[resourceKey{0x802, uar}] || m.resourceOwners[resourceKey{0x802, uar}] != uid {
-				out[0] = 3
+				m.resourceFailure(out, 3)
 				return nil
 			}
 		} else if len(in) != 16 || in[8] != 0 || !allZero(in[12:]) {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		return m.nicCommand(op, in, out)
@@ -60,7 +60,7 @@ func (m *Model) devxQueueCommand(op uint16, in, out []byte) error {
 		}
 	}
 	if len(in) < 16 || !m.sfSupported || m.switchID == 0 {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	if op != 0x904 {
@@ -69,29 +69,29 @@ func (m *Model) devxQueueCommand(op uint16, in, out []byte) error {
 			size = 272
 		}
 		if len(in) != size || in[8]&15 != 0 || !allZero(in[12:16]) {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		if op == 0x905 {
 			ctx := bytes.Clone(in[32:])
 			state := get(ctx, "sqc", "state")
 			if state != 0 && state != 1 && state != 3 {
-				out[0] = 3
+				m.resourceFailure(out, 3)
 				return nil
 			}
 			set(ctx, "sqc", "state", 0)
 			if !allZero(in[16:32]) || !allZero(ctx) {
-				out[0] = 3
+				m.resourceFailure(out, 3)
 				return nil
 			}
 		} else if in[8] != 0 {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		return m.nicCommand(op, in, out)
 	}
 	if len(in) != 272 || !allZero(in[8:32]) {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	ctx := in[32:]
@@ -102,7 +102,7 @@ func (m *Model) devxQueueCommand(op uint16, in, out []byte) error {
 	set(clean, "sqc", "cqn", 0)
 	// Require non_wire and flush_in_error_en; no TIS, wire sends or timestamps.
 	if ctx[0] != 0x10 || ctx[1] != 1 || !allZero(clean) {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	clean = bytes.Clone(wq)
@@ -112,20 +112,20 @@ func (m *Model) devxQueueCommand(op uint16, in, out []byte) error {
 	clear(clean[36:37])
 	clear(clean[40:56])
 	if !allZero(clean) || wq[36] != 0xc0 || get(wq, "wq", "wq_type") != 1 || get(wq, "wq", "log_wq_stride") != 6 {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	pd, uar, cqn := get32(wq, "wq", "pd"), get32(wq, "wq", "uar_page"), get32(ctx, "sqc", "cqn")
 	cq := m.cqs[cqn]
 	if !m.resources[resourceKey{0x800, pd}] || m.resourceOwners[resourceKey{0x800, pd}] != uid || !m.resources[resourceKey{0x802, uar}] || m.resourceOwners[resourceKey{0x802, uar}] != uid || cq == nil || cq.owner != uid {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	ringID, dbID := binary.BigEndian.Uint32(wq[44:48]), binary.BigEndian.Uint32(wq[40:44])
 	ringMem, dbMem := m.userMemory[ringID], m.userMemory[dbID]
 	logSize := uint(get(wq, "wq", "log_wq_sz"))
 	if ringMem == nil || dbMem == nil || ringMem.owner != uid || dbMem.owner != uid || logSize > 15 {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	offset := binary.BigEndian.Uint64(wq[48:56])
@@ -134,7 +134,7 @@ func (m *Model) devxQueueCommand(op uint16, in, out []byte) error {
 	// offsets may be any aligned eight-byte extent within one pinned page.
 	start, ok := umemExtent(ringMem, offset, size)
 	if !ok || start&((uint64(1)<<ringMem.pageShift)-1) != 0 {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	ring := dmaRing{pageShift: ringMem.pageShift, logSize: logSize, logStride: 6}
@@ -142,19 +142,19 @@ func (m *Model) devxQueueCommand(op uint16, in, out []byte) error {
 	for n := uint64(0); n < count; n++ {
 		page := ringMem.pages[(start>>ring.pageShift)+n]
 		if page&1 == 0 {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		ring.pages = append(ring.pages, page&^3)
 	}
 	dbStart, ok := umemExtent(dbMem, get(wq, "wq", "dbr_addr"), 8)
 	if !ok || dbStart&7 != 0 || (dbStart&((uint64(1)<<dbMem.pageShift)-1))+8 > uint64(1)<<dbMem.pageShift {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	dbPage := dbMem.pages[dbStart>>dbMem.pageShift]
 	if dbPage&1 == 0 {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	doorbell := (dbPage &^ 3) + (dbStart & ((uint64(1) << dbMem.pageShift) - 1))
@@ -166,7 +166,7 @@ func (m *Model) devxQueueCommand(op uint16, in, out []byte) error {
 			return nil
 		}
 	}
-	out[0] = 0xf
+	m.resourceFailure(out, 0xf)
 	return nil
 }
 

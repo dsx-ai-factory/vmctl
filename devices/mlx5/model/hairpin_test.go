@@ -211,8 +211,8 @@ func TestHairpinPeerOwnershipLifecycleAndMalformed(t *testing.T) {
 		t.Fatal("failed contradictory binding changed pair/queue")
 	}
 	mustCommand(t, m, 0x90a, resourceIn(uid, anotherRQ))
-	ownerStatus(t, m, 0x906, resourceIn(uid, sq), 16, 6)
-	ownerStatus(t, m, 0x90a, resourceIn(uid, rq), 16, 6)
+	assertIncomingReference(t, m, resourceKey{0x904, sq})
+	assertIncomingReference(t, m, resourceKey{0x908, rq})
 	ownerStatus(t, m, 0x905, hairpinTransition(m, other, 0x904, sq, 1, 0, 0), 16, 5)
 	mustCommand(t, m, 0x905, hairpinTransition(m, uid, 0x904, sq, 1, 0, 0))
 	replacementRQ := mustCommand(t, m, 0x908, hairpinCreate(uid, 0x908, 16, 10, false))

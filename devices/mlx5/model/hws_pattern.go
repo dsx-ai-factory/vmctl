@@ -16,25 +16,25 @@ func (m *Model) patternCommand(op, uid uint16, in, out []byte) error {
 	id := binary.BigEndian.Uint32(in[8:12])
 	if op == 0xa00 {
 		if len(in) < 48 || id != 0 || !allZero(in[12:32]) || !allZero(in[33:48]) {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		n := int(in[32])
 		end := 48 + n*8
 		if n == 0 || n > 64 || (len(in) != end && len(in) != 560) || end > len(in) || !allZero(in[end:]) {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		ops := make([][8]byte, n)
 		for i := range ops {
 			copy(ops[i][:], in[48+i*8:56+i*8])
 			if !validPatternOp(ops[i]) {
-				out[0] = 3
+				m.resourceFailure(out, 3)
 				return nil
 			}
 		}
 		if !validPatternSequence(ops) {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		for id := uint32(1); id <= hwsLeafLimit; id++ {
@@ -45,24 +45,24 @@ func (m *Model) patternCommand(op, uid uint16, in, out []byte) error {
 				return nil
 			}
 		}
-		out[0] = 0xf
+		m.resourceFailure(out, 0xf)
 		return nil
 	}
 	leaf := m.hwsLeaves[resourceKey{hwsPattern, id}]
 	if leaf == nil {
-		out[0] = 5
+		m.resourceFailure(out, 5)
 		return nil
 	}
 	if leaf.owner != uid || len(in) != 16 || !allZero(in[12:]) {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	if op != 0xa03 {
-		out[0] = 2
+		m.resourceFailure(out, 2)
 		return nil
 	}
 	if m.stcReferences(0x0e, id, 1) {
-		out[0] = 6
+		m.resourceFailure(out, 6)
 		return nil
 	}
 	delete(m.hwsLeaves, resourceKey{hwsPattern, id})

@@ -122,7 +122,7 @@ func TestOwnedRSSQueuedHairpinAndMutation(t *testing.T) {
 	}
 	binary.BigEndian.PutUint32(update[272:], rq0)
 	ownerStatus(t, m, 0x918, resourceIn(uid, rid), 16, 6)
-	ownerStatus(t, m, 0x90a, resourceIn(uid, rq0), 16, 6)
+	assertIncomingReference(t, m, resourceKey{0x908, rq0})
 	link.rx = append(link.rx, frame)
 	if err := m.HandleEvents(); err != nil {
 		t.Fatal(err)

@@ -47,7 +47,7 @@ func TestHWSSTC1024QueuedLastSlot(t *testing.T) {
 		t.Fatal("high-slot rule did not forward")
 	}
 	ownerStatus(t, m, 0xa01, stcModify(uid, stc, 1023, 0, 7, 0), 16, 6)
-	ownerStatus(t, m, 0xa03, hwsRequest(uid, hwsSTC, stc, 16), 16, 6)
+	assertDestroyReference(t, m, 0xa03, hwsRequest(uid, hwsSTC, stc, 16))
 	bad := bytes.Clone(w)
 	binary.BigEndian.PutUint16(bad[1:], 2)
 	binary.BigEndian.PutUint32(bad[36:], 1024)
