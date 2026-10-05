@@ -10,6 +10,10 @@ each has a tenant host, an ARM64 DPU, and two BMCs. [vm.yaml](vm.yaml) defines
 the default 10 VMs. Hosts and DPUs start with empty disks and use native discovery,
 provisioning, and tenant allocation.
 
+DPU OS images and installation target disks are 32 GiB, providing space for
+container images and logs. Rebuild both images for fresh deployments to use
+this capacity; existing DPU disks are not resized by this recipe change.
+
 Set `NICO_LOCAL_HOST_COUNT` to choose 2–7 systems before a fresh deployment.
 The ToR allows 16 managed NIC slots: each DPU needs two and the mandatory
 control-plane uplink needs one. The egress NIC uses a separate slot.
