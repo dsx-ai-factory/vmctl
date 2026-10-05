@@ -5,6 +5,7 @@ package model
 
 import (
 	"encoding/binary"
+	"github.com/nvidia-dev/vmctl/pkg/device"
 
 	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/limits"
 	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/statistics"
@@ -15,6 +16,29 @@ import (
 type PacketLink interface {
 	TryTransmit([]byte) bool
 	TryReceive() ([]byte, bool)
+}
+
+// transmitResult retains compatibility with legacy PacketLink implementations.
+// Native transport, uplink and SF links expose the precise admission result.
+func transmitResult(link PacketLink, frame []byte) device.SendResult {
+	if detailed, ok := link.(device.PacketTransmitter); ok {
+		return detailed.TransmitResult(frame)
+	}
+	if link.TryTransmit(frame) {
+		return device.SendQueued
+	}
+	return device.SendFull
+}
+
+func countTransmitDrop(stats *statistics.Counters, result device.SendResult) {
+	switch result {
+	case device.SendFull:
+		stats.Add(statistics.QueueFullDrops, 1)
+	case device.SendDisconnected:
+		stats.Add(statistics.TXDisconnectedDrops, 1)
+	case device.SendInvalid:
+		stats.Add(statistics.TXInvalidDrops, 1)
+	}
 }
 
 // Fields touched on every packet resolve once here instead of on every
@@ -194,7 +218,14 @@ func (m *Model) transmit(id uint32, sq *nicObject) (bool, error) {
 				queued = m.enqueueSwitch(m.managerVport(), id, sq.pending[sq.sent])
 			}
 		} else {
-			queued = m.link.TryTransmit(sq.pending[sq.sent])
+			result := transmitResult(m.link, sq.pending[sq.sent])
+			queued = result == device.SendQueued
+			if result == device.SendDisconnected {
+				m.stats.Add(statistics.TXDisconnectedWaits, 1)
+			}
+			if result == device.SendInvalid {
+				m.stats.Add(statistics.TXInvalidRejections, 1)
+			}
 		}
 		if !queued {
 			sq.wait = waitTransport

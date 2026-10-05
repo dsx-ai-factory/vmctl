@@ -22,3 +22,10 @@ type PacketNetwork interface {
 	// Reset discards queued frames; it does not recreate the uplink or clear errors.
 	Reset()
 }
+
+// PacketTransmitter exposes admission outcomes without conflating congestion,
+// disconnected peers, and invalid frames. Terminal I/O errors still travel on
+// PacketNetwork.Errors. SendQueued means accepted locally, not delivered.
+type PacketTransmitter interface {
+	TransmitResult([]byte) SendResult
+}
