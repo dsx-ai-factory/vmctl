@@ -180,6 +180,9 @@ the native Scout PXE loader and its in-memory root filesystem.
 ## Networking and limits
 
 Admin uses `192.168.49.0/24`; OOB uses `192.168.50.0/24`.
+Hosts have no virtio network attachments: provisioning and tenant traffic use
+the native mlx5 host function. The control plane retains its admin attachment
+and DPUs retain their OOB management attachments.
 Each host's /31 peers with its DPU. Two independent uplinks per DPU peer with the
 [stock-FRR ToR](../../library/network/tor/README.md) using unnumbered BGP/EVPN.
 NICo assigns tenant networks and VTEPs; the ToR does not terminate tenant VNIs.
@@ -243,7 +246,25 @@ Local configuration regressions run with `bash examples/nico-local-dpf/tests/cp-
 NAT regressions run with `python3 examples/nico-local-dpf/tests/fabric-nat/test.py`;
 the fabric-routing acceptance workflow also checks both peers' NAT egress.
 
-Tenant EVPN return-route import still needs tenant-aware routing configuration.
+The DPF example restores PXE's `LoadBalancer` services with
+`externalTrafficPolicy: Local` and removes the direct admin Multus attachments
+from PXE and API, so host replies follow the routed return path. OOB attachments
+remain available for provisioning, and API retains its fabric attachment. The generic
+NICo lab's direct-bridge setup is unchanged.
+
+After DPF services become healthy, `run.sh` runs `configure-admin-gateway.py`.
+It discovers the admin VNI, service/admin route targets, and each host's `/32`
+from HBN, then persists a ToR service VRF/VXLAN endpoint and control-plane return
+routes. It restarts FRR after configuring the links so EVPN forwarding entries
+are rebuilt before host provisioning. Service VIPs enter EVPN through the service route target; admin host
+routes return through the admin route target. No source NAT is added. Retained
+allocations that differ from the saved configuration require explicit migration.
+Service VIPs use `192.168.51.0/24`, separate from the hosts' admin subnet
+`192.168.49.0/24` and OOB subnet `192.168.50.0/24`. Hosts route service traffic
+through their admin gateway; no proxy ARP is needed. The service address suffixes
+are retained (PXE `.201`, recursive DNS `.206`, API `.221`).
+
+This covers admin provisioning. Tenant EVPN return-route import still needs tenant-aware routing configuration.
 The image does not bake in a single-tenant VNI, route targets, or prefixes.
 Tenant DNS/PXE access and LL registration are not established by link readiness.
 

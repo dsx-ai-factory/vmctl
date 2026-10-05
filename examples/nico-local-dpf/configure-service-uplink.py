@@ -24,6 +24,7 @@ def configuration(env):
         raise ValueError('tenant prefix must be contained in the configured site prefix')
     for reserved in (site, ipaddress.IPv4Network('192.168.49.0/24'),
                      ipaddress.IPv4Network('192.168.50.0/24'),
+                     ipaddress.IPv4Network('192.168.51.0/24'),
                      ipaddress.IPv4Network('10.120.0.0/24')):
         if transit.overlaps(reserved):
             raise ValueError(f'provisioning transit overlaps lab network {reserved}')

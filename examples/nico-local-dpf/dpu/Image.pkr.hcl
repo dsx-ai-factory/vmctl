@@ -276,6 +276,13 @@ build {
       Destination=$NICO_SITE_ADMIN_PREFIX
       Gateway=$NICO_SITE_BMC_GATEWAY
       Metric=1024
+
+      # Control-plane service VIPs are routed by the control-plane node.
+      # OOB bootstrap must work before the HBN fabric is initialized.
+      [Route]
+      Destination=192.168.51.0/24
+      Gateway=192.168.50.250
+      Metric=1024
       EOF
       systemctl restart systemd-networkd
       /usr/local/libexec/nico-local-configure-kubelet-node-ip

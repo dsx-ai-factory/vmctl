@@ -24,7 +24,7 @@ class ReturnRouteTest(unittest.TestCase):
         self.assertIn('[Route]\nDestination=10.124.0.4/30\nGateway=10.123.0.1\n', configs['nico'][2])
 
     def test_invalid_or_overlapping_transit(self):
-        for cidr in ('10.123.0.0/30', '192.168.49.0/30', '192.168.50.0/30',
+        for cidr in ('10.123.0.0/30', '192.168.49.0/30', '192.168.50.0/30', '192.168.51.0/30',
                      '10.120.0.0/30', '10.125.0.0/24', 'garbage'):
             with self.subTest(cidr=cidr), self.assertRaises(ValueError):
                 UPLINK.configuration({'NICO_LOCAL_PROVISIONING_TRANSIT_CIDR': cidr})
