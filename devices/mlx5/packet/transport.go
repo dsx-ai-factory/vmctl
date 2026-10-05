@@ -50,6 +50,7 @@ func NewRouter(peers device.Peers) *Router {
 func (r *Router) SetStatistics(c *statistics.Collection) {
 	for i, name := range []string{"control", "packets", "management", "configuration", "host-functions"} {
 		r.stats[i] = c.Group("router/" + name)
+		r.stats[i].Capacity(limits.SoftwareQueueDepth)
 	}
 }
 
@@ -86,6 +87,7 @@ func (r *Router) Reset() {
 	r.pending = nil
 	for _, stats := range r.stats {
 		stats.Queue(0)
+		stats.Blocked(false)
 		stats.Add(statistics.Resets, 1)
 	}
 }
@@ -116,6 +118,7 @@ func (c channel) TryReceive() (device.Message, bool) {
 			message := r.queues[c.index][0]
 			r.queues[c.index][0] = device.Message{}
 			r.queues[c.index] = r.queues[c.index][1:]
+			r.stats[c.index].Add(statistics.QueueDelivered, 1)
 			r.stats[c.index].Queue(uint64(len(r.queues[c.index])))
 			return message, true
 		}
@@ -124,6 +127,8 @@ func (c channel) TryReceive() (device.Message, bool) {
 				return device.Message{}, false
 			}
 			r.queues[r.pendingIndex] = append(r.queues[r.pendingIndex], *r.pending)
+			r.stats[r.pendingIndex].Add(statistics.QueueAccepted, 1)
+			r.stats[r.pendingIndex].Blocked(false)
 			r.stats[r.pendingIndex].Queue(uint64(len(r.queues[r.pendingIndex])))
 			if r.pendingIndex != c.index {
 				r.Notify()
@@ -147,6 +152,7 @@ func (c channel) TryReceive() (device.Message, bool) {
 		}
 		if len(r.queues[index]) < limits.SoftwareQueueDepth {
 			r.queues[index] = append(r.queues[index], message)
+			r.stats[index].Add(statistics.QueueAccepted, 1)
 			r.stats[index].Queue(uint64(len(r.queues[index])))
 			if index != c.index {
 				r.Notify()
@@ -160,6 +166,7 @@ func (c channel) TryReceive() (device.Message, bool) {
 			// Hold it instead of dropping it; demultiplexing stops until
 			// the target channel's queue drains.
 			r.pending, r.pendingIndex = &message, index
+			r.stats[index].Blocked(true)
 			return device.Message{}, false
 		}
 	}
@@ -372,6 +379,7 @@ func (f *Functions) Reset() {
 	f.queues = [64][]device.Message{}
 	for _, stats := range f.stats {
 		stats.Queue(0)
+		stats.Blocked(false)
 		stats.Add(statistics.Resets, 1)
 	}
 	f.wakeSenders()
@@ -381,6 +389,7 @@ func (f *Functions) Discard(function uint16) {
 		f.stats[function].Add(statistics.DiscardDrops, uint64(len(f.queues[function])))
 		f.queues[function] = nil
 		f.stats[function].Queue(0)
+		f.stats[function].Blocked(false)
 		f.waiting[function] = false
 		f.wakeSenders()
 	}
@@ -411,6 +420,7 @@ func (f *Functions) OpenPeer(slot, function uint16, role string) (*Client, error
 	f.routes[route] = slot
 	f.active[slot] = true
 	f.stats[slot] = f.statistics.Group("transport/" + strconv.Itoa(int(slot)))
+	f.stats[slot].Capacity(limits.SoftwareQueueDepth)
 	// Each frame is one atomic peer message, independent of other functions.
 	c := &Client{peers: functionPeers{f, slot}, function: function, role: role}
 	c.onDiscard = func() { f.Discard(slot) }
@@ -440,6 +450,7 @@ func (p functionPeers) List() []device.PeerInfo { return p.owner.peers.List() }
 func (p functionPeers) TrySend(to device.PeerID, data []byte) device.SendResult {
 	f := p.owner
 	result := f.peers.TrySend(to, data)
+	f.stats[p.function].Blocked(result == device.SendFull)
 	f.waiting[p.function] = result == device.SendFull
 	if result == device.SendQueued || result == device.SendDisconnected {
 		f.wakeSenders()
@@ -453,6 +464,7 @@ func (p functionPeers) TryReceive() (device.Message, bool) {
 			message := f.queues[p.function][0]
 			f.queues[p.function][0] = device.Message{}
 			f.queues[p.function] = f.queues[p.function][1:]
+			f.stats[p.function].Add(statistics.QueueDelivered, 1)
 			f.stats[p.function].Queue(uint64(len(f.queues[p.function])))
 			return message, true
 		}
@@ -494,6 +506,7 @@ func (p functionPeers) TryReceive() (device.Message, bool) {
 				continue
 			}
 			f.queues[function] = append(f.queues[function], message)
+			f.stats[function].Add(statistics.QueueAccepted, 1)
 			f.stats[function].Queue(uint64(len(f.queues[function])))
 			if function != p.function {
 				if n := f.notifiers[function]; n != nil {

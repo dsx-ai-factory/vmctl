@@ -112,6 +112,7 @@ func (l *sfPacketLink) TryReceive() ([]byte, bool) {
 	frame := l.rx[0]
 	l.rx[0] = nil
 	l.rx = l.rx[1:]
+	l.stats.Add(statistics.QueueDelivered, 1)
 	l.stats.Queue(uint64(len(l.rx)))
 	l.parent.schedule(packetWork{model: l.parent, kind: workSwitch})
 	return frame, true
@@ -156,6 +157,7 @@ func (m *Model) enqueueSwitchPacket(packet switchPacket) bool {
 	}
 	q.packets = append(q.packets, packet)
 	m.switchDepth++
+	m.stats.Add(statistics.QueueAccepted, 1)
 	m.stats.Queue(uint64(m.switchDepth)) // #nosec G115 -- switchDepth only ever moves by matched +1/-1 pairs bounded by SoftwareQueueDepth; never negative.
 	m.schedule(packetWork{model: m, kind: workSwitch})
 	return true
@@ -398,6 +400,7 @@ func (m *Model) deliverSwitch(packet switchPacket, hit *flowEntry, match [512]by
 			return true, nil
 		}
 		link.rx = append(link.rx, bytes.Clone(packet.frame))
+		sf.model.stats.Add(statistics.QueueAccepted, 1)
 		sf.model.stats.Queue(uint64(len(link.rx)))
 		sf.model.schedule(packetWork{model: sf.model, kind: workReceive})
 	}
