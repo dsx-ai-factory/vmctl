@@ -52,6 +52,8 @@ VM_NICO_ENVIRONMENT_FILE="$fixture/environment" \
 VM_NICO_NETWORK_DIAGNOSTICS_COMMAND="$fixture/network-diagnostics" \
 VM_NICO_CONFIGURE_RUNTIME_COMMAND="$fixture/configure-runtime" \
 VM_NICO_CONFIGURE_TOPOLOGY_COMMAND="$fixture/configure-topology" \
+NICO_LOCAL_IMAGE_TOPOLOGY_FILE="$fixture/image-topology.json" \
+NICO_LOCAL_IMAGE_TOPOLOGY_COMMAND="$fixture/image-topology" \
 VM_NICO_DEPS_FIRST_BOOT_COMMAND="$fixture/deps-first-boot" \
 NICO_LOCAL_CONFIGURE_DPF_BFB_COMMAND="$fixture/configure-dpf-bfb" \
 NICO_LOCAL_CONFIGURE_HBN_CHART_COMMAND="$fixture/configure-hbn-chart" \
@@ -89,6 +91,32 @@ cmp "$fixture/expected" "$fixture/startup.log"
 test -f "$fixture/ready"
 grep -Fxq 'VM-NICO-CONTROL-PLANE/1 READY' "$fixture/serial"
 echo 'First boot imports runtime DPF settings before activating discovery.'
+
+# Fixed-topology lab images must never mutate Helm topology at runtime.
+printf '{}\n' >"$fixture/image-topology.json"
+cp "$fixture/step" "$fixture/image-topology"
+chmod +x "$fixture/image-topology"
+: >"$fixture/startup.log"
+run_first_boot
+grep -Fxq "image-topology validate $fixture/image-topology.json" "$fixture/startup.log"
+if grep -Eq '^configure-(topology|dpf-bfb|hbn-chart|hardware-chart|ovs-cni)$' "$fixture/startup.log"; then
+  echo 'baked image reapplied its topology at runtime' >&2
+  exit 1
+fi
+printf '#!/bin/sh\nexit 44\n' >"$fixture/image-topology"
+rm "$fixture/ready"
+: >"$fixture/startup.log"
+result=0
+run_first_boot || result=$?
+test "$result" -eq 44
+test ! -e "$fixture/ready"
+if grep -Eq 'configure-topology|attach-nico|provision-lab' "$fixture/startup.log"; then
+  echo 'topology mismatch did not stop activation' >&2
+  exit 1
+fi
+rm "$fixture/image-topology.json"
+echo 'Baked topology skips runtime upgrade; topology drift prevents activation.'
+run_first_boot
 
 # A failed image-owned CNI selection must stop launch before discovery, not
 # produce a Ready marker and leave an outer installer to repair the cluster.

@@ -49,8 +49,15 @@ fi
 assert_has_networks nico-local-dpf-nico \
   nico-local-dpf-admin nico-local-dpf-oob-underlay nico-local-dpf-fabric
 for number in 1 2; do
-  assert_has_networks "nico-local-dpf-host-$number" \
-    nico-local-dpf-admin "nico-local-dpf-host-link-$number"
+  # Hosts provision through the modeled mlx5 function, without virtio NICs.
+  host_body=$(section "nico-local-dpf-host-$number")
+  grep -Fq '    nics: []' <<<"$host_body"
+  if grep -Fq -- '- network:' <<<"$host_body"; then
+    echo "tenant host $number has an unexpected network attachment" >&2
+    exit 1
+  fi
+  grep -Fq "source: mlx5nic-$number" <<<"$host_body"
+  grep -Fq 'port: host' <<<"$host_body"
   assert_has_networks "nico-local-dpf-dpu-$number" \
     nico-local-dpf-oob-underlay "nico-local-dpf-uplink-$number" \
     "nico-local-dpf-host-link-$number" "nico-local-dpf-uplink-${number}b"

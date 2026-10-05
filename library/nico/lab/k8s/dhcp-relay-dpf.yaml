@@ -13,7 +13,7 @@ spec:
   strategy:
     type: Recreate
   # The final image captures discovery stopped; first boot activates it after
-  # runtime network attachment reconciliation.
+  # the VM bridges and identity services are ready.
   replicas: 0
   selector:
     matchLabels:

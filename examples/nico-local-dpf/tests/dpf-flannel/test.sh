@@ -32,8 +32,8 @@ echo 'Flannel interface selection belongs to its DPUService chart values, with A
 # cluster. The image supplies BlueField's loopback bootstrap; DPF's default
 # keeps Flannel's delegate inside Multus, with no standalone Flannel config.
 repo_root=$(cd -- "$example_dir/../.." && pwd)
-operator_patch_source=$(sed -n '/^  operator_patch=$(jq -nc /,/^    }}\x27)/p' \
-  "$repo_root/library/nico/lab/provision-lab.sh")
+operator_patch_source=$(sed -n '/^operator_patch=$(jq -nc /,/^  }}\x27)/p' \
+  "$repo_root/library/nico/lab/configure-dpf-endpoints.sh")
 [[ -n "$operator_patch_source" ]]
 bfb_registry_address=http://192.168.50.250:30085
 dpf_api_vip=192.168.50.232

@@ -168,6 +168,8 @@ build_images() (
   trap 'exit 130' INT
   trap 'exit 143' TERM
 
+  python3 "$example_dir/export-topology.py" "$stack_file" "$input_dir/topology.json"
+
   native_spec=/dev/null
   if [[ ${NICO_LOCAL_PROFILE:-software} == spark ]]; then
     native_spec=$input_dir/native-doca-spec.json
@@ -258,6 +260,7 @@ PYTHON
   # so its cache key cannot detect changes to those embedded payloads.
   PKR_VAR_nico_control_plane_arch="$NICO_LOCAL_HOST_ARCH" \
     PKR_VAR_nico_control_plane_contract=dpf \
+    PKR_VAR_nico_local_topology="$input_dir/topology.json" \
     PKR_VAR_nico_build_cpus=16 PKR_VAR_nico_build_memory_mib=32768 \
     PKR_VAR_nico_local_dpu_image="$input_dir/dpu-image.vmi" \
     PKR_VAR_nico_local_host_image="$input_dir/host-image.vmi" \
