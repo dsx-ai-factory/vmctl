@@ -64,7 +64,10 @@ func TestHWSFDBRXJumpQueued(t *testing.T) {
 			set(match[64:], "fte_match_set_misc", "source_port", 0x803e)
 			binary.BigEndian.PutUint32(match[232:], 0xabcdef12)
 			p := flowPacket{frame: frame, registerA: 7, registerB: 9, flowTag: 11}
-			hit, result, end := m.walkPacketFlowResult(src, match, nil, &p)
+			hit, result, end, lookupErr := m.walkPacketFlowResult(src, match, nil, &p)
+			if lookupErr != nil {
+				t.Fatal(lookupErr)
+			}
 			if hit == nil || end != flowHit {
 				t.Fatalf("no terminal hit: %v", end)
 			}
@@ -78,7 +81,10 @@ func TestHWSFDBRXJumpQueued(t *testing.T) {
 				t.Fatal("direction transition changed metadata")
 			}
 			fresh := flowPacket{frame: frame}
-			freshHit, _, _ := m.walkPacketFlowResult(dst, match, nil, &fresh)
+			freshHit, _, _, lookupErr := m.walkPacketFlowResult(dst, match, nil, &fresh)
+			if lookupErr != nil {
+				t.Fatal(lookupErr)
+			}
 			if freshHit == nil || freshHit.kind == 2 || fresh.fdbRX {
 				t.Fatal("RX direction leaked into another packet")
 			}
@@ -94,7 +100,8 @@ func TestHWSFDBRXJumpQueued(t *testing.T) {
 				if !consumed || m.cqs[1].producer != before+1 || !bytes.Equal(mem.data[0x60ffa:0x61000], frame[:6]) || !bytes.Equal(mem.data[0x64000:0x64000+len(frame)-6], frame[6:]) {
 					t.Fatal("SF NA did not reach registered RX DMA/CQ")
 				}
-				if hit, _, end := m.walkFlowResult(src, match, nil); hit != nil || end != flowInvalid {
+				if hit, _, end, lookupErr := m.walkFlowResult(src, match, nil); lookupErr == nil || hit != nil || end != flowInvalid {
+					t.Logf("lookup diagnostic: %v", lookupErr)
 					t.Fatal("read-only walker executed direction action")
 				}
 				destroy := make([]byte, 64)

@@ -192,7 +192,8 @@ func TestRootRegAHairpinFullWidthRoundTrip(t *testing.T) {
 	rootIn[16] = 1
 	binary.BigEndian.PutUint32(rootIn[20:], txRoot)
 	mustCommand(t, m, 0x92f, rootIn)
-	if _, _, end := m.walkFlowResult(txRoot, packetMatch(ethernetFrame()), nil); end != flowInvalid {
+	if _, _, end, lookupErr := m.walkFlowResult(txRoot, packetMatch(ethernetFrame()), nil); lookupErr == nil || end != flowInvalid {
+		t.Logf("lookup diagnostic: %v", lookupErr)
 		t.Fatal("read-only walker consumed typed REG_A")
 	}
 

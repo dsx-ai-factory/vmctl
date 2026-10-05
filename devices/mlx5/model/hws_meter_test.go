@@ -139,7 +139,10 @@ func TestHWSMeterBackpressureAndRefill(t *testing.T) {
 	match := switchMatch(f.packet)
 	now := time.Unix(100, 0)
 	for i, dt := range []time.Duration{0, 0, time.Second} {
-		hit, out, e := f.m.evaluateFlow(f.m.fdbRoot, match, f.packet.frame, now.Add(dt))
+		hit, out, e, lookupErr := f.m.evaluateFlow(f.m.fdbRoot, match, f.packet.frame, now.Add(dt))
+		if lookupErr != nil {
+			t.Fatal(lookupErr)
+		}
 		green := hit != nil
 		if green != (i != 1) || binary.BigEndian.Uint32(out[216:220]) != 0xa5a5a500+uint32(map[bool]int{true: 2, false: 0}[green]) {
 			t.Fatal("stateful meter/refill/C5")

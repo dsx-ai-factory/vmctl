@@ -179,7 +179,10 @@ func TestHWSC3FirmwareCopyAndPreservation(t *testing.T) {
 		t.Fatal("firmware C3 edit/copy did not forward")
 	}
 	input := switchMatch(packet)
-	hit, after, evaluation := m.evaluateFlowTagged(root, input, packet.frame, time.Now(), packet.registerB, packet.flowTag)
+	hit, after, evaluation, lookupErr := m.evaluateFlowTagged(root, input, packet.frame, time.Now(), packet.registerB, packet.flowTag)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
 	expected := input
 	binary.BigEndian.PutUint32(expected[224:], 0x3344abc8)
 	binary.BigEndian.PutUint32(expected[216:], 0x3344abc8)
@@ -253,13 +256,13 @@ func TestHWSC3CQAndMask(t *testing.T) {
 		binary.BigEndian.PutUint32(def.context[116:], 0x00ff00ff)
 		var match [512]byte
 		binary.BigEndian.PutUint32(match[reg.at:], 0x81234567)
-		tag, ok := m.selectTag(def, match)
-		if !ok || binary.BigEndian.Uint32(tag[20:]) != 0x00230067 {
+		tag, selectorErr := m.selectTag(def, match)
+		if selectorErr != nil || binary.BigEndian.Uint32(tag[20:]) != 0x00230067 {
 			t.Fatal("partial C3 mask")
 		}
 		for _, selector := range []byte{140, 141} {
 			def.context[35] = selector
-			if _, ok := m.selectTag(def, match); ok {
+			if _, selectorErr := m.selectTag(def, match); selectorErr == nil {
 				t.Fatal("unsupported neighboring SELECT expanded")
 			}
 		}

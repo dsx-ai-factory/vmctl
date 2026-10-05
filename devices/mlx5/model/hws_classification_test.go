@@ -93,9 +93,9 @@ func TestHWSClassificationQueuedCapturedDefiner(t *testing.T) {
 			set(parsed[64:], "fte_match_set_misc", "source_sqn", 99)
 			binary.BigEndian.PutUint32(parsed[236:], 0xdeadbeef)
 			before := parsed
-			got, ok := m.selectTag(m.hwsLeaves[resourceKey{hwsDefiner, did}], parsed)
-			if !ok || got != tc.tag || parsed != before {
-				t.Fatalf("classification %x ok%v want%x", got, ok, tc.tag)
+			got, selectorErr := m.selectTag(m.hwsLeaves[resourceKey{hwsDefiner, did}], parsed)
+			if selectorErr != nil || got != tc.tag || parsed != before {
+				t.Fatalf("classification %x selectorErr%v want%x", got, selectorErr, tc.tag)
 			}
 			// Program a deliberately different outer family first: actual packet must miss.
 			wrong := tc.tag
@@ -139,19 +139,19 @@ func TestHWSClassificationMaskBoundaries(t *testing.T) {
 		} else {
 			copyDef.context[96+at] |= 1
 		}
-		if _, ok := m.selectTag(&copyDef, match); ok {
+		if _, selectorErr := m.selectTag(&copyDef, match); selectorErr == nil {
 			t.Fatal("reserved classification bit accepted")
 		}
 	}
 	partial := *def
 	partial.context[96+21] = 0x10
-	tag, ok := m.selectTag(&partial, match)
-	if !ok || tag[21] != 0x10 {
+	tag, selectorErr := m.selectTag(&partial, match)
+	if selectorErr != nil || tag[21] != 0x10 {
 		t.Fatal("partial classification mask")
 	}
 	bad := *def
 	bad.context[32] = 15
-	if _, ok := m.selectTag(&bad, match); ok {
+	if _, selectorErr := m.selectTag(&bad, match); selectorErr == nil {
 		t.Fatal("unsupported HL selector accepted")
 	}
 }

@@ -52,19 +52,19 @@ func (m *Model) parseMeterAction(ctx []byte) (*meterAction, bool) {
 	return &meterAction{id: id, index: byte(control & 1), register: byte(control >> 28)}, true
 }
 
-func (m *Model) evaluateFlow(table uint32, match [512]byte, frame []byte, now time.Time) (*flowEntry, [512]byte, *flowEvaluation) {
+func (m *Model) evaluateFlow(table uint32, match [512]byte, frame []byte, now time.Time) (*flowEntry, [512]byte, *flowEvaluation, error) {
 	return m.evaluateFlowWithRegisterB(table, match, frame, now, 0)
 }
-func (m *Model) evaluateFlowWithRegisterB(table uint32, match [512]byte, frame []byte, now time.Time, registerB uint32) (*flowEntry, [512]byte, *flowEvaluation) {
+func (m *Model) evaluateFlowWithRegisterB(table uint32, match [512]byte, frame []byte, now time.Time, registerB uint32) (*flowEntry, [512]byte, *flowEvaluation, error) {
 	return m.evaluateFlowTagged(table, match, frame, now, registerB, 0)
 }
-func (m *Model) evaluateFlowTagged(table uint32, match [512]byte, frame []byte, now time.Time, registerB, flowTag uint32) (*flowEntry, [512]byte, *flowEvaluation) {
+func (m *Model) evaluateFlowTagged(table uint32, match [512]byte, frame []byte, now time.Time, registerB, flowTag uint32) (*flowEntry, [512]byte, *flowEvaluation, error) {
 	return m.evaluateFlowPacket(table, match, &flowPacket{frame: frame, registerB: registerB, flowTag: flowTag}, now)
 }
 
-func (m *Model) evaluateFlowPacket(table uint32, match [512]byte, packet *flowPacket, now time.Time) (*flowEntry, [512]byte, *flowEvaluation) {
+func (m *Model) evaluateFlowPacket(table uint32, match [512]byte, packet *flowPacket, now time.Time) (*flowEntry, [512]byte, *flowEvaluation, error) {
 	evaluation := &flowEvaluation{octets: uint64(len(packet.frame)), packet: packet}
-	hit, match, _ := m.walkPacketFlowResult(table, match, func(entry *flowEntry, match *[512]byte) {
+	hit, match, _, err := m.walkPacketFlowResult(table, match, func(entry *flowEntry, match *[512]byte) {
 		if action := entry.meter; action != nil {
 			object := m.meters[action.id]
 			color := uint64(0)
@@ -103,5 +103,5 @@ func (m *Model) evaluateFlowPacket(table uint32, match [512]byte, packet *flowPa
 	evaluation.frame = packet.frame
 	evaluation.registerB = packet.registerB
 	evaluation.flowTag = packet.flowTag
-	return hit, match, evaluation
+	return hit, match, evaluation, err
 }

@@ -356,7 +356,7 @@ func TestHWSSelectDefinerSupportedFieldsAndUnknownRejection(t *testing.T) {
 	w[127], w[126] = frame[12], frame[13]
 	postGTA(t, m, mem, sqn, w)
 	ft := &flowTable{kind: 4, rtcs: [2]uint32{0, id}}
-	if hit, _, ok := m.rtcMatch(ft, switchMatch(switchPacket{source: 0, frame: frame})); !ok || hit == nil {
+	if hit, _, selectorErr := m.rtcMatch(ft, switchMatch(switchPacket{source: 0, frame: frame})); selectorErr != nil || hit == nil {
 		t.Fatal("EtherType byte-selector miss")
 	}
 	// Unknown parser bytes with a significant mask are rejected at activation.

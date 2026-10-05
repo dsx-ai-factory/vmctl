@@ -6,6 +6,8 @@ package model
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"slices"
 )
 
@@ -504,6 +506,21 @@ func packetMatchOuter(frame []byte) [512]byte {
 		set(match[:], layout, prefix+"_dport", uint64(binary.BigEndian.Uint16(frame[l4+2:])))
 		if transport == 6 {
 			set(match[:], layout, "tcp_flags", uint64(binary.BigEndian.Uint16(frame[l4+12:])&0x1ff))
+			set(match[256:], "fte_match_set_misc3", "outer_tcp_seq_num", uint64(binary.BigEndian.Uint32(frame[l4+4:l4+8])))
+		}
+	}
+	// The shared TCP/ICMP selector starts with ICMP type and code. Require
+	// the complete base ICMP header within IP bounds, never Ethernet padding.
+	if valid && end-l4 >= 8 {
+		prefix := ""
+		if ether == 0x800 && transport == 1 {
+			prefix = "icmp"
+		} else if ether == 0x86dd && transport == 58 {
+			prefix = "icmpv6"
+		}
+		if prefix != "" {
+			set(match[256:], "fte_match_set_misc3", prefix+"_type", uint64(frame[l4]))
+			set(match[256:], "fte_match_set_misc3", prefix+"_code", uint64(frame[l4+1]))
 		}
 	}
 	// AH/ESP SPI is parser-owned misc state. Honor IP and security-header
@@ -532,12 +549,15 @@ func matchesFlow(match *[512]byte, words []int, mask, value []byte) bool {
 	return true
 }
 
-func (m *Model) lookupFlow(table uint32, match [512]byte) *flowEntry {
-	hit, _ := m.walkFlow(table, match, nil)
-	if hit != nil && len(hit.branches) != 0 {
-		return nil
+func (m *Model) lookupFlow(table uint32, match [512]byte) (*flowEntry, error) {
+	hit, _, err := m.walkFlow(table, match, nil)
+	if err != nil {
+		return nil, err
 	}
-	return hit
+	if hit != nil && len(hit.branches) != 0 {
+		return nil, nil
+	}
+	return hit, nil
 }
 
 type flowEnd byte
@@ -549,21 +569,24 @@ const (
 	flowInvalid
 )
 
-func (m *Model) walkFlow(table uint32, match [512]byte, visit func(*flowEntry, *[512]byte)) (*flowEntry, [512]byte) {
-	hit, result, _ := m.walkFlowResult(table, match, visit)
-	return hit, result
+func (m *Model) walkFlow(table uint32, match [512]byte, visit func(*flowEntry, *[512]byte)) (*flowEntry, [512]byte, error) {
+	hit, result, _, err := m.walkFlowResult(table, match, visit)
+	return hit, result, err
 }
 
-func (m *Model) walkFlowResult(table uint32, match [512]byte, visit func(*flowEntry, *[512]byte)) (*flowEntry, [512]byte, flowEnd) {
+func (m *Model) walkFlowResult(table uint32, match [512]byte, visit func(*flowEntry, *[512]byte)) (*flowEntry, [512]byte, flowEnd, error) {
 	return m.walkPacketFlowResult(table, match, visit, nil)
 }
 
-func (m *Model) walkPacketFlowResult(table uint32, match [512]byte, visit func(*flowEntry, *[512]byte), packet *flowPacket) (*flowEntry, [512]byte, flowEnd) {
+func (m *Model) walkPacketFlowResult(table uint32, match [512]byte, visit func(*flowEntry, *[512]byte), packet *flowPacket) (*flowEntry, [512]byte, flowEnd, error) {
+	invalid := func(condition string) error {
+		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "mlx5 packet steering failed", Fields: []diagnostic.Field{{Label: "flow table ID", Value: fmt.Sprint(table)}, {Label: "rejected condition", Value: condition}}}
+	}
 	var nextAction *actionSTEJump
 	for range 64 {
 		if packet != nil && packet.budget != nil {
 			if *packet.budget == 0 {
-				return nil, match, flowInvalid
+				return nil, match, flowInvalid, invalid("packet traversal budget exhausted")
 			}
 			*packet.budget--
 		}
@@ -574,23 +597,25 @@ func (m *Model) walkPacketFlowResult(table uint32, match [512]byte, visit func(*
 			var err error
 			hit, err = m.lookupActionSTE(nextAction)
 			if err != nil {
-				m.traceValidationError(err)
-				return nil, match, flowInvalid
+				return nil, match, flowInvalid, fmt.Errorf("action STE lookup: %w", err)
 			}
 			nextAction = nil
 		} else {
 			ft := m.tables[table]
 			if ft == nil {
-				return nil, match, flowInvalid
+				if table == 0 {
+					return nil, match, flowMiss, nil
+				}
+				return nil, match, flowInvalid, invalid("flow table missing or retired")
 			}
 			if ft.rtc {
 				var next uint32
-				var ok bool
-				hit, next, ok, hash = m.rtcMatchHashDirection(ft, match, packet != nil && packet.fdbRX)
-				hashValid = ok && hit != nil
-				if !ok {
-					return nil, match, flowInvalid
+				var err error
+				hit, next, hash, err = m.rtcMatchHashDirection(ft, match, packet != nil && packet.fdbRX)
+				if err != nil {
+					return nil, match, flowInvalid, fmt.Errorf("flow table=%d: %w", table, err)
 				}
+				hashValid = hit != nil
 				if hit == nil && next != 0 {
 					table = next
 					continue
@@ -609,7 +634,7 @@ func (m *Model) walkPacketFlowResult(table uint32, match [512]byte, visit func(*
 			}
 			if hit == nil {
 				if get(ft.context, "flow_table_context", "table_miss_action") != 1 {
-					return nil, match, flowMiss
+					return nil, match, flowMiss, nil
 				}
 				table = get32(ft.context, "flow_table_context", "table_miss_id")
 				continue
@@ -618,39 +643,39 @@ func (m *Model) walkPacketFlowResult(table uint32, match [512]byte, visit func(*
 		}
 		if hit.etherType != nil {
 			if packet == nil {
-				return nil, match, flowInvalid
+				return nil, match, flowInvalid, invalid("EtherType action requires packet context")
 			}
 			if !packet.setEtherType(*hit.etherType, &match) {
-				return nil, match, flowDrop
+				return nil, match, flowDrop, nil
 			}
 		}
 		if hit.pattern != nil {
 			if packet == nil {
-				return nil, match, flowInvalid
+				return nil, match, flowInvalid, invalid("modify-header pattern requires packet context")
 			}
 			if !packet.applyPattern(hit.pattern, &match) {
-				return nil, match, flowDrop
+				return nil, match, flowDrop, nil
 			}
 		}
 		if hit.headerInsert != nil {
 			if packet == nil {
-				return nil, match, flowInvalid
+				return nil, match, flowInvalid, invalid("header insertion requires packet context")
 			}
 			if !packet.insertHeader(hit.headerInsert) {
-				return nil, match, flowDrop
+				return nil, match, flowDrop, nil
 			}
 		}
 		if hit.metadata != nil {
 			if hit.metadata.fromHashResult {
 				if packet == nil || !hashValid {
-					return nil, match, flowInvalid
+					return nil, match, flowInvalid, invalid("hash-result action requires packet context and a hash match")
 				}
 				action := *hit.metadata
 				action.value = (hash << action.dstShift) & action.mask
 				action.apply(&match)
 			} else if hit.metadata.toRegisterB {
 				if packet == nil {
-					return nil, match, flowInvalid
+					return nil, match, flowInvalid, invalid("register B action requires packet context")
 				}
 				packet.registerB = binary.BigEndian.Uint32(match[hit.metadata.src : hit.metadata.src+4])
 			} else {
@@ -661,7 +686,7 @@ func (m *Model) walkPacketFlowResult(table uint32, match [512]byte, visit func(*
 			for _, action := range header.actions {
 				if action.fromRegisterA {
 					if packet == nil {
-						return nil, match, flowInvalid
+						return nil, match, flowInvalid, invalid("register A action requires packet context")
 					}
 					binary.BigEndian.PutUint32(match[action.dst:action.dst+4], packet.registerA)
 				} else {
@@ -676,7 +701,7 @@ func (m *Model) walkPacketFlowResult(table uint32, match [512]byte, visit func(*
 		// lookup. STC IGNORE inherits it; explicit STC reparse remains valid.
 		if hit.tag != nil {
 			if packet == nil {
-				return nil, match, flowInvalid
+				return nil, match, flowInvalid, invalid("flow-tag action requires packet context")
 			}
 			packet.flowTag = *hit.tag
 		} else if packet != nil && hit.kind == 2 && hit.flowTag != 0 {
@@ -687,23 +712,23 @@ func (m *Model) walkPacketFlowResult(table uint32, match [512]byte, visit func(*
 		}
 		if hit.reparse {
 			if packet == nil {
-				return nil, match, flowInvalid
+				return nil, match, flowInvalid, invalid("reparse action requires packet context")
 			}
 			if !packet.refresh(&match) {
-				return nil, match, flowDrop
+				return nil, match, flowDrop, nil
 			}
 		}
 		if hit.fdbRX {
 			if packet == nil {
-				return nil, match, flowInvalid
+				return nil, match, flowInvalid, invalid("FDB RX action requires packet context")
 			}
 			packet.fdbRX = true
 		}
 		if hit.action&2 != 0 {
-			return nil, match, flowDrop
+			return nil, match, flowDrop, nil
 		}
 		if len(hit.branches) != 0 {
-			return hit, match, flowHit
+			return hit, match, flowHit, nil
 		}
 		if hit.actionSTE != nil {
 			nextAction = hit.actionSTE
@@ -713,26 +738,33 @@ func (m *Model) walkPacketFlowResult(table uint32, match [512]byte, visit func(*
 			table = hit.destination
 			continue
 		}
-		return hit, match, flowHit
+		return hit, match, flowHit, nil
 	}
-	return nil, match, flowInvalid
+	return nil, match, flowInvalid, invalid("flow traversal hop limit exceeded")
 }
 
-func (m *Model) steerMatch(match [512]byte) (uint32, uint32) {
-	hit := m.lookupFlow(m.rootTable, match)
-	return m.resolveTIR(hit, match)
+func (m *Model) steerMatch(match [512]byte) (uint32, uint32, error) {
+	hit, err := m.lookupFlow(m.rootTable, match)
+	if err != nil {
+		return 0, 0, err
+	}
+	rq, tag := m.resolveTIR(hit, match)
+	return rq, tag, nil
 }
 
 // NIC packet steering shares the same edit/reparse walker as the FDB.
 // Read-only match queries remain separate and cannot silently execute edits.
-func (m *Model) steerPacket(match [512]byte, frame []byte, registerB uint32) (uint32, uint32, uint32, []byte, [512]byte) {
+func (m *Model) steerPacket(match [512]byte, frame []byte, registerB uint32) (uint32, uint32, uint32, []byte, [512]byte, error) {
 	return m.steerPacketTagged(match, frame, registerB, 0)
 }
-func (m *Model) steerPacketTagged(match [512]byte, frame []byte, registerB, flowTag uint32) (uint32, uint32, uint32, []byte, [512]byte) {
+func (m *Model) steerPacketTagged(match [512]byte, frame []byte, registerB, flowTag uint32) (uint32, uint32, uint32, []byte, [512]byte, error) {
 	packet := &flowPacket{frame: frame, registerB: registerB, flowTag: flowTag}
-	hit, match, _ := m.walkPacketFlowResult(m.rootTable, match, nil, packet)
+	hit, match, _, err := m.walkPacketFlowResult(m.rootTable, match, nil, packet)
+	if err != nil {
+		return 0, 0, 0, nil, match, err
+	}
 	rqn, _ := m.resolveTIR(hit, match)
-	return rqn, packet.flowTag, packet.registerB, packet.frame, match
+	return rqn, packet.flowTag, packet.registerB, packet.frame, match, nil
 }
 
 func (m *Model) resolveTIR(hit *flowEntry, match [512]byte) (uint32, uint32) {

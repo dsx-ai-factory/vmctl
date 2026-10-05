@@ -59,9 +59,9 @@ func TestHWSIPv6SourceHashComposition(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				tag, ok := m.selectTag(m.hwsLeaves[resourceKey{hwsDefiner, id}], match)
-				if !ok || !bytes.Equal(tag[:], expected) || hwsTagHash(tag) != want {
-					t.Fatalf("stage%d tag%x valid=%v hash%x", i, tag, ok, hwsTagHash(tag))
+				tag, selectorErr := m.selectTag(m.hwsLeaves[resourceKey{hwsDefiner, id}], match)
+				if selectorErr != nil || !bytes.Equal(tag[:], expected) || hwsTagHash(tag) != want {
+					t.Fatalf("stage%d tag%x valid=%v hash%x", i, tag, selectorErr, hwsTagHash(tag))
 				}
 			}
 			original := m.hwsLeaves[resourceKey{hwsRTC, old}]
@@ -124,7 +124,10 @@ func TestHWSIPv6SourceHashComposition(t *testing.T) {
 				t.Fatal("two-stage hash composition did not match terminal C5/C1")
 			}
 			p := flowPacket{frame: frame, registerB: packet.registerB, flowTag: packet.flowTag}
-			hit, result, end := m.walkPacketFlowResult(table, switchMatch(packet), nil, &p)
+			hit, result, end, lookupErr := m.walkPacketFlowResult(table, switchMatch(packet), nil, &p)
+			if lookupErr != nil {
+				t.Fatal(lookupErr)
+			}
 			if hit == nil || end != flowHit || binary.BigEndian.Uint32(result[216:]) != tt.hash1 || binary.BigEndian.Uint32(result[232:]) != wantedC1 || p.registerB != packet.registerB || p.flowTag != packet.flowTag {
 				t.Fatal("composed hash metadata mismatch")
 			}
@@ -156,10 +159,10 @@ func TestHWSIPv6SourceBounds(t *testing.T) {
 				frame = append(append(append([]byte{}, frame[:12]...), 0x81, 0, 0, 1), frame[12:]...)
 			}
 			parsed := packetMatch(frame)
-			tag, ok := m.selectTag(def, parsed)
+			tag, selectorErr := m.selectTag(def, parsed)
 			expected := []byte{9, 10, 11, 12, 5, 6, 7, 8, 1, 2, 3, 4, 0x20, 1, 0x0d, 0xb8}
-			if !ok || valid && !bytes.Equal(tag[4:20], expected) || !valid && !allZero(tag[4:20]) {
-				t.Fatalf("source tag%x valid=%v", tag, ok)
+			if selectorErr != nil || valid && !bytes.Equal(tag[4:20], expected) || !valid && !allZero(tag[4:20]) {
+				t.Fatalf("source tag%x valid=%v", tag, selectorErr)
 			}
 			before := packetMatch(ipv6SrcFrame61())
 			binary.BigEndian.PutUint32(before[216:], 0x12345678)
@@ -172,7 +175,7 @@ func TestHWSIPv6SourceBounds(t *testing.T) {
 				clear(bad.context[96:])
 				bad.context[35] = selector
 				bad.context[116] = 255
-				if _, ok := m.selectTag(&bad, parsed); ok {
+				if _, selectorErr := m.selectTag(&bad, parsed); selectorErr == nil {
 					t.Fatalf("adjacent DW%d accepted", selector)
 				}
 			}

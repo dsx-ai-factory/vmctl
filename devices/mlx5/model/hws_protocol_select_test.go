@@ -23,11 +23,11 @@ func TestHWSProtocolCapturedQueue(t *testing.T) {
 	did := mustCommand(t, m, 0xa00, protocolDefiner62(t))
 	def := m.hwsLeaves[resourceKey{hwsDefiner, did}]
 	frame := tupleFrame58(false, false)
-	tag, ok := m.selectTag(def, packetMatch(frame))
+	tag, selectorErr := m.selectTag(def, packetMatch(frame))
 	var expected [32]byte
 	expected[19], expected[21] = 17, 16
-	if !ok || tag != expected {
-		t.Fatalf("captured protocol tag%x valid=%v", tag, ok)
+	if selectorErr != nil || tag != expected {
+		t.Fatalf("captured protocol tag%x valid=%v", tag, selectorErr)
 	}
 	original := m.hwsLeaves[resourceKey{hwsRTC, old}]
 	in := hwsRequest(0, hwsRTC, 0, 144)
@@ -143,17 +143,17 @@ func TestHWSProtocolSelectorSemantics(t *testing.T) {
 				protocol, family = 0, 0
 			}
 			parsed := packetMatch(frame)
-			tag, ok := m.selectTag(def, parsed)
+			tag, selectorErr := m.selectTag(def, parsed)
 			var expected [32]byte
 			expected[19], expected[21] = protocol, family
-			if !ok || tag != expected {
+			if selectorErr != nil || tag != expected {
 				t.Fatalf("protocol tag%x want%x", tag, expected)
 			}
 			partial := *def
 			partial.context[115] = 0xf0
-			got, ok := m.selectTag(&partial, parsed)
+			got, selectorErr := m.selectTag(&partial, parsed)
 			expected[19] &= 0xf0
-			if !ok || got != expected {
+			if selectorErr != nil || got != expected {
 				t.Fatal("partial protocol mask")
 			}
 			before := packetMatch(tupleFrame58(false, true))
@@ -167,7 +167,7 @@ func TestHWSProtocolSelectorSemantics(t *testing.T) {
 				clear(bad.context[96:])
 				bad.context[51] = field
 				bad.context[127] = 255
-				if _, ok := m.selectTag(&bad, parsed); ok {
+				if _, selectorErr := m.selectTag(&bad, parsed); selectorErr == nil {
 					t.Fatalf("unsupported byte%d", field)
 				}
 			}
@@ -176,8 +176,8 @@ func TestHWSProtocolSelectorSemantics(t *testing.T) {
 	// An unrelated inner protocol must never supply the outer selector.
 	match := packetMatch(tupleFrame58(false, false))
 	set(match[128:], "fte_match_set_lyr_2_4", "ip_protocol", 6)
-	tag, ok := m.selectTag(def, match)
-	if !ok || tag[19] != 17 {
+	tag, selectorErr := m.selectTag(def, match)
+	if selectorErr != nil || tag[19] != 17 {
 		t.Fatal("inner protocol aliased outer")
 	}
 }

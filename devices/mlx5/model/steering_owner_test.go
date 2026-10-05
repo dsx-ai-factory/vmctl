@@ -90,7 +90,10 @@ func TestDevXOwnedSteeringGraph(t *testing.T) {
 	mustCommand(t, m, 0x936, ownedRule(uid, second, sg, 0, counter, 0))
 	// Evaluate the isolated graph; no userspace command may attach a global root.
 	frame := ethernetFrame()
-	hit, match, evaluation := m.evaluateFlow(first, packetMatch(frame), frame, time.Now())
+	hit, match, evaluation, lookupErr := m.evaluateFlow(first, packetMatch(frame), frame, time.Now())
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
 	evaluation.commit()
 	if hit != nil || binary.BigEndian.Uint32(match[236:]) != 0x12340000 {
 		t.Fatal("owned SET-C0/table-jump/drop graph not executed")

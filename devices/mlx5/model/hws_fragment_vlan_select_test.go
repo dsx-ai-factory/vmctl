@@ -51,28 +51,37 @@ func TestHWSFragmentVLANCapturedQueue(t *testing.T) {
 	}
 	match := packetMatch(tupleFrame58(false, false))
 	binary.BigEndian.PutUint32(match[236:], 0x00010000)
-	tag, ok := m.selectTag(m.hwsLeaves[resourceKey{hwsDefiner, did}], match)
-	if !ok || !bytes.Equal(tag[:], w[96:]) {
+	tag, selectorErr := m.selectTag(m.hwsLeaves[resourceKey{hwsDefiner, did}], match)
+	if selectorErr != nil || !bytes.Equal(tag[:], w[96:]) {
 		t.Fatalf("literal captured tag mismatch %x", tag)
 	}
-	hit, _, ok := m.rtcMatch(m.tables[target], match)
-	if !ok || hit == nil || hit.action&2 == 0 || hit.counter != base+128 {
+	hit, _, selectorErr := m.rtcMatch(m.tables[target], match)
+	if selectorErr != nil || hit == nil || hit.action&2 == 0 || hit.counter != base+128 {
 		t.Fatal("captured rule did not match DROP/counter")
 	}
 	packet := &flowPacket{frame: tupleFrame58(false, false), registerA: 7, registerB: 8, flowTag: 9}
-	_, after, evaluation := m.evaluateFlowPacket(target, match, packet, time.Time{})
+	_, after, evaluation, lookupErr := m.evaluateFlowPacket(target, match, packet, time.Time{})
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
 	evaluation.commit()
 	if m.flowCounters[base+128].packets != 1 || after != match || packet.registerA != 7 || packet.registerB != 8 || packet.flowTag != 9 {
 		t.Fatal("queued DROP accounting or metadata changed")
 	}
 	set(match[:], "fte_match_set_lyr_2_4", "frag", 1)
-	hit, _, _ = m.rtcMatch(m.tables[target], match)
+	hit, _, selectorErr = m.rtcMatch(m.tables[target], match)
+	if selectorErr != nil {
+		t.Fatal(selectorErr)
+	}
 	if hit != nil {
 		t.Fatal("fragment matched unfragmented rule")
 	}
 	set(match[:], "fte_match_set_lyr_2_4", "frag", 0)
 	set(match[:], "fte_match_set_lyr_2_4", "cvlan_tag", 1)
-	hit, _, _ = m.rtcMatch(m.tables[target], match)
+	hit, _, selectorErr = m.rtcMatch(m.tables[target], match)
+	if selectorErr != nil {
+		t.Fatal(selectorErr)
+	}
 	if hit != nil {
 		t.Fatal("VLAN matched untagged rule")
 	}
@@ -104,14 +113,14 @@ func TestHWSFragmentVLANPacketTags(t *testing.T) {
 			expected[17] = 0x10 | tc.vlan
 			expected[22] = 8
 			before := match
-			tag, ok := m.selectTag(d, match)
-			if !ok || tag != expected || match != before {
-				t.Fatalf("tag %x want%x valid%v", tag, expected, ok)
+			tag, selectorErr := m.selectTag(d, match)
+			if selectorErr != nil || tag != expected || match != before {
+				t.Fatalf("tag %x want%x valid%v", tag, expected, selectorErr)
 			}
 			p := flowPacket{frame: tupleFrame58(false, false), registerA: 3, registerB: 4, flowTag: 5}
 			p.refresh(&match)
-			tag, ok = m.selectTag(d, match)
-			if !ok || tag[16] != 0 || tag[17] != 0x10 || match[224] != 0xaa || p.registerA != 3 || p.registerB != 4 || p.flowTag != 5 {
+			tag, selectorErr = m.selectTag(d, match)
+			if selectorErr != nil || tag[16] != 0 || tag[17] != 0x10 || match[224] != 0xaa || p.registerA != 3 || p.registerB != 4 || p.flowTag != 5 {
 				t.Fatal("reparse did not clear fields/preserve metadata")
 			}
 		})
@@ -123,7 +132,7 @@ func TestHWSFragmentVLANUnknownMasks(t *testing.T) {
 		d := &hwsLeaf{}
 		d.context[51] = tc.src
 		d.context[127] = tc.mask
-		if _, ok := m.selectTag(d, packetMatch(tupleFrame58(false, false))); ok {
+		if _, selectorErr := m.selectTag(d, packetMatch(tupleFrame58(false, false))); selectorErr == nil {
 			t.Fatalf("unsupported HL%d mask%x accepted", tc.src, tc.mask)
 		}
 	}

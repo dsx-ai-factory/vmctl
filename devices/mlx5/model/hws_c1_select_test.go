@@ -89,7 +89,10 @@ func TestHWSC1SelectQueuedConstantAndMasks(t *testing.T) {
 				original := bytes.Clone(frame)
 				match := packetMatch(frame)
 				binary.BigEndian.PutUint32(match[236:], 0x76543210)
-				rqn, tag, b, received, result := m.steerPacketTagged(match, frame, 0xfedcba98, 0xabcdef)
+				rqn, tag, b, received, result, lookupErr := m.steerPacketTagged(match, frame, 0xfedcba98, 0xabcdef)
+				if lookupErr != nil {
+					t.Fatal(lookupErr)
+				}
 				if want {
 					if rqn == 0 || b != 0xfedcba98 || tag != 0xabcdef || binary.BigEndian.Uint32(result[236:]) != 0x76543210 {
 						t.Fatal("C1 match lost C0/B/tag")

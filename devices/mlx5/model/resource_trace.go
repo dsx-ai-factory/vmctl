@@ -103,3 +103,12 @@ func (m *Model) traceValidationError(err error) {
 		m.ResourceTrace("mlx5 validation-reject: %v", err)
 	}
 }
+
+// Packet ingress/TX boundaries consume a malformed steering result by dropping
+// that packet. This is recoverable: log the cause once, then continue servicing
+// other packets rather than escalating it into a device/transport failure.
+func (m *Model) tracePacketDrop(err error) {
+	if m.ResourceTrace != nil {
+		m.ResourceTrace("mlx5 packet-drop warning: %v", err)
+	}
+}

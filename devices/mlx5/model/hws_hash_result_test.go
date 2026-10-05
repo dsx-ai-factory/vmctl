@@ -110,11 +110,14 @@ func TestHWSHashResultCurrentRTC(t *testing.T) {
 			if len(link.tx) != 1 {
 				t.Fatalf("hashresult C1 wanted%08x", want)
 			}
-			hit, match, evaluation := m.evaluateFlowTagged(table, switchMatch(packet), packet.frame, time.Now(), packet.registerB, packet.flowTag)
+			hit, match, evaluation, lookupErr := m.evaluateFlowTagged(table, switchMatch(packet), packet.frame, time.Now(), packet.registerB, packet.flowTag)
+			if lookupErr != nil {
+				t.Fatal(lookupErr)
+			}
 			if hit == nil || binary.BigEndian.Uint32(match[232:]) != want || binary.BigEndian.Uint32(match[236:]) != 0xaabbccdd || evaluation.registerB != packet.registerB || evaluation.flowTag != packet.flowTag || !bytes.Equal(evaluation.frame, packet.frame) {
 				t.Fatal("hash copy clobbered unrelated state")
 			}
-			if m.lookupFlow(table, switchMatch(packet)) != nil {
+			if hit, err := m.lookupFlow(table, switchMatch(packet)); err == nil || hit != nil {
 				t.Fatal("read-only executed hash copy")
 			}
 			ownerStatus(t, m, 0xa01, st, 16, 6)

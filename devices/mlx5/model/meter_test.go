@@ -252,7 +252,9 @@ func TestMeterBackpressureAndInspectionDoNotConsumeCredit(t *testing.T) {
 	m.SetStatistics(c)
 	link.blocked = true
 	for range 3 {
-		m.lookupFlow(m.fdbRoot, switchMatch(packet))
+		if _, err := m.lookupFlow(m.fdbRoot, switchMatch(packet)); err != nil {
+			t.Fatal(err)
+		}
 		if ok, err := m.forwardSwitch(packet); err != nil || !ok {
 			t.Fatalf("blocked forward: consumed=%v error=%v", ok, err)
 		}

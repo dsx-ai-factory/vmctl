@@ -179,11 +179,23 @@ func (m *Model) discardSFPackets(function uint16) {
 		if packet.source == function {
 			return true
 		}
-		match, admitted := m.ingressMatch(packet)
+		match, admitted, err := m.ingressMatch(packet)
+		if err != nil {
+			if m.ResourceTrace != nil {
+				m.ResourceTrace("mlx5 queue-cleanup warning: retaining packet with unresolved destination: %v", err)
+			}
+			return false
+		}
 		if !admitted {
 			return false
 		}
-		hit, _, _ := m.walkFlowResult(m.fdbRoot, match, nil)
+		hit, _, _, err := m.walkFlowResult(m.fdbRoot, match, nil)
+		if err != nil {
+			if m.ResourceTrace != nil {
+				m.ResourceTrace("mlx5 queue-cleanup warning: retaining packet with unresolved destination: %v", err)
+			}
+			return false
+		}
 		if hit != nil && len(hit.branches) != 0 {
 			return true
 		}
@@ -254,12 +266,23 @@ func (m *Model) pendingSwitchPackets() []switchPacket {
 // nothing blocks indefinitely anymore, and they are cheap insurance against
 // any future destination type that needs to hold instead of drop.
 func (m *Model) forwardSwitch(packet switchPacket) (bool, error) {
-	match, admitted := m.ingressMatch(packet)
+	match, admitted, err := m.ingressMatch(packet)
+	if err != nil {
+		m.tracePacketDrop(err)
+		m.stats.Add(statistics.SwitchNoMatch, 1)
+		return true, nil
+	}
 	if !admitted {
 		m.stats.Add(statistics.SwitchNoMatch, 1)
 		return true, nil
 	}
-	hit, match, evaluation := m.evaluateFlowTagged(m.fdbRoot, match, packet.frame, time.Now(), packet.registerB, packet.flowTag)
+	hit, match, evaluation, err := m.evaluateFlowTagged(m.fdbRoot, match, packet.frame, time.Now(), packet.registerB, packet.flowTag)
+	if err != nil {
+		evaluation.commit()
+		m.tracePacketDrop(err)
+		m.stats.Add(statistics.SwitchNoMatch, 1)
+		return true, nil
+	}
 	if hit != nil && len(hit.branches) != 0 {
 		return m.forwardReplicas(packet, hit, match, evaluation)
 	}
@@ -317,7 +340,12 @@ func (m *Model) deliverSwitch(packet switchPacket, hit *flowEntry, match [512]by
 		return true, nil
 	case hit.destination == uint32(m.managerVport()):
 		match = m.managerReceiveMatch(match)
-		rqn, flowTag, registerB, received, rxMatch := m.steerPacketTagged(match, packet.frame, evaluation.registerB, evaluation.flowTag)
+		rqn, flowTag, registerB, received, rxMatch, err := m.steerPacketTagged(match, packet.frame, evaluation.registerB, evaluation.flowTag)
+		if err != nil {
+			m.tracePacketDrop(err)
+			m.stats.Add(statistics.RXNoQueue, 1)
+			return true, nil
+		}
 		rq := m.objects[resourceKey{0x908, rqn}]
 		if rq == nil || get(rq.context, "rqc", "state") != 1 {
 			m.stats.Add(statistics.RXNoQueue, 1)
@@ -407,7 +435,13 @@ func (m *Model) forwardReplicas(source switchPacket, hit *flowEntry, match [512]
 			m.stats.Add(statistics.SwitchUnavailable, uint64(len(work)+1))
 			return true, nil
 		}
-		hit, match, evaluation := m.evaluateFlowPacket(b.table, b.match, &b.packet, time.Now())
+		hit, match, evaluation, err := m.evaluateFlowPacket(b.table, b.match, &b.packet, time.Now())
+		if err != nil {
+			evaluation.commit()
+			m.tracePacketDrop(err)
+			m.stats.Add(statistics.SwitchNoMatch, 1)
+			continue
+		}
 		if hit != nil && len(hit.branches) != 0 {
 			fork(hit, match, evaluation)
 			continue

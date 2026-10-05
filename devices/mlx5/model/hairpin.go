@@ -274,7 +274,12 @@ func (m *Model) processHairpin(id uint32, sq *nicObject) bool {
 	set(p.match[64:], "fte_match_set_misc", "source_port", uint64(m.managerVport()))
 	// DPDK flow_hairpin_split matches the full32 RX REG_B value in
 	// peer TX REG_A. Keep B, C registers and the independent tag intact.
-	frame, evaluation, keep := m.steerTransmitRegisters(p.frame, p.match, p.registerB, p.registerB, p.flowTag)
+	frame, evaluation, keep, err := m.steerTransmitRegisters(p.frame, p.match, p.registerB, p.registerB, p.flowTag)
+	if err != nil {
+		m.tracePacketDrop(err)
+		m.stats.Add(statistics.SwitchUnavailable, 1)
+		return true
+	}
 	if !keep {
 		return true
 	}

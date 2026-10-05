@@ -137,13 +137,13 @@ func TestHWSMetadataSelectorByteOrderAndPartialMasks(t *testing.T) {
 		}
 		match := switchMatch(switchPacket{source: port, frame: ethernetFrame()})
 		binary.BigEndian.PutUint32(match[236:], 0x89abcdef)
-		tag, ok := m.selectTag(def, match)
-		if !ok || binary.BigEndian.Uint32(tag[20:24]) != 0x800bcd0f || tag[31] != byte(wantGVMI>>8) || tag[30] != byte(wantGVMI)&0xf0 {
-			t.Fatalf("port%x tag=%x ok=%v", port, tag, ok)
+		tag, selectorErr := m.selectTag(def, match)
+		if selectorErr != nil || binary.BigEndian.Uint32(tag[20:24]) != 0x800bcd0f || tag[31] != byte(wantGVMI>>8) || tag[30] != byte(wantGVMI)&0xf0 {
+			t.Fatalf("port%x tag=%x selectorErr=%v", port, tag, selectorErr)
 		}
 	}
 	match := switchMatch(switchPacket{source: 0x1234, frame: ethernetFrame()})
-	if _, ok := m.selectTag(def, match); ok {
+	if _, selectorErr := m.selectTag(def, match); selectorErr == nil {
 		t.Fatal("unknown source aliased uplink GVMI")
 	}
 	// Adjacent parser bytes remain unsupported, including fields outside C0..C7.
@@ -151,7 +151,7 @@ func TestHWSMetadataSelectorByteOrderAndPartialMasks(t *testing.T) {
 		bad := bytes.Clone(in)
 		bad[16+35] = selector
 		id := mustCommand(t, m, 0xa00, bad)
-		if _, ok := m.selectTag(m.hwsLeaves[resourceKey{hwsDefiner, id}], switchMatch(switchPacket{source: m.managerVport(), frame: ethernetFrame()})); ok {
+		if _, selectorErr := m.selectTag(m.hwsLeaves[resourceKey{hwsDefiner, id}], switchMatch(switchPacket{source: m.managerVport(), frame: ethernetFrame()})); selectorErr == nil {
 			t.Fatal("unsupported metadata selector accepted")
 		}
 	}

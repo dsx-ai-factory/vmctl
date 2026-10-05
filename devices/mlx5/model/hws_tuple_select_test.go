@@ -63,13 +63,13 @@ func TestHWSTupleCapturedTagAndQueue(t *testing.T) {
 	frame := tupleFrame58(false, false)
 	match := packetMatch(frame)
 	binary.BigEndian.PutUint32(match[216:], 0xaabbccdd)
-	tag, ok := m.selectTag(leaf, match)
+	tag, selectorErr := m.selectTag(leaf, match)
 	raw, err := hex.DecodeString("aabbccddc6336402c00002011234567820000000001800000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !ok || !bytes.Equal(tag[:], raw) {
-		t.Fatalf("captured tag %x valid=%v", tag, ok)
+	if selectorErr != nil || !bytes.Equal(tag[:], raw) {
+		t.Fatalf("captured tag %x valid=%v", tag, selectorErr)
 	}
 	// Independent reflected-polynomial bit iteration over the literal tag gives
 	// CRC d0d318da in the hardware byte order (not Go's standard CRC32 seed).
@@ -106,7 +106,10 @@ func TestHWSTupleCapturedTagAndQueue(t *testing.T) {
 		t.Fatal("captured SELECT did not forward")
 	}
 	p := flowPacket{frame: frame, registerB: packet.registerB, flowTag: packet.flowTag}
-	hit, result, end := m.walkPacketFlowResult(table, match, nil, &p)
+	hit, result, end, lookupErr := m.walkPacketFlowResult(table, match, nil, &p)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
 	if hit == nil || end != flowHit || binary.BigEndian.Uint32(result[232:]) != 0xda0 || p.registerB != packet.registerB || p.flowTag != packet.flowTag {
 		t.Fatal("captured tuple hash copy lost state")
 	}
@@ -117,7 +120,7 @@ func TestHWSTupleCapturedTagAndQueue(t *testing.T) {
 		clear(bad.context[96:])
 		bad.context[35] = selector
 		bad.context[116] = 0xff
-		if _, ok := m.selectTag(&bad, match); ok {
+		if _, selectorErr := m.selectTag(&bad, match); selectorErr == nil {
 			t.Fatalf("neighbor DW%d accepted", selector)
 		}
 	}
@@ -131,8 +134,8 @@ func TestHWSTupleParserBounds(t *testing.T) {
 	for _, v6 := range []bool{false, true} {
 		for _, tcp := range []bool{false, true} {
 			frame := tupleFrame58(v6, tcp)
-			tag, ok := m.selectTag(def, packetMatch(frame))
-			if !ok || !bytes.Equal(tag[12:16], []byte{0x12, 0x34, 0x56, 0x78}) {
+			tag, selectorErr := m.selectTag(def, packetMatch(frame))
+			if selectorErr != nil || !bytes.Equal(tag[12:16], []byte{0x12, 0x34, 0x56, 0x78}) {
 				t.Fatal("valid ports missing")
 			}
 			if v6 && !allZero(tag[4:12]) {
@@ -169,8 +172,8 @@ func TestHWSTupleParserBounds(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			frame := tt.mutate(tupleFrame58(false, false))
 			parsed := packetMatch(frame)
-			tag, ok := m.selectTag(def, parsed)
-			if !ok {
+			tag, selectorErr := m.selectTag(def, parsed)
+			if selectorErr != nil {
 				t.Fatal("selector rejected")
 			}
 			if (!allZero(tag[4:12])) != tt.addresses || (!allZero(tag[12:16])) != tt.ports {
@@ -199,8 +202,8 @@ func TestHWSTupleParserBounds(t *testing.T) {
 		case "longUDP":
 			binary.BigEndian.PutUint16(frame[58:], 25)
 		}
-		tag, ok := m.selectTag(def, packetMatch(frame))
-		if !ok || !allZero(tag[4:16]) {
+		tag, selectorErr := m.selectTag(def, packetMatch(frame))
+		if selectorErr != nil || !allZero(tag[4:16]) {
 			t.Fatalf("IPv6 %s leaked tuple %x", mutation, tag)
 		}
 	}
@@ -229,8 +232,8 @@ func TestHWSTupleParserBounds(t *testing.T) {
 					frame[23] = 60
 				}
 			}
-			tag, ok := m.selectTag(def, packetMatch(frame))
-			if !ok || !allZero(tag[12:16]) {
+			tag, selectorErr := m.selectTag(def, packetMatch(frame))
+			if selectorErr != nil || !allZero(tag[12:16]) {
 				t.Fatalf("v6=%v %s invalid ports %x", v6, bad, tag)
 			}
 		}

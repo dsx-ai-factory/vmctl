@@ -288,7 +288,12 @@ func (w packetWork) run() (bool, error) {
 			}
 			return true, nil
 		}
-		rqn, flowTag, registerB, frame, match := m.steerPacket(packetMatch(frame), frame, 0)
+		rqn, flowTag, registerB, frame, match, err := m.steerPacket(packetMatch(frame), frame, 0)
+		if err != nil {
+			m.tracePacketDrop(err)
+			m.stats.Add(statistics.RXNoQueue, 1)
+			return true, nil
+		}
 		rq := m.objects[resourceKey{0x908, rqn}]
 		if rq == nil || get(rq.context, "rqc", "state") != 1 {
 			m.stats.Add(statistics.RXNoQueue, 1)

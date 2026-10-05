@@ -77,6 +77,9 @@ func (p *flowPacket) refresh(match *[512]byte) bool {
 	parsed := packetMatch(p.frame)
 	copy(match[:64], parsed[:64])
 	copy(match[128:192], parsed[128:192])
+	for _, name := range []string{"outer_tcp_seq_num", "icmp_type", "icmp_code", "icmpv6_type", "icmpv6_code"} {
+		set(match[256:], "fte_match_set_misc3", name, get(parsed[256:], "fte_match_set_misc3", name))
+	}
 	set(match[64:], "fte_match_set_misc", "inner_esp_spi", get(parsed[64:], "fte_match_set_misc", "inner_esp_spi"))
 	set(match[64:], "fte_match_set_misc", "outer_esp_spi", get(parsed[64:], "fte_match_set_misc", "outer_esp_spi"))
 	return true

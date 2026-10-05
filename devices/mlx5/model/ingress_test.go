@@ -68,13 +68,19 @@ func TestIngressACLPerVportMetadata(t *testing.T) {
 		ingressRoot(t, m, port, table)
 	}
 	for i, port := range ports {
-		match, allow := m.ingressMatch(switchPacket{source: port, frame: ethernetFrame()})
+		match, allow, lookupErr := m.ingressMatch(switchPacket{source: port, frame: ethernetFrame()})
+		if lookupErr != nil {
+			t.Fatal(lookupErr)
+		}
 		if !allow || binary.BigEndian.Uint32(match[236:]) != uint32(i+1)<<16 {
 			t.Fatalf("port %x metadata=%x allow=%v", port, match[236:240], allow)
 		}
 	}
 	// An unconfigured VF has no implicit tag; it cannot borrow its peer's ACL.
-	match, allow := m.ingressMatch(switchPacket{source: 2, frame: ethernetFrame()})
+	match, allow, lookupErr := m.ingressMatch(switchPacket{source: 2, frame: ethernetFrame()})
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
 	if !allow || binary.BigEndian.Uint32(match[236:]) != 0 {
 		t.Fatal("unconfigured vport inherited another ACL")
 	}
@@ -177,7 +183,10 @@ func TestIngressACLTableChainAndLifecycle(t *testing.T) {
 	set(in[24:], "flow_table_context", "table_miss_id", uint64(b))
 	mustCommand(t, m, 0x93c, in)
 	ingressRoot(t, m, port, a)
-	match, allow := m.ingressMatch(switchPacket{source: port, frame: ethernetFrame()})
+	match, allow, lookupErr := m.ingressMatch(switchPacket{source: port, frame: ethernetFrame()})
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
 	if !allow || binary.BigEndian.Uint32(match[236:]) != 0x12340000 {
 		t.Fatal("same-vport miss chain lost metadata")
 	}
@@ -187,7 +196,10 @@ func TestIngressACLTableChainAndLifecycle(t *testing.T) {
 	binary.BigEndian.PutUint32(rule[832:], b)
 	rule[832] = 1
 	mustCommand(t, m, 0x936, rule)
-	match, allow = m.ingressMatch(switchPacket{source: port, frame: ethernetFrame()})
+	match, allow, lookupErr = m.ingressMatch(switchPacket{source: port, frame: ethernetFrame()})
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
 	if !allow || binary.BigEndian.Uint32(match[236:]) != 0x12340000 {
 		t.Fatal("same-vport jump lost metadata")
 	}

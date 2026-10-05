@@ -47,9 +47,9 @@ func TestHWSIPv6DestinationCapture(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			tag, ok := m.selectTag(def, match)
-			if !ok || !bytes.Equal(tag[:], expected) {
-				t.Fatalf("tag %x valid=%v", tag, ok)
+			tag, selectorErr := m.selectTag(def, match)
+			if selectorErr != nil || !bytes.Equal(tag[:], expected) {
+				t.Fatalf("tag %x valid=%v", tag, selectorErr)
 			}
 			// Independent polynomial bit iteration of the literal tag, byte reversed
 			// as required by the device CRC contract.
@@ -94,7 +94,10 @@ func TestHWSIPv6DestinationCapture(t *testing.T) {
 				t.Fatal("captured rule did not forward")
 			}
 			p := flowPacket{frame: frame, registerB: packet.registerB, flowTag: packet.flowTag}
-			hit, result, end := m.walkPacketFlowResult(table, match, nil, &p)
+			hit, result, end, lookupErr := m.walkPacketFlowResult(table, match, nil, &p)
+			if lookupErr != nil {
+				t.Fatal(lookupErr)
+			}
 			if hit == nil || end != flowHit || binary.BigEndian.Uint32(result[232:]) != (crc&255)<<4 || p.registerB != packet.registerB || p.flowTag != packet.flowTag {
 				t.Fatal("IPv6 hash copy or metadata mismatch")
 			}
@@ -103,7 +106,7 @@ func TestHWSIPv6DestinationCapture(t *testing.T) {
 				clear(bad.context[96:])
 				bad.context[35] = selector
 				bad.context[116] = 255
-				if _, ok := m.selectTag(&bad, match); ok {
+				if _, selectorErr := m.selectTag(&bad, match); selectorErr == nil {
 					t.Fatalf("unsupported adjacent DW%d", selector)
 				}
 			}
@@ -135,9 +138,9 @@ func TestHWSIPv6DestinationBounds(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			frame := tt.modify(ipv6DstFrame59(false))
 			match := packetMatch(frame)
-			tag, ok := m.selectTag(def, match)
-			if !ok || (!allZero(tag[4:20])) != tt.addr || (!allZero(tag[25:27])) != tt.ports {
-				t.Fatalf("tag %x valid=%v", tag, ok)
+			tag, selectorErr := m.selectTag(def, match)
+			if selectorErr != nil || (!allZero(tag[4:20])) != tt.addr || (!allZero(tag[25:27])) != tt.ports {
+				t.Fatalf("tag %x valid=%v", tag, selectorErr)
 			}
 			if tt.addr && !bytes.Equal(tag[4:20], []byte{0x99, 0xaa, 0xbb, 0xcc, 0x55, 0x66, 0x77, 0x88, 0x11, 0x22, 0x33, 0x44, 0x20, 1, 0xd, 0xb8}) {
 				t.Fatal("address word order")

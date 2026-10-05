@@ -93,7 +93,10 @@ func TestHWSMeterCapturedRedColorBlind(t *testing.T) {
 			f.link.blocked = false
 			now := time.Unix(100, 0)
 			for i, want := range []uint32{2, 0} {
-				hit, match, eval := f.m.evaluateFlow(f.m.fdbRoot, switchMatch(f.packet), f.packet.frame, now)
+				hit, match, eval, lookupErr := f.m.evaluateFlow(f.m.fdbRoot, switchMatch(f.packet), f.packet.frame, now)
+				if lookupErr != nil {
+					t.Fatal(lookupErr)
+				}
 				if (hit != nil) != (i == 0) || binary.BigEndian.Uint32(match[216:220]) != 0xa5a5a500|want {
 					t.Fatal("RED input must not override color-blind token result")
 				}
