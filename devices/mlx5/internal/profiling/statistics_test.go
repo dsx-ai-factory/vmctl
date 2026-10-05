@@ -14,7 +14,6 @@ import (
 )
 
 func TestStatisticsHTTPAttachmentLifetime(t *testing.T) {
-	t.Setenv("VM_MLX5_PPROF", "1")
 	first, second := acquire(t), acquire(t)
 	a, b := &statistics.Collection{}, &statistics.Collection{}
 	first.Observe("dpu", a)

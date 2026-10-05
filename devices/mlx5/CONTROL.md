@@ -226,10 +226,9 @@ one coherent buffer per direction. Closing the endpoint revokes the addresses
 with a register readback before freeing memory. Userspace reads and writes the
 endpoint; no userspace physical addresses are exposed.
 
-`mlx5-backend` automatically uses this endpoint when available. Set
-`VM_MLX5_PACKET_COPY=dma` to require it, or `VM_MLX5_PACKET_COPY=mmio` to use
-the original payload window for comparison. This changes packet copying between
-the backend and emulated server; the TAP and OVS forwarding paths are unchanged.
+`mlx5-backend` automatically uses this endpoint when available, falling back to
+the payload window when unavailable. Transport selection has no environment
+overrides; the TAP and OVS forwarding paths are unchanged.
 The DPU image installs the module through DKMS and loads it before the backend.
 
 The private OVS wire interfaces `p0virt` and `p1virt` must have GRO disabled.

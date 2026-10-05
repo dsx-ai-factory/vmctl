@@ -39,17 +39,11 @@ type Lease struct {
 	err    error
 }
 
-// Acquire starts no work unless VM_MLX5_PPROF=1. Call only from OnAttach,
+// Acquire starts no work unless enabled. Call only from OnAttach,
 // never during metadata generation. All attachments share this Go runtime.
-func Acquire() (*Lease, error) {
-	switch os.Getenv("VM_MLX5_PPROF") {
-	case "", "0":
+func Acquire(enabled bool) (*Lease, error) {
+	if !enabled {
 		return nil, nil
-	case "1":
-	default:
-		return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput,
-			Summary: "mlx5 profiling setting is invalid",
-			Hint:    "set VM_MLX5_PPROF to 1 to enable profiling, or 0 to disable it"}
 	}
 	shared.Lock()
 	defer shared.Unlock()
