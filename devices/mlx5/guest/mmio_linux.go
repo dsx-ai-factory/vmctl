@@ -56,15 +56,11 @@ func OpenPacketBAR(path string) (*BAR, error) {
 	if err != nil {
 		return nil, err
 	}
-	mode := os.Getenv("VM_MLX5_PACKET_COPY")
-	if mode != "" && mode != "dma" && mode != "mmio" {
-		return nil, failure("Invalid packet copy mode; expected dma or mmio", b.Close())
-	}
 	features, err := b.Read(packet.Features)
 	if err != nil {
 		return nil, errors.Join(err, b.Close())
 	}
-	if mode != "mmio" && features&packet.FeatureDMA != 0 {
+	if features&packet.FeatureDMA != 0 {
 		node := filepath.Join("/dev", "mlx5-packet-"+filepath.Base(filepath.Dir(path)))
 		f, err := os.OpenFile(node, os.O_RDWR, 0)
 		if err == nil {
@@ -76,19 +72,16 @@ func OpenPacketBAR(path string) (*BAR, error) {
 			if features&packet.FeatureBatchRX != 0 && ready == 1 {
 				b.bulk.batch = make([]byte, packet.BatchSize)
 			}
-			if features&packet.FeatureBatchTX != 0 && os.Getenv("VM_MLX5_PACKET_TX_BATCH") != "0" {
+			if features&packet.FeatureBatchTX != 0 {
 				ready, err := b.Read(packet.BatchTXReady)
 				if err != nil {
 					return nil, errors.Join(err, b.Close())
 				}
 				b.bulk.txBatch = ready == 1
 			}
-		} else if mode == "dma" || !errors.Is(err, os.ErrNotExist) {
+		} else if !errors.Is(err, os.ErrNotExist) {
 			return nil, barError("Cannot open device packet DMA buffers", node, errors.Join(err, b.Close()))
 		}
-	}
-	if mode == "dma" && b.bulk == nil {
-		return nil, failure("Device packet DMA is unavailable", b.Close())
 	}
 	if b.bulk != nil {
 		log.Printf("mlx5 packet transport: DMA buffers")

@@ -49,7 +49,10 @@ func Setup(s *native.Setup) error {
 	if err := s.UseFilesystem(); err != nil {
 		return err
 	}
-	counters := profilingStatistics()
+	counters, err := profilingStatistics(s)
+	if err != nil {
+		return err
+	}
 	router := packet.NewRouter(s.Peers())
 	router.SetStatistics(counters)
 	factoryMAC, err := configuredFactoryMAC(s)
@@ -58,7 +61,7 @@ func Setup(s *native.Setup) error {
 	}
 	authority := &firmware.Authority{FactoryMAC: factoryMAC}
 	var timing *eventTiming
-	if os.Getenv("VM_MLX5_PEER_TIMING") == "1" {
+	if debugLogging(s) {
 		tl, err := traceLogger(s)
 		if err != nil {
 			return err
@@ -168,7 +171,10 @@ func setupClientMode(s *native.Setup, withControl, direct bool) error {
 	if err != nil {
 		return err
 	}
-	counters := profilingStatistics()
+	counters, err := profilingStatistics(s)
+	if err != nil {
+		return err
+	}
 	m.SetStatistics(counters)
 	var packetClient *packet.Client
 	var hostClients []*packet.Client
@@ -203,7 +209,7 @@ func setupClientMode(s *native.Setup, withControl, direct bool) error {
 				m.SetPacketLink(uplink)
 			}
 		}
-		if timing != nil && os.Getenv("VM_MLX5_PEER_TIMING") == "1" {
+		if timing != nil && debugLogging(s) {
 			return timing.startPeer(s.Peers())
 		}
 		return nil

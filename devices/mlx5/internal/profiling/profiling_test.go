@@ -19,7 +19,7 @@ import (
 
 func acquire(t *testing.T) *Lease {
 	t.Helper()
-	l, err := Acquire()
+	l, err := Acquire(true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,24 +31,17 @@ func acquire(t *testing.T) *Lease {
 	return l
 }
 
-func TestDisabledAndInvalidConfiguration(t *testing.T) {
-	for _, value := range []string{"", "0"} {
-		t.Setenv("VM_MLX5_PPROF", value)
-		l := acquire(t)
-		if l != nil || l.URL() != "" || shared.server != nil {
-			t.Fatal("disabled profiling created a listener")
-		}
+func TestDisabledConfiguration(t *testing.T) {
+	l, err := Acquire(false)
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Setenv("VM_MLX5_PPROF", "bad-value-must-not-be-rendered")
-	l, err := Acquire()
-	want := "mlx5 profiling setting is invalid\n  hint: set VM_MLX5_PPROF to 1 to enable profiling, or 0 to disable it"
-	if l != nil || !diagnostic.IsCode(err, diagnostic.CodeInvalidInput) || err.Error() != want {
-		t.Fatalf("invalid configuration: lease=%v error=%v", l, err)
+	if l != nil || l.URL() != "" || shared.server != nil {
+		t.Fatal("disabled profiling created a listener")
 	}
 }
 
 func TestSharedAttachmentLifetime(t *testing.T) {
-	t.Setenv("VM_MLX5_PPROF", "1")
 	first, second := acquire(t), acquire(t)
 	if first.URL() != second.URL() || !strings.HasPrefix(first.URL(), "http://127.0.0.1:") {
 		t.Fatalf("attachments did not share a loopback listener: %s %s", first.URL(), second.URL())
@@ -152,7 +145,6 @@ func TestConcurrentCaptureAndCancellation(t *testing.T) {
 }
 
 func TestCloseCancelsActiveProfile(t *testing.T) {
-	t.Setenv("VM_MLX5_PPROF", "1")
 	l := acquire(t)
 	done := make(chan error, 1)
 	go func() {

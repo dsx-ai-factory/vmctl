@@ -193,9 +193,8 @@ With the packet DMA helper installed, feature-negotiated receive and transmit
 batches transfer up to 16 frames per synchronous DMA operation. Each frame
 retains its function and remains a separate peer datagram. Transmit completion
 reports the accepted prefix; the backend retains unsent frames under
-backpressure. Older helpers fall back to single-frame transmission. Set
-`VM_MLX5_PACKET_TX_BATCH=0` in the backend service environment to compare that
-path without rebuilding the device.
+backpressure. Older helpers fall back to single-frame transmission. Transport features are
+negotiated automatically; there are no environment overrides.
 The device uses the framework event API: SQ doorbells schedule the addressed
 queue, peer notifications announce packets and capacity, and CQ rearming
 resumes queues blocked on completions. SF work shares a bounded PF dispatch
@@ -268,12 +267,21 @@ Linux interface MAC overrides. Flash burning and image reads are unsupported.
 
 ## Profiling
 
-Set `VM_MLX5_PPROF=1` in the environment of the `vm` command that starts the
-VMs to enable device profiling, for example:
+Set the mlx5 device parameter `profiling` to `"true"` to enable profiling:
 
-```sh
-VM_MLX5_PPROF=1 vm stack up -f vm.yaml
+```yaml
+devices:
+  nic:
+    build: ./devices/mlx5/cmd/mlx5-direct
+    parameters:
+      profiling: "true"
+      log_level: error
 ```
+
+Apply it using `vm stack up -f vm.yaml`. Changing a device parameter restarts
+its attached VMs. Use `log_level: error` during performance measurements to avoid
+per-command debug logging overhead. Profiling defaults to off and accepts only `"true"` or `"false"`. Environment
+settings do not enable profiling.
 
 An already running QEMU process retains its current device library and settings.
 Each process reports `mlx5 pprof pid=... port=... url=http://127.0.0.1:...`
@@ -520,4 +528,5 @@ Logs are written on the hypervisor host under its temporary directory, normally
 `/tmp/mlx5-trace/<process-id>/mlx5-trace-<port>.log`, with owner-only permissions.
 The directory is created automatically. Invalid levels or an unusable log path
 fail device setup rather than silently disabling requested diagnostics.
-`VM_MLX5_TRACE_DIR` is no longer used; configure the device parameter instead.
+Device logging and peer timing are controlled by `log_level`; `debug` includes
+peer timing. Environment settings are not used.
