@@ -68,7 +68,7 @@ func TestHWSTupleCapturedTagAndQueue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if selectorErr != nil || !bytes.Equal(tag[:], raw) {
+	if selectorErr != nil || !bytes.Equal(tag[:32], raw) {
 		t.Fatalf("captured tag %x valid=%v", tag, selectorErr)
 	}
 	// Independent reflected-polynomial bit iteration over the literal tag gives

@@ -188,7 +188,7 @@ func TestHWSSteRow14Depth2QueuedBounds(t *testing.T) {
 	found := false
 	for v := 0; v < 65536; v++ {
 		binary.BigEndian.PutUint16(frame[2:], uint16(v))
-		var tag [32]byte
+		var tag [44]byte
 		copy(tag[20:24], frame[:4])
 		if hwsTagHash(tag)&65535 == 65535 {
 			found = true

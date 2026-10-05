@@ -50,7 +50,7 @@ func TestCapturedICMPSelectorQueue(t *testing.T) {
 	binary.BigEndian.PutUint32(r.context[28:32], did)
 	frame := icmpSelectorFrame(true, 135, 0)
 	// Literal tag for the captured descriptor and this Ethernet/IPv6 NS frame.
-	var want [32]byte
+	var want [44]byte
 	want[8] = 135
 	want[13] = 0x20
 	want[18] = 0x86

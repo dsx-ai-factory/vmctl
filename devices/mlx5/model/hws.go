@@ -33,7 +33,7 @@ type hwsLeaf struct {
 	argData []byte
 	pattern [][8]byte
 	actions map[uint32][128]byte
-	entries map[[32]byte]*hwsEntry
+	entries map[[44]byte]*hwsEntry
 	indexed map[uint32]*hwsEntry
 	slots   map[uint32]*hwsEntry
 }

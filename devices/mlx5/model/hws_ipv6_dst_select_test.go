@@ -48,7 +48,7 @@ func TestHWSIPv6DestinationCapture(t *testing.T) {
 				t.Fatal(err)
 			}
 			tag, selectorErr := m.selectTag(def, match)
-			if selectorErr != nil || !bytes.Equal(tag[:], expected) {
+			if selectorErr != nil || !bytes.Equal(tag[:32], expected) {
 				t.Fatalf("tag %x valid=%v", tag, selectorErr)
 			}
 			// Independent polynomial bit iteration of the literal tag, byte reversed

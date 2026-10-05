@@ -24,7 +24,7 @@ func TestHWSProtocolCapturedQueue(t *testing.T) {
 	def := m.hwsLeaves[resourceKey{hwsDefiner, did}]
 	frame := tupleFrame58(false, false)
 	tag, selectorErr := m.selectTag(def, packetMatch(frame))
-	var expected [32]byte
+	var expected [44]byte
 	expected[19], expected[21] = 17, 16
 	if selectorErr != nil || tag != expected {
 		t.Fatalf("captured protocol tag%x valid=%v", tag, selectorErr)
@@ -52,7 +52,7 @@ func TestHWSProtocolCapturedQueue(t *testing.T) {
 		}
 		binary.BigEndian.PutUint32(w[20+4*i:], value)
 	}
-	if !bytes.Equal(w[96:], expected[:]) {
+	if !bytes.Equal(w[96:], expected[:32]) {
 		t.Fatalf("captured rule tag%x", w[96:])
 	}
 	postGTA(t, m, mem, sq, w)
@@ -144,7 +144,7 @@ func TestHWSProtocolSelectorSemantics(t *testing.T) {
 			}
 			parsed := packetMatch(frame)
 			tag, selectorErr := m.selectTag(def, parsed)
-			var expected [32]byte
+			var expected [44]byte
 			expected[19], expected[21] = protocol, family
 			if selectorErr != nil || tag != expected {
 				t.Fatalf("protocol tag%x want%x", tag, expected)

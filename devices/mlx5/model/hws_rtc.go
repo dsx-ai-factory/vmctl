@@ -64,8 +64,8 @@ func (m *Model) validateRTC(uid uint16, ctx []byte) error {
 	if int(ctx[22])+int(ctx[23]) > hwsSTEAllocLog {
 		return fail("log_depth + log_size", int(ctx[22])+int(ctx[23]), fmt.Sprintf("<= %d", hwsSTEAllocLog))
 	}
-	if ctx[24] != 4 {
-		return fail("STE format", ctx[24], 4)
+	if ctx[24] != 4 && ctx[24] != 5 {
+		return fail("STE format", ctx[24], "4 or 5")
 	}
 	if ctx[25] != 0 && ctx[25] != 1 && ctx[25] != 0xa && ctx[25] != 0xb && ctx[25] != 0xc {
 		return fail("table direction", fmt.Sprintf("%#x", ctx[25]), "0, 1, 0xa, 0xb, or 0xc")

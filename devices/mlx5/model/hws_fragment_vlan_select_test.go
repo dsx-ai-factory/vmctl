@@ -52,7 +52,7 @@ func TestHWSFragmentVLANCapturedQueue(t *testing.T) {
 	match := packetMatch(tupleFrame58(false, false))
 	binary.BigEndian.PutUint32(match[236:], 0x00010000)
 	tag, selectorErr := m.selectTag(m.hwsLeaves[resourceKey{hwsDefiner, did}], match)
-	if selectorErr != nil || !bytes.Equal(tag[:], w[96:]) {
+	if selectorErr != nil || !bytes.Equal(tag[:32], w[96:]) {
 		t.Fatalf("literal captured tag mismatch %x", tag)
 	}
 	hit, _, selectorErr := m.rtcMatch(m.tables[target], match)
@@ -105,7 +105,7 @@ func TestHWSFragmentVLANPacketTags(t *testing.T) {
 			match := packetMatch(f)
 			binary.BigEndian.PutUint32(match[224:], 0xaabbccdd)
 			binary.BigEndian.PutUint32(match[236:], 0x12345678)
-			var expected [32]byte
+			var expected [44]byte
 			expected[8] = 0x12
 			expected[9] = 0x34
 			copy(expected[13:16], []byte{0xbb, 0xcc, 0xdd})

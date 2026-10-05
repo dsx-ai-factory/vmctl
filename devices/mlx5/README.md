@@ -378,6 +378,12 @@ packet action walk as matched rules, including its traversal budget. The jump
 holds an STE allocation reference, and retired or missing targets fail closed.
 The shared STE budget is 524,288 slots, including live and retained retired
 allocations, with at most 65,536 slots per allocation.
+Format 4 and format 5 RTCs share a 44-byte internal match key: the regular
+32 bytes followed by 12 additional jumbo bytes (zero for format 4). Format 4
+retains its 32-byte wire tag and hash; format 5 hashes all 44 bytes in vendor
+wire order and uses all nine DW selectors. Jumbo match entries accept counter
+and terminal/jump controls; their extra match bytes are never decoded as
+inline actions. Additional actions use the existing chained action STE path.
 Hash-based STE jumps and linear match tables remain unsupported.
 The shared TCP/ICMP selector supports bytes 376–377: outer ICMP/ICMPv6
 type and code, or the high two bytes of the TCP sequence number. Extraction
