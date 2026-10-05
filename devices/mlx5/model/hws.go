@@ -3,7 +3,10 @@
 
 package model
 
-import "encoding/binary"
+import (
+	"encoding/binary"
+	"fmt"
+)
 
 const (
 	hwsDefiner     = 0x18
@@ -91,9 +94,16 @@ func (m *Model) hwsLeafCommand(op uint16, in, out []byte) error {
 		} else if kind == hwsSTC {
 			maxLog = hwsSTCAllocLog
 		}
-		if len(in) != 144 || id != 0 || in[12] > maxLog || !allZero(in[13:16]) || (kind == hwsDefiner || kind == hwsRTC) && in[12] != 0 || kind != hwsRTC && !validHWSLeaf(kind, in[16:]) || kind == hwsRTC && !m.validRTC(uid, in[16:]) {
+		if len(in) != 144 || id != 0 || in[12] > maxLog || !allZero(in[13:16]) || (kind == hwsDefiner || kind == hwsRTC) && in[12] != 0 || kind != hwsRTC && !validHWSLeaf(kind, in[16:]) {
 			m.resourceFailure(out, 3)
 			return nil
+		}
+		if kind == hwsRTC {
+			if err := m.validateRTC(uid, in[16:]); err != nil {
+				m.traceValidationError(fmt.Errorf("create RTC uid=%d: %w", uid, err))
+				m.resourceFailure(out, 3)
+				return nil
+			}
 		}
 		count := uint32(1) << in[12]
 		// Resource capacity is occupied slots, not the highest object ID.

@@ -124,7 +124,13 @@ func (m *Model) transmit(id uint32, sq *nicObject) (bool, error) {
 			if ctrl[0] == 1 {
 				commit, valid = m.prepareARG(sq, wqe)
 			} else {
-				commit, valid = m.prepareGTA(sq, wqe)
+				var validationErr error
+				commit, validationErr = m.prepareGTA(sq, wqe)
+				valid = validationErr == nil
+				if validationErr != nil {
+					// The error CQE below is the terminal protocol response.
+					m.traceValidationError(validationErr)
+				}
 			}
 		} else if opcode == 0x25 {
 			valid, err = m.applyUMR(sq, wqe)

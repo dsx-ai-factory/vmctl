@@ -95,3 +95,11 @@ func (m *Model) traceResourceInventory() {
 	}
 	m.ResourceTrace("mlx5 inventory end")
 }
+
+// The firmware/CQE boundary handles validation failures as protocol responses.
+// Keep the complete wrapped diagnostic in the existing opt-in error log.
+func (m *Model) traceValidationError(err error) {
+	if m.ResourceTrace != nil {
+		m.ResourceTrace("mlx5 validation-reject: %v", err)
+	}
+}

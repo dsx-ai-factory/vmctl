@@ -521,7 +521,12 @@ devices:
       log_level: debug
 ```
 
-`error` records rejected commands and their rejection sites. Busy and exhausted
+`error` records rejected commands and their rejection sites. RTC validation
+returns structured errors identifying the failed field, actual and expected
+values, owner UID, and descriptor. Command and GTA completion boundaries retain
+the wrapped diagnostic before translating it into a firmware status or error CQE.
+
+Busy and exhausted
 responses also dump resource ownership and dependency descriptors. `debug` adds
 successful command request/response headers, management commands, and timing.
 Logs are written on the hypervisor host under its temporary directory, normally
