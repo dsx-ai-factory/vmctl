@@ -161,7 +161,7 @@ func (s *BackgroundService) runRequest(ctx, workCtx context.Context, request bac
 		err = s.reconcile(workCtx, request)
 	}
 	if err != nil {
-		logging.Warn(ctx, "background runtime reconciliation failed", "state_directory", request.directory, "error", err)
+		logging.Warn(ctx, "background runtime reconciliation failed", "state_directory", request.directory, "machine_id", request.machineID, "error", err)
 	}
 	if backgroundWorkWasPreempted(workCtx) {
 		s.requeue(request)
