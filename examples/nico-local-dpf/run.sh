@@ -32,4 +32,5 @@ trap 'exit 143' TERM
 nico_timed_stage enrollment "$example_dir/enroll.sh"
 nico_timed_stage dpu-provisioning "$example_dir/provision-dpf.sh"
 nico_timed_stage dpf-services-ready "$example_dir/verify-dpf.sh"
+nico_timed_stage admin-service-gateway python3 "$example_dir/configure-admin-gateway.py"
 nico_timed_stage tenant-allocation "$example_dir/configure-tenant.sh"

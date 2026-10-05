@@ -50,8 +50,12 @@ kube rollout status deployment/nico-local-dhcp-relay -n nico-system --timeout=2m
   exit 1
 }
 for service in nico-pxe-external nico-pxe-external-80; do
-  [ "$(kube get service "$service" -n nico-system -o jsonpath='{.spec.type}')" = "ClusterIP" ] || {
-    echo "$service must be ClusterIP while NICo is attached to the local VM networks" >&2
+  [ "$(kube get service "$service" -n nico-system -o jsonpath='{.spec.type}')" = "LoadBalancer" ] || {
+    echo "$service must expose routed PXE through MetalLB" >&2
+    exit 1
+  }
+  [ "$(kube get service "$service" -n nico-system -o jsonpath='{.spec.externalTrafficPolicy}')" = "Local" ] || {
+    echo "$service must preserve the boot client's source IP" >&2
     exit 1
   }
 done
@@ -88,9 +92,9 @@ check_attachment() {
 dhcp_pod=$(check_attachment nico-dhcp admin 192.168.49.200)
 check_attachment nico-dhcp oob 192.168.50.200 >/dev/null
 proxy_pod=$(check_attachment nico-bmc-proxy oob 192.168.50.210)
-pxe_pod=$(check_attachment nico-pxe admin 192.168.49.231)
-check_attachment nico-pxe admin 192.168.49.201 >/dev/null
-check_attachment nico-pxe oob 192.168.50.231 >/dev/null
+pxe_pod=$(check_attachment nico-pxe oob 192.168.50.231)
+kube get pod "$pxe_pod" -n nico-system -o jsonpath='{.metadata.annotations.k8s\.v1\.cni\.cncf\.io/network-status}' |
+  jq -e 'all(.[]; .interface != "admin")' >/dev/null
 check_attachment nico-pxe oob 192.168.50.201 >/dev/null
 test "$(kube get pod "$pxe_pod" -n nico-system \
   -o jsonpath='{.spec.containers[?(@.name=="nico-local-pxe-http-80")].env[?(@.name=="PXE_BIND_PORT")].value}')" = 80
