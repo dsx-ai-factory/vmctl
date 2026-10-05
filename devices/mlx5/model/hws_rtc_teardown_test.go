@@ -17,8 +17,8 @@ func TestHWSUnboundPopulatedRTCDestroy(t *testing.T) {
 			} else {
 				leaf.context[16] &^= 0xc0
 				leaf.context[21] = 0
-				if !m.validRTC(0, leaf.context[:]) {
-					t.Fatal("invalid hash RTC fixture")
+				if err := m.validateRTC(0, leaf.context[:]); err != nil {
+					t.Fatal(err)
 				}
 				postGTA(t, m, mem, sq, gtaWQE(sq, rtc, 0, false, ethernetFrame()))
 			}

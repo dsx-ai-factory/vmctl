@@ -3,66 +3,150 @@
 
 package model
 
-import "encoding/binary"
+import (
+	"encoding/binary"
+	"fmt"
+
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+)
 
 const hwsRTC = 0x41
 
 // RTC descriptors follow OFED hws/prm.h. Hash update and by-offset/hash-split
 // 8DW SELECT tables are supported. Linear/action tables remain unsupported; static ALWAYS reparse is supported.
-func (m *Model) validRTC(uid uint16, ctx []byte) bool {
-	// BY_OFFSET with one hash definer is the vendor hash-split mode. Its
-	// lookup is Nx1 and ignores stored tags. num_hash_definer=0 would be an
-	// action-STE table requiring explicit jump/chaining semantics, not this mode.
-	// The low nibble is num_match_ste, not a reparse selector.
-	if ctx[16]&0xf != 0 || ctx[16]&0x30 > 0x10 {
-		return false
+// validateRTC preserves the first failed condition without logging on packet paths.
+func (m *Model) validateRTC(uid uint16, ctx []byte) error {
+	fail := func(field string, actual, expected any) error {
+		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "mlx5 RTC validation failed", Fields: []diagnostic.Field{
+			{Label: "owner UID", Value: fmt.Sprint(uid)},
+			{Label: "field", Value: field},
+			{Label: "actual", Value: fmt.Sprint(actual)},
+			{Label: "expected", Value: fmt.Sprint(expected)},
+			{Label: "RTC descriptor", Value: fmt.Sprintf("%x", ctx)},
+		}}
+	}
+	if len(ctx) != 128 {
+		return fail("context length", len(ctx), 128)
+	}
+	if ctx[16]&0xf != 0 {
+		return fail("num_match_ste", ctx[16]&0xf, 0)
+	}
+	if ctx[16]&0x30 > 0x10 {
+		return fail("reparse mode", ctx[16]&0x30, "0x00 or 0x10")
 	}
 	switch ctx[16] & 0xc0 {
 	case 0:
 		if ctx[21] != 0 {
-			return false
+			return fail("num_hash_definer (hash update)", ctx[21], 0)
 		}
 	case 0x40:
-		if ctx[21] != 1 || ctx[22] != 0 {
-			return false
+		if ctx[21] != 1 {
+			return fail("num_hash_definer (BY_OFFSET)", ctx[21], "1 (hash-split); action-STE tables with 0 are unsupported")
+		}
+		if ctx[22] != 0 {
+			return fail("log_depth (BY_OFFSET)", ctx[22], 0)
 		}
 	default:
-		return false // Other update modes remain unsupported.
+		return fail("update mode", fmt.Sprintf("%#x", ctx[16]&0xc0), "0x00 or 0x40")
 	}
-	if !allZero(ctx[:16]) || ctx[20] != 0 || ctx[22] > 7 || ctx[23] > hwsSTEAllocLog || int(ctx[22])+int(ctx[23]) > hwsSTEAllocLog || ctx[24] != 4 || (ctx[25] != 0 && ctx[25] != 1 && ctx[25] != 0xa && ctx[25] != 0xb && ctx[25] != 0xc) || !allZero(ctx[26:28]) || ctx[44] != 0 || !allZero(ctx[48:]) {
-		return false
+	if !allZero(ctx[:16]) {
+		return fail("reserved bytes [0:16]", fmt.Sprintf("%x", ctx[:16]), "zero")
+	}
+	if ctx[20] != 0 {
+		return fail("reserved byte 20", ctx[20], 0)
+	}
+	if ctx[22] > 7 {
+		return fail("log_depth", ctx[22], "<= 7")
+	}
+	if ctx[23] > hwsSTEAllocLog {
+		return fail("log_size", ctx[23], fmt.Sprintf("<= %d", hwsSTEAllocLog))
+	}
+	if int(ctx[22])+int(ctx[23]) > hwsSTEAllocLog {
+		return fail("log_depth + log_size", int(ctx[22])+int(ctx[23]), fmt.Sprintf("<= %d", hwsSTEAllocLog))
+	}
+	if ctx[24] != 4 {
+		return fail("STE format", ctx[24], 4)
+	}
+	if ctx[25] != 0 && ctx[25] != 1 && ctx[25] != 0xa && ctx[25] != 0xb && ctx[25] != 0xc {
+		return fail("table direction", fmt.Sprintf("%#x", ctx[25]), "0, 1, 0xa, 0xb, or 0xc")
+	}
+	if !allZero(ctx[26:28]) {
+		return fail("reserved bytes [26:28]", fmt.Sprintf("%x", ctx[26:28]), "zero")
+	}
+	if ctx[44] != 0 {
+		return fail("reserved byte 44", ctx[44], 0)
+	}
+	if !allZero(ctx[48:]) {
+		return fail("reserved bytes [48:128]", fmt.Sprintf("%x", ctx[48:]), "zero")
 	}
 	pd := binary.BigEndian.Uint32(ctx[16:20]) & 0xffffff
-	if !m.resources[resourceKey{0x800, pd}] || m.resourceOwners[resourceKey{0x800, pd}] != uid {
-		return false
+	key := resourceKey{0x800, pd}
+	if !m.resources[key] {
+		return fail("PD reference", pd, "allocated PD")
 	}
-	if m.rtcDefiner(uid, binary.BigEndian.Uint32(ctx[28:32])) == nil {
-		return false
+	if m.resourceOwners[key] != uid {
+		return fail(fmt.Sprintf("PD %d owner", pd), m.resourceOwners[key], uid)
+	}
+	defID := binary.BigEndian.Uint32(ctx[28:32])
+	if defID != 0 {
+		def := m.hwsLeaves[resourceKey{hwsDefiner, defID}]
+		if def == nil {
+			return fail("definer reference", defID, "allocated definer or firmware definer 0")
+		}
+		if def.owner != uid {
+			return fail(fmt.Sprintf("definer %d owner", defID), def.owner, uid)
+		}
 	}
 	for _, ref := range []struct {
 		kind uint16
 		at   int
-	}{{hwsSTC, 32}, {hwsSTE, 36}} {
+		name string
+	}{{hwsSTC, 32, "STC"}, {hwsSTE, 36, "STE"}} {
 		id := binary.BigEndian.Uint32(ctx[ref.at:])
 		obj := m.hwsLeaves[resourceKey{ref.kind, id}]
-		if obj == nil || obj.owner != uid || id%obj.count != 0 || obj.context[17] != ctx[25] {
-			return false
+		if obj == nil {
+			return fail(ref.name+" reference", id, "allocated resource")
+		}
+		if obj.owner != uid {
+			return fail(fmt.Sprintf("%s %d owner", ref.name, id), obj.owner, uid)
+		}
+		if obj.count == 0 {
+			return fail(fmt.Sprintf("%s %d allocation count", ref.name, id), 0, "> 0")
+		}
+		if id%obj.count != 0 {
+			return fail(ref.name+" allocation base", id, fmt.Sprintf("aligned to %d slots", obj.count))
+		}
+		if obj.context[17] != ctx[25] {
+			return fail(fmt.Sprintf("%s %d direction", ref.name, id), obj.context[17], ctx[25])
 		}
 	}
-	ste := m.hwsLeaves[resourceKey{hwsSTE, binary.BigEndian.Uint32(ctx[36:40])}]
+	steID := binary.BigEndian.Uint32(ctx[36:40])
+	ste := m.hwsLeaves[resourceKey{hwsSTE, steID}]
 	offset := binary.BigEndian.Uint32(ctx[40:44])
 	count := uint32(1) << (ctx[22] + ctx[23])
-	if offset%count != 0 || offset >= ste.count || count > ste.count-offset {
-		return false
+	if offset%count != 0 {
+		return fail("STE slice offset", offset, fmt.Sprintf("aligned to %d slots", count))
+	}
+	if offset >= ste.count || count > ste.count-offset {
+		return fail("STE slice range", fmt.Sprintf("base=%d offset=%d count=%d", steID, offset, count), fmt.Sprintf("within %d allocated slots", ste.count))
 	}
 	miss := binary.BigEndian.Uint32(ctx[44:48])
 	if miss != 0 {
 		table := m.tables[miss]
-		if table == nil || table.owner != uid || table.kind != hwsFlowTableKind(ctx[25]) || table.vport != 0 {
-			return false
+		if table == nil {
+			return fail("miss table reference", miss, "allocated table")
+		}
+		if table.owner != uid {
+			return fail(fmt.Sprintf("miss table %d owner", miss), table.owner, uid)
+		}
+		if table.kind != hwsFlowTableKind(ctx[25]) {
+			return fail(fmt.Sprintf("miss table %d kind", miss), table.kind, hwsFlowTableKind(ctx[25]))
+		}
+		if table.vport != 0 {
+			return fail(fmt.Sprintf("miss table %d vport", miss), table.vport, 0)
 		}
 	}
-	return true
+	return nil
 }
 
 // RTC owns references to immutable allocation bases, PD, and its miss table.

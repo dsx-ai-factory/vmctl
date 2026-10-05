@@ -165,8 +165,8 @@ func TestHWSHashResultStrictForms(t *testing.T) {
 		} else {
 			leaf.context[16] &^= 0xc0 // A normal hash-update RTC is outside this slice.
 			leaf.context[21] = 0
-			if !m.validRTC(leaf.owner, leaf.context[:]) {
-				t.Fatal("normal RTC fixture is invalid")
+			if err := m.validateRTC(leaf.owner, leaf.context[:]); err != nil {
+				t.Fatalf("normal RTC fixture is invalid: %v", err)
 			}
 		}
 		postGTA(t, m, mem, sq, w)

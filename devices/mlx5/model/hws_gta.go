@@ -5,8 +5,11 @@ package model
 
 import (
 	"encoding/binary"
+	"fmt"
 	"hash/crc32"
 	"math/bits"
+
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 )
 
 // OFED hws/send.h: control(16), GTA control(48), STE data(64). Only single
@@ -141,24 +144,27 @@ func selectHeaderTypes(header []byte) (l3, bwc, extended byte) {
 
 // Defer mutation until CQ ownership publication, so a failed CQ DMA cannot
 // install a rule without consuming its WQE. No guest DMA occurs in commit.
-func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), bool) {
+func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), error) {
 	if len(w) != 128 || !allZero(w[40:64]) || !allZero(w[68:84]) {
-		return nil, false
+		return nil, gtaValidationError(sq.owner, w, "invalid WQE length or reserved fields")
 	}
 	opIndex := binary.BigEndian.Uint32(w[16:20])
 	op, index := opIndex>>28, opIndex&0xfffffff
 	if op > 1 {
-		return nil, false
+		return nil, gtaValidationError(sq.owner, w, "unsupported GTA opcode")
 	}
 	rtc := m.hwsLeaves[resourceKey{hwsRTC, binary.BigEndian.Uint32(w[12:16])}]
-	if rtc == nil || rtc.owner != sq.owner || !m.validRTC(sq.owner, rtc.context[:]) || binary.BigEndian.Uint32(rtc.context[16:20])&0xffffff != get32(sq.context[48:], "wq", "pd") {
-		return nil, false
+	if rtc == nil || rtc.owner != sq.owner || binary.BigEndian.Uint32(rtc.context[16:20])&0xffffff != get32(sq.context[48:], "wq", "pd") {
+		return nil, gtaValidationError(sq.owner, w, "RTC missing, owned by another UID, or bound to a different PD")
+	}
+	if err := m.validateRTC(sq.owner, rtc.context[:]); err != nil {
+		return nil, fmt.Errorf("prepare GTA RTC id=%d owner=%d: %w", binary.BigEndian.Uint32(w[12:16]), sq.owner, err)
 	}
 	def := m.rtcDefiner(rtc.owner, binary.BigEndian.Uint32(rtc.context[28:32]))
 	var validationMatch [512]byte
 	set(validationMatch[64:], "fte_match_set_misc", "source_port", uint64(m.managerVport()))
 	if _, ok := m.selectTag(def, validationMatch); !ok {
-		return nil, false
+		return nil, gtaValidationError(sq.owner, w, "unsupported definer selectors")
 	}
 	var key [32]byte
 	for i := range key {
@@ -169,19 +175,19 @@ func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), bool) {
 	start := binary.BigEndian.Uint32(rtc.context[40:44])
 	count := uint32(1) << (rtc.context[22] + rtc.context[23])
 	if direct && index >= count || !direct && index != 0 {
-		return nil, false
+		return nil, gtaValidationError(sq.owner, w, "invalid table index")
 	}
 	old := rtc.entries[key]
 	if direct {
 		old = rtc.indexed[index]
 		// An overlapping RTC must not replace storage owned by another graph.
 		if occupied := ste.slots[start+index]; occupied != nil && occupied != old {
-			return nil, false
+			return nil, gtaValidationError(sq.owner, w, "STE slot belongs to another RTC")
 		}
 	}
 	if op != 0 {
 		if !allZero(w[20:40]) || !allZero(w[64:68]) || !allZero(w[84:96]) || old == nil {
-			return nil, false
+			return nil, gtaValidationError(sq.owner, w, "invalid delete descriptor or missing entry")
 		}
 		return func() {
 			if direct {
@@ -190,7 +196,7 @@ func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), bool) {
 				delete(rtc.entries, key)
 			}
 			delete(ste.slots, old.slot)
-		}, true
+		}, nil
 	}
 	stc := m.hwsLeaves[resourceKey{hwsSTC, binary.BigEndian.Uint32(rtc.context[32:36])}]
 	entry := &hwsEntry{stc: stc}
@@ -199,23 +205,23 @@ func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), bool) {
 	for i, pos := range []byte{0, 3, 5, 6, 7} {
 		if i == 4 && (entry.flow.etherType != nil || entry.flow.metadata != nil || entry.flow.pattern != nil || entry.flow.headerInsert != nil || entry.flow.meter != nil) {
 			if !allZero(w[36:40]) {
-				return nil, false
+				return nil, gtaValidationError(sq.owner, w, "DW7 must be zero for combined edit")
 			}
 			continue // SET consumes DW6+DW7; there is no DW7 STC.
 		}
 		offset := binary.BigEndian.Uint32(w[20+i*4 : 24+i*4])
 		if i == 0 {
 			if combo != 4 && combo != 3 {
-				return nil, false
+				return nil, gtaValidationError(sq.owner, w, "unsupported action combination")
 			}
 			offset &= (1 << 29) - 1
 		}
 		if offset >= stc.count {
-			return nil, false
+			return nil, gtaValidationError(sq.owner, w, "STC offset exceeds allocation")
 		}
 		ctx, ok := stc.actions[offset]
 		if !ok || ctx[18] != pos || ctx[17] != rtc.context[25] {
-			return nil, false
+			return nil, gtaValidationError(sq.owner, w, "STC action missing or position/direction mismatch")
 		}
 		entry.offsets[i] = offset
 		entry.used |= 1 << i
@@ -223,18 +229,18 @@ func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), bool) {
 			// action.c setter_ctrl_ctr supplies a counter offset in STE DW0.
 			// It is relative to the STC's counter ID, within the same bulk.
 			if rtc.context[25] == 0 {
-				return nil, false
+				return nil, gtaValidationError(sq.owner, w, "NIC_RX counter action unsupported")
 			} // RX accounting is not implemented here.
 			target := binary.BigEndian.Uint32(ctx[32:36])
 			base := m.flowCounters[target]
 			delta := binary.BigEndian.Uint32(w[64:68])
 			if base == nil || base.owner != rtc.owner || target < base.base || target-base.base >= base.count || delta >= base.count-(target-base.base) {
-				return nil, false
+				return nil, gtaValidationError(sq.owner, w, "counter base, owner, or offset invalid")
 			}
 			counter := m.flowCounters[target+delta]
 			pd := binary.BigEndian.Uint32(rtc.context[16:20]) & 0xffffff
 			if counter == nil || counter.owner != rtc.owner || counter.base != base.base || counter.pd != 0 && counter.pd != pd {
-				return nil, false
+				return nil, gtaValidationError(sq.owner, w, "selected counter owner, allocation, or PD mismatch")
 			}
 			entry.flow.counter = target + delta
 			continue
@@ -242,7 +248,7 @@ func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), bool) {
 		if i == 2 && ctx[19] == 0x0c {
 			value := binary.BigEndian.Uint32(w[84:88])
 			if value > 0xffffff || (rtc.context[25] != 0 && rtc.context[25] != 0xa) {
-				return nil, false
+				return nil, gtaValidationError(sq.owner, w, "flow tag value or direction unsupported")
 			}
 			entry.flow.tag = &value
 			continue
@@ -256,11 +262,11 @@ func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), bool) {
 			// entries use RED input; YELLOW/UNDEFINED remain unsupported.
 			object := m.meters[base]
 			if ctx[36] != 0x52 || rtc.context[25] != 0xa && rtc.context[25] != 0xb && rtc.context[25] != 0xc || object == nil || object.owner != rtc.owner || object.pd != binary.BigEndian.Uint32(rtc.context[16:20])&0xffffff || offset > 0xffffff || uint64(base-object.base)+uint64(offset) >= uint64(object.count) || control>>1 != 0 && control>>1 != 2 {
-				return nil, false
+				return nil, gtaValidationError(sq.owner, w, "meter descriptor, owner, PD, offset, or color invalid")
 			}
 			selected := m.meters[base+offset]
 			if selected == nil || selected.owner != rtc.owner || selected.pd != object.pd || selected.base != object.base {
-				return nil, false
+				return nil, gtaValidationError(sq.owner, w, "selected meter owner, PD, or allocation mismatch")
 			}
 			// Primary DPDK HWS color matchers consume low0xff and share
 			// upper24 with meter IDs (flow_dv_translate_item_meter_color).
@@ -273,7 +279,7 @@ func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), bool) {
 			offset := binary.BigEndian.Uint32(w[92:96])
 			pd := binary.BigEndian.Uint32(rtc.context[16:20]) & 0xffffff
 			if !m.validHeaderInsertBinding(rtc.owner, aid, offset, &pd) {
-				return nil, false
+				return nil, gtaValidationError(sq.owner, w, "header insertion argument binding invalid")
 			}
 			arg := m.hwsLeaves[resourceKey{hwsARG, aid}]
 			entry.flow.headerInsert = &headerInsertEdit{argument: arg, offset: (aid%arg.count + offset) * 64}
@@ -285,7 +291,7 @@ func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), bool) {
 			argOffset := binary.BigEndian.Uint32(w[92:96])
 			pd := binary.BigEndian.Uint32(rtc.context[16:20]) & 0xffffff
 			if !m.validPatternBinding(rtc.owner, pid, aid, argOffset, &pd) {
-				return nil, false
+				return nil, gtaValidationError(sq.owner, w, "modify-header pattern binding invalid")
 			}
 			arg := m.hwsLeaves[resourceKey{hwsARG, aid}]
 			entry.flow.pattern = &patternEdit{pattern: m.hwsLeaves[resourceKey{hwsPattern, pid}], argument: arg, offset: (aid%arg.count + argOffset) * 64}
@@ -296,7 +302,7 @@ func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), bool) {
 			value := binary.BigEndian.Uint32(w[92:96])
 			if ctx[19] == 6 && binary.BigEndian.Uint16(ctx[32:34]) == 0x1003 {
 				if value > 0xffff {
-					return nil, false
+					return nil, gtaValidationError(sq.owner, w, "EtherType exceeds 16 bits")
 				}
 				entry.flow.etherType = &etherTypeEdit{value: uint16(value), reparse: ctx[16] == 2}
 			} else {
@@ -311,11 +317,11 @@ func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), bool) {
 					// the stored STC stays unchanged. DW6 remains reserved below.
 					binary.BigEndian.PutUint32(action[4:], value)
 				} else if value != 0 {
-					return nil, false
+					return nil, gtaValidationError(sq.owner, w, "COPY action requires zero inline value")
 				}
 				decoded, ok := parseHWSMetadataAction(action)
 				if !ok || decoded.fromHashResult && !direct {
-					return nil, false
+					return nil, gtaValidationError(sq.owner, w, "metadata action unsupported for this lookup mode")
 				}
 				entry.flow.metadata = &decoded
 				entry.flow.reparse = entry.flow.reparse || ctx[16] == 2
@@ -324,7 +330,7 @@ func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), bool) {
 		}
 		if i != 1 {
 			if ctx[19] != 0 {
-				return nil, false
+				return nil, gtaValidationError(sq.owner, w, "non-NOP action in unsupported position")
 			}
 			continue
 		}
@@ -333,11 +339,11 @@ func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), bool) {
 			target := binary.BigEndian.Uint32(ctx[32:36])
 			table := m.tables[target]
 			if table == nil || (table.owner != rtc.owner && !m.sharedAnchorTarget(rtc.owner, table)) || table.kind != hwsFlowTableKind(rtc.context[25]) || table.vport != 0 {
-				return nil, false
+				return nil, gtaValidationError(sq.owner, w, "destination table missing or owner/kind/vport mismatch")
 			}
 			if ctx[19] == 0x87 {
 				if (rtc.context[25] != 0xa && rtc.context[25] != 0xb && rtc.context[25] != 0xc) || table.owner != rtc.owner || table.kind != 4 || !table.rtc {
-					return nil, false
+					return nil, gtaValidationError(sq.owner, w, "FDB_RX destination requires an owned FDB RTC table")
 				}
 				entry.flow.fdbRX = true
 			}
@@ -346,10 +352,10 @@ func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), bool) {
 			target := binary.BigEndian.Uint32(ctx[32:36])
 			tir := m.objects[resourceKey{0x900, target}]
 			if (rtc.context[25] != 0 && rtc.context[25] != 0xa) || tir == nil || tir.owner != rtc.owner {
-				return nil, false
+				return nil, gtaValidationError(sq.owner, w, "TIR missing or owner/direction mismatch")
 			}
 			if !m.tirReceiveOwned(tir, rtc.owner, binary.BigEndian.Uint32(rtc.context[16:20])&0xffffff, true) {
-				return nil, false
+				return nil, gtaValidationError(sq.owner, w, "TIR receive binding invalid")
 			}
 			entry.flow.action, entry.flow.kind, entry.flow.destination = 4, 2, target
 		case 0x84:
@@ -363,13 +369,13 @@ func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), bool) {
 				entry.flow.action = 4
 				entry.flow.destination = uint32(m.managerVport())
 			default:
-				return nil, false
+				return nil, gtaValidationError(sq.owner, w, "unsupported MISS direction")
 			}
 		case 0x83:
 			entry.flow.action = 2
 		case 0x85, 0x86:
 			if !m.validSTCDestination(ctx[19], ctx[32:48]) {
-				return nil, false
+				return nil, gtaValidationError(sq.owner, w, "destination descriptor invalid")
 			}
 			entry.flow.action = 4
 			entry.flow.destination = uint32(binary.BigEndian.Uint16(ctx[34:36]))
@@ -377,20 +383,20 @@ func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), bool) {
 				entry.flow.destination = 0xffff
 			}
 		default:
-			return nil, false
+			return nil, gtaValidationError(sq.owner, w, "unsupported terminal action")
 		}
 	}
 	if entry.flow.counter != 0 {
 		entry.flow.action |= 8 // HIT decoding above must not erase COUNTER.
 	} else if !allZero(w[64:68]) {
-		return nil, false
+		return nil, gtaValidationError(sq.owner, w, "counter data supplied without counter action")
 	}
 	if entry.flow.tag == nil && !allZero(w[84:88]) {
-		return nil, false
+		return nil, gtaValidationError(sq.owner, w, "tag data supplied without tag action")
 	}
 	edited := entry.flow.etherType != nil || entry.flow.metadata != nil || entry.flow.pattern != nil || entry.flow.headerInsert != nil || entry.flow.meter != nil
 	if entry.flow.meter == nil && !allZero(w[88:92]) || edited && combo != 3 || !edited && (combo != 4 || !allZero(w[92:96])) {
-		return nil, false
+		return nil, gtaValidationError(sq.owner, w, "inline action fields or combination mismatch")
 	}
 	if direct {
 		entry.slot = start + index
@@ -407,7 +413,7 @@ func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), bool) {
 			}
 		}
 		if entry.slot == end {
-			return nil, false
+			return nil, gtaValidationError(sq.owner, w, "STE allocation has no free slot")
 		}
 	}
 	return func() {
@@ -426,7 +432,7 @@ func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), bool) {
 			rtc.entries[key] = entry
 		}
 		ste.slots[entry.slot] = entry
-	}, true
+	}, nil
 }
 func (m *Model) activeSTC(stc *hwsLeaf, offset uint32) bool {
 	for key, ste := range m.hwsLeaves {
@@ -518,4 +524,11 @@ func (m *Model) sourceGVMI(port uint16) (uint16, bool) {
 // checksum initial/final complements.
 func hwsTagHash(tag [32]byte) uint32 {
 	return bits.ReverseBytes32(^crc32.Update(^uint32(0), crc32.IEEETable, tag[:]))
+}
+
+func gtaValidationError(uid uint16, w []byte, condition string) error {
+	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "mlx5 GTA validation failed", Fields: []diagnostic.Field{
+		{Label: "owner UID", Value: fmt.Sprint(uid)}, {Label: "rejected condition", Value: condition},
+		{Label: "WQE length", Value: fmt.Sprint(len(w))}, {Label: "control and action descriptors", Value: fmt.Sprintf("%x", w[:min(len(w), 96)])},
+	}}
 }
