@@ -65,6 +65,13 @@ class ChartTests(unittest.TestCase):
             run("sh", str(CHART / "files/configure-supervisor.sh"), str(config))
             self.assertEqual(config.read_text(), prepared)
 
+    def test_proxy_arp_default_is_set_before_nvue_creates_admin_interfaces(self):
+        objects = render({"labHardware": {"enabled": True}})
+        spec = daemonset(objects)["spec"]["template"]["spec"]
+        init = next(c for c in spec["initContainers"] if c["name"] == "nico-local-hbn-supervisor")
+        self.assertTrue(init["securityContext"]["privileged"])
+        self.assertIn("sysctl -w net.ipv4.conf.default.proxy_arp=1", init["command"][-1])
+
     def test_vxlan_startup_probe_timeout(self):
         for configured, expected in ((None, 10), (30, 30)):
             with self.subTest(timeout=configured):

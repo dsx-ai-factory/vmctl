@@ -95,12 +95,16 @@ spec:
       {{- if .Values.labHardware.enabled }}
       # Keep native initialization first, then prepare before the restartable sidecar.
       - name: nico-local-hbn-supervisor
+        securityContext: {{- toYaml .Values.hbnInit.containerSecurityContext | nindent 10 }}
         image: {{ .Values.docaHbn.image.repository | default .Values.image.repository }}:{{ .Values.docaHbn.image.tag | default .Values.image.tag | default .Chart.AppVersion }}
         imagePullPolicy: {{ .Values.docaHbn.imagePullPolicy }}
         command:
         - /bin/sh
         - -ec
         - |
+          # Lab service VIPs share the admin prefix. Newly created SVIs must
+          # answer ARP for VIP /32 routes learned through the service gateway.
+          sysctl -w net.ipv4.conf.default.proxy_arp=1
           cp /etc/supervisor/supervisord.conf /prepared/supervisord.conf
           sh /configuration/configure.sh /prepared/supervisord.conf
           sh /configuration/configure-uplink-mtu.sh {{ .Values.labHardware.uplinkMTU }}

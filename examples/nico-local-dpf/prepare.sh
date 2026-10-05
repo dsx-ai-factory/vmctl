@@ -274,6 +274,7 @@ build_images
 
 "$VM_BIN" stack up -f "$stack_file"
 VM_BIN="$VM_BIN" python3 "$example_dir/configure-service-uplink.py"
+VM_BIN="$VM_BIN" python3 "$example_dir/configure-routed-pxe.py"
 VM_BIN="$VM_BIN" python3 "$example_dir/configure-service-bgp.py"
 VM_BIN="$VM_BIN" python3 "$example_dir/verify-service-bgp.py"
 VM_BIN="$VM_BIN" "$example_dir/start-power-controller.sh"

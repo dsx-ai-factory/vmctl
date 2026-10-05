@@ -228,11 +228,15 @@ kube apply --server-side --field-manager=nico-local --force-conflicts \
 for service in nico-pxe-external nico-pxe-external-80; do
   kube annotate service "$service" -n nico-system \
     metallb.universe.tf/loadBalancerIPs="$NICO_SITE_PXE_VIP" --overwrite >/dev/null
-  # The one-node local bridge cannot carry MetalLB VIP traffic through
-  # kube-proxy. Keep the chart services available inside the cluster while the
-  # PXE pod owns the public lab address directly through Multus.
-  kube patch service "$service" -n nico-system --type merge \
-    -p '{"spec":{"type":"ClusterIP"}}' >/dev/null
+  if [ "$provisioning_mode" = dpf ]; then
+    # DPF hosts reach the VIP through the ToR's routed service gateway.
+    kube patch service "$service" -n nico-system --type merge \
+      -p '{"spec":{"type":"LoadBalancer","externalTrafficPolicy":"Local"}}' >/dev/null
+  else
+    # Retain the separate PXE example's direct bridge attachment.
+    kube patch service "$service" -n nico-system --type merge \
+      -p '{"spec":{"type":"ClusterIP"}}' >/dev/null
+  fi
 done
 
 pxe_image=$(kube get deployment nico-pxe -n nico-system \
@@ -358,6 +362,13 @@ kube get configmap nico-dhcp-config -n nico-system -o json |
   kube apply -f - >/dev/null
 update_attachment nico-dhcp "$dhcp_networks"
 update_attachment nico-bmc-proxy "$proxy_networks"
+if [ "$provisioning_mode" = dpf ]; then
+  [ "$split_oob" = true ] || {
+    echo 'routed DPF PXE requires a separate OOB attachment' >&2
+    exit 1
+  }
+  pxe_networks=$(printf '%s' "$pxe_networks" | jq -c '[.[] | select(.name != "vm-admin")]')
+fi
 update_attachment nico-pxe "$pxe_networks"
 update_attachment nico-api "$api_networks"
 
