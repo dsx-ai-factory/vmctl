@@ -28,10 +28,13 @@ type hwsEntry struct {
 
 // OFED definer.c reverses DW0..5 into regular tag bytes20..0 and BYTE0..7
 // into bytes31..24. Jumbo mask bytes and unknown masked parser fields fail.
-func (m *Model) selectTag(def *hwsLeaf, match [512]byte) ([32]byte, bool) {
+func (m *Model) selectTag(def *hwsLeaf, match [512]byte) ([32]byte, error) {
 	var tag [32]byte
+	if def == nil {
+		return tag, selectorError(nil, "definer missing")
+	}
 	if !allZero(def.context[84:96]) {
-		return tag, false
+		return tag, selectorError(def, "jumbo tag mask is unsupported", diagnostic.Field{Label: "jumbo mask", Value: fmt.Sprintf("%x", def.context[84:96])}, diagnostic.Field{Label: "expected jumbo mask", Value: "000000000000000000000000"})
 	}
 	var hl [1024]byte
 	// OFED definer.h: registers.register_c_0 is byte592; source_gvmi
@@ -60,6 +63,19 @@ func (m *Model) selectTag(def *hwsLeaf, match [512]byte) ([32]byte, bool) {
 		copy(hl[96:100], match[20:24])
 	case 17:
 		copy(hl[96:100], match[28:32])
+	}
+	// OFED definer.h overlays TCP sequence with ICMP DW1 at byte 376.
+	// Only type/code (the high two sequence bytes for TCP) are supported.
+	proto := get(match[:], "fte_match_set_lyr_2_4", "ip_protocol")
+	switch {
+	case (family == 4 || family == 6) && proto == 6:
+		copy(hl[376:378], match[260:262])
+	case family == 4 && proto == 1:
+		hl[376] = byte(get(match[256:], "fte_match_set_misc3", "icmp_type"))
+		hl[377] = byte(get(match[256:], "fte_match_set_misc3", "icmp_code"))
+	case family == 6 && proto == 58:
+		hl[376] = byte(get(match[256:], "fte_match_set_misc3", "icmpv6_type"))
+		hl[377] = byte(get(match[256:], "fte_match_set_misc3", "icmpv6_code"))
 	}
 	gvmi, knownSource := m.sourceGVMI(uint16(get(match[64:], "fte_match_set_misc", "source_port") & 0xffff))
 	binary.BigEndian.PutUint16(hl[114:116], gvmi)
@@ -100,12 +116,35 @@ func (m *Model) selectTag(def *hwsLeaf, match [512]byte) ([32]byte, bool) {
 		if mask == 0 {
 			continue
 		}
-		if !(src == 8 && mask & ^byte(0x10) == 0 || src == 9 && mask & ^byte(0x3f) == 0 || src == 25 && mask & ^byte(0x3c) == 0 || (src == 12 || src == 28) && mask & ^byte(0xf0) == 0 || src < 8 || src == 59 || src >= 32 && src < 38 || src >= 96 && src < 100 || src >= 256 && src < 264 || src >= 272 && src < 288 || src >= 304 && src < 320 || src >= 592 && src < 600 || src >= 568 && src < 592 || src >= 114 && src < 116 && knownSource) {
-			return tag, false
+		if src >= 114 && src < 116 && !knownSource {
+			return tag, selectorError(def, "source vport has no GVMI mapping", diagnostic.Field{Label: "source vport", Value: fmt.Sprint(uint16(get(match[64:], "fte_match_set_misc", "source_port")))}, diagnostic.Field{Label: "selector tag byte", Value: fmt.Sprint(i)}, diagnostic.Field{Label: "parser byte offset", Value: fmt.Sprint(src)}, diagnostic.Field{Label: "selector mask", Value: fmt.Sprintf("%#02x", mask)})
+		}
+		allowed := selectorMask(src)
+		if mask & ^allowed != 0 {
+			return tag, selectorError(def, "parser field or mask is unsupported", diagnostic.Field{Label: "selector tag byte", Value: fmt.Sprint(i)}, diagnostic.Field{Label: "parser byte offset", Value: fmt.Sprint(src)}, diagnostic.Field{Label: "selector mask", Value: fmt.Sprintf("%#02x", mask)}, diagnostic.Field{Label: "supported mask", Value: fmt.Sprintf("%#02x", allowed)})
 		}
 		tag[i] = hl[src] & mask
 	}
-	return tag, true
+	return tag, nil
+}
+
+// selectorMask describes implemented parser bits; zero denotes an unsupported
+// byte. This is a mapping query, not a fallible validation operation.
+func selectorMask(src int) byte {
+	switch {
+	case src == 8:
+		return 0x10
+	case src == 9:
+		return 0x3f
+	case src == 25:
+		return 0x3c
+	case src == 12 || src == 28:
+		return 0xf0
+	case src == 376 || src == 377 || src < 8 || src == 59 || src >= 32 && src < 38 || src >= 96 && src < 100 || src >= 256 && src < 264 || src >= 272 && src < 288 || src >= 304 && src < 320 || src >= 568 && src < 600 || src >= 114 && src < 116:
+		return 0xff
+	default:
+		return 0
+	}
 }
 
 // Primary HWS definer.h eth_l2 layout and definer.c ptype conversion:
@@ -168,8 +207,8 @@ func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), error) {
 	def := m.rtcDefiner(rtc.owner, binary.BigEndian.Uint32(rtc.context[28:32]))
 	var validationMatch [512]byte
 	set(validationMatch[64:], "fte_match_set_misc", "source_port", uint64(m.managerVport()))
-	if _, ok := m.selectTag(def, validationMatch); !ok {
-		return nil, gtaValidationError(sq.owner, w, "unsupported definer selectors")
+	if _, err := m.selectTag(def, validationMatch); err != nil {
+		return nil, fmt.Errorf("prepare GTA RTC=%d definer=%d owner=%d\n  RTC descriptor: %x\n  WQE control and actions: %x\n  selector error: %w", binary.BigEndian.Uint32(w[12:16]), binary.BigEndian.Uint32(rtc.context[28:32]), sq.owner, rtc.context[:], w[:96], err)
 	}
 	var key [32]byte
 	for i := range key {
@@ -472,41 +511,40 @@ func (m *Model) activeSTC(stc *hwsLeaf, offset uint32) bool {
 	}
 	return false
 }
-func (m *Model) rtcMatch(ft *flowTable, match [512]byte) (*flowEntry, uint32, bool) {
-	hit, miss, ok, _ := m.rtcMatchHash(ft, match)
-	return hit, miss, ok
+func (m *Model) rtcMatch(ft *flowTable, match [512]byte) (*flowEntry, uint32, error) {
+	hit, miss, _, err := m.rtcMatchHash(ft, match)
+	return hit, miss, err
 }
-
-func (m *Model) rtcMatchHash(ft *flowTable, match [512]byte) (*flowEntry, uint32, bool, uint32) {
+func (m *Model) rtcMatchHash(ft *flowTable, match [512]byte) (*flowEntry, uint32, uint32, error) {
 	return m.rtcMatchHashDirection(ft, match, false)
 }
-
-func (m *Model) rtcMatchHashDirection(ft *flowTable, match [512]byte, forceRX bool) (*flowEntry, uint32, bool, uint32) {
+func (m *Model) rtcMatchHashDirection(ft *flowTable, match [512]byte, forceRX bool) (*flowEntry, uint32, uint32, error) {
 	slot := 1
 	if forceRX || ft.kind == 0 || ft.kind == 1 || get(match[64:], "fte_match_set_misc", "source_port") == 0xffff {
 		slot = 0
 	}
 	id := ft.rtcs[slot]
 	if id == 0 {
-		// Vendor end FTs are RTC-capable before a next matcher is attached.
-		// An unbound slot follows the FT miss; a dangling nonzero RTC fails shut.
-		return nil, 0, true, 0
-	}
+		return nil, 0, 0, nil
+	} // An unbound slot follows the FT miss.
 	rtc := m.hwsLeaves[resourceKey{hwsRTC, id}]
-	if rtc == nil || rtc.context[16]&0xc0 == 0x40 && rtc.context[21] == 0 {
-		return nil, 0, false, 0
+	fail := func(condition string) error {
+		return fmt.Errorf("lookup RTC=%d owner=%d: %w", id, ft.owner, selectorError(nil, condition))
 	}
-	// Cached action decoding must not outlive its explicitly retired pools.
+	if rtc == nil {
+		return nil, 0, 0, fail("RTC missing or retired")
+	}
+	if rtc.context[16]&0xc0 == 0x40 && rtc.context[21] == 0 {
+		return nil, 0, 0, fail("indexed action RTC cannot be used for hash lookup")
+	}
 	if m.hwsLeaves[resourceKey{hwsSTC, binary.BigEndian.Uint32(rtc.context[32:36])}] == nil || m.hwsLeaves[resourceKey{hwsSTE, binary.BigEndian.Uint32(rtc.context[36:40])}] == nil {
-		return nil, 0, false, 0
+		return nil, 0, 0, fail("RTC steering allocation missing or retired")
 	}
-	def := m.rtcDefiner(rtc.owner, binary.BigEndian.Uint32(rtc.context[28:32]))
-	if def == nil {
-		return nil, 0, false, 0
-	}
-	tag, ok := m.selectTag(def, match)
-	if !ok {
-		return nil, 0, false, 0
+	did := binary.BigEndian.Uint32(rtc.context[28:32])
+	def := m.rtcDefiner(rtc.owner, did)
+	tag, err := m.selectTag(def, match)
+	if err != nil {
+		return nil, 0, 0, fmt.Errorf("lookup RTC=%d definer=%d owner=%d: %w", id, did, rtc.owner, err)
 	}
 	hash := hwsTagHash(tag)
 	entry := rtc.entries[tag]
@@ -514,9 +552,21 @@ func (m *Model) rtcMatchHashDirection(ft *flowTable, match [512]byte, forceRX bo
 		entry = rtc.indexed[hash&((uint32(1)<<rtc.context[23])-1)]
 	}
 	if entry != nil {
-		return &entry.flow, 0, true, hash
+		return &entry.flow, 0, hash, nil
 	}
-	return nil, binary.BigEndian.Uint32(rtc.context[44:48]), true, 0
+	return nil, binary.BigEndian.Uint32(rtc.context[44:48]), 0, nil
+}
+
+func selectorError(def *hwsLeaf, condition string, fields ...diagnostic.Field) error {
+	all := []diagnostic.Field{{Label: "rejected condition", Value: condition}}
+	if def != nil {
+		all = append(all, diagnostic.Field{Label: "owner UID", Value: fmt.Sprint(def.owner)})
+	}
+	all = append(all, fields...)
+	if def != nil {
+		all = append(all, diagnostic.Field{Label: "definer descriptor", Value: fmt.Sprintf("%x", def.context[:])})
+	}
+	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "mlx5 selector validation failed", Fields: all}
 }
 
 // OFED hws/vport.c: uplink GVMI is zero; manager uses its own VHCA;

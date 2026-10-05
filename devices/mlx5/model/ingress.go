@@ -32,14 +32,17 @@ func (m *Model) flowVport(in []byte) (uint16, bool) {
 // Ingress ACL default misses ALLOW, as documented in OFED's
 // esw/acl/ingress_ofld.c:esw_acl_ingress_prio_tag_create. An explicit DROP
 // must remain distinguishable from a miss; an invalid/overlong walk fails shut.
-func (m *Model) ingressMatch(packet switchPacket) ([512]byte, bool) {
+func (m *Model) ingressMatch(packet switchPacket) ([512]byte, bool, error) {
 	match := switchMatch(packet)
 	root := m.ingressRoots[packet.source]
 	if root == 0 {
-		return match, true
+		return match, true, nil
 	}
-	hit, match, end := m.walkFlowResult(root, match, nil)
-	return match, end == flowMiss || end == flowHit && hit.action&1 != 0
+	hit, match, end, err := m.walkFlowResult(root, match, nil)
+	if err != nil {
+		return match, false, err
+	}
+	return match, end == flowMiss || end == flowHit && hit.action&1 != 0, nil
 }
 
 // Only manager delivery currently carries the FDB metadata vector to NIC

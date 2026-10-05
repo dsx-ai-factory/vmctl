@@ -116,7 +116,7 @@ func BenchmarkLookupFlowSparseMask(b *testing.B) {
 			m, match := benchFlowTable(rules)
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				if hit := m.lookupFlow(1, match); hit == nil {
+				if hit, err := m.lookupFlow(1, match); err != nil || hit == nil {
 					b.Fatal("expected a match")
 				}
 			}
@@ -130,7 +130,7 @@ func BenchmarkLookupFlowDenseMask(b *testing.B) {
 			m, match := benchFlowTableDense(rules)
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				if hit := m.lookupFlow(1, match); hit == nil {
+				if hit, err := m.lookupFlow(1, match); err != nil || hit == nil {
 					b.Fatal("expected a match")
 				}
 			}
@@ -144,7 +144,7 @@ func BenchmarkLookupFlowScatteredMask(b *testing.B) {
 			m, match := benchFlowTableScattered(rules)
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				if hit := m.lookupFlow(1, match); hit == nil {
+				if hit, err := m.lookupFlow(1, match); err != nil || hit == nil {
 					b.Fatal("expected a match")
 				}
 			}

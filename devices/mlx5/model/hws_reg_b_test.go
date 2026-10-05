@@ -99,7 +99,8 @@ func TestHWSRegBFDBCopyPreservesC1AndMetadata(t *testing.T) {
 	if binary.BigEndian.Uint32(metadata[24:]) != 0xf1e2d3c4 {
 		t.Fatal("source C1 changed")
 	}
-	if _, _, end := m.walkFlowResult(root, switchMatch(switchPacket{source: 0, frame: ethernetFrame(), metadata: &metadata}), nil); end != flowInvalid {
+	if _, _, end, lookupErr := m.walkFlowResult(root, switchMatch(switchPacket{source: 0, frame: ethernetFrame(), metadata: &metadata}), nil); lookupErr == nil || end != flowInvalid {
+		t.Logf("lookup diagnostic: %v", lookupErr)
 		t.Fatal("read-only walker executed B copy")
 	}
 	for _, at := range []int{49, 50, 51, 52, 54, 55} {

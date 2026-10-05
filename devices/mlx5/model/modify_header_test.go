@@ -72,11 +72,14 @@ func TestMetadataHeaderSetAndLifecycle(t *testing.T) {
 	}
 	initial := [512]byte{}
 	binary.BigEndian.PutUint32(initial[236:], 0xdeadbeef)
-	hit, match := m.walkFlow(tables[0], initial, nil)
+	hit, match, lookupErr := m.walkFlow(tables[0], initial, nil)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
 	if hit == nil || hit.destination != 0xffff || binary.BigEndian.Uint32(match[236:]) != 0x1234beef {
 		t.Fatalf("metadata did not select forwarding rule: hit=%+v c0=%x", hit, match[236:240])
 	}
-	if hit := m.lookupFlow(tables[1], initial); hit != nil {
+	if hit, err := m.lookupFlow(tables[1], initial); err != nil || hit != nil {
 		t.Fatal("rule matched without metadata action")
 	}
 	// Exercise the real shared switch path, including Ethernet delivery. The

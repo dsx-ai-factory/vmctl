@@ -379,7 +379,16 @@ holds an STE allocation reference, and retired or missing targets fail closed.
 The shared STE budget is 524,288 slots, including live and retained retired
 allocations, with at most 65,536 slots per allocation.
 Hash-based STE jumps and linear match tables remain unsupported.
-Unsupported descriptors and resource combinations fail closed.
+The shared TCP/ICMP selector supports bytes 376–377: outer ICMP/ICMPv6
+type and code, or the high two bytes of the TCP sequence number. Extraction
+requires a complete, unfragmented IP datagram and a bounded transport header;
+packet reparsing refreshes these fields. The remaining TCP/ICMP block bytes
+remain unsupported.
+Unsupported descriptors and resource combinations fail closed. Selector failures
+return structured errors with the tag byte, parser offset, actual/supported mask,
+and full definer descriptor; GTA adds RTC identity, ownership and WQE controls.
+Packet lookup preserves the cause until its drop boundary, which records one
+recoverable warning when error logging is enabled.
 Encapsulation accepts the implemented Ethernet/IPv4/UDP/VXLAN header profile;
 inner fragmentation, general extension-header parsing and arbitrary tunnel or
 edit combinations remain outside that profile. Resource quotas, ownership and

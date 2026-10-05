@@ -64,7 +64,10 @@ func TestHWSC6C7FirmwareCrossCopy(t *testing.T) {
 			t.Fatal("firmware source register edit/copy did not forward")
 		}
 		input := switchMatch(packet)
-		hit, after, evaluation := m.evaluateFlowTagged(root, input, packet.frame, time.Now(), packet.registerB, packet.flowTag)
+		hit, after, evaluation, lookupErr := m.evaluateFlowTagged(root, input, packet.frame, time.Now(), packet.registerB, packet.flowTag)
+		if lookupErr != nil {
+			t.Fatal(lookupErr)
+		}
 		expected := input
 		binary.BigEndian.PutUint32(expected[srcAt:], 0x3344abc8)
 		binary.BigEndian.PutUint32(expected[dstAt:], 0x3344abc8)

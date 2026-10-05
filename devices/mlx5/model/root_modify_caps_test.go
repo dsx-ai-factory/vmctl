@@ -90,11 +90,17 @@ func TestRootModifyCapturedPartialC0Packet(t *testing.T) {
 	if len(link.tx) != 1 || !bytes.Equal(link.tx[0], frame) {
 		t.Fatal("captured partialSET did not preserve upperC0 andC1 for next match")
 	}
-	input, ok := m.ingressMatch(packet)
+	input, ok, lookupErr := m.ingressMatch(packet)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
 	if !ok {
 		t.Fatal("ingress failed")
 	}
-	hit, after, evaluation := m.evaluateFlowWithRegisterB(root, input, frame, time.Now(), packet.registerB)
+	hit, after, evaluation, lookupErr := m.evaluateFlowWithRegisterB(root, input, frame, time.Now(), packet.registerB)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
 	if hit == nil || binary.BigEndian.Uint32(after[236:]) != 0xaabb0001 || binary.BigEndian.Uint32(after[232:]) != 0xdeadbeef || evaluation.registerB != 0xfedcba98 || !bytes.Equal(evaluation.frame, frame) {
 		t.Fatal("partialSET corrupted packet metadata")
 	}

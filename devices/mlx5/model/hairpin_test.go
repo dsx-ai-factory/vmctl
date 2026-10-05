@@ -71,7 +71,10 @@ func TestHairpinQueuedHWSReceiveToWireNoDMA(t *testing.T) {
 	mustCommand(t, m, 0x936, jump)
 	// RX produces a queued internal packet. Inspect its metadata before the
 	// normal event dispatcher executes TX; no guest buffers or CQ are touched.
-	rqn, tag, b, frame, match := m.steerPacket(packetMatch(ethernetFrame()), ethernetFrame(), 0)
+	rqn, tag, b, frame, match, lookupErr := m.steerPacket(packetMatch(ethernetFrame()), ethernetFrame(), 0)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
 	if rqn != rq {
 		t.Fatal("HWS did not select hairpin RQ")
 	}

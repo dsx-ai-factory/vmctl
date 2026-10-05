@@ -124,7 +124,7 @@ func TestHWSRTCMissMalformedSelectors(t *testing.T) {
 	ownerStatus(t, m, 0x93c, invalid, 16, 3)
 	ownerStatus(t, m, 0x93c, missModify(uid, table, 2, target, 0, 0), 16, 3)
 	mustCommand(t, m, 0x93c, valid)
-	if _, _, end := m.walkFlowResult(table, [512]byte{}, nil); end != flowMiss {
+	if _, _, end, lookupErr := m.walkFlowResult(table, [512]byte{}, nil); lookupErr != nil || end != flowMiss {
 		t.Fatal("unbound RTC did not follow its empty fallback table")
 	}
 	m.resetResources()

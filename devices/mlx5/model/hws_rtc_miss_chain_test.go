@@ -133,7 +133,8 @@ func TestHWSRTCMissSelectorCycleIsAtomic(t *testing.T) {
 	m.tables[low].rtcs[1] = 0xdead
 	match := packetMatch(ethernetFrame())
 	set(match[64:], "fte_match_set_misc", "source_port", 0)
-	if _, _, end := m.walkFlowResult(low, match, nil); end != flowInvalid {
+	if _, _, end, lookupErr := m.walkFlowResult(low, match, nil); lookupErr == nil || end != flowInvalid {
+		t.Logf("lookup diagnostic: %v", lookupErr)
 		t.Fatal("dangling RTC followed default")
 	}
 }

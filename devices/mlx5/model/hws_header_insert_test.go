@@ -330,7 +330,10 @@ func TestHWSHeaderInsertTXRetryAndReparse(t *testing.T) {
 		entry.flow.reparse = reparse
 		input := metadataCopyMatch65(frame)
 		p := flowPacket{frame: frame, registerA: 0x12345678, registerB: 0xdeadbeef, flowTag: 0xabcdef}
-		_, after, _ := m.walkPacketFlowResult(target, input, nil, &p)
+		_, after, _, lookupErr := m.walkPacketFlowResult(target, input, nil, &p)
+		if lookupErr != nil {
+			t.Fatal(lookupErr)
+		}
 		if bytes.Equal(after[:64], input[:64]) == reparse || !bytes.Equal(after[208:240], input[208:240]) || p.registerA != 0x12345678 || p.registerB != 0xdeadbeef || p.flowTag != 0xabcdef {
 			t.Fatal("insert reparse policy/metadata")
 		}

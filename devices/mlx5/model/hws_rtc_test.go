@@ -65,7 +65,7 @@ func TestHWSRTCGraphAndBinding(t *testing.T) {
 	group[16] = 4
 	binary.BigEndian.PutUint32(group[20:], tid)
 	ownerStatus(t, m, 0x933, group, 16, 2)
-	if _, _, end := m.walkFlowResult(tid, [512]byte{}, nil); end != flowMiss {
+	if _, _, end, lookupErr := m.walkFlowResult(tid, [512]byte{}, nil); lookupErr != nil || end != flowMiss {
 		t.Fatal("empty RTC should miss without firmware execution")
 	}
 	mustCommand(t, m, 0x93c, rtcBind(uid, tid, 0, 0))

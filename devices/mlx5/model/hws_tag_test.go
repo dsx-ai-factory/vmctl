@@ -65,7 +65,10 @@ func TestHWSTagQueuedReceiveAndZero(t *testing.T) {
 		before := m.cqs[1].producer
 		// Seed nonzero prior tag to prove explicit TAG0 overwrites it. The
 		// installed rule still executes via the real shared packet walker.
-		rqn, tag, b, received, match := m.steerPacketTagged(packetMatch(frame), frame, 0, 0x123456)
+		rqn, tag, b, received, match, lookupErr := m.steerPacketTagged(packetMatch(frame), frame, 0, 0x123456)
+		if lookupErr != nil {
+			t.Fatal(lookupErr)
+		}
 		if _, err := m.dispatchReceive(m.objects[resourceKey{0x908, rqn}], received, tag, b, match, 0); err != nil {
 			t.Fatal(err)
 		}
@@ -122,7 +125,10 @@ func TestHWSTagCompletionAndMalformedAtomicity(t *testing.T) {
 		}
 		mustCommand(t, m, 0x936, nicEntryJump(0, root, group, target))
 		frame := ethernetFrame()
-		rqn, tag, b, received, match := m.steerPacketTagged(packetMatch(frame), frame, 0xfedcba98, 0x123456)
+		rqn, tag, b, received, match, lookupErr := m.steerPacketTagged(packetMatch(frame), frame, 0xfedcba98, 0x123456)
+		if lookupErr != nil {
+			t.Fatal(lookupErr)
+		}
 		if _, err := m.dispatchReceive(m.objects[resourceKey{0x908, rqn}], received, tag, b, match, 0); err != nil {
 			t.Fatal(err)
 		}
@@ -189,7 +195,10 @@ func TestHWSTagDescriptorAndLegacy(t *testing.T) {
 		binary.BigEndian.PutUint32(rule[832:], 2<<24|tir)
 		set(rule[64:], "flow_context", "flow_tag", value)
 		mustCommand(t, m, 0x936, rule)
-		_, tag, _, _, _ := m.steerPacket(packetMatch(ethernetFrame()), ethernetFrame(), 0)
+		_, tag, _, _, _, lookupErr := m.steerPacket(packetMatch(ethernetFrame()), ethernetFrame(), 0)
+		if lookupErr != nil {
+			t.Fatal(lookupErr)
+		}
 		if tag != uint32(value) {
 			t.Fatalf("legacy tag%x want%x", tag, value)
 		}
