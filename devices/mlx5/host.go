@@ -207,6 +207,9 @@ func setupClientMode(s *native.Setup, withControl, direct bool) error {
 			}
 			if uplink != nil {
 				m.SetPacketLink(uplink)
+				if source, ok := uplink.(device.PacketNetworkStatistics); ok {
+					counters.Observe("network", source.PacketStatistics)
+				}
 			}
 		}
 		if timing != nil && debugLogging(s) {

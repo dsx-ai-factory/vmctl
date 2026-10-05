@@ -25,6 +25,14 @@ type eventQueue struct {
 }
 
 func (m *Model) resetResources() {
+	m.stats.Add(statistics.ResetDrops, uint64(m.switchDepth))
+	for _, obj := range m.objects {
+		m.stats.Add(statistics.ResetDrops, uint64(len(obj.hairpinPackets)))
+		if len(obj.pending) > obj.sent {
+			m.stats.Add(statistics.ResetDrops, uint64(len(obj.pending)-obj.sent))
+		}
+	}
+
 	m.preboot = prebootState{}
 	m.givenPages = nil
 	m.counters = ethernetCounters{}

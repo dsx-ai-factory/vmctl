@@ -20,15 +20,19 @@ const networkQueueDepth = 256
 const maxNetworkFrame = 65536
 
 type networkEndpoint struct {
-	file     *os.File
-	notifier device.Notifier
-	tx, rx   chan []byte
-	errors   chan error
-	stop     chan struct{}
-	workers  sync.WaitGroup
-	failed   atomic.Bool
-	once     sync.Once
-	closeErr error
+	file       *os.File
+	notifier   device.Notifier
+	tx, rx     chan []byte
+	errors     chan error
+	stop       chan struct{}
+	workers    sync.WaitGroup
+	failed     atomic.Bool
+	invalidRX  atomic.Uint64
+	resetRX    atomic.Uint64
+	resetTX    atomic.Uint64
+	writeDrops atomic.Uint64
+	once       sync.Once
+	closeErr   error
 }
 
 func networkError(summary string, cause error) error {
@@ -129,6 +133,7 @@ func (e *networkEndpoint) read() {
 			return
 		}
 		if n < 14 {
+			e.invalidRX.Add(1)
 			continue
 		}
 		select {
@@ -149,10 +154,12 @@ func (e *networkEndpoint) write() {
 			e.notifier.Notify() // queue capacity became available
 			n, err := e.file.Write(frame)
 			if err != nil {
+				e.writeDrops.Add(1)
 				e.fail(err)
 				return
 			}
 			if n != len(frame) {
+				e.writeDrops.Add(1)
 				e.fail(io.ErrShortWrite)
 				return
 			}
@@ -194,14 +201,20 @@ func (e *networkEndpoint) Reset() {
 	for range len(e.rx) {
 		select {
 		case <-e.rx:
+			e.resetRX.Add(1)
 		default:
 		}
 	}
 	for range len(e.tx) {
 		select {
 		case <-e.tx:
+			e.resetTX.Add(1)
 		default:
 		}
 	}
 	e.notifier.Notify()
+}
+
+func (e *networkEndpoint) PacketStatistics() map[string]uint64 {
+	return map[string]uint64{"rx_invalid_frame_drops": e.invalidRX.Load(), "rx_reset_drops": e.resetRX.Load(), "tx_reset_drops": e.resetTX.Load(), "tx_write_drops": e.writeDrops.Load()}
 }
