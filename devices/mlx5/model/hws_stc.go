@@ -28,6 +28,13 @@ func (m *Model) modifySTC(leaf *hwsLeaf, offset uint32, in, out []byte) error {
 	param := ctx[32:48]
 	target := binary.BigEndian.Uint32(param[:4])
 	switch action {
+	case 0x80: // JUMP_TO_STE_TABLE: indexed action entry, no hash lookup.
+		if err := m.validateActionSTEJump(leaf.owner, leaf.context[17], position, param); err != nil {
+			m.traceValidationError(err)
+			m.resourceFailure(out, 3)
+			return nil
+		}
+
 	case 0x12: // EXECUTE_ASO POLICER, return C5. FDB execution only.
 		if leaf.context[17] != 0xa && leaf.context[17] != 0xb && leaf.context[17] != 0xc {
 			m.resourceFailure(out, 2)

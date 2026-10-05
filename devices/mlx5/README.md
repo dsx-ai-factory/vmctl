@@ -371,7 +371,15 @@ compatibility across every topology and protocol.
 The manager exposes experimental HWS capabilities backed by bounded model
 execution: owned RTC/STE/STC/ARG resources, selected header and metadata fields,
 RSS, paired hairpin queues, counters, meters, and specific edit/encapsulation
-actions. Unsupported descriptors and resource combinations fail closed.
+actions. Indexed action RTCs (BY_OFFSET, zero hash definers) accept vendor
+STE-array programming through the trivial definer. `JUMP_TO_STE_TABLE` selects
+an entry using the WQE's 64-byte-aligned HIT offset; execution uses the same
+packet action walk as matched rules, including its traversal budget. The jump
+holds an STE allocation reference, and retired or missing targets fail closed.
+The shared STE budget is 524,288 slots, including live and retained retired
+allocations, with at most 65,536 slots per allocation.
+Hash-based STE jumps and linear match tables remain unsupported.
+Unsupported descriptors and resource combinations fail closed.
 Encapsulation accepts the implemented Ethernet/IPv4/UDP/VXLAN header profile;
 inner fragmentation, general extension-header parsing and arbitrary tunnel or
 edit combinations remain outside that profile. Resource quotas, ownership and
@@ -524,8 +532,11 @@ devices:
 `error` records rejected commands and their rejection sites. RTC validation
 returns structured errors identifying the failed field, actual and expected
 values, owner UID, and descriptor. Command and GTA completion boundaries retain
-the wrapped diagnostic before translating it into a firmware status or error CQE.
-
+the wrapped diagnostic before translating it into a firmware status or error CQE. It also records the
+first preboot queue or descriptor fault in each fault episode, including queue
+addresses, producer/consumer counters, and descriptor metadata without packet
+payloads. Repeated polling of a faulted interface does not repeat the message.
+DMA access errors continue through the normal terminal error-reporting path.
 Busy and exhausted
 responses also dump resource ownership and dependency descriptors. `debug` adds
 successful command request/response headers, management commands, and timing.

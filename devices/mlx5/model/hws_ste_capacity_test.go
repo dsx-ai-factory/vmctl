@@ -253,10 +253,9 @@ func TestHWSSteMeasuredAndNextMatcherBudget(t *testing.T) {
 	if len(m.hwsLeaves) != 122898 {
 		t.Fatal("next matcher occupancy wrong")
 	}
-	// Two further64K ranges fit the new aggregate budget while each remains
-	// within the unchanged per-allocation bound.
+	// Fill with64K ranges within the unchanged per-allocation bound.
 	in[12] = 16
-	for range 2 {
+	for range (hwsSTELimit - 122898) / 65536 {
 		mustCommand(t, m, 0xa00, in)
 	}
 	in[12] = 13
@@ -267,7 +266,7 @@ func TestHWSSteMeasuredAndNextMatcherBudget(t *testing.T) {
 			mustCommand(t, m, 0xa00, in)
 		}
 	}
-	if len(m.hwsLeaves) != 262144 {
+	if len(m.hwsLeaves) != hwsSTELimit {
 		t.Fatal("shared budget wrong")
 	}
 	in[12] = 0
@@ -282,4 +281,36 @@ func TestHWSSteMeasuredAndNextMatcherBudget(t *testing.T) {
 	}
 	in[12] = 17
 	ownerStatus(t, m, 0xa00, in, 16, 3)
+}
+
+// Captured native OVS-DOCA inventory after enabling indexed action tables:
+// 254305 live slots, no retired allocations, then another 16384-slot matcher.
+func TestHWSSteVendorActionTableFootprint(t *testing.T) {
+	m, _ := sfManager(t)
+	uid := steeringUID(t, m)
+	total := 0
+	for _, allocation := range []struct {
+		log, direction byte
+		count          int
+	}{
+		{0, 0xc, 48}, {0, 0xb, 10}, {14, 0xc, 9}, {2, 0xc, 5},
+		{0, 0xa, 3}, {10, 0xa, 2}, {13, 0xa, 2}, {14, 0xa, 1},
+		{11, 0xa, 1}, {8, 0xc, 1}, {12, 0xc, 1}, {16, 0xa, 1}, {4, 0xc, 1},
+	} {
+		for range allocation.count {
+			in := hwsRequest(uid, hwsSTE, 0, 144)
+			in[12], in[33] = allocation.log, allocation.direction
+			mustCommand(t, m, 0xa00, in)
+			total += 1 << allocation.log
+		}
+	}
+	if total != 254305 {
+		t.Fatalf("captured footprint=%d", total)
+	}
+	in := hwsRequest(uid, hwsSTE, 0, 144)
+	in[12], in[33] = 14, 0xc
+	mustCommand(t, m, 0xa00, in)
+	if len(m.hwsLeaves) != total+16384 {
+		t.Fatal("allocation did not reserve the complete range")
+	}
 }

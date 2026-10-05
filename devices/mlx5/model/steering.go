@@ -45,6 +45,7 @@ func significantWords(mask []byte) []int {
 }
 
 type flowEntry struct {
+	actionSTE    *actionSTEJump
 	fdbRX        bool     // Explicit STC0x87 transition; never inferred from source metadata.
 	branches     []uint32 // Bounded FDB FLOW_TABLE replication destinations.
 	tag          *uint32  // HWS TAG action, including an explicit zero.
@@ -558,6 +559,7 @@ func (m *Model) walkFlowResult(table uint32, match [512]byte, visit func(*flowEn
 }
 
 func (m *Model) walkPacketFlowResult(table uint32, match [512]byte, visit func(*flowEntry, *[512]byte), packet *flowPacket) (*flowEntry, [512]byte, flowEnd) {
+	var nextAction *actionSTEJump
 	for range 64 {
 		if packet != nil && packet.budget != nil {
 			if *packet.budget == 0 {
@@ -565,43 +567,54 @@ func (m *Model) walkPacketFlowResult(table uint32, match [512]byte, visit func(*
 			}
 			*packet.budget--
 		}
-		ft := m.tables[table]
-		if ft == nil {
-			return nil, match, flowInvalid
-		}
 		var hit *flowEntry
 		var hashValid bool
 		var hash uint32 // Local to this RTC lookup; never inherited across tables.
-		if ft.rtc {
-			var next uint32
-			var ok bool
-			hit, next, ok, hash = m.rtcMatchHashDirection(ft, match, packet != nil && packet.fdbRX)
-			hashValid = ok && hit != nil
-			if !ok {
+		if nextAction != nil {
+			var err error
+			hit, err = m.lookupActionSTE(nextAction)
+			if err != nil {
+				m.traceValidationError(err)
 				return nil, match, flowInvalid
 			}
-			if hit == nil && next != 0 {
-				table = next
+			nextAction = nil
+		} else {
+			ft := m.tables[table]
+			if ft == nil {
+				return nil, match, flowInvalid
+			}
+			if ft.rtc {
+				var next uint32
+				var ok bool
+				hit, next, ok, hash = m.rtcMatchHashDirection(ft, match, packet != nil && packet.fdbRX)
+				hashValid = ok && hit != nil
+				if !ok {
+					return nil, match, flowInvalid
+				}
+				if hit == nil && next != 0 {
+					table = next
+					continue
+				}
+			}
+			for _, index := range ft.indices {
+				entry := ft.entries[index]
+				group := ft.groups[entry.group]
+				if matchesFlow(&match, group.words, group.mask, entry.value) {
+					hit = entry
+					hashValid = false
+					break
+				}
+			}
+			if packet != nil && hit != nil {
+			}
+			if hit == nil {
+				if get(ft.context, "flow_table_context", "table_miss_action") != 1 {
+					return nil, match, flowMiss
+				}
+				table = get32(ft.context, "flow_table_context", "table_miss_id")
 				continue
 			}
-		}
-		for _, index := range ft.indices {
-			entry := ft.entries[index]
-			group := ft.groups[entry.group]
-			if matchesFlow(&match, group.words, group.mask, entry.value) {
-				hit = entry
-				hashValid = false
-				break
-			}
-		}
-		if packet != nil && hit != nil {
-		}
-		if hit == nil {
-			if get(ft.context, "flow_table_context", "table_miss_action") != 1 {
-				return nil, match, flowMiss
-			}
-			table = get32(ft.context, "flow_table_context", "table_miss_id")
-			continue
+
 		}
 		if hit.etherType != nil {
 			if packet == nil {
@@ -691,6 +704,10 @@ func (m *Model) walkPacketFlowResult(table uint32, match [512]byte, visit func(*
 		}
 		if len(hit.branches) != 0 {
 			return hit, match, flowHit
+		}
+		if hit.actionSTE != nil {
+			nextAction = hit.actionSTE
+			continue
 		}
 		if hit.kind == 1 {
 			table = hit.destination

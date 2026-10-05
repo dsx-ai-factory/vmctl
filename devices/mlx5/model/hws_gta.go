@@ -17,6 +17,8 @@ import (
 // plus DROP/local HIT execute.
 // Storage is bounded by the shared STE allocation; no ICM addresses are exposed.
 type hwsEntry struct {
+	rtc     *hwsLeaf
+	rtcID   uint32
 	slot    uint32
 	stc     *hwsLeaf
 	offsets [5]uint32
@@ -145,8 +147,11 @@ func selectHeaderTypes(header []byte) (l3, bwc, extended byte) {
 // Defer mutation until CQ ownership publication, so a failed CQ DMA cannot
 // install a rule without consuming its WQE. No guest DMA occurs in commit.
 func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), error) {
-	if len(w) != 128 || !allZero(w[40:64]) || !allZero(w[68:84]) {
+	if len(w) != 128 || !allZero(w[40:64]) || !allZero(w[68:80]) {
 		return nil, gtaValidationError(sq.owner, w, "invalid WQE length or reserved fields")
+	}
+	if m.ResourceTraceAll && m.ResourceTrace != nil {
+		m.ResourceTrace("mlx5 gta-program uid=%d wqe=%x", sq.owner, w)
 	}
 	opIndex := binary.BigEndian.Uint32(w[16:20])
 	op, index := opIndex>>28, opIndex&0xfffffff
@@ -186,7 +191,7 @@ func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), error) {
 		}
 	}
 	if op != 0 {
-		if !allZero(w[20:40]) || !allZero(w[64:68]) || !allZero(w[84:96]) || old == nil {
+		if !allZero(w[20:40]) || !allZero(w[64:68]) || !allZero(w[80:96]) || old == nil {
 			return nil, gtaValidationError(sq.owner, w, "invalid delete descriptor or missing entry")
 		}
 		return func() {
@@ -199,7 +204,7 @@ func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), error) {
 		}, nil
 	}
 	stc := m.hwsLeaves[resourceKey{hwsSTC, binary.BigEndian.Uint32(rtc.context[32:36])}]
-	entry := &hwsEntry{stc: stc}
+	entry := &hwsEntry{stc: stc, rtc: rtc, rtcID: binary.BigEndian.Uint32(w[12:16])}
 	entry.flow.reparse = rtc.context[16]&0x30 == 0x10
 	combo := binary.BigEndian.Uint32(w[20:24]) >> 29
 	for i, pos := range []byte{0, 3, 5, 6, 7} {
@@ -320,7 +325,7 @@ func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), error) {
 					return nil, gtaValidationError(sq.owner, w, "COPY action requires zero inline value")
 				}
 				decoded, ok := parseHWSMetadataAction(action)
-				if !ok || decoded.fromHashResult && !direct {
+				if !ok || decoded.fromHashResult && (!direct || rtc.context[21] == 0) {
 					return nil, gtaValidationError(sq.owner, w, "metadata action unsupported for this lookup mode")
 				}
 				entry.flow.metadata = &decoded
@@ -335,6 +340,18 @@ func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), error) {
 			continue
 		}
 		switch ctx[19] {
+		case 0x80:
+			target := binary.BigEndian.Uint32(ctx[32:36])
+			if err := m.validateActionSTEJump(rtc.owner, rtc.context[25], 3, ctx[32:48]); err != nil {
+				return nil, fmt.Errorf("GTA jump: %w", err)
+			}
+			encoded := binary.BigEndian.Uint32(w[80:84])
+			pool := m.hwsLeaves[resourceKey{hwsSTE, target}]
+			if encoded&63 != 0 || encoded>>6 >= pool.count {
+				return nil, gtaValidationError(sq.owner, w, "action STE index must be 64-byte aligned and within allocation")
+			}
+			entry.flow.actionSTE = &actionSTEJump{base: target, index: encoded >> 6, pool: pool, pd: binary.BigEndian.Uint32(rtc.context[16:20]) & 0xffffff}
+			entry.flow.action = 4
 		case 0x82, 0x87:
 			target := binary.BigEndian.Uint32(ctx[32:36])
 			table := m.tables[target]
@@ -385,6 +402,9 @@ func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), error) {
 		default:
 			return nil, gtaValidationError(sq.owner, w, "unsupported terminal action")
 		}
+	}
+	if entry.flow.actionSTE == nil && !allZero(w[80:84]) {
+		return nil, gtaValidationError(sq.owner, w, "HIT offset supplied without action STE jump")
 	}
 	if entry.flow.counter != 0 {
 		entry.flow.action |= 8 // HIT decoding above must not erase COUNTER.
@@ -473,7 +493,7 @@ func (m *Model) rtcMatchHashDirection(ft *flowTable, match [512]byte, forceRX bo
 		return nil, 0, true, 0
 	}
 	rtc := m.hwsLeaves[resourceKey{hwsRTC, id}]
-	if rtc == nil {
+	if rtc == nil || rtc.context[16]&0xc0 == 0x40 && rtc.context[21] == 0 {
 		return nil, 0, false, 0
 	}
 	// Cached action decoding must not outlive its explicitly retired pools.

@@ -26,7 +26,7 @@ func TestHWSCapabilityQueries(t *testing.T) {
 				} // payload bit0x253: five-bit counter log max.
 				if group == 0x1b {
 					// Source wire offsets, independent of the production field map.
-					copy(want[16:], []byte{18, 13, 8, 0, 0x80, 10, 0, 16, 0, 2, 3, 7, 0, 0, 0, 0x10})
+					copy(want[16:], []byte{19, 13, 8, 0, 0x80, 10, 0, 16, 0, 2, 3, 7, 0, 0, 0, 0x10})
 					want[47] = 0x80 // STC action0x87 capability bit71.
 					want[72] = 0x20 // fdb_unified_en at payloadbit0x1c2
 				}
