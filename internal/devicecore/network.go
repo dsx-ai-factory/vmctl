@@ -78,22 +78,28 @@ func openNetworkEndpoint(fd int, n device.Notifier) (*networkEndpoint, error) {
 
 func (e *networkEndpoint) Errors() <-chan error { return e.errors }
 func (e *networkEndpoint) TryTransmit(frame []byte) bool {
-	if e.failed.Load() || len(e.tx) == cap(e.tx) || len(frame) < 14 || len(frame) > maxNetworkFrame {
-		return false
+	return e.TransmitResult(frame) == device.SendQueued
+}
+func (e *networkEndpoint) TransmitResult(frame []byte) device.SendResult {
+	if len(frame) < 14 || len(frame) > maxNetworkFrame {
+		return device.SendInvalid
+	}
+	if e.failed.Load() {
+		return device.SendDisconnected
 	}
 	select {
 	case <-e.stop:
-		return false
+		return device.SendDisconnected
 	default:
 	}
-	// Do not retain the caller's DMA buffer across frontend callbacks.
 	select {
 	case e.tx <- append([]byte(nil), frame...):
-		return true
+		return device.SendQueued
 	default:
-		return false
+		return device.SendFull
 	}
 }
+
 func (e *networkEndpoint) TryReceive() ([]byte, bool) {
 	select {
 	case frame := <-e.rx:

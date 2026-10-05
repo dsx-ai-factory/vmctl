@@ -231,15 +231,24 @@ func NewClient(peers device.Peers, function uint16) *Client {
 	return &Client{peers: peers, function: function, role: "server"}
 }
 func (c *Client) TryTransmit(frame []byte) bool {
+	return c.TransmitResult(frame) == device.SendQueued
+}
+
+// TransmitResult preserves the transport's admission outcome. A rejected frame
+// remains owned by the caller; this is not a delivery acknowledgement.
+func (c *Client) TransmitResult(frame []byte) device.SendResult {
 	if c.closed {
-		return false
+		return device.SendDisconnected
+	}
+	wire := encode(c.function, frame)
+	if wire == nil {
+		return device.SendInvalid
 	}
 	server := c.resolvedServer()
 	if server == "" {
-		return false
+		return device.SendDisconnected
 	}
-	wire := encode(c.function, frame)
-	return wire != nil && c.peers.TrySend(server, wire) == device.SendQueued
+	return c.peers.TrySend(server, wire)
 }
 
 func (c *Client) TryReceive() ([]byte, bool) {

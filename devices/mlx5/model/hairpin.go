@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/limits"
 	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/statistics"
+	"github.com/nvidia-dev/vmctl/pkg/device"
 	"slices"
 )
 
@@ -284,15 +285,17 @@ func (m *Model) processHairpin(id uint32, sq *nicObject) bool {
 		return true
 	}
 	accepted := false
+	result := device.SendFull
 	if m.fdbRoot != 0 {
 		accepted = m.enqueueSwitchPacket(switchPacket{source: m.managerVport(), sqn: id, frame: frame, metadata: &evaluation.metadata, registerB: evaluation.registerB, flowTag: evaluation.flowTag, hairpinHops: p.hops})
 	} else if m.linkUp() {
-		accepted = m.link.TryTransmit(frame)
+		result = transmitResult(m.link, frame)
+		accepted = result == device.SendQueued
 	}
 	if accepted {
 		evaluation.commit()
 	} else {
-		m.stats.Add(statistics.QueueFullDrops, 1)
+		countTransmitDrop(m.stats, result)
 	}
 	return true
 }

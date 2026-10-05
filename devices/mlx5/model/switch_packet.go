@@ -6,6 +6,7 @@ package model
 import (
 	"bytes"
 	"encoding/binary"
+	"github.com/nvidia-dev/vmctl/pkg/device"
 	"slices"
 	"time"
 
@@ -92,7 +93,16 @@ type sfPacketLink struct {
 }
 
 func (l *sfPacketLink) TryTransmit(frame []byte) bool {
-	return l.parent.enqueueSwitch(l.function, 0, frame)
+	return l.TransmitResult(frame) == device.SendQueued
+}
+func (l *sfPacketLink) TransmitResult(frame []byte) device.SendResult {
+	if len(frame) < 14 || len(frame) > limits.MaxFrame {
+		return device.SendInvalid
+	}
+	if l.parent.enqueueSwitch(l.function, 0, frame) {
+		return device.SendQueued
+	}
+	return device.SendFull
 }
 
 func (l *sfPacketLink) TryReceive() ([]byte, bool) {
@@ -332,9 +342,9 @@ func (m *Model) deliverSwitch(packet switchPacket, hit *flowEntry, match [512]by
 			m.stats.Add(statistics.SwitchUnavailable, 1)
 			return true, nil
 		}
-		if !m.link.TryTransmit(packet.frame) {
+		if result := transmitResult(m.link, packet.frame); result != device.SendQueued {
 			backpressured = true
-			m.stats.Add(statistics.QueueFullDrops, 1)
+			countTransmitDrop(m.stats, result)
 			return true, nil
 		}
 		return true, nil
@@ -364,9 +374,9 @@ func (m *Model) deliverSwitch(packet switchPacket, hit *flowEntry, match [512]by
 				m.stats.Add(statistics.SwitchUnavailable, 1)
 				return true, nil
 			}
-			if !link.TryTransmit(packet.frame) {
+			if result := transmitResult(link, packet.frame); result != device.SendQueued {
 				backpressured = true
-				m.stats.Add(statistics.QueueFullDrops, 1)
+				countTransmitDrop(m.stats, result)
 				return true, nil
 			}
 			h.ports[hit.destination].counters.rx.record(packet.frame)

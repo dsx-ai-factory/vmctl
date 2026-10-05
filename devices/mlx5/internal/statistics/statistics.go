@@ -34,6 +34,10 @@ const (
 	TXLinkWaits
 	Resets
 	RXLinkDownDrops
+	TXDisconnectedDrops
+	TXInvalidDrops
+	TXDisconnectedWaits
+	TXInvalidRejections
 	metricCount
 )
 
@@ -45,6 +49,7 @@ var names = [...]string{
 	"switch_unavailable_drops", "queue_full_drops", "queue_full_rejections",
 	"tx_transport_waits", "tx_completion_waits", "tx_link_waits", "resets",
 	"rx_link_down_drops",
+	"tx_disconnected_drops", "tx_invalid_drops", "tx_disconnected_waits", "tx_invalid_rejections",
 }
 
 type Counters struct {
