@@ -14,7 +14,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 )
 
-func TestRTCCapturedVendorValidationError(t *testing.T) {
+func TestRTCInvalidDefinerCountDiagnostic(t *testing.T) {
 	data, err := os.ReadFile("testdata/rtc/vendor-by-offset-no-definer.hex")
 	if err != nil {
 		t.Fatal(err)
@@ -24,10 +24,12 @@ func TestRTCCapturedVendorValidationError(t *testing.T) {
 		t.Fatal(err)
 	}
 	m, _ := sfManager(t)
-	// This fails before any resource lookup: the captured descriptor alone proves it.
+	// Start with the captured vendor descriptor; mutate only the definer count
+	// to a still-invalid value now that action tables are supported.
+	request[37] = 2
 	uid := binary.BigEndian.Uint16(request[2:4])
 	err = m.validateRTC(uid, request[16:])
-	want := fmt.Sprintf("mlx5 RTC validation failed\n  owner UID: 2\n  field: num_hash_definer (BY_OFFSET)\n  actual: 0\n  expected: 1 (hash-split); action-STE tables with 0 are unsupported\n  RTC descriptor: %x", request[16:])
+	want := fmt.Sprintf("mlx5 RTC validation failed\n  owner UID: 2\n  field: num_hash_definer (BY_OFFSET)\n  actual: 2\n  expected: 0 (action table) or 1 (hash-split)\n  RTC descriptor: %x", request[16:])
 	if err == nil || err.Error() != want {
 		t.Fatalf("got %v\nwant %s", err, want)
 	}
@@ -125,7 +127,7 @@ func TestGTAPreservesRTCValidationCause(t *testing.T) {
 	}
 	rtc := m.hwsLeaves[resourceKey{hwsRTC, rtcID}]
 	rtc.context[16] |= 0x40
-	rtc.context[21] = 0
+	rtc.context[21] = 2
 	commit, err := m.prepareGTA(sq, gtaWQE(sqID, rtcID, 0, false, ethernetFrame()))
 	var d *diagnostic.Error
 	if commit != nil || !errors.As(err, &d) || d.Summary != "mlx5 RTC validation failed" || !strings.Contains(err.Error(), "prepare GTA RTC id=") {
@@ -139,7 +141,7 @@ func TestGTAValidationErrorCQEAndLogging(t *testing.T) {
 			m, mem, _, sq, rtc, _ := gtaFixture(t)
 			leaf := m.hwsLeaves[resourceKey{hwsRTC, rtc}]
 			leaf.context[16] |= 0x40
-			leaf.context[21] = 0
+			leaf.context[21] = 2
 			var lines []string
 			if logging {
 				m.ResourceTrace = func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) }

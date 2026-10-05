@@ -6,6 +6,7 @@ package model
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"math/bits"
 
 	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/limits"
@@ -46,6 +47,22 @@ type prebootState struct {
 	tx, rx                    prebootRing
 	cqHigh, cqLow, cqProducer uint32
 	registers                 [0x180 / 4]uint32
+}
+
+// Latch once so repeated polling cannot flood the log. Do not include packet
+// payloads: queue geometry and descriptor fields identify the rejection.
+func (m *Model) faultPreboot(reason, format string, args ...any) {
+	p := &m.preboot
+	if p.fault {
+		return
+	}
+	p.fault = true
+	if m.ResourceTrace != nil {
+		m.ResourceTrace("mlx5 preboot-fault reason=%s active=%t control=%#x tx_base=%#x tx_log=%d tx_producer=%d tx_consumer=%d rx_base=%#x rx_log=%d rx_producer=%d rx_consumer=%d cq_base=%#x cq_producer=%d detail=%s",
+			reason, p.active, p.control, uint64(p.tx.high)<<32|uint64(p.tx.low&^0xfff), p.tx.low&0x3f, p.tx.producer, p.tx.consumer,
+			uint64(p.rx.high)<<32|uint64(p.rx.low&^0xfff), p.rx.low&0x3f, p.rx.producer, p.rx.consumer,
+			uint64(p.cqHigh)<<32|uint64(p.cqLow), p.cqProducer, fmt.Sprintf(format, args...))
+	}
 }
 
 func (m *Model) ReadPreboot(address uint32) uint32 {
@@ -190,7 +207,7 @@ func (m *Model) completePreboot(send bool, counter uint16, length uint32) error 
 	p := &m.preboot
 	address := uint64(p.cqHigh)<<32 | uint64(p.cqLow)
 	if address == 0 || address > ^uint64(0)-(64<<prebootCQLog) {
-		p.fault = true
+		m.faultPreboot("invalid-cq", "completion queue address is zero or overflows")
 		return nil
 	}
 	address += uint64(p.cqProducer&((1<<prebootCQLog)-1)) * 64
@@ -222,7 +239,7 @@ func (m *Model) handlePreboot() (result error) {
 	}
 	cq := uint64(p.cqHigh)<<32 | uint64(p.cqLow)
 	if cq == 0 || cq > ^uint64(0)-(64<<prebootCQLog) {
-		p.fault = true
+		m.faultPreboot("invalid-cq", "completion queue address is zero or overflows")
 		return nil
 	}
 	defer func() {
@@ -235,7 +252,7 @@ func (m *Model) handlePreboot() (result error) {
 		if p.tx.consumer != p.tx.producer {
 			base, count := p.tx.geometry(64)
 			if count == 0 || uint32(uint16(p.tx.producer-p.tx.consumer)) > count {
-				p.fault = true
+				m.faultPreboot("invalid-tx-ring", "capacity=%d pending=%d", count, uint16(p.tx.producer-p.tx.consumer))
 				return nil
 			}
 			var wqe [64]byte
@@ -245,7 +262,7 @@ func (m *Model) handlePreboot() (result error) {
 			n := binary.BigEndian.Uint32(wqe[48:])
 			address := binary.BigEndian.Uint64(wqe[56:])
 			if wqe[3] != 0x0a || binary.BigEndian.Uint16(wqe[1:]) != p.tx.consumer || binary.BigEndian.Uint32(wqe[4:]) != 1<<8|4 || binary.BigEndian.Uint16(wqe[28:]) != 14 || binary.BigEndian.Uint32(wqe[52:]) != prebootKey || n > limits.MaxFrame-14 || address > ^uint64(0)-uint64(n) {
-				p.fault = true
+				m.faultPreboot("invalid-tx-wqe", "opcode=%#x counter=%d qpn_ds=%#x inline_header=%d key=%#x length=%d address=%#x", wqe[3], binary.BigEndian.Uint16(wqe[1:]), binary.BigEndian.Uint32(wqe[4:]), binary.BigEndian.Uint16(wqe[28:]), binary.BigEndian.Uint32(wqe[52:]), n, address)
 				return nil
 			}
 			frame := make([]byte, int(n)+14)
@@ -266,7 +283,7 @@ func (m *Model) handlePreboot() (result error) {
 		if p.rx.consumer != p.rx.producer {
 			base, count := p.rx.geometry(16)
 			if count == 0 || uint32(uint16(p.rx.producer-p.rx.consumer)) > count {
-				p.fault = true
+				m.faultPreboot("invalid-rx-ring", "capacity=%d pending=%d", count, uint16(p.rx.producer-p.rx.consumer))
 				return nil
 			}
 			frame, ok := m.link.TryReceive()
@@ -287,7 +304,7 @@ func (m *Model) handlePreboot() (result error) {
 				length := binary.BigEndian.Uint32(wqe[:])
 				address := binary.BigEndian.Uint64(wqe[8:])
 				if binary.BigEndian.Uint32(wqe[4:]) != prebootKey || uint64(len(frame)) > uint64(length) || address > ^uint64(0)-uint64(len(frame)) {
-					p.fault = true
+					m.faultPreboot("invalid-rx-wqe", "key=%#x capacity=%d frame_length=%d address=%#x", binary.BigEndian.Uint32(wqe[4:]), length, frameLength, address)
 					return nil
 				}
 				if err := m.memory.Write(address, frame); err != nil {

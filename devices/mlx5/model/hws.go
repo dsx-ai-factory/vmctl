@@ -14,7 +14,7 @@ const (
 	hwsSTC         = 0x40
 	hwsLeafLimit   = 256 // Per-type slots, not merely allocation descriptors.
 	hwsSTEAllocLog = 16  // Vendor hash matcher row14 + column2.
-	hwsSTECountLog = 18  // Shared occupied-slot budget across owners and table domains.
+	hwsSTECountLog = 19  // Shared budget: native vendor matchers plus indexed action tables.
 	hwsSTELimit    = 1 << hwsSTECountLog
 	hwsSTCAllocLog = 10 // Fixed-size vendor action pools need more than 128 slots.
 	hwsSTCCountLog = 13 // Shared occupied slots across owners and table domains.
@@ -133,7 +133,7 @@ func (m *Model) hwsLeafCommand(op uint16, in, out []byte) error {
 		}
 		// Search a bounded sparse namespace. IDs remain aligned and cannot
 		// alias another allocation; fragmentation can still exhaust a range.
-		// STE count is at most64K and its namespace at most512K; all
+		// STE allocations are at most64K with a bounded sparse namespace; all
 		// other types have smaller bounds. Packet entries remain sparse.
 		for base := count; base <= 2*limit+1-count; base += count {
 			free := true

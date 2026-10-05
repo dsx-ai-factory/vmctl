@@ -43,13 +43,13 @@ func TestHWSMirroredPoolsRespectCapacity(t *testing.T) {
 			ownerStatus(t, m, 0xa03, hwsRequest(uid, kind, base+1, 16), 16, 3)
 		}
 		if kind == hwsSTE {
-			// Sixteen 16K ranges share the 256K budget, including other owners.
+			// Aligned 16K ranges share the budget, including other owners.
 			binary.BigEndian.PutUint16(in[2:], other)
 			in[33] = 0
 			mustCommand(t, m, 0xa00, in)
 			in[33] = 0xc
 			mustCommand(t, m, 0xa00, in)
-			for range 12 {
+			for range hwsSTELimit/16384 - 4 {
 				mustCommand(t, m, 0xa00, in)
 			}
 			binary.BigEndian.PutUint16(in[2:], uid)

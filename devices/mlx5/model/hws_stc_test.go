@@ -74,10 +74,11 @@ func TestHWSSTCValidationAndOwnership(t *testing.T) {
 	for _, offset := range []uint32{4, 0x80000000, 0xffffffff} {
 		ownerStatus(t, m, 0xa01, stcModify(uid, id, offset, 0x83, 3, 0), 16, 3)
 	}
-	for _, action := range []byte{0x80, 0x10, 0xff} {
+	for _, action := range []byte{0x10, 0xff} {
 		ownerStatus(t, m, 0xa01, stcModify(uid, id, 1, action, 3, 0), 16, 2)
 	}
 	ownerStatus(t, m, 0xa01, stcModify(uid, id, 1, 0x81, 3, 0), 16, 3) // NIC TIR is invalid in the FDB.
+	ownerStatus(t, m, 0xa01, stcModify(uid, id, 1, 0x80, 3, 0), 16, 3) // Indexed jump needs an allocated STE pool.
 	ownerStatus(t, m, 0xa01, stcModify(uid, id, 1, 6, 3, 0), 16, 3)    // Recognized SET, malformed position/field.
 	ownerStatus(t, m, 0xa01, stcModify(uid, id, 1, 0x83, 5, 0), 16, 3)
 	ownerStatus(t, m, 0xa01, stcModify(uid, id+1, 0, 0x83, 3, 0), 16, 3)

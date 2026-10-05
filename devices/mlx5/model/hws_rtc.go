@@ -13,7 +13,7 @@ import (
 const hwsRTC = 0x41
 
 // RTC descriptors follow OFED hws/prm.h. Hash update and by-offset/hash-split
-// 8DW SELECT tables are supported. Linear/action tables remain unsupported; static ALWAYS reparse is supported.
+// 8DW SELECT tables are supported. Indexed action tables are supported; linear match tables remain unsupported.
 // validateRTC preserves the first failed condition without logging on packet paths.
 func (m *Model) validateRTC(uid uint16, ctx []byte) error {
 	fail := func(field string, actual, expected any) error {
@@ -40,8 +40,8 @@ func (m *Model) validateRTC(uid uint16, ctx []byte) error {
 			return fail("num_hash_definer (hash update)", ctx[21], 0)
 		}
 	case 0x40:
-		if ctx[21] != 1 {
-			return fail("num_hash_definer (BY_OFFSET)", ctx[21], "1 (hash-split); action-STE tables with 0 are unsupported")
+		if ctx[21] > 1 {
+			return fail("num_hash_definer (BY_OFFSET)", ctx[21], "0 (action table) or 1 (hash-split)")
 		}
 		if ctx[22] != 0 {
 			return fail("log_depth (BY_OFFSET)", ctx[22], 0)
@@ -78,6 +78,14 @@ func (m *Model) validateRTC(uid uint16, ctx []byte) error {
 	}
 	if !allZero(ctx[48:]) {
 		return fail("reserved bytes [48:128]", fmt.Sprintf("%x", ctx[48:]), "zero")
+	}
+	if ctx[16]&0xc0 == 0x40 && ctx[21] == 0 {
+		if binary.BigEndian.Uint32(ctx[28:32]) != 0 {
+			return fail("action table definer", binary.BigEndian.Uint32(ctx[28:32]), "firmware trivial definer 0")
+		}
+		if binary.BigEndian.Uint32(ctx[44:48]) != 0 {
+			return fail("action table miss", binary.BigEndian.Uint32(ctx[44:48]), 0)
+		}
 	}
 	pd := binary.BigEndian.Uint32(ctx[16:20]) & 0xffffff
 	key := resourceKey{0x800, pd}
@@ -151,6 +159,10 @@ func (m *Model) validateRTC(uid uint16, ctx []byte) error {
 
 // RTC owns references to immutable allocation bases, PD, and its miss table.
 func (m *Model) rtcReferences(kind uint16, id uint32) bool {
+	if kind == hwsSTE && m.stcReferences(0x80, id, 1) {
+		return true
+	}
+
 	if kind == 0x800 {
 		for _, counter := range m.flowCounters {
 			if counter.pd == id {

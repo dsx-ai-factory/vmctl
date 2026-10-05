@@ -250,6 +250,10 @@ func (m *Model) recordResourceMutation(op, mod uint16, in, out []byte) {
 			for _, ctx := range leaf.actions {
 				target := binary.BigEndian.Uint32(ctx[32:36])
 				switch ctx[19] {
+				case 0x80:
+					add(hwsSTE, target)
+					add(hwsDefiner, binary.BigEndian.Uint32(ctx[36:40]))
+
 				case 0x81:
 					add(0x900, target)
 				case 0x82, 0x87:
