@@ -102,9 +102,6 @@ spec:
         - /bin/sh
         - -ec
         - |
-          # Lab service VIPs share the admin prefix. Newly created SVIs must
-          # answer ARP for VIP /32 routes learned through the service gateway.
-          sysctl -w net.ipv4.conf.default.proxy_arp=1
           cp /etc/supervisor/supervisord.conf /prepared/supervisord.conf
           sh /configuration/configure.sh /prepared/supervisord.conf
           sh /configuration/configure-uplink-mtu.sh {{ .Values.labHardware.uplinkMTU }}

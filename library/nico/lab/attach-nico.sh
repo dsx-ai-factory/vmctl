@@ -368,6 +368,7 @@ if [ "$provisioning_mode" = dpf ]; then
     exit 1
   }
   pxe_networks=$(printf '%s' "$pxe_networks" | jq -c '[.[] | select(.name != "vm-admin")]')
+  api_networks=$(printf '%s' "$api_networks" | jq -c '[.[] | select(.name != "vm-admin")]')
 fi
 update_attachment nico-pxe "$pxe_networks"
 update_attachment nico-api "$api_networks"

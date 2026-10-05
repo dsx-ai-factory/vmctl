@@ -165,17 +165,14 @@ vtysh -C -f /etc/frr/nico-admin-gateway.conf
 if ! grep -q '^! BEGIN NICO ADMIN GATEWAY$' /etc/frr/frr.conf; then
   cat /etc/frr/nico-admin-gateway.conf >> /etc/frr/frr.conf
 fi
-vtysh -f /etc/frr/nico-admin-gateway.conf
+# networkd can discard EVPN neighbors/FDB entries while reconfiguring links.
+# Rebuild zebra state from the persisted configuration before provisioning.
+systemctl restart frr
 ''')
         routes = return_routes(settings, os.environ.get('NICO_LOCAL_PROVISIONING_TRANSIT_CIDR', '10.125.0.0/30'))
         guest('nico', write_script({
             '/etc/systemd/network/05-vm-nico-fabric.network.d/60-nico-admin.conf': routes}) +
             'networkctl reload\nnetworkctl reconfigure nico-vm-fabric\n')
-        # Reconcile already-created VLANs as well as the chart's boot default.
-        for name, config in zip(names, configs):
-            for interface in sorted({i for prefix, i in discover(config)['hosts']}):
-                dpu('exec', name, '-c', 'doca-hbn', '--', 'sysctl', '-w',
-                    f'net.ipv4.conf.{interface}.proxy_arp=1')
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         detail = error.stderr if isinstance(error, subprocess.CalledProcessError) else str(error)
         print(f'cannot configure admin service gateway\n  system error: {detail}', file=sys.stderr)

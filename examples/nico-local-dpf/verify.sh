@@ -45,7 +45,7 @@ done
 kube rollout status deployment/nico-local-dhcp-relay -n nico-system --timeout=2m >/dev/null
 
 [ "$(kube get configmap nico-pxe-env-config -n nico-system -o jsonpath='{.data.CARBIDE_STATIC_PXE_URL}')" = \
-  "http://192.168.49.201:8080" ] || {
+  "http://192.168.51.201:8080" ] || {
   echo "nico-pxe CARBIDE_STATIC_PXE_URL is not the local PXE .201 address" >&2
   exit 1
 }
@@ -100,7 +100,8 @@ test "$(kube get pod "$pxe_pod" -n nico-system \
   -o jsonpath='{.spec.containers[?(@.name=="nico-local-pxe-http-80")].env[?(@.name=="PXE_BIND_PORT")].value}')" = 80
 api_pod=$(check_attachment nico-api fabric 10.120.0.176)
 check_attachment nico-api oob 192.168.50.176 >/dev/null
-check_attachment nico-api admin 192.168.49.176 >/dev/null
+kube get pod "$api_pod" -n nico-system -o jsonpath='{.metadata.annotations.k8s\.v1\.cni\.cncf\.io/network-status}' |
+  jq -e 'all(.[]; .interface != "admin")' >/dev/null
 relay_pod=$(check_attachment nico-local-dhcp-relay oob 192.168.50.1)
 check_attachment nico-local-dhcp-relay admin 192.168.49.1 >/dev/null
 

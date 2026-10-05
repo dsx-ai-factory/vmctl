@@ -25,7 +25,19 @@ class HostCountTest(unittest.TestCase):
             for number in range(1, count + 1):
                 mac = stack["devices"][f"mlx5nic-{number}"]["parameters"]["mac"]
                 self.assertEqual(mac, f"02:00:00:{number:02x}:00:02")
-                self.assertEqual(mac, stack["vms"][f"{PREFIX}-host-{number}"]["nics"][0]["mac"])
+                self.assertIn(f"{mac}=192.168.49.{number + 4}",
+                              stack["vms"][f"{PREFIX}-nico"]["env"]["NICO_LOCAL_HOST_LEASES"]["value"])
+
+    def test_hosts_have_only_native_network_device(self):
+        import runpy
+        stacks = [RENDERER.render(count) for count in (2, 3, 7)]
+        stacks.append(runpy.run_path(str(EXAMPLE / "render-spark.py"))["render"]())
+        for stack in stacks:
+            self.assertEqual(stack["version"], "0.6")
+            for name, host in stack["vms"].items():
+                if name.startswith(f"{PREFIX}-host-") and "-bmc-" not in name:
+                    self.assertEqual(host["nics"], [], name)
+                    self.assertEqual(host["devices"]["nic"]["port"], "host")
 
     def test_vmaas_hosts_and_control_plane_capacity(self):
         for architecture in ("aarch64", "x86_64"):
