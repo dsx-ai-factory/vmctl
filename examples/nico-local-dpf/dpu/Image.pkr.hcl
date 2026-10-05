@@ -72,7 +72,7 @@ source "qemu" "dpu" {
   format               = "qcow2"
   use_backing_file     = true
   skip_compaction      = true
-  disk_size            = "16G"
+  disk_size            = "32G"
   output_directory     = "output/dpu"
   vm_name              = "dpu.qcow2"
   memory               = 4096

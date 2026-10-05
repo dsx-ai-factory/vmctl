@@ -28,7 +28,7 @@ build {
       inline = [
         "mkdir -p output/dpu-target",
         "rm -f output/dpu-target/dpu-target.qcow2",
-        "qemu-img create -f qcow2 output/dpu-target/dpu-target.qcow2 16G"
+        "qemu-img create -f qcow2 output/dpu-target/dpu-target.qcow2 32G"
       ]
     }
     post-processor "artifice" {
