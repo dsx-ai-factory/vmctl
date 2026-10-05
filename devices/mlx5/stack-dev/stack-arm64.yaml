@@ -1,0 +1,108 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+version: "0.6"
+name: mlx5-stack-dev
+networks:
+  mlx5-dev-1a:
+    mtu: 9216
+  mlx5-dev-1b:
+    mtu: 9216
+  mlx5-dev-2a:
+    mtu: 9216
+  mlx5-dev-2b:
+    mtu: 9216
+devices:
+  nic1:
+    build: ../cmd/mlx5-direct
+  nic2:
+    build: ../cmd/mlx5-direct
+vms:
+  mlx5-dev-host1:
+    image: library/ubuntu-26.04-arm64:latest
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    firmware: /usr/share/AAVMF/AAVMF_CODE.fd
+    cpus: 2
+    memory_mib: 2048
+    allow_egress: true
+    wait_ready: true
+    nics: []
+    devices:
+      nic:
+        source: nic1
+        port: host
+  mlx5-dev-dpu1:
+    image: library/ubuntu-26.04-arm64:latest
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    firmware: /usr/share/AAVMF/AAVMF_CODE.fd
+    cpus: 8
+    memory_mib: 8192
+    allow_egress: true
+    wait_ready: true
+    nics: []
+    devices:
+      nic:
+        source: nic1
+        port: dpu
+        network: mlx5-dev-1a
+      nic-b:
+        source: nic1
+        port: dpu-b
+        network: mlx5-dev-1b
+  mlx5-dev-host2:
+    image: library/ubuntu-26.04-arm64:latest
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    firmware: /usr/share/AAVMF/AAVMF_CODE.fd
+    cpus: 2
+    memory_mib: 2048
+    allow_egress: true
+    wait_ready: true
+    nics: []
+    devices:
+      nic:
+        source: nic2
+        port: host
+  mlx5-dev-dpu2:
+    image: library/ubuntu-26.04-arm64:latest
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    firmware: /usr/share/AAVMF/AAVMF_CODE.fd
+    cpus: 8
+    memory_mib: 8192
+    allow_egress: true
+    wait_ready: true
+    nics: []
+    devices:
+      nic:
+        source: nic2
+        port: dpu
+        network: mlx5-dev-2a
+      nic-b:
+        source: nic2
+        port: dpu-b
+        network: mlx5-dev-2b
+  mlx5-dev-tor:
+    image: library/ubuntu-26.04-arm64:latest
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    firmware: /usr/share/AAVMF/AAVMF_CODE.fd
+    cpus: 4
+    memory_mib: 4096
+    allow_egress: true
+    wait_ready: true
+    nics:
+      - network: mlx5-dev-1a
+        mac: "02:00:00:55:01:01"
+      - network: mlx5-dev-1b
+        mac: "02:00:00:55:01:02"
+      - network: mlx5-dev-2a
+        mac: "02:00:00:55:02:01"
+      - network: mlx5-dev-2b
+        mac: "02:00:00:55:02:02"
