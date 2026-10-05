@@ -81,6 +81,7 @@ func (r *Router) HostFunctions() device.Peers { return channel{r, 4} }
 func (r *Router) Reset() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.stats[1].Add(statistics.ResetDrops, uint64(len(r.queues[1])))
 	r.queues = [5][]device.Message{}
 	r.pending = nil
 	for _, stats := range r.stats {
@@ -299,6 +300,7 @@ func (c *Client) Discard() {
 // the arriving packet for the full function, never stalls the shared transport.
 type Functions struct {
 	statistics   *statistics.Collection
+	rejected     *statistics.Counters
 	stats        [64]*statistics.Counters
 	peers        device.Peers
 	active       [64]bool
@@ -355,12 +357,18 @@ type functionRoute struct {
 	function uint16
 }
 
-func NewFunctions(peers device.Peers) *Functions            { return &Functions{peers: peers} }
-func (f *Functions) SetStatistics(c *statistics.Collection) { f.statistics = c }
+func NewFunctions(peers device.Peers) *Functions { return &Functions{peers: peers} }
+func (f *Functions) SetStatistics(c *statistics.Collection) {
+	f.statistics = c
+	f.rejected = c.Group("transport/rejected")
+}
 func (f *Functions) SetNotifier(function uint16, notifier device.Notifier) {
 	f.notifiers[function] = notifier
 }
 func (f *Functions) Reset() {
+	for slot, queue := range f.queues {
+		f.stats[slot].Add(statistics.ResetDrops, uint64(len(queue)))
+	}
 	f.queues = [64][]device.Message{}
 	for _, stats := range f.stats {
 		stats.Queue(0)
@@ -370,6 +378,7 @@ func (f *Functions) Reset() {
 }
 func (f *Functions) Discard(function uint16) {
 	if function < 64 {
+		f.stats[function].Add(statistics.DiscardDrops, uint64(len(f.queues[function])))
 		f.queues[function] = nil
 		f.stats[function].Queue(0)
 		f.waiting[function] = false
@@ -454,6 +463,20 @@ func (p functionPeers) TryReceive() (device.Message, bool) {
 		wireFunction, _, valid := decode(message.Data)
 		role := f.portFor(message.From)
 		function, routed := f.routes[functionRoute{role, wireFunction}]
+
+		rejected := f.rejected
+		if !valid {
+			rejected.Add(statistics.RXMalformedDrops, 1)
+			continue
+		}
+		if role == "" || message.From != f.peerFor(role) {
+			rejected.Add(statistics.RXWrongPeerDrops, 1)
+			continue
+		}
+		if !routed || !f.active[function] {
+			rejected.Add(statistics.RXUnroutedDrops, 1)
+			continue
+		}
 		if valid && routed && message.From == f.peerFor(role) && f.active[function] {
 			// A down VF need never run its receive callback again. Check its
 			// policy while demultiplexing, before it can accumulate packets.

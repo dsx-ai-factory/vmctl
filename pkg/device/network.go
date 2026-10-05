@@ -29,3 +29,7 @@ type PacketNetwork interface {
 type PacketTransmitter interface {
 	TransmitResult([]byte) SendResult
 }
+
+// PacketNetworkStatistics reports cumulative endpoint losses without reading
+// guest memory. Counters survive Reset for the endpoint lifetime.
+type PacketNetworkStatistics interface{ PacketStatistics() map[string]uint64 }

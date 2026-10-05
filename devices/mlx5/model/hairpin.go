@@ -208,11 +208,13 @@ func (m *Model) clearHairpin(kind uint16, id uint32, obj *nicObject) {
 	if sq == nil || !sq.hairpin {
 		return
 	}
+	m.stats.Add(statistics.DiscardDrops, uint64(len(sq.hairpinPackets)))
 	sq.hairpinPackets = nil
 	sq.hairpinBytes = 0
 	for _, q := range m.switchFlows {
 		before := len(q.packets)
 		q.packets = slices.DeleteFunc(q.packets, func(p switchPacket) bool { return p.hairpinHops != 0 && p.sqn == sqn && p.source == m.managerVport() })
+		m.stats.Add(statistics.DiscardDrops, uint64(before-len(q.packets)))
 		m.switchDepth -= before - len(q.packets)
 	}
 	m.pruneEmptySwitchFlows()

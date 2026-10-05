@@ -38,6 +38,11 @@ const (
 	TXInvalidDrops
 	TXDisconnectedWaits
 	TXInvalidRejections
+	RXMalformedDrops
+	RXWrongPeerDrops
+	RXUnroutedDrops
+	ResetDrops
+	DiscardDrops
 	metricCount
 )
 
@@ -50,6 +55,7 @@ var names = [...]string{
 	"tx_transport_waits", "tx_completion_waits", "tx_link_waits", "resets",
 	"rx_link_down_drops",
 	"tx_disconnected_drops", "tx_invalid_drops", "tx_disconnected_waits", "tx_invalid_rejections",
+	"rx_malformed_drops", "rx_wrong_peer_drops", "rx_unrouted_drops", "reset_drops", "discard_drops",
 }
 
 type Counters struct {
@@ -82,8 +88,9 @@ func (c *Counters) Queue(depth uint64) {
 // function/channel is declared, never for packet contents. Counters accumulate
 // across device resets; queue depth is current and peak is lifetime maximum.
 type Collection struct {
-	mu     sync.Mutex
-	groups map[string]*Counters
+	mu      sync.Mutex
+	groups  map[string]*Counters
+	sources map[string]func() map[string]uint64
 }
 
 func (c *Collection) Group(name string) *Counters {
@@ -118,5 +125,21 @@ func (c *Collection) Snapshot() map[string]map[string]uint64 {
 		values["queue_peak"] = counters.peak.Load()
 		out[group] = values
 	}
+	for name, source := range c.sources {
+		out[name] = source()
+	}
 	return out
+}
+
+// Observe registers an atomic-only external source before traffic starts.
+func (c *Collection) Observe(name string, source func() map[string]uint64) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.sources == nil {
+		c.sources = make(map[string]func() map[string]uint64)
+	}
+	c.sources[name] = source
 }
