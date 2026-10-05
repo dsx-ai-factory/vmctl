@@ -55,8 +55,8 @@ func classificationFixture(t *testing.T) (*Model, *memory, *testLink, uint16, ui
 	mustCommand(t, m, 0x936, nicEntryJump(0, root, group, target))
 	return m, mem, link, uid, uar, sq, id, did
 }
-func classTag(outerL3BWC, outerExt, innerL3BWC, innerExt byte) [32]byte {
-	var tag [32]byte
+func classTag(outerL3BWC, outerExt, innerL3BWC, innerExt byte) [44]byte {
+	var tag [44]byte
 	tag[8], tag[13], tag[16], tag[21] = innerExt, innerL3BWC, outerExt, outerL3BWC
 	return tag
 }
@@ -72,7 +72,7 @@ func TestHWSClassificationQueuedCapturedDefiner(t *testing.T) {
 	cases := []struct {
 		name  string
 		frame []byte
-		tag   [32]byte
+		tag   [44]byte
 	}{
 		{"ipv4tcp", innerTuple(false, false, 6, 0x0aea06e6), classTag(0x14, 0x10, 0, 0)},
 		{"ipv6tcp", innerTuple(true, false, 6, 0x0aea06e6), classTag(0x24, 0x10, 0, 0)},
@@ -198,7 +198,7 @@ func TestHWSClassificationQueuedProtocolAndInnerMisses(t *testing.T) {
 		name string
 		good []byte
 		bad  [][]byte
-		tag  [32]byte
+		tag  [44]byte
 	}{
 		{"outer-protocol", innerTuple(false, false, 6, 1), [][]byte{innerTuple(false, false, 17, 1)}, classTag(0x14, 0x10, 0, 0)},
 		{"inner-family-protocol", vxlanFrame(innerTuple(true, false, 6, 1), false, false), [][]byte{vxlanFrame(innerTuple(false, false, 6, 1), false, false), vxlanFrame(innerTuple(true, false, 17, 1), false, false)}, classTag(0x18, 0x20, 0x24, 0x10)},

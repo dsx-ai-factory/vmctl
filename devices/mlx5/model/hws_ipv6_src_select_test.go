@@ -60,7 +60,7 @@ func TestHWSIPv6SourceHashComposition(t *testing.T) {
 					t.Fatal(err)
 				}
 				tag, selectorErr := m.selectTag(m.hwsLeaves[resourceKey{hwsDefiner, id}], match)
-				if selectorErr != nil || !bytes.Equal(tag[:], expected) || hwsTagHash(tag) != want {
+				if selectorErr != nil || !bytes.Equal(tag[:32], expected) || hwsTagHash(tag) != want {
 					t.Fatalf("stage%d tag%x valid=%v hash%x", i, tag, selectorErr, hwsTagHash(tag))
 				}
 			}

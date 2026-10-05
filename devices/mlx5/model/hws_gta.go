@@ -28,12 +28,20 @@ type hwsEntry struct {
 
 // OFED definer.c reverses DW0..5 into regular tag bytes20..0 and BYTE0..7
 // into bytes31..24. Jumbo mask bytes and unknown masked parser fields fail.
-func (m *Model) selectTag(def *hwsLeaf, match [512]byte) ([32]byte, error) {
-	var tag [32]byte
+func (m *Model) selectTag(def *hwsLeaf, match [512]byte) ([44]byte, error) {
+	return m.selectTagFormat(def, match, 4)
+}
+
+// Internal keys retain the regular 32 bytes followed by the extra jumbo 12.
+func (m *Model) selectTagFormat(def *hwsLeaf, match [512]byte, format byte) ([44]byte, error) {
+	var tag [44]byte
 	if def == nil {
 		return tag, selectorError(nil, "definer missing")
 	}
-	if !allZero(def.context[84:96]) {
+	if format != 4 && format != 5 {
+		return tag, selectorError(def, "unsupported STE format", diagnostic.Field{Label: "STE format", Value: fmt.Sprint(format)})
+	}
+	if format == 4 && !allZero(def.context[84:96]) {
 		return tag, selectorError(def, "jumbo tag mask is unsupported", diagnostic.Field{Label: "jumbo mask", Value: fmt.Sprintf("%x", def.context[84:96])}, diagnostic.Field{Label: "expected jumbo mask", Value: "000000000000000000000000"})
 	}
 	var hl [1024]byte
@@ -102,7 +110,7 @@ func (m *Model) selectTag(def *hwsLeaf, match [512]byte) ([32]byte, error) {
 	} else if get(match[:], "fte_match_set_lyr_2_4", "cvlan_tag") != 0 {
 		hl[9] |= 2
 	}
-	selectors := [32]int{}
+	selectors := [44]int{}
 	for i, at := range []int{35, 34, 33, 32, 39, 38} {
 		for j := 0; j < 4; j++ {
 			selectors[(5-i)*4+j] = int(def.context[at])*4 + j
@@ -111,8 +119,22 @@ func (m *Model) selectTag(def *hwsLeaf, match [512]byte) ([32]byte, error) {
 	for i, at := range []int{51, 50, 49, 48, 55, 54, 53, 52} {
 		selectors[31-i] = int(def.context[at])
 	}
+	if format == 5 {
+		for i, at := range []int{43, 36, 37} {
+			for j := 0; j < 4; j++ {
+				selectors[32+i*4+j] = int(def.context[at])*4 + j
+			}
+		}
+	}
 	for i, src := range selectors {
-		mask := def.context[96+i]
+		maskAt := 96 + i
+		if i >= 32 {
+			if format == 4 {
+				continue
+			}
+			maskAt = 84 + i - 32
+		}
+		mask := def.context[maskAt]
 		if mask == 0 {
 			continue
 		}
@@ -207,12 +229,18 @@ func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), error) {
 	def := m.rtcDefiner(rtc.owner, binary.BigEndian.Uint32(rtc.context[28:32]))
 	var validationMatch [512]byte
 	set(validationMatch[64:], "fte_match_set_misc", "source_port", uint64(m.managerVport()))
-	if _, err := m.selectTag(def, validationMatch); err != nil {
+	if _, err := m.selectTagFormat(def, validationMatch, rtc.context[24]); err != nil {
 		return nil, fmt.Errorf("prepare GTA RTC=%d definer=%d owner=%d\n  RTC descriptor: %x\n  WQE control and actions: %x\n  selector error: %w", binary.BigEndian.Uint32(w[12:16]), binary.BigEndian.Uint32(rtc.context[28:32]), sq.owner, rtc.context[:], w[:96], err)
 	}
-	var key [32]byte
-	for i := range key {
+	var key [44]byte
+	for i := 0; i < 32; i++ {
 		key[i] = w[96+i] & def.context[96+i]
+	}
+	jumbo := rtc.context[24] == 5
+	if jumbo {
+		for i := 0; i < 12; i++ {
+			key[32+i] = w[84+i] & def.context[84+i]
+		}
 	}
 	ste := m.hwsLeaves[resourceKey{hwsSTE, binary.BigEndian.Uint32(rtc.context[36:40])}]
 	direct := rtc.context[16]&0xc0 == 0x40
@@ -230,7 +258,7 @@ func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), error) {
 		}
 	}
 	if op != 0 {
-		if !allZero(w[20:40]) || !allZero(w[64:68]) || !allZero(w[80:96]) || old == nil {
+		if !allZero(w[20:40]) || !allZero(w[64:68]) || !allZero(w[80:84]) || !jumbo && !allZero(w[84:96]) || old == nil {
 			return nil, gtaValidationError(sq.owner, w, "invalid delete descriptor or missing entry")
 		}
 		return func() {
@@ -247,6 +275,12 @@ func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), error) {
 	entry.flow.reparse = rtc.context[16]&0x30 == 0x10
 	combo := binary.BigEndian.Uint32(w[20:24]) >> 29
 	for i, pos := range []byte{0, 3, 5, 6, 7} {
+		if jumbo && i >= 2 {
+			if !allZero(w[28:40]) {
+				return nil, gtaValidationError(sq.owner, w, "jumbo STE has inline action indices")
+			}
+			break
+		}
 		if i == 4 && (entry.flow.etherType != nil || entry.flow.metadata != nil || entry.flow.pattern != nil || entry.flow.headerInsert != nil || entry.flow.meter != nil) {
 			if !allZero(w[36:40]) {
 				return nil, gtaValidationError(sq.owner, w, "DW7 must be zero for combined edit")
@@ -255,7 +289,7 @@ func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), error) {
 		}
 		offset := binary.BigEndian.Uint32(w[20+i*4 : 24+i*4])
 		if i == 0 {
-			if combo != 4 && combo != 3 {
+			if jumbo && combo != 1 || !jumbo && combo != 4 && combo != 3 {
 				return nil, gtaValidationError(sq.owner, w, "unsupported action combination")
 			}
 			offset &= (1 << 29) - 1
@@ -450,11 +484,11 @@ func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), error) {
 	} else if !allZero(w[64:68]) {
 		return nil, gtaValidationError(sq.owner, w, "counter data supplied without counter action")
 	}
-	if entry.flow.tag == nil && !allZero(w[84:88]) {
+	if !jumbo && entry.flow.tag == nil && !allZero(w[84:88]) {
 		return nil, gtaValidationError(sq.owner, w, "tag data supplied without tag action")
 	}
 	edited := entry.flow.etherType != nil || entry.flow.metadata != nil || entry.flow.pattern != nil || entry.flow.headerInsert != nil || entry.flow.meter != nil
-	if entry.flow.meter == nil && !allZero(w[88:92]) || edited && combo != 3 || !edited && (combo != 4 || !allZero(w[92:96])) {
+	if !jumbo && (entry.flow.meter == nil && !allZero(w[88:92]) || edited && combo != 3 || !edited && (combo != 4 || !allZero(w[92:96]))) {
 		return nil, gtaValidationError(sq.owner, w, "inline action fields or combination mismatch")
 	}
 	if direct {
@@ -477,7 +511,7 @@ func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), error) {
 	}
 	return func() {
 		if rtc.entries == nil {
-			rtc.entries = make(map[[32]byte]*hwsEntry)
+			rtc.entries = make(map[[44]byte]*hwsEntry)
 		}
 		if ste.slots == nil {
 			ste.slots = make(map[uint32]*hwsEntry)
@@ -542,11 +576,11 @@ func (m *Model) rtcMatchHashDirection(ft *flowTable, match [512]byte, forceRX bo
 	}
 	did := binary.BigEndian.Uint32(rtc.context[28:32])
 	def := m.rtcDefiner(rtc.owner, did)
-	tag, err := m.selectTag(def, match)
+	tag, err := m.selectTagFormat(def, match, rtc.context[24])
 	if err != nil {
 		return nil, 0, 0, fmt.Errorf("lookup RTC=%d definer=%d owner=%d: %w", id, did, rtc.owner, err)
 	}
-	hash := hwsTagHash(tag)
+	hash := hwsTagHashFormat(tag, rtc.context[24])
 	entry := rtc.entries[tag]
 	if rtc.context[16]&0xc0 == 0x40 {
 		entry = rtc.indexed[hash&((uint32(1)<<rtc.context[23])-1)]
@@ -592,8 +626,18 @@ func (m *Model) sourceGVMI(port uint16) (uint16, bool) {
 // XOR, then converts the CRC bytes from big endian. rule_hash_calculate masks
 // this value to the table's row count. Keep this distinct from Go's standard
 // checksum initial/final complements.
-func hwsTagHash(tag [32]byte) uint32 {
-	return bits.ReverseBytes32(^crc32.Update(^uint32(0), crc32.IEEETable, tag[:]))
+func hwsTagHash(tag [44]byte) uint32 {
+	return hwsTagHashFormat(tag, 4)
+}
+
+func hwsTagHashFormat(tag [44]byte, format byte) uint32 {
+	crc := ^uint32(0)
+	if format == 5 {
+		// Jumbo wire order places the additional DW selectors before the
+		// regular tag. Preserve regular hashing without trailing zero bytes.
+		crc = crc32.Update(crc, crc32.IEEETable, tag[32:])
+	}
+	return bits.ReverseBytes32(^crc32.Update(crc, crc32.IEEETable, tag[:32]))
 }
 
 func gtaValidationError(uid uint16, w []byte, condition string) error {
