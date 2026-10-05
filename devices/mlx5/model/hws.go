@@ -56,25 +56,25 @@ func validHWSLeaf(kind uint16, ctx []byte) bool {
 
 func (m *Model) hwsLeafCommand(op uint16, in, out []byte) error {
 	if len(in) < 16 {
-		out[0] = 0x50
+		m.resourceFailure(out, 0x50)
 		return nil
 	}
 	if len(out) < 16 {
-		out[0] = 0x51
+		m.resourceFailure(out, 0x51)
 		return nil
 	}
 	if !m.initialized {
-		out[0] = 4
+		m.resourceFailure(out, 4)
 		return nil
 	}
 	uid, owned := m.steeringOwner(in)
 	kind := binary.BigEndian.Uint16(in[6:8])
 	if !owned || !m.sfSupported || m.switchID == 0 || !allZero(in[4:6]) {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	if !hwsLeafType(kind) {
-		out[0] = 2
+		m.resourceFailure(out, 2)
 		return nil
 	}
 	if kind == hwsPattern {
@@ -92,7 +92,7 @@ func (m *Model) hwsLeafCommand(op uint16, in, out []byte) error {
 			maxLog = hwsSTCAllocLog
 		}
 		if len(in) != 144 || id != 0 || in[12] > maxLog || !allZero(in[13:16]) || (kind == hwsDefiner || kind == hwsRTC) && in[12] != 0 || kind != hwsRTC && !validHWSLeaf(kind, in[16:]) || kind == hwsRTC && !m.validRTC(uid, in[16:]) {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		count := uint32(1) << in[12]
@@ -105,6 +105,11 @@ func (m *Model) hwsLeafCommand(op uint16, in, out []byte) error {
 				used++
 			}
 		}
+		for key := range m.retiredSlots {
+			if key.kind == kind {
+				used++
+			}
+		}
 		limit := uint32(hwsLeafLimit)
 		if kind == hwsSTE {
 			limit = hwsSTELimit
@@ -113,7 +118,7 @@ func (m *Model) hwsLeafCommand(op uint16, in, out []byte) error {
 			limit = hwsSTCLimit
 		}
 		if used > limit || count > limit-used {
-			out[0] = 0xf
+			m.resourceFailure(out, 0xf)
 			return nil
 		}
 		// Search a bounded sparse namespace. IDs remain aligned and cannot
@@ -123,7 +128,7 @@ func (m *Model) hwsLeafCommand(op uint16, in, out []byte) error {
 		for base := count; base <= 2*limit+1-count; base += count {
 			free := true
 			for n := uint32(0); n < count; n++ {
-				if m.hwsLeaves[resourceKey{kind, base + n}] != nil {
+				if m.hwsLeaves[resourceKey{kind, base + n}] != nil || m.retiredSlots[resourceKey{kind, base + n}] {
 					free = false
 					break
 				}
@@ -142,22 +147,22 @@ func (m *Model) hwsLeafCommand(op uint16, in, out []byte) error {
 			binary.BigEndian.PutUint32(out[8:12], base)
 			return nil
 		}
-		out[0] = 0xf
+		m.resourceFailure(out, 0xf)
 		return nil
 	}
 	leaf := m.hwsLeaves[resourceKey{kind, id}]
 	if leaf == nil {
-		out[0] = 5
+		m.resourceFailure(out, 5)
 		return nil
 	}
 	if leaf.owner != uid {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	// Commands address allocation bases, not interior IDs. An offset is valid
 	// only for a query within that allocation; aliases are never accepted.
 	if id%leaf.count != 0 {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	offset := binary.BigEndian.Uint32(in[12:16])
@@ -166,14 +171,14 @@ func (m *Model) hwsLeafCommand(op uint16, in, out []byte) error {
 		if kind == hwsSTC {
 			return m.modifySTC(leaf, offset, in, out)
 		}
-		out[0] = 2 // Immutable descriptors; no fake-success modify selectors.
+		m.resourceFailure(out, 2) // Immutable descriptors; no fake-success modify selectors.
 	case 0xa02:
 		if len(in) != 16 || offset >= leaf.count {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		if len(out) < 144 {
-			out[0] = 0x51
+			m.resourceFailure(out, 0x51)
 			return nil
 		}
 		copy(out[16:144], leaf.context[:])
@@ -182,15 +187,19 @@ func (m *Model) hwsLeafCommand(op uint16, in, out []byte) error {
 		}
 	case 0xa03:
 		if len(in) != 16 || offset != 0 {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		// Kernel HWS matcher teardown disconnects the matcher, then destroys
 		// its RTC (hws/matcher.c, hws_matcher_destroy_and_disconnect).
 		// Programmed entries belong to that RTC, not independent firmware
 		// objects requiring individual deletion after it is disconnected.
+		if uid != 0 && uid != sharedSteeringUID {
+			m.retireHWS(kind, id, leaf)
+			return nil
+		}
 		if m.rtcReferences(kind, id) {
-			out[0] = 6
+			m.resourceFailure(out, 6)
 			return nil
 		}
 		if kind == hwsRTC {
@@ -212,7 +221,7 @@ func (m *Model) hwsLeafCommand(op uint16, in, out []byte) error {
 			delete(m.hwsLeaves, resourceKey{kind, id + n})
 		}
 	default:
-		out[0] = 2
+		m.resourceFailure(out, 2)
 	}
 	return nil
 }

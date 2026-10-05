@@ -11,7 +11,7 @@ func (m *Model) hwsCapabilityQuery(group uint16, in, out []byte) {
 	// Only the caller's own function is implemented. Never reinterpret a
 	// foreign/EC-VF function selector as the manager, including for DevX UIDs.
 	if len(in) != 16 || !allZero(in[4:6]) || !allZero(in[8:]) {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return
 	}
 	if group == 0x20 {
@@ -20,7 +20,7 @@ func (m *Model) hwsCapabilityQuery(group uint16, in, out []byte) {
 		return
 	}
 	if !m.sfSupported || m.switchID == 0 {
-		out[0] = 2
+		m.resourceFailure(out, 2)
 		return
 	}
 	// Describe only real bounded allocation limits. Mode/format/action masks

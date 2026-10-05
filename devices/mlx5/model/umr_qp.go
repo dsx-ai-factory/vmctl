@@ -8,19 +8,19 @@ import "encoding/binary"
 // ring and completion machinery as Ethernet SQs. It does not enable RDMA QPs.
 func (m *Model) kernelUMRQP(op uint16, in, out []byte) error {
 	if len(out) < 16 {
-		out[0] = 0x51
+		m.resourceFailure(out, 0x51)
 		return nil
 	}
 	if len(in) < 16 {
-		out[0] = 0x50
+		m.resourceFailure(out, 0x50)
 		return nil
 	}
 	if !m.initialized {
-		out[0] = 4
+		m.resourceFailure(out, 4)
 		return nil
 	}
 	if !allZero(in[2:8]) {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	if op != 0x500 {
@@ -28,12 +28,12 @@ func (m *Model) kernelUMRQP(op uint16, in, out []byte) error {
 		key := resourceKey{0x500, id}
 		obj := m.objects[key]
 		if obj == nil {
-			out[0] = 5
+			m.resourceFailure(out, 5)
 			return nil
 		}
 		if op == 0x501 || op == 0x50a {
 			if len(in) != 16 || !allZero(in[12:]) {
-				out[0] = 3
+				m.resourceFailure(out, 3)
 				return nil
 			}
 			m.cancelSQ(id, obj)
@@ -49,17 +49,17 @@ func (m *Model) kernelUMRQP(op uint16, in, out []byte) error {
 			return nil
 		}
 		if len(in) != 272 {
-			out[0] = 0x50
+			m.resourceFailure(out, 0x50)
 			return nil
 		}
 		if uint16(obj.qpState)+0x502 != op {
-			out[0] = 4
+			m.resourceFailure(out, 4)
 			return nil
 		}
 		if op == 0x502 {
 			pd := get32Field(in[24:256], wireField{0x28, 24})
 			if !m.resources[resourceKey{0x800, pd}] || m.resourceOwners[resourceKey{0x800, pd}] != 0 {
-				out[0] = 3
+				m.resourceFailure(out, 3)
 				return nil
 			}
 			obj.reservedPD = pd
@@ -72,7 +72,7 @@ func (m *Model) kernelUMRQP(op uint16, in, out []byte) error {
 		return nil
 	}
 	if len(in) < 280 {
-		out[0] = 0x50
+		m.resourceFailure(out, 0x50)
 		return nil
 	}
 	c := in[24:256]
@@ -81,7 +81,7 @@ func (m *Model) kernelUMRQP(op uint16, in, out []byte) error {
 	sendCQ, recvCQ := get32Field(c, wireField{0x3e8, 24}), get32Field(c, wireField{0x4e8, 24})
 	dbr := q(0x500, 64)
 	if q(0, 4) != 0 || q(8, 8) != 12 || q(0x49, 4) != 0 || q(0x50, 1) != 0 || q(0x494, 6) != 0 || q(0x683, 1) != 0 || dbr&7 != 0 {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	for _, r := range []resourceKey{{0x800, pd}, {0x802, uar}} {
@@ -89,13 +89,13 @@ func (m *Model) kernelUMRQP(op uint16, in, out []byte) error {
 			continue
 		}
 		if !m.resources[r] || m.resourceOwners[r] != 0 {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 	}
 	for _, id := range []uint32{sendCQ, recvCQ} {
 		if m.cqs[id] == nil || m.cqs[id].owner != 0 {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 	}
@@ -109,16 +109,16 @@ func (m *Model) kernelUMRQP(op uint16, in, out []byte) error {
 			receive = resourceKey{0x90c, id}
 		}
 	default:
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	if receive.kind != 0 && m.objects[receive] == nil {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	ring, ok := parseRing(in[272:], uint(q(0xa3, 5)), uint(q(0x51, 4)), 6)
 	if !ok {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	ctx := make([]byte, 240)
@@ -134,6 +134,6 @@ func (m *Model) kernelUMRQP(op uint16, in, out []byte) error {
 			return nil
 		}
 	}
-	out[0] = 0xf
+	m.resourceFailure(out, 0xf)
 	return nil
 }

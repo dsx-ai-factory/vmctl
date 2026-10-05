@@ -25,6 +25,23 @@ const (
 func (m *Model) dispatch(input, output []byte) error {
 	opcode := binary.BigEndian.Uint16(input[:2])
 	modifier := binary.BigEndian.Uint16(input[6:8])
+	defer func() {
+		if output[0] == 0 {
+			m.recordResourceMutation(opcode, modifier, input, output)
+		}
+	}()
+	if m.ResourceTrace != nil {
+		wireInput := input
+		defer func() {
+			if output[0] == 0 && !m.ResourceTraceAll {
+				return
+			}
+			m.ResourceTrace("mlx5 lifecycle vhca=%d opcode=%#x modifier=%#x uid=%d status=%#x request=%x response=%x", get(m.caps[:], "cmd_hca_cap", "vhca_id"), opcode, modifier, binary.BigEndian.Uint16(wireInput[2:4]), output[0], wireInput[:min(len(wireInput), 64)], output[:min(len(output), 64)])
+			if output[0] == 6 || output[0] == 0xf {
+				m.traceResourceInventory()
+			}
+		}()
+	}
 	if m.Trace != nil {
 		wireInput := input
 		defer func() { m.Trace(opcode, modifier, wireInput, len(output), output[0]) }()
@@ -60,16 +77,16 @@ func (m *Model) dispatch(input, output []byte) error {
 			opcode == opAllocQCounter || opcode == opDeallocQCounter || opcode == opQueryQCounter)
 		if !sharedResource {
 			if !m.userContexts[uid] {
-				output[0] = 3
+				m.resourceFailure(output, 3)
 				return nil
 			}
 			if opcode == 0x800 || opcode == 0x801 || opcode == 0x802 || opcode == 0x803 || opcode == 0x816 || opcode == 0x817 {
 				if len(input) != 16 || len(output) < 16 || !allZero(input[4:8]) || input[8] != 0 || !allZero(input[12:]) || (opcode&1 == 0 && !allZero(input[8:12])) {
-					output[0] = 3
+					m.resourceFailure(output, 3)
 					return nil
 				}
 				if !m.initialized {
-					output[0] = 4
+					m.resourceFailure(output, 4)
 					return nil
 				}
 				m.resourceCommand(opcode, input, output)
@@ -100,7 +117,7 @@ func (m *Model) dispatch(input, output []byte) error {
 				return m.flowCounterCommand(opcode, input, output)
 			}
 			if opcode != 0x100 {
-				output[0] = 2
+				m.resourceFailure(output, 2)
 				return nil
 			}
 		}
@@ -169,25 +186,25 @@ func (m *Model) dispatch(input, output []byte) error {
 		if _, ok := nicCommands[opcode]; ok {
 			return m.nicCommand(opcode, input, output)
 		}
-		output[0] = 2
+		m.resourceFailure(output, 2)
 		return nil
 	}
 	if len(input) < minIn {
-		output[0] = 0x50
+		m.resourceFailure(output, 0x50)
 		return nil
 	}
 	if len(output) < minOut {
-		output[0] = 0x51
+		m.resourceFailure(output, 0x51)
 		return nil
 	}
 	if opcode == opEnableHCA || opcode == opDisableHCA || opcode == opQueryPages || opcode == opQueryISSI || opcode == opSetISSI || opcode == 0x203 {
 		if len(input) != 16 {
-			output[0] = 0x50
+			m.resourceFailure(output, 0x50)
 			return nil
 		}
 	}
 	if modifier != 0 && opcode != opQueryPages && opcode != opManagePages && opcode != 0x100 && opcode != 0x805 {
-		output[0] = 3
+		m.resourceFailure(output, 3)
 		return nil
 	}
 	switch opcode {
@@ -204,7 +221,7 @@ func (m *Model) dispatch(input, output []byte) error {
 			flag = 0x80
 		}
 		if input[8] != flag || input[9] != 0 {
-			output[0] = 3
+			m.resourceFailure(output, 3)
 			return nil
 		}
 		if function != 0 {
@@ -215,23 +232,23 @@ func (m *Model) dispatch(input, output []byte) error {
 			return nil
 		}
 		if m.sf != nil && (m.sf.state < sfActive || opcode == opEnableHCA && m.sf.state == sfTeardown) {
-			output[0] = 4
+			m.resourceFailure(output, 4)
 			return nil
 		}
 		if m.parent != nil && m.sf == nil && !m.parent.vfEnabled[m.function-1] {
-			output[0] = 4
+			m.resourceFailure(output, 4)
 			return nil
 		}
 		if opcode == opDisableHCA {
 			for _, enabled := range m.vfEnabled {
 				if enabled {
-					output[0] = 6
+					m.resourceFailure(output, 6)
 					return nil
 				}
 			}
 		}
 		if m.enabled == (opcode == opEnableHCA) || opcode == opDisableHCA && m.initialized {
-			output[0] = 4
+			m.resourceFailure(output, 4)
 			return nil
 		}
 		m.enabled = opcode == opEnableHCA
@@ -255,7 +272,7 @@ func (m *Model) dispatch(input, output []byte) error {
 		binary.BigEndian.PutUint32(output[108:112], 2)
 	case opSetISSI:
 		if binary.BigEndian.Uint16(input[10:12]) != 1 {
-			output[0] = 3
+			m.resourceFailure(output, 3)
 			return nil
 		}
 		m.issi = 1
@@ -263,7 +280,7 @@ func (m *Model) dispatch(input, output []byte) error {
 		m.managePages(modifier, input, output)
 	case opQueryPages:
 		if !m.enabled {
-			output[0] = 4
+			m.resourceFailure(output, 4)
 			return nil
 		}
 		flag := uint32(0)
@@ -271,11 +288,11 @@ func (m *Model) dispatch(input, output []byte) error {
 			flag = 0x80000000
 		}
 		if modifier < 1 || modifier > 3 || binary.BigEndian.Uint32(input[8:12]) != flag {
-			output[0] = 3
+			m.resourceFailure(output, 3)
 		}
 	case 0x100:
 		if !m.enabled {
-			output[0] = 4
+			m.resourceFailure(output, 4)
 			return nil
 		}
 		if modifier>>1 == 0x20 || modifier>>1 == 0x1b {
@@ -293,7 +310,7 @@ func (m *Model) dispatch(input, output []byte) error {
 				return nil
 			}
 			if !m.embedded || m.hostFunctions == nil || input[8] != 0x80 || input[9] != 0 || binary.BigEndian.Uint16(input[10:12]) > m.hostFunctions.total || modifier>>1 != 0 {
-				output[0] = 3
+				m.resourceFailure(output, 3)
 				return nil
 			}
 			caps := generalCaps()
@@ -334,7 +351,7 @@ func (m *Model) dispatch(input, output []byte) error {
 			}
 		case 12:
 			if !m.sfSupported {
-				output[0] = 2
+				m.resourceFailure(output, 2)
 				break
 			}
 			// QoS meter allocation: single-object granularity, ranges up to
@@ -344,11 +361,11 @@ func (m *Model) dispatch(input, output []byte) error {
 		case 8, 9:
 			m.switchCaps(modifier>>1, output)
 		default:
-			output[0] = 2
+			m.resourceFailure(output, 2)
 		}
 	case 0x109:
 		if !m.enabled || m.initialized {
-			output[0] = 4
+			m.resourceFailure(output, 4)
 			return nil
 		}
 		proposed := bytes.Clone(input[16:272])
@@ -356,7 +373,7 @@ func (m *Model) dispatch(input, output []byte) error {
 		// policy are writable. The DOCA Ethernet driver sets drain_sigerr
 		// even without RDMA. Retain that policy without enabling QP commands.
 		if get(proposed, "cmd_hca_cap", "log_uar_page_sz") > 4 || get(proposed, "cmd_hca_cap", "log_max_qp") > get(m.caps[:], "cmd_hca_cap", "log_max_qp") {
-			output[0] = 3
+			m.resourceFailure(output, 3)
 			return nil
 		}
 		for _, name := range []string{"log_uar_page_sz", "log_max_qp", "drain_sigerr"} {
@@ -366,35 +383,35 @@ func (m *Model) dispatch(input, output []byte) error {
 		copy(expected[16:272], m.caps[:])
 		m.experimentalHWSGates(0, expected)
 		if !bytes.Equal(proposed, expected[16:272]) || !allZero(input[272:]) {
-			output[0] = 3
+			m.resourceFailure(output, 3)
 			return nil
 		}
 		copy(m.caps[:], input[16:272])
 	case 0x102:
 		if !m.enabled || m.initialized || m.issi != 1 {
-			output[0] = 4
+			m.resourceFailure(output, 4)
 			return nil
 		}
 		m.initialized = true
 		m.hostFunctionsChanged()
 	case 0x103:
 		if !m.initialized {
-			output[0] = 4
+			m.resourceFailure(output, 4)
 			return nil
 		}
 		if binary.BigEndian.Uint16(input[10:12]) != 0 {
-			output[0] = 3
+			m.resourceFailure(output, 3)
 			return nil
 		}
-		if len(m.eqs) != 0 || len(m.resources) != 0 || len(m.mkeys) != 0 || len(m.cqs) != 0 || len(m.objects) != 0 || len(m.tables) != 0 || len(m.qCounters) != 0 || len(m.meters) != 0 || len(m.flowCounters) != 0 || len(m.modifyHeaders) != 0 || len(m.hwsLeaves) != 0 {
-			output[0] = 6
+		if len(m.eqs) != 0 || len(m.resources) != 0 || len(m.mkeys) != 0 || len(m.cqs) != 0 || len(m.objects) != 0 || len(m.tables) != 0 || len(m.qCounters) != 0 || len(m.meters) != 0 || len(m.flowCounters) != 0 || len(m.modifyHeaders) != 0 || len(m.hwsLeaves) != 0 || len(m.retiredSlots) != 0 {
+			m.resourceFailure(output, 6)
 			return nil
 		}
 		m.initialized = false
 		m.hostFunctionsChanged()
 	case 0x101:
 		if !m.initialized {
-			output[0] = 4
+			m.resourceFailure(output, 4)
 			return nil
 		}
 		// Software model identity, not a claim of a released NVIDIA firmware image.
@@ -403,11 +420,11 @@ func (m *Model) dispatch(input, output []byte) error {
 		return m.accessRegister(input, output)
 	case 0x203: // QUERY_SPECIAL_CONTEXTS
 		if !allZero(input[2:6]) || !allZero(input[8:16]) {
-			output[0] = 3
+			m.resourceFailure(output, 3)
 			return nil
 		}
 		if !m.enabled || !m.initialized {
-			output[0] = 4
+			m.resourceFailure(output, 4)
 			return nil
 		}
 		// The DOCA Ethernet driver queries these even without RDMA. None
@@ -415,7 +432,7 @@ func (m *Model) dispatch(input, output []byte) error {
 		// return an empty inventory without allocating keys or DMA access.
 	default:
 		if !m.initialized {
-			output[0] = 4
+			m.resourceFailure(output, 4)
 			return nil
 		}
 		switch opcode {
@@ -463,13 +480,13 @@ func generalCaps() [256]byte {
 
 func (m *Model) accessRegister(input, output []byte) error {
 	if !m.enabled {
-		output[0] = 4
+		m.resourceFailure(output, 4)
 		return nil
 	}
 	id := binary.BigEndian.Uint16(input[10:12])
 	modifier := binary.BigEndian.Uint16(input[6:8])
 	if modifier > 1 || binary.BigEndian.Uint32(input[12:16]) != 0 {
-		output[0] = 3
+		m.resourceFailure(output, 3)
 		return nil
 	}
 	switch id {
@@ -478,7 +495,7 @@ func (m *Model) accessRegister(input, output []byte) error {
 		return nil
 	case 0x7004:
 		if len(input) != 32 || len(output) != 32 || !allZero(input[17:]) || input[16]&0x7f != 0 {
-			output[0] = 3
+			m.resourceFailure(output, 3)
 			return nil
 		}
 		if modifier == 0 {
@@ -487,7 +504,7 @@ func (m *Model) accessRegister(input, output []byte) error {
 		output[16] = m.hostEndian
 	case 0x6001:
 		if len(input) != 80 || len(output) != 80 {
-			output[0] = 3
+			m.resourceFailure(output, 3)
 			return nil
 		}
 		if modifier == 0 {
@@ -514,7 +531,7 @@ func (m *Model) resourceCommand(op uint16, in, out []byte) {
 	if op == 0x80e || op == 0x80f {
 		// Only the kernel UID and the 24-bit domain identifier are modeled.
 		if len(in) != 16 || !allZero(in[2:8]) || !allZero(in[12:]) || in[8] != 0 || (op == 0x80e && !allZero(in[8:12])) {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return
 		}
 	}
@@ -523,30 +540,36 @@ func (m *Model) resourceCommand(op uint16, in, out []byte) {
 		id := binary.BigEndian.Uint32(in[8:12]) & 0xffffff
 		key := resourceKey{kind, id}
 		if !m.resources[key] || m.resourceOwners[key] != uid {
-			out[0] = 5
+			m.resourceFailure(out, 5)
+			return
+		}
+		if kind == 0x802 && uid != 0 && uid != sharedSteeringUID {
+			delete(m.resources, key)
+			delete(m.resourceOwners, key)
+			m.retireResource(key, uid, 1, 0)
 			return
 		}
 		if kind == 0x800 {
 			if m.rtcReferences(0x800, id) {
-				out[0] = 6
+				m.resourceFailure(out, 6)
 				return
 			}
 			for _, meter := range m.meters {
 				if meter.pd == id {
-					out[0] = 6
+					m.resourceFailure(out, 6)
 					return
 				}
 			}
 			for _, ctx := range m.mkeys {
 				if get(ctx, "mkc", "pd") == uint64(id) {
-					out[0] = 6
+					m.resourceFailure(out, 6)
 					return
 				}
 			}
 		}
 		for objectKey, obj := range m.objects {
 			if (kind == 0x800 && obj.reservedPD == id) || (kind == 0x80e && obj.reservedXRCD == id) {
-				out[0] = 6
+				m.resourceFailure(out, 6)
 				return
 			}
 			if kind == 0x816 && (objectKey.kind == 0x900 || objectKey.kind == 0x912) {
@@ -555,7 +578,7 @@ func (m *Model) resourceCommand(op uint16, in, out []byte) {
 					layout = "tisc"
 				}
 				if get(obj.context, layout, "transport_domain") == uint64(id) {
-					out[0] = 6
+					m.resourceFailure(out, 6)
 					return
 				}
 			}
@@ -565,7 +588,7 @@ func (m *Model) resourceCommand(op uint16, in, out []byte) {
 					name = "uar_page"
 				}
 				if get(obj.context[48:], "wq", name) == uint64(id) {
-					out[0] = 6
+					m.resourceFailure(out, 6)
 					return
 				}
 			}
@@ -573,7 +596,7 @@ func (m *Model) resourceCommand(op uint16, in, out []byte) {
 		if kind == 0x802 {
 			for _, cq := range m.cqs {
 				if get(cq.context[:], "cqc", "uar_page") == uint64(id) {
-					out[0] = 6
+					m.resourceFailure(out, 6)
 					return
 				}
 			}
@@ -581,7 +604,7 @@ func (m *Model) resourceCommand(op uint16, in, out []byte) {
 		if kind == 0x802 {
 			for _, eq := range m.eqs {
 				if eq.uar == id {
-					out[0] = 6
+					m.resourceFailure(out, 6)
 					return
 				}
 			}
@@ -600,14 +623,14 @@ func (m *Model) resourceCommand(op uint16, in, out []byte) {
 	}
 	for id := first; id < limit; id++ {
 		key := resourceKey{kind, id}
-		if !m.resources[key] {
+		if !m.resources[key] && !m.retiredSlots[key] {
 			m.resources[key] = true
 			m.resourceOwners[key] = uid
 			binary.BigEndian.PutUint32(out[8:12], id)
 			return
 		}
 	}
-	out[0] = 0xf
+	m.resourceFailure(out, 0xf)
 }
 
 // maxGivenPages bounds the driver pages a function holds, which is 8 MiB of
@@ -620,7 +643,7 @@ const maxGivenPages = 1 << 20
 // boot-page give, which real firmware accepts.
 func (m *Model) managePages(modifier uint16, input, output []byte) {
 	if !m.enabled {
-		output[0] = 4
+		m.resourceFailure(output, 4)
 		return
 	}
 	flag := uint32(0)
@@ -629,7 +652,7 @@ func (m *Model) managePages(modifier uint16, input, output []byte) {
 	}
 	// Pages belong to this function; function_id is zero.
 	if binary.BigEndian.Uint32(input[8:12]) != flag {
-		output[0] = 3
+		m.resourceFailure(output, 3)
 		return
 	}
 	requested := binary.BigEndian.Uint32(input[12:16])
@@ -638,16 +661,16 @@ func (m *Model) managePages(modifier uint16, input, output []byte) {
 	case 0:
 	case 1:
 		if len(input)-16 < entries*8 {
-			output[0] = 0x50
+			m.resourceFailure(output, 0x50)
 			return
 		}
 		if len(m.givenPages)+entries > maxGivenPages {
-			output[0] = 3
+			m.resourceFailure(output, 3)
 			return
 		}
 		for i := range entries {
 			if binary.BigEndian.Uint64(input[16+8*i:])&0xfff != 0 {
-				output[0] = 3
+				m.resourceFailure(output, 3)
 				return
 			}
 		}
@@ -656,7 +679,7 @@ func (m *Model) managePages(modifier uint16, input, output []byte) {
 		}
 	case 2:
 		if len(output)-16 < entries*8 {
-			output[0] = 0x51
+			m.resourceFailure(output, 0x51)
 			return
 		}
 		var taken uint32
@@ -667,6 +690,6 @@ func (m *Model) managePages(modifier uint16, input, output []byte) {
 		}
 		binary.BigEndian.PutUint32(output[8:12], taken)
 	default:
-		output[0] = 3
+		m.resourceFailure(output, 3)
 	}
 }

@@ -17,13 +17,13 @@ func (m *Model) argCommand(op, uid uint16, in, out []byte) error {
 	id := binary.BigEndian.Uint32(in[8:12])
 	if op == 0xa00 {
 		if len(in) != 36 || id != 0 || in[12] > 10 || !allZero(in[13:33]) {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		pd := binary.BigEndian.Uint32(in[32:36])
 		owner, ok := m.resourceOwners[resourceKey{0x800, pd}]
 		if !ok || owner != uid {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		count := uint32(1) << in[12]
@@ -34,7 +34,7 @@ func (m *Model) argCommand(op, uid uint16, in, out []byte) error {
 			}
 		}
 		if count > hwsARGSlots-used {
-			out[0] = 0xf
+			m.resourceFailure(out, 0xf)
 			return nil
 		}
 		for base := count; base <= 2*hwsARGSlots+1-count; base += count {
@@ -56,29 +56,29 @@ func (m *Model) argCommand(op, uid uint16, in, out []byte) error {
 			binary.BigEndian.PutUint32(out[8:], base)
 			return nil
 		}
-		out[0] = 0xf
+		m.resourceFailure(out, 0xf)
 		return nil
 	}
 	leaf := m.hwsLeaves[resourceKey{hwsARG, id}]
 	if leaf == nil {
-		out[0] = 5
+		m.resourceFailure(out, 5)
 		return nil
 	}
 	if leaf.owner != uid || id%leaf.count != 0 || len(in) != 16 || !allZero(in[12:]) {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	switch op {
 	case 0xa03:
 		if m.actionARGReferenced(id, leaf.count) {
-			out[0] = 6
+			m.resourceFailure(out, 6)
 			return nil
 		}
 		for n := uint32(0); n < leaf.count; n++ {
 			delete(m.hwsLeaves, resourceKey{hwsARG, id + n})
 		}
 	default:
-		out[0] = 2
+		m.resourceFailure(out, 2)
 	}
 	return nil
 }

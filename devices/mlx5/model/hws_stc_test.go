@@ -41,7 +41,7 @@ func TestHWSSTCActions(t *testing.T) {
 	destroy := steeringRequest(uid, 64)
 	destroy[16] = 4
 	binary.BigEndian.PutUint32(destroy[20:], tid)
-	ownerStatus(t, m, 0x931, destroy, 16, 6)
+	assertDestroyReference(t, m, 0x931, destroy)
 	dc := steeringRequest(uid, 16)
 	binary.BigEndian.PutUint32(dc[8:], counter)
 	ownerStatus(t, m, 0x93a, dc, 16, 6)

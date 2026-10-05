@@ -210,7 +210,7 @@ func TestHWSSteeringDropReplacementAndLifetime(t *testing.T) {
 	// Replaced slots release their action references; live DROP remains pinned.
 	mustCommand(t, m, 0xa01, stcModify(0, stc, 1, 0x83, 3, 0))
 	ownerStatus(t, m, 0xa01, stcModify(0, stc, 5, 0x86, 3, 0), 16, 6)
-	ownerStatus(t, m, 0xa03, hwsRequest(0, hwsRTC, rtc, 16), 16, 6)
+	assertDestroyReference(t, m, 0xa03, hwsRequest(0, hwsRTC, rtc, 16))
 	mustCommand(t, m, 0x93c, rtcBind(0, table, 0, 0))
 	postGTA(t, m, mem, sqn, gtaWQE(sqn, rtc, 4, true, frame))
 	mustCommand(t, m, 0xa01, stcModify(0, stc, 5, 0x86, 3, 0))

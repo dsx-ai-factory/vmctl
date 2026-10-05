@@ -101,9 +101,7 @@ func TestHWSFDBRXJumpQueued(t *testing.T) {
 				binary.BigEndian.PutUint16(destroy[2:], uid)
 				destroy[16] = 4
 				binary.BigEndian.PutUint32(destroy[20:], middle)
-				if out := firmware(t, m, 0x931, destroy, 16); out[0] != 6 {
-					t.Fatalf("jump target not pinned: %x", out)
-				}
+				assertDestroyReference(t, m, 0x931, destroy)
 			}
 		})
 	}

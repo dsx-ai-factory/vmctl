@@ -17,12 +17,17 @@ func (m *Model) freeFlowTableID(kind byte) uint32 {
 			used++
 		}
 	}
+	for key, life := range m.resourceLife {
+		if key.kind == 0x930 && life.retired && life.tableKind == kind {
+			used++
+		}
+	}
 	if used >= limit {
 		return 0
 	}
 	// Four implemented table types, each bounded by its advertised capacity.
 	for id := uint32(1); id <= 4*limit; id++ {
-		if m.tables[id] == nil {
+		if m.tables[id] == nil && !m.resourceRetired(resourceKey{0x930, id}) {
 			return id
 		}
 	}

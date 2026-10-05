@@ -38,7 +38,7 @@ func TestHWSUnifiedLiveSTCAndReferenceDomains(t *testing.T) {
 	bad = append([]byte(nil), rtc...)
 	binary.BigEndian.PutUint16(bad[2:], other)
 	ownerStatus(t, m, 0xa00, bad, 16, 3)
-	ownerStatus(t, m, 0xa03, hwsRequest(uid, hwsRTC, rid, 16), 16, 6)
+	assertDestroyReference(t, m, 0xa03, hwsRequest(uid, hwsRTC, rid, 16))
 }
 
 func TestHWSUnifiedQueuedMetadataBothDirections(t *testing.T) {

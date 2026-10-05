@@ -37,20 +37,26 @@ func (m *Model) hairpinCommand(kind uint16, action int, layout string, uid uint1
 		return false
 	}
 	if _, owned := m.steeringOwner(in); !owned || !m.sfSupported || m.switchID == 0 {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return true
 	}
 	if action == 2 || action == 3 {
 		if len(in) != 16 || !allZero(in[4:8]) || in[8] != 0 || !allZero(in[12:]) {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return true
 		}
 		if action == 3 {
 			copy(out[32:], obj.context)
 			return true
 		}
+		if uid != 0 && uid != sharedSteeringUID {
+			m.clearHairpin(kind, id, obj)
+			delete(m.objects, resourceKey{kind, id})
+			m.retireResource(resourceKey{kind, id}, uid, 1, 0)
+			return true
+		}
 		if m.objectReferenced(kind, id) {
-			out[0] = 6
+			m.resourceFailure(out, 6)
 			return true
 		}
 		m.clearHairpin(kind, id, obj)
@@ -58,32 +64,32 @@ func (m *Model) hairpinCommand(kind uint16, action int, layout string, uid uint1
 		return true
 	}
 	if len(in) != 272 || !allZero(in[4:8]) || !allZero(in[12:32]) {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return true
 	}
 	ctx := bytes.Clone(in[32:])
 	clean := bytes.Clone(ctx)
 	if creating {
 		if !allZero(in[8:12]) {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return true
 		}
 		set(clean, layout, "hairpin", 0)
 		if kind == 0x904 {
 			n := get(ctx, "sqc", "tis_lst_sz")
 			if n > 1 {
-				out[0] = 3
+				m.resourceFailure(out, 3)
 				return true
 			}
 			if n == 1 {
 				tis := m.objects[resourceKey{0x912, get32(ctx, "sqc", "tis_num_0")}]
 				if tis == nil || tis.owner != uid {
-					out[0] = 3
+					m.resourceFailure(out, 3)
 					return true
 				}
 			}
 			if n == 0 && get(ctx, "sqc", "tis_num_0") != 0 {
-				out[0] = 3
+				m.resourceFailure(out, 3)
 				return true
 			}
 			set(clean, "sqc", "tis_lst_sz", 0)
@@ -92,7 +98,7 @@ func (m *Model) hairpinCommand(kind uint16, action int, layout string, uid uint1
 		// OFED devx_set_umem_valid sets both bits even for device-memory hairpins.
 		flagsA, flagsB := get(clean[48:], "wq", "dbr_umem_valid"), get(clean[48:], "wq", "wq_umem_valid")
 		if flagsA != flagsB {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return true
 		}
 		set(clean[48:], "wq", "dbr_umem_valid", 0)
@@ -101,7 +107,7 @@ func (m *Model) hairpinCommand(kind uint16, action int, layout string, uid uint1
 		set(clean[48:], "wq", "log_hairpin_data_sz", 0)
 		set(clean[48:], "wq", "log_hairpin_num_packets", 0)
 		if !allZero(clean) || data < hairpinMinDataLog || data > hairpinDataLog || packets > hairpinPacketLog {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return true
 		}
 		used := 0
@@ -110,24 +116,29 @@ func (m *Model) hairpinCommand(kind uint16, action int, layout string, uid uint1
 				used++
 			}
 		}
+		for key, life := range m.resourceLife {
+			if key.kind == kind && life.retired {
+				used++
+			}
+		}
 		if used >= 1<<hairpinQueueLog {
-			out[0] = 0xf
+			m.resourceFailure(out, 0xf)
 			return true
 		}
 		for next := uint32(1); next <= m.objectLimit(kind); next++ {
 			k := resourceKey{kind, next}
-			if m.objects[k] == nil {
+			if m.objects[k] == nil && !m.retiredSlots[k] {
 				m.objects[k] = &nicObject{owner: uid, context: ctx, hairpin: true}
 				binary.BigEndian.PutUint32(out[8:], next)
 				return true
 			}
 		}
-		out[0] = 0xf
+		m.resourceFailure(out, 0xf)
 		return true
 	}
 	old, state := uint64(in[8]>>4), get(ctx, layout, "state")
 	if in[8]&0xf != 0 || get(obj.context, layout, "state") != old || !(old == 0 && state == 1 || old == 1 && (state == 0 || state == 3) || old == 3 && state == 0) {
-		out[0] = 4
+		m.resourceFailure(out, 4)
 		return true
 	}
 	peerName, peerKind := "hairpin_peer_rq", uint16(0x908)
@@ -140,13 +151,13 @@ func (m *Model) hairpinCommand(kind uint16, action int, layout string, uid uint1
 	set(clean, layout, peerName, 0)
 	set(clean, layout, "hairpin_peer_vhca", 0)
 	if !allZero(clean) {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return true
 	}
 	if state == 1 {
 		peer := m.objects[resourceKey{peerKind, peerID}]
 		if peer == nil || !peer.hairpin || peer.owner != uid || peerVHCA != get(m.caps[:], "cmd_hca_cap", "vhca_id") {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return true
 		}
 		peerLayout, reciprocal := "rqc", "hairpin_peer_sq"
@@ -155,7 +166,7 @@ func (m *Model) hairpinCommand(kind uint16, action int, layout string, uid uint1
 		}
 		peerState := get(peer.context, peerLayout, "state")
 		if peerState != 0 && (peerState != 1 || get32(peer.context, peerLayout, reciprocal) != id) {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return true
 		}
 		// No other ready queue may acquire the same endpoint.
@@ -163,16 +174,16 @@ func (m *Model) hairpinCommand(kind uint16, action int, layout string, uid uint1
 			// Resetting one side does not revoke the other side's reference.
 			// Require it to unpair before rebinding this endpoint elsewhere.
 			if k.kind == peerKind && k.id != peerID && q.hairpin && get(q.context, peerLayout, "state") == 1 && get32(q.context, peerLayout, reciprocal) == id {
-				out[0] = 6
+				m.resourceFailure(out, 6)
 				return true
 			}
 			if k.kind == kind && k.id != id && q.hairpin && get(q.context, layout, "state") == 1 && get32(q.context, layout, peerName) == peerID {
-				out[0] = 6
+				m.resourceFailure(out, 6)
 				return true
 			}
 		}
 	} else if peerID != 0 || peerVHCA != 0 {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return true
 	}
 	if state != 1 {

@@ -85,35 +85,35 @@ func (m *Model) sfCommand(op uint16, in, out []byte) error {
 		outSize = 32
 	}
 	if len(in) != inSize {
-		out[0] = 0x50
+		m.resourceFailure(out, 0x50)
 		return nil
 	}
 	if len(out) < outSize {
-		out[0] = 0x51
+		m.resourceFailure(out, 0x51)
 		return nil
 	}
 	if !m.sfSupported || m.switchID == 0 {
-		out[0] = 2
+		m.resourceFailure(out, 2)
 		return nil
 	}
 	if !m.initialized {
-		out[0] = 4
+		m.resourceFailure(out, 4)
 		return nil
 	}
 	function := binary.BigEndian.Uint16(in[10:12])
 	sf := m.sfFor(function)
 	if sf == nil || !allZero(in[2:10]) {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	switch op {
 	case opAllocSF:
 		if !allZero(in[12:]) {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		if sf.state != sfInvalid {
-			out[0] = 4
+			m.resourceFailure(out, 4)
 			return nil
 		}
 		child, err := New(m.memory)
@@ -136,26 +136,28 @@ func (m *Model) sfCommand(op uint16, in, out []byte) error {
 		child.SetStatistics(m.statistics)
 		child.link = &sfPacketLink{parent: m, function: function, stats: child.stats}
 		child.Trace = m.Trace
+		child.ResourceTrace = m.ResourceTrace
+		child.ResourceTraceAll = m.ResourceTraceAll
 		child.resetResources()
 		sf.model = child
 		return m.setSFState(function, sfAllocated)
 	case opDeallocSF:
 		if m.stcReferencesVport(function) {
-			out[0] = 6
+			m.resourceFailure(out, 6)
 			return nil
 		}
 		for _, table := range m.tables {
 			if table.kind == 3 && table.vport == function {
-				out[0] = 6
+				m.resourceFailure(out, 6)
 				return nil
 			}
 		}
 		if !allZero(in[12:]) {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		if sf.state != sfAllocated {
-			out[0] = 4
+			m.resourceFailure(out, 4)
 			return nil
 		}
 		sf.model.Reset()
@@ -163,7 +165,7 @@ func (m *Model) sfCommand(op uint16, in, out []byte) error {
 		return m.setSFState(function, sfInvalid)
 	case opQueryVHCA:
 		if !allZero(in[12:]) {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		if sf.armed {
@@ -175,19 +177,19 @@ func (m *Model) sfCommand(op uint16, in, out []byte) error {
 	case opModifyVHCA:
 		fields := binary.BigEndian.Uint32(in[12:16])
 		if fields == 0 || fields&^uint32(3) != 0 || in[16]&0x7f != 0 || !allZero(in[17:20]) || !allZero(in[24:]) {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		if fields&2 != 0 {
 			if sf.state != sfAllocated {
-				out[0] = 4
+				m.resourceFailure(out, 4)
 				return nil
 			}
 			number := binary.BigEndian.Uint32(in[20:24])
 			for i := range m.sfs {
 				other := &m.sfs[i]
 				if other != sf && other.state != sfInvalid && other.number == number {
-					out[0] = 3
+					m.resourceFailure(out, 3)
 					return nil
 				}
 			}
@@ -240,16 +242,16 @@ func (m *Model) notifySFState(function uint16) error {
 func (m *Model) enableSF(function uint16, enable bool, out []byte) error {
 	sf := m.sfFor(function)
 	if sf == nil || sf.model == nil {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	if !m.initialized {
-		out[0] = 4
+		m.resourceFailure(out, 4)
 		return nil
 	}
 	if enable {
 		if sf.state != sfAllocated {
-			out[0] = 4
+			m.resourceFailure(out, 4)
 			return nil
 		}
 		return m.setSFState(function, sfActive)
@@ -261,7 +263,7 @@ func (m *Model) enableSF(function uint16, enable bool, out []byte) error {
 	case sfInUse:
 		return m.setSFState(function, sfTeardown)
 	default:
-		out[0] = 4
+		m.resourceFailure(out, 4)
 		return nil
 	}
 }

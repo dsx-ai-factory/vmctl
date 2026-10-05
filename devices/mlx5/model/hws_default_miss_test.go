@@ -27,7 +27,7 @@ func TestHWSDefaultMissPreservesQueuedRTC(t *testing.T) {
 	if m.cqs[1].producer != before+1 || !bytes.Equal(mem.data[0x64000:0x64036], frame[6:]) {
 		t.Fatal("DEFAULT lost programmed hit")
 	}
-	ownerStatus(t, m, 0xa03, hwsRequest(uid, hwsRTC, rtc, 16), 16, 6)
+	assertDestroyReference(t, m, 0xa03, hwsRequest(uid, hwsRTC, rtc, 16))
 	// Explicit combined selector may clear bindings; miss-only DEFAULT may not.
 	reset[15] = 3
 	mustCommand(t, m, 0x93c, reset)
@@ -208,7 +208,7 @@ func TestHWSFDBDefaultManagerMissRetainsRTC(t *testing.T) {
 	del := steeringRequest(uid, 64)
 	del[16] = 4
 	binary.BigEndian.PutUint32(del[20:], terminal)
-	ownerStatus(t, m, 0x931, del, 16, 6)
+	assertDestroyReference(t, m, 0x931, del)
 	for i := 0; i < 2; i++ {
 		if i == 1 {
 			binary.BigEndian.PutUint32(mem.data[0x30000:], m.cqs[1].producer)
@@ -227,7 +227,7 @@ func TestHWSFDBDefaultManagerMissRetainsRTC(t *testing.T) {
 	gdel := bytes.Clone(del)
 	binary.BigEndian.PutUint32(gdel[24:], tg)
 	mustCommand(t, m, 0x934, gdel)
-	ownerStatus(t, m, 0x931, del, 16, 6) // Only the incoming miss reference remains.
+	assertDestroyReference(t, m, 0x931, del) // Only the incoming miss reference remains.
 	mustCommand(t, m, 0x93c, missModify(uid, target, 1, 0, 0, 0))
 	mustCommand(t, m, 0x931, del)
 }

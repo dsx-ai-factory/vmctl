@@ -65,7 +65,7 @@ func TestHWSOffsetHashSplitQueuePacketEffects(t *testing.T) {
 	if len(link.tx) != 2 {
 		t.Fatal("indexed replacement did not DROP")
 	}
-	ownerStatus(t, m, 0xa03, hwsRequest(0, hwsRTC, rtc, 16), 16, 6)
+	assertDestroyReference(t, m, 0xa03, hwsRequest(0, hwsRTC, rtc, 16))
 	mustCommand(t, m, 0x93c, rtcBind(0, table, 0, 0))
 	postGTA(t, m, mem, sqn, offsetWQE(sqn, rtc, 4, 1, true))
 	mustCommand(t, m, 0x93c, rtcBind(0, table, 0, rtc))
@@ -115,7 +115,7 @@ func TestHWSOffsetValidationAndCQAtomicity(t *testing.T) {
 	pd := make([]byte, 16)
 	binary.BigEndian.PutUint32(pd[8:], binary.BigEndian.Uint32(leaf.context[16:20])&0xffffff)
 	ownerStatus(t, m, 0x801, pd, 16, 6)
-	ownerStatus(t, m, 0xa03, hwsRequest(0, hwsRTC, rtc, 16), 16, 6)
+	assertDestroyReference(t, m, 0xa03, hwsRequest(0, hwsRTC, rtc, 16))
 	mustCommand(t, m, 0x93c, rtcBind(0, table, 0, 0))
 }
 func TestHWSOffsetOverlappingRTCsCannotOverwriteEachOther(t *testing.T) {

@@ -54,6 +54,8 @@ type Model struct {
 	port              portState
 	switchID          uint64
 	hwsLeaves         map[resourceKey]*hwsLeaf
+	resourceLife      map[resourceKey]*resourceLifetime
+	retiredSlots      map[resourceKey]bool
 	flowCounters      map[uint32]*flowCounter
 	meters            map[uint32]*meterObject
 	tables            map[uint32]*flowTable
@@ -80,6 +82,10 @@ type Model struct {
 	objects           map[resourceKey]*nicObject
 	nextNICIDs        map[uint16]uint32
 	started           time.Time
+	// ResourceTrace observes opt-in resource lifecycle diagnostics; nil disables it.
+	ResourceTrace    func(format string, args ...any)
+	ResourceTraceAll bool // Include successful commands at debug level.
+
 	// Trace observes bounded command metadata; nil disables tracing.
 	Trace               func(opcode, modifier uint16, input []byte, outputSize int, status byte)
 	memory              device.Memory
@@ -168,6 +174,9 @@ func (m *Model) Write(offset, value uint64, size uint32) error {
 	if offset >= 8192 {
 		doorbell := offset & ((1 << pageShift) - 1)
 		uar := uint32((offset >> pageShift) & 0xffffffff)
+		if m.resourceRetired(resourceKey{0x802, uar}) {
+			return nil
+		}
 		if size == 4 && (doorbell == 0x40 || doorbell == 0x48) {
 			m.armEQ(uar, word, doorbell == 0x40)
 		}

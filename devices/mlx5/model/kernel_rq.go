@@ -12,19 +12,19 @@ import (
 // traffic: no packet steering target may reference these objects.
 func (m *Model) kernelReceiveResource(op uint16, in, out []byte) error {
 	if len(out) < 16 {
-		out[0] = 0x51
+		m.resourceFailure(out, 0x51)
 		return nil
 	}
 	if len(in) < 16 {
-		out[0] = 0x50
+		m.resourceFailure(out, 0x50)
 		return nil
 	}
 	if !m.initialized {
-		out[0] = 4
+		m.resourceFailure(out, 4)
 		return nil
 	}
 	if !allZero(in[2:8]) {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	kind := uint16(0x705)
@@ -35,16 +35,16 @@ func (m *Model) kernelReceiveResource(op uint16, in, out []byte) error {
 		id := binary.BigEndian.Uint32(in[8:12])
 		key := resourceKey{kind, id}
 		if len(in) != 16 || in[8] != 0 || !allZero(in[12:]) {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		if m.objects[key] == nil {
-			out[0] = 5
+			m.resourceFailure(out, 5)
 			return nil
 		}
 		for _, obj := range m.objects {
 			if obj.reservedReceive == key {
-				out[0] = 6
+				m.resourceFailure(out, 6)
 				return nil
 			}
 		}
@@ -52,7 +52,7 @@ func (m *Model) kernelReceiveResource(op uint16, in, out []byte) error {
 		return nil
 	}
 	if len(in) != 280 {
-		out[0] = 0x50
+		m.resourceFailure(out, 0x50)
 		return nil
 	}
 	var logSize, logStride, logPage uint
@@ -69,7 +69,7 @@ func (m *Model) kernelReceiveResource(op uint16, in, out []byte) error {
 		xrcd = binary.BigEndian.Uint32(c[4:8]) & 0xffffff
 		doorbell = binary.BigEndian.Uint64(c[40:48])
 		if c[0]>>4 != 0 || c[4]&0xf8 != 0 || c[8] != 0 || m.cqs[cq] == nil || m.cqs[cq].owner != 0 || !m.resources[resourceKey{0x80e, xrcd}] {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 	} else {
@@ -80,13 +80,13 @@ func (m *Model) kernelReceiveResource(op uint16, in, out []byte) error {
 		pd = get32(wq, "wq", "pd")
 		doorbell = get(wq, "wq", "dbr_addr")
 		if in[33]>>4 != 1 || get(wq, "wq", "wq_type") != 0 || get(wq, "wq", "page_offset") != 0 || get(wq, "wq", "wq_umem_valid") != 0 || get(wq, "wq", "dbr_umem_valid") != 0 {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 	}
 	ring, ok := parseRing(in[272:], logPage, logSize, logStride)
 	if !ok || logSize != 1 || logStride != 5 || doorbell&7 != 0 || !m.resources[resourceKey{0x800, pd}] || m.resourceOwners[resourceKey{0x800, pd}] != 0 {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	for id := uint32(1); id <= 2; id++ {
@@ -97,6 +97,6 @@ func (m *Model) kernelReceiveResource(op uint16, in, out []byte) error {
 			return nil
 		}
 	}
-	out[0] = 0xf
+	m.resourceFailure(out, 0xf)
 	return nil
 }

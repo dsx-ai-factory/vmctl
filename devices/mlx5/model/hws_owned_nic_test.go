@@ -79,7 +79,7 @@ func TestHWSOwnedNICQueuedEntryAndRevocation(t *testing.T) {
 	}
 	destroy := steeringRequest(uid, 64)
 	binary.BigEndian.PutUint32(destroy[20:], target)
-	ownerStatus(t, m, 0x931, destroy, 16, 6)
+	assertDestroyReference(t, m, 0x931, destroy)
 	revoke := make([]byte, 64)
 	binary.BigEndian.PutUint32(revoke[20:], root)
 	mustCommand(t, m, 0x938, revoke)

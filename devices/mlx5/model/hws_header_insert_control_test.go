@@ -90,7 +90,7 @@ func TestHWSHeaderInsertControlQueued(t *testing.T) {
 			binary.BigEndian.PutUint32(ew[32:], 5)
 			clear(ew[36:40])
 			userPostGTA(t, m, mem, uar, sq, ew)
-			ownerStatus(t, m, 0xa03, hwsRequest(uid, hwsARG, aid, 16), 16, 6)
+			assertDestroyReference(t, m, 0xa03, hwsRequest(uid, hwsARG, aid, 16))
 			if _, err := m.forwardSwitch(switchPacket{frame: frame, registerB: 0x12345678, flowTag: 0x654321}); err != nil {
 				t.Fatal(err)
 			}

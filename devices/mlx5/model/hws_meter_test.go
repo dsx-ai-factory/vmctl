@@ -285,7 +285,7 @@ func TestHWSMeterPDReferenceAndReset(t *testing.T) {
 	if mem.data[0x4003f] != 0xd0 {
 		t.Fatal("foreign-PD meter rule accepted")
 	}
-	ownerStatus(t, m, 0xa03, hwsRequest(uid, meterObjectType, id, 16), 16, 6)
+	assertDestroyReference(t, m, 0xa03, hwsRequest(uid, meterObjectType, id, 16))
 	mustCommand(t, m, 0xa01, stcModify(uid, sid, 5, 0, 6, 0))
 	mustCommand(t, m, 0xa03, hwsRequest(uid, meterObjectType, id, 16))
 	ownerStatus(t, m, 0xa01, st, 16, 3)

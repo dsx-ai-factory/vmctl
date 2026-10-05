@@ -21,44 +21,44 @@ func (m *Model) rtcTableCommand(op uint16, in, out []byte) bool {
 	}
 	uid, owned := m.steeringOwner(in)
 	if !owned || !m.sfSupported || m.switchID == 0 || (in[16] != 4 && in[16] != 0 && in[16] != 1) || !allZero(in[4:14]) || in[14] != 0 || !allZero(in[17:20]) {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return true
 	}
 	if op != 0x930 && (table == nil || table.owner != uid || table.kind != in[16] || !table.rtc) {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return true
 	}
 	if op == 0x930 && !create {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return true
 	}
 	// Existing destruction checks also cover RTC miss references.
 	if op == 0x931 {
 		if len(in) != 64 || in[15] != 0 || !allZero(in[24:]) {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return true
 		}
 		return false
 	}
 	if op == 0x92f && uid == 0 {
 		if len(in) != 64 || in[15] != 0 || !allZero(in[24:]) {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return true
 		}
 		return false // Only the kernel retains switch-root authority.
 	}
 	if op != 0x930 && op != 0x93c {
-		out[0] = 2
+		m.resourceFailure(out, 2)
 		return true
 	}
 	if len(in) != 64 || !allZero(in[56:]) {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return true
 	}
 	ctx := in[24:64]
 	if create {
 		if id != 0 || in[15] != 0 || ctx[0] != 0 || ctx[1] == 255 || ctx[2] != 0x80 || ctx[3] > 16 || !allZero(ctx[4:24]) {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return true
 		}
 
@@ -66,7 +66,7 @@ func (m *Model) rtcTableCommand(op uint16, in, out []byte) bool {
 		selector := in[15]
 		if selector == 0 || selector&^byte(3) != 0 || !allZero(ctx[1:4]) || ctx[4] != 0 || !allZero(ctx[8:24]) ||
 			selector&1 == 0 && !allZero(ctx[:8]) || selector&2 == 0 && !allZero(ctx[24:32]) {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return true
 		}
 	}
@@ -82,23 +82,23 @@ func (m *Model) rtcTableCommand(op uint16, in, out []byte) bool {
 			// DPDK table.c resets the ordinary miss independently from RTC
 			// bindings when ignore_flow_level_rtc_valid is supported.
 			if target != 0 {
-				out[0] = 3
+				m.resourceFailure(out, 3)
 				return true
 			}
 		case 1:
 			next := m.tables[target]
 			if next == nil || next.owner != uid || next.kind != table.kind || next.vport != table.vport {
-				out[0] = 3
+				m.resourceFailure(out, 3)
 				return true
 			}
 		default:
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return true
 		}
 	}
 
 	if (in[16] == 0 || in[16] == 1) && refs[1] != 0 {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return true
 	}
 	for slot, rtc := range refs {
@@ -114,13 +114,13 @@ func (m *Model) rtcTableCommand(op uint16, in, out []byte) bool {
 		// FT slots, preserving ingress C0/GVMI rather than rewriting direction.
 		if obj != nil && obj.context[25] == 0xc {
 			if in[16] != 4 || refs[0] == 0 || refs[0] != refs[1] {
-				out[0] = 3
+				m.resourceFailure(out, 3)
 				return true
 			}
 			direction = 0xc
 		}
 		if obj == nil || obj.owner != uid || obj.context[25] != direction {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return true
 		}
 	}
@@ -130,7 +130,7 @@ func (m *Model) rtcTableCommand(op uint16, in, out []byte) bool {
 			binary.BigEndian.PutUint32(out[8:12], next)
 			return true
 		}
-		out[0] = 0xf
+		m.resourceFailure(out, 0xf)
 		return true
 	}
 
@@ -145,7 +145,7 @@ func (m *Model) rtcTableCommand(op uint16, in, out []byte) bool {
 		copy(candidate.context[4:8], ctx[4:8])
 	}
 	if !m.validRTCMissGraph(id, &candidate) {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return true
 	}
 	// Publish both selected fields only after all references validate.

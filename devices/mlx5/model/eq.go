@@ -39,6 +39,8 @@ func (m *Model) resetResources() {
 	m.tables = make(map[uint32]*flowTable)
 	m.modifyHeaders = make(map[uint32]*modifyHeader)
 	m.hwsLeaves = make(map[resourceKey]*hwsLeaf)
+	m.resourceLife = make(map[resourceKey]*resourceLifetime)
+	m.retiredSlots = make(map[resourceKey]bool)
 	m.ingressRoots = make(map[uint16]uint32)
 	m.managerC0Pass = false
 	m.meters = make(map[uint32]*meterObject)
@@ -102,13 +104,13 @@ func (m *Model) eqCommand(op uint16, in, out []byte) error {
 		id := in[11]
 		eq := m.eqs[id]
 		if eq == nil {
-			out[0] = 5
+			m.resourceFailure(out, 5)
 			return nil
 		}
 		if op == 0x302 {
 			for _, cq := range m.cqs {
 				if get(cq.context[:], "cqc", "c_eqn_or_apu_element") == uint64(id) {
-					out[0] = 6
+					m.resourceFailure(out, 6)
 					return nil
 				}
 			}
@@ -123,19 +125,19 @@ func (m *Model) eqCommand(op uint16, in, out []byte) error {
 	ctx := in[16:80]
 	eq := &eventQueue{logSize: uint(get(ctx, "eqc", "log_eq_size")), pageShift: uint(12 + get(ctx, "eqc", "log_page_size")), uar: get32(ctx, "eqc", "uar_page"), vector: uint(get(ctx, "eqc", "intr"))}
 	if eq.logSize < 1 || eq.logSize > 15 || eq.pageShift > 30 || eq.vector >= MSIXVectors || !m.resources[resourceKey{0x802, eq.uar}] || get(ctx, "eqc", "page_offset") != 0 || get(ctx, "eqc", "consumer_counter") != 0 || get(ctx, "eqc", "producer_counter") != 0 {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	count := max(1, (uint64(64)<<eq.logSize)>>eq.pageShift)
 	if uint64(len(in)) != 272+count*8 {
-		out[0] = 0x50
+		m.resourceFailure(out, 0x50)
 		return nil
 	}
 	eq.pages = make([]uint64, count)
 	for i := range eq.pages {
 		address := binary.BigEndian.Uint64(in[272+i*8:])
 		if address == 0 || address&((1<<eq.pageShift)-1) != 0 || address > ^uint64(0)-(1<<eq.pageShift)+1 {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		eq.pages[i] = address
@@ -152,7 +154,7 @@ func (m *Model) eqCommand(op uint16, in, out []byte) error {
 			return nil
 		}
 	}
-	out[0] = 0xf
+	m.resourceFailure(out, 0xf)
 	return nil
 }
 

@@ -40,10 +40,10 @@ func TestHWSRTCMissSelectors(t *testing.T) {
 	destroy := steeringRequest(uid, 64)
 	destroy[16] = 4
 	binary.BigEndian.PutUint32(destroy[20:], target)
-	ownerStatus(t, m, 0x931, destroy, 16, 6)
+	assertDestroyReference(t, m, 0x931, destroy)
 	// RTC-only update preserves the miss target.
 	mustCommand(t, m, 0x93c, rtcBind(uid, table, 0, 0))
-	ownerStatus(t, m, 0x931, destroy, 16, 6)
+	assertDestroyReference(t, m, 0x931, destroy)
 	mustCommand(t, m, 0x93c, missModify(uid, table, 3, target, rx, 0))
 	// DEFAULT preserves RTC; unbinding requires the RTC selector.
 	mustCommand(t, m, 0x93c, missModify(uid, table, 1, 0, 0, 0))
@@ -51,7 +51,7 @@ func TestHWSRTCMissSelectors(t *testing.T) {
 		t.Fatal("DEFAULT disconnected RTC")
 	}
 	ownerStatus(t, m, 0x931, destroy, 16, 0)
-	ownerStatus(t, m, 0xa03, hwsRequest(uid, 0x41, rx, 16), 16, 6)
+	assertDestroyReference(t, m, 0xa03, hwsRequest(uid, 0x41, rx, 16))
 	mustCommand(t, m, 0x93c, rtcBind(uid, table, 0, 0))
 	ownerStatus(t, m, 0xa03, hwsRequest(uid, 0x41, rx, 16), 16, 0)
 }
@@ -86,10 +86,10 @@ func TestHWSRTCMissAtomicReplacementAndIsolation(t *testing.T) {
 	destroy := steeringRequest(uid, 64)
 	destroy[16] = 4
 	binary.BigEndian.PutUint32(destroy[20:], first)
-	ownerStatus(t, m, 0x931, destroy, 16, 6)
+	assertDestroyReference(t, m, 0x931, destroy)
 	// An RTC-only failure must also leave the miss reference intact.
 	ownerStatus(t, m, 0x93c, rtcBind(uid, table, foreignRTC, tx), 16, 3)
-	ownerStatus(t, m, 0x931, destroy, 16, 6)
+	assertDestroyReference(t, m, 0x931, destroy)
 	mustCommand(t, m, 0x93c, missModify(uid, table, 3, second, 0, 0))
 	ownerStatus(t, m, 0x931, destroy, 16, 0)
 	ownerStatus(t, m, 0x93c, missModify(uid, table, 1, first, 0, 0), 16, 3)
@@ -97,7 +97,7 @@ func TestHWSRTCMissAtomicReplacementAndIsolation(t *testing.T) {
 	// Graph validation prevents a reverse miss edge even without level ordering.
 	ownerStatus(t, m, 0x93c, missModify(uid, second, 1, table, 0, 0), 16, 3)
 	binary.BigEndian.PutUint32(destroy[20:], second)
-	ownerStatus(t, m, 0x931, destroy, 16, 6)
+	assertDestroyReference(t, m, 0x931, destroy)
 	mustCommand(t, m, 0x93c, missModify(uid, table, 3, 0, 0, 0))
 	ownerStatus(t, m, 0x931, destroy, 16, 0)
 }

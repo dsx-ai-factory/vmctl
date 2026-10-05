@@ -470,6 +470,10 @@ func (m *Model) rtcMatchHashDirection(ft *flowTable, match [512]byte, forceRX bo
 	if rtc == nil {
 		return nil, 0, false, 0
 	}
+	// Cached action decoding must not outlive its explicitly retired pools.
+	if m.hwsLeaves[resourceKey{hwsSTC, binary.BigEndian.Uint32(rtc.context[32:36])}] == nil || m.hwsLeaves[resourceKey{hwsSTE, binary.BigEndian.Uint32(rtc.context[36:40])}] == nil {
+		return nil, 0, false, 0
+	}
 	def := m.rtcDefiner(rtc.owner, binary.BigEndian.Uint32(rtc.context[28:32]))
 	if def == nil {
 		return nil, 0, false, 0
