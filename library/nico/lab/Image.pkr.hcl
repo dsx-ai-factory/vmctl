@@ -94,6 +94,11 @@ variable "nico_local_ovs_cni_artifacts" {
   default = ""
 }
 
+variable "nico_local_topology" {
+  type    = string
+  default = "/dev/null"
+}
+
 variable "vm_ssh_authorized_key" {
   type      = string
   sensitive = true
@@ -163,6 +168,21 @@ source "qemu" "nico_lab" {
 
 build {
   sources = ["source.qemu.nico_lab"]
+
+  provisioner "file" {
+    source      = var.nico_local_topology
+    destination = "/tmp/nico-local-topology.json"
+  }
+
+  provisioner "file" {
+    source      = "image-topology.py"
+    destination = "/tmp/nico-local-image-topology"
+  }
+
+  provisioner "file" {
+    source      = "configure-dpf-endpoints.sh"
+    destination = "/tmp/nico-local-configure-dpf-endpoints"
+  }
 
   provisioner "file" {
     source      = "build-pxe-artifacts.sh"

@@ -180,6 +180,29 @@ the native Scout PXE loader and its in-memory root filesystem.
 ## Networking and limits
 
 Admin uses `192.168.49.0/24`; OOB uses `192.168.50.0/24`.
+Service VIPs use `192.168.51.0/24`. The control-plane image build reads its
+topology from the rendered stack and bakes the Helm configuration and DNS
+records into the image. First boot validates those settings rather than
+changing VIPs. Changing the captured control-plane topology, attachment
+addresses, host inventory, or host architecture requires rebuilding the lab image.
+
+Keep configuration in the image whenever its inputs are available during the
+build. Startup should validate that configuration and activate services, rather
+than patching a generic image into the desired lab.
+
+| Image build | Startup work and why it remains |
+| --- | --- |
+| Service VIPs, DNS records, Helm site configuration | Create bridges for the actual VM interfaces |
+| BFB, HBN/hardware chart, and CNI selection | Refresh cloned certificates, unseal Vault, and publish the current site root |
+| PXE URLs, DHCP settings, Multus definitions, and pod attachment annotations | Start the stopped applications after their bridges exist; check their actual attachments |
+| DPF API/BFB endpoints, Argo repository, and Flannel interface selection | Start BMC proxies and discover current neighbors; install trust for the newly generated proxy certificate |
+| Packaged artifacts and application templates | Wait for authenticated Temporal readiness, initialize site agents, and seed credentials against the running identity services |
+
+Image finalization captures attached applications at zero replicas. First boot
+does not reapply the baked chart selections or rewrite those pod templates.
+DPF catalog reconciliation and the registry CA update still follow API startup,
+because they depend on its current catalog and freshly generated trust. Legacy
+images without the build markers retain the prior setup path.
 Hosts have no virtio network attachments: provisioning and tenant traffic use
 the native mlx5 host function. The control plane retains its admin attachment
 and DPUs retain their OOB management attachments.
