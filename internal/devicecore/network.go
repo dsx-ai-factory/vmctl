@@ -20,19 +20,23 @@ const networkQueueDepth = 256
 const maxNetworkFrame = 65536
 
 type networkEndpoint struct {
-	file       *os.File
-	notifier   device.Notifier
-	tx, rx     chan []byte
-	errors     chan error
-	stop       chan struct{}
-	workers    sync.WaitGroup
-	failed     atomic.Bool
-	invalidRX  atomic.Uint64
-	resetRX    atomic.Uint64
-	resetTX    atomic.Uint64
-	writeDrops atomic.Uint64
-	once       sync.Once
-	closeErr   error
+	file        *os.File
+	notifier    device.Notifier
+	tx, rx      chan []byte
+	errors      chan error
+	stop        chan struct{}
+	workers     sync.WaitGroup
+	failed      atomic.Bool
+	invalidRX   atomic.Uint64
+	resetRX     atomic.Uint64
+	resetTX     atomic.Uint64
+	writeDrops  atomic.Uint64
+	txAccepted  atomic.Uint64
+	txDelivered atomic.Uint64
+	rxAccepted  atomic.Uint64
+	rxDelivered atomic.Uint64
+	once        sync.Once
+	closeErr    error
 }
 
 func networkError(summary string, cause error) error {
@@ -98,6 +102,7 @@ func (e *networkEndpoint) TransmitResult(frame []byte) device.SendResult {
 	}
 	select {
 	case e.tx <- append([]byte(nil), frame...):
+		e.txAccepted.Add(1)
 		return device.SendQueued
 	default:
 		return device.SendFull
@@ -107,6 +112,7 @@ func (e *networkEndpoint) TransmitResult(frame []byte) device.SendResult {
 func (e *networkEndpoint) TryReceive() ([]byte, bool) {
 	select {
 	case frame := <-e.rx:
+		e.rxDelivered.Add(1)
 		return frame, true
 	default:
 		return nil, false
@@ -138,6 +144,7 @@ func (e *networkEndpoint) read() {
 		}
 		select {
 		case e.rx <- append([]byte(nil), buffer[:n]...):
+			e.rxAccepted.Add(1)
 			e.notifier.Notify()
 		case <-e.stop:
 			return
@@ -163,6 +170,7 @@ func (e *networkEndpoint) write() {
 				e.fail(io.ErrShortWrite)
 				return
 			}
+			e.txDelivered.Add(1)
 		}
 	}
 }
@@ -216,5 +224,5 @@ func (e *networkEndpoint) Reset() {
 }
 
 func (e *networkEndpoint) PacketStatistics() map[string]uint64 {
-	return map[string]uint64{"rx_invalid_frame_drops": e.invalidRX.Load(), "rx_reset_drops": e.resetRX.Load(), "tx_reset_drops": e.resetTX.Load(), "tx_write_drops": e.writeDrops.Load()}
+	return map[string]uint64{"rx_capacity": uint64(cap(e.rx)), "tx_capacity": uint64(cap(e.tx)), "rx_depth": uint64(len(e.rx)), "tx_depth": uint64(len(e.tx)), "tx_accepted": e.txAccepted.Load(), "tx_delivered": e.txDelivered.Load(), "rx_accepted": e.rxAccepted.Load(), "rx_delivered": e.rxDelivered.Load(), "rx_invalid_frame_drops": e.invalidRX.Load(), "rx_reset_drops": e.resetRX.Load(), "tx_reset_drops": e.resetTX.Load(), "tx_write_drops": e.writeDrops.Load()}
 }

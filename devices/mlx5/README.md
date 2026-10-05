@@ -561,3 +561,32 @@ The directory is created automatically. Invalid levels or an unusable log path
 fail device setup rather than silently disabling requested diagnostics.
 Device logging and peer timing are controlled by `log_level`; `debug` includes
 peer timing. Environment settings are not used.
+
+### Packet admission and loss accounting
+
+Native packet links expose `TransmitResult`: queued, full, disconnected, or
+invalid. Queued means local acceptance, not downstream delivery. The boolean
+API remains for compatibility; legacy implementations cannot provide a more
+specific rejection reason. Forwarding reports disconnected and invalid drops
+separately from queue-full drops.
+
+With profiling enabled, transport rejection groups expose malformed, wrong-peer,
+and unrouted drops. Queue flushes report reset/discard losses. The `network`
+group exposes fabric endpoint invalid-frame, write-failure and reset losses,
+RX/TX capacities, depths and accepted/delivered totals. Delivery at this boundary
+means transfer to the next software layer, not arrival at the remote machine.
+
+Router and function groups expose `queue_capacity`, `queue_accepted`, and
+`queue_delivered`. Packet/reset loss counters must be included when comparing
+those totals. Router control groups count messages, not Ethernet frames.
+`blocked_ns` includes elapsed time since an observed full result until the next
+non-full result or reset; `blocked` identifies an open interval. This measures
+observed backpressure, not CPU blocking, and includes time before a retry.
+Snapshots remain independently sampled, not transactionally consistent.
+
+These counters are not a complete end-to-end packet ledger. Hairpin fullness
+still combines packet and byte limits; model groups aggregate queues, and
+kernel/socket losses outside the endpoint require OS counters. Intentional
+flow/meter drops and replicated branches also prevent interpreting all counters
+as a single ingress-minus-egress total. Use the OVS and flow-counter views with
+the device snapshots; absence of recorded drops is not proof of delivery.
