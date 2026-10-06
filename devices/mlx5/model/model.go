@@ -27,6 +27,7 @@ const (
 )
 
 type Model struct {
+	preboot prebootState
 	// givenPages holds page addresses the driver gave with MANAGE_PAGES.
 	givenPages        []uint64
 	counters          ethernetCounters
@@ -69,6 +70,7 @@ type Model struct {
 	mkeys             map[uint32][]byte
 	cqs               map[uint32]*completionQueue
 	objects           map[resourceKey]*nicObject
+	nextNICIDs        map[uint16]uint32
 	started           time.Time
 	// Trace observes bounded command metadata; nil disables tracing.
 	Trace               func(opcode, modifier uint16, input []byte, outputSize int, status byte)
@@ -131,6 +133,10 @@ func (m *Model) Read(offset uint64, size uint32) uint64 {
 // receive mlx5 delivery status, not a Go error.
 func (m *Model) Write(offset, value uint64, size uint32) error {
 	if (size != 4 && size != 8) || offset%uint64(size) != 0 || offset >= BARSize {
+		return nil
+	}
+	if m.preboot.active {
+		m.prebootDoorbell(offset, value, size)
 		return nil
 	}
 	word := bits.ReverseBytes32(uint32(value & 0xffffffff))

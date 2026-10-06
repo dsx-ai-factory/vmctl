@@ -202,6 +202,22 @@ func WriteDescriptor(w io.Writer) error {
 
 type metadataPeers struct{}
 
+// Metadata preserves the runtime's observable-peer capability without opening
+// endpoints or starting workers. Every subscriber gets the initial hint only.
+func (metadataPeers) Subscribe() device.PeerSubscription {
+	changed := make(chan struct{}, 1)
+	changed <- struct{}{}
+	return &metadataSubscription{changed: changed}
+}
+
+type metadataSubscription struct {
+	changed chan struct{}
+	once    sync.Once
+}
+
+func (s *metadataSubscription) Changes() <-chan struct{} { return s.changed }
+func (s *metadataSubscription) Close()                   { s.once.Do(func() { close(s.changed) }) }
+
 func (metadataPeers) List() []device.PeerInfo                         { return nil }
 func (metadataPeers) TrySend(device.PeerID, []byte) device.SendResult { return device.SendUnauthorized }
 func (metadataPeers) TryReceive() (device.Message, bool)              { return device.Message{}, false }

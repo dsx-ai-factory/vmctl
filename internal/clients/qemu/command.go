@@ -102,6 +102,17 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 			cpuModel = "qemu64"
 		}
 	}
+	if request.HugetlbBacked {
+		for _, property := range strings.Split(machineType, ",")[1:] {
+			if strings.HasPrefix(property, "memory-backend=") {
+				return "", nil, &diagnostic.Error{
+					Code: diagnostic.CodeInvalidInput, Summary: "HugeTLB backing conflicts with the machine memory backend",
+					Hint: "remove memory-backend from machine_type when hugetlb_backed is true",
+				}
+			}
+		}
+		machineType += ",memory-backend=vm-ram"
+	}
 	args := []string{
 		"-name", request.Name,
 		"-machine", machineType,
@@ -113,6 +124,16 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		"-pidfile", qemuRuntime.PIDFile,
 		"-qmp", "unix:" + qemuRuntime.QMPPath + ",server=on,wait=off",
 		"-D", qemuRuntime.LogPath,
+	}
+	if len(request.NICs) == 0 && !request.AllowEgress {
+		// Native PCI devices do not count as QEMU network configuration.
+		// Suppress its implicit NIC and user networking for zero-NIC guests.
+		args = append(args, "-nic", "none")
+	}
+	if request.HugetlbBacked {
+		// Use the host's default HugeTLB page size and allocate the entire
+		// guest RAM before boot. Never fall back to ordinary pages.
+		args = append(args, "-object", fmt.Sprintf("memory-backend-memfd,id=vm-ram,size=%dM,hugetlb=on,prealloc=on", request.MemoryMiB))
 	}
 	nativeArgs, err := nativeDeviceArguments(request, qemuRuntime, guestISA, machineType)
 	if err != nil {
@@ -149,10 +170,11 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 				bootIndex = 2
 			}
 			args = append(args,
-				"-drive", "file="+request.DiskPath+",if=none,id=vm-root-disk,format=qcow2",
-				"-device", "virtio-blk-pci,id=vm-root-device,drive=vm-root-disk,bootindex="+strconv.Itoa(bootIndex))
+				"-object", "iothread,id=vm-root-io",
+				"-drive", "file="+request.DiskPath+",if=none,id=vm-root-disk,format=qcow2,cache=none",
+				"-device", "virtio-blk-pci,id=vm-root-device,drive=vm-root-disk,bootindex="+strconv.Itoa(bootIndex)+",iothread=vm-root-io")
 		} else {
-			args = append(args, "-drive", "file="+request.DiskPath+",if=virtio,format=qcow2")
+			args = append(args, "-drive", "file="+request.DiskPath+",if=virtio,format=qcow2,cache=none")
 		}
 	}
 	if request.ConfigDrivePath != "" {
@@ -209,7 +231,7 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		nicModel = "virtio-net-pci"
 	}
 	nextFD := 3
-	indexedNetworkBootAssigned := false
+	indexedNetworkBootAssigned := indexedNetworkBoot && strings.HasPrefix(networkBootDeviceID, "vm-native-device")
 	for index, nic := range request.NICs {
 		if nic.Tap == "" {
 			continue
@@ -261,7 +283,7 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 	if request.ObserveLifecycle {
 		args = append(args, "-qmp", "unix:"+LifecycleSocket(qemuRuntime.QMPPath)+",server=on,wait=off")
 	}
-	if request.ObserveLifecycle || request.BootOnceVolumeID != "" || indexedNetworkBoot && request.DiskPath != "" && indexedNetworkBootAssigned {
+	if request.BeforeGuestStart != nil || request.ObserveLifecycle || hasDeferredNativeDevices(request) || request.BootOnceVolumeID != "" || indexedNetworkBoot && request.DiskPath != "" && indexedNetworkBootAssigned {
 		// QEMU snapshots the indexed device list into fw_cfg during its
 		// initial reset. Keep the CPUs paused until Start removes the selected
 		// device's runtime index; the snapshot selects it now, while the next
@@ -316,6 +338,11 @@ func oneShotNetworkBootDevice(request StartRequest, hostArchitecture string) (st
 	}
 	if request.AllowEgress {
 		return oneShotNetworkBootDeviceID, true
+	}
+	for i, d := range request.Devices {
+		if d.Interface.PCI.ClassID == 0x0200 && d.Interface.PCIROMBytes != 0 {
+			return nativeDeviceID(i), true
+		}
 	}
 	return "", false
 }

@@ -293,3 +293,20 @@ func TestResolveMachineTypeOverride(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveHugeTLBBacking(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		spec, err := Resolve(Input{Name: "node", Overrides: Overrides{HugetlbBacked: enabled, Source: SourceStack}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if spec.HugetlbBacked != enabled {
+			t.Fatalf("HugeTLB=%t want=%t", spec.HugetlbBacked, enabled)
+		}
+		machine := domain.Machine{HugetlbBacked: !enabled}
+		spec = ResolvedMachineSpec{HugetlbBacked: enabled}
+		if got := MachineDifferences(spec, machine); len(got) == 0 || !reflect.DeepEqual(got, []Field{FieldHugetlbBacked}) {
+			t.Fatalf("differences=%v", got)
+		}
+	}
+}

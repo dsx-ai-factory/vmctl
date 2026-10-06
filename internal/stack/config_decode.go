@@ -143,7 +143,9 @@ func decode(abs string, data []byte) (Config, error) {
 		if vm.Firmware != "" {
 			vm.Firmware = resolvePath(base, vm.Firmware)
 		}
-		if len(vm.NICs) == 0 {
+		// Format 0.6 distinguishes an explicit empty list from omission/null.
+		// Older formats retain their existing empty-list default.
+		if vm.NICs == nil || config.Version != FormatVersionV6 && len(vm.NICs) == 0 {
 			vm.NICs = []NICConfig{{Network: "default"}}
 		}
 		for index := range vm.NICs {
@@ -219,11 +221,11 @@ func declaredStackVersion(document *yaml.Node) (string, bool, error) {
 }
 
 func supportedFormatVersion(version string) bool {
-	return version == FormatVersion || version == FormatVersionV2 || version == FormatVersionV3 || version == FormatVersionV4 || version == FormatVersionV5
+	return version == FormatVersion || version == FormatVersionV2 || version == FormatVersionV3 || version == FormatVersionV4 || version == FormatVersionV5 || version == FormatVersionV6
 }
 
 func supportedFormatVersionsDescription() string {
-	return fmt.Sprintf("%q, %q, %q, %q, and %q", FormatVersion, FormatVersionV2, FormatVersionV3, FormatVersionV4, FormatVersionV5)
+	return fmt.Sprintf("%q, %q, %q, %q, %q, and %q", FormatVersion, FormatVersionV2, FormatVersionV3, FormatVersionV4, FormatVersionV5, FormatVersionV6)
 }
 
 func resolvePath(base, path string) string {

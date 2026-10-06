@@ -50,12 +50,13 @@ type PowerRequestBroker interface {
 }
 
 type powerRequest struct {
-	Version     int    `json:"version,omitempty"`
-	MediaID     string `json:"media_id,omitempty"`
-	Operation   string `json:"operation"`
-	OperationID string `json:"operation_id,omitempty"`
-	Action      string `json:"action,omitempty"`
-	BootDevice  string `json:"boot_device,omitempty"`
+	OneTimeBootOption *oneTimeBootOption `json:"one_time_boot_option,omitempty"`
+	Version           int                `json:"version,omitempty"`
+	MediaID           string             `json:"media_id,omitempty"`
+	Operation         string             `json:"operation"`
+	OperationID       string             `json:"operation_id,omitempty"`
+	Action            string             `json:"action,omitempty"`
+	BootDevice        string             `json:"boot_device,omitempty"`
 }
 
 type powerResponse struct {
@@ -206,6 +207,23 @@ func (s *PowerService) handle(ctx context.Context, connection clientvsock.Conn) 
 		return s.respond(connection, powerResponse{
 			Version: powerOperationProtocolVersion, PowerState: powerState, Operation: operation,
 		}, nil)
+	}
+	if request.Operation == "set_one_time_boot_option" {
+		if request.Version != bootSelectionProtocolVersion || request.OneTimeBootOption == nil || request.Action != "" || request.OperationID != "" || request.BootDevice != "" || request.MediaID != "" {
+			return s.respond(connection, powerResponse{Error: "one-time boot option request is invalid"}, nil)
+		}
+		broker, ok := s.Broker.(oneTimeBootBroker)
+		if !ok {
+			return s.respond(connection, powerResponse{Error: "one-time boot options are unavailable"}, nil)
+		}
+		selection, err := broker.SetOneTimeBootOption(requestCtx, connection.PeerCID(), *request.OneTimeBootOption)
+		if err != nil {
+			return s.respond(connection, powerResponse{Error: safePowerError(err)}, err)
+		}
+		return s.respond(connection, powerResponse{Version: bootSelectionProtocolVersion, Selection: &selection}, nil)
+	}
+	if request.OneTimeBootOption != nil {
+		return s.respond(connection, powerResponse{Error: "unexpected one-time boot option"}, nil)
 	}
 	if request.Operation == "set_boot_media" || request.Operation == "boot_selection" {
 		if request.Version != bootSelectionProtocolVersion || request.Action != "" || request.OperationID != "" || request.BootDevice != "" ||
@@ -383,6 +401,20 @@ func (b *PowerBroker) Apply(ctx context.Context, peerCID uint32, action string) 
 		// remains asynchronous, but a caller may restore its persistent boot
 		// selection as soon as it receives this acknowledgement.
 		if _, err := b.requestRestart(operationCtx, resolved, powerAction != domain.PowerActionGracefulRestart, operation.InitialRuntimeGeneration, operation.ID); err != nil {
+			code, summary, recommended := powerFailure(err, powerAction)
+			b.failAcceptedOperation(resolved, operation.ID, code, summary, recommended)
+			return "", err
+		}
+	}
+	if created && (powerAction == domain.PowerActionOn || powerAction == domain.PowerActionForceOn) && target.State == domain.MachineStopped {
+		starter, ok := b.Executor.(interface {
+			RequestStart(context.Context, string, string, string, vmdconfig.VMDConfig) (domain.Machine, error)
+		})
+		if !ok || b.RequestReconcile == nil {
+			b.failAcceptedOperation(resolved, operation.ID, "boot_acceptance_unavailable", "durable boot acceptance is unavailable", "")
+			return "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "durable boot acceptance is unavailable"}
+		}
+		if _, err := starter.RequestStart(operationCtx, resolved.Directory, target.ID, operation.ID, resolved.Config); err != nil {
 			code, summary, recommended := powerFailure(err, powerAction)
 			b.failAcceptedOperation(resolved, operation.ID, code, summary, recommended)
 			return "", err
@@ -588,7 +620,7 @@ func (b *PowerBroker) runWorker(parent context.Context, resolved resolvedPowerBi
 	if !started {
 		return
 	}
-	if restartPowerAction(string(operation.Action)) {
+	if restartPowerAction(string(operation.Action)) || operation.Action == domain.PowerActionOn || operation.Action == domain.PowerActionForceOn {
 		if b.RequestReconcile == nil {
 			err = &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power restart reconciliation is unavailable"}
 		} else {
@@ -662,7 +694,7 @@ func (b *PowerBroker) executePowerAction(ctx context.Context, resolved resolvedP
 		if err != nil {
 			return err
 		}
-		if current.State == domain.MachineStopped && current.Runtime == nil && current.Restart == nil {
+		if current.State == domain.MachineStopped && current.Runtime == nil && current.BootIntent == nil {
 			return nil
 		}
 		return b.Executor.Apply(ctx, resolved.Directory, resolved.Binding.TargetMachineID, string(action), resolved.Config)
@@ -688,17 +720,17 @@ func (b *PowerBroker) waitForRestart(ctx context.Context, resolved resolvedPower
 		if err != nil {
 			return err
 		}
-		if machine.Restart != nil && machine.Restart.PowerOperationID != operation.ID {
+		if machine.BootIntent != nil && machine.BootIntent.PowerOperationID != operation.ID {
 			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "BMC restart intent was replaced by another operation"}
 		}
-		if machine.Restart != nil && machine.State == domain.MachineStopped && machine.Runtime == nil && b.RequestReconcile != nil && b.now().Sub(lastRequest) >= time.Second {
+		if machine.BootIntent != nil && machine.State == domain.MachineStopped && machine.Runtime == nil && b.RequestReconcile != nil && b.now().Sub(lastRequest) >= time.Second {
 			// A preparation failure has no running process for exit monitoring
 			// to observe. Retry this exact target while its operation is active.
 			b.RequestReconcile(resolved.Directory, restartReconciliationConfig(resolved.Config, operation.Action), operation.TargetMachineID)
 			lastRequest = b.now()
 		}
-		if machine.Restart == nil && machine.State == domain.MachineRunning && machine.Runtime != nil {
-			if machine.Runtime.Generation == operation.InitialRuntimeGeneration {
+		if machine.BootIntent == nil && machine.State == domain.MachineRunning && machine.Runtime != nil {
+			if operation.Action != domain.PowerActionOn && operation.Action != domain.PowerActionForceOn && machine.Runtime.Generation == operation.InitialRuntimeGeneration {
 				return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "BMC restart intent was canceled before a replacement started"}
 			}
 			return nil
@@ -829,60 +861,24 @@ func supersedesPowerOperation(active, incoming domain.PowerAction) bool {
 	return false
 }
 
-func (b *PowerBroker) BootDevice(ctx context.Context, peerCID uint32) (bootDevice string, returnErr error) {
-	resolved, _, err := b.resolve(ctx, peerCID)
-	if err != nil {
-		return "", err
-	}
-	operationCtx, cancel := context.WithTimeout(ctx, resolved.Config.PowerRequestTimeout)
-	defer cancel()
-	defer func() {
-		returnErr = powerOperationTimeout(ctx, operationCtx, resolved.Config.PowerRequestTimeout, returnErr)
-	}()
-	release, err := b.acquireTarget(operationCtx, resolved.Binding.TargetMachineID)
-	if err != nil {
-		return "", err
-	}
-	defer release()
-	return withBoundTarget(operationCtx, b.OpenStore, resolved, func(_ *state.Store, target domain.Machine) (string, error) {
-		return machineBootDevice(target), nil
-	})
+func (b *PowerBroker) BootDevice(ctx context.Context, peerCID uint32) (string, error) {
+	selection, err := b.BootSelection(ctx, peerCID)
+	return selection.Pending.Device, err
 }
 
-func (b *PowerBroker) SetBootDevice(ctx context.Context, peerCID uint32, bootDevice string) (result string, returnErr error) {
-	if bootDevice != "disk" && bootDevice != "network" {
+func (b *PowerBroker) SetBootDevice(ctx context.Context, peerCID uint32, device string) (string, error) {
+	if device == "network" {
+		_, err := b.SetOneTimeBootOption(ctx, peerCID, oneTimeBootOption{Source: domain.BootNetwork})
+		return device, err
+	}
+	if device != "disk" {
 		return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC boot device is not supported"}
 	}
-	resolved, _, err := b.resolve(ctx, peerCID)
-	if err != nil {
-		return "", err
-	}
-	operationCtx, cancel := context.WithTimeout(ctx, resolved.Config.PowerRequestTimeout)
-	defer cancel()
-	defer func() {
-		returnErr = powerOperationTimeout(ctx, operationCtx, resolved.Config.PowerRequestTimeout, returnErr)
-	}()
-	release, err := b.acquireTarget(operationCtx, resolved.Binding.TargetMachineID)
-	if err != nil {
-		return "", err
-	}
-	defer release()
-	return withBoundTarget(operationCtx, b.OpenStore, resolved, func(store *state.Store, target domain.Machine) (string, error) {
-		_, err := store.Update(operationCtx, target.ID, func(current *domain.Machine) error {
-			if bootDevice == "network" && current.PendingMediaBoot != nil {
-				return conflictingBootSelection()
-			}
-			current.PendingBootOnceNetwork = bootDevice == "network"
-			if bootDevice == "disk" {
-				current.PendingMediaBoot = nil
-			}
-			return nil
-		})
-		if err != nil {
-			return "", err
-		}
-		return bootDevice, nil
+	_, err := b.withBootSelection(ctx, peerCID, func(ctx context.Context, store *state.Store, binding domain.PowerBinding, target domain.Machine) (bootSelectionResponse, error) {
+		saved, err := store.Update(ctx, target.ID, func(current *domain.Machine) error { current.BootSetting = nil; return nil })
+		return machineBootSelection(saved), err
 	})
+	return device, err
 }
 
 func withBoundTarget[T any](ctx context.Context, open state.StoreOpener, resolved resolvedPowerBinding, operation func(*state.Store, domain.Machine) (T, error)) (_ T, returnErr error) {
@@ -910,16 +906,6 @@ func withBoundTarget[T any](ctx context.Context, open state.StoreOpener, resolve
 		return zero, err
 	}
 	return operation(store, target)
-}
-
-func machineBootDevice(machine domain.Machine) string {
-	if machine.PendingMediaBoot != nil {
-		return "media"
-	}
-	if machine.PendingBootOnceNetwork {
-		return "network"
-	}
-	return "disk"
 }
 
 func (b *PowerBroker) resolve(ctx context.Context, peerCID uint32) (resolvedPowerBinding, domain.Machine, error) {
@@ -1040,12 +1026,26 @@ func powerOperationTimeout(parent, operation context.Context, timeout time.Durat
 }
 
 func machinePowerState(machine domain.Machine) (string, error) {
+	if machine.BootIntent != nil && machine.State == domain.MachineStopped {
+		fields := []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "boot intent", Value: machine.BootIntent.ID}, {Label: "boot source", Value: machine.BootIntent.Option.Source}}
+		summary := "accepted boot is pending recovery"
+		code := diagnostic.CodeUnavailable
+		if machine.BootIntent.Obstruction != "" {
+			summary = "accepted boot is obstructed"
+			code = diagnostic.CodeConflict
+			fields = append(fields, diagnostic.Field{Label: "reason", Value: machine.BootIntent.Obstruction})
+		}
+		if machine.Runtime != nil {
+			fields = append(fields, diagnostic.Field{Label: "runtime generation", Value: machine.Runtime.Generation})
+		}
+		return "", &diagnostic.Error{Code: code, Summary: summary, Fields: fields}
+	}
 	switch machine.State {
 	case domain.MachineRunning, domain.MachineFrozen:
 		return "on", nil
 	case domain.MachineStopped:
 		if machine.Runtime != nil {
-			return "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "target machine runtime is being recovered", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "runtime generation", Value: machine.Runtime.Generation}, {Label: "runtime phase", Value: string(machine.Runtime.Phase)}}}
+			return "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "target machine has an unfinished runtime without accepted boot intent", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "runtime generation", Value: machine.Runtime.Generation}, {Label: "runtime phase", Value: string(machine.Runtime.Phase)}}}
 		}
 		return "off", nil
 	default:

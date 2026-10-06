@@ -76,7 +76,7 @@ func TestStackTeardownFencesChildrenAndCompletion(t *testing.T) {
 		},
 		"restart": func() error {
 			_, err := s.Update(t.Context(), m.ID, func(current *domain.Machine) error {
-				current.Restart = &domain.MachineRestart{}
+				current.BootIntent = &domain.BootIntent{ID: "accepted", Lifetime: domain.BootOnce, Option: domain.BootOption{Source: domain.BootDisk}}
 				return nil
 			})
 			return err

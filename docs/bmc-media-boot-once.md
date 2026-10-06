@@ -70,27 +70,36 @@ The successful response acknowledges the exact pending selection:
 {"version":1,"selection":{"pending":{"boot_device":"media","media_id":"MEDIA_ID"}}}
 ```
 
-Query pending intent, a restart reservation, and the last media attempt:
+The generic API selects disk, network, or inserted media with the same lifetime:
+
+```json
+{"version":1,"operation":"set_one_time_boot_option","one_time_boot_option":{"source":"network"}}
+{"version":1,"operation":"set_one_time_boot_option","one_time_boot_option":{"source":"disk"}}
+{"version":1,"operation":"set_one_time_boot_option","one_time_boot_option":{"source":"media","media_id":"MEDIA_ID"}}
+```
+
+Network preserves the existing firmware-controlled discovery behavior. The
+request does not supply an HTTP URL or force firmware to use HTTP rather than
+PXE. The daemon resolves media ownership and content identity from its catalog.
+
+Query the future setting and any accepted reservation:
 
 ```json
 {"version":1,"operation":"boot_selection"}
 ```
 
-An example response during a restart, with an independent network request
-queued for a later boot:
+For example, a media boot may already be accepted while network is selected
+for the following boot:
 
 ```json
 {"version":1,"selection":{"pending":{"boot_device":"network"},"reserved":{"boot_device":"media","media_id":"MEDIA_ID"}}}
 ```
 
-`pending` and `reserved` report intent, not the device currently executing
-firmware. `reserved` is present only while a restart is in progress. The
-`disk` value means no positive override, preserving the older protocol's
-meaning. After the media boot starts, the response also includes:
-
-```json
-{"attempt":{"media_id":"MEDIA_ID","state":"started"}}
-```
+`reserved` is present during either an accepted start or restart. `pending`
+reports the current setting, which remains selected until successful execution
+consumes it or a later selection replaces it. The legacy `disk` response also
+represents absence of an override. The generic disk request is an explicit
+one-time disk selection. There is no separate media-attempt state machine.
 
 Use the existing protocol to cancel pending intent or issue power operations:
 
@@ -105,47 +114,67 @@ versions, fields, and values fail explicitly. Errors use the existing
 
 ## Reservation, replacement, and recovery
 
-- Repeating the same pending media selection is idempotent. A conflicting
-  pending media or network selection is rejected; cancel it explicitly with
-  `set_boot_device: disk` before replacing it.
-- Restart acceptance atomically moves pending intent into its own reservation.
-  A later independent request remains pending for the following boot. Canceling
-  pending intent does not cancel the reserved selection.
-- Canceling an unstarted restart restores its selection if no newer pending
-  selection exists. A newer pending media or network selection takes precedence.
-- The daemon validates the exact ID, stored content digest, read-only access,
-  and BMC/target ownership again at launch and at the execution gate. Ejection
-  or replacement leaves stale intent visible and causes launch to fail. It does
-  not silently choose another attachment.
-- QEMU starts with CPUs paused and the selected volume at boot index 0. The
-  daemon removes that volume's runtime boot index before resuming. Existing
-  primary-disk priority, firmware settings, and other device priorities remain
-  intact. Later guest resets regenerate the normal boot order while the media
-  stays attached for configuration access.
-- Immediately before sending QMP `cont`, the daemon atomically removes the
-  selected pending/reserved intent and records an `uncertain` attempt tied to
-  the runtime generation. A successful start acknowledgement changes it to
-  `started`. Earlier failures retain the selection; a paused replacement that
-  never crossed this gate can be removed and retried during recovery.
-- A crash or failed acknowledgement at this boundary leaves the outcome
-  `uncertain`, since storage and guest execution cannot commit atomically.
-  Recovery preserves the locator and attempt for inspection and does not
-  resume or replay it automatically. Inspect the target console, then use BMC
-  `ForceOff` before explicitly selecting the same media again if another attempt
-  is required. The uncertainty record survives cleanup and daemon restart.
-- Successful consumption does not eject media. Re-arming the same media ID
-  after consumption is an explicit new installation attempt. Application-level
-  provisioning replay protection remains the BMC/installer's responsibility.
+A power-on or restart acceptance durably saves an immutable boot reservation
+before acknowledging the client and before starting runtime effects. The daemon
+continues that accepted work independently of the request connection and its
+deadlines. Setting a boot option alone does not start a VM.
 
-State schema 35 stores pending, reserved, and attempted media selections in a
-separate table. Migration leaves existing disk/network state unchanged; older
-clients/daemons must not open the upgraded store.
+A newer selection replaces the future setting without changing an accepted
+reservation. Each selection has an identity; completion of an older selection
+cannot consume a newer selection of the same device. An explicit stop, deletion,
+or superseding stop operation cancels the accepted boot. A caller timeout does
+not cancel it or recommend manual ForceOff/reselection.
+
+Recovery observes the exact runtime generation and process identity:
+
+- An executing runtime is adopted and its completion committed.
+- A paused runtime finishes launch setup and resumes; process existence alone
+  is not boot completion.
+- A proven absent runtime releases its owned networking and the accepted boot
+  retries with a new generation.
+- Unavailable observation retains the intent and retries with bounded backoff.
+  Identity mismatches and invalid configuration remain visible obstructions.
+
+The running runtime, consumption of the reserved one-time selection, removal
+of accepted intent, and completion of an active associated power request commit
+in one transaction. A failed final commit retries observation of the same
+runtime. Completion means guest CPUs are executing; cloud-init, Scout, and OS
+readiness are separate. A later normal guest shutdown stays stopped.
+
+Media is a source value in this lifecycle. The daemon validates the exact media
+ID, content digest, read-only access, and BMC/target ownership at launch and
+before resuming an interrupted paused launch. It does not interpret installer
+contents. Ejection cannot silently substitute another device. Successful boot
+does not eject media, and an explicit later selection can boot the same media
+again.
+
+For one-time media and network boot, QEMU snapshots the selected device's boot
+priority while CPUs are paused. Removing its runtime priority before execution
+makes subsequent guest resets use normal boot ordering. Persistent selections
+retain their priority and remain effective for later boots.
+
+## Storage migration
+
+Schema 49 replaces `machine_restarts`, `machine_media_boot`, and
+`machines.pending_boot_once_network` with `machine_boot_settings` and
+`machine_boot_intents`. Runtime generations remain in `machine_runtimes`.
+The migration preserves future settings separately from accepted reservations
+and drops the obsolete storage transactionally. The existing pre-migration
+backup remains the rollback artifact; older binaries cannot open schema 49.
+
+A matching legacy `launching`/`uncertain` media record recovers its exact source,
+even when the old request timeout already erased its restart record. A later
+pending selection remains independent. Ordinary stopped machines do not acquire
+boot intent. Legacy incomplete launches without a trustworthy reserved source,
+or without an exact generation, retain an explicit obstruction instead of
+silently guessing which device to execute. Inspect those records and explicitly
+stop/reselect/start when the intended source cannot be recovered from evidence.
 
 Background media cleanup respects the target's operation claim while an upload
 is active and rechecks its state before removal. This prevents an in-progress
 upload from being mistaken for an abandoned creation record.
 
-## Validation status
+## Historical validation
 
 Command, protocol, persistence, lifecycle, and recovery behavior have automated
 regression coverage. The implementation follows the existing network-once
@@ -173,7 +202,8 @@ boot-partition labels with the primary OS, so guest mounts of `/boot` and
 root recovery, not UEFI or auxiliary-filesystem behavior. The temporary test
 VMs were removed after collecting console evidence.
 
-Build, vet, feature tests, and recovery-instrumented tests passed.
+Those results describe the earlier media implementation; they do not establish
+acceptance of the schema-49 lifecycle redesign.
 
 Native ARM UEFI remains unvalidated and requires a suitable KVM environment.
 Repeat the checks above there with unique filesystem identifiers before

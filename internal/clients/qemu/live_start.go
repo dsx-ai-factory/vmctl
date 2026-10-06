@@ -134,14 +134,20 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 			request.Devices[i].Daemon = &copy
 		}
 	}
-	if err := writeDeviceConfigurations(directory, directoryPath, request.Devices); err != nil {
-		return Runtime{}, err
-	}
 	files := make([]*os.File, 0, len(request.NICs))
 	for _, nic := range request.NICs {
 		if nic.File != nil {
 			files = append(files, nic.File)
 		}
+	}
+	for i := range request.Devices {
+		if f := request.Devices[i].NetworkFile; f != nil {
+			request.Devices[i].NetworkFD = 3 + len(files)
+			files = append(files, f)
+		}
+	}
+	if err := writeDeviceConfigurations(directory, directoryPath, request.Devices); err != nil {
+		return Runtime{}, err
 	}
 	runner := c.Runner
 	if runner == nil {
@@ -286,6 +292,9 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 }
 
 func (c *Live) configureOneShotBoot(ctx context.Context, request StartRequest, runtime Runtime, hostArchitecture string) error {
+	if err := c.waitForNativeDevices(ctx, request, runtime); err != nil {
+		return err
+	}
 	if request.ObserveLifecycle {
 		if c.ObserveBeforeStart == nil {
 			return &ControlError{Operation: "observe machine lifecycle", Socket: runtime.QMPPath, Cause: errors.New("daemon lifecycle observer is unavailable")}
@@ -297,8 +306,13 @@ func (c *Live) configureOneShotBoot(ctx context.Context, request StartRequest, r
 	if request.BootOnceVolumeID != "" {
 		return c.configureOneShotMediaBoot(ctx, request, runtime)
 	}
-	if !needsOneShotNetworkBootDisarm(request, hostArchitecture) {
-		if request.ObserveLifecycle {
+	if request.BootPersistent || !needsOneShotNetworkBootDisarm(request, hostArchitecture) {
+		if request.BeforeGuestStart != nil {
+			if err := request.BeforeGuestStart(ctx); err != nil {
+				return err
+			}
+		}
+		if request.BeforeGuestStart != nil || request.ObserveLifecycle || hasDeferredNativeDevices(request) {
 			return c.monitor().Execute(ctx, runtime.QMPPath, "cont")
 		}
 		return nil
@@ -317,10 +331,52 @@ func (c *Live) configureOneShotBoot(ctx context.Context, request StartRequest, r
 	}); err != nil {
 		return &ControlError{Operation: "configure one-shot network boot", Socket: runtime.QMPPath, Cause: err}
 	}
+	if request.BeforeGuestStart != nil {
+		if err := request.BeforeGuestStart(ctx); err != nil {
+			return err
+		}
+	}
 	if err := action.Do(ctx, DescribeOperation(OperationResume), func() error {
 		return monitor.Execute(ctx, runtime.QMPPath, "cont")
 	}); err != nil {
 		return &ControlError{Operation: "resume after configuring one-shot network boot", Socket: runtime.QMPPath, Cause: err}
+	}
+	return nil
+}
+
+// Poll while guest CPUs are paused. Peer transport and device event callbacks
+// remain live, so PCI identity and capacity settle before stock firmware scans.
+func (c *Live) waitForNativeDevices(ctx context.Context, request StartRequest, runtime Runtime) error {
+	if !hasDeferredNativeDevices(request) {
+		return nil
+	}
+	monitor, ok := c.monitor().(NativeReadinessMonitor)
+	if !ok {
+		return &ControlError{Operation: "wait for native PCI devices", Socket: runtime.QMPPath, Cause: errors.New("QMP monitor does not support native device readiness")}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for i, d := range request.Devices {
+		if !d.Interface.DeferredReady {
+			continue
+		}
+		id := nativeDeviceID(i)
+		for {
+			ready, err := monitor.NativeReady(ctx, runtime.QMPPath, id)
+			if err != nil {
+				return &ControlError{Operation: "wait for native PCI device " + id, Socket: runtime.QMPPath, Cause: err}
+			}
+			if ready {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return &ControlError{Operation: "wait for native PCI device " + id, Socket: runtime.QMPPath, Cause: ctx.Err()}
+			case <-ticker.C:
+			}
+		}
 	}
 	return nil
 }
@@ -337,6 +393,9 @@ func (c *Live) configureOneShotMediaBoot(ctx context.Context, request StartReque
 			Cause: errors.New("media boot requires boot-index support and a durable execution gate")}
 	}
 	if err := action.Do(ctx, "configure QEMU one-shot media boot", func() error {
+		if request.BootPersistent {
+			return nil
+		}
 		return bootIndexMonitor.SetBootIndex(ctx, runtime.QMPPath, deviceID, -1)
 	}); err != nil {
 		return &ControlError{Operation: "configure one-shot media boot", Socket: runtime.QMPPath, Cause: err}
@@ -434,4 +493,17 @@ func probeKVM() (returnErr error) {
 
 func warnKVMFallback(err error) {
 	log.Printf("vm: warning: KVM is unavailable; using QEMU software emulation: %v", err)
+}
+
+// FinishStart repeats idempotent paused setup for an exact saved process. It
+// never creates a process, disk, or network attachment.
+func (c *Live) FinishStart(ctx context.Context, request StartRequest, runtime Runtime) error {
+	if err := c.validateSavedProcessIdentity(ctx, runtime); err != nil {
+		return err
+	}
+	host := c.HostArchitecture
+	if host == "" {
+		host = gort.GOARCH
+	}
+	return c.configureOneShotBoot(ctx, request, runtime, host)
 }

@@ -22,15 +22,15 @@ type VM interface {
 // StartPreparer resolves the durable runtime locator and network attachment
 // metadata before a VM process is launched. Lifecycle services persist this
 // incomplete runtime while the machine remains stopped so a replacement
-// worker can clean up a launch whose owner exits before acknowledging it.
+// worker can observe and finish a launch whose owner exits before acknowledging it.
 type StartPreparer interface {
 	PrepareStart(context.Context, domain.Machine, domain.NetworkAttachment, StartOptions) (*domain.Runtime, error)
 }
 
-// BootGatedStarter starts with CPUs paused, removes the selected device's
-// runtime boot priority, and invokes commit immediately before first execution.
-// A commit error must leave the CPUs paused. Resume acknowledgement may be
-// uncertain; callers retain a durable attempt record before granting execution.
+// BootGatedStarter starts with CPUs paused, configures boot priority for the
+// reserved lifetime, and checks the intent fence before first execution.
+// A fence error must leave the CPUs paused. Resume acknowledgement may be
+// uncertain; callers retain accepted boot intent until execution is observed.
 type BootGatedStarter interface {
 	StartWithBootGate(context.Context, domain.Machine, domain.NetworkAttachment, StartOptions, func(context.Context) error) (*domain.Runtime, error)
 }
@@ -94,4 +94,22 @@ type ConsoleOpener interface {
 // ConsoleConnector opens a live, bidirectional machine serial console.
 type ConsoleConnector interface {
 	ConnectConsole(context.Context, domain.Machine) (io.ReadWriteCloser, error)
+}
+
+// BootObservation distinguishes an existing process from executing guest CPUs.
+type BootObservation struct {
+	Identity domain.ProcessIdentity
+	State    string
+}
+
+const (
+	BootAbsent    = "absent"
+	BootPaused    = "paused"
+	BootExecuting = "executing"
+)
+
+// BootRecovery operates only on the saved generation. Lifecycle owns retries.
+type BootRecovery interface {
+	ObserveBoot(context.Context, domain.Machine) (BootObservation, error)
+	ResumeBoot(context.Context, domain.Machine, func(context.Context) error) error
 }

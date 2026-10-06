@@ -23,6 +23,7 @@ type DeviceConfig struct {
 	Image string `yaml:"image,omitempty"`
 }
 type VMDeviceConfig struct {
+	Network    string   `yaml:"network,omitempty"`
 	PCIAddress string   `yaml:"pci_address,omitempty"`
 	Lifecycle  []string `yaml:"lifecycle,omitempty"`
 	Source     string   `yaml:"source"`
@@ -30,7 +31,7 @@ type VMDeviceConfig struct {
 }
 
 func (c Config) validateDevices() error {
-	if len(c.Devices) != 0 && c.Version != FormatVersionV5 {
+	if len(c.Devices) != 0 && c.Version != FormatVersionV5 && c.Version != FormatVersionV6 {
 		return fmt.Errorf("devices require stack format 0.5")
 	}
 	for _, name := range SortedKeys(c.Devices) {
@@ -57,7 +58,7 @@ func (c Config) validateDevices() error {
 	owners := make(map[string]string)
 	for _, name := range SortedKeys(c.VMs) {
 		vm := c.VMs[name]
-		if len(vm.Devices) != 0 && c.Version != FormatVersionV5 {
+		if len(vm.Devices) != 0 && c.Version != FormatVersionV5 && c.Version != FormatVersionV6 {
 			return fmt.Errorf("VM %q devices require stack format 0.5", name)
 		}
 		var addresses []string
@@ -71,6 +72,11 @@ func (c Config) validateDevices() error {
 		}
 		for _, binding := range SortedKeys(vm.Devices) {
 			attachment := vm.Devices[binding]
+			if attachment.Network != "" {
+				if _, ok := c.Networks[attachment.Network]; !ok {
+					return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device uplink references an unknown network", Fields: []diagnostic.Field{{Label: "VM", Value: name}, {Label: "attachment", Value: binding}, {Label: "network", Value: attachment.Network}}}
+				}
+			}
 			seenGrants := make(map[string]bool)
 			for _, grant := range attachment.Lifecycle {
 				if (grant != "observe" && grant != "ensure_on") || seenGrants[grant] {
@@ -100,7 +106,7 @@ func (c Config) validateDevices() error {
 // Reject even empty declarations in old formats: merely recognizing the new
 // field would otherwise change their formerly strict schemas.
 func validateDeviceFieldVersions(document *yaml.Node, version string) error {
-	if version == FormatVersionV5 || document.Kind != yaml.DocumentNode || len(document.Content) == 0 {
+	if version == FormatVersionV5 || version == FormatVersionV6 || document.Kind != yaml.DocumentNode || len(document.Content) == 0 {
 		return nil
 	}
 	root := document.Content[0]

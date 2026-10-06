@@ -106,6 +106,7 @@ type NetworkAttachment struct {
 }
 
 type NICAttachment struct {
+	NativeDevice       string
 	AttachmentID       string
 	Slot               int
 	NetworkID          string

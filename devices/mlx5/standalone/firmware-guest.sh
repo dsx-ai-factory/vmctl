@@ -10,9 +10,9 @@ case ${1:?expected snapshot or capacity} in
         ;;
     capacity)
         expected=${2:?expected effective VF count}
-        [[ $expected =~ ^([0-9]|1[0-6])$ ]]
+        [[ $expected =~ ^([0-9]|[12][0-9]|3[0-2])$ ]]
         pf=$(/usr/local/libexec/mlx5-standalone find-client)
-        [[ $(cat "$pf/vendor") == 0x15b3 && $(cat "$pf/device") == 0xa2d6 ]]
+        [[ $(cat "$pf/vendor") == 0x15b3 && $(cat "$pf/device") == 0xa2dc ]]
         actual=0
         if [[ -e $pf/sriov_totalvfs ]]; then actual=$(cat "$pf/sriov_totalvfs"); fi
         [[ $actual == "$expected" ]]

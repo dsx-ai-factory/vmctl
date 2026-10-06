@@ -124,7 +124,27 @@ func Setup(s *native.Setup) error {
 	return s.Attach()
 }
 
+// SetupDirect exposes two DPU physical-port functions without a server function.
+// The primary DPU function owns the shared firmware authority. The separate
+// entrypoint preserves the legacy three-attachment package and its ABI.
+func SetupDirect(s *native.Setup) error {
+	if s.Port() == "dpu" {
+		if err := s.UseFilesystem(); err != nil {
+			return err
+		}
+	}
+	if s.Port() == "dpu" || s.Port() == "dpu-b" {
+		if err := s.UseNetwork(); err != nil {
+			return err
+		}
+	}
+	return setupClientMode(s, true, true)
+}
+
 func setupClient(s *native.Setup, withControl bool) error {
+	return setupClientMode(s, withControl, false)
+}
+func setupClientMode(s *native.Setup, withControl, direct bool) error {
 	if err := s.EnableDMA(); err != nil {
 		return err
 	}
@@ -140,8 +160,37 @@ func setupClient(s *native.Setup, withControl bool) error {
 	m.SetStatistics(counters)
 	var packetClient *packet.Client
 	var hostClients []*packet.Client
+	var authority *firmware.Authority
+	var authorityRouter *packet.Router
+	var uplink device.PacketNetwork
 	var timing *eventTiming
 	if err := profilingLifecycle(s, func() error {
+		if authority != nil {
+			filesystem, err := s.VMD().FS()
+			if err != nil {
+				return err
+			}
+			if err := authority.Start(filesystem, authorityRouter); err != nil {
+				return err
+			}
+		}
+		if direct && (s.Port() == "dpu" || s.Port() == "dpu-b") {
+			provider, ok := s.VMD().(device.NetworkProvider)
+			if !ok {
+				return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "device runtime does not support network uplinks"}
+			}
+			notifier, err := s.Host().Notifier()
+			if err != nil {
+				return err
+			}
+			uplink, err = provider.Network(notifier)
+			if err != nil {
+				return err
+			}
+			if uplink != nil {
+				m.SetPacketLink(uplink)
+			}
+		}
 		if timing != nil && os.Getenv("VM_MLX5_PEER_TIMING") == "1" {
 			return timing.startPeer(s.Peers())
 		}
@@ -157,11 +206,23 @@ func setupClient(s *native.Setup, withControl bool) error {
 			client.Close()
 		}
 		m.Close()
+		if authority != nil {
+			return authority.Close()
+		}
 		return nil
 	}, counters); err != nil {
 		return err
 	}
-	if err := declareClientHardware(s, m, 0xa2d6, &timing); err != nil {
+	if err := declareClientHardware(s, m, 0xa2dc, &timing, func() error {
+		if uplink != nil {
+			select {
+			case err := <-uplink.Errors():
+				return err
+			default:
+			}
+		}
+		return nil
+	}); err != nil {
 		return err
 	}
 	reset := m.Reset
@@ -173,7 +234,23 @@ func setupClient(s *native.Setup, withControl bool) error {
 			return err
 		}
 		router.SetNotifier(notifier)
-		configuration := firmware.NewClient(router.Configuration(), s.Port() == "host")
+		controlRouter := router
+		var controlPeers, managementPeers, configPeers device.Peers
+		if direct && s.Port() == "dpu" {
+			authority = &firmware.Authority{}
+			authority.SetNotifier(notifier)
+			authorityRouter, controlRouter, err = firmware.LocalAuthority(router, s.Peers(), notifier)
+			if err != nil {
+				return err
+			}
+		}
+		controlPeers, managementPeers, configPeers = controlRouter.Control(), controlRouter.Management(), controlRouter.Configuration()
+		if direct && s.Port() != "dpu" {
+			controlPeers = firmware.AuthorityPeers(controlPeers)
+			managementPeers = firmware.AuthorityPeers(managementPeers)
+			configPeers = firmware.AuthorityPeers(configPeers)
+		}
+		configuration := firmware.NewClient(configPeers, s.Port() == "host")
 		if s.Port() == "host" {
 			m.SetHostPrivilege(configuration.Trusted)
 		}
@@ -191,7 +268,11 @@ func setupClient(s *native.Setup, withControl bool) error {
 					m.SetVFLimit(c.Effective.Functions())
 					m.SetMAC(c.MAC(0))
 				} else {
-					m.SetMAC(c.MAC(255))
+					physicalMAC := byte(255)
+					if direct && s.Port() == "dpu-b" {
+						physicalMAC = 254
+					}
+					m.SetMAC(c.MAC(physicalMAC))
 					// A locally assigned GUID derives from the persisted device ID.
 					m.SetSwitchManager(0x0200000000000000 | uint64(c.DeviceID))
 				}
@@ -204,7 +285,7 @@ func setupClient(s *native.Setup, withControl bool) error {
 		}); err != nil {
 			return err
 		}
-		mailbox, err := control.NewMailbox(s.Port(), router.Control())
+		mailbox, err := control.NewMailbox(s.Port(), controlPeers)
 		if err != nil {
 			return err
 		}
@@ -223,7 +304,10 @@ func setupClient(s *native.Setup, withControl bool) error {
 				return err
 			}
 		}
-		gateway := management.NewGateway(router.Management())
+		gateway := management.NewGateway(managementPeers)
+		if s.Port() == "host" {
+			gateway.PrebootRead, gateway.PrebootWrite = m.ReadPreboot, m.WritePreboot
+		}
 		if tl := traceLogger(s); tl != nil {
 			gateway.Trace = func(b []byte) { tl.Printf("mlx5 management request=%x", b[:min(len(b), 320)]) }
 		}
@@ -232,7 +316,7 @@ func setupClient(s *native.Setup, withControl bool) error {
 		}
 		functions := packet.NewFunctions(router.Packets())
 		functions.SetStatistics(counters)
-		{
+		if !direct || s.Port() == "host" {
 			// Each DPU PF has its own authenticated packet peer identity.
 			role := "server"
 			if s.Port() == "host" {
@@ -256,11 +340,17 @@ func setupClient(s *native.Setup, withControl bool) error {
 			}
 		}
 		reset = func() {
+			if uplink != nil {
+				uplink.Reset()
+			}
 			m.Reset()
 			mailbox.Reset()
 			gateway.Reset()
 			functions.Reset()
 			router.Reset()
+			if controlRouter != router {
+				controlRouter.Reset()
+			}
 			configuration.Reset()
 			vpd = [control.VPDSize]byte{}
 		}
@@ -354,7 +444,7 @@ func traceLogger(s *native.Setup) *log.Logger {
 	return log.New(f, "", log.LstdFlags|log.Lmicroseconds)
 }
 
-func declareClientHardware(s *native.Setup, m *model.Model, deviceID uint16, timingOut **eventTiming) error {
+func declareClientHardware(s *native.Setup, m *model.Model, deviceID uint16, timingOut **eventTiming, checks ...func() error) error {
 	tl := traceLogger(s)
 	if tl != nil {
 
@@ -396,6 +486,11 @@ func declareClientHardware(s *native.Setup, m *model.Model, deviceID uint16, tim
 	notifier, err := s.OnEvent(func() error {
 		if timing != nil {
 			defer timing.begin()()
+		}
+		for _, check := range checks {
+			if err := check(); err != nil {
+				return err
+			}
 		}
 		if err := m.HandleEvents(); err != nil {
 			// The affected queue has entered its guest-visible error state.

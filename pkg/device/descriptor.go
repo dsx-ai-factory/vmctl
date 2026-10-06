@@ -53,7 +53,7 @@ func ValidatePort(p PCIInterface) error {
 	if !p.Chip {
 		return ValidatePCIInterface(p)
 	}
-	if p.PCI != (PCIIdentity{}) || len(p.BARs) != 0 || p.DMA || p.NoINTx || p.MSIXVectors != 0 || p.DeferredReady || p.SRIOV != nil || p.PCIVendorBytes != 0 || p.PCIVPDBytes != 0 {
+	if p.Network || p.PCI != (PCIIdentity{}) || len(p.BARs) != 0 || p.DMA || p.NoINTx || p.MSIXVectors != 0 || p.DeferredReady || p.SRIOV != nil || p.PCIVendorBytes != 0 || p.PCIVPDBytes != 0 || p.PCIROMBytes != 0 {
 		return invalid("chip power port cannot declare a PCI interface")
 	}
 	return nil
@@ -75,6 +75,9 @@ func ValidatePCIInterface(p PCIInterface) error {
 	}
 	if n := p.PCIVPDBytes; n != 0 && (n < 4 || n > 32768 || n%4 != 0) {
 		return invalid("device PCI VPD requires 4 bytes to 32 KiB in whole dwords")
+	}
+	if n := p.PCIROMBytes; n != 0 && (n < 512 || n > 16<<20 || n&(n-1) != 0) {
+		return invalid("device PCI option ROM size must be a power of two from 512 bytes to 16 MiB")
 	}
 	if v := p.SRIOV; v != nil && (v.TotalVFs == 0 || v.TotalVFs > 255 || v.DeviceID == 0 || !p.DMA || p.MSIXVectors == 0) {
 		return invalid("device SR-IOV requires 1 to 255 VFs, a VF device ID, DMA and MSI-X")

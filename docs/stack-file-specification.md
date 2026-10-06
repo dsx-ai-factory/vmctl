@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # Stack file specification
 
-Specification version: 0.5 (native devices are a prototype)
+Specification version: 0.6 (native devices are a prototype)
 
 Status: accepted description of the current implementation
 
@@ -21,8 +21,10 @@ schema. Each host applies its own stack and pairs an existing local network
 through the `vm network pair` workflow described in
 [lab-model.md](lab-model.md).
 
-Stack files using devices declare the top-level string `version: "0.5"`. Formats 0.1,
-0.2, 0.3, and 0.4 remain supported, and an omitted version remains legacy format 0.1
+Stack files using devices declare `version: "0.5"` or `version: "0.6"`.
+Format 0.6 adds an explicit empty NIC list for guests without ordinary network
+attachments. Formats 0.1 through 0.5 remain supported, and an omitted version
+remains legacy format 0.1
 throughout the 1.x release line. `vm stack config` emits the effective explicit
 quoted marker. Numeric, blank, malformed, and unsupported versions fail before
 state access, environment resolution, image builds, or runtime mutation.
@@ -49,7 +51,7 @@ resolves guest environment references.
 ## Complete shape
 
 This example shows the format 0.4 resource types and main nested forms.
-Format 0.5 additionally supports the native devices described below. It
+Formats 0.5 and 0.6 additionally support the native devices described below. It
 is illustrative; values remain subject to the rules in the following sections.
 
 ```yaml
@@ -128,12 +130,12 @@ vms:
 
 | Field | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
-| `version` | string | yes for 0.2, 0.3, 0.4, and 0.5; no for legacy 0.1 | `"0.1"` when omitted | Stack format version. Accepted explicit values are the quoted strings `"0.1"`, `"0.2"`, `"0.3"`, `"0.4"`, and `"0.5"`. |
+| `version` | string | yes for 0.2, 0.3, 0.4, 0.5, and 0.6; no for legacy 0.1 | `"0.1"` when omitted | Stack format version. Accepted explicit values are the quoted strings `"0.1"`, `"0.2"`, `"0.3"`, `"0.4"`, `"0.5"`, and `"0.6"`. |
 | `name` | string | no | directory name containing the stack file | Stable stack ownership name. It must not be blank. |
-| `images` | mapping of image tag to image | 0.1 only | empty | Legacy locally buildable image declarations. It is rejected in 0.2, 0.3, 0.4, and 0.5. |
+| `images` | mapping of image tag to image | 0.1 only | empty | Legacy locally buildable image declarations. It is rejected in 0.2, 0.3, 0.4, 0.5, and 0.6. |
 | `networks` | mapping of local name to network | no | empty | Owned networks or aliases for external networks. |
-| `volumes` | mapping of local name to volume | no; 0.4 and 0.5 only | empty | Persistent stack-owned raw block volumes. |
-| `devices` | mapping of local name to device | no; 0.5 only | empty | Native device declarations requiring exactly one of `image` or `build`. |
+| `volumes` | mapping of local name to volume | no; 0.4, 0.5, and 0.6 only | empty | Persistent stack-owned raw block volumes. |
+| `devices` | mapping of local name to device | no; 0.5 and 0.6 only | empty | Native device declarations requiring exactly one of `image` or `build`. |
 | `vms` | mapping of local name to VM | no | empty | Machines managed by the stack. |
 
 The source path is not a YAML field. Relative paths are resolved from the
@@ -141,7 +143,7 @@ directory containing the stack file, not from the caller's working directory.
 
 ## Images and builds
 
-In formats 0.2, 0.3, 0.4, and 0.5, `image` is either an existing catalog tag or a build mapping:
+In formats 0.2, 0.3, 0.4, 0.5, and 0.6, `image` is either an existing catalog tag or a build mapping:
 
 ```yaml
 vms:
@@ -179,7 +181,7 @@ prefix. Values must be YAML strings, including values that look numeric or
 boolean. Build arguments are not a secret transport; use them only for
 non-confidential artifact configuration.
 
-`vm stack up` in formats 0.2, 0.3, 0.4, and 0.5 never invokes Packer. It resolves every referenced
+`vm stack up` in formats 0.2, 0.3, 0.4, 0.5, and 0.6 never invokes Packer. It resolves every referenced
 image first and reports all missing tags and their VM consumers before runtime
 reconciliation or stack resource mutation. Run `vm stack build` first, or use
 the explicit `vm stack up --build` form to build every inline definition before
@@ -217,13 +219,13 @@ Each `networks` key is the local name used by VM NICs.
 | --- | --- | --- | --- | --- |
 | `name` | string | for external networks | local map key | Actual managed-network name. It permits a local alias for an external network. |
 | `mtu` | integer | no | `1500` for owned networks | Owned-network MTU, from 576 through 65535. |
-| `options` | mapping | no | all options disabled | Owned-network options, supported in formats 0.1–0.4. Rejected with `external: true`, including an empty mapping. Unknown options are rejected. |
+| `options` | mapping | no | all options disabled | Owned-network options, supported in formats 0.1–0.6. Rejected with `external: true`, including an empty mapping. Unknown options are rejected. |
 | `options.forward-lldp` | boolean | no | `false` | Forward LLDP frames destined to `01:80:c2:00:00:0e` on the network bridge and any managed host-link bridge. |
 | `external` | boolean | no | `false` | When true, use an existing managed network and never create or delete it. |
-| `link` | mapping | no; 0.3, 0.4, and 0.5 only | no link | Connect this owned network to one existing Ethernet interface in the current network namespace. Rejected with `external: true`. |
+| `link` | mapping | no; 0.3, 0.4, 0.5, and 0.6 only | no link | Connect this owned network to one existing Ethernet interface in the current network namespace. Rejected with `external: true`. |
 | `link.interface` | string | yes when `link` is present | none | Existing Linux interface name of 1–15 characters. |
 
-Formats 0.3, 0.4, and 0.5 validate every declared link target before creating any stack
+Formats 0.3, 0.4, 0.5, and 0.6 validate every declared link target before creating any stack
 resource. Targets must satisfy the [managed network-link contract](network-links.md):
 they are up, unnumbered Ethernet endpoints at the network MTU with no foreign
 master. Interface names cannot be repeated across the stack because that would
@@ -295,7 +297,7 @@ that raw file with host block tooling only while the volume is detached; `vm`
 does not perform or coordinate host mounts. `vm volume rm` refuses an attached
 volume.
 
-## Native devices (0.5 prototype)
+## Native devices (0.5 and 0.6 prototype)
 
 A top-level `devices.<name>` mapping requires exactly one string field:
 
@@ -321,11 +323,23 @@ Device names and local binding names contain 1–64
 ASCII letters, digits, `_`, `.`, or `-`, starting with a letter or digit.
 
 `vms.<machine>.devices.<binding>` contains required string fields `source` and
-`port`, and optional string `pci_address`. `source` must name a top-level
+`port`, and optional strings `pci_address` and `network`. `source` must name a top-level
 declaration; `port` must name one of that ABI 2 device manifest's two or three
 named interfaces. For native PCI devices, the selected port
 determines the attachment's PCI identity and BAR layout. A port may be bound once across
 the stack. The prototype accepts up to 13 native PCI attachments per x86_64 q35 or aarch64 virt VM.
+`network` names a network declared in the top-level `networks` mapping and
+connects that attachment's declared Ethernet uplink. The device package must
+declare network support for the selected port. Unknown networks and unsupported
+ports are rejected before VM creation. Omission or an empty string creates no
+direct uplink; existing device stacks keep their behavior. Each managed network
+may occur only once per VM, including ordinary NICs and device uplinks.
+The binding creates no additional guest PCI NIC and consumes no `max_nic_slots`
+slot. The native device owns its Ethernet identity and the guest owns network
+policy. Uplink additions/removals require a stopped VM; stack reconciliation
+recycles an active VM when applying them. Retargeting an existing binding follows
+the existing stack network reconciliation constraints.
+
 When every attachment omits `pci_address` (or sets it to an empty string),
 attachments retain their existing placement in binding-name order, each on its
 own PCI root port in slots `0x12` through `0x1e`. Direct NICs and egress reserve any overlapping slots;
@@ -392,20 +406,21 @@ Each `vms` key is the stack-local VM name.
 
 | Field | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
-| `image` | string or 0.2/0.3/0.4/0.5 build mapping | yes | none | Existing image catalog tag, or inline image build. |
+| `image` | string or 0.2/0.3/0.4/0.5/0.6 build mapping | yes | none | Existing image catalog tag, or inline image build. |
 | `arch` | string | no | `host` | Guest ISA selection. |
 | `accelerator` | string | no | `auto` | QEMU accelerator policy: `auto`, `kvm`, or `tcg`. |
 | `machine_type` | string | no | architecture-specific runtime default | QEMU machine selection and properties; changes preserve the VM and use the restart confirmation flow. |
 | `cpu_model` | string | no | image or runtime default | Final QEMU CPU model expression override, such as `max` or `max,+feature`. |
 | `smbios` | mapping | no | empty platform identity | SMBIOS system and baseboard identity override. |
 | `nic_model` | string | no | runtime platform default | QEMU NIC model and optional device properties. |
-| `firmware` | string path or mapping (0.5) | no | runtime platform default | QEMU boot firmware file or OCI package. |
+| `firmware` | string path or mapping (0.5 and 0.6) | no | runtime platform default | QEMU boot firmware file or OCI package. |
 | `cpus` | integer | no | image or runtime defaults | Restart-mutable positive virtual CPU override; zero means unset. |
 | `memory_mib` | integer | no | image or runtime defaults | Restart-mutable positive memory override in MiB; zero means unset. |
+| `hugetlb_backed` | boolean | no | `false` | Preallocate guest RAM from the host default-size HugeTLB pool; changes restart the VM while preserving its identity and disk. |
 | `max_nic_slots` | integer | no | `8` | Managed NIC capacity, from 1 through 16 and not less than the declared NIC count. |
-| `nics` | ordered list of NICs | no | one NIC on `default` | Guest network attachments in PCI/device order. |
-| `volumes` | ordered list of volume attachments | no; 0.4 and 0.5 only | empty | Additional persistent raw block devices declared at the top level. |
-| `devices` | mapping of local binding name to device attachment | no; 0.5 only | empty | Each attachment requires `source` (a top-level device) and `port` (a declared device port); optional `pci_address` selects a guest endpoint address and optional `lifecycle` lists independent `observe` / `ensure_on` grants. |
+| `nics` | ordered list of NICs | no | one NIC on `default` when omitted or null | Guest network attachments in PCI/device order. In 0.6, an explicit empty list disables ordinary managed NICs. |
+| `volumes` | ordered list of volume attachments | no; 0.4, 0.5, and 0.6 only | empty | Additional persistent raw block devices declared at the top level. |
+| `devices` | mapping of local binding name to device attachment | no; 0.5 and 0.6 only | empty | Each attachment requires `source` (a top-level device) and `port` (a declared device port); optional `pci_address` selects a guest endpoint address, optional `network` binds a declared managed network to a supported uplink, and optional `lifecycle` lists independent `observe` / `ensure_on` grants. |
 | `allow_egress` | boolean | no | `false` | Permit host-mediated VM egress. Required when `publish` is non-empty. |
 | `publish` | list of publications | no | empty | Host TCP ports forwarded to guest TCP ports. |
 | `env` | mapping of name to environment value | no | empty | First-boot guest environment values. |
@@ -421,7 +436,7 @@ paths become absolute during normalization. `cpu_model` is passed to QEMU as
 one `-cpu` expression and has higher precedence than both the inherited image
 default and vm's platform default.
 
-In format `0.5`, `vms.<name>.firmware` may instead be a mapping with exactly
+In formats `0.5` and `0.6`, `vms.<name>.firmware` may instead be a mapping with exactly
 one required string field, `image`, containing an OCI tag or digest reference.
 Packages are selected for the guest architecture and pinned by digest when the
 VM is created. Changing the reference requires VM recreation. See
@@ -463,6 +478,32 @@ SMBIOS arguments.
 
 NIC list order defines stable guest attachment order. A VM cannot attach the
 same network more than once.
+
+In format 0.6, `nics: []` requests zero ordinary managed NICs. Omission and
+`nics: null` retain the default attachment. Formats 0.1 through 0.5 retain
+their existing behavior: omission, null, and an empty list all select one NIC
+on `default`. Nonempty lists behave identically in every format.
+
+```yaml
+version: "0.6"
+vms:
+  isolated:
+    image: lab/blank-arm64
+    nics: []
+    allow_egress: false
+```
+
+Native device attachments are independent of `nics`; an emulated native PCI
+NIC can remain attached. `allow_egress: true` still adds its separate egress
+NIC, so leave it false when no ordinary NIC is wanted. For guests with zero
+ordinary NICs and no egress, the runtime disables QEMU's implicit networking.
+Normalized configuration preserves `nics: []` across save and reload.
+
+Changing an existing VM to an empty list follows the existing NIC-removal
+workflow, including restart confirmation for a running guest. Existing
+stacks do not migrate automatically: opt in by choosing format 0.6 and
+explicitly setting an empty list. Older clients reject version 0.6 before
+changing runtime state.
 
 | Field | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
@@ -565,7 +606,7 @@ YAML schema. `stack list` and `stack inspect <name>` expose that registration.
 owned resource set without reopening the manifest, so teardown still works
 after the file moves or is deleted.
 
-This ownership behavior is shared by formats 0.1, 0.2, 0.3, 0.4, and 0.5 because the meaning of a stack
+This ownership behavior is shared by formats 0.1, 0.2, 0.3, 0.4, 0.5, and 0.6 because the meaning of a stack
 file includes both its desired resources and the deliberate absence of
 implicit pruning.
 
@@ -579,6 +620,9 @@ Format 0.3 retains the 0.2 image grammar and adds the optional owned-network
 `link.interface` mapping. Format 0.4 retains that grammar and adds top-level
 named volumes plus ordered VM volume attachments. It does not reinterpret or
 automatically upgrade 0.1, 0.2, or 0.3 files.
+Format 0.6 retains format 0.5 and gives an explicit empty `nics` list its
+zero-NIC meaning; omitted and null lists retain the default. No earlier format
+is reinterpreted or automatically migrated.
 Normalized output always carries the effective marker so generated files are
 self-describing. Within each accepted format:
 

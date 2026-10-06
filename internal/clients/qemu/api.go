@@ -109,10 +109,12 @@ type StartRequest struct {
 	NICModel           string
 	Firmware           string
 	CPUs               int
+	HugetlbBacked      bool
 	MemoryMiB          int
 	MaxNICSlots        int
 	DiskPath           string
 	ConfigDrivePath    string
+	BootPersistent     bool
 	BootOnceNetwork    bool
 	BootOnceVolumeID   string
 	BeforeGuestStart   func(context.Context) error

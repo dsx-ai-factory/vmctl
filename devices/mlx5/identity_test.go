@@ -13,6 +13,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -28,6 +29,13 @@ func testNativeVPD(t *testing.T, library string, descriptor domain.DeviceDescrip
 	t.Helper()
 	directory := t.TempDir()
 	ports := []string{"host", "dpu", "server"}
+	if _, exists := descriptor.Ports["server"]; !exists {
+		ports = []string{"host", "dpu"}
+		if _, dual := descriptor.Ports["dpu-b"]; dual {
+			ports = []string{"host", "dpu-b", "dpu"}
+		}
+	}
+	authorityIndex := len(ports) - 1
 	identities := make([]transport.Config, len(ports))
 	configs := make([]devicecore.Configuration, len(ports))
 	for i, port := range ports {
@@ -35,21 +43,21 @@ func testNativeVPD(t *testing.T, library string, descriptor domain.DeviceDescrip
 		endpoint := descriptor.Ports[port]
 		configs[i] = devicecore.Configuration{Configuration: transport.Configuration{Port: port}, Interface: &endpoint}
 	}
-	for i := range 2 {
-		client, server := identities[i], identities[2]
+	for i := range authorityIndex {
+		client, server := identities[i], identities[authorityIndex]
 		client.PeerID, client.PeerCertificate = server.BindingID, server.Certificate
 		server.PeerID, server.PeerCertificate = client.BindingID, client.Certificate
 		address := "@mlx5-vpd-test-" + rand.Text()
 		client.Network, client.Address = "unix", address
 		server.Network, server.Address, server.Server = "unix", address, true
-		configs[i].Peers = []transport.PeerConfig{{Port: "server", Transport: client}}
-		configs[2].Peers = append(configs[2].Peers, transport.PeerConfig{Port: ports[i], Transport: server})
+		configs[i].Peers = []transport.PeerConfig{{Port: ports[authorityIndex], Transport: client}}
+		configs[authorityIndex].Peers = append(configs[authorityIndex].Peers, transport.PeerConfig{Port: ports[i], Transport: server})
 	}
-	configs[2].Filesystem = filepath.Join(directory, "state")
-	if err := os.Mkdir(configs[2].Filesystem, 0700); err != nil {
+	configs[authorityIndex].Filesystem = filepath.Join(directory, "state")
+	if err := os.Mkdir(configs[authorityIndex].Filesystem, 0700); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{library}
+	args := []string{library, strconv.FormatUint(uint64(descriptor.Ports["host"].PCIROMBytes), 10)}
 	for i, config := range configs {
 		data, err := json.Marshal(config)
 		if err != nil {

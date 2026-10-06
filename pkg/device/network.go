@@ -1,0 +1,24 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package device
+
+// NetworkProvider is an optional VMD capability. Network is acquired once from
+// OnAttach, after declaring UseNetwork. A nil result means no uplink was bound.
+// The runtime owns its lifetime; the device never receives a host descriptor.
+type NetworkProvider interface {
+	Network(Notifier) (PacketNetwork, error)
+}
+
+// PacketNetwork transfers complete Ethernet frames through bounded queues.
+// TryTransmit copies accepted frames; false applies backpressure. TryReceive
+// transfers ownership to the caller. Neither operation blocks on network I/O.
+// The notifier announces receive data, transmit capacity, and terminal errors.
+// Consume Errors in the frontend event handler and return the error there.
+type PacketNetwork interface {
+	TryTransmit([]byte) bool
+	TryReceive() ([]byte, bool)
+	Errors() <-chan error
+	// Reset discards queued frames; it does not recreate the uplink or clear errors.
+	Reset()
+}

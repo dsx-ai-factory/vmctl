@@ -297,7 +297,7 @@ func TestLoadStackFormatVersionCompatibility(t *testing.T) {
 				if !strings.Contains(err.Error(), `problem: field "version" must be a string`) {
 					t.Fatalf("Load() error = %v", err)
 				}
-			} else if !strings.Contains(err.Error(), "stack format version") || !strings.Contains(err.Error(), `supported versions are "0.1", "0.2", "0.3", "0.4", and "0.5"`) {
+			} else if !strings.Contains(err.Error(), "stack format version") || !strings.Contains(err.Error(), `supported versions are "0.1", "0.2", "0.3", "0.4", "0.5", and "0.6"`) {
 				t.Fatalf("Load() error = %v", err)
 			}
 		})
@@ -353,7 +353,7 @@ func TestLoadAcceleratorDefaultsToAutoAndRejectsInvalidValues(t *testing.T) {
 
 func TestMarshalRejectsUnsupportedStackFormatVersion(t *testing.T) {
 	_, err := Marshal(Config{Version: "2"})
-	if err == nil || err.Error() != `stack format version "2" is unsupported; supported versions are "0.1", "0.2", "0.3", "0.4", and "0.5"` {
+	if err == nil || err.Error() != `stack format version "2" is unsupported; supported versions are "0.1", "0.2", "0.3", "0.4", "0.5", and "0.6"` {
 		t.Fatalf("Marshal() error = %v", err)
 	}
 }
@@ -806,5 +806,38 @@ func TestLoadRejectsRemovedCrossNodeNetworkField(t *testing.T) {
 `))
 	if err == nil || !strings.Contains(err.Error(), `field "cross_node" is not supported`) {
 		t.Fatalf("Load error = %v, want removed cross_node field rejection", err)
+	}
+}
+
+func TestHugeTLBStackConfiguration(t *testing.T) {
+	for _, field := range []string{"", "    hugetlb_backed: false\n", "    hugetlb_backed: true\n"} {
+		config, err := decode("/tmp/vm.yaml", []byte("vms:\n  node:\n    image: base\n"+field))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := strings.Contains(field, "true")
+		if config.VMs["node"].HugetlbBacked != want {
+			t.Fatalf("field=%q: %+v", field, config.VMs["node"])
+		}
+		encoded, err := Marshal(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		roundtrip, err := decode("/tmp/vm.yaml", encoded)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if roundtrip.VMs["node"].HugetlbBacked != want {
+			t.Fatal("round trip changed HugeTLB setting")
+		}
+	}
+	for _, value := range []string{"1", "null", "yes", "\"true\"", "[]"} {
+		_, err := decode("/tmp/vm.yaml", []byte("vms:\n  node:\n    image: base\n    hugetlb_backed: "+value+"\n"))
+		if err == nil || err.Error() != "line 4: hugetlb_backed must be a boolean" {
+			t.Fatalf("value=%s error=%v", value, err)
+		}
+	}
+	if got := stackDiffEffectForMachineField(machinespec.FieldHugetlbBacked); got != stackDiffRestart {
+		t.Fatalf("effect=%s", got)
 	}
 }

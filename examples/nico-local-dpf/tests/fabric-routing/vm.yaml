@@ -3,6 +3,7 @@
 version: "0.1"
 name: FABRIC_TEST_NAME
 networks:
+  FABRIC_TEST_NAME-cp: {mtu: 1500}
   FABRIC_TEST_NAME-1: {mtu: 9216}
   FABRIC_TEST_NAME-1b: {mtu: 9216}
   FABRIC_TEST_NAME-2: {mtu: 9216}
@@ -18,6 +19,7 @@ vms:
       - {network: FABRIC_TEST_NAME-2, mac: "52:54:00:30:00:02"}
       - {network: FABRIC_TEST_NAME-1b, mac: "52:54:00:30:00:11"}
       - {network: FABRIC_TEST_NAME-2b, mac: "52:54:00:30:00:12"}
+      - {network: FABRIC_TEST_NAME-cp, mac: "52:54:00:30:00:fe"}
     allow_egress: true
     wait_ready: true
     ready_timeout: 5m

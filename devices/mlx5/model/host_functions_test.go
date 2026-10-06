@@ -127,7 +127,7 @@ func TestEmbeddedHostFunctionDiscovery(t *testing.T) {
 	if context[0] != 0 || !bytes.Equal(context[262:268], []byte{2, 1, 2, 3, 4, 6}) {
 		t.Fatalf("VF5 remote address: %x", context)
 	}
-	remote[11] = 17
+	remote[11] = MaxVFs + 1
 	if out := firmware(t, dpu, 0x754, remote, 272); out[0] != 3 {
 		t.Fatal("out-of-range remote vport accepted")
 	}

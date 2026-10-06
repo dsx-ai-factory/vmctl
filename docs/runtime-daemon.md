@@ -109,32 +109,32 @@ started VMs remain running; a canceled stack stops advancing to further VMs and
 uses bounded cleanup for incomplete work. A wrapper must terminate its `vm`
 child or close the command connection to trigger this cancellation.
 
-A disconnected foreground restart relinquishes the restart intent it owns.
-Daemon shutdown and acknowledged BMC restart requests retain their recovery
-semantics. A force request can supersede a graceful control wait for the same
-machine, then acquire the usual machine claim after bounded finalization; see
-[operation ordering](operations.md#machine-operations).
+Once a boot intent has been durably accepted, disconnecting its caller ends
+only the foreground wait. Starts and restarts continue through background
+reconciliation until execution completes or explicit stop, deletion, or a
+superseding operation cancels them. A force request can interrupt a graceful
+control wait, then acquire the usual machine claim after bounded finalization;
+see [operation ordering](operations.md#machine-operations).
 
 QEMU processes and network namespace anchors are detached direct processes;
 they do not run in per-resource systemd units. SQLite records each runtime's
 PID, procfs start time, and host boot ID. Runtime observation and teardown
 require that complete identity to match, preventing an old record from
 controlling a recycled PID. An unexpected QEMU or anchor exit is observed and
-reconciled, never automatically restarted. Restarting or uninstalling the
+reconciled. A completed boot is never automatically restarted; an unfinished
+accepted boot continues toward execution. Restarting or uninstalling the
 daemon does not stop a successfully launched runtime. Explicit VM or network
 teardown signals only the exact observed owned process.
 
-Before launching QEMU, a request goroutine saves the owner-controlled PID-file, QMP, log,
-and network-attachment locators as an incomplete runtime on the stopped
-machine. A successful launch atomically replaces that preparation with the
-complete process identity and running state. If the request ends between those
-steps, its kernel operation claim is released while the incomplete runtime
-remains durable. Reconciliation claims that machine, observes the exact process
-behind the saved PID file, records its complete identity, force-stops it,
-releases its networking, and clears the incomplete runtime. It never promotes
-or adopts an ordinary start whose owning request disappeared. Restart is the
-exception: a durable restart intent is written before shutdown, and a live
-replacement matching that intent is promoted instead of stopped.
+Before runtime effects, lifecycle saves accepted intent and an immutable boot
+source reservation. Before launching QEMU it also saves the runtime generation
+and owner-controlled PID-file, QMP, log, and network locators. Recovery observes
+that exact process: it commits an executing runtime, finishes setup and resumes
+a paused runtime, or retries a proven absent runtime. Lost acknowledgements and
+failed completion commits retain the generation. Observation errors retain
+intent and retry with bounded backoff. The completion transaction records the
+running runtime, consumes the matching one-time selection, removes intent, and
+completes an associated active power request. Guest readiness is separate.
 
 When the daemon starts, it reads its owner-only state-directory registry and
 reconciles the machines and network anchors in every registered SQLite store.
@@ -247,22 +247,19 @@ sequence used by `bmc-mock` for Redfish `Pxe` and `UefiHttp` boot overrides. A
 network-first definition durably arms one network boot for the bound target; a
 disk-first definition disarms it. The pending override is retained when launch
 fails and consumed only after a successful launch. When a restart is accepted,
-its current override moves into the durable restart record. A later definition
+its current override is snapshotted in the durable boot intent. A later definition
 changes the following boot without changing the accepted restart. It is
 independent of the image's declarative `boot-once-network` setting and is not
 stack desired state. General libvirt definitions, persistent network boot,
 virtual media, and arbitrary boot devices remain outside this protocol.
 
-Restart is a crash-recoverable multi-phase operation. SQLite stores its force
-policy, accelerator intent, and reserved one-time network-boot choice before
-QEMU shutdown. That record remains across
-the stopped interval and replacement launch, and is removed in the same
-transaction that commits the replacement runtime as running. Reconciliation
-continues a saved restart after the BMC acknowledgement. The daemon queues an
-exact-machine background pass immediately, and its runtime monitor supplies
-later reconciliation passes after process exits and during periodic sweeps.
-Daemon restart schedules the same durable intent during startup. Durable
-request IDs for arbitrary replay remain outside the protocol.
+Starts and restarts share durable boot recovery. Restarts first shut down the
+original runtime; their replacement follows the same launch path as a start.
+`machine_boot_settings` stores future selections, `machine_boot_intents` stores
+accepted reservations, and `machine_runtimes` stores attempt identity and phase.
+The runtime monitor queues accepted work even before a process exists, and daemon
+startup resumes it after a crash. Request deadlines do not delete boot intent.
+See [boot-source protocol and migration](bmc-media-boot-once.md).
 
 ## Recovery
 

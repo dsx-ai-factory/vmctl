@@ -61,6 +61,8 @@ type PCIIdentity struct {
 // have one level INTx interrupt unless NoINTx is set. MSI-X reserves BAR5 for
 // the frontend-owned table and pending-bit array. The model owns register behavior.
 type PCIInterface struct {
+	// Network declares one optional managed Ethernet uplink, without another PCI function.
+	Network bool `json:"network,omitempty"`
 	// Chip declares a VM-backed chip power endpoint with no PCI presentation.
 	Chip           bool        `json:"chip,omitempty"`
 	PCI            PCIIdentity `json:"pci,omitzero"`
@@ -73,7 +75,12 @@ type PCIInterface struct {
 	SRIOV          *SRIOV      `json:"sriov,omitempty"`
 	PCIVendorBytes uint32      `json:"pci_vendor_bytes,omitempty"`
 	PCIVPDBytes    uint32      `json:"pci_vpd_bytes,omitempty"`
+	PCIROMBytes    uint32      `json:"pci_rom_bytes,omitempty"`
 }
+
+// PCIROMModel exposes immutable PCI expansion ROM bytes. The frontend owns
+// the ROM BAR and its enable/address registers, independently of ordinary BARs.
+type PCIROMModel interface{ ReadPCIROM(uint64, uint32) uint64 }
 
 // Model runs on QEMU's main thread. Read and Write describe little-endian
 // accesses within the selected BAR. IRQ is a level, sampled on that same thread.

@@ -10,8 +10,13 @@ each has a tenant host, an ARM64 DPU, and two BMCs. [vm.yaml](vm.yaml) defines
 the default 10 VMs. Hosts and DPUs start with empty disks and use native discovery,
 provisioning, and tenant allocation.
 
-Set `NICO_LOCAL_HOST_COUNT` to choose 2–8 systems before a fresh deployment.
-The upper limit is the single ToR's 16 managed NIC slots; each DPU needs two.
+DPU OS images and installation target disks are 32 GiB, providing space for
+container images and logs. Rebuild both images for fresh deployments to use
+this capacity; existing DPU disks are not resized by this recipe change.
+
+Set `NICO_LOCAL_HOST_COUNT` to choose 2–7 systems before a fresh deployment.
+The ToR allows 16 managed NIC slots: each DPU needs two and the mandatory
+control-plane uplink needs one. The egress NIC uses a separate slot.
 Each adds a host, DPU, two BMCs, a host link, and two ToR uplinks. The scripts
 render `output/stack.yaml` from `vm.yaml` and retain its count for later commands;
 Python 3 with PyYAML is required. This is not live scaling: change the count
@@ -178,6 +183,61 @@ Admin uses `192.168.49.0/24`; OOB uses `192.168.50.0/24`.
 Each host's /31 peers with its DPU. Two independent uplinks per DPU peer with the
 [stock-FRR ToR](../../library/network/tor/README.md) using unnumbered BGP/EVPN.
 NICo assigns tenant networks and VTEPs; the ToR does not terminate tenant VNIs.
+The ToR also always connects to `nico-local-dpf-fabric`, the control plane's
+`nico-vm-fabric` segment. This separate 1500-byte service-facing uplink has MAC
+`52:54:00:30:00:fe`; boot discovers it by MAC and names it `cp-uplink`. Missing
+this link fails fabric readiness. DPU links retain their order and 9216-byte MTU.
+The intended service path is tenant host → DPU tenant VRF → VXLAN over the
+fabric → ToR → control-plane fabric interface → DNS/PXE services.
+`prepare.sh` and `configure-tenant.sh` run `configure-service-uplink.py` to persist
+transit addresses and the CP return route in systemd-networkd drop-ins. The
+transit defaults to `10.125.0.0/30` (ToR `.1`, CP `.2`), overridable through
+`NICO_LOCAL_PROVISIONING_TRANSIT_CIDR`; it must not overlap the site or lab
+networks. The return route uses the same `NICO_LOCAL_TENANT_IP_PREFIX` and
+`NICO_LOCAL_VPC_PREFIX_LENGTH` as tenant allocation (default `10.123.0.0/29`).
+Keep these settings consistent across preparation and allocation. Changing an
+installed routing drop-in fails with a migration hint, preserving retained routes.
+The drop-ins survive reboot and regeneration of the CP base network file.
+
+After transit setup, `prepare.sh` and `configure-tenant.sh` configure and verify
+MetalLB BGP peering: the control-plane speaker uses ASN 64512 and the ToR uses
+ASN 65000. `configure-service-bgp.py` reads the two live MetalLB pools and selects
+the single control-plane node. The fabric image installs the FRR configuration
+helper; rebuilding the generic ToR parent is unnecessary. The resulting managed
+block persists in `/etc/frr/frr.conf`, survives fabric boot configuration, and
+applies the additional FRR configuration without restarting DPU sessions.
+Changing its peer or pool filter requires a planned migration; rerunning identical configuration is safe.
+
+MetalLB retains L2 advertisements and additionally advertises individual service
+`/32` routes over the transit. The ToR accepts only host routes within
+`vip-pool-internal` and `vip-pool-external`, and exports no routes to MetalLB.
+The ToR does not join Kubernetes. These are service VIP routes, not pod CIDRs.
+Check the session and installed routes with:
+
+```sh
+python3 examples/nico-local-dpf/verify-service-bgp.py
+```
+
+For an isolated MicroK8s/MetalLB and actual fabric-image acceptance run:
+
+```sh
+vm image build -t nico-local-dpf/fabric:latest examples/nico-local-dpf/fabric
+python3 examples/nico-local-dpf/tests/service-bgp/run.py
+```
+
+This requires the native `library/nico-deps` image and downloads the MetalLB
+addon and a small HTTP workload. It removes its test stack on success or failure.
+Local configuration regressions run with `bash examples/nico-local-dpf/tests/cp-uplink/test.sh`.
+
+Tenant EVPN return-route import still needs tenant-aware routing configuration.
+The image does not bake in a single-tenant VNI, route targets, or prefixes.
+Tenant DNS/PXE access and LL registration are not established by link readiness.
+
+Rebuild the fabric image before deploying this topology. Existing VMs are not
+modified by editing or rendering these files. Retained eight-host stacks remain
+readable by the workflow helpers, but cannot be rendered as fresh deployments
+with this topology; migration requires a separately planned topology change.
+
 Its fabric-port network configuration precedes the generic runtime DHCP rule,
 and the ToR parent preserves FRR's routes and next hops when networkd restarts.
 

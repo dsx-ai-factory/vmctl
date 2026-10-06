@@ -96,16 +96,28 @@ build {
     source      = "05-nico-fabric.network"
     destination = "/tmp/05-nico-fabric.network"
   }
+  provisioner "file" {
+    source      = "05-nico-cp-uplink.network"
+    destination = "/tmp/05-nico-cp-uplink.network"
+  }
+  provisioner "file" {
+    source      = "service-bgp.py"
+    destination = "/tmp/nico-service-bgp.py"
+  }
+  # The builder has only its SSH NIC. Validate FRR here; required topology
+  # discovery runs at deployed boot before the readiness marker is created.
   provisioner "shell" {
     inline = [
       "sudo cloud-init status --wait",
       "sudo dpkg-query -W frr",
+      "sudo install -m 0755 /tmp/nico-service-bgp.py /usr/local/libexec/nico-local-service-bgp",
       "sudo install -m 0755 /tmp/nico-fabric-first-boot /usr/local/libexec/nico-local-fabric",
       "sudo install -m 0644 /tmp/nico-fabric-peers.awk /usr/local/libexec/nico-local-fabric-peers.awk",
       "sudo install -m 0644 /tmp/nico-local-fabric.service /etc/systemd/system/nico-local-fabric.service",
       "sudo install -o frr -g frr -m 0640 /tmp/nico-fabric-frr.conf /etc/frr/frr.conf",
       "sudo vtysh -C -f /etc/frr/frr.conf",
       "sudo install -m 0644 /tmp/05-nico-fabric.network /etc/systemd/network/05-nico-fabric.network",
+      "sudo install -m 0644 /tmp/05-nico-cp-uplink.network /etc/systemd/network/05-nico-cp-uplink.network",
       "sudo systemctl enable frr.service nico-local-fabric.service",
       "sudo cloud-init clean --logs",
       "sudo rm -f /var/lib/dbus/machine-id",

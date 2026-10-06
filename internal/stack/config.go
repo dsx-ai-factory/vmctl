@@ -28,6 +28,7 @@ const (
 	FormatVersionV3 = "0.3"
 	FormatVersionV4 = "0.4"
 	FormatVersionV5 = "0.5"
+	FormatVersionV6 = "0.6"
 )
 
 type ImageConfig struct {
@@ -112,6 +113,7 @@ type VMConfig struct {
 	FirmwareImage *FirmwareImageConfig      `yaml:"-" stackdiff:"recreate"`
 	Firmware      string                    `yaml:"-" stackdiff:"recreate"`
 	CPUs          int                       `yaml:"cpus,omitempty" stackdiff:"restart"`
+	HugetlbBacked bool                      `yaml:"hugetlb_backed,omitempty" stackdiff:"restart"`
 	MemoryMiB     int                       `yaml:"memory_mib,omitempty" stackdiff:"restart"`
 	MaxNICSlots   *int                      `yaml:"max_nic_slots,omitempty" stackdiff:"recreate"`
 	NICs          []NICConfig               `yaml:"nics,omitempty" stackdiff:"reconcile"`

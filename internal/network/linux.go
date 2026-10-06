@@ -99,7 +99,7 @@ func (m *AttachmentService) prepareNIC(ctx context.Context, machine domain.Machi
 		return domain.NICAttachment{}, networkPreparationError(machine, "create or recover isolated network namespace", network.Name, "", err)
 	}
 	prepared := domain.NICAttachment{
-		AttachmentID: nic.AttachmentID, Slot: nic.Slot, NetworkID: network.ID,
+		NativeDevice: nic.NativeDevice, AttachmentID: nic.AttachmentID, Slot: nic.Slot, NetworkID: network.ID,
 		NamespacePID: anchor, NamespaceHolderPID: holder,
 	}
 	if err := m.ensureBridge(ctx, anchor, network); err != nil {

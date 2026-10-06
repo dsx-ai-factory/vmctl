@@ -109,7 +109,7 @@ def tcp(source, target):
 def main():
     pf = [p for p in pathlib.Path("/sys/bus/pci/devices").iterdir()
           if (p / "vendor").read_text().strip() == "0x15b3"
-          and (p / "device").read_text().strip() == "0xa2d6"]
+          and (p / "device").read_text().strip() == "0xa2dc"]
     if len(pf) != 1:
         raise RuntimeError(f"expected one DPU client PF, got {pf}")
     device = f"pci/{pf[0].name}"

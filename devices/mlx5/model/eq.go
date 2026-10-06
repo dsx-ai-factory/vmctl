@@ -25,6 +25,7 @@ type eventQueue struct {
 }
 
 func (m *Model) resetResources() {
+	m.preboot = prebootState{}
 	m.givenPages = nil
 	m.counters = ethernetCounters{}
 	m.vportCounterBase = ethernetCounters{}
@@ -48,6 +49,7 @@ func (m *Model) resetResources() {
 	m.mkeys = make(map[uint32][]byte)
 	m.cqs = make(map[uint32]*completionQueue)
 	m.objects = make(map[resourceKey]*nicObject)
+	m.nextNICIDs = make(map[uint16]uint32)
 	m.pending = 0
 	m.pendingHigh = [3]uint64{}
 	m.pendingSFs = 0

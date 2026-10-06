@@ -12,7 +12,7 @@ def main():
     assert re.fullmatch(r"VM[0-9A-F]{24}", expected), expected
     functions = [path for path in Path("/sys/bus/pci/devices").iterdir()
                  if (path / "vendor").read_text().strip() == "0x15b3"
-                 and (path / "device").read_text().strip() == "0xa2d6"]
+                 and (path / "device").read_text().strip() == "0xa2dc"]
     assert len(functions) == 1, functions
     path = functions[0]
     data = (path / "vpd").read_bytes()

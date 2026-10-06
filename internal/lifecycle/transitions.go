@@ -15,6 +15,7 @@ import (
 )
 
 type MachineStore interface {
+	CompleteBoot(context.Context, string, string, func(*domain.Machine) error) (domain.Machine, error)
 	Resolve(context.Context, string) (domain.Machine, error)
 	VerifyMachineImage(context.Context, domain.Machine) error
 	Update(context.Context, string, func(*domain.Machine) error) (domain.Machine, error)

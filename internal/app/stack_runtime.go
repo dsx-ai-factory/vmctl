@@ -205,8 +205,8 @@ func (r *stackRuntime) UpdateMachineResources(ctx context.Context, target, stack
 	opCtx, cancel := context.WithTimeout(ctx, r.config.VMDConfig.ActionTimeout)
 	defer cancel()
 	return r.config.UpdateMachineResources(opCtx, target, stack,
-		lifecycle.StackMachineResources{MachineType: expected.MachineType, CPUs: expected.CPUs, MemoryMiB: expected.MemoryMiB},
-		lifecycle.StackMachineResources{MachineType: desired.MachineType, CPUs: desired.CPUs, MemoryMiB: desired.MemoryMiB},
+		lifecycle.StackMachineResources{MachineType: expected.MachineType, CPUs: expected.CPUs, MemoryMiB: expected.MemoryMiB, HugetlbBacked: expected.HugetlbBacked},
+		lifecycle.StackMachineResources{MachineType: desired.MachineType, CPUs: desired.CPUs, MemoryMiB: desired.MemoryMiB, HugetlbBacked: desired.HugetlbBacked},
 	)
 }
 

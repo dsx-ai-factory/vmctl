@@ -6,7 +6,7 @@
 set -euo pipefail
 client=''
 for path in /sys/bus/pci/devices/*; do
-    if [[ $(cat "$path/vendor") == 0x15b3 && $(cat "$path/device") == 0xa2d6 ]]; then
+    if [[ $(cat "$path/vendor") == 0x15b3 && $(cat "$path/device") == 0xa2dc ]]; then
         [[ -z $client ]] || { echo 'Multiple client PFs.' >&2; exit 1; }
         client=${path##*/}
     fi
@@ -56,10 +56,11 @@ PY
     privilege|restrict) run mlxprivhost -d "$client" "$1" ;;
     nv)
         expected=${2:?expected VF count}
-        [[ $expected =~ ^([0-9]|1[0-6])$ ]]
+        [[ $expected =~ ^([0-9]|[12][0-9]|3[0-2])$ ]]
         run mlxconfig -d "$client" query NUM_OF_VFS
         grep -Eq "^[[:space:]]*NUM_OF_VFS[[:space:]]+$expected[[:space:]]*$" "$output.out"
         ;;
+    reset-nv) run mlxconfig -d "$client" --yes reset ;;
     set-nv) run mlxconfig -d "$client" --yes set "NUM_OF_VFS=${2:?expected VF count}" ;;
     set-sriov) run mlxconfig -d "$client" --yes set "SRIOV_EN=${2:?expected enable bit}" "NUM_OF_VFS=${3:?expected VF count}" ;;
     deny-nv) denied mlxconfig -d "$client" --yes set NUM_OF_VFS=2 ;;

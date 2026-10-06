@@ -12,8 +12,15 @@ else
 fi
 NICO_LOCAL_HOST_COUNT=${NICO_LOCAL_HOST_COUNT:-$configured_count}
 case "$NICO_LOCAL_HOST_COUNT" in
-  [2-8]) ;;
-  *) echo 'NICO_LOCAL_HOST_COUNT must be an integer from 2 through 8' >&2; return 2 ;;
+  [2-7]) ;;
+  8)
+    # Preserve management of old stacks; fresh topologies need a CP NIC slot.
+    [ -f "$example_dir/output/stack.yaml" ] || {
+      echo 'NICO_LOCAL_HOST_COUNT must be an integer from 2 through 7 for a fresh deployment' >&2
+      return 2
+    }
+    ;;
+  *) echo 'NICO_LOCAL_HOST_COUNT must be an integer from 2 through 7 for a fresh deployment' >&2; return 2 ;;
 esac
 if [ -f "$example_dir/output/stack.yaml" ] && [ "$NICO_LOCAL_HOST_COUNT" != "$configured_count" ]; then
   echo "host count differs from the rendered stack ($configured_count); tear down that stack before changing NICO_LOCAL_HOST_COUNT" >&2

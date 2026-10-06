@@ -28,6 +28,7 @@ const (
 	FieldSMBIOSSerial       Field = "smbios-serial"
 	FieldCPUs               Field = "cpus"
 	FieldMemory             Field = "memory"
+	FieldHugetlbBacked      Field = "hugetlb-backed"
 	FieldMaxNICSlots        Field = "max-nic-slots"
 	FieldNICModel           Field = "nic-model"
 	FieldFirmware           Field = "firmware"
@@ -51,6 +52,7 @@ type Overrides struct {
 	NICModel           string
 	Firmware           string
 	CPUs               int
+	HugetlbBacked      bool
 	MemoryMiB          int
 	MaxNICSlots        int
 	MaxNICSlotsSet     bool
@@ -103,6 +105,7 @@ type ResolvedMachineSpec struct {
 	SMBIOSProduct      string
 	SMBIOSSerial       string
 	CPUs               int
+	HugetlbBacked      bool
 	MemoryMiB          int
 	MaxNICSlots        int
 	NICModel           string

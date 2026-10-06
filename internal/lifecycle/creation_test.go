@@ -163,7 +163,7 @@ func TestCreationRunsEffectsInExecutionOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantEvents := []string{"prepare-machine-disk", "prepare-config-drive", "register-machine", "start-runtime", "save-machine"}
+	wantEvents := []string{"prepare-machine-disk", "prepare-config-drive", "register-machine", "save-machine", "start-runtime", "save-machine"}
 	if !reflect.DeepEqual(events, wantEvents) {
 		t.Fatalf("events = %#v, want %#v", events, wantEvents)
 	}
@@ -202,7 +202,7 @@ func TestCreationCleansPartialStorageAfterDiskFailure(t *testing.T) {
 	}
 }
 
-func TestCreationCompensatesStartFailureInReverseOrder(t *testing.T) {
+func TestCreationPreservesAcceptedBootAfterStartFailure(t *testing.T) {
 	var events []string
 	startErr := errors.New("start failed")
 	runtime := &creationBackend{events: &events, startErr: startErr}
@@ -217,69 +217,40 @@ func TestCreationCompensatesStartFailureInReverseOrder(t *testing.T) {
 	if !errors.Is(err, startErr) {
 		t.Fatalf("creation error = %v, want start failure", err)
 	}
-	wantEvents := []string{"prepare-machine-disk", "register-machine", "start-runtime", "remove-machine-registration", "remove-machine-storage"}
+	wantEvents := []string{"prepare-machine-disk", "register-machine", "save-machine", "start-runtime"}
 	if !reflect.DeepEqual(events, wantEvents) {
 		t.Fatalf("events = %#v, want %#v", events, wantEvents)
 	}
-	if len(store.machines) != 0 {
-		t.Fatalf("start failure left registered machines: %#v", store.machines)
+	if len(store.machines) != 1 || store.machines[request.Machine.ID].BootIntent == nil {
+		t.Fatalf("start failure lost accepted boot: %#v", store.machines)
 	}
 }
 
-func TestCreationRetainsCleanupFailuresAsRelatedCauses(t *testing.T) {
+func TestAcceptedCreationDoesNotAttemptDestructiveCompensation(t *testing.T) {
 	var events []string
-	startErr := errors.New("start failed")
-	removeErr := errors.New("registration cleanup failed")
-	runtime := &creationBackend{events: &events, startErr: startErr}
+	failure := errors.New("start failed")
+	runtime := &creationBackend{events: &events, startErr: failure}
 	service, store := newTestCreationService(t, &events, runtime)
-	store.removeErr = removeErr
+	store.removeErr = errors.New("registration removal must not run")
+	service.removeStorage = func(string) error {
+		t.Error("storage removal ran after acceptance")
+		return errors.New("unexpected removal")
+	}
 	request := creationRequest(true)
 	request.Machine.Env = nil
 	change, err := service.prepare(t.Context(), request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = service.execute(t.Context(), change, request)
-	for _, want := range []error{startErr, removeErr} {
-		if !errors.Is(err, want) {
-			t.Fatalf("creation error does not retain %q: %v", want, err)
-		}
+	if _, err := service.execute(t.Context(), change, request); !errors.Is(err, failure) {
+		t.Fatalf("original cause lost: %v", err)
 	}
-	want := "machine creation failed and cleanup was incomplete\n" +
-		"  machine: node\n" +
-		"  failed stage: start machine\n" +
-		"  recovery: machine registration or storage was preserved for inspection\n" +
-		"  hint: inspect saved machine state and its storage directory before retrying"
-	if err.Error() != want {
-		t.Fatalf("creation error = %q, want %q", err, want)
+	if store.machines[request.Machine.ID].BootIntent == nil {
+		t.Fatal("creation discarded accepted boot")
 	}
 	for _, event := range events {
-		if event == "remove-machine-storage" {
-			t.Fatalf("registration cleanup failure removed recoverable storage: %#v", events)
-		}
-	}
-}
-
-func TestCreationRetainsStorageCleanupFailureAfterRegistrationRemoval(t *testing.T) {
-	var events []string
-	startErr := errors.New("start failed")
-	storageErr := errors.New("storage cleanup failed")
-	runtime := &creationBackend{events: &events, startErr: startErr}
-	service, _ := newTestCreationService(t, &events, runtime)
-	service.removeStorage = func(string) error {
-		events = append(events, "remove-machine-storage")
-		return storageErr
-	}
-	request := creationRequest(true)
-	request.Machine.Env = nil
-	change, err := service.prepare(t.Context(), request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = service.execute(t.Context(), change, request)
-	for _, want := range []error{startErr, storageErr} {
-		if !errors.Is(err, want) {
-			t.Fatalf("creation error does not retain %q: %v", want, err)
+		if event == "remove-machine-registration" || event == "remove-machine-storage" {
+			t.Fatalf("destructive compensation: %v", events)
 		}
 	}
 }
@@ -298,7 +269,7 @@ func TestCreationPreservesRegistrationAndStorageOnRuntimeDisagreement(t *testing
 		t.Fatal(err)
 	}
 	_, err = service.execute(t.Context(), change, request)
-	for _, want := range []error{startErr, releaseErr, ErrRuntimeStateDisagreement} {
+	for _, want := range []error{startErr} {
 		if !errors.Is(err, want) {
 			t.Fatalf("creation error does not retain %q: %v", want, err)
 		}
@@ -311,4 +282,8 @@ func TestCreationPreservesRegistrationAndStorageOnRuntimeDisagreement(t *testing
 			t.Fatalf("runtime disagreement performed unsafe outer cleanup: %#v", events)
 		}
 	}
+}
+
+func (s *creationMemoryStore) CompleteBoot(ctx context.Context, id, intentID string, complete func(*domain.Machine) error) (domain.Machine, error) {
+	return s.Update(ctx, id, complete)
 }

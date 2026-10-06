@@ -102,8 +102,8 @@ func newWaitingControlService(t *testing.T) (*state.Store, *waitingControlBacken
 	})
 	machine := domain.Machine{
 		ID: "machine-id", Name: "node", State: domain.MachineRunning,
-		PendingBootOnceNetwork: true,
-		Runtime:                &domain.Runtime{Generation: "original", Phase: domain.RuntimeRunning, QMPPath: "/original/qmp", PID: 4141, ProcessStartTime: 72, HostBootID: "host-boot"},
+		BootSetting: testNetworkSetting(true),
+		Runtime:     &domain.Runtime{Generation: "original", Phase: domain.RuntimeRunning, QMPPath: "/original/qmp", PID: 4141, ProcessStartTime: 72, HostBootID: "host-boot"},
 	}
 	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
@@ -133,7 +133,7 @@ func waitControlEntered(t *testing.T, entered <-chan struct{}) {
 	}
 }
 
-func TestDisconnectedRestartDoesNotResumeDuringReconciliation(t *testing.T) {
+func TestDisconnectedRestartRetainsAcceptedIntent(t *testing.T) {
 	store, runtime, service := newWaitingControlService(t)
 	ctx, cancel := context.WithCancelCause(t.Context())
 	t.Cleanup(func() { cancel(context.Canceled) })
@@ -151,19 +151,23 @@ func TestDisconnectedRestartDoesNotResumeDuringReconciliation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if machine.Restart != nil || !machine.PendingBootOnceNetwork || machine.Runtime.Phase != domain.RuntimeRunning {
-		t.Fatalf("canceled restart = %#v, want original runtime and reserved boot restored without restart intent", machine)
+	if machine.BootIntent == nil || !testPendingNetwork(machine) || machine.Runtime.Phase != domain.RuntimeCleaning {
+		t.Fatalf("disconnect lost accepted restart: %#v", machine)
 	}
-	runner := newMachineRecovery(store, nil, runtime)
-	runner.Restart = func(ctx context.Context, target string) error {
-		_, err := service.ReconcileRestart(ctx, target)
-		return err
-	}
-	if err := runner.Reconcile(t.Context()); err != nil {
+	// Once the original guest exits, background recovery must still launch the reservation.
+	runtime.alive.Store(false)
+	if _, err := store.Update(t.Context(), machine.ID, func(m *domain.Machine) error { m.State = domain.MachineStopped; m.Runtime = nil; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if runtime.starts.Load() != 0 || runtime.kills.Load() != 0 {
-		t.Fatalf("reconciliation restarted or killed canceled original: starts=%d kills=%d", runtime.starts.Load(), runtime.kills.Load())
+	if err := service.Recover(t.Context(), machine.ID); err != nil {
+		t.Fatal(err)
+	}
+	completed, err := store.Resolve(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if completed.BootIntent != nil || completed.State != domain.MachineRunning || runtime.starts.Load() != 1 {
+		t.Fatalf("accepted restart not completed: %#v", completed)
 	}
 }
 
@@ -210,14 +214,14 @@ func TestForceControlPreemptsGracefulRestartAndPreservesRequestedOutcome(t *test
 			if forceRestart {
 				wantState, wantStarts = domain.MachineRunning, 1
 			}
-			if machine.State != wantState || machine.Restart != nil || runtime.starts.Load() != wantStarts || runtime.kills.Load() != 1 {
+			if machine.State != wantState || machine.BootIntent != nil || runtime.starts.Load() != wantStarts || runtime.kills.Load() != 1 {
 				t.Fatalf("force result = %#v; starts=%d kills=%d", machine, runtime.starts.Load(), runtime.kills.Load())
 			}
 		})
 	}
 }
 
-func TestDisconnectedForceWaiterRelinquishesPreemptedControl(t *testing.T) {
+func TestDisconnectedForceWaiterRetainsPreviouslyAcceptedControl(t *testing.T) {
 	for _, test := range []struct {
 		name                                  string
 		forceRestart, gracefulRestart, frozen bool
@@ -271,12 +275,6 @@ func TestDisconnectedForceWaiterRelinquishesPreemptedControl(t *testing.T) {
 			}()
 			waitControlEntered(t, runtime.stopCanceled)
 			cancel(invocation.ErrClientDisconnected)
-			waitControlEntered(t, claims.cleanupEntered)
-			select {
-			case err := <-forced:
-				t.Fatalf("force cleanup bypassed held claim: %v", err)
-			default:
-			}
 			release()
 			if err := waitControlResult(t, graceful); !errors.Is(err, context.Canceled) {
 				t.Fatalf("graceful error = %v", err)
@@ -288,20 +286,13 @@ func TestDisconnectedForceWaiterRelinquishesPreemptedControl(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if machine.Restart != nil || !machine.PendingBootOnceNetwork || machine.Runtime == nil || machine.Runtime.Phase != domain.RuntimeRunning || machine.State != domain.MachineRunning {
-				t.Fatalf("abandoned force left pending restart: %#v", machine)
+			if (machine.BootIntent != nil) != test.gracefulRestart || !testPendingNetwork(machine) || machine.Runtime == nil {
+				t.Fatalf("disconnected unaccepted force changed prior intent: %#v", machine)
 			}
-			runner := newMachineRecovery(store, nil, runtime)
-			runner.Restart = func(ctx context.Context, target string) error {
-				_, err := service.ReconcileRestart(ctx, target)
-				return err
+			if claims.claims.Load() != 1 || runtime.starts.Load() != 0 || runtime.kills.Load() != 0 {
+				t.Fatal("disconnected force applied effects or attempted intent cleanup")
 			}
-			if err := runner.Reconcile(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			if runtime.starts.Load() != 0 || runtime.kills.Load() != 0 {
-				t.Fatalf("abandoned request applied effects: starts=%d kills=%d", runtime.starts.Load(), runtime.kills.Load())
-			}
+
 		})
 	}
 }
@@ -328,7 +319,6 @@ func TestDisconnectedForceWaiterDoesNotClearNewerAcknowledgedRestart(t *testing.
 	go func() { _, err := service.Kill(ctx, "node"); forced <- err }()
 	waitControlEntered(t, runtime.stopCanceled)
 	cancel(invocation.ErrClientDisconnected)
-	waitControlEntered(t, claims.cleanupEntered)
 	release()
 	if err := waitControlResult(t, graceful); !errors.Is(err, context.Canceled) {
 		t.Fatalf("graceful error = %v", err)
@@ -344,7 +334,7 @@ func TestDisconnectedForceWaiterDoesNotClearNewerAcknowledgedRestart(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if machine.Restart == nil || !machine.Restart.Force || !machine.Restart.BootOnceNetwork {
+	if machine.BootIntent == nil || !machine.BootIntent.Force || machine.BootIntent.Option.Source != domain.BootNetwork {
 		t.Fatalf("older canceled force cleared newer acknowledged intent: %#v", machine)
 	}
 }
@@ -381,12 +371,12 @@ func TestDisconnectedForceWaiterPreservesIntentWhenItPreemptedNoWork(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if machine.Restart == nil || machine.Restart.Force || !machine.Restart.BootOnceNetwork || machine.Runtime.Phase != domain.RuntimeRunning {
+	if machine.BootIntent == nil || machine.BootIntent.Force || machine.BootIntent.Option.Source != domain.BootNetwork || machine.Runtime.Phase != domain.RuntimeRunning {
 		t.Fatalf("unpreempted force changed acknowledged intent: %#v", machine)
 	}
 }
 
-func TestDisconnectedForceWaiterReportsBoundedCleanupFailure(t *testing.T) {
+func TestDisconnectedForceWaiterDoesNotWaitForCleanup(t *testing.T) {
 	store, runtime, _ := newWaitingControlService(t)
 	releaseStop := make(chan struct{})
 	var once sync.Once
@@ -407,15 +397,14 @@ func TestDisconnectedForceWaiterReportsBoundedCleanupFailure(t *testing.T) {
 	go func() { _, err := service.Kill(ctx, "node"); forced <- err }()
 	waitControlEntered(t, runtime.stopCanceled)
 	cancel(invocation.ErrClientDisconnected)
-	waitControlEntered(t, claims.cleanupEntered)
-	if err := waitControlResult(t, forced); !errors.Is(err, context.Canceled) || !errors.Is(err, context.DeadlineExceeded) {
+	if err := waitControlResult(t, forced); !errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("force error = %v, want client cancellation with bounded claim-cleanup failure", err)
 	}
 	machine, err := store.Resolve(t.Context(), "node")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if machine.Restart == nil || machine.Runtime.Phase != domain.RuntimeCleaning {
+	if machine.BootIntent == nil || machine.Runtime.Phase != domain.RuntimeCleaning {
 		t.Fatalf("timed-out cleanup mutated state without its claim: %#v", machine)
 	}
 	release()
@@ -445,7 +434,7 @@ func TestDisconnectDoesNotCancelAcknowledgedRestartIntent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if machine.Restart == nil || !machine.Restart.BootOnceNetwork {
+	if machine.BootIntent == nil || machine.BootIntent.Option.Source != domain.BootNetwork {
 		t.Fatalf("acknowledged restart intent was lost: %#v", machine)
 	}
 }
@@ -455,8 +444,8 @@ func TestKillClearsRestartThatAlreadyStoppedItsOriginalRuntime(t *testing.T) {
 	if _, err := store.Update(t.Context(), "node", func(machine *domain.Machine) error {
 		machine.State = domain.MachineStopped
 		machine.Runtime = nil
-		machine.Restart = &domain.MachineRestart{BootOnceNetwork: true}
-		machine.PendingBootOnceNetwork = false
+		machine.BootIntent = &domain.BootIntent{ID: "accepted", Lifetime: domain.BootOnce, Option: domain.BootOption{Source: domain.BootNetwork}}
+		machine.BootSetting = testNetworkSetting(true)
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -465,7 +454,7 @@ func TestKillClearsRestartThatAlreadyStoppedItsOriginalRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if machine.Restart != nil || machine.State != domain.MachineStopped || !machine.PendingBootOnceNetwork {
+	if machine.BootIntent != nil || machine.State != domain.MachineStopped || !testPendingNetwork(machine) {
 		t.Fatalf("kill result = %#v, want stopped without pending restart", machine)
 	}
 }
@@ -507,7 +496,7 @@ func TestDisconnectedRestartBeforeClaimLeavesOriginalIntentUntouched(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if machine.Restart != nil || machine.Runtime.Phase != domain.RuntimeRunning || !machine.PendingBootOnceNetwork || runtime.kills.Load() != 0 || runtime.starts.Load() != 0 {
+	if machine.BootIntent != nil || machine.Runtime.Phase != domain.RuntimeRunning || !testPendingNetwork(machine) || runtime.kills.Load() != 0 || runtime.starts.Load() != 0 {
 		t.Fatalf("disconnected restart changed original machine: %#v", machine)
 	}
 }
@@ -547,7 +536,7 @@ func TestDisconnectedGracefulControlRetainsResumedFrozenGuest(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if machine.State != domain.MachineRunning || machine.Runtime.Phase != domain.RuntimeRunning || machine.Restart != nil {
+			if machine.State != domain.MachineRunning || machine.Runtime.Phase != domain.RuntimeRunning || (machine.BootIntent != nil) != restart {
 				t.Fatalf("resumed original guest state = %#v, want running without pending restart", machine)
 			}
 		})

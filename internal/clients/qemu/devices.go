@@ -24,6 +24,9 @@ import (
 )
 
 type NativeDevice struct {
+	NetworkFile         *os.File
+	NetworkRequired     bool
+	NetworkFD           int
 	PCIAddress          string
 	Daemon              *deviceipc.Configuration
 	Filesystem          bool
@@ -103,6 +106,9 @@ func nativeDeviceArguments(request StartRequest, runtime Runtime, isa, machine s
 	nextVF := make(map[int]int)
 	for _, i := range order {
 		d := request.Devices[i]
+		if d.NetworkRequired && d.NetworkFile == nil {
+			return nil, &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "device network descriptor is missing"}
+		}
 		if !filepath.IsAbs(d.Library) {
 			return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "native PCI device configuration is invalid"}
 		}
@@ -148,6 +154,15 @@ func nativeDeviceArguments(request StartRequest, runtime Runtime, isa, machine s
 		if d.Interface.PCIVPDBytes != 0 {
 			frontend += fmt.Sprintf(",pci-vpd-bytes=%d", d.Interface.PCIVPDBytes)
 		}
+		if d.Interface.PCIROMBytes != 0 {
+			frontend += fmt.Sprintf(",pci-rom-bytes=%d", d.Interface.PCIROMBytes)
+		}
+		if request.BootOnceNetwork {
+			bootDevice, selected := oneShotNetworkBootDevice(request, isa)
+			if selected && bootDevice == nativeDeviceID(i) {
+				frontend += ",bootindex=1"
+			}
+		}
 		if d.Interface.DeferredReady {
 			frontend += ",deferred-ready=on"
 		}
@@ -183,6 +198,22 @@ func nativeDeviceArguments(request StartRequest, runtime Runtime, isa, machine s
 	return args, nil
 }
 
+func nativeDeviceID(index int) string {
+	if index == 0 {
+		return "vm-native-device"
+	}
+	return "vm-native-device-" + strconv.Itoa(index)
+}
+
+func hasDeferredNativeDevices(request StartRequest) bool {
+	for _, d := range request.Devices {
+		if d.Interface.DeferredReady {
+			return true
+		}
+	}
+	return false
+}
+
 // Native root ports are emitted before QEMU auto-places disks. The window is
 // above the NIC hotplug root ports (0x10/0x11) and below q35's ICH9 slot (0x1f).
 // Legacy NICs and egress use explicit addresses; reserve those here as well.
@@ -212,7 +243,10 @@ func writeDeviceConfigurations(directory *os.File, directoryPath string, devices
 		if err := d.Configuration.Validate(); err != nil {
 			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device peer authorization is invalid", Cause: err}
 		}
-		config := devicecore.Configuration{Configuration: d.Configuration, Interface: &d.Interface}
+		config := devicecore.Configuration{Configuration: d.Configuration, Interface: &d.Interface, NetworkFD: d.NetworkFD}
+		if d.NetworkFD != 0 && (!d.Interface.Network || d.NetworkFD < 3) {
+			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device network grant is invalid"}
+		}
 		if d.Daemon != nil {
 			config.Daemon = d.Daemon
 			if err := config.Daemon.Validate(d.Configuration.Port); err != nil {

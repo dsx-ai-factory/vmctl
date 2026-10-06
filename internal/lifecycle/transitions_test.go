@@ -179,7 +179,7 @@ func (n orderedNetwork) Release(context.Context, domain.NetworkAttachment) error
 }
 func (orderedNetwork) Destroy(context.Context, domain.Network) error { return nil }
 
-func TestStartCompensatesStateFailureInExecutionOrder(t *testing.T) {
+func TestStartAcceptanceFailurePrecedesExternalEffects(t *testing.T) {
 	store := state.MustNew(t.TempDir())
 	if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineStopped}); err != nil {
 		t.Fatal(err)
@@ -196,13 +196,13 @@ func TestStartCompensatesStateFailureInExecutionOrder(t *testing.T) {
 	if !errors.Is(err, stateErr) {
 		t.Fatalf("Start error = %v, want state failure", err)
 	}
-	wantEvents := []string{"prepare-network", "start-runtime", "kill-runtime", "release-network"}
+	var wantEvents []string
 	if !reflect.DeepEqual(events, wantEvents) {
 		t.Fatalf("events = %#v, want %#v", events, wantEvents)
 	}
 }
 
-func TestStartRetainsCompensationFailuresAsRelatedCauses(t *testing.T) {
+func TestStartAcceptanceFailureDoesNotRunCompensation(t *testing.T) {
 	store := state.MustNew(t.TempDir())
 	if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineStopped}); err != nil {
 		t.Fatal(err)
@@ -217,12 +217,12 @@ func TestStartRetainsCompensationFailuresAsRelatedCauses(t *testing.T) {
 	}
 	service := MachineService{transitions: transitions}
 	_, err := service.Start(t.Context(), "node")
-	for _, want := range []error{stateErr, stopErr} {
+	for _, want := range []error{stateErr} {
 		if !errors.Is(err, want) {
 			t.Fatalf("Start error does not retain %q: %v", want, err)
 		}
 	}
-	if !reflect.DeepEqual(events, []string{"prepare-network", "start-runtime", "kill-runtime"}) {
+	if len(events) != 0 {
 		t.Fatalf("events = %#v, want no network release while QEMU may still be alive", events)
 	}
 }
