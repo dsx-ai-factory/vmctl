@@ -20,6 +20,27 @@ void warn_report(const char *fmt, ...) { abort(); }
 void memory_region_del_subregion(MemoryRegion *parent, MemoryRegion *child) { abort(); }
 void object_unparent(Object *object) { abort(); }
 
+bool memory_region_init_rom_device(MemoryRegion *mr, Object *owner,
+                                   const MemoryRegionOps *ops, void *opaque,
+                                   const char *name, uint64_t size, Error **errp)
+{ abort(); }
+uint64_t memory_region_size(MemoryRegion *mr) { abort(); }
+void memory_region_enable_lockless_io(MemoryRegion *mr) { abort(); }
+void *memory_region_get_ram_ptr(MemoryRegion *mr) { abort(); }
+void memory_region_add_subregion_overlap(MemoryRegion *parent, hwaddr offset,
+                                         MemoryRegion *child, int priority) { abort(); }
+void error_setg_internal(Error **errp, const char *src, int line,
+                         const char *func, const char *fmt, ...) { abort(); }
+static unsigned memory_queries;
+static uint32_t query_memory(uint64_t handle, uint32_t index, uint32_t *bar,
+                             uint64_t *offset, uint64_t *size)
+{
+    assert(handle == 1 && index == 0);
+    memory_queries++;
+    return 0;
+}
+static void bind_memory(uint64_t handle, uint32_t index, void *memory) { abort(); }
+
 static VMCTLPCI *active;
 static unsigned coalesced_ranges, coalesced_flushes;
 static bool posted_eq, test_posted_uar;
@@ -177,6 +198,15 @@ static uint64_t read_legacy(uint64_t handle, uint32_t bar, uint64_t offset,
 
 int main(void)
 {
+    /* QEMU realizes VF shells before opening their backend models. Never
+     * enter cgo's handle table for a VF that has not been enabled yet. */
+    VMCTLPCI deferred = { .bar_memory = query_memory, .bind_bar_memory = bind_memory };
+    assert(vmctl_map_read_memory(&deferred, NULL));
+    assert(memory_queries == 0);
+    deferred.handle = 1;
+    assert(vmctl_map_read_memory(&deferred, NULL));
+    assert(memory_queries == 1);
+
     /* Table and pending bits must fit disjointly in the advertised VF BAR. */
     const unsigned vectors[] = {1, 64, 128, 129, 228, 256, 2048};
     for (unsigned i = 0; i < ARRAY_SIZE(vectors); i++) {

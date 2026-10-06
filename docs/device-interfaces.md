@@ -86,7 +86,9 @@ modify the aperture unless the device explicitly stores a new value.
 
 The native frontend uses QEMU ROM-device memory so KVM can service reads without
 entering the device. Older frontends and hosts with incompatible page sizes use
-the same register contents through read callbacks. No stack configuration or
+the same register contents through read callbacks. Deferred SR-IOV VF models
+also retain callback reads; their model handles do not exist during PCI
+realization. No stack configuration or
 PCI layout change is required. Unmapped parts of the BAR retain ordinary read
 callbacks. Keep read-to-clear registers, clocks and other read-side effects
 outside these apertures.

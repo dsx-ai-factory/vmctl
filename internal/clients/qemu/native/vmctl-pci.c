@@ -673,8 +673,10 @@ static const MemoryRegionOps vmctl_memory_ops = {
 
 static bool vmctl_map_read_memory(VMCTLPCI *s, Error **errp)
 {
-    if (!s->bar_memory || !s->bind_bar_memory) {
-        return true; /* Older libraries retain their callback BARs. */
+    if (!s->handle || !s->bar_memory || !s->bind_bar_memory) {
+        /* Deferred VF models do not exist at realization. They retain the
+         * SDK callback fallback when enabled, as do older libraries. */
+        return true;
     }
     for (uint32_t index = 0; ; index++) {
         uint32_t bar;
