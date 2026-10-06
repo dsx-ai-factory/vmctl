@@ -13,7 +13,7 @@ EXAMPLE = Path(__file__).resolve().parent
 def render():
     stack = runpy.run_path(str(EXAMPLE / 'render-stack.py'))['render'](3, native_arm=True)
     control = stack['vms']['nico-local-dpf-nico']
-    control.update(cpus=16, memory_mib=24576)
+    control.update(cpus=16, memory_mib=32768)
     for number in range(1, 4):
         stack['devices'][f'mlx5nic-{number}']['build'] = str(EXAMPLE / '../../devices/mlx5/cmd/mlx5-direct')
         host = stack['vms'][f'nico-local-dpf-host-{number}']
