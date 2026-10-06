@@ -71,6 +71,45 @@ class GatewayTest(unittest.TestCase):
                     p['extendedCommunity']['string'] = 'RT:4266030000:50200'
         with self.assertRaisesRegex(ValueError, 'VNI-specific'): G.discover(rib)
 
+    def test_route_target_order_and_extra_auto_targets_do_not_conflict(self):
+        for role in (50400, 50200):
+            with self.subTest(role=role):
+                rib = fixture(61325, '192.168.49.0', role)
+                other = fixture(61325, '192.168.49.0', role)
+                for route in next(iter(other.values())).values():
+                    if isinstance(route, dict):
+                        for path in G.paths(route['paths']):
+                            path['extendedCommunity']['string'] = (
+                                f'RT:0:61325 RT:11414:61325 RT:4266030000:{role} ET:8')
+                rib['another-rd'] = next(iter(other.values()))
+                self.assertEqual(G.discover(rib)['61325']['import_rt'], '11414:61325')
+                self.assertEqual(G.discover(dict(reversed(list(rib.items())))), G.discover(rib))
+
+    def test_disjoint_specific_route_targets_are_rejected(self):
+        rib = fixture()
+        other = fixture()
+        for route in next(iter(other.values())).values():
+            if isinstance(route, dict):
+                for path in G.paths(route['paths']):
+                    path['extendedCommunity']['string'] = 'RT:999:62004 RT:4266030000:50200'
+        rib['another-rd'] = next(iter(other.values()))
+        with self.assertRaisesRegex(ValueError, 'inconsistent route targets'):
+            G.discover(rib)
+
+    def test_retry_does_not_readd_existing_route_targets(self):
+        contexts = G.discover(fixture())
+        running = ('router bgp 65000 vrf nvr62004\n'
+                   ' address-family l2vpn evpn\n'
+                   '  route-target import 11414:62004\n'
+                   '  route-target export 4266030000:50100\n'
+                   ' exit-address-family\n!\n')
+        self.assertNotIn('route-target ', G.config(contexts, running=running))
+        changed = running.replace('11414:62004', '0:62004')
+        candidate = G.config(contexts, running=changed)
+        self.assertIn('no route-target import 0:62004', candidate)
+        self.assertIn('  route-target import 11414:62004', candidate)
+        self.assertNotIn('route-target export', candidate)
+
     def test_forwarding_context_carries_discovered_vni(self):
         calls = []
         original = G.run

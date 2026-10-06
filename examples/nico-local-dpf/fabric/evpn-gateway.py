@@ -38,6 +38,7 @@ def discover(rib):
     if not isinstance(rib, dict):
         raise ValueError('expected FRR EVPN RIB object')
     result = {}
+    import_candidates = {}
     for rd in rib.values():
         if not isinstance(rd, dict):
             continue
@@ -62,17 +63,23 @@ def discover(rib):
                 # A tenant-specific RT prevents importing every tenant sharing
                 # NICo's global :50200 service-return policy community.
                 specific = [rt for rt in targets if rt not in roles and int(rt.split(':')[1]) == vni]
-                if roles[0].endswith(':50200') and len(specific) != 1:
+                if roles[0].endswith(':50200') and not specific:
                     raise ValueError(f'tenant VNI {vni} lacks an unambiguous VNI-specific route target')
-                import_rt = specific[0] if specific else roles[0]
+                # RT communities are an unordered set. Different peers may
+                # add auto-derived RTs while sharing the explicit VNI target.
+                candidates = set(specific or [roles[0]])
+                key = str(vni)
                 service_rt = roles[0].split(':')[0] + ':50100'
-                entry = result.setdefault(str(vni), {'import_rt': import_rt, 'service_rt': service_rt, 'prefixes': []})
-                if entry['import_rt'] != import_rt or entry['service_rt'] != service_rt:
+                entry = result.setdefault(key, {'service_rt': service_rt, 'prefixes': []})
+                common = import_candidates.setdefault(key, candidates.copy())
+                common.intersection_update(candidates)
+                if not common or entry['service_rt'] != service_rt:
                     raise ValueError(f'inconsistent route targets for VNI {vni}')
                 entry['prefixes'].append(str(network))
     if len(result) > 64:
         raise ValueError('more than 64 service-connected VNIs in this lab')
-    for entry in result.values():
+    for key, entry in result.items():
+        entry['import_rt'] = min(import_candidates[key])
         entry['prefixes'] = sorted(set(entry['prefixes']), key=ipaddress.ip_network)
     validate_prefixes(result)
     return result
@@ -136,7 +143,14 @@ def ensure_links(vni, links):
         run('sysctl', '-qw', f'net.ipv4.conf.{name}.rp_filter=0', f'net.ipv4.conf.{name}.forwarding=1')
 
 
-def config(contexts, removed=()):
+def configured_targets(running, vrf):
+    block = re.search(r'^router bgp ' + str(ASN) + r' vrf ' + re.escape(vrf) +
+                      r'\n(.*?)(?=^router |^!|\Z)', running, re.M | re.S)
+    return set(re.findall(r'^\s+route-target (import|export) (\d+:\d+)\s*$',
+                          block.group(1) if block else '', re.M))
+
+
+def config(contexts, removed=(), running=''):
     lines = ['no ip prefix-list NICO-EVPN-RETURN']
     prefixes = sorted({p for e in contexts.values() for p in e['prefixes']}, key=ipaddress.ip_network)
     for index, prefix in enumerate(prefixes, 1):
@@ -159,10 +173,14 @@ def config(contexts, removed=()):
                   f'router bgp {ASN} vrf {vrf}', f' bgp router-id {VTEP}',
                   ' address-family ipv4 unicast', '  import vrf route-map NICO-EVPN-SERVICES',
                   '  import vrf default', ' exit-address-family',
-                  ' address-family l2vpn evpn',
-                  f"  route-target import {entry['import_rt']}",
-                  f"  route-target export {entry['service_rt']}",
-                  '  advertise ipv4 unicast route-map NICO-EVPN-SERVICES', ' exit-address-family', 'exit']
+                  ' address-family l2vpn evpn']
+        existing = configured_targets(running, vrf)
+        wanted = {('import', entry['import_rt']), ('export', entry['service_rt'])}
+        for direction, target in sorted(existing - wanted):
+            lines.append(f'  no route-target {direction} {target}')
+        for direction, target in sorted(wanted - existing):
+            lines.append(f'  route-target {direction} {target}')
+        lines += ['  advertise ipv4 unicast route-map NICO-EVPN-SERVICES', ' exit-address-family', 'exit']
     return '\n'.join(lines + [''])
 
 
@@ -177,7 +195,7 @@ def reconcile():
     if changed:
         removed = set(previous) - set(contexts)
         with tempfile.NamedTemporaryFile(mode='w', suffix='.conf') as candidate:
-            candidate.write(config(contexts, removed))
+            candidate.write(config(contexts, removed, running))
             candidate.flush()
             run('vtysh', '-C', '-f', candidate.name)
             for vni in contexts:
