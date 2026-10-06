@@ -3,6 +3,7 @@
 package mlx5
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,6 +20,9 @@ func TestTraceLoggerCreatesMissingDirectory(t *testing.T) {
 		t.Fatal("trace logger disabled with a valid missing directory")
 	}
 	logger.Print("resource trace ready")
+	if err := logger.Writer().(io.Closer).Close(); err != nil {
+		t.Fatal(err)
+	}
 	path := filepath.Join(dir, "mlx5-trace-dpu.log")
 	data, err := os.ReadFile(path)
 	if err != nil {

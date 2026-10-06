@@ -15,6 +15,7 @@ import (
 
 	"github.com/nvidia-dev/vmctl/devices/mlx5/control"
 	"github.com/nvidia-dev/vmctl/devices/mlx5/firmware"
+	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/asynclog"
 	"github.com/nvidia-dev/vmctl/devices/mlx5/management"
 	"github.com/nvidia-dev/vmctl/devices/mlx5/model"
 	"github.com/nvidia-dev/vmctl/devices/mlx5/packet"
@@ -425,7 +426,7 @@ func setupClientMode(s *native.Setup, withControl, direct bool) error {
 						client.Close()
 					}
 					child.Close()
-					return nil
+					return closeTraceWriters(vf)
 				}); err != nil {
 					return err
 				}
@@ -486,7 +487,12 @@ func traceLogger(s *native.Setup) (*log.Logger, error) {
 	if level == "off" {
 		return nil, nil
 	}
-	return traceLoggerAt(filepath.Join(os.TempDir(), "mlx5-trace", strconv.Itoa(os.Getpid())), s.Port())
+	logger, err := traceLoggerAt(filepath.Join(os.TempDir(), "mlx5-trace", strconv.Itoa(os.Getpid())), s.Port())
+	if err != nil {
+		return nil, err
+	}
+	registerTraceWriter(s, logger)
+	return logger, nil
 }
 
 func parseLogLevel(value string) (string, error) {
@@ -514,7 +520,7 @@ func traceLoggerAt(dir, port string) (*log.Logger, error) {
 	if err != nil {
 		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "cannot open mlx5 log file", Fields: []diagnostic.Field{{Label: "log file", Value: path}}, Cause: err}
 	}
-	return log.New(f, "", log.LstdFlags|log.Lmicroseconds), nil
+	return log.New(asynclog.New(f, 4096), "", log.LstdFlags|log.Lmicroseconds), nil
 }
 
 func declareClientHardware(s *native.Setup, m *model.Model, deviceID uint16, timingOut **eventTiming, checks ...func() error) error {

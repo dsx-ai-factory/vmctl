@@ -17,11 +17,14 @@ import (
 // Attach the profiler to the existing lifecycle, including cleanup after a
 // failed attach. VFs share their PF's lifetime and do not acquire extra owners.
 func profilingLifecycle(s *native.Setup, start, closeDevice func() error, counters *statistics.Collection) error {
+	if counters != nil {
+		counters.Observe("logging", func() map[string]uint64 { return traceStatistics(s) })
+	}
 	var lease *profiling.Lease
 	if err := s.OnClose(func() error {
-		return errors.Join(lease.Close(), closeDevice())
+		return errors.Join(lease.Close(), closeDevice(), closeTraceWriters(s))
 	}); err != nil {
-		return err
+		return errors.Join(err, closeTraceWriters(s))
 	}
 	return s.OnAttach(func() error {
 		var err error

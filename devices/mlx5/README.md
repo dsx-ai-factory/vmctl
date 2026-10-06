@@ -590,3 +590,15 @@ kernel/socket losses outside the endpoint require OS counters. Intentional
 flow/meter drops and replicated branches also prevent interpreting all counters
 as a single ingress-minus-egress total. Use the OVS and flow-counter views with
 the device snapshots; absence of recorded drops is not proof of delivery.
+
+### Background trace writes
+
+Device trace records are formatted and timestamped on the calling goroutine,
+then copied into a bounded 4,096-record queue per logger. A worker writes them
+to disk in admission order. Full queues drop new records instead of blocking
+packet or firmware callbacks. With profiling enabled, the `logging` statistics
+group exposes `queue_full_or_closed_drops`, `write_failures`, and `queue_depth`.
+Write failures are reported as recoverable warnings. Orderly attachment cleanup
+drains accepted records and closes files; forced process termination can lose
+queued records. This moves file I/O off callbacks, not formatting costs.
+
