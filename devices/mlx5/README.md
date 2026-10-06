@@ -611,3 +611,22 @@ on deletion, RTC retirement/destruction, and reset. STC slots are separate
 sources, so repeated offsets retain the correct reference multiplicity. The
 original scans remain test oracles for lifecycle checks.
 
+
+### Discovery query benchmark
+
+The pure-Go discovery query benchmark reproduces the synchronous command mix
+observed inside `doca_devinfo_rep_create_list`: QUERY_ADAPTER,
+QUERY_NIC_VPORT_CONTEXT, and one QUERY_ESW_VPORT_CONTEXT per representor.
+At lab scale this is 63 SFs plus host vport 0, or 66 total commands. It allocates
+SFs through the model before timing, validates successful query responses, and
+compares 1/16/64 representors with 1/95 enumeration workloads:
+
+```sh
+go -C devices/mlx5 test ./model -run TestDiscoveryQueryFixture \
+  -bench BenchmarkDiscoveryQueries -benchmem -count=3
+```
+
+This is a captured-workload-derived microbenchmark, not a replay of the entire
+live device state or DOCA execution. Query order is normalized, buffers are
+reused, logging/capture are disabled, and transport, DMA, guest kernel work,
+and concurrent initialization are excluded. Guest probes remain the reference for those additional costs.

@@ -187,3 +187,55 @@ sudo env MLX5_OVERLOAD=1 python3 dpdk-benchmark.py interrupt \
 Each destination must be new. Results include spaced pings, idle and loaded
 process CPU, bidirectional TCP iperf JSON, and final forwarding counters.
 These compare DPDK-to-TAP forwarding modes, not vendor HBN/OVS datapaths.
+
+## DOCA representor discovery benchmark
+
+`doca-discovery-benchmark.py` calls the real vendor
+`doca_devinfo_rep_create_list()` API independently of OVS and DPF. Run it inside
+an existing DPU guest with native representors and a matching DOCA shared
+library exporting the device API. It opens the selected PF once, creates and
+frees a fresh list on every iteration, then closes the PF. It does not create
+SFs, change networking, install flows, or restart OVS.
+
+```sh
+python3 devices/mlx5/standalone/doca-discovery-benchmark.py \
+  --library /path/to/matching/libdoca_common.so \
+  --pci 0000:03:00.0 --iterations 95 --min-representors 64 \
+  > discovery.json
+```
+
+The library path is explicit: use the DOCA release matching the vendor OVS
+build. Some OVS packages embed DOCA and supply no loadable standalone library;
+the OVS executable cannot be passed as a shared library. Install the matching
+vendor runtime in the test guest before running this benchmark in that case.
+No SDK headers or Python dependencies are required.
+
+The default workload mirrors the observed lab scale: at least 64 representors
+and 95 serial list builds. The benchmark rejects an undersized topology or a
+changing returned count. `--filter net` selects network representors;
+`--filter all` measures the broader DOCA filter. Match the filter to the caller
+being compared; the previous OVS trace did not record its filter argument.
+This measures list construction only, not DPDK probing or the entire OVS
+representor-open operation.
+
+JSON records every iteration, first-call latency, nearest-rank p50/p95/max,
+total wall time, and process user/system CPU time. Construction and destruction
+are measured separately; initial device discovery/open and JSON rendering are
+outside the samples. There is no discarded warmup, cache flush, or synthetic
+sysfs tree. Repeated calls measure the naturally warmed kernel/DOCA state.
+Run several uninstrumented passes before adding strace/BPF; traced syscall
+latencies are not an uninstrumented performance baseline. Record the installed
+DOCA package version alongside the output.
+
+For scale comparisons, prepare real 1/16/64-representor standalone topologies
+and set `--min-representors` accordingly. This option validates scale; it does
+not allocate representors or cap how many DOCA enumerates. Compare the returned
+counts in the samples. A local Python run on a machine without DOCA and native
+mlx5 representors cannot provide a meaningful performance result.
+
+Harness checks (these validate cleanup, scale checks, and statistics, not DOCA
+performance):
+
+```sh
+python3 devices/mlx5/standalone/doca-discovery-benchmark-test.py
+```
