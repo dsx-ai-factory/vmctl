@@ -41,14 +41,6 @@ class AdminGatewayTest(unittest.TestCase):
         s = GATEWAY.combine([hbn(7, 65001), hbn(5, 65001), hbn(6, 65001)], 3)
         self.assertEqual(s['vni'], 65001)
         self.assertEqual(s['prefixes'], [f'192.168.49.{i}/32' for i in (5, 6, 7)])
-        config = GATEWAY.frr_block(s)
-        self.assertIn('vni 65001', config)
-        self.assertIn('route-target export 4266030000:50100', config)
-        self.assertIn('route-target import 4266030000:50400', config)
-        self.assertIn('import vrf default', config)
-        self.assertIn('import vrf svc-vrf', config)
-        self.assertNotIn('permit 192.168.49.0/24', config)
-        self.assertIn('VNI=65001', GATEWAY.network_files(s)['04-nico-svc-vx.netdev'])
         routes = GATEWAY.return_routes(s, '10.126.0.0/30')
         self.assertEqual(routes.count('Gateway=10.126.0.1'), 3)
         self.assertNotIn('192.168.49.0/24', routes)
@@ -60,7 +52,7 @@ class AdminGatewayTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             GATEWAY.discover(hbn(5).replace(':50400', ':50200'))
 
-    def test_gateway_rebuilds_frr_after_networkd_reconfiguration(self):
+    def test_gateway_delegates_forwarding_to_image_reconciler(self):
         calls = []
         def run(command, **kwargs):
             calls.append(command)
@@ -76,9 +68,8 @@ class AdminGatewayTest(unittest.TestCase):
                 patch.object(GATEWAY.subprocess, 'run', side_effect=run):
             self.assertEqual(GATEWAY.main(), 0)
         tor = next(c[-1] for c in calls if 'nico-local-dpf-tor' in c)
-        self.assertGreater(tor.index('systemctl restart frr'),
-                           tor.index('networkctl reconfigure "$interface"'))
-        self.assertLess(tor.index('vtysh -C'), tor.index('systemctl restart frr'))
+        self.assertEqual(tor, 'systemctl start nico-local-evpn-gateway.service\n')
+        self.assertNotIn('systemctl restart frr', tor)
 
     def test_pxe_keeps_oob_and_removes_only_admin(self):
         oob = {'name': 'vm-oob', 'interface': 'oob', 'ips': ['192.168.50.201/32']}

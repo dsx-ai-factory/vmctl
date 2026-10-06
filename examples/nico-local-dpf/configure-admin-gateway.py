@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""Connect the discovered admin VRF to the ToR's existing MetalLB routes."""
+"""Install control-plane return routes for discovered admin host addresses."""
 import ipaddress
 import json
 import os
@@ -62,47 +62,6 @@ def combine(configs, count):
     return result
 
 
-def frr_block(settings):
-    lines = [BEGIN.rstrip(), 'vrf svc-vrf', f" vni {settings['vni']}", 'exit-vrf']
-    for number, prefix in enumerate(settings['prefixes'], 1):
-        lines.append(f'ip prefix-list NICO-ADMIN-HOSTS seq {number * 10} permit {prefix}')
-    lines += ['route-map NICO-SERVICE-IMPORT permit 10',
-              ' match ip address prefix-list NICO-METALLB', 'exit',
-              'route-map NICO-ADMIN-IMPORT permit 10',
-              ' match ip address prefix-list NICO-ADMIN-HOSTS', 'exit',
-              'router bgp 65000', ' address-family ipv4 unicast',
-              '  network 10.120.0.1/32',
-              '  import vrf route-map NICO-ADMIN-IMPORT', '  import vrf svc-vrf',
-              ' exit-address-family', ' address-family l2vpn evpn',
-              '  advertise-all-vni', ' exit-address-family', 'exit',
-              'router bgp 65000 vrf svc-vrf', ' bgp router-id 10.120.0.1',
-              ' address-family ipv4 unicast',
-              '  import vrf route-map NICO-SERVICE-IMPORT', '  import vrf default',
-              ' exit-address-family', ' address-family l2vpn evpn',
-              '  advertise ipv4 unicast',
-              f"  route-target import {settings['admin_rt']}",
-              f"  route-target export {settings['service_rt']}",
-              ' exit-address-family', 'exit', END.rstrip()]
-    return '\n'.join(lines) + '\n'
-
-
-def network_files(settings):
-    return {
-        '04-nico-svc-vrf.netdev': '[NetDev]\nName=svc-vrf\nKind=vrf\n[VRF]\nTable=10500\n',
-        '04-nico-svc-br.netdev': '[NetDev]\nName=svc-br\nKind=bridge\nMACAddress=02:00:00:30:50:01\n',
-        '04-nico-svc-vx.netdev': '[NetDev]\nName=svc-vx\nKind=vxlan\nMTUBytes=1500\n'
-            f"[VXLAN]\nVNI={settings['vni']}\nLocal=10.120.0.1\nDestinationPort=4789\n"
-            'MacLearning=no\nIndependent=yes\n',
-        '04-nico-svc-vrf.network': '[Match]\nName=svc-vrf\n[Network]\nLinkLocalAddressing=no\n',
-        '04-nico-svc-br.network': '[Match]\nName=svc-br\n[Network]\nVRF=svc-vrf\n'
-            'Address=169.254.100.1/32\nIPv4Forwarding=yes\nKeepConfiguration=yes\n',
-        '04-nico-svc-vx.network': '[Match]\nName=svc-vx\n[Network]\nBridge=svc-br\n'
-            'LinkLocalAddressing=no\n',
-        '04-nico-svc-lo.network': '[Match]\nName=lo\n[Network]\nAddress=10.120.0.1/32\n'
-            'KeepConfiguration=yes\n',
-    }
-
-
 def return_routes(settings, transit):
     network = ipaddress.IPv4Network(transit)
     if network.prefixlen != 30:
@@ -147,28 +106,9 @@ def main():
         configs = [dpu('exec', name, '-c', 'doca-hbn', '--', 'vtysh', '-c',
                        'show running-config') for name in names]
         settings = combine(configs, count)
-        block = frr_block(settings)
-        files = {'/etc/systemd/network/' + n: c for n, c in network_files(settings).items()}
-        # Store the FRR block separately so reruns can detect changed allocations.
-        files['/etc/frr/nico-admin-gateway.conf'] = block
-        guest('tor', write_script(files) + '''
-networkctl reload
-networkctl reconfigure lo
-for interface in svc-vrf svc-br svc-vx; do
-  for attempt in $(seq 1 30); do
-    if ip link show "$interface" >/dev/null 2>&1; then break; fi
-    sleep 1
-  done
-  networkctl reconfigure "$interface"
-done
-vtysh -C -f /etc/frr/nico-admin-gateway.conf
-if ! grep -q '^! BEGIN NICO ADMIN GATEWAY$' /etc/frr/frr.conf; then
-  cat /etc/frr/nico-admin-gateway.conf >> /etc/frr/frr.conf
-fi
-# networkd can discard EVPN neighbors/FDB entries while reconfiguring links.
-# Rebuild zebra state from the persisted configuration before provisioning.
-systemctl restart frr
-''')
+        # The ToR image owns EVPN discovery and all VNI forwarding contexts.
+        # This workflow only asks it to reconcile and installs CP return routes.
+        guest('tor', 'systemctl start nico-local-evpn-gateway.service\n')
         routes = return_routes(settings, os.environ.get('NICO_LOCAL_PROVISIONING_TRANSIT_CIDR', '10.125.0.0/30'))
         guest('nico', write_script({
             '/etc/systemd/network/05-vm-nico-fabric.network.d/60-nico-admin.conf': routes}) +

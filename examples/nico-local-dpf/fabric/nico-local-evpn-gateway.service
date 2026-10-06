@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Reconcile NICo service forwarding with learned EVPN VNIs
+Requires=nico-local-fabric.service
+After=nico-local-fabric.service frr.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/nico-local-evpn-gateway
+TimeoutStartSec=120
