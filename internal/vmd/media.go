@@ -325,7 +325,7 @@ type MediaBroker struct {
 
 func (b *MediaBroker) Create(ctx context.Context, peerCID uint32, sizeBytes int64, sha256 string, source io.Reader) (domain.Volume, error) {
 	return b.withBoundMedia(ctx, peerCID, func(service vmmedia.Service, binding domain.PowerBinding, target domain.Machine) (domain.Volume, error) {
-		if target.Restart != nil {
+		if target.BootIntent != nil {
 			return domain.Volume{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "virtual media cannot change during a target restart", Hint: "wait for the target restart to finish, then retry"}
 		}
 		return service.Create(ctx, binding, sizeBytes, sha256, source)

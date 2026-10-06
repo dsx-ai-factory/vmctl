@@ -33,7 +33,7 @@ func TestPowerExecutorUsesTypedMachineOperations(t *testing.T) {
 		ID: "target-id", Name: "target", State: domain.MachineRunning,
 		// Restart is deliberately absent from CLI JSON. Typed inspection must
 		// preserve it along with the public snapshot fields.
-		Restart: &domain.MachineRestart{Force: true},
+		BootIntent: &domain.BootIntent{ID: "accepted", Lifetime: domain.BootOnce, Option: domain.BootOption{Source: domain.BootDisk}, Force: true},
 	}
 	var calls []string
 	closed := 0

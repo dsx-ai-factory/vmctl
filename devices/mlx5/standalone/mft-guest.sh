@@ -7,7 +7,7 @@
 set -euo pipefail
 client=''
 for path in /sys/bus/pci/devices/*; do
-    if [[ $(cat "$path/vendor") == 0x15b3 && $(cat "$path/device") == 0xa2d6 ]]; then
+    if [[ $(cat "$path/vendor") == 0x15b3 && $(cat "$path/device") == 0xa2dc ]]; then
         [[ -z $client ]] || { echo 'Multiple client PFs.' >&2; exit 1; }
         client=${path##*/}
     fi
@@ -40,6 +40,7 @@ probe() {
         failure=1
     fi
 }
+probe flint -d "$client" q full
 probe mcra "$client" 0xf0014.0:16
 probe mlxreg -d "$client" --reg_name MNVGC --get
 probe mlxreg -d "$client" --reg_name MMHI --get

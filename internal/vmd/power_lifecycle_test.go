@@ -43,3 +43,9 @@ func (storedPowerLifecycle) FailOperation(ctx context.Context, directory string,
 	})
 	return err
 }
+
+func (storedPowerLifecycle) RequestStart(ctx context.Context, directory, target, operationID string, config vmdconfig.VMDConfig) (domain.Machine, error) {
+	return withStoredPowerLifecycle(ctx, directory, config, func(s lifecycle.MachineService) (domain.Machine, error) {
+		return s.RequestStart(ctx, target, operationID)
+	})
+}

@@ -168,7 +168,7 @@ func TestPacketBackendClosesEarlierTAPOnCreateFailure(t *testing.T) {
 }
 
 func TestPacketBackendRoutesVFThroughItsOwnTAP(t *testing.T) {
-	for _, function := range []uint16{1, 16} {
+	for _, function := range []uint16{1, 16, 32} {
 		t.Run(fmt.Sprintf("VF%d", function-1), func(t *testing.T) {
 			backend, _, server, pfPorts := packetRig(t)
 			vf := packet.NewClient(server.network["host"], function)
@@ -194,12 +194,12 @@ func TestPacketBackendRoutesVFThroughItsOwnTAP(t *testing.T) {
 	}
 }
 
-func TestPacketBackendReconcilesSixteenVFsAndDropsRemovedTraffic(t *testing.T) {
+func TestPacketBackendReconcilesThirtyTwoVFsAndDropsRemovedTraffic(t *testing.T) {
 	backend, _, _, _ := packetRig(t)
-	if err := backend.SetHostFunctions(17); err != nil {
+	if err := backend.SetHostFunctions(33); err != nil {
 		t.Fatal(err)
 	}
-	lastID := uint64(1<<16 | 16)
+	lastID := uint64(1<<16 | 32)
 	last := backend.ports[lastID].(*framePort)
 	first := backend.ports[1<<16|1]
 	backend.destination = lastID
@@ -213,13 +213,13 @@ func TestPacketBackendReconcilesSixteenVFsAndDropsRemovedTraffic(t *testing.T) {
 	if backend.ports[1<<16|1] != first {
 		t.Fatal("retained VF TAP was replaced")
 	}
-	if err := backend.SetHostFunctions(17); err != nil {
+	if err := backend.SetHostFunctions(33); err != nil {
 		t.Fatal(err)
 	}
-	if backend.ports[lastID] == nil || backend.ports[lastID] == last || len(backend.ports) != 19 {
+	if backend.ports[lastID] == nil || backend.ports[lastID] == last || len(backend.ports) != 35 {
 		t.Fatal("new capacity did not create fresh VF TAPs")
 	}
-	for _, count := range []uint16{0, 18} {
+	for _, count := range []uint16{0, 34} {
 		if err := backend.SetHostFunctions(count); err == nil || err.Error() != "Device host function count is invalid" {
 			t.Fatalf("count %d: %v", count, err)
 		}

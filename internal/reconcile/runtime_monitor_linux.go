@@ -202,6 +202,9 @@ func (m *RuntimeExitMonitor) scan(ctx context.Context, epollFD int, watches map[
 			return errors.Join(err, errors.Join(failures...))
 		}
 		key := runtimeWatchKey{directory: request.directory, machineID: machine.ID}
+		if machine.BootIntent != nil {
+			m.requestMachineReconciliation(request.directory, request.config, machine.ID)
+		}
 		if machine.Runtime == nil {
 			continue
 		}

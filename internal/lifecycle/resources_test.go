@@ -130,3 +130,28 @@ func TestUpdateStackResourcesPersistsMachineType(t *testing.T) {
 		t.Fatalf("persisted resources = %d CPUs, %d MiB", persisted.CPUs, persisted.MemoryMiB)
 	}
 }
+
+func TestUpdateStackResourcesTogglesHugeTLB(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	machine := domain.Machine{ID: "node", Name: "node", Stack: "demo", State: domain.MachineStopped, CPUs: 2, MemoryMiB: 2048, DiskPath: "/existing/disk.qcow2"}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	service := NewMachineService(store, nil, nil, nil)
+	expected := StackMachineResources{CPUs: 2, MemoryMiB: 2048}
+	for _, enabled := range []bool{true, false} {
+		desired := expected
+		desired.HugetlbBacked = enabled
+		if _, err := service.UpdateStackResources(t.Context(), machine.ID, "demo", expected, desired); err != nil {
+			t.Fatal(err)
+		}
+		got, err := store.Resolve(t.Context(), machine.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.HugetlbBacked != enabled || got.ID != machine.ID || got.DiskPath != machine.DiskPath {
+			t.Fatalf("unexpected machine: %+v", got)
+		}
+		expected = desired
+	}
+}

@@ -361,9 +361,20 @@ func TestSFManagerOwnsEnoughReceiveResourcesForRepresentors(t *testing.T) {
 	}
 	// Each representor owns three steering tables in the parent NIC namespace.
 	// Cover the full SF pool as well as the uplink and host representors.
+	query := make([]byte, 16)
+	binary.BigEndian.PutUint16(query[6:], 7<<1)
+	flowCaps := firmware(t, m, 0x100, query, 4112)
+	if flowCaps[0] != 0 {
+		t.Fatalf("query flow table capacity: %x", flowCaps[0])
+	}
+	properties := section(flowCaps[16:], "flow_table_nic_cap", "flow_table_properties_nic_receive")
+	tableCapacity := 1 << get(properties, "flow_table_prop_layout", "log_max_ft_num")
+	if tableCapacity < (MaxSFs+MaxVFs+3)*3 {
+		t.Fatal("flow table budget cannot cover all representors")
+	}
 	in = make([]byte, 64)
 	in[27] = 4
-	for i := 1; i <= 256; i++ {
+	for i := 1; i <= tableCapacity; i++ {
 		mustCommand(t, m, 0x930, in)
 	}
 	if out := firmware(t, m, 0x930, in, 16); out[0] != 0xf {
@@ -492,10 +503,16 @@ func TestSFManagerHasQueueCapacityForAllRepresentors(t *testing.T) {
 				t.Fatal("queue allocation exceeded advertised capacity")
 			}
 			remove := make([]byte, 16)
-			binary.BigEndian.PutUint32(remove[8:], uint32(capacity))
-			mustCommand(t, m, removeOp, remove)
-			if got := mustCommand(t, m, tc.kind, in); got != uint32(capacity) {
-				t.Fatalf("freed queue was not reusable: %d", got)
+			// Free the highest ID before a lower hole: allocation must rewind
+			// and reuse the lowest available ID, even after exhaustion.
+			for _, id := range []uint32{uint32(capacity), uint32(capacity / 2)} {
+				binary.BigEndian.PutUint32(remove[8:], id)
+				mustCommand(t, m, removeOp, remove)
+			}
+			for _, want := range []uint32{uint32(capacity / 2), uint32(capacity)} {
+				if got := mustCommand(t, m, tc.kind, in); got != want {
+					t.Fatalf("freed queue ID = %d, want lowest free ID %d", got, want)
+				}
 			}
 		})
 	}

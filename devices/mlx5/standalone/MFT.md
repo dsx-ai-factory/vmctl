@@ -14,8 +14,8 @@ Real guest VPD and reset checks passed on Spark with merged-main runtime
 `063ca7ac`. It requires a fresh logical device and a runtime with PCI VPD
 support. Full DPF provisioning is a separate acceptance workflow.
 
-The compatibility target is unchanged NVIDIA `mlxprivhost`, `mlxconfig`, and
-`mlxreg` tools in both client guests. The host and DPU client functions should
+The compatibility target is unchanged NVIDIA `flint`, `mlxprivhost`, `mlxconfig`,
+and `mlxreg` tools in both client guests. The host and DPU client functions should
 expose the hardware management interface. Requests must reach the same logical
 device authority through the DPU server attachment. The device owns
 configuration persistence outside VM disks. The DPU service queries it and
@@ -57,7 +57,7 @@ versions. It does not replace the guest's stock `mlx5_core` driver. The probe
 uses MFT's [direct PCI access](https://docs.nvidia.com/networking/display/mftv421/running%2Bmst%2Bin%2Ban%2Benvironment%2Bwithout%2Ba%2Bkernel),
 without installing or loading MST kernel modules.
 
-Both guests exercise their `15b3:a2d6` client PF, discovered from real PCI
+Both guests exercise their `15b3:a2dc` client PF, discovered from real PCI
 sysfs. The `1234:11f2` server is reserved for the DPU backend. The probe runs:
 
 - `mcra BDF 0xf0014.0:16`, expecting BlueField-2 identity `0x214`.
@@ -121,22 +121,78 @@ callbacks. Transport backpressure retains completed replies without applying
 the mutation again. The OS reads configuration through server BAR0 and handles
 packets through BAR1; it cannot replace the firmware authority by writing BAR2.
 
-The supported register subset is `MGIR`, `MNVGC`, `MMHI`, `MNVQC`, and `MNVDA`.
+The configuration register subset is `MGIR`, `MNVGC`, `MMHI`, `MNVQC`,
+`MNVDA`, and `MNVIA` (NV configuration reset).
 It exposes truthful software identity, one external host and one DPU, privilege
 capabilities, and these NVConfig TLVs:
 
 | TLV | Supported behavior |
 |---|---|
+| Base MAC/GUID, `0x00000002` | Read-only device-owned factory MAC; no GUID support |
+| Base MAC/GUID capabilities, `0x00000003` | Read-only 256-address function suffix range |
 | Host privilege, `0x07000083` | Shared `PRIVILEGED`/`RESTRICTED` mode; only DPU writes |
 | Internal CPU, `0x0000000c` | Stored `INTERNAL_CPU_MODEL` value and factory default; only DPU writes |
 | Global PCI, `0x00000080` | Saved `NUM_OF_VFS` and `SRIOV_EN`, activated at host restart; restricted host cannot write |
-| Global PCI capabilities, `0x00000081` | Read-only one-PF/16-VF capability; factory configuration has two VFs |
+| Global PCI capabilities, `0x00000081` | Read-only one-PF/32-VF capability; factory configuration has two VFs |
+
+### Flint firmware inventory
+
+`flint -d <PCI-address> q full` uses `MCAM` to discover firmware-control
+registers, `MCQS` to enumerate the single active boot component, `MCQI` to
+read its capabilities and version, and `MQIS` to read software identity
+strings. Offset/length reads are bounded. Unknown components, downstream
+devices, information types, and malformed buffers are rejected.
+
+The component identifies itself as `VMCTL_SOFTWARE`. Its numeric firmware
+version is zero; it does not claim a released NVIDIA firmware image. `MGIR`
+and the read-only base-MAC NV TLVs obtain the factory MAC from the persisted
+logical-device identity. Both clients report that same factory address even
+when Linux changes a live interface address.
+
+`MCAM` advertises register availability so unmodified Flint can select this
+query path. It does not grant flash-write permission: `MCC` only reports idle,
+`MCDA` rejects image data access, all component-register SET requests fail,
+and `MCQI` advertises no flash image size, read enable, write capacity, or DMA
+transfer support. Firmware burning and flash dumps remain unsupported.
+
+The acceptance workflow compares real Flint output in both guests with the
+server's device ID, repeats the query while a live interface MAC is overridden,
+restores that interface address, and checks the original factory MAC after guest resets and an NV configuration
+reset.
+The separate NICo lab wrapper is retained until its own provisioning workflow
+has been qualified with vendor Flint.
 
 A GET accepts MFT's full 256-byte buffer and returns the actual TLV length.
 Unsupported registers, values, and methods fail explicitly. SET unavailable
 to a caller returns register status 6 (method not supported). There are no
 CLI shims, patched vendor binaries, synthetic sysfs files, or client-side
 persistent configuration copies.
+
+## Flint query verification: 2026-10-03
+
+The amd64 standalone workflow passed inside a disposable nested-KVM
+`library/vmctl-dev:latest` VM with the PR's checkout-built runtime, Ubuntu
+26.04 guests, stock kernel `7.0.0-30-generic`, and unchanged NVIDIA MFT
+`4.34.1-25`. `flint -d <PCI-address> q full` succeeded in both host and DPU,
+reported `VMCTL_SOFTWARE`, and returned the same device-owned factory MAC
+with a 256-address allocation and no GUID support. Live Linux MAC overrides
+were applied and restored in both guests without changing Flint's factory
+identity. The factory identity also survived complete guest stop/start and
+real `mlxconfig reset`, compared against the identity captured before those
+operations.
+
+The complete workflow printed `MLX5_OFFICIAL_MFT_EXIT=0`, including existing
+privilege restrictions, configuration persistence, 32-VF capacity/forwarding,
+PF and VF forwarding, jumbo packets, driver queue health, and OVS recovery.
+The Go regression tests fail without component-register support and include
+the vendor's 128-byte request in a 124-byte MCQI data area. The full mlx5 Go
+suite, control/management race checks, and Staticcheck `v0.8.0-rc.1` passed.
+A repeat run with a 1 GiB host guest passed all Flint checks but exhausted
+guest memory while enumerating 32 VFs. The amd64 fixture now allocates 2 GiB
+to that guest. The complete rerun passed with a 12 GiB outer VM and printed
+`MLX5_OFFICIAL_MFT_EXIT=0`; all inner and outer test VMs were removed. This
+qualifies the native device query path; NICo provisioning with its separate
+wrapper removed was not tested.
 
 ## Spark PCI VPD verification: 2026-09-20
 

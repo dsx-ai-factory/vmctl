@@ -58,6 +58,36 @@ func TestCommandAttachesRawVolumesWithStableIdentityAndAccessMode(t *testing.T) 
 	}
 }
 
+func TestCommandRootDiskUsesDedicatedIOThread(t *testing.T) {
+	for _, arch := range []string{"amd64", "arm64"} {
+		for _, disk := range []string{"", "/state/machines/node/disk.qcow2"} {
+			t.Run(arch+disk, func(t *testing.T) {
+				request := StartRequest{Name: "node", Architecture: arch, CPUs: 2, MemoryMiB: 1024, DiskPath: disk}
+				_, args, err := commandForHost(request, Runtime{}, arch)
+				if err != nil {
+					t.Fatal(err)
+				}
+				objects, attached := 0, 0
+				for i := 0; i+1 < len(args); i++ {
+					if args[i] == "-object" && args[i+1] == "iothread,id=vm-root-io" {
+						objects++
+					}
+					if args[i] == "-device" && strings.HasPrefix(args[i+1], "virtio-blk-pci,id=vm-root-device,") && strings.Contains(args[i+1], ",iothread=vm-root-io") {
+						attached++
+					}
+				}
+				want := 0
+				if disk != "" {
+					want = 1
+				}
+				if objects != want || attached != want {
+					t.Fatalf("root IOThread objects = %d, attached devices = %d; want %d each: %v", objects, attached, want, args)
+				}
+			})
+		}
+	}
+}
+
 func TestCommandSelectsAccelerationForHostAndGuestArchitectures(t *testing.T) {
 	tests := []struct {
 		name             string
@@ -271,5 +301,51 @@ func TestCommandReservesConfiguredQ35NICSlots(t *testing.T) {
 	}
 	if strings.Contains(joined, "id=nic-slot-3") {
 		t.Fatalf("QEMU args reserved more than three NIC slots: %s", joined)
+	}
+}
+
+func TestCommandHugeTLBBacking(t *testing.T) {
+	for _, arch := range []string{"amd64", "arm64"} {
+		for _, enabled := range []bool{false, true} {
+			_, args, err := commandForHost(StartRequest{Name: "node", Architecture: arch, CPUs: 2, MemoryMiB: 327680, HugetlbBacked: enabled}, Runtime{}, arch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			joined := strings.Join(args, " ")
+			for _, setting := range []string{"memory-backend=vm-ram", "-object memory-backend-memfd,id=vm-ram,size=327680M,hugetlb=on,prealloc=on"} {
+				if strings.Contains(joined, setting) != enabled {
+					t.Fatalf("arch=%s enabled=%t: %s", arch, enabled, joined)
+				}
+			}
+		}
+	}
+	_, _, err := commandForHost(StartRequest{Architecture: "arm64", MachineType: "virt,memory-backend=custom", HugetlbBacked: true}, Runtime{}, "arm64")
+	want := "HugeTLB backing conflicts with the machine memory backend\n  hint: remove memory-backend from machine_type when hugetlb_backed is true"
+	if err == nil || err.Error() != want {
+		t.Fatalf("error=%v, want %q", err, want)
+	}
+}
+
+// Keep root disks compatible with hosts where io_uring is unavailable.
+func TestCommandRootDiskUsesDefaultAIO(t *testing.T) {
+	for _, arch := range []string{"amd64", "arm64"} {
+		t.Run(arch, func(t *testing.T) {
+			_, args, err := commandForHost(StartRequest{Name: "node", Architecture: arch, CPUs: 2, MemoryMiB: 1024, DiskPath: "/root.qcow2"}, Runtime{}, arch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for i := 0; i+1 < len(args); i++ {
+				if args[i] == "-drive" && strings.HasPrefix(args[i+1], "file=/root.qcow2,") {
+					found = true
+					if strings.Contains(args[i+1], ",aio=") || !strings.Contains(args[i+1], ",cache=none") {
+						t.Fatalf("root disk must retain direct I/O without forcing an AIO backend: %s", args[i+1])
+					}
+				}
+			}
+			if !found {
+				t.Fatal("root disk was not configured")
+			}
+		})
 	}
 }

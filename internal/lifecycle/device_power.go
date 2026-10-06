@@ -37,7 +37,7 @@ func (s MachineService) EnsureDeviceOn(ctx context.Context, target string, autho
 				return domain.Machine{}, err
 			}
 		}
-		if machine.Restart != nil || machine.Runtime != nil && machine.Runtime.Phase != domain.RuntimeRunning {
+		if machine.BootIntent != nil || machine.Runtime != nil && machine.Runtime.Phase != domain.RuntimeRunning {
 			return domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device power request conflicts with a machine transition"}
 		}
 		if machine.State == domain.MachineRunning || machine.State == domain.MachineFrozen {

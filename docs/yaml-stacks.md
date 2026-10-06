@@ -447,3 +447,37 @@ QEMU 10.1 or newer, and EL2-capable firmware. The Station lab uses
 `kvm-arm.mode=nested` and edk2 2025.11; its kernel needs `sve=off` to avoid an
 unsupported EL2 register access during guest boot. Verify KVM availability
 inside the guest before provisioning nested workloads.
+
+### HugeTLB-backed guest RAM
+
+Set `vms.<name>.hugetlb_backed: true` to use a Linux HugeTLB-backed QEMU
+memory backend with full memory preallocation before boot. The default is
+`false`; omitted and explicitly false settings retain ordinary RAM backing.
+Existing stack files need no changes. Values must be YAML booleans.
+
+```yaml
+vms:
+  worker:
+    image: library/ubuntu-arm64:latest
+    arch: aarch64
+    machine_type: virt,virtualization=off
+    accelerator: kvm
+    memory_mib: 327680
+    hugetlb_backed: true
+```
+
+The host administrator must provision enough free HugeTLB pages of the host's
+**default hugepage size** (shown by `Hugepagesize` in `/proc/meminfo`) on the
+NUMA nodes allowed for the VM daemon. For example, 320GiB requires 163,840
+2MiB pages. The VM memory size must be a multiple of that page size. The daemon
+must have permission to allocate HugeTLB memory, such as membership in the group
+selected by `vm.hugetlb_shm_group`. vmctl does not resize the host pool or change
+host permissions automatically. Startup fails if allocation is unavailable;
+there is no fallback to ordinary pages.
+
+Changing this setting uses `vm stack up`'s restart flow and preserves the machine
+and its disks. An in-guest reboot alone does not apply it. HugeTLB backing is
+independent of nested virtualization and guest transparent hugepages. Host KSM
+cannot deduplicate this RAM, and unused reserved pool capacity is unavailable to
+ordinary host allocations. Do not combine this flag with an explicit
+`memory-backend` property in `machine_type`.

@@ -369,14 +369,14 @@ func machineFromResolvedSpec(spec machinespec.ResolvedMachineSpec, createdAt tim
 		Image: spec.Image.Tag, BackingImageID: spec.Image.ID, BackingImageHash: spec.Image.Hash,
 		Arch: spec.Arch, MachineType: spec.MachineType, CPUModel: spec.CPUModel,
 		SMBIOSManufacturer: spec.SMBIOSManufacturer, SMBIOSProduct: spec.SMBIOSProduct, SMBIOSSerial: spec.SMBIOSSerial,
-		CPUs: spec.CPUs, MemoryMiB: spec.MemoryMiB, MaxNICSlots: spec.MaxNICSlots, NICModel: spec.NICModel, Firmware: spec.Firmware, FirmwareImage: spec.FirmwareImage, FirmwareDigest: spec.FirmwareDigest,
+		CPUs: spec.CPUs, MemoryMiB: spec.MemoryMiB, HugetlbBacked: spec.HugetlbBacked, MaxNICSlots: spec.MaxNICSlots, NICModel: spec.NICModel, Firmware: spec.Firmware, FirmwareImage: spec.FirmwareImage, FirmwareDigest: spec.FirmwareDigest,
 		NICs: append([]domain.MachineNIC(nil), spec.NICs...), AllowEgress: spec.AllowEgress,
 		Publications: append([]domain.PortPublication(nil), spec.Publications...),
 		Env:          maps.Clone(spec.Environment), BootOnceNetwork: spec.BootOnceNetwork,
 		// Seed the image's first-boot preference once, when registering a new
 		// machine. The immutable image intent must not re-arm subsequent starts.
-		PendingBootOnceNetwork: spec.BootOnceNetwork,
-		VsockCID:               spec.VsockCID, SSHUser: spec.SSHUser,
+		BootSetting: initialBootSetting(spec.ID, spec.BootOnceNetwork),
+		VsockCID:    spec.VsockCID, SSHUser: spec.SSHUser,
 		ImageProbes: spec.ImageProbes, ProbeOverride: spec.ProbeOverride, Probes: spec.Probes,
 		State: domain.MachineStopped, CreatedAt: createdAt,
 	}
@@ -388,4 +388,11 @@ func invalidMachineCreate(reason string) error {
 
 func unavailableMachineCreate(reason string) error {
 	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine creation service is unavailable", Fields: []diagnostic.Field{{Label: "reason", Value: reason}}}
+}
+
+func initialBootSetting(id string, network bool) *domain.BootSetting {
+	if !network {
+		return nil
+	}
+	return &domain.BootSetting{ID: "initial-" + id, Lifetime: domain.BootOnce, Option: domain.BootOption{Source: domain.BootNetwork}}
 }

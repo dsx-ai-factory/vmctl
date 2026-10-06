@@ -51,6 +51,7 @@ for machine in mlx5-host mlx5-dpu; do
     vm cp "$package" "$machine:/tmp/mft.deb"
     vm cp "$fixture/mft-install.sh" "$machine:/tmp/mft-install.sh"
     vm cp "$fixture/mft-guest.sh" "$machine:/tmp/mft-guest.sh"
+    vm cp "$fixture/flint-guest.py" "$machine:/var/tmp/flint-guest.py"
     vm cp "$fixture/mft-actions.sh" "$machine:/var/tmp/mft-actions.sh"
     vm cp "$fixture/firmware-guest.sh" "$machine:/var/tmp/firmware-guest.sh"
 done
@@ -139,7 +140,19 @@ PYCODE
     action mlx5-host deny-nv
     action mlx5-host deny-privilege
 }
+flint_identity() {
+    local snapshot expected machine
+    snapshot=$(firmware mlx5-dpu snapshot)
+    expected=$(python3 -c 'import json,sys; print("02%08x00" % json.loads(sys.argv[1])["device_id"])' "$snapshot")
+    [[ $expected == "$factory_mac" ]] || { echo 'Factory MAC changed across reset.' >&2; return 1; }
+    for machine in mlx5-host mlx5-dpu; do
+        vm shell "$machine" -- sudo python3 /var/tmp/flint-guest.py "$expected" "${1:-query}"
+    done
+}
 acceptance() {
+    local factory_mac
+    factory_mac=$(firmware mlx5-dpu snapshot | python3 -c 'import json,sys; print("02%08x00" % json.load(sys.stdin)["device_id"])')
+    flint_identity override
     for machine in mlx5-host mlx5-dpu; do
         action "$machine" mode RESTRICTED
     done
@@ -188,6 +201,9 @@ acceptance() {
     firmware mlx5-host capacity 2
     assert_configuration 2 2 1 1
     printf 'MLX5_RESET_CONFIGURATION_PASSED\n'
+    flint_identity
+    action mlx5-dpu reset-nv
+    flint_identity
     bash "$fixture/identity-test.sh" "$serial"
     if [[ ${MLX5_TEST_DPU_REPLACEMENT:-0} == 1 ]]; then
         replace_dpu
@@ -208,7 +224,7 @@ acceptance() {
 if [[ $failure == 0 ]]; then
     # Run in a separate strict shell: testing a shell function with `if !`
     # would disable errexit inside its body and hide failed assertions.
-    export -f action wait_mode firmware assert_configuration replace_dpu acceptance
+    export -f action wait_mode firmware assert_configuration replace_dpu flint_identity acceptance
     export fixture stack control backend package results serial
     if ! bash -euo pipefail -c acceptance; then
         failure=1

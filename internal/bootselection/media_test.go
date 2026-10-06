@@ -51,11 +51,10 @@ func TestValidateExactMediaIdentity(t *testing.T) {
 	}
 }
 
-func TestUncertainDiagnostic(t *testing.T) {
-	err := Uncertain(domain.Machine{Name: "node", MediaBootAttempt: &domain.MediaBootAttempt{
-		Selection: domain.MediaBootSelection{MediaID: "installer"}, Generation: "generation"}})
-	want := "media boot start outcome is uncertain\n  machine: node\n  media ID: installer\n  runtime generation: generation\n  hint: inspect the target console; use BMC ForceOff before explicitly selecting media again if another attempt is required"
-	if err.Error() != want {
-		t.Fatalf("error = %q, want %q", err, want)
+func TestInvalidBootOptionDiagnostic(t *testing.T) {
+	err := ValidateOption(domain.BootOption{Source: "http"})
+	want := "boot option is invalid\n  hint: select disk, network, or an owned media attachment with its immutable content identity"
+	if err == nil || err.Error() != want {
+		t.Fatalf("error = %v, want %s", err, want)
 	}
 }

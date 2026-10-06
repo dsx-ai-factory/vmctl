@@ -88,6 +88,18 @@ Register `OnClose` first and join those workers there. `OnAttach` must return
 promptly; it must not perform blocking file operations itself. See
 [device filesystems](device-filesystem.md) for durability and lifetime rules.
 
+A port may declare `UseNetwork()` for one optional managed Ethernet uplink.
+During `OnAttach`, obtain `device.NetworkProvider` from `VMD()` and call
+`Network(notifier)`. A nil network means the stack did not bind an uplink.
+`TryTransmit` copies complete Ethernet frames into a bounded queue and returns
+false under backpressure; `TryReceive` transfers ownership of a received frame.
+The notifier schedules frontend work for packets, restored capacity, and errors.
+Return terminal errors from `Errors()` at the frontend event boundary. Call
+`Reset()` when resetting the device to discard queued traffic. The runtime closes
+the uplink after device cleanup and joins its workers. Device code never sees a
+host interface name, namespace, or file descriptor. No additional PCI function,
+guest TAP, or guest packet service is involved.
+
 The runtime checks the complete PCI interface against the packaged descriptor
 before calling `OnAttach`. A mismatch or missing required filesystem fails
 initialization and runs cleanup. Metadata generation calls setup and cleanup for

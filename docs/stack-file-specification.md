@@ -323,11 +323,23 @@ Device names and local binding names contain 1–64
 ASCII letters, digits, `_`, `.`, or `-`, starting with a letter or digit.
 
 `vms.<machine>.devices.<binding>` contains required string fields `source` and
-`port`, and optional string `pci_address`. `source` must name a top-level
+`port`, and optional strings `pci_address` and `network`. `source` must name a top-level
 declaration; `port` must name one of that ABI 2 device manifest's two or three
 named interfaces. For native PCI devices, the selected port
 determines the attachment's PCI identity and BAR layout. A port may be bound once across
 the stack. The prototype accepts up to 13 native PCI attachments per x86_64 q35 or aarch64 virt VM.
+`network` names a network declared in the top-level `networks` mapping and
+connects that attachment's declared Ethernet uplink. The device package must
+declare network support for the selected port. Unknown networks and unsupported
+ports are rejected before VM creation. Omission or an empty string creates no
+direct uplink; existing device stacks keep their behavior. Each managed network
+may occur only once per VM, including ordinary NICs and device uplinks.
+The binding creates no additional guest PCI NIC and consumes no `max_nic_slots`
+slot. The native device owns its Ethernet identity and the guest owns network
+policy. Uplink additions/removals require a stopped VM; stack reconciliation
+recycles an active VM when applying them. Retargeting an existing binding follows
+the existing stack network reconciliation constraints.
+
 When every attachment omits `pci_address` (or sets it to an empty string),
 attachments retain their existing placement in binding-name order, each on its
 own PCI root port in slots `0x12` through `0x1e`. Direct NICs and egress reserve any overlapping slots;
@@ -404,10 +416,11 @@ Each `vms` key is the stack-local VM name.
 | `firmware` | string path or mapping (0.5 and 0.6) | no | runtime platform default | QEMU boot firmware file or OCI package. |
 | `cpus` | integer | no | image or runtime defaults | Restart-mutable positive virtual CPU override; zero means unset. |
 | `memory_mib` | integer | no | image or runtime defaults | Restart-mutable positive memory override in MiB; zero means unset. |
+| `hugetlb_backed` | boolean | no | `false` | Preallocate guest RAM from the host default-size HugeTLB pool; changes restart the VM while preserving its identity and disk. |
 | `max_nic_slots` | integer | no | `8` | Managed NIC capacity, from 1 through 16 and not less than the declared NIC count. |
 | `nics` | ordered list of NICs | no | one NIC on `default` when omitted or null | Guest network attachments in PCI/device order. In 0.6, an explicit empty list disables ordinary managed NICs. |
 | `volumes` | ordered list of volume attachments | no; 0.4, 0.5, and 0.6 only | empty | Additional persistent raw block devices declared at the top level. |
-| `devices` | mapping of local binding name to device attachment | no; 0.5 and 0.6 only | empty | Each attachment requires `source` (a top-level device) and `port` (a declared device port); optional `pci_address` selects a guest endpoint address and optional `lifecycle` lists independent `observe` / `ensure_on` grants. |
+| `devices` | mapping of local binding name to device attachment | no; 0.5 and 0.6 only | empty | Each attachment requires `source` (a top-level device) and `port` (a declared device port); optional `pci_address` selects a guest endpoint address, optional `network` binds a declared managed network to a supported uplink, and optional `lifecycle` lists independent `observe` / `ensure_on` grants. |
 | `allow_egress` | boolean | no | `false` | Permit host-mediated VM egress. Required when `publish` is non-empty. |
 | `publish` | list of publications | no | empty | Host TCP ports forwarded to guest TCP ports. |
 | `env` | mapping of name to environment value | no | empty | First-boot guest environment values. |

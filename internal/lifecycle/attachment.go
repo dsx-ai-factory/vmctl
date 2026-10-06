@@ -104,6 +104,16 @@ func (s attachmentService) Reconcile(ctx context.Context, target string) (domain
 }
 
 func (s attachmentService) reconcileReferenced(ctx context.Context, machine domain.Machine, desired domain.MachineNIC, runtimeNIC domain.RuntimeNIC) (domain.Machine, error) {
+	if desired.NativeDevice != "" {
+		tap, err := s.NetworkObserver.ObserveNIC(ctx, runtimeNIC)
+		if err != nil {
+			return domain.Machine{}, err
+		}
+		if runtimeNIC.Phase != domain.RuntimeNICAttached || runtimeNIC.DeviceID != "" || runtimeNIC.NetdevID != "" || !tap.NamespaceAlive || !tap.NamespaceOwned || !tap.TapPresent {
+			return domain.Machine{}, restartRequired(machine, "native device uplink requires a complete runtime attachment", &runtimeNIC, tap)
+		}
+		return machine, nil
+	}
 	qemuState, tapState, err := s.observeNIC(ctx, machine, runtimeNIC)
 	if err != nil {
 		return domain.Machine{}, err
@@ -169,6 +179,9 @@ func (s attachmentService) reconcileReferenced(ctx context.Context, machine doma
 }
 
 func (s attachmentService) reconcileOrphan(ctx context.Context, machine domain.Machine, runtimeNIC domain.RuntimeNIC) (domain.Machine, error) {
+	if runtimeNIC.NetdevID == "" {
+		return domain.Machine{}, restartRequired(machine, "native device uplink is no longer declared", &runtimeNIC, vmnetwork.NICRuntimeObservation{})
+	}
 	qemuState, tapState, err := s.observeNIC(ctx, machine, runtimeNIC)
 	if err != nil {
 		return domain.Machine{}, err
@@ -301,6 +314,9 @@ func (s attachmentService) attach(ctx context.Context, target, stack string, nic
 	if err != nil {
 		return domain.Machine{}, err
 	}
+	if nic.NativeDevice != "" && machine.State != domain.MachineStopped {
+		return domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "native device uplinks cannot be attached live", Hint: "stop the machine before changing its device uplink"}
+	}
 	if plannedSlot && machine.State == domain.MachineFrozen {
 		return domain.Machine{}, attachmentRace(&machine, "stack reconciliation", nic.NetworkName)
 	}
@@ -313,7 +329,7 @@ func (s attachmentService) attach(ctx context.Context, target, stack string, nic
 			}
 		}
 	}
-	if len(machine.NICs) >= machine.MaxNICSlots {
+	if nic.NativeDevice == "" && domain.GuestNICCount(machine.NICs) >= machine.MaxNICSlots {
 		return domain.Machine{}, &diagnostic.Error{
 			Code: diagnostic.CodeConflict, Summary: "machine has no available managed NIC slots",
 			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "configured capacity", Value: fmt.Sprint(machine.MaxNICSlots)}, {Label: "attached managed NICs", Value: fmt.Sprint(len(machine.NICs))}},
@@ -324,7 +340,7 @@ func (s attachmentService) attach(ctx context.Context, target, stack string, nic
 	if nic.AttachmentID == "" {
 		nic.AttachmentID = nic.NetworkName
 	}
-	availableSlot := availableNICSlot(machine.NICs)
+	availableSlot := availableNICSlot(machine.NICs, nic.NativeDevice != "")
 	if plannedSlot && nic.Slot != availableSlot {
 		return domain.Machine{}, attachmentRace(&machine, "attach", nic.NetworkName)
 	}
@@ -446,7 +462,7 @@ func (s attachmentService) UpdateStack(ctx context.Context, target, stack string
 }
 
 func validatePlannedStackNICs(machine domain.Machine, desired []domain.MachineNIC) error {
-	if len(desired) > machine.MaxNICSlots {
+	if domain.GuestNICCount(desired) > machine.MaxNICSlots {
 		return &diagnostic.Error{
 			Code: diagnostic.CodeInternal, Summary: "planned stack network change exceeds machine capacity",
 			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "configured capacity", Value: fmt.Sprint(machine.MaxNICSlots)}, {Label: "planned managed NICs", Value: fmt.Sprint(len(desired))}},
@@ -457,7 +473,7 @@ func validatePlannedStackNICs(machine domain.Machine, desired []domain.MachineNI
 	slots := make(map[int]struct{}, len(desired))
 	macs := make(map[string]struct{}, len(desired))
 	for _, nic := range desired {
-		if nic.AttachmentID == "" || nic.NetworkID == "" || nic.NetworkName == "" || nic.Slot < 0 || nic.Slot >= machine.MaxNICSlots {
+		if nic.AttachmentID == "" || nic.NetworkID == "" || nic.NetworkName == "" || nic.Slot < 0 || (nic.NativeDevice == "" && nic.Slot >= machine.MaxNICSlots) || (nic.NativeDevice != "" && nic.Slot < domain.MaximumMaxNICSlots) {
 			return invalidPlannedStackNIC(machine, nic, "required identity or slot is invalid")
 		}
 		if _, exists := attachments[nic.AttachmentID]; exists {
@@ -622,12 +638,16 @@ func sameAttachmentSnapshot(current, snapshot domain.Machine) bool {
 		slices.Equal(current.NICs, snapshot.NICs) && reflect.DeepEqual(current.Runtime, snapshot.Runtime)
 }
 
-func availableNICSlot(nics []domain.MachineNIC) int {
+func availableNICSlot(nics []domain.MachineNIC, native ...bool) int {
 	used := make(map[int]struct{}, len(nics))
 	for _, nic := range nics {
 		used[nic.Slot] = struct{}{}
 	}
-	for slot := 0; ; slot++ {
+	start := 0
+	if len(native) != 0 && native[0] {
+		start = domain.MaximumMaxNICSlots
+	}
+	for slot := start; ; slot++ {
 		if _, exists := used[slot]; !exists {
 			return slot
 		}

@@ -57,6 +57,9 @@ func MachineDifferences(spec ResolvedMachineSpec, machine domain.Machine) []Fiel
 	if spec.CPUs != machine.CPUs {
 		differences = append(differences, FieldCPUs)
 	}
+	if spec.HugetlbBacked != machine.HugetlbBacked {
+		differences = append(differences, FieldHugetlbBacked)
+	}
 	if spec.MemoryMiB != machine.MemoryMiB {
 		differences = append(differences, FieldMemory)
 	}

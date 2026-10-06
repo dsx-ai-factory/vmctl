@@ -24,7 +24,7 @@ enable_function() {
 
 native_port() {
     local function=${1:?expected host function number} port path deadline=$((SECONDS+60))
-    [[ $function =~ ^[0-9]+$ && $function -le 16 ]]
+    [[ $function =~ ^[0-9]+$ && $function -le 32 ]]
     port=c1pf0
     if [[ $function != 0 ]]; then port=c1pf0vf$((function-1)); fi
     local -a matches
@@ -60,7 +60,7 @@ case "$command" in
         find_function 0x1234 0x11f2 >/dev/null
         printf 'blacklist mlx5_ib\n' > /etc/modprobe.d/mlx5-ethernet-only.conf
         if [[ -d /sys/module/mlx5_ib ]]; then rmmod mlx5_ib; fi
-        client=$(find_function 0x15b3 0xa2d6)
+        client=$(find_function 0x15b3 0xa2dc)
         devlink dev eswitch set "pci/${client##*/}" mode switchdev
         ;;
     native-port)
@@ -76,10 +76,10 @@ case "$command" in
         ovs-vsctl --timeout=5 del-port "$interface"
         ;;
     find-client)
-        find_function 0x15b3 0xa2d6
+        find_function 0x15b3 0xa2dc
         ;;
     client)
-        client=$(find_function 0x15b3 0xa2d6)
+        client=$(find_function 0x15b3 0xa2dc)
         enable_function "$client"
         exec /usr/local/bin/mlx5-control "$@" --bar "$client/resource1"
         ;;
@@ -91,13 +91,13 @@ case "$command" in
     install)
         role=${1:?expected host or dpu}
         [[ $role == host || $role == dpu ]]
-        client=$(find_function 0x15b3 0xa2d6)
+        client=$(find_function 0x15b3 0xa2dc)
         [[ $(stat -c %s "$client/resource0") == 1048576 ]]
         [[ $(stat -c %s "$client/resource1") == 4096 ]]
         install -d /usr/local/libexec
         install -m 0755 /tmp/mlx5-standalone /usr/local/libexec/mlx5-standalone
         install -m 0755 /tmp/mlx5-control /usr/local/bin/mlx5-control
-        printf '%s client: %s (15b3:a2d6, firmware BAR0, control BAR1)\n' "$role" "$client"
+        printf '%s client: %s (15b3:a2dc, firmware BAR0, control BAR1)\n' "$role" "$client"
         if [[ $role == host ]]; then
             for path in /sys/bus/pci/devices/*; do
                 if [[ $(cat "$path/vendor") == 0x1234 && $(cat "$path/device") == 0x11f2 ]]; then

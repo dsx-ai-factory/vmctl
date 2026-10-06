@@ -10,6 +10,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/bootselection"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/identifier"
 	"github.com/nvidia-dev/vmctl/internal/state"
 )
 
@@ -22,15 +23,9 @@ type bootSelectionStatus struct {
 	MediaID string `json:"media_id,omitempty"`
 }
 
-type bootAttemptStatus struct {
-	MediaID string `json:"media_id"`
-	State   string `json:"state"`
-}
-
 type bootSelectionResponse struct {
 	Pending  bootSelectionStatus  `json:"pending"`
 	Reserved *bootSelectionStatus `json:"reserved,omitempty"`
-	Attempt  *bootAttemptStatus   `json:"attempt,omitempty"`
 }
 
 type bootSelectionBroker interface {
@@ -38,26 +33,54 @@ type bootSelectionBroker interface {
 	SetBootMedia(context.Context, uint32, string) (bootSelectionResponse, error)
 }
 
-func selectionStatus(network bool, media *domain.MediaBootSelection) bootSelectionStatus {
-	if media != nil {
-		return bootSelectionStatus{Device: "media", MediaID: media.MediaID}
-	}
-	if network {
-		return bootSelectionStatus{Device: "network"}
-	}
-	return bootSelectionStatus{Device: "disk"}
-}
-
 func machineBootSelection(machine domain.Machine) bootSelectionResponse {
-	result := bootSelectionResponse{Pending: selectionStatus(machine.PendingBootOnceNetwork, machine.PendingMediaBoot)}
-	if machine.Restart != nil {
-		reserved := selectionStatus(machine.Restart.BootOnceNetwork, machine.Restart.MediaBoot)
+	result := bootSelectionResponse{Pending: bootSelectionStatus{Device: "disk"}}
+	if machine.BootSetting != nil {
+		result.Pending = optionStatus(machine.BootSetting.Option)
+	}
+	if machine.BootIntent != nil {
+		reserved := optionStatus(machine.BootIntent.Option)
 		result.Reserved = &reserved
 	}
-	if machine.MediaBootAttempt != nil {
-		result.Attempt = &bootAttemptStatus{MediaID: machine.MediaBootAttempt.Selection.MediaID, State: machine.MediaBootAttempt.State}
+	return result
+}
+func optionStatus(option domain.BootOption) bootSelectionStatus {
+	result := bootSelectionStatus{Device: option.Source}
+	if option.Media != nil {
+		result.MediaID = option.Media.MediaID
 	}
 	return result
+}
+
+// oneTimeBootOption is a peer-scoped selection. Media ownership and content
+// identity are resolved by the daemon, never accepted from the caller.
+type oneTimeBootOption struct {
+	Source  string `json:"source"`
+	MediaID string `json:"media_id,omitempty"`
+}
+
+type oneTimeBootBroker interface {
+	SetOneTimeBootOption(context.Context, uint32, oneTimeBootOption) (bootSelectionResponse, error)
+}
+
+func (b *PowerBroker) SetOneTimeBootOption(ctx context.Context, peerCID uint32, option oneTimeBootOption) (bootSelectionResponse, error) {
+	if option.Source == domain.BootMedia {
+		return b.SetBootMedia(ctx, peerCID, option.MediaID)
+	}
+	if (option.Source != domain.BootDisk && option.Source != domain.BootNetwork) || option.MediaID != "" {
+		return bootSelectionResponse{}, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "one-time boot option is invalid", Hint: "select disk, network, or media with an inserted media ID"}
+	}
+	return b.withBootSelection(ctx, peerCID, func(ctx context.Context, store *state.Store, binding domain.PowerBinding, target domain.Machine) (bootSelectionResponse, error) {
+		id, err := identifier.NewCompact()
+		if err != nil {
+			return bootSelectionResponse{}, err
+		}
+		saved, err := store.Update(ctx, target.ID, func(current *domain.Machine) error {
+			current.BootSetting = &domain.BootSetting{ID: id, Lifetime: domain.BootOnce, Option: domain.BootOption{Source: option.Source}}
+			return nil
+		})
+		return machineBootSelection(saved), err
+	})
 }
 
 func (b *PowerBroker) BootSelection(ctx context.Context, peerCID uint32) (bootSelectionResponse, error) {
@@ -92,18 +115,15 @@ func (b *PowerBroker) SetBootMedia(ctx context.Context, peerCID uint32, mediaID 
 		if err := bootselection.ValidateMedia(target, *selected); err != nil {
 			return bootSelectionResponse{}, err
 		}
+		id, err := identifier.NewCompact()
+		if err != nil {
+			return bootSelectionResponse{}, err
+		}
 		saved, err := store.Update(ctx, target.ID, func(current *domain.Machine) error {
 			if err := bootselection.ValidateMedia(*current, *selected); err != nil {
 				return err
 			}
-			if current.PendingBootOnceNetwork || current.PendingMediaBoot != nil && *current.PendingMediaBoot != *selected {
-				return conflictingBootSelection()
-			}
-			if current.State == domain.MachineStopped && current.Runtime != nil {
-				return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "BMC boot selection cannot change during target launch",
-					Hint: "wait for the launch to finish or use BMC ForceOff before retrying"}
-			}
-			current.PendingMediaBoot = selected
+			current.BootSetting = &domain.BootSetting{ID: id, Lifetime: domain.BootOnce, Option: domain.BootOption{Source: domain.BootMedia, Media: selected}}
 			return nil
 		})
 		if err != nil {
@@ -113,13 +133,8 @@ func (b *PowerBroker) SetBootMedia(ctx context.Context, peerCID uint32, mediaID 
 	})
 }
 
-func conflictingBootSelection() error {
-	return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "another BMC boot selection is pending",
-		Hint: "send set_boot_device with disk to cancel the pending selection before replacing it"}
-}
-
 func (b *PowerBroker) withBootSelection(ctx context.Context, peerCID uint32, operation func(context.Context, *state.Store, domain.PowerBinding, domain.Machine) (bootSelectionResponse, error)) (result bootSelectionResponse, returnErr error) {
-	resolved, _, err := b.resolve(ctx, peerCID)
+	resolved, err := b.resolveBinding(ctx, peerCID)
 	if err != nil {
 		return result, err
 	}
@@ -128,12 +143,20 @@ func (b *PowerBroker) withBootSelection(ctx context.Context, peerCID uint32, ope
 	defer func() {
 		returnErr = powerOperationTimeout(ctx, operationCtx, resolved.Config.PowerRequestTimeout, returnErr)
 	}()
-	release, err := b.acquireTarget(operationCtx, resolved.Binding.TargetMachineID)
+	// Selection updates serialize in the store transaction, independently of
+	// the machine claim held by a potentially long-running accepted boot.
+	store, releaseStore, err := openPowerStore(b.OpenStore, resolved.Directory, resolved.Config)
 	if err != nil {
 		return result, err
 	}
-	defer release()
-	return withBoundTarget(operationCtx, b.OpenStore, resolved, func(store *state.Store, target domain.Machine) (bootSelectionResponse, error) {
-		return operation(operationCtx, store, resolved.Binding, target)
-	})
+	defer func() {
+		if err := releaseStore(); err != nil {
+			returnErr = retainCleanup(returnErr, err)
+		}
+	}()
+	target, err := store.Resolve(operationCtx, resolved.Binding.TargetMachineID)
+	if err != nil {
+		return result, err
+	}
+	return operation(operationCtx, store, resolved.Binding, target)
 }

@@ -141,7 +141,7 @@ func TestPowerBrokerRestartRecoveryRetainsAcknowledgedNetworkBoot(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if committed.Restart == nil {
+	if committed.BootIntent == nil {
 		t.Fatalf("machine after restart acknowledgement = %#v, want durable restart", committed)
 	}
 
@@ -155,7 +155,7 @@ func TestPowerBrokerRestartRecoveryRetainsAcknowledgedNetworkBoot(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pending.Restart == nil || pending.PendingBootOnceNetwork {
+	if pending.BootIntent == nil || testPendingNetwork(pending) {
 		t.Fatalf("machine before restart recovery = %#v, want durable restart with next boot restored to disk", pending)
 	}
 
@@ -169,7 +169,7 @@ func TestPowerBrokerRestartRecoveryRetainsAcknowledgedNetworkBoot(t *testing.T) 
 	case <-time.After(5 * time.Second):
 		t.Fatal("restart recovery did not begin launching replacement QEMU")
 	}
-	launchedWithNetwork := runtime.startMachine.PendingBootOnceNetwork
+	launchedWithNetwork := runtime.startMachine.BootIntent != nil && runtime.startMachine.BootIntent.Option.Source == domain.BootNetwork
 	runtime.completeLaunch()
 	select {
 	case restartErr := <-restartDone:
@@ -186,7 +186,7 @@ func TestPowerBrokerRestartRecoveryRetainsAcknowledgedNetworkBoot(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if restarted.Restart != nil || restarted.PendingBootOnceNetwork {
+	if restarted.BootIntent != nil || testPendingNetwork(restarted) {
 		t.Fatalf("machine after restart recovery = %#v, want consumed restart reservation and persistent disk order", restarted)
 	}
 }
@@ -340,13 +340,13 @@ func TestPowerBrokerAcknowledgesCommittedRestartBeforeBackgroundReconciliationCo
 			if err != nil {
 				t.Fatal(err)
 			}
-			if pending.State != domain.MachineStopped || pending.Runtime == nil || pending.Restart == nil ||
+			if pending.State != domain.MachineStopped || pending.Runtime == nil || pending.BootIntent == nil ||
 				pending.Runtime.Generation != runtime.runtime.Generation || pending.Runtime.Phase != domain.RuntimeLaunching {
 				t.Errorf("machine after acknowledged BMC %s = %#v, want stopped with launching replacement runtime", action, pending)
 			}
 			wantForce := action != "GracefulRestart"
-			if pending.Restart != nil && pending.Restart.Force != wantForce {
-				t.Errorf("machine after acknowledged BMC %s force = %t, want %t", action, pending.Restart.Force, wantForce)
+			if pending.BootIntent != nil && pending.BootIntent.Force != wantForce {
+				t.Errorf("machine after acknowledged BMC %s force = %t, want %t", action, pending.BootIntent.Force, wantForce)
 			}
 
 			runtime.completeLaunch()
@@ -357,7 +357,7 @@ func TestPowerBrokerAcknowledgesCommittedRestartBeforeBackgroundReconciliationCo
 				if err != nil {
 					t.Fatal(err)
 				}
-				if recovered.State == domain.MachineRunning && recovered.Runtime != nil && recovered.Restart == nil {
+				if recovered.State == domain.MachineRunning && recovered.Runtime != nil && recovered.BootIntent == nil {
 					break
 				}
 				if time.Now().After(deadline) {

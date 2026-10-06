@@ -128,6 +128,13 @@ func (s creationService) execute(ctx context.Context, change creationChange, req
 	if err == nil {
 		return running, nil
 	}
+	observed, observeErr := s.store.Resolve(context.WithoutCancel(ctx), machine.ID)
+	if observeErr != nil {
+		return domain.Machine{}, diagnostic.WithRelated(err, observeErr)
+	}
+	if observed.BootIntent != nil {
+		return domain.Machine{}, err
+	}
 	if errors.Is(err, ErrRuntimeStateDisagreement) {
 		return domain.Machine{}, err
 	}

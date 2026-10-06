@@ -23,6 +23,7 @@ type DeviceConfig struct {
 	Image string `yaml:"image,omitempty"`
 }
 type VMDeviceConfig struct {
+	Network    string   `yaml:"network,omitempty"`
 	PCIAddress string   `yaml:"pci_address,omitempty"`
 	Lifecycle  []string `yaml:"lifecycle,omitempty"`
 	Source     string   `yaml:"source"`
@@ -71,6 +72,11 @@ func (c Config) validateDevices() error {
 		}
 		for _, binding := range SortedKeys(vm.Devices) {
 			attachment := vm.Devices[binding]
+			if attachment.Network != "" {
+				if _, ok := c.Networks[attachment.Network]; !ok {
+					return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device uplink references an unknown network", Fields: []diagnostic.Field{{Label: "VM", Value: name}, {Label: "attachment", Value: binding}, {Label: "network", Value: attachment.Network}}}
+				}
+			}
 			seenGrants := make(map[string]bool)
 			for _, grant := range attachment.Lifecycle {
 				if (grant != "observe" && grant != "ensure_on") || seenGrants[grant] {

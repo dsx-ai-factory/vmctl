@@ -190,6 +190,7 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 		expected := resolved.Spec
 		expected.NICs = append([]domain.MachineNIC(nil), target.existing.NICs...)
 		expected.CPUs = target.existing.CPUs
+		expected.HugetlbBacked = target.existing.HugetlbBacked
 		expected.MemoryMiB = target.existing.MemoryMiB
 		expected.MachineType = target.existing.MachineType
 		if _, different := machinespec.FirstMachineDifference(expected, current); different {
@@ -479,15 +480,15 @@ type stackMachineResourcePlan struct {
 
 func planStackMachineResources(spec machinespec.ResolvedMachineSpec, machine domain.Machine) (stackMachineResourcePlan, error) {
 	plan := stackMachineResourcePlan{
-		expected: MachineResources{MachineType: machine.MachineType, CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB},
-		desired:  MachineResources{MachineType: spec.MachineType, CPUs: spec.CPUs, MemoryMiB: spec.MemoryMiB},
+		expected: MachineResources{MachineType: machine.MachineType, CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, HugetlbBacked: machine.HugetlbBacked},
+		desired:  MachineResources{MachineType: spec.MachineType, CPUs: spec.CPUs, MemoryMiB: spec.MemoryMiB, HugetlbBacked: spec.HugetlbBacked},
 	}
 	withoutNICChange := spec
 	withoutNICChange.NICs = append([]domain.MachineNIC(nil), machine.NICs...)
 	for _, field := range machinespec.MachineDifferences(withoutNICChange, machine) {
 		switch stackDiffEffectForMachineField(field) {
 		case stackDiffRestart:
-			if field != machinespec.FieldCPUs && field != machinespec.FieldMemory && field != machinespec.FieldMachineType {
+			if field != machinespec.FieldHugetlbBacked && field != machinespec.FieldCPUs && field != machinespec.FieldMemory && field != machinespec.FieldMachineType {
 				return stackMachineResourcePlan{}, invalidStackOperation(fmt.Sprintf("restart-mutable field %q has no stack reconciler", field))
 			}
 		case stackDiffRecreate:
@@ -545,6 +546,14 @@ func planStackMachineNICs(spec machinespec.ResolvedMachineSpec, machine domain.M
 			nic.AttachmentID = nic.NetworkName
 		}
 		nic.Slot = lowestFreeStackNICSlot(usedSlots, machine.MaxNICSlots)
+		if nic.NativeDevice != "" {
+			for slot := domain.MaximumMaxNICSlots; ; slot++ {
+				if _, used := usedSlots[slot]; !used {
+					nic.Slot = slot
+					break
+				}
+			}
+		}
 		if nic.Slot < 0 {
 			return stackMachineNICPlan{}, &diagnostic.Error{
 				Code: diagnostic.CodeConflict, Summary: "stack machine has no available managed NIC slots",
@@ -559,12 +568,16 @@ func planStackMachineNICs(spec machinespec.ResolvedMachineSpec, machine domain.M
 	removed := len(retained) != len(machine.NICs)
 	plan.membershipChanged = removed || len(plan.additions) != 0
 	active := machine.State == domain.MachineRunning || machine.State == domain.MachineFrozen
-	plan.recycle = active && (removed || hasPreparedStackNIC(machine) || len(plan.additions) != 0 && !stackMachineCanAttachLive(machine))
+	nativeAddition := false
+	for _, nic := range plan.additions {
+		nativeAddition = nativeAddition || nic.NativeDevice != ""
+	}
+	plan.recycle = active && (removed || nativeAddition || hasPreparedStackNIC(machine) || len(plan.additions) != 0 && !stackMachineCanAttachLive(machine))
 	return plan, nil
 }
 
 func sameStackNICConfiguration(current, requested domain.MachineNIC) bool {
-	return current.NetworkID == requested.NetworkID && current.NetworkName == requested.NetworkName &&
+	return current.NativeDevice == requested.NativeDevice && current.NetworkID == requested.NetworkID && current.NetworkName == requested.NetworkName &&
 		current.MAC == requested.MAC && current.IP == requested.IP
 }
 

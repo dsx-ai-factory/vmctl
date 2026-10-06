@@ -18,7 +18,7 @@ import (
 func mediaBootMachine() domain.Machine {
 	selection := &domain.MediaBootSelection{MediaID: "installer", SHA256: strings.Repeat("a", 64), BMCID: "bmc"}
 	return domain.Machine{ID: "target", Name: "node", DiskPath: "/root.qcow2", BootOnceNetwork: true,
-		PendingMediaBoot: selection, Volumes: []domain.VolumeAttachment{{VolumeID: "installer", Path: "/media.raw", Type: domain.VolumeTypeMedia,
+		BootSetting: &domain.BootSetting{ID: "media", Lifetime: domain.BootOnce, Option: domain.BootOption{Source: domain.BootMedia, Media: selection}}, Volumes: []domain.VolumeAttachment{{VolumeID: "installer", Path: "/media.raw", Type: domain.VolumeTypeMedia,
 			ReadOnly: true, OwnerBMCID: "bmc", OwnerTargetID: "target", ContentSHA256: selection.SHA256}}}
 }
 
@@ -32,12 +32,12 @@ func TestMediaBootAdapterPreservesPersistentPolicyAndExactID(t *testing.T) {
 	if !machine.BootOnceNetwork {
 		t.Fatal("persistent policy changed")
 	}
-	machine.PendingMediaBoot = nil
+	machine.BootSetting = nil
 	normal := startRequest(machine, domain.NetworkAttachment{AllowEgress: true}, vmbackend.StartOptions{})
 	if normal.BootOnceNetwork || normal.BootOnceVolumeID != "" {
 		t.Fatalf("normal policy = %#v", normal)
 	}
-	machine.PendingBootOnceNetwork = true
+	machine.BootSetting = testNetworkSetting(true)
 	network := startRequest(machine, domain.NetworkAttachment{AllowEgress: true}, vmbackend.StartOptions{})
 	if !network.BootOnceNetwork || network.BootOnceVolumeID != "" {
 		t.Fatalf("explicit network request = %#v", network)

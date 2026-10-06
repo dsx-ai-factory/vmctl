@@ -40,10 +40,13 @@ type Configuration struct {
 	transport.Configuration
 	Daemon     *deviceipc.Configuration `json:"daemon,omitempty"`
 	Filesystem string                   `json:"filesystem,omitempty"`
+	NetworkFD  int                      `json:"network_fd,omitempty"`
 	Interface  *device.PCIInterface     `json:"interface,omitempty"`
 }
 
 type services struct {
+	network    *networkEndpoint
+	networkFD  int
 	filesystem *devicefs.Filesystem
 	daemon     *deviceipc.Configuration
 	ctx        context.Context
@@ -101,13 +104,14 @@ func (s *services) WatchHost(ctx context.Context, notify func(context.Context, d
 }
 func (s *services) close() error {
 	s.cancel()
+	networkErr := s.closeNetwork()
 	gate := s.connectionGate()
 	gate <- struct{}{}
 	defer func() { <-gate }()
 	if s.client != nil {
-		return s.client.Close()
+		return errors.Join(networkErr, s.client.Close())
 	}
-	return nil
+	return networkErr
 }
 
 func (s *services) FS() (device.FileSystem, error) {
@@ -162,6 +166,12 @@ func OpenDeclared(path string, factory func(string, device.Peers, device.VMD, *d
 	var filesystem *devicefs.Filesystem
 	serviceCtx, cancel := context.WithCancel(context.Background())
 	vmd := &services{daemon: config.Daemon, ctx: serviceCtx, cancel: cancel}
+	if config.NetworkFD != 0 {
+		if config.NetworkFD < 3 || config.Interface == nil || !config.Interface.Network {
+			return nil, errors.Join(&diagnostic.Error{Code: diagnostic.CodePermission, Summary: "device network grant is invalid"}, vmd.close(), peers.Close())
+		}
+	}
+	vmd.networkFD = config.NetworkFD
 	if config.Filesystem != "" {
 		filesystem, err = devicefs.Open(config.Filesystem)
 		if err != nil {

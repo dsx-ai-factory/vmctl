@@ -5,13 +5,14 @@ package lifecycle
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/nvidia-dev/vmctl/internal/backend"
-	"github.com/nvidia-dev/vmctl/internal/bootselection"
 	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/identifier"
 	"github.com/nvidia-dev/vmctl/internal/logging"
 	"github.com/nvidia-dev/vmctl/internal/network"
 )
@@ -81,30 +82,28 @@ func newMachineRecovery(store RecoveryStore, manager network.Manager, observers 
 }
 
 func (r machineRecovery) Reconcile(ctx context.Context) error {
-	if err := r.reconcileRestarts(ctx); err != nil {
-		return err
-	}
+	bootErr := r.reconcileRestarts(ctx)
 	if err := r.reconcileMissingRuntimes(ctx); err != nil {
-		return err
+		return errors.Join(bootErr, err)
 	}
 	if err := r.reconcilePendingRuntimes(ctx); err != nil {
-		return err
+		return errors.Join(bootErr, err)
 	}
 	machines, err := r.Store.List(ctx)
 	if err != nil {
-		return err
+		return errors.Join(bootErr, err)
 	}
 	for _, machine := range machines {
-		if machine.State == domain.MachineStopped || machine.Runtime == nil {
+		if machine.BootIntent != nil || machine.State == domain.MachineStopped || machine.Runtime == nil {
 			continue
 		}
 		if err := r.withMachineOperationClaim(ctx, machine.ID, func() error {
 			return r.reconcileRunningRuntime(ctx, machine.ID)
 		}); err != nil {
-			return err
+			return errors.Join(bootErr, err)
 		}
 	}
-	return nil
+	return bootErr
 }
 
 // ReconcileMachine repairs one exact machine without walking or claiming
@@ -112,13 +111,15 @@ func (r machineRecovery) Reconcile(ctx context.Context) error {
 // recovery cost does not grow with the number of VMs in the state directory.
 func (r machineRecovery) ReconcileMachine(ctx context.Context, machineID string) error {
 	machine, err := r.Store.MachineByID(ctx, machineID)
+	// An exit notification or retry can outlive explicit machine deletion.
+	// Absence completes that recovery request; there is no intent left to run.
+	if errors.Is(err, identifier.ErrNotFound) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	if bootselection.AwaitingReview(machine) {
-		return nil
-	}
-	if machine.Restart != nil {
+	if machine.BootIntent != nil {
 		if r.Restart == nil {
 			return &diagnostic.Error{
 				Code: diagnostic.CodeUnavailable, Summary: "durable machine restart cannot be reconciled",
@@ -135,7 +136,7 @@ func (r machineRecovery) ReconcileMachine(ctx context.Context, machineID string)
 			return resolveErr
 		}
 		switch {
-		case current.Restart != nil:
+		case current.BootIntent != nil:
 			restartAppeared = true
 			return nil
 		case current.Runtime == nil:
@@ -164,8 +165,9 @@ func (r machineRecovery) reconcileRestarts(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var failures []error
 	for _, machine := range machines {
-		if machine.Restart == nil || bootselection.AwaitingReview(machine) {
+		if machine.BootIntent == nil {
 			continue
 		}
 		if r.Restart == nil {
@@ -176,10 +178,10 @@ func (r machineRecovery) reconcileRestarts(ctx context.Context) error {
 			}
 		}
 		if err := r.Restart(ctx, machine.ID); err != nil {
-			return err
+			failures = append(failures, err)
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 func (r machineRecovery) reconcileMissingRuntimes(ctx context.Context) error {
@@ -188,7 +190,7 @@ func (r machineRecovery) reconcileMissingRuntimes(ctx context.Context) error {
 		return err
 	}
 	for _, machine := range machines {
-		if machine.Runtime != nil {
+		if machine.BootIntent != nil || machine.Runtime != nil {
 			continue
 		}
 		if err := r.withMachineOperationClaim(ctx, machine.ID, func() error {
@@ -239,8 +241,8 @@ func (r machineRecovery) reconcileMissingRuntime(ctx context.Context, machineID 
 }
 
 func (r machineRecovery) adoptDiscoveredRuntime(ctx context.Context, machine domain.Machine, discovered backend.RuntimeDiscovery) error {
-	if machine.PendingMediaBoot != nil || machine.MediaBootAttempt != nil && machine.MediaBootAttempt.State == domain.MediaBootUncertain {
-		return bootselection.Uncertain(machine)
+	if machine.BootIntent != nil {
+		return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "accepted boot has no saved runtime locator", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}}
 	}
 	runtime := discovered.Runtime
 	identity := domain.ProcessIdentity{PID: runtime.PID, StartTime: runtime.ProcessStartTime, HostBootID: runtime.HostBootID}
@@ -251,6 +253,19 @@ func (r machineRecovery) adoptDiscoveredRuntime(ctx context.Context, machine dom
 			Hint:   "inspect the discovered runtime identity and locator before retrying",
 		}
 	}
+	observer, ok := r.Observer.(backend.BootRecovery)
+	if !ok {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "discovered runtime execution cannot be inspected", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}}
+	}
+	candidate := machine
+	candidate.Runtime = &runtime
+	observation, err := observer.ObserveBoot(ctx, candidate)
+	if err != nil {
+		return err
+	}
+	if observation.State != backend.BootExecuting || observation.Identity != identity {
+		return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "discovered runtime is not executing with its saved identity", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "runtime generation", Value: runtime.Generation}, {Label: "observed execution state", Value: observation.State}}}
+	}
 	runtime.Phase = domain.RuntimeRunning
 	if runtime.BootID == "" {
 		runtime.BootID = "recovered-" + runtime.Generation
@@ -258,14 +273,13 @@ func (r machineRecovery) adoptDiscoveredRuntime(ctx context.Context, machine dom
 	if runtime.MaxNICSlots == 0 {
 		runtime.MaxNICSlots = machine.MaxNICSlots
 	}
-	_, err := r.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
+	_, err = r.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
 		if current.Runtime != nil {
 			return fmt.Errorf("machine runtime appeared while adopting generation %s", runtime.Generation)
 		}
 		current.Runtime = &runtime
 		current.State = domain.MachineRunning
-		current.Restart = nil
-		current.PendingBootOnceNetwork = false
+		current.BootIntent = nil
 		current.ReadinessObservation = nil
 		current.HealthObservation = nil
 		return nil
@@ -291,7 +305,7 @@ func (r machineRecovery) reconcileRunningRuntime(ctx context.Context, machineID 
 	if err != nil {
 		return err
 	}
-	if machine.State == domain.MachineStopped || machine.Runtime == nil {
+	if machine.BootIntent != nil || machine.State == domain.MachineStopped || machine.Runtime == nil {
 		return nil
 	}
 	arguments := []any{"machine", machine.Name, "machine_id", machine.ID, "pid_file", machine.Runtime.PIDFile, "saved_state", machine.State}
@@ -370,7 +384,7 @@ func (r machineRecovery) reconcilePendingRuntimes(ctx context.Context) error {
 		return err
 	}
 	for _, machine := range machines {
-		if machine.State != domain.MachineStopped || machine.Runtime == nil {
+		if machine.BootIntent != nil || machine.State != domain.MachineStopped || machine.Runtime == nil {
 			continue
 		}
 		if err := r.withMachineOperationClaim(ctx, machine.ID, func() error {
@@ -407,12 +421,7 @@ func (r machineRecovery) reconcilePendingRuntime(ctx context.Context, machineID 
 	if err != nil {
 		return err
 	}
-	if machine.State != domain.MachineStopped || machine.Runtime == nil {
-		return nil
-	}
-	if bootselection.AwaitingReview(machine) {
-		// Preserve the locator and observable attempt for BMC review. Ordinary
-		// inspection must remain usable while automatic recovery is withheld.
+	if machine.BootIntent != nil || machine.State != domain.MachineStopped || machine.Runtime == nil {
 		return nil
 	}
 	arguments := []any{"machine", machine.Name, "machine_id", machine.ID, "pid_file", machine.Runtime.PIDFile, "saved_state", machine.State}
@@ -581,7 +590,7 @@ func QEMUAlive(machine domain.Machine) (bool, error) {
 }
 
 // Recovery is the lifecycle capability consumed by reconciliation schedulers.
-// Recover operates on an exact canonical ID and never replays caller intent.
+// Recover operates on an exact canonical ID and advances only durable intent.
 type Recovery interface {
 	Recover(context.Context, string) error
 	RecoverAll(context.Context) error
@@ -603,7 +612,7 @@ func (s MachineService) recovery() machineRecovery {
 }
 
 // Recover repairs one machine using its saved intent and observed process identity.
-// It skips an active claim and preserves uncertain one-shot boot attempts.
+// It skips an active claim and reconciles accepted boots by observed execution.
 func (s MachineService) Recover(ctx context.Context, id string) error {
 	return s.recovery().ReconcileMachine(ctx, id)
 }

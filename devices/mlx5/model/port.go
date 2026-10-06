@@ -124,6 +124,11 @@ func (m *Model) portCommand(op uint16, in, out []byte) error {
 				target.portWasUp = target.linkUp()
 			}
 			target.port.eswAdmin, target.pendingPortChange = state, true
+			if !target.linkUp() {
+				// Discard now: deferred DOWN/UP events can coalesce before the
+				// VF callback runs. This touches no guest DMA or event queue.
+				target.discardLinkPackets()
+			}
 			if target.notifier != nil {
 				target.notifier.Notify()
 			}
@@ -373,6 +378,8 @@ func (m *Model) notifyPortChange(wasUp bool) error {
 			owner.notifier.Notify()
 		}
 		m.schedule(packetWork{model: m, kind: workReceive})
+	} else {
+		m.discardLinkPackets()
 	}
 	var data [32]byte
 	data[8] = 1 << 4 // local port 1

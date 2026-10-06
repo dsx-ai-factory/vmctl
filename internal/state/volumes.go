@@ -440,7 +440,7 @@ func exactOwnedMediaVolume(ctx context.Context, r sqlRunner, bmcMachineID, targe
 func rejectMediaChangeDuringRestart(ctx context.Context, r sqlRunner, targetMachineID string) error {
 	var restarting int
 	if err := r.QueryRowContext(ctx, `SELECT EXISTS(
-SELECT 1 FROM machine_restarts WHERE machine_id = ?)`, targetMachineID).Scan(&restarting); err != nil {
+SELECT 1 FROM machine_boot_intents WHERE machine_id = ?)`, targetMachineID).Scan(&restarting); err != nil {
 		return fmt.Errorf("inspect target machine restart intent: %w", err)
 	}
 	if restarting != 0 {

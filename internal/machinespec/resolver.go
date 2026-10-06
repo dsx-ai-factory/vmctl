@@ -60,7 +60,7 @@ func Resolve(input Input) (ResolvedMachineSpec, error) {
 				FieldImage: SourcePlatform,
 				FieldArch:  SourcePlatform, FieldMachineType: SourcePlatform,
 				FieldCPUModel: SourcePlatform, FieldSMBIOSManufacturer: SourcePlatform, FieldSMBIOSProduct: SourcePlatform, FieldSMBIOSSerial: SourcePlatform, FieldCPUs: SourcePlatform,
-				FieldMemory: SourcePlatform, FieldMaxNICSlots: SourcePlatform, FieldNICModel: SourcePlatform,
+				FieldHugetlbBacked: SourcePlatform, FieldMemory: SourcePlatform, FieldMaxNICSlots: SourcePlatform, FieldNICModel: SourcePlatform,
 				FieldFirmware: SourcePlatform, FieldNICs: intentSource,
 				FieldAllowEgress: SourcePlatform, FieldPublications: intentSource,
 				FieldEnvironment: SourcePlatform, FieldBootOnceNetwork: SourcePlatform,
@@ -163,6 +163,10 @@ func Resolve(input Input) (ResolvedMachineSpec, error) {
 		resolved.CPUs = input.Overrides.CPUs
 		resolved.Provenance.Fields[FieldCPUs] = overrideSource
 	}
+	resolved.HugetlbBacked = input.Overrides.HugetlbBacked
+	if input.Overrides.HugetlbBacked {
+		resolved.Provenance.Fields[FieldHugetlbBacked] = overrideSource
+	}
 	if input.Overrides.MemoryMiB != 0 {
 		resolved.MemoryMiB = input.Overrides.MemoryMiB
 		resolved.Provenance.Fields[FieldMemory] = overrideSource
@@ -211,13 +215,13 @@ func Resolve(input Input) (ResolvedMachineSpec, error) {
 			Cause: ErrInvalidResources,
 		}
 	}
-	if resolved.MaxNICSlots < 1 || resolved.MaxNICSlots < len(resolved.NICs) || resolved.MaxNICSlots > domain.MaximumMaxNICSlots {
+	if resolved.MaxNICSlots < 1 || resolved.MaxNICSlots < domain.GuestNICCount(resolved.NICs) || resolved.MaxNICSlots > domain.MaximumMaxNICSlots {
 		return ResolvedMachineSpec{}, &diagnostic.Error{
 			Code: diagnostic.CodeInvalidInput, Summary: "managed NIC slot capacity is invalid",
 			Fields: []diagnostic.Field{
 				{Label: "machine", Value: input.Name},
 				{Label: "resolved max NIC slots", Value: strconv.Itoa(resolved.MaxNICSlots)},
-				{Label: "declared managed NICs", Value: strconv.Itoa(len(resolved.NICs))},
+				{Label: "declared managed NICs", Value: strconv.Itoa(domain.GuestNICCount(resolved.NICs))},
 				{Label: "supported range", Value: fmt.Sprintf("%d through %d, and at least the declared NIC count", 1, domain.MaximumMaxNICSlots)},
 			},
 		}

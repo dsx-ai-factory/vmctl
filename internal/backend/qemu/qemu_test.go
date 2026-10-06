@@ -566,6 +566,9 @@ func testBackend(t *testing.T, runtimeDir string, runner toolqemu.Runner, monito
 	if monitor != nil {
 		live.Monitor = monitor
 	}
+	if _, ok := runner.(*recordingRunner); ok {
+		return NewWithClient(commandRecordingClient{Live: live})
+	}
 	return NewWithClient(live)
 }
 
@@ -596,7 +599,7 @@ func TestStartRequestUsesOnlySelectedNetworkBoot(t *testing.T) {
 			t.Run(arch+"/"+testCase.name, func(t *testing.T) {
 				request := startRequest(domain.Machine{
 					Arch: arch, BootOnceNetwork: testCase.image,
-					PendingBootOnceNetwork: testCase.pending,
+					BootSetting: testNetworkSetting(testCase.pending),
 				}, domain.NetworkAttachment{}, vmbackend.StartOptions{})
 				if request.BootOnceNetwork != testCase.pending {
 					t.Fatalf("launch network boot = %t, want selected request %t (image default %t)",
@@ -611,7 +614,7 @@ func TestStartBuildsDirectQEMUCommand(t *testing.T) {
 	runner := &recordingRunner{}
 	monitor := &recordingQMP{}
 	backend := testBackend(t, t.TempDir(), runner, monitor)
-	machine := domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 4, MemoryMiB: 4096, DiskPath: "/images/node.qcow2", ConfigDrivePath: "/machines/id/config-drive.img", PendingBootOnceNetwork: true, VsockCID: 42,
+	machine := domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 4, MemoryMiB: 4096, DiskPath: "/images/node.qcow2", ConfigDrivePath: "/machines/id/config-drive.img", BootSetting: testNetworkSetting(true), VsockCID: 42,
 		Volumes: []domain.VolumeAttachment{
 			{VolumeID: "aa000000-0000-4000-8000-000000000031", Type: domain.VolumeTypeData, Path: "/volumes/data.raw"},
 			{VolumeID: "bb000000-0000-4000-8000-000000000031", Type: domain.VolumeTypeMedia, Path: "/volumes/media.raw", ReadOnly: true, OwnerBMCID: "bmc-id", OwnerTargetID: "target-id"},
@@ -936,5 +939,31 @@ func TestStartExposesOnlyRegisteredProbeTransports(t *testing.T) {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Fatalf("stale socket %q not removed: %v", path, err)
 		}
+	}
+}
+
+// Command tests replace process creation; execution observation is supplied by
+// the fixture rather than consulting a PID file that the runner never creates.
+type commandRecordingClient struct{ *toolqemu.Live }
+
+func (c commandRecordingClient) RuntimeState(context.Context, toolqemu.Target) (toolqemu.RuntimeState, error) {
+	return toolqemu.RuntimeRunning, nil
+}
+
+func TestStartDoesNotCompleteWhileObservedRuntimeIsPaused(t *testing.T) {
+	client := qemudry.NewScripted(qemudry.New(t.TempDir()), qemudry.ResponseScript{
+		RuntimeState: []qemudry.RuntimeStateResponse{
+			func(context.Context, toolqemu.Target, func(context.Context, toolqemu.Target) (toolqemu.RuntimeState, error)) (toolqemu.RuntimeState, error) {
+				return toolqemu.RuntimePaused, nil
+			},
+		},
+	})
+	runtime, err := NewWithClient(client).Start(t.Context(), domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}, domain.NetworkAttachment{}, vmbackend.StartOptions{})
+	want := "machine launch has not begun executing\n  machine: node\n  observed execution state: paused"
+	if runtime != nil || err == nil || err.Error() != want {
+		t.Fatalf("runtime=%+v error=%v, want %q", runtime, err, want)
+	}
+	if err := client.VerifyResponsesConsumed(); err != nil {
+		t.Fatal(err)
 	}
 }

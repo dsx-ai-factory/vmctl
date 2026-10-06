@@ -143,8 +143,8 @@ func TestPowerBrokerAuthenticatesPeerCIDAndCommitsForceRestart(t *testing.T) {
 		}
 	}()
 	armed, err := stored.Resolve(t.Context(), target.ID)
-	if err != nil || !armed.PendingBootOnceNetwork || armed.Restart == nil || !armed.Restart.Force ||
-		armed.Restart.Accelerator != acceleration.TCG || armed.Runtime == nil ||
+	if err != nil || !testPendingNetwork(armed) || armed.BootIntent == nil || !armed.BootIntent.Force ||
+		armed.BootIntent.Accelerator != acceleration.TCG || armed.Runtime == nil ||
 		armed.Runtime.Generation != target.Runtime.Generation {
 		t.Fatalf("stored target = %#v, %v", armed, err)
 	}
@@ -153,7 +153,7 @@ func TestPowerBrokerAuthenticatesPeerCIDAndCommitsForceRestart(t *testing.T) {
 		t.Fatalf("SetBootDevice disk = %q, %v", bootDevice, err)
 	}
 	disarmed, err := stored.Resolve(t.Context(), target.ID)
-	if err != nil || disarmed.PendingBootOnceNetwork {
+	if err != nil || testPendingNetwork(disarmed) {
 		t.Fatalf("disarmed target = %#v, %v", disarmed, err)
 	}
 	if _, err := broker.State(t.Context(), 89); err == nil {
@@ -164,7 +164,7 @@ func TestPowerBrokerAuthenticatesPeerCIDAndCommitsForceRestart(t *testing.T) {
 func TestMachinePowerStateDoesNotReportUnresolvedRuntimeAsOff(t *testing.T) {
 	machine := domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineStopped, Runtime: &domain.Runtime{Generation: "runtime-generation", Phase: domain.RuntimeLaunching}}
 	state, err := machinePowerState(machine)
-	if state != "" || err == nil || !strings.Contains(err.Error(), "runtime is being recovered") {
+	if state != "" || err == nil || !strings.Contains(err.Error(), "unfinished runtime without accepted boot intent") {
 		t.Fatalf("machinePowerState() = %q, %v; want unavailable recovery state", state, err)
 	}
 }
@@ -259,7 +259,7 @@ func TestPowerBrokerCoalescesDuplicateRestartDuringStoppedTransition(t *testing.
 	}
 }
 
-func TestPowerBrokerBootDeviceWaitsForMachineOperationClaim(t *testing.T) {
+func TestPowerBrokerBootDeviceDoesNotWaitForMachineOperationClaim(t *testing.T) {
 	directory := t.TempDir()
 	store := state.MustNew(directory)
 	bmc := domain.Machine{ID: "bmc-id", Name: "bmc", VsockCID: 88, State: domain.MachineRunning}
@@ -286,20 +286,20 @@ func TestPowerBrokerBootDeviceWaitsForMachineOperationClaim(t *testing.T) {
 		}
 	}()
 	config := vmdconfig.Default()
-	config.PowerRequestTimeout = 20 * time.Millisecond
+	config.PowerRequestTimeout = time.Second
 	broker := &PowerBroker{
 		Registry: fixedStateRegistry{directories: []string{directory}, configuration: config},
 		Executor: &recordingPowerExecutor{machines: map[string]domain.Machine{bmc.ID: bmc, target.ID: target}},
 	}
-	if _, err := broker.SetBootDevice(t.Context(), bmc.VsockCID, "network"); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("SetBootDevice() error = %v, want operation claim timeout", err)
+	if _, err := broker.SetBootDevice(t.Context(), bmc.VsockCID, "network"); err != nil {
+		t.Fatalf("SetBootDevice() blocked on the runtime claim: %v", err)
 	}
 	saved, err := store.Resolve(t.Context(), target.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if saved.PendingBootOnceNetwork {
-		t.Fatal("timed-out boot-device request changed target state")
+	if !testPendingNetwork(saved) {
+		t.Fatal("future network selection was not committed")
 	}
 }
 

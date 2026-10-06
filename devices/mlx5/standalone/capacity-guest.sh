@@ -6,9 +6,9 @@ set -euo pipefail
 case ${1:?expected host, dpu, or cleanup} in
     host)
         pf=$(/usr/local/libexec/mlx5-standalone find-client)
-        [[ $(cat "$pf/sriov_totalvfs") == 16 ]]
-        printf '16\n' > "$pf/sriov_numvfs"
-        for function in 1 16; do
+        [[ $(cat "$pf/sriov_totalvfs") == 32 ]]
+        printf '32\n' > "$pf/sriov_numvfs"
+        for function in 1 32; do
             vf=$(readlink -f "$pf/virtfn$((function-1))")
             deadline=$((SECONDS+60))
             until compgen -G "$vf/net/*" >/dev/null; do
@@ -28,7 +28,7 @@ case ${1:?expected host, dpu, or cleanup} in
         ;;
     dpu)
         /usr/local/libexec/mlx5-standalone native-prepare
-        for function in 1 16; do
+        for function in 1 32; do
             representor=$(/usr/local/libexec/mlx5-standalone native-port "$function")
             ovs-vsctl --timeout=5 br-exists "br-mlx5-$function"
             ovs-vsctl --timeout=5 --may-exist add-port "br-mlx5-$function" "$representor"
@@ -43,11 +43,11 @@ case ${1:?expected host, dpu, or cleanup} in
         done
         ;;
     cleanup)
-        for function in 1 16; do
+        for function in 1 32; do
             ovs-vsctl --timeout=5 del-port "capacity$function"
             ip netns delete "capacity-dpu-$function"
         done
-        [[ ! -e /sys/class/net/mlx5h16 ]]
+        [[ ! -e /sys/class/net/mlx5h32 ]]
         ;;
     *) echo 'Unknown capacity test stage.' >&2; exit 2 ;;
 esac

@@ -33,6 +33,8 @@ func access(ctx context.Context, store *control.Store, role control.Role, reg ui
 	// GET methods never write NV state. Unsupported registers/methods are
 	// explicit protocol errors, not successful zero-filled responses.
 	switch reg {
+	case 0x907f, 0x9060, 0x9061, 0x9062, 0x9063, 0x9064:
+		return componentRegister(reg, write, data), nil
 	case 0x9033: // MNVIA: invalidate all saved configuration, SET only.
 		if !write {
 			return 6, nil
@@ -75,10 +77,17 @@ func access(ctx context.Context, store *control.Store, role control.Role, reg ui
 		if len(data) != 160 {
 			return 7, nil
 		}
+		configuration, err := store.Configuration(ctx)
+		if err != nil {
+			return 0, err
+		}
 		clear(data)
 		binary.BigEndian.PutUint32(data, 0x214)
 		binary.BigEndian.PutUint32(data[4:], 2<<16) // MGIR num_ports: both physical uplinks.
 		binary.BigEndian.PutUint32(data[8:], 0x214)
+		// MGIR manufacturing_base_mac occupies bytes 18 through 23.
+		mac := configuration.MAC(0)
+		copy(data[18:24], mac[:])
 		copy(data[48:64], "VMCTL_SOFTWARE")
 	case 0x9030: // MNVQC
 		if write {
