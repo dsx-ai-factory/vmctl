@@ -21,7 +21,9 @@ type PacketLink interface {
 // transmitResult retains compatibility with legacy PacketLink implementations.
 // Native transport, uplink and SF links expose the precise admission result.
 func transmitResult(link PacketLink, frame []byte) device.SendResult {
-	if detailed, ok := link.(device.PacketTransmitter); ok {
+	if detailed, ok := link.(interface {
+		TransmitResult([]byte) device.SendResult
+	}); ok {
 		return detailed.TransmitResult(frame)
 	}
 	if link.TryTransmit(frame) {
