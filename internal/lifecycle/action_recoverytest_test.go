@@ -23,7 +23,6 @@ import (
 	qemuimgdry "github.com/nvidia-dev/vmctl/internal/clients/qemuimg/dryrun"
 	"github.com/nvidia-dev/vmctl/internal/disk"
 	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/identifier"
 	"github.com/nvidia-dev/vmctl/internal/invocation"
 	"github.com/nvidia-dev/vmctl/internal/recoverymatrix"
 	"github.com/nvidia-dev/vmctl/internal/state"
@@ -138,8 +137,8 @@ func TestMachineStartRecoversAfterEveryDiscoveredAction(t *testing.T) {
 			}
 		},
 		WantPlan: []string{
-			"update machine state", "update machine state",
-			"launch machine runtime", "start QEMU process", "update machine state",
+			"update machine state", "update machine state", "update machine state",
+			"launch machine runtime", "start QEMU process", "complete accepted boot",
 		},
 	})
 }
@@ -173,7 +172,7 @@ func TestImageNetworkBootSelectionSurvivesStartRecovery(t *testing.T) {
 						})
 						if _, err := fixture.store.Update(t.Context(), recoveryMachineID, func(machine *domain.Machine) error {
 							machine.BootOnceNetwork = true
-							machine.PendingBootOnceNetwork = test.pending
+							machine.BootSetting = testNetworkSetting(test.pending)
 							return nil
 						}); err != nil {
 							t.Fatal(err)
@@ -207,8 +206,7 @@ func TestImageNetworkBootSelectionSurvivesStartRecovery(t *testing.T) {
 						fixture.service = NewMachineService(store, nil, qemubackend.NewWithClient(fixture.runtime), nil)
 					},
 					Recover: func(ctx context.Context, fixture *imageBootRecoveryFixture) error {
-						recovery := newMachineRecovery(fixture.store, nil, qemubackend.NewWithClient(fixture.runtime))
-						if err := recovery.ReconcileMachine(ctx, recoveryMachineID); err != nil {
+						if err := fixture.service.Recover(ctx, recoveryMachineID); err != nil {
 							return err
 						}
 						machine, err := fixture.store.Resolve(ctx, recoveryMachineID)
@@ -231,16 +229,16 @@ func TestImageNetworkBootSelectionSurvivesStartRecovery(t *testing.T) {
 							machine.Runtime == nil || machine.Runtime.Generation != runtime.Runtime.Generation {
 							t.Fatalf("start did not converge after reopening state: machine=%#v runtime=%#v", machine, runtime)
 						}
-						if !machine.BootOnceNetwork || machine.PendingBootOnceNetwork || runtime.Request.BootOnceNetwork != fixture.wantNetwork {
+						if !machine.BootOnceNetwork || testPendingNetwork(machine) || runtime.Request.BootOnceNetwork != fixture.wantNetwork {
 							t.Fatalf("recovery changed boot selection: image=%t pending=%t launch=%t, want image=true pending=false launch=%t",
-								machine.BootOnceNetwork, machine.PendingBootOnceNetwork, runtime.Request.BootOnceNetwork, fixture.wantNetwork)
+								machine.BootOnceNetwork, testPendingNetwork(machine), runtime.Request.BootOnceNetwork, fixture.wantNetwork)
 						}
 					},
 					CancelAtActions: cancel,
 					AttemptTimeout:  5 * time.Second,
 					WantPlan: []string{
-						"update machine state", "update machine state", "launch machine runtime",
-						"start QEMU process", "update machine state",
+						"update machine state", "update machine state", "update machine state", "launch machine runtime",
+						"start QEMU process", "complete accepted boot",
 					},
 				})
 			})
@@ -262,7 +260,7 @@ func newRunningCreateRecoveryFixture(t *testing.T) runningCreateRecoveryFixture 
 	return runningCreateRecoveryFixture{createRecoveryFixture: fixture, runtime: runtime}
 }
 
-func TestMachineCreateCleansAmbiguousRuntimeBeforeRegistrationCleanup(t *testing.T) {
+func TestMachineCreateRetainsAcceptedAmbiguousRuntimeForRecovery(t *testing.T) {
 	discoveryFixture := newRunningCreateRecoveryFixture(t)
 	discovery := recoverymatrix.NewRecorder()
 	if _, err := discoveryFixture.service.Create(action.WithController(t.Context(), discovery), discoveryFixture.request); err != nil {
@@ -293,11 +291,26 @@ func TestMachineCreateCleansAmbiguousRuntimeBeforeRegistrationCleanup(t *testing
 		t.Fatalf("Create error = %v, want injected launch and observation failures", startErr)
 	}
 
-	if _, err := fixture.store.Resolve(t.Context(), recoveryMachineID); !errors.Is(err, identifier.ErrNotFound) {
-		t.Fatalf("Resolve after failed creation error = %v, want identifier.ErrNotFound", err)
+	machine, err := fixture.store.Resolve(t.Context(), recoveryMachineID)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if runtime := fixture.runtime.Machines()[recoveryMachineID]; runtime.State != toolqemu.RuntimeStopped {
-		t.Fatalf("QEMU runtime survived failed-creation registration cleanup: %#v", runtime)
+	if machine.BootIntent == nil || machine.Runtime == nil {
+		t.Fatalf("accepted creation lost intent or runtime: %+v", machine)
+	}
+	generation := machine.Runtime.Generation
+	if err := fixture.service.Recover(t.Context(), recoveryMachineID); err != nil {
+		t.Fatal(err)
+	}
+	machine, err = fixture.store.Resolve(t.Context(), recoveryMachineID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if machine.State != domain.MachineRunning || machine.BootIntent != nil || machine.Runtime.Generation != generation {
+		t.Fatalf("accepted creation did not adopt original runtime: %+v", machine)
+	}
+	if runtime := fixture.runtime.Machines()[recoveryMachineID]; runtime.State != toolqemu.RuntimeRunning {
+		t.Fatalf("accepted runtime was destroyed: %+v", runtime)
 	}
 }
 
@@ -322,7 +335,7 @@ func TestMachineTransitionsRecoverAfterEveryDiscoveredAction(t *testing.T) {
 				return err
 			},
 			wantState: domain.MachineStopped, wantRuntime: toolqemu.RuntimeStopped,
-			wantPlan: []string{"update machine state", "request QEMU shutdown", "update machine state"},
+			wantPlan: []string{"update machine state", "update machine state", "request QEMU shutdown", "update machine state"},
 		},
 		{
 			name: "kill",
@@ -669,6 +682,30 @@ func (b *delayedRestartLaunchBackend) RuntimeLaunchPresent(context.Context, doma
 	return b.launchPresent.Load(), b.launchObservationError
 }
 
+var errDelayedLaunchIdentity = errors.New("launch has not published process identity")
+
+func (b *delayedRestartLaunchBackend) ObserveBoot(ctx context.Context, machine domain.Machine) (backend.BootObservation, error) {
+	identity, alive, err := b.RuntimeIdentity(ctx, machine)
+	if err != nil {
+		return backend.BootObservation{}, err
+	}
+	if alive {
+		return backend.BootObservation{Identity: identity, State: backend.BootExecuting}, nil
+	}
+	present, err := b.RuntimeLaunchPresent(ctx, machine)
+	if err != nil {
+		return backend.BootObservation{}, err
+	}
+	if present {
+		return backend.BootObservation{}, errDelayedLaunchIdentity
+	}
+	return backend.BootObservation{State: backend.BootAbsent}, nil
+}
+
+func (*delayedRestartLaunchBackend) ResumeBoot(context.Context, domain.Machine, func(context.Context) error) error {
+	return errors.New("unexpected paused launch")
+}
+
 func (b *delayedRestartLaunchBackend) DiscoverRuntimes(context.Context, domain.Machine) ([]backend.RuntimeDiscovery, error) {
 	if !b.replacementAlive.Load() {
 		return nil, nil
@@ -798,7 +835,7 @@ func TestForcedRestartRecoveryRetainsPendingRuntimeUntilQEMUPublishesPID(t *test
 		t.Error("canceled BMC restart released replacement TAP while the matching QEMU launch was still present")
 	}
 	if _, err := store.Update(t.Context(), recoveryMachineID, func(current *domain.Machine) error {
-		current.PendingBootOnceNetwork = true
+		current.BootSetting = testNetworkSetting(true)
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -812,8 +849,8 @@ func TestForcedRestartRecoveryRetainsPendingRuntimeUntilQEMUPublishesPID(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	if recovered.State != domain.MachineRunning || recovered.Runtime == nil || recovered.Restart != nil ||
-		!recovered.PendingBootOnceNetwork ||
+	if recovered.State != domain.MachineRunning || recovered.Runtime == nil || recovered.BootIntent != nil ||
+		!testPendingNetwork(recovered) ||
 		recovered.Runtime.Generation != backend.replacementRuntime.Generation {
 		t.Fatalf("machine after recovery = %#v, want running replacement runtime with later network boot retained", recovered)
 	}
@@ -868,7 +905,7 @@ func TestForcedRestartRecoveryPromotesRuntimeWhosePIDAppearsAtCancellation(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stopped.State != domain.MachineStopped || stopped.Runtime == nil || stopped.Restart == nil {
+	if stopped.State != domain.MachineStopped || stopped.Runtime == nil || stopped.BootIntent == nil {
 		t.Fatalf("machine after canceled restart with published replacement PID = %#v, want durable pending replacement", stopped)
 	}
 	if !backend.replacementAlive.Load() {
@@ -884,7 +921,7 @@ func TestForcedRestartRecoveryPromotesRuntimeWhosePIDAppearsAtCancellation(t *te
 		t.Fatalf("reconcile after replacement PID publication: %v", err)
 	}
 	recovered, err := store.Resolve(t.Context(), recoveryMachineID)
-	if err != nil || recovered.State != domain.MachineRunning || recovered.Runtime == nil || recovered.Restart != nil {
+	if err != nil || recovered.State != domain.MachineRunning || recovered.Runtime == nil || recovered.BootIntent != nil {
 		t.Fatalf("machine after replacement adoption = %#v, %v", recovered, err)
 	}
 	if !backend.replacementAlive.Load() || backend.kills.Load() != 1 {
@@ -900,7 +937,7 @@ func TestForcedRestartRecoveryRetriesCanceledLaunchWithNoQEMURemaining(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stopped.State != domain.MachineStopped || stopped.Runtime == nil || stopped.Restart == nil {
+	if stopped.State != domain.MachineStopped || stopped.Runtime == nil || stopped.BootIntent == nil {
 		t.Fatalf("machine after canceled launch without QEMU = %#v, want durable pending restart", stopped)
 	}
 	if network.releasedTap("vmtap-replacement") {
@@ -913,7 +950,7 @@ func TestForcedRestartRecoveryRetriesCanceledLaunchWithNoQEMURemaining(t *testin
 		t.Fatalf("reconcile after canceled launch without QEMU: %v", err)
 	}
 	recovered, err := store.Resolve(t.Context(), recoveryMachineID)
-	if err != nil || recovered.State != domain.MachineRunning || recovered.Runtime == nil || recovered.Restart != nil {
+	if err != nil || recovered.State != domain.MachineRunning || recovered.Runtime == nil || recovered.BootIntent != nil {
 		t.Fatalf("machine after retrying absent replacement launch = %#v, %v", recovered, err)
 	}
 	if !network.releasedTap("vmtap-replacement") {
@@ -1020,10 +1057,10 @@ func TestDisconnectDuringReplacementLaunchKeepsExactCleanupLocator(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if machine.Restart != nil || machine.Runtime == nil || machine.Runtime.Generation != runtime.replacementRuntime.Generation {
-		t.Fatalf("disconnected replacement lost its cleanup locator or retained restart intent: %#v", machine)
+	if machine.BootIntent == nil || machine.Runtime == nil || machine.Runtime.Generation != runtime.replacementRuntime.Generation {
+		t.Fatalf("disconnected replacement lost its accepted intent or exact locator: %#v", machine)
 	}
-	if err := reconcileCanceledRestart(t.Context(), store, network, runtime); err != nil {
+	if err := reconcileCanceledRestart(t.Context(), store, network, runtime); !errors.Is(err, errDelayedLaunchIdentity) {
 		t.Fatal(err)
 	}
 	if network.releasedTap("vmtap-replacement") {
@@ -1037,8 +1074,8 @@ func TestDisconnectDuringReplacementLaunchKeepsExactCleanupLocator(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if machine.Restart != nil || machine.Runtime != nil || machine.State != domain.MachineStopped {
-		t.Fatalf("disconnected replacement was not cleaned to stopped: %#v", machine)
+	if machine.BootIntent != nil || machine.Runtime == nil || machine.Runtime.Generation != runtime.replacementRuntime.Generation || machine.State != domain.MachineRunning || runtime.starts.Load() != 1 {
+		t.Fatalf("disconnected replacement did not converge to its accepted runtime: %#v", machine)
 	}
 }
 
@@ -1073,12 +1110,12 @@ func TestForceKillPreemptsRestartReplacementAndKeepsMachineStopped(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if machine.State != domain.MachineStopped || machine.Runtime != nil || machine.Restart != nil || runtime.starts.Load() != 1 || runtime.kills.Load() != 1 {
+	if machine.State != domain.MachineStopped || machine.Runtime != nil || machine.BootIntent != nil || runtime.starts.Load() != 1 || runtime.kills.Load() != 1 {
 		t.Fatalf("force-killed replacement resumed: machine=%#v starts=%d kills=%d", machine, runtime.starts.Load(), runtime.kills.Load())
 	}
 }
 
-func TestDisconnectedForceRestartRelinquishesTakenOverIntent(t *testing.T) {
+func TestDisconnectedForceRestartRetainsTakenOverIntent(t *testing.T) {
 	store, _, _ := newWaitingControlService(t)
 	runtime := newDelayedRestartLaunchBackend()
 	network := &delayedRestartNetwork{}
@@ -1102,7 +1139,7 @@ func TestDisconnectedForceRestartRelinquishesTakenOverIntent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if machine.Restart != nil || machine.Runtime == nil || machine.Runtime.Generation != runtime.replacementRuntime.Generation {
-		t.Fatalf("force takeover retained intent or lost pending cleanup locator: %#v", machine)
+	if machine.BootIntent == nil || !machine.BootIntent.Force || machine.Runtime == nil || machine.Runtime.Generation != runtime.replacementRuntime.Generation {
+		t.Fatalf("force takeover lost accepted intent or pending runtime locator: %#v", machine)
 	}
 }

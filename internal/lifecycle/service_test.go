@@ -98,7 +98,7 @@ func TestStartConsumesPendingBMCNetworkBootOnlyAfterSuccessfulLaunch(t *testing.
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			store := state.MustNew(t.TempDir())
-			machine := domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineStopped, BootOnceNetwork: true, PendingBootOnceNetwork: true}
+			machine := domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineStopped, BootOnceNetwork: true, BootSetting: testNetworkSetting(true)}
 			if err := store.Add(t.Context(), machine); err != nil {
 				t.Fatal(err)
 			}
@@ -107,15 +107,15 @@ func TestStartConsumesPendingBMCNetworkBootOnlyAfterSuccessfulLaunch(t *testing.
 			if (err != nil) != (testCase.startErr != nil) {
 				t.Fatalf("Start() error = %v", err)
 			}
-			if len(runtime.startMachines) != 1 || !runtime.startMachines[0].PendingBootOnceNetwork {
+			if len(runtime.startMachines) != 1 || !testPendingNetwork(runtime.startMachines[0]) {
 				t.Fatalf("backend start machine = %#v, want armed network boot", runtime.startMachines)
 			}
 			saved, resolveErr := store.Resolve(t.Context(), machine.ID)
 			if resolveErr != nil {
 				t.Fatal(resolveErr)
 			}
-			if saved.PendingBootOnceNetwork != testCase.wantPending {
-				t.Fatalf("saved pending boot = %t, want %t", saved.PendingBootOnceNetwork, testCase.wantPending)
+			if testPendingNetwork(saved) != testCase.wantPending {
+				t.Fatalf("saved pending boot = %t, want %t", testPendingNetwork(saved), testCase.wantPending)
 			}
 			if !saved.BootOnceNetwork {
 				t.Fatal("consuming the runtime request changed immutable image intent")
@@ -125,7 +125,7 @@ func TestStartConsumesPendingBMCNetworkBootOnlyAfterSuccessfulLaunch(t *testing.
 				if _, err := (MachineService{transitions: transitionService{Store: store, Backend: runtime}}).Start(t.Context(), machine.ID); err != nil {
 					t.Fatal(err)
 				}
-				if len(runtime.startMachines) != 2 || !runtime.startMachines[1].PendingBootOnceNetwork {
+				if len(runtime.startMachines) != 2 || !testPendingNetwork(runtime.startMachines[1]) {
 					t.Fatal("retry lost the failed launch's network boot request")
 				}
 			}
@@ -142,7 +142,7 @@ func TestColdStartsDoNotRearmImageNetworkBoot(t *testing.T) {
 	})
 	machine := domain.Machine{
 		ID: "machine-id", Name: "node", State: domain.MachineStopped,
-		BootOnceNetwork: true, PendingBootOnceNetwork: true,
+		BootOnceNetwork: true, BootSetting: testNetworkSetting(true),
 	}
 	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
@@ -155,10 +155,10 @@ func TestColdStartsDoNotRearmImageNetworkBoot(t *testing.T) {
 			t.Fatal(err)
 		}
 		wantNetwork := boot == 0
-		if runtime.startMachines[boot].PendingBootOnceNetwork != wantNetwork {
-			t.Fatalf("cold start %d: network boot = %t, want %t", boot, runtime.startMachines[boot].PendingBootOnceNetwork, wantNetwork)
+		if testPendingNetwork(runtime.startMachines[boot]) != wantNetwork {
+			t.Fatalf("cold start %d: network boot = %t, want %t", boot, testPendingNetwork(runtime.startMachines[boot]), wantNetwork)
 		}
-		if !started.BootOnceNetwork || started.PendingBootOnceNetwork {
+		if !started.BootOnceNetwork || testPendingNetwork(started) {
 			t.Fatalf("cold start %d changed image intent or retained a consumed request", boot)
 		}
 		if _, err := service.Stop(t.Context(), machine.ID); err != nil {
@@ -271,7 +271,7 @@ func TestMachineRestartRequestReturnsAfterDurableIntentWithoutRuntimeEffects(t *
 		}
 	})
 	machine := domain.Machine{
-		ID: "machine-id", Name: "node", State: domain.MachineRunning, PendingBootOnceNetwork: true,
+		ID: "machine-id", Name: "node", State: domain.MachineRunning, BootSetting: testNetworkSetting(true),
 		Runtime: &domain.Runtime{
 			Generation: "original", Phase: domain.RuntimeRunning,
 			QMPPath: "/qmp", Accelerator: acceleration.TCG,
@@ -288,9 +288,9 @@ func TestMachineRestartRequestReturnsAfterDurableIntentWithoutRuntimeEffects(t *
 		t.Fatal(err)
 	}
 	if accepted.State != domain.MachineRunning || accepted.Runtime == nil ||
-		accepted.Runtime.Generation != machine.Runtime.Generation || accepted.Restart == nil ||
-		!accepted.Restart.Force || accepted.Restart.Accelerator != acceleration.TCG ||
-		!accepted.Restart.BootOnceNetwork || accepted.PendingBootOnceNetwork {
+		accepted.Runtime.Generation != machine.Runtime.Generation || accepted.BootIntent == nil ||
+		!accepted.BootIntent.Force || accepted.BootIntent.Accelerator != acceleration.TCG ||
+		accepted.BootIntent.Option.Source != domain.BootNetwork || !testPendingNetwork(accepted) {
 		t.Fatalf("accepted restart = %#v", accepted)
 	}
 	if len(runtime.commands) != 0 {
@@ -300,10 +300,10 @@ func TestMachineRestartRequestReturnsAfterDurableIntentWithoutRuntimeEffects(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	if persisted.Restart == nil || !persisted.Restart.Force ||
-		persisted.Restart.Accelerator != acceleration.TCG ||
-		!persisted.Restart.BootOnceNetwork || persisted.PendingBootOnceNetwork {
-		t.Fatalf("persisted restart request = %#v", persisted.Restart)
+	if persisted.BootIntent == nil || !persisted.BootIntent.Force ||
+		persisted.BootIntent.Accelerator != acceleration.TCG ||
+		persisted.BootIntent.Option.Source != domain.BootNetwork || !testPendingNetwork(persisted) {
+		t.Fatalf("persisted restart request = %#v", persisted.BootIntent)
 	}
 }
 
@@ -333,8 +333,8 @@ func TestMachineRestartUsesReservedBootWithoutConsumingLaterRequest(t *testing.T
 			})
 			machine := domain.Machine{
 				ID: "machine-id", Name: "node", State: domain.MachineRunning,
-				BootOnceNetwork:        true,
-				PendingBootOnceNetwork: testCase.reservedNetwork,
+				BootOnceNetwork: true,
+				BootSetting:     testNetworkSetting(testCase.reservedNetwork),
 				Runtime: &domain.Runtime{
 					Generation: "original", Phase: domain.RuntimeRunning,
 					QMPPath: "/qmp", Accelerator: acceleration.TCG,
@@ -349,7 +349,7 @@ func TestMachineRestartUsesReservedBootWithoutConsumingLaterRequest(t *testing.T
 				t.Fatal(err)
 			}
 			if _, err := store.Update(t.Context(), machine.ID, func(current *domain.Machine) error {
-				current.PendingBootOnceNetwork = testCase.laterNetwork
+				current.BootSetting = testNetworkSetting(testCase.laterNetwork)
 				return nil
 			}); err != nil {
 				t.Fatal(err)
@@ -360,10 +360,10 @@ func TestMachineRestartUsesReservedBootWithoutConsumingLaterRequest(t *testing.T
 				t.Fatal(err)
 			}
 			if len(runtime.startMachines) != 1 ||
-				runtime.startMachines[0].PendingBootOnceNetwork != testCase.wantLaunchNetwork {
+				(runtime.startMachines[0].BootIntent.Option.Source == domain.BootNetwork) != testCase.wantLaunchNetwork {
 				t.Fatalf("replacement launch = %#v, want network boot %t", runtime.startMachines, testCase.wantLaunchNetwork)
 			}
-			if restarted.Restart != nil || restarted.PendingBootOnceNetwork != testCase.wantPendingNetwork {
+			if restarted.BootIntent != nil || testPendingNetwork(restarted) != testCase.wantPendingNetwork {
 				t.Fatalf("restarted machine = %#v, want pending network boot %t", restarted, testCase.wantPendingNetwork)
 			}
 		})

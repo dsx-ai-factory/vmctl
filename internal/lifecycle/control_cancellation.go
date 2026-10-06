@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/invocation"
 )
@@ -22,25 +21,7 @@ func (s MachineService) withMachineControl(ctx context.Context, target string, f
 			}
 			return machine, err
 		})
-		if !force || !coordinated || !errors.Is(context.Cause(ctx), invocation.ErrClientDisconnected) || !coordinator.MachineControlNeedsCleanup(ctx) {
-			return machine, err
-		}
-		// Registration already interrupted graceful work. If this client leaves
-		// before accepting it, relinquish that work while registration still
-		// prevents new graceful waiters from getting ahead of the cleanup.
-		finalizeCtx, cancel := s.transitions.transitionFinalizationContext(ctx)
-		defer cancel()
-		_, cleanupErr := withMachineOperationClaim(finalizeCtx, s.store, machineID, func(machineID string) (domain.Machine, error) {
-			if !coordinator.MachineControlNeedsCleanup(ctx) {
-				return domain.Machine{}, nil
-			}
-			cleaned, cleanupErr := s.clearRestartIntent(finalizeCtx, machineID, true)
-			if cleanupErr == nil {
-				coordinator.MachineControlClaimed(ctx)
-			}
-			return cleaned, cleanupErr
-		})
-		return machine, diagnostic.WithRelated(err, cleanupErr)
+		return machine, err
 	})
 }
 
@@ -64,27 +45,19 @@ func (s MachineService) withMachineControlContext(ctx context.Context, target st
 }
 
 // clearRestartIntent runs while the machine claim is held. Runtime locators
-// remain available for exact cleanup of a replacement whose launch was
-// interrupted. A disconnected graceful restart relinquishes the shutdown
-// policy for its original runtime; an already delivered powerdown cannot be
-// undone, but reconciliation must not turn that cancellation into a force kill.
+// remain available for exact cleanup of a replacement. Only an explicitly
+// accepted stop/delete or supersession calls this cancellation boundary.
 func (s MachineService) clearRestartIntent(ctx context.Context, machineID string, relinquishShutdown bool) (domain.Machine, error) {
 	return s.transitions.Store.Update(ctx, machineID, func(current *domain.Machine) error {
-		if current.Restart == nil {
+		if current.BootIntent == nil {
 			return nil
 		}
 		original := current.State == domain.MachineRunning || current.State == domain.MachineFrozen
-		if original || current.Runtime == nil || current.Runtime.Phase == domain.RuntimePrepared || current.Restart.MediaBoot != nil {
-			if current.PendingMediaBoot == nil && !current.PendingBootOnceNetwork {
-				current.PendingMediaBoot = current.Restart.MediaBoot
-				current.PendingBootOnceNetwork = current.Restart.BootOnceNetwork
-			}
-		}
 		if relinquishShutdown && original && current.Runtime != nil && current.Runtime.Phase == domain.RuntimeCleaning {
 			current.Runtime = cloneRuntime(current.Runtime)
 			current.Runtime.Phase = domain.RuntimeRunning
 		}
-		current.Restart = nil
+		current.BootIntent = nil
 		return nil
 	})
 }

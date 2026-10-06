@@ -20,8 +20,8 @@ func TestMachineCreationSeedsInitialNetworkBootRequest(t *testing.T) {
 		machine := machineFromResolvedSpec(machinespec.ResolvedMachineSpec{
 			BootOnceNetwork: networkBoot,
 		}, time.Time{})
-		if machine.PendingBootOnceNetwork != networkBoot {
-			t.Errorf("image network boot %t: pending request = %t", networkBoot, machine.PendingBootOnceNetwork)
+		if testPendingNetwork(machine) != networkBoot {
+			t.Errorf("image network boot %t: pending request = %t", networkBoot, testPendingNetwork(machine))
 		}
 		if machine.BootOnceNetwork != networkBoot {
 			t.Errorf("image network boot %t: resolved image intent changed to %t", networkBoot, machine.BootOnceNetwork)

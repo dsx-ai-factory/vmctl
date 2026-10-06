@@ -37,12 +37,22 @@ func (s MachineService) RecoverPowerRestart(ctx context.Context, operation domai
 	if err != nil {
 		return err
 	}
-	if machine.Restart != nil {
-		if machine.Restart.PowerOperationID != operation.ID {
-			if machine.Restart.PowerOperationID == "" {
+	if operation.Action == domain.PowerActionOn || operation.Action == domain.PowerActionForceOn {
+		if machine.BootIntent != nil || machine.State == domain.MachineRunning {
+			return nil
+		}
+		if operation.Phase != "accepted" && operation.Phase != "executing" {
+			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "accepted power-on intent was canceled or completed"}
+		}
+		_, err := s.RequestStart(ctx, operation.TargetMachineID, operation.ID)
+		return err
+	}
+	if machine.BootIntent != nil {
+		if machine.BootIntent.PowerOperationID != operation.ID {
+			if machine.BootIntent.PowerOperationID == "" {
 				return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "BMC restart intent was replaced by another operation"}
 			}
-			previous, err := s.store.PowerOperation(ctx, machine.Restart.PowerOperationID)
+			previous, err := s.store.PowerOperation(ctx, machine.BootIntent.PowerOperationID)
 			if err != nil {
 				return err
 			}
@@ -50,7 +60,7 @@ func (s MachineService) RecoverPowerRestart(ctx context.Context, operation domai
 				return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "BMC restart intent was replaced by another operation"}
 			}
 		}
-		if (operation.Action != domain.PowerActionGracefulRestart && !machine.Restart.Force) || machine.Restart.PowerOperationID != operation.ID {
+		if (operation.Action != domain.PowerActionGracefulRestart && !machine.BootIntent.Force) || machine.BootIntent.PowerOperationID != operation.ID {
 			_, err := s.RequestPowerRestart(ctx, operation.TargetMachineID, operation.Action != domain.PowerActionGracefulRestart, operation.InitialRuntimeGeneration, operation.ID)
 			return err
 		}
@@ -72,8 +82,7 @@ func (s MachineService) RecoverPowerRestart(ctx context.Context, operation domai
 	return err
 }
 
-// FailPowerOperation disarms only this operation's restart under the machine
-// claim. Waiting for that claim must not preempt a newer foreground operation.
+// FailPowerOperation records the caller result without canceling accepted boot intent.
 func (s MachineService) FailPowerOperation(ctx context.Context, failure PowerFailure) (returnErr error) {
 	operation := failure.Operation
 	current, err := s.store.PowerOperation(ctx, operation.ID)
@@ -84,17 +93,12 @@ func (s MachineService) FailPowerOperation(ctx context.Context, failure PowerFai
 		return nil
 	}
 	recommended := failure.Recommended
-	if failure.Code == "restart_boot_timeout" {
-		target, err := s.store.Resolve(ctx, operation.TargetMachineID)
-		if err != nil {
-			return err
-		}
-		if target.State == domain.MachineStopped {
-			recommended = domain.PowerActionOn
-			if target.Runtime != nil {
-				recommended = domain.PowerActionForceOff
-			}
-		}
+	target, err := s.store.Resolve(ctx, operation.TargetMachineID)
+	if err != nil {
+		return err
+	}
+	if target.BootIntent != nil && target.BootIntent.PowerOperationID == operation.ID {
+		recommended = ""
 	}
 	at := failure.At.UTC().Format(time.RFC3339Nano)
 	switch operation.Action {

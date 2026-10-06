@@ -10,11 +10,6 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/domain"
 )
 
-func AwaitingReview(machine domain.Machine) bool {
-	return machine.Runtime != nil && machine.MediaBootAttempt != nil &&
-		machine.MediaBootAttempt.Generation == machine.Runtime.Generation && machine.MediaBootAttempt.State == domain.MediaBootUncertain
-}
-
 func ValidateMedia(machine domain.Machine, selection domain.MediaBootSelection) error {
 	for _, attached := range machine.Volumes {
 		if attached.VolumeID != selection.MediaID {
@@ -34,15 +29,4 @@ func ValidateMedia(machine domain.Machine, selection domain.MediaBootSelection) 
 		Summary: "selected boot media is no longer inserted",
 		Fields:  []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "media ID", Value: selection.MediaID}},
 		Hint:    "insert the selected media again or clear the pending boot selection"}
-}
-
-func Uncertain(machine domain.Machine) error {
-	fields := []diagnostic.Field{{Label: "machine", Value: machine.Name}}
-	if attempt := machine.MediaBootAttempt; attempt != nil {
-		fields = append(fields, diagnostic.Field{Label: "media ID", Value: attempt.Selection.MediaID},
-			diagnostic.Field{Label: "runtime generation", Value: attempt.Generation})
-	}
-	return &diagnostic.Error{Code: diagnostic.CodeConflict,
-		Summary: "media boot start outcome is uncertain", Fields: fields,
-		Hint: "inspect the target console; use BMC ForceOff before explicitly selecting media again if another attempt is required"}
 }

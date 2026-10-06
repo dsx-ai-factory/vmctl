@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/nvidia-dev/vmctl/internal/backend"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/invocation"
@@ -199,4 +200,16 @@ func (e powerExecutor) FailOperation(ctx context.Context, directory string, fail
 		return domain.Machine{}, runtime.machinePower.FailPowerOperation(ctx, failure)
 	})
 	return err
+}
+
+func (e powerExecutor) RequestStart(ctx context.Context, directory, target, operationID string, config vmdconfig.VMDConfig) (domain.Machine, error) {
+	return e.withScopedApplication(ctx, directory, config, "BMC power", func(ctx context.Context, runtime Runtime) (domain.Machine, error) {
+		starter, ok := runtime.machinePower.(interface {
+			RequestStart(context.Context, string, string, ...backend.StartOptions) (domain.Machine, error)
+		})
+		if !ok {
+			return domain.Machine{}, unavailableMachineOperation("accept boot")
+		}
+		return starter.RequestStart(ctx, target, operationID)
+	})
 }

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/lifecycle"
 	"github.com/nvidia-dev/vmctl/internal/reconcile"
 	"github.com/nvidia-dev/vmctl/internal/state"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
@@ -67,7 +66,7 @@ func TestPowerRestartReservesBootSelectionBeforeAcknowledgement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if machine.Restart == nil || !machine.Restart.BootOnceNetwork || machine.PendingBootOnceNetwork {
+	if machine.BootIntent == nil || machine.BootIntent.Option.Source != domain.BootNetwork || testPendingNetwork(machine) {
 		t.Fatalf("acknowledged restart lost its reserved network selection: %#v", machine)
 	}
 }
@@ -116,7 +115,7 @@ func TestPowerRecoveryDoesNotRestartCompletedReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := store.Update(t.Context(), "target-id", func(machine *domain.Machine) error {
-		machine.Restart = nil
+		machine.BootIntent = nil
 		machine.Runtime.Generation = "replacement"
 		return nil
 	}); err != nil {
@@ -131,7 +130,7 @@ func TestPowerRecoveryDoesNotRestartCompletedReplacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if machine.Restart != nil {
+	if machine.BootIntent != nil {
 		t.Fatal("recovery scheduled a second reboot")
 	}
 	completed, err := store.PowerOperation(t.Context(), operation.ID)
@@ -161,7 +160,7 @@ func TestPowerRecoveryExecutesAcceptedOperationWithoutClient(t *testing.T) {
 	}
 }
 
-func TestFailedPowerRestartRelinquishesIntentAndPreservesBootOnce(t *testing.T) {
+func TestFailedPowerRequestPreservesAcceptedBoot(t *testing.T) {
 	broker, store, resolved := reviewPowerBroker(t)
 	broker.workers = map[string]context.CancelCauseFunc{"operation-id": func(error) {}}
 	if _, err := broker.SetBootDevice(t.Context(), 88, "network"); err != nil {
@@ -185,18 +184,18 @@ func TestFailedPowerRestartRelinquishesIntentAndPreservesBootOnce(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if machine.Restart != nil || !machine.PendingBootOnceNetwork {
-		t.Fatalf("failed restart still armed or lost boot selection: %#v", machine)
+	if machine.BootIntent == nil || !testPendingNetwork(machine) || machine.BootIntent.Option.Source != domain.BootNetwork {
+		t.Fatalf("failed request lost accepted boot: %#v", machine)
 	}
-	// A late guest shutdown must leave the host off, without launching a
-	// replacement or consuming the preserved boot selection.
 	if _, err := store.Update(t.Context(), "target-id", func(m *domain.Machine) error { m.State = domain.MachineStopped; m.Runtime = nil; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	service := lifecycle.NewMachineService(store, nil, nil, nil, resolved.Config)
-	late, err := service.ReconcileRestart(t.Context(), "target-id")
-	if err != nil || late.State != domain.MachineStopped || !late.PendingBootOnceNetwork {
-		t.Fatalf("late shutdown = %#v, %v", late, err)
+	late, err := store.Resolve(t.Context(), "target-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if late.BootIntent == nil || late.BootIntent.ID != machine.BootIntent.ID {
+		t.Fatal("late shutdown erased the reservation")
 	}
 }
 
@@ -221,7 +220,7 @@ func TestPowerRestartOutlivesSingleReconciliationPass(t *testing.T) {
 	case <-t.Context().Done():
 		t.Fatal(t.Context().Err())
 	}
-	if _, err := store.Update(t.Context(), "target-id", func(m *domain.Machine) error { m.Restart = nil; m.Runtime.Generation = "replacement"; return nil }); err != nil {
+	if _, err := store.Update(t.Context(), "target-id", func(m *domain.Machine) error { m.BootIntent = nil; m.Runtime.Generation = "replacement"; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -303,8 +302,8 @@ func TestPowerRecoveryRestoresSupersedingForcedPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	machine, err := store.Resolve(t.Context(), "target-id")
-	if err != nil || machine.Restart == nil || !machine.Restart.Force {
-		t.Fatalf("recovered force policy = %#v, %v", machine.Restart, err)
+	if err != nil || machine.BootIntent == nil || !machine.BootIntent.Force {
+		t.Fatalf("recovered force policy = %#v, %v", machine.BootIntent, err)
 	}
 }
 
@@ -318,7 +317,7 @@ func TestPowerRestartDoesNotSucceedOnOriginalRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Update(t.Context(), "target-id", func(m *domain.Machine) error { m.Restart = nil; return nil }); err != nil {
+	if _, err := store.Update(t.Context(), "target-id", func(m *domain.Machine) error { m.BootIntent = nil; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if err := broker.waitForRestart(t.Context(), resolved, operation); err == nil {
@@ -339,7 +338,7 @@ func TestFailedPowerRestartPreservesNewerCLIIntent(t *testing.T) {
 	if _, err := store.Update(t.Context(), "target-id", func(m *domain.Machine) error {
 		m.State = domain.MachineStopped
 		m.Runtime = &domain.Runtime{Generation: "new-cli-launch", Phase: domain.RuntimeLaunching}
-		m.Restart = &domain.MachineRestart{Force: true, BootOnceNetwork: true}
+		m.BootIntent = &domain.BootIntent{ID: "accepted", Lifetime: domain.BootOnce, Option: domain.BootOption{Source: domain.BootNetwork}, Force: true}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -348,8 +347,8 @@ func TestFailedPowerRestartPreservesNewerCLIIntent(t *testing.T) {
 		t.Fatal(err)
 	}
 	machine, err := store.Resolve(t.Context(), "target-id")
-	if err != nil || machine.Restart == nil || machine.Restart.PowerOperationID != "" || !machine.Restart.BootOnceNetwork {
-		t.Fatalf("newer intent changed: %#v, %v", machine.Restart, err)
+	if err != nil || machine.BootIntent == nil || machine.BootIntent.PowerOperationID != "" || machine.BootIntent.Option.Source != domain.BootNetwork {
+		t.Fatalf("newer intent changed: %#v, %v", machine.BootIntent, err)
 	}
 }
 
@@ -388,7 +387,7 @@ func TestPowerPhysicalReconciliationOutlivesMaintenanceBudget(t *testing.T) {
 				return ctx.Err()
 			case <-timer.C:
 			}
-			_, err := store.Update(ctx, "target-id", func(m *domain.Machine) error { m.Restart = nil; m.Runtime.Generation = "replacement"; return nil })
+			_, err := store.Update(ctx, "target-id", func(m *domain.Machine) error { m.BootIntent = nil; m.Runtime.Generation = "replacement"; return nil })
 			physical <- err
 			return err
 		}}, nil
@@ -417,7 +416,7 @@ func TestPowerPhysicalReconciliationOutlivesMaintenanceBudget(t *testing.T) {
 	}
 }
 
-func TestPowerBootFailureRecommendsAnApplicableAction(t *testing.T) {
+func TestPowerBootTimeoutPreservesIntentWithoutManualRecoveryAdvice(t *testing.T) {
 	for _, unresolved := range []bool{false, true} {
 		t.Run(fmt.Sprint(unresolved), func(t *testing.T) {
 			broker, store, resolved := reviewPowerBroker(t)
@@ -446,17 +445,17 @@ func TestPowerBootFailureRecommendsAnApplicableAction(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := domain.PowerActionOn
-			if unresolved {
-				want = domain.PowerActionForceOff
+			if failed.RecommendedAction != "" {
+				t.Fatalf("ongoing convergence recommended intervention: %s", failed.RecommendedAction)
 			}
-			if failed.RecommendedAction != want {
-				t.Fatalf("recommendation=%s want %s", failed.RecommendedAction, want)
-			}
-			broker.NewID = func() (string, error) { return "recovery-id", nil }
-			if _, err := broker.Apply(t.Context(), 88, string(failed.RecommendedAction)); err != nil {
+			saved, err := store.Resolve(t.Context(), "target-id")
+			if err != nil {
 				t.Fatal(err)
 			}
+			if saved.BootIntent == nil || saved.BootIntent.PowerOperationID != operation.ID {
+				t.Fatal("request timeout erased accepted boot")
+			}
+
 		})
 	}
 }
@@ -471,19 +470,19 @@ func TestPowerRecoveryDoesNotRearmCanceledReservation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Update(t.Context(), "target-id", func(m *domain.Machine) error { m.Restart = nil; return nil }); err != nil {
+	if _, err := store.Update(t.Context(), "target-id", func(m *domain.Machine) error { m.BootIntent = nil; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	broker.runWorker(ctx, resolved, operation)
 	machine, err := store.Resolve(t.Context(), "target-id")
-	if err != nil || machine.Restart != nil {
-		t.Fatalf("rearmed canceled restart: %#v, %v", machine.Restart, err)
+	if err != nil || machine.BootIntent != nil {
+		t.Fatalf("rearmed canceled restart: %#v, %v", machine.BootIntent, err)
 	}
 }
 
-func TestExpiredSupersessionDisarmsPredecessorIntent(t *testing.T) {
+func TestExpiredSupersessionPreservesOnlyBootIntent(t *testing.T) {
 	for _, action := range []domain.PowerAction{domain.PowerActionForceRestart, domain.PowerActionForceOff} {
 		t.Run(string(action), func(t *testing.T) {
 			broker, store, resolved := reviewPowerBroker(t)
@@ -500,8 +499,8 @@ func TestExpiredSupersessionDisarmsPredecessorIntent(t *testing.T) {
 			broker.Now = nil
 			broker.runWorker(t.Context(), resolved, operation)
 			machine, err := store.Resolve(t.Context(), "target-id")
-			if err != nil || machine.Restart != nil {
-				t.Fatalf("terminal supersession left restart armed: %#v, %v", machine.Restart, err)
+			if err != nil || (machine.BootIntent != nil) != (action == domain.PowerActionForceRestart) {
+				t.Fatalf("terminal supersession has incorrect intent: %#v, %v", machine.BootIntent, err)
 			}
 		})
 	}
@@ -533,8 +532,8 @@ func TestForceSupersessionUpgradesRestartDuringReplacementBoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if machine.Restart == nil || !machine.Restart.Force || machine.Restart.PowerOperationID != operation.ID {
-		t.Fatalf("replacement restart policy was not upgraded: %#v", machine.Restart)
+	if machine.BootIntent == nil || !machine.BootIntent.Force || machine.BootIntent.PowerOperationID != operation.ID {
+		t.Fatalf("replacement restart policy was not upgraded: %#v", machine.BootIntent)
 	}
 	if machine.Runtime.Generation != "replacement-runtime" {
 		t.Fatalf("supersession replaced an already booting runtime: %#v", machine.Runtime)
@@ -552,14 +551,14 @@ func TestPowerRecoveryDoesNotRearmCanceledInheritedReservation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Update(t.Context(), "target-id", func(m *domain.Machine) error { m.Restart = nil; return nil }); err != nil {
+	if _, err := store.Update(t.Context(), "target-id", func(m *domain.Machine) error { m.BootIntent = nil; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	broker.runWorker(ctx, resolved, operation)
 	machine, err := store.Resolve(t.Context(), "target-id")
-	if err != nil || machine.Restart != nil {
-		t.Fatalf("rearmed canceled inherited restart: %#v, %v", machine.Restart, err)
+	if err != nil || machine.BootIntent != nil {
+		t.Fatalf("rearmed canceled inherited restart: %#v, %v", machine.BootIntent, err)
 	}
 }

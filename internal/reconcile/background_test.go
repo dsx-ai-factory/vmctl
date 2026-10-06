@@ -381,3 +381,33 @@ func TestForegroundRequestPreemptsAndRequeuesBackgroundReconciliation(t *testing
 		t.Fatalf("preemption log = %q, want no warning", output.String())
 	}
 }
+
+func TestBackgroundRequestRetriesObservationWithoutAnotherNotification(t *testing.T) {
+	var output bytes.Buffer
+	logger, err := logging.New(&output, logging.LevelWarn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(logging.WithLogger(t.Context(), logger), 5*time.Second)
+	defer cancel()
+	attempts, closed, released := 0, 0, 0
+	service := NewBackgroundService(func(string, vmdconfig.VMDConfig) (StartupRuntime, error) {
+		return StartupRuntime{
+			ReconcileMachine: func(context.Context, string) error {
+				attempts++
+				if attempts < 3 {
+					return errors.New("QMP observation transport unavailable")
+				}
+				return nil
+			},
+			Close: func() error { closed++; return nil },
+		}, nil
+	})
+	service.runRequest(ctx, ctx, backgroundRequest{directory: "/state/project", machineID: "target", config: vmdconfig.Default()}, func() { released++ })
+	if attempts != 3 || closed != 3 || released != 1 {
+		t.Fatalf("attempts=%d closed=%d released=%d", attempts, closed, released)
+	}
+	if bytes.Count(output.Bytes(), []byte("QMP observation transport unavailable")) != 2 || !bytes.Contains(output.Bytes(), []byte("retry_count=2")) {
+		t.Fatalf("retry log lost cause or count: %s", output.String())
+	}
+}

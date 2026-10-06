@@ -38,7 +38,7 @@ func TestHugeTLBPersistsAndCanBeDisabled(t *testing.T) {
 func TestHugeTLBMigrationDefaultsToFalse(t *testing.T) {
 	dir := t.TempDir()
 	db := openStoreAtMigrationVersion(t, dir, 46)
-	if _, err := db.ExecContext(t.Context(), `INSERT INTO machines (`+machineColumns+`) VALUES (
+	if _, err := db.ExecContext(t.Context(), `INSERT INTO machines (`+legacyMachineColumnsV48+`) VALUES (
  ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		"host", "host", "", nil, "", "", "x86_64", "", "", "", "", "", "", "", 2, 512, 0, 0, 0, 42, "vm", "stopped", "2026-10-02T00:00:00Z", "", "", 8); err != nil {
 		t.Fatal(err)

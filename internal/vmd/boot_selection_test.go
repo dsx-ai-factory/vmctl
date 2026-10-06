@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -86,7 +85,7 @@ func TestBootMediaVsockAuthenticatesAndReservesExactIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if machine.Restart.MediaBoot.MediaID != "installer" || machine.PendingMediaBoot != nil {
+	if machine.BootIntent.Option.Media.MediaID != "installer" || machine.BootSetting == nil {
 		t.Fatalf("reservation = %#v", machine)
 	}
 	if _, err := broker.SetBootDevice(t.Context(), 88, "network"); err != nil {
@@ -113,18 +112,14 @@ func TestBootMediaConflictsAndEjection(t *testing.T) {
 	if _, err := broker.SetBootDevice(t.Context(), 88, "network"); err != nil {
 		t.Fatal(err)
 	}
-	want := "another BMC boot selection is pending\n  hint: send set_boot_device with disk to cancel the pending selection before replacing it"
-	if _, err := broker.SetBootMedia(t.Context(), 88, "installer"); err == nil || err.Error() != want {
-		t.Fatalf("conflict = %v", err)
+	if _, err := broker.SetBootMedia(t.Context(), 88, "installer"); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := broker.SetBootDevice(t.Context(), 88, "disk"); err != nil {
+	if _, err := broker.SetBootDevice(t.Context(), 88, "network"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := broker.SetBootMedia(t.Context(), 88, "installer"); err != nil {
 		t.Fatal(err)
-	}
-	if _, err := broker.SetBootDevice(t.Context(), 88, "network"); err == nil || err.Error() != want {
-		t.Fatalf("reverse conflict = %v", err)
 	}
 	if _, err := store.EjectMediaVolume(t.Context(), "bmc", "target", "installer"); err != nil {
 		t.Fatal(err)
@@ -136,13 +131,22 @@ func TestBootMediaConflictsAndEjection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if saved.PendingMediaBoot == nil {
+	if saved.BootSetting == nil || saved.BootSetting.Option.Media == nil {
 		t.Fatal("ejection silently lost pending intent")
 	}
 }
 
-func TestBootSelectionWaitsForMachineClaim(t *testing.T) {
+func TestBootSelectionDuringAcceptedBootPreservesReservation(t *testing.T) {
 	broker, store := newBootSelectionBroker(t)
+	// Future selection must not invoke runtime inspection/reconciliation.
+	broker.Executor.(*recordingPowerExecutor).inspectErrors = map[string]error{"target": context.DeadlineExceeded}
+	if _, err := store.Update(t.Context(), "target", func(machine *domain.Machine) error {
+		machine.BootIntent = &domain.BootIntent{ID: "accepted", Lifetime: domain.BootOnce,
+			SettingID: "reserved", Option: domain.BootOption{Source: domain.BootNetwork}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	release, err := store.ClaimMachineOperation(t.Context(), "target")
 	if err != nil {
 		t.Fatal(err)
@@ -152,10 +156,21 @@ func TestBootSelectionWaitsForMachineClaim(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	if _, err := broker.SetBootMedia(ctx, 88, "installer"); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("claim error = %v", err)
+	selection, err := broker.SetBootMedia(ctx, 88, "installer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if selection.Pending.Device != domain.BootMedia || selection.Reserved == nil || selection.Reserved.Device != domain.BootNetwork {
+		t.Fatalf("selection = %+v", selection)
+	}
+	saved, err := store.Resolve(ctx, "target")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.BootIntent.ID != "accepted" || saved.BootIntent.SettingID != "reserved" || saved.BootSetting.ID == "reserved" {
+		t.Fatalf("reservation changed: %+v", saved)
 	}
 }
 
@@ -193,7 +208,7 @@ func TestBMCForceOffCanResolveUncertainMediaStart(t *testing.T) {
 	machine := executor.machines["target"]
 	machine.State = domain.MachineStopped
 	machine.Runtime.Phase = domain.RuntimeLaunching
-	machine.MediaBootAttempt = &domain.MediaBootAttempt{Generation: machine.Runtime.Generation, State: domain.MediaBootUncertain}
+	machine.BootIntent = &domain.BootIntent{ID: "accepted", Lifetime: domain.BootOnce, Option: domain.BootOption{Source: domain.BootNetwork}}
 	executor.machines["target"] = machine
 	state, err := broker.Apply(t.Context(), 88, "ForceOff")
 	select {
@@ -207,5 +222,86 @@ func TestBMCForceOffCanResolveUncertainMediaStart(t *testing.T) {
 	broker.StopWorkers()
 	if err != nil || state != "on" || len(executor.actions) != 1 || executor.actions[0] != "target:ForceOff" {
 		t.Fatalf("ForceOff = %q, %v; actions = %v", state, err, executor.actions)
+	}
+}
+
+func TestOneTimeBootOptionProtocolUsesGenericSetting(t *testing.T) {
+	broker, store := newBootSelectionBroker(t)
+	for _, source := range []string{"network", "disk"} {
+		connection := &memoryPowerConnection{input: bytes.NewReader([]byte(`{"version":1,"operation":"set_one_time_boot_option","one_time_boot_option":{"source":"` + source + `"}}`)), cid: 88}
+		service := PowerService{Broker: broker}
+		if err := service.handle(t.Context(), connection); err != nil {
+			t.Fatal(err)
+		}
+		machine, err := store.Resolve(t.Context(), "target")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if machine.BootSetting == nil || machine.BootSetting.ID == "" || machine.BootSetting.Lifetime != domain.BootOnce || machine.BootSetting.Option.Source != source {
+			t.Fatalf("selection = %#v", machine.BootSetting)
+		}
+	}
+	if _, err := broker.SetOneTimeBootOption(t.Context(), 88, oneTimeBootOption{Source: "http"}); err == nil {
+		t.Fatal("accepted unsupported HTTP-specific selection")
+	}
+}
+
+func TestPowerStateDistinguishesPendingBootFromObstruction(t *testing.T) {
+	machine := domain.Machine{Name: "target", State: domain.MachineStopped, BootIntent: &domain.BootIntent{ID: "accepted", Option: domain.BootOption{Source: domain.BootNetwork}}}
+	_, err := machinePowerState(machine)
+	want := "accepted boot is pending recovery\n  machine: target\n  boot intent: accepted\n  boot source: network"
+	if err == nil || err.Error() != want {
+		t.Fatalf("pending diagnostic = %v", err)
+	}
+	machine.BootIntent.Obstruction = "legacy launch has no exact runtime generation"
+	_, err = machinePowerState(machine)
+	want = "accepted boot is obstructed\n  machine: target\n  boot intent: accepted\n  boot source: network\n  reason: legacy launch has no exact runtime generation"
+	if err == nil || err.Error() != want {
+		t.Fatalf("obstruction diagnostic = %v", err)
+	}
+}
+
+func TestBMCOnCommitsIntentBeforeAcknowledgement(t *testing.T) {
+	broker, store := newBootSelectionBroker(t)
+	t.Cleanup(broker.StopWorkers)
+	broker.RequestReconcile = func(string, vmdconfig.VMDConfig, string) {}
+	if _, err := store.Update(t.Context(), "target", func(m *domain.Machine) error {
+		m.State = domain.MachineStopped
+		m.Runtime = nil
+		m.BootSetting = testNetworkSetting(true)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := broker.Apply(t.Context(), 88, "On"); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := store.Resolve(t.Context(), "target")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.BootIntent == nil || saved.BootIntent.PowerOperationID == "" || saved.BootIntent.Option.Source != domain.BootNetwork || saved.BootSetting == nil || saved.Runtime != nil {
+		t.Fatalf("acknowledged before durable reservation: %+v", saved)
+	}
+}
+
+func TestBMCOnAcceptanceFailureFinalizesRequest(t *testing.T) {
+	broker, store := newBootSelectionBroker(t)
+	if _, err := store.Update(t.Context(), "target", func(m *domain.Machine) error {
+		m.State = domain.MachineStopped
+		m.Runtime = nil
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := broker.Apply(t.Context(), 88, "On"); err == nil {
+		t.Fatal("missing reconciler accepted")
+	}
+	operation, err := store.LatestPowerOperation(t.Context(), "target")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if operation.Status != domain.PowerOperationFailed {
+		t.Fatalf("rejected request remains active: %+v", operation)
 	}
 }

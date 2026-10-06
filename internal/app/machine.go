@@ -375,8 +375,8 @@ func machineFromResolvedSpec(spec machinespec.ResolvedMachineSpec, createdAt tim
 		Env:          maps.Clone(spec.Environment), BootOnceNetwork: spec.BootOnceNetwork,
 		// Seed the image's first-boot preference once, when registering a new
 		// machine. The immutable image intent must not re-arm subsequent starts.
-		PendingBootOnceNetwork: spec.BootOnceNetwork,
-		VsockCID:               spec.VsockCID, SSHUser: spec.SSHUser,
+		BootSetting: initialBootSetting(spec.ID, spec.BootOnceNetwork),
+		VsockCID:    spec.VsockCID, SSHUser: spec.SSHUser,
 		ImageProbes: spec.ImageProbes, ProbeOverride: spec.ProbeOverride, Probes: spec.Probes,
 		State: domain.MachineStopped, CreatedAt: createdAt,
 	}
@@ -388,4 +388,11 @@ func invalidMachineCreate(reason string) error {
 
 func unavailableMachineCreate(reason string) error {
 	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine creation service is unavailable", Fields: []diagnostic.Field{{Label: "reason", Value: reason}}}
+}
+
+func initialBootSetting(id string, network bool) *domain.BootSetting {
+	if !network {
+		return nil
+	}
+	return &domain.BootSetting{ID: "initial-" + id, Lifetime: domain.BootOnce, Option: domain.BootOption{Source: domain.BootNetwork}}
 }

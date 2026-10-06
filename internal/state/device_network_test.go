@@ -52,7 +52,7 @@ func testDeviceNetworkMigration(t *testing.T, version int64) {
 	t.Helper()
 	dir := t.TempDir()
 	db := openStoreAtMigrationVersion(t, dir, version)
-	if _, err := db.ExecContext(t.Context(), `INSERT INTO machines (`+machineColumns+`) VALUES (
+	if _, err := db.ExecContext(t.Context(), `INSERT INTO machines (`+legacyMachineColumnsV48+`) VALUES (
  ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		"host", "host", "", nil, "", "", "x86_64", "", "", "", "", "", "", "", 2, 512, 0, 0, 0, 42, "vm", "stopped", "2026-09-21T00:00:00Z", "", "", 8); err != nil {
 		t.Fatal(err)

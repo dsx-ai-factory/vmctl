@@ -22,63 +22,48 @@ const (
 )
 
 type Machine struct {
-	ID                     string              `json:"id"`
-	Name                   string              `json:"name"`
-	Image                  string              `json:"image"`
-	BackingImageID         string              `json:"-"`
-	BackingImageHash       string              `json:"image_hash,omitempty"`
-	DiskPath               string              `json:"disk_path,omitempty"`
-	Disk                   *MachineDisk        `json:"disk,omitempty"`
-	ConfigDrivePath        string              `json:"config_drive_path,omitempty"`
-	Arch                   string              `json:"arch"`
-	MachineType            string              `json:"machine_type,omitempty"`
-	CPUModel               string              `json:"cpu_model,omitempty"`
-	SMBIOSManufacturer     string              `json:"smbios_manufacturer,omitempty"`
-	SMBIOSProduct          string              `json:"smbios_product,omitempty"`
-	SMBIOSSerial           string              `json:"smbios_serial,omitempty"`
-	NICModel               string              `json:"nic_model,omitempty"`
-	Firmware               string              `json:"firmware,omitempty"`
-	FirmwareImage          string              `json:"firmware_image,omitempty"`
-	FirmwareDigest         string              `json:"firmware_digest,omitempty"`
-	CPUs                   int                 `json:"cpus"`
-	HugetlbBacked          bool                `json:"hugetlb_backed,omitempty"`
-	MemoryMiB              int                 `json:"memory_mib"`
-	MaxNICSlots            int                 `json:"max_nic_slots"`
-	NICs                   []MachineNIC        `json:"nics"`
-	Devices                []DeviceAttachment  `json:"devices,omitempty"`
-	Volumes                []VolumeAttachment  `json:"volumes,omitempty"`
-	AllowEgress            bool                `json:"allow_egress,omitempty"`
-	Publications           []PortPublication   `json:"publications,omitempty"`
-	Env                    map[string]string   `json:"env,omitempty"`
-	BootOnceNetwork        bool                `json:"boot_once_network,omitempty"`         // Immutable image preference; seeds a new machine's pending request.
-	PendingBootOnceNetwork bool                `json:"pending_boot_once_network,omitempty"` // Consumable next-launch request, independent of image intent.
-	PendingMediaBoot       *MediaBootSelection `json:"pending_media_boot,omitempty"`
-	MediaBootAttempt       *MediaBootAttempt   `json:"media_boot_attempt,omitempty"`
-	VsockCID               uint32              `json:"vsock_cid"`
-	SSHUser                string              `json:"ssh_user"`
-	ImageProbes            *ProbeRegistration  `json:"image_probes,omitempty"`
-	ProbeOverride          *ProbeOverride      `json:"probe_override,omitempty"`
-	Probes                 *ProbeRegistration  `json:"probes,omitempty"`
-	ReadinessObservation   *ProbeObservation   `json:"readiness_observation,omitempty"`
-	HealthObservation      *ProbeObservation   `json:"health_observation,omitempty"`
-	State                  MachineState        `json:"state"`
-	Runtime                *Runtime            `json:"runtime,omitempty"`
-	Restart                *MachineRestart     `json:"-"`
-	CreatedAt              time.Time           `json:"created_at"`
-	Stack                  string              `json:"stack,omitempty"`
-}
-
-// MachineRestart is the durable intent for an in-progress restart. It remains
-// persisted across the shutdown and replacement-launch legs so reconciliation
-// never has to infer the user's requested outcome from process state alone.
-// BootOnceNetwork belongs to this restart; PendingBootOnceNetwork may therefore
-// accept an independent request for the following boot.
-type MachineRestart struct {
-	PowerOperationID string              `json:"power_operation_id,omitempty"`
-	Force            bool                `json:"force"`
-	Accelerator      acceleration.Policy `json:"accelerator"`
-	BootOnceNetwork  bool                `json:"boot_once_network"`
-	MediaBoot        *MediaBootSelection `json:"media_boot,omitempty"`
+	ID                   string             `json:"id"`
+	Name                 string             `json:"name"`
+	Image                string             `json:"image"`
+	BackingImageID       string             `json:"-"`
+	BackingImageHash     string             `json:"image_hash,omitempty"`
+	DiskPath             string             `json:"disk_path,omitempty"`
+	Disk                 *MachineDisk       `json:"disk,omitempty"`
+	ConfigDrivePath      string             `json:"config_drive_path,omitempty"`
+	Arch                 string             `json:"arch"`
+	MachineType          string             `json:"machine_type,omitempty"`
+	CPUModel             string             `json:"cpu_model,omitempty"`
+	SMBIOSManufacturer   string             `json:"smbios_manufacturer,omitempty"`
+	SMBIOSProduct        string             `json:"smbios_product,omitempty"`
+	SMBIOSSerial         string             `json:"smbios_serial,omitempty"`
+	NICModel             string             `json:"nic_model,omitempty"`
+	Firmware             string             `json:"firmware,omitempty"`
+	FirmwareImage        string             `json:"firmware_image,omitempty"`
+	FirmwareDigest       string             `json:"firmware_digest,omitempty"`
+	CPUs                 int                `json:"cpus"`
+	HugetlbBacked        bool               `json:"hugetlb_backed,omitempty"`
+	MemoryMiB            int                `json:"memory_mib"`
+	MaxNICSlots          int                `json:"max_nic_slots"`
+	NICs                 []MachineNIC       `json:"nics"`
+	Devices              []DeviceAttachment `json:"devices,omitempty"`
+	Volumes              []VolumeAttachment `json:"volumes,omitempty"`
+	AllowEgress          bool               `json:"allow_egress,omitempty"`
+	Publications         []PortPublication  `json:"publications,omitempty"`
+	Env                  map[string]string  `json:"env,omitempty"`
+	BootOnceNetwork      bool               `json:"boot_once_network,omitempty"` // Immutable image preference; seeds a new machine's pending request.
+	BootSetting          *BootSetting       `json:"boot_setting,omitempty"`
+	BootIntent           *BootIntent        `json:"boot_intent,omitempty"`
+	VsockCID             uint32             `json:"vsock_cid"`
+	SSHUser              string             `json:"ssh_user"`
+	ImageProbes          *ProbeRegistration `json:"image_probes,omitempty"`
+	ProbeOverride        *ProbeOverride     `json:"probe_override,omitempty"`
+	Probes               *ProbeRegistration `json:"probes,omitempty"`
+	ReadinessObservation *ProbeObservation  `json:"readiness_observation,omitempty"`
+	HealthObservation    *ProbeObservation  `json:"health_observation,omitempty"`
+	State                MachineState       `json:"state"`
+	Runtime              *Runtime           `json:"runtime,omitempty"`
+	CreatedAt            time.Time          `json:"created_at"`
+	Stack                string             `json:"stack,omitempty"`
 }
 
 // MediaBootSelection identifies immutable content, independently of its guest
@@ -89,20 +74,6 @@ type MediaBootSelection struct {
 	SHA256  string `json:"sha256"`
 	BMCID   string `json:"bmc_id"`
 }
-
-// MediaBootAttempt is written before allowing guest execution. An uncertain
-// attempt must never be replayed automatically: the daemon may have lost the
-// acknowledgement of QMP cont. The BMC can explicitly select another attempt.
-type MediaBootAttempt struct {
-	Selection  MediaBootSelection `json:"selection"`
-	Generation string             `json:"generation"`
-	State      string             `json:"state"`
-}
-
-const (
-	MediaBootUncertain = "uncertain"
-	MediaBootStarted   = "started"
-)
 
 // MachineDisk is a fresh observation of one machine's writable disk. Allocated
 // bytes cover only the machine-owned overlay, not shared backing-image layers.

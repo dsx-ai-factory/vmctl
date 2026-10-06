@@ -94,7 +94,7 @@ func (s *Store) UpdateDeviceImages(ctx context.Context, stack string, updates []
 			}
 			for _, machine := range machines {
 				for _, a := range machine.Devices {
-					if a.DeviceID == update.Expected.ID && (machine.State != domain.MachineStopped || machine.Runtime != nil || machine.Restart != nil) {
+					if a.DeviceID == update.Expected.ID && (machine.State != domain.MachineStopped || machine.Runtime != nil || machine.BootIntent != nil) {
 						return deviceImageUpdateConflict(update.Expected.Name, "an attached machine is not fully stopped")
 					}
 				}

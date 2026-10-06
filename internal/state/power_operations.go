@@ -30,6 +30,11 @@ retry_of_operation_id, created_at, updated_at, initial_runtime_generation
 		if err != nil {
 			return fmt.Errorf("insert BMC power operation: %w", err)
 		}
+		if operation.Action == domain.PowerActionForceOff || operation.Action == domain.PowerActionGracefulShutdown {
+			if _, err := conn.ExecContext(ctx, `DELETE FROM machine_boot_intents WHERE machine_id=?`, operation.TargetMachineID); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 }
@@ -67,15 +72,19 @@ retry_of_operation_id, created_at, updated_at, initial_runtime_generation
 SET superseded_by_operation_id = ? WHERE id = ?`, operation.ID, previousID); err != nil {
 			return fmt.Errorf("link superseded BMC power operation: %w", err)
 		}
+		if operation.Action == domain.PowerActionForceOff || operation.Action == domain.PowerActionGracefulShutdown {
+			_, err := conn.ExecContext(ctx, `DELETE FROM machine_boot_intents WHERE machine_id=?`, operation.TargetMachineID)
+			return err
+		}
 		// Transfer any inherited restart in the same transaction. Recovery may
 		// encounter an expired replacement before its lifecycle worker runs;
-		// that terminal operation must still be able to disarm its intent.
-		if _, err := conn.ExecContext(ctx, `UPDATE machine_restarts SET power_operation_id = ?
+		// request expiration must not discard the inherited boot reservation.
+		if _, err := conn.ExecContext(ctx, `UPDATE machine_boot_intents SET power_operation_id = ?
 WHERE machine_id = ? AND power_operation_id = ?`, operation.ID, operation.TargetMachineID, previousID); err != nil {
 			return fmt.Errorf("transfer superseded BMC restart intent: %w", err)
 		}
 		if _, err := conn.ExecContext(ctx, `UPDATE power_operations SET phase = 'restart_reserved'
-WHERE id = ? AND EXISTS (SELECT 1 FROM machine_restarts WHERE machine_id = ? AND power_operation_id = ?)`,
+WHERE id = ? AND EXISTS (SELECT 1 FROM machine_boot_intents WHERE machine_id = ? AND power_operation_id = ?)`,
 			operation.ID, operation.TargetMachineID, operation.ID); err != nil {
 			return fmt.Errorf("checkpoint inherited BMC restart reservation: %w", err)
 		}
@@ -164,40 +173,16 @@ WHERE id = ? AND status IN ('accepted', 'running')`,
 }
 
 // FailPowerRestart is called with the machine operation claim held. The
-// terminal record and relinquished lifecycle intent share one transaction, so
-// a crash cannot leave failed work armed or re-arm a canceled restart.
+// request result is terminal, but the accepted boot remains armed until execution
+// completes or an explicit stop/delete/supersession cancels it.
 func (s *Store) FailPowerRestart(ctx context.Context, id, code, summary string, recommended domain.PowerAction, updatedAt string) error {
-	return s.write(ctx, "fail BMC restart and relinquish intent", func(conn *sql.Conn) error {
+	return s.write(ctx, "record BMC request failure", func(conn *sql.Conn) error {
 		operation, err := readPowerOperation(ctx, conn, `WHERE id = ?`, id)
 		if err != nil {
 			return err
 		}
 		if !operation.Status.Active() {
 			return nil
-		}
-		machines, err := queryMachines(ctx, conn, `SELECT `+machineColumns+` FROM machines WHERE id = ?`, operation.TargetMachineID)
-		if err != nil {
-			return err
-		}
-		if len(machines) != 1 {
-			return identifier.ErrNotFound
-		}
-		machine := machines[0]
-		if machine.Restart != nil {
-			if machine.Restart.PowerOperationID == operation.ID {
-				if machine.PendingMediaBoot == nil && !machine.PendingBootOnceNetwork {
-					machine.PendingMediaBoot = machine.Restart.MediaBoot
-					machine.PendingBootOnceNetwork = machine.Restart.BootOnceNetwork
-				}
-				if machine.Runtime != nil && machine.Runtime.Phase == domain.RuntimeCleaning &&
-					(machine.State == domain.MachineRunning || machine.State == domain.MachineFrozen) {
-					machine.Runtime.Phase = domain.RuntimeRunning
-				}
-				machine.Restart = nil
-				if err := updateMachine(ctx, conn, machine.ID, machine); err != nil {
-					return err
-				}
-			}
 		}
 		_, err = conn.ExecContext(ctx, `UPDATE power_operations SET status = 'failed', phase = NULL,
 failure_code = ?, failure_summary = ?, recommended_action = ?, updated_at = ? WHERE id = ?`,

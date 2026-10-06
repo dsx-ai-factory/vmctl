@@ -1,55 +1,298 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
-
 package lifecycle
 
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/nvidia-dev/vmctl/internal/backend"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/state"
 )
 
-func TestUncertainMediaBootKeepsInspectionAvailableWithoutReplay(t *testing.T) {
-	for _, restarting := range []bool{false, true} {
-		t.Run(fmt.Sprint(restarting), func(t *testing.T) {
-			store := state.MustNew(t.TempDir())
-			defer func() {
-				if err := store.Close(); err != nil {
-					t.Error(err)
+type durableBootBackend struct {
+	fakeBackend
+	execution      string
+	observationErr error
+	resumeErr      error
+	remainPaused   bool
+	resumes        int
+	starts         int
+	kills          int
+}
+
+func (b *durableBootBackend) ObserveBoot(context.Context, domain.Machine) (backend.BootObservation, error) {
+	return backend.BootObservation{State: b.execution, Identity: domain.ProcessIdentity{PID: 42, StartTime: 100, HostBootID: "host"}}, b.observationErr
+}
+func (b *durableBootBackend) ResumeBoot(ctx context.Context, m domain.Machine, gate func(context.Context) error) error {
+	if err := gate(ctx); err != nil {
+		return err
+	}
+	b.resumes++
+	if !b.remainPaused {
+		b.execution = backend.BootExecuting
+	}
+	return b.resumeErr
+}
+func (b *durableBootBackend) Start(ctx context.Context, m domain.Machine, n domain.NetworkAttachment, o backend.StartOptions) (*domain.Runtime, error) {
+	b.starts++
+	return b.fakeBackend.Start(ctx, m, n, o)
+}
+func (b *durableBootBackend) Kill(context.Context, domain.Machine) error {
+	b.kills++
+	b.execution = backend.BootAbsent
+	return nil
+}
+func (b *durableBootBackend) Alive(context.Context, domain.Machine) (bool, error) {
+	return b.execution != backend.BootAbsent, b.observationErr
+}
+func (b *durableBootBackend) RuntimeIdentity(context.Context, domain.Machine) (domain.ProcessIdentity, bool, error) {
+	return domain.ProcessIdentity{PID: 42, StartTime: 100, HostBootID: "host"}, b.execution != backend.BootAbsent, b.observationErr
+}
+
+func TestAcceptedBootAdoptsExecutingGenerationForEverySource(t *testing.T) {
+	for _, source := range []string{domain.BootDisk, domain.BootNetwork, domain.BootMedia} {
+		for _, lifetime := range []string{domain.BootOnce, domain.BootPersistent} {
+			t.Run(source+"/"+lifetime, func(t *testing.T) {
+				store := state.MustNew(t.TempDir())
+				defer func() {
+					if err := store.Close(); err != nil {
+						t.Error(err)
+					}
+				}()
+				option := domain.BootOption{Source: source}
+				if source == domain.BootMedia {
+					option.Media = &domain.MediaBootSelection{MediaID: "installer", BMCID: "bmc", SHA256: strings.Repeat("a", 64)}
 				}
-			}()
-			machine := domain.Machine{ID: "target", Name: "node", State: domain.MachineStopped,
-				Runtime:          &domain.Runtime{Generation: "uncertain", Phase: domain.RuntimeLaunching, PIDFile: "/runtime/qemu.pid", QMPPath: "/runtime/qmp.sock"},
-				MediaBootAttempt: &domain.MediaBootAttempt{Selection: domain.MediaBootSelection{MediaID: "installer", BMCID: "bmc", SHA256: strings.Repeat("a", 64)}, Generation: "uncertain", State: domain.MediaBootUncertain}}
-			if restarting {
-				machine.Restart = &domain.MachineRestart{}
-			}
-			if err := store.Add(t.Context(), machine); err != nil {
-				t.Fatal(err)
-			}
-			reconciler := machineRecovery{Store: store,
-				Restart: func(context.Context, string) error { return errors.New("uncertain boot must not be restarted") },
-				Alive: func(domain.Machine) (bool, error) {
-					return false, errors.New("uncertain locator must remain available for explicit ForceOff")
-				}}
-			if err := reconciler.Reconcile(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			if err := reconciler.ReconcileMachine(t.Context(), machine.ID); err != nil {
-				t.Fatal(err)
-			}
-			saved, err := store.Resolve(t.Context(), machine.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if saved.Runtime == nil || saved.Runtime.Generation != "uncertain" || saved.PendingMediaBoot != nil || saved.MediaBootAttempt.State != domain.MediaBootUncertain {
-				t.Fatalf("uncertain state changed: %#v", saved)
-			}
-		})
+				machine := domain.Machine{ID: "target", Name: "target", State: domain.MachineStopped,
+					BootSetting: &domain.BootSetting{ID: "selected", Lifetime: lifetime, Option: option},
+					BootIntent:  &domain.BootIntent{ID: "accepted", SettingID: "selected", Lifetime: lifetime, Option: option, Accelerator: "auto"},
+					Runtime:     &domain.Runtime{Generation: "same-generation", Phase: domain.RuntimeLaunching, PIDFile: "/runtime/qemu.pid", QMPPath: "/runtime/qmp.sock"}}
+				if err := store.Add(t.Context(), machine); err != nil {
+					t.Fatal(err)
+				}
+				provider := &durableBootBackend{execution: backend.BootExecuting}
+				service := NewMachineService(store, nil, provider, nil)
+				for range 2 {
+					if err := service.Recover(t.Context(), machine.ID); err != nil {
+						t.Fatal(err)
+					}
+				}
+				saved, err := store.Resolve(t.Context(), machine.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if saved.State != domain.MachineRunning || saved.Runtime.Generation != "same-generation" || saved.BootIntent != nil {
+					t.Fatalf("not completed: %#v", saved)
+				}
+				if (saved.BootSetting == nil) != (lifetime == domain.BootOnce) {
+					t.Fatalf("selection lifetime lost: %#v", saved.BootSetting)
+				}
+				if provider.starts != 0 || provider.resumes != 0 || provider.kills != 0 {
+					t.Fatalf("recovery created runtime effects: %#v", provider)
+				}
+				provider.execution = backend.BootAbsent
+				if err := service.Recover(t.Context(), machine.ID); err != nil {
+					t.Fatal(err)
+				}
+				saved, err = store.Resolve(t.Context(), machine.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if saved.State != domain.MachineStopped || saved.BootIntent != nil || provider.starts != 0 {
+					t.Fatal("guest shutdown replayed completed boot")
+				}
+			})
+		}
+	}
+}
+
+func TestPausedBootWithLostResumeAcknowledgementIsAdopted(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	defer func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	machine := domain.Machine{ID: "target", Name: "target", State: domain.MachineStopped,
+		BootIntent: &domain.BootIntent{ID: "accepted", Lifetime: domain.BootOnce, Option: domain.BootOption{Source: domain.BootNetwork}, Accelerator: "auto"},
+		Runtime:    &domain.Runtime{Generation: "same-generation", Phase: domain.RuntimeLaunching, PIDFile: "/runtime/qemu.pid", QMPPath: "/runtime/qmp.sock"}}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	lost := errors.New("resume acknowledgement lost")
+	provider := &durableBootBackend{execution: backend.BootPaused, resumeErr: lost}
+	service := NewMachineService(store, nil, provider, nil)
+	if err := service.Recover(t.Context(), machine.ID); !errors.Is(err, lost) {
+		t.Fatalf("lost original cause: %v", err)
+	}
+	saved, err := store.Resolve(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.BootIntent == nil || saved.State != domain.MachineStopped {
+		t.Fatal("failed attempt consumed intent")
+	}
+	if err := service.Recover(t.Context(), machine.ID); err != nil {
+		t.Fatal(err)
+	}
+	saved, err = store.Resolve(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.BootIntent != nil || saved.State != domain.MachineRunning || provider.resumes != 1 || provider.starts != 0 {
+		t.Fatalf("did not adopt resumed generation: %#v", saved)
+	}
+}
+
+type bootCommitFailureStore struct {
+	*state.Store
+	fail    bool
+	failure error
+}
+
+func (s *bootCommitFailureStore) CompleteBoot(ctx context.Context, id, intentID string, update func(*domain.Machine) error) (domain.Machine, error) {
+	return s.Store.CompleteBoot(ctx, id, intentID, func(m *domain.Machine) error {
+		if err := update(m); err != nil {
+			return err
+		}
+		if s.fail && m.State == domain.MachineRunning && m.BootIntent == nil {
+			s.fail = false
+			return s.failure
+		}
+		return nil
+	})
+}
+
+func TestBootCompletionCommitFailureRetainsSameGeneration(t *testing.T) {
+	base := state.MustNew(t.TempDir())
+	defer func() {
+		if err := base.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	machine := domain.Machine{ID: "target", Name: "target", State: domain.MachineStopped, BootSetting: testNetworkSetting(true),
+		BootIntent: &domain.BootIntent{ID: "accepted", SettingID: "test-selection", Lifetime: domain.BootOnce, Option: domain.BootOption{Source: domain.BootNetwork}, Accelerator: "auto"},
+		Runtime:    &domain.Runtime{Generation: "same-generation", Phase: domain.RuntimeLaunching, PIDFile: "/runtime/qemu.pid", QMPPath: "/runtime/qmp.sock"}}
+	if err := base.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	failure := errors.New("completion transaction failed")
+	store := &bootCommitFailureStore{Store: base, fail: true, failure: failure}
+	provider := &durableBootBackend{execution: backend.BootExecuting}
+	service := NewMachineService(store, nil, provider, nil)
+	if err := service.Recover(t.Context(), machine.ID); !errors.Is(err, failure) {
+		t.Fatalf("commit cause lost: %v", err)
+	}
+	saved, err := base.Resolve(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.BootIntent == nil || saved.BootSetting == nil || saved.Runtime.Generation != "same-generation" {
+		t.Fatal("failed commit consumed intent or locator")
+	}
+	provider.observationErr = errors.New("QMP temporarily unavailable")
+	if err := service.Recover(t.Context(), machine.ID); !errors.Is(err, provider.observationErr) {
+		t.Fatalf("observation cause lost: %v", err)
+	}
+	provider.observationErr = nil
+	if err := service.Recover(t.Context(), machine.ID); err != nil {
+		t.Fatal(err)
+	}
+	saved, err = base.Resolve(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.BootIntent != nil || saved.BootSetting != nil || saved.Runtime.Generation != "same-generation" || provider.starts != 0 || provider.kills != 0 {
+		t.Fatalf("completion duplicated runtime: %#v", saved)
+	}
+}
+
+func TestObstructedIntentWithoutRuntimeDoesNotLaunch(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	machine := domain.Machine{ID: "target", Name: "target", State: domain.MachineStopped,
+		BootIntent: &domain.BootIntent{ID: "accepted", Lifetime: domain.BootOnce, Option: domain.BootOption{Source: domain.BootDisk}, Obstruction: "legacy interrupted launch has no reserved boot source"}}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	provider := &durableBootBackend{}
+	err := NewMachineService(store, nil, provider, nil).Recover(t.Context(), machine.ID)
+	want := "accepted boot is obstructed\n  machine: target\n  reason: legacy interrupted launch has no reserved boot source"
+	if err == nil || err.Error() != want {
+		t.Fatalf("error = %v, want %q", err, want)
+	}
+	if provider.starts != 0 {
+		t.Fatal("launched despite obstruction")
+	}
+	saved, err := store.Resolve(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.BootIntent == nil {
+		t.Fatal("lost obstructed intent")
+	}
+}
+
+func TestFailedResumeRemainsPausedAndRetriesSameGeneration(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	machine := domain.Machine{ID: "target", Name: "target", State: domain.MachineStopped,
+		BootSetting: testNetworkSetting(true),
+		BootIntent:  &domain.BootIntent{ID: "accepted", SettingID: "test-selection", Lifetime: domain.BootOnce, Option: domain.BootOption{Source: domain.BootNetwork}},
+		Runtime:     &domain.Runtime{Generation: "same-generation", Phase: domain.RuntimeLaunching, PIDFile: "/runtime/qemu.pid", QMPPath: "/runtime/qmp.sock"}}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	failure := errors.New("resume transport unavailable")
+	provider := &durableBootBackend{execution: backend.BootPaused, remainPaused: true, resumeErr: failure}
+	service := NewMachineService(store, nil, provider, nil)
+	if err := service.Recover(t.Context(), machine.ID); !errors.Is(err, failure) {
+		t.Fatalf("error = %v", err)
+	}
+	saved, err := store.Resolve(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.BootIntent == nil || saved.BootSetting == nil || saved.Runtime.Generation != "same-generation" {
+		t.Fatal("paused failure lost intent or runtime")
+	}
+	provider.remainPaused, provider.resumeErr = false, nil
+	if err := service.Recover(t.Context(), machine.ID); err != nil {
+		t.Fatal(err)
+	}
+	saved, err = store.Resolve(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.State != domain.MachineRunning || saved.BootIntent != nil || saved.BootSetting != nil || saved.Runtime.Generation != "same-generation" || provider.starts != 0 || provider.resumes != 2 {
+		t.Fatalf("retry did not finish same runtime: %+v", saved)
+	}
+}
+
+func TestRecoveryAfterMachineDeletionCompletesWithoutBoot(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	provider := &durableBootBackend{}
+	if err := NewMachineService(store, nil, provider, nil).Recover(t.Context(), "deleted-machine"); err != nil {
+		t.Fatal(err)
+	}
+	if provider.starts != 0 || provider.resumes != 0 {
+		t.Fatal("recovery revived a deleted machine")
 	}
 }

@@ -306,8 +306,13 @@ func (c *Live) configureOneShotBoot(ctx context.Context, request StartRequest, r
 	if request.BootOnceVolumeID != "" {
 		return c.configureOneShotMediaBoot(ctx, request, runtime)
 	}
-	if !needsOneShotNetworkBootDisarm(request, hostArchitecture) {
-		if request.ObserveLifecycle || hasDeferredNativeDevices(request) {
+	if request.BootPersistent || !needsOneShotNetworkBootDisarm(request, hostArchitecture) {
+		if request.BeforeGuestStart != nil {
+			if err := request.BeforeGuestStart(ctx); err != nil {
+				return err
+			}
+		}
+		if request.BeforeGuestStart != nil || request.ObserveLifecycle || hasDeferredNativeDevices(request) {
 			return c.monitor().Execute(ctx, runtime.QMPPath, "cont")
 		}
 		return nil
@@ -325,6 +330,11 @@ func (c *Live) configureOneShotBoot(ctx context.Context, request StartRequest, r
 		return bootIndexMonitor.SetBootIndex(ctx, runtime.QMPPath, deviceID, -1)
 	}); err != nil {
 		return &ControlError{Operation: "configure one-shot network boot", Socket: runtime.QMPPath, Cause: err}
+	}
+	if request.BeforeGuestStart != nil {
+		if err := request.BeforeGuestStart(ctx); err != nil {
+			return err
+		}
 	}
 	if err := action.Do(ctx, DescribeOperation(OperationResume), func() error {
 		return monitor.Execute(ctx, runtime.QMPPath, "cont")
@@ -383,6 +393,9 @@ func (c *Live) configureOneShotMediaBoot(ctx context.Context, request StartReque
 			Cause: errors.New("media boot requires boot-index support and a durable execution gate")}
 	}
 	if err := action.Do(ctx, "configure QEMU one-shot media boot", func() error {
+		if request.BootPersistent {
+			return nil
+		}
 		return bootIndexMonitor.SetBootIndex(ctx, runtime.QMPPath, deviceID, -1)
 	}); err != nil {
 		return &ControlError{Operation: "configure one-shot media boot", Socket: runtime.QMPPath, Cause: err}
@@ -480,4 +493,17 @@ func probeKVM() (returnErr error) {
 
 func warnKVMFallback(err error) {
 	log.Printf("vm: warning: KVM is unavailable; using QEMU software emulation: %v", err)
+}
+
+// FinishStart repeats idempotent paused setup for an exact saved process. It
+// never creates a process, disk, or network attachment.
+func (c *Live) FinishStart(ctx context.Context, request StartRequest, runtime Runtime) error {
+	if err := c.validateSavedProcessIdentity(ctx, runtime); err != nil {
+		return err
+	}
+	host := c.HostArchitecture
+	if host == "" {
+		host = gort.GOARCH
+	}
+	return c.configureOneShotBoot(ctx, request, runtime, host)
 }

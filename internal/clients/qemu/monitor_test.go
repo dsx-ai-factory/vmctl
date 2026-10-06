@@ -112,45 +112,63 @@ func TestQMPMonitorSetsDeviceBootIndex(t *testing.T) {
 	}
 }
 
-func TestQMPMonitorReportsPausedStatus(t *testing.T) {
-	clientConn, serverConn := net.Pipe()
-	monitor := qmpMonitor{dial: func(context.Context, string, string) (net.Conn, error) { return clientConn, nil }}
-	done := make(chan error, 1)
-	go func() {
-		var runErr error
-		defer func() { done <- errors.Join(runErr, serverConn.Close()) }()
-		writer := json.NewEncoder(serverConn)
-		reader := json.NewDecoder(bufio.NewReader(serverConn))
-		if err := writer.Encode(map[string]any{"QMP": map[string]any{}}); err != nil {
-			runErr = err
-			return
-		}
-		for _, want := range []string{"qmp_capabilities", "query-status"} {
-			var request map[string]any
-			if err := reader.Decode(&request); err != nil {
-				runErr = err
-				return
+func TestQMPMonitorReportsExecutionStatus(t *testing.T) {
+	for _, tc := range []struct {
+		status  string
+		want    RuntimeState
+		wantErr string
+	}{
+		{status: "running", want: RuntimeRunning},
+		{status: "paused", want: RuntimePaused},
+		{status: "prelaunch", want: RuntimePaused},
+		{status: "inmigrate", wantErr: `QEMU execution is obstructed by run state "inmigrate"`},
+		{status: "shutdown", wantErr: `QEMU execution is obstructed by run state "shutdown"`},
+		{status: "internal-error", wantErr: `QEMU execution is obstructed by run state "internal-error"`},
+		{status: "io-error", wantErr: `QEMU execution is obstructed by run state "io-error"`},
+		{status: "", wantErr: `QEMU execution is obstructed by run state ""`},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			clientConn, serverConn := net.Pipe()
+			monitor := qmpMonitor{dial: func(context.Context, string, string) (net.Conn, error) { return clientConn, nil }}
+			done := make(chan error, 1)
+			go func() {
+				var runErr error
+				defer func() { done <- errors.Join(runErr, serverConn.Close()) }()
+				writer := json.NewEncoder(serverConn)
+				reader := json.NewDecoder(bufio.NewReader(serverConn))
+				if err := writer.Encode(map[string]any{"QMP": map[string]any{}}); err != nil {
+					runErr = err
+					return
+				}
+				for _, want := range []string{"qmp_capabilities", "query-status"} {
+					var request map[string]any
+					if err := reader.Decode(&request); err != nil {
+						runErr = err
+						return
+					}
+					if request["execute"] != want {
+						runErr = fmt.Errorf("command = %q, want %q", request["execute"], want)
+						return
+					}
+					response := map[string]any{}
+					if want == "query-status" {
+						response["status"] = tc.status
+					}
+					if err := writer.Encode(map[string]any{"return": response}); err != nil {
+						runErr = err
+						return
+					}
+				}
+			}()
+			state, err := monitor.Status(t.Context(), "ignored")
+			if (err == nil) != (tc.wantErr == "") || err != nil && err.Error() != tc.wantErr || state != tc.want {
+				t.Fatalf("Status() = %q, %v", state, err)
 			}
-			if request["execute"] != want {
-				runErr = fmt.Errorf("command = %q, want %q", request["execute"], want)
-				return
+			if err := <-done; err != nil {
+				t.Fatal(err)
 			}
-			response := map[string]any{}
-			if want == "query-status" {
-				response["status"] = "paused"
-			}
-			if err := writer.Encode(map[string]any{"return": response}); err != nil {
-				runErr = err
-				return
-			}
-		}
-	}()
-	state, err := monitor.Status(t.Context(), "ignored")
-	if err != nil || state != RuntimePaused {
-		t.Fatalf("Status() = %q, %v", state, err)
-	}
-	if err := <-done; err != nil {
-		t.Fatal(err)
+
+		})
 	}
 }
 

@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/nvidia-dev/vmctl/internal/acceleration"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 )
 
@@ -49,14 +48,14 @@ type scanner interface{ Scan(...any) error }
 func scanMachine(row scanner) (domain.Machine, error) {
 	var machine domain.Machine
 	var backingImageID sql.NullString
-	var allowEgress, bootOnce, pendingBootOnce int
+	var allowEgress, bootOnce int
 	var state, createdAt string
 	err := row.Scan(
 		&machine.ID, &machine.Name, &machine.Image, &backingImageID, &machine.BackingImageHash,
 		&machine.DiskPath, &machine.Arch,
 		&machine.MachineType, &machine.CPUModel, &machine.SMBIOSManufacturer, &machine.SMBIOSProduct, &machine.SMBIOSSerial, &machine.NICModel,
 		&machine.Firmware, &machine.CPUs, &machine.MemoryMiB,
-		&allowEgress, &bootOnce, &pendingBootOnce, &machine.VsockCID,
+		&allowEgress, &bootOnce, &machine.VsockCID,
 		&machine.SSHUser, &state, &createdAt, &machine.Stack,
 		&machine.ConfigDrivePath, &machine.MaxNICSlots,
 	)
@@ -68,7 +67,6 @@ func scanMachine(row scanner) (domain.Machine, error) {
 	}
 	machine.AllowEgress = allowEgress != 0
 	machine.BootOnceNetwork = bootOnce != 0
-	machine.PendingBootOnceNetwork = pendingBootOnce != 0
 	machine.State = domain.MachineState(state)
 	machine.CreatedAt, err = parseTime(createdAt)
 	if err != nil {
@@ -231,27 +229,7 @@ FROM machine_runtime_nics WHERE machine_id = ? ORDER BY ordinal`, machine.ID)
 		return fmt.Errorf("load runtime for machine %q: %w", machine.Name, err)
 	}
 
-	var restartForce int
-	var restartBootOnceNetwork int
-	var restartAccelerator string
-	var restartOwner sql.NullString
-	err = r.QueryRowContext(ctx, `SELECT force, accelerator, boot_once_network, power_operation_id FROM machine_restarts WHERE machine_id = ?`, machine.ID).Scan(
-		&restartForce, &restartAccelerator, &restartBootOnceNetwork, &restartOwner,
-	)
-	if err == nil {
-		accelerator, decodeErr := acceleration.Parse(restartAccelerator)
-		if decodeErr != nil {
-			return stateDecodeError(fmt.Errorf("decode restart accelerator for machine %q: %w", machine.Name, decodeErr))
-		}
-		machine.Restart = &domain.MachineRestart{
-			PowerOperationID: restartOwner.String,
-			Force:            restartForce != 0, Accelerator: accelerator, BootOnceNetwork: restartBootOnceNetwork != 0,
-		}
-	} else if err != sql.ErrNoRows {
-		return fmt.Errorf("load restart intent for machine %q: %w", machine.Name, err)
-	}
-
-	if err := hydrateMachineMediaBoot(ctx, r, machine); err != nil {
+	if err := hydrateMachineBoot(ctx, r, machine); err != nil {
 		return err
 	}
 	var imageProbes, override, probes sql.NullString

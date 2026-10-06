@@ -155,7 +155,7 @@ func TestReconcileSkipsActiveStartWithoutChangingPendingRuntime(t *testing.T) {
 		t.Fatal("machine start did not reach the runtime")
 	}
 
-	if err := newMachineRecovery(store, nil, livePendingRuntimeObserver{}).Reconcile(t.Context()); err != nil {
+	if err := service.RecoverAll(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	pending, err := store.Resolve(t.Context(), machine.ID)

@@ -119,7 +119,7 @@ func (r *recordingRuntime) StopMachine(ctx context.Context, target string) (doma
 		return r.store.Update(ctx, target, func(m *domain.Machine) error {
 			m.State = domain.MachineStopped
 			m.Runtime = nil
-			m.Restart = nil
+			m.BootIntent = nil
 			return nil
 		})
 	}
@@ -131,7 +131,7 @@ func (r *recordingRuntime) KillMachine(ctx context.Context, target string) (doma
 		return r.store.Update(ctx, target, func(m *domain.Machine) error {
 			m.State = domain.MachineStopped
 			m.Runtime = nil
-			m.Restart = nil
+			m.BootIntent = nil
 			return nil
 		})
 	}
