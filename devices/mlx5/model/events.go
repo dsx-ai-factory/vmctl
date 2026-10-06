@@ -6,6 +6,7 @@ package model
 import (
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/limits"
 	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/statistics"
@@ -119,18 +120,33 @@ func (m *Model) resumeTransport() {
 
 // HandleEvents services only announced queues and incoming packets. A single
 // bounded budget covers the PF and its SFs; remaining ready work requests a
-// continuation. Blocked queues wait for capacity, link state, or CQ rearming.
+// continuation. A polling driver can release CQ space through guest RAM alone,
+// so completion-blocked sends also receive a bounded retry notification.
 func (m *Model) HandleEvents() error {
 	owner := m.dispatchOwner()
+	if owner.completionRetry != nil {
+		owner.completionRetry.Stop()
+		owner.completionRetry = nil
+	}
 	owner.dispatching = true
 	defer func() {
 		owner.dispatching = false
+		if owner.notifier != nil {
+			for _, reason := range owner.blocked {
+				if reason == waitCompletion {
+					// The timer only requests dispatch. All DMA and model state
+					// access remain on the owning frontend's event thread.
+					owner.completionRetry = time.AfterFunc(10*time.Millisecond, owner.notifier.Notify)
+					break
+				}
+			}
+		}
 		if len(owner.ready) != 0 && owner.notifier != nil {
 			owner.notifier.Notify()
 		}
 	}()
 	for work, reason := range owner.blocked {
-		if reason == waitTransport || reason == waitLink && work.model.linkUp() {
+		if reason == waitCompletion || reason == waitTransport || reason == waitLink && work.model.linkUp() {
 			delete(owner.blocked, work)
 			owner.schedule(work)
 		}

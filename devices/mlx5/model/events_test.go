@@ -5,14 +5,15 @@ package model
 
 import (
 	"encoding/binary"
+	"sync/atomic"
 	"testing"
 
 	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 
-type eventCount struct{ calls int }
+type eventCount struct{ calls atomic.Int64 }
 
-func (n *eventCount) Notify() { n.calls++ }
+func (n *eventCount) Notify() { n.calls.Add(1) }
 
 type tracedMemory struct {
 	device.Memory
@@ -36,8 +37,8 @@ func TestIdleEventsAndIRQDoNotProbeSendQueues(t *testing.T) {
 		}
 		m.MSIXPending()
 	}
-	if len(trace.reads) != 0 || n.calls != 0 {
-		t.Fatalf("idle activity: DMA reads=%v notifications=%d", trace.reads, n.calls)
+	if len(trace.reads) != 0 || n.calls.Load() != 0 {
+		t.Fatalf("idle activity: DMA reads=%v notifications=%d", trace.reads, n.calls.Load())
 	}
 }
 
@@ -74,8 +75,9 @@ func TestSQDoorbellValidatesUARAndSupportsBlueFlameHalves(t *testing.T) {
 	}
 }
 
-func TestSQCompletionBackpressureWaitsForRearm(t *testing.T) {
+func TestSQCompletionBackpressureRechecksOnlyBlockedQueue(t *testing.T) {
 	m, mem, _ := packetFixture(t)
+	t.Cleanup(m.Reset)
 	sq := m.objects[resourceKey{0x904, 1}]
 	wqe := mem.data[0x50000:0x50040]
 	binary.BigEndian.PutUint32(wqe[4:], 1<<8|1) // internal NOP
@@ -90,14 +92,14 @@ func TestSQCompletionBackpressureWaitsForRearm(t *testing.T) {
 	}
 	trace := &tracedMemory{Memory: mem}
 	m.memory = trace
-	n.calls = 0
+	n.calls.Store(0)
 	for range 3 {
 		if err := m.HandleEvents(); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if len(trace.reads) != 0 || n.calls != 0 || sq.consumer != 0 {
-		t.Fatal("full CQ caused polling")
+	if len(trace.reads) != 6 || n.calls.Load() != 0 || sq.consumer != 0 {
+		t.Fatalf("blocked CQ retry: reads=%v notifications=%d consumer=%d", trace.reads, n.calls.Load(), sq.consumer)
 	}
 	binary.BigEndian.PutUint32(mem.data[0x30000:], 4)
 	var arm [8]byte
@@ -106,8 +108,8 @@ func TestSQCompletionBackpressureWaitsForRearm(t *testing.T) {
 	if err := m.Write(0x2020, binary.LittleEndian.Uint64(arm[:]), 8); err != nil {
 		t.Fatal(err)
 	}
-	if n.calls != 1 {
-		t.Fatalf("CQ rearm did not wake blocked send: %d", n.calls)
+	if n.calls.Load() != 1 {
+		t.Fatalf("CQ rearm did not wake blocked send: %d", n.calls.Load())
 	}
 	if err := m.HandleEvents(); err != nil {
 		t.Fatal(err)

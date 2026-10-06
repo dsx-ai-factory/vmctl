@@ -74,6 +74,7 @@ type Model struct {
 	switchNextFlow    int
 	switchDepth       int
 	notifier          device.Notifier
+	completionRetry   *time.Timer
 	dispatching       bool
 	ready             []packetWork
 	queued            map[packetWork]bool
@@ -223,6 +224,10 @@ func (m *Model) Write(offset, value uint64, size uint32) error {
 }
 
 func (m *Model) Reset() {
+	if m.completionRetry != nil {
+		m.completionRetry.Stop()
+		m.completionRetry = nil
+	}
 	for i := range m.sfs {
 		if child := m.sfs[i].model; child != nil {
 			child.Reset()
