@@ -322,66 +322,6 @@ func (s transitionService) markPendingRuntimeLaunching(ctx context.Context, chan
 	return domain.Machine{}, diagnostic.WithRelated(err, observeErr)
 }
 
-func (s transitionService) cleanupFailedPendingStart(ctx context.Context, machine domain.Machine, attachment domain.NetworkAttachment, prepareNetwork bool, prepared, returned *domain.Runtime, primary error) error {
-	cleanupCtx, cancelCleanup := s.startCleanupContext(ctx)
-	defer cancelCleanup()
-	if returned == nil {
-		pending := machine
-		pending.Runtime = prepared
-		observer, ok := s.Backend.(interface {
-			Alive(context.Context, domain.Machine) (bool, error)
-		})
-		if !ok {
-			return runtimeDisagreement(machine.Name, "start", "stopped with a prepared runtime", "possibly running", primary)
-		}
-		alive, observeErr := observer.Alive(cleanupCtx, pending)
-		if observeErr != nil {
-			return runtimeDisagreement(machine.Name, "start", "stopped with a prepared runtime", "possibly running", primary, observeErr)
-		}
-		if !alive {
-			launchObserver, ok := s.Backend.(interface {
-				RuntimeLaunchPresent(context.Context, domain.Machine) (bool, error)
-			})
-			if ok {
-				launchPresent, launchErr := launchObserver.RuntimeLaunchPresent(cleanupCtx, pending)
-				if launchErr != nil {
-					return runtimeDisagreement(machine.Name, "start", "stopped with a prepared runtime", "possibly launching", primary, launchErr)
-				}
-				if launchPresent {
-					return runtimeDisagreement(machine.Name, "start", "stopped with a prepared runtime", "launching", primary)
-				}
-			}
-			return s.finishPendingStartCleanup(cleanupCtx, machine, attachment, prepareNetwork, prepared, primary, nil)
-		}
-		identityObserver, ok := s.Backend.(interface {
-			RuntimeIdentity(context.Context, domain.Machine) (domain.ProcessIdentity, bool, error)
-		})
-		if !ok {
-			return runtimeDisagreement(machine.Name, "start", "stopped with a prepared runtime", "running", primary)
-		}
-		identity, stillAlive, identityErr := identityObserver.RuntimeIdentity(cleanupCtx, pending)
-		if identityErr != nil {
-			return runtimeDisagreement(machine.Name, "start", "stopped with a prepared runtime", "possibly running", primary, identityErr)
-		}
-		if !stillAlive {
-			return s.finishPendingStartCleanup(cleanupCtx, machine, attachment, prepareNetwork, prepared, primary, nil)
-		}
-		if !identity.Complete() {
-			return runtimeDisagreement(machine.Name, "start", "stopped with a prepared runtime", "running with incomplete process identity", primary)
-		}
-		returned = cloneRuntime(prepared)
-		returned.Phase = domain.RuntimeRunning
-		returned.PID = identity.PID
-		returned.ProcessStartTime = identity.StartTime
-		returned.HostBootID = identity.HostBootID
-	}
-	running := machine
-	running.State = domain.MachineRunning
-	running.Runtime = returned
-	killErr := s.Backend.Kill(cleanupCtx, running)
-	return s.finishPendingStartCleanup(cleanupCtx, machine, attachment, prepareNetwork, prepared, primary, killErr)
-}
-
 func (s transitionService) finishPendingStartCleanup(ctx context.Context, machine domain.Machine, attachment domain.NetworkAttachment, prepareNetwork bool, prepared *domain.Runtime, primary, killErr error) error {
 	var releaseErr error
 	if killErr == nil && prepareNetwork {

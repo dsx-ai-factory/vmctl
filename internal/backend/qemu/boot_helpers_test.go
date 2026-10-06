@@ -10,6 +10,3 @@ func testNetworkSetting(enabled bool) *domain.BootSetting {
 	}
 	return &domain.BootSetting{ID: "test-selection", Lifetime: domain.BootOnce, Option: domain.BootOption{Source: domain.BootNetwork}}
 }
-func testPendingNetwork(machine domain.Machine) bool {
-	return machine.BootSetting != nil && machine.BootSetting.Option.Source == domain.BootNetwork
-}

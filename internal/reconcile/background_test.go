@@ -411,3 +411,30 @@ func TestBackgroundRequestRetriesObservationWithoutAnotherNotification(t *testin
 		t.Fatalf("retry log lost cause or count: %s", output.String())
 	}
 }
+
+func TestBackgroundDirectoryFailureYieldsWithoutRetry(t *testing.T) {
+	var output bytes.Buffer
+	logger, err := logging.New(&output, logging.LevelWarn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(logging.WithLogger(t.Context(), logger), time.Second)
+	defer cancel()
+	attempts, closed, released := 0, 0, 0
+	service := NewBackgroundService(func(string, vmdconfig.VMDConfig) (StartupRuntime, error) {
+		return StartupRuntime{
+			Reconcile: func(context.Context) error {
+				attempts++
+				return errors.New("saved state schema is invalid")
+			},
+			Close: func() error { closed++; return nil },
+		}, nil
+	})
+	service.runRequest(ctx, ctx, backgroundRequest{directory: "/state/old", config: vmdconfig.Default()}, func() { released++ })
+	if attempts != 1 || closed != 1 || released != 1 {
+		t.Fatalf("attempts=%d closed=%d released=%d; directory failure must release its pass", attempts, closed, released)
+	}
+	if bytes.Count(output.Bytes(), []byte("saved state schema is invalid")) != 1 {
+		t.Fatalf("directory failure must be logged once: %s", output.String())
+	}
+}

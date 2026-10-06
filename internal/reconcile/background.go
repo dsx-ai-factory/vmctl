@@ -169,6 +169,12 @@ func (s *BackgroundService) runRequest(ctx, workCtx context.Context, request bac
 		if err == nil || ctx.Err() != nil {
 			return
 		}
+		// Directory sweeps must yield to other registered directories. The
+		// runtime monitor schedules accepted boots as exact machine requests.
+		if request.machineID == "" {
+			logging.Warn(ctx, "background runtime reconciliation failed", "state_directory", request.directory, "error", err)
+			return
+		}
 		delay := 100 * time.Millisecond
 		for n := 0; n < attempt && delay < 5*time.Second; n++ {
 			delay *= 2

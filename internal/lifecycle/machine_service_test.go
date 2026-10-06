@@ -126,16 +126,6 @@ func TestStartPersistsPendingRuntimeBeforeLaunch(t *testing.T) {
 	}
 }
 
-type livePendingRuntimeObserver struct{}
-
-func (livePendingRuntimeObserver) Alive(context.Context, domain.Machine) (bool, error) {
-	return true, nil
-}
-
-func (livePendingRuntimeObserver) RuntimeIdentity(context.Context, domain.Machine) (domain.ProcessIdentity, bool, error) {
-	return domain.ProcessIdentity{PID: 4242, StartTime: 73, HostBootID: "host-boot"}, true, nil
-}
-
 func TestReconcileSkipsActiveStartWithoutChangingPendingRuntime(t *testing.T) {
 	store := state.MustNew(t.TempDir())
 	machine := domain.Machine{ID: "pending-machine", Name: "node", State: domain.MachineStopped}
