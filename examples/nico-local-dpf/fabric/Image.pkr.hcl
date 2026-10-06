@@ -105,11 +105,26 @@ build {
     destination = "/tmp/nico-service-bgp.py"
   }
   # The builder has only its SSH NIC. Validate FRR here; required topology
+  provisioner "file" {
+    source      = "evpn-gateway.py"
+    destination = "/tmp/nico-evpn-gateway.py"
+  }
+  provisioner "file" {
+    source      = "nico-local-evpn-gateway.service"
+    destination = "/tmp/nico-local-evpn-gateway.service"
+  }
+  provisioner "file" {
+    source      = "nico-local-evpn-gateway.timer"
+    destination = "/tmp/nico-local-evpn-gateway.timer"
+  }
   # discovery runs at deployed boot before the readiness marker is created.
   provisioner "shell" {
     inline = [
       "sudo cloud-init status --wait",
       "sudo dpkg-query -W frr",
+      "sudo install -m 0755 /tmp/nico-evpn-gateway.py /usr/local/libexec/nico-local-evpn-gateway",
+      "sudo install -m 0644 /tmp/nico-local-evpn-gateway.service /tmp/nico-local-evpn-gateway.timer /etc/systemd/system/",
+      "sudo systemctl enable nico-local-evpn-gateway.timer",
       "sudo install -m 0755 /tmp/nico-service-bgp.py /usr/local/libexec/nico-local-service-bgp",
       "sudo install -m 0755 /tmp/nico-fabric-first-boot /usr/local/libexec/nico-local-fabric",
       "sudo install -m 0644 /tmp/nico-fabric-peers.awk /usr/local/libexec/nico-local-fabric-peers.awk",

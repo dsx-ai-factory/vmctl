@@ -54,6 +54,7 @@ if [ "$interface" != cp-uplink ]; then
   ip link set dev "$interface" name cp-uplink
 fi
 ip link set dev cp-uplink mtu 1500 up
+ip address replace 10.120.0.1/32 dev lo
 systemctl restart systemd-networkd
 # Only lab wiring is count-dependent; retain the image's native BGP policies.
 config=$(mktemp)
