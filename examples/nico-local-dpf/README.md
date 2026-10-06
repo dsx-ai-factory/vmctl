@@ -294,6 +294,16 @@ Service VIPs use `192.168.51.0/24`, separate from the hosts' admin subnet
 through their admin gateway; no proxy ARP is needed. The service address suffixes
 are retained (PXE `.201`, recursive DNS `.206`, API `.221`).
 
+Before Scout discovery and allocation, `configure-tenant.sh` waits for
+`verify-admin-routes.py`. The gate verifies installed PXE, DNS, and API service
+routes in every HBN admin VRF, the ToR's host return routes, and the control
+plane's host return routes. It also fetches part of the real iPXE image over
+the ToR's provisioning transit and requires stable checks before continuing.
+Failures report the missing route and stop allocation. This is routing and
+service readiness, not a host-facing DOCA dataplane probe. It does not restart
+hosts that exhausted firmware boot before the gateway was configured; those
+remain visible as Scout-discovery failures in the E2E test.
+
 This covers both admin and tenant return forwarding. The image does not bake
 in allocated VNIs, tenant route targets, or host prefixes.
 Tenant DNS/PXE access and LL registration are not established by link readiness.

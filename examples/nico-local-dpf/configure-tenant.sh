@@ -12,6 +12,8 @@ repo_root=$(cd -- "$example_dir/../.." && pwd)
 python3 "$example_dir/configure-service-uplink.py"
 python3 "$example_dir/configure-service-bgp.py"
 python3 "$example_dir/verify-service-bgp.py"
+. "$example_dir/progress.sh"
+nico_timed_stage admin-route-readiness python3 "$example_dir/verify-admin-routes.py"
 
 "$example_dir/get-token.sh" |
   NICO_REST_TOKEN_FILE=- \
