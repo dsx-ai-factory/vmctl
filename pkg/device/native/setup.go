@@ -34,6 +34,7 @@ type Setup struct {
 	port       string
 	peers      device.Peers
 	regions    []regionHandler
+	barMemory  []*BARMemory
 	pciVendor  regionHandler
 	pciVPD     func(uint32) uint32
 	pciROM     []byte
@@ -332,7 +333,15 @@ func (m *attachedModel) validAccess(region uint32, offset uint64, size uint32) b
 }
 
 func (m *attachedModel) Read(region uint32, offset uint64, size uint32) uint64 {
-	if !m.validAccess(region, offset, size) || m.regions[region].read == nil {
+	if !m.validAccess(region, offset, size) {
+		return 0
+	}
+	for _, memory := range m.barMemory {
+		if memory.bar == region && offset >= memory.offset && offset-memory.offset < uint64(len(memory.data)) && uint64(size) <= uint64(len(memory.data))-(offset-memory.offset) {
+			return memory.read(offset-memory.offset, size)
+		}
+	}
+	if m.regions[region].read == nil {
 		return 0
 	}
 	return m.regions[region].read(offset, size)
@@ -369,6 +378,9 @@ func (m *attachedModel) Close() error {
 		return nil
 	}
 	m.closed = true
+	for _, memory := range m.barMemory {
+		memory.close()
+	}
 	if notifier, ok := m.notifier.(*eventNotifier); ok {
 		notifier.close()
 	}

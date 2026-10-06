@@ -16,6 +16,10 @@ MemTxResult address_space_rw(AddressSpace *as, hwaddr addr, MemTxAttrs attrs,
 void warn_report(const char *fmt, ...) { abort(); }
 
 
+/* No read apertures are installed in this callback-only fixture. */
+void memory_region_del_subregion(MemoryRegion *parent, MemoryRegion *child) { abort(); }
+void object_unparent(Object *object) { abort(); }
+
 static VMCTLPCI *active;
 static unsigned coalesced_ranges, coalesced_flushes;
 static bool posted_eq, test_posted_uar;
@@ -238,9 +242,16 @@ int main(void)
     assert(polls == saved_polls && delivered == 1);
     assert(high_delivered[2] == (UINT64_C(1) << 35));
     assert(vmctl_dma_owner == &previous);
+    /* A mapped read aperture retains BAR-relative callback addresses and IRQ
+     * delivery on writes, including the fused callback path. */
+    VMCTLReadMemory aperture = { .bar = &bar, .offset = 0x10 };
+    assert(vmctl_memory_read(&aperture, 8, 4) == 0x456);
+    vmctl_memory_write(&aperture, 8, 0xbeef, 4);
+    assert(fused_reads == 2 && fused_writes == 2 && legacy_reads == 0);
+    assert(vmctl_dma_owner == &previous);
     pci_set_word(config + device.parent_obj.msix_cap + PCI_MSIX_FLAGS, 0);
     assert(vmctl_read(&bar, 0x18, 4) == 0x123);
-    assert(fused_reads == 1 && legacy_reads == 1); /* Disabled: do not consume. */
+    assert(fused_reads == 2 && legacy_reads == 1); /* Disabled: do not consume. */
     pci_set_word(config + device.parent_obj.msix_cap + PCI_MSIX_FLAGS,
                  PCI_MSIX_FLAGS_ENABLE);
     device.read_msix = NULL;
