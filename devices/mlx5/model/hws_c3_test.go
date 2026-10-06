@@ -199,14 +199,14 @@ func TestHWSC3FirmwareCopyAndPreservation(t *testing.T) {
 		ownerStatus(t, m, 0x941, resourceIn(other, id), 16, 3)
 		mustCommand(t, m, 0x941, resourceIn(uid, id))
 	}
-	// No widening of C8+, hash destinations, or ARG/pattern operations.
+	// C8+ and hash destinations remain unsupported.
 	for _, a := range [][8]byte{{0x10, 0x8f}, {0x10, 0x90}, {0x30, 0x81, 0, 0, 0, 0x54, 0, 0}} {
 		if _, ok := parseHWSMetadataAction(a[:]); ok {
 			t.Fatalf("unsupported action%x", a)
 		}
 	}
-	if patternFieldWidth(0x54) != 0 || patternRegister(0x54) != -1 {
-		t.Fatal("pattern C3 unexpectedly expanded")
+	if patternFieldWidth(0x54) != 32 || patternRegister(0x54) != 224 {
+		t.Fatal("pattern C3 mapping is inconsistent")
 	}
 }
 func TestHWSC3CQAndMask(t *testing.T) {

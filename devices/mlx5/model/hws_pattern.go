@@ -71,11 +71,11 @@ func (m *Model) patternCommand(op, uid uint16, in, out []byte) error {
 
 func patternFieldWidth(f uint16) uint32 {
 	switch f {
-	case 0x15, 0x16, 0x51, 0x53, 0x55, 0x56:
+	case 1, 4, 0x15, 0x16, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56:
 		return 32
-	case 0x11d, 3:
+	case 0x11d, 2, 3, 5:
 		return 16
-	case 0x4a:
+	case 0xa, 0x4a:
 		return 8
 	case 6:
 		return 6
@@ -88,6 +88,10 @@ func patternRegister(f uint16) int {
 	switch f {
 	case 0x51:
 		return 236
+	case 0x52:
+		return 232
+	case 0x54:
+		return 224
 	case 0x53:
 		return 228
 	case 0x55:
@@ -134,11 +138,11 @@ func validPatternOp(a [8]byte) bool {
 	}
 	switch op {
 	case 1:
-		// Only address SET and existing metadata registers are implemented.
-		return (field == 0x15 || field == 0x16 || field == 3 && a[2] == 0 && a[3] == 16 || patternRegister(field) >= 0) && allZero(a[4:])
+		// SET supports routed Ethernet/IPv4 headers and metadata registers.
+		return (field == 1 || field == 2 || field == 4 || field == 5 || field == 0xa || field == 0x15 || field == 0x16 || field == 3 && a[2] == 0 && a[3] == 16 || patternRegister(field) >= 0) && allZero(a[4:])
 	case 3:
 		dst := binary.BigEndian.Uint16(a[4:6])
-		return field != 3 && a[4]&0xf0 == 0 && a[6]&0xe0 == 0 && a[7] == 0 && patternRegister(dst) >= 0 && uint32(a[6])+length <= 32
+		return field != 1 && field != 2 && field != 3 && field != 4 && field != 5 && field != 0xa && a[4]&0xf0 == 0 && a[6]&0xe0 == 0 && a[7] == 0 && patternRegister(dst) >= 0 && uint32(a[6])+length <= 32
 	}
 	return false
 }
@@ -217,17 +221,18 @@ func (p *flowPacket) applyPattern(edit *patternEdit, match *[512]byte) bool {
 	frame := append([]byte(nil), p.frame...)
 	next := *match
 	ip := -1
+	needsTransport := false
 	for _, a := range ops {
 		f := binary.BigEndian.Uint16(a[:2]) & 0xfff
-		if a[0]>>4 != 6 && f != 3 && patternRegister(f) < 0 {
+		if a[0]>>4 != 6 && f != 1 && f != 2 && f != 3 && f != 4 && f != 5 && patternRegister(f) < 0 {
 			ip = 0
-			break
+			needsTransport = needsTransport || f != 0xa
 		}
 	}
 	l4, cs := -1, -1
 	if ip == 0 {
-		// This bounded slice supports untagged or one-tag Ethernet, IPv4 without
-		// options/fragments, TCP and UDP. Other forms fail before any mutation.
+		// Address edits require bounded IPv4 TCP/UDP packets. TTL-only edits
+		// also support ICMP and leave all transport bytes unchanged.
 		if len(frame) < 14 {
 			return false
 		}
@@ -248,19 +253,21 @@ func (p *flowPacket) applyPattern(edit *patternEdit, match *[512]byte) bool {
 			return false
 		}
 		l4 = ip + 20
-		switch frame[ip+9] {
-		case 17:
-			if total < 28 || int(binary.BigEndian.Uint16(frame[l4+4:l4+6])) != total-20 {
+		if needsTransport {
+			switch frame[ip+9] {
+			case 17:
+				if total < 28 || int(binary.BigEndian.Uint16(frame[l4+4:l4+6])) != total-20 {
+					return false
+				}
+				cs = l4 + 6
+			case 6:
+				if total < 40 || frame[l4+12]>>4 < 5 || int(frame[l4+12]>>4)*4 > total-20 {
+					return false
+				}
+				cs = l4 + 16
+			default:
 				return false
 			}
-			cs = l4 + 6
-		case 6:
-			if total < 40 || frame[l4+12]>>4 < 5 || int(frame[l4+12]>>4)*4 > total-20 {
-				return false
-			}
-			cs = l4 + 16
-		default:
-			return false
 		}
 	}
 	for i, a := range ops {
@@ -306,6 +313,42 @@ func (p *flowPacket) applyPattern(edit *patternEdit, match *[512]byte) bool {
 		if reg := patternRegister(field); reg >= 0 {
 			old := binary.BigEndian.Uint32(next[reg : reg+4])
 			binary.BigEndian.PutUint32(next[reg:reg+4], old & ^(mask<<shift) | value<<shift)
+			continue
+		}
+		if field == 1 || field == 2 || field == 4 || field == 5 {
+			if len(frame) < 14 {
+				return false
+			}
+			at, size, name := 6, 4, "smac_47_16"
+			switch field {
+			case 2:
+				at, size, name = 10, 2, "smac_15_0"
+			case 4:
+				at, size, name = 0, 4, "dmac_47_16"
+			case 5:
+				at, size, name = 4, 2, "dmac_15_0"
+			}
+			var old uint32
+			if size == 4 {
+				old = binary.BigEndian.Uint32(frame[at:])
+			} else {
+				old = uint32(binary.BigEndian.Uint16(frame[at:]))
+			}
+			updated := old & ^(mask<<shift) | value<<shift
+			if size == 4 {
+				binary.BigEndian.PutUint32(frame[at:], updated)
+			} else {
+				binary.BigEndian.PutUint16(frame[at:], uint16(updated))
+			}
+			set(next[:], "fte_match_set_lyr_2_4", name, uint64(updated))
+			continue
+		}
+		if field == 0xa {
+			old := uint32(frame[ip+8])
+			updated := old & ^(mask<<shift) | value<<shift
+			binary.BigEndian.PutUint16(frame[ip+10:], checksumDelta(binary.BigEndian.Uint16(frame[ip+10:]), old<<8, updated<<8))
+			frame[ip+8] = byte(updated)
+			set(next[:], "fte_match_set_lyr_2_4", "ttl_hoplimit", uint64(updated))
 			continue
 		}
 		at := ip + 12
@@ -856,7 +899,9 @@ func isReverseCopyBackOp(a [8]byte) bool {
 }
 func patternHasReverseCopyBack(ops [][8]byte) bool {
 	for _, a := range ops {
-		if isReverseCopyBackOp(a) {
+		// TTL SET is also an ordinary routing action; it alone must not
+		// select the specialized NAT64 restore sequence.
+		if a != reverseCopyBackOps[1] && isReverseCopyBackOp(a) {
 			return true
 		}
 	}
