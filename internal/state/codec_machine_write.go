@@ -19,12 +19,12 @@ func insertMachine(ctx context.Context, r sqlRunner, machine domain.Machine) err
 		return err
 	}
 	_, err := r.ExecContext(ctx, `INSERT INTO machines (`+machineColumns+`) VALUES (
-?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		machine.ID, machine.Name, machine.Image, nullString(machine.BackingImageID), machine.BackingImageHash,
 		machine.DiskPath, machine.Arch,
 		machine.MachineType, machine.CPUModel, machine.SMBIOSManufacturer, machine.SMBIOSProduct, machine.SMBIOSSerial, machine.NICModel,
 		machine.Firmware, machine.CPUs, machine.MemoryMiB,
-		boolInt(machine.AllowEgress), boolInt(machine.BootOnceNetwork), boolInt(machine.PendingBootOnceNetwork),
+		boolInt(machine.AllowEgress), boolInt(machine.BootOnceNetwork),
 		machine.VsockCID, machine.SSHUser, string(machine.State), formatTime(machine.CreatedAt), machine.Stack,
 		machine.ConfigDrivePath, machine.MaxNICSlots,
 	)
@@ -38,14 +38,14 @@ func updateMachineRow(ctx context.Context, r sqlRunner, machine domain.Machine) 
 	result, err := r.ExecContext(ctx, `UPDATE machines SET
 name = ?, image = ?, backing_image_id = ?, backing_image_hash = ?, disk_path = ?,
 arch = ?, machine_type = ?, cpu_model = ?, smbios_manufacturer = ?, smbios_product = ?, smbios_serial = ?, nic_model = ?, firmware = ?, cpus = ?,
-memory_mib = ?, allow_egress = ?, boot_once_network = ?, pending_boot_once_network = ?, vsock_cid = ?,
+memory_mib = ?, allow_egress = ?, boot_once_network = ?, vsock_cid = ?,
 ssh_user = ?, state = ?, created_at = ?,
 stack = ?, config_drive_path = ?, max_nic_slots = ?
 WHERE id = ?`,
 		machine.Name, machine.Image, nullString(machine.BackingImageID), machine.BackingImageHash,
 		machine.DiskPath, machine.Arch, machine.MachineType, machine.CPUModel, machine.SMBIOSManufacturer, machine.SMBIOSProduct, machine.SMBIOSSerial, machine.NICModel,
 		machine.Firmware, machine.CPUs, machine.MemoryMiB,
-		boolInt(machine.AllowEgress), boolInt(machine.BootOnceNetwork), boolInt(machine.PendingBootOnceNetwork), machine.VsockCID,
+		boolInt(machine.AllowEgress), boolInt(machine.BootOnceNetwork), machine.VsockCID,
 		machine.SSHUser, string(machine.State), formatTime(machine.CreatedAt), machine.Stack,
 		machine.ConfigDrivePath, machine.MaxNICSlots, machine.ID,
 	)
@@ -98,10 +98,7 @@ func syncMachineChildren(ctx context.Context, r sqlRunner, machine domain.Machin
 	if err := syncMachineRuntime(ctx, r, machine); err != nil {
 		return err
 	}
-	if err := syncMachineRestart(ctx, r, machine); err != nil {
-		return err
-	}
-	if err := syncMachineMediaBoot(ctx, r, machine); err != nil {
+	if err := syncMachineBoot(ctx, r, machine); err != nil {
 		return err
 	}
 	if err := syncMachineProbeConfig(ctx, r, machine); err != nil {
@@ -150,39 +147,6 @@ WHERE v.id = ?`, attachment.VolumeID).Scan(&name, &path, &phase, &volumeType, &o
 		}
 	}
 	return nil
-}
-
-func syncMachineRestart(ctx context.Context, r sqlRunner, machine domain.Machine) error {
-	if machine.Restart == nil {
-		_, err := r.ExecContext(ctx, `DELETE FROM machine_restarts WHERE machine_id = ?`, machine.ID)
-		return err
-	}
-	var existing int
-	if err := r.QueryRowContext(ctx, `SELECT count(*) FROM machine_restarts WHERE machine_id = ?`, machine.ID).Scan(&existing); err != nil {
-		return err
-	}
-	if existing == 0 {
-		if err := rejectStackTeardown(ctx, r, machine.Stack); err != nil {
-			return err
-		}
-	}
-	accelerator, err := acceleration.Parse(string(machine.Restart.Accelerator))
-	if err != nil {
-		return stateDecodeError(fmt.Errorf("encode restart accelerator for machine %q: %w", machine.Name, err))
-	}
-	_, err = r.ExecContext(ctx, `INSERT INTO machine_restarts (machine_id, force, accelerator, boot_once_network, power_operation_id)
-VALUES (?, ?, ?, ?, ?) ON CONFLICT(machine_id) DO UPDATE SET
-force = excluded.force, accelerator = excluded.accelerator,
-boot_once_network = excluded.boot_once_network, power_operation_id = excluded.power_operation_id`, machine.ID, boolInt(machine.Restart.Force), accelerator,
-		boolInt(machine.Restart.BootOnceNetwork), nullString(machine.Restart.PowerOperationID))
-	if err != nil {
-		return err
-	}
-	if machine.Restart.PowerOperationID != "" {
-		_, err = r.ExecContext(ctx, `UPDATE power_operations SET phase = 'restart_reserved'
-WHERE id = ? AND status IN ('accepted', 'running') AND phase IN ('accepted', 'executing')`, machine.Restart.PowerOperationID)
-	}
-	return err
 }
 
 func syncMachineEnvironment(ctx context.Context, r sqlRunner, machine domain.Machine) error {

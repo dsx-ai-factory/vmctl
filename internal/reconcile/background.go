@@ -156,16 +156,48 @@ func (s *BackgroundService) Run(ctx context.Context) error {
 
 func (s *BackgroundService) runRequest(ctx, workCtx context.Context, request backgroundRequest, done func()) {
 	defer done()
-	var err error
-	if !backgroundWorkWasPreempted(workCtx) {
-		err = s.reconcile(workCtx, request)
+	for attempt := 0; ; attempt++ {
+		if backgroundWorkWasPreempted(workCtx) {
+			s.requeue(request)
+			return
+		}
+		err := s.reconcile(workCtx, request)
+		if backgroundWorkWasPreempted(workCtx) {
+			s.requeue(request)
+			return
+		}
+		if err == nil || ctx.Err() != nil {
+			return
+		}
+		// Directory sweeps must yield to other registered directories. The
+		// runtime monitor schedules accepted boots as exact machine requests.
+		if request.machineID == "" {
+			logging.Warn(ctx, "background runtime reconciliation failed", "state_directory", request.directory, "error", err)
+			return
+		}
+		delay := 100 * time.Millisecond
+		for n := 0; n < attempt && delay < 5*time.Second; n++ {
+			delay *= 2
+		}
+		if delay > 5*time.Second {
+			delay = 5 * time.Second
+		}
+		logging.Warn(ctx, "background runtime reconciliation failed; retrying", "state_directory", request.directory, "machine_id", request.machineID, "retry_count", attempt+1, "retry_after", delay, "next_action", "observe accepted runtime", "error", err)
+		timer := time.NewTimer(delay)
+		select {
+		case <-workCtx.Done():
+			timer.Stop()
+			if backgroundWorkWasPreempted(workCtx) {
+				s.requeue(request)
+			}
+			return
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
 	}
-	if err != nil {
-		logging.Warn(ctx, "background runtime reconciliation failed", "state_directory", request.directory, "error", err)
-	}
-	if backgroundWorkWasPreempted(workCtx) {
-		s.requeue(request)
-	}
+
 }
 
 func waitForBackgroundPriority(ctx context.Context, wake <-chan struct{}, delay time.Duration) bool {

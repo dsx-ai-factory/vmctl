@@ -170,7 +170,7 @@ func (c *Live) RuntimeState(ctx context.Context, target Target) (RuntimeState, e
 	}
 	monitor, ok := c.monitor().(StatusMonitor)
 	if !ok {
-		return observation.State, nil
+		return "", &ControlError{Operation: "observe guest execution", Socket: target.Runtime.QMPPath, Cause: errors.New("QMP status observation is unavailable")}
 	}
 	return monitor.Status(ctx, target.Runtime.QMPPath)
 }

@@ -233,7 +233,7 @@ func (c *Client) Start(ctx context.Context, request qemu.StartRequest) (qemu.Run
 		for _, nic := range request.NICs {
 			backends[nic.NetdevID] = struct{}{}
 		}
-		if request.BootOnceVolumeID != "" {
+		if request.BootOnceVolumeID != "" || request.BeforeGuestStart != nil {
 			if request.BeforeGuestStart == nil {
 				return qemu.Runtime{}, errors.New("media boot requires a durable execution gate")
 			}
@@ -512,4 +512,13 @@ func forwardIndex(values []qemu.PortForward, want qemu.PortForward) int {
 		}
 	}
 	return -1
+}
+
+func (c *Client) FinishStart(ctx context.Context, request qemu.StartRequest, runtime qemu.Runtime) error {
+	if request.BeforeGuestStart != nil {
+		if err := request.BeforeGuestStart(ctx); err != nil {
+			return err
+		}
+	}
+	return c.Resume(ctx, qemu.Target{ID: request.ID, Name: request.Name, Runtime: runtime})
 }

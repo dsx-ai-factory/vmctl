@@ -182,10 +182,8 @@ func (s *Store) CloneIf(ctx context.Context, target string, clone domain.Machine
 			result.ConfigDrivePath = clone.ConfigDrivePath
 			result.State = domain.MachineStopped
 			result.Runtime = nil
-			result.PendingBootOnceNetwork = false
-			result.PendingMediaBoot = nil
-			result.MediaBootAttempt = nil
-			result.Restart = nil
+			result.BootSetting = nil
+			result.BootIntent = nil
 			result.Publications = nil
 			result.Volumes = nil
 			result.ReadinessObservation = nil

@@ -114,6 +114,7 @@ type StartRequest struct {
 	MaxNICSlots        int
 	DiskPath           string
 	ConfigDrivePath    string
+	BootPersistent     bool
 	BootOnceNetwork    bool
 	BootOnceVolumeID   string
 	BeforeGuestStart   func(context.Context) error

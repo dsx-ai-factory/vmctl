@@ -164,7 +164,7 @@ func TestMachineRestartReconcilesAfterCancellationAtEveryAction(t *testing.T) {
 			wantPlan = append(wantPlan,
 				test.shutdown, "release machine networking", "update machine state",
 				"prepare machine networking", "update machine state", "update machine state",
-				"launch machine runtime", "start QEMU process", "update machine state",
+				"launch machine runtime", "start QEMU process", "complete accepted boot",
 			)
 			recoverymatrix.Exercise(t, recoverymatrix.Scenario[*restartRecoveryFixture]{
 				New: func(t *testing.T) *restartRecoveryFixture {
@@ -195,7 +195,7 @@ func TestMachineRestartReconcilesAfterCancellationAtEveryAction(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					fixture.restartAccepted = machine.Restart != nil ||
+					fixture.restartAccepted = machine.BootIntent != nil ||
 						machine.Runtime != nil && machine.Runtime.Generation != fixture.initialGeneration
 					if err := fixture.store.Close(); err != nil {
 						t.Fatal(err)
@@ -212,7 +212,7 @@ func TestMachineRestartReconcilesAfterCancellationAtEveryAction(t *testing.T) {
 						t.Fatal(err)
 					}
 					runtime, exists := fixture.runtime.Machines()[restartRecoveryMachineID]
-					if machine.Runtime == nil || machine.Runtime.Phase != domain.RuntimeRunning || machine.Restart != nil ||
+					if machine.Runtime == nil || machine.Runtime.Phase != domain.RuntimeRunning || machine.BootIntent != nil ||
 						!exists || runtime.Runtime.Generation != machine.Runtime.Generation || !fixture.network.isActive() {
 						t.Fatalf("saved machine = %#v; QEMU runtime = %#v, present = %t", machine, runtime, exists)
 					}
@@ -296,6 +296,22 @@ func (b *orphanRecoveryBackend) RuntimeIdentity(context.Context, domain.Machine)
 	return domain.ProcessIdentity{
 		PID: b.runtime.PID, StartTime: b.runtime.ProcessStartTime, HostBootID: b.runtime.HostBootID,
 	}, true, nil
+}
+
+func (b *orphanRecoveryBackend) ObserveBoot(ctx context.Context, machine domain.Machine) (backend.BootObservation, error) {
+	identity, alive, err := b.RuntimeIdentity(ctx, machine)
+	if err != nil {
+		return backend.BootObservation{}, err
+	}
+	state := backend.BootAbsent
+	if alive {
+		state = backend.BootExecuting
+	}
+	return backend.BootObservation{Identity: identity, State: state}, nil
+}
+
+func (*orphanRecoveryBackend) ResumeBoot(context.Context, domain.Machine, func(context.Context) error) error {
+	return errors.New("unexpected orphan recovery resume")
 }
 
 func (b *orphanRecoveryBackend) DiscoverRuntimes(context.Context, domain.Machine) ([]backend.RuntimeDiscovery, error) {
@@ -392,7 +408,7 @@ func TestMachineStartRecoversRestartWhoseShutdownCompletesAtDeadline(t *testing.
 		t.Fatal(err)
 	}
 	runtime := fixture.runtime.Machines()[restartRecoveryMachineID]
-	if stopped.State != domain.MachineStopped || stopped.Runtime != nil || stopped.Restart == nil || runtime.State != toolqemu.RuntimeStopped {
+	if stopped.State != domain.MachineStopped || stopped.Runtime != nil || stopped.BootIntent == nil || runtime.State != toolqemu.RuntimeStopped {
 		t.Errorf("after timed-out restart: saved machine = %#v; QEMU runtime = %#v", stopped, runtime)
 	}
 
@@ -407,7 +423,7 @@ func TestMachineStartRecoversRestartWhoseShutdownCompletesAtDeadline(t *testing.
 		t.Fatal(err)
 	}
 	runtime = fixture.runtime.Machines()[restartRecoveryMachineID]
-	if started.State != domain.MachineRunning || started.Runtime == nil || started.Restart != nil || runtime.State != toolqemu.RuntimeRunning {
+	if started.State != domain.MachineRunning || started.Runtime == nil || started.BootIntent != nil || runtime.State != toolqemu.RuntimeRunning {
 		t.Fatalf("after restart reconciliation: saved machine = %#v; QEMU runtime = %#v", started, runtime)
 	}
 }

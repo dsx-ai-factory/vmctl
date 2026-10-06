@@ -217,7 +217,7 @@ func TestStoreUpdateCommitsRestartIntentAndRuntimeTogether(t *testing.T) {
 			Generation: "must-roll-back", Phase: domain.RuntimeLaunching, Accelerator: acceleration.KVM,
 			PIDFile: "/runtime/must-roll-back/qemu.pid", QMPPath: "/runtime/must-roll-back/qmp.sock",
 		}
-		current.Restart = &domain.MachineRestart{Accelerator: acceleration.Policy("invalid")}
+		current.BootIntent = &domain.BootIntent{ID: "accepted", Lifetime: domain.BootOnce, Option: domain.BootOption{Source: domain.BootDisk}, Accelerator: acceleration.Policy("invalid")}
 		return nil
 	})
 	if err == nil {
@@ -227,20 +227,20 @@ func TestStoreUpdateCommitsRestartIntentAndRuntimeTogether(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if unchanged.State != domain.MachineRunning || unchanged.Restart != nil || unchanged.Runtime == nil ||
+	if unchanged.State != domain.MachineRunning || unchanged.BootIntent != nil || unchanged.Runtime == nil ||
 		unchanged.Runtime.Generation != "original" || unchanged.Runtime.Phase != domain.RuntimeRunning {
 		t.Fatalf("failed restart transaction was partially committed: %#v", unchanged)
 	}
 
 	cleaning, err := store.Update(t.Context(), machine.ID, func(current *domain.Machine) error {
-		current.Restart = &domain.MachineRestart{Force: true, Accelerator: acceleration.KVM}
+		current.BootIntent = &domain.BootIntent{ID: "accepted", Lifetime: domain.BootOnce, Option: domain.BootOption{Source: domain.BootDisk}, Force: true, Accelerator: acceleration.KVM}
 		current.Runtime.Phase = domain.RuntimeCleaning
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cleaning.Restart == nil || !cleaning.Restart.Force || cleaning.Runtime == nil || cleaning.Runtime.Phase != domain.RuntimeCleaning {
+	if cleaning.BootIntent == nil || !cleaning.BootIntent.Force || cleaning.Runtime == nil || cleaning.Runtime.Phase != domain.RuntimeCleaning {
 		t.Fatalf("restart shutdown transaction = %#v", cleaning)
 	}
 
@@ -255,7 +255,7 @@ func TestStoreUpdateCommitsRestartIntentAndRuntimeTogether(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pending.Restart == nil || pending.State != domain.MachineStopped || pending.Runtime == nil ||
+	if pending.BootIntent == nil || pending.State != domain.MachineStopped || pending.Runtime == nil ||
 		pending.Runtime.Generation != "replacement" || pending.Runtime.Phase != domain.RuntimeLaunching {
 		t.Fatalf("restart launch transaction = %#v", pending)
 	}
@@ -263,13 +263,13 @@ func TestStoreUpdateCommitsRestartIntentAndRuntimeTogether(t *testing.T) {
 	running, err := store.Update(t.Context(), machine.ID, func(current *domain.Machine) error {
 		current.State = domain.MachineRunning
 		current.Runtime.Phase = domain.RuntimeRunning
-		current.Restart = nil
+		current.BootIntent = nil
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if running.Restart != nil || running.State != domain.MachineRunning || running.Runtime == nil ||
+	if running.BootIntent != nil || running.State != domain.MachineRunning || running.Runtime == nil ||
 		running.Runtime.Generation != "replacement" || running.Runtime.Phase != domain.RuntimeRunning {
 		t.Fatalf("restart completion transaction = %#v", running)
 	}
@@ -592,7 +592,7 @@ func TestSQLiteRoundTripsAllNestedState(t *testing.T) {
 			{NetworkID: "network-id", NetworkName: "lab", MAC: "02:00:00:00:00:01", IP: "10.0.0.2/24"},
 			{NetworkID: "data-id", NetworkName: "data", MAC: "02:00:00:00:00:02", IP: "10.1.0.2/24"},
 		},
-		AllowEgress: true, BootOnceNetwork: true, PendingBootOnceNetwork: true, VsockCID: 42, SSHUser: "vm",
+		AllowEgress: true, BootOnceNetwork: true, BootSetting: testNetworkSetting(true), VsockCID: 42, SSHUser: "vm",
 		ImageProbes: registration, ProbeOverride: override, Probes: registration,
 		ReadinessObservation: &domain.ProbeObservation{Kind: "readiness", Status: domain.ProbeHealthy, ObservedAt: now, BootID: "boot", ExitCode: &exitCode, Detail: "ready\nnow"},
 		HealthObservation:    &domain.ProbeObservation{Kind: "health", Status: domain.ProbeUnhealthy, ObservedAt: now, BootID: "boot", Detail: "not ready"},
@@ -600,8 +600,8 @@ func TestSQLiteRoundTripsAllNestedState(t *testing.T) {
 		Runtime: &domain.Runtime{Accelerator: acceleration.TCG, PIDFile: "/pid", PID: 321, ProcessStartTime: 654, HostBootID: "host-boot", QMPPath: "/qmp", LogPath: "/log", NICs: []domain.RuntimeNIC{
 			{NetworkID: "network-id", Tap: "tap0", NamespacePID: 123}, {NetworkID: "data-id", Tap: "tap1", NamespacePID: 456},
 		}, BootID: "boot", GuestAgentPath: "/ga", SerialPath: "/serial", NamespacePID: 123, NetworkTopologyVersion: 1, MaxNICSlots: 8, StartedAt: now.Add(-time.Hour)},
-		Restart:   &domain.MachineRestart{Force: true, Accelerator: acceleration.KVM, BootOnceNetwork: true},
-		CreatedAt: now, Stack: "demo",
+		BootIntent: &domain.BootIntent{ID: "accepted", Lifetime: domain.BootOnce, Option: domain.BootOption{Source: domain.BootNetwork}, Force: true, Accelerator: acceleration.KVM},
+		CreatedAt:  now, Stack: "demo",
 	}
 	wantNetwork := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmbr0", MTU: 9000, NamespacePID: 123, NamespaceProcessStartTime: 456, NamespaceHostBootID: "host-boot", CreatedAt: now, Stack: "demo"}
 	wantImage := domain.Image{ID: "image-id", Tag: "demo/base", DiskPath: "/base", Format: "qcow2", Arch: "x86_64", CPUModel: "max", CPUs: 2, MemoryMiB: 1024, BootOnceNetwork: true, SSHUser: "vm", Probes: registration, CreatedAt: now}
@@ -638,8 +638,8 @@ func TestSQLiteRoundTripsAllNestedState(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertJSONEqual(t, gotMachine, wantMachine)
-	if !reflect.DeepEqual(gotMachine.Restart, wantMachine.Restart) {
-		t.Fatalf("restart intent = %#v, want %#v", gotMachine.Restart, wantMachine.Restart)
+	if !reflect.DeepEqual(gotMachine.BootIntent, wantMachine.BootIntent) {
+		t.Fatalf("restart intent = %#v, want %#v", gotMachine.BootIntent, wantMachine.BootIntent)
 	}
 	assertJSONEqual(t, gotNetwork, wantNetwork)
 	assertJSONEqual(t, gotImage, wantImage)
@@ -692,7 +692,7 @@ func TestFreshStoreRunsEmbeddedMigrations(t *testing.T) {
 	if version != latestSchemaVersion {
 		t.Fatalf("migration version = %d, want %d", version, latestSchemaVersion)
 	}
-	for _, table := range []string{"machine_nics", "machine_runtime_nics", "machine_restarts", "network_exports", "network_links", "machine_port_publications", "machine_environment", "image_artifacts", "image_versions", "image_tags", "network_pairs", "network_pair_segments", "power_bindings", "power_operations", "stack_registrations", "volumes", "machine_volume_attachments", "media_volumes"} {
+	for _, table := range []string{"machine_nics", "machine_runtime_nics", "machine_boot_settings", "machine_boot_intents", "network_exports", "network_links", "machine_port_publications", "machine_environment", "image_artifacts", "image_versions", "image_tags", "network_pairs", "network_pair_segments", "power_bindings", "power_operations", "stack_registrations", "volumes", "machine_volume_attachments", "media_volumes"} {
 		var exists int
 		if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&exists); err != nil {
 			t.Fatal(err)
@@ -715,15 +715,15 @@ func TestMigrationReservesPendingNetworkBootForExistingRestart(t *testing.T) {
 	database := openStoreAtMigrationVersion(t, directory, 31)
 	machine := domain.Machine{
 		ID: "machine-id", Name: "node", Arch: "x86_64", MaxNICSlots: domain.DefaultMaxNICSlots,
-		State: domain.MachineRunning, PendingBootOnceNetwork: true,
+		State: domain.MachineRunning, BootSetting: testNetworkSetting(true),
 	}
-	if _, err := database.ExecContext(t.Context(), `INSERT INTO machines (`+machineColumns+`) VALUES (
+	if _, err := database.ExecContext(t.Context(), `INSERT INTO machines (`+legacyMachineColumnsV48+`) VALUES (
 ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		machine.ID, machine.Name, machine.Image, nil, machine.BackingImageHash,
 		machine.DiskPath, machine.Arch, machine.MachineType, machine.CPUModel,
 		machine.SMBIOSManufacturer, machine.SMBIOSProduct, machine.SMBIOSSerial,
 		machine.NICModel, machine.Firmware, machine.CPUs, machine.MemoryMiB,
-		boolInt(machine.AllowEgress), boolInt(machine.BootOnceNetwork), boolInt(machine.PendingBootOnceNetwork),
+		boolInt(machine.AllowEgress), boolInt(machine.BootOnceNetwork), boolInt(testPendingNetwork(machine)),
 		machine.VsockCID, machine.SSHUser, string(machine.State), formatTime(machine.CreatedAt), machine.Stack,
 		machine.ConfigDrivePath, machine.MaxNICSlots); err != nil {
 		t.Fatal(err)
@@ -746,11 +746,11 @@ func TestMigrationReservesPendingNetworkBootForExistingRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if migrated.Restart == nil || !migrated.Restart.Force ||
-		migrated.Restart.Accelerator != acceleration.KVM || !migrated.Restart.BootOnceNetwork {
-		t.Fatalf("migrated restart = %#v, want reserved network boot", migrated.Restart)
+	if migrated.BootIntent == nil || !migrated.BootIntent.Force ||
+		migrated.BootIntent.Accelerator != acceleration.KVM || migrated.BootIntent.Option.Source != domain.BootNetwork {
+		t.Fatalf("migrated restart = %#v, want reserved network boot", migrated.BootIntent)
 	}
-	if migrated.PendingBootOnceNetwork {
+	if testPendingNetwork(migrated) {
 		t.Fatal("migrated restart left its reserved network boot in the pending slot")
 	}
 }
@@ -1668,7 +1668,7 @@ func TestCloneCopiesDefinitionWithNewIdentity(t *testing.T) {
 	store := MustNew(t.TempDir())
 	source := domain.Machine{
 		ID: "aa000000-0000-4000-8000-000000000000", Name: "source", Image: "ubuntu", CPUs: 4, State: domain.MachineStopped,
-		ConfigDrivePath: "/machines/source/config-drive.img", Env: map[string]string{"ROLE": "worker"}, BootOnceNetwork: true, PendingBootOnceNetwork: true,
+		ConfigDrivePath: "/machines/source/config-drive.img", Env: map[string]string{"ROLE": "worker"}, BootOnceNetwork: true, BootSetting: testNetworkSetting(true),
 		NICs: []domain.MachineNIC{
 			{NetworkID: "admin-id", NetworkName: "admin", MAC: "02:00:00:00:00:11", IP: "10.0.0.2/24"},
 			{NetworkID: "data-id", NetworkName: "data", MAC: "02:00:00:00:00:12", IP: "10.1.0.2/24"},
@@ -1694,7 +1694,7 @@ func TestCloneCopiesDefinitionWithNewIdentity(t *testing.T) {
 	if clone.ConfigDrivePath != "/machines/copy/config-drive.img" || clone.Env["ROLE"] != "worker" {
 		t.Fatalf("clone guest environment = %#v, drive = %q", clone.Env, clone.ConfigDrivePath)
 	}
-	if clone.PendingBootOnceNetwork {
+	if testPendingNetwork(clone) {
 		t.Fatal("clone inherited the source machine's pending BMC network boot")
 	}
 	if !clone.BootOnceNetwork {

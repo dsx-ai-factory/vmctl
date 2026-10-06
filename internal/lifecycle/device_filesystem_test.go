@@ -33,7 +33,7 @@ func TestLaunchDerivesFilesystemGrantsFromCatalogIdentity(t *testing.T) {
 			stop := errors.New("stop before runtime launch")
 			b := &filesystemBackend{stop: stop}
 			s := transitionService{Backend: b, StateDirectory: root}
-			m := domain.Machine{ID: "machine", Restart: &domain.MachineRestart{}, Devices: []domain.DeviceAttachment{
+			m := domain.Machine{ID: "machine", BootIntent: &domain.BootIntent{ID: "accepted", Lifetime: domain.BootOnce, Option: domain.BootOption{Source: domain.BootDisk}}, Devices: []domain.DeviceAttachment{
 				{DeviceID: "shared", Descriptor: domain.DeviceDescriptor{Filesystem: true}},
 				{DeviceID: "shared", Descriptor: domain.DeviceDescriptor{Filesystem: true}},
 				{DeviceID: "stateless"},
@@ -60,7 +60,7 @@ func TestLaunchDerivesDeviceStateDirectory(t *testing.T) {
 	stop := errors.New("stop before runtime launch")
 	b := &filesystemBackend{stop: stop}
 	s := transitionService{Backend: b, StateDirectory: root}
-	m := domain.Machine{ID: "host"}
+	m := domain.Machine{ID: "host", BootIntent: &domain.BootIntent{ID: "accepted", Lifetime: domain.BootOnce, Option: domain.BootOption{Source: domain.BootDisk}}}
 	change := transitionChange{operation: operationStart, startOptions: backend.StartOptions{DeviceStateDirectory: "/untrusted"}}
 	if _, err := s.executeStart(t.Context(), change, m); !errors.Is(err, stop) {
 		t.Fatal(err)
