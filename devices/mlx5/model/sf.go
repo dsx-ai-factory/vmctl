@@ -209,6 +209,7 @@ func (m *Model) setSFState(function uint16, state byte) error {
 		return nil
 	}
 	sf.state = state
+	m.publishSFInitSegment(int(function - SFBaseID))
 	sf.changed = true
 	if state == sfAllocated || state == sfInvalid {
 		// A recycled function must never receive packets queued for its previous

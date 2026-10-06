@@ -343,6 +343,11 @@ func setupClientMode(s *native.Setup, withControl, direct bool) error {
 				return err
 			}
 		}
+		if s.Port() == "dpu" || s.Port() == "dpu-b" {
+			if err := declareSFReadMemory(s, m); err != nil {
+				return err
+			}
+		}
 		gateway := management.NewGateway(managementPeers)
 		if s.Port() == "host" {
 			gateway.PrebootRead, gateway.PrebootWrite = m.ReadPreboot, m.WritePreboot

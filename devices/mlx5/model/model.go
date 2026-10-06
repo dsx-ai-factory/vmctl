@@ -47,6 +47,7 @@ type Model struct {
 	hostFunctions     *hostFunctions
 	hostPrivilege     func() bool
 	firmwareReady     func() bool
+	sfInitObserver    func(int, SFInitSegment)
 	embedded          bool
 	remoteHostPort    bool
 	pendingHostPolicy bool
@@ -204,8 +205,10 @@ func (m *Model) Write(offset, value uint64, size uint32) error {
 	switch offset {
 	case commandAddressHigh:
 		m.queue = uint64(word)<<32 | m.queue&0xffffffff
+		m.publishOwnSFInitSegment()
 	case commandAddressLow:
 		m.queue = m.queue&0xffffffff00000000 | uint64(word&0xfffff000)
+		m.publishOwnSFInitSegment()
 	case commandDoorbell:
 		var result error
 		for slot := range commandSlots {
@@ -227,6 +230,10 @@ func (m *Model) Reset() {
 	}
 	m.sfs = [MaxSFs]subfunction{}
 	m.queue, m.issi, m.enabled, m.initialized = 0, 0, false, false
+	m.publishOwnSFInitSegment()
+	for index := range m.sfs {
+		m.publishSFInitSegment(index)
+	}
 	m.vfEnabled = [MaxVFs]bool{}
 	m.pendingPortChange = false
 	if h := m.hostFunctions; h != nil {
