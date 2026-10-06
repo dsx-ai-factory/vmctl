@@ -208,7 +208,8 @@ the native mlx5 host function. The control plane retains its admin attachment
 and DPUs retain their OOB management attachments.
 Each host's /31 peers with its DPU. Two independent uplinks per DPU peer with the
 [stock-FRR ToR](../../library/network/tor/README.md) using unnumbered BGP/EVPN.
-NICo assigns tenant networks and VTEPs; the ToR does not terminate tenant VNIs.
+NICo assigns tenant networks and VTEPs. The ToR terminates discovered L3VNIs
+only to provide routed access to the shared control-plane services.
 The fabric image provides IPv4 NAT for cluster traffic routed into its DPU and
 control-plane links. On each boot it discovers the management default-route
 interface, enables forwarding, and atomically installs masquerading in its own
@@ -217,10 +218,8 @@ firewall tables and does not restrict NAT to one tenant allocation. FRR announce
 the existing IPv4 default route to the DPU peers; the MetalLB peer's export filter
 continues to deny all routes. IPv6 is not masqueraded.
 Cluster nodes must route egress through the ToR, and the ToR must have return
-routes to their source addresses. This does not supply tenant EVPN termination
-or change nodes that already use their own management egress. Unlike station's
-VRF-specific patch, this routed topology does not make a second pass through a
-VRF veth pair and therefore needs no separate conntrack zone.
+routes to their source addresses. This does not change nodes that already use
+their own management egress.
 The ToR also always connects to `nico-local-dpf-fabric`, the control plane's
 `nico-vm-fabric` segment. This separate 1500-byte service-facing uplink has MAC
 `52:54:00:30:00:fe`; boot discovers it by MAC and names it `cp-uplink`. Missing
@@ -275,20 +274,28 @@ from PXE and API, so host replies follow the routed return path. OOB attachments
 remain available for provisioning, and API retains its fabric attachment. The generic
 NICo lab's direct-bridge setup is unchanged.
 
-After DPF services become healthy, `run.sh` runs `configure-admin-gateway.py`.
-It discovers the admin VNI, service/admin route targets, and each host's `/32`
-from HBN, then persists a ToR service VRF/VXLAN endpoint and control-plane return
-routes. It restarts FRR after configuring the links so EVPN forwarding entries
-are rebuilt before host provisioning. Service VIPs enter EVPN through the service route target; admin host
-routes return through the admin route target. No source NAT is added. Retained
-allocations that differ from the saved configuration require explicit migration.
+The ToR image runs `nico-local-evpn-gateway.timer` every five seconds. Its
+reconciler reads FRR's remote type-5 EVPN routes and creates a Linux VRF,
+bridge, and VXLAN device for each advertised admin or tenant L3VNI. No VNI is
+embedded in the image. FRR manages learned prefixes, VTEPs, router MACs and
+FDB entries. Service VIPs are selectively imported from the default VRF and
+advertised with NICo's service route target; return traffic uses the matching
+destination VNI. Tenant contexts import their specific route target, not every
+tenant sharing the global service-return target. Withdrawn contexts are removed
+after a 60-second grace period; failed discovery does not withdraw configuration.
+The lab rejects overlapping prefixes across VNIs because its shared service
+return path has no tenant-specific NAT or session mapping.
+
+After DPF services become healthy, `run.sh` runs `configure-admin-gateway.py`
+to discover admin host addresses and persist control-plane return routes. The
+ToR needs no Kubernetes credentials and no workflow-driven FRR restart.
 Service VIPs use `192.168.51.0/24`, separate from the hosts' admin subnet
 `192.168.49.0/24` and OOB subnet `192.168.50.0/24`. Hosts route service traffic
 through their admin gateway; no proxy ARP is needed. The service address suffixes
 are retained (PXE `.201`, recursive DNS `.206`, API `.221`).
 
-This covers admin provisioning. Tenant EVPN return-route import still needs tenant-aware routing configuration.
-The image does not bake in a single-tenant VNI, route targets, or prefixes.
+This covers both admin and tenant return forwarding. The image does not bake
+in allocated VNIs, tenant route targets, or host prefixes.
 Tenant DNS/PXE access and LL registration are not established by link readiness.
 
 Rebuild the fabric image before deploying this topology. Existing VMs are not
