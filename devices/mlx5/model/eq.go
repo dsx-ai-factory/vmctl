@@ -48,6 +48,7 @@ func (m *Model) resetResources() {
 	m.modifyHeaders = make(map[uint32]*modifyHeader)
 	m.hwsLeaves = make(map[resourceKey]*hwsLeaf)
 	m.activeRQT = nil
+	m.activeSTCUsage = nil
 	m.resourceLife = make(map[resourceKey]*resourceLifetime)
 	m.retiredSlots = make(map[resourceKey]bool)
 	m.ingressRoots = make(map[uint16]uint32)

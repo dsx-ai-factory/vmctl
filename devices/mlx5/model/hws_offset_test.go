@@ -105,12 +105,14 @@ func TestHWSOffsetValidationAndCQAtomicity(t *testing.T) {
 	if len(leaf.indexed) != 0 || m.objects[resourceKey{0x904, sqn}].consumer != 0 {
 		t.Fatal("unpublished indexed update committed")
 	}
+	assertSTCUsageMatchesScan(t, m)
 	mem.failWrite = ^uint64(0)
 	resetGTAQueue(t, m, sqn)
 	ringOwnedSQ(t, m, 2, sqn)
 	if len(leaf.indexed) != 1 || mem.data[0x400bf] != 0 {
 		t.Fatal("indexed activation could not retry")
 	}
+	assertSTCUsageMatchesScan(t, m)
 	// PD references must exclude the update-mode bits in the same word.
 	pd := make([]byte, 16)
 	binary.BigEndian.PutUint32(pd[8:], binary.BigEndian.Uint32(leaf.context[16:20])&0xffffff)

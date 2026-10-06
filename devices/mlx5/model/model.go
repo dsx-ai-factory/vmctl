@@ -57,6 +57,7 @@ type Model struct {
 	switchID          uint64
 	hwsLeaves         map[resourceKey]*hwsLeaf
 	activeRQT         usage.Index[*hwsEntry, uint32]
+	activeSTCUsage    usage.Index[stcUse, stcTarget]
 	resourceLife      map[resourceKey]*resourceLifetime
 	retiredSlots      map[resourceKey]bool
 	flowCounters      map[uint32]*flowCounter

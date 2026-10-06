@@ -602,3 +602,12 @@ Write failures are reported as recoverable warnings. Orderly attachment cleanup
 drains accepted records and closes files; forced process termination can lose
 queued records. This moves file I/O off callbacks, not formatting costs.
 
+
+### Steering usage indexes
+
+Active RQT and STC-offset checks use `internal/usage.Index`. References are
+published only when the HWS rule commits, replaced with the rule, and released
+on deletion, RTC retirement/destruction, and reset. STC slots are separate
+sources, so repeated offsets retain the correct reference multiplicity. The
+original scans remain test oracles for lifecycle checks.
+

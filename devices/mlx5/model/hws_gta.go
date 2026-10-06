@@ -263,6 +263,7 @@ func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), error) {
 		}
 		return func() {
 			m.untrackHWSRQT(old)
+			m.untrackSTC(old)
 			if direct {
 				delete(rtc.indexed, index)
 			} else {
@@ -512,7 +513,9 @@ func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), error) {
 	}
 	return func() {
 		m.untrackHWSRQT(old)
+		m.untrackSTC(old)
 		m.trackHWSRQT(entry)
+		m.trackSTC(entry)
 		if rtc.entries == nil {
 			rtc.entries = make(map[[44]byte]*hwsEntry)
 		}
@@ -531,22 +534,7 @@ func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), error) {
 	}, nil
 }
 func (m *Model) activeSTC(stc *hwsLeaf, offset uint32) bool {
-	for key, ste := range m.hwsLeaves {
-		if key.kind != hwsSTE || key.id%ste.count != 0 {
-			continue
-		}
-		for _, entry := range ste.slots {
-			if entry.stc != stc {
-				continue
-			}
-			for i, used := range entry.offsets {
-				if entry.used&(1<<i) != 0 && used == offset {
-					return true
-				}
-			}
-		}
-	}
-	return false
+	return m.activeSTCUsage != nil && m.activeSTCUsage.Active(stcTarget{stc, offset})
 }
 func (m *Model) rtcMatch(ft *flowTable, match [512]byte) (*flowEntry, uint32, error) {
 	hit, miss, _, err := m.rtcMatchHash(ft, match)

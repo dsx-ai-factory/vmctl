@@ -105,9 +105,11 @@ func (m *Model) retireHWS(kind uint16, id uint32, leaf *hwsLeaf) {
 	if kind == hwsRTC {
 		for _, entry := range leaf.entries {
 			m.untrackHWSRQT(entry)
+			m.untrackSTC(entry)
 		}
 		for _, entry := range leaf.indexed {
 			m.untrackHWSRQT(entry)
+			m.untrackSTC(entry)
 		}
 		ste := m.hwsLeaves[resourceKey{hwsSTE, binary.BigEndian.Uint32(leaf.context[36:40])}]
 		if ste != nil {
