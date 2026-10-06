@@ -674,8 +674,8 @@ func (b *PowerBroker) logPowerFailure(ctx context.Context, resolved resolvedPowe
 		if machine.Runtime != nil {
 			arguments = append(arguments, "runtime_generation", machine.Runtime.Generation, "runtime_phase", machine.Runtime.Phase)
 		}
-		if machine.MediaBootAttempt != nil {
-			arguments = append(arguments, "media_boot_state", machine.MediaBootAttempt.State)
+		if machine.BootIntent != nil {
+			arguments = append(arguments, "boot_intent_id", machine.BootIntent.ID, "boot_source", machine.BootIntent.Option.Source, "boot_obstruction", machine.BootIntent.Obstruction)
 		}
 	}
 	arguments = append(arguments, "error", cause)
