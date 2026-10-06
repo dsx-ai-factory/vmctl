@@ -6,6 +6,7 @@ import (
 	"github.com/nvidia-dev/vmctl/pkg/device"
 	"github.com/nvidia-dev/vmctl/pkg/device/native"
 	"log"
+	"os"
 )
 
 func init() {
@@ -38,4 +39,8 @@ func setup(s *native.Setup) error {
 	}
 	return s.Attach()
 }
-func main() {}
+func main() {
+	if err := native.WriteDescriptor(os.Stdout); err != nil {
+		log.Fatal(err)
+	}
+}
