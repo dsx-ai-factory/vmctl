@@ -103,6 +103,12 @@ func (m *Model) retireTable(id uint32, table *flowTable) {
 }
 func (m *Model) retireHWS(kind uint16, id uint32, leaf *hwsLeaf) {
 	if kind == hwsRTC {
+		for _, entry := range leaf.entries {
+			m.untrackHWSRQT(entry)
+		}
+		for _, entry := range leaf.indexed {
+			m.untrackHWSRQT(entry)
+		}
 		ste := m.hwsLeaves[resourceKey{hwsSTE, binary.BigEndian.Uint32(leaf.context[36:40])}]
 		if ste != nil {
 			for _, entry := range leaf.entries {

@@ -213,6 +213,12 @@ func (m *Model) hwsLeafCommand(op uint16, in, out []byte) error {
 			return nil
 		}
 		if kind == hwsRTC {
+			for _, entry := range leaf.entries {
+				m.untrackHWSRQT(entry)
+			}
+			for _, entry := range leaf.indexed {
+				m.untrackHWSRQT(entry)
+			}
 			ste := m.hwsLeaves[resourceKey{hwsSTE, binary.BigEndian.Uint32(leaf.context[36:40])}]
 			if ste != nil {
 				for _, entry := range leaf.entries {

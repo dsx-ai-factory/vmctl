@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/statistics"
+	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/usage"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/pkg/device"
 )
@@ -54,6 +55,7 @@ type Model struct {
 	port              portState
 	switchID          uint64
 	hwsLeaves         map[resourceKey]*hwsLeaf
+	activeRQT         usage.Index[*hwsEntry, uint32]
 	resourceLife      map[resourceKey]*resourceLifetime
 	retiredSlots      map[resourceKey]bool
 	flowCounters      map[uint32]*flowCounter

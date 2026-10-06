@@ -149,6 +149,9 @@ func TestOwnedRSSQueuedHairpinAndMutation(t *testing.T) {
 	if mem.data[0x400bf] != 0xd0 {
 		t.Fatalf("foreign PD installation CQE %x", mem.data[0x400bf])
 	}
+	if m.hwsRQTActive(rid) {
+		t.Fatal("rejected publication retained RQT usage")
+	}
 }
 
 func TestOwnedRSSQueuedTupleSelection(t *testing.T) {

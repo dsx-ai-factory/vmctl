@@ -262,6 +262,7 @@ func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), error) {
 			return nil, gtaValidationError(sq.owner, w, "invalid delete descriptor or missing entry")
 		}
 		return func() {
+			m.untrackHWSRQT(old)
 			if direct {
 				delete(rtc.indexed, index)
 			} else {
@@ -510,6 +511,8 @@ func (m *Model) prepareGTA(sq *nicObject, w []byte) (func(), error) {
 		}
 	}
 	return func() {
+		m.untrackHWSRQT(old)
+		m.trackHWSRQT(entry)
 		if rtc.entries == nil {
 			rtc.entries = make(map[[44]byte]*hwsEntry)
 		}

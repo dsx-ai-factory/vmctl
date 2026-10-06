@@ -406,6 +406,9 @@ func (m *Model) objectCommand(op uint16, in, out []byte) {
 	}
 	if action == 1 {
 		obj.context = ctx
+		if kind == 0x900 {
+			m.refreshTIRUsage(id)
+		}
 		return
 	}
 	if id := m.allocateNICID(kind); id != 0 {
