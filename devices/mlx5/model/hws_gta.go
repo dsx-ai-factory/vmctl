@@ -64,6 +64,10 @@ func (m *Model) selectTagFormat(def *hwsLeaf, match [512]byte, format byte) ([44
 	}
 	family := get(match[:], "fte_match_set_lyr_2_4", "ip_version")
 	if family == 4 || family == 6 {
+		// HWS eth_l3_outer starts at byte 56. Both IP families expose
+		// traffic class (DSCP/ECN), TTL/hop limit, and protocol here.
+		hl[57] = byte(get(match[:], "fte_match_set_lyr_2_4", "ip_dscp")<<2 | get(match[:], "fte_match_set_lyr_2_4", "ip_ecn"))
+		hl[58] = byte(get(match[:], "fte_match_set_lyr_2_4", "ttl_hoplimit"))
 		hl[59] = byte(get(match[:], "fte_match_set_lyr_2_4", "ip_protocol") & 0xff)
 	}
 	switch get(match[:], "fte_match_set_lyr_2_4", "ip_protocol") {
@@ -162,7 +166,7 @@ func selectorMask(src int) byte {
 		return 0x3c
 	case src == 12 || src == 28:
 		return 0xf0
-	case src == 376 || src == 377 || src < 8 || src == 59 || src >= 32 && src < 38 || src >= 96 && src < 100 || src >= 256 && src < 264 || src >= 272 && src < 288 || src >= 304 && src < 320 || src >= 568 && src < 600 || src >= 114 && src < 116:
+	case src == 376 || src == 377 || src < 8 || src >= 57 && src <= 59 || src >= 32 && src < 38 || src >= 96 && src < 100 || src >= 256 && src < 264 || src >= 272 && src < 288 || src >= 304 && src < 320 || src >= 568 && src < 600 || src >= 114 && src < 116:
 		return 0xff
 	default:
 		return 0

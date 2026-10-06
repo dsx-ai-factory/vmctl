@@ -162,7 +162,7 @@ func TestHWSProtocolSelectorSemantics(t *testing.T) {
 			if !p.refresh(&before) || !bytes.Equal(before[:64], parsed[:64]) || binary.BigEndian.Uint32(before[232:]) != 0x81234567 || p.registerA != 0x12345678 || p.registerB != 0xdeadbeef || p.flowTag != 0xabcdef {
 				t.Fatal("protocol reparse state")
 			}
-			for _, field := range []byte{58, 60, 79} {
+			for _, field := range []byte{56, 60, 79} {
 				bad := *def
 				clear(bad.context[96:])
 				bad.context[51] = field
