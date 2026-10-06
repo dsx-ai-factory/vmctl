@@ -162,7 +162,6 @@ if [ "$provisioning_mode" = dpf ]; then
     bash /usr/share/nico-local/ovs-cni/configure.sh
   cp -a /tmp/hbn-chart /usr/share/nico-local/hbn-chart
   cp -a /tmp/dpu-hardware-chart /usr/share/nico-local/dpu-hardware-chart
-  bash /usr/share/nico-local/hbn-chart/tools/publish.sh oci://localhost:32000/nico --plain-http
   CHART_DIRECTORY=/usr/share/nico-local/dpu-hardware-chart \
     bash /usr/share/nico-local/hbn-chart/tools/publish.sh oci://localhost:32000/nico --plain-http
   bash /usr/share/nico-local/dpu-hardware-chart/tools/configure.sh

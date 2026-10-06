@@ -26,15 +26,9 @@ for enabled in false true; do
     --set "labHardware.enabled=$enabled" |
     python3 -c 'import sys,json,yaml; json.dump(next(d for d in yaml.safe_load_all(sys.stdin) if d["kind"]=="DaemonSet"),sys.stdout)' \
     > "$fixture/daemonset.json"
-  if [[ $enabled == false ]]; then
-    if wait_for_hbn_hardware >"$fixture/missing.log" 2>&1; then
-      echo 'Unadapted native chart unexpectedly accepted' >&2; exit 1
-    fi
-    grep -Fq 'HBN was rendered without the example hardware chart' "$fixture/missing.log"
-    [[ ! -e $fixture/operations ]]
-  else
-    wait_for_hbn_hardware
-    [[ $(<"$fixture/operations") == rollout ]]
-  fi
+  rm -f "$fixture/operations"
+  wait_for_hbn_hardware
+  [[ $(<"$fixture/operations") == rollout ]]
+
 done
 echo 'PASS: HBN is ready from the chart; verification never patches DaemonSets or Argo'

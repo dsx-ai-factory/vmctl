@@ -190,6 +190,15 @@ bfb_url = "keep-exact-image"
         self.assertNotEqual(rejected.returncode, 0)
         self.assertEqual(rejected.stdout, "")
 
+    def test_stock_selection_preserves_topology(self):
+        source = '[dpf.services.doca_hbn]\nhelm_repo_url="oci://local/nico"\nhelm_chart="nico-local-hbn"\nhelm_version="0.1.7"\n[dpf.services.doca_hbn.extra_helm_values.resources]\nmemory="6Gi"\n'
+        obj = {"kind": "ConfigMap", "data": {"a-site-config.toml": source}}
+        result = run("python3", str(CHART / "tools/select-chart.py"), "site-config", "--stock", input=json.dumps(obj))
+        parsed = tomllib.loads(json.loads(result.stdout)["data"]["a-site-config.toml"])
+        expected = tomllib.loads(source)
+        expected["dpf"]["services"]["doca_hbn"].update(helm_repo_url="https://helm.ngc.nvidia.com/nvidia/doca", helm_chart="doca-hbn", helm_version="3.4.0")
+        self.assertEqual(parsed, expected)
+
     def test_upstream_selection_changes_only_chart_reference(self):
         obj = {"kind": "DPUService", "metadata": {"name": "doca-hbn"}, "spec": {
             "serviceID": "doca-hbn", "interfaces": ["p0-sf", "p1-sf", "pf0vf3-sf", "pf1vf3-sf"],

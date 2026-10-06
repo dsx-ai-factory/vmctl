@@ -5,7 +5,8 @@ SPDX-License-Identifier: Apache-2.0
 
 # NICo example HBN chart
 
-Shared by the main lab and upstream HBN fixture. Native HBN templates/images
+The main lab now selects stock `doca-hbn` 3.4.0 from NVIDIA at build and boot
+time. This custom chart is retained for explicit compatibility experiments. Native HBN templates/images
 remain intact except for example-owned hardware packaging; provenance is in
 [Chart.yaml](Chart.yaml). Published versions are immutable: bump the chart
 version when contents change.
@@ -25,19 +26,20 @@ startup validator and its deadline remain enabled.
 `hbnSidecar.vxlanStartupProbe.timeoutSeconds` defaults to 10 so the five-second
 OVS query can complete under ARM emulation without weakening its readiness check.
 
-Fresh image builds publish/select this chart through NICo's
-`[dpf.services.doca_hbn]` fields; first boot restores selection.
-For a retained lab, publish/select on its management control plane between tests:
+Build and first boot select stock HBN through NICo's `[dpf.services.doca_hbn]`
+fields. To restore that selection on a retained control plane:
 
 ```sh
-bash examples/nico-local-dpf/src/hbn-chart/tools/publish.sh \
-  oci://localhost:32000/nico --plain-http
-bash examples/nico-local-dpf/src/hbn-chart/tools/configure-site.sh \
-  oci://192.168.49.250:32443/nico
+bash examples/nico-local-dpf/src/hbn-chart/tools/configure-site.sh
 ```
 
-Coordinate a NICo restart afterward to load the startup-only site configuration.
-Do not install a second HBN workload alongside the NICo/DPF-owned one.
+Restart NICo afterward to load the startup-only site configuration. DPF may
+require its external maintenance acknowledgment before moving nodes to the new
+service version. Do not install a second HBN workload alongside the owned one.
+
+For explicit custom-chart experiments, publish with `tools/publish.sh` and use
+`tools/select-chart.py site-config --repository OCI_REPOSITORY` to transform a
+saved site ConfigMap. First boot restores the stock selection.
 
 For the upstream fixture, select the same chart in a separate input:
 

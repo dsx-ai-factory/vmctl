@@ -65,12 +65,18 @@ def select(document, mode, repository, chart):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("site-config", "dpu-service"))
-    parser.add_argument("--repository", required=True)
+    parser.add_argument("--repository")
+    parser.add_argument("--stock", action="store_true", help="Select vendor doca-hbn 3.4.0")
     args = parser.parse_args()
     try:
         chart = yaml.safe_load((Path(__file__).resolve().parents[1] / "Chart.yaml").read_text())
         document = yaml.safe_load(sys.stdin)
-        result = select(document, args.mode, args.repository, chart)
+        if args.stock:
+            if args.repository or args.mode != "site-config":
+                raise ValueError("stock selection requires site-config without a repository override")
+            result = site_config(document, ("https://helm.ngc.nvidia.com/nvidia/doca", "doca-hbn", "3.4.0"))
+        else:
+            result = select(document, args.mode, args.repository or "", chart)
         json.dump(result, sys.stdout)
         sys.stdout.write("\n")
     except (OSError, ValueError, KeyError, TypeError, AttributeError, yaml.YAMLError):
