@@ -55,6 +55,8 @@ if [ "$interface" != cp-uplink ]; then
 fi
 ip link set dev cp-uplink mtu 1500 up
 systemctl restart systemd-networkd
+# Install egress NAT before restarting FRR and declaring the fabric ready.
+/usr/local/libexec/nico-local-cluster-nat
 # Only lab wiring is count-dependent; retain the image's native BGP policies.
 config=$(mktemp)
 trap 'rm -f -- "$config"' EXIT

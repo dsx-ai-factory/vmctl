@@ -43,7 +43,7 @@ class ControlPlaneUplinkTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '2 through 7'):
             RENDERER.render(8)
 
-    def run_boot(self, cp_name):
+    def run_boot(self, cp_name, nat_failure=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             net = root / 'net'
@@ -58,11 +58,16 @@ class ControlPlaneUplinkTest(unittest.TestCase):
             binary = root / 'bin'
             binary.mkdir()
             log = root / 'calls'
-            for command in ('ip', 'systemctl', 'awk', 'install', 'vtysh', 'touch', 'rm'):
+            for command in ('ip', 'systemctl', 'awk', 'install', 'vtysh', 'touch', 'rm', 'nico-local-cluster-nat'):
                 script = binary / command
                 script.write_text('#!/bin/sh\nset -eu\nprintf "%s %s\\n" "${0##*/}" "$*" >> "$CALLS"\n')
+                if command == 'nico-local-cluster-nat' and nat_failure:
+                    script.write_text('#!/bin/sh\nexit 1\n')
                 script.chmod(0o755)
-            result = subprocess.run(['sh', str(EXAMPLE / 'fabric/first-boot.sh')],
+            boot = root / 'first-boot.sh'
+            boot.write_text((EXAMPLE / 'fabric/first-boot.sh').read_text().replace(
+                '/usr/local/libexec/nico-local-cluster-nat', str(binary / 'nico-local-cluster-nat')))
+            result = subprocess.run(['sh', str(boot)],
                                     env={**os.environ, 'PATH': f'{binary}:{os.environ["PATH"]}',
                                          'NICO_LOCAL_HOST_COUNT': '2', 'TMPDIR': directory,
                                          'NICO_FABRIC_SYS_CLASS_NET': str(net), 'CALLS': str(log)},
@@ -78,6 +83,12 @@ class ControlPlaneUplinkTest(unittest.TestCase):
                     self.assertIn(f'ip link set dev {name} name cp-uplink\n', calls)
                 self.assertIn('ip link set dev cp-uplink mtu 1500 up\n', calls)
                 self.assertIn('touch /run/nico-fabric-ready\n', calls)
+
+    def test_nat_failure_prevents_readiness_and_frr_restart(self):
+        result, calls = self.run_boot('cp-uplink', nat_failure=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn('touch /run/nico-fabric-ready', calls)
+        self.assertNotIn('systemctl restart frr', calls)
 
     def test_missing_uplink_is_terminal(self):
         result, calls = self.run_boot(None)
