@@ -201,7 +201,7 @@ EOF
     fi
     jq -e --arg site "$site_id" '
       .name == "nico-local-ubuntu" and .siteIds == [$site] and
-      .imageUrl == "http://192.168.49.201:8080/public/blobs/internal/host-image/layers/0000000000000000000000000000000000000000000000000000000000000000/disk.qcow2" and
+      .imageUrl == "http://192.168.51.201:8080/public/blobs/internal/host-image/layers/0000000000000000000000000000000000000000000000000000000000000000/disk.qcow2" and
       .imageSha == "0000000000000000000000000000000000000000000000000000000000000001" and
       .imageDisk == "/dev/sda" and .rootFsLabel == "cloudimg-rootfs" and
       .phoneHomeEnabled == false and .allowOverride == true and
