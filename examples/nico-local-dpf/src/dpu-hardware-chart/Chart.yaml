@@ -5,7 +5,7 @@ apiVersion: v2
 name: nico-local-dpu-hardware
 description: Native DPF hardware consumers with modeled sysfs and VF device providers
 type: application
-version: 0.2.0
+version: 1.0.0
 appVersion: v26.4.0
 annotations:
   nico-local.nvidia.com/upstream-chart: dpu-networking:v26.4.0

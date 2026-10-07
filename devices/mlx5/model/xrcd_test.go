@@ -51,7 +51,7 @@ func TestRawEthernetXRCDLifecycle(t *testing.T) {
 	}
 	// A domain handle alone cannot create an RDMA queue pair.
 	m.initialized = true
-	if out := firmware(t, m, 0x500, make([]byte, 272), 16); out[0] != 2 {
+	if out := firmware(t, m, 0x500, make([]byte, 280), 16); out[0] != 3 {
 		t.Fatal("unimplemented QP transport accepted")
 	}
 }

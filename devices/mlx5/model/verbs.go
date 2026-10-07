@@ -9,28 +9,28 @@ import "encoding/binary"
 // pkey_table_size=0 encodes 128 entries; Ethernet uses only entry zero.
 func (m *Model) queryEthernetPKeys(in, out []byte) error {
 	if len(in) != 16 {
-		out[0] = 0x50
+		m.resourceFailure(out, 0x50)
 		return nil
 	}
 	if len(out) < 20 {
-		out[0] = 0x51
+		m.resourceFailure(out, 0x51)
 		return nil
 	}
 	if !m.initialized {
-		out[0] = 4
+		m.resourceFailure(out, 4)
 		return nil
 	}
 	if !allZero(in[2:9]) || in[9] > 1 || !allZero(in[10:14]) {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	index := binary.BigEndian.Uint16(in[14:16])
 	if index != 0xffff && index >= 128 {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	if index == 0xffff && len(out) < 16+128*4 {
-		out[0] = 0x51
+		m.resourceFailure(out, 0x51)
 		return nil
 	}
 	clear(out[16:])
@@ -40,7 +40,7 @@ func (m *Model) queryEthernetPKeys(in, out []byte) error {
 	return nil
 }
 
-// userContextCommand implements the bounded discovery context used by DEVX.
+// userContextCommand implements the bounded ownership context used by DEVX.
 // Capability flags remain zero; dispatch permits only implemented owned objects.
 func (m *Model) userContextCommand(op uint16, in, out []byte) error {
 	size := 16
@@ -48,42 +48,84 @@ func (m *Model) userContextCommand(op uint16, in, out []byte) error {
 		size = 64
 	}
 	if len(in) != size {
-		out[0] = 0x50
+		m.resourceFailure(out, 0x50)
 		return nil
 	}
 	if len(out) < 16 {
-		out[0] = 0x51
+		m.resourceFailure(out, 0x51)
 		return nil
 	}
 	if !m.initialized {
-		out[0] = 4
+		m.resourceFailure(out, 4)
 		return nil
 	}
 	if !allZero(in[2:10]) || !allZero(in[12:]) {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	uid := binary.BigEndian.Uint16(in[10:12])
 	if op == 0xa06 {
 		if uid == 0 || !m.userContexts[uid] {
-			out[0] = 5
+			m.resourceFailure(out, 5)
 			return nil
+		}
+		for _, life := range m.resourceLife {
+			if life.retired && life.owner == uid {
+				m.resourceFailure(out, 6)
+				return nil
+			}
 		}
 		for _, owner := range m.resourceOwners {
 			if owner == uid {
-				out[0] = 6
+				m.resourceFailure(out, 6)
 				return nil
 			}
 		}
 		for _, object := range m.objects {
 			if object.owner == uid {
-				out[0] = 6
+				m.resourceFailure(out, 6)
 				return nil
 			}
 		}
 		for _, memory := range m.userMemory {
 			if memory.owner == uid {
-				out[0] = 6
+				m.resourceFailure(out, 6)
+				return nil
+			}
+		}
+		for _, table := range m.tables {
+			if table.owner == uid {
+				m.resourceFailure(out, 6)
+				return nil
+			}
+		}
+		for _, header := range m.modifyHeaders {
+			if header.owner == uid {
+				m.resourceFailure(out, 6)
+				return nil
+			}
+		}
+		for _, meter := range m.meters {
+			if meter.owner == uid {
+				m.resourceFailure(out, 6)
+				return nil
+			}
+		}
+		for _, counter := range m.flowCounters {
+			if counter.owner == uid {
+				m.resourceFailure(out, 6)
+				return nil
+			}
+		}
+		for _, leaf := range m.hwsLeaves {
+			if leaf.owner == uid {
+				m.resourceFailure(out, 6)
+				return nil
+			}
+		}
+		for _, cq := range m.cqs {
+			if cq.owner == uid {
+				m.resourceFailure(out, 6)
 				return nil
 			}
 		}
@@ -91,7 +133,7 @@ func (m *Model) userContextCommand(op uint16, in, out []byte) error {
 		return nil
 	}
 	if uid != 0 {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	for id := uint16(1); id < 64; id++ {
@@ -101,6 +143,6 @@ func (m *Model) userContextCommand(op uint16, in, out []byte) error {
 			return nil
 		}
 	}
-	out[0] = 0xf
+	m.resourceFailure(out, 0xf)
 	return nil
 }

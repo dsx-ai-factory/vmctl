@@ -6,7 +6,7 @@ SPDX-License-Identifier: Apache-2.0
 # DPU flavor acceptance
 
 The contract is the `spec` of the NICo-generated DPUFlavor. The reference is
-`../../flavors/zero-trust.yaml`; tests must consume the deployed spec when checking
+`../../flavors/doca-on-v1.yaml`; tests must consume the deployed spec when checking
 a cluster. The reviewed upstream implementation is NVIDIA doca-platform v26.4.0,
 particularly `internal/provisioning/dpuagent/operations/{nvconfig,staticfiles,grub,ovsscript}`.
 

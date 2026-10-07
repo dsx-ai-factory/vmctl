@@ -37,88 +37,9 @@ done
   exit 1
 }
 
-read -r -d '' ovs_script <<'SCRIPT' || true
-#!/bin/bash
-set -euo pipefail
-
-configure_physical_uplinks() {
-  # p0/p1 are native mlx5 uplinks; p0virt/p1virt are backend transports.
-  # Validate both before changing OVS. Use Linux ports for software forwarding;
-  # discard stale DPDK device arguments from an earlier accelerated flavor.
-  local uplink
-  for uplink in p0 p1; do
-    ip link show dev "$uplink" >/dev/null || {
-      echo "Missing physical DPU uplink: $uplink" >&2
-      return 1
-    }
-  done
-  for uplink in p0 p1; do
-    ovs-vsctl --timeout 15 --may-exist add-port br-sfc "$uplink" \
-      -- set interface "$uplink" type=system mtu_request=9216 \
-      -- clear interface "$uplink" options \
-      -- set port "$uplink" external_ids:dpf-type=physical || return
-  done
-}
-
-configure_intercept_bridges() {
-  # Match the fixed PF/VF inventory rendered by prepare-core-values.py. The
-  # isolated hostpf0 endpoint is attached by host-link, never the raw host0
-  # PF/VF transport wire; unmodeled VFs have no fake netdev.
-  # These are transparent representor boundaries. DPF owns the patch pairs,
-  # br-sfc flows and service chains; HBN owns all tenant L3/EVPN behavior.
-  local vf bridge patch
-  for vf in {-1..13}; do
-    if (( vf == -1 )); then bridge=br-vpc; patch=phost
-    else bridge=br-vf$vf; patch=pvf$vf; fi
-    ovs-vsctl --timeout 15 --may-exist add-br "$bridge" || return
-    ovs-vsctl --timeout 15 set bridge "$bridge" datapath_type=system fail_mode=standalone || return
-    ovs-vsctl --timeout 15 br-set-external-id "$bridge" bridge-uplink "$patch" || return
-  done
-}
-
-# The first provisioning pass runs before the GRUB hugepage reservation applies.
-# Retain the existing HBN hugepage reservation during this forwarding transition.
-sysctl -w vm.nr_hugepages=512
-test "$(cat /proc/sys/vm/nr_hugepages)" -ge 512
-sed -i 's/^OVS_DOCA=.*/OVS_DOCA="no"/' /etc/mellanox/mlnx-ovs.conf
-ovs-vsctl --timeout 15 --if-exists del-br ovsbr1
-ovs-vsctl --timeout 15 --if-exists del-br ovsbr2
-ovs-vsctl --timeout 15 set Open_vSwitch . other_config:doca-init=false \
-  other_config:dpdk-init=false other_config:hw-offload=false \
-  other_config:pmd-quiet-idle=true other_config:max-idle=20000 \
-  other_config:max-revalidator=5000
-ovs-vsctl --timeout 15 set Open_vSwitch . other_config:default-datapath-type=system
-modprobe openvswitch
-systemctl restart openvswitch-switch.service
-
-ovs-vsctl --timeout 15 --may-exist add-br br-sfc
-ovs-vsctl --timeout 15 set bridge br-sfc datapath_type=system fail_mode=secure
-# The internal bridge port otherwise auto-configures to the minimum MTU
-# across every attached interface, including patch-port peers several
-# hops away (e.g. an SF port left at the 1500 default). That silently
-# caps the whole br-sfc mesh below the jumbo physical uplinks configured
-# in configure_physical_uplinks, forcing software GSO segmentation for
-# any tenant traffic crossing it.
-ovs-vsctl --timeout 15 set interface br-sfc mtu_request=9216
-configure_physical_uplinks
-
-ovs-vsctl --timeout 15 --may-exist add-br br-hbn
-ovs-vsctl --timeout 15 set bridge br-hbn datapath_type=system fail_mode=secure
-# Same auto-MTU pitfall as br-sfc above; HBN owns tenant L3/EVPN traffic
-# so it must match the jumbo path too.
-ovs-vsctl --timeout 15 set interface br-hbn mtu_request=9216
-configure_intercept_bridges
-
-mapfile -t oob_addresses < <(
-  ip -4 -o address show dev oob_net0 scope global |
-    awk '{sub(/\/.*/, "", $4); if (NF) print $4}'
-)
-if (( ${#oob_addresses[@]} != 1 )); then
-  echo "expected exactly one global IPv4 address on oob_net0; found ${#oob_addresses[@]}" >&2
-  exit 1
-fi
-ovs-vsctl --timeout 15 set Open_vSwitch . "external_ids:ovn-encap-ip=${oob_addresses[0]}"
-SCRIPT
+native_file=${NICO_LOCAL_NATIVE_DOCA_SPEC:-/tmp/nico-local-native-doca-spec.json}
+[[ -s $native_file ]] || { echo 'Native DOCA flavor spec is required' >&2; exit 1; }
+native_spec=$(jq -ce 'select(.dpuMode == "zero-trust" and (.configFiles | type == "array") and (.ovs.rawConfigScript | type == "string"))' "$native_file")
 
 mapfile -t flavor_names < <(jq -r '.items[] | select(
   .spec.dpuMode == "zero-trust" and
@@ -130,11 +51,10 @@ deployments=$(kube get dpudeployments -n "$namespace" -o json)
 # The prepared parent already ran NICo's DPF initialization, which creates a
 # DPUDeployment even without hardware. Only image construction may release
 # those future references; ordinary invocations retain the in-use refusal.
-replacement_names=$(jq -c --arg script "$ovs_script" '
+replacement_names=$(jq -c --argjson native "$native_spec" '
   [.items[] | select(.spec.dpuMode == "zero-trust" and
     any(.spec.nvconfig[]?.parameters[]?; . == "HIDE_PORT2_PF=True")) |
-    select(.spec.ovs.rawConfigScript != $script or
-      (.spec.grub.kernelParameters // []) != ["hugepagesz=2048kB", "hugepages=512"]) | .metadata.name]
+    select(.spec != $native) | .metadata.name]
 ' <<<"$flavors")
 api_replicas=
 restore_api() {
@@ -231,10 +151,9 @@ fi
 # Preflight every replacement before mutating any flavor. This is an image
 # construction step, not an enrolled-cluster migration mechanism.
 for flavor in "${flavor_names[@]}"; do
-  needs_replacement=$(jq --arg name "$flavor" --arg script "$ovs_script" '
+  needs_replacement=$(jq --arg name "$flavor" --argjson native "$native_spec" '
     any(.items[]; .metadata.name == $name and
-      (.spec.ovs.rawConfigScript != $script or
-        (.spec.grub.kernelParameters // []) != ["hugepagesz=2048kB", "hugepages=512"]))
+      (.spec != $native))
   ' <<<"$flavors")
   referenced=$(jq --arg name "$flavor" 'any(.items[]; .spec.dpuFlavor == $name)' <<<"$dpus")
   set_referenced=$(jq --arg name "$flavor" 'any(.items[]; .spec.dpuTemplate.spec.dpuFlavor == $name)' <<<"$dpusets")
@@ -257,9 +176,7 @@ for flavor in "${flavor_names[@]}"; do
   current=$(jq -c --arg name "$flavor" '
     .items[] | select(.metadata.name == $name)
   ' <<<"$flavors")
-  current_script=$(jq -r '.spec.ovs.rawConfigScript // ""' <<<"$current")
-  current_grub_parameters=$(jq -c '.spec.grub.kernelParameters // []' <<<"$current")
-  if [[ "$current_script" == "$ovs_script" && "$current_grub_parameters" == '["hugepagesz=2048kB","hugepages=512"]' ]]; then
+  if [[ $(jq --argjson native "$native_spec" '.spec == $native' <<<"$current") == true ]]; then
     continue
   fi
 
@@ -269,10 +186,8 @@ for flavor in "${flavor_names[@]}"; do
   # There are no enrolled DPUs while the lab image is constructed.
   # New-object metadata must not copy the old object's controller finalizers.
   # The existing object's finalizers remain intact for normal DPF deletion.
-  replacement=$(jq -c --arg script "$ovs_script" '
-    .spec.ovs.rawConfigScript = $script |
-    .spec.grub.kernelParameters = ["hugepagesz=2048kB", "hugepages=512"] |
-    (.spec.configFiles[] | select(.path == "/etc/mellanox/mlnx-ovs.conf") | .raw) |= gsub("OVS_DOCA=\"yes\""; "OVS_DOCA=\"no\"") |
+  replacement=$(jq -c --argjson native "$native_spec" '
+    .spec = $native |
     del(
       .metadata.creationTimestamp,
       .metadata.generation,

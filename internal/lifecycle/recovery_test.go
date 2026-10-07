@@ -545,6 +545,6 @@ func TestMachineServiceRecoveryOwnsClaimsAndExactRuntimeCleanup(t *testing.T) {
 func (o discoveryObserver) ObserveBoot(_ context.Context, m domain.Machine) (backend.BootObservation, error) {
 	return backend.BootObservation{State: backend.BootExecuting, Identity: domain.ProcessIdentity{PID: m.Runtime.PID, StartTime: m.Runtime.ProcessStartTime, HostBootID: m.Runtime.HostBootID}}, o.err
 }
-func (o discoveryObserver) ResumeBoot(context.Context, domain.Machine, func(context.Context) error) error {
+func (o discoveryObserver) ResumeBoot(context.Context, domain.Machine, backend.StartOptions, func(context.Context) error) error {
 	return errors.New("unexpected resume of discovered runtime")
 }

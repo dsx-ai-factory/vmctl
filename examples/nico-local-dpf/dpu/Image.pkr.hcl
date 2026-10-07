@@ -32,10 +32,6 @@ variable "nico_scout_binary" {
 variable "nico_local_firmware_media_binary" { type = string }
 variable "nico_local_firmware_installer_binary" { type = string }
 variable "nico_local_hardware_init_binary" { type = string }
-variable "nico_local_host_link_binary" { type = string }
-variable "nico_local_vf_link_binary" { type = string }
-variable "nico_local_ovsdb_proxy_binary" { type = string }
-variable "nico_local_platform_detect_binary" { type = string }
 
 variable "vm_parent_url" { type = string }
 variable "vm_parent_checksum" { type = string }
@@ -115,6 +111,7 @@ build {
     ENVIRONMENT
   }
 
+
   provisioner "file" {
     destination = "/tmp/vm-first-boot"
     content     = <<-SCRIPT
@@ -123,11 +120,6 @@ build {
       trap 'printf "%s\n" "VM-BEHAVIORAL-DPU/1 ERROR" >/dev/console' EXIT
       . /etc/vm/nico-local-defaults
       . /etc/vm/environment
-      # Publish the immutable lab identity before discovery or agents start.
-      : "$${DPU_FACTORY_MAC:?DPU_FACTORY_MAC is required}"
-      install -d -m 0755 /run/udev/nico-local
-      printf '%s\n' "$DPU_FACTORY_MAC" >/run/udev/nico-local/factory-mac
-      chmod 0644 /run/udev/nico-local/factory-mac
 
       DPU_CONTROL_MODE=$${DPU_CONTROL_MODE:-dpf}
       [ "$DPU_CONTROL_MODE" = dpf ] || {
@@ -219,7 +211,6 @@ build {
       ip link set dev p0virt mtu 9216
       ip address flush dev p1virt
       ip link set dev p1virt mtu 9216
-      systemctl enable --now mlx5-backend.service
       cat >/etc/systemd/network/00-vm-nico-admin.link <<EOF
       [Match]
       MACAddress=$DPU_ADMIN_MAC
@@ -281,6 +272,13 @@ build {
       Destination=$NICO_SITE_ADMIN_PREFIX
       Gateway=$NICO_SITE_BMC_GATEWAY
       Metric=1024
+
+      # Control-plane service VIPs are routed by the control-plane node.
+      # OOB bootstrap must work before the HBN fabric is initialized.
+      [Route]
+      Destination=192.168.51.0/24
+      Gateway=192.168.50.250
+      Metric=1024
       EOF
       systemctl restart systemd-networkd
       /usr/local/libexec/nico-local-configure-kubelet-node-ip
@@ -329,8 +327,6 @@ build {
       [machine]
       interface-id = "$DPU_MACHINE_INTERFACE_ID"
       EOF
-      systemctl enable --now nico-local-host-link.service
-      systemctl disable --now nico-hardware-shim.service
       /usr/local/libexec/run-nico-dpu-scout
 
       : > /run/vm-behavioral-dpu-ready
@@ -424,40 +420,17 @@ build {
     destination = "/tmp/nico-local-hardware-init"
   }
 
-  provisioner "file" {
-    source      = var.nico_local_host_link_binary
-    destination = "/tmp/nico-local-host-link"
-  }
-  provisioner "file" {
-    source      = var.nico_local_vf_link_binary
-    destination = "/tmp/nico-local-vf-link"
-  }
-  provisioner "file" {
-    source      = "nico-local-vf-link@.service"
-    destination = "/tmp/nico-local-vf-link@.service"
-  }
-  provisioner "file" {
-    source      = var.nico_local_ovsdb_proxy_binary
-    destination = "/tmp/nico-local-ovsdb-proxy"
-  }
-  provisioner "file" {
-    source      = "10-nico-software-ovs.conf"
-    destination = "/tmp/10-nico-software-ovs.conf"
-  }
 
-  provisioner "file" {
-    source      = "nico-local-ovsdb-proxy.service"
-    destination = "/tmp/nico-local-ovsdb-proxy.service"
-  }
 
-  provisioner "file" {
-    source      = var.nico_local_platform_detect_binary
-    destination = "/tmp/nico-local-platform-detect"
-  }
 
   provisioner "file" {
     source      = "configure-hbn-apparmor.sh"
     destination = "/tmp/configure-hbn-apparmor"
+  }
+
+  provisioner "file" {
+    source      = "native-ovs.sh"
+    destination = "/tmp/nico-local-native-ovs"
   }
 
   provisioner "file" {
@@ -484,10 +457,6 @@ build {
     destination = "/tmp/nico-local-firmware-status.service"
   }
 
-  provisioner "file" {
-    source      = "nico-local-host-link.service"
-    destination = "/tmp/nico-local-host-link.service"
-  }
 
   provisioner "file" {
     source      = "01-nico-local-debug.conf"
@@ -514,11 +483,34 @@ build {
     destination = "/tmp/90-nico-local-needrestart.conf"
   }
 
+  provisioner "file" {
+    source = "20-nico-doca.conf"
+    destination = "/tmp/20-nico-doca.conf"
+  }
+
+  provisioner "file" {
+    source = "30-initial-config.conf"
+    destination = "/tmp/30-initial-config.conf"
+  }
+
+  provisioner "file" {
+    source = "nico-local-ovs-sockets.service"
+    destination = "/tmp/nico-local-ovs-sockets.service"
+  }
+
+  provisioner "file" {
+    source = "remove-software-stack.sh"
+    destination = "/tmp/remove-software-stack.sh"
+  }
+
   provisioner "shell" {
     inline = [
       "sudo cloud-init status --wait",
       "echo 'network: {config: disabled}' | sudo tee /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg >/dev/null",
       "sudo rm -f /etc/netplan/50-cloud-init.yaml",
+      # The parent retains a legacy software-example wrapper; use vendor MFT.
+      "sudo bash /tmp/remove-software-stack.sh",
+      "test -x /usr/bin/flint && /usr/bin/flint -v",
       "sudo systemctl mask systemd-networkd-wait-online.service",
       "sudo install -d -m 0755 /usr/local/libexec /usr/local/sbin /opt/mellanox/iproute2/sbin /etc/vm /opt/forge /data /var/lib/hbn /etc/systemd/network/10-netplan-runtime.network.d",
       "sudo install -m 0644 /tmp/nico-local-defaults /etc/vm/nico-local-defaults",
@@ -551,20 +543,16 @@ build {
       "sudo install -m 0644 /tmp/nico-local-firmware-status.service /etc/systemd/system/nico-local-firmware-status.service",
       "sudo systemctl enable nico-local-firmware-status.service",
       "sudo install -m 0755 /tmp/nico-local-hardware-init /usr/local/libexec/nico-local-hardware-init",
-      "sudo install -m 0755 /tmp/nico-local-host-link /usr/local/libexec/nico-local-host-link",
-      "sudo install -m 0755 /tmp/nico-local-vf-link /usr/local/libexec/nico-local-vf-link",
-      "sudo install -m 0644 /tmp/nico-local-vf-link@.service /etc/systemd/system/nico-local-vf-link@.service",
-      "sudo install -m 0755 /tmp/nico-local-ovsdb-proxy /usr/local/libexec/nico-local-ovsdb-proxy",
       "sudo install -d -m 0755 /etc/systemd/system/ovs-vswitchd.service.d",
-      "sudo install -m 0644 /tmp/10-nico-software-ovs.conf /etc/systemd/system/ovs-vswitchd.service.d/10-nico-software-ovs.conf",
-      "sudo install -m 0644 /tmp/nico-local-ovsdb-proxy.service /etc/systemd/system/nico-local-ovsdb-proxy.service",
-      "sudo install -m 0755 /tmp/nico-local-platform-detect /usr/local/libexec/nico-local-platform-detect",
+      "sudo install -m 0644 /tmp/20-nico-doca.conf /tmp/30-initial-config.conf /etc/systemd/system/ovs-vswitchd.service.d/",
+      "sudo install -m 0644 /tmp/nico-local-ovs-sockets.service /etc/systemd/system/nico-local-ovs-sockets.service",
+      "sudo systemctl enable nico-local-ovs-sockets.service",
       "sudo sh /tmp/configure-hbn-apparmor",
       "sudo install -m 0644 /tmp/nico-local-hardware-init.service /etc/systemd/system/nico-local-hardware-init.service",
-      "sudo install -m 0644 /tmp/nico-local-host-link.service /etc/systemd/system/nico-local-host-link.service",
       "sudo install -m 0644 /tmp/01-nico-local-debug.conf /etc/ssh/sshd_config.d/01-nico-local-debug.conf",
       "sudo usermod --password '$6$nico-local$xo3fngUjtfH1By4rOXECl3eVlIFd49XBnm.Qc7C8RsVgshrKLJLFwbfttzDR7Pf.sj/3oDG8c0msYdILHp/a/0' vm",
       "sudo install -m 0755 /tmp/nico-local-native-network /usr/local/libexec/nico-local-native-network",
+      "sudo install -m 0755 /tmp/nico-local-native-ovs /usr/local/libexec/nico-local-native-ovs",
       "sudo install -m 0644 /tmp/nico-local-native-network.service /etc/systemd/system/nico-local-native-network.service",
       "sudo install -m 0755 /tmp/nico-local-disable-gro /usr/local/libexec/nico-local-disable-gro",
       "sudo install -m 0644 /tmp/nico-local-disable-gro.service /etc/systemd/system/nico-local-disable-gro.service",
@@ -572,7 +560,6 @@ build {
       "sudo systemctl enable nico-local-disable-gro.timer",
       "sudo systemctl enable nico-local-native-network.service",
       "sudo systemctl enable nico-local-hardware-init.service",
-      "sudo systemctl enable nico-local-ovsdb-proxy.service",
       "sudo systemctl enable nico-local-dpf-media-seed.service",
       "sudo install -m 0755 /tmp/configure-nico-local-kubelet-node-ip /usr/local/libexec/nico-local-configure-kubelet-node-ip",
       "sudo install -m 0644 /tmp/10-nico-local-runtime-dns.conf /etc/systemd/network/10-netplan-runtime.network.d/10-nico-local-dns.conf",
@@ -593,5 +580,5 @@ locals {
   vm_cpus       = "4"
   vm_memory_mib = "8192"
   vm_ssh_user   = "vm"
-  vm_probes     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm", command = ["sh", "-ceu", "systemctl is-active --quiet containerd.service; systemctl is-active --quiet nico-local-host-link.service; systemctl is-active --quiet nico-local-dpf-media-seed.service; ip -4 -o address show dev oob_net0 scope global | grep -q ."], attempts = 100, interval = "2s", timeout = "3s" } })
+  vm_probes     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm", command = ["sh", "-ceu", "systemctl is-active --quiet containerd.service; systemctl is-active --quiet nico-local-native-network.service; systemctl is-active --quiet nico-local-dpf-media-seed.service; ip -4 -o address show dev oob_net0 scope global | grep -q ."], attempts = 100, interval = "2s", timeout = "3s" } })
 }

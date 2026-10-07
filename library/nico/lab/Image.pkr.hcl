@@ -84,9 +84,20 @@ variable "nico_local_host_image" {
   default = "/dev/null"
 }
 
+variable "nico_local_native_doca_spec" {
+  type    = string
+  # Non-DPF lab consumers do not configure a DPU flavor. DPF builds require it.
+  default = "/dev/null"
+}
+
 variable "nico_local_ovs_cni_artifacts" {
   type    = string
   default = ""
+}
+
+variable "nico_local_topology" {
+  type    = string
+  default = "/dev/null"
 }
 
 variable "vm_ssh_authorized_key" {
@@ -158,6 +169,21 @@ source "qemu" "nico_lab" {
 
 build {
   sources = ["source.qemu.nico_lab"]
+
+  provisioner "file" {
+    source      = var.nico_local_topology
+    destination = "/tmp/nico-local-topology.json"
+  }
+
+  provisioner "file" {
+    source      = "image-topology.py"
+    destination = "/tmp/nico-local-image-topology"
+  }
+
+  provisioner "file" {
+    source      = "configure-dpf-endpoints.sh"
+    destination = "/tmp/nico-local-configure-dpf-endpoints"
+  }
 
   provisioner "file" {
     source      = "build-pxe-artifacts.sh"
@@ -240,8 +266,23 @@ build {
   }
 
   provisioner "file" {
+    source      = var.nico_local_native_doca_spec
+    destination = "/tmp/nico-local-native-doca-spec.json"
+  }
+
+  provisioner "file" {
     source      = "configure-static-dpf.sh"
     destination = "/tmp/nico-local-configure-static-dpf"
+  }
+
+  provisioner "file" {
+    source      = "restore-ready.sh"
+    destination = "/tmp/vm-nico-restore-ready"
+  }
+
+  provisioner "file" {
+    source      = "vm-nico-restore-ready.service"
+    destination = "/tmp/vm-nico-restore-ready.service"
   }
 
   provisioner "file" {
@@ -439,9 +480,9 @@ build {
     script          = "provision.sh"
   }
 
-  # Source-owned example chart, shared with the standalone upstream HBN fixture.
+  # Select the unchanged vendor HBN chart through NICo site configuration.
   provisioner "file" {
-    source      = "../../../examples/nico-local-dpf/src/hbn-chart"
+    source      = "../../../examples/nico-local-dpf/hbn"
     destination = "/tmp/"
   }
 

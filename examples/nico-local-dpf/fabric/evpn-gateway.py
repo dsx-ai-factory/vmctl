@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""Reconcile NICo service reachability from remote EVPN type-5 advertisements.
+
+FRR owns prefixes, router MACs, VTEPs, neighbors and FDB entries. This service
+creates the Linux L3VNI contexts that FRR cannot instantiate itself. The lab
+uses non-overlapping IPv4 prefixes; ambiguity is rejected before mutation.
+"""
+import fcntl
+import ipaddress
+import json
+import logging
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+STATE = Path('/run/nico-evpn-gateway/state.json')
+VTEP = '10.120.0.1'
+ASN = 65000
+GRACE = 60
+
+
+def paths(value):
+    if isinstance(value, list):
+        for item in value:
+            yield from paths(item)
+    elif isinstance(value, dict):
+        yield value
+    else:
+        raise ValueError('invalid FRR path list')
+
+
+def discover(rib):
+    if not isinstance(rib, dict):
+        raise ValueError('expected FRR EVPN RIB object')
+    result = {}
+    import_candidates = {}
+    for rd in rib.values():
+        if not isinstance(rd, dict):
+            continue
+        for route in rd.values():
+            if not isinstance(route, dict) or route.get('routeType') != 5:
+                continue
+            for path in paths(route.get('paths', [])):
+                if not path.get('valid') or not re.fullmatch(r'dpu[1-8]b?', path.get('peer', {}).get('interface', '')):
+                    continue
+                targets = re.findall(r'\bRT:(\d+:\d+)\b', path.get('extendedCommunity', {}).get('string', ''))
+                roles = [rt for rt in targets if rt.split(':')[1] in ('50400', '50200')]
+                if not roles:
+                    continue
+                if len(roles) != 1:
+                    raise ValueError('ambiguous NICo route role')
+                vni = int(path['vni'])
+                if not 1 <= vni <= 16777215:
+                    raise ValueError('invalid advertised L3VNI')
+                network = ipaddress.ip_network(f"{route['ip']}/{route['ipLen']}")
+                if network.version != 4:
+                    continue
+                # A tenant-specific RT prevents importing every tenant sharing
+                # NICo's global :50200 service-return policy community.
+                specific = [rt for rt in targets if rt not in roles and int(rt.split(':')[1]) == vni]
+                if roles[0].endswith(':50200') and not specific:
+                    raise ValueError(f'tenant VNI {vni} lacks an unambiguous VNI-specific route target')
+                # RT communities are an unordered set. Different peers may
+                # add auto-derived RTs while sharing the explicit VNI target.
+                candidates = set(specific or [roles[0]])
+                key = str(vni)
+                service_rt = roles[0].split(':')[0] + ':50100'
+                entry = result.setdefault(key, {'service_rt': service_rt, 'prefixes': []})
+                common = import_candidates.setdefault(key, candidates.copy())
+                common.intersection_update(candidates)
+                if not common or entry['service_rt'] != service_rt:
+                    raise ValueError(f'inconsistent route targets for VNI {vni}')
+                entry['prefixes'].append(str(network))
+    if len(result) > 64:
+        raise ValueError('more than 64 service-connected VNIs in this lab')
+    for key, entry in result.items():
+        entry['import_rt'] = min(import_candidates[key])
+        entry['prefixes'] = sorted(set(entry['prefixes']), key=ipaddress.ip_network)
+    validate_prefixes(result)
+    return result
+
+
+def validate_prefixes(contexts):
+    seen = []
+    for vni, entry in contexts.items():
+        for prefix in entry['prefixes']:
+            network = ipaddress.ip_network(prefix)
+            if any(other_vni != vni and network.overlaps(other) for other_vni, other in seen):
+                raise ValueError('overlapping tenant prefixes require an isolated or translated service return path')
+            seen.append((vni, network))
+
+
+def retain_missing(desired, previous, now):
+    result = json.loads(json.dumps(desired))
+    for vni, entry in previous.items():
+        if vni in result:
+            continue
+        since = entry.get('missing_since', now)
+        if now - since < GRACE:
+            result[vni] = dict(entry, missing_since=since)
+    validate_prefixes(result)
+    return result
+
+
+def names(vni):
+    return f'nvr{vni}', f'nbr{vni}', f'nvx{vni}'
+
+
+def run(*args):
+    output = subprocess.run(args, check=True, text=True, capture_output=True, timeout=30).stdout
+    if args[0] == 'vtysh' and re.search(r'^%|^line \d+: %', output, re.M):
+        raise ValueError(f'FRR rejected configuration: {output.strip()}')
+    return output
+
+
+def ensure_links(vni, links):
+    vrf, bridge, vxlan = names(vni)
+    number = int(vni)
+    specs = [(vrf, ['vrf', 'table', str(100000 + number)]),
+             (bridge, ['bridge']),
+             (vxlan, ['vxlan', 'id', vni, 'local', VTEP, 'dstport', '4789', 'nolearning'])]
+    for name, spec in specs:
+        if name not in links:
+            run('ip', 'link', 'add', name, 'type', *spec)
+        elif links[name].get('linkinfo', {}).get('info_kind') != spec[0]:
+            raise ValueError(f'interface {name} has unexpected type')
+    if vxlan in links and links[vxlan]['linkinfo']['info_data']['id'] != number:
+        raise ValueError(f'interface {vxlan} has unexpected VNI')
+    if vrf in links and links[vrf]['linkinfo']['info_data']['table'] != 100000 + number:
+        raise ValueError(f'interface {vrf} has unexpected routing table')
+    mac = '02:00:01:' + ':'.join(f'{b:02x}' for b in number.to_bytes(3, 'big'))
+    run('ip', 'link', 'set', bridge, 'master', vrf, 'address', mac, 'addrgenmode', 'none')
+    run('ip', 'link', 'set', vxlan, 'master', bridge, 'addrgenmode', 'none')
+    run('ip', 'link', 'set', vxlan, 'type', 'bridge_slave', 'neigh_suppress', 'on', 'learning', 'off')
+    for name in (vrf, bridge, vxlan):
+        run('ip', 'link', 'set', name, 'mtu', '1500', 'up')
+    for name in (bridge, vxlan):
+        run('sysctl', '-qw', f'net.ipv4.conf.{name}.rp_filter=0', f'net.ipv4.conf.{name}.forwarding=1')
+
+
+def configured_targets(running, vrf):
+    block = re.search(r'^router bgp ' + str(ASN) + r' vrf ' + re.escape(vrf) +
+                      r'\n(.*?)(?=^router |^!|\Z)', running, re.M | re.S)
+    return set(re.findall(r'^\s+route-target (import|export) (\d+:\d+)\s*$',
+                          block.group(1) if block else '', re.M))
+
+
+def config(contexts, removed=(), running=''):
+    lines = ['no ip prefix-list NICO-EVPN-RETURN']
+    prefixes = sorted({p for e in contexts.values() for p in e['prefixes']}, key=ipaddress.ip_network)
+    for index, prefix in enumerate(prefixes, 1):
+        lines.append(f'ip prefix-list NICO-EVPN-RETURN seq {index * 10} permit {prefix}')
+    lines += ['route-map NICO-EVPN-RETURN permit 10', ' match ip address prefix-list NICO-EVPN-RETURN', 'exit',
+              'route-map NICO-EVPN-SERVICES permit 10', ' match ip address prefix-list NICO-METALLB', 'exit',
+              f'router bgp {ASN}', ' address-family ipv4 unicast',
+              '  import vrf route-map NICO-EVPN-RETURN']
+    for vni in sorted(removed, key=int):
+        lines.append(f'  no import vrf {names(vni)[0]}')
+    for vni in sorted(contexts, key=int):
+        lines.append(f'  import vrf {names(vni)[0]}')
+    lines += [' exit-address-family', ' address-family l2vpn evpn', '  advertise-all-vni', ' exit-address-family', 'exit']
+    for vni in sorted(removed, key=int):
+        vrf = names(vni)[0]
+        lines += [f'no router bgp {ASN} vrf {vrf}', f'no vrf {vrf}']
+    for vni, entry in sorted(contexts.items(), key=lambda pair: int(pair[0])):
+        vrf = names(vni)[0]
+        lines += [f'vrf {vrf}', f' vni {vni}', 'exit-vrf',
+                  f'router bgp {ASN} vrf {vrf}', f' bgp router-id {VTEP}',
+                  ' address-family ipv4 unicast', '  import vrf route-map NICO-EVPN-SERVICES',
+                  '  import vrf default', ' exit-address-family',
+                  ' address-family l2vpn evpn']
+        existing = configured_targets(running, vrf)
+        wanted = {('import', entry['import_rt']), ('export', entry['service_rt'])}
+        for direction, target in sorted(existing - wanted):
+            lines.append(f'  no route-target {direction} {target}')
+        for direction, target in sorted(wanted - existing):
+            lines.append(f'  route-target {direction} {target}')
+        lines += ['  advertise ipv4 unicast route-map NICO-EVPN-SERVICES', ' exit-address-family', 'exit']
+    return '\n'.join(lines + [''])
+
+
+def reconcile():
+    desired = discover(json.loads(run('vtysh', '-c', 'show bgp l2vpn evpn route detail json')))
+    previous = json.loads(STATE.read_text()) if STATE.exists() else {}
+    contexts = retain_missing(desired, previous, time.time())
+    # A failed discovery never reaches here, so it cannot withdraw live state.
+    links = {link['ifname']: link for link in json.loads(run('ip', '-d', '-j', 'link', 'show'))}
+    running = run('vtysh', '-c', 'show running-config')
+    changed = contexts != previous or any(any(n not in links for n in names(v)) or f'vrf {names(v)[0]}\n' not in running for v in contexts)
+    if changed:
+        removed = set(previous) - set(contexts)
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.conf') as candidate:
+            candidate.write(config(contexts, removed, running))
+            candidate.flush()
+            run('vtysh', '-C', '-f', candidate.name)
+            for vni in contexts:
+                ensure_links(vni, links)
+            run('vtysh', '-f', candidate.name)
+        for vni in removed:
+            for name in reversed(names(vni)):
+                if name in links:
+                    run('ip', 'link', 'delete', name)
+        tmp = STATE.with_suffix('.tmp')
+        tmp.write_text(json.dumps(contexts, sort_keys=True) + '\n')
+        tmp.replace(STATE)
+        logging.info('reconciled EVPN gateway VNIs=%s removed=%s', sorted(contexts), sorted(removed))
+
+
+def main():
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    with (STATE.parent / 'lock').open('w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        reconcile()
+
+
+if __name__ == '__main__':
+    logging.basicConfig(level=logging.INFO, format='%(levelname)s %(message)s')
+    try:
+        main()
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        detail = error.stderr if isinstance(error, subprocess.CalledProcessError) else str(error)
+        logging.error('EVPN gateway reconciliation failed: %s', detail)
+        sys.exit(1)

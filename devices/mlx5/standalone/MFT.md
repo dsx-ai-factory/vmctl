@@ -144,7 +144,9 @@ strings. Offset/length reads are bounded. Unknown components, downstream
 devices, information types, and malformed buffers are rejected.
 
 The component identifies itself as `VMCTL_SOFTWARE`. Its numeric firmware
-version is zero; it does not claim a released NVIDIA firmware image. `MGIR`
+version is the software-model release `1.0.0`, dated `2026-10-03`; it does not
+claim a released NVIDIA firmware image. This gives inventory consumers such as
+NICo the version and date fields emitted by unmodified Flint. `MGIR`
 and the read-only base-MAC NV TLVs obtain the factory MAC from the persisted
 logical-device identity. Both clients report that same factory address even
 when Linux changes a live interface address.
@@ -159,8 +161,9 @@ The acceptance workflow compares real Flint output in both guests with the
 server's device ID, repeats the query while a live interface MAC is overridden,
 restores that interface address, and checks the original factory MAC after guest resets and an NV configuration
 reset.
-The separate NICo lab wrapper is retained until its own provisioning workflow
-has been qualified with vendor Flint.
+The NICo lab installs the same unmodified MFT release in its DPU-agent image
+and uses vendor Flint in the DPU OS. Its factory MAC comes from these device
+registers rather than a lab-generated runtime file.
 
 A GET accepts MFT's full 256-byte buffer and returns the actual TLV length.
 Unsupported registers, values, and methods fail explicitly. SET unavailable
@@ -407,3 +410,8 @@ skip. No vendor driver or upstream DPF tests were changed. The workflow
 removed its two VMs and logical device; the retained DPF lab was untouched.
 The separate native SF workflow also passed all 63 driver activations and
 both forwarding/recreation cycles, as recorded in [SF.md](SF.md).
+
+The DPU role reports `vmctl modeled BlueField-3 DPU` through MQIS. NICo uses
+the `BlueField` description to select DPU inventory from vendor Flint output.
+The host role retains its generic mlx5 description; both retain the
+`VMCTL_SOFTWARE` product identity.

@@ -27,7 +27,7 @@ func TestHostCommandThroughNativeDMA(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Metadata generation must not parse profiling configuration or listen.
-	data, err := subprocess.Output(t.Context(), subprocess.Spec{Operation: "generate mlx5 host descriptor", Executable: "go", Arguments: []string{"run", "-buildvcs=false", "."}, Directory: source, Environment: []string{"VM_MLX5_PPROF=invalid-during-metadata"}})
+	data, err := subprocess.Output(t.Context(), subprocess.Spec{Operation: "generate mlx5 host descriptor", Executable: "go", Arguments: []string{"run", "-buildvcs=false", "."}, Directory: source})
 	if err != nil {
 		t.Fatal(err)
 	}

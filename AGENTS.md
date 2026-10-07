@@ -112,6 +112,19 @@ SPDX-License-Identifier: Apache-2.0
 
 ## Error handling
 
+- Validation and other fallible operations must return an `error` as their
+  final result; use only `error` when there is no successful result to return.
+  A `nil` error means success. Never use a boolean, status code, sentinel value,
+  or empty result in place of an error for a failed operation. Boolean predicates
+  are appropriate only for ordinary questions with no failure to diagnose.
+- Validation errors must preserve the specific failed condition and relevant
+  expected/actual values, resource identifiers, and ownership context. Use the
+  repository's structured diagnostics and wrap underlying errors so `errors.Is`
+  and `errors.As` work. Do not collapse a diagnostic error into `false` or discard
+  its cause. At a protocol boundary, explicitly handle and log the diagnostic
+  once before translating it into the required wire status; preserve the wire
+  contract without losing the internal error. This applies to packet paths too.
+
 - Every function or method that calls another function which can return an
   error must either return an `error` as its final result or fully handle the
   error at that boundary. Handling means rendering it once at a command or

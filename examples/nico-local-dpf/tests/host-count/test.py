@@ -19,6 +19,26 @@ PREFIX = "nico-local-dpf"
 
 
 class HostCountTest(unittest.TestCase):
+    def test_factory_mac_matches_bmc_expected_host_mac(self):
+        for count in (2, 3, 7):
+            stack = RENDERER.render(count)
+            for number in range(1, count + 1):
+                mac = stack["devices"][f"mlx5nic-{number}"]["parameters"]["mac"]
+                self.assertEqual(mac, f"02:00:00:{number:02x}:00:02")
+                self.assertIn(f"{mac}=192.168.49.{number + 4}",
+                              stack["vms"][f"{PREFIX}-nico"]["env"]["NICO_LOCAL_HOST_LEASES"]["value"])
+
+    def test_hosts_have_only_native_network_device(self):
+        import runpy
+        stacks = [RENDERER.render(count) for count in (2, 3, 7)]
+        stacks.append(runpy.run_path(str(EXAMPLE / "render-spark.py"))["render"]())
+        for stack in stacks:
+            self.assertEqual(stack["version"], "0.6")
+            for name, host in stack["vms"].items():
+                if name.startswith(f"{PREFIX}-host-") and "-bmc-" not in name:
+                    self.assertEqual(host["nics"], [], name)
+                    self.assertEqual(host["devices"]["nic"]["port"], "host")
+
     def test_vmaas_hosts_and_control_plane_capacity(self):
         for architecture in ("aarch64", "x86_64"):
             with patch("platform.machine", return_value=architecture):
@@ -105,7 +125,7 @@ class HostCountTest(unittest.TestCase):
             with self.subTest(count=count):
                 stack = RENDERER.render(count)
                 self.assertEqual(len(stack["vms"]), 2 + 4 * count)
-                self.assertEqual(len(stack["networks"]), 3 + 3 * count)
+                self.assertEqual(len(stack["networks"]), 3 + 5 * count)
                 nics = [nic for vm in stack["vms"].values() for nic in vm["nics"]]
                 self.assertEqual(len(nics), len({nic["mac"] for nic in nics}))
                 self.assertTrue(all(nic["network"] in stack["networks"] for nic in nics))
@@ -121,6 +141,15 @@ class HostCountTest(unittest.TestCase):
                     {"slot": slot, "network_name": nic["network"]}
                     for slot, nic in enumerate(vm["nics"])]}
                     for name, vm in stack["vms"].items()]}
+                for machine in state["machines"]:
+                    machine["devices"] = []
+                    for name, device in stack["vms"][machine["name"]].get("devices", {}).items():
+                        if "network" not in device:
+                            continue
+                        port = device["port"]
+                        machine["nics"].append({"native_device": name, "network_name": device["network"]})
+                        machine["devices"].append({"name": name, "port": port,
+                                                   "descriptor": {"ports": {port: {"network": True}}}})
                 args = ["jq", "-e", "--argjson", "count", str(count), "--argjson", "allow_empty", "false",
                         "-f", str(EXAMPLE / "dpu/native-stack.jq")]
                 self.assertEqual(subprocess.run(args, input=json.dumps(state), text=True, capture_output=True).returncode, 0)

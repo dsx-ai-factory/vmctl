@@ -169,8 +169,9 @@ must read generation again after the remaining fields and retry if it changed.
 | `0x18` | Trusted-host=1, zero-trust=2 |
 | `0x20` | Saved PCI settings: VF count in bits 0–15, SR-IOV enable in bit 32 |
 | `0x28` | Effective PCI settings with the same encoding |
-| `0x30` | Persistent device identity (nonzero 32-bit MAC prefix) |
+| `0x30` | Persistent device identity (nonzero 32-bit generated MAC prefix) |
 | `0x38`–`0x57` | Immutable ASCII serial: 26 bytes followed by six zero bytes |
+| `0x58` | Optional factory MAC: six bytes followed by two zero bytes; zero uses the generated prefix |
 
 BAR1 retains the packet interface; BAR2 is reserved and inert. Guests cannot
 write a fabricated firmware response through either the snapshot or reserved BAR.
@@ -225,10 +226,9 @@ one coherent buffer per direction. Closing the endpoint revokes the addresses
 with a register readback before freeing memory. Userspace reads and writes the
 endpoint; no userspace physical addresses are exposed.
 
-`mlx5-backend` automatically uses this endpoint when available. Set
-`VM_MLX5_PACKET_COPY=dma` to require it, or `VM_MLX5_PACKET_COPY=mmio` to use
-the original payload window for comparison. This changes packet copying between
-the backend and emulated server; the TAP and OVS forwarding paths are unchanged.
+`mlx5-backend` automatically uses this endpoint when available, falling back to
+the payload window when unavailable. Transport selection has no environment
+overrides; the TAP and OVS forwarding paths are unchanged.
 The DPU image installs the module through DKMS and loads it before the backend.
 
 The private OVS wire interfaces `p0virt` and `p1virt` must have GRO disabled.
@@ -245,8 +245,17 @@ persisted random 32-bit MAC prefix and a serial consisting of `VM` followed by
 24 uppercase hexadecimal digits from 96 random bits. MACs are `02:<identity bytes>:<function>`;
 host PF is function 0, VFs are 1–16, and the DPU client is 255. Server snapshot
 BAR offset `0x30` exposes the identity, and the private client configuration
-protocol is `MLX5CFG3`. Older prototype schemas must be recreated; they are
+protocol is `MLX5CFG4` (104 bytes, including the optional factory MAC). Older prototype schemas must be recreated; they are
 rejected without replacing their state.
+
+The shared device parameter `mac` overrides the factory base address. Function
+addresses add their function number to that base. Schema 3 has an optional
+`base_mac` field; unconfigured devices omit it and retain their generated MACs.
+The authority persists parameter changes at startup before publishing readiness,
+while vmctl coordinates a restart of every attached VM. Omitting `mac` retains
+the saved identity. Guest MFT writes still cannot modify the factory MAC.
+Standalone guest backends must include support for snapshot offset `0x58` to
+consume a configured base MAC.
 
 Both clients obtain the serial from that authority before becoming ready and
 cache an identical 128-byte VPD image. The standard records contain an identifier,

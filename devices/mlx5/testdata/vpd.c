@@ -64,10 +64,15 @@ int main(int argc, char **argv)
     for (unsigned boot = 0; boot < 2; boot++) {
         /* Reopen the same authority namespace to prove durable identity. */
         for (unsigned n = 0; n < count; n++) {
-            unsigned i = (n + count - 1) % count;
+            unsigned i = n;
             handles[i] = VMDeviceOpenEvents(argv[3+i], dma, notify, 0, message, sizeof(message));
             if (!handles[i]) { fprintf(stderr, "%s\n", message); }
             CHECK(handles[i]);
+            if (i == 0) {
+                /* PCI attachment cannot depend on a powered-on DPU. */
+                CHECK(VMDeviceReady(handles[0]) == 1);
+                CHECK(VMDeviceRead(handles[0], 0, 0x1fc, 4) & 0x80);
+            }
         }
         int has_server = count == 3 && VMDeviceReadPCIVPD(handles[2], 0) == UINT32_MAX;
         for (unsigned reset = 0; reset < 2; reset++) {
@@ -80,7 +85,7 @@ int main(int argc, char **argv)
             }
             unsigned attempt;
             for (attempt = 0; attempt < 30000; attempt++) {
-                uint32_t host = VMDeviceReady(handles[0]);
+                uint32_t host = VMDeviceReady(handles[0]) && !(VMDeviceRead(handles[0], 0, 0x1fc, 4) & 0x80);
                 uint32_t dpu = VMDeviceReady(handles[1]);
                 if (host && dpu && (has_server || count < 3 || VMDeviceReady(handles[2]))) { break; }
                 CHECK(wait_tick() == 0);
@@ -125,6 +130,29 @@ int main(int argc, char **argv)
             VMDeviceReset(handles[0]);
             VMDeviceReset(handles[1]);
         }
+        unsigned attempt;
+        for (attempt = 0; attempt < 30000; attempt++) {
+            VMDeviceReady(handles[count-1]);
+            if (!(VMDeviceRead(handles[0], 0, 0x1fc, 4) & 0x80)) { break; }
+            CHECK(wait_tick() == 0);
+        }
+        CHECK(attempt < 30000);
+        /* Losing the authority reports firmware-not-ready, not PCI-not-ready. */
+        VMDeviceClose(handles[count-1]); handles[count-1] = 0;
+        for (attempt = 0; attempt < 30000; attempt++) {
+            CHECK(VMDeviceReady(handles[0]) == 1);
+            if (VMDeviceRead(handles[0], 0, 0x1fc, 4) & 0x80) { break; }
+            CHECK(wait_tick() == 0);
+        }
+        CHECK(attempt < 30000);
+        handles[count-1] = VMDeviceOpenEvents(argv[3+count-1], dma, notify, 0, message, sizeof(message));
+        CHECK(handles[count-1]);
+        for (attempt = 0; attempt < 30000; attempt++) {
+            VMDeviceReady(handles[count-1]);
+            if (!(VMDeviceRead(handles[0], 0, 0x1fc, 4) & 0x80)) { break; }
+            CHECK(wait_tick() == 0);
+        }
+        CHECK(attempt < 30000);
         for (unsigned i = 0; i < count; i++) { VMDeviceClose(handles[i]); handles[i] = 0; }
     }
     puts("shared mlx5 VPD survived client resets and authority reattachment");

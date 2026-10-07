@@ -52,6 +52,7 @@ func main() {
 | `Port()` | Select behavior for the named attachment. |
 | `PCI(identity)` | Declare its PCI identity once. |
 | `BAR(size, read, write)` | Add one memory BAR; declaration order determines its index. |
+| `BARReadMemory(bar, offset, size)` | Overlay page-aligned register memory for direct guest reads; retain BAR write callbacks. |
 | `INTx(level)` | Register the optional interrupt-level callback. |
 | `MSIX(vectors, pending)` | Declare up to 64 MSI-X vectors and their notification callback. |
 | `MSIXWords(vectors, pending)` | Declare up to 2048 MSI-X vectors with a callback per 64-vector word. |
@@ -73,6 +74,30 @@ mutually exclusive with `INTx` and `MSIX`. PCI identity and BAR geometry must
 depend only on the port, not on connectivity or mutable state.
 Declarations after `Attach`, duplicate reset/cleanup/start handlers, and returning
 without `Attach` are errors. Native C ABI remains version 2.
+
+## Memory-backed BAR reads
+
+Use `BARReadMemory` after declaring its BAR to reserve a zero-initialized,
+4 KiB aligned read aperture. Declare aligned registers with
+`memory.Register32(offset, initial)` during setup, then call `register.Store(value)`
+when device state changes. Values are little-endian BAR values. Guest writes
+still reach the original BAR callback with the original BAR offset; they do not
+modify the aperture unless the device explicitly stores a new value.
+
+The native frontend uses QEMU ROM-device memory so KVM can service reads without
+entering the device. Older frontends and hosts with incompatible page sizes use
+the same register contents through read callbacks. Deferred SR-IOV VF models
+also retain callback reads; their model handles do not exist during PCI
+realization. No stack configuration or
+PCI layout change is required. Unmapped parts of the BAR retain ordinary read
+callbacks. Keep read-to-clear registers, clocks and other read-side effects
+outside these apertures.
+
+Each aligned 32-bit store is atomic for guest 32-bit reads; multiple registers
+are not an atomic snapshot. The device owns reset values and must update every
+mirrored register when its underlying state changes. Closing the attachment
+revokes stores before the frontend frees its RAM. The frontend owns the backing
+allocation; C never retains a Go pointer.
 
 ## Runtime capabilities and workers
 

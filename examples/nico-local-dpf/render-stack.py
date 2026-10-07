@@ -14,11 +14,12 @@ EXAMPLE = Path(__file__).resolve().parent
 PREFIX = "nico-local-dpf"
 
 
-def render(count):
+def render(count, native_arm=None):
     if not 2 <= count <= 7:
         raise ValueError("NICO_LOCAL_HOST_COUNT must be an integer from 2 through 7")
     stack = yaml.safe_load((EXAMPLE / "vm.yaml").read_text())
-    native_arm = platform.machine() in ("aarch64", "arm64")
+    if native_arm is None:
+        native_arm = platform.machine() in ("aarch64", "arm64")
     templates = {role: stack["vms"][f"{PREFIX}-{role}-1"]
                  for role in ("host", "dpu", "host-bmc", "dpu-bmc")}
     device_template = stack["devices"]["mlx5nic-1"]
@@ -41,8 +42,10 @@ def render(count):
         for suffix in ("", "b"):
             network = f"{PREFIX}-uplink-{number}{suffix}"
             stack["networks"][network] = {"mtu": 9216}
+            stack["networks"][f"{PREFIX}-boot-isolated-{number}{suffix}"] = {"mtu": 9216}
         stack["networks"][f"{PREFIX}-host-link-{number}"] = {"mtu": 9000}
         stack["devices"][f"mlx5nic-{number}"] = copy.deepcopy(device_template)
+        stack["devices"][f"mlx5nic-{number}"]["parameters"]["mac"] = f"02:00:00:{number:02x}:00:02"
         stack["devices"][f"board-power-{number}"] = copy.deepcopy(power_template)
         for role, template in templates.items():
             vm = copy.deepcopy(template)
@@ -55,7 +58,8 @@ def render(count):
             for nic in vm["nics"]:
                 nic["network"] = (nic["network"]
                                   .replace("-link-1", f"-link-{number}")
-                                  .replace("-uplink-1", f"-uplink-{number}"))
+                                  .replace("-uplink-1", f"-uplink-{number}")
+                                  .replace("-boot-isolated-1", f"-boot-isolated-{number}"))
                 mac = nic["mac"].split(":")
                 if mac[0] == "02":
                     mac[3] = f"{number:02x}"
@@ -68,6 +72,8 @@ def render(count):
                 vm["cpu_model"] = "host"
                 vm["firmware"] = "host/output/host-firmware.fd"
             for device in vm.get("devices", {}).values():
+                if "network" in device:
+                    device["network"] = device["network"].replace("-uplink-1", f"-uplink-{number}")
                 source = device["source"]
                 device["source"] = f"{source.rsplit('-', 1)[0]}-{number}"
             if role == "dpu":

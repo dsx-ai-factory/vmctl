@@ -392,3 +392,79 @@ Machine creation resolves image metadata and stack or command overrides
 through the canonical desired-state model described in
 [machine-specification.md](machine-specification.md). Runtime and observation
 fields remain outside that specification.
+
+## Device resource retirement and reclamation
+
+Accepted design for guest-visible device resources (2026-10-04). The mlx5 model
+implements this lifecycle for userspace HWS objects, RTC flow tables, hairpin
+queues, and UARs. Other resource families retain their existing dependency
+checks; this is not a claim that every resource uses reference counting.
+
+Use explicit retirement and incoming reference counts, followed by deterministic
+reclamation. Do not depend on Go garbage collection or finalizers to release
+guest-visible resource IDs, quotas, or hardware-model state.
+
+Resources have three states: **live**, **retired**, and **reclaimed**. A live
+resource may have zero incoming references and must remain allocated until its
+owner explicitly destroys it. A forwarding reference is not ownership of its
+target; traversing it does not authorize destruction of that target.
+
+1. Validate the destroy request, including ownership and object identity, before
+   changing state. Retire only the explicitly requested resource (or resources
+   explicitly covered by an owner teardown), not everything reachable from it.
+2. Mark the resource retired before walking its outgoing references. Retired
+   resources reject new references, programming, and packet execution. Detach
+   each outgoing edge exactly once and decrement the target's incoming count.
+   Retirement must proceed even when the retiring object's incoming count is
+   nonzero; waiting for zero before detaching edges preserves cycles.
+3. Enqueue each retired resource whose incoming count reaches zero. Drain that
+   worklist to reclaim storage, return quota, and release its reserved ID.
+   A target reaching zero while still live is not reclaimed. A previously
+   retired object must never detach its edges or decrement counts a second time.
+
+This separates logical destruction from physical reclamation. Keep retired
+objects in a reservation/tombstone registry until reclamation, outside ordinary
+live-object lookup. Their IDs and capacity remain reserved while references
+exist, preventing stale references from resolving to a new allocation with the
+same ID. Existing references to a retired object cannot execute it. In-flight
+work must either be cancelled safely or hold an explicit reference until it
+finishes; reclamation must account for those references too.
+
+Reference creation, replacement, retirement, and worklist processing must be
+serialized with the model's command and packet execution. Acquire references
+only to live targets; validate replacements before publishing edge/count changes.
+Handle repeated destroy requests without double release. Map logical retirement
+and repeated requests to the relevant command's documented response semantics;
+do not claim firmware compatibility solely from this internal design.
+
+The motivating mlx5 crash retained a same-owner cycle:
+`flow table 242 -> RTC 1 -> STC pool 2048 -> flow table 242`. The STC pool also
+referenced the 32,768-counter allocation. Returning `BUSY` at every incoming
+reference prevented kernel cleanup from making progress. Under this design,
+each explicit retirement detaches its outgoing edges, allowing the retired cycle
+to drain as its members receive destroy requests. Reference counting without
+retirement does not collect cycles. Increasing resource limits only delays
+exhaustion and is not the cleanup fix.
+
+Required validation includes the captured cycle and driver cleanup/retry order,
+multiple destruction orders, shared targets, isolation between owners, live
+objects with zero incoming references, repeated requests, rejected references to
+retired objects, in-flight work, and ID/quota reuse only after reclamation. Live
+acceptance must load vendor DOCA rules, crash OVS, and demonstrate successful
+replacement-process allocation without a device reset or increased resource
+limits. Log retirement, released edges/counts, reclamation, and remaining blockers.
+
+Validation on 2026-10-04: the mlx5 module suite passes, and focused lifetime
+regressions pass ten runs with the race detector. Three consecutive Spark DPU
+trials loaded vendor DOCA offloads, sent SIGABRT to OVS, and observed replacement
+processes restore DOCA offloads on the same DPU boot. Both PFs released their old
+user contexts and full counter pools, without increasing limits. A final trace
+snapshot contains 6,729 retirements and matching reclamations, with no pending
+retired objects or exhausted counter allocations.
+
+Qualification caveat: an earlier trial encountered repeated vendor OVS faults
+in its interface-statistics database update path. Restarting the local OVS
+database service restored operation; its underlying cause is not established.
+The three passing trials occurred afterward, with no database restart between
+trials. Preserve this distinction when reporting the result: resource cleanup
+passed, but the earlier OVS database failure is not explained by this fix.

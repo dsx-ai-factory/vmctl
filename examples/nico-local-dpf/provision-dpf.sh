@@ -306,11 +306,6 @@ wait_for_hbn_hardware() {
     echo "timed out waiting for the dual-uplink HBN chart render" >&2
     return 1
   }
-  if ! jq -e -f "$example_dir/dpu/hbn-hardware-ready.jq" <<<"$daemonset_json" >/dev/null; then
-    echo "HBN was rendered without the example hardware chart" >&2
-    echo "  hint: publish src/hbn-chart, select it in NICo site configuration, then restart NICo; do not patch the DaemonSet" >&2
-    return 1
-  fi
   daemonset=$(jq -er '.metadata.name' <<<"$daemonset_json")
   dpu_kube rollout status "daemonset/$daemonset" -n "$namespace" \
     --timeout="${wait_seconds}s" >/dev/null

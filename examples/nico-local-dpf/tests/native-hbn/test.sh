@@ -34,8 +34,10 @@ if jq -n '{machines:[]}' | jq -e --argjson count 2 --argjson allow_empty false -
 fi
 native_stack=$(jq -n '{machines:([
   range(1;3) | tostring as $n | {name:("nico-local-dpf-dpu-" + $n),nics:[
-    {slot:1,network_name:("nico-local-dpf-uplink-" + $n)},
-    {slot:2,network_name:("nico-local-dpf-uplink-" + $n + "b")}]}
+    {slot:1,native_device:"nic-client",network_name:("nico-local-dpf-uplink-" + $n)},
+    {slot:2,native_device:"nic-fabric-b",network_name:("nico-local-dpf-uplink-" + $n + "b")}],
+    devices:[{name:"nic-client",port:"dpu",descriptor:{ports:{dpu:{network:true}}}},
+      {name:"nic-fabric-b",port:"dpu-b",descriptor:{ports:{"dpu-b":{network:true}}}}]}
 ] + [{name:"nico-local-dpf-tor",nics:([range(1;3) | tostring as $n | "", "b" |
   {network_name:("nico-local-dpf-uplink-" + $n + .)}] + [{network_name:"nico-local-dpf-fabric"}])}])}')
 jq -e --argjson count 2 --argjson allow_empty false -f "$example_dir/dpu/native-stack.jq" <<< "$native_stack" >/dev/null
@@ -156,37 +158,6 @@ for bad in missing shim password; do
   fi
 done
 
-cp "$example_dir/tests/dpf-lifecycle/hbn-supervisor.conf" "$fixture/supervisor.conf"
-sh "$example_dir/src/hbn-chart/files/configure-supervisor.sh" "$fixture/supervisor.conf"
-python3 - "$fixture/supervisor.conf" <<'PY'
-import configparser
-import sys
-config = configparser.ConfigParser(interpolation=None)
-with open(sys.argv[1]) as stream:
-    config.read_file(stream)
-assert config['program: nvued']['command'] == '/usr/bin/python3 /usr/sbin/nvued --daemon'
-import shlex
-import subprocess
-import tempfile
-from pathlib import Path
-command = shlex.split(config['program: rsyslog']['command'])
-assert command[:2] == ['/bin/sh', '-ec']
-with tempfile.TemporaryDirectory() as directory:
-    hook = Path(directory) / 'nvued'
-    hook.write_text('killall -q -HUP rsyslogd\n')
-    script = command[2].replace('/etc/logrotate.d/nvued', str(hook))
-    script = script.replace('exec /usr/sbin/rsyslogd -n', ':')
-    subprocess.run(['/bin/sh', '-ec', script], check=True)
-    assert hook.read_text() == 'kill -HUP "$(cat /run/rsyslogd.pid)"\n'
-assert config['program: unrelated']['command'] == 'unrelated --daemon'
-assert not config['program: nl2doca'].getboolean('autostart')
-assert not config['program: nl2doca'].getboolean('autorestart')
-assert config['program: nl2doca']['stderr_logfile'] == '/var/log/hbn/supervisor/%(program_name)s_stderr.log'
-assert config['program: nl2doca-reload']['command'] == '/usr/bin/supervisorctl stop nl2doca'
-assert not config['program: nl2doca-reload'].getboolean('autostart')
-assert config['program: decrypt-user-add']['command'] == '/usr/bin/current-user-setup'
-assert not config['program: decrypt-user-add'].getboolean('autostart')
-PY
 mkdir "$fixture/apparmor"
 printf '%s\n' 'include if exists <local/bgpd>' > "$fixture/apparmor/bgpd"
 printf '%s\n' '#include <local/usr.sbin.rsyslogd>' > "$fixture/apparmor/usr.sbin.rsyslogd"
@@ -208,7 +179,6 @@ if grep -Eq 'NVUE_PASSWORD|nico-vxlan|DPU_FABRIC_PEER_IPS|enable --now nico-hard
   echo 'DPF first boot still activates synthetic tenant routing' >&2
   exit 1
 fi
-grep -Fq 'disable --now nico-hardware-shim.service' <<< "$dpf_first_boot"
 for number in 1 2; do
   grep -Fqx " neighbor dpu$number interface peer-group DPUS" "$example_dir/fabric/frr.conf"
 done
@@ -225,4 +195,4 @@ if grep -Eq 'apt-get.*install.*frr' "$example_dir/fabric/Image.pkr.hcl"; then
   echo 'example fabric reinstalls FRR instead of inheriting its library parent' >&2; exit 1
 fi
 grep -Fqx 'vtysh -C -f /etc/frr/frr.conf' "$example_dir/fabric/first-boot.sh"
-echo 'Native HBN credentials, software-mode prerequisites, and fabric wiring passed.'
+echo 'Native HBN credentials, native image prerequisites, and fabric wiring passed.'

@@ -44,7 +44,7 @@ func TestDEVXUserMemoryLifecycle(t *testing.T) {
 	if got := firmware(t, m, 0xa0a, free, 16); got[0] != 5 {
 		t.Fatal("double free accepted")
 	}
-	for range 63 {
+	for range userMemoryLimit {
 		if got := firmware(t, m, 0xa08, in, 16); got[0] != 0 {
 			t.Fatalf("capacity: %x", got)
 		}

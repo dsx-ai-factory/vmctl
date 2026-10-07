@@ -12,7 +12,7 @@ func (m *Model) armCQ(uar uint32, doorbell [8]byte) error {
 		return nil
 	}
 	ci := binary.BigEndian.Uint32(doorbell[:]) & 0xffffff
-	if (cq.producer-ci)&0xffffff > uint32(1)<<cq.ring.logSize {
+	if cq.pending(ci) > uint32(1)<<cq.ring.logSize {
 		return nil
 	}
 	cq.armConsumer = ci
@@ -22,7 +22,7 @@ func (m *Model) armCQ(uar uint32, doorbell [8]byte) error {
 }
 
 func (m *Model) notifyCQ(id uint32, cq *completionQueue) error {
-	if !cq.armed || cq.producer&0xffffff == cq.armConsumer {
+	if !cq.armed || cq.pending(cq.armConsumer) == 0 {
 		return nil
 	}
 	eq := m.eqs[byte(get32(cq.context[:], "cqc", "c_eqn_or_apu_element")&0xff)]
@@ -44,11 +44,11 @@ func (m *Model) cqAvailable(id uint32) (bool, error) {
 		return false, nil
 	}
 	var db [4]byte
-	if err := m.memory.Read(get(cq.context[:], "cqc", "dbr_addr"), db[:]); err != nil {
+	if err := m.memory.Read(cq.doorbell, db[:]); err != nil {
 		return false, dmaFailure("read completion consumer", err)
 	}
 	ci := binary.BigEndian.Uint32(db[:]) & 0xffffff
-	return (cq.producer-ci)&0xffffff < uint32(1)<<cq.ring.logSize, nil
+	return cq.pending(ci) < uint32(1)<<cq.ring.logSize, nil
 }
 
 func (m *Model) completePacket(id uint32, event [64]byte) error {
@@ -63,4 +63,13 @@ func (m *Model) completePacket(id uint32, event [64]byte) error {
 	}
 	cq.producer++
 	return m.notifyCQ(id, cq)
+}
+
+// pending compares the low 16 counter bits shared by DPDK's uint16 CQ
+// consumer and Linux's 24-bit consumer. Both ring constructors limit CQs to
+// 2^15 entries, so a 16-bit distance preserves the full/empty distinction
+// across either consumer rollover. The producer remains full width for CQE
+// ownership and firmware queries.
+func (cq *completionQueue) pending(consumer uint32) uint32 {
+	return (cq.producer - consumer) & 0xffff
 }

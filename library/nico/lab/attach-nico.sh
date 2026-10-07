@@ -8,14 +8,14 @@ mode=activate
 case "$#" in
   0) ;;
   1)
-    [ "$1" = --prepare-control-plane ] || {
-      echo "usage: $0 [--prepare-control-plane]" >&2
-      exit 2
-    }
-    mode=prepare
+    case "$1" in
+      --prepare-control-plane) mode=prepare ;;
+      --image-build) mode=image ;;
+      *) echo "usage: $0 [--prepare-control-plane|--image-build]" >&2; exit 2 ;;
+    esac
     ;;
   *)
-    echo "usage: $0 [--prepare-control-plane]" >&2
+    echo "usage: $0 [--prepare-control-plane|--image-build]" >&2
     exit 2
     ;;
 esac
@@ -30,6 +30,7 @@ KUBECTL_BIN=${KUBECTL_BIN:-/snap/microk8s/current/kubectl}
 KUBECONFIG=${KUBECONFIG:-/var/snap/microk8s/current/credentials/client.config}
 PXE_ARTIFACT_IMAGE=${NICO_LOCAL_PXE_ARTIFACT_IMAGE:-localhost:32000/nico/nvmetal-carbide:nico-local-pxe-artifacts}
 RENDER_TEMPLATE=${NICO_LOCAL_RENDER_TEMPLATE:-/usr/local/libexec/nico-local-render-template}
+IMAGE_ATTACHMENTS=${NICO_LOCAL_IMAGE_ATTACHMENTS_FILE:-/usr/share/nico-local/image-attachments-ready}
 PREPARED_MARKER=${NICO_LOCAL_PREPARED_MARKER:-/var/lib/vm/nico-local-control-plane-prepared}
 
 : "${NICO_LOCAL_PXE_ADMIN_ORIGIN:?NICO_LOCAL_PXE_ADMIN_ORIGIN is required}"
@@ -110,22 +111,18 @@ kube get crd network-attachment-definitions.k8s.cni.cncf.io >/dev/null 2>&1 || {
   echo "Multus is not enabled; run 'sudo microk8s enable multus' and retry" >&2
   exit 1
 }
-ip link show nico-vm-admin >/dev/null 2>&1 || {
-  echo "control-plane bridge nico-vm-admin is missing; inspect the image first-boot service" >&2
-  exit 1
-}
 split_oob=false
-if [ -n "${NICO_OOB_MAC:-}" ]; then
-  split_oob=true
-  ip link show nico-vm-oob >/dev/null 2>&1 || {
-    echo "control-plane bridge nico-vm-oob is missing; inspect the image first-boot service" >&2
-    exit 1
-  }
+if [ -n "${NICO_OOB_MAC:-}" ]; then split_oob=true; fi
+# Definitions can be captured with all applications stopped. The actual VM
+# bridges only exist at boot and must be checked before starting those pods.
+if [ "$mode" != image ]; then
+  for bridge in nico-vm-admin nico-vm-fabric; do
+    ip link show "$bridge" >/dev/null || exit 1
+  done
+  if [ "$split_oob" = true ]; then
+    ip link show nico-vm-oob >/dev/null || exit 1
+  fi
 fi
-ip link show nico-vm-fabric >/dev/null 2>&1 || {
-  echo "control-plane bridge nico-vm-fabric is missing; inspect the image first-boot service" >&2
-  exit 1
-}
 site_config=$(kube get configmap nico-api-site-config-files -n nico-system \
   -o jsonpath='{.data.nico-api-site-config\.toml}')
 printf '%s\n' "$site_config" | grep -F "prefix = \"$NICO_SITE_BMC_PREFIX\"" >/dev/null || {
@@ -187,6 +184,7 @@ if [ "$mode" = activate ]; then
   exit 0
 fi
 
+if [ "$mode" = image ] || [ ! -f "$IMAGE_ATTACHMENTS" ]; then
 # The lab image captures these stateless deployments at zero replicas. Force
 # away any residue before changing ConfigMaps or pod templates so Kubernetes
 # cannot perform a rolling replacement while the cluster is still starting.
@@ -228,11 +226,15 @@ kube apply --server-side --field-manager=nico-local --force-conflicts \
 for service in nico-pxe-external nico-pxe-external-80; do
   kube annotate service "$service" -n nico-system \
     metallb.universe.tf/loadBalancerIPs="$NICO_SITE_PXE_VIP" --overwrite >/dev/null
-  # The one-node local bridge cannot carry MetalLB VIP traffic through
-  # kube-proxy. Keep the chart services available inside the cluster while the
-  # PXE pod owns the public lab address directly through Multus.
-  kube patch service "$service" -n nico-system --type merge \
-    -p '{"spec":{"type":"ClusterIP"}}' >/dev/null
+  if [ "$provisioning_mode" = dpf ]; then
+    # DPF hosts reach the VIP through the ToR's routed service gateway.
+    kube patch service "$service" -n nico-system --type merge \
+      -p '{"spec":{"type":"LoadBalancer","externalTrafficPolicy":"Local"}}' >/dev/null
+  else
+    # Retain the separate PXE example's direct bridge attachment.
+    kube patch service "$service" -n nico-system --type merge \
+      -p '{"spec":{"type":"ClusterIP"}}' >/dev/null
+  fi
 done
 
 pxe_image=$(kube get deployment nico-pxe -n nico-system \
@@ -358,8 +360,24 @@ kube get configmap nico-dhcp-config -n nico-system -o json |
   kube apply -f - >/dev/null
 update_attachment nico-dhcp "$dhcp_networks"
 update_attachment nico-bmc-proxy "$proxy_networks"
+if [ "$provisioning_mode" = dpf ]; then
+  [ "$split_oob" = true ] || {
+    echo 'routed DPF PXE requires a separate OOB attachment' >&2
+    exit 1
+  }
+  pxe_networks=$(printf '%s' "$pxe_networks" | jq -c '[.[] | select(.name != "vm-admin")]')
+  api_networks=$(printf '%s' "$api_networks" | jq -c '[.[] | select(.name != "vm-admin")]')
+fi
 update_attachment nico-pxe "$pxe_networks"
 update_attachment nico-api "$api_networks"
+
+if [ "$mode" = image ]; then
+  install -d -m 0755 "$(dirname -- "$IMAGE_ATTACHMENTS")"
+  : >"$IMAGE_ATTACHMENTS"
+  echo "NICo pod attachments and provisioning configuration captured; applications remain stopped"
+  exit 0
+fi
+fi
 
 # Start API and REST only after their runtime network attachments are final.
 kube scale deployment/nico-api -n nico-system --replicas=1 >/dev/null

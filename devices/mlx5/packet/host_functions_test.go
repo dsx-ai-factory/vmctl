@@ -51,7 +51,7 @@ func TestHostAndUplinkFunctionZeroRemainIsolated(t *testing.T) {
 
 func TestHostStateChannelDoesNotConsumePacketsOrConfiguration(t *testing.T) {
 	hostState := append([]byte("MLX5HST1"), make([]byte, 8)...)
-	config := append([]byte("MLX5CFG3"), make([]byte, 88)...)
+	config := append([]byte("MLX5CFG4"), make([]byte, 96)...)
 	raw := &peers{rx: []device.Message{{From: "h", Data: hostState}, {From: "s", Data: config}, {From: "h", Data: encode(1, make([]byte, 60))}}}
 	router := NewRouter(raw)
 	if _, ok := router.Control().TryReceive(); ok {

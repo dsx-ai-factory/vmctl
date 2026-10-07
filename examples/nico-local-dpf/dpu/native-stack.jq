@@ -1,13 +1,23 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
+# Runtime native NIC slots are assigned by vmctl; match their device binding.
+def uplink($network; $port):
+  . as $machine |
+  [.nics[]? | select(.network_name == $network)] as $matches |
+  ($matches | length) == 1 and
+  ($matches[0] as $nic |
+    ($nic.native_device // "") != "" and any($machine.devices[]?;
+      .name == $nic.native_device and .port == $port and
+      .descriptor.ports[$port].network == true)
+    );
 .machines as $machines |
 [$machines[] | select(.name | test("^nico-local-dpf-(dpu-[0-9]+|tor)$"))] as $nodes |
 if ($nodes | length) == 0 then $allow_empty else
   ($nodes | length) == ($count + 1) and
   all(range(1;$count + 1); . as $n |
     any($nodes[]; .name == ("nico-local-dpf-dpu-" + ($n|tostring)) and
-      any(.nics[]; .slot == 1 and .network_name == ("nico-local-dpf-uplink-" + ($n|tostring))) and
-      any(.nics[]; .slot == 2 and .network_name == ("nico-local-dpf-uplink-" + ($n|tostring) + "b")))) and
+      uplink("nico-local-dpf-uplink-" + ($n|tostring); "dpu") and
+      uplink("nico-local-dpf-uplink-" + ($n|tostring) + "b"; "dpu-b"))) and
   any($nodes[]; .name == "nico-local-dpf-tor" and
     ([.nics[].network_name] | sort) ==
       ([range(1;$count + 1) | tostring as $n | "", "b" |

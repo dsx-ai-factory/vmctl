@@ -41,9 +41,19 @@ typedef struct VMCTLBar {
     uint32_t index;
 } VMCTLBar;
 
+typedef struct VMCTLReadMemory {
+    MemoryRegion region;
+    VMCTLBar *bar;
+    uint64_t offset;
+    struct VMCTLReadMemory *next;
+} VMCTLReadMemory;
+
 struct VMCTLPCI {
     PCIDevice parent_obj;
     VMCTLBar bars[6];
+    VMCTLReadMemory *read_memory;
+    uint32_t (*bar_memory)(uint64_t, uint32_t, uint32_t *, uint64_t *, uint64_t *);
+    void (*bind_bar_memory)(uint64_t, uint32_t, void *);
     QEMUTimer *timer;
     QEMUBH *event_bh;
     QEMUBH *irq_bh;
@@ -638,6 +648,79 @@ static void vmctl_dispatch_events(void *opaque)
     guard->engaged_in_io = previous;
 }
 
+/* ROM-device regions map reads into KVM RAM while writes retain MMIO
+ * callbacks. In particular, guest stores must never dirty the read snapshot. */
+static uint64_t vmctl_memory_read(void *opaque, hwaddr offset, unsigned size)
+{
+    VMCTLReadMemory *memory = opaque;
+    return vmctl_read(memory->bar, memory->offset + offset, size);
+}
+
+static void vmctl_memory_write(void *opaque, hwaddr offset, uint64_t value,
+                               unsigned size)
+{
+    VMCTLReadMemory *memory = opaque;
+    vmctl_write(memory->bar, memory->offset + offset, value, size);
+}
+
+static const MemoryRegionOps vmctl_memory_ops = {
+    .read = vmctl_memory_read,
+    .write = vmctl_memory_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = { .min_access_size = 1, .max_access_size = 8 },
+    .impl = { .min_access_size = 1, .max_access_size = 8 },
+};
+
+static bool vmctl_map_read_memory(VMCTLPCI *s, Error **errp)
+{
+    if (!s->handle || !s->bar_memory || !s->bind_bar_memory) {
+        /* Deferred VF models do not exist at realization. They retain the
+         * SDK callback fallback when enabled, as do older libraries. */
+        return true;
+    }
+    for (uint32_t index = 0; ; index++) {
+        uint32_t bar;
+        uint64_t offset, size;
+        if (!s->bar_memory(s->handle, index, &bar, &offset, &size)) {
+            return true;
+        }
+        if (bar >= ARRAY_SIZE(s->bars) || !size ||
+            offset > s->bar_sizes[bar] || size > s->bar_sizes[bar] - offset ||
+            offset % 4096 || size % 4096) {
+            error_setg(errp, "invalid vmctl BAR read-memory range at index %u", index);
+            return false;
+        }
+        for (VMCTLReadMemory *other = s->read_memory; other; other = other->next) {
+            if (other->bar == &s->bars[bar] &&
+                offset < other->offset + memory_region_size(&other->region) &&
+                other->offset < offset + size) {
+                error_setg(errp, "overlapping vmctl BAR read-memory ranges");
+                return false;
+            }
+        }
+        if (offset % getpagesize() || size % getpagesize()) {
+            continue; /* Correct callback fallback on hosts with larger pages. */
+        }
+        VMCTLReadMemory *memory = g_new0(VMCTLReadMemory, 1);
+        g_autofree char *name = g_strdup_printf("vmctl-bar%u-read%u", bar, index);
+        memory->bar = &s->bars[bar];
+        memory->offset = offset;
+        if (!memory_region_init_rom_device(&memory->region, OBJECT(s),
+                &vmctl_memory_ops, memory, name, size, errp)) {
+            g_free(memory);
+            return false;
+        }
+        if (s->lockless) {
+            memory_region_enable_lockless_io(&memory->region);
+        }
+        s->bind_bar_memory(s->handle, index, memory_region_get_ram_ptr(&memory->region));
+        memory_region_add_subregion_overlap(&memory->bar->region, offset,
+                                             &memory->region, 1);
+        memory->next = s->read_memory;
+        s->read_memory = memory;
+    }
+}
+
 static void vmctl_close_model(VMCTLPCI *s)
 {
     if (s->coalesced_eq) {
@@ -647,6 +730,13 @@ static void vmctl_close_model(VMCTLPCI *s)
     if (s->handle) {
         s->close(s->handle);
         s->handle = 0;
+    }
+    while (s->read_memory) {
+        VMCTLReadMemory *memory = s->read_memory;
+        s->read_memory = memory->next;
+        memory_region_del_subregion(&memory->bar->region, &memory->region);
+        object_unparent(OBJECT(&memory->region));
+        g_free(memory);
     }
     if (s->irq_bh) {
         qemu_bh_delete(s->irq_bh);
@@ -796,6 +886,8 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
     if (s->dma) {
         LOAD("VMDeviceOpenDMA", open_dma);
     }
+    g_module_symbol(module, "VMDeviceBARMemory", (gpointer *)&s->bar_memory);
+    g_module_symbol(module, "VMDeviceBindBARMemory", (gpointer *)&s->bind_bar_memory);
     LOAD("VMDeviceRead", read);
     LOAD("VMDeviceWrite", write);
     if (g_strcmp0(getenv("VM_NATIVE_FUSED_MSIX"), "1") == 0) {
@@ -918,6 +1010,11 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
         }
         pci_register_bar(pdev, i, PCI_BASE_ADDRESS_SPACE_MEMORY, &bar->region);
         vmctl_coalesce_sf_eq(s, i);
+    }
+    if (!vmctl_map_read_memory(s, errp)) {
+        vmctl_close_model(s);
+        pcie_cap_exit(pdev);
+        return;
     }
     if (s->msix_vectors) {
         int result;

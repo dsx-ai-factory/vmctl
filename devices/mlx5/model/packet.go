@@ -5,6 +5,7 @@ package model
 
 import (
 	"encoding/binary"
+	"github.com/nvidia-dev/vmctl/pkg/device"
 
 	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/limits"
 	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/statistics"
@@ -15,6 +16,31 @@ import (
 type PacketLink interface {
 	TryTransmit([]byte) bool
 	TryReceive() ([]byte, bool)
+}
+
+// transmitResult retains compatibility with legacy PacketLink implementations.
+// Native transport, uplink and SF links expose the precise admission result.
+func transmitResult(link PacketLink, frame []byte) device.SendResult {
+	if detailed, ok := link.(interface {
+		TransmitResult([]byte) device.SendResult
+	}); ok {
+		return detailed.TransmitResult(frame)
+	}
+	if link.TryTransmit(frame) {
+		return device.SendQueued
+	}
+	return device.SendFull
+}
+
+func countTransmitDrop(stats *statistics.Counters, result device.SendResult) {
+	switch result {
+	case device.SendFull:
+		stats.Add(statistics.QueueFullDrops, 1)
+	case device.SendDisconnected:
+		stats.Add(statistics.TXDisconnectedDrops, 1)
+	case device.SendInvalid:
+		stats.Add(statistics.TXInvalidDrops, 1)
+	}
 }
 
 // Fields touched on every packet resolve once here instead of on every
@@ -44,11 +70,23 @@ func (m *Model) discardLinkPackets() {
 	}
 }
 
+func (sq *nicObject) sendRunnable() bool {
+	state := getField(sq.context, sqcState)
+	return !sq.hairpin && (state == 1 || sq.registrationOnly && state == 3)
+}
+
 func (m *Model) transmit(id uint32, sq *nicObject) (bool, error) {
+	if sq.hairpin {
+		return false, nil
+	} // Device-memory queues never read host WQEs.
 	sq.wait = waitNone
 	wq := sq.context[48:]
 	var producer [4]byte
-	if err := m.memory.Read(getField(wq, wqDbrAddr)+4, producer[:]); err != nil {
+	doorbell := getField(wq, wqDbrAddr)
+	if sq.nonWire || sq.registrationOnly || sq.umem != 0 {
+		doorbell = sq.doorbell
+	}
+	if err := m.memory.Read(doorbell+4, producer[:]); err != nil {
 		return false, dmaFailure("read send producer", err)
 	}
 	pc := binary.BigEndian.Uint32(producer[:]) & 0xffff
@@ -79,21 +117,56 @@ func (m *Model) transmit(id uint32, sq *nicObject) (bool, error) {
 	// Switchdev representor SQs share the PF's command/DMA context, but
 	// connect to independent virtual ports. Check carrier at the FDB
 	// destination instead of stopping all of them with the PF uplink.
-	if opcode != 0 && opcode != 0x2d && m.fdbRoot == 0 && !m.linkUp() {
+	if !sq.nonWire && !sq.registrationOnly && opcode != 0 && opcode != 0x2d && m.fdbRoot == 0 && m.txRoot == 0 && !m.linkUp() {
 		sq.wait = waitLink
 		m.stats.Add(statistics.TXLinkWaits, 1)
 		return false, nil
 	}
 	ds := int(ctrl[7] & 63)
 	blocks := uint32((ds + 3) / 4)
-	valid := ds > 0 && blocks <= pending && binary.BigEndian.Uint32(ctrl[4:8])>>8 == id && uint32(binary.BigEndian.Uint16(ctrl[1:3])) == sq.consumer&0xffff
+	if sq.registrationOnly && getField(sq.context, sqcState) == 3 {
+		return m.failSend(id, sq, ctrl[:], min(max(blocks, 1), pending), 5)
+	}
+	valid := (!sq.registrationOnly || opcode == 0x25) && ds > 0 && blocks <= pending && binary.BigEndian.Uint32(ctrl[4:8])>>8 == id && uint32(binary.BigEndian.Uint16(ctrl[1:3])) == sq.consumer&0xffff
+	var commit func()
+	if sq.nonWire {
+		allowedFlags := byte(0x0c)
+		if opcode == 0x2c && ctrl[0] == 0 {
+			// OFED hws/send.c uses INITIATOR_SMALL (0x20) after dependent
+			// ARG writes. This SQ commits each WQE before advancing its
+			// consumer, so the next GTA entry already observes those writes.
+			allowedFlags |= 0x20
+		}
+		valid = valid && (opcode == 0 && ds == 1 && allZero(ctrl[12:]) || (opcode == 0x2c || opcode == 0x2d) && ds == 8) && ctrl[7]&0xc0 == 0 && (ctrl[0] == 0 || opcode == 0x2c && ctrl[0] == 1 || opcode == 0x2d && (ctrl[0] == flowCounterASOOpmod || ctrl[0] == 2)) && allZero(ctrl[8:11]) && ctrl[11]&^allowedFlags == 0
+	}
+
 	if sq.pending == nil && valid && opcode != 0 {
 		wqe := make([]byte, ds*16)
 		if err := m.ringTransfer(sq.ring, uint64(sq.consumer)*64, wqe, false); err != nil {
 			return false, err
 		}
 		var frames [][]byte
-		if opcode == 0x2d {
+		if sq.nonWire && opcode == 0x2c {
+			if ctrl[0] == 1 {
+				commit, valid = m.prepareARG(sq, wqe)
+			} else {
+				var validationErr error
+				commit, validationErr = m.prepareGTA(sq, wqe)
+				valid = validationErr == nil
+				if validationErr != nil {
+					// The error CQE below is the terminal protocol response.
+					m.traceValidationError(validationErr)
+				}
+			}
+		} else if opcode == 0x25 {
+			valid, err = m.applyUMR(sq, wqe)
+		} else if sq.nonWire && opcode == 0x2d {
+			if ctrl[0] == 2 {
+				commit, valid = m.prepareMeterASO(sq, wqe)
+			} else {
+				commit, valid, err = m.prepareCounterASO(sq, wqe)
+			}
+		} else if opcode == 0x2d {
 			valid = m.writeMeterASO(sq, wqe)
 		} else {
 			frames, valid, err = m.sendFrames(sq, wqe)
@@ -102,30 +175,67 @@ func (m *Model) transmit(id uint32, sq *nicObject) (bool, error) {
 			return false, err
 		}
 		if valid {
+			if opcode == 0x0a || opcode == 0x0e {
+				// qp.h mlx5_wqe_eth_seg.flow_table_metadata is BE32
+				// at WQE24:28; all TSO segments inherit the same REG_A.
+				frames, sq.pendingTX = m.steerTransmitWithRegisterA(frames, binary.BigEndian.Uint32(wqe[24:28]))
+			}
 			sq.pending = frames
 			sq.sent = 0
 		}
 	}
-	if !valid || opcode != 0 && opcode != 0x0a && opcode != 0x0e && opcode != 0x2d {
+	if !valid || opcode != 0 && opcode != 0x0a && opcode != 0x0e && opcode != 0x2d && opcode != 0x25 && !(sq.nonWire && opcode == 0x2c) {
+		if sq.registrationOnly {
+			return m.failSend(id, sq, ctrl[:], min(max(blocks, 1), pending), 2)
+		}
 		var event [64]byte
 		event[63] = 0xd0
 		event[55] = 2
 		binary.BigEndian.PutUint32(event[56:60], uint32(opcode)<<24|id)
 		binary.BigEndian.PutUint16(event[60:62], uint16(sq.consumer&0xffff))
+		if sq.nonWire {
+			before := m.cqs[cqn].producer
+			err := m.completePacket(cqn, event)
+			if m.cqs[cqn].producer != before {
+				setField(sq.context, sqcState, 3)
+			}
+			return false, err
+		}
 		setField(sq.context, sqcState, 3)
 		return false, m.completePacket(cqn, event)
 	}
 	for sq.sent < len(sq.pending) {
+		// TX steering may retire DROP without carrier. Only surviving frames
+		// wait here, retaining their evaluated bytes and counter transaction.
+		if m.fdbRoot == 0 && !m.linkUp() {
+			sq.wait = waitLink
+			m.stats.Add(statistics.TXLinkWaits, 1)
+			return false, nil
+		}
 		queued := false
 		if m.fdbRoot != 0 {
-			queued = m.enqueueSwitch(m.managerVport(), id, sq.pending[sq.sent])
+			if sq.sent < len(sq.pendingTX) {
+				queued = m.enqueueSwitchPacket(switchPacket{source: m.managerVport(), sqn: id, frame: sq.pending[sq.sent], metadata: &sq.pendingTX[sq.sent].metadata, registerB: sq.pendingTX[sq.sent].registerB, flowTag: sq.pendingTX[sq.sent].flowTag})
+			} else {
+				queued = m.enqueueSwitch(m.managerVport(), id, sq.pending[sq.sent])
+			}
 		} else {
-			queued = m.link.TryTransmit(sq.pending[sq.sent])
+			result := transmitResult(m.link, sq.pending[sq.sent])
+			queued = result == device.SendQueued
+			if result == device.SendDisconnected {
+				m.stats.Add(statistics.TXDisconnectedWaits, 1)
+			}
+			if result == device.SendInvalid {
+				m.stats.Add(statistics.TXInvalidRejections, 1)
+			}
 		}
 		if !queued {
 			sq.wait = waitTransport
 			m.stats.Add(statistics.TXTransportWaits, 1)
 			return false, nil
+		}
+		if sq.sent < len(sq.pendingTX) {
+			sq.pendingTX[sq.sent].commit()
 		}
 		m.counters.tx.record(sq.pending[sq.sent])
 		m.stats.Add(statistics.TXPackets, 1)
@@ -133,17 +243,52 @@ func (m *Model) transmit(id uint32, sq *nicObject) (bool, error) {
 		sq.sent++
 	}
 	sq.pending = nil
+	sq.pendingTX = nil
 	sq.sent = 0
 	counter := sq.consumer
-	sq.consumer += blocks
-	if ctrl[11]&0xc != 0 {
+	if !sq.nonWire {
+		sq.consumer += blocks
+	}
+	if ctrl[11]&0x8 != 0 {
 		var event [64]byte
 		binary.BigEndian.PutUint32(event[56:60], uint32(opcode)<<24|id)
 		binary.BigEndian.PutUint16(event[60:62], uint16(counter&0xffff))
-		if err := m.completePacket(cqn, event); err != nil {
+		before := m.cqs[cqn].producer
+		err := m.completePacket(cqn, event)
+		// CQ ownership publication commits a non-wire WQE. Notification failure
+		// after publication must not replay it; earlier DMA failure remains retryable.
+		if sq.nonWire && m.cqs[cqn].producer != before {
+			if commit != nil {
+				commit()
+			}
+			sq.consumer += blocks
+		}
+		if err != nil {
 			return false, err
 		}
+	} else if sq.nonWire {
+		if commit != nil {
+			commit()
+		}
+		sq.consumer += blocks
 	}
+	return true, nil
+}
+
+func (m *Model) failSend(id uint32, sq *nicObject, ctrl []byte, blocks uint32, syndrome byte) (bool, error) {
+	var event [64]byte
+	event[63] = 0xd0
+	event[55] = syndrome
+	binary.BigEndian.PutUint32(event[56:60], uint32(ctrl[3])<<24|id)
+	binary.BigEndian.PutUint16(event[60:62], uint16(sq.consumer&0xffff))
+	if err := m.completePacket(get32Field(sq.context, sqcCqn), event); err != nil {
+		return false, err
+	}
+	sq.consumer += blocks
+	sq.pending = nil
+	sq.pendingTX = nil
+	sq.sent = 0
+	setField(sq.context, sqcState, 3)
 	return true, nil
 }
 
@@ -174,7 +319,7 @@ func (m *Model) sendFrames(sq *nicObject, wqe []byte) ([][]byte, bool, error) {
 		if length == 0 {
 			continue
 		}
-		if length > 65536-total || !m.keyAllows(binary.BigEndian.Uint32(ds[4:8]), pd, false) {
+		if length > 65536-total || !m.keyRange(binary.BigEndian.Uint32(ds[4:8]), pd, binary.BigEndian.Uint64(ds[8:]), uint64(binary.BigEndian.Uint32(ds[:4])), false) {
 			return nil, false, nil
 		}
 		total += length
@@ -189,8 +334,8 @@ func (m *Model) sendFrames(sq *nicObject, wqe []byte) ([][]byte, bool, error) {
 			continue
 		}
 		address := binary.BigEndian.Uint64(ds[8:])
-		if err := m.memory.Read(address, frame[start:start+length]); err != nil {
-			return nil, false, dmaFailure("read Ethernet send data", err)
+		if ok, err := m.keyTransfer(binary.BigEndian.Uint32(ds[4:8]), pd, address, frame[start:start+length], false); err != nil || !ok {
+			return nil, false, err
 		}
 		start += length
 	}
@@ -214,10 +359,18 @@ func (m *Model) sendFrames(sq *nicObject, wqe []byte) ([][]byte, bool, error) {
 // producer, protection fault, undersized buffer) is a guest-driver condition
 // that retrying cannot fix, so it counts as consumed.
 func (m *Model) receive(rq *nicObject, frame []byte, flowTag uint32) (bool, error) {
+	return m.receiveMetadata(rq, frame, flowTag, 0)
+}
+
+// CQE flow_table_metadata is full32-bit register B, independent of flow_tag.
+func (m *Model) receiveMetadata(rq *nicObject, frame []byte, flowTag, registerB uint32) (bool, error) {
+	if rq.hairpin {
+		return false, nil
+	} // Hairpin delivery requires full packet metadata, never DMA.
 	wireFrame := frame
 	wq := rq.context[48:]
 	var producer [4]byte
-	if err := m.memory.Read(getField(wq, wqDbrAddr), producer[:]); err != nil {
+	if err := m.memory.Read(rq.doorbell, producer[:]); err != nil {
 		return true, dmaFailure("read receive producer", err)
 	}
 	pending := (binary.BigEndian.Uint32(producer[:]) - (rq.consumer & 0xffff)) & 0xffff
@@ -254,7 +407,23 @@ func (m *Model) receive(rq *nicObject, frame []byte, flowTag uint32) (bool, erro
 		frame = append(append([]byte(nil), frame[:12]...), frame[16:]...)
 		remaining = frame
 	}
-	for offset := 0; offset+16 <= len(wqe) && len(remaining) > 0; offset += 16 {
+	// Preflight every posted fragment before any registered receive DMA.
+	// An invalid later fragment must not partially overwrite earlier buffers.
+	left := len(remaining)
+	for offset := 0; offset+16 <= len(wqe) && left > 0; offset += 16 {
+		ds := wqe[offset : offset+16]
+		n := min(int(binary.BigEndian.Uint32(ds[:4])&0x7fffffff), left)
+		if n == 0 {
+			continue
+		}
+		if !m.receiveKeyRange(rq.owner, binary.BigEndian.Uint32(ds[4:8]), pd, binary.BigEndian.Uint64(ds[8:]), uint64(n)) {
+			m.stats.Add(statistics.RXProtectionError, 1)
+			event[63], event[55] = 0xe0, 4
+			break
+		}
+		left -= n
+	}
+	for offset := 0; event[55] != 4 && offset+16 <= len(wqe) && len(remaining) > 0; offset += 16 {
 		ds := wqe[offset : offset+16]
 		// Bit 31 is MLX5_HW_START_PADDING, not part of the posted capacity.
 		length := int(binary.BigEndian.Uint32(ds[:4]) & 0x7fffffff)
@@ -264,15 +433,15 @@ func (m *Model) receive(rq *nicObject, frame []byte, flowTag uint32) (bool, erro
 		if n == 0 {
 			continue
 		}
-		if !m.keyAllows(key, pd, true) {
-			m.stats.Add(statistics.RXProtectionError, 1)
-			event[63] = 0xe0
-			event[55] = 4
+		ok, err := m.receiveKeyWrite(rq.owner, key, pd, address, remaining[:n])
+		if err != nil {
+			return true, err
+		}
+		if !ok {
+			event[63], event[55] = 0xe0, 4
 			break
 		}
-		if err := m.memory.Write(address, remaining[:n]); err != nil {
-			return true, dmaFailure("write Ethernet receive data", err)
-		}
+
 		remaining = remaining[n:]
 	}
 	if len(remaining) != 0 {
@@ -280,9 +449,12 @@ func (m *Model) receive(rq *nicObject, frame []byte, flowTag uint32) (bool, erro
 			m.stats.Add(statistics.RXBufferTooSmall, 1)
 		}
 		event[63] = 0xe0
-		event[55] = 1
+		if event[55] != 4 {
+			event[55] = 1
+		}
 	}
 	binary.BigEndian.PutUint32(event[44:48], uint32(len(frame)&0xffff))
+	binary.BigEndian.PutUint32(event[36:40], registerB)
 	binary.BigEndian.PutUint32(event[56:60], flowTag)
 	binary.BigEndian.PutUint16(event[60:62], uint16(rq.consumer&0xffff))
 	rq.consumer++

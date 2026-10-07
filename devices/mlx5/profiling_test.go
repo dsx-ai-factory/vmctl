@@ -25,6 +25,23 @@ import (
 func testNativeProfiling(t *testing.T, library, config string) {
 	t.Helper()
 	directory := t.TempDir()
+	data, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var launch map[string]any
+	if err := json.Unmarshal(data, &launch); err != nil {
+		t.Fatal(err)
+	}
+	launch["parameters"] = map[string]string{"profiling": "true"}
+	data, err = json.Marshal(launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config = filepath.Join(directory, "profile-launch.json")
+	if err := os.WriteFile(config, data, 0600); err != nil {
+		t.Fatal(err)
+	}
 	probe := filepath.Join(directory, "profiling-probe")
 	if err := subprocess.Run(t.Context(), subprocess.Spec{Operation: "compile mlx5 profiling probe", Executable: "cc",
 		Arguments: []string{"-Wall", "-Wextra", "-Werror", "-o", probe, "testdata/profiling.c", "-ldl"}, CaptureOutput: true}); err != nil {
@@ -38,7 +55,7 @@ func testNativeProfiling(t *testing.T, library, config string) {
 	go func() {
 		defer close(finished)
 		commandErr = subprocess.Run(ctx, subprocess.Spec{Operation: "exercise mlx5 shared library profiling", Executable: probe,
-			Arguments: []string{library, config}, Environment: []string{"VM_MLX5_PPROF=1"}, Stdin: input, Stdout: logs, Stderr: logs})
+			Arguments: []string{library, config}, Stdin: input, Stdout: logs, Stderr: logs})
 		commandErr = errors.Join(commandErr, logs.Close(), input.Close())
 	}()
 	t.Cleanup(func() {
@@ -144,7 +161,7 @@ func testNativeProfiling(t *testing.T, library, config string) {
 	}
 	get("/debug/pprof/heap")
 	send("w")
-	data := get("/debug/pprof/profile?seconds=2")
+	data = get("/debug/pprof/profile?seconds=2")
 	profile := filepath.Join(directory, "cpu.pprof")
 	if err := os.WriteFile(profile, data, 0600); err != nil {
 		t.Fatal(err)

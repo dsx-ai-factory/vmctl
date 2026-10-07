@@ -6,6 +6,7 @@ package model
 import (
 	"bytes"
 	"encoding/binary"
+	"github.com/nvidia-dev/vmctl/pkg/device"
 	"slices"
 	"time"
 
@@ -75,9 +76,13 @@ type switchFlowQueue struct {
 }
 
 type switchPacket struct {
-	source uint16
-	sqn    uint32
-	frame  []byte
+	flowTag     uint32
+	source      uint16
+	sqn         uint32
+	frame       []byte
+	metadata    *[32]byte
+	registerB   uint32
+	hairpinHops byte
 }
 
 type sfPacketLink struct {
@@ -88,7 +93,16 @@ type sfPacketLink struct {
 }
 
 func (l *sfPacketLink) TryTransmit(frame []byte) bool {
-	return l.parent.enqueueSwitch(l.function, 0, frame)
+	return l.TransmitResult(frame) == device.SendQueued
+}
+func (l *sfPacketLink) TransmitResult(frame []byte) device.SendResult {
+	if len(frame) < 14 || len(frame) > limits.MaxFrame {
+		return device.SendInvalid
+	}
+	if l.parent.enqueueSwitch(l.function, 0, frame) {
+		return device.SendQueued
+	}
+	return device.SendFull
 }
 
 func (l *sfPacketLink) TryReceive() ([]byte, bool) {
@@ -98,6 +112,7 @@ func (l *sfPacketLink) TryReceive() ([]byte, bool) {
 	frame := l.rx[0]
 	l.rx[0] = nil
 	l.rx = l.rx[1:]
+	l.stats.Add(statistics.QueueDelivered, 1)
 	l.stats.Queue(uint64(len(l.rx)))
 	l.parent.schedule(packetWork{model: l.parent, kind: workSwitch})
 	return frame, true
@@ -115,11 +130,17 @@ func (m *Model) switchVportExists(vport uint16) bool {
 }
 
 func (m *Model) enqueueSwitch(source uint16, sqn uint32, frame []byte) bool {
+	return m.enqueueSwitchMetadata(source, sqn, frame, nil, 0)
+}
+func (m *Model) enqueueSwitchMetadata(source uint16, sqn uint32, frame []byte, metadata *[32]byte, registerB uint32) bool {
+	return m.enqueueSwitchPacket(switchPacket{source: source, sqn: sqn, frame: frame, metadata: metadata, registerB: registerB})
+}
+func (m *Model) enqueueSwitchPacket(packet switchPacket) bool {
 	if m.switchDepth >= limits.SoftwareQueueDepth {
 		m.stats.Add(statistics.QueueFullRejections, 1)
 		return false
 	}
-	key := flowKeyFor(frame)
+	key := flowKeyFor(packet.frame)
 	q := m.switchFlows[key]
 	if q == nil {
 		if m.switchFlows == nil {
@@ -129,8 +150,14 @@ func (m *Model) enqueueSwitch(source uint16, sqn uint32, frame []byte) bool {
 		m.switchFlows[key] = q
 		m.switchFlowOrder = append(m.switchFlowOrder, key)
 	}
-	q.packets = append(q.packets, switchPacket{source, sqn, bytes.Clone(frame)})
+	packet.frame = bytes.Clone(packet.frame)
+	if packet.metadata != nil {
+		metadata := *packet.metadata
+		packet.metadata = &metadata
+	}
+	q.packets = append(q.packets, packet)
 	m.switchDepth++
+	m.stats.Add(statistics.QueueAccepted, 1)
 	m.stats.Queue(uint64(m.switchDepth)) // #nosec G115 -- switchDepth only ever moves by matched +1/-1 pairs bounded by SoftwareQueueDepth; never negative.
 	m.schedule(packetWork{model: m, kind: workSwitch})
 	return true
@@ -151,6 +178,9 @@ func (m *Model) validFlowMask(mask []byte) bool {
 
 func switchMatch(packet switchPacket) [512]byte {
 	match := packetMatch(packet.frame)
+	if packet.metadata != nil {
+		copy(match[208:240], packet.metadata[:])
+	}
 	set(match[64:], "fte_match_set_misc", "source_port", uint64(packet.source))
 	set(match[64:], "fte_match_set_misc", "source_sqn", uint64(packet.sqn))
 	return match
@@ -161,7 +191,26 @@ func (m *Model) discardSFPackets(function uint16) {
 		if packet.source == function {
 			return true
 		}
-		hit := m.lookupFlow(m.fdbRoot, switchMatch(packet))
+		match, admitted, err := m.ingressMatch(packet)
+		if err != nil {
+			if m.ResourceTrace != nil {
+				m.ResourceTrace("mlx5 queue-cleanup warning: retaining packet with unresolved destination: %v", err)
+			}
+			return false
+		}
+		if !admitted {
+			return false
+		}
+		hit, _, _, err := m.walkFlowResult(m.fdbRoot, match, nil)
+		if err != nil {
+			if m.ResourceTrace != nil {
+				m.ResourceTrace("mlx5 queue-cleanup warning: retaining packet with unresolved destination: %v", err)
+			}
+			return false
+		}
+		if hit != nil && len(hit.branches) != 0 {
+			return true
+		}
 		return hit != nil && hit.kind == 0 && hit.destination == uint32(function)
 	}
 	for _, key := range m.switchFlowOrder {
@@ -229,7 +278,32 @@ func (m *Model) pendingSwitchPackets() []switchPacket {
 // nothing blocks indefinitely anymore, and they are cheap insurance against
 // any future destination type that needs to hold instead of drop.
 func (m *Model) forwardSwitch(packet switchPacket) (bool, error) {
-	hit, match, evaluation := m.evaluateFlow(m.fdbRoot, switchMatch(packet), packet.frame, time.Now())
+	match, admitted, err := m.ingressMatch(packet)
+	if err != nil {
+		m.tracePacketDrop(err)
+		m.stats.Add(statistics.SwitchNoMatch, 1)
+		return true, nil
+	}
+	if !admitted {
+		m.stats.Add(statistics.SwitchNoMatch, 1)
+		return true, nil
+	}
+	hit, match, evaluation, err := m.evaluateFlowTagged(m.fdbRoot, match, packet.frame, time.Now(), packet.registerB, packet.flowTag)
+	if err != nil {
+		evaluation.commit()
+		m.tracePacketDrop(err)
+		m.stats.Add(statistics.SwitchNoMatch, 1)
+		return true, nil
+	}
+	if hit != nil && len(hit.branches) != 0 {
+		return m.forwardReplicas(packet, hit, match, evaluation)
+	}
+	return m.deliverSwitch(packet, hit, match, evaluation)
+}
+
+// deliverSwitch preserves the established single-path queue-full accounting.
+func (m *Model) deliverSwitch(packet switchPacket, hit *flowEntry, match [512]byte, evaluation *flowEvaluation) (bool, error) {
+	packet.frame = evaluation.frame
 	// Every path commits the flow's meter/counter evaluation except a
 	// transient software-queue-full drop: that is an artifact of our own
 	// backpressure limits, not a real hardware forwarding decision, and
@@ -244,6 +318,22 @@ func (m *Model) forwardSwitch(packet switchPacket) (bool, error) {
 		m.stats.Add(statistics.SwitchNoMatch, 1)
 		return true, nil
 	}
+	if hit.kind == 2 {
+		// HWS FDB_RX JUMP_TO_TIR is an explicit receive destination. It
+		// bypasses the manager NIC root and retains the FDB's final C/B
+		// metadata and edits (including for device-memory hairpin RQs).
+		rqn, _ := m.resolveTIR(hit, match)
+		rq := m.objects[resourceKey{0x908, rqn}]
+		if rq == nil || get(rq.context, "rqc", "state") != 1 {
+			m.stats.Add(statistics.RXNoQueue, 1)
+			return true, nil
+		}
+		if _, err := m.dispatchReceive(rq, packet.frame, evaluation.flowTag, evaluation.registerB, match, packet.hairpinHops); err != nil {
+			set(rq.context, "rqc", "state", 3)
+			return true, err
+		}
+		return true, nil
+	}
 	if hit.kind != 0 {
 		m.stats.Add(statistics.SwitchUnavailable, 1)
 		return true, nil
@@ -254,20 +344,26 @@ func (m *Model) forwardSwitch(packet switchPacket) (bool, error) {
 			m.stats.Add(statistics.SwitchUnavailable, 1)
 			return true, nil
 		}
-		if !m.link.TryTransmit(packet.frame) {
+		if result := transmitResult(m.link, packet.frame); result != device.SendQueued {
 			backpressured = true
-			m.stats.Add(statistics.QueueFullDrops, 1)
+			countTransmitDrop(m.stats, result)
 			return true, nil
 		}
 		return true, nil
 	case hit.destination == uint32(m.managerVport()):
-		rqn, flowTag := m.steerMatch(match)
+		match = m.managerReceiveMatch(match)
+		rqn, flowTag, registerB, received, rxMatch, err := m.steerPacketTagged(match, packet.frame, evaluation.registerB, evaluation.flowTag)
+		if err != nil {
+			m.tracePacketDrop(err)
+			m.stats.Add(statistics.RXNoQueue, 1)
+			return true, nil
+		}
 		rq := m.objects[resourceKey{0x908, rqn}]
 		if rq == nil || get(rq.context, "rqc", "state") != 1 {
 			m.stats.Add(statistics.RXNoQueue, 1)
 			return true, nil
 		}
-		if _, err := m.receive(rq, packet.frame, flowTag); err != nil {
+		if _, err := m.dispatchReceive(rq, received, flowTag, registerB, rxMatch, packet.hairpinHops); err != nil {
 			set(rq.context, "rqc", "state", 3)
 			return true, err
 		}
@@ -280,9 +376,9 @@ func (m *Model) forwardSwitch(packet switchPacket) (bool, error) {
 				m.stats.Add(statistics.SwitchUnavailable, 1)
 				return true, nil
 			}
-			if !link.TryTransmit(packet.frame) {
+			if result := transmitResult(link, packet.frame); result != device.SendQueued {
 				backpressured = true
-				m.stats.Add(statistics.QueueFullDrops, 1)
+				countTransmitDrop(m.stats, result)
 				return true, nil
 			}
 			h.ports[hit.destination].counters.rx.record(packet.frame)
@@ -304,8 +400,71 @@ func (m *Model) forwardSwitch(packet switchPacket) (bool, error) {
 			return true, nil
 		}
 		link.rx = append(link.rx, bytes.Clone(packet.frame))
+		sf.model.stats.Add(statistics.QueueAccepted, 1)
 		sf.model.stats.Queue(uint64(len(link.rx)))
 		sf.model.schedule(packetWork{model: sf.model, kind: workReceive})
+	}
+	return true, nil
+}
+
+// Replication is bounded and synchronous: a delivered sibling is never replayed.
+// The original prefix keeps its64-visit bound. All replicas together have
+// another256 table visits and at most64 created branches, including nested forks.
+// Prefix accounting commits once at the fork; siblings consume meter state in
+// destination-list order. Output congestion drops only that branch, retaining
+// the existing per-branch queue-full accounting policy. Prefix octets are the
+// ingress size; each branch accounts the frame size at its own fork boundary.
+func (m *Model) forwardReplicas(source switchPacket, hit *flowEntry, match [512]byte, evaluation *flowEvaluation) (bool, error) {
+	type branch struct {
+		table  uint32
+		match  [512]byte
+		packet flowPacket
+	}
+	budget := 256
+	created := 0
+	work := make([]branch, 0, 16)
+	fork := func(hit *flowEntry, match [512]byte, evaluation *flowEvaluation) {
+		evaluation.commit()
+		// Reverse push preserves list order under the iterative depth-first walk.
+		for i := len(hit.branches) - 1; i >= 0; i-- {
+			if created == 64 {
+				m.stats.Add(statistics.SwitchUnavailable, 1)
+				continue
+			}
+			p := *evaluation.packet
+			p.frame = bytes.Clone(p.frame)
+			p.owned = true
+			p.budget = &budget
+			work = append(work, branch{hit.branches[i], match, p})
+			created++
+		}
+	}
+	fork(hit, match, evaluation)
+	for len(work) != 0 {
+		last := len(work) - 1
+		b := work[last]
+		work = work[:last]
+		if budget == 0 {
+			m.stats.Add(statistics.SwitchUnavailable, uint64(len(work)+1))
+			return true, nil
+		}
+		hit, match, evaluation, err := m.evaluateFlowPacket(b.table, b.match, &b.packet, time.Now())
+		if err != nil {
+			evaluation.commit()
+			m.tracePacketDrop(err)
+			m.stats.Add(statistics.SwitchNoMatch, 1)
+			continue
+		}
+		if hit != nil && len(hit.branches) != 0 {
+			fork(hit, match, evaluation)
+			continue
+		}
+		if budget == 0 && hit == nil {
+			m.stats.Add(statistics.SwitchUnavailable, 1)
+		}
+		if _, err := m.deliverSwitch(source, hit, match, evaluation); err != nil {
+			return true, err
+		}
 	}
 	return true, nil
 }

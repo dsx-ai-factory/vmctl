@@ -11,11 +11,6 @@ packer {
   }
 }
 
-variable "nico_local_flint_binary" {
-  type    = string
-  default = "/dev/null"
-}
-
 locals {
   vm_name = "library/nico-images-amd64"
   vm_from = "library/nico-deps-amd64:latest"
@@ -146,11 +141,6 @@ build {
   provisioner "file" {
     source      = "../build-dpf-services.sh"
     destination = "/tmp/nico-build-dpf-services"
-  }
-
-  provisioner "file" {
-    source      = var.nico_local_flint_binary
-    destination = "/tmp/nico-local-flint"
   }
 
   provisioner "file" {

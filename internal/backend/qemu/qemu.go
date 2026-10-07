@@ -356,7 +356,7 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 				networkRequired = true
 			}
 		}
-		request.Devices = append(request.Devices, toolqemu.NativeDevice{NetworkFile: uplink, NetworkRequired: networkRequired, PCIAddress: attached.PCIAddress, Daemon: daemon, Filesystem: attached.Descriptor.Filesystem, FilesystemDirectory: options.DeviceFilesystems[attached.DeviceID], Library: attached.Library, Interface: attached.Descriptor.Ports[attached.Port], Configuration: configuration})
+		request.Devices = append(request.Devices, toolqemu.NativeDevice{Parameters: attached.Parameters, NetworkFile: uplink, NetworkRequired: networkRequired, PCIAddress: attached.PCIAddress, Daemon: daemon, Filesystem: attached.Descriptor.Filesystem, FilesystemDirectory: options.DeviceFilesystems[attached.DeviceID], Library: attached.Library, Interface: attached.Descriptor.Ports[attached.Port], Configuration: configuration})
 	}
 	for _, attached := range machine.Volumes {
 		serial := domain.VolumeSerial(attached.VolumeID)
@@ -885,7 +885,7 @@ func cloneBootRuntime(runtime *domain.Runtime, identity domain.ProcessIdentity) 
 	return &result
 }
 
-func (b *Backend) ResumeBoot(ctx context.Context, machine domain.Machine, gate func(context.Context) error) error {
+func (b *Backend) ResumeBoot(ctx context.Context, machine domain.Machine, options backend.StartOptions, gate func(context.Context) error) error {
 	target, err := runtimeTarget(machine)
 	if err != nil {
 		return err
@@ -900,7 +900,7 @@ func (b *Backend) ResumeBoot(ctx context.Context, machine domain.Machine, gate f
 	for _, nic := range machine.Runtime.NICs {
 		attachment.NICs = append(attachment.NICs, domain.NICAttachment{AttachmentID: nic.AttachmentID, Slot: nic.Slot, NetworkID: nic.NetworkID, Tap: nic.Tap, NamespacePID: nic.NamespacePID})
 	}
-	request := startRequest(machine, attachment, backend.StartOptions{})
+	request := startRequest(machine, attachment, options)
 	request.BeforeGuestStart = gate
 	if err := finisher.FinishStart(ctx, request, target.Runtime); err != nil {
 		return controlDiagnostic(machine, err, ctx)

@@ -5,6 +5,7 @@ package native
 
 import (
 	"errors"
+	"maps"
 	"slices"
 
 	"github.com/nvidia-dev/vmctl/internal/devicefs"
@@ -23,6 +24,7 @@ type SetupFunc func(*Setup) error
 // Attach freezes registration and returns immediately. QEMU subsequently owns
 // callback dispatch; setup and handlers must never block its execution thread.
 type Setup struct {
+	parameters map[string]string
 	layout     device.PCIInterface
 	vmd        device.VMD
 	filesystem bool
@@ -32,6 +34,7 @@ type Setup struct {
 	port       string
 	peers      device.Peers
 	regions    []regionHandler
+	barMemory  []*BARMemory
 	pciVendor  regionHandler
 	pciVPD     func(uint32) uint32
 	pciROM     []byte
@@ -58,6 +61,14 @@ func setupError(summary string) error {
 
 // Port identifies the logical endpoint being created, independently of its host.
 func (s *Setup) Port() string { return s.port }
+
+// Parameter returns a host-configured value shared by every attachment of this
+// logical device. Metadata generation has no parameters; parameters must not
+// change the declared hardware interface. The returned strings are read-only.
+func (s *Setup) Parameter(name string) (string, bool) {
+	value, ok := s.parameters[name]
+	return value, ok
+}
 
 // Peers supplies core's nonblocking transport. Metadata generation supplies an
 // empty membership with no connections; it never opens transport endpoints.
@@ -292,8 +303,11 @@ func configureRuntime(port string, peers device.Peers, setup SetupFunc, dma devi
 	return configureEvents(port, peers, setup, dma, vmd, nil)
 }
 
-func configureEvents(port string, peers device.Peers, setup SetupFunc, dma device.Memory, vmd device.VMD, notifier device.Notifier) (*attachedModel, error) {
+func configureEvents(port string, peers device.Peers, setup SetupFunc, dma device.Memory, vmd device.VMD, notifier device.Notifier, parameters ...map[string]string) (*attachedModel, error) {
 	s := &Setup{port: port, peers: peers, vmd: vmd, dma: &dmaAccess{backend: dma}, notifier: notifier}
+	if len(parameters) != 0 {
+		s.parameters = maps.Clone(parameters[0])
+	}
 	err := setup(s)
 	s.sealed = true
 	if err == nil && !s.attached {
@@ -319,7 +333,15 @@ func (m *attachedModel) validAccess(region uint32, offset uint64, size uint32) b
 }
 
 func (m *attachedModel) Read(region uint32, offset uint64, size uint32) uint64 {
-	if !m.validAccess(region, offset, size) || m.regions[region].read == nil {
+	if !m.validAccess(region, offset, size) {
+		return 0
+	}
+	for _, memory := range m.barMemory {
+		if memory.bar == region && offset >= memory.offset && offset-memory.offset < uint64(len(memory.data)) && uint64(size) <= uint64(len(memory.data))-(offset-memory.offset) {
+			return memory.read(offset-memory.offset, size)
+		}
+	}
+	if m.regions[region].read == nil {
 		return 0
 	}
 	return m.regions[region].read(offset, size)
@@ -356,6 +378,9 @@ func (m *attachedModel) Close() error {
 		return nil
 	}
 	m.closed = true
+	for _, memory := range m.barMemory {
+		memory.close()
+	}
 	if notifier, ok := m.notifier.(*eventNotifier); ok {
 		notifier.close()
 	}

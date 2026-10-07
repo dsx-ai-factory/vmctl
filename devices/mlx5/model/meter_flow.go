@@ -10,6 +10,7 @@ import (
 
 type meterAction struct {
 	id              uint32
+	colorMask       uint32
 	index, register byte
 }
 
@@ -17,9 +18,14 @@ type meterAction struct {
 // Keep credits and counters in a transaction so transport retries and teardown
 // lookups cannot consume another token or count the same packet twice.
 type flowEvaluation struct {
-	meters   map[*meterObject][2]meterCredit
-	counters []*flowCounter
-	octets   uint64
+	packet    *flowPacket
+	flowTag   uint32
+	frame     []byte
+	meters    map[*meterObject][2]meterCredit
+	counters  []*flowCounter
+	octets    uint64
+	metadata  [32]byte
+	registerB uint32
 }
 
 func (e *flowEvaluation) commit() {
@@ -40,15 +46,25 @@ func (m *Model) parseMeterAction(ctx []byte) (*meterAction, bool) {
 	first := binary.BigEndian.Uint32(slots[:4])
 	control := binary.BigEndian.Uint32(slots[4:8])
 	id := first & 0xffffff
-	if first&0xff000000 != 0x80000000 || m.meters[id] == nil || control&0x0ffffffe != 0x02000004 || control>>28 > 7 {
+	if first&0xff000000 != 0x80000000 || m.meters[id] == nil || m.meters[id].owner != 0 || control&0x0ffffffe != 0x02000004 || control>>28 > 7 {
 		return nil, false
 	}
 	return &meterAction{id: id, index: byte(control & 1), register: byte(control >> 28)}, true
 }
 
-func (m *Model) evaluateFlow(table uint32, match [512]byte, frame []byte, now time.Time) (*flowEntry, [512]byte, *flowEvaluation) {
-	evaluation := &flowEvaluation{octets: uint64(len(frame))}
-	hit, match := m.walkFlow(table, match, func(entry *flowEntry, match *[512]byte) {
+func (m *Model) evaluateFlow(table uint32, match [512]byte, frame []byte, now time.Time) (*flowEntry, [512]byte, *flowEvaluation, error) {
+	return m.evaluateFlowWithRegisterB(table, match, frame, now, 0)
+}
+func (m *Model) evaluateFlowWithRegisterB(table uint32, match [512]byte, frame []byte, now time.Time, registerB uint32) (*flowEntry, [512]byte, *flowEvaluation, error) {
+	return m.evaluateFlowTagged(table, match, frame, now, registerB, 0)
+}
+func (m *Model) evaluateFlowTagged(table uint32, match [512]byte, frame []byte, now time.Time, registerB, flowTag uint32) (*flowEntry, [512]byte, *flowEvaluation, error) {
+	return m.evaluateFlowPacket(table, match, &flowPacket{frame: frame, registerB: registerB, flowTag: flowTag}, now)
+}
+
+func (m *Model) evaluateFlowPacket(table uint32, match [512]byte, packet *flowPacket, now time.Time) (*flowEntry, [512]byte, *flowEvaluation, error) {
+	evaluation := &flowEvaluation{octets: uint64(len(packet.frame)), packet: packet}
+	hit, match, _, err := m.walkPacketFlowResult(table, match, func(entry *flowEntry, match *[512]byte) {
 		if action := entry.meter; action != nil {
 			object := m.meters[action.id]
 			color := uint64(0)
@@ -74,11 +90,18 @@ func (m *Model) evaluateFlow(table uint32, match [512]byte, frame []byte, now ti
 			}
 			offset := 192 + 16 + 4*(7-int(action.register))
 			value := binary.BigEndian.Uint32(match[offset : offset+4])
-			binary.BigEndian.PutUint32(match[offset:offset+4], value&^3|uint32(color))
+			mask := action.colorMask
+			if mask == 0 {
+				mask = 3
+			} // Existing kernel rule contract.
+			binary.BigEndian.PutUint32(match[offset:offset+4], value&^mask|uint32(color))
 		}
 		if counter := m.flowCounters[entry.counter]; counter != nil {
 			evaluation.counters = append(evaluation.counters, counter)
 		}
-	})
-	return hit, match, evaluation
+	}, packet)
+	evaluation.frame = packet.frame
+	evaluation.registerB = packet.registerB
+	evaluation.flowTag = packet.flowTag
+	return hit, match, evaluation, err
 }

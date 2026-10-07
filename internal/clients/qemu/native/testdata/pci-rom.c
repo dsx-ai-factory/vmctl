@@ -8,6 +8,10 @@
 #define type_init(function)
 #include "../vmctl-pci.c"
 
+/* Callback-only fixtures never install read-memory apertures. */
+void memory_region_del_subregion(MemoryRegion *parent, MemoryRegion *child) { abort(); }
+void object_unparent(Object *object) { abort(); }
+
 static unsigned reads;
 static uint64_t read_rom(uint64_t handle, uint64_t offset, uint32_t size)
 {

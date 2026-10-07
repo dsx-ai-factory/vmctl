@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/statistics"
+	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/usage"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/pkg/device"
 )
@@ -45,6 +46,8 @@ type Model struct {
 	vfs               [MaxVFs]*Model
 	hostFunctions     *hostFunctions
 	hostPrivilege     func() bool
+	firmwareReady     func() bool
+	sfInitObserver    func(int, SFInitSegment)
 	embedded          bool
 	remoteHostPort    bool
 	pendingHostPolicy bool
@@ -52,26 +55,45 @@ type Model struct {
 	portWasUp         bool
 	port              portState
 	switchID          uint64
+	hwsLeaves         map[resourceKey]*hwsLeaf
+	activeRQT         usage.Index[*hwsEntry, uint32]
+	activeSTCUsage    usage.Index[stcUse, stcTarget]
+	resourceLife      map[resourceKey]*resourceLifetime
+	retiredSlots      map[resourceKey]bool
 	flowCounters      map[uint32]*flowCounter
 	meters            map[uint32]*meterObject
 	tables            map[uint32]*flowTable
+	modifyHeaders     map[uint32]*modifyHeader
+	ingressRoots      map[uint16]uint32
+	managerC0Pass     bool
 	rootTable         uint32
+	txRoot            uint32
 	fdbRoot           uint32
 	switchFlows       map[flowKey]*switchFlowQueue
 	switchFlowOrder   []flowKey
 	switchNextFlow    int
 	switchDepth       int
 	notifier          device.Notifier
+	completionRetry   *time.Timer
 	dispatching       bool
 	ready             []packetWork
 	queued            map[packetWork]bool
 	blocked           map[packetWork]waitReason
 	link              PacketLink
 	mkeys             map[uint32][]byte
+	mkeyPages         map[uint32][]uint64
+	registeredKeys    map[uint32]*registeredKey
 	cqs               map[uint32]*completionQueue
 	objects           map[resourceKey]*nicObject
 	nextNICIDs        map[uint16]uint32
 	started           time.Time
+	// ResourceTrace observes opt-in resource lifecycle diagnostics; nil disables it.
+	ResourceTrace    func(format string, args ...any)
+	ResourceTraceAll bool // Include successful commands at debug level.
+
+	// CaptureAttachment identifies the owning native attachment in opt-in captures.
+	CaptureAttachment string
+
 	// Trace observes bounded command metadata; nil disables tracing.
 	Trace               func(opcode, modifier uint16, input []byte, outputSize int, status byte)
 	memory              device.Memory
@@ -103,17 +125,30 @@ func New(memory device.Memory) (*Model, error) {
 	return m, nil
 }
 
+// SetFirmwareReady separates guest firmware availability from PCI attachment.
+// The callback runs synchronously on the frontend, never waits for a peer, and
+// may consume a newly arrived authority configuration before returning true.
+func (m *Model) SetFirmwareReady(ready func() bool) { m.firmwareReady = ready }
+
+func (m *Model) firmwareAvailable() bool {
+	return m.firmwareReady == nil || m.firmwareReady()
+}
+
 // Read returns little-endian BAR values, as required by the native frontend.
 // The register bytes themselves follow mlx5's big-endian initialization segment.
 func (m *Model) Read(offset uint64, size uint32) uint64 {
 	if size != 4 || offset%4 != 0 || offset >= BARSize {
 		return 0
 	}
+	available := m.firmwareAvailable()
 	var value uint32
 	switch offset {
 	case 0x1fc:
+		if !available {
+			value |= 1 << 31
+		}
 		if m.embedded {
-			value = 1 << 23 // ECPU in the initialization segment.
+			value |= 1 << 23 // ECPU in the initialization segment.
 		}
 	case 0x04:
 		value = 5 << 16 // command interface revision, not a claimed firmware release
@@ -135,6 +170,9 @@ func (m *Model) Write(offset, value uint64, size uint32) error {
 	if (size != 4 && size != 8) || offset%uint64(size) != 0 || offset >= BARSize {
 		return nil
 	}
+	if !m.firmwareAvailable() {
+		return nil
+	}
 	if m.preboot.active {
 		m.prebootDoorbell(offset, value, size)
 		return nil
@@ -144,6 +182,9 @@ func (m *Model) Write(offset, value uint64, size uint32) error {
 	if offset >= 8192 {
 		doorbell := offset & ((1 << pageShift) - 1)
 		uar := uint32((offset >> pageShift) & 0xffffffff)
+		if m.resourceRetired(resourceKey{0x802, uar}) {
+			return nil
+		}
 		if size == 4 && (doorbell == 0x40 || doorbell == 0x48) {
 			m.armEQ(uar, word, doorbell == 0x40)
 		}
@@ -169,8 +210,10 @@ func (m *Model) Write(offset, value uint64, size uint32) error {
 	switch offset {
 	case commandAddressHigh:
 		m.queue = uint64(word)<<32 | m.queue&0xffffffff
+		m.publishOwnSFInitSegment()
 	case commandAddressLow:
 		m.queue = m.queue&0xffffffff00000000 | uint64(word&0xfffff000)
+		m.publishOwnSFInitSegment()
 	case commandDoorbell:
 		var result error
 		for slot := range commandSlots {
@@ -184,6 +227,10 @@ func (m *Model) Write(offset, value uint64, size uint32) error {
 }
 
 func (m *Model) Reset() {
+	if m.completionRetry != nil {
+		m.completionRetry.Stop()
+		m.completionRetry = nil
+	}
 	for i := range m.sfs {
 		if child := m.sfs[i].model; child != nil {
 			child.Reset()
@@ -192,6 +239,10 @@ func (m *Model) Reset() {
 	}
 	m.sfs = [MaxSFs]subfunction{}
 	m.queue, m.issi, m.enabled, m.initialized = 0, 0, false, false
+	m.publishOwnSFInitSegment()
+	for index := range m.sfs {
+		m.publishSFInitSegment(index)
+	}
 	m.vfEnabled = [MaxVFs]bool{}
 	m.pendingPortChange = false
 	if h := m.hostFunctions; h != nil {

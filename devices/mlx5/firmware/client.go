@@ -18,8 +18,8 @@ type configFrame struct {
 }
 
 func (f configFrame) encode() []byte {
-	b := make([]byte, 96)
-	copy(b, "MLX5CFG3")
+	b := make([]byte, 104)
+	copy(b, "MLX5CFG4")
 	binary.LittleEndian.PutUint64(b[8:], f.id)
 	if f.reply {
 		b[16] = 1
@@ -33,11 +33,12 @@ func (f configFrame) encode() []byte {
 	binary.LittleEndian.PutUint64(b[48:], f.config.Effective.Word())
 	binary.LittleEndian.PutUint32(b[56:], f.config.DeviceID)
 	copy(b[64:], f.config.Serial)
+	copy(b[96:102], f.config.BaseMAC[:])
 	return b
 }
 func decodeConfig(b []byte) (configFrame, bool) {
 	f := configFrame{}
-	if len(b) != 96 || string(b[:8]) != "MLX5CFG3" || b[16] > 1 || b[17] > 1 {
+	if len(b) != 104 || string(b[:8]) != "MLX5CFG4" || b[16] > 1 || b[17] > 1 {
 		return f, false
 	}
 	for _, v := range b[18:24] {
@@ -50,12 +51,19 @@ func decodeConfig(b []byte) (configFrame, bool) {
 			return f, false
 		}
 	}
-	for _, v := range b[64+control.SerialLength:] {
+	for _, v := range b[64+control.SerialLength : 96] {
 		if v != 0 {
 			return f, false
 		}
 	}
 	f.id, f.reply, f.activate = binary.LittleEndian.Uint64(b[8:]), b[16] == 1, b[17] == 1
+	if b[102] != 0 || b[103] != 0 {
+		return f, false
+	}
+	copy(f.config.BaseMAC[:], b[96:102])
+	if f.config.BaseMAC != ([6]byte{}) && !control.ValidFactoryMAC(f.config.BaseMAC) {
+		return f, false
+	}
 	f.config.DeviceID = binary.LittleEndian.Uint32(b[56:])
 	if f.reply {
 		f.config.Serial = string(b[64 : 64+control.SerialLength])
@@ -150,4 +158,11 @@ func (c *Client) Poll() (*control.Configuration, bool) {
 func (c *Client) Trusted() bool {
 	configuration, ready := c.Poll()
 	return ready && c.connected && !c.refresh && configuration.Mode == control.TrustedHost
+}
+
+// Available reports live authority readiness, including reconnect refresh.
+// Poll alone can return the last configuration while its peer is disconnected.
+func (c *Client) Available() (*control.Configuration, bool) {
+	configuration, ready := c.Poll()
+	return configuration, ready && c.connected && !c.refresh
 }

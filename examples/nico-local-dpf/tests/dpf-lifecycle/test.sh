@@ -99,12 +99,6 @@ if grep -Fq 'patch secret hbn-user-password' "$example_dir/provision-dpf.sh"; th
 fi
 grep -Fq 'dpu/native-agent-env.jq' \
   "$example_dir/provision-dpf.sh"
-grep -Fq 'systemctl enable --now nico-local-host-link.service' "$image_recipe"
-grep -Fq 'systemctl disable --now nico-hardware-shim.service' "$image_recipe"
-grep -Fq 'source      = var.nico_local_host_link_binary' "$image_recipe"
-grep -Fq 'ExecStart=/usr/local/libexec/nico-local-host-link' \
-  "$example_dir/dpu/nico-local-host-link.service"
-grep -Fq 'Type=oneshot' "$example_dir/dpu/nico-local-host-link.service"
 grep -Fq 'assert_native_hbn' "$example_dir/verify-tenant.sh"
 grep -Fq 'assert_learned_route' "$example_dir/verify-tenant.sh"
 grep -Fq "ss -H -ltn 'sport = :18080'" "$example_dir/verify-tenant.sh"
@@ -118,7 +112,6 @@ printf '%s\n' "$dpf_first_boot" | awk '
   }
   END { if (!checked) exit 1 }
 '
-printf '%s\n' "$dpf_first_boot" | grep -Fq 'systemctl disable --now nico-hardware-shim.service'
 if grep -Fq 'path:"/etc/forge",type:"Directory"' "$example_dir/provision-dpf.sh"; then
   echo 'DPU agent must not receive an example-owned machine identity mount' >&2
   exit 1
@@ -149,7 +142,6 @@ if grep -Eq 'disable_application_self_heal|"selfHeal":false' "$example_dir/provi
   echo 'Hardware adaptation must not disable native Argo reconciliation' >&2
   exit 1
 fi
-bash "$example_dir/tests/hbn-reconciliation/test.sh"
 if grep -Fq 'del-port p1' "$example_dir/provision-dpf.sh"; then
   echo 'HBN initialization must preserve the second physical uplink' >&2
   exit 1
@@ -196,13 +188,6 @@ grep -Fq 'ln -sfn /run/systemd/resolve/resolv.conf /etc/resolv.conf' \
 
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
-cp "$test_dir/hbn-supervisor.conf" "$fixture/supervisord.conf"
-sh "$example_dir/src/hbn-chart/files/configure-supervisor.sh" "$fixture/supervisord.conf"
-grep -Fqx 'command = /usr/bin/python3 /usr/sbin/nvued --daemon' "$fixture/supervisord.conf"
-grep -Fqx 'command = unrelated --daemon' "$fixture/supervisord.conf"
-cp "$fixture/supervisord.conf" "$fixture/expected.conf"
-sh "$example_dir/src/hbn-chart/files/configure-supervisor.sh" "$fixture/supervisord.conf"
-cmp "$fixture/expected.conf" "$fixture/supervisord.conf"
 cat >"$fixture/ip" <<'EOF'
 #!/bin/sh
 set -eu

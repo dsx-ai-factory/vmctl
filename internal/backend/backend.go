@@ -111,5 +111,5 @@ const (
 // BootRecovery operates only on the saved generation. Lifecycle owns retries.
 type BootRecovery interface {
 	ObserveBoot(context.Context, domain.Machine) (BootObservation, error)
-	ResumeBoot(context.Context, domain.Machine, func(context.Context) error) error
+	ResumeBoot(context.Context, domain.Machine, StartOptions, func(context.Context) error) error
 }

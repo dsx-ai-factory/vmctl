@@ -37,6 +37,7 @@ func (i *Instance) SubscribePeerChanges() device.PeerSubscription {
 
 // Configuration is private vmd launch data, never the public device API.
 type Configuration struct {
+	Parameters map[string]string `json:"parameters,omitempty"`
 	transport.Configuration
 	Daemon     *deviceipc.Configuration `json:"daemon,omitempty"`
 	Filesystem string                   `json:"filesystem,omitempty"`
@@ -127,7 +128,13 @@ func Open(path string, factory func(string, device.Peers, device.VMD) (device.Mo
 	})
 }
 
-func OpenDeclared(path string, factory func(string, device.Peers, device.VMD, *device.PCIInterface) (device.Model, error)) (_ *Instance, returnErr error) {
+func OpenDeclared(path string, factory func(string, device.Peers, device.VMD, *device.PCIInterface) (device.Model, error)) (*Instance, error) {
+	return OpenParameterized(path, func(port string, peers device.Peers, vmd device.VMD, expected *device.PCIInterface, _ map[string]string) (device.Model, error) {
+		return factory(port, peers, vmd, expected)
+	})
+}
+
+func OpenParameterized(path string, factory func(string, device.Peers, device.VMD, *device.PCIInterface, map[string]string) (device.Model, error)) (_ *Instance, returnErr error) {
 	defer func() {
 		if returnErr != nil && diagnostic.Primary(returnErr) == nil {
 			returnErr = &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "native device cannot initialize", Cause: returnErr}
@@ -185,7 +192,7 @@ func OpenDeclared(path string, factory func(string, device.Peers, device.VMD, *d
 		}
 		return errors.Join(vmd.close(), peers.Close())
 	}
-	model, err := factory(config.Port, peers, vmd, config.Interface)
+	model, err := factory(config.Port, peers, vmd, config.Interface, config.Parameters)
 	if err != nil {
 		return nil, errors.Join(err, closeServices())
 	}

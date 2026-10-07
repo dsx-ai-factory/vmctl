@@ -114,6 +114,14 @@ The model implements:
   the complete enabled VF set; disconnect and last-VF removal withdraw it.
   Reconnect exchanges a fresh snapshot through peer notifications.
 
+Host PCI attachment does not wait for the firmware authority. While the server
+(or direct-mode primary DPU) is absent, the host initialization segment reports
+firmware initializing and command writes remain inactive. Guest register reads
+consume the authority configuration when it becomes available, without blocking
+VM startup or adding a background poller. A disconnect restores the initializing
+state until a fresh configuration arrives; guest drivers own recovery after
+their initialization timeout.
+
 ### Representor miss meters
 
 The switch manager implements flow-meter ASO objects (`0x24`), unconditional
@@ -185,9 +193,8 @@ With the packet DMA helper installed, feature-negotiated receive and transmit
 batches transfer up to 16 frames per synchronous DMA operation. Each frame
 retains its function and remains a separate peer datagram. Transmit completion
 reports the accepted prefix; the backend retains unsent frames under
-backpressure. Older helpers fall back to single-frame transmission. Set
-`VM_MLX5_PACKET_TX_BATCH=0` in the backend service environment to compare that
-path without rebuilding the device.
+backpressure. Older helpers fall back to single-frame transmission. Transport features are
+negotiated automatically; there are no environment overrides.
 The device uses the framework event API: SQ doorbells schedule the addressed
 queue, peer notifications announce packets and capacity, and CQ rearming
 resumes queues blocked on completions. SF work shares a bounded PF dispatch
@@ -260,12 +267,21 @@ Linux interface MAC overrides. Flash burning and image reads are unsupported.
 
 ## Profiling
 
-Set `VM_MLX5_PPROF=1` in the environment of the `vm` command that starts the
-VMs to enable device profiling, for example:
+Set the mlx5 device parameter `profiling` to `"true"` to enable profiling:
 
-```sh
-VM_MLX5_PPROF=1 vm stack up -f vm.yaml
+```yaml
+devices:
+  nic:
+    build: ./devices/mlx5/cmd/mlx5-direct
+    parameters:
+      profiling: "true"
+      log_level: error
 ```
+
+Apply it using `vm stack up -f vm.yaml`. Changing a device parameter restarts
+its attached VMs. Use `log_level: error` during performance measurements to avoid
+per-command debug logging overhead. Profiling defaults to off and accepts only `"true"` or `"false"`. Environment
+settings do not enable profiling.
 
 An already running QEMU process retains its current device library and settings.
 Each process reports `mlx5 pprof pid=... port=... url=http://127.0.0.1:...`
@@ -338,8 +354,53 @@ Linux-bridge support.
 The [Spark run with main's installed runtime](standalone/MFT.md#spark-main-runtime-and-16-vf-verification-2026-09-20)
 passed the complete official MFT workflow, including 16-VF enumeration,
 VF0/VF15 traffic and isolation, restoration to two VFs, and PF/VF Linux
-bridge and OVS recovery. The DPF example conversion is a separate follow-up;
-full DPF/OVN userspace networking requires the unimplemented DOCA/DPDK path.
+bridge and OVS recovery. The DPF startup script loads `mlx5_ib` before
+switchdev so both PF verbs ports exist. Kernel UMR memory registration accepts
+zero-filled 64-byte translation padding without expanding a key's bounds;
+errored registration queues deliver flush completions so the driver can recover.
+
+The tested vendor OVS 3.4.0040 build uses its DOCA provider for `dpdk` ports.
+A native DPU canary now initializes the PF uplinks, host-PF representor and SF
+representors without system-port translation. Native HBN/SFC reconciliation,
+routed UDP through the service chain, IPv6 neighbor discovery and BGP sessions
+were exercised. A same-PF reflection test delivered ten packets and reported
+nine DOCA-offloaded packets after initial flow installation. These results do
+not establish shared-FDB or cross-uplink hardware offload, or complete DPF
+compatibility across every topology and protocol.
+
+The manager exposes experimental HWS capabilities backed by bounded model
+execution: owned RTC/STE/STC/ARG resources, selected header and metadata fields,
+RSS, paired hairpin queues, counters, meters, and specific edit/encapsulation
+actions. Indexed action RTCs (BY_OFFSET, zero hash definers) accept vendor
+STE-array programming through the trivial definer. `JUMP_TO_STE_TABLE` selects
+an entry using the WQE's 64-byte-aligned HIT offset; execution uses the same
+packet action walk as matched rules, including its traversal budget. The jump
+holds an STE allocation reference, and retired or missing targets fail closed.
+The shared STE budget is 524,288 slots, including live and retained retired
+allocations, with at most 65,536 slots per allocation.
+Format 4 and format 5 RTCs share a 44-byte internal match key: the regular
+32 bytes followed by 12 additional jumbo bytes (zero for format 4). Format 4
+retains its 32-byte wire tag and hash; format 5 hashes all 44 bytes in vendor
+wire order and uses all nine DW selectors. Jumbo match entries accept counter
+and terminal/jump controls; their extra match bytes are never decoded as
+inline actions. Additional actions use the existing chained action STE path.
+Hash-based STE jumps and linear match tables remain unsupported.
+The shared TCP/ICMP selector supports bytes 376–377: outer ICMP/ICMPv6
+type and code, or the high two bytes of the TCP sequence number. Extraction
+requires a complete, unfragmented IP datagram and a bounded transport header;
+packet reparsing refreshes these fields. The remaining TCP/ICMP block bytes
+remain unsupported.
+Unsupported descriptors and resource combinations fail closed. Selector failures
+return structured errors with the tag byte, parser offset, actual/supported mask,
+and full definer descriptor; GTA adds RTC identity, ownership and WQE controls.
+Packet lookup preserves the cause until its drop boundary, which records one
+recoverable warning when error logging is enabled.
+Encapsulation accepts the implemented Ethernet/IPv4/UDP/VXLAN header profile;
+inner fragmentation, general extension-header parsing and arbitrary tunnel or
+edit combinations remain outside that profile. Resource quotas, ownership and
+DMA bounds apply to native and kernel callers. Restart recovery and cleanup
+still require the documented CNI/controller integration; this capability surface
+is not a claim of full NIC hardware equivalence.
 
 The current revision uses the merged DMA, setup, filesystem, MSI-X, PCI vendor
 capability, and SR-IOV APIs. A fresh [standalone amd64 run](standalone/MFT.md#merged-framework-and-filesystem-verification-2026-09-20)
@@ -431,3 +492,169 @@ future work.
 - [Ethernet reception](https://github.com/torvalds/linux/blob/v6.12/drivers/net/ethernet/mellanox/mlx5/core/en_rx.c).
 - [Driver SR-IOV lifecycle](https://github.com/torvalds/linux/blob/v6.12/drivers/net/ethernet/mellanox/mlx5/core/sriov.c).
 - [QEMU SR-IOV frontend](https://github.com/qemu/qemu/blob/v9.2.4/hw/pci/pcie_sriov.c).
+
+## Factory MAC configuration
+
+Set `parameters.mac` on the top-level shared mlx5 device declaration:
+
+```yaml
+devices:
+  mlx5nic-1:
+    build: ../../devices/mlx5/cmd/mlx5-direct
+    parameters:
+      mac: "02:00:00:01:00:02"
+```
+
+The value is the host PF's factory MAC, also reported by MGIR and the MFT Flint
+base-MAC queries. Function addresses are this base plus the function number;
+reserve 256 consecutive unicast addresses per device. Zero, multicast, EUI-64,
+and ranges crossing into multicast space are rejected. The address persists
+through resets and firmware configuration resets. Changing it through `stack up`
+restarts every attached VM and persists the new MAC before clients become ready.
+Removing the parameter also restarts attachments but retains the last persisted
+MAC. Omitting it on a new device generates an identity as before; existing
+unconfigured devices keep their saved identities.
+
+### Resource lifecycle design
+
+The accepted cleanup design is [explicit retirement, reference release, and
+reclamation](../../docs/design.md#device-resource-retirement-and-reclamation).
+A destroy request retires its resource and decrements its outgoing targets'
+reference counts. Only retired resources with zero remaining incoming references
+are reclaimed; live targets are never recursively deleted. IDs remain reserved
+until reclamation. The model applies this lifecycle to userspace HWS objects,
+RTC flow tables, hairpin queues, and UARs. Other resource families retain their
+existing dependency checks. Regression tests cover the captured DOCA cleanup
+cycle, shared targets, destruction order, ID reuse, and stopping execution through
+retired resources. Live crash recovery must also verify release of the old user
+context and replacement DOCA offloads, without a DPU reboot or larger limits.
+
+### Resource diagnostics
+
+Set `parameters.log_level` on an mlx5 device to `off` (the default), `error`,
+or `debug`. This is a device parameter, shared by its attachments; changing it
+uses the normal device update workflow and restarts attached machines.
+
+```yaml
+devices:
+  mlx5nic-3:
+    build: ../../devices/mlx5/cmd/mlx5-direct
+    parameters:
+      mac: "02:00:00:03:00:02"
+      log_level: debug
+```
+
+`error` records rejected commands and their rejection sites. RTC validation
+returns structured errors identifying the failed field, actual and expected
+values, owner UID, and descriptor. Command and GTA completion boundaries retain
+the wrapped diagnostic before translating it into a firmware status or error CQE. It also records the
+first preboot queue or descriptor fault in each fault episode, including queue
+addresses, producer/consumer counters, and descriptor metadata without packet
+payloads. Repeated polling of a faulted interface does not repeat the message.
+DMA access errors continue through the normal terminal error-reporting path.
+Busy and exhausted
+responses also dump resource ownership and dependency descriptors. `debug` adds
+successful command request/response headers, management commands, and timing.
+Logs are written on the hypervisor host under its temporary directory, normally
+`/tmp/mlx5-trace/<process-id>/mlx5-trace-<port>.log`, with owner-only permissions.
+The directory is created automatically. Invalid levels or an unusable log path
+fail device setup rather than silently disabling requested diagnostics.
+Device logging and peer timing are controlled by `log_level`; `debug` includes
+peer timing. Environment settings are not used.
+
+### Packet admission and loss accounting
+
+Native packet links expose `TransmitResult`: queued, full, disconnected, or
+invalid. Queued means local acceptance, not downstream delivery. The boolean
+API remains for compatibility; legacy implementations cannot provide a more
+specific rejection reason. Forwarding reports disconnected and invalid drops
+separately from queue-full drops.
+
+With profiling enabled, transport rejection groups expose malformed, wrong-peer,
+and unrouted drops. Queue flushes report reset/discard losses. The `network`
+group exposes fabric endpoint invalid-frame, write-failure and reset losses,
+RX/TX capacities, depths and accepted/delivered totals. Delivery at this boundary
+means transfer to the next software layer, not arrival at the remote machine.
+
+Router and function groups expose `queue_capacity`, `queue_accepted`, and
+`queue_delivered`. Packet/reset loss counters must be included when comparing
+those totals. Router control groups count messages, not Ethernet frames.
+`blocked_ns` includes elapsed time since an observed full result until the next
+non-full result or reset; `blocked` identifies an open interval. This measures
+observed backpressure, not CPU blocking, and includes time before a retry.
+Snapshots remain independently sampled, not transactionally consistent.
+
+These counters are not a complete end-to-end packet ledger. Hairpin fullness
+still combines packet and byte limits; model groups aggregate queues, and
+kernel/socket losses outside the endpoint require OS counters. Intentional
+flow/meter drops and replicated branches also prevent interpreting all counters
+as a single ingress-minus-egress total. Use the OVS and flow-counter views with
+the device snapshots; absence of recorded drops is not proof of delivery.
+
+### Background trace writes
+
+Device trace records are formatted and timestamped on the calling goroutine,
+then copied into a bounded 4,096-record queue per logger. A worker writes them
+to disk in admission order. Full queues drop new records instead of blocking
+packet or firmware callbacks. With profiling enabled, the `logging` statistics
+group exposes `queue_full_or_closed_drops`, `write_failures`, and `queue_depth`.
+Write failures are reported as recoverable warnings. Orderly attachment cleanup
+drains accepted records and closes files; forced process termination can lose
+queued records. This moves file I/O off callbacks, not formatting costs.
+
+
+### Steering usage indexes
+
+Active RQT and STC-offset checks use `internal/usage.Index`. References are
+published only when the HWS rule commits, replaced with the rule, and released
+on deletion, RTC retirement/destruction, and reset. STC slots are separate
+sources, so repeated offsets retain the correct reference multiplicity. The
+original scans remain test oracles for lifecycle checks.
+
+
+### Discovery query benchmark
+
+The pure-Go discovery query benchmark reproduces the synchronous command mix
+observed inside `doca_devinfo_rep_create_list`: QUERY_ADAPTER,
+QUERY_NIC_VPORT_CONTEXT, and one QUERY_ESW_VPORT_CONTEXT per representor.
+At lab scale this is 63 SFs plus host vport 0, or 66 total commands. It allocates
+SFs through the model before timing, validates successful query responses, and
+compares 1/16/64 representors with 1/95 enumeration workloads:
+
+```sh
+go -C devices/mlx5 test ./model -run TestDiscoveryQueryFixture \
+  -bench BenchmarkDiscoveryQueries -benchmem -count=3
+```
+
+This is a captured-workload-derived microbenchmark, not a replay of the entire
+live device state or DOCA execution. Query order is normalized, buffers are
+reused, logging/capture are disabled, and transport, DMA, guest kernel work,
+and concurrent initialization are excluded. Guest probes remain the reference for those additional costs.
+
+### Firmware command capture
+
+With `profiling: "true"`, the loopback profiler also provides a timed command
+capture. Use the URL printed by the attachment at startup:
+
+```sh
+curl --fail 'http://127.0.0.1:6060/debug/mlx5/commands?seconds=10' -o commands.json
+```
+
+Capture is inactive until requested and lasts 1–60 seconds. Only one command
+capture can run per process. It retains at most 10,000 records and 32 MiB of
+request/response payloads; `dropped` and `in_flight` must both be zero for a
+complete replay fixture. Full buffers are base64-encoded in JSON, with request
+sequence, native attachment name, VHCA identity, host timestamps, dispatch
+elapsed nanoseconds, output size, and any dispatch error. SF commands retain
+their parent attachment name and their own VHCA. The owning process/profiler
+URL distinguishes otherwise identical attachment names across VMs.
+
+This measures model dispatch, including enabled diagnostic callbacks; it does
+not include input/output mailbox DMA, guest command queues, or interrupt delivery.
+Capturing copies buffers and adds synchronization overhead. Use uninstrumented
+benchmarks for final performance numbers. Commands already executing when the
+window opens are excluded; commands unfinished at its end are marked incomplete.
+No command payloads are recorded outside the requested window. Treat artifacts
+as diagnostic data, keep them local, and recreate required device/resource state
+before replaying captured requests. A successful capture is not by itself a
+standalone replay fixture.

@@ -21,6 +21,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/identifier"
 	"github.com/nvidia-dev/vmctl/internal/invocation"
 	"github.com/nvidia-dev/vmctl/internal/lifecycle"
+	"github.com/nvidia-dev/vmctl/internal/logging"
 	"github.com/nvidia-dev/vmctl/internal/state"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
@@ -648,6 +649,7 @@ func (b *PowerBroker) runWorker(parent context.Context, resolved resolvedPowerBi
 		}
 		return
 	}
+	b.logPowerFailure(ctx, resolved, operation, err)
 	code, summary, recommended := powerFailure(err, operation.Action)
 	finalizeCtx, stopFinalization := context.WithTimeout(context.WithoutCancel(ctx), resolved.Config.FinalizationTimeout)
 	defer stopFinalization()
@@ -656,7 +658,32 @@ func (b *PowerBroker) runWorker(parent context.Context, resolved resolvedPowerBi
 	}
 }
 
+// logPowerFailure is the asynchronous operation boundary: persist the stable
+// API failure separately, but retain the full cause in daemon diagnostics.
+func (b *PowerBroker) logPowerFailure(ctx context.Context, resolved resolvedPowerBinding, operation domain.PowerOperation, cause error) {
+	arguments := []any{"operation_id", operation.ID, "action", operation.Action,
+		"target_machine_id", operation.TargetMachineID, "source_bmc_machine_id", operation.SourceBMCMachineID,
+		"state_directory", resolved.Directory}
+	inspectCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), resolved.Config.FinalizationTimeout)
+	defer cancel()
+	machine, err := b.savedPowerTarget(inspectCtx, resolved)
+	if err != nil {
+		cause = errors.Join(cause, fmt.Errorf("inspect failed power operation target: %w", err))
+	} else {
+		arguments = append(arguments, "machine", machine.Name, "machine_state", machine.State)
+		if machine.Runtime != nil {
+			arguments = append(arguments, "runtime_generation", machine.Runtime.Generation, "runtime_phase", machine.Runtime.Phase)
+		}
+		if machine.BootIntent != nil {
+			arguments = append(arguments, "boot_intent_id", machine.BootIntent.ID, "boot_source", machine.BootIntent.Option.Source, "boot_obstruction", machine.BootIntent.Obstruction)
+		}
+	}
+	arguments = append(arguments, "error", cause)
+	logging.Error(ctx, "BMC power operation failed", arguments...)
+}
+
 func (b *PowerBroker) failExpiredOperation(ctx context.Context, resolved resolvedPowerBinding, operation domain.PowerOperation) error {
+	b.logPowerFailure(ctx, resolved, operation, fmt.Errorf("power operation exceeded its action deadline: %w", context.DeadlineExceeded))
 	finalizeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), resolved.Config.FinalizationTimeout)
 	defer cancel()
 	return b.failOperation(finalizeCtx, resolved, operation, "action_deadline_exceeded", "power operation exceeded its action deadline", "")

@@ -1,0 +1,183 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: provisioning.dpu.nvidia.com/v1alpha1
+kind: DPUFlavor
+metadata:
+  name: nico-local-doca-on-v1
+  namespace: dpf-operator-system
+  labels:
+    app.kubernetes.io/part-of: nico-local-dpf
+  annotations:
+    nico-local.vmctl.io/provisioning-interface: redfish
+spec:
+  dpuMode: zero-trust
+  bfcfgParameters:
+  - UPDATE_ATF_UEFI=yes
+  - UPDATE_DPU_OS=yes
+  - WITH_NIC_FW_UPDATE=yes
+  configFiles:
+  - operation: override
+    path: /var/lib/hbn/etc/supervisor/conf.d/acltool.conf
+    permissions: '0644'
+    raw: '[program: cl-acltool]
+
+      command = bash -c "sleep 5 && /usr/cumulus/bin/cl-acltool -i"
+
+      startsecs = 0
+
+      autorestart = false
+
+      priority = 200
+
+      '
+  - operation: override
+    path: /var/lib/hbn/etc/cumulus/acl/policy.d/10-dhcp.rules
+    permissions: '0644'
+    raw: '[iptables]
+
+      -t filter -A FORWARD -p udp -d 255.255.255.255 --dport 67 -m physdev --physdev-in
+      pf0hpf_if -m comment --comment ''offload:0'' -j DROP
+
+      -t filter -A FORWARD -p udp -d 255.255.255.255 --dport 67 -m physdev --physdev-in
+      pf0vf0_if -m comment --comment ''offload:0'' -j DROP
+
+      -t filter -A FORWARD -p udp -d 255.255.255.255 --dport 67 -m physdev --physdev-in
+      pf0vf1_if -m comment --comment ''offload:0'' -j DROP
+
+      -t filter -A FORWARD -p udp -d 255.255.255.255 --dport 67 -m physdev --physdev-in
+      pf0vf2_if -m comment --comment ''offload:0'' -j DROP
+
+      -t filter -A FORWARD -p udp -d 255.255.255.255 --dport 67 -m physdev --physdev-in
+      pf0vf3_if -m comment --comment ''offload:0'' -j DROP
+
+      -t filter -A FORWARD -p udp -d 255.255.255.255 --dport 67 -m physdev --physdev-in
+      pf0vf4_if -m comment --comment ''offload:0'' -j DROP
+
+      -t filter -A FORWARD -p udp -d 255.255.255.255 --dport 67 -m physdev --physdev-in
+      pf0vf5_if -m comment --comment ''offload:0'' -j DROP
+
+      -t filter -A FORWARD -p udp -d 255.255.255.255 --dport 67 -m physdev --physdev-in
+      pf0vf6_if -m comment --comment ''offload:0'' -j DROP
+
+      -t filter -A FORWARD -p udp -d 255.255.255.255 --dport 67 -m physdev --physdev-in
+      pf0vf7_if -m comment --comment ''offload:0'' -j DROP
+
+      -t filter -A FORWARD -p udp -d 255.255.255.255 --dport 67 -m physdev --physdev-in
+      pf0vf8_if -m comment --comment ''offload:0'' -j DROP
+
+      -t filter -A FORWARD -p udp -d 255.255.255.255 --dport 67 -m physdev --physdev-in
+      pf0vf9_if -m comment --comment ''offload:0'' -j DROP
+
+      -t filter -A FORWARD -p udp -d 255.255.255.255 --dport 67 -m physdev --physdev-in
+      pf0vf10_if -m comment --comment ''offload:0'' -j DROP
+
+      -t filter -A FORWARD -p udp -d 255.255.255.255 --dport 67 -m physdev --physdev-in
+      pf0vf11_if -m comment --comment ''offload:0'' -j DROP
+
+      -t filter -A FORWARD -p udp -d 255.255.255.255 --dport 67 -m physdev --physdev-in
+      pf0vf12_if -m comment --comment ''offload:0'' -j DROP
+
+      -t filter -A FORWARD -p udp -d 255.255.255.255 --dport 67 -m physdev --physdev-in
+      pf0vf13_if -m comment --comment ''offload:0'' -j DROP
+
+      '
+  - operation: override
+    path: /etc/lldpd.d/lldp-interfaces.conf
+    permissions: '0644'
+    raw: 'configure system interface pattern *
+
+      '
+  - operation: override
+    path: /etc/default/lldpd
+    permissions: '0644'
+    raw: 'DAEMON_ARGS="-M 1"
+
+      '
+  - operation: override
+    path: /etc/mellanox/mlnx-bf.conf
+    permissions: '0644'
+    raw: 'ALLOW_SHARED_RQ="no"
+
+      IPSEC_FULL_OFFLOAD="no"
+
+      ENABLE_ESWITCH_MULTIPORT="yes"
+
+      '
+  - operation: override
+    path: /etc/mellanox/mlnx-ovs.conf
+    permissions: '0644'
+    raw: 'CREATE_OVS_BRIDGES="no"
+
+      OVS_DOCA="yes"
+
+      '
+  - operation: override
+    path: /etc/mellanox/mlnx-sf.conf
+    permissions: '0644'
+    raw: ''
+  - operation: override
+    path: /usr/local/sbin/nico-configure-ovn-encap-ip
+    permissions: '0755'
+    raw: "#!/bin/bash\nset -euo pipefail\nmapfile -t oob_ipv4_addresses < <(\n   \
+      \ ip -4 -o address show dev oob_net0 scope global |\n        awk '{sub(/\\/.*/,\
+      \ \"\", $4); if (NF) print $4}'\n)\nif (( ${#oob_ipv4_addresses[@]} != 1 ));\
+      \ then\n    echo \"expected exactly one global IPv4 address on oob_net0; found\
+      \ ${#oob_ipv4_addresses[@]}\" >&2\n    exit 1\nfi\novs-vsctl --timeout 15 set\
+      \ Open_vSwitch . \"external_ids:ovn-encap-ip=${oob_ipv4_addresses[0]}\"\n"
+  - operation: override
+    path: /etc/systemd/system/nico-ovn-encap-ip.service
+    permissions: '0644'
+    raw: '[Unit]
+
+      Description=Configure OVN tunnel encapsulation address
+
+      Wants=network-online.target
+
+      After=network-online.target openvswitch-switch.service openvswitch.service
+
+
+      [Service]
+
+      Type=oneshot
+
+      ExecStart=/usr/local/sbin/nico-configure-ovn-encap-ip
+
+      RemainAfterExit=yes
+
+
+      [Install]
+
+      WantedBy=multi-user.target
+
+      '
+  grub:
+    kernelParameters:
+    - hugepagesz=2048kB
+    - hugepages=512
+  nvconfig:
+  - device: '*'
+    parameters:
+    - PF_BAR2_ENABLE=0
+    - PER_PF_NUM_SF=1
+    - PF_TOTAL_SF=63
+    - PF_SF_BAR_SIZE=10
+    - NUM_PF_MSIX_VALID=0
+    - PF_NUM_PF_MSIX_VALID=1
+    - PF_NUM_PF_MSIX=228
+    - INTERNAL_CPU_MODEL=1
+    - INTERNAL_CPU_OFFLOAD_ENGINE=0
+    - SRIOV_EN=1
+    - LAG_RESOURCE_ALLOCATION=1
+    - NUM_OF_VFS=16
+    - HIDE_PORT2_PF=True
+    - NUM_OF_PF=1
+    - LINK_TYPE_P1=ETH
+    - LINK_TYPE_P2=ETH
+  ovs:
+    rawConfigScript: '#!/bin/bash
+
+      set -euo pipefail
+
+      /usr/local/libexec/nico-local-native-ovs
+
+      '

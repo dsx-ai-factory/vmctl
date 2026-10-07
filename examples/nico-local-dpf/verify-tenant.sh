@@ -62,8 +62,8 @@ assert_native_hbn() {
     jq -e 'length > 0' >/dev/null
   result=0
   status=$(hbn "$number" supervisorctl status nl2doca) || result=$?
-  [[ ($result == 0 || $result == 3) && $status == *STOPPED* ]] || {
-    echo "DPU $number must explicitly report nl2doca as STOPPED: $status" >&2
+  hbn_nl2doca_ready "$result" "$status" || {
+    echo "DPU $number has unexpected nl2doca state for native DOCA: $status" >&2
     return 1
   }
   "$VM_BIN" shell "nico-local-dpf-dpu-$number" -- sh -ec '

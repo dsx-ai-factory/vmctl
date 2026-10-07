@@ -28,7 +28,6 @@ variable "nico_host_arch" {
 variable "nico_local_tenant_bgp_binary" {
   type = string
 }
-variable "nico_local_vf_link_binary" { type = string }
 
 variable "vm_ssh_authorized_key" {
   type      = string
@@ -105,14 +104,6 @@ build {
     source      = var.nico_local_tenant_bgp_binary
     destination = "/tmp/nico-local-tenant-bgp"
   }
-  provisioner "file" {
-    source      = var.nico_local_vf_link_binary
-    destination = "/tmp/nico-local-vf-link"
-  }
-  provisioner "file" {
-    source      = "../dpu/nico-local-vf-link@.service"
-    destination = "/tmp/nico-local-vf-link@.service"
-  }
   provisioner "shell" {
     inline = [
       "sudo cloud-init status --wait",
@@ -122,8 +113,6 @@ build {
       "sudo install -m 0644 /tmp/91-nico-local-fmds.cfg /etc/cloud/cloud.cfg.d/91-nico-local-fmds.cfg",
       "sudo install -m 0644 /tmp/05-nico-local-admin.network /etc/systemd/network/05-nico-local-admin.network",
       "sudo install -m 0755 /tmp/nico-local-tenant-bgp /usr/local/libexec/nico-local-tenant-bgp",
-      "sudo install -m 0755 /tmp/nico-local-vf-link /usr/local/libexec/nico-local-vf-link",
-      "sudo install -m 0644 /tmp/nico-local-vf-link@.service /etc/systemd/system/nico-local-vf-link@.service",
       "sudo install -m 0644 /tmp/nico-local-tenant-bgp.service /etc/systemd/system/nico-local-tenant-bgp.service",
       "sudo sed -i 's/^bgpd=no/bgpd=yes/' /etc/frr/daemons",
       "sudo systemctl daemon-reload",

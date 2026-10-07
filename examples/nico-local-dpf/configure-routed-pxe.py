@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""Route PXE and API replies through the control-plane node, retaining OOB."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+
+def attachment_patch(deployment):
+    annotations = deployment['spec']['template']['metadata']['annotations']
+    networks = json.loads(annotations['k8s.v1.cni.cncf.io/networks'])
+    if not any(n['name'] == 'vm-oob' for n in networks):
+        raise ValueError('routed DPF PXE requires the separate vm-oob attachment')
+    if not any(n['name'] == 'vm-admin' for n in networks):
+        return {'spec': {'template': {'metadata': {'annotations': {
+            'k8s.v1.cni.cncf.io/networks': annotations['k8s.v1.cni.cncf.io/networks']}}}}}
+    networks = [n for n in networks if n['name'] != 'vm-admin']
+    return {'spec': {'template': {'metadata': {'annotations': {
+        'k8s.v1.cni.cncf.io/networks': json.dumps(networks)}}}}}
+
+
+def main():
+    kube = [str(Path(__file__).with_name('guest-kubectl.sh')),
+            '--request-timeout=30s', '-n', 'nico-system']
+    def run(*args):
+        return subprocess.run(kube + list(args), check=True, text=True,
+                              capture_output=True).stdout
+    try:
+        patches = {name: attachment_patch(json.loads(run('get', 'deployment/' + name, '-o', 'json')))
+                   for name in ('nico-pxe', 'nico-api')}
+        for name in ('nico-pxe-external', 'nico-pxe-external-80'):
+            run('patch', 'service/' + name, '--type=merge', '-p', json.dumps({
+                'spec': {'type': 'LoadBalancer', 'externalTrafficPolicy': 'Local'}}))
+        for name, patch in patches.items():
+            run('patch', 'deployment/' + name, '--type=merge', '-p', json.dumps(patch))
+            run('rollout', 'status', 'deployment/' + name, '--timeout=8m')
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+        detail = error.stderr if isinstance(error, subprocess.CalledProcessError) else str(error)
+        print(f'cannot configure routed provisioning services\n  system error: {detail}', file=sys.stderr)
+        return 1
+    print('PXE and API use routed services; OOB attachments retained.')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

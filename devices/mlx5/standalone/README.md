@@ -143,3 +143,99 @@ vm stack down -f devices/mlx5/standalone/vm-multifunction.yaml --force
 
 Expect two BlueField PFs at the addresses above, both bound to `mlx5_core`.
 This topology check does not enable switchdev or alter the DPU OS image.
+
+## Interrupt-driven DPDK benchmark
+
+`dpdk-forward.c` is a diagnostic forwarder for an isolated guest, with one
+mlx5 DPDK port and a raw `dpdkirq0` TAP. It requires the DPDK development
+package, rdma-core, and a working mlx5 userspace queue implementation. Build
+inside the guest:
+
+```sh
+cc -O2 -Wall -Wextra -Werror dpdk-forward.c -o dpdk-forward \
+  $(pkg-config --cflags --libs libdpdk)
+sudo ./dpdk-forward -l 0 -n 1 --no-huge -m 256 --no-telemetry \
+  --file-prefix=mlx5-irq -a 0000:01:00.0 -- interrupt
+```
+
+The program prints `READY` after creating its TAP. Configure that TAP in an
+isolated network namespace with MTU 1500 and no checksum/segmentation offloads.
+Interrupt mode drains work, arms RX, rechecks for arrivals, and waits for RX,
+TAP, or shutdown readiness without a timer. It submits each TX burst once and
+counts/frees rejected packets; it never retries a full TX queue. Accepted TX
+buffers remain owned by the PMD until completion. SIGINT or SIGTERM wakes the
+program and prints packet, drop, allocation-failure, and wakeup counters.
+The `poll` argument selects a busy-polling control for matched comparisons.
+
+`dpdk-benchmark.py` targets the existing `mlx5-dpu-b` performance fixture. It
+expects `/root/mlx5-perf/dpdk-forward`, the `mlx5-perf-backend.service`, an empty
+`mlx5-perf` namespace, the server-side TAP at `198.18.55.1/30`, and routed/NAT
+access to an iperf3 server at `10.0.2.2:15201`. It assigns `198.18.55.2/30` to
+the temporary TAP and removes that TAP by stopping the forwarder on exit.
+The fixture owner must remove the namespace, NAT rule, and backend service
+and restore IP forwarding after all runs. The runner does not create or
+remove the VM or configure the server-side fixture.
+
+```sh
+sudo python3 dpdk-benchmark.py interrupt /root/mlx5-perf/irq-results
+sudo python3 dpdk-benchmark.py poll /root/mlx5-perf/poll-results
+# Add a five-second UDP overload and post-overload recovery check:
+sudo env MLX5_OVERLOAD=1 python3 dpdk-benchmark.py interrupt \
+  /root/mlx5-perf/irq-overload-results
+```
+
+Each destination must be new. Results include spaced pings, idle and loaded
+process CPU, bidirectional TCP iperf JSON, and final forwarding counters.
+These compare DPDK-to-TAP forwarding modes, not vendor HBN/OVS datapaths.
+
+## DOCA representor discovery benchmark
+
+`doca-discovery-benchmark.py` calls the real vendor
+`doca_devinfo_rep_create_list()` API independently of OVS and DPF. Run it inside
+an existing DPU guest with native representors and a matching DOCA shared
+library exporting the device API. It opens the selected PF once, creates and
+frees a fresh list on every iteration, then closes the PF. It does not create
+SFs, change networking, install flows, or restart OVS.
+
+```sh
+python3 devices/mlx5/standalone/doca-discovery-benchmark.py \
+  --library /path/to/matching/libdoca_common.so \
+  --pci 0000:03:00.0 --iterations 95 --min-representors 64 \
+  > discovery.json
+```
+
+The library path is explicit: use the DOCA release matching the vendor OVS
+build. Some OVS packages embed DOCA and supply no loadable standalone library;
+the OVS executable cannot be passed as a shared library. Install the matching
+vendor runtime in the test guest before running this benchmark in that case.
+No SDK headers or Python dependencies are required.
+
+The default workload mirrors the observed lab scale: at least 64 representors
+and 95 serial list builds. The benchmark rejects an undersized topology or a
+changing returned count. `--filter net` selects network representors;
+`--filter all` measures the broader DOCA filter. Match the filter to the caller
+being compared; the previous OVS trace did not record its filter argument.
+This measures list construction only, not DPDK probing or the entire OVS
+representor-open operation.
+
+JSON records every iteration, first-call latency, nearest-rank p50/p95/max,
+total wall time, and process user/system CPU time. Construction and destruction
+are measured separately; initial device discovery/open and JSON rendering are
+outside the samples. There is no discarded warmup, cache flush, or synthetic
+sysfs tree. Repeated calls measure the naturally warmed kernel/DOCA state.
+Run several uninstrumented passes before adding strace/BPF; traced syscall
+latencies are not an uninstrumented performance baseline. Record the installed
+DOCA package version alongside the output.
+
+For scale comparisons, prepare real 1/16/64-representor standalone topologies
+and set `--min-representors` accordingly. This option validates scale; it does
+not allocate representors or cap how many DOCA enumerates. Compare the returned
+counts in the samples. A local Python run on a machine without DOCA and native
+mlx5 representors cannot provide a meaningful performance result.
+
+Harness checks (these validate cleanup, scale checks, and statistics, not DOCA
+performance):
+
+```sh
+python3 devices/mlx5/standalone/doca-discovery-benchmark-test.py
+```

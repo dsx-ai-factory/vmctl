@@ -310,7 +310,7 @@ func (b *orphanRecoveryBackend) ObserveBoot(ctx context.Context, machine domain.
 	return backend.BootObservation{Identity: identity, State: state}, nil
 }
 
-func (*orphanRecoveryBackend) ResumeBoot(context.Context, domain.Machine, func(context.Context) error) error {
+func (*orphanRecoveryBackend) ResumeBoot(context.Context, domain.Machine, backend.StartOptions, func(context.Context) error) error {
 	return errors.New("unexpected orphan recovery resume")
 }
 

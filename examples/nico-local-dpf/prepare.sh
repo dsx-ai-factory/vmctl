@@ -10,9 +10,12 @@ set -euo pipefail
 }
 
 example_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+if [[ ${NICO_LOCAL_PROFILE:-spark} == spark ]]; then
+  export NICO_LOCAL_HOST_COUNT=3
+fi
 . "$example_dir/topology.sh"
 repo_root=$(cd -- "$example_dir/../.." && pwd)
-: "${NICO_LOCAL_OVS_CNI_ARTIFACTS:?Set the directory produced by cni-image/build-image.sh}"
+: "${NICO_LOCAL_OVS_CNI_ARTIFACTS:?Set the directory produced by cni-image/export-stock.sh}"
 for file in cni-image.tar.gz cni-image.id cni-image.ref; do
   [[ -s $NICO_LOCAL_OVS_CNI_ARTIFACTS/$file ]] || {
     echo "missing CNI build artifact: $NICO_LOCAL_OVS_CNI_ARTIFACTS/$file" >&2; exit 1;
@@ -25,6 +28,10 @@ done
 source "$repo_root/library/bmc/bmc-mock/source.env"
 source "$example_dir/host-platform.sh"
 nico_local_select_host_platform
+if [[ ${NICO_LOCAL_PROFILE:-spark} == spark && $NICO_LOCAL_IMAGE_ARCH != arm64 ]]; then
+  echo "the Spark profile must be built on a native ARM64 host" >&2
+  exit 2
+fi
 default_nico_version=$BMC_MOCK_UPSTREAM_COMMIT
 if [[ "$#" -eq 1 ]]; then
   nico_version=$1
@@ -131,7 +138,12 @@ fi
 VM_BIN="$VM_BIN" bash "$example_dir/check-native-stack.sh" true
 
 install -d -m 0755 "$example_dir/output"
-python3 "$example_dir/render-stack.py" >"$example_dir/output/stack.yaml.tmp"
+renderer=render-spark.py
+case ${NICO_LOCAL_PROFILE:-spark} in
+  spark) ;;
+  *) echo "unknown NICO_LOCAL_PROFILE" >&2; exit 2 ;;
+esac
+python3 "$example_dir/$renderer" >"$example_dir/output/stack.yaml.tmp"
 mv -- "$example_dir/output/stack.yaml.tmp" "$example_dir/output/stack.yaml"
 stack_file=$example_dir/output/stack.yaml
 
@@ -154,6 +166,15 @@ build_images() (
   trap 'exit 129' HUP
   trap 'exit 130' INT
   trap 'exit 143' TERM
+
+  python3 "$example_dir/export-topology.py" "$stack_file" "$input_dir/topology.json"
+
+  native_spec=$input_dir/native-doca-spec.json
+  python3 - "$example_dir/flavors/doca-on-v1.yaml" "$native_spec" <<'PYTHON'
+import json, pathlib, sys, yaml
+spec = yaml.safe_load(pathlib.Path(sys.argv[1]).read_text())["spec"]
+pathlib.Path(sys.argv[2]).write_text(json.dumps(spec))
+PYTHON
 
   build_binary() {
     local arch=$1 name=$2
@@ -187,28 +208,23 @@ build_images() (
     -t nico-local-dpf/fabric:latest "$example_dir/fabric"
   build_native_image \
     -t "library/nico-deps-${NICO_LOCAL_IMAGE_ARCH}:latest" "$nico_deps_build"
-  build_binary arm64 flint
   PKR_VAR_nico_version="$nico_revision" \
-    PKR_VAR_vm_accelerator=kvm PKR_VAR_vm_cpu_model=host \
-    "$VM_BIN" image build \
+    build_native_image \
       -t "library/nico-images-${NICO_LOCAL_IMAGE_ARCH}:latest" "$nico_images_build"
   build_native_image \
     -t "library/nico-dpf-${NICO_LOCAL_IMAGE_ARCH}:latest" \
     "$nico_control_plane_build"
   build_binary "$NICO_LOCAL_IMAGE_ARCH" tenant-bgp
-  build_binary "$NICO_LOCAL_IMAGE_ARCH" vf-link -buildvcs=false
   PKR_VAR_nico_host_arch="$NICO_LOCAL_HOST_ARCH" \
     build_native_image \
       -t nico-local-dpf/host-os "$example_dir/host-os"
 
   export PKR_VAR_nico_scout_binary=$input_dir/forge-scout
-  build_binary arm64 vf-link -buildvcs=false
   for hardware_command in \
-    firmware-media hardware-init host-link \
-    platform-detect firmware-installer host-firmware-installer; do
+    firmware-media hardware-init \
+    firmware-installer host-firmware-installer; do
     build_binary arm64 "$hardware_command"
   done
-  build_binary arm64 ovsdb-proxy -buildvcs=false
   "$repo_root/library/bmc/build-inputs.sh" "$NICO_LOCAL_IMAGE_ARCH"
   build_native_image \
     -t "library/bmc-${NICO_LOCAL_IMAGE_ARCH}:latest" "$bmc_build"
@@ -217,7 +233,7 @@ build_images() (
     "$repo_root/library/roots/ubuntu-24.04-arm64/build"
   "$repo_root/library/dpu/build-inputs.sh"
   # Both recipes consume generated binaries outside their recipe directories.
-  # Reusing the recipe cache can silently retain an older backend or OVSDB shim.
+  # Reusing the recipe cache can silently retain older firmware helpers.
   build_arm_image --no-cache \
     -t library/dpu:latest "$repo_root/library/dpu/build"
   build_arm_image --no-cache \
@@ -237,9 +253,11 @@ build_images() (
   # so its cache key cannot detect changes to those embedded payloads.
   PKR_VAR_nico_control_plane_arch="$NICO_LOCAL_HOST_ARCH" \
     PKR_VAR_nico_control_plane_contract=dpf \
+    PKR_VAR_nico_local_topology="$input_dir/topology.json" \
     PKR_VAR_nico_build_cpus=16 PKR_VAR_nico_build_memory_mib=32768 \
     PKR_VAR_nico_local_dpu_image="$input_dir/dpu-image.vmi" \
     PKR_VAR_nico_local_host_image="$input_dir/host-image.vmi" \
+    PKR_VAR_nico_local_native_doca_spec="$native_spec" \
     PKR_VAR_nico_local_ovs_cni_artifacts="$cni_artifacts" \
     build_native_image --no-cache \
       -t nico-local-dpf/control-plane:latest "$repo_root/library/nico/lab"
@@ -252,6 +270,7 @@ build_images
 
 "$VM_BIN" stack up -f "$stack_file"
 VM_BIN="$VM_BIN" python3 "$example_dir/configure-service-uplink.py"
+VM_BIN="$VM_BIN" python3 "$example_dir/configure-routed-pxe.py"
 VM_BIN="$VM_BIN" python3 "$example_dir/configure-service-bgp.py"
 VM_BIN="$VM_BIN" python3 "$example_dir/verify-service-bgp.py"
 VM_BIN="$VM_BIN" "$example_dir/start-power-controller.sh"

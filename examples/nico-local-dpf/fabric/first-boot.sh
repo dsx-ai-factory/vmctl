@@ -54,6 +54,7 @@ if [ "$interface" != cp-uplink ]; then
   ip link set dev "$interface" name cp-uplink
 fi
 ip link set dev cp-uplink mtu 1500 up
+ip address replace 10.120.0.1/32 dev lo
 systemctl restart systemd-networkd
 # Install egress NAT before restarting FRR and declaring the fabric ready.
 /usr/local/libexec/nico-local-cluster-nat

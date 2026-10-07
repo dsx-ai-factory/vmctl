@@ -4,6 +4,7 @@
 package model
 
 import (
+	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/limits"
 	"strconv"
 
 	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/statistics"
@@ -20,4 +21,5 @@ func (m *Model) SetStatistics(c *statistics.Collection) {
 		name = "vf/" + strconv.Itoa(int(m.function))
 	}
 	m.stats = c.Group(name)
+	m.stats.Capacity(limits.SoftwareQueueDepth)
 }

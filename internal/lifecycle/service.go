@@ -102,24 +102,11 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 			return domain.Machine{}, err
 		}
 	}
-	change.startOptions.DeviceFilesystems = nil
-	change.startOptions.DeviceStateDirectory = s.StateDirectory
-	for _, attached := range machine.Devices {
-		if !attached.Descriptor.Filesystem || attached.Descriptor.Ports[attached.Port].Chip {
-			continue
-		}
-		directory, err := devicefs.Path(s.StateDirectory, attached.DeviceID)
-		if err != nil {
-			return domain.Machine{}, err
-		}
-		if !attached.Descriptor.Filesystem {
-			continue
-		}
-		if change.startOptions.DeviceFilesystems == nil {
-			change.startOptions.DeviceFilesystems = make(map[string]string)
-		}
-		change.startOptions.DeviceFilesystems[attached.DeviceID] = directory
+	options, err := s.deviceStartOptions(machine, change.startOptions)
+	if err != nil {
+		return domain.Machine{}, err
 	}
+	change.startOptions = options
 	if machine.BootIntent == nil {
 		return domain.Machine{}, stateRace("start", &machine, "an accepted boot intent")
 	}
@@ -739,4 +726,28 @@ func stateRace(operation string, machine *domain.Machine, expected string) error
 		},
 		Hint: "inspect the machine and retry", Cause: ErrInvalidState,
 	}
+}
+
+// deviceStartOptions derives attachment grants from the owning state catalog for
+// both new launches and recovery of an already-created, paused runtime.
+func (s transitionService) deviceStartOptions(machine domain.Machine, options backend.StartOptions) (backend.StartOptions, error) {
+	options.DeviceFilesystems = nil
+	options.DeviceStateDirectory = s.StateDirectory
+	for _, attached := range machine.Devices {
+		if !attached.Descriptor.Filesystem || attached.Descriptor.Ports[attached.Port].Chip {
+			continue
+		}
+		directory, err := devicefs.Path(s.StateDirectory, attached.DeviceID)
+		if err != nil {
+			return backend.StartOptions{}, err
+		}
+		if !attached.Descriptor.Filesystem {
+			continue
+		}
+		if options.DeviceFilesystems == nil {
+			options.DeviceFilesystems = make(map[string]string)
+		}
+		options.DeviceFilesystems[attached.DeviceID] = directory
+	}
+	return options, nil
 }

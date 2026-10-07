@@ -26,11 +26,6 @@ locals {
   ]
 }
 
-variable "nico_local_flint_binary" {
-  type    = string
-  default = "/dev/null"
-}
-
 variable "vm_ssh_authorized_key" {
   type      = string
   sensitive = true
@@ -164,11 +159,6 @@ build {
   provisioner "file" {
     source      = "../../images/cleanup-build-registry.sh"
     destination = "/tmp/nico-cleanup-build-registry"
-  }
-
-  provisioner "file" {
-    source      = var.nico_local_flint_binary
-    destination = "/tmp/nico-local-flint"
   }
 
   provisioner "file" {

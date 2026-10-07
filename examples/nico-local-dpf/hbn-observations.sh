@@ -37,3 +37,11 @@ fabric_preserves_next_hop() {
   jq -e --arg peer "$1" \
     '.[$peer].addressFamilyInfo.l2VpnEvpn.unchangedNextHopPropogatedToNbr == true' >/dev/null
 }
+
+# Native DOCA requires a running nl2doca process and successful status query.
+hbn_nl2doca_ready() {
+  [ "$1" = 0 ] || return 1
+  printf '%s\n' "$2" | awk '
+    NF { count++; if ($1 != "nl2doca" || $2 != "RUNNING") bad=1 }
+    END { exit !(count == 1 && !bad) }'
+}

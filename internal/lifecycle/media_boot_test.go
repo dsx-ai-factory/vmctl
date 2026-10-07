@@ -118,7 +118,7 @@ func (b *gatedMediaBackend) ObserveBoot(context.Context, domain.Machine) (backen
 	}
 	return backend.BootObservation{State: state, Identity: domain.ProcessIdentity{PID: 42, StartTime: 100, HostBootID: "host"}}, nil
 }
-func (b *gatedMediaBackend) ResumeBoot(ctx context.Context, m domain.Machine, gate func(context.Context) error) error {
+func (b *gatedMediaBackend) ResumeBoot(ctx context.Context, m domain.Machine, options backend.StartOptions, gate func(context.Context) error) error {
 	if err := gate(ctx); err != nil {
 		return err
 	}

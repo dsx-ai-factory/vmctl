@@ -33,25 +33,25 @@ func (m *Model) countOutOfBuffer(rq *nicObject) {
 
 func (m *Model) qCounterCommand(op uint16, in, out []byte) error {
 	if len(in) < 16 {
-		out[0] = 0x50
+		m.resourceFailure(out, 0x50)
 		return nil
 	}
 	if len(out) < 16 {
-		out[0] = 0x51
+		m.resourceFailure(out, 0x51)
 		return nil
 	}
 	if !m.initialized {
-		out[0] = 4
+		m.resourceFailure(out, 4)
 		return nil
 	}
 	if binary.BigEndian.Uint16(in[6:8]) != 0 {
-		out[0] = 3
+		m.resourceFailure(out, 3)
 		return nil
 	}
 	switch op {
 	case opAllocQCounter:
 		if len(in) != 16 || !allZero(in[8:16]) {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		for id := uint32(1); id <= qCounterLimit; id++ {
@@ -61,16 +61,16 @@ func (m *Model) qCounterCommand(op uint16, in, out []byte) error {
 				return nil
 			}
 		}
-		out[0] = 0xf
+		m.resourceFailure(out, 0xf)
 		return nil
 	case opDeallocQCounter:
 		if len(in) != 16 || !allZero(in[8:11]) || !allZero(in[12:16]) {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		id := uint32(in[11])
 		if !m.qCounters[id] {
-			out[0] = 5
+			m.resourceFailure(out, 5)
 			return nil
 		}
 		delete(m.qCounters, id)
@@ -78,16 +78,16 @@ func (m *Model) qCounterCommand(op uint16, in, out []byte) error {
 		return nil
 	case opQueryQCounter:
 		if len(in) != 32 || !allZero(in[8:24]) || in[24]&0x7f != 0 || !allZero(in[25:31]) {
-			out[0] = 3
+			m.resourceFailure(out, 3)
 			return nil
 		}
 		if len(out) < qCounterQueryOutSize {
-			out[0] = 0x51
+			m.resourceFailure(out, 0x51)
 			return nil
 		}
 		id := uint32(in[31])
 		if !m.qCounters[id] {
-			out[0] = 5
+			m.resourceFailure(out, 5)
 			return nil
 		}
 		// #nosec G115 -- query_q_counter_out's out_of_buffer wire field is

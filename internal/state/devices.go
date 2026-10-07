@@ -20,18 +20,21 @@ func (s *Store) ListDevices(ctx context.Context) ([]domain.VirtualDevice, error)
 }
 
 func listDevices(ctx context.Context, r sqlRunner) ([]domain.VirtualDevice, error) {
-	rows, err := r.QueryContext(ctx, `SELECT id, name, stack, build, library, descriptor, phase, image, image_digest, lifecycle_epoch FROM virtual_devices ORDER BY name`)
+	rows, err := r.QueryContext(ctx, `SELECT id, name, stack, build, library, descriptor, phase, image, image_digest, lifecycle_epoch, parameters FROM virtual_devices ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
 	var result []domain.VirtualDevice
 	for rows.Next() {
 		var d domain.VirtualDevice
-		var descriptor string
-		if err := rows.Scan(&d.ID, &d.Name, &d.Stack, &d.Build, &d.Library, &descriptor, &d.Phase, &d.Image, &d.ImageDigest, &d.LifecycleEpoch); err != nil {
+		var descriptor, parameters string
+		if err := rows.Scan(&d.ID, &d.Name, &d.Stack, &d.Build, &d.Library, &descriptor, &d.Phase, &d.Image, &d.ImageDigest, &d.LifecycleEpoch, &parameters); err != nil {
 			return nil, closeRows(err, rows)
 		}
 		if err := json.Unmarshal([]byte(descriptor), &d.Descriptor); err != nil {
+			return nil, closeRows(stateDecodeError(err), rows)
+		}
+		if err := json.Unmarshal([]byte(parameters), &d.Parameters); err != nil {
 			return nil, closeRows(stateDecodeError(err), rows)
 		}
 		result = append(result, d)
@@ -87,7 +90,11 @@ func (s *Store) AddDevice(ctx context.Context, d domain.VirtualDevice) error {
 		if err != nil {
 			return err
 		}
-		if _, err := r.ExecContext(ctx, `INSERT INTO virtual_devices(id,name,stack,build,library,descriptor,image,image_digest) VALUES(?,?,?,?,?,?,?,?)`, d.ID, d.Name, d.Stack, d.Build, d.Library, string(descriptor), d.Image, d.ImageDigest); err != nil {
+		parameters, err := json.Marshal(d.Parameters)
+		if err != nil {
+			return err
+		}
+		if _, err := r.ExecContext(ctx, `INSERT INTO virtual_devices(id,name,stack,build,library,descriptor,image,image_digest,parameters) VALUES(?,?,?,?,?,?,?,?,?)`, d.ID, d.Name, d.Stack, d.Build, d.Library, string(descriptor), d.Image, d.ImageDigest, string(parameters)); err != nil {
 			return err
 		}
 		for _, p := range d.Ports {
@@ -202,7 +209,7 @@ func syncMachineDevices(ctx context.Context, r sqlRunner, machine domain.Machine
 }
 
 func hydrateMachineDevices(ctx context.Context, r sqlRunner, machine *domain.Machine) error {
-	rows, err := r.QueryContext(ctx, `SELECT b.name,b.device_id,d.name,b.port,d.library,d.descriptor,p.policy,b.lifecycle,b.pci_address
+	rows, err := r.QueryContext(ctx, `SELECT b.name,b.device_id,d.name,b.port,d.library,d.descriptor,p.policy,b.lifecycle,b.pci_address,d.parameters
 FROM machine_device_bindings b JOIN virtual_devices d ON d.id=b.device_id
 JOIN virtual_device_ports p ON p.device_id=b.device_id AND p.port=b.port WHERE b.machine_id=? ORDER BY b.name`, machine.ID)
 	if err != nil {
@@ -210,8 +217,8 @@ JOIN virtual_device_ports p ON p.device_id=b.device_id AND p.port=b.port WHERE b
 	}
 	for rows.Next() {
 		var a domain.DeviceAttachment
-		var descriptor, policy, grants string
-		if err := rows.Scan(&a.Name, &a.DeviceID, &a.Source, &a.Port, &a.Library, &descriptor, &policy, &grants, &a.PCIAddress); err != nil {
+		var descriptor, policy, grants, parameters string
+		if err := rows.Scan(&a.Name, &a.DeviceID, &a.Source, &a.Port, &a.Library, &descriptor, &policy, &grants, &a.PCIAddress, &parameters); err != nil {
 			return closeRows(err, rows)
 		}
 		if err := json.Unmarshal([]byte(descriptor), &a.Descriptor); err != nil {
@@ -221,6 +228,9 @@ JOIN virtual_device_ports p ON p.device_id=b.device_id AND p.port=b.port WHERE b
 			return closeRows(stateDecodeError(err), rows)
 		}
 		if err := json.Unmarshal([]byte(grants), &a.Lifecycle); err != nil {
+			return closeRows(stateDecodeError(err), rows)
+		}
+		if err := json.Unmarshal([]byte(parameters), &a.Parameters); err != nil {
 			return closeRows(stateDecodeError(err), rows)
 		}
 		machine.Devices = append(machine.Devices, a)

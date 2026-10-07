@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+[Unit]
+Description=Revalidate NICo control-plane readiness after boot
+After=cloud-final.service snap.microk8s.daemon-kubelite.service vm-nico-configure-runtime.service vm-nico-vault-unseal.service
+Wants=cloud-final.service snap.microk8s.daemon-kubelite.service vm-nico-configure-runtime.service vm-nico-vault-unseal.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/vm-nico-restore-ready
+TimeoutStartSec=90s
+Restart=on-failure
+RestartSec=20s
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

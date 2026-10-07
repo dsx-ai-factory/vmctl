@@ -6,7 +6,9 @@ package state
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"maps"
 	"reflect"
 	"sort"
 
@@ -41,7 +43,8 @@ func validateDeviceImageUpdates(stack string, devices []domain.VirtualDevice, up
 		if expected.Stack != stack || expected.Phase != "ready" || !singleOrigin(expected) || !singleOrigin(desired) || !deviceartifact.ValidDigest(desired.ImageDigest) || desired.Library == "" {
 			return deviceImageUpdateConflict(expected.Name, "device is not eligible for an image update")
 		}
-		// Only the image or build source, immutable package digest, and library can change.
+		// Only the package selection and shared device parameters can change.
+		desired.Parameters = expected.Parameters
 		desired.Image, desired.Build, desired.ImageDigest, desired.Library = expected.Image, expected.Build, expected.ImageDigest, expected.Library
 		if !reflect.DeepEqual(desired, expected) {
 			return deviceImageUpdateConflict(expected.Name, "device identity, descriptor, or bindings changed")
@@ -89,7 +92,7 @@ func (s *Store) UpdateDeviceImages(ctx context.Context, stack string, updates []
 			return err
 		}
 		for _, update := range updates {
-			if update.Expected.ImageDigest == update.Desired.ImageDigest && update.Expected.Library == update.Desired.Library {
+			if update.Expected.ImageDigest == update.Desired.ImageDigest && update.Expected.Library == update.Desired.Library && maps.Equal(update.Expected.Parameters, update.Desired.Parameters) {
 				continue
 			}
 			for _, machine := range machines {
@@ -102,7 +105,11 @@ func (s *Store) UpdateDeviceImages(ctx context.Context, stack string, updates []
 		}
 		for _, update := range updates {
 			d := update.Desired
-			if _, err := r.ExecContext(ctx, `UPDATE virtual_devices SET image=?, build=?, image_digest=?, library=? WHERE id=?`, d.Image, d.Build, d.ImageDigest, d.Library, d.ID); err != nil {
+			parameters, err := json.Marshal(d.Parameters)
+			if err != nil {
+				return err
+			}
+			if _, err := r.ExecContext(ctx, `UPDATE virtual_devices SET image=?, build=?, image_digest=?, library=?, parameters=? WHERE id=?`, d.Image, d.Build, d.ImageDigest, d.Library, string(parameters), d.ID); err != nil {
 				return err
 			}
 		}

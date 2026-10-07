@@ -83,7 +83,7 @@ func TestNativeSFRepresentorForwardingAndIsolation(t *testing.T) {
 	switchTestRule(t, m, fdb, group, 1, 0x8000, 0, 0, 0)
 	switchTestRule(t, m, fdb, group, 2, 0, 9, 0, 0xffff)
 	frame := ethernetFrame()
-	for _, packet := range []switchPacket{{0, 8, frame}, {0x8001, 7, frame}} {
+	for _, packet := range []switchPacket{{source: 0, sqn: 8, frame: frame}, {source: 0x8001, sqn: 7, frame: frame}} {
 		if _, err := m.forwardSwitch(packet); err != nil {
 			t.Fatal(err)
 		}
@@ -92,7 +92,7 @@ func TestNativeSFRepresentorForwardingAndIsolation(t *testing.T) {
 	if len(link.rx) != 0 {
 		t.Fatal("unmatched source port or SQ reached an SF")
 	}
-	if ok, err := m.forwardSwitch(switchPacket{0, 7, frame}); err != nil || !ok {
+	if ok, err := m.forwardSwitch(switchPacket{source: 0, sqn: 7, frame: frame}); err != nil || !ok {
 		t.Fatalf("representor transmit: %v", err)
 	}
 	if got, ok := link.TryReceive(); !ok || !bytes.Equal(got, frame) {
@@ -105,7 +105,7 @@ func TestNativeSFRepresentorForwardingAndIsolation(t *testing.T) {
 	// Sending to it must not fill a queue that blocks unrelated switch traffic.
 	m.sfs[0].model.initialized = false
 	for range 129 {
-		if ok, err := m.forwardSwitch(switchPacket{0, 7, frame}); err != nil || !ok {
+		if ok, err := m.forwardSwitch(switchPacket{source: 0, sqn: 7, frame: frame}); err != nil || !ok {
 			t.Fatalf("uninitialized SF blocked the switch: %v", err)
 		}
 	}
@@ -148,14 +148,14 @@ func TestNativeSFRepresentorForwardingAndIsolation(t *testing.T) {
 	uplink.blocked = true
 	c := &statistics.Collection{}
 	m.SetStatistics(c)
-	if ok, err := m.forwardSwitch(switchPacket{0, 9, frame}); err != nil || !ok {
+	if ok, err := m.forwardSwitch(switchPacket{source: 0, sqn: 9, frame: frame}); err != nil || !ok {
 		t.Fatalf("uplink backpressure: consumed=%v error=%v", ok, err)
 	}
 	if got := c.Snapshot()["pf"]["queue_full_drops"]; got != 1 {
 		t.Fatalf("uplink backpressure was not dropped and counted: queue_full_drops=%d", got)
 	}
 	uplink.blocked = false
-	if ok, err := m.forwardSwitch(switchPacket{0, 9, frame}); err != nil || !ok {
+	if ok, err := m.forwardSwitch(switchPacket{source: 0, sqn: 9, frame: frame}); err != nil || !ok {
 		t.Fatalf("uplink forwarding: %v", err)
 	}
 	if len(uplink.tx) != 1 || !bytes.Equal(uplink.tx[0], frame) {
@@ -302,11 +302,11 @@ func TestRepresentorTransmitDoesNotDependOnUplinkCarrier(t *testing.T) {
 			}
 			// Internal switching must not bypass the external uplink's policy
 			// or let a down destination block unrelated SF traffic.
-			if consumed, err := m.forwardSwitch(switchPacket{0, 2, frame}); err != nil || !consumed || len(uplink.tx) != 0 {
+			if consumed, err := m.forwardSwitch(switchPacket{source: 0, sqn: 2, frame: frame}); err != nil || !consumed || len(uplink.tx) != 0 {
 				t.Fatalf("down uplink forwarding: consumed=%v packets=%d error=%v", consumed, len(uplink.tx), err)
 			}
 			m.port.admin, m.port.vportAdmin = 1, 2
-			if consumed, err := m.forwardSwitch(switchPacket{0, 2, frame}); err != nil || !consumed || len(uplink.tx) != 1 {
+			if consumed, err := m.forwardSwitch(switchPacket{source: 0, sqn: 2, frame: frame}); err != nil || !consumed || len(uplink.tx) != 1 {
 				t.Fatalf("restored uplink forwarding: consumed=%v packets=%d error=%v", consumed, len(uplink.tx), err)
 			}
 		})

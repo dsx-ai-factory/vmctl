@@ -71,9 +71,9 @@ for scenario in amd64 arm64 go-failure export-failure signal; do
       $0 == "image:nico-local-dpf/control-plane:latest" {if (!dpu || dpu>=NR) exit 1; checked=1}
       END {if (!checked) exit 1}
     ' "$fixture/log"
-    # Assert the generated shim we must embed, rather than a brittle total
+    # Assert the firmware helper we must embed, rather than a brittle total
     # that changes whenever unrelated build inputs are added or removed.
-    [[ $(grep -c '^go:arm64:ovsdb-proxy$' "$fixture/log") == 1 ]]
+    [[ $(grep -c '^go:arm64:firmware-media$' "$fixture/log") == 1 ]]
   fi
   : >"$fixture/log"
 done

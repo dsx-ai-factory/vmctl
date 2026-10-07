@@ -11,10 +11,12 @@ set +a
 
 configure_runtime=${VM_NICO_CONFIGURE_RUNTIME_COMMAND:-/usr/local/libexec/vm-nico-configure-runtime}
 configure_topology=${VM_NICO_CONFIGURE_TOPOLOGY_COMMAND:-/usr/local/libexec/vm-nico-configure-topology}
+image_topology=${NICO_LOCAL_IMAGE_TOPOLOGY_FILE:-/usr/share/nico-local/image-topology.json}
+check_image_topology=${NICO_LOCAL_IMAGE_TOPOLOGY_COMMAND:-/usr/local/libexec/nico-local-image-topology}
 deps_first_boot=${VM_NICO_DEPS_FIRST_BOOT_COMMAND:-/usr/local/libexec/vm-nico-deps-first-boot}
 refresh_certificates=${VM_NICO_REFRESH_CERTIFICATES_COMMAND:-/usr/local/libexec/vm-nico-refresh-certificates}
 configure_dpf_bfb=${NICO_LOCAL_CONFIGURE_DPF_BFB_COMMAND:-/usr/local/libexec/nico-local-configure-dpf-bfb}
-configure_hbn_chart=${NICO_LOCAL_CONFIGURE_HBN_CHART_COMMAND:-/usr/share/nico-local/hbn-chart/tools/configure-site.sh}
+configure_hbn_chart=${NICO_LOCAL_CONFIGURE_HBN_CHART_COMMAND:-/usr/share/nico-local/hbn/configure-site.sh}
 configure_hardware_chart=${NICO_LOCAL_CONFIGURE_HARDWARE_CHART_COMMAND:-/usr/share/nico-local/dpu-hardware-chart/tools/configure.sh}
 configure_ovs_cni=${NICO_LOCAL_CONFIGURE_OVS_CNI_COMMAND:-/usr/share/nico-local/ovs-cni/configure.sh}
 prepare_control_plane=${NICO_LOCAL_PREPARE_CONTROL_PLANE_COMMAND:-/usr/share/nico-local/attach-nico.sh}
@@ -53,22 +55,25 @@ esac
 
 "$configure_runtime"
 "$deps_first_boot"
-# Keep runtime-attached applications at zero replicas while Helm applies the
-# cloud-init topology. Their pod templates are completed only after Multus and
-# the VM-created bridges are available.
-VM_NICO_DEFER_APPLICATION_START=true "$configure_topology"
-# The topology Helm upgrade is the final writer of the site ConfigMap and keeps
-# nico-api stopped. Reassert the image-built BFB selection before attachment
-# starts the API and its startup-only DPF initialization.
-"$configure_dpf_bfb"
-if [ "$provisioning_mode" = dpf ]; then
-  # Restore the packaged chart selection after topology's Helm upgrade, before
-  # startup-only NICo reconciliation. No publication or chart patch at launch.
-  bash "$configure_hbn_chart"
-  bash "$configure_hardware_chart"
-  KUBECTL_BIN=/snap/microk8s/current/kubectl \
-    KUBECONFIG=/var/snap/microk8s/current/credentials/client.config \
-    bash "$configure_ovs_cni"
+if [ -f "$image_topology" ]; then
+  # The lab image already contains these values and quiesced applications.
+  # Fail on drift instead of changing service addresses under running DNS.
+  "$check_image_topology" validate "$image_topology"
+else
+  # Compatibility for lab images built without a fixed topology.
+  VM_NICO_DEFER_APPLICATION_START=true "$configure_topology"
+  # Reassert the image-built BFB selection before attachment starts the API and
+  # its startup-only DPF initialization.
+  "$configure_dpf_bfb"
+  if [ "$provisioning_mode" = dpf ]; then
+    # Ensure the packaged chart selection before startup-only NICo reconciliation,
+    # including images that still apply topology at boot. No publication at launch.
+    bash "$configure_hbn_chart"
+    bash "$configure_hardware_chart"
+    KUBECTL_BIN=/snap/microk8s/current/kubectl \
+      KUBECONFIG=/var/snap/microk8s/current/credentials/client.config \
+      bash "$configure_ovs_cni"
+  fi
 fi
 "$refresh_certificates"
 

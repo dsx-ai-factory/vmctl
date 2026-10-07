@@ -78,6 +78,16 @@ func readConfiguration(bar Registers) (control.Configuration, error) {
 	if err != nil {
 		return c, err
 	}
+	macWord, err := bar.Read(firmware.FactoryMAC)
+	if err != nil {
+		return c, err
+	}
+	for i := range c.BaseMAC {
+		c.BaseMAC[i] = byte((macWord >> (8 * i)) & 255)
+	}
+	if macWord>>48 != 0 || (c.BaseMAC != ([6]byte{}) && !control.ValidFactoryMAC(c.BaseMAC)) {
+		return c, failure("Device configuration snapshot is invalid", nil)
+	}
 	var serial [32]byte
 	for offset := uint64(0); offset < uint64(len(serial)); offset += 8 {
 		word, err := bar.Read(firmware.Serial + offset)

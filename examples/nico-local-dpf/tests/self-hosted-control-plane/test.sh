@@ -49,17 +49,24 @@ fi
 assert_has_networks nico-local-dpf-nico \
   nico-local-dpf-admin nico-local-dpf-oob-underlay nico-local-dpf-fabric
 for number in 1 2; do
-  assert_has_networks "nico-local-dpf-host-$number" \
-    nico-local-dpf-admin "nico-local-dpf-host-link-$number"
+  # Hosts provision through the modeled mlx5 function, without virtio NICs.
+  host_body=$(section "nico-local-dpf-host-$number")
+  grep -Fq '    nics: []' <<<"$host_body"
+  if grep -Fq -- '- network:' <<<"$host_body"; then
+    echo "tenant host $number has an unexpected network attachment" >&2
+    exit 1
+  fi
+  grep -Fq "source: mlx5nic-$number" <<<"$host_body"
+  grep -Fq 'port: host' <<<"$host_body"
   assert_has_networks "nico-local-dpf-dpu-$number" \
-    nico-local-dpf-oob-underlay "nico-local-dpf-uplink-$number" \
-    "nico-local-dpf-host-link-$number" "nico-local-dpf-uplink-${number}b"
+    nico-local-dpf-oob-underlay "nico-local-dpf-boot-isolated-$number" \
+    "nico-local-dpf-host-link-$number" "nico-local-dpf-boot-isolated-${number}b"
   assert_has_networks "nico-local-dpf-host-bmc-$number" nico-local-dpf-oob-underlay
   assert_has_networks "nico-local-dpf-dpu-bmc-$number" nico-local-dpf-oob-underlay
 done
 assert_has_networks nico-local-dpf-tor \
   nico-local-dpf-uplink-1 nico-local-dpf-uplink-2 \
-  nico-local-dpf-uplink-1b nico-local-dpf-uplink-2b
+  nico-local-dpf-uplink-1b nico-local-dpf-uplink-2b nico-local-dpf-fabric
 test "$(grep -Fc 'image: nico-local-dpf/dpu-target' "$stack")" -eq 2
 test "$(grep -Ec '^[[:space:]]+(image|tag): nico-local-dpf/host$' "$stack")" -eq 2
 test ! -e "$example_dir/nico-bootstrap.vm.yaml"
@@ -101,14 +108,14 @@ expected_bmc_image=$(
 )
 test "$(grep -Fc "value: $expected_bmc_image" "$stack")" -eq 4
 if find "$repo_root/library/nico" "$example_dir" -type f -name '*.patch' \
-    ! -path '*/bmc-mock/*' -print -quit | grep -q .; then
+    ! -path '*/bmc-mock/*' \
+    -print -quit | grep -q .; then
   echo 'an unapproved source patch remains in the NICo DPF path' >&2
   exit 1
 fi
 
 shim_names=(
-  bmc-proxy dhcp-relay firmware-installer firmware-media flint hardware-init host-link
-  platform-detect ovs-cni
+  bmc-proxy dhcp-relay firmware-installer firmware-media hardware-init
   registry-proxy installer-media
 )
 for shim in "${shim_names[@]}"; do
@@ -133,7 +140,7 @@ grep -Fq 'NICO_DPF_HELM_REPOSITORY=oci://192.168.49.250:32443/nico' \
 
 grep -Fq 'source      = var.nico_local_firmware_media_binary' \
   "$example_dir/dpu/Image.pkr.hcl"
-grep -Fq 'source      = var.nico_local_host_link_binary' \
+grep -Fq 'source      = var.nico_local_hardware_init_binary' \
   "$example_dir/dpu/Image.pkr.hcl"
 grep -Fq 'source      = var.nico_local_dhcp_relay_binary' "$lab_dir/Image.pkr.hcl"
 grep -Fq 'source      = var.nico_local_firmware_installer_binary' "$lab_dir/Image.pkr.hcl"
@@ -199,7 +206,8 @@ fi
 
 grep -Fq 'get dpuflavors' "$lab_dir/configure-static-dpf.sh"
 grep -Fq 'rawConfigScript' "$lab_dir/configure-static-dpf.sh"
-grep -Fq 'datapath_type=system' "$lab_dir/configure-static-dpf.sh"
+grep -Fq 'native_spec=' "$lab_dir/configure-static-dpf.sh"
+grep -Fq 'datapath_type=netdev' "$example_dir/dpu/native-ovs.sh"
 if rg -n 'resourceType[=:].*veth|DPUServiceNAD.*veth' \
     "$example_dir/provision-dpf.sh" "$lab_dir"; then
   echo 'example rewrites a DPF service resource type' >&2

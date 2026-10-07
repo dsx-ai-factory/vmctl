@@ -35,9 +35,18 @@ for attempt in $(seq 1 120); do
   if after=$($VM_BIN shell "$target" -- cat /proc/sys/kernel/random/boot_id 2>/dev/null) &&
     [ "$after" != "$before" ]; then
     for report_attempt in $(seq 1 60); do
-      marker=/run/nico-local-host-link-ready
-      if $VM_BIN shell "$target" -- test -f "$marker" 2>/dev/null; then
-        echo "$target rebooted through its NICo-facing Redfish BMC and restored the modeled host link"
+      if $VM_BIN shell "$target" -- sudo sh -ec '
+          test -f /run/nico-native-ovs-configured
+          systemctl is-active --quiet ovs-vswitchd.service
+          for port in p0 p1 hostpf0; do
+            ofport=$(ovs-vsctl --timeout=2 get Interface "$port" ofport)
+            case "$ofport" in ""|*[!0-9]*) exit 1;; esac
+            [ "$ofport" -gt 0 ]
+            port_error=$(ovs-vsctl --timeout=2 get Interface "$port" error)
+            case "$port_error" in "[]"|\"\") ;; *) exit 1;; esac
+          done
+      ' 2>/dev/null; then
+        echo "$target rebooted through its NICo-facing Redfish BMC and restored native DOCA ports"
         exit 0
       fi
       sleep 2

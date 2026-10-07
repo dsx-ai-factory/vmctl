@@ -7,6 +7,10 @@
 #undef type_init
 #define type_init(function)
 #include "../vmctl-pci.c"
+
+/* Callback-only fixtures never install read-memory apertures. */
+void memory_region_del_subregion(MemoryRegion *parent, MemoryRegion *child) { abort(); }
+void object_unparent(Object *object) { abort(); }
 void qemu_flush_coalesced_mmio_buffer(void) {}
 
 QEMUBH *qemu_bh_new_full(QEMUBHFunc *cb, void *opaque, const char *name,

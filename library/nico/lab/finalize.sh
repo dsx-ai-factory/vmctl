@@ -59,6 +59,10 @@ report_bfb_selection() {
 cloud-init status --wait
 /snap/bin/microk8s status --wait-ready
 /usr/local/libexec/vm-nico-wait-registry
+# Apply the example's final service VIPs before publishing artifacts and
+# capturing the lab image. First boot validates this topology instead of
+# mutating Helm values while DNS is already serving the parent image's VIPs.
+/usr/local/libexec/nico-local-image-topology bake /tmp/nico-local-topology.json
 /snap/bin/microk8s kubectl rollout status \
   deployment/nico-api -n nico-system --timeout=15m
 # Keycloak 24 otherwise derives its frontend issuer from each request Host.
@@ -156,15 +160,14 @@ if [ "$provisioning_mode" = dpf ]; then
   KUBECTL_BIN=/snap/microk8s/current/kubectl \
     KUBECONFIG=/var/snap/microk8s/current/credentials/client.config \
     bash /usr/share/nico-local/ovs-cni/configure.sh
-  cp -a /tmp/hbn-chart /usr/share/nico-local/hbn-chart
+  cp -a /tmp/hbn /usr/share/nico-local/hbn
   cp -a /tmp/dpu-hardware-chart /usr/share/nico-local/dpu-hardware-chart
-  bash /usr/share/nico-local/hbn-chart/tools/publish.sh oci://localhost:32000/nico --plain-http
   CHART_DIRECTORY=/usr/share/nico-local/dpu-hardware-chart \
-    bash /usr/share/nico-local/hbn-chart/tools/publish.sh oci://localhost:32000/nico --plain-http
+    bash /usr/share/nico-local/dpu-hardware-chart/tools/publish.sh oci://localhost:32000/nico --plain-http
   bash /usr/share/nico-local/dpu-hardware-chart/tools/configure.sh
   NICO_LOCAL_KUBECTL_BIN=/snap/microk8s/current/kubectl \
   NICO_LOCAL_KUBECONFIG=/var/snap/microk8s/current/credentials/client.config \
-    bash /usr/share/nico-local/hbn-chart/tools/configure-site.sh
+    bash /usr/share/nico-local/hbn/configure-site.sh
 fi
 # NICo reads [dpf] only at process startup. Replace the single API pod so the
 # final image captures the BFB and DPUDeployment selected from the built DPU
@@ -240,9 +243,9 @@ NICO_LOCAL_KUBECTL_BIN=/snap/microk8s/current/kubectl \
 NICO_LOCAL_KUBECONFIG=/var/snap/microk8s/current/credentials/client.config \
   /usr/local/libexec/nico-local-configure-host-os
 
-# Capture the runtime-attached applications at zero replicas. The lab's first
-# boot prepares their Multus configuration, starts API and REST, completes the
-# runtime DPF setup, and then activates discovery before owner enrollment.
+# Capture attached applications at zero replicas. Finalization stages their
+# Multus configuration; first boot starts API and REST, installs fresh registry
+# trust, and then activates discovery before owner enrollment.
 quiesce_deployment() {
   bash /tmp/nico-local-quiesce-deployment "$1" "$2"
 }
@@ -250,6 +253,11 @@ for deployment in nico-api nico-pxe nico-dhcp nico-bmc-proxy; do
   quiesce_deployment nico-system "$deployment"
 done
 quiesce_deployment nico-rest nico-rest-api
+
+# All addresses, network names, PXE URLs, and host inventory are build inputs.
+# Stage pod templates with replicas at zero; the real VM bridges are only
+# required when first boot starts the applications.
+/usr/local/libexec/nico-local-image-topology stage /usr/share/nico-local/image-topology.json
 
 docker system prune --all --force --volumes
 rm -rf /var/cache/nico-local-mkosi

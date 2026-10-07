@@ -19,6 +19,7 @@ type durableBootBackend struct {
 	observationErr error
 	resumeErr      error
 	remainPaused   bool
+	resumeOptions  backend.StartOptions
 	resumes        int
 	starts         int
 	kills          int
@@ -27,10 +28,11 @@ type durableBootBackend struct {
 func (b *durableBootBackend) ObserveBoot(context.Context, domain.Machine) (backend.BootObservation, error) {
 	return backend.BootObservation{State: b.execution, Identity: domain.ProcessIdentity{PID: 42, StartTime: 100, HostBootID: "host"}}, b.observationErr
 }
-func (b *durableBootBackend) ResumeBoot(ctx context.Context, m domain.Machine, gate func(context.Context) error) error {
+func (b *durableBootBackend) ResumeBoot(ctx context.Context, m domain.Machine, options backend.StartOptions, gate func(context.Context) error) error {
 	if err := gate(ctx); err != nil {
 		return err
 	}
+	b.resumeOptions = options
 	b.resumes++
 	if !b.remainPaused {
 		b.execution = backend.BootExecuting
@@ -132,6 +134,9 @@ func TestPausedBootWithLostResumeAcknowledgementIsAdopted(t *testing.T) {
 	saved, err := store.Resolve(t.Context(), machine.ID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if provider.resumeOptions.DeviceStateDirectory != store.Dir() {
+		t.Fatalf("recovery lost catalog: %+v", provider.resumeOptions)
 	}
 	if saved.BootIntent == nil || saved.State != domain.MachineStopped {
 		t.Fatal("failed attempt consumed intent")
