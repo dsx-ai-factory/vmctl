@@ -33,7 +33,7 @@ func (m *Model) publishSFInitSegment(index int) {
 	sf := &m.sfs[index]
 	if sf.model != nil && sf.state >= sfActive {
 		child := sf.model
-		segment = SFInitSegment{uint32(child.Read(4, 4)), uint32(child.Read(commandAddressHigh, 4)), uint32(child.Read(commandAddressLow, 4)), uint32(child.Read(0x1fc, 4))}
+		segment = SFInitSegment{uint32(child.Read(4, 4) & 0xffffffff), uint32(child.Read(commandAddressHigh, 4) & 0xffffffff), uint32(child.Read(commandAddressLow, 4) & 0xffffffff), uint32(child.Read(0x1fc, 4) & 0xffffffff)}
 	}
 	m.sfInitObserver(index, segment)
 }

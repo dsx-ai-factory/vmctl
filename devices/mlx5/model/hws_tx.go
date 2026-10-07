@@ -30,15 +30,6 @@ func (m *Model) steerTransmitWithRegisterA(frames [][]byte, registerA uint32) ([
 	return kept, evaluations
 }
 
-// Packet wrappers without a WQE seed start with REG_A zero. Normal SEND/TSO
-// supplies REG_A from its Ethernet segment; hairpin supplies peer RX REG_B.
-func (m *Model) steerTransmitPacket(frame []byte, match [512]byte, registerB uint32) ([]byte, *flowEvaluation, bool, error) {
-	return m.steerTransmitTagged(frame, match, registerB, 0)
-}
-func (m *Model) steerTransmitTagged(frame []byte, match [512]byte, registerB, flowTag uint32) ([]byte, *flowEvaluation, bool, error) {
-	return m.steerTransmitRegisters(frame, match, 0, registerB, flowTag)
-}
-
 func (m *Model) steerTransmitRegisters(frame []byte, match [512]byte, registerA, registerB, flowTag uint32) ([]byte, *flowEvaluation, bool, error) {
 	packet := &flowPacket{frame: frame, registerA: registerA, registerB: registerB, flowTag: flowTag}
 	evaluation := &flowEvaluation{octets: uint64(len(frame))}

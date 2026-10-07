@@ -196,7 +196,7 @@ func (m *Model) recordResourceMutation(op, mod uint16, in, out []byte) {
 			add(0x802, get32(cq.context[:], "cqc", "uar_page"))
 		}
 	} else if key.kind == 0x301 {
-		if eq := m.eqs[byte(key.id)]; eq != nil {
+		if eq := m.eqs[byte(key.id&0xff)]; eq != nil {
 			add(0x802, eq.uar)
 		}
 	} else if obj := m.objects[key]; obj != nil {

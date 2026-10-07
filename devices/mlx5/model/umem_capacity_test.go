@@ -8,7 +8,7 @@ import (
 )
 
 func TestUserMemoryHighIDQueueDMA(t *testing.T) {
-	m, mem, cqIn, umem := userCQFixture(t)
+	m, mem, cqIn, _ := userCQFixture(t)
 	uid := binary.BigEndian.Uint16(cqIn[2:4])
 	for len(m.userMemory) < 255 {
 		queueUMEM(t, m, uid, 0x70003)
@@ -17,7 +17,7 @@ func TestUserMemoryHighIDQueueDMA(t *testing.T) {
 	binary.BigEndian.PutUint64(high[40:], 2)
 	binary.BigEndian.PutUint64(high[48:], 0x40003)
 	binary.BigEndian.PutUint64(high[56:], 0x60003)
-	umem = mustCommand(t, m, 0xa08, high)
+	umem := mustCommand(t, m, 0xa08, high)
 	if umem != 256 {
 		t.Fatalf("high ID = %d", umem)
 	}

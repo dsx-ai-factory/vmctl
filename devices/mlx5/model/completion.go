@@ -71,5 +71,5 @@ func (m *Model) completePacket(id uint32, event [64]byte) error {
 // across either consumer rollover. The producer remains full width for CQE
 // ownership and firmware queries.
 func (cq *completionQueue) pending(consumer uint32) uint32 {
-	return uint32(uint16(cq.producer - consumer))
+	return (cq.producer - consumer) & 0xffff
 }

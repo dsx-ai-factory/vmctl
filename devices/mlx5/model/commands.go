@@ -25,7 +25,7 @@ const (
 // dispatch validates complete command buffers before changing function state.
 // Unimplemented commands and capability groups fail with BAD_OP.
 func (m *Model) dispatch(input, output []byte) (err error) {
-	if finish := commandcapture.Begin(m.CaptureAttachment, uint32(get(m.caps[:], "cmd_hca_cap", "vhca_id")), input, len(output)); finish != nil {
+	if finish := commandcapture.Begin(m.CaptureAttachment, get32(m.caps[:], "cmd_hca_cap", "vhca_id"), input, len(output)); finish != nil {
 		defer func() { finish(output, err) }()
 	}
 	opcode := binary.BigEndian.Uint16(input[:2])

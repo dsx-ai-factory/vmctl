@@ -13,7 +13,7 @@ import (
 func TestHWSSETCapturedRuntimeOperand(t *testing.T) {
 	for _, value := range []uint32{0, 1, 15, 0x81234567, 0xffffffff} {
 		t.Run(fmt.Sprintf("%08x", value), func(t *testing.T) {
-			m, mem, link, uid, uar, sq, rtc, target, root, group := userEntryFixture(t)
+			m, mem, link, uid, uar, sq, _, target, root, group := userEntryFixture(t)
 			// Captured RTC26/27 use the unified FDB domain, with an empty
 			// SELECT definer. Keep that domain and the actual combo3 operands.
 			pd := get32(m.objects[resourceKey{0x904, sq}].context[48:], "wq", "pd")
@@ -30,7 +30,7 @@ func TestHWSSETCapturedRuntimeOperand(t *testing.T) {
 				}
 				mustCommand(t, m, 0xa01, stcModify(uid, stc, uint32(i), action, pos, 0))
 			}
-			rtc = mustCommand(t, m, 0xa00, ri)
+			rtc := mustCommand(t, m, 0xa00, ri)
 			mustCommand(t, m, 0x93c, rtcBind(uid, target, rtc, rtc))
 			next := graphTable(t, m, uid, 2, false)
 			gr := steeringRequest(uid, 1024)

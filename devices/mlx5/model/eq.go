@@ -25,11 +25,11 @@ type eventQueue struct {
 }
 
 func (m *Model) resetResources() {
-	m.stats.Add(statistics.ResetDrops, uint64(m.switchDepth))
+	m.stats.Add(statistics.ResetDrops, uint64(m.switchDepth)) // #nosec G115 -- Matched enqueue/dequeue accounting keeps switchDepth nonnegative and bounded by SoftwareQueueDepth.
 	for _, obj := range m.objects {
 		m.stats.Add(statistics.ResetDrops, uint64(len(obj.hairpinPackets)))
 		if len(obj.pending) > obj.sent {
-			m.stats.Add(statistics.ResetDrops, uint64(len(obj.pending)-obj.sent))
+			m.stats.Add(statistics.ResetDrops, uint64(len(obj.pending)-obj.sent)) // #nosec G115 -- sent is a nonnegative slice cursor; the enclosing guard makes this difference positive.
 		}
 	}
 

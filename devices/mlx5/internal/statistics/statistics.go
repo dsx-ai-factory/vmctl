@@ -113,7 +113,7 @@ func (c *Counters) blockedAt(full bool, now int64) {
 		return
 	}
 	if since := c.blockedSince.Swap(0); since != 0 && now > since {
-		c.blockedNanos.Add(uint64(now - since))
+		c.blockedNanos.Add(uint64(now - since)) // #nosec G115 -- Nonnegative monotonic timestamps and now > since bound the elapsed interval to a positive int64.
 	}
 }
 

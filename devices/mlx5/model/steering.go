@@ -630,8 +630,6 @@ func (m *Model) walkPacketFlowResult(table uint32, match [512]byte, visit func(*
 					break
 				}
 			}
-			if packet != nil && hit != nil {
-			}
 			if hit == nil {
 				if get(ft.context, "flow_table_context", "table_miss_action") != 1 {
 					return nil, match, flowMiss, nil
@@ -741,15 +739,6 @@ func (m *Model) walkPacketFlowResult(table uint32, match [512]byte, visit func(*
 		return hit, match, flowHit, nil
 	}
 	return nil, match, flowInvalid, invalid("flow traversal hop limit exceeded")
-}
-
-func (m *Model) steerMatch(match [512]byte) (uint32, uint32, error) {
-	hit, err := m.lookupFlow(m.rootTable, match)
-	if err != nil {
-		return 0, 0, err
-	}
-	rq, tag := m.resolveTIR(hit, match)
-	return rq, tag, nil
 }
 
 // NIC packet steering shares the same edit/reparse walker as the FDB.

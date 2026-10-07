@@ -162,7 +162,6 @@ func TestHWSPatternReverseReplacementProtocolBoundaries(t *testing.T) {
 			if !p.refresh(&match) {
 				t.Fatal("reparse")
 			}
-			before = bytes.Clone(p.frame)
 			if !p.applyPattern(chainReviewPattern(protocolPattern(0), make([]byte, 64)), &match) || !bytes.Equal(p.frame[ip+20:], inherited) || patternReviewChecksum(p.frame[ip:ip+20]) != 0 {
 				t.Fatal("protocol checksum boundary")
 			}

@@ -66,8 +66,8 @@ func (m *Model) selectTagFormat(def *hwsLeaf, match [512]byte, format byte) ([44
 	if family == 4 || family == 6 {
 		// HWS eth_l3_outer starts at byte 56. Both IP families expose
 		// traffic class (DSCP/ECN), TTL/hop limit, and protocol here.
-		hl[57] = byte(get(match[:], "fte_match_set_lyr_2_4", "ip_dscp")<<2 | get(match[:], "fte_match_set_lyr_2_4", "ip_ecn"))
-		hl[58] = byte(get(match[:], "fte_match_set_lyr_2_4", "ttl_hoplimit"))
+		hl[57] = byte((get(match[:], "fte_match_set_lyr_2_4", "ip_dscp")<<2 | get(match[:], "fte_match_set_lyr_2_4", "ip_ecn")) & 0xff)
+		hl[58] = byte(get(match[:], "fte_match_set_lyr_2_4", "ttl_hoplimit") & 0xff)
 		hl[59] = byte(get(match[:], "fte_match_set_lyr_2_4", "ip_protocol") & 0xff)
 	}
 	switch get(match[:], "fte_match_set_lyr_2_4", "ip_protocol") {
@@ -83,11 +83,11 @@ func (m *Model) selectTagFormat(def *hwsLeaf, match [512]byte, format byte) ([44
 	case (family == 4 || family == 6) && proto == 6:
 		copy(hl[376:378], match[260:262])
 	case family == 4 && proto == 1:
-		hl[376] = byte(get(match[256:], "fte_match_set_misc3", "icmp_type"))
-		hl[377] = byte(get(match[256:], "fte_match_set_misc3", "icmp_code"))
+		hl[376] = byte(get(match[256:], "fte_match_set_misc3", "icmp_type") & 0xff)
+		hl[377] = byte(get(match[256:], "fte_match_set_misc3", "icmp_code") & 0xff)
 	case family == 6 && proto == 58:
-		hl[376] = byte(get(match[256:], "fte_match_set_misc3", "icmpv6_type"))
-		hl[377] = byte(get(match[256:], "fte_match_set_misc3", "icmpv6_code"))
+		hl[376] = byte(get(match[256:], "fte_match_set_misc3", "icmpv6_type") & 0xff)
+		hl[377] = byte(get(match[256:], "fte_match_set_misc3", "icmpv6_code") & 0xff)
 	}
 	gvmi, knownSource := m.sourceGVMI(uint16(get(match[64:], "fte_match_set_misc", "source_port") & 0xffff))
 	binary.BigEndian.PutUint16(hl[114:116], gvmi)
@@ -143,7 +143,7 @@ func (m *Model) selectTagFormat(def *hwsLeaf, match [512]byte, format byte) ([44
 			continue
 		}
 		if src >= 114 && src < 116 && !knownSource {
-			return tag, selectorError(def, "source vport has no GVMI mapping", diagnostic.Field{Label: "source vport", Value: fmt.Sprint(uint16(get(match[64:], "fte_match_set_misc", "source_port")))}, diagnostic.Field{Label: "selector tag byte", Value: fmt.Sprint(i)}, diagnostic.Field{Label: "parser byte offset", Value: fmt.Sprint(src)}, diagnostic.Field{Label: "selector mask", Value: fmt.Sprintf("%#02x", mask)})
+			return tag, selectorError(def, "source vport has no GVMI mapping", diagnostic.Field{Label: "source vport", Value: fmt.Sprint(uint16(get(match[64:], "fte_match_set_misc", "source_port") & 0xffff))}, diagnostic.Field{Label: "selector tag byte", Value: fmt.Sprint(i)}, diagnostic.Field{Label: "parser byte offset", Value: fmt.Sprint(src)}, diagnostic.Field{Label: "selector mask", Value: fmt.Sprintf("%#02x", mask)})
 		}
 		allowed := selectorMask(src)
 		if mask & ^allowed != 0 {
