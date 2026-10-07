@@ -30,6 +30,36 @@ applies Linux networking policy. Client tools
 must not require command wrappers, fabricated sysfs entries, or a second copy
 of firmware state.
 
+## Shared boot parameter verification (2026-10-07)
+
+The parameter-based revision passed both `test.sh` and `mft-test.sh` in fresh
+Ubuntu 26.04 amd64 guests, kernel `7.0.0-30-generic`, under nested KVM. The
+outer test host built the checkout runtime and native frontend; the vendor
+package was the pinned MFT `4.34.1-25` above.
+
+The host rebooted with its DPU authority VM stopped and exposed two VFs.
+Queries and identity agreed after the DPU returned. Live parameter updates
+exercised one VF in trusted-host mode, disabled SR-IOV (zero exposed VFs),
+restoration to two VFs, and 32 VFs. Conflicting firmware writes were denied;
+firmware reset retained configured settings, factory MAC, and serial. VF1 and
+VF32 passed bidirectional ping and 1 MiB TCP integrity checks; removing VF32's
+forwarding path left VF1 operational. Restoration to two VFs, jumbo PF traffic,
+VF recreation, queue health, and backend/OVS restart recovery passed.
+
+The run required three acceptance-harness corrections: wait for SSH after host
+restart, sync guest payloads before forced parameter-update restarts, and
+explicitly select `dmfs` before switchdev. The last matches the existing Nico
+DPU OS recipe. This guest kernel otherwise selects `hmfs`, whose shared L2 decap
+STC request is rejected by the model and surfaces as switchdev ENOSPC. These
+results qualify the `dmfs` software-OVS workflow, not that HMFS path or a rebuilt
+ARM64 Nico/DOCA image. DPU OS replacement retained its existing skip.
+
+Both workflows exited successfully, and their inner stacks and disposable outer
+VM were removed. Evidence was retained on the development host under
+`~/.local/state/codex-diagnostics/mlx5-parameters-20261007/`; complete successful
+logs are `~/.local/state/codex-tmux/vm-mlx5-local-final.log` and
+`~/.local/state/codex-tmux/vm-mlx5-local-mft-final.log`.
+
 ## Reproduce the probe
 
 Run in the same disposable catalog as the standalone packet workflow, with the

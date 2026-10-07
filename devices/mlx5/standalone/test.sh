@@ -88,10 +88,17 @@ assert_state mlx5-host zero-trust "$generation" query
 vm stop mlx5-dpu
 vm stop mlx5-host
 vm start mlx5-host
-vm shell mlx5-host -- sudo bash -se <<'GUEST'
+deadline=$((SECONDS + 180))
+# vm start returns before guest SSH is ready; retry only this read-only probe.
+until vm shell mlx5-host -- sudo bash -se <<'GUEST'
 pf=$(/usr/local/libexec/mlx5-standalone find-client)
 [[ $(cat "$pf/sriov_totalvfs") == 2 ]]
 GUEST
+do
+    [[ $SECONDS -lt $deadline ]] || exit 1
+    sleep 2
+done
+printf 'MLX5_HOST_BOOT_WITHOUT_AUTHORITY_PASSED\n'
 vm start mlx5-dpu
 wait_client mlx5-dpu
 wait_client mlx5-host
