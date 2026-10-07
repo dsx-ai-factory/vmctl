@@ -135,6 +135,7 @@ func (m *Model) sfCommand(op uint16, in, out []byte) error {
 		child.SetMAC(mac)
 		child.SetStatistics(m.statistics)
 		child.link = &sfPacketLink{parent: m, function: function, stats: child.stats}
+		child.CaptureAttachment = m.CaptureAttachment
 		child.Trace = m.Trace
 		child.ResourceTrace = m.ResourceTrace
 		child.ResourceTraceAll = m.ResourceTraceAll

@@ -42,6 +42,7 @@ def render(count, native_arm=None):
         for suffix in ("", "b"):
             network = f"{PREFIX}-uplink-{number}{suffix}"
             stack["networks"][network] = {"mtu": 9216}
+            stack["networks"][f"{PREFIX}-boot-isolated-{number}{suffix}"] = {"mtu": 9216}
         stack["networks"][f"{PREFIX}-host-link-{number}"] = {"mtu": 9000}
         stack["devices"][f"mlx5nic-{number}"] = copy.deepcopy(device_template)
         stack["devices"][f"mlx5nic-{number}"]["parameters"]["mac"] = f"02:00:00:{number:02x}:00:02"
@@ -57,7 +58,8 @@ def render(count, native_arm=None):
             for nic in vm["nics"]:
                 nic["network"] = (nic["network"]
                                   .replace("-link-1", f"-link-{number}")
-                                  .replace("-uplink-1", f"-uplink-{number}"))
+                                  .replace("-uplink-1", f"-uplink-{number}")
+                                  .replace("-boot-isolated-1", f"-boot-isolated-{number}"))
                 mac = nic["mac"].split(":")
                 if mac[0] == "02":
                     mac[3] = f"{number:02x}"
@@ -70,6 +72,8 @@ def render(count, native_arm=None):
                 vm["cpu_model"] = "host"
                 vm["firmware"] = "host/output/host-firmware.fd"
             for device in vm.get("devices", {}).values():
+                if "network" in device:
+                    device["network"] = device["network"].replace("-uplink-1", f"-uplink-{number}")
                 source = device["source"]
                 device["source"] = f"{source.rsplit('-', 1)[0]}-{number}"
             if role == "dpu":

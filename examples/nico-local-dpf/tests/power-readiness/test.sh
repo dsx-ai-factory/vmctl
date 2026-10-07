@@ -48,14 +48,11 @@ check() {
   exit 1
  fi
 }
-touch "$fixture/etc/nico-local-doca-on" "$fixture/run/nico-native-ovs-configured"
+touch "$fixture/run/nico-native-ovs-configured"
 check pass native
 export TEST_OFPORT=-1
 check fail native-failed-port
 unset TEST_OFPORT
-rm "$fixture/etc/nico-local-doca-on" "$fixture/run/nico-native-ovs-configured"
-touch "$fixture/run/nico-local-host-link-ready"
-check pass software
-rm "$fixture/run/nico-local-host-link-ready"
-check fail software-not-ready
-echo 'Native and software power recovery readiness checks passed.'
+rm "$fixture/run/nico-native-ovs-configured"
+check fail native-not-configured
+echo 'Native power recovery readiness checks passed.'

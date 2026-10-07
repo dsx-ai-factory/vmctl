@@ -73,7 +73,7 @@ func (r *BARRegister32) Store(value uint32) {
 	}
 	binary.LittleEndian.PutUint32(m.data[r.offset:], value)
 	if m.mapped != nil {
-		storeBAR32(unsafe.Pointer(&m.mapped[r.offset]), value)
+		storeBAR32(unsafe.Pointer(&m.mapped[r.offset]), value) // #nosec G103 -- Register32 validates alignment and bounds; the mutex protects the borrowed mapping lifetime.
 	}
 }
 
@@ -93,7 +93,7 @@ func (m *BARMemory) bind(pointer unsafe.Pointer) {
 	if m.closed {
 		return
 	}
-	m.mapped = unsafe.Slice((*byte)(pointer), len(m.data))
+	m.mapped = unsafe.Slice((*byte)(pointer), len(m.data)) // #nosec G103 -- The frontend ABI supplies RAM of the advertised mapping size, valid until Close revokes stores.
 	copy(m.mapped, m.data)
 }
 

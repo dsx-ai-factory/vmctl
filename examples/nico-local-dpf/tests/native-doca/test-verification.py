@@ -20,18 +20,21 @@ class Verification(unittest.TestCase):
             machines.append(machine)
         machines.append({'name':'nico-local-dpf-tor','nics':[{'network_name':f'nico-local-dpf-uplink-{n}{s}'} for n in (1,2) for s in ('','b')]+[{'network_name':'nico-local-dpf-fabric'}]})
         self.assertTrue(self.check(machines))
-        for mutation in ('missing','wrong-port','not-network','duplicate'):
+        for mutation in ('missing','wrong-port','not-network','duplicate','software'):
             bad=copy.deepcopy(machines)
             if mutation=='missing': bad[0]['devices'].pop()
             if mutation=='wrong-port': bad[0]['devices'][0]['port']='host'
             if mutation=='not-network': bad[0]['devices'][0]['descriptor']['ports']['dpu']['network']=False
+            if mutation=='software':
+                for nic in bad[0]['nics']:
+                    nic.pop('native_device'); nic['slot'] = 1 if nic['network_name'].endswith('-1') else 2
             if mutation=='duplicate': bad[0]['nics'].append(copy.deepcopy(bad[0]['nics'][0]))
             self.assertFalse(self.check(bad),mutation)
 
     def test_nl2doca_mode_and_errors(self):
-        cases=[('native','0','nl2doca RUNNING pid 42, uptime 0:01:00',True),('software','3','nl2doca STOPPED Not started',True),('native','0','nl2doca STOPPED Not started',False),('native','3','nl2doca RUNNING pid 42',False),('software','0','nl2doca RUNNING pid 42',False),('native','0','other RUNNING',False),('native','0','',False),('native','0','nl2doca RUNNING\nerror',False)]
+        cases=[('native','0','nl2doca RUNNING pid 42, uptime 0:01:00',True),('native','0','nl2doca STOPPED Not started',False),('native','3','nl2doca RUNNING pid 42',False),('native','0','other RUNNING',False),('native','0','',False),('native','0','nl2doca RUNNING\nerror',False)]
         for mode,code,status,expected in cases:
-            result=subprocess.run(['sh','-c','. "$1"; hbn_nl2doca_ready "$2" "$3" "$4"','test',str(EXAMPLE/'hbn-observations.sh'),mode,code,status],capture_output=True,text=True)
+            result=subprocess.run(['sh','-c','. "$1"; hbn_nl2doca_ready "$2" "$3"','test',str(EXAMPLE/'hbn-observations.sh'),code,status],capture_output=True,text=True)
             self.assertEqual(result.returncode==0,expected,(mode,code,status,result.stderr))
 
 if __name__=='__main__': unittest.main()

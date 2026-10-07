@@ -55,18 +55,15 @@ dpu_vnis() {
 }
 
 assert_native_hbn() {
-  local number=$1 status result mode
+  local number=$1 status result
   hbn_api "$number" vrf/default/router/bgp/neighbor |
     hbn_bgp_established
   hbn "$number" ip -d -j link show type vxlan |
     jq -e 'length > 0' >/dev/null
-  mode=$("$VM_BIN" shell "nico-local-dpf-dpu-$number" -- sh -ec '
-    if [ -f /etc/nico-local-doca-on ]; then echo native; else echo software; fi
-  ') || return
   result=0
   status=$(hbn "$number" supervisorctl status nl2doca) || result=$?
-  hbn_nl2doca_ready "$mode" "$result" "$status" || {
-    echo "DPU $number has unexpected nl2doca state for $mode mode: $status" >&2
+  hbn_nl2doca_ready "$result" "$status" || {
+    echo "DPU $number has unexpected nl2doca state for native DOCA: $status" >&2
     return 1
   }
   "$VM_BIN" shell "nico-local-dpf-dpu-$number" -- sh -ec '

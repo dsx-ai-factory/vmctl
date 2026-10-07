@@ -125,7 +125,7 @@ class HostCountTest(unittest.TestCase):
             with self.subTest(count=count):
                 stack = RENDERER.render(count)
                 self.assertEqual(len(stack["vms"]), 2 + 4 * count)
-                self.assertEqual(len(stack["networks"]), 3 + 3 * count)
+                self.assertEqual(len(stack["networks"]), 3 + 5 * count)
                 nics = [nic for vm in stack["vms"].values() for nic in vm["nics"]]
                 self.assertEqual(len(nics), len({nic["mac"] for nic in nics}))
                 self.assertTrue(all(nic["network"] in stack["networks"] for nic in nics))
@@ -141,6 +141,15 @@ class HostCountTest(unittest.TestCase):
                     {"slot": slot, "network_name": nic["network"]}
                     for slot, nic in enumerate(vm["nics"])]}
                     for name, vm in stack["vms"].items()]}
+                for machine in state["machines"]:
+                    machine["devices"] = []
+                    for name, device in stack["vms"][machine["name"]].get("devices", {}).items():
+                        if "network" not in device:
+                            continue
+                        port = device["port"]
+                        machine["nics"].append({"native_device": name, "network_name": device["network"]})
+                        machine["devices"].append({"name": name, "port": port,
+                                                   "descriptor": {"ports": {port: {"network": True}}}})
                 args = ["jq", "-e", "--argjson", "count", str(count), "--argjson", "allow_empty", "false",
                         "-f", str(EXAMPLE / "dpu/native-stack.jq")]
                 self.assertEqual(subprocess.run(args, input=json.dumps(state), text=True, capture_output=True).returncode, 0)

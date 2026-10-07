@@ -8,11 +8,11 @@ devices:
   mlx5nic-1:
     parameters:
       mac: "02:00:00:01:00:02"
-    build: ../../devices/mlx5/cmd/mlx5-device
+    build: ../../devices/mlx5/cmd/mlx5-direct
   mlx5nic-2:
     parameters:
       mac: "02:00:00:02:00:02"
-    build: ../../devices/mlx5/cmd/mlx5-device
+    build: ../../devices/mlx5/cmd/mlx5-direct
 
   board-power-1:
     build: ../../devices/power_reset_controller
@@ -20,6 +20,14 @@ devices:
     build: ../../devices/power_reset_controller
 
 networks:
+  nico-local-dpf-boot-isolated-2:
+    mtu: 9216
+  nico-local-dpf-boot-isolated-2b:
+    mtu: 9216
+  nico-local-dpf-boot-isolated-1:
+    mtu: 9216
+  nico-local-dpf-boot-isolated-1b:
+    mtu: 9216
   nico-local-dpf-admin:
     mtu: 1500
   nico-local-dpf-oob-underlay:
@@ -237,9 +245,9 @@ vms:
     nics:
       - network: nico-local-dpf-oob-underlay
         mac: "02:00:00:01:00:03"
-      - network: nico-local-dpf-uplink-1
+      - network: nico-local-dpf-boot-isolated-1
         mac: "52:54:00:20:00:21"
-      - network: nico-local-dpf-uplink-1b
+      - network: nico-local-dpf-boot-isolated-1b
         mac: "52:54:00:22:00:21"
       - network: nico-local-dpf-host-link-1
         mac: "52:54:00:21:00:21"
@@ -251,13 +259,12 @@ vms:
       nic-client:
         source: mlx5nic-1
         port: dpu
+        network: nico-local-dpf-uplink-1
         pci_address: "0000:03:00.0"
-      nic-server:
-        source: mlx5nic-1
-        port: server
       nic-fabric-b:
         source: mlx5nic-1
         port: dpu-b
+        network: nico-local-dpf-uplink-1b
         pci_address: "0000:03:00.1"
     allow_egress: true
     env:
@@ -369,9 +376,9 @@ vms:
     nics:
       - network: nico-local-dpf-oob-underlay
         mac: "02:00:00:02:00:03"
-      - network: nico-local-dpf-uplink-2
+      - network: nico-local-dpf-boot-isolated-2
         mac: "52:54:00:20:00:22"
-      - network: nico-local-dpf-uplink-2b
+      - network: nico-local-dpf-boot-isolated-2b
         mac: "52:54:00:22:00:22"
       - network: nico-local-dpf-host-link-2
         mac: "52:54:00:21:00:22"
@@ -383,13 +390,12 @@ vms:
       nic-client:
         source: mlx5nic-2
         port: dpu
+        network: nico-local-dpf-uplink-2
         pci_address: "0000:03:00.0"
-      nic-server:
-        source: mlx5nic-2
-        port: server
       nic-fabric-b:
         source: mlx5nic-2
         port: dpu-b
+        network: nico-local-dpf-uplink-2b
         pci_address: "0000:03:00.1"
     allow_egress: true
     env:

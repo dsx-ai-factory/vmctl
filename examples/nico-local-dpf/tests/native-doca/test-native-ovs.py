@@ -21,7 +21,6 @@ elif cmd=='systemctl':
   if unit=='ovs-vswitchd.service': print('{ path=/usr/sbin/ovs-vswitchd ; argv[]=vendor ; }' if fail!='vendor' else 'software')
   else: print('/bin/mount --bind /run/openvswitch /run/nico-local-ovs' if fail!='proxy' else 'translator')
  elif a[0]=='is-active':
-  if unit=='nico-local-host-link.service': sys.exit(0 if fail=='hostlink' else 3)
   sys.exit(0 if pathlib.Path(os.environ['ACTIVE']).exists() else 3)
  elif a[0]=='start' and unit=='ovs-vswitchd.service': pathlib.Path(os.environ['ACTIVE']).touch()
 elif cmd=='ovs-vsctl':
@@ -43,7 +42,7 @@ class Native(unittest.TestCase):
   self.p=pathlib.Path(self.tmp.name); (self.p/'bin').mkdir(); (self.p/'run').mkdir()
   for name in ['devlink','ip','systemctl','sysctl','ovs-vsctl','sleep']:
    f=self.p/'bin'/name; f.write_text(MOCK); f.chmod(0o755)
-  for name,content in [('etc/nico-local-doca-on','yes'),('etc/mellanox/mlnx-ovs.conf','OTHER=keep\nOVS_DOCA="no"\n'),('proc/sys/vm/nr_hugepages','512')]:
+  for name,content in [('etc/mellanox/mlnx-ovs.conf','OTHER=keep\nOVS_DOCA="no"\n'),('proc/sys/vm/nr_hugepages','512')]:
    f=self.p/name; f.parent.mkdir(parents=True,exist_ok=True); f.write_text(content)
   self.env=dict(os.environ,PATH=str(self.p/'bin')+':'+os.environ['PATH'],NICO_NATIVE_ROOT=str(self.p),LOG=str(self.p/'log'),ACTIVE=str(self.p/'active'))
  def run_script(self,fail=''):
@@ -92,14 +91,13 @@ class Native(unittest.TestCase):
     queries=[c for c in calls if c[0]=='ovs-vsctl' and c[-1]=='options:dpdk-devargs']
     self.assertEqual(len(queries),{'p0':1,'p1':2,'hostpf0':3}[port])
  def test_failures(self):
-  for failure in ['mode','dmfs','vendor','proxy','hostlink','oob','bridge','devlink','ip','systemctl','ovs-vsctl']:
+  for failure in ['mode','dmfs','vendor','proxy','oob','bridge','devlink','ip','systemctl','ovs-vsctl']:
    with self.subTest(failure=failure): self.assertNotEqual(self.run_script(failure).returncode,0)
  def test_running_config_mismatch_no_restart(self):
   (self.p/'active').touch(); r=self.run_script('config'); self.assertNotEqual(r.returncode,0)
   self.assertFalse(any('restart' in c or 'stop' in c for c in self.log()))
- def test_missing_marker_and_insufficient_pages(self):
-  (self.p/'etc/nico-local-doca-on').unlink(); self.assertNotEqual(self.run_script().returncode,0)
-  (self.p/'etc/nico-local-doca-on').touch(); (self.p/'proc/sys/vm/nr_hugepages').write_text('511')
+ def test_insufficient_pages(self):
+  (self.p/'proc/sys/vm/nr_hugepages').write_text('511')
   self.assertNotEqual(self.run_script().returncode,0)
  def test_larger_pool_unchanged(self):
   (self.p/'proc/sys/vm/nr_hugepages').write_text('1024')

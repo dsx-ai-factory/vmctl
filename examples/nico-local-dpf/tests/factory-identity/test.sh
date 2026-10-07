@@ -9,7 +9,8 @@ from pathlib import Path
 import sys
 example, repo = map(Path, sys.argv[1:])
 recipe = (example / 'dpu/Image.pkr.hcl').read_text()
-assert 'sudo rm -f /usr/local/bin/flint' in recipe
+assert 'sudo bash /tmp/remove-software-stack.sh' in recipe
+assert '/usr/local/bin/flint' in (example / 'dpu/remove-software-stack.sh').read_text()
 assert '/usr/bin/flint -v' in recipe
 assert '/run/udev/nico-local/factory-mac' not in recipe
 container = (repo / 'library/nico/images/arm64-services.Dockerfile').read_text()

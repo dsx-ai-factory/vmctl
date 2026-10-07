@@ -36,7 +36,6 @@ for attempt in $(seq 1 120); do
     [ "$after" != "$before" ]; then
     for report_attempt in $(seq 1 60); do
       if $VM_BIN shell "$target" -- sudo sh -ec '
-        if [ -f /etc/nico-local-doca-on ]; then
           test -f /run/nico-native-ovs-configured
           systemctl is-active --quiet ovs-vswitchd.service
           for port in p0 p1 hostpf0; do
@@ -46,11 +45,8 @@ for attempt in $(seq 1 120); do
             port_error=$(ovs-vsctl --timeout=2 get Interface "$port" error)
             case "$port_error" in "[]"|\"\") ;; *) exit 1;; esac
           done
-        else
-          test -f /run/nico-local-host-link-ready
-        fi
       ' 2>/dev/null; then
-        echo "$target rebooted through its NICo-facing Redfish BMC and restored the modeled host link"
+        echo "$target rebooted through its NICo-facing Redfish BMC and restored native DOCA ports"
         exit 0
       fi
       sleep 2

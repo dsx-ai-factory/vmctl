@@ -524,6 +524,7 @@ func traceLoggerAt(dir, port string) (*log.Logger, error) {
 }
 
 func declareClientHardware(s *native.Setup, m *model.Model, deviceID uint16, timingOut **eventTiming, checks ...func() error) error {
+	m.CaptureAttachment = s.Port()
 	tl, err := traceLogger(s)
 	if err != nil {
 		return err

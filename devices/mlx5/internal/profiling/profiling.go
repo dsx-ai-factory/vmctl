@@ -156,6 +156,7 @@ func start() (*server, error) {
 	s := &server{url: "http://" + listener.Addr().String(), cancel: cancel, done: make(chan struct{})}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /debug/mlx5/stats", s.serveStatistics)
+	mux.HandleFunc("GET /debug/mlx5/commands", s.serveCommands)
 	// Use an explicit mux. Do not expose cmdline, arbitrary handlers from the
 	// default mux, or a remotely accessible listener inside the hypervisor.
 	for _, name := range []string{"heap", "allocs", "goroutine", "threadcreate", "mutex", "block"} {

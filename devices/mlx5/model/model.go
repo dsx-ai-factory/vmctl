@@ -91,6 +91,9 @@ type Model struct {
 	ResourceTrace    func(format string, args ...any)
 	ResourceTraceAll bool // Include successful commands at debug level.
 
+	// CaptureAttachment identifies the owning native attachment in opt-in captures.
+	CaptureAttachment string
+
 	// Trace observes bounded command metadata; nil disables tracing.
 	Trace               func(opcode, modifier uint16, input []byte, outputSize int, status byte)
 	memory              device.Memory

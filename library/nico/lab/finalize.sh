@@ -160,14 +160,14 @@ if [ "$provisioning_mode" = dpf ]; then
   KUBECTL_BIN=/snap/microk8s/current/kubectl \
     KUBECONFIG=/var/snap/microk8s/current/credentials/client.config \
     bash /usr/share/nico-local/ovs-cni/configure.sh
-  cp -a /tmp/hbn-chart /usr/share/nico-local/hbn-chart
+  cp -a /tmp/hbn /usr/share/nico-local/hbn
   cp -a /tmp/dpu-hardware-chart /usr/share/nico-local/dpu-hardware-chart
   CHART_DIRECTORY=/usr/share/nico-local/dpu-hardware-chart \
-    bash /usr/share/nico-local/hbn-chart/tools/publish.sh oci://localhost:32000/nico --plain-http
+    bash /usr/share/nico-local/dpu-hardware-chart/tools/publish.sh oci://localhost:32000/nico --plain-http
   bash /usr/share/nico-local/dpu-hardware-chart/tools/configure.sh
   NICO_LOCAL_KUBECTL_BIN=/snap/microk8s/current/kubectl \
   NICO_LOCAL_KUBECONFIG=/var/snap/microk8s/current/credentials/client.config \
-    bash /usr/share/nico-local/hbn-chart/tools/configure-site.sh
+    bash /usr/share/nico-local/hbn/configure-site.sh
 fi
 # NICo reads [dpf] only at process startup. Replace the single API pod so the
 # final image captures the BFB and DPUDeployment selected from the built DPU

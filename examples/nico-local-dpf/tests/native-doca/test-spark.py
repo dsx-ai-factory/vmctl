@@ -50,18 +50,16 @@ class Spark(unittest.TestCase):
         self.assertEqual(config['Network']['DHCP'], 'no')
         self.assertEqual(config['Network']['LinkLocalAddressing'], 'no')
 
-    def test_mtu_has_encapsulation_headroom(self):
-        values = yaml.safe_load((EXAMPLE / 'src/hbn-chart/values.yaml').read_text())
-        mtu = values['labHardware']['uplinkMTU']
-        self.assertGreaterEqual(mtu, 9000 + 50)
-        self.assertLessEqual(mtu + 50, 9216)
-
-    def test_flavor_gates_vendor_start_and_disables_backend(self):
-        flavor = yaml.safe_load((EXAMPLE / 'flavors/doca-on-v4.yaml').read_text())
-        files = {f['path']: f['raw'] for f in flavor['spec']['configFiles']}
-        self.assertIn('/etc/nico-local-direct-device', files)
-        self.assertIn('ConditionPathExists=!/etc/nico-local-direct-device', files['/etc/systemd/system/mlx5-backend.service.d/30-direct.conf'])
-        self.assertIn('ConditionPathExists=/run/nico-native-ovs-configured', files['/etc/systemd/system/ovs-vswitchd.service.d/30-initial-config.conf'])
+    def test_native_image_owns_vendor_startup(self):
+        gate = (EXAMPLE / 'dpu/30-initial-config.conf').read_text()
+        self.assertIn('ConditionPathExists=/run/nico-native-ovs-configured', gate)
+        unit = (EXAMPLE / 'dpu/20-nico-doca.conf').read_text()
+        self.assertIn('ExecStart=/usr/sbin/ovs-vswitchd ', unit)
+        flavor = yaml.safe_load((EXAMPLE / 'flavors/doca-on-v1.yaml').read_text())
+        self.assertEqual(flavor['spec']['ovs']['rawConfigScript'],
+                         '#!/bin/bash\nset -euo pipefail\n/usr/local/libexec/nico-local-native-ovs\n')
+        self.assertFalse(any('host-link' in f['path'] or 'backend' in f['path'] or 'proxy' in f['path']
+                             for f in flavor['spec']['configFiles']))
 
 if __name__ == '__main__':
     unittest.main()

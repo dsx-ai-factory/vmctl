@@ -86,6 +86,7 @@ variable "nico_local_host_image" {
 
 variable "nico_local_native_doca_spec" {
   type    = string
+  # Non-DPF lab consumers do not configure a DPU flavor. DPF builds require it.
   default = "/dev/null"
 }
 
@@ -479,9 +480,9 @@ build {
     script          = "provision.sh"
   }
 
-  # Source-owned example chart, shared with the standalone upstream HBN fixture.
+  # Select the unchanged vendor HBN chart through NICo site configuration.
   provisioner "file" {
-    source      = "../../../examples/nico-local-dpf/src/hbn-chart"
+    source      = "../../../examples/nico-local-dpf/hbn"
     destination = "/tmp/"
   }
 

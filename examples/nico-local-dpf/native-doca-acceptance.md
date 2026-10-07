@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 On 2026-10-03, the Spark canary ran official OVS 3.4.0040, DPDK
 26.03.0-doca4, DOCA 3.4.0112 and HBN `3.4.0-doca3.4.0` against the modeled
-mlx5 device. The separate transport OVS remained in place. Native SF ports
+mlx5 device. At that historical checkpoint, the separate transport OVS remained in place. Native SF ports
 were not replaced with software system ports.
 
 | Check | Observed result |
@@ -62,10 +62,11 @@ Local integration checks:
 ```sh
 python3 examples/nico-local-dpf/tests/native-doca/test-native-network.py
 python3 examples/nico-local-dpf/tests/native-doca/test-native-ovs.py
-python3 examples/nico-local-dpf/tests/native-doca/test-supervisor.py
 python3 examples/nico-local-dpf/tests/hbn-chart/test.py
 sh library/nico/lab/test-restore-ready.sh
 ```
 
-The reference flavor is opt-in; publishing a chart/image or selecting a DPU
-flavor remains a deliberate provisioning operation.
+The current example is native-only. Flavor v1 moves vendor startup and native
+socket binding into the image. The custom chart, CNI adapter and software
+forwarding fallback have been removed. The historical checkpoint above does
+not validate the new cleanup images; fresh E2E and reboot testing are required.

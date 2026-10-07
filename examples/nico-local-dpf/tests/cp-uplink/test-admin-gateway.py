@@ -137,8 +137,6 @@ class AdminGatewayTest(unittest.TestCase):
     def test_workflow_and_recreated_hbn_keep_gateway_configuration(self):
         verify = (EXAMPLE / 'run.sh').read_text()
         self.assertIn('configure-admin-gateway.py', verify)
-        chart = (EXAMPLE / 'src/hbn-chart/templates/daemonset.yaml').read_text()
-        self.assertNotIn('proxy_arp=1', chart)
         self.assertIn('configure-routed-pxe.py', (EXAMPLE / 'prepare.sh').read_text())
 
 

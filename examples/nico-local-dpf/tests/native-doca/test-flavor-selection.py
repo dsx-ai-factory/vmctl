@@ -23,10 +23,14 @@ class Selection(unittest.TestCase):
  def test_native_selection_idempotency_and_in_use_refusal(self):
   with tempfile.TemporaryDirectory() as temp:
    p=Path(temp); mock=p/'kubectl'; mock.write_text(MOCK); mock.chmod(0o755)
-   spec=yaml.safe_load((EXAMPLE/'flavors/doca-on-v4.yaml').read_text())['spec']
+   spec=yaml.safe_load((EXAMPLE/'flavors/doca-on-v1.yaml').read_text())['spec']
    native=p/'native.json'; native.write_text(json.dumps(spec))
    state=p/'state'; state.write_text(json.dumps({'items':[{'metadata':{'name':'generated'},'spec':dict(spec,ovs={'rawConfigScript':'old'})}]}))
    env=dict(os.environ,NICO_LOCAL_KUBECTL_BIN=str(mock),NICO_LOCAL_NATIVE_DOCA_SPEC=str(native),STATE=str(state),OPS=str(p/'ops'))
+   missing = subprocess.run(['bash',str(SCRIPT)],env=dict(env,NICO_LOCAL_NATIVE_DOCA_SPEC=str(p/'missing')),capture_output=True,text=True)
+   self.assertNotEqual(missing.returncode,0)
+   self.assertIn('Native DOCA flavor spec is required',missing.stderr)
+   self.assertFalse((p/'ops').exists())
    for _ in range(2):
     result=subprocess.run(['bash',str(SCRIPT)],env=env,capture_output=True,text=True)
     self.assertEqual(result.returncode,0,result.stderr)

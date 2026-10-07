@@ -38,15 +38,10 @@ fabric_preserves_next_hop() {
     '.[$peer].addressFamilyInfo.l2VpnEvpn.unchangedNextHopPropogatedToNbr == true' >/dev/null
 }
 
-# supervisorctl exits 3 for a stopped process. Native DOCA must be running;
-# software forwarding deliberately disables nl2doca.
+# Native DOCA requires a running nl2doca process and successful status query.
 hbn_nl2doca_ready() {
-  case "$1:$2" in
-    native:0) expected=RUNNING ;;
-    software:0|software:3) expected=STOPPED ;;
-    *) return 1 ;;
-  esac
-  printf '%s\n' "$3" | awk -v expected="$expected" '
-    NF { count++; if ($1 != "nl2doca" || $2 != expected) bad=1 }
+  [ "$1" = 0 ] || return 1
+  printf '%s\n' "$2" | awk '
+    NF { count++; if ($1 != "nl2doca" || $2 != "RUNNING") bad=1 }
     END { exit !(count == 1 && !bad) }'
 }

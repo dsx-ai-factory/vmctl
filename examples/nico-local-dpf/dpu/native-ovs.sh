@@ -6,7 +6,6 @@ set -euo pipefail
 root=${NICO_NATIVE_ROOT:-}
 fail() { echo "Native OVS initialization failed: $*" >&2; exit 1; }
 vsctl() { ovs-vsctl --timeout=15 --no-wait "$@"; }
-[[ -f $root/etc/nico-local-doca-on ]] || fail 'missing native canary marker'
 for pci in 0000:03:00.0 0000:03:00.1; do
   mode=$(devlink dev eswitch show "pci/$pci")
   [[ $mode == *'mode switchdev'* ]] || fail "$pci is not in switchdev mode"
@@ -16,9 +15,8 @@ done
 for port in p0 p1; do ip link show dev "$port" >/dev/null; done
 command=$(systemctl show ovs-vswitchd.service -p ExecStart --value)
 [[ $command == *'path=/usr/sbin/ovs-vswitchd ;'* ]] || fail 'vendor ovs-vswitchd override is not selected'
-proxy=$(systemctl show nico-local-ovsdb-proxy.service -p ExecStart --value)
-[[ $proxy == *'/bin/mount --bind /run/openvswitch /run/nico-local-ovs'* ]] || fail 'native socket bind service is not selected'
-if systemctl is-active --quiet nico-local-host-link.service; then fail 'software host-link service is active'; fi
+sockets=$(systemctl show nico-local-ovs-sockets.service -p ExecStart --value)
+[[ $sockets == *'/bin/mount --bind /run/openvswitch /run/nico-local-ovs'* ]] || fail 'native socket bind service is not selected'
 # Match the stock CNI SF probe options on the shared physical device.
 probe_options=dv_xmeta_en=4,dv_flow_en=2,probe_opt_en=1
 # Startup-only changes require an explicit transition, never an automatic restart
@@ -51,7 +49,7 @@ count=$(grep -c '^OVS_DOCA=' "$conf" || [[ $? == 1 ]])
 [[ $count == 1 ]] || fail 'expected one OVS_DOCA setting'
 sed -i 's/^OVS_DOCA=.*/OVS_DOCA="yes"/' "$conf"
 systemctl start ovsdb-server.service
-systemctl start nico-local-ovsdb-proxy.service
+systemctl start nico-local-ovs-sockets.service
 
 vsctl set Open_vSwitch . other_config:doca-init=true other_config:dpdk-init=true other_config:hw-offload=true other_config:default-datapath-type=netdev other_config:hw-offload-ct-size=0 other_config:flow-limit=128
 for bridge in br-sfc br-hbn; do

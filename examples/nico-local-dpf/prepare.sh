@@ -10,12 +10,12 @@ set -euo pipefail
 }
 
 example_dir=$(cd -- "$(dirname -- "$0")" && pwd)
-if [[ ${NICO_LOCAL_PROFILE:-software} == spark ]]; then
+if [[ ${NICO_LOCAL_PROFILE:-spark} == spark ]]; then
   export NICO_LOCAL_HOST_COUNT=3
 fi
 . "$example_dir/topology.sh"
 repo_root=$(cd -- "$example_dir/../.." && pwd)
-: "${NICO_LOCAL_OVS_CNI_ARTIFACTS:?Set the directory produced by cni-image/build-image.sh}"
+: "${NICO_LOCAL_OVS_CNI_ARTIFACTS:?Set the directory produced by cni-image/export-stock.sh}"
 for file in cni-image.tar.gz cni-image.id cni-image.ref; do
   [[ -s $NICO_LOCAL_OVS_CNI_ARTIFACTS/$file ]] || {
     echo "missing CNI build artifact: $NICO_LOCAL_OVS_CNI_ARTIFACTS/$file" >&2; exit 1;
@@ -28,7 +28,7 @@ done
 source "$repo_root/library/bmc/bmc-mock/source.env"
 source "$example_dir/host-platform.sh"
 nico_local_select_host_platform
-if [[ ${NICO_LOCAL_PROFILE:-software} == spark && $NICO_LOCAL_IMAGE_ARCH != arm64 ]]; then
+if [[ ${NICO_LOCAL_PROFILE:-spark} == spark && $NICO_LOCAL_IMAGE_ARCH != arm64 ]]; then
   echo "the Spark profile must be built on a native ARM64 host" >&2
   exit 2
 fi
@@ -138,10 +138,9 @@ fi
 VM_BIN="$VM_BIN" bash "$example_dir/check-native-stack.sh" true
 
 install -d -m 0755 "$example_dir/output"
-renderer=render-stack.py
-case ${NICO_LOCAL_PROFILE:-software} in
-  software) ;;
-  spark) renderer=render-spark.py ;;
+renderer=render-spark.py
+case ${NICO_LOCAL_PROFILE:-spark} in
+  spark) ;;
   *) echo "unknown NICO_LOCAL_PROFILE" >&2; exit 2 ;;
 esac
 python3 "$example_dir/$renderer" >"$example_dir/output/stack.yaml.tmp"
@@ -170,15 +169,12 @@ build_images() (
 
   python3 "$example_dir/export-topology.py" "$stack_file" "$input_dir/topology.json"
 
-  native_spec=/dev/null
-  if [[ ${NICO_LOCAL_PROFILE:-software} == spark ]]; then
-    native_spec=$input_dir/native-doca-spec.json
-    python3 - "$example_dir/flavors/doca-on-v4.yaml" "$native_spec" <<'PYTHON'
+  native_spec=$input_dir/native-doca-spec.json
+  python3 - "$example_dir/flavors/doca-on-v1.yaml" "$native_spec" <<'PYTHON'
 import json, pathlib, sys, yaml
 spec = yaml.safe_load(pathlib.Path(sys.argv[1]).read_text())["spec"]
 pathlib.Path(sys.argv[2]).write_text(json.dumps(spec))
 PYTHON
-  fi
 
   build_binary() {
     local arch=$1 name=$2
@@ -219,19 +215,16 @@ PYTHON
     -t "library/nico-dpf-${NICO_LOCAL_IMAGE_ARCH}:latest" \
     "$nico_control_plane_build"
   build_binary "$NICO_LOCAL_IMAGE_ARCH" tenant-bgp
-  build_binary "$NICO_LOCAL_IMAGE_ARCH" vf-link -buildvcs=false
   PKR_VAR_nico_host_arch="$NICO_LOCAL_HOST_ARCH" \
     build_native_image \
       -t nico-local-dpf/host-os "$example_dir/host-os"
 
   export PKR_VAR_nico_scout_binary=$input_dir/forge-scout
-  build_binary arm64 vf-link -buildvcs=false
   for hardware_command in \
-    firmware-media hardware-init host-link \
-    platform-detect firmware-installer host-firmware-installer; do
+    firmware-media hardware-init \
+    firmware-installer host-firmware-installer; do
     build_binary arm64 "$hardware_command"
   done
-  build_binary arm64 ovsdb-proxy -buildvcs=false
   "$repo_root/library/bmc/build-inputs.sh" "$NICO_LOCAL_IMAGE_ARCH"
   build_native_image \
     -t "library/bmc-${NICO_LOCAL_IMAGE_ARCH}:latest" "$bmc_build"
@@ -240,7 +233,7 @@ PYTHON
     "$repo_root/library/roots/ubuntu-24.04-arm64/build"
   "$repo_root/library/dpu/build-inputs.sh"
   # Both recipes consume generated binaries outside their recipe directories.
-  # Reusing the recipe cache can silently retain an older backend or OVSDB shim.
+  # Reusing the recipe cache can silently retain older firmware helpers.
   build_arm_image --no-cache \
     -t library/dpu:latest "$repo_root/library/dpu/build"
   build_arm_image --no-cache \

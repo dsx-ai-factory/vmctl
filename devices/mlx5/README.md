@@ -630,3 +630,31 @@ This is a captured-workload-derived microbenchmark, not a replay of the entire
 live device state or DOCA execution. Query order is normalized, buffers are
 reused, logging/capture are disabled, and transport, DMA, guest kernel work,
 and concurrent initialization are excluded. Guest probes remain the reference for those additional costs.
+
+### Firmware command capture
+
+With `profiling: "true"`, the loopback profiler also provides a timed command
+capture. Use the URL printed by the attachment at startup:
+
+```sh
+curl --fail 'http://127.0.0.1:6060/debug/mlx5/commands?seconds=10' -o commands.json
+```
+
+Capture is inactive until requested and lasts 1–60 seconds. Only one command
+capture can run per process. It retains at most 10,000 records and 32 MiB of
+request/response payloads; `dropped` and `in_flight` must both be zero for a
+complete replay fixture. Full buffers are base64-encoded in JSON, with request
+sequence, native attachment name, VHCA identity, host timestamps, dispatch
+elapsed nanoseconds, output size, and any dispatch error. SF commands retain
+their parent attachment name and their own VHCA. The owning process/profiler
+URL distinguishes otherwise identical attachment names across VMs.
+
+This measures model dispatch, including enabled diagnostic callbacks; it does
+not include input/output mailbox DMA, guest command queues, or interrupt delivery.
+Capturing copies buffers and adds synchronization overhead. Use uninstrumented
+benchmarks for final performance numbers. Commands already executing when the
+window opens are excluded; commands unfinished at its end are marked incomplete.
+No command payloads are recorded outside the requested window. Treat artifacts
+as diagnostic data, keep them local, and recreate required device/resource state
+before replaying captured requests. A successful capture is not by itself a
+standalone replay fixture.

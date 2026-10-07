@@ -21,7 +21,7 @@ func setup(s *native.Setup) error {
 	var r *native.BARRegister32
 	if err := s.BAR(8192, func(uint64, uint32) uint64 { return 42 }, func(offset, value uint64, size uint32) {
 		if offset == 4096 && size == 4 {
-			r.Store(uint32(value) + 1)
+			r.Store(uint32(value&0xffffffff) + 1)
 		}
 	}); err != nil {
 		return err

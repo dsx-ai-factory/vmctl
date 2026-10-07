@@ -28,20 +28,20 @@ PY
 grep -Fxq 'repository=https://linux.mellanox.com/public/repo/doca/3.4.0/ubuntu24.04/arm64-sbsa' \
   "$example_dir/dpu/install-doca-openvswitch.sh"
 
-# Noble's cloud kernel lacks fwctl. The HWE image includes it; the library's
-# boot test verifies the actual kernel interface.
+# The vendor driver is installed against the generic kernel; the library's
+# boot test verifies fwctl.
 dependency_install=$(awk '
   /^apt-get .* install / {inside=1}
   inside {print}
   inside && !/\\$/ {exit}
-' "$repo_root/library/dpu/provision.sh")
+' "$repo_root/library/dpu/build/install-mlx5-driver.sh")
 (
   apt-get() {
     local package
     for package in "$@"; do
-      [[ $package != linux-image-generic-hwe-24.04 ]] || return 0
+      [[ $package != linux-image-generic ]] || return 0
     done
-    echo 'DPU image is missing the HWE kernel required by native services' >&2
+    echo 'DPU image is missing the generic kernel required by native services' >&2
     return 1
   }
   eval "$dependency_install"
@@ -178,16 +178,14 @@ done
 grep -Fq 'DPU_CONTROL_MODE=$${DPU_CONTROL_MODE:-dpf}' "$image"
 grep -Fq '[ "$DPU_CONTROL_MODE" = dpf ]' "$image"
 grep -Fq 'systemctl restart nico-local-hardware-init.service' "$image"
-grep -Fq 'systemctl enable --now nico-local-host-link.service' "$image"
-grep -Fq 'systemctl disable --now nico-hardware-shim.service' "$image"
 grep -Fq '/usr/local/libexec/run-nico-dpu-scout' "$image"
-for adapter in platform_detect firmware_media ovsdb_proxy; do
-  grep -Fq "source      = var.nico_local_${adapter}_binary" "$image"
+grep -Fq 'source      = var.nico_local_firmware_media_binary' "$image"
+grep -Fq 'systemctl enable nico-local-ovs-sockets.service' "$image"
+sockets_unit=$example_dir/dpu/nico-local-ovs-sockets.service
+grep -Fxq 'RuntimeDirectoryPreserve=yes' "$sockets_unit"
+grep -Fxq 'ExecStart=/bin/mount --bind /run/openvswitch /run/nico-local-ovs' "$sockets_unit"
+for retired in host-link vf-link ovsdb-proxy platform-detect; do
+  test ! -d "$example_dir/src/$retired"
+  ! grep -Fq "nico-local-$retired" "$image"
 done
-grep -Fq 'systemctl enable nico-local-ovsdb-proxy.service' "$image"
-grep -Fq 'build_binary arm64 ovsdb-proxy -buildvcs=false' "$example_dir/prepare.sh"
-proxy_unit=$example_dir/dpu/nico-local-ovsdb-proxy.service
-grep -Fxq 'RuntimeDirectoryPreserve=yes' "$proxy_unit"
-grep -Fxq 'BindReadOnlyPaths=/var/run/openvswitch:/run/nico-native-ovs' "$proxy_unit"
-grep -Fxq 'ExecStart=/usr/local/libexec/nico-local-ovsdb-proxy /run/nico-local-ovs /run/nico-native-ovs' "$proxy_unit"
-echo 'DPU image has one native DPF path; hardware adapters and Scout are retained'
+echo 'DPU image has one native DPF path; firmware, hardware verification and Scout are retained'
