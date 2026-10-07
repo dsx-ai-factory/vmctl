@@ -38,7 +38,7 @@ native_stack=$(jq -n '{machines:([
     {slot:2,native_device:"nic-fabric-b",network_name:("nico-local-dpf-uplink-" + $n + "b")}],
     devices:[{name:"nic-client",port:"dpu",descriptor:{ports:{dpu:{network:true}}}},
       {name:"nic-fabric-b",port:"dpu-b",descriptor:{ports:{"dpu-b":{network:true}}}}]}
-] + [{name:"nico-local-dpf-tor",nics:([range(1;3) | tostring as $n | "", "b" |
+] + [{name:"nico-local-dpf-tor",nics:([range(1;17) | tostring as $n | "", "b" |
   {network_name:("nico-local-dpf-uplink-" + $n + .)}] + [{network_name:"nico-local-dpf-fabric"}])}])}')
 jq -e --argjson count 2 --argjson allow_empty false -f "$example_dir/dpu/native-stack.jq" <<< "$native_stack" >/dev/null
 if jq '.machines[0].nics[0].network_name="nico-local-dpf-fabric"' <<< "$native_stack" |

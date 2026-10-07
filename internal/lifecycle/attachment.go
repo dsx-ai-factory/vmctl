@@ -340,7 +340,7 @@ func (s attachmentService) attach(ctx context.Context, target, stack string, nic
 	if nic.AttachmentID == "" {
 		nic.AttachmentID = nic.NetworkName
 	}
-	availableSlot := availableNICSlot(machine.NICs, nic.NativeDevice != "")
+	availableSlot := availableNICSlot(machine.NICs, machine.MaxNICSlots, nic.NativeDevice != "")
 	if plannedSlot && nic.Slot != availableSlot {
 		return domain.Machine{}, attachmentRace(&machine, "attach", nic.NetworkName)
 	}
@@ -473,7 +473,7 @@ func validatePlannedStackNICs(machine domain.Machine, desired []domain.MachineNI
 	slots := make(map[int]struct{}, len(desired))
 	macs := make(map[string]struct{}, len(desired))
 	for _, nic := range desired {
-		if nic.AttachmentID == "" || nic.NetworkID == "" || nic.NetworkName == "" || nic.Slot < 0 || (nic.NativeDevice == "" && nic.Slot >= machine.MaxNICSlots) || (nic.NativeDevice != "" && nic.Slot < domain.MaximumMaxNICSlots) {
+		if nic.AttachmentID == "" || nic.NetworkID == "" || nic.NetworkName == "" || nic.Slot < 0 || (nic.NativeDevice == "" && nic.Slot >= machine.MaxNICSlots) || (nic.NativeDevice != "" && nic.Slot < domain.NativeNICSlotStart(machine.MaxNICSlots)) {
 			return invalidPlannedStackNIC(machine, nic, "required identity or slot is invalid")
 		}
 		if _, exists := attachments[nic.AttachmentID]; exists {
@@ -638,14 +638,14 @@ func sameAttachmentSnapshot(current, snapshot domain.Machine) bool {
 		slices.Equal(current.NICs, snapshot.NICs) && reflect.DeepEqual(current.Runtime, snapshot.Runtime)
 }
 
-func availableNICSlot(nics []domain.MachineNIC, native ...bool) int {
+func availableNICSlot(nics []domain.MachineNIC, maxNICSlots int, native bool) int {
 	used := make(map[int]struct{}, len(nics))
 	for _, nic := range nics {
 		used[nic.Slot] = struct{}{}
 	}
 	start := 0
-	if len(native) != 0 && native[0] {
-		start = domain.MaximumMaxNICSlots
+	if native {
+		start = domain.NativeNICSlotStart(maxNICSlots)
 	}
 	for slot := start; ; slot++ {
 		if _, exists := used[slot]; !exists {

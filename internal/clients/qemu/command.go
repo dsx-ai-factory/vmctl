@@ -217,7 +217,7 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 			"-chardev", "socket,id=serial-console,path="+qemuRuntime.ConsolePath+",server=on,wait=off,logfile="+qemuRuntime.SerialPath+",logappend=on",
 			"-serial", "chardev:serial-console")
 	}
-	if supportsNetworkHotplugForHost(request, hostArchitecture) {
+	if usesNetworkRootPorts(request, hostArchitecture) {
 		maxSlots := request.MaxNICSlots
 		if maxSlots == 0 {
 			maxSlots = 8
@@ -244,7 +244,7 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 			}
 		}
 		device := nicModel + ",addr=" + pciAddress(index) + ",netdev=" + backendID
-		if supportsNetworkHotplugForHost(request, hostArchitecture) {
+		if usesNetworkRootPorts(request, hostArchitecture) {
 			deviceID := nic.DeviceID
 			if deviceID == "" {
 				deviceID = "nic-device-" + strconv.Itoa(nic.Slot)
@@ -255,7 +255,7 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 			device += ",mac=" + nic.MAC
 		}
 		if indexedNetworkBoot && !indexedNetworkBootAssigned {
-			if !supportsNetworkHotplugForHost(request, hostArchitecture) {
+			if !usesNetworkRootPorts(request, hostArchitecture) {
 				device += ",id=" + networkBootDeviceID
 			}
 			device += ",bootindex=1"
@@ -273,7 +273,7 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		for _, publication := range request.PortForwards {
 			usernet += fmt.Sprintf(",hostfwd=%s:%s:%d-:%d", publication.Protocol, publication.ListenAddress, publication.HostPort, publication.GuestPort)
 		}
-		device := nicModel + ",addr=" + pciAddress(len(request.NICs)) + ",netdev=egress"
+		device := nicModel + ",addr=" + egressPCIAddress(request) + ",netdev=egress"
 		if indexedNetworkBoot && !indexedNetworkBootAssigned {
 			device += ",id=" + networkBootDeviceID + ",bootindex=1"
 			indexedNetworkBootAssigned = true
@@ -323,7 +323,7 @@ func needsOneShotNetworkBootDisarm(request StartRequest, hostArchitecture string
 }
 
 func oneShotNetworkBootDevice(request StartRequest, hostArchitecture string) (string, bool) {
-	hotplug := supportsNetworkHotplugForHost(request, hostArchitecture)
+	hotplug := usesNetworkRootPorts(request, hostArchitecture)
 	for _, nic := range request.NICs {
 		if nic.Tap == "" {
 			continue
@@ -399,7 +399,12 @@ func rootPortAt(slot int, explicitNative bool) string {
 		address += 2
 	}
 	function := slot % 8
-	device := fmt.Sprintf("pcie-root-port,id=nic-slot-%d,chassis=%d,slot=%d,addr=0x%x.%d", slot, slot+1, slot+1, address, function)
+	chassis := slot + 1
+	if slot >= 16 {
+		// Native device ports use chassis 33 through 45.
+		chassis = 64 + slot
+	}
+	device := fmt.Sprintf("pcie-root-port,id=nic-slot-%d,chassis=%d,slot=%d,addr=0x%x.%d", slot, chassis, slot+1, address, function)
 	if function == 0 {
 		device += ",multifunction=on"
 	}
@@ -415,4 +420,19 @@ func pciAddress(index int) string {
 		}
 	}
 	return fmt.Sprintf("0x%x", address)
+}
+
+// Large fixed port pools need downstream PCIe buses on both supported ISAs.
+// This does not change which platforms support live managed NIC hotplug.
+func usesNetworkRootPorts(request StartRequest, hostArchitecture string) bool {
+	return request.MaxNICSlots > 16 || supportsNetworkHotplugForHost(request, hostArchitecture)
+}
+
+func egressPCIAddress(request StartRequest) string {
+	if request.MaxNICSlots > 16 {
+		// Managed NICs are downstream; keep egress on the root bus, outside
+		// the native-device and network-port windows.
+		return "0x3"
+	}
+	return pciAddress(len(request.NICs))
 }

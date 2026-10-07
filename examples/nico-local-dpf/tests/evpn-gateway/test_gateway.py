@@ -23,6 +23,17 @@ def fixture(vni=62004, prefix='10.123.0.0', role=50200):
 
 
 class GatewayTest(unittest.TestCase):
+    def test_all_switch_ports_accept_tenant_routes(self):
+        for interface in ('dpu1', 'dpu8b', 'dpu9', 'dpu16', 'dpu16b', 'dpu17', 'dpu0'):
+            with self.subTest(interface=interface):
+                rib = fixture()
+                for rd in rib.values():
+                    for route in rd.values():
+                        if isinstance(route, dict):
+                            for path in G.paths(route['paths']):
+                                path['peer']['interface'] = interface
+                self.assertEqual(bool(G.discover(rib)), interface not in ('dpu17', 'dpu0'))
+
     def test_captured_tenant_uses_its_own_vni_and_rt(self):
         state = G.discover(fixture())
         self.assertEqual(list(state), ['62004'])

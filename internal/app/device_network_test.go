@@ -53,7 +53,7 @@ func TestStackNativeUplinkPlan(t *testing.T) {
 				t.Fatal(err)
 			}
 			resolved := plan.request.Machines["dpu"]
-			if len(resolved.Spec.NICs) != 1 || resolved.Spec.NICs[0].NativeDevice != "nic" || resolved.Spec.NICs[0].Slot < domain.MaximumMaxNICSlots || resolved.Spec.NICs[0].MAC != "" {
+			if len(resolved.Spec.NICs) != 1 || resolved.Spec.NICs[0].NativeDevice != "nic" || resolved.Spec.NICs[0].Slot != 16 || resolved.Spec.NICs[0].MAC != "" {
 				t.Fatalf("NICs=%+v", resolved.Spec.NICs)
 			}
 		})
