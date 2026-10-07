@@ -439,3 +439,23 @@ func TestDetachRestartFailureLeavesDetachedMachineStopped(t *testing.T) {
 		t.Fatalf("saved machine after restart failure = %#v", saved)
 	}
 }
+
+func TestNativeAttachmentSlotsRemainValidAfterCapacityIncrease(t *testing.T) {
+	for _, capacity := range []int{8, 16, 33} {
+		machine := domain.Machine{Name: "dpu", MaxNICSlots: capacity}
+		slot := 16
+		if capacity == 33 {
+			slot = 33
+		}
+		nic := domain.MachineNIC{AttachmentID: "uplink", NetworkID: "uplink", NetworkName: "fabric", NativeDevice: "mlx5", Slot: slot}
+		if err := validatePlannedStackNICs(machine, []domain.MachineNIC{nic}); err != nil {
+			t.Fatal(err)
+		}
+		if got := availableNICSlot(nil, capacity, true); got != slot {
+			t.Fatalf("capacity %d allocated slot %d, want %d", capacity, got, slot)
+		}
+		if got := availableNICSlot([]domain.MachineNIC{nic}, capacity, true); got != slot+1 {
+			t.Fatalf("existing native slot reused: %d", got)
+		}
+	}
+}

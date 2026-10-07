@@ -18,7 +18,7 @@ const (
 	MachineFrozen  MachineState = "frozen"
 
 	DefaultMaxNICSlots = 8
-	MaximumMaxNICSlots = 16
+	MaximumMaxNICSlots = 33
 )
 
 type Machine struct {
@@ -161,7 +161,7 @@ func NormalizeMachineNICs(machine *Machine) {
 		}
 		start := 0
 		if nic.NativeDevice != "" {
-			start = MaximumMaxNICSlots
+			start = NativeNICSlotStart(machine.MaxNICSlots)
 		}
 		for slot := start; ; slot++ {
 			if _, exists := used[slot]; exists {
@@ -238,4 +238,10 @@ func GuestNICCount(nics []MachineNIC) int {
 		}
 	}
 	return count
+}
+
+// NativeNICSlotStart preserves the existing attachment namespace for ordinary
+// VMs while keeping native bindings outside an expanded managed port pool.
+func NativeNICSlotStart(maxNICSlots int) int {
+	return max(16, maxNICSlots)
 }

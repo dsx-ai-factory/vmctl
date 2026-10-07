@@ -167,6 +167,32 @@ images without the build markers retain the prior setup path.
 Hosts have no virtio network attachments: provisioning and tenant traffic use
 the native mlx5 host function. The control plane retains its admin attachment
 and DPUs retain their OOB management attachments.
+The ToR has a fixed pool of **32 DPU-facing ports** (16 dual-link DPU
+positions), plus one control-plane NIC and the separate management/egress NIC.
+The stack sets `max_nic_slots: 33`. Port pairs `dpu1`/`dpu1b` through
+`dpu16`/`dpu16b` attach to persistent `nico-local-dpf-uplink-N` and
+`nico-local-dpf-uplink-Nb` networks. Every port has unnumbered BGP/EVPN configured,
+including unused ports. The ToR boots without connected DPUs; lab health checks
+still require peers for the active DPU inventory.
+
+The generic ToR library supplies FRR, forwarding, route preservation, and a
+MAC-based port setup helper. This example supplies port names, MACs, MTUs,
+ASN/router ID, peer policy, service integration and egress NAT. Neither the
+library image nor switch readiness depends on `NICO_LOCAL_HOST_COUNT`.
+The fresh full-lab renderer retains its 2–7 host provisioning limit; spare
+switch ports do not automatically provision additional hosts, BMCs or DPUs.
+
+Connect additional DPUs to unused port networks, or remove their attachments,
+while retaining the ToR and its networks. For stack-managed DPUs, update their
+own stack definitions and use `vm stack up`; the ToR definition must remain
+unchanged. Removing a DPU withdraws its routes. The DPU's lifecycle can require
+a restart; the switch does not. Do not detach the ToR's permanent NICs or run
+`stack down` on the switch when changing the connected DPU inventory.
+
+This topology requires the runtime with 33-slot support and rebuilt parent and
+fabric images. Existing smaller ToRs require one recreation; existing mlx5
+VMs retain their NIC capacity and explicit PCI addresses.
+
 Each host's /31 peers with its DPU. Two independent uplinks per DPU peer with the
 [stock-FRR ToR](../../library/network/tor/README.md) using unnumbered BGP/EVPN.
 NICo assigns tenant networks and VTEPs. The ToR terminates discovered L3VNIs

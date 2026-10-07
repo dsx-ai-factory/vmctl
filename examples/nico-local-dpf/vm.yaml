@@ -46,6 +46,62 @@ networks:
     mtu: 9216
   nico-local-dpf-uplink-2b:
     mtu: 9216
+  nico-local-dpf-uplink-3:
+    mtu: 9216
+  nico-local-dpf-uplink-4:
+    mtu: 9216
+  nico-local-dpf-uplink-5:
+    mtu: 9216
+  nico-local-dpf-uplink-6:
+    mtu: 9216
+  nico-local-dpf-uplink-7:
+    mtu: 9216
+  nico-local-dpf-uplink-8:
+    mtu: 9216
+  nico-local-dpf-uplink-9:
+    mtu: 9216
+  nico-local-dpf-uplink-10:
+    mtu: 9216
+  nico-local-dpf-uplink-11:
+    mtu: 9216
+  nico-local-dpf-uplink-12:
+    mtu: 9216
+  nico-local-dpf-uplink-13:
+    mtu: 9216
+  nico-local-dpf-uplink-14:
+    mtu: 9216
+  nico-local-dpf-uplink-15:
+    mtu: 9216
+  nico-local-dpf-uplink-16:
+    mtu: 9216
+  nico-local-dpf-uplink-3b:
+    mtu: 9216
+  nico-local-dpf-uplink-4b:
+    mtu: 9216
+  nico-local-dpf-uplink-5b:
+    mtu: 9216
+  nico-local-dpf-uplink-6b:
+    mtu: 9216
+  nico-local-dpf-uplink-7b:
+    mtu: 9216
+  nico-local-dpf-uplink-8b:
+    mtu: 9216
+  nico-local-dpf-uplink-9b:
+    mtu: 9216
+  nico-local-dpf-uplink-10b:
+    mtu: 9216
+  nico-local-dpf-uplink-11b:
+    mtu: 9216
+  nico-local-dpf-uplink-12b:
+    mtu: 9216
+  nico-local-dpf-uplink-13b:
+    mtu: 9216
+  nico-local-dpf-uplink-14b:
+    mtu: 9216
+  nico-local-dpf-uplink-15b:
+    mtu: 9216
+  nico-local-dpf-uplink-16b:
+    mtu: 9216
 
 vms:
   nico-local-dpf-tor:
@@ -54,18 +110,72 @@ vms:
     arch: host
     accelerator: kvm
     cpu_model: host
-    env:
-      NICO_LOCAL_HOST_COUNT:
-        value: "2"
+    max_nic_slots: 33
     nics:
       - network: nico-local-dpf-uplink-1
         mac: "52:54:00:30:00:01"
       - network: nico-local-dpf-uplink-2
         mac: "52:54:00:30:00:02"
+      - network: nico-local-dpf-uplink-3
+        mac: "52:54:00:30:00:03"
+      - network: nico-local-dpf-uplink-4
+        mac: "52:54:00:30:00:04"
+      - network: nico-local-dpf-uplink-5
+        mac: "52:54:00:30:00:05"
+      - network: nico-local-dpf-uplink-6
+        mac: "52:54:00:30:00:06"
+      - network: nico-local-dpf-uplink-7
+        mac: "52:54:00:30:00:07"
+      - network: nico-local-dpf-uplink-8
+        mac: "52:54:00:30:00:08"
+      - network: nico-local-dpf-uplink-9
+        mac: "52:54:00:30:00:09"
+      - network: nico-local-dpf-uplink-10
+        mac: "52:54:00:30:00:0a"
+      - network: nico-local-dpf-uplink-11
+        mac: "52:54:00:30:00:0b"
+      - network: nico-local-dpf-uplink-12
+        mac: "52:54:00:30:00:0c"
+      - network: nico-local-dpf-uplink-13
+        mac: "52:54:00:30:00:0d"
+      - network: nico-local-dpf-uplink-14
+        mac: "52:54:00:30:00:0e"
+      - network: nico-local-dpf-uplink-15
+        mac: "52:54:00:30:00:0f"
+      - network: nico-local-dpf-uplink-16
+        mac: "52:54:00:30:00:10"
       - network: nico-local-dpf-uplink-1b
         mac: "52:54:00:30:00:11"
       - network: nico-local-dpf-uplink-2b
         mac: "52:54:00:30:00:12"
+      - network: nico-local-dpf-uplink-3b
+        mac: "52:54:00:30:00:13"
+      - network: nico-local-dpf-uplink-4b
+        mac: "52:54:00:30:00:14"
+      - network: nico-local-dpf-uplink-5b
+        mac: "52:54:00:30:00:15"
+      - network: nico-local-dpf-uplink-6b
+        mac: "52:54:00:30:00:16"
+      - network: nico-local-dpf-uplink-7b
+        mac: "52:54:00:30:00:17"
+      - network: nico-local-dpf-uplink-8b
+        mac: "52:54:00:30:00:18"
+      - network: nico-local-dpf-uplink-9b
+        mac: "52:54:00:30:00:19"
+      - network: nico-local-dpf-uplink-10b
+        mac: "52:54:00:30:00:1a"
+      - network: nico-local-dpf-uplink-11b
+        mac: "52:54:00:30:00:1b"
+      - network: nico-local-dpf-uplink-12b
+        mac: "52:54:00:30:00:1c"
+      - network: nico-local-dpf-uplink-13b
+        mac: "52:54:00:30:00:1d"
+      - network: nico-local-dpf-uplink-14b
+        mac: "52:54:00:30:00:1e"
+      - network: nico-local-dpf-uplink-15b
+        mac: "52:54:00:30:00:1f"
+      - network: nico-local-dpf-uplink-16b
+        mac: "52:54:00:30:00:20"
       - network: nico-local-dpf-fabric
         mac: "52:54:00:30:00:fe"
     allow_egress: true

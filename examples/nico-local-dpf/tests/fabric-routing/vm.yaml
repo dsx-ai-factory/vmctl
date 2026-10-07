@@ -8,17 +8,74 @@ networks:
   FABRIC_TEST_NAME-1b: {mtu: 9216}
   FABRIC_TEST_NAME-2: {mtu: 9216}
   FABRIC_TEST_NAME-2b: {mtu: 9216}
+  FABRIC_TEST_NAME-3: {mtu: 9216}
+  FABRIC_TEST_NAME-4: {mtu: 9216}
+  FABRIC_TEST_NAME-5: {mtu: 9216}
+  FABRIC_TEST_NAME-6: {mtu: 9216}
+  FABRIC_TEST_NAME-7: {mtu: 9216}
+  FABRIC_TEST_NAME-8: {mtu: 9216}
+  FABRIC_TEST_NAME-9: {mtu: 9216}
+  FABRIC_TEST_NAME-10: {mtu: 9216}
+  FABRIC_TEST_NAME-11: {mtu: 9216}
+  FABRIC_TEST_NAME-12: {mtu: 9216}
+  FABRIC_TEST_NAME-13: {mtu: 9216}
+  FABRIC_TEST_NAME-14: {mtu: 9216}
+  FABRIC_TEST_NAME-15: {mtu: 9216}
+  FABRIC_TEST_NAME-16: {mtu: 9216}
+  FABRIC_TEST_NAME-3b: {mtu: 9216}
+  FABRIC_TEST_NAME-4b: {mtu: 9216}
+  FABRIC_TEST_NAME-5b: {mtu: 9216}
+  FABRIC_TEST_NAME-6b: {mtu: 9216}
+  FABRIC_TEST_NAME-7b: {mtu: 9216}
+  FABRIC_TEST_NAME-8b: {mtu: 9216}
+  FABRIC_TEST_NAME-9b: {mtu: 9216}
+  FABRIC_TEST_NAME-10b: {mtu: 9216}
+  FABRIC_TEST_NAME-11b: {mtu: 9216}
+  FABRIC_TEST_NAME-12b: {mtu: 9216}
+  FABRIC_TEST_NAME-13b: {mtu: 9216}
+  FABRIC_TEST_NAME-14b: {mtu: 9216}
+  FABRIC_TEST_NAME-15b: {mtu: 9216}
+  FABRIC_TEST_NAME-16b: {mtu: 9216}
 vms:
   FABRIC_TEST_NAME-tor:
     image: FABRIC_TEST_IMAGE
     arch: FABRIC_TEST_ARCH
     accelerator: kvm
     cpu_model: host
+    max_nic_slots: 33
     nics:
       - {network: FABRIC_TEST_NAME-1, mac: "52:54:00:30:00:01"}
       - {network: FABRIC_TEST_NAME-2, mac: "52:54:00:30:00:02"}
+      - {network: FABRIC_TEST_NAME-3, mac: "52:54:00:30:00:03"}
+      - {network: FABRIC_TEST_NAME-4, mac: "52:54:00:30:00:04"}
+      - {network: FABRIC_TEST_NAME-5, mac: "52:54:00:30:00:05"}
+      - {network: FABRIC_TEST_NAME-6, mac: "52:54:00:30:00:06"}
+      - {network: FABRIC_TEST_NAME-7, mac: "52:54:00:30:00:07"}
+      - {network: FABRIC_TEST_NAME-8, mac: "52:54:00:30:00:08"}
+      - {network: FABRIC_TEST_NAME-9, mac: "52:54:00:30:00:09"}
+      - {network: FABRIC_TEST_NAME-10, mac: "52:54:00:30:00:0a"}
+      - {network: FABRIC_TEST_NAME-11, mac: "52:54:00:30:00:0b"}
+      - {network: FABRIC_TEST_NAME-12, mac: "52:54:00:30:00:0c"}
+      - {network: FABRIC_TEST_NAME-13, mac: "52:54:00:30:00:0d"}
+      - {network: FABRIC_TEST_NAME-14, mac: "52:54:00:30:00:0e"}
+      - {network: FABRIC_TEST_NAME-15, mac: "52:54:00:30:00:0f"}
+      - {network: FABRIC_TEST_NAME-16, mac: "52:54:00:30:00:10"}
       - {network: FABRIC_TEST_NAME-1b, mac: "52:54:00:30:00:11"}
       - {network: FABRIC_TEST_NAME-2b, mac: "52:54:00:30:00:12"}
+      - {network: FABRIC_TEST_NAME-3b, mac: "52:54:00:30:00:13"}
+      - {network: FABRIC_TEST_NAME-4b, mac: "52:54:00:30:00:14"}
+      - {network: FABRIC_TEST_NAME-5b, mac: "52:54:00:30:00:15"}
+      - {network: FABRIC_TEST_NAME-6b, mac: "52:54:00:30:00:16"}
+      - {network: FABRIC_TEST_NAME-7b, mac: "52:54:00:30:00:17"}
+      - {network: FABRIC_TEST_NAME-8b, mac: "52:54:00:30:00:18"}
+      - {network: FABRIC_TEST_NAME-9b, mac: "52:54:00:30:00:19"}
+      - {network: FABRIC_TEST_NAME-10b, mac: "52:54:00:30:00:1a"}
+      - {network: FABRIC_TEST_NAME-11b, mac: "52:54:00:30:00:1b"}
+      - {network: FABRIC_TEST_NAME-12b, mac: "52:54:00:30:00:1c"}
+      - {network: FABRIC_TEST_NAME-13b, mac: "52:54:00:30:00:1d"}
+      - {network: FABRIC_TEST_NAME-14b, mac: "52:54:00:30:00:1e"}
+      - {network: FABRIC_TEST_NAME-15b, mac: "52:54:00:30:00:1f"}
+      - {network: FABRIC_TEST_NAME-16b, mac: "52:54:00:30:00:20"}
       - {network: FABRIC_TEST_NAME-cp, mac: "52:54:00:30:00:fe"}
     allow_egress: true
     wait_ready: true
@@ -40,8 +97,8 @@ vms:
     accelerator: kvm
     cpu_model: host
     nics:
-      - {network: FABRIC_TEST_NAME-2, mac: "52:54:00:40:00:02"}
-      - {network: FABRIC_TEST_NAME-2b, mac: "52:54:00:40:00:12"}
+      - {network: FABRIC_TEST_NAME-16, mac: "52:54:00:40:00:02"}
+      - {network: FABRIC_TEST_NAME-16b, mac: "52:54:00:40:00:12"}
     allow_egress: true
     wait_ready: true
     ready_timeout: 5m

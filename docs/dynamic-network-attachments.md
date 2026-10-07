@@ -23,10 +23,14 @@ naming, and configuration.
 ## Capacity and slots
 
 Every machine persists `max_nic_slots`. The canonical default is 8, and the
-supported creation range is 1 through 16. `vm run --max-nic-slots <count>` and
+supported creation range is 1 through 33. `vm run --max-nic-slots <count>` and
 stack `max_nic_slots` override the default. The value must be at least the
 number of declared managed NICs. The host-provided userspace egress NIC does
-not consume this capacity.
+not consume this capacity. Existing capacities and placements up to 16 remain
+unchanged. Capacities above 16 use downstream PCIe ports on both AMD64 and
+ARM64, and place the management egress NIC separately on the root bus. ARM64
+still does not support live managed NIC attachment. Native attachment slot
+numbers remain unchanged for existing configurations.
 
 Managed NICs have a stable attachment identity and slot independent from their
 current list position. Attach selects the lowest free slot; detach does not
