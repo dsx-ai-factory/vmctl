@@ -41,24 +41,27 @@ go -C devices/mlx5 build -o "$PWD/build/mlx5/" ./cmd/mlx5-control ./cmd/mlx5-bac
 ./devices/mlx5/standalone/test.sh build/mlx5/mlx5-control build/mlx5/mlx5-backend
 ```
 
-The same `MLX5_STACK` override applies to `mft-test.sh`.
+The same `MLX5_STACK` override applies to `mft-test.sh`. That workflow requires
+Python 3 with PyYAML on the runner. It creates a temporary stack beside the
+selected stack, changes the shared boot parameters, and runs `vm stack up` to
+restart all attachments. It verifies trusted-host mode, disabled SR-IOV, and
+32-VF capacity without firmware writes overriding those settings.
 
 Run this in a disposable test catalog: the workflow owns the
 `mlx5-standalone` stack and tears it down on success or failure. It provisions
 the guest binaries and systemd unit, enables the server PCI function at every
-service start. The device initializes zero-trust mode only on first creation. It checks:
+service start. Device parameters default to zero-trust mode and two VFs. It checks:
 
 - One client in the host and separate client/server PCI functions in the DPU.
   Probes discover the PF by vendor/device identity; the amd64 fixture also
   covers PCI placement beyond bus 01.
-- Shared queries, DPU mode changes, host denial in zero-trust mode, host writes
-  in trusted-host mode, and rejection of a stale generation.
+- Shared queries and rejection of contradictory privilege writes from both guests.
 - Persistent mode across backend restart and complete host/DPU VM stop/start.
 - Matching client serials read from the kernel's real `vpd` files and the
   server snapshot, unchanged after complete host/DPU VM stop/start.
 - Firmware queries and management commands continue while the OS service is stopped.
-- DPU administration while the host VM is off, and automatic backend startup
-  after the DPU VM restarts.
+- Host boot and correct VF capacity while the DPU VM is stopped, followed by
+  automatic backend recovery when the DPU restarts.
 
 Packet acceptance then verifies the PF and two VFs with stock `mlx5_core`:
 

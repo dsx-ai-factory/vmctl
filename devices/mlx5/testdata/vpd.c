@@ -72,14 +72,16 @@ int main(int argc, char **argv)
             if (!handles[i]) { fprintf(stderr, "%s\n", message); }
             CHECK(handles[i]);
             if (i == 0) {
-                /* Attachment succeeds, but enumeration must not latch zero
-                 * VFs while the firmware authority has not started. */
-                for (unsigned poll = 0; poll < 10; poll++) {
-                    CHECK(VMDeviceReady(handles[0]) == 0);
-                    CHECK(VMDeviceVFCapacity(handles[0]) == 0);
-                    CHECK(VMDeviceRead(handles[0], 0, 0x1fc, 4) & 0x80);
+                /* Local parameters and identity must let the host enumerate
+                 * before any firmware authority or peer has even opened. */
+                unsigned poll;
+                for (poll = 0; poll < 3000 && !VMDeviceReady(handles[0]); poll++) {
                     CHECK(wait_tick() == 0);
                 }
+                CHECK(poll < 3000);
+                CHECK(VMDeviceVFCapacity(handles[0]) == expected_vfs);
+                CHECK(!(VMDeviceRead(handles[0], 0, 0x1fc, 4) & 0x80));
+                CHECK(VMDeviceReadPCIVPD(handles[0], 0) != 0);
             }
         }
         int has_server = count == 3 && VMDeviceReadPCIVPD(handles[2], 0) == UINT32_MAX;
@@ -95,7 +97,8 @@ int main(int argc, char **argv)
             for (attempt = 0; attempt < 30000; attempt++) {
                 uint32_t host = VMDeviceReady(handles[0]) && !(VMDeviceRead(handles[0], 0, 0x1fc, 4) & 0x80);
                 uint32_t dpu = VMDeviceReady(handles[1]);
-                if (host && dpu && (has_server || count < 3 || VMDeviceReady(handles[2]))) { break; }
+                uint32_t authority = has_server ? VMDeviceRead(handles[2], 0, 0x10, 8) != 0 : VMDeviceReady(handles[count-1]);
+                if (host && dpu && authority) { break; }
                 CHECK(wait_tick() == 0);
             }
             CHECK(attempt < 30000);
@@ -148,28 +151,27 @@ int main(int argc, char **argv)
         CHECK(attempt < 30000);
         CHECK(VMDeviceReady(handles[0]) == 1);
         CHECK(VMDeviceVFCapacity(handles[0]) == expected_vfs);
-        /* Losing the authority reports firmware-not-ready, not PCI-not-ready. */
+        /* Losing the authority cannot change parameter-owned boot state. */
         VMDeviceClose(handles[count-1]); handles[count-1] = 0;
-        for (attempt = 0; attempt < 30000; attempt++) {
+        for (attempt = 0; attempt < 20; attempt++) {
             CHECK(VMDeviceReady(handles[0]) == 1);
             CHECK(VMDeviceVFCapacity(handles[0]) == expected_vfs);
-            if (VMDeviceRead(handles[0], 0, 0x1fc, 4) & 0x80) { break; }
+            CHECK(!(VMDeviceRead(handles[0], 0, 0x1fc, 4) & 0x80));
             CHECK(wait_tick() == 0);
         }
-        CHECK(attempt < 30000);
-        /* A reset while the authority is absent must reopen readiness,
-         * rather than preserving the old count or latching a new zero. */
+        /* Reset remains independent of the disconnected authority. */
         VMDeviceReset(handles[0]);
         for (unsigned poll = 0; poll < 10; poll++) {
-            CHECK(VMDeviceReady(handles[0]) == 0);
-            CHECK(VMDeviceVFCapacity(handles[0]) == 0);
+            CHECK(VMDeviceReady(handles[0]) == 1);
+            CHECK(VMDeviceVFCapacity(handles[0]) == expected_vfs);
             CHECK(wait_tick() == 0);
         }
         handles[count-1] = VMDeviceOpenEvents(argv[4+count-1], dma, notify, 0, message, sizeof(message));
         CHECK(handles[count-1]);
         for (attempt = 0; attempt < 30000; attempt++) {
             VMDeviceReady(handles[count-1]);
-            if (VMDeviceReady(handles[0]) && !(VMDeviceRead(handles[0], 0, 0x1fc, 4) & 0x80)) { break; }
+            if (VMDeviceReady(handles[0]) &&
+                (has_server ? VMDeviceRead(handles[count-1], 0, 0x10, 8) != 0 : VMDeviceReady(handles[count-1]))) { break; }
             CHECK(wait_tick() == 0);
         }
         CHECK(attempt < 30000);

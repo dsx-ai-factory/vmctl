@@ -5,6 +5,13 @@ SPDX-License-Identifier: Apache-2.0
 
 # Official MFT compatibility
 
+The current workflow uses [device boot parameters](../README.md#device-boot-parameters)
+for VF count, SR-IOV enablement, and privilege mode. Firmware queries expose
+those values; conflicting guest writes are rejected. Parameter changes restart
+all attachments via `vm stack up`. Python 3 with PyYAML is required on the
+runner. Historical verification records below describe the earlier mutable
+firmware model and do not qualify this parameter-based revision.
+
 The final framework and `VMD.FS()` rebase passed the complete standalone
 workflow described below. The device uses a fresh logical-device snapshot;
 prototype SQLite state is not automatically migrated.

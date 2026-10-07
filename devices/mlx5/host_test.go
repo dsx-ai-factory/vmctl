@@ -117,7 +117,11 @@ func TestSecondPhysicalPortIsAnIndependentPF(t *testing.T) {
 	if endpoint.PCIVendorBytes != 24 {
 		t.Fatalf("second physical port must declare the PCI vendor-specific capability mlxprivhost reads: %+v", endpoint)
 	}
-	launch, err := json.Marshal(devicecore.Configuration{Configuration: transport.Configuration{Port: "dpu-b"}, Interface: &endpoint})
+	stateDirectory := t.TempDir()
+	if err := os.Chmod(stateDirectory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	launch, err := json.Marshal(devicecore.Configuration{Configuration: transport.Configuration{Port: "dpu-b"}, Interface: &endpoint, Filesystem: stateDirectory})
 	if err != nil {
 		t.Fatal(err)
 	}

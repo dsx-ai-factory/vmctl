@@ -34,6 +34,7 @@ func testNativeVPD(t *testing.T, library string, descriptor domain.DeviceDescrip
 		name string
 		pci  control.PCISettings
 	}{
+		{"defaults", control.PCISettings{SRIOV: true, VFs: 2}},
 		{"32-vfs", control.PCISettings{SRIOV: true, VFs: 32}},
 		{"sriov-disabled", control.PCISettings{VFs: 32}},
 		{"zero-vfs", control.PCISettings{SRIOV: true}},
@@ -74,9 +75,15 @@ func testNativeVPDConfiguration(t *testing.T, library string, descriptor domain.
 	if err := os.Mkdir(configs[authorityIndex].Filesystem, 0700); err != nil {
 		t.Fatal(err)
 	}
-	seedNativePCISettings(t, configs[authorityIndex].Filesystem, pci)
+	if pci != (control.PCISettings{SRIOV: true, VFs: 2}) {
+		seedNativePCISettings(t, configs[authorityIndex].Filesystem, pci)
+	}
 	args := []string{library, strconv.FormatUint(uint64(descriptor.Ports["host"].PCIROMBytes), 10), strconv.Itoa(int(pci.Functions()))}
 	for i, config := range configs {
+		config.Filesystem = configs[authorityIndex].Filesystem
+		if pci != (control.PCISettings{SRIOV: true, VFs: 2}) {
+			config.Parameters = map[string]string{"num_vfs": strconv.Itoa(int(pci.VFs)), "sriov_enabled": strconv.FormatBool(pci.SRIOV)}
+		}
 		data, err := json.Marshal(config)
 		if err != nil {
 			t.Fatal(err)

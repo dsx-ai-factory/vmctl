@@ -55,6 +55,15 @@ type FileSystem interface {
 	Sync(name string) error
 }
 
+// LockedFileSystem coordinates local attachment workers initializing shared
+// device state. The lock is released when the callback returns or its process
+// exits. The callback may use FileSystem; neither it nor lock acquisition may
+// run in register/IRQ callbacks. A lock file must never be removed or replaced.
+type LockedFileSystem interface {
+	FileSystem
+	WithLock(context.Context, string, func() error) error
+}
+
 // File exposes portable file operations without a host pathname, descriptor,
 // mmap, or concrete os.File. Close does not imply Sync. Calls after closing the
 // file or its attachment return fs.ErrClosed. Open directories also implement

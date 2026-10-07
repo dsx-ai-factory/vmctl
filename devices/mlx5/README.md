@@ -114,15 +114,13 @@ The model implements:
   the complete enabled VF set; disconnect and last-VF removal withdraw it.
   Reconnect exchanges a fresh snapshot through peer notifications.
 
-Host PCI attachment is nonblocking, but PCI enumeration waits for configuration
-from the firmware server (or direct-mode primary DPU). Until it arrives, the
-device returns Configuration Request Retry Status rather than exposing an
-unknown VF count as zero. Readiness applies the configuration and latches its
-effective VF capacity, including an intentionally disabled or zero-VF setting.
-The initialization segment also reports firmware initializing and command writes
-remain inactive while firmware is unavailable. After enumeration, a disconnect
-restores that initializing state without changing the latched PCI capacity.
-Reset requires a fresh configuration before enumeration can complete again.
+Host PCI attachment is nonblocking. A worker loads the shared device parameters
+and persisted identity from local device storage before PCI enumeration. Until
+that local snapshot is ready, the device returns Configuration Request Retry
+Status and reports firmware initializing. Host startup and reset do not query
+the firmware socket: VF capacity, privilege mode, MAC, and VPD identity are
+available even when the DPU/server is absent. Management requests and packet
+forwarding still require their peers. Disconnects do not change PCI capacity.
 
 ### Representor miss meters
 
@@ -209,12 +207,10 @@ driver identifies these remote ports as `c1pf0` and `c1pf0vfN`; interface names
 remain OS policy. Configure their software OVS membership in the DPU OS.
 Trusted-host mode also permits the host PF to configure VF MAC addresses and
 function GUIDs through native vport commands; zero-trust
-mode rejects those remote-function writes. The authority pushes committed
-configuration generations to attached clients, so revoking host privilege is
-checked on subsequent native commands without resetting the device. Protected
-writes are denied while the authority is disconnected or being rediscovered.
-Linux caches capabilities when its driver starts; granting privileges may
-require restarting that driver to expose its administrative operations.
+mode rejects those remote-function writes. Privilege checks use the shared
+boot parameter snapshot even while the firmware authority is disconnected.
+Changing privilege mode through device parameters restarts every attachment,
+so the driver discovers the corresponding capabilities at startup.
 The DPU retains e-switch ownership. Linux operations that require the host to
 own that switch, including `ip link set PF vf N state ...`, remain unavailable
 from the host.
@@ -259,9 +255,9 @@ vendor binaries in both guests. The device implements their PCI VSC/ICMD path
 and the register/NVConfig subset for `mlxprivhost` mode and `mlxconfig`
 `INTERNAL_CPU_MODEL`, `NUM_OF_VFS`, and `SRIOV_EN`. Privilege uses the same
 authority as the custom control protocol. Individual BlueField restriction
-flags are rejected until their enforcement exists. Saved `NUM_OF_VFS` and
-`SRIOV_EN` take effect on host VM restart. The maximum is 32 VFs, with capacity
-for two in the factory configuration. Effective PCI capacity and DPU TAPs
+flags are rejected until their enforcement exists. The shared `num_vfs` and
+`sriov_enabled` parameters own `NUM_OF_VFS` and `SRIOV_EN`; conflicting guest
+writes are rejected. The maximum is 32 VFs, with two enabled by default. Effective PCI capacity and DPU TAPs
 follow those settings. Firmware identity remains `VMCTL_SOFTWARE`.
 The read-only firmware inventory supports `flint -d <PCI-address> q full`;
 both clients report the device's persisted factory MAC, independently of live
@@ -495,7 +491,43 @@ future work.
 - [Driver SR-IOV lifecycle](https://github.com/torvalds/linux/blob/v6.12/drivers/net/ethernet/mellanox/mlx5/core/sriov.c).
 - [QEMU SR-IOV frontend](https://github.com/qemu/qemu/blob/v9.2.4/hw/pci/pcie_sriov.c).
 
-## Factory MAC configuration
+## Device boot parameters
+
+Set these optional string parameters on the shared mlx5 device declaration.
+Every attachment receives the same values; changes through `vm stack up`
+restart all attachments together:
+
+```yaml
+devices:
+  mlx5nic-1:
+    build: ../../devices/mlx5/cmd/mlx5-direct
+    parameters:
+      num_vfs: "2"
+      sriov_enabled: "true"
+      privilege_mode: "zero-trust"
+      mac: "02:00:00:01:00:02"
+```
+
+`num_vfs` defaults to `2` and accepts integers from `0` through `32`.
+`sriov_enabled` defaults to `true` and accepts `true` or `false`; disabling it
+exposes zero VFs while retaining the configured count. `privilege_mode` defaults
+to `zero-trust` and also accepts `trusted-host`. Firmware current, next-boot, and
+factory queries report these configured settings. Conflicting `mlxconfig`,
+`mlxprivhost`, and control writes are rejected, including DPU writes. Firmware
+configuration resets preserve parameter-owned settings.
+
+For an existing device, explicitly set any non-default saved VF count, SR-IOV
+setting, or privilege mode before upgrading. Startup reports the required
+parameter if a legacy setting differs from an omitted parameter's default.
+Explicit values can intentionally replace legacy settings. The first successful
+load upgrades persistent state to version 4; older device packages cannot read
+that state. Preserve a backup before upgrading if rollback is required.
+
+MAC and serial identity are initialized once under a shared filesystem lock.
+Subsequent boots retain that identity. Removing VF, SR-IOV, or privilege parameters
+from an already migrated device restores their defaults.
+
+### Factory MAC
 
 Set `parameters.mac` on the top-level shared mlx5 device declaration:
 

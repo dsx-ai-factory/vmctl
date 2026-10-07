@@ -249,6 +249,7 @@ func (Unavailable) FS() (device.FileSystem, error) {
 
 var _ device.VMD = (*Filesystem)(nil)
 var _ device.FileSystem = view{}
+var _ device.LockedFileSystem = view{}
 var _ device.File = (*file)(nil)
 var _ fs.ReadDirFile = (*file)(nil)
 
