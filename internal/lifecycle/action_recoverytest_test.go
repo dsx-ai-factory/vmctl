@@ -702,7 +702,7 @@ func (b *delayedRestartLaunchBackend) ObserveBoot(ctx context.Context, machine d
 	return backend.BootObservation{State: backend.BootAbsent}, nil
 }
 
-func (*delayedRestartLaunchBackend) ResumeBoot(context.Context, domain.Machine, func(context.Context) error) error {
+func (*delayedRestartLaunchBackend) ResumeBoot(context.Context, domain.Machine, backend.StartOptions, func(context.Context) error) error {
 	return errors.New("unexpected paused launch")
 }
 

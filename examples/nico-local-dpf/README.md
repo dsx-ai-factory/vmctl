@@ -94,7 +94,7 @@ reported periodically and on phase changes, and DPF errors fail early.
 2700 seconds). The run logs UTC stage timings and both DPUs' provisioning
 milestones; these are high-level observations, not CPU profiles.
 `NICO_LOCAL_VPC_WAIT_SECONDS` bounds each host's discovery and initialization
-waits and each tenant resource's readiness wait (default 600 seconds). DPU
+waits and each tenant resource's readiness wait (default 1800 seconds). DPU
 readiness can precede host discovery, so allocation refreshes the REST inventory
 until each host appears and finishes initialization before requesting an instance.
 

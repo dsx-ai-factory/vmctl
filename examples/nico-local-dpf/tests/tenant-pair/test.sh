@@ -8,6 +8,7 @@ fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
 install -m 0755 "$test_dir/testdata/curl" "$fixture/curl"
 grep -Fq 'NICO_LOCAL_VERIFY_UNALLOCATED_HOST=false' "$repo_root/examples/nico-local-dpf/configure-tenant.sh"
+grep -Fq 'NICO_LOCAL_VPC_WAIT_SECONDS=${NICO_LOCAL_VPC_WAIT_SECONDS:-1800}' "$repo_root/examples/nico-local-dpf/configure-tenant.sh"
 export PATH="$fixture:$PATH" REQUEST_LOG="$fixture/requests"
 run_configure() {
   printf 'test-token\n' | NICO_LOCAL_REST_API=http://lab \

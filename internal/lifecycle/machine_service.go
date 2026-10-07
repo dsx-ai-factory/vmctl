@@ -571,7 +571,11 @@ func (s MachineService) recoverRestartRuntime(ctx context.Context, machine domai
 					return domain.Machine{}, false, err
 				}
 			}
-			if err := observer.ResumeBoot(ctx, machine, func(gateCtx context.Context) error { return s.transitions.checkBootIntent(gateCtx, machine, intentID) }); err != nil {
+			options, err := s.transitions.deviceStartOptions(machine, backend.StartOptions{})
+			if err != nil {
+				return domain.Machine{}, false, err
+			}
+			if err := observer.ResumeBoot(ctx, machine, options, func(gateCtx context.Context) error { return s.transitions.checkBootIntent(gateCtx, machine, intentID) }); err != nil {
 				return domain.Machine{}, false, err
 			}
 			observation, err = observer.ObserveBoot(ctx, machine)
