@@ -61,6 +61,9 @@ case "$command" in
         printf 'blacklist mlx5_ib\n' > /etc/modprobe.d/mlx5-ethernet-only.conf
         if [[ -d /sys/module/mlx5_ib ]]; then rmmod mlx5_ib; fi
         client=$(find_function 0x15b3 0xa2dc)
+        # This workflow exercises software OVS with firmware-managed steering.
+        # New kernels may default to HMFS, which requires additional HWS actions.
+        devlink dev param set "pci/${client##*/}" name flow_steering_mode value dmfs cmode runtime
         devlink dev eswitch set "pci/${client##*/}" mode switchdev
         ;;
     native-port)

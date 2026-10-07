@@ -78,7 +78,10 @@ Packet acceptance then verifies the PF and two VFs with stock `mlx5_core`:
 - Driver receive queues start without timeout recovery.
 
 The workflow installs software OVS before starting the backend and verifies
-PF/VF forwarding and service-restart recovery. Hardware offload is disabled.
+PF/VF forwarding and service-restart recovery. Hardware offload is disabled;
+`native-prepare` selects firmware-managed steering (`dmfs`) explicitly before
+enabling switchdev. This workflow does not qualify the newer kernel default
+`hmfs` steering path or its additional HWS actions.
 For a guest without package-server access, set `MLX5_OVS_DEB_DIR` to a host
 directory containing `openvswitch-switch` and all missing dependency `.deb`
 packages for the guest's architecture and Ubuntu release. The workflow copies

@@ -155,6 +155,10 @@ flint_identity() {
     done
 }
 configure_parameters() {
+    # Forced restarts must not discard newly copied guest acceptance payloads.
+    for machine in mlx5-host mlx5-dpu; do
+        vm shell "$machine" -- sudo sync
+    done
     python3 "$fixture/parameter-stack.py" "$source_stack" "$stack" "$1" "$2" "$3"
     vm stack up --force -f "$stack"
     local expected=RESTRICTED
