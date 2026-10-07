@@ -317,12 +317,11 @@ func setupClientMode(s *native.Setup, withControl, direct bool) error {
 		}
 		if s.Port() == "host" {
 			m.SetFirmwareReady(refreshConfiguration)
-			// Preserve the declared PCI interface, but never make VM startup
-			// depend on firmware running in another VM.
-			if err := s.OnReady(func() bool { return true }); err != nil {
-				return err
-			}
-		} else if err := s.OnReady(refreshConfiguration); err != nil {
+		}
+		// Attach without waiting for another VM, but defer PCI enumeration
+		// until firmware supplies the reset configuration. Readiness latches
+		// VF capacity; an unavailable authority must not become a zero count.
+		if err := s.OnReady(refreshConfiguration); err != nil {
 			return err
 		}
 		mailbox, err := control.NewMailbox(s.Port(), controlPeers)
@@ -460,11 +459,9 @@ func setupClientMode(s *native.Setup, withControl, direct bool) error {
 				return err
 			}
 			if err := s.VFCapacity(func() uint16 {
-				c, ready := configuration.Poll()
-				if !ready {
-					return 0
-				}
-				return c.Effective.Functions()
+				// OnReady applied this snapshot before sampling capacity. Do not
+				// poll again and turn a peer disconnect into zero VFs.
+				return applied.Effective.Functions()
 			}); err != nil {
 				return err
 			}

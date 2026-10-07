@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/binary"
 	"encoding/json"
 	"math/big"
 	"os"
@@ -17,8 +18,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/devices/mlx5/control"
 	"github.com/nvidia-dev/vmctl/internal/devicecore"
 	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
+	"github.com/nvidia-dev/vmctl/internal/devicefs"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/subprocess"
 )
@@ -26,6 +29,20 @@ import (
 // Exercise the production setup and its VPD callback through the shared library,
 // authenticated peers, and the VMD filesystem, without a guest or a hypervisor.
 func testNativeVPD(t *testing.T, library string, descriptor domain.DeviceDescriptor) {
+	t.Helper()
+	for _, tc := range []struct {
+		name string
+		pci  control.PCISettings
+	}{
+		{"32-vfs", control.PCISettings{SRIOV: true, VFs: 32}},
+		{"sriov-disabled", control.PCISettings{VFs: 32}},
+		{"zero-vfs", control.PCISettings{SRIOV: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) { testNativeVPDConfiguration(t, library, descriptor, tc.pci) })
+	}
+}
+
+func testNativeVPDConfiguration(t *testing.T, library string, descriptor domain.DeviceDescriptor, pci control.PCISettings) {
 	t.Helper()
 	directory := t.TempDir()
 	ports := []string{"host", "dpu", "server"}
@@ -57,7 +74,8 @@ func testNativeVPD(t *testing.T, library string, descriptor domain.DeviceDescrip
 	if err := os.Mkdir(configs[authorityIndex].Filesystem, 0700); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{library, strconv.FormatUint(uint64(descriptor.Ports["host"].PCIROMBytes), 10)}
+	seedNativePCISettings(t, configs[authorityIndex].Filesystem, pci)
+	args := []string{library, strconv.FormatUint(uint64(descriptor.Ports["host"].PCIROMBytes), 10), strconv.Itoa(int(pci.Functions()))}
 	for i, config := range configs {
 		data, err := json.Marshal(config)
 		if err != nil {
@@ -76,6 +94,45 @@ func testNativeVPD(t *testing.T, library string, descriptor domain.DeviceDescrip
 	var output bytes.Buffer
 	if err := subprocess.Run(t.Context(), subprocess.Spec{Operation: "exercise shared mlx5 VPD", Executable: probe, Arguments: args, Stderr: &output, CaptureOutput: true}); err != nil {
 		t.Fatalf("%v\n%s", err, output.String())
+	}
+}
+
+func seedNativePCISettings(t *testing.T, directory string, pci control.PCISettings) {
+	t.Helper()
+	runtime, err := devicefs.Open(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := runtime.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	filesystem, err := runtime.FS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := control.Initialize(t.Context(), filesystem, control.ZeroTrust); err != nil {
+		t.Fatal(err)
+	}
+	store, err := control.Open(t.Context(), filesystem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	data := make([]byte, 12)
+	binary.BigEndian.PutUint32(data, 1<<31)
+	word := uint32(pci.VFs)
+	if pci.SRIOV {
+		word |= 1 << 31
+	}
+	binary.BigEndian.PutUint32(data[4:], word)
+	if _, status, err := store.NVConfig(t.Context(), control.DPU, control.NVGlobalPCI, true, false, data); err != nil || status != 0 {
+		t.Fatalf("save PCI settings: status=%d, error=%v", status, err)
 	}
 }
 

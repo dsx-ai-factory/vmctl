@@ -19,6 +19,7 @@ typedef uint64_t (*read_fn)(uint64_t, uint32_t, uint64_t, uint32_t);
 typedef uint64_t (*rom_fn)(uint64_t, uint64_t, uint32_t);
 typedef uint32_t (*vpd_fn)(uint64_t, uint32_t);
 typedef uint32_t (*ready_fn)(uint64_t);
+typedef uint16_t (*capacity_fn)(uint64_t);
 typedef void (*handle_fn)(uint64_t);
 
 static uint32_t dma(uintptr_t opaque, uint64_t address, void *data, uint32_t length, uint32_t write)
@@ -45,9 +46,10 @@ static int wait_tick(void)
 
 int main(int argc, char **argv)
 {
-    if (argc != 5 && argc != 6) { return 2; }
-    unsigned count = (unsigned)argc - 3;
+    if (argc != 6 && argc != 7) { return 2; }
+    unsigned count = (unsigned)argc - 4;
     unsigned rom_bytes = (unsigned)strtoul(argv[2], NULL, 10);
+    unsigned expected_vfs = (unsigned)strtoul(argv[3], NULL, 10);
     void *library = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
     if (!library) { fprintf(stderr, "%s\n", dlerror()); return 1; }
     LOAD(VMDeviceOpenEvents, open_fn);
@@ -55,6 +57,7 @@ int main(int argc, char **argv)
     LOAD(VMDeviceReadPCIVPD, vpd_fn);
     LOAD(VMDeviceReadPCIROM, rom_fn);
     LOAD(VMDeviceReady, ready_fn);
+    LOAD(VMDeviceVFCapacity, capacity_fn);
     LOAD(VMDeviceReset, handle_fn);
     LOAD(VMDeviceClose, handle_fn);
     uint64_t handles[3] = {0};
@@ -65,13 +68,18 @@ int main(int argc, char **argv)
         /* Reopen the same authority namespace to prove durable identity. */
         for (unsigned n = 0; n < count; n++) {
             unsigned i = n;
-            handles[i] = VMDeviceOpenEvents(argv[3+i], dma, notify, 0, message, sizeof(message));
+            handles[i] = VMDeviceOpenEvents(argv[4+i], dma, notify, 0, message, sizeof(message));
             if (!handles[i]) { fprintf(stderr, "%s\n", message); }
             CHECK(handles[i]);
             if (i == 0) {
-                /* PCI attachment cannot depend on a powered-on DPU. */
-                CHECK(VMDeviceReady(handles[0]) == 1);
-                CHECK(VMDeviceRead(handles[0], 0, 0x1fc, 4) & 0x80);
+                /* Attachment succeeds, but enumeration must not latch zero
+                 * VFs while the firmware authority has not started. */
+                for (unsigned poll = 0; poll < 10; poll++) {
+                    CHECK(VMDeviceReady(handles[0]) == 0);
+                    CHECK(VMDeviceVFCapacity(handles[0]) == 0);
+                    CHECK(VMDeviceRead(handles[0], 0, 0x1fc, 4) & 0x80);
+                    CHECK(wait_tick() == 0);
+                }
             }
         }
         int has_server = count == 3 && VMDeviceReadPCIVPD(handles[2], 0) == UINT32_MAX;
@@ -91,6 +99,7 @@ int main(int argc, char **argv)
                 CHECK(wait_tick() == 0);
             }
             CHECK(attempt < 30000);
+            CHECK(VMDeviceVFCapacity(handles[0]) == expected_vfs);
             uint8_t data[128];
             for (unsigned offset = 0; offset < sizeof(data); offset += 4) {
                 uint32_t value = VMDeviceReadPCIVPD(handles[0], offset);
@@ -137,22 +146,34 @@ int main(int argc, char **argv)
             CHECK(wait_tick() == 0);
         }
         CHECK(attempt < 30000);
+        CHECK(VMDeviceReady(handles[0]) == 1);
+        CHECK(VMDeviceVFCapacity(handles[0]) == expected_vfs);
         /* Losing the authority reports firmware-not-ready, not PCI-not-ready. */
         VMDeviceClose(handles[count-1]); handles[count-1] = 0;
         for (attempt = 0; attempt < 30000; attempt++) {
             CHECK(VMDeviceReady(handles[0]) == 1);
+            CHECK(VMDeviceVFCapacity(handles[0]) == expected_vfs);
             if (VMDeviceRead(handles[0], 0, 0x1fc, 4) & 0x80) { break; }
             CHECK(wait_tick() == 0);
         }
         CHECK(attempt < 30000);
-        handles[count-1] = VMDeviceOpenEvents(argv[3+count-1], dma, notify, 0, message, sizeof(message));
+        /* A reset while the authority is absent must reopen readiness,
+         * rather than preserving the old count or latching a new zero. */
+        VMDeviceReset(handles[0]);
+        for (unsigned poll = 0; poll < 10; poll++) {
+            CHECK(VMDeviceReady(handles[0]) == 0);
+            CHECK(VMDeviceVFCapacity(handles[0]) == 0);
+            CHECK(wait_tick() == 0);
+        }
+        handles[count-1] = VMDeviceOpenEvents(argv[4+count-1], dma, notify, 0, message, sizeof(message));
         CHECK(handles[count-1]);
         for (attempt = 0; attempt < 30000; attempt++) {
             VMDeviceReady(handles[count-1]);
-            if (!(VMDeviceRead(handles[0], 0, 0x1fc, 4) & 0x80)) { break; }
+            if (VMDeviceReady(handles[0]) && !(VMDeviceRead(handles[0], 0, 0x1fc, 4) & 0x80)) { break; }
             CHECK(wait_tick() == 0);
         }
         CHECK(attempt < 30000);
+        CHECK(VMDeviceVFCapacity(handles[0]) == expected_vfs);
         for (unsigned i = 0; i < count; i++) { VMDeviceClose(handles[i]); handles[i] = 0; }
     }
     puts("shared mlx5 VPD survived client resets and authority reattachment");

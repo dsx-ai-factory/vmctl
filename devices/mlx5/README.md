@@ -114,13 +114,15 @@ The model implements:
   the complete enabled VF set; disconnect and last-VF removal withdraw it.
   Reconnect exchanges a fresh snapshot through peer notifications.
 
-Host PCI attachment does not wait for the firmware authority. While the server
-(or direct-mode primary DPU) is absent, the host initialization segment reports
-firmware initializing and command writes remain inactive. Guest register reads
-consume the authority configuration when it becomes available, without blocking
-VM startup or adding a background poller. A disconnect restores the initializing
-state until a fresh configuration arrives; guest drivers own recovery after
-their initialization timeout.
+Host PCI attachment is nonblocking, but PCI enumeration waits for configuration
+from the firmware server (or direct-mode primary DPU). Until it arrives, the
+device returns Configuration Request Retry Status rather than exposing an
+unknown VF count as zero. Readiness applies the configuration and latches its
+effective VF capacity, including an intentionally disabled or zero-VF setting.
+The initialization segment also reports firmware initializing and command writes
+remain inactive while firmware is unavailable. After enumeration, a disconnect
+restores that initializing state without changing the latched PCI capacity.
+Reset requires a fresh configuration before enumeration can complete again.
 
 ### Representor miss meters
 
