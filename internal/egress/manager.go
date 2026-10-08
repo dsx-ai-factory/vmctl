@@ -1,0 +1,254 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+// Package egress owns per-runtime external network configuration and lifecycle.
+package egress
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/nvidia-dev/vmctl/internal/clients/passt"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+)
+
+const manifestName = "egress.json"
+
+type manifest struct {
+	Version  int             `json:"version"`
+	Forwards []passt.Forward `json:"forwards"`
+}
+
+type Manager struct {
+	Client passt.Client
+	mu     sync.Mutex
+}
+
+func New() *Manager                  { return &Manager{Client: passt.NewLive()} }
+func Socket(directory string) string { return filepath.Join(directory, "egress.sock") }
+func unit(directory string) string {
+	sum := sha256.Sum256([]byte(directory))
+	return "vm-passt-" + hex.EncodeToString(sum[:12]) + ".service"
+}
+
+func (m *Manager) Start(ctx context.Context, directory string, forwards []passt.Forward) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.Client.Stop(ctx, unit(directory)); err != nil {
+		return err
+	}
+	desired := manifest{Version: 1, Forwards: slices.Clone(forwards)}
+	if err := save(directory, desired); err != nil {
+		return err
+	}
+	if err := m.start(ctx, directory, desired); err != nil {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		return errors.Join(err, m.Client.Stop(cleanupCtx, unit(directory)))
+	}
+	return nil
+}
+func (m *Manager) start(ctx context.Context, directory string, desired manifest) error {
+	path := Socket(directory)
+	for _, artifact := range []string{path, filepath.Join(directory, "passt.pid")} {
+		if err := os.Remove(artifact); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return failure("stale external network artifact could not be removed", directory, err)
+		}
+	}
+	if err := m.Client.Start(ctx, passt.Config{Unit: unit(directory), Socket: path, Forwards: desired.Forwards}); err != nil {
+		return err
+	}
+	timer := time.NewTimer(10 * time.Second)
+	defer timer.Stop()
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		info, err := os.Lstat(path)
+		if err == nil {
+			if info.Mode()&os.ModeSocket == 0 {
+				return failure("external network socket has an unexpected type", directory, fmt.Errorf("expected socket, got %s", info.Mode()))
+			}
+			// passt writes its PID only after all configured listeners have
+			// initialized. The socket alone appears before port binding.
+			data, readErr := os.ReadFile(filepath.Join(directory, "passt.pid"))
+			if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+				return failure("external network readiness could not be read", directory, readErr)
+			}
+			if readErr == nil && len(data) > 0 {
+				pid, parseErr := strconv.Atoi(strings.TrimSpace(string(data)))
+				if parseErr != nil {
+					return failure("external network readiness is invalid", directory, parseErr)
+				}
+				if pid <= 0 {
+					return failure("external network readiness is invalid", directory, fmt.Errorf("expected positive PID, got %d", pid))
+				}
+				running, err := m.Client.Running(ctx, unit(directory))
+				if err != nil {
+					return err
+				}
+				if running {
+					return nil
+				}
+			}
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return failure("external network socket could not be inspected", directory, err)
+		}
+		select {
+		case <-ctx.Done():
+			return failure("external network startup was canceled", directory, ctx.Err())
+		case <-timer.C:
+			return failure("external network service did not become ready", directory, context.DeadlineExceeded)
+		case <-ticker.C:
+		}
+	}
+}
+
+// Managed distinguishes new passt runtimes from already-running SLIRP guests.
+func (m *Manager) Managed(directory string) (bool, error) {
+	_, found, err := load(directory)
+	return found, err
+}
+func (m *Manager) Stop(ctx context.Context, directory string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, found, err := load(directory)
+	if err != nil || !found {
+		return err
+	}
+	return m.Client.Stop(ctx, unit(directory))
+}
+func (m *Manager) Present(ctx context.Context, directory string, forward passt.Forward) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	desired, found, err := load(directory)
+	if err != nil || !found {
+		return false, err
+	}
+	running, err := m.Client.Running(ctx, unit(directory))
+	if err != nil {
+		return false, err
+	}
+	return running && slices.Contains(desired.Forwards, forward), nil
+}
+
+func load(directory string) (manifest, bool, error) {
+	var value manifest
+	data, err := os.ReadFile(filepath.Join(directory, manifestName))
+	if errors.Is(err, os.ErrNotExist) {
+		return value, false, nil
+	}
+	if err != nil {
+		return value, false, failure("external network configuration could not be read", directory, err)
+	}
+	if err := json.Unmarshal(data, &value); err != nil {
+		return value, false, failure("external network configuration is invalid", directory, err)
+	}
+	if value.Version != 1 {
+		return value, false, failure("external network configuration version is unsupported", directory, fmt.Errorf("expected version 1, got %d", value.Version))
+	}
+	return value, true, nil
+}
+func save(directory string, value manifest) (returnErr error) {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return failure("external network configuration could not be encoded", directory, err)
+	}
+	f, err := os.CreateTemp(directory, ".egress-*")
+	if err != nil {
+		return failure("external network configuration could not be created", directory, err)
+	}
+	name := f.Name()
+	defer func() {
+		if err := os.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+			returnErr = errors.Join(returnErr, failure("temporary external network configuration could not be removed", directory, err))
+		}
+	}()
+	_, writeErr := f.Write(data)
+	if writeErr == nil {
+		writeErr = f.Sync()
+	}
+	writeErr = errors.Join(writeErr, f.Close())
+	if writeErr != nil {
+		return failure("external network configuration could not be written", directory, writeErr)
+	}
+	if err := os.Rename(name, filepath.Join(directory, manifestName)); err != nil {
+		return failure("external network configuration could not be installed", directory, err)
+	}
+	dir, err := os.Open(directory)
+	if err != nil {
+		return failure("external network directory could not be opened", directory, err)
+	}
+	if err := errors.Join(dir.Sync(), dir.Close()); err != nil {
+		return failure("external network configuration could not be synchronized", directory, err)
+	}
+	return nil
+}
+func failure(summary, directory string, cause error) error {
+	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: summary,
+		Fields: []diagnostic.Field{{Label: "runtime directory", Value: directory}}, Cause: cause}
+}
+
+// Update restarts only this runtime's transport. Existing flows are lost;
+// QEMU reconnects to the new socket without restarting the guest.
+func (m *Manager) Update(ctx context.Context, directory string, forward passt.Forward, add bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	previous, found, err := load(directory)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return failure("external network configuration is missing", directory, os.ErrNotExist)
+	}
+	desired := manifest{Version: 1, Forwards: slices.Clone(previous.Forwards)}
+	index := slices.Index(desired.Forwards, forward)
+	if add && index < 0 {
+		desired.Forwards = append(desired.Forwards, forward)
+	}
+	if !add && index >= 0 {
+		desired.Forwards = slices.Delete(desired.Forwards, index, index+1)
+	}
+	if slices.Equal(previous.Forwards, desired.Forwards) {
+		running, err := m.Client.Running(ctx, unit(directory))
+		if err != nil {
+			return err
+		}
+		if running {
+			return nil
+		}
+	}
+	if _, err := passt.Arguments(passt.Config{Forwards: desired.Forwards}); err != nil {
+		return err
+	}
+	if err := m.Client.Stop(ctx, unit(directory)); err != nil {
+		return err
+	}
+	changeErr := save(directory, desired)
+	if changeErr == nil {
+		changeErr = m.start(ctx, directory, desired)
+	}
+	if changeErr == nil {
+		return nil
+	}
+	rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+	if err := m.Client.Stop(rollbackCtx, unit(directory)); err != nil {
+		return errors.Join(changeErr, err)
+	}
+	if err := save(directory, previous); err != nil {
+		return errors.Join(changeErr, err)
+	}
+	return errors.Join(changeErr, m.start(rollbackCtx, directory, previous))
+}

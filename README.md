@@ -273,8 +273,15 @@ that guest with QEMU software emulation. Cross-ISA guests always use software
 emulation. Packer remains an external build backend behind an interface, but it
 is a required host dependency because image construction is a core `vm`
 operation.
-Egress uses QEMU's built-in userspace network backend and follows the host
-routing stack.
+Egress requires QEMU 8.0 or newer and uses a rootless passt service per VM and follows the host routing stack.
+Run `sudo vm host setup --apply` after upgrading to install passt and configure
+its AppArmor policy. Existing running VMs retain their SLIRP backend until
+restarted; newly started VMs use passt without stack YAML changes.
+
+Adding or removing a published port restarts that VM's passt service. The VM
+keeps running, but its active external connections are interrupted and must
+reconnect. Restarting the vm daemon does not restart passt. Service logs are
+available with `journalctl --user -u 'vm-passt-*'`.
 
 Stateful commands cross an owner-only local socket to a per-user runtime daemon
 installed by `vm setup`; the daemon is the same binary running as `vm daemon`.

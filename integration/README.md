@@ -217,3 +217,24 @@ L0 records use topology `l0-host` and L1 records use topology
 `l1-compatibility`. Both report the detected `kvm` or `tcg` acceleration.
 Manifests record the source revision and `vm version --format json` output used
 by the run.
+
+## Passt MTU regression
+
+On a prepared, disposable KVM host with `library/tor-amd64:latest` and
+`library/ubuntu-26.04-amd64:latest` in its image catalog, run:
+
+```sh
+python3 integration/passt-mtu/test.py /tmp/passt-mtu-results /path/to/test-state
+```
+
+The test uses `vm` from `PATH` (or the `VM` environment variable), creates a ToR
+and a host, and downloads 10 MB of HTTPS data through ToR masquerading to a
+client namespace behind a 1300-byte bridge/veth path. It requires public access
+to `speed.cloudflare.com`. Both images need `curl`, `tcpdump`, `ethtool`, and
+`ip`; the ToR also needs `nft`. Packet captures and command logs remain in the
+results directory. The test removes its stack, including on failure. Use a
+dedicated state directory without another stack named `passt-mtu`.
+
+This reproduces SLIRP's lost SYN MSS through ToR NAT: returning packets exceed
+the forwarding interface's MTU and the download stalls. Passt must complete the
+full payload at MTU 1300 without guest MSS-clamping rules.

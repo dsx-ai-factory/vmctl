@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -28,6 +29,11 @@ func (c *Live) Observe(ctx context.Context, target Target) (Observation, error) 
 		}
 		return Observation{State: RuntimeRunning}, nil
 	}
+	if c.Egress != nil && target.Runtime.QMPPath != "" {
+		if err := c.Egress.Stop(ctx, filepath.Dir(target.Runtime.QMPPath)); err != nil {
+			return Observation{}, err
+		}
+	}
 	return Observation{State: RuntimeStopped}, nil
 }
 
@@ -42,6 +48,11 @@ func (c *Live) ObserveProcess(ctx context.Context, target Target) (ProcessObserv
 	arguments := []any{"machine", target.Name, "machine_id", target.ID, "pid_file", target.Runtime.PIDFile, "alive", alive}
 	arguments = append(arguments, logging.ProcessIdentity("observed", identity.PID, identity.StartTime, identity.HostBootID)...)
 	logging.Debug(ctx, "QEMU process identity observed", arguments...)
+	if !alive && c.Egress != nil && target.Runtime.QMPPath != "" {
+		if err := c.Egress.Stop(ctx, filepath.Dir(target.Runtime.QMPPath)); err != nil {
+			return ProcessObservation{}, err
+		}
+	}
 	return ProcessObservation{Alive: alive, PID: identity.PID, StartTime: identity.StartTime, HostBootID: identity.HostBootID}, nil
 }
 
@@ -179,6 +190,17 @@ func (c *Live) PortForwardPresent(ctx context.Context, target Target, forward Po
 	if err := c.validateSavedProcessIdentity(ctx, target.Runtime); err != nil {
 		return false, err
 	}
+	if c.Egress != nil {
+		directory := filepath.Dir(target.Runtime.QMPPath)
+		managed, err := c.Egress.Managed(directory)
+		if err != nil {
+			return false, err
+		}
+		if managed {
+			return c.Egress.Present(ctx, directory, passtForward(forward))
+		}
+	}
+
 	output, err := c.monitor().HumanMonitorCommand(ctx, target.Runtime.QMPPath, "info usernet")
 	if err != nil {
 		return false, &ControlError{Operation: "inspect port publications", Socket: target.Runtime.QMPPath, Cause: err}

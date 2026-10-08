@@ -6,8 +6,11 @@ package qemu
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"runtime"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/architecture"
@@ -71,4 +74,26 @@ func readVersionWithResolver(ctx context.Context, guest, host string, output fun
 		return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "QEMU version output is not recognized", Fields: []diagnostic.Field{{Label: "executable", Value: executable}}, Hint: "use a QEMU executable that reports its version with '--version'"}
 	}
 	return string(match[1]), nil
+}
+
+func streamReconnect(version string) (string, error) {
+	parts := strings.Split(version, ".")
+	if len(parts) < 2 {
+		return "", fmt.Errorf("invalid QEMU version %q", version)
+	}
+	major, err := strconv.Atoi(parts[0])
+	if err != nil {
+		return "", err
+	}
+	minor, err := strconv.Atoi(parts[1])
+	if err != nil {
+		return "", err
+	}
+	if major < 8 {
+		return "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "QEMU is too old for managed passt networking", Fields: []diagnostic.Field{{Label: "installed version", Value: version}, {Label: "minimum version", Value: "8.0"}}, Hint: "upgrade QEMU to version 8.0 or newer"}
+	}
+	if major > 9 || major == 9 && minor >= 2 {
+		return "reconnect-ms=1000", nil
+	}
+	return "reconnect=1", nil
 }

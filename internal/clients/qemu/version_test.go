@@ -91,3 +91,23 @@ func TestReadVersionPreservesProbeFailure(t *testing.T) {
 		t.Fatalf("error = %v, want %s", err, want)
 	}
 }
+
+func TestStreamReconnectAcrossQEMUReleases(t *testing.T) {
+	for _, tc := range []struct{ version, want string }{{"8.0.0", "reconnect=1"}, {"8.2.2", "reconnect=1"}, {"9.1.0", "reconnect=1"}, {"9.2.0", "reconnect-ms=1000"}, {"10.2.1", "reconnect-ms=1000"}} {
+		got, err := streamReconnect(tc.version)
+		if err != nil || got != tc.want {
+			t.Errorf("%s: got %q, %v; want %q", tc.version, got, err, tc.want)
+		}
+	}
+	if _, err := streamReconnect("7.2.0"); err == nil {
+		t.Fatal("accepted QEMU without stream reconnect")
+	}
+}
+
+func TestPasstMinimumVersionDiagnostic(t *testing.T) {
+	_, err := streamReconnect("7.2.0")
+	want := "QEMU is too old for managed passt networking\n  installed version: 7.2.0\n  minimum version: 8.0\n  hint: upgrade QEMU to version 8.0 or newer"
+	if err == nil || err.Error() != want {
+		t.Fatalf("diagnostic=%v", err)
+	}
+}

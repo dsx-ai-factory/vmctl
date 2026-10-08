@@ -5,6 +5,7 @@ package qemu
 
 import (
 	"fmt"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -269,10 +270,7 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		args = append(args, "-netdev", tapBackend, "-device", device)
 	}
 	if request.AllowEgress {
-		usernet := "user,id=egress"
-		for _, publication := range request.PortForwards {
-			usernet += fmt.Sprintf(",hostfwd=%s:%s:%d-:%d", publication.Protocol, publication.ListenAddress, publication.HostPort, publication.GuestPort)
-		}
+		usernet := "stream,id=egress,server=off,addr.type=unix,addr.path=" + strings.ReplaceAll(filepath.Join(filepath.Dir(qemuRuntime.QMPPath), "egress.sock"), ",", ",,") + ",reconnect-ms=1000"
 		device := nicModel + ",addr=" + egressPCIAddress(request) + ",netdev=egress"
 		if indexedNetworkBoot && !indexedNetworkBootAssigned {
 			device += ",id=" + networkBootDeviceID + ",bootindex=1"
