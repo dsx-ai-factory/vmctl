@@ -62,15 +62,32 @@ func (m *Model) maximumCaps() [256]byte {
 	if m.sf != nil {
 		set(caps[:], "cmd_hca_cap", "log_max_cq", m.objectLimitLog(0x400))
 	}
+	if m.parent != nil && m.sf == nil {
+		for name, kind := range map[string]uint16{
+			"log_max_cq": 0x400, "log_max_sq": 0x904, "log_max_rq": 0x908,
+		} {
+			set(caps[:], "cmd_hca_cap", name, m.objectLimitLog(kind))
+		}
+	}
 	return caps
 }
 
 func (m *Model) objectLimit(kind uint16) uint32 {
-	if m.sf != nil && kind == 0x400 {
+	if (m.sf != nil || m.parent != nil) && kind == 0x400 {
 		// MTU changes open replacement channels before closing the old set.
 		// Each channel needs RX, TX and two control CQs, plus a drop CQ.
 		// Bound both sets by the device completion-vector budget.
 		return 1 << bits.Len32(1+2*MSIXVectors*4-1)
+	}
+	if m.parent != nil && m.sf == nil {
+		// VFs also need work queues for both old and replacement channels.
+		// Each channel owns one RX queue, one TX queue and two control SQs.
+		switch kind {
+		case 0x904:
+			return 1 << bits.Len32(2*MSIXVectors*3-1)
+		case 0x908:
+			return 1 << bits.Len32(1+2*MSIXVectors-1)
+		}
 	}
 	if m.sfSupported {
 		// Include the uplink and host representors. mlx5e builds receive

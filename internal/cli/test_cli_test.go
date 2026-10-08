@@ -47,6 +47,7 @@ type testCLI struct {
 	NetworkExports     vmnetwork.ExportManager
 	NetworkLinks       vmnetwork.LinkManager
 	Builder            vmimage.Builder
+	ImageDisks         toolqemuimg.Client
 	Disk               lifecycle.MachineDisk
 	DiskObserver       app.ObserveMachineDisk
 	Dialer             readiness.Dialer
@@ -183,7 +184,7 @@ func hasStateDirectoryArgument(arguments []string) bool {
 
 func (c *testCLI) runtimeFactory() app.RuntimeFactory {
 	return app.NewRuntimeFactory(app.RuntimeDependencies{
-		Backend: c.Backend, Console: c.Console, InteractiveConsole: c.InteractiveConsole, Disk: c.Disk, ObserveDisk: c.DiskObserver, ImageBuilder: c.Builder,
+		Backend: c.Backend, Console: c.Console, InteractiveConsole: c.InteractiveConsole, Disk: c.Disk, ObserveDisk: c.DiskObserver, ImageBuilder: c.Builder, ImageDisks: c.ImageDisks,
 		Network: func(store *state.Store) app.NetworkRuntime {
 			services := vmnetwork.NewRuntimeServices(store)
 			attachments := c.Network

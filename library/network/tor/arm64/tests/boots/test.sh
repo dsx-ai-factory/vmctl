@@ -14,6 +14,7 @@ library_test_task 'validate ToR image layers' \
 library_test_task 'wait for preinstalled FRR' wait_for_guest_service tor frr
 library_test_task 'validate generic ToR capability' vm shell tor -- sh -ceu '
   test "$(uname -m)" = aarch64
+  test -x /usr/local/libexec/vm-tor-configure-port
   dpkg-query -W frr
   sudo vtysh -c "show version"
   pgrep -x bgpd >/dev/null

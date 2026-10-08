@@ -14,7 +14,9 @@ for offset in 0 16; do
   done
   [[ -n $interface ]] || { echo "Missing peer link: $mac" >&2; exit 1; }
   ip link set dev "$interface" down
-  ip link set dev "$interface" name "peer$offset"
+  if [[ "$interface" != "peer$offset" ]]; then
+    ip link set dev "$interface" name "peer$offset"
+  fi
   ip link set dev "peer$offset" mtu 9216 up
 done
 cat >/etc/systemd/network/05-nico-fabric-test.network <<'EOF'
@@ -27,7 +29,7 @@ IPv6AcceptRA=no
 KeepConfiguration=yes
 EOF
 systemctl restart systemd-networkd
-ip address add "10.120.254.$number/32" dev lo
+ip address replace "10.120.254.$number/32" dev lo
 cat >/etc/frr/frr.conf <<EOF
 frr defaults datacenter
 hostname fabric-test-peer$number

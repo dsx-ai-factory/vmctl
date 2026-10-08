@@ -19,6 +19,19 @@ PREFIX = "nico-local-dpf"
 
 
 class HostCountTest(unittest.TestCase):
+    def test_switch_ports_are_independent_of_connected_hosts(self):
+        initial = RENDERER.render(2)
+        expanded = RENDERER.render(7)
+        tor = initial["vms"][f"{PREFIX}-tor"]
+        self.assertEqual(tor, expanded["vms"][f"{PREFIX}-tor"])
+        self.assertEqual(tor["max_nic_slots"], 33)
+        self.assertEqual(len(tor["nics"]), 33)
+        self.assertNotIn("NICO_LOCAL_HOST_COUNT", tor.get("env", {}))
+        for nic in tor["nics"]:
+            self.assertEqual(initial["networks"][nic["network"]],
+                             expanded["networks"][nic["network"]])
+        self.assertIn({"network": f"{PREFIX}-uplink-16b", "mac": "52:54:00:30:00:20"}, tor["nics"])
+
     def test_factory_mac_matches_bmc_expected_host_mac(self):
         for count in (2, 3, 7):
             stack = RENDERER.render(count)
@@ -108,7 +121,7 @@ class HostCountTest(unittest.TestCase):
             image = vm.get("image")
             if isinstance(image, dict) and "build" in image:
                 image["build"]["path"] = str(EXAMPLE / image["build"]["path"])
-        expected["vms"][f"{PREFIX}-tor"]["max_nic_slots"] = 8
+        expected["vms"][f"{PREFIX}-tor"]["max_nic_slots"] = 33
         for number in (1, 2):
             expected["vms"][f"{PREFIX}-dpu-{number}"].update(
                 cpu_model="max", accelerator="tcg")
@@ -125,7 +138,7 @@ class HostCountTest(unittest.TestCase):
             with self.subTest(count=count):
                 stack = RENDERER.render(count)
                 self.assertEqual(len(stack["vms"]), 2 + 4 * count)
-                self.assertEqual(len(stack["networks"]), 3 + 5 * count)
+                self.assertEqual(len(stack["networks"]), 35 + 3 * count)
                 nics = [nic for vm in stack["vms"].values() for nic in vm["nics"]]
                 self.assertEqual(len(nics), len({nic["mac"] for nic in nics}))
                 self.assertTrue(all(nic["network"] in stack["networks"] for nic in nics))
@@ -171,7 +184,7 @@ class HostCountTest(unittest.TestCase):
                     self.assertEqual(vms[f"{PREFIX}-dpu-{number}"].get("memory_mib"), 12288)
 
     def test_frr_peers_and_health_follow_count(self):
-        for count in (2, 3, 4, 7):
+        for count in (2, 3, 4, 7, 16):
             with self.subTest(count=count):
                 command = ["awk", "-v", f"count={count}", "-f", str(EXAMPLE / "fabric/peers.awk")]
                 config = subprocess.check_output(command + [str(EXAMPLE / "fabric/frr.conf")], text=True)

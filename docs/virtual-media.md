@@ -17,6 +17,16 @@ not partition, format, mount, label, or interpret a filesystem. A BMC adapter
 that accepts individual files is responsible for constructing the complete
 filesystem image before calling this API.
 
+Each upload is limited to 4 GiB. Retained media is limited to eight objects and
+8 GiB per BMC, and 64 objects and 32 GiB across each state directory. The daemon
+reserves the declared size before reading the upload body; concurrent uploads
+and media awaiting deletion count toward these limits. Capacity becomes
+available after storage cleanup and removal of the media record. Existing
+media above a limit remains readable and removable, but new uploads are rejected
+until enough capacity is released. Delete unused media before retrying a rejected
+upload. These limits bound guest consumption; they do not reserve host free space
+or combine usage across separate state directories.
+
 ## Protocol
 
 Each connection carries one request and one response. A request starts with

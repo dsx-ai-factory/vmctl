@@ -126,6 +126,9 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			imageBuilder = dependencies.ImageBuilderFactory(scope)
 		}
 		imageResourceService := vmimage.NewImageService(store, resourceService, imageBuilder, config)
+		if dependencies.ImageDisks != nil {
+			imageResourceService.Disks = dependencies.ImageDisks
+		}
 		imageResourceService.Capturer, _ = dependencies.Backend.(vmimage.DiskCapturer)
 		registryCredentials := ociregistry.NewCredentialService()
 		registryTransfer := ociregistry.NewTransferService(store.Dir(), imageResourceService, config)

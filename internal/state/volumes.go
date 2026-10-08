@@ -145,6 +145,9 @@ func (s *Store) AddVolume(ctx context.Context, volume domain.Volume) error {
 				}
 			}
 		}
+		if err := validateMediaQuota(s.Dir(), volume, volumes); err != nil {
+			return err
+		}
 		_, err = conn.ExecContext(ctx, `INSERT INTO volumes
 (id, name, path, size_bytes, phase, stack, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 			volume.ID, volume.Name, volume.Path, volume.SizeBytes, string(volume.Phase), volume.Stack, formatTime(volume.CreatedAt))

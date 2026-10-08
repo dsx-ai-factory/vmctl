@@ -6,6 +6,8 @@ set -euo pipefail
 cloud-init status --wait
 apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends frr iproute2 jq
+install -d -m 0755 /usr/local/libexec
+install -m 0755 /tmp/vm-tor-configure-port /usr/local/libexec/vm-tor-configure-port
 install -o frr -g frr -m 0640 /tmp/vm-tor-frr.conf /etc/frr/frr.conf
 install -m 0644 /tmp/vm-tor-forwarding.conf /etc/sysctl.d/90-vm-tor-forwarding.conf
 install -d -m 0755 /etc/systemd/networkd.conf.d

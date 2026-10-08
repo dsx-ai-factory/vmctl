@@ -20,6 +20,6 @@ if ($nodes | length) == 0 then $allow_empty else
       uplink("nico-local-dpf-uplink-" + ($n|tostring) + "b"; "dpu-b"))) and
   any($nodes[]; .name == "nico-local-dpf-tor" and
     ([.nics[].network_name] | sort) ==
-      ([range(1;$count + 1) | tostring as $n | "", "b" |
+      ([range(1;17) | tostring as $n | "", "b" |
         "nico-local-dpf-uplink-" + $n + .] + ["nico-local-dpf-fabric"] | sort))
 end

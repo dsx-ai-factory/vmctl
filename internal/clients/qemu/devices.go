@@ -220,7 +220,12 @@ func hasDeferredNativeDevices(request StartRequest) bool {
 // Legacy NICs and egress use explicit addresses; reserve those here as well.
 func nativeDeviceSlots(request StartRequest, isa string) []int {
 	occupied := make(map[string]bool)
-	if !supportsNetworkHotplugForHost(request, isa) {
+	if usesNetworkRootPorts(request, isa) {
+		for slot := 0; slot < request.MaxNICSlots; slot++ {
+			occupied[fmt.Sprintf("0x%x", 0x10+slot/8)] = true
+		}
+	}
+	if !usesNetworkRootPorts(request, isa) {
 		for i, nic := range request.NICs {
 			if nic.Tap != "" {
 				occupied[pciAddress(i)] = true
@@ -228,7 +233,7 @@ func nativeDeviceSlots(request StartRequest, isa string) []int {
 		}
 	}
 	if request.AllowEgress {
-		occupied[pciAddress(len(request.NICs))] = true
+		occupied[egressPCIAddress(request)] = true
 	}
 	slots := make([]int, 0, domain.MaximumNativeDeviceAttachments)
 	for slot := 0x12; slot < 0x12+domain.MaximumNativeDeviceAttachments; slot++ {

@@ -66,9 +66,9 @@ func TestExplicitNativePlacementRejectsNetworkConflict(t *testing.T) {
 		t.Fatalf("error=%v want %s", err, want)
 	}
 	r.NICs = nil
-	r.MaxNICSlots = 17
+	r.MaxNICSlots = 34
 	_, err = nativeDeviceArguments(r, Runtime{}, "aarch64", "virt")
-	want = "native PCI placement has too many network slots\n  network slots: 17\n  hint: use at most 16 network slots"
+	want = "native PCI placement has too many network slots\n  network slots: 34\n  hint: use at most 33 network slots"
 	if err == nil || err.Error() != want {
 		t.Fatalf("error=%v want %s", err, want)
 	}

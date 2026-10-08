@@ -82,7 +82,7 @@ def main():
         while True:
             summary = json.loads(guest("tor", "bgp-convergence", "vtysh -c 'show bgp summary json'").stdout)
             if all(summary.get(af, {}).get("peers", {}).get(p, {}).get("state") == "Established"
-                   for af in ("ipv4Unicast", "l2VpnEvpn") for p in ("dpu1", "dpu1b", "dpu2", "dpu2b")):
+                   for af in ("ipv4Unicast", "l2VpnEvpn") for p in ("dpu1", "dpu1b", "dpu16", "dpu16b")):
                 routes = json.loads(guest("tor", "route-convergence", "ip -j -4 route show proto bgp").stdout)
                 if {"10.120.254.1", "10.120.254.2"} <= {r["dst"].removesuffix("/32") for r in routes}:
                     break
@@ -103,8 +103,48 @@ def main():
                 raise RuntimeError(f"{stage}: FRR unexpectedly restarted")
             print(f"PASS: {stage}: learned kernel routes and bidirectional 1500-byte traffic; FRR unchanged", flush=True)
 
+        ports = json.loads(guest("tor", "switch-ports", "ip -j link show").stdout)
+        names = {port["ifname"] for port in ports}
+        expected = {f"dpu{n}{suffix}" for n in range(1, 17) for suffix in ("", "b")}
+        if not expected <= names:
+            raise RuntimeError(f"Missing switch ports: {sorted(expected - names)}")
+        boot_id = guest("tor", "switch-boot-id", "cat /proc/sys/kernel/random/boot_id").stdout
+        # Remove the peer on the last pair of ports, then return it. The switch
+        # must withdraw and relearn routes without a reboot or FRR restart.
+        command("remove-peer", [vm, "stop", f"{name}-peer2"])
+        deadline = time.monotonic() + 90
+        while True:
+            routes = json.loads(guest("tor", "withdrawal", "ip -j -4 route show proto bgp").stdout)
+            if "10.120.254.2" not in {r["dst"].removesuffix("/32") for r in routes}:
+                break
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Removed peer's route did not withdraw")
+            time.sleep(2)
+        command("return-peer", [vm, "start", f"{name}-peer2"], timeout=300)
+        deadline = time.monotonic() + 120
+        while True:
+            ready = guest("peer2", "return-peer-ready", "true", check=False)
+            if ready.returncode == 0:
+                break
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Returned peer did not become reachable")
+            time.sleep(2)
+        guest("peer2", "return-peer-setup", "set -- 2\n" + peer_script)
+        deadline = time.monotonic() + 120
+        while True:
+            routes = json.loads(guest("tor", "return-routes", "ip -j -4 route show proto bgp").stdout)
+            if {"10.120.254.1", "10.120.254.2"} <= {r["dst"].removesuffix("/32") for r in routes}:
+                break
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Returned peer's route did not converge")
+            time.sleep(2)
+        if guest("tor", "switch-boot-id-after", "cat /proc/sys/kernel/random/boot_id").stdout != boot_id:
+            raise RuntimeError("Switch rebooted during peer removal/return")
+        verify("peer-return")
+        print("PASS: 32 switch ports; last-port peer removed and returned without switch restart", flush=True)
+
         verify("initial")
-        guest("tor", "networkd-reconfigure", "networkctl reconfigure dpu1 dpu1b dpu2 dpu2b; sleep 3")
+        guest("tor", "networkd-reconfigure", "networkctl reconfigure dpu1 dpu1b dpu16 dpu16b; sleep 3")
         verify("after-reconfigure")
         guest("tor", "networkd-restart", "systemctl restart systemd-networkd; sleep 3")
         verify("after-restart")
@@ -136,7 +176,7 @@ def main():
         guest("peer1", "nat-after-reapply", f"ping -I 10.120.254.1 -c 3 -W 2 {gateway}")
         print('PASS: both peers use ToR default routing and NAT; reapplication succeeds', flush=True)
         # The generic e* rule must not match these ports through their enx aliases.
-        status = guest("tor", "network-selection", "networkctl --no-pager --lines=0 status dpu1 dpu1b dpu2 dpu2b").stdout
+        status = guest("tor", "network-selection", "networkctl --no-pager --lines=0 status dpu1 dpu1b dpu16 dpu16b").stdout
         network_files = [line.split(":", 1)[1].strip() for line in status.splitlines()
                          if line.strip().startswith("Network File:")]
         if network_files != ["/etc/systemd/network/05-nico-fabric.network"] * 4:
@@ -149,7 +189,7 @@ def main():
     finally:
         try:
             diagnostic = guest("tor", "failure-state", "ip -d link; ip -4 route; ip nexthop; "
-                               "vtysh -c 'show ip route'; networkctl --no-pager status dpu1 dpu1b dpu2 dpu2b; "
+                               "vtysh -c 'show ip route'; networkctl --no-pager status dpu1 dpu1b dpu16 dpu16b; "
                                "journalctl -u systemd-networkd -u frr --no-pager -n 300", check=False)
             if diagnostic.returncode:
                 print("warning: fabric diagnostic capture failed; see failure-state.log", flush=True)

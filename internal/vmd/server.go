@@ -56,9 +56,12 @@ func NewServer(stderr io.Writer, configs ...vmdconfig.VMDConfig) *Server {
 	registry := NewFileStateRegistry()
 	server := &Server{Config: config, EffectiveUID: os.Geteuid, Stderr: stderr, Registry: registry}
 	power := NewPowerService(registry, nil, config)
+	power.connections = &bmcConnectionLimits{}
 	server.Power = power
 	if broker, ok := power.Broker.(*PowerBroker); ok {
-		server.Media = NewMediaService(broker, config)
+		media := NewMediaService(broker, config)
+		media.connections = power.connections
+		server.Media = media
 	}
 	if file, ok := stderr.(*os.File); ok {
 		server.SetLogFile(file)

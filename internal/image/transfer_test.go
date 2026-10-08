@@ -201,6 +201,7 @@ func TestImageServiceExportsFlattenedSingleLayer(t *testing.T) {
 
 	destinationStore := state.MustNew(t.TempDir())
 	importer := NewImageService(destinationStore, nil, nil)
+	importer.Disks = standaloneInspector{info: qemuimg.Info{Format: source.Format, VirtualSizeBytes: source.VirtualSizeBytes}}
 	importer.newIdentifier = func() (string, error) { return "flattened-import", nil }
 	imported, err := importer.Import(t.Context(), ImportRequest{SourcePath: artifactPath, Tag: "copied/app"})
 	if err != nil {
@@ -344,6 +345,7 @@ func TestImageServiceFlattenedStreamExportUsesDerivedIdentity(t *testing.T) {
 	}
 	assertNoFlattenedExportStorage(t, sourceStore.Dir())
 	importer := NewImageService(state.MustNew(t.TempDir()), nil, nil)
+	importer.Disks = standaloneInspector{info: qemuimg.Info{Format: source.Format, VirtualSizeBytes: source.VirtualSizeBytes}}
 	importer.newIdentifier = func() (string, error) { return "stream-flattened", nil }
 	imported, err := importer.Import(t.Context(), ImportRequest{SourcePath: "-", Input: bytes.NewReader(stream.Bytes())})
 	if err != nil {
@@ -459,6 +461,7 @@ func TestImageServiceExportsAndImportsFile(t *testing.T) {
 
 	destinationStore := state.MustNew(t.TempDir())
 	importer := NewImageService(destinationStore, nil, nil)
+	importer.Disks = standaloneInspector{info: qemuimg.Info{Format: sourceImage.Format}}
 	importer.newIdentifier = func() (string, error) { return "imported-version", nil }
 	importedAt := time.Date(2026, 8, 18, 19, 30, 0, 0, time.FixedZone("test", -7*60*60))
 	importer.now = func() time.Time { return importedAt }
@@ -506,6 +509,7 @@ func TestImageServiceStreamsExportAndImport(t *testing.T) {
 
 	destinationStore := state.MustNew(t.TempDir())
 	importer := NewImageService(destinationStore, nil, nil)
+	importer.Disks = standaloneInspector{info: qemuimg.Info{Format: sourceImage.Format}}
 	importer.newIdentifier = func() (string, error) { return "stream-import", nil }
 	imported, err := importer.Import(t.Context(), ImportRequest{SourcePath: "-", Input: bytes.NewReader(stream.Bytes())})
 	if err != nil {
@@ -639,6 +643,7 @@ func TestImageServiceImportArtifactRejectsRemoteMetadataMismatch(t *testing.T) {
 
 	destination := state.MustNew(t.TempDir())
 	importer := NewImageService(destination, nil, nil)
+	importer.Disks = standaloneInspector{info: qemuimg.Info{Format: image.Format}}
 	wantHash := "sha256:" + strings.Repeat("0", 64)
 	_, err = importer.ImportArtifact(t.Context(), ArtifactImportRequest{
 		Source: bytes.NewReader(artifact.Bytes()), SourceLabel: "registry.example/team/base:v1",
