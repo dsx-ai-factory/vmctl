@@ -226,6 +226,12 @@ binding and invokes only the allowlisted operation. A guest is never given the
 Unix socket, a state path, an arbitrary target selector, QMP, or a general
 daemon command channel.
 
+The power and virtual-media listeners share a limit of 64 active connections
+and four connections per guest CID. Excess connections are closed immediately.
+Guests have five seconds to send a request header; configured shorter request
+timeouts still apply. After parsing the header, the operation or upload timeout
+applies. Listener failure cancels active handlers before shutdown completes.
+
 The BMC listener is independent of the foreground CLI request lane. Its power
 and boot-device goroutines enter the same per-machine claim as an ordinary CLI
 request, so conflicting operations are serialized across both lanes rather
