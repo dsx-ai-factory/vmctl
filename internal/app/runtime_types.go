@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/backend"
+	"github.com/nvidia-dev/vmctl/internal/clients/qemuimg"
 	"github.com/nvidia-dev/vmctl/internal/device"
 	"github.com/nvidia-dev/vmctl/internal/devicepackage"
 	"github.com/nvidia-dev/vmctl/internal/domain"
@@ -148,12 +149,14 @@ type RuntimeDependencies struct {
 	Shell              ShellFactory
 	Copy               CopyFactory
 	ImageBuilder       vmimage.Builder
-	PairEndpoints      DiscoverPairEndpoints
-	PairEndpointCheck  pairing.EndpointAvailabilityChecker
-	Host               HostServiceFactory
-	Daemon             DaemonServiceFactory
-	DialVsock          DialVsock
-	HostArchitecture   string
+	// ImageDisks overrides image inspection and transformation; nil uses the live client.
+	ImageDisks        qemuimg.Client
+	PairEndpoints     DiscoverPairEndpoints
+	PairEndpointCheck pairing.EndpointAvailabilityChecker
+	Host              HostServiceFactory
+	Daemon            DaemonServiceFactory
+	DialVsock         DialVsock
+	HostArchitecture  string
 	// ImageBuilderFactory binds build output to one request. When configured,
 	// it takes precedence over the shared ImageBuilder dependency.
 	ImageBuilderFactory ImageBuilderFactory

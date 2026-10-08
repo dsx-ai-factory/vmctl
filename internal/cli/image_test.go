@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -17,6 +18,8 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/registry"
 	"github.com/nvidia-dev/vmctl/internal/buildinput"
+	"github.com/nvidia-dev/vmctl/internal/clients/qemuimg"
+	qemuimgdry "github.com/nvidia-dev/vmctl/internal/clients/qemuimg/dryrun"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/guestenv"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
@@ -389,6 +392,7 @@ func TestImageRegistryDiagnosticsAreExact(t *testing.T) {
 }
 
 func TestImagePushPullRoundTripThroughRegistry(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	server := httptest.NewServer(registry.New())
 	defer server.Close()
@@ -422,7 +426,7 @@ func TestImagePushPullRoundTripThroughRegistry(t *testing.T) {
 	}
 
 	var pushOut, pushErr bytes.Buffer
-	pusher := newTestCLI(&pushOut, &pushErr)
+	pusher := newImageFixtureCLI(&pushOut, &pushErr, "qcow2")
 	pusher.Reconciler = nil
 	pusher.VMDConfig.DefaultImageRegistry = registryHost
 	if code := pusher.Run(t.Context(), []string{"--state-dir", sourceDirectory, "push", want.Tag, rawReference}); code != 0 {
@@ -437,7 +441,7 @@ func TestImagePushPullRoundTripThroughRegistry(t *testing.T) {
 	}
 
 	var inspectOut, inspectErr bytes.Buffer
-	inspector := newTestCLI(&inspectOut, &inspectErr)
+	inspector := newImageFixtureCLI(&inspectOut, &inspectErr, "qcow2")
 	inspector.Reconciler = nil
 	inspector.VMDConfig.DefaultImageRegistry = registryHost
 	if code := inspector.Run(t.Context(), []string{"image", "inspect", reference}); code != 0 {
@@ -452,7 +456,7 @@ func TestImagePushPullRoundTripThroughRegistry(t *testing.T) {
 	}
 
 	var pullOut, pullErr bytes.Buffer
-	puller := newTestCLI(&pullOut, &pullErr)
+	puller := newImageFixtureCLI(&pullOut, &pullErr, "qcow2")
 	puller.Reconciler = nil
 	puller.VMDConfig.DefaultImageRegistry = registryHost
 	if code := puller.Run(t.Context(), []string{"--state-dir", destinationDirectory, "pull", rawReference, "--tag", "copied/worker"}); code != 0 {
@@ -749,6 +753,7 @@ func TestImageRMRefusesDependentsAndForceRemovesMachinesAndOverlays(t *testing.T
 }
 
 func TestImageExportImportRoundTripAndIdempotency(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
 	sourceDir, destinationDir := t.TempDir(), t.TempDir()
 	disk := filepath.Join(t.TempDir(), "disk.qcow2")
 	if err := os.WriteFile(disk, []byte("portable image"), 0o600); err != nil {
@@ -767,7 +772,7 @@ func TestImageExportImportRoundTripAndIdempotency(t *testing.T) {
 	}
 	artifact := filepath.Join(t.TempDir(), "base.vmi")
 	var exportOut, exportErr bytes.Buffer
-	exporter := newTestCLI(&exportOut, &exportErr)
+	exporter := newImageFixtureCLI(&exportOut, &exportErr, "qcow2")
 	exporter.Reconciler = nil
 	if code := exporter.Run(t.Context(), []string{"--state-dir", sourceDir, "image", "export", "demo/base", "--output", artifact}); code != 0 {
 		t.Fatalf("export code = %d, stderr = %q", code, exportErr.String())
@@ -776,7 +781,7 @@ func TestImageExportImportRoundTripAndIdempotency(t *testing.T) {
 		t.Fatalf("export output = %q", exportOut.String())
 	}
 	var importOut, importErr bytes.Buffer
-	importer := newTestCLI(&importOut, &importErr)
+	importer := newImageFixtureCLI(&importOut, &importErr, "qcow2")
 	importer.Reconciler = nil
 	if code := importer.Run(t.Context(), []string{"--state-dir", destinationDir, "image", "import", artifact, "--tag", "copied/base"}); code != 0 {
 		t.Fatalf("import code = %d, stderr = %q", code, importErr.String())
@@ -797,7 +802,7 @@ func TestImageExportImportRoundTripAndIdempotency(t *testing.T) {
 	}
 	importOut.Reset()
 	importErr.Reset()
-	importer = newTestCLI(&importOut, &importErr)
+	importer = newImageFixtureCLI(&importOut, &importErr, "qcow2")
 	importer.Reconciler = nil
 	if code := importer.Run(t.Context(), []string{"--state-dir", destinationDir, "image", "import", artifact, "--tag", "copied/base"}); code != 0 {
 		t.Fatalf("idempotent import code = %d, stderr = %q", code, importErr.String())
@@ -810,6 +815,7 @@ func TestImageExportImportRoundTripAndIdempotency(t *testing.T) {
 }
 
 func TestImageImportRequiresReplaceForExistingName(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
 	sourceDir, destinationDir := t.TempDir(), t.TempDir()
 	makeImage := func(storeDir, id, name, contents string) domain.Image {
 		t.Helper()
@@ -831,14 +837,14 @@ func TestImageImportRequiresReplaceForExistingName(t *testing.T) {
 	_ = makeImage(destinationDir, "existing", "base", "existing")
 	artifact := filepath.Join(t.TempDir(), "wanted.vmi")
 	var stdout, stderr bytes.Buffer
-	c := newTestCLI(&stdout, &stderr)
+	c := newImageFixtureCLI(&stdout, &stderr, "raw")
 	c.Reconciler = nil
 	if code := c.Run(t.Context(), []string{"--state-dir", sourceDir, "image", "export", "base", "--output", artifact}); code != 0 {
 		t.Fatalf("export failed: %s", stderr.String())
 	}
 	stdout.Reset()
 	stderr.Reset()
-	c = newTestCLI(&stdout, &stderr)
+	c = newImageFixtureCLI(&stdout, &stderr, "raw")
 	c.Reconciler = nil
 	if code := c.Run(t.Context(), []string{"--state-dir", destinationDir, "image", "import", artifact}); code == 0 {
 		t.Fatal("import moved existing name without --replace")
@@ -848,7 +854,7 @@ func TestImageImportRequiresReplaceForExistingName(t *testing.T) {
 	}
 	stdout.Reset()
 	stderr.Reset()
-	c = newTestCLI(&stdout, &stderr)
+	c = newImageFixtureCLI(&stdout, &stderr, "raw")
 	c.Reconciler = nil
 	if code := c.Run(t.Context(), []string{"--state-dir", destinationDir, "image", "import", artifact, "--replace"}); code != 0 {
 		t.Fatalf("replace import failed: %s", stderr.String())
@@ -861,6 +867,7 @@ func TestImageImportRequiresReplaceForExistingName(t *testing.T) {
 }
 
 func TestImageExportImportStreamsContainNoStatusBytes(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
 	sourceDir, destinationDir := t.TempDir(), t.TempDir()
 	disk := filepath.Join(t.TempDir(), "disk.raw")
 	if err := os.WriteFile(disk, []byte("streamed image"), 0o600); err != nil {
@@ -875,13 +882,13 @@ func TestImageExportImportStreamsContainNoStatusBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stream, stderr bytes.Buffer
-	exporter := newTestCLI(&stream, &stderr)
+	exporter := newImageFixtureCLI(&stream, &stderr, "raw")
 	exporter.Reconciler = nil
 	if code := exporter.Run(t.Context(), []string{"--state-dir", sourceDir, "image", "export", "stream/base", "--output", "-"}); code != 0 {
 		t.Fatalf("stream export failed: %s", stderr.String())
 	}
 	var stdout bytes.Buffer
-	importer := newTestCLI(&stdout, &stderr)
+	importer := newImageFixtureCLI(&stdout, &stderr, "raw")
 	importer.Stdin = bytes.NewReader(stream.Bytes())
 	importer.Reconciler = nil
 	if code := importer.Run(t.Context(), []string{"--state-dir", destinationDir, "image", "import", "-"}); code != 0 {
@@ -890,4 +897,20 @@ func TestImageExportImportStreamsContainNoStatusBytes(t *testing.T) {
 	if strings.TrimSpace(stdout.String()) != want.Hash {
 		t.Fatalf("stream import output = %q", stdout.String())
 	}
+}
+
+// These payloads exercise CLI transfer semantics, not QEMU image parsing.
+// The empty PATH in the callers ensures the fixture never needs a host tool.
+type imageFixtureInspector struct {
+	*qemuimgdry.Client
+	format string
+}
+
+func (i imageFixtureInspector) Inspect(context.Context, string) (qemuimg.Info, error) {
+	return qemuimg.Info{Format: i.format}, nil
+}
+func newImageFixtureCLI(stdout, stderr io.Writer, format string) *testCLI {
+	c := newTestCLI(stdout, stderr)
+	c.ImageDisks = imageFixtureInspector{Client: qemuimgdry.New(), format: format}
+	return c
 }

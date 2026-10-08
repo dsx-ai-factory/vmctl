@@ -554,9 +554,6 @@ func (s ImageService) ImportBundle(ctx context.Context, request BundleImportRequ
 }
 
 func (s ImageService) validateImportedLayers(ctx context.Context, layers []domain.Image) error {
-	if len(layers) < 2 {
-		return nil
-	}
 	if s.Disks == nil {
 		return invalidOperation("image layer inspection is unavailable")
 	}
@@ -572,8 +569,12 @@ func (s ImageService) validateImportedLayers(ctx context.Context, layers []domai
 			return fmt.Errorf("image layer %q virtual size is %d; expected %d", layer.Hash, info.VirtualSizeBytes, layer.VirtualSizeBytes)
 		}
 		if index == 0 {
-			if info.BackingFilename != "" {
-				return fmt.Errorf("image root layer %q unexpectedly has backing file %q", layer.Hash, info.BackingFilename)
+			if info.BackingFilename != "" || info.FullBackingFilename != "" {
+				backing := info.BackingFilename
+				if backing == "" {
+					backing = info.FullBackingFilename
+				}
+				return fmt.Errorf("image root layer %q unexpectedly has backing file %q", layer.Hash, backing)
 			}
 			continue
 		}

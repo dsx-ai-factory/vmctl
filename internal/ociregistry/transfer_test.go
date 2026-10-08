@@ -19,6 +19,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/name"
 	registryserver "github.com/google/go-containerregistry/pkg/registry"
 	registrytransport "github.com/google/go-containerregistry/pkg/v1/remote/transport"
+	"github.com/nvidia-dev/vmctl/internal/clients/qemuimg"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	vmimage "github.com/nvidia-dev/vmctl/internal/image"
@@ -75,6 +76,7 @@ func TestTransferServicePushesAndPullsPublishedImage(t *testing.T) {
 	destinationDir := t.TempDir()
 	destinationStore := state.MustNew(destinationDir)
 	destinationImages := vmimage.NewImageService(destinationStore, nil, nil)
+	destinationImages.Disks = &rawTransferInspector{}
 	puller := NewTransferService(destinationDir, directOnlyImageTransfer{destinationImages})
 	puller.newTransport = func() (Transport, error) { return Service{}, nil }
 	var pullProgress []TransferProgress
@@ -371,4 +373,11 @@ func newTestRegistry(t *testing.T) string {
 	server := httptest.NewServer(registryserver.New())
 	t.Cleanup(server.Close)
 	return strings.TrimPrefix(server.URL, "http://")
+}
+
+// Synthetic transfer payloads are not QEMU images; inspect through a test adapter.
+type rawTransferInspector struct{ captureFixture }
+
+func (rawTransferInspector) Inspect(context.Context, string) (qemuimg.Info, error) {
+	return qemuimg.Info{Format: "raw"}, nil
 }
