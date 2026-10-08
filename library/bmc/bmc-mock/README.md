@@ -36,6 +36,11 @@ used by the reusable BMC image:
   `virsh reset`, which the VM shim forwards as `ForceRestart` without waiting
   for guest shutdown. The regression exercises the Redfish-to-backend path
   for HPE, Dell, and a BlueField in an HPE host, including graceful shutdown.
+- [`persistent-accounts.patch`](persistent-accounts.patch) adds versioned account
+  storage and Redfish username updates. The BMC library launcher stores accounts
+  in `/var/lib/vm-bmc-mock/accounts.json` on the guest disk and mounts that
+  directory into each replacement container. Password and username changes
+  survive service restarts and reboots of the same BMC VM.
 - [`image-reference.sh`](image-reference.sh) derives the default example tag
   from the upstream commit with a fixed `-vm` suffix and no revision counter.
 - [`build.sh`](build.sh) downloads only the pinned archive, verifies its digest,
@@ -69,7 +74,39 @@ The added options are:
 --dpu-bsp-firmware VERSION
 --dpu-cec-firmware VERSION
 --dpu-nic-firmware VERSION
+--account-state-file PATH
 ```
+
+Account persistence applies to a single generated BMC; the option cannot be
+combined with archive routing or IPMI simulation. Without the option, account
+state remains in memory. A missing file initializes the profile's default
+account. Invalid, unsupported, or unreadable saved state stops startup rather
+than resetting credentials. Updates replace a mode-0600 file atomically and
+sync the file and parent directory before returning success. The guest state
+directory has mode 0700; the stored passwords are simulator credentials in
+plaintext and must be treated as sensitive.
+
+The state belongs to the guest disk: deleting and recreating the VM resets it.
+Existing guests need the updated launcher and rebuilt mock image together;
+changes lost before this update cannot be recovered. This patch persists
+accounts only, not firmware, BIOS, sessions, or other simulator state. Account
+PATCH accepts `UserName`, `Password`, or both; unsupported fields and invalid
+types are rejected instead of silently ignored. Account creation remains an
+upstream limitation and is outside this change.
+
+The source regressions cover authenticated account updates, state reload into a
+new BMC router, partial updates, guest isolation, invalid saved state, and storage
+failures. For a reboot check, copy
+[`probe.py`](../tests/account-persistence/probe.py) into a disposable host BMC
+guest running the rebuilt image. Run `sudo python3 probe.py prepare --rename`,
+reboot that BMC with `vm restart <bmc>`, then run
+`sudo python3 probe.py verify` in the guest. The probe checks a changed guest boot
+ID, acceptance of the new credentials, and rejection of the factory credentials
+through Redfish session creation. Standalone mock routes do not enforce Basic
+authentication; session creation checks the account store in either mode. This
+patch preserves that existing authentication policy.
+It intentionally leaves the test account changed; remove the disposable VM
+after testing. Omit `--rename` to isolate password persistence on the old image.
 
 The NICo lab invokes the builder inside its `vm image build`; the derived image
 reference for its embedded registry is:
