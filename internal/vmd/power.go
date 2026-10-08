@@ -74,11 +74,12 @@ type powerOperationBroker interface {
 }
 
 type PowerService struct {
-	Port     uint32
-	Listen   PowerListenerFactory
-	Broker   PowerRequestBroker
-	Deadline time.Duration
-	stateMu  *stateAccess
+	Port        uint32
+	Listen      PowerListenerFactory
+	Broker      PowerRequestBroker
+	Deadline    time.Duration
+	connections *bmcConnectionLimits
+	stateMu     *stateAccess
 }
 
 func NewPowerService(registry StateRegistry, executor PowerExecutor, configs ...vmdconfig.VMDConfig) *PowerService {
@@ -131,8 +132,13 @@ func (s *PowerService) Serve(ctx context.Context) (returnErr error) {
 		}()
 		defer func() { stopRecovery(); <-recoveryDone }()
 	}
+	ctx, cancelHandlers := context.WithCancel(ctx)
 	var handlers sync.WaitGroup
-	defer handlers.Wait()
+	defer func() { cancelHandlers(); handlers.Wait() }()
+	limits := s.connections
+	if limits == nil {
+		limits = &bmcConnectionLimits{}
+	}
 	for {
 		connection, err := listener.Accept()
 		if err != nil {
@@ -141,9 +147,19 @@ func (s *PowerService) Serve(ctx context.Context) (returnErr error) {
 			}
 			return err
 		}
+		release, admissionErr := limits.acquire(connection.PeerCID())
+		if admissionErr != nil {
+			// Rate-limit the warning before closing the overloaded connection.
+			limits.warnRejection(admissionErr)
+			if closeErr := connection.Close(); closeErr != nil {
+				return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "rejected BMC connection could not be closed", Cause: closeErr}
+			}
+			continue
+		}
 		handlers.Add(1)
 		go func() {
 			defer handlers.Done()
+			defer release()
 			if err := s.handle(ctx, connection); err != nil {
 				log.Printf("vm daemon: BMC power request failed: %v", err)
 			}
@@ -167,7 +183,7 @@ func (s *PowerService) handle(ctx context.Context, connection clientvsock.Conn) 
 	if deadline <= 0 {
 		deadline = vmdconfig.Default().RequestTimeout
 	}
-	if err := connection.SetDeadline(time.Now().Add(deadline)); err != nil {
+	if err := connection.SetDeadline(bmcHeaderDeadline(deadline)); err != nil {
 		return err
 	}
 	decoder := json.NewDecoder(io.LimitReader(connection, maximumBMCRequest+1))
@@ -178,6 +194,9 @@ func (s *PowerService) handle(ctx context.Context, connection clientvsock.Conn) 
 	}
 	if decoder.InputOffset() > maximumBMCRequest {
 		return s.respond(connection, powerResponse{Error: "BMC power request is too large"}, nil)
+	}
+	if err := connection.SetDeadline(time.Now().Add(deadline)); err != nil {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power operation deadline could not be set", Cause: err}
 	}
 	requestCtx, cancel := context.WithTimeout(ctx, deadline)
 	defer cancel()

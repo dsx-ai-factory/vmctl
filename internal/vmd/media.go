@@ -68,6 +68,7 @@ type MediaService struct {
 	Broker         MediaRequestBroker
 	Deadline       time.Duration
 	UploadDeadline time.Duration
+	connections    *bmcConnectionLimits
 	stateMu        *stateAccess
 }
 
@@ -110,8 +111,13 @@ func (s *MediaService) Serve(ctx context.Context) (returnErr error) {
 		}
 	})
 	defer stopAccept()
+	ctx, cancelHandlers := context.WithCancel(ctx)
 	var handlers sync.WaitGroup
-	defer handlers.Wait()
+	defer func() { cancelHandlers(); handlers.Wait() }()
+	limits := s.connections
+	if limits == nil {
+		limits = &bmcConnectionLimits{}
+	}
 	for {
 		connection, err := listener.Accept()
 		if err != nil {
@@ -120,9 +126,19 @@ func (s *MediaService) Serve(ctx context.Context) (returnErr error) {
 			}
 			return err
 		}
+		release, admissionErr := limits.acquire(connection.PeerCID())
+		if admissionErr != nil {
+			// Rate-limit the warning before closing the overloaded connection.
+			limits.warnRejection(admissionErr)
+			if closeErr := connection.Close(); closeErr != nil {
+				return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "rejected BMC connection could not be closed", Cause: closeErr}
+			}
+			continue
+		}
 		handlers.Add(1)
 		go func() {
 			defer handlers.Done()
+			defer release()
 			if err := s.handle(ctx, connection); err != nil {
 				log.Printf("vm daemon: BMC virtual media request failed: %v", err)
 			}
@@ -146,7 +162,7 @@ func (s *MediaService) handle(ctx context.Context, connection clientvsock.Conn) 
 	if deadline <= 0 {
 		deadline = defaultMediaUploadTimeout
 	}
-	if err := connection.SetDeadline(time.Now().Add(deadline)); err != nil {
+	if err := connection.SetDeadline(bmcHeaderDeadline(deadline)); err != nil {
 		return mediaTransportError("set request deadline", err)
 	}
 	reader := bufio.NewReaderSize(connection, maximumMediaHeaderBytes+1)
@@ -183,9 +199,9 @@ func (s *MediaService) handle(ctx context.Context, connection clientvsock.Conn) 
 		if requestDeadline <= 0 {
 			requestDeadline = defaultMediaUploadTimeout
 		}
-		if err := connection.SetDeadline(time.Now().Add(requestDeadline)); err != nil {
-			return mediaTransportError("set upload deadline", err)
-		}
+	}
+	if err := connection.SetDeadline(time.Now().Add(requestDeadline)); err != nil {
+		return mediaTransportError("set media operation deadline", err)
 	}
 	requestCtx, cancel := context.WithTimeout(ctx, requestDeadline)
 	defer cancel()
