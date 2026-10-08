@@ -17,7 +17,9 @@ import (
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/action"
+	"github.com/nvidia-dev/vmctl/internal/clients/passt"
 	"github.com/nvidia-dev/vmctl/internal/logging"
+	"github.com/nvidia-dev/vmctl/internal/subprocess"
 )
 
 func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, returnErr error) {
@@ -114,6 +116,53 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 		if err != nil {
 			return Runtime{}, err
 		}
+	}
+	if request.AllowEgress {
+		output := c.VersionOutput
+		if output == nil {
+			output = subprocess.Output
+		}
+		version, err := readVersionWithResolver(ctx, request.Architecture, hostArchitecture, output, func(string) (string, error) { return executable, nil })
+		if err != nil {
+			return Runtime{}, err
+		}
+		reconnect, err := streamReconnect(version)
+		if err != nil {
+			return Runtime{}, err
+		}
+		for i, arg := range arguments {
+			if strings.HasPrefix(arg, "stream,id=egress,") {
+				arguments[i] = strings.TrimSuffix(arg, ",reconnect-ms=1000") + "," + reconnect
+			}
+		}
+	}
+	if request.AllowEgress {
+		if c.Egress == nil {
+			return Runtime{}, errors.New("external network manager is unavailable")
+		}
+		forwards := make([]passt.Forward, 0, len(request.PortForwards))
+		for _, f := range request.PortForwards {
+			forwards = append(forwards, passtForward(f))
+		}
+		if err := c.Egress.Start(ctx, directoryPath, forwards); err != nil {
+			return Runtime{}, err
+		}
+		defer func() {
+			if returnErr == nil {
+				return
+			}
+			alive, err := process.Alive(runtime.PIDFile)
+			if err != nil {
+				returnErr = errors.Join(returnErr, err)
+				return
+			}
+			if alive {
+				return
+			}
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancel()
+			returnErr = errors.Join(returnErr, c.Egress.Stop(cleanupCtx, directoryPath))
+		}()
 	}
 	// -daemonize returns after device realization has consumed these files.
 	// Remove launch credentials on success and on every failed start path.
@@ -217,6 +266,25 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 			fallbackExecutable, commandErr = c.nativeExecutable(fallbackExecutable)
 			if commandErr != nil {
 				return commandErr
+			}
+		}
+		if request.AllowEgress {
+			forwards := make([]passt.Forward, 0, len(request.PortForwards))
+			for _, f := range request.PortForwards {
+				forwards = append(forwards, passtForward(f))
+			}
+			if err := c.Egress.Start(ctx, directoryPath, forwards); err != nil {
+				return err
+			}
+		}
+		for i, arg := range fallbackArguments {
+			if strings.HasPrefix(arg, "stream,id=egress,") {
+				for _, previous := range arguments {
+					if strings.HasPrefix(previous, "stream,id=egress,") {
+						fallbackArguments[i] = previous
+						break
+					}
+				}
 			}
 		}
 		executable, arguments = fallbackExecutable, fallbackArguments

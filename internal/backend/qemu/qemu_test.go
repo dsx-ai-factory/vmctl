@@ -16,6 +16,7 @@ import (
 
 	"github.com/nvidia-dev/vmctl/internal/acceleration"
 	vmbackend "github.com/nvidia-dev/vmctl/internal/backend"
+	"github.com/nvidia-dev/vmctl/internal/clients/passt"
 	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
 	qemudry "github.com/nvidia-dev/vmctl/internal/clients/qemu/dryrun"
 	"github.com/nvidia-dev/vmctl/internal/domain"
@@ -557,6 +558,10 @@ func testBackend(t *testing.T, runtimeDir string, runner toolqemu.Runner, monito
 		}
 	}
 	live := toolqemu.NewLive(runtimeDir)
+	live.Egress = &recordingEgress{}
+	live.VersionOutput = func(context.Context, subprocess.Spec) ([]byte, error) {
+		return []byte("QEMU emulator version 10.2.1\n"), nil
+	}
 	live.HostArchitecture = "amd64"
 	live.KVMProbe = func() error { return nil }
 	live.InspectProcess = nil
@@ -628,7 +633,7 @@ func TestStartBuildsDirectQEMUCommand(t *testing.T) {
 		t.Fatalf("executable = %q", runner.name)
 	}
 	joined := strings.Join(runner.args, " ")
-	for _, want := range []string{"q35,accel=kvm", "-smp 4", "-m 4096", "/images/node.qcow2", "file=/machines/id/config-drive.img,if=virtio,format=raw,readonly=on", "file=/volumes/data.raw,if=none,id=vm-volume-0,format=raw", "serial=aa000000000040008000", "file=/volumes/media.raw,if=none,id=vm-volume-1,format=raw,readonly=on", "serial=" + domain.MediaVolumeSerial("bmc-id", "target-id"), runtime.QMPPath, "ifname=vmtabcdef", "user,id=egress", "bootindex=2", "bootindex=1", "strict=on", "pcie-root-port,id=nic-slot-0", "id=nic-device-0,bus=nic-slot-0,addr=0x0", "addr=0x4,netdev=egress", "addr=0x5,guest-cid=42"} {
+	for _, want := range []string{"q35,accel=kvm", "-smp 4", "-m 4096", "/images/node.qcow2", "file=/machines/id/config-drive.img,if=virtio,format=raw,readonly=on", "file=/volumes/data.raw,if=none,id=vm-volume-0,format=raw", "serial=aa000000000040008000", "file=/volumes/media.raw,if=none,id=vm-volume-1,format=raw,readonly=on", "serial=" + domain.MediaVolumeSerial("bmc-id", "target-id"), runtime.QMPPath, "ifname=vmtabcdef", "stream,id=egress", "bootindex=2", "bootindex=1", "strict=on", "pcie-root-port,id=nic-slot-0", "id=nic-device-0,bus=nic-slot-0,addr=0x0", "addr=0x4,netdev=egress", "addr=0x5,guest-cid=42"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("QEMU args missing %q: %s", want, joined)
 		}
@@ -651,9 +656,15 @@ func TestStartReappliesPortPublicationsToEgress(t *testing.T) {
 	if _, err := backend.Start(t.Context(), machine, domain.NetworkAttachment{AllowEgress: true}, vmbackend.StartOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if joined := strings.Join(runner.args, " "); !strings.Contains(joined, "user,id=egress,hostfwd=tcp:127.0.0.1:8888-:80") {
-		t.Fatalf("QEMU args omit publication: %s", joined)
+	live := backend.Client.(commandRecordingClient).Live
+	forwards := live.Egress.(*recordingEgress).forwards
+	if len(forwards) != 1 || forwards[0].HostPort != 8888 || forwards[0].GuestPort != 80 {
+		t.Fatalf("passt publications = %+v", forwards)
 	}
+	if strings.Contains(strings.Join(runner.args, " "), "hostfwd=") {
+		t.Fatal("SLIRP publication leaked into passt QEMU command")
+	}
+
 }
 
 func TestPublishAndUnpublishUseEgressHMPCommands(t *testing.T) {
@@ -965,5 +976,36 @@ func TestStartDoesNotCompleteWhileObservedRuntimeIsPaused(t *testing.T) {
 	}
 	if err := client.VerifyResponsesConsumed(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+type recordingEgress struct {
+	forwards      []passt.Forward
+	starts, stops int
+}
+
+func (e *recordingEgress) Start(_ context.Context, _ string, f []passt.Forward) error {
+	e.starts++
+	e.forwards = f
+	return nil
+}
+func (e *recordingEgress) Stop(context.Context, string) error                      { e.stops++; return nil }
+func (*recordingEgress) Managed(string) (bool, error)                              { return false, nil }
+func (*recordingEgress) Update(context.Context, string, passt.Forward, bool) error { return nil }
+func (*recordingEgress) Present(context.Context, string, passt.Forward) (bool, error) {
+	return false, nil
+}
+
+func TestFailedQEMULaunchStopsPasst(t *testing.T) {
+	cause := errors.New("QEMU launch failed")
+	backend := testBackend(t, t.TempDir(), immediateFailureRunner{cause: cause}, &recordingQMP{})
+	live := backend.Client.(*toolqemu.Live)
+	manager := live.Egress.(*recordingEgress)
+	_, err := backend.Start(t.Context(), domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}, domain.NetworkAttachment{AllowEgress: true}, vmbackend.StartOptions{})
+	if !errors.Is(err, cause) {
+		t.Fatalf("lost launch cause: %v", err)
+	}
+	if manager.starts != 1 || manager.stops != 1 {
+		t.Fatalf("helper starts=%d stops=%d", manager.starts, manager.stops)
 	}
 }

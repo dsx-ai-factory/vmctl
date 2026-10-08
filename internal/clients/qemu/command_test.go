@@ -349,3 +349,19 @@ func TestCommandRootDiskUsesDefaultAIO(t *testing.T) {
 		})
 	}
 }
+
+func TestEgressUsesReconnectablePasstSocket(t *testing.T) {
+	request := StartRequest{Architecture: "x86_64", CPUs: 1, MemoryMiB: 512, AllowEgress: true, PortForwards: []PortForward{{Protocol: "tcp", ListenAddress: "127.0.0.1", HostPort: 8080, GuestPort: 80}}}
+	_, args, err := commandForHost(request, Runtime{QMPPath: "/run/user/1000/vm/id/generation/qmp.sock"}, "amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, " ")
+	want := "stream,id=egress,server=off,addr.type=unix,addr.path=/run/user/1000/vm/id/generation/egress.sock,reconnect-ms=1000"
+	if !strings.Contains(joined, want) {
+		t.Fatalf("missing passt backend: %s", joined)
+	}
+	if strings.Contains(joined, "user,id=egress") || strings.Contains(joined, "hostfwd=") {
+		t.Fatalf("SLIRP remains active: %s", joined)
+	}
+}
