@@ -181,6 +181,7 @@ func TestGeneratedCertificateLoads(t *testing.T) {
 func TestParseBMCMockArguments(t *testing.T) {
 	t.Parallel()
 	settings, err := parseConfig([]string{
+		"--account-state-file", "/var/lib/vm-bmc-mock/accounts.json",
 		"--port", "443",
 		"--machine-role", "host",
 		"--state-backend", "libvirt",
@@ -201,6 +202,9 @@ func TestParseBMCMockArguments(t *testing.T) {
 	}
 	if settings.port != 443 || settings.hardwareProfile != "generic_ami" || settings.instanceIndex != 1 {
 		t.Fatalf("config = %#v", settings)
+	}
+	if settings.accountStateFile != "/var/lib/vm-bmc-mock/accounts.json" {
+		t.Fatalf("account state file = %q", settings.accountStateFile)
 	}
 	if settings.dpuBMCFirmware != "BF-test-bmc" || settings.dpuBSPFirmware != "BF-test-bsp" || settings.dpuNICFirmware != "BF-test-nic" {
 		t.Fatalf("firmware config = %#v", settings)
