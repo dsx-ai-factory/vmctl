@@ -40,21 +40,22 @@ const (
 type commandRunner func(context.Context, ...string) ([]byte, error)
 
 type config struct {
-	port            uint
-	machineRole     string
-	stateBackend    string
-	hardwareProfile string
-	dpuCount        uint
-	instanceIndex   uint
-	dpuIndex        uint
-	libvirtDomain   string
-	libvirtURI      string
-	virshPath       string
-	dpuBMCFirmware  string
-	dpuUEFIFirmware string
-	dpuBSPFirmware  string
-	dpuCECFirmware  string
-	dpuNICFirmware  string
+	port             uint
+	machineRole      string
+	stateBackend     string
+	hardwareProfile  string
+	dpuCount         uint
+	instanceIndex    uint
+	dpuIndex         uint
+	libvirtDomain    string
+	libvirtURI       string
+	virshPath        string
+	accountStateFile string
+	dpuBMCFirmware   string
+	dpuUEFIFirmware  string
+	dpuBSPFirmware   string
+	dpuCECFirmware   string
+	dpuNICFirmware   string
 }
 
 type redfishHandler struct {
@@ -127,6 +128,9 @@ func parseConfig(arguments []string) (config, error) {
 	flags.StringVar(&settings.libvirtDomain, "libvirt-domain", "", "power target")
 	flags.StringVar(&settings.libvirtURI, "libvirt-uri", "", "libvirt-compatible URI")
 	flags.StringVar(&settings.virshPath, "virsh-path", "", "virsh-compatible executable")
+	// This power-only fixture accepts the shared launcher's account storage option.
+	// Account persistence is tested against the real Rust mock.
+	flags.StringVar(&settings.accountStateFile, "account-state-file", "", "account storage path")
 	flags.StringVar(&settings.dpuBMCFirmware, "dpu-bmc-firmware", "", "DPU BMC firmware")
 	flags.StringVar(&settings.dpuUEFIFirmware, "dpu-uefi-firmware", "", "DPU UEFI firmware")
 	flags.StringVar(&settings.dpuBSPFirmware, "dpu-bsp-firmware", "", "DPU BSP firmware")
