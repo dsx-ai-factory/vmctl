@@ -15,7 +15,7 @@ func TestPasstPolicyPreservesPackagedRulesAndExistingFlags(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, want := range []string{"attach_disconnected", passtRuntimeRule, "include <abstractions/passt>", "owner /tmp/** w,"} {
+		for _, want := range []string{"attach_disconnected", appArmorEgressRuntimeRule, "include <abstractions/passt>", "owner /tmp/** w,"} {
 			if !strings.Contains(policy, want) {
 				t.Errorf("missing %q in %s", want, policy)
 			}

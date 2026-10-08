@@ -6,6 +6,7 @@ package egress
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -59,10 +60,15 @@ func (m *Manager) Start(ctx context.Context, directory string, forwards []passt.
 	}
 	return nil
 }
-func (m *Manager) start(ctx context.Context, directory string, desired manifest) error {
+func (m *Manager) start(ctx context.Context, directory string, desired manifest) (returnErr error) {
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		return failure("external network directory could not be opened", directory, err)
+	}
+	defer closeRoot(root, directory, &returnErr)
 	path := Socket(directory)
-	for _, artifact := range []string{path, filepath.Join(directory, "passt.pid")} {
-		if err := os.Remove(artifact); err != nil && !errors.Is(err, os.ErrNotExist) {
+	for _, artifact := range []string{"egress.sock", "passt.pid"} {
+		if err := root.Remove(artifact); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return failure("stale external network artifact could not be removed", directory, err)
 		}
 	}
@@ -74,14 +80,14 @@ func (m *Manager) start(ctx context.Context, directory string, desired manifest)
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		info, err := os.Lstat(path)
+		info, err := root.Lstat("egress.sock")
 		if err == nil {
 			if info.Mode()&os.ModeSocket == 0 {
 				return failure("external network socket has an unexpected type", directory, fmt.Errorf("expected socket, got %s", info.Mode()))
 			}
 			// passt writes its PID only after all configured listeners have
 			// initialized. The socket alone appears before port binding.
-			data, readErr := os.ReadFile(filepath.Join(directory, "passt.pid"))
+			data, readErr := root.ReadFile("passt.pid")
 			if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
 				return failure("external network readiness could not be read", directory, readErr)
 			}
@@ -143,9 +149,16 @@ func (m *Manager) Present(ctx context.Context, directory string, forward passt.F
 	return running && slices.Contains(desired.Forwards, forward), nil
 }
 
-func load(directory string) (manifest, bool, error) {
-	var value manifest
-	data, err := os.ReadFile(filepath.Join(directory, manifestName))
+func load(directory string) (value manifest, found bool, returnErr error) {
+	root, err := os.OpenRoot(directory)
+	if errors.Is(err, os.ErrNotExist) {
+		return value, false, nil
+	}
+	if err != nil {
+		return value, false, failure("external network directory could not be opened", directory, err)
+	}
+	defer closeRoot(root, directory, &returnErr)
+	data, err := root.ReadFile(manifestName)
 	if errors.Is(err, os.ErrNotExist) {
 		return value, false, nil
 	}
@@ -161,17 +174,22 @@ func load(directory string) (manifest, bool, error) {
 	return value, true, nil
 }
 func save(directory string, value manifest) (returnErr error) {
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		return failure("external network directory could not be opened", directory, err)
+	}
+	defer closeRoot(root, directory, &returnErr)
 	data, err := json.Marshal(value)
 	if err != nil {
 		return failure("external network configuration could not be encoded", directory, err)
 	}
-	f, err := os.CreateTemp(directory, ".egress-*")
+	name := ".egress-" + rand.Text()
+	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return failure("external network configuration could not be created", directory, err)
 	}
-	name := f.Name()
 	defer func() {
-		if err := os.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := root.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
 			returnErr = errors.Join(returnErr, failure("temporary external network configuration could not be removed", directory, err))
 		}
 	}()
@@ -183,10 +201,10 @@ func save(directory string, value manifest) (returnErr error) {
 	if writeErr != nil {
 		return failure("external network configuration could not be written", directory, writeErr)
 	}
-	if err := os.Rename(name, filepath.Join(directory, manifestName)); err != nil {
+	if err := root.Rename(name, manifestName); err != nil {
 		return failure("external network configuration could not be installed", directory, err)
 	}
-	dir, err := os.Open(directory)
+	dir, err := root.Open(".")
 	if err != nil {
 		return failure("external network directory could not be opened", directory, err)
 	}
@@ -251,4 +269,13 @@ func (m *Manager) Update(ctx context.Context, directory string, forward passt.Fo
 		return errors.Join(changeErr, err)
 	}
 	return errors.Join(changeErr, m.start(rollbackCtx, directory, previous))
+}
+
+// Keep every artifact operation relative to the opened runtime directory,
+// including atomic replacement and synchronization. os.Root rejects symlinks
+// that would escape that directory.
+func closeRoot(root *os.Root, directory string, returnErr *error) {
+	if err := root.Close(); err != nil {
+		*returnErr = errors.Join(*returnErr, failure("external network directory could not be closed", directory, err))
+	}
 }

@@ -17,6 +17,7 @@ import (
 )
 
 type fakeClient struct {
+	readyTarget   string
 	noReadyFile   bool
 	listener      net.Listener
 	starts, stops int
@@ -39,6 +40,9 @@ func (f *fakeClient) Start(_ context.Context, c passt.Config) error {
 		return err
 	}
 	f.listener = listener
+	if f.readyTarget != "" {
+		return os.Symlink(f.readyTarget, filepath.Join(filepath.Dir(c.Socket), "passt.pid"))
+	}
 	if f.noReadyFile {
 		return nil
 	}
@@ -186,5 +190,67 @@ func TestConfigurationFailureDiagnostic(t *testing.T) {
 	want := "external network configuration version is unsupported\n  runtime directory: /runtime/guest\n  system error: expected version 1, got 2"
 	if err.Error() != want || !errors.Is(err, cause) {
 		t.Fatalf("diagnostic=%q", err.Error())
+	}
+}
+
+func TestManifestCannotEscapeRuntimeDirectory(t *testing.T) {
+	directory := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "outside.json")
+	if err := os.WriteFile(outside, []byte(`{"version":1}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(directory, manifestName)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := load(directory); err == nil {
+		t.Fatal("read manifest through a symlink outside the runtime directory")
+	}
+}
+
+func TestReadinessCannotEscapeRuntimeDirectory(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "outside.pid")
+	if err := os.WriteFile(outside, []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
+		t.Fatal(err)
+	}
+	client := &fakeClient{readyTarget: outside}
+	manager := &Manager{Client: client}
+	if err := manager.Start(context.Background(), t.TempDir(), nil); err == nil {
+		t.Fatal("accepted readiness from outside the runtime directory")
+	}
+	if client.listener != nil {
+		t.Fatal("failed start left helper running")
+	}
+}
+
+func TestSaveReplacesManifestSymlinkWithoutChangingTarget(t *testing.T) {
+	directory := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "outside.json")
+	const original = `{"version":99}`
+	if err := os.WriteFile(outside, []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(directory, manifestName)); err != nil {
+		t.Fatal(err)
+	}
+	if err := save(directory, manifest{Version: 1}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != original {
+		t.Fatalf("outside file changed: %s", data)
+	}
+	saved, found, err := load(directory)
+	if err != nil || !found || saved.Version != 1 {
+		t.Fatalf("saved=%+v found=%v err=%v", saved, found, err)
+	}
+	info, err := os.Lstat(filepath.Join(directory, manifestName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+		t.Fatalf("manifest mode=%v", info.Mode())
 	}
 }
