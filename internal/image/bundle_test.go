@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/clients/qemuimg"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/state"
@@ -38,7 +39,9 @@ func TestImportBundleRejectsChangedDiskContent(t *testing.T) {
 	}
 	bundle.Image.DiskPath, bundle.Layers[0].DiskPath = disk, disk
 	destination := state.MustNew(t.TempDir())
-	_, err = NewImageService(destination, nil, nil).ImportBundle(t.Context(), BundleImportRequest{
+	importer := NewImageService(destination, nil, nil)
+	importer.Disks = standaloneInspector{info: qemuimg.Info{Format: image.Format}}
+	_, err = importer.ImportBundle(t.Context(), BundleImportRequest{
 		Bundle: bundle, SourceLabel: "registry.example/team/image:v1", Tag: "bundle/imported",
 		ExpectedHash: image.Hash, ExpectedArch: image.Arch,
 	})
