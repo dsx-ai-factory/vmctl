@@ -6,8 +6,8 @@ set -eu
 
 example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
-VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
-machine=nico-local-nico
+VM_BIN=${VM_BIN:-$(command -v vm || true)}
+machine=nico-local-dpf-nico
 
 fingerprint() {
   "$VM_BIN" shell "$machine" -- \
@@ -47,10 +47,16 @@ after=$(fingerprint)
 }
 
 "$VM_BIN" shell "$machine" -- sudo sh -ceu '
+  set -a
+  . /etc/vm/environment
+  set +a
   openssl x509 -in /var/snap/microk8s/current/certs/server.crt \
     -noout -checkhost nico-control-plane >/dev/null
+  openssl x509 -in /var/snap/microk8s/current/certs/server.crt \
+    -noout -checkip "$NICO_DPF_K8S_API_VIP" >/dev/null
   while IFS= read -r address; do
     test -n "$address" || continue
+    test "$address" != "$NICO_DPF_K8S_API_VIP" || continue
     if openssl x509 -in /var/snap/microk8s/current/certs/server.crt \
       -noout -checkip "$address" >/dev/null 2>&1; then
       echo "MicroK8s serving certificate contains host address $address" >&2
@@ -61,5 +67,7 @@ $(ip -o address show scope global | awk '\''{address=$4; sub(/\/.*/, "", address
 $(cat /var/lib/vm/nico-last-cert-refresh/build-addresses)
 EOF
 '
+
+VM_BIN="$VM_BIN" python3 "$example_dir/verify-service-bgp.py"
 
 echo "NICo pods recovered after restart without rotating again or leaking host addresses"

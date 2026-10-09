@@ -5,10 +5,11 @@
 set -eu
 
 example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+. "$example_dir/topology.sh"
 repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
-VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
+VM_BIN=${VM_BIN:-$(command -v vm || true)}
 BMC_USERNAME=${NICO_LOCAL_BMC_USERNAME:-root}
-BMC_PASSWORD=${NICO_LOCAL_BMC_PASSWORD:-nico-local-rotated}
+BMC_PASSWORD=${NICO_LOCAL_BMC_PASSWORD:-0penBmc}
 BMC_WAIT_SECONDS=${NICO_LOCAL_BMC_WAIT_SECONDS:-300}
 BMC_RETRY_DELAY_SECONDS=${NICO_LOCAL_BMC_RETRY_DELAY_SECONDS:-5}
 
@@ -44,9 +45,9 @@ check_inventory() {
   }
 }
 
-for number in 1 2 3; do
+for number in $host_numbers; do
   for role in host dpu; do
-    bmc="nico-local-$role-bmc-$number"
+    bmc="nico-local-dpf-$role-bmc-$number"
     check_inventory "$bmc" BMC_Firmware BF-25.10-20
     check_inventory "$bmc" DPU_UEFI 4.13.2-12-g943a91640d
     check_inventory "$bmc" DPU_BSP 4.13.2

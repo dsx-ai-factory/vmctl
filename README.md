@@ -83,8 +83,7 @@ contract](docs/image-layering.md).
 | [`stack-volume`](examples/stack-volume) | Format 0.4 persistent raw block volume attached to a guest. |
 | [`bmc-redfish`](examples/bmc-redfish) | Dual-plane PXE and Redfish provisioning demonstration. |
 | [`network-services`](examples/network-services) | Reusable DHCP, PXE, endpoint, and behavioral-DPU images. |
-| [`nico-local`](examples/nico-local) | 13-VM NICo development lab with explicit simulation boundaries. |
-| [`nico-local-dpf`](examples/nico-local-dpf) | Parallel NICo lab using DPF for DPU provisioning and service scheduling. |
+| [`nico-local`](examples/nico-local) | Native ARM64 NICo/DPF lab with modeled mlx5 hardware, vendor DOCA OVS, and stock HBN. |
 
 ## Release installation
 
@@ -273,15 +272,8 @@ that guest with QEMU software emulation. Cross-ISA guests always use software
 emulation. Packer remains an external build backend behind an interface, but it
 is a required host dependency because image construction is a core `vm`
 operation.
-Egress requires QEMU 8.0 or newer and uses a rootless passt service per VM and follows the host routing stack.
-Run `sudo vm host setup --apply` after upgrading to install passt and configure
-its AppArmor policy. Existing running VMs retain their SLIRP backend until
-restarted; newly started VMs use passt without stack YAML changes.
-
-Adding or removing a published port restarts that VM's passt service. The VM
-keeps running, but its active external connections are interrupted and must
-reconnect. Restarting the vm daemon does not restart passt. Service logs are
-available with `journalctl --user -u 'vm-passt-*'`.
+Egress uses QEMU's built-in userspace network backend and follows the host
+routing stack.
 
 Stateful commands cross an owner-only local socket to a per-user runtime daemon
 installed by `vm setup`; the daemon is the same binary running as `vm daemon`.
@@ -345,8 +337,8 @@ virtual-media block API.
 ## NICo development lab
 
 The NICo lab combines ordinary managed L2 networks, guest-local Multus
-attachments, real NICo BMC/DPU services, and a deliberately small hardware
-boundary. It does not export lab networks into the host namespace.
+attachments, NICo/DPF provisioning, and modeled mlx5 hardware with vendor
+DOCA OVS and stock HBN. It runs natively on ARM64/KVM.
 
 ```sh
 vm stack validate -f examples/nico-local/vm.yaml

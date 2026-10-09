@@ -477,22 +477,22 @@ build {
 
   # Select the unchanged vendor HBN chart through NICo site configuration.
   provisioner "file" {
-    source      = "../../../examples/nico-local-dpf/hbn"
+    source      = "../../../examples/nico-local/hbn"
     destination = "/tmp/"
   }
 
   provisioner "file" {
-    source      = "../../../examples/nico-local-dpf/src/dpu-hardware-chart"
+    source      = "../../../examples/nico-local/src/dpu-hardware-chart"
     destination = "/tmp/"
   }
 
   provisioner "file" {
-    source      = "../../../examples/nico-local-dpf/cni-image"
+    source      = "../../../examples/nico-local/cni-image"
     destination = "/tmp/"
   }
 
   provisioner "file" {
-    source      = "../../../examples/nico-local-dpf/configure-ovs-cni.sh"
+    source      = "../../../examples/nico-local/configure-ovs-cni.sh"
     destination = "/tmp/cni-image/configure.sh"
   }
 
