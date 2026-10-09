@@ -6,7 +6,7 @@
 
 Uses public fixture credentials only. The account remains changed after the test.
 Run as root so the boot record can be stored under /var/lib.
-Use --rename to also exercise UserName updates. Targets a host BMC with defaults.
+Targets a host BMC with defaults; username updates are not supported upstream.
 """
 
 import argparse
@@ -79,7 +79,6 @@ def check_account(account_path, credentials):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('phase', choices=['prepare', 'verify'])
-    parser.add_argument('--rename', action='store_true')
     args = parser.parse_args()
     if args.phase == 'prepare':
         require(not RECORD.exists(), 'Test record already exists; use a fresh disposable BMC')
@@ -90,13 +89,19 @@ def main():
         require(len(members) == 1, 'Expected one factory account in a fresh mock')
         account_path = members[0]['@odata.id']
         require(account_path.startswith(ACCOUNTS + '/'), 'Unexpected account resource path')
-        username = 'persistence-admin' if args.rename else OLD[0]
+        username = OLD[0]
         payload = {'Password': PASSWORD}
-        if args.rename:
-            payload['UserName'] = username
         status, _ = request(account_path, OLD, payload)
         require(status in (200, 204), f'Account PATCH failed: HTTP {status}')
         check_account(account_path, (username, PASSWORD))
+        deadline = time.monotonic() + 30
+        while True:
+            snapshot = json.loads(Path('/var/lib/vm-bmc-mock/accounts.json').read_text())
+            if any(account['username'] == username and account['password'] == PASSWORD
+                   for account in snapshot['accounts']):
+                break
+            require(time.monotonic() < deadline, 'Updated password was not saved within 30 seconds')
+            time.sleep(0.1)
         with RECORD.open('x') as record:
             os.chmod(RECORD, 0o600)
             json.dump({'boot_id': BOOT_ID.read_text().strip(), 'username': username,

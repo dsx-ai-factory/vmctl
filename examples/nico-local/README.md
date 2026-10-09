@@ -35,8 +35,8 @@ The expensive work belongs to the grouped NICo image chain under
    commit inside its build VM, and build native Core and REST images plus the ARM64
    `forge-scout`, `forge-dpu-agent`, and `forge-dhcp-server` payloads. It pushes
    those payloads to the MicroK8s registry retained in the image and records the
-   requested version and resolved source commit. The default matches the
-   `infra-controller` revision used by the patched `bmc-mock`.
+   requested version and resolved source commit. The controller and Scout default is pinned separately in
+   `library/nico/source.env`; the BMC mock can be upgraded independently.
 3. `control-plane/` and `control-plane-arm64/` build
    `library/nico-amd64` or `library/nico-arm64` and deploy those retained
    images at build time with one Vault instance and one PostgreSQL instance.
@@ -88,9 +88,9 @@ selection. The example uses public NICo APIs and does not write its database
 directly.
 
 `bmc-mock` is built from the exact public `infra-controller` commit pinned by
-[`library/bmc/bmc-mock`](../../library/bmc/bmc-mock). A readable downstream
-patch makes its existing DPU firmware fields configurable and forwards initial
-and updated Redfish `BootOrder` state through its bounded libvirt adapter. In
+[`library/bmc/bmc-mock`](../../library/bmc/bmc-mock). Upstream provides configurable
+DPU firmware fields. Downstream patches adapt Redfish boot order, one-time boot,
+virtual media, and HPE resets to the bounded VM adapter. In
 this lab that adapter can act only on the stack-declared power target and maps
 network-first order to the daemon's pending one-shot network boot. This is
 enough for NICo's discovery transition without giving a guest persistent or

@@ -50,7 +50,7 @@ fi
 # Account state belongs to this guest, not the disposable container layer.
 install -d -m 0700 /var/lib/vm-bmc-mock
 set -- \
-  --account-state-file /var/lib/vm-bmc-mock/accounts.json \
+  --state-file /var/lib/vm-bmc-mock/accounts.json \
   --port "$BMC_PORT" \
   --machine-role "$BMC_MACHINE_ROLE" \
   --state-backend libvirt \

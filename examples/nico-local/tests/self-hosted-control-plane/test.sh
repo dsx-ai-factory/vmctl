@@ -265,8 +265,8 @@ grep -Fq 'helmfile_version=1.7.2' "$deps_dir/provision.sh"
 grep -Fq 'sha256sum --check --strict' "$deps_dir/provision.sh"
 
 grep -Fq 'variable "nico_version" {' "$images_recipe"
-. "$repo_root/library/bmc/bmc-mock/source.env"
-grep -Fq "default = \"$BMC_MOCK_UPSTREAM_COMMIT\"" "$images_recipe"
+. "$repo_root/library/nico/source.env"
+grep -Fq "default = \"$NICO_UPSTREAM_COMMIT\"" "$images_recipe"
 grep -Fq 'git -C "$source_dir" fetch --depth 1 --no-tags origin "$fetch_ref"' \
   "$images_dir/provision.sh"
 grep -Fq '[[ "$source_kind" == commit && "$source_revision" != "$NICO_VERSION" ]]' \
@@ -401,8 +401,6 @@ grep -Fq '/usr/local/libexec/nico-bmc-mock/build.sh' "$lab_dir/provision.sh"
 grep -Fq '/usr/local/libexec/nico-bmc-mock/image-reference.sh localhost:32000/nico' \
   "$lab_dir/provision.sh"
 grep -Fq 'source      = "../../bmc/bmc-mock/image-reference.sh"' "$lab_recipe"
-grep -Fq 'source      = "../../bmc/bmc-mock/configurable-dpu-firmware.patch"' \
-  "$lab_recipe"
 grep -Fq 'source      = "../../bmc/bmc-mock/persistent-libvirt-boot-order.patch"' \
   "$lab_recipe"
 grep -Fq 'source      = "first-boot.sh"' "$lab_recipe"
@@ -780,7 +778,7 @@ grep -Fq 'PKR_VAR_nico_bmc_arch="$NICO_LOCAL_HOST_ARCH" \' \
   "$example_dir/prepare.sh"
 grep -Fq 'PKR_VAR_nico_control_plane_arch="$NICO_LOCAL_HOST_ARCH" \' \
   "$example_dir/prepare.sh"
-grep -Fq 'default_nico_version=$BMC_MOCK_UPSTREAM_COMMIT' "$example_dir/prepare.sh"
+grep -Fq 'default_nico_version=$NICO_UPSTREAM_COMMIT' "$example_dir/prepare.sh"
 grep -Fq 'library/nico' "$example_dir/prepare.sh"
 grep -Fq '"$VM_BIN" setup' "$example_dir/prepare.sh"
 if grep -Fq 'vm daemon did not become ready after setup' "$example_dir/prepare.sh"; then
