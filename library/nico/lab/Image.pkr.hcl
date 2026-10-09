@@ -446,11 +446,6 @@ build {
   }
 
   provisioner "file" {
-    source      = "../../bmc/bmc-mock/configurable-dpu-firmware.patch"
-    destination = "/tmp/nico-bmc-mock-configurable-dpu-firmware.patch"
-  }
-
-  provisioner "file" {
     source      = "../../bmc/bmc-mock/persistent-libvirt-boot-order.patch"
     destination = "/tmp/nico-bmc-mock-persistent-libvirt-boot-order.patch"
   }

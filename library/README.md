@@ -302,7 +302,7 @@ image or runtime configuration. The layer makes no readiness claim about
 physical BlueField firmware or acceleration.
 
 The BMC layer packages an inert `bmc-mock` service unit, the exact public
-`infra-controller` source pin and readable firmware-configuration patch under
+`infra-controller` source pin and readable VM-adapter patches under
 [`library/bmc/bmc-mock`](bmc/bmc-mock), and the independent Go shim under
 [`library/bmc/shims`](bmc/shims). A derived deployment supplies the OCI image
 reference, hardware profile, machine role, instance index, DPU firmware tuple,

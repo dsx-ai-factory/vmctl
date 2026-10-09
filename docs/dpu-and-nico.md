@@ -30,8 +30,8 @@ this example's accepted boundary.
 
 The lab runs NVIDIA's public `bmc-mock`, ARM64 `forge-scout`,
 `forge-dpu-agent`, and `forge-dhcp-server` components. `bmc-mock` is built from
-one exact public `infra-controller` commit with a readable library-owned patch
-that makes its existing DPU firmware fields configurable. Its QEMU hosts use
+one exact public `infra-controller` commit with library-owned VM-adapter patches.
+Configurable DPU firmware fields are supplied by upstream. Its QEMU hosts use
 an example-owned child of the ordinary Ubuntu library image that configures
 only the fixed admin and private host-link addresses. They do not run a
 synthetic discovery agent or boot NICo's production host Scout artifact. NICo

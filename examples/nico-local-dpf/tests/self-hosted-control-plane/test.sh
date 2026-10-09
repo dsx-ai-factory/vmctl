@@ -100,7 +100,6 @@ test ! -e "$example_dir/dpu/nico-local-dpf-dpu-agent.conf"
 test ! -e "$example_dir/dpu/nico-local-qemu-dpuagent.patch"
 test ! -e "$control_plane/defer-dpf-site-activation.patch"
 
-grep -Fq 'configurable-dpu-firmware.patch' "$lab_dir/provision.sh"
 grep -Fq 'dpu-config-media.patch' "$lab_dir/provision.sh"
 expected_bmc_image=$(
   "$repo_root/library/bmc/bmc-mock/image-reference.sh" \

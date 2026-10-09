@@ -25,14 +25,14 @@ done
   "$NICO_LOCAL_OVS_CNI_ARTIFACTS/cni-image.tar.gz") == "$(<"$NICO_LOCAL_OVS_CNI_ARTIFACTS/cni-image.id")" ]] || {
   echo 'packaged CNI archive identity mismatch' >&2; exit 1;
 }
-source "$repo_root/library/bmc/bmc-mock/source.env"
+source "$repo_root/library/nico/source.env"
 source "$example_dir/host-platform.sh"
 nico_local_select_host_platform
 if [[ ${NICO_LOCAL_PROFILE:-spark} == spark && $NICO_LOCAL_IMAGE_ARCH != arm64 ]]; then
   echo "the Spark profile must be built on a native ARM64 host" >&2
   exit 2
 fi
-default_nico_version=$BMC_MOCK_UPSTREAM_COMMIT
+default_nico_version=$NICO_UPSTREAM_COMMIT
 if [[ "$#" -eq 1 ]]; then
   nico_version=$1
 elif [[ -n ${NICO_VERSION+x} ]]; then
