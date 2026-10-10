@@ -50,6 +50,7 @@ type config struct {
 	libvirtDomain   string
 	libvirtURI      string
 	virshPath       string
+	stateFile       string
 	dpuBMCFirmware  string
 	dpuUEFIFirmware string
 	dpuBSPFirmware  string
@@ -127,6 +128,9 @@ func parseConfig(arguments []string) (config, error) {
 	flags.StringVar(&settings.libvirtDomain, "libvirt-domain", "", "power target")
 	flags.StringVar(&settings.libvirtURI, "libvirt-uri", "", "libvirt-compatible URI")
 	flags.StringVar(&settings.virshPath, "virsh-path", "", "virsh-compatible executable")
+	// This power-only fixture accepts the shared launcher's account storage option.
+	// Account persistence is tested against the real Rust mock.
+	flags.StringVar(&settings.stateFile, "state-file", "", "BMC state storage path")
 	flags.StringVar(&settings.dpuBMCFirmware, "dpu-bmc-firmware", "", "DPU BMC firmware")
 	flags.StringVar(&settings.dpuUEFIFirmware, "dpu-uefi-firmware", "", "DPU UEFI firmware")
 	flags.StringVar(&settings.dpuBSPFirmware, "dpu-bsp-firmware", "", "DPU BSP firmware")

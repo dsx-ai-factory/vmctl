@@ -37,3 +37,9 @@ and their stack resources are removed on success or failure.
 The original image passes initial BGP and traffic checks but loses kernel
 routes when networkd removes FRR's foreign nexthops. This regression exercises
 the virtual underlay; it does not replace tenant VXLAN or full DPF acceptance.
+
+The ToR fixture reserves all 32 DPU-facing ports plus the control-plane port
+(`max_nic_slots: 33`). Two FRR peers exercise the first and last port pairs while the remaining
+ports have no peers. The regression also checks peer removal and return without
+restarting the ToR or its FRR processes. Use the runtime with 33-slot support
+and rebuild the generic ToR parent before the DPF fabric child.

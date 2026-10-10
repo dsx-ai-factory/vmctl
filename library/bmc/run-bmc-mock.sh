@@ -47,7 +47,10 @@ esac
 if ! podman image exists "$BMC_MOCK_IMAGE"; then
   podman pull "$BMC_MOCK_IMAGE"
 fi
+# Account state belongs to this guest, not the disposable container layer.
+install -d -m 0700 /var/lib/vm-bmc-mock
 set -- \
+  --state-file /var/lib/vm-bmc-mock/accounts.json \
   --port "$BMC_PORT" \
   --machine-role "$BMC_MACHINE_ROLE" \
   --state-backend libvirt \
@@ -72,5 +75,6 @@ exec podman run \
   --name vm-bmc-mock \
   --network host \
   --security-opt seccomp=unconfined \
+  --volume /var/lib/vm-bmc-mock:/var/lib/vm-bmc-mock:rw \
   --volume /usr/local/libexec/vm-bmc-virsh:/usr/local/libexec/vm-bmc-virsh:ro \
   "$BMC_MOCK_IMAGE" "$@"

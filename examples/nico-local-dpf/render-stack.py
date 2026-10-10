@@ -30,8 +30,8 @@ def render(count, native_arm=None):
                          if name in (f"{PREFIX}-admin", f"{PREFIX}-oob-underlay", f"{PREFIX}-fabric")}
     tor = stack["vms"][f"{PREFIX}-tor"]
     tor["nics"] = []
-    tor["max_nic_slots"] = max(8, count * 2 + 1)
-    tor.setdefault("env", {})["NICO_LOCAL_HOST_COUNT"] = {"value": str(count)}
+    tor["max_nic_slots"] = 33
+    tor.pop("env", None)
     control = stack["vms"][f"{PREFIX}-nico"]
     control["env"]["NICO_LOCAL_HOST_COUNT"] = {"value": str(count)}
     control["env"]["NICO_LOCAL_HOST_LEASES"]["value"] = ",".join(
@@ -40,8 +40,6 @@ def render(count, native_arm=None):
     stack["devices"] = {}
     for number in range(1, count + 1):
         for suffix in ("", "b"):
-            network = f"{PREFIX}-uplink-{number}{suffix}"
-            stack["networks"][network] = {"mtu": 9216}
             stack["networks"][f"{PREFIX}-boot-isolated-{number}{suffix}"] = {"mtu": 9216}
         stack["networks"][f"{PREFIX}-host-link-{number}"] = {"mtu": 9000}
         stack["devices"][f"mlx5nic-{number}"] = copy.deepcopy(device_template)
@@ -83,7 +81,8 @@ def render(count, native_arm=None):
                 vm["env"]["DPU_FACTORY_MAC"]["value"] = f"02:00:00:{number:02x}:00:02"
             stack["vms"][f"{PREFIX}-{role}-{number}"] = vm
     for suffix, offset in (("", 0), ("b", 16)):
-        for number in range(1, count + 1):
+        for number in range(1, 17):
+            stack["networks"][f"{PREFIX}-uplink-{number}{suffix}"] = {"mtu": 9216}
             tor["nics"].append({"network": f"{PREFIX}-uplink-{number}{suffix}",
                                 "mac": f"52:54:00:30:00:{number + offset:02x}"})
     tor["nics"].append({"network": f"{PREFIX}-fabric",

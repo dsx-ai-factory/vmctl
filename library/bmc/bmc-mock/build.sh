@@ -66,7 +66,6 @@ source_dir=$work_dir/infra-controller-$BMC_MOCK_UPSTREAM_COMMIT
   exit 1
 }
 for patch_file in \
-  configurable-dpu-firmware.patch \
   persistent-libvirt-boot-order.patch \
   once-libvirt-boot-override.patch \
   dpu-config-media.patch \

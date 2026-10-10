@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -106,5 +107,46 @@ func TestReconcilePreservesActiveUploadAndRemovesInterruptedUpload(t *testing.T)
 	}
 	if _, err := store.ResolveVolume(t.Context(), upload.ID); !errors.Is(err, identifier.ErrNotFound) {
 		t.Fatalf("interrupted upload after reconciliation = %v", err)
+	}
+}
+
+type quotaReadTrap struct{ reads int }
+
+func (r *quotaReadTrap) Read([]byte) (int, error) {
+	r.reads++
+	return 0, errors.New("upload body must not be read")
+}
+
+func TestMediaQuotaRejectsBeforeReadingUpload(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	for _, id := range []string{"bmc", "target"} {
+		if err := store.Add(t.Context(), domain.Machine{ID: id, Name: id, State: domain.MachineStopped}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.ConfigurePowerBinding(t.Context(), "bmc", "target", time.Unix(1, 0)); err != nil {
+		t.Fatal(err)
+	}
+	existing := domain.Volume{ID: "existing", Name: "existing", Type: domain.VolumeTypeMedia, SizeBytes: 8 << 30, Phase: domain.VolumeReady, ContentSHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", OwnerBMCMachineID: "bmc", OwnerTargetID: "target", CreatedAt: time.Unix(1, 0)}
+	if err := store.AddVolume(t.Context(), existing); err != nil {
+		t.Fatal(err)
+	}
+	service := NewService(store)
+	service.NewID = func() (string, error) { return "rejected", nil }
+	body := &quotaReadTrap{}
+	_, err := service.Create(t.Context(), domain.PowerBinding{BMCMachineID: "bmc", TargetMachineID: "target"}, 1, existing.ContentSHA256, body)
+	if err == nil || !strings.Contains(err.Error(), "virtual media quota would be exceeded") {
+		t.Fatalf("upload error = %v", err)
+	}
+	if body.reads != 0 {
+		t.Fatalf("read upload body %d times before rejecting quota", body.reads)
+	}
+	if _, err := os.Stat(filepath.Join(store.Dir(), "volumes", "rejected")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("rejected upload created storage: %v", err)
 	}
 }

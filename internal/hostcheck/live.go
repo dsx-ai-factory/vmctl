@@ -50,6 +50,8 @@ var baseRequirements = []Check{
 	{Name: "unshare", Executable: "unshare", Required: true},
 	{Name: "nsenter", Executable: "nsenter", Required: true},
 	{Name: "systemctl", Executable: "systemctl", Required: true},
+	{Name: "systemd-run", Executable: "systemd-run", Required: true},
+	{Name: "passt", Executable: "passt", Required: true},
 	{Name: "wireguard", Executable: "wg", Required: true},
 	{Name: "packer", Executable: "packer", Required: true},
 	// Building native devices from source; published device packages need neither.

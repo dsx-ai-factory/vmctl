@@ -23,11 +23,11 @@ class ControlPlaneUplinkTest(unittest.TestCase):
             {'network': f'nico-local-dpf-uplink-{number}{suffix}',
              'mac': f'52:54:00:30:00:{number + offset:02x}'}
             for suffix, offset in (('', 0), ('b', 16))
-            for number in range(1, count + 1)
+            for number in range(1, 17)
         ]
         self.assertEqual(tor['nics'], expected + [UPLINK])
         self.assertLessEqual(len(tor['nics']), tor.get('max_nic_slots', 8))
-        self.assertLessEqual(tor.get('max_nic_slots', 8), 16)
+        self.assertLessEqual(tor.get('max_nic_slots', 8), 33)
         self.assertIn(UPLINK['network'],
                       [nic['network'] for nic in stack['vms']['nico-local-dpf-nico']['nics']])
 
@@ -39,7 +39,7 @@ class ControlPlaneUplinkTest(unittest.TestCase):
             with self.subTest(count=count):
                 self.check_topology(RENDERER.render(count), count)
 
-    def test_eight_hosts_exceeds_managed_nic_capacity(self):
+    def test_fresh_deployment_inventory_limit_is_independent_of_switch_capacity(self):
         with self.assertRaisesRegex(ValueError, '2 through 7'):
             RENDERER.render(8)
 
@@ -48,7 +48,7 @@ class ControlPlaneUplinkTest(unittest.TestCase):
             root = Path(directory)
             net = root / 'net'
             net.mkdir()
-            for number, suffix, offset in ((1, '', 0), (2, '', 0), (1, 'b', 16), (2, 'b', 16)):
+            for number, suffix, offset in ((n, suffix, offset) for n in range(1, 17) for suffix, offset in (('', 0), ('b', 16))):
                 interface = net / f'dpu{number}{suffix}'
                 interface.mkdir()
                 (interface / 'address').write_text(f'52:54:00:30:00:{number + offset:02x}\n')
@@ -64,13 +64,17 @@ class ControlPlaneUplinkTest(unittest.TestCase):
                 if command == 'nico-local-cluster-nat' and nat_failure:
                     script.write_text('#!/bin/sh\nexit 1\n')
                 script.chmod(0o755)
+            helper = binary / 'vm-tor-configure-port'
+            helper.write_text((EXAMPLE.parents[1] / 'library/network/tor/configure-port.sh').read_text())
+            helper.chmod(0o755)
             boot = root / 'first-boot.sh'
             boot.write_text((EXAMPLE / 'fabric/first-boot.sh').read_text().replace(
-                '/usr/local/libexec/nico-local-cluster-nat', str(binary / 'nico-local-cluster-nat')))
+                '/usr/local/libexec/nico-local-cluster-nat', str(binary / 'nico-local-cluster-nat')).replace(
+                '/usr/local/libexec/vm-tor-configure-port', str(helper)))
             result = subprocess.run(['sh', str(boot)],
                                     env={**os.environ, 'PATH': f'{binary}:{os.environ["PATH"]}',
                                          'NICO_LOCAL_HOST_COUNT': '2', 'TMPDIR': directory,
-                                         'NICO_FABRIC_SYS_CLASS_NET': str(net), 'CALLS': str(log)},
+                                         'VM_TOR_SYS_CLASS_NET': str(net), 'CALLS': str(log)},
                                     text=True, capture_output=True)
             return result, log.read_text() if log.exists() else ''
 
@@ -83,6 +87,8 @@ class ControlPlaneUplinkTest(unittest.TestCase):
                     self.assertIn(f'ip link set dev {name} name cp-uplink\n', calls)
                 self.assertIn('ip link set dev cp-uplink mtu 1500 up\n', calls)
                 self.assertIn('touch /run/nico-fabric-ready\n', calls)
+                self.assertIn('ip link set dev dpu16b mtu 9216 up\n', calls)
+                self.assertIn('awk -v count=16 ', calls)
 
     def test_nat_failure_prevents_readiness_and_frr_restart(self):
         result, calls = self.run_boot('cp-uplink', nat_failure=True)
@@ -93,10 +99,10 @@ class ControlPlaneUplinkTest(unittest.TestCase):
     def test_missing_uplink_is_terminal(self):
         result, calls = self.run_boot(None)
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(result.stderr, 'fabric control-plane uplink is missing\n'
+        self.assertEqual(result.stderr, 'ToR port is missing\n'
+                         '  port: cp-uplink\n'
                          '  expected MAC: 52:54:00:30:00:fe\n'
-                         '  expected network: nico-local-dpf-fabric\n'
-                         '  hint: attach the required control-plane uplink to the ToR\n')
+                         '  hint: attach the configured port to the ToR VM\n')
         self.assertNotIn('touch /run/nico-fabric-ready', calls)
         self.assertIn('rm -f /run/nico-fabric-ready', calls)
 

@@ -547,7 +547,7 @@ func planStackMachineNICs(spec machinespec.ResolvedMachineSpec, machine domain.M
 		}
 		nic.Slot = lowestFreeStackNICSlot(usedSlots, machine.MaxNICSlots)
 		if nic.NativeDevice != "" {
-			for slot := domain.MaximumMaxNICSlots; ; slot++ {
+			for slot := domain.NativeNICSlotStart(machine.MaxNICSlots); ; slot++ {
 				if _, used := usedSlots[slot]; !used {
 					nic.Slot = slot
 					break

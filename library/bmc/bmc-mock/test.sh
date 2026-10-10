@@ -32,7 +32,6 @@ tar -xzf "$archive" -C "$work_dir"
 
 source_dir=$work_dir/infra-controller-$BMC_MOCK_UPSTREAM_COMMIT
 for patch_file in \
-  configurable-dpu-firmware.patch \
   persistent-libvirt-boot-order.patch \
   once-libvirt-boot-override.patch \
   dpu-config-media.patch \
@@ -41,6 +40,11 @@ for patch_file in \
   patch --batch --fuzz=0 --directory "$source_dir" -p1 \
     <"$script_dir/$patch_file"
 done
+# Compile the library-owned behavior regressions inside the upstream crate so
+# they can exercise its private backend without changing production exports.
+cp "$script_dir/tests/contracts.rs" "$source_dir/crates/bmc-mock/src/libvirt/vm_patch_audit.rs"
+printf '\n#[cfg(test)]\nmod vm_patch_audit;\n' >>"$source_dir/crates/bmc-mock/src/libvirt/mod.rs"
+cat "$script_dir/tests/command_line.rs" >>"$source_dir/crates/bmc-mock/src/command_line.rs"
 (
   cd -- "$source_dir"
   if command -v ipmitool >/dev/null 2>&1; then

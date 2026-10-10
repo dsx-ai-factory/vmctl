@@ -11,10 +11,10 @@ set -euo pipefail
 
 example_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(cd -- "$example_dir/../.." && pwd)
-source "$repo_root/library/bmc/bmc-mock/source.env"
+source "$repo_root/library/nico/source.env"
 source "$example_dir/host-platform.sh"
 nico_local_select_host_platform
-default_nico_version=$BMC_MOCK_UPSTREAM_COMMIT
+default_nico_version=$NICO_UPSTREAM_COMMIT
 if [[ "$#" -eq 1 ]]; then
   nico_version=$1
 elif [[ -n ${NICO_VERSION+x} ]]; then

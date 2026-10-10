@@ -12,7 +12,7 @@ packer {
 locals {
   vm_name = "library/tor-arm64"
   vm_from = "library/ubuntu-26.04-arm64:latest"
-  vm_input_paths = ["network/tor/install.sh", "network/tor/frr.conf", "network/tor/forwarding.conf", "network/tor/networkd.conf"]
+  vm_input_paths = ["network/tor/install.sh", "network/tor/frr.conf", "network/tor/forwarding.conf", "network/tor/networkd.conf", "network/tor/configure-port.sh"]
 }
 variable "vm_ssh_authorized_key" {
   type      = string
@@ -80,6 +80,10 @@ build {
   provisioner "file" {
     source      = "../../networkd.conf"
     destination = "/tmp/vm-tor-networkd.conf"
+  }
+  provisioner "file" {
+    source      = "../../configure-port.sh"
+    destination = "/tmp/vm-tor-configure-port"
   }
   provisioner "shell" {
     execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"

@@ -46,7 +46,7 @@ def discover(rib):
             if not isinstance(route, dict) or route.get('routeType') != 5:
                 continue
             for path in paths(route.get('paths', [])):
-                if not path.get('valid') or not re.fullmatch(r'dpu[1-8]b?', path.get('peer', {}).get('interface', '')):
+                if not path.get('valid') or not re.fullmatch(r'dpu(?:[1-9]|1[0-6])b?', path.get('peer', {}).get('interface', '')):
                     continue
                 targets = re.findall(r'\bRT:(\d+:\d+)\b', path.get('extendedCommunity', {}).get('string', ''))
                 roles = [rt for rt in targets if rt.split(':')[1] in ('50400', '50200')]

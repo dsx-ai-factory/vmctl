@@ -202,7 +202,7 @@ func TestResolveValidatesAndOverridesManagedNICCapacity(t *testing.T) {
 		"  machine: node\n" +
 		"  resolved max NIC slots: 1\n" +
 		"  declared managed NICs: 2\n" +
-		"  supported range: 1 through 16, and at least the declared NIC count"
+		"  supported range: 1 through 33, and at least the declared NIC count"
 	if err == nil || err.Error() != want {
 		t.Fatalf("Resolve error = %q, want %q", err, want)
 	}
@@ -308,5 +308,23 @@ func TestResolveHugeTLBBacking(t *testing.T) {
 		if got := MachineDifferences(spec, machine); len(got) == 0 || !reflect.DeepEqual(got, []Field{FieldHugetlbBacked}) {
 			t.Fatalf("differences=%v", got)
 		}
+	}
+}
+
+func TestResolveSwitchPortCapacity(t *testing.T) {
+	nics := make([]domain.MachineNIC, 33)
+	for i := range nics {
+		nics[i].NetworkName = fmt.Sprintf("port-%d", i)
+	}
+	resolved, err := Resolve(Input{ID: "switch", Name: "switch", NICs: nics, Overrides: Overrides{MaxNICSlots: 33}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved.MaxNICSlots != 33 || len(resolved.NICs) != 33 {
+		t.Fatalf("unexpected capacity: %+v", resolved)
+	}
+	_, err = Resolve(Input{ID: "switch", Name: "switch", Overrides: Overrides{MaxNICSlots: 34}})
+	if err == nil {
+		t.Fatal("accepted capacity above 33")
 	}
 }

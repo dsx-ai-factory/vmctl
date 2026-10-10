@@ -22,6 +22,18 @@ owns those choices through normal FRR/network configuration. Root-image
 managed SSH identity installation is inherited unchanged. Readiness means the
 FRR service is running and responds; it does not claim a fabric peer exists.
 
+Derived images can call `vm-tor-configure-port` by its installed path:
+
+```sh
+/usr/local/libexec/vm-tor-configure-port PORT_NAME MAC_ADDRESS MTU
+```
+
+The helper discovers a port by MAC, renames it if needed, and brings it up at
+the supplied MTU. A missing NIC fails configuration; a present NIC without
+carrier is valid. It supplies no names, port count, addresses, BGP policy or
+NAT rules. The derived image owns invocation and FRR configuration validation.
+Switch readiness must not depend on every port having a connected neighbor.
+
 On an ARM64 host with the matching installed `vm` client and cached Ubuntu root:
 
 ```sh
@@ -34,7 +46,7 @@ the parent manually, then its child. Do not change core/builder cache semantics.
 
 The NICo example derives `nico-local-dpf/fabric:latest` from the appropriate
 ToR image and bakes its own BGP configuration and MAC-based uplink setup into
-that child. The generic parent installs the packages; the example does not
+that child. The generic parent installs the packages and reusable port setup; the example does not
 install FRR again. No upstream source is patched.
 
 Each architecture owns a `tests/boots` acceptance case registered in
@@ -47,5 +59,10 @@ The ARM64 parent and the NICo-derived child passed boot and VM stop/start
 checks on Spark on September 9, 2026. On September 20, the ARM64 parent passed
 the networkd routing-state acceptance case, and the child passed the example's
 dual-uplink BGP and traffic regression across networkd reconfiguration and
-restart. The AMD64 recipe and acceptance case are present, but native AMD64 VM
-acceptance has not been run in this work.
+restart. On October 7, the AMD64 parent and 32-port NICo child were built and exercised
+under nested KVM. All 32 DPU-facing ports enumerated; peers on the first and
+last pairs established BGP, and peer removal/return withdrew and restored routes
+without restarting the ToR or FRR. Traffic survived networkd reconfiguration
+and restart, and both peers passed egress NAT checks. The expanded ARM64 PCI
+layout has command-generation coverage; its 32-port guest boot has not yet
+been tested on native ARM64.

@@ -9,6 +9,8 @@ import (
 	gort "runtime"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/clients/passt"
+	"github.com/nvidia-dev/vmctl/internal/egress"
 	runtimeprocess "github.com/nvidia-dev/vmctl/internal/reconcile/process"
 	"github.com/nvidia-dev/vmctl/internal/subprocess"
 )
@@ -51,7 +53,17 @@ type Process interface {
 	Wait(context.Context, string) error
 }
 
+type Egress interface {
+	Start(context.Context, string, []passt.Forward) error
+	Stop(context.Context, string) error
+	Managed(string) (bool, error)
+	Update(context.Context, string, passt.Forward, bool) error
+	Present(context.Context, string, passt.Forward) (bool, error)
+}
+
 type Live struct {
+	VersionOutput      func(context.Context, subprocess.Spec) ([]byte, error)
+	Egress             Egress
 	ObserveBeforeStart func(context.Context, StartRequest, Runtime) error
 	NativeExecutable   func(string) (string, error)
 	RuntimeDir         string
@@ -74,7 +86,7 @@ var _ StartPlanner = (*Live)(nil)
 func NewLive(runtimeDir string) *Live {
 	identityInspector := runtimeprocess.Live()
 	return &Live{
-		RuntimeDir: runtimeDir, HostArchitecture: gort.GOARCH,
+		Egress: egress.New(), RuntimeDir: runtimeDir, HostArchitecture: gort.GOARCH,
 		Runner: execRunner{}, Monitor: newMonitor(), Process: osProcess{}, Now: time.Now,
 		KVMProbe: probeKVM, Warn: warnKVMFallback, InspectProcess: InspectProcess,
 		InspectIdentity: identityInspector.Identity,
