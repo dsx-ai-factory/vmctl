@@ -44,8 +44,10 @@ case ${1:?expected host, dpu, or cleanup} in
         ;;
     cleanup)
         for function in 1 32; do
-            ovs-vsctl --timeout=5 del-port "capacity$function"
-            ip netns delete "capacity-dpu-$function"
+            ovs-vsctl --timeout=5 --if-exists del-port "capacity$function"
+            if [[ -e /run/netns/capacity-dpu-$function ]]; then
+                ip netns delete "capacity-dpu-$function"
+            fi
         done
         [[ ! -e /sys/class/net/mlx5h32 ]]
         ;;

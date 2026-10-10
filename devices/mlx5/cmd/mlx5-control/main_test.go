@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"github.com/nvidia-dev/vmctl/devices/mlx5/control"
 	"testing"
 )
 
@@ -25,5 +26,13 @@ func TestControlArgumentsCannotSelectCallerOrOmitGeneration(t *testing.T) {
 		if output.Len() != 0 {
 			t.Fatalf("invalid request produced result: %s", &output)
 		}
+	}
+}
+
+func TestDeniedModeDiagnostic(t *testing.T) {
+	err := rejectedRequest(control.Response{Status: control.Denied, Snapshot: control.Snapshot{Mode: control.ZeroTrust, Generation: 2}})
+	want := "Device configuration denies this operation\n  mode: zero-trust\n  generation: 2\n  hint: set devices.<name>.parameters.privilege_mode and apply the stack to change privilege mode"
+	if err.Error() != want {
+		t.Fatalf("diagnostic: %s", err)
 	}
 }
