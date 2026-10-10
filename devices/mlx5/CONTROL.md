@@ -28,31 +28,32 @@ authenticated local peer connections. The production entrypoint is
 
 ## State and process lifecycle
 
-The server attachment declares `Setup.UseFilesystem()` and obtains `VMD.FS()`
-in `OnAttach`. Its worker reads and writes `firmware.json` through that capability;
-it never obtains a host path or file descriptor. The framework provides the
-logical device's namespace outside VM disks and immutable packages. Authenticated
-membership gives the logical device one server port, which owns all writes.
-New devices initialize once in zero-trust mode. Missing previously initialized
-or corrupt state fails closed. Metadata generation never starts the worker.
+Every attachment declares `Setup.UseFilesystem()` and obtains `VMD.FS()`
+in `OnAttach`. A worker resolves shared boot parameters and identity locally
+under an advisory filesystem lock. Host enumeration never waits for a firmware
+socket. The server worker owns later management writes to `firmware.json`.
+Storage remains outside VM disks and immutable packages. Missing previously
+initialized or corrupt state fails closed. Metadata generation performs no I/O.
 
-`trusted-host` allows both client roles to change mode. In `zero-trust`, only
-the DPU client may change it. Both clients may query. Accepted mode changes
-increment generation immediately. Saved NVConfig updates and effective PCI
-activation also advance generation. Permission checks, writes and generation
-updates are serialized in the server. Each accepted change writes a complete
-snapshot, syncs it, atomically renames it, and syncs the containing directory
-before replying. Any persistence failure stops the authority; it cannot become
-an ACK. Storage IO runs outside frontend callbacks. Snapshots are limited to
-1 MiB, including durable reset tokens; reaching that bound is a terminal error.
+The shared `privilege_mode`, `num_vfs`, and `sriov_enabled` parameters own these
+settings for every attachment. Both clients may query them; contradictory guest
+writes are denied, including DPU writes. An authorized write of the already
+configured value is idempotent. Parameter changes use `vm stack up`, which stops
+all attachments before applying the new values and restarting them. See
+[defaults and legacy migration](README.md#device-boot-parameters).
 
-`NUM_OF_VFS` and `SRIOV_EN` are saved immediately, then activated at host function
-reset during VM restart. The authenticated host model supplies a durable reset
-token; retrying that token cannot activate a later write. PCI enumeration waits
-for the effective configuration, then exposes zero through 32 VFs of capacity.
-The factory configuration enables SR-IOV with capacity for two VFs.
-The DPU agent observes generation and recreates only the effective TAPs. Internal
-CPU mode is stored but does not change CPU topology.
+Each accepted persistent change writes a complete snapshot, syncs it, atomically
+renames it, and syncs its directory before replying. A persistence failure is
+terminal and cannot become an ACK. Storage I/O runs outside frontend callbacks.
+Snapshots are limited to 1 MiB. Version 4 records parameter ownership; older
+version 3 snapshots migrate after checking any omitted non-default settings.
+
+PCI capacity is resolved from parameters before enumeration, including deliberate
+zero or disabled configurations. Firmware current, next-boot, and factory queries
+report the same configured values. Reset does not depend on the firmware server
+and does not change parameter-owned settings. The DPU agent observes generation
+and reconciles effective TAPs. Internal CPU mode remains stored but does not
+change CPU topology.
 
 The DPU systemd service owns no firmware database. Its absence stops packet
 processing, while firmware commands continue through the running server model.
@@ -98,18 +99,17 @@ and after reading to reject a mixed snapshot. Missing firmware is retried;
 invalid configuration or a failed authority is terminal. The agent does not
 forward from guessed or stale defaults while configuration is unavailable.
 
-On an enabled client function, query before changing configuration:
+On an enabled client function, query the configured privilege mode:
 
 ```sh
 mlx5-control query --bar /sys/bus/pci/devices/0000:01:00.0/resource1
-mlx5-control set-mode --bar /sys/bus/pci/devices/0000:01:00.0/resource1 \
-  --mode trusted-host --generation 1
 ```
 
-The latter succeeds from the DPU client, or from a host already in trusted-host
-mode, when generation 1 is current. The role comes from the attachment and
-cannot be selected with a CLI option. BAR access holds an advisory exclusive
-lock to serialize cooperating guest control processes.
+Change privilege mode with the device's `privilege_mode` parameter. The existing
+`set-mode` wire operation remains available for compatibility, but contradictory
+requests are denied. The role comes from the attachment and cannot be selected
+with a CLI option. BAR access holds an advisory exclusive lock to serialize
+cooperating guest control processes.
 
 A timed-out request may have been committed. The client abandons its local
 mailbox state, and later responses cannot complete another request because
@@ -150,10 +150,10 @@ identity are carried by the framework, outside guest messages.
 Stock-driver initialization, MSI-X, SR-IOV, and PF/VF packet forwarding are
 implemented and tested by the [standalone workflow](standalone/README.md).
 Official MFT tools use a separate PCI VSC/ICMD interface that reaches the same
-device worker through authenticated peers. Their privilege TLV reads and writes
-the existing mode row, so both interfaces observe one mode and generation.
+device worker through authenticated peers. Their privilege TLV reports the configured mode, and conflicting writes are
+denied, so both interfaces observe one mode and generation.
 The [MFT workflow](standalone/MFT.md) documents the implemented register subset,
-permissions, persistence checks, and supported host-restart activation and remaining limitations.
+permissions, persistence checks, and parameter updates and remaining limitations.
 
 ## Server snapshot BAR revision 3
 

@@ -86,16 +86,7 @@ func run(ctx context.Context, args []string, output io.Writer) (returnErr error)
 		return err
 	}
 	if response.Status != control.OK {
-		code, summary := diagnostic.CodeUnavailable, "Device rejected the control request"
-		if response.Status == control.Denied {
-			code, summary = diagnostic.CodePermission, "Device mode denies this host operation"
-		}
-		if response.Status == control.Conflict {
-			code, summary = diagnostic.CodeConflict, "Device configuration changed before this request"
-		}
-		return &diagnostic.Error{Code: code, Summary: summary, Fields: []diagnostic.Field{
-			{Label: "mode", Value: response.Mode.String()}, {Label: "generation", Value: fmt.Sprint(response.Generation)},
-		}, Hint: "query the current state and use an authorized client with its current generation"}
+		return rejectedRequest(response)
 	}
 	if err := json.NewEncoder(output).Encode(struct {
 		Mode       string `json:"mode"`
@@ -104,4 +95,19 @@ func run(ctx context.Context, args []string, output io.Writer) (returnErr error)
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "Cannot write device control result", Cause: err}
 	}
 	return nil
+}
+
+func rejectedRequest(response control.Response) error {
+	code, summary := diagnostic.CodeUnavailable, "Device rejected the control request"
+	hint := "query the current state and use an authorized client with its current generation"
+	if response.Status == control.Denied {
+		hint = "set devices.<name>.parameters.privilege_mode and apply the stack to change privilege mode"
+		code, summary = diagnostic.CodePermission, "Device configuration denies this operation"
+	}
+	if response.Status == control.Conflict {
+		code, summary = diagnostic.CodeConflict, "Device configuration changed before this request"
+	}
+	return &diagnostic.Error{Code: code, Summary: summary, Fields: []diagnostic.Field{
+		{Label: "mode", Value: response.Mode.String()}, {Label: "generation", Value: fmt.Sprint(response.Generation)},
+	}, Hint: hint}
 }

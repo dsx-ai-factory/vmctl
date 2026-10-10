@@ -410,6 +410,14 @@ sampled at that point, clamped to the reservation, and can be zero. Neither can
 change an enumerated device until reset. Reset handlers must clear readiness
 before starting another asynchronous initialization, if needed.
 
+If VF capacity comes from an asynchronous firmware query, keep `OnReady` false
+until the query succeeds and retain that configuration for `VFCapacity`. An
+unavailable query must not be reported as a successful zero-VF configuration,
+because that count remains latched until reset. When configuration is supplied
+by shared device parameters, resolve those parameters and any persisted identity
+locally instead. The mlx5 device uses this model so its PCI readiness does not
+depend on firmware-server availability.
+
 Generated port metadata carries `deferred_ready` and an `sriov` object with
 `total_vfs`, `device_id`, and optional `dynamic`. Setup binds each declaration
 to its callback and validates the resulting interface before runtime work starts.

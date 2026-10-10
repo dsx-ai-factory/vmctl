@@ -69,6 +69,9 @@ func (s *Store) NVConfig(ctx context.Context, role Role, kind uint32, write, fac
 			if value&hostPrivilegeLimited != 0 {
 				mode = ZeroTrust
 			}
+			if s.state.ParameterControlled && mode != state.Mode {
+				return nil, NVWriteDenied, nil
+			}
 			response, err := s.handle(role, Request{Operation: SetMode, ID: 1, Generation: state.Generation, Mode: mode})
 			if err != nil {
 				return nil, 0, err
@@ -79,7 +82,7 @@ func (s *Store) NVConfig(ctx context.Context, role Role, kind uint32, write, fac
 			state = response.Snapshot
 		}
 		out := make([]byte, 4)
-		if !factory && state.Mode == ZeroTrust {
+		if (!factory || s.state.ParameterControlled) && state.Mode == ZeroTrust {
 			binary.BigEndian.PutUint32(out, 0x10000000)
 		}
 		return out, 0, nil
@@ -132,6 +135,21 @@ func (s *Store) NVConfig(ctx context.Context, role Role, kind uint32, write, fac
 	if len(data) < len(defaults) || write && len(data) != len(defaults) {
 		return nil, 7, nil
 	}
+	if kind == NVGlobalPCI && s.state.ParameterControlled {
+		configured := s.configuration().Effective
+		if write {
+			if !validNVData(kind, data) {
+				return nil, 7, nil
+			}
+			word := binary.BigEndian.Uint32(data[4:])
+			requested := PCISettings{SRIOV: word>>31 != 0, VFs: uint16(word & 0xffff)}
+			if requested != configured || role == Host && state.Mode == ZeroTrust {
+				return nil, NVWriteDenied, nil
+			}
+		}
+		// Current, next-boot and factory queries share the configured value.
+		return bytes.Clone(s.state.NV[NVGlobalPCI]), 0, nil
+	}
 	if write {
 		if role == Host && state.Mode == ZeroTrust {
 			return nil, NVWriteDenied, nil
@@ -176,6 +194,9 @@ func (s *Store) ResetNVConfig(ctx context.Context, role Role) (byte, error) {
 	}
 	next := s.copyState()
 	clear(next.NV)
+	if s.state.ParameterControlled {
+		next.NV[NVGlobalPCI] = bytes.Clone(s.state.NV[NVGlobalPCI])
+	}
 	next.Generation++
 	if err := s.commit(next); err != nil {
 		return 0, err

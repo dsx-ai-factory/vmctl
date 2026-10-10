@@ -56,6 +56,14 @@ writable operations are:
 | `Remove(name)` | Removes one file or empty directory. |
 | `Sync(name)` | Synchronizes a file or directory, including the root `.`. |
 
+The local provider also implements `device.LockedFileSystem`. Its
+`WithLock(ctx, name, action)` serializes a worker callback against other
+attachments using the same lock filename. Waiting honors cancellation, and
+closing the descriptor or exiting the process releases the advisory lock.
+Never remove or replace a lock file. The callback may use ordinary filesystem
+operations; locking and its callback must run outside frontend callbacks.
+Devices requiring this optional capability must report its absence as an error.
+
 File handles implement read, write, positional read/write, seek, truncate, stat,
 sync, and close. Directory handles also support `fs.ReadDirFile`. Neither the
 filesystem nor its handles expose host paths, raw descriptors, or `*os.File`.

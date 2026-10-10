@@ -5,7 +5,7 @@
 set -euo pipefail
 fixture=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 readonly fixture
-readonly stack=${MLX5_STACK:-"$fixture/vm.yaml"}
+readonly source_stack=${MLX5_STACK:-"$fixture/vm.yaml"}
 readonly control=${1:?usage: mft-test.sh /path/to/mlx5-control /path/to/mlx5-backend /path/to/mft.deb}
 readonly backend=${2:?expected mlx5-backend}
 readonly package=${3:?expected official MFT 4.34.1-25 package}
@@ -21,6 +21,9 @@ printf '%s  %s\n' "$checksum" "$package" | sha256sum -c -
 mkdir -p "$evidence"
 results=$(mktemp -d "$evidence/run.XXXXXX")
 readonly results
+# Keep relative build/image paths anchored to the original stack directory.
+stack=$(mktemp "$(dirname "$source_stack")/.mlx5-parameters.XXXXXX.yaml")
+readonly stack
 cleanup() {
     local result=$?
     trap - EXIT
@@ -41,9 +44,11 @@ cleanup() {
         echo 'MFT stack cleanup failed.' >&2
         result=1
     fi
+    rm -f -- "$stack"
     exit "$result"
 }
 trap cleanup EXIT
+python3 "$fixture/parameter-stack.py" "$source_stack" "$stack" 2 true zero-trust
 vm stack up -f "$stack"
 for machine in mlx5-host mlx5-dpu; do
     vm cp "$control" "$machine:/tmp/mlx5-control"
@@ -149,6 +154,18 @@ flint_identity() {
         vm shell "$machine" -- sudo python3 /var/tmp/flint-guest.py "$expected" "${1:-query}"
     done
 }
+configure_parameters() {
+    # Forced restarts must not discard newly copied guest acceptance payloads.
+    for machine in mlx5-host mlx5-dpu; do
+        vm shell "$machine" -- sudo sync
+    done
+    python3 "$fixture/parameter-stack.py" "$source_stack" "$stack" "$1" "$2" "$3"
+    vm stack up --force -f "$stack"
+    local expected=RESTRICTED
+    [[ $3 != trusted-host ]] || expected=PRIVILEGED
+    wait_mode mlx5-host "$expected"
+    wait_mode mlx5-dpu "$expected"
+}
 acceptance() {
     local factory_mac
     factory_mac=$(firmware mlx5-dpu snapshot | python3 -c 'import json,sys; print("02%08x00" % json.load(sys.stdin)["device_id"])')
@@ -158,49 +175,21 @@ acceptance() {
     done
     action mlx5-host deny-privilege
     action mlx5-host deny-nv
-    action mlx5-dpu privilege
-    action mlx5-host mode PRIVILEGED
-    action mlx5-dpu mode PRIVILEGED
-    action mlx5-host set-nv 1
-    assert_configuration 1 2 1 1
-    firmware mlx5-host capacity 2
-    vm shell mlx5-dpu -- sudo systemctl stop mlx5-backend@nic.service
-    action mlx5-host mode PRIVILEGED
-    action mlx5-host nv 1
-    vm shell mlx5-dpu -- sudo systemctl start mlx5-backend@nic.service
-    for machine in mlx5-host mlx5-dpu; do
-        wait_mode "$machine" PRIVILEGED
-        action "$machine" nv 1
-    done
-    action mlx5-dpu restrict
-    action mlx5-host deny-nv
-    action mlx5-host deny-privilege
-    # Retain the VM disks while recreating both QEMU processes.
-    vm stop mlx5-host
-    vm start mlx5-host
-    wait_mode mlx5-host RESTRICTED
-    firmware mlx5-host capacity 1
+    action mlx5-dpu deny-privilege
+    action mlx5-dpu deny-nv 3
+    configure_parameters 1 true trusted-host
     assert_configuration 1 1 1 1
-    vm stop mlx5-dpu
-    vm start mlx5-dpu
-    for machine in mlx5-host mlx5-dpu; do
-        wait_mode "$machine" RESTRICTED
-        action "$machine" nv 1
-    done
-    action mlx5-dpu set-sriov 0 1
-    assert_configuration 1 1 0 1
-    vm stop mlx5-host
-    vm start mlx5-host
-    wait_mode mlx5-host RESTRICTED
+    firmware mlx5-host capacity 1
+    action mlx5-host nv 1
+    action mlx5-dpu nv 1
+    action mlx5-dpu deny-nv 2
+    configure_parameters 1 false zero-trust
     firmware mlx5-host capacity 0
     assert_configuration 1 1 0 0
-    action mlx5-dpu set-sriov 1 2
-    vm stop mlx5-host
-    vm start mlx5-host
-    wait_mode mlx5-host RESTRICTED
+    configure_parameters 2 true zero-trust
     firmware mlx5-host capacity 2
     assert_configuration 2 2 1 1
-    printf 'MLX5_RESET_CONFIGURATION_PASSED\n'
+    printf 'MLX5_PARAMETER_CONFIGURATION_PASSED\n'
     flint_identity
     action mlx5-dpu reset-nv
     flint_identity
@@ -224,8 +213,8 @@ acceptance() {
 if [[ $failure == 0 ]]; then
     # Run in a separate strict shell: testing a shell function with `if !`
     # would disable errexit inside its body and hide failed assertions.
-    export -f action wait_mode firmware assert_configuration replace_dpu flint_identity acceptance
-    export fixture stack control backend package results serial
+    export -f action wait_mode firmware assert_configuration replace_dpu flint_identity configure_parameters acceptance
+    export fixture stack source_stack control backend package results serial
     if ! bash -euo pipefail -c acceptance; then
         failure=1
     fi

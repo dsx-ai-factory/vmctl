@@ -43,7 +43,7 @@ variable "nico_repository" {
 
 variable "nico_version" {
   type    = string
-  default = "cefabca687c50384d52161eea744349b947fb7ba"
+  default = "5bd234db9575ebb88bcc0b12a37c1c7c1e072575"
   validation {
     condition = (
       length(var.nico_version) <= 128 &&
