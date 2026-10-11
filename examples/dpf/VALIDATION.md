@@ -14,7 +14,7 @@ DPF `v26.4.0`, and Kubernetes `v1.34.12`.
 
 | Check | Result |
 |---|---|
-| Complete image/device build | Five role images, shared BMC and DPU recipes, Scout, ARM firmware, mlx5 and board-power packages built successfully |
+| Complete image/device build | Five role images, BMC and DPU recipes, Scout, ARM firmware, mlx5 and board-power packages built successfully |
 | Role image smoke tests | Infrastructure, management, control-plane, host, and probe passed in separate native-KVM VMs |
 | Provisioning artifacts | Repository OS BFB, installer virtual media, and BMC proxy built and checksummed |
 | Topology | Twelve VMs created from built images; no running VM was captured as an image |
@@ -40,8 +40,8 @@ The [configuration guide](test-configs/README.md) describes the profiles needed
 for service chains, VPC, logging, and multi-cluster tests. RDMA, hardware
 throughput, and RShim/HostAgent limitations are listed in the coverage report.
 
-The shared DPU image includes NICo Scout discovery; the standalone topology
+The DPU image includes NICo Scout discovery; the standalone topology
 does not deploy the NICo API and does not validate Scout discovery. The DPU OS
 and device implementation were not modified for this validation. DPF's
 provisioning, node readiness, and operational health checks passed with those
-shared implementations.
+implementations.

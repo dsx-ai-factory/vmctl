@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# Transparent host wire: the tenant and native HBN/DHCP/FMDS pods own L3.
+# Match before the base image's wildcard DHCP configuration.
+[Match]
+Name=host0
+
+[Network]
+DHCP=no
+LinkLocalAddressing=no
+IPv6AcceptRA=no
+
+[Link]
+# Capacity of the modeled host wire, not a tenant DHCP/OS MTU override.
+MTUBytes=9000
+RequiredForOnline=no

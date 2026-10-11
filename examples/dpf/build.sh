@@ -19,16 +19,16 @@ for role in infrastructure management control-plane host probe; do
 done
 library/bmc/build-inputs.sh arm64
 vm build -t library/bmc-arm64:latest "$repo/library/bmc/arm64/build"
-vm build -t dpf/bmc:latest "$repo/examples/nico-local/bmc"
+vm build -t dpf/bmc:latest "$example/images/bmc"
 library/nico/build-scout.sh "$NICO_UPSTREAM_COMMIT" "$inputs/forge-scout" "$inputs/nico-revision"
 export PKR_VAR_nico_scout_binary="$inputs/forge-scout"
 for name in firmware-media firmware-installer hardware-init; do
-  GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o "$inputs/$name" "./examples/nico-local/src/$name"
+  GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o "$inputs/$name" "./examples/dpf/src/$name"
   export "PKR_VAR_nico_local_${name//-/_}_binary=$inputs/$name"
 done
 library/dpu/build-inputs.sh
 vm build --no-cache -t library/dpu:latest "$repo/library/dpu/build"
-vm build --no-cache -t dpf/dpu-os:latest "$repo/examples/nico-local/dpu"
+vm build --no-cache -t dpf/dpu-os:latest "$example/images/dpu"
 bash devices/mlx5/cmd/mlx5-device-uefi/build-rom.sh
 vm devices build "$repo/devices/mlx5/cmd/mlx5-direct"
 vm devices build "$repo/devices/power_reset_controller"

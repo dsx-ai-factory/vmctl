@@ -74,13 +74,15 @@ services use `10.97.0.0/16`; DPU pods use `10.244.0.0/16` and services use
 | dpf/control-plane | images/node/Image.pkr.hcl | dpf_role=control-plane |
 | dpf/host | images/node/Image.pkr.hcl | dpf_role=host |
 | dpf/probe | images/node/Image.pkr.hcl | dpf_role=probe |
-| dpf/bmc | ../nico-local/bmc/Image.pkr.hcl | native library/bmc-arm64 parent |
-| dpf/dpu-os | ../nico-local/dpu/Image.pkr.hcl | library/dpu, Scout, repository firmware helpers |
+| dpf/bmc | images/bmc/Image.pkr.hcl | native library/bmc-arm64 parent |
+| dpf/dpu-os | images/dpu/Image.pkr.hcl | library/dpu, Scout, repository firmware helpers |
 
 `build.sh` builds both Ubuntu parents, all five role images, the BMC parent
 and child, the DPU parent and child, the ARM UEFI ROM, and both native device
-packages. Shared DPU/BMC recipes stay in their owning directories rather than
-being copied into a second OS implementation. Kubernetes and Helm are installed
+packages. The example owns its BMC/DPU child recipes, provisioning helpers
+in `src/`, and DPU flavor in `config/doca-on-v1.yaml`. Parent images and
+shared packaging utilities come from `library/`; no other example is required.
+Kubernetes and Helm are installed
 in image recipes; cluster membership and certificates are generated after boot.
 Helm runs inside the management VM, not on the development host.
 
@@ -162,13 +164,13 @@ uses ports 18443/18444, with installer media on 18543/18544. DPF-generated
 installation configuration is served through the infrastructure endpoint on
 30085, forwarded to its management-cluster NodePort.
 
-`provision-dpus.sh` applies the existing repository DOCA flavor and the
+`provision-dpus.sh` applies the example’s DOCA flavor and the
 [DPUSet](config/dpuset.yaml). Its external reboot handler waits for each DPU
 to power off, selects disk boot on the paired host BMC, submits a Redfish
 reset, and verifies a changed host boot ID before acknowledging the DPF
 request. Readiness comes from DPF's DPU conditions.
 
-The shared image also includes NICo Scout discovery. The standalone topology
+The DPU image also includes NICo Scout discovery. The standalone topology
 has no NICo API service; Scout discovery is not covered by this example.
 
 Node-problem-detector supplies the DPU Operational health conditions. It is

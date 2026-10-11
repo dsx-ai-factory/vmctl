@@ -14,7 +14,7 @@ trap 'rm -rf -- "$inputs"' EXIT
 source "$repo/library/nico/source.env"
 cd "$repo"
 for name in installer-media firmware-installer bmc-proxy; do
-  GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o "$inputs/$name" "./examples/nico-local/src/$name"
+  GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o "$inputs/$name" "./examples/dpf/src/$name"
 done
 install -m 0755 "$inputs/bmc-proxy" "$output/bmc-proxy"
 vm image export --flatten dpf/dpu-os:latest --output "$inputs/dpu.vmi"
