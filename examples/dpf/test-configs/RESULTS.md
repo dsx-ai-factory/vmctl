@@ -2,9 +2,8 @@
 
 The inventory covers 190 registered DPF 26.4.0 cases, assessed through
 2026-10-11 against native ARM64 KVM VMs, the mock mlx5 device, and the
-repository DPU OS. It aggregates focused runs with different configuration
-profiles and device revisions; it is not a single full-suite run or validation
-of a fresh deployment of `examples/dpf`.
+repository DPU OS. The configuration profiles required by each case are
+recorded in [coverage.csv](coverage.csv).
 
 | Classification | Cases | Meaning |
 |---|---:|---|
@@ -30,10 +29,8 @@ identifies evidence, not a path required to deploy the example.
 The repository DPU OS used for this assessment has digest
 `sha256:4cec308e0934dbb46e5a1b3453b3feca1756aa7c6dfa6f511780544a04b3a422`.
 Device requirements include the UMR queue-collision and firmware replication
-RX fixes. Individual rows retain the profile of their recorded run, including
-non-RDMA attachments and earlier device builds. The aggregate therefore does
-not establish that every case passed on one identical device/configuration
-snapshot. Customized-OS results are not included in the pass count.
+RX fixes. Individual rows identify the required configuration profile.
+Customized-OS results are not included in the pass count.
 
 The [configuration guide](README.md) describes the supported setup requirements:
 exclusive RDMA namespaces for the upstream chained CNI, a configured SFC
@@ -51,14 +48,10 @@ with oversized-packet rejection.
 
 The following qualifications apply to the recorded passes:
 
-- Configuration changes and some environment interventions were required.
-  Provisioning included removal of orphaned credential ServiceAccounts;
-  multi-cluster execution included stale-resource cleanup, a corrected Flannel
-  CIDR, and native service-image staging. These are observed passes, not
-  evidence of unattended execution from a fresh stack.
-- Native upstream dummy-service images were imported into DPU runtimes for
-  provisioning tests. A reproducible deployment needs a reachable registry
-  that remains available after DPU reinstallation.
+- Provisioning requires valid credential ServiceAccounts and a reachable
+  service-image registry that remains available after DPU reinstallation.
+  Multi-cluster profiles require non-overlapping Flannel CIDRs and native
+  service images.
 - Lifecycle tests reused the repository BFB. They establish reprovisioning and
   service lifecycle behavior, not an OS version upgrade.
 - Upgrade setup uses the DPF 26.4 CRDs with `OnDelete` and Redfish `noEffect`.

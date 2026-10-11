@@ -14,8 +14,8 @@ an operator's home directory, or a development-host registry route.
 
 The workflow builds role images, packages the repository OS for Redfish
 installation, configures management services, and provisions two DPUs through
-DPF. The [validation report](VALIDATION.md) identifies the checks exercised on
-a fresh deployment. [Upstream coverage](test-configs/RESULTS.md) describes the
+DPF. The [validation report](VALIDATION.md) describes the build, provisioning,
+and health checks. [Upstream coverage](test-configs/RESULTS.md) describes the
 broader test matrix and its required profiles.
 
 ## Topology

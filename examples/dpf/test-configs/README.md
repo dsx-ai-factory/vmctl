@@ -4,7 +4,7 @@ These profiles document the configuration required to exercise DPF 26.4 against
 native ARM64 KVM VMs, the mock mlx5 device, and the repository DPU OS. They
 supplement the base topology and its provisioning workflow. See
 [results](RESULTS.md) for coverage and [validation](../VALIDATION.md) for the
-fresh-deployment checks.
+build and provisioning checks.
 
 ## Baseline and inputs
 
