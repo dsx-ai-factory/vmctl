@@ -1,0 +1,10 @@
+# Add this entry to spec.configFiles in a new test DPUFlavor.
+# Preserve the current flavor's other fields and configFiles entries.
+spec:
+  configFiles:
+    - path: /etc/systemd/system/kubelet.service.d/20-rdma-netns.conf
+      operation: override
+      permissions: "0644"
+      raw: |
+        [Service]
+        ExecStartPre=/usr/bin/rdma system set netns exclusive
