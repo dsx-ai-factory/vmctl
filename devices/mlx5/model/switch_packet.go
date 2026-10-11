@@ -432,6 +432,9 @@ func (m *Model) forwardReplicas(source switchPacket, hit *flowEntry, match [512]
 				continue
 			}
 			p := *evaluation.packet
+			// A firmware FDB destination-list branch enters the receive
+			// steering pipeline. Do not reuse the ingress SF TX direction.
+			p.fdbRX = true
 			p.frame = bytes.Clone(p.frame)
 			p.owned = true
 			p.budget = &budget
