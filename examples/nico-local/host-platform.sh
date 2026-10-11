@@ -16,7 +16,7 @@ nico_local_select_host_platform() {
       NICO_LOCAL_HOST_FIRMWARE=/usr/share/qemu-efi-aarch64/QEMU_EFI.fd
       ;;
     *)
-      echo "NICo-local does not support host architecture $host_architecture" >&2
+      echo "NICo-local DPF does not support host architecture $host_architecture" >&2
       return 1
       ;;
   esac

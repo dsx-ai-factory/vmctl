@@ -35,6 +35,9 @@ nico-api:
       ranges = []
       [fnn.admin_vpc]
       enabled = true
+      #dpf# [dpf]
+      #dpf# enabled = true
+      #dpf# docker_image_pull_secret = "nico-pull-secret"
       # -----------------------------------------------------------------------
       # InfiniBand (disabled unless your site has an IB fabric)
 
