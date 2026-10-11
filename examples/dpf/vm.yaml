@@ -201,6 +201,10 @@ vms:
     wait_ready: false
     ready_timeout: 10m
     power_target: dpf-dpu-1
+    smbios:
+      manufacturer: NVIDIA
+      product: DPU BMC
+      serial: '1'
     env:
       BMC_MOCK_IMAGE:
         valueFrom:
@@ -225,6 +229,10 @@ vms:
     wait_ready: false
     ready_timeout: 10m
     power_target: dpf-host-1
+    smbios:
+      manufacturer: NVIDIA
+      product: Host BMC
+      serial: '1'
     env:
       BMC_MOCK_IMAGE:
         valueFrom:
@@ -332,6 +340,10 @@ vms:
     wait_ready: false
     ready_timeout: 10m
     power_target: dpf-dpu-2
+    smbios:
+      manufacturer: NVIDIA
+      product: DPU BMC
+      serial: '2'
     env:
       BMC_MOCK_IMAGE:
         valueFrom:
@@ -356,6 +368,10 @@ vms:
     wait_ready: false
     ready_timeout: 10m
     power_target: dpf-host-2
+    smbios:
+      manufacturer: NVIDIA
+      product: Host BMC
+      serial: '2'
     env:
       BMC_MOCK_IMAGE:
         valueFrom:

@@ -1,0 +1,111 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: dpf-bfb
+spec:
+  capacity:
+    storage: 20Gi
+  volumeMode: Filesystem
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  hostPath:
+    path: /var/lib/dpf/bfb
+    type: DirectoryOrCreate
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+      - matchExpressions:
+        - key: kubernetes.io/hostname
+          operator: In
+          values: [management]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: bfb-pvc
+  namespace: dpf-operator-system
+spec:
+  volumeName: dpf-bfb
+  storageClassName: ""
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 20Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dpf-bfb-endpoint
+  namespace: dpf-operator-system
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/part-of: bfb-registry
+    dpu.nvidia.com/component: bfb-registry
+  ports:
+  - name: http
+    port: 8082
+    targetPort: 8082
+    nodePort: 30085
+    protocol: TCP
+---
+apiVersion: operator.dpu.nvidia.com/v1alpha1
+kind: DPFOperatorConfig
+metadata:
+  name: dpfoperatorconfig
+  namespace: dpf-operator-system
+spec:
+  overrides:
+    kubernetesAPIServerVIP: 192.168.50.10
+    kubernetesAPIServerPort: 6443
+    flannelSkipCNIConfigInstallation: false
+  networking:
+    controlPlaneMTU: 1500
+    highSpeedMTU: 9000
+  monitoring:
+    disable: false
+    kubeStateMetrics:
+      disable: true
+    openTelemetryCollector:
+      disable: true
+  dpuDetector:
+    disable: true
+  nodeSRIOVDevicePluginController:
+    disable: false
+  kamajiClusterManager:
+    disable: true
+  staticClusterManager:
+    disable: false
+  flannel:
+    podCIDR: 10.244.0.0/16
+  provisioningController:
+    bfbPVCName: bfb-pvc
+    installInterface:
+      installViaRedfish:
+        bfbRegistryAddress: 192.168.50.250:30085
+        skipDPUNodeDiscovery: true
+    registry:
+      loadBalancerAddress: http://192.168.50.250:30085
+---
+apiVersion: provisioning.dpu.nvidia.com/v1alpha1
+kind: DPUCluster
+metadata:
+  name: dpu-cluster-1
+  namespace: dpf-operator-system
+  labels:
+    dpf.vmctl.io/pool: default
+spec:
+  type: static
+  maxNodes: 2
+  kubeconfig: dpu-cluster-1-admin-kubeconfig
+---
+apiVersion: provisioning.dpu.nvidia.com/v1alpha1
+kind: BFB
+metadata:
+  name: repository-os
+  namespace: dpf-operator-system
+spec:
+  url: http://192.168.50.250:8080/dpu.bfb

@@ -2,8 +2,9 @@
 
 These profiles document the configuration required to exercise DPF 26.4 against
 native ARM64 KVM VMs, the mock mlx5 device, and the repository DPU OS. They
-supplement the base topology; bootstrap does not install the complete test
-harness or provisioning services. See [results](RESULTS.md) for coverage.
+supplement the base topology and its provisioning workflow. See
+[results](RESULTS.md) for coverage and [validation](../VALIDATION.md) for the
+fresh-deployment checks.
 
 ## Baseline and inputs
 
@@ -33,6 +34,51 @@ Multi-cluster tests require a second control plane. Configure management with
 Run groups sequentially because upstream cleanup labels overlap. Use normal
 controller cleanup between profiles and retain per-run reports outside the
 source tree. A profile requirement is not evidence of a passing test.
+
+## Build the upstream runner
+
+On the ARM64 host, with Go in `PATH`, provide a new output directory:
+
+```sh
+examples/dpf/test-configs/build-runner.sh /var/tmp/dpf-e2e
+```
+
+The directory contains the unmodified pinned DPF source, a static ARM64
+`e2e.test` binary, version information, and checksums. Copy it to the management
+VM for execution. Configuration files, cluster credentials, and reports belong
+in deployment-owned directories outside the source tree. Select the fixtures
+and prerequisite services described by each profile before running its tests.
+
+Build the dummy-service and network-test images from the same source:
+
+```sh
+examples/dpf/test-configs/build-images.sh /var/tmp/dpf-e2e /var/tmp/dpf-test-images
+```
+
+This requires Docker on the ARM64 build host. The output contains a container
+image archive, image references, and checksums; the script does not publish
+images. The default namespace is `nvcr.io/0494871591892252/devtech-core`.
+Make these images available in the deployment's registry and configure the
+test fixtures to use those reachable references before provisioning DPUs.
+
+## Admission smoke tests
+
+After base provisioning completes, run:
+
+```sh
+examples/dpf/test-configs/run-core-smoke.sh /var/tmp/dpf-e2e
+```
+
+This selects the upstream invalid-IPAM admission test and the two NodeSRIOV
+configuration admission tests. The optional NodeSRIOV controller is enabled
+by the base operator configuration. The runner preserves suite-owned
+infrastructure and writes `/var/lib/dpf/reports/core-smoke.json` in management.
+These checks do not establish device-plugin pod management or data-path coverage.
+
+The upstream cross-cluster chain tests require the provisioning setup that
+initializes their DPU-cluster clients. Selecting those tests with `!Provisioning`
+without that setup causes an uninitialized-client panic; they are not part of
+the admission-only runner.
 
 ## Core API and metrics profile
 

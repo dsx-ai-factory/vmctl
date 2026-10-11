@@ -12,10 +12,11 @@ explicit build references for the existing DPU and BMC images. No VM image is
 captured from a running cluster. The topology does not reference another stack,
 an operator's home directory, or a development-host registry route.
 
-The checked-in workflow builds role images and bootstraps Kubernetes and the
-DPF operator. DPU provisioning and upstream test execution require additional
-integration described below. The [test results](test-configs/RESULTS.md)
-cover a separately configured environment, not a fresh deployment of this stack.
+The workflow builds role images, packages the repository OS for Redfish
+installation, configures management services, and provisions two DPUs through
+DPF. The [validation report](VALIDATION.md) identifies the checks exercised on
+a fresh deployment. [Upstream coverage](test-configs/RESULTS.md) describes the
+broader test matrix and its required profiles.
 
 ## Topology
 
@@ -42,7 +43,7 @@ second full copy beside an existing lab without checking available resources.
 flowchart TB
   M[DPF management] --- A[Admin L2: 192.168.50.0/24]
   C[DPU control plane] --- A
-  I[Infrastructure: DHCP / egress] --- A
+  I[Infrastructure: DHCP / registry / firmware / Redfish proxy] --- A
   P[Network probe] --- A
   A --- B[Four BMC VMs]
   A --- H[Two host VMs]
@@ -73,8 +74,8 @@ services use `10.97.0.0/16`; DPU pods use `10.244.0.0/16` and services use
 | dpf/control-plane | images/node/Image.pkr.hcl | dpf_role=control-plane |
 | dpf/host | images/node/Image.pkr.hcl | dpf_role=host |
 | dpf/probe | images/node/Image.pkr.hcl | dpf_role=probe |
-| dpf/bmc | ../nico-local-dpf/bmc/Image.pkr.hcl | native library/bmc-arm64 parent |
-| dpf/dpu-os | ../nico-local-dpf/dpu/Image.pkr.hcl | library/dpu, Scout, repository firmware helpers |
+| dpf/bmc | ../nico-local/bmc/Image.pkr.hcl | native library/bmc-arm64 parent |
+| dpf/dpu-os | ../nico-local/dpu/Image.pkr.hcl | library/dpu, Scout, repository firmware helpers |
 
 `build.sh` builds both Ubuntu parents, all five role images, the BMC parent
 and child, the DPU parent and child, the ARM UEFI ROM, and both native device
@@ -91,7 +92,8 @@ supplies every OVS component in a pod.
 
 Use an ARM64 Linux host with KVM, the installed `vm` matching the running user
 daemon, Go, the repository's image-build dependencies, Python with PyYAML,
-and the Rust/toolchain dependencies required by `library/nico/build-scout.sh`.
+Docker for the upstream test images, and the Rust/toolchain dependencies
+required by `library/nico/build-scout.sh`.
 The entrypoints reject emulation and a client/daemon executable mismatch.
 
 First provide a registry-accessible patched BMC container built with the
@@ -113,8 +115,17 @@ From the repository root:
 
 ```sh
 examples/dpf/build.sh
+examples/dpf/build-provisioning.sh /var/tmp/dpf-provisioning
+examples/dpf/test-configs/build-runner.sh /var/tmp/dpf-e2e
+examples/dpf/test-configs/build-images.sh /var/tmp/dpf-e2e /var/tmp/dpf-test-images
 examples/dpf/up.sh
 examples/dpf/bootstrap.sh
+examples/dpf/provision-infrastructure.sh /var/tmp/dpf-provisioning /var/tmp/dpf-test-images
+examples/dpf/tests/bootstrap-smoke.sh
+examples/dpf/configure-provisioning.sh
+examples/dpf/provision-dpus.sh
+examples/dpf/tests/provisioning-smoke.sh
+examples/dpf/test-configs/run-core-smoke.sh /var/tmp/dpf-e2e
 ```
 
 `build.sh` invokes Packer through `vm build`. It never launches the underlying
@@ -128,21 +139,47 @@ Bootstrap joins are reusable, and existing initialized clusters are not reset.
 Re-run failed bootstrap steps after diagnosing the failure. Keep the explicit
 `BMC_MOCK_IMAGE` environment setting for later stack operations.
 
-## Provisioning integration
+## Provisioning
 
-The bootstrap workflow does not yet provide the following components required
-for DPU provisioning and upstream test execution:
+`build-provisioning.sh` packages the exported repository DPU image as a BFB
+and builds the pinned ARM installer virtual media through a `vm build` recipe.
+The output contains checksums, the BFB, installer template, and the existing
+BMC proxy binary. It requires Go and the built `dpf/dpu-os` image.
 
-- Build/package the repository DPU BFB and installer virtual-media template.
-- Run the existing BMC proxy and registry/chart services on infrastructure,
-  with locally generated TLS material and the correct DHCP neighbor identities.
-- Register the static DPU cluster kubeconfig, configure the DPFOperatorConfig,
-  and provision the BFB storage, BMC credentials, DPUDevices, DPUNodes,
-  DPUFlavors, and DPUDeployments.
-- Publish the mock-device-compatible DPU service chart and required CNI assets.
-- Package the upstream e2e binary/configuration and the host BMC reboot handler.
-- Validate fresh provisioning, service readiness, and the supported upstream
-  tests before reporting test coverage for this topology.
+`provision-infrastructure.sh` installs these artifacts in the infrastructure
+VM, generates local TLS material, and starts the registry, firmware endpoint,
+and two Redfish proxies. It imports the test image archive into the local
+registry. To import a BMC image archive too, set `BMC_MOCK_ARCHIVE` to its path
+and `BMC_MOCK_IMAGE` to its image reference before running the script.
+
+`configure-provisioning.sh` registers the newly generated DPU control-plane
+kubeconfig, creates deployment-owned BMC credentials, and applies the
+[operator configuration](config/provisioning.yaml) and
+[hardware inventory](config/inventory.yaml). BFB storage is pinned to the
+management VM and owned by the provisioning controller's UID. The firmware
+server uses port 8080; the local image registry uses port 32000. The BMC proxy
+uses ports 18443/18444, with installer media on 18543/18544. DPF-generated
+installation configuration is served through the infrastructure endpoint on
+30085, forwarded to its management-cluster NodePort.
+
+`provision-dpus.sh` applies the existing repository DOCA flavor and the
+[DPUSet](config/dpuset.yaml). Its external reboot handler waits for each DPU
+to power off, selects disk boot on the paired host BMC, submits a Redfish
+reset, and verifies a changed host boot ID before acknowledging the DPF
+request. Readiness comes from DPF's DPU conditions.
+
+The shared image also includes NICo Scout discovery. The standalone topology
+has no NICo API service; Scout discovery is not covered by this example.
+
+Node-problem-detector supplies the DPU Operational health conditions. It is
+enabled in the base configuration; optional metrics and log collectors remain
+profile-specific. Argo CD repo-server health probes allow ten seconds for
+chart-rendering workloads on this VM topology.
+
+The admission smoke runner selects three upstream API tests and preserves
+suite-owned infrastructure. Run additional test profiles sequentially;
+upstream suite cleanup can remove the operator configuration and provisioning
+resources. Reports are written under `/var/lib/dpf/reports` in management.
 
 ## Validate a built role image
 

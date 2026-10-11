@@ -4,6 +4,21 @@
 set -euo pipefail
 example=$(cd -- "$(dirname -- "$0")" && pwd)
 "$example/scripts/check-host.sh"
+admin_configs=$(python3 - "$example/vm.yaml" <<'PYTHON'
+import sys, yaml
+with open(sys.argv[1]) as stream:
+    config = yaml.safe_load(stream)
+roles = {'dpf/infrastructure', 'dpf/management', 'dpf/control-plane', 'dpf/host', 'dpf/probe'}
+for name, machine in config['vms'].items():
+    if machine['image'].split(':')[0] in roles:
+        nic = machine['nics'][0]
+        print(name, nic['ip'], nic['mac'])
+PYTHON
+)
+while read -r name address mac; do
+  vm cp "$example/scripts/configure-admin.sh" "$name:/tmp/dpf-configure-admin.sh" </dev/null
+  vm shell "$name" -- sudo bash /tmp/dpf-configure-admin.sh "$address" "$mac" </dev/null
+done <<<"$admin_configs"
 vm cp "$example/scripts/configure-infrastructure.sh" dpf-infrastructure:/tmp/dpf-infrastructure.sh
 vm shell dpf-infrastructure -- sudo bash /tmp/dpf-infrastructure.sh
 for name in management dpu-cp host-1 host-2; do
