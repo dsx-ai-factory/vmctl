@@ -306,6 +306,8 @@ func (c *Client) Discard() {
 // Functions routes packets to bounded independent queues. Overflow drops only
 // the arriving packet for the full function, never stalls the shared transport.
 type Functions struct {
+	dispatcher   device.Notifier
+	connected    map[device.PeerID]bool
 	statistics   *statistics.Collection
 	rejected     *statistics.Counters
 	stats        [64]*statistics.Counters
@@ -451,8 +453,8 @@ func (p functionPeers) TrySend(to device.PeerID, data []byte) device.SendResult 
 	f := p.owner
 	result := f.peers.TrySend(to, data)
 	f.stats[p.function].Blocked(result == device.SendFull)
-	f.waiting[p.function] = result == device.SendFull
-	if result == device.SendQueued || result == device.SendDisconnected {
+	f.waiting[p.function] = result == device.SendFull || (f.dispatcher != nil && result == device.SendDisconnected)
+	if result == device.SendQueued || (f.dispatcher == nil && result == device.SendDisconnected) {
 		f.wakeSenders()
 	}
 	return result
@@ -468,50 +470,16 @@ func (p functionPeers) TryReceive() (device.Message, bool) {
 			f.stats[p.function].Queue(uint64(len(f.queues[p.function])))
 			return message, true
 		}
+		if f.dispatcher != nil {
+			return device.Message{}, false
+		}
 		message, ok := f.peers.TryReceive()
 		if !ok {
 			return device.Message{}, false
 		}
-		wireFunction, _, valid := decode(message.Data)
-		role := f.portFor(message.From)
-		function, routed := f.routes[functionRoute{role, wireFunction}]
-
-		rejected := f.rejected
-		if !valid {
-			rejected.Add(statistics.RXMalformedDrops, 1)
-			continue
-		}
-		if role == "" || message.From != f.peerFor(role) {
-			rejected.Add(statistics.RXWrongPeerDrops, 1)
-			continue
-		}
-		if !routed || !f.active[function] {
-			rejected.Add(statistics.RXUnroutedDrops, 1)
-			continue
-		}
-		if valid && routed && message.From == f.peerFor(role) && f.active[function] {
-			// A down VF need never run its receive callback again. Check its
-			// policy while demultiplexing, before it can accumulate packets.
-			if ready := f.receiveReady[function]; ready != nil && !ready() {
-				if len(f.queues[function]) != 0 {
-					f.Discard(function)
-				}
-				f.stats[function].Add(statistics.RXLinkDownDrops, 1)
-				continue
-			}
-			if len(f.queues[function]) >= limits.SoftwareQueueDepth {
-				// A VF may never drain (for example, while its link is down).
-				// Holding its overflow would block the PF and every other VF.
-				f.stats[function].Add(statistics.QueueFullDrops, 1)
-				continue
-			}
-			f.queues[function] = append(f.queues[function], message)
-			f.stats[function].Add(statistics.QueueAccepted, 1)
-			f.stats[function].Queue(uint64(len(f.queues[function])))
-			if function != p.function {
-				if n := f.notifiers[function]; n != nil {
-					n.Notify()
-				}
+		if function, queued := f.route(message); queued && function != p.function {
+			if n := f.notifiers[function]; n != nil {
+				n.Notify()
 			}
 		}
 	}
@@ -522,5 +490,98 @@ func (p functionPeers) TryReceive() (device.Message, bool) {
 func notifyPeers(peers device.Peers) {
 	if n, ok := peers.(interface{ Notify() }); ok {
 		n.Notify()
+	}
+}
+
+func (f *Functions) route(message device.Message) (uint16, bool) {
+	wireFunction, _, valid := decode(message.Data)
+	role := f.portFor(message.From)
+	function, routed := f.routes[functionRoute{role, wireFunction}]
+
+	rejected := f.rejected
+	if !valid {
+		rejected.Add(statistics.RXMalformedDrops, 1)
+		return 0, false
+	}
+	if role == "" || message.From != f.peerFor(role) {
+		rejected.Add(statistics.RXWrongPeerDrops, 1)
+		return 0, false
+	}
+	if !routed || !f.active[function] {
+		rejected.Add(statistics.RXUnroutedDrops, 1)
+		return 0, false
+	}
+	if valid && routed && message.From == f.peerFor(role) && f.active[function] {
+		// A down VF need never run its receive callback again. Check its
+		// policy while demultiplexing, before it can accumulate packets.
+		if ready := f.receiveReady[function]; ready != nil && !ready() {
+			if len(f.queues[function]) != 0 {
+				f.Discard(function)
+			}
+			f.stats[function].Add(statistics.RXLinkDownDrops, 1)
+			return 0, false
+		}
+		if len(f.queues[function]) >= limits.SoftwareQueueDepth {
+			// A VF may never drain (for example, while its link is down).
+			// Holding its overflow would block the PF and every other VF.
+			f.stats[function].Add(statistics.QueueFullDrops, 1)
+			return 0, false
+		}
+		f.queues[function] = append(f.queues[function], message)
+		f.stats[function].Add(statistics.QueueAccepted, 1)
+		f.stats[function].Queue(uint64(len(f.queues[function])))
+		return function, true
+	}
+	return 0, false
+}
+
+// SetDispatcher makes the parent frontend the sole packet demultiplexer. Child
+// callbacks consume their own queues. Call before attaching the parent/children.
+func (f *Functions) SetDispatcher(n device.Notifier) {
+	f.dispatcher = n
+	f.connected = make(map[device.PeerID]bool)
+	for _, peer := range f.peers.List() {
+		f.connected[peer.ID] = peer.Connected
+	}
+}
+
+// Dispatch runs on the shared frontend thread even when the PF has no guest
+// receive queue. It routes one bounded batch and coalesces destination hints.
+// The caller services function zero itself after dispatch, so do not re-wake it.
+func (f *Functions) Dispatch() {
+	if f.dispatcher == nil {
+		return
+	}
+	var ready uint64
+	changed := false
+	for _, peer := range f.peers.List() {
+		if f.connected[peer.ID] != peer.Connected {
+			changed = true
+			f.connected[peer.ID] = peer.Connected
+		}
+	}
+	for function := range f.active {
+		if f.active[function] && (changed || f.waiting[function]) {
+			ready |= uint64(1) << function
+		}
+	}
+	exhausted := true
+	for range 256 {
+		message, ok := f.peers.TryReceive()
+		if !ok {
+			exhausted = false
+			break
+		}
+		if function, queued := f.route(message); queued {
+			ready |= uint64(1) << function
+		}
+	}
+	for function := 1; function < len(f.notifiers); function++ {
+		if ready&(uint64(1)<<function) != 0 && f.notifiers[function] != nil {
+			f.notifiers[function].Notify()
+		}
+	}
+	if exhausted {
+		f.dispatcher.Notify()
 	}
 }

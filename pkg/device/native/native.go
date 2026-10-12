@@ -120,7 +120,7 @@ func openEvents(path string, backend device.Memory, signal func()) (*deviceInsta
 		if _, ok := i.Model.(device.EventModel); !ok {
 			return nil, errors.Join(setupError("event-driven device requires an event handler"), instance.Close())
 		}
-		instance.startEvents(i.SubscribePeerChanges())
+		instance.startPeerEvents(i.SubscribePeerChanges)
 	}
 	return instance, nil
 }

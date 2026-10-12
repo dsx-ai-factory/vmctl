@@ -24,30 +24,31 @@ type SetupFunc func(*Setup) error
 // Attach freezes registration and returns immediately. QEMU subsequently owns
 // callback dispatch; setup and handlers must never block its execution thread.
 type Setup struct {
-	parameters map[string]string
-	layout     device.PCIInterface
-	vmd        device.VMD
-	filesystem bool
-	onAttach   func() error
-	onEvent    func() error
-	notifier   device.Notifier
-	port       string
-	peers      device.Peers
-	regions    []regionHandler
-	barMemory  []*BARMemory
-	pciVendor  regionHandler
-	pciVPD     func(uint32) uint32
-	pciROM     []byte
-	interrupts []func() bool
-	msix       func(uint32) uint64
-	vfSetup    func(*Setup, uint16) error
-	ready      func() bool
-	vfCapacity func() uint16
-	reset      func()
-	close      func() error
-	sealed     bool
-	attached   bool
-	dma        *dmaAccess
+	parameters       map[string]string
+	layout           device.PCIInterface
+	vmd              device.VMD
+	filesystem       bool
+	onAttach         func() error
+	onEvent          func() error
+	manualPeerEvents bool
+	notifier         device.Notifier
+	port             string
+	peers            device.Peers
+	regions          []regionHandler
+	barMemory        []*BARMemory
+	pciVendor        regionHandler
+	pciVPD           func(uint32) uint32
+	pciROM           []byte
+	interrupts       []func() bool
+	msix             func(uint32) uint64
+	vfSetup          func(*Setup, uint16) error
+	ready            func() bool
+	vfCapacity       func() uint16
+	reset            func()
+	close            func() error
+	sealed           bool
+	attached         bool
+	dma              *dmaAccess
 }
 
 type regionHandler struct {
