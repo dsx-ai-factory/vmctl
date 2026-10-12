@@ -78,7 +78,7 @@ func openNetworkEndpoint(fd int, n device.Notifier) (*networkEndpoint, error) {
 	if f == nil {
 		return nil, networkError("device network descriptor is invalid", nil)
 	}
-	e := &networkEndpoint{file: f, notifier: n, tx: make(chan []byte, networkQueueDepth), rx: make(chan []byte, networkQueueDepth), errors: make(chan error, 1), stop: make(chan struct{})}
+	e := &networkEndpoint{file: f, notifier: n, tx: make(chan []byte, 512), rx: make(chan []byte, networkQueueDepth), errors: make(chan error, 1), stop: make(chan struct{})}
 	e.workers.Add(2)
 	go e.read()
 	go e.write()
