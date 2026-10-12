@@ -111,7 +111,13 @@ stage_l1_vm_binary() {
   fi
   local vm_binary=$1 state_dir=$2 source_binary=$3
   "$vm_binary" --state-dir "$state_dir" shell l1 -- \
-    sudo install --mode=0755 /dev/stdin /usr/local/bin/vm <"$source_binary"
+    sudo sh -ceu '
+      staged=$(mktemp "$1/.vm.XXXXXXXX")
+      trap '"'"'rm -f -- "$staged"'"'"' EXIT
+      cat >"$staged"
+      chmod 0755 "$staged"
+      mv -f -- "$staged" "$1/vm"
+    ' -- /usr/local/bin <"$source_binary"
 }
 
 # Keep source-build coverage on two clean APT distributions. Other cells still
@@ -436,6 +442,16 @@ run_in_launcher() {
     arguments+=("$argument")
   done < <(container_arguments)
   exec docker "${arguments[@]}" "$@"
+}
+
+# The test daemon and its directly launched transports need no user manager.
+prepare_l1_runtime() {
+  local config_root=$1
+  require_command passt || return
+  install -d -m 0700 "$config_root" || return
+  L1_RUNTIME_DIR=$(create_vm_runtime_directory) || return
+  export XDG_RUNTIME_DIR="$L1_RUNTIME_DIR"
+  export XDG_CONFIG_HOME="$config_root"
 }
 
 start_vm_daemon() {

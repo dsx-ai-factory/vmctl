@@ -42,7 +42,7 @@ ln -s "$RESULT_BINARY" "$test_repository/build/bin/vm-integration-result"
 readonly stdout_path="$work_root/stdout"
 readonly stderr_path="$work_root/stderr"
 set +e
-VM_INTEGRATION_CONTAINER=1 \
+PATH="$test_repository/build/bin:$PATH" \
 NVCR_REPOSITORY=nvcr.io/test/vm \
 VM_INTEGRATION_TAG=immutable \
 VM_INTEGRATION_BASES=ubuntu-26.04 \

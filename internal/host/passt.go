@@ -13,6 +13,7 @@ import (
 )
 
 const appArmorEgressProfilePath = "/etc/apparmor.d/usr.bin.passt"
+const appArmorEgressLogRule = "  owner @{run}/user/[0-9]*/vm/**/passt.log rw,"
 const appArmorEgressRuntimeRule = "  owner @{run}/user/[0-9]*/vm/**/{egress.sock,passt.pid} rw,"
 
 var passtProfileHeader = regexp.MustCompile(`(?m)^(profile passt /usr/bin/passt\{,\.avx2\})(?: flags=\(([^)]*)\))? \{\s*$`)
@@ -46,6 +47,10 @@ func passtAppArmorPolicy(original string) (string, error) {
 	if !strings.Contains(policy, appArmorEgressRuntimeRule) {
 		position := strings.Index(policy, header) + len(header)
 		policy = policy[:position] + "\n  # vm: managed external network sockets\n" + appArmorEgressRuntimeRule + "\n" + policy[position:]
+	}
+	if !strings.Contains(policy, appArmorEgressLogRule) {
+		position := strings.Index(policy, header) + len(header)
+		policy = policy[:position] + "\n  # vm: managed external network log\n" + appArmorEgressLogRule + "\n" + policy[position:]
 	}
 	return policy, nil
 }

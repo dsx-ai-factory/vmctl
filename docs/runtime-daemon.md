@@ -97,7 +97,7 @@ Managed subprocesses started by a request lead their own process groups and
 are bounded by the request context. Orderly daemon shutdown cancels active
 requests, terminates their subprocess groups, waits for their goroutines, and
 then closes retained state stores. There is no command-worker process or worker
-ledger to recover after abrupt daemon death. Successfully detached QEMU and
+ledger to recover after abrupt daemon death. Successfully detached QEMU, passt, and
 network-anchor processes remain independent runtime resources and are handled
 through durable runtime reconciliation.
 
@@ -115,6 +115,21 @@ reconciliation until execution completes or explicit stop, deletion, or a
 superseding operation cancels them. A force request can interrupt a graceful
 control wait, then acquire the usual machine claim after bounded finalization;
 see [operation ordering](operations.md#machine-operations).
+
+QEMU and passt use the shared `internal/launch.Launch(ctx, Spec)` boundary.
+Each tool daemonizes itself; vmctl does not create a per-VM systemd service.
+Passt writes `passt.log` in the private VM runtime directory. Its durable
+process record includes PID, process start time, and host boot ID. Stop uses
+an identity-verified pidfd, so PID reuse cannot redirect a signal to another
+process. The daemon's reconciliation sweep (normally every 30 seconds) restores
+missing passt processes for verified running VMs using their saved port mappings.
+Transport restarts interrupt existing connections; QEMU reconnects to the socket.
+Recovery resumes after a daemon restart, while healthy transports remain running.
+
+Before upgrading from per-VM passt systemd services, stop the affected VMs with
+the version that launched them. A live PID file without a durable identity is
+rejected rather than adopted or signaled. The same safeguard applies if a launch
+is interrupted before its process identity can be saved.
 
 QEMU processes and network namespace anchors are detached direct processes;
 they do not run in per-resource systemd units. SQLite records each runtime's

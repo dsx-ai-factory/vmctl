@@ -8,42 +8,42 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib.sh
 . "$SCRIPT_DIR/lib.sh"
 
-if [[ "${VM_INTEGRATION_CONTAINER:-}" != 1 ]]; then
-  require_command docker
-  validate_base_selection
-  export VM_INTEGRATION_RUN_ID="${VM_INTEGRATION_RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)-$$}"
-  validate_run_id "$VM_INTEGRATION_RUN_ID"
-  run_in_launcher "$REPOSITORY_DIR/integration/scripts/run-l1-compat.sh"
-fi
-
-require_file "$REPOSITORY_DIR/build/bin/vm"
-require_file "$REPOSITORY_DIR/build/bin/vm-integration-result"
+require_command vm
+require_command vm-integration-result
 validate_base_selection
 if [[ "${VM_INTEGRATION_USE_LOCAL:-}" != 1 ]]; then
   : "${NVCR_REPOSITORY:?NVCR_REPOSITORY must name the NVCR repository}"
   : "${VM_INTEGRATION_TAG:?VM_INTEGRATION_TAG must be an immutable image tag}"
 fi
 
-readonly VM_BINARY="$REPOSITORY_DIR/build/bin/vm"
-readonly RESULT_BINARY="$REPOSITORY_DIR/build/bin/vm-integration-result"
+readonly VM_BINARY="$(command -v vm)"
+readonly RESULT_BINARY="$(command -v vm-integration-result)"
 readonly RUN_ID="${VM_INTEGRATION_RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)-$$}"
 validate_run_id "$RUN_ID"
 readonly RUN_ROOT="$INTEGRATION_DIR/.work/$RUN_ID"
 readonly STATE_ROOT="$INTEGRATION_DIR/.state/$RUN_ID"
 readonly RESULTS_DIR="$RUN_ROOT/results"
+readonly CONFIG_ROOT="$RUN_ROOT/config"
 readonly VM_VERSION_FILE="$RUN_ROOT/vm-version.json"
 readonly SOURCE_REVISION="${VM_INTEGRATION_SOURCE_REVISION:-unknown}"
 readonly RUN_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 readonly ACCELERATION="$(host_acceleration)"
 
 install -d -m 0700 "$RUN_ROOT" "$STATE_ROOT" "$RESULTS_DIR"
-"$VM_BINARY" version --format json >"$VM_VERSION_FILE"
+prepare_l1_runtime "$CONFIG_ROOT"
 
 finalize_run() {
   local status=$?
   local result=passed
   trap - EXIT
-  stop_vm_daemon
+  if ! stop_vm_daemon; then
+    printf 'Failed to stop the L1 compatibility daemon.\n' >&2
+    status=1
+  fi
+  if ! remove_vm_runtime_directory "$L1_RUNTIME_DIR"; then
+    printf 'Failed to remove the L1 compatibility runtime directory.\n' >&2
+    status=1
+  fi
   if [[ "$status" != 0 ]]; then
     result=failed
   fi
@@ -64,6 +64,7 @@ finalize_run() {
   exit "$status"
 }
 trap finalize_run EXIT
+"$VM_BINARY" version --format json >"$VM_VERSION_FILE"
 
 printf 'L1 host acceleration: %s\n' "$ACCELERATION"
 
@@ -235,7 +236,7 @@ run_base() {
     return 1
   fi
   if ! stage_l1_vm_binary \
-      "$VM_BINARY" "$state_dir" "$REPOSITORY_DIR/build/bin/vm"; then
+      "$VM_BINARY" "$state_dir" "$VM_BINARY"; then
     failed_phase=payload-copy
     return 1
   fi

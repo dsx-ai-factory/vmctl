@@ -37,3 +37,24 @@ func TestPasstPolicyRejectsUnknownProfile(t *testing.T) {
 		t.Fatal("modified unrecognized administrator policy")
 	}
 }
+
+func TestPasstPolicyAddsLogAccessToPreviouslyManagedProfile(t *testing.T) {
+	original := "profile passt /usr/bin/passt{,.avx2} flags=(attach_disconnected) {\n" + appArmorEgressRuntimeRule + "\n}\n"
+	policy, err := passtAppArmorPolicy(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(policy, "owner @{run}/user/[0-9]*/vm/**/passt.log rw,") {
+		t.Fatalf("missing private runtime log permission: %s", policy)
+	}
+	if strings.Count(policy, appArmorEgressRuntimeRule) != 1 {
+		t.Fatal("existing socket and PID rule duplicated")
+	}
+	twice, err := passtAppArmorPolicy(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if twice != policy {
+		t.Fatal("log policy is not idempotent")
+	}
+}

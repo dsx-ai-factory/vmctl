@@ -69,8 +69,11 @@ func TestThirdPartyProcessBoundariesDoNotExpand(t *testing.T) {
 	legacy := map[string]map[string]bool{
 		"internal/subprocess/run.go": {"os/exec": true},
 	}
-	firstParty := map[string]map[string]bool{}
-	guarded := map[string]bool{"github.com/nvidia-dev/vmctl/internal/subprocess": true}
+	// Shared launch policy is the only adapter-independent caller of subprocess.
+	infrastructure := map[string]map[string]bool{
+		"internal/launch/launch.go": {"github.com/nvidia-dev/vmctl/internal/subprocess": true},
+	}
+	guarded := map[string]bool{"github.com/nvidia-dev/vmctl/internal/subprocess": true, "github.com/nvidia-dev/vmctl/internal/launch": true}
 	seen := make(map[string]map[string]bool)
 	var violations []string
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
@@ -130,13 +133,13 @@ func TestThirdPartyProcessBoundariesDoNotExpand(t *testing.T) {
 				seen[relative] = make(map[string]bool)
 			}
 			seen[relative][value] = true
-			if strings.HasPrefix(relative, "internal/clients/") || legacy[relative][value] {
+			if strings.HasPrefix(relative, "internal/clients/") || legacy[relative][value] || infrastructure[relative][value] {
 				continue
 			}
 			position := set.Position(spec.Pos())
 			violations = append(violations, filepath.ToSlash(position.Filename)+":"+strconv.Itoa(position.Line)+" imports "+value+" outside internal/clients")
 		}
-		if execAlias != "" && !strings.HasPrefix(relative, "internal/clients/") && !legacy[relative]["os/exec"] && !firstParty[relative]["os/exec"] {
+		if execAlias != "" && !strings.HasPrefix(relative, "internal/clients/") && !legacy[relative]["os/exec"] && !infrastructure[relative]["os/exec"] {
 			if execAlias == "." {
 				violations = append(violations, relative+" dot-imports os/exec outside internal/clients")
 				return nil
@@ -168,12 +171,12 @@ func TestThirdPartyProcessBoundariesDoNotExpand(t *testing.T) {
 			violations = append(violations, path+" no longer imports "+name+"; remove its legacy boundary exception")
 		}
 	}
-	for path, imports := range firstParty {
+	for path, imports := range infrastructure {
 		for name := range imports {
 			if seen[path][name] {
 				continue
 			}
-			violations = append(violations, path+" no longer imports "+name+"; remove its first-party supervisor exception")
+			violations = append(violations, path+" no longer imports "+name+"; remove its shared process infrastructure exception")
 		}
 	}
 	sort.Strings(violations)

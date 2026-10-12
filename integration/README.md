@@ -163,9 +163,12 @@ just --justfile integration/Justfile build
 ```
 
 All image builds and L1 lifecycle operations go through the repository-built
-`vm` CLI. The launcher container supplies a reproducible non-root tool
-environment; it does not change the suite boundary. KVM accelerates the L1
-guest when the host exposes a usable device; otherwise the same compatibility
+`vm` CLI. Compatibility runs directly on the prepared host. QEMU and passt
+are launched directly; their lifetimes are independent of the VM daemon.
+The harness isolates its daemon socket and configuration in per-run directories
+and does not need a systemd user manager. CI installs `vm` and
+`vm-integration-result` into PATH. The launcher container remains the image-build
+environment. KVM accelerates the L1 guest when the host exposes a usable device; otherwise the same compatibility
 sequence runs with QEMU TCG. The Ubuntu 26.04 root image pins the portable
 `qemu64` model in image metadata. Rocky 10.2 pins `max` to provide its required
 x86-64-v3 feature baseline. Each L1 child inherits its root CPU model.

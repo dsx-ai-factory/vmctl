@@ -68,7 +68,7 @@ func TestRuntimeSurvivesManagerRecreationAndStopsIdempotently(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := client.Stop(context.Background(), unit(dir)); err != nil {
+		if err := client.Stop(context.Background(), dir); err != nil {
 			t.Error(err)
 		}
 	})
@@ -252,5 +252,50 @@ func TestSaveReplacesManifestSymlinkWithoutChangingTarget(t *testing.T) {
 	}
 	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
 		t.Fatalf("manifest mode=%v", info.Mode())
+	}
+}
+
+func TestEnsureRecoversTransportAfterManagerRestart(t *testing.T) {
+	dir := t.TempDir()
+	client := &fakeClient{}
+	initial := &Manager{Client: client}
+	forward := passt.Forward{Protocol: "tcp", ListenAddress: "127.0.0.1", HostPort: 8080, GuestPort: 80}
+	if err := initial.Start(t.Context(), dir, []passt.Forward{forward}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := client.Stop(context.Background(), dir); err != nil {
+			t.Error(err)
+		}
+	})
+	recreated := &Manager{Client: client}
+	if err := recreated.Ensure(t.Context(), dir); err != nil {
+		t.Fatal(err)
+	}
+	if client.starts != 1 {
+		t.Fatal("healthy transport was restarted")
+	}
+	if err := client.Stop(t.Context(), dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := recreated.Ensure(t.Context(), dir); err != nil {
+		t.Fatal(err)
+	}
+	if client.starts != 2 {
+		t.Fatal("lost transport was not restarted")
+	}
+	if present, err := recreated.Present(t.Context(), dir, forward); err != nil || !present {
+		t.Fatalf("publication lost: present=%v error=%v", present, err)
+	}
+}
+
+func TestEnsureDoesNotCreateLegacyTransport(t *testing.T) {
+	client := &fakeClient{}
+	manager := &Manager{Client: client}
+	if err := manager.Ensure(t.Context(), t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if client.starts != 0 {
+		t.Fatal("legacy VM received a new transport")
 	}
 }

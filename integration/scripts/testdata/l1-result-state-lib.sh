@@ -46,3 +46,15 @@ stop_vm_daemon() {
 integration_bases() {
   printf 'ubuntu-26.04\n'
 }
+
+require_command() {
+  command -v "$1" >/dev/null
+}
+
+prepare_l1_runtime() {
+  L1_RUNTIME_DIR=$(mktemp -d)
+}
+
+remove_vm_runtime_directory() {
+  rmdir -- "$1"
+}

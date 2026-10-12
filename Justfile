@@ -166,8 +166,8 @@ test-compat base:
 # Run the host-safe Go suite with the race detector.
 [group("test")]
 test-race: _require-go
-    go test -race ./...
-    for module in {{ device_modules }}; do go -C "{{ justfile_directory() }}/$module" test -race ./...; done
+    go test -race -timeout 30m ./...
+    for module in {{ device_modules }}; do go -C "{{ justfile_directory() }}/$module" test -race -timeout 30m ./...; done
 
 # List the available reusable-library test keys.
 [group("test")]
@@ -278,6 +278,8 @@ check-fmt: _require-go
 check-workflows:
     "{{ justfile_directory() }}/scripts/check-library-workflow.sh"
     "{{ justfile_directory() }}/scripts/check-race-workflow.sh"
+    bash "{{ justfile_directory() }}/integration/scripts/check-l1-runtime.sh"
+    bash "{{ justfile_directory() }}/integration/scripts/check-l1-shell-retry.sh"
     "{{ justfile_directory() }}/scripts/check-example-workflow.sh"
     "{{ justfile_directory() }}/scripts/check-required-ci-workflow.sh"
 

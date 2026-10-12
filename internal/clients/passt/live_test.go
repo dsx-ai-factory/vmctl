@@ -6,11 +6,10 @@ package passt
 import (
 	"context"
 	"errors"
-	"reflect"
 	"strings"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/subprocess"
+	"github.com/nvidia-dev/vmctl/internal/launch"
 )
 
 func TestArgumentsPreserveGuestNetworkAndExplicitPublications(t *testing.T) {
@@ -45,52 +44,39 @@ func TestArgumentsRejectInvalidEndpoints(t *testing.T) {
 	}
 }
 
-func TestStartUsesIndependentUserServiceAndPreservesFailure(t *testing.T) {
-	cause := errors.New("service failed")
-	var spec subprocess.Spec
-	client := &Live{LookPath: func(string) (string, error) { return "/usr/bin/passt", nil }, Run: func(_ context.Context, s subprocess.Spec) error { spec = s; return cause }}
-	err := client.Start(context.Background(), Config{Unit: "vm-passt-test.service", Socket: "/runtime/egress.sock"})
+func TestStartLaunchesDirectlyAndPreservesFailure(t *testing.T) {
+	cause := errors.New("launch failed")
+	var spec launch.Spec
+	client := &Live{LookPath: func(string) (string, error) { return "/usr/bin/passt", nil }, Launch: func(_ context.Context, s launch.Spec) error { spec = s; return cause }}
+	err := client.Start(t.Context(), Config{Directory: "/runtime", Socket: "/runtime/egress.sock"})
 	if !errors.Is(err, cause) {
 		t.Fatalf("lost failure: %v", err)
 	}
-	if spec.Executable != "systemd-run" {
-		t.Fatalf("unexpected executable %q", spec.Executable)
+	if spec.Executable != "/usr/bin/passt" || spec.PIDFile != "/runtime/passt.pid" || spec.IdentityPath != "/runtime/passt-process.json" {
+		t.Fatalf("unexpected launch: %+v", spec)
 	}
-	for _, want := range []string{"--user", "--collect", "--property=Restart=on-failure", "--one-off", "/usr/bin/passt"} {
-		found := false
-		for _, arg := range spec.Arguments {
-			if arg == want {
-				found = true
-			}
+	joined := strings.Join(spec.Arguments, " ")
+	for _, bad := range []string{"--foreground", "systemd-run", "systemctl"} {
+		if strings.Contains(joined, bad) {
+			t.Fatalf("unexpected %s: %s", bad, joined)
 		}
-		if !found {
-			t.Errorf("missing %q in %v", want, spec.Arguments)
-		}
+	}
+	if !strings.Contains(joined, "--log-file /runtime/passt.log") {
+		t.Fatalf("missing runtime log: %s", joined)
 	}
 }
 
-func TestStopAbsentUnitIsIdempotent(t *testing.T) {
-	calls := 0
-	client := &Live{Run: func(_ context.Context, s subprocess.Spec) error {
-		calls++
-		if !reflect.DeepEqual(s.Arguments, []string{"--user", "show", "missing.service", "--property=LoadState", "--value"}) {
-			t.Fatalf("unexpected command %v", s.Arguments)
-		}
-		_, err := s.Stdout.Write([]byte("not-found\n"))
-		return err
-	}}
-	if err := client.Stop(context.Background(), "missing.service"); err != nil {
+func TestStopAbsentProcessNeedsNoServiceManager(t *testing.T) {
+	client := NewLive()
+	if err := client.Stop(t.Context(), t.TempDir()); err != nil {
 		t.Fatal(err)
-	}
-	if calls != 1 {
-		t.Fatalf("got %d calls", calls)
 	}
 }
 
 func TestFailureDiagnostic(t *testing.T) {
 	cause := errors.New("permission denied")
-	err := failure("start passt service", "vm-passt-test.service", cause)
-	want := "external networking operation failed\n  operation: start passt service\n  service: vm-passt-test.service\n  hint: run 'sudo vm host setup --apply', then inspect the passt user service with 'journalctl --user'"
+	err := failure("start passt process", "/runtime", cause)
+	want := "external networking operation failed\n  operation: start passt process\n  runtime directory: /runtime\n  hint: run 'sudo vm host setup --apply', then inspect passt.log in the runtime directory"
 	if err.Error() != want {
 		t.Fatalf("diagnostic = %q, want %q", err.Error(), want)
 	}
