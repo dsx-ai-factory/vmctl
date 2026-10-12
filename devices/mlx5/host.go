@@ -180,6 +180,7 @@ func setupClientMode(s *native.Setup, withControl, direct bool) error {
 	}
 	m.SetStatistics(counters)
 	var packetClient *packet.Client
+	var dispatchFunctions *packet.Functions
 	var hostClients []*packet.Client
 	var authority *firmware.Authority
 	var authorityRouter *packet.Router
@@ -260,6 +261,9 @@ func setupClientMode(s *native.Setup, withControl, direct bool) error {
 		}
 		return nil
 	}, func() error {
+		if dispatchFunctions != nil {
+			dispatchFunctions.Dispatch()
+		}
 		if uplink != nil {
 			select {
 			case err := <-uplink.Errors():
@@ -384,6 +388,10 @@ func setupClientMode(s *native.Setup, withControl, direct bool) error {
 		}
 		functions := packet.NewFunctions(router.Packets())
 		functions.SetStatistics(counters)
+		if s.Port() == "host" {
+			functions.SetDispatcher(notifier)
+			dispatchFunctions = functions
+		}
 		if !direct || s.Port() == "host" {
 			// Each DPU PF has its own authenticated packet peer identity.
 			role := "server"
@@ -449,6 +457,9 @@ func setupClientMode(s *native.Setup, withControl, direct bool) error {
 					return err
 				}
 				if err := declareClientHardware(vf, child, 0x101e, nil); err != nil {
+					return err
+				}
+				if err := vf.ManualPeerEvents(); err != nil {
 					return err
 				}
 				// VFs preserve BAR geometry but cannot issue PF management requests.
