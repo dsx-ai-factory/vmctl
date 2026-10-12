@@ -175,10 +175,22 @@ func (c channel) TryReceive() (device.Message, bool) {
 }
 
 func encode(function uint16, frame []byte) []byte {
+	return encodeInto(nil, function, frame)
+}
+
+// encodeInto reuses caller-owned scratch. Peers.TrySend copies the payload
+// before returning, so the scratch can be reused immediately after that call.
+func encodeInto(wire []byte, function uint16, frame []byte) []byte {
 	if len(frame) < 14 || len(frame) > MaxFrame || function > 63 {
 		return nil
 	}
-	wire := make([]byte, 16+len(frame))
+	size := 16 + len(frame)
+	if cap(wire) < size {
+		wire = make([]byte, size)
+	} else {
+		wire = wire[:size]
+	}
+	clear(wire[12:16])
 	copy(wire, magic)
 	binary.LittleEndian.PutUint16(wire[8:10], function)
 	binary.LittleEndian.PutUint16(wire[10:12], uint16(len(frame)&0xffff))
@@ -210,6 +222,8 @@ func peerFor(peers device.Peers, port string) device.PeerID {
 }
 
 type Client struct {
+	// Frontend-thread scratch; asynchronous transport owns its own copy.
+	txWire         []byte
 	peers          device.Peers
 	function       uint16
 	role           string
@@ -248,10 +262,11 @@ func (c *Client) TransmitResult(frame []byte) device.SendResult {
 	if c.closed {
 		return device.SendDisconnected
 	}
-	wire := encode(c.function, frame)
+	wire := encodeInto(c.txWire, c.function, frame)
 	if wire == nil {
 		return device.SendInvalid
 	}
+	c.txWire = wire
 	server := c.resolvedServer()
 	if server == "" {
 		return device.SendDisconnected

@@ -262,6 +262,7 @@ func (w packetWork) run() (bool, error) {
 			if !consumed {
 				continue
 			}
+			m.releaseSwitchFrame(q.packets[0].frame)
 			q.packets[0] = switchPacket{}
 			q.packets = q.packets[1:]
 			m.switchDepth--

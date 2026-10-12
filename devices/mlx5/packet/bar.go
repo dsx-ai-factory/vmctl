@@ -50,6 +50,8 @@ const (
 )
 
 type BAR struct {
+	// Reused only on the serialized frontend thread.
+	txWire                        []byte
 	memory                        device.Memory
 	txAddress, rxAddress          uint64
 	rxResult                      device.SendResult
@@ -305,7 +307,8 @@ func (b *BAR) WriteChecked(offset, value uint64, size uint32) error {
 					return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "mlx5 packet TX DMA failed", Cause: err}
 				}
 			}
-			b.result = b.peers.TrySend(peer, encode(uint16(fn), b.tx[:b.txLength]))
+			b.txWire = encodeInto(b.txWire, uint16(fn), b.tx[:b.txLength])
+			b.result = b.peers.TrySend(peer, b.txWire)
 			return nil
 		}
 	}

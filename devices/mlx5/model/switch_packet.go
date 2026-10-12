@@ -150,7 +150,7 @@ func (m *Model) enqueueSwitchPacket(packet switchPacket) bool {
 		m.switchFlows[key] = q
 		m.switchFlowOrder = append(m.switchFlowOrder, key)
 	}
-	packet.frame = bytes.Clone(packet.frame)
+	packet.frame = m.copySwitchFrame(packet.frame)
 	if packet.metadata != nil {
 		metadata := *packet.metadata
 		packet.metadata = &metadata
@@ -219,7 +219,13 @@ func (m *Model) discardSFPackets(function uint16) {
 			continue
 		}
 		before := len(q.packets)
-		q.packets = slices.DeleteFunc(q.packets, discard)
+		q.packets = slices.DeleteFunc(q.packets, func(packet switchPacket) bool {
+			if !discard(packet) {
+				return false
+			}
+			m.releaseSwitchFrame(packet.frame)
+			return true
+		})
 		m.switchDepth -= before - len(q.packets)
 	}
 	m.pruneEmptySwitchFlows()
@@ -470,4 +476,29 @@ func (m *Model) forwardReplicas(source switchPacket, hit *flowEntry, match [512]
 		}
 	}
 	return true, nil
+}
+
+// The queue owns this copy until forwarding has synchronously consumed it.
+// Destinations that retain data take their own copy before returning.
+func (m *Model) copySwitchFrame(frame []byte) []byte {
+	var dst []byte
+	if n := len(m.switchBuffers); n != 0 {
+		dst = m.switchBuffers[n-1]
+		m.switchBuffers[n-1] = nil
+		m.switchBuffers = m.switchBuffers[:n-1]
+	}
+	if cap(dst) < len(frame) {
+		dst = make([]byte, len(frame))
+	} else {
+		dst = dst[:len(frame)]
+	}
+	copy(dst, frame)
+	return dst
+}
+
+func (m *Model) releaseSwitchFrame(frame []byte) {
+	if cap(frame) == 0 || cap(frame) > limits.MaxFrame || len(m.switchBuffers) >= limits.SoftwareQueueDepth {
+		return
+	}
+	m.switchBuffers = append(m.switchBuffers, frame[:0])
 }
