@@ -3,7 +3,11 @@
 
 package transport
 
-import "encoding/binary"
+import (
+	"encoding/binary"
+
+	"github.com/nvidia-dev/vmctl/pkg/device"
+)
 
 // copyTX acquires exclusive storage for a queued message. It never hands the
 // caller's slice to the asynchronous writer. Cache capacity equals queue capacity.
@@ -27,11 +31,13 @@ func (l *Link) copyTX(data []byte) []byte {
 // A nil cache (manually constructed test links) simply lets storage be collected.
 func (l *Link) releaseTX(data []byte) {
 	if cap(data) == 0 || cap(data) > MaxMessage {
+		device.ReleasePacketConsume(data)
 		return
 	}
 	select {
 	case l.txBuffers <- data[:0]:
 	default:
+		device.ReleasePacketConsume(data)
 	}
 }
 

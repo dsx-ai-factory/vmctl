@@ -5,6 +5,7 @@ package model
 
 import (
 	"encoding/binary"
+	"github.com/nvidia-dev/vmctl/pkg/device"
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 )
@@ -217,6 +218,9 @@ func (m *Model) setSFState(function uint16, state byte) error {
 		// driver, while other functions retain their queued traffic.
 		m.discardSFPackets(function)
 		if sf.model != nil {
+			for _, frame := range sf.model.link.(*sfPacketLink).rx {
+				device.ReleasePacketConsume(frame)
+			}
 			sf.model.link.(*sfPacketLink).rx = nil
 			sf.model.stats.Queue(0)
 		}

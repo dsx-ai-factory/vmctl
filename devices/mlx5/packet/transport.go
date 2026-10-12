@@ -83,6 +83,14 @@ func (r *Router) Reset() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.stats[1].Add(statistics.ResetDrops, uint64(len(r.queues[1])))
+	for _, queue := range r.queues {
+		for _, msg := range queue {
+			device.ReleasePacketConsume(msg.Data)
+		}
+	}
+	if r.pending != nil {
+		device.ReleasePacketConsume(r.pending.Data)
+	}
 	r.queues = [5][]device.Message{}
 	r.pending = nil
 	for _, stats := range r.stats {
@@ -161,6 +169,7 @@ func (c channel) TryReceive() (device.Message, bool) {
 			// Ethernet ingress is lossy: preserve control-plane progress when
 			// the packet consumer is stalled, including a link-down VF.
 			r.stats[index].Add(statistics.QueueFullDrops, 1)
+			device.ReleasePacketConsume(message.Data)
 		} else {
 			// The message is already off the wire and cannot be put back.
 			// Hold it instead of dropping it; demultiplexing stops until
@@ -286,8 +295,10 @@ func (c *Client) TryReceive() ([]byte, bool) {
 		}
 		fn, frame, valid := decode(message.Data)
 		if valid && message.From == server && fn == c.function && (c.receiveReady == nil || c.receiveReady()) {
-			return frame, true
+			copy(message.Data, frame)
+			return message.Data[:len(frame)], true
 		}
+		device.ReleasePacketConsume(message.Data)
 	}
 	notifyPeers(c.peers)
 	return nil, false
@@ -391,6 +402,9 @@ func (f *Functions) SetNotifier(function uint16, notifier device.Notifier) {
 }
 func (f *Functions) Reset() {
 	for slot, queue := range f.queues {
+		for _, msg := range queue {
+			device.ReleasePacketConsume(msg.Data)
+		}
 		f.stats[slot].Add(statistics.ResetDrops, uint64(len(queue)))
 	}
 	f.queues = [64][]device.Message{}
@@ -404,6 +418,9 @@ func (f *Functions) Reset() {
 func (f *Functions) Discard(function uint16) {
 	if function < 64 {
 		f.stats[function].Add(statistics.DiscardDrops, uint64(len(f.queues[function])))
+		for _, msg := range f.queues[function] {
+			device.ReleasePacketConsume(msg.Data)
+		}
 		f.queues[function] = nil
 		f.stats[function].Queue(0)
 		f.stats[function].Blocked(false)
@@ -492,7 +509,7 @@ func (p functionPeers) TryReceive() (device.Message, bool) {
 		if !ok {
 			return device.Message{}, false
 		}
-		if function, queued := f.route(message); queued && function != p.function {
+		if function, queued := f.routeConsume(message); queued && function != p.function {
 			if n := f.notifiers[function]; n != nil {
 				n.Notify()
 			}
@@ -587,7 +604,7 @@ func (f *Functions) Dispatch() {
 			exhausted = false
 			break
 		}
-		if function, queued := f.route(message); queued {
+		if function, queued := f.routeConsume(message); queued {
 			ready |= uint64(1) << function
 		}
 	}
@@ -599,4 +616,61 @@ func (f *Functions) Dispatch() {
 	if exhausted {
 		f.dispatcher.Notify()
 	}
+}
+
+// TransmitConsume consumes a frame. Framing may move bytes within its capacity;
+// neither the frame nor any alias may be used after this call, on any result.
+func (c *Client) TransmitConsume(frame []byte) device.SendResult {
+	if c.closed {
+		device.ReleasePacketConsume(frame)
+		return device.SendDisconnected
+	}
+	if len(frame) < 14 || len(frame) > MaxFrame || c.function > 63 {
+		device.ReleasePacketConsume(frame)
+		return device.SendInvalid
+	}
+	server := c.resolvedServer()
+	if server == "" {
+		device.ReleasePacketConsume(frame)
+		return device.SendDisconnected
+	}
+	size := len(frame)
+	var wire []byte
+	if cap(frame) >= size+16 {
+		wire = frame[:size+16]
+		copy(wire[16:], frame)
+	} else {
+		wire = device.AcquirePacket(size + 16)
+		copy(wire[16:], frame)
+		device.ReleasePacketConsume(frame)
+	}
+	copy(wire, magic)
+	clear(wire[12:16])
+	binary.LittleEndian.PutUint16(wire[8:10], c.function)
+	binary.LittleEndian.PutUint16(wire[10:12], uint16(size)) // #nosec G115 -- frame length is validated above as 14..MaxFrame (9238), within uint16.
+	return device.SendConsume(c.peers, server, wire)
+}
+
+func (c channel) SendConsume(to device.PeerID, data []byte) device.SendResult {
+	return device.SendConsume(c.router.peers, to, data)
+}
+
+func (p functionPeers) SendConsume(to device.PeerID, data []byte) device.SendResult {
+	f := p.owner
+	result := device.SendConsume(f.peers, to, data)
+	f.stats[p.function].Blocked(result == device.SendFull)
+	f.waiting[p.function] = result == device.SendFull || (f.dispatcher != nil && result == device.SendDisconnected)
+	if result == device.SendQueued || (f.dispatcher == nil && result == device.SendDisconnected) {
+		f.wakeSenders()
+	}
+	return result
+}
+
+// routeConsume transfers a message into its function queue or releases a drop.
+func (f *Functions) routeConsume(message device.Message) (uint16, bool) {
+	function, queued := f.route(message)
+	if !queued {
+		device.ReleasePacketConsume(message.Data)
+	}
+	return function, queued
 }

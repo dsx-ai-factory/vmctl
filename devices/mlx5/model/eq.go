@@ -56,7 +56,13 @@ func (m *Model) resetResources() {
 	m.meters = make(map[uint32]*meterObject)
 	m.flowCounters = make(map[uint32]*flowCounter)
 	m.rootTable, m.fdbRoot, m.txRoot = 0, 0, 0
-	// Reset releases both queued and cached storage to the garbage collector.
+	// Reset consumes queued packets and releases frontend-local caches.
+	for _, q := range m.switchFlows {
+		for _, p := range q.packets {
+			m.releaseSwitchPacket(p)
+		}
+	}
+	m.switchQueuePool = nil
 	m.switchBuffers = nil
 	m.switchFlows, m.switchFlowOrder, m.switchNextFlow, m.switchDepth = nil, nil, 0, 0
 	if m.sf == nil {
