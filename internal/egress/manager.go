@@ -7,8 +7,6 @@ package egress
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,15 +36,11 @@ type Manager struct {
 
 func New() *Manager                  { return &Manager{Client: passt.NewLive()} }
 func Socket(directory string) string { return filepath.Join(directory, "egress.sock") }
-func unit(directory string) string {
-	sum := sha256.Sum256([]byte(directory))
-	return "vm-passt-" + hex.EncodeToString(sum[:12]) + ".service"
-}
 
 func (m *Manager) Start(ctx context.Context, directory string, forwards []passt.Forward) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if err := m.Client.Stop(ctx, unit(directory)); err != nil {
+	if err := m.Client.Stop(ctx, directory); err != nil {
 		return err
 	}
 	desired := manifest{Version: 1, Forwards: slices.Clone(forwards)}
@@ -56,7 +50,7 @@ func (m *Manager) Start(ctx context.Context, directory string, forwards []passt.
 	if err := m.start(ctx, directory, desired); err != nil {
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
-		return errors.Join(err, m.Client.Stop(cleanupCtx, unit(directory)))
+		return errors.Join(err, m.Client.Stop(cleanupCtx, directory))
 	}
 	return nil
 }
@@ -72,7 +66,7 @@ func (m *Manager) start(ctx context.Context, directory string, desired manifest)
 			return failure("stale external network artifact could not be removed", directory, err)
 		}
 	}
-	if err := m.Client.Start(ctx, passt.Config{Unit: unit(directory), Socket: path, Forwards: desired.Forwards}); err != nil {
+	if err := m.Client.Start(ctx, passt.Config{Directory: directory, Socket: path, Forwards: desired.Forwards}); err != nil {
 		return err
 	}
 	timer := time.NewTimer(10 * time.Second)
@@ -99,7 +93,7 @@ func (m *Manager) start(ctx context.Context, directory string, desired manifest)
 				if pid <= 0 {
 					return failure("external network readiness is invalid", directory, fmt.Errorf("expected positive PID, got %d", pid))
 				}
-				running, err := m.Client.Running(ctx, unit(directory))
+				running, err := m.Client.Running(ctx, directory)
 				if err != nil {
 					return err
 				}
@@ -115,7 +109,7 @@ func (m *Manager) start(ctx context.Context, directory string, desired manifest)
 		case <-ctx.Done():
 			return failure("external network startup was canceled", directory, ctx.Err())
 		case <-timer.C:
-			return failure("external network service did not become ready", directory, context.DeadlineExceeded)
+			return failure("external network process did not become ready", directory, context.DeadlineExceeded)
 		case <-ticker.C:
 		}
 	}
@@ -133,7 +127,7 @@ func (m *Manager) Stop(ctx context.Context, directory string) error {
 	if err != nil || !found {
 		return err
 	}
-	return m.Client.Stop(ctx, unit(directory))
+	return m.Client.Stop(ctx, directory)
 }
 func (m *Manager) Present(ctx context.Context, directory string, forward passt.Forward) (bool, error) {
 	m.mu.Lock()
@@ -142,7 +136,7 @@ func (m *Manager) Present(ctx context.Context, directory string, forward passt.F
 	if err != nil || !found {
 		return false, err
 	}
-	running, err := m.Client.Running(ctx, unit(directory))
+	running, err := m.Client.Running(ctx, directory)
 	if err != nil {
 		return false, err
 	}
@@ -239,7 +233,7 @@ func (m *Manager) Update(ctx context.Context, directory string, forward passt.Fo
 		desired.Forwards = slices.Delete(desired.Forwards, index, index+1)
 	}
 	if slices.Equal(previous.Forwards, desired.Forwards) {
-		running, err := m.Client.Running(ctx, unit(directory))
+		running, err := m.Client.Running(ctx, directory)
 		if err != nil {
 			return err
 		}
@@ -250,7 +244,7 @@ func (m *Manager) Update(ctx context.Context, directory string, forward passt.Fo
 	if _, err := passt.Arguments(passt.Config{Forwards: desired.Forwards}); err != nil {
 		return err
 	}
-	if err := m.Client.Stop(ctx, unit(directory)); err != nil {
+	if err := m.Client.Stop(ctx, directory); err != nil {
 		return err
 	}
 	changeErr := save(directory, desired)
@@ -262,7 +256,7 @@ func (m *Manager) Update(ctx context.Context, directory string, forward passt.Fo
 	}
 	rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancel()
-	if err := m.Client.Stop(rollbackCtx, unit(directory)); err != nil {
+	if err := m.Client.Stop(rollbackCtx, directory); err != nil {
 		return errors.Join(changeErr, err)
 	}
 	if err := save(directory, previous); err != nil {
@@ -278,4 +272,25 @@ func closeRoot(root *os.Root, directory string, returnErr *error) {
 	if err := root.Close(); err != nil {
 		*returnErr = errors.Join(*returnErr, failure("external network directory could not be closed", directory, err))
 	}
+}
+
+// Ensure repairs a lost transport only for a runtime the caller has verified is
+// still running. The daemon's reconciliation runner owns retries and logging.
+func (m *Manager) Ensure(ctx context.Context, directory string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	desired, found, err := load(directory)
+	if err != nil || !found {
+		return err
+	}
+	running, err := m.Client.Running(ctx, directory)
+	if err != nil || running {
+		return err
+	}
+	if err := m.start(ctx, directory, desired); err != nil {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		return errors.Join(err, m.Client.Stop(cleanupCtx, directory))
+	}
+	return nil
 }

@@ -33,7 +33,7 @@ if grep -Eq '(^|[[:space:]])(go test[[:space:]]+-race|just[[:space:]]+test-race)
   fail \
     'Required pull-request CI includes the race suite' \
     "workflow: $REQUIRED_CI" \
-    'keep the eight-minute race suite in the post-merge workflow'
+    'keep the race suite in the post-merge workflow'
 fi
 
 if ! check_ci_recipe="$(awk '
@@ -69,6 +69,7 @@ for expected in \
   '  push:' \
   '      - main' \
   '  workflow_dispatch:' \
+  '    timeout-minutes: 45' \
   '        run: just test-race'; do
   if grep -Fq -- "$expected" "$RACE_WORKFLOW"; then
     continue
@@ -77,7 +78,18 @@ for expected in \
   fail \
     'Post-merge race workflow is incomplete' \
     "missing requirement: $expected" \
-    'run just test-race after pushes to main and allow manual dispatch'
+    'run just test-race after pushes to main, allow manual dispatch, and retain the 45-minute job budget'
+done
+
+for contract in \
+    '    go test -race -timeout 30m ./...' \
+    ' test -race -timeout 30m ./...; done'; do
+  if ! grep -Fq -- "$contract" "$JUSTFILE"; then
+    fail \
+      'Race tests do not allow the complete package suite to finish' \
+      "missing recipe command: $contract" \
+      'retain the 30-minute per-package race timeout within the 45-minute CI job'
+  fi
 done
 
 if grep -Eq '^  (pull_request|merge_group):' "$RACE_WORKFLOW"; then

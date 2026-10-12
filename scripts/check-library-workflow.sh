@@ -321,7 +321,15 @@ check_job \
   'run: just --justfile integration/Justfile build-push' \
   "if: steps.changes.outputs.rebuild == 'true'"
 check_job "$L0_WORKFLOW" l0-acceptance 'run: just test-acceptance'
-check_job "$L1_WORKFLOW" l1-compatibility 'run: just test-compat all'
+check_job "$L1_WORKFLOW" l1-compatibility 'run: integration/scripts/run-l1-compat.sh'
+for contract in \
+    'go build -o "$RUNNER_TEMP/vm-tools/bin/vm" ./cmd/vm' \
+    'go build -o "$RUNNER_TEMP/vm-tools/bin/vm-integration-result" ./integration/cmd/result'; do
+  if ! grep -Fq -- "$contract" "$L1_WORKFLOW"; then
+    printf 'L1 prepared-host command setup is missing: %s\n' "$contract" >&2
+    exit 1
+  fi
+done
 
 for contract in \
     'workflow_call:' \

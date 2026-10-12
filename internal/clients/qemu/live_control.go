@@ -189,3 +189,26 @@ func (c *Live) UnpublishPort(ctx context.Context, target Target, forward PortFor
 func passtForward(f PortForward) passt.Forward {
 	return passt.Forward{Protocol: f.Protocol, ListenAddress: f.ListenAddress, HostPort: f.HostPort, GuestPort: f.GuestPort}
 }
+
+// ReconcileTransport never revives networking for a dead or replaced VM.
+func (c *Live) ReconcileTransport(ctx context.Context, target Target) error {
+	if !runtimeProcessIdentityComplete(target.Runtime) {
+		return &ControlError{Operation: "recover external network", Socket: target.Runtime.QMPPath, Cause: errors.New("saved QEMU process identity is incomplete")}
+	}
+	observed, alive, err := c.observeRuntimeProcess(target.Runtime)
+	if err != nil {
+		return err
+	}
+	if !alive {
+		return nil
+	}
+	if !runtimeProcessIdentityMatches(target.Runtime, observed) {
+		return processIdentityError(target.Runtime, observed)
+	}
+	if transport, ok := c.Egress.(interface {
+		Ensure(context.Context, string) error
+	}); ok {
+		return transport.Ensure(ctx, filepath.Dir(target.Runtime.QMPPath))
+	}
+	return nil
+}
