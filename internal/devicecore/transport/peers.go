@@ -133,3 +133,13 @@ func (p *Peers) Close() error {
 	p.changes.close()
 	return err
 }
+
+// SendConsume consumes data even for an unauthorized destination.
+func (p *Peers) SendConsume(to device.PeerID, data []byte) device.SendResult {
+	link := p.byID[to]
+	if link == nil {
+		device.ReleasePacketConsume(data)
+		return device.SendUnauthorized
+	}
+	return link.SendConsume(data)
+}

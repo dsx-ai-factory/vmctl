@@ -5,6 +5,7 @@ package model
 import (
 	"encoding/binary"
 	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/limits"
+	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 
 const headerInsertSize = 50
@@ -119,7 +120,9 @@ func (p *flowPacket) insertHeader(edit *headerInsertEdit) bool {
 	}
 	// The exact observed format is Ethernet/IPv4/UDP/VXLAN, without outer
 	// VLAN/options/fragments. These are model bounds, not hardware restrictions.
-	header := append([]byte(nil), edit.argument.argData[start:start+headerInsertSize]...)
+	var scratch [headerInsertSize]byte
+	header := scratch[:]
+	copy(header, edit.argument.argData[start:start+headerInsertSize])
 	if binary.BigEndian.Uint16(header[12:]) != 0x800 || header[14] != 0x45 || header[23] != 17 || binary.BigEndian.Uint16(header[20:])&0xbfff != 0 || header[42] != 8 || !allZero(header[43:46]) || header[49] != 0 {
 		return false
 	}
@@ -133,9 +136,14 @@ func (p *flowPacket) insertHeader(edit *headerInsertEdit) bool {
 	binary.BigEndian.PutUint16(header[34:], entropy)
 	binary.BigEndian.PutUint16(header[38:], uint16(len(p.frame)+headerInsertSize-34)) // #nosec G115 -- frame plus header is bounded by limits.MaxFrame, below 65536.
 	clear(header[40:42])
-	result := make([]byte, 0, len(p.frame)+headerInsertSize)
-	result = append(result, header...)
-	result = append(result, p.frame...)
+	var result []byte
+	if p.owned && cap(p.frame) >= len(p.frame)+headerInsertSize {
+		result = p.frame[:len(p.frame)+headerInsertSize]
+	} else {
+		result = device.AcquirePacket(len(p.frame) + headerInsertSize)
+	}
+	copy(result[headerInsertSize:], p.frame)
+	copy(result, header)
 	p.frame, p.owned = result, true
 	return true
 }

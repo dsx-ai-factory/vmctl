@@ -217,7 +217,7 @@ func (m *Model) clearHairpin(kind uint16, id uint32, obj *nicObject) {
 			if p.hairpinHops == 0 || p.sqn != sqn || p.source != m.managerVport() {
 				return false
 			}
-			m.releaseSwitchFrame(p.frame)
+			m.releaseSwitchPacket(p)
 			return true
 		})
 		m.stats.Add(statistics.DiscardDrops, uint64(before-len(q.packets))) // #nosec G115 -- slices.DeleteFunc cannot increase the slice length, so the difference is nonnegative.

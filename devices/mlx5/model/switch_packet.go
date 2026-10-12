@@ -76,6 +76,7 @@ type switchFlowQueue struct {
 }
 
 type switchPacket struct {
+	owned       bool // frame is exclusively owned; release or transfer exactly once
 	flowTag     uint32
 	source      uint16
 	sqn         uint32
@@ -135,8 +136,17 @@ func (m *Model) enqueueSwitch(source uint16, sqn uint32, frame []byte) bool {
 func (m *Model) enqueueSwitchMetadata(source uint16, sqn uint32, frame []byte, metadata *[32]byte, registerB uint32) bool {
 	return m.enqueueSwitchPacket(switchPacket{source: source, sqn: sqn, frame: frame, metadata: metadata, registerB: registerB})
 }
+
+// enqueueSwitchConsume consumes frame, including when admission is rejected.
+func (m *Model) enqueueSwitchConsume(source uint16, sqn uint32, frame []byte) bool {
+	return m.enqueueSwitchPacket(switchPacket{source: source, sqn: sqn, frame: frame, owned: true})
+}
+
 func (m *Model) enqueueSwitchPacket(packet switchPacket) bool {
 	if m.switchDepth >= limits.SoftwareQueueDepth {
+		if packet.owned {
+			device.ReleasePacketConsume(packet.frame)
+		}
 		m.stats.Add(statistics.QueueFullRejections, 1)
 		return false
 	}
@@ -146,11 +156,19 @@ func (m *Model) enqueueSwitchPacket(packet switchPacket) bool {
 		if m.switchFlows == nil {
 			m.switchFlows = make(map[flowKey]*switchFlowQueue)
 		}
-		q = &switchFlowQueue{}
+		if n := len(m.switchQueuePool); n > 0 {
+			q = m.switchQueuePool[n-1]
+			m.switchQueuePool[n-1] = nil
+			m.switchQueuePool = m.switchQueuePool[:n-1]
+		} else {
+			q = &switchFlowQueue{}
+		}
 		m.switchFlows[key] = q
 		m.switchFlowOrder = append(m.switchFlowOrder, key)
 	}
-	packet.frame = m.copySwitchFrame(packet.frame)
+	if !packet.owned {
+		packet.frame = m.copySwitchFrame(packet.frame)
+	}
 	if packet.metadata != nil {
 		metadata := *packet.metadata
 		packet.metadata = &metadata
@@ -223,7 +241,7 @@ func (m *Model) discardSFPackets(function uint16) {
 			if !discard(packet) {
 				return false
 			}
-			m.releaseSwitchFrame(packet.frame)
+			m.releaseSwitchPacket(packet)
 			return true
 		})
 		m.switchDepth -= before - len(q.packets)
@@ -241,6 +259,9 @@ func (m *Model) pruneEmptySwitchFlows() {
 		q := m.switchFlows[key]
 		empty := q == nil || len(q.packets) == 0
 		if empty {
+			if q != nil && len(m.switchQueuePool) < limits.SoftwareQueueDepth {
+				m.switchQueuePool = append(m.switchQueuePool, q)
+			}
 			delete(m.switchFlows, key)
 		}
 		return empty
@@ -283,8 +304,20 @@ func (m *Model) pendingSwitchPackets() []switchPacket {
 // unrelated flows from waiting behind each other's turn in line even though
 // nothing blocks indefinitely anymore, and they are cheap insurance against
 // any future destination type that needs to hold instead of drop.
+// forwardSwitch borrows packet for compatibility with direct callers.
 func (m *Model) forwardSwitch(packet switchPacket) (bool, error) {
-	match, admitted, err := m.ingressMatch(packet)
+	packet.owned = false
+	return m.forwardSwitchPacket(&packet)
+}
+
+// forwardSwitchConsume consumes exclusive packet storage on every return.
+func (m *Model) forwardSwitchConsume(packet switchPacket) (bool, error) {
+	defer func() { device.ReleasePacketConsume(packet.frame) }()
+	return m.forwardSwitchPacket(&packet)
+}
+
+func (m *Model) forwardSwitchPacket(packet *switchPacket) (bool, error) {
+	match, admitted, err := m.ingressMatch(*packet)
 	if err != nil {
 		m.tracePacketDrop(err)
 		m.stats.Add(statistics.SwitchNoMatch, 1)
@@ -294,7 +327,11 @@ func (m *Model) forwardSwitch(packet switchPacket) (bool, error) {
 		m.stats.Add(statistics.SwitchNoMatch, 1)
 		return true, nil
 	}
-	hit, match, evaluation, err := m.evaluateFlowTagged(m.fdbRoot, match, packet.frame, time.Now(), packet.registerB, packet.flowTag)
+	hit, match, evaluation, err := m.evaluateFlowPacket(m.fdbRoot, match, &flowPacket{frame: packet.frame, owned: packet.owned, registerB: packet.registerB, flowTag: packet.flowTag}, time.Now())
+	if packet.owned && len(evaluation.frame) > 0 && &packet.frame[0] != &evaluation.frame[0] {
+		device.ReleasePacketConsume(packet.frame)
+		packet.frame = evaluation.frame
+	}
 	if err != nil {
 		evaluation.commit()
 		m.tracePacketDrop(err)
@@ -302,13 +339,17 @@ func (m *Model) forwardSwitch(packet switchPacket) (bool, error) {
 		return true, nil
 	}
 	if hit != nil && len(hit.branches) != 0 {
-		return m.forwardReplicas(packet, hit, match, evaluation)
+		return m.forwardReplicas(*packet, hit, match, evaluation)
 	}
-	return m.deliverSwitch(packet, hit, match, evaluation)
+	return m.deliverSwitchPacket(packet, hit, match, evaluation)
 }
 
 // deliverSwitch preserves the established single-path queue-full accounting.
 func (m *Model) deliverSwitch(packet switchPacket, hit *flowEntry, match [512]byte, evaluation *flowEvaluation) (bool, error) {
+	packet.owned = false // replicas/direct callers borrow their source buffer
+	return m.deliverSwitchPacket(&packet, hit, match, evaluation)
+}
+func (m *Model) deliverSwitchPacket(packet *switchPacket, hit *flowEntry, match [512]byte, evaluation *flowEvaluation) (bool, error) {
 	packet.frame = evaluation.frame
 	// Every path commits the flow's meter/counter evaluation except a
 	// transient software-queue-full drop: that is an artifact of our own
@@ -350,7 +391,7 @@ func (m *Model) deliverSwitch(packet switchPacket, hit *flowEntry, match [512]by
 			m.stats.Add(statistics.SwitchUnavailable, 1)
 			return true, nil
 		}
-		if result := transmitResult(m.link, packet.frame); result != device.SendQueued {
+		if result := transmitSwitchConsume(m.link, packet); result != device.SendQueued {
 			backpressured = true
 			countTransmitDrop(m.stats, result)
 			return true, nil
@@ -382,12 +423,14 @@ func (m *Model) deliverSwitch(packet switchPacket, hit *flowEntry, match [512]by
 				m.stats.Add(statistics.SwitchUnavailable, 1)
 				return true, nil
 			}
-			if result := transmitResult(link, packet.frame); result != device.SendQueued {
+			nextCounters := h.ports[hit.destination].counters.rx
+			nextCounters.record(packet.frame)
+			if result := transmitSwitchConsume(link, packet); result != device.SendQueued {
 				backpressured = true
 				countTransmitDrop(m.stats, result)
 				return true, nil
 			}
-			h.ports[hit.destination].counters.rx.record(packet.frame)
+			h.ports[hit.destination].counters.rx = nextCounters
 			return true, nil
 		}
 		if hit.destination > 65535 {
@@ -405,7 +448,12 @@ func (m *Model) deliverSwitch(packet switchPacket, hit *flowEntry, match [512]by
 			sf.model.stats.Add(statistics.QueueFullRejections, 1)
 			return true, nil
 		}
-		link.rx = append(link.rx, bytes.Clone(packet.frame))
+		if packet.owned {
+			link.rx = append(link.rx, packet.frame)
+			packet.frame = nil
+		} else {
+			link.rx = append(link.rx, bytes.Clone(packet.frame))
+		}
 		sf.model.stats.Add(statistics.QueueAccepted, 1)
 		sf.model.stats.Queue(uint64(len(link.rx)))
 		sf.model.schedule(packetWork{model: sf.model, kind: workReceive})
@@ -501,4 +549,39 @@ func (m *Model) releaseSwitchFrame(frame []byte) {
 		return
 	}
 	m.switchBuffers = append(m.switchBuffers, frame[:0])
+}
+
+func (m *Model) releaseSwitchPacket(packet switchPacket) {
+	if packet.owned {
+		device.ReleasePacketConsume(packet.frame)
+	} else {
+		m.releaseSwitchFrame(packet.frame)
+	}
+}
+
+// transmitSwitchConsume clears the sender's reference before handing ownership
+// downstream. A legacy borrowed sink completes its copy before release.
+func transmitSwitchConsume(link PacketLink, packet *switchPacket) device.SendResult {
+	if !packet.owned {
+		return transmitResult(link, packet.frame)
+	}
+	frame := packet.frame
+	packet.frame = nil
+	if sink, ok := link.(device.PacketConsumer); ok {
+		return sink.TransmitConsume(frame)
+	}
+	result := transmitResult(link, frame)
+	device.ReleasePacketConsume(frame)
+	return result
+}
+
+func (l *sfPacketLink) TransmitConsume(frame []byte) device.SendResult {
+	if len(frame) < 14 || len(frame) > limits.MaxFrame {
+		device.ReleasePacketConsume(frame)
+		return device.SendInvalid
+	}
+	if l.parent.enqueueSwitchConsume(l.function, 0, frame) {
+		return device.SendQueued
+	}
+	return device.SendFull
 }

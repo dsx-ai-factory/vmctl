@@ -73,7 +73,8 @@ type Model struct {
 	switchFlowOrder   []flowKey
 	switchNextFlow    int
 	switchDepth       int
-	switchBuffers     [][]byte // frontend-owned, bounded reusable packet storage
+	switchQueuePool   []*switchFlowQueue // bounded cache; empty queues hold no packet references
+	switchBuffers     [][]byte           // frontend-owned, bounded reusable packet storage
 	notifier          device.Notifier
 	completionRetry   *time.Timer
 	dispatching       bool

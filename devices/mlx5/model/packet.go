@@ -12,7 +12,9 @@ import (
 )
 
 // PacketLink connects a function to the DPU server. False applies backpressure;
-// implementations copy queued data and never block the frontend callback.
+// TryTransmit borrows and implementations copy queued data. TryReceive transfers
+// exclusive frame ownership. Optional device.PacketConsumer sends transfer it
+// onward without copying. Neither operation blocks the frontend callback.
 type PacketLink interface {
 	TryTransmit([]byte) bool
 	TryReceive() ([]byte, bool)

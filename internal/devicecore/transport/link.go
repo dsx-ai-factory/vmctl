@@ -94,6 +94,31 @@ func (l *Link) TrySend(data []byte) device.SendResult {
 		return device.SendFull
 	}
 }
+
+// SendConsume consumes data on every result, including admission failure.
+func (l *Link) SendConsume(data []byte) (result device.SendResult) {
+	defer func() {
+		if result != device.SendQueued {
+			device.ReleasePacketConsume(data)
+		}
+	}()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(data) == 0 || len(data) > MaxMessage {
+		return device.SendInvalid
+	}
+	if !l.connected {
+		return device.SendDisconnected
+	}
+	select {
+	case l.tx <- data:
+		return device.SendQueued
+	default:
+		l.sendBlocked = true
+		return device.SendFull
+	}
+}
+
 func (l *Link) TryReceive() ([]byte, bool) {
 	select {
 	case data := <-l.rx:
@@ -264,7 +289,8 @@ func transportIOError(ctx context.Context, operation string, err error) error {
 func drain(queue chan []byte) {
 	for {
 		select {
-		case <-queue:
+		case data := <-queue:
+			device.ReleasePacketConsume(data)
 		default:
 			return
 		}
@@ -286,14 +312,16 @@ func (l *Link) read(ctx context.Context, conn net.Conn) error {
 		if size == 0 || size > MaxMessage {
 			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device peer sent an invalid frame length"}
 		}
-		data := make([]byte, size)
+		data := device.AcquirePacket(int(size))
 		if _, err := io.ReadFull(conn, data); err != nil {
+			device.ReleasePacketConsume(data)
 			return transportIOError(ctx, "read device payload", err)
 		}
 		select {
 		case l.rx <- data:
 			l.changes.notify()
 		case <-ctx.Done():
+			device.ReleasePacketConsume(data)
 			return nil
 		}
 	}
