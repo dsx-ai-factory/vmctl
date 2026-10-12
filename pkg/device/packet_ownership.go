@@ -7,7 +7,7 @@ package device
 // including rejection. The caller must not retain aliases after calling them.
 // Borrowed APIs (TrySend/TransmitResult) retain their existing copy contracts.
 // Bounded size-class caches avoid boxing []byte in sync.Pool on every release.
-var packetBuffers = [...]chan []byte{make(chan []byte, 256), make(chan []byte, 256), make(chan []byte, 64)}
+var packetBuffers = [...]chan []byte{make(chan []byte, 256), make(chan []byte, 256), make(chan []byte, 1024)}
 var packetSizes = [...]int{2048, 16384, 65536}
 
 // AcquirePacket returns exclusive, uninitialized storage. Initialize every byte

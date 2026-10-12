@@ -49,3 +49,25 @@ func BenchmarkPacketOwnership(b *testing.B) {
 		ReleasePacketConsume(p)
 	}
 }
+
+// A receive burst keeps buffers owned downstream until the burst drains.
+// Repeated bursts must reuse that working set rather than allocate per packet.
+func TestPacketPoolReusesLargeReceiveBurst(t *testing.T) {
+	var frames [512][]byte
+	allocations := testing.AllocsPerRun(5, func() {
+		for i := range frames {
+			frames[i] = AcquirePacket(65536)
+			frames[i][0] = byte(i)
+		}
+		for i := range frames {
+			if frames[i][0] != byte(i) {
+				t.Fatal("in-flight buffers alias")
+			}
+			ReleasePacketConsume(frames[i])
+			frames[i] = nil
+		}
+	})
+	if allocations != 0 {
+		t.Fatalf("allocations per warmed receive burst = %v, want 0", allocations)
+	}
+}
