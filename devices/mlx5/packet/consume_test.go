@@ -33,7 +33,7 @@ func (p *consumingWirePeer) TryReceive() (device.Message, bool) {
 func TestClientConsumePreservesFramingAndTransfersBacking(t *testing.T) {
 	for _, routed := range []bool{false, true} {
 		peer := &consumingWirePeer{}
-		var peers device.Peers = NewRouter(peer).Packets()
+		peers := NewRouter(peer).Packets()
 		if routed {
 			peers = functionPeers{owner: &Functions{peers: peer}, function: 5}
 		}

@@ -647,7 +647,7 @@ func (c *Client) TransmitConsume(frame []byte) device.SendResult {
 	copy(wire, magic)
 	clear(wire[12:16])
 	binary.LittleEndian.PutUint16(wire[8:10], c.function)
-	binary.LittleEndian.PutUint16(wire[10:12], uint16(size))
+	binary.LittleEndian.PutUint16(wire[10:12], uint16(size)) // #nosec G115 -- frame length is validated above as 14..MaxFrame (9238), within uint16.
 	return device.SendConsume(c.peers, server, wire)
 }
 
