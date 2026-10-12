@@ -53,7 +53,7 @@ library-build image action="build-push": vm-binary launcher
 
 # Run every selected complex acceptance test directly on the L0 host.
 acceptance: vm-binary test-tools
-    "{{ justfile_directory() }}/scripts/run-l0-acceptance.sh"
+    PATH="${GOBIN:-{{ justfile_directory() }}/../build/bin}:$PATH" "{{ justfile_directory() }}/scripts/run-l0-acceptance.sh"
 
 # Pull the L1 matrix and verify host setup, doctor, and daemon operation.
 compat: vm-binary result-tool
