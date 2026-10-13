@@ -84,3 +84,22 @@ func TestFailureDiagnostic(t *testing.T) {
 		t.Fatal("cause was lost")
 	}
 }
+
+func TestStartAvoidsLegacySocketArgumentTruncation(t *testing.T) {
+	directory := "/run/user/1001/vm/abcdefgh/vm/85033840-9f1f-4cb7-9fe0-9514abdeb21d/X8qD1_h_lcOsn2eEb54qhg"
+	client := &Live{LookPath: func(string) (string, error) { return "/usr/bin/passt", nil }, Launch: func(_ context.Context, spec launch.Spec) error {
+		if spec.Directory != directory {
+			t.Fatalf("directory = %q", spec.Directory)
+		}
+		joined := strings.Join(spec.Arguments, " ")
+		for _, want := range []string{"--socket egress.sock", "--log-file " + directory + "/passt.log", "--pid " + directory + "/passt.pid"} {
+			if !strings.Contains(joined, want) {
+				t.Fatalf("missing %q in %q", want, joined)
+			}
+		}
+		return nil
+	}}
+	if err := client.Start(t.Context(), Config{Directory: directory, Socket: directory + "/egress.sock"}); err != nil {
+		t.Fatal(err)
+	}
+}

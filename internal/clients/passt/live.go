@@ -47,7 +47,9 @@ func NewLive() *Live { return &Live{Launch: launch.Launch, LookPath: exec.LookPa
 func Arguments(config Config) ([]string, error) {
 	// Preserve the established management subnet. Host DNS is discovered by
 	// passt; DNS requests to the existing guest resolver are forwarded to it.
-	args := []string{"--one-off", "--socket", config.Socket,
+	// Older passt versions silently truncate long socket arguments. Launch
+	// from the socket directory and pass its basename to preserve the path.
+	args := []string{"--one-off", "--socket", filepath.Base(config.Socket),
 		"--log-file", filepath.Join(filepath.Dir(config.Socket), "passt.log"),
 		"--pid", filepath.Join(filepath.Dir(config.Socket), "passt.pid"),
 		"--address", "10.0.2.15", "--netmask", "24", "--gateway", "10.0.2.2", "--mtu", "1500",
@@ -84,7 +86,7 @@ func (c *Live) Start(ctx context.Context, config Config) error {
 	if err != nil {
 		return err
 	}
-	if err := c.Launch(ctx, launch.Spec{Operation: "passt start", Executable: path, Arguments: args,
+	if err := c.Launch(ctx, launch.Spec{Operation: "passt start", Executable: path, Directory: filepath.Dir(config.Socket), Arguments: args,
 		PIDFile: filepath.Join(config.Directory, "passt.pid"), IdentityPath: identityPath(config.Directory)}); err != nil {
 		return failure("start passt process", config.Directory, err)
 	}

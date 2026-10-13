@@ -4,6 +4,7 @@
 name: L1 host compatibility
 
 on:
+  pull_request:
   push:
     branches:
       - main
@@ -15,8 +16,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: l1-host-compatibility
-  cancel-in-progress: false
+  group: l1-host-compatibility-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   l1-image-build:
@@ -46,7 +47,7 @@ jobs:
         run: |
           set -euo pipefail
           rebuild=false
-          if [[ "$EVENT_NAME" == push ]]; then
+          if [[ "$EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
             if [[ -z "$BEFORE_SHA" || "$BEFORE_SHA" =~ ^0+$ ]]; then
               rebuild=true
             else
