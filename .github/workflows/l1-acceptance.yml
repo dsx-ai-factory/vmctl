@@ -164,6 +164,9 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
+      - name: Analyze storage before setup
+        run: bash scripts/analyze-l1-storage.sh baseline
+
       - name: Install Go
         uses: actions/setup-go@v7
         with:
@@ -179,6 +182,27 @@ jobs:
 
       - name: Prepare VM environment
         uses: ./.github/actions/prep-environment
+
+      - name: Install compatibility result helper
+        shell: bash
+        run: |
+          install -d "$RUNNER_TEMP/vm-tools/bin"
+          go build -o "$RUNNER_TEMP/vm-tools/bin/vm-integration-result" ./integration/cmd/result
+
+      - name: Analyze storage after setup
+        run: bash scripts/analyze-l1-storage.sh after-setup
+
+      - name: Release Go build cache before VM work
+        shell: bash
+        run: |
+          # Both Go executables are installed. The remaining steps use them
+          # directly and need disk space for image layers and writable VM disks.
+          df -h "$GITHUB_WORKSPACE/integration" "$RUNNER_TEMP"
+          go clean -cache
+          df -h "$GITHUB_WORKSPACE/integration" "$RUNNER_TEMP"
+
+      - name: Analyze storage after cache cleanup
+        run: bash scripts/analyze-l1-storage.sh after-cache-cleanup
 
       - name: Validate runner hardware
         shell: bash
@@ -243,15 +267,16 @@ jobs:
         if: env.VM_INTEGRATION_USE_LOCAL == '1'
         run: just --justfile integration/Justfile ci-build
 
-      - name: Install compatibility result helper
-        shell: bash
-        run: |
-          install -d "$RUNNER_TEMP/vm-tools/bin"
-          go build -o "$RUNNER_TEMP/vm-tools/bin/vm-integration-result" ./integration/cmd/result
+      - name: Analyze storage after image build
+        run: bash scripts/analyze-l1-storage.sh after-image-build
 
       - name: Run L1 host compatibility
         id: compatibility
         run: integration/scripts/run-l1-compat.sh
+
+      - name: Analyze storage after L1
+        if: always()
+        run: bash scripts/analyze-l1-storage.sh after-l1
 
       - name: Retain L1 compatibility manifests
         if: always() && steps.compatibility.outcome != 'skipped'

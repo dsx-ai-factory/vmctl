@@ -32,6 +32,53 @@ assert "      - name: Build the L1 image under review\n        if: env.VM_INTEGR
 for name in ('Isolate Docker credentials', 'Validate runner configuration', 'Log in to NVCR'):
     assert f"      - name: {name}\n        if: env.VM_INTEGRATION_USE_LOCAL != '1'\n" in matrix
 
+# Install all Go tools before discarding compiler outputs, and reclaim those
+# outputs before checking capacity or starting any VM work.
+ordered_steps = ('Prepare VM environment', 'Install compatibility result helper',
+                 'Release Go build cache before VM work', 'Validate runner hardware',
+                 'Build the L1 image under review', 'Run L1 host compatibility')
+positions = [matrix.index(f'      - name: {name}\n') for name in ordered_steps]
+assert positions == sorted(positions), positions
+cleanup = matrix.split('      - name: Release Go build cache before VM work\n', 1)[1]
+cleanup = cleanup.split('        run: |\n', 1)[1].split('\n      - name:', 1)[0]
+cleanup = textwrap.dedent(cleanup)
+result = subprocess.run(['bash', '-euo', 'pipefail', '-c',
+                         'go() { printf "go %s\\n" "$*"; }\n'
+                         'df() { printf "df %s\\n" "$*"; }\n' + cleanup],
+                        env=dict(os.environ, GITHUB_WORKSPACE='/checkout', RUNNER_TEMP='/runner-temp'),
+                        capture_output=True, text=True)
+assert result.returncode == 0, result
+assert result.stdout.splitlines() == [
+    'df -h /checkout/integration /runner-temp', 'go clean -cache',
+    'df -h /checkout/integration /runner-temp'], result.stdout
+
+# Diagnose the same runner at each boundary, including failed L1 runs.
+diagnostic_steps = ('Analyze storage before setup', 'Install Go',
+                    'Prepare VM environment', 'Analyze storage after setup',
+                    'Release Go build cache before VM work',
+                    'Analyze storage after cache cleanup', 'Validate runner hardware',
+                    'Build the L1 image under review', 'Analyze storage after image build',
+                    'Run L1 host compatibility', 'Analyze storage after L1',
+                    'Remove per-run state')
+positions = [matrix.index(f'      - name: {name}\n') for name in diagnostic_steps]
+assert positions == sorted(positions), positions
+assert '      - name: Analyze storage after L1\n        if: always()\n' in matrix
+analyzer = Path(sys.argv[1]).parents[2] / 'scripts/analyze-l1-storage.sh'
+# Mock the bounded probes: exercise both successful and unavailable tools,
+# without scanning the development host or contacting Docker.
+for status in (0, 124, 127):
+    result = subprocess.run(['bash', '-c',
+        'timeout() { printf "probe %s\\n" "$*"; return "$PROBE_STATUS"; }; '
+        'export -f timeout; bash "$1" fixture', 'test', str(analyzer)],
+        env=dict(os.environ, GITHUB_WORKSPACE='/tmp', RUNNER_TEMP='/tmp',
+                 PROBE_STATUS=str(status)), capture_output=True, text=True)
+    assert result.returncode == 0, result
+    assert 'probe 30s df -hT' in result.stdout, result.stdout
+    assert 'probe 30s sudo -n du -x -B1 --max-depth=1 -- /usr' in result.stdout
+    assert 'probe 30s docker system df' in result.stdout
+    assert result.stdout.endswith('::endgroup::\n'), result.stdout
+    assert ('Storage probe incomplete' in result.stderr) == bool(status), result.stderr
+
 # Execute the actual storage check with separate workspace and temporary
 # filesystems. Images and VM state are stored under integration, not RUNNER_TEMP.
 hardware = matrix.split('      - name: Validate runner hardware\n', 1)[1]
