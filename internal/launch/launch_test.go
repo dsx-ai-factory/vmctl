@@ -189,3 +189,21 @@ func TestFailureDiagnostic(t *testing.T) {
 		t.Fatal("cause lost")
 	}
 }
+
+func TestLaunchUsesWorkingDirectory(t *testing.T) {
+	directory := t.TempDir()
+	if err := Launch(t.Context(), Spec{Operation: "test working directory", Executable: "/bin/sh", Directory: directory, Arguments: []string{"-c", "pwd -P > working-directory"}}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(directory, "working-directory"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.EvalSymlinks(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != want+"\n" {
+		t.Fatalf("working directory = %q, want %q", got, want)
+	}
+}

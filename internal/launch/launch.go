@@ -25,6 +25,7 @@ import (
 type Spec struct {
 	Operation    string
 	Executable   string
+	Directory    string
 	Arguments    []string
 	ExtraFiles   []*os.File
 	PIDFile      string
@@ -93,7 +94,7 @@ func Launch(ctx context.Context, spec Spec) (returnErr error) {
 }
 
 func run(ctx context.Context, spec Spec) error {
-	if err := subprocess.Run(ctx, subprocess.Spec{Operation: spec.Operation, Executable: spec.Executable, Arguments: spec.Arguments, ExtraFiles: spec.ExtraFiles}); err != nil {
+	if err := subprocess.Run(ctx, subprocess.Spec{Operation: spec.Operation, Executable: spec.Executable, Directory: spec.Directory, Arguments: spec.Arguments, ExtraFiles: spec.ExtraFiles}); err != nil {
 		return failure("launch process", spec.Executable, err)
 	}
 	return nil
