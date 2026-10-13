@@ -18,17 +18,23 @@ type meterAction struct {
 // Keep credits and counters in a transaction so transport retries and teardown
 // lookups cannot consume another token or count the same packet twice.
 type flowEvaluation struct {
-	packet    *flowPacket
-	flowTag   uint32
-	frame     []byte
-	meters    map[*meterObject][2]meterCredit
-	counters  []*flowCounter
-	octets    uint64
-	metadata  [32]byte
-	registerB uint32
+	now          time.Time
+	packet       *flowPacket
+	flowTag      uint32
+	frame        []byte
+	meters       map[*meterObject][2]meterCredit
+	firstCounter *flowCounter // common single-counter transaction needs no slice allocation
+	counters     []*flowCounter
+	octets       uint64
+	metadata     [32]byte
+	registerB    uint32
 }
 
 func (e *flowEvaluation) commit() {
+	if counter := e.firstCounter; counter != nil {
+		counter.packets++
+		counter.octets += e.octets
+	}
 	for meter, credits := range e.meters {
 		meter.credit = credits
 	}
@@ -63,45 +69,69 @@ func (m *Model) evaluateFlowTagged(table uint32, match [512]byte, frame []byte, 
 }
 
 func (m *Model) evaluateFlowPacket(table uint32, match [512]byte, packet *flowPacket, now time.Time) (*flowEntry, [512]byte, *flowEvaluation, error) {
-	evaluation := &flowEvaluation{octets: uint64(len(packet.frame)), packet: packet}
-	hit, match, _, err := m.walkPacketFlowResult(table, match, func(entry *flowEntry, match *[512]byte) {
-		if action := entry.meter; action != nil {
-			object := m.meters[action.id]
-			color := uint64(0)
-			if object != nil {
-				parameters := object.data[int(action.index)*32 : int(action.index+1)*32]
-				if parameters[0]&0x80 == 0 {
-					color = 2
-				} else {
-					credits, exists := evaluation.meters[object]
-					if !exists {
-						credits = object.credit
-					}
-					next, green := credits[action.index].consume(parameters, 128, now)
-					credits[action.index] = next
-					if evaluation.meters == nil {
-						evaluation.meters = make(map[*meterObject][2]meterCredit)
-					}
-					evaluation.meters[object] = credits
-					if green {
-						color = 2
-					}
-				}
-			}
-			offset := 192 + 16 + 4*(7-int(action.register))
-			value := binary.BigEndian.Uint32(match[offset : offset+4])
-			mask := action.colorMask
-			if mask == 0 {
-				mask = 3
-			} // Existing kernel rule contract.
-			binary.BigEndian.PutUint32(match[offset:offset+4], value&^mask|uint32(color))
-		}
-		if counter := m.flowCounters[entry.counter]; counter != nil {
-			evaluation.counters = append(evaluation.counters, counter)
-		}
-	}, packet)
+	evaluation := &flowEvaluation{}
+	hit, match, err := m.evaluateFlowPacketInto(table, match, packet, now, evaluation)
+	evaluation.packet = packet
+	return hit, match, evaluation, err
+}
+
+// evaluateFlowPacketInto keeps synchronous forwarding state with its caller.
+// The existing pointer-returning API remains available to retained transactions.
+func (m *Model) evaluateFlowPacketInto(table uint32, match [512]byte, packet *flowPacket, now time.Time, evaluation *flowEvaluation) (*flowEntry, [512]byte, error) {
+	*evaluation = flowEvaluation{octets: uint64(len(packet.frame)), now: now}
+	effects := flowWalkEffects{evaluation: evaluation, applyMeters: true}
+	hit, match, _, err := m.walkPacketFlowResult(table, match, &effects, packet)
 	evaluation.frame = packet.frame
 	evaluation.registerB = packet.registerB
 	evaluation.flowTag = packet.flowTag
-	return hit, match, evaluation, err
+	return hit, match, err
+}
+
+// flowWalkEffects keeps rule accounting concrete so the compiler can prove
+// that apply never retains the walker's match buffer. Credits and counters
+// remain speculative until the existing flowEvaluation.commit call.
+type flowWalkEffects struct {
+	evaluation  *flowEvaluation
+	applyMeters bool
+}
+
+func (e *flowWalkEffects) apply(m *Model, entry *flowEntry, match *[512]byte) {
+	if action := entry.meter; e.applyMeters && action != nil {
+		object := m.meters[action.id]
+		color := uint64(0)
+		if object != nil {
+			parameters := object.data[int(action.index)*32 : int(action.index+1)*32]
+			if parameters[0]&0x80 == 0 {
+				color = 2
+			} else {
+				credits, exists := e.evaluation.meters[object]
+				if !exists {
+					credits = object.credit
+				}
+				next, green := credits[action.index].consume(parameters, 128, e.evaluation.now)
+				credits[action.index] = next
+				if e.evaluation.meters == nil {
+					e.evaluation.meters = make(map[*meterObject][2]meterCredit)
+				}
+				e.evaluation.meters[object] = credits
+				if green {
+					color = 2
+				}
+			}
+		}
+		offset := 192 + 16 + 4*(7-int(action.register))
+		value := binary.BigEndian.Uint32(match[offset : offset+4])
+		mask := action.colorMask
+		if mask == 0 {
+			mask = 3
+		} // Existing kernel rule contract.
+		binary.BigEndian.PutUint32(match[offset:offset+4], value&^mask|uint32(color))
+	}
+	if counter := m.flowCounters[entry.counter]; counter != nil {
+		if e.evaluation.firstCounter == nil {
+			e.evaluation.firstCounter = counter
+		} else {
+			e.evaluation.counters = append(e.evaluation.counters, counter)
+		}
+	}
 }

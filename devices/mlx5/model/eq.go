@@ -33,6 +33,8 @@ func (m *Model) resetResources() {
 		}
 	}
 
+	m.packetDMA = new(packetDMAScratch)
+	m.receiveVLAN = nil
 	m.preboot = prebootState{}
 	m.givenPages = nil
 	m.counters = ethernetCounters{}
@@ -227,7 +229,8 @@ func (m *Model) emitEvent(eq *eventQueue, kind, subtype byte, data [32]byte) err
 	if eq.producer-eq.consumer >= uint32(1)<<eq.logSize {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "mlx5 event queue is full"}
 	}
-	var event [64]byte
+	m.packetDMA.event = [64]byte{}
+	event := m.packetDMA.event[:]
 	event[1], event[3] = kind, subtype
 	copy(event[32:], data[:])
 	event[63] = byte((eq.producer >> eq.logSize) & 1)

@@ -3,11 +3,29 @@
 
 package device
 
+import "sync/atomic"
+
 // Packet buffers have one owner. Consume methods take ownership on every result,
 // including rejection. The caller must not retain aliases after calling them.
 // Borrowed APIs (TrySend/TransmitResult) retain their existing copy contracts.
 // Bounded size-class caches avoid boxing []byte in sync.Pool on every release.
-var packetBuffers = [...]chan []byte{make(chan []byte, 256), make(chan []byte, 256), make(chan []byte, 1024)}
+// Retain bursts spanning multiple transport/router queues in every size class.
+// Storage is allocated on demand; the cache bounds retention, not traffic.
+const packetCacheDepth = 1024
+
+var packetBuffers = [...]chan []byte{make(chan []byte, packetCacheDepth), make(chan []byte, packetCacheDepth), make(chan []byte, packetCacheDepth)}
+var packetAllocationCounts [4]atomic.Uint64
+
+// PacketAllocationCounts returns cumulative buffer allocations for the 2 KiB,
+// 16 KiB, 64 KiB, and oversized classes. Cache hits do not increment counters.
+// Each counter is atomic; the combined snapshot is not transactional.
+func PacketAllocationCounts() (counts [4]uint64) {
+	for i := range counts {
+		counts[i] = packetAllocationCounts[i].Load()
+	}
+	return
+}
+
 var packetSizes = [...]int{2048, 16384, 65536}
 
 // AcquirePacket returns exclusive, uninitialized storage. Initialize every byte
@@ -24,19 +42,22 @@ func AcquirePacket(size int) []byte {
 			}
 		default:
 		}
+		packetAllocationCounts[i].Add(1)
 		return make([]byte, size, capacity)
 	}
+	packetAllocationCounts[3].Add(1)
 	return make([]byte, size)
 }
 
 // ReleasePacketConsume consumes exclusive storage. No alias may be read, written,
-// or released afterward. Oversized buffers and excess cached buffers are collected.
+// or released afterward. Only exact size-class capacities are cached; other
+// capacities and excess cached buffers are collected.
 func ReleasePacketConsume(b []byte) {
 	if cap(b) == 0 {
 		return
 	}
 	for i, capacity := range packetSizes {
-		if cap(b) > capacity {
+		if cap(b) != capacity {
 			continue
 		}
 		select {

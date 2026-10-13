@@ -569,16 +569,16 @@ const (
 	flowInvalid
 )
 
-func (m *Model) walkFlow(table uint32, match [512]byte, visit func(*flowEntry, *[512]byte)) (*flowEntry, [512]byte, error) {
-	hit, result, _, err := m.walkFlowResult(table, match, visit)
+func (m *Model) walkFlow(table uint32, match [512]byte, effects *flowWalkEffects) (*flowEntry, [512]byte, error) {
+	hit, result, _, err := m.walkFlowResult(table, match, effects)
 	return hit, result, err
 }
 
-func (m *Model) walkFlowResult(table uint32, match [512]byte, visit func(*flowEntry, *[512]byte)) (*flowEntry, [512]byte, flowEnd, error) {
-	return m.walkPacketFlowResult(table, match, visit, nil)
+func (m *Model) walkFlowResult(table uint32, match [512]byte, effects *flowWalkEffects) (*flowEntry, [512]byte, flowEnd, error) {
+	return m.walkPacketFlowResult(table, match, effects, nil)
 }
 
-func (m *Model) walkPacketFlowResult(table uint32, match [512]byte, visit func(*flowEntry, *[512]byte), packet *flowPacket) (*flowEntry, [512]byte, flowEnd, error) {
+func (m *Model) walkPacketFlowResult(table uint32, match [512]byte, effects *flowWalkEffects, packet *flowPacket) (*flowEntry, [512]byte, flowEnd, error) {
 	invalid := func(condition string) error {
 		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "mlx5 packet steering failed", Fields: []diagnostic.Field{{Label: "flow table ID", Value: fmt.Sprint(table)}, {Label: "rejected condition", Value: condition}}}
 	}
@@ -692,8 +692,8 @@ func (m *Model) walkPacketFlowResult(table uint32, match [512]byte, visit func(*
 				}
 			}
 		}
-		if visit != nil {
-			visit(hit, &match)
+		if effects != nil {
+			effects.apply(m, hit, &match)
 		}
 		// RTC ALWAYS applies after this STE's actions and before the next
 		// lookup. STC IGNORE inherits it; explicit STC reparse remains valid.

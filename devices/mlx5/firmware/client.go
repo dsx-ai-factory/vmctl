@@ -92,13 +92,14 @@ func decodeConfig(b []byte) (configFrame, bool) {
 // Client polls only during frontend callbacks. Reset obtains one new durable
 // activation token; retries retain it. No default is invented while disconnected.
 type Client struct {
-	peers     device.Peers
-	host      bool
-	request   configFrame
-	sent      time.Time
-	current   *control.Configuration
-	connected bool
-	refresh   bool
+	peerBuffer []device.PeerInfo
+	peers      device.Peers
+	host       bool
+	request    configFrame
+	sent       time.Time
+	current    *control.Configuration
+	connected  bool
+	refresh    bool
 }
 
 func NewClient(peers device.Peers, host bool) *Client {
@@ -119,7 +120,8 @@ func (c *Client) Reset() {
 func (c *Client) Poll() (*control.Configuration, bool) {
 	var server device.PeerID
 	connected := false
-	for _, p := range c.peers.List() {
+	c.peerBuffer = device.AppendPeers(c.peers, c.peerBuffer[:0])
+	for _, p := range c.peerBuffer {
 		if p.Port == "server" {
 			server = p.ID
 			connected = p.Connected
