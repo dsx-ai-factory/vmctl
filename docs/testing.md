@@ -101,8 +101,8 @@ three jobs run concurrently. Every cell installs the candidate, runs `vm setup`
 and `vm doctor` twice, verifies the user daemon, and sends `vm network list`.
 It does not execute functional tests or start an L2 guest.
 Pull-request and merge-queue jobs build their L1 image from the checkout on
-GitHub-hosted runners. Main publishes changed image inputs; main, nightly, and
-manual jobs consume the published images.
+NVIDIA runners (`nv-cpu-general`, `linux-amd64-cpu16`). Main publishes changed
+image inputs; main, nightly, and manual jobs consume the published images.
 
 The reusable L0 workflow accepts an exact AMD64 Ubuntu root OCI manifest
 digest from its caller and creates one job per functional acceptance case. The

@@ -137,7 +137,9 @@ jobs:
       (needs.l1-image-build.result == 'success' ||
        (needs.l1-image-build.result == 'skipped' &&
         (github.event_name == 'pull_request' || github.event_name == 'merge_group')))
-    runs-on: ubuntu-latest
+    runs-on:
+      group: nv-cpu-general
+      labels: linux-amd64-cpu16
     timeout-minutes: 180
     strategy:
       fail-fast: false
@@ -191,18 +193,6 @@ jobs:
 
       - name: Analyze storage after setup
         run: bash scripts/analyze-l1-storage.sh after-setup
-
-      - name: Release Go build cache before VM work
-        shell: bash
-        run: |
-          # Both Go executables are installed. The remaining steps use them
-          # directly and need disk space for image layers and writable VM disks.
-          df -h "$GITHUB_WORKSPACE/integration" "$RUNNER_TEMP"
-          go clean -cache
-          df -h "$GITHUB_WORKSPACE/integration" "$RUNNER_TEMP"
-
-      - name: Analyze storage after cache cleanup
-        run: bash scripts/analyze-l1-storage.sh after-cache-cleanup
 
       - name: Validate runner hardware
         shell: bash

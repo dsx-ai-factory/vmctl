@@ -174,7 +174,7 @@ are launched directly; their lifetimes are independent of the VM daemon.
 The harness isolates its daemon socket and configuration in per-run directories
 and does not need a systemd user manager. CI installs `vm` and
 `vm-integration-result` into PATH. Pull requests and merge-queue entries build
-the selected image from the checkout on each disposable GitHub-hosted runner
+the selected image from the checkout on each NVIDIA runner
 using `just --justfile integration/Justfile ci-build`; they do not need registry
 credentials or publish images. Main publishes changed image inputs through the
 launcher container, and main, nightly, and manual compatibility runs consume

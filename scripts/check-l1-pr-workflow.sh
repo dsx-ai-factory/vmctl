@@ -21,8 +21,8 @@ assert '  push:\n' not in workflow
 assert '    uses: ./.github/workflows/l1-acceptance.yml\n' in required_ci
 assert "    if: github.event_name != 'pull_request' && github.event_name != 'merge_group'\n" in workflow
 matrix = workflow.split('  l1-compatibility:\n', 1)[1]
-assert '    runs-on: ubuntu-latest\n' in matrix
-assert '      group: nv-cpu-general\n' not in matrix
+assert '    runs-on:\n      group: nv-cpu-general\n      labels: linux-amd64-cpu16\n' in matrix
+assert '    runs-on: ubuntu-latest\n' not in matrix
 assert "needs.l1-image-build.result == 'success'" in matrix
 assert "needs.l1-image-build.result == 'skipped'" in matrix
 assert "github.event_name == 'pull_request' || github.event_name == 'merge_group'" in matrix
@@ -32,31 +32,12 @@ assert "      - name: Build the L1 image under review\n        if: env.VM_INTEGR
 for name in ('Isolate Docker credentials', 'Validate runner configuration', 'Log in to NVCR'):
     assert f"      - name: {name}\n        if: env.VM_INTEGRATION_USE_LOCAL != '1'\n" in matrix
 
-# Install all Go tools before discarding compiler outputs, and reclaim those
-# outputs before checking capacity or starting any VM work.
-ordered_steps = ('Prepare VM environment', 'Install compatibility result helper',
-                 'Release Go build cache before VM work', 'Validate runner hardware',
-                 'Build the L1 image under review', 'Run L1 host compatibility')
-positions = [matrix.index(f'      - name: {name}\n') for name in ordered_steps]
-assert positions == sorted(positions), positions
-cleanup = matrix.split('      - name: Release Go build cache before VM work\n', 1)[1]
-cleanup = cleanup.split('        run: |\n', 1)[1].split('\n      - name:', 1)[0]
-cleanup = textwrap.dedent(cleanup)
-result = subprocess.run(['bash', '-euo', 'pipefail', '-c',
-                         'go() { printf "go %s\\n" "$*"; }\n'
-                         'df() { printf "df %s\\n" "$*"; }\n' + cleanup],
-                        env=dict(os.environ, GITHUB_WORKSPACE='/checkout', RUNNER_TEMP='/runner-temp'),
-                        capture_output=True, text=True)
-assert result.returncode == 0, result
-assert result.stdout.splitlines() == [
-    'df -h /checkout/integration /runner-temp', 'go clean -cache',
-    'df -h /checkout/integration /runner-temp'], result.stdout
+assert 'go clean -cache' not in matrix
 
 # Diagnose the same runner at each boundary, including failed L1 runs.
 diagnostic_steps = ('Analyze storage before setup', 'Install Go',
-                    'Prepare VM environment', 'Analyze storage after setup',
-                    'Release Go build cache before VM work',
-                    'Analyze storage after cache cleanup', 'Validate runner hardware',
+                    'Prepare VM environment', 'Install compatibility result helper',
+                    'Analyze storage after setup', 'Validate runner hardware',
                     'Build the L1 image under review', 'Analyze storage after image build',
                     'Run L1 host compatibility', 'Analyze storage after L1',
                     'Remove per-run state')
@@ -173,5 +154,5 @@ for parallel_result in ('success', 'failure', 'cancelled', 'skipped'):
         assert result.stderr == expected, (parallel_result, l1_result, result.stderr)
         assert result.stdout == '', result.stdout
 print('The existing Required CI gate requires static and L1 checks to succeed.')
-print('Every PR and merge queue runs all five L1 hosts on GitHub-hosted runners; only main publishes images.')
+print('Every PR and merge queue runs all five L1 hosts on NVIDIA runners; only main publishes images.')
 PY
