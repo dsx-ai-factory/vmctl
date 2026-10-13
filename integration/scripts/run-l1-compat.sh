@@ -40,6 +40,10 @@ finalize_run() {
     printf 'Failed to stop the L1 compatibility daemon.\n' >&2
     status=1
   fi
+  if [[ "$status" != 0 ]] && ! capture_vm_runtime_diagnostics \
+      "$RESULTS_DIR/runtime-diagnostics" "$RUN_ROOT/vm-daemon.log" "$L1_RUNTIME_DIR"; then
+    printf 'warning: final L1 process logs could not be retained; continuing cleanup\n' >&2
+  fi
   if ! remove_vm_runtime_directory "$L1_RUNTIME_DIR"; then
     printf 'Failed to remove the L1 compatibility runtime directory.\n' >&2
     status=1
@@ -108,6 +112,11 @@ capture_l1_diagnostics() {
   if ! install -d -m 0700 "$diagnostics_dir"; then
     return 1
   fi
+  if ! capture_vm_runtime_diagnostics "$diagnostics_dir" "$RUN_ROOT/vm-daemon.log" "$L1_RUNTIME_DIR"; then
+    printf 'warning: L1 process logs could not be retained; continuing cleanup\n' >&2
+  fi
+  capture_l1_diagnostic apparmor "$diagnostics_dir/apparmor.log" \
+    sudo -n journalctl -k --since "$RUN_STARTED_AT" --no-pager --grep='apparmor=.*DENIED'
   capture_l1_diagnostic machine "$diagnostics_dir/machine.json" \
     "$VM_BINARY" --state-dir "$state_dir" inspect l1
   capture_l1_diagnostic console "$diagnostics_dir/serial-console.log" \
