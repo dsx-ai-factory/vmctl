@@ -30,7 +30,7 @@ policy, or ambient VM state.
 | Example contracts | Definition validation and host-safe behavioral contracts owned by repository examples | Temporary files and controlled child processes documented by each test | `just check-examples [name]`, `just test-examples [name]` | Definitions on every pull request and `main` push; tests after every `main` push and by manual dispatch |
 | Opt-in host integration | One explicitly selected real host or remote boundary | Only the named test's documented host mutation or remote access | Test-specific environment variable or Just target | Manual |
 | L0 functional acceptance | Real client/daemon configuration, QEMU, Packer, Distribution compatibility, registry transfer, namespaces, AppArmor, WireGuard/VXLAN, PXE, guest boot, networking, and power control | Dedicated amd64 host with required vhost-vsock and TUN devices; KVM when available and TCG otherwise | `just test-acceptance <key>` | Manual with an explicitly supplied library-root digest |
-| L1 host compatibility | Clean operating-system setup, repeated doctor and daemon setup, user-service activation, and one read-only daemon command | One L1 VM per supported or qualified OS, using KVM when available and TCG otherwise; no L2 guest or image build inside L1 | `just test-compat <base>` | Required on every pull request and merge-queue entry; every `main` push, daily from `main`, and manual dispatch |
+| L1 host compatibility | Clean operating-system setup, repeated doctor and daemon setup, user-service activation, and one read-only daemon command | One L1 VM per supported or qualified OS, using KVM when available and TCG otherwise; no L2 guest or image build inside L1 | `just test-compat <base>` | After pushes to `main` on NVIDIA runners; outside the PR and merge-queue gate |
 | Full aggregate | Every host-safe test followed by direct-host L0 functional acceptance | Host-safe effects followed by the L0 boundary above | `just test-full` | Manual on a prepared amd64 host |
 | Reusable-library acceptance | Per-image boot and functional contracts plus explicit multi-image composition | Direct VM stacks on a KVM host | `just test-library <key>` | Manual |
 
@@ -100,9 +100,9 @@ Debian 13, Ubuntu 22.04, Ubuntu 24.04, Ubuntu 26.04, and Rocky 10.2. At most
 three jobs run concurrently. Every cell installs the candidate, runs `vm setup`
 and `vm doctor` twice, verifies the user daemon, and sends `vm network list`.
 It does not execute functional tests or start an L2 guest.
-Pull-request and merge-queue jobs build their L1 image from the checkout on
-NVIDIA runners (`nv-cpu-general`, `linux-amd64-cpu16`). Main publishes changed
-image inputs; main, nightly, and manual jobs consume the published images.
+L1 runs only after pushes to `main`, on NVIDIA runners (`nv-cpu-general`,
+`linux-amd64-cpu16`). Changed image inputs are published before the compatibility
+matrix consumes the images. PR and merge-queue checks do not invoke L1.
 
 The reusable L0 workflow accepts an exact AMD64 Ubuntu root OCI manifest
 digest from its caller and creates one job per functional acceptance case. The

@@ -121,11 +121,10 @@ Ubuntu 26.04, and Rocky 10.2. Each matrix cell performs this sequence:
 Native setup compiles and verifies both QEMU guest architectures through the
 installed `vm` command, without a source checkout in L1. These two cells allow
 90 minutes per native setup invocation for TCG runners; default setup retains
-its existing deadline. All five cells run as required checks on every pull
-request and merge-queue entry, as well as main pushes. The existing Required CI
-completion job requires both static checks and the L1 matrix to succeed; a
-failed, cancelled, or skipped matrix blocks merging. Nightly and manual runs
-remain available. L0 device acceptance covers actual native device launches.
+its existing deadline. All five cells run on NVIDIA runners after pushes to
+`main`. L1 is separate from the required pull-request and merge-queue checks;
+it does not run on PRs, merge queues, schedules, or manual dispatch.
+L0 device acceptance covers actual native device launches.
 
 Debian and Ubuntu begin without the runtime dependency set, so host setup must
 configure the Packer repository and install all required packages. Rocky is a
@@ -173,12 +172,9 @@ All image builds and L1 lifecycle operations go through the repository-built
 are launched directly; their lifetimes are independent of the VM daemon.
 The harness isolates its daemon socket and configuration in per-run directories
 and does not need a systemd user manager. CI installs `vm` and
-`vm-integration-result` into PATH. Pull requests and merge-queue entries build
-the selected image from the checkout on each NVIDIA runner
-using `just --justfile integration/Justfile ci-build`; they do not need registry
-credentials or publish images. Main publishes changed image inputs through the
-launcher container, and main, nightly, and manual compatibility runs consume
-published images. KVM accelerates the L1 guest when the host exposes a usable device; otherwise the same compatibility
+`vm-integration-result` into PATH. Main pushes publish changed image inputs
+through the launcher container before the compatibility matrix consumes the
+published images on NVIDIA runners. KVM accelerates the L1 guest when the host exposes a usable device; otherwise the same compatibility
 sequence runs with QEMU TCG. The Ubuntu 26.04 root image pins the portable
 `qemu64` model in image metadata. Rocky 10.2 pins `max` to provide its required
 x86-64-v3 feature baseline. Each L1 child inherits its root CPU model.
