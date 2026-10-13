@@ -95,7 +95,7 @@ func TestFlowWalkEffectsModes(t *testing.T) {
 				t.Fatalf("meter color/mask: got %x, want a6", match[239])
 			}
 		}
-		if counter.packets != 0 || len(evaluation.counters) != 1 {
+		if counter.packets != 0 || evaluation.firstCounter != counter || len(evaluation.counters) != 0 {
 			t.Fatal("counter not staged exactly once")
 		}
 		evaluation.commit()

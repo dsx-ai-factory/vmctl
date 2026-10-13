@@ -16,7 +16,8 @@ import (
 // All access runs on the owning frontend thread, including guest DMA and EQs.
 // No filesystem, background worker, or polling timer is involved.
 type hostFunctions struct {
-	peers device.Peers
+	peers      device.Peers
+	peerBuffer []device.PeerInfo
 	// subscription reports when peer membership or connectivity might have
 	// changed, so handleHostFunctions can skip peers.List()'s allocation on
 	// every call and only recheck when something actually happened.
@@ -248,7 +249,8 @@ func (m *Model) handleHostFunctions() error {
 		}
 		var peer device.PeerID
 		connected := false
-		for _, p := range h.peers.List() {
+		h.peerBuffer = device.AppendPeers(h.peers, h.peerBuffer[:0])
+		for _, p := range h.peerBuffer {
 			if p.Port == role {
 				if peer != "" {
 					peer = ""

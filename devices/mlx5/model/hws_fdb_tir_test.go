@@ -130,7 +130,7 @@ func TestHWSFDBTIRQueuedDelivery(t *testing.T) {
 					t.Fatal("hairpin not processed")
 				}
 				pendingFDB := m.pendingSwitchPackets()
-				if len(pendingFDB) != 1 || pendingFDB[0].registerB != 0xdeadbeef || binary.BigEndian.Uint32(pendingFDB[0].metadata[20:]) != 0xabcdef12 {
+				if len(pendingFDB) != 1 || pendingFDB[0].registerB != 0xdeadbeef || binary.BigEndian.Uint32(pendingFDB[0].queuedMetadata[20:]) != 0xabcdef12 {
 					t.Fatal("TX/FDB handoff lost metadata")
 				}
 				if err := m.HandleEvents(); err != nil {

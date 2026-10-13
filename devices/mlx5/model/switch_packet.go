@@ -73,17 +73,19 @@ func flowKeyFor(frame []byte) flowKey {
 // Model.switchFlowOrder is their round-robin service order.
 type switchFlowQueue struct {
 	packets []switchPacket
+	buffer  []switchPacket // retains storage when the active FIFO advances
 }
 
 type switchPacket struct {
-	owned       bool // frame is exclusively owned; release or transfer exactly once
-	flowTag     uint32
-	source      uint16
-	sqn         uint32
-	frame       []byte
-	metadata    *[32]byte
-	registerB   uint32
-	hairpinHops byte
+	owned          bool // frame is exclusively owned; release or transfer exactly once
+	flowTag        uint32
+	source         uint16
+	sqn            uint32
+	frame          []byte
+	metadata       *[32]byte
+	queuedMetadata [32]byte // enqueue snapshots metadata without retaining caller storage
+	registerB      uint32
+	hairpinHops    byte
 }
 
 type sfPacketLink struct {
@@ -170,8 +172,22 @@ func (m *Model) enqueueSwitchPacket(packet switchPacket) bool {
 		packet.frame = m.copySwitchFrame(packet.frame)
 	}
 	if packet.metadata != nil {
-		metadata := *packet.metadata
-		packet.metadata = &metadata
+		packet.queuedMetadata = *packet.metadata
+		packet.metadata = nil
+	}
+	if len(q.packets) == cap(q.packets) {
+		// Compact only when at least half the buffer is free. At an exhausted
+		// tail this keeps the source and destination disjoint, so clearing
+		// consumed references cannot erase the retained FIFO.
+		if len(q.packets)+1 <= cap(q.buffer)/2 {
+			packets := q.buffer[:len(q.packets)]
+			copy(packets, q.packets)
+			clear(q.packets)
+			q.packets = packets
+		} else {
+			q.packets = slices.Grow(q.packets, len(q.packets)+2)
+			q.buffer = q.packets[:0]
+		}
 	}
 	q.packets = append(q.packets, packet)
 	m.switchDepth++
@@ -198,6 +214,8 @@ func switchMatch(packet switchPacket) [512]byte {
 	match := packetMatch(packet.frame)
 	if packet.metadata != nil {
 		copy(match[208:240], packet.metadata[:])
+	} else {
+		copy(match[208:240], packet.queuedMetadata[:])
 	}
 	set(match[64:], "fte_match_set_misc", "source_port", uint64(packet.source))
 	set(match[64:], "fte_match_set_misc", "source_sqn", uint64(packet.sqn))
@@ -327,7 +345,10 @@ func (m *Model) forwardSwitchPacket(packet *switchPacket) (bool, error) {
 		m.stats.Add(statistics.SwitchNoMatch, 1)
 		return true, nil
 	}
-	hit, match, evaluation, err := m.evaluateFlowPacket(m.fdbRoot, match, &flowPacket{frame: packet.frame, owned: packet.owned, registerB: packet.registerB, flowTag: packet.flowTag}, time.Now())
+	var state flowEvaluation
+	evaluation := &state
+	flow := flowPacket{frame: packet.frame, owned: packet.owned, registerB: packet.registerB, flowTag: packet.flowTag}
+	hit, match, err := m.evaluateFlowPacketInto(m.fdbRoot, match, &flow, time.Now(), evaluation)
 	if packet.owned && len(evaluation.frame) > 0 && &packet.frame[0] != &evaluation.frame[0] {
 		device.ReleasePacketConsume(packet.frame)
 		packet.frame = evaluation.frame
@@ -339,6 +360,10 @@ func (m *Model) forwardSwitchPacket(packet *switchPacket) (bool, error) {
 		return true, nil
 	}
 	if hit != nil && len(hit.branches) != 0 {
+		// Replication retains its own packet context; single-destination
+		// forwarding keeps its context entirely on this call's stack.
+		forkPacket := flow
+		evaluation.packet = &forkPacket
 		return m.forwardReplicas(*packet, hit, match, evaluation)
 	}
 	return m.deliverSwitchPacket(packet, hit, match, evaluation)

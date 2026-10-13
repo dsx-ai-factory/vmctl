@@ -18,17 +18,23 @@ type meterAction struct {
 // Keep credits and counters in a transaction so transport retries and teardown
 // lookups cannot consume another token or count the same packet twice.
 type flowEvaluation struct {
-	packet    *flowPacket
-	flowTag   uint32
-	frame     []byte
-	meters    map[*meterObject][2]meterCredit
-	counters  []*flowCounter
-	octets    uint64
-	metadata  [32]byte
-	registerB uint32
+	now          time.Time
+	packet       *flowPacket
+	flowTag      uint32
+	frame        []byte
+	meters       map[*meterObject][2]meterCredit
+	firstCounter *flowCounter // common single-counter transaction needs no slice allocation
+	counters     []*flowCounter
+	octets       uint64
+	metadata     [32]byte
+	registerB    uint32
 }
 
 func (e *flowEvaluation) commit() {
+	if counter := e.firstCounter; counter != nil {
+		counter.packets++
+		counter.octets += e.octets
+	}
 	for meter, credits := range e.meters {
 		meter.credit = credits
 	}
@@ -63,13 +69,22 @@ func (m *Model) evaluateFlowTagged(table uint32, match [512]byte, frame []byte, 
 }
 
 func (m *Model) evaluateFlowPacket(table uint32, match [512]byte, packet *flowPacket, now time.Time) (*flowEntry, [512]byte, *flowEvaluation, error) {
-	evaluation := &flowEvaluation{octets: uint64(len(packet.frame)), packet: packet}
-	effects := flowWalkEffects{evaluation: evaluation, applyMeters: true, now: now}
+	evaluation := &flowEvaluation{}
+	hit, match, err := m.evaluateFlowPacketInto(table, match, packet, now, evaluation)
+	evaluation.packet = packet
+	return hit, match, evaluation, err
+}
+
+// evaluateFlowPacketInto keeps synchronous forwarding state with its caller.
+// The existing pointer-returning API remains available to retained transactions.
+func (m *Model) evaluateFlowPacketInto(table uint32, match [512]byte, packet *flowPacket, now time.Time, evaluation *flowEvaluation) (*flowEntry, [512]byte, error) {
+	*evaluation = flowEvaluation{octets: uint64(len(packet.frame)), now: now}
+	effects := flowWalkEffects{evaluation: evaluation, applyMeters: true}
 	hit, match, _, err := m.walkPacketFlowResult(table, match, &effects, packet)
 	evaluation.frame = packet.frame
 	evaluation.registerB = packet.registerB
 	evaluation.flowTag = packet.flowTag
-	return hit, match, evaluation, err
+	return hit, match, err
 }
 
 // flowWalkEffects keeps rule accounting concrete so the compiler can prove
@@ -78,7 +93,6 @@ func (m *Model) evaluateFlowPacket(table uint32, match [512]byte, packet *flowPa
 type flowWalkEffects struct {
 	evaluation  *flowEvaluation
 	applyMeters bool
-	now         time.Time
 }
 
 func (e *flowWalkEffects) apply(m *Model, entry *flowEntry, match *[512]byte) {
@@ -94,7 +108,7 @@ func (e *flowWalkEffects) apply(m *Model, entry *flowEntry, match *[512]byte) {
 				if !exists {
 					credits = object.credit
 				}
-				next, green := credits[action.index].consume(parameters, 128, e.now)
+				next, green := credits[action.index].consume(parameters, 128, e.evaluation.now)
 				credits[action.index] = next
 				if e.evaluation.meters == nil {
 					e.evaluation.meters = make(map[*meterObject][2]meterCredit)
@@ -114,6 +128,10 @@ func (e *flowWalkEffects) apply(m *Model, entry *flowEntry, match *[512]byte) {
 		binary.BigEndian.PutUint32(match[offset:offset+4], value&^mask|uint32(color))
 	}
 	if counter := m.flowCounters[entry.counter]; counter != nil {
-		e.evaluation.counters = append(e.evaluation.counters, counter)
+		if e.evaluation.firstCounter == nil {
+			e.evaluation.firstCounter = counter
+		} else {
+			e.evaluation.counters = append(e.evaluation.counters, counter)
+		}
 	}
 }

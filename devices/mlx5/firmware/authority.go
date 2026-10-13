@@ -143,6 +143,7 @@ func (a *Authority) serve(ctx context.Context, store *control.Store, router *pac
 	channels := []device.Peers{router.Control(), router.Management(), router.Configuration()}
 	pending := make([]*device.Message, len(channels))
 	watchers := make(map[device.PeerID]configFrame)
+	var peerBuffer []device.PeerInfo
 	for {
 		progress := false
 		for i, peers := range channels {
@@ -152,7 +153,8 @@ func (a *Authority) serve(ctx context.Context, store *control.Store, router *pac
 					continue
 				}
 				progress = true
-				role := caller(peers, message.From)
+				peerBuffer = device.AppendPeers(peers, peerBuffer[:0])
+				role := caller(peerBuffer, message.From)
 				if role == 0 {
 					continue
 				}
@@ -186,7 +188,8 @@ func (a *Authority) serve(ctx context.Context, store *control.Store, router *pac
 		// Successful discovery subscribes that authenticated attachment to
 		// later committed generations. Capacity notifications retry a full
 		// queue without replaying the management write or adding a timer.
-		for _, peer := range router.Configuration().List() {
+		peerBuffer = device.AppendPeers(channels[2], peerBuffer[:0])
+		for _, peer := range peerBuffer {
 			frame, exists := watchers[peer.ID]
 			if !exists {
 				continue
@@ -228,8 +231,8 @@ func (a *Authority) serve(ctx context.Context, store *control.Store, router *pac
 	}
 }
 
-func caller(peers device.Peers, id device.PeerID) control.Role {
-	for _, peer := range peers.List() {
+func caller(peers []device.PeerInfo, id device.PeerID) control.Role {
+	for _, peer := range peers {
 		if peer.ID == id {
 			switch peer.Port {
 			case "host":

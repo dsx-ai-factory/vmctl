@@ -35,7 +35,17 @@ func (t *eventTiming) Notify() {
 	t.mu.Unlock()
 	t.next.Notify()
 }
-func (t *eventTiming) begin() func() {
+
+// eventSample keeps one callback's timestamps separate from later notifications.
+// Returning a value avoids allocating a closure on every frontend callback.
+type eventSample struct {
+	timing              *eventTiming
+	started             time.Time
+	wait, peerWait      time.Duration
+	modelHint, peerHint bool
+}
+
+func (t *eventTiming) begin() eventSample {
 	started := time.Now()
 	t.mu.Lock()
 	notified := t.notified
@@ -50,27 +60,30 @@ func (t *eventTiming) begin() func() {
 	if !peerNotified.IsZero() {
 		peerWait = started.Sub(peerNotified)
 	}
-	return func() {
-		service := time.Since(started)
-		t.samples++
-		if !peerNotified.IsZero() {
-			t.peerSamples++
-		}
-		t.maxWait = max(t.maxWait, wait)
-		t.maxPeerWait = max(t.maxPeerWait, peerWait)
-		t.maxService = max(t.maxService, service)
-		if t.window.IsZero() {
-			t.window = started
-		}
-		if started.Sub(t.window) >= time.Second {
-			t.logger.Printf("mlx5 event-summary pid=%d callbacks=%d peer_callbacks=%d max_model_wait_us=%d max_peer_wait_us=%d max_service_us=%d", os.Getpid(), t.samples, t.peerSamples, t.maxWait.Microseconds(), t.maxPeerWait.Microseconds(), t.maxService.Microseconds())
-			t.window = started
-			t.samples, t.peerSamples = 0, 0
-			t.maxWait, t.maxPeerWait, t.maxService = 0, 0, 0
-		}
-		if wait >= 10*time.Millisecond || peerWait >= 10*time.Millisecond || service >= 10*time.Millisecond {
-			t.logger.Printf("mlx5 event pid=%d model_hint=%t wait_us=%d service_us=%d peer_hint=%t peer_wait_us=%d", os.Getpid(), !notified.IsZero(), wait.Microseconds(), service.Microseconds(), !peerNotified.IsZero(), peerWait.Microseconds())
-		}
+	return eventSample{timing: t, started: started, wait: wait, peerWait: peerWait, modelHint: !notified.IsZero(), peerHint: !peerNotified.IsZero()}
+}
+
+func (s eventSample) finish() {
+	t, started, wait, peerWait := s.timing, s.started, s.wait, s.peerWait
+	service := time.Since(started)
+	t.samples++
+	if s.peerHint {
+		t.peerSamples++
+	}
+	t.maxWait = max(t.maxWait, wait)
+	t.maxPeerWait = max(t.maxPeerWait, peerWait)
+	t.maxService = max(t.maxService, service)
+	if t.window.IsZero() {
+		t.window = started
+	}
+	if started.Sub(t.window) >= time.Second {
+		t.logger.Printf("mlx5 event-summary pid=%d callbacks=%d peer_callbacks=%d max_model_wait_us=%d max_peer_wait_us=%d max_service_us=%d", os.Getpid(), t.samples, t.peerSamples, t.maxWait.Microseconds(), t.maxPeerWait.Microseconds(), t.maxService.Microseconds())
+		t.window = started
+		t.samples, t.peerSamples = 0, 0
+		t.maxWait, t.maxPeerWait, t.maxService = 0, 0, 0
+	}
+	if wait >= 10*time.Millisecond || peerWait >= 10*time.Millisecond || service >= 10*time.Millisecond {
+		t.logger.Printf("mlx5 event pid=%d model_hint=%t wait_us=%d service_us=%d peer_hint=%t peer_wait_us=%d", os.Getpid(), s.modelHint, wait.Microseconds(), service.Microseconds(), s.peerHint, peerWait.Microseconds())
 	}
 }
 

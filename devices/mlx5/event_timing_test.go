@@ -32,7 +32,7 @@ func TestEventTimingCoalescingAndContinuation(t *testing.T) {
 	}
 	probe.Notify()
 	continuation := probe.notified
-	finish()
+	finish.finish()
 	if probe.notified != continuation {
 		t.Fatal("continuation lost")
 	}
@@ -59,7 +59,7 @@ func TestPeerTimingKeepsIndependentFirstHint(t *testing.T) {
 	}
 	p.notifyPeer()
 	continuation := p.peerNotified
-	finish()
+	finish.finish()
 	if p.peerNotified != continuation {
 		t.Fatal("peer continuation lost")
 	}
@@ -104,5 +104,20 @@ func TestPeerTimingSubscriptionStops(t *testing.T) {
 	p.closePeer()
 	if _, ok := <-sub.changes; ok {
 		t.Fatal("subscription not closed")
+	}
+}
+
+func TestEventTimingAllocation(t *testing.T) {
+	p := &eventTiming{logger: log.New(&bytes.Buffer{}, "", 0)}
+	if n := testing.AllocsPerRun(1000, func() { p.begin().finish() }); n != 0 {
+		t.Fatalf("timing callback: %g allocations", n)
+	}
+}
+
+func BenchmarkEventTiming(b *testing.B) {
+	p := &eventTiming{logger: log.New(&bytes.Buffer{}, "", 0)}
+	b.ReportAllocs()
+	for b.Loop() {
+		p.begin().finish()
 	}
 }
