@@ -34,11 +34,8 @@ func (m *Model) steerTransmitRegisters(frame []byte, match [512]byte, registerA,
 	packet := &flowPacket{frame: frame, registerA: registerA, registerB: registerB, flowTag: flowTag}
 	evaluation := &flowEvaluation{octets: uint64(len(frame))}
 	if m.txRoot != 0 {
-		hit, updated, end, err := m.walkPacketFlowResult(m.txRoot, match, func(entry *flowEntry, _ *[512]byte) {
-			if counter := m.flowCounters[entry.counter]; counter != nil {
-				evaluation.counters = append(evaluation.counters, counter)
-			}
-		}, packet)
+		effects := flowWalkEffects{evaluation: evaluation}
+		hit, updated, end, err := m.walkPacketFlowResult(m.txRoot, match, &effects, packet)
 		if err != nil {
 			evaluation.commit()
 			return nil, evaluation, false, err

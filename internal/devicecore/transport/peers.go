@@ -93,13 +93,17 @@ func OpenPeers(config Configuration) (*Peers, error) {
 	return p, nil
 }
 
-func (p *Peers) List() []device.PeerInfo {
-	result := make([]device.PeerInfo, len(p.members))
-	for i, member := range p.members {
-		result[i] = member.info
-		result[i].Connected = member.link.Connected()
+func (p *Peers) List() []device.PeerInfo { return p.AppendPeers(nil) }
+
+// AppendPeers reads connection state on every call into caller-owned storage.
+func (p *Peers) AppendPeers(dst []device.PeerInfo) []device.PeerInfo {
+	dst = slices.Grow(dst, len(p.members))
+	for _, member := range p.members {
+		info := member.info
+		info.Connected = member.link.Connected()
+		dst = append(dst, info)
 	}
-	return result
+	return dst
 }
 
 func (p *Peers) Subscribe() device.PeerSubscription { return p.changes.subscribe() }

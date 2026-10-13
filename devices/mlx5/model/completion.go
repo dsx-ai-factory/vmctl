@@ -5,6 +5,20 @@ package model
 
 import "encoding/binary"
 
+// Memory borrows buffers synchronously on the model's frontend thread. Retain
+// DMA scratch on the model so passing slices through that interface does not
+// heap-allocate one buffer per packet. RX and CQ reads use separate storage.
+// Allocate this pointer-free object separately: native DMA passes generic
+// pointers to C, which checks the entire backing allocation for Go pointers.
+// Receive ring constructors bound descriptor strides to at most 256 bytes.
+type packetDMAScratch struct {
+	event              [64]byte
+	receiveProducer    [4]byte
+	completionConsumer [4]byte
+	receiveWQE         [256]byte
+	completion         [64]byte
+}
+
 func (m *Model) armCQ(uar uint32, doorbell [8]byte) error {
 	id := binary.BigEndian.Uint32(doorbell[4:]) & 0xffffff
 	cq := m.cqs[id]
@@ -43,8 +57,8 @@ func (m *Model) cqAvailable(id uint32) (bool, error) {
 	if cq == nil {
 		return false, nil
 	}
-	var db [4]byte
-	if err := m.memory.Read(cq.doorbell, db[:]); err != nil {
+	db := m.packetDMA.completionConsumer[:]
+	if err := m.memory.Read(cq.doorbell, db); err != nil {
 		return false, dmaFailure("read completion consumer", err)
 	}
 	ci := binary.BigEndian.Uint32(db[:]) & 0xffffff
@@ -53,12 +67,14 @@ func (m *Model) cqAvailable(id uint32) (bool, error) {
 
 func (m *Model) completePacket(id uint32, event [64]byte) error {
 	cq := m.cqs[id]
-	event[63] = event[63]&0xf0 | byte((cq.producer>>cq.ring.logSize)&1)
+	m.packetDMA.completion = event
+	cqe := m.packetDMA.completion[:]
+	cqe[63] = cqe[63]&0xf0 | byte((cq.producer>>cq.ring.logSize)&1)
 	offset := (uint64(cq.producer&((1<<cq.ring.logSize)-1)) << cq.ring.logStride) + (1 << cq.ring.logStride) - 64
-	if err := m.ringTransfer(cq.ring, offset, event[:63], true); err != nil {
+	if err := m.ringTransfer(cq.ring, offset, cqe[:63], true); err != nil {
 		return err
 	}
-	if err := m.ringTransfer(cq.ring, offset+63, event[63:], true); err != nil {
+	if err := m.ringTransfer(cq.ring, offset+63, cqe[63:], true); err != nil {
 		return err
 	}
 	cq.producer++

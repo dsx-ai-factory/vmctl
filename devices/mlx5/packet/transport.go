@@ -8,6 +8,7 @@ package packet
 import (
 	"bytes"
 	"encoding/binary"
+	"slices"
 	"strconv"
 	"sync"
 
@@ -26,15 +27,18 @@ var _ [device.MaxMessageSize - 16 - MaxFrame]byte
 var magic = []byte{'M', 'L', 'X', '5', 'P', 'K', 'T', 1}
 
 type Router struct {
-	mu       sync.Mutex
-	peers    device.Peers
-	queues   [5][]device.Message
-	stats    [5]*statistics.Counters
-	changed  chan struct{}
-	notifier device.Notifier
+	channels     [5]channel
+	mu           sync.Mutex
+	peers        device.Peers
+	queues       [5][]device.Message
+	queueBuffers [5][]device.Message
+	stats        [5]*statistics.Counters
+	changed      chan struct{}
+	notifier     device.Notifier
 	// Retain overflow only for reliable control channels. Packet overflow
 	// must be dropped so a stalled receiver cannot block shared transport.
-	pending      *device.Message
+	pending      device.Message
+	hasPending   bool
 	pendingIndex int
 }
 type channel struct {
@@ -43,7 +47,11 @@ type channel struct {
 }
 
 func NewRouter(peers device.Peers) *Router {
-	return &Router{peers: peers, changed: make(chan struct{}, 1)}
+	r := &Router{peers: peers, changed: make(chan struct{}, 1)}
+	for i := range r.channels {
+		r.channels[i] = channel{r, i}
+	}
+	return r
 }
 
 // SetStatistics assigns optional counters before workers are attached.
@@ -74,11 +82,11 @@ func (r *Router) Notify() {
 	}
 }
 func (c channel) Notify()                     { c.router.Notify() }
-func (r *Router) Control() device.Peers       { return channel{r, 0} }
-func (r *Router) Packets() device.Peers       { return channel{r, 1} }
-func (r *Router) Management() device.Peers    { return channel{r, 2} }
-func (r *Router) Configuration() device.Peers { return channel{r, 3} }
-func (r *Router) HostFunctions() device.Peers { return channel{r, 4} }
+func (r *Router) Control() device.Peers       { return &r.channels[0] }
+func (r *Router) Packets() device.Peers       { return &r.channels[1] }
+func (r *Router) Management() device.Peers    { return &r.channels[2] }
+func (r *Router) Configuration() device.Peers { return &r.channels[3] }
+func (r *Router) HostFunctions() device.Peers { return &r.channels[4] }
 func (r *Router) Reset() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -88,11 +96,13 @@ func (r *Router) Reset() {
 			device.ReleasePacketConsume(msg.Data)
 		}
 	}
-	if r.pending != nil {
+	if r.hasPending {
 		device.ReleasePacketConsume(r.pending.Data)
 	}
 	r.queues = [5][]device.Message{}
-	r.pending = nil
+	r.queueBuffers = [5][]device.Message{}
+	r.pending = device.Message{}
+	r.hasPending = false
 	for _, stats := range r.stats {
 		stats.Queue(0)
 		stats.Blocked(false)
@@ -100,6 +110,9 @@ func (r *Router) Reset() {
 	}
 }
 func (c channel) List() []device.PeerInfo { return c.router.peers.List() }
+func (c channel) AppendPeers(dst []device.PeerInfo) []device.PeerInfo {
+	return device.AppendPeers(c.router.peers, dst)
+}
 
 // Subscribe satisfies device.ObservablePeers so callers that only need to
 // know when peer state might have changed - not the full membership on every
@@ -117,6 +130,27 @@ func (c channel) Subscribe() device.PeerSubscription {
 func (c channel) TrySend(to device.PeerID, data []byte) device.SendResult {
 	return c.router.peers.TrySend(to, data)
 }
+
+// enqueue is called with mu held. Preserve consumed queue capacity so the
+// demultiplexer can route steady traffic without allocating message storage.
+func (r *Router) enqueue(index int, message device.Message) {
+	queue := r.queues[index]
+	if len(queue) == cap(queue) {
+		if len(queue)+1 <= cap(r.queueBuffers[index])/2 {
+			ready := r.queueBuffers[index][:len(queue)]
+			copy(ready, queue)
+			// The exhausted tail cannot overlap this prefix: the allocation has
+			// room for at least twice the live count plus the incoming message.
+			clear(queue)
+			queue = ready
+		} else {
+			queue = slices.Grow(queue, len(queue)+2)
+			r.queueBuffers[index] = queue[:0]
+		}
+	}
+	r.queues[index] = append(queue, message)
+}
+
 func (c channel) TryReceive() (device.Message, bool) {
 	r := c.router
 	r.mu.Lock()
@@ -130,18 +164,19 @@ func (c channel) TryReceive() (device.Message, bool) {
 			r.stats[c.index].Queue(uint64(len(r.queues[c.index])))
 			return message, true
 		}
-		if r.pending != nil {
+		if r.hasPending {
 			if len(r.queues[r.pendingIndex]) >= limits.SoftwareQueueDepth {
 				return device.Message{}, false
 			}
-			r.queues[r.pendingIndex] = append(r.queues[r.pendingIndex], *r.pending)
+			r.enqueue(r.pendingIndex, r.pending)
 			r.stats[r.pendingIndex].Add(statistics.QueueAccepted, 1)
 			r.stats[r.pendingIndex].Blocked(false)
 			r.stats[r.pendingIndex].Queue(uint64(len(r.queues[r.pendingIndex])))
 			if r.pendingIndex != c.index {
 				r.Notify()
 			}
-			r.pending = nil
+			r.pending = device.Message{}
+			r.hasPending = false
 			continue
 		}
 		message, ok := r.peers.TryReceive()
@@ -159,7 +194,7 @@ func (c channel) TryReceive() (device.Message, bool) {
 			index = 2
 		}
 		if len(r.queues[index]) < limits.SoftwareQueueDepth {
-			r.queues[index] = append(r.queues[index], message)
+			r.enqueue(index, message)
 			r.stats[index].Add(statistics.QueueAccepted, 1)
 			r.stats[index].Queue(uint64(len(r.queues[index])))
 			if index != c.index {
@@ -174,7 +209,7 @@ func (c channel) TryReceive() (device.Message, bool) {
 			// The message is already off the wire and cannot be put back.
 			// Hold it instead of dropping it; demultiplexing stops until
 			// the target channel's queue drains.
-			r.pending, r.pendingIndex = &message, index
+			r.pending, r.pendingIndex, r.hasPending = message, index, true
 			r.stats[index].Blocked(true)
 			return device.Message{}, false
 		}
@@ -332,6 +367,7 @@ func (c *Client) Discard() {
 // Functions routes packets to bounded independent queues. Overflow drops only
 // the arriving packet for the full function, never stalls the shared transport.
 type Functions struct {
+	peerBuffer   []device.PeerInfo
 	dispatcher   device.Notifier
 	connected    map[device.PeerID]bool
 	statistics   *statistics.Collection
@@ -341,6 +377,7 @@ type Functions struct {
 	active       [64]bool
 	receiveReady [64]func() bool
 	queues       [64][]device.Message
+	queueBuffers [64][]device.Message
 	notifiers    [64]device.Notifier
 	waiting      [64]bool
 	routes       map[functionRoute]uint16
@@ -408,6 +445,7 @@ func (f *Functions) Reset() {
 		f.stats[slot].Add(statistics.ResetDrops, uint64(len(queue)))
 	}
 	f.queues = [64][]device.Message{}
+	f.queueBuffers = [64][]device.Message{}
 	for _, stats := range f.stats {
 		stats.Queue(0)
 		stats.Blocked(false)
@@ -421,7 +459,9 @@ func (f *Functions) Discard(function uint16) {
 		for _, msg := range f.queues[function] {
 			device.ReleasePacketConsume(msg.Data)
 		}
+		clear(f.queues[function])
 		f.queues[function] = nil
+		f.queueBuffers[function] = nil
 		f.stats[function].Queue(0)
 		f.stats[function].Blocked(false)
 		f.waiting[function] = false
@@ -481,6 +521,9 @@ func (p functionPeers) Notify() {
 }
 
 func (p functionPeers) List() []device.PeerInfo { return p.owner.peers.List() }
+func (p functionPeers) AppendPeers(dst []device.PeerInfo) []device.PeerInfo {
+	return device.AppendPeers(p.owner.peers, dst)
+}
 func (p functionPeers) TrySend(to device.PeerID, data []byte) device.SendResult {
 	f := p.owner
 	result := f.peers.TrySend(to, data)
@@ -559,7 +602,22 @@ func (f *Functions) route(message device.Message) (uint16, bool) {
 			f.stats[function].Add(statistics.QueueFullDrops, 1)
 			return 0, false
 		}
-		f.queues[function] = append(f.queues[function], message)
+		// Keep the backing array as the active FIFO advances. Compact only
+		// with enough free space to keep the source and destination disjoint.
+		queue := f.queues[function]
+		buffer := f.queueBuffers[function]
+		if len(queue) == cap(queue) {
+			if len(queue)+1 <= cap(buffer)/2 {
+				reused := buffer[:len(queue)]
+				copy(reused, queue)
+				clear(queue)
+				queue = reused
+			} else {
+				queue = slices.Grow(queue, len(queue)+2)
+				f.queueBuffers[function] = queue[:0]
+			}
+		}
+		f.queues[function] = append(queue, message)
 		f.stats[function].Add(statistics.QueueAccepted, 1)
 		f.stats[function].Queue(uint64(len(f.queues[function])))
 		return function, true
@@ -572,7 +630,8 @@ func (f *Functions) route(message device.Message) (uint16, bool) {
 func (f *Functions) SetDispatcher(n device.Notifier) {
 	f.dispatcher = n
 	f.connected = make(map[device.PeerID]bool)
-	for _, peer := range f.peers.List() {
+	f.peerBuffer = device.AppendPeers(f.peers, f.peerBuffer[:0])
+	for _, peer := range f.peerBuffer {
 		f.connected[peer.ID] = peer.Connected
 	}
 }
@@ -586,7 +645,8 @@ func (f *Functions) Dispatch() {
 	}
 	var ready uint64
 	changed := false
-	for _, peer := range f.peers.List() {
+	f.peerBuffer = device.AppendPeers(f.peers, f.peerBuffer[:0])
+	for _, peer := range f.peerBuffer {
 		if f.connected[peer.ID] != peer.Connected {
 			changed = true
 			f.connected[peer.ID] = peer.Connected

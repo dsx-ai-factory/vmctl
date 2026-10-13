@@ -163,7 +163,7 @@ func TestHWSRegBTXRetryState(t *testing.T) {
 		t.Fatal("enqueue failed")
 	}
 	q := m.switchFlows[flowKeyFor(frames[0])]
-	if q.packets[0].registerB != 0xcafebabe || binary.BigEndian.Uint32(q.packets[0].metadata[24:]) != 0xcafebabe {
+	if q.packets[0].registerB != 0xcafebabe || binary.BigEndian.Uint32(q.packets[0].queuedMetadata[24:]) != 0xcafebabe {
 		t.Fatal("TX metadata lost in queued retry state")
 	}
 }

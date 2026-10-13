@@ -27,15 +27,16 @@ const (
 // Layouts: OFED steering/hws/prm.h mlx5_ifc_{ste,stc,definer}_bits and
 // mlx5_ifc.h general_obj_in_cmd_hdr. IDs are object IDs, never ICM addresses.
 type hwsLeaf struct {
-	owner   uint16
-	count   uint32
-	context [128]byte
-	argData []byte
-	pattern [][8]byte
-	actions map[uint32][128]byte
-	entries map[[44]byte]*hwsEntry
-	indexed map[uint32]*hwsEntry
-	slots   map[uint32]*hwsEntry
+	tagPlans [2]*hwsTagPlan
+	owner    uint16
+	count    uint32
+	context  [128]byte
+	argData  []byte
+	pattern  [][8]byte
+	actions  map[uint32][128]byte
+	entries  map[[44]byte]*hwsEntry
+	indexed  map[uint32]*hwsEntry
+	slots    map[uint32]*hwsEntry
 }
 
 func hwsLeafType(kind uint16) bool {
@@ -151,6 +152,10 @@ func (m *Model) hwsLeafCommand(op uint16, in, out []byte) error {
 				leaf.actions = make(map[uint32][128]byte)
 			}
 			copy(leaf.context[:], in[16:])
+			if kind == hwsDefiner {
+				leaf.tagPlans[0] = compileTagPlan(leaf.context, 4)
+				leaf.tagPlans[1] = compileTagPlan(leaf.context, 5)
+			}
 			for n := uint32(0); n < count; n++ {
 				m.hwsLeaves[resourceKey{kind, base + n}] = leaf
 			}

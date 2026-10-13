@@ -108,7 +108,7 @@ func Setup(s *native.Setup) error {
 	packets := packet.NewDMABAR(router.Packets(), memory)
 	notifier, err := s.OnEvent(func() error {
 		if timing != nil {
-			defer timing.begin()()
+			defer timing.begin().finish()
 		}
 		packets.HandleEvents()
 		return authority.Check()
@@ -600,7 +600,7 @@ func declareClientHardware(s *native.Setup, m *model.Model, deviceID uint16, tim
 	}
 	notifier, err := s.OnEvent(func() error {
 		if timing != nil {
-			defer timing.begin()()
+			defer timing.begin().finish()
 		}
 		for _, check := range checks {
 			if err := check(); err != nil {
