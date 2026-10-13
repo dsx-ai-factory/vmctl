@@ -33,7 +33,7 @@ func (m *Model) selectTag(def *hwsLeaf, match [512]byte) ([44]byte, error) {
 }
 
 // Internal keys retain the regular 32 bytes followed by the extra jumbo 12.
-func (m *Model) selectTagFormat(def *hwsLeaf, match [512]byte, format byte) ([44]byte, error) {
+func (m *Model) selectTagFormatLegacy(def *hwsLeaf, match [512]byte, format byte) ([44]byte, error) {
 	var tag [44]byte
 	if def == nil {
 		return tag, selectorError(nil, "definer missing")
