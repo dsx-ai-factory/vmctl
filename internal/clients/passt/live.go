@@ -45,15 +45,16 @@ type Live struct {
 func NewLive() *Live { return &Live{Launch: launch.Launch, LookPath: exec.LookPath} }
 
 func Arguments(config Config) ([]string, error) {
-	// Preserve the established management subnet. Host DNS is discovered by
-	// passt; DNS requests to the existing guest resolver are forwarded to it.
+	// Preserve the established management subnet. Let passt discover host DNS
+	// and configure DHCP and DNS forwarding together. Older versions advertise
+	// the gateway for loopback host resolvers, so overriding only the forwarding
+	// address breaks name resolution for DHCP clients.
 	// Older passt versions silently truncate long socket arguments. Launch
 	// from the socket directory and pass its basename to preserve the path.
 	args := []string{"--one-off", "--socket", filepath.Base(config.Socket),
 		"--log-file", filepath.Join(filepath.Dir(config.Socket), "passt.log"),
 		"--pid", filepath.Join(filepath.Dir(config.Socket), "passt.pid"),
-		"--address", "10.0.2.15", "--netmask", "24", "--gateway", "10.0.2.2", "--mtu", "1500",
-		"--dns-forward", "10.0.2.3"}
+		"--address", "10.0.2.15", "--netmask", "24", "--gateway", "10.0.2.2", "--mtu", "1500"}
 	protocols := map[string]bool{}
 	for _, f := range config.Forwards {
 		if (f.Protocol != "tcp" && f.Protocol != "udp") || f.HostPort < 1 || f.HostPort > 65535 || f.GuestPort < 1 || f.GuestPort > 65535 {

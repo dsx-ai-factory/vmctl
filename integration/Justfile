@@ -39,6 +39,11 @@ launcher:
 build: vm-binary launcher
     "{{ justfile_directory() }}/scripts/build.sh" build
 
+# Build selected L1 images on a disposable CI host using its PATH-installed vm.
+ci-build:
+    VM_INTEGRATION_CONTAINER=1 VM_INTEGRATION_VM_BINARY="$(command -v vm)" \
+        "{{ justfile_directory() }}/scripts/build.sh" build
+
 # Push already-built L1 images to NVCR.
 push: vm-binary launcher
     "{{ justfile_directory() }}/scripts/build.sh" push

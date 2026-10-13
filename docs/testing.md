@@ -30,7 +30,7 @@ policy, or ambient VM state.
 | Example contracts | Definition validation and host-safe behavioral contracts owned by repository examples | Temporary files and controlled child processes documented by each test | `just check-examples [name]`, `just test-examples [name]` | Definitions on every pull request and `main` push; tests after every `main` push and by manual dispatch |
 | Opt-in host integration | One explicitly selected real host or remote boundary | Only the named test's documented host mutation or remote access | Test-specific environment variable or Just target | Manual |
 | L0 functional acceptance | Real client/daemon configuration, QEMU, Packer, Distribution compatibility, registry transfer, namespaces, AppArmor, WireGuard/VXLAN, PXE, guest boot, networking, and power control | Dedicated amd64 host with required vhost-vsock and TUN devices; KVM when available and TCG otherwise | `just test-acceptance <key>` | Manual with an explicitly supplied library-root digest |
-| L1 host compatibility | Clean operating-system setup, repeated doctor and daemon setup, user-service activation, and one read-only daemon command | One L1 VM per supported or qualified OS, using KVM when available and TCG otherwise; no L2 guest or image build | `just test-compat <base>` | Every `main` push, daily from `main`, and manual dispatch |
+| L1 host compatibility | Clean operating-system setup, repeated doctor and daemon setup, user-service activation, and one read-only daemon command | One L1 VM per supported or qualified OS, using KVM when available and TCG otherwise; no L2 guest or image build inside L1 | `just test-compat <base>` | Required on every pull request and merge-queue entry; every `main` push, daily from `main`, and manual dispatch |
 | Full aggregate | Every host-safe test followed by direct-host L0 functional acceptance | Host-safe effects followed by the L0 boundary above | `just test-full` | Manual on a prepared amd64 host |
 | Reusable-library acceptance | Per-image boot and functional contracts plus explicit multi-image composition | Direct VM stacks on a KVM host | `just test-library <key>` | Manual |
 
@@ -95,11 +95,14 @@ separate **Example tests** workflow executes all tests after every push to
 `main`; manual dispatch may select one test key. These example contracts are
 supplemental and do not become core release gates.
 
-After publication, the compatibility workflow creates one L1 job for each of
+The compatibility workflow creates one L1 job for each of
 Debian 13, Ubuntu 22.04, Ubuntu 24.04, Ubuntu 26.04, and Rocky 10.2. At most
 three jobs run concurrently. Every cell installs the candidate, runs `vm setup`
 and `vm doctor` twice, verifies the user daemon, and sends `vm network list`.
 It does not execute functional tests or start an L2 guest.
+Pull-request and merge-queue jobs build their L1 image from the checkout on
+GitHub-hosted runners. Main publishes changed image inputs; main, nightly, and
+manual jobs consume the published images.
 
 The reusable L0 workflow accepts an exact AMD64 Ubuntu root OCI manifest
 digest from its caller and creates one job per functional acceptance case. The
@@ -119,7 +122,7 @@ KVM host with `just test-acceptance "stack-network-link network-pairing"`
 before merging a change that affects either path; remove the annotations when
 KVM CI is available.
 
-The pull-request gate is equivalent to:
+The host-safe portion of the pull-request gate is:
 
 ```sh
 just install-check-tools
@@ -131,7 +134,11 @@ contracts, then runs the internal, recovery, vet, and build checks. The GitHub
 workflow keeps the build and unit tests in one required job, runs the
 formatting, recovery, static-analysis, and repository checks in parallel,
 validates example test definitions without executing them, and joins those
-parallel results into a second required job.
+parallel results together with the five-OS L1 matrix into the existing
+**Host-safe and static checks** required job. That job succeeds only when both
+sets of checks succeed, so failed, cancelled, or skipped L1 checks block merging
+in the same way as failed static analysis. `just check-ci` does not run the real
+L1 matrix locally; use `just test-compat all` on a prepared disposable host.
 
 The race suite takes approximately eight minutes and is not a pull-request or
 merge-queue gate. The separate **Race tests** workflow runs `just test-race`

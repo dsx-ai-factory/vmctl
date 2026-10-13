@@ -117,22 +117,31 @@ jobs:
           CHECK_COMMAND: ${{ matrix.command }}
         run: bash -euo pipefail -c "$CHECK_COMMAND"
 
+  l1-host-checks:
+    name: L1 host checks
+    uses: ./.github/workflows/l1-acceptance.yml
+    secrets:
+      NGC_CLI_API_KEY: ${{ secrets.NGC_CLI_API_KEY }}
+
   host-safe-and-static-checks:
     name: Host-safe and static checks
     runs-on: ubuntu-latest
     timeout-minutes: 5
     needs:
       - parallel-checks
+      - l1-host-checks
     if: always()
     steps:
       - name: Require every parallel check
         env:
           PARALLEL_CHECKS_RESULT: ${{ needs.parallel-checks.result }}
+          L1_CHECKS_RESULT: ${{ needs.l1-host-checks.result }}
         run: |
-          if [[ "$PARALLEL_CHECKS_RESULT" == success ]]; then
+          if [[ "$PARALLEL_CHECKS_RESULT" == success && "$L1_CHECKS_RESULT" == success ]]; then
             exit 0
           fi
-          echo "One or more host-safe or static checks failed" >&2
+          echo "One or more required checks did not complete successfully" >&2
           echo "  parallel checks result: $PARALLEL_CHECKS_RESULT" >&2
-          echo "  hint: inspect the failed parallel check before merging" >&2
+          echo "  L1 host checks result: $L1_CHECKS_RESULT" >&2
+          echo "  hint: inspect failed or skipped checks before merging" >&2
           exit 1

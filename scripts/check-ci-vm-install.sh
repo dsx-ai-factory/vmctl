@@ -64,4 +64,38 @@ printf '%s|%s\n' \
 if ! cmp -s "$TEST_ROOT/expected" "$VM_INSTALL_TEST_LOG"; then
   diff -u "$TEST_ROOT/expected" "$VM_INSTALL_TEST_LOG" >&2 || fail 'host preparation selected a different executable or invocation'
 fi
+# Exercise the real L1 CI build recipe and driver without starting VMs.
+install -d "$TEST_ROOT/integration/scripts"
+cp "$REPOSITORY_DIR/integration/Justfile" "$TEST_ROOT/integration/Justfile"
+cp "$REPOSITORY_DIR/integration/scripts/build.sh" "$TEST_ROOT/integration/scripts/build.sh"
+cat > "$TEST_ROOT/integration/scripts/lib.sh" <<'LIB'
+REPOSITORY_DIR="$(cd -- "$SCRIPT_DIR/../.." && pwd)"
+INTEGRATION_DIR="$REPOSITORY_DIR/integration"
+require_file() { test -f "$1"; }
+validate_base_selection() { :; }
+integration_bases() { printf 'debian-13\n'; }
+local_root_tag() { printf 'integration/root-%s\n' "$1"; }
+local_l1_tag() { printf 'integration/l1-%s\n' "$1"; }
+start_vm_daemon() { printf 'daemon|%s\n' "$1" >> "$VM_INSTALL_TEST_LOG"; }
+stop_vm_daemon() { :; }
+LIB
+cat > "$TOOL_DIR/vm" <<'VM'
+#!/bin/bash
+set -euo pipefail
+printf '%s|%s\n' "$0" "$*" >> "$VM_INSTALL_TEST_LOG"
+case " $* " in
+  *' image layers '*) printf 'root\nchild\n' ;;
+esac
+VM
+: > "$VM_INSTALL_TEST_LOG"
+PATH="$TOOL_DIR:$PATH" just --justfile "$TEST_ROOT/integration/Justfile" ci-build
+build_state="$TEST_ROOT/integration/.work/build/state"
+printf '%s\n' \
+  "daemon|$TOOL_DIR/vm" \
+  "$TOOL_DIR/vm|--state-dir $build_state build -t integration/root-debian-13 $TEST_ROOT/integration/roots/debian-13" \
+  "$TOOL_DIR/vm|--state-dir $build_state build -t integration/l1-debian-13 --from integration/root-debian-13 $TEST_ROOT/integration/bases/debian-13" \
+  "$TOOL_DIR/vm|--state-dir $build_state image layers integration/l1-debian-13" > "$TEST_ROOT/expected-build"
+if ! cmp -s "$TEST_ROOT/expected-build" "$VM_INSTALL_TEST_LOG"; then
+  diff -u "$TEST_ROOT/expected-build" "$VM_INSTALL_TEST_LOG" >&2 || fail 'L1 image building did not use the PATH-installed executable'
+fi
 printf 'CI VM installation regression checks passed.\n'

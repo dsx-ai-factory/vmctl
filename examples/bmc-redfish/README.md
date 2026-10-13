@@ -37,7 +37,7 @@ following reboot selects the now-bootable disk.
 
 Only `bmc-nat` receives `--allow-egress`. The targets use its dataplane address
 as their default gateway and DNS server, while BMC and PXE services use its
-admin address. The gateway forwards DNS to its QEMU egress resolver and
+admin address. The gateway forwards DNS to the DHCP-provided egress resolver and
 masquerades package traffic needed by the Ubuntu installer.
 
 Run it from the repository root:
@@ -56,7 +56,7 @@ dependencies, and six VMs are declared in `vm.yaml`. The wrapper retains only
 guest service and Redfish probes that are specific to this demonstration.
 
 `verify.sh` waits up to one hour for both Ubuntu installations, checks both
-inventory reports, and reads both Redfish ComputerSystem resources. The demo
+inventory reports, verifies DNS forwarding, and reads both Redfish ComputerSystem resources. The demo
 credentials are `admin:redfish`. The BMC uses a deliberately self-signed TLS
 certificate, so example clients pass `curl -k`.
 

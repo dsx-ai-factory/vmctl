@@ -14,6 +14,7 @@ dnf install -y \
   iproute \
   ipxe-roms-qemu \
   openssh-clients \
+  passt \
   qemu-img \
   qemu-kvm-core \
   socat \

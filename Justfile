@@ -276,6 +276,7 @@ check-fmt: _require-go
 # Validate the repository's GitHub Actions workflow contracts.
 [group("check")]
 check-workflows:
+    bash "{{ justfile_directory() }}/integration/scripts/check-l1-image-packages.sh"
     bash "{{ justfile_directory() }}/scripts/check-l1-pr-workflow.sh"
     bash "{{ justfile_directory() }}/scripts/check-ci-vm-install.sh"
     "{{ justfile_directory() }}/scripts/check-library-workflow.sh"
