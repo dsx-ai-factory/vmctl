@@ -57,6 +57,20 @@ func (m *Model) schedule(work packetWork) {
 	}
 	if !owner.queued[work] {
 		owner.queued[work] = true
+		if len(owner.ready) == cap(owner.ready) {
+			// Retain consumed slots instead of allocating as the FIFO advances.
+			// Compact only with room for at least as many new items as live
+			// ones, so copying remains amortized rather than per dequeue.
+			if len(owner.ready)+1 <= cap(owner.readyBuffer)/2 {
+				ready := owner.readyBuffer[:len(owner.ready)]
+				copy(ready, owner.ready)
+				clear(owner.ready) // The exhausted tail cannot overlap the new prefix.
+				owner.ready = ready
+			} else {
+				owner.ready = slices.Grow(owner.ready, len(owner.ready)+2)
+				owner.readyBuffer = owner.ready[:0]
+			}
+		}
 		owner.ready = append(owner.ready, work)
 	}
 	if owner.notifier != nil && !owner.dispatching {

@@ -150,7 +150,7 @@ func (m *Model) selectTagFormat(def *hwsLeaf, match [512]byte, format byte) ([44
 			var v byte
 			switch src {
 			case 8:
-				v = byte(getField(match[:], tagFields.frag)) << 4
+				v = byte(getField(match[:], tagFields.frag)&0xff) << 4
 			case 9, 12, 25, 28:
 				at := 0
 				if src >= 16 {
@@ -172,20 +172,20 @@ func (m *Model) selectTagFormat(def *hwsLeaf, match [512]byte, format byte) ([44
 				}
 			case 57:
 				if family == 4 || family == 6 {
-					v = byte(getField(match[:], tagFields.dscp)<<2 | getField(match[:], tagFields.ecn))
+					v = byte((getField(match[:], tagFields.dscp)<<2 | getField(match[:], tagFields.ecn)) & 0xff)
 				}
 			case 58:
 				if family == 4 || family == 6 {
-					v = byte(getField(match[:], tagFields.ttl))
+					v = byte(getField(match[:], tagFields.ttl) & 0xff)
 				}
 			case 59:
 				if family == 4 || family == 6 {
-					v = byte(proto)
+					v = byte(proto & 0xff)
 				}
 			case 114, 115:
 				if !gvmiReady {
 					var known bool
-					gvmi, known = m.sourceGVMI(uint16(getField(match[64:], tagFields.source)))
+					gvmi, known = m.sourceGVMI(uint16(getField(match[64:], tagFields.source) & 0xffff))
 					if !known {
 						return m.selectTagFormatLegacy(def, match, format)
 					}
@@ -199,19 +199,19 @@ func (m *Model) selectTagFormat(def *hwsLeaf, match [512]byte, format byte) ([44
 			case 376, 377:
 				switch {
 				case (family == 4 || family == 6) && proto == 6:
-					v = match[260+src-376]
+					v = match[260+src-376] // #nosec G602 -- this case restricts src to 376 or 377, indexing bytes 260 or 261 of the 512-byte match.
 				case family == 4 && proto == 1:
 					f := tagFields.icmpType
 					if src == 377 {
 						f = tagFields.icmpCode
 					}
-					v = byte(getField(match[256:], f))
+					v = byte(getField(match[256:], f) & 0xff)
 				case family == 6 && proto == 58:
 					f := tagFields.icmp6Type
 					if src == 377 {
 						f = tagFields.icmp6Code
 					}
-					v = byte(getField(match[256:], f))
+					v = byte(getField(match[256:], f) & 0xff)
 				}
 			}
 			tag[op.dst] = v & op.mask

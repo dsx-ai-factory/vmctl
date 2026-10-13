@@ -79,6 +79,7 @@ type Model struct {
 	completionRetry   *time.Timer
 	dispatching       bool
 	ready             []packetWork
+	readyBuffer       []packetWork // retains the allocation while ready advances
 	queued            map[packetWork]bool
 	blocked           map[packetWork]waitReason
 	link              PacketLink
