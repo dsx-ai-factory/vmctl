@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import textwrap
 from pathlib import Path
 workflow = Path(sys.argv[1]).read_text()
 required_ci = (Path(sys.argv[1]).parent / 'ci.yml').read_text()
@@ -30,6 +31,41 @@ assert "      VM_INTEGRATION_USE_LOCAL: ${{ (github.event_name == 'pull_request'
 assert "      - name: Build the L1 image under review\n        if: env.VM_INTEGRATION_USE_LOCAL == '1'\n        run: just --justfile integration/Justfile ci-build\n" in matrix
 for name in ('Isolate Docker credentials', 'Validate runner configuration', 'Log in to NVCR'):
     assert f"      - name: {name}\n        if: env.VM_INTEGRATION_USE_LOCAL != '1'\n" in matrix
+
+# Execute the actual storage check with separate workspace and temporary
+# filesystems. Images and VM state are stored under integration, not RUNNER_TEMP.
+hardware = matrix.split('      - name: Validate runner hardware\n', 1)[1]
+storage = '          storage_bytes=' + hardware.split('          storage_bytes=', 1)[1]
+storage = textwrap.dedent(storage.split('          command -v docker', 1)[0])
+df_mock = '''df() {
+  if [[ "${*: -1}" == "$GITHUB_WORKSPACE/integration" ]]; then
+    available=$WORKSPACE_BYTES
+  elif [[ "${*: -1}" == "$RUNNER_TEMP" ]]; then
+    available=$TEMP_BYTES
+  else
+    printf 'unexpected storage path: %s\\n' "${*: -1}" >&2
+    return 2
+  fi
+  printf 'Filesystem 1B-blocks Used Available Use%% Mounted\\n'
+  printf 'fixture 99999999999 0 %s 0%% /fixture\\n' "$available"
+}
+'''
+minimum = 10 * 1024**3
+for label, workspace, temporary, expected in (
+    ('small runner temp', 20 * 1024**3, 10483798016, 0),
+    ('full workspace', minimum - 1, 20 * 1024**3, 1),
+    ('exact minimum', minimum, 0, 0),
+    ('invalid measurement', 'unknown', 20 * 1024**3, 1),
+):
+    result = subprocess.run(['bash', '-euo', 'pipefail', '-c', df_mock + storage],
+                            env=dict(os.environ, GITHUB_WORKSPACE='/checkout',
+                                     RUNNER_TEMP='/runner-temp', WORKSPACE_BYTES=str(workspace),
+                                     TEMP_BYTES=str(temporary)), capture_output=True, text=True)
+    assert result.returncode == expected, (label, result)
+    if expected:
+        assert result.stderr == (
+            f'L1 compatibility requires 10 GiB available storage at /checkout/integration; observed {workspace} bytes.\n'
+        ), (label, result.stderr)
 
 for base in ('debian-13', 'ubuntu-22.04', 'ubuntu-24.04', 'ubuntu-26.04', 'rocky-10.2'):
     assert f'          - {base}\n' in matrix

@@ -204,11 +204,14 @@ jobs:
             printf 'L1 compatibility requires 5 GiB available memory; observed %s KiB.\n' "${memory_kib:-unknown}" >&2
             exit 1
           fi
-          storage_bytes=$(df -PB1 "$RUNNER_TEMP" | awk 'NR == 2 { print $4; exit }')
+          # Image builds and compatibility state live in the checkout. The
+          # runner's temporary directory may be on a separate filesystem.
+          storage_bytes=$(df -PB1 -- "$GITHUB_WORKSPACE/integration" | awk 'NR == 2 { print $4; exit }')
           if [[ ! "$storage_bytes" =~ ^[0-9]+$ ]] || (( storage_bytes < 10 * 1024 * 1024 * 1024 )); then
-            printf 'L1 compatibility requires 10 GiB available storage; observed %s bytes.\n' "${storage_bytes:-unknown}" >&2
+            printf 'L1 compatibility requires 10 GiB available storage at %s; observed %s bytes.\n' "$GITHUB_WORKSPACE/integration" "${storage_bytes:-unknown}" >&2
             exit 1
           fi
+          printf 'L1 compatibility storage: %s bytes available at %s.\n' "$storage_bytes" "$GITHUB_WORKSPACE/integration"
           command -v docker
           command -v sudo
           docker info
