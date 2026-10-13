@@ -485,35 +485,79 @@ start_vm_daemon() {
   return 1
 }
 
-create_vm_runtime_directory() {
-  local LC_ALL=C
-  local runtime_parent="${TMPDIR:-/tmp}"
-  local socket_suffix='/vm/daemon.sock'
-  local template
-  template="${runtime_parent%/}/vm-l0.XXXXXXXX"
-  if [[ "$runtime_parent" != /* || ! -d "$runtime_parent" \
-      || ! -w "$runtime_parent" ]] \
-      || ((${#template} + ${#socket_suffix} > 107)); then
-    runtime_parent=/tmp
-    template="$runtime_parent/vm-l0.XXXXXXXX"
-  fi
-  if [[ ! -d "$runtime_parent" || ! -w "$runtime_parent" ]]; then
-    printf 'VM runtime parent is unavailable: %s\n' "$runtime_parent" >&2
+# Keep acceptance runtimes within the managed passt AppArmor allow-list.
+vm_runtime_user_directory() {
+  printf '/run/user/%s\n' "$(id -u)"
+}
+
+validate_vm_runtime_parent() {
+  local directory=$1 metadata
+  if [[ ! -d "$directory" || -L "$directory" ]]; then
+    printf 'VM runtime parent is unsafe\n  expected directory: %s\n' "$directory" >&2
     return 1
   fi
+  metadata=$(stat -c '%u:%a' -- "$directory") || return
+  if [[ "$metadata" != "$(id -u):700" ]]; then
+    printf 'VM runtime parent is unsafe\n  expected directory: %s\n  expected ownership and mode: %s:700\n  actual ownership and mode: %s\n' \
+      "$directory" "$(id -u)" "$metadata" >&2
+    return 1
+  fi
+}
+
+create_vm_runtime_directory() {
+  local LC_ALL=C user_directory runtime_parent template random_length
+  user_directory=$(vm_runtime_user_directory) || return
+  runtime_parent="$user_directory/vm"
+  # Account for the longest per-machine socket, not just daemon.sock.
+  local socket_suffix='/vm/00000000-0000-0000-0000-000000000000/0000000000000000000000/guest-agent.sock'
+  random_length=$((107 - ${#runtime_parent} - 1 - ${#socket_suffix}))
+  if ((random_length > 8)); then random_length=8; fi
+  if ((random_length < 3)); then
+    printf 'VM runtime socket path is too long\n  runtime template: %s\n  maximum socket path bytes: 107\n' "$runtime_parent" >&2
+    return 1
+  fi
+  printf -v template '%*s' "$random_length" ''
+  template="$runtime_parent/${template// /X}"
+  # Service accounts on disposable runners may have no login session.
+  if [[ ! -e "$user_directory" && ! -L "$user_directory" ]]; then
+    sudo install -d -m 0700 -o "$(id -u)" -g "$(id -g)" -- "$user_directory" || return
+  fi
+  validate_vm_runtime_parent "$user_directory" || return
+  if [[ ! -e "$runtime_parent" && ! -L "$runtime_parent" ]]; then
+    mkdir -p -m 0700 -- "$runtime_parent" || return
+  fi
+  validate_vm_runtime_parent "$runtime_parent" || return
   mktemp -d "$template"
 }
 
 remove_vm_runtime_directory() {
-  local runtime_directory=$1
-  local directory_name=${runtime_directory##*/}
-  if [[ "$runtime_directory" != /* \
-      || ! "$directory_name" =~ ^vm-l0\.[A-Za-z0-9]{8}$ ]]; then
+  local runtime_directory=$1 user_directory
+  user_directory=$(vm_runtime_user_directory) || return
+  if [[ ! "$runtime_directory" =~ ^"$user_directory/vm/"[A-Za-z0-9]{3,8}$ \
+      || -L "$runtime_directory" ]]; then
     printf 'Refusing unsafe VM runtime cleanup: %s\n' "$runtime_directory" >&2
     return 1
   fi
   rm -rf -- "$runtime_directory"
 }
+
+# Save only process logs, never runtime identity files or guest configuration.
+capture_vm_runtime_diagnostics() (
+  set -euo pipefail
+  umask 077
+  local destination=$1 daemon_log=$2 runtime_directory=$3
+  install -d -m 0700 "$destination" || return
+  if [[ -f "$daemon_log" ]]; then
+    install -m 0600 "$daemon_log" "$destination/vm-daemon.log" || return
+  fi
+  if [[ -d "$runtime_directory" ]]; then
+    find "$runtime_directory" -type f \
+      \( -name passt.log -o -name qemu.log \) -printf '%P\0' > "$destination/runtime-log-files" || return
+    tar -C "$runtime_directory" --null -T "$destination/runtime-log-files" \
+      -cf "$destination/runtime-logs.tar" || return
+    rm -- "$destination/runtime-log-files" || return
+  fi
+)
 
 stop_vm_daemon() {
   local timeout_seconds=${1:-10}

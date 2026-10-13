@@ -91,6 +91,8 @@ fi
 
 readonly diagnostics_directory="$results_directory/ubuntu-26.04--diagnostics"
 for diagnostic in \
+    'apparmor.log:AppArmor denial diagnostics' \
+    'vm-daemon.log:daemon process diagnostics' \
     'machine.json:machine diagnostics' \
     'serial-console.log:serial console diagnostics' \
     'networks.txt:network diagnostics' \
