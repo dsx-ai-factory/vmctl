@@ -1685,3 +1685,54 @@ func TestDevelopmentSetupAuthorizesExactExecutableWithoutInstalling(t *testing.T
 		t.Fatalf("development AppArmor profile = %q, %v", profile, err)
 	}
 }
+
+func TestJammyDependenciesBuildPasstInsteadOfRequestingUnavailablePackage(t *testing.T) {
+	for _, install := range []bool{false, true} {
+		var stdout bytes.Buffer
+		root := t.TempDir()
+		manager, tools := testSetupManager(t, root, &stdout)
+		if err := os.WriteFile(filepath.Join(root, "etc/os-release"), []byte("ID=ubuntu\nVERSION_CODENAME=jammy\nUBUNTU_CODENAME=jammy\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		called := false
+		manager.InstallPasst = func(context.Context) error {
+			called = true
+			installed := tools.apt.Installed()
+			for _, name := range []string{"build-essential", "curl", "xz-utils"} {
+				if !installed[name] {
+					t.Fatalf("source build prerequisite not installed: %s", name)
+				}
+			}
+			if installed["passt"] {
+				t.Fatal("requested a package unavailable on Ubuntu 22.04")
+			}
+			return nil
+		}
+		if err := manager.Dependencies(t.Context(), install, false); err != nil {
+			t.Fatal(err)
+		}
+		if called != install {
+			t.Fatalf("source install called=%v, apply=%v", called, install)
+		}
+		if !strings.Contains(stdout.String(), "Passt: build pinned source release (Ubuntu 22.04 has no package)\n") {
+			t.Fatalf("missing source-install plan: %s", stdout.String())
+		}
+		if !install && len(tools.apt.Actions()) != 0 {
+			t.Fatal("dependency plan changed packages")
+		}
+	}
+}
+
+func TestJammyDependenciesPreservePasstInstallFailure(t *testing.T) {
+	var stdout bytes.Buffer
+	root := t.TempDir()
+	manager, _ := testSetupManager(t, root, &stdout)
+	if err := os.WriteFile(filepath.Join(root, "etc/os-release"), []byte("ID=ubuntu\nVERSION_CODENAME=jammy\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	cause := errors.New("source installation failed")
+	manager.InstallPasst = func(context.Context) error { return cause }
+	if err := manager.Dependencies(t.Context(), true, false); !errors.Is(err, cause) {
+		t.Fatalf("lost source installation error: %v", err)
+	}
+}

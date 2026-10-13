@@ -95,8 +95,7 @@ build {
       interface=enp0s3
       interface=enp0s4
       bind-interfaces
-      no-resolv
-      server=10.0.2.3
+      resolv-file=/run/systemd/resolve/resolv.conf
     DNSMASQ
   }
 

@@ -33,7 +33,7 @@ Add the system packages used by checked-in image builds:
 sudo vm host deps --install --build-tools
 ```
 
-The required set includes QEMU, `qemu-img`, iPXE ROMs, iproute2, OpenSSH,
+The required set includes QEMU, `qemu-img`, passt, iPXE ROMs, iproute2, OpenSSH,
 ACL, util-linux, WireGuard tools, AppArmor, Packer, and the host's systemd user
 manager with `systemctl`. Before updating package
 metadata, `vm` installs HashiCorp's HTTPS APT source with a repository-specific
@@ -44,6 +44,13 @@ trust the key for unrelated repositories. Setup removes the legacy
 installing the owned deb822 source. `--build-tools` additionally installs
 `xorriso`, `qemu-user-binfmt`, and the AArch64 cross-compiler used by checked-in
 cross-architecture image and iPXE builds.
+
+Ubuntu 22.04 has no distro passt package. On that release, dependency
+installation adds `build-essential`, `curl`, and `xz-utils`, downloads a pinned
+passt source archive, verifies its SHA-256 checksum, and builds it for the host.
+The completed executable is installed atomically as `/usr/local/bin/passt`;
+a failed build preserves an existing executable. Other supported releases
+install passt through APT.
 
 ## Setup commands
 

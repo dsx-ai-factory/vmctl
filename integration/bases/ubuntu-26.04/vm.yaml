@@ -7,8 +7,8 @@ name: integration-l1-ubuntu-26-04
 vms:
   l1:
     image: integration/l1-ubuntu-26.04
-    cpus: 4
-    memory_mib: 8192
+    cpus: 2
+    memory_mib: 4096
     allow_egress: true
     env:
       VM_INTEGRATION_SSH_AUTHORIZED_KEY:

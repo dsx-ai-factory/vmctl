@@ -132,7 +132,7 @@ jobs:
           if [[ "$PARALLEL_CHECKS_RESULT" == success ]]; then
             exit 0
           fi
-          echo "One or more host-safe or static checks failed" >&2
+          echo "One or more required checks did not complete successfully" >&2
           echo "  parallel checks result: $PARALLEL_CHECKS_RESULT" >&2
-          echo "  hint: inspect the failed parallel check before merging" >&2
+          echo "  hint: inspect failed or skipped checks before merging" >&2
           exit 1

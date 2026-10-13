@@ -21,7 +21,7 @@ func TestArgumentsPreserveGuestNetworkAndExplicitPublications(t *testing.T) {
 		t.Fatal(err)
 	}
 	joined := strings.Join(args, " ")
-	for _, want := range []string{"--address 10.0.2.15", "--gateway 10.0.2.2", "--mtu 1500", "--dns-forward 10.0.2.3", "--tcp-ports 127.0.0.1/8080:80", "--tcp-ports ::1/8443:443", "--udp-ports none"} {
+	for _, want := range []string{"--address 10.0.2.15", "--gateway 10.0.2.2", "--mtu 1500", "--tcp-ports 127.0.0.1/8080:80", "--tcp-ports ::1/8443:443", "--udp-ports none"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing %q in %q", want, joined)
 		}
@@ -101,5 +101,20 @@ func TestStartAvoidsLegacySocketArgumentTruncation(t *testing.T) {
 	}}
 	if err := client.Start(t.Context(), Config{Directory: directory, Socket: directory + "/egress.sock"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestArgumentsKeepDHCPResolverAndDNSForwardingCoupled(t *testing.T) {
+	args, err := Arguments(Config{Directory: "/runtime", Socket: "/runtime/egress.sock"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// With a loopback host resolver, Ubuntu 24.04's passt advertises the
+	// gateway through DHCP. Overriding only --dns-forward leaves DHCP clients
+	// sending queries to an address that no longer forwards to that resolver.
+	for _, arg := range args {
+		if arg == "--dns-forward" || arg == "--dns" {
+			t.Fatalf("DHCP and DNS forwarding must use passt's paired defaults: %v", args)
+		}
 	}
 }
