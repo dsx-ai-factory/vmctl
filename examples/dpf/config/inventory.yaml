@@ -1,0 +1,49 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: provisioning.dpu.nvidia.com/v1alpha1
+kind: DPUDevice
+metadata:
+  name: dpu1
+  namespace: dpf-operator-system
+spec:
+  serialNumber: MT020000010003
+  bmcIp: 192.168.50.250
+  bmcPort: 18443
+  numberOfPFs: 1
+---
+apiVersion: provisioning.dpu.nvidia.com/v1alpha1
+kind: DPUNode
+metadata:
+  name: worker1
+  namespace: dpf-operator-system
+  labels:
+    dpf.vmctl.io/pool: default
+spec:
+  nodeRebootMethod:
+    external: {}
+  dpus:
+  - name: dpu1
+---
+apiVersion: provisioning.dpu.nvidia.com/v1alpha1
+kind: DPUDevice
+metadata:
+  name: dpu2
+  namespace: dpf-operator-system
+spec:
+  serialNumber: MT020000020003
+  bmcIp: 192.168.50.250
+  bmcPort: 18444
+  numberOfPFs: 1
+---
+apiVersion: provisioning.dpu.nvidia.com/v1alpha1
+kind: DPUNode
+metadata:
+  name: worker2
+  namespace: dpf-operator-system
+  labels:
+    dpf.vmctl.io/pool: default
+spec:
+  nodeRebootMethod:
+    external: {}
+  dpus:
+  - name: dpu2

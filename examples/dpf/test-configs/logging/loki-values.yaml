@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Overlay for DPF 26.4 deploy/helmfiles/values/loki.yaml.
+# Ephemeral test logs; no persistent-volume provisioner required.
+monitoring:
+  serviceMonitor:
+    enabled: false
+singleBinary:
+  persistence:
+    enabled: false
+  resources:
+    requests:
+      memory: 256Mi
+    limits:
+      memory: 768Mi
+  extraVolumes:
+    - name: data
+      emptyDir: {}
+  extraVolumeMounts:
+    - name: data
+      mountPath: /var/loki

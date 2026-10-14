@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Overlay for DPF 26.4 deploy/helmfiles/values/opentelemetry-collector.yaml.
+image:
+  repository: mirror.gcr.io/otel/opentelemetry-collector-contrib
+serviceMonitor:
+  enabled: false
+resources:
+  requests:
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+config:
+  processors:
+    memory_limiter:
+      limit_mib: 384
+      spike_limit_mib: 64
+  service:
+    pipelines:
+      metrics:
+        exporters: [debug]
