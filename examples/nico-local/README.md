@@ -112,6 +112,11 @@ OS artifacts and shims. First boot supplies launch addresses, refreshes
 address/time-bound certificates and signed payloads, and starts prepared
 workloads. Known lab credentials remain unchanged.
 
+The shared `library/bmc-*` parent includes the pinned mock application. Rebuild
+that parent and then the NICo BMC child to adopt this behavior. NICo adds role,
+firmware metadata, identity, and network configuration; it no longer supplies a
+registry image override or downloads the BMC application at first boot.
+
 The control-plane image publishes/selects the CNI and example charts; first
 boot restores selection before discovery. Provisioning also reasserts the
 agent's chart-owned settings through a Kubernetes DaemonSet patch, without

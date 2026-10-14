@@ -103,11 +103,11 @@ test ! -e "$example_dir/dpu/nico-local-qemu-dpuagent.patch"
 test ! -e "$control_plane/defer-dpf-site-activation.patch"
 
 grep -Fq 'dpu-config-media.patch' "$lab_dir/provision.sh"
-expected_bmc_image=$(
-  "$repo_root/library/bmc/bmc-mock/image-reference.sh" \
-    192.168.50.250:32000/nico
-)
-test "$(grep -Fc "value: $expected_bmc_image" "$stack")" -eq 4
+if grep -Fq 'BMC_MOCK_IMAGE:' "$stack"; then
+  echo 'NICo BMCs must inherit the library application instead of pulling from the controller' >&2
+  exit 1
+fi
+grep -Fq '. /etc/vm/bmc-defaults' "$example_dir/bmc/first-boot.sh"
 if find "$repo_root/library/nico" "$example_dir" -type f -name '*.patch' \
     ! -path '*/bmc-mock/*' \
     -print -quit | grep -q .; then

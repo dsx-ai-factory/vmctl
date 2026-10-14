@@ -119,7 +119,7 @@ these VM environment values on first boot and reapply them on later boots:
 
 | Image | Required VM environment | Purpose |
 | --- | --- | --- |
-| `library/bmc-amd64`, `library/bmc-arm64` | None until configured by a derived deployment | Supply the architecture-native `bmc-mock` service boundary, pinned source/patch build recipe, and compiled virsh-to-vmd power shim. |
+| `library/bmc-amd64`, `library/bmc-arm64` | Redfish after binding a runtime power target | Include the pinned architecture-native `bmc-mock` application, startup service, and compiled virsh-to-vmd power shim; no runtime registry pull. |
 | `library/dhcp` | `DHCP_CIDR` | Configures a static service interface, serves offsets 10 through broadcast-minus-2, and forwards DNS through the configured upstream resolver. |
 | `library/dpu` | None | Supplies the ARM64 NICo DPU guest layer: workload prerequisites, agent launcher units, writable HBN layout, and the compiled NVUE/flint QEMU shims. |
 | `library/nat` | `NAT_CIDR` | Configures a static internal interface, exposes a forwarding resolver on that address, and masquerades through the DHCP-configured uplink. |
@@ -301,12 +301,15 @@ per-machine topology, and service enablement belong to the derived deployment
 image or runtime configuration. The layer makes no readiness claim about
 physical BlueField firmware or acceleration.
 
-The BMC layer packages an inert `bmc-mock` service unit, the exact public
-`infra-controller` source pin and readable VM-adapter patches under
-[`library/bmc/bmc-mock`](bmc/bmc-mock), and the independent Go shim under
-[`library/bmc/shims`](bmc/shims). A derived deployment supplies the OCI image
-reference, hardware profile, machine role, instance index, DPU firmware tuple,
-topology, and decision to enable the service. The service bind-mounts the
+The [BMC layer](bmc/README.md) packages the built, pinned `bmc-mock` application,
+its startup service, and the independent Go shim under
+[`library/bmc/shims`](bmc/shims). Its build verifies the public source pin and
+applies the readable VM-adapter patches under
+[`library/bmc/bmc-mock`](bmc/bmc-mock). A deployment declares `power_target` and
+can override the default hardware profile, role, instance index, and firmware
+metadata. First boot starts the preloaded application without a registry or
+additional image layer. A missing container or target binding fails startup.
+The service bind-mounts the
 static shim into the pinned `bmc-mock` container as its `--virsh-path`. The
 shim calls vm's existing AF_VSOCK protocols directly and supports only the
 bounded power, boot-order, and standard read-only `ConfigCd` surfaces required
@@ -388,9 +391,10 @@ Each catalog image retains a focused local acceptance case.
 The BMC case derives a fixture image from `library/bmc-amd64`, preloads a local
 Redfish contract container, pairs it with an amd64 target, and verifies that an
 authenticated `ForceRestart` changes the target guest's boot ID through the
-production service runner and packaged virsh shim. The reusable layer owns the
-source pin and patch; the configured deployment still supplies the built OCI
-image reference.
+production service runner and packaged virsh shim. That power-adapter fixture remains separate from the real application check.
+The ARM64 boot case and `bmc/tests/standalone/run.py` exercise the application
+preloaded in the library image directly, including target authorization and
+registry-free startup.
 The separate `network-stack` composition case proves DHCP, NAT, PXE, DNS, and
 HTTP interoperability across standalone images. Run these checks explicitly
 with `just test-library`; the manual GitHub publication workflow builds and

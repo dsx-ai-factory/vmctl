@@ -16,6 +16,10 @@ locals {
   vm_from = "library/ubuntu-26.04-arm64:latest"
   vm_input_paths = [
     "bmc/provision.sh",
+    "bmc/build-inputs.sh",
+    "bmc/bmc-mock",
+    "bmc/defaults.env",
+    "bmc/first-boot.sh",
     "bmc/run-bmc-mock.sh",
     "bmc/shims",
     "bmc/vm-bmc-mock.service",
@@ -50,14 +54,28 @@ variable "vm_cpu_model" {
   default = "cortex-a72"
 }
 
+# Public build arguments: vm_* names are reserved by the vm CLI.
+variable "bmc_accelerator" {
+  type = string
+  default = ""
+  validation {
+    condition = contains(["", "kvm", "tcg"], var.bmc_accelerator)
+    error_message = "BMC accelerator must be empty, kvm, or tcg."
+  }
+}
+variable "bmc_cpu_model" {
+  type = string
+  default = ""
+}
+
 source "qemu" "bmc" {
   iso_url              = var.vm_parent_url
   iso_checksum         = var.vm_parent_checksum
   disk_image           = true
   qemu_binary          = "qemu-system-aarch64"
-  accelerator          = var.vm_accelerator
+  accelerator          = var.bmc_accelerator != "" ? var.bmc_accelerator : var.vm_accelerator
   machine_type         = "virt"
-  cpu_model            = var.vm_cpu_model
+  cpu_model            = var.bmc_cpu_model != "" ? var.bmc_cpu_model : var.vm_cpu_model
   efi_boot             = true
   efi_firmware_code    = "/usr/share/AAVMF/AAVMF_CODE.fd"
   efi_firmware_vars    = "/usr/share/AAVMF/AAVMF_VARS.fd"
@@ -112,6 +130,34 @@ build {
     destination = "/tmp/vm-bmc-mock.service"
   }
 
+  provisioner "file" {
+    source = "../../output/container/arm64/bmc-mock.tar"
+    destination = "/tmp/bmc-mock.tar"
+    generated = true
+  }
+
+  provisioner "file" {
+    source = "../../output/container/arm64/bmc-mock.tar.sha256"
+    destination = "/tmp/bmc-mock.tar.sha256"
+    generated = true
+  }
+
+  provisioner "file" {
+    source = "../../output/container/arm64/image.env"
+    destination = "/tmp/bmc-image.env"
+    generated = true
+  }
+
+  provisioner "file" {
+    source = "../../defaults.env"
+    destination = "/tmp/bmc-defaults"
+  }
+
+  provisioner "file" {
+    source = "../../first-boot.sh"
+    destination = "/tmp/bmc-first-boot"
+  }
+
   provisioner "shell" {
     execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
     script          = "../../provision.sh"
@@ -124,5 +170,5 @@ locals {
   vm_cpus       = "1"
   vm_memory_mib = "1024"
   vm_ssh_user   = "vm"
-  vm_probes     = jsonencode({ version = 1, readiness = { provider = "ssh", timeout = "30s", user = "vm", command = ["sh", "-ceu", "command -v podman; test -x /usr/local/libexec/vm-bmc-virsh; systemctl cat vm-bmc-mock.service >/dev/null"] } })
+  vm_probes     = jsonencode({ version = 1, readiness = { provider = "ssh", attempts = 60, interval = "2s", timeout = "30s", user = "vm", command = ["sh", "-ceu", "systemctl is-active --quiet vm-bmc-mock.service; curl --fail --silent --show-error --insecure https://127.0.0.1/redfish/v1/"] } })
 }

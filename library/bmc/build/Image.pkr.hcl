@@ -88,6 +88,34 @@ build {
     destination = "/tmp/vm-bmc-mock.service"
   }
 
+  provisioner "file" {
+    source = "../output/container/amd64/bmc-mock.tar"
+    destination = "/tmp/bmc-mock.tar"
+    generated = true
+  }
+
+  provisioner "file" {
+    source = "../output/container/amd64/bmc-mock.tar.sha256"
+    destination = "/tmp/bmc-mock.tar.sha256"
+    generated = true
+  }
+
+  provisioner "file" {
+    source = "../output/container/amd64/image.env"
+    destination = "/tmp/bmc-image.env"
+    generated = true
+  }
+
+  provisioner "file" {
+    source = "../defaults.env"
+    destination = "/tmp/bmc-defaults"
+  }
+
+  provisioner "file" {
+    source = "../first-boot.sh"
+    destination = "/tmp/bmc-first-boot"
+  }
+
   provisioner "shell" {
     execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
     script          = "../provision.sh"
@@ -100,5 +128,5 @@ locals {
   vm_cpus       = "1"
   vm_memory_mib = "1024"
   vm_ssh_user   = "vm"
-  vm_probes     = jsonencode({ version = 1, readiness = { provider = "ssh", timeout = "30s", user = "vm", command = ["sh", "-ceu", "command -v podman; test -x /usr/local/libexec/vm-bmc-virsh; systemctl cat vm-bmc-mock.service >/dev/null"] } })
+  vm_probes     = jsonencode({ version = 1, readiness = { provider = "ssh", attempts = 60, interval = "2s", timeout = "30s", user = "vm", command = ["sh", "-ceu", "systemctl is-active --quiet vm-bmc-mock.service; curl --fail --silent --show-error --insecure https://127.0.0.1/redfish/v1/"] } })
 }

@@ -186,7 +186,7 @@ func TestParseBMCMockArguments(t *testing.T) {
 		"--machine-role", "host",
 		"--state-backend", "libvirt",
 		"--hardware-profile", "generic_ami",
-		"--dpu-count", "0",
+		"--dpu-count", "1",
 		"--instance-index", "1",
 		"--libvirt-domain", "power-target",
 		"--libvirt-uri", "vm:///system",
@@ -265,4 +265,17 @@ func pemEncode(t *testing.T, blockType string, der []byte) []byte {
 		t.Fatalf("encode PEM: %v", err)
 	}
 	return []byte(output.String())
+}
+
+func TestParseBMCMockZeroDPUs(t *testing.T) {
+	t.Parallel()
+	args := []string{"--port", "443", "--machine-role", "host", "--state-backend", "libvirt",
+		"--hardware-profile", "generic_ami", "--libvirt-domain", "power-target",
+		"--libvirt-uri", "vm:///system", "--virsh-path", "/usr/local/libexec/vm-bmc-virsh"}
+	if _, err := parseConfig(args); err != nil {
+		t.Fatalf("zero-DPU configuration without firmware: %v", err)
+	}
+	if _, err := parseConfig(append(args, "--dpu-bmc-firmware", "test")); err == nil || !strings.Contains(err.Error(), "at least one DPU") {
+		t.Fatalf("error = %v, want zero-DPU firmware rejection", err)
+	}
 }
