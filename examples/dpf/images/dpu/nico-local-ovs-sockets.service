@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Expose native vendor OVS sockets without request translation
+Requires=ovsdb-server.service
+After=ovsdb-server.service
+Before=kubelet.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+RuntimeDirectory=nico-local-ovs
+RuntimeDirectoryPreserve=yes
+ExecStart=/bin/mount --bind /run/openvswitch /run/nico-local-ovs
+ExecStop=/bin/umount /run/nico-local-ovs
+
+[Install]
+WantedBy=multi-user.target
