@@ -120,7 +120,7 @@ func openEvents(path string, backend device.Memory, signal func()) (*deviceInsta
 		if _, ok := i.Model.(device.EventModel); !ok {
 			return nil, errors.Join(setupError("event-driven device requires an event handler"), instance.Close())
 		}
-		instance.startEvents(i.SubscribePeerChanges())
+		instance.startPeerEvents(i.SubscribePeerChanges)
 	}
 	return instance, nil
 }
@@ -217,6 +217,8 @@ type metadataSubscription struct {
 
 func (s *metadataSubscription) Changes() <-chan struct{} { return s.changed }
 func (s *metadataSubscription) Close()                   { s.once.Do(func() { close(s.changed) }) }
+
+func (metadataPeers) AppendPeers(dst []device.PeerInfo) []device.PeerInfo { return dst }
 
 func (metadataPeers) List() []device.PeerInfo                         { return nil }
 func (metadataPeers) TrySend(device.PeerID, []byte) device.SendResult { return device.SendUnauthorized }

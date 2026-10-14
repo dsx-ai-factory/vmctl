@@ -3,314 +3,407 @@ SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All 
 SPDX-License-Identifier: Apache-2.0
 -->
 
-# NICo, DPU, and BMC local acceptance lab
+# NICo DPF bare-hardware lab
 
-This example builds and runs a self-contained NICo development lab with one
-control-plane VM and three modeled systems. Each system contains an
-architecture-native host, an arm64 DPU, a host BMC, and a DPU BMC, for 13 VMs
-in total. The tenant hosts are aarch64 on arm64 lab hosts and x86_64 on amd64
-lab hosts. Private host/DPU links prevent a host from bypassing its paired DPU.
-One runtime stack file, [`vm.yaml`](vm.yaml), declares the control plane and all
-twelve target machines.
+A prepared NICo/DPF control plane, an FRR ToR, and three modeled systems on
+Spark: each has a tenant host, an ARM64 DPU, and two BMCs. Hosts and DPUs start
+with empty disks and use native discovery, provisioning, and tenant allocation.
+The supported deployment is native ARM64/KVM with the unified mlx5 device,
+vendor DOCA OVS, stock HBN 3.4.0, and the unchanged vendor OVS CNI.
 
-The example is an end-to-end behavioral test of NICo orchestration, DPU
-discovery and enrollment, Redfish power control, and control-plane restart
-portability. It is not a claim that generic QEMU reproduces BlueField firmware,
-PCIe, DMA, offload performance, or physical hardware sanitization.
+The native mlx5 uplinks are named `p0` and `p1`. The device connects both
+uplinks directly to the fabric. The DPU image selects DMFS kernel steering
+before switchdev and initializes vendor OVS with DPDK/DOCA enabled. NICo owns
+the flavor, DPF/SFC own service chains, and HBN owns tenant routing. Bootstrap
+and OOB virtio links remain in the tested topology.
 
-## Self-contained build
+The DPU OS excludes the software packet-BAR backend, preserved Ubuntu OVS,
+OVSDB translator, synthetic host/VF links, and NVUE mock. Native socket binding,
+real MFT/Flint, firmware installation, Kubernetes bootstrap, AppArmor allowances
+and GRO management remain because the Spark deployment uses them.
 
-The host supplies the repository-built `vm` CLI and its ordinary hypervisor
-dependencies. It does not supply a NICo checkout, Helm, kubectl, Docker,
-MicroK8s, a container registry, or prebuilt NICo payloads.
+DPU OS images and target disks are 32 GiB. The three-host renderer uses 1 vCPU/
+8 GiB per host, 8 vCPUs/12 GiB per DPU, and 16 vCPUs/32 GiB for the control plane.
+Full fresh provisioning and reboot acceptance is still being tracked; earlier
+retained-lab forwarding success is not evidence that these cleanup images pass.
 
-The expensive work belongs to the grouped NICo image chain under
-`library/nico/`:
+## Run
 
-1. `deps/` and `deps-arm64/` build `library/nico-deps-amd64` or
-   `library/nico-deps-arm64` and initialize MicroK8s, its embedded registry,
-   and the guest-local build and deployment tooling.
-2. `images/` and `images-arm64/` build the matching
-   `library/nico-images-<architecture>` image, fetch the selected NICo tag or
-   commit inside its build VM, and build native Core and REST images plus the ARM64
-   `forge-scout`, `forge-dpu-agent`, and `forge-dhcp-server` payloads. It pushes
-   those payloads to the MicroK8s registry retained in the image and records the
-   requested version and resolved source commit. The controller and Scout default is pinned separately in
-   `library/nico/source.env`; the BMC mock can be upgraded independently.
-3. `control-plane/` and `control-plane-arm64/` build
-   `library/nico-amd64` or `library/nico-arm64` and deploy those retained
-   images at build time with one Vault instance and one PostgreSQL instance.
-4. `lab/` builds the local `nico-local/control-plane` tag. This is the first
-   layer containing example-owned control-plane payloads: the patched
-   `bmc-mock` image, lab integration, and architecture-selected static PXE
-   tooling. An arm64 build contains only ARM64 boot artifacts; an amd64 build
-   also retains NICo's x86_64 Scout bundle for its x86_64 tenant hosts. It does
-   not contain the site-specific DPU disk or its CA, and it does not clone,
-   build, or deploy upstream NICo.
-
-The first three images are catalog-owned reusable artifacts. On `main`, the
-library acceptance workflow resolves or publishes each one under its immutable
-`inputs-<input-hash>` tag and runs its focused acceptance test. The `lab/` recipe
-is deliberately outside a literal `build/` directory, so catalog discovery
-does not publish it; this example builds it explicitly from the native
-`library/nico-<architecture>` image.
-
-Including the Ubuntu root, each `library/nico-<architecture>` has four qcow layers and
-`nico-local/control-plane` has five. OCI registry chunking is separate from
-that qcow backing chain and may create a different number of blobs.
-
-After the control-plane VM starts, `vm image export --flatten` streams the DPU
-image directly into a guest publisher. The publisher adds the DPU disk to the
-already-built static PXE artifact in the embedded registry; no host temporary
-VMI or second control-plane image build is involved. All mkosi, Docker,
-package, source, and container work remains inside a guest image build.
-
-## Runtime portability
-
-During construction the final library layers record certificate
-fingerprints and transient build addresses. On the first runtime boot it
-uses the example's cloud-init environment to create its final internal bridges,
-refreshes the staged MicroK8s certificates once, and verifies that neither
-build-time nor runtime IP addresses leaked into the serving certificate.
-Ordinary restarts reuse that refreshed identity.
-
-MicroK8s restarts the deployed pods after a VM start. The image-owned Vault is
-unsealed after MicroK8s recovers; NICo and the DPU agents must then recover
-without redeployment from the host.
-
-## Production components and modeled hardware
-
-The lab runs NVIDIA's public `bmc-mock`, the architecture-native host boot
-artifacts, and ARM64 `forge-scout`, `forge-dpu-agent`, and
-`forge-dhcp-server` components. NICo remains
-authoritative for discovery, machine identity, lifecycle, allocation, and VNI
-selection. The example uses public NICo APIs and does not write its database
-directly.
-
-`bmc-mock` is built from the exact public `infra-controller` commit pinned by
-[`library/bmc/bmc-mock`](../../library/bmc/bmc-mock). Upstream provides configurable
-DPU firmware fields. Downstream patches adapt Redfish boot order, one-time boot,
-virtual media, and HPE resets to the bounded VM adapter. In
-this lab that adapter can act only on the stack-declared power target and maps
-network-first order to the daemon's pending one-shot network boot. This is
-enough for NICo's discovery transition without giving a guest persistent or
-arbitrary VM control. The BMC image defaults model BlueField BMC, UEFI, CEC,
-and NIC firmware versions and can be overridden through the corresponding
-Packer variables.
-
-Generic QEMU does not emulate BlueField PFs, VFs, representors, firmware VPD,
-HBN, or an accelerated dataplane. The reusable
-[`library/dpu`](../../library/dpu) image supplies two explicit compatibility
-boundaries:
-
-- `nico-hardware-shim` implements the authenticated NVUE calls used by the real
-  DPU agent and projects NICo-selected VNI intent onto Open vSwitch; and
-- `nico-flint`, installed as `flint`, supplies the minimum BlueField-3 firmware
-  VPD unavailable from generic QEMU.
-
-Each host PXE-boots NICo's architecture-matched Scout bundle for inventory.
-On arm64, the first-stage firmware bootstrap is NICo's source-built ARM iPXE;
-NICo's normal `/pxe` response then supplies the machine identity and controller
-addresses to the source-built Scout loader and root filesystem. Blank DPUs boot
-the distinct ARM64 qcow imager before running official Scout from their installed
-disk and starting the production agent.
-Scout must complete controller-selected discovery, after which the DPU agent
-enrolls with a Core-issued certificate. Generic QEMU intentionally reports the
-hardware it actually exposes; the example does not synthesize production GPU,
-TPM, disk, or PCIe inventory.
-
-The host image is a small example-owned child of the native
-`library/ubuntu-26.04-amd64` or `library/ubuntu-26.04-arm64` root.
-It assigns 8 GiB of memory because Scout downloads its roughly 1.5 GiB root
-filesystem into `/run`, whose default tmpfs limit is 20 percent of guest RAM,
-before mounting it for discovery.
-Its first-boot script configures the fixed admin fallback and private host-link
-addresses used by the VPC dataplane test. Host discovery runs from NICo's
-ephemeral PXE image, so the installed host image contains no external lifecycle
-adapter or synthetic host-discovery service. The installed OS does not create
-or modify UEFI boot entries. NICo selects network-first boot through Redfish,
-and the bounded BMC adapter arms the daemon's durable one-shot network boot for
-the next hard power cycle.
-
-The daemon's indexed one-shot network boot enters the firmware's PXE entry.
-The example relay recognizes only the three declared host admin MACs and
-supplies the architecture-matched iPXE bootstrap over TFTP, which returns the
-host to NICo's normal HTTP Scout boot flow. The following reboot returns to the
-installed disk. No option ROM or NICo payload is embedded in the host image,
-and the flow does not depend on writable OVMF or AAVMF variables.
-
-OVMF and AAVMF native HTTP clients may omit DHCP vendor-class or architecture
-options, although NICo uses both to choose its HTTP-boot response. The
-example-local DHCP relay supplies the host-architecture-matched UEFI HTTP
-identity only for the three known host admin MACs when a request has the
-firmware root-path shape, has no hostname, and has no identity of its own. A
-later installed-OS discovery clears the cached firmware identity, so this
-compatibility rule cannot leak into ordinary host DHCP.
-
-> **TODO:** Remove `nico-local-dhcp-relay`. It is an example-only compatibility
-> shim for the current NICo/QEMU lab behavior, not an intended NICo deployment
-> component. Keep the workaround isolated here until the modeled clients can
-> use NICo's DHCP, boot, and registry paths directly; do not promote it into
-> reusable library behavior or production guidance.
-
-The repository-built `vm daemon` owns local QEMU lifecycle. Each BMC may act
-only on its stack-declared `power_target`; the daemon derives that target from
-the calling guest's kernel-reported vsock CID. A BMC never receives a state
-path, QMP socket, arbitrary machine selector, or general daemon API.
-
-## Networks
-
-The control-plane VM connects directly to the same managed `vm` networks as
-the other guests. Multus gives selected NICo pods secondary interfaces on the
-guest-local `nico-vm-admin` and `nico-vm-fabric` bridges. DHCP, PXE, BMC, API,
-and fabric traffic therefore reaches the modeled systems at L2; no host network
-export is required. The PXE pod serves its normal API and artifacts on port
-8080 and a second copy of the same source-built service on port 80 for the
-iPXE compatibility path. ARM64 labs do not build or publish the x86_64 bundle.
-
-| Plane | CIDR | Reserved addresses |
-|---|---|---|
-| Admin | `192.168.49.0/24` | relay `.1`, DHCP/internal MetalLB `.200`-`.220`, external MetalLB `.221`-`.230`, PXE TFTP `.231`, control-plane registry `.250` |
-| BMC underlay | `192.168.50.0/24` | relay `.1`, API `.176`, DHCP `.200`, proxy `.210` |
-| Fabric | `10.120.0.0/24` | DPUs `.21`-`.23`, API `.176` |
-| Site tenant-fabric pool | `10.123.0.0/24` | NICo allocates the example tenant a `/29` from this pool |
-| NICo-local VPC prefix | `10.123.0.0/29` | host endpoints `.3`, `.4`, and `.5` |
-
-Installed DPUs and BMCs use the relay's `192.168.50.1:32000` TCP endpoint,
-which forwards to the control-plane registry at `192.168.49.250:32000`
-without routing the two lab subnets on the host. NICo PXE serves the
-behavioral disk chain and ARM64 qcow-imager from direct Multus addresses.
-
-This is the example's default address plan, not an image-level contract. The
-stack passes the complete topology through cloud-init. On first boot the
-control plane renders NICo's site values, updates the MetalLB pools, and
-prepares the Multus attachments while the affected stateless deployments are
-stopped. It starts API and REST once, after topology and certificate setup;
-PXE, DHCP, BMC proxy, and the relay remain stopped until enrollment. The same
-runtime values drive Multus, DHCP relay, DNS, PXE, and registry endpoints.
-The DPU, BMC, host, and ARM disk-imager images also require their addresses and
-origins from that runtime environment. To relocate the lab, update the values
-in `nico-bootstrap.vm.yaml` and `vm.yaml` together; the image build does not
-need topology-specific edits.
-
-## Preparation and enrollment
-
-The workflow has an explicit boundary between creating the lab and allowing
-NICo to discover it. This prevents Site Explorer from finding a machine before
-its Expected Machine record exists.
+Use the installed `vm` from PATH, its matching user daemon, and working KVM.
+Confirm the client/daemon paths match before VM operations:
 
 ```sh
-./examples/nico-local/prepare.sh
+command -v vm
+systemctl --user show vm-daemon.service -p MainPID -p ExecStart
 ```
 
-Preparation builds the images, starts the complete stack, waits for the
-control plane, and uses the host-published REST API to register all three
-Expected Machines. The target VMs are running at this point, but NICo's
-discovery-facing services are still stopped.
+Install missing build dependencies with `sudo vm host deps --install --build-tools`.
+Export the [stock CNI image](cni-image/README.md), then from the repository root:
 
 ```sh
-./examples/nico-local/enroll.sh
+export NICO_LOCAL_OVS_CNI_ARTIFACTS=/absolute/path/to/cni-build-output
+./examples/nico-local/run.sh
 ```
 
-Enrollment publishes the DPU image, seeds the disposable credentials, and
-starts one replica each of the already-configured discovery services. Startup
-uses scale-to-zero plus hard deletion for stateless pod replacement instead of
-rolling updates; Vault and PostgreSQL are never included in that path. The
-original full workflow remains available through `run.sh`, which performs both
-phases in order.
+`run.sh` prepares the images/lab, enrolls hardware, provisions and verifies
+DPF, then configures tenants. An optional argument or `NICO_VERSION` selects
+a tag/full commit; the argument wins.
 
-The stack publishes these loopback-only host endpoints:
+`NICO_LOCAL_DPF_ENROLL_WAIT_SECONDS` sets the per-DPU node-enrollment deadline
+(default 3600 seconds). Queries are bounded, progress is
+reported periodically and on phase changes, and DPF errors fail early.
+`NICO_LOCAL_DPF_WAIT_SECONDS` sets DPU readiness and service waits (default
+2700 seconds). The run logs UTC stage timings and both DPUs' provisioning
+milestones; these are high-level observations, not CPU profiles.
+`NICO_LOCAL_VPC_WAIT_SECONDS` bounds each host's discovery and initialization
+waits and each tenant resource's readiness wait (default 1800 seconds). DPU
+readiness can precede host discovery, so allocation refreshes the REST inventory
+until each host appears and finishes initialization before requesting an instance.
 
-| Host endpoint | Service |
-|---|---|
-| `https://nico-api.nico-local.test:18443/admin/` | NICo Core administration UI |
-| `http://127.0.0.1:18388/` | NICo REST API |
-| `http://127.0.0.1:18082/` | Keycloak |
-| `http://127.0.0.1:18088/` | Temporal UI |
-
-The Core certificate is issued for `nico-api.nico-local.test`. Resolve that
-name to `127.0.0.1` locally when opening the Core UI.
-
-## Security boundary
-
-This is a disposable debug lab, not a production control plane. The captured
-control-plane image retains initialized single-node Vault state and the
-Kubernetes secret used to unseal it after a restart. The lab layer also installs
-known BMC, UEFI, factory, and Keycloak client credentials. Do not expose the
-guest networks or publish the example-only `nico-local/control-plane` artifact to an
-untrusted registry. A dedicated user may replace Vault or rotate all lab
-credentials in a derived image, but that is outside this example's acceptance
-contract.
-
-## Run the acceptance test
-
-Install the host dependencies and build `vm` first:
-
-```sh
-sudo vm host deps --install --build-tools
-just build
-```
-
-Then run the complete workflow:
+For the full test flow, use `test.sh` instead of starting a second run:
 
 ```sh
 ./examples/nico-local/test.sh
 ```
 
-The optional argument selects a NICo release tag or full lowercase commit SHA.
-It defaults to the revision validated by this example,
-`cefabca687c50384d52161eea744349b947fb7ba`. To select a release tag instead:
-
-```sh
-./examples/nico-local/test.sh v2.0.2
-```
-
-`NICO_VERSION=v2.0.2 ./examples/nico-local/test.sh` is equivalent. A positional
-argument takes precedence over the environment variable. The separately
-patched `bmc-mock` remains on its integrity-checked source pin, so a different
-NICo version must remain compatible with that mock and the modeled firmware
-policy. An explicit version is rejected with `NICO_LOCAL_REUSE_IMAGES=true`
-because reuse would bypass the requested source build.
-
-Usable KVM is required for the default source-building workflow. The example
-selects amd64 control-plane, BMC, and host images on an x86_64 machine and
-arm64 variants on an aarch64 machine; build those images on the target host
-rather than cross-emulating the control plane. The first run
-is intentionally substantial because it builds the Ubuntu roots, reusable
-NICo/BMC/DPU layers, a bootstrap control plane, the behavioral DPU image, and
-then the final control-plane image with its PXE artifact already installed.
-
-Running already-built images is separate: the runtime uses KVM when available
-and falls back to QEMU software emulation when it is not. Tenant hosts, BMCs,
-and the control plane use the lab host's native architecture; ARM64 DPUs use
-TCG on an x86_64 host. Set
-`NICO_LOCAL_REUSE_IMAGES=true` only when the complete image set is already
-present in the selected state directory.
-
-The acceptance path verifies:
-
-- all 13 VMs and their guest-local network attachments;
-- the native host Scout bundle, ARM PXE artifact, and complete exported qcow layer chain;
-- official Scout completion on every host and DPU, plus DPU-agent enrollment;
-- the pinned BMC, UEFI, CEC, and NIC firmware inventory from both BMC views;
-- a two-host FNN VPC, NICo-selected shared VNI, and isolation from host 3;
-- DPU restart through its real `bmc-mock` Redfish endpoint;
-- MicroK8s and NICo recovery after a control-plane stop/start;
-- stable certificates across ordinary restart with no build-time or runtime IP
-  SAN leakage; and
-- DPU-agent recovery after the control-plane restart.
-
-VPC API calls execute inside the control-plane VM against its ClusterIP. The
-REST and UI publications are loopback listeners; the host still does not export
-or route the lab networks.
-
-Successful tests tear down the disposable lab. Set `NICO_LOCAL_KEEP=true` to
-retain it. Set `NICO_LOCAL_REUSE_IMAGES=true` while diagnosing an already-built
-lab; the normal acceptance run rebuilds the images so stale tags cannot hide
-changes.
-
-Manual teardown is:
+It runs local regressions, provisioning, firmware/media/power checks, tenant
+traffic and control-plane restart recovery. Confirm earlier tests have stopped
+before starting another. Successful runs remove the lab unless
+`NICO_LOCAL_KEEP=true`; failures retain it for diagnosis. Clean up with:
 
 ```sh
 ./examples/nico-local/down.sh
 ```
+
+## Ownership and boot flow
+
+NICo/DPF run pinned upstream software. Go shims under [src/](src/) model only
+missing hardware/firmware or protocol-preserving reachability. No fabricated
+joins, controller status, installer fallbacks or private shim-to-shim APIs.
+The only authorized downstream source patches are the five distinct
+[bmc-mock patches](../../library/bmc/bmc-mock/README.md).
+
+Host firmware chainloads NICo's unchanged ARM iPXE NBP; its embedded script
+calls NICo's boot API to select Scout, imager or tenant boot. DPF's Redfish
+update selects the exact BFB/config; the BMC boots installer media once,
+the installer writes the DPU OS, and the installed OS consumes DPF's seed.
+Native agents perform discovery and cluster enrollment.
+
+The lab BFB contains an LZ4-compressed tar of the raw disk, a checksum manifest,
+and readable DPF inventory. QCOW2 conversion runs once in the image build;
+the Go DPU installer stream-decompresses with Linux direct I/O, flushes the disk,
+and verifies the raw bytes by reading them back. Interrupted HTTP downloads resume
+using validated byte ranges; existing gzip BFBs remain readable.
+
+Native HBN/NVUE/FRR own routing; DPF/SFC own service chains and Argo owns their
+workloads. The legacy NVUE mock is removed from the DPU image. Example-owned packaging is shared
+between the main deployment and focused tests:
+
+| Artifact | Hardware accommodation |
+|---|---|
+| [Stock HBN selection](hbn/configure-site.sh) | Selects vendor doca-hbn 3.4.0 through NICo |
+| [Hardware-consumer chart](src/dpu-hardware-chart/README.md) | Native SFC/device-plugin access to modeled sysfs and OVS sockets |
+| [OVS CNI image](cni-image/README.md) | Unmodified vendor CNI for native SF ports |
+
+## Images and configuration
+
+Build time prepares controllers, charts, registry content, cluster configuration,
+OS artifacts and shims. First boot supplies launch addresses, refreshes
+address/time-bound certificates and signed payloads, and starts prepared
+workloads. Known lab credentials remain unchanged.
+
+The control-plane image publishes/selects the CNI and example charts; first
+boot restores selection before discovery. Provisioning also reasserts the
+agent's chart-owned settings through a Kubernetes DaemonSet patch, without
+changing NICo source. For separate provisioning/verification commands, export
+`NICO_LOCAL_OVS_CNI_IMAGE` from the guest file
+`/usr/share/nico-local/ovs-cni/cni-cluster.ref`.
+
+The single-node API uses Kubernetes `Recreate` rollout configuration, reapplied
+after image-owned Helm upgrades. Its upstream chart source is unchanged.
+
+Treat images like Docker images: explicitly rebuild changed parents with
+`vm image build`, then their children. A child never rebuilds its parent.
+Changes outside a build directory (including shared chart/Go source) can
+require an explicit force rebuild. Local edits do not update running VMs.
+
+The management deps image enables Multus. DPU images start with loopback-only
+`99-loopback.conf`; DPF installs `00-multus.conf` with its Flannel delegate.
+Do not install a competing standalone Flannel CNI configuration.
+
+The example DPU image disables `needrestart` kernel-upgrade inspection.
+Service/library checks remain enabled, but the lab does not report pending
+kernel upgrades through `needrestart`.
+
+Each tenant host receives 8 GiB of RAM and each DPU receives 12 GiB. The tenant-host budget includes
+the native Scout PXE loader and its in-memory root filesystem.
+
+## Networking and limits
+
+Admin uses `192.168.49.0/24`; OOB uses `192.168.50.0/24`.
+Service VIPs use `192.168.51.0/24`. The control-plane image build reads its
+topology from the rendered stack and bakes the Helm configuration and DNS
+records into the image. First boot validates those settings rather than
+changing VIPs. Changing the captured control-plane topology, attachment
+addresses, host inventory, or host architecture requires rebuilding the lab image.
+
+Keep configuration in the image whenever its inputs are available during the
+build. Startup should validate that configuration and activate services, rather
+than patching a generic image into the desired lab.
+
+| Image build | Startup work and why it remains |
+| --- | --- |
+| Service VIPs, DNS records, Helm site configuration | Create bridges for the actual VM interfaces |
+| BFB, HBN/hardware chart, and CNI selection | Refresh cloned certificates, unseal Vault, and publish the current site root |
+| PXE URLs, DHCP settings, Multus definitions, and pod attachment annotations | Start the stopped applications after their bridges exist; check their actual attachments |
+| DPF API/BFB endpoints, Argo repository, and Flannel interface selection | Start BMC proxies and discover current neighbors; install trust for the newly generated proxy certificate |
+| Packaged artifacts and application templates | Wait for authenticated Temporal readiness, initialize site agents, and seed credentials against the running identity services |
+
+Image finalization captures attached applications at zero replicas. First boot
+does not reapply the baked chart selections or rewrite those pod templates.
+DPF catalog reconciliation and the registry CA update still follow API startup,
+because they depend on its current catalog and freshly generated trust. Legacy
+images without the build markers retain the prior setup path.
+Hosts have no virtio network attachments: provisioning and tenant traffic use
+the native mlx5 host function. The control plane retains its admin attachment
+and DPUs retain their OOB management attachments.
+The ToR has a fixed pool of **32 DPU-facing ports** (16 dual-link DPU
+positions), plus one control-plane NIC and the separate management/egress NIC.
+The stack sets `max_nic_slots: 33`. Port pairs `dpu1`/`dpu1b` through
+`dpu16`/`dpu16b` attach to persistent `nico-local-dpf-uplink-N` and
+`nico-local-dpf-uplink-Nb` networks. Every port has unnumbered BGP/EVPN configured,
+including unused ports. The ToR boots without connected DPUs; lab health checks
+still require peers for the active DPU inventory.
+
+The generic ToR library supplies FRR, forwarding, route preservation, and a
+MAC-based port setup helper. This example supplies port names, MACs, MTUs,
+ASN/router ID, peer policy, service integration and egress NAT. Neither the
+library image nor switch readiness depends on `NICO_LOCAL_HOST_COUNT`.
+The fresh full-lab renderer retains its 2–7 host provisioning limit; spare
+switch ports do not automatically provision additional hosts, BMCs or DPUs.
+
+Connect additional DPUs to unused port networks, or remove their attachments,
+while retaining the ToR and its networks. For stack-managed DPUs, update their
+own stack definitions and use `vm stack up`; the ToR definition must remain
+unchanged. Removing a DPU withdraws its routes. The DPU's lifecycle can require
+a restart; the switch does not. Do not detach the ToR's permanent NICs or run
+`stack down` on the switch when changing the connected DPU inventory.
+
+This topology requires the runtime with 33-slot support and rebuilt parent and
+fabric images. Existing smaller ToRs require one recreation; existing mlx5
+VMs retain their NIC capacity and explicit PCI addresses.
+
+Each host's /31 peers with its DPU. Two independent uplinks per DPU peer with the
+[stock-FRR ToR](../../library/network/tor/README.md) using unnumbered BGP/EVPN.
+NICo assigns tenant networks and VTEPs. The ToR terminates discovered L3VNIs
+only to provide routed access to the shared control-plane services.
+The fabric image provides IPv4 NAT for cluster traffic routed into its DPU and
+control-plane links. On each boot it discovers the management default-route
+interface, enables forwarding, and atomically installs masquerading in its own
+`nico_cluster_nat` nftables table before declaring readiness. It preserves other
+firewall tables and does not restrict NAT to one tenant allocation. FRR announces
+the existing IPv4 default route to the DPU peers; the MetalLB peer's export filter
+continues to deny all routes. IPv6 is not masqueraded.
+Cluster nodes must route egress through the ToR, and the ToR must have return
+routes to their source addresses. This does not change nodes that already use
+their own management egress.
+The ToR also always connects to `nico-local-dpf-fabric`, the control plane's
+`nico-vm-fabric` segment. This separate 1500-byte service-facing uplink has MAC
+`52:54:00:30:00:fe`; boot discovers it by MAC and names it `cp-uplink`. Missing
+this link fails fabric readiness. DPU links retain their order and 9216-byte MTU.
+The intended service path is tenant host → DPU tenant VRF → VXLAN over the
+fabric → ToR → control-plane fabric interface → DNS/PXE services.
+`prepare.sh` and `configure-tenant.sh` run `configure-service-uplink.py` to persist
+transit addresses and the CP return route in systemd-networkd drop-ins. The
+transit defaults to `10.125.0.0/30` (ToR `.1`, CP `.2`), overridable through
+`NICO_LOCAL_PROVISIONING_TRANSIT_CIDR`; it must not overlap the site or lab
+networks. The return route uses the same `NICO_LOCAL_TENANT_IP_PREFIX` and
+`NICO_LOCAL_VPC_PREFIX_LENGTH` as tenant allocation (default `10.123.0.0/29`).
+Keep these settings consistent across preparation and allocation. Changing an
+installed routing drop-in fails with a migration hint, preserving retained routes.
+The drop-ins survive reboot and regeneration of the CP base network file.
+
+After transit setup, `prepare.sh` and `configure-tenant.sh` configure and verify
+MetalLB BGP peering: the control-plane speaker uses ASN 64512 and the ToR uses
+ASN 65000. `configure-service-bgp.py` reads the two live MetalLB pools and selects
+the single control-plane node. The fabric image installs the FRR configuration
+helper; rebuilding the generic ToR parent is unnecessary. The resulting managed
+block persists in `/etc/frr/frr.conf`, survives fabric boot configuration, and
+applies the additional FRR configuration without restarting DPU sessions.
+Changing its peer or pool filter requires a planned migration; rerunning identical configuration is safe.
+
+MetalLB retains L2 advertisements and additionally advertises individual service
+`/32` routes over the transit. The ToR accepts only host routes within
+`vip-pool-internal` and `vip-pool-external`, and exports no routes to MetalLB.
+The ToR does not join Kubernetes. These are service VIP routes, not pod CIDRs.
+Check the session and installed routes with:
+
+```sh
+python3 examples/nico-local/verify-service-bgp.py
+```
+
+For an isolated MicroK8s/MetalLB and actual fabric-image acceptance run:
+
+```sh
+vm image build -t nico-local-dpf/fabric:latest examples/nico-local/fabric
+python3 examples/nico-local/tests/service-bgp/run.py
+```
+
+This requires the native `library/nico-deps` image and downloads the MetalLB
+addon and a small HTTP workload. It removes its test stack on success or failure.
+Local configuration regressions run with `bash examples/nico-local/tests/cp-uplink/test.sh`.
+NAT regressions run with `python3 examples/nico-local/tests/fabric-nat/test.py`;
+the fabric-routing acceptance workflow also checks both peers' NAT egress.
+
+The DPF example restores PXE's `LoadBalancer` services with
+`externalTrafficPolicy: Local` and removes the direct admin Multus attachments
+from PXE and API, so host replies follow the routed return path. OOB attachments
+remain available for provisioning, and API retains its fabric attachment. The generic
+NICo lab's direct-bridge setup is unchanged.
+
+The ToR image runs `nico-local-evpn-gateway.timer` every five seconds. Its
+reconciler reads FRR's remote type-5 EVPN routes and creates a Linux VRF,
+bridge, and VXLAN device for each advertised admin or tenant L3VNI. No VNI is
+embedded in the image. FRR manages learned prefixes, VTEPs, router MACs and
+FDB entries. Service VIPs are selectively imported from the default VRF and
+advertised with NICo's service route target; return traffic uses the matching
+destination VNI. Tenant contexts import their specific route target, not every
+tenant sharing the global service-return target. Withdrawn contexts are removed
+after a 60-second grace period; failed discovery does not withdraw configuration.
+The lab rejects overlapping prefixes across VNIs because its shared service
+return path has no tenant-specific NAT or session mapping.
+
+After DPF services become healthy, `run.sh` runs `configure-admin-gateway.py`
+to discover admin host addresses and persist control-plane return routes. The
+ToR needs no Kubernetes credentials and no workflow-driven FRR restart.
+Service VIPs use `192.168.51.0/24`, separate from the hosts' admin subnet
+`192.168.49.0/24` and OOB subnet `192.168.50.0/24`. Hosts route service traffic
+through their admin gateway; no proxy ARP is needed. The service address suffixes
+are retained (PXE `.201`, recursive DNS `.206`, API `.221`).
+
+Before Scout discovery and allocation, `configure-tenant.sh` waits for
+`verify-admin-routes.py`. The gate verifies installed PXE, DNS, and API service
+routes in every HBN admin VRF, the ToR's host return routes, and the control
+plane's host return routes. It also fetches part of the real iPXE image over
+the ToR's provisioning transit and requires stable checks before continuing.
+Failures report the missing route and stop allocation. This is routing and
+service readiness, not a host-facing DOCA dataplane probe. It does not restart
+hosts that exhausted firmware boot before the gateway was configured; those
+remain visible as Scout-discovery failures in the E2E test.
+
+This covers both admin and tenant return forwarding. The image does not bake
+in allocated VNIs, tenant route targets, or host prefixes.
+Tenant DNS/PXE access and LL registration are not established by link readiness.
+
+Rebuild the fabric image before deploying this topology. Existing VMs are not
+modified by editing or rendering these files. Retained eight-host stacks remain
+readable by the workflow helpers, but cannot be rendered as fresh deployments
+with this topology; migration requires a separately planned topology change.
+
+Its fabric-port network configuration precedes the generic runtime DHCP rule,
+and the ToR parent preserves FRR's routes and next hops when networkd restarts.
+
+Modeled uplink CNI MTU is requested MTU + 50 for IPv4 VXLAN; tenant MTU is
+unchanged. HBN uplink and host PF/VF representors use hardware MTU 9216,
+including when CNI initially requests 1500 and HBN later raises its endpoint.
+Host wires use 9000. The DPU GRO timer manages native endpoint offloads. Validate the actual DHCP-advertised MTU:
+the automated tenant verifier's 1500-byte pings do not prove jumbo/SSH success.
+Tenant allocation and traffic checks use hosts 1 and 2; additional hosts are
+enrolled and DPF-verified but left unallocated. Third-host isolation is not tested.
+
+Firmware inventory is synthetic. This does not model PCIe/DMA, physical
+sanitization, DPDK/DOCA offload performance, routed ACL/security-group
+enforcement, or tenant in-band API access through the ToR. VRF isolation is
+not proof of ACL enforcement.
+
+## Debug and focused tests
+
+| Endpoint on the VM host | Service |
+|---|---|
+| `https://nico-api.nico-local.test:18443/admin/` | NICo UI |
+| `http://127.0.0.1:18388/` | REST API |
+| `http://127.0.0.1:18082/` | Keycloak |
+| `http://127.0.0.1:18088/` | Temporal UI |
+
+Resolve `nico-api.nico-local.test` to `127.0.0.1`. DPU console/SSH login:
+`vm` / `nico-local`, passwordless sudo, direct root login disabled.
+Use `vm machine console nico-local-dpf-dpu-1`.
+
+The [native DOCA checks](tests/native-doca/) have narrower acceptance
+criteria than the full lab.
+
+The [fabric routing regression](tests/fabric-routing/README.md) uses two FRR
+peers to verify learned kernel routes and bidirectional traffic across networkd
+reconfiguration and restart, without restarting FRR or deploying NICo.
+
+
+The DPF control-plane bootstrap seeds per-DPU BMC credentials as `root` /
+`0penBmc` for the configured host count before enrollment. The disposable BMC
+mocks reset their account state on restart; pre-seeding avoids discovery rotating
+the DPU password away from that default. DPU Redfish verification scripts use the
+same default. Existing deployments with rotated credentials need their per-DPU
+records updated through NICo's credential API, which also clears authentication
+lockouts; rebuilding the example does not repair an already-provisioned database.
+
+This disposable lab contains known credentials and signing material.
+Do not expose it to untrusted networks or publish its images to an untrusted registry.
+
+### DPU GRO
+
+The DPU image enables `nico-local-disable-gro.timer` at boot. It disables
+Generic Receive Offload (GRO) on non-loopback interfaces in the DPU and its
+pod network namespaces, including HBN endpoints and representors. Each pass
+rediscovers namespaces and interfaces, so pod recreation is covered within
+15 seconds after the preceding pass completes. The control-plane and host
+images are unchanged. This is a software data-path accommodation, not a
+BlueField performance setting.
+
+Inspect failures with `journalctl -u nico-local-disable-gro.service` inside
+the DPU. A failed pass is reported; the timer retries with fresh discovery.
+Run the local regression tests with:
+
+```bash
+python3 examples/nico-local/tests/disable-gro/test.py
+```
+
+## Tested Spark native DOCA profile
+
+The three-host profile from the October 3 bandwidth test uses the unified mlx5
+device directly on both fabric links, vendor DOCA OVS and the unchanged stock
+OVS CNI. Both the DPU OS and NICo agent use checksum-pinned vendor MFT
+4.34.1 Flint for firmware inventory; the device supplies its software release
+and persistent factory MAC through firmware registers. It retains the virtio bootstrap/OOB links. It uses 1 vCPU/8 GiB per host,
+8 vCPUs/12 GiB per DPU and 16 vCPUs/32 GiB for the control plane.
+
+On Spark, export the stock CNI, then use the normal build and provisioning flow:
+
+```sh
+output=$(mktemp -d /tmp/nico-stock-cni.XXXXXXXX)
+bash examples/nico-local/cni-image/export-stock.sh "$output"
+export NICO_LOCAL_OVS_CNI_ARTIFACTS="$output"
+export NICO_LOCAL_PROFILE=spark
+export NICO_LOCAL_HOST_COUNT=3
+bash examples/nico-local/run.sh
+```
+
+This uses normal image caching and provisions a fresh native lab. The renderer is also available for inspection with
+`python3 examples/nico-local/render-spark.py`; run it on Spark when using
+its generated firmware paths. No stack schema fields are added by the profile.
+
+The profile selects [DOCA flavor v1](flavors/doca-on-v1.yaml) during image
+construction. Stock HBN and native OVS use MTU 9100 on transports so
+DOCA's extra 50 bytes fit the modeled 9216 limit. Native SF interfaces are
+excluded from the base image's broad DHCP match. The control-plane transit
+and service BGP setup remain part of the normal tenant workflow.
+
+Measured host 1 → host 2: **1.331 Gbit/s**; reverse: **1.225 Gbit/s**.
+Each run used one TCP stream for 30 seconds after a 3-second warmup, default
+MSS, and had zero retransmits. Both hosts used `mlx5_core` on `ens19np0`.
+Unfragmented 1500- and 9000-byte IP packets passed in both directions.
+
+The live test required acknowledgement of completed DPU reboots and one NICo
+DPU-agent restart after it fell back to embedded FMDS before external FMDS
+started. These NICo lifecycle issues are not fixed by this profile. Host 2's
+REST instance status was still Provisioning at test completion, despite a
+working tenant network. The locally updated build workflow has regression
+coverage but has not yet undergone a fresh full image build and deployment.

@@ -14,6 +14,28 @@ import (
 	"testing"
 )
 
+func TestDirectFirmwareReadinessBeforeVFEnumeration(t *testing.T) {
+	source, err := filepath.Abs("testdata/direct")
+	if err != nil {
+		t.Fatal(err)
+	}
+	library := filepath.Join(t.TempDir(), "direct.so")
+	if err := godevice.Build(t.Context(), source, library); err != nil {
+		t.Fatal(err)
+	}
+	data, err := subprocess.Output(t.Context(), subprocess.Spec{Operation: "describe direct mlx5 readiness fixture", Executable: "go", Arguments: []string{"run", "."}, Directory: source})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var descriptor domain.DeviceDescriptor
+	if err := json.Unmarshal(data, &descriptor); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("dual-port", func(t *testing.T) { testNativeVPD(t, library, descriptor) })
+	delete(descriptor.Ports, "dpu-b")
+	t.Run("single-port", func(t *testing.T) { testNativeVPD(t, library, descriptor) })
+}
+
 func TestDirectDualPortNativeAuthority(t *testing.T) {
 	if _, err := os.Stat("internal/optionrom/rom/15b3a2dc.efirom"); err != nil {
 		if errors.Is(err, os.ErrNotExist) {

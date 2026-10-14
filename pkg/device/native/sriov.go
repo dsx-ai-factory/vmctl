@@ -154,7 +154,7 @@ func openVFEvents(parent *deviceInstance, index uint16, backend device.Memory, s
 		if _, ok := model.(device.EventModel); !ok {
 			return nil, errors.Join(setupError("event-driven device requires an event handler"), instance.Close())
 		}
-		instance.startEvents(parent.Instance.SubscribePeerChanges())
+		instance.startPeerEvents(parent.Instance.SubscribePeerChanges)
 	}
 	return instance, nil
 }

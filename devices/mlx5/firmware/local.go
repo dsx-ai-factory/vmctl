@@ -46,7 +46,10 @@ type localClientPeer struct{ *localControl }
 
 func (p localAuthorityPeer) Subscribe() device.PeerSubscription { return p.observable.Subscribe() }
 func (p localAuthorityPeer) List() []device.PeerInfo {
-	return append(p.remote.Control().List(), device.PeerInfo{ID: localCaller, Port: "dpu", Connected: true})
+	return p.AppendPeers(nil)
+}
+func (p localAuthorityPeer) AppendPeers(dst []device.PeerInfo) []device.PeerInfo {
+	return append(device.AppendPeers(p.remote.Control(), dst), device.PeerInfo{ID: localCaller, Port: "dpu", Connected: true})
 }
 func (p localAuthorityPeer) TrySend(to device.PeerID, data []byte) device.SendResult {
 	if to != localCaller {
@@ -86,7 +89,10 @@ func (p localAuthorityPeer) TryReceive() (device.Message, bool) {
 	return device.Message{}, false
 }
 func (p localClientPeer) List() []device.PeerInfo {
-	return []device.PeerInfo{{ID: localServer, Port: "server", Connected: true}}
+	return p.AppendPeers(nil)
+}
+func (p localClientPeer) AppendPeers(dst []device.PeerInfo) []device.PeerInfo {
+	return append(dst, device.PeerInfo{ID: localServer, Port: "server", Connected: true})
 }
 func (p localClientPeer) TrySend(to device.PeerID, data []byte) device.SendResult {
 	if to != localServer {
@@ -120,8 +126,12 @@ func AuthorityPeers(peers device.Peers) device.Peers { return authorityPeers{pee
 type authorityPeers struct{ device.Peers }
 
 func (p authorityPeers) List() []device.PeerInfo {
-	result := p.Peers.List()
-	for i := range result {
+	return p.AppendPeers(nil)
+}
+func (p authorityPeers) AppendPeers(dst []device.PeerInfo) []device.PeerInfo {
+	start := len(dst)
+	result := device.AppendPeers(p.Peers, dst)
+	for i := start; i < len(result); i++ {
 		if result[i].Port == "dpu" {
 			result[i].Port = "server"
 		}

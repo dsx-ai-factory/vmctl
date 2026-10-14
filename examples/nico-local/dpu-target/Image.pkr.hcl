@@ -16,7 +16,7 @@ variable "vm_ssh_private_key_file" {
 }
 
 source "file" "dpu_target" {
-  content = "vm NICo local PXE DPU disk seed\n"
+  content = "vm NICo local DPF Redfish-install DPU disk seed\n"
   target  = "output/dpu-target/seed"
 }
 
@@ -28,7 +28,7 @@ build {
       inline = [
         "mkdir -p output/dpu-target",
         "rm -f output/dpu-target/dpu-target.qcow2",
-        "qemu-img create -f qcow2 output/dpu-target/dpu-target.qcow2 12G"
+        "qemu-img create -f qcow2 output/dpu-target/dpu-target.qcow2 32G"
       ]
     }
     post-processor "artifice" {
@@ -42,6 +42,7 @@ locals {
   vm_arch       = "aarch64"
   vm_cpus       = "4"
   vm_memory_mib = "4096"
+  vm_boot_once  = "network"
   vm_ssh_user   = "vm"
-  vm_probes     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm", command = ["test", "-f", "/run/vm-behavioral-dpu-ready"], attempts = 100, interval = "3s", timeout = "3s" } })
+  vm_probes     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm" } })
 }

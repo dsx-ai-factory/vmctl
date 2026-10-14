@@ -20,12 +20,16 @@ func fanoutRule(uid uint16, table, group uint32, targets []uint32) []byte {
 	return in
 }
 func TestHWSFanoutCapturedRTCAndLifetime(t *testing.T) {
-	m, mem, link, uid, uar, sq, rtc, _, _, _ := userEntryFixture(t)
+	m, mem, link, uid, pd, _, _, _, tir := ownedReceiveFixture(t)
+	sq := uint32(1)
+	uar := get32(m.objects[resourceKey{0x904, sq}].context[48:], "wq", "uar_page")
+	rtc, stc := fdbTIRGraph(t, m, uid, pd, 0xa, tir)
+	mustCommand(t, m, 0xa01, stcModify(uid, stc, 1, 0x86, 3, 0))
 	source, group := ownedTable(t, m, uid, 4, 254)
 	targets := make([]uint32, 16)
 	for i := range targets {
 		targets[i] = graphTable(t, m, uid, 254, true)
-		mustCommand(t, m, 0x93c, rtcBind(uid, targets[i], 0, rtc))
+		mustCommand(t, m, 0x93c, rtcBind(uid, targets[i], rtc, 0))
 	}
 	in, err := os.ReadFile("testdata/mirror16-request-53.bin")
 	if err != nil {
@@ -338,12 +342,17 @@ func TestHWSFanoutReceiveStateAndDirection(t *testing.T) {
 			if fail {
 				return
 			}
-			// Same target tables select their TX RTCs on a host-origin packet.
+			// Firmware replicas enter RX even for host-origin packets. Post two
+			// more receives; ordinary TX selection is covered separately.
+			copy(mem.data[0x52020:0x52030], mem.data[0x52000:0x52010])
+			copy(mem.data[0x52030:0x52040], mem.data[0x52000:0x52010])
+			binary.BigEndian.PutUint32(mem.data[0x32000:], 4)
+			binary.BigEndian.PutUint32(mem.data[0x30000:], m.cqs[1].producer)
 			if _, err := m.forwardSwitch(switchPacket{source: 0, frame: ethernetFrame(), metadata: &meta}); err != nil {
 				t.Fatal(err)
 			}
-			if len(link.tx) != 2 || m.cqs[1].producer != before+2 {
-				t.Fatal("source direction lost at fork")
+			if len(link.tx) != 0 || m.cqs[1].producer != before+4 {
+				t.Fatal("firmware replicas did not enter RX")
 			}
 		})
 	}

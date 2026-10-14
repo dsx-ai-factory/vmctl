@@ -33,7 +33,7 @@ func (m *Model) selectTag(def *hwsLeaf, match [512]byte) ([44]byte, error) {
 }
 
 // Internal keys retain the regular 32 bytes followed by the extra jumbo 12.
-func (m *Model) selectTagFormat(def *hwsLeaf, match [512]byte, format byte) ([44]byte, error) {
+func (m *Model) selectTagFormatLegacy(def *hwsLeaf, match [512]byte, format byte) ([44]byte, error) {
 	var tag [44]byte
 	if def == nil {
 		return tag, selectorError(nil, "definer missing")
@@ -575,7 +575,7 @@ func (m *Model) rtcMatchHashDirection(ft *flowTable, match [512]byte, forceRX bo
 	if err != nil {
 		return nil, 0, 0, fmt.Errorf("lookup RTC=%d definer=%d owner=%d: %w", id, did, rtc.owner, err)
 	}
-	hash := hwsTagHashFormat(tag, rtc.context[24])
+	hash := m.hashTag(tag, rtc.context[24])
 	entry := rtc.entries[tag]
 	if rtc.context[16]&0xc0 == 0x40 {
 		entry = rtc.indexed[hash&((uint32(1)<<rtc.context[23])-1)]
@@ -626,6 +626,10 @@ func hwsTagHash(tag [44]byte) uint32 {
 }
 
 func hwsTagHashFormat(tag [44]byte, format byte) uint32 {
+	return hwsTagHashBytes(&tag, format)
+}
+
+func hwsTagHashBytes(tag *[44]byte, format byte) uint32 {
 	crc := ^uint32(0)
 	if format == 5 {
 		// Jumbo wire order places the additional DW selectors before the
@@ -640,4 +644,12 @@ func gtaValidationError(uid uint16, w []byte, condition string) error {
 		{Label: "owner UID", Value: fmt.Sprint(uid)}, {Label: "rejected condition", Value: condition},
 		{Label: "WQE length", Value: fmt.Sprint(len(w))}, {Label: "control and action descriptors", Value: fmt.Sprintf("%x", w[:min(len(w), 96)])},
 	}}
+}
+
+// CRC32 uses an indirect architecture-specific implementation. Reuse model-owned
+// scratch so its conservative escape analysis does not allocate a tag per lookup.
+// Hashing is synchronous on the model event thread and never retains the bytes.
+func (m *Model) hashTag(tag [44]byte, format byte) uint32 {
+	m.hwsHashScratch = tag
+	return hwsTagHashBytes(&m.hwsHashScratch, format)
 }

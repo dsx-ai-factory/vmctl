@@ -43,6 +43,12 @@ type RuntimeLaunchObserver interface {
 	RuntimeLaunchPresent(context.Context, domain.Machine) (bool, error)
 }
 
+// RuntimeTransportReconciler restores transports only after runtime identity has
+// been checked under the machine operation claim.
+type RuntimeTransportReconciler interface {
+	ReconcileTransport(context.Context, domain.Machine) error
+}
+
 type RuntimeCleaner interface {
 	Kill(context.Context, domain.Machine) error
 }
@@ -350,6 +356,9 @@ func (r machineRecovery) reconcileRunningRuntime(ctx context.Context, machineID 
 			machine.Runtime.HostBootID = identity.HostBootID
 		}
 		if machine.Runtime.Phase == domain.RuntimeRunning {
+			if transport, ok := r.Observer.(RuntimeTransportReconciler); ok {
+				return transport.ReconcileTransport(ctx, machine)
+			}
 			return nil
 		}
 		if machine.Runtime.Phase != domain.RuntimeCleaning {

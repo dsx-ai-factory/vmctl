@@ -162,6 +162,7 @@ build {
       "sudo truncate -s 0 /etc/machine-id"
     ]
   }
+
 }
 
 locals {

@@ -42,7 +42,7 @@ ln -s "$RESULT_BINARY" "$test_repository/build/bin/vm-integration-result"
 readonly stdout_path="$work_root/stdout"
 readonly stderr_path="$work_root/stderr"
 set +e
-VM_INTEGRATION_CONTAINER=1 \
+PATH="$test_repository/build/bin:$PATH" \
 NVCR_REPOSITORY=nvcr.io/test/vm \
 VM_INTEGRATION_TAG=immutable \
 VM_INTEGRATION_BASES=ubuntu-26.04 \
@@ -91,6 +91,8 @@ fi
 
 readonly diagnostics_directory="$results_directory/ubuntu-26.04--diagnostics"
 for diagnostic in \
+    'apparmor.log:AppArmor denial diagnostics' \
+    'vm-daemon.log:daemon process diagnostics' \
     'machine.json:machine diagnostics' \
     'serial-console.log:serial console diagnostics' \
     'networks.txt:network diagnostics' \

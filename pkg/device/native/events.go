@@ -82,6 +82,29 @@ func (s *Setup) OnEvent(handler func() error) (device.Notifier, error) {
 	return notifier, nil
 }
 
+// ManualPeerEvents disables the automatic peer-change subscription for this
+// attachment. Its owner must explicitly notify it after routing received work,
+// restoring send capacity, or observing a connection change. Model callbacks
+// remain on the frontend thread; this does not disable reset or continuations.
+func (s *Setup) ManualPeerEvents() error {
+	if err := s.mutable(); err != nil {
+		return err
+	}
+	if s.onEvent == nil {
+		return setupError("manual peer events require an event handler")
+	}
+	s.manualPeerEvents = true
+	return nil
+}
+
+// Opt-in only: other native models retain their automatic subscriptions.
+func (i *deviceInstance) startPeerEvents(subscribe func() device.PeerSubscription) {
+	if m, ok := i.Model.(*attachedModel); ok && m.manualPeerEvents {
+		return
+	}
+	i.startEvents(subscribe())
+}
+
 func (m *attachedModel) HandleEvents() error {
 	if m.closed || m.onEvent == nil {
 		return nil

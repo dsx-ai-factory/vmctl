@@ -72,6 +72,9 @@ func (s *Store) Activate(ctx context.Context, token uint64) (Configuration, erro
 	if token == 0 {
 		return Configuration{}, stateError("Device reset token is invalid", "", nil)
 	}
+	if s.state.ParameterControlled {
+		return s.configuration(), nil
+	}
 	current := s.configuration()
 	if s.state.Resets[token] {
 		return current, nil

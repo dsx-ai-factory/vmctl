@@ -22,10 +22,9 @@ if [[ "${VM_INTEGRATION_CONTAINER:-}" != 1 ]]; then
   run_in_launcher "$REPOSITORY_DIR/integration/scripts/build.sh" "$action"
 fi
 
-require_file "$REPOSITORY_DIR/build/bin/vm"
+readonly VM_BINARY="${VM_INTEGRATION_VM_BINARY:-$REPOSITORY_DIR/build/bin/vm}"
+require_file "$VM_BINARY"
 validate_base_selection
-
-readonly VM_BINARY="$REPOSITORY_DIR/build/bin/vm"
 readonly BUILD_ROOT="$INTEGRATION_DIR/.work/build"
 readonly STATE_DIR="$BUILD_ROOT/state"
 install -d -m 0700 "$BUILD_ROOT" "$STATE_DIR"

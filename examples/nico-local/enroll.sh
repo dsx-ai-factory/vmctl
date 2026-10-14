@@ -10,22 +10,20 @@ set -euo pipefail
 }
 
 example_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+. "$example_dir/topology.sh"
 repo_root=$(cd -- "$example_dir/../.." && pwd)
-VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
-control_plane=nico-local-nico
-
+VM_BIN=${VM_BIN:-$(command -v vm || true)}
 [[ -x "$VM_BIN" ]] || {
-  echo "repository-built vm is missing: $VM_BIN" >&2
+  echo "installed vm is unavailable in PATH" >&2
   exit 1
 }
 
-"$VM_BIN" image export --flatten \
-  nico-local/dpu-os --output - |
-  "$VM_BIN" shell "$control_plane" -- \
-    sudo /usr/local/libexec/nico-local-publish-dpu-image -
-"$VM_BIN" shell "$control_plane" -- \
-  sudo /usr/share/nico-local/provision-lab.sh
+VM_BIN="$VM_BIN" "$example_dir/get-token.sh" |
+  NICO_REST_TOKEN_FILE=- \
+  NICO_REST_URL=http://127.0.0.1:18388/v2/org/ncx/nico \
+  NICO_LOCAL_EXPECTED_MACHINE_DPF=true \
+  NICO_LOCAL_EXPECTED_MACHINE_COUNT="$NICO_LOCAL_HOST_COUNT" \
+  NICO_LOCAL_EXPECTED_MACHINE_PREFIX=nico-local-dpf \
+    "$repo_root/library/nico/lab/configure-example.sh"
 
-VM_BIN="$VM_BIN" "$example_dir/start-power-controller.sh"
-VM_BIN="$VM_BIN" KUBECTL_BIN="$example_dir/guest-kubectl.sh" KUBECONFIG=/dev/null \
-  "$example_dir/verify.sh"
+echo "registered $NICO_LOCAL_HOST_COUNT previously unenrolled DPF-capable systems through the NICo REST API"

@@ -4,6 +4,11 @@ package model
 
 import "encoding/binary"
 
+// SQs and QPs share the 24-bit doorbell queue number. Reserve the upper half
+// for registration QPs so switchdev and DevX SQ growth cannot alias a UMR QP.
+// This range is independent of the function's current queue capacity.
+const kernelUMRQPBase uint32 = 1 << 23
+
 // kernelUMRQP normalizes the kernel's registration-only QP into the same send
 // ring and completion machinery as Ethernet SQs. It does not enable RDMA QPs.
 func (m *Model) kernelUMRQP(op uint16, in, out []byte) error {
@@ -125,8 +130,7 @@ func (m *Model) kernelUMRQP(op uint16, in, out []byte) error {
 	set(ctx, "sqc", "cqn", uint64(sendCQ))
 	set(ctx[48:], "wq", "pd", uint64(pd))
 	set(ctx[48:], "wq", "uar_page", uint64(uar))
-	// Keep QPNs outside the ordinary SQ allocator's range.
-	for id := uint32(0x100); id < 0x140; id++ {
+	for id := kernelUMRQPBase; id < kernelUMRQPBase+64; id++ {
 		key := resourceKey{0x500, id}
 		if m.objects[key] == nil {
 			m.objects[key] = &nicObject{registrationOnly: true, context: ctx, ring: ring, doorbell: dbr, reservedPD: pd, reservedCQ: sendCQ, reservedReceiveCQ: recvCQ, reservedReceive: receive}

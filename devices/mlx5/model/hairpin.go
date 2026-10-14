@@ -213,7 +213,13 @@ func (m *Model) clearHairpin(kind uint16, id uint32, obj *nicObject) {
 	sq.hairpinBytes = 0
 	for _, q := range m.switchFlows {
 		before := len(q.packets)
-		q.packets = slices.DeleteFunc(q.packets, func(p switchPacket) bool { return p.hairpinHops != 0 && p.sqn == sqn && p.source == m.managerVport() })
+		q.packets = slices.DeleteFunc(q.packets, func(p switchPacket) bool {
+			if p.hairpinHops == 0 || p.sqn != sqn || p.source != m.managerVport() {
+				return false
+			}
+			m.releaseSwitchPacket(p)
+			return true
+		})
 		m.stats.Add(statistics.DiscardDrops, uint64(before-len(q.packets))) // #nosec G115 -- slices.DeleteFunc cannot increase the slice length, so the difference is nonnegative.
 		m.switchDepth -= before - len(q.packets)
 	}

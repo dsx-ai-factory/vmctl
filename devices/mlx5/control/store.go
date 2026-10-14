@@ -27,10 +27,11 @@ const StateFile = "firmware.json"
 const maxStateBytes = 1 << 20
 
 type persistentState struct {
-	BaseMAC  [6]byte `json:"base_mac,omitzero"`
-	Version  uint32  `json:"version"`
-	DeviceID uint32  `json:"device_id"`
-	Serial   string  `json:"serial"`
+	ParameterControlled bool    `json:"parameter_controlled,omitempty"`
+	BaseMAC             [6]byte `json:"base_mac,omitzero"`
+	Version             uint32  `json:"version"`
+	DeviceID            uint32  `json:"device_id"`
+	Serial              string  `json:"serial"`
 	Snapshot
 	NV        map[uint32][]byte `json:"nv"`
 	Effective PCISettings       `json:"effective"`
@@ -38,8 +39,8 @@ type persistentState struct {
 }
 
 // Store serializes requests from both clients at the server attachment. All
-// persistence uses the VMD filesystem. There must be only one writer per logical
-// device, selected by the server port, not by a host filesystem lock.
+// persistence uses the VMD filesystem. Shared boot initialization is serialized
+// by LoadBootConfiguration; the server owns subsequent management writes.
 type Store struct {
 	mu         sync.Mutex
 	filesystem device.FileSystem
@@ -154,11 +155,20 @@ func Open(ctx context.Context, filesystem device.FileSystem) (*Store, error) {
 }
 
 func validateState(state persistentState) error {
-	invalid := (state.BaseMAC != ([6]byte{}) && !ValidFactoryMAC(state.BaseMAC)) || state.Version != 3 || state.DeviceID == 0 || !ValidSerial(state.Serial) || !state.Mode.Valid() || state.Generation == 0 || state.Generation >= 1<<63 ||
+	invalid := (state.BaseMAC != ([6]byte{}) && !ValidFactoryMAC(state.BaseMAC)) || (state.Version != 3 && state.Version != 4) || (state.Version == 4) != state.ParameterControlled || state.DeviceID == 0 || !ValidSerial(state.Serial) || !state.Mode.Valid() || state.Generation == 0 || state.Generation >= 1<<63 ||
 		state.NV == nil || state.Resets == nil || state.Effective.VFs > limits.MaxVFs
 	for kind, data := range state.NV {
 		if !validNVData(kind, data) {
 			invalid = true
+		}
+	}
+	if state.ParameterControlled {
+		data := state.NV[NVGlobalPCI]
+		if len(data) != 12 {
+			invalid = true
+		} else {
+			word := binary.BigEndian.Uint32(data[4:])
+			invalid = invalid || state.Effective != (PCISettings{SRIOV: word>>31 != 0, VFs: uint16(word & 0xffff)})
 		}
 	}
 	for token, seen := range state.Resets {
@@ -280,6 +290,13 @@ func (s *Store) handle(role Role, request Request) (Response, error) {
 	}
 	if request.Generation != s.state.Generation {
 		response.Status = Conflict
+		return response, nil
+	}
+	if s.state.ParameterControlled {
+		response.Status = Denied
+		if request.Mode == s.state.Mode {
+			response.Status = OK
+		}
 		return response, nil
 	}
 	next := s.copyState()

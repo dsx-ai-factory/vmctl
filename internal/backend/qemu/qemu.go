@@ -917,3 +917,17 @@ func bootOption(machine domain.Machine) domain.BootOption {
 	}
 	return domain.BootOption{Source: domain.BootDisk}
 }
+
+// ReconcileTransport runs under the machine claim after process observation.
+func (b *Backend) ReconcileTransport(ctx context.Context, machine domain.Machine) error {
+	target, err := runtimeTarget(machine)
+	if err != nil {
+		return err
+	}
+	if transport, ok := b.tool().(interface {
+		ReconcileTransport(context.Context, toolqemu.Target) error
+	}); ok {
+		return transport.ReconcileTransport(ctx, target)
+	}
+	return nil
+}

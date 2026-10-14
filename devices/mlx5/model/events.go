@@ -57,6 +57,20 @@ func (m *Model) schedule(work packetWork) {
 	}
 	if !owner.queued[work] {
 		owner.queued[work] = true
+		if len(owner.ready) == cap(owner.ready) {
+			// Retain consumed slots instead of allocating as the FIFO advances.
+			// Compact only with room for at least as many new items as live
+			// ones, so copying remains amortized rather than per dequeue.
+			if len(owner.ready)+1 <= cap(owner.readyBuffer)/2 {
+				ready := owner.readyBuffer[:len(owner.ready)]
+				copy(ready, owner.ready)
+				clear(owner.ready) // The exhausted tail cannot overlap the new prefix.
+				owner.ready = ready
+			} else {
+				owner.ready = slices.Grow(owner.ready, len(owner.ready)+2)
+				owner.readyBuffer = owner.ready[:0]
+			}
+		}
 		owner.ready = append(owner.ready, work)
 	}
 	if owner.notifier != nil && !owner.dispatching {
@@ -181,7 +195,11 @@ func (m *Model) HandleEvents() error {
 	for budget := 0; budget < 64 && len(owner.ready) != 0; budget++ {
 		work := owner.ready[0]
 		owner.ready[0] = packetWork{}
-		owner.ready = owner.ready[1:]
+		if len(owner.ready) == 1 {
+			owner.ready = owner.ready[:0]
+		} else {
+			owner.ready = owner.ready[1:]
+		}
 		delete(owner.queued, work)
 		delete(owner.blocked, work)
 		if !work.model.initialized {
@@ -215,7 +233,7 @@ func (w packetWork) run() (bool, error) {
 		frame, ok := m.hostFunctions.links[w.id].TryReceive()
 		if ok {
 			m.hostFunctions.ports[w.id].counters.tx.record(frame)
-			m.enqueueSwitch(uint16(w.id), 0, frame)
+			m.enqueueSwitchConsume(uint16(w.id), 0, frame)
 		}
 		return ok, nil
 	case workHairpin:
@@ -257,13 +275,26 @@ func (w packetWork) run() (bool, error) {
 			if q == nil || len(q.packets) == 0 {
 				continue
 			}
-			consumed, err := m.forwardSwitch(q.packets[0])
+			var consumed bool
+			var err error
+			if q.packets[0].owned {
+				consumed, err = m.forwardSwitchConsume(q.packets[0])
+			} else {
+				consumed, err = m.forwardSwitch(q.packets[0])
+			}
 			errs = errors.Join(errs, err)
 			if !consumed {
 				continue
 			}
+			if !q.packets[0].owned {
+				m.releaseSwitchFrame(q.packets[0].frame)
+			}
 			q.packets[0] = switchPacket{}
-			q.packets = q.packets[1:]
+			if len(q.packets) == 1 {
+				q.packets = q.packets[:0]
+			} else {
+				q.packets = q.packets[1:]
+			}
 			m.switchDepth--
 			m.switchNextFlow = (idx + 1) % len(m.switchFlowOrder)
 			if len(q.packets) == 0 {
@@ -289,6 +320,8 @@ func (w packetWork) run() (bool, error) {
 		if !ok {
 			return false, nil
 		}
+		receivedFrame := frame
+		defer func() { device.ReleasePacketConsume(receivedFrame) }()
 		if !m.linkUp() {
 			// Keep draining non-gated packet links while down, without DMA.
 			m.stats.Add(statistics.RXLinkDownDrops, 1)
@@ -299,7 +332,9 @@ func (w packetWork) run() (bool, error) {
 			return true, nil
 		}
 		if m.fdbRoot != 0 {
-			if !m.enqueueSwitch(0xffff, 0, frame) {
+			owned := frame
+			receivedFrame = nil
+			if !m.enqueueSwitchConsume(0xffff, 0, owned) {
 				m.stats.Add(statistics.SwitchIngressFull, 1)
 			}
 			return true, nil

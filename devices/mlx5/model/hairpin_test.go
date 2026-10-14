@@ -154,7 +154,7 @@ func TestHairpinQueuedHWSReceiveToWireNoDMA(t *testing.T) {
 		t.Fatal("hairpin TX made no progress")
 	}
 	pending := m.pendingSwitchPackets()
-	if len(pending) != 1 || pending[0].registerB != 0xfedcba98 || pending[0].sqn != sq || binary.BigEndian.Uint32(pending[0].metadata[20:]) != 0x12345678 {
+	if len(pending) != 1 || pending[0].registerB != 0xfedcba98 || pending[0].sqn != sq || binary.BigEndian.Uint32(pending[0].queuedMetadata[20:]) != 0x12345678 {
 		t.Fatal("TX/FDB metadata handoff wrong")
 	}
 	if err := m.HandleEvents(); err != nil {

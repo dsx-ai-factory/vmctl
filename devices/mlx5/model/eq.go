@@ -33,6 +33,8 @@ func (m *Model) resetResources() {
 		}
 	}
 
+	m.packetDMA = new(packetDMAScratch)
+	m.receiveVLAN = nil
 	m.preboot = prebootState{}
 	m.givenPages = nil
 	m.counters = ethernetCounters{}
@@ -56,6 +58,14 @@ func (m *Model) resetResources() {
 	m.meters = make(map[uint32]*meterObject)
 	m.flowCounters = make(map[uint32]*flowCounter)
 	m.rootTable, m.fdbRoot, m.txRoot = 0, 0, 0
+	// Reset consumes queued packets and releases frontend-local caches.
+	for _, q := range m.switchFlows {
+		for _, p := range q.packets {
+			m.releaseSwitchPacket(p)
+		}
+	}
+	m.switchQueuePool = nil
+	m.switchBuffers = nil
 	m.switchFlows, m.switchFlowOrder, m.switchNextFlow, m.switchDepth = nil, nil, 0, 0
 	if m.sf == nil {
 		m.stats.Queue(0)
@@ -219,7 +229,8 @@ func (m *Model) emitEvent(eq *eventQueue, kind, subtype byte, data [32]byte) err
 	if eq.producer-eq.consumer >= uint32(1)<<eq.logSize {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "mlx5 event queue is full"}
 	}
-	var event [64]byte
+	m.packetDMA.event = [64]byte{}
+	event := m.packetDMA.event[:]
 	event[1], event[3] = kind, subtype
 	copy(event[32:], data[:])
 	event[63] = byte((eq.producer >> eq.logSize) & 1)

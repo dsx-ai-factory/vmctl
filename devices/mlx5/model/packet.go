@@ -6,13 +6,16 @@ package model
 import (
 	"encoding/binary"
 	"github.com/nvidia-dev/vmctl/pkg/device"
+	"slices"
 
 	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/limits"
 	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/statistics"
 )
 
 // PacketLink connects a function to the DPU server. False applies backpressure;
-// implementations copy queued data and never block the frontend callback.
+// TryTransmit borrows and implementations copy queued data. TryReceive transfers
+// exclusive frame ownership. Optional device.PacketConsumer sends transfer it
+// onward without copying. Neither operation blocks the frontend callback.
 type PacketLink interface {
 	TryTransmit([]byte) bool
 	TryReceive() ([]byte, bool)
@@ -369,8 +372,8 @@ func (m *Model) receiveMetadata(rq *nicObject, frame []byte, flowTag, registerB 
 	} // Hairpin delivery requires full packet metadata, never DMA.
 	wireFrame := frame
 	wq := rq.context[48:]
-	var producer [4]byte
-	if err := m.memory.Read(rq.doorbell, producer[:]); err != nil {
+	producer := m.packetDMA.receiveProducer[:]
+	if err := m.memory.Read(rq.doorbell, producer); err != nil {
 		return true, dmaFailure("read receive producer", err)
 	}
 	pending := (binary.BigEndian.Uint32(producer[:]) - (rq.consumer & 0xffff)) & 0xffff
@@ -393,7 +396,7 @@ func (m *Model) receiveMetadata(rq *nicObject, frame []byte, flowTag, registerB 
 		m.countOutOfBuffer(rq)
 		return false, nil
 	}
-	wqe := make([]byte, 1<<rq.ring.logStride)
+	wqe := m.packetDMA.receiveWQE[:1<<rq.ring.logStride]
 	if err := m.ringTransfer(rq.ring, uint64(rq.consumer)<<rq.ring.logStride, wqe, false); err != nil {
 		return true, err
 	}
@@ -404,7 +407,10 @@ func (m *Model) receiveMetadata(rq *nicObject, frame []byte, flowTag, registerB 
 	if getField(rq.context, rqcVsd) == 0 && binary.BigEndian.Uint16(frame[12:14]) == 0x8100 && len(frame) >= 18 {
 		event[29] |= 1
 		copy(event[30:32], frame[14:16])
-		frame = append(append([]byte(nil), frame[:12]...), frame[16:]...)
+		m.receiveVLAN = slices.Grow(m.receiveVLAN[:0], len(frame)-4)[:len(frame)-4]
+		copy(m.receiveVLAN, frame[:12])
+		copy(m.receiveVLAN[12:], frame[16:])
+		frame = m.receiveVLAN
 		remaining = frame
 	}
 	// Preflight every posted fragment before any registered receive DMA.

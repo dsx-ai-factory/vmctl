@@ -7,6 +7,7 @@ package mlx5
 
 import (
 	"encoding/binary"
+	"errors"
 	"log"
 	"os"
 	"path/filepath"
@@ -56,11 +57,11 @@ func Setup(s *native.Setup) error {
 	}
 	router := packet.NewRouter(s.Peers())
 	router.SetStatistics(counters)
-	factoryMAC, err := configuredFactoryMAC(s)
+	parameters, err := control.ParseBootParameters(s.Parameter)
 	if err != nil {
 		return err
 	}
-	authority := &firmware.Authority{FactoryMAC: factoryMAC}
+	authority := &firmware.Authority{BootParameters: &parameters}
 	var timing *eventTiming
 	if debugLogging(s) {
 		tl, err := traceLogger(s)
@@ -107,10 +108,10 @@ func Setup(s *native.Setup) error {
 	packets := packet.NewDMABAR(router.Packets(), memory)
 	notifier, err := s.OnEvent(func() error {
 		if timing != nil {
-			defer timing.begin()()
+			defer timing.begin().finish()
 		}
 		packets.HandleEvents()
-		return nil
+		return authority.Check()
 	})
 	if err != nil {
 		return err
@@ -141,11 +142,6 @@ func Setup(s *native.Setup) error {
 // The primary DPU function owns the shared firmware authority. The separate
 // entrypoint preserves the legacy three-attachment package and its ABI.
 func SetupDirect(s *native.Setup) error {
-	if s.Port() == "dpu" {
-		if err := s.UseFilesystem(); err != nil {
-			return err
-		}
-	}
 	if s.Port() == "dpu" || s.Port() == "dpu-b" {
 		if err := s.UseNetwork(); err != nil {
 			return err
@@ -158,8 +154,14 @@ func setupClient(s *native.Setup, withControl bool) error {
 	return setupClientMode(s, withControl, false)
 }
 func setupClientMode(s *native.Setup, withControl, direct bool) error {
-	if _, err := configuredFactoryMAC(s); err != nil {
+	parameters, err := control.ParseBootParameters(s.Parameter)
+	if err != nil {
 		return err
+	}
+	if withControl {
+		if err := s.UseFilesystem(); err != nil {
+			return err
+		}
 	}
 	if err := s.EnableDMA(); err != nil {
 		return err
@@ -178,12 +180,27 @@ func setupClientMode(s *native.Setup, withControl, direct bool) error {
 	}
 	m.SetStatistics(counters)
 	var packetClient *packet.Client
+	var dispatchFunctions *packet.Functions
 	var hostClients []*packet.Client
 	var authority *firmware.Authority
 	var authorityRouter *packet.Router
 	var uplink device.PacketNetwork
 	var timing *eventTiming
+	var boot firmware.Boot
 	if err := profilingLifecycle(s, func() error {
+		if withControl {
+			filesystem, err := s.VMD().FS()
+			if err != nil {
+				return err
+			}
+			notifier, err := s.Host().Notifier()
+			if err != nil {
+				return err
+			}
+			if err := boot.Start(filesystem, parameters, s.Port(), notifier); err != nil {
+				return err
+			}
+		}
 		if authority != nil {
 			filesystem, err := s.VMD().FS()
 			if err != nil {
@@ -229,13 +246,24 @@ func setupClientMode(s *native.Setup, withControl, direct bool) error {
 		}
 		m.Close()
 		if authority != nil {
-			return authority.Close()
+			return errors.Join(boot.Close(), authority.Close())
 		}
-		return nil
+		return boot.Close()
 	}, counters); err != nil {
 		return err
 	}
 	if err := declareClientHardware(s, m, 0xa2dc, &timing, func() error {
+		if err := boot.Check(); err != nil {
+			return err
+		}
+		if authority != nil {
+			return authority.Check()
+		}
+		return nil
+	}, func() error {
+		if dispatchFunctions != nil {
+			dispatchFunctions.Dispatch()
+		}
 		if uplink != nil {
 			select {
 			case err := <-uplink.Errors():
@@ -257,28 +285,25 @@ func setupClientMode(s *native.Setup, withControl, direct bool) error {
 		}
 		router.SetNotifier(notifier)
 		controlRouter := router
-		var controlPeers, managementPeers, configPeers device.Peers
+		var controlPeers, managementPeers device.Peers
 		if direct && s.Port() == "dpu" {
-			factoryMAC, err := configuredFactoryMAC(s)
-			if err != nil {
-				return err
-			}
-			authority = &firmware.Authority{FactoryMAC: factoryMAC}
+			authority = &firmware.Authority{BootParameters: &parameters}
 			authority.SetNotifier(notifier)
 			authorityRouter, controlRouter, err = firmware.LocalAuthority(router, s.Peers(), notifier)
 			if err != nil {
 				return err
 			}
 		}
-		controlPeers, managementPeers, configPeers = controlRouter.Control(), controlRouter.Management(), controlRouter.Configuration()
+		controlPeers, managementPeers = controlRouter.Control(), controlRouter.Management()
 		if direct && s.Port() != "dpu" {
 			controlPeers = firmware.AuthorityPeers(controlPeers)
 			managementPeers = firmware.AuthorityPeers(managementPeers)
-			configPeers = firmware.AuthorityPeers(configPeers)
 		}
-		configuration := firmware.NewClient(configPeers, s.Port() == "host")
 		if s.Port() == "host" {
-			m.SetHostPrivilege(configuration.Trusted)
+			m.SetHostPrivilege(func() bool {
+				c, ready := boot.Available()
+				return ready && c.Mode == control.TrustedHost
+			})
 		}
 		var vpd [control.VPDSize]byte
 		var refreshConfiguration func() bool
@@ -292,7 +317,7 @@ func setupClientMode(s *native.Setup, withControl, direct bool) error {
 		}
 		var applied *control.Configuration
 		refreshConfiguration = func() bool {
-			c, ready := configuration.Available()
+			c, ready := boot.Available()
 			if ready && c != applied {
 				applied = c
 				vpd = c.VPD()
@@ -317,12 +342,10 @@ func setupClientMode(s *native.Setup, withControl, direct bool) error {
 		}
 		if s.Port() == "host" {
 			m.SetFirmwareReady(refreshConfiguration)
-			// Preserve the declared PCI interface, but never make VM startup
-			// depend on firmware running in another VM.
-			if err := s.OnReady(func() bool { return true }); err != nil {
-				return err
-			}
-		} else if err := s.OnReady(refreshConfiguration); err != nil {
+		}
+		// Resolve shared identity and parameters from local storage before PCI
+		// enumeration. Firmware peer availability never changes boot capacity.
+		if err := s.OnReady(refreshConfiguration); err != nil {
 			return err
 		}
 		mailbox, err := control.NewMailbox(s.Port(), controlPeers)
@@ -365,6 +388,10 @@ func setupClientMode(s *native.Setup, withControl, direct bool) error {
 		}
 		functions := packet.NewFunctions(router.Packets())
 		functions.SetStatistics(counters)
+		if s.Port() == "host" {
+			functions.SetDispatcher(notifier)
+			dispatchFunctions = functions
+		}
 		if !direct || s.Port() == "host" {
 			// Each DPU PF has its own authenticated packet peer identity.
 			role := "server"
@@ -400,7 +427,6 @@ func setupClientMode(s *native.Setup, withControl, direct bool) error {
 			if controlRouter != router {
 				controlRouter.Reset()
 			}
-			configuration.Reset()
 			applied = nil
 			vpd = [control.VPDSize]byte{}
 		}
@@ -433,6 +459,9 @@ func setupClientMode(s *native.Setup, withControl, direct bool) error {
 				if err := declareClientHardware(vf, child, 0x101e, nil); err != nil {
 					return err
 				}
+				if err := vf.ManualPeerEvents(); err != nil {
+					return err
+				}
 				// VFs preserve BAR geometry but cannot issue PF management requests.
 				if err := vf.BAR(control.BARSize, func(uint64, uint32) uint64 { return 0 }, nil); err != nil {
 					return err
@@ -447,7 +476,7 @@ func setupClientMode(s *native.Setup, withControl, direct bool) error {
 				}
 				functions.SetNotifier(index+1, childNotifier)
 				child.SetPacketLink(client)
-				c, ready := configuration.Poll()
+				c, ready := boot.Available()
 				if !ready {
 					return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "mlx5 VF opened before device identity is ready"}
 				}
@@ -460,11 +489,9 @@ func setupClientMode(s *native.Setup, withControl, direct bool) error {
 				return err
 			}
 			if err := s.VFCapacity(func() uint16 {
-				c, ready := configuration.Poll()
-				if !ready {
-					return 0
-				}
-				return c.Effective.Functions()
+				// OnReady applied this snapshot before sampling capacity. Do not
+				// poll again and turn a peer disconnect into zero VFs.
+				return applied.Effective.Functions()
 			}); err != nil {
 				return err
 			}
@@ -573,7 +600,7 @@ func declareClientHardware(s *native.Setup, m *model.Model, deviceID uint16, tim
 	}
 	notifier, err := s.OnEvent(func() error {
 		if timing != nil {
-			defer timing.begin()()
+			defer timing.begin().finish()
 		}
 		for _, check := range checks {
 			if err := check(); err != nil {

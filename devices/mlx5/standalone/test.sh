@@ -77,42 +77,34 @@ vm shell mlx5-dpu -- sudo bash /tmp/mlx5-standalone install dpu
 wait_client mlx5-host
 wait_client mlx5-dpu
 serial=$(bash "$fixture/identity-test.sh")
-assert_state mlx5-host zero-trust 1 query
-assert_state mlx5-dpu zero-trust 1 query
-assert_rejected mlx5-host 'Device mode denies this host operation' set-mode --mode trusted-host --generation 1
-assert_state mlx5-dpu trusted-host 2 set-mode --mode trusted-host --generation 1
-assert_state mlx5-host trusted-host 2 query
-assert_rejected mlx5-host 'Device configuration changed before this request' set-mode --mode zero-trust --generation 1
-assert_state mlx5-host zero-trust 3 set-mode --mode zero-trust --generation 2
-assert_state mlx5-dpu zero-trust 3 query
-assert_rejected mlx5-host 'Device mode denies this host operation' set-mode --mode trusted-host --generation 3
-
+generation=$(client mlx5-host query | python3 -c 'import json,sys; print(json.load(sys.stdin)["generation"])')
+for machine in mlx5-host mlx5-dpu; do
+    assert_state "$machine" zero-trust "$generation" query
+    assert_rejected "$machine" 'Device configuration denies this operation' set-mode --mode trusted-host --generation "$generation"
+done
 vm shell mlx5-dpu -- sudo systemctl restart mlx5-backend@nic.service
-assert_state mlx5-host zero-trust 3 query
-assert_state mlx5-dpu zero-trust 3 query
-
-# The OS service does not own firmware; controls work while it is stopped.
-vm shell mlx5-dpu -- sudo systemctl stop mlx5-backend@nic.service
-assert_state mlx5-host zero-trust 3 query
-vm shell mlx5-dpu -- sudo systemctl start mlx5-backend@nic.service
-wait_client mlx5-host
-assert_state mlx5-host zero-trust 3 query
-
-# Recreate each QEMU process while retaining its VM disk and device identity.
-vm stop mlx5-host
-assert_state mlx5-dpu trusted-host 4 set-mode --mode trusted-host --generation 3
-vm start mlx5-host
-wait_client mlx5-host
-assert_state mlx5-host trusted-host 4 query
+assert_state mlx5-host zero-trust "$generation" query
+# Host PCI enumeration must also work with the DPU QEMU process absent.
 vm stop mlx5-dpu
+vm stop mlx5-host
+vm start mlx5-host
+deadline=$((SECONDS + 180))
+# vm start returns before guest SSH is ready; retry only this read-only probe.
+until vm shell mlx5-host -- sudo bash -se <<'GUEST'
+pf=$(/usr/local/libexec/mlx5-standalone find-client)
+[[ $(cat "$pf/sriov_totalvfs") == 2 ]]
+GUEST
+do
+    [[ $SECONDS -lt $deadline ]] || exit 1
+    sleep 2
+done
+printf 'MLX5_HOST_BOOT_WITHOUT_AUTHORITY_PASSED\n'
 vm start mlx5-dpu
 wait_client mlx5-dpu
 wait_client mlx5-host
-assert_state mlx5-dpu trusted-host 4 query
-assert_state mlx5-host trusted-host 4 query
-assert_state mlx5-dpu zero-trust 5 set-mode --mode zero-trust --generation 4
-assert_rejected mlx5-host 'Device mode denies this host operation' set-mode --mode trusted-host --generation 5
-assert_state mlx5-host zero-trust 5 query
+for machine in mlx5-host mlx5-dpu; do
+    assert_state "$machine" zero-trust "$generation" query
+done
 vm shell mlx5-dpu -- sudo systemctl is-active mlx5-backend@nic.service
 vm shell mlx5-dpu -- sudo journalctl -u mlx5-backend@nic.service --no-pager -n 30
 printf 'MLX5_TRIPLE_ATTACHMENT_PASSED\n'

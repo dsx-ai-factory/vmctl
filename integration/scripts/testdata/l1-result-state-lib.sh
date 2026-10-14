@@ -46,3 +46,29 @@ stop_vm_daemon() {
 integration_bases() {
   printf 'ubuntu-26.04\n'
 }
+
+require_command() {
+  command -v "$1" >/dev/null
+}
+
+prepare_l1_runtime() {
+  L1_RUNTIME_DIR=$(mktemp -d)
+}
+
+remove_vm_runtime_directory() {
+  rmdir -- "$1"
+}
+
+capture_vm_runtime_diagnostics() {
+  install -d -m 0700 "$1" || return
+  printf 'daemon process diagnostics\n' > "$1/vm-daemon.log"
+}
+
+sudo() {
+  if [[ "$1" == -n && "$2" == journalctl ]]; then
+    printf 'AppArmor denial diagnostics\n'
+    return
+  fi
+  printf 'Unexpected privileged diagnostic command.\n' >&2
+  return 97
+}

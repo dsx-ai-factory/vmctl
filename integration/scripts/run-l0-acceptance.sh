@@ -8,12 +8,13 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib.sh
 . "$SCRIPT_DIR/lib.sh"
 
-require_file "$REPOSITORY_DIR/build/bin/vm"
+require_command vm
 require_file "$REPOSITORY_DIR/build/bin/vm-bmc-virsh"
 require_file "$REPOSITORY_DIR/build/bin/vm-integration-result"
 validate_acceptance_selection
 
-readonly VM_BINARY="$REPOSITORY_DIR/build/bin/vm"
+VM_BINARY=$(command -v vm)
+readonly VM_BINARY
 readonly RESULT_BINARY="$REPOSITORY_DIR/build/bin/vm-integration-result"
 readonly RUN_ID="${VM_INTEGRATION_RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)-$$}"
 validate_run_id "$RUN_ID"

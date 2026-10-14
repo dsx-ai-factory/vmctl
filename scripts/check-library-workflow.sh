@@ -98,7 +98,7 @@ check_action_contract() {
     printf '  hint: keep dependency installation, host setup, device checks, and doctor verification centralized in the recipe\n' >&2
     return 1
   done <<'EXPECTATIONS'
-ci-prepare-vm-host: build
+ci-prepare-vm-host:
 host deps
 --install
 --build-tools
@@ -107,7 +107,7 @@ host setup
 --development
 --skip-deps
 --user-id "$(id -u)"
-build/bin/vm" doctor
+vm doctor
 if [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]; then
 KVM is unavailable or inaccessible; VM workloads will use QEMU TCG.
 EXPECTATIONS
@@ -321,7 +321,14 @@ check_job \
   'run: just --justfile integration/Justfile build-push' \
   "if: steps.changes.outputs.rebuild == 'true'"
 check_job "$L0_WORKFLOW" l0-acceptance 'run: just test-acceptance'
-check_job "$L1_WORKFLOW" l1-compatibility 'run: just test-compat all'
+check_job "$L1_WORKFLOW" l1-compatibility 'run: integration/scripts/run-l1-compat.sh'
+for contract in \
+    'go build -o "$RUNNER_TEMP/vm-tools/bin/vm-integration-result" ./integration/cmd/result'; do
+  if ! grep -Fq -- "$contract" "$L1_WORKFLOW"; then
+    printf 'L1 prepared-host command setup is missing: %s\n' "$contract" >&2
+    exit 1
+  fi
+done
 
 for contract in \
     'workflow_call:' \

@@ -47,7 +47,10 @@ type Builder struct {
 // Build installs under destination+prefix via DESTDIR, keeping the final prefix
 // in QEMU's compiled resource paths. The caller owns publication and cleanup.
 func (b Builder) Build(ctx context.Context, prefix, destination string) (returnErr error) {
-	directory, err := os.MkdirTemp("", "vm-native-qemu-source-")
+	// QEMU source and object files can exceed a RAM-backed /tmp. Keep all
+	// build scratch space on the installation filesystem, including compiler
+	// temporaries created by the embedded scripts. The caller owns staging.
+	directory, err := os.MkdirTemp(destination, "vm-native-qemu-source-")
 	if err != nil {
 		return failure("native QEMU build files could not be prepared", "create temporary directory", err)
 	}
@@ -67,7 +70,7 @@ func (b Builder) Build(ctx context.Context, prefix, destination string) (returnE
 	}
 	if err := run(ctx, subprocess.Spec{
 		Operation: "build native QEMU", Executable: "bash", Arguments: []string{filepath.Join(directory, "prepare.sh"), prefix},
-		Environment: []string{"DESTDIR=" + destination}, Stdout: b.Stdout, Stderr: b.Stderr,
+		Environment: []string{"DESTDIR=" + destination, "TMPDIR=" + directory}, Stdout: b.Stdout, Stderr: b.Stderr,
 	}); err != nil {
 		return failure("native QEMU could not be built", "compile and install frontend", err)
 	}

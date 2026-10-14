@@ -107,6 +107,7 @@ fi
 
 "$INTEGRATION_DIR/scripts/check-runtime-directory.sh"
 "$INTEGRATION_DIR/scripts/check-l1-result-state.sh"
+"$INTEGRATION_DIR/scripts/check-l1-runtime.sh"
 "$INTEGRATION_DIR/scripts/check-l1-shell-retry.sh"
 "$INTEGRATION_DIR/scripts/check-daemon-process-cleanup.sh"
 
@@ -323,6 +324,8 @@ for base in debian-13 ubuntu-22.04 ubuntu-24.04 ubuntu-26.04; do
     exit 1
   fi
 done
+
+bash "$INTEGRATION_DIR/scripts/check-l1-image-packages.sh"
 
 readonly ROCKY_ROOT_TEMPLATE="$INTEGRATION_DIR/roots/rocky-10.2/Image.pkr.hcl"
 readonly ROCKY_CHILD_TEMPLATE="$INTEGRATION_DIR/bases/rocky-10.2/Image.pkr.hcl"

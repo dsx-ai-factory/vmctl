@@ -26,6 +26,7 @@ type Link struct {
 	mu          sync.Mutex
 	connected   bool
 	tx          chan []byte
+	txBuffers   chan []byte // bounded cache initialized before workers start
 	rx          chan []byte
 	cancel      context.CancelFunc
 	done        chan error
@@ -54,7 +55,7 @@ func open(c Config, changes *notifications) (*Link, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &Link{tx: make(chan []byte, QueueSize), rx: make(chan []byte, QueueSize), done: make(chan error, 1), changes: changes}
+	l := &Link{tx: make(chan []byte, QueueSize), txBuffers: make(chan []byte, QueueSize), rx: make(chan []byte, QueueSize), done: make(chan error, 1), changes: changes}
 	if c.Server {
 		l.listener, err = net.Listen(c.Network, c.Address)
 		if err != nil {
@@ -78,14 +79,46 @@ func (l *Link) TrySend(data []byte) device.SendResult {
 	if !l.connected {
 		return device.SendDisconnected
 	}
+	// Producers hold mu; only the consumer can change available capacity.
+	if cap(l.tx) > 0 && len(l.tx) == cap(l.tx) {
+		l.sendBlocked = true
+		return device.SendFull
+	}
+	owned := l.copyTX(data)
 	select {
-	case l.tx <- append([]byte(nil), data...):
+	case l.tx <- owned:
+		return device.SendQueued
+	default:
+		l.releaseTX(owned)
+		l.sendBlocked = true
+		return device.SendFull
+	}
+}
+
+// SendConsume consumes data on every result, including admission failure.
+func (l *Link) SendConsume(data []byte) (result device.SendResult) {
+	defer func() {
+		if result != device.SendQueued {
+			device.ReleasePacketConsume(data)
+		}
+	}()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(data) == 0 || len(data) > MaxMessage {
+		return device.SendInvalid
+	}
+	if !l.connected {
+		return device.SendDisconnected
+	}
+	select {
+	case l.tx <- data:
 		return device.SendQueued
 	default:
 		l.sendBlocked = true
 		return device.SendFull
 	}
 }
+
 func (l *Link) TryReceive() ([]byte, bool) {
 	select {
 	case data := <-l.rx:
@@ -198,7 +231,7 @@ func (l *Link) connect(ctx context.Context, c Config, tc *tls.Config) (returnErr
 			defer l.mu.Unlock()
 			l.connected = false
 			l.sendBlocked = false
-			drain(l.tx)
+			l.discardTX()
 			drain(l.rx)
 			l.changes.notify()
 		}
@@ -223,6 +256,7 @@ func (l *Link) connect(ctx context.Context, c Config, tc *tls.Config) (returnErr
 	endSession = end
 	readErr = make(chan error, 1)
 	go func(result chan<- error) { result <- l.read(session, conn) }(readErr)
+	var frame []byte
 	for {
 		select {
 		case <-ctx.Done():
@@ -231,13 +265,11 @@ func (l *Link) connect(ctx context.Context, c Config, tc *tls.Config) (returnErr
 			readErr = nil
 			return err
 		case data := <-l.tx:
+			frame = l.prepareTX(frame, data)
 			l.sendCapacityRestored()
 			if err := conn.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
 				return transportIOError(ctx, "set device write deadline", err)
 			}
-			frame := make([]byte, 4+len(data))
-			binary.BigEndian.PutUint32(frame, uint32(len(data))) // #nosec G115 -- TrySend enforces the MaxMessageSize maximum before queueing this message.
-			copy(frame[4:], data)
 			if _, err := conn.Write(frame); err != nil {
 				return transportIOError(ctx, "write device message", err)
 			}
@@ -257,7 +289,8 @@ func transportIOError(ctx context.Context, operation string, err error) error {
 func drain(queue chan []byte) {
 	for {
 		select {
-		case <-queue:
+		case data := <-queue:
+			device.ReleasePacketConsume(data)
 		default:
 			return
 		}
@@ -279,14 +312,16 @@ func (l *Link) read(ctx context.Context, conn net.Conn) error {
 		if size == 0 || size > MaxMessage {
 			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device peer sent an invalid frame length"}
 		}
-		data := make([]byte, size)
+		data := device.AcquirePacket(int(size))
 		if _, err := io.ReadFull(conn, data); err != nil {
+			device.ReleasePacketConsume(data)
 			return transportIOError(ctx, "read device payload", err)
 		}
 		select {
 		case l.rx <- data:
 			l.changes.notify()
 		case <-ctx.Done():
+			device.ReleasePacketConsume(data)
 			return nil
 		}
 	}

@@ -32,19 +32,23 @@ const (
 )
 
 type Authority struct {
-	FactoryMAC [6]byte
-	current    atomic.Pointer[control.Configuration]
-	failed     atomic.Bool
-	latched    *control.Configuration // frontend thread only
-	cancel     context.CancelFunc
-	done       chan error
-	notifier   device.Notifier
+	FactoryMAC     [6]byte
+	BootParameters *control.BootParameters
+	current        atomic.Pointer[control.Configuration]
+	failed         atomic.Bool
+	latched        *control.Configuration // frontend thread only
+	cancel         context.CancelFunc
+	done           chan struct{}
+	stopped        chan struct{}
+	result         error
+	reported       bool
+	notifier       device.Notifier
 }
 
 func (a *Authority) SetNotifier(n device.Notifier) { a.notifier = n }
 
 // Start runs only from OnAttach. File I/O belongs to the worker, and the
-// server attachment is the logical device's sole state writer.
+// server owns management writes after shared boot initialization.
 func (a *Authority) Start(filesystem device.FileSystem, router *packet.Router) error {
 	if a.done != nil {
 		return storageError("Device authority is already started", nil)
@@ -54,18 +58,23 @@ func (a *Authority) Start(filesystem device.FileSystem, router *packet.Router) e
 		return err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	a.cancel, a.done = cancel, make(chan error, 1)
+	a.cancel, a.done = cancel, make(chan struct{})
+	a.stopped = make(chan struct{})
 	go func() {
+		defer close(a.stopped)
 		defer subscription.Close()
 		err := a.run(ctx, filesystem, router, subscription.Changes())
+		a.result = err
 		if err != nil {
 			a.failed.Store(true)
 			a.current.Store(nil)
+		}
+		close(a.done)
+		if err != nil {
 			if a.notifier != nil {
 				a.notifier.Notify()
 			}
 		}
-		a.done <- err
 	}()
 	return nil
 }
@@ -75,9 +84,23 @@ func (a *Authority) Close() error {
 		return nil
 	}
 	a.cancel()
-	err := <-a.done
+	<-a.stopped
 	a.cancel = nil
-	return err
+	return a.Check()
+}
+
+// Check reports a terminal worker failure once on the frontend event path.
+func (a *Authority) Check() error {
+	if a.done == nil || a.reported {
+		return nil
+	}
+	select {
+	case <-a.done:
+		a.reported = true
+		return a.result
+	default:
+		return nil
+	}
 }
 
 func storageError(summary string, cause error) error {
@@ -85,7 +108,11 @@ func storageError(summary string, cause error) error {
 }
 
 func (a *Authority) run(ctx context.Context, filesystem device.FileSystem, router *packet.Router, changes <-chan struct{}) (returnErr error) {
-	if _, err := fs.Stat(filesystem, control.StateFile); errors.Is(err, fs.ErrNotExist) {
+	if a.BootParameters != nil {
+		if _, err := control.LoadBootConfiguration(ctx, filesystem, *a.BootParameters); err != nil {
+			return err
+		}
+	} else if _, err := fs.Stat(filesystem, control.StateFile); errors.Is(err, fs.ErrNotExist) {
 		if err := control.InitializeMAC(ctx, filesystem, control.ZeroTrust, a.FactoryMAC); err != nil {
 			return err
 		}
@@ -116,6 +143,7 @@ func (a *Authority) serve(ctx context.Context, store *control.Store, router *pac
 	channels := []device.Peers{router.Control(), router.Management(), router.Configuration()}
 	pending := make([]*device.Message, len(channels))
 	watchers := make(map[device.PeerID]configFrame)
+	var peerBuffer []device.PeerInfo
 	for {
 		progress := false
 		for i, peers := range channels {
@@ -125,7 +153,8 @@ func (a *Authority) serve(ctx context.Context, store *control.Store, router *pac
 					continue
 				}
 				progress = true
-				role := caller(peers, message.From)
+				peerBuffer = device.AppendPeers(peers, peerBuffer[:0])
+				role := caller(peerBuffer, message.From)
 				if role == 0 {
 					continue
 				}
@@ -159,7 +188,8 @@ func (a *Authority) serve(ctx context.Context, store *control.Store, router *pac
 		// Successful discovery subscribes that authenticated attachment to
 		// later committed generations. Capacity notifications retry a full
 		// queue without replaying the management write or adding a timer.
-		for _, peer := range router.Configuration().List() {
+		peerBuffer = device.AppendPeers(channels[2], peerBuffer[:0])
+		for _, peer := range peerBuffer {
 			frame, exists := watchers[peer.ID]
 			if !exists {
 				continue
@@ -201,8 +231,8 @@ func (a *Authority) serve(ctx context.Context, store *control.Store, router *pac
 	}
 }
 
-func caller(peers device.Peers, id device.PeerID) control.Role {
-	for _, peer := range peers.List() {
+func caller(peers []device.PeerInfo, id device.PeerID) control.Role {
+	for _, peer := range peers {
 		if peer.ID == id {
 			switch peer.Port {
 			case "host":

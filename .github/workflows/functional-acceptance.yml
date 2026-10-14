@@ -105,9 +105,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export GOBIN="$RUNNER_TEMP/native-device-tools/bin"
-          just install-vm
-          export PATH="$GOBIN:$PATH"
           sudo env "PATH=$PATH" vm host setup --apply --native-devices --user-id "$(id -u)"
           # Reapplication verifies and reuses the completed build.
           sudo env "PATH=$PATH" vm host setup --apply --native-devices --skip-deps --user-id "$(id -u)"

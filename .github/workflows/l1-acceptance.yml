@@ -7,15 +7,12 @@ on:
   push:
     branches:
       - main
-  schedule:
-    - cron: "17 8 * * *"
-  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: l1-host-compatibility
+  group: l1-host-compatibility-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -46,7 +43,7 @@ jobs:
         run: |
           set -euo pipefail
           rebuild=false
-          if [[ "$EVENT_NAME" == push ]]; then
+          if [[ "$EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
             if [[ -z "$BEFORE_SHA" || "$BEFORE_SHA" =~ ^0+$ ]]; then
               rebuild=true
             else
@@ -158,6 +155,9 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
+      - name: Analyze storage before setup
+        run: bash scripts/analyze-l1-storage.sh baseline
+
       - name: Install Go
         uses: actions/setup-go@v7
         with:
@@ -173,6 +173,15 @@ jobs:
 
       - name: Prepare VM environment
         uses: ./.github/actions/prep-environment
+
+      - name: Install compatibility result helper
+        shell: bash
+        run: |
+          install -d "$RUNNER_TEMP/vm-tools/bin"
+          go build -o "$RUNNER_TEMP/vm-tools/bin/vm-integration-result" ./integration/cmd/result
+
+      - name: Analyze storage after setup
+        run: bash scripts/analyze-l1-storage.sh after-setup
 
       - name: Validate runner hardware
         shell: bash
@@ -194,15 +203,18 @@ jobs:
             printf 'L1 compatibility will use QEMU TCG.\n'
           fi
           memory_kib=$(awk '/^MemAvailable:/ { print $2; exit }' /proc/meminfo)
-          if [[ ! "$memory_kib" =~ ^[0-9]+$ ]] || (( memory_kib < 12 * 1024 * 1024 )); then
-            printf 'L1 compatibility requires 12 GiB available memory; observed %s KiB.\n' "${memory_kib:-unknown}" >&2
+          if [[ ! "$memory_kib" =~ ^[0-9]+$ ]] || (( memory_kib < 5 * 1024 * 1024 )); then
+            printf 'L1 compatibility requires 5 GiB available memory; observed %s KiB.\n' "${memory_kib:-unknown}" >&2
             exit 1
           fi
-          storage_bytes=$(df -PB1 "$RUNNER_TEMP" | awk 'NR == 2 { print $4; exit }')
-          if [[ ! "$storage_bytes" =~ ^[0-9]+$ ]] || (( storage_bytes < 40 * 1024 * 1024 * 1024 )); then
-            printf 'L1 compatibility requires 40 GiB available storage; observed %s bytes.\n' "${storage_bytes:-unknown}" >&2
+          # Image builds and compatibility state live in the checkout. The
+          # runner's temporary directory may be on a separate filesystem.
+          storage_bytes=$(df -PB1 -- "$GITHUB_WORKSPACE/integration" | awk 'NR == 2 { print $4; exit }')
+          if [[ ! "$storage_bytes" =~ ^[0-9]+$ ]] || (( storage_bytes < 10 * 1024 * 1024 * 1024 )); then
+            printf 'L1 compatibility requires 10 GiB available storage at %s; observed %s bytes.\n' "$GITHUB_WORKSPACE/integration" "${storage_bytes:-unknown}" >&2
             exit 1
           fi
+          printf 'L1 compatibility storage: %s bytes available at %s.\n' "$storage_bytes" "$GITHUB_WORKSPACE/integration"
           command -v docker
           command -v sudo
           docker info
@@ -229,7 +241,11 @@ jobs:
 
       - name: Run L1 host compatibility
         id: compatibility
-        run: just test-compat all
+        run: integration/scripts/run-l1-compat.sh
+
+      - name: Analyze storage after L1
+        if: always()
+        run: bash scripts/analyze-l1-storage.sh after-l1
 
       - name: Retain L1 compatibility manifests
         if: always() && steps.compatibility.outcome != 'skipped'

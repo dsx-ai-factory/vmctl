@@ -96,24 +96,43 @@ if [[ -s "$ordinary_stderr" ]]; then
 fi
 
 readonly staged_source="$work_root/vm"
-readonly staged_payload="$work_root/staged-vm"
-readonly staged_events="$work_root/staged-events"
+readonly staged_directory="$work_root/installed"
+install -d "$staged_directory"
 printf 'candidate-vm-binary\n' >"$staged_source"
 stage_vm() {
-  printf '%s\n' "$*" >"$staged_events"
-  cat >"$staged_payload"
+  if [[ "$#" != 11 || "${*:1:8}" != '--state-dir /state shell l1 -- sudo sh -ceu' \
+      || "${10}" != -- || "${11}" != /usr/local/bin ]]; then
+    printf 'L1 candidate binary was not staged at the system executable path.\n' >&2
+    return 1
+  fi
+  # SSH can hand the guest a socket as stdin. Opening /dev/stdin again fails
+  # for that descriptor; execute the actual guest script with a socket here.
+  python3 -c '
+import socket
+import subprocess
+import sys
+sender, receiver = socket.socketpair()
+try:
+    sender.sendall(sys.stdin.buffer.read())
+    sender.shutdown(socket.SHUT_WR)
+    result = subprocess.run(["sh", "-ceu", sys.argv[1], "--", sys.argv[2]], stdin=receiver)
+finally:
+    sender.close()
+    receiver.close()
+sys.exit(result.returncode)
+' "${9}" "$staged_directory"
 }
 if ! stage_l1_vm_binary stage_vm /state "$staged_source"; then
   printf 'L1 candidate binary staging failed.\n' >&2
   exit 1
 fi
-if [[ "$(<"$staged_events")" != \
-    '--state-dir /state shell l1 -- sudo install --mode=0755 /dev/stdin /usr/local/bin/vm' ]]; then
-  printf 'L1 candidate binary was not staged at the system executable path.\n' >&2
+if ! cmp -s "$staged_source" "$staged_directory/vm" \
+    || [[ "$(stat -c '%a' "$staged_directory/vm")" != 755 ]]; then
+  printf 'L1 candidate binary staging changed its payload or executable mode.\n' >&2
   exit 1
 fi
-if ! cmp -s "$staged_source" "$staged_payload"; then
-  printf 'L1 candidate binary staging changed its payload.\n' >&2
+if compgen -G "$staged_directory/.vm.*" >/dev/null; then
+  printf 'L1 candidate binary staging leaked its temporary file.\n' >&2
   exit 1
 fi
 

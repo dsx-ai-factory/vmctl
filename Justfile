@@ -166,8 +166,8 @@ test-compat base:
 # Run the host-safe Go suite with the race detector.
 [group("test")]
 test-race: _require-go
-    go test -race ./...
-    for module in {{ device_modules }}; do go -C "{{ justfile_directory() }}/$module" test -race ./...; done
+    go test -race -timeout 30m ./...
+    for module in {{ device_modules }}; do go -C "{{ justfile_directory() }}/$module" test -race -timeout 30m ./...; done
 
 # List the available reusable-library test keys.
 [group("test")]
@@ -276,8 +276,13 @@ check-fmt: _require-go
 # Validate the repository's GitHub Actions workflow contracts.
 [group("check")]
 check-workflows:
+    bash "{{ justfile_directory() }}/integration/scripts/check-l1-image-packages.sh"
+    bash "{{ justfile_directory() }}/scripts/check-l1-pr-workflow.sh"
+    bash "{{ justfile_directory() }}/scripts/check-ci-vm-install.sh"
     "{{ justfile_directory() }}/scripts/check-library-workflow.sh"
     "{{ justfile_directory() }}/scripts/check-race-workflow.sh"
+    bash "{{ justfile_directory() }}/integration/scripts/check-l1-runtime.sh"
+    bash "{{ justfile_directory() }}/integration/scripts/check-l1-shell-retry.sh"
     "{{ justfile_directory() }}/scripts/check-example-workflow.sh"
     "{{ justfile_directory() }}/scripts/check-required-ci-workflow.sh"
 
@@ -340,19 +345,19 @@ release-publish:
 
 # Prepare a disposable CI runner for checkout-built vm acceptance workflows.
 [group("ci")]
-ci-prepare-vm-host: build
+ci-prepare-vm-host:
     #!/usr/bin/env bash
     set -euo pipefail
 
-    sudo "{{ justfile_directory() }}/build/bin/vm" host deps \
+    sudo "$(command -v vm)" host deps \
         --install \
         --build-tools
-    sudo "{{ justfile_directory() }}/build/bin/vm" host setup \
+    sudo "$(command -v vm)" host setup \
         --apply \
         --development \
         --skip-deps \
         --user-id "$(id -u)"
-    "{{ justfile_directory() }}/build/bin/vm" doctor
+    vm doctor
 
     if [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]; then
         printf 'KVM is usable; VM workloads may use hardware acceleration.\n'

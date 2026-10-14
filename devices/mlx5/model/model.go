@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"math/bits"
+	"slices"
 	"time"
 
 	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/statistics"
@@ -28,7 +29,11 @@ const (
 )
 
 type Model struct {
-	preboot prebootState
+	// Mailbox storage is owned by this frontend and reused between commands.
+	// Input and output stay separate until dispatch and output DMA complete.
+	commandInBlocks  []mailbox
+	commandOutBlocks []mailbox
+	preboot          prebootState
 	// givenPages holds page addresses the driver gave with MANAGE_PAGES.
 	givenPages        []uint64
 	counters          ethernetCounters
@@ -73,10 +78,16 @@ type Model struct {
 	switchFlowOrder   []flowKey
 	switchNextFlow    int
 	switchDepth       int
+	switchQueuePool   []*switchFlowQueue // bounded cache; empty queues hold no packet references
+	switchBuffers     [][]byte           // frontend-owned, bounded reusable packet storage
 	notifier          device.Notifier
 	completionRetry   *time.Timer
 	dispatching       bool
 	ready             []packetWork
+	packetDMA         *packetDMAScratch
+	receiveVLAN       []byte
+	hwsHashScratch    [44]byte     // owned by the model event thread
+	readyBuffer       []packetWork // retains the allocation while ready advances
 	queued            map[packetWork]bool
 	blocked           map[packetWork]waitReason
 	link              PacketLink
@@ -328,11 +339,11 @@ func (m *Model) command(d *[commandStride]byte) (byte, error) {
 	if outLength < 8 || outLength > maxCommandSize {
 		return 8, nil
 	}
-	inBlocks, status, err := m.mailboxes(binary.BigEndian.Uint64(d[8:16]), inLength-16, d[60], 5)
+	inBlocks, status, err := m.mailboxes(&m.commandInBlocks, binary.BigEndian.Uint64(d[8:16]), inLength-16, d[60], 5)
 	if err != nil || status != 0 {
 		return status, err
 	}
-	outBlocks, status, err := m.mailboxes(binary.BigEndian.Uint64(d[48:56]), max(outLength, 16)-16, d[60], 4)
+	outBlocks, status, err := m.mailboxes(&m.commandOutBlocks, binary.BigEndian.Uint64(d[48:56]), max(outLength, 16)-16, d[60], 4)
 	if err != nil || status != 0 {
 		return status, err
 	}
@@ -366,19 +377,25 @@ type mailbox struct {
 // Inspect both chains before dispatch, so malformed output cannot cause a
 // state-changing firmware command to run. The message length bounds traversal;
 // repeated/cyclic blocks and aliased descriptor memory are rejected separately.
-func (m *Model) mailboxes(address uint64, length uint32, token, alignmentStatus byte) ([]mailbox, byte, error) {
+func (m *Model) mailboxes(storage *[]mailbox, address uint64, length uint32, token, alignmentStatus byte) ([]mailbox, byte, error) {
 	count := (int(length) + 511) / 512
-	blocks := make([]mailbox, 0, count)
-	seen := make(map[uint64]bool, count)
+	*storage = slices.Grow((*storage)[:0], count)[:count]
+	blocks := *storage
 	for i := range count {
 		if address == 0 || address%1024 != 0 || address > ^uint64(0)-575 {
 			return nil, alignmentStatus, nil
 		}
-		if seen[address] || (address >= m.queue && address-m.queue < commandSlots*commandStride) {
+		if address >= m.queue && address-m.queue < commandSlots*commandStride {
 			return nil, 0x10, nil
 		}
-		seen[address] = true
-		block := mailbox{address: address}
+		// At most 128 blocks: avoid a per-command visited-address map.
+		for j := 0; j < i; j++ {
+			if blocks[j].address == address {
+				return nil, 0x10, nil
+			}
+		}
+		block := &blocks[i]
+		block.address = address
 		if err := m.memory.Read(address, block.data[:]); err != nil {
 			return nil, 6, dmaFailure("read command mailbox", err)
 		}
@@ -388,7 +405,6 @@ func (m *Model) mailboxes(address uint64, length uint32, token, alignmentStatus 
 		if block.data[573] != token {
 			return nil, 2, nil
 		}
-		blocks = append(blocks, block)
 		address = binary.BigEndian.Uint64(block.data[560:568])
 	}
 	// Linux caches oversized input chains. Ignore unused tail blocks, as length

@@ -44,7 +44,8 @@ func (b *BAR) submitBatch(value uint64) error {
 	for i := 0; i < count; i++ {
 		slot := b.batchTX[8+i*BatchSlotSize:]
 		length, destination := binary.LittleEndian.Uint32(slot), binary.LittleEndian.Uint32(slot[4:])
-		result := b.peers.TrySend(destinations[i], encode(uint16(destination&0xffff), slot[8:8+length]))
+		b.txWire = encodeInto(b.txWire, uint16(destination&0xffff), slot[8:8+length])
+		result := b.peers.TrySend(destinations[i], b.txWire)
 		if result != device.SendQueued && result != device.SendDisconnected {
 			b.batchTXResult = uint64(result)<<32 | uint64(i)
 			return nil

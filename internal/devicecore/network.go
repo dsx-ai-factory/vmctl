@@ -20,6 +20,7 @@ const networkQueueDepth = 256
 const maxNetworkFrame = 65536
 
 type networkEndpoint struct {
+	txMu        sync.Mutex // serialize consuming admission with close
 	file        *os.File
 	notifier    device.Notifier
 	tx, rx      chan []byte
@@ -77,7 +78,7 @@ func openNetworkEndpoint(fd int, n device.Notifier) (*networkEndpoint, error) {
 	if f == nil {
 		return nil, networkError("device network descriptor is invalid", nil)
 	}
-	e := &networkEndpoint{file: f, notifier: n, tx: make(chan []byte, networkQueueDepth), rx: make(chan []byte, networkQueueDepth), errors: make(chan error, 1), stop: make(chan struct{})}
+	e := &networkEndpoint{file: f, notifier: n, tx: make(chan []byte, 512), rx: make(chan []byte, networkQueueDepth), errors: make(chan error, 1), stop: make(chan struct{})}
 	e.workers.Add(2)
 	go e.read()
 	go e.write()
@@ -92,6 +93,23 @@ func (e *networkEndpoint) TransmitResult(frame []byte) device.SendResult {
 	if len(frame) < 14 || len(frame) > maxNetworkFrame {
 		return device.SendInvalid
 	}
+	owned := device.AcquirePacket(len(frame))
+	copy(owned, frame)
+	return e.TransmitConsume(owned)
+}
+
+// TransmitConsume transfers the frame to the writer or releases it on rejection.
+func (e *networkEndpoint) TransmitConsume(frame []byte) (result device.SendResult) {
+	e.txMu.Lock()
+	defer e.txMu.Unlock()
+	defer func() {
+		if result != device.SendQueued {
+			device.ReleasePacketConsume(frame)
+		}
+	}()
+	if len(frame) < 14 || len(frame) > maxNetworkFrame {
+		return device.SendInvalid
+	}
 	if e.failed.Load() {
 		return device.SendDisconnected
 	}
@@ -101,7 +119,7 @@ func (e *networkEndpoint) TransmitResult(frame []byte) device.SendResult {
 	default:
 	}
 	select {
-	case e.tx <- append([]byte(nil), frame...):
+	case e.tx <- frame:
 		e.txAccepted.Add(1)
 		return device.SendQueued
 	default:
@@ -131,22 +149,25 @@ func (e *networkEndpoint) fail(err error) {
 }
 func (e *networkEndpoint) read() {
 	defer e.workers.Done()
-	buffer := make([]byte, maxNetworkFrame)
 	for {
+		buffer := device.AcquirePacket(maxNetworkFrame)
 		n, err := e.file.Read(buffer)
 		if err != nil {
+			device.ReleasePacketConsume(buffer)
 			e.fail(err)
 			return
 		}
 		if n < 14 {
+			device.ReleasePacketConsume(buffer)
 			e.invalidRX.Add(1)
 			continue
 		}
 		select {
-		case e.rx <- append([]byte(nil), buffer[:n]...):
+		case e.rx <- buffer[:n]:
 			e.rxAccepted.Add(1)
 			e.notifier.Notify()
 		case <-e.stop:
+			device.ReleasePacketConsume(buffer)
 			return
 		}
 	}
@@ -159,13 +180,15 @@ func (e *networkEndpoint) write() {
 			return
 		case frame := <-e.tx:
 			e.notifier.Notify() // queue capacity became available
+			size := len(frame)
 			n, err := e.file.Write(frame)
+			device.ReleasePacketConsume(frame)
 			if err != nil {
 				e.writeDrops.Add(1)
 				e.fail(err)
 				return
 			}
-			if n != len(frame) {
+			if n != size {
 				e.writeDrops.Add(1)
 				e.fail(io.ErrShortWrite)
 				return
@@ -176,11 +199,14 @@ func (e *networkEndpoint) write() {
 }
 func (e *networkEndpoint) Close() error {
 	e.once.Do(func() {
+		e.txMu.Lock()
 		close(e.stop)
+		e.txMu.Unlock()
 		if err := e.file.Close(); err != nil {
 			e.closeErr = networkError("device network cannot close", err)
 		}
 		e.workers.Wait()
+		e.Reset()
 		select {
 		case err := <-e.errors:
 			e.closeErr = errors.Join(e.closeErr, err)
@@ -208,14 +234,16 @@ func (e *networkEndpoint) Reset() {
 	// Snapshot the queue lengths so reset remains bounded under incoming traffic.
 	for range len(e.rx) {
 		select {
-		case <-e.rx:
+		case frame := <-e.rx:
+			device.ReleasePacketConsume(frame)
 			e.resetRX.Add(1)
 		default:
 		}
 	}
 	for range len(e.tx) {
 		select {
-		case <-e.tx:
+		case frame := <-e.tx:
+			device.ReleasePacketConsume(frame)
 			e.resetTX.Add(1)
 		default:
 		}

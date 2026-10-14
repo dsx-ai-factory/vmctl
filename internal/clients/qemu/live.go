@@ -11,6 +11,7 @@ import (
 
 	"github.com/nvidia-dev/vmctl/internal/clients/passt"
 	"github.com/nvidia-dev/vmctl/internal/egress"
+	"github.com/nvidia-dev/vmctl/internal/launch"
 	runtimeprocess "github.com/nvidia-dev/vmctl/internal/reconcile/process"
 	"github.com/nvidia-dev/vmctl/internal/subprocess"
 )
@@ -96,7 +97,7 @@ func NewLive(runtimeDir string) *Live {
 type execRunner struct{}
 
 func (execRunner) Run(ctx context.Context, name string, files []*os.File, args ...string) error {
-	return subprocess.Run(ctx, subprocess.Spec{Operation: "qemu start", Executable: name, Arguments: args, ExtraFiles: files})
+	return launch.Launch(ctx, launch.Spec{Operation: "qemu start", Executable: name, Arguments: args, ExtraFiles: files})
 }
 
 func (c *Live) monitor() Monitor {
