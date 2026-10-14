@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # VPC functional profile
 
 Run the upstream `DPFVPCOVN && !Provisioning && !SNAP` group sequentially after
