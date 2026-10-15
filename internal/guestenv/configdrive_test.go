@@ -7,8 +7,12 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 
 	filebackend "github.com/diskfs/go-diskfs/backend/file"
 	"github.com/diskfs/go-diskfs/filesystem/fat12"
@@ -28,11 +32,11 @@ func TestRenderEnvironmentIsSortedAndShellQuoted(t *testing.T) {
 
 func TestValidateRejectsUnsafeEnvironment(t *testing.T) {
 	for name, values := range map[string]map[string]string{
-		"empty name":  {"": "value"},
-		"digit":       {"1PORT": "53"},
-		"punctuation": {"NOT-VALID": "value"},
-		"newline":     {"VALUE": "one\ntwo"},
-		"nul":         {"VALUE": "one\x00two"},
+		"empty name":      {"": "value"},
+		"digit":           {"1PORT": "53"},
+		"punctuation":     {"NOT-VALID": "value"},
+		"carriage return": {"VALUE": "one\rtwo"},
+		"nul":             {"VALUE": "one\x00two"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if err := Validate(values); err == nil {
@@ -68,7 +72,7 @@ func TestRenderUserDataWritesEnvironmentBeforeHook(t *testing.T) {
 }
 
 func TestCreateConfigDrive(t *testing.T) {
-	path, err := CreateConfigDrive(t.Context(), t.TempDir(), "machine-id", map[string]string{"DHCP_CIDR": "10.0.0.0/8"})
+	path, err := CreateConfigDrive(t.Context(), t.TempDir(), "machine-id", map[string]string{"DHCP_CIDR": "10.0.0.0/8", "MULTILINE": "first\nsecond"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +101,7 @@ func TestCreateConfigDrive(t *testing.T) {
 	}
 	for name, want := range map[string]string{
 		"/meta-data": "instance-id: vm-machine-id",
-		"/user-data": "DHCP_CIDR='10.0.0.0/8'",
+		"/user-data": "MULTILINE='first\n      second'",
 	} {
 		file, openErr := fs.OpenFile(name, os.O_RDONLY)
 		if openErr != nil {
@@ -107,6 +111,58 @@ func TestCreateConfigDrive(t *testing.T) {
 		closeErr := file.Close()
 		if err := errors.Join(readErr, closeErr); err != nil || !strings.Contains(string(content), want) {
 			t.Fatalf("%s = %q, %v", name, content, err)
+		}
+	}
+}
+
+func TestMultilineEnvironmentRoundTrip(t *testing.T) {
+	for name, value := range map[string]string{
+		"license":              "-----BEGIN LICENSE-----\nexample-license-data\n-----END LICENSE-----",
+		"whitespace":           "\n  indented\n\nlast\n\n",
+		"shell metacharacters": "one'\n$(exit 99)\n`exit 99`\n$HOME\\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			values := map[string]string{"VALUE": value}
+			if err := Validate(values); err != nil {
+				t.Fatal(err)
+			}
+			rendered, err := RenderUserData(values)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var cloud struct {
+				Files []struct {
+					Content string `yaml:"content"`
+				} `yaml:"write_files"`
+			}
+			if err := yaml.Unmarshal([]byte(rendered), &cloud); err != nil {
+				t.Fatal(err)
+			}
+			if len(cloud.Files) != 1 {
+				t.Fatalf("files = %d", len(cloud.Files))
+			}
+			path := filepath.Join(t.TempDir(), "environment")
+			if err := os.WriteFile(path, []byte(cloud.Files[0].Content), 0600); err != nil {
+				t.Fatal(err)
+			}
+			command := exec.Command("sh", "-c", `. "$1"; export VALUE; sh -c 'printf %s "$VALUE"'`, "test", path)
+			got, err := command.CombinedOutput()
+			if err != nil {
+				t.Fatalf("load environment: %v: %s", err, got)
+			}
+			if string(got) != value {
+				t.Fatalf("round trip = %q, want %q", got, value)
+			}
+		})
+	}
+}
+
+func TestInvalidEnvironmentCharactersDiagnostic(t *testing.T) {
+	for _, value := range []string{"one\x00two", "one\rtwo"} {
+		err := Validate(map[string]string{"VALUE": value})
+		want := "guest environment value contains unsupported characters\n  variable: VALUE\n  unsupported characters: NUL or carriage return"
+		if err == nil || err.Error() != want {
+			t.Fatalf("error = %v, want %q", err, want)
 		}
 	}
 }
