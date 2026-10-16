@@ -46,6 +46,7 @@ const (
 	appArmorRestrictionPath = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns"
 	deviceACLRulePathFormat = "/etc/udev/rules.d/99-vm-device-acl-%d.rules"
 	legacyACLRulePathFormat = "/etc/udev/rules.d/70-vm-uaccess-%d.rules"
+	modulesLoadPath         = "/etc/modules-load.d/vmctl.conf"
 )
 
 type SetupOptions struct {
@@ -604,6 +605,11 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 	if err := m.removeFile(ctx, "remove obsolete udev device ACL rule", legacyRulePath); err != nil {
 		return hostPathError("obsolete device ACL rule could not be removed", legacyRulePath, err)
 	}
+	// Loading the module only for this boot leaves a static device without the
+	// user's ACL after reboot. Load it at boot so udev applies the rule again.
+	if err := m.installFile(ctx, "install boot module configuration", modulesLoadPath, []byte("# Managed by vm host setup.\nvhost_vsock\n"), 0o644); err != nil {
+		return hostPathError("boot module configuration could not be installed", modulesLoadPath, err)
+	}
 	udev := m.udev()
 	if err := udev.ReloadRules(ctx); err != nil {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "udev rules could not be reloaded", Fields: []diagnostic.Field{{Label: "stage", Value: "reload device rules"}}, Hint: "inspect udev and retry", Cause: err}
@@ -794,7 +800,10 @@ func (m *SetupManager) writeSetupPolicies(profilePath string, appArmorABI4Availa
 			return err
 		}
 	}
-	return m.write("Device rule: "+deviceACLRulePathFormat+"\n", uid)
+	if err := m.write("Device rule: "+deviceACLRulePathFormat+"\n", uid); err != nil {
+		return err
+	}
+	return m.write("Boot module configuration: %s (vhost_vsock)\n", modulesLoadPath)
 }
 
 func (m *SetupManager) warn(summary string, err error) {

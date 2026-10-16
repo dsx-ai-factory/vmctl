@@ -571,7 +571,8 @@ env:
 | `valueFrom.env` | string | exactly one value form | none | Host environment variable resolved by `stack up`. |
 
 At most 256 entries and 64 KiB of encoded data are accepted. Names and values
-cannot contain NUL; values also cannot contain carriage returns or newlines.
+cannot contain NUL; values also cannot contain carriage returns. Newlines in
+values are supported and preserved. Existing single-line values are unchanged.
 Resolved values are plaintext immutable machine configuration, not a secret
 store. The complete delivery and security contract is in
 [Guest environment](guest-environment.md).
