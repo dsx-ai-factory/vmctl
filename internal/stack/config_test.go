@@ -720,7 +720,7 @@ func TestLoadRejectsInvalidGuestEnvironment(t *testing.T) {
 		"invalid name":    "1CIDR: value",
 		"numeric value":   "PORT: 53",
 		"boolean value":   "ENABLED: true",
-		"multiline value": "VALUE: |\n        one\n        two",
+		"carriage return": `VALUE: "one\rtwo"`,
 		"both sources":    "VALUE: {value: literal, valueFrom: {env: SOURCE}}",
 		"neither source":  "VALUE: {}",
 		"empty source":    "VALUE: {valueFrom: {env: \"\"}}",
@@ -840,4 +840,47 @@ func TestHugeTLBStackConfiguration(t *testing.T) {
 	if got := stackDiffEffectForMachineField(machinespec.FieldHugetlbBacked); got != stackDiffRestart {
 		t.Fatalf("effect=%s", got)
 	}
+}
+
+func TestMultilineGuestEnvironment(t *testing.T) {
+	const value = "first\nsecond\n"
+	config, err := Load(writeConfig(t, `vms:
+  node:
+    image: demo/node
+    env:
+      LITERAL:
+        value: |
+          first
+          second
+      REFERENCED:
+        valueFrom:
+          env: MULTILINE_INPUT
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(config Config) {
+		t.Helper()
+		resolved, err := config.VMs["node"].ResolveEnv(func(name string) (string, bool) {
+			return value, name == "MULTILINE_INPUT"
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"LITERAL", "REFERENCED"} {
+			if resolved[name] != value {
+				t.Fatalf("%s = %q, want %q", name, resolved[name], value)
+			}
+		}
+	}
+	check(config)
+	normalized, err := Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := Load(writeConfig(t, string(normalized)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(reloaded)
 }

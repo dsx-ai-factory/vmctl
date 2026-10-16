@@ -64,9 +64,27 @@ and a shared dispatcher.
 
 Environment names match `[A-Za-z_][A-Za-z0-9_]*`. Literal `value` fields and
 `valueFrom.env` names must be strings; booleans and numbers are rejected rather
-than coerced. NUL, carriage
-return, and newline characters are rejected. A machine may have at most 256
+than coerced. Newlines are supported and preserved in guest values, including
+values resolved through `valueFrom.env`. NUL and carriage-return characters
+are rejected. A machine may have at most 256
 variables and 64 KiB of encoded environment data.
+
+A literal multiline value uses the existing `vms.<name>.env.<variable>.value`
+field. Use `|-` to omit the final newline or `|` to retain it:
+
+```yaml
+vms:
+  node:
+    image: demo/node
+    env:
+      MESSAGE:
+        value: |-
+          first line
+          second line
+```
+
+No migration is required for existing single-line values. Host environment
+references use the same `valueFrom.env` shape and preserve embedded newlines.
 
 Resolved values are ordinary plaintext configuration. Literal values are
 visible in stack YAML; values obtained through `valueFrom.env` are not written
