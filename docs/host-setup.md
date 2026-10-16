@@ -69,11 +69,12 @@ sudo vm host setup --apply
 Production setup installs the currently running executable as
 `/usr/local/bin/vm`, installs the required dependency set including Packer,
 configures Packer's signed package repository, installs a persistent
-udev ACL rule, loads `vhost_vsock` when module loading is available, and grants
-immediate read/write access to existing `/dev/kvm` and `/dev/vhost-vsock`
-devices. On hosts that provide AppArmor policy ABI 4.0, setup also writes and
-reloads the executable-specific `userns` profile required by Ubuntu 24.04 and
-newer. AppArmor 3 hosts such as Ubuntu 22.04 do not mediate unprivileged user
+udev ACL rule, and writes `/etc/modules-load.d/vmctl.conf` so `vhost_vsock`
+loads on every boot. It also loads the module immediately when module loading
+is available and grants read/write access to existing `/dev/kvm` and
+`/dev/vhost-vsock` devices. On hosts that provide AppArmor policy ABI 4.0,
+setup also writes and reloads the executable-specific `userns` profile required
+by Ubuntu 24.04 and newer. AppArmor 3 hosts such as Ubuntu 22.04 do not mediate unprivileged user
 namespaces with this policy language, so setup skips the profile and removes a
 stale setup-owned copy if an earlier installation left one behind. If the host
 restriction is enabled but ABI 4.0 is missing, setup stops with package-repair
@@ -98,6 +99,25 @@ nonzero `--user-id`.
 `vm` never invokes `sudo`, prompts for credentials, or elevates itself. A
 read-only invocation performs no package, filesystem, AppArmor, udev, module,
 ACL, or database mutation.
+
+### Repair vsock access after reboot
+
+Older versions loaded `vhost_vsock` during setup without configuring it to
+load at boot. After a reboot, `/dev/vhost-vsock` could exist without the
+invoking user's ACL, causing `vm doctor` to report missing vsock access and
+QEMU to exit with `failed to open vhost device: Permission denied`.
+
+After updating `vm`, reapply setup once to install the boot configuration and
+restore access immediately:
+
+```sh
+sudo vm host setup --apply --development --skip-deps
+vm doctor
+```
+
+This keeps the current executable location and skips package installation.
+No reboot is needed. On subsequent boots, the module loads automatically and
+the installed udev rule grants device access again.
 
 ## Native PCI device runtime
 
@@ -169,7 +189,8 @@ Depending on mode, setup owns these administrator-visible paths:
 /usr/local/lib/vm/go/
 /etc/apparmor.d/usr.local.bin.vm
 /etc/apparmor.d/vm-dev
-/etc/udev/rules.d/70-vm-uaccess-<uid>.rules
+/etc/udev/rules.d/99-vm-device-acl-<uid>.rules
+/etc/modules-load.d/vmctl.conf
 /etc/apt/keyrings/hashicorp.asc
 /etc/apt/sources.list.d/hashicorp.sources
 ```
