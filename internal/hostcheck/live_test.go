@@ -4,6 +4,7 @@
 package hostcheck
 
 import (
+	"os"
 	"os/exec"
 	"testing"
 )
@@ -39,4 +40,27 @@ func TestInspectRequiresOnlyHostQEMUArchitecture(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestInspectDoesNotAcceptDistroPasstAsManagedDependency(t *testing.T) {
+	client := NewLive()
+	client.lookPath = func(name string) (string, error) {
+		if name == "/usr/local/lib/vm/passt/2026_01_20.386b5f5/passt" {
+			return "", &os.PathError{Op: "stat", Path: name, Err: os.ErrNotExist}
+		}
+		return "/usr/bin/" + name, nil
+	}
+	checks, err := client.Inspect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range checks {
+		if check.Name == "passt" {
+			if !check.Required || check.Available {
+				t.Fatalf("distro passt satisfied managed dependency: %+v", check)
+			}
+			return
+		}
+	}
+	t.Fatal("missing required passt check")
 }

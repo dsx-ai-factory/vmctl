@@ -18,8 +18,10 @@ import (
 //go:embed install.sh
 var installScript string
 
-// Installer supplies passt on Ubuntu 22.04, which has no distro package.
-// Other supported releases use their package manager's passt package.
+const Version = "2026_01_20.386b5f5"
+const Executable = "/usr/local/lib/vm/passt/" + Version + "/passt"
+
+// Installer supplies vmctl's required, pinned passt release.
 type Installer struct {
 	Root           string
 	Stdout, Stderr io.Writer
@@ -31,7 +33,7 @@ func (i Installer) Install(ctx context.Context) (returnErr error) {
 	if root == "" {
 		root = "/"
 	}
-	destination := filepath.Join(root, "usr/local/bin")
+	destination := filepath.Dir(filepath.Join(root, Executable))
 	if err := os.MkdirAll(destination, 0755); err != nil { // #nosec G301 -- the system executable directory must be traversable by unprivileged vm users
 		return installFailure("prepare installation directory", err)
 	}
@@ -52,7 +54,7 @@ func (i Installer) Install(ctx context.Context) (returnErr error) {
 	if run == nil {
 		run = subprocess.Run
 	}
-	if err := run(ctx, subprocess.Spec{Operation: "build passt source release", Executable: "bash", Arguments: []string{script}, Directory: work, Environment: []string{"TMPDIR=" + work}, Stdout: i.Stdout, Stderr: i.Stderr, CaptureOutput: true}); err != nil {
+	if err := run(ctx, subprocess.Spec{Operation: "build passt source release", Executable: "bash", Arguments: []string{script}, Directory: work, Environment: []string{"TMPDIR=" + work, "PASST_VERSION=" + Version}, Stdout: i.Stdout, Stderr: i.Stderr, CaptureOutput: true}); err != nil {
 		return installFailure("build source release", err)
 	}
 	if err := ctx.Err(); err != nil {

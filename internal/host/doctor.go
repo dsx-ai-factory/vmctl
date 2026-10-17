@@ -115,6 +115,9 @@ func (i Inspector) Checks(ctx context.Context) ([]Check, error) {
 		detail := command.Path
 		if !command.Available {
 			detail = command.Executable + " not found on PATH"
+			if command.Name == "passt" {
+				detail = "required managed passt missing: " + command.Executable + "; run 'sudo vm host setup --apply'"
+			}
 			if command.Name == "go" || command.Name == "cc" {
 				detail += "; to build devices, run 'sudo vm host setup --apply --device-builds'"
 			}

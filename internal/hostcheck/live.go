@@ -6,8 +6,11 @@ package hostcheck
 import (
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"runtime"
+
+	"github.com/nvidia-dev/vmctl/internal/clients/passt"
 )
 
 type Live struct {
@@ -28,7 +31,7 @@ func (c *Live) Inspect() ([]Check, error) {
 	checks := make([]Check, 0, len(requirements))
 	for _, requirement := range requirements {
 		path, err := lookup(requirement.Executable)
-		if err != nil && !errors.Is(err, exec.ErrNotFound) {
+		if err != nil && !errors.Is(err, exec.ErrNotFound) && !errors.Is(err, os.ErrNotExist) {
 			return checks, fmt.Errorf("locate %s: %w", requirement.Executable, err)
 		}
 		requirement.Available = err == nil
@@ -51,7 +54,7 @@ var baseRequirements = []Check{
 	{Name: "nsenter", Executable: "nsenter", Required: true},
 	{Name: "systemctl", Executable: "systemctl", Required: true},
 	{Name: "systemd-run", Executable: "systemd-run", Required: true},
-	{Name: "passt", Executable: "passt", Required: true},
+	{Name: "passt", Executable: passt.Executable, Required: true},
 	{Name: "wireguard", Executable: "wg", Required: true},
 	{Name: "packer", Executable: "packer", Required: true},
 	// Building native devices from source; published device packages need neither.

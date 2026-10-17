@@ -117,7 +117,8 @@ func testSetupManager(t *testing.T, root string, stdout *bytes.Buffer) (*SetupMa
 			}
 			return ""
 		},
-		Stat: os.Stat,
+		Stat:         os.Stat,
+		InstallPasst: func(context.Context) error { return nil },
 	}
 	return manager, tools
 }
@@ -1686,53 +1687,55 @@ func TestDevelopmentSetupAuthorizesExactExecutableWithoutInstalling(t *testing.T
 	}
 }
 
-func TestJammyDependenciesBuildPasstInsteadOfRequestingUnavailablePackage(t *testing.T) {
-	for _, install := range []bool{false, true} {
-		var stdout bytes.Buffer
-		root := t.TempDir()
-		manager, tools := testSetupManager(t, root, &stdout)
-		if err := os.WriteFile(filepath.Join(root, "etc/os-release"), []byte("ID=ubuntu\nVERSION_CODENAME=jammy\nUBUNTU_CODENAME=jammy\n"), 0644); err != nil {
-			t.Fatal(err)
-		}
-		called := false
-		manager.InstallPasst = func(context.Context) error {
-			called = true
-			installed := tools.apt.Installed()
-			for _, name := range []string{"build-essential", "curl", "xz-utils"} {
-				if !installed[name] {
-					t.Fatalf("source build prerequisite not installed: %s", name)
+func TestDependenciesRequireManagedPasstOnEveryUbuntuRelease(t *testing.T) {
+	for _, suite := range []string{"jammy", "noble", "resolute"} {
+		for _, apply := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/apply=%v", suite, apply), func(t *testing.T) {
+				var stdout bytes.Buffer
+				root := t.TempDir()
+				manager, tools := testSetupManager(t, root, &stdout)
+				if err := os.WriteFile(filepath.Join(root, "etc/os-release"), []byte("ID=ubuntu\nVERSION_CODENAME="+suite+"\n"), 0644); err != nil {
+					t.Fatal(err)
 				}
-			}
-			if installed["passt"] {
-				t.Fatal("requested a package unavailable on Ubuntu 22.04")
-			}
-			return nil
-		}
-		if err := manager.Dependencies(t.Context(), install, false); err != nil {
-			t.Fatal(err)
-		}
-		if called != install {
-			t.Fatalf("source install called=%v, apply=%v", called, install)
-		}
-		if !strings.Contains(stdout.String(), "Passt: build pinned source release (Ubuntu 22.04 has no package)\n") {
-			t.Fatalf("missing source-install plan: %s", stdout.String())
-		}
-		if !install && len(tools.apt.Actions()) != 0 {
-			t.Fatal("dependency plan changed packages")
+				called := false
+				manager.InstallPasst = func(context.Context) error {
+					called = true
+					for _, name := range []string{"build-essential", "curl", "xz-utils"} {
+						if !tools.apt.Installed()[name] {
+							t.Fatalf("missing source prerequisite: %s", name)
+						}
+					}
+					if tools.apt.Installed()["passt"] {
+						t.Fatal("requested distro passt")
+					}
+					return nil
+				}
+				if err := manager.Dependencies(t.Context(), apply, false); err != nil {
+					t.Fatal(err)
+				}
+				if called != apply {
+					t.Fatalf("source install called=%v, apply=%v", called, apply)
+				}
+				if !strings.Contains(stdout.String(), "Passt: build required pinned source release 2026_01_20.386b5f5\n") {
+					t.Fatalf("missing source-install plan: %s", stdout.String())
+				}
+				if !apply && len(tools.apt.Actions()) != 0 {
+					t.Fatal("dependency plan changed packages")
+				}
+			})
 		}
 	}
 }
 
-func TestJammyDependenciesPreservePasstInstallFailure(t *testing.T) {
+func TestNobleSetupPreservesPasstBuildFailure(t *testing.T) {
 	var stdout bytes.Buffer
-	root := t.TempDir()
-	manager, _ := testSetupManager(t, root, &stdout)
-	if err := os.WriteFile(filepath.Join(root, "etc/os-release"), []byte("ID=ubuntu\nVERSION_CODENAME=jammy\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	cause := errors.New("source installation failed")
+	manager, _ := testSetupManager(t, t.TempDir(), &stdout)
+	cause := errors.New("passt compiler failed")
 	manager.InstallPasst = func(context.Context) error { return cause }
-	if err := manager.Dependencies(t.Context(), true, false); !errors.Is(err, cause) {
-		t.Fatalf("lost source installation error: %v", err)
+	if err := manager.Setup(t.Context(), SetupOptions{Apply: true}); !errors.Is(err, cause) {
+		t.Fatalf("setup lost passt build error: %v", err)
+	}
+	if strings.Contains(stdout.String(), "Host setup complete") {
+		t.Fatal("failed source build reported successful setup")
 	}
 }

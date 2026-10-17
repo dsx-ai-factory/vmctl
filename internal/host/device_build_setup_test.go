@@ -55,7 +55,8 @@ func TestDeviceBuildSetupIsOptInAndHonorsSkipDeps(t *testing.T) {
 				t.Fatalf("Go installations = %d", installations)
 			}
 			compiler := tools.apt.Installed()["build-essential"]
-			if compiler != (tc.builds && !tc.skip) {
+			// Runtime setup always builds the required managed passt.
+			if compiler != !tc.skip {
 				t.Fatalf("build-essential installed=%v: %v", compiler, tools.apt.Actions())
 			}
 		})

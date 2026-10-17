@@ -21,7 +21,7 @@ import (
 func TestInstallerPublishesOnlyAfterSuccessfulBuild(t *testing.T) {
 	for _, failed := range []bool{false, true} {
 		root := t.TempDir()
-		destination := filepath.Join(root, "usr/local/bin/passt")
+		destination := filepath.Join(root, Executable)
 		if err := os.MkdirAll(filepath.Dir(destination), 0755); err != nil {
 			t.Fatal(err)
 		}
@@ -82,10 +82,10 @@ func TestInstallerRejectsIncorrectSourceChecksum(t *testing.T) {
 	if !errors.As(err, &failure) || !strings.Contains(failure.Output, want) {
 		t.Fatalf("checksum diagnostic did not preserve expected and actual hashes: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(root, "usr/local/bin/passt")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(root, Executable)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("published invalid download: %v", err)
 	}
-	entries, err := os.ReadDir(filepath.Join(root, "usr/local/bin"))
+	entries, err := os.ReadDir(filepath.Dir(filepath.Join(root, Executable)))
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("temporary files retained: %v %v", entries, err)
 	}
