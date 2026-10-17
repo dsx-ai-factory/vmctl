@@ -79,7 +79,7 @@ func Arguments(config Config) ([]string, error) {
 }
 
 func (c *Live) Start(ctx context.Context, config Config) error {
-	path, err := c.LookPath("passt")
+	path, err := c.LookPath(Executable)
 	if err != nil {
 		return failure("locate passt", config.Directory, err)
 	}
@@ -120,7 +120,11 @@ func failure(operation, directory string, cause error) error {
 	case strings.HasPrefix(operation, "validate "):
 		code = diagnostic.CodeInvalidInput
 	}
+	fields := []diagnostic.Field{{Label: "operation", Value: operation}, {Label: "runtime directory", Value: directory}}
+	if operation == "locate passt" {
+		fields = append(fields, diagnostic.Field{Label: "expected executable", Value: Executable})
+	}
 	return &diagnostic.Error{Code: code, Summary: "external networking operation failed",
-		Fields: []diagnostic.Field{{Label: "operation", Value: operation}, {Label: "runtime directory", Value: directory}},
+		Fields: fields,
 		Hint:   "run 'sudo vm host setup --apply', then inspect passt.log in the runtime directory", Cause: cause}
 }

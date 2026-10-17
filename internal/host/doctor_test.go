@@ -146,3 +146,21 @@ func TestReadinessServiceHonorsCanceledContext(t *testing.T) {
 		t.Fatalf("Inspect() error = %v", err)
 	}
 }
+
+func TestDoctorReportsMissingManagedPasst(t *testing.T) {
+	inspector := testInspector(append(availableCommands(), hostcheck.Check{Name: "passt", Executable: "/usr/local/lib/vm/passt/2026_01_20.386b5f5/passt", Required: true}))
+	checks := requireChecks(t, inspector)
+	if Ready(checks) {
+		t.Fatal("doctor accepted missing managed passt")
+	}
+	for _, check := range checks {
+		if check.Name == "passt" {
+			want := "required managed passt missing: /usr/local/lib/vm/passt/2026_01_20.386b5f5/passt; run 'sudo vm host setup --apply'"
+			if check.OK || check.Detail != want {
+				t.Fatalf("passt check = %+v", check)
+			}
+			return
+		}
+	}
+	t.Fatal("missing passt diagnostic")
+}

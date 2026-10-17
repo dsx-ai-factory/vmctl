@@ -45,12 +45,22 @@ installing the owned deb822 source. `--build-tools` additionally installs
 `xorriso`, `qemu-user-binfmt`, and the AArch64 cross-compiler used by checked-in
 cross-architecture image and iPXE builds.
 
-Ubuntu 22.04 has no distro passt package. On that release, dependency
-installation adds `build-essential`, `curl`, and `xz-utils`, downloads a pinned
-passt source archive, verifies its SHA-256 checksum, and builds it for the host.
-The completed executable is installed atomically as `/usr/local/bin/passt`;
-a failed build preserves an existing executable. Other supported releases
-install passt through APT.
+Passt is a required vmctl-managed dependency on every supported Ubuntu release.
+Dependency installation adds `build-essential`, `curl`, and `xz-utils`, downloads
+the pinned `2026_01_20.386b5f5` source archive, verifies its SHA-256 checksum,
+and builds it with the host compiler. No opt-in flag is needed.
+
+The executable is installed atomically at
+`/usr/local/lib/vm/passt/2026_01_20.386b5f5/passt`; a failed build preserves an
+existing executable. Both VM networking and `vm doctor` use this exact managed
+path, regardless of `PATH` or any distro passt installation. This release
+includes the TCP ACK fix needed for guest NAT traffic, including pod egress.
+
+After upgrading vmctl, run `sudo vm host setup --apply` before starting VMs.
+`--skip-deps` assumes that this managed dependency is already installed; it does
+not enable a fallback. Restart existing VMs through `vm` to move their running
+networking processes onto the managed release. Distro packages and older
+source builds are left in place for other consumers.
 
 ## Setup commands
 

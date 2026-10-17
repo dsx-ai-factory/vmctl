@@ -6,6 +6,7 @@ package passt
 import (
 	"context"
 	"errors"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -47,12 +48,17 @@ func TestArgumentsRejectInvalidEndpoints(t *testing.T) {
 func TestStartLaunchesDirectlyAndPreservesFailure(t *testing.T) {
 	cause := errors.New("launch failed")
 	var spec launch.Spec
-	client := &Live{LookPath: func(string) (string, error) { return "/usr/bin/passt", nil }, Launch: func(_ context.Context, s launch.Spec) error { spec = s; return cause }}
+	client := &Live{LookPath: func(name string) (string, error) {
+		if name != Executable {
+			t.Fatalf("looked up %q", name)
+		}
+		return Executable, nil
+	}, Launch: func(_ context.Context, s launch.Spec) error { spec = s; return cause }}
 	err := client.Start(t.Context(), Config{Directory: "/runtime", Socket: "/runtime/egress.sock"})
 	if !errors.Is(err, cause) {
 		t.Fatalf("lost failure: %v", err)
 	}
-	if spec.Executable != "/usr/bin/passt" || spec.PIDFile != "/runtime/passt.pid" || spec.IdentityPath != "/runtime/passt-process.json" {
+	if spec.Executable != Executable || spec.PIDFile != "/runtime/passt.pid" || spec.IdentityPath != "/runtime/passt-process.json" {
 		t.Fatalf("unexpected launch: %+v", spec)
 	}
 	joined := strings.Join(spec.Arguments, " ")
@@ -87,7 +93,12 @@ func TestFailureDiagnostic(t *testing.T) {
 
 func TestStartAvoidsLegacySocketArgumentTruncation(t *testing.T) {
 	directory := "/run/user/1001/vm/abcdefgh/vm/85033840-9f1f-4cb7-9fe0-9514abdeb21d/X8qD1_h_lcOsn2eEb54qhg"
-	client := &Live{LookPath: func(string) (string, error) { return "/usr/bin/passt", nil }, Launch: func(_ context.Context, spec launch.Spec) error {
+	client := &Live{LookPath: func(name string) (string, error) {
+		if name != Executable {
+			t.Fatalf("looked up %q", name)
+		}
+		return Executable, nil
+	}, Launch: func(_ context.Context, spec launch.Spec) error {
 		if spec.Directory != directory {
 			t.Fatalf("directory = %q", spec.Directory)
 		}
@@ -116,5 +127,22 @@ func TestArgumentsKeepDHCPResolverAndDNSForwardingCoupled(t *testing.T) {
 		if arg == "--dns-forward" || arg == "--dns" {
 			t.Fatalf("DHCP and DNS forwarding must use passt's paired defaults: %v", args)
 		}
+	}
+}
+
+func TestStartRequiresManagedPasstEvenWhenDistroPasstExists(t *testing.T) {
+	client := &Live{LookPath: func(name string) (string, error) {
+		if name == "passt" {
+			return "/usr/bin/passt", nil
+		}
+		return "", exec.ErrNotFound
+	}, Launch: func(context.Context, launch.Spec) error { t.Fatal("launched distro passt"); return nil }}
+	err := client.Start(t.Context(), Config{Directory: "/runtime", Socket: "/runtime/egress.sock"})
+	if !errors.Is(err, exec.ErrNotFound) {
+		t.Fatalf("missing managed executable error: %v", err)
+	}
+	want := "external networking operation failed\n  operation: locate passt\n  runtime directory: /runtime\n  expected executable: /usr/local/lib/vm/passt/2026_01_20.386b5f5/passt\n  hint: run 'sudo vm host setup --apply', then inspect passt.log in the runtime directory"
+	if err.Error() != want {
+		t.Fatalf("diagnostic = %q, want %q", err.Error(), want)
 	}
 }
