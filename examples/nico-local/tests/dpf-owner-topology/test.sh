@@ -49,9 +49,12 @@ fi
 kube() {
   [[ $1 == get ]] || return 1
   case "$2" in
-    dpudeployments) jq --argjson item "$owner" '{items:[$item | .metadata.name="native" | .spec.services["doca-hbn"].serviceConfiguration="hbn" | .spec.services["doca-hbn"].serviceTemplate="hbn"]}' <<< '{}' ;;
-    dpuserviceconfiguration/hbn) printf '%s\n' "$native_config" ;;
-    dpuservicetemplate/hbn) printf '%s\n' "$template" ;;
+    dpudeployments) jq --argjson item "$owner" '{items:[
+      ($item | .metadata.name="native" | .spec.services["doca-hbn"].serviceConfiguration="hbn" | .spec.services["doca-hbn"].serviceTemplate="hbn"),
+      ($item | .metadata.name="native-gb200" | .spec.services["doca-hbn"].serviceConfiguration="hbn-gb200" | .spec.services["doca-hbn"].serviceTemplate="hbn-gb200")
+    ]}' <<< '{}' ;;
+    dpuserviceconfiguration/hbn|dpuserviceconfiguration/hbn-gb200) printf '%s\n' "$native_config" ;;
+    dpuservicetemplate/hbn|dpuservicetemplate/hbn-gb200) printf '%s\n' "$template" ;;
     *) return 1 ;;
   esac
 }
