@@ -7,6 +7,10 @@ SPDX-License-Identifier: Apache-2.0
 
 ## Local development
 
+- Trust vmctl’s build cache by default. Do not use `--no-cache` unless the
+  user explicitly requests a rebuild or there is concrete evidence that cache
+  invalidation missed a changed input. A fresh deployment does not imply
+  rebuilding unchanged images.
 - Build local binaries with `just build`. The recipe writes executables to
   `build/bin/`. Never use checkout-built binaries for real VM operations on the
   development host. Agent-authored library and example workflows may use the
