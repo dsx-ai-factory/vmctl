@@ -194,6 +194,16 @@ EOF
     ;;
   "POST "*'/operating-system')
     printf '%s\n' "POST operating-system" >>"$REST_STATE_DIR/mutations"
+    if [ -n "${REST_OS_FAILURE_BODY:-}" ]; then
+      printf '%s\n' "$REST_OS_FAILURE_BODY"
+      exit 22
+    fi
+    if [ "${REST_OS_CORE_UNAVAILABLE_ONCE:-false}" = true ] &&
+       [ ! -f "$REST_STATE_DIR/core-unavailable" ]; then
+      : >"$REST_STATE_DIR/core-unavailable"
+      printf '%s\n' '{"source":"nico","message":"Failed to execute sync workflow to create Operating System on Site: rpc error: code = Unavailable desc = connection error: desc = \"transport: Error while dialing: dial tcp 10.152.183.150:1079: connect: connection refused\" (type: Error, retryable: true)","data":null}'
+      exit 22
+    fi
     if [ ! -f "$REST_STATE_DIR/site-capability" ] ||
        [ ! -f "$REST_STATE_DIR/allocation" ]; then
       printf '{"message":"site prerequisites are missing"}\n'
@@ -224,8 +234,10 @@ cat >"$fixture/bin/sleep" <<'SCRIPT'
 #!/bin/sh
 set -eu
 [ "$*" = 2 ]
-# No state-changing request is allowed before registration settles.
-[ ! -e "$REST_STATE_DIR/mutations" ]
+# Mutations are allowed only when testing recovery after OS registration failed.
+if [ "${REST_OS_CORE_UNAVAILABLE_ONCE:-false}" != true ]; then
+  [ ! -e "$REST_STATE_DIR/mutations" ]
+fi
 printf 'wait\n' >>"$REST_STATE_DIR/site-waits"
 SCRIPT
 chmod 0755 "$fixture/bin/sleep"
@@ -278,5 +290,27 @@ if failure_output=$(REST_FAIL_SERVICE_ACCOUNT=true run_configure 2>&1); then
   exit 1
 fi
 test "$failure_output" = $'NICo REST GET /service-account/current failed\n{"message":"test authorization failure"}'
+
+rm -- "$fixture/state/operating-system-request"
+REST_OS_CORE_UNAVAILABLE_ONCE=true run_configure >"$fixture/retry-output" 2>"$fixture/retry-error"
+test -f "$fixture/state/operating-system-request"
+test "$(grep -c '^POST operating-system$' "$fixture/state/mutations")" -eq 3
+test "$(cat "$fixture/retry-error")" = 'warning: NICo Core connection refused during OS registration; retrying in 2s'
+
+# Exhaustion and unrelated failures must remain terminal, without duplicate POSTs.
+rm -- "$fixture/state/operating-system-request" "$fixture/state/core-unavailable"
+if REST_OS_CORE_UNAVAILABLE_ONCE=true NICO_LOCAL_SITE_WAIT_SECONDS=0 run_configure >"$fixture/failure" 2>&1; then
+  echo 'host-OS setup ignored its retry deadline' >&2; exit 1
+fi
+test "$(grep -c '^POST operating-system$' "$fixture/state/mutations")" -eq 4
+grep -Fxq 'NICo REST POST /operating-system failed' "$fixture/failure"
+for failure in '{"message":"authorization denied"}' '{"source":"nico","message":"context deadline exceeded"}'; do
+  count=$(grep -c '^POST operating-system$' "$fixture/state/mutations")
+  if REST_OS_FAILURE_BODY="$failure" run_configure >"$fixture/failure" 2>&1; then
+    echo 'host-OS setup ignored a terminal mutation failure' >&2; exit 1
+  fi
+  test "$(grep -c '^POST operating-system$' "$fixture/state/mutations")" -eq "$((count + 1))"
+  test "$(cat "$fixture/failure")" = "$(printf 'NICo REST POST /operating-system failed\n%s' "$failure")"
+done
 
 printf 'NICo host OS setup uses the real Site capability and Allocation prerequisites idempotently.\n'

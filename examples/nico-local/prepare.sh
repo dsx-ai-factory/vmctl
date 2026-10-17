@@ -167,6 +167,10 @@ build_images() (
   trap 'exit 130' INT
   trap 'exit 143' TERM
 
+  # mlx5-direct embeds this generated boot ROM. Prepare it before expensive
+  # image builds so a clean checkout can describe and build the device.
+  bash "$repo_root/devices/mlx5/cmd/mlx5-device-uefi/build-rom.sh"
+
   python3 "$example_dir/export-topology.py" "$stack_file" "$input_dir/topology.json"
 
   native_spec=$input_dir/native-doca-spec.json

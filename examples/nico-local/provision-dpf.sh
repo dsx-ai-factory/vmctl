@@ -84,56 +84,21 @@ verify_runtime_cluster_artifacts() {
   fi
 }
 
-wait_for_application_idle() {
-  application=$1
-  for _attempt in {1..360}; do
-    if application_json=$(host_kube get application "$application" \
-        -n "$namespace" -o json 2>/dev/null) &&
-      printf '%s' "$application_json" | jq -e '.operation == null' >/dev/null; then
+wait_for_multus_crd() {
+  # The upstream Application owns both the CRD and its sync ordering.
+  local deadline=$((SECONDS + wait_seconds))
+  while (( SECONDS < deadline )); do
+    if dpu_kube get crd/network-attachment-definitions.k8s.cni.cncf.io \
+      -o json 2>/dev/null | jq -e '
+        any(.status.conditions[]?; .type == "Established" and .status == "True")
+      ' >/dev/null; then
       return 0
     fi
     sleep 1
   done
-  echo "timed out waiting for Argo CD application $application to become idle" >&2
+  echo 'Timed out waiting for the upstream Multus CRD' >&2
+  echo '  hint: inspect the Multus Argo Application and resolve its sync failure' >&2
   return 1
-}
-
-ensure_multus_crd() {
-  crd=network-attachment-definitions.k8s.cni.cncf.io
-  application=$cluster-multus
-  if dpu_kube get "crd/$crd" >/dev/null 2>&1; then
-    return 0
-  fi
-
-  for _attempt in {1..300}; do
-    if host_kube get "application/$application" -n "$namespace" \
-        >/dev/null 2>&1; then
-      break
-    fi
-    sleep 1
-  done
-  host_kube get "application/$application" -n "$namespace" >/dev/null 2>&1 || {
-    echo "timed out waiting for DPF Multus application $application" >&2
-    return 1
-  }
-
-  # Argo CD can exhaust the application's automatic retries while dry-running
-  # the NetworkAttachmentDefinition before discovering the CRD rendered by the
-  # same upstream chart. Ask Argo CD to sync that chart-owned CRD first, then
-  # request the ordinary full sync. No tenant manifest is applied by the host.
-  wait_for_application_idle "$application"
-  host_kube patch "application/$application" -n "$namespace" --type=merge -p \
-    '{"operation":{"sync":{"resources":[{"group":"apiextensions.k8s.io","kind":"CustomResourceDefinition","name":"network-attachment-definitions.k8s.cni.cncf.io"}]}}}' \
-    >/dev/null
-  dpu_kube wait --for=condition=Established "crd/$crd" --timeout=5m >/dev/null
-
-  wait_for_application_idle "$application"
-  host_kube patch "application/$application" -n "$namespace" --type=merge \
-    -p '{"operation":{"sync":{"prune":true}}}' >/dev/null
-  host_kube wait --for=jsonpath='{.status.sync.status}'=Synced \
-    "application/$application" -n "$namespace" --timeout=5m >/dev/null
-  host_kube wait --for=jsonpath='{.status.health.status}'=Healthy \
-    "application/$application" -n "$namespace" --timeout=5m >/dev/null
 }
 
 wait_for_dpu_daemonset() {
@@ -185,70 +150,45 @@ configure_flannel_interface() {
     --type=merge -p "$patch" >/dev/null
 }
 
-configure_dpu_agent_networking() {
+validate_dpu_agent_networking() {
   daemonset=$(wait_for_dpu_daemonset \
-    app.kubernetes.io/name=nico-dpu-agent 'NICo DPU agent DaemonSet')
-  daemonset_json=$(dpu_kube get "daemonset/$daemonset" -n "$namespace" -o json)
+    app.kubernetes.io/name=nico-dpu-agent 'NICo DPU agent DaemonSet') || return
+  daemonset_json=$(dpu_kube get "daemonset/$daemonset" -n "$namespace" -o json) || return
   native_nvue_env=$(printf '%s' "$daemonset_json" |
-    jq -ce -f "$example_dir/dpu/native-agent-env.jq")
+    jq -ce -f "$example_dir/dpu/native-agent-env.jq") || return
   native_hbn_service=$(printf '%s' "$native_nvue_env" | jq -er \
-    '.[] | select(.name == "NVUE_HTTPS_ADDRESS") | .value | split(".")[0]')
-  native_service_json=$(dpu_kube get "service/$native_hbn_service" -n "$namespace" -o json)
+    '.[] | select(.name == "NVUE_HTTPS_ADDRESS") | .value | split(".")[0]') || return
+  native_service_json=$(dpu_kube get "service/$native_hbn_service" -n "$namespace" -o json) || return
   printf '%s' "$native_service_json" | jq -e -f "$example_dir/dpu/native-hbn-service.jq" >/dev/null || {
     echo 'Native NVUE Service must route each DPU agent to its node-local HBN pod.' >&2
     echo "  service: $namespace/$native_hbn_service" >&2
-    echo '  hint: Restore the generated HBN Service with internalTrafficPolicy: Local before redirecting the agent.' >&2
+    echo '  hint: Restore the generated HBN Service with internalTrafficPolicy: Local and rebuild the lab.' >&2
     return 1
   }
-  # Restore the chart's arguments, not the live template's previous example
-  # override. A chart-owned config path can carry signing configuration; only
-  # the example's per-node machine-identity host mount must disappear.
-  agent_args=$(printf '%s' "$daemonset_json" | jq -ce '
-    .metadata.annotations["kubectl.kubernetes.io/last-applied-configuration"]
-    | fromjson
-    | [.spec.template.spec.containers[]
-      | select(.name == "nico-dpu-agent") | .args]
-    | if length == 1 and (.[0] | type == "array") then .[0]
-      else error("expected chart-owned NICo DPU-agent arguments") end
-  ')
-  # The former loopback NVUE shim required host networking. Native HBN uses
-  # a node-local Kubernetes Service; retain the chart's pod network and DNS.
-  # Forcing hostNetwork while Argo restores ClusterFirst breaks Service DNS.
-  agent_network=$(printf '%s' "$daemonset_json" | jq -ce '
-    .metadata.annotations["kubectl.kubernetes.io/last-applied-configuration"]
-    | fromjson | .spec.template.spec
-    | {hostNetwork:(.hostNetwork // null), dnsPolicy:(.dnsPolicy // "ClusterFirst"),
-       automountServiceAccountToken:.automountServiceAccountToken}
-  ')
-  # Kubernetes merges volumeMounts by mountPath, not by volume name. Omit
-  # removals when the current chart has no legacy example identity mount.
-  identity_mount_removals=$(printf '%s' "$daemonset_json" | jq -ce '
-    [.spec.template.spec.containers[] | select(.name == "nico-dpu-agent") |
-      .volumeMounts[]? | select(.name == "nico-machine-identity") |
-      {name,mountPath,"$patch":"delete"}]
-  ')
-  patch=$(jq -cn --argjson args "$agent_args" --argjson env "$native_nvue_env" \
-    --argjson removals "$identity_mount_removals" --argjson network "$agent_network" '
-    {spec:{template:{spec:($network + {
-      containers:[{
-        name:"nico-dpu-agent",
-        args:$args,
-        env:$env,
-        volumeMounts:$removals
-      }],
-      volumes:[{
-        name:"nico-machine-identity",
-        "$patch":"delete"
-      }]
-    })}}}
-  ')
-  dpu_kube patch "daemonset/$daemonset" -n "$namespace" \
-    --type=strategic -p "$patch" >/dev/null
+  # Validate fresh chart-owned workloads; never repair retained overrides.
+  jq -e --argjson expected "$native_nvue_env" '
+    (.metadata.annotations["kubectl.kubernetes.io/last-applied-configuration"] |
+      fromjson | .spec.template.spec) as $chart |
+    .spec.template.spec |
+    .automountServiceAccountToken == $chart.automountServiceAccountToken and
+    (.hostNetwork // false) == false and
+    (.dnsPolicy // "ClusterFirst") == "ClusterFirst" and
+    all(.volumes[]?; .name != "nico-machine-identity") and
+    any(.containers[]; .name == "nico-dpu-agent" and
+      .args == ([$chart.containers[] | select(.name == "nico-dpu-agent") | .args] | first) and
+      ([.env[] | select(.name | startswith("NVUE_")) |
+        {value:null, valueFrom:null} + .] | sort_by(.name)) ==
+      ($expected | sort_by(.name)))
+  ' <<<"$daemonset_json" >/dev/null || {
+    echo 'NICo DPU agent differs from the upstream networking configuration' >&2
+    echo '  hint: rebuild and reprovision the lab with the stock charts' >&2
+    return 1
+  }
 }
 
 configure_virtual_network_attachments() {
-  # The example-owned CNI adapts modeled SFs at the hardware boundary. Keep
-  # DPF's rendered network definitions unchanged, including their dpdk type.
+  # The vendor CNI consumes OS-provided devices. Keep DPF network definitions
+  # unchanged, including their dpdk type and any chained RDMA plugin.
   for attachment in mybrhbn mybrsfc mybrsfc-dhcp mybrsfc-fmds; do
     for _attempt in {1..300}; do
       if attachment_json=$(dpu_kube get \
@@ -288,7 +228,7 @@ configure_virtual_host_interface() {
 }
 
 wait_for_hbn_hardware() {
-  # NICo/DPF/Argo own the entire render, including the source-owned lab chart.
+  # NICo/DPF/Argo own the entire upstream chart render.
   # Never repair a Pod or DaemonSet after creation (including in upstream tests).
   local daemonsets daemonset_json daemonset
   daemonset_json=
@@ -312,21 +252,11 @@ wait_for_hbn_hardware() {
 }
 
 wait_for_virtual_hardware_consumers() {
-  local component daemonset document
+  local component daemonset
   # The charts put name=... on Pods, not on the DaemonSets themselves.
   for component in sriov-device-plugin sfc-controller; do
     daemonset=$(wait_for_dpu_daemonset "app.kubernetes.io/name=$component" "$component")
-    document=$(dpu_kube get "daemonset/$daemonset" -n "$namespace" -o json)
-    if ! jq -e '.spec.template.spec |
-        any(.volumes[]; .name == "nico-host-sys" and .hostPath.path == "/sys") and
-        any(.containers[].volumeMounts[]; .name == "nico-host-sys" and
-          .mountPath == "/sys" and .readOnly == true and .mountPropagation == "HostToContainer")
-      ' <<<"$document" >/dev/null; then
-      echo "$component is missing its chart-owned modeled sysfs mount" >&2
-      echo "  hint: select src/dpu-hardware-chart through DPFOperatorConfig; do not patch the DaemonSet" >&2
-      return 1
-    fi
-    dpu_kube rollout status "daemonset/$daemonset" -n "$namespace" --timeout="${wait_seconds}s" >/dev/null
+    dpu_kube rollout status "daemonset/$daemonset" -n "$namespace" --timeout="${wait_seconds}s" >/dev/null || return
   done
 }
 
@@ -433,7 +363,7 @@ host_kube wait --for=jsonpath='{.status.phase}'=Ready \
   "dpucluster/$cluster" -n "$namespace" --timeout="${wait_seconds}s" >/dev/null
 verify_runtime_cluster_artifacts
 
-ensure_multus_crd
+wait_for_multus_crd
 configure_flannel_interface
 configure_virtual_network_attachments
 wait_for_virtual_hardware_consumers
@@ -442,7 +372,7 @@ VM_BIN="$VM_BIN" bash "$example_dir/configure-dpf-topology.sh"
 # headroom. Keep NICo's service-chain MTUs authoritative across recreation.
 configure_virtual_host_interface
 wait_for_hbn_hardware
-configure_dpu_agent_networking
+validate_dpu_agent_networking
 
 declare -a dpu_names
 for number in $host_numbers; do

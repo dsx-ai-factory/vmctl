@@ -77,6 +77,10 @@ before starting another. Successful runs remove the lab unless
 
 ## Ownership and boot flow
 
+The control-plane build disables optional Rack Manager Service (RMS) through
+upstream `setup.sh --skip-rms`; the library does not bundle an RMS image.
+This applies to both DPF and PXE provisioning and does not change the NICo pin.
+
 NICo/DPF run pinned upstream software. Go shims under [src/](src/) model only
 missing hardware/firmware or protocol-preserving reachability. No fabricated
 joins, controller status, installer fallbacks or private shim-to-shim APIs.
@@ -102,7 +106,6 @@ between the main deployment and focused tests:
 | Artifact | Hardware accommodation |
 |---|---|
 | [Stock HBN selection](hbn/configure-site.sh) | Selects vendor doca-hbn 3.4.0 through NICo |
-| [Hardware-consumer chart](src/dpu-hardware-chart/README.md) | Native SFC/device-plugin access to modeled sysfs and OVS sockets |
 | [OVS CNI image](cni-image/README.md) | Unmodified vendor CNI for native SF ports |
 
 ## Images and configuration
@@ -117,10 +120,26 @@ that parent and then the NICo BMC child to adopt this behavior. NICo adds role,
 firmware metadata, identity, and network configuration; it no longer supplies a
 registry image override or downloads the BMC application at first boot.
 
-The control-plane image publishes/selects the CNI and example charts; first
-boot restores selection before discovery. Provisioning also reasserts the
-agent's chart-owned settings through a Kubernetes DaemonSet patch, without
-changing NICo source. For separate provisioning/verification commands, export
+The control-plane image mirrors/selects the unchanged vendor CNI. SFC and
+SR-IOV device discovery use upstream DPF charts without additional sysfs or
+socket mounts. Provisioning validates the agent's chart-owned networking and
+fails on legacy overrides instead of patching generated workloads. Multus CRD
+installation is owned by the upstream Application; provisioning only waits.
+The DPU OS configures exclusive RDMA namespaces before kubelet starts, retaining
+the upstream CNI chain. This does not establish RDMA traffic support.
+
+Rebuild the DPU OS, its BFB/provisioning artifacts, and the lab control-plane
+image before testing these changes. Retained images with the custom hardware
+chart are not migrated automatically. Fresh end-to-end validation is pending.
+
+Refactor follow-up: Spark5's healthy deployment depended on live local-cache
+overrides for HBN, telemetry, and DPF networking charts after pod TLS failures.
+Qualify upstream chart pulls with vmctl's managed passt before treating that
+deployment as evidence for this refactor. The E2E also exposed a validator
+assumption that only one HBN deployment exists; NICo creates standard and
+GB200 owners.
+
+For separate provisioning/verification commands, export
 `NICO_LOCAL_OVS_CNI_IMAGE` from the guest file
 `/usr/share/nico-local/ovs-cni/cni-cluster.ref`.
 
@@ -164,7 +183,7 @@ than patching a generic image into the desired lab.
 | Image build | Startup work and why it remains |
 | --- | --- |
 | Service VIPs, DNS records, Helm site configuration | Create bridges for the actual VM interfaces |
-| BFB, HBN/hardware chart, and CNI selection | Refresh cloned certificates, unseal Vault, and publish the current site root |
+| BFB, stock HBN chart, and CNI selection | Refresh cloned certificates, unseal Vault, and publish the current site root |
 | PXE URLs, DHCP settings, Multus definitions, and pod attachment annotations | Start the stopped applications after their bridges exist; check their actual attachments |
 | DPF API/BFB endpoints, Argo repository, and Flannel interface selection | Start BMC proxies and discover current neighbors; install trust for the newly generated proxy certificate |
 | Packaged artifacts and application templates | Wait for authenticated Temporal readiness, initialize site agents, and seed credentials against the running identity services |

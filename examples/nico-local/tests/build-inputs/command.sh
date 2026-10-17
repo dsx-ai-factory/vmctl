@@ -5,6 +5,13 @@
 set -euo pipefail
 case "$(basename "$0")" in
   require-library-kvm.sh|build-inputs.sh) exit 0 ;;
+  build-rom.sh)
+    printf 'rom:built\n' >>"$TEST_LOG"
+    if [[ $TEST_SCENARIO == rom-failure ]]; then
+      printf 'workspace:%s\n' "${NICO_LOCAL_INPUT_DIR:-$TMPDIR}"/nico-dpf-inputs.* >>"$TEST_LOG"
+      exit 45
+    fi
+    ;;
   build-scout.sh)
     printf 'workspace:%s\n' "$(dirname "$2")" >>"$TEST_LOG"
     printf 'arm64\n' >"$2"

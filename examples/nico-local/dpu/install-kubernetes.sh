@@ -28,6 +28,14 @@ configure_containerd() {
     "$1"
 }
 
+configure_rdma_namespace() {
+  install -d -m 0755 "$1" || return
+  cat >"$1/20-rdma-netns.conf" <<'EOF'
+[Service]
+ExecStartPre=/usr/bin/rdma system set netns exclusive
+EOF
+}
+
 export DEBIAN_FRONTEND=noninteractive
 kubernetes_minor=${NICO_LOCAL_KUBERNETES_MINOR:-v1.32}
 
@@ -46,6 +54,7 @@ apt-get -o DPkg::Lock::Timeout=900 -o Dpkg::Options::=--force-confold install -y
   gpg \
   iptables \
   lldpd \
+  iproute2 \
   socat
 
 # The DPU base supplies the HWE kernel and its fwctl module.
@@ -81,6 +90,9 @@ net.bridge.bridge-nf-call-iptables = 1
 net.bridge.bridge-nf-call-ip6tables = 1
 net.ipv4.ip_forward = 1
 EOF
+
+# Retain the upstream RDMA CNI across provisioning and reboot.
+configure_rdma_namespace /etc/systemd/system/kubelet.service.d
 
 systemctl enable --now containerd.service
 # DPF starts kubelet after creating SFs on every boot; preserve that ordering.

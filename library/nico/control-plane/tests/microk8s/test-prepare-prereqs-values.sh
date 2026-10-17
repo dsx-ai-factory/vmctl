@@ -44,6 +44,22 @@ expected = """nico-rest-api:
 if configured != expected:
     raise AssertionError(f"unexpected rendered NICo REST values:\n{configured}")
 
+# The pinned upstream values include guidance inside the nodePort block.
+# Preserve those comments while configuring the existing endpoint.
+commented = values.replace(
+    "  nodePort:\n",
+    "  nodePort:\n"
+    "    # Set false when enabling ingress; the chart rejects exposing plaintext\n"
+    "    # NodePort alongside TLS ingress.\n",
+)
+commented_expected = expected.replace(
+    "  nodePort:\n",
+    "  nodePort:\n"
+    "    # Set false when enabling ingress; the chart rejects exposing plaintext\n"
+    "    # NodePort alongside TLS ingress.\n",
+)
+assert module.configure_nico_rest_values(commented) == commented_expected
+
 try:
     module.configure_nico_rest_values("config: {}\n")
 except ValueError:

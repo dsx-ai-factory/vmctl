@@ -88,11 +88,11 @@ bash "$example_dir/tests/dpf-owner-topology/test.sh"
 grep -Fq 'configure_flannel_interface' "$example_dir/provision-dpf.sh"
 bash "$example_dir/tests/dpf-flannel/test.sh"
 grep -Fq '"--iface=oob_net0"' "$example_dir/provision-dpf.sh"
-python3 "$example_dir/tests/dpu-hardware-chart/test.py"
-grep -Fq 'configure_dpu_agent_networking' "$example_dir/provision-dpf.sh"
+bash "$example_dir/tests/upstream-hardware/test.sh"
+grep -Fq 'validate_dpu_agent_networking' "$example_dir/provision-dpf.sh"
 bash "$example_dir/tests/normal-discovery/test.sh"
-# normal-discovery executes the renderer and verifies the native pod network
-# and DNS policy. Do not assert the removed host-network override as source text.
+# normal-discovery checks the live pod network and DNS policy without
+# changing chart-owned workloads.
 if grep -Fq 'patch secret hbn-user-password' "$example_dir/provision-dpf.sh"; then
   echo "DPF provisioning must preserve HBN's generated credential" >&2
   exit 1

@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import pathlib
+import re
 import sys
 
 
@@ -17,12 +18,19 @@ def replace_once(contents: str, old: str, new: str, description: str) -> str:
 def configure_nico_rest_values(contents: str) -> str:
     # Keep explicit lab endpoints in Kubernetes' lower static NodePort band.
     # Upstream LoadBalancer/controller allocations retain their native behavior.
-    contents = replace_once(
+    # Upstream may document this setting inside the block. Keep its comments
+    # intact and still require the known enabled endpoint exactly once.
+    contents, count = re.subn(
+        r"(?m)^(  nodePort:\n(?:    #[^\n]*\n)*"
+        r"    enabled: true\n    port: )30388\n",
+        r"\g<1>30083\n",
         contents,
-        "  nodePort:\n    enabled: true\n    port: 30388\n",
-        "  nodePort:\n    enabled: true\n    port: 30083\n",
-        "NICo REST NodePort setting",
     )
+    if count != 1:
+        raise ValueError(
+            f"upstream NICo values contain {count} NICo REST NodePort setting "
+            "blocks; expected exactly one"
+        )
     return replace_once(
         contents,
         "  config:\n"

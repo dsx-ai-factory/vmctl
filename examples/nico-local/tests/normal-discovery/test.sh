@@ -4,62 +4,42 @@
 set -euo pipefail
 example_dir=$(cd -- "$(dirname -- "$0")/../.." && pwd)
 repo_root=$(cd -- "$example_dir/../.." && pwd)
-
-# Execute the actual agent patch renderer against local Kubernetes boundaries.
-# Accept the old function name so this reproduces the pre-fix identity override.
-source <(sed -n '/^configure_dpu_agent_.*() {/,/^}/p' "$example_dir/provision-dpf.sh")
+source <(sed -n '/^validate_dpu_agent_networking() {/,/^}/p' "$example_dir/provision-dpf.sh")
 namespace=dpf-operator-system
 wait_for_dpu_daemonset() { printf '%s\n' agent; }
-application_for_daemonset() { printf '%s\n' agent-application; }
-disable_application_self_heal() { echo 'Agent must retain native Argo reconciliation' >&2; return 1; }
 dpu_kube() {
-  if [[ $1 == get && $2 == daemonset/agent ]]; then
-    printf '%s\n' "$agent_json"
-  elif [[ $1 == get && $2 == service/hbn ]]; then
-    printf '%s\n' '{"spec":{"internalTrafficPolicy":"Local","selector":{"app.kubernetes.io/name":"hbn"},"ports":[{"port":8765,"targetPort":8765,"protocol":"TCP"}]}}'
-  elif [[ $1 == patch && $2 == daemonset/agent ]]; then
-    jq -e --argjson args "$chart_args" --argjson removals "$expected_mount_removals" '.spec.template.spec |
-      .containers[0].args == $args and
-      .containers[0].volumeMounts == $removals and
-      all(.containers[0].volumeMounts[]; .mountPath != null) and
-      .volumes == [{name:"nico-machine-identity","$patch":"delete"}] and
-      .hostNetwork == null and .dnsPolicy == "ClusterFirst" and
-      .automountServiceAccountToken == null and
-      any(.containers[0].env[]; .name == "NVUE_PASSWORD" and
-        .value == null and .valueFrom.secretKeyRef.name == "hbn-user-password")' <<<"${!#}" >/dev/null
-    patches=$((patches + 1))
-  else
-    printf 'Unexpected Kubernetes operation: %s %s\n' "$1" "$2" >&2
-    return 1
-  fi
+  case "$1 $2" in
+    'get daemonset/agent') printf '%s\n' "$agent_json";;
+    'get service/hbn') printf '%s\n' "$service_json";;
+    *) echo "Unexpected Kubernetes mutation: $*" >&2; return 99;;
+  esac
 }
-for chart_args in '["run","--hbn-config-mode=nvue-rest"]' \
-  '["--config-path=/etc/forge/config.toml","run","--hbn-config-mode=nvue-rest"]'; do
-  for identity_mounts in '[]' '[{"name":"nico-machine-identity","mountPath":"/etc/forge/config.toml","subPath":"config.toml"}]'; do
-  expected_mount_removals=$(jq -c 'map({name,mountPath,"$patch":"delete"})' <<<"$identity_mounts")
-  # The second case is a legitimate chart-owned signing/supplemental config;
-  # removing the example override must not strip that chart-owned argument.
-  agent_json=$(jq -cn --argjson args "$chart_args" --argjson mounts "$identity_mounts" '
-    {spec:{template:{spec:{containers:[{name:"nico-dpu-agent",args:$args,env:[
-      {name:"NVUE_HTTPS_ADDRESS",value:"hbn.dpf-operator-system.svc.cluster.local:8765"},
-      {name:"NVUE_USERNAME",value:"carbide"},
-      {name:"NVUE_PASSWORD",valueFrom:{secretKeyRef:{name:"hbn-user-password",key:"password"}}}
-    ]}]}}}} as $chart |
-    $chart + {metadata:{annotations:{"kubectl.kubernetes.io/last-applied-configuration":($chart|tojson)}}} |
-    .spec.template.spec.hostNetwork = true |
-    .spec.template.spec.dnsPolicy = "ClusterFirstWithHostNet" |
-    .spec.template.spec.automountServiceAccountToken = false |
-    .spec.template.spec.containers[0].args = ["--config-path=/etc/forge/config.toml","run","--stale-example-argument"] |
-    .spec.template.spec.containers[0].volumeMounts = ($mounts + [{name:"native-certificates",mountPath:"/opt/forge/certs"}])')
-  patches=0
-  if declare -F configure_dpu_agent_networking >/dev/null; then
-    configure_dpu_agent_networking
-  else
-    configure_dpu_agent_machine_identity
+service_json='{"spec":{"internalTrafficPolicy":"Local","selector":{"app.kubernetes.io/name":"hbn"},"ports":[{"port":8765,"targetPort":8765,"protocol":"TCP"}]}}'
+agent_json=$(jq -cn '
+  {spec:{template:{spec:{containers:[{name:"nico-dpu-agent",args:["run","--hbn-config-mode=nvue-rest"],env:[
+    {name:"NVUE_HTTPS_ADDRESS",value:"hbn.dpf-operator-system.svc.cluster.local:8765"},
+    {name:"NVUE_USERNAME",value:"carbide"},
+    {name:"NVUE_PASSWORD",valueFrom:{secretKeyRef:{name:"hbn-user-password",key:"password"}}}
+  ]}]}}}} as $chart |
+  $chart + {metadata:{annotations:{"kubectl.kubernetes.io/last-applied-configuration":($chart|tojson)}}}')
+validate_dpu_agent_networking
+native=$agent_json
+for mutation in '.spec.template.spec.containers[0].args = ["run","--stale"]' \
+  '.spec.template.spec.automountServiceAccountToken = false' \
+  '.spec.template.spec.hostNetwork = true' \
+  '.spec.template.spec.dnsPolicy = "ClusterFirstWithHostNet"' \
+  '.spec.template.spec.volumes = [{name:"nico-machine-identity"}]' \
+  '.spec.template.spec.containers[0].env[1].value = "stale"'; do
+  agent_json=$(jq "$mutation" <<<"$native")
+  if validate_dpu_agent_networking; then
+    echo "Accepted legacy workload override: $mutation" >&2; exit 1
   fi
-  [[ $patches == 1 ]]
-  done
 done
+agent_json=$native
+service_json=$(jq '.spec.internalTrafficPolicy = "Cluster"' <<<"$service_json")
+if validate_dpu_agent_networking; then
+  echo 'Accepted a non-local HBN Service' >&2; exit 1
+fi
 
 source <(sed -n '/^validate_discovery_mode() {/,/^}/p' "$repo_root/library/nico/lab/attach-nico.sh")
 validate_discovery_mode dpf 'allow_insecure_discovery = false'
@@ -77,4 +57,4 @@ fi
 if validate_discovery_mode unknown 'allow_insecure_discovery = false' 2>/dev/null; then
   echo 'An unknown provisioning mode passed attachment validation' >&2; exit 1
 fi
-echo 'Normal discovery preserves chart arguments and removes only the legacy per-node identity override'
+echo 'Normal discovery validates upstream workloads without repairing them.'
