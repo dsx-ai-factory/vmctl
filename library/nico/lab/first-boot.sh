@@ -17,7 +17,6 @@ deps_first_boot=${VM_NICO_DEPS_FIRST_BOOT_COMMAND:-/usr/local/libexec/vm-nico-de
 refresh_certificates=${VM_NICO_REFRESH_CERTIFICATES_COMMAND:-/usr/local/libexec/vm-nico-refresh-certificates}
 configure_dpf_bfb=${NICO_LOCAL_CONFIGURE_DPF_BFB_COMMAND:-/usr/local/libexec/nico-local-configure-dpf-bfb}
 configure_hbn_chart=${NICO_LOCAL_CONFIGURE_HBN_CHART_COMMAND:-/usr/share/nico-local/hbn/configure-site.sh}
-configure_hardware_chart=${NICO_LOCAL_CONFIGURE_HARDWARE_CHART_COMMAND:-/usr/share/nico-local/dpu-hardware-chart/tools/configure.sh}
 configure_ovs_cni=${NICO_LOCAL_CONFIGURE_OVS_CNI_COMMAND:-/usr/share/nico-local/ovs-cni/configure.sh}
 prepare_control_plane=${NICO_LOCAL_PREPARE_CONTROL_PLANE_COMMAND:-/usr/share/nico-local/attach-nico.sh}
 start_site_agent=${NICO_LOCAL_START_SITE_AGENT_COMMAND:-/usr/local/libexec/nico-local-start-site-agent}
@@ -69,7 +68,6 @@ else
     # Ensure the packaged chart selection before startup-only NICo reconciliation,
     # including images that still apply topology at boot. No publication at launch.
     bash "$configure_hbn_chart"
-    bash "$configure_hardware_chart"
     KUBECTL_BIN=/snap/microk8s/current/kubectl \
       KUBECONFIG=/var/snap/microk8s/current/credentials/client.config \
       bash "$configure_ovs_cni"

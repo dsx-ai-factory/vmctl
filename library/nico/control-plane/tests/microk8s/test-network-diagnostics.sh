@@ -21,7 +21,7 @@ snapshot_calls=kubectl,kubectl,kubectl,kubectl,kubectl,ss
 run_setup() {
   : >"$fixture/calls"
   printf '0\n' >"$fixture/attempt"
-  bash "$nico_dir/install-prerequisites.sh" "$fixture/setup" values metallb dpf \
+  bash "$nico_dir/install-prerequisites.sh" "$fixture/setup" values metallb "${test_mode:-dpf}" \
     >"$fixture/output" 2>&1
 }
 
@@ -50,6 +50,19 @@ test "$(wc -l <"$fixture/calls")" = 1
 if grep -Fq 'bfb-registry' "$fixture/output"; then
   echo 'successful installation unexpectedly collected failure diagnostics' >&2; exit 1
 fi
+
+# Both provisioning modes exclude optional RMS, whose image is not bundled.
+# Exercise the actual installer invocation rather than inspecting its source.
+for test_mode in dpf pxe; do
+  run_setup
+  expected='setup -y --skip-rms'
+  if [[ $test_mode = pxe ]]; then
+    expected+=' --skip-dpf'
+  fi
+  expected+=' --core-values values --metallb-config metallb'
+  grep -Fxq -- "$expected" "$fixture/calls"
+done
+unset test_mode
 
 export VM_NICO_DIAGNOSTIC_TEST_FAILURES=2
 for failure in '' kubectl events ss; do

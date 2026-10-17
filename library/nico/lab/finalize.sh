@@ -143,8 +143,7 @@ NICO_LOCAL_KUBECTL_BIN=/snap/microk8s/current/kubectl \
 NICO_LOCAL_KUBECONFIG=/var/snap/microk8s/current/credentials/client.config \
   /usr/local/libexec/nico-local-configure-dpf-bfb
 if [ "$provisioning_mode" = dpf ]; then
-  # The lab owns this chart; NICo's images and networking values remain native.
-  # Publish before selecting it, after the final Helm writer of the site config.
+  # Mirror the unmodified vendor CNI after the final site configuration writer.
   for file in cni-image.tar.gz cni-image.id cni-image.ref; do
     [[ -s /tmp/cni-image/$file ]] || {
       echo "missing image-build OVS CNI artifact: $file" >&2
@@ -161,10 +160,6 @@ if [ "$provisioning_mode" = dpf ]; then
     KUBECONFIG=/var/snap/microk8s/current/credentials/client.config \
     bash /usr/share/nico-local/ovs-cni/configure.sh
   cp -a /tmp/hbn /usr/share/nico-local/hbn
-  cp -a /tmp/dpu-hardware-chart /usr/share/nico-local/dpu-hardware-chart
-  CHART_DIRECTORY=/usr/share/nico-local/dpu-hardware-chart \
-    bash /usr/share/nico-local/dpu-hardware-chart/tools/publish.sh oci://localhost:32000/nico --plain-http
-  bash /usr/share/nico-local/dpu-hardware-chart/tools/configure.sh
   NICO_LOCAL_KUBECTL_BIN=/snap/microk8s/current/kubectl \
   NICO_LOCAL_KUBECONFIG=/var/snap/microk8s/current/credentials/client.config \
     bash /usr/share/nico-local/hbn/configure-site.sh

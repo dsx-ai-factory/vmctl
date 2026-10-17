@@ -48,27 +48,6 @@ else
   test ! -e /usr/share/nico/boot-artifacts/x86_64
 fi
 
-install -d -m 0755 /usr/local/libexec/nico-bmc-mock
-install -m 0755 /tmp/nico-bmc-mock-build \
-  /usr/local/libexec/nico-bmc-mock/build.sh
-install -m 0644 /tmp/nico-bmc-mock-source.env \
-  /usr/local/libexec/nico-bmc-mock/source.env
-install -m 0755 /tmp/nico-bmc-mock-image-reference \
-  /usr/local/libexec/nico-bmc-mock/image-reference.sh
-install -m 0644 /tmp/nico-bmc-mock-persistent-libvirt-boot-order.patch \
-  /usr/local/libexec/nico-bmc-mock/persistent-libvirt-boot-order.patch
-install -m 0644 /tmp/nico-bmc-mock-once-libvirt-boot-override.patch \
-  /usr/local/libexec/nico-bmc-mock/once-libvirt-boot-override.patch
-install -m 0644 /tmp/nico-bmc-mock-dpu-config-media.patch \
-  /usr/local/libexec/nico-bmc-mock/dpu-config-media.patch
-install -m 0644 /tmp/nico-bmc-mock-boot-once-virtual-media.patch \
-  /usr/local/libexec/nico-bmc-mock/boot-once-virtual-media.patch
-install -m 0644 /tmp/nico-bmc-mock-hpe-warm-reset.patch \
-  /usr/local/libexec/nico-bmc-mock/hpe-warm-reset.patch
-bmc_image=$(
-  /usr/local/libexec/nico-bmc-mock/image-reference.sh localhost:32000/nico
-)
-/usr/local/libexec/nico-bmc-mock/build.sh "$bmc_image"
 docker system prune --all --force --volumes
 sync
 fstrim --all --verbose

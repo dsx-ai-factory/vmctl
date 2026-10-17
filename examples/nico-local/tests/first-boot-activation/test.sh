@@ -16,7 +16,7 @@ set -eu
 printf '%s%s%s\n' "$(basename -- "$0")" "${*:+ }" "$*" >>"$STARTUP_LOG"
 EOF
 for command in configure-runtime configure-topology deps-first-boot \
-  configure-dpf-bfb configure-hbn-chart configure-hardware-chart configure-ovs-cni refresh-certificates start-site-agent provision-lab check-published network-diagnostics; do
+  configure-dpf-bfb configure-hbn-chart configure-ovs-cni refresh-certificates start-site-agent provision-lab check-published network-diagnostics; do
   cp "$fixture/step" "$fixture/$command"
 done
 cat >"$fixture/attach-nico" <<'EOF'
@@ -57,7 +57,6 @@ NICO_LOCAL_IMAGE_TOPOLOGY_COMMAND="$fixture/image-topology" \
 VM_NICO_DEPS_FIRST_BOOT_COMMAND="$fixture/deps-first-boot" \
 NICO_LOCAL_CONFIGURE_DPF_BFB_COMMAND="$fixture/configure-dpf-bfb" \
 NICO_LOCAL_CONFIGURE_HBN_CHART_COMMAND="$fixture/configure-hbn-chart" \
-NICO_LOCAL_CONFIGURE_HARDWARE_CHART_COMMAND="$fixture/configure-hardware-chart" \
 NICO_LOCAL_CONFIGURE_OVS_CNI_COMMAND="$fixture/configure-ovs-cni" \
 VM_NICO_REFRESH_CERTIFICATES_COMMAND="$fixture/refresh-certificates" \
 VM_NICO_SYSTEMCTL_COMMAND="$fixture/systemctl" \
@@ -78,7 +77,6 @@ deps-first-boot
 configure-topology
 configure-dpf-bfb
 configure-hbn-chart
-configure-hardware-chart
 configure-ovs-cni
 refresh-certificates
 systemctl restart vm-nico-vault-unseal.service

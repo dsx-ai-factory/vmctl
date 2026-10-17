@@ -430,46 +430,6 @@ build {
     destination = "/tmp/nico-local-quiesce-deployment"
   }
 
-  provisioner "file" {
-    source      = "../../bmc/bmc-mock/build.sh"
-    destination = "/tmp/nico-bmc-mock-build"
-  }
-
-  provisioner "file" {
-    source      = "../../bmc/bmc-mock/source.env"
-    destination = "/tmp/nico-bmc-mock-source.env"
-  }
-
-  provisioner "file" {
-    source      = "../../bmc/bmc-mock/image-reference.sh"
-    destination = "/tmp/nico-bmc-mock-image-reference"
-  }
-
-  provisioner "file" {
-    source      = "../../bmc/bmc-mock/persistent-libvirt-boot-order.patch"
-    destination = "/tmp/nico-bmc-mock-persistent-libvirt-boot-order.patch"
-  }
-
-  provisioner "file" {
-    source      = "../../bmc/bmc-mock/once-libvirt-boot-override.patch"
-    destination = "/tmp/nico-bmc-mock-once-libvirt-boot-override.patch"
-  }
-
-  provisioner "file" {
-    source      = "../../bmc/bmc-mock/dpu-config-media.patch"
-    destination = "/tmp/nico-bmc-mock-dpu-config-media.patch"
-  }
-
-  provisioner "file" {
-    source      = "../../bmc/bmc-mock/boot-once-virtual-media.patch"
-    destination = "/tmp/nico-bmc-mock-boot-once-virtual-media.patch"
-  }
-
-  provisioner "file" {
-    source      = "../../bmc/bmc-mock/hpe-warm-reset.patch"
-    destination = "/tmp/nico-bmc-mock-hpe-warm-reset.patch"
-  }
-
   provisioner "shell" {
     execute_command = "chmod +x '{{ .Path }}'; sudo env BUILDX_GIT_INFO=false BUILDX_GIT_LABELS=false BUILDX_GIT_CHECK_DIRTY=false GOFLAGS=-buildvcs=false '{{ .Path }}'"
     script          = "provision.sh"
@@ -478,11 +438,6 @@ build {
   # Select the unchanged vendor HBN chart through NICo site configuration.
   provisioner "file" {
     source      = "../../../examples/nico-local/hbn"
-    destination = "/tmp/"
-  }
-
-  provisioner "file" {
-    source      = "../../../examples/nico-local/src/dpu-hardware-chart"
     destination = "/tmp/"
   }
 

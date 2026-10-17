@@ -8,16 +8,18 @@ fixture=$(mktemp -d /tmp/nico-build-input-test.XXXXXXXX)
 trap 'rm -r -- "$fixture"' EXIT
 mkdir -p "$fixture/bin" "$fixture/shared inputs" "$fixture/tmp"
 for command in bin/go bin/vm scripts/require-library-kvm.sh \
-  library/nico/build-scout.sh library/bmc/build-inputs.sh library/dpu/build-inputs.sh; do
+  library/nico/build-scout.sh library/bmc/build-inputs.sh library/dpu/build-inputs.sh \
+  devices/mlx5/cmd/mlx5-device-uefi/build-rom.sh; do
   mkdir -p "$fixture/$(dirname "$command")"
   ln -s "$test_dir/command.sh" "$fixture/$command"
 done
 # This file belongs to the caller, not the per-build workspace.
 printf 'preserve\n' >"$fixture/shared inputs/keep"
 
-for scenario in amd64 arm64 go-failure export-failure signal; do
+for scenario in amd64 arm64 rom-failure go-failure export-failure signal; do
   case "$scenario" in
     amd64|arm64) arch=$scenario; expected=0 ;;
+    rom-failure) arch=amd64; expected=45 ;;
     go-failure) arch=amd64; expected=42 ;;
     export-failure) arch=amd64; expected=43 ;;
     signal) arch=amd64; expected=143 ;;
@@ -54,6 +56,9 @@ for scenario in amd64 arm64 go-failure export-failure signal; do
     printf '%s: expected exit %s, got %s\n%s\n' "$scenario" "$expected" "$status" "$output" >&2
     exit 1
   }
+  if [[ $scenario == rom-failure ]]; then
+    ! grep -q '^image:' "$fixture/log"
+  fi
   workspace=$(sed -n 's/^workspace://p' "$fixture/log")
   test -n "$workspace"
   test ! -e "$workspace"
@@ -63,6 +68,8 @@ for scenario in amd64 arm64 go-failure export-failure signal; do
       echo 'Control-plane build reused a stale external DPU image' >&2
       exit 1
     }
+    [[ $(grep -c '^rom:built$' "$fixture/log") == 1 ]]
+    [[ $(head -1 "$fixture/log") == rom:built ]]
     # Parents must still be requested explicitly, before their consumers.
     awk '
       $0 == "image:library/ubuntu-24.04-arm64:latest" {root=NR}

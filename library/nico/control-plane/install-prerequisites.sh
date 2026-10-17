@@ -37,7 +37,9 @@ case "$provisioning_mode" in
     ;;
 esac
 
-setup_arguments=(-y)
+# RMS is optional and its image is not included in this library image.
+# Use the upstream installer option for both DPF and PXE provisioning.
+setup_arguments=(-y --skip-rms)
 if [ "$provisioning_mode" = pxe ]; then
   setup_arguments+=(--skip-dpf)
 fi

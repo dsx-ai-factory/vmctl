@@ -102,7 +102,7 @@ test ! -e "$example_dir/dpu/nico-local-dpf-dpu-agent.conf"
 test ! -e "$example_dir/dpu/nico-local-qemu-dpuagent.patch"
 test ! -e "$control_plane/defer-dpf-site-activation.patch"
 
-grep -Fq 'dpu-config-media.patch' "$lab_dir/provision.sh"
+grep -Fq 'dpu-config-media.patch' "$repo_root/library/bmc/bmc-mock/build.sh"
 if grep -Fq 'BMC_MOCK_IMAGE:' "$stack"; then
   echo 'NICo BMCs must inherit the library application instead of pulling from the controller' >&2
   exit 1

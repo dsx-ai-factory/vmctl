@@ -69,14 +69,33 @@ rest() {
   if [[ -n "$payload" ]]; then
     arguments+=(--header 'Content-Type: application/json' --data "$payload")
   fi
-  if response=$(printf 'header = "Authorization: Bearer %s"\n' "$token" |
-      curl "${arguments[@]}" "$rest_api$path"); then
-    printf '%s\n' "$response"
-  else
+  local request_status retry_deadline=$((SECONDS + site_wait))
+  while :; do
+    if response=$(printf 'header = "Authorization: Bearer %s"\n' "$token" |
+        curl "${arguments[@]}" "$rest_api$path"); then
+      printf '%s\n' "$response"
+      return 0
+    else
+      request_status=$?
+    fi
+    # The pinned REST handler rolls back Image OS creation when its synchronous
+    # site workflow fails. Retry only a refused Core connection: that RPC never
+    # reached Core. Do not replay timeouts or ambiguous mutation failures.
+    if [[ "$method" = POST && "$path" = /operating-system && "$request_status" = 22 ]] &&
+       (( SECONDS < retry_deadline )) &&
+       jq -e '.source == "nico" and (.message | type == "string") and
+         (.message | startswith("Failed to execute sync workflow to create Operating System on Site: rpc error: code = Unavailable desc = connection error:")) and
+         (.message | contains("connect: connection refused"))' \
+         <<<"$response" >/dev/null 2>&1; then
+      echo 'warning: NICo Core connection refused during OS registration; retrying in 2s' >&2
+      sleep 2
+      if (( SECONDS >= token_refresh_at )); then authenticate || return; fi
+      continue
+    fi
     printf 'NICo REST %s %s failed\n' "$method" "$path" >&2
     [[ -z "$response" ]] || printf '%s\n' "$response" >&2
     return 1
-  fi
+  done
 }
 
 service_account=$(rest GET /service-account/current)
