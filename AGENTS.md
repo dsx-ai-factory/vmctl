@@ -22,6 +22,19 @@ SPDX-License-Identifier: Apache-2.0
 - Every bugfix must include a regression test that fails without the fix and
   passes with it.
 
+## Library image build contexts
+
+- Library images must be self-contained unless the user explicitly authorizes
+  an exception. Keep every host-side file consumed by an image recipe inside
+  that image's `build/` directory, including scripts, configuration, Dockerfiles,
+  and other assets. Do not reach outside the build directory through relative
+  paths, absolute paths, or symlinks.
+- Stage generated binaries, archives, and other payloads inside the build
+  directory before invoking `vm image build`, so their contents participate in
+  cache invalidation. Do not use `--no-cache` as a substitute for tracking inputs.
+- Managed parent images remain explicit dependencies. Build changed parents
+  before their children; a child build does not rebuild its parent.
+
 ## User-facing documentation
 
 - Assume that `vm` is in `PATH` for all user-facing documentation and command
