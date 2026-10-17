@@ -17,9 +17,12 @@ vm() {
 
 library_test_task 'validate ARM64 BMC image layers' \
   validate_library_image_layers library/bmc-arm64:latest 2 'ARM64 BMC image'
-library_test_task 'validate ARM64 BMC image' vm shell bmc -- sh -ceu '
+library_test_task 'validate ARM64 BMC image' vm shell bmc -- sudo sh -ceu '
   test "$(uname -m)" = aarch64
   command -v podman >/dev/null
   test -x /usr/local/libexec/vm-bmc-virsh
-  systemctl cat vm-bmc-mock.service >/dev/null
+  systemctl is-active --quiet vm-bmc-mock.service
+  curl --fail --silent --show-error --insecure https://127.0.0.1/redfish/v1/ >/dev/null
+  . /etc/vm/bmc-defaults
+  podman image exists "$BMC_MOCK_IMAGE"
 '

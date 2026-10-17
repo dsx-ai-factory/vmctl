@@ -100,7 +100,13 @@ production APIs. It skips only the real-IPMI integration when `ipmitool` is
 unavailable. No VM or OCI publication is needed for these tests.
 
 To advance the pin, update its commit, URL, and digest together, port the patches,
-and run the regressions. Update the example BMC image references too. Rebuild the
+and run the regressions. The library build derives its local container reference from this pin. Rebuild the
 parent image that packages the BMC, then its children; building a child does not
 rebuild changed parent source. Patch-only changes retain the same tag, so
 existing guests may still hold an older locally cached image.
+
+
+The BMC VM build uses `build.sh IMAGE_REFERENCE --archive OUTPUT.tar`. This
+verifies the same source pin and applies the same patches, loads the result
+locally, and saves a Docker archive without a registry push. The original
+one-argument registry build remains available for existing controller builds.

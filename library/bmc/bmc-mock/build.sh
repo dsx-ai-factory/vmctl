@@ -4,8 +4,8 @@
 
 set -eu
 
-if [ "$#" -ne 1 ]; then
-  echo "usage: $0 IMAGE_REFERENCE" >&2
+if [ "$#" -ne 1 ] && { [ "$#" -ne 3 ] || [ "$2" != --archive ]; }; then
+  echo "usage: $0 IMAGE_REFERENCE [--archive OUTPUT.tar]" >&2
   exit 2
 fi
 
@@ -76,9 +76,24 @@ for patch_file in \
 done
 
 short_commit=$(printf '%s' "$BMC_MOCK_UPSTREAM_COMMIT" | cut -c1-12)
-docker buildx build --platform "$bmc_mock_platform" --push \
+output_archive=
+if [ "$#" -eq 3 ]; then
+  output_archive=$3
+  case "$output_archive" in
+    *,*) echo "archive path cannot contain commas" >&2; exit 2 ;;
+  esac
+  mkdir -p "$(dirname -- "$output_archive")"
+  set -- --load
+else
+  set -- --push
+fi
+docker buildx build --platform "$bmc_mock_platform" "$@" \
   --build-arg "VERSION=vm-patched-$short_commit" \
   --build-arg "CI_COMMIT_SHORT_SHA=$short_commit" \
   --file "$source_dir/crates/bmc-mock/Dockerfile" \
   --tag "$image_reference" \
   "$source_dir"
+
+if [ -n "$output_archive" ]; then
+  docker image save --output "$output_archive" "$image_reference"
+fi

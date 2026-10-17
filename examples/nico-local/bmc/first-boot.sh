@@ -4,6 +4,7 @@
 
 set -eu
 
+. /etc/vm/bmc-defaults
 . /etc/vm/nico-local-defaults
 . /etc/vm/environment
 . /usr/local/libexec/vm-interface-discovery

@@ -35,3 +35,12 @@ if [[ ! -x "$OUTPUT_DIR/vm-bmc-virsh" ]]; then
   printf '  expected executable: %s\n' "$OUTPUT_DIR/vm-bmc-virsh" >&2
   exit 1
 fi
+
+# Build the pinned, patched application into a local archive; no registry push.
+readonly CONTAINER_DIR="$IMAGE_DIR/output/container/$ARCHITECTURE"
+mkdir -p "$CONTAINER_DIR"
+image_reference=$("$IMAGE_DIR/bmc-mock/image-reference.sh" localhost/vm-library)
+BMC_MOCK_PLATFORM="linux/$ARCHITECTURE" "$IMAGE_DIR/bmc-mock/build.sh" \
+  "$image_reference" --archive "$CONTAINER_DIR/bmc-mock.tar"
+printf "BMC_MOCK_IMAGE='%s'\n" "$image_reference" >"$CONTAINER_DIR/image.env"
+(cd "$CONTAINER_DIR" && sha256sum bmc-mock.tar >bmc-mock.tar.sha256)

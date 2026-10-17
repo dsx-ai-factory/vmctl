@@ -4,6 +4,7 @@
 
 set -eu
 
+. /etc/vm/bmc-defaults
 . /etc/vm/environment
 
 : "${BMC_MOCK_IMAGE:?BMC_MOCK_IMAGE is required}"
@@ -36,16 +37,9 @@ for firmware in \
     *[!A-Za-z0-9_./,:=@-]*|'') echo "invalid DPU firmware configuration" >&2; exit 2 ;;
   esac
 done
-registry=${BMC_MOCK_IMAGE%%/*}
-case "$registry" in
-  *.*|*:*|localhost)
-    printf '%s\n' '[[registry]]' "location = \"$registry\"" 'insecure = true' \
-      >/etc/containers/registries.conf.d/vm-bmc.conf
-    ;;
-esac
-
 if ! podman image exists "$BMC_MOCK_IMAGE"; then
-  podman pull "$BMC_MOCK_IMAGE"
+  echo "BMC container is missing from this image; rebuild with the required container: $BMC_MOCK_IMAGE" >&2
+  exit 1
 fi
 # Account state belongs to this guest, not the disposable container layer.
 install -d -m 0700 /var/lib/vm-bmc-mock
@@ -57,19 +51,22 @@ set -- \
   --hardware-profile "$BMC_HARDWARE_PROFILE" \
   --dpu-count "$BMC_DPU_COUNT" \
   --instance-index "$BMC_INSTANCE_INDEX" \
-  --dpu-bmc-firmware "$BMC_DPU_BMC_FIRMWARE" \
-  --dpu-uefi-firmware "$BMC_DPU_UEFI_FIRMWARE" \
-  --dpu-bsp-firmware "$BMC_DPU_BSP_FIRMWARE" \
-  --dpu-cec-firmware "$BMC_DPU_CEC_FIRMWARE" \
-  --dpu-nic-firmware "$BMC_DPU_NIC_FIRMWARE" \
   --libvirt-domain power-target \
   --libvirt-uri vm:///system \
   --virsh-path /usr/local/libexec/vm-bmc-virsh
+if [ "$BMC_DPU_COUNT" -gt 0 ]; then
+  set -- "$@" \
+    --dpu-bmc-firmware "$BMC_DPU_BMC_FIRMWARE" \
+    --dpu-uefi-firmware "$BMC_DPU_UEFI_FIRMWARE" \
+    --dpu-bsp-firmware "$BMC_DPU_BSP_FIRMWARE" \
+    --dpu-cec-firmware "$BMC_DPU_CEC_FIRMWARE" \
+    --dpu-nic-firmware "$BMC_DPU_NIC_FIRMWARE"
+fi
 if [ "$BMC_MACHINE_ROLE" = dpu ]; then
   set -- "$@" --dpu-index "$BMC_DPU_INDEX"
 fi
 
-exec podman run \
+exec podman run --pull=never \
   --rm \
   --replace \
   --name vm-bmc-mock \

@@ -163,7 +163,10 @@ func parseConfig(arguments []string) (config, error) {
 	if settings.virshPath != "/usr/local/libexec/vm-bmc-virsh" {
 		return config{}, fmt.Errorf("invalid bmc-mock virsh path: %q", settings.virshPath)
 	}
-	if settings.dpuBMCFirmware == "" || settings.dpuUEFIFirmware == "" || settings.dpuBSPFirmware == "" || settings.dpuCECFirmware == "" || settings.dpuNICFirmware == "" {
+	if settings.dpuCount == 0 && (settings.dpuBMCFirmware != "" || settings.dpuUEFIFirmware != "" || settings.dpuBSPFirmware != "" || settings.dpuCECFirmware != "" || settings.dpuNICFirmware != "") {
+		return config{}, errors.New("DPU firmware options require at least one DPU")
+	}
+	if settings.dpuCount > 0 && (settings.dpuBMCFirmware == "" || settings.dpuUEFIFirmware == "" || settings.dpuBSPFirmware == "" || settings.dpuCECFirmware == "" || settings.dpuNICFirmware == "") {
 		return config{}, errors.New("bmc-mock DPU firmware versions are required")
 	}
 	return settings, nil

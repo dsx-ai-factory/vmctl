@@ -163,7 +163,7 @@ tests:
     after_all: true
   bmc/arm64/boots:
     source: bmc/arm64/tests/boots
-    images: [bmc-arm64]
+    images: [ubuntu-26.04-arm64, bmc-arm64]
   network/dhcp/leases:
     source: network/dhcp/tests/leases
     images: [ubuntu-26.04-amd64, dhcp]
