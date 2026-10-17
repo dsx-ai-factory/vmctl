@@ -252,7 +252,7 @@ vms:
       NICO_SITE_UNBOUND_VIP:
         value: 192.168.51.206
       NICO_SITE_UPSTREAM_DNS:
-        value: 1.1.1.1
+        value: auto
       NICO_SITE_METALLB_INTERNAL_RANGE:
         value: 192.168.51.200-192.168.51.220
       NICO_SITE_METALLB_EXTERNAL_RANGE:

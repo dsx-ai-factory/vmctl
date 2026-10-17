@@ -31,6 +31,35 @@ def required_ip(name: str) -> str:
         raise ValueError(f"{name} must be an IP address: {value}") from error
 
 
+def upstream_dns_servers() -> list[str]:
+    configured = os.environ.get("NICO_SITE_UPSTREAM_DNS", "auto")
+    if configured != "auto":
+        return [required_ip("NICO_SITE_UPSTREAM_DNS")]
+
+    # The VM receives host-backed DNS through DHCP. Use the upstream list,
+    # not systemd-resolved's loopback stub, which is unreachable from Unbound.
+    resolver_file = pathlib.Path("/run/systemd/resolve/resolv.conf")
+    if not resolver_file.exists():
+        resolver_file = pathlib.Path("/etc/resolv.conf")
+    servers = []
+    for line in resolver_file.read_text(encoding="utf-8").splitlines():
+        fields = line.split()
+        if len(fields) < 2 or fields[0] != "nameserver":
+            continue
+        address = ipaddress.ip_address(fields[1])
+        if address.is_loopback or address.is_unspecified or address.is_link_local:
+            continue
+        value = str(address)
+        if value not in servers:
+            servers.append(value)
+    if not servers:
+        raise ValueError(
+            f"no pod-reachable upstream DNS servers in {resolver_file}; "
+            "check the control-plane VM's DHCP resolver configuration"
+        )
+    return servers
+
+
 def required_network(name: str) -> str:
     value = os.environ.get(name, "")
     try:
@@ -141,7 +170,7 @@ def main() -> None:
     ssh_vip = required_ip("NICO_SITE_SSH_VIP")
     ntp_vips = required_ip_list("NICO_SITE_NTP_VIPS", 3)
     unbound_vip = required_ip("NICO_SITE_UNBOUND_VIP")
-    upstream_dns = required_ip("NICO_SITE_UPSTREAM_DNS")
+    upstream_dns = upstream_dns_servers()
     required_ip_range("NICO_SITE_METALLB_INTERNAL_RANGE")
     required_ip_range("NICO_SITE_METALLB_EXTERNAL_RANGE")
     provisioning_mode = os.environ.get("NICO_PROVISIONING_MODE", "pxe")
@@ -481,7 +510,7 @@ def main() -> None:
     contents = replace_line(
         contents,
         '          forward-addr:       # REQUIRED: your upstream DNS resolver IP',
-        f'          forward-addr: {upstream_dns}',
+        '\n'.join(f'          forward-addr: {server}' for server in upstream_dns),
         "upstream DNS resolver",
     )
 
