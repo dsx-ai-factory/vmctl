@@ -754,3 +754,15 @@ func actionIndex(actions []toolip.Action, operation toolip.Operation) int {
 	}
 	return -1
 }
+
+func TestNetworkPreparationErrorShowsCause(t *testing.T) {
+	cause := errors.New("inspect network namespace owner: permission denied")
+	err := networkPreparationError(domain.Machine{Name: "tor"}, "create or recover isolated network namespace", "uplink-10", "", cause)
+	want := "machine network preparation failed\n  machine: tor\n  network: uplink-10\n  stage: create or recover isolated network namespace\n  system error: inspect network namespace owner: permission denied"
+	if err.Error() != want {
+		t.Fatalf("diagnostic = %q, want %q", err.Error(), want)
+	}
+	if !errors.Is(err, cause) {
+		t.Fatal("diagnostic lost its cause")
+	}
+}

@@ -149,7 +149,7 @@ func networkPreparationError(machine domain.Machine, stage, network, iface strin
 		fields = append(fields, diagnostic.Field{Label: "interface", Value: iface})
 	}
 	fields = append(fields, diagnostic.Field{Label: "stage", Value: stage})
-	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine network preparation failed", Fields: fields, Hint: "run 'vm doctor' to inspect host networking support", Cause: cause}
+	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine network preparation failed", Fields: fields, Cause: cause}
 }
 
 func networkPreparationCleanupError(machine domain.Machine, primary, cleanup error) error {
@@ -492,7 +492,7 @@ func (m *namespaceRuntime) networkNamespace(ctx context.Context, network domain.
 		if err != nil || !started.Alive || !started.Owned || !identity.Complete() {
 			cleanupErr := m.ipClient().StopNamespace(context.WithoutCancel(ctx), holder)
 			if err == nil {
-				err = errors.New("started network namespace identity is unavailable")
+				err = fmt.Errorf("started network namespace identity is unavailable: network %q, PID %d, alive=%t, owned=%t, process start time=%d, host boot ID=%q", current.ID, holder, started.Alive, started.Owned, started.ProcessStartTime, started.HostBootID)
 			}
 			return 0, 0, diagnostic.WithRelated(err, cleanupErr)
 		}
