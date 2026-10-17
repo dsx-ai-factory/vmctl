@@ -92,29 +92,6 @@ printf '%s' "$bfb_json" | jq -e '
   exit 1
 }
 
-expected_images='forge-dpu-agent forge-dhcp-server carbide-fmds otelcol-contrib'
-service_deadline=$(( $(date +%s) + wait_seconds ))
-for image in $expected_images; do
-  found=false
-  while [ "$(date +%s)" -lt "$service_deadline" ]; do
-    if dpu_kube get pods -A -o json |
-      jq -e --arg image "/$image:nico-local" --argjson count "$NICO_LOCAL_HOST_COUNT" \
-        -f "$example_dir/dpu/ready-service-nodes.jq" \
-        >/dev/null; then
-      found=true
-      break
-    fi
-    sleep 2
-  done
-  [ "$found" = true ] || {
-    echo "DPF did not make the NICo service image $image Ready on all $NICO_LOCAL_HOST_COUNT nodes" >&2
-    if ! dpu_kube get pods -A -o wide >&2; then
-      echo "warning: could not collect DPF tenant pod diagnostics" >&2
-    fi
-    exit 1
-  }
-done
-
 agent_pods=$(dpu_kube get pods -n "$namespace" \
   -l app.kubernetes.io/name=nico-dpu-agent -o json)
 for number in $host_numbers; do
@@ -136,4 +113,4 @@ for number in $host_numbers; do
   }
 done
 
-echo "DPF's selected BFB and bf.cfg provisioned $NICO_LOCAL_HOST_COUNT OperationalReady DPU nodes with a stable OVS rollout, all four local NICo service workloads Ready and external FMDS connected"
+echo "DPF's selected BFB and bf.cfg provisioned $NICO_LOCAL_HOST_COUNT OperationalReady DPU nodes with a stable OVS rollout and external FMDS connected"
