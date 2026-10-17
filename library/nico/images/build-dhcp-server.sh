@@ -4,7 +4,6 @@
 
 set -eu
 
-script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 dhcp_image=${NICO_DHCP_SERVER_BUILD_IMAGE:?NICO_DHCP_SERVER_BUILD_IMAGE is required}
 
 [ "$#" -eq 1 ] || {
@@ -18,8 +17,25 @@ binary=$infra_source/target-arm64-local/aarch64-unknown-linux-gnu/release/forge-
   exit 1
 }
 
-docker buildx build --platform linux/arm64 --target dhcp-server --push \
-  --file "$script_dir/arm64-services.Dockerfile" \
-  --tag "$dhcp_image" "$infra_source"
+# Stage the cross-built binary at the path NICo's unmodified Dockerfile uses.
+build_dir=$(mktemp -d /tmp/nico-dhcp-payload.XXXXXX)
+cleanup() {
+  status=$?
+  trap - EXIT
+  if ! rm -r -- "$build_dir"; then
+    echo "failed to remove temporary DHCP build files: $build_dir" >&2
+    status=1
+  fi
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+install -D -m 0755 "$binary" \
+  "$build_dir/target/aarch64-unknown-linux-gnu/release/forge-dhcp-server"
+docker buildx build --platform linux/arm64 --push \
+  --file "$infra_source/bluefield/containers/forge-dhcp-server/Dockerfile" \
+  --tag "$dhcp_image" "$build_dir"
 
 printf '%s\n' "$dhcp_image"

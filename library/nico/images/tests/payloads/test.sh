@@ -82,3 +82,8 @@ library_test_task 'validate FMDS routing executable in its runtime image' \
     -ec 'test -x "$(command -v ip)"'
 library_test_task 'validate FMDS routing against an ARM kernel' \
   env NICO_LIBRARY_ARCH="$nico_library_arch" bash "$test_dir/check-fmds-routing.sh"
+
+library_test_task 'validate DHCP chart command in the upstream runtime image' \
+  vm shell nico-images -- sudo docker run --rm --platform linux/arm64 --pull=always --network none --cap-drop=ALL \
+    --entrypoint /busybox/sh localhost:32000/nico/forge-dhcp-server:nico-local \
+    -ec 'exec /var/support/forge-dhcp/bin/forge-dhcp-server --help'
