@@ -145,6 +145,11 @@ the native Scout PXE loader and its in-memory root filesystem.
 
 ## Networking and limits
 
+`NICO_SITE_UPSTREAM_DNS=auto` uses the control-plane VM’s DHCP-provided
+resolvers for Unbound forwarding. With managed egress, this follows the host’s
+resolver through the VM DNS endpoint; it does not select a public DNS provider.
+An explicit IP remains supported for deployments that require one.
+
 Admin uses `192.168.49.0/24`; OOB uses `192.168.50.0/24`.
 Service VIPs use `192.168.51.0/24`. The control-plane image build reads its
 topology from the rendered stack and bakes the Helm configuration and DNS
