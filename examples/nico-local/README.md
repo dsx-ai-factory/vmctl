@@ -362,6 +362,16 @@ not proof of ACL enforcement.
 
 ## Debug and focused tests
 
+NICo-local enables mlx5 profiling and debug logs by default, including in the
+rendered Spark topology. Management and firmware command logs are written on
+the VM host under `/tmp/mlx5-trace/<process-id>/`. Each VM's runtime log reports
+its loopback pprof URL; use `vm ps --format json` to find `runtime.log_path`.
+CPU profiles and Go execution traces are captured on demand, not continuously.
+See [mlx5 profiling](../../devices/mlx5/README.md#profiling) for capture commands.
+Debug logging adds overhead; set device `parameters.log_level: error` for timing
+comparisons, or `off` to disable logs. Set `parameters.profiling: "false"` to
+disable profiling. Applying changed parameters restarts attached VMs.
+
 | Endpoint on the VM host | Service |
 |---|---|
 | `https://nico-api.nico-local.test:18443/admin/` | NICo UI |
