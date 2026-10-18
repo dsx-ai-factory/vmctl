@@ -21,6 +21,9 @@ import time
 
 STATE = Path('/run/nico-evpn-gateway/state.json')
 VTEP = '10.120.0.1'
+# HBN shares the VTEP neighbor across imported service routes. Every L3VNI
+# on this VTEP must therefore advertise the same router MAC.
+ROUTER_MAC = '02:00:01:00:00:01'
 ASN = 65000
 GRACE = 60
 
@@ -155,7 +158,7 @@ def ensure_links(vni, links):
         raise ValueError(f'interface {vxlan} has unexpected VNI')
     if vrf in links and links[vrf]['linkinfo']['info_data']['table'] != 100000 + number:
         raise ValueError(f'interface {vrf} has unexpected routing table')
-    mac = '02:00:01:' + ':'.join(f'{b:02x}' for b in number.to_bytes(3, 'big'))
+    mac = ROUTER_MAC
     run('ip', 'link', 'set', bridge, 'master', vrf, 'address', mac, 'addrgenmode', 'none')
     run('ip', 'link', 'set', vxlan, 'master', bridge, 'addrgenmode', 'none')
     run('ip', 'link', 'set', vxlan, 'type', 'bridge_slave', 'neigh_suppress', 'on', 'learning', 'off')
@@ -210,7 +213,7 @@ def reconcile():
     # A failed discovery never reaches here, so it cannot withdraw live state.
     links = {link['ifname']: link for link in json.loads(run('ip', '-d', '-j', 'link', 'show'))}
     running = run('vtysh', '-c', 'show running-config')
-    changed = contexts != previous or any(any(n not in links for n in names(v)) or f'vrf {names(v)[0]}\n' not in running for v in contexts)
+    changed = contexts != previous or any(any(n not in links for n in names(v)) or links.get(names(v)[1], {}).get('address') != ROUTER_MAC or f'vrf {names(v)[0]}\n' not in running for v in contexts)
     if changed:
         removed = set(previous) - set(contexts)
         with tempfile.NamedTemporaryFile(mode='w', suffix='.conf') as candidate:

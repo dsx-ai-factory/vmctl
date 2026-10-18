@@ -207,6 +207,16 @@ class GatewayTest(unittest.TestCase):
         self.assertIn('  route-target import 11414:62004', candidate)
         self.assertNotIn('route-target export', candidate)
 
+    def test_shared_vtep_has_one_router_mac_across_admin_and_tenant_vnis(self):
+        calls = []
+        with patch.object(G, 'run', side_effect=lambda *args: calls.append(args)):
+            for vni in ('61325', '62071'):
+                G.ensure_links(vni, {})
+        bridge_updates = [c for c in calls if c[:3] == ('ip', 'link', 'set')
+                          and c[3].startswith('nbr') and 'address' in c]
+        self.assertEqual(len(bridge_updates), 2)
+        self.assertEqual(len({c[c.index('address') + 1] for c in bridge_updates}), 1)
+
     def test_forwarding_context_carries_discovered_vni(self):
         calls = []
         original = G.run
