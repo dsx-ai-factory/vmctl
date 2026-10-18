@@ -10,6 +10,11 @@ import (
 	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 
+// icmdIdleTimeout bounds an abandoned MFT transaction, not its total duration.
+// Active mailbox traffic renews ownership. This exceeds the two-second command
+// response deadline and permits recovery after a caller is killed by its probe.
+const icmdIdleTimeout = 10 * time.Second
+
 // Gateway implements the functional VSC, CR-space identity, ICMD semaphore and
 // register-access command mailbox consumed by unmodified MFT. Persistent
 // registers are executed by the server, never cached as client firmware state.
@@ -21,6 +26,7 @@ type Gateway struct {
 	sequence, pending                       uint64
 	destination                             device.PeerID
 	deadline                                time.Time
+	icmdActivity                            time.Time
 	// Trace observes a complete submitted register request, when enabled.
 	Trace func([]byte)
 	// Preboot exposes the NIC's Ethernet boot registers in VSC address space 4.
@@ -36,6 +42,7 @@ func (g *Gateway) Reset() {
 	g.space, g.ticket, g.semaphore, g.address, g.data = 0, 0, 0, 0, 0
 	g.icmdSemaphore, g.command, g.pending, g.destination = 0, 0, 0, ""
 	clear(g.mailbox[:])
+	g.icmdActivity = time.Time{}
 }
 func (g *Gateway) Read(offset uint64, size uint32) uint64 {
 	if (size != 1 && size != 2 && size != 4) || offset%uint64(size) != 0 || offset+uint64(size) > 24 {
@@ -107,6 +114,7 @@ func (g *Gateway) Write(offset, value uint64, size uint32) {
 }
 
 func (g *Gateway) readSpace(address uint32) uint32 {
+	g.expireICMD()
 	switch g.space {
 	case 4:
 		if g.PrebootRead != nil {
@@ -124,6 +132,7 @@ func (g *Gateway) readSpace(address uint32) uint32 {
 			return g.icmdSemaphore
 		}
 	case 1, 3:
+		g.touchICMD(address)
 		switch address {
 		case 0:
 			g.poll()
@@ -140,6 +149,7 @@ func (g *Gateway) readSpace(address uint32) uint32 {
 	return 0
 }
 func (g *Gateway) writeSpace(address, value uint32) {
+	g.expireICMD()
 	switch g.space {
 	case 4:
 		if g.PrebootWrite != nil {
@@ -148,6 +158,7 @@ func (g *Gateway) writeSpace(address, value uint32) {
 	case 10:
 		if address == 0 && (value == 0 || g.icmdSemaphore == 0) {
 			g.icmdSemaphore = value
+			g.icmdActivity = time.Now()
 			if value == 0 && g.pending != 0 {
 				g.pending, g.command = 0, 0
 				clear(g.mailbox[:])
@@ -157,6 +168,7 @@ func (g *Gateway) writeSpace(address, value uint32) {
 		if g.icmdSemaphore == 0 || g.command&1 != 0 {
 			return
 		}
+		g.touchICMD(address)
 		if address == 0 {
 			g.command = value & 0xffff0001
 			if value&1 != 0 {
@@ -167,6 +179,27 @@ func (g *Gateway) writeSpace(address, value uint32) {
 		}
 	}
 }
+
+// Semaphore polling is not owner activity: otherwise a waiting contender
+// would keep an abandoned lock alive forever. Only command/mailbox accesses
+// under an acquired ICMD semaphore renew the idle deadline.
+func (g *Gateway) touchICMD(address uint32) {
+	if g.icmdSemaphore != 0 && (address == 0 || address >= 0x100000 && address <= 0x100000+MailboxSize-4) {
+		g.icmdActivity = time.Now()
+	}
+}
+
+func (g *Gateway) expireICMD() {
+	if g.icmdSemaphore == 0 || time.Since(g.icmdActivity) < icmdIdleTimeout {
+		return
+	}
+	// Invalidate the old correlation ID before admitting another owner. Late
+	// replies are discarded by poll; never replay a possibly applied NV write.
+	g.icmdSemaphore, g.pending, g.command, g.destination = 0, 0, 0, ""
+	g.icmdActivity = time.Time{}
+	clear(g.mailbox[:])
+}
+
 func (g *Gateway) submit() {
 	if g.command>>16 != 0x9001 {
 		g.complete(7)
