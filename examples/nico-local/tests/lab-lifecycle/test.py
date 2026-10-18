@@ -27,7 +27,7 @@ class LabLifecycle(unittest.TestCase):
                 shutil.copy2(EXAMPLE / 'progress.sh', root)
                 executable(root / 'run.sh', f'#!/bin/sh\nexit {status}\n')
                 for name in ('verify.sh', 'verify-firmware.sh', 'verify-dpf.sh',
-                             'verify-flint.sh', 'verify-installer-media.sh',
+                             'verify-flint.sh',
                              'verify-power-control.sh', 'verify-tenant.sh',
                              'verify-control-plane-restart.sh'):
                     executable(root / name, '#!/bin/sh\nexit 0\n')

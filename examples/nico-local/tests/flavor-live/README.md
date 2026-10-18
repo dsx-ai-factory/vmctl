@@ -33,7 +33,7 @@ positive OpenFlow port number.
 | DOCA ports | type=dpdk, MTU, physical labels, no attachment error, positive ofport |
 | Bridge/OVN configuration | Bridge datapath/fail modes and actual OOB encapsulation address |
 | GRUB arguments | Each requested argument present in /proc/cmdline after DPF reboot |
-| BFCfg update flags | Installer request preservation tests; deployed image installation must separately pass verify-installer-media.sh and verify-firmware.sh |
+| BFCfg update flags | Installer request preservation tests; deployed image installation must reach DPF operational readiness and pass verify-firmware.sh |
 
 `static-dpf-flavor/test.sh` checks immutable-flavor replacement, restart idempotence,
 reference agreement, DOCA request preservation and the first-boot hugepage allocation.
