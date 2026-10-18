@@ -8,11 +8,22 @@ fixture=$(mktemp -d /tmp/nico-build-input-test.XXXXXXXX)
 trap 'rm -r -- "$fixture"' EXIT
 mkdir -p "$fixture/bin" "$fixture/shared inputs" "$fixture/tmp"
 for command in bin/go bin/vm scripts/require-library-kvm.sh \
-  library/nico/build-scout.sh library/bmc/build-inputs.sh library/dpu/build-inputs.sh \
+  library/bmc/build-inputs.sh library/dpu/build-inputs.sh \
   devices/mlx5/cmd/mlx5-device-uefi/build-rom.sh; do
   mkdir -p "$fixture/$(dirname "$command")"
   ln -s "$test_dir/command.sh" "$fixture/$command"
 done
+python3 "$example_dir/../../scripts/stage-go-source.py" "$fixture/source-fixture" \
+  examples/nico-local/src/tenant-bgp examples/nico-local/src/bmc-proxy \
+  examples/nico-local/src/dhcp-relay examples/nico-local/src/registry-proxy \
+  examples/nico-local/src/installer-media examples/nico-local/src/host-firmware-installer \
+  library/dpu/build/cmd/firmware-installer library/nico/lab/build/cmd/nico-local-tftpd \
+  library/nico/lab/build/cmd/nico-local-oci-append
+cp -a "$fixture/source-fixture/." "$fixture/"
+rm -rf "$fixture/source-fixture"
+cp "$example_dir/../../go.mod" "$fixture/go.mod"
+mkdir -p "$fixture/scripts"
+cp "$example_dir/../../scripts/"{stage-go-source.py,image-build-go.sh} "$fixture/scripts/"
 mkdir -p "$fixture/library/nico/lab/build"
 cp "$example_dir/../../library/nico/lab/build/"{Image.pkr.hcl,build-inputs.json} "$fixture/library/nico/lab/build/"
 for artifact in cni-image.tar.gz cni-image.id cni-image.ref; do printf fixture >"$fixture/$artifact"; done
@@ -30,12 +41,12 @@ cp "$source_example/dpu/build/Image.pkr.hcl" "$example_dir/dpu/build/"
 # This file belongs to the caller, not the per-build workspace.
 printf 'preserve\n' >"$fixture/shared inputs/keep"
 
-for scenario in amd64 arm64 cache-hit rom-failure go-failure export-failure signal; do
+for scenario in amd64 arm64 cache-hit rom-failure source-failure export-failure signal; do
   case "$scenario" in
     amd64|arm64) arch=$scenario; expected=0 ;;
     cache-hit) arch=arm64; expected=0 ;;
     rom-failure) arch=amd64; expected=45 ;;
-    go-failure) arch=amd64; expected=42 ;;
+    source-failure) arch=amd64; expected=42 ;;
     export-failure) arch=amd64; expected=43 ;;
     signal) arch=amd64; expected=143 ;;
   esac
@@ -45,7 +56,7 @@ for scenario in amd64 arm64 cache-hit rom-failure go-failure export-failure sign
   if output=$(env TEST_SCENARIO="$scenario" TEST_LOG="$fixture/log" \
     TEST_PACKAGED_DPU_IMAGE="$fixture/packaged-dpu-image" \
     PATH="$fixture/bin:$PATH" TMPDIR="$fixture/tmp" \
-    NICO_LOCAL_INPUT_DIR="$input_parent" NICO_LOCAL_CARGO_HOME="$fixture/cargo" \
+    NICO_LOCAL_INPUT_DIR="$input_parent" \
     NICO_LOCAL_OVS_CNI_ARTIFACTS="$fixture" \
     NICO_LOCAL_IMAGE_ARCH="$arch" NICO_LOCAL_HOST_ARCH="$arch" \
     bash -euc '
@@ -95,7 +106,7 @@ for scenario in amd64 arm64 cache-hit rom-failure go-failure export-failure sign
     ' "$fixture/log"
     # DPU payloads come from the library hook, not a second example build.
     ! grep -q '^go:arm64:firmware-media$' "$fixture/log"
-    test -s "$fixture/library/dpu/build/inputs/nico_local_firmware_installer_binary"
+    ! grep -q "^go:" "$fixture/log"
   fi
   : >"$fixture/log"
 done

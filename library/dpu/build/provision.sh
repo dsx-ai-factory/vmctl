@@ -10,12 +10,15 @@ cloud-init status --wait
 apt-get update
 apt-get install -y --no-install-recommends \
   curl \
+  build-essential \
   ethtool \
   libtss2-esys-3.0.2-0t64 \
   libtss2-tctildr0t64 \
   openvswitch-switch \
   openssl \
   podman
+
+bash /tmp/build-go-tools.sh
 
 # Preserve software OVS before DPF installs its own DOCA OVS binaries.
 install -d -m 0755 /opt/mlx5-ovs/bin
@@ -61,7 +64,8 @@ install -m 0644 \
 systemd-tmpfiles --create /usr/lib/tmpfiles.d/vm-nico-agent-filesystem.conf
 
 install -d -m 0755 /opt/forge /usr/local/libexec
-install -m 0755 /tmp/forge-scout /opt/forge/forge-scout
+bash /tmp/build-scout.sh /tmp/nico-revision /opt/forge/forge-scout
+install -D -m 0644 /tmp/nico-revision /usr/share/vm/scout-revision
 install -m 0755 /tmp/nico-local-dpf-media-seed /usr/local/libexec/nico-local-dpf-media-seed
 install -m 0755 /tmp/nico-local-firmware-installer /usr/local/libexec/nico-local-firmware-installer
 install -m 0755 /tmp/nico-local-hardware-init /usr/local/libexec/nico-local-hardware-init
@@ -69,6 +73,8 @@ install -m 0755 /tmp/nico-local-hardware-init /usr/local/libexec/nico-local-hard
 # Consumers enable the NICo services only after installing their site trust,
 # agent image references, credentials, and machine topology.
 systemctl enable openvswitch-switch vm-dpu-mst.service
+
+rm -rf -- /tmp/dpu-go-source /tmp/vmctl-go-cache
 
 # Child builds and final VMs must see their own NoCloud instance identity.
 cloud-init clean --logs

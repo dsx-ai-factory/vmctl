@@ -9,7 +9,6 @@ readonly EXAMPLE_DIR="$(cd -- "$TEST_DIR/../.." && pwd)"
 readonly REPO_ROOT="$(cd -- "$EXAMPLE_DIR/../.." && pwd)"
 readonly LAUNCHER="$EXAMPLE_DIR/dpu/build/run-scout.sh"
 readonly SITE_ROOT_PUBLISHER="$REPO_ROOT/library/nico/lab/build/publish-site-root.sh"
-readonly SCOUT_BUILDER="$REPO_ROOT/library/nico/build-scout.sh"
 readonly PREPARER="$EXAMPLE_DIR/prepare.sh"
 
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/vm-nico-scout-test.XXXXXX")
@@ -101,20 +100,6 @@ if SCOUT_EXIT_CODE=1 PATH="$fixture/bin:$PATH" sh "$LAUNCHER" >/dev/null 2>&1; t
 fi
 test ! -e "$fixture/state/completed"
 
-grep -Fq -- '--bin carbide-fmds --bin forge-dpu-agent --bin forge-dhcp-server --bin forge-scout' \
-  "$REPO_ROOT/library/nico/images/build/build-arm64-nico.sh"
-grep -Fq 'git -C "$source_dir" fetch --depth 1 --no-tags origin "$revision"' \
-  "$SCOUT_BUILDER"
-grep -Fq 'git -C "$source_dir" checkout --detach "$source_revision"' \
-  "$SCOUT_BUILDER"
-if grep -Fq 'git -C "$source_dir" rev-parse' "$SCOUT_BUILDER"; then
-  printf 'NICo Scout performs an extra Git inspection outside its exact source-fetch workflow.\n' >&2
-  exit 1
-fi
-if grep -Fq 'infra-controller/archive/$revision.tar.gz' "$SCOUT_BUILDER"; then
-  printf 'NICo Scout still builds from an archive that cannot embed its version.\n' >&2
-  exit 1
-fi
 if grep -Fq 'nico_forge_root_ca' "$EXAMPLE_DIR/dpu/build/Image.pkr.hcl"; then
   printf 'NICo-local DPU image still embeds a bootstrap control-plane CA.\n' >&2
   exit 1
@@ -218,60 +203,6 @@ fi
 grep -Fq '"$assets/publish-site-root.sh"' \
   "$REPO_ROOT/library/nico/lab/build/provision-lab.sh"
 
-cat >"$fixture/bin/git" <<'SCRIPT'
-#!/bin/sh
-set -eu
-printf '%s\n' "$*" >>"$BUILD_SCOUT_GIT_LOG"
-case "$1" in
-  init)
-    mkdir -p "$2"
-    ;;
-  -C) ;;
-  *) exit 2 ;;
-esac
-SCRIPT
-chmod 0755 "$fixture/bin/git"
-
-cat >"$fixture/bin/docker" <<'SCRIPT'
-#!/bin/sh
-set -eu
-case " $* " in
-  *" image inspect "*) exit 0 ;;
-esac
-source_dir=
-version=
-for argument in "$@"; do
-  case "$argument" in
-    *:/carbide) source_dir=${argument%:/carbide} ;;
-    VERSION=*) version=${argument#VERSION=} ;;
-  esac
-done
-case " $* " in
-  *" cargo build "*)
-    release_dir=$source_dir/target-arm64-local/aarch64-unknown-linux-gnu/release
-    mkdir -p "$release_dir"
-    for binary in carbide-fmds forge-dpu-agent forge-dhcp-server forge-scout; do
-      printf '#!/bin/sh\n# %s\n' "$version" >"$release_dir/$binary"
-      chmod 0755 "$release_dir/$binary"
-    done
-    ;;
-esac
-SCRIPT
-chmod 0755 "$fixture/bin/docker"
-
-build_scout_revision=$(printf 'a%.0s' {1..40})
-export BUILD_SCOUT_GIT_LOG=$fixture/build-scout-git.log
-export BUILD_SCOUT_REVISION=$build_scout_revision
-mkdir -p "$fixture/cargo"
-PATH="$fixture/bin:$PATH" CARGO_HOME=$fixture/cargo \
-  "$SCOUT_BUILDER" "$build_scout_revision" \
-    "$fixture/built-scout" "$fixture/built-scout-revision"
-test -x "$fixture/built-scout"
-grep -Fq 'v0.0.0-vm' "$fixture/built-scout"
-grep -Fqx "$build_scout_revision" "$fixture/built-scout-revision"
-grep -Fq "fetch --depth 1 --no-tags origin $build_scout_revision" \
-  "$BUILD_SCOUT_GIT_LOG"
-grep -Fq "checkout --detach $build_scout_revision" "$BUILD_SCOUT_GIT_LOG"
-grep -Fq 'submodule update --init --recursive --depth 1' "$BUILD_SCOUT_GIT_LOG"
-
 printf 'NICo-local Scout lifecycle assets are valid.\n'
+
+python3 "$REPO_ROOT/library/dpu/tests/scout-build/test.py"

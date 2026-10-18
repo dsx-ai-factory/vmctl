@@ -42,11 +42,11 @@ source "qemu" "bmc" {
   format               = "qcow2"
   use_backing_file     = true
   skip_compaction      = true
-  disk_size            = "8G"
+  disk_size            = "80G"
   output_directory     = "output/bmc"
   vm_name              = "bmc.qcow2"
-  memory               = 1024
-  cpus                 = 1
+  memory               = 16384
+  cpus                 = 4
   ssh_username         = "vm"
   ssh_private_key_file = var.vm_ssh_private_key_file
   ssh_timeout          = "10m"
@@ -73,52 +73,12 @@ build {
   sources = ["source.qemu.bmc"]
 
   provisioner "file" {
-    source      = "../output/shims/vm-bmc-virsh"
-    destination = "/tmp/vm-bmc-virsh"
-    generated   = true
+    source      = "inputs"
+    destination = "/tmp/bmc-source"
   }
-
-  provisioner "file" {
-    source      = "../run-bmc-mock.sh"
-    destination = "/tmp/vm-run-bmc-mock"
-  }
-
-  provisioner "file" {
-    source      = "../vm-bmc-mock.service"
-    destination = "/tmp/vm-bmc-mock.service"
-  }
-
-  provisioner "file" {
-    source = "../output/container/amd64/bmc-mock.tar"
-    destination = "/tmp/bmc-mock.tar"
-    generated = true
-  }
-
-  provisioner "file" {
-    source = "../output/container/amd64/bmc-mock.tar.sha256"
-    destination = "/tmp/bmc-mock.tar.sha256"
-    generated = true
-  }
-
-  provisioner "file" {
-    source = "../output/container/amd64/image.env"
-    destination = "/tmp/bmc-image.env"
-    generated = true
-  }
-
-  provisioner "file" {
-    source = "../defaults.env"
-    destination = "/tmp/bmc-defaults"
-  }
-
-  provisioner "file" {
-    source = "../first-boot.sh"
-    destination = "/tmp/bmc-first-boot"
-  }
-
   provisioner "shell" {
     execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
-    script          = "../provision.sh"
+    script          = "inputs/provision.sh"
   }
 }
 

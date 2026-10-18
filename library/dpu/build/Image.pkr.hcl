@@ -63,11 +63,11 @@ source "qemu" "dpu" {
   format               = "qcow2"
   use_backing_file     = true
   skip_compaction      = true
-  disk_size            = "16G"
+  disk_size            = "32G"
   output_directory     = "output/dpu"
   vm_name              = "dpu.qcow2"
-  memory               = 4096
-  cpus                 = 2
+  memory               = 16384
+  cpus                 = 8
   ssh_username         = "vm"
   ssh_private_key_file = var.vm_ssh_private_key_file
   ssh_timeout          = "30m"
@@ -93,16 +93,17 @@ source "qemu" "dpu" {
 build {
   sources = ["source.qemu.dpu"]
 
-  provisioner "file" {
-    source      = "inputs/nico-hardware-shim"
-    destination = "/tmp/nico-hardware-shim"
-    generated   = true
+  provisioner "shell" {
+    inline = ["mkdir -p /tmp/dpu-go-source"]
   }
 
   provisioner "file" {
-    source      = "inputs/nico-flint"
-    destination = "/tmp/nico-flint"
-    generated   = true
+    source      = "inputs/go-source/"
+    destination = "/tmp/dpu-go-source/"
+  }
+  provisioner "file" {
+    source      = "build-go-tools.sh"
+    destination = "/tmp/build-go-tools.sh"
   }
 
   provisioner "file" {
@@ -151,12 +152,6 @@ build {
   }
 
   provisioner "file" {
-    source      = "inputs/mlx5-backend"
-    destination = "/tmp/mlx5-backend"
-    generated   = true
-  }
-
-  provisioner "file" {
     source      = "mlx5-backend-start"
     destination = "/tmp/mlx5-backend-start"
   }
@@ -187,23 +182,16 @@ build {
   }
 
   provisioner "file" {
-    source      = "inputs/nico_scout_binary"
-    destination = "/tmp/forge-scout"
+    source      = "inputs/nico-revision"
+    destination = "/tmp/nico-revision"
   }
-
   provisioner "file" {
-    source      = "inputs/nico_local_firmware_media_binary"
-    destination = "/tmp/nico-local-dpf-media-seed"
+    source      = "build-scout.sh"
+    destination = "/tmp/build-scout.sh"
   }
-
   provisioner "file" {
-    source      = "inputs/nico_local_hardware_init_binary"
-    destination = "/tmp/nico-local-hardware-init"
-  }
-
-  provisioner "file" {
-    source      = "inputs/nico_local_firmware_installer_binary"
-    destination = "/tmp/nico-local-firmware-installer"
+    source      = "scout-toolchain.env"
+    destination = "/tmp/scout-toolchain.env"
   }
 
   provisioner "shell" {

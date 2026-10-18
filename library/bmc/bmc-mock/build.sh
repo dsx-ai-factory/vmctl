@@ -4,8 +4,8 @@
 
 set -eu
 
-if [ "$#" -ne 1 ] && { [ "$#" -ne 3 ] || [ "$2" != --archive ]; }; then
-  echo "usage: $0 IMAGE_REFERENCE [--archive OUTPUT.tar]" >&2
+if [ "$#" -ne 1 ] && { [ "$#" -ne 2 ] || [ "$2" != --local ]; } && { [ "$#" -ne 3 ] || [ "$2" != --archive ]; }; then
+  echo "usage: $0 IMAGE_REFERENCE [--local | --archive OUTPUT.tar]" >&2
   exit 2
 fi
 
@@ -37,7 +37,9 @@ esac
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 . "$script_dir/source.env"
 
-for command_name in curl sha256sum tar patch docker; do
+engine=${BMC_MOCK_CONTAINER_ENGINE:-docker}
+case $engine in docker|podman) ;; *) echo 'unsupported BMC container engine' >&2; exit 2;; esac
+for command_name in curl sha256sum tar patch "$engine"; do
   command -v "$command_name" >/dev/null 2>&1 || {
     echo "required command is unavailable: $command_name" >&2
     exit 1
@@ -77,6 +79,7 @@ done
 
 short_commit=$(printf '%s' "$BMC_MOCK_UPSTREAM_COMMIT" | cut -c1-12)
 output_archive=
+publish=false
 if [ "$#" -eq 3 ]; then
   output_archive=$3
   case "$output_archive" in
@@ -84,16 +87,29 @@ if [ "$#" -eq 3 ]; then
   esac
   mkdir -p "$(dirname -- "$output_archive")"
   set -- --load
+elif [ "$#" -eq 2 ]; then
+  set -- --load
 else
+  publish=true
   set -- --push
 fi
-docker buildx build --platform "$bmc_mock_platform" "$@" \
-  --build-arg "VERSION=vm-patched-$short_commit" \
-  --build-arg "CI_COMMIT_SHORT_SHA=$short_commit" \
-  --file "$source_dir/crates/bmc-mock/Dockerfile" \
-  --tag "$image_reference" \
-  "$source_dir"
-
+if [ "$engine" = podman ]; then
+  podman build --platform "$bmc_mock_platform" \
+    --build-arg "BUILDPLATFORM=$bmc_mock_platform" \
+    --build-arg "TARGETPLATFORM=$bmc_mock_platform" \
+    --build-arg "TARGETARCH=${bmc_mock_platform#linux/}" \
+    --build-arg "VERSION=vm-patched-$short_commit" \
+    --build-arg "CI_COMMIT_SHORT_SHA=$short_commit" \
+    --file "$source_dir/crates/bmc-mock/Dockerfile" \
+    --tag "$image_reference" "$source_dir"
+  if [ "$publish" = true ]; then podman push "$image_reference"; fi
+else
+  docker buildx build --platform "$bmc_mock_platform" "$@" \
+    --build-arg "VERSION=vm-patched-$short_commit" \
+    --build-arg "CI_COMMIT_SHORT_SHA=$short_commit" \
+    --file "$source_dir/crates/bmc-mock/Dockerfile" \
+    --tag "$image_reference" "$source_dir"
+fi
 if [ -n "$output_archive" ]; then
-  docker image save --output "$output_archive" "$image_reference"
+  "$engine" image save --output "$output_archive" "$image_reference"
 fi

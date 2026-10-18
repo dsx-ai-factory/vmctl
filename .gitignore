@@ -17,6 +17,7 @@ __pycache__/
 /examples/nico-local/**/build/inputs/
 /library/nico/**/build/inputs/
 /library/dpu/build/inputs/
+/library/bmc/**/inputs/
 
 # Local working notes.
 /HANDOFF.md

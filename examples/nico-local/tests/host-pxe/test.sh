@@ -41,11 +41,6 @@ grep -Fq 'PKR_VAR_nico_host_arch="$NICO_LOCAL_HOST_ARCH"' "$example_dir/prepare.
 grep -Fq -- '-t nico-local-dpf/host-os "$example_dir/host-os/build"' "$example_dir/prepare.sh"
 grep -Fq 'image export --flatten nico-local-dpf/host-os' "$example_dir/prepare.sh"
 grep -Fq 'source      = "inputs/nico_local_host_image"' "$repo_root/library/nico/lab/build/Image.pkr.hcl"
-grep -Fq 'source      = "inputs/nico_local_firmware_installer_binary"' "$repo_root/library/nico/lab/build/Image.pkr.hcl"
-grep -Fq 'source      = "inputs/nico_local_installer_media_binary"' "$repo_root/library/nico/lab/build/Image.pkr.hcl"
-grep -Fq '/usr/local/libexec/nico-local-installer-media template' "$repo_root/library/nico/lab/build/build-pxe-artifacts.sh"
-grep -Fq '"$asset_root/dpu-installer-template.img"' "$repo_root/library/nico/lab/build/build-pxe-artifacts.sh"
-grep -Fq 'source      = "inputs/nico_local_host_firmware_installer_binary"' "$repo_root/library/nico/lab/build/Image.pkr.hcl"
 grep -Fq '"$context_dir/aarch64/dpu-qcow-imager.efi"' \
   "$repo_root/library/nico/lab/build/build-pxe-artifacts.sh"
 grep -Fq '"$context_dir/aarch64/qcow-imager.efi"' \

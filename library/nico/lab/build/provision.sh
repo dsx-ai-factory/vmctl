@@ -27,6 +27,7 @@ case "$(uname -m)" in
 esac
 
 cloud-init status --wait
+bash /tmp/build-go-tools.sh
 bash /tmp/nico-local-enable-kine-debug
 provisioning_mode=$(cat "$provisioning_mode_file")
 case "$provisioning_mode" in
@@ -103,10 +104,6 @@ if [[ "$include_x86_pxe" == true ]]; then
       "/usr/share/nico-local/boot-artifacts/x86_64/$artifact"
   done
 fi
-go build -trimpath -o /usr/share/nico-local/boot-artifacts/nico-local-tftpd \
-  /tmp/nico-local-tftpd.go
-go build -trimpath -o /usr/local/libexec/nico-local-oci-append \
-  /tmp/nico-local-oci-append.go
 cp -a "$source_dir/pxe" /usr/share/nico-local/source/pxe
 install -m 0755 /tmp/nico-local-attach \
   /usr/share/nico-local/attach-nico.sh
@@ -176,6 +173,7 @@ install -m 0644 /tmp/nico-local-dpf-bfb-registry-service.yaml \
   -f /usr/share/nico-local/k8s/external-services.yaml >/dev/null
 
 rm -f \
+  /tmp/build-go-tools.sh \
   /tmp/nico-local-enable-kine-debug \
   /tmp/nico-local-start-site-agent \
   /tmp/nico-local-configure-dpf-bfb \

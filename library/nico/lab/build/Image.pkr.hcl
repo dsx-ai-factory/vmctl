@@ -45,11 +45,6 @@ variable "nico_build_cpus" {
 }
 
 
-variable "nico_local_installer_template_output" {
-  type = string
-  default = "/dev/null"
-}
-
 variable "vm_ssh_authorized_key" {
   type      = string
   sensitive = true
@@ -121,6 +116,15 @@ build {
   sources = ["source.qemu.nico_lab"]
 
   provisioner "file" {
+    source      = "inputs/go-source"
+    destination = "/tmp/"
+  }
+  provisioner "file" {
+    source      = "build-go-tools.sh"
+    destination = "/tmp/build-go-tools.sh"
+  }
+
+  provisioner "file" {
     source      = "configure-dpf-endpoints.sh"
     destination = "/tmp/nico-local-configure-dpf-endpoints"
   }
@@ -170,15 +174,7 @@ build {
     destination = "/tmp/nico-local-pxe-host-disk-imaging"
   }
 
-  provisioner "file" {
-    source      = "cmd/nico-local-tftpd/main.go"
-    destination = "/tmp/nico-local-tftpd.go"
-  }
 
-  provisioner "file" {
-    source      = "cmd/nico-local-oci-append/main.go"
-    destination = "/tmp/nico-local-oci-append.go"
-  }
 
   provisioner "file" {
     source      = "attach-nico.sh"
@@ -266,30 +262,10 @@ build {
   }
 
 
-  provisioner "file" {
-    source      = "inputs/nico_local_dhcp_relay_binary"
-    destination = "/tmp/nico-local-dhcp-relay"
-  }
 
-  provisioner "file" {
-    source      = "inputs/nico_local_registry_proxy_binary"
-    destination = "/tmp/nico-local-registry-proxy"
-  }
 
-  provisioner "file" {
-    source      = "inputs/nico_local_firmware_installer_binary"
-    destination = "/tmp/nico-local-firmware-installer"
-  }
 
-  provisioner "file" {
-    source      = "inputs/nico_local_installer_media_binary"
-    destination = "/tmp/nico-local-installer-media"
-  }
 
-  provisioner "file" {
-    source      = "inputs/nico_local_host_firmware_installer_binary"
-    destination = "/tmp/nico-local-host-firmware-installer"
-  }
 
   provisioner "file" {
     source      = "inputs/nico_local_dpu_image"
@@ -397,11 +373,6 @@ build {
   provisioner "shell" {
     execute_command = "chmod +x '{{ .Path }}'; sudo env BUILDX_GIT_INFO=false BUILDX_GIT_LABELS=false BUILDX_GIT_CHECK_DIRTY=false GOFLAGS=-buildvcs=false '{{ .Path }}'"
     script          = "finalize.sh"
-  }
-  provisioner "file" {
-    direction = "download"
-    source = var.nico_control_plane_contract == "dpf" ? "/usr/share/nico-local/boot-artifacts/dpu-installer-template.img" : "/dev/null"
-    destination = var.nico_local_installer_template_output
   }
 
 }

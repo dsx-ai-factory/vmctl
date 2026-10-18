@@ -6,7 +6,7 @@ SPDX-License-Identifier: Apache-2.0
 # DPU hardware-boundary shims
 
 These development-only components model two independent BlueField boundaries
-which generic QEMU does not provide. The `library/dpu` build cross-compiles and
+which generic QEMU does not provide. The `library/dpu` image build compiles and
 installs both while keeping their source, tests, and replacement boundaries
 independent.
 
@@ -30,26 +30,23 @@ Build both commands for the behavioral ARM64 DPU with:
 ./library/dpu/shims/build-arm64.sh
 ```
 
-The outputs are `build/linux-arm64/nico-hardware-shim` and
-`build/linux-arm64/nico-flint`. The library image's own build writes equivalent
-temporary outputs through its `library/dpu/build-inputs.sh` hook under
-`library/dpu/output/shims`, then stages the binaries and DMA driver sources
-inside `library/dpu/build/inputs` before cache lookup. Shared orchestration starts the integration
-launcher. Packer consumes those host-built inputs without a Go toolchain in the
-launcher and installs the second as `/usr/local/bin/flint`, matching the
-production enumerator's command name.
+The command above is a standalone development build. Library image builds use
+`library/dpu/build-inputs.sh` to stage the required Go package sources, module
+manifests, compiler helper, and DMA driver sources inside `build/inputs` before
+cache lookup. The image recipe compiles the commands in its ARM64 build guest
+with the pinned Go toolchain and installs Flint as `/usr/local/bin/flint`.
+Unchanged source inputs reuse the image cache without compiling again.
 
 The DPU library also packages ARM64 Scout, hardware initialization, firmware
 media handling, and the DPU firmware installer. Their Go commands live in
-`library/dpu/build/cmd/`; the build-input hook compiles them and builds Scout
-before image cache lookup. `NICO_VERSION` selects Scout's upstream revision,
-with the default from `library/nico/source.env`. The resolved revision is
-written to `library/dpu/build/inputs/nico-revision` so a controller build can use
-the same revision.
+`library/dpu/build/cmd/`. Scout builds from the resolved upstream revision inside
+the image build, using `build/build-scout.sh`. `NICO_VERSION` selects the revision,
+with the default from `library/nico/source.env`; the source-preparation hook
+writes it to `build/inputs/nico-revision` so the controller uses the same commit.
 
 NICo child images inherit these executables and supply their site configuration
-and service activation. The lab BFB builder reuses the library-produced
-firmware installer from `build/inputs/nico_local_firmware_installer_binary`.
+and service activation. The lab and example BMC images stage the shared firmware
+installer source and compile their ARM64 installer payloads in their own builds.
 
 ## NVUE component
 

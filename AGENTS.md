@@ -29,9 +29,12 @@ SPDX-License-Identifier: Apache-2.0
   that image's `build/` directory, including scripts, configuration, Dockerfiles,
   and other assets. Do not reach outside the build directory through relative
   paths, absolute paths, or symlinks.
-- Stage generated binaries, archives, and other payloads inside the build
-  directory before invoking `vm image build`, so their contents participate in
-  cache invalidation. Do not use `--no-cache` as a substitute for tracking inputs.
+- Stage source files, pinned revisions, toolchain definitions, and imported
+  artifacts inside the build directory before invoking `vm image build`.
+  Compile image-owned binaries inside the image recipe, after cache lookup;
+  do not add host compilation or a separate binary cache ahead of the image
+  build. Explicit parent images and imported immutable artifacts remain valid
+  dependencies. Do not use `--no-cache` as a substitute for tracking inputs.
 - Managed parent images remain explicit dependencies. Build changed parents
   before their children; a child build does not rebuild its parent.
 

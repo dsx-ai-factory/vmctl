@@ -84,13 +84,13 @@ class BackendTests(unittest.TestCase):
     def test_image_carries_backend(self):
         image = (ROOT / 'build/Image.pkr.hcl').read_text()
         provision = (ROOT / 'build/provision.sh').read_text()
-        for name in ('mlx5-backend', 'mlx5-backend-start', 'mlx5-backend-network',
+        for name in ('mlx5-backend-start', 'mlx5-backend-network',
                      'mlx5-ovsdb-prepare', 'mlx5-backend.service', 'mlx5-ovs.service',
                      'mlx5-ovsdb.service'):
             self.assertIn('/tmp/' + name, image)
             self.assertIn('/tmp/' + name, provision)
-        self.assertIn('./cmd/mlx5-backend', (ROOT / 'build-inputs.sh').read_text())
-        self.assertIn('CGO_ENABLED=1', (ROOT / 'build-inputs.sh').read_text())
+        self.assertIn('/tmp/mlx5-backend', provision)
+        # Compilation and its CGO contract are exercised by build-context tests.
 
 if __name__ == '__main__':
     unittest.main()
