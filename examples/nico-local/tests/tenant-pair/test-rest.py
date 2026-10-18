@@ -19,6 +19,7 @@ FIXTURE = Path(__file__).with_name('testdata') / 'curl'
 class RestTests(unittest.TestCase):
     def configure(self, mode):
         requests = []
+        refreshes = []
         with tempfile.TemporaryDirectory() as directory:
             class Handler(http.server.BaseHTTPRequestHandler):
                 def do_GET(self):
@@ -28,6 +29,13 @@ class RestTests(unittest.TestCase):
                         input='', text=True, capture_output=True,
                         env={**os.environ, 'REQUEST_LOG': directory + '/requests'})
                     body = response.stdout
+                    if mode == 'refresh-new' and self.path.startswith('/instance?'):
+                        body = '[]'
+                    if mode == 'refresh-new' and self.path.startswith('/machine/host'):
+                        body = json.dumps({'siteId': 'site', 'status': 'Ready'})
+                    if mode.startswith('refresh') and self.path == '/instance/instance':
+                        if self.headers.get('Authorization') != 'Bearer renewed-token':
+                            status, body = 401, 'expired allocation token'
                     if self.path == '/vpc/vpc':
                         if mode == 'unauthorized':
                             status, body = 401, 'unauthorized'
@@ -45,12 +53,16 @@ class RestTests(unittest.TestCase):
 
                 def do_POST(self):
                     requests.append(('POST', self.path))
-                    self.send_response(500)
+                    self.send_response(200 if mode == 'refresh-new' and self.path == '/instance' else 500)
                     self.end_headers()
+                    self.wfile.write(b'{"id":"instance"}')
 
                 def log_message(self, *_):
                     pass
 
+            token_command = Path(directory) / 'get-token'
+            token_command.write_text('#!/bin/sh\necho refresh >> "' + directory + '/refreshes"\necho renewed-token\n')
+            token_command.chmod(0o755)
             server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
@@ -58,13 +70,28 @@ class RestTests(unittest.TestCase):
                 result = subprocess.run(['sh', str(HELPERS / 'configure-vpc.sh')],
                     input='fixture-token\n', text=True, capture_output=True, timeout=12,
                     env={**os.environ, 'NICO_LOCAL_REST_API': f'http://127.0.0.1:{server.server_port}',
-                         'NICO_REST_TOKEN_FILE': '-', 'NICO_LOCAL_VERIFY_UNALLOCATED_HOST': 'false',
+                         'NICO_REST_TOKEN_FILE': '-',
+                         'NICO_REST_TOKEN_COMMAND': str(token_command) if mode.startswith('refresh') else '',
+                         'NICO_LOCAL_VERIFY_UNALLOCATED_HOST': 'false',
                          'NICO_LOCAL_VPC_WAIT_SECONDS': '2'})
             finally:
                 server.shutdown()
                 server.server_close()
                 thread.join()
+            if mode.startswith('refresh'):
+                refreshes = (Path(directory) / 'refreshes').read_text().splitlines() if (Path(directory) / 'refreshes').exists() else []
+                self.assertEqual(len(refreshes), 2, 'refresh before each instance readiness wait')
         return result, requests
+
+    def test_refresh_after_new_allocation(self):
+        result, requests = self.configure('refresh-new')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(requests.count(('POST', '/instance')), 2)
+
+    def test_refresh_before_waiting_for_existing_allocations(self):
+        result, requests = self.configure('refresh-existing')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any(method == 'POST' for method, _ in requests))
 
     def test_transient_read_retries(self):
         result, requests = self.configure('transient')
