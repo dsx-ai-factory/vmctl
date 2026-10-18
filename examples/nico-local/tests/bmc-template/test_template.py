@@ -72,6 +72,18 @@ with open(os.environ['CALLS'],'a') as log: log.write('apt '+ ' '.join(sys.argv[1
         self.assertIn('fetch --depth 1 --no-tags origin ' + REVISION, calls)
         self.assertIn('submodule update --init --depth 1 pxe/mkosi', calls)
 
+    def test_installs_boot_build_tools_without_host_bootloader_integration(self):
+        result, _, calls = self.build()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        packages = set()
+        for call in calls.splitlines():
+            if call.startswith('apt install '):
+                packages.update(call.split()[2:])
+        self.assertNotIn('systemd-boot', packages,
+                         'systemd-boot installs itself into the BMC EFI partition')
+        self.assertTrue({'systemd-boot-tools', 'systemd-boot-efi',
+                         'systemd-ukify'} <= packages)
+
     def test_wrong_revision_does_not_create_template(self):
         result, output, _ = self.build(fetched='b' * 40)
         self.assertNotEqual(result.returncode, 0)

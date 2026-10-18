@@ -14,11 +14,12 @@ for input in "$assets/dhcp.network" "$assets/disk-imaging.sh" \
   [[ -s $input ]] || { echo "missing installer build input: $input" >&2; exit 1; }
 done
 export DEBIAN_FRONTEND=noninteractive
+# Install build tools only: systemd-boot would replace the BMC EFI bootloader.
 apt-get update
 apt-get install -y --no-install-recommends \
   git ca-certificates bubblewrap btrfs-progs cpio debian-archive-keyring debootstrap \
   binutils-aarch64-linux-gnu dosfstools e2fsprogs erofs-utils fakeroot file kmod \
-  mtools openssl python3-pefile squashfs-tools systemd-boot systemd-boot-efi \
+  mtools openssl python3-pefile squashfs-tools systemd-boot-tools systemd-boot-efi \
   systemd-ukify uidmap util-linux xfsprogs xz-utils zstd
 if [[ $(uname -m) != aarch64 ]]; then
   apt-get install -y --no-install-recommends qemu-user-static binfmt-support
