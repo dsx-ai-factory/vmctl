@@ -180,22 +180,7 @@ spec = yaml.safe_load(pathlib.Path(sys.argv[1]).read_text())["spec"]
 pathlib.Path(sys.argv[2]).write_text(json.dumps(spec))
 PYTHON
 
-  build_binary() {
-    local arch=$1 name=$2
-    shift 2
-    GOOS=linux GOARCH="$arch" CGO_ENABLED=0 \
-      go build -trimpath "$@" -o "$input_dir/$name" "$example_dir/src/$name"
-    export "PKR_VAR_nico_local_${name//-/_}_binary=$input_dir/$name"
-  }
-
-  cargo_home=${NICO_LOCAL_CARGO_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/vmctl/nico-local-dpf/cargo}
-  install -d -m 0755 "$cargo_home"
-  [[ -w "$cargo_home" ]] || {
-    echo "NICo-local Cargo cache is not writable: $cargo_home" >&2
-    exit 1
-  }
-  CARGO_HOME="$cargo_home" NICO_VERSION="$nico_version" \
-    "$repo_root/library/dpu/build-inputs.sh"
+  NICO_VERSION="$nico_version" "$repo_root/library/dpu/build-inputs.sh"
   nico_revision=$(<"$repo_root/library/dpu/build/inputs/nico-revision")
   [[ $nico_revision =~ ^[0-9a-f]{40}$ ]] || {
     echo "resolved NICo revision is invalid" >&2
@@ -218,13 +203,10 @@ PYTHON
   build_native_image \
     -t "library/nico-dpf-${NICO_LOCAL_IMAGE_ARCH}:latest" \
     "$nico_control_plane_build"
-  build_binary "$NICO_LOCAL_IMAGE_ARCH" tenant-bgp
   PKR_VAR_nico_host_arch="$NICO_LOCAL_HOST_ARCH" \
     build_native_image \
       -t nico-local-dpf/host-os "$example_dir/host-os/build"
 
-  export PKR_VAR_nico_local_firmware_installer_binary=$repo_root/library/dpu/build/inputs/nico_local_firmware_installer_binary
-  build_binary arm64 host-firmware-installer
   "$repo_root/library/bmc/build-inputs.sh" "$NICO_LOCAL_IMAGE_ARCH"
   build_native_image \
     -t "library/bmc-${NICO_LOCAL_IMAGE_ARCH}:latest" "$bmc_build"
@@ -242,18 +224,8 @@ PYTHON
   # The target recipe creates an empty disk; firmware installs the DPU image.
   build_arm_image \
     -t nico-local-dpf/dpu-target "$example_dir/dpu-target/build"
-  for proxy in bmc-proxy dhcp-relay registry-proxy installer-media; do
-    build_binary "$NICO_LOCAL_IMAGE_ARCH" "$proxy"
-  done
   lab_build=$repo_root/library/nico/lab/build
-  install -d -m 0755 "$lab_build/output"
-  export PKR_VAR_nico_local_installer_template="$lab_build/output/dpu-installer-template.img"
-  # A cache hit does not repeat Packer downloads. Retain this generated output;
-  # if it was removed, rebuild its producer once to recover the missing artifact.
-  lab_cache_args=()
-  [[ -s "$PKR_VAR_nico_local_installer_template" ]] || lab_cache_args=(--no-cache)
-  export PKR_VAR_nico_local_installer_template_output="$PKR_VAR_nico_local_installer_template"
-  # Stage generated images and binaries inside the recipe before cache lookup.
+  # Stage source and explicit image dependencies before cache lookup.
   PKR_VAR_nico_control_plane_arch="$NICO_LOCAL_HOST_ARCH" \
     PKR_VAR_nico_control_plane_contract=dpf \
     PKR_VAR_nico_build_cpus=16 PKR_VAR_nico_build_memory_mib=32768 \
@@ -261,13 +233,13 @@ PYTHON
     PKR_VAR_nico_local_host_image="$input_dir/host-image.vmi" \
     PKR_VAR_nico_local_native_doca_spec="$native_spec" \
     PKR_VAR_nico_local_ovs_cni_artifacts="$cni_artifacts" \
-    build_native_image "${lab_cache_args[@]}" \
+    build_native_image \
       -t nico-local-dpf/control-plane:latest "$repo_root/library/nico/lab/build"
   # BMC payloads are staged inside its build context as well.
-  PKR_VAR_nico_bmc_arch="$NICO_LOCAL_HOST_ARCH" \
+  PKR_VAR_nico_bmc_arch="$NICO_LOCAL_HOST_ARCH" PKR_VAR_nico_version="$nico_revision" \
     build_native_image -t nico-local-dpf/bmc "$example_dir/bmc/build"
   PKR_VAR_nico_host_arch="$NICO_LOCAL_HOST_ARCH" \
-    PKR_VAR_nico_bmc_arch="$NICO_LOCAL_HOST_ARCH" \
+    PKR_VAR_nico_bmc_arch="$NICO_LOCAL_HOST_ARCH" PKR_VAR_nico_version="$nico_revision" \
     "$VM_BIN" stack build -f "$stack_file"
 )
 

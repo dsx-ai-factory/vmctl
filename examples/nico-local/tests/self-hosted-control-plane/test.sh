@@ -131,9 +131,6 @@ grep -Fq 'value: oci://192.168.49.250:32443/nico' "$example_dir/vm.yaml"
 grep -Fq 'NICO_DPF_HELM_REPOSITORY=oci://192.168.49.250:32443/nico' \
   "$control_plane/topology.env"
 
-grep -Fq 'source      = "inputs/nico_local_dhcp_relay_binary"' "$lab_dir/Image.pkr.hcl"
-grep -Fq 'source      = "inputs/nico_local_firmware_installer_binary"' "$lab_dir/Image.pkr.hcl"
-grep -Fq 'source      = "inputs/nico_local_host_firmware_installer_binary"' "$lab_dir/Image.pkr.hcl"
 grep -Fq '/usr/local/libexec/nico-local-configure-dpf-bfb' "$lab_dir/finalize.sh"
 grep -Fq '[dpf.deployments.bf3]' "$lab_dir/configure-dpf-bfb.sh"
 grep -Fq '/Actions/Oem/VM.BootOnce' "$example_dir/src/bmc-proxy/main.go"
@@ -187,7 +184,6 @@ fi
 grep -Fq '"$assets/attach-nico.sh"' "$lab_dir/provision-lab.sh"
 grep -Fq 'daemon_tree_runs_client()' "$example_dir/prepare.sh"
 grep -Fq '/proc/$current/task/$current/children' "$example_dir/prepare.sh"
-grep -Fq 'NICO_LOCAL_CARGO_HOME' "$example_dir/prepare.sh"
 if rg -n 'vm shell|provision-lab|attach-nico|kubectl' "$example_dir/enroll.sh"; then
   echo 'enroll.sh bypasses the public owner interface' >&2
   exit 1

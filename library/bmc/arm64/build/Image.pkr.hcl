@@ -14,16 +14,6 @@ packer {
 locals {
   vm_name = "library/bmc-arm64"
   vm_from = "library/ubuntu-26.04-arm64:latest"
-  vm_input_paths = [
-    "bmc/provision.sh",
-    "bmc/build-inputs.sh",
-    "bmc/bmc-mock",
-    "bmc/defaults.env",
-    "bmc/first-boot.sh",
-    "bmc/run-bmc-mock.sh",
-    "bmc/shims",
-    "bmc/vm-bmc-mock.service",
-  ]
 }
 
 variable "vm_ssh_authorized_key" {
@@ -84,11 +74,11 @@ source "qemu" "bmc" {
   format               = "qcow2"
   use_backing_file     = true
   skip_compaction      = true
-  disk_size            = "8G"
+  disk_size            = "80G"
   output_directory     = "output/bmc"
   vm_name              = "bmc.qcow2"
-  memory               = 1024
-  cpus                 = 1
+  memory               = 16384
+  cpus                 = 4
   ssh_username         = "vm"
   ssh_private_key_file = var.vm_ssh_private_key_file
   ssh_timeout          = "30m"
@@ -115,52 +105,12 @@ build {
   sources = ["source.qemu.bmc"]
 
   provisioner "file" {
-    source      = "../../output/shims/vm-bmc-virsh"
-    destination = "/tmp/vm-bmc-virsh"
-    generated   = true
+    source      = "inputs"
+    destination = "/tmp/bmc-source"
   }
-
-  provisioner "file" {
-    source      = "../../run-bmc-mock.sh"
-    destination = "/tmp/vm-run-bmc-mock"
-  }
-
-  provisioner "file" {
-    source      = "../../vm-bmc-mock.service"
-    destination = "/tmp/vm-bmc-mock.service"
-  }
-
-  provisioner "file" {
-    source = "../../output/container/arm64/bmc-mock.tar"
-    destination = "/tmp/bmc-mock.tar"
-    generated = true
-  }
-
-  provisioner "file" {
-    source = "../../output/container/arm64/bmc-mock.tar.sha256"
-    destination = "/tmp/bmc-mock.tar.sha256"
-    generated = true
-  }
-
-  provisioner "file" {
-    source = "../../output/container/arm64/image.env"
-    destination = "/tmp/bmc-image.env"
-    generated = true
-  }
-
-  provisioner "file" {
-    source = "../../defaults.env"
-    destination = "/tmp/bmc-defaults"
-  }
-
-  provisioner "file" {
-    source = "../../first-boot.sh"
-    destination = "/tmp/bmc-first-boot"
-  }
-
   provisioner "shell" {
     execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
-    script          = "../../provision.sh"
+    script          = "inputs/provision.sh"
   }
 }
 

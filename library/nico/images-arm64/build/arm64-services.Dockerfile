@@ -11,4 +11,3 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 FROM mft-runtime AS dpu-agent
 COPY target-arm64-local/aarch64-unknown-linux-gnu/release/forge-dpu-agent /opt/carbide/forge-dpu-agent
 ENTRYPOINT ["/opt/carbide/forge-dpu-agent"]
-

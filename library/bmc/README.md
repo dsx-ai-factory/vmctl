@@ -48,11 +48,11 @@ There is no NICo controller or application-image environment variable required.
 
 ## Build
 
-Use the matching build-input hook before the normal image build. It compiles
-the architecture-specific power adapter and builds the pinned mock container
-from its checksum-verified source plus the existing five patches. Docker Buildx,
-Go, curl, patch, tar, and SHA-256 tooling are required on the build host. Native
-architecture builds avoid cross-build emulation requirements.
+Use the matching source-staging hook before the normal image build. It copies
+only the adapter sources, their local Go dependencies, pinned toolchain metadata,
+and the mock application's source pin and patches into the recipe's `inputs/`.
+The host needs Python 3; compilation and container builds run inside the image
+builder after the image cache check. Native builds avoid cross-build emulation.
 
 ```sh
 ./library/bmc/arm64/build-inputs.sh
@@ -68,9 +68,11 @@ vm image build -t library/bmc-amd64:latest "$(realpath library/bmc/build)"
 Omit the ARM64 accelerator/CPU overrides when deliberately building under TCG.
 The existing emulation defaults remain available.
 
-The hook exports a local Docker archive, reference, and checksum under ignored
-`output/container/<architecture>/`. Provisioning verifies its checksum and
-architecture, loads it into Podman, and removes the archive before capture.
+The image builder compiles the adapter with the Go toolchain pinned by `go.mod`
+and builds the checksum-verified, patched mock application using Podman. The
+upstream Dockerfile pins its Rust and runtime images by digest. Builders use
+4 CPUs, 16 GiB RAM, and an 80 GiB disk; runtime defaults remain 1 CPU and 1 GiB
+RAM. Generated binaries and container archives are not host cache inputs.
 Nothing is published to a registry by these commands. First boot starts the
 service after loading deployment configuration; it does not download software.
 

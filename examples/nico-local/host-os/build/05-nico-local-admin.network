@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+[Match]
+MACAddress=02:00:00:01:00:02 02:00:00:02:00:02 02:00:00:03:00:02 02:00:00:04:00:02 02:00:00:05:00:02 02:00:00:06:00:02 02:00:00:07:00:02 02:00:00:08:00:02
+
+[Network]
+DHCP=ipv4
+LinkLocalAddressing=ipv6
+
+[DHCPv4]
+RouteMetric=600
+UseMTU=true

@@ -3,32 +3,12 @@
     "path": "inputs/nico_local_dpu_image",
     "kind": "file"
   },
-  "nico_local_firmware_installer_binary": {
-    "path": "inputs/nico_local_firmware_installer_binary",
-    "kind": "file"
-  },
-  "nico_local_installer_media_binary": {
-    "path": "inputs/nico_local_installer_media_binary",
-    "kind": "file"
-  },
-  "nico_local_dhcp_relay_binary": {
-    "path": "inputs/nico_local_dhcp_relay_binary",
-    "kind": "file"
-  },
-  "nico_local_host_firmware_installer_binary": {
-    "path": "inputs/nico_local_host_firmware_installer_binary",
-    "kind": "file"
-  },
   "nico_local_native_doca_spec": {
     "path": "inputs/nico_local_native_doca_spec",
     "kind": "file"
   },
   "nico_local_host_image": {
     "path": "inputs/nico_local_host_image",
-    "kind": "file"
-  },
-  "nico_local_registry_proxy_binary": {
-    "path": "inputs/nico_local_registry_proxy_binary",
     "kind": "file"
   },
   "nico_local_ovs_cni_artifacts": {
@@ -38,6 +18,19 @@
       "cni-image.tar.gz",
       "cni-image.id",
       "cni-image.ref"
+    ]
+  },
+  "nico_local_go_source": {
+    "path": "inputs/go-source",
+    "kind": "go-source",
+    "packages": [
+      "examples/nico-local/src/dhcp-relay",
+      "examples/nico-local/src/registry-proxy",
+      "examples/nico-local/src/host-firmware-installer",
+      "examples/nico-local/src/installer-media",
+      "library/dpu/build/cmd/firmware-installer",
+      "library/nico/lab/build/cmd/nico-local-tftpd",
+      "library/nico/lab/build/cmd/nico-local-oci-append"
     ]
   }
 }

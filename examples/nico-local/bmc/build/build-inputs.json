@@ -1,0 +1,11 @@
+{
+  "nico_local_go_source": {
+    "path": "inputs/go-source",
+    "kind": "go-source",
+    "packages": [
+      "examples/nico-local/src/bmc-proxy",
+      "library/dpu/build/cmd/firmware-installer",
+      "examples/nico-local/src/installer-media"
+    ]
+  }
+}

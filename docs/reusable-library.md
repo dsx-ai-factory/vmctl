@@ -109,9 +109,11 @@ build/bin/library-builder --library-dir library \
 ```
 
 It runs an optional image-owned `build-inputs.sh` adjacent to `build/`, then
-invokes `vm image build`. It does not recursively build or pull the parent. A
-caller must make the declared parent available first, locally or through the
-manual registry publication flow.
+invokes `vm image build`. BMC and DPU hooks stage source files and pinned build
+inputs; their image recipes compile the guest programs only after an image
+cache miss. They do not require a host compiler. The command does not recursively
+build or pull the parent. A caller must make the declared parent available
+first, locally or through the manual registry publication flow.
 
 ## Manual registry publication
 
