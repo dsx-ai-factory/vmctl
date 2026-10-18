@@ -68,7 +68,7 @@ class ControlPlaneUplinkTest(unittest.TestCase):
             helper.write_text((EXAMPLE.parents[1] / 'library/network/tor/configure-port.sh').read_text())
             helper.chmod(0o755)
             boot = root / 'first-boot.sh'
-            boot.write_text((EXAMPLE / 'fabric/first-boot.sh').read_text().replace(
+            boot.write_text((EXAMPLE / 'fabric/build/first-boot.sh').read_text().replace(
                 '/usr/local/libexec/nico-local-cluster-nat', str(binary / 'nico-local-cluster-nat')).replace(
                 '/usr/local/libexec/vm-tor-configure-port', str(helper)))
             result = subprocess.run(['sh', str(boot)],

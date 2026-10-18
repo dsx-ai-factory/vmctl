@@ -106,7 +106,7 @@ explicitly documents this version distinction.
 
 For the non-Kubernetes path, `dpuDetector.disable: true` can remain. The
 Kubernetes-worker variant needs native node detection and host-agent pod
-deployment. The local [flavor preparation](../../library/nico/lab/configure-static-dpf.sh)
+deployment. The local [flavor preparation](../../library/nico/lab/build/configure-static-dpf.sh)
 currently selects only zero-trust BF3 flavors; it also needs deliberate
 adaptation. These are DPF resource considerations, not proposed changes to
 the vm stack schema.
@@ -120,7 +120,7 @@ queries firmware mode through DMS, and inspects `/dev/rshim*/misc`. Its
 downloads the BFB and generated configuration, calls `dmsc os install` and
 `dmsc os activate`, then waits for the actual DPF DPU agent to start. Existing
 DPU-side `mlxconfig`/`mlxprivhost` shims do not provide these host interfaces.
-The [custom lab BFB](src/internal/installermedia/bfb.go) follows a separate
+The [custom lab BFB](../../internal/installermedia/bfb.go) follows a separate
 raw-disk installation contract.
 
 A virtual solution needs either a compatible hardware emulator or a scoped
@@ -138,11 +138,11 @@ separate exact proposal before implementation.
 
 DPF's [host-trusted HBN guide](https://networking-docs.nvidia.com/dpf/26.4.0/host-based-networking)
 reserves VF0 for provisioning. The current
-[NICo intercept inventory](../../library/nico/control-plane/prepare-core-values.py)
+[NICo intercept inventory](../../library/nico/control-plane/build/prepare-core-values.py)
 includes VF0 among fourteen tenant-side VF endpoints. The trusted profile
 must remove that ownership conflict and supply the management connection
 before HBN or tenant networking becomes a bootstrap dependency. The
-[kubelet address helper](dpu/configure-kubelet-node-ip.sh) currently defaults
+[kubelet address helper](dpu/build/configure-kubelet-node-ip.sh) currently defaults
 to `oob_net0`; its selection and all related readiness checks need review.
 
 Host boot ordering also needs an explicit design: the host must run its

@@ -7,13 +7,13 @@ set -euo pipefail
 test_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 example_dir=$(cd -- "$test_dir/../.." && pwd)
 repo_root=$(cd -- "$example_dir/../.." && pwd)
-configure_example=$repo_root/library/nico/lab/configure-example.sh
+configure_example=$repo_root/library/nico/lab/build/configure-example.sh
 dpf_recipe=$repo_root/library/nico/control-plane/build/Image.pkr.hcl
 dpf_arm64_recipe=$repo_root/library/nico/control-plane-dpf-arm64/build/Image.pkr.hcl
 pxe_recipe=$repo_root/library/nico/pxe/build/Image.pkr.hcl
 pxe_arm64_recipe=$repo_root/library/nico/control-plane-arm64/build/Image.pkr.hcl
 images_arm64_recipe=$repo_root/library/nico/images-arm64/build/Image.pkr.hcl
-lab_recipe=$repo_root/library/nico/lab/Image.pkr.hcl
+lab_recipe=$repo_root/library/nico/lab/build/Image.pkr.hcl
 
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/nico-local-image-split.XXXXXX")
 case "$fixture" in
@@ -178,11 +178,11 @@ grep -Eq 'vm_name[[:space:]]+=[[:space:]]+"library/nico-pxe-amd64"' "$pxe_recipe
 grep -Fq "NICO_PROVISIONING_MODE='pxe'" "$pxe_recipe"
 grep -Eq 'vm_name[[:space:]]+=[[:space:]]+"library/nico-pxe-arm64"' "$pxe_arm64_recipe"
 grep -Fq "NICO_PROVISIONING_MODE='pxe'" "$pxe_arm64_recipe"
-grep -Fq 'source      = "../../images/build-dpf-services.sh"' "$images_arm64_recipe"
+grep -Fq 'source      = "build-dpf-services.sh"' "$images_arm64_recipe"
 if rg -n 'defer-dpf-site-activation|activate-dpf-site|nico-dpu-agent-dpf-host-flint' \
     "$repo_root/library/nico" -g '!**/tests/**' ||
   rg -n 'defer-dpf-site-activation|activate-dpf-site|nico-dpu-agent-dpf-host-flint' \
-    "$example_dir/prepare.sh" "$example_dir/dpu"; then
+    "$example_dir/prepare.sh" "$example_dir/dpu/build"; then
   echo "NICo-local DPF still contains a downstream activation or agent patch" >&2
   exit 1
 fi
@@ -195,9 +195,9 @@ fi
 grep -Fq 'PKR_VAR_nico_control_plane_contract=dpf \' \
   "$example_dir/prepare.sh"
 grep -Fq '"library/nico-${var.nico_control_plane_contract}-arm64:latest"' \
-  "$repo_root/library/nico/lab/Image.pkr.hcl"
+  "$repo_root/library/nico/lab/build/Image.pkr.hcl"
 grep -Fq '"library/nico-${var.nico_control_plane_contract}-amd64:latest"' \
-  "$repo_root/library/nico/lab/Image.pkr.hcl"
+  "$repo_root/library/nico/lab/build/Image.pkr.hcl"
 if rg -n -- '--from "library/nico-(dpf|pxe)-' \
     "$example_dir/prepare.sh"; then
   echo "NICo examples declare their lab image parent twice" >&2

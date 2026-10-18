@@ -7,8 +7,8 @@ set -euo pipefail
 readonly TEST_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly EXAMPLE_DIR="$(cd -- "$TEST_DIR/../.." && pwd)"
 readonly REPO_ROOT="$(cd -- "$EXAMPLE_DIR/../.." && pwd)"
-readonly LAUNCHER="$EXAMPLE_DIR/dpu/run-scout.sh"
-readonly SITE_ROOT_PUBLISHER="$REPO_ROOT/library/nico/lab/publish-site-root.sh"
+readonly LAUNCHER="$EXAMPLE_DIR/dpu/build/run-scout.sh"
+readonly SITE_ROOT_PUBLISHER="$REPO_ROOT/library/nico/lab/build/publish-site-root.sh"
 readonly SCOUT_BUILDER="$REPO_ROOT/library/nico/build-scout.sh"
 readonly PREPARER="$EXAMPLE_DIR/prepare.sh"
 
@@ -102,7 +102,7 @@ fi
 test ! -e "$fixture/state/completed"
 
 grep -Fq -- '--bin carbide-fmds --bin forge-dpu-agent --bin forge-dhcp-server --bin forge-scout' \
-  "$REPO_ROOT/library/nico/images/build-arm64-nico.sh"
+  "$REPO_ROOT/library/nico/images/build/build-arm64-nico.sh"
 grep -Fq 'git -C "$source_dir" fetch --depth 1 --no-tags origin "$revision"' \
   "$SCOUT_BUILDER"
 grep -Fq 'git -C "$source_dir" checkout --detach "$source_revision"' \
@@ -115,8 +115,7 @@ if grep -Fq 'infra-controller/archive/$revision.tar.gz' "$SCOUT_BUILDER"; then
   printf 'NICo Scout still builds from an archive that cannot embed its version.\n' >&2
   exit 1
 fi
-grep -Fq 'source      = var.nico_scout_binary' "$EXAMPLE_DIR/dpu/Image.pkr.hcl"
-if grep -Fq 'nico_forge_root_ca' "$EXAMPLE_DIR/dpu/Image.pkr.hcl"; then
+if grep -Fq 'nico_forge_root_ca' "$EXAMPLE_DIR/dpu/build/Image.pkr.hcl"; then
   printf 'NICo-local DPU image still embeds a bootstrap control-plane CA.\n' >&2
   exit 1
 fi
@@ -217,7 +216,7 @@ if grep -Fq 'dpu.nvidia.com/image-pull-secret=' "$KUBECTL_CALLS_FILE"; then
   exit 1
 fi
 grep -Fq '"$assets/publish-site-root.sh"' \
-  "$REPO_ROOT/library/nico/lab/provision-lab.sh"
+  "$REPO_ROOT/library/nico/lab/build/provision-lab.sh"
 
 cat >"$fixture/bin/git" <<'SCRIPT'
 #!/bin/sh

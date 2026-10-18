@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parent
-SCRIPT = Path(os.environ.get('NATIVE_NETWORK_SCRIPT', ROOT.parents[1] / 'dpu/nico-local-native-network'))
+SCRIPT = Path(os.environ.get('NATIVE_NETWORK_SCRIPT', ROOT.parents[1] / 'dpu/build/nico-local-native-network'))
 MOCK = r'''#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path

@@ -109,53 +109,53 @@ build {
   }
 
   provisioner "file" {
-    source      = "../build-arm64-nico.sh"
+    source      = "build-arm64-nico.sh"
     destination = "/tmp/nico-build-arm64"
   }
 
   provisioner "file" {
-    source      = "../build-x86-pxe.sh"
+    source      = "build-x86-pxe.sh"
     destination = "/tmp/nico-build-x86-pxe"
   }
 
   provisioner "file" {
-    source      = "../cleanup-x86-pxe.sh"
+    source      = "cleanup-x86-pxe.sh"
     destination = "/tmp/nico-cleanup-x86-pxe"
   }
 
   provisioner "file" {
-    source      = "../cleanup-build-registry.sh"
+    source      = "cleanup-build-registry.sh"
     destination = "/tmp/nico-cleanup-build-registry"
   }
 
   provisioner "file" {
-    source      = "../build-dhcp-server.sh"
+    source      = "build-dhcp-server.sh"
     destination = "/tmp/nico-build-dhcp-server"
   }
 
   provisioner "file" {
-    source      = "../build-dpu-agent.sh"
+    source      = "build-dpu-agent.sh"
     destination = "/tmp/nico-build-dpu-agent"
   }
 
   provisioner "file" {
-    source      = "../build-dpf-services.sh"
+    source      = "build-dpf-services.sh"
     destination = "/tmp/nico-build-dpf-services"
   }
 
   provisioner "file" {
-    source      = "../arm64-services.Dockerfile"
+    source      = "arm64-services.Dockerfile"
     destination = "/tmp/arm64-services.Dockerfile"
   }
 
   provisioner "file" {
-    source      = "../unbound.Dockerfile"
+    source      = "unbound.Dockerfile"
     destination = "/tmp/nico-unbound.Dockerfile"
   }
 
   provisioner "shell" {
     execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
-    script          = "../provision.sh"
+    script          = "provision.sh"
   }
 }
 

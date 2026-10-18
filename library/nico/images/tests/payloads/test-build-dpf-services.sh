@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 test_dir=$(cd -- "$(dirname -- "$0")" && pwd)
-script=$test_dir/../../build-dpf-services.sh
+script=$test_dir/../../build/build-dpf-services.sh
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
 export NICO_DPF_TEST_FIXTURE=$fixture

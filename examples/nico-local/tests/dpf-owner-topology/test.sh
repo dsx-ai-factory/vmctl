@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 example_dir=$(cd -- "$(dirname -- "$0")/../.." && pwd)
-filter=$example_dir/dpu/native-dpf-topology.jq
+filter=$example_dir/dpu/build/native-dpf-topology.jq
 config=$(jq -cn '{kind:"DPUServiceConfiguration",spec:{deploymentServiceName:"doca-hbn",
   interfaces:(["p0_if","p1_if","pf0hpf_if"] + [range(0;14) | "pf0vf\(.)_if"] | map({name:.,network:"mybrhbn"})),
   serviceConfiguration:{helmChart:{values:{image:{tag:"preserve"},resources:{"nvidia.com/bf_sf":17}}},

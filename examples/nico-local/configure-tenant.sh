@@ -6,6 +6,8 @@ set -euo pipefail
 
 example_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 . "$example_dir/topology.sh"
+. "$example_dir/host-platform.sh"
+nico_local_select_host_platform
 repo_root=$(cd -- "$example_dir/../.." && pwd)
 
 # Install the return path before instance allocation can trigger PXE.
@@ -26,4 +28,4 @@ nico_timed_stage admin-route-readiness python3 "$example_dir/verify-admin-routes
   NICO_LOCAL_VPC_PREFIX_NAME=nico-local-dpf-host-network \
   NICO_LOCAL_SITE_IP_BLOCK_NAME=nico-local-dpf-site-network \
   NICO_LOCAL_ALLOCATION_NAME=nico-local-dpf-network-allocation \
-  "$repo_root/library/nico/lab/configure-vpc.sh"
+  "$repo_root/library/nico/lab/build/configure-vpc.sh"

@@ -7,12 +7,12 @@ set -euo pipefail
 test_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 example_dir=$(cd -- "$test_dir/../.." && pwd)
 repo_root=$(cd -- "$example_dir/../.." && pwd)
-image_recipe=$example_dir/host-os/Image.pkr.hcl
-service=$example_dir/host-os/nico-local-tenant-bgp.service
+image_recipe=$example_dir/host-os/build/Image.pkr.hcl
+service=$example_dir/host-os/build/nico-local-tenant-bgp.service
 
 (cd "$repo_root" && go test ./examples/nico-local/src/tenant-bgp)
-grep -Fq 'variable "nico_local_tenant_bgp_binary"' "$image_recipe"
-grep -Fq 'source      = var.nico_local_tenant_bgp_binary' "$image_recipe"
+grep -Fq 'source      = "inputs/nico_local_tenant_bgp_binary"' "$image_recipe"
+grep -Fq 'source      = "inputs/nico_local_tenant_bgp_binary"' "$image_recipe"
 grep -Fq 'apt-get install -y --no-install-recommends curl frr netcat-openbsd' "$image_recipe"
 grep -Fq "sed -i 's/^bgpd=no/bgpd=yes/' /etc/frr/daemons" "$image_recipe"
 grep -Fq 'systemctl enable frr.service nico-local-tenant-bgp.service' "$image_recipe"

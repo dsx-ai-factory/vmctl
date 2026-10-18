@@ -32,6 +32,8 @@ def configuration(env):
     return {
         'tor': ('cp-uplink', '05-nico-cp-uplink.network',
                 f'[Network]\nAddress={tor}/30\n'),
+        'nico-oob': ('nico-vm-oob', '05-vm-nico-oob.network',
+                     '[Network]\nAddress=192.168.50.250/24\n'),
         'nico': ('nico-vm-fabric', '05-vm-nico-fabric.network',
                  f'[Network]\nAddress={control}/30\nIPv4Forwarding=yes\n\n'
                  f'[Route]\nDestination={tenant}\nGateway={tor}\n'),
@@ -66,10 +68,11 @@ def main():
     try:
         configs = configuration(os.environ)
         for role, values in configs.items():
+            machine = 'nico' if role == 'nico-oob' else role
             subprocess.run([os.environ.get('VM_BIN', 'vm'), 'shell',
-                            f'nico-local-dpf-{role}', '--', 'sudo', '-n',
-                            'sh', '-ec', guest_script(*values)], check=True)
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+                            f'nico-local-dpf-{machine}', '--', 'sudo', '-n',
+                            'sh', '-ec', guest_script(*values)], check=True, timeout=150)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f'cannot configure provisioning transit and return route\n'
               f'  system error: {error}', file=sys.stderr)
         return 1

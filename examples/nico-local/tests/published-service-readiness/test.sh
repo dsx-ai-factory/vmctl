@@ -6,7 +6,7 @@ set -euo pipefail
 
 test_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo_root=$(cd -- "$test_dir/../../../.." && pwd)
-check_services=$repo_root/library/nico/lab/check-published-services.sh
+check_services=$repo_root/library/nico/lab/build/check-published-services.sh
 python3 "$test_dir/test-port-map.py"
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
@@ -51,7 +51,7 @@ case "$url" in
     printf 401
     ;;
   http://127.0.0.1:30083/*) printf 401 ;;
-  http://127.0.0.1:30082/*) printf 200 ;;
+  http://127.0.0.1:30082/*) printf "%s" "${KEYCLOAK_STATUS:-200}" ;;
   http://127.0.0.1:30080/) printf 200 ;;
   *) exit 2 ;;
 esac
@@ -71,3 +71,12 @@ output=$(
 [[ "$output" == 'NICo-local published services are ready' ]]
 test "$(cat "$fixture/curl-attempts")" -eq 6
 echo 'Published NodePort readiness tolerates the post-rollout listener race.'
+
+if KUBECTL_BIN="$fixture/kubectl" KUBECONFIG="$fixture/kubeconfig" \
+  CURL_BIN="$fixture/curl" CURL_ATTEMPTS_FILE="$fixture/curl-attempts" \
+  KEYCLOAK_STATUS=404 NICO_LOCAL_PUBLISHED_SERVICE_ATTEMPTS=1 \
+  "$check_services" >"$fixture/output" 2>&1; then
+  echo 'Keycloak discovery 404 incorrectly passed readiness' >&2
+  exit 1
+fi
+grep -Fq 'Keycloak returned HTTP 404' "$fixture/output"

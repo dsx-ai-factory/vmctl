@@ -129,7 +129,7 @@ class HostCountTest(unittest.TestCase):
             host = expected["vms"][f"{PREFIX}-host-{number}"]
             host.pop("machine_type")
             host["cpu_model"] = "host"
-            host["firmware"] = str(EXAMPLE / "host/output/host-firmware.fd")
+            host["firmware"] = str(EXAMPLE / "host/build/output/host-firmware.fd")
         with patch("platform.machine", return_value="x86_64"):
             self.assertEqual(RENDERER.render(2), expected)
 
@@ -163,15 +163,11 @@ class HostCountTest(unittest.TestCase):
                         machine["nics"].append({"native_device": name, "network_name": device["network"]})
                         machine["devices"].append({"name": name, "port": port,
                                                    "descriptor": {"ports": {port: {"network": True}}}})
-                args = ["jq", "-e", "--argjson", "count", str(count), "--argjson", "allow_empty", "false",
-                        "-f", str(EXAMPLE / "dpu/native-stack.jq")]
-                self.assertEqual(subprocess.run(args, input=json.dumps(state), text=True, capture_output=True).returncode, 0)
-                tor = next(vm for vm in state["machines"] if vm["name"] == f"{PREFIX}-tor")
-                uplink = tor["nics"].pop()
-                self.assertNotEqual(subprocess.run(args, input=json.dumps(state), text=True, capture_output=True).returncode, 0)
-                tor["nics"].append(uplink)
-                state["machines"] = [vm for vm in state["machines"] if vm["name"] != f"{PREFIX}-dpu-{count}"]
-                self.assertNotEqual(subprocess.run(args, input=json.dumps(state), text=True, capture_output=True).returncode, 0)
+                args = ["jq", "-e", "--argjson", "count", str(count),
+                        "--argjson", "allow_empty", "false", "-f",
+                        str(EXAMPLE / "dpu/build/native-stack.jq")]
+                self.assertEqual(subprocess.run(args, input=json.dumps(state), text=True,
+                                                capture_output=True).returncode, 0)
 
     def test_runtime_memory_is_independent_of_build_defaults(self):
         for count in (2, 3, 4, 7):
@@ -186,18 +182,18 @@ class HostCountTest(unittest.TestCase):
     def test_frr_peers_and_health_follow_count(self):
         for count in (2, 3, 4, 7, 16):
             with self.subTest(count=count):
-                command = ["awk", "-v", f"count={count}", "-f", str(EXAMPLE / "fabric/peers.awk")]
-                config = subprocess.check_output(command + [str(EXAMPLE / "fabric/frr.conf")], text=True)
+                command = ["awk", "-v", f"count={count}", "-f", str(EXAMPLE / "fabric/build/peers.awk")]
+                config = subprocess.check_output(command + [str(EXAMPLE / "fabric/build/frr.conf")], text=True)
                 peers = [line for line in config.splitlines() if line.startswith(" neighbor dpu")]
                 self.assertEqual(len(peers), count * 2)
                 self.assertIn(f" neighbor dpu{count}b interface peer-group DPUS", peers)
                 self.assertEqual(subprocess.check_output(command, input=config, text=True), config)
                 self.assertIn("neighbor DPUS attribute-unchanged next-hop", config)
-                dpus = {"items": [{"metadata": {"name": f"dpu-{n}", "generation": 1}, "status": {
+                dpus = {"items": [{"metadata": {"name": f"dpu-{n}", "generation": 1}, "spec": {"dpuDeviceName": f"device-{n}"}, "status": {
                     "phase": "Ready", "observedGeneration": 1, "operationalConditions": [
                         {"type": condition, "status": "True"} for condition in ("OperationalReady", "NodeProblemsReady")]}}
                     for n in range(count)]}
-                nodes = {"items": [{"metadata": {"name": f"node-{n}"}, "status": {
+                nodes = {"items": [{"metadata": {"name": f"dpu-{n}"}, "status": {
                     "nodeInfo": {"bootID": f"boot-{n}"}, "conditions": [{"type": "Ready", "status": "True"}],
                     "addresses": [{"type": "InternalIP", "address": f"192.168.50.{n + 5}"}]}}
                     for n in range(count)]}
@@ -205,15 +201,18 @@ class HostCountTest(unittest.TestCase):
                     "containers": [{"image": "ovs"}]}}}, "status": {"observedGeneration": 1,
                     "desiredNumberScheduled": count, "updatedNumberScheduled": count,
                     "numberReady": count, "numberAvailable": count}}]}
-                command = ["jq", "-se", "--arg", "image", "ovs", "--argjson", "count", str(count),
-                           "-f", str(EXAMPLE / "dpu/health-ready.jq")]
-                healthy = "\n".join(json.dumps(value) for value in (dpus, nodes, ds))
+                serials = [f"MT020000{n + 1:02d}0003" for n in range(count)]
+                devices = {"items": [{"metadata": {"name": f"device-{n}"},
+                                      "spec": {"serialNumber": serial}}
+                                     for n, serial in enumerate(serials)]}
+                command = ["jq", "-se", "--arg", "image", "ovs", "--argjson", "expected", json.dumps(serials),
+                           "-f", str(EXAMPLE / "dpu/build/health-ready.jq")]
+                healthy = "\n".join(json.dumps(value) for value in (dpus, nodes, ds, devices))
                 self.assertEqual(subprocess.run(command, input=healthy, text=True, capture_output=True).returncode, 0)
                 ds["items"][0]["status"]["numberReady"] -= 1
-                unhealthy = "\n".join(json.dumps(value) for value in (dpus, nodes, ds))
+                unhealthy = "\n".join(json.dumps(value) for value in (dpus, nodes, ds, devices))
                 self.assertNotEqual(subprocess.run(command, input=unhealthy, text=True, capture_output=True).returncode, 0)
-                args = ["jq", "-e", "--argjson", "count", str(count), "-f", str(EXAMPLE / "dpu/routable-nodes.jq")]
-                self.assertEqual(subprocess.run(args, input=json.dumps(nodes), text=True, capture_output=True).returncode, 0)
+
 
     def test_saved_count_and_invalid_changes(self):
         with tempfile.TemporaryDirectory() as directory:

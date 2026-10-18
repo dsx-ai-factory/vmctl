@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 EXAMPLE = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location('disable_gro', EXAMPLE / 'dpu/disable-gro.py')
+spec = importlib.util.spec_from_file_location('disable_gro', EXAMPLE / 'dpu/build/disable-gro.py')
 gro = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gro)
 
@@ -60,7 +60,7 @@ class GROTests(unittest.TestCase):
                 gro.reconcile()
 
     def test_image_installs_and_enables_timer(self):
-        image = (EXAMPLE / 'dpu/Image.pkr.hcl').read_text()
+        image = (EXAMPLE / 'dpu/build/Image.pkr.hcl').read_text()
         for name in ['nico-local-disable-gro', 'nico-local-disable-gro.service', 'nico-local-disable-gro.timer']:
             self.assertIn('destination = "/tmp/' + name + '"', image)
             self.assertIn('sudo install -m ', image)

@@ -21,7 +21,7 @@ for file in cni-image.tar.gz cni-image.id cni-image.ref; do
     echo "missing CNI build artifact: $NICO_LOCAL_OVS_CNI_ARTIFACTS/$file" >&2; exit 1;
   }
 done
-[[ $(bash "$example_dir/cni-image/archive-config-id.sh" \
+[[ $(bash "$repo_root/library/nico/lab/build/cni-image/archive-config-id.sh" \
   "$NICO_LOCAL_OVS_CNI_ARTIFACTS/cni-image.tar.gz") == "$(<"$NICO_LOCAL_OVS_CNI_ARTIFACTS/cni-image.id")" ]] || {
   echo 'packaged CNI archive identity mismatch' >&2; exit 1;
 }
@@ -58,6 +58,7 @@ case "$NICO_LOCAL_IMAGE_ARCH" in
 esac
 
 build_native_image() {
+  python3 "$example_dir/stage-build-inputs.py" "${@: -1}" || return
   PKR_VAR_vm_accelerator=kvm PKR_VAR_vm_cpu_model=host \
     "$VM_BIN" image build "$@"
 }
@@ -66,6 +67,7 @@ build_arm_image() {
   if [[ "$NICO_LOCAL_IMAGE_ARCH" == arm64 ]]; then
     build_native_image "$@"
   else
+    python3 "$example_dir/stage-build-inputs.py" "${@: -1}" || return
     "$VM_BIN" image build "$@"
   fi
 }
@@ -92,9 +94,9 @@ fi
   echo "NICo-local DPF host firmware is unavailable: $NICO_LOCAL_HOST_FIRMWARE" >&2
   exit 1
 }
-install -d -m 0755 "$example_dir/host/output"
+install -d -m 0755 "$example_dir/host/build/output"
 ln -sfn -- "$NICO_LOCAL_HOST_FIRMWARE" \
-  "$example_dir/host/output/host-firmware.fd"
+  "$example_dir/host/build/output/host-firmware.fd"
 
 daemon_state=$(systemctl --user show vm-daemon.service \
   -p MainPID -p ExecStart --no-pager) || {
@@ -127,7 +129,7 @@ daemon_tree_runs_client() {
 if [[ ! "$daemon_pid" =~ ^[1-9][0-9]*$ ]] ||
   [[ -z "$daemon_executable" ]] ||
   ! daemon_tree_runs_client ||
-  ! "$VM_BIN" ps -q >/dev/null 2>&1; then
+  ! timeout --kill-after=5s 30s "$VM_BIN" ps -q >/dev/null 2>&1; then
   echo "vm-daemon.service is not ready for the selected vm executable" >&2
   echo "  client executable: $VM_BIN" >&2
   echo "  daemon executable: ${daemon_executable:-unavailable}" >&2
@@ -171,8 +173,6 @@ build_images() (
   # image builds so a clean checkout can describe and build the device.
   bash "$repo_root/devices/mlx5/cmd/mlx5-device-uefi/build-rom.sh"
 
-  python3 "$example_dir/export-topology.py" "$stack_file" "$input_dir/topology.json"
-
   native_spec=$input_dir/native-doca-spec.json
   python3 - "$example_dir/flavors/doca-on-v1.yaml" "$native_spec" <<'PYTHON'
 import json, pathlib, sys, yaml
@@ -194,9 +194,9 @@ PYTHON
     echo "NICo-local Cargo cache is not writable: $cargo_home" >&2
     exit 1
   }
-  CARGO_HOME="$cargo_home" "$repo_root/library/nico/build-scout.sh" \
-    "$nico_version" "$input_dir/forge-scout" "$input_dir/nico-revision"
-  nico_revision=$(<"$input_dir/nico-revision")
+  CARGO_HOME="$cargo_home" NICO_VERSION="$nico_version" \
+    "$repo_root/library/dpu/build-inputs.sh"
+  nico_revision=$(<"$repo_root/library/dpu/build/inputs/nico-revision")
   [[ $nico_revision =~ ^[0-9a-f]{40}$ ]] || {
     echo "resolved NICo revision is invalid" >&2
     exit 1
@@ -209,7 +209,7 @@ PYTHON
     -t "library/tor-${NICO_LOCAL_IMAGE_ARCH}:latest" \
     "$repo_root/library/network/tor/${NICO_LOCAL_IMAGE_ARCH}/build"
   PKR_VAR_nico_fabric_arch="$NICO_LOCAL_HOST_ARCH" build_native_image \
-    -t nico-local-dpf/fabric:latest "$example_dir/fabric"
+    -t nico-local-dpf/fabric:latest "$example_dir/fabric/build"
   build_native_image \
     -t "library/nico-deps-${NICO_LOCAL_IMAGE_ARCH}:latest" "$nico_deps_build"
   PKR_VAR_nico_version="$nico_revision" \
@@ -221,50 +221,51 @@ PYTHON
   build_binary "$NICO_LOCAL_IMAGE_ARCH" tenant-bgp
   PKR_VAR_nico_host_arch="$NICO_LOCAL_HOST_ARCH" \
     build_native_image \
-      -t nico-local-dpf/host-os "$example_dir/host-os"
+      -t nico-local-dpf/host-os "$example_dir/host-os/build"
 
-  export PKR_VAR_nico_scout_binary=$input_dir/forge-scout
-  for hardware_command in \
-    firmware-media hardware-init \
-    firmware-installer host-firmware-installer; do
-    build_binary arm64 "$hardware_command"
-  done
+  export PKR_VAR_nico_local_firmware_installer_binary=$repo_root/library/dpu/build/inputs/nico_local_firmware_installer_binary
+  build_binary arm64 host-firmware-installer
   "$repo_root/library/bmc/build-inputs.sh" "$NICO_LOCAL_IMAGE_ARCH"
   build_native_image \
     -t "library/bmc-${NICO_LOCAL_IMAGE_ARCH}:latest" "$bmc_build"
   build_arm_image \
     -t library/ubuntu-24.04-arm64:latest \
     "$repo_root/library/roots/ubuntu-24.04-arm64/build"
-  "$repo_root/library/dpu/build-inputs.sh"
-  # Both recipes consume generated binaries outside their recipe directories.
-  # Reusing the recipe cache can silently retain older firmware helpers.
-  build_arm_image --no-cache \
+  build_arm_image \
     -t library/dpu:latest "$repo_root/library/dpu/build"
-  build_arm_image --no-cache \
-    -t nico-local-dpf/dpu-os "$example_dir/dpu"
+  build_arm_image \
+    -t nico-local-dpf/dpu-os "$example_dir/dpu/build"
   "$VM_BIN" image export --flatten nico-local-dpf/dpu-os \
     --output "$input_dir/dpu-image.vmi"
   "$VM_BIN" image export --flatten nico-local-dpf/host-os \
     --output "$input_dir/host-image.vmi"
-  # Exported dpu-image.vmi lives outside this recipe directory, so its cache
-  # key cannot detect changes to that embedded payload.
-  build_arm_image --no-cache \
-    -t nico-local-dpf/dpu-target "$example_dir/dpu-target"
+  # The target recipe creates an empty disk; firmware installs the DPU image.
+  build_arm_image \
+    -t nico-local-dpf/dpu-target "$example_dir/dpu-target/build"
   for proxy in bmc-proxy dhcp-relay registry-proxy installer-media; do
     build_binary "$NICO_LOCAL_IMAGE_ARCH" "$proxy"
   done
-  # Exported images and generated binaries live outside this recipe directory,
-  # so its cache key cannot detect changes to those embedded payloads.
+  lab_build=$repo_root/library/nico/lab/build
+  install -d -m 0755 "$lab_build/output"
+  export PKR_VAR_nico_local_installer_template="$lab_build/output/dpu-installer-template.img"
+  # A cache hit does not repeat Packer downloads. Retain this generated output;
+  # if it was removed, rebuild its producer once to recover the missing artifact.
+  lab_cache_args=()
+  [[ -s "$PKR_VAR_nico_local_installer_template" ]] || lab_cache_args=(--no-cache)
+  export PKR_VAR_nico_local_installer_template_output="$PKR_VAR_nico_local_installer_template"
+  # Stage generated images and binaries inside the recipe before cache lookup.
   PKR_VAR_nico_control_plane_arch="$NICO_LOCAL_HOST_ARCH" \
     PKR_VAR_nico_control_plane_contract=dpf \
-    PKR_VAR_nico_local_topology="$input_dir/topology.json" \
     PKR_VAR_nico_build_cpus=16 PKR_VAR_nico_build_memory_mib=32768 \
     PKR_VAR_nico_local_dpu_image="$input_dir/dpu-image.vmi" \
     PKR_VAR_nico_local_host_image="$input_dir/host-image.vmi" \
     PKR_VAR_nico_local_native_doca_spec="$native_spec" \
     PKR_VAR_nico_local_ovs_cni_artifacts="$cni_artifacts" \
-    build_native_image --no-cache \
-      -t nico-local-dpf/control-plane:latest "$repo_root/library/nico/lab"
+    build_native_image "${lab_cache_args[@]}" \
+      -t nico-local-dpf/control-plane:latest "$repo_root/library/nico/lab/build"
+  # BMC payloads are staged inside its build context as well.
+  PKR_VAR_nico_bmc_arch="$NICO_LOCAL_HOST_ARCH" \
+    build_native_image -t nico-local-dpf/bmc "$example_dir/bmc/build"
   PKR_VAR_nico_host_arch="$NICO_LOCAL_HOST_ARCH" \
     PKR_VAR_nico_bmc_arch="$NICO_LOCAL_HOST_ARCH" \
     "$VM_BIN" stack build -f "$stack_file"
@@ -284,13 +285,13 @@ VM_BIN="$VM_BIN" "$example_dir/start-power-controller.sh"
 VM_BIN="$VM_BIN" "$example_dir/get-token.sh" |
   NICO_REST_TOKEN_FILE=- \
   NICO_REST_URL=http://127.0.0.1:18388/v2/org/ncx/nico \
-    "$repo_root/library/nico/lab/wait-rest-api.sh"
+    "$repo_root/library/nico/lab/build/wait-rest-api.sh"
 
 # The control-plane finalizer rolls nico-pxe after publishing the mutable DPU
 # image. Its boot-artifact volume is pod-local, so publish the launch-time site
 # root into the final pod rather than relying on the copy made before that
 # rollout.
-"$VM_BIN" shell nico-local-dpf-nico -- sudo env \
+timeout --kill-after=5s 300s "$VM_BIN" shell nico-local-dpf-nico -- sudo env \
   NICO_LOCAL_PROVISIONING_MODE_FILE=/usr/share/nico/provisioning-mode \
   /usr/share/nico-local/publish-site-root.sh --pxe-only
 

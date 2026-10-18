@@ -5,6 +5,7 @@ set -euo pipefail
 example_dir=$(cd -- "$(dirname -- "$0")/../.." && pwd)
 source <(sed -n '/^configure_flannel_interface() {/,/^}/p' "$example_dir/provision-dpf.sh")
 namespace=dpf-operator-system
+wait_seconds=5
 host_kube() {
   case "$1 $2" in
     'get dpuservice/flannel') printf '%s\n' "$service" ;;
@@ -33,7 +34,7 @@ echo 'Flannel interface selection belongs to its DPUService chart values, with A
 # keeps Flannel's delegate inside Multus, with no standalone Flannel config.
 repo_root=$(cd -- "$example_dir/../.." && pwd)
 operator_patch_source=$(sed -n '/^operator_patch=$(jq -nc /,/^  }}\x27)/p' \
-  "$repo_root/library/nico/lab/configure-dpf-endpoints.sh")
+  "$repo_root/library/nico/lab/build/configure-dpf-endpoints.sh")
 [[ -n "$operator_patch_source" ]]
 bfb_registry_address=http://192.168.50.250:30085
 dpf_api_vip=192.168.50.232

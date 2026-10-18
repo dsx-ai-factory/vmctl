@@ -16,7 +16,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -25,11 +24,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/examples/nico-local/src/internal/installermedia"
+	"github.com/nvidia-dev/vmctl/internal/installermedia"
 )
 
 const (
-	redfishInterface      = "nico-vm-oob"
 	ndfPath               = "/redfish/v1/Chassis/Card1/NetworkAdapters/NvidiaNetworkAdapter/NetworkDeviceFunctions/eth0f0"
 	systemPath            = "/redfish/v1/Systems/Bluefield"
 	simpleUpdatePath      = "/redfish/v1/UpdateService/Actions/UpdateService.SimpleUpdate"
@@ -54,11 +52,11 @@ var responseHeaders = []string{
 }
 
 type instance struct {
-	listenAddress string
-	mediaAddress  string
-	bmcMAC        string
-	pfMAC         string
-	dpuMAC        string
+	listenAddress   string
+	mediaAddress    string
+	statusInterface string
+	pfMAC           string
+	dpuMAC          string
 }
 
 func instanceFor(value string) (instance, error) {
@@ -70,20 +68,19 @@ func instanceFor(value string) (instance, error) {
 		return instance{}, fmt.Errorf("invalid Redfish instance %q: expected an integer from 1 through 8", value)
 	}
 	return instance{
-		listenAddress: fmt.Sprintf("192.168.50.250:%d", 18442+number),
-		mediaAddress:  fmt.Sprintf("192.168.50.250:%d", 18542+number),
-		bmcMAC:        fmt.Sprintf("02:00:00:%02x:00:01", number),
+		listenAddress: ":443",
+		mediaAddress:  "127.0.0.1:18543",
 		pfMAC:         fmt.Sprintf("02:00:00:%02x:00:02", number),
 		dpuMAC:        fmt.Sprintf("02:00:00:%02x:00:03", number),
 	}, nil
 }
 
-type neighborResolver func(string, string) (string, error)
+type statusResolver func(string, string) (string, error)
 
 type proxy struct {
 	instance  instance
 	client    *http.Client
-	resolve   neighborResolver
+	resolve   statusResolver
 	media     *mediaStore
 	installMu sync.Mutex
 }
@@ -101,22 +98,24 @@ func main() {
 }
 
 func run(args []string) error {
-	if len(args) != 3 {
-		return errors.New("usage: bmc-proxy INSTANCE CERT KEY")
+	if len(args) != 4 {
+		return errors.New("usage: bmc-proxy INSTANCE INTERFACE CERT KEY")
 	}
 	selected, err := instanceFor(args[0])
 	if err != nil {
 		return err
 	}
+	selected.statusInterface = args[1]
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil // Lab endpoints are reached directly, including scoped IPv6.
 	transport.TLSClientConfig = &tls.Config{
 		MinVersion:         tls.VersionTLS12,
-		InsecureSkipVerify: true, // #nosec G402 -- The isolated example BMC uses a self-signed certificate; upstreamURL selects its OOB neighbor.
+		InsecureSkipVerify: true, // #nosec G402 -- The isolated example BMC uses a self-signed certificate; upstreamURL selects the local backend.
 	}
 	handler := &proxy{
 		instance: selected,
 		client:   &http.Client{Transport: transport, Timeout: 120 * time.Second},
-		resolve:  neighborAddress,
+		resolve:  statusAddress,
 		media:    &mediaStore{root: filepath.Join("/var/lib/nico-local/dpf-media", args[0]), template: "/usr/share/nico-local/boot-artifacts/dpu-installer-template.img"},
 	}
 	if _, err := handler.media.accepted(); err != nil {
@@ -152,7 +151,7 @@ func run(args []string) error {
 	}
 	failures := make(chan error, 2)
 	go func() {
-		failures <- normalizeServeError("serve Redfish compatibility endpoint", redfishServer.ServeTLS(redfishListener, args[1], args[2]))
+		failures <- normalizeServeError("serve Redfish compatibility endpoint", redfishServer.ServeTLS(redfishListener, args[2], args[3]))
 	}()
 	go func() {
 		failures <- normalizeServeError("serve DPF provisioning media", mediaServer.Serve(mediaListener))
@@ -365,11 +364,7 @@ func readRequestBody(request *http.Request, limited bool) ([]byte, error) {
 }
 
 func (p *proxy) upstreamURL(ctx context.Context, requestURI string) (*url.URL, error) {
-	address, err := p.resolve(p.instance.bmcMAC, redfishInterface)
-	if err != nil {
-		return nil, fmt.Errorf("resolve virtual BMC neighbor: %w", err)
-	}
-	upstream, err := url.Parse("https://" + address + ":443" + requestURI)
+	upstream, err := url.Parse("https://127.0.0.1:8443" + requestURI)
 	if err != nil {
 		return nil, fmt.Errorf("construct virtual BMC URL: %w", err)
 	}
@@ -473,12 +468,12 @@ func (p *proxy) mediaCall(ctx context.Context, upstream *url.URL, headers http.H
 }
 
 func (p *proxy) do(ctx context.Context, method string, upstream *url.URL, headers http.Header, body []byte) (*http.Response, error) {
-	request, err := http.NewRequestWithContext(ctx, method, upstream.String(), bytes.NewReader(body)) // #nosec G704 -- upstreamURL fixes the origin to the configured BMC MAC on the OOB network; only the request path is forwarded.
+	request, err := http.NewRequestWithContext(ctx, method, upstream.String(), bytes.NewReader(body)) // #nosec G704 -- upstreamURL fixes the origin to the local BMC backend; only the request path is forwarded.
 	if err != nil {
 		return nil, fmt.Errorf("create virtual BMC request: %w", err)
 	}
 	copyRequestHeaders(request.Header, headers)
-	response, err := p.client.Do(request) // #nosec G704 -- The target is the configured virtual BMC neighbor, not a client-selected URL origin.
+	response, err := p.client.Do(request) // #nosec G704 -- The target is the local BMC backend, not a client-selected URL origin.
 	if err != nil {
 		return nil, fmt.Errorf("send virtual BMC request: %w", err)
 	}
@@ -614,24 +609,16 @@ func safeRelativePath(path string) bool {
 	return true
 }
 
-func neighborAddress(targetMAC, networkInterface string) (string, error) {
-	contents, err := os.ReadFile("/proc/net/arp")
+// statusAddress uses the DPU's explicitly configured EUI-64 link-local address.
+// It needs neither a DHCP lease lookup nor a populated control-plane ARP table.
+func statusAddress(targetMAC, networkInterface string) (string, error) {
+	mac, err := net.ParseMAC(targetMAC)
 	if err != nil {
-		return "", fmt.Errorf("read ARP table: %w", err)
+		return "", fmt.Errorf("parse DPU status MAC: %w", err)
 	}
-	for index, line := range strings.Split(string(contents), "\n") {
-		if index == 0 {
-			continue
-		}
-		fields := strings.Fields(line)
-		if len(fields) < 6 || !strings.EqualFold(fields[3], targetMAC) || fields[5] != networkInterface {
-			continue
-		}
-		address, parseErr := netip.ParseAddr(fields[0])
-		if parseErr != nil || !address.Is4() {
-			continue
-		}
-		return address.String(), nil
+	if len(mac) != 6 || networkInterface == "" {
+		return "", errors.New("DPU status requires a six-byte MAC and network interface")
 	}
-	return "", fmt.Errorf("neighbor %s is not available on %s", targetMAC, networkInterface)
+	address := net.IP{0xfe, 0x80, 0, 0, 0, 0, 0, 0, mac[0] ^ 2, mac[1], mac[2], 0xff, 0xfe, mac[3], mac[4], mac[5]}
+	return address.String() + "%" + networkInterface, nil
 }

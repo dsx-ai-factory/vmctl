@@ -80,98 +80,98 @@ build {
   }
 
   provisioner "file" {
-    source      = "../first-boot.sh"
+    source      = "first-boot.sh"
     destination = "/tmp/vm-nico-first-boot"
   }
 
   provisioner "file" {
-    source      = "../enable-bootstrap-token-auth.sh"
+    source      = "enable-bootstrap-token-auth.sh"
     destination = "/tmp/vm-nico-enable-bootstrap-token-auth"
   }
 
   provisioner "file" {
-    source      = "../configure-runtime.sh"
+    source      = "configure-runtime.sh"
     destination = "/tmp/vm-nico-configure-runtime"
   }
 
   provisioner "file" {
-    source      = "../configure-runtime.service"
+    source      = "configure-runtime.service"
     destination = "/tmp/vm-nico-configure-runtime.service"
   }
 
   provisioner "file" {
-    source      = "../configure-topology.sh"
+    source      = "configure-topology.sh"
     destination = "/tmp/vm-nico-configure-topology"
   }
 
   provisioner "file" {
-    source      = "../prepare-certificate-refresh.sh"
+    source      = "prepare-certificate-refresh.sh"
     destination = "/tmp/vm-nico-prepare-certificate-refresh"
   }
 
   provisioner "file" {
-    source      = "../refresh-certificates.sh"
+    source      = "refresh-certificates.sh"
     destination = "/tmp/vm-nico-refresh-certificates"
   }
 
   provisioner "file" {
-    source      = "../unseal-vault.sh"
+    source      = "unseal-vault.sh"
     destination = "/tmp/vm-nico-unseal-vault"
   }
 
   provisioner "file" {
-    source      = "../vault-unseal.service"
+    source      = "vault-unseal.service"
     destination = "/tmp/vm-nico-vault-unseal.service"
   }
 
   provisioner "file" {
-    source      = "../metallb-config.yaml"
+    source      = "metallb-config.yaml"
     destination = "/tmp/nico-metallb-config"
   }
 
   provisioner "file" {
-    source      = "../topology.env"
+    source      = "topology.env"
     destination = "/tmp/nico-topology.env"
   }
 
   provisioner "file" {
-    source      = "../prepare-core-values.py"
+    source      = "prepare-core-values.py"
     destination = "/tmp/nico-prepare-core-values"
   }
 
   provisioner "file" {
-    source      = "../prepare-prereqs-values.py"
+    source      = "prepare-prereqs-values.py"
     destination = "/tmp/nico-prepare-prereqs-values"
   }
 
   provisioner "file" {
-    source      = "../prepare-keycloak.py"
+    source      = "prepare-keycloak.py"
     destination = "/tmp/nico-prepare-keycloak"
   }
 
   provisioner "file" {
-    source      = "../preload-core-image.sh"
+    source      = "preload-core-image.sh"
     destination = "/tmp/nico-preload-core-image"
   }
 
   provisioner "file" {
-    source      = "../configure-api-rollout.sh"
+    source      = "configure-api-rollout.sh"
     destination = "/tmp/nico-configure-api-rollout"
   }
 
   provisioner "file" {
-    source      = "../install-prerequisites.sh"
+    source      = "install-prerequisites.sh"
     destination = "/tmp/vm-nico-install-prerequisites"
   }
 
   provisioner "file" {
-    source      = "../record-network-state.sh"
+    source      = "record-network-state.sh"
     destination = "/tmp/vm-nico-record-network-state"
   }
 
   provisioner "shell" {
     execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
-    script          = "../provision.sh"
+    script          = "provision.sh"
   }
 }
 

@@ -94,39 +94,39 @@ build {
   sources = ["source.qemu.dpu"]
 
   provisioner "file" {
-    source      = "../output/shims/nico-hardware-shim"
+    source      = "inputs/nico-hardware-shim"
     destination = "/tmp/nico-hardware-shim"
     generated   = true
   }
 
   provisioner "file" {
-    source      = "../output/shims/nico-flint"
+    source      = "inputs/nico-flint"
     destination = "/tmp/nico-flint"
     generated   = true
   }
 
   provisioner "file" {
-    source      = "../shims/nvue/nico-hardware-shim.service"
+    source      = "nico-hardware-shim.service"
     destination = "/tmp/nico-hardware-shim.service"
   }
 
   provisioner "file" {
-    source      = "../vm-nico-dpu-agent.service"
+    source      = "vm-nico-dpu-agent.service"
     destination = "/tmp/vm-nico-dpu-agent.service"
   }
 
   provisioner "file" {
-    source      = "../vm-nico-dhcp-server.service"
+    source      = "vm-nico-dhcp-server.service"
     destination = "/tmp/vm-nico-dhcp-server.service"
   }
 
   provisioner "file" {
-    source      = "../vm-nico-agent-filesystem.conf"
+    source      = "vm-nico-agent-filesystem.conf"
     destination = "/tmp/vm-nico-agent-filesystem.conf"
   }
 
   provisioner "file" {
-    source      = "../vm-dpu-mst.service"
+    source      = "vm-dpu-mst.service"
     destination = "/tmp/vm-dpu-mst.service"
   }
 
@@ -136,59 +136,79 @@ build {
   }
 
   provisioner "file" {
-    source      = "../../../devices/mlx5/guest/dma-driver/mlx5_packet_dma.c"
+    source      = "inputs/dma-driver/mlx5_packet_dma.c"
     destination = "/tmp/mlx5_packet_dma.c"
   }
 
   provisioner "file" {
-    source      = "../../../devices/mlx5/guest/dma-driver/Makefile"
+    source      = "inputs/dma-driver/Makefile"
     destination = "/tmp/mlx5-packet-dma.Makefile"
   }
 
   provisioner "file" {
-    source      = "../../../devices/mlx5/guest/dma-driver/dkms.conf"
+    source      = "inputs/dma-driver/dkms.conf"
     destination = "/tmp/mlx5-packet-dma.dkms.conf"
   }
 
   provisioner "file" {
-    source      = "../output/shims/mlx5-backend"
+    source      = "inputs/mlx5-backend"
     destination = "/tmp/mlx5-backend"
     generated   = true
   }
 
   provisioner "file" {
-    source      = "../mlx5-backend-start"
+    source      = "mlx5-backend-start"
     destination = "/tmp/mlx5-backend-start"
   }
 
   provisioner "file" {
-    source      = "../mlx5-backend-network"
+    source      = "mlx5-backend-network"
     destination = "/tmp/mlx5-backend-network"
   }
 
   provisioner "file" {
-    source      = "../mlx5-ovsdb-prepare"
+    source      = "mlx5-ovsdb-prepare"
     destination = "/tmp/mlx5-ovsdb-prepare"
   }
 
   provisioner "file" {
-    source      = "../mlx5-ovsdb.service"
+    source      = "mlx5-ovsdb.service"
     destination = "/tmp/mlx5-ovsdb.service"
   }
 
   provisioner "file" {
-    source      = "../mlx5-ovs.service"
+    source      = "mlx5-ovs.service"
     destination = "/tmp/mlx5-ovs.service"
   }
 
   provisioner "file" {
-    source      = "../mlx5-backend.service"
+    source      = "mlx5-backend.service"
     destination = "/tmp/mlx5-backend.service"
+  }
+
+  provisioner "file" {
+    source      = "inputs/nico_scout_binary"
+    destination = "/tmp/forge-scout"
+  }
+
+  provisioner "file" {
+    source      = "inputs/nico_local_firmware_media_binary"
+    destination = "/tmp/nico-local-dpf-media-seed"
+  }
+
+  provisioner "file" {
+    source      = "inputs/nico_local_hardware_init_binary"
+    destination = "/tmp/nico-local-hardware-init"
+  }
+
+  provisioner "file" {
+    source      = "inputs/nico_local_firmware_installer_binary"
+    destination = "/tmp/nico-local-firmware-installer"
   }
 
   provisioner "shell" {
     execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
-    script          = "../provision.sh"
+    script          = "provision.sh"
   }
 }
 

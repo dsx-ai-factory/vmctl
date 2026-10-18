@@ -8,12 +8,12 @@ python3 - "$example_dir" "$repo_root" <<'PYTHON'
 from pathlib import Path
 import sys
 example, repo = map(Path, sys.argv[1:])
-recipe = (example / 'dpu/Image.pkr.hcl').read_text()
+recipe = (example / 'dpu/build/Image.pkr.hcl').read_text()
 assert 'sudo bash /tmp/remove-software-stack.sh' in recipe
-assert '/usr/local/bin/flint' in (example / 'dpu/remove-software-stack.sh').read_text()
+assert '/usr/local/bin/flint' in (example / 'dpu/build/remove-software-stack.sh').read_text()
 assert '/usr/bin/flint -v' in recipe
 assert '/run/udev/nico-local/factory-mac' not in recipe
-container = (repo / 'library/nico/images/arm64-services.Dockerfile').read_text()
+container = (repo / 'library/nico/images/build/arm64-services.Dockerfile').read_text()
 assert 'FROM mft-runtime AS dpu-agent' in container
 assert 'mft_4.34.1-25_arm64.deb' in container
 assert 'sha256sum --check --status' in container

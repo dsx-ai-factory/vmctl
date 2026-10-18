@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 import json, os, pathlib, subprocess, tempfile, unittest
-SCRIPT = pathlib.Path(os.environ.get('NATIVE_OVS_SCRIPT', pathlib.Path(__file__).resolve().parents[2] / 'dpu/native-ovs.sh'))
+SCRIPT = pathlib.Path(os.environ.get('NATIVE_OVS_SCRIPT', pathlib.Path(__file__).resolve().parents[2] / 'dpu/build/native-ovs.sh'))
 MOCK = r'''#!/usr/bin/env python3
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0

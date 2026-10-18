@@ -5,7 +5,7 @@
 set -euo pipefail
 
 test_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-cleanup_script=$test_dir/../../cleanup-x86-pxe.sh
+cleanup_script=$test_dir/../../build/cleanup-x86-pxe.sh
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
 

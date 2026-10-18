@@ -34,7 +34,7 @@ class BackendTests(unittest.TestCase):
                     'if [ "${0##*/}" = ethtool ] && [ "$2" = "$FAIL_PORT" ]; then exit 7; fi\n'
                 )
                 stub.chmod(0o755)
-            script = (ROOT / 'mlx5-backend-network').read_text()
+            script = (ROOT / 'build/mlx5-backend-network').read_text()
             script = script.replace('/sys/class/net/', str(path) + '/')
             script = script.replace('/opt/mlx5-ovs/bin/ovs-vsctl', str(path / 'ovs-vsctl'))
             env = dict(os.environ, PATH=str(path) + ':' + os.environ['PATH'],
@@ -60,7 +60,7 @@ class BackendTests(unittest.TestCase):
                 stub.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$COMMAND_LOG"\n')
                 stub.chmod(0o755)
             env = dict(os.environ, COMMAND_LOG=str(log))
-            for line in (ROOT / 'mlx5-ovs.service').read_text().splitlines():
+            for line in (ROOT / 'build/mlx5-ovs.service').read_text().splitlines():
                 if line.startswith(('ExecStart=', 'ExecStartPre=')):
                     import shlex
                     args = shlex.split(line.split('=', 1)[1])
@@ -74,7 +74,7 @@ class BackendTests(unittest.TestCase):
             self.assertIn('--unixctl=/run/mlx5-ovs/vswitchd.ctl', commands[2])
 
     def test_database_readiness_precedes_dependents(self):
-        unit = (ROOT / "mlx5-ovsdb.service").read_text()
+        unit = (ROOT / "build/mlx5-ovsdb.service").read_text()
         self.assertIn("Type=forking", unit)
         self.assertIn("PIDFile=/run/mlx5-ovs/ovsdb.pid", unit)
         command = next(line for line in unit.splitlines() if line.startswith("ExecStart="))
@@ -83,7 +83,7 @@ class BackendTests(unittest.TestCase):
 
     def test_image_carries_backend(self):
         image = (ROOT / 'build/Image.pkr.hcl').read_text()
-        provision = (ROOT / 'provision.sh').read_text()
+        provision = (ROOT / 'build/provision.sh').read_text()
         for name in ('mlx5-backend', 'mlx5-backend-start', 'mlx5-backend-network',
                      'mlx5-ovsdb-prepare', 'mlx5-backend.service', 'mlx5-ovs.service',
                      'mlx5-ovsdb.service'):

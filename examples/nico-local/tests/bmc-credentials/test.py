@@ -38,7 +38,7 @@ with open(os.environ['CALLS'], 'a') as f: f.write(json.dumps(sys.argv[1:])+'\\n'
     import json
     for count in (0, 2, 8):
         env['NICO_LOCAL_MOCK_DPU_COUNT'] = str(count)
-        subprocess.run(['bash', str(root / 'library/nico/lab/seed-credentials.sh')], env=env, check=True, stdout=subprocess.DEVNULL)
+        subprocess.run(['bash', str(root / 'library/nico/lab/build/seed-credentials.sh')], env=env, check=True, stdout=subprocess.DEVNULL)
         job = (work / 'job').read_text()
         script = job.split('            - |\n', 1)[1].split('          env:', 1)[0]
         script = '\n'.join(line[14:] for line in script.splitlines())

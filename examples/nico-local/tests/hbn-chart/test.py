@@ -7,7 +7,7 @@ class Stock(unittest.TestCase):
     def test_selection_preserves_other_config_and_is_idempotent(self):
         config = '# retained comment\n[other]\nvalue = 42\n[dpf.services.doca_hbn]\nhelm_repo_url = "old"\nhelm_chart = "old"\nhelm_version = "old"\n'
         obj = {'kind':'ConfigMap','metadata':{'resourceVersion':'13'},'data':{'site-config.toml':config,'other':'unchanged'}}
-        script = ROOT/'hbn/select-chart.py'
+        script = ROOT.parents[1]/'library/nico/lab/build/hbn/select-chart.py'
         def run(value):
             return subprocess.run(['python3',str(script)],input=json.dumps(value),text=True,capture_output=True)
         result=run(obj); self.assertEqual(result.returncode,0,result.stderr)

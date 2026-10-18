@@ -12,7 +12,7 @@ import unittest
 
 
 TEST_DIR = Path(__file__).resolve().parent
-SCRIPT = TEST_DIR.parents[1] / "clean-apt-cache.sh"
+SCRIPT = TEST_DIR.parents[1] / "build" / "clean-apt-cache.sh"
 LOCKED = "E: Could not get lock /var/cache/apt/archives/lock. It is held by process 2575 (unattended-upgr)"
 
 

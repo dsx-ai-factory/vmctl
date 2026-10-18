@@ -15,7 +15,7 @@ KUBECONFIG=${KUBECONFIG:-$HOME/.kube/config}
 nico_local_select_host_platform
 
 kube() {
-  "$KUBECTL_BIN" --kubeconfig "$KUBECONFIG" "$@"
+  timeout --kill-after=5s 130s "$KUBECTL_BIN" --kubeconfig "$KUBECONFIG" --request-timeout=120s "$@"
 }
 
 for network in \
@@ -25,12 +25,12 @@ for network in \
   $(for number in $host_numbers; do
     printf 'nico-local-dpf-uplink-%s nico-local-dpf-uplink-%sb nico-local-dpf-host-link-%s\n' "$number" "$number" "$number"
   done); do
-  "$VM_BIN" network inspect --format json "$network" |
+  timeout --kill-after=5s 30s "$VM_BIN" network inspect --format json "$network" |
     jq -e --arg network "$network" \
       '.network.name == $network and .network.namespace_pid > 0' >/dev/null
 done
 
-stack_ps=$("$VM_BIN" stack -f "$stack_file" ps)
+stack_ps=$(timeout --kill-after=5s 30s "$VM_BIN" stack -f "$stack_file" ps)
 running_count=$(printf '%s\n' "$stack_ps" | awk 'NR > 1 && $1 ~ /^nico-local-dpf-/ && $2 == "running" { count++ } END { print count + 0 }')
 expected_count=$((2 + 4 * NICO_LOCAL_HOST_COUNT))
 [ "$running_count" -eq "$expected_count" ] || {
@@ -82,10 +82,10 @@ check_attachment() {
   deployment=$1
   interface=$2
   address=$3
-  pod=$(kube get pods -n nico-system -l "app.kubernetes.io/name=$deployment" -o jsonpath='{.items[0].metadata.name}')
+  pod=$(kube get pods -n nico-system -l "app.kubernetes.io/name=$deployment" -o jsonpath='{.items[0].metadata.name}') || return
   kube get pod "$pod" -n nico-system -o jsonpath='{.metadata.annotations.k8s\.v1\.cni\.cncf\.io/network-status}' |
     jq -e --arg interface "$interface" --arg address "$address" \
-      'any(.[]; .interface == $interface and any(.ips[]?; . == $address))' >/dev/null
+      'any(.[]; .interface == $interface and any(.ips[]?; . == $address))' >/dev/null || return
   printf '%s\n' "$pod"
 }
 

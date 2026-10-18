@@ -63,7 +63,7 @@ Local integration checks:
 python3 examples/nico-local/tests/native-doca/test-native-network.py
 python3 examples/nico-local/tests/native-doca/test-native-ovs.py
 python3 examples/nico-local/tests/hbn-chart/test.py
-sh library/nico/lab/test-restore-ready.sh
+sh library/nico/lab/build/test-restore-ready.sh
 ```
 
 The current example is native-only. Flavor v1 moves vendor startup and native

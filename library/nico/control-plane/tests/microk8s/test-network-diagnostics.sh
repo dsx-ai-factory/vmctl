@@ -4,7 +4,7 @@
 set -euo pipefail
 
 test_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-nico_dir=$(cd -- "$test_dir/../.." && pwd)
+nico_dir=$(cd -- "$test_dir/../../build" && pwd)
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
 install -m 0755 "$test_dir/testdata/network-diagnostics/command.sh" "$fixture/command"

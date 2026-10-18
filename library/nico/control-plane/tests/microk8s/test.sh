@@ -16,7 +16,7 @@ nico_library_arch=${NICO_LIBRARY_ARCH:-x86_64}
 nico_library_provisioning_mode=${NICO_LIBRARY_PROVISIONING_MODE:-dpf}
 
 test_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-nico_dir=$(cd -- "$test_dir/../.." && pwd)
+nico_dir=$(cd -- "$test_dir/../../build" && pwd)
 
 vm() {
   "$VM_LIBRARY_TEST_VM_BINARY" --state-dir "$VM_LIBRARY_TEST_STATE_DIR" "$@"

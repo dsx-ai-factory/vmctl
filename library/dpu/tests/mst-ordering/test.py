@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 import unittest
 
-SERVICE = pathlib.Path(__file__).resolve().parents[2] / 'vm-dpu-mst.service'
+SERVICE = pathlib.Path(__file__).resolve().parents[2] / 'build/vm-dpu-mst.service'
 
 class MSTOrdering(unittest.TestCase):
     def test_remove_empty_fixture_before_vendor_mst(self):

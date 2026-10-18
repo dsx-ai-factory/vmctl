@@ -1,0 +1,43 @@
+{
+  "nico_local_dpu_image": {
+    "path": "inputs/nico_local_dpu_image",
+    "kind": "file"
+  },
+  "nico_local_firmware_installer_binary": {
+    "path": "inputs/nico_local_firmware_installer_binary",
+    "kind": "file"
+  },
+  "nico_local_installer_media_binary": {
+    "path": "inputs/nico_local_installer_media_binary",
+    "kind": "file"
+  },
+  "nico_local_dhcp_relay_binary": {
+    "path": "inputs/nico_local_dhcp_relay_binary",
+    "kind": "file"
+  },
+  "nico_local_host_firmware_installer_binary": {
+    "path": "inputs/nico_local_host_firmware_installer_binary",
+    "kind": "file"
+  },
+  "nico_local_native_doca_spec": {
+    "path": "inputs/nico_local_native_doca_spec",
+    "kind": "file"
+  },
+  "nico_local_host_image": {
+    "path": "inputs/nico_local_host_image",
+    "kind": "file"
+  },
+  "nico_local_registry_proxy_binary": {
+    "path": "inputs/nico_local_registry_proxy_binary",
+    "kind": "file"
+  },
+  "nico_local_ovs_cni_artifacts": {
+    "path": "inputs/nico_local_ovs_cni_artifacts",
+    "kind": "directory",
+    "files": [
+      "cni-image.tar.gz",
+      "cni-image.id",
+      "cni-image.ref"
+    ]
+  }
+}

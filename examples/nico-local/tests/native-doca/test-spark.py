@@ -15,7 +15,7 @@ class Spark(unittest.TestCase):
         stack = runpy.run_path(str(EXAMPLE / 'render-spark.py'))['render']()
         for n in range(1, 4):
             host = stack['vms'][f'nico-local-dpf-host-{n}']
-            self.assertEqual(host['firmware'], str(EXAMPLE / 'host/output/host-firmware.fd'))
+            self.assertEqual(host['firmware'], str(EXAMPLE / 'host/build/output/host-firmware.fd'))
             self.assertEqual(host['cpu_model'], 'host')
             self.assertNotIn('machine_type', host)
 
@@ -43,7 +43,7 @@ class Spark(unittest.TestCase):
 
     def test_native_sf_does_not_inherit_dhcp(self):
         config = configparser.ConfigParser()
-        config.read(EXAMPLE / 'dpu/00-vm-nico-pf.network')
+        config.read(EXAMPLE / 'dpu/build/00-vm-nico-pf.network')
         patterns = config['Match']['Name'].split()
         for name in ['en3f0pf0sf4', 'en3f1pf0sf17', 'hostpf0']:
             self.assertTrue(any(fnmatch.fnmatchcase(name, p) for p in patterns), name)
@@ -51,9 +51,9 @@ class Spark(unittest.TestCase):
         self.assertEqual(config['Network']['LinkLocalAddressing'], 'no')
 
     def test_native_image_owns_vendor_startup(self):
-        gate = (EXAMPLE / 'dpu/30-initial-config.conf').read_text()
+        gate = (EXAMPLE / 'dpu/build/30-initial-config.conf').read_text()
         self.assertIn('ConditionPathExists=/run/nico-native-ovs-configured', gate)
-        unit = (EXAMPLE / 'dpu/20-nico-doca.conf').read_text()
+        unit = (EXAMPLE / 'dpu/build/20-nico-doca.conf').read_text()
         self.assertIn('ExecStart=/usr/sbin/ovs-vswitchd ', unit)
         flavor = yaml.safe_load((EXAMPLE / 'flavors/doca-on-v1.yaml').read_text())
         self.assertEqual(flavor['spec']['ovs']['rawConfigScript'],

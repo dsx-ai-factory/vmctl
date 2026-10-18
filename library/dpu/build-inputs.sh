@@ -31,3 +31,24 @@ for executable in nico-hardware-shim nico-flint mlx5-backend; do
   printf '  expected executable: %s\n' "$OUTPUT_DIR/$executable" >&2
   exit 1
 done
+
+# Materialize all generated/shared payloads before vm hashes the recipe.
+install -d -m 0755 "$IMAGE_DIR/build/inputs/dma-driver"
+for executable in nico-hardware-shim nico-flint mlx5-backend; do
+  install -m 0755 "$OUTPUT_DIR/$executable" "$IMAGE_DIR/build/inputs/$executable"
+done
+for source in mlx5_packet_dma.c Makefile dkms.conf; do
+  install -m 0644 "$IMAGE_DIR/../../devices/mlx5/guest/dma-driver/$source" \
+    "$IMAGE_DIR/build/inputs/dma-driver/$source"
+done
+
+for command in hardware-init firmware-media firmware-installer; do
+  input_name=nico_local_${command//-/_}_binary
+  CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -buildvcs=false -trimpath \
+    -o "$IMAGE_DIR/build/inputs/$input_name" "$IMAGE_DIR/build/cmd/$command"
+done
+
+# Keep Scout and the controller on the same resolved upstream revision.
+source "$IMAGE_DIR/../nico/source.env"
+"$IMAGE_DIR/../nico/build-scout.sh" "${NICO_VERSION:-$NICO_UPSTREAM_COMMIT}" \
+  "$IMAGE_DIR/build/inputs/nico_scout_binary" "$IMAGE_DIR/build/inputs/nico-revision"

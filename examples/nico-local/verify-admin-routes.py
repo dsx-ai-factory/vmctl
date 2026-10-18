@@ -33,11 +33,15 @@ def require_route(routes, address, **expected):
 def wait_ready(check, timeout=240, stable_seconds=10, clock=time.monotonic, sleep=time.sleep):
     deadline = clock() + timeout
     stable_since = None
+    last_error = None
     while True:
         try:
-            check()
+            if clock() >= deadline:
+                raise TimeoutError(f'admin routing readiness deadline elapsed; last failure: {last_error}') from last_error
+            check(deadline)
         except (ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
             stable_since = None
+            last_error = error
             detail = error.stderr if isinstance(error, subprocess.CalledProcessError) else str(error)
             print(f'Admin route readiness pending: {detail}', file=sys.stderr, flush=True)
             if clock() >= deadline:
@@ -46,34 +50,41 @@ def wait_ready(check, timeout=240, stable_seconds=10, clock=time.monotonic, slee
             now = clock()
             if stable_since is None:
                 stable_since = now
-            if now - stable_since >= stable_seconds:
-                return
             if now >= deadline:
                 raise TimeoutError('admin routes did not remain stable before the deadline')
+            if now - stable_since >= stable_seconds:
+                return
         sleep(2)
 
 
 def verify():
     vm = os.environ.get('VM_BIN', 'vm')
     namespace = os.environ.get('NICO_LOCAL_DPF_NAMESPACE', 'dpf-operator-system')
-    count = int(os.environ.get('NICO_LOCAL_HOST_COUNT', '2'))
     transit = ipaddress.IPv4Network(os.environ.get('NICO_LOCAL_PROVISIONING_TRANSIT_CIDR', '10.125.0.0/30'))
     if transit.prefixlen != 30:
         raise ValueError('provisioning transit must be an IPv4 /30')
     tor_ip, cp_ip = str(transit.network_address + 1), str(transit.network_address + 2)
+    deadline = 0.0
     def run(args):
-        return subprocess.run(args, check=True, capture_output=True, text=True, timeout=35).stdout
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError('admin routing readiness deadline elapsed')
+        return subprocess.run(args, check=True, capture_output=True, text=True,
+                              timeout=min(35, remaining)).stdout
     def guest(name, *args):
         return run([vm, 'shell', 'nico-local-dpf-' + name, '--', 'sudo', '-n', *args])
     def dpu(*args):
         return run([str(EXAMPLE / 'guest-dpu-kubectl.sh'), '--request-timeout=20s', '-n', namespace, *args])
-    def check():
+    def check(attempt_deadline):
+        nonlocal deadline
+        deadline = attempt_deadline
         pods = json.loads(dpu('get', 'pods', '-o', 'json'))['items']
         names = [p['metadata']['name'] for p in pods
                  if not p['metadata'].get('deletionTimestamp') and
-                 any(c['name'] == 'doca-hbn' for c in p['spec']['containers'])]
+                 any(c['name'] == 'doca-hbn' and c.get('ready')
+                     for c in p.get('status', {}).get('containerStatuses', []))]
         configs = [dpu('exec', n, '-c', 'doca-hbn', '--', 'vtysh', '-c', 'show running-config') for n in names]
-        settings = gateway.combine(configs, count)
+        settings = gateway.combine(configs)
         services = json.loads(guest('nico', '/snap/bin/microk8s', 'kubectl', '--request-timeout=20s',
                                     'get', 'svc', '-n', 'nico-system', '-o', 'json'))['items']
         required = ('nico-pxe-external', 'unbound-external-udp', 'nico-api-external')
@@ -82,7 +93,10 @@ def verify():
             matches = [s for s in services if s['metadata']['name'] == name]
             if len(matches) != 1:
                 raise ValueError(f'missing required service {name}')
-            vips[name] = str(ipaddress.IPv4Address(matches[0]['status']['loadBalancer']['ingress'][0]['ip']))
+            addresses = matches[0].get('status', {}).get('loadBalancer', {}).get('ingress', [])
+            if not addresses or not addresses[0].get('ip'):
+                raise ValueError(f'service {name} is waiting for a LoadBalancer address')
+            vips[name] = str(ipaddress.IPv4Address(addresses[0]['ip']))
         tor_routes = json.loads(guest('tor', 'ip', '-j', '-4', 'route', 'show'))
         cp_routes = json.loads(guest('nico', 'ip', '-j', '-4', 'route', 'show'))
         for prefix in settings['prefixes']:
@@ -105,7 +119,7 @@ def verify():
               '--interface', tor_ip, '--connect-timeout', '3', '--max-time', '10',
               '--range', '0-15', '--output', '/dev/null', url)
     wait_ready(check)
-    print(f'Admin routes stable for {count} hosts: DPU service routes, ToR host returns, '
+    print('Admin routes stable: DPU service routes, ToR host returns, '
           'control-plane returns, and routed PXE HTTP fetch passed.')
 
 

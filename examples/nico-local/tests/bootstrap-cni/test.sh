@@ -5,12 +5,12 @@ set -euo pipefail
 example_dir=$(cd -- "$(dirname -- "$0")/../.." && pwd)
 work=$(mktemp -d /tmp/nico-bootstrap-cni.XXXXXXXX)
 trap 'rm -r -- "$work"' EXIT
-source <(sed -n '/^configure_bootstrap_cni() {/,/^}/p' "$example_dir/dpu/install-kubernetes.sh")
+source <(sed -n '/^configure_bootstrap_cni() {/,/^}/p' "$example_dir/dpu/build/install-kubernetes.sh")
 
 # Model Noble's inherited Podman network alongside the DPF bootstrap payload.
 printf '%s\n' '{"cniVersion":"0.3.1","name":"podman","type":"bridge"}' \
   >"$work/87-podman-bridge.conflist"
-cp "$example_dir/dpu/99-loopback.conf" "$work/99-loopback.conf"
+cp "$example_dir/dpu/build/99-loopback.conf" "$work/99-loopback.conf"
 if declare -F configure_bootstrap_cni >/dev/null; then
   configure_bootstrap_cni "$work"
 fi
@@ -31,5 +31,5 @@ printf '%s\n' '{"cniVersion":"0.3.1","name":"multus-cni-network","type":"multus"
 cp "$work/00-multus.conf" "$work/expected-multus"
 configure_bootstrap_cni "$work"
 cmp "$work/expected-multus" "$work/00-multus.conf"
-cmp "$example_dir/dpu/99-loopback.conf" "$work/99-loopback.conf"
+cmp "$example_dir/dpu/build/99-loopback.conf" "$work/99-loopback.conf"
 echo 'DPU bootstrap cannot select the inherited Podman network; DPF configuration is preserved'

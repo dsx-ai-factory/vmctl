@@ -22,9 +22,18 @@ if wait_for_virtual_hardware_consumers; then
 else
   test "$?" -eq 37
 fi
+source <(sed -n '/^wait_for_dpu_rollout() {/,/^}/p' "$example_dir/provision-dpf.sh")
+rollout_status=0
+wait_for_dpu_rollout app.kubernetes.io/name=hbn HBN
+rollout_status=37
+if wait_for_dpu_rollout app.kubernetes.io/name=hbn HBN; then
+  echo 'Failed HBN rollout was accepted' >&2; exit 1
+else
+  test "$?" -eq 37
+fi
 echo 'Stock hardware consumers need no custom mounts; rollout failures propagate.'
 
-source <(sed -n '/^configure_rdma_namespace() {/,/^}/p' "$example_dir/dpu/install-kubernetes.sh")
+source <(sed -n '/^configure_rdma_namespace() {/,/^}/p' "$example_dir/dpu/build/install-kubernetes.sh")
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
 configure_rdma_namespace "$fixture/kubelet.service.d"
@@ -39,9 +48,9 @@ if configure_rdma_namespace /dev/null/impossible 2>/dev/null; then
 fi
 repo_root=$(cd -- "$example_dir/../.." && pwd)
 if rg -n 'dpu-hardware-chart|configure_hardware_chart' \
-  "$repo_root/library/nico/lab/Image.pkr.hcl" \
-  "$repo_root/library/nico/lab/finalize.sh" \
-  "$repo_root/library/nico/lab/first-boot.sh"; then
+  "$repo_root/library/nico/lab/build/Image.pkr.hcl" \
+  "$repo_root/library/nico/lab/build/finalize.sh" \
+  "$repo_root/library/nico/lab/build/first-boot.sh"; then
   echo 'Lab still installs or selects a custom hardware chart' >&2; exit 1
 fi
 echo 'RDMA namespace configuration is persistent and OS-owned.'

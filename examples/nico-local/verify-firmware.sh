@@ -13,6 +13,13 @@ BMC_PASSWORD=${NICO_LOCAL_BMC_PASSWORD:-0penBmc}
 BMC_WAIT_SECONDS=${NICO_LOCAL_BMC_WAIT_SECONDS:-300}
 BMC_RETRY_DELAY_SECONDS=${NICO_LOCAL_BMC_RETRY_DELAY_SECONDS:-5}
 
+for duration in "$BMC_WAIT_SECONDS" "$BMC_RETRY_DELAY_SECONDS"; do
+  case $duration in ''|*[!0-9]*|0*)
+    echo 'BMC wait and retry durations must be positive decimal seconds' >&2
+    exit 2 ;;
+  esac
+done
+
 command -v jq >/dev/null 2>&1 || {
   echo "jq is required to verify NICo BMC firmware" >&2
   exit 1
@@ -25,18 +32,28 @@ check_inventory() {
   url="https://127.0.0.1/redfish/v1/UpdateService/FirmwareInventory/$inventory_id"
   deadline=$(( $(date +%s) + BMC_WAIT_SECONDS ))
   while :; do
+    remaining=$((deadline - $(date +%s)))
+    if [ "$remaining" -le 0 ]; then
+      echo "$bmc did not expose $inventory_id within ${BMC_WAIT_SECONDS}s" >&2
+      exit 1
+    fi
+    budget=$remaining
+    [ "$budget" -le 30 ] || budget=30
     if document=$(
-      "$VM_BIN" shell "$bmc" -- \
+      timeout --kill-after=1s "${budget}s" "$VM_BIN" shell "$bmc" -- \
         curl --fail --silent --show-error --insecure \
           --user "$BMC_USERNAME:$BMC_PASSWORD" "$url" 2>/dev/null
-    ); then
+    ) && [ "$(date +%s)" -lt "$deadline" ]; then
       break
     fi
     if [ "$(date +%s)" -ge "$deadline" ]; then
       echo "$bmc did not expose $inventory_id within ${BMC_WAIT_SECONDS}s" >&2
       exit 1
     fi
-    sleep "$BMC_RETRY_DELAY_SECONDS"
+    remaining=$((deadline - $(date +%s)))
+    delay=$BMC_RETRY_DELAY_SECONDS
+    [ "$delay" -le "$remaining" ] || delay=$remaining
+    [ "$delay" -le 0 ] || sleep "$delay"
   done
   actual=$(printf '%s\n' "$document" | jq -er '.Version')
   [ "$actual" = "$expected" ] || {

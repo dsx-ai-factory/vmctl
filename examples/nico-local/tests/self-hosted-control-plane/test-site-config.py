@@ -15,7 +15,7 @@ import yaml
 
 
 TEST_DIR = pathlib.Path(__file__).resolve().parent
-CONTROL_PLANE = TEST_DIR.parents[3] / "library/nico/control-plane"
+CONTROL_PLANE = TEST_DIR.parents[3] / "library/nico/control-plane/build"
 
 
 class UpstreamDNSTest(unittest.TestCase):
@@ -23,11 +23,13 @@ class UpstreamDNSTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("core_values", CONTROL_PLANE / "prepare-core-values.py")
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
+        with mock.patch.dict(os.environ, {"NICO_SITE_UPSTREAM_DNS": "192.0.2.53@5353"}):
+            self.assertEqual(module.upstream_dns_servers(), ["192.0.2.53@5353"])
         with mock.patch.dict(os.environ, {"NICO_SITE_UPSTREAM_DNS": "auto"}), \
              mock.patch.object(pathlib.Path, "exists", return_value=True), \
              mock.patch.object(pathlib.Path, "read_text", return_value=
-                 "nameserver 127.0.0.53\nnameserver 10.0.2.2\nnameserver 192.0.2.53\nnameserver 10.0.2.2\n"):
-            self.assertEqual(module.upstream_dns_servers(), ["10.0.2.2", "192.0.2.53"])
+                 "nameserver 127.0.0.53\nnameserver 10.0.2.2\nnameserver 192.0.2.53\nnameserver 169.254.169.253\nnameserver 10.0.2.2\n"):
+            self.assertEqual(module.upstream_dns_servers(), ["10.0.2.2", "192.0.2.53", "169.254.169.253"])
         with mock.patch.dict(os.environ, {"NICO_SITE_UPSTREAM_DNS": "auto"}), \
              mock.patch.object(pathlib.Path, "exists", return_value=True), \
              mock.patch.object(pathlib.Path, "read_text", return_value="nameserver 127.0.0.53\n"):

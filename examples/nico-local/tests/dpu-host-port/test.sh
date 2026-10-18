@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 example_dir=$(cd -- "$(dirname -- "$0")/../.." && pwd)
-python3 - "$example_dir/dpu" <<'PY'
+python3 - "$example_dir/dpu/build" <<'PY'
 import configparser
 import fnmatch
 import pathlib

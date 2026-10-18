@@ -24,6 +24,6 @@ VM_BIN="$VM_BIN" "$example_dir/get-token.sh" |
   NICO_LOCAL_EXPECTED_MACHINE_DPF=true \
   NICO_LOCAL_EXPECTED_MACHINE_COUNT="$NICO_LOCAL_HOST_COUNT" \
   NICO_LOCAL_EXPECTED_MACHINE_PREFIX=nico-local-dpf \
-    "$repo_root/library/nico/lab/configure-example.sh"
+    "$repo_root/library/nico/lab/build/configure-example.sh"
 
 echo "registered $NICO_LOCAL_HOST_COUNT previously unenrolled DPF-capable systems through the NICo REST API"

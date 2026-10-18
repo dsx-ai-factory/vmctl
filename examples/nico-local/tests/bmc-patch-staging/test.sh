@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 repo_root=$(cd -- "$(dirname -- "$0")/../../../.." && pwd)
-lab=$repo_root/library/nico/lab
+lab=$repo_root/library/nico/lab/build
 bmc=$repo_root/library/bmc/bmc-mock
 # The shared BMC image owns the application and its build inputs. The lab
 # must not stage or rebuild a second copy in its Kubernetes control plane.
