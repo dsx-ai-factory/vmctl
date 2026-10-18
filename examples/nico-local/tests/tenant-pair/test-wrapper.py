@@ -32,10 +32,10 @@ class AllocationWrapper(unittest.TestCase):
             token.chmod(0o755)
             allocate = root / 'library/nico/lab/build/configure-vpc.sh'
             allocate.parent.mkdir(parents=True)
-            allocate.write_text('#!/usr/bin/env python3\nimport os, json, sys\n'
+            allocate.write_text('#!/usr/bin/env python3\nimport os, json, sys, subprocess\n'
                 'with open(os.environ["CALL_LOG"], "a") as log: log.write("allocate\\n")\n'
                 'json.dump({"isolation": os.environ["NICO_LOCAL_VERIFY_UNALLOCATED_HOST"], '
-                '"wait": os.environ["NICO_LOCAL_VPC_WAIT_SECONDS"], "token": sys.stdin.read()}, '
+                '"wait": os.environ["NICO_LOCAL_VPC_WAIT_SECONDS"], "token": sys.stdin.read(), "refreshed": subprocess.check_output([os.environ["NICO_REST_TOKEN_COMMAND"]], text=True)}, '
                 'open(os.environ["RESULT"], "w"))\n')
             allocate.chmod(0o755)
             base = {k: v for k, v in os.environ.items() if k not in ('NICO_LOCAL_VPC_WAIT_SECONDS', 'FAIL_STAGE')}
@@ -52,7 +52,7 @@ class AllocationWrapper(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual((root / 'calls').read_text().splitlines(), expected)
                 self.assertEqual(json.loads((root / 'result').read_text()),
-                    {'isolation': 'false', 'wait': override or '1800', 'token': 'fixture-token\n'})
+                    {'isolation': 'false', 'wait': override or '1800', 'token': 'fixture-token\n', 'refreshed': 'fixture-token\n'})
             (root / 'calls').write_text('')
             (root / 'result').unlink()
             result = subprocess.run(['bash', str(example / 'configure-tenant.sh')],

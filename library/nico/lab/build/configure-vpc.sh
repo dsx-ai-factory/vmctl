@@ -6,6 +6,7 @@ set -eu
 
 REST_API=${NICO_LOCAL_REST_API:-http://127.0.0.1:18388/v2/org/ncx/nico}
 TOKEN_FILE=${NICO_REST_TOKEN_FILE:--}
+TOKEN_COMMAND=${NICO_REST_TOKEN_COMMAND:-}
 MACHINE_PREFIX=${NICO_LOCAL_MACHINE_PREFIX:-nico-local}
 OPERATING_SYSTEM_NAME=${NICO_LOCAL_OPERATING_SYSTEM_NAME:-nico-local-ubuntu}
 VPC_NAME=${NICO_LOCAL_VPC_NAME:-nico-local-two-hosts}
@@ -71,6 +72,19 @@ fi
 [ -n "${token:-}" ] || {
   echo "pipe a tenant-admin bearer token on stdin or set NICO_REST_TOKEN_FILE" >&2
   exit 1
+}
+
+# The caller can supply its token issuer without coupling this helper to an IdP.
+refresh_allocation_token() {
+  [ -n "$TOKEN_COMMAND" ] || return 0
+  token=$(timeout --kill-after=1s 30s "$TOKEN_COMMAND") || {
+    echo 'failed to obtain a fresh token after instance allocation' >&2
+    return 1
+  }
+  [ -n "$token" ] || {
+    echo 'token issuer returned an empty token after instance allocation' >&2
+    return 1
+  }
 }
 
 # Supply the bearer header through curl's standard-input config so the token
@@ -482,6 +496,7 @@ allocate_host() {
        .[0].interfaces[0].vpcPrefixId == $prefix' \
       >/dev/null; then
     instance_id=$(printf '%s\n' "$current" | jq -er '.[0].id')
+    refresh_allocation_token
     wait_for_status instance "$instance_id" "instance for $machine_name"
     echo "$machine_name already has the desired operating system and network"
     return 0
@@ -513,6 +528,7 @@ allocate_host() {
   instance=$(rest POST /instance "$payload")
   instance_id=$(printf '%s\n' "$instance" | jq -er '.id')
   echo "allocated $machine_name as instance $instance_id"
+  refresh_allocation_token
   wait_for_status instance "$instance_id" "instance for $machine_name"
 }
 
