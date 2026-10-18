@@ -3,14 +3,14 @@
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 test_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-image_dir=$(cd -- "$test_dir/../../cni-image" && pwd)
+image_dir=$(cd -- "$test_dir/../../../../library/nico/lab/build/cni-image" && pwd)
 work=$(mktemp -d /tmp/nico-cni-image-tests.XXXXXXXX)
 trap 'rm -r -- "$work"' EXIT
 for script in "$image_dir"/*.sh; do bash -n "$script"; done
 # The publisher runs inside the image builder, so the E2E verifier must read
 # the resulting reference from the deployed control plane, not host artifacts.
 reference_command=$(sed -n '/^NICO_LOCAL_OVS_CNI_IMAGE=/,/^export NICO_LOCAL_OVS_CNI_IMAGE/p' \
-  "$image_dir/../test.sh")
+  "$test_dir/../../test.sh")
 test -n "$reference_command"
 cat > "$work/read-reference" <<'READER'
 #!/bin/sh
@@ -30,8 +30,8 @@ fi
 echo 'E2E reads the image-owned CNI reference and propagates guest read failures.'
 # The shared lab image owns the Docker/mkosi build invocations. Disabling
 # metadata only in the outer shell does not cross its sudo guest boundary.
-repo_root=$(cd -- "$image_dir/../../.." && pwd)
-[[ $(rg -c 'execute_command = .*sudo env BUILDX_GIT_INFO=false BUILDX_GIT_LABELS=false BUILDX_GIT_CHECK_DIRTY=false GOFLAGS=-buildvcs=false' "$repo_root/library/nico/lab/Image.pkr.hcl") == 2 ]]
+repo_root=$(cd -- "$test_dir/../../../.." && pwd)
+[[ $(rg -c 'execute_command = .*sudo env BUILDX_GIT_INFO=false BUILDX_GIT_LABELS=false BUILDX_GIT_CHECK_DIRTY=false GOFLAGS=-buildvcs=false' "$repo_root/library/nico/lab/build/Image.pkr.hcl") == 2 ]]
 printf '%s\n' '{"architecture":"arm64","os":"linux"}' > "$work/config"
 digest=$(sha256sum "$work/config")
 digest=${digest%% *}
@@ -56,6 +56,14 @@ export KUBECTL_BIN=$test_dir/kubectl-fixture.sh
 export CNI_TEST_STATE=$work/operator.json CNI_TEST_CALLS=$work/calls
 printf '%s\n' '{"spec":{"ovsCNI":{"image":"old:tag","cni":{"resources":{"requests":{"cpu":"20m"}}}},"other":{"preserved":true}}}' > "$CNI_TEST_STATE"
 image=192.168.50.250:32000/nico/ovs-cni@sha256:$(printf '%064d' 1)
+# Exercise the provisioning caller without an inherited kubectl override: the
+# shared library helper cannot discover the example's guest wrapper itself.
+mkdir "$work/example"
+ln -s "$KUBECTL_BIN" "$work/example/guest-kubectl.sh"
+provision_command=$(rg '^VM_BIN=.*bash .*configure-ovs-cni.sh' "$test_dir/../../provision-dpf.sh")
+test -n "$provision_command"
+env -u KUBECTL_BIN VM_BIN=unused example_dir="$work/example" repo_root="$repo_root" \
+  NICO_LOCAL_OVS_CNI_IMAGE="$image" bash -ec "$provision_command" > "$work/result"
 bash "$image_dir/../configure-ovs-cni.sh" "$image" > "$work/result"
 jq -e --arg image "$image" '.spec.ovsCNI.cni.image == $image and
   .spec.ovsCNI.cni.resources.requests.cpu == "20m" and
@@ -118,3 +126,24 @@ jq '.config.digest="sha256:wrong"' "$CNI_TEST_REGISTRY_MANIFEST" > "$work/wrong.
 if CNI_TEST_REGISTRY_MANIFEST=$work/wrong.json bash "$image_dir/publish.sh" "$work/publish" > "$work/result" 2> "$work/error"; then exit 1; fi
 grep -qx 'registry CNI manifest does not reference the validated image config' "$work/error"
 echo 'CNI local-registry publication identity regressions passed.'
+
+# Exercise the complete public installer with the real guest-kubectl wrapper.
+# Only the vm boundary is replaced; no commands are extracted from source.
+export CNI_TEST_INSTALL_IMAGE=$image
+export CNI_TEST_INSTALL_ARCHIVE=$work/install-archive
+export CNI_TEST_INSTALL_CLEANUP=$work/install-cleanup
+env -u KUBECTL_BIN VM_BIN="$test_dir/install-vm-fixture.sh" \
+  bash "$test_dir/../../install-ovs-cni.sh" "$work/publish" > "$work/result"
+[[ $(<"$work/publish/cni-cluster.ref") == "$image" ]]
+test -f "$CNI_TEST_INSTALL_CLEANUP"
+for member in publish.sh archive-config-id.sh cni-image.tar.gz cni-image.id cni-image.ref; do
+  grep -Fxq "$member" "$CNI_TEST_INSTALL_ARCHIVE"
+done
+rm "$CNI_TEST_INSTALL_CLEANUP"
+status=0
+env -u KUBECTL_BIN VM_BIN="$test_dir/install-vm-fixture.sh" \
+  CNI_TEST_INSTALL_PUBLISH_STATUS=42 \
+  bash "$test_dir/../../install-ovs-cni.sh" "$work/publish" > "$work/result" || status=$?
+[[ $status == 42 ]]
+test -f "$CNI_TEST_INSTALL_CLEANUP"
+echo 'Standalone CNI installation and failure cleanup passed.'

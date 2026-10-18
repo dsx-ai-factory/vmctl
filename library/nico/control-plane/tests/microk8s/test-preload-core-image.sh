@@ -5,7 +5,7 @@
 set -eu
 
 test_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-nico_dir=$(CDPATH= cd -- "$test_dir/../.." && pwd)
+nico_dir=$(CDPATH= cd -- "$test_dir/../../build" && pwd)
 fixture_dir=$(mktemp -d)
 trap 'rm -rf -- "$fixture_dir"' EXIT HUP INT TERM
 

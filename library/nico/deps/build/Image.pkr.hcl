@@ -87,48 +87,48 @@ build {
   }
 
   provisioner "file" {
-    source      = "../first-boot.sh"
+    source      = "first-boot.sh"
     destination = "/tmp/vm-first-boot"
   }
 
   provisioner "file" {
-    source      = "../kubectl.sh"
+    source      = "kubectl.sh"
     destination = "/tmp/kubectl"
   }
 
   provisioner "file" {
-    source      = "../helm.sh"
+    source      = "helm.sh"
     destination = "/tmp/helm"
   }
 
   provisioner "file" {
-    source      = "../enable-addons.sh"
+    source      = "enable-addons.sh"
     destination = "/tmp/vm-nico-enable-addons"
   }
 
   provisioner "file" {
-    source      = "../wait-registry.sh"
+    source      = "wait-registry.sh"
     destination = "/tmp/vm-nico-wait-registry"
   }
 
   provisioner "file" {
-    source      = "../configure-containerd-storage.py"
+    source      = "configure-containerd-storage.py"
     destination = "/tmp/vm-nico-configure-containerd-storage"
   }
 
   provisioner "file" {
-    source      = "../cleanup-containerd-image.py"
+    source      = "cleanup-containerd-image.py"
     destination = "/tmp/vm-nico-cleanup-containerd-image"
   }
 
   provisioner "file" {
-    source      = "../clean-apt-cache.sh"
+    source      = "clean-apt-cache.sh"
     destination = "/tmp/vm-nico-clean-apt-cache"
   }
 
   provisioner "shell" {
     execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
-    script          = "../provision.sh"
+    script          = "provision.sh"
   }
 }
 

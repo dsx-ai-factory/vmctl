@@ -13,12 +13,16 @@ VM_BIN=${VM_BIN:-$(command -v vm || true)}
 }
 
 kube() {
-  "$VM_BIN" shell nico-local-dpf-nico -- sudo -n \
+  timeout --kill-after=5s 30s "$VM_BIN" shell nico-local-dpf-nico -- sudo -n \
     /snap/microk8s/current/kubectl \
     --kubeconfig /var/snap/microk8s/current/credentials/client.config "$@"
 }
 
-[ "$("$VM_BIN" shell nico-local-dpf-nico -- uname -m)" = aarch64 ] || exit 0
+architecture=$(timeout --kill-after=5s 30s "$VM_BIN" shell nico-local-dpf-nico -- uname -m) || {
+  echo "cannot determine control-plane architecture for ARM iPXE verification" >&2
+  exit 1
+}
+[ "$architecture" = aarch64 ] || exit 0
 
 relay_logs=$(kube logs -n nico-system deployment/nico-local-dhcp-relay -c relay)
 tftp_logs=$(kube logs -n nico-system deployment/nico-pxe -c nico-local-tftp)

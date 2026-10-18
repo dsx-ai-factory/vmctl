@@ -108,7 +108,7 @@ networks:
 vms:
   nico-local-dpf-tor:
     image: nico-local-dpf/fabric:latest
-    firmware: host/output/host-firmware.fd
+    firmware: host/build/output/host-firmware.fd
     arch: host
     accelerator: kvm
     cpu_model: host
@@ -188,7 +188,7 @@ vms:
     image: nico-local-dpf/control-plane:latest
     cpus: 32
     memory_mib: 49152
-    firmware: host/output/host-firmware.fd
+    firmware: host/build/output/host-firmware.fd
     nics:
       - network: nico-local-dpf-admin
         mac: "02:00:00:00:00:01"
@@ -317,7 +317,7 @@ vms:
     image:
       tag: nico-local-dpf/host
       build:
-        path: host
+        path: host/build
     # VMaaS capacity and EL2 exposure on native ARM (see README prerequisites).
     cpus: 8
     memory_mib: 32768
@@ -399,10 +399,10 @@ vms:
     image:
       tag: nico-local-dpf/bmc
       build:
-        path: bmc
+        path: bmc/build
         args:
           nico_bmc_arch: aarch64
-    firmware: host/output/host-firmware.fd
+    firmware: host/build/output/host-firmware.fd
     smbios:
       manufacturer: NICo Local
       product: Host BMC
@@ -422,10 +422,10 @@ vms:
     image:
       tag: nico-local-dpf/bmc
       build:
-        path: bmc
+        path: bmc/build
         args:
           nico_bmc_arch: aarch64
-    firmware: host/output/host-firmware.fd
+    firmware: host/build/output/host-firmware.fd
     smbios:
       manufacturer: NICo Local
       product: DPU BMC
@@ -445,7 +445,7 @@ vms:
     image:
       tag: nico-local-dpf/host
       build:
-        path: host
+        path: host/build
     cpus: 8
     memory_mib: 32768
     accelerator: kvm
@@ -526,10 +526,10 @@ vms:
     image:
       tag: nico-local-dpf/bmc
       build:
-        path: bmc
+        path: bmc/build
         args:
           nico_bmc_arch: aarch64
-    firmware: host/output/host-firmware.fd
+    firmware: host/build/output/host-firmware.fd
     smbios:
       manufacturer: NICo Local
       product: Host BMC
@@ -549,10 +549,10 @@ vms:
     image:
       tag: nico-local-dpf/bmc
       build:
-        path: bmc
+        path: bmc/build
         args:
           nico_bmc_arch: aarch64
-    firmware: host/output/host-firmware.fd
+    firmware: host/build/output/host-firmware.fd
     smbios:
       manufacturer: NICo Local
       product: DPU BMC

@@ -60,3 +60,23 @@ test "$status" -eq 7
 test -s "$fixture/example/output/stack.yaml"
 
 printf 'NICo-local cleanup always removes the stack and preserves its result.\n'
+
+# Interrupt the actual E2E entry point while its run stage returns success.
+# A stopped run must neither report success nor tear down diagnostic evidence.
+cp "$example_dir/test.sh" "$example_dir/progress.sh" "$fixture/example/"
+cat > "$fixture/example/run.sh" <<'SCRIPT'
+#!/bin/sh
+kill -TERM "$PPID"
+exit 0
+SCRIPT
+cat > "$fixture/example/down.sh" <<'SCRIPT'
+#!/bin/sh
+touch "$UNEXPECTED_CLEANUP"
+SCRIPT
+chmod +x "$fixture/example/run.sh" "$fixture/example/down.sh"
+status=0
+UNEXPECTED_CLEANUP="$fixture/unexpected-cleanup" VM_BIN="$fixture/vm" \
+  sh "$fixture/example/test.sh" > "$fixture/result" 2>&1 || status=$?
+test "$status" -eq 143
+test ! -e "$fixture/unexpected-cleanup"
+printf 'Interrupted E2E exits with signal status and preserves the lab.\n'

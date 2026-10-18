@@ -14,7 +14,6 @@ packer {
 locals {
   vm_name        = "library/nico-pxe-amd64"
   vm_from        = "library/nico-images-amd64:latest"
-  vm_input_paths = ["nico/control-plane"]
 }
 
 variable "vm_ssh_authorized_key" {
@@ -81,98 +80,98 @@ build {
   }
 
   provisioner "file" {
-    source      = "../../control-plane/first-boot.sh"
+    source      = "first-boot.sh"
     destination = "/tmp/vm-nico-first-boot"
   }
 
   provisioner "file" {
-    source      = "../../control-plane/enable-bootstrap-token-auth.sh"
+    source      = "enable-bootstrap-token-auth.sh"
     destination = "/tmp/vm-nico-enable-bootstrap-token-auth"
   }
 
   provisioner "file" {
-    source      = "../../control-plane/configure-runtime.sh"
+    source      = "configure-runtime.sh"
     destination = "/tmp/vm-nico-configure-runtime"
   }
 
   provisioner "file" {
-    source      = "../../control-plane/configure-runtime.service"
+    source      = "configure-runtime.service"
     destination = "/tmp/vm-nico-configure-runtime.service"
   }
 
   provisioner "file" {
-    source      = "../../control-plane/configure-topology.sh"
+    source      = "configure-topology.sh"
     destination = "/tmp/vm-nico-configure-topology"
   }
 
   provisioner "file" {
-    source      = "../../control-plane/prepare-certificate-refresh.sh"
+    source      = "prepare-certificate-refresh.sh"
     destination = "/tmp/vm-nico-prepare-certificate-refresh"
   }
 
   provisioner "file" {
-    source      = "../../control-plane/refresh-certificates.sh"
+    source      = "refresh-certificates.sh"
     destination = "/tmp/vm-nico-refresh-certificates"
   }
 
   provisioner "file" {
-    source      = "../../control-plane/unseal-vault.sh"
+    source      = "unseal-vault.sh"
     destination = "/tmp/vm-nico-unseal-vault"
   }
 
   provisioner "file" {
-    source      = "../../control-plane/vault-unseal.service"
+    source      = "vault-unseal.service"
     destination = "/tmp/vm-nico-vault-unseal.service"
   }
 
   provisioner "file" {
-    source      = "../../control-plane/metallb-config.yaml"
+    source      = "metallb-config.yaml"
     destination = "/tmp/nico-metallb-config"
   }
 
   provisioner "file" {
-    source      = "../../control-plane/topology.env"
+    source      = "topology.env"
     destination = "/tmp/nico-topology.env"
   }
 
   provisioner "file" {
-    source      = "../../control-plane/prepare-core-values.py"
+    source      = "prepare-core-values.py"
     destination = "/tmp/nico-prepare-core-values"
   }
 
   provisioner "file" {
-    source      = "../../control-plane/prepare-prereqs-values.py"
+    source      = "prepare-prereqs-values.py"
     destination = "/tmp/nico-prepare-prereqs-values"
   }
 
   provisioner "file" {
-    source      = "../../control-plane/prepare-keycloak.py"
+    source      = "prepare-keycloak.py"
     destination = "/tmp/nico-prepare-keycloak"
   }
 
   provisioner "file" {
-    source      = "../../control-plane/preload-core-image.sh"
+    source      = "preload-core-image.sh"
     destination = "/tmp/nico-preload-core-image"
   }
 
   provisioner "file" {
-    source      = "../../control-plane/configure-api-rollout.sh"
+    source      = "configure-api-rollout.sh"
     destination = "/tmp/nico-configure-api-rollout"
   }
 
   provisioner "file" {
-    source      = "../../control-plane/install-prerequisites.sh"
+    source      = "install-prerequisites.sh"
     destination = "/tmp/vm-nico-install-prerequisites"
   }
 
   provisioner "file" {
-    source      = "../../control-plane/record-network-state.sh"
+    source      = "record-network-state.sh"
     destination = "/tmp/vm-nico-record-network-state"
   }
 
   provisioner "shell" {
     execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
-    script          = "../../control-plane/provision.sh"
+    script          = "provision.sh"
   }
 
 }

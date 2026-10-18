@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+[Unit]
+Description=NICo local DPF OCI chart TLS proxy
+After=network-online.target vm-nico-configure-runtime.service
+Wants=network-online.target
+Requires=vm-nico-configure-runtime.service
+
+[Service]
+ExecStartPre=/usr/local/libexec/nico-local-prepare-registry-tls
+ExecStart=/usr/local/libexec/nico-local-registry-proxy 192.168.49.250:32443 http://192.168.49.250:32000 /var/lib/nico-local/dpf-registry/registry.crt /var/lib/nico-local/dpf-registry/registry.key
+Restart=always
+RestartSec=1s
+
+[Install]
+WantedBy=multi-user.target

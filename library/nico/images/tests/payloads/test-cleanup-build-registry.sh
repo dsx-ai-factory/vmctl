@@ -5,7 +5,7 @@
 set -euo pipefail
 
 test_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-script=$test_dir/../../cleanup-build-registry.sh
+script=$test_dir/../../build/cleanup-build-registry.sh
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
 export VM_NICO_CLEANUP_FIXTURE=$fixture

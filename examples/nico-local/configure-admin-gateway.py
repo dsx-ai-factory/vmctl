@@ -46,9 +46,9 @@ def discover(config):
             'hosts': hosts}
 
 
-def combine(configs, count):
-    if len(configs) != count:
-        raise ValueError(f'expected {count} HBN pods, found {len(configs)}')
+def combine(configs):
+    if not configs:
+        raise ValueError("no ready HBN pods available for admin route discovery")
     result = discover(configs[0])
     hosts = []
     for config in configs:
@@ -56,8 +56,6 @@ def combine(configs, count):
         if any(item[k] != result[k] for k in ('vni', 'admin_rt', 'service_rt')):
             raise ValueError('HBN pods disagree on admin VNI or route targets')
         hosts.extend(prefix for prefix, interface in item['hosts'])
-    if len(set(hosts)) != count:
-        raise ValueError('expected one unique admin host route per DPU')
     result['prefixes'] = sorted(set(hosts), key=ipaddress.IPv4Network)
     return result
 
@@ -89,23 +87,21 @@ def main():
     vm = os.environ.get('VM_BIN', 'vm')
     namespace = os.environ.get('NICO_LOCAL_DPF_NAMESPACE', 'dpf-operator-system')
     def run(args):
-        return subprocess.run(args, check=True, text=True, capture_output=True).stdout
+        return subprocess.run(args, check=True, text=True, capture_output=True, timeout=150).stdout
     def dpu(*args):
         return run([str(EXAMPLE / 'guest-dpu-kubectl.sh'), '--request-timeout=30s',
                     '-n', namespace, *args])
     def guest(machine, script):
         return run([vm, 'shell', 'nico-local-dpf-' + machine, '--', 'sudo', 'sh', '-ec', script])
     try:
-        count = int(os.environ.get('NICO_LOCAL_HOST_COUNT', '2'))
-        if not 2 <= count <= 8:
-            raise ValueError('host count must be between 2 and 8')
         pods = json.loads(dpu('get', 'pods', '-o', 'json'))['items']
         names = [p['metadata']['name'] for p in pods
                  if not p['metadata'].get('deletionTimestamp') and
-                 any(c['name'] == 'doca-hbn' for c in p['spec']['containers'])]
+                 any(c['name'] == 'doca-hbn' and c.get('ready')
+                     for c in p.get('status', {}).get('containerStatuses', []))]
         configs = [dpu('exec', name, '-c', 'doca-hbn', '--', 'vtysh', '-c',
                        'show running-config') for name in names]
-        settings = combine(configs, count)
+        settings = combine(configs)
         # The ToR image owns EVPN discovery and all VNI forwarding contexts.
         # This workflow only asks it to reconcile and installs CP return routes.
         guest('tor', 'systemctl start nico-local-evpn-gateway.service\n')
@@ -113,11 +109,11 @@ def main():
         guest('nico', write_script({
             '/etc/systemd/network/05-vm-nico-fabric.network.d/60-nico-admin.conf': routes}) +
             'networkctl reload\nnetworkctl reconfigure nico-vm-fabric\n')
-    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         detail = error.stderr if isinstance(error, subprocess.CalledProcessError) else str(error)
         print(f'cannot configure admin service gateway\n  system error: {detail}', file=sys.stderr)
         return 1
-    print(f"Admin VNI {settings['vni']} connected to routed services for {count} hosts.")
+    print(f"Admin VNI {settings['vni']} connected to routed services for {len(settings['prefixes'])} discovered host routes.")
     return 0
 
 

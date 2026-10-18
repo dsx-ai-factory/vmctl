@@ -5,12 +5,12 @@
 set -euo pipefail
 test_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(cd -- "$test_dir/../../../.." && pwd)
-quiesce=${NICO_LOCAL_QUIESCE_TEST_COMMAND:-$repo_root/library/nico/lab/quiesce-deployment.sh}
-finalize=${NICO_LOCAL_FINALIZE_TEST_COMMAND:-$repo_root/library/nico/lab/finalize.sh}
+quiesce=${NICO_LOCAL_QUIESCE_TEST_COMMAND:-$repo_root/library/nico/lab/build/quiesce-deployment.sh}
+finalize=${NICO_LOCAL_FINALIZE_TEST_COMMAND:-$repo_root/library/nico/lab/build/finalize.sh}
 
 # The BFB publisher still uses the PXE builder for build-time disk conversion.
 # Its cleanup belongs to the finalizer, after both artifact consumers finish.
-if grep -Eq '^docker (system|image) prune' "$repo_root/library/nico/lab/build-pxe-artifacts.sh"; then
+if grep -Eq '^docker (system|image) prune' "$repo_root/library/nico/lab/build/build-pxe-artifacts.sh"; then
   echo 'PXE artifact build prunes the builder before BFB publication' >&2
   exit 1
 fi

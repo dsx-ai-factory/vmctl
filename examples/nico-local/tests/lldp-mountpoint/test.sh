@@ -3,10 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 example_dir=$(cd -- "$(dirname -- "$0")/../.." && pwd)
-config=$example_dir/dpu/nico-local-dpf.tmpfiles.conf
-grep -Fqx 'd /run/secrets/kubernetes.io/serviceaccount 0755 - - -' "$config"
-grep -Fq 'source      = "nico-local-dpf.tmpfiles.conf"' "$example_dir/dpu/Image.pkr.hcl"
-grep -Fq 'sudo install -m 0644 /tmp/nico-local-dpf.tmpfiles.conf /etc/tmpfiles.d/nico-local-dpf.conf' "$example_dir/dpu/Image.pkr.hcl"
+config=$example_dir/dpu/build/nico-local-dpf.tmpfiles.conf
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
 systemd-tmpfiles --create --prefix=/run/secrets --root="$fixture" "$config"

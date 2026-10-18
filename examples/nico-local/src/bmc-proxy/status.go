@@ -13,10 +13,11 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/examples/nico-local/src/internal/installermedia"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/installermedia"
 )
 
 func (p *proxy) installStatus(ctx context.Context) (status installermedia.Status, result error) {
@@ -34,15 +35,15 @@ func (p *proxy) installStatus(ctx context.Context) (status installermedia.Status
 		return status, err
 	}
 	status.RequestID = id
-	address, err := p.resolve(p.instance.dpuMAC, redfishInterface)
+	address, err := p.resolve(p.instance.dpuMAC, p.instance.statusInterface)
 	if err != nil {
-		log.Printf("bmc-proxy: waiting for DPU status neighbor: %v", err)
+		log.Printf("bmc-proxy: waiting for DPU status address: %v", err)
 		return status, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet,
-		"http://"+net.JoinHostPort(address, installermedia.StatusPort)+installermedia.StatusPath, nil)
+		(&url.URL{Scheme: "http", Host: net.JoinHostPort(address, installermedia.StatusPort), Path: installermedia.StatusPath}).String(), nil)
 	if err != nil {
 		return status, fmt.Errorf("create DPU installation status request: %w", err)
 	}

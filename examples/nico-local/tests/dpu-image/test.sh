@@ -4,7 +4,7 @@
 
 set -euo pipefail
 example_dir=$(cd -- "$(dirname -- "$0")/../.." && pwd)
-image=$example_dir/dpu/Image.pkr.hcl
+image=$example_dir/dpu/build/Image.pkr.hcl
 
 # HBN's native initializer chroots into the DPU and uses its nsenter. Keep
 # the DPU on the BlueField Ubuntu release, with packages built for that ABI.
@@ -26,7 +26,7 @@ assert acceptance["images"] == ["ubuntu-24.04-arm64"]
 assert (library / acceptance["source"] / "test.sh").is_file()
 PY
 grep -Fxq 'repository=https://linux.mellanox.com/public/repo/doca/3.4.0/ubuntu24.04/arm64-sbsa' \
-  "$example_dir/dpu/install-doca-openvswitch.sh"
+  "$example_dir/dpu/build/install-doca-openvswitch.sh"
 
 # The vendor driver is installed against the generic kernel; the library's
 # boot test verifies fwctl.
@@ -46,8 +46,8 @@ dependency_install=$(awk '
   }
   eval "$dependency_install"
 )
-grep -Fxq 'modprobe fwctl' "$example_dir/dpu/install-kubernetes.sh"
-grep -Fxq 'test -d /sys/class/fwctl' "$example_dir/dpu/install-kubernetes.sh"
+grep -Fxq 'modprobe fwctl' "$example_dir/dpu/build/install-kubernetes.sh"
+grep -Fxq 'test -d /sys/class/fwctl' "$example_dir/dpu/build/install-kubernetes.sh"
 
 # Avoid the slow kernel-image scan under ARM emulation, not needrestart's
 # service/library checks. Evaluate the actual configuration as Perl.
@@ -59,7 +59,7 @@ perl -e '
   die "unexpected needrestart configuration" unless
     $nrconf{kernelhints} == 0 && $nrconf{restart} eq "a" &&
     $nrconf{interpscan} == 1 && keys(%nrconf) == 3;
-' "$example_dir/dpu/$restart_config"
+' "$example_dir/dpu/build/$restart_config"
 grep -Fq "source      = \"$restart_config\"" "$image"
 grep -Fq "destination = \"/tmp/$restart_config\"" "$image"
 grep -Fq 'sudo install -d -m 0755 /etc/needrestart/conf.d' "$image"
@@ -69,8 +69,8 @@ grep -Fq "sudo install -m 0644 /tmp/$restart_config /etc/needrestart/conf.d/$res
 # too short on an emulated ARM DPU. Ship only a bounded timeout override;
 # retain upstream's cleanup command and failure handling.
 cleanup_override=10-nico-local-netplan-timeout.conf
-test -f "$example_dir/dpu/$cleanup_override"
-test "$(sed '/^[[:space:]]*#/d; /^[[:space:]]*$/d' "$example_dir/dpu/$cleanup_override")" = "$(printf '[Service]\nTimeoutStartSec=120s')"
+test -f "$example_dir/dpu/build/$cleanup_override"
+test "$(sed '/^[[:space:]]*#/d; /^[[:space:]]*$/d' "$example_dir/dpu/build/$cleanup_override")" = "$(printf '[Service]\nTimeoutStartSec=120s')"
 grep -Fq "source      = \"$cleanup_override\"" "$image"
 grep -Fq "destination = \"/tmp/$cleanup_override\"" "$image"
 grep -Fq 'sudo install -d -m 0755 /etc/systemd/system/netplan-ovs-cleanup.service.d' "$image"
@@ -102,7 +102,7 @@ build_bootcmd=$(awk '
 # primary config later. Keep a named loopback-only bootstrap config; it must
 # not become a usable standalone pod network.
 jq -e '. == {cniVersion:"0.3.1",name:"dpf-bootstrap-loopback",type:"loopback"}' \
-  "$example_dir/dpu/99-loopback.conf" >/dev/null
+  "$example_dir/dpu/build/99-loopback.conf" >/dev/null
 grep -Fq 'source      = "99-loopback.conf"' "$image"
 grep -Fq 'destination = "/tmp/99-loopback.conf"' "$image"
 grep -Fq 'sudo install -m 0644 /tmp/99-loopback.conf /etc/cni/net.d/99-loopback.conf' "$image"
@@ -118,7 +118,7 @@ awk '/content     = <<-SCRIPT/ {inside=1; next}
   inside {sub(/^      /, ""); gsub(/\$\$\{/, "${"); print}' "$image" | sh -n
 
 # DPF owns kubelet startup after creating SFs, including on later boots.
-kubelet_setup=$(sed -n '/^systemctl .*kubelet\.service$/p' "$example_dir/dpu/install-kubernetes.sh")
+kubelet_setup=$(sed -n '/^systemctl .*kubelet\.service$/p' "$example_dir/dpu/build/install-kubernetes.sh")
 (
   kubelet_enabled=true
   kubelet_running=true
@@ -179,9 +179,8 @@ grep -Fq 'DPU_CONTROL_MODE=$${DPU_CONTROL_MODE:-dpf}' "$image"
 grep -Fq '[ "$DPU_CONTROL_MODE" = dpf ]' "$image"
 grep -Fq 'systemctl restart nico-local-hardware-init.service' "$image"
 grep -Fq '/usr/local/libexec/run-nico-dpu-scout' "$image"
-grep -Fq 'source      = var.nico_local_firmware_media_binary' "$image"
 grep -Fq 'systemctl enable nico-local-ovs-sockets.service' "$image"
-sockets_unit=$example_dir/dpu/nico-local-ovs-sockets.service
+sockets_unit=$example_dir/dpu/build/nico-local-ovs-sockets.service
 grep -Fxq 'RuntimeDirectoryPreserve=yes' "$sockets_unit"
 grep -Fxq 'ExecStart=/bin/mount --bind /run/openvswitch /run/nico-local-ovs' "$sockets_unit"
 for retired in host-link vf-link ovsdb-proxy platform-detect; do

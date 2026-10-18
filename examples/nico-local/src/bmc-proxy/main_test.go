@@ -17,7 +17,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/examples/nico-local/src/internal/installermedia"
+	"github.com/nvidia-dev/vmctl/internal/installermedia"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -37,9 +37,8 @@ func TestInstanceInventory(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := instance{
-			listenAddress: fmt.Sprintf("192.168.50.250:%d", 18442+number),
-			mediaAddress:  fmt.Sprintf("192.168.50.250:%d", 18542+number),
-			bmcMAC:        fmt.Sprintf("02:00:00:%02x:00:01", number),
+			listenAddress: ":443",
+			mediaAddress:  "127.0.0.1:18543",
 			pfMAC:         fmt.Sprintf("02:00:00:%02x:00:02", number),
 			dpuMAC:        fmt.Sprintf("02:00:00:%02x:00:03", number),
 		}
@@ -156,7 +155,7 @@ func TestSimpleUpdateBootsExactMediaWithoutPXEAndKeepsRetryIdentity(t *testing.T
 	config := dpfConfigHeader + "\nnetwork: {}\nEOF\n" + dpfUserdataHeader + "\n#cloud-config\nEOF\n"
 	var imageURL, requestID string
 	var operations []string
-	p := &proxy{instance: instance{mediaAddress: "192.168.50.250:18543"}, media: store,
+	p := &proxy{instance: instance{mediaAddress: "127.0.0.1:18543"}, media: store,
 		resolve: func(_, _ string) (string, error) { return "10.0.0.1", nil }}
 	p.client = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		operations = append(operations, req.Method+" "+req.URL.Path)
@@ -254,7 +253,7 @@ func TestSystemDoesNotClaimBootBeforeInstallation(t *testing.T) {
 }
 
 func TestMediaBootRejectsMissingOrMismatchedIdentity(t *testing.T) {
-	const image = "http://192.168.50.250:18543/provisioning/request.img"
+	const image = "http://127.0.0.1:18543/provisioning/request.img"
 	for _, tc := range []struct {
 		name, media, ack string
 		status, posts    int
@@ -292,5 +291,28 @@ func TestMediaBootRejectsMissingOrMismatchedIdentity(t *testing.T) {
 				t.Fatalf("posts=%d", posts)
 			}
 		})
+	}
+}
+
+func TestLocalBackendDoesNotRequireNeighbors(t *testing.T) {
+	p := &proxy{resolve: func(_, _ string) (string, error) { t.Fatal("backend tried neighbor discovery"); return "", nil }}
+	got, err := p.upstreamURL(context.Background(), "/redfish/v1/Systems/Bluefield?x=1")
+	if err != nil || got.String() != "https://127.0.0.1:8443/redfish/v1/Systems/Bluefield?x=1" {
+		t.Fatalf("local backend: %v %v", got, err)
+	}
+}
+
+func TestDPUStatusAddressUsesBMCInterface(t *testing.T) {
+	got, err := statusAddress("02:00:00:03:00:03", "enp0s3")
+	if err != nil || got != "fe80::ff:fe03:3%enp0s3" {
+		t.Fatalf("DPU status address: %q %v", got, err)
+	}
+	for _, mac := range []string{"invalid", "02:00:00:00:00:00:00:01"} {
+		if _, err := statusAddress(mac, "enp0s3"); err == nil {
+			t.Fatalf("accepted invalid MAC %s", mac)
+		}
+	}
+	if _, err := statusAddress("02:00:00:03:00:03", ""); err == nil {
+		t.Fatal("accepted missing interface")
 	}
 }

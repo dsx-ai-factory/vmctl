@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 example_dir=$(cd -- "$(dirname -- "$0")/../.." && pwd)
-check() { awk -f "$example_dir/dpu/external-fmds.awk"; }
+check() { awk -f "$example_dir/dpu/build/external-fmds.awk"; }
 metric=carbide_dpu_agent_fmds_external_connected
 printf '# TYPE %s gauge\n%s 1\n' "$metric" "$metric" | check
 for invalid in "$metric 0" '' "$metric 2" "$metric unknown" \

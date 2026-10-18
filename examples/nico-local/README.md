@@ -38,7 +38,7 @@ systemctl --user show vm-daemon.service -p MainPID -p ExecStart
 ```
 
 Install missing build dependencies with `sudo vm host deps --install --build-tools`.
-Export the [stock CNI image](cni-image/README.md), then from the repository root:
+Export the [stock CNI image](../../library/nico/lab/build/cni-image/README.md), then from the repository root:
 
 ```sh
 export NICO_LOCAL_OVS_CNI_ARTIFACTS=/absolute/path/to/cni-build-output
@@ -68,8 +68,8 @@ For the full test flow, use `test.sh` instead of starting a second run:
 
 It runs local regressions, provisioning, firmware/media/power checks, tenant
 traffic and control-plane restart recovery. Confirm earlier tests have stopped
-before starting another. Successful runs remove the lab unless
-`NICO_LOCAL_KEEP=true`; failures retain it for diagnosis. Clean up with:
+before starting another. The lab is retained after success, failure, or interruption
+so its state and logs remain available. Remove it explicitly when finished:
 
 ```sh
 ./examples/nico-local/down.sh
@@ -93,6 +93,19 @@ update selects the exact BFB/config; the BMC boots installer media once,
 the installer writes the DPU OS, and the installed OS consumes DPF's seed.
 Native agents perform discovery and cluster enrollment.
 
+The lab [BMC image](bmc/build/Image.pkr.hcl) inherits the library BMC image.
+Each DPU BMC runs its Redfish compatibility proxy on port 443 and forwards
+ordinary requests to the local BMC backend on port 8443. Installer media and
+request state live on that BMC; media transfer uses its loopback interface and
+the library BMC's existing vsock upload. Host BMCs retain the library service
+on port 443. The control plane does not intercept or redirect BMC traffic.
+
+Installation status travels directly from each BMC to its DPU over IPv6
+link-local on the OOB interface. The installer and DPU OS configure the same
+MAC-derived EUI-64 address, so status checks do not depend on DHCP addresses or
+the control plane's ARP cache. The control-plane build exports the installer
+media template as a build artifact, which is packaged into the derived BMC image.
+
 The lab BFB contains an LZ4-compressed tar of the raw disk, a checksum manifest,
 and readable DPF inventory. QCOW2 conversion runs once in the image build;
 the Go DPU installer stream-decompresses with Linux direct I/O, flushes the disk,
@@ -105,8 +118,8 @@ between the main deployment and focused tests:
 
 | Artifact | Hardware accommodation |
 |---|---|
-| [Stock HBN selection](hbn/configure-site.sh) | Selects vendor doca-hbn 3.4.0 through NICo |
-| [OVS CNI image](cni-image/README.md) | Unmodified vendor CNI for native SF ports |
+| [Stock HBN selection](../../library/nico/lab/build/hbn/configure-site.sh) | Selects vendor doca-hbn 3.4.0 through NICo |
+| [OVS CNI image](../../library/nico/lab/build/cni-image/README.md) | Unmodified vendor CNI for native SF ports |
 
 ## Images and configuration
 
@@ -148,8 +161,19 @@ after image-owned Helm upgrades. Its upstream chart source is unchanged.
 
 Treat images like Docker images: explicitly rebuild changed parents with
 `vm image build`, then their children. A child never rebuilds its parent.
-Changes outside a build directory (including shared chart/Go source) can
-require an explicit force rebuild. Local edits do not update running VMs.
+Each NICo recipe keeps its scripts and assets inside its `build/` directory.
+Preparation stages generated binaries, exported disks, and CNI artifacts into
+that recipe’s `build/inputs/` before invoking `vm image build`. Their contents
+therefore participate in its cache key; a changed parent digest invalidates its
+children. Unchanged inputs remain cached. Local edits do not update running VMs.
+The lab retains its exported installer template under `build/output/` for BMC
+builds. If that output is missing, preparation rebuilds its producer to recover
+it, because a VM image cache hit does not repeat file downloads.
+
+Architecture variants own complete copies of their provisioning files. The
+`tests/build-context` check enforces that shared copies stay identical and that
+no recipe reads host files outside its build directory. After changing shared
+provisioning logic, update each consuming variant.
 
 The management deps image enables Multus. DPU images start with loopback-only
 `99-loopback.conf`; DPF installs `00-multus.conf` with its Flannel delegate.
@@ -170,29 +194,20 @@ resolver through the VM DNS endpoint; it does not select a public DNS provider.
 An explicit IP remains supported for deployments that require one.
 
 Admin uses `192.168.49.0/24`; OOB uses `192.168.50.0/24`.
-Service VIPs use `192.168.51.0/24`. The control-plane image build reads its
-topology from the rendered stack and bakes the Helm configuration and DNS
-records into the image. First boot validates those settings rather than
-changing VIPs. Changing the captured control-plane topology, attachment
-addresses, host inventory, or host architecture requires rebuilding the lab image.
+Service VIPs use `192.168.51.0/24`. Image builds install the services and package
+BFB, HBN, CNI, and PXE artifacts. Applications are captured at zero replicas.
 
-Keep configuration in the image whenever its inputs are available during the
-build. Startup should validate that configuration and activate services, rather
-than patching a generic image into the desired lab.
+First boot applies topology from the VM environment through Helm, refreshes
+Unbound's DNS forwarders and local records, and waits for its restart. It then
+configures the packaged DPU selections and network attachments before starting
+API, REST, and discovery. The current DHCP resolver is used when
+`NICO_SITE_UPSTREAM_DNS=auto`; build-time resolver addresses are not retained.
 
-| Image build | Startup work and why it remains |
-| --- | --- |
-| Service VIPs, DNS records, Helm site configuration | Create bridges for the actual VM interfaces |
-| BFB, stock HBN chart, and CNI selection | Refresh cloned certificates, unseal Vault, and publish the current site root |
-| PXE URLs, DHCP settings, Multus definitions, and pod attachment annotations | Start the stopped applications after their bridges exist; check their actual attachments |
-| DPF API/BFB endpoints, Argo repository, and Flannel interface selection | Start BMC proxies and discover current neighbors; install trust for the newly generated proxy certificate |
-| Packaged artifacts and application templates | Wait for authenticated Temporal readiness, initialize site agents, and seed credentials against the running identity services |
+Certificate refresh, Vault unsealing, registry trust, and site-agent readiness
+are also completed before enrollment. Topology is applied at first boot rather
+than validated against a build-time snapshot. Changes to packaged artifacts or
+host architecture still require rebuilding the corresponding images.
 
-Image finalization captures attached applications at zero replicas. First boot
-does not reapply the baked chart selections or rewrite those pod templates.
-DPF catalog reconciliation and the registry CA update still follow API startup,
-because they depend on its current catalog and freshly generated trust. Legacy
-images without the build markers retain the prior setup path.
 Hosts have no virtio network attachments: provisioning and tenant traffic use
 the native mlx5 host function. The control plane retains its admin attachment
 and DPUs retain their OOB management attachments.
@@ -408,7 +423,7 @@ On Spark, export the stock CNI, then use the normal build and provisioning flow:
 
 ```sh
 output=$(mktemp -d /tmp/nico-stock-cni.XXXXXXXX)
-bash examples/nico-local/cni-image/export-stock.sh "$output"
+bash library/nico/lab/build/cni-image/export-stock.sh "$output"
 export NICO_LOCAL_OVS_CNI_ARTIFACTS="$output"
 export NICO_LOCAL_PROFILE=spark
 export NICO_LOCAL_HOST_COUNT=3

@@ -5,7 +5,7 @@
 set -eu
 
 test_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-prepare_script=$test_dir/../../prepare-prereqs-values.py
+prepare_script=$test_dir/../../build/prepare-prereqs-values.py
 
 python3 - "$prepare_script" <<'PY'
 import importlib.util

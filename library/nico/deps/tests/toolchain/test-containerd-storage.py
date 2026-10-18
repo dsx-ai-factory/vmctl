@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 
 def module(filename):
-    path = Path(__file__).resolve().parents[2] / filename
+    path = Path(__file__).resolve().parents[2] / "build" / filename
     spec = importlib.util.spec_from_file_location(path.stem, path)
     result = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(result)

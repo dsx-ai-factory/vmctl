@@ -14,16 +14,6 @@ packer {
 locals {
   vm_name = "library/nico-images-arm64"
   vm_from = "library/nico-deps-arm64:latest"
-  vm_input_paths = [
-    "nico/images/arm64-services.Dockerfile",
-    "nico/images/build-arm64-nico.sh",
-    "nico/images/build-dhcp-server.sh",
-    "nico/images/build-dpf-services.sh",
-    "nico/images/build-dpu-agent.sh",
-    "nico/images/cleanup-build-registry.sh",
-    "nico/images/provision.sh",
-    "nico/images/unbound.Dockerfile",
-  ]
 }
 
 variable "vm_ssh_authorized_key" {
@@ -137,43 +127,43 @@ build {
   }
 
   provisioner "file" {
-    source      = "../../images/build-arm64-nico.sh"
+    source      = "build-arm64-nico.sh"
     destination = "/tmp/nico-build-arm64"
   }
 
   provisioner "file" {
-    source      = "../../images/build-dhcp-server.sh"
+    source      = "build-dhcp-server.sh"
     destination = "/tmp/nico-build-dhcp-server"
   }
 
   provisioner "file" {
-    source      = "../../images/build-dpu-agent.sh"
+    source      = "build-dpu-agent.sh"
     destination = "/tmp/nico-build-dpu-agent"
   }
 
   provisioner "file" {
-    source      = "../../images/build-dpf-services.sh"
+    source      = "build-dpf-services.sh"
     destination = "/tmp/nico-build-dpf-services"
   }
 
   provisioner "file" {
-    source      = "../../images/cleanup-build-registry.sh"
+    source      = "cleanup-build-registry.sh"
     destination = "/tmp/nico-cleanup-build-registry"
   }
 
   provisioner "file" {
-    source      = "../../images/arm64-services.Dockerfile"
+    source      = "arm64-services.Dockerfile"
     destination = "/tmp/arm64-services.Dockerfile"
   }
 
   provisioner "file" {
-    source      = "../../images/unbound.Dockerfile"
+    source      = "unbound.Dockerfile"
     destination = "/tmp/nico-unbound.Dockerfile"
   }
 
   provisioner "shell" {
     execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
-    script          = "../../images/provision.sh"
+    script          = "provision.sh"
   }
 }
 

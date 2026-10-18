@@ -4,15 +4,15 @@
 set -euo pipefail
 test_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo_root=$(cd -- "$test_dir/../../../.." && pwd)
+python3 "$test_dir/test-rest.py"
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
 install -m 0755 "$test_dir/testdata/curl" "$fixture/curl"
-grep -Fq 'NICO_LOCAL_VERIFY_UNALLOCATED_HOST=false' "$repo_root/examples/nico-local/configure-tenant.sh"
-grep -Fq 'NICO_LOCAL_VPC_WAIT_SECONDS=${NICO_LOCAL_VPC_WAIT_SECONDS:-1800}' "$repo_root/examples/nico-local/configure-tenant.sh"
+python3 "$test_dir/test-wrapper.py"
 export PATH="$fixture:$PATH" REQUEST_LOG="$fixture/requests"
 run_configure() {
   printf 'test-token\n' | NICO_LOCAL_REST_API=http://lab \
-    NICO_LOCAL_VPC_WAIT_SECONDS=${TEST_WAIT_SECONDS:-0} sh "$repo_root/library/nico/lab/configure-vpc.sh"
+    NICO_LOCAL_VPC_WAIT_SECONDS=${TEST_WAIT_SECONDS:-0} sh "$repo_root/library/nico/lab/build/configure-vpc.sh"
 }
 NICO_LOCAL_VERIFY_UNALLOCATED_HOST=false run_configure > "$fixture/two-hosts"
 grep -Fq 'third-host isolation was not checked' "$fixture/two-hosts"

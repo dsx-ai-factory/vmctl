@@ -20,20 +20,11 @@ for focused_test in "$example_dir"/tests/*/test.sh; do
   bash "$focused_test"
 done
 
-cleanup() {
-  status=$?
-  trap - EXIT INT TERM
-  if [ "$status" -eq 0 ] && [ "${NICO_LOCAL_KEEP:-false}" != true ]; then
-    VM_BIN="$VM_BIN" "$example_dir/down.sh"
-  elif [ "$status" -ne 0 ]; then
-    echo "NICo-local lab retained for diagnosis; clean it with $example_dir/down.sh" >&2
-  fi
-  exit "$status"
-}
-trap cleanup EXIT INT TERM
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 VM_BIN="$VM_BIN" "$example_dir/run.sh" "$@"
-NICO_LOCAL_OVS_CNI_IMAGE=$("$VM_BIN" shell nico-local-dpf-nico -- \
+NICO_LOCAL_OVS_CNI_IMAGE=$(timeout --kill-after=5s 30s "$VM_BIN" shell nico-local-dpf-nico -- \
   cat /usr/share/nico-local/ovs-cni/cni-cluster.ref)
 export NICO_LOCAL_OVS_CNI_IMAGE
 VM_BIN="$VM_BIN" \

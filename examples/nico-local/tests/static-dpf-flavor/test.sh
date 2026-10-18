@@ -7,7 +7,7 @@ set -euo pipefail
 test_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 example_dir=$(cd -- "$test_dir/../.." && pwd)
 repo_root=$(cd -- "$example_dir/../.." && pwd)
-configure=${NICO_LOCAL_STATIC_DPF_TEST_COMMAND:-$repo_root/library/nico/lab/configure-static-dpf.sh}
+configure=${NICO_LOCAL_STATIC_DPF_TEST_COMMAND:-$repo_root/library/nico/lab/build/configure-static-dpf.sh}
 
 work_dir=$(mktemp -d)
 cleanup() {
@@ -282,6 +282,6 @@ if FAKE_DPUSETS='{"items":[{"spec":{"dpuTemplate":{"spec":{"dpuFlavor":"carbide-
 fi
 test ! -e "$FAKE_OPERATIONS"
 grep -Fxq 'Cannot release a DPU flavor referenced by an independently owned DPUSet' "$work_dir/external-set.log"
-grep -Fq '/tmp/nico-local-configure-static-dpf --image-build' "$repo_root/library/nico/lab/provision.sh"
+grep -Fq '/tmp/nico-local-configure-static-dpf --image-build' "$repo_root/library/nico/lab/build/provision.sh"
 
 echo 'Static DPF flavor configuration legally replaces the immutable object and is restart-idempotent.'

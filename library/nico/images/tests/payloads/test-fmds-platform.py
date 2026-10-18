@@ -11,7 +11,7 @@ import unittest
 
 
 TEST_DIR = Path(__file__).resolve().parent
-SCRIPTS = (TEST_DIR.parents[1] / "provision.sh", TEST_DIR / "test.sh")
+SCRIPTS = (TEST_DIR.parents[1] / "build" / "provision.sh", TEST_DIR / "test.sh")
 
 
 class FMDSPlatformTest(unittest.TestCase):

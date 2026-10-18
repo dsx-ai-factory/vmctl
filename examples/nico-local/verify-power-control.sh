@@ -22,8 +22,8 @@ esac
 target="nico-local-dpf-$role-$number"
 bmc="nico-local-dpf-$role-bmc-$number"
 
-before=$($VM_BIN shell "$target" -- cat /proc/sys/kernel/random/boot_id)
-$VM_BIN shell "$bmc" -- \
+before=$(timeout --kill-after=5s 30s "$VM_BIN" shell "$target" -- cat /proc/sys/kernel/random/boot_id)
+timeout --kill-after=5s 30s "$VM_BIN" shell "$bmc" -- \
   curl --fail --silent --show-error --insecure \
     --user "$BMC_USERNAME:$BMC_PASSWORD" \
     --header 'Content-Type: application/json' \
@@ -32,10 +32,10 @@ $VM_BIN shell "$bmc" -- \
     "https://127.0.0.1/redfish/v1/Systems/$system_id/Actions/ComputerSystem.Reset" >/dev/null
 
 for attempt in $(seq 1 120); do
-  if after=$($VM_BIN shell "$target" -- cat /proc/sys/kernel/random/boot_id 2>/dev/null) &&
+  if after=$(timeout --kill-after=5s 30s "$VM_BIN" shell "$target" -- cat /proc/sys/kernel/random/boot_id 2>/dev/null) &&
     [ "$after" != "$before" ]; then
     for report_attempt in $(seq 1 60); do
-      if $VM_BIN shell "$target" -- sudo sh -ec '
+      if timeout --kill-after=5s 30s "$VM_BIN" shell "$target" -- sudo sh -ec '
           test -f /run/nico-native-ovs-configured
           systemctl is-active --quiet ovs-vswitchd.service
           for port in p0 p1 hostpf0; do

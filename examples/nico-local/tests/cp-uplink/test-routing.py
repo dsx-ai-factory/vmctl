@@ -56,7 +56,7 @@ class ReturnRouteTest(unittest.TestCase):
                 # Regenerating the CP base file on reboot retains the drop-in.
                 base.write_text('regenerated base\n')
                 self.assertEqual(target.read_text(), contents)
-                changed = UPLINK.guest_script(interface, filename, contents.replace('10.125.0.', '10.126.0.'))
+                changed = UPLINK.guest_script(interface, filename, contents + '\n# changed configuration\n')
                 changed = changed.replace('/etc/systemd/network', str(network))
                 result = subprocess.run(['sh', '-ec', changed], env=env, capture_output=True, text=True)
                 self.assertNotEqual(result.returncode, 0)

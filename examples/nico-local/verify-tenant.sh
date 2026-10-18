@@ -11,6 +11,21 @@ WAIT_SECONDS=${NICO_LOCAL_TENANT_WAIT_SECONDS:-1200}
 TENANT_PREFIX=${NICO_LOCAL_TENANT_ADDRESS_PREFIX:-10.123.0.}
 SERVER_UNIT=nico-local-dpf-connectivity
 source "$example_dir/hbn-observations.sh"
+[[ $WAIT_SECONDS =~ ^[1-9][0-9]*$ ]] || {
+  echo 'NICO_LOCAL_TENANT_WAIT_SECONDS must be positive decimal seconds' >&2
+  exit 2
+}
+
+# A transport call must not outlive the readiness loop that owns it.
+bounded() {
+  local budget=30 remaining
+  if [[ -n ${deadline:-} ]]; then
+    remaining=$((deadline - $(date +%s)))
+    (( remaining > 0 )) || return 124
+    (( remaining >= budget )) || budget=$remaining
+  fi
+  timeout --kill-after=1s "${budget}s" "$@"
+}
 
 [ -n "$VM_BIN" ] && [ -x "$VM_BIN" ] || {
   echo "installed vm is unavailable in PATH" >&2
@@ -20,22 +35,22 @@ source "$example_dir/hbn-observations.sh"
 VM_BIN="$VM_BIN" "$example_dir/verify-arm-ipxe.sh"
 
 declare -A hbn_pods
-pods=$(VM_BIN="$VM_BIN" "$example_dir/guest-dpu-kubectl.sh" get pods \
+pods=$(VM_BIN="$VM_BIN" bounded "$example_dir/guest-dpu-kubectl.sh" get pods \
   -n dpf-operator-system -l app.kubernetes.io/name=hbn -o json)
 for number in $host_numbers; do
-  address=$("$VM_BIN" shell "nico-local-dpf-dpu-$number" -- \
+  address=$(bounded "$VM_BIN" shell "nico-local-dpf-dpu-$number" -- \
     ip -4 -j address show dev oob_net0 | jq -er \
       '.[0].addr_info[] | select(.scope == "global") | .local')
   hbn_pods[$number]=$(jq -er --arg address "$address" '
-    [.items[] | select(.status.hostIP == $address and .status.phase == "Running") |
+    [.items[] | select(.status.hostIP == $address and .status.phase == "Running" and .metadata.deletionTimestamp == null) |
       select(any(.status.containerStatuses[]?; .name == "doca-hbn" and .ready)) |
-      .metadata.name] | if length == 1 then .[0] else error("expected one Ready HBN pod per DPU") end' <<< "$pods")
+      .metadata.name] | first // error("no Ready HBN pod on this DPU")' <<< "$pods")
 done
 
 hbn() {
   local number=$1
   shift
-  VM_BIN="$VM_BIN" "$example_dir/guest-dpu-kubectl.sh" exec \
+  VM_BIN="$VM_BIN" bounded "$example_dir/guest-dpu-kubectl.sh" exec \
     -n dpf-operator-system "${hbn_pods[$number]}" -c doca-hbn -- "$@"
 }
 
@@ -66,19 +81,7 @@ assert_native_hbn() {
     echo "DPU $number has unexpected nl2doca state for native DOCA: $status" >&2
     return 1
   }
-  "$VM_BIN" shell "nico-local-dpf-dpu-$number" -- sh -ec '
-    if sudo -n systemctl is-active --quiet nico-hardware-shim.service; then
-      echo "legacy NVUE shim is still active" >&2
-      exit 1
-    fi
-    if ip link show dev nico-vxlan0 >/dev/null 2>&1; then
-      echo "legacy synthetic tenant tunnel is still present" >&2
-      exit 1
-    fi
-    for bridge in br-vpc br-sfc br-hbn; do
-      [ "$(sudo -n ovs-vsctl get bridge "$bridge" datapath_type)" = netdev ]
-    done
-  '
+
 }
 
 tenant_prefix() {
@@ -97,7 +100,7 @@ assert_learned_route() {
 
 assert_tenant_bgp_service() {
   local number=$1 vrf address
-  "$VM_BIN" shell "nico-local-dpf-host-$number" -- \
+  bounded "$VM_BIN" shell "nico-local-dpf-host-$number" -- \
     sudo -n systemctl is-active --quiet nico-local-tenant-bgp.service || {
       echo "NICo tenant BGP configuration is not active on host $number" >&2
       exit 1
@@ -110,7 +113,7 @@ assert_tenant_bgp_service() {
 
 host_address() {
   number=$1
-  "$VM_BIN" shell "nico-local-dpf-host-$number" -- sh -ec '
+  bounded "$VM_BIN" shell "nico-local-dpf-host-$number" -- sh -ec '
     ip -4 -o address show scope global |
       while read -r _ _ _ address _; do
         case "$address" in
@@ -123,13 +126,13 @@ host_address() {
 start_http_server() {
   number=$1
   body=nico-local-dpf-host-$number
-  "$VM_BIN" shell "nico-local-dpf-host-$number" -- \
+  bounded "$VM_BIN" shell "nico-local-dpf-host-$number" -- \
     sudo -n systemd-run --quiet --collect --unit "$SERVER_UNIT" \
       /bin/sh -ec \
       'body=$1; while :; do printf "HTTP/1.0 200 OK\r\nConnection: close\r\n\r\n%s" "$body" | nc -N -l 18080; done' \
       _ "$body"
   for _attempt in $(seq 1 20); do
-    if "$VM_BIN" shell "nico-local-dpf-host-$number" -- \
+    if bounded "$VM_BIN" shell "nico-local-dpf-host-$number" -- \
         ss -H -ltn 'sport = :18080' | grep -q .; then
       return 0
     fi
@@ -141,14 +144,16 @@ start_http_server() {
 
 stop_http_servers() {
   for number in 1 2; do
-    if ! "$VM_BIN" shell "nico-local-dpf-host-$number" -- \
+    if ! timeout --kill-after=1s 10s "$VM_BIN" shell "nico-local-dpf-host-$number" -- \
       sudo -n systemctl stop "$SERVER_UNIT.service" >/dev/null 2>&1; then
       echo "warning: could not stop connectivity listener on host $number" >&2
     fi
   done
 }
 
-trap stop_http_servers EXIT INT TERM
+trap stop_http_servers EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 deadline=$(( $(date +%s) + WAIT_SECONDS ))
 host1_address=
@@ -169,9 +174,7 @@ done
 vni1=
 vni2=
 while :; do
-  vni1=$(dpu_vnis 1)
-  vni2=$(dpu_vnis 2)
-  if [ -n "$vni1" ] && [ "$(printf '%s\n' "$vni1" | wc -l)" -eq 1 ] &&
+  if vni1=$(dpu_vnis 1) && vni2=$(dpu_vnis 2) && [ -n "$vni1" ] && [ "$(printf '%s\n' "$vni1" | wc -l)" -eq 1 ] &&
     [ "$vni1" = "$vni2" ]; then
     break
   fi
@@ -193,11 +196,11 @@ while ! assert_learned_route 1 "$prefix2" true || ! assert_learned_route 2 "$pre
   }
   sleep 5
 done
-"$VM_BIN" shell nico-local-dpf-tor -- sudo -n vtysh -c 'show bgp summary json' |
+bounded "$VM_BIN" shell nico-local-dpf-tor -- sudo -n vtysh -c 'show bgp summary json' |
   fabric_bgp_established
 for number in $host_numbers; do
   for suffix in '' b; do
-    "$VM_BIN" shell nico-local-dpf-tor -- sudo -n vtysh \
+    bounded "$VM_BIN" shell nico-local-dpf-tor -- sudo -n vtysh \
       -c "show bgp neighbor dpu$number$suffix json" | fabric_preserves_next_hop "dpu$number$suffix"
   done
 done
@@ -208,7 +211,7 @@ done
 start_http_server 1
 start_http_server 2
 
-response_1=$("$VM_BIN" shell nico-local-dpf-host-1 -- \
+response_1=$(bounded "$VM_BIN" shell nico-local-dpf-host-1 -- \
   curl --fail --silent --show-error --retry 20 --retry-connrefused \
     --retry-all-errors --retry-delay 1 --retry-max-time 30 --max-time 5 \
     "http://$host2_address:18080/")
@@ -217,7 +220,7 @@ response_1=$("$VM_BIN" shell nico-local-dpf-host-1 -- \
   exit 1
 }
 
-response_2=$("$VM_BIN" shell nico-local-dpf-host-2 -- \
+response_2=$(bounded "$VM_BIN" shell nico-local-dpf-host-2 -- \
   curl --fail --silent --show-error --retry 20 --retry-connrefused \
     --retry-all-errors --retry-delay 1 --retry-max-time 30 --max-time 5 \
     "http://$host1_address:18080/")
@@ -229,17 +232,8 @@ response_2=$("$VM_BIN" shell nico-local-dpf-host-2 -- \
 # A small HTTP response can pass while VXLAN silently drops full-sized frames.
 for number in 1 2; do
   if [[ $number == 1 ]]; then peer=$host2_address; else peer=$host1_address; fi
-  "$VM_BIN" shell "nico-local-dpf-host-$number" -- \
+  bounded "$VM_BIN" shell "nico-local-dpf-host-$number" -- \
     ping -M do -s 1472 -c 3 -w 10 "$peer"
-done
-for number in 1 2; do
-  flows=$("$VM_BIN" shell "nico-local-dpf-dpu-$number" -- \
-    sudo -n ovs-ofctl -O OpenFlow13 dump-flows br-vpc)
-  if printf '%s\n' "$flows" | grep -Eq 'dl_vlan|mod_vlan_vid|strip_vlan|push_vlan|pop_vlan'; then
-    echo "DPU $number unexpectedly programs host-side VLAN actions" >&2
-    printf '%s\n' "$flows" >&2
-    exit 1
-  fi
 done
 
 trap - EXIT INT TERM

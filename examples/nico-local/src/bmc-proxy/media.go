@@ -16,7 +16,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nvidia-dev/vmctl/examples/nico-local/src/internal/installermedia"
+	"github.com/nvidia-dev/vmctl/internal/installermedia"
 )
 
 type mediaStore struct {

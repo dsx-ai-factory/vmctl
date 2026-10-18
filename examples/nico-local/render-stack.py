@@ -68,7 +68,7 @@ def render(count, native_arm=None):
                 # The EL2/SVE settings and newer ARM firmware are ARM-specific.
                 vm.pop("machine_type", None)
                 vm["cpu_model"] = "host"
-                vm["firmware"] = "host/output/host-firmware.fd"
+                vm["firmware"] = "host/build/output/host-firmware.fd"
             for device in vm.get("devices", {}).values():
                 if "network" in device:
                     device["network"] = device["network"].replace("-uplink-1", f"-uplink-{number}")

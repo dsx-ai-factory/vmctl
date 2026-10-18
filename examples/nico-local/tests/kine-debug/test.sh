@@ -5,7 +5,7 @@ set -euo pipefail
 
 test_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(cd -- "$test_dir/../../../.." && pwd)
-lab=$repo_root/library/nico/lab
+lab=$repo_root/library/nico/lab/build
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
 

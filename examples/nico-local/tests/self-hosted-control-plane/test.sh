@@ -7,8 +7,8 @@ set -euo pipefail
 test_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 example_dir=$(cd -- "$test_dir/../.." && pwd)
 repo_root=$(cd -- "$example_dir/../.." && pwd)
-lab_dir=$repo_root/library/nico/lab
-control_plane=$repo_root/library/nico/control-plane
+lab_dir=$repo_root/library/nico/lab/build
+control_plane=$repo_root/library/nico/control-plane/build
 stack=$example_dir/vm.yaml
 
 python3 "$test_dir/test-site-config.py"
@@ -86,7 +86,7 @@ grep -Fq 'interface:"oob"' "$lab_dir/attach-nico.sh"
 
 if rg -n -- '--skip-[a-z-]+' \
     "$example_dir/prepare.sh" "$example_dir/provision-dpf.sh" \
-    "$example_dir/dpu" "$example_dir/src" "$lab_dir"; then
+    "$example_dir/dpu/build" "$example_dir/src" "$lab_dir"; then
   echo 'NICo-local DPF contains a forbidden skip flag' >&2
   exit 1
 fi
@@ -98,8 +98,8 @@ if rg -n 'defer-dpf-site-activation|nico-dpu-agent-dpf-host-flint|nico-local-qem
   exit 1
 fi
 test ! -e "$example_dir/dpu/build-dpf-agent.sh"
-test ! -e "$example_dir/dpu/nico-local-dpf-dpu-agent.conf"
-test ! -e "$example_dir/dpu/nico-local-qemu-dpuagent.patch"
+test ! -e "$example_dir/dpu/build/nico-local-dpf-dpu-agent.conf"
+test ! -e "$example_dir/dpu/build/nico-local-qemu-dpuagent.patch"
 test ! -e "$control_plane/defer-dpf-site-activation.patch"
 
 grep -Fq 'dpu-config-media.patch' "$repo_root/library/bmc/bmc-mock/build.sh"
@@ -107,7 +107,7 @@ if grep -Fq 'BMC_MOCK_IMAGE:' "$stack"; then
   echo 'NICo BMCs must inherit the library application instead of pulling from the controller' >&2
   exit 1
 fi
-grep -Fq '. /etc/vm/bmc-defaults' "$example_dir/bmc/first-boot.sh"
+grep -Fq '. /etc/vm/bmc-defaults' "$example_dir/bmc/build/first-boot.sh"
 if find "$repo_root/library/nico" "$example_dir" -type f -name '*.patch' \
     ! -path '*/bmc-mock/*' \
     -print -quit | grep -q .; then
@@ -115,15 +115,7 @@ if find "$repo_root/library/nico" "$example_dir" -type f -name '*.patch' \
   exit 1
 fi
 
-shim_names=(
-  bmc-proxy dhcp-relay firmware-installer firmware-media hardware-init
-  registry-proxy installer-media
-)
-for shim in "${shim_names[@]}"; do
-  test -f "$example_dir/src/$shim/main.go"
-  grep -Fq 'package main' "$example_dir/src/$shim/main.go"
-done
-(cd "$repo_root" && go test ./examples/nico-local/src/...)
+(cd "$repo_root" && go test ./examples/nico-local/src/... ./library/dpu/build/cmd/... ./internal/installermedia)
 
 # VMaaS hosts use 32 GiB; native MFT and DPF services need 12 GiB per DPU.
 test "$(grep -c 'memory_mib: 32768' "$example_dir/vm.yaml")" -eq 2
@@ -139,13 +131,9 @@ grep -Fq 'value: oci://192.168.49.250:32443/nico' "$example_dir/vm.yaml"
 grep -Fq 'NICO_DPF_HELM_REPOSITORY=oci://192.168.49.250:32443/nico' \
   "$control_plane/topology.env"
 
-grep -Fq 'source      = var.nico_local_firmware_media_binary' \
-  "$example_dir/dpu/Image.pkr.hcl"
-grep -Fq 'source      = var.nico_local_hardware_init_binary' \
-  "$example_dir/dpu/Image.pkr.hcl"
-grep -Fq 'source      = var.nico_local_dhcp_relay_binary' "$lab_dir/Image.pkr.hcl"
-grep -Fq 'source      = var.nico_local_firmware_installer_binary' "$lab_dir/Image.pkr.hcl"
-grep -Fq 'source      = var.nico_local_host_firmware_installer_binary' "$lab_dir/Image.pkr.hcl"
+grep -Fq 'source      = "inputs/nico_local_dhcp_relay_binary"' "$lab_dir/Image.pkr.hcl"
+grep -Fq 'source      = "inputs/nico_local_firmware_installer_binary"' "$lab_dir/Image.pkr.hcl"
+grep -Fq 'source      = "inputs/nico_local_host_firmware_installer_binary"' "$lab_dir/Image.pkr.hcl"
 grep -Fq '/usr/local/libexec/nico-local-configure-dpf-bfb' "$lab_dir/finalize.sh"
 grep -Fq '[dpf.deployments.bf3]' "$lab_dir/configure-dpf-bfb.sh"
 grep -Fq '/Actions/Oem/VM.BootOnce' "$example_dir/src/bmc-proxy/main.go"
@@ -176,12 +164,12 @@ grep -Fq 'VirtualMedia/ConfigCd/Actions/VirtualMedia.InsertMedia' \
   "$example_dir/src/bmc-proxy/main.go"
 grep -Fq 'UpdateService/Actions/UpdateService.SimpleUpdate' \
   "$example_dir/src/bmc-proxy/main.go"
-grep -Fq 'redfishInterface      = "nico-vm-oob"' \
+grep -Fq 'https://127.0.0.1:8443' \
   "$example_dir/src/bmc-proxy/main.go"
 
 grep -Fq 'openssl req -x509 -newkey rsa:2048 -nodes -days 30' \
-  "$lab_dir/enable-dpf-compatibility.sh"
-if grep -Fq 'test -s "$certificate"' "$lab_dir/enable-dpf-compatibility.sh"; then
+  "$lab_dir/prepare-registry-tls.sh"
+if grep -Fq 'test -s "$certificate"' "$lab_dir/prepare-registry-tls.sh"; then
   echo 'launch-time proxy certificate rotation can be bypassed' >&2
   exit 1
 fi
@@ -208,7 +196,7 @@ fi
 grep -Fq 'get dpuflavors' "$lab_dir/configure-static-dpf.sh"
 grep -Fq 'rawConfigScript' "$lab_dir/configure-static-dpf.sh"
 grep -Fq 'native_spec=' "$lab_dir/configure-static-dpf.sh"
-grep -Fq 'datapath_type=netdev' "$example_dir/dpu/native-ovs.sh"
+grep -Fq 'datapath_type=netdev' "$example_dir/dpu/build/native-ovs.sh"
 if rg -n 'resourceType[=:].*veth|DPUServiceNAD.*veth' \
     "$example_dir/provision-dpf.sh" "$lab_dir"; then
   echo 'example rewrites a DPF service resource type' >&2
@@ -224,7 +212,7 @@ bash -n \
   "$lab_dir/provision-lab.sh" \
   "$control_plane/configure-runtime.sh"
 sh -n "$lab_dir/configure-vpc.sh" "$example_dir/hbn-observations.sh" \
-  "$example_dir/fabric/first-boot.sh" "$example_dir/dpu/configure-hbn-apparmor.sh"
+  "$example_dir/fabric/build/first-boot.sh" "$example_dir/dpu/build/configure-hbn-apparmor.sh"
 
 keycloak_hostname_line=$(grep -n 'KC_HOSTNAME_URL=http://keycloak.nico-rest:8082' \
   "$lab_dir/finalize.sh" | cut -d: -f1)

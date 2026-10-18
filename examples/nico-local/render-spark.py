@@ -17,7 +17,7 @@ def render():
     for number in range(1, 4):
         host = stack['vms'][f'nico-local-dpf-host-{number}']
         host.update(cpus=1, memory_mib=8192, cpu_model='host',
-                    firmware=str(EXAMPLE / 'host/output/host-firmware.fd'))
+                    firmware=str(EXAMPLE / 'host/build/output/host-firmware.fd'))
         # This profile reproduces the tenant dataplane lab, without nested VMs.
         host.pop('machine_type', None)
         host['depends_on'].append(f'nico-local-dpf-dpu-{number}')

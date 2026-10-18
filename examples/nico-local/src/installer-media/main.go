@@ -11,8 +11,8 @@ import (
 	"io"
 	"os"
 
-	"github.com/nvidia-dev/vmctl/examples/nico-local/src/internal/installermedia"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/installermedia"
 )
 
 func main() {

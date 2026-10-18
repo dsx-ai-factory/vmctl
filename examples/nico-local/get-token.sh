@@ -13,7 +13,7 @@ for command in curl jq; do
   }
 done
 
-curl \
+curl --connect-timeout 5 --max-time 30 \
   --fail --silent --show-error \
   --request POST \
   --header 'Content-Type: application/x-www-form-urlencoded' \

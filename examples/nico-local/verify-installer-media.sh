@@ -16,11 +16,11 @@ media_path=/redfish/v1/Systems/Bluefield/VirtualMedia/ConfigCd
 credentials=${NICO_LOCAL_BMC_USERNAME:-root}:${NICO_LOCAL_BMC_PASSWORD:-0penBmc}
 
 redfish() {
-  "$VM_BIN" shell "$bmc" -- curl --fail --silent --show-error --insecure \
+  timeout --kill-after=5s 30s "$VM_BIN" shell "$bmc" -- curl --fail --silent --show-error --insecure \
     --user "$credentials" --header 'Content-Type: application/json' "$@"
 }
-boot_id() { "$VM_BIN" shell "$target" -- cat /proc/sys/kernel/random/boot_id; }
-completion_id() { "$VM_BIN" shell "$target" -- sudo cat /boot/efi/NICO/INSTALLED; }
+boot_id() { timeout --kill-after=5s 30s "$VM_BIN" shell "$target" -- cat /proc/sys/kernel/random/boot_id; }
+completion_id() { timeout --kill-after=5s 30s "$VM_BIN" shell "$target" -- sudo cat /boot/efi/NICO/INSTALLED; }
 
 before=$(boot_id)
 completed=$(completion_id)
@@ -34,7 +34,7 @@ selection=$(jq -ce '
   select((.Image | type == "string") and (.MediaId | type == "string" and length > 0))
 ' <<<"$media")
 id=$(jq -er .MediaId <<<"$selection")
-attempt=$("$VM_BIN" shell "$bmc" -- /usr/local/libexec/vm-bmc-virsh boot-selection power-target)
+attempt=$(timeout --kill-after=5s 30s "$VM_BIN" shell "$bmc" -- /usr/local/libexec/vm-bmc-virsh boot-selection power-target)
 jq -e --arg id "$id" '.attempt.media_id == $id and .attempt.state == "started" and .reserved == null' \
   <<<"$attempt" >/dev/null
 

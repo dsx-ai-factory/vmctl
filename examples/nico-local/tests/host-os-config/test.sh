@@ -7,7 +7,7 @@ set -euo pipefail
 test_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 example_dir=$(cd -- "$test_dir/../.." && pwd)
 repo_root=$(cd -- "$example_dir/../.." && pwd)
-configure_host_os=${NICO_LOCAL_HOST_OS_TEST_COMMAND:-$repo_root/library/nico/lab/configure-host-os.sh}
+configure_host_os=${NICO_LOCAL_HOST_OS_TEST_COMMAND:-$repo_root/library/nico/lab/build/configure-host-os.sh}
 
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/nico-local-host-os-config.XXXXXX")
 case "$fixture" in
@@ -248,7 +248,7 @@ run_configure() {
   NICO_LOCAL_HOST_IMAGE_METADATA_DIR="$fixture/metadata" \
   NICO_LOCAL_KUBECTL_BIN="$fixture/bin/kubectl" \
   NICO_LOCAL_KUBECONFIG="$fixture/kubeconfig" \
-  NICO_LOCAL_REGISTRATION_DIAGNOSTICS_COMMAND="$repo_root/library/nico/lab/record-registration-state.py" \
+  NICO_LOCAL_REGISTRATION_DIAGNOSTICS_COMMAND="$repo_root/library/nico/lab/build/record-registration-state.py" \
     "$configure_host_os"
 }
 

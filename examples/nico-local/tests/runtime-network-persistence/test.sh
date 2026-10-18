@@ -5,7 +5,7 @@
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../../.." && pwd)
-configure_runtime=$repo_root/library/nico/control-plane/configure-runtime.sh
+configure_runtime=$repo_root/library/nico/control-plane/build/configure-runtime.sh
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
 

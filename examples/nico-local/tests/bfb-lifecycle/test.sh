@@ -7,7 +7,7 @@ set -euo pipefail
 test_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 example_dir=$(cd -- "$test_dir/../.." && pwd)
 repo_root=$(cd -- "$example_dir/../.." && pwd)
-lab_dir=$repo_root/library/nico/lab
+lab_dir=$repo_root/library/nico/lab/build
 
 work_dir=$(mktemp -d)
 cleanup() {
@@ -230,12 +230,10 @@ NICO_LOCAL_KUBECONFIG=$work_dir/kubeconfig \
 grep -Fq 'exec "$firmware_installer"' "$lab_dir/boot-artifacts/disk-imaging.sh"
 grep -Fq 'nico-local-dpf-firmware-installer' "$lab_dir/build-pxe-artifacts.sh"
 # The same binary must survive the installer reboot in read-only status mode.
-grep -Fq 'source      = var.nico_local_firmware_installer_binary' "$example_dir/dpu/Image.pkr.hcl"
-grep -Fq 'sudo install -m 0755 /tmp/nico-local-firmware-installer /usr/local/libexec/nico-local-firmware-installer' "$example_dir/dpu/Image.pkr.hcl"
-grep -Fq 'sudo systemctl enable nico-local-firmware-status.service' "$example_dir/dpu/Image.pkr.hcl"
-grep -Fxq 'ExecStart=/usr/local/libexec/nico-local-firmware-installer status' "$example_dir/dpu/nico-local-firmware-status.service"
-grep -Fxq 'RequiresMountsFor=/boot/efi' "$example_dir/dpu/nico-local-firmware-status.service"
-grep -Fxq 'ProtectSystem=strict' "$example_dir/dpu/nico-local-firmware-status.service"
+grep -Fq 'sudo systemctl enable nico-local-firmware-status.service' "$example_dir/dpu/build/Image.pkr.hcl"
+grep -Fxq 'ExecStart=/usr/local/libexec/nico-local-firmware-installer status' "$example_dir/dpu/build/nico-local-firmware-status.service"
+grep -Fxq 'RequiresMountsFor=/boot/efi' "$example_dir/dpu/build/nico-local-firmware-status.service"
+grep -Fxq 'ProtectSystem=strict' "$example_dir/dpu/build/nico-local-firmware-status.service"
 if rg -n 'nico-local-disk-imaging.service|cloud-final.service.wants' \
     "$lab_dir/build-pxe-artifacts.sh" "$lab_dir/provision.sh"; then
   echo 'lab PXE build must use NICo qcow-imager disk-imaging.service exactly once' >&2

@@ -1,13 +1,15 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-import copy
 import importlib.util
 import json
+import subprocess
 from pathlib import Path
 import unittest
+import tempfile
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location('gateway', ROOT / 'fabric/evpn-gateway.py')
+spec = importlib.util.spec_from_file_location('gateway', ROOT / 'fabric/build/evpn-gateway.py')
 G = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(G)
 
@@ -56,8 +58,92 @@ class GatewayTest(unittest.TestCase):
         self.assertEqual(G.retain_missing({}, retained, 160), {})
         self.assertNotIn('missing_since', G.retain_missing(desired, retained, 150)['81111'])
         removal = G.config({}, desired)
-        self.assertIn('no router bgp 65000 vrf nvr81111', removal)
+        self.assertNotIn('no router bgp', removal)
         self.assertIn('no import vrf nvr92222', removal)
+
+    def test_withdrawal_removes_linux_links_before_frr_and_retries_each_stage(self):
+        for failure in ('router', 'vrf'):
+            with self.subTest(failure=failure):
+                previous = G.discover(fixture())
+                previous['62004']['missing_since'] = 0
+                links = set(G.names('62004'))
+                objects = {'router', 'vrf'}
+                detached = False
+                fail_once = True
+                successful_removals = []
+
+                def run(*args):
+                    nonlocal detached, fail_once
+                    if args[:3] == ('vtysh', '-c', 'show bgp l2vpn evpn route detail json'):
+                        return '{}'
+                    if args[:4] == ('ip', '-d', '-j', 'link'):
+                        return json.dumps([{'ifname': name} for name in links])
+                    if args == ('vtysh', '-c', 'show running-config'):
+                        return ('vrf nvr62004\n exit-vrf\n!\n' if 'vrf' in objects else '') + (
+                            'router bgp 65000 vrf nvr62004\n!\n' if 'router' in objects else '')
+                    if args[:2] in (('vtysh', '-C'), ('vtysh', '-f')):
+                        candidate = Path(args[-1]).read_text()
+                        self.assertNotIn('no router bgp', candidate)
+                        self.assertNotIn('no vrf ', candidate)
+                        if args[1] == '-f':
+                            self.assertIn('no import vrf nvr62004', candidate)
+                            detached = True
+                        return ''
+                    if args[:3] == ('ip', 'link', 'delete'):
+                        self.assertTrue(detached)
+                        links.remove(args[3])
+                        return ''
+                    commands = {'no router bgp 65000 vrf nvr62004': 'router', 'no vrf nvr62004': 'vrf'}
+                    if args[:4] == ('vtysh', '-c', 'configure terminal', '-c') and args[4] in commands:
+                        kind = commands[args[4]]
+                        self.assertFalse(links)
+                        self.assertIn(kind, objects, 'must not delete an already absent FRR object')
+                        if kind == 'vrf':
+                            self.assertNotIn('router', objects)
+                        if fail_once and failure == kind:
+                            fail_once = False
+                            raise ValueError('temporary FRR failure')
+                        objects.remove(kind)
+                        successful_removals.append(kind)
+                        return ''
+                    self.fail(f'unexpected command: {args}')
+
+                with tempfile.TemporaryDirectory() as directory:
+                    state = Path(directory) / 'state.json'
+                    state.write_text(json.dumps(previous))
+                    with patch.object(G, 'STATE', state), patch.object(G, 'run', side_effect=run):
+                        with self.assertRaisesRegex(ValueError, 'temporary FRR failure'):
+                            G.reconcile()
+                        self.assertEqual(json.loads(state.read_text()), previous)
+                        G.reconcile()
+                        self.assertEqual(json.loads(state.read_text()), {})
+                        G.reconcile()
+                        self.assertEqual(successful_removals, ['router', 'vrf'])
+
+    def test_failed_command_diagnostic_preserves_both_streams(self):
+        error = subprocess.CalledProcessError(13, ['vtysh', '-f', '/tmp/candidate.conf'],
+                                              output='% router deletion rejected\n', stderr='line 42: command failed\n')
+        self.assertEqual(G.failure_detail(error),
+                         'command failed\n  command: vtysh -f /tmp/candidate.conf\n  exit status: 13'
+                         '\n  stdout: % router deletion rejected\n  stderr: line 42: command failed')
+
+    def test_timeout_diagnostic_preserves_partial_output(self):
+        error = subprocess.TimeoutExpired(['vtysh', '-c', 'show running-config'], 30,
+                                          output=b'partial output\n', stderr=b'partial error\n')
+        self.assertEqual(G.failure_detail(error),
+                         "command timed out after 30s\n  command: vtysh -c 'show running-config'"
+                         '\n  stdout: partial output\n  stderr: partial error')
+
+    def test_zero_exit_frr_rejections_on_either_stream_are_failures(self):
+        command = ('vtysh', '-c', 'configure terminal')
+        for stdout, stderr in (('% rejected\n', ''), ('', '% rejected\n')):
+            with self.subTest(stdout=stdout, stderr=stderr):
+                completed = subprocess.CompletedProcess(command, 0, stdout=stdout, stderr=stderr)
+                with patch.object(G.subprocess, 'run', return_value=completed):
+                    with self.assertRaisesRegex(ValueError, 'FRR rejected configuration') as caught:
+                        G.run(*command)
+                    self.assertIn("command: vtysh -c 'configure terminal'", str(caught.exception))
+                    self.assertIn('% rejected', str(caught.exception))
 
     def test_local_service_routes_do_not_create_contexts(self):
         rib = fixture()

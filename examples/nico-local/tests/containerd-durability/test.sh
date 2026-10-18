@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 example_dir=$(cd -- "$(dirname -- "$0")/../.." && pwd)
-source <(sed -n '/^configure_containerd() {/,/^}/p' "$example_dir/dpu/install-kubernetes.sh")
+source <(sed -n '/^configure_containerd() {/,/^}/p' "$example_dir/dpu/build/install-kubernetes.sh")
 work=$(mktemp -d)
 trap 'rm -r -- "$work"' EXIT
 cat >"$work/config.toml" <<'EOF'

@@ -6,7 +6,8 @@ set -euo pipefail
 
 test_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo_root=$(cd -- "$test_dir/../../../.." && pwd)
-first_boot=$repo_root/library/nico/lab/first-boot.sh
+python3 "$test_dir/test-unit-ordering.py"
+first_boot=$repo_root/library/nico/lab/build/first-boot.sh
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
 
@@ -90,30 +91,27 @@ test -f "$fixture/ready"
 grep -Fxq 'VM-NICO-CONTROL-PLANE/1 READY' "$fixture/serial"
 echo 'First boot imports runtime DPF settings before activating discovery.'
 
-# Fixed-topology lab images must never mutate Helm topology at runtime.
+# Old image markers must not bypass configuration from the current environment.
 printf '{}\n' >"$fixture/image-topology.json"
-cp "$fixture/step" "$fixture/image-topology"
+printf '#!/bin/sh\nexit 44\n' >"$fixture/image-topology"
 chmod +x "$fixture/image-topology"
 : >"$fixture/startup.log"
 run_first_boot
-grep -Fxq "image-topology validate $fixture/image-topology.json" "$fixture/startup.log"
-if grep -Eq '^configure-(topology|dpf-bfb|hbn-chart|hardware-chart|ovs-cni)$' "$fixture/startup.log"; then
-  echo 'baked image reapplied its topology at runtime' >&2
-  exit 1
-fi
-printf '#!/bin/sh\nexit 44\n' >"$fixture/image-topology"
+cmp "$fixture/expected" "$fixture/startup.log"
+
+# Topology (including DNS rollout) failure must prevent application activation.
+printf '#!/bin/sh\nexit 44\n' >"$fixture/configure-topology"
 rm "$fixture/ready"
 : >"$fixture/startup.log"
 result=0
 run_first_boot || result=$?
 test "$result" -eq 44
 test ! -e "$fixture/ready"
-if grep -Eq 'configure-topology|attach-nico|provision-lab' "$fixture/startup.log"; then
-  echo 'topology mismatch did not stop activation' >&2
+if grep -Eq 'attach-nico|provision-lab' "$fixture/startup.log"; then
+  echo 'topology failure did not stop activation' >&2
   exit 1
 fi
-rm "$fixture/image-topology.json"
-echo 'Baked topology skips runtime upgrade; topology drift prevents activation.'
+cp "$fixture/step" "$fixture/configure-topology"
 run_first_boot
 
 # A failed image-owned CNI selection must stop launch before discovery, not

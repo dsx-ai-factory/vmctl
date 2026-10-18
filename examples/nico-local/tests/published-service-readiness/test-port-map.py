@@ -13,7 +13,7 @@ import yaml
 EXAMPLE = pathlib.Path(__file__).resolve().parents[2]
 LIBRARY = EXAMPLE.parents[1] / "library/nico"
 SPEC = importlib.util.spec_from_file_location(
-    "prepare_prereqs_values", LIBRARY / "control-plane/prepare-prereqs-values.py"
+    "prepare_prereqs_values", LIBRARY / "control-plane/build/prepare-prereqs-values.py"
 )
 VALUES = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(VALUES)
@@ -41,7 +41,7 @@ class PublishedPortMapTest(unittest.TestCase):
             "nico-rest-api-nodeport": rest["nico-rest-api"]["nodePort"]["port"],
         }
         for filename in ("external-services.yaml", "dpf-bfb-registry-service.yaml"):
-            for service in yaml.safe_load_all((LIBRARY / "lab/k8s" / filename).read_text()):
+            for service in yaml.safe_load_all((LIBRARY / "lab/build/k8s" / filename).read_text()):
                 self.assertEqual(service["kind"], "Service")
                 self.assertEqual(service["spec"]["type"], "NodePort")
                 self.assertEqual(len(service["spec"]["ports"]), 1)

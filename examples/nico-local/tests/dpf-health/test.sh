@@ -3,8 +3,10 @@
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 example_dir=$(cd -- "$(dirname -- "$0")/../.." && pwd)
-source "$example_dir/dpu/wait-dpf-health.sh"
+source "$example_dir/dpu/build/wait-dpf-health.sh"
 NICO_LOCAL_HOST_COUNT=2
+host_numbers="1 2"
+expected='["MT020000010003","MT020000020003"]'
 namespace=dpf-operator-system
 NICO_LOCAL_OVS_CNI_IMAGE=registry/ovs@sha256:validated
 NICO_LOCAL_DPF_STABLE_SECONDS=3
@@ -12,12 +14,13 @@ wait_seconds=8
 
 dpus=$(jq -n '{items:[range(1;3) | {
   metadata:{name:("dpu-"+tostring),generation:2},
+  spec:{dpuDeviceName:("device-"+tostring)},
   status:{phase:"Ready",observedGeneration:2,operationalConditions:[
     {type:"OperationalReady",status:"True"},
     {type:"NodeProblemsReady",status:"True"}]}
 }]}')
 nodes=$(jq -n '{items:[range(1;3) | {
-  metadata:{name:("node-"+tostring)},
+  metadata:{name:("dpu-"+tostring)},
   status:{nodeInfo:{bootID:("boot-"+tostring)},conditions:[{type:"Ready",status:"True"}]}
 }]}')
 daemonsets=$(jq -n --arg image "$NICO_LOCAL_OVS_CNI_IMAGE" '{items:[{
@@ -26,15 +29,32 @@ daemonsets=$(jq -n --arg image "$NICO_LOCAL_OVS_CNI_IMAGE" '{items:[{
   status:{observedGeneration:1,desiredNumberScheduled:2,updatedNumberScheduled:2,
     numberReady:2,numberAvailable:2,numberUnavailable:0,numberMisscheduled:0}
 }]}')
+devices=$(jq -n '{items:[range(1;3) | {
+  metadata:{name:("device-"+tostring)},spec:{serialNumber:("MT0200000"+tostring+"0003")}
+}]}')
 check() {
-  printf '%s\n' "$1" "$2" "$3" |
-    jq -se --arg image "$NICO_LOCAL_OVS_CNI_IMAGE" --argjson count 2 -f "$example_dir/dpu/health-ready.jq" >/dev/null
+  printf '%s\n' "$1" "$2" "$3" "${4:-$devices}" |
+    jq -se --arg image "$NICO_LOCAL_OVS_CNI_IMAGE" --argjson expected "$expected" -f "$example_dir/dpu/build/health-ready.jq" >/dev/null
 }
 check "$dpus" "$nodes" "$daemonsets"
+# Readiness follows each workload's desired state, not a lab pod count.
+check "$dpus" "$nodes" "$(jq '.items += [.items[0] | .metadata.name = "ovs-extra"]' <<<"$daemonsets")"
+# A missing expected member cannot pass just because the remaining members are healthy.
+if check "$(jq '.items |= .[:1]' <<<"$dpus")" "$(jq '.items |= .[:1]' <<<"$nodes")" "$daemonsets"; then
+  echo 'accepted incomplete topology membership' >&2; exit 1
+fi
+# The same gate follows a different declared topology without changing pod counts.
+expected='["MT020000010003"]' check "$(jq '.items |= .[:1]' <<<"$dpus")" \
+  "$(jq '.items |= .[:1]' <<<"$nodes")" "$daemonsets"
+for mutation in '.items |= .[:1]' '.items[0].metadata.deletionTimestamp = "now"' '.items[0].spec.serialNumber = "wrong"' '.items += [.items[0]]'; do
+  if check "$dpus" "$nodes" "$daemonsets" "$(jq "$mutation" <<<"$devices")"; then
+    echo "accepted invalid DPUDevice membership: $mutation" >&2; exit 1
+  fi
+done
 for mutation in \
   '.items = []' \
-  '.items += [.items[0]]' \
   '.items[0].metadata.deletionTimestamp = "now"' \
+  '.items[0].spec.dpuDeviceName = "wrong"' \
   '.items[0].status.phase = "Rebooting"' \
   '.items[0].status.observedGeneration = 1' \
   '.items[0].status.operationalConditions = []' \
@@ -45,6 +65,7 @@ for mutation in \
   fi
 done
 for mutation in \
+  '.items[0].metadata.name = "wrong"' \
   '.items[0].status.conditions[0].status = "Unknown"' \
   '.items[0].status.conditions = []' \
   '.items[0].status.nodeInfo.bootID = ""' \
@@ -55,7 +76,6 @@ for mutation in \
 done
 for mutation in \
   '.items = []' \
-  '.items += [.items[0]]' \
   '.items[0].metadata.deletionTimestamp = "now"' \
   '.items[0].status.observedGeneration = 0' \
   '.items[0].status.desiredNumberScheduled = 0' \
@@ -74,8 +94,11 @@ trap 'rm -rf "$fixture"' EXIT
 date() { printf '%s\n' "$tick"; }
 sleep() { tick=$((tick + 1)); }
 host_kube() {
+  if [[ $1 == get && $2 == dpudevices ]]; then printf '%s\n' "$devices"; return; fi
   [[ $1 == get && $2 == dpus ]] || return 2
-  if [[ $scenario == unhealthy ]]; then
+  if [[ $scenario == missing && $tick == 2 ]]; then
+    jq '.items |= .[:1]' <<<"$dpus"
+  elif [[ $scenario == unhealthy ]]; then
     jq '.items[0].status.operationalConditions[1].status = "False"' <<<"$dpus"
   else printf '%s\n' "$dpus"; fi
 }
@@ -109,12 +132,12 @@ dpu_kube() {
     *) echo "unexpected diagnostic request: $*" >&2; return 2;;
   esac
 }
-for scenario in recover reboot transport; do
+for scenario in recover reboot transport missing; do
   tick=0
   wait_for_dpf_health
-  case $scenario in recover) expected=6;; reboot) expected=4;; transport) expected=5;; esac
-  [[ $tick == "$expected" ]] || {
-    echo "incorrect stabilization window for $scenario: $tick != $expected" >&2; exit 1;
+  case $scenario in recover|missing) expected_tick=6;; reboot) expected_tick=4;; transport) expected_tick=5;; esac
+  [[ $tick == "$expected_tick" ]] || {
+    echo "incorrect stabilization window for $scenario: $tick != $expected_tick" >&2; exit 1;
   }
 done
 for scenario in timeout unhealthy wrong-image; do

@@ -12,3 +12,11 @@ __pycache__/
 /library/**/output/
 /library/**/packer-manifest.json
 **/.state/
+
+# Generated NICo payloads are hashed as part of each build context.
+/examples/nico-local/**/build/inputs/
+/library/nico/**/build/inputs/
+/library/dpu/build/inputs/
+
+# Local working notes.
+/HANDOFF.md

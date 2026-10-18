@@ -12,7 +12,7 @@ import unittest
 
 
 TEST_DIR = Path(__file__).resolve().parent
-SCRIPT = TEST_DIR.parents[1] / "enable-addons.sh"
+SCRIPT = TEST_DIR.parents[1] / "build" / "enable-addons.sh"
 FIXTURES = TEST_DIR / "testdata" / "addons"
 
 

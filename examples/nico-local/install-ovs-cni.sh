@@ -5,11 +5,12 @@ set -euo pipefail
 [[ $# == 1 && -d $1 ]] || { echo 'usage: install-ovs-cni.sh LINKED_BUILD_DIRECTORY' >&2; exit 2; }
 artifacts=$(realpath -- "$1")
 example_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+repo_root=$(cd -- "$example_dir/../.." && pwd)
 VM_BIN=${VM_BIN:-vm}
 for file in cni-image.tar.gz cni-image.id cni-image.ref; do
   [[ -s $artifacts/$file ]] || { echo "missing CNI build artifact: $artifacts/$file" >&2; exit 1; }
 done
-[[ $(bash "$example_dir/cni-image/archive-config-id.sh" "$artifacts/cni-image.tar.gz") == "$(<"$artifacts/cni-image.id")" ]] || {
+[[ $(bash "$repo_root/library/nico/lab/build/cni-image/archive-config-id.sh" "$artifacts/cni-image.tar.gz") == "$(<"$artifacts/cni-image.id")" ]] || {
   echo 'packaged CNI archive identity mismatch' >&2; exit 1;
 }
 guest_work=$("$VM_BIN" shell nico-local-dpf-nico -- mktemp -d /tmp/nico-cni-install.XXXXXXXX)
@@ -27,11 +28,12 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-tar -C "$example_dir/cni-image" -cf - publish.sh archive-config-id.sh \
+tar -C "$repo_root/library/nico/lab/build/cni-image" -cf - publish.sh archive-config-id.sh \
   -C "$artifacts" cni-image.tar.gz cni-image.id cni-image.ref |
   "$VM_BIN" shell nico-local-dpf-nico -- tar -C "$guest_work" -xf -
 "$VM_BIN" shell nico-local-dpf-nico -- sudo bash "$guest_work/publish.sh" "$guest_work"
 image=$("$VM_BIN" shell nico-local-dpf-nico -- cat "$guest_work/cni-cluster.ref")
-VM_BIN="$VM_BIN" bash "$example_dir/configure-ovs-cni.sh" "$image"
+VM_BIN="$VM_BIN" KUBECTL_BIN="$example_dir/guest-kubectl.sh" \
+  bash "$repo_root/library/nico/lab/build/configure-ovs-cni.sh" "$image"
 printf '%s\n' "$image" > "$artifacts/cni-cluster.ref"
 echo 'CNI publication and owner selection complete; DPF rollout is verified separately.'

@@ -16,7 +16,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/examples/nico-local/src/internal/installermedia"
+	"github.com/nvidia-dev/vmctl/internal/installermedia"
 )
 
 func acceptedStore(t *testing.T, id string) *mediaStore {
@@ -47,7 +47,7 @@ func TestInstallationStatusSequenceSurvivesProxyRestart(t *testing.T) {
 			// No in-memory completion state survives: restore only the accepted ID.
 			p := &proxy{instance: instance, media: &mediaStore{root: store.root},
 				resolve: func(mac, link string) (string, error) {
-					if link != redfishInterface || (mac != instance.dpuMAC && mac != instance.bmcMAC) {
+					if link != instance.statusInterface || mac != instance.dpuMAC {
 						t.Fatalf("unexpected neighbor %s on %s", mac, link)
 					}
 					return "192.168.50.7", nil

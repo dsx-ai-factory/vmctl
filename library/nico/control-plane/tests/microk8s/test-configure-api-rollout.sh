@@ -4,7 +4,7 @@
 
 set -eu
 test_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-nico_dir=$(CDPATH= cd -- "$test_dir/../.." && pwd)
+nico_dir=$(CDPATH= cd -- "$test_dir/../../build" && pwd)
 fixture=$(mktemp -d)
 trap 'rm -r -- "$fixture"' EXIT HUP INT TERM
 
@@ -30,6 +30,12 @@ with (root / "calls").open("a") as log:
     log.write(json.dumps(args) + "\n")
 if args[:2] in [["status", "--wait-ready"], ["helm3", "upgrade"], ["kubectl", "apply"]]:
     sys.exit(0)
+if args[:3] == ["kubectl", "rollout", "restart"]:
+    assert args[3:] == ["deployment/nico-unbound", "-n", "nico-system"], args
+    sys.exit(24 if os.environ.get("DNS_FAIL") == "restart" else 0)
+if args[:3] == ["kubectl", "rollout", "status"]:
+    assert args[3:] == ["deployment/nico-unbound", "-n", "nico-system", "--timeout=5m"], args
+    sys.exit(25 if os.environ.get("DNS_FAIL") == "status" else 0)
 assert args[:-1] == ["kubectl", "--request-timeout=30s", "patch", "deployment/nico-api",
                     "-n", "nico-system", "--type=merge", "-p"], args
 patch = json.loads(args[-1])
@@ -71,6 +77,7 @@ printf 'nico-local\n' >"$fixture/tag"
 for mode in dpf pxe; do
   printf '%s\n' "$mode" >"$fixture/mode"
   : >"$fixture/calls"
+  run_topology() {
   VM_NICO_ENVIRONMENT_FILE="$fixture/environment" \
   VM_NICO_PREPARE_CORE_VALUES_COMMAND="$fixture/prepare-values.py" \
   VM_NICO_METALLB_TEMPLATE="$fixture/metallb.yaml" \
@@ -82,19 +89,36 @@ for mode in dpf pxe; do
   VM_NICO_CONTROL_PLANE_ARCHITECTURE=arm64 \
   VM_NICO_DEFER_APPLICATION_START=true \
     sh "$nico_dir/configure-topology.sh"
+  }
+  run_topology
   python3 - "$fixture" <<'PY'
 import json
 import pathlib
 import sys
 root = pathlib.Path(sys.argv[1])
 calls = [json.loads(line) for line in (root / "calls").read_text().splitlines()]
-assert len(calls) == 4, calls
-assert calls[-2][:2] == ["helm3", "upgrade"], calls
-assert "nico-api.replicas=0" in calls[-2], calls
+assert len(calls) == 6, calls
+assert calls[2][:2] == ["helm3", "upgrade"], calls
+assert "nico-api.replicas=0" in calls[2], calls
+assert calls[3][:4] == ["kubectl", "rollout", "restart", "deployment/nico-unbound"], calls
+assert calls[4][:4] == ["kubectl", "rollout", "status", "deployment/nico-unbound"], calls
 assert calls[-1][2:4] == ["patch", "deployment/nico-api"], calls
 assert json.loads((root / "deployment.json").read_text()) == {
     "spec": {"replicas": 1, "strategy": {"type": "Recreate"}, "template": {"keep": "native"}}}
 PY
+  for failure in restart status; do
+    : >"$fixture/calls"
+    result=0
+    DNS_FAIL=$failure run_topology || result=$?
+    case "$failure" in
+      restart) test "$result" -eq 24 ;;
+      status) test "$result" -eq 25 ;;
+    esac
+    if grep -q '"patch"' "$fixture/calls"; then
+      echo 'topology continued after failed DNS rollout' >&2
+      exit 1
+    fi
+  done
 done
 cmp "$fixture/template.original" "$fixture/source/helm/charts/nico-api/templates/deployment.yaml"
 echo 'API rollout configuration preserves upstream chart source and reapplies after Helm.'

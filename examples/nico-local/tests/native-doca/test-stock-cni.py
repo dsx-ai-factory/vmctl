@@ -25,7 +25,7 @@ class Stock(unittest.TestCase):
    p=Path(tmp);(p/'bin').mkdir();(p/'out').mkdir()
    mock=p/'bin/docker';mock.write_text(MOCK);mock.chmod(0o755)
    env=dict(os.environ,PATH=str(p/'bin')+':'+os.environ['PATH'],LOG=str(p/'log'))
-   cmd=['bash',str(EXAMPLE/'cni-image/export-stock.sh'),str(p/'out')]
+   cmd=['bash',str(EXAMPLE.parents[1]/'library/nico/lab/build/cni-image/export-stock.sh'),str(p/'out')]
    result=subprocess.run(cmd,env=env,capture_output=True,text=True)
    self.assertEqual(result.returncode,0,result.stderr)
    expected='sha256:'+hashlib.sha256(b'{"architecture":"arm64","os":"linux"}').hexdigest()

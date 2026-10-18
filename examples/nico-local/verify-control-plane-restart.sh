@@ -5,22 +5,33 @@
 set -eu
 
 example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
 VM_BIN=${VM_BIN:-$(command -v vm || true)}
 machine=nico-local-dpf-nico
+wait_seconds=${NICO_LOCAL_RESTART_WAIT_SECONDS:-900}
+case "$wait_seconds" in
+  ''|*[!0-9]*|0*) echo 'NICO_LOCAL_RESTART_WAIT_SECONDS must be positive decimal seconds' >&2; exit 2 ;;
+esac
 
 fingerprint() {
-  "$VM_BIN" shell "$machine" -- \
+  timeout --kill-after=5s 30s "$VM_BIN" shell "$machine" -- \
     sudo openssl x509 -in /var/snap/microk8s/current/certs/server.crt \
       -noout -fingerprint -sha256
 }
 
 before=$(fingerprint)
-"$VM_BIN" stop "$machine"
-"$VM_BIN" start "$machine"
+timeout --kill-after=5s "${wait_seconds}s" "$VM_BIN" stop "$machine"
+timeout --kill-after=5s "${wait_seconds}s" "$VM_BIN" start "$machine"
 
-for attempt in $(seq 1 180); do
-  if "$VM_BIN" shell "$machine" -- sudo sh -ceu '
+deadline=$(( $(date +%s) + wait_seconds ))
+while :; do
+  remaining=$((deadline - $(date +%s)))
+  if [ "$remaining" -le 0 ]; then
+    echo "NICo control plane did not recover within ${wait_seconds}s after restart" >&2
+    exit 1
+  fi
+  budget=$remaining
+  [ "$budget" -le 30 ] || budget=30
+  if timeout --kill-after=5s "${budget}s" "$VM_BIN" shell "$machine" -- sudo sh -ceu '
       test -d /var/lib/vm/nico-last-cert-refresh
       test ! -d /var/lib/vm/nico-cert-refresh
       /snap/bin/microk8s status --wait-ready >/dev/null
@@ -33,11 +44,11 @@ for attempt in $(seq 1 180); do
     ' 2>/dev/null; then
     break
   fi
-  if [ "$attempt" -eq 180 ]; then
-    echo "NICo control plane did not recover after restart" >&2
-    exit 1
+  remaining=$((deadline - $(date +%s)))
+  if [ "$remaining" -gt 0 ]; then
+    [ "$remaining" -le 5 ] || remaining=5
+    sleep "$remaining"
   fi
-  sleep 5
 done
 
 after=$(fingerprint)
@@ -46,7 +57,7 @@ after=$(fingerprint)
   exit 1
 }
 
-"$VM_BIN" shell "$machine" -- sudo sh -ceu '
+timeout --kill-after=5s 30s "$VM_BIN" shell "$machine" -- sudo sh -ceu '
   set -a
   . /etc/vm/environment
   set +a

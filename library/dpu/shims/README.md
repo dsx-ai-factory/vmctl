@@ -33,10 +33,23 @@ Build both commands for the behavioral ARM64 DPU with:
 The outputs are `build/linux-arm64/nico-hardware-shim` and
 `build/linux-arm64/nico-flint`. The library image's own build writes equivalent
 temporary outputs through its `library/dpu/build-inputs.sh` hook under
-`library/dpu/output/shims` before shared orchestration starts the integration
+`library/dpu/output/shims`, then stages the binaries and DMA driver sources
+inside `library/dpu/build/inputs` before cache lookup. Shared orchestration starts the integration
 launcher. Packer consumes those host-built inputs without a Go toolchain in the
 launcher and installs the second as `/usr/local/bin/flint`, matching the
 production enumerator's command name.
+
+The DPU library also packages ARM64 Scout, hardware initialization, firmware
+media handling, and the DPU firmware installer. Their Go commands live in
+`library/dpu/build/cmd/`; the build-input hook compiles them and builds Scout
+before image cache lookup. `NICO_VERSION` selects Scout's upstream revision,
+with the default from `library/nico/source.env`. The resolved revision is
+written to `library/dpu/build/inputs/nico-revision` so a controller build can use
+the same revision.
+
+NICo child images inherit these executables and supply their site configuration
+and service activation. The lab BFB builder reuses the library-produced
+firmware installer from `build/inputs/nico_local_firmware_installer_binary`.
 
 ## NVUE component
 

@@ -36,7 +36,7 @@ class Cleanup(unittest.TestCase):
                 path = bin_dir / command
                 path.write_text('#!/bin/sh\nprintf "%s\\n" "${0##*/} $*" >> "$CALLS"\n')
                 path.chmod(0o755)
-            script = (EXAMPLE / 'dpu/remove-software-stack.sh').read_text()
+            script = (EXAMPLE / 'dpu/build/remove-software-stack.sh').read_text()
             for prefix in ['/usr/', '/etc/', '/dev/', '/opt/']:
                 script = script.replace(prefix, str(root) + prefix)
             calls = root / 'calls'

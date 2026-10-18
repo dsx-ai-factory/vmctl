@@ -13,12 +13,27 @@ for command in bin/go bin/vm scripts/require-library-kvm.sh \
   mkdir -p "$fixture/$(dirname "$command")"
   ln -s "$test_dir/command.sh" "$fixture/$command"
 done
+mkdir -p "$fixture/library/nico/lab/build"
+cp "$example_dir/../../library/nico/lab/build/"{Image.pkr.hcl,build-inputs.json} "$fixture/library/nico/lab/build/"
+for artifact in cni-image.tar.gz cni-image.id cni-image.ref; do printf fixture >"$fixture/$artifact"; done
+source_example=$example_dir
+example_dir=$fixture/examples/nico-local
+mkdir -p "$example_dir/flavors"
+cp "$source_example/"{prepare.sh,stage-build-inputs.py} "$example_dir/"
+cp "$source_example/flavors/doca-on-v1.yaml" "$example_dir/flavors/"
+for role in host-os bmc; do
+  mkdir -p "$example_dir/$role/build"
+  cp "$source_example/$role/build/"{Image.pkr.hcl,build-inputs.json} "$example_dir/$role/build/"
+done
+mkdir -p "$example_dir/dpu/build"
+cp "$source_example/dpu/build/Image.pkr.hcl" "$example_dir/dpu/build/"
 # This file belongs to the caller, not the per-build workspace.
 printf 'preserve\n' >"$fixture/shared inputs/keep"
 
-for scenario in amd64 arm64 rom-failure go-failure export-failure signal; do
+for scenario in amd64 arm64 cache-hit rom-failure go-failure export-failure signal; do
   case "$scenario" in
     amd64|arm64) arch=$scenario; expected=0 ;;
+    cache-hit) arch=arm64; expected=0 ;;
     rom-failure) arch=amd64; expected=45 ;;
     go-failure) arch=amd64; expected=42 ;;
     export-failure) arch=amd64; expected=43 ;;
@@ -46,7 +61,7 @@ for scenario in amd64 arm64 rom-failure go-failure export-failure signal; do
       source <(sed -n "/^build_native_image() {/,/^}/p; /^build_arm_image() {/,/^}/p; /^build_images() [({]$/,/^[})]$/p" "$example_dir/prepare.sh")
       export TEST_EXAMPLE_DIR=$example_dir
       build_images
-      test -z "${PKR_VAR_nico_scout_binary+x}"
+      test -z "${PKR_VAR_nico_local_firmware_installer_binary+x}"
     ' build-input-test "$example_dir" "$fixture" 2>&1); then
     status=0
   else
@@ -78,9 +93,9 @@ for scenario in amd64 arm64 rom-failure go-failure export-failure signal; do
       $0 == "image:nico-local-dpf/control-plane:latest" {if (!dpu || dpu>=NR) exit 1; checked=1}
       END {if (!checked) exit 1}
     ' "$fixture/log"
-    # Assert the firmware helper we must embed, rather than a brittle total
-    # that changes whenever unrelated build inputs are added or removed.
-    [[ $(grep -c '^go:arm64:firmware-media$' "$fixture/log") == 1 ]]
+    # DPU payloads come from the library hook, not a second example build.
+    ! grep -q '^go:arm64:firmware-media$' "$fixture/log"
+    test -s "$fixture/library/dpu/build/inputs/nico_local_firmware_installer_binary"
   fi
   : >"$fixture/log"
 done

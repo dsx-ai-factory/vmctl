@@ -3,7 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Route PXE and API replies through the control-plane node, retaining OOB."""
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -27,7 +26,7 @@ def main():
             '--request-timeout=30s', '-n', 'nico-system']
     def run(*args):
         return subprocess.run(kube + list(args), check=True, text=True,
-                              capture_output=True).stdout
+                              capture_output=True, timeout=490 if args[0] == 'rollout' else 40).stdout
     try:
         patches = {name: attachment_patch(json.loads(run('get', 'deployment/' + name, '-o', 'json')))
                    for name in ('nico-pxe', 'nico-api')}
@@ -37,7 +36,7 @@ def main():
         for name, patch in patches.items():
             run('patch', 'deployment/' + name, '--type=merge', '-p', json.dumps(patch))
             run('rollout', 'status', 'deployment/' + name, '--timeout=8m')
-    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         detail = error.stderr if isinstance(error, subprocess.CalledProcessError) else str(error)
         print(f'cannot configure routed provisioning services\n  system error: {detail}', file=sys.stderr)
         return 1

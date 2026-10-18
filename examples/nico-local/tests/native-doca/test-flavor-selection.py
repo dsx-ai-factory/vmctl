@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess, tempfile, unittest
 import yaml
 EXAMPLE = Path(__file__).resolve().parents[2]
-SCRIPT = EXAMPLE.parents[1] / 'library/nico/lab/configure-static-dpf.sh'
+SCRIPT = EXAMPLE.parents[1] / 'library/nico/lab/build/configure-static-dpf.sh'
 MOCK = '''#!/usr/bin/env python3
 import json, os, pathlib, sys
 p=pathlib.Path(os.environ['STATE']); a=sys.argv[3:]

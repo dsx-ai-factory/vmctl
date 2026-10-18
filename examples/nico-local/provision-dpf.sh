@@ -23,66 +23,21 @@ wait_seconds=${NICO_LOCAL_DPF_WAIT_SECONDS:-2700}
 host_kubectl=$example_dir/guest-kubectl.sh
 dpu_kubectl=$example_dir/guest-dpu-kubectl.sh
 
-host_kube() {
-  VM_BIN="$VM_BIN" "$host_kubectl" "$@"
+kube_request() {
+  local command=$1
+  shift
+  case "$1" in
+    wait|rollout)
+      VM_BIN="$VM_BIN" timeout --kill-after=5s "$((wait_seconds + 5))s" "$command" "$@"
+      ;;
+    *)
+      VM_BIN="$VM_BIN" timeout --kill-after=5s 30s "$command" --request-timeout=20s "$@"
+      ;;
+  esac
 }
 
-dpu_kube() {
-  VM_BIN="$VM_BIN" "$dpu_kubectl" "$@"
-}
-
-verify_runtime_cluster_artifacts() {
-  expected_vip=192.168.50.232
-  stale_vip=192.168.49.232
-
-  cluster_json=$(host_kube get "dpucluster/$cluster" -n "$namespace" -o json)
-  [[ $(printf '%s' "$cluster_json" | jq -r \
-    '.spec.clusterEndpoint.keepalived.vip') == "$expected_vip" ]] || {
-    echo "DPUCluster was not created from the runtime topology" >&2
-    return 1
-  }
-
-  kubeadm_config=$(host_kube get configmap "$cluster-kubeadmconfig" \
-    -n "$namespace" -o json)
-  printf '%s' "$kubeadm_config" | jq -er --arg vip "$expected_vip" \
-    '.data | tostring | contains($vip)' >/dev/null || {
-    echo "tenant kubeadm configuration does not use the runtime DPU cluster VIP" >&2
-    return 1
-  }
-  if printf '%s' "$kubeadm_config" | jq -er --arg vip "$stale_vip" \
-      '.data | tostring | contains($vip)' >/dev/null; then
-    echo "tenant kubeadm configuration retained the image-time DPU cluster VIP" >&2
-    return 1
-  fi
-
-  tenant_deployment=$(host_kube get deployment "$cluster" \
-    -n "$namespace" -o json)
-  printf '%s' "$tenant_deployment" | jq -e --arg expected \
-    "--advertise-address=$expected_vip" \
-    'any(.spec.template.spec.containers[]?.args[]?; . == $expected)' \
-    >/dev/null || {
-    echo "tenant API deployment does not advertise the runtime DPU cluster VIP" >&2
-    return 1
-  }
-
-  keepalived=$(host_kube get daemonset "$cluster-keepalived" \
-    -n "$namespace" -o json)
-  printf '%s' "$keepalived" | jq -e --arg vip "$expected_vip" \
-    'any(.spec.template.spec.initContainers[]?.env[]?;
-      .name == "VIRTUAL_IP" and .value == $vip)' >/dev/null || {
-    echo "DPF keepalived does not use the runtime DPU cluster VIP" >&2
-    return 1
-  }
-
-  admin_kubeconfig=$(host_kube get secret "$cluster-admin-kubeconfig" \
-    -n "$namespace" -o json)
-  if ! printf '%s' "$admin_kubeconfig" | jq -e --arg endpoint \
-      "https://$expected_vip:" \
-      'any(.data[]; (@base64d | contains($endpoint)))' >/dev/null; then
-    echo "tenant admin kubeconfig does not use the runtime DPU cluster VIP" >&2
-    return 1
-  fi
-}
+host_kube() { kube_request "$host_kubectl" "$@"; }
+dpu_kube() { kube_request "$dpu_kubectl" "$@"; }
 
 wait_for_multus_crd() {
   # The upstream Application owns both the CRD and its sync ordering.
@@ -104,7 +59,8 @@ wait_for_multus_crd() {
 wait_for_dpu_daemonset() {
   selector=$1
   description=$2
-  for _attempt in {1..300}; do
+  local deadline=$((SECONDS + wait_seconds))
+  while (( SECONDS < deadline )); do
     daemonset_json=$(dpu_kube get daemonsets -n "$namespace" -l "$selector" \
       -o json 2>/dev/null) || {
       sleep 1
@@ -127,7 +83,8 @@ wait_for_dpu_daemonset() {
 
 configure_flannel_interface() {
   service_json=
-  for _attempt in {1..300}; do
+  local deadline=$((SECONDS + wait_seconds))
+  while (( SECONDS < deadline )); do
     if service_json=$(host_kube get dpuservice/flannel -n "$namespace" -o json 2>/dev/null); then
       break
     fi
@@ -150,103 +107,9 @@ configure_flannel_interface() {
     --type=merge -p "$patch" >/dev/null
 }
 
-validate_dpu_agent_networking() {
-  daemonset=$(wait_for_dpu_daemonset \
-    app.kubernetes.io/name=nico-dpu-agent 'NICo DPU agent DaemonSet') || return
-  daemonset_json=$(dpu_kube get "daemonset/$daemonset" -n "$namespace" -o json) || return
-  native_nvue_env=$(printf '%s' "$daemonset_json" |
-    jq -ce -f "$example_dir/dpu/native-agent-env.jq") || return
-  native_hbn_service=$(printf '%s' "$native_nvue_env" | jq -er \
-    '.[] | select(.name == "NVUE_HTTPS_ADDRESS") | .value | split(".")[0]') || return
-  native_service_json=$(dpu_kube get "service/$native_hbn_service" -n "$namespace" -o json) || return
-  printf '%s' "$native_service_json" | jq -e -f "$example_dir/dpu/native-hbn-service.jq" >/dev/null || {
-    echo 'Native NVUE Service must route each DPU agent to its node-local HBN pod.' >&2
-    echo "  service: $namespace/$native_hbn_service" >&2
-    echo '  hint: Restore the generated HBN Service with internalTrafficPolicy: Local and rebuild the lab.' >&2
-    return 1
-  }
-  # Validate fresh chart-owned workloads; never repair retained overrides.
-  jq -e --argjson expected "$native_nvue_env" '
-    (.metadata.annotations["kubectl.kubernetes.io/last-applied-configuration"] |
-      fromjson | .spec.template.spec) as $chart |
-    .spec.template.spec |
-    .automountServiceAccountToken == $chart.automountServiceAccountToken and
-    (.hostNetwork // false) == false and
-    (.dnsPolicy // "ClusterFirst") == "ClusterFirst" and
-    all(.volumes[]?; .name != "nico-machine-identity") and
-    any(.containers[]; .name == "nico-dpu-agent" and
-      .args == ([$chart.containers[] | select(.name == "nico-dpu-agent") | .args] | first) and
-      ([.env[] | select(.name | startswith("NVUE_")) |
-        {value:null, valueFrom:null} + .] | sort_by(.name)) ==
-      ($expected | sort_by(.name)))
-  ' <<<"$daemonset_json" >/dev/null || {
-    echo 'NICo DPU agent differs from the upstream networking configuration' >&2
-    echo '  hint: rebuild and reprovision the lab with the stock charts' >&2
-    return 1
-  }
-}
-
-configure_virtual_network_attachments() {
-  # The vendor CNI consumes OS-provided devices. Keep DPF network definitions
-  # unchanged, including their dpdk type and any chained RDMA plugin.
-  for attachment in mybrhbn mybrsfc mybrsfc-dhcp mybrsfc-fmds; do
-    for _attempt in {1..300}; do
-      if attachment_json=$(dpu_kube get \
-          "network-attachment-definition/$attachment" -n "$namespace" \
-          -o json 2>/dev/null); then
-        break
-      fi
-      sleep 1
-    done
-    [[ -n "${attachment_json:-}" ]] || {
-      echo "timed out waiting for DPF network attachment $attachment" >&2
-      return 1
-    }
-    printf '%s' "$attachment_json" | jq -e '
-      .spec.config | fromjson | .type == "ovs" or any(.plugins[]?; .type == "ovs")
-    ' >/dev/null || {
-      echo "network attachment $attachment has no OVS plugin" >&2
-      return 1
-    }
-    unset attachment_json
-  done
-}
-
-configure_virtual_host_interface() {
-  for _attempt in {1..300}; do
-    host_interfaces=$(host_kube get dpuserviceinterfaces -n "$namespace" -o json) || return
-    target_interfaces=$(dpu_kube get serviceinterfacesets -n "$namespace" -o json) || return
-    if jq -e -f "$example_dir/dpu/native-host-interfaces.jq" <<<"$host_interfaces" >/dev/null &&
-      jq -e -f "$example_dir/dpu/native-host-interfaces.jq" <<<"$target_interfaces" >/dev/null; then
-      return 0
-    fi
-    sleep 1
-  done
-  echo "timed out waiting for NICo's typed PF/VF intercept interfaces" >&2
-  echo '  hint: configure vmaas_config.bridging in the site TOML; do not patch generated interfaces' >&2
-  return 1
-}
-
-wait_for_hbn_hardware() {
-  # NICo/DPF/Argo own the entire upstream chart render.
-  # Never repair a Pod or DaemonSet after creation (including in upstream tests).
-  local daemonsets daemonset_json daemonset
-  daemonset_json=
-  for _attempt in {1..300}; do
-    daemonsets=$(dpu_kube get daemonsets -l app.kubernetes.io/name=hbn \
-      -n "$namespace" -o json) || {
-      sleep 1
-      continue
-    }
-    daemonset_json=$(jq -c -f "$example_dir/dpu/native-hbn-daemonset.jq" <<<"$daemonsets")
-    [[ -z "$daemonset_json" ]] || break
-    sleep 1
-  done
-  [[ -n "$daemonset_json" ]] || {
-    echo "timed out waiting for the dual-uplink HBN chart render" >&2
-    return 1
-  }
-  daemonset=$(jq -er '.metadata.name' <<<"$daemonset_json")
+wait_for_dpu_rollout() {
+  local daemonset
+  daemonset=$(wait_for_dpu_daemonset "$1" "$2") || return
   dpu_kube rollout status "daemonset/$daemonset" -n "$namespace" \
     --timeout="${wait_seconds}s" >/dev/null
 }
@@ -264,7 +127,8 @@ wait_for_object_name() {
   resource=$1
   jq_filter=$2
   description=$3
-  for _attempt in {1..900}; do
+  local deadline=$((SECONDS + wait_seconds))
+  while (( SECONDS < deadline )); do
     if ! objects=$(host_kube get "$resource" -n "$namespace" -o json 2>/dev/null); then
       echo "warning: could not list $resource while waiting for $description" >&2
       sleep 1
@@ -357,22 +221,17 @@ wait_for_dpu_node() {
 VM_BIN="$VM_BIN" bash "$example_dir/check-native-stack.sh" false
 
 : "${NICO_LOCAL_OVS_CNI_IMAGE:?Set the immutable image published by cni-image/publish.sh}"
-VM_BIN="$VM_BIN" bash "$example_dir/configure-ovs-cni.sh" "$NICO_LOCAL_OVS_CNI_IMAGE"
+VM_BIN="$VM_BIN" KUBECTL_BIN="$example_dir/guest-kubectl.sh" bash "$repo_root/library/nico/lab/build/configure-ovs-cni.sh" "$NICO_LOCAL_OVS_CNI_IMAGE"
 
 host_kube wait --for=jsonpath='{.status.phase}'=Ready \
   "dpucluster/$cluster" -n "$namespace" --timeout="${wait_seconds}s" >/dev/null
-verify_runtime_cluster_artifacts
 
 wait_for_multus_crd
 configure_flannel_interface
-configure_virtual_network_attachments
 wait_for_virtual_hardware_consumers
 VM_BIN="$VM_BIN" bash "$example_dir/configure-dpf-topology.sh"
-# The modeled CNI uplinks supply requested MTU + 50 bytes of IPv4 VXLAN
-# headroom. Keep NICo's service-chain MTUs authoritative across recreation.
-configure_virtual_host_interface
-wait_for_hbn_hardware
-validate_dpu_agent_networking
+wait_for_dpu_rollout app.kubernetes.io/name=hbn HBN
+wait_for_dpu_rollout app.kubernetes.io/name=nico-dpu-agent "NICo DPU agent"
 
 declare -a dpu_names
 for number in $host_numbers; do

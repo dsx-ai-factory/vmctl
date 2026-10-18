@@ -8,7 +8,7 @@ EXAMPLE = Path(__file__).resolve().parents[2]
 
 class Verification(unittest.TestCase):
     def check(self, machines):
-        return subprocess.run(['jq','-e','--argjson','count','2','--argjson','allow_empty','false','-f',str(EXAMPLE/'dpu/native-stack.jq')], input=json.dumps({'machines':machines}), text=True,capture_output=True).returncode == 0
+        return subprocess.run(['jq','-e','--argjson','count','2','--argjson','allow_empty','false','-f',str(EXAMPLE/'dpu/build/native-stack.jq')], input=json.dumps({'machines':machines}), text=True,capture_output=True).returncode == 0
 
     def test_direct_links_and_invalid_bindings(self):
         machines=[]

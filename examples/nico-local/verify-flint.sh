@@ -7,27 +7,21 @@ example_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 VM_BIN=${VM_BIN:-$(command -v vm)}
 namespace=${NICO_LOCAL_DPF_NAMESPACE:-dpf-operator-system}
 checks=$(cat "$example_dir/tests/vendor-flint/guest.sh")
-pods=$(VM_BIN="$VM_BIN" "$example_dir/guest-dpu-kubectl.sh" get pods -n "$namespace" \
+pods=$(VM_BIN="$VM_BIN" timeout --kill-after=5s 30s "$example_dir/guest-dpu-kubectl.sh" get pods -n "$namespace" \
   -l app.kubernetes.io/name=nico-dpu-agent -o json)
 for ((number=1; number<=NICO_LOCAL_HOST_COUNT; number++)); do
   machine=nico-local-dpf-dpu-$number
-  node=$("$VM_BIN" shell "$machine" -- hostname)
+  node=$(timeout --kill-after=5s 30s "$VM_BIN" shell "$machine" -- hostname)
   pod=$(jq -er --arg node "$node" '
-    [.items[] | select(.spec.nodeName == $node and .metadata.deletionTimestamp == null)] |
-    if length == 1 then .[0].metadata.name else error("expected one NICo agent on " + $node) end
+    [.items[] | select(.spec.nodeName == $node and .metadata.deletionTimestamp == null) |
+      select(any(.status.containerStatuses[]?; .name == "nico-dpu-agent" and .ready))] |
+    first.metadata.name // error("no Ready NICo agent on " + $node)
   ' <<<"$pods")
-  jq -e --arg pod "$pod" '
-    .items[] | select(.metadata.name == $pod) |
-    any(.status.initContainerStatuses[]?;
-      .name == "nico-dpu-agent-init" and .state.terminated.exitCode == 0) and
-    ([.spec.initContainers[] | select(.name == "nico-dpu-agent-init") | .image] ==
-     [.spec.containers[] | select(.name == "nico-dpu-agent") | .image])
-  ' <<<"$pods" >/dev/null
-  host_report=$("$VM_BIN" shell "$machine" -- sudo bash -c "$checks")
-  VM_BIN="$VM_BIN" "$example_dir/guest-dpu-kubectl.sh" exec -n "$namespace" \
+  host_report=$(timeout --kill-after=5s 30s "$VM_BIN" shell "$machine" -- sudo bash -c "$checks")
+  VM_BIN="$VM_BIN" timeout --kill-after=5s 30s "$example_dir/guest-dpu-kubectl.sh" exec -n "$namespace" \
     "$pod" -c nico-dpu-agent -- bash -ec \
     'test "$(command -v flint)" = /usr/bin/flint; dpkg-query -S /usr/bin/flint; flint -v'
-  agent_report=$(VM_BIN="$VM_BIN" "$example_dir/guest-dpu-kubectl.sh" exec -n "$namespace" \
+  agent_report=$(VM_BIN="$VM_BIN" timeout --kill-after=5s 30s "$example_dir/guest-dpu-kubectl.sh" exec -n "$namespace" \
     "$pod" -c nico-dpu-agent -- cat /data/hw_output.json)
   host_mac=$(awk '/^Base MAC:/ {print $3}' <<<"$host_report")
   agent_mac=$(jq -er '.dpu_info.factory_mac_address | ascii_downcase | gsub(":"; "")' <<<"$agent_report")

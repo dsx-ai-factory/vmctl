@@ -5,6 +5,7 @@ set -euo pipefail
 example_dir=$(cd -- "$(dirname -- "$0")/../.." && pwd)
 source <(sed -n '/^wait_for_dpu_daemonset() {/,/^}/p' "$example_dir/provision-dpf.sh")
 namespace=dpf-operator-system
+wait_seconds=5
 dpu_kube() {
   [[ $1 == get && $2 == daemonsets ]] || return 1
   printf '%s\n' "$fixture"

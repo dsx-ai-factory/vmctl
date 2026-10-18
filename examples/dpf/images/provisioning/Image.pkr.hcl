@@ -87,15 +87,15 @@ build {
     destination = "/tmp/nico-revision"
   }
   provisioner "file" {
-    source = "../../../../library/nico/lab/publish-dpu-image.sh"
+    source = "../../../../library/nico/lab/build/publish-dpu-image.sh"
     destination = "/tmp/publish-dpu-image.sh"
   }
   provisioner "file" {
-    source = "../../../../library/nico/lab/boot-artifacts/disk-imaging.sh"
+    source = "../../../../library/nico/lab/build/boot-artifacts/disk-imaging.sh"
     destination = "/tmp/disk-imaging.sh"
   }
   provisioner "file" {
-    source = "../../../../library/nico/lab/boot-artifacts/dhcp.network"
+    source = "../../../../library/nico/lab/build/boot-artifacts/dhcp.network"
     destination = "/tmp/dhcp.network"
   }
   provisioner "shell" {

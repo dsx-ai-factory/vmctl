@@ -24,7 +24,7 @@ for script in install-kubernetes.sh install-doca-openvswitch.sh; do
     /^apt-get .* install / {inside=1}
     inside {print}
     inside && !/\\$/ {inside=0}
-  ' "$example_dir/dpu/$script")
+  ' "$example_dir/dpu/build/$script")
   [[ -n $commands ]]
   eval "$commands"
 done
