@@ -27,6 +27,13 @@ DPU OS images and target disks are 32 GiB. The three-host renderer uses 1 vCPU/
 Full fresh provisioning and reboot acceptance is still being tracked; earlier
 retained-lab forwarding success is not evidence that these cleanup images pass.
 
+The lab control-plane recipes follow the library architecture split:
+`library/nico/lab/build` builds `library/nico-lab-amd64` from
+`library/nico-dpf-amd64`, and `library/nico/lab-arm64/build` builds
+`library/nico-lab-arm64` from `library/nico-dpf-arm64`. Both are DPF-only,
+self-contained build contexts. Preparation selects the native recipe and tags
+its result as `nico-local-dpf/control-plane:latest` for the example stack.
+
 ## Run
 
 Use the installed `vm` from PATH, its matching user daemon, and working KVM.

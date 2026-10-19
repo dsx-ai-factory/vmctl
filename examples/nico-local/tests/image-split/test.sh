@@ -192,12 +192,6 @@ if rg -n 'variable "use_dpf"|PKR_VAR_use_dpf|NICO_BUILD_DPF|/usr/share/nico/use-
   echo "NICo image selection still depends on a USE_DPF build flag" >&2
   exit 1
 fi
-grep -Fq 'PKR_VAR_nico_control_plane_contract=dpf \' \
-  "$example_dir/prepare.sh"
-grep -Fq '"library/nico-${var.nico_control_plane_contract}-arm64:latest"' \
-  "$repo_root/library/nico/lab/build/Image.pkr.hcl"
-grep -Fq '"library/nico-${var.nico_control_plane_contract}-amd64:latest"' \
-  "$repo_root/library/nico/lab/build/Image.pkr.hcl"
 if rg -n -- '--from "library/nico-(dpf|pxe)-' \
     "$example_dir/prepare.sh"; then
   echo "NICo examples declare their lab image parent twice" >&2

@@ -8,9 +8,6 @@
 # the DPUDeployment when nico-api starts.
 set -euo pipefail
 
-provisioning_mode_file=${NICO_LOCAL_PROVISIONING_MODE_FILE:-/usr/share/nico/provisioning-mode}
-[[ $(<"$provisioning_mode_file") == dpf ]] || exit 0
-
 metadata_dir=${NICO_LOCAL_DPU_IMAGE_METADATA_DIR:-/usr/share/nico-local/install-images/dpu}
 kubectl=${NICO_LOCAL_KUBECTL_BIN:-/snap/microk8s/current/kubectl}
 kubeconfig=${NICO_LOCAL_KUBECONFIG:-/var/snap/microk8s/current/credentials/client.config}

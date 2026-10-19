@@ -47,12 +47,14 @@ case "$NICO_LOCAL_IMAGE_ARCH" in
     nico_deps_build=$repo_root/library/nico/deps/build
     nico_images_build=$repo_root/library/nico/images/build
     nico_control_plane_build=$repo_root/library/nico/control-plane/build
+    lab_build=$repo_root/library/nico/lab/build
     bmc_build=$repo_root/library/bmc/build
     ;;
   arm64)
     nico_deps_build=$repo_root/library/nico/deps-arm64/build
     nico_images_build=$repo_root/library/nico/images-arm64/build
     nico_control_plane_build=$repo_root/library/nico/control-plane-dpf-arm64/build
+    lab_build=$repo_root/library/nico/lab-arm64/build
     bmc_build=$repo_root/library/bmc/arm64/build
     ;;
 esac
@@ -224,17 +226,14 @@ PYTHON
   # The target recipe creates an empty disk; firmware installs the DPU image.
   build_arm_image \
     -t nico-local-dpf/dpu-target "$example_dir/dpu-target/build"
-  lab_build=$repo_root/library/nico/lab/build
   # Stage source and explicit image dependencies before cache lookup.
-  PKR_VAR_nico_control_plane_arch="$NICO_LOCAL_HOST_ARCH" \
-    PKR_VAR_nico_control_plane_contract=dpf \
-    PKR_VAR_nico_build_cpus=16 PKR_VAR_nico_build_memory_mib=32768 \
+  PKR_VAR_nico_build_cpus=16 PKR_VAR_nico_build_memory_mib=32768 \
     PKR_VAR_nico_local_dpu_image="$input_dir/dpu-image.vmi" \
     PKR_VAR_nico_local_host_image="$input_dir/host-image.vmi" \
     PKR_VAR_nico_local_native_doca_spec="$native_spec" \
     PKR_VAR_nico_local_ovs_cni_artifacts="$cni_artifacts" \
     build_native_image \
-      -t nico-local-dpf/control-plane:latest "$repo_root/library/nico/lab/build"
+      -t nico-local-dpf/control-plane:latest "$lab_build"
   # BMC payloads are staged inside its build context as well.
   PKR_VAR_nico_bmc_arch="$NICO_LOCAL_HOST_ARCH" PKR_VAR_nico_version="$nico_revision" \
     build_native_image -t nico-local-dpf/bmc "$example_dir/bmc/build"
@@ -264,7 +263,6 @@ VM_BIN="$VM_BIN" "$example_dir/get-token.sh" |
 # root into the final pod rather than relying on the copy made before that
 # rollout.
 timeout --kill-after=5s 300s "$VM_BIN" shell nico-local-dpf-nico -- sudo env \
-  NICO_LOCAL_PROVISIONING_MODE_FILE=/usr/share/nico/provisioning-mode \
   /usr/share/nico-local/publish-site-root.sh --pxe-only
 
 printf 'NICo control plane and bare target machines are running with active discovery.\n'

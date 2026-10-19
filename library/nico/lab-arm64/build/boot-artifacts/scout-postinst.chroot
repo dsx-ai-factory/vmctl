@@ -1,0 +1,26 @@
+#!/bin/bash
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+[[ ${1:-} == final ]] || exit 0
+set -Eeuo pipefail
+
+printf '%s\n' "${PKG_VERSION:-0.0.0-vm}" >/etc/scout-image-version
+printf '%s\n' 'DAEMON_ARGS="-M 1"' >/etc/default/lldpd
+
+# NICo's production postinstall adds physical NVIDIA GPU drivers, DCGM, and
+# MFT. Generic QEMU exposes none of that hardware. The local example keeps the
+# source-owned Scout userspace and service, but deliberately omits those
+# hardware-only packages and checks.
+systemctl enable \
+  forge-scout.service \
+  lldpd.service \
+  systemd-networkd.service \
+  systemd-resolved.service
+
+test -x /opt/forge/forge-scout
+if ldd /opt/forge/forge-scout | grep -Fq 'not found'; then
+  echo 'NICo local Scout has unresolved shared-library dependencies' >&2
+  ldd /opt/forge/forge-scout >&2
+  exit 1
+fi

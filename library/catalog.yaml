@@ -69,6 +69,14 @@ images:
     source: nico/control-plane-dpf-arm64/build
     parent: nico-images-arm64
     test: nico/arm64/dpf-microk8s
+  nico-lab-amd64:
+    source: nico/lab/build
+    parent: nico-dpf-amd64
+    test: nico/lab/services
+  nico-lab-arm64:
+    source: nico/lab-arm64/build
+    parent: nico-dpf-arm64
+    test: nico/lab-arm64/services
   nico-pxe-amd64:
     source: nico/pxe/build
     parent: nico-images-amd64
@@ -210,3 +218,9 @@ tests:
     source: tests/network-stack
     images: [ubuntu-26.04-amd64, dhcp, nat, pxe]
     after_all: true
+  nico/lab/services:
+    source: nico/lab/tests/services
+    images: [nico-lab-amd64]
+  nico/lab-arm64/services:
+    source: nico/lab-arm64/tests/services
+    images: [nico-lab-arm64]
