@@ -1,0 +1,6 @@
+{
+  "source_disk": {
+    "path": "inputs/source_disk",
+    "kind": "file"
+  }
+}

@@ -86,6 +86,14 @@ ready_pod() {
     '
 }
 
+select_api_attachments() {
+  # Connected discovery subnets bypass the LoadBalancer reverse NAT on replies.
+  # Keep fabric access; send admin/OOB replies through the primary CNI.
+  printf '%s' "$1" | jq -ce '
+    [.[] | select(.name == "vm-fabric")] |
+    if length == 1 then . else error("expected one API fabric attachment") end'
+}
+
 validate_discovery_mode() {
   # DPF uses source-IP discovery identity.
   printf '%s\n' "$1" | grep -E \
@@ -342,7 +350,7 @@ update_attachment nico-bmc-proxy "$proxy_networks"
   exit 1
 }
 pxe_networks=$(printf '%s' "$pxe_networks" | jq -c '[.[] | select(.name != "vm-admin")]')
-api_networks=$(printf '%s' "$api_networks" | jq -c '[.[] | select(.name != "vm-admin")]')
+api_networks=$(select_api_attachments "$api_networks")
 update_attachment nico-pxe "$pxe_networks"
 update_attachment nico-api "$api_networks"
 

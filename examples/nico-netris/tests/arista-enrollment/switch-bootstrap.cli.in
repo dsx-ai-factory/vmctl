@@ -1,0 +1,20 @@
+enable
+configure terminal
+hostname nico-netris-tor1
+username admin privilege 15 role network-admin
+aaa authorization exec default local
+username admin ssh-key @CONTROLLER_PUBLIC_KEY@
+interface Management1
+ip address 10.77.0.11/24
+no shutdown
+exit
+interface Ethernet2
+no switchport
+ip address dhcp
+exit
+ip routing
+ip route 0.0.0.0/0 10.0.2.2
+ip name-server 10.0.2.3
+ip host netris.nico-netris.test 10.77.0.10
+end
+write memory

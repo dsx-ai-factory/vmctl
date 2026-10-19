@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+version: "0.6"
+name: nico-netris-offline-test
+networks:
+  isolated: {}
+vms:
+  nico-netris-offline-controller:
+    image: nico-netris/netris-controller-4.18-candidate
+    arch: x86_64
+    accelerator: tcg
+    cpu_model: max
+    cpus: 8
+    memory_mib: 16384
+    nics:
+      - network: isolated
+        mac: 52:54:00:6e:05:10
+        ip: 10.78.0.10/24
+    allow_egress: false
+    wait_ready: false

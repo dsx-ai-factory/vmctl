@@ -1,0 +1,10 @@
+{
+  "name": "nico-netris-lab",
+  "publicAsn": 64512,
+  "rohAsn": 64520,
+  "vmAsn": 64521,
+  "siteMesh": {"value": "disabled"},
+  "aclPolicy": "permit",
+  "switchFabric": "netris",
+  "vlanRange": "100-3999"
+}

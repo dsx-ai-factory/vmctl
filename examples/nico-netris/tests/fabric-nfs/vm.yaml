@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+version: '0.4'
+name: nico-netris-image-smoke
+networks:
+  dpu1-a:
+    external: true
+    name: dpu1-a
+  storage:
+    external: true
+    name: storage
+volumes:
+  data:
+    size: 1GiB
+vms:
+  nico-netris-smoke-storage:
+    image: nico-netris/nfs-storage
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    firmware: /usr/share/AAVMF/AAVMF_CODE.fd
+    cpus: 2
+    memory_mib: 2048
+    nics:
+    - network: storage
+      mac: 52:54:00:6e:01:01
+    volumes:
+    - source: data
+    wait_ready: true
+    ready_timeout: 5m
+  nico-netris-smoke-client:
+    image: nico-netris/nfs-storage
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    firmware: /usr/share/AAVMF/AAVMF_CODE.fd
+    cpus: 2
+    memory_mib: 2048
+    nics:
+    - network: dpu1-a
+      mac: 52:54:00:6e:01:02
+    wait_ready: true
+    ready_timeout: 5m

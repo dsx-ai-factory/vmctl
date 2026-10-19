@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+version: "0.6"
+name: nico-netris-arista-enrollment
+networks:
+  management: {}
+  port1: {}
+vms:
+  nico-netris-enrollment-controller:
+    image: nico-netris/netris-controller-cached
+    arch: x86_64
+    accelerator: tcg
+    cpu_model: max
+    cpus: 8
+    memory_mib: 12288
+    nics:
+      - network: management
+        ip: 10.77.0.10/24
+        mac: "52:54:00:6e:04:10"
+    allow_egress: true
+    publish:
+      - host_port: 18444
+        guest_port: 443
+        protocol: tcp
+    wait_ready: false
+  nico-netris-enrollment-tor1:
+    image: nico-netris/veos64-lab
+    arch: x86_64
+    accelerator: tcg
+    cpu_model: max
+    cpus: 4
+    memory_mib: 8192
+    nic_model: e1000
+    nics:
+      - network: management
+        mac: "52:54:00:6e:04:11"
+      - network: port1
+        mac: "52:54:00:6e:04:12"
+    allow_egress: true
+    wait_ready: false

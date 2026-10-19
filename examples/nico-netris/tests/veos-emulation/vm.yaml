@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+version: "0.6"
+name: nico-netris-veos-emulation
+networks:
+  management: {}
+  port1: {}
+vms:
+  nico-netris-veos-emulation:
+    image: nico-netris/veos64-lab
+    arch: x86_64
+    accelerator: tcg
+    cpu_model: max
+    cpus: 4
+    memory_mib: 8192
+    nic_model: e1000
+    nics:
+      - network: management
+        mac: "52:54:00:6e:03:01"
+      - network: port1
+        mac: "52:54:00:6e:03:02"
+    allow_egress: true
+    wait_ready: false

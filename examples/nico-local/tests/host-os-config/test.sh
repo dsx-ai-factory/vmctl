@@ -23,6 +23,12 @@ cat >"$fixture/bin/kubectl" <<'SCRIPT'
 #!/bin/sh
 set -eu
 case "$*" in
+  *'rollout status statefulset/nico-rest-site-agent -n nico-rest --timeout=300s')
+    if [ "${REST_AGENT_UNREADY:-false}" = true ]; then
+      echo 'fixture: site agent cannot reach core API' >&2
+      exit 17
+    fi
+    ;;
   *'get service keycloak '*) printf '10.0.0.2' ;;
   *'get service nico-rest-api '*) printf '10.0.0.3' ;;
   *) echo "unexpected kubectl invocation: $*" >&2; exit 2 ;;
@@ -251,6 +257,18 @@ run_configure() {
   NICO_LOCAL_REGISTRATION_DIAGNOSTICS_COMMAND="$repo_root/library/nico/lab/build/record-registration-state.py" \
     "$configure_host_os"
 }
+
+# A persisted Registered site must not permit writes while its live agent
+# cannot reach the restarted core API.
+result=0
+failure_output=$(REST_AGENT_UNREADY=true run_configure 2>&1) || result=$?
+if [ "$result" != 17 ]; then
+  echo 'host-OS setup accepted an unavailable site agent' >&2
+  exit 1
+fi
+test "$failure_output" = 'fixture: site agent cannot reach core API'
+test ! -e "$fixture/state/mutations"
+rm -- "$fixture/state/site-polls"
 
 first_output=$(REST_SITE_PENDING_POLLS=2 run_configure)
 test "$first_output" = \

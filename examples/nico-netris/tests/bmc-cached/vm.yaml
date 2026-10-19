@@ -1,0 +1,79 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+version: '0.6'
+name: nico-netris-bmc-cached-test
+networks:
+  bmc-cache-isolated: {}
+vms:
+  nico-netris-cache-host-target1:
+    image: nico-netris/compute-target
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    cpus: 1
+    memory_mib: 512
+    firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+    nics: []
+    allow_egress: false
+    wait_ready: false
+  nico-netris-cache-host-bmc1:
+    image: nico-netris/bmc-cached
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    cpus: 1
+    memory_mib: 1024
+    firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+    smbios:
+      manufacturer: NICo Local
+      product: Host BMC
+      serial: '71'
+    power_target: nico-netris-cache-host-target1
+    nics:
+    - network: bmc-cache-isolated
+      mac: 52:54:00:6b:01:01
+    allow_egress: false
+    wait_ready: false
+    env:
+      BMC_HARDWARE_PROFILE:
+        value: hpe_proliant_dl380a_gen11
+      BMC_DPU_COUNT:
+        value: '1'
+      BMC_MOCK_IMAGE:
+        value: localhost/nico-netris/bmc-mock:nico-local-5bd234db9575-vm
+  nico-netris-cache-dpu-target1:
+    image: nico-netris/dpu-target
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    cpus: 1
+    memory_mib: 512
+    firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+    nics: []
+    allow_egress: false
+    wait_ready: false
+  nico-netris-cache-dpu-bmc1:
+    image: nico-netris/bmc-cached
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    cpus: 1
+    memory_mib: 1024
+    firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+    smbios:
+      manufacturer: NICo Local
+      product: DPU BMC
+      serial: '71'
+    power_target: nico-netris-cache-dpu-target1
+    nics:
+    - network: bmc-cache-isolated
+      mac: 52:54:00:6b:01:02
+    allow_egress: false
+    wait_ready: false
+    env:
+      BMC_HARDWARE_PROFILE:
+        value: hpe_proliant_dl380a_gen11
+      BMC_DPU_COUNT:
+        value: '1'
+      BMC_MOCK_IMAGE:
+        value: localhost/nico-netris/bmc-mock:nico-local-5bd234db9575-vm

@@ -84,6 +84,7 @@ contract](docs/image-layering.md).
 | [`bmc-redfish`](examples/bmc-redfish) | Dual-plane PXE and Redfish provisioning demonstration. |
 | [`network-services`](examples/network-services) | Reusable DHCP, PXE, endpoint, and behavioral-DPU images. |
 | [`nico-local`](examples/nico-local) | Native ARM64 NICo/DPF lab with modeled mlx5 hardware, vendor DOCA OVS, and stock HBN. |
+| [`nico-netris`](examples/nico-netris) | NICo-owned DPUs with a Netris-managed fabric and tenant NFS isolation. |
 
 ## Release installation
 

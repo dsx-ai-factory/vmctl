@@ -1,0 +1,1 @@
+{"name":"switch-loopbacks","prefix":"10.77.255.0/24","purpose":"loopback","sites":[{"id":1}],"tenant":{"id":1},"description":"Lab switch loopbacks"}

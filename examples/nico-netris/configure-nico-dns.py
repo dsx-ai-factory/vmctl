@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""Prevent inherited host DNS searches delaying qualified NICo service names."""
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+
+def dns_patch(spec, namespace='nico-system', server='10.152.183.10'):
+    config = dict(spec.get('dnsConfig', {}))
+    options = [item for item in config.get('options', []) if item['name'] != 'ndots']
+    options.append({'name': 'ndots', 'value': '2'})
+    config['options'] = options
+    config['nameservers'] = [server]
+    config['searches'] = [namespace + '.svc.cluster.local', 'svc.cluster.local', 'cluster.local']
+    return {'spec': {'template': {'spec': {'dnsPolicy': 'None', 'dnsConfig': config}}}}
+
+
+
+def workload_patch(spec, namespace, name, server='10.152.183.10'):
+    result = dns_patch(spec, namespace, server)
+    if namespace == 'dpf-operator-system' and name == 'argo-cd-argocd-repo-server':
+        # The full probe performs a TLS/gRPC self-check. On this lab it succeeds
+        # in about four seconds, exceeding the upstream one-second deadline.
+        containers = []
+        for original in spec.get('containers', []):
+            container = dict(original)
+            if container['name'] == 'repo-server' and 'livenessProbe' in container:
+                probe = dict(container['livenessProbe'])
+                probe['timeoutSeconds'] = max(10, probe.get('timeoutSeconds', 1))
+                container['livenessProbe'] = probe
+            containers.append(container)
+        result['spec']['template']['spec']['containers'] = containers
+    return result
+
+
+def needs_dns_configuration(namespace, name):
+    return namespace in ('nico-system', 'nico-rest', 'flow', 'temporal') or (
+        namespace == 'dpf-operator-system' and name == 'argo-cd-argocd-repo-server')
+
+
+def guest():
+    base = ['/snap/bin/microk8s', 'kubectl', '--request-timeout=30s']
+    deadline = time.monotonic() + 600
+    while True:
+        result = subprocess.run(base + ['get', 'deployments,statefulsets', '-A', '-o', 'json'],
+                                capture_output=True, text=True, timeout=45)
+        if result.returncode == 0:
+            workloads = json.loads(result.stdout)
+            if any(item['metadata']['name'] == 'nico-api' for item in workloads['items']):
+                break
+        if time.monotonic() >= deadline:
+            raise RuntimeError('NICo workload API was not available within 10 minutes')
+        print('Waiting for NICo workloads before configuring DNS', flush=True)
+        time.sleep(10)
+    server = json.loads(subprocess.run(base + ['-n', 'kube-system', 'get', 'service', 'kube-dns', '-o', 'json'],
+        check=True, capture_output=True, text=True, timeout=45).stdout)['spec']['clusterIP']
+    for item in workloads['items']:
+        meta = item['metadata']
+        namespace, name = meta['namespace'], meta['name']
+        if not needs_dns_configuration(namespace, name):
+            continue
+        spec = item['spec']['template']['spec']
+        patch = workload_patch(spec, namespace, name, server)
+        if all(spec.get(key) == value for key, value in patch['spec']['template']['spec'].items()):
+            continue
+        subprocess.run(base + ['-n', namespace, 'patch', item['kind'], name,
+                               '--type=merge', '-p', json.dumps(patch)], check=True, timeout=45)
+
+    # Ordered StatefulSet rollouts can stall behind unhealthy pods created
+    # before this repair. Replace only site-agent pods with the old DNS config.
+    agents = json.loads(subprocess.run(base + ['-n', 'nico-rest', 'get', 'pods', '-o', 'json'],
+        check=True, capture_output=True, text=True, timeout=45).stdout)
+    for pod in agents['items']:
+        if not any(owner.get('kind') == 'StatefulSet' and owner.get('name') == 'nico-rest-site-agent'
+                   for owner in pod['metadata'].get('ownerReferences', [])):
+            continue
+        desired = dns_patch(pod['spec'], 'nico-rest', server)['spec']['template']['spec']
+        if pod['spec'].get('dnsPolicy') != 'None' or pod['spec'].get('dnsConfig') != desired['dnsConfig']:
+            subprocess.run(base + ['-n', 'nico-rest', 'delete', 'pod', pod['metadata']['name'],
+                                   '--wait=false', '--ignore-not-found'], check=True, timeout=45)
+
+
+def resume_boot():
+    deadline = time.monotonic() + 1200
+    while time.monotonic() < deadline:
+        result = subprocess.run(['cloud-init', 'status', '--format=json'],
+                                capture_output=True, text=True, timeout=30)
+        status = json.loads(result.stdout)['status']
+        if status != 'running':
+            break
+        print('Waiting for NICo first-boot setup', flush=True)
+        time.sleep(20)
+    else:
+        raise RuntimeError('NICo first-boot setup did not finish within 20 minutes')
+    if Path('/run/vm-nico-control-plane-ready').exists():
+        print('NICo first-boot setup is ready', flush=True)
+        return
+    if status != 'error':
+        raise RuntimeError('NICo first boot has no readiness marker; refusing an unexplained retry')
+    print('Retrying failed NICo first boot once after DNS repair', flush=True)
+    import os
+    fd = os.open('/var/log/nico-netris-resume.log', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, 0o600)
+    with os.fdopen(fd, 'w') as output:
+        result = subprocess.run(['/usr/local/libexec/vm-first-boot'],
+                                stdout=output, stderr=subprocess.STDOUT, timeout=1800)
+    if result.returncode:
+        raise RuntimeError('NICo first-boot retry failed; inspect /var/log/nico-netris-resume.log in the guest')
+    if not Path('/run/vm-nico-control-plane-ready').exists():
+        raise RuntimeError('NICo first-boot retry did not publish readiness')
+    print('NICo first-boot retry passed', flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--machine', default='nico-netris-demo-nico')
+    parser.add_argument('--guest', action='store_true')
+    parser.add_argument('--resume-first-boot', action='store_true')
+    args = parser.parse_args()
+    if args.guest:
+        guest()
+        if args.resume_first_boot:
+            resume_boot()
+    else:
+        subprocess.run(['vm', 'shell', args.machine, '--', 'sudo', 'python3', '-', '--guest'] +
+                       (['--resume-first-boot'] if args.resume_first_boot else []),
+                       input=Path(__file__).read_text(), text=True, check=True, timeout=3900)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        print(f'NICo DNS configuration failed: {error}', file=sys.stderr)
+        sys.exit(1)

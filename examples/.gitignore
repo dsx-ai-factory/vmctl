@@ -2,6 +2,7 @@
 build/
 # NICo image recipes are source; generated inputs remain ignored at repo root.
 !/nico-local/**/build/
+!/nico-netris/**/build/
 state/
 .state/
 output/

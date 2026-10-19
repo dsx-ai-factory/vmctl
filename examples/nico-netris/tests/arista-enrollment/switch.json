@@ -1,0 +1,15 @@
+{
+  "name": "nico-netris-tor1",
+  "description": "Disposable vEOS64 enrollment qualification",
+  "type": "switch",
+  "nos": {"id": 1, "tag": "arista_eos"},
+  "site": {"id": 1},
+  "tenant": {"id": 1},
+  "profile": {},
+  "asn": 4200000011,
+  "mainAddress": "10.77.255.11",
+  "mgmtAddress": "10.77.0.11",
+  "portCount": 16,
+  "links": [],
+  "tags": []
+}

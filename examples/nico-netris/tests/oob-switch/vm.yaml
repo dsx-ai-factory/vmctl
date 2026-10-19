@@ -1,0 +1,73 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+version: '0.6'
+name: nico-netris-oob-smoke
+networks:
+  oob-unused-mgmt: {}
+  oob-netris: {}
+  oob-nico: {}
+  oob-tor1: {}
+  oob-tor2: {}
+  oob-host-bmc1: {}
+  oob-dpu-bmc1: {}
+  oob-host-bmc2: {}
+  oob-dpu-bmc2: {}
+vms:
+  nico-netris-oob-smoke-switch:
+    image: nico-netris/veos64-lab
+    arch: x86_64
+    accelerator: tcg
+    cpu_model: max
+    cpus: 4
+    memory_mib: 8192
+    smbios:
+      serial: NETRISOOB01
+    max_nic_slots: 9
+    nic_model: e1000
+    nics:
+    - network: oob-unused-mgmt
+      mac: 52:54:00:6e:03:10
+    - network: oob-netris
+      mac: 52:54:00:6e:03:11
+    - network: oob-nico
+      mac: 52:54:00:6e:03:12
+    - network: oob-tor1
+      mac: 52:54:00:6e:03:13
+    - network: oob-tor2
+      mac: 52:54:00:6e:03:14
+    - network: oob-host-bmc1
+      mac: 52:54:00:6e:03:15
+    - network: oob-dpu-bmc1
+      mac: 52:54:00:6e:03:16
+    - network: oob-host-bmc2
+      mac: 52:54:00:6e:03:17
+    - network: oob-dpu-bmc2
+      mac: 52:54:00:6e:03:18
+    allow_egress: false
+    wait_ready: false
+  nico-netris-oob-smoke-client1:
+    image: nico-netris/nfs-storage
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+    cpus: 2
+    memory_mib: 2048
+    nics:
+    - network: oob-netris
+      mac: 52:54:00:6f:00:01
+    allow_egress: false
+    wait_ready: false
+  nico-netris-oob-smoke-client2:
+    image: nico-netris/nfs-storage
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+    cpus: 2
+    memory_mib: 2048
+    nics:
+    - network: oob-nico
+      mac: 52:54:00:6f:00:02
+    allow_egress: false
+    wait_ready: false

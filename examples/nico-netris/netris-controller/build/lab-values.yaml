@@ -1,0 +1,72 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# One-node qualification profile; this does not provide HA.
+web-service-backend:
+  replicaCount: 1
+web-service-frontend:
+  replicaCount: 1
+grpc:
+  replicaCount: 1
+telescope:
+  replicaCount: 1
+web-session-generator:
+  replicaCount: 1
+self-monitoring:
+  replicaCount: 1
+postUpgradeCleanup:
+  enabled: false
+controller-ip-discovery:
+  discoveryMode: loadbalancer
+mariadb:
+  replicas: 1
+mongodb:
+  startupProbe:
+    enabled: true
+    failureThreshold: 40
+    periodSeconds: 30
+    timeoutSeconds: 30
+  livenessProbe:
+    periodSeconds: 30
+    timeoutSeconds: 30
+  readinessProbe:
+    periodSeconds: 30
+    timeoutSeconds: 30
+  replicaCount: 1
+  # The small preset caps MongoDB at 750m CPU. On spark4 it throttled in
+  # 94% of scheduling periods; ten-second mongosh probes restarted the server.
+  # Preserve the measured memory allocation and retain all vendor checks.
+  resources:
+    requests:
+      cpu: 500m
+      memory: 512Mi
+      ephemeral-storage: 50Mi
+    limits:
+      cpu: '2'
+      memory: 768Mi
+      ephemeral-storage: 2Gi
+  terminationGracePeriodSeconds: 300
+  persistence:
+    size: 8Gi
+redis:
+  replica:
+    replicaCount: 1
+    resourcesPreset: small
+  sentinel:
+    quorum: 1
+nats:
+  config:
+    cluster:
+      enabled: false
+      replicas: 1
+victoria-metrics-cluster:
+  vminsert:
+    replicaCount: 1
+    affinity: {}
+  vmstorage:
+    replicaCount: 1
+    affinity: {}
+    persistentVolume:
+      size: 10Gi
+  vmselect:
+    replicaCount: 1
+    affinity: {}

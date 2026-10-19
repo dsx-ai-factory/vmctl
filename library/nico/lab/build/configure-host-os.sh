@@ -126,6 +126,10 @@ while :; do
   fi
   sleep 2
 done
+# Registered is persisted state, not proof that the live agent can reach Core.
+# Wait for its dependency checks before issuing synchronous REST mutations.
+kube rollout status statefulset/nico-rest-site-agent -n nico-rest \
+  --timeout=300s >/dev/null
 if ! jq -e '.capabilities.imageBasedOperatingSystem == true' <<<"$site" >/dev/null; then
   site=$(rest PATCH "/site/$site_id" \
     '{"capabilities":{"imageBasedOperatingSystem":true}}')

@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Initialize the Netris lab controller with a runtime identity
+Wants=network-online.target
+After=network-online.target cloud-final.service
+ConditionPathExists=!/var/lib/netris-bootstrap/installed
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/netris/bootstrap.sh
+TimeoutStartSec=110min
+RemainAfterExit=yes
+
+[Install]
+WantedBy=cloud-init.target

@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+version: "0.6"
+name: nico-netris-sonic-emulation
+networks:
+  port1: {}
+  port2: {}
+vms:
+  nico-netris-sonic-emulation:
+    image: nico-netris/sonic-upstream-probe
+    arch: x86_64
+    accelerator: tcg
+    cpu_model: max
+    cpus: 2
+    memory_mib: 4096
+    nics:
+      - network: port1
+        mac: "52:54:00:6e:02:01"
+      - network: port2
+        mac: "52:54:00:6e:02:02"
+    allow_egress: true
+    wait_ready: false

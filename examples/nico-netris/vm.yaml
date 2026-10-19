@@ -1,0 +1,566 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Complete 14-VM deployment. Image preparation is documented in README.md.
+# Hosts boot through their shared mlx5 device; storage has no management NIC.
+version: '0.6'
+name: nico-netris-demo
+devices:
+  mlx5nic-1:
+    parameters:
+      num_vfs: '16'
+      mac: 02:00:00:01:00:02
+    build: ../../devices/mlx5/cmd/mlx5-direct
+  mlx5nic-2:
+    parameters:
+      num_vfs: '16'
+      mac: 02:00:00:02:00:02
+    build: ../../devices/mlx5/cmd/mlx5-direct
+  board-power-1:
+    build: ../../devices/power_reset_controller
+  board-power-2:
+    build: ../../devices/power_reset_controller
+networks:
+  oob: {}
+  admin: {}
+  fabric:
+    mtu: 9216
+  tor-link:
+    mtu: 9216
+  dpu1-a:
+    mtu: 9216
+  dpu1-b:
+    mtu: 9216
+  dpu2-a:
+    mtu: 9216
+  dpu2-b:
+    mtu: 9216
+  storage:
+    mtu: 9216
+  storage-2:
+    mtu: 9216
+  boot-isolated-1:
+    mtu: 9216
+  boot-isolated-1b:
+    mtu: 9216
+  host-link-1:
+    mtu: 9000
+  boot-isolated-2:
+    mtu: 9216
+  boot-isolated-2b:
+    mtu: 9216
+  host-link-2:
+    mtu: 9000
+volumes:
+  nfs-data:
+    size: 32GiB
+  nfs-data-2:
+    size: 32GiB
+vms:
+  nico-netris-demo-nico:
+    image: nico-netris/nico-controller
+    firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+    accelerator: kvm
+    cpu_model: host
+    cpus: 16
+    memory_mib: 32768
+    nics:
+    - network: admin
+      mac: 02:00:00:00:00:01
+    - network: oob
+      mac: 02:00:00:00:00:03
+    - network: fabric
+      mac: 02:00:00:00:00:02
+    allow_egress: true
+    publish:
+    - host_port: 19388
+      guest_port: 30083
+      protocol: tcp
+    - host_port: 19082
+      guest_port: 30082
+      protocol: tcp
+    env:
+      NICO_ADMIN_MAC:
+        value: 02:00:00:00:00:01
+      NICO_OOB_MAC:
+        value: 02:00:00:00:00:03
+      NICO_FABRIC_MAC:
+        value: 02:00:00:00:00:02
+      NICO_ADMIN_ADDRESS:
+        value: 192.168.49.250/24
+      NICO_NETWORK_MTU:
+        value: '1500'
+      NICO_CONFIGURE_TOPOLOGY:
+        value: 'true'
+      NICO_SITE_ADMIN_PREFIX:
+        value: 192.168.49.0/24
+      NICO_SITE_ADMIN_GATEWAY:
+        value: 192.168.49.1
+      NICO_SITE_BMC_PREFIX:
+        value: 192.168.50.0/24
+      NICO_SITE_BMC_GATEWAY:
+        value: 192.168.50.1
+      NICO_SITE_FABRIC_PREFIX:
+        value: 10.123.0.0/24
+      NICO_SITE_LOOPBACK_START:
+        value: 10.120.0.240
+      NICO_SITE_LOOPBACK_END:
+        value: 10.120.0.249
+      NICO_SITE_DHCP_VIP:
+        value: 192.168.51.200
+      NICO_SITE_API_VIP:
+        value: 192.168.51.221
+      NICO_SITE_DNS_VIPS:
+        value: 192.168.51.222,192.168.51.223
+      NICO_SITE_PXE_VIP:
+        value: 192.168.51.201
+      NICO_SITE_SSH_VIP:
+        value: 192.168.51.202
+      NICO_SITE_NTP_VIPS:
+        value: 192.168.51.203,192.168.51.204,192.168.51.205
+      NICO_SITE_UNBOUND_VIP:
+        value: 192.168.51.206
+      NICO_SITE_UPSTREAM_DNS:
+        value: 10.0.2.3
+      NICO_SITE_METALLB_INTERNAL_RANGE:
+        value: 192.168.51.200-192.168.51.220
+      NICO_SITE_METALLB_EXTERNAL_RANGE:
+        value: 192.168.51.221-192.168.51.230
+      NICO_DPF_K8S_API_VIP:
+        value: 192.168.50.250
+      NICO_DPF_K8S_API_PORT:
+        value: '16443'
+      NICO_DPF_DPU_INTERFACE:
+        value: nico-vm-oob
+      NICO_DPF_DPU_CLUSTER_VIP:
+        value: 192.168.50.232
+      NICO_DPF_HELM_REPOSITORY:
+        value: oci://192.168.49.250:32443/nico
+      NICO_DPF_SERVICE_REGISTRY:
+        value: 192.168.50.250:32000/nico
+      NICO_LOCAL_PXE_ADMIN_ORIGIN:
+        value: http://192.168.51.201:8080
+      NICO_LOCAL_DHCP_ADMIN_ADDRESS:
+        value: 192.168.49.200/24
+      NICO_LOCAL_DHCP_BMC_ADDRESS:
+        value: 192.168.50.200/24
+      NICO_LOCAL_BMC_PROXY_BMC_ADDRESS:
+        value: 192.168.50.210/24
+      NICO_LOCAL_PXE_ADMIN_TFTP_ADDRESS:
+        value: 192.168.49.231/24
+      NICO_LOCAL_PXE_ADMIN_HTTP_ADDRESS:
+        value: 192.168.49.201/32
+      NICO_LOCAL_PXE_BMC_TFTP_ADDRESS:
+        value: 192.168.50.231/24
+      NICO_LOCAL_PXE_BMC_HTTP_ADDRESS:
+        value: 192.168.50.201/32
+      NICO_LOCAL_API_FABRIC_ADDRESS:
+        value: 10.120.0.176/24
+      NICO_LOCAL_API_ADMIN_ADDRESS:
+        value: 192.168.49.176/24
+      NICO_LOCAL_API_BMC_ADDRESS:
+        value: 192.168.50.176/24
+      NICO_LOCAL_RELAY_ADMIN_IP:
+        value: 192.168.49.1
+      NICO_LOCAL_RELAY_BMC_IP:
+        value: 192.168.50.1
+      NICO_LOCAL_RELAY_ADMIN_ADDRESS:
+        value: 192.168.49.1/24
+      NICO_LOCAL_RELAY_BMC_ADDRESS:
+        value: 192.168.50.1/24
+      NICO_LOCAL_HOST_LEASES:
+        value: 02:00:00:01:00:02=192.168.49.5,02:00:00:02:00:02=192.168.49.6
+      NICO_LOCAL_HOST_COUNT:
+        value: '2'
+      NICO_LOCAL_PXE_BMC_TFTP_IP:
+        value: 192.168.50.231
+      NICO_LOCAL_PXE_BMC_BOOT_URL:
+        value: http://192.168.50.201:8080/public/blobs/internal/aarch64/scout.efi
+      NICO_LOCAL_HOST_ARCH:
+        value: aarch64
+    wait_ready: false
+  nico-netris-demo-netris:
+    image: nico-netris/netris-controller-cached
+    env:
+      NETRIS_LICENSE_KEY:
+        valueFrom:
+          env: NETRIS_LICENSE_KEY
+    arch: x86_64
+    accelerator: tcg
+    cpu_model: max
+    cpus: 8
+    memory_mib: 12288
+    nics:
+    - network: oob
+      mac: 52:54:00:6e:05:10
+      ip: 10.78.0.10/24
+    allow_egress: false
+    wait_ready: false
+  nico-netris-demo-tor1:
+    image: nico-netris/veos64-lab
+    arch: x86_64
+    accelerator: tcg
+    cpu_model: max
+    cpus: 4
+    memory_mib: 8192
+    smbios:
+      serial: NETRISTOR01
+    nic_model: e1000
+    nics:
+    - network: oob
+      mac: 52:54:00:6e:01:10
+    - network: dpu1-a
+      mac: 52:54:00:6e:01:11
+    - network: dpu1-b
+      mac: 52:54:00:6e:01:12
+    - network: dpu2-a
+      mac: 52:54:00:6e:01:13
+    - network: dpu2-b
+      mac: 52:54:00:6e:01:14
+    - network: tor-link
+      mac: 52:54:00:6e:01:15
+    - network: fabric
+      mac: 52:54:00:6e:01:16
+    allow_egress: false
+    wait_ready: false
+  nico-netris-demo-tor2:
+    image: nico-netris/veos64-lab
+    arch: x86_64
+    accelerator: tcg
+    cpu_model: max
+    cpus: 4
+    memory_mib: 8192
+    smbios:
+      serial: NETRISTOR02
+    nic_model: e1000
+    nics:
+    - network: oob
+      mac: 52:54:00:6e:02:10
+    - network: tor-link
+      mac: 52:54:00:6e:02:11
+    - network: storage
+      mac: 52:54:00:6e:02:12
+    - network: storage-2
+      mac: 52:54:00:6e:02:13
+    allow_egress: false
+    wait_ready: false
+  nico-netris-demo-dpu-1:
+    image: nico-netris/dpu-target
+    depends_on:
+    - nico-netris-demo-nico
+    - nico-netris-demo-tor1
+    - nico-netris-demo-tor2
+    arch: aarch64
+    cpus: 8
+    memory_mib: 12288
+    smbios:
+      manufacturer: Nvidia
+      product: BlueField-3 DPU
+      serial: MT020000010003
+    nic_model: virtio-net-pci
+    firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+    nics:
+    - network: oob
+      mac: 02:00:00:01:00:03
+    - network: boot-isolated-1
+      mac: '52:54:00:20:00:21'
+    - network: boot-isolated-1b
+      mac: '52:54:00:22:00:21'
+    - network: host-link-1
+      mac: '52:54:00:21:00:21'
+    devices:
+      board_power:
+        source: board-power-1
+        port: chip
+        lifecycle:
+        - ensure_on
+      nic-client:
+        source: mlx5nic-1
+        port: dpu
+        network: dpu1-a
+        pci_address: '0000:03:00.0'
+      nic-fabric-b:
+        source: mlx5nic-1
+        port: dpu-b
+        network: dpu1-b
+        pci_address: '0000:03:00.1'
+    allow_egress: false
+    env:
+      DPU_CONTROL_MODE:
+        value: dpf
+      DPU_FACTORY_MAC:
+        value: 02:00:00:01:00:02
+      NICO_CORE_API:
+        value: https://carbide-api.forge.
+      NICO_PXE_URL:
+        value: http://192.168.50.201:8080
+      NICO_DPF_REGISTRY:
+        value: 192.168.50.250:32000
+      NICO_SITE_ADMIN_PREFIX:
+        value: 192.168.49.0/24
+      NICO_SITE_BMC_GATEWAY:
+        value: 192.168.50.1
+    accelerator: kvm
+    cpu_model: host
+    wait_ready: false
+  nico-netris-demo-host-1:
+    image: nico-netris/compute-target
+    cpus: 1
+    memory_mib: 8192
+    accelerator: kvm
+    cpu_model: host
+    depends_on:
+    - nico-netris-demo-nico
+    - nico-netris-demo-tor1
+    - nico-netris-demo-tor2
+    - nico-netris-demo-dpu-1
+    arch: aarch64
+    smbios:
+      manufacturer: NICo Local
+      product: Tenant Host
+      serial: '020000010004'
+    nic_model: virtio-net-pci
+    firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+    nics: []
+    devices:
+      board_power:
+        source: board-power-1
+        port: host
+        lifecycle:
+        - observe
+      nic:
+        source: mlx5nic-1
+        port: host
+    allow_egress: false
+    wait_ready: false
+  nico-netris-demo-host-bmc-1:
+    image: nico-netris/bmc-cached
+    firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+    smbios:
+      manufacturer: NICo Local
+      product: Host BMC
+      serial: '1'
+    power_target: nico-netris-demo-host-1
+    nics:
+    - network: oob
+      mac: 02:00:00:01:00:04
+    allow_egress: false
+    env:
+      BMC_HARDWARE_PROFILE:
+        value: hpe_proliant_dl380a_gen11
+      BMC_DPU_COUNT:
+        value: '1'
+      BMC_MOCK_IMAGE:
+        value: localhost/nico-netris/bmc-mock:nico-local-5bd234db9575-vm
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    wait_ready: false
+    depends_on:
+    - nico-netris-demo-host-1
+    cpus: 1
+    memory_mib: 1024
+  nico-netris-demo-dpu-bmc-1:
+    image: nico-netris/bmc-cached
+    firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+    smbios:
+      manufacturer: NICo Local
+      product: DPU BMC
+      serial: '1'
+    power_target: nico-netris-demo-dpu-1
+    nics:
+    - network: oob
+      mac: 02:00:00:01:00:01
+    allow_egress: false
+    env:
+      BMC_HARDWARE_PROFILE:
+        value: hpe_proliant_dl380a_gen11
+      BMC_DPU_COUNT:
+        value: '1'
+      BMC_MOCK_IMAGE:
+        value: localhost/nico-netris/bmc-mock:nico-local-5bd234db9575-vm
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    wait_ready: false
+    depends_on:
+    - nico-netris-demo-dpu-1
+    cpus: 1
+    memory_mib: 1024
+  nico-netris-demo-dpu-2:
+    image: nico-netris/dpu-target
+    depends_on:
+    - nico-netris-demo-nico
+    - nico-netris-demo-tor1
+    - nico-netris-demo-tor2
+    arch: aarch64
+    cpus: 8
+    memory_mib: 12288
+    smbios:
+      manufacturer: Nvidia
+      product: BlueField-3 DPU
+      serial: MT020000020003
+    nic_model: virtio-net-pci
+    firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+    nics:
+    - network: oob
+      mac: 02:00:00:02:00:03
+    - network: boot-isolated-2
+      mac: '52:54:00:20:00:22'
+    - network: boot-isolated-2b
+      mac: '52:54:00:22:00:22'
+    - network: host-link-2
+      mac: '52:54:00:21:00:22'
+    devices:
+      board_power:
+        source: board-power-2
+        port: chip
+        lifecycle:
+        - ensure_on
+      nic-client:
+        source: mlx5nic-2
+        port: dpu
+        network: dpu2-a
+        pci_address: '0000:03:00.0'
+      nic-fabric-b:
+        source: mlx5nic-2
+        port: dpu-b
+        network: dpu2-b
+        pci_address: '0000:03:00.1'
+    allow_egress: false
+    env:
+      DPU_CONTROL_MODE:
+        value: dpf
+      DPU_FACTORY_MAC:
+        value: 02:00:00:02:00:02
+      NICO_CORE_API:
+        value: https://carbide-api.forge.
+      NICO_PXE_URL:
+        value: http://192.168.50.201:8080
+      NICO_DPF_REGISTRY:
+        value: 192.168.50.250:32000
+      NICO_SITE_ADMIN_PREFIX:
+        value: 192.168.49.0/24
+      NICO_SITE_BMC_GATEWAY:
+        value: 192.168.50.1
+    accelerator: kvm
+    cpu_model: host
+    wait_ready: false
+  nico-netris-demo-host-2:
+    image: nico-netris/compute-target
+    cpus: 1
+    memory_mib: 8192
+    accelerator: kvm
+    cpu_model: host
+    depends_on:
+    - nico-netris-demo-nico
+    - nico-netris-demo-tor1
+    - nico-netris-demo-tor2
+    - nico-netris-demo-dpu-2
+    arch: aarch64
+    smbios:
+      manufacturer: NICo Local
+      product: Tenant Host
+      serial: '020000020004'
+    nic_model: virtio-net-pci
+    firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+    nics: []
+    devices:
+      board_power:
+        source: board-power-2
+        port: host
+        lifecycle:
+        - observe
+      nic:
+        source: mlx5nic-2
+        port: host
+    allow_egress: false
+    wait_ready: false
+  nico-netris-demo-host-bmc-2:
+    image: nico-netris/bmc-cached
+    firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+    smbios:
+      manufacturer: NICo Local
+      product: Host BMC
+      serial: '2'
+    power_target: nico-netris-demo-host-2
+    nics:
+    - network: oob
+      mac: 02:00:00:02:00:04
+    allow_egress: false
+    env:
+      BMC_HARDWARE_PROFILE:
+        value: hpe_proliant_dl380a_gen11
+      BMC_DPU_COUNT:
+        value: '1'
+      BMC_MOCK_IMAGE:
+        value: localhost/nico-netris/bmc-mock:nico-local-5bd234db9575-vm
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    wait_ready: false
+    depends_on:
+    - nico-netris-demo-host-2
+    cpus: 1
+    memory_mib: 1024
+  nico-netris-demo-dpu-bmc-2:
+    image: nico-netris/bmc-cached
+    firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+    smbios:
+      manufacturer: NICo Local
+      product: DPU BMC
+      serial: '2'
+    power_target: nico-netris-demo-dpu-2
+    nics:
+    - network: oob
+      mac: 02:00:00:02:00:01
+    allow_egress: false
+    env:
+      BMC_HARDWARE_PROFILE:
+        value: hpe_proliant_dl380a_gen11
+      BMC_DPU_COUNT:
+        value: '1'
+      BMC_MOCK_IMAGE:
+        value: localhost/nico-netris/bmc-mock:nico-local-5bd234db9575-vm
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    wait_ready: false
+    depends_on:
+    - nico-netris-demo-dpu-2
+    cpus: 1
+    memory_mib: 1024
+  nico-netris-demo-storage:
+    image: nico-netris/nfs-storage
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+    cpus: 2
+    memory_mib: 2048
+    depends_on:
+    - nico-netris-demo-tor2
+    nics:
+    - network: storage
+      mac: 52:54:00:6e:01:01
+    volumes:
+    - source: nfs-data
+    allow_egress: false
+    wait_ready: false
+  nico-netris-demo-storage-2:
+    image: nico-netris/nfs-storage
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+    cpus: 2
+    memory_mib: 2048
+    depends_on:
+    - nico-netris-demo-tor2
+    nics:
+    - network: storage-2
+      mac: 52:54:00:6e:01:02
+    volumes:
+    - source: nfs-data-2
+    allow_egress: false
+    wait_ready: false

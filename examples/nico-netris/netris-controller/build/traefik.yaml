@@ -1,0 +1,42 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# Agent entry points used by the pinned Netris HA chart. Keep K3s's bundled
+# Traefik chart and image so disconnected bootstrap needs no extra downloads.
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    ports:
+      ntrs-grpc:
+        port: 50051
+        expose:
+          default: true
+        exposedPort: 50051
+        protocol: TCP
+      ntrs-teles:
+        port: 3033
+        expose:
+          default: true
+        exposedPort: 3033
+        protocol: TCP
+      ntrs-teles-ssl:
+        port: 3034
+        expose:
+          default: true
+        exposedPort: 3034
+        protocol: TCP
+      ntrs-graphite:
+        port: 2003
+        expose:
+          default: true
+        exposedPort: 2003
+        protocol: TCP
+      ntrs-nats:
+        port: 4222
+        expose:
+          default: true
+        exposedPort: 4222
+        protocol: TCP

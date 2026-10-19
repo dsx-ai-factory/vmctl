@@ -1,0 +1,1 @@
+{"name":"switch-management","prefix":"10.77.0.0/24","purpose":"management","sites":[{"id":1}],"tenant":{"id":1},"description":"Isolated management network"}

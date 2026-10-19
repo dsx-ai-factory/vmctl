@@ -21,7 +21,7 @@ last_error='Temporal readiness deadline elapsed'
 while :; do
   remaining=$((deadline - SECONDS))
   if (( remaining <= 0 )); then
-    printf 'Temporal API did not become ready for site-agent startup\n  endpoint: temporal-frontend.temporal:7233\n  wait limit: %s seconds\n  system error: %s\n' \
+    printf 'Temporal API did not become ready for site-agent startup\n  endpoint: temporal-frontend.temporal.svc.cluster.local.:7233\n  wait limit: %s seconds\n  system error: %s\n' \
       "$wait_seconds" "$last_error" >&2
     exit 1
   fi
@@ -30,7 +30,7 @@ while :; do
   if last_error=$(timeout --foreground --kill-after=5s "$attempt_timeout" \
       "$kubectl" --kubeconfig "$kubeconfig" --request-timeout=20s \
       exec -n temporal deployment/temporal-admintools -c admin-tools -- \
-      temporal operator namespace list --address temporal-frontend.temporal:7233 \
+      temporal operator namespace list --address temporal-frontend.temporal.svc.cluster.local.:7233 \
       --tls-cert-path /var/secrets/temporal/certs/server-interservice/tls.crt \
       --tls-key-path /var/secrets/temporal/certs/server-interservice/tls.key \
       --tls-ca-path /var/secrets/temporal/certs/server-interservice/ca.crt \

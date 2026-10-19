@@ -21,3 +21,5 @@ __pycache__/
 
 # Local working notes.
 /HANDOFF.md
+
+/examples/nico-netris/**/build/inputs/

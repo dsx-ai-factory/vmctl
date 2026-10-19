@@ -10,6 +10,14 @@ import unittest
 SERVICE = pathlib.Path(__file__).resolve().parents[2] / 'build/vm-dpu-mst.service'
 
 class MSTOrdering(unittest.TestCase):
+    def test_first_boot_creates_missing_mst_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory) / 'mst'
+            for line in SERVICE.read_text().splitlines():
+                if line.startswith('ExecStartPre='):
+                    subprocess.run(shlex.split(line.split('=', 1)[1].replace('/dev/mst', str(root))), check=True)
+            self.assertTrue(root.is_dir())
+
     def test_remove_empty_fixture_before_vendor_mst(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)

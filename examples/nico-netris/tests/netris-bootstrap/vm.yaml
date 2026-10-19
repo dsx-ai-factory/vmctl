@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+version: "0.6"
+name: nico-netris-bootstrap-test
+vms:
+  nico-netris-bootstrap-test:
+    image: nico-netris/netris-controller-bootstrap
+    arch: x86_64
+    accelerator: tcg
+    cpu_model: max
+    cpus: 8
+    memory_mib: 8192
+    nics: []
+    allow_egress: true
+    publish:
+      - host_port: 18444
+        guest_port: 443
+        protocol: tcp
+    # The first boot installs the controller and may take up to 110 minutes.
+    # Check netris-bootstrap.service and the image readiness probe explicitly.
+    wait_ready: false

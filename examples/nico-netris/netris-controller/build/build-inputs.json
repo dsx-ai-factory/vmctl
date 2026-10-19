@@ -1,0 +1,6 @@
+{
+  "netris_installer_file": {
+    "path": "inputs/netris_installer_file",
+    "kind": "file"
+  }
+}

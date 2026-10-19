@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Apply the runtime Netris controller license
+Wants=network-online.target netris-bootstrap.service
+After=network-online.target cloud-final.service netris-bootstrap.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/netris/apply-license.sh
+TimeoutStartSec=5min
+Restart=on-failure
+RestartSec=30s
+RemainAfterExit=yes
+UMask=0077
+
+[Install]
+WantedBy=cloud-init.target
