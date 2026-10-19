@@ -59,7 +59,7 @@ exec sleep 30
     def test_tenant_interruption_cleans_up_once_and_exits(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            for name in ('verify-tenant.sh', 'hbn-observations.sh'):
+            for name in ('verify-tenant.sh',):
                 shutil.copy2(EXAMPLE / name, root)
             # No live guests: reach the address wait using fixture entry points.
             (root / 'topology.sh').write_text('host_numbers=""\n')

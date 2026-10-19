@@ -65,13 +65,19 @@ elif 'show bgp neighbor' in command:
     peer = args[-1].split()[3]
     result = {peer: {'addressFamilyInfo': {'l2VpnEvpn': {'unchangedNextHopPropogatedToNbr': True}}}}
 elif 'vpc61325/router/bgp/neighbor' in command:
-    result = {f'10.123.0.{n * 2 + 1}': {'state': 'established'} for n in (1, 2)}
+    result = {f'10.123.0.{n * 2 + 1}': {'state': 'idle' if scenario == 'idle-bgp' else 'established'} for n in (1, 2)}
 elif 'ss' in args:
     print('LISTEN')
     sys.exit(0)
 elif 'curl' in args:
+    if scenario == 'http-failure':
+        print('connection timed out', file=sys.stderr)
+        sys.exit(28)
     print(f'nico-local-dpf-host-{3 - number}')
     sys.exit(0)
+elif 'ping' in args and scenario == 'mtu-failure':
+    print('packet too large', file=sys.stderr)
+    sys.exit(1)
 elif any(value in args for value in ('systemctl', 'systemd-run', 'ping')):
     sys.exit(0)
 else:

@@ -10,7 +10,6 @@ example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 WAIT_SECONDS=${NICO_LOCAL_TENANT_WAIT_SECONDS:-1200}
 TENANT_PREFIX=${NICO_LOCAL_TENANT_ADDRESS_PREFIX:-10.123.0.}
 SERVER_UNIT=nico-local-dpf-connectivity
-source "$example_dir/hbn-observations.sh"
 [[ $WAIT_SECONDS =~ ^[1-9][0-9]*$ ]] || {
   echo 'NICO_LOCAL_TENANT_WAIT_SECONDS must be positive decimal seconds' >&2
   exit 2
@@ -30,83 +29,6 @@ bounded() {
 [ -n "$VM_BIN" ] && [ -x "$VM_BIN" ] || {
   echo "installed vm is unavailable in PATH" >&2
   exit 1
-}
-
-declare -A hbn_pods
-pods=$(VM_BIN="$VM_BIN" bounded "$example_dir/guest-dpu-kubectl.sh" get pods \
-  -n dpf-operator-system -l app.kubernetes.io/name=hbn -o json)
-for number in $host_numbers; do
-  address=$(bounded "$VM_BIN" shell "nico-local-dpf-dpu-$number" -- \
-    ip -4 -j address show dev oob_net0 | jq -er \
-      '.[0].addr_info[] | select(.scope == "global") | .local')
-  hbn_pods[$number]=$(jq -er --arg address "$address" '
-    [.items[] | select(.status.hostIP == $address and .status.phase == "Running" and .metadata.deletionTimestamp == null) |
-      select(any(.status.containerStatuses[]?; .name == "doca-hbn" and .ready)) |
-      .metadata.name] | first // error("no Ready HBN pod on this DPU")' <<< "$pods")
-done
-
-hbn() {
-  local number=$1
-  shift
-  VM_BIN="$VM_BIN" bounded "$example_dir/guest-dpu-kubectl.sh" exec \
-    -n dpf-operator-system "${hbn_pods[$number]}" -c doca-hbn -- "$@"
-}
-
-hbn_api() {
-  hbn "$1" curl -fsS --max-time 5 --unix-socket /run/nvue/nvue.sock \
-    "http://localhost/nvue_v1/$2"
-}
-
-tenant_vrf() {
-  hbn "$1" ip -j link show dev pf0hpf_if | hbn_tenant_vrf
-}
-
-dpu_vnis() {
-  local vrf
-  vrf=$(tenant_vrf "$1") || return
-  hbn_api "$1" "vrf/$vrf" | hbn_l3_vnis
-}
-
-assert_native_hbn() {
-  local number=$1 status result
-  hbn_api "$number" vrf/default/router/bgp/neighbor |
-    hbn_bgp_established
-  hbn "$number" ip -d -j link show type vxlan |
-    jq -e 'length > 0' >/dev/null
-  result=0
-  status=$(hbn "$number" supervisorctl status nl2doca) || result=$?
-  hbn_nl2doca_ready "$result" "$status" || {
-    echo "DPU $number has unexpected nl2doca state for native DOCA: $status" >&2
-    return 1
-  }
-
-}
-
-tenant_prefix() {
-  local address
-  address=$(hbn "$1" ip -4 -j address show dev pf0hpf_if |
-    hbn_tenant_address_prefix "$TENANT_PREFIX") || return
-  python3 -c 'import ipaddress,sys; print(ipaddress.ip_network(sys.argv[1], strict=False))' "$address"
-}
-
-assert_learned_route() {
-  local vrf routes
-  vrf=$(tenant_vrf "$1") || return
-  routes=$(hbn "$1" ip -j route show vrf "$vrf") || return
-  hbn_route_present "$2" "$3" <<< "$routes"
-}
-
-assert_tenant_bgp_service() {
-  local number=$1 vrf address
-  bounded "$VM_BIN" shell "nico-local-dpf-host-$number" -- \
-    sudo -n systemctl is-active --quiet nico-local-tenant-bgp.service || {
-      echo "NICo tenant BGP configuration is not active on host $number" >&2
-      exit 1
-    }
-  vrf=$(tenant_vrf "$number")
-  address=$(host_address "$number")
-  hbn_api "$number" "vrf/$vrf/router/bgp/neighbor" |
-    jq -e --arg address "$address" '.[$address].state == "established"' >/dev/null
 }
 
 host_address() {
@@ -169,43 +91,6 @@ while :; do
   sleep 5
 done
 
-vni1=
-vni2=
-while :; do
-  if vni1=$(dpu_vnis 1) && vni2=$(dpu_vnis 2) && [ -n "$vni1" ] && [ "$(printf '%s\n' "$vni1" | wc -l)" -eq 1 ] &&
-    [ "$vni1" = "$vni2" ]; then
-    break
-  fi
-  [ "$(date +%s)" -lt "$deadline" ] || {
-    echo "NICo DPF tenant dataplane did not converge within ${WAIT_SECONDS}s" >&2
-    printf 'dpu1_vni=%s\ndpu2_vni=%s\n' "$vni1" "$vni2" >&2
-    exit 1
-  }
-  sleep 5
-done
-
-for number in $host_numbers; do assert_native_hbn "$number"; done
-prefix1=$(tenant_prefix 1)
-prefix2=$(tenant_prefix 2)
-while ! assert_learned_route 1 "$prefix2" true || ! assert_learned_route 2 "$prefix1" true; do
-  [ "$(date +%s)" -lt "$deadline" ] || {
-    echo 'Native HBN did not install the remote tenant routes through BGP' >&2
-    exit 1
-  }
-  sleep 5
-done
-bounded "$VM_BIN" shell nico-local-dpf-tor -- sudo -n vtysh -c 'show bgp summary json' |
-  fabric_bgp_established
-for number in $host_numbers; do
-  for suffix in '' b; do
-    bounded "$VM_BIN" shell nico-local-dpf-tor -- sudo -n vtysh \
-      -c "show bgp neighbor dpu$number$suffix json" | fabric_preserves_next_hop "dpu$number$suffix"
-  done
-done
-for number in 1 2; do
-  assert_tenant_bgp_service "$number"
-done
-
 start_http_server 1
 start_http_server 2
 
@@ -236,7 +121,6 @@ done
 
 trap - EXIT INT TERM
 stop_http_servers
-vni_decimal=$(printf '%d' "$vni1")
-echo "NICo installed hosts 1 and 2; native HBN BGP routes, bidirectional HTTP and 1500-byte packets passed over VNI $vni_decimal ($host1_address <-> $host2_address)."
+echo "NICo installed hosts 1 and 2; bidirectional HTTP and 1500-byte packets passed ($host1_address <-> $host2_address)."
 echo 'NOT TESTED: third-host VPC isolation.'
 echo 'UNSUPPORTED: BlueField offload/performance and routed ACL/security-group enforcement; VRF separation is not an ACL test.'

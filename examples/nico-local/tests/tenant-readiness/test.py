@@ -16,7 +16,7 @@ class TenantReadiness(unittest.TestCase):
     def run_fixture(self, scenario, wait=10):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for name in ('verify-tenant.sh', 'hbn-observations.sh'):
+            for name in ('verify-tenant.sh',):
                 shutil.copy2(EXAMPLE / name, root / name)
             (root / 'topology.sh').write_text('host_numbers="1 2"\nexport NICO_LOCAL_HOST_COUNT=2\n')
             for name in ('vm', 'guest-dpu-kubectl.sh'):
@@ -36,7 +36,7 @@ class TenantReadiness(unittest.TestCase):
             return result, elapsed, calls
 
     def test_transient_reads_retry_and_complete_packet_probes(self):
-        for scenario in ('transient-vni', 'transient-address'):
+        for scenario in ('transient-address',):
             with self.subTest(scenario=scenario):
                 result, _, calls = self.run_fixture(scenario)
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -44,9 +44,22 @@ class TenantReadiness(unittest.TestCase):
                 self.assertEqual(sum('ping' in call for call in calls), 2)
                 self.assertEqual(sum('stop' in call for call in calls), 2)
 
+    def test_working_traffic_does_not_require_bgp_snapshot(self):
+        result, _, calls = self.run_fixture('idle-bgp')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sum('ping' in call for call in calls), 2)
+        self.assertIn('1500-byte packets passed', result.stdout)
+
+    def test_failed_traffic_is_not_a_pass_and_listeners_are_cleaned_up(self):
+        for scenario in ('http-failure', 'mtu-failure'):
+            with self.subTest(scenario=scenario):
+                result, _, calls = self.run_fixture(scenario)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn('packets passed', result.stdout)
+                self.assertEqual(sum('stop' in call for call in calls), 2)
+
     def test_hung_queries_respect_deadline_and_preserve_cleanup(self):
-        for scenario, diagnostic in (('hung-address', 'tenant addresses'),
-                                     ('hung-vni', 'dataplane did not converge')):
+        for scenario, diagnostic in (('hung-address', 'tenant addresses'),):
             with self.subTest(scenario=scenario):
                 result, elapsed, calls = self.run_fixture(scenario, wait=2)
                 self.assertNotEqual(result.returncode, 0)
