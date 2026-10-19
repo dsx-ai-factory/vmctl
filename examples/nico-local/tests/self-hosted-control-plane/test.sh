@@ -207,7 +207,7 @@ bash -n \
   "$lab_dir/configure-dpf-bfb.sh" "$lab_dir/configure-host-os.sh" \
   "$lab_dir/provision-lab.sh" \
   "$control_plane/configure-runtime.sh"
-sh -n "$lab_dir/configure-vpc.sh" "$example_dir/hbn-observations.sh" \
+sh -n "$lab_dir/configure-vpc.sh" \
   "$example_dir/fabric/build/first-boot.sh" "$example_dir/dpu/build/configure-hbn-apparmor.sh"
 
 keycloak_hostname_line=$(grep -n 'KC_HOSTNAME_URL=http://keycloak.nico-rest:8082' \

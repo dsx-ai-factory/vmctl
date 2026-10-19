@@ -6,7 +6,6 @@ test_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 example_dir=$(cd -- "$test_dir/../.." && pwd)
 fixture=$(mktemp -d /tmp/nico-native-hbn-test.XXXXXXXX)
 trap 'rm -r -- "$fixture"' EXIT
-source "$example_dir/hbn-observations.sh"
 NICO_LOCAL_HOST_COUNT=2
 jq -n '{machines:[]}' | jq -e --argjson count 2 --argjson allow_empty true -f "$example_dir/dpu/build/native-stack.jq" >/dev/null
 if jq -n '{machines:[]}' | jq -e --argjson count 2 --argjson allow_empty false -f "$example_dir/dpu/build/native-stack.jq" >/dev/null; then
@@ -29,47 +28,6 @@ if jq '(.machines[] | select(.name == "nico-local-dpf-dpu-2").nics) |= map(selec
     jq -e --argjson count 2 --argjson allow_empty false -f "$example_dir/dpu/build/native-stack.jq" >/dev/null; then
   echo 'missing second DPU uplink passed native preflight' >&2; exit 1
 fi
-hbn_bgp_established <<< '{"p0_if":{"state":"established"},"p1_if":{"state":"established"}}'
-[[ $(hbn_tenant_vrf <<< '[{"master":"vpc_100"}]') == vpc_100 ]]
-[[ $(hbn_l3_vnis <<< '{"evpn":{"vni":{"100001":{}}}}') == 100001 ]]
-[[ $(hbn_tenant_address_prefix 10.123.0. <<< '[{"addr_info":[{"scope":"global","local":"169.254.169.253","prefixlen":30},{"scope":"global","local":"10.123.0.0","prefixlen":31}]}]') == 10.123.0.0/31 ]]
-for addresses in '[]' '[{"addr_info":[]}]' \
-  '[{"addr_info":[{"scope":"global","local":"169.254.169.253","prefixlen":30}]}]' \
-  '[{"addr_info":[{"scope":"global","local":"10.123.0.0","prefixlen":31},{"scope":"global","local":"10.123.0.2","prefixlen":31}]}]'; do
-  if hbn_tenant_address_prefix 10.123.0. <<< "$addresses" >/dev/null 2>&1; then
-    echo 'missing or ambiguous tenant prefix was accepted' >&2; exit 1
-  fi
-done
-hbn_route_present 10.123.0.2/31 true <<< '[{"dst":"10.123.0.2/31","protocol":"bgp"}]'
-hbn_route_present 10.123.0.2/31 false <<< '[]'
-for missing in '{}' '{"p0_if":{"state":"idle"}}' \
-  '{"p0_if":{"state":"established"}}' \
-  '{"p0_if":{"state":"established"},"p1_if":{"state":"idle"}}'; do
-  if hbn_bgp_established <<< "$missing"; then
-    echo 'absent/down BGP was reported established' >&2; exit 1
-  fi
-done
-for wrong in '[]' '[{"dst":"10.123.0.2/31","protocol":"static"}]' '[{"dst":"10.123.0.0/31","protocol":"bgp"}]'; do
-  if hbn_route_present 10.123.0.2/31 true <<< "$wrong"; then
-    echo 'missing remote BGP route was reported present' >&2; exit 1
-  fi
-done
-bgp=$(jq -n '["dpu1","dpu2","dpu1b","dpu2b"] | map({key:.,value:{state:"Established"}}) | from_entries | {ipv4Unicast:{peers:.},l2VpnEvpn:{peers:.}}')
-fabric_bgp_established <<< "$bgp"
-fabric_preserves_next_hop dpu1 <<< '{"dpu1":{"addressFamilyInfo":{"l2VpnEvpn":{"unchangedNextHopPropogatedToNbr":true}}}}'
-if fabric_preserves_next_hop dpu1 <<< '{"dpu1":{"addressFamilyInfo":{"ipv4Unicast":{"unchangedNextHopPropogatedToNbr":true}}}}'; then
-  echo 'IPv4 policy was mistaken for EVPN next-hop preservation' >&2; exit 1
-fi
-if jq '.l2VpnEvpn.peers.dpu2.state = "Idle"' <<< "$bgp" | fabric_bgp_established; then
-  echo 'fabric verification ignored a failed EVPN peer' >&2; exit 1
-fi
-if jq '.l2VpnEvpn.peers.dpu2b.state = "Idle"' <<< "$bgp" | fabric_bgp_established; then
-  echo 'fabric verification ignored a failed second uplink' >&2; exit 1
-fi
-if jq 'del(.ipv4Unicast.peers.dpu2b)' <<< "$bgp" | fabric_bgp_established; then
-  echo 'fabric verification ignored an absent second uplink' >&2; exit 1
-fi
-
 mkdir "$fixture/apparmor"
 printf '%s\n' 'include if exists <local/bgpd>' > "$fixture/apparmor/bgpd"
 printf '%s\n' '#include <local/usr.sbin.rsyslogd>' > "$fixture/apparmor/usr.sbin.rsyslogd"
@@ -86,4 +44,4 @@ if sh "$example_dir/dpu/build/configure-hbn-apparmor.sh" "$fixture/apparmor" >/d
   exit 1
 fi
 
-echo 'HBN route observations, native stack preflight, and AppArmor configuration passed.'
+echo 'Native stack preflight and AppArmor configuration passed.'

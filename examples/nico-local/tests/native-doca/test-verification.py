@@ -31,10 +31,4 @@ class Verification(unittest.TestCase):
             if mutation=='duplicate': bad[0]['nics'].append(copy.deepcopy(bad[0]['nics'][0]))
             self.assertFalse(self.check(bad),mutation)
 
-    def test_nl2doca_mode_and_errors(self):
-        cases=[('native','0','nl2doca RUNNING pid 42, uptime 0:01:00',True),('native','0','nl2doca STOPPED Not started',False),('native','3','nl2doca RUNNING pid 42',False),('native','0','other RUNNING',False),('native','0','',False),('native','0','nl2doca RUNNING\nerror',False)]
-        for mode,code,status,expected in cases:
-            result=subprocess.run(['sh','-c','. "$1"; hbn_nl2doca_ready "$2" "$3"','test',str(EXAMPLE/'hbn-observations.sh'),code,status],capture_output=True,text=True)
-            self.assertEqual(result.returncode==0,expected,(mode,code,status,result.stderr))
-
 if __name__=='__main__': unittest.main()
