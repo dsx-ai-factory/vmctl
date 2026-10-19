@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All 
 SPDX-License-Identifier: Apache-2.0
 -->
 
-<img src="docs/images/vm-ramen-logo.png" alt="vm ramen bowl logo" width="180">
+<img src="docs/images/vmctl-logo.png" alt="vmctl logo" width="180">
 
 # vm
 
