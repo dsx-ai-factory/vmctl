@@ -81,10 +81,14 @@ func TestThirdPartyProcessBoundariesDoNotExpand(t *testing.T) {
 			return err
 		}
 		if entry.IsDir() {
-			// Example-owned integration binaries deliberately adapt the external
-			// commands exercised by those examples. The internal/clients boundary
-			// is a core-code rule and must not force example adapters into core.
-			if filepath.Clean(path) == filepath.Join(root, "examples") {
+			// Examples and guest-image build payloads own their external-command
+			// adapters. Keep those payloads self-contained rather than forcing
+			// them to depend on core vmctl clients.
+			relative, err := filepath.Rel(root, path)
+			if err != nil {
+				return err
+			}
+			if ownsIndependentProcessAdapters(relative) {
 				return filepath.SkipDir
 			}
 			switch entry.Name() {
@@ -182,5 +186,36 @@ func TestThirdPartyProcessBoundariesDoNotExpand(t *testing.T) {
 	sort.Strings(violations)
 	for _, violation := range violations {
 		t.Error(violation)
+	}
+}
+
+// ownsIndependentProcessAdapters identifies directory boundaries, not individual
+// command exemptions. Library tooling outside image build contexts remains checked.
+func ownsIndependentProcessAdapters(relative string) bool {
+	relative = filepath.ToSlash(filepath.Clean(relative))
+	return relative == "examples" ||
+		(strings.HasPrefix(relative, "library/") && filepath.Base(relative) == "build")
+}
+
+func TestIndependentProcessAdapterScope(t *testing.T) {
+	for _, tc := range []struct {
+		path        string
+		independent bool
+	}{
+		{"examples", true},
+		{"library/dpu/build", true},
+		{"library/nico/lab/build", true},
+		{"library", false},
+		{"library/tools", false},
+		{"library/dpu/builder", false},
+		{"internal/build", false},
+		{"internal/clients", false},
+		{"cmd/vm", false},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			if got := ownsIndependentProcessAdapters(filepath.FromSlash(tc.path)); got != tc.independent {
+				t.Fatalf("independent process adapters for %q = %v, want %v", tc.path, got, tc.independent)
+			}
+		})
 	}
 }
