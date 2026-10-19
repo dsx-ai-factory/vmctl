@@ -29,9 +29,9 @@ def reconcile(request, pools):
     prefixes = service_prefixes(pools)
     ports = [p for p in request('GET', '/api/v2/ports')
              if p.get('switch', {}).get('name') == 'nico-netris-tor1'
-             and p.get('ifName') == 'Ethernet6']
+             and p.get('ifName') in ('Ethernet6', 'swp6')]
     if len(ports) != 1 or ports[0]['switch'].get('type') != 'switch':
-        raise RuntimeError('Expected one ToR1 Ethernet6 service uplink')
+        raise RuntimeError('Expected one ToR1 Ethernet6/swp6 service uplink')
     port = ports[0]
     for link in request('GET', '/api/v2/link'):
         if port['id'] in (link.get('local', {}).get('id'), link.get('remote', {}).get('id')):

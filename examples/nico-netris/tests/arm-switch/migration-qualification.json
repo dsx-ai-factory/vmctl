@@ -1,0 +1,86 @@
+{
+  "date": "2026-10-16",
+  "host": "spark5",
+  "result": "live-arm-cutover-and-nfs-qualified",
+  "live_deployment_changed": true,
+  "architecture": "Ubuntu 24.04 aarch64 KVM; amd64 Netris NVUE agent 4.18.0.006 under FEX; native ARM FRR and kernel forwarding",
+  "controller_version": "4.6",
+  "controller_inventory_nos": "switch IDs 1 and 2 changed to cumulus_nvue; identities, links and reservations retained",
+  "active_vms": [
+    "nico-netris-arm-tor1",
+    "nico-netris-arm-tor2"
+  ],
+  "rollback_vms": [
+    "nico-netris-demo-tor1",
+    "nico-netris-demo-tor2"
+  ],
+  "rollback_state": "stopped; original disks retained; never start alongside matching ARM switch",
+  "image": {
+    "tag": "nico-netris/arm-switch:nfs-r3-20261016",
+    "hash": "sha256:77171617ae5a3d60c2de645528bc1b1c462fb3efdd32c722b1d37ad84426b5a3",
+    "published": false,
+    "live_instances": "Created from nfs-20261016; runner, agent unit, and native apply updated to the r3 source before reboot/NFS qualification.",
+    "runtime_files_match_live": "SHA256 matched native apply, runner and systemd agent unit between final image and live switch"
+  },
+  "policy": {
+    "tor1": "50-nico-admin.yaml: four DPU peers and admin/service route targets",
+    "tor2": [
+      "60-nico-vpc-3.yaml: per-VPC import/export targets",
+      "70-nico-storage.yaml: controller-derived Server Cluster port/VLAN/gateway attachment"
+    ],
+    "location": "/opt/netris/etc/nvue",
+    "ownership": "deployment snippets merged by the real agent through nv config patch"
+  },
+  "acceptance": {
+    "eos_baseline": "PASS",
+    "mixed_eos_arm": "PASS",
+    "both_arm": "PASS",
+    "after_both_arm_reboots": "PASS",
+    "nfs": "allowed VPC fresh NFSv4.2 mount/write/fsync/read 118784 bytes; isolated VPC gateway reachable, TCP2049 blocked and mount fails; allowed VPC passes again",
+    "admin_bypass": "Administrative NIC disabled during every probe and restored afterward",
+    "routing": "ToR1 five IPv4/EVPN peers plus NICo service peer established; ToR2 fabric peer established",
+    "automatic_reconciliation": "enabled; fresh merged intent equals native applied state",
+    "reboot": "new boot IDs verified; routing and NFS isolation recovered",
+    "ssh_snippet_delivery": "controller enrollment key and strict host-key verification work for vm user",
+    "fresh_final_image": {
+      "forwarding": "PASS",
+      "withdrawal": "PASS",
+      "restore": "PASS",
+      "new_boot_id_and_forwarding": "PASS",
+      "native_health": "PASS",
+      "temporary_vms": "removed"
+    }
+  },
+  "unit_tests": {
+    "arm_runtime": 24,
+    "deployment_example": 161,
+    "result": "pass"
+  },
+  "fixes": [
+    "NVUE snippet merge and fresh merged intent retention",
+    "Ethernet/swp alias normalization",
+    "Routed ports, tenant BGP, prefix-length policies, explicit EVPN RD/RTs",
+    "Unnumbered routed ports forward transit packets without global addresses",
+    "Restart FRR on changed configuration to avoid observed reload/L3-VNI failure; unchanged reconciliation does not restart it",
+    "180-second emulated agent deadline and 240-second systemd deadline"
+  ],
+  "limitations": [
+    "Lab NVUE subset, not complete Cumulus Linux or vendor-certified switch",
+    "Controller 4.6 + agent 4.18 omits implicit storage attachment; deployment synchronizes a controller-derived snippet; external membership changes require resynchronization",
+    "Changed native FRR configuration restarts FRR and may briefly interrupt routing",
+    "No ASIC offload or physical optical telemetry; optical collector reports EOF",
+    "Reused existing Ready NICo VPCs/instances; did not rerun allocation from an empty deployment",
+    "Original root stack still declares EOS rollback VMs; do not run its stack up while ARM replacements are active",
+    "Current NFS qualification is functional/isolation testing, not a throughput benchmark"
+  ],
+  "logs": {
+    "host_directory": "/home/dt-admin/.local/state/codex-tmux",
+    "baseline": "vm-arm-nfs-baseline.log",
+    "mixed": "vm-arm-nfs-mixed.log",
+    "both_arm": "vm-arm-nfs-final-forward.log",
+    "reboot": "vm-arm-final-reboot.log",
+    "image_build": "vm-arm-nfs-r3-image.log",
+    "fresh_image": "vm-arm-final-smoke-retry.log"
+  },
+  "reproducible_sources_on_host": "/home/dt-admin/nico-netris-deploy/arm-switch-20261016"
+}

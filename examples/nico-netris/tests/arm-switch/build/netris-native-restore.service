@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Restore native ARM switch forwarding
+After=network-online.target frr.service
+Wants=network-online.target frr.service
+ConditionPathExists=/etc/vm-netris-switch.json
+Before=netris-arm-agent.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/libexec/netris-boot-native.py
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

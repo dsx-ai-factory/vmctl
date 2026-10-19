@@ -33,6 +33,15 @@ class ServiceUplinkTests(unittest.TestCase):
         self.assertEqual((p['vlan'], p['untagged']), (3598, True))
         for line in p['prefixListInbound'].splitlines():
             self.assertTrue(line.endswith('ge 32 le 32') or line.endswith('/32'))
+    def test_native_arm_service_port(self):
+        def api(method, path, payload=None):
+            value = self.api(method, path, payload)
+            if method == 'GET' and path == '/api/v2/ports':
+                value[0]['ifName'] = 'swp6'
+            return value
+        m.reconcile(api, self.pools)
+        self.assertEqual(self.writes[0]['port'], {'id': 26})
+
     def test_occupied_port_never_writes(self):
         self.links = [{'local': {'id': 26}, 'remote': {'id': 30}}]
         with self.assertRaisesRegex(RuntimeError, 'reserved'):

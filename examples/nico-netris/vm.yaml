@@ -197,15 +197,14 @@ vms:
     allow_egress: false
     wait_ready: false
   nico-netris-demo-tor1:
-    image: nico-netris/veos64-lab
-    arch: x86_64
-    accelerator: tcg
-    cpu_model: max
-    cpus: 4
-    memory_mib: 8192
-    smbios:
-      serial: NETRISTOR01
-    nic_model: e1000
+    image: nico-netris/arm-switch:nfs-r3-20261016
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    cpus: 2
+    memory_mib: 2048
+    firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+    nic_model: virtio-net-pci
     nics:
     - network: oob
       mac: 52:54:00:6e:01:10
@@ -224,15 +223,14 @@ vms:
     allow_egress: false
     wait_ready: false
   nico-netris-demo-tor2:
-    image: nico-netris/veos64-lab
-    arch: x86_64
-    accelerator: tcg
-    cpu_model: max
-    cpus: 4
-    memory_mib: 8192
-    smbios:
-      serial: NETRISTOR02
-    nic_model: e1000
+    image: nico-netris/arm-switch:nfs-r3-20261016
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    cpus: 2
+    memory_mib: 2048
+    firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+    nic_model: virtio-net-pci
     nics:
     - network: oob
       mac: 52:54:00:6e:02:10

@@ -24,7 +24,7 @@ vm stack up -f "$stack_file"
 vm shell nico-netris-smoke-storage -- sudo bash -se <<'GUEST'
 test "$(systemctl is-enabled nfs-server.service)" = masked
 test "$(sysctl -n net.ipv4.ip_forward)" = 0
-iface=$(for p in /sys/class/net/*; do if [ "$(cat "$p/address")" = 52:54:00:6e:01:01 ]; then basename "$p"; fi; done)
+iface=$(for p in /sys/class/net/*; do if [ "$(cat "$p/address")" = 52:54:00:6e:fa:01 ]; then basename "$p"; fi; done)
 test -n "$iface"
 ip address add 172.30.219.1/24 dev "$iface"
 ip link set "$iface" up
@@ -49,7 +49,7 @@ test "$(findmnt -n -M /srv/nfs/vpc -o UUID)" = "$uuid"
 cat /proc/fs/nfsd/versions
 GUEST
 vm shell nico-netris-smoke-client -- sudo bash -se <<'GUEST'
-iface=$(for p in /sys/class/net/*; do if [ "$(cat "$p/address")" = 52:54:00:6e:01:02 ]; then basename "$p"; fi; done)
+iface=$(for p in /sys/class/net/*; do if [ "$(cat "$p/address")" = 52:54:00:6e:fa:02 ]; then basename "$p"; fi; done)
 test -n "$iface"
 ip address add 172.30.219.2/24 dev "$iface"
 ip link set "$iface" up
@@ -68,7 +68,7 @@ vm stop nico-netris-smoke-storage
 # stack up honors wait_ready for the restarted guest before returning.
 vm stack up -f "$stack_file"
 vm shell nico-netris-smoke-storage -- sudo bash -se <<'GUEST'
-iface=$(for p in /sys/class/net/*; do if [ "$(cat "$p/address")" = 52:54:00:6e:01:01 ]; then basename "$p"; fi; done)
+iface=$(for p in /sys/class/net/*; do if [ "$(cat "$p/address")" = 52:54:00:6e:fa:01 ]; then basename "$p"; fi; done)
 ip address add 172.30.219.1/24 dev "$iface"
 ip link set "$iface" up
 systemctl restart nfs-server.service

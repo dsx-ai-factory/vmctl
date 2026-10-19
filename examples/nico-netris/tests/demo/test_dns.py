@@ -9,6 +9,7 @@ from unittest.mock import patch
 import contextlib
 import io
 import json
+import tempfile
 
 spec = importlib.util.spec_from_file_location('dns', Path(__file__).resolve().parents[2] / 'configure-nico-dns.py')
 dns = importlib.util.module_from_spec(spec)
@@ -16,6 +17,49 @@ spec.loader.exec_module(dns)
 
 
 class DNSTests(unittest.TestCase):
+    def test_runtime_dns_persists_proxy_and_restarts_cluster_resolver_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runtime = root / 'run/systemd/network/10-netplan-runtime.network'
+            runtime.parent.mkdir(parents=True)
+            runtime.touch()
+            links = [{'ifname': 'enp0s8', 'address': '52:54:00:12:34:56',
+                      'addr_info': [{'local': '10.0.2.15'}]}]
+            def invoke(argv, **kwargs):
+                return subprocess.CompletedProcess(argv, 0, json.dumps(links) if argv[0] == 'ip' else '', '')
+            with patch.object(dns, 'Path', side_effect=lambda p: root / p.lstrip('/')), \
+                 patch.object(dns.subprocess, 'run', side_effect=invoke) as run:
+                dns.configure_runtime_dns()
+                commands = [call.args[0] for call in run.call_args_list]
+                self.assertIn(['networkctl', 'reconfigure', 'enp0s8'], commands)
+                self.assertTrue(any('deployment/coredns' in command for command in commands))
+                content = (root / 'etc/systemd/network/10-netplan-runtime.network.d/50-nico-dns.conf').read_text()
+                self.assertIn('DNS=10.0.2.3\n', content)
+                self.assertIn('UseDNS=no\n', content)
+                run.reset_mock()
+                dns.configure_runtime_dns()
+                self.assertEqual([call.args[0] for call in run.call_args_list], [['ip', '-j', 'address']])
+
+    def test_runtime_dns_requires_both_egress_mac_and_address(self):
+        link = {'ifname': 'enp0s8', 'address': '52:54:00:12:34:56',
+                'addr_info': [{'local': '10.0.2.15'}]}
+        self.assertEqual(dns.runtime_dns_link([link]), 'enp0s8')
+        self.assertIsNone(dns.runtime_dns_link([{**link, 'address': '02:00:00:00:00:01'}]))
+        self.assertIsNone(dns.runtime_dns_link([{**link, 'addr_info': [{'local': '192.168.50.250'}]}]))
+        with self.assertRaisesRegex(RuntimeError, 'Multiple interfaces'):
+            dns.runtime_dns_link([link, {**link, 'ifname': 'other'}])
+
+    def test_cached_dpf_image_does_not_require_registry_refresh(self):
+        spec = {'containers': [
+            {'name': 'api', 'image': 'registry/api:v1', 'imagePullPolicy': 'Always'},
+            {'name': 'uncached', 'image': 'registry/missing:v1', 'imagePullPolicy': 'Always'},
+            {'name': 'offline', 'image': 'registry/offline:v1', 'imagePullPolicy': 'Never'}]}
+        self.assertEqual(dns.cached_dpf_containers(spec, {'registry/api:v1', 'registry/offline:v1'}),
+                         [{'name': 'api', 'imagePullPolicy': 'IfNotPresent'}])
+        self.assertEqual(spec['containers'][0]['imagePullPolicy'], 'Always')
+        spec['containers'][0]['imagePullPolicy'] = 'IfNotPresent'
+        self.assertEqual(dns.cached_dpf_containers(spec, {'registry/api:v1'}), [])
+
     def test_temporal_readiness_client_is_included(self):
         self.assertTrue(dns.needs_dns_configuration('temporal', 'temporal-admintools'))
         self.assertFalse(dns.needs_dns_configuration('kube-system', 'coredns'))
@@ -49,8 +93,9 @@ class DNSTests(unittest.TestCase):
             dns.resume_boot()
         self.assertEqual(run.call_count, 1)
 
+    @patch.object(dns, 'configure_runtime_dns')
     @patch.object(dns.subprocess, 'run')
-    def test_only_site_agents_with_old_dns_are_replaced(self, run):
+    def test_only_site_agents_with_old_dns_are_replaced(self, run, runtime_dns):
         owner = [{'kind': 'StatefulSet', 'name': 'nico-rest-site-agent'}]
         desired = dns.dns_patch({}, 'nico-rest')['spec']['template']['spec']
         pods = [

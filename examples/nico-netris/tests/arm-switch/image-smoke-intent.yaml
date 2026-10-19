@@ -1,0 +1,291 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+- set:
+    acl:
+      CONTROL-PLANE-V4:
+        rule:
+          '10':
+            action:
+              permit: {}
+          '5':
+            action:
+              deny: {}
+            match:
+              ip:
+                tcp:
+                  dest-port:
+                    '179': {}
+        type: ipv4
+      CONTROL-PLANE-V6:
+        rule:
+          '10':
+            action:
+              deny: {}
+            match:
+              ip:
+                tcp:
+                  dest-port:
+                    '179': {}
+          '15':
+            action:
+              permit: {}
+          '5':
+            action:
+              permit: {}
+            match:
+              ip:
+                source-ip: fe80::/64
+                tcp:
+                  dest-port:
+                    '179': {}
+        type: ipv6
+    bridge:
+      domain:
+        br_default:
+          stp:
+            state:
+              down: {}
+          vlan:
+            '381':
+              vni:
+                '11': {}
+    evpn:
+      enable: 'on'
+      multihoming:
+        enable: 'on'
+      route-advertise:
+        default-gateway: 'on'
+    interface:
+      lo:
+        ip:
+          address:
+            10.78.255.83/32: {}
+        type: loopback
+      swp1:
+        bridge: &id001
+          domain:
+            br_default:
+              untagged: 381
+              vlan:
+                '381': {}
+        description: swp1
+        link:
+          mtu: 9216
+          state:
+            up: {}
+        type: swp
+      swp2:
+        bridge: *id001
+        description: swp2
+        link:
+          mtu: 1500
+          state:
+            up: {}
+        type: swp
+      vlan381:
+        base-interface: br_default
+        description: vlan381
+        ip:
+          address:
+            198.18.83.254/24: {}
+          ipv6:
+            forward: 'off'
+          vrf: Vrf_1
+        type: svi
+        vlan: 381
+    nve:
+      vxlan:
+        arp-nd-suppress: 'on'
+        decapsulation:
+          dscp:
+            action: preserve
+        enable: 'on'
+        encapsulation:
+          dscp:
+            action: copy
+        source:
+          address: 10.78.255.83
+    router:
+      bgp:
+        enable: 'on'
+        graceful-restart:
+          mode: full
+          path-selection-deferral-time: 180
+          restart-time: 180
+          stale-routes-time: 180
+      policy:
+        community-list:
+          SOURCE-SG:
+            rule:
+              '5':
+                action: permit
+                community:
+                  0:2: {}
+        prefix-list:
+          LOOPBACK-SUBNET:
+            rule:
+              '5':
+                action: permit
+                match:
+                  10.78.255.0/24:
+                    max-prefix-len: 32
+        route-map:
+          maintenance:
+            rule:
+              '5':
+                action:
+                  permit: {}
+                set:
+                  as-path-prepend:
+                    as: 4200000383,4200000383,4200000383,4200000383,4200000383,4200000383,4200000383,4200000383,4200000383,4200000383
+                  origin: incomplete
+          redistribute:
+            rule:
+              '5':
+                action:
+                  permit: {}
+                match:
+                  ip-prefix-list: LOOPBACK-SUBNET
+                  type: ipv4
+          site-to-site-out:
+            rule:
+              '10':
+                action:
+                  permit: {}
+              '5':
+                action:
+                  permit: {}
+                match:
+                  community-list: SOURCE-SG
+                set:
+                  as-path-prepend:
+                    as: 4200000383,4200000383,4200000383
+    system:
+      config:
+        auto-save:
+          state: enabled
+        snippet:
+          ifupdown2_eni:
+            vlan381: 'hwaddress 02:4b:a0:54:00:02
+
+              '
+          neighmgrd-snippet:
+            content: '[main]
+
+              setsrcipv4: 192.0.2.1
+
+              '
+            file: /etc/cumulus/neighmgr.conf
+            services:
+              schedule:
+                action: restart
+                service: neighmgrd
+      control-plane:
+        acl:
+          CONTROL-PLANE-V4:
+            inbound: {}
+          CONTROL-PLANE-V6:
+            inbound: {}
+      hostname: netris-arm-image-smoke
+    vrf:
+      Vrf_1:
+        evpn:
+          enable: 'on'
+          vni:
+            '4': {}
+        router:
+          bgp:
+            address-family:
+              ipv4-unicast:
+                enable: 'on'
+                network:
+                  10.78.0.0/24: {}
+                  10.78.255.0/24: {}
+                  192.0.2.0/24: {}
+                redistribute:
+                  connected:
+                    enable: 'on'
+                  static:
+                    enable: 'on'
+                route-export:
+                  to-evpn:
+                    enable: 'on'
+              ipv6-unicast:
+                enable: 'on'
+                network: {}
+                redistribute:
+                  connected:
+                    enable: 'on'
+                route-export:
+                  to-evpn:
+                    enable: 'on'
+            autonomous-system: 4200000383
+            enable: 'on'
+            path-selection:
+              multipath:
+                aspath-ignore: 'on'
+            router-id: 10.78.255.83
+          static:
+            10.78.255.0/24:
+              address-family: ipv4-unicast
+              distance:
+                '254':
+                  via:
+                    blackhole:
+                      type: blackhole
+      default:
+        router:
+          bgp:
+            address-family:
+              ipv4-unicast:
+                enable: 'on'
+                redistribute:
+                  connected:
+                    enable: 'on'
+                    route-map: redistribute
+              l2vpn-evpn:
+                enable: 'on'
+            autonomous-system: 4200000383
+            enable: 'on'
+            neighbor: {}
+            path-selection:
+              multipath:
+                aspath-ignore: 'on'
+            peer-group:
+              underlay_leaf:
+                address-family:
+                  ipv4-unicast:
+                    policy:
+                      outbound: {}
+                  l2vpn-evpn:
+                    enable: 'on'
+                bfd:
+                  detect-multiplier: 3
+                  enable: 'on'
+                  min-rx-interval: 300
+                  min-tx-interval: 300
+              underlay_spine:
+                address-family:
+                  ipv4-unicast:
+                    policy:
+                      outbound: {}
+                  l2vpn-evpn:
+                    enable: 'on'
+                bfd:
+                  detect-multiplier: 3
+                  enable: 'on'
+                  min-rx-interval: 300
+                  min-tx-interval: 300
+              underlay_ssp:
+                address-family:
+                  ipv4-unicast:
+                    policy:
+                      outbound: {}
+                  l2vpn-evpn:
+                    enable: 'on'
+                bfd:
+                  detect-multiplier: 3
+                  enable: 'on'
+                  min-rx-interval: 300
+                  min-tx-interval: 300
+            router-id: 10.78.255.83

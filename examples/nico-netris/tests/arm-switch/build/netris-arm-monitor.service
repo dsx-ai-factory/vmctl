@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Netris monitoring for native ARM software switching
+After=netris-native-restore.service network-online.target
+Requires=netris-native-restore.service
+ConditionPathExists=/root/netris-switch-probe.conf
+
+[Service]
+Environment=HOME=/root
+ExecStart=/usr/bin/python3 /usr/local/libexec/netris-run-monitor.py
+Restart=always
+RestartSec=10
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

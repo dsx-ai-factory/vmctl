@@ -18,7 +18,7 @@ vms:
     memory_mib: 2048
     nics:
       - network: tenant
-        mac: "52:54:00:6e:01:01"
+        mac: "52:54:00:6e:fa:01"
     volumes:
       - source: data
     wait_ready: true
@@ -35,6 +35,6 @@ vms:
     memory_mib: 2048
     nics:
       - network: tenant
-        mac: "52:54:00:6e:01:02"
+        mac: "52:54:00:6e:fa:02"
     wait_ready: true
     ready_timeout: 5m

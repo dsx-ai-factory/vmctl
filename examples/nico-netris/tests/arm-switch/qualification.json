@@ -1,0 +1,140 @@
+{
+  "status": "Qualified ARM software-switch lab image; supported NVUE subset, not a complete Cumulus implementation",
+  "date_utc": "2026-10-16",
+  "host": "spark5",
+  "switch": "netris-arm-probe",
+  "guest_os": "Ubuntu 24.04 ARM64",
+  "acceleration": "KVM",
+  "agent": {
+    "package": "netris-nvue-sw",
+    "version": "4.6.0.018",
+    "architecture": "amd64",
+    "sha256": "25fd8336ec2112a4796560685e7abafa41399e183eedd2a64bf5cdef30be057e"
+  },
+  "emulator": {
+    "package": "fex-emu-armv8.4",
+    "version": "2610-1~n",
+    "sha256": "61c48ea8a775ac24b90cb21d0a8c49daee52231895f49970adb4813c8078da3f",
+    "environment": {
+      "GODEBUG": "asyncpreemptoff=1"
+    },
+    "handoff": "native ARM ELF launcher invokes Python NVUE subset; direct Python shebang failed in FEX"
+  },
+  "native_components": [
+    "nv launcher",
+    "NVUE compatibility adapter",
+    "FRR 8.4.4",
+    "Linux bridge/VLAN/VXLAN/VRF",
+    "nftables control-plane filters"
+  ],
+  "controller_fixture": {
+    "switch_id": 9,
+    "vnet_id": 3,
+    "vnet_name": "arm-switch-forwarding-probe",
+    "ports": [
+      40,
+      41
+    ],
+    "vlan": 381,
+    "l2_vni": 11,
+    "l3_vni": 4,
+    "provisioning": true
+  },
+  "acceptance": {
+    "attach_ports": "3/3 pings",
+    "withdraw_swp2": "0/3 pings",
+    "restore_swp2": "3/3 pings",
+    "no_change_reconcile": "FRR MainPID remained 18900; no apply issued",
+    "regression": "unchanged diff test failed before fix and passed after fix",
+    "unnumbered_bgp": "IPv4 and EVPN sessions established; remote loopback learned",
+    "l2_evpn": "3/3 pings to 192.0.2.82 behind the remote VM; remote MAC and VTEP learned",
+    "underlay_withdrawal": "0/3 pings with swp2 down; 3/3 after restore",
+    "routed_evpn": "3/3 pings to 192.0.3.82 with TTL 62; remote /24 and /32 installed in Vrf_1 via L3 VNI 4",
+    "routed_large_packets": "3/3 pings with 1400-byte payload across routed EVPN",
+    "reboot": "Actual boot ID changed; native ports, FRR, BGP, L2 and routed forwarding recovered",
+    "system_build_regression": "Agent expects a string; test failed with old object response and passes after fix",
+    "unit_tests": 9,
+    "fresh_image": {
+      "native_arm_boot": true,
+      "real_x86_agent_version": "4.6.0.018 under FEX",
+      "unenrolled": true,
+      "fresh_instance_identity": true,
+      "two_vm_clients_forward": true,
+      "withdrawal_stops_traffic": true,
+      "restore_recovers_traffic": true,
+      "reboot_restores_forwarding": true,
+      "native_health": true
+    }
+  },
+  "throughput_gbps": {
+    "manual_bridge_baseline": 1.97,
+    "managed_steady_state": 2.36,
+    "managed_with_no_change_agent_reconcile": 2.91,
+    "discarded_buggy_reapply_run": 1.53,
+    "cross_vm_l2_evpn": 2.704824227,
+    "cross_vm_routed_evpn": 0.780967875
+  },
+  "measurement_limits": "Single TCP stream; 8 seconds after 1 second warmup; 1-vCPU clients, 2-vCPU switch; busy shared host; not a controlled speedup comparison or physical-switch benchmark.",
+  "observed_cli": [
+    "nv show platform -o json",
+    "nv config show -o json",
+    "nv show interface -o json",
+    "nv config replace /opt/netris/etc/nvue/00-netris.yaml",
+    "nv config diff -o json",
+    "nv config apply -y",
+    "nv config detach"
+  ],
+  "limitations": [
+    "No ASIC offload, physical switch line-rate claim, complete Cumulus implementation or vendor support certification",
+    "Access VLANs and unnumbered underlay qualified; trunks, numbered external peers, EVPN multihoming and arbitrary tenant ACLs are not implemented",
+    "Physical transceiver/PSU/fan telemetry is not implemented; vendor transceiver collector logs EOF for absent optical data",
+    "Native projection does not provide transactional rollback or complete handling of every NVUE feature",
+    "Only isolated IPv4 lab forwarding was qualified; IPv6 routing and additional scale require qualification",
+    "Performance numbers are short, uncontrolled samples on a shared host"
+  ],
+  "guest_runner": "sudo python3 /usr/local/libexec/netris-run-agent-probe.py",
+  "runtime_credentials": "Kept only in guest root-only configuration; excluded from repository and reusable image",
+  "mtu_findings": {
+    "transport": "1500-byte VM underlay; set through Netris port 41",
+    "initial_jumbo_failure": "Small pings passed but TCP transferred zero bytes with controller default 9216-byte underlay MTU",
+    "l3_overlay_fix": "Set L3 VXLAN/bridge MTU to minimum underlay MTU minus 50 bytes; routed TCP recovered",
+    "regression_tests": [
+      "IPv4 encapsulation overhead",
+      "minimum MTU across multiple underlay ports"
+    ]
+  },
+  "image": {
+    "tag": "nico-netris/arm-switch:lab-20261016",
+    "host": "spark5",
+    "hash": "sha256:e9f379886d4a6a4b9301122a35ec19a82dbe11dfe15f3143e7107cf86b808f3e",
+    "recipe": "Image.pkr.hcl",
+    "payload_preparation": "prepare-payload.py",
+    "rootfs_archive_sha256": "f94a6896132c882f2b9e30662fe715328cae171fcd980e9aa5f76edb2540b41f",
+    "credentials": "No enrollment credentials; configure per instance using netris-arm-configure",
+    "published": false
+  },
+  "services": {
+    "netris-native-restore.service": "Restores last applied native config on boot",
+    "netris-arm-agent.timer": "Runs real agent every 30 seconds after preceding reconciliation",
+    "netris-arm-monitor.service": "Real vendor telescope process; native-state job checks actual FRR/ports/BGP and pending controller intent"
+  },
+  "controller_visibility": {
+    "platform": "Ubuntu 24.04 ARM64 (NVUE compatibility)",
+    "conductorVersion": "4.6.0.018",
+    "health_ok": 2,
+    "health_critical": 0,
+    "uptime_reported": true
+  },
+  "final_lab_state": {
+    "switch": "netris-arm-probe",
+    "vnet": "arm-switch-forwarding-probe",
+    "ports": [
+      40,
+      41
+    ],
+    "gateway": "192.0.2.254/24",
+    "automatic_reconciliation": true,
+    "monitoring": true,
+    "temporary_peer_and_image_test_vms": "cleaned after qualification"
+  }
+}

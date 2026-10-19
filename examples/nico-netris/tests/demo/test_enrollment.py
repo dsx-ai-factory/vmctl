@@ -125,6 +125,8 @@ class EnrollmentTests(unittest.TestCase):
         switches = [call.args[2] for call in api.call_args_list
                     if call.args[:2] == ('POST', '/api/v2/hw/switch')]
         self.assertEqual(len(switches), 2)
+        # Netris rejects physical counts 6/2; 16 is its supported preliminary inventory size.
+        self.assertTrue(all(switch['portCount'] == 16 for switch in switches))
         self.assertTrue(all(switch['profile'] == {'id': 2} for switch in switches))
         self.assertTrue(all(payload['profile'] == {'id': 2}
                             for payload in verify.call_args.args[1].values()))

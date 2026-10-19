@@ -1,0 +1,52 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+version: '0.4'
+name: netris-arm-image-qualification
+networks:
+  netris-arm-image-a: {}
+  netris-arm-image-b: {}
+vms:
+  netris-arm-image-smoke:
+    image: nico-netris/arm-switch:lab-20261016
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+    cpus: 2
+    memory_mib: 2048
+    allow_egress: true
+    nics:
+    - network: netris-arm-image-a
+      mac: 02:00:00:83:01:01
+    - network: netris-arm-image-b
+      mac: 02:00:00:83:02:01
+    wait_ready: true
+    ready_timeout: 5m
+  netris-arm-image-client-a:
+    image: library/ubuntu-24.04-arm64:latest
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+    cpus: 1
+    memory_mib: 512
+    nics:
+    - network: netris-arm-image-a
+      mac: 02:00:00:83:01:02
+      ip: 198.18.83.1/24
+    wait_ready: true
+    ready_timeout: 5m
+  netris-arm-image-client-b:
+    image: library/ubuntu-24.04-arm64:latest
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+    cpus: 1
+    memory_mib: 512
+    nics:
+    - network: netris-arm-image-b
+      mac: 02:00:00:83:02:02
+      ip: 198.18.83.2/24
+    wait_ready: true
+    ready_timeout: 5m

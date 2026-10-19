@@ -9,6 +9,18 @@ metadata:
   namespace: kube-system
 spec:
   valuesContent: |-
+    # x86 TCG startup needs time before liveness may restart the ingress.
+    startupProbe:
+      httpGet:
+        path: /ping
+        port: 9000
+      failureThreshold: 60
+      periodSeconds: 10
+      timeoutSeconds: 10
+    livenessProbe:
+      timeoutSeconds: 10
+    readinessProbe:
+      timeoutSeconds: 10
     ports:
       ntrs-grpc:
         port: 50051

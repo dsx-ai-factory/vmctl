@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 import os
+import base64
 import http.cookiejar
 import json
 from pathlib import Path
@@ -13,6 +14,11 @@ import urllib.request
 
 def apply_license(key, state=Path("/var/lib/netris-bootstrap")):
     key = key.strip()
+    if key.startswith('base64:'):
+        try:
+            key = base64.b64decode(key[7:], validate=True).decode('utf-8').strip()
+        except (ValueError, UnicodeError):
+            raise RuntimeError('Encoded license input is invalid') from None
     if not key:
         raise RuntimeError('License input is empty')
     host = (state / 'hostname').read_text().strip()

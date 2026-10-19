@@ -725,3 +725,191 @@ lacked the current empty-cluster helper and isolation test; both were explicitly
 copied before qualification. The example sources and regression tests capture
 the empty-membership readback, enrollment address normalization, and single-line
 EOS snippet delivery fixes.
+
+### Spark5 clean ARM rebuild in progress (2026-10-16 UTC)
+
+The old deployment, ARM probe stacks and owned NFS test volume were removed.
+The MR #260 snapshot at `43da2490af5a41f8a32fd43edd5800f6ae3c5b04`
+was rebuilt with native ARM ToRs. The clean switch image is
+`sha256:ae48ce88389e517009e7f75523be592cd6323bbeca0f67b09b2c2374b021c8ca`;
+forwarding, VLAN withdrawal/restoration, reboot and native health passed before
+root-stack deployment. Standalone NFSv4, root squash, persistent data and
+mount dependency tests also passed. These are separate from tenant acceptance.
+
+No license is embedded in source or images. The previous running controller
+had a multiline license, preserved privately for replacement. Runtime VM env
+rejects newlines, so the license helper now accepts a strict `base64:` envelope
+and verifies the decoded value against API readback. Activation on the new
+controller remains pending at this checkpoint.
+
+All 13 fresh VMs are running. NICo's first-boot retry after DNS repair passed.
+Its runtime egress link incorrectly used gateway `10.0.2.2` as DNS; direct
+queries to the actual VM DNS proxy `10.0.2.3` succeeded. A networkd drop-in
+persists that correction, and CoreDNS was restarted. Public Helm resolution
+inside Kubernetes still failed, so this does not claim complete cluster DNS
+recovery. Cached Kamaji/API images were temporarily used with IfNotPresent;
+Kamaji reconciles the child API deployment, making DNS repair necessary too.
+
+The fresh NICo image lacked the pinned HBN/DTS charts in its local registry.
+The same verified chart archives recorded above were fetched and pushed to
+that runtime cache; all four templates were pointed at the existing trusted
+`oci://192.168.49.250:32443/nico` endpoint. This unblocked both DPUs into OS
+Installing. These chart-cache repairs remain runtime steps.
+
+Storage has persistent MTU 9000 and `198.18.250.10/24`. Its new, empty 32 GiB
+volume was verified as `/dev/disk/by-id/virtio-1a97d47793ff438a9521` before
+formatting; ext4 UUID is `5f134e68-f056-48c5-bbd8-ab819743b3d5`.
+The NFS export remains disabled until the tenant prefix is allocated.
+Full controller enrollment, tenant forwarding and NFS isolation are pending.
+
+At the next checkpoint, Netris bootstrap and exact license readback passed.
+Offline acceptance confirmed 34 cached application images, all 51 pods ready
+or completed, authenticated API and all 17 SQL jobs successful. The first
+runner stopped at OOB reachability: both ARM ToRs could communicate, but the
+controller's initial TAP/network namespace had disappeared. `vm network
+reconcile --machine nico-netris-demo-netris` diagnosed an absent TAP and unowned
+namespace and required stop/start. The supported CLI stop/start repaired it;
+reconciliation reports attached and controller-to-ToR1 ICMP now passes. The
+controller is reloading its image cache after reboot; the continuation log is
+`/home/dt-admin/.local/state/codex-tmux/netris-e2e-resume.log`.
+
+Both DPU installations reached reboot but left their VMs stopped. Starting
+those two VMs completed the power cycle, and both DPF Kubernetes nodes are
+Ready. Their published DPU base image predates the MR's existing MST unit fix;
+copying the current `library/dpu/vm-dpu-mst.service` into both guests made MST
+active. Public runtime images were also absent from the new DPU OS, so their
+actual scheduled references are being mirrored in NICo's local registry and
+`/etc/containerd/certs.d` points at `192.168.50.250:32000`. The SR-IOV plugin's
+pinned digest is preserved. These remain runtime repairs, not claims that the
+published base-image dependency was rebuilt. Tenant NFS is still unqualified.
+
+### Spark5 continuation: controller and physical qualification
+
+The Netris network attachment was recovered by a supported stop/start. OOB
+reachability then passed. Traefik's default probes repeatedly killed startup
+under x86 emulation; the chart override now gives its existing `/ping` endpoint
+a bounded startup probe and ten-second probe timeouts. The rendered live
+Deployment was verified Ready. This override and the license helper repair
+were applied after the cached controller image build; they are not baked into
+that image digest. Intermittent API 502s occurred during site creation. Readback
+confirmed exactly one `nico-netris-lab` site (ID 1), with hardware still empty.
+
+Both DPUs now run all scheduled Kubernetes workloads. The stale cached DHCP
+payload was repaired using the pinned upstream Dockerfile and existing ARM
+binary; local image digest is
+`sha256:d747362d957f27b617d17ac9e570f800b3a6921f3452210ec35514a895d8a6a4`.
+These registry and guest repairs remain reproducibility gaps for a fully
+unattended fresh deployment.
+
+All four disposable BMCs passed DHCP, Redfish reachability, and isolated
+ForceOff/On tests, then were removed. The fabric fixture exposed an overlong
+Linux bridge name, now shortened to `br-qualify`. Its temporary server also
+shared the live storage MAC; smoke fixtures now use distinct `6e:fa` addresses.
+Both regressions are covered; the demo suite passes 173 tests. The corrected
+physical NFS run is in progress. Agent enrollment and tenant NFS isolation are
+not yet qualified on this fresh deployment.
+
+The first corrected fabric run failed ARP. Inspection found ToR1's DPU-facing
+NICs referenced dead network namespace owners. NICo's admin and fabric NICs had
+the same stale-attachment condition. Supported `vm stop` / `vm start` rebuilt
+ToR1 attachments; NICo is undergoing the same recovery. No daemon replacement
+or direct hypervisor manipulation was used.
+
+After ToR1 restart, the two-ToR VLAN 4090 NFS test passed: 1500-byte IP packet
+reachability, NFSv4 read/write, root squash, idempotent configuration, persistent
+data after storage restart, and mount dependency. Disposable VMs and volume
+were removed and temporary bridges restored. This is physical forwarding
+acceptance, not yet a managed VPC or jumbo-MTU/throughput qualification.
+
+NICo recovered after its supported stop/start; authenticated REST and all core
+NICo workloads are healthy again. Enrollment exposed two further integration
+bugs: Netris rejects preliminary inventory port counts 6/2 (the supported
+example value is 16), and starting the configuration agent synchronously before
+its monitor creates an inventory dependency cycle. The installer now enables
+monitoring and the retry timer first, then requests asynchronous reconciliation.
+Live metadata and controller-driven FRR changes remain required by the verifier.
+Regression coverage passes in the 174-test demo suite. Both switches are
+registered; live control verification is running. Default VPC ID 1 / VNI 4 was
+read back from this fresh controller.
+
+Both ARM agents passed live metadata and controller-driven ASN changes:
+ToR1 4200000111, ToR2 4200000112. OOB passed after enrollment, and Netris
+registered inter-switch link 270. The filtered service peer is ID 1. NICo's
+persistent transit drop-in is under `05-vm-nico-fabric.network.d`.
+
+Using the fresh DPU ASNs 4268060453 / 4268060439 and default VPC 1 / VNI 4,
+the boot-route snippet brought up all four DPU BGP sessions and the inter-ToR
+session. EVPN routes are exchanged. Service transit ping and bidirectional BGP
+traffic also passed. NICo advanced to host initialization. Both blank compute
+VMs had exhausted their earlier firmware boot attempts; they are being restarted
+to retry native mlx5 boot through the now-configured DPU fabric. No temporary
+admin NICs have been added to these hosts.
+
+2026-10-16 Spark5 fresh-build continuation, approximately 18:55 UTC:
+The native-only host boot path did not complete. A runtime-only
+`vm.spark5-admin.yaml` adds temporary administrative NICs to host1/host2,
+with identity-preserving Scout PXE overrides. Both hosts registered their
+native mlx5 interfaces and reached core and REST Ready with no health alerts.
+Applying that overlay through `vm stack up --force` unexpectedly also restarted
+Netris, NICo, ToR1 and both DPUs; all recovered, including controller readiness.
+This remains a reconciliation issue to investigate, not a clean unattended
+rollout result. The base manifest still has no temporary host admin NICs.
+
+Fresh owned tenant clusters 1/2 map to Netris VPCs 2/3 and VNIs 3/8. NICo
+prefixes are 10.123.0.8/29 and 10.123.0.16/29. Storage exports only the first
+prefix. Before storage membership exists, Netris generates no tenant VRFs on
+ToR2. The tenant NVUE snippet previously supplied only route-target policy,
+causing native apply to fail with missing `evpn`. It now includes the verified
+VPC VNI; regression coverage and all 175 demo tests pass. Both policies applied
+through the actual Netris agent, with exact FRR route-target readback.
+
+Instances 1c691ae6-6dc1-4e50-80c1-d9a60d24ad6f and
+bcce7f90-c160-44cd-b55c-0acdf9c488bd were created and recorded immediately in
+the runtime ledger. Installer overrides preserve NICo's selected image URL,
+SHA256 and interface identities while using the temporary administrative NICs.
+Installation, managed tenant NFS isolation and new throughput remain pending
+at this checkpoint. Physical two-ToR NFS qualification passed earlier; it
+must not be mistaken for managed tenant isolation or jumbo-MTU performance.
+
+19:01 UTC: both host images installed and booted successfully. At the user's
+request, removed both temporary host admin NICs by applying the base manifest.
+A noninteractive reconciliation preview listed only the two hosts; the actual
+apply restarted only those hosts (19:00:27 UTC). Both now expose only loopback
+and native ens19np0, with 10.123.0.9/31 and 10.123.0.17/31, MTU 9000.
+Cloud-init completed using DataSourceEc2, and both phone-home POSTs returned
+HTTP 200 through their DPU gateways. Both host BGP peers are Established.
+NICo core reports both instances Ready/Synced. REST inventory was still
+Provisioning at this checkpoint. Native installed-disk boot now works without
+admin NICs; this does not resolve the earlier native PXE installation failure.
+Temporary per-host /32 route additions disappeared on this restart; ordinary
+native DHCP defaults now carry metadata and storage traffic correctly.
+
+19:08 UTC final tenant qualification: PASSED with temporary host admin NICs
+physically removed. Netris attached storage only to tenant 1; tenant 2 remained
+empty. The compatibility attachment was derived from live cluster/VNet/port
+inventory. Tenant 1 mounted NFSv4.2, wrote/fsynced/read 118784 bytes as UID1000;
+tenant 2 reached its own DPU gateway but could not connect to storage TCP2049
+or mount the export; tenant 1 passed again. Repeated that complete sequence
+after both installed hosts and ToR2 rebooted, with new boot IDs verified.
+ToR2 restored the persisted configuration and forwarding automatically.
+
+End-to-end 9000-byte IP packets passed from host1 to storage without fragmentation.
+Three single-reader 1 GiB NFSv4.2 O_DIRECT reads measured 140.07, 123.01 and
+123.80 MiB/s (1.175, 1.032 and 1.039 Gbps). Median: 123.80 MiB/s / 1.039 Gbps.
+Client cache was bypassed; server cache was uncontrolled. Negotiated rsize/wsize
+were 262144. This is not an iperf result or a cold-storage benchmark. An initial
+root-run read was denied by root squashing; the successful reads used UID1000.
+
+Normal NICo instance reboot cleared the custom install flag, but selected the
+native PXE path, which failed and fell through to IPv6 firmware boot. BMC
+Once/Hdd/UEFI + ForceRestart restored both installed hosts without admin NICs.
+Thus native disk boot and post-reboot forwarding pass; native PXE installation
+and unattended normal NICo reboot remain unresolved. Temporary boot overrides
+were cleared. Original controller PXE network attachment, DHCP lease mapping
+and service-return routes were restored from their runtime backups.
+
+The rebuilt example images reused published parent images and required the
+runtime repairs documented above. Several source fixes postdate their image
+builds; this is successful runtime qualification with known boot/automation
+limitations, not proof of a fresh unattended deployment from those image pins.
+No external OCI publication, Git commit or push was performed.

@@ -24,4 +24,8 @@ build_image nico-netris/nfs-storage "$example/nfs-storage/build" --arg "image_pa
 build_image nico-netris/compute-os "$example/compute-os/build" --arg "image_parent=$NICO_NETRIS_UBUNTU_PARENT"
 build_image nico-netris/bmc "$repo/examples/nico-local/bmc/build" --arg nico_bmc_arch=aarch64
 build_image nico-netris/bmc-cached "$example/bmc-cached/build"
+if [[ -n ${NICO_NETRIS_ARM_SWITCH_PAYLOAD:-} ]]; then
+  PKR_VAR_payload_dir=$NICO_NETRIS_ARM_SWITCH_PAYLOAD build_image \
+    nico-netris/arm-switch:nfs-r3-20261016 "$example/tests/arm-switch/build"
+fi
 echo 'ARM64 build stages completed. DPU payload reuse and controller/vendor qualification are separate steps.'

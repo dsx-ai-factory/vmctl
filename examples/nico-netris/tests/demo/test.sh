@@ -5,6 +5,7 @@ set -euo pipefail
 example=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 export PYTHONDONTWRITEBYTECODE=1
 python3 -m unittest discover -s "$example/tests/demo" -v
+python3 -m unittest discover -s "$example/tests/arm-switch" -v
 python3 -m unittest discover -s "$example/netris-controller" -v
 python3 -m unittest discover -s "$example/tests/netris-offline" -v
 python3 "$example/nico-controller/test-inputs.py"

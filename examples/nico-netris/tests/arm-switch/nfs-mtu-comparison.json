@@ -1,0 +1,1286 @@
+{
+  "date": "2026-10-16",
+  "host": "spark5",
+  "change": "Only storage VM enp0s3 MTU changed 1500 -> 9000 -> 1500",
+  "jumbo_validation": "Three 8972-byte ICMP payloads with DF passed on tenant path; TCP MSS increased 1448 -> 8948",
+  "method": "Same tenant path, administrative NIC disabled, iperf3 reverse 20 seconds after 3-second warmup; one direct-I/O 1 GiB NFS read per MTU, server cache not cleared",
+  "runs": [
+    {
+      "label": "baseline-tcp",
+      "output": {
+        "end": {
+          "streams": [
+            {
+              "sender": {
+                "socket": 5,
+                "start": 0,
+                "end": 20.012159,
+                "seconds": 20.012159,
+                "bytes": 1079508992,
+                "bits_per_second": 431541241.3023502,
+                "retransmits": 33,
+                "max_snd_cwnd": 0,
+                "max_snd_wnd": 0,
+                "max_rtt": 0,
+                "min_rtt": 0,
+                "mean_rtt": 0,
+                "sender": false
+              },
+              "receiver": {
+                "socket": 5,
+                "start": 0,
+                "end": 20.000556,
+                "seconds": 20.000556,
+                "bytes": 1077936128,
+                "bits_per_second": 431162464.88347626,
+                "sender": false
+              }
+            }
+          ],
+          "sum_sent": {
+            "start": 0,
+            "end": 20.012159,
+            "seconds": 20.012159,
+            "bytes": 1079508992,
+            "bits_per_second": 431541241.3023502,
+            "retransmits": 33,
+            "sender": false
+          },
+          "sum_received": {
+            "start": 0,
+            "end": 20.000556,
+            "seconds": 20.000556,
+            "bytes": 1077936128,
+            "bits_per_second": 431162464.88347626,
+            "sender": false
+          },
+          "cpu_utilization_percent": {
+            "host_total": 18.918361707951124,
+            "host_user": 0.4722960802776003,
+            "host_system": 18.446061281803836,
+            "remote_total": 1.082421650553532,
+            "remote_user": 0.0498583140042201,
+            "remote_system": 1.032554645889733
+          },
+          "sender_tcp_congestion": "cubic",
+          "receiver_tcp_congestion": "cubic"
+        },
+        "start": {
+          "connected": [
+            {
+              "socket": 5,
+              "local_host": "10.123.0.1",
+              "local_port": 38556,
+              "remote_host": "198.18.250.10",
+              "remote_port": 5209
+            }
+          ],
+          "version": "iperf 3.16",
+          "system_info": "Linux nico-local-host-os 7.0.0-34-generic #34-Ubuntu SMP PREEMPT_DYNAMIC Wed Sep  2 14:34:54 UTC 2026 aarch64",
+          "timestamp": {
+            "time": "Fri, 16 Oct 2026 15:25:19 GMT",
+            "timesecs": 1792164319
+          },
+          "connecting_to": {
+            "host": "198.18.250.10",
+            "port": 5209
+          },
+          "cookie": "exf5chrq42l7qqs4kr7wsg7uxdpvxiiz264e",
+          "tcp_mss_default": 1448,
+          "target_bitrate": 0,
+          "fq_rate": 0,
+          "sock_bufsize": 0,
+          "sndbuf_actual": 16384,
+          "rcvbuf_actual": 131072,
+          "test_start": {
+            "protocol": "TCP",
+            "num_streams": 1,
+            "blksize": 131072,
+            "omit": 3,
+            "duration": 20,
+            "bytes": 0,
+            "blocks": 0,
+            "reverse": 1,
+            "tos": 0,
+            "target_bitrate": 0,
+            "bidir": 0,
+            "fqrate": 0
+          }
+        }
+      },
+      "cpu": {
+        "nico-netris-demo-host-1": {
+          "cpu": {
+            "busy_pct": 29.1,
+            "iowait_pct": 0.1,
+            "steal_pct": 4.3,
+            "softirq_pct": 21.7
+          },
+          "cpu0": {
+            "busy_pct": 29.1,
+            "iowait_pct": 0.1,
+            "steal_pct": 4.3,
+            "softirq_pct": 21.7
+          }
+        },
+        "nico-netris-demo-storage": {
+          "cpu": {
+            "busy_pct": 1.3,
+            "iowait_pct": 0.0,
+            "steal_pct": 1.9,
+            "softirq_pct": 0.6
+          },
+          "cpu0": {
+            "busy_pct": 1.3,
+            "iowait_pct": 0.0,
+            "steal_pct": 1.7,
+            "softirq_pct": 0.5
+          },
+          "cpu1": {
+            "busy_pct": 1.4,
+            "iowait_pct": 0.0,
+            "steal_pct": 2.1,
+            "softirq_pct": 0.8
+          }
+        },
+        "nico-netris-arm-tor1": {
+          "cpu": {
+            "busy_pct": 4.4,
+            "iowait_pct": 0.0,
+            "steal_pct": 2.6,
+            "softirq_pct": 0.7
+          },
+          "cpu0": {
+            "busy_pct": 5.0,
+            "iowait_pct": 0.0,
+            "steal_pct": 2.7,
+            "softirq_pct": 0.9
+          },
+          "cpu1": {
+            "busy_pct": 3.9,
+            "iowait_pct": 0.0,
+            "steal_pct": 2.6,
+            "softirq_pct": 0.5
+          }
+        },
+        "nico-netris-arm-tor2": {
+          "cpu": {
+            "busy_pct": 4.6,
+            "iowait_pct": 0.0,
+            "steal_pct": 2.4,
+            "softirq_pct": 0.7
+          },
+          "cpu0": {
+            "busy_pct": 4.1,
+            "iowait_pct": 0.0,
+            "steal_pct": 1.9,
+            "softirq_pct": 0.4
+          },
+          "cpu1": {
+            "busy_pct": 5.2,
+            "iowait_pct": 0.0,
+            "steal_pct": 3.0,
+            "softirq_pct": 1.1
+          }
+        },
+        "nico-netris-demo-dpu-1": {
+          "cpu": {
+            "busy_pct": 21.0,
+            "iowait_pct": 0.7,
+            "steal_pct": 6.1,
+            "softirq_pct": 0.9
+          },
+          "cpu0": {
+            "busy_pct": 11.0,
+            "iowait_pct": 0.7,
+            "steal_pct": 5.2,
+            "softirq_pct": 0.7
+          },
+          "cpu1": {
+            "busy_pct": 10.8,
+            "iowait_pct": 0.6,
+            "steal_pct": 4.9,
+            "softirq_pct": 0.6
+          },
+          "cpu2": {
+            "busy_pct": 9.2,
+            "iowait_pct": 1.2,
+            "steal_pct": 4.6,
+            "softirq_pct": 0.5
+          },
+          "cpu3": {
+            "busy_pct": 15.9,
+            "iowait_pct": 1.0,
+            "steal_pct": 4.7,
+            "softirq_pct": 0.4
+          },
+          "cpu4": {
+            "busy_pct": 10.9,
+            "iowait_pct": 0.8,
+            "steal_pct": 5.5,
+            "softirq_pct": 0.6
+          },
+          "cpu5": {
+            "busy_pct": 36.1,
+            "iowait_pct": 0.3,
+            "steal_pct": 44.9,
+            "softirq_pct": 20.8
+          },
+          "cpu6": {
+            "busy_pct": 25.5,
+            "iowait_pct": 0.6,
+            "steal_pct": 4.0,
+            "softirq_pct": 0.3
+          },
+          "cpu7": {
+            "busy_pct": 90.5,
+            "iowait_pct": 0.0,
+            "steal_pct": 9.5,
+            "softirq_pct": 0.1
+          }
+        },
+        "nico-netris-demo-dpu-2": {
+          "cpu": {
+            "busy_pct": 23.0,
+            "iowait_pct": 0.6,
+            "steal_pct": 3.1,
+            "softirq_pct": 2.8
+          },
+          "cpu0": {
+            "busy_pct": 9.5,
+            "iowait_pct": 0.7,
+            "steal_pct": 3.9,
+            "softirq_pct": 3.6
+          },
+          "cpu1": {
+            "busy_pct": 7.4,
+            "iowait_pct": 0.7,
+            "steal_pct": 3.6,
+            "softirq_pct": 1.2
+          },
+          "cpu2": {
+            "busy_pct": 6.8,
+            "iowait_pct": 0.8,
+            "steal_pct": 3.5,
+            "softirq_pct": 0.4
+          },
+          "cpu3": {
+            "busy_pct": 6.1,
+            "iowait_pct": 1.0,
+            "steal_pct": 3.2,
+            "softirq_pct": 0.2
+          },
+          "cpu4": {
+            "busy_pct": 5.8,
+            "iowait_pct": 0.9,
+            "steal_pct": 3.3,
+            "softirq_pct": 0.2
+          },
+          "cpu5": {
+            "busy_pct": 49.4,
+            "iowait_pct": 0.1,
+            "steal_pct": 3.4,
+            "softirq_pct": 20.2
+          },
+          "cpu6": {
+            "busy_pct": 6.3,
+            "iowait_pct": 0.8,
+            "steal_pct": 3.3,
+            "softirq_pct": 0.1
+          },
+          "cpu7": {
+            "busy_pct": 99.5,
+            "iowait_pct": 0.0,
+            "steal_pct": 0.5,
+            "softirq_pct": 0.0
+          }
+        }
+      }
+    },
+    {
+      "label": "baseline-nfs-single",
+      "output": {
+        "MiB_s": 49.64535337606789,
+        "Gbps": 0.4164554084933101,
+        "seconds": 20.626300959993387,
+        "rx_bytes": 1123393843,
+        "connections": "0      0      10.123.0.1:781 198.18.250.10:2049\n",
+        "mount": "rw,nosuid,nodev,relatime,vers=4.2,rsize=262144,wsize=262144,namlen=255,soft,fatal_neterrors=none,proto=tcp,nconnect=1,timeo=50,retrans=2,sec=sys,clientaddr=10.123.0.1,local_lock=none,addr=198.18.250.10\n"
+      },
+      "cpu": {
+        "nico-netris-demo-host-1": {
+          "cpu": {
+            "busy_pct": 27.3,
+            "iowait_pct": 0.0,
+            "steal_pct": 2.4,
+            "softirq_pct": 18.4
+          },
+          "cpu0": {
+            "busy_pct": 27.3,
+            "iowait_pct": 0.0,
+            "steal_pct": 2.4,
+            "softirq_pct": 18.4
+          }
+        },
+        "nico-netris-demo-storage": {
+          "cpu": {
+            "busy_pct": 5.1,
+            "iowait_pct": 0.1,
+            "steal_pct": 1.2,
+            "softirq_pct": 3.7
+          },
+          "cpu0": {
+            "busy_pct": 2.8,
+            "iowait_pct": 0.1,
+            "steal_pct": 1.2,
+            "softirq_pct": 1.3
+          },
+          "cpu1": {
+            "busy_pct": 7.4,
+            "iowait_pct": 0.0,
+            "steal_pct": 1.3,
+            "softirq_pct": 5.9
+          }
+        },
+        "nico-netris-arm-tor1": {
+          "cpu": {
+            "busy_pct": 1.7,
+            "iowait_pct": 0.0,
+            "steal_pct": 1.5,
+            "softirq_pct": 0.4
+          },
+          "cpu0": {
+            "busy_pct": 1.9,
+            "iowait_pct": 0.0,
+            "steal_pct": 1.4,
+            "softirq_pct": 0.6
+          },
+          "cpu1": {
+            "busy_pct": 1.5,
+            "iowait_pct": 0.0,
+            "steal_pct": 1.6,
+            "softirq_pct": 0.2
+          }
+        },
+        "nico-netris-arm-tor2": {
+          "cpu": {
+            "busy_pct": 2.7,
+            "iowait_pct": 0.1,
+            "steal_pct": 1.1,
+            "softirq_pct": 0.5
+          },
+          "cpu0": {
+            "busy_pct": 2.1,
+            "iowait_pct": 0.1,
+            "steal_pct": 0.9,
+            "softirq_pct": 0.2
+          },
+          "cpu1": {
+            "busy_pct": 3.4,
+            "iowait_pct": 0.0,
+            "steal_pct": 1.3,
+            "softirq_pct": 0.7
+          }
+        },
+        "nico-netris-demo-dpu-1": {
+          "cpu": {
+            "busy_pct": 17.5,
+            "iowait_pct": 0.7,
+            "steal_pct": 3.6,
+            "softirq_pct": 1.1
+          },
+          "cpu0": {
+            "busy_pct": 7.9,
+            "iowait_pct": 0.8,
+            "steal_pct": 3.1,
+            "softirq_pct": 0.8
+          },
+          "cpu1": {
+            "busy_pct": 7.7,
+            "iowait_pct": 0.9,
+            "steal_pct": 2.8,
+            "softirq_pct": 0.6
+          },
+          "cpu2": {
+            "busy_pct": 7.4,
+            "iowait_pct": 0.9,
+            "steal_pct": 2.7,
+            "softirq_pct": 0.4
+          },
+          "cpu3": {
+            "busy_pct": 7.9,
+            "iowait_pct": 1.0,
+            "steal_pct": 2.9,
+            "softirq_pct": 0.3
+          },
+          "cpu4": {
+            "busy_pct": 8.5,
+            "iowait_pct": 0.6,
+            "steal_pct": 3.1,
+            "softirq_pct": 0.4
+          },
+          "cpu5": {
+            "busy_pct": 54.1,
+            "iowait_pct": 0.2,
+            "steal_pct": 20.8,
+            "softirq_pct": 22.0
+          },
+          "cpu6": {
+            "busy_pct": 10.3,
+            "iowait_pct": 0.9,
+            "steal_pct": 2.9,
+            "softirq_pct": 0.2
+          },
+          "cpu7": {
+            "busy_pct": 95.9,
+            "iowait_pct": 0.0,
+            "steal_pct": 4.1,
+            "softirq_pct": 0.1
+          }
+        },
+        "nico-netris-demo-dpu-2": {
+          "cpu": {
+            "busy_pct": 23.6,
+            "iowait_pct": 0.6,
+            "steal_pct": 1.4,
+            "softirq_pct": 2.4
+          },
+          "cpu0": {
+            "busy_pct": 10.0,
+            "iowait_pct": 0.7,
+            "steal_pct": 1.7,
+            "softirq_pct": 4.5
+          },
+          "cpu1": {
+            "busy_pct": 6.8,
+            "iowait_pct": 0.9,
+            "steal_pct": 1.5,
+            "softirq_pct": 1.1
+          },
+          "cpu2": {
+            "busy_pct": 7.4,
+            "iowait_pct": 0.7,
+            "steal_pct": 1.6,
+            "softirq_pct": 0.4
+          },
+          "cpu3": {
+            "busy_pct": 6.9,
+            "iowait_pct": 0.7,
+            "steal_pct": 1.5,
+            "softirq_pct": 0.1
+          },
+          "cpu4": {
+            "busy_pct": 6.6,
+            "iowait_pct": 0.8,
+            "steal_pct": 1.6,
+            "softirq_pct": 0.2
+          },
+          "cpu5": {
+            "busy_pct": 51.2,
+            "iowait_pct": 0.2,
+            "steal_pct": 1.8,
+            "softirq_pct": 15.3
+          },
+          "cpu6": {
+            "busy_pct": 6.4,
+            "iowait_pct": 0.7,
+            "steal_pct": 1.7,
+            "softirq_pct": 0.1
+          },
+          "cpu7": {
+            "busy_pct": 99.9,
+            "iowait_pct": 0.0,
+            "steal_pct": 0.1,
+            "softirq_pct": 0.0
+          }
+        }
+      }
+    },
+    {
+      "label": "jumbo-tcp",
+      "output": {
+        "end": {
+          "streams": [
+            {
+              "sender": {
+                "socket": 5,
+                "start": 0,
+                "end": 20.005189,
+                "seconds": 20.005189,
+                "bytes": 5294522368,
+                "bits_per_second": 2117259624.1905036,
+                "retransmits": 0,
+                "max_snd_cwnd": 0,
+                "max_snd_wnd": 0,
+                "max_rtt": 0,
+                "min_rtt": 0,
+                "mean_rtt": 0,
+                "sender": false
+              },
+              "receiver": {
+                "socket": 5,
+                "start": 0,
+                "end": 20.002835,
+                "seconds": 20.002835,
+                "bytes": 5294522368,
+                "bits_per_second": 2117508790.3289707,
+                "sender": false
+              }
+            }
+          ],
+          "sum_sent": {
+            "start": 0,
+            "end": 20.005189,
+            "seconds": 20.005189,
+            "bytes": 5294522368,
+            "bits_per_second": 2117259624.1905036,
+            "retransmits": 0,
+            "sender": false
+          },
+          "sum_received": {
+            "start": 0,
+            "end": 20.002835,
+            "seconds": 20.002835,
+            "bytes": 5294522368,
+            "bits_per_second": 2117508790.3289707,
+            "sender": false
+          },
+          "cpu_utilization_percent": {
+            "host_total": 16.895126169745463,
+            "host_user": 0.3377102736746904,
+            "host_system": 16.557415896070772,
+            "remote_total": 6.330527345160104,
+            "remote_user": 0.09461717879895384,
+            "remote_system": 6.235905819743234
+          },
+          "sender_tcp_congestion": "cubic",
+          "receiver_tcp_congestion": "cubic"
+        },
+        "start": {
+          "connected": [
+            {
+              "socket": 5,
+              "local_host": "10.123.0.1",
+              "local_port": 45158,
+              "remote_host": "198.18.250.10",
+              "remote_port": 5209
+            }
+          ],
+          "version": "iperf 3.16",
+          "system_info": "Linux nico-local-host-os 7.0.0-34-generic #34-Ubuntu SMP PREEMPT_DYNAMIC Wed Sep  2 14:34:54 UTC 2026 aarch64",
+          "timestamp": {
+            "time": "Fri, 16 Oct 2026 15:26:09 GMT",
+            "timesecs": 1792164369
+          },
+          "connecting_to": {
+            "host": "198.18.250.10",
+            "port": 5209
+          },
+          "cookie": "nk27htlqifrobilu33hreud2lpi64supgqfm",
+          "tcp_mss_default": 8948,
+          "target_bitrate": 0,
+          "fq_rate": 0,
+          "sock_bufsize": 0,
+          "sndbuf_actual": 16384,
+          "rcvbuf_actual": 131072,
+          "test_start": {
+            "protocol": "TCP",
+            "num_streams": 1,
+            "blksize": 131072,
+            "omit": 3,
+            "duration": 20,
+            "bytes": 0,
+            "blocks": 0,
+            "reverse": 1,
+            "tos": 0,
+            "target_bitrate": 0,
+            "bidir": 0,
+            "fqrate": 0
+          }
+        }
+      },
+      "cpu": {
+        "nico-netris-demo-host-1": {
+          "cpu": {
+            "busy_pct": 27.5,
+            "iowait_pct": 0.1,
+            "steal_pct": 4.6,
+            "softirq_pct": 18.1
+          },
+          "cpu0": {
+            "busy_pct": 27.5,
+            "iowait_pct": 0.1,
+            "steal_pct": 4.6,
+            "softirq_pct": 18.1
+          }
+        },
+        "nico-netris-demo-storage": {
+          "cpu": {
+            "busy_pct": 5.5,
+            "iowait_pct": 0.0,
+            "steal_pct": 1.3,
+            "softirq_pct": 2.4
+          },
+          "cpu0": {
+            "busy_pct": 3.9,
+            "iowait_pct": 0.0,
+            "steal_pct": 1.1,
+            "softirq_pct": 1.0
+          },
+          "cpu1": {
+            "busy_pct": 7.0,
+            "iowait_pct": 0.0,
+            "steal_pct": 1.5,
+            "softirq_pct": 3.9
+          }
+        },
+        "nico-netris-arm-tor1": {
+          "cpu": {
+            "busy_pct": 4.6,
+            "iowait_pct": 0.0,
+            "steal_pct": 2.4,
+            "softirq_pct": 0.9
+          },
+          "cpu0": {
+            "busy_pct": 5.9,
+            "iowait_pct": 0.0,
+            "steal_pct": 2.3,
+            "softirq_pct": 1.4
+          },
+          "cpu1": {
+            "busy_pct": 3.5,
+            "iowait_pct": 0.0,
+            "steal_pct": 2.5,
+            "softirq_pct": 0.5
+          }
+        },
+        "nico-netris-arm-tor2": {
+          "cpu": {
+            "busy_pct": 3.3,
+            "iowait_pct": 0.3,
+            "steal_pct": 2.1,
+            "softirq_pct": 0.7
+          },
+          "cpu0": {
+            "busy_pct": 2.8,
+            "iowait_pct": 0.4,
+            "steal_pct": 1.5,
+            "softirq_pct": 0.3
+          },
+          "cpu1": {
+            "busy_pct": 3.7,
+            "iowait_pct": 0.3,
+            "steal_pct": 2.7,
+            "softirq_pct": 1.2
+          }
+        },
+        "nico-netris-demo-dpu-1": {
+          "cpu": {
+            "busy_pct": 22.2,
+            "iowait_pct": 0.7,
+            "steal_pct": 4.1,
+            "softirq_pct": 1.4
+          },
+          "cpu0": {
+            "busy_pct": 11.2,
+            "iowait_pct": 0.8,
+            "steal_pct": 3.7,
+            "softirq_pct": 1.0
+          },
+          "cpu1": {
+            "busy_pct": 11.8,
+            "iowait_pct": 0.7,
+            "steal_pct": 3.4,
+            "softirq_pct": 0.6
+          },
+          "cpu2": {
+            "busy_pct": 13.9,
+            "iowait_pct": 1.1,
+            "steal_pct": 3.4,
+            "softirq_pct": 0.4
+          },
+          "cpu3": {
+            "busy_pct": 9.9,
+            "iowait_pct": 0.9,
+            "steal_pct": 3.2,
+            "softirq_pct": 0.3
+          },
+          "cpu4": {
+            "busy_pct": 16.9,
+            "iowait_pct": 0.7,
+            "steal_pct": 3.4,
+            "softirq_pct": 0.3
+          },
+          "cpu5": {
+            "busy_pct": 49.6,
+            "iowait_pct": 0.2,
+            "steal_pct": 22.6,
+            "softirq_pct": 28.0
+          },
+          "cpu6": {
+            "busy_pct": 12.7,
+            "iowait_pct": 0.8,
+            "steal_pct": 3.2,
+            "softirq_pct": 0.2
+          },
+          "cpu7": {
+            "busy_pct": 95.5,
+            "iowait_pct": 0.0,
+            "steal_pct": 4.5,
+            "softirq_pct": 0.1
+          }
+        },
+        "nico-netris-demo-dpu-2": {
+          "cpu": {
+            "busy_pct": 23.5,
+            "iowait_pct": 0.6,
+            "steal_pct": 2.0,
+            "softirq_pct": 2.2
+          },
+          "cpu0": {
+            "busy_pct": 10.3,
+            "iowait_pct": 0.9,
+            "steal_pct": 2.4,
+            "softirq_pct": 4.8
+          },
+          "cpu1": {
+            "busy_pct": 8.0,
+            "iowait_pct": 1.0,
+            "steal_pct": 2.1,
+            "softirq_pct": 1.1
+          },
+          "cpu2": {
+            "busy_pct": 5.9,
+            "iowait_pct": 1.0,
+            "steal_pct": 2.1,
+            "softirq_pct": 0.5
+          },
+          "cpu3": {
+            "busy_pct": 6.6,
+            "iowait_pct": 0.7,
+            "steal_pct": 2.3,
+            "softirq_pct": 0.2
+          },
+          "cpu4": {
+            "busy_pct": 8.0,
+            "iowait_pct": 0.6,
+            "steal_pct": 2.3,
+            "softirq_pct": 0.2
+          },
+          "cpu5": {
+            "busy_pct": 49.5,
+            "iowait_pct": 0.1,
+            "steal_pct": 2.4,
+            "softirq_pct": 13.0
+          },
+          "cpu6": {
+            "busy_pct": 6.3,
+            "iowait_pct": 0.5,
+            "steal_pct": 2.0,
+            "softirq_pct": 0.1
+          },
+          "cpu7": {
+            "busy_pct": 99.8,
+            "iowait_pct": 0.0,
+            "steal_pct": 0.2,
+            "softirq_pct": 0.0
+          }
+        }
+      }
+    },
+    {
+      "label": "jumbo-nfs-single",
+      "output": {
+        "MiB_s": 146.1000997024468,
+        "Gbps": 1.225576465164743,
+        "seconds": 7.0088932320068125,
+        "rx_bytes": 1082327457,
+        "connections": "0      0      10.123.0.1:905 198.18.250.10:2049\n",
+        "mount": "rw,nosuid,nodev,relatime,vers=4.2,rsize=262144,wsize=262144,namlen=255,soft,fatal_neterrors=none,proto=tcp,nconnect=1,timeo=50,retrans=2,sec=sys,clientaddr=10.123.0.1,local_lock=none,addr=198.18.250.10\n"
+      },
+      "cpu": {
+        "nico-netris-demo-host-1": {
+          "cpu": {
+            "busy_pct": 25.8,
+            "iowait_pct": 0.0,
+            "steal_pct": 3.4,
+            "softirq_pct": 12.3
+          },
+          "cpu0": {
+            "busy_pct": 25.8,
+            "iowait_pct": 0.0,
+            "steal_pct": 3.4,
+            "softirq_pct": 12.3
+          }
+        },
+        "nico-netris-demo-storage": {
+          "cpu": {
+            "busy_pct": 9.0,
+            "iowait_pct": 0.1,
+            "steal_pct": 3.3,
+            "softirq_pct": 5.1
+          },
+          "cpu0": {
+            "busy_pct": 7.8,
+            "iowait_pct": 0.1,
+            "steal_pct": 3.1,
+            "softirq_pct": 3.8
+          },
+          "cpu1": {
+            "busy_pct": 10.3,
+            "iowait_pct": 0.0,
+            "steal_pct": 3.6,
+            "softirq_pct": 6.5
+          }
+        },
+        "nico-netris-arm-tor1": {
+          "cpu": {
+            "busy_pct": 1.0,
+            "iowait_pct": 0.1,
+            "steal_pct": 2.7,
+            "softirq_pct": 0.3
+          },
+          "cpu0": {
+            "busy_pct": 1.3,
+            "iowait_pct": 0.0,
+            "steal_pct": 2.5,
+            "softirq_pct": 0.4
+          },
+          "cpu1": {
+            "busy_pct": 0.9,
+            "iowait_pct": 0.1,
+            "steal_pct": 2.8,
+            "softirq_pct": 0.1
+          }
+        },
+        "nico-netris-arm-tor2": {
+          "cpu": {
+            "busy_pct": 3.4,
+            "iowait_pct": 0.2,
+            "steal_pct": 2.0,
+            "softirq_pct": 0.7
+          },
+          "cpu0": {
+            "busy_pct": 4.0,
+            "iowait_pct": 0.1,
+            "steal_pct": 1.5,
+            "softirq_pct": 0.3
+          },
+          "cpu1": {
+            "busy_pct": 2.9,
+            "iowait_pct": 0.3,
+            "steal_pct": 2.6,
+            "softirq_pct": 1.1
+          }
+        },
+        "nico-netris-demo-dpu-1": {
+          "cpu": {
+            "busy_pct": 21.5,
+            "iowait_pct": 0.6,
+            "steal_pct": 3.5,
+            "softirq_pct": 1.8
+          },
+          "cpu0": {
+            "busy_pct": 8.3,
+            "iowait_pct": 0.6,
+            "steal_pct": 3.4,
+            "softirq_pct": 2.2
+          },
+          "cpu1": {
+            "busy_pct": 9.2,
+            "iowait_pct": 0.4,
+            "steal_pct": 2.5,
+            "softirq_pct": 0.9
+          },
+          "cpu2": {
+            "busy_pct": 7.7,
+            "iowait_pct": 1.0,
+            "steal_pct": 2.8,
+            "softirq_pct": 0.4
+          },
+          "cpu3": {
+            "busy_pct": 6.4,
+            "iowait_pct": 1.0,
+            "steal_pct": 4.0,
+            "softirq_pct": 0.2
+          },
+          "cpu4": {
+            "busy_pct": 6.9,
+            "iowait_pct": 1.0,
+            "steal_pct": 2.8,
+            "softirq_pct": 0.1
+          },
+          "cpu5": {
+            "busy_pct": 58.4,
+            "iowait_pct": 0.3,
+            "steal_pct": 11.6,
+            "softirq_pct": 22.4
+          },
+          "cpu6": {
+            "busy_pct": 6.5,
+            "iowait_pct": 0.5,
+            "steal_pct": 3.1,
+            "softirq_pct": 0.1
+          },
+          "cpu7": {
+            "busy_pct": 97.8,
+            "iowait_pct": 0.0,
+            "steal_pct": 2.2,
+            "softirq_pct": 0.1
+          }
+        },
+        "nico-netris-demo-dpu-2": {
+          "cpu": {
+            "busy_pct": 24.5,
+            "iowait_pct": 0.6,
+            "steal_pct": 2.5,
+            "softirq_pct": 2.8
+          },
+          "cpu0": {
+            "busy_pct": 9.7,
+            "iowait_pct": 0.6,
+            "steal_pct": 3.2,
+            "softirq_pct": 4.5
+          },
+          "cpu1": {
+            "busy_pct": 8.7,
+            "iowait_pct": 0.9,
+            "steal_pct": 2.5,
+            "softirq_pct": 1.3
+          },
+          "cpu2": {
+            "busy_pct": 6.6,
+            "iowait_pct": 1.1,
+            "steal_pct": 2.8,
+            "softirq_pct": 0.6
+          },
+          "cpu3": {
+            "busy_pct": 6.6,
+            "iowait_pct": 0.8,
+            "steal_pct": 2.9,
+            "softirq_pct": 0.3
+          },
+          "cpu4": {
+            "busy_pct": 7.5,
+            "iowait_pct": 0.8,
+            "steal_pct": 2.9,
+            "softirq_pct": 0.1
+          },
+          "cpu5": {
+            "busy_pct": 59.0,
+            "iowait_pct": 0.0,
+            "steal_pct": 2.6,
+            "softirq_pct": 18.9
+          },
+          "cpu6": {
+            "busy_pct": 6.0,
+            "iowait_pct": 0.9,
+            "steal_pct": 3.0,
+            "softirq_pct": 0.0
+          },
+          "cpu7": {
+            "busy_pct": 99.9,
+            "iowait_pct": 0.0,
+            "steal_pct": 0.1,
+            "softirq_pct": 0.0
+          }
+        }
+      }
+    },
+    {
+      "label": "restored-tcp",
+      "output": {
+        "end": {
+          "streams": [
+            {
+              "sender": {
+                "socket": 5,
+                "start": 0,
+                "end": 20.007348,
+                "seconds": 20.007348,
+                "bytes": 1099169792,
+                "bits_per_second": 439506442.1331603,
+                "retransmits": 5,
+                "max_snd_cwnd": 0,
+                "max_snd_wnd": 0,
+                "max_rtt": 0,
+                "min_rtt": 0,
+                "mean_rtt": 0,
+                "sender": false
+              },
+              "receiver": {
+                "socket": 5,
+                "start": 0,
+                "end": 20.00047,
+                "seconds": 20.00047,
+                "bytes": 1098645504,
+                "bits_per_second": 439447874.5749475,
+                "sender": false
+              }
+            }
+          ],
+          "sum_sent": {
+            "start": 0,
+            "end": 20.007348,
+            "seconds": 20.007348,
+            "bytes": 1099169792,
+            "bits_per_second": 439506442.1331603,
+            "retransmits": 5,
+            "sender": false
+          },
+          "sum_received": {
+            "start": 0,
+            "end": 20.00047,
+            "seconds": 20.00047,
+            "bytes": 1098645504,
+            "bits_per_second": 439447874.5749475,
+            "sender": false
+          },
+          "cpu_utilization_percent": {
+            "host_total": 18.71496282714888,
+            "host_user": 0.4775470694515423,
+            "host_system": 18.2374201036964,
+            "remote_total": 1.0459063653311944,
+            "remote_user": 0.03588244587372517,
+            "remote_system": 1.010015227004496
+          },
+          "sender_tcp_congestion": "cubic",
+          "receiver_tcp_congestion": "cubic"
+        },
+        "start": {
+          "connected": [
+            {
+              "socket": 5,
+              "local_host": "10.123.0.1",
+              "local_port": 50260,
+              "remote_host": "198.18.250.10",
+              "remote_port": 5209
+            }
+          ],
+          "version": "iperf 3.16",
+          "system_info": "Linux nico-local-host-os 7.0.0-34-generic #34-Ubuntu SMP PREEMPT_DYNAMIC Wed Sep  2 14:34:54 UTC 2026 aarch64",
+          "timestamp": {
+            "time": "Fri, 16 Oct 2026 15:26:43 GMT",
+            "timesecs": 1792164403
+          },
+          "connecting_to": {
+            "host": "198.18.250.10",
+            "port": 5209
+          },
+          "cookie": "bcbdhm267f5wj7lojbtoq6djpburkovztyg2",
+          "tcp_mss_default": 1448,
+          "target_bitrate": 0,
+          "fq_rate": 0,
+          "sock_bufsize": 0,
+          "sndbuf_actual": 16384,
+          "rcvbuf_actual": 131072,
+          "test_start": {
+            "protocol": "TCP",
+            "num_streams": 1,
+            "blksize": 131072,
+            "omit": 3,
+            "duration": 20,
+            "bytes": 0,
+            "blocks": 0,
+            "reverse": 1,
+            "tos": 0,
+            "target_bitrate": 0,
+            "bidir": 0,
+            "fqrate": 0
+          }
+        }
+      },
+      "cpu": {
+        "nico-netris-demo-host-1": {
+          "cpu": {
+            "busy_pct": 30.0,
+            "iowait_pct": 0.1,
+            "steal_pct": 4.7,
+            "softirq_pct": 22.2
+          },
+          "cpu0": {
+            "busy_pct": 30.0,
+            "iowait_pct": 0.1,
+            "steal_pct": 4.7,
+            "softirq_pct": 22.2
+          }
+        },
+        "nico-netris-demo-storage": {
+          "cpu": {
+            "busy_pct": 1.4,
+            "iowait_pct": 0.0,
+            "steal_pct": 1.8,
+            "softirq_pct": 0.7
+          },
+          "cpu0": {
+            "busy_pct": 1.3,
+            "iowait_pct": 0.0,
+            "steal_pct": 1.7,
+            "softirq_pct": 0.5
+          },
+          "cpu1": {
+            "busy_pct": 1.5,
+            "iowait_pct": 0.0,
+            "steal_pct": 2.0,
+            "softirq_pct": 0.9
+          }
+        },
+        "nico-netris-arm-tor1": {
+          "cpu": {
+            "busy_pct": 3.5,
+            "iowait_pct": 0.1,
+            "steal_pct": 2.7,
+            "softirq_pct": 0.6
+          },
+          "cpu0": {
+            "busy_pct": 3.7,
+            "iowait_pct": 0.1,
+            "steal_pct": 2.6,
+            "softirq_pct": 0.7
+          },
+          "cpu1": {
+            "busy_pct": 3.2,
+            "iowait_pct": 0.0,
+            "steal_pct": 2.8,
+            "softirq_pct": 0.4
+          }
+        },
+        "nico-netris-arm-tor2": {
+          "cpu": {
+            "busy_pct": 4.3,
+            "iowait_pct": 0.0,
+            "steal_pct": 2.5,
+            "softirq_pct": 0.6
+          },
+          "cpu0": {
+            "busy_pct": 4.1,
+            "iowait_pct": 0.0,
+            "steal_pct": 1.9,
+            "softirq_pct": 0.3
+          },
+          "cpu1": {
+            "busy_pct": 4.3,
+            "iowait_pct": 0.0,
+            "steal_pct": 3.1,
+            "softirq_pct": 1.0
+          }
+        },
+        "nico-netris-demo-dpu-1": {
+          "cpu": {
+            "busy_pct": 17.6,
+            "iowait_pct": 0.8,
+            "steal_pct": 6.3,
+            "softirq_pct": 0.9
+          },
+          "cpu0": {
+            "busy_pct": 10.8,
+            "iowait_pct": 0.8,
+            "steal_pct": 5.2,
+            "softirq_pct": 1.0
+          },
+          "cpu1": {
+            "busy_pct": 10.7,
+            "iowait_pct": 0.8,
+            "steal_pct": 5.0,
+            "softirq_pct": 0.6
+          },
+          "cpu2": {
+            "busy_pct": 11.0,
+            "iowait_pct": 1.0,
+            "steal_pct": 4.9,
+            "softirq_pct": 0.6
+          },
+          "cpu3": {
+            "busy_pct": 9.4,
+            "iowait_pct": 0.8,
+            "steal_pct": 5.0,
+            "softirq_pct": 0.4
+          },
+          "cpu4": {
+            "busy_pct": 10.4,
+            "iowait_pct": 0.8,
+            "steal_pct": 5.2,
+            "softirq_pct": 0.4
+          },
+          "cpu5": {
+            "busy_pct": 22.3,
+            "iowait_pct": 0.2,
+            "steal_pct": 36.7,
+            "softirq_pct": 14.2
+          },
+          "cpu6": {
+            "busy_pct": 10.4,
+            "iowait_pct": 1.0,
+            "steal_pct": 5.1,
+            "softirq_pct": 0.3
+          },
+          "cpu7": {
+            "busy_pct": 90.2,
+            "iowait_pct": 0.0,
+            "steal_pct": 9.8,
+            "softirq_pct": 0.1
+          }
+        },
+        "nico-netris-demo-dpu-2": {
+          "cpu": {
+            "busy_pct": 23.5,
+            "iowait_pct": 0.6,
+            "steal_pct": 2.7,
+            "softirq_pct": 2.3
+          },
+          "cpu0": {
+            "busy_pct": 11.7,
+            "iowait_pct": 0.6,
+            "steal_pct": 3.3,
+            "softirq_pct": 4.7
+          },
+          "cpu1": {
+            "busy_pct": 8.3,
+            "iowait_pct": 0.7,
+            "steal_pct": 2.9,
+            "softirq_pct": 1.4
+          },
+          "cpu2": {
+            "busy_pct": 7.1,
+            "iowait_pct": 0.9,
+            "steal_pct": 2.9,
+            "softirq_pct": 0.4
+          },
+          "cpu3": {
+            "busy_pct": 6.5,
+            "iowait_pct": 1.1,
+            "steal_pct": 2.6,
+            "softirq_pct": 0.2
+          },
+          "cpu4": {
+            "busy_pct": 6.9,
+            "iowait_pct": 0.9,
+            "steal_pct": 3.2,
+            "softirq_pct": 0.1
+          },
+          "cpu5": {
+            "busy_pct": 48.3,
+            "iowait_pct": 0.1,
+            "steal_pct": 3.0,
+            "softirq_pct": 14.3
+          },
+          "cpu6": {
+            "busy_pct": 6.7,
+            "iowait_pct": 0.7,
+            "steal_pct": 3.3,
+            "softirq_pct": 0.1
+          },
+          "cpu7": {
+            "busy_pct": 99.6,
+            "iowait_pct": 0.0,
+            "steal_pct": 0.4,
+            "softirq_pct": 0.0
+          }
+        }
+      }
+    }
+  ],
+  "conclusion": "Storage MTU is a demonstrated major limiter: TCP 0.431 -> 2.118 -> 0.439 Gbps; NFS 49.65 -> 146.10 MiB/s. Earlier DPU-emulation suspicion does not establish a fixed 0.4 Gbps ceiling. Remaining gap to 4 Gbps not isolated.",
+  "final_state": "Original storage MTU1500, administrative NIC and existing NFS mount restored; benchmark server/file removed",
+  "log": "/home/dt-admin/.local/state/codex-tmux/vm-nfs-mtu-test.log"
+}

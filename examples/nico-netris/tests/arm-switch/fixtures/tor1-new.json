@@ -1,0 +1,751 @@
+[
+  {
+    "set": {
+      "acl": {
+        "CONTROL-PLANE-V4": {
+          "rule": {
+            "5": {
+              "action": {
+                "permit": {}
+              },
+              "match": {
+                "ip": {
+                  "source-ip": "10.125.0.2/32",
+                  "tcp": {
+                    "dest-port": {
+                      "179": {}
+                    }
+                  }
+                }
+              }
+            },
+            "10": {
+              "action": {
+                "deny": {}
+              },
+              "match": {
+                "ip": {
+                  "tcp": {
+                    "dest-port": {
+                      "179": {}
+                    }
+                  }
+                }
+              }
+            },
+            "15": {
+              "action": {
+                "permit": {}
+              },
+              "match": {
+                "ip": {
+                  "udp": {
+                    "source-port": {
+                      "123": {}
+                    }
+                  }
+                }
+              }
+            },
+            "20": {
+              "action": {
+                "permit": {}
+              },
+              "match": {
+                "ip": {
+                  "tcp": {
+                    "source-port": {
+                      "53": {}
+                    }
+                  }
+                }
+              }
+            },
+            "25": {
+              "action": {
+                "permit": {}
+              },
+              "match": {
+                "ip": {
+                  "udp": {
+                    "source-port": {
+                      "53": {}
+                    }
+                  }
+                }
+              }
+            },
+            "30": {
+              "action": {
+                "permit": {}
+              },
+              "match": {
+                "ip": {
+                  "source-ip": "0.0.0.0/0",
+                  "tcp": {
+                    "dest-port": {
+                      "22": {}
+                    }
+                  }
+                }
+              }
+            },
+            "35": {
+              "action": {
+                "deny": {}
+              },
+              "match": {
+                "ip": {
+                  "tcp": {
+                    "dest-port": {
+                      "22": {}
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "type": "ipv4"
+        },
+        "CONTROL-PLANE-V6": {
+          "rule": {
+            "5": {
+              "action": {
+                "permit": {}
+              },
+              "match": {
+                "ip": {
+                  "source-ip": "fe80::/64",
+                  "tcp": {
+                    "dest-port": {
+                      "179": {}
+                    }
+                  }
+                }
+              }
+            },
+            "10": {
+              "action": {
+                "deny": {}
+              },
+              "match": {
+                "ip": {
+                  "tcp": {
+                    "dest-port": {
+                      "179": {}
+                    }
+                  }
+                }
+              }
+            },
+            "15": {
+              "action": {
+                "deny": {}
+              },
+              "match": {
+                "ip": {
+                  "tcp": {
+                    "dest-port": {
+                      "22": {}
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "type": "ipv6"
+        }
+      },
+      "interface": {
+        "Ethernet6": {
+          "ip": {
+            "address": {
+              "10.125.0.1/30": {}
+            },
+            "vrf": "Vrf_1"
+          }
+        },
+        "lo": {
+          "ip": {
+            "address": {
+              "10.78.255.11/32": {}
+            }
+          },
+          "type": "loopback"
+        },
+        "swp1": {
+          "link": {
+            "mtu": 9216,
+            "state": {
+              "up": {}
+            }
+          },
+          "description": "swp1",
+          "type": "swp"
+        },
+        "swp2": {
+          "link": {
+            "mtu": 9216,
+            "state": {
+              "up": {}
+            }
+          },
+          "description": "swp2",
+          "type": "swp"
+        },
+        "swp3": {
+          "link": {
+            "mtu": 9216,
+            "state": {
+              "up": {}
+            }
+          },
+          "description": "swp3",
+          "type": "swp"
+        },
+        "swp4": {
+          "link": {
+            "mtu": 9216,
+            "state": {
+              "up": {}
+            }
+          },
+          "description": "swp4",
+          "type": "swp"
+        },
+        "swp5": {
+          "link": {
+            "mtu": 9216,
+            "state": {
+              "up": {}
+            }
+          },
+          "description": "swp5",
+          "type": "swp"
+        },
+        "swp6": {
+          "link": {
+            "mtu": 1500,
+            "state": {
+              "up": {}
+            }
+          },
+          "description": "swp6",
+          "type": "swp"
+        }
+      },
+      "bridge": {
+        "domain": {
+          "br_default": {
+            "vlan": {}
+          }
+        }
+      },
+      "system": {
+        "config": {
+          "auto-save": {
+            "state": "enabled"
+          },
+          "snippet": {
+            "neighmgrd-snippet": {
+              "content": "[main]\nsetsrcipv4: 192.0.2.1\n",
+              "file": "/etc/cumulus/neighmgr.conf",
+              "services": {
+                "schedule": {
+                  "action": "restart",
+                  "service": "neighmgrd"
+                }
+              }
+            }
+          }
+        },
+        "hostname": "nico-netris-tor1",
+        "timezone": "America/Los_Angeles",
+        "control-plane": {
+          "acl": {
+            "CONTROL-PLANE-V4": {
+              "inbound": {}
+            },
+            "CONTROL-PLANE-V6": {
+              "inbound": {}
+            }
+          }
+        }
+      },
+      "service": {
+        "dns": {
+          "mgmt": {
+            "server": {
+              "10.78.0.10": {}
+            }
+          }
+        },
+        "ntp": {
+          "mgmt": {
+            "server": {
+              "pool.ntp.org": {
+                "iburst": "on"
+              }
+            }
+          }
+        }
+      },
+      "evpn": {
+        "enable": "on",
+        "multihoming": {
+          "enable": "on"
+        },
+        "route-advertise": {
+          "default-gateway": "on"
+        }
+      },
+      "nve": {
+        "vxlan": {
+          "decapsulation": {
+            "dscp": {
+              "action": "preserve"
+            }
+          },
+          "encapsulation": {
+            "dscp": {
+              "action": "copy"
+            }
+          },
+          "arp-nd-suppress": "on",
+          "enable": "on",
+          "source": {
+            "address": "10.78.255.11"
+          }
+        }
+      },
+      "router": {
+        "bgp": {
+          "graceful-restart": {
+            "mode": "full",
+            "path-selection-deferral-time": 180,
+            "restart-time": 180,
+            "stale-routes-time": 180
+          },
+          "enable": "on"
+        },
+        "policy": {
+          "community-list": {
+            "SOURCE-SG": {
+              "rule": {
+                "5": {
+                  "action": "permit",
+                  "community": {
+                    "0:2": {}
+                  }
+                }
+              }
+            }
+          },
+          "prefix-list": {
+            "LOOPBACK-SUBNET": {
+              "rule": {
+                "5": {
+                  "action": "permit",
+                  "match": {
+                    "10.78.255.0/24": {
+                      "max-prefix-len": 32
+                    }
+                  }
+                }
+              }
+            },
+            "peer3-prefix-list-in": {
+              "rule": {
+                "5": {
+                  "action": "permit",
+                  "match": {
+                    "192.168.51.200/29": {
+                      "max-prefix-len": 32,
+                      "min-prefix-len": 32
+                    }
+                  }
+                },
+                "10": {
+                  "action": "permit",
+                  "match": {
+                    "192.168.51.208/29": {
+                      "max-prefix-len": 32,
+                      "min-prefix-len": 32
+                    }
+                  }
+                },
+                "15": {
+                  "action": "permit",
+                  "match": {
+                    "192.168.51.216/30": {
+                      "max-prefix-len": 32,
+                      "min-prefix-len": 32
+                    }
+                  }
+                },
+                "20": {
+                  "action": "permit",
+                  "match": {
+                    "192.168.51.220/32": {}
+                  }
+                },
+                "25": {
+                  "action": "permit",
+                  "match": {
+                    "192.168.51.221/32": {}
+                  }
+                },
+                "30": {
+                  "action": "permit",
+                  "match": {
+                    "192.168.51.222/31": {
+                      "max-prefix-len": 32,
+                      "min-prefix-len": 32
+                    }
+                  }
+                },
+                "35": {
+                  "action": "permit",
+                  "match": {
+                    "192.168.51.224/30": {
+                      "max-prefix-len": 32,
+                      "min-prefix-len": 32
+                    }
+                  }
+                },
+                "40": {
+                  "action": "permit",
+                  "match": {
+                    "192.168.51.228/31": {
+                      "max-prefix-len": 32,
+                      "min-prefix-len": 32
+                    }
+                  }
+                },
+                "45": {
+                  "action": "permit",
+                  "match": {
+                    "192.168.51.230/32": {}
+                  }
+                }
+              },
+              "type": "ipv4"
+            },
+            "peer3-prefix-list-out": {
+              "rule": {
+                "5": {
+                  "action": "deny",
+                  "match": {
+                    "0.0.0.0/0": {
+                      "max-prefix-len": 32
+                    }
+                  }
+                }
+              },
+              "type": "ipv4"
+            }
+          },
+          "route-map": {
+            "maintenance": {
+              "rule": {
+                "5": {
+                  "action": {
+                    "permit": {}
+                  },
+                  "set": {
+                    "as-path-prepend": {
+                      "as": "4200000311,4200000311,4200000311,4200000311,4200000311,4200000311,4200000311,4200000311,4200000311,4200000311"
+                    },
+                    "origin": "incomplete"
+                  }
+                }
+              }
+            },
+            "peer3_in": {
+              "rule": {
+                "5": {
+                  "action": {
+                    "permit": {}
+                  },
+                  "set": {
+                    "local-preference": 100,
+                    "weight": 0
+                  },
+                  "match": {
+                    "ip-prefix-list": "peer3-prefix-list-in",
+                    "type": "ipv4"
+                  }
+                }
+              }
+            },
+            "peer3_out": {
+              "rule": {
+                "5": {
+                  "action": {
+                    "permit": {}
+                  },
+                  "match": {
+                    "ip-prefix-list": "peer3-prefix-list-out",
+                    "type": "ipv4"
+                  }
+                }
+              }
+            },
+            "redistribute": {
+              "rule": {
+                "5": {
+                  "action": {
+                    "permit": {}
+                  },
+                  "match": {
+                    "ip-prefix-list": "LOOPBACK-SUBNET",
+                    "type": "ipv4"
+                  }
+                }
+              }
+            },
+            "site-to-site-out": {
+              "rule": {
+                "5": {
+                  "action": {
+                    "permit": {}
+                  },
+                  "set": {
+                    "as-path-prepend": {
+                      "as": "4200000311,4200000311,4200000311"
+                    }
+                  },
+                  "match": {
+                    "community-list": "SOURCE-SG"
+                  }
+                },
+                "10": {
+                  "action": {
+                    "permit": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "vrf": {
+        "Vrf_1": {
+          "evpn": {
+            "enable": "on",
+            "vni": {
+              "4": {}
+            }
+          },
+          "router": {
+            "bgp": {
+              "address-family": {
+                "ipv4-unicast": {
+                  "enable": "on",
+                  "redistribute": {
+                    "connected": {
+                      "enable": "on"
+                    },
+                    "static": {
+                      "enable": "on"
+                    }
+                  },
+                  "network": {
+                    "10.78.0.0/24": {},
+                    "10.78.255.0/24": {},
+                    "192.0.2.0/24": {}
+                  },
+                  "route-export": {
+                    "to-evpn": {
+                      "enable": "on"
+                    }
+                  }
+                },
+                "ipv6-unicast": {
+                  "enable": "on",
+                  "redistribute": {
+                    "connected": {
+                      "enable": "on"
+                    },
+                    "static": {
+                      "enable": "on"
+                    }
+                  },
+                  "network": {},
+                  "route-export": {
+                    "to-evpn": {
+                      "enable": "on"
+                    }
+                  }
+                }
+              },
+              "autonomous-system": 4200000311,
+              "enable": "on",
+              "neighbor": {
+                "10.125.0.2": {
+                  "description": "ID:3 ASN:64512 Name:nico-netris-metallb",
+                  "address-family": {
+                    "ipv4-unicast": {
+                      "policy": {
+                        "outbound": {
+                          "route-map": "peer3_out"
+                        },
+                        "inbound": {
+                          "route-map": "peer3_in"
+                        }
+                      },
+                      "aspath": {},
+                      "prefix-limits": {
+                        "inbound": {
+                          "maximum": 64
+                        }
+                      }
+                    }
+                  },
+                  "remote-as": 64512,
+                  "type": "numbered",
+                  "timers": {
+                    "connection-retry": 10,
+                    "hold": 10,
+                    "keepalive": 3
+                  }
+                }
+              },
+              "path-selection": {
+                "multipath": {
+                  "aspath-ignore": "on"
+                }
+              },
+              "router-id": "10.78.255.11"
+            },
+            "static": {
+              "10.78.255.0/24": {
+                "address-family": "ipv4-unicast",
+                "distance": {
+                  "254": {
+                    "via": {
+                      "blackhole": {
+                        "type": "blackhole"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "default": {
+          "router": {
+            "bgp": {
+              "address-family": {
+                "ipv4-unicast": {
+                  "enable": "on",
+                  "redistribute": {
+                    "connected": {
+                      "enable": "on",
+                      "route-map": "redistribute"
+                    }
+                  }
+                },
+                "l2vpn-evpn": {
+                  "enable": "on"
+                }
+              },
+              "autonomous-system": 4200000311,
+              "enable": "on",
+              "neighbor": {
+                "swp5": {
+                  "description": "nico-netris-tor2_swp1",
+                  "peer-group": "underlay_generic",
+                  "remote-as": 4200000312,
+                  "type": "unnumbered"
+                }
+              },
+              "path-selection": {
+                "multipath": {
+                  "aspath-ignore": "on"
+                }
+              },
+              "router-id": "10.78.255.11",
+              "peer-group": {
+                "underlay_generic": {
+                  "address-family": {
+                    "ipv4-unicast": {
+                      "enable": "on"
+                    },
+                    "l2vpn-evpn": {
+                      "enable": "on"
+                    }
+                  },
+                  "bfd": {
+                    "enable": "on",
+                    "detect-multiplier": 3,
+                    "min-rx-interval": 300,
+                    "min-tx-interval": 300
+                  }
+                },
+                "underlay_leaf": {
+                  "address-family": {
+                    "ipv4-unicast": {
+                      "policy": {
+                        "outbound": {}
+                      },
+                      "enable": "on"
+                    },
+                    "l2vpn-evpn": {
+                      "enable": "on"
+                    }
+                  },
+                  "bfd": {
+                    "enable": "on",
+                    "detect-multiplier": 3,
+                    "min-rx-interval": 300,
+                    "min-tx-interval": 300
+                  }
+                },
+                "underlay_spine": {
+                  "address-family": {
+                    "ipv4-unicast": {
+                      "policy": {
+                        "outbound": {}
+                      },
+                      "enable": "on"
+                    },
+                    "l2vpn-evpn": {
+                      "enable": "on"
+                    }
+                  },
+                  "bfd": {
+                    "enable": "on",
+                    "detect-multiplier": 3,
+                    "min-rx-interval": 300,
+                    "min-tx-interval": 300
+                  }
+                },
+                "underlay_ssp": {
+                  "address-family": {
+                    "ipv4-unicast": {
+                      "policy": {
+                        "outbound": {}
+                      },
+                      "enable": "on"
+                    },
+                    "l2vpn-evpn": {
+                      "enable": "on"
+                    }
+                  },
+                  "bfd": {
+                    "enable": "on",
+                    "detect-multiplier": 3,
+                    "min-rx-interval": 300,
+                    "min-tx-interval": 300
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+]

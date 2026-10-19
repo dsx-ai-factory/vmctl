@@ -1,0 +1,58 @@
+{
+  "date": "2026-10-16",
+  "host": "spark5",
+  "workload": "NFSv4.2 sequential reads, 1 GiB per reader, dd bs=1M iflag=direct,fullblock",
+  "client": "nico-netris-demo-host-1; 1 vCPU",
+  "switches": "two Ubuntu ARM switches; 2 vCPUs each",
+  "storage": "nico-netris-demo-storage; 2 vCPUs",
+  "path": "tenant 10.123.0.1 via DPU gateway 10.123.0.0 to 198.18.250.10; administrative NIC disabled",
+  "mount": "NFSv4.2 TCP, rsize=262144, default connection count",
+  "cache": "client page cache bypassed; server cache not cleared, freshly written 1 GiB random file",
+  "single_reader_weighted_MiB_s": 49.43735109963523,
+  "single_reader_weighted_Gbps": 0.4147105589332089,
+  "runs": [
+    {
+      "test": "single-1",
+      "readers": 1,
+      "bytes": 1073741824,
+      "seconds": 21.020500208003796,
+      "MiB_s": 48.714349795068166,
+      "Gbps": 0.4086455844057072,
+      "tenant_rx_bytes": 1123337207
+    },
+    {
+      "test": "single-2",
+      "readers": 1,
+      "bytes": 1073741824,
+      "seconds": 20.639284479999333,
+      "MiB_s": 49.614123057042775,
+      "Gbps": 0.4161934295892935,
+      "tenant_rx_bytes": 1123337291
+    },
+    {
+      "test": "single-3",
+      "readers": 1,
+      "bytes": 1073741824,
+      "seconds": 20.479466944001615,
+      "MiB_s": 50.0013014401201,
+      "Gbps": 0.41944131727100303,
+      "tenant_rx_bytes": 1123339042
+    },
+    {
+      "test": "parallel-4",
+      "readers": 4,
+      "bytes": 4294967296,
+      "seconds": 77.61983534399769,
+      "MiB_s": 52.77001660525607,
+      "Gbps": 0.4426669834549839,
+      "tenant_rx_bytes": 4493131042
+    }
+  ],
+  "limits": [
+    "Shared-host sample, not cold-disk benchmark",
+    "Four readers share one client and NFS mount; not four clients or four connections",
+    "No component bottleneck attribution established"
+  ],
+  "cleanup": "Unmounted test export, restored admin NIC, removed dedicated file",
+  "log": "/home/dt-admin/.local/state/codex-tmux/vm-nfs-read-benchmark-uid.log"
+}

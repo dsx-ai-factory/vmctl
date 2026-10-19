@@ -1,0 +1,58 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+version: "0.4"
+name: netris-arm-probe
+networks:
+  oob:
+    external: true
+    name: oob
+  netris-arm-probe-a: {}
+  netris-arm-probe-b: {}
+vms:
+  netris-arm-probe:
+    image: library/ubuntu-24.04-arm64:latest
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+    cpus: 2
+    memory_mib: 2048
+    allow_egress: true
+    nics:
+      - network: oob
+        ip: 10.78.0.81/24
+        mac: "02:00:00:81:00:01"
+      - network: netris-arm-probe-a
+        mac: "02:00:00:81:01:01"
+      - network: netris-arm-probe-b
+        mac: "02:00:00:81:02:01"
+    wait_ready: true
+    ready_timeout: 5m
+  netris-arm-client-a:
+    image: library/ubuntu-24.04-arm64:latest
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+    cpus: 1
+    memory_mib: 1024
+    nics:
+      - network: netris-arm-probe-a
+        mac: "02:00:00:81:01:02"
+        ip: 192.0.2.1/24
+    wait_ready: true
+    ready_timeout: 5m
+  netris-arm-client-b:
+    image: library/ubuntu-24.04-arm64:latest
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+    cpus: 1
+    memory_mib: 1024
+    nics:
+      - network: netris-arm-probe-b
+        mac: "02:00:00:81:02:02"
+        ip: 192.0.2.2/24
+    wait_ready: true
+    ready_timeout: 5m

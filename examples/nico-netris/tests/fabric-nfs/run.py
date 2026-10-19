@@ -72,6 +72,29 @@ def wait_prepared():
         time.sleep(20)
 
 
+def arm_commands(number, restore=False):
+    access, trunk = (('swp1', 'swp5') if number == 1 else ('swp2', 'swp1'))
+    if restore:
+        return [['ip', 'link', 'set', port, 'nomaster'] for port in (access, trunk)] + [
+            ['ip', 'link', 'del', 'br-qualify']]
+    commands = [['ip', 'link', 'add', 'br-qualify', 'type', 'bridge', 'vlan_filtering', '1'],
+                ['ip', 'link', 'set', 'br-qualify', 'mtu', '9000', 'up']]
+    for port in (access, trunk):
+        commands += [['ip', 'link', 'set', port, 'mtu', '9216', 'up'],
+                     ['ip', 'link', 'set', port, 'master', 'br-qualify'],
+                     ['bridge', 'vlan', 'del', 'dev', port, 'vid', '1'],
+                     ['bridge', 'vlan', 'add', 'dev', port, 'vid', '4090'] +
+                     (['pvid', 'untagged'] if port == access else [])]
+    return commands
+
+
+def configure_arm(number, restore=False):
+    script = 'import subprocess\n'
+    script += 'for command in ' + repr(arm_commands(number, restore)) + ':\n    subprocess.run(command, check=True)\n'
+    demo.command(['vm', 'shell', f'nico-netris-demo-tor{number}', '--', 'sudo', 'python3', '-'],
+                 input=script, text=True, timeout=120)
+
+
 def main():
     demo.verify_client()
     directory = ROOT / 'output'
@@ -85,7 +108,7 @@ def main():
             for number in (1, 2):
                 print(f"[fabric] configuring ToR{number} data ports", flush=True)
                 touched.append(number)
-                configure(number)
+                configure_arm(number)
             print("[fabric] waiting for data-port convergence", flush=True)
             # Allow ordinary spanning-tree convergence before starting the probes.
             time.sleep(35)
@@ -95,7 +118,7 @@ def main():
             errors = []
             for number in reversed(touched):
                 try:
-                    configure(number, restore=True)
+                    configure_arm(number, restore=True)
                 except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
                     errors.append(str(error))
             if errors:

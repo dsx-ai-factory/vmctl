@@ -1,0 +1,16 @@
+{
+  "checkedAt": "2026-10-16T16:09:43.572017+00:00",
+  "host": "spark5",
+  "image": "sha256:ae48ce88389e517009e7f75523be592cd6323bbeca0f67b09b2c2374b021c8ca",
+  "base": "library/ubuntu-24.04-arm64:latest",
+  "offlineDependenciesInstalled": true,
+  "forwarding": true,
+  "withdrawal": true,
+  "restoration": true,
+  "reboot": true,
+  "nativeHealth": true,
+  "cleanup": "completed",
+  "fullDeployment": "runtime-qualified-with-boot-and-parent-image-repairs",
+  "log": "/home/dt-admin/.local/state/codex-tmux/netris-e2e-switch-smoke-retry.log",
+  "fullDeploymentEvidence": "spark5-e2e-qualification.json"
+}

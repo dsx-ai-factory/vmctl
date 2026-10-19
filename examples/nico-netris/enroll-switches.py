@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""Enroll two disposable EOS switches, retaining credentials in the controller."""
+"""Enroll two disposable ARM software switches, retaining credentials in the controller."""
 import argparse
 import fcntl
 import importlib.util
@@ -90,7 +90,7 @@ print(key.with_suffix('.pub').read_text().strip())
         def bootstrap(number, short):
             name = 'nico-netris-' + short
             print(f'[switch] configuring {name} management', flush=True)
-            demo.command(['python3', str(HERE / 'bootstrap-switch.py'),
+            demo.command(['python3', str(HERE / 'bootstrap-arm-switch.py'),
                           '--machine', 'nico-netris-demo-' + short, '--hostname', name,
                           '--address', f'10.78.0.{10 + number}/24', '--public-key', str(key),
                           '--known-host', str(Path(directory) / f'{short}.known')] + (['--oob'] if short == 'oob' else []), timeout=2100)
@@ -136,7 +136,7 @@ def enroll_switches():
         address = f'10.78.0.{10 + number}'
         loopback = f'10.78.255.{10 + number}'
         payload = {'name': name, 'description': 'Disposable demo switch', 'type': 'switch',
-                   'nos': {'id': 1, 'tag': 'arista_eos'}, 'site': {'id': site},
+                   'nos': {'id': 2, 'tag': 'cumulus_nvue'}, 'site': {'id': site},
                    'tenant': {'id': 1}, 'profile': {'id': profile}, 'asn': 4200000010 + number,
                    'mainAddress': loopback, 'mgmtAddress': address,
                    'portCount': 16, 'links': [], 'tags': []}
@@ -152,7 +152,7 @@ def enroll_switches():
         save = STATE + f'/{short}-install.json'
         guest('import sys\nsys.argv = ' + repr(['controller-api.py', 'GET',
               f'/api/v2/hw/{identity}/curl', '--save', save]) + '\n' + helper)
-        installer = (HERE / 'tests/arista-enrollment/install-agent.py').read_text()
+        installer = (HERE / 'install-arm-agent.py').read_text()
         print(f'[switch] installing cached agent on {name}', flush=True)
         guest('import sys\nsys.argv = ' + repr(['install-agent.py', '--switch', short,
               '--management', address, '--loopback', loopback]) + '\n' + installer, timeout=4200)
@@ -193,12 +193,15 @@ print('license key not found' if found else 'no license diagnostic observed')
         request('PUT', f'/api/v2/hw/switch/{identity}', payload)
         deadline = time.monotonic() + 300
         while True:
-            # Check an EOS configuration effect, not merely the API's desired state.
+            # Verify the applied FRR configuration rather than API desired state.
+            arm = payload.get('nos', {}).get('tag') == 'cumulus_nvue'
+            user = 'vm' if arm else 'admin'
+            show = "sudo vtysh -c 'show running-config'" if arm else 'show running-config section router bgp'
             result = guest('''import subprocess
 ssh = ['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
        '-o', 'UserKnownHostsFile=/var/lib/netris-enrollment/known_hosts',
        '-o', 'ConnectTimeout=30', '-i', '/var/lib/netris-enrollment/switch-key',
-       ''' + repr('admin@' + payload['mgmtAddress']) + ''', 'show running-config section router bgp']
+       ''' + repr(user + '@' + payload['mgmtAddress']) + ', ' + repr(show) + ''']
 result = subprocess.run(ssh, capture_output=True, text=True, timeout=60, check=True)
 print('applied' if ''' + repr('router bgp ' + str(payload['asn'])) + ''' in result.stdout else 'pending')
 ''').strip()

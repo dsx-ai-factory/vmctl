@@ -1,0 +1,6 @@
+{
+  "payload_dir": {
+    "kind": "directory",
+    "path": "inputs/payload"
+  }
+}

@@ -1,0 +1,100 @@
+{
+  "checkedAt": "2026-10-16T19:09:21.644709+00:00",
+  "licenseAppliedAndVerified": true,
+  "netrisOfflineAcceptance": true,
+  "networkRepair": "Netris VM CLI stop/start; reconcile attached and ToR1 ping passed",
+  "storageUUID": "5f134e68-f056-48c5-bbd8-ab819743b3d5",
+  "storageMTU": 9000,
+  "dpus": [
+    {
+      "number": 1,
+      "asn": 4268060453,
+      "routerId": "10.120.0.241"
+    },
+    {
+      "number": 2,
+      "asn": 4268060439,
+      "routerId": "10.120.0.245"
+    }
+  ],
+  "tenantQualification": {
+    "passed": true,
+    "allowDenyAllow": true,
+    "adminNicsRemoved": true,
+    "hostRebootPassed": true,
+    "tor2RebootPassed": true,
+    "mtu9000EndToEnd": true,
+    "logs": [
+      "netris-e2e-isolation.log",
+      "netris-e2e-isolation-reboot.log"
+    ]
+  },
+  "bmcQualification": {
+    "passed": true,
+    "count": 4,
+    "isolatedPowerControl": true
+  },
+  "physicalNfsQualification": {
+    "passed": true,
+    "twoTors": true,
+    "vlan": 4090,
+    "ipPacketBytes": 1500,
+    "restartPersistence": true,
+    "rootSquash": true,
+    "managedVpc": false,
+    "log": "netris-e2e-fabric-reattach.log"
+  },
+  "armAgentEnrollment": {
+    "passed": true,
+    "asnChanges": {
+      "tor1": 4200000111,
+      "tor2": 4200000112
+    },
+    "oobPassed": true,
+    "fabricLinkId": 270
+  },
+  "bgp": {
+    "dpuSessionsEstablished": 4,
+    "interTorEstablished": true,
+    "servicePeerId": 1,
+    "servicePeerTrafficObserved": true,
+    "tenantNfsPending": false
+  },
+  "nfsReads": {
+    "mode": "single sequential reader, client O_DIRECT, server cache uncontrolled",
+    "bytesPerRun": 1073741824,
+    "runs": [
+      {
+        "run": 1,
+        "bytes": 1073741824,
+        "seconds": 7.3103827520000095,
+        "MiB_per_second": 140.07474502205088,
+        "Gbps": 1.1750321266899362
+      },
+      {
+        "run": 2,
+        "bytes": 1073741824,
+        "seconds": 8.324599087999957,
+        "MiB_per_second": 123.00892681740223,
+        "Gbps": 1.031873667571875
+      },
+      {
+        "run": 3,
+        "bytes": 1073741824,
+        "seconds": 8.271263856000019,
+        "MiB_per_second": 123.80211994533157,
+        "Gbps": 1.038527453790368
+      }
+    ]
+  },
+  "limitations": [
+    "Native PXE installation failed; temporary admin NICs were required and subsequently removed.",
+    "Normal NICo instance reboot selects a failing PXE path; BMC Once/Hdd disk boot succeeded.",
+    "Runtime repairs were required for published parent dependencies and Netris controller probes; this is not an unattended clean rollout.",
+    "No external OCI artifacts published; full source changes are not all baked into the tested images."
+  ],
+  "hostBootIdsAfter": {
+    "nico-netris-demo-host-1": "193b9239-f18e-4125-ab82-2ea396d16dca",
+    "nico-netris-demo-host-2": "0ff37b4a-aadf-4ca2-8649-8b0c703fe8be"
+  }
+}

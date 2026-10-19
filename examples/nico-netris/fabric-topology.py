@@ -10,7 +10,7 @@ def reconcile(request):
     for switch, interface in [('nico-netris-tor1', 'Ethernet5'),
                               ('nico-netris-tor2', 'Ethernet1')]:
         matches = [p for p in ports if p.get('switch', {}).get('name') == switch
-                   and p.get('ifName') == interface]
+                   and p.get('ifName') in (interface, interface.replace('Ethernet', 'swp'))]
         if len(matches) != 1 or type(matches[0].get('id')) is not int or matches[0]['id'] <= 0:
             raise RuntimeError(f'Expected one Netris port for {switch} {interface}')
         if matches[0]['switch'].get('type') != 'switch':

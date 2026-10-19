@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
+import base64
 import contextlib
 import importlib.util
 import io
@@ -17,7 +18,7 @@ spec.loader.exec_module(license_boot)
 
 
 class LicenseTests(unittest.TestCase):
-    def exercise(self, reply_key='test-license', success=True):
+    def exercise(self, reply_key='test-license', success=True, input_key='test-license'):
         calls = []
         class API:
             def open(self, req, timeout):
@@ -29,7 +30,7 @@ class LicenseTests(unittest.TestCase):
             (state / 'hostname').write_text('controller.test')
             (state / 'admin-password').write_text('test-password')
             with patch.object(license_boot.urllib.request, 'build_opener', return_value=API()):
-                license_boot.apply_license('test-license', state)
+                license_boot.apply_license(input_key, state)
         return calls
 
     def test_boot_authenticates_applies_and_verifies_without_printing_key(self):
@@ -40,6 +41,22 @@ class LicenseTests(unittest.TestCase):
         self.assertEqual(calls[1][1:], ('https://127.0.0.1/api/v2/license', {'key': 'test-license'}))
         self.assertNotIn('test-license', output.getvalue())
         self.assertNotIn('test-password', output.getvalue())
+
+    def test_encoded_multiline_license_preserves_api_value(self):
+        key = 'test-header\ntest-body\ntest-footer'
+        encoded = 'base64:' + base64.b64encode(key.encode()).decode()
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            calls = self.exercise(reply_key=key, input_key=encoded)
+        self.assertEqual(calls[1][2], {'key': key})
+        self.assertNotIn(key, output.getvalue())
+        self.assertNotIn(encoded, output.getvalue())
+
+    def test_invalid_encoding_fails_before_network_access(self):
+        with patch.object(license_boot.urllib.request, 'build_opener') as opener:
+            with self.assertRaisesRegex(RuntimeError, 'Encoded license input is invalid'):
+                license_boot.apply_license('base64:not-valid!')
+            opener.assert_not_called()
 
     def test_wrong_stored_key_is_failure(self):
         with self.assertRaisesRegex(RuntimeError, 'could not be verified'):

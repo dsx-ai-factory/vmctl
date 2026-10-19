@@ -8,8 +8,10 @@ SPDX-License-Identifier: Apache-2.0
 This example specifies a lab in which NICo provisions two DPU-backed compute
 hosts and Netris manages two fabric switches and a plain NFS
 storage attachment.
-The current switch path is [Arista vEOS64](images/arista-veos.md), using
-user-supplied media; the original Dell SONiC specification remains available. The demonstration creates two tenant VPCs: Host 1 reaches NFS through its DPU
+The default ToRs use Ubuntu ARM64/KVM with native Linux forwarding and FRR.
+The Netris 4.18 NVUE agent runs under FEX inside each switch. See
+[ARM switch setup](images/arm-switch.md) for build inputs and qualification limits.
+The [Arista vEOS64 experiment](images/arista-veos.md) remains available. The demonstration creates two tenant VPCs: Host 1 reaches NFS through its DPU
 and the fabric; Host 2 belongs to the other VPC and cannot reach that storage.
 
 Status: the default topology uses two ToRs and a shared OOB bridge. The third
@@ -48,8 +50,8 @@ persistent NFS data volume. There is no separate controller-only deployment.
 The NICo image input generator reads its topology settings from this same file.
 
 Build the required images on the target ARM64/KVM host using the component
-recipes below. Builds still require the original Arista vendor disk and the
-pinned software inputs. With those images present, use the installed `vm`
+recipes below. The ARM switch requires the offline payload described in
+[ARM switch setup](images/arm-switch.md) and the pinned software inputs. With those images present, use the installed `vm`
 client matching its user daemon. Both must support stack format `0.6` (including
 explicit empty NIC lists); older clients cannot validate this topology:
 
@@ -62,6 +64,9 @@ vm stack -f examples/nico-netris/vm.yaml ps
 
 The controller receives `NETRIS_LICENSE_KEY` through
 `vms.nico-netris-demo-netris.env.NETRIS_LICENSE_KEY.valueFrom.env` at creation.
+For a multiline license, pass `base64:` followed by its single-line base64
+encoding; the guest helper decodes it before applying and verifying the key.
+The encoded value is still sensitive license material.
 Export the variable in the shell running `vm stack up`; do not put its value
 in YAML, image inputs, or source control. The runtime license service waits for
 bootstrap, applies the key through `/api/v2/license`, and verifies the stored
@@ -120,17 +125,17 @@ reproduction from the default stack.
 
 | Fabric switch | Port | Peer |
 | --- | --- | --- |
-| ToR-1 | Ethernet1–2 | DPU-1 uplinks |
-| ToR-1 | Ethernet3–4 | DPU-2 uplinks |
-| ToR-1 | Ethernet5 | ToR-2 Ethernet1 |
-| ToR-1 | Ethernet6 | NICo fabric interface |
-| ToR-2 | Ethernet2 | NFS storage 1 |
-| ToR-2 | Ethernet3 | NFS storage 2 |
+| ToR-1 | swp1–swp2 | DPU-1 uplinks |
+| ToR-1 | swp3–swp4 | DPU-2 uplinks |
+| ToR-1 | swp5 | ToR-2 swp1 |
+| ToR-1 | swp6 | NICo fabric interface |
+| ToR-2 | swp2 | NFS storage 1 |
+| ToR-2 | swp3 | NFS storage 2 |
 
 NICo publishes its API and Keycloak on host ports 19388 and 19082. Both
 controllers' runtime identities and credentials remain outside reusable images.
-The topology uses 112 GiB guest RAM; leave additional host headroom.
-Native ARM64 roles use KVM; Netris and vEOS use x86 emulation.
+The topology uses 100 GiB guest RAM; leave additional host headroom.
+The ARM64 roles, including both ToRs, use KVM; the Netris controller uses x86 emulation.
 The root Netris controller uses 8 vCPUs and 16 GiB of memory, matching the
 isolated Spark4 qualification. The full lab still needs qualification at this sizing.
 
@@ -174,7 +179,7 @@ Both switches use this profile: the Arista agent replaces bootstrap `ip host`
 entries when applying configuration, so those entries alone cannot keep the
 controller reachable after enrollment.
 
-`fabric-topology.py` registers ToR1 Ethernet5 ↔ ToR2 Ethernet1 through the
+`fabric-topology.py` registers ToR1 swp5 ↔ ToR2 swp1 through the
 Netris Link API. It resolves current port IDs, accepts the same enabled link
 on repeated runs, and refuses conflicting links. This underlay step is separate
 from cluster membership and does not configure NICo-owned DPU endpoints.
@@ -219,7 +224,7 @@ python3 examples/nico-netris/nico-controller/test-inputs.py
 
 | Image specification | Runtime instances | Proposed local image name |
 | --- | ---: | --- |
-| [Arista vEOS64 switch](images/arista-veos.md) | 2 | `nico-netris/veos64-lab` |
+| [ARM software switch](images/arm-switch.md) | 2 | `nico-netris/arm-switch:nfs-r3-20261016` |
 | [Netris controller](images/netris-controller.md) | 1 | `nico-netris/netris-controller-cached` |
 | [NICo DPF controller](images/nico-controller.md) | 1 | `nico-netris/nico-controller` |
 | [Compute target and installed OS](images/compute.md) | 2 | `nico-netris/compute-target`, `nico-netris/compute-os` |
@@ -410,7 +415,7 @@ NICo provisioning. It does not establish SONiC, DPU, or VPC interoperability.
 ### Second storage node and VPC isolation
 
 The root stack includes `nico-netris-demo-storage-2`, with its own 32 GiB
-`nfs-data-2` volume and a separate `storage-2` network on ToR2 Ethernet3
+`nfs-data-2` volume and a separate `storage-2` network on ToR2 swp3
 (`swp3` on the experimental ARM switch). Both storage guests have only their
 data NIC; compute hosts retain only their native mlx5 attachment.
 
@@ -420,7 +425,7 @@ that tenant 2 cannot reach it. To extend an existing deployment:
 1. Initialize storage 2's new data volume and configure its persistent data
    address, for example `198.18.250.20/24` via `198.18.250.1`, MTU 9000.
 2. Register storage 2 as a dedicated Netris server and link its port to the
-   actual ToR2 Ethernet3/swp3 inventory port. Attach it to the second tenant's
+   actual ToR2 swp3 inventory port. Attach it to the second tenant's
    existing Server Cluster using the same NFS template. Verify the returned
    VPC/VNet IDs and VLAN configuration; do not assume tenant ordinal equals VPC ID.
 3. Configure **both** NFS exports with `--client '*'`, retaining root squashing.

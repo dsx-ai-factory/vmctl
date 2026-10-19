@@ -30,6 +30,11 @@ class FabricTopologyTests(unittest.TestCase):
         fabric.reconcile(self.request)
         self.assertEqual(len(self.writes), 1)
 
+    def test_native_arm_port_names(self):
+        for port in self.ports:
+            port['ifName'] = port['ifName'].replace('Ethernet', 'swp')
+        self.assertEqual(fabric.reconcile(self.request)['id'], 270)
+
     def test_refuses_conflicting_link(self):
         for remote, underlay in [(72, 'enabled'), (71, 'disabled')]:
             with self.subTest(remote=remote, underlay=underlay):

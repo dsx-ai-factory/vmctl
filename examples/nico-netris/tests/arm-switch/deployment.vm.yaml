@@ -1,0 +1,76 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# ARM replacements: enroll per instance and install NICo snippets before cutover.
+# Requires existing NICo deployment networks. See migration-qualification.json.
+version: '0.6'
+name: nico-netris-arm-tors
+networks:
+  oob:
+    name: oob
+    external: true
+  dpu1-a:
+    name: dpu1-a
+    external: true
+  dpu1-b:
+    name: dpu1-b
+    external: true
+  dpu2-a:
+    name: dpu2-a
+    external: true
+  dpu2-b:
+    name: dpu2-b
+    external: true
+  tor-link:
+    name: tor-link
+    external: true
+  fabric:
+    name: fabric
+    external: true
+  storage:
+    name: storage
+    external: true
+vms:
+  nico-netris-arm-tor1:
+    image: nico-netris/arm-switch:nfs-r3-20261016
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+    cpus: 2
+    memory_mib: 2048
+    nics:
+    - network: oob
+      mac: 02:00:00:84:01:00
+    - network: dpu1-a
+      mac: 02:00:00:84:01:01
+    - network: dpu1-b
+      mac: 02:00:00:84:01:02
+    - network: dpu2-a
+      mac: 02:00:00:84:01:03
+    - network: dpu2-b
+      mac: 02:00:00:84:01:04
+    - network: tor-link
+      mac: 02:00:00:84:01:05
+    - network: fabric
+      mac: 02:00:00:84:01:06
+    allow_egress: false
+    wait_ready: true
+    ready_timeout: 5m
+  nico-netris-arm-tor2:
+    image: nico-netris/arm-switch:nfs-r3-20261016
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+    cpus: 2
+    memory_mib: 2048
+    nics:
+    - network: oob
+      mac: 02:00:00:84:02:00
+    - network: tor-link
+      mac: 02:00:00:84:02:01
+    - network: storage
+      mac: 02:00:00:84:02:02
+    allow_egress: false
+    wait_ready: true
+    ready_timeout: 5m

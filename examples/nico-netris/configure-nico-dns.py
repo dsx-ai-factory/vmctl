@@ -10,6 +10,36 @@ import sys
 import time
 
 
+def runtime_dns_link(links):
+    matches = [link['ifname'] for link in links
+               if link.get('address') == '52:54:00:12:34:56'
+               and any(a.get('local') == '10.0.2.15' for a in link.get('addr_info', []))]
+    if len(matches) > 1:
+        raise RuntimeError('Multiple interfaces match the VM runtime egress network')
+    return matches[0] if matches else None
+
+
+def configure_runtime_dns():
+    # The VM user-mode network exposes DNS at .3; .2 is its gateway only.
+    links = json.loads(subprocess.run(['ip', '-j', 'address'], check=True,
+        capture_output=True, text=True, timeout=30).stdout)
+    interface = runtime_dns_link(links)
+    if not interface or not Path('/run/systemd/network/10-netplan-runtime.network').exists():
+        return
+    path = Path('/etc/systemd/network/10-netplan-runtime.network.d/50-nico-dns.conf')
+    desired = '[Network]\nDNS=\nDNS=10.0.2.3\nDomains=\n\n[DHCPv4]\nUseDNS=no\nUseDomains=no\n'
+    if path.exists() and path.read_text() == desired:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(desired)
+    for command in (['networkctl', 'reload'], ['networkctl', 'reconfigure', interface],
+                    ['resolvectl', 'flush-caches']):
+        subprocess.run(command, check=True, timeout=30)
+    # CoreDNS inherits upstream resolvers when its pod starts.
+    subprocess.run(['/snap/bin/microk8s', 'kubectl', '-n', 'kube-system',
+                    'rollout', 'restart', 'deployment/coredns'], check=True, timeout=45)
+
+
 def dns_patch(spec, namespace='nico-system', server='10.152.183.10'):
     config = dict(spec.get('dnsConfig', {}))
     options = [item for item in config.get('options', []) if item['name'] != 'ndots']
@@ -43,6 +73,13 @@ def needs_dns_configuration(namespace, name):
         namespace == 'dpf-operator-system' and name == 'argo-cd-argocd-repo-server')
 
 
+def cached_dpf_containers(spec, cached):
+    """Use bundled DPF control-plane images without a registry refresh."""
+    return [{'name': c['name'], 'imagePullPolicy': 'IfNotPresent'}
+            for c in spec.get('containers', [])
+            if c.get('imagePullPolicy') == 'Always' and c['image'] in cached]
+
+
 def guest():
     base = ['/snap/bin/microk8s', 'kubectl', '--request-timeout=30s']
     deadline = time.monotonic() + 600
@@ -57,14 +94,23 @@ def guest():
             raise RuntimeError('NICo workload API was not available within 10 minutes')
         print('Waiting for NICo workloads before configuring DNS', flush=True)
         time.sleep(10)
+    configure_runtime_dns()
     server = json.loads(subprocess.run(base + ['-n', 'kube-system', 'get', 'service', 'kube-dns', '-o', 'json'],
         check=True, capture_output=True, text=True, timeout=45).stdout)['spec']['clusterIP']
     for item in workloads['items']:
         meta = item['metadata']
         namespace, name = meta['namespace'], meta['name']
+        spec = item['spec']['template']['spec']
+        if namespace == 'dpf-operator-system' and name in ('kamaji', 'carbide-dpf-cluster'):
+            cached = set(subprocess.run(['/snap/bin/microk8s', 'ctr', 'images', 'ls', '-q'],
+                check=True, capture_output=True, text=True, timeout=45).stdout.splitlines())
+            containers = cached_dpf_containers(spec, cached)
+            if containers:
+                subprocess.run(base + ['-n', namespace, 'patch', item['kind'], name,
+                    '--type=strategic', '-p', json.dumps({'spec': {'template': {'spec': {
+                        'containers': containers}}}})], check=True, timeout=45)
         if not needs_dns_configuration(namespace, name):
             continue
-        spec = item['spec']['template']['spec']
         patch = workload_patch(spec, namespace, name, server)
         if all(spec.get(key) == value for key, value in patch['spec']['template']['spec'].items()):
             continue
