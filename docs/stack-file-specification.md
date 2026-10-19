@@ -342,8 +342,8 @@ devices:
 
 `vms.<machine>.devices.<binding>` contains required string fields `source` and
 `port`, and optional strings `pci_address` and `network`. `source` must name a top-level
-declaration; `port` must name one of that ABI 2 device manifest's two or three
-named interfaces. For native PCI devices, the selected port
+declaration; `port` must name an interface in that ABI 2 device manifest.
+A descriptor requires at least one named port. For native PCI devices, the selected port
 determines the attachment's PCI identity and BAR layout. A port may be bound once across
 the stack. The prototype accepts up to 13 native PCI attachments per x86_64 q35 or aarch64 virt VM.
 `network` names a network declared in the top-level `networks` mapping and
@@ -399,10 +399,10 @@ restart. Stopped consumers use the replacement on their next start.
 
 `stack build` verifies and caches replacements without applying them to existing
 devices. Unchanged references stay pinned; pulling a moved tag does not update
-an existing device. Source and binding changes, switching between `build` and
-`image`, and incompatible device descriptors still require teardown and
-recreation. Existing 0.5 files need no migration; no new field is recognized by
-older stack formats. Format 0.5 retains the other 0.4 rules.
+an existing device. Changing the build directory or switching between `build`
+and `image` uses the same compatible update flow. Binding changes and incompatible
+device descriptors still require teardown and recreation. Existing 0.5 files
+need no migration; device fields are not recognized by formats 0.1–0.4. Format 0.5 retains the other 0.4 rules.
 
 A native device binding may add optional `lifecycle: [observe, ensure_on]`;
 each grant is independent, omission grants neither, and unknown or duplicate
@@ -435,7 +435,7 @@ Each `vms` key is the stack-local VM name.
 | `cpus` | integer | no | image or runtime defaults | Restart-mutable positive virtual CPU override; zero means unset. |
 | `memory_mib` | integer | no | image or runtime defaults | Restart-mutable positive memory override in MiB; zero means unset. |
 | `hugetlb_backed` | boolean | no | `false` | Preallocate guest RAM from the host default-size HugeTLB pool; changes restart the VM while preserving its identity and disk. |
-| `max_nic_slots` | integer | no | `8` | Managed NIC capacity, from 1 through 33 and not less than the declared NIC count. |
+| `max_nic_slots` | integer | no | `8` | Ordinary managed NIC capacity, from 1 through 33 and not less than the declared ordinary NIC count. Checked by offline validation; egress and native-device uplinks do not consume these slots. |
 | `nics` | ordered list of NICs | no | one NIC on `default` when omitted or null | Guest network attachments in PCI/device order. In 0.6, an explicit empty list disables ordinary managed NICs. |
 | `volumes` | ordered list of volume attachments | no; 0.4, 0.5, and 0.6 only | empty | Additional persistent raw block devices declared at the top level. |
 | `devices` | mapping of local binding name to device attachment | no; 0.5 and 0.6 only | empty | Each attachment requires `source` (a top-level device) and `port` (a declared device port); optional `pci_address` selects a guest endpoint address, optional `network` binds a declared managed network to a supported uplink, and optional `lifecycle` lists independent `observe` / `ensure_on` grants. |

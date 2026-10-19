@@ -15,9 +15,9 @@ vm stack build \
   -f examples/network-services/vm.yaml
 ```
 
-The behavioral-DPU and NICo examples reference `network-services/endpoint`
-and `network-services/dpu` as external images. Their run scripts build this
-image stack before building and starting their own stacks.
+This is a standalone image catalog. Consuming stacks must reference the image
+tags explicitly and arrange their own builds. The current NICo lab uses its
+own library image chain rather than this stack.
 
 Image metadata supplies architecture, CPU, memory, SSH, and probe defaults.
 Network attachments and guest environment values remain explicit in each

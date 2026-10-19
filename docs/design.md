@@ -248,7 +248,7 @@ SPDX-License-Identifier: Apache-2.0
   either registers first and blocks deletion, or loses the race and discards
   its unregistered overlay.
 - Start verifies state-owned backing bytes against their recorded size and
-  digest. Version-5 image registrations migrate as explicitly legacy versions;
+  digest. Image registrations from database schema 5 migrate as explicitly legacy versions;
   their existing paths are retained and checked for presence. Any new build is
   refused while a machine depends on a legacy external artifact, preventing a
   builder from overwriting an active pre-migration backing file.

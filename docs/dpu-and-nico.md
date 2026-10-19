@@ -37,8 +37,9 @@ calling guest's vsock identity.
 The reusable NICo images live under [`library/nico`](../library/nico).
 Architecture-native DPF control-plane images install the operator, CRDs, and
 prerequisites; first boot supplies site topology and activates DPF. The lab
-recipe includes the example's DPF hardware chart, HBN configuration, and CNI
-packaging. PXE library variants remain separate library artifacts.
+recipe includes HBN configuration and stock CNI packaging. Service-chain and
+device discovery use upstream DPF charts; the former custom hardware chart
+is no longer part of the deployment. PXE library variants remain separate library artifacts.
 
 Use the installed `vm` client matching the host daemon. Build, stock CNI
 prerequisites, topology, provisioning, and cleanup instructions are in the

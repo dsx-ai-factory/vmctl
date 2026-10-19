@@ -13,6 +13,13 @@ The automatic installation path supports Debian or Ubuntu on amd64 and arm64
 through `apt-get`. The binary selects the matching APT repository architecture
 at build time.
 
+VMs with `allow_egress` or `--allow-egress` require QEMU 8.0 or newer.
+Installation support does not guarantee that a distribution supplies that
+version: Ubuntu 22.04 ships QEMU 6.2, so its default emulator cannot launch
+these VMs. Provide QEMU 8.0 or newer in the daemon's PATH before using egress.
+Installing `--native-devices` alone does not change the emulator selected for
+ordinary VMs; the managed frontend is selected only for native-device launches.
+
 ## Dependency commands
 
 Inspect the runtime package set without changing the host:
@@ -175,8 +182,8 @@ sudo vm host setup --apply --device-builds
 ```
 
 Applying it installs `build-essential` for the C compiler and a managed Go
-toolchain. Setup downloads the official release of the Go version `vm` was
-built with, verifies its pinned size and SHA-256, unpacks only its regular
+toolchain. Setup downloads the pinned Go 1.26.7 release,
+verifies its pinned size and SHA-256, unpacks only its regular
 files and directories, confirms the toolchain reports that version, and
 atomically activates it through `/usr/local/lib/vm/go/current`. Reapplying
 reuses a verified installation; a failed installation leaves the active one

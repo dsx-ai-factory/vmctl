@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+
 	"gopkg.in/yaml.v3"
 
 	filebackend "github.com/diskfs/go-diskfs/backend/file"
@@ -50,6 +52,42 @@ func TestValidateRejectsOversizedEnvironment(t *testing.T) {
 	values := map[string]string{"VALUE": strings.Repeat("x", maxEncodedSize)}
 	if err := Validate(values); err == nil {
 		t.Fatal("Validate accepted oversized environment")
+	}
+}
+
+func TestValidateEncodedEnvironmentBoundary(t *testing.T) {
+	quotedLimit := strings.Repeat("'", 16382) + "xxx"
+	for _, test := range []struct {
+		name   string
+		values map[string]string
+		size   int
+	}{
+		{"plain limit", map[string]string{"A": strings.Repeat("x", 65531)}, 65536},
+		{"quoted limit", map[string]string{"A": quotedLimit}, 65536},
+		{"quoted overflow", map[string]string{"A": quotedLimit + "x"}, 65537},
+		{"combined overflow", map[string]string{"A": quotedLimit, "B": ""}, 65541},
+		{"UTF8 limit", map[string]string{"A": strings.Repeat("é", 32765) + "x"}, 65536},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			rendered, err := RenderEnvironment(test.values)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rendered) != test.size {
+				t.Fatalf("rendered bytes = %d, want %d", len(rendered), test.size)
+			}
+			err = Validate(test.values)
+			if test.size <= 65536 {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			var detail *diagnostic.Error
+			if !errors.As(err, &detail) || detail.Code != diagnostic.CodeInvalidInput || err.Error() != "guest environment is too large\n  maximum encoded size: 65536 bytes" {
+				t.Fatalf("oversized environment error = %v", err)
+			}
+		})
 	}
 }
 

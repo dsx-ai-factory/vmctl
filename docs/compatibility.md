@@ -9,7 +9,9 @@ Version 1 stabilizes the documented core `vm` interfaces used to assemble
 local and cross-host labs. A lab is the operator-facing environment, not a new
 stable resource or API; hosts still own independent state and stacks. See the
 [lab model](lab-model.md). Examples—including the complete NICo lab—are
-consumers of the core interfaces, not core product surfaces or release gates.
+consumers of the core interfaces, not stable core product surfaces. Host-safe
+example contracts run in the core validation gate; VM example acceptance is
+supplemental.
 
 ## Semantic versioning
 
@@ -62,7 +64,7 @@ cannot by itself qualify kernel- or service-manager integration.
 | Host | Support level | Notes |
 | --- | --- | --- |
 | Debian or Ubuntu, amd64, systemd user manager | Supported core host | `vm host deps --install`, `vm host setup --apply`, and `vm setup` own the installation path. Distribution QEMU and networking packages are used. |
-| Other Linux amd64 hosts | Manual / best effort | The runtime can work when equivalent QEMU, vhost-vsock, iproute2, ACL, WireGuard, and service dependencies are installed, but automatic host setup is unavailable. |
+| Other Linux amd64 hosts | Manual / best effort | The runtime can work when equivalent QEMU, managed passt, vhost-vsock, iproute2, ACL, WireGuard, and service dependencies are installed, but automatic host setup is unavailable. |
 | Linux arm64 hosts | Binary provided; best effort | Debian and Ubuntu support automatic dependency and host setup. Other distributions require manual setup. The runtime model supports aarch64; the clean-host runtime matrix is not yet qualified. |
 | Non-Linux hosts | Unsupported | Runtime networking, devices, namespaces, and service ownership are Linux-specific. |
 

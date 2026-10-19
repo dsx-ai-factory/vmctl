@@ -38,9 +38,10 @@ converge.
 
 Every public `MachineService` mutation holds one owner-only, per-machine
 operation claim from canonical-ID resolution through external effects and the
-final catalog update. The claim is a state-directory `flock`, so ordinary CLI
-workers and guest-originated BMC workers in separate processes share the same
-exclusion boundary. A worker crash releases the kernel claim automatically;
+final catalog update. Commands and BMC handlers share an in-process claim.
+An owner-only
+state-directory `flock` also preserves exclusion with explicitly privileged
+commands running in a separate process. Process exit releases the kernel claim;
 the empty lock file remains so the same machine ID always selects the same
 inode. Claims for different machines are independent, and composite operations
 such as restart and forced detach retain one claim across all of their phases.
@@ -62,7 +63,7 @@ catalog record.
 | Operation | Ordering and checks | Failure behavior |
 | --- | --- | --- |
 | create | Validate the complete registration and catalog conflicts; optionally clone the image disk and create a config drive; transactionally add a stopped machine. | Storage is removed after disk, config-drive, or registration failure. Cleanup failures remain related causes. |
-| run | Perform create, verify the pinned image, prepare networking, save an incomplete stopped-machine runtime locator, start QEMU, and transactionally promote the complete runtime and running state. Readiness runs afterward. | A conclusively compensated start failure removes registration and storage. A worker crash leaves the incomplete runtime for reconciliation, which stops any exact owned process before clearing it. Possible runtime disagreement preserves registration and storage for inspection. Readiness failure leaves the machine running. |
+| run | Create the machine, durably accept an immutable boot reservation, prepare networking, save a runtime generation, and launch QEMU. Commit observed execution and selection consumption atomically; readiness runs afterward. | Failures before boot acceptance clean registration and storage when safe. Once accepted, intent and storage survive attempt failure or caller disconnection; recovery adopts execution, resumes launch setup, or retries a proven absent runtime. Explicit stop or deletion cancels accepted intent. Readiness failure leaves the machine running. |
 | clone | Resolve a stopped source and new identity; recheck the complete source definition before I/O and inside registration; copy disk/config drive; register the stopped clone. | A source change before I/O has no effect. A change during storage preparation prevents registration and cleans partial storage. |
 | start | Validate the stopped machine and pinned image; durably accept an immutable boot reservation; prepare networking and save a runtime generation before launch; commit observed execution and selection consumption atomically. | Request disconnection and attempt failure retain accepted intent. Recovery adopts executing CPUs, resumes paused launch setup, or retries a proven absent runtime. Completion commit failure preserves the same generation. |
 | restart | Save boot intent, original generation, shutdown policy, accelerator, and source reservation before runtime effects; stop the original; use the shared accepted-launch path. | Caller deadlines and daemon exits retain intent. A newer source selection affects only a future boot. Explicit stop/deletion cancels intent; stale workers cannot complete it. Once execution completes, a subsequent guest shutdown does not replay the operation. |

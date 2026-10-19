@@ -3,26 +3,29 @@ SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All 
 SPDX-License-Identifier: Apache-2.0
 -->
 
-<img src="docs/images/vmctl-logo.png" alt="vmctl logo" width="180">
+<p align="center">
+  <img src="docs/images/vmctl-logo.png" alt="vmctl logo" width="180">
+</p>
 
 # vm
 
 Build and run local VM labs from YAML.
 
 Start with one Ubuntu VM running nginx. This example needs an amd64 Debian or
-Ubuntu host with KVM, a systemd user session, Git, and Go 1.26 or newer.
+Ubuntu host with KVM, QEMU 8.0 or newer, a systemd user session, Git, and
+Go 1.26 or newer.
 
 ```sh
 git clone https://github.com/nvidia-dev/vmctl.git
 cd vmctl
 mkdir -p "$HOME/.local/bin"
 go build -o "$HOME/.local/bin/vm" ./cmd/vm
-export PATH="$HOME/.local/bin:$PATH"
+sudo install -m 0755 "$HOME/.local/bin/vm" /usr/local/bin/vm
+export PATH="/usr/local/bin:$PATH"
 
 # First-time host setup (installs dependencies and configures VM access).
 sudo vm host deps --install --build-tools
 sudo vm host setup --apply --skip-deps
-export PATH="/usr/local/bin:$PATH"
 vm setup
 vm doctor
 

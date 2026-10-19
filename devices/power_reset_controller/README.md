@@ -64,5 +64,5 @@ enumeration. Those remain distinct from starting a stopped chip VM.
 Run the policy tests with:
 
 ```sh
-go test -race ./devices/power_reset_controller/model
+go -C devices/power_reset_controller test -race ./model
 ```

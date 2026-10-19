@@ -26,6 +26,13 @@ URL and checksum calculated by `vm`, rather than following a registry tag.
 
 ## Manual publication
 
+Builds are only hermetic if you only reference files within your build directory.
+Core hashes the selected build directory; planner metadata for other paths does
+not extend that cache key. Stage every consumed source, script, configuration,
+and imported artifact inside `build/` before invoking `vm image build`. Compile
+image-owned binaries inside the recipe after cache lookup. Explicit managed
+parents remain dependencies and must be built or pulled first.
+
 The library build planner and core image builder share one deterministic input
 hash implementation. The planner hashes the content, repository-relative path, and executable
 mode of regular files in the image's owning directory, excluding `tests/` and
@@ -34,8 +41,9 @@ generated `output/` trees. It also hashes each explicitly declared
 calculated planner hash of the image's parent. The core builder's persisted
 cache metadata instead records the resolved parent's immutable output image
 hash, so rebuilding a changed parent invalidates a later child build.
-Changing one image therefore invalidates that image and its descendants, not
-unrelated images. DHCP, NAT, and PXE declare `library/runtime` because they
+The planner reports changes for that image and its descendants. Core cache
+invalidation depends on staging consumed inputs inside the selected build
+directory and on the resolved parent's output hash. DHCP, NAT, and PXE declare `library/runtime` because they
 install that shared runtime payload.
 
 The NICo graph publishes amd64 and arm64 variants of
@@ -46,9 +54,10 @@ architecture-native DPF-backed control planes;
 `library/nico-pxe-amd64` and `library/nico-pxe-arm64` are their `--skip-dpf`
 siblings. Consumers therefore select both an
 architecture and an immutable provisioning contract rather than a build flag.
-`nico-local/control-plane:latest` is an example-owned derivation, not a
-catalog image: its recipe intentionally does not live beneath a literal
-`build/` directory, and the manual publication workflow does not offer it.
+`library/nico-lab-amd64:latest` and `library/nico-lab-arm64:latest` are catalog
+images built from `library/nico/lab/build` and `library/nico/lab-arm64/build`.
+They extend the matching DPF control plane with lab artifacts. The manual
+GitHub workflow's choice list currently does not offer these two images.
 
 Planner, workflow, acceptance catalog, and general `vm` source changes are not
 image inputs by themselves. When shared builder semantics materially change
@@ -114,8 +123,9 @@ vms:
     allow_egress: true
 ```
 
-Runtime topology remains outside the artifact. The capability images consume
-these VM environment values on first boot and reapply them on later boots:
+The capability images consume these VM environment values on first boot and
+reapply them on later boots. NICo control planes also retain the topology used
+during image construction, as described below:
 
 | Image | Required VM environment | Purpose |
 | --- | --- | --- |
@@ -128,7 +138,7 @@ these VM environment values on first boot and reapply them on later boots:
 | `library/nico-images-amd64`, `library/nico-images-arm64` | None; build-stage image | Clone NICo and build native upstream Core, REST, DNS, Keycloak, and DPF service payloads and charts plus the ARM64 DPU payloads. The AMD64 variant also builds the x86 PXE bundle. |
 | `library/nico-dpf-amd64`, `library/nico-dpf-arm64` | `NICO_ADMIN_MAC`, `NICO_FABRIC_MAC`, `NICO_ADMIN_ADDRESS` | Deploy complete architecture-native DPF-backed single-node NICo stacks from the matching `library/nico-images-*` parent. The current supported address is `192.168.49.250/24`; `NICO_NETWORK_MTU` defaults to 1500, which is also the current deployed topology's supported MTU. |
 | `library/nico-pxe-amd64`, `library/nico-pxe-arm64` | Same as `library/nico-dpf-*` | Deploy architecture-native single-node NICo stacks with `--skip-dpf` for PXE-managed DPU provisioning. |
-| `nico-local/control-plane` (example-only) | Same as its selected NICo parent | Adds the patched BMC mock, static PXE tooling and boot artifacts, and NICo-local integration on top of a fixed control-plane image. The running PXE example streams its site-specific DPU payload into this VM, so that payload and its CA are not captured in the control-plane image. It is built explicitly by the examples and is not offered by the manual publication workflow. |
+| `library/nico-lab-amd64`, `library/nico-lab-arm64` | Same as its selected NICo parent | Adds the patched BMC mock, static PXE tooling and boot artifacts, and NICo-local integration on top of a fixed control-plane image. The running PXE example streams its site-specific DPU payload into this VM, so that payload and its CA are not captured in the control-plane image. It is built explicitly by the examples and is not offered by the manual publication workflow. |
 | `library/pxe` | `PXE_CIDR` | Configures a static service interface and renders matching iPXE/autoinstall URLs. |
 | `library/vmctl-dev` | None | Provides the current `vm` build on a doctor-verified, nested-KVM-ready 220 GiB host with Go, `just`, and `ripgrep`. |
 
@@ -188,7 +198,7 @@ interface required by native DOCA telemetry, and loads `fwctl` on boot.
 The NICo recipes are grouped under `library/nico/`. Each published
 control-plane chain has four qcow layers: the Ubuntu root followed by the
 `deps/` and `images/` derivations, then either `control-plane/` for DPF or
-`pxe/` for PXE. The example-only `lab/` derivation adds a fifth qcow layer.
+`pxe/` for PXE. The `lab/` and `lab-arm64/` derivations add a fifth qcow layer.
 OCI transport chunking is independent of these qcow backing layers and may
 produce a different number of OCI blobs.
 
@@ -203,14 +213,14 @@ embedded registry, and retains the ARM64 Scout binary and pinned source
 revision. `control-plane/` and `control-plane-dpf-arm64/` produce the
 architecture-native `library/nico-dpf-*` images, apply the single-node
 prerequisite configuration, and install the DPF operator, CRDs, and controllers
-during image construction. They do not create `DPFOperatorConfig`,
-`DPUCluster`, or enable DPF in NICo Core until first boot provides the final
-site topology. `pxe/` produces `library/nico-pxe-amd64`, while
+during image construction. The DPF recipes load their checked-in `topology.env`, enable DPF in the Core
+values, and run the upstream prerequisite installer during image construction.
+Runtime MAC selection configures guest interfaces; it does not defer the whole
+DPF installation until first boot. `pxe/` produces `library/nico-pxe-amd64`, while
 `control-plane-arm64/` produces `library/nico-pxe-arm64`; both deploy with
 `--skip-dpf`. These reusable derivations contain no behavioral DPU or patched
-BMC payload. `lab/` produces the local `nico-local/control-plane` tag from the
-parent explicitly selected by its example and adds the static example
-artifacts. The PXE example streams its flattened DPU image into the running
+BMC payload. `lab/` and `lab-arm64/` produce `library/nico-lab-amd64` and
+`library/nico-lab-arm64` from their matching DPF parents and add lab artifacts. The PXE example streams its flattened DPU image into the running
 control plane, where it is published as the final PXE artifact layer. No
 control-plane image therefore captures a site-specific DPU disk or its CA. The
 examples do not clone NICo or rebuild its
@@ -265,13 +275,12 @@ The examples use this default topology:
 | BMC underlay | `192.168.50.0/24` |
 | Fabric | `10.120.0.0/24` |
 
-The runtime environment supplies the complete topology as one unit. On a DPF
-image's first configured boot, it creates `DPFOperatorConfig` and `DPUCluster`
-from those final values before enabling DPF in NICo Core. Those site resources
-are immutable for that machine: a later mismatch fails with an instruction to
-create a fresh control plane instead of partially rewriting generated
-tenant-cluster state. The MAC variables select whichever two runtime NICs back
-the admin and fabric bridges; they are not baked into the image.
+The DPF image starts with the topology used during image construction.
+Runtime MAC variables select the NICs backing the admin and fabric bridges;
+an optional OOB MAC selects the OOB bridge. `NICO_CONFIGURE_TOPOLOGY` defaults
+to false. When explicitly enabled, its runtime hook renders site values and
+updates MetalLB and the NICo Helm release; it is not a deferred first-time DPF
+installer. Keep runtime configuration consistent with the baked DPF site.
 
 Multus gives selected NICo pods secondary interfaces on the guest-local
 `nico-vm-admin` and `nico-vm-fabric` bridges. Those interfaces place DHCP, PXE,

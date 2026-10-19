@@ -60,7 +60,7 @@ a tag/full commit; the argument wins.
 (default 3600 seconds). Queries are bounded, progress is
 reported periodically and on phase changes, and DPF errors fail early.
 `NICO_LOCAL_DPF_WAIT_SECONDS` sets DPU readiness and service waits (default
-2700 seconds). The run logs UTC stage timings and both DPUs' provisioning
+2700 seconds). The run logs UTC stage timings and each DPU's provisioning
 milestones; these are high-level observations, not CPU profiles.
 `NICO_LOCAL_VPC_WAIT_SECONDS` bounds each host's discovery and initialization
 waits and each tenant resource's readiness wait (default 1800 seconds). DPU
@@ -296,7 +296,7 @@ python3 examples/nico-local/verify-service-bgp.py
 For an isolated MicroK8s/MetalLB and actual fabric-image acceptance run:
 
 ```sh
-vm image build -t nico-local-dpf/fabric:latest examples/nico-local/fabric
+vm image build -t nico-local-dpf/fabric:latest examples/nico-local/fabric/build
 python3 examples/nico-local/tests/service-bgp/run.py
 ```
 

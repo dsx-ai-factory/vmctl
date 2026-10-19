@@ -72,7 +72,7 @@ management changes from the second physical port.
 ## Device and packet path
 
 Clients expose `15b3:a2dc`, Ethernet class, a 1 MiB firmware BAR0, a 4 KiB control
-BAR1, and 32 MSI-X vectors in frontend-managed BAR5. The host reserves up to 16
+BAR1, and 32 MSI-X vectors in frontend-managed BAR5. The host reserves up to 32
 `15b3:101e` VFs, with two enabled in the factory configuration. Each VF has independent command, memory-key, queue, interrupt,
 and DMA state. VF BAR1 has no PF management interface. The DPU client adds a
 64 MiB BAR2 containing 63 independent SF windows. Both client PFs
@@ -88,8 +88,8 @@ The model implements:
   events, PD/UAR/transport-domain allocation, and physical memory keys.
 - A DPU-client switch-manager identity derived from the persisted device ID,
   allowing the native driver to expose `phys_switch_id`. Bounded e-switch
-  steering connects native SFs and remote host PF/VFs to their representors. The DPU reserves all 16 host VF slots, so
-  activating a larger host VF limit requires only the host restart. TC, tunnel and
+  steering connects native SFs and remote host PF/VFs to their representors. The DPU reserves all 32 host VF slots.
+  Changing shared VF parameters restarts all attachments through `stack up`. TC, tunnel and
   RDMA acceleration are not advertised; host PFs and VFs do not advertise switch
   management.
 - MSI-X event queues; cyclic send/receive queues; 64/128-byte completion
@@ -101,13 +101,12 @@ The model implements:
   backpressure. Interfaces retain a default MTU of 1500.
 - Declared SR-IOV capacity, PF-controlled VF enable/disable, separate PCI
   functions, and per-function packet demultiplexing.
-- Q counter allocation, deallocation, and always-zero query, with an
+- Q counter allocation, deallocation, and receive-starvation queries, with an
   advertised `max_qp_cnt`. This lets the stock driver's IB representor load
   succeed on kernel 7.0, where `mlx5_ib` is not blacklisted; the stock driver
   otherwise fails `ALLOC_Q_COUNTER`, which fails the representor probe and can
   reach a driver unwind bug when tearing an eswitch representor back down.
-- ACCESS_REG PPCNT (always-present IEEE 802.3/RFC 2863/RFC 2819 groups,
-  always-zero counters) and NODE_DESC, both queried unconditionally by the
+- ACCESS_REG PPCNT (IEEE 802.3/RFC 2863/RFC 2819 software traffic counters) and NODE_DESC, both queried unconditionally by the
   stock driver during representor and RDMA device bring-up on kernel 7.0.
 - Embedded-CPU identity, `QUERY_ESW_FUNCTIONS`, remote host capability/vport
   queries, and native e-switch function-change events. PCI attachment publishes

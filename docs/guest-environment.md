@@ -62,12 +62,20 @@ start before configuration succeeds. The [reusable network
 images](reusable-library.md#network-images) provide reference implementations
 and a shared dispatcher.
 
+`VM_SSH_AUTHORIZED_KEY` is reserved for the platform-managed SSH public key.
+Stack creation ignores a user-supplied value or host-environment reference for
+that name and injects the managed key instead. The injected entry counts toward
+the machine environment limits below.
+
 Environment names match `[A-Za-z_][A-Za-z0-9_]*`. Literal `value` fields and
 `valueFrom.env` names must be strings; booleans and numbers are rejected rather
 than coerced. Newlines are supported and preserved in guest values, including
 values resolved through `valueFrom.env`. NUL and carriage-return characters
 are rejected. A machine may have at most 256
-variables and 64 KiB of encoded environment data.
+variables and 64 KiB of encoded environment data, including variable names,
+shell quoting, escaping, and line terminators. Literal values are checked during
+offline stack validation; host-environment references are checked after their
+values are resolved. Values exactly at the limit are accepted.
 
 A literal multiline value uses the existing `vms.<name>.env.<variable>.value`
 field. Use `|-` to omit the final newline or `|` to retain it:

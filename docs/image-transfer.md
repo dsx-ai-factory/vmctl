@@ -43,7 +43,8 @@ model, CPU and memory defaults, network-boot behavior, SSH user, probe
 registration, and the identity version. It excludes image names, local version
 counters, timestamps, paths, and internal database IDs.
 
-Every successful build still creates the next local version for its name. Two
+Every successful uncached build creates the next local version for its name.
+A build-cache hit returns the existing version. Two
 versions with identical disk bytes and functional metadata share one hash and
 one immutable stored disk. Machines continue to pin the exact local version
 resolved when they are created.

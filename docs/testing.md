@@ -27,7 +27,7 @@ policy, or ambient VM state.
 | Host-safe | The short suite plus fail-before, fail-after, cleanup recursion, and clean-retry convergence using the test-only action controller | Same host-safe boundary as the short suite | `just test` | Every pull request and `main` push |
 | Race | Concurrency diagnostics across the host-safe Go packages | Host-safe race-detector output | `just test-race` | Every `main` push, manual dispatch, and tagged release |
 | Static | Gosec, vet, Staticcheck, and compilation of every command | Host-safe analysis and build output | `just check-static`, `just build` | Every pull request and `main` push |
-| Example contracts | Definition validation and host-safe behavioral contracts owned by repository examples | Temporary files and controlled child processes documented by each test | `just check-examples [name]`, `just test-examples [name]` | Definitions on every pull request and `main` push; tests after every `main` push and by manual dispatch |
+| Example contracts | Definition validation and host-safe behavioral contracts owned by repository examples | Temporary files and controlled child processes documented by each test | `just check-examples [name]`, `just test-examples [name]` | Definitions in required CI; host-safe tests in `just check-ci` and releases, plus `main` pushes and manual dispatch |
 | Opt-in host integration | One explicitly selected real host or remote boundary | Only the named test's documented host mutation or remote access | Test-specific environment variable or Just target | Manual |
 | L0 functional acceptance | Real client/daemon configuration, QEMU, Packer, Distribution compatibility, registry transfer, namespaces, AppArmor, WireGuard/VXLAN, PXE, guest boot, networking, and power control | Dedicated amd64 host with required vhost-vsock and TUN devices; KVM when available and TCG otherwise | `just test-acceptance <key>` | Manual with an explicitly supplied library-root digest |
 | L1 host compatibility | Clean operating-system setup, repeated doctor and daemon setup, user-service activation, and one read-only daemon command | One L1 VM per supported or qualified OS, using KVM when available and TCG otherwise; no L2 guest or image build inside L1 | `just test-compat <base>` | After pushes to `main` on NVIDIA runners; outside the PR and merge-queue gate |
@@ -74,8 +74,8 @@ acceptance matrix.
 The BMC case derives a fixture image, starts a paired target and BMC, and proves
 that authenticated Redfish `ForceRestart` reaches vmd through the packaged
 virsh shim and changes the target's boot ID. The separate `network-stack` case
-pulls the run's digest-pinned amd64 root, DHCP, NAT, and PXE images and exercises
-them together when any input changed. Library results do not belong to the L0
+uses the selected local root, DHCP, NAT, and PXE images and exercises
+them together when explicitly requested; missing-image pulls are opt-in. Library results do not belong to the L0
 functional or L1 compatibility matrix.
 
 Examples expose their own imported Just recipes and discover tests from
@@ -92,8 +92,9 @@ just test-examples nico-local/scout-lifecycle
 The definition check validates either the complete catalog or one selected
 test without executing it. Required CI checks the complete catalog. The
 separate **Example tests** workflow executes all tests after every push to
-`main`; manual dispatch may select one test key. These example contracts are
-supplemental and do not become core release gates.
+`main` and on manual dispatch. `just check-ci` also executes the host-safe
+example contracts, and tagged releases run that aggregate. VM example
+acceptance is supplemental and remains separate from these host-safe gates.
 
 The compatibility workflow creates one L1 job for each of
 Debian 13, Ubuntu 22.04, Ubuntu 24.04, Ubuntu 26.04, and Rocky 10.2. At most
@@ -114,12 +115,12 @@ round trips. Registry transfer uses a separate registry VM and a CLI-built
 4 GiB + 1-byte raw layer to cross the production chunk boundary. Those jobs
 run directly on assigned amd64 hosts, use KVM when it is
 available, and exercise the product's QEMU TCG fallback when it is not.
-While the assigned CI pool lacks KVM, `stack-network-link` and
-`network-pairing` carry explicit KVM requirements. The acceptance runner logs
+While the assigned CI pool lacks KVM, `stack-network-link`,
+`network-pairing`, and `devices` carry explicit KVM requirements. The acceptance runner logs
 a warning and skips them when it detects TCG; under KVM they run normally and
-every failure remains blocking. Run both annotated cases on a prepared local
+every failure remains blocking. Run the affected annotated cases on a prepared local
 KVM host with `just test-acceptance "stack-network-link network-pairing"`
-before merging a change that affects either path; remove the annotations when
+before merging a change that affects either network path; remove the annotations when
 KVM CI is available.
 
 The host-safe portion of the pull-request gate is:
@@ -133,12 +134,11 @@ That gate begins with the canonical Go formatting and Apache-2.0 header
 contracts, then runs the internal, recovery, vet, and build checks. The GitHub
 workflow keeps the build and unit tests in one required job, runs the
 formatting, recovery, static-analysis, and repository checks in parallel,
-validates example test definitions without executing them, and joins those
-parallel results together with the five-OS L1 matrix into the existing
-**Host-safe and static checks** required job. That job succeeds only when both
-sets of checks succeed, so failed, cancelled, or skipped L1 checks block merging
-in the same way as failed static analysis. `just check-ci` does not run the real
-L1 matrix locally; use `just test-compat all` on a prepared disposable host.
+validates example test definitions, and joins the parallel results into the
+**Host-safe and static checks** required job. The L1 matrix is independent and
+runs only after pushes to `main`; it is not a pull-request or merge-queue gate.
+The local `just check-ci` aggregate additionally runs host-safe example tests.
+It does not run L1; use `just test-compat all` on a prepared disposable host.
 
 The race suite takes approximately eight minutes and is not a pull-request or
 merge-queue gate. The separate **Race tests** workflow runs `just test-race`
@@ -155,16 +155,12 @@ The required GitHub statuses are **Build and unit tests** and **Host-safe and
 static checks** in the **Required CI** workflow. Repository administrators must
 add both statuses to the `main` branch ruleset; a workflow file creates checks
 but cannot by itself prevent a merge.
-The scheduled L0 and L1 workflows are deliberately not merge gates because
-they require assigned hardware and validate integrated system boundaries rather
-than deterministic pull-request behavior. Both L0 and L1 use KVM when it is
-available and fall back to TCG when it is not. The five L1 OS jobs also run for
-every commit pushed to `main`;
-changes to their minimal image definitions rebuild and publish the rolling NVCR
-image set before compatibility runs. Library publication and acceptance are
-manual, and every library build must run on KVM. L0 callers supply the exact
-root digest they intend to test; L1 compatibility remains independently
-scheduled.
+L0 and L1 are not merge gates. L0 runs through manual dispatch or its reusable
+workflow with an explicit root digest. L1 runs only on pushes to `main`, with
+changed compatibility images built before the matrix consumes them. Neither
+workflow has a scheduled trigger. Both use KVM when available and TCG otherwise,
+subject to each case's KVM requirements. Library publication and acceptance are
+manual, and library builds require KVM.
 
 ## Required layers
 
@@ -214,9 +210,9 @@ The cross-resource operation and recovery contract is recorded in
 
 Every production third-party executable or protocol is isolated behind a thin
 semantic package. Code above that boundary passes typed intent and does not
-construct arguments or parse tool output. A source test rejects imports of
-`internal/subprocess` and construction of `os/exec` commands outside dedicated
-tool packages and the shared `internal/subprocess` implementation. Internal
+construct arguments or parse tool output. Repository checks enforce imports of
+`internal/subprocess` and construction of `os/exec` commands at the approved
+tool and process boundaries. Internal
 discovery code may use `exec.LookPath`, which locates an executable without
 invoking a third-party process.
 
@@ -248,7 +244,7 @@ overlay failure. Host setup tests compose the APT, APT-repository, AppArmor,
 udev, module, and ACL dry clients and assert typed effects and stop boundaries.
 
 The getting-started simulated integration suite executes the documented CLI
-journey against checked-in stack files. It explicitly builds the reusable
+journey against package-local stack fixtures. It explicitly builds the reusable
 Ubuntu root, authorizes the format-0.2 NAT and DHCP child builds, and proves
 that plain later `stack up` calls reuse those catalog images. It also covers
 host readiness output, validation and normalized configuration, stack and
@@ -343,19 +339,13 @@ CLI.
 Live evidence complements unit tests and does not excuse missing tests for
 deterministic logic.
 
-The maintained nested harness, base images, test cases, runner requirements,
-and commands are documented in the
-[integration guide](../integration/README.md). The daily workflow is scheduled,
-non-gating example evidence from `main`; the core 1.0 release does not depend
-on those examples. The `release-install` case is the exception in purpose, not
-in scheduling: it automates the core clean-artifact qualification flow, but only
-an accepted run from the exact release-candidate revision supplies release
-evidence. Every run atomically publishes a versioned JSON summary and
-per-cell records containing the source revision, complete `vm version` document,
-L1 reference and image identity, topology, timing, phase outcome, acceleration,
-and cleanup outcome. The scheduled workflow retains that result directory for
-30 days even when the matrix fails. Acceleration identifies the outer L1 mode;
-per-L2 acceleration telemetry is not required by the current evidence schema.
+The current direct-host L0 functional and L1 host-compatibility harnesses,
+base images, cases, requirements, and commands are documented in the
+[integration guide](../integration/README.md). L0 is manual/reusable and L1 is
+main-push-only. Their result manifests provide supplemental runtime evidence;
+clean release-archive installation and lifecycle qualification still require
+accepted evidence for the exact release candidate. Historical nested runs below
+record earlier qualification, not the current workflow topology or schedule.
 
 Direct runtime process reconciliation was accepted at source revision
 `78fab40` by nested-KVM run `direct-runtime-78fab40-20260826-02` on Ubuntu

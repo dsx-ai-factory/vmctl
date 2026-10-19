@@ -61,6 +61,13 @@ identical source trees produce stable matrices.
 
 ## Image input hashes
 
+Builds are only hermetic if you only reference files within your build directory.
+Core hashes the selected build directory; planner metadata for other paths does
+not extend that cache key. Stage every consumed source, script, configuration,
+and imported artifact inside `build/` before invoking `vm image build`. Compile
+image-owned binaries inside the recipe after cache lookup. Explicit managed
+parents remain dependencies and must be built or pulled first.
+
 Core and the standalone planner share the canonical `internal/buildinput`
 hashing implementation. For each image the planner records the content
 digest, library-relative path, and permission mode of every regular file in the
@@ -74,10 +81,11 @@ uses the parent's planner input hash. During an actual `vm image build`, core
 instead records the resolved parent's immutable output image hash; that is the
 cache key used to decide whether Packer can be skipped.
 
-This makes invalidation follow the build graph: an image-owned change affects
-that image and its descendants; a declared shared-input change affects only
-images that declare it and their descendants; test, documentation, workflow,
-and unrelated source changes do not rebuild the image matrix. Artifact-affecting
+Planner fingerprints follow the declared graph: an image-owned change affects
+that node and its descendants, and a declared shared-input change affects its
+consumers. Owner-directory documentation is included; `tests/` and `output/`
+are excluded. These planning fingerprints do not select registry tags or
+replace core's build-directory cache key. Artifact-affecting
 changes to shared builder semantics require an intentional bump of the
 `vm.image.build-input/v1` schema in `internal/buildinput`.
 
@@ -135,8 +143,11 @@ diagnosis, and future automation, but they do not select current registry tags.
 ## Agent development image
 
 `library/vmctl-dev` is a direct child of the amd64 Ubuntu root. Its image-owned
-build-input hook compiles the current repository source into a reproducible
-`vm` binary, which the recipe installs at `/usr/local/bin/vm`. The image has a
+build-input hook currently compiles repository source on the host and the recipe
+installs that binary at `/usr/local/bin/vm`. This existing recipe consumes
+`../output/vm` and `../provision.sh`; it does not yet meet the build-directory
+hermeticity contract above. The planner's repository fingerprint is separate
+from core's selected-directory cache key. The image has a
 sparse 220 GiB disk, installs the complete runtime and image-build dependencies
 plus Go, `just`, and `ripgrep`, applies production host setup for the `vm`
 account with lingering enabled, and requires `vm doctor` to pass during
@@ -183,6 +194,7 @@ and parent edges in it mirror the checked-in recipes while that workflow is
 being migrated to consume arbitrary planner layers. Runtime resources,
 component ownership, and generated image composition are not catalog data.
 
-Each image owns one focused test. The separate `network-stack` test runs after
-all image publications and verifies DHCP, DNS, NAT, HTTP/TFTP configuration,
-and lease delivery across the three standalone network VMs.
+Each catalog image names a focused test. Run those tests explicitly after the
+required images are available. The separate `network-stack` test verifies DHCP,
+DNS, NAT, HTTP/TFTP configuration, and lease delivery across the three standalone
+network VMs. Manual publication does not run these tests.

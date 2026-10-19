@@ -73,9 +73,9 @@ The test DPU is Ethernet-only. It blacklists and unloads `mlx5_ib`, keeping
 prevent the separate RDMA representor driver from probing. That driver requires
 RDMA operations this device does not implement. This configuration belongs in
 the dedicated DPU guest, not on a development host with unrelated RDMA devices.
-Hardware vport statistics remain outside the implemented subset; the driver
-reports unsupported counter commands. The acceptance uses actual traffic and
-TCP payload integrity rather than hardware counters.
+Firmware vport and PPCNT queries expose software packet statistics; physical
+wire behavior is not modeled. The acceptance uses actual traffic and TCP payload
+integrity rather than treating counters as proof of delivery.
 
 ## Command sequence
 

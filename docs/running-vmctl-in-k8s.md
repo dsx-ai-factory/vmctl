@@ -364,8 +364,10 @@ requiring NICo images or site configuration. The example is intentionally
 node-local and uses MicroK8s host-path storage; replace those development
 choices before deploying a production lab.
 
-Prerequisites are a single-node MicroK8s cluster, Docker for building the
-runtime image, and the current `vm` executable in `PATH`. Nested KVM is
+The checked-in walkthrough requires an amd64 single-node MicroK8s host, Docker
+for building the runtime image, and the current amd64 `vm` executable in `PATH`.
+The container recipe and guest images are architecture-specific; this helper
+does not cross-build an arm64 runtime. Nested KVM is
 optional; the example automatically patches `/dev/kvm` into the runtime pod
 when it exists and otherwise uses QEMU software emulation. Enable the required
 add-ons, then create the two operator-owned node bridges:

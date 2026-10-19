@@ -56,7 +56,7 @@ for arch in amd64 arm64; do
   tar -xzf "$archive" -C "$work_dir"
   [[ -x "$work_dir/$root/vm" ]] || { printf 'Archive binary is not executable: %s\n' "$root/vm" >&2; exit 1; }
   cmp "$REPOSITORY_DIR/LICENSE" "$work_dir/$root/LICENSE"
-  cmp "$REPOSITORY_DIR/README.md" "$work_dir/$root/README.md"
+  cmp "$REPOSITORY_DIR/packaging/release/README.md" "$work_dir/$root/README.md"
   build_metadata=$(go version -m "$work_dir/$root/vm")
   [[ "$build_metadata" == *"GOARCH=$arch"* ]] || { printf 'Binary architecture metadata is wrong for %s.\n' "$arch" >&2; exit 1; }
   [[ "$build_metadata" == *"-trimpath=true"* ]] || { printf 'Binary was not built with trimpath: %s\n' "$arch" >&2; exit 1; }

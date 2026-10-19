@@ -120,11 +120,11 @@ The [official MFT workflow](MFT.md) installs pinned NVIDIA management tools
 in both guests, checks shared state and permissions through their native PCI
 gateway, and runs the same PF/VF packet workflows before teardown.
 
-The extended MFT workflow additionally checks saved versus effective state,
-one-VF and SR-IOV-disabled PCI enumeration after host restart. It then configures
-32 VFs through official `mlxconfig`, checks stock-driver binding on all 32,
+The extended MFT workflow additionally applies shared device parameters for
+one-VF and SR-IOV-disabled PCI enumeration. It then configures 32 VFs through
+those parameters and `vm stack up`, checks stock-driver binding on all 32,
 and tests bidirectional traffic and isolation on VF0 and VF31. A subsequent
-host reset restores the default capacity and removes the extra DPU TAPs.
+parameter update restores the default capacity and removes the extra DPU TAPs.
 This stage prints `MLX5_THIRTY_TWO_VF_CAPACITY_FORWARDING_PASSED`. DPU OS
 replacement is currently blocked: `vm rm` refuses a stack-owned
 VM, while stack teardown removes the logical device too. The replacement

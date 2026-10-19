@@ -175,8 +175,9 @@ guest against the pinned package, including on restart. Existing x86-only
 packages keep their declared support. Device release versions, native ABI
 versions, and QEMU versions have separate meanings.
 
-The ABI 2 device descriptor maps two or three port names to their PCI interfaces.
-Each port declares its own identity and one to six contiguous memory BAR sizes.
+The ABI 2 device descriptor maps one or more port names to PCI interfaces or
+chip power endpoints. Each PCI port declares its own identity and one to six
+contiguous memory BAR sizes; a chip endpoint has no PCI function or BARs.
 The model receives the BAR index on every read and write. All platform variants
 of one release must agree on every port's PCI identity and ordered BAR layout.
 The native frontend checks the library's ABI before invoking its model callbacks.

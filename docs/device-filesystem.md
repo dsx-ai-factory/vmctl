@@ -85,9 +85,10 @@ storage; a device's peer protocol handles any remote coordination.
 vmd creates storage when it creates an opted-in device. Attachment restarts and
 VM attachment removal retain it. Explicit device removal, including `vm stack
 down`, removes it under the existing device lifecycle. Existing missing storage
-is an error and is never silently recreated. Device upgrades retain the existing
-immutable-identity rules; this feature does not add a state-preserving upgrade
-or DPU replacement command.
+is an error and is never silently recreated. Compatible device package updates
+through `stack up` retain these files and device identity; the replacement must
+keep the same descriptor, including filesystem support. Device code owns any
+persistent-format migration. This does not add a DPU-only replacement command.
 
 Run filesystem operations in a worker. They may block and must not run in BAR,
 reset, or interrupt callbacks. Register an `OnClose` callback that stops and

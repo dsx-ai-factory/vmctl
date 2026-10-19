@@ -17,24 +17,27 @@ not part of the core compatibility promise.
 
 - Local-first lab infrastructure for composing VM, image, network, stack,
   runtime-daemon, readiness, and health workflows on direct QEMU hosts.
+- Managed passt egress and loopback TCP publication through the per-user daemon.
 - Rootless flat L2 networks, explicit host exports, port publication, dynamic
   NIC attachment, and guest-transparent two-host WireGuard/VXLAN pairing for
   architecture-native lab placement.
 - Versioned `.vmi` image artifacts with four-way OCI registry transfer,
   automatic 4-GiB payload chunking for large logical layers, and pull
   compatibility for retained registry-v1 and registry-v2 objects.
-- Strict stack formats 0.1 through 0.4, including VM-owned image builds,
+- Strict stack formats 0.1 through 0.6, including VM-owned image builds,
   optional inferred tags, typed build arguments, explicit build-before-up
   behavior, stack-owned links to existing Ethernet interfaces, and persistent
-  raw block volumes with explicit guest attachment.
+  raw block volumes with explicit guest attachment, firmware images, and
+  explicit zero-NIC guests in format 0.6.
 - Recipe-owned QCOW parents, direct image build arguments, and reusable Ubuntu,
   BMC, DHCP, DPU, NAT, and PXE image recipes.
 - Apache-2.0 licensing with NVIDIA copyright notices and enforced SPDX headers
   across first-party source and documentation.
 - Executable-owned Debian/Ubuntu host dependency installation with a scoped
   HashiCorp APT repository for required Packer.
-- Host-safe unit, recovery, race, vet, and build gates plus supplemental nested
-  L1 product and reusable-library acceptance suites.
+- Host-safe unit, recovery, example-contract, race, vet, and build gates plus
+  direct-host L0 functional, main-push L1 host-compatibility, and manual
+  reusable-library acceptance suites.
 - Direct QEMU and network-anchor processes with strong persisted identities,
   daemon-start reconciliation, validated stale-worker pruning, and exact owned
   process teardown.

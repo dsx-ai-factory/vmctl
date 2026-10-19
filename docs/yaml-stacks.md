@@ -20,7 +20,8 @@ placement or pairing metadata, and `vm` does not synchronize the files. See the
 
 This guide explains lifecycle and operator workflows. The normative field
 reference is the [stack file specification](stack-file-specification.md).
-Native device stacks declare `version: "0.5"` at the document root. Existing 0.1,
+Native device stacks declare `version: "0.5"` or `version: "0.6"` at the document root.
+Format 0.6 supports an explicit empty NIC list. Existing 0.1,
 0.2, 0.3, 0.4, and unversioned legacy 0.1 files remain accepted throughout the 1.x
 release line, and `vm stack config` emits the effective explicit quoted marker.
 
@@ -84,7 +85,7 @@ ownership markers and shown as `unregistered`. `stack inspect <stack-name>`
 shows the same source status together with the owned machine, network, and
 volume names.
 
-In formats 0.2, 0.3, 0.4, and 0.5, each VM names an existing image tag or owns an
+In formats 0.2 through 0.6, each VM names an existing image tag or owns an
 inline image build. An inline build requires a path containing
 `Image.pkr.hcl`; its optional tag defaults to `<stack-name>/<VM-key>`. A VM may
 also set `arch`, `smbios`, `accelerator`, `machine_type`, `cpu_model`, `nic_model`, `firmware`,
@@ -156,7 +157,7 @@ TCG fallback, `kvm` requires usable KVM, and `tcg` forces software emulation.
 Changing the policy of a running or frozen stack VM uses the same restart
 confirmation flow as other stack changes that must recycle a guest.
 
-In format `0.5`, `firmware: {image: registry.example.com/team/uefi:1.0.0}`
+In formats `0.5` and `0.6`, `firmware: {image: registry.example.com/team/uefi:1.0.0}`
 selects a verified OCI boot firmware package for the guest architecture. Each
 VM pins its package digest; a new reference requires VM recreation. See
 [firmware packages](firmware-packages.md) for publishing and cache behavior.
@@ -228,7 +229,21 @@ The sequence order is the guest NIC order. Omitted MACs are derived from the
 machine and network UUIDs and remain stable across restarts. Explicit MACs are
 normalized and become part of the immutable stack definition. A VM cannot
 attach the same network twice or repeat a MAC. Omitting `nics` attaches the VM
-to the network named `default`; all explicit attachments use the `nics` form.
+to the network named `default`. In format 0.6, `nics: []` requests zero ordinary
+managed NICs; omitted or null values still select `default`. In formats 0.1–0.5,
+an empty list also selects `default`. For an isolated or native-NIC-only guest:
+
+```yaml
+version: "0.6"
+vms:
+  node:
+    image: demo/node
+    nics: []
+    allow_egress: false
+```
+
+Native device bindings remain independent; `allow_egress: true` adds its own NIC.
+Changing to zero NICs uses the existing removal/restart workflow.
 `max_nic_slots` defaults to 8, must be at least the number of declared NICs,
 and reserves the machine's managed-NIC capacity. Imperative attach and detach
 reject stack-owned machines. Repeating `stack up` reconciles membership-only
@@ -332,7 +347,7 @@ vms:
 ```
 
 `stack validate` accepts this state-independent reference. Before changing
-stack resources, `stack up` verifies that `lab` exists. With formats 0.2 through 0.4
+stack resources, `stack up` verifies that `lab` exists. With formats 0.2 through 0.6
 `--build`, explicit image construction occurs before network resolution; plain
 `stack up` performs neither a build nor stack mutation when an image is
 missing. The stack may attach its machines to the network but does not create,
@@ -351,7 +366,7 @@ vms:
       - network: fabric
 ```
 
-Formats 0.2 through 0.4 `stack up` verify images, create missing owned networks, and
+Formats 0.2 through 0.6 `stack up` verify images, create missing owned networks, and
 create or start machines. Repeating an unchanged `up` does not rebuild or replace
 resources. A conflicting resource or a changed immutable definition fails
 with instructions to run `down`; convergence never silently replaces a disk.
@@ -365,7 +380,7 @@ reconciliation requires one or more running guests to restart, interactive
 Non-interactive use requires `stack up --force`, which skips confirmation and
 force-stops the affected guests before restarting them. Appended NICs hot-plug
 without a restart when the saved runtime supports live attachment.
-In format 0.5, changing a device's `image` reference applies a compatible package
+In formats 0.5 and 0.6, changing a device's `image` reference applies a compatible package
 update while preserving device identity, bindings, persistent device files,
 and VM disks. All affected guests stop before shared device packages switch;
 starts follow dependency order. Unchanged references remain pinned even if
