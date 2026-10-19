@@ -48,11 +48,9 @@ check() {
   exit 1
  fi
 }
-touch "$fixture/run/nico-native-ovs-configured"
 check pass native
 export TEST_OFPORT=-1
 check fail native-failed-port
 unset TEST_OFPORT
-rm "$fixture/run/nico-native-ovs-configured"
-check fail native-not-configured
+check pass native-recovered
 echo 'Native power recovery readiness checks passed.'

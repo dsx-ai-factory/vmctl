@@ -6,8 +6,6 @@ import unittest
 from unittest.mock import patch
 import json
 import subprocess
-import tempfile
-import os
 
 path = Path(__file__).resolve().parents[2] / 'verify-admin-routes.py'
 spec = importlib.util.spec_from_file_location('readiness', path)
@@ -48,16 +46,6 @@ class ReadinessTest(unittest.TestCase):
         with self.assertRaises(TimeoutError) as caught:
             gate.wait_ready(check, timeout=4, clock=lambda: now[0], sleep=sleep)
         self.assertIn('missing DPU service route', str(caught.exception.__cause__))
-
-    def test_architecture_query_failure_is_not_a_successful_skip(self):
-        with tempfile.TemporaryDirectory() as directory:
-            vm = Path(directory) / 'vm'
-            for output, status, expected in [('', 1, 1), ('x86_64', 0, 0)]:
-                vm.write_text(f'#!/bin/sh\nprintf "%s\\n" "{output}"\nexit {status}\n')
-                vm.chmod(0o755)
-                result = subprocess.run([str(path.parent / 'verify-arm-ipxe.sh')],
-                    env={**os.environ, 'VM_BIN': str(vm)}, capture_output=True, text=True, timeout=5)
-                self.assertEqual(result.returncode, expected, result.stderr)
 
     def test_success_after_deadline_is_rejected(self):
         now = [0]

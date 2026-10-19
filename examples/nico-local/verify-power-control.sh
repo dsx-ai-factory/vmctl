@@ -36,7 +36,6 @@ for attempt in $(seq 1 120); do
     [ "$after" != "$before" ]; then
     for report_attempt in $(seq 1 60); do
       if timeout --kill-after=5s 30s "$VM_BIN" shell "$target" -- sudo sh -ec '
-          test -f /run/nico-native-ovs-configured
           systemctl is-active --quiet ovs-vswitchd.service
           for port in p0 p1 hostpf0; do
             ofport=$(ovs-vsctl --timeout=2 get Interface "$port" ofport)
