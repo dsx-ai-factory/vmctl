@@ -19,8 +19,6 @@ class TenantReadiness(unittest.TestCase):
             for name in ('verify-tenant.sh', 'hbn-observations.sh'):
                 shutil.copy2(EXAMPLE / name, root / name)
             (root / 'topology.sh').write_text('host_numbers="1 2"\nexport NICO_LOCAL_HOST_COUNT=2\n')
-            (root / 'verify-arm-ipxe.sh').write_text('#!/bin/sh\nexit 0\n')
-            (root / 'verify-arm-ipxe.sh').chmod(0o755)
             for name in ('vm', 'guest-dpu-kubectl.sh'):
                 shutil.copy2(Path(__file__).parent / 'testdata/command.py', root / name)
                 (root / name).chmod(0o755)

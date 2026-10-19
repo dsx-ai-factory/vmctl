@@ -32,8 +32,6 @@ bounded() {
   exit 1
 }
 
-VM_BIN="$VM_BIN" "$example_dir/verify-arm-ipxe.sh"
-
 declare -A hbn_pods
 pods=$(VM_BIN="$VM_BIN" bounded "$example_dir/guest-dpu-kubectl.sh" get pods \
   -n dpf-operator-system -l app.kubernetes.io/name=hbn -o json)

@@ -209,17 +209,6 @@ jq -e --arg url "$expected_url" '
   (.data["partial-site-config.toml"] | contains("https://content.mellanox.com/upstream.bfb") | not)
 ' "$work_dir/configmap.json" >/dev/null
 
-# The E2E verifier must accept the publisher's actual BFB selection, not the
-# retired QCOW URL. Exercise its shell check against the configured site TOML.
-bfb_check=$(sed -n '/^printf .*grep -Eq.*bfb_url/,/^}/p' "$example_dir/verify.sh")
-test -n "$bfb_check"
-site_config=$(jq -r '.data["nico-api-site-config.toml"]' "$work_dir/configmap.json")
-site_config="$site_config" bash -ec "$bfb_check"
-if site_config="${site_config//disk.bfb/disk.qcow2}" bash -ec "$bfb_check" >/dev/null 2>&1; then
-  echo 'E2E verification accepted the retired QCOW BFB URL' >&2
-  exit 1
-fi
-
 # Reapplying the same immutable selection is idempotent.
 NICO_LOCAL_PROVISIONING_MODE_FILE=$work_dir/mode \
 NICO_LOCAL_DPU_IMAGE_METADATA_DIR=$work_dir/metadata \

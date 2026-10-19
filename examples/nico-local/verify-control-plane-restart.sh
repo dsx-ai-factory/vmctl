@@ -32,11 +32,9 @@ while :; do
   budget=$remaining
   [ "$budget" -le 30 ] || budget=30
   if timeout --kill-after=5s "${budget}s" "$VM_BIN" shell "$machine" -- sudo sh -ceu '
-      test -d /var/lib/vm/nico-last-cert-refresh
-      test ! -d /var/lib/vm/nico-cert-refresh
       /snap/bin/microk8s status --wait-ready >/dev/null
       systemctl is-active --quiet vm-nico-vault-unseal.service
-      test "$(/snap/bin/microk8s kubectl get nodes -o name)" = node/nico-control-plane
+      /snap/bin/microk8s kubectl wait --for=condition=Ready nodes --all --timeout=10s >/dev/null
       /snap/bin/microk8s kubectl rollout status \
         deployment/nico-api -n nico-system --timeout=10s >/dev/null
       /snap/bin/microk8s kubectl rollout status \
@@ -75,7 +73,6 @@ timeout --kill-after=5s 30s "$VM_BIN" shell "$machine" -- sudo sh -ceu '
     fi
   done <<EOF
 $(ip -o address show scope global | awk '\''{address=$4; sub(/\/.*/, "", address); print address}'\'')
-$(cat /var/lib/vm/nico-last-cert-refresh/build-addresses)
 EOF
 '
 

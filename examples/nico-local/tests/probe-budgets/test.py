@@ -54,34 +54,14 @@ class ProbeTest(unittest.TestCase):
         self.assertIn('did not expose BMC_Firmware within 5s', result.stderr)
         self.assertIn('--kill-after=1s 5s', (self.root / 'calls').read_text())
 
-    def test_attachment_failure_stops_at_first_failed_observation(self):
+    def test_unready_nodes_stop_service_verification(self):
         self.command('timeout', 'shift 2; exec "$@"')
-        self.command('vm', '''import json, sys
-args = sys.argv[1:]
-if args[0] == 'network':
-    print(json.dumps({'network': {'name': args[-1], 'namespace_pid': 1}}))
-else:
-    print('NAME STATE')
-    for n in range(10): print('nico-local-dpf-' + str(n), 'running')
-''', '/usr/bin/python3')
-        self.command('kubectl', '''import os, pathlib, sys
-args = ' '.join(sys.argv[1:])
-if 'rollout' in args: pass
-elif 'CARBIDE_STATIC_PXE_URL' in args: print('http://192.168.51.201:8080')
-elif 'spec.type' in args: print('LoadBalancer')
-elif 'externalTrafficPolicy' in args: print('Local')
-elif 'site-config-files' in args:
-    print('tpm_required = false\\nuse_vpc_vrf_loopback = true\\n[dpf.deployments.bf3]')
-    print('bfb_url = "http://nico-pxe-external.nico-system.svc.cluster.local:8080/public/blobs/internal/dpu-image/layers/' + 'a' * 64 + '/disk.bfb"')
-elif 'get pods' in args: print('test-pod')
-elif 'network-status' in args:
-    with (pathlib.Path(os.environ['PROBE_FIXTURE']) / 'attachments').open('a') as output: output.write('observed\\n')
-    print('[]')
-else: raise SystemExit('unexpected fixture command: ' + args)
-''', '/usr/bin/python3')
+        self.command('kubectl', 'echo "$*" >> "$PROBE_FIXTURE/readiness"; exit 1')
         result = self.run_probe('verify.sh')
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertEqual((self.root / 'attachments').read_text(), 'observed\n')
+        calls = (self.root / 'readiness').read_text().splitlines()
+        self.assertEqual(len(calls), 1)
+        self.assertIn('--for=condition=Ready', calls[0])
 
 
 if __name__ == '__main__':

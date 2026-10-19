@@ -63,7 +63,6 @@ exec sleep 30
                 shutil.copy2(EXAMPLE / name, root)
             # No live guests: reach the address wait using fixture entry points.
             (root / 'topology.sh').write_text('host_numbers=""\n')
-            executable(root / 'verify-arm-ipxe.sh', '#!/bin/sh\nexit 0\n')
             executable(root / 'guest-dpu-kubectl.sh', '#!/bin/sh\necho \'{"items":[]}\'\n')
             executable(root / 'vm', '''#!/usr/bin/env python3
 import os, pathlib, signal, sys, time, json
