@@ -43,7 +43,7 @@ chmod +x "$fixture"/step "$fixture"/configure-runtime \
   "$fixture"/configure-dpf-bfb \
   "$fixture"/refresh-certificates "$fixture"/start-site-agent "$fixture"/provision-lab \
   "$fixture"/check-published "$fixture"/attach-nico "$fixture"/systemctl
-printf 'dpf\n' >"$fixture/provisioning-mode"
+# No provisioning-mode file: the lab always performs DPF activation.
 printf 'NICO_DPF_HELM_REPOSITORY=oci://192.168.49.250:32443/nico\n' \
   >"$fixture/environment"
 
@@ -133,16 +133,8 @@ if grep -Eq 'attach-nico|provision-lab|check-published' "$fixture/startup.log"; 
   exit 1
 fi
 
-# The shared PXE-only image does not need DPF CNI artifacts or configuration.
-printf 'pxe\n' >"$fixture/provisioning-mode"
-: >"$fixture/startup.log"
+cp "$fixture/step" "$fixture/configure-ovs-cni"
 run_first_boot
-test -f "$fixture/ready"
-if grep -Eq 'configure-(hbn-chart|hardware-chart|ovs-cni)' "$fixture/startup.log"; then
-  echo 'PXE-only first boot invoked DPF configuration' >&2
-  exit 1
-fi
-echo 'CNI failure stops DPF activation; PXE-only images remain independent.'
 
 # Temporal failure must prevent enrollment and the Ready marker, even when
 # Kubernetes reports the agent pod itself as Ready.

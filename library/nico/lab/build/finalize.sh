@@ -80,86 +80,75 @@ cloud-init status --wait
 /usr/local/libexec/nico-local-check-published-services
 /usr/local/libexec/nico-local-start-site-agent
 
-provisioning_mode=
-IFS= read -r provisioning_mode </usr/share/nico/provisioning-mode
-
 /usr/local/libexec/nico-local-build-pxe-artifacts
 if [ -s /tmp/nico-local-dpu-image.vmi ]; then
   publish_arguments=(/tmp/nico-local-dpu-image.vmi)
   if [ -s /tmp/nico-local-host-image.vmi ]; then
     publish_arguments+=(/tmp/nico-local-host-image.vmi)
   fi
-  if [ "$provisioning_mode" = dpf ]; then
-    NICO_LOCAL_DPU_IMAGE_AS_BFB=true \
-      /usr/local/libexec/nico-local-publish-dpu-image "${publish_arguments[@]}"
-  else
+  NICO_LOCAL_DPU_IMAGE_AS_BFB=true \
     /usr/local/libexec/nico-local-publish-dpu-image "${publish_arguments[@]}"
-  fi
 fi
-if [ "$provisioning_mode" = dpf ]; then
-  # The artifact publisher replaces a mutable local tag, but the running PXE
-  # pod still serves the image pulled before the DPU and host layers existed.
-  # Refresh only the PXE pod template here so DPF can download and validate the
-  # newly published BFB before finalization captures the cluster.
-  set -a
-  . /etc/vm/environment
-  set +a
-  : "${NICO_LOCAL_HOST_ARCH:?NICO_LOCAL_HOST_ARCH is required}"
-  pxe_artifact_image=localhost:32000/nico/nvmetal-carbide:nico-local-pxe-artifacts
-  pxe_image=$(
-    /snap/bin/microk8s kubectl get deployment nico-pxe -n nico-system \
-      -o jsonpath='{.spec.template.spec.containers[?(@.name=="nico-pxe")].image}'
-  )
-  [[ -n "$pxe_image" ]] || {
-    echo 'nico-pxe deployment is missing its application image' >&2
-    exit 1
-  }
-  pxe_patch=$(jq -c --arg image "$pxe_artifact_image" \
-    --arg pxe_image "$pxe_image" --arg host_arch "$NICO_LOCAL_HOST_ARCH" '
-      .spec.template.spec.initContainers[0].image = $image |
-      (.spec.template.spec.initContainers[] |
-        select(.name == "nico-local-pxe-artifacts") | .env[]? |
-        select(.name == "NICO_LOCAL_HOST_ARCH") | .value) = $host_arch |
-      (.spec.template.spec.containers[] |
-        select(.name == "nico-local-tftp") | .image) = $image |
-      (.spec.template.spec.containers[] |
-        select(.name == "nico-local-pxe-http-80") | .image) = $pxe_image
-    ' /usr/share/nico-local/k8s/pxe-patch.json)
-  /snap/bin/microk8s kubectl patch deployment nico-pxe -n nico-system \
-    --type strategic -p "$pxe_patch" >/dev/null
-  # The local artifact tag is deliberately mutable. Force a new pod template
-  # even when a retained lab republishes that same tag so imagePullPolicy=Always
-  # resolves its new registry digest.
-  /snap/bin/microk8s kubectl rollout restart deployment/nico-pxe \
-    -n nico-system >/dev/null
-  /snap/bin/microk8s kubectl rollout status deployment/nico-pxe \
-    -n nico-system --timeout=15m
-fi
+# The artifact publisher replaces a mutable local tag, but the running PXE
+# pod still serves the image pulled before the DPU and host layers existed.
+# Refresh only the PXE pod template here so DPF can download and validate the
+# newly published BFB before finalization captures the cluster.
+set -a
+. /etc/vm/environment
+set +a
+: "${NICO_LOCAL_HOST_ARCH:?NICO_LOCAL_HOST_ARCH is required}"
+pxe_artifact_image=localhost:32000/nico/nvmetal-carbide:nico-local-pxe-artifacts
+pxe_image=$(
+  /snap/bin/microk8s kubectl get deployment nico-pxe -n nico-system \
+    -o jsonpath='{.spec.template.spec.containers[?(@.name=="nico-pxe")].image}'
+)
+[[ -n "$pxe_image" ]] || {
+  echo 'nico-pxe deployment is missing its application image' >&2
+  exit 1
+}
+pxe_patch=$(jq -c --arg image "$pxe_artifact_image" \
+  --arg pxe_image "$pxe_image" --arg host_arch "$NICO_LOCAL_HOST_ARCH" '
+    .spec.template.spec.initContainers[0].image = $image |
+    (.spec.template.spec.initContainers[] |
+      select(.name == "nico-local-pxe-artifacts") | .env[]? |
+      select(.name == "NICO_LOCAL_HOST_ARCH") | .value) = $host_arch |
+    (.spec.template.spec.containers[] |
+      select(.name == "nico-local-tftp") | .image) = $image |
+    (.spec.template.spec.containers[] |
+      select(.name == "nico-local-pxe-http-80") | .image) = $pxe_image
+  ' /usr/share/nico-local/k8s/pxe-patch.json)
+/snap/bin/microk8s kubectl patch deployment nico-pxe -n nico-system \
+  --type strategic -p "$pxe_patch" >/dev/null
+# The local artifact tag is deliberately mutable. Force a new pod template
+# even when a retained lab republishes that same tag so imagePullPolicy=Always
+# resolves its new registry digest.
+/snap/bin/microk8s kubectl rollout restart deployment/nico-pxe \
+  -n nico-system >/dev/null
+/snap/bin/microk8s kubectl rollout status deployment/nico-pxe \
+  -n nico-system --timeout=15m
 NICO_LOCAL_KUBECTL_BIN=/snap/microk8s/current/kubectl \
 NICO_LOCAL_KUBECONFIG=/var/snap/microk8s/current/credentials/client.config \
   /usr/local/libexec/nico-local-configure-dpf-bfb
-if [ "$provisioning_mode" = dpf ]; then
-  # Mirror the unmodified vendor CNI after the final site configuration writer.
-  for file in cni-image.tar.gz cni-image.id cni-image.ref; do
-    [[ -s /tmp/cni-image/$file ]] || {
-      echo "missing image-build OVS CNI artifact: $file" >&2
-      exit 1
-    }
-  done
-  bash /tmp/cni-image/publish.sh /tmp/cni-image
-  install -d -m 0755 /usr/share/nico-local/ovs-cni
-  install -m 0644 /tmp/cni-image/cni-cluster.ref \
-    /usr/share/nico-local/ovs-cni/cni-cluster.ref
-  install -m 0755 /tmp/cni-image/configure.sh \
-    /usr/share/nico-local/ovs-cni/configure.sh
-  KUBECTL_BIN=/snap/microk8s/current/kubectl \
-    KUBECONFIG=/var/snap/microk8s/current/credentials/client.config \
-    bash /usr/share/nico-local/ovs-cni/configure.sh
-  cp -a /tmp/hbn /usr/share/nico-local/hbn
-  NICO_LOCAL_KUBECTL_BIN=/snap/microk8s/current/kubectl \
-  NICO_LOCAL_KUBECONFIG=/var/snap/microk8s/current/credentials/client.config \
-    bash /usr/share/nico-local/hbn/configure-site.sh
-fi
+# Mirror the unmodified vendor CNI after the final site configuration writer.
+for file in cni-image.tar.gz cni-image.id cni-image.ref; do
+  [[ -s /tmp/cni-image/$file ]] || {
+    echo "missing image-build OVS CNI artifact: $file" >&2
+    exit 1
+  }
+done
+bash /tmp/cni-image/publish.sh /tmp/cni-image
+install -d -m 0755 /usr/share/nico-local/ovs-cni
+install -m 0644 /tmp/cni-image/cni-cluster.ref \
+  /usr/share/nico-local/ovs-cni/cni-cluster.ref
+install -m 0755 /tmp/cni-image/configure.sh \
+  /usr/share/nico-local/ovs-cni/configure.sh
+KUBECTL_BIN=/snap/microk8s/current/kubectl \
+  KUBECONFIG=/var/snap/microk8s/current/credentials/client.config \
+  bash /usr/share/nico-local/ovs-cni/configure.sh
+cp -a /tmp/hbn /usr/share/nico-local/hbn
+NICO_LOCAL_KUBECTL_BIN=/snap/microk8s/current/kubectl \
+NICO_LOCAL_KUBECONFIG=/var/snap/microk8s/current/credentials/client.config \
+  bash /usr/share/nico-local/hbn/configure-site.sh
 # NICo reads [dpf] only at process startup. Replace the single API pod so the
 # final image captures the BFB and DPUDeployment selected from the built DPU
 # artifact. Stop the old process before starting its replacement: force-delete

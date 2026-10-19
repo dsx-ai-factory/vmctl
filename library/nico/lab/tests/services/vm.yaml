@@ -1,0 +1,128 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+version: '0.6'
+name: library-nico-lab-amd64
+networks:
+  nico-local-dpf-admin:
+    mtu: 1500
+  nico-local-dpf-oob-underlay:
+    mtu: 1500
+  nico-local-dpf-fabric:
+    mtu: 1500
+vms:
+  nico:
+    image: library/nico-lab-amd64:latest
+    cpus: 32
+    memory_mib: 49152
+    firmware: /usr/share/ovmf/OVMF.fd
+    nics:
+    - network: nico-local-dpf-admin
+      mac: 02:00:00:00:00:01
+    - network: nico-local-dpf-oob-underlay
+      mac: 02:00:00:00:00:03
+    - network: nico-local-dpf-fabric
+      mac: 02:00:00:00:00:02
+    allow_egress: true
+    env:
+      NICO_ADMIN_MAC:
+        value: 02:00:00:00:00:01
+      NICO_OOB_MAC:
+        value: 02:00:00:00:00:03
+      NICO_FABRIC_MAC:
+        value: 02:00:00:00:00:02
+      NICO_ADMIN_ADDRESS:
+        value: 192.168.49.250/24
+      NICO_NETWORK_MTU:
+        value: '1500'
+      NICO_CONFIGURE_TOPOLOGY:
+        value: 'true'
+      NICO_SITE_ADMIN_PREFIX:
+        value: 192.168.49.0/24
+      NICO_SITE_ADMIN_GATEWAY:
+        value: 192.168.49.1
+      NICO_SITE_BMC_PREFIX:
+        value: 192.168.50.0/24
+      NICO_SITE_BMC_GATEWAY:
+        value: 192.168.50.1
+      NICO_SITE_FABRIC_PREFIX:
+        value: 10.123.0.0/24
+      NICO_SITE_LOOPBACK_START:
+        value: 10.120.0.240
+      NICO_SITE_LOOPBACK_END:
+        value: 10.120.0.249
+      NICO_SITE_DHCP_VIP:
+        value: 192.168.51.200
+      NICO_SITE_API_VIP:
+        value: 192.168.51.221
+      NICO_SITE_DNS_VIPS:
+        value: 192.168.51.222,192.168.51.223
+      NICO_SITE_PXE_VIP:
+        value: 192.168.51.201
+      NICO_SITE_SSH_VIP:
+        value: 192.168.51.202
+      NICO_SITE_NTP_VIPS:
+        value: 192.168.51.203,192.168.51.204,192.168.51.205
+      NICO_SITE_UNBOUND_VIP:
+        value: 192.168.51.206
+      NICO_SITE_UPSTREAM_DNS:
+        value: auto
+      NICO_SITE_METALLB_INTERNAL_RANGE:
+        value: 192.168.51.200-192.168.51.220
+      NICO_SITE_METALLB_EXTERNAL_RANGE:
+        value: 192.168.51.221-192.168.51.230
+      NICO_DPF_K8S_API_VIP:
+        value: 192.168.50.250
+      NICO_DPF_K8S_API_PORT:
+        value: '16443'
+      NICO_DPF_DPU_INTERFACE:
+        value: nico-vm-oob
+      NICO_DPF_DPU_CLUSTER_VIP:
+        value: 192.168.50.232
+      NICO_DPF_HELM_REPOSITORY:
+        value: oci://192.168.49.250:32443/nico
+      NICO_DPF_SERVICE_REGISTRY:
+        value: 192.168.50.250:32000/nico
+      NICO_LOCAL_PXE_ADMIN_ORIGIN:
+        value: http://192.168.51.201:8080
+      NICO_LOCAL_DHCP_ADMIN_ADDRESS:
+        value: 192.168.49.200/24
+      NICO_LOCAL_DHCP_BMC_ADDRESS:
+        value: 192.168.50.200/24
+      NICO_LOCAL_BMC_PROXY_BMC_ADDRESS:
+        value: 192.168.50.210/24
+      NICO_LOCAL_PXE_ADMIN_TFTP_ADDRESS:
+        value: 192.168.49.231/24
+      NICO_LOCAL_PXE_ADMIN_HTTP_ADDRESS:
+        value: 192.168.49.201/32
+      NICO_LOCAL_PXE_BMC_TFTP_ADDRESS:
+        value: 192.168.50.231/24
+      NICO_LOCAL_PXE_BMC_HTTP_ADDRESS:
+        value: 192.168.50.201/32
+      NICO_LOCAL_API_FABRIC_ADDRESS:
+        value: 10.120.0.176/24
+      NICO_LOCAL_API_ADMIN_ADDRESS:
+        value: 192.168.49.176/24
+      NICO_LOCAL_API_BMC_ADDRESS:
+        value: 192.168.50.176/24
+      NICO_LOCAL_RELAY_ADMIN_IP:
+        value: 192.168.49.1
+      NICO_LOCAL_RELAY_BMC_IP:
+        value: 192.168.50.1
+      NICO_LOCAL_RELAY_ADMIN_ADDRESS:
+        value: 192.168.49.1/24
+      NICO_LOCAL_RELAY_BMC_ADDRESS:
+        value: 192.168.50.1/24
+      NICO_LOCAL_HOST_LEASES:
+        value: 02:00:00:01:00:02=192.168.49.5,02:00:00:02:00:02=192.168.49.6
+      NICO_LOCAL_HOST_COUNT:
+        value: '2'
+      NICO_LOCAL_PXE_BMC_TFTP_IP:
+        value: 192.168.50.231
+      NICO_LOCAL_PXE_BMC_BOOT_URL:
+        value: http://192.168.50.201:8080/public/blobs/internal/aarch64/scout.efi
+      NICO_LOCAL_HOST_ARCH:
+        value: x86_64
+    wait_ready: true
+    ready_timeout: 45m
+    arch: x86_64

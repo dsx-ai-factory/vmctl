@@ -87,20 +87,12 @@ ready_pod() {
 }
 
 validate_discovery_mode() {
-  # This controls NICo's discovery identity path, not BMC TLS validation.
-  # DPF uses the normal source-IP path; the separate PXE example still uses
-  # NICo's integration-test discovery mode.
-  case "$1" in
-    dpf) expected_discovery=false ;;
-    pxe) expected_discovery=true ;;
-    *) echo "NICo image provisioning mode must be dpf or pxe" >&2; return 1 ;;
-  esac
-  printf '%s\n' "$2" | grep -E \
-    "^[[:space:]]*allow_insecure_discovery[[:space:]]*=[[:space:]]*$expected_discovery[[:space:]]*(#.*)?$" >/dev/null || {
+  # DPF uses source-IP discovery identity.
+  printf '%s\n' "$1" | grep -E \
+    "^[[:space:]]*allow_insecure_discovery[[:space:]]*=[[:space:]]*false[[:space:]]*(#.*)?$" >/dev/null || {
     echo "NICo site config has the wrong discovery mode" >&2
-    echo "  provisioning mode: $1" >&2
-    echo "  expected setting: allow_insecure_discovery = $expected_discovery" >&2
-    echo "  hint: render the site configuration for this image's provisioning mode" >&2
+    echo "  expected setting: allow_insecure_discovery = false" >&2
+    echo "  hint: render the site configuration for the DPF image" >&2
     return 1
   }
 }
@@ -123,9 +115,7 @@ printf '%s\n' "$site_config" | grep -F "prefix = \"$NICO_SITE_BMC_PREFIX\"" >/de
   echo "NICo site config is missing the $NICO_SITE_BMC_PREFIX BMC underlay; see README.md" >&2
   exit 1
 }
-provisioning_mode_file=${NICO_LOCAL_PROVISIONING_MODE_FILE:-/usr/share/nico/provisioning-mode}
-provisioning_mode=$(cat "$provisioning_mode_file")
-validate_discovery_mode "$provisioning_mode" "$site_config"
+validate_discovery_mode "$site_config"
 
 if [ "$mode" = activate ]; then
   [ -f "$PREPARED_MARKER" ] || {
@@ -219,15 +209,9 @@ kube apply --server-side --field-manager=nico-local --force-conflicts \
 for service in nico-pxe-external nico-pxe-external-80; do
   kube annotate service "$service" -n nico-system \
     metallb.universe.tf/loadBalancerIPs="$NICO_SITE_PXE_VIP" --overwrite >/dev/null
-  if [ "$provisioning_mode" = dpf ]; then
-    # DPF hosts reach the VIP through the ToR's routed service gateway.
-    kube patch service "$service" -n nico-system --type merge \
-      -p '{"spec":{"type":"LoadBalancer","externalTrafficPolicy":"Local"}}' >/dev/null
-  else
-    # Retain the separate PXE example's direct bridge attachment.
-    kube patch service "$service" -n nico-system --type merge \
-      -p '{"spec":{"type":"ClusterIP"}}' >/dev/null
-  fi
+  # DPF hosts reach the VIP through the ToR's routed service gateway.
+  kube patch service "$service" -n nico-system --type merge \
+    -p '{"spec":{"type":"LoadBalancer","externalTrafficPolicy":"Local"}}' >/dev/null
 done
 
 pxe_image=$(kube get deployment nico-pxe -n nico-system \
@@ -353,14 +337,12 @@ kube get configmap nico-dhcp-config -n nico-system -o json |
   kube apply -f - >/dev/null
 update_attachment nico-dhcp "$dhcp_networks"
 update_attachment nico-bmc-proxy "$proxy_networks"
-if [ "$provisioning_mode" = dpf ]; then
-  [ "$split_oob" = true ] || {
-    echo 'routed DPF PXE requires a separate OOB attachment' >&2
-    exit 1
-  }
-  pxe_networks=$(printf '%s' "$pxe_networks" | jq -c '[.[] | select(.name != "vm-admin")]')
-  api_networks=$(printf '%s' "$api_networks" | jq -c '[.[] | select(.name != "vm-admin")]')
-fi
+[ "$split_oob" = true ] || {
+  echo 'routed DPF PXE requires a separate OOB attachment' >&2
+  exit 1
+}
+pxe_networks=$(printf '%s' "$pxe_networks" | jq -c '[.[] | select(.name != "vm-admin")]')
+api_networks=$(printf '%s' "$api_networks" | jq -c '[.[] | select(.name != "vm-admin")]')
 update_attachment nico-pxe "$pxe_networks"
 update_attachment nico-api "$api_networks"
 

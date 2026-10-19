@@ -17,8 +17,6 @@ pxe_namespace=${NICO_LOCAL_PXE_NAMESPACE:-nico-system}
 pxe_deployment=${NICO_LOCAL_PXE_DEPLOYMENT:-nico-pxe}
 pxe_container=${NICO_LOCAL_PXE_CONTAINER:-nico-pxe}
 destination=${NICO_LOCAL_SITE_ROOT_PATH:-/forge-boot-artifacts/blobs/internal/site-root.pem}
-provisioning_mode_file=${NICO_LOCAL_PROVISIONING_MODE_FILE:-/usr/share/nico/provisioning-mode}
-provisioning_mode=$(cat "$provisioning_mode_file")
 dpf_namespace=${NICO_LOCAL_DPF_NAMESPACE:-dpf-operator-system}
 dpf_secret=${NICO_LOCAL_DPF_SITE_ROOT_SECRET:-nico-local-site-root}
 runtime_dir=${NICO_LOCAL_RUNTIME_DIR:-${TMPDIR:-/tmp}}
@@ -27,23 +25,11 @@ kube() {
   "$kubectl" --kubeconfig "$kubeconfig" "$@"
 }
 
-case "$provisioning_mode" in
-  dpf|pxe) ;;
-  *) echo "NICo image provisioning mode must be dpf or pxe" >&2; exit 1 ;;
-esac
-
 publish_pxe=true
-publish_dpf=false
-if [ "$provisioning_mode" = dpf ]; then
-  publish_dpf=true
-fi
+publish_dpf=true
 case "${1:-}" in
   '') ;;
   --dpf-only)
-    [ "$provisioning_mode" = dpf ] || {
-      echo "--dpf-only requires DPF provisioning mode" >&2
-      exit 2
-    }
     publish_pxe=false
     ;;
   --pxe-only)

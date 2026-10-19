@@ -12,26 +12,8 @@ packer {
 }
 
 locals {
-  control_plane_is_aarch64 = var.nico_control_plane_arch == "aarch64"
-  vm_from                  = local.control_plane_is_aarch64 ? "library/nico-${var.nico_control_plane_contract}-arm64:latest" : "library/nico-${var.nico_control_plane_contract}-amd64:latest"
-}
-
-variable "nico_control_plane_arch" {
-  type    = string
-  default = "x86_64"
-  validation {
-    condition     = contains(["x86_64", "aarch64"], var.nico_control_plane_arch)
-    error_message = "NICo control-plane architecture must be x86_64 or aarch64."
-  }
-}
-
-variable "nico_control_plane_contract" {
-  type    = string
-  default = "pxe"
-  validation {
-    condition     = contains(["dpf", "pxe"], var.nico_control_plane_contract)
-    error_message = "NICo control-plane contract must be dpf or pxe."
-  }
+  vm_name = "library/nico-lab-amd64"
+  vm_from = "library/nico-dpf-amd64:latest"
 }
 
 variable "nico_build_memory_mib" {
@@ -63,14 +45,14 @@ source "qemu" "nico_lab" {
   iso_url              = var.vm_parent_url
   iso_checksum         = var.vm_parent_checksum
   disk_image           = true
-  qemu_binary          = local.control_plane_is_aarch64 ? "qemu-system-aarch64" : "qemu-system-x86_64"
+  qemu_binary          = "qemu-system-x86_64"
   accelerator          = "kvm"
-  machine_type         = local.control_plane_is_aarch64 ? "virt" : "q35"
+  machine_type         = "q35"
   cpu_model            = "host"
-  efi_boot             = local.control_plane_is_aarch64
-  efi_firmware_code    = local.control_plane_is_aarch64 ? "/usr/share/AAVMF/AAVMF_CODE.fd" : null
-  efi_firmware_vars    = local.control_plane_is_aarch64 ? "/usr/share/AAVMF/AAVMF_VARS.fd" : null
-  efi_drop_efivars     = local.control_plane_is_aarch64
+  efi_boot             = false
+  efi_firmware_code    = null
+  efi_firmware_vars    = null
+  efi_drop_efivars     = false
   headless             = true
   format               = "qcow2"
   use_backing_file     = true
@@ -104,7 +86,7 @@ source "qemu" "nico_lab" {
           permissions: '0600'
           content: |
             NICO_CONFIGURE_RUNTIME=false
-            NICO_LOCAL_HOST_ARCH=${var.nico_control_plane_arch}
+            NICO_LOCAL_HOST_ARCH=x86_64
             NICO_DPF_HELM_REPOSITORY=oci://192.168.49.250:32443/nico
       disable_root: true
       ssh_pwauth: false
@@ -295,18 +277,8 @@ build {
   }
 
   provisioner "file" {
-    source      = "k8s/dhcp-relay.yaml"
-    destination = "/tmp/nico-local-dhcp-relay.yaml"
-  }
-
-  provisioner "file" {
     source      = "k8s/dhcp-relay-dpf.yaml"
     destination = "/tmp/nico-local-dhcp-relay-dpf.yaml"
-  }
-
-  provisioner "file" {
-    source      = "k8s/pxe-patch.json"
-    destination = "/tmp/nico-local-pxe-patch.json"
   }
 
   provisioner "file" {
@@ -379,7 +351,7 @@ build {
 
 locals {
   vm_format     = "qcow2"
-  vm_arch       = var.nico_control_plane_arch
+  vm_arch       = "x86_64"
   vm_cpus       = "${var.nico_build_cpus}"
   vm_memory_mib = "${var.nico_build_memory_mib}"
   vm_ssh_user   = "vm"

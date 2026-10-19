@@ -115,9 +115,6 @@ site_root_publish_line=$(grep -Fn \
   printf 'NICo-local preparation does not republish the site root after the final PXE rollout.\n' >&2
   exit 1
 }
-grep -Fq \
-  'NICO_LOCAL_PROVISIONING_MODE_FILE=/usr/share/nico/provisioning-mode' \
-  "$PREPARER"
 
 cat >"$fixture/bin/kubectl" <<'SCRIPT'
 #!/bin/sh
@@ -189,17 +186,6 @@ if grep -Fq 'dpu.nvidia.com/image-pull-secret=' "$KUBECTL_CALLS_FILE"; then
   exit 1
 fi
 
-rm -f "$DPF_ROOT_FILE"
-: >"$KUBECTL_CALLS_FILE"
-printf '%s\n' pxe >"$fixture/provisioning-mode"
-KUBECTL_BIN="$fixture/bin/kubectl" KUBECONFIG="$fixture/kubeconfig" \
-  NICO_LOCAL_PROVISIONING_MODE_FILE="$fixture/provisioning-mode" \
-  sh "$SITE_ROOT_PUBLISHER" >/dev/null
-test ! -e "$DPF_ROOT_FILE"
-if grep -Fq 'dpu.nvidia.com/image-pull-secret=' "$KUBECTL_CALLS_FILE"; then
-  printf 'PXE provisioning mode unexpectedly published a DPF bootstrap secret.\n' >&2
-  exit 1
-fi
 grep -Fq '"$assets/publish-site-root.sh"' \
   "$REPO_ROOT/library/nico/lab/build/provision-lab.sh"
 
