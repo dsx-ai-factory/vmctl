@@ -62,7 +62,7 @@ inside the device's own Go module.
 every run, exactly as [`vm devices build`](device-packages.md#build-a-package)
 does. An unchanged module reuses the cached package without compiling. The
 interface always comes from the device's setup callbacks. The
-interface declares ABI version 2, the model name, and a map of two or three
+interface declares ABI version 2, the model name, and a nonempty map of
 port names to PCI interfaces or `{"chip": true}` power endpoints. Each PCI port specifies its own vendor/device IDs,
 class, revision, and ordered BAR sizes. Device declarations and their artifacts precede dependent VMs in
 the resource order; VM `depends_on` continues to order machines. Binding both
@@ -120,7 +120,7 @@ After changing a binding or the device descriptor, such as its ports or PCI
 interfaces, run `vm stack down`, then build and apply the stack again.
 To adopt a new release under an unchanged mutable tag, pull it, tear the stack
 down, and build or apply it again. Old 0.1–0.4 files keep their existing behavior; using
-devices requires explicitly selecting 0.5.
+devices requires explicitly selecting 0.5 or 0.6.
 
 ## Device code and QEMU
 
@@ -167,7 +167,7 @@ credentials are internal to vmctl and absent from the device-facing API.
 
 The [simple model](../devices/simple/model/model.go) uses this API to broadcast
 notifications and maintain a pending interrupt. Core supports multiple peers,
-including repeated port names. Stack declarations support two or three distinct
+including repeated port names. Stack declarations support a nonempty set of distinct
 ports with exclusive attachment ownership. A three-port device connects each
 attachment to the other two within one local catalog; port names have meaning
 only to the model. The pairing CLI remains a two-port workflow.

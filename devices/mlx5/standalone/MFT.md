@@ -107,25 +107,15 @@ Each command has a deadline. The workflow also requires successful raw
 privilege reads, because `mlxprivhost query` can report `PRIVILEGED` when its
 underlying `mlxconfig get_raw` fails. It then checks:
 
-- Both clients initially observe `RESTRICTED`.
-- Both kernel `vpd` files report the server's serial, unchanged after VM
-  restarts and the 16-VF capacity workflow.
-- A raw host privilege write and a restricted-host NVConfig write are denied
-  by the server, even when the tool's own role check is bypassed.
-- DPU `mlxprivhost privilege` becomes visible to both clients.
-- The trusted host writes `NUM_OF_VFS=1`; both clients read that stored value
-  after a backend restart.
-- DPU `mlxprivhost restrict` denies further host writes. Mode and stored
-  NVConfig survive complete host and DPU VM stop/start.
-- Saved settings leave the active two-VF configuration unchanged until host restart.
-- After restart, Linux enumerates exactly one VF of capacity. Saving `SRIOV_EN=0`
-  and restarting removes VF capacity while retaining the PF.
-- Restoring enabled/two-VF settings and restarting recovers both VFs.
-- Setting 16 VFs and restarting binds all 16 to stock `mlx5_core`. VF0 and
-  VF15 pass bidirectional ping/TCP and independent forwarding checks before
-  another reset restores the two-VF default.
-- A service restart restores forwarding without reapplying network setup scripts.
-- Software OVS forwards through native PF/VF representors and recovers after service restart.
+- Both clients initially observe `RESTRICTED` and the same persisted serial.
+- Contradictory privilege and NVConfig writes are denied, including DPU writes.
+- Shared parameter updates select trusted-host mode, one VF, disabled SR-IOV,
+  and restoration to two VFs; `vm stack up` restarts the attachments together.
+- A 32-VF parameter update binds all 32 to stock `mlx5_core`; VF0 and VF31
+  pass bidirectional traffic and independent forwarding checks before a parameter
+  update restores two VFs.
+- Identity and configured settings survive guest/backend restarts and firmware reset.
+- Software OVS forwarding recovers after service restart.
 
 DPU OS replacement is a separate, currently blocked acceptance check. The CLI
 refuses `vm rm` for a stack-owned VM; stack teardown also removes the device.
@@ -390,17 +380,18 @@ and logical-device inventories were empty after teardown.
 
 ## Scope and remaining work
 
-Privilege mode changes take effect immediately in the model. Individual
+Privilege mode is owned by the shared device parameter; changing it restarts
+all attachments through `vm stack up`. Contradictory guest writes are denied. Individual
 `mlxprivhost --disable_*` restrictions are not implemented and their raw
 writes are rejected. Do not use these flags as an isolation policy: the vendor
 CLI may grant privilege before attempting a new restriction. This subset does
 not enforce every hardware privilege on the stock driver's command path.
 
-`NUM_OF_VFS` and `SRIOV_EN` have separate saved and effective values. A host
-VM restart activates them before PCI enumeration. Ordinary MFT queries report
-saved values; the server configuration snapshot reports both. `INTERNAL_CPU_MODEL`
-remains stored only. Firmware-reset commands such as `mlxfwreset`, full CPU-mode
-topology changes, hardware representors and broader MFT commands remain future work.
+`NUM_OF_VFS` and `SRIOV_EN` report the shared configured parameters in current,
+next-boot, and factory queries. Parameter updates restart all attachments before
+the new PCI capacity is enumerated. `INTERNAL_CPU_MODEL` remains stored only.
+Full CPU-mode topology changes and broader MFT compatibility remain outside
+this workflow; native host and SF representors are exercised separately.
 
 Core tests verify that removing a VM attachment preserves the device state
 directory. The standalone stack still needs a public operation to replace only

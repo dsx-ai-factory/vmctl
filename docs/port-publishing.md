@@ -6,7 +6,7 @@ SPDX-License-Identifier: Apache-2.0
 # Machine port publishing
 
 `vm` can publish a TCP service from a running machine on host loopback. The
-feature reuses the machine's QEMU userspace egress NIC; it does not address,
+feature reuses the machine's managed passt egress NIC; it does not address,
 route, inspect, or otherwise change a managed flat L2 network.
 
 ## Contract
@@ -23,19 +23,18 @@ vm publish 8888:web:80
 curl http://127.0.0.1:8888/
 ```
 
-QEMU owns the host socket in the invoking user's host network namespace and
-forwards it through its existing `egress` userspace network backend. Dynamic
-changes use QMP's `human-monitor-command` with `hostfwd_add` and
-`hostfwd_remove`; no privileged host networking changes or daemon are needed.
-Host ports below the system's unprivileged-port threshold may fail because the
-detached QEMU process remains unprivileged.
+The per-user `vm` daemon handles publication requests. Managed passt owns the
+host listener and forwards traffic through QEMU's `egress` UNIX-stream network
+backend. Live changes update the managed egress process; legacy runtimes retain
+the QMP `hostfwd_add`/`hostfwd_remove` fallback. No privileged host networking
+changes are needed. Host ports below the system's unprivileged-port threshold
+may fail because the listener remains unprivileged.
 
 ## Persistence and inspection
 
-Publications are machine-owned SQLite records. They are rendered into the
-QEMU `-netdev user,id=egress,hostfwd=...` argument whenever the machine starts,
-so stopping a machine removes the listener while retaining its desired
-publication for restart.
+Publications are machine-owned SQLite records. They configure managed passt
+whenever the machine starts, so stopping a machine removes the listener while
+retaining its desired publication for restart.
 
 ```sh
 vm publish list

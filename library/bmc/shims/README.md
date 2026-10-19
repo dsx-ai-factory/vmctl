@@ -23,10 +23,10 @@ Build the image payload with:
 ./library/bmc/shims/build-arm64.sh
 ```
 
-The image-owned `library/bmc/build-inputs.sh` hook runs the selected cross-compilation
-on the host before shared orchestration starts the integration launcher.
-Packer consumes the resulting binary as an input and does not require a Go
-toolchain inside the launcher.
+These commands are standalone developer builds. Library image builds use
+`library/bmc/build-inputs.sh` to stage sources and pinned toolchain inputs inside
+`build/inputs`. The image recipe compiles the shim with the pinned Go toolchain
+inside the guest after cache lookup; it does not require host Go compilation.
 
 The shim accepts `dumpxml --inactive` and `define` only for bmc-mock's bounded
 disk/network boot-order sequence. A network-first definition arms durable

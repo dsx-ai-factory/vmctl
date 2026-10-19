@@ -160,12 +160,25 @@ when the development environment is no longer needed.
 
 ## Drop and backpressure investigation
 
-Enable device statistics when creating the fixture (an existing process cannot
-be enabled retroactively). Recreate an existing simple fixture with `down` first;
-that removes only its disposable disks and device state.
+Before creating the fixture, add `parameters.profiling: "true"` to each device
+declaration in the selected manifest (`stack-simple-arm64.yaml` for the simple
+profile, `stack-arm64.yaml` for the full profile):
+
+```yaml
+devices:
+  nic1:
+    build: ../cmd/mlx5-direct
+    parameters:
+      profiling: "true"
+```
+
+For an existing fixture, apply the edited manifest with `vm stack up -f <path>`;
+changing the parameter uses the normal guest restart confirmation flow.
+Environment variables do not enable profiling. The harness's legacy suggestion
+to set `VM_MLX5_PPROF` is obsolete; use the shared parameter instead.
 
 ```sh
-VM_MLX5_PPROF=1 python3 devices/mlx5/stack-dev/mlx5-stack.py --profile simple up
+python3 devices/mlx5/stack-dev/mlx5-stack.py --profile simple up
 python3 devices/mlx5/stack-dev/mlx5-stack.py --profile simple test \
   --counters --modes symmetric --output results/router-counters
 python3 devices/mlx5/stack-dev/mlx5-stack.py --profile simple test \
@@ -213,7 +226,7 @@ loss outside the device's instrumented queues still needs OS-level evidence.
 
 ## Poll queue telemetry during traffic
 
-With the fixture created using `VM_MLX5_PPROF=1`, record a time series while
+With `parameters.profiling: "true"` applied to every fixture device, record a time series while
 running each test window:
 
 ```sh

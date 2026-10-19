@@ -24,7 +24,7 @@ Rebuild the ToR parent, then its fabric child, before testing changes:
 
 ```sh
 vm image build -t library/tor-arm64:latest library/network/tor/arm64/build
-PKR_VAR_nico_fabric_arch=aarch64 vm image build -t nico-local-dpf/fabric:latest examples/nico-local/fabric
+PKR_VAR_nico_fabric_arch=aarch64 vm image build -t nico-local-dpf/fabric:latest examples/nico-local/fabric/build
 python3 examples/nico-local/tests/fabric-routing/run.py
 ```
 

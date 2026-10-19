@@ -57,8 +57,8 @@ networks:
       interface: fabric-uplink
 ```
 
-The options mapping works in stack formats 0.1–0.4; the `link` mapping requires
-format 0.3 or 0.4. Changing `forward-lldp` requires `stack down` and recreation.
+The options mapping works in stack formats 0.1–0.6; the `link` mapping requires
+format 0.3 or later. Changing `forward-lldp` requires `stack down` and recreation.
 External network references cannot declare options.
 
 ## Commands

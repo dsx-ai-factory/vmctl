@@ -7,8 +7,10 @@ SPDX-License-Identifier: Apache-2.0
 
 `vm` uses structured user-facing errors. A structured
 error has a short summary, ordered labeled context, an optional hint, a stable
-classification, and a wrapped cause. Its default `Error()` rendering omits the
-cause and omits `hint:` entirely when no hint exists.
+classification, and a wrapped cause. Its default `Error()` rendering includes
+an actionable `hint:` when supplied. Otherwise it renders a non-sensitive
+primary cause as labeled `system error:` context; `CauseSensitive` suppresses
+that cause from human output. An empty hint is omitted.
 
 ```text
 vm: stack file not found
@@ -19,8 +21,8 @@ vm: stack file not found
 Lower layers return errors without printing or logging them. OS and third-party
 failures are classified at a semantic boundary and remain available through
 `errors.Is` and `errors.As`; only the command boundary renders the user-facing
-message. Normal output does not expose implementation-oriented cause chains or
-secret values.
+message. Rendered causes can include OS or tool details; sensitive values must
+be excluded at their semantic boundary.
 
 The stable classifications are `invalid_input`, `not_found`, `conflict`,
 `permission_denied`, `unavailable`, `timeout`, `corrupt`, and `internal`.
@@ -42,8 +44,9 @@ and permission failures. An unexpected error that has not reached a semantic
 adapter renders its complete `Error()` message with the exact command name so
 the original failure is not lost. Errors that can contain SQL, subprocess
 output, host paths, credentials, or other sensitive values must therefore be
-converted to a structured diagnostic at their semantic boundary; structured
-diagnostics continue to omit their wrapped cause from normal output.
+converted to a structured diagnostic at their semantic boundary. Mark a cause
+that may contain sensitive data with `CauseSensitive`; wrapping it alone does
+not suppress it. Wrapped causes remain available for programmatic inspection.
 
 For errors with multiple causes, the first cause is the primary failure and
 controls rendering and boundary classification. Later cleanup or rollback

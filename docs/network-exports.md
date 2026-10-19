@@ -37,7 +37,9 @@ vm network reconcile
 vm network unexport default
 ```
 
-Export and unexport are idempotent. Unexporting removes the veth without
+Export and repeated unexport of a previously exported network are idempotent.
+Unexport of a never-exported network reports that no export exists.
+Unexporting removes the veth without
 disrupting VM-to-VM traffic and retains its identity; exporting again restores
 the same name, MAC, and MTU. It refuses to withdraw a peer that appears to have
 been moved into a live consumer namespace.

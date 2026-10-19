@@ -129,8 +129,9 @@ and reset operations affect the paired DPU. Feasibility of running unchanged
 DMS against such a model is still unproven. Replacing DMS or faking its success
 would change what the test demonstrates.
 
-The existing [SimX experiment](simx/README.md) is relevant, but its runtime
-integration and functional compatibility remain unverified. PCI enumeration
+The historical SimX experiment (formerly documented in `simx/README.md`, which
+is no longer in this checkout) was relevant, but its runtime integration and
+functional compatibility remained unverified. PCI enumeration
 alone would not establish RShim, BFB installation, reset, or VF connectivity.
 Any vm runtime integration must use the disposable outer-VM workflow; all
 launches remain through `vm`. A required stack schema change would need a

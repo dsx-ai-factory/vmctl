@@ -7,8 +7,9 @@ SPDX-License-Identifier: Apache-2.0
 
 Only the exact tagged revision is eligible for release. Core release gates are
 formatting, host-safe unit, recovery, race, gosec, vet, Staticcheck, and build
-checks. NICo and every other example are supplemental and cannot block the
-release.
+checks, including the host-safe example contracts run by `just check-ci`.
+VM example acceptance remains supplemental; it is separate from those required
+host-safe checks.
 
 The release describes `vm` as local-first lab infrastructure. It must preserve
 the documented host-local ownership model and two-host network-pairing
@@ -59,7 +60,8 @@ just release-check 1.0.0 "$revision"
 ```
 
 The output is two deterministic Linux archives and `SHA256SUMS` in `dist/`.
-Each archive contains only `vm`, `LICENSE`, and `README.md`. Building the same
+Each archive contains only `vm`, `LICENSE`, and the
+[archive installation README](packaging/release/README.md). Building the same
 revision, version, timestamp, Go toolchain, and dependency graph produces the
 same bytes.
 
@@ -91,6 +93,6 @@ gh attestation verify vm-1.0.0-linux-amd64.tar.gz -R nvidia-dev/vmctl
 - For a final release, confirm the tagged changelog entry carries the release
   date and a new `Unreleased` section is already open for subsequent
   development.
-- Retain the required workflow results and release attestation. Scheduled L0
-  functional and L1 compatibility manifests remain useful supplemental
+- Retain the required workflow results and release attestation. Manual L0
+  functional and main-push L1 compatibility manifests remain useful supplemental
   evidence, not a release requirement.

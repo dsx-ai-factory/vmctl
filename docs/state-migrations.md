@@ -188,3 +188,16 @@ another guest PCI NIC. Runtime TAP and namespace records continue to use the
 existing cleanup lifecycle. Native uplink slots are outside the managed guest
 PCI NIC slot range. Stop and remove stacks using native uplinks before downgrading
 to a binary that does not understand these bindings.
+
+Migration 49 replaces `machine_restarts`, `machine_media_boot`, and
+`machines.pending_boot_once_network` with `machine_boot_settings` and
+`machine_boot_intents`. Future selections remain separate from accepted start
+and restart reservations. A recoverable legacy launch retains its exact source;
+an interrupted launch without trustworthy source or generation evidence retains
+an explicit obstruction. Ordinary stopped machines acquire no boot intent.
+The migration rejects conflicting legacy selections and cannot be safely
+downgraded in place. Use the verified pre-migration backup with a compatible
+older binary for rollback. See [boot selection](bmc-media-boot-once.md#storage-migration).
+
+Migration 50 adds shared device parameters. Existing devices receive an empty
+parameter map and retain their identity and persistent device files.

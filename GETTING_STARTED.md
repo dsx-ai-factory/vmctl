@@ -30,11 +30,11 @@ those services like appliances on a physical lab network.
 
 ## 1. Prepare the host
 
-The runtime requires Linux with QEMU and vhost-vsock. KVM is optional but
+The runtime requires Linux with QEMU, managed passt, and vhost-vsock. KVM is optional but
 strongly preferred: native-ISA guests use it when the current user can open
 `/dev/kvm`, then fall back to slower QEMU software emulation when it is
 unavailable. The automatic installation path used below supports Debian and
-Ubuntu on amd64; other hosts must provide the equivalent dependencies and
+Ubuntu on amd64 and arm64; other hosts must provide the equivalent dependencies and
 device policy described in [`docs/host-setup.md`](docs/host-setup.md). Building
 `vm` requires `just`; the Go installer also requires `curl` and `tar`. Install
 the repository's default Go toolchain under `~/.local/go`, then add it to the

@@ -55,6 +55,13 @@ is reported separately and the published image remains available.
 
 ## Build cache
 
+Builds are only hermetic if you only reference files within your build directory.
+Core hashes the selected build directory; planner metadata for other paths does
+not extend that cache key. Stage every consumed source, script, configuration,
+and imported artifact inside `build/` before invoking `vm image build`. Compile
+image-owned binaries inside the recipe after cache lookup. Explicit managed
+parents remain dependencies and must be built or pulled first.
+
 Every successful build records a `vm.image.build-input/v1` JSON payload on the
 new image version. Its cache key covers the content, relative path, and mode of
 each regular file in the selected build directory, excluding generated
@@ -187,11 +194,11 @@ environment entries, not as shell fragments, and diagnostics name only the
 argument key. Command-line values may remain in shell history, so this surface
 is not a secret-input mechanism.
 
-The image catalog, manifest, and image-transfer metadata deliberately do not
-persist argument names or values. Stack-format-0.2 arguments remain visible in
-the operator-owned YAML and normalized `stack config` output; direct CLI
-arguments have no durable request record. The resulting disk bytes always
-contribute to the immutable artifact digest.
+Build-input metadata persists argument names and SHA-256 digests of their
+values in the image catalog and transfer metadata, including OCI config labels.
+It does not persist plaintext argument values. Stack arguments also remain
+visible in operator-owned YAML and normalized `stack config` output. The
+resulting disk bytes contribute to the immutable artifact digest.
 
 The checked-in [`library`](../library/README.md) demonstrates explicit root and
 capability build order with Ubuntu, BMC, DHCP, DPU, NAT, NICo, and PXE. Every
@@ -233,10 +240,12 @@ new capacity unallocated intentionally.
 
 ## Identity, storage, and retention
 
-Identity version 4 adds the effective CPU model to the layer content digest,
+New images use identity version 5 and the zero-block-aware content digest
+specified in [image transfer](image-transfer.md#disk-content-digest).
+Identity version 4 introduced the effective CPU model to the layer content digest,
 parent hash, virtual size, format, architecture, other runtime defaults, SSH
 user, and probe registration covered by identity version 3. A child build that
-omits `vm.cpu_model` inherits its parent's value before its identity is
+omits `local.vm_cpu_model` inherits its parent's value before its identity is
 calculated; an explicit value replaces it. Image identity continues to exclude
 local names, version counters, timestamps, paths, and database IDs. Existing
 identity-version-2 and identity-version-3 artifacts retain their hashes and

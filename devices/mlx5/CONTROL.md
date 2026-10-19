@@ -240,16 +240,20 @@ every backend start. This leaves tenant and HBN offload settings unchanged.
 
 ## Persisted identity
 
-Device firmware state uses JSON schema 3. Each new logical device gets a
+Parameter-controlled device firmware state uses JSON schema 4. Supported schema-3
+snapshots migrate after validating explicit parameters for saved non-default
+settings; migration preserves identity. Older unsupported prototype schemas
+require a fresh device. See [device boot parameters](README.md#device-boot-parameters).
+
+Each new logical device gets a
 persisted random 32-bit MAC prefix and a serial consisting of `VM` followed by
 24 uppercase hexadecimal digits from 96 random bits. MACs are `02:<identity bytes>:<function>`;
-host PF is function 0, VFs are 1–16, and the DPU client is 255. Server snapshot
+host PF is function 0, VFs are 1–32, and the DPU client is 255. Server snapshot
 BAR offset `0x30` exposes the identity, and the private client configuration
-protocol is `MLX5CFG4` (104 bytes, including the optional factory MAC). Older prototype schemas must be recreated; they are
-rejected without replacing their state.
+protocol is `MLX5CFG4` (104 bytes, including the optional factory MAC).
 
 The shared device parameter `mac` overrides the factory base address. Function
-addresses add their function number to that base. Schema 3 has an optional
+addresses add their function number to that base. The snapshot has an optional
 `base_mac` field; unconfigured devices omit it and retain their generated MACs.
 The authority persists parameter changes at startup before publishing readiness,
 while vmctl coordinates a restart of every attached VM. Omitting `mac` retains
@@ -257,7 +261,7 @@ the saved identity. Guest MFT writes still cannot modify the factory MAC.
 Standalone guest backends must include support for snapshot offset `0x58` to
 consume a configured base MAC.
 
-Both clients obtain the serial from that authority before becoming ready and
+Both clients resolve the shared persisted identity locally before becoming ready and
 cache an identical 128-byte VPD image. The standard records contain an identifier,
 part number (`PN`), serial (`SN`), read-only checksum (`RV`), and end tag. Linux
 exposes the records through `/sys/bus/pci/devices/<BDF>/vpd`. Reading VPD never

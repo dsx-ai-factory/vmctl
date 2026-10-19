@@ -288,7 +288,12 @@ check-workflows:
 
 # Run repository-structure and workflow checks without executing Go tests.
 [group("check")]
-check-repository: check-license check-workflows check-clean-integration check-library check-examples
+check-repository: check-license check-workflows check-clean-integration check-library check-examples check-release-packaging
+
+# Verify archive installation instructions through the real packaging scripts.
+[group("check")]
+check-release-packaging:
+    bash "{{ justfile_directory() }}/scripts/check-release-packaging-test.sh"
 
 # Run the pull-request gate locally through the same entry points used by CI.
 [group("check")]

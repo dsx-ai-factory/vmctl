@@ -71,7 +71,7 @@ for arch in amd64 arm64; do
       -o "$stage/vm" ./cmd/vm
   chmod 0755 "$stage/vm"
   install -m 0644 "$REPOSITORY_DIR/LICENSE" "$stage/LICENSE"
-  install -m 0644 "$REPOSITORY_DIR/README.md" "$stage/README.md"
+  install -m 0644 "$REPOSITORY_DIR/packaging/release/README.md" "$stage/README.md"
 
   tar --sort=name --mtime="@${SOURCE_DATE_EPOCH}" --owner=0 --group=0 \
     --numeric-owner -C "$work_dir" -cf "$work_dir/$archive_root.tar" "$archive_root"

@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # Canonical machine specification
 
-Machine creation resolves all effective desired configuration into one
+Machine creation resolves canonical desired configuration into one
 `ResolvedMachineSpec` before it constructs a durable `domain.Machine`. The
 specification is an ephemeral application value, not a second state record and
 not a public API.
@@ -28,7 +28,7 @@ does not erase a lower value unless stated otherwise.
 | machine identity and owner | generated UUID; CLI or stack machine name; stack ownership when applicable | command and stack adapters require a non-empty name; catalog registration rechecks UUID, name, and ownership conflicts | `ID`, `Name`, `Stack`; stack adoption checks ownership before reuse |
 | image identity | explicit CLI or stack selection | the catalog resolves tag, UUID, or hash before canonical resolution | `Image`, `BackingImageID`, `BackingImageHash`; stack drift compares the complete resolved identity and backing hash |
 | architecture | host ISA; stack `arch`; `create --arch` or `run --arch` | empty or `host` selects the host ISA. `x86`, `x86_64`, and `amd64` normalize to `x86_64`; `aarch`, `aarch64`, and `arm64` normalize to `aarch64`. The selected ISA must match image metadata, so cross-ISA execution is intentional rather than inferred from an image. | canonical `Arch`; stack drift compares the resolved value |
-| CPU model | acceleration-specific platform default; inherited image `vm.cpu_model`; stack `cpu_model` | Native KVM defaults to `host`; TCG defaults to `cortex-a72` for aarch64 and portable `qemu64` for x86_64. An image layer inherits its parent CPU model when its build metadata omits one. A stack value is the final override and is passed as one QEMU `-cpu` expression. | `CPUModel`; stack drift compares the effective value |
+| CPU model | empty platform value; inherited image `vm.cpu_model`; stack `cpu_model` | Native KVM defaults to `host`; TCG defaults to `cortex-a72` for aarch64 and portable `qemu64` for x86_64. An image layer inherits its parent CPU model when its build metadata omits one. A stack value is the final override and is passed as one QEMU `-cpu` expression. | `CPUModel`; stack drift compares the inherited or overridden expression. An empty value defers the acceleration-specific default to runtime launch |
 | machine type, SMBIOS manufacturer, product, and serial, NIC model, firmware | platform empty; stack `smbios.manufacturer`, `smbios.product`, `smbios.serial`, `nic_model`, and `firmware` overrides | QEMU selects an architecture-appropriate machine and `virtio-net-pci` NIC by default. A missing or inaccessible KVM device selects TCG, as does a recognized ARM host-CPU probe failure during automatic KVM startup; both paths emit a warning. Cross-ISA guests also use TCG. An explicit machine `accel=` option takes precedence and is never replaced by the automatic probe. SMBIOS values are mirrored into the system and baseboard records and must not contain commas or newlines; relative firmware paths resolve from the stack file directory. | matching `domain.Machine` fields; stack drift compares every resolved value |
 | CPU count and memory | platform 2 CPUs and 2048 MiB; image metadata; non-zero stack/CLI override | both resolved values must be greater than zero; a negative explicit value reaches the same resolved-resource diagnostic | `CPUs`, `MemoryMiB`; stack drift compares effective values and restart-reconciles changes while preserving machine identity and disk |
 | HugeTLB backing | platform `false`; stack `hugetlb_backed` boolean | host default-size HugeTLB pool and allocation permission required when enabled | `HugetlbBacked`; persisted and restart-reconciled without replacing the disk |
@@ -37,7 +37,7 @@ does not erase a lower value unless stated otherwise.
 | egress and publications | platform disabled; stack/CLI can enable egress; publications come from stack/CLI | publications require effective egress; the current stack schema additionally requires explicit `allow_egress: true` when `publish` is declared; publication endpoints and catalog conflicts are validated before registration and transactionally rechecked | `AllowEgress`, `Publications`; stack drift compares effective egress and ordered normalized publications |
 | guest environment | stack values | names, values, count, and encoded size are validated; values stay out of diagnostics, traces, provenance, and private operation snapshots | `Env`; stack drift compares effective values but diagnostics reveal only that the environment changed |
 | readiness and health | image registration; stack or `--probes-file` override | probe files and image metadata normalize before resolution; the canonical resolver composes the effective registration; waiting for a disabled readiness probe fails before creation | `ImageProbes`, `ProbeOverride`, `Probes`; stack drift compares defaults, overrides, and effective probes |
-| boot-once-network and SSH user | platform `vm` SSH user when no image exists; image metadata replaces it and supplies boot-once-network | the bound BMC may separately arm transient one-shot network boot state; that state does not change resolved machine intent | `BootOnceNetwork`, `SSHUser`; stack drift compares both resolved values, while `PendingBootOnceNetwork` is runtime control state |
+| boot-once-network and SSH user | platform `vm` SSH user when no image exists; image metadata replaces it and supplies boot-once-network | the bound BMC may separately arm transient one-shot network boot state; that state does not change resolved machine intent | `BootOnceNetwork`, `SSHUser`; stack drift compares both resolved values, while `BootSetting` and `BootIntent` are runtime control state |
 | vsock CID | deterministic derivation from the generated machine UUID | catalog registration rechecks uniqueness | `VsockCID`; stack drift compares the deterministic value |
 
 Project configuration currently selects the state directory but contributes no
@@ -48,13 +48,15 @@ specification.
 ### One-shot network boot
 
 On new machine creation, the image's `BootOnceNetwork` preference initializes
-`PendingBootOnceNetwork`. Runtime launch uses only that pending request (or the
-request reserved by an accepted restart), never the immutable image preference.
-A successful launch consumes the request; a failed launch retains it for retry.
-The image preference remains unchanged for stack drift comparison. An explicit
-BMC network selection arms another one-shot request, while disk selection
-cancels the unreserved pending request. A later selection does not change a boot
-request already reserved by an accepted restart.
+a one-time network `BootSetting`. An accepted start or restart saves an immutable
+`BootIntent` before runtime effects. Launch uses that reservation, never the
+immutable image preference. Observed execution consumes the matching one-time
+setting and completes the intent; interrupted accepted work remains recoverable.
+A later selection changes the future setting without changing an accepted
+reservation, and completion cannot consume a newer selection. The legacy BMC
+disk selection clears the future override; the generic API can instead select
+an explicit one-time disk boot. Persistent settings remain effective after boot.
+See [boot selection and recovery](bmc-media-boot-once.md) for the full contract.
 
 Existing machine records are not re-armed on upgrade. Their pending or reserved
 requests are honored as stored, even when their image still declares network

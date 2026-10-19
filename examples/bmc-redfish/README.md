@@ -25,7 +25,7 @@ placing either service directly on the dataplane.
 
 The target build directly reuses `examples/simple-pxe/workload/`. The PXE VM
 uses the same pinned Ubuntu 26.04 live-server ISO, kernel, initrd, and checksum
-as `examples/simple-pxe/pxe-server/`; there is no separate inventory OS image. Each blank
+as `library/network/pxe/build/`; there is no separate inventory OS image. Each blank
 node boots that Ubuntu live environment with an inventory-only autoinstall
 seed. The environment sends CPU, memory, disk, and NIC data to `bmc-pxe` and
 waits for its assigned BMC's reset generation to change. The PXE controller
@@ -43,13 +43,17 @@ masquerades package traffic needed by the Ubuntu installer.
 Run it from the repository root:
 
 ```sh
+export VM_BIN=vm
+command -v vm
+systemctl --user show vm-daemon.service -p MainPID -p ExecStart
 ./examples/bmc-redfish/run.sh
 ./examples/bmc-redfish/verify.sh
 ```
 
-The wrappers use the default user state directory. Set `VM_STATE_DIR` to select
-another catalog, or set `VM_BIN=vm` to use the executable from `PATH`
-explicitly.
+Before running the wrappers, confirm that the installed client path matches
+the daemon executable. Keep `VM_BIN=vm` exported: the legacy wrapper otherwise
+defaults to a checkout-local executable. The wrappers use the default user state
+directory; set `VM_STATE_DIR` to select another catalog.
 
 The builds, two networks, deterministic service/target MAC addresses,
 dependencies, and six VMs are declared in `vm.yaml`. The wrapper retains only
