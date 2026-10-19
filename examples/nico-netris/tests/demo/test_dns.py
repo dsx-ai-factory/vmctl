@@ -89,7 +89,39 @@ class DNSTests(unittest.TestCase):
     @patch.object(dns.subprocess, 'run')
     def test_missing_marker_without_failed_boot_is_not_retried(self, run, exists):
         run.return_value = subprocess.CompletedProcess([], 0, '{"status":"done"}', '')
-        with self.assertRaisesRegex(RuntimeError, 'refusing an unexplained retry'):
+        with patch.object(dns.time, 'monotonic', side_effect=[0, 0, 0, 301]), \
+             self.assertRaisesRegex(RuntimeError, 'readiness marker.*300 seconds'):
+            dns.resume_boot()
+        self.assertEqual(run.call_count, 1)
+
+    def test_transient_patch_failure_is_retried(self):
+        argv = ['/snap/bin/microk8s', 'kubectl', 'patch', 'deployment/example']
+        refused = subprocess.CompletedProcess(argv, 1, '', 'dial tcp: connection refused')
+        success = subprocess.CompletedProcess(argv, 0, 'patched', '')
+        with patch.object(dns.subprocess, 'run', side_effect=[refused, success]) as run, \
+             patch.object(dns.time, 'sleep'), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(dns.kubernetes(argv).stdout, 'patched')
+        self.assertEqual(run.call_count, 2)
+
+    def test_permanent_patch_failure_is_not_retried(self):
+        failure = subprocess.CompletedProcess(['kubectl'], 1, '', 'Error from server (Forbidden)')
+        with patch.object(dns.subprocess, 'run', return_value=failure) as run:
+            with self.assertRaises(subprocess.CalledProcessError):
+                dns.kubernetes(['kubectl'])
+        self.assertEqual(run.call_count, 1)
+
+    def test_transient_api_failure_has_a_deadline(self):
+        failure = subprocess.CompletedProcess(['kubectl'], 1, '', 'connection refused')
+        with patch.object(dns.subprocess, 'run', return_value=failure), \
+             patch.object(dns.time, 'monotonic', side_effect=[0, 181]):
+            with self.assertRaisesRegex(RuntimeError, 'Kubernetes API.*180 seconds'):
+                dns.kubernetes(['kubectl'])
+
+    def test_delayed_marker_does_not_restart_first_boot(self):
+        with patch.object(dns.subprocess, 'run', return_value=subprocess.CompletedProcess(
+                [], 0, '{"status":"done"}', '')) as run, \
+             patch.object(dns.Path, 'exists', side_effect=[False, False, True]), \
+             patch.object(dns.time, 'sleep'), contextlib.redirect_stdout(io.StringIO()):
             dns.resume_boot()
         self.assertEqual(run.call_count, 1)
 

@@ -10,6 +10,31 @@ import sys
 import time
 
 
+def kubernetes(argv, *, timeout=45, capture_output=False, text=True, check=True):
+    """Tolerate bootstrap API restarts without retrying rejected mutations."""
+    deadline = time.monotonic() + 180
+    transient = ('connection refused', 'connection reset by peer', 'unexpected eof',
+                 'tls handshake timeout', 'i/o timeout', 'serviceunavailable',
+                 'server is currently unable to handle the request')
+    while True:
+        try:
+            result = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            if time.monotonic() >= deadline:
+                raise RuntimeError('NICo Kubernetes API did not recover within 180 seconds') from None
+        else:
+            if result.returncode == 0:
+                if not capture_output and result.stdout:
+                    print(result.stdout, end='', flush=True)
+                return result
+            if not any(message in (result.stderr or '').lower() for message in transient):
+                result.check_returncode()
+            if time.monotonic() >= deadline:
+                raise RuntimeError('NICo Kubernetes API did not recover within 180 seconds')
+        print('Waiting for NICo Kubernetes API during bootstrap', flush=True)
+        time.sleep(5)
+
+
 def runtime_dns_link(links):
     matches = [link['ifname'] for link in links
                if link.get('address') == '52:54:00:12:34:56'
@@ -36,7 +61,7 @@ def configure_runtime_dns():
                     ['resolvectl', 'flush-caches']):
         subprocess.run(command, check=True, timeout=30)
     # CoreDNS inherits upstream resolvers when its pod starts.
-    subprocess.run(['/snap/bin/microk8s', 'kubectl', '-n', 'kube-system',
+    kubernetes(['/snap/bin/microk8s', 'kubectl', '-n', 'kube-system',
                     'rollout', 'restart', 'deployment/coredns'], check=True, timeout=45)
 
 
@@ -84,7 +109,7 @@ def guest():
     base = ['/snap/bin/microk8s', 'kubectl', '--request-timeout=30s']
     deadline = time.monotonic() + 600
     while True:
-        result = subprocess.run(base + ['get', 'deployments,statefulsets', '-A', '-o', 'json'],
+        result = kubernetes(base + ['get', 'deployments,statefulsets', '-A', '-o', 'json'],
                                 capture_output=True, text=True, timeout=45)
         if result.returncode == 0:
             workloads = json.loads(result.stdout)
@@ -95,7 +120,7 @@ def guest():
         print('Waiting for NICo workloads before configuring DNS', flush=True)
         time.sleep(10)
     configure_runtime_dns()
-    server = json.loads(subprocess.run(base + ['-n', 'kube-system', 'get', 'service', 'kube-dns', '-o', 'json'],
+    server = json.loads(kubernetes(base + ['-n', 'kube-system', 'get', 'service', 'kube-dns', '-o', 'json'],
         check=True, capture_output=True, text=True, timeout=45).stdout)['spec']['clusterIP']
     for item in workloads['items']:
         meta = item['metadata']
@@ -106,7 +131,7 @@ def guest():
                 check=True, capture_output=True, text=True, timeout=45).stdout.splitlines())
             containers = cached_dpf_containers(spec, cached)
             if containers:
-                subprocess.run(base + ['-n', namespace, 'patch', item['kind'], name,
+                kubernetes(base + ['-n', namespace, 'patch', item['kind'], name,
                     '--type=strategic', '-p', json.dumps({'spec': {'template': {'spec': {
                         'containers': containers}}}})], check=True, timeout=45)
         if not needs_dns_configuration(namespace, name):
@@ -114,12 +139,12 @@ def guest():
         patch = workload_patch(spec, namespace, name, server)
         if all(spec.get(key) == value for key, value in patch['spec']['template']['spec'].items()):
             continue
-        subprocess.run(base + ['-n', namespace, 'patch', item['kind'], name,
+        kubernetes(base + ['-n', namespace, 'patch', item['kind'], name,
                                '--type=merge', '-p', json.dumps(patch)], check=True, timeout=45)
 
     # Ordered StatefulSet rollouts can stall behind unhealthy pods created
     # before this repair. Replace only site-agent pods with the old DNS config.
-    agents = json.loads(subprocess.run(base + ['-n', 'nico-rest', 'get', 'pods', '-o', 'json'],
+    agents = json.loads(kubernetes(base + ['-n', 'nico-rest', 'get', 'pods', '-o', 'json'],
         check=True, capture_output=True, text=True, timeout=45).stdout)
     for pod in agents['items']:
         if not any(owner.get('kind') == 'StatefulSet' and owner.get('name') == 'nico-rest-site-agent'
@@ -127,7 +152,7 @@ def guest():
             continue
         desired = dns_patch(pod['spec'], 'nico-rest', server)['spec']['template']['spec']
         if pod['spec'].get('dnsPolicy') != 'None' or pod['spec'].get('dnsConfig') != desired['dnsConfig']:
-            subprocess.run(base + ['-n', 'nico-rest', 'delete', 'pod', pod['metadata']['name'],
+            kubernetes(base + ['-n', 'nico-rest', 'delete', 'pod', pod['metadata']['name'],
                                    '--wait=false', '--ignore-not-found'], check=True, timeout=45)
 
 
@@ -147,7 +172,17 @@ def resume_boot():
         print('NICo first-boot setup is ready', flush=True)
         return
     if status != 'error':
-        raise RuntimeError('NICo first boot has no readiness marker; refusing an unexplained retry')
+        # restore-ready runs after cloud-final and clears the marker while it
+        # revalidates. Observe that transition without rerunning first boot.
+        deadline = time.monotonic() + 300
+        while time.monotonic() < deadline:
+            if Path('/run/vm-nico-control-plane-ready').exists():
+                print('NICo readiness revalidation passed', flush=True)
+                return
+            print('Waiting for NICo readiness revalidation', flush=True)
+            time.sleep(5)
+        raise RuntimeError('NICo readiness marker was not published within 300 seconds; '
+                           'inspect vm-nico-restore-ready.service and cloud-final.service')
     print('Retrying failed NICo first boot once after DNS repair', flush=True)
     import os
     fd = os.open('/var/log/nico-netris-resume.log', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)

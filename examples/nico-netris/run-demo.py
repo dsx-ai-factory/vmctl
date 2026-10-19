@@ -304,7 +304,7 @@ def managed(args):
         finally:
             if getattr(args, 'cleanup', False):
                 print('[cleanup] removing demo VMs and their networks', flush=True)
-                command(stack + ['down', '--force'], timeout=600)
+                command(stack + ['down', '--force', '--volumes'], timeout=600)
             else:
                 print('[deployment] stack retained; inspect with vm stack -f '
                       + str(STACK) + ' ps', flush=True)

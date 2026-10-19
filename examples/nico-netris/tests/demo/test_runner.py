@@ -98,7 +98,7 @@ class RunnerTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             with self.assertRaisesRegex(RuntimeError, 'partial startup'):
                 demo.managed(SimpleNamespace(cleanup=True))
-        self.assertEqual(command.call_args.args[0][-2:], ['down', '--force'])
+        self.assertEqual(command.call_args.args[0][-3:], ['down', '--force', '--volumes'])
 
     @patch.object(demo, 'verify_client')
     @patch.object(demo, 'command')
@@ -204,7 +204,7 @@ class ExtendedChecksTests(unittest.TestCase):
         self.assertTrue(any(str(a).endswith('tests/fabric-nfs/run.py') for argv in calls for a in argv))
         self.assertFalse(any('enroll' in argv for argv in calls))
         self.assertNotIn(['cluster-membership'], calls)
-        self.assertEqual(calls[-1][-2:], ['down', '--force'])
+        self.assertEqual(calls[-1][-3:], ['down', '--force', '--volumes'])
 
     def test_default_deployment_is_retained_after_checks(self):
         status, calls = self.exercise(cleanup=False)
@@ -228,7 +228,7 @@ class ExtendedChecksTests(unittest.TestCase):
         self.assertLess(fabric, enrollment)
         self.assertLess(enrollment, calls.index(['fabric-link']))
         self.assertNotIn(['cluster-membership'], calls)
-        self.assertEqual(calls[-1][-2:], ['down', '--force'])
+        self.assertEqual(calls[-1][-3:], ['down', '--force', '--volumes'])
 
 
 if __name__ == '__main__':

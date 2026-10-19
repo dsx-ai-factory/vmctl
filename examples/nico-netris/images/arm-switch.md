@@ -18,7 +18,9 @@ Prepare an offline payload with `tests/arm-switch/prepare-payload.py`. Its
 `--help` lists the required agent, FEX, minimal x86 rootfs and ARM dependency
 package inputs. The agent and FEX hashes are pinned in that helper; supply
 and verify the rootfs hash separately. No enrolled guest or controller
-credentials belong in the image or payload.
+credentials belong in the image or payload. The launcher source lives in the
+image build context and is compiled inside the build VM. The recipe installs
+`gcc` and `libc6-dev` from Ubuntu; preparing vendor payloads requires no host compiler.
 
 ```sh
 PKR_VAR_payload_dir=/absolute/path/to/prepared-payload \

@@ -100,7 +100,7 @@ build {
     inline = ["mkdir -p /tmp/arm-switch-runtime"]
   }
   provisioner "file" {
-    sources = ["nvue-prototype.py", "nvue-apply-prototype.py", "boot-native.py",
+    sources = ["nvue-prototype.py", "nvue-apply-prototype.py", "boot-native.py", "nv-launcher.c", "build-launcher.sh",
       "run-agent-probe.py", "run-monitor.py", "check-native.py", "arm-monitor.ini",
       "netris-native-restore.service", "netris-arm-agent.service", "netris-arm-agent.timer",
       "netris-arm-monitor.service", "install-runtime.sh", "prepare-image.py", "configure-switch.py"]
@@ -121,7 +121,9 @@ build {
       "sudo install -m 755 /tmp/netris-vendor/opt/netris/bin/telescope /opt/netris/bin/telescope",
       "sudo mkdir -p /opt/netris/cert",
       "sudo install -m 644 /tmp/netris-vendor/opt/netris/cert/service.pem /opt/netris/cert/service.pem",
-      "sudo cp /tmp/arm-payload/nv-launcher /tmp/arm-switch-runtime/nv-launcher",
+      "sudo apt-get update",
+      "sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gcc libc6-dev",
+      "sudo sh /tmp/arm-switch-runtime/build-launcher.sh",
       "sudo bash /tmp/arm-switch-runtime/install-runtime.sh",
       "sudo python3 /tmp/arm-switch-runtime/prepare-image.py",
       "sudo rm -rf /tmp/arm-payload /tmp/netris-vendor /tmp/arm-switch-runtime"

@@ -10,7 +10,6 @@ Stage this payload with build-image.sh as described in images/arm-switch.md.
 import argparse
 import hashlib
 from pathlib import Path
-import platform
 import shutil
 import subprocess
 import tarfile
@@ -37,8 +36,6 @@ def main():
                         help='Directory containing ARM/all dependency .debs; repeatable')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
-    if platform.machine() != 'aarch64':
-        parser.error('Run on ARM64 so the nv launcher is compiled natively')
     for key, expected in dict(PINNED, rootfs=args.rootfs_sha256).items():
         if digest(getattr(args, key)) != expected:
             parser.error('Checksum mismatch: ' + key)
@@ -58,8 +55,6 @@ def main():
             raise ValueError('Conflicting package filename: ' + package.name)
         shutil.copyfile(package, destination)
     shutil.copyfile(args.agent, output / 'agent.deb')
-    subprocess.run(['cc', '-O2', '-Wall', '-Wextra', '-Werror',
-                    str(Path(__file__).with_name('nv-launcher.c')), '-o', str(output / 'nv-launcher')], check=True)
     with tempfile.TemporaryDirectory(prefix='arm-switch-payload-') as directory:
         stage = Path(directory)
         subprocess.run(['dpkg-deb', '-x', str(args.fex), str(stage / 'fex')], check=True)
