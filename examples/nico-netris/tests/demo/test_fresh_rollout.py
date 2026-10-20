@@ -14,6 +14,25 @@ M = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(M)
 
 class FreshRolloutTest(unittest.TestCase):
+    def test_deployment_unqualified_status_runs_remaining_checks(self):
+        def execute(command, **kwargs):
+            if command[-1].endswith('run-demo.py'):
+                raise subprocess.CalledProcessError(2, command)
+        with patch.object(M.subprocess, 'run', side_effect=execute) as run:
+            M.rollout(Path('/payload'), Path('/plan'), {})
+        self.assertTrue(run.call_args_list[-1].args[0][-2].endswith('03_tenant_allocations.py'))
+
+    def test_deployment_failure_stops_before_demo_steps(self):
+        for status in (1, 143):
+            with self.subTest(status=status):
+                def execute(command, **kwargs):
+                    if command[-1].endswith('run-demo.py'):
+                        raise subprocess.CalledProcessError(status, command)
+                with patch.object(M.subprocess, 'run', side_effect=execute) as run:
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        M.rollout(Path('/payload'), Path('/plan'), {})
+                self.assertEqual(run.call_count, 3)
+
     def test_build_failure_preserves_existing_lab(self):
         with patch.object(M.subprocess, 'run', side_effect=subprocess.CalledProcessError(1, 'build')) as run:
             with self.assertRaises(subprocess.CalledProcessError):

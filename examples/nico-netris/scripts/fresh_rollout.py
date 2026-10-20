@@ -45,7 +45,14 @@ def rollout(payload, plan, env):
     print('Removing the existing demo stack and its data volumes', flush=True)
     run(['vm', 'stack', '-f', str(HERE / 'vm.yaml'), 'down', '--force', '--volumes'])
     print('Deploying a fresh demo stack', flush=True)
-    run([sys.executable, '-u', str(HERE / 'run-demo.py')], env=env)
+    try:
+        run([sys.executable, '-u', str(HERE / 'run-demo.py')], env=env)
+    except subprocess.CalledProcessError as error:
+        # run-demo reserves 2 for passing deployment checks with full tenancy
+        # qualification still outstanding. The steps below own that work.
+        if error.returncode != 2:
+            raise
+        print('Deployment checks passed; continuing with tenancy qualification', flush=True)
     for script in STEPS:
         print('Running ' + script, flush=True)
         run([sys.executable, '-u', str(HERE / 'scripts' / script)])
