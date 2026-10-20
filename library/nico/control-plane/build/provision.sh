@@ -47,7 +47,8 @@ python3 /tmp/nico-prepare-prereqs-values \
   "$source_dir/helm-prereqs/preflight.sh" \
   "$source_dir/helm-prereqs/operators/values/postgres-operator.yaml" \
   "$source_dir/helm-prereqs/values/nico-rest.yaml" \
-  "$source_dir/rest-api/temporal-helm/temporal/values-kind.yaml"
+  "$source_dir/rest-api/temporal-helm/temporal/values-kind.yaml" \
+  "$source_dir/rest-api/deploy/kustomize/base/postgres/statefulset.yaml"
 python3 /tmp/nico-prepare-keycloak \
   "$source_dir/helm-prereqs/keycloak/deployment.yaml" \
   "$source_dir/helm-prereqs/keycloak/setup.sh"

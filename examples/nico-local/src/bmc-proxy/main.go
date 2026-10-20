@@ -64,8 +64,9 @@ func instanceFor(value string) (instance, error) {
 	if err != nil {
 		return instance{}, fmt.Errorf("invalid Redfish instance %q: %w", value, err)
 	}
-	if number < 1 || number > 8 || strconv.Itoa(number) != value {
-		return instance{}, fmt.Errorf("invalid Redfish instance %q: expected an integer from 1 through 8", value)
+	// The instance occupies one octet in the generated PF and DPU MACs.
+	if number < 1 || number > 255 || strconv.Itoa(number) != value {
+		return instance{}, fmt.Errorf("invalid Redfish instance %q: expected an integer from 1 through 255", value)
 	}
 	return instance{
 		listenAddress: ":443",

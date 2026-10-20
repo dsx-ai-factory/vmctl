@@ -23,15 +23,15 @@ import (
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func TestInstanceRangeDiagnostic(t *testing.T) {
-	_, err := instanceFor("9")
-	want := `invalid Redfish instance "9": expected an integer from 1 through 8`
+	_, err := instanceFor("256")
+	want := `invalid Redfish instance "256": expected an integer from 1 through 255`
 	if err == nil || err.Error() != want {
 		t.Fatalf("instance diagnostic = %v, want %q", err, want)
 	}
 }
 
 func TestInstanceInventory(t *testing.T) {
-	for number := 1; number <= 8; number++ {
+	for _, number := range []int{1, 8, 9, 71, 72, 255} {
 		got, err := instanceFor(fmt.Sprint(number))
 		if err != nil {
 			t.Fatal(err)
@@ -46,7 +46,7 @@ func TestInstanceInventory(t *testing.T) {
 			t.Fatalf("instance %d: got %+v, want %+v", number, got, want)
 		}
 	}
-	for _, invalid := range []string{"", "0", "9", "-1", "01", "one"} {
+	for _, invalid := range []string{"", "0", "256", "-1", "01", "one"} {
 		if _, err := instanceFor(invalid); err == nil {
 			t.Fatalf("accepted instance %q", invalid)
 		}

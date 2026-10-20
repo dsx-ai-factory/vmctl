@@ -22,7 +22,7 @@ class DNSTests(unittest.TestCase):
         session.start()
         self.addCleanup(session.stop)
 
-    def test_runtime_dns_persists_proxy_and_restarts_cluster_resolver_once(self):
+    def test_runtime_dns_uses_dhcp_and_restarts_cluster_resolver_once(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             runtime = root / 'run/systemd/network/10-netplan-runtime.network'
@@ -39,8 +39,9 @@ class DNSTests(unittest.TestCase):
                 self.assertIn(['networkctl', 'reconfigure', 'enp0s8'], commands)
                 self.assertTrue(any('deployment/coredns' in command for command in commands))
                 content = (root / 'etc/systemd/network/10-netplan-runtime.network.d/50-nico-dns.conf').read_text()
-                self.assertIn('DNS=10.0.2.3\n', content)
-                self.assertIn('UseDNS=no\n', content)
+                self.assertNotIn('10.0.2.3', content)
+                self.assertIn('UseDNS=yes\n', content)
+                self.assertIn('UseDomains=no\n', content)
                 run.reset_mock()
                 dns.configure_runtime_dns()
                 self.assertEqual([call.args[0] for call in run.call_args_list], [['ip', '-j', 'address']])
@@ -206,6 +207,25 @@ class DNSTests(unittest.TestCase):
                 dns.execute(['kubectl'])
         run.assert_not_called()
 
+    def test_recursive_dns_uses_cluster_forwarder_and_preserves_other_config(self):
+        config = {'data': {'forwarders.conf': 'forward-zone:\n    name: .\n    forward-addr: 10.0.2.3\n',
+                           'local_data.conf': 'unchanged'}}
+        with patch.object(dns, 'kubernetes', return_value=subprocess.CompletedProcess(
+                [], 0, json.dumps(config), '')) as run:
+            dns.configure_recursive_dns(['kubectl'], '10.152.183.10')
+        payload = json.loads(run.call_args_list[1].args[0][-1])
+        self.assertEqual(payload, {'data': {'forwarders.conf':
+            'forward-zone:\n    name: .\n    forward-addr: 10.152.183.10\n'}})
+        self.assertIn('restart', run.call_args_list[2].args[0])
+        self.assertIn('status', run.call_args_list[3].args[0])
+
+    def test_recursive_dns_matching_forwarder_does_not_restart(self):
+        config = {'data': {'forwarders.conf': 'forward-zone:\n    name: .\n    forward-addr: 10.152.183.10\n'}}
+        with patch.object(dns, 'kubernetes', return_value=subprocess.CompletedProcess(
+                [], 0, json.dumps(config), '')) as run:
+            dns.configure_recursive_dns(['kubectl'], '10.152.183.10')
+        self.assertEqual(run.call_count, 1)
+
     def test_initial_discovery_waits_for_microk8s_to_start(self):
         workload = {'kind': 'Deployment', 'metadata': {'name': 'nico-api', 'namespace': 'nico-system'},
                     'spec': {'template': {'spec': dns.dns_patch({})['spec']['template']['spec']}}}
@@ -214,7 +234,7 @@ class DNSTests(unittest.TestCase):
                      subprocess.CompletedProcess([], 0, '{"spec":{"clusterIP":"10.152.183.10"}}', ''),
                      subprocess.CompletedProcess([], 0, '{"items":[]}', '')]
         with patch.object(dns.subprocess, 'run', side_effect=responses) as run, \
-             patch.object(dns, 'configure_runtime_dns'), patch.object(dns.time, 'sleep') as sleep, \
+             patch.object(dns, 'configure_runtime_dns'), patch.object(dns, 'configure_recursive_dns'), patch.object(dns.time, 'sleep') as sleep, \
              contextlib.redirect_stdout(io.StringIO()):
             dns.guest()
         self.assertEqual(run.call_count, 4)

@@ -43,7 +43,8 @@ per-VPC BGP sessions. See [fabric-wide integration](vni-flow.md#fabric-wide-inte
 
 ## Prerequisites and invocation
 
-Use the retained, onboarded lab. Configure the boot-service/DPU BGP handoff,
+Use the retained, onboarded lab. The [numbered demo scripts](scripts/README.md)
+capture service-uplink configuration, storage registration and disk/NFS setup. Configure the boot-service/DPU BGP handoff,
 register storage's physical NIC links and a Server Cluster template, prepare the
 storage IP/disk/NFS export, and wait for both NICo machines to become Ready.
 The NFS export must allow the first tenant's eventual allocated address range;

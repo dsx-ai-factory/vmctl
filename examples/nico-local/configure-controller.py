@@ -59,14 +59,14 @@ def runtime_dns_link(links):
 
 
 def configure_runtime_dns():
-    # The VM user-mode network exposes DNS at .3; .2 is its gateway only.
+    # Runtime DHCP supplies the DNS proxy address; it varies by network backend.
     links = json.loads(execute(['ip', '-j', 'address'], check=True,
         capture_output=True, text=True, timeout=30).stdout)
     interface = runtime_dns_link(links)
     if not interface or not Path('/run/systemd/network/10-netplan-runtime.network').exists():
         return
     path = Path('/etc/systemd/network/10-netplan-runtime.network.d/50-nico-dns.conf')
-    desired = '[Network]\nDNS=\nDNS=10.0.2.3\nDomains=\n\n[DHCPv4]\nUseDNS=no\nUseDomains=no\n'
+    desired = '[Network]\nDNS=\nDomains=\n\n[DHCPv4]\nUseDNS=yes\nUseDomains=no\n'
     if path.exists() and path.read_text() == desired:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -77,6 +77,20 @@ def configure_runtime_dns():
     # CoreDNS inherits upstream resolvers when its pod starts.
     kubernetes(['/snap/bin/microk8s', 'kubectl', '-n', 'kube-system',
                     'rollout', 'restart', 'deployment/coredns'], check=True, timeout=45)
+
+
+def configure_recursive_dns(base, server):
+    """Send tenant recursive DNS through the controller's current DNS service."""
+    config = json.loads(kubernetes(base + ['-n', 'nico-system', 'get', 'configmap',
+        'unbound-local-config', '-o', 'json'], capture_output=True).stdout)
+    desired = 'forward-zone:\n    name: .\n    forward-addr: ' + server + '\n'
+    if config.get('data', {}).get('forwarders.conf') == desired:
+        return
+    kubernetes(base + ['-n', 'nico-system', 'patch', 'configmap', 'unbound-local-config',
+        '--type=merge', '-p', json.dumps({'data': {'forwarders.conf': desired}})])
+    kubernetes(base + ['-n', 'nico-system', 'rollout', 'restart', 'deployment/nico-unbound'])
+    kubernetes(base + ['-n', 'nico-system', 'rollout', 'status', 'deployment/nico-unbound',
+        '--timeout=180s'], timeout=200)
 
 
 def dns_patch(spec, namespace='nico-system', server='10.152.183.10'):
@@ -139,6 +153,7 @@ def guest():
     configure_runtime_dns()
     server = json.loads(kubernetes(base + ['-n', 'kube-system', 'get', 'service', 'kube-dns', '-o', 'json'],
         check=True, capture_output=True, text=True, timeout=45).stdout)['spec']['clusterIP']
+    configure_recursive_dns(base, server)
     for item in workloads['items']:
         meta = item['metadata']
         namespace, name = meta['namespace'], meta['name']

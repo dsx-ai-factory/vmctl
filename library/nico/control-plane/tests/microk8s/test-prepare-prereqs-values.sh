@@ -17,6 +17,30 @@ spec = importlib.util.spec_from_file_location("prepare_prereqs_values", script)
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 
+# Exercise the source manifest used by setup.sh, before Kubernetes sees it.
+import yaml
+fixture = script.parent.parent / 'tests/microk8s/testdata/rest-postgres.yaml'
+original = fixture.read_text()
+configured = module.configure_rest_postgres(original)
+before = yaml.safe_load(original)
+after = yaml.safe_load(configured)
+container = after['spec']['template']['spec']['containers'][0]
+assert container['resources']['limits'] == {'cpu': '2', 'memory': '1Gi'}
+assert container['resources']['requests'] == {'cpu': '250m', 'memory': '256Mi'}
+for name in ('livenessProbe', 'readinessProbe'):
+    assert container[name]['timeoutSeconds'] == 10
+assert container['startupProbe'] == {
+    'exec': {'command': ['pg_isready', '-U', 'postgres']},
+    'periodSeconds': 5, 'timeoutSeconds': 10, 'failureThreshold': 60}
+assert after['spec']['volumeClaimTemplates'] == before['spec']['volumeClaimTemplates']
+assert container['env'] == before['spec']['template']['spec']['containers'][0]['env']
+try:
+    module.configure_rest_postgres(original.replace('cpu: "500m"', 'cpu: "8"'))
+except ValueError:
+    pass
+else:
+    raise AssertionError('changed upstream database defaults were silently accepted')
+
 values = """nico-rest-api:
   replicaCount: 3
   nodePort:

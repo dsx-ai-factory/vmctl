@@ -55,12 +55,41 @@ def configure_temporal_values(contents: str) -> str:
     )
 
 
+def configure_rest_postgres(contents: str) -> str:
+    """Configure the standalone REST database before setup.sh applies Kustomize."""
+    contents = replace_once(
+        contents,
+        '            limits:\n              memory: "512Mi"\n              cpu: "500m"',
+        '            limits:\n              memory: "1Gi"\n              cpu: "2"',
+        "standalone PostgreSQL resource limits",
+    )
+    contents = replace_once(
+        contents,
+        '          readinessProbe:\n',
+        '          startupProbe:\n'
+        '            exec:\n'
+        '              command: [pg_isready, -U, postgres]\n'
+        '            periodSeconds: 5\n'
+        '            timeoutSeconds: 10\n'
+        '            failureThreshold: 60\n'
+        '          readinessProbe:\n'
+        '            timeoutSeconds: 10\n',
+        "standalone PostgreSQL readiness probe",
+    )
+    return replace_once(
+        contents,
+        '          livenessProbe:\n',
+        '          livenessProbe:\n            timeoutSeconds: 10\n',
+        "standalone PostgreSQL liveness probe",
+    )
+
+
 def main() -> None:
-    if len(sys.argv) != 8:
+    if len(sys.argv) != 9:
         raise ValueError(
             "usage: prepare-prereqs-values.py VAULT_VALUES PREREQUISITE_VALUES "
             "UNSEAL_SCRIPT PREFLIGHT_SCRIPT POSTGRES_OPERATOR_VALUES "
-            "NICO_REST_VALUES TEMPORAL_VALUES"
+            "NICO_REST_VALUES TEMPORAL_VALUES REST_POSTGRES_MANIFEST"
         )
 
     vault_path = pathlib.Path(sys.argv[1])
@@ -257,6 +286,10 @@ def main() -> None:
     temporal_path = pathlib.Path(sys.argv[7])
     temporal_values = configure_temporal_values(temporal_path.read_text(encoding="utf-8"))
     temporal_path.write_text(temporal_values, encoding="utf-8")
+
+    postgres_path = pathlib.Path(sys.argv[8])
+    postgres_manifest = configure_rest_postgres(postgres_path.read_text(encoding="utf-8"))
+    postgres_path.write_text(postgres_manifest, encoding="utf-8")
 
 
 if __name__ == "__main__":

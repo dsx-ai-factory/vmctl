@@ -89,6 +89,28 @@ class Lab:
 
 
 class FlowTests(unittest.TestCase):
+    def test_vni_pool_preparation_uses_verified_netris_vnis_before_nico_creation(self):
+        lab = Lab()
+        prepared = []
+        def prepare(vni):
+            prepared.append(vni)
+            lab.calls.append(('prepare-vni', vni))
+        flow.execute(plan(), lab.netris, lab.nico, lab.sync, lab.qualify,
+                     prepare_vni=prepare, report=lambda _: None)
+        self.assertEqual(prepared, [13, 14])
+        for vni in prepared:
+            before = lab.calls.index(('prepare-vni', vni))
+            created = next(i for i, c in enumerate(lab.calls)
+                           if c[:3] == ('nico', 'POST', '/vpc') and c[3]['vni'] == vni)
+            self.assertLess(before, created)
+
+    def test_vni_pool_failure_stops_nico_creation(self):
+        lab = Lab()
+        with self.assertRaisesRegex(RuntimeError, 'pool unavailable'):
+            flow.execute(plan(), lab.netris, lab.nico, lab.sync, lab.qualify,
+                         prepare_vni=Mock(side_effect=RuntimeError('pool unavailable')))
+        self.assertFalse(any(c[:3] == ('nico', 'POST', '/vpc') for c in lab.calls))
+
     def test_empty_first_storage_last_with_matched_vnis(self):
         lab = Lab(); networks = lab.run()
         writes = [c for c in lab.calls if len(c)==4 and c[1] in ('POST','PUT')]

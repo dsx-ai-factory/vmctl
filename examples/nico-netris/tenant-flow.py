@@ -189,7 +189,7 @@ def sync_storage_policy(controller, plan, networks, request):
         raise RuntimeError('Failed to synchronize controller-derived storage attachment')
 
 
-def execute(plan, netris, nico, sync, qualify, *, ready=wait_ready, report=print, attach_policy=None):
+def execute(plan, netris, nico, sync, qualify, *, ready=wait_ready, report=print, attach_policy=None, prepare_vni=None):
     """Run ordered stages; a failure propagates before any later stage executes."""
     validate(plan)
     tenants = plan['tenants']
@@ -226,6 +226,8 @@ def execute(plan, netris, nico, sync, qualify, *, ready=wait_ready, report=print
         raise RuntimeError('Netris allocated the same L3 VNI to both tenant VPCs')
     report('2. Create NICo VPCs with the allocated VNIs and compute prefixes')
     for tenant, network in zip(tenants, networks):
+        if prepare_vni is not None:
+            prepare_vni(network['vni'])
         vpc = nico('POST', '/vpc', {'name': tenant['name'], 'description': OWNER,
             'siteId': tenant['siteId'], 'networkVirtualizationType': 'FNN',
             'routingProfile': 'internal', 'vni': network['vni']})
@@ -274,7 +276,7 @@ def execute(plan, netris, nico, sync, qualify, *, ready=wait_ready, report=print
     return networks
 
 
-def run(demo, args):
+def run(demo, args, *, prepare_vni=None):
     plan = json.loads(Path(args.tenant_flow).read_text())
     validate(plan)
     demo.verify_client()
@@ -295,6 +297,8 @@ def run(demo, args):
                 '--wait-seconds', '600' if attempt == 0 else '0'],
                 input=script, text=True, timeout=780 if attempt == 0 else 180)
     options = {}
+    if prepare_vni is not None:
+        options['prepare_vni'] = prepare_vni
     if plan.get('tor2Platform', 'eos') == 'nvue':
         options['attach_policy'] = lambda p, n: sync_storage_policy(args.netris_vm, p, n, netris)
     execute(plan, netris, nico, lambda p, n: sync_policy(args.netris_vm, p, n), qualify, **options)

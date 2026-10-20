@@ -495,3 +495,8 @@ runner checks this image-owned setup without reconfiguring networking or
 restarting bootstrap. Rebuild the Netris image to use this startup contract.
 Bootstrap attempts retain separate root-only `install.*.log` files under
 `/var/lib/netris-bootstrap`; `install.log` points to the latest attempt.
+
+## Runtime demo steps
+
+Use the [numbered setup scripts](scripts/README.md) for the service uplink,
+storage registration, persistent NFS setup and tenant allocation flow.
