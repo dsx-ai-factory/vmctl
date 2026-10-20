@@ -74,10 +74,10 @@ class ReleaseTests(unittest.TestCase):
 
 class ControllerTests(unittest.TestCase):
     def test_controller_management_ip_and_existing_forms(self):
-        for value in ('10.78.0.10', 'netris.nico-netris.test', '::hostName::'):
+        for value in ('192.168.50.2', 'netris.nico-netris.test', '::hostName::'):
             self.assertEqual(agent.enrollment_controller(value), 'netris.nico-netris.test')
 
     def test_unrelated_controller_is_rejected(self):
-        for value in ('10.78.0.11', '127.0.0.1', 'other.example', 'https://10.78.0.10'):
+        for value in ('192.168.50.3', '127.0.0.1', 'other.example', 'https://192.168.50.2'):
             with self.assertRaisesRegex(ValueError, 'Unexpected enrollment controller'):
                 agent.enrollment_controller(value)

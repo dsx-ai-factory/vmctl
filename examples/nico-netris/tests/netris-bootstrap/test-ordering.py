@@ -19,6 +19,9 @@ def verify(service):
         # this test checks the ordering graph without needing a built image.
         service = service.replace('/usr/local/libexec/netris/bootstrap.sh', '/bin/true')
         (root / 'netris-bootstrap.service').write_text(service)
+        network = SERVICE.with_name('netris-network.service').read_text().replace(
+            '/usr/local/libexec/netris/configure-network.sh', '/bin/true')
+        (root / 'netris-network.service').write_text(network)
         for target in ('multi-user', 'cloud-init', 'network-online', 'sysinit', 'basic', 'shutdown'):
             (root / f'{target}.target').write_text('[Unit]\nDescription=Boot ordering fixture\n')
         (root / 'default.target').write_text('[Unit]\nDescription=Boot transaction\nWants=multi-user.target cloud-init.target\n')
@@ -28,7 +31,8 @@ def verify(service):
         parser = configparser.ConfigParser(interpolation=None)
         parser.read_string(service)
         for target, unit in [('cloud-init.target', 'cloud-final.service'),
-                             (parser['Install']['WantedBy'], 'netris-bootstrap.service')]:
+                             (parser['Install']['WantedBy'], 'netris-bootstrap.service'),
+                             ('cloud-init.target', 'netris-network.service')]:
             wants = root / f'{target}.wants'
             wants.mkdir(exist_ok=True)
             (wants / unit).symlink_to(root / unit)

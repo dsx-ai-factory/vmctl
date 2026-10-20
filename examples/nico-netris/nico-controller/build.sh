@@ -34,6 +34,10 @@ PKR_VAR_nico_local_native_doca_spec="$inputs/native-doca-spec.json" \
 PKR_VAR_nico_local_ovs_cni_artifacts="$cni" \
 PKR_VAR_nico_local_dpu_image="$staging/dpu-image.vmi" \
 PKR_VAR_nico_local_host_image="$staging/host-image.vmi" \
-  bash "$directory/../build-image.sh" nico-netris/nico-controller \
+  bash "$directory/../build-image.sh" nico-netris/nico-controller-lab \
     "$repo/library/nico/lab-arm64/build" \
     --arg nico_build_cpus=16 --arg nico_build_memory_mib=32768
+
+# A small final child packages example-owned startup and the default probes.
+PKR_VAR_nico_shared_startup="$repo/examples/nico-local" \
+  bash "$directory/../build-image.sh" nico-netris/nico-controller "$directory/build"

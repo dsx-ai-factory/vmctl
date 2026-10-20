@@ -28,7 +28,7 @@ def main():
             demo.command(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(key)])
             demo.command(['python3', str(HERE.parents[1] / 'bootstrap-switch.py'),
                           '--machine', 'nico-netris-oob-smoke-switch', '--hostname', 'nico-netris-oob',
-                          '--address', '10.78.0.13/24', '--public-key', str(key) + '.pub',
+                          '--address', '192.168.50.13/24', '--public-key', str(key) + '.pub',
                           '--known-host', str(Path(directory) / 'known'), '--oob'], timeout=2100)
             for i in (1, 2):
                 machine = f'nico-netris-oob-smoke-client{i}'
@@ -36,19 +36,19 @@ def main():
                 script = f'''import pathlib, subprocess
 nic = next(p.name for p in pathlib.Path('/sys/class/net').iterdir()
            if (p / 'address').read_text().strip() == '52:54:00:6f:00:0{i}')
-subprocess.run(['ip', 'address', 'replace', '10.78.0.{20+i}/24', 'dev', nic], check=True)
+subprocess.run(['ip', 'address', 'replace', '192.168.50.{20+i}/24', 'dev', nic], check=True)
 subprocess.run(['ip', 'link', 'set', nic, 'up'], check=True)
 '''
                 demo.command(['vm', 'shell', machine, '--', 'sudo', 'python3', '-'], input=script, text=True)
-            for i, peer in ((1, '10.78.0.22'), (2, '10.78.0.21')):
-                for address in (peer, '10.78.0.13'):
+            for i, peer in ((1, '192.168.50.22'), (2, '192.168.50.21')):
+                for address in (peer, '192.168.50.13'):
                     demo.command(['vm', 'shell', f'nico-netris-oob-smoke-client{i}', '--',
                                   'ping', '-c', '3', '-W', '5', address], timeout=30)
             # Simulate switch power loss; do not depend on vendor ACPI shutdown support.
             # The clients have no shared network, so this must break the path.
             demo.command(['vm', 'kill', 'nico-netris-oob-smoke-switch'], timeout=120)
             result = subprocess.run(['vm', 'shell', 'nico-netris-oob-smoke-client1', '--',
-                                     'sh', '-c', 'if ping -c 3 -W 3 10.78.0.22; then exit 1; else echo OOB_PATH_BLOCKED; fi'],
+                                     'sh', '-c', 'if ping -c 3 -W 3 192.168.50.22; then exit 1; else echo OOB_PATH_BLOCKED; fi'],
                                     capture_output=True, text=True, timeout=30)
             if result.returncode or 'OOB_PATH_BLOCKED' not in result.stdout:
                 raise RuntimeError('Could not prove that forwarding depends on the OOB switch')

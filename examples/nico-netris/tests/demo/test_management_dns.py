@@ -28,9 +28,9 @@ class ManagementDNSTests(unittest.TestCase):
             configuration = root / 'etc/systemd/resolved.conf.d/60-netris-management.conf'
             self.assertEqual(configuration.stat().st_mode & 0o777, 0o644)
             self.assertEqual(configuration.parent.stat().st_mode & 0o777, 0o755)
-            self.assertEqual(hosts.read_text(), original + '10.78.0.10 netris.nico-netris.test\n')
+            self.assertEqual(hosts.read_text(), original + '192.168.50.2 netris.nico-netris.test\n')
             self.assertEqual((root / 'etc/systemd/resolved.conf.d/60-netris-management.conf').read_text(),
-                             '[Resolve]\nReadEtcHosts=yes\nDNSStubListenerExtra=10.78.0.10\n')
+                             '[Resolve]\nReadEtcHosts=yes\nDNSStubListenerExtra=192.168.50.2\n')
 
     def test_conflicting_hostname_is_not_silently_replaced(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -5,7 +5,7 @@
 
 Example: netris-arm-configure --hostname arm-switch --loopback 10.78.255.81/32
   --port swp1=02:00:00:81:01:01 --port swp2=02:00:00:81:02:01
-  --management 02:00:00:81:00:01=10.78.0.81/24 --agent-config /root/enrollment.conf
+  --management 02:00:00:81:00:01=192.168.50.81/24 --agent-config /root/enrollment.conf
 Agent credentials are copied privately and are never part of the image.
 """
 import argparse

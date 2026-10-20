@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 [Unit]
 Description=Initialize the Netris lab controller with a runtime identity
+Requires=netris-network.service
 Wants=network-online.target
-After=network-online.target cloud-final.service
+After=network-online.target cloud-final.service netris-network.service
 ConditionPathExists=!/var/lib/netris-bootstrap/installed
 
 [Service]

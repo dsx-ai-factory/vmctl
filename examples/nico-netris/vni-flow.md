@@ -61,9 +61,9 @@ unqualified.
 
 The bootstrap repairs include:
 
-- Move the Netris secondary OOB address to `192.168.50.2`, inside the reserved
+- Use the Netris management address to `192.168.50.2`, inside the reserved
   addresses below the DHCP allocation range. The old `.10` collided with DPU1.
-  Netris retains its primary management address `10.78.0.10`.
+  Netris uses this same address for Kubernetes, DNS, and switch enrollment.
 - Create `/dev/mst` before the MST service's cleanup command on a fresh boot.
   The regression test fails without this ordering fix and passes with it.
 - Use `10.0.2.3` as the controller's upstream DNS and forward NICo Unbound to it.

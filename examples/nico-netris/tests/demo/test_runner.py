@@ -71,7 +71,7 @@ class RunnerTests(unittest.TestCase):
         with patch.object(demo, 'command') as command:
             demo.verify_oob()
         destinations = [call.args[0][-1] for call in command.call_args_list]
-        self.assertEqual(destinations, ['10.78.0.11', '10.78.0.12',
+        self.assertEqual(destinations, ['192.168.50.3', '192.168.50.4',
                                         '192.168.50.250', '192.168.50.2'])
         self.assertIn('nico-vm-oob', command.call_args.args[0])
 
@@ -210,6 +210,14 @@ class ExtendedChecksTests(unittest.TestCase):
         status, calls = self.exercise(cleanup=False)
         self.assertEqual(status, 2)
         self.assertFalse(any('down' in argv for argv in calls))
+
+    def test_controller_startup_is_owned_by_image(self):
+        _, calls = self.exercise()
+        forbidden = ('configure-controller.py', 'configure-service-uplink.py', 'publish-site-root.sh')
+        self.assertFalse(any(any(str(arg).endswith(name) for name in forbidden)
+                             for argv in calls for arg in argv))
+        self.assertTrue(any('up' in argv for argv in calls))
+        self.assertIn(['vm', 'health', 'nico-netris-demo-nico'], calls)
 
     def test_license_activation_precedes_switch_enrollment(self):
         _, calls = self.exercise()

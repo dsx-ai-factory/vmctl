@@ -60,7 +60,7 @@ def management_profile():
             raise RuntimeError('Default Netris inventory profile has no valid timezone')
         payload = {key: base[key] for key in
                    ('customRules', 'fabricProps', 'gpuClusterProps', 'ntp_servers') if key in base}
-        payload.update(name=name, description=description, dns_servers='10.78.0.10',
+        payload.update(name=name, description=description, dns_servers='192.168.50.2',
                        ipv4_list=base.get('ipv4_ssh', ''), ipv6_list=base.get('ipv6_ssh', ''),
                        timezone=timezone)
         request('POST', '/api/inventoryProfiles', payload)
@@ -69,7 +69,7 @@ def management_profile():
     if len(matches) != 1:
         raise RuntimeError('Expected one owned Netris management DNS profile')
     profile = matches[0]
-    if (profile.get('description') != description or profile.get('dns_servers') != '10.78.0.10'
+    if (profile.get('description') != description or profile.get('dns_servers') != '192.168.50.2'
             or type(profile.get('id')) is not int or profile['id'] <= 0):
         raise RuntimeError('Existing Netris management DNS profile conflicts with the example')
     return profile['id']
@@ -92,7 +92,7 @@ print(key.with_suffix('.pub').read_text().strip())
             print(f'[switch] configuring {name} management', flush=True)
             demo.command(['python3', str(HERE / 'bootstrap-arm-switch.py'),
                           '--machine', 'nico-netris-demo-' + short, '--hostname', name,
-                          '--address', f'10.78.0.{10 + number}/24', '--public-key', str(key),
+                          '--address', f'192.168.50.{2 + number}/24', '--public-key', str(key),
                           '--known-host', str(Path(directory) / f'{short}.known')] + (['--oob'] if short == 'oob' else []), timeout=2100)
         with ThreadPoolExecutor(max_workers=3) as pool:
             futures = [pool.submit(bootstrap, number, short) for number, short in SWITCHES]
@@ -122,10 +122,11 @@ def enroll_switches():
         raise RuntimeError('Expected exactly one demo Netris site')
     site = matches[0]['id']
     profile = management_profile()
-    request('POST', '/api/v2/ipam/allocation', {
-        'name': 'nico-netris-lab', 'prefix': '10.78.0.0/16',
-        'description': 'Disposable demo', 'tenant': {'id': 1}})
-    for purpose, prefix in [('loopback', '10.78.255.0/24'), ('management', '10.78.0.0/24')]:
+    for name, prefix in [('fabric', '10.78.0.0/16'), ('management', '192.168.50.0/24')]:
+        request('POST', '/api/v2/ipam/allocation', {
+            'name': 'nico-netris-lab-' + name, 'prefix': prefix,
+            'description': 'Disposable demo', 'tenant': {'id': 1}})
+    for purpose, prefix in [('loopback', '10.78.255.0/24'), ('management', '192.168.50.0/24')]:
         request('POST', '/api/v2/ipam/subnet', {
             'name': 'demo-' + purpose, 'prefix': prefix, 'purpose': purpose,
             'sites': [{'id': site}], 'tenant': {'id': 1}})
@@ -133,7 +134,7 @@ def enroll_switches():
     payloads = {}
     for number, short in SWITCHES:
         name = 'nico-netris-' + short
-        address = f'10.78.0.{10 + number}'
+        address = f'192.168.50.{2 + number}'
         loopback = f'10.78.255.{10 + number}'
         payload = {'name': name, 'description': 'Disposable demo switch', 'type': 'switch',
                    'nos': {'id': 2, 'tag': 'cumulus_nvue'}, 'site': {'id': site},

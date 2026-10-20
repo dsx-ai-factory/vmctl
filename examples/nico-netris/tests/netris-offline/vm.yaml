@@ -15,6 +15,6 @@ vms:
     nics:
       - network: isolated
         mac: 52:54:00:6e:05:10
-        ip: 10.78.0.10/24
+        ip: 192.168.50.2/24
     allow_egress: false
     wait_ready: false

@@ -20,7 +20,9 @@ fi
 [[ $host =~ ^[A-Za-z0-9][A-Za-z0-9.-]*[A-Za-z0-9]$ ]] || { echo 'Invalid Netris hostname.' >&2; exit 1; }
 printf '%s\n' "$host" > "$state/hostname"
 echo 'Initializing Netris from build-time software cache; detailed output stays in the root-only install log.'
-if ! timeout 100m python3 /usr/local/libexec/netris/bootstrap-helm.py > "$state/install.log" 2>&1; then
+attempt_log=$(mktemp "$state/install.XXXXXXXX.log")
+ln -sfn "${attempt_log##*/}" "$state/install.log"
+if ! timeout 100m python3 /usr/local/libexec/netris/bootstrap-helm.py > "$attempt_log" 2>&1; then
   echo "Netris installation failed; inspect $state/install.log inside the guest." >&2
   exit 1
 fi

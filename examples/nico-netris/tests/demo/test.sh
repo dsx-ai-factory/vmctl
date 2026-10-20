@@ -14,3 +14,6 @@ python3 "$example/tests/sonic-emulation/test-package.py"
 python3 "$example/tests/netris-bootstrap/test-ordering.py"
 python3 "$example/../../library/nico/lab/tests/api-attachments/test.py"
 python3 "$example/../../library/dpu/tests/mst-ordering/test.py"
+
+python3 "$example/../nico-local/tests/controller-startup/test.py"
+python3 "$example/../nico-local/tests/cp-uplink/test-oob.py"

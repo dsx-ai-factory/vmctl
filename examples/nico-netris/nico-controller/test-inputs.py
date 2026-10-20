@@ -40,5 +40,17 @@ class ControllerInputs(unittest.TestCase):
             self.assertTrue(leases[1].endswith('=192.168.49.6'))
             self.assertIsInstance(json.loads((Path(output) / 'native-doca-spec.json').read_text()), dict)
 
+    def test_shared_helpers_are_staged_inside_top_recipe(self):
+        example = Path(__file__).resolve().parents[1]
+        stage = runpy.run_path(str(example.parent / 'nico-local/stage-build-inputs.py'))['stage']
+        with tempfile.TemporaryDirectory() as directory:
+            recipe = Path(directory)
+            manifest = Path(__file__).parent / 'build/build-inputs.json'
+            (recipe / 'build-inputs.json').write_text(manifest.read_text())
+            shared = example.parent / 'nico-local'
+            stage(recipe, {'PKR_VAR_nico_shared_startup': str(shared)})
+            for name in ('configure-controller.py', 'configure-service-uplink.py'):
+                self.assertEqual((recipe / 'inputs/shared' / name).read_bytes(), (shared / name).read_bytes())
+
 if __name__ == '__main__':
     unittest.main()

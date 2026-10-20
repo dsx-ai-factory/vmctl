@@ -1,0 +1,10 @@
+{
+  "nico_shared_startup": {
+    "kind": "directory",
+    "path": "inputs/shared",
+    "files": [
+      "configure-controller.py",
+      "configure-service-uplink.py"
+    ]
+  }
+}

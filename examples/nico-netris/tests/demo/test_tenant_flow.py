@@ -25,7 +25,7 @@ isolation = load('isolation', ROOT / 'tests/tenant-nfs/isolation.py')
 
 def plan():
     return {'netrisSiteName': 'lab', 'templateName': 'storage', 'netrisAdminId': 1,
-        'tor2Asn': 4200000312, 'nicoRtAsn': 4266030000, 'tor2Address': '10.78.0.12',
+        'tor2Asn': 4200000312, 'nicoRtAsn': 4266030000, 'tor2Address': '192.168.50.4',
         'storageServerName': 'storage', 'storageAddress': '198.18.250.10', 'nfsExport': '/srv/nfs/vpc',
         'tenants': [{'name': f'tenant-{n}', 'siteId': 'site', 'tenantId': f'tenant-{n}',
             'machineId': f'machine-{n}', 'operatingSystemId': 'os', 'providerIpBlockId': 'provider',
@@ -279,6 +279,6 @@ class ArmPolicyFlowTests(unittest.TestCase):
         run.side_effect=[subprocess.CompletedProcess([],0,'','')]*2+[subprocess.CompletedProcess([],0,self.config(),'')]
         flow.sync_policy('controller',self.arm_plan(),self.networks)
         first=run.call_args_list[0].args[0]
-        self.assertIn('vm@10.78.0.12',first)
+        self.assertIn('vm@192.168.50.4',first)
         self.assertIn('/opt/netris/etc/nvue/60-nico-vpc-3.yaml',first[-1])
         self.assertEqual(run.call_args_list[-1].args[0][-1],"sudo vtysh -c 'show running-config'")

@@ -139,7 +139,7 @@ def main():
     parser.add_argument('--machine', required=True)
     parser.add_argument('--hostname', required=True)
     parser.add_argument('--address', required=True)
-    parser.add_argument('--controller', default='10.78.0.10')
+    parser.add_argument('--controller', default='192.168.50.2')
     parser.add_argument('--public-key', type=Path, required=True)
     parser.add_argument('--known-host', type=Path, required=True)
     parser.add_argument('--oob', action='store_true', help='Bootstrap eight OOB access ports on VLAN 1')

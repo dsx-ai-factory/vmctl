@@ -244,6 +244,8 @@ rm -rf /var/cache/nico-local-mkosi
 rm -f /tmp/nico-local-dpu-image.vmi /tmp/nico-local-host-image.vmi \
   /tmp/nico-local-quiesce-deployment /tmp/cni-image/cni-image.tar.gz
 
+rm -f /var/lib/vm/nico-initialized /var/lib/vm/nico-local-control-plane-prepared \
+  /var/lib/vm/nico-local-provisioned /var/lib/vm/nico-configuration-pending
 cloud-init clean --logs
 rm -f /var/lib/dbus/machine-id
 truncate -s 0 /etc/machine-id

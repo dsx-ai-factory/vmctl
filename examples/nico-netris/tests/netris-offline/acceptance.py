@@ -141,7 +141,7 @@ required_ports = {443, 50051, 3033, 3034, 2003, 4222}
 if required_ports - ports:
     raise SystemExit('Controller agent ingress ports missing: ' + ', '.join(map(str, sorted(required_ports - ports))))
 for port in sorted(required_ports):
-    with socket.create_connection(('10.78.0.10', port), timeout=10):
+    with socket.create_connection(('192.168.50.2', port), timeout=10):
         pass
 print('Verified controller API and agent ingress ports are reachable')
 subprocess.run(['kubectl', '-n', 'netris-controller', 'wait', '--for=condition=Complete',

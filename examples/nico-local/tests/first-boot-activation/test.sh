@@ -66,6 +66,7 @@ NICO_LOCAL_START_SITE_AGENT_COMMAND="$fixture/start-site-agent" \
 NICO_LOCAL_PROVISION_LAB_COMMAND="$fixture/provision-lab" \
 NICO_LOCAL_CHECK_PUBLISHED_SERVICES_COMMAND="$fixture/check-published" \
 NICO_LOCAL_PROVISIONING_MODE_FILE="$fixture/provisioning-mode" \
+VM_NICO_INITIALIZED_FILE="$fixture/initialized" \
 VM_NICO_READY_FILE="$fixture/ready" \
 VM_NICO_SERIAL_DEVICE="$fixture/serial" \
   "$first_boot"
@@ -88,6 +89,7 @@ check-published
 EOF
 cmp "$fixture/expected" "$fixture/startup.log"
 test -f "$fixture/ready"
+test -f "$fixture/initialized"
 grep -Fxq 'VM-NICO-CONTROL-PLANE/1 READY' "$fixture/serial"
 echo 'First boot imports runtime DPF settings before activating discovery.'
 
@@ -101,12 +103,14 @@ cmp "$fixture/expected" "$fixture/startup.log"
 
 # Topology (including DNS rollout) failure must prevent application activation.
 printf '#!/bin/sh\nexit 44\n' >"$fixture/configure-topology"
-rm "$fixture/ready"
+# Leave stale success markers to verify failure clears both.
 : >"$fixture/startup.log"
 result=0
-run_first_boot || result=$?
+run_first_boot 2>"$fixture/failure.log" || result=$?
+grep -Fxq 'NICo first boot failed during configure_topology (exit 44)' "$fixture/failure.log"
 test "$result" -eq 44
 test ! -e "$fixture/ready"
+test ! -e "$fixture/initialized"
 if grep -Eq 'attach-nico|provision-lab' "$fixture/startup.log"; then
   echo 'topology failure did not stop activation' >&2
   exit 1
@@ -117,7 +121,7 @@ run_first_boot
 # A failed image-owned CNI selection must stop launch before discovery, not
 # produce a Ready marker and leave an outer installer to repair the cluster.
 printf '#!/bin/sh\nexit 42\n' >"$fixture/configure-ovs-cni"
-rm "$fixture/ready"
+# Leave stale success markers to verify failure clears both.
 : >"$fixture/startup.log"
 if run_first_boot; then
   echo 'first boot ignored failed CNI selection' >&2
@@ -126,6 +130,7 @@ else
   test "$?" -eq 42
 fi
 test ! -e "$fixture/ready"
+test ! -e "$fixture/initialized"
 grep -Fxq 'VM-NICO-CONTROL-PLANE/1 ERROR' "$fixture/serial"
 grep -Fxq network-diagnostics "$fixture/startup.log"
 if grep -Eq 'attach-nico|provision-lab|check-published' "$fixture/startup.log"; then
@@ -139,12 +144,14 @@ run_first_boot
 # Temporal failure must prevent enrollment and the Ready marker, even when
 # Kubernetes reports the agent pod itself as Ready.
 printf '#!/bin/sh\nexit 43\n' >"$fixture/start-site-agent"
-rm "$fixture/ready"
+# Leave stale success markers to verify failure clears both.
 : >"$fixture/startup.log"
 result=0
-run_first_boot || result=$?
+run_first_boot 2>"$fixture/failure.log" || result=$?
+grep -Fxq 'NICo first boot failed during start_site_agent (exit 43)' "$fixture/failure.log"
 test "$result" -eq 43
 test ! -e "$fixture/ready"
+test ! -e "$fixture/initialized"
 grep -Fxq 'VM-NICO-CONTROL-PLANE/1 ERROR' "$fixture/serial"
 if grep -Eq 'provision-lab|check-published' "$fixture/startup.log"; then
   echo 'first boot continued after failed site-agent startup' >&2

@@ -2,5 +2,9 @@
   "netris_installer_file": {
     "path": "inputs/netris_installer_file",
     "kind": "file"
+  },
+  "netris_management_dns": {
+    "path": "inputs/netris_management_dns",
+    "kind": "file"
   }
 }

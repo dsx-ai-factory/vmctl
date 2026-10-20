@@ -16,9 +16,9 @@ class ManagementTests(unittest.TestCase):
             path = Path(directory) / 'management.network'
             previous = os.umask(0o077)
             try:
-                configure.write_management(path, '02:00:00:84:01:00', '10.78.0.91/24')
+                configure.write_management(path, '02:00:00:84:01:00', '192.168.50.91/24')
             finally:
                 os.umask(previous)
             self.assertEqual(path.stat().st_mode & 0o777, 0o644)
-            self.assertIn('Address=10.78.0.91/24', path.read_text())
+            self.assertIn('Address=192.168.50.91/24', path.read_text())
             self.assertIn('DHCP=no', path.read_text())

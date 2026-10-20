@@ -142,6 +142,18 @@ build {
     source = "netris-license.service"
     destination = "/tmp/netris-license.service"
   }
+  provisioner "file" {
+    source = "configure-network.sh"
+    destination = "/tmp/netris-configure-network.sh"
+  }
+  provisioner "file" {
+    source = "netris-network.service"
+    destination = "/tmp/netris-network.service"
+  }
+  provisioner "file" {
+    source = "inputs/netris_management_dns"
+    destination = "/tmp/netris-configure-management-dns.py"
+  }
   provisioner "shell" {
     inline = [
       "sudo cloud-init status --wait",
@@ -160,7 +172,12 @@ build {
       "sudo install -m 0755 /tmp/netris-bootstrap /usr/local/libexec/netris/bootstrap.sh",
       "sudo install -m 0755 /tmp/netris-ready /usr/local/libexec/netris/ready.sh",
       "sudo install -m 0644 /tmp/netris-bootstrap.service /etc/systemd/system/netris-bootstrap.service",
-      "sudo systemctl enable netris-bootstrap.service",
+      "sudo install -m 0755 /tmp/netris-configure-network.sh /usr/local/libexec/netris/configure-network.sh",
+      "sudo install -m 0644 /tmp/netris-configure-management-dns.py /usr/local/libexec/netris/configure-management-dns.py",
+      "sudo install -m 0644 /tmp/netris-network.service /etc/systemd/system/netris-network.service",
+      "sudo install -d /etc/systemd/system/k3s.service.d",
+      "printf '[Unit]\nRequires=netris-network.service\nAfter=netris-network.service\n' | sudo tee /etc/systemd/system/k3s.service.d/60-netris-network.conf >/dev/null",
+      "sudo systemctl enable netris-network.service netris-bootstrap.service",
       "sudo install -m 0755 /tmp/apply-license.sh /usr/local/libexec/netris/apply-license.sh",
       "sudo install -m 0644 /tmp/apply-license.py /usr/local/libexec/netris/apply-license.py",
       "sudo install -m 0644 /tmp/netris-license.service /etc/systemd/system/netris-license.service",

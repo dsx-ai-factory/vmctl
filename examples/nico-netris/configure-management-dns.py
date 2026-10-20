@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-ADDRESS = '10.78.0.10'
+ADDRESS = '192.168.50.2'
 HOSTNAME = 'netris.nico-netris.test'
 
 

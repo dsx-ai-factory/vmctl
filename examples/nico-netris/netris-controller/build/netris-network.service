@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Configure the Netris example management network before Kubernetes
+Wants=network-online.target
+After=network-online.target cloud-final.service
+Before=netris-bootstrap.service k3s.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/netris/configure-network.sh
+RemainAfterExit=yes
+TimeoutStartSec=120
+
+[Install]
+WantedBy=cloud-init.target

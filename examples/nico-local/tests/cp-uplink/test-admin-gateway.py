@@ -148,6 +148,19 @@ class AdminGatewayTest(unittest.TestCase):
             'k8s.v1.cni.cncf.io/networks': raw}}}}}
         self.assertEqual(PXE.attachment_patch(deployment), deployment)
 
+    def test_api_preserves_library_fabric_only_attachment(self):
+        raw = '[{"name":"vm-fabric","interface":"fabric"}]'
+        deployment = {'spec': {'template': {'metadata': {'annotations': {
+            'k8s.v1.cni.cncf.io/networks': raw}}}}}
+        self.assertEqual(PXE.attachment_patch(deployment, 'nico-api'), deployment)
+
+    def test_api_removes_oob_attachment_that_bypasses_service_return_path(self):
+        deployment = {'spec': {'template': {'metadata': {'annotations': {
+            'k8s.v1.cni.cncf.io/networks': '[{"name":"vm-oob"},{"name":"vm-fabric"}]'}}}}}
+        result = PXE.attachment_patch(deployment, 'nico-api')
+        self.assertEqual(json.loads(result['spec']['template']['metadata']['annotations'][
+            'k8s.v1.cni.cncf.io/networks']), [{'name': 'vm-fabric'}])
+
     def test_routed_services_update_both_pxe_and_api(self):
         networks = [{'name': 'vm-admin'}, {'name': 'vm-oob'}, {'name': 'vm-fabric'}]
         deployment = {'spec': {'template': {'metadata': {'annotations': {
@@ -164,7 +177,7 @@ class AdminGatewayTest(unittest.TestCase):
             result = json.loads(mutations[0][-1])
             attachments = json.loads(result['spec']['template']['metadata']['annotations'][
                 'k8s.v1.cni.cncf.io/networks'])
-            self.assertEqual(attachments, networks[1:])
+            self.assertEqual(attachments, networks[2:] if name == 'nico-api' else networks[1:])
 
     def test_retained_config_is_idempotent_and_changes_fail_without_overwrite(self):
         with tempfile.TemporaryDirectory() as directory:

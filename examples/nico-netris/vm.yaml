@@ -59,6 +59,9 @@ volumes:
 vms:
   nico-netris-demo-nico:
     image: nico-netris/nico-controller
+    # Use the controller image's packaged startup/readiness contract.
+    wait_ready: true
+    ready_timeout: 30m
     firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
     accelerator: kvm
     cpu_model: host
@@ -178,7 +181,6 @@ vms:
         value: http://192.168.50.201:8080/public/blobs/internal/aarch64/scout.efi
       NICO_LOCAL_HOST_ARCH:
         value: aarch64
-    wait_ready: false
   nico-netris-demo-netris:
     image: nico-netris/netris-controller-cached
     env:
@@ -193,7 +195,7 @@ vms:
     nics:
     - network: oob
       mac: 52:54:00:6e:05:10
-      ip: 10.78.0.10/24
+      ip: 192.168.50.2/24
     allow_egress: false
     wait_ready: false
   nico-netris-demo-tor1:

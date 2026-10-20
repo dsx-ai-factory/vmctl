@@ -16,7 +16,7 @@ and `nico-netris/nfs-storage` images. Starts one emulated switch and two native
 Linux probes on separate switch ports; the NFS image supplies ordinary Linux
 probes, not BMC emulation. No Netris controller or license is needed.
 
-The test bootstraps eight VLAN 1 access ports and management `10.78.0.13/24`
+The test bootstraps eight VLAN 1 access ports and management `192.168.50.13/24`
 on Vlan1, then checks bidirectional ICMP forwarding and management reachability.
 Force-stopping the disposable switch with `vm kill` must break client connectivity.
 This simulates power loss without depending on EOS graceful ACPI shutdown. A guest-shell failure cannot

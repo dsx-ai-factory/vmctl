@@ -10,3 +10,5 @@ python3 "$test_dir/test-routing.py"
 python3 "$test_dir/test-bgp.py"
 
 python3 "$test_dir/test-admin-gateway.py"
+
+python3 "$test_dir/test-oob.py"

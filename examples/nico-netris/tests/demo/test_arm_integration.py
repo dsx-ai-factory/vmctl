@@ -27,7 +27,7 @@ class ArmIntegrationTests(unittest.TestCase):
         manifest = yaml.safe_load((ROOT / 'vm.yaml').read_text())
         for number in (1, 2):
             machine = manifest['vms'][f'nico-netris-demo-tor{number}']
-            args = bootstrap.configure_args(f'nico-netris-tor{number}', f'10.78.0.{10+number}/24')
+            args = bootstrap.configure_args(f'nico-netris-tor{number}', f'192.168.50.{2+number}/24')
             ports = [args[i+1] for i, value in enumerate(args) if value == '--port']
             self.assertEqual(ports, [f'swp{i}={nic["mac"]}' for i, nic in enumerate(machine['nics'][1:], 1)])
             self.assertEqual(machine['arch'], 'aarch64')
@@ -44,8 +44,8 @@ class ArmIntegrationTests(unittest.TestCase):
 
     def test_native_frr_verifies_controller_change(self):
         with patch.object(enrollment, 'request', return_value={'platform': 'Cumulus', 'conductorVersion': '4.18'}), patch.object(enrollment, 'guest', return_value='applied') as guest:
-            enrollment.verify_switches([('tor1', 1)], {1: {'asn': 4200000011, 'mgmtAddress': '10.78.0.11', 'nos': {'tag': 'cumulus_nvue'}}})
-        self.assertIn('vm@10.78.0.11', guest.call_args.args[0])
+            enrollment.verify_switches([('tor1', 1)], {1: {'asn': 4200000011, 'mgmtAddress': '192.168.50.3', 'nos': {'tag': 'cumulus_nvue'}}})
+        self.assertIn('vm@192.168.50.3', guest.call_args.args[0])
         self.assertIn('sudo vtysh', guest.call_args.args[0])
         compile(guest.call_args.args[0], 'verification', 'exec')
 
@@ -89,7 +89,7 @@ class ArmIntegrationTests(unittest.TestCase):
         import sys
         from types import SimpleNamespace
         response = json.dumps({'data': 'installer -- --hostname nico-netris-tor1 --auth test-key'})
-        with patch.object(sys, 'argv', ['installer', '--switch', 'tor1', '--management', '10.78.0.11', '--loopback', '10.78.255.11']), \
+        with patch.object(sys, 'argv', ['installer', '--switch', 'tor1', '--management', '192.168.50.3', '--loopback', '10.78.255.11']), \
              patch.object(installer.Path, 'read_text', return_value=response), \
              patch.object(installer.subprocess, 'run', return_value=SimpleNamespace(returncode=0)) as run:
             installer.main()

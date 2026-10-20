@@ -45,7 +45,7 @@ def validate_release(version, release):
 def enrollment_controller(value):
     # Netris 4.18 can emit the controller's OOB IP in its enrollment command.
     hostname = 'netris.nico-netris.test'
-    if value not in (hostname, '::hostName::', '10.78.0.10'):
+    if value not in (hostname, '::hostName::', '192.168.50.2'):
         raise ValueError('Unexpected enrollment controller')
     return hostname
 

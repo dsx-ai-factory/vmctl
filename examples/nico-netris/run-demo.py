@@ -224,7 +224,7 @@ def stop_preparation(process):
 
 def verify_oob():
     # These probes must pass before enrollment can modify switch configuration.
-    for address in ('10.78.0.11', '10.78.0.12', '192.168.50.250'):
+    for address in ('192.168.50.3', '192.168.50.4', '192.168.50.250'):
         command(['vm', 'shell', NETRIS, '--', 'ping', '-c', '3', '-W', '5', address], timeout=30)
     command(['vm', 'shell', 'nico-netris-demo-nico', '--', 'ping',
              '-I', 'nico-vm-oob', '-c', '3', '-W', '5', '192.168.50.2'], timeout=30)
@@ -243,7 +243,7 @@ def managed(args):
         print('[startup] creating the complete NICo/Netris stack from vm.yaml', flush=True)
         command(stack + ['up'], timeout=1800)
         wait_shell('nico-netris-demo-nico')
-        command(['python3', str(HERE / 'configure-nico-dns.py')], timeout=1260)
+        command(['vm', 'health', 'nico-netris-demo-nico'], timeout=60)
         wait_shell(NETRIS)
         command(['python3', str(HERE / 'tests/netris-offline/prepare.py'),
                  '--machine', NETRIS, '--oob', '--license-on-boot'], timeout=360)
@@ -251,7 +251,6 @@ def managed(args):
         preparation = subprocess.Popen(
             ['python3', str(HERE / 'enroll-switches.py'), '--phase', 'prepare'],
             start_new_session=True)
-        command(['python3', str(HERE / 'configure-nico-dns.py'), '--resume-first-boot'], timeout=3960)
         print('[startup] waiting for cached Netris initialization (up to 110 minutes)', flush=True)
         command(['vm', 'shell', NETRIS, '--', 'sudo', 'bash',
                  '/var/lib/netris-enrollment/wait-controller.sh'], timeout=6800)

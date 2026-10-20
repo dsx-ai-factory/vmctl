@@ -154,6 +154,39 @@ stack. Use `--probe-only` for controller API checks, or `--cleanup` for disposab
 qualification. `--extended-checks` also runs the BMC and fabric fixtures.
 Infrastructure checks return 2 when they pass: they do not qualify tenant NFS.
 
+The NICo controller is a small example-owned child of the shared lab image:
+`nico-netris/nico-controller-lab` uses `library/nico/lab-arm64/build` unchanged
+apart from its imported DPU/host payloads. `nico-controller/build` packages the
+same shared OOB/DNS helpers into the final `nico-netris/nico-controller` image.
+Its early networking service configures the OOB bridge and pins the management
+API advertised address and certificate identities to `192.168.50.250`, the
+Kubernetes Service IP, localhost, and the required DNS names. Both kubelite and
+the certificate watcher require this service before starting. Hosted DPU VIPs
+therefore cannot enter the management certificate through host IP discovery.
+Localhost API access remains enabled. It applies DNS settings after
+certificate refresh, before control-plane preparation starts. The shared first
+boot then owns application activation, PXE site-root publication, and successful
+initialization. The host runner does not upload NICo configuration scripts.
+
+The final Packer recipe declares default readiness and health probes. Both are
+read-only: they check successful initialization, completed cloud-init and
+certificate refresh, certificate/API stability, active discovery deployments,
+and the OOB address. `vm.yaml` enables `wait_ready` and inherits those defaults.
+The runner also checks `vm health` before qualification. These controller checks
+do not establish tenant provisioning or NFS isolation.
+
+Changing packaged startup code requires rebuilding the shared lab parent when
+it changed, then the final controller child, and creating a fresh VM. The build
+script performs both stages using the normal image cache. Shared helper sources
+are staged into the child recipe before cache lookup. Existing VM probe
+registrations and files do not change when the image tag is rebuilt.
+
+The library already supplies the routed PXE/API attachments, while stack
+`power_target` ownership supplies BMC power control through the daemon. The
+upstream ToR configuration scripts are not interchangeable with Netris-managed
+switch configuration: service BGP, transit/return routes and DPU boot peering
+must use the enrolled Netris inventory and actual ASNs.
+
 After onboarding the storage server/template, DPU peering, boot-service policy,
 NICo machines, OS image and provider IP block, run the ordered tenant flow:
 
@@ -172,7 +205,7 @@ applies that existing policy on all participating switches. The current script
 still targets ToR2; this broader distribution is not yet implemented.
 
 The controller guest serves `netris.nico-netris.test` through its existing
-systemd-resolved listener on the management address, `10.78.0.10`. Enrollment
+systemd-resolved listener on the management address, `192.168.50.2`. Enrollment
 creates an owned `nico-netris-management` inventory profile using that DNS
 server and copies the default profile's fabric, timezone, SSH, and NTP settings.
 Both switches use this profile: the Arista agent replaces bootstrap `ip host`
@@ -452,3 +485,13 @@ These checks use fixtures and do not start VMs or access a license. Live image,
 controller, switch, and tenant qualification remains explicitly invoked through
 the individual workflows. Earlier Spark results describe the original MR;
 they do not qualify fresh images built from this refactored layout.
+
+The cached Netris image configures its final management addresses before bootstrap
+and before K3s starts on subsequent boots. K3s uses `192.168.50.2` explicitly for
+its node and advertised API address. ToR management uses `192.168.50.3` and
+`192.168.50.4`; all three addresses lie inside NICo's first-five-address
+reservation. Fabric loopbacks remain on `10.78.255.0/24`. The test
+runner checks this image-owned setup without reconfiguring networking or
+restarting bootstrap. Rebuild the Netris image to use this startup contract.
+Bootstrap attempts retain separate root-only `install.*.log` files under
+`/var/lib/netris-bootstrap`; `install.log` points to the latest attempt.

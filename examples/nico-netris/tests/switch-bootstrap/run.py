@@ -28,7 +28,7 @@ try:
         demo.command(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(key)])
         demo.command(['python3', str(here.parent.parent / 'bootstrap-switch.py'),
                       '--machine', 'nico-netris-console-test-tor', '--hostname', 'nico-netris-tor1',
-                      '--address', '10.78.0.11/24', '--public-key', str(key) + '.pub',
+                      '--address', '192.168.50.3/24', '--public-key', str(key) + '.pub',
                       '--known-host', str(Path(directory) / 'known-host')], timeout=2100)
 finally:
     try:

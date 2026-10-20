@@ -8,5 +8,6 @@ tag=$1
 recipe=$(realpath "$2")
 shift 2
 # Source and imported artifacts participate in vm's normal context cache key.
+export PKR_VAR_netris_management_dns="$example/configure-management-dns.py"
 python3 "$example/../nico-local/stage-build-inputs.py" "$recipe"
 vm image build -t "$tag" "$@" "$recipe"

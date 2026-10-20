@@ -33,9 +33,6 @@ payload = 'set -euo pipefail\numask 077\ninstall -d -m 0700 /var/lib/netris-enro
 for name, source in files.items():
     payload += f"base64 -d > /var/lib/netris-enrollment/{name} <<'PAYLOAD'\n"
     content = source.read_bytes()
-    if args.oob and name == 'controller-network.sh':
-        content = content.replace(b'addresses: [10.78.0.10/24]',
-                                  b'addresses: [10.78.0.10/24, 192.168.50.2/24]')
     payload += base64.b64encode(content).decode() + '\nPAYLOAD\n'
 # Refresh the predicate too: cached images may contain deployment-only readiness.
 payload += 'install -m 0755 /var/lib/netris-enrollment/ready.sh /usr/local/libexec/netris/ready.sh\n'

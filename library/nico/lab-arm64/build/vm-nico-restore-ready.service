@@ -10,7 +10,7 @@ StartLimitIntervalSec=0
 [Service]
 Type=oneshot
 ExecStart=/usr/local/libexec/vm-nico-restore-ready
-TimeoutStartSec=90s
+TimeoutStartSec=6min
 Restart=on-failure
 RestartSec=20s
 RemainAfterExit=yes

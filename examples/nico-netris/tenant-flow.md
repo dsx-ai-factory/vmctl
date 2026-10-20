@@ -60,7 +60,7 @@ Create a local runtime plan using IDs from the controllers, without credentials:
   "templateName": "nico-netris-nfs",
   "netrisAdminId": 1,
   "tor2Platform": "nvue",
-  "tor2Address": "10.78.0.12",
+  "tor2Address": "192.168.50.4",
   "tor2Asn": 4200000312,
   "nicoRtAsn": 4266030000,
   "storageServerName": "nico-netris-demo-storage",

@@ -361,9 +361,15 @@ kube rollout status deployment/keycloak -n nico-rest --timeout=8m
 kube scale deployment/nico-rest-api -n nico-rest --replicas=1 >/dev/null
 kube rollout status deployment/nico-rest-api -n nico-rest --timeout=8m
 
-api_pod=$(ready_pod nico-api)
+api_pod=$(ready_pod nico-api) || {
+  echo 'NICo preparation failed: no ready API pod after rollout; initialization is incomplete' >&2
+  exit 1
+}
 kube get pod "$api_pod" -n nico-system -o jsonpath='{.metadata.annotations.k8s\.v1\.cni\.cncf\.io/network-status}' |
-  jq -e 'length >= 2' >/dev/null
+  jq -e 'length >= 2' >/dev/null || {
+  echo 'NICo preparation failed: API pod is missing its fabric network attachment' >&2
+  exit 1
+}
 
 install -d -m 0755 "$(dirname -- "$PREPARED_MARKER")"
 : >"$PREPARED_MARKER"

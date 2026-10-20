@@ -49,10 +49,10 @@ def main():
         root(machine, 'ip', 'address', 'replace', address, 'dev', nic)
         root(machine, 'ip', 'link', 'set', nic, 'up')
     mgmt = port(switch, '02:00:00:81:00:01')
-    root(switch, 'ip', 'address', 'replace', '10.78.0.81/24', 'dev', mgmt)
+    root(switch, 'ip', 'address', 'replace', '192.168.50.81/24', 'dev', mgmt)
     root(switch, 'ip', 'link', 'set', mgmt, 'up')
     result = guest(switch, 'python3', '-c',
-        'import socket; s=socket.create_connection(("10.78.0.10",50051),5); '
+        'import socket; s=socket.create_connection(("192.168.50.2",50051),5); '
         's.close(); print("PASS: controller TCP 50051 reachable")')
     print(result.stdout.strip(), flush=True)
     ports = [port(switch, mac) for mac in

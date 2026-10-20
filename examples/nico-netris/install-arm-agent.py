@@ -21,11 +21,11 @@ def configuration(command, switch):
         raise ValueError('Enrollment identity or authentication missing')
     config = configparser.ConfigParser(interpolation=None)
     config['general'] = dict(mode='production', dir='/opt/netris', tmpdir='/run', nos='cumulus', api='grpc')
-    config['grpc'] = dict(auth_key=options['--auth'], address='10.78.0.10', port='50051',
+    config['grpc'] = dict(auth_key=options['--auth'], address='192.168.50.2', port='50051',
                           timeout='10', tls='yes', tls_cert='/opt/netris/cert/service.pem',
                           tls_skip_verify='no', tls_common_name='xcloudnetworks.com')
     config['telescope'] = dict(log_level='info', auth_key=options['--auth'],
-                               server_address='10.78.0.10', server_port='3033')
+                               server_address='192.168.50.2', server_port='3033')
     output = io.StringIO()
     config.write(output)
     return output.getvalue()

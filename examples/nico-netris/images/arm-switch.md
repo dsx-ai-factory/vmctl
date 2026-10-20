@@ -41,7 +41,7 @@ that image ID; the tag alone is not evidence of qualification.
 ## Bootstrap and enrollment
 
 `run-demo.py` uses `bootstrap-arm-switch.py` to map the manifest's MAC addresses
-to swp1–swp6 on ToR1 and swp1–swp3 on ToR2. Management retains 10.78.0.11/12.
+to swp1–swp6 on ToR1 and swp1–swp3 on ToR2. Management uses `192.168.50.3` and `192.168.50.4`.
 The controller SSH public key is added alongside the VM management key; SSH
 host keys are collected through the VM shell and checked during enrollment.
 
