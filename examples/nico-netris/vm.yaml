@@ -190,7 +190,7 @@ vms:
     arch: x86_64
     accelerator: tcg
     cpu_model: max
-    cpus: 8
+    cpus: 16
     memory_mib: 16384
     nics:
     - network: oob

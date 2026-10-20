@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Run the maintained tenant allocation and NFS isolation flow with a runtime plan."""
 import argparse
+import json
 from pathlib import Path
 from common import HERE, check_client, entry, guest, module
 
@@ -19,6 +20,9 @@ def main():
     demo = module('demo', HERE / 'run-demo.py')
     flow = module('flow', HERE / 'tenant-flow.py')
     args.tenant_flow = args.plan
+    routes = module('tenant_routes', Path(__file__).with_name('02_tenant_routes.py'))
+    routes.configure(args.nico_vm, json.loads(Path(args.plan).read_text()),
+        lambda method, path: demo.nico_request(args.nico_api, args.nico_keycloak, method, path))
     def prepare_vni(vni):
         if type(vni) is not int or not 1 <= vni <= 16777215:
             raise ValueError('Invalid Netris-assigned VNI')

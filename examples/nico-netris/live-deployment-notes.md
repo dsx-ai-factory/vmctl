@@ -913,3 +913,28 @@ runtime repairs documented above. Several source fixes postdate their image
 builds; this is successful runtime qualification with known boot/automation
 limitations, not proof of a fresh unattended deployment from those image pins.
 No external OCI publication, Git commit or push was performed.
+
+## Spark4 retained-lab tenancy acceptance — 2026-10-20
+
+The ordered tenant flow completed with exit 0 in the retained
+`nico-netris-c8859130` lab. Both discovered machines reached Ready before fresh
+allocation. Netris allocated VNI 3 (VPC 2, cluster 1) and VNI 8 (VPC 3, cluster 2).
+NICo allocated `10.123.0.8/29` and `10.123.0.16/29`; both Ubuntu instances booted,
+completed cloud-init, phoned home and reached Ready. Storage joined only VPC 1.
+
+The positive/negative/positive qualification passed: VPC 1 mounted, wrote,
+fsynced and read 118784 bytes; VPC 2 reached its tenant gateway but could not
+connect to storage TCP or mount NFS; VPC 1 passed again immediately afterward.
+One Netris authentication HTTP 502 recovered through the existing retry helper.
+No failed tenant step was resumed or partially adopted.
+
+This was retained-lab acceptance, not a fresh image build/deployment. The EVPN
+reconciler had been installed live on the ARM ToRs. During provisioning, the
+missing controller route for the tenant provider block was found and installed
+using `scripts/02_tenant_routes.py`. The allocation wrapper now invokes that
+helper before mutations; a new untouched deployment still needs qualification.
+`scripts/02_tenant_plan.py` generated the plan from current Ready inventory.
+
+Durable Spark4 logs: `/home/dt-admin/.local/state/codex-tmux/vm-tenant-plan.log`
+and `/home/dt-admin/.local/state/codex-tmux/vm-tenant-e2e.log`. All lab VMs were
+left running. Finished tmux sessions were removed; logs were retained.

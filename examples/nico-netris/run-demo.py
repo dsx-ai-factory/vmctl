@@ -64,9 +64,22 @@ def netris_request(machine, method, path, payload=None):
     result = subprocess.run(
         ['vm', 'shell', machine, '--', 'sudo', 'python3', '-',
          method, path, *(['--body'] if payload is not None else [])], input=helper, text=True,
-        capture_output=True, timeout=200)
+        capture_output=True, timeout=400)
+    # Forward only our fixed retry diagnostics, never arbitrary guest stderr.
+    for warning in re.findall(
+            r'^Authentication temporarily unavailable: HTTP (?:502|503|504); retrying \([12]/2\)$',
+            result.stderr or '', re.MULTILINE):
+        print(warning, file=sys.stderr)
     if result.returncode:
-        status = re.search(r'HTTP [0-9]{3}', result.stderr or '')
+        # Only propagate known diagnostic fields; stderr can contain credentials.
+        auth = re.search(r'Controller API operation failed: POST /api/auth: '
+                         r'(HTTP [0-9]{3}|authentication rejected or invalid response)',
+                         result.stderr or '')
+        if auth:
+            raise RuntimeError(f'Netris POST /api/auth: {auth.group(1)}')
+        terminal = re.search(r'Controller API operation failed: [A-Z]+ /api/[^\s:]+: '
+                             r'(HTTP [0-9]{3})', result.stderr or '')
+        status = re.search(r'HTTP [0-9]{3}', terminal.group(1) if terminal else result.stderr or '')
         detail = status.group(0) if status else 'guest API request failed'
         raise RuntimeError(f'Netris {method} {path}: {detail}')
     try:

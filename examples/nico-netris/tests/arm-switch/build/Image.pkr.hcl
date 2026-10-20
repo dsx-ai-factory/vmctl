@@ -100,7 +100,7 @@ build {
     inline = ["mkdir -p /tmp/arm-switch-runtime"]
   }
   provisioner "file" {
-    sources = ["nvue-prototype.py", "nvue-apply-prototype.py", "boot-native.py", "nv-launcher.c", "build-launcher.sh",
+    sources = ["evpn-gateway.py", "netris-evpn-gateway.service", "netris-evpn-gateway.timer", "install-evpn-gateway.sh", "nvue-prototype.py", "nvue-apply-prototype.py", "boot-native.py", "nv-launcher.c", "build-launcher.sh",
       "run-agent-probe.py", "run-monitor.py", "check-native.py", "arm-monitor.ini",
       "netris-native-restore.service", "netris-arm-agent.service", "netris-arm-agent.timer",
       "netris-arm-monitor.service", "install-runtime.sh", "prepare-image.py", "configure-switch.py"]

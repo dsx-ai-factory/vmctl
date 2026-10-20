@@ -135,6 +135,26 @@ class RunnerTests(unittest.TestCase):
         self.assertNotIn('secret-token', str(caught.exception))
 
     @patch.object(demo.subprocess, 'run')
+    def test_netris_auth_failure_preserves_actual_endpoint(self, run):
+        run.return_value = subprocess.CompletedProcess([], 1, '',
+            'Controller API operation failed: POST /api/auth: HTTP 502 private-secret')
+        with self.assertRaises(RuntimeError) as caught:
+            demo.netris_request('controller', 'POST', '/api/inventoryProfiles', {})
+        self.assertEqual(str(caught.exception), 'Netris POST /api/auth: HTTP 502')
+        run.assert_called_once()
+
+    @patch.object(demo.subprocess, 'run')
+    def test_netris_retry_warning_does_not_mask_final_operation_status(self, run):
+        warning = 'Authentication temporarily unavailable: HTTP 502; retrying (1/2)'
+        run.return_value = subprocess.CompletedProcess([], 1, '', warning + '\n' +
+            'Controller API operation failed: POST /api/inventoryProfiles: HTTP 403')
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            with self.assertRaises(RuntimeError) as caught:
+                demo.netris_request('controller', 'POST', '/api/inventoryProfiles', {})
+        self.assertEqual(str(caught.exception), 'Netris POST /api/inventoryProfiles: HTTP 403')
+        self.assertEqual(stderr.getvalue(), warning + '\n')
+
+    @patch.object(demo.subprocess, 'run')
     def test_auth_failure_does_not_expose_output(self, run):
         run.return_value = subprocess.CompletedProcess([], 1, b'sensitive-token', b'sensitive-token')
         with self.assertRaises(RuntimeError) as caught:

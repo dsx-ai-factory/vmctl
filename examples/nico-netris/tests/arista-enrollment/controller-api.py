@@ -9,8 +9,33 @@ import os
 from pathlib import Path
 import ssl
 import sys
+import time
 import urllib.error
 import urllib.request
+
+
+class APIError(RuntimeError):
+    def __init__(self, method, path, status):
+        self.status = status
+        super().__init__(f'{method} {path}: HTTP {status}')
+
+
+def authenticate(request, password):
+    """Retry only authentication gateway failures, never replay API mutations."""
+    for attempt in range(3):
+        try:
+            result = request('POST', '/api/auth', {
+                'user': 'netris', 'password': password, 'auth_scheme_id': 1})
+        except APIError as error:
+            if error.status not in (502, 503, 504) or attempt == 2:
+                raise
+            print(f'Authentication temporarily unavailable: HTTP {error.status}; '
+                  f'retrying ({attempt + 1}/2)', file=sys.stderr)
+            time.sleep(2 * (attempt + 1))
+            continue
+        if not isinstance(result, dict) or result.get('isSuccess') is not True:
+            raise RuntimeError('POST /api/auth: authentication rejected or invalid response')
+        return
 
 
 def main():
@@ -44,10 +69,9 @@ def main():
                 os.fchmod(fd, 0o600)
                 with os.fdopen(fd, 'wb') as output:
                     output.write(error.read())
-            raise RuntimeError(f'{method} {path}: HTTP {error.code}') from None
+            raise APIError(method, path, error.code) from error
 
-    request('POST', '/api/auth', {'user': 'netris',
-        'password': (state / 'admin-password').read_text().strip(), 'auth_scheme_id': 1})
+    authenticate(request, (state / 'admin-password').read_text().strip())
     payload = json.load(sys.stdin) if args.method in ('POST', 'PUT') or args.body else None
     result = request(args.method, args.path, payload)
     if args.save:

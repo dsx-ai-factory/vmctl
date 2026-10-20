@@ -136,8 +136,8 @@ NICo publishes its API and Keycloak on host ports 19388 and 19082. Both
 controllers' runtime identities and credentials remain outside reusable images.
 The topology uses 100 GiB guest RAM; leave additional host headroom.
 The ARM64 roles, including both ToRs, use KVM; the Netris controller uses x86 emulation.
-The root Netris controller uses 8 vCPUs and 16 GiB of memory, matching the
-isolated Spark4 qualification. The full lab still needs qualification at this sizing.
+The root Netris controller uses 16 vCPUs and 16 GiB of memory.
+The retained Spark4 lab passed tenancy and NFS isolation at this sizing; see the live notes.
 
 ## Controller and switch qualification
 

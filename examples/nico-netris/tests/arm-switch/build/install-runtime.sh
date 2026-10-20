@@ -18,3 +18,5 @@ install -m 644 netris-arm-monitor.service /etc/systemd/system/
 install -m 644 netris-native-restore.service netris-arm-agent.service netris-arm-agent.timer /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable netris-native-restore.service netris-arm-agent.timer netris-arm-monitor.service
+
+bash ./install-evpn-gateway.sh
