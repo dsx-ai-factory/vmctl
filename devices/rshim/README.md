@@ -10,14 +10,22 @@ native frontend with stock-daemon discovery, interactive DPU serial login,
 managed reset, and bidirectional Ethernet tested in Linux guests. The
 boot-stream consumer and managed EFI handoff complete a stock NVIDIA BFB
 installation onto the existing virtio disk, including serial login after disk
-reboot. All five requested upstream cases have passed across `hostagent-19`
-and `upgrade-14`. Serial recovery without SSH or networking also passed.
+reboot. The earlier combined implementation passed all five requested upstream
+cases across `hostagent-19` and `upgrade-14`. Serial recovery without SSH or
+networking also passed.
 Both the clean core replay and the full upgrade run completed unattended,
 without live fixture corrections or manual image-cache imports.
 This is functional virtual-platform RShim support, with the hardware and
 firmware limits described below. The stack YAML schema is unchanged.
 
-| Requested upstream case | Qualified result |
+This PR now excludes the mlx5 device fixes used by those acceptance runs.
+A clean rerun without those changes is needed to determine whether the earlier
+networking failures recur. The historical results below do not qualify the
+narrowed PR in isolation. RShim's
+boot-media storage now shares `volumes` and `media_volumes` with BMC media; see
+[the architecture and storage design](../../docs/device-lifecycle-design.md#rshim-architecture).
+
+| Requested upstream case | Historical result with mlx5 changes |
 |---|---|
 | `verify node SRIOV device plugin management` | Passed in `hostagent-19` (2,478 seconds). |
 | `verify Kubernetes API related variables are propagated correctly` | Passed in `hostagent-19` (84 seconds). |
@@ -44,9 +52,13 @@ container. The run needed no manual recovery; public image downloads succeeded
 through normal retries. Test assertions were unchanged. The workflow exited
 zero, collected its reports, and removed all six VMs.
 
-The acceptance milestone is complete and the changes are ready for review.
-The clean `hostagent-19` replay closes the validation gap from the live
-correction in `hostagent-18`. The intermittent
+For the earlier combined implementation, the clean `hostagent-19` replay
+closed the validation gap from the live correction in `hostagent-18`.
+The shared-storage revision passed targeted Linux state, volume, media,
+RShim, lifecycle, daemon, QEMU, CLI and application tests, plus interrupted-action
+recovery, migration, race and static-analysis checks. The known ARM-specific
+application subtest described below was skipped. Full DPF replay without the mlx5 changes has not yet been completed for this
+narrower revision. The intermittent
 image-download failures and CNI startup ordering issue observed in earlier
 runs remain fixture reliability concerns. The existing ARM-specific application
 unit-test failure is reproduced on the unchanged branch, as documented below.
@@ -541,9 +553,9 @@ The subsequent `hostagent-4` run completed both installations in the released
 DMS activation window, registered both DPU agents and verified both external
 host/DPU reboots. Cluster configuration and the selected acceptance cases are
 not qualified: Linux bridge attachment failed because its 2^20-index FDB
-exceeded the mlx5 model's advertised 2^16-index range. The model now supports
-the sparse bridge range while retaining its 4096 active-rule limit, with a
-regression covering actual high-index packet forwarding and rejected bounds.
+exceeded the mlx5 model's advertised 2^16-index range. The earlier combined implementation added support for
+the sparse bridge range while retaining its 4096 active-rule limit. That mlx5
+fix and its regression are excluded from this PR.
 Diagnostics exposed two additional issues: small UART reads
 reduced a frame-counted console backlog below its intended byte capacity, and
 small FAT writes repeatedly rewrote allocation metadata during boot-media
@@ -556,8 +568,8 @@ host/DPU reboots. Unread serial output remained bounded without blocking either
 DPU, and serial login worked on the installed OS. Cluster configuration was
 still blocked: the Linux bridge requests `reformat_en` when creating its FDB
 tables, which the model rejected before installing any forwarding rules. The
-regression now exercises that flag, ordinary forwarding through the table, and
-rejection of unsupported edit actions. The run was interrupted after diagnosis;
+separate mlx5 regression exercised that flag, ordinary forwarding through the
+table, and rejection of unsupported edit actions. The run was interrupted after diagnosis;
 its reports and logs were retained and all six VMs removed. None of the five
 DPF cases passed in this run.
 
@@ -566,12 +578,9 @@ The fresh two-VM `bridge-smoke-5` fixture passed on ARM64 with Ubuntu kernel
 reported as offloaded, and bidirectional unfragmented 1500-byte IPv4 packets
 with zero loss. Both VMs were removed afterward. This covers untagged traffic;
 the kernel still warns that VLAN insertion is unsupported. It does not qualify
-the stock BFB's 6.8 kernel or DPF readiness. With the fixture images installed,
-run this smaller gate before a full provisioning cycle:
-
-```sh
-bash devices/rshim/standalone/hostagent/bridge-smoke.sh /tmp/rshim-bridge-results
-```
+the stock BFB's 6.8 kernel or DPF readiness. The dedicated mlx5 bridge smoke
+fixture is excluded from this PR; the recorded runs used the earlier combined
+implementation.
 
 `hostagent-7` exposed a second-PF interaction missing from that initial smoke
 test: both PFs reported the same system-image GUID despite owning independent
@@ -579,9 +588,9 @@ FDBs. With both PFs in switchdev, the installed DOCA 26.04 driver (based on
 Linux 6.18-rc4, running on the BFB's 6.8 kernel) sent bridge callbacks to the
 other PF's empty bridge state and rejected attachment. Removing PF1 temporarily
 confirmed the cause, but that intervention does not qualify an acceptance run.
-Each PF now derives a distinct switch GUID from the persisted device identity.
-The native ABI regression checks distinct GUIDs, their persistence through
-reset and reattachment, and shared VPD. It fails before the fix and passes after.
+The separate mlx5 fix derives a distinct switch GUID for each PF from the
+persisted device identity. Its native ABI regression checks distinct GUIDs,
+persistence through reset and reattachment, and shared VPD.
 The strengthened guest fixture enables both PFs: `bridge-smoke-6` reproduced
 the rejection and `bridge-smoke-7` passed bidirectional 1500-byte IPv4 traffic
 and learned offloaded MACs. All mlx5 race tests and static checks passed.
@@ -634,7 +643,8 @@ targets are off. Installed-DPU reboot verification still waits for actual guest
 shutdown and a verified new boot.
 
 The mlx5 checksum warnings exposed a missing receive-completion checksum.
-The captured-packet regression reproduces the mismatch. After the fix,
+The separate mlx5 captured-packet regression reproduced the mismatch. With
+that fix in the earlier combined implementation,
 `bridge-smoke-9` passed direct and bridged traffic, including bidirectional
 1500-byte IPv4/IPv6 packets, learned offloaded MACs, and no checksum warnings.
 All mlx5 Linux ARM64 race tests and static checks passed; both VMs were removed.

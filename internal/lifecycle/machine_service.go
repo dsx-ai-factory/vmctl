@@ -574,7 +574,7 @@ func (s MachineService) recoverRestartRuntime(ctx context.Context, machine domai
 					return domain.Machine{}, false, err
 				}
 			}
-			options, err := s.transitions.deviceStartOptions(machine, backend.StartOptions{})
+			options, err := s.transitions.deviceStartOptions(ctx, machine, backend.StartOptions{})
 			if err != nil {
 				return domain.Machine{}, false, err
 			}

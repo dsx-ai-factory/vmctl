@@ -8,6 +8,8 @@ import (
 	"encoding/hex"
 	"strings"
 	"time"
+
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 )
 
 type VolumeType string
@@ -28,21 +30,60 @@ const (
 // Volume is a durable, unformatted raw block image. Stack ownership controls
 // lifecycle only; partitioning, formatting, and mounting belong to the guest.
 type Volume struct {
-	ID                  string      `json:"id"`
-	Name                string      `json:"name"`
-	Type                VolumeType  `json:"type"`
-	Path                string      `json:"path"`
-	SizeBytes           int64       `json:"size_bytes"`
-	Phase               VolumePhase `json:"phase"`
-	Stack               string      `json:"stack,omitempty"`
-	ContentSHA256       string      `json:"content_sha256,omitempty"`
-	OwnerBMCMachineID   string      `json:"owner_bmc_machine_id,omitempty"`
-	OwnerBMCMachineName string      `json:"owner_bmc_machine_name,omitempty"`
-	OwnerTargetID       string      `json:"owner_target_machine_id,omitempty"`
-	OwnerTargetName     string      `json:"owner_target_machine_name,omitempty"`
-	AttachedMachineID   string      `json:"attached_machine_id,omitempty"`
-	AttachedMachineName string      `json:"attached_machine_name,omitempty"`
-	CreatedAt           time.Time   `json:"created_at"`
+	ID                  string            `json:"id"`
+	Name                string            `json:"name"`
+	Type                VolumeType        `json:"type"`
+	Path                string            `json:"path"`
+	SizeBytes           int64             `json:"size_bytes"`
+	Phase               VolumePhase       `json:"phase"`
+	Stack               string            `json:"stack,omitempty"`
+	ContentSHA256       string            `json:"content_sha256,omitempty"`
+	OwnerBMCMachineID   string            `json:"owner_bmc_machine_id,omitempty"`
+	OwnerBMCMachineName string            `json:"owner_bmc_machine_name,omitempty"`
+	OwnerTargetID       string            `json:"owner_target_machine_id,omitempty"`
+	OwnerTargetName     string            `json:"owner_target_machine_name,omitempty"`
+	OwnerDevice         *DeviceMediaOwner `json:"owner_device,omitempty"`
+	AttachedMachineID   string            `json:"attached_machine_id,omitempty"`
+	AttachedMachineName string            `json:"attached_machine_name,omitempty"`
+	CreatedAt           time.Time         `json:"created_at"`
+}
+
+// DeviceMediaOwner scopes a media volume to one device attachment and activation.
+// BMC ownership and device ownership are mutually exclusive.
+type DeviceMediaOwner struct {
+	DeviceID  string `json:"device_id"`
+	Port      string `json:"port"`
+	BindingID string `json:"binding_id"`
+	Epoch     string `json:"epoch"`
+}
+
+// ValidateMediaOwnership requires one complete owner for media and none for data.
+func (v Volume) ValidateMediaOwnership() error {
+	if v.Type == VolumeTypeData {
+		if v.ContentSHA256 != "" || v.OwnerBMCMachineID != "" || v.OwnerTargetID != "" || v.OwnerDevice != nil {
+			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "data volume cannot have virtual media ownership"}
+		}
+		return nil
+	}
+	complete := v.ContentSHA256 != "" && v.OwnerTargetID != ""
+	if owner := v.OwnerDevice; owner != nil {
+		complete = complete && v.OwnerBMCMachineID == "" && owner.DeviceID != "" && owner.Port != "" && owner.BindingID != "" && owner.Epoch != ""
+	} else {
+		complete = complete && v.OwnerBMCMachineID != ""
+	}
+	if !complete {
+		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "virtual media ownership is incomplete"}
+	}
+	return nil
+}
+
+// DeviceBootMedia projects a device-owned volume into its opaque boot selection.
+func (v Volume) DeviceBootMedia() DeviceBootMedia {
+	m := DeviceBootMedia{TargetID: v.OwnerTargetID, Phase: string(v.Phase), DeviceBootSelection: DeviceBootSelection{ID: v.ID, SizeBytes: v.SizeBytes, SHA256: v.ContentSHA256}}
+	if owner := v.OwnerDevice; owner != nil {
+		m.DeviceID, m.Port, m.BindingID, m.Epoch = owner.DeviceID, owner.Port, owner.BindingID, owner.Epoch
+	}
+	return m
 }
 
 // VolumeAttachment records one machine's durable block-device intent.

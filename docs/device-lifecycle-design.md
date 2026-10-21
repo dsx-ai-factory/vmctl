@@ -30,8 +30,9 @@ cancels and joins it from `OnClose`; PCI callbacks never perform daemon I/O.
 `Chip` returns the power capability for the named local port. `EnsureOn(ctx)`
 starts a stopped chip using its existing configuration, leaves running and
 paused chips unchanged, and returns when the power operation completes. It does
-not wait for guest readiness. Devices cannot use this handle to stop, restart,
-create, or select an arbitrary VM.
+not wait for guest readiness. This power-on capability alone does not permit
+stop or restart; RShim declares the additional capabilities described below.
+Neither interface permits creating or selecting an arbitrary VM.
 
 The policy reacts to host activation and system reset. A deliberate chip
 shutdown remains in effect until the next such event. Kexec, boot-ID changes,
@@ -157,8 +158,145 @@ SHA-256 declaration after `PowerOff` completes. The daemon owns the uploaded
 media, binds it to the device/port/binding/epoch/target, and verifies the content
 before selecting one-time boot. The target operation claim covers upload and
 boot acceptance; authority is checked again at the execution gate. Media is
-limited to 4 GiB per upload, 32 entries and 32 GiB per catalog. Failed uploads
+limited to 4 GiB per upload and 32 device-owned entries. Device and BMC media
+share a 32 GiB catalog budget; BMC owner limits remain unchanged. Failed uploads
 are removed, interrupted reservations are reconciled, and target destruction
 removes its media. Successful execution consumes the one-time selection; it
 does not assert guest readiness or installation success. Device code receives
 no host pathname or hypervisor control channel.
+
+## RShim architecture
+
+The RShim PCI model runs as native code inside the host VM's QEMU process.
+The stock `rshim` daemon runs inside that VM and accesses the emulated PCI
+registers and FIFOs. The DPU is a separate VM. Its `chip` attachment is a catalog
+binding, with no RShim PCI function or native worker inside the DPU VM.
+
+```mermaid
+flowchart TB
+    subgraph host["Host VM's QEMU process"]
+        guest["Guest: HostAgent / DMS and stock rshim daemon"]
+        rshim["Native RShim PCI model and BFB adapter"]
+        guest <-->|"PCI registers and FIFOs"| rshim
+    end
+
+    catalog[("Catalog: host/chip bindings and device capabilities")]
+    vmd["vmd: check authority and run managed lifecycle operations"]
+    media["Verified EFI boot image on disk"]
+    ownership[("volumes + media_volumes: file state and typed ownership")]
+
+    subgraph target["DPU VM's QEMU process"]
+        runtime["QEMU runtime and ARM64 firmware"]
+        uart["Serial UART"]
+        os["Guest: installer or installed DPU OS"]
+        disk[("Existing root disk")]
+        runtime -->|"Boot"| os
+        uart <-->|"ttyAMA0 / login"| os
+        os -->|"Install"| disk
+    end
+
+    rshim <-->|"Scoped Chip handle over local IPC"| vmd
+    catalog -.->|"Resolve and authorize target"| vmd
+    vmd -->|"Power, reset, state and one-time boot"| runtime
+    vmd <-->|"Exclusive serial relay"| uart
+    vmd -->|"Verify and store uploaded image"| media
+    vmd -->|"Reserve and track media"| ownership
+    media -->|"Read-only boot media"| runtime
+```
+
+The diagram shows the current control, boot and console implementation. TMFIFO
+Ethernet uses the device packet service and a NIC on the DPU's matching network;
+mlx5 carries the separate service-network traffic. Neither packet path mediates
+power control or serial access.
+
+### How the target is selected and controlled
+
+1. The stack binds the same logical RShim device's `host` port to the host VM
+   and its `chip` port to the DPU VM. The package declares `ControlPower()` and
+   `ControlConsole()` on the chip port before `AttachChip()`; these declarations
+   require no additional stack YAML fields or lifecycle grant strings.
+2. The host attachment calls `d.VMD().Chip(ctx, "chip")`. The daemon resolves
+   that local port through the catalog. Device code supplies a port name, not
+   a VM name, host pathname or QMP connection.
+3. For each operation, the daemon checks the installed capabilities, active
+   stack, source runtime generation, exact target binding and revocation epoch.
+   Power and boot operations acquire the normal stack and target operation
+   claims, so they serialize with other managed lifecycle operations.
+4. The normal machine lifecycle performs power-off, restart and boot. The
+   handle remains usable while the target is off because it belongs to the
+   catalog attachment, rather than a service running in the target guest.
+   Stack stop/down revokes it; a later stack up does not revive an old handle.
+
+This is the scope enforced by the managed device API. Native device libraries
+remain trusted code running in QEMU's process.
+
+On a boot upload, the RShim adapter checks BFB framing and CRCs, and packages its
+ARM64 kernel, initramfs and configuration into an EFI boot image. After powering the
+target off, it streams that image through `ChipBootController.BootMedia`. The
+daemon checks the exact length and SHA-256, records ownership, and boots it
+once through the shared boot-intent machinery. The guest installer writes the
+existing root disk. A subsequent disk boot runs the installed DPU OS; accepting
+the boot operation does not itself mean installation succeeded.
+
+For debugging, `/dev/rshim0/console` in the host guest reaches the DPU's serial
+UART through the emulated FIFO and daemon relay. With the DPU's serial login
+service enabled, this provides interactive login without SSH or working guest
+networking. The relay shares an exclusive lease with `vm machine console` and
+closes when its authority or target runtime changes.
+
+Implementation entry points: [RShim setup](../devices/rshim/main.go),
+[daemon authorization](../internal/vmd/device.go),
+[power operations](../internal/lifecycle/device_power.go),
+[boot handoff](../internal/lifecycle/device_boot.go), and
+[console relay](../internal/vmd/device_control.go).
+
+### Networking changes outside this PR
+
+The five requested DPF cases exercise provisioning, SR-IOV, Linux bridges and
+service chains. The earlier acceptance runs included mlx5 fixes for bridge
+flow-table creation, independent PF switch identities and receive checksum
+metadata. Those device changes and their dedicated bridge smoke fixture have
+been removed from this PR. RShim's boot, reset and console operations do not
+depend on them. A clean DPF rerun without those changes will determine whether
+the earlier networking failures recur. The recorded five-test pass applies to
+the earlier combined implementation, not to this narrower PR in isolation.
+
+### Shared boot-media storage
+
+Both BMC and RShim uploads use `volumes` for file identity, path, size and the
+`creating` / `ready` / `deleting` lifecycle. `media_volumes` records the content
+hash, target and exactly one owner type:
+
+| Owner | Required relationship |
+| --- | --- |
+| BMC | The BMC/target pair references an existing `power_bindings` row. |
+| Device | Device ID, chip port, binding ID and activation epoch identify the authorized attachment. Only one device-owned image may exist per target. |
+
+Database constraints reject mixed or incomplete owners, preserve the BMC
+power-binding relationship and restrict deletion of referenced devices and
+targets. The daemon rechecks current device authority before making an upload
+ready and again before executing its boot selection. BMC insert/eject/destroy
+operations cannot access device-owned media, and ordinary data-volume deletion
+cannot remove managed media.
+
+The common volume service imports and hashes the bytes, checks exact length,
+and records readiness only after durable storage. Device upload EOF remains the
+explicit commit marker. Shared quota accounting includes both owner types and
+reserves capacity before reading content. The common media service reconciles
+interrupted uploads and deletions under the target operation claim, and removes
+owned media before target destruction. Device-specific code retains only its
+attachment authorization and boot-handoff policy.
+
+New images live at `<state>/volumes/<id>/disk.raw`. Consuming a one-time boot
+selection does not remove the backing image while QEMU may still use it.
+Replacement requires a powered-off target and removes the previous device
+image before accepting another. One-time selection continues to use the common
+`machine_boot_settings` and `machine_boot_intents` machinery.
+
+Schema 52 migrates existing schema-51 device media into these shared tables and
+drops `device_boot_media`. It preserves IDs, ownership, upload phases, boot
+selections and existing backing paths, so an active runtime retains its file.
+Legacy `<state>/device-boot/<id>/media.raw` files remain recognized by shared
+validation and cleanup until replacement or target destruction. Migration 51
+is retained solely as history for catalogs created by earlier revisions of this
+PR; the resulting schema has no separate device-media table.

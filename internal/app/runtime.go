@@ -22,6 +22,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/identity"
 	vmimage "github.com/nvidia-dev/vmctl/internal/image"
 	"github.com/nvidia-dev/vmctl/internal/lifecycle"
+	vmmedia "github.com/nvidia-dev/vmctl/internal/media"
 	"github.com/nvidia-dev/vmctl/internal/network"
 	"github.com/nvidia-dev/vmctl/internal/ociregistry"
 	"github.com/nvidia-dev/vmctl/internal/pairing"
@@ -94,7 +95,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			return Runtime{}, errors.Join(err, closeStore())
 		}
 		deviceService.Packages = devicePackages
-		mediaResourceService := newMediaResources(store)
+		mediaResourceService := vmmedia.NewService(store)
 		resourceService := newMachineResources(store, dependencies.Disk, dependencies.Backend, networkManager, config, deviceService, dependencies.QEMUVersion, firmwarePackages, mediaResourceService, scope.Emit)
 		var recovery lifecycle.Recovery = resourceService
 		if dependencies.Recovery != nil {

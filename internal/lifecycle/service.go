@@ -103,7 +103,7 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 			return domain.Machine{}, err
 		}
 	}
-	options, err := s.deviceStartOptions(machine, change.startOptions)
+	options, err := s.deviceStartOptions(ctx, machine, change.startOptions)
 	if err != nil {
 		return domain.Machine{}, err
 	}
@@ -734,12 +734,16 @@ func stateRace(operation string, machine *domain.Machine, expected string) error
 
 // deviceStartOptions derives attachment grants from the owning state catalog for
 // both new launches and recovery of an already-created, paused runtime.
-func (s transitionService) deviceStartOptions(machine domain.Machine, options backend.StartOptions) (backend.StartOptions, error) {
+func (s transitionService) deviceStartOptions(ctx context.Context, machine domain.Machine, options backend.StartOptions) (backend.StartOptions, error) {
 	options.DeviceFilesystems = nil
 	options.DeviceStateDirectory = s.StateDirectory
 	options.DeviceBootMediaPath = ""
 	if machine.BootIntent != nil && machine.BootIntent.Option.DeviceMedia != nil {
-		path, err := deviceboot.Path(s.StateDirectory, machine.BootIntent.Option.DeviceMedia.ID)
+		store, ok := s.Store.(deviceboot.Store)
+		if !ok {
+			return backend.StartOptions{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "device boot storage is unavailable"}
+		}
+		path, err := deviceboot.NewService(store).Path(ctx, machine.ID, *machine.BootIntent.Option.DeviceMedia)
 		if err != nil {
 			return backend.StartOptions{}, err
 		}

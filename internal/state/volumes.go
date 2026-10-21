@@ -28,7 +28,9 @@ v.path, v.size_bytes, v.phase, v.stack,
 COALESCE(media.content_sha256, ''),
 COALESCE(media.bmc_machine_id, ''), COALESCE(bmc.name, ''),
 COALESCE(media.target_machine_id, ''), COALESCE(target.name, ''),
-v.created_at, COALESCE(attached.id, ''), COALESCE(attached.name, '')`
+v.created_at, COALESCE(attached.id, ''), COALESCE(attached.name, ''),
+COALESCE(media.device_id, ''), COALESCE(media.device_port, ''),
+COALESCE(media.device_binding_id, ''), COALESCE(media.device_epoch, '')`
 
 const volumeJoins = `
 LEFT JOIN media_volumes media ON media.volume_id = v.id
@@ -70,15 +72,20 @@ ORDER BY v.created_at, v.id`)
 
 func scanVolume(row scanner) (domain.Volume, error) {
 	var volume domain.Volume
+	var deviceOwner domain.DeviceMediaOwner
 	var volumeType, phase, createdAt string
 	if err := row.Scan(&volume.ID, &volume.Name, &volumeType, &volume.Path, &volume.SizeBytes, &phase,
 		&volume.Stack, &volume.ContentSHA256,
 		&volume.OwnerBMCMachineID, &volume.OwnerBMCMachineName,
 		&volume.OwnerTargetID, &volume.OwnerTargetName,
-		&createdAt, &volume.AttachedMachineID, &volume.AttachedMachineName); err != nil {
+		&createdAt, &volume.AttachedMachineID, &volume.AttachedMachineName,
+		&deviceOwner.DeviceID, &deviceOwner.Port, &deviceOwner.BindingID, &deviceOwner.Epoch); err != nil {
 		return volume, stateDecodeError(fmt.Errorf("decode volume row: %w", err))
 	}
 	volume.Type = domain.VolumeType(volumeType)
+	if deviceOwner.DeviceID != "" {
+		volume.OwnerDevice = &deviceOwner
+	}
 	if volume.Type != domain.VolumeTypeData && volume.Type != domain.VolumeTypeMedia {
 		return volume, stateDecodeError(fmt.Errorf("decode volume %q type %q", volume.Name, volumeType))
 	}
@@ -122,15 +129,17 @@ func (s *Store) AddVolume(ctx context.Context, volume domain.Volume) error {
 	if volume.Type != domain.VolumeTypeData && volume.Type != domain.VolumeTypeMedia {
 		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "volume type is invalid", Fields: []diagnostic.Field{{Label: "received type", Value: string(volume.Type)}}}
 	}
-	if volume.Type == domain.VolumeTypeMedia && (volume.ContentSHA256 == "" || volume.OwnerBMCMachineID == "" || volume.OwnerTargetID == "") {
-		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "virtual media ownership is incomplete"}
-	}
-	if volume.Type == domain.VolumeTypeData && (volume.ContentSHA256 != "" || volume.OwnerBMCMachineID != "" || volume.OwnerTargetID != "") {
-		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "data volume cannot have virtual media ownership"}
+	if err := volume.ValidateMediaOwnership(); err != nil {
+		return err
 	}
 	return s.write(ctx, "register volume creation intent", func(conn *sql.Conn) error {
 		if err := rejectStackTeardown(ctx, conn, volume.Stack); err != nil {
 			return err
+		}
+		if volume.OwnerDevice != nil {
+			if err := validateDeviceBootOwner(ctx, conn, volume.DeviceBootMedia()); err != nil {
+				return err
+			}
 		}
 		volumes, err := listVolumes(ctx, conn)
 		if err != nil {
@@ -155,9 +164,15 @@ func (s *Store) AddVolume(ctx context.Context, volume domain.Volume) error {
 			return fmt.Errorf("add volume %q: %w", volume.Name, err)
 		}
 		if volume.Type == domain.VolumeTypeMedia {
+			var bmc, deviceID, port, binding, epoch any
+			if owner := volume.OwnerDevice; owner != nil {
+				deviceID, port, binding, epoch = owner.DeviceID, owner.Port, owner.BindingID, owner.Epoch
+			} else {
+				bmc = volume.OwnerBMCMachineID
+			}
 			if _, err := conn.ExecContext(ctx, `INSERT INTO media_volumes
-(volume_id, content_sha256, bmc_machine_id, target_machine_id) VALUES (?, ?, ?, ?)`,
-				volume.ID, volume.ContentSHA256, volume.OwnerBMCMachineID, volume.OwnerTargetID); err != nil {
+(volume_id, content_sha256, bmc_machine_id, target_machine_id, device_id, device_port, device_binding_id, device_epoch) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+				volume.ID, volume.ContentSHA256, bmc, volume.OwnerTargetID, deviceID, port, binding, epoch); err != nil {
 				return fmt.Errorf("add virtual media ownership for volume %q: %w", volume.Name, err)
 			}
 		}
@@ -185,6 +200,11 @@ func (s *Store) CompareAndSwapVolumePhase(ctx context.Context, id string, expect
 		}
 		for _, volume := range volumes {
 			if volume.ID == id {
+				if desired == domain.VolumeReady && volume.OwnerDevice != nil {
+					if err := validateDeviceBootOwner(ctx, conn, volume.DeviceBootMedia()); err != nil {
+						return err
+					}
+				}
 				result = volume
 				return nil
 			}
@@ -216,10 +236,14 @@ func (s *Store) BeginVolumeRemoval(ctx context.Context, target string) (domain.V
 				continue
 			}
 			if volume.Type == domain.VolumeTypeMedia {
+				hint := "use the BMC virtual media Destroy operation"
+				if volume.OwnerDevice != nil {
+					hint = "replace the device boot image or destroy its target machine"
+				}
 				return &diagnostic.Error{
 					Code: diagnostic.CodeConflict, Summary: "virtual media cannot be removed as a data volume",
 					Fields: []diagnostic.Field{{Label: "volume", Value: volume.Name}},
-					Hint:   "use the BMC virtual media Destroy operation", Cause: ErrManagedMediaVolume,
+					Hint:   hint, Cause: ErrManagedMediaVolume,
 				}
 			}
 			if volume.AttachedMachineID != "" {
@@ -268,7 +292,7 @@ func (s *Store) ListMediaVolumes(ctx context.Context, bmcMachineID, targetMachin
 	}
 	result := make([]domain.Volume, 0)
 	for _, volume := range volumes {
-		if volume.Type == domain.VolumeTypeMedia && volume.OwnerBMCMachineID == bmcMachineID && volume.OwnerTargetID == targetMachineID {
+		if volume.Type == domain.VolumeTypeMedia && volume.OwnerDevice == nil && volume.OwnerBMCMachineID == bmcMachineID && volume.OwnerTargetID == targetMachineID {
 			result = append(result, volume)
 		}
 	}
@@ -432,7 +456,7 @@ func exactOwnedMediaVolume(ctx context.Context, r sqlRunner, bmcMachineID, targe
 		return domain.Volume{}, err
 	}
 	for _, volume := range volumes {
-		if volume.ID == volumeID && volume.Type == domain.VolumeTypeMedia &&
+		if volume.ID == volumeID && volume.Type == domain.VolumeTypeMedia && volume.OwnerDevice == nil &&
 			volume.OwnerBMCMachineID == bmcMachineID && volume.OwnerTargetID == targetMachineID {
 			return volume, nil
 		}

@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// Package media owns BMC/target-scoped virtual-media policy. Uploaded content
-// remains an opaque block image; this package never interprets its filesystem.
+// Package media owns BMC virtual-media policy and shared media recovery and
+// cleanup. Uploaded content remains opaque regardless of its owner type.
 package media
 
 import (
@@ -131,13 +131,17 @@ func (s Service) reconcileVolume(ctx context.Context, volume domain.Volume) (ret
 			}
 		}
 	}()
-	volumes, err := s.Store.ListMediaVolumes(ctx, volume.OwnerBMCMachineID, volume.OwnerTargetID)
+	volumes, err := s.Store.ListMediaVolumesOwnedByMachine(ctx, volume.OwnerTargetID)
 	if err != nil {
 		return err
 	}
 	for _, current := range volumes {
 		if current.ID != volume.ID || current.Phase == domain.VolumeReady {
 			continue
+		}
+		if current.OwnerDevice != nil {
+			_, err := s.Volumes.DestroyDeviceMedia(ctx, current.OwnerTargetID, current.ID)
+			return err
 		}
 		binding := domain.PowerBinding{BMCMachineID: current.OwnerBMCMachineID, TargetMachineID: current.OwnerTargetID}
 		_, err := s.Destroy(ctx, binding, current.ID)
@@ -158,6 +162,12 @@ func (s Service) DestroyOwnedByMachine(ctx context.Context, machineID string) er
 		return err
 	}
 	for _, mediaVolume := range volumes {
+		if mediaVolume.OwnerDevice != nil {
+			if _, err := s.Volumes.DestroyDeviceMedia(ctx, mediaVolume.OwnerTargetID, mediaVolume.ID); err != nil {
+				return err
+			}
+			continue
+		}
 		binding := domain.PowerBinding{BMCMachineID: mediaVolume.OwnerBMCMachineID, TargetMachineID: mediaVolume.OwnerTargetID}
 		if mediaVolume.AttachedMachineID != "" {
 			if _, err := s.Eject(ctx, binding, mediaVolume.ID); err != nil {
