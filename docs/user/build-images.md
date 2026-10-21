@@ -9,8 +9,7 @@ An image is a reusable base for machines. Building it once lets multiple stacks
 use the same prepared operating system or service. Each machine has its own
 writable disk on top of the image.
 
-Complete [host setup](installation.md) and run these commands from the core
-repository root on an amd64 host with usable `/dev/kvm`.
+Run these commands from the core repository root.
 
 ## Build images declared by a stack
 

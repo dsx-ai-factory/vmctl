@@ -10,19 +10,8 @@ path, failing command, and relevant output so the failure can be reproduced.
 
 ## Check the host
 
-```sh
-vm doctor
-vm host deps
-vm host setup
-systemctl --user status vm-daemon.service
-journalctl --user -u vm-daemon.service -n 100 --no-pager
-```
-
-The two `vm host` commands above inspect configuration without applying changes.
-Resolve required dependency or access failures using
-[host setup](installation.md). If the installed client and daemon disagree,
-confirm which client is in use with `command -v vm` and inspect the daemon's
-executable with `systemctl --user show vm-daemon.service -p ExecStart`.
+Run `vm doctor` to check host readiness. Follow [host setup](installation.md)
+if it reports a problem.
 
 ## Check the stack
 

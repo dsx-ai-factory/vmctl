@@ -6,8 +6,7 @@ SPDX-License-Identifier: Apache-2.0
 # Your first VM
 
 Run one Ubuntu VM serving an nginx web page, reachable on port 8888 of your
-host. Complete [host setup](installation.md) first. This example needs an
-amd64 host with usable KVM and a free host TCP port 8888.
+host. This example publishes its web service on host TCP port 8888.
 
 Run the following commands from the core vmctl repository root. The maintained
 [port-publishing example](../../examples/port-publish/README.md) owns the stack

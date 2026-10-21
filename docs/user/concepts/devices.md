@@ -26,7 +26,7 @@ matches the declared interface.
 
 ## Dynamic attachment
 
-A stack binds VMs to the device's ports. When a VM starts, QEMU dynamically
+A stack binds VMs to the device's ports. When a VM starts, vmctl dynamically
 loads the device library and creates the attachment. The guest interacts with
 it as hardware through its driver.
 

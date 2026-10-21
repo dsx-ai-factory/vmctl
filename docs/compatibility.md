@@ -13,6 +13,9 @@ consumers of the core interfaces, not stable core product surfaces. Host-safe
 example contracts run in the core validation gate; VM example acceptance is
 supplemental.
 
+Prepare the host using [host setup](user/installation.md) and run `vm doctor`
+to check readiness before starting a lab.
+
 ## Semantic versioning
 
 The project follows Semantic Versioning for documented core behavior. Within

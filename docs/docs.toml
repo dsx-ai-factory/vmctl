@@ -5,6 +5,8 @@ nav = [
   { title = "Getting started", children = [
     { title = "Overview", path = "docs/user/index.md" },
     { title = "Installation and host setup", path = "docs/user/installation.md" },
+    { title = "Host setup details", path = "docs/host-setup.md" },
+    { title = "Host compatibility", path = "docs/compatibility.md" },
     { title = "Your first VM", path = "docs/user/first-vm.md" },
     { title = "Your first lab", path = "GETTING_STARTED.md" },
   ] },
@@ -13,7 +15,7 @@ nav = [
     { title = "Publish a port", path = "docs/user/publish-ports.md" },
     { title = "Build and reuse images", path = "docs/user/build-images.md" },
     { title = "Transfer images", path = "docs/image-transfer.md" },
-    { title = "Connect hosts", path = "docs/cross-node-networks.md" },
+    { title = "Connect hosts", path = "docs/user/connect-hosts.md" },
   ] },
   { title = "Concepts", children = [
     { title = "VMs", path = "docs/user/concepts/vms.md" },
@@ -27,16 +29,9 @@ nav = [
     { title = "Host", path = "docs/user/concepts/host.md" },
   ] },
   { title = "Reference", children = [
-    { title = "Stack YAML", path = "docs/stack-file-specification.md" },
-    { title = "Stack lifecycle", path = "docs/yaml-stacks.md" },
     { title = "Project configuration", path = "docs/project-config.md" },
-    { title = "Host setup", path = "docs/host-setup.md" },
-    { title = "Port publishing", path = "docs/port-publishing.md" },
-    { title = "Image layering", path = "docs/image-layering.md" },
-    { title = "Compatibility and support", path = "docs/compatibility.md" },
   ] },
   { title = "Troubleshooting", children = [
     { title = "Diagnose a lab", path = "docs/user/troubleshooting.md" },
-    { title = "Image build logs", path = "docs/subcommand-debug-logs.md" },
   ] },
 ]

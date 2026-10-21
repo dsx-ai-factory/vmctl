@@ -17,8 +17,8 @@ One daemon can manage several resource catalogs for the same user. Each catalog
 keeps its own machines, images, and networks. A project selects which catalog
 it uses.
 
-The daemon runs with the user's permissions. Preparing host dependencies and
-security policy is a separate [host](host.md) administration task.
+The daemon runs with the user's permissions and manages resources on that
+[host](host.md).
 
 ## State and running processes
 

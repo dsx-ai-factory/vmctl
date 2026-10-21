@@ -32,5 +32,4 @@ A lab is the environment you want to reproduce. It can use one stack or several.
 Each stack runs on one host; you choose placement and connect networks explicitly
 when a lab spans hosts.
 
-See [Manage a stack](../manage-stacks.md) for the workflow and
-[Stack YAML](../../stack-file-specification.md) for configuration rules.
+See [Manage a stack](../manage-stacks.md) to run, inspect, and clean up a lab.

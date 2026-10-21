@@ -20,29 +20,28 @@ managing your compute nodes to the ASICs inside your switches.
 [run your first VM](components/core/docs/user/first-vm.md). Continue with
 [Your first lab](components/core/GETTING_STARTED.md) to connect multiple machines.
 
-## Understand the resources
+## Decide what to model
 
-A [VM](components/core/docs/user/concepts/vms.md) runs from a reusable
-[image](components/core/docs/user/concepts/images.md) and connects to
-[networks](components/core/docs/user/concepts/networks.md),
-[devices](components/core/docs/user/concepts/devices.md), and persistent
-[volumes](components/core/docs/user/concepts/volumes.md).
-A [stack](components/core/docs/user/concepts/stacks.md) brings these resources
-together on a host.
+Use vmctl when the behavior you want to explore spans machines, networks, or
+virtual hardware. You might need a management controller beside a compute
+node, an appliance between network segments, or a device shared by several VMs.
 
-If you know containers, the workflow will feel familiar: build an image,
-create instances, connect their resources, and manage the group as a stack.
+The [concepts](components/core/docs/user/concepts/vms.md) explain what each
+resource lets you model and when to use it. Start with the parts your experiment
+needs, then bring them together in a [stack](components/core/docs/user/concepts/stacks.md).
 
-## Build your lab
+## Explore what's possible
 
-Use the [Stack YAML reference](components/core/docs/stack-file-specification.md)
-when writing a stack. See [compatibility and support](components/core/docs/compatibility.md)
-for host requirements, and [troubleshooting](components/core/docs/user/troubleshooting.md)
-for diagnosing problems.
+The [example labs](https://github.com/NVIDIA-dev/vmctl-examples) show ways to
+combine these pieces: NICo topologies, DPF provisioning, and BMC management.
+Browse them for ideas, then adapt a design to the question you want to answer.
+Reusable images and devices live in the
+[component library](https://github.com/NVIDIA-dev/vmctl-library).
 
-Reusable components and complete labs live in
-[vmctl-library](https://github.com/NVIDIA-dev/vmctl-library) and
-[vmctl-examples](https://github.com/NVIDIA-dev/vmctl-examples).
+Once you have a lab, the [guides](components/core/docs/user/manage-stacks.md)
+help you run and inspect it. Use
+[troubleshooting](components/core/docs/user/troubleshooting.md) when something
+needs attention.
 
 ```{toctree}
 :hidden:

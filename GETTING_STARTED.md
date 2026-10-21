@@ -162,8 +162,7 @@ vm stack config -f examples/getting-started/stack.yaml
 ## 3. Build the library root and start the stack
 
 The DHCP and NAT recipes are child layers of the reusable Ubuntu root. Build
-that root explicitly first. Run this and every other library image build on a
-host with usable `/dev/kvm`:
+that root explicitly first:
 
 ```sh
 vm image build \
@@ -223,7 +222,7 @@ vm cp ubuntu:/etc/os-release ./ubuntu-os-release
 ```
 
 Exactly one operand is written as `<machine>:<path>`. These transfers use the
-private vsock SSH path and do not require an egress NIC in the VM.
+managed file-transfer connection and do not require an egress NIC in the VM.
 
 The Ubuntu VM should have an address between `10.78.0.10` and `10.78.0.253`, a
 default route through `10.78.0.1`, and DNS through the DHCP service at
@@ -262,7 +261,7 @@ listener is bound to host loopback, so it is not exposed to other computers.
 The service in the guest must listen on a wildcard address or the VM's egress
 interface; Python's server does so by default.
 
-Publishing uses the target VM's QEMU egress NIC, independently of the private
+Publishing uses the target VM's egress connection, independently of the private
 `lab` network. A target VM must therefore have `allow_egress: true`, and only
 TCP ports are supported. The publication is retained when the VM stops and is
 restored when it starts again. Remove it explicitly when it is no longer
