@@ -10,9 +10,10 @@ import (
 	"sync"
 )
 
-// The native MMIO ABI has no error return. Latch the first diagnostic, notify
-// event dispatch (which reports it once), and make subsequent reads return the
-// hardware all-ones unavailable value. The attachment must be recreated after
+// Frontend adapts register access to the native MMIO ABI, which has no error
+// return. It latches the first diagnostic, notifies event dispatch (which
+// reports it once), and makes subsequent reads return the hardware all-ones
+// unavailable value. The attachment must be recreated after
 // a terminal protocol fault. No FIFO is drained without a consumer.
 type Frontend struct {
 	mu       sync.Mutex

@@ -81,7 +81,7 @@ func (s Service) Import(ctx context.Context, owner domain.DeviceBootMedia, sourc
 	if err := os.Mkdir(filepath.Dir(path), 0700); err != nil {
 		return selection, failure("device boot media storage cannot be reserved", err)
 	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600) // #nosec G304 -- Path confines the generated media ID to the private state store; O_EXCL reserves a new file.
 	if err != nil {
 		return selection, failure("device boot media cannot be opened", err)
 	}
@@ -143,7 +143,7 @@ func (s Service) Import(ctx context.Context, owner domain.DeviceBootMedia, sourc
 	return owner.DeviceBootSelection, nil
 }
 func syncDirectory(path string) (returnErr error) {
-	dir, err := os.Open(path)
+	dir, err := os.Open(path) // #nosec G304 -- Callers supply only parent directories of media paths validated by Path within the private state store.
 	if err != nil {
 		return failure("device boot media directory cannot be opened", err)
 	}
@@ -172,7 +172,7 @@ func (s Service) Validate(ctx context.Context, target string, selection domain.D
 	if !info.Mode().IsRegular() || info.Size() != selection.SizeBytes || info.Mode().Perm()&0077 != 0 {
 		return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "selected device boot media storage changed"}
 	}
-	file, err := os.Open(path)
+	file, err := os.Open(path) // #nosec G304 -- Path confines the authorized media ID to the private state store; Lstat above requires an owner-only regular file.
 	if err != nil {
 		return failure("selected device boot media cannot be opened", err)
 	}

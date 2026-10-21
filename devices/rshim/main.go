@@ -95,7 +95,7 @@ func setup(d *native.Setup) error {
 		var peerMAC [6]byte
 		copy(peerMAC[:], mac)
 		var ctx context.Context
-		ctx, cancel = context.WithCancel(context.Background())
+		ctx, cancel = context.WithCancel(context.Background()) // #nosec G118 -- OnClose owns cancellation and waits for this attachment's worker before teardown.
 		done = make(chan struct{})
 		go func() {
 			defer close(done)

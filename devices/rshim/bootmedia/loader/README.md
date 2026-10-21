@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # ARM64 EFI boot adapter
 
 `just build` rebuilds `bootaa64.efi` using Clang and LLD. The checked-in binary

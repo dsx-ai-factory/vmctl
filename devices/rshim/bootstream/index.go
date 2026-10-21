@@ -85,14 +85,14 @@ func Index(ctx context.Context, r io.ReaderAt, size int64, limits Limits) ([]Ima
 			return nil, err
 		}
 		w0, w1, w2 := binary.LittleEndian.Uint64(raw[:8]), binary.LittleEndian.Uint64(raw[8:16]), binary.LittleEndian.Uint64(raw[16:])
-		major, minor, length := uint8(w0>>32)&15, uint8(w0>>36)&15, uint8(w0>>52)&15
-		if uint32(w0) != magic {
+		major, minor, length := uint8(w0>>32)&15, uint8(w0>>36)&15, uint8(w0>>52)&15 // #nosec G115 -- These packed header fields intentionally retain only their low four bits.
+		if uint32(w0) != magic {                                                     // #nosec G115 -- The BFB magic occupies the low 32 bits; upper bits contain separate header fields.
 			return nil, invalid(offset, "header magic mismatch", ErrFormat)
 		}
 		if major != 1 || minor > 2 || length != 3 {
 			return nil, invalid(offset, "unsupported header format", ErrFormat, diagnostic.Field{Label: "version", Value: fmt.Sprintf("%d.%d", major, minor)}, diagnostic.Field{Label: "header words", Value: fmt.Sprint(length)})
 		}
-		image := Image{ID: uint8(w0 >> 56), Version: uint8(w0>>48) & 15, NextVersion: uint8(w0>>44) & 15, Minor: minor, Offset: offset + headerBytes, Size: int64(uint32(w1)), CRC: uint32(w1 >> 32), Following: w2}
+		image := Image{ID: uint8(w0 >> 56), Version: uint8(w0>>48) & 15, NextVersion: uint8(w0>>44) & 15, Minor: minor, Offset: offset + headerBytes, Size: int64(uint32(w1)), CRC: uint32(w1 >> 32), Following: w2} // #nosec G115 -- Packed fields deliberately discard neighboring bits; size is the low 32 bits of w1.
 		padded := (image.Size + 7) &^ 7
 		if padded > size-image.Offset {
 			return nil, invalid(offset, "truncated image payload", ErrFormat, diagnostic.Field{Label: "image ID", Value: fmt.Sprint(image.ID)}, diagnostic.Field{Label: "expected padded bytes", Value: fmt.Sprint(padded)}, diagnostic.Field{Label: "available bytes", Value: fmt.Sprint(size - image.Offset)})

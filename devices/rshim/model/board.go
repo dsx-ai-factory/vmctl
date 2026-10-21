@@ -142,7 +142,8 @@ func (b *Board) Read(offset uint64, size uint32) (uint64, error) {
 		case WatchdogControl:
 			value = 0 // Disabled until watchdog enable/countdown is implemented.
 		case Uptime:
-			value = uint64(time.Since(b.started).Nanoseconds()) / 5 // BF3: 200 MHz.
+			// BF3: 200 MHz.
+			value = uint64(time.Since(b.started).Nanoseconds()) / 5 // #nosec G115 -- New records the monotonic start time; elapsed nanoseconds are nonnegative.
 		case ResetControl:
 			if b.resetError != nil {
 				return 0, b.fail("read reset result", offset, b.resetError)
@@ -151,13 +152,13 @@ func (b *Board) Read(offset uint64, size uint32) (uint64, error) {
 				value = ResetPending
 			}
 		case BootFIFOCount:
-			value = uint64(b.boot.count)
+			value = uint64(b.boot.count) // #nosec G115 -- FIFO operations preserve a count between zero and the fixed capacity.
 		case HostToTileStatus:
-			value = uint64(b.htt.count)
+			value = uint64(b.htt.count) // #nosec G115 -- FIFO operations preserve a count between zero and the fixed capacity.
 		case TileToHostStatus:
-			value = uint64(b.tth.count)
+			value = uint64(b.tth.count) // #nosec G115 -- FIFO operations preserve a count between zero and the fixed capacity.
 		case ScratchBufferControl:
-			value = uint64(b.logIndex)
+			value = uint64(b.logIndex) // #nosec G115 -- Log writes, reads and seeks preserve an index between zero and 127.
 		case Semaphore0:
 			if size != 8 {
 				return 0, b.fail("acquire log semaphore", offset, ErrAccess)
@@ -246,7 +247,7 @@ func (b *Board) Write(offset, value uint64, size uint32) error {
 		b.htt.reset()
 		b.tth.reset()
 		b.resetError = nil
-		b.reset = &ResetRequest{Session: b.session, BootMode: uint8(b.bootMode)}
+		b.reset = &ResetRequest{Session: b.session, BootMode: uint8(b.bootMode)} // #nosec G115 -- BootControl accepts only modes zero through three; New initializes mode one.
 		b.resetTaken = false
 		b.notifyBoot()
 	case BootFIFOData, HostToTileData:

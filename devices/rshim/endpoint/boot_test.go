@@ -79,7 +79,7 @@ func TestReceiveBootCancellationStaleSessionAndWriteFailure(t *testing.T) {
 			session := board.Session()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			var writer io.Writer = io.Discard
+			writer := io.Discard
 			var want error
 			switch test {
 			case "cancel":

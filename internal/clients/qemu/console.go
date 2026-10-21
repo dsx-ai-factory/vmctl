@@ -127,7 +127,7 @@ func acquireConsoleLease(directory *os.File, path string) (*os.File, error) {
 	if err := unix.Fstat(fd, &stat); err != nil {
 		return nil, errors.Join(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "serial console lease cannot be inspected", Cause: err}, file.Close())
 	}
-	if stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Uid != uint32(os.Getuid()) || stat.Nlink != 1 || stat.Mode&0077 != 0 {
+	if stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Uid != uint32(os.Getuid()) || stat.Nlink != 1 || stat.Mode&0077 != 0 { // #nosec G115 -- Linux user IDs are unsigned 32-bit values supplied by the OS.
 		return nil, errors.Join(&diagnostic.Error{Code: diagnostic.CodePermission, Summary: "serial console lease is not an owner-only regular file"}, file.Close())
 	}
 	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {

@@ -28,7 +28,7 @@ func configArchive(config []byte, compressedSize int64) []byte {
 		if entry.mode&0o040000 != 0 {
 			links = 2
 		}
-		for _, value := range []uint32{uint32(i + 1), entry.mode, 0, 0, links, 0, uint32(len(entry.data)), 0, 0, 0, 0, uint32(len(entry.name) + 1), 0} {
+		for _, value := range []uint32{uint32(i + 1), entry.mode, 0, 0, links, 0, uint32(len(entry.data)), 0, 0, 0, 0, uint32(len(entry.name) + 1), 0} { // #nosec G115 -- IndexBoot bounds config to 1 MiB; the three fixed entries have names of at most 10 bytes.
 			archive = fmt.Appendf(archive, "%08x", value)
 		}
 		archive = append(archive, entry.name...)

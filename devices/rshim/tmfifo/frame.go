@@ -64,7 +64,7 @@ func Encode(frame Frame) ([]uint64, error) {
 	}
 	var header [8]byte
 	header[0] = frame.Type
-	binary.BigEndian.PutUint16(header[1:3], uint16(len(frame.Payload)))
+	binary.BigEndian.PutUint16(header[1:3], uint16(len(frame.Payload))) // #nosec G115 -- valid above limits the nonnegative payload length to 65535 bytes.
 	copy(header[3:7], frame.Control[:])
 	for _, value := range header[:7] {
 		header[7] -= value
