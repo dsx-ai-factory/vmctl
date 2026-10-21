@@ -114,6 +114,9 @@ def configure_dpu(index, count):
     if pathlib.Path('/sys/module/mlx5_ib').exists():
         run('rmmod', 'mlx5_ib')
     for pf in devices:
+        # New kernels may default to HMFS; this fixture uses DMFS software OVS.
+        run('devlink', 'dev', 'param', 'set', 'pci/'+pf.name,
+            'name', 'flow_steering_mode', 'value', 'dmfs', 'cmode', 'runtime')
         run('devlink', 'dev', 'eswitch', 'set', 'pci/'+pf.name, 'mode', 'switchdev')
     uplinks = [native_port(p, 'p0') for p in devices]
     hostrep = native_port(devices[0], 'c1pf0')
