@@ -31,7 +31,4 @@ nav = [
   { title = "Reference", children = [
     { title = "Project configuration", path = "docs/project-config.md" },
   ] },
-  { title = "Troubleshooting", children = [
-    { title = "Diagnose a lab", path = "docs/user/troubleshooting.md" },
-  ] },
 ]
