@@ -10,20 +10,28 @@ native frontend with stock-daemon discovery, interactive DPU serial login,
 managed reset, and bidirectional Ethernet tested in Linux guests. The
 boot-stream consumer and managed EFI handoff complete a stock NVIDIA BFB
 installation onto the existing virtio disk, including serial login after disk
-reboot. All five requested upstream cases have passed across `hostagent-18`
+reboot. All five requested upstream cases have passed across `hostagent-19`
 and `upgrade-14`. Serial recovery without SSH or networking also passed.
-The core run included the documented live bridge correction and one original
-image-cache import; the full upgrade run completed without manual recovery.
+Both the clean core replay and the full upgrade run completed unattended,
+without live fixture corrections or manual image-cache imports.
 This is functional virtual-platform RShim support, with the hardware and
 firmware limits described below. The stack YAML schema is unchanged.
 
 | Requested upstream case | Qualified result |
 |---|---|
-| `verify node SRIOV device plugin management` | Passed in `hostagent-18` (2,009 seconds). |
-| `verify Kubernetes API related variables are propagated correctly` | Passed in `hostagent-18` (73 seconds). |
-| `should validate DPUDeployment disruptive upgrade of standard DPUServices with bad configuration` | Passed in `hostagent-18` (438 seconds). |
-| `should validate DPUDeployment disruptive upgrade of DPUServiceChain with bad configuration` | Passed in `hostagent-18` (303 seconds). |
+| `verify node SRIOV device plugin management` | Passed in `hostagent-19` (2,478 seconds). |
+| `verify Kubernetes API related variables are propagated correctly` | Passed in `hostagent-19` (84 seconds). |
+| `should validate DPUDeployment disruptive upgrade of standard DPUServices with bad configuration` | Passed in `hostagent-19` (348 seconds). |
+| `should validate DPUDeployment disruptive upgrade of DPUServiceChain with bad configuration` | Passed in `hostagent-19` (304 seconds). |
 | `validate that DMS Pods are upgraded` | Passed in `upgrade-14`; all six baseline and five upgrade-validation cases passed, with independent running-image checks on both hosts. |
+
+`hostagent-19` replayed the final fixture from six fresh VMs and passed all five
+selected specs: the four requested core cases and their deployment-readiness
+predecessor. It verified four real host/DPU reboot cycles across two provisioning
+cycles. The unattended workflow exited zero, collected its reports, and removed
+all six VMs; results were collected at 2026-10-21 02:39 UTC. No live configuration
+repairs, manual image imports, pod recreation, or assertion changes were needed.
+All 2,713 source files matched implementation commit `d8afd508` before launch.
 
 `upgrade-14` completed the v25.10.1-to-v26.4.0 workflow unattended. Both stock
 BFB installations and actual host/DPU reboots passed; authenticated RShim
@@ -37,8 +45,8 @@ through normal retries. Test assertions were unchanged. The workflow exited
 zero, collected its reports, and removed all six VMs.
 
 The acceptance milestone is complete and the changes are ready for review.
-A fresh unattended replay of the four core cases would close the remaining
-validation gap from the live correction in `hostagent-18`. The intermittent
+The clean `hostagent-19` replay closes the validation gap from the live
+correction in `hostagent-18`. The intermittent
 image-download failures and CNI startup ordering issue observed in earlier
 runs remain fixture reliability concerns. The existing ARM-specific application
 unit-test failure is reproduced on the unchanged branch, as documented below.
