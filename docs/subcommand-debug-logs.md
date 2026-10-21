@@ -73,7 +73,7 @@ these optional literal records; default image-build failure bundles remain
 enabled. Successful commands do not validate or create this directory and do
 not create literal logs.
 
-When an eligible command fails, `vm` creates the directory as `0700` if needed
+When an eligible command fails, vmctl creates the directory as `0700` if needed
 and writes one unique `0600` log. Existing configured directories must be
 owned by the current user, have exactly `0700` permissions, be directories,
 and contain no symbolic-link path component. A successfully written artifact
@@ -116,7 +116,7 @@ and final 8 MiB and records the original, captured-prefix, captured-suffix, and
 omitted byte counts. This bounds memory use during long streamed Packer builds
 while preserving startup context and the final failure. Operators remain
 responsible for retention and deletion of these optional literal records;
-`vm` does not rotate, upload, or automatically remove them. Default image-build
+vmctl does not rotate, upload, or automatically remove them. Default image-build
 bundles have the separate ten-file retention limit described above.
 
 ## Eligible and excluded commands

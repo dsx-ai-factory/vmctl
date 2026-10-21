@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # QCOW image layers
 
-`vm` builds and transfers immutable QCOW chains with a Docker-like name and
+vmctl builds and transfers immutable QCOW chains with a Docker-like name and
 registry workflow. A build either creates a root image or creates one writable
 QCOW layer whose backing file is an existing managed image:
 
@@ -118,9 +118,9 @@ locals {
 }
 ```
 
-`vm` inspects that local through Packer before the build. The value names an
+vmctl inspects that local through Packer before the build. The value names an
 image in the selected local catalog; it is not a path or registry reference.
-If it is absent, `vm` stops with build-or-pull guidance. It never searches for
+If it is absent, vmctl stops with build-or-pull guidance. It never searches for
 a recipe, recursively builds the parent, or pulls it automatically. Supplying
 both `local.vm_from` and `--from` is an error because a build must have one
 source of truth.
@@ -167,8 +167,8 @@ source "qemu" "child" {
 ```
 
 The reserved local must resolve to one non-empty string. A root recipe omits
-it. `vm` uses `packer inspect -machine-readable` through its typed Packer
-client, so `vm` does not parse or partially implement HCL itself.
+it. vmctl uses `packer inspect -machine-readable` through its typed Packer
+client, so vmctl does not parse or partially implement HCL itself.
 
 A recipe may set `local.vm_cpu_model` to the QEMU CPU expression required when
 running the image. A child that omits this value
@@ -212,9 +212,9 @@ images retain ownership of site trust, agent payload references, credentials,
 control-plane defaults, service enablement, and network topology.
 
 The checksum covers the exact parent file presented to Packer. For a parent
-that is itself layered, `vm` prepares a temporary self-resolving copy of its
+that is itself layered, vmctl prepares a temporary self-resolving copy of its
 top QCOW header so Packer's cache cannot disconnect the lower chain. After the
-build, `vm` verifies that Packer used that exact file and rewrites only the
+build, vmctl verifies that Packer used that exact file and rewrites only the
 child QCOW backing-file header to the canonical state-relative reference. It
 does not calculate a filesystem diff, copy changed files, or flatten the disk.
 QCOW2 owns allocation and capture of sectors written by the build VM.
@@ -231,7 +231,7 @@ from the layer file's byte length. A child may increase virtual capacity by any
 amount supported by QCOW and the host. It may not report a virtual size smaller
 than its parent.
 
-`vm` deliberately does not interpret or mutate partition tables, ext
+vmctl deliberately does not interpret or mutate partition tables, ext
 superblocks, LVM metadata, or other guest filesystem structures. Increasing
 `disk_size` changes virtual block-device capacity; the Packer provisioning in
 the child build is responsible for growing or otherwise updating every guest

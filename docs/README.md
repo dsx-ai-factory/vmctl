@@ -15,6 +15,19 @@ replace that marker with the exact tag version. One prerelease revision must
 still complete clean-host qualification before publication; the remaining
 gates are tracked in project issues.
 
+## User documentation site
+
+Read the [user guides](user/index.md) or build the core Sphinx site locally:
+
+```sh
+just sphinx-deps
+just sphinx-serve
+```
+
+Open http://127.0.0.1:8000/. See [building documentation](building.md) for
+requirements, static output, and content ownership. This build uses only the
+core checkout; the combined site and Fern integration live separately.
+
 ## Lab and resource model
 
 - [Lab model](lab-model.md): the operator-facing lab concept, host-local

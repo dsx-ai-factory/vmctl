@@ -15,7 +15,7 @@ VMs with ordered network and volume attachments.
 
 A cross-host lab applies its intended stack independently on each host and
 pairs selected managed networks afterward. Stack YAML contains no host
-placement or pairing metadata, and `vm` does not synchronize the files. See the
+placement or pairing metadata, and vmctl does not synchronize the files. See the
 [lab model](lab-model.md) and [cross-host network guide](cross-node-networks.md).
 
 This guide explains lifecycle and operator workflows. The normative field
@@ -429,7 +429,7 @@ Changed immutable machine definitions require an explicit stack teardown and
 recreation. Bind mounts and source-spanned diagnostic work remain separately
 scoped in project issues.
 
-### Machine type and nested ARM virtualization
+## Machine type and nested ARM virtualization
 
 `vms.<name>.machine_type` is an optional string passed as QEMU's machine
 selection, including comma-separated machine properties. Omit it (or use an
@@ -463,7 +463,7 @@ QEMU 10.1 or newer, and EL2-capable firmware. The Station lab uses
 unsupported EL2 register access during guest boot. Verify KVM availability
 inside the guest before provisioning nested workloads.
 
-### HugeTLB-backed guest RAM
+## HugeTLB-backed guest RAM
 
 Set `vms.<name>.hugetlb_backed: true` to use a Linux HugeTLB-backed QEMU
 memory backend with full memory preallocation before boot. The default is

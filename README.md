@@ -7,13 +7,12 @@ SPDX-License-Identifier: Apache-2.0
   <img src="docs/images/vmctl-logo.png" alt="vmctl logo" width="180">
 </p>
 
-# vm
+# vmctl
 
 Build and run local VM labs from YAML.
 
-Start with one Ubuntu VM running nginx. This example needs an amd64 Debian or
-Ubuntu host with KVM, QEMU 8.0 or newer, a systemd user session, Git, and
-Go 1.26 or newer.
+Start with one Ubuntu VM running nginx. [Host setup](docs/user/installation.md)
+walks through installation and checks readiness with `vm doctor`.
 
 ```sh
 git clone https://github.com/nvidia-dev/vmctl.git
