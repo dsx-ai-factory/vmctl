@@ -52,7 +52,8 @@ set -euo pipefail
 docker load -i /tmp/hostdriver.tar
 rm /tmp/hostdriver.tar
 LOAD
-vm cp "$fixture/../bootstream/testdata/records.bfb" rshim-host:/tmp/records.bfb
+python3 "$fixture/negative-bfb.py" >"$artifacts/records.bfb"
+vm cp "$artifacts/records.bfb" rshim-host:/tmp/records.bfb
 if [[ $mode == activate ]]; then
     vm cp "$fixture/dms-activate.sh" rshim-host:/tmp/rshim-dms-activate.sh
     vm cp "$fixture/activation-console.py" rshim-host:/tmp/rshim-activation-console.py

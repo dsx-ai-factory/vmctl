@@ -5,15 +5,11 @@ package bootstream
 import (
 	"bytes"
 	"errors"
-	"os"
 	"testing"
 )
 
 func TestIndexBootPreservesConfigurationAndRejectsBinaryTail(t *testing.T) {
-	raw, err := os.ReadFile("testdata/records.bfb")
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := fixture(t)
 	config := []byte("# unchanged guest configuration\nNAME='résumé'\nTOKEN='$(not-run-on-host)'\n")
 	for padding := 0; padding < 8; padding++ {
 		stream := append(append(append([]byte(nil), raw...), config...), make([]byte, padding)...)

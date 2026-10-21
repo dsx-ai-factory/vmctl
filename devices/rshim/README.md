@@ -5,6 +5,12 @@ SPDX-License-Identifier: Apache-2.0
 
 # RShim device
 
+Source builds require one preparation step: install Clang and LLD, then run
+`just build-rshim-assets` before `vm devices build`, `vm stack build`, or
+`vm stack up` compiles this device. This compiles the ARM64 loader from C into
+ignored build output; no EFI executable is checked in. The test and analysis
+recipes prepare it automatically. See [loader build instructions](bootmedia/loader/README.md).
+
 This directory contains a BlueField-3 register/FIFO model, TMFIFO codec, and
 native frontend with stock-daemon discovery, interactive DPU serial login,
 managed reset, and bidirectional Ethernet tested in Linux guests. The
@@ -66,6 +72,16 @@ testing. The matching client and daemon passed `vm doctor`, including KVM and
 vsock. Final collection at 2026-10-21 23:34 UTC confirmed an empty VM
 inventory and no managed volumes. These runs needed no live fixture repairs,
 manual image imports, pod recreation, or assertion changes.
+
+The subsequent source-only cleanup removed the compiled EFI loader and the
+80-byte binary BFB test fixture. A fresh source snapshot contained no EFI files;
+`just build-rshim-assets` generated a byte-identical copy of the loader used in
+the acceptance runs above. Its SHA-256 is
+`b184e89e469eb8aa8e45a60039b09e5b8c7227bc0733342d697d3f886c781924`.
+The C loader checks, full RShim race suite, vet, native device build and cached
+rebuild passed. The negative BFB probe now generates the same marker bytes
+from readable source, with a checksum regression. The only binary added by the
+PR is the requested architecture PNG; generated firmware stays out of Git.
 
 All seven [GitHub CI checks](https://github.com/NVIDIA-dev/vmctl/actions/runs/39673245493)
 passed for `671f211c` and the [fixture follow-up](https://github.com/NVIDIA-dev/vmctl/actions/runs/39681353284)

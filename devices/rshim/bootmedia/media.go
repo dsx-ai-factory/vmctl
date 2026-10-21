@@ -36,7 +36,9 @@ const (
 	CommandLine = `console=ttyAMA0 earlycon=pl011,0x9000000 initrd=\INITRD`
 )
 
-//go:embed loader/bootaa64.efi
+// Build with `just build-rshim-assets` before compiling this device.
+//
+//go:embed loader/build/bootaa64.efi
 var loader []byte
 
 func failure(summary string, cause error) error {

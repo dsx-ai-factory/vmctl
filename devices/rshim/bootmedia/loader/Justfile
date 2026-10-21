@@ -3,11 +3,12 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
 build:
-    clang --target=aarch64-pc-windows-msvc -std=c11 -Os -Wall -Wextra -Werror -ffreestanding -fno-builtin -fno-stack-protector -c main.c -o /tmp/rshim-efi-loader.obj
-    lld-link /subsystem:efi_application /entry:efi_main /nodefaultlib /machine:arm64 /timestamp:0 /out:bootaa64.efi /tmp/rshim-efi-loader.obj
-    rm /tmp/rshim-efi-loader.obj
+    bash build.sh
 
 test:
-    cc -std=c11 -O2 -Wall -Wextra -Werror main_test.c -o /tmp/rshim-efi-loader-test
-    /tmp/rshim-efi-loader-test
-    rm /tmp/rshim-efi-loader-test
+    #!/usr/bin/env bash
+    set -euo pipefail
+    test_binary=$(mktemp)
+    trap 'rm -f -- "$test_binary"' EXIT
+    cc -std=c11 -O2 -Wall -Wextra -Werror main_test.c -o "$test_binary"
+    "$test_binary"

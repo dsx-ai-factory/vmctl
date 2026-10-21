@@ -5,9 +5,22 @@ SPDX-License-Identifier: Apache-2.0
 
 # ARM64 EFI boot adapter
 
-`just build` rebuilds `bootaa64.efi` using Clang and LLD. The checked-in binary
-is embedded in the RShim device package; it contains only the accompanying
-source. It loads `LINUX.EFI` from its own filesystem and supplies the bounded
+Only the C source is checked in. From the repository root, run
+`just build-rshim-assets` with Clang and LLD on `PATH` before `vm devices build`,
+`vm stack build`, or `vm stack up` compiles RShim. On Ubuntu, install the build
+tools with `sudo apt-get install clang lld`. The repository's RShim Go test and
+analysis recipes run this preparation automatically; building the core `vm`
+command alone does not require LLVM.
+
+The build writes `build/bootaa64.efi` in this directory. This ignored output is
+embedded in the device package and included in the normal device build cache
+inputs. Object files use a private temporary directory and are removed even on
+failure. The EFI timestamp is fixed for reproducible output with the same
+toolchain. Re-run preparation after changing the loader source or toolchain.
+Published device packages contain the compiled loader and need no LLVM tools
+at runtime. `just build` in this directory performs the same preparation.
+
+The loader loads `LINUX.EFI` from its own filesystem and supplies the bounded
 ASCII `CMDLINE` as UTF-16 EFI load options. The Linux initrd vendor device
 path exposes `INITRD` through the standard `LoadFile2` protocol, using reads
 of at most 1 MiB. This avoids firmware rejecting a single large initramfs read.

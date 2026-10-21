@@ -5,17 +5,31 @@ package bootstream
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"io"
-	"os"
 	"testing"
 )
 
-func fixture(t *testing.T) []byte {
+func fixture(t testing.TB) []byte {
 	t.Helper()
-	data, err := os.ReadFile("testdata/records.bfb")
-	if err != nil {
-		t.Fatal(err)
+	// Fixed wire values are independent of the parser. These two records are
+	// deliberately not bootable firmware; CRCs include the zero padding.
+	var data []byte
+	for _, image := range []struct {
+		id, following byte
+		payload       string
+		checksum      uint32
+	}{
+		{62, 1, "kernel-marker", 0x695d48e1},
+		{63, 0, "initramfs", 0x8f9e44ef},
+	} {
+		record := make([]byte, 24+(len(image.payload)+7)&^7)
+		binary.LittleEndian.PutUint64(record, 0x13026642|1<<32|2<<36|3<<52|uint64(image.id)<<56)
+		binary.LittleEndian.PutUint64(record[8:], uint64(len(image.payload))|uint64(image.checksum)<<32)
+		binary.LittleEndian.PutUint64(record[16:], uint64(image.following)<<63)
+		copy(record[24:], image.payload)
+		data = append(data, record...)
 	}
 	return data
 }
@@ -69,11 +83,7 @@ func TestIndexPreservesIOFailuresAndCancellation(t *testing.T) {
 	}
 }
 func FuzzIndex(f *testing.F) {
-	data, err := os.ReadFile("testdata/records.bfb")
-	if err != nil {
-		f.Fatal(err)
-	}
-	f.Add(data)
+	f.Add(fixture(f))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		images, err := Index(t.Context(), bytes.NewReader(data), int64(len(data)), Limits{1 << 20, 64})
 		if err != nil {
