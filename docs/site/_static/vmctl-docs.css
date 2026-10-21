@@ -28,3 +28,7 @@ html[data-theme="dark"] .navbar-brand img { filter: invert(1); }
 .vmctl-navbar .nav-link.active { border-bottom: 3px solid var(--pst-color-primary); color: var(--pst-color-primary); }
 .bd-article .mermaid { text-align: center; margin: 1.5rem 0; }
 .bd-article .mermaid svg { max-width: 100%; height: auto; }
+
+/* Indent prose while keeping the opening tagline and structured content aligned. */
+.bd-article section > p { text-indent: 1.25em; }
+.bd-article h1 + p { text-indent: 0; }

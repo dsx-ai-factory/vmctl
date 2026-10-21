@@ -5,8 +5,14 @@ SPDX-License-Identifier: Apache-2.0
 
 # vmctl Documentation
 
-Build and run reproducible virtual-machine labs. Define your machines and their
-resources in YAML, then manage the environment through the `vm` CLI.
+**vmctl is Docker for VMs.**
+
+Rack-scale software and distributed operating systems need more than a single
+process to develop and test. vmctl brings those environments to your machine
+with a familiar workflow: define a topology, bring it up, inspect it, and share it.
+
+The goal is to make an entire datacenter deployable locally—from the BMCs
+managing your compute nodes to the ASICs inside your switches.
 
 ## Get started
 
