@@ -403,3 +403,26 @@ _require-staticcheck:
 _require-docker:
     @command -v docker >/dev/null || { echo "Docker is required for the OCI registry compatibility test." >&2; exit 1; }
     @docker info >/dev/null || { echo "A running Docker daemon is required for the OCI registry compatibility test." >&2; exit 1; }
+
+# Install locked Sphinx dependencies into the ignored build directory.
+[group("docs")]
+sphinx-deps:
+    UV_PROJECT_ENVIRONMENT="{{ justfile_directory() }}/build/docs/venv" uv sync --project docs --locked
+
+# Assemble core pages and build validated static HTML without sibling repos.
+[group("docs")]
+sphinx-build:
+    UV_PROJECT_ENVIRONMENT="{{ justfile_directory() }}/build/docs/venv" uv run --project docs --locked python docs/tools/assemble.py
+    rm -rf build/docs/html
+    UV_PROJECT_ENVIRONMENT="{{ justfile_directory() }}/build/docs/venv" uv run --project docs --locked sphinx-build -W --keep-going -b html build/docs/source build/docs/html
+    UV_PROJECT_ENVIRONMENT="{{ justfile_directory() }}/build/docs/venv" uv run --project docs --locked python docs/tools/check_html.py
+
+# Build and serve core docs on loopback (default port 8000).
+[group("docs")]
+sphinx-serve port="8000": sphinx-build
+    UV_PROJECT_ENVIRONMENT="{{ justfile_directory() }}/build/docs/venv" uv run --project docs --locked python -m http.server --bind 127.0.0.1 --directory build/docs/html {{quote(port)}}
+
+# Test core documentation assembly and link rewriting.
+[group("docs")]
+sphinx-test:
+    UV_PROJECT_ENVIRONMENT="{{ justfile_directory() }}/build/docs/venv" uv run --project docs --locked python -m unittest discover -s docs/tests -v

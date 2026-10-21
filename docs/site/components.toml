@@ -1,0 +1,6 @@
+version = 1
+
+[[components]]
+id = "core"
+path = "../.."
+manifest = "docs/docs.toml"
