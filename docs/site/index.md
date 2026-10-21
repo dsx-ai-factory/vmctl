@@ -39,9 +39,7 @@ Reusable images and devices live in the
 [component library](https://github.com/NVIDIA-dev/vmctl-library).
 
 Once you have a lab, the [guides](components/core/docs/user/manage-stacks.md)
-help you run and inspect it. Use
-[troubleshooting](components/core/docs/user/troubleshooting.md) when something
-needs attention.
+help you run and inspect it.
 
 ```{toctree}
 :hidden:

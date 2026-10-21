@@ -24,7 +24,6 @@ network shared by several machines.
 | Reach a VM's web server from the host | [Publish a port](publish-ports.md) |
 | Build an image and reuse cached layers | [Build and reuse images](build-images.md) |
 | Understand resource ownership and networking | [VMs and related resources](concepts/vms.md) |
-| Investigate startup or connectivity failures | [Troubleshooting](troubleshooting.md) |
 
 These instructions use the installed `vm` command. Run example commands from
 the core repository root unless a page says otherwise. Complete product labs
