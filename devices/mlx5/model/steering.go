@@ -127,7 +127,14 @@ func (m *Model) flowCommand(op uint16, in, out []byte) error {
 			// itself for the terminal FDB default-miss table (inclusive).
 			maxLevel = 256
 		}
-		if get(ctx, "flow_table_context", "log_size") > 16 || get(ctx, "flow_table_context", "level") >= maxLevel || ctx[0]&0xf0 != 0 {
+		unsupportedFlags := byte(0xf0)
+		if in[16] == 4 && m.sfSupported && m.switchID != 0 {
+			// Linux bridge enables reformatting on all FDB tables. This is
+			// permission for individual rules to request edits, not an edit
+			// itself; unsupported reformat actions still fail SET_FTE.
+			unsupportedFlags &^= 0x80
+		}
+		if get(ctx, "flow_table_context", "log_size") > m.flowTableMaxLogSize(in[16]) || get(ctx, "flow_table_context", "level") >= maxLevel || ctx[0]&unsupportedFlags != 0 {
 			m.resourceFailure(out, 3)
 			return nil
 		}

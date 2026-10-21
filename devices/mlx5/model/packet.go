@@ -460,6 +460,9 @@ func (m *Model) receiveMetadata(rq *nicObject, frame []byte, flowTag, registerB 
 		}
 	}
 	binary.BigEndian.PutUint32(event[44:48], uint32(len(frame)&0xffff))
+	if event[63] == 0x20 {
+		binary.BigEndian.PutUint16(event[20:22], receiveChecksum(frame))
+	}
 	binary.BigEndian.PutUint32(event[36:40], registerB)
 	binary.BigEndian.PutUint32(event[56:60], flowTag)
 	binary.BigEndian.PutUint16(event[60:62], uint16(rq.consumer&0xffff))

@@ -150,7 +150,7 @@ func (m *Model) switchCaps(group uint16, out []byte) {
 	for name, value := range map[string]uint64{
 		"ft_support": 1, "flow_modify_en": 1, "modify_root": 1,
 		"identified_miss_table_mode": 1, "flow_table_modify": 1,
-		"reset_root_to_default": 1, "log_max_ft_size": 16,
+		"reset_root_to_default": 1, "log_max_ft_size": m.flowTableMaxLogSize(4),
 		"max_ft_level": 255, "log_max_ft_num": m.objectLimitLog(0x930),
 		"log_max_destination": 0, "log_max_flow": 12,
 		"execute_aso": 1, "flow_counter": 1, "log_max_flow_counter": 0,

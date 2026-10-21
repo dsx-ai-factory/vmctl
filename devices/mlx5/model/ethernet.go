@@ -58,6 +58,48 @@ func checksum(data []byte, sum uint32) uint16 {
 	return ^uint16(sum)
 }
 
+// receiveChecksum is the folded, uncomplemented sum expected by mlx5e's
+// CHECKSUM_COMPLETE path when cqe_checksum_full is not advertised. It covers
+// the IP datagram, including extensions/fragments, but excludes VLAN headers
+// and Ethernet padding. It does not assert that any protocol checksum is valid.
+func receiveChecksum(frame []byte) uint16 {
+	if len(frame) < 14 {
+		return 0
+	}
+	ip := 14
+	ether := binary.BigEndian.Uint16(frame[12:])
+	for ether == 0x8100 || ether == 0x88a8 {
+		if len(frame) < ip+4 {
+			return 0
+		}
+		ether = binary.BigEndian.Uint16(frame[ip+2:])
+		ip += 4
+	}
+	length := 0
+	switch ether {
+	case 0x0800:
+		if len(frame) < ip+20 || frame[ip]>>4 != 4 {
+			return 0
+		}
+		header := int(frame[ip]&15) * 4
+		length = int(binary.BigEndian.Uint16(frame[ip+2:]))
+		if header < 20 || length < header {
+			return 0
+		}
+	case 0x86dd:
+		if len(frame) < ip+40 || frame[ip]>>4 != 6 {
+			return 0
+		}
+		length = 40 + int(binary.BigEndian.Uint16(frame[ip+4:]))
+	default:
+		return 0
+	}
+	if length > len(frame)-ip {
+		return 0
+	}
+	return ^checksum(frame[ip:ip+length], 0)
+}
+
 func checksumPacket(frame []byte, flags byte) bool {
 	if flags == 0 {
 		return true

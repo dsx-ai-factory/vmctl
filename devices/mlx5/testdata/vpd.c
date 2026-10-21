@@ -16,16 +16,66 @@ typedef void (*notify_fn)(uintptr_t);
 typedef uint64_t (*open_fn)(char *, dma_fn, notify_fn, uintptr_t, char *, uint32_t);
 static void notify(uintptr_t opaque) { (void)opaque; }
 typedef uint64_t (*read_fn)(uint64_t, uint32_t, uint64_t, uint32_t);
+typedef void (*write_fn)(uint64_t, uint32_t, uint64_t, uint64_t, uint32_t);
 typedef uint64_t (*rom_fn)(uint64_t, uint64_t, uint32_t);
 typedef uint32_t (*vpd_fn)(uint64_t, uint32_t);
 typedef uint32_t (*ready_fn)(uint64_t);
 typedef uint16_t (*capacity_fn)(uint64_t);
 typedef void (*handle_fn)(uint64_t);
 
+static unsigned char command_memory[65536];
 static uint32_t dma(uintptr_t opaque, uint64_t address, void *data, uint32_t length, uint32_t write)
 {
-    (void)opaque; (void)address; (void)data; (void)length; (void)write;
-    return 1;
+    (void)opaque;
+    if (address > sizeof(command_memory) || length > sizeof(command_memory) - address) { return 1; }
+    if (write) { memcpy(command_memory + address, data, length); }
+    else { memcpy(data, command_memory + address, length); }
+    return 0;
+}
+
+/* Query the production model's NIC system-image GUID through native command
+ * DMA. Independent eswitches must not claim the same hardware identity: Linux
+ * otherwise delivers one PF's bridge attributes to the other PF's empty FDB. */
+static uint64_t switch_guid(uint64_t handle, write_fn write)
+{
+    const uint16_t opcodes[] = {0x104, 0x10b, 0x102, 0x754};
+    write(handle, 0, 0x10, 0, 4);
+    write(handle, 0, 0x14, 0x00100000, 4);
+    for (unsigned n = 0; n < sizeof(opcodes)/sizeof(opcodes[0]); n++) {
+        uint16_t opcode = opcodes[n];
+        unsigned out_size = opcode == 0x104 ? 12 : opcode == 0x754 ? 272 : 16;
+        memset(command_memory, 0, sizeof(command_memory));
+        unsigned char *entry = command_memory + 0x1000;
+        entry[0] = 7;
+        entry[7] = opcode == 0x102 ? 32 : 16;
+        entry[16] = opcode >> 8;
+        entry[17] = opcode & 255;
+        if (opcode == 0x104) { entry[24] = 0x80; } /* Embedded-CPU HCA. */
+        if (opcode == 0x10b) { entry[27] = 1; }
+        if (opcode == 0x102) {
+            entry[14] = 0x40;
+            command_memory[0x423d] = 0x42;
+        }
+        if (out_size > 16) {
+            entry[54] = 0x80;
+            command_memory[0x823d] = 0x42;
+        }
+        entry[58] = out_size >> 8;
+        entry[59] = out_size & 255;
+        entry[60] = 0x42;
+        entry[63] = 1;
+        unsigned char checksum = 0xff;
+        for (unsigned b = 0; b < 64; b++) { checksum ^= entry[b]; }
+        entry[61] = checksum;
+        write(handle, 0, 0x18, 0x01000000, 4);
+        if (entry[63] != 0 || entry[32] != 0) {
+            fprintf(stderr, "switch GUID command %#x failed: ownership=%u status=%u\n", opcode, entry[63], entry[32]);
+            return 0;
+        }
+    }
+    uint64_t guid = 0;
+    for (unsigned b = 0; b < 8; b++) { guid = (guid << 8) | command_memory[0x8028+b]; }
+    return guid;
 }
 
 /* Go runtime signals can interrupt the native probe's readiness wait. */
@@ -54,6 +104,7 @@ int main(int argc, char **argv)
     if (!library) { fprintf(stderr, "%s\n", dlerror()); return 1; }
     LOAD(VMDeviceOpenEvents, open_fn);
     LOAD(VMDeviceRead, read_fn);
+    LOAD(VMDeviceWrite, write_fn);
     LOAD(VMDeviceReadPCIVPD, vpd_fn);
     LOAD(VMDeviceReadPCIROM, rom_fn);
     LOAD(VMDeviceReady, ready_fn);
@@ -62,6 +113,7 @@ int main(int argc, char **argv)
     LOAD(VMDeviceClose, handle_fn);
     uint64_t handles[3] = {0};
     uint8_t original[128] = {0};
+    uint64_t original_guids[2] = {0};
     char message[1024] = {0};
     int result = 0;
     for (unsigned boot = 0; boot < 2; boot++) {
@@ -139,8 +191,15 @@ int main(int argc, char **argv)
                 }
             }
             CHECK(found == 1 && serial[0] == 'V' && serial[1] == 'M');
+            if (!has_server && count == 3) {
+                uint64_t guids[2] = {switch_guid(handles[1], VMDeviceWrite), switch_guid(handles[2], VMDeviceWrite)};
+                CHECK(guids[0] != 0 && guids[1] != 0 && guids[0] != guids[1]);
+                if (boot == 0 && reset == 0) { memcpy(original_guids, guids, sizeof(guids)); }
+                CHECK(memcmp(original_guids, guids, sizeof(guids)) == 0);
+            }
             VMDeviceReset(handles[0]);
             VMDeviceReset(handles[1]);
+            if (!has_server && count == 3) { VMDeviceReset(handles[2]); }
         }
         unsigned attempt;
         for (attempt = 0; attempt < 30000; attempt++) {
