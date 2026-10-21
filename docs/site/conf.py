@@ -18,7 +18,7 @@ html_theme_options = {
     "show_prev_next": False,
 }
 html_show_sourcelink = False
-html_logo = "_static/vmctl-logo.svg"
+html_logo = "_static/vmctl-logo.png"
 html_static_path = ["_static"]
 html_css_files = ["vmctl-docs.css"]
 templates_path = ["_templates"]
