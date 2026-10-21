@@ -116,6 +116,15 @@ build {
     UNIT
   }
 
+  provisioner "file" {
+    source      = "apt-mirrors.cfg"
+    destination = "/tmp/vm-arm64-apt.cfg"
+  }
+
+  provisioner "shell" {
+    inline = ["sudo install -m 0644 /tmp/vm-arm64-apt.cfg /etc/cloud/cloud.cfg.d/99-vm-arm64-apt.cfg", "rm /tmp/vm-arm64-apt.cfg"]
+  }
+
   provisioner "shell" {
     execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
     script          = "../provision.sh"

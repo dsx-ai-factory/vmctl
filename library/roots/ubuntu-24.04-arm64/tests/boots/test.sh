@@ -30,3 +30,9 @@ library_test_task 'validate host namespace selection with a private PID namespac
     chroot / nsenter -t 1 -n sh -ceu \
       "test -r /proc/sys/net/ipv4/neigh/default/base_reachable_time_ms"
   '
+
+library_test_task 'refresh ARM64 package indexes after cloud-init source regeneration' \
+  vm shell root -- sudo sh -ceu '
+    cloud-init status --wait
+    apt-get -o APT::Update::Error-Mode=any update
+  '
