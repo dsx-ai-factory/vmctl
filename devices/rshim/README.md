@@ -10,58 +10,70 @@ native frontend with stock-daemon discovery, interactive DPU serial login,
 managed reset, and bidirectional Ethernet tested in Linux guests. The
 boot-stream consumer and managed EFI handoff complete a stock NVIDIA BFB
 installation onto the existing virtio disk, including serial login after disk
-reboot. The earlier combined implementation passed all five requested upstream
-cases across `hostagent-19` and `upgrade-14`. Serial recovery without SSH or
-networking also passed.
-Both the clean core replay and the full upgrade run completed unattended,
-without live fixture corrections or manual image-cache imports.
-This is functional virtual-platform RShim support, with the hardware and
-firmware limits described below. The stack YAML schema is unchanged.
+reboot. The rebased, unified-media implementation passed all five requested
+upstream cases across `hostagent-21` and `upgrade-16`. Serial recovery without
+SSH or networking also passed. This is functional virtual-platform RShim
+support, with the hardware and firmware limits described below. The stack YAML
+schema is unchanged.
 
-This PR now excludes the mlx5 device fixes used by those acceptance runs.
-A clean rerun without those changes is needed to determine whether the earlier
-networking failures recur. The historical results below do not qualify the
-narrowed PR in isolation. RShim's
-boot-media storage now shares `volumes` and `media_volumes` with BMC media; see
+The mlx5 fixes landed separately in [PR #275](https://github.com/NVIDIA-dev/vmctl/pull/275).
+This branch is rebased onto that merge (`15608dff`), with no additional changes
+under `devices/mlx5`. RShim's boot-media storage shares `volumes` and
+`media_volumes` with BMC media; see
 [the architecture and storage design](../../docs/device-lifecycle-design.md#rshim-architecture).
+The acceptance revision is signed commit `3af15f35`.
 
-| Requested upstream case | Historical result with mlx5 changes |
+| Requested upstream case | Rebased acceptance result |
 |---|---|
-| `verify node SRIOV device plugin management` | Passed in `hostagent-19` (2,478 seconds). |
-| `verify Kubernetes API related variables are propagated correctly` | Passed in `hostagent-19` (84 seconds). |
-| `should validate DPUDeployment disruptive upgrade of standard DPUServices with bad configuration` | Passed in `hostagent-19` (348 seconds). |
-| `should validate DPUDeployment disruptive upgrade of DPUServiceChain with bad configuration` | Passed in `hostagent-19` (304 seconds). |
-| `validate that DMS Pods are upgraded` | Passed in `upgrade-14`; all six baseline and five upgrade-validation cases passed, with independent running-image checks on both hosts. |
+| `verify node SRIOV device plugin management` | Passed in `hostagent-21` (1,763 seconds). |
+| `verify Kubernetes API related variables are propagated correctly` | Passed in `hostagent-21` (67 seconds). |
+| `should validate DPUDeployment disruptive upgrade of standard DPUServices with bad configuration` | Passed in `hostagent-21` (246 seconds). |
+| `should validate DPUDeployment disruptive upgrade of DPUServiceChain with bad configuration` | Passed in `hostagent-21` (371 seconds). |
+| `validate that DMS Pods are upgraded` | Passed in `upgrade-16`; all six baseline and five upgrade-validation cases passed, with independent running-image checks on both hosts. |
 
-`hostagent-19` replayed the final fixture from six fresh VMs and passed all five
-selected specs: the four requested core cases and their deployment-readiness
-predecessor. It verified four real host/DPU reboot cycles across two provisioning
-cycles. The unattended workflow exited zero, collected its reports, and removed
-all six VMs; results were collected at 2026-10-21 02:39 UTC. No live configuration
-repairs, manual image imports, pod recreation, or assertion changes were needed.
-All 2,713 source files matched implementation commit `d8afd508` before launch.
+`hostagent-21` replayed the checked-in fixture from six fresh VMs and passed
+all five selected specs: the four requested core cases and their deployment
+readiness prerequisite. It completed two stock BFB installation cycles and
+verified four real host/DPU reboot pairs. The workflow exited zero, collected
+its reports, and removed all six VMs.
 
-`upgrade-14` completed the v25.10.1-to-v26.4.0 workflow unattended. Both stock
-BFB installations and actual host/DPU reboots passed; authenticated RShim
-checks required cloud-init status zero on both installed guests. Both baseline
-application pods had their real `app-iface` attachments. The current upstream
-validation suite then passed all five selected cases. Independent snapshots
-verified new pod UIDs and different running image IDs for DMS, HostAgent, and
-RShim on both hosts, including the transition from bundled RShim to its separate
-container. The run needed no manual recovery; public image downloads succeeded
-through normal retries. Test assertions were unchanged. The workflow exited
-zero, collected its reports, and removed all six VMs.
+`upgrade-16` completed the v25.10.1-to-v26.4.0 workflow unattended. Both stock
+BFB installations and actual host/DPU reboot pairs passed. All six baseline
+cases passed before authenticated RShim checks required cloud-init status zero
+on both installed guests. All five post-upgrade cases then passed. Independent
+snapshots verified new pod UIDs and different running image IDs for DMS,
+HostAgent, and RShim on both hosts, including the transition from bundled RShim
+to its separate container. The workflow exited zero, collected its reports,
+and removed all six VMs.
 
-For the earlier combined implementation, the clean `hostagent-19` replay
-closed the validation gap from the live correction in `hostagent-18`.
-The shared-storage revision passed targeted Linux state, volume, media,
-RShim, lifecycle, daemon, QEMU, CLI and application tests, plus interrupted-action
-recovery, migration, race and static-analysis checks. The known ARM-specific
-application subtest described below was skipped. Full DPF replay without the mlx5 changes has not yet been completed for this
-narrower revision. The intermittent
-image-download failures and CNI startup ordering issue observed in earlier
-runs remain fixture reliability concerns. The existing ARM-specific application
-unit-test failure is reproduced on the unchanged branch, as documented below.
+`console-release-8` passed authenticated login on both DPUs and verified 11,840
+bytes of fragmented output per board. On the first DPU, with networking
+disabled, it also verified login after reboot and RShim reset, plus actual
+shutdown. All three VMs were removed.
+
+All 2,732 tracked source files matched `3af15f35` before deployment and after
+testing. The matching client and daemon passed `vm doctor`, including KVM and
+vsock. Final collection at 2026-10-21 18:47 UTC confirmed an empty VM inventory
+and no managed volumes. The runs needed no live fixture repairs, manual image
+imports, manual pod recreation, or assertion changes. Public image downloads encountered
+connection resets and a rate-limit response, then recovered through normal
+retries; download reliability remains a fixture concern.
+
+All GitHub CI checks passed for `3af15f35`. ARM64 state, volume, media,
+device-boot, lifecycle, daemon, QEMU, CLI and native-device checks passed, along
+with the full RShim race suite, media race/recovery tests and 76 fixture
+regressions. The initial test wrapper used umask 077, which made an unchanged
+daemon permission-test fixture private and caused that test to wait instead of
+rejecting it. The unchanged test and full daemon package passed after correcting
+the wrapper to normal umask 022, without changing repository tests.
+
+Earlier combined runs `hostagent-19` and `upgrade-14` passed before storage
+unification. The subsequent clean runs `hostagent-20` and `upgrade-15`, without
+the mlx5 fixes, completed BFB installation and real host/DPU reboots but
+repeatedly hit `ENOSPC` creating the mlx5 bridge FDB table. They were interrupted
+at this provisioning prerequisite, and all 12 VMs and managed media were removed.
+The new rebased runs qualify the unified-media implementation with #275 inherited
+from `main`; they do not reintroduce mlx5 changes into this PR.
 
 The first acceptance target is DPF HostAgent provisioning and its dependent
 upstream tests. The eventual target is replacing the NICo example's repository
