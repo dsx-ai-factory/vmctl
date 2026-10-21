@@ -264,9 +264,9 @@ Implementation entry points: [RShim setup](../devices/rshim/main.go),
 The five requested DPF cases exercise provisioning, SR-IOV, Linux bridges and
 service chains. The mlx5 fixes landed separately in
 [PR #275](https://github.com/NVIDIA-dev/vmctl/pull/275). This branch inherits that
-merge from `main` and adds no changes under `devices/mlx5`. The rebased acceptance
-runs passed all five requested cases; subsequent boot-unification validation is
-recorded in [the RShim README](../devices/rshim/README.md).
+merge from `main` and adds no changes under `devices/mlx5`. The shared boot path
+passed all five requested cases and serial recovery without networking; the
+acceptance results are recorded in [the RShim README](../devices/rshim/README.md).
 
 ### Shared boot-media storage
 

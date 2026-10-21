@@ -10,77 +10,95 @@ native frontend with stock-daemon discovery, interactive DPU serial login,
 managed reset, and bidirectional Ethernet tested in Linux guests. The
 boot-stream consumer and managed EFI handoff complete a stock NVIDIA BFB
 installation onto the existing virtio disk, including serial login after disk
-reboot. The rebased, unified-media implementation passed all five requested
-upstream cases across `hostagent-21` and `upgrade-16`. Serial recovery without
-SSH or networking also passed. This is functional virtual-platform RShim
-support, with the hardware and firmware limits described below. The stack YAML
-schema is unchanged.
+reboot. All five requested upstream cases and serial recovery without SSH or
+networking passed with the runtime built from signed revision `671f211c` and
+the acceptance fixture from `8b900d92`. This is functional virtual-platform
+RShim support, with the hardware and firmware limits described below. The stack
+YAML schema is unchanged.
+
+BMC CD/media boot and RShim boot share one media selection, storage service,
+read-only runtime attachment, execution gate and recovery path. Both use
+`volumes` and `media_volumes`; there is no separate device-media table or
+`internal/deviceboot` service. Schema 53 migrates legacy boot selections while
+preserving accepted intent and existing backing files. See
+[the architecture and storage design](../../docs/device-lifecycle-design.md#rshim-architecture)
+and its [PNG diagram](../../docs/rshim-architecture.png).
 
 The mlx5 fixes landed separately in [PR #275](https://github.com/NVIDIA-dev/vmctl/pull/275).
-This branch is rebased onto that merge (`15608dff`), with no additional changes
-under `devices/mlx5`. RShim's boot-media storage shares `volumes` and
-`media_volumes` with BMC media; see
-[the architecture and storage design](../../docs/device-lifecycle-design.md#rshim-architecture).
-The acceptance revision is signed commit `3af15f35`.
+This branch includes that merge (`15608dff`) and adds no changes under
+`devices/mlx5`.
 
-The subsequent boot-unification refactor merges BMC and device boot selection,
-media resolution, runtime attachment and execution into one path. Schema 53
-migrates saved device selections; the stack YAML schema is unchanged. The
-`3af15f35` results below qualify the preceding revision. Fresh validation of the
-unified boot path is in progress.
-
-
-| Requested upstream case | Rebased acceptance result |
+| Requested upstream case | Boot-unification acceptance result |
 |---|---|
-| `verify node SRIOV device plugin management` | Passed in `hostagent-21` (1,763 seconds). |
-| `verify Kubernetes API related variables are propagated correctly` | Passed in `hostagent-21` (67 seconds). |
-| `should validate DPUDeployment disruptive upgrade of standard DPUServices with bad configuration` | Passed in `hostagent-21` (246 seconds). |
-| `should validate DPUDeployment disruptive upgrade of DPUServiceChain with bad configuration` | Passed in `hostagent-21` (371 seconds). |
-| `validate that DMS Pods are upgraded` | Passed in `upgrade-16`; all six baseline and five upgrade-validation cases passed, with independent running-image checks on both hosts. |
+| `verify node SRIOV device plugin management` | Passed in `hostagent-25` (2,538 seconds). |
+| `verify Kubernetes API related variables are propagated correctly` | Passed in `hostagent-25` (58 seconds). |
+| `should validate DPUDeployment disruptive upgrade of standard DPUServices with bad configuration` | Passed in `hostagent-25` (234 seconds). |
+| `should validate DPUDeployment disruptive upgrade of DPUServiceChain with bad configuration` | Passed in `hostagent-25` (204 seconds). |
+| `validate that DMS Pods are upgraded` | Passed in `upgrade-20`; all six baseline and five post-upgrade specs passed. |
 
-`hostagent-21` replayed the checked-in fixture from six fresh VMs and passed
+`hostagent-25` replayed the checked-in fixture from six fresh VMs and passed
 all five selected specs: the four requested core cases and their deployment
-readiness prerequisite. It completed two stock BFB installation cycles and
-verified four real host/DPU reboot pairs. The workflow exited zero, collected
-its reports, and removed all six VMs.
+readiness prerequisite. It completed four stock BFB installations across two
+provisioning cycles and verified four actual host/DPU reboot pairs. All four
+application pods were Ready with their requested `net1` or `net2` interface
+after the second installation cycle.
 
-`upgrade-16` completed the v25.10.1-to-v26.4.0 workflow unattended. Both stock
-BFB installations and actual host/DPU reboot pairs passed. All six baseline
-cases passed before authenticated RShim checks required cloud-init status zero
-on both installed guests. All five post-upgrade cases then passed. Independent
+`upgrade-20` completed the v25.10.1-to-v26.4.0 workflow. Both stock BFB
+installations and actual host/DPU reboot pairs passed. All six baseline cases
+passed before authenticated RShim checks required cloud-init status zero on
+both installed guests. All five post-upgrade cases then passed. Independent
 snapshots verified new pod UIDs and different running image IDs for DMS,
 HostAgent, and RShim on both hosts, including the transition from bundled RShim
-to its separate container. The workflow exited zero, collected its reports,
-and removed all six VMs.
+to its separate container.
 
-`console-release-8` passed authenticated login on both DPUs and verified 11,840
-bytes of fragmented output per board. On the first DPU, with networking
+`console-release-10` passed authenticated login on both DPUs and verified
+11,840 bytes of fragmented output per board. On the first DPU, with networking
 disabled, it also verified login after reboot and RShim reset, plus actual
-shutdown. All three VMs were removed.
+shutdown. A separate read-only RShim login during `hostagent-25` captured a
+stalled image download and TCP retransmissions without SSH or guest repairs.
 
-All 2,732 tracked source files matched `3af15f35` before deployment and after
+All three workflows exited zero, collected their reports, and removed their
+15 VMs. Core and upgrade used fixture `8b900d92` with the `671f211c` runtime;
+console used `671f211c`. Revision `8b900d92` changes only five fixture and
+documentation files; Go and native-device sources are identical between these
+revisions. Both frozen checkouts retained all 2,733 source-file hashes after
 testing. The matching client and daemon passed `vm doctor`, including KVM and
-vsock. Final collection at 2026-10-21 18:47 UTC confirmed an empty VM inventory
-and no managed volumes. The runs needed no live fixture repairs, manual image
-imports, manual pod recreation, or assertion changes. Public image downloads encountered
-connection resets and a rate-limit response, then recovered through normal
-retries; download reliability remains a fixture concern.
+vsock. Final collection at 2026-10-21 23:34 UTC confirmed an empty VM
+inventory and no managed volumes. These runs needed no live fixture repairs,
+manual image imports, pod recreation, or assertion changes.
 
-All GitHub CI checks passed for `3af15f35`. ARM64 state, volume, media,
-device-boot, lifecycle, daemon, QEMU, CLI and native-device checks passed, along
-with the full RShim race suite, media race/recovery tests and 76 fixture
-regressions. The initial test wrapper used umask 077, which made an unchanged
-daemon permission-test fixture private and caused that test to wait instead of
-rejecting it. The unchanged test and full daemon package passed after correcting
-the wrapper to normal umask 022, without changing repository tests.
+All seven [GitHub CI checks](https://github.com/NVIDIA-dev/vmctl/actions/runs/39673245493)
+passed for `671f211c` and the [fixture follow-up](https://github.com/NVIDIA-dev/vmctl/actions/runs/39681353284)
+`8b900d92`. Linux storage, media, volume, boot-selection, QEMU, CLI,
+lifecycle and daemon checks passed, including migration and paused/executing
+recovery cases. The full lifecycle and daemon suites passed with race detection
+and recovery tests enabled; affected-package vet, the full RShim race suite and
+78 fixture regressions also passed. The lifecycle combination took 724.770
+seconds with the repository's 30-minute race timeout; an initial wrapper used
+Go's default 10-minute limit and expired without an assertion failure.
+The full ARM64 application suite also encounters the previously reproduced
+`TestThreePortStackBuildAndImageBindings/build` amd64-fixture mismatch; no
+assertion or skip was added for it.
+
+Intermediate runs were retained as failures or interruptions. `hostagent-22`
+timed out on a service-image download prerequisite. `hostagent-23` exposed a
+recovery bug: a forced restart of one VM could cancel an unrelated command's
+catalog scan. Regression tests reproduced it, and recovery now yields to the
+force owner while preserving caller cancellation and cleanup failures.
+`upgrade-17` stopped on a terminal BFB download reset. In `upgrade-18`,
+`upgrade-19` and the second cycle of `hostagent-24`, application sandboxes
+started through Flannel and lacked their required Multus secondary interfaces.
+The fixture now installs the released Multus configuration before first boot,
+as described below; regressions cover both DPF profiles. These attempts were
+collected and cleaned up; they were not repaired in place to obtain passing
+results. Public image-download reliability remains a fixture concern.
 
 Earlier combined runs `hostagent-19` and `upgrade-14` passed before storage
 unification. The subsequent clean runs `hostagent-20` and `upgrade-15`, without
 the mlx5 fixes, completed BFB installation and real host/DPU reboots but
 repeatedly hit `ENOSPC` creating the mlx5 bridge FDB table. They were interrupted
 at this provisioning prerequisite, and all 12 VMs and managed media were removed.
-The new rebased runs qualify the unified-media implementation with #275 inherited
-from `main`; they do not reintroduce mlx5 changes into this PR.
+Subsequent runs inherited #275 from `main`; this PR does not add mlx5 changes.
 
 The first acceptance target is DPF HostAgent provisioning and its dependent
 upstream tests. The eventual target is replacing the NICo example's repository
