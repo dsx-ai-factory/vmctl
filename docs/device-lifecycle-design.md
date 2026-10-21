@@ -182,7 +182,11 @@ flowchart TB
 
     catalog[("Catalog: host/chip bindings and device capabilities")]
     vmd["vmd: check authority and run managed lifecycle operations"]
-    media["Verified EFI boot image on disk"]
+    bmc["BMC guest: virtual-media upload / insert / boot"]
+    bmcapi["BMC adapter: authenticate power binding"]
+    boot["Shared media service: import, verify, resolve read-only attachment"]
+    intent["One media boot selection and managed execution / recovery"]
+    media["Verified managed boot image on disk"]
     ownership[("volumes + media_volumes: file state and typed ownership")]
 
     subgraph target["DPU VM's QEMU process"]
@@ -197,10 +201,15 @@ flowchart TB
 
     rshim <-->|"Scoped Chip handle over local IPC"| vmd
     catalog -.->|"Resolve and authorize target"| vmd
-    vmd -->|"Power, reset, state and one-time boot"| runtime
+    vmd -->|"Power, reset and state"| runtime
+    bmc --> bmcapi
+    bmcapi --> boot
+    vmd -->|"Authorized RShim upload"| boot
+    boot --> intent
+    intent -->|"Validate owner, reserve, boot once"| runtime
     vmd <-->|"Exclusive serial relay"| uart
-    vmd -->|"Verify and store uploaded image"| media
-    vmd -->|"Reserve and track media"| ownership
+    boot -->|"Verify and store uploaded image"| media
+    boot -->|"Reserve and track media"| ownership
     media -->|"Read-only boot media"| runtime
 ```
 
@@ -247,19 +256,17 @@ closes when its authority or target runtime changes.
 Implementation entry points: [RShim setup](../devices/rshim/main.go),
 [daemon authorization](../internal/vmd/device.go),
 [power operations](../internal/lifecycle/device_power.go),
-[boot handoff](../internal/lifecycle/device_boot.go), and
+[boot handoff](../internal/lifecycle/media_boot.go), and
 [console relay](../internal/vmd/device_control.go).
 
 ### Networking changes outside this PR
 
 The five requested DPF cases exercise provisioning, SR-IOV, Linux bridges and
-service chains. The earlier acceptance runs included mlx5 fixes for bridge
-flow-table creation, independent PF switch identities and receive checksum
-metadata. Those device changes and their dedicated bridge smoke fixture have
-been removed from this PR. RShim's boot, reset and console operations do not
-depend on them. A clean DPF rerun without those changes will determine whether
-the earlier networking failures recur. The recorded five-test pass applies to
-the earlier combined implementation, not to this narrower PR in isolation.
+service chains. The mlx5 fixes landed separately in
+[PR #275](https://github.com/NVIDIA-dev/vmctl/pull/275). This branch inherits that
+merge from `main` and adds no changes under `devices/mlx5`. The rebased acceptance
+runs passed all five requested cases; subsequent boot-unification validation is
+recorded in [the RShim README](../devices/rshim/README.md).
 
 ### Shared boot-media storage
 
@@ -284,8 +291,8 @@ and records readiness only after durable storage. Device upload EOF remains the
 explicit commit marker. Shared quota accounting includes both owner types and
 reserves capacity before reading content. The common media service reconciles
 interrupted uploads and deletions under the target operation claim, and removes
-owned media before target destruction. Device-specific code retains only its
-attachment authorization and boot-handoff policy.
+owned media before target destruction. The BMC and native-device adapters retain their authentication and input
+policies; both call the common media service.
 
 New images live at `<state>/volumes/<id>/disk.raw`. Consuming a one-time boot
 selection does not remove the backing image while QEMU may still use it.
@@ -300,3 +307,33 @@ Legacy `<state>/device-boot/<id>/media.raw` files remain recognized by shared
 validation and cleanup until replacement or target destruction. Migration 51
 is retained solely as history for catalogs created by earlier revisions of this
 PR; the resulting schema has no separate device-media table.
+
+### Shared media boot model and execution
+
+BMC CD/media boot and RShim boot both use `BootOption{Source: "media"}` with
+one `MediaBootSelection`. The selection snapshots the media ID, content hash,
+size, and exactly one owner: a BMC identity or a device attachment identity.
+There is no separate device boot selection or `internal/deviceboot` service.
+
+The common media service imports bytes, resolves the selected volume, verifies
+its content and returns a read-only runtime attachment. The machine lifecycle
+uses that attachment for initial launch and paused-launch recovery. Before
+execution, the same validation checks the saved content identity and current
+owner authority. Both paths share boot-intent reservation, execution gating,
+one-time consumption, and recovery of an already-running generation. QEMU
+receives one selected volume ID and has no device-specific boot path.
+
+The entry protocols keep their existing behavior. BMC requests authenticate via
+their power binding and select inserted media; insert/eject and the stable BMC
+slot serial remain unchanged. RShim converts its BFB to an EFI image and sends
+a bounded upload through the authorized chip handle. Its media is attached for
+that boot only, and current device binding and activation epoch are checked
+again immediately before execution. A replacement upload requires the target
+to be stopped and leaves BMC-owned media untouched.
+
+Schema 53 converts legacy `device_media` options in both pending settings and
+accepted intents to the common `media` representation. It preserves intent and
+selection IDs, runtime generations, lifetimes and existing files, and rejects
+ambiguous legacy selections. Existing BMC, disk and network options remain
+unchanged. Runtime volume ordering is preserved when recovering older paused
+launches. No stack YAML fields change.

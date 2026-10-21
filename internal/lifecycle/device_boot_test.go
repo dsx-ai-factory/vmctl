@@ -15,7 +15,7 @@ import (
 	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 
-func deviceBootLifecycle(t *testing.T) (*state.Store, *gatedMediaBackend, MachineService, domain.DeviceBootMedia) {
+func deviceBootLifecycle(t *testing.T) (*state.Store, *gatedMediaBackend, MachineService, domain.Volume) {
 	t.Helper()
 	store := state.MustNew(t.TempDir())
 	t.Cleanup(func() {
@@ -40,7 +40,7 @@ func deviceBootLifecycle(t *testing.T) (*state.Store, *gatedMediaBackend, Machin
 	runtime := &gatedMediaBackend{store: store}
 	service := NewMachineService(store, nil, runtime, nil)
 	digest := sha256.Sum256([]byte("media"))
-	owner := domain.DeviceBootMedia{TargetID: "target", DeviceBootSelection: domain.DeviceBootSelection{DeviceID: "device", Port: "chip", BindingID: "binding", Epoch: devices[0].LifecycleEpoch, SizeBytes: 5, SHA256: hex.EncodeToString(digest[:])}}
+	owner := domain.Volume{OwnerTargetID: "target", SizeBytes: 5, ContentSHA256: hex.EncodeToString(digest[:]), OwnerDevice: &domain.DeviceMediaOwner{DeviceID: "device", Port: "chip", BindingID: "binding", Epoch: devices[0].LifecycleEpoch}}
 	return store, runtime, service, owner
 }
 func TestDeviceBootRunsOnceAndReturnsToDisk(t *testing.T) {
@@ -53,7 +53,7 @@ func TestDeviceBootRunsOnceAndReturnsToDisk(t *testing.T) {
 		t.Fatalf("machine=%+v starts=%d", machine, runtime.starts)
 	}
 	selection := runtime.startMachines[0].BootIntent.Option
-	if selection.Source != domain.BootDeviceMedia || selection.DeviceMedia == nil || selection.DeviceMedia.DeviceID != "device" {
+	if selection.Source != domain.BootMedia || selection.Media == nil || selection.Media.OwnerDevice == nil || selection.Media.OwnerDevice.DeviceID != "device" {
 		t.Fatalf("wrong boot=%+v", selection)
 	}
 	if _, err := service.Kill(t.Context(), "target"); err != nil {
@@ -65,7 +65,7 @@ func TestDeviceBootRunsOnceAndReturnsToDisk(t *testing.T) {
 	if runtime.startMachines[1].BootIntent.Option.Source != domain.BootDisk {
 		t.Fatal("one-time media was replayed")
 	}
-	records, err := store.ListDeviceBootMedia(t.Context())
+	records, err := store.ListVolumes(t.Context())
 	if err != nil || len(records) != 1 {
 		t.Fatalf("record=%v error=%v", records, err)
 	}

@@ -19,10 +19,10 @@ import (
 
 type bootExecutor struct {
 	devicePowerFunc
-	run func(context.Context, string, func(context.Context) error, domain.DeviceBootMedia, io.Reader) error
+	run func(context.Context, string, func(context.Context) error, domain.Volume, io.Reader) error
 }
 
-func (e bootExecutor) BootDeviceMedia(ctx context.Context, _, target string, authorize func(context.Context) error, owner domain.DeviceBootMedia, source io.Reader, _ vmdconfig.VMDConfig) error {
+func (e bootExecutor) BootDeviceMedia(ctx context.Context, _, target string, authorize func(context.Context) error, owner domain.Volume, source io.Reader, _ vmdconfig.VMDConfig) error {
 	return e.run(ctx, target, authorize, owner, source)
 }
 func TestDeviceBootProtocolStreamsBoundedDataAndScopesOwner(t *testing.T) {
@@ -31,11 +31,11 @@ func TestDeviceBootProtocolStreamsBoundedDataAndScopesOwner(t *testing.T) {
 	data := bytes.Repeat([]byte("boot"), 20000)
 	digest := sha256.Sum256(data)
 	media := device.BootMedia{SizeBytes: int64(len(data)), SHA256: hex.EncodeToString(digest[:])}
-	server.devices.executor = bootExecutor{run: func(ctx context.Context, target string, authorize func(context.Context) error, owner domain.DeviceBootMedia, source io.Reader) error {
+	server.devices.executor = bootExecutor{run: func(ctx context.Context, target string, authorize func(context.Context) error, owner domain.Volume, source io.Reader) error {
 		if err := authorize(ctx); err != nil {
 			return err
 		}
-		if target != "chip" || owner.TargetID != target || owner.DeviceID != "power" || owner.Port != "chip" || owner.BindingID != "chip-binding" || owner.Epoch == "" || owner.SizeBytes != media.SizeBytes || owner.SHA256 != media.SHA256 {
+		if target != "chip" || owner.OwnerTargetID != target || owner.OwnerDevice.DeviceID != "power" || owner.OwnerDevice.Port != "chip" || owner.OwnerDevice.BindingID != "chip-binding" || owner.OwnerDevice.Epoch == "" || owner.SizeBytes != media.SizeBytes || owner.ContentSHA256 != media.SHA256 {
 			return errors.New("incorrect boot ownership")
 		}
 		got, err := io.ReadAll(source)
@@ -67,7 +67,7 @@ func TestDeviceBootProtocolCancellationInterruptsUpload(t *testing.T) {
 	server, config, _ := deviceTestServer(t, store, nil)
 	entered := make(chan struct{})
 	finished := make(chan struct{})
-	server.devices.executor = bootExecutor{run: func(ctx context.Context, _ string, authorize func(context.Context) error, _ domain.DeviceBootMedia, source io.Reader) error {
+	server.devices.executor = bootExecutor{run: func(ctx context.Context, _ string, authorize func(context.Context) error, _ domain.Volume, source io.Reader) error {
 		defer close(finished)
 		if err := authorize(ctx); err != nil {
 			return err
@@ -120,7 +120,7 @@ func TestDeviceBootProtocolCancellationInterruptsUpload(t *testing.T) {
 func TestDeviceBootProtocolRequiresDeclaredPower(t *testing.T) {
 	store, _ := nativeStore(t)
 	server, config, _ := deviceTestServer(t, store, nil)
-	server.devices.executor = bootExecutor{run: func(context.Context, string, func(context.Context) error, domain.DeviceBootMedia, io.Reader) error {
+	server.devices.executor = bootExecutor{run: func(context.Context, string, func(context.Context) error, domain.Volume, io.Reader) error {
 		t.Error("unowned boot reached executor")
 		return nil
 	}}

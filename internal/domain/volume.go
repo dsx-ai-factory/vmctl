@@ -77,25 +77,35 @@ func (v Volume) ValidateMediaOwnership() error {
 	return nil
 }
 
-// DeviceBootMedia projects a device-owned volume into its opaque boot selection.
-func (v Volume) DeviceBootMedia() DeviceBootMedia {
-	m := DeviceBootMedia{TargetID: v.OwnerTargetID, Phase: string(v.Phase), DeviceBootSelection: DeviceBootSelection{ID: v.ID, SizeBytes: v.SizeBytes, SHA256: v.ContentSHA256}}
-	if owner := v.OwnerDevice; owner != nil {
-		m.DeviceID, m.Port, m.BindingID, m.Epoch = owner.DeviceID, owner.Port, owner.BindingID, owner.Epoch
+// BootSelection snapshots immutable content and exactly one media owner.
+func (v Volume) BootSelection() MediaBootSelection {
+	m := MediaBootSelection{MediaID: v.ID, SHA256: v.ContentSHA256, BMCID: v.OwnerBMCMachineID, SizeBytes: v.SizeBytes}
+	if v.OwnerDevice != nil {
+		owner := *v.OwnerDevice
+		m.OwnerDevice = &owner
 	}
 	return m
 }
 
+// BootAttachment is the read-only runtime view of a managed media volume.
+func (v Volume) BootAttachment() VolumeAttachment {
+	return VolumeAttachment{VolumeID: v.ID, Name: v.Name, Type: v.Type, Path: v.Path, ReadOnly: true,
+		OwnerBMCID: v.OwnerBMCMachineID, OwnerTargetID: v.OwnerTargetID, OwnerDevice: v.BootSelection().OwnerDevice,
+		ContentSHA256: v.ContentSHA256, SizeBytes: v.SizeBytes}
+}
+
 // VolumeAttachment records one machine's durable block-device intent.
 type VolumeAttachment struct {
-	VolumeID      string     `json:"volume_id"`
-	Name          string     `json:"name"`
-	Type          VolumeType `json:"type"`
-	Path          string     `json:"path"`
-	ReadOnly      bool       `json:"read_only,omitempty"`
-	OwnerBMCID    string     `json:"owner_bmc_machine_id,omitempty"`
-	OwnerTargetID string     `json:"owner_target_machine_id,omitempty"`
-	ContentSHA256 string     `json:"content_sha256,omitempty"`
+	OwnerDevice   *DeviceMediaOwner `json:"owner_device,omitempty"`
+	SizeBytes     int64             `json:"size_bytes,omitempty"`
+	VolumeID      string            `json:"volume_id"`
+	Name          string            `json:"name"`
+	Type          VolumeType        `json:"type"`
+	Path          string            `json:"path"`
+	ReadOnly      bool              `json:"read_only,omitempty"`
+	OwnerBMCID    string            `json:"owner_bmc_machine_id,omitempty"`
+	OwnerTargetID string            `json:"owner_target_machine_id,omitempty"`
+	ContentSHA256 string            `json:"content_sha256,omitempty"`
 }
 
 // VolumeSerial returns the stable 20-byte virtio-blk serial derived from a

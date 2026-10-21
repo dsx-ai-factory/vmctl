@@ -67,16 +67,18 @@ func TestMediaBootAdapterRequiresGateAndKeepsFailureCause(t *testing.T) {
 }
 
 func TestDeviceBootAdapterUsesManagedOneTimeMedia(t *testing.T) {
-	selection := &domain.DeviceBootSelection{ID: "device-media", DeviceID: "board", Port: "chip", BindingID: "binding", Epoch: "epoch", SizeBytes: 512, SHA256: strings.Repeat("a", 64)}
-	machine := domain.Machine{ID: "target", DiskPath: "/root.qcow2", BootIntent: &domain.BootIntent{ID: "intent", Lifetime: domain.BootOnce, Option: domain.BootOption{Source: domain.BootDeviceMedia, DeviceMedia: selection}}}
-	options := vmbackend.StartOptions{DeviceBootMediaPath: "/state/device-boot/device-media/media.raw"}
+	selection := &domain.MediaBootSelection{MediaID: "device-media", OwnerDevice: &domain.DeviceMediaOwner{DeviceID: "board", Port: "chip", BindingID: "binding", Epoch: "epoch"}, SizeBytes: 512, SHA256: strings.Repeat("a", 64)}
+	machine := domain.Machine{ID: "target", DiskPath: "/root.qcow2", BootIntent: &domain.BootIntent{ID: "intent", Lifetime: domain.BootOnce, Option: domain.BootOption{Source: domain.BootMedia, Media: selection}}}
+	volume := domain.Volume{ID: selection.MediaID, Type: domain.VolumeTypeMedia, Path: "/state/volumes/device-media/disk.raw", OwnerTargetID: "target", OwnerDevice: selection.OwnerDevice, ContentSHA256: selection.SHA256, SizeBytes: selection.SizeBytes}
+	attached := volume.BootAttachment()
+	options := vmbackend.StartOptions{BootMedia: &attached}
 	request := startRequest(machine, domain.NetworkAttachment{}, options)
-	if request.BootOnceVolumeID != selection.ID || request.BootOnceNetwork || len(request.Volumes) != 1 || !request.Volumes[0].ReadOnly || request.Volumes[0].Path != options.DeviceBootMediaPath {
+	if request.BootOnceVolumeID != selection.MediaID || request.BootOnceNetwork || len(request.Volumes) != 1 || !request.Volumes[0].ReadOnly || request.Volumes[0].Path != options.BootMedia.Path {
 		t.Fatalf("request=%+v", request)
 	}
 	client := qemudry.New(t.TempDir())
 	backend := NewWithClient(client)
-	if _, err := backend.Start(t.Context(), machine, domain.NetworkAttachment{}, options); err == nil || err.Error() != "device media boot requires managed storage and a durable execution gate" {
+	if _, err := backend.Start(t.Context(), machine, domain.NetworkAttachment{}, options); err == nil || err.Error() != "media boot requires a durable execution gate" {
 		t.Fatalf("ungated boot=%v", err)
 	}
 	machine.BootIntent = nil

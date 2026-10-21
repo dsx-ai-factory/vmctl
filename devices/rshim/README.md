@@ -23,6 +23,13 @@ under `devices/mlx5`. RShim's boot-media storage shares `volumes` and
 [the architecture and storage design](../../docs/device-lifecycle-design.md#rshim-architecture).
 The acceptance revision is signed commit `3af15f35`.
 
+The subsequent boot-unification refactor merges BMC and device boot selection,
+media resolution, runtime attachment and execution into one path. Schema 53
+migrates saved device selections; the stack YAML schema is unchanged. The
+`3af15f35` results below qualify the preceding revision. Fresh validation of the
+unified boot path is in progress.
+
+
 | Requested upstream case | Rebased acceptance result |
 |---|---|
 | `verify node SRIOV device plugin management` | Passed in `hostagent-21` (1,763 seconds). |

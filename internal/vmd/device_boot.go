@@ -13,7 +13,7 @@ import (
 )
 
 type deviceBootExecutor interface {
-	BootDeviceMedia(context.Context, string, string, func(context.Context) error, domain.DeviceBootMedia, io.Reader, vmdconfig.VMDConfig) error
+	BootDeviceMedia(context.Context, string, string, func(context.Context) error, domain.Volume, io.Reader, vmdconfig.VMDConfig) error
 }
 
 func (s *Server) serveDeviceBoot(ctx context.Context, wire *deviceipc.Stream, scope deviceScope, request deviceipc.Message, requests <-chan deviceipc.Message) error {
@@ -27,10 +27,10 @@ func (s *Server) serveDeviceBoot(ctx context.Context, wire *deviceipc.Stream, sc
 			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device boot media declaration is invalid"}
 		}
 		return s.withDeviceGrant(ctx, scope, request.Port, "boot", func(ctx context.Context, target string, authorize func(context.Context) error, config vmdconfig.VMDConfig) error {
-			owner := domain.DeviceBootMedia{TargetID: target, DeviceBootSelection: domain.DeviceBootSelection{DeviceID: scope.device.ID, Port: request.Port, Epoch: scope.device.LifecycleEpoch, SHA256: request.Boot.SHA256, SizeBytes: request.Boot.SizeBytes}}
+			owner := domain.Volume{OwnerTargetID: target, ContentSHA256: request.Boot.SHA256, SizeBytes: request.Boot.SizeBytes, OwnerDevice: &domain.DeviceMediaOwner{DeviceID: scope.device.ID, Port: request.Port, Epoch: scope.device.LifecycleEpoch}}
 			for _, p := range scope.device.Ports {
 				if p.Name == request.Port {
-					owner.BindingID = p.BindingID
+					owner.OwnerDevice.BindingID = p.BindingID
 				}
 			}
 			upload.ctx = ctx

@@ -14,13 +14,13 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/action"
 	"github.com/nvidia-dev/vmctl/internal/backend"
 	"github.com/nvidia-dev/vmctl/internal/bootselection"
-	"github.com/nvidia-dev/vmctl/internal/deviceboot"
 	"github.com/nvidia-dev/vmctl/internal/devicefs"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
 	"github.com/nvidia-dev/vmctl/internal/invocation"
 	"github.com/nvidia-dev/vmctl/internal/logging"
+	"github.com/nvidia-dev/vmctl/internal/media"
 	"github.com/nvidia-dev/vmctl/internal/network"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
@@ -103,7 +103,7 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 			return domain.Machine{}, err
 		}
 	}
-	options, err := s.deviceStartOptions(ctx, machine, change.startOptions)
+	options, err := s.runtimeStartOptions(ctx, machine, change.startOptions)
 	if err != nil {
 		return domain.Machine{}, err
 	}
@@ -112,16 +112,7 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 		return domain.Machine{}, stateRace("start", &machine, "an accepted boot intent")
 	}
 	intentID := machine.BootIntent.ID
-	if err := s.validateDeviceBoot(ctx, machine, true); err != nil {
-		return domain.Machine{}, err
-	}
-	mediaBoot := machine.BootIntent.Option.Media
 	launchMachine := machine
-	if mediaBoot != nil {
-		if err := bootselection.ValidateMedia(machine, *mediaBoot); err != nil {
-			return domain.Machine{}, err
-		}
-	}
 	var attachment domain.NetworkAttachment
 	if change.prepareNetwork {
 		var err error
@@ -732,22 +723,22 @@ func stateRace(operation string, machine *domain.Machine, expected string) error
 	}
 }
 
-// deviceStartOptions derives attachment grants from the owning state catalog for
+// runtimeStartOptions derives attachment grants from the owning state catalog for
 // both new launches and recovery of an already-created, paused runtime.
-func (s transitionService) deviceStartOptions(ctx context.Context, machine domain.Machine, options backend.StartOptions) (backend.StartOptions, error) {
+func (s transitionService) runtimeStartOptions(ctx context.Context, machine domain.Machine, options backend.StartOptions) (backend.StartOptions, error) {
 	options.DeviceFilesystems = nil
 	options.DeviceStateDirectory = s.StateDirectory
-	options.DeviceBootMediaPath = ""
-	if machine.BootIntent != nil && machine.BootIntent.Option.DeviceMedia != nil {
-		store, ok := s.Store.(deviceboot.Store)
+	options.BootMedia = nil
+	if machine.BootIntent != nil && machine.BootIntent.Option.Media != nil {
+		store, ok := s.Store.(media.Store)
 		if !ok {
-			return backend.StartOptions{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "device boot storage is unavailable"}
+			return backend.StartOptions{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "media boot storage is unavailable"}
 		}
-		path, err := deviceboot.NewService(store).Path(ctx, machine.ID, *machine.BootIntent.Option.DeviceMedia)
+		attached, err := media.NewService(store).ResolveBoot(ctx, machine.ID, *machine.BootIntent.Option.Media)
 		if err != nil {
 			return backend.StartOptions{}, err
 		}
-		options.DeviceBootMediaPath = path
+		options.BootMedia = &attached
 	}
 	for _, attached := range machine.Devices {
 		if !attached.Descriptor.Filesystem || attached.Descriptor.Ports[attached.Port].Chip {

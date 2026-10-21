@@ -150,7 +150,7 @@ FROM machine_nics WHERE machine_id = ? ORDER BY ordinal`, machine.ID)
 	volumeRows, err := r.QueryContext(ctx, `SELECT v.id, v.name,
 CASE WHEN media.volume_id IS NULL THEN 'data' ELSE 'media' END,
 v.path, a.read_only, COALESCE(media.bmc_machine_id, ''),
-COALESCE(media.target_machine_id, ''), COALESCE(media.content_sha256, '')
+COALESCE(media.target_machine_id, ''), COALESCE(media.content_sha256, ''), v.size_bytes
 FROM machine_volume_attachments a
 JOIN volumes v ON v.id = a.volume_id
 LEFT JOIN media_volumes media ON media.volume_id = v.id
@@ -162,7 +162,7 @@ WHERE a.machine_id = ? ORDER BY a.ordinal`, machine.ID)
 		var attachment domain.VolumeAttachment
 		var readOnly int
 		if err := volumeRows.Scan(&attachment.VolumeID, &attachment.Name, &attachment.Type,
-			&attachment.Path, &readOnly, &attachment.OwnerBMCID, &attachment.OwnerTargetID, &attachment.ContentSHA256); err != nil {
+			&attachment.Path, &readOnly, &attachment.OwnerBMCID, &attachment.OwnerTargetID, &attachment.ContentSHA256, &attachment.SizeBytes); err != nil {
 			primary := stateDecodeError(fmt.Errorf("decode volume for machine %q: %w", machine.Name, err))
 			return closeRows(primary, volumeRows)
 		}

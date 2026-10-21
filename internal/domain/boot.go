@@ -8,18 +8,16 @@ import "github.com/nvidia-dev/vmctl/internal/acceleration"
 // BootOption selects a device, not the protocol used by firmware on that device.
 // Network preserves firmware-controlled discovery (including PXE and HTTP).
 type BootOption struct {
-	DeviceMedia *DeviceBootSelection `json:"device_media,omitempty"`
-	Source      string               `json:"source"`
-	Media       *MediaBootSelection  `json:"media,omitempty"`
+	Source string              `json:"source"`
+	Media  *MediaBootSelection `json:"media,omitempty"`
 }
 
 const (
-	BootDisk        = "disk"
-	BootNetwork     = "network"
-	BootMedia       = "media"
-	BootDeviceMedia = "device_media"
-	BootOnce        = "once"
-	BootPersistent  = "persistent"
+	BootDisk       = "disk"
+	BootNetwork    = "network"
+	BootMedia      = "media"
+	BootOnce       = "once"
+	BootPersistent = "persistent"
 )
 
 // BootSetting is independent of an already accepted reservation. ID prevents

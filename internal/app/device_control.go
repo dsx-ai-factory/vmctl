@@ -55,7 +55,7 @@ func (e powerExecutor) ControlDevice(ctx context.Context, directory, target, act
 	return
 }
 
-func (e powerExecutor) BootDeviceMedia(ctx context.Context, directory, target string, authorize func(context.Context) error, owner domain.DeviceBootMedia, source io.Reader, config vmdconfig.VMDConfig) error {
+func (e powerExecutor) BootDeviceMedia(ctx context.Context, directory, target string, authorize func(context.Context) error, owner domain.Volume, source io.Reader, config vmdconfig.VMDConfig) error {
 	_, err := e.withApplication(ctx, directory, config, "device boot", func(ctx context.Context, runtime Runtime) (domain.Machine, error) {
 		if runtime.bootDeviceMedia == nil {
 			return domain.Machine{}, unavailableMachineOperation("boot chip media")

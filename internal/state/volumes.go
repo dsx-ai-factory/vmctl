@@ -137,7 +137,7 @@ func (s *Store) AddVolume(ctx context.Context, volume domain.Volume) error {
 			return err
 		}
 		if volume.OwnerDevice != nil {
-			if err := validateDeviceBootOwner(ctx, conn, volume.DeviceBootMedia()); err != nil {
+			if err := validateDeviceMediaOwner(ctx, conn, volume); err != nil {
 				return err
 			}
 		}
@@ -201,7 +201,7 @@ func (s *Store) CompareAndSwapVolumePhase(ctx context.Context, id string, expect
 		for _, volume := range volumes {
 			if volume.ID == id {
 				if desired == domain.VolumeReady && volume.OwnerDevice != nil {
-					if err := validateDeviceBootOwner(ctx, conn, volume.DeviceBootMedia()); err != nil {
+					if err := validateDeviceMediaOwner(ctx, conn, volume); err != nil {
 						return err
 					}
 				}

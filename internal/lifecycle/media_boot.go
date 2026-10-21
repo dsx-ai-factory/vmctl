@@ -7,15 +7,15 @@ import (
 	"errors"
 	"io"
 
-	"github.com/nvidia-dev/vmctl/internal/deviceboot"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
+	"github.com/nvidia-dev/vmctl/internal/media"
 )
 
 // BootDeviceMedia uploads and boots one opaque image on the already powered-off
 // chip. The owner is resolved by vmd, never supplied by native device code.
-func (s MachineService) BootDeviceMedia(ctx context.Context, target string, authorize func(context.Context) error, owner domain.DeviceBootMedia, source io.Reader) (domain.Machine, error) {
+func (s MachineService) BootDeviceMedia(ctx context.Context, target string, authorize func(context.Context) error, owner domain.Volume, source io.Reader) (domain.Machine, error) {
 	return withExistingMachineOperationClaim(ctx, s.store, target, func(id string) (domain.Machine, error) {
 		if authorize == nil {
 			return domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "device boot authorization is unavailable"}
@@ -23,7 +23,7 @@ func (s MachineService) BootDeviceMedia(ctx context.Context, target string, auth
 		if err := authorize(ctx); err != nil {
 			return domain.Machine{}, err
 		}
-		if owner.TargetID != id {
+		if owner.OwnerTargetID != id || owner.OwnerDevice == nil || owner.OwnerBMCMachineID != "" {
 			return domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "device boot target changed"}
 		}
 		machine, err := s.store.Resolve(ctx, id)
@@ -44,18 +44,19 @@ func (s MachineService) BootDeviceMedia(ctx context.Context, target string, auth
 		} else if !errors.Is(err, identifier.ErrNotFound) {
 			return domain.Machine{}, err
 		}
-		store, ok := s.store.(deviceboot.Store)
+		store, ok := s.store.(media.Store)
 		if !ok {
 			return domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "device boot storage is unavailable"}
 		}
-		service := deviceboot.NewService(store)
-		if err := service.DestroyOwnedByMachine(ctx, id); err != nil {
+		service := media.NewService(store)
+		if err := service.ReplaceDeviceMedia(ctx, id); err != nil {
 			return domain.Machine{}, err
 		}
-		selection, err := service.Import(ctx, owner, source)
+		volume, err := service.Import(ctx, owner, source)
 		if err != nil {
 			return domain.Machine{}, err
 		}
+		selection := volume.BootSelection()
 		// Revalidate after the bounded transfer and before publishing boot intent.
 		if err := authorize(ctx); err != nil {
 			return domain.Machine{}, err
@@ -64,7 +65,7 @@ func (s MachineService) BootDeviceMedia(ctx context.Context, target string, auth
 			if m.State != domain.MachineStopped || m.Runtime != nil || m.BootIntent != nil {
 				return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device boot target changed during upload"}
 			}
-			m.BootSetting = &domain.BootSetting{ID: selection.ID, Lifetime: domain.BootOnce, Option: domain.BootOption{Source: domain.BootDeviceMedia, DeviceMedia: &selection}}
+			m.BootSetting = &domain.BootSetting{ID: selection.MediaID, Lifetime: domain.BootOnce, Option: domain.BootOption{Source: domain.BootMedia, Media: &selection}}
 			return nil
 		}); err != nil {
 			return domain.Machine{}, err
@@ -72,17 +73,13 @@ func (s MachineService) BootDeviceMedia(ctx context.Context, target string, auth
 		return s.start(ctx, id)
 	})
 }
-func (s transitionService) validateDeviceBoot(ctx context.Context, m domain.Machine, content bool) error {
-	if m.BootIntent == nil || m.BootIntent.Option.DeviceMedia == nil {
+func (s transitionService) validateMediaBoot(ctx context.Context, m domain.Machine) error {
+	if m.BootIntent == nil || m.BootIntent.Option.Media == nil {
 		return nil
 	}
-	store, ok := s.Store.(deviceboot.Store)
+	store, ok := s.Store.(media.Store)
 	if !ok {
-		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "device boot storage is unavailable"}
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "media boot storage is unavailable"}
 	}
-	selection := *m.BootIntent.Option.DeviceMedia
-	if content {
-		return deviceboot.NewService(store).Validate(ctx, m.ID, selection)
-	}
-	return store.ValidateDeviceBootMedia(ctx, m.ID, selection)
+	return media.NewService(store).ValidateBoot(ctx, m.ID, *m.BootIntent.Option.Media)
 }

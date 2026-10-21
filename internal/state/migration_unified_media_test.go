@@ -17,8 +17,8 @@ import (
 func TestUnifiedMediaMigrationPreservesOwnersFilesAndBootIntent(t *testing.T) {
 	dir := t.TempDir()
 	db := openStoreAtMigrationVersion(t, dir, 51)
-	selection := domain.DeviceBootSelection{ID: "device-image", DeviceID: "board", Port: "chip", BindingID: "binding", Epoch: "epoch", SHA256: strings.Repeat("a", 64), SizeBytes: 5}
-	intent := &domain.BootIntent{ID: "accepted", Lifetime: domain.BootOnce, Accelerator: "auto", Option: domain.BootOption{Source: domain.BootDeviceMedia, DeviceMedia: &selection}}
+	selection := domain.MediaBootSelection{MediaID: "device-image", OwnerDevice: &domain.DeviceMediaOwner{DeviceID: "board", Port: "chip", BindingID: "binding", Epoch: "epoch"}, SHA256: strings.Repeat("a", 64), SizeBytes: 5}
+	intent := &domain.BootIntent{ID: "accepted", Lifetime: domain.BootOnce, Accelerator: "auto", Option: domain.BootOption{Source: domain.BootMedia, Media: &selection}}
 	for _, id := range []string{"bmc", "bmc-target", "device-target", "interrupted-target"} {
 		m := domain.Machine{ID: id, Name: id, State: domain.MachineStopped, CreatedAt: time.Unix(1, 0).UTC()}
 		if id == "device-target" {
@@ -28,18 +28,22 @@ func TestUnifiedMediaMigrationPreservesOwnersFilesAndBootIntent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Seed the historical wire shape independently of the current domain types.
+	if _, err := db.ExecContext(t.Context(), `UPDATE machine_boot_intents SET option_json=? WHERE machine_id='device-target'`, `{"source":"device_media","device_media":{"id":"device-image","device_id":"board","port":"chip","binding_id":"binding","epoch":"epoch","sha256":"`+selection.SHA256+`","size_bytes":5}}`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := db.ExecContext(t.Context(), `INSERT INTO power_bindings VALUES('bmc','bmc-target','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z');
 INSERT INTO virtual_devices(id,name,stack,build,library,descriptor) VALUES('board','board','','','','{}');
 INSERT INTO volumes VALUES('bmc-image','bmc-image','/unused/bmc',5,'ready','','2026-01-01T00:00:00Z');
 INSERT INTO media_volumes VALUES('bmc-image',?,'bmc','bmc-target');`, strings.Repeat("b", 64)); err != nil {
 		t.Fatal(err)
 	}
-	for _, row := range []struct{ id, target, phase string }{{selection.ID, "device-target", "ready"}, {"interrupted", "interrupted-target", "creating"}} {
+	for _, row := range []struct{ id, target, phase string }{{selection.MediaID, "device-target", "ready"}, {"interrupted", "interrupted-target", "creating"}} {
 		if _, err := db.ExecContext(t.Context(), `INSERT INTO device_boot_media VALUES(?,'board','chip','binding','epoch',?,?,5,?)`, row.id, row.target, selection.SHA256, row.phase); err != nil {
 			t.Fatal(err)
 		}
 	}
-	path := filepath.Join(dir, "device-boot", selection.ID, "media.raw")
+	path := filepath.Join(dir, "device-boot", selection.MediaID, "media.raw")
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -53,8 +57,8 @@ INSERT INTO media_volumes VALUES('bmc-image',?,'bmc','bmc-target');`, strings.Re
 	if err != nil || len(volumes) != 3 {
 		t.Fatalf("migrated volumes=%+v error=%v", volumes, err)
 	}
-	deviceVolume, err := store.ResolveVolume(t.Context(), selection.ID)
-	if err != nil || deviceVolume.OwnerDevice == nil || deviceVolume.DeviceBootMedia().DeviceBootSelection != selection || deviceVolume.Path != path || deviceVolume.Phase != domain.VolumeReady {
+	deviceVolume, err := store.ResolveVolume(t.Context(), selection.MediaID)
+	if err != nil || deviceVolume.OwnerDevice == nil || !reflect.DeepEqual(deviceVolume.BootSelection(), selection) || deviceVolume.Path != path || deviceVolume.Phase != domain.VolumeReady {
 		t.Fatalf("migrated device media=%+v error=%v", deviceVolume, err)
 	}
 	bmcVolume, err := store.ResolveVolume(t.Context(), "bmc-image")

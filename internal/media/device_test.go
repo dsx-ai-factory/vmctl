@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
-package deviceboot_test
+package media_test
 
 import (
 	"bytes"
@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/deviceboot"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
@@ -25,7 +24,7 @@ import (
 	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 
-func fixture(t *testing.T) (*state.Store, domain.DeviceBootMedia) {
+func fixture(t *testing.T) (*state.Store, domain.Volume) {
 	t.Helper()
 	s := state.MustNew(t.TempDir())
 	t.Cleanup(func() {
@@ -47,11 +46,11 @@ func fixture(t *testing.T) (*state.Store, domain.DeviceBootMedia) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return s, domain.DeviceBootMedia{TargetID: "target", DeviceBootSelection: domain.DeviceBootSelection{DeviceID: "device", Port: "chip", BindingID: "binding", Epoch: devices[0].LifecycleEpoch}}
+	return s, domain.Volume{Type: domain.VolumeTypeMedia, OwnerTargetID: "target", OwnerDevice: &domain.DeviceMediaOwner{DeviceID: "device", Port: "chip", BindingID: "binding", Epoch: devices[0].LifecycleEpoch}}
 }
-func content(owner domain.DeviceBootMedia, data []byte) domain.DeviceBootMedia {
+func content(owner domain.Volume, data []byte) domain.Volume {
 	digest := sha256.Sum256(data)
-	owner.SHA256 = hex.EncodeToString(digest[:])
+	owner.ContentSHA256 = hex.EncodeToString(digest[:])
 	owner.SizeBytes = int64(len(data))
 	return owner
 }
@@ -59,7 +58,7 @@ func content(owner domain.DeviceBootMedia, data []byte) domain.DeviceBootMedia {
 func TestDeviceBootUsesSharedVolumeStorage(t *testing.T) {
 	store, owner := fixture(t)
 	data := []byte("shared boot image")
-	selection, err := deviceboot.NewService(store).Import(t.Context(), content(owner, data), bytes.NewReader(data))
+	selection, err := vmmedia.NewService(store).Import(t.Context(), content(owner, data), bytes.NewReader(data))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +66,7 @@ func TestDeviceBootUsesSharedVolumeStorage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("device boot image is missing from the shared volume catalog: %v", err)
 	}
-	if volume.Type != domain.VolumeTypeMedia || volume.Phase != domain.VolumeReady || volume.OwnerTargetID != owner.TargetID {
+	if volume.Type != domain.VolumeTypeMedia || volume.Phase != domain.VolumeReady || volume.OwnerTargetID != owner.OwnerTargetID {
 		t.Fatalf("unexpected shared media: %+v", volume)
 	}
 	want := filepath.Join(store.Dir(), "volumes", selection.ID, "disk.raw")
@@ -81,32 +80,34 @@ func TestDeviceBootUsesSharedVolumeStorage(t *testing.T) {
 }
 func TestDeviceBootImportChecksContentOwnershipAndCleanup(t *testing.T) {
 	store, owner := fixture(t)
-	service := deviceboot.NewService(store)
+	service := vmmedia.NewService(store)
 	data := bytes.Repeat([]byte("boot image"), 10000)
 	owner = content(owner, data)
 	selection, err := service.Import(t.Context(), owner, bytes.NewReader(data))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := service.Validate(t.Context(), "target", selection); err != nil {
+	if err := validateBootContent(t.Context(), service, "target", selection.BootSelection()); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.Validate(t.Context(), "other", selection); err == nil {
+	if err := validateBootContent(t.Context(), service, "other", selection.BootSelection()); err == nil {
 		t.Fatal("cross-target media was accepted")
 	}
 	altered := selection
-	altered.BindingID = "other"
-	if err := service.Validate(t.Context(), "target", altered); err == nil {
+	clonedOwner := *selection.OwnerDevice
+	altered.OwnerDevice = &clonedOwner
+	altered.OwnerDevice.BindingID = "other"
+	if err := validateBootContent(t.Context(), service, "target", altered.BootSelection()); err == nil {
 		t.Fatal("changed binding was accepted")
 	}
-	path, err := service.Path(t.Context(), "target", selection)
+	path, err := bootPath(t.Context(), service, "target", selection.BootSelection())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chmod(path, 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.Validate(t.Context(), "target", selection); !diagnostic.IsCode(err, diagnostic.CodeConflict) {
+	if err := validateBootContent(t.Context(), service, "target", selection.BootSelection()); !diagnostic.IsCode(err, diagnostic.CodeConflict) {
 		t.Fatalf("unexpected media access permissions accepted: %v", err)
 	}
 	if err := os.Chmod(path, 0600); err != nil {
@@ -115,13 +116,13 @@ func TestDeviceBootImportChecksContentOwnershipAndCleanup(t *testing.T) {
 	if err := os.WriteFile(path, bytes.Repeat([]byte("x"), len(data)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.Validate(t.Context(), "target", selection); err == nil || !diagnostic.IsCode(err, diagnostic.CodeCorrupt) {
+	if err := validateBootContent(t.Context(), service, "target", selection.BootSelection()); err == nil || !diagnostic.IsCode(err, diagnostic.CodeCorrupt) {
 		t.Fatalf("corruption=%v", err)
 	}
 	if err := store.SetStackDeviceLifecycle(t.Context(), "test", false); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.Validate(t.Context(), "target", selection); err == nil || !strings.Contains(err.Error(), "authority") {
+	if err := validateBootContent(t.Context(), service, "target", selection.BootSelection()); err == nil || !strings.Contains(err.Error(), "authority") {
 		t.Fatalf("revocation=%v", err)
 	}
 	if err := service.DestroyOwnedByMachine(t.Context(), "other"); err != nil {
@@ -136,7 +137,7 @@ func TestDeviceBootImportChecksContentOwnershipAndCleanup(t *testing.T) {
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("cleanup=%v", err)
 	}
-	records, err := store.ListDeviceBootMedia(t.Context())
+	records, err := store.ListVolumes(t.Context())
 	if err != nil || len(records) != 0 {
 		t.Fatalf("records=%v error=%v", records, err)
 	}
@@ -161,7 +162,7 @@ func (r *revokeOnRead) Read(p []byte) (int, error) {
 func TestSharedImporterRechecksDeviceAuthorityBeforeReady(t *testing.T) {
 	store, owner := fixture(t)
 	data := []byte("image")
-	_, err := deviceboot.NewService(store).Import(t.Context(), content(owner, data), &revokeOnRead{Reader: bytes.NewReader(data), store: store})
+	_, err := vmmedia.NewService(store).Import(t.Context(), content(owner, data), &revokeOnRead{Reader: bytes.NewReader(data), store: store})
 	if !diagnostic.IsCode(err, diagnostic.CodePermission) {
 		t.Fatalf("revoked upload accepted: %v", err)
 	}
@@ -178,7 +179,7 @@ func TestDeviceBootRejectedUploadsLeaveNoStateOrStorage(t *testing.T) {
 	for _, kind := range []string{"truncated", "checksum", "extra", "cancelled", "wrong owner"} {
 		t.Run(kind, func(t *testing.T) {
 			store, owner := fixture(t)
-			service := deviceboot.NewService(store)
+			service := vmmedia.NewService(store)
 			data := []byte("boot image")
 			owner = content(owner, data)
 			source := data
@@ -187,7 +188,7 @@ func TestDeviceBootRejectedUploadsLeaveNoStateOrStorage(t *testing.T) {
 			case "truncated":
 				source = source[:3]
 			case "checksum":
-				owner.SHA256 = strings.Repeat("a", 64)
+				owner.ContentSHA256 = strings.Repeat("a", 64)
 			case "extra":
 				source = append(source, '!')
 			case "cancelled":
@@ -195,12 +196,12 @@ func TestDeviceBootRejectedUploadsLeaveNoStateOrStorage(t *testing.T) {
 				ctx, cancel = context.WithCancel(ctx)
 				cancel()
 			case "wrong owner":
-				owner.TargetID = "other"
+				owner.OwnerTargetID = "other"
 			}
 			if _, err := service.Import(ctx, owner, bytes.NewReader(source)); err == nil {
 				t.Fatal("invalid upload accepted")
 			}
-			records, err := store.ListDeviceBootMedia(t.Context())
+			records, err := store.ListVolumes(t.Context())
 			if err != nil || len(records) != 0 {
 				t.Fatalf("records=%v error=%v", records, err)
 			}
@@ -216,7 +217,7 @@ func TestDeviceBootRejectedUploadsLeaveNoStateOrStorage(t *testing.T) {
 }
 func TestDeviceBootRecoveryWaitsForTargetClaim(t *testing.T) {
 	store, owner := fixture(t)
-	service := deviceboot.NewService(store)
+	service := vmmedia.NewService(store)
 	owner = content(owner, []byte("image"))
 	owner.ID = "interrupted"
 	owner.Phase = "creating"
@@ -230,7 +231,7 @@ func TestDeviceBootRecoveryWaitsForTargetClaim(t *testing.T) {
 	if err := service.Reconcile(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	records, err := store.ListDeviceBootMedia(t.Context())
+	records, err := store.ListVolumes(t.Context())
 	if err != nil || len(records) != 1 {
 		t.Fatalf("active upload was removed: %v %v", records, err)
 	}
@@ -240,22 +241,22 @@ func TestDeviceBootRecoveryWaitsForTargetClaim(t *testing.T) {
 	if err := service.Reconcile(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	records, err = store.ListDeviceBootMedia(t.Context())
+	records, err = store.ListVolumes(t.Context())
 	if err != nil || len(records) != 0 {
 		t.Fatalf("interrupted upload remains: %v %v", records, err)
 	}
 }
 
-func reservedVolume(t *testing.T, store *state.Store, owner domain.DeviceBootMedia) domain.Volume {
+func reservedVolume(t *testing.T, store *state.Store, owner domain.Volume) domain.Volume {
 	t.Helper()
 	path, err := vmvolume.Path(store.Dir(), owner.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return domain.Volume{ID: owner.ID, Name: "device-boot-" + owner.ID, Type: domain.VolumeTypeMedia,
-		Path: path, Phase: domain.VolumePhase(owner.Phase), SizeBytes: owner.SizeBytes, ContentSHA256: owner.SHA256,
-		OwnerTargetID: owner.TargetID, CreatedAt: time.Now().UTC(),
-		OwnerDevice: &domain.DeviceMediaOwner{DeviceID: owner.DeviceID, Port: owner.Port, BindingID: owner.BindingID, Epoch: owner.Epoch}}
+		Path: path, Phase: domain.VolumePhase(owner.Phase), SizeBytes: owner.SizeBytes, ContentSHA256: owner.ContentSHA256,
+		OwnerTargetID: owner.OwnerTargetID, CreatedAt: time.Now().UTC(),
+		OwnerDevice: &domain.DeviceMediaOwner{DeviceID: owner.OwnerDevice.DeviceID, Port: owner.OwnerDevice.Port, BindingID: owner.OwnerDevice.BindingID, Epoch: owner.OwnerDevice.Epoch}}
 }
 
 func TestDeviceAndBMCMediaShareQuota(t *testing.T) {
@@ -277,7 +278,7 @@ func TestDeviceAndBMCMediaShareQuota(t *testing.T) {
 		}
 	}
 	source := bytes.NewBufferString("image")
-	_, err := deviceboot.NewService(store).Import(t.Context(), content(owner, []byte("image")), source)
+	_, err := vmmedia.NewService(store).Import(t.Context(), content(owner, []byte("image")), source)
 	if !diagnostic.IsCode(err, diagnostic.CodeConflict) || source.Len() != 5 {
 		t.Fatalf("shared quota error=%v remaining=%d", err, source.Len())
 	}
@@ -286,18 +287,18 @@ func TestDeviceAndBMCMediaShareQuota(t *testing.T) {
 func TestSharedMediaKeepsOwnerPoliciesSeparate(t *testing.T) {
 	store, owner := fixture(t)
 	data := []byte("device media")
-	service := deviceboot.NewService(store)
+	service := vmmedia.NewService(store)
 	selection, err := service.Import(t.Context(), content(owner, data), bytes.NewReader(data))
 	if err != nil {
 		t.Fatal(err)
 	}
 	v, err := store.ResolveVolume(t.Context(), selection.ID)
-	if err != nil || v.OwnerDevice == nil || v.OwnerDevice.DeviceID != owner.DeviceID {
+	if err != nil || v.OwnerDevice == nil || v.OwnerDevice.DeviceID != owner.OwnerDevice.DeviceID {
 		t.Fatalf("owner=%+v error=%v", v, err)
 	}
 	bmc := vmmedia.NewService(store)
 	// An absent BMC identity must never match a device-owned row.
-	binding := domain.PowerBinding{TargetMachineID: owner.TargetID}
+	binding := domain.PowerBinding{TargetMachineID: owner.OwnerTargetID}
 	if list, err := bmc.List(t.Context(), binding); err != nil || len(list) != 0 {
 		t.Fatalf("device leaked into BMC list=%v %v", list, err)
 	}
@@ -313,27 +314,27 @@ func TestSharedMediaKeepsOwnerPoliciesSeparate(t *testing.T) {
 	if _, err := service.Import(t.Context(), content(owner, data), bytes.NewReader(data)); err == nil {
 		t.Fatal("second image for the same target was accepted")
 	}
-	if _, err := store.Update(t.Context(), owner.TargetID, func(m *domain.Machine) error {
+	if _, err := store.Update(t.Context(), owner.OwnerTargetID, func(m *domain.Machine) error {
 		m.State = domain.MachineRunning
 		m.Runtime = &domain.Runtime{Generation: "active", Phase: domain.RuntimeRunning}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.DestroyOwnedByMachine(t.Context(), owner.TargetID); !diagnostic.IsCode(err, diagnostic.CodeConflict) {
+	if err := service.DestroyOwnedByMachine(t.Context(), owner.OwnerTargetID); !diagnostic.IsCode(err, diagnostic.CodeConflict) {
 		t.Fatalf("active image removal=%v", err)
 	}
 	if _, err := os.Stat(v.Path); err != nil {
 		t.Fatal("active backing file lost", err)
 	}
-	if _, err := store.Update(t.Context(), owner.TargetID, func(m *domain.Machine) error { m.State = domain.MachineStopped; m.Runtime = nil; return nil }); err != nil {
+	if _, err := store.Update(t.Context(), owner.OwnerTargetID, func(m *domain.Machine) error { m.State = domain.MachineStopped; m.Runtime = nil; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.SetStackDeviceLifecycle(t.Context(), "test", false); err != nil {
 		t.Fatal(err)
 	}
 	// Common machine cleanup must remove a device image even after revocation.
-	if err := bmc.DestroyOwnedByMachine(t.Context(), owner.TargetID); err != nil {
+	if err := bmc.DestroyOwnedByMachine(t.Context(), owner.OwnerTargetID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(v.Path); !errors.Is(err, os.ErrNotExist) {
@@ -357,14 +358,14 @@ func TestSharedMediaValidatesAndRemovesLegacyDevicePath(t *testing.T) {
 	if err := store.AddVolume(t.Context(), media); err != nil {
 		t.Fatal(err)
 	}
-	service := deviceboot.NewService(store)
-	if err := service.Validate(t.Context(), owner.TargetID, owner.DeviceBootSelection); err != nil {
+	service := vmmedia.NewService(store)
+	if err := validateBootContent(t.Context(), service, owner.OwnerTargetID, owner.BootSelection()); err != nil {
 		t.Fatal(err)
 	}
-	if path, err := service.Path(t.Context(), owner.TargetID, owner.DeviceBootSelection); err != nil || path != media.Path {
+	if path, err := bootPath(t.Context(), service, owner.OwnerTargetID, owner.BootSelection()); err != nil || path != media.Path {
 		t.Fatalf("legacy boot path=%q error=%v", path, err)
 	}
-	if err := vmmedia.NewService(store).DestroyOwnedByMachine(t.Context(), owner.TargetID); err != nil {
+	if err := vmmedia.NewService(store).DestroyOwnedByMachine(t.Context(), owner.OwnerTargetID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(media.Path); !errors.Is(err, os.ErrNotExist) {
@@ -375,11 +376,11 @@ func TestSharedMediaValidatesAndRemovesLegacyDevicePath(t *testing.T) {
 func TestSharedMediaResumesDeviceDeletionAfterRevocation(t *testing.T) {
 	store, owner := fixture(t)
 	data := []byte("image")
-	selection, err := deviceboot.NewService(store).Import(t.Context(), content(owner, data), bytes.NewReader(data))
+	selection, err := vmmedia.NewService(store).Import(t.Context(), content(owner, data), bytes.NewReader(data))
 	if err != nil {
 		t.Fatal(err)
 	}
-	media, err := store.BeginDeviceMediaVolumeRemoval(t.Context(), owner.TargetID, selection.ID)
+	media, err := store.BeginDeviceMediaVolumeRemoval(t.Context(), owner.OwnerTargetID, selection.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,4 +396,13 @@ func TestSharedMediaResumesDeviceDeletionAfterRevocation(t *testing.T) {
 	if _, err := os.Stat(media.Path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("deleting file remains after recovery: %v", err)
 	}
+}
+
+func validateBootContent(ctx context.Context, service vmmedia.Service, target string, selection domain.MediaBootSelection) error {
+	_, err := service.ResolveBoot(ctx, target, selection)
+	return err
+}
+func bootPath(ctx context.Context, service vmmedia.Service, target string, selection domain.MediaBootSelection) (string, error) {
+	attached, err := service.ResolveBoot(ctx, target, selection)
+	return attached.Path, err
 }
