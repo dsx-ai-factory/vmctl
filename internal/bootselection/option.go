@@ -4,6 +4,9 @@
 package bootselection
 
 import (
+	"path/filepath"
+	"strings"
+
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 )
@@ -12,17 +15,21 @@ import (
 func ValidateOption(option domain.BootOption) error {
 	switch option.Source {
 	case domain.BootDisk, domain.BootNetwork:
-		if option.Media == nil {
+		if option.Media == nil && option.DeviceMedia == nil {
 			return nil
 		}
 	case domain.BootMedia:
-		if option.Media != nil && option.Media.MediaID != "" && option.Media.BMCID != "" && len(option.Media.SHA256) == 64 {
+		if option.DeviceMedia == nil && option.Media != nil && option.Media.MediaID != "" && option.Media.BMCID != "" && len(option.Media.SHA256) == 64 {
 			for _, c := range option.Media.SHA256 {
 				if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
 					return invalidOption()
 				}
 			}
 			return nil
+		}
+	case domain.BootDeviceMedia:
+		if option.Media == nil && option.DeviceMedia != nil {
+			return ValidateDeviceMedia(*option.DeviceMedia)
 		}
 	}
 	return invalidOption()
@@ -36,6 +43,9 @@ func ValidateSetting(setting domain.BootSetting) error {
 	if setting.ID == "" || setting.Lifetime != domain.BootOnce && setting.Lifetime != domain.BootPersistent {
 		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "boot setting identity or lifetime is invalid", Hint: "provide a selection identity and a once or persistent lifetime"}
 	}
+	if setting.Option.DeviceMedia != nil && setting.Lifetime != domain.BootOnce {
+		return invalidOption()
+	}
 	return ValidateOption(setting.Option)
 }
 
@@ -47,6 +57,10 @@ func Reserve(machine domain.Machine, intentID string) domain.BootIntent {
 		intent.SettingID = machine.BootSetting.ID
 		intent.Option = machine.BootSetting.Option
 		intent.Lifetime = machine.BootSetting.Lifetime
+		if intent.Option.DeviceMedia != nil {
+			media := *intent.Option.DeviceMedia
+			intent.Option.DeviceMedia = &media
+		}
 		if intent.Option.Media != nil {
 			media := *intent.Option.Media
 			intent.Option.Media = &media
@@ -64,5 +78,17 @@ func Complete(machine *domain.Machine, intentID string) error {
 		machine.BootSetting = nil
 	}
 	machine.BootIntent = nil
+	return nil
+}
+
+func ValidateDeviceMedia(m domain.DeviceBootSelection) error {
+	if m.ID == "" || m.ID == "." || m.ID == ".." || filepath.Base(m.ID) != m.ID || strings.ContainsAny(m.ID, "\\\x00") || m.DeviceID == "" || m.Port == "" || m.BindingID == "" || m.Epoch == "" || m.SizeBytes <= 0 || m.SizeBytes > 4<<30 || len(m.SHA256) != 64 {
+		return invalidOption()
+	}
+	for _, c := range m.SHA256 {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return invalidOption()
+		}
+	}
 	return nil
 }

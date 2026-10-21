@@ -11,7 +11,9 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"golang.org/x/sys/unix"
 )
 
@@ -84,16 +86,20 @@ func (c *Live) ConnectSerial(ctx context.Context, target Target) (io.ReadWriteCl
 		}
 		return nil, errors.Join(primary, directory.Close())
 	}
+	lease, err := acquireConsoleLease(directory, directoryPath)
+	if err != nil {
+		return nil, errors.Join(err, directory.Close())
+	}
 	connection, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
 	if err != nil {
 		primary := &PathError{Operation: PathOpenRuntimeArtifact, Artifact: "serial console socket", Path: path, Cause: err}
-		return nil, errors.Join(primary, directory.Close())
+		return nil, errors.Join(primary, directory.Close(), lease.Close())
 	}
 	if err := directory.Close(); err != nil {
 		primary := &PathError{Operation: PathOpenRuntimeArtifact, Artifact: "serial console socket", Path: path, Cause: err}
-		return nil, errors.Join(primary, connection.Close())
+		return nil, errors.Join(primary, connection.Close(), lease.Close())
 	}
-	return connection, nil
+	return &serialConnection{ReadWriteCloser: connection, lease: lease}, nil
 }
 
 func fileType(info os.FileInfo) string {
@@ -107,4 +113,41 @@ func fileType(info os.FileInfo) string {
 	default:
 		return "special file"
 	}
+}
+
+// Advisory leases are shared by CLI and device clients across application
+// runtimes. Never unlink the lock: a new inode would permit a second owner.
+func acquireConsoleLease(directory *os.File, path string) (*os.File, error) {
+	fd, err := unix.Openat(int(directory.Fd()), "console.lease", unix.O_CREAT|unix.O_RDWR|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0600)
+	if err != nil {
+		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "serial console lease cannot be opened", Cause: err}
+	}
+	file := os.NewFile(uintptr(fd), filepath.Join(path, "console.lease"))
+	var stat unix.Stat_t
+	if err := unix.Fstat(fd, &stat); err != nil {
+		return nil, errors.Join(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "serial console lease cannot be inspected", Cause: err}, file.Close())
+	}
+	if stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Uid != uint32(os.Getuid()) || stat.Nlink != 1 || stat.Mode&0077 != 0 {
+		return nil, errors.Join(&diagnostic.Error{Code: diagnostic.CodePermission, Summary: "serial console lease is not an owner-only regular file"}, file.Close())
+	}
+	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		code, summary := diagnostic.CodeUnavailable, "serial console lease cannot be acquired"
+		if errors.Is(err, unix.EWOULDBLOCK) {
+			code, summary = diagnostic.CodeConflict, "serial console is already in use"
+		}
+		return nil, errors.Join(&diagnostic.Error{Code: code, Summary: summary, Cause: err}, file.Close())
+	}
+	return file, nil
+}
+
+type serialConnection struct {
+	io.ReadWriteCloser
+	lease *os.File
+	once  sync.Once
+	err   error
+}
+
+func (c *serialConnection) Close() error {
+	c.once.Do(func() { c.err = errors.Join(c.ReadWriteCloser.Close(), c.lease.Close()) })
+	return c.err
 }

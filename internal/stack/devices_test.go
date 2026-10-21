@@ -231,7 +231,7 @@ func TestInvalidDeviceImageDeclarations(t *testing.T) {
 
 func TestControllerLifecycleGrantsRoundTrip(t *testing.T) {
 	path, data := deviceStack(t)
-	data = []byte(strings.ReplaceAll(string(data), "port: left", "port: left\n        lifecycle: [observe]"))
+	data = []byte(strings.ReplaceAll(string(data), "port: left", "port: left\n        lifecycle: [observe, ensure_on]"))
 	c, err := decode(path, data)
 	if err != nil {
 		t.Fatal(err)
@@ -250,7 +250,7 @@ func TestControllerLifecycleGrantsRoundTrip(t *testing.T) {
 	if !reflect.DeepEqual(c.VMs, got.VMs) {
 		t.Fatal("lifecycle grants lost")
 	}
-	for _, grants := range [][]string{{"restart"}, {"observe", "observe"}} {
+	for _, grants := range [][]string{{"restart"}, {"observe", "observe"}, {"console"}, {"reset"}, {"observe_state"}} {
 		a := c.VMs["host0"].Devices["simple"]
 		a.Lifecycle = grants
 		c.VMs["host0"].Devices["simple"] = a

@@ -14,6 +14,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/action"
 	"github.com/nvidia-dev/vmctl/internal/backend"
 	"github.com/nvidia-dev/vmctl/internal/bootselection"
+	"github.com/nvidia-dev/vmctl/internal/deviceboot"
 	"github.com/nvidia-dev/vmctl/internal/devicefs"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
@@ -111,6 +112,9 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 		return domain.Machine{}, stateRace("start", &machine, "an accepted boot intent")
 	}
 	intentID := machine.BootIntent.ID
+	if err := s.validateDeviceBoot(ctx, machine, true); err != nil {
+		return domain.Machine{}, err
+	}
 	mediaBoot := machine.BootIntent.Option.Media
 	launchMachine := machine
 	if mediaBoot != nil {
@@ -733,6 +737,14 @@ func stateRace(operation string, machine *domain.Machine, expected string) error
 func (s transitionService) deviceStartOptions(machine domain.Machine, options backend.StartOptions) (backend.StartOptions, error) {
 	options.DeviceFilesystems = nil
 	options.DeviceStateDirectory = s.StateDirectory
+	options.DeviceBootMediaPath = ""
+	if machine.BootIntent != nil && machine.BootIntent.Option.DeviceMedia != nil {
+		path, err := deviceboot.Path(s.StateDirectory, machine.BootIntent.Option.DeviceMedia.ID)
+		if err != nil {
+			return backend.StartOptions{}, err
+		}
+		options.DeviceBootMediaPath = path
+	}
 	for _, attached := range machine.Devices {
 		if !attached.Descriptor.Filesystem || attached.Descriptor.Ports[attached.Port].Chip {
 			continue

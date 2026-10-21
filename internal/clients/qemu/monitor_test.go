@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -18,6 +19,61 @@ import (
 	"testing"
 	"time"
 )
+
+func TestQMPMonitorCancellationInterruptsBlockedProtocol(t *testing.T) {
+	for _, stage := range []string{"greeting", "response"} {
+		t.Run(stage, func(t *testing.T) {
+			clientConn, serverConn := net.Pipe()
+			ready := make(chan struct{})
+			peer := make(chan error, 1)
+			go func() {
+				var runErr error
+				defer func() { peer <- errors.Join(runErr, serverConn.Close()) }()
+				if stage == "response" {
+					writer, reader := json.NewEncoder(serverConn), json.NewDecoder(serverConn)
+					if runErr = writer.Encode(map[string]any{"QMP": map[string]any{}}); runErr != nil {
+						return
+					}
+					var request map[string]any
+					if runErr = reader.Decode(&request); runErr != nil {
+						return
+					}
+				}
+				close(ready)
+				var data [1]byte
+				_, err := serverConn.Read(data[:])
+				if !errors.Is(err, io.EOF) {
+					runErr = fmt.Errorf("canceled QMP connection was not closed: %w", err)
+				}
+			}()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			monitor := qmpMonitor{dial: func(context.Context, string, string) (net.Conn, error) { return clientConn, nil }}
+			done := make(chan error, 1)
+			go func() { done <- monitor.Execute(ctx, "/qmp", "query-status") }()
+			select {
+			case <-ready:
+			case <-time.After(time.Second):
+				t.Fatal("QMP peer did not reach blocked protocol stage")
+			}
+			cancel()
+			select {
+			case err := <-done:
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("canceled QMP operation = %v", err)
+				}
+			case <-time.After(time.Second):
+				if err := clientConn.Close(); err != nil {
+					t.Error(err)
+				}
+				t.Fatal("cancellation left QMP protocol blocked")
+			}
+			if err := <-peer; err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
 
 func TestQMPMonitorNegotiatesAndSendsCommand(t *testing.T) {
 	clientConn, serverConn := net.Pipe()

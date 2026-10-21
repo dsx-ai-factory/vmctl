@@ -148,6 +148,9 @@ func (b *Backend) ConnectConsole(ctx context.Context, machine domain.Machine) (i
 	if err == nil {
 		return connection, nil
 	}
+	if d := diagnostic.Primary(err); d != nil {
+		return nil, &diagnostic.Error{Code: d.Code, Summary: d.Summary, Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Cause: err}
+	}
 	fields := []diagnostic.Field{{Label: "machine", Value: machine.Name}}
 	var path *toolqemu.PathError
 	if errors.As(err, &path) {
@@ -177,6 +180,14 @@ func (b *Backend) StartWithBootGate(ctx context.Context, machine domain.Machine,
 }
 
 func (b *Backend) start(ctx context.Context, machine domain.Machine, attachment domain.NetworkAttachment, options backend.StartOptions, commit func(context.Context) error) (_ *domain.Runtime, returnErr error) {
+	if selection := bootOption(machine).DeviceMedia; selection != nil {
+		if err := bootselection.ValidateDeviceMedia(*selection); err != nil {
+			return nil, err
+		}
+		if options.DeviceBootMediaPath == "" || commit == nil {
+			return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "device media boot requires managed storage and a durable execution gate"}
+		}
+	}
 	if bootOption(machine).Media != nil {
 		if err := bootselection.ValidateMedia(machine, *bootOption(machine).Media); err != nil {
 			return nil, err
@@ -274,6 +285,11 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 		Accelerator: options.Accelerator,
 		AllowEgress: attachment.AllowEgress,
 	}
+	if selection := bootOption(machine).DeviceMedia; selection != nil {
+		request.BootOnceVolumeID = selection.ID
+		request.BootOnceNetwork = false
+		request.Volumes = append(request.Volumes, toolqemu.Volume{ID: selection.ID, Path: options.DeviceBootMediaPath, ReadOnly: true, Serial: domain.VolumeSerial(selection.ID)})
+	}
 	if bootOption(machine).Media != nil {
 		request.BootOnceVolumeID = bootOption(machine).Media.MediaID
 		request.BootOnceNetwork = false
@@ -337,7 +353,13 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 			}
 		}
 		var daemon *deviceipc.Configuration
-		if len(attached.Lifecycle) != 0 {
+		// A host may control a chip without observing its own VM. Authentication
+		// exposes only the sibling grants that vmd checks on every operation.
+		chipBound := false
+		for _, port := range attached.Descriptor.Ports {
+			chipBound = chipBound || port.Chip
+		}
+		if len(attached.Lifecycle) != 0 || chipBound {
 			daemon = &deviceipc.Configuration{Attachment: deviceipc.Attachment{Directory: options.DeviceStateDirectory, DeviceID: attached.DeviceID, Port: attached.Port}}
 		}
 		// Power-only ports have no guest peer transport.

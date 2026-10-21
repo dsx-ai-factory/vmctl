@@ -60,3 +60,29 @@ func TestDefaultBootIsNotAnOverride(t *testing.T) {
 		t.Fatalf("default = %#v", intent)
 	}
 }
+
+func TestDeviceBootMediaRequiresImmutableIdentityAndOnceLifetime(t *testing.T) {
+	selection := domain.DeviceBootSelection{ID: "media", DeviceID: "board", Port: "chip", BindingID: "binding", Epoch: "epoch", SizeBytes: 512, SHA256: strings.Repeat("a", 64)}
+	setting := domain.BootSetting{ID: "selection", Lifetime: domain.BootOnce, Option: domain.BootOption{Source: domain.BootDeviceMedia, DeviceMedia: &selection}}
+	if err := ValidateSetting(setting); err != nil {
+		t.Fatal(err)
+	}
+	setting.Lifetime = domain.BootPersistent
+	if err := ValidateSetting(setting); err == nil {
+		t.Fatal("persistent device boot accepted")
+	}
+	setting.Lifetime = domain.BootOnce
+	m := domain.Machine{BootSetting: &setting}
+	intent := Reserve(m, "accepted")
+	selection.ID = "later"
+	if intent.Option.DeviceMedia.ID != "media" {
+		t.Fatal("reservation retained mutable source pointer")
+	}
+	for _, id := range []string{"", ".", "..", "../escape", "a/b", "a\\b"} {
+		invalid := *intent.Option.DeviceMedia
+		invalid.ID = id
+		if err := ValidateDeviceMedia(invalid); err == nil {
+			t.Fatalf("unsafe identity accepted: %q", id)
+		}
+	}
+}

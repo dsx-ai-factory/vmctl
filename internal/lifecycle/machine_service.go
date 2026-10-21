@@ -566,6 +566,9 @@ func (s MachineService) recoverRestartRuntime(ctx context.Context, machine domai
 		machine.Runtime = cloneRuntime(machine.Runtime)
 		machine.Runtime.PID, machine.Runtime.ProcessStartTime, machine.Runtime.HostBootID = observation.Identity.PID, observation.Identity.StartTime, observation.Identity.HostBootID
 		if observation.State == backend.BootPaused {
+			if err := s.transitions.validateDeviceBoot(ctx, machine, true); err != nil {
+				return domain.Machine{}, false, err
+			}
 			if media := machine.BootIntent.Option.Media; media != nil {
 				if err := bootselection.ValidateMedia(machine, *media); err != nil {
 					return domain.Machine{}, false, err

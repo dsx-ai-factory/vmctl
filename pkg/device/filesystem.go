@@ -19,8 +19,10 @@ type VMD interface {
 	// device's namespace; different devices and catalogs have separate storage.
 	FS() (FileSystem, error)
 
-	// Chip obtains the granted power handle for a local port. vmd owns the
-	// chip identity and power operation, including when the chip VM is off.
+	// Chip obtains a scoped handle for a local port. vmd owns the identity
+	// and checks each operation's grant or declared device capability, including
+	// when the chip VM is off.
+	// Handles with console/reset/state support also implement ChipControl.
 	Chip(context.Context, string) (ChipPower, error)
 
 	// WatchHost calls notify once on attachment activation, then on actual VM

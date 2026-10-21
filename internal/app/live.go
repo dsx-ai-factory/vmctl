@@ -26,7 +26,6 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/host"
 	vmimage "github.com/nvidia-dev/vmctl/internal/image"
 	"github.com/nvidia-dev/vmctl/internal/logging"
-	vmmedia "github.com/nvidia-dev/vmctl/internal/media"
 	"github.com/nvidia-dev/vmctl/internal/network"
 	"github.com/nvidia-dev/vmctl/internal/pairing"
 	"github.com/nvidia-dev/vmctl/internal/reconcile"
@@ -70,7 +69,7 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 		}
 		ip := toolip.NewLive(directoryConfig)
 		networks := network.NewRuntimeServicesWithClients(store, ip, toolwireguard.NewLive(ip))
-		mediaService := vmmedia.NewService(store)
+		mediaService := newMediaResources(store)
 		packages, err := devicepackage.New(store)
 		if err != nil {
 			return reconcile.StartupRuntime{}, errors.Join(err, release())
@@ -178,7 +177,7 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 					if err != nil {
 						return reconcile.StartupRuntime{}, err
 					}
-					mediaService := vmmedia.NewService(store)
+					mediaService := newMediaResources(store)
 					return reconcile.StartupRuntime{Reconcile: mediaService.Reconcile, Close: release}, nil
 				},
 			}

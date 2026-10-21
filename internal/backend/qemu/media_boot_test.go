@@ -65,3 +65,23 @@ func TestMediaBootAdapterRequiresGateAndKeepsFailureCause(t *testing.T) {
 		t.Fatalf("uncertain launch was treated as success: %v", err)
 	}
 }
+
+func TestDeviceBootAdapterUsesManagedOneTimeMedia(t *testing.T) {
+	selection := &domain.DeviceBootSelection{ID: "device-media", DeviceID: "board", Port: "chip", BindingID: "binding", Epoch: "epoch", SizeBytes: 512, SHA256: strings.Repeat("a", 64)}
+	machine := domain.Machine{ID: "target", DiskPath: "/root.qcow2", BootIntent: &domain.BootIntent{ID: "intent", Lifetime: domain.BootOnce, Option: domain.BootOption{Source: domain.BootDeviceMedia, DeviceMedia: selection}}}
+	options := vmbackend.StartOptions{DeviceBootMediaPath: "/state/device-boot/device-media/media.raw"}
+	request := startRequest(machine, domain.NetworkAttachment{}, options)
+	if request.BootOnceVolumeID != selection.ID || request.BootOnceNetwork || len(request.Volumes) != 1 || !request.Volumes[0].ReadOnly || request.Volumes[0].Path != options.DeviceBootMediaPath {
+		t.Fatalf("request=%+v", request)
+	}
+	client := qemudry.New(t.TempDir())
+	backend := NewWithClient(client)
+	if _, err := backend.Start(t.Context(), machine, domain.NetworkAttachment{}, options); err == nil || err.Error() != "device media boot requires managed storage and a durable execution gate" {
+		t.Fatalf("ungated boot=%v", err)
+	}
+	machine.BootIntent = nil
+	normal := startRequest(machine, domain.NetworkAttachment{}, options)
+	if normal.BootOnceVolumeID != "" || len(normal.Volumes) != 0 {
+		t.Fatal("device media leaked into ordinary disk boot")
+	}
+}

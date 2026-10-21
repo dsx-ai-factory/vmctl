@@ -20,6 +20,7 @@ import (
 
 const DaemonProtocolVersion = 7
 const Operation = "device"
+const BootChunkBytes = 32 << 10
 
 type Attachment struct {
 	Directory  string `json:"state_directory"`
@@ -48,15 +49,20 @@ func (c Configuration) Validate(port string) error {
 }
 
 type Message struct {
-	Version   int              `json:"version,omitempty"`
-	Operation string           `json:"operation,omitempty"`
-	Device    *Attachment      `json:"device,omitempty"`
-	Method    string           `json:"method,omitempty"`
-	Chips     []string         `json:"chips,omitempty"`
-	Observe   bool             `json:"observe,omitempty"`
-	Port      string           `json:"port,omitempty"`
-	Event     device.HostEvent `json:"event,omitempty"`
-	Error     *Fault           `json:"error,omitempty"`
+	Boot         *device.BootMedia   `json:"boot,omitempty"`
+	PowerControl []string            `json:"power_control,omitempty"`
+	Version      int                 `json:"version,omitempty"`
+	Operation    string              `json:"operation,omitempty"`
+	Device       *Attachment         `json:"device,omitempty"`
+	Method       string              `json:"method,omitempty"`
+	Grants       map[string][]string `json:"grants,omitempty"`
+	State        *device.ChipState   `json:"state,omitempty"`
+	Data         []byte              `json:"data,omitempty"`
+	Chips        []string            `json:"chips,omitempty"`
+	Observe      bool                `json:"observe,omitempty"`
+	Port         string              `json:"port,omitempty"`
+	Event        device.HostEvent    `json:"event,omitempty"`
+	Error        *Fault              `json:"error,omitempty"`
 }
 
 type Fault struct {

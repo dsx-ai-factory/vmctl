@@ -49,6 +49,7 @@ type StartOptions struct {
 	// DeviceFilesystems contains vmd-derived private grants, never user paths.
 	DeviceFilesystems    map[string]string
 	DeviceStateDirectory string
+	DeviceBootMediaPath  string
 	WaitForCloudInit     bool
 	Accelerator          acceleration.Policy
 }

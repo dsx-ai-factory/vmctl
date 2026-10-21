@@ -6,7 +6,6 @@ package state
 import (
 	"context"
 	"database/sql"
-	"slices"
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
@@ -56,7 +55,7 @@ func (s *Store) DeviceLifecyclePort(ctx context.Context, id, epoch, port, grant 
 			}
 		}
 		for _, p := range d.Ports {
-			if p.Name == port && p.MachineID != "" && slices.Contains(p.Lifecycle, grant) {
+			if p.Name == port && p.MachineID != "" && d.AllowsOperation(p, grant) {
 				return p, nil
 			}
 		}

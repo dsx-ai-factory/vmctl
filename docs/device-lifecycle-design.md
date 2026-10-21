@@ -101,9 +101,27 @@ vms:
 ```
 
 The optional `vms.<vm>.devices.<binding>.lifecycle` field retains its approved
-shape: a list containing unique `observe` and/or `ensure_on` grants. Omission
-grants neither. Unknown or duplicate grants are rejected. `observe` grants host
-observation; `ensure_on` grants power-on of that attached VM. All controlled ports
+shape: a list containing unique `observe` and `ensure_on` grants. Omission
+grants none. Unknown or duplicate grants are rejected. `observe` grants host
+observation; `ensure_on` grants power-on of that attached VM. The installed
+RShim package declares its chip's power and console capabilities in device
+metadata. Existing packages acquire no new authority. Its chip binding is:
+
+```yaml
+devices:
+  board:
+    source: rshim
+    port: chip
+```
+
+`ChipPower` remains compatible; handles supporting the new operations implement
+`device.ChipControl`. Every operation checks its explicit grant or declared
+device capability, as described below. A console lease is
+shared with `vm machine console`, ends on cancellation or runtime replacement, and is
+revalidated while connected. Reopening never replays input. State polling reports
+real runtime observations; a serial disconnect alone is not a power-off event.
+
+All controlled ports
 must be bound within the same stack and catalog. Cross-catalog peer pairing does
 not confer power authority.
 
@@ -114,3 +132,33 @@ the earlier PR implementation; no development-host database was migrated.
 This is eventual power coordination. PCI enumeration does not wait for the chip
 OS. Physical rails, PERST# timing and firmware reset preparation remain separate
 device-model work.
+
+## Device-declared power and console ownership
+
+A device that owns its chip's power lifecycle calls `ControlPower()` before
+`AttachChip()`. The manifest records `power_control: true` on that chip port.
+This exposes managed power-on, power-off, reset and power observation without
+adding YAML lifecycle grant strings. `ChipPowerController.PowerOff` removes
+power through the normal machine lifecycle; `EnsureOn` and `Reset` use the
+same scoped handle. Boot handoff belongs to this power ownership boundary.
+
+`ControlConsole()` independently declares serial access and records
+`console_control: true` on the chip port. It grants no power operations.
+RShim declares both capabilities. Neither declaration adds stack YAML fields
+or lifecycle grant values.
+
+Existing packages that only call `AttachChip()` keep their explicit grants and
+receive no new authority. A PCI port cannot declare either capability. The daemon checks the installed descriptor,
+live source runtime, exact target binding and stack epoch on each operation;
+stack teardown revokes both declared capabilities as well as explicit grants.
+
+`ChipBootController.BootMedia` accepts a bounded reader with an exact size and
+SHA-256 declaration after `PowerOff` completes. The daemon owns the uploaded
+media, binds it to the device/port/binding/epoch/target, and verifies the content
+before selecting one-time boot. The target operation claim covers upload and
+boot acceptance; authority is checked again at the execution gate. Media is
+limited to 4 GiB per upload, 32 entries and 32 GiB per catalog. Failed uploads
+are removed, interrupted reservations are reconciled, and target destruction
+removes its media. Successful execution consumes the one-time selection; it
+does not assert guest readiness or installation success. Device code receives
+no host pathname or hypervisor control channel.

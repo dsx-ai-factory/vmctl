@@ -1,0 +1,72 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+version: "0.5"
+name: rshim-network
+networks:
+  rshim-a:
+    mtu: 1500
+  rshim-b:
+    mtu: 1500
+devices:
+  board-a:
+    build: ..
+  board-b:
+    build: ..
+vms:
+  rshim-host:
+    image: library/ubuntu-26.04-arm64:latest
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    firmware: /usr/share/AAVMF/AAVMF_CODE.fd
+    cpus: 4
+    memory_mib: 4096
+    allow_egress: true
+    wait_ready: true
+    ready_timeout: 5m
+    devices:
+      board-a:
+        source: board-a
+        port: host
+        pci_address: '0000:08:00.0'
+        network: rshim-a
+      board-b:
+        source: board-b
+        port: host
+        pci_address: '0000:09:00.0'
+        network: rshim-b
+  rshim-dpu-a:
+    nics:
+      - network: rshim-a
+        mac: "02:00:00:00:00:01"
+    image: library/ubuntu-26.04-arm64:latest
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    firmware: /usr/share/AAVMF/AAVMF_CODE.fd
+    cpus: 1
+    memory_mib: 1024
+    wait_ready: true
+    ready_timeout: 5m
+    devices:
+      board:
+        source: board-a
+        port: chip
+  rshim-dpu-b:
+    nics:
+      - network: rshim-b
+        mac: "02:00:00:00:00:01"
+    image: library/ubuntu-26.04-arm64:latest
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    firmware: /usr/share/AAVMF/AAVMF_CODE.fd
+    cpus: 1
+    memory_mib: 1024
+    wait_ready: true
+    ready_timeout: 5m
+    devices:
+      board:
+        source: board-b
+        port: chip

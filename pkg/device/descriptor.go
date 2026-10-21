@@ -51,6 +51,12 @@ func ValidateDescriptor(d Descriptor) error {
 // ValidatePort accepts either a PCI function or a daemon-owned chip endpoint.
 func ValidatePort(p PCIInterface) error {
 	if !p.Chip {
+		if p.PowerControl {
+			return invalid("device power control requires a chip port")
+		}
+		if p.ConsoleControl {
+			return invalid("device console control requires a chip port")
+		}
 		return ValidatePCIInterface(p)
 	}
 	if p.Network || p.PCI != (PCIIdentity{}) || len(p.BARs) != 0 || p.DMA || p.NoINTx || p.MSIXVectors != 0 || p.DeferredReady || p.SRIOV != nil || p.PCIVendorBytes != 0 || p.PCIVPDBytes != 0 || p.PCIROMBytes != 0 {
@@ -61,7 +67,7 @@ func ValidatePort(p PCIInterface) error {
 
 // ValidatePCIInterface checks a PCI function's identity, BARs and capabilities.
 func ValidatePCIInterface(p PCIInterface) error {
-	if p.Chip {
+	if p.Chip || p.PowerControl || p.ConsoleControl {
 		return invalid("chip power port has no PCI frontend")
 	}
 	if p.PCI.VendorID == 0 || p.PCI.DeviceID == 0 || len(p.BARs) == 0 || len(p.BARs) > 6 {
