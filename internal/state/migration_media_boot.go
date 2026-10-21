@@ -17,10 +17,13 @@ import (
 // accepted intent IDs, runtime generations, lifetimes and backing files, so an
 // interrupted launch resumes its existing image instead of consuming a new one.
 func unifyBootSelections(ctx context.Context, tx *sql.Tx) error {
-	for _, table := range []string{"machine_boot_settings", "machine_boot_intents"} {
-		rows, err := tx.QueryContext(ctx, `SELECT machine_id,lifetime,option_json FROM `+table)
+	for _, table := range []struct{ name, read, update string }{
+		{"machine_boot_settings", "SELECT machine_id,lifetime,option_json FROM machine_boot_settings", "UPDATE machine_boot_settings SET option_json=? WHERE machine_id=?"},
+		{"machine_boot_intents", "SELECT machine_id,lifetime,option_json FROM machine_boot_intents", "UPDATE machine_boot_intents SET option_json=? WHERE machine_id=?"},
+	} {
+		rows, err := tx.QueryContext(ctx, table.read)
 		if err != nil {
-			return fmt.Errorf("read boot selections from %s: %w", table, err)
+			return fmt.Errorf("read boot selections from %s: %w", table.name, err)
 		}
 		type update struct{ machine, option string }
 		var updates []update
@@ -66,7 +69,7 @@ func unifyBootSelections(ctx context.Context, tx *sql.Tx) error {
 			return err
 		}
 		for _, u := range updates {
-			if _, err := tx.ExecContext(ctx, `UPDATE `+table+` SET option_json=? WHERE machine_id=?`, u.option, u.machine); err != nil {
+			if _, err := tx.ExecContext(ctx, table.update, u.option, u.machine); err != nil {
 				return fmt.Errorf("migrate boot selection for %s: %w", u.machine, err)
 			}
 		}

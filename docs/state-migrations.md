@@ -201,3 +201,18 @@ older binary for rollback. See [boot selection](bmc-media-boot-once.md#storage-m
 
 Migration 50 adds shared device parameters. Existing devices receive an empty
 parameter map and retain their identity and persistent device files.
+
+Migration 51 introduced device-owned boot media in an earlier revision of the
+RShim implementation. Migration 52 moves those records into the existing
+`volumes` and `media_volumes` catalog and drops `device_boot_media`. It preserves
+backing paths and immutable identities, including media used by active runtimes.
+BMC and device ownership are mutually exclusive and remain independently
+validated within the shared catalog.
+
+Migration 53 converts native-device boot options in both `machine_boot_settings`
+and `machine_boot_intents` to the common `media` boot selection. BMC, disk and
+network options remain unchanged. Selection IDs, accepted intent IDs, runtime
+generations, lifetimes and backing files are preserved. Ambiguous or incomplete
+legacy device selections fail migration transactionally. Use the verified
+pre-migration backup for rollback with a compatible older binary. See the
+[shared boot model](device-lifecycle-design.md#shared-media-boot-model-and-execution).
