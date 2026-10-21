@@ -15,6 +15,13 @@ HERE = pathlib.Path(__file__).parent
 spec = importlib.util.spec_from_file_location('platform_config', HERE / 'platform-config.py')
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
+MULTUS_CONFIG = json.dumps({
+    'cniVersion': '0.3.1', 'name': 'multus-cni-network', 'type': 'multus',
+    'binDir': '/usr/local/libexec/rshim-cni',
+    'kubeconfig': '/etc/cni/net.d/multus.d/multus.kubeconfig',
+    'delegates': [{'cniVersion': '0.3.1', 'name': 'default-cni-network',
+                   'type': 'flannel'}],
+}) + '\n'
 
 
 class OperatorConfigTest(unittest.TestCase):
@@ -188,13 +195,51 @@ class ClusterNetworkTest(unittest.TestCase):
 
 
 class FirstBootConfigTest(unittest.TestCase):
+    def test_first_boot_selects_multus_before_flannel_can_start_workloads(self):
+        for baseline in ('v25.10.1', 'v26.4.0'):
+            with self.subTest(baseline=baseline), tempfile.TemporaryDirectory() as root:
+                flavor = {'spec': {'configFiles': [], 'bfcfgParameters': []}}
+                module.prepare_flavor(flavor, '# network\n', '# kubelet\n', '# guest log\n', '# ovs cni\n',
+                                      '# sf query\n', '# legacy cloud\n', baseline=baseline,
+                                      multus_config=MULTUS_CONFIG)
+                hook = next(p for p in flavor['spec']['bfcfgParameters'] if p.startswith('rshim_install_platform()'))
+                script = hook + '''
+chroot() { test "$2 $3 $4" = 'systemctl enable rshim-platform-network.service'; }
+rshim_install_platform "$TEST_ROOT"
+'''
+                subprocess.run(['bash', '-ec', script], env={**os.environ, 'TEST_ROOT': root}, check=True)
+                directory = pathlib.Path(root) / 'etc/cni/net.d'
+                directory.mkdir(parents=True, exist_ok=True)
+                (directory / '10-flannel.conflist').write_text(json.dumps({
+                    'cniVersion': '0.3.1', 'name': 'cbr0', 'plugins': [{'type': 'flannel'}],
+                }))
+                # containerd chooses the first configuration lexicographically.
+                # A pod created before the Multus DaemonSet starts must not use
+                # Flannel directly and permanently lose its secondary interfaces.
+                first = sorted(directory.glob('*.conf*'))[0]
+                self.assertEqual(first.name, '00-multus.conf')
+                self.assertEqual(json.loads(first.read_text())['type'], 'multus')
+                self.assertEqual(first.read_text(), MULTUS_CONFIG)
+                self.assertFalse((directory / 'multus.d/multus.kubeconfig').exists())
+                self.assertFalse((pathlib.Path(root) / 'opt/cni/bin/multus').exists())
+
+    def test_first_boot_rejects_a_configuration_that_would_bypass_multus(self):
+        for field, value in [('type', 'flannel'), ('kubeconfig', None)]:
+            config = json.loads(MULTUS_CONFIG)
+            config[field] = value
+            flavor = {'spec': {'configFiles': [], 'bfcfgParameters': []}}
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'first-boot CNI configuration'):
+                module.prepare_flavor(flavor, '', '', '', '', multus_config=json.dumps(config))
+            self.assertFalse(flavor['spec']['configFiles'])
+
     def test_old_template_receives_quoted_cloud_init_permissions_after_early_hook(self):
         flavor = {'spec': {'configFiles': [
             {'path': '/etc/fixture.conf', 'permissions': '0600',
              'operation': 'override', 'raw': 'fixture\n'},
         ], 'bfcfgParameters': []}}
         module.prepare_flavor(flavor, '# network\n', '# kubelet\n', '# guest log\n', '# ovs cni\n',
-                              '# sf query\n', '# legacy cloud\n', baseline='v25.10.1')
+                              '# sf query\n', '# legacy cloud\n', baseline='v25.10.1',
+                              multus_config=MULTUS_CONFIG)
         # v25.10.1 interpolates permissions verbatim into YAML. JSON strings
         # are valid YAML strings; a bare 0600 would become a numeric value.
         for entry in flavor['spec']['configFiles']:
@@ -213,7 +258,8 @@ rshim_install_platform "$TEST_ROOT"
     def test_old_profile_uses_valid_password_config_and_waits_for_sf_renames(self):
         flavor = {'spec': {'configFiles': [], 'bfcfgParameters': []}}
         module.prepare_flavor(flavor, '# network\n', '# kubelet\n', '# guest log\n', '# ovs cni\n',
-                              '# sf query\n', '# legacy cloud\n', baseline='v25.10.1')
+                              '# sf query\n', '# legacy cloud\n', baseline='v25.10.1',
+                              multus_config=MULTUS_CONFIG)
         # DPF's supported override emits users[].passwd instead of deprecated
         # chpasswd.list. The fixture's rshimdebug login is configured separately.
         self.assertIn("ubuntu_PASSWORD='!'", flavor['spec']['bfcfgParameters'])
@@ -228,14 +274,16 @@ rshim_install_platform "$TEST_ROOT"
 
     def test_current_profile_keeps_default_sf_tools_and_account_setup(self):
         flavor = {'spec': {'configFiles': [], 'bfcfgParameters': []}}
-        module.prepare_flavor(flavor, '# network\n', '# kubelet\n', '# guest log\n', '# ovs cni\n')
+        module.prepare_flavor(flavor, '# network\n', '# kubelet\n', '# guest log\n', '# ovs cni\n',
+                              multus_config=MULTUS_CONFIG)
         paths = [entry['path'] for entry in flavor['spec']['configFiles']]
         self.assertNotIn('/usr/local/libexec/rshim-sf-tools/mlnx-sf', paths)
         self.assertFalse(any(p.startswith('ubuntu_PASSWORD=') for p in flavor['spec']['bfcfgParameters']))
 
     def test_boot_service_uses_guest_log_transport_without_replacing_stock_scripts(self):
         flavor = {'spec': {'configFiles': [], 'bfcfgParameters': []}}
-        module.prepare_flavor(flavor, '# network\n', '# kubelet\n', '# guest log\n', '# ovs cni\n')
+        module.prepare_flavor(flavor, '# network\n', '# kubelet\n', '# guest log\n', '# ovs cni\n',
+                              multus_config=MULTUS_CONFIG)
         files = {entry['path']: entry for entry in flavor['spec']['configFiles']}
         self.assertNotIn('/usr/bin/bfup', files)
         self.assertNotIn('/usr/bin/bfrshlog', files)

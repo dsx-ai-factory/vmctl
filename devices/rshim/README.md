@@ -112,6 +112,16 @@ Ready and all 26 pods running. Both disruptive cases subsequently passed.
 This exercises kernel OVS;
 the physical DOCA/DPDK datapath remains outside this fixture's coverage.
 
+The fixture installs the released chart's `00-multus.conf` before first boot.
+[Containerd selects the first CNI configuration in filename order](https://github.com/containerd/go-cni/blob/v1.1.12/opts.go#L180-L250).
+Without this ordering, an application can start through Flannel before Multus
+arrives and permanently lack its requested secondary interface. The
+[released Multus entrypoint](https://github.com/k8snetworkplumbingwg/multus-cni/blob/v3.9.3/images/entrypoint.sh#L189-L204)
+still installs the real plugin and kubeconfig and replaces the initial file with
+the same chart configuration. Both DPF profiles retain their released images,
+delegates and service assertions; no pod or resource status is patched ready.
+Regression tests exercise the installer hook and default-network ordering.
+
 `hostagent-18` also exposed a host bridge configuration conflict after its
 second installation cycle. The fixture's `rshim-uplink` Netplan ID and DPF's
 MTU entry under the actual interface name generated competing networkd files.

@@ -85,7 +85,8 @@ platform_config.prepare_flavor(flavor, pathlib.Path('/tmp/rshim-native-network.s
                               pathlib.Path('/tmp/rshim-guest-log.py').read_text(),
                               pathlib.Path('/tmp/rshim-ovs-cni.py').read_text(),
                               pathlib.Path('/tmp/rshim-sf-query.py').read_text(),
-                              pathlib.Path('/tmp/rshim-legacy-cloud-config.py').read_text(), baseline=baseline)
+                              pathlib.Path('/tmp/rshim-legacy-cloud-config.py').read_text(), baseline=baseline,
+                              multus_config=(output / f'multus-{baseline}.conf').read_text())
 certificate = pathlib.Path('/usr/local/share/ca-certificates/rshim-registry.crt').read_bytes()
 encoded = base64.b64encode(certificate).decode()
 flavor['spec']['bfcfgParameters'].append('''rshim_install_registry_ca() {

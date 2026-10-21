@@ -123,9 +123,22 @@ def install_hook(files):
 
 
 def prepare_flavor(flavor, network_script, kubelet_script, guest_log_script, ovs_cni_script,
-                   sf_query_script=None, legacy_cloud_config_script=None, baseline='v26.4.0'):
+                   sf_query_script=None, legacy_cloud_config_script=None, baseline='v26.4.0',
+                   *, multus_config):
+    multus = json.loads(multus_config)
+    kubeconfig = '/etc/cni/net.d/multus.d/multus.kubeconfig'
+    if multus.get('type') != 'multus' or multus.get('kubeconfig') != kubeconfig:
+        raise ValueError('first-boot CNI configuration requires type multus and kubeconfig '
+                         f'{kubeconfig}; found type {multus.get("type")!r} and '
+                         f'kubeconfig {multus.get("kubeconfig")!r}')
     files = flavor['spec']['configFiles']
     additions = [
+        # Reserve the default CNI before kubelet starts. Otherwise Flannel can
+        # become the default while Multus is still downloading, and existing
+        # pods never receive their requested secondary interfaces. The released
+        # Multus DaemonSet installs its binary and kubeconfig via host networking
+        # and replaces this file with the same published chart configuration.
+        ('/etc/cni/net.d/00-multus.conf', '0644', multus_config),
         ('/usr/local/libexec/rshim-platform-network', '0755', network_script),
         ('/etc/systemd/system/kubelet.service.d/30-rshim-node-ip.conf', '0644', '''[Service]
 EnvironmentFile=/etc/rshim-kubelet.env

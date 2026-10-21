@@ -26,7 +26,7 @@ for version in $versions; do
     helm pull dpu-networking --repo https://helm.ngc.nvidia.com/nvidia/doca --version "$version" --destination "$work"
     printf '%s  %s\n' "$digest" "$work/dpu-networking-$version.tgz" | sha256sum -c -
     tar -xzf "$work/dpu-networking-$version.tgz" -C "$work"
-    python3 - "$work/dpu-networking/values.yaml" <<'PY'
+    python3 - "$work/dpu-networking/values.yaml" "$version" <<'PY'
 import importlib.util, pathlib, sys, yaml
 spec = importlib.util.spec_from_file_location('platform', '/tmp/rshim-platform-config.py')
 module = importlib.util.module_from_spec(spec)
@@ -39,6 +39,12 @@ path = path.parent / 'charts/multus/values.yaml'
 values = yaml.safe_load(path.read_text())
 module.prepare_multus_chart(values)
 path.write_text(yaml.safe_dump(values, sort_keys=False))
+# Give the installed DPU the same CNI configuration before kubelet first runs.
+# Retain both versions for the later configure.py call during a DPF upgrade.
+bootstrap = pathlib.Path('/var/lib/dpf/rshim-profile')
+bootstrap.mkdir(mode=0o700, parents=True, exist_ok=True)
+(bootstrap / f'multus-{sys.argv[2]}.conf').write_text(
+    values['multusDaemonConfig']['daemonConfigJson'] + '\n')
 PY
     helm package "$work/dpu-networking" --destination "$work"
     helm template rshim-network "$work/dpu-networking-$version.tgz" --set flannel.enabled=true --set multus.enabled=true >"$work/rendered.yaml"
