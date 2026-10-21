@@ -6,6 +6,7 @@ package qemu
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -85,5 +86,36 @@ func TestDeviceBootAdapterUsesManagedOneTimeMedia(t *testing.T) {
 	normal := startRequest(machine, domain.NetworkAttachment{}, options)
 	if normal.BootOnceVolumeID != "" || len(normal.Volumes) != 0 {
 		t.Fatal("device media leaked into ordinary disk boot")
+	}
+}
+
+func TestMediaBootAttachmentOrderingSurvivesRecovery(t *testing.T) {
+	for _, ownerKind := range []string{"bmc", "device"} {
+		t.Run(ownerKind, func(t *testing.T) {
+			machine := mediaBootMachine()
+			data := domain.VolumeAttachment{VolumeID: "data", Type: domain.VolumeTypeData, Path: "/data.raw"}
+			attached := machine.Volumes[0]
+			machine.Volumes = append([]domain.VolumeAttachment{data}, machine.Volumes...)
+			selectedIndex := 1
+			serial := domain.MediaVolumeSerial("bmc", "target")
+			if ownerKind == "device" {
+				owner := &domain.DeviceMediaOwner{DeviceID: "board", Port: "chip", BindingID: "binding", Epoch: "epoch"}
+				machine.BootSetting.Option.Media.BMCID = ""
+				machine.BootSetting.Option.Media.OwnerDevice = owner
+				machine.BootSetting.Option.Media.SizeBytes = 512
+				attached.OwnerBMCID, attached.OwnerDevice, attached.SizeBytes = "", owner, 512
+				machine.Volumes = machine.Volumes[:1]
+				selectedIndex = 0
+				serial = domain.VolumeSerial(attached.VolumeID)
+			}
+			original := append([]domain.VolumeAttachment(nil), machine.Volumes...)
+			request := startRequest(machine, domain.NetworkAttachment{}, vmbackend.StartOptions{BootMedia: &attached})
+			if len(request.Volumes) != 2 || request.Volumes[selectedIndex].ID != attached.VolumeID || request.Volumes[selectedIndex].Serial != serial || request.Volumes[1-selectedIndex].ID != "data" {
+				t.Fatalf("boot changed runtime slots: %+v", request.Volumes)
+			}
+			if !reflect.DeepEqual(machine.Volumes, original) {
+				t.Fatal("transient attachment changed persistent volumes")
+			}
+		})
 	}
 }
