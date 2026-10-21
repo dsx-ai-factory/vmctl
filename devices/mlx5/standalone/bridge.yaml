@@ -1,0 +1,55 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+version: '0.5'
+name: mlx5-bridge-smoke
+networks:
+  mlx5-bridge-smoke-fabric:
+    mtu: 9216
+  mlx5-bridge-smoke-fabric-b:
+    mtu: 9216
+devices:
+  mlx5:
+    build: ../cmd/mlx5-direct
+    parameters:
+      mac: '02:00:00:09:00:02'
+      num_vfs: '8'
+      sriov_enabled: 'true'
+      privilege_mode: trusted-host
+vms:
+  mlx5-bridge-host:
+    image: library/ubuntu-26.04-arm64:latest
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    firmware: /usr/share/AAVMF/AAVMF_CODE.fd
+    cpus: 2
+    memory_mib: 4096
+    wait_ready: true
+    ready_timeout: 5m
+    devices:
+      nic:
+        source: mlx5
+        port: host
+        pci_address: '0000:08:00.0'
+  mlx5-bridge-dpu:
+    image: library/ubuntu-26.04-arm64:latest
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    firmware: /usr/share/AAVMF/AAVMF_CODE.fd
+    cpus: 2
+    memory_mib: 4096
+    wait_ready: true
+    ready_timeout: 5m
+    devices:
+      pf0:
+        source: mlx5
+        port: dpu
+        pci_address: '0000:03:00.0'
+        network: mlx5-bridge-smoke-fabric
+      pf1:
+        source: mlx5
+        port: dpu-b
+        pci_address: '0000:03:00.1'
+        network: mlx5-bridge-smoke-fabric-b

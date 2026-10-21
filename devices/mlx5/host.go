@@ -330,8 +330,16 @@ func setupClientMode(s *native.Setup, withControl, direct bool) error {
 						physicalMAC = 254
 					}
 					m.SetMAC(c.MAC(physicalMAC))
-					// A locally assigned GUID derives from the persisted device ID.
-					m.SetSwitchManager(0x0200000000000000 | uint64(c.DeviceID))
+					// Each PF owns an independent FDB; merged eswitch operation
+					// is not implemented. Sharing a system-image GUID makes
+					// Linux dispatch bridge callbacks to the other PF's FDB.
+					// Keep VPD shared and derive stable, distinct switch GUIDs
+					// from the persisted 32-bit device ID and attachment port.
+					guid := uint64(0x0200000000000000) | uint64(c.DeviceID)
+					if s.Port() == "dpu-b" {
+						guid |= 1 << 32
+					}
+					m.SetSwitchManager(guid)
 				}
 				m.ConfigureHostFunctions(router.HostFunctions(), s.Port() == "dpu" || s.Port() == "dpu-b", c.Mode == control.TrustedHost, c.Effective.Functions(), c.MAC(0))
 				for function, client := range hostClients {

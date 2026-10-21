@@ -5,6 +5,19 @@ SPDX-License-Identifier: Apache-2.0
 
 # Standalone host and DPU acceptance
 
+The separate native [bridge fixture](bridge.yaml) uses two ARM64 Ubuntu 26.04
+VMs, a host VF, and both DPU physical ports in switchdev mode. Build
+`library/ubuntu-26.04-arm64:latest` and the host ARM64 ROM first, then run:
+
+```sh
+bash devices/mlx5/standalone/bridge-test.sh /path/to/artifacts
+```
+
+This checks Linux-bridge attachment, learned FDB offload, bidirectional IPv4/IPv6
+forwarding, and receive checksum diagnostics. The script collects logs and
+removes the stack, including after failure. Use a disposable test host with
+ARM64 KVM and the matching `vm` client and daemon.
+
 All mlx5 guest acceptance belongs in this stack, independently of the DPF
 framework example. It has one host VM, one DPU VM, and one logical device:
 

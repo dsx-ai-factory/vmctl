@@ -8,8 +8,9 @@ SPDX-License-Identifier: Apache-2.0
 This device implements a stock-driver NIC with host PF/VF allocation and
 DPU forwarding. The DPU's embedded switch manager exposes native host PF/VF
 representors to the unchanged `mlx5_core`/`mlx5e` driver. Software OVS
-selects how those representors forward traffic. Direct native Linux-bridge
-attachment requires metadata offload that is not implemented.
+selects how those representors forward traffic. Native Linux bridges also
+support the untagged forwarding path qualified under [Verification](#verification);
+VLAN insertion remains unsupported.
 The DPU also supports [native Ethernet SFs and software OVS](standalone/SF.md)
 through the stock driver's auxiliary devices and representors.
 
@@ -42,7 +43,9 @@ The existing `cmd/mlx5-device` package and its client/server stacks remain
 unchanged. Select the experimental package explicitly. Each DPU physical port
 has its own optional `network` binding and distinct MAC address. `dpu-b` shares
 firmware identity and management state with `dpu`; only `dpu` owns the persistent
-authority. Host PF/VF peer traffic terminates on `dpu`, so forwarding host traffic
+authority. Each PF reports a distinct, stable switch GUID because their FDBs
+are independent and merged-eswitch operation is unsupported. VPD and board
+identity remain shared. Host PF/VF peer traffic terminates on `dpu`, so forwarding host traffic
 through the second uplink requires guest switching between the two DPU functions.
 Omit `dpu-b` for a single physical port, or omit a port's `network` to leave that
 uplink disconnected. No server attachment is required.
@@ -343,10 +346,21 @@ disabled, since sampling itself adds overhead.
 The [native representor qualification](standalone/MFT.md#native-representor-merge-qualification-2026-09-23)
 passed firmware state/reset checks, all 16 VF bindings, PF/VF forwarding, jumbo
 packets, isolation, VF recreation and OVS recovery. A separate fresh stack
-passed all 63 native SF activations and forwarding/recreation. Direct
-Linux-bridge attachment remains unsupported. The
-older PF/VF results below used the legacy TAP path and do not establish native
-Linux-bridge support.
+passed all 63 native SF activations and forwarding/recreation. The
+[native bridge workflow](standalone/README.md) checks Linux-bridge attachment,
+learned FDB offload, and bidirectional IPv4/IPv6 traffic with both DPU PFs in
+switchdev mode. Bridge tables support sparse 2^20 indices while retaining the
+4096 active-rule limit. The table's reformat-enable flag permits ordinary
+forwarding; VLAN insertion and other unsupported edit actions remain rejected.
+This covers untagged forwarding only. The older PF/VF results below used the
+legacy TAP path and do not establish native Linux-bridge support.
+
+Receive completions supply the IP-datagram checksum consumed by mlx5e's
+CHECKSUM_COMPLETE path. The sum excludes Ethernet/VLAN headers and padding,
+includes IPv6 extension headers and IPv4 fragments, and does not claim
+transport-checksum validity. The regression replays a router solicitation that
+previously produced `hw csum failure` and checks padding, VLAN stripping, odd
+lengths, fragments, and damaged payloads.
 
 The [Spark run with main's installed runtime](standalone/MFT.md#spark-main-runtime-and-16-vf-verification-2026-09-20)
 passed the complete official MFT workflow, including 16-VF enumeration,
