@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # Host dependency and setup commands
 
-`vm` can inspect and apply its supported Linux host prerequisites without
+vmctl can inspect and apply its supported Linux host prerequisites without
 invoking `sudo` itself. Read-only commands print the intended work. Mutating
 commands require both an explicit option and an already-root process.
 
@@ -113,7 +113,7 @@ Use `--skip-deps` when packages are managed separately. Setup derives the
 device ACL user from `SUDO_UID`; direct root automation must pass an explicit
 nonzero `--user-id`.
 
-`vm` never invokes `sudo`, prompts for credentials, or elevates itself. A
+vmctl never invokes `sudo`, prompts for credentials, or elevates itself. A
 read-only invocation performs no package, filesystem, AppArmor, udev, module,
 ACL, or database mutation.
 

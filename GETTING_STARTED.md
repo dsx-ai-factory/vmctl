@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All 
 SPDX-License-Identifier: Apache-2.0
 -->
 
-# Getting started with `vm`
+# Getting started with vmctl
 
 This guide builds reusable images, creates a small private lab, opens a shell
 in an Ubuntu VM, and exercises its lifecycle. It then shows how the same
@@ -24,7 +24,7 @@ NAT VM (routing, DNS forwarding; 10.78.0.1)
     +-- Ubuntu VM (address from DHCP)
 ```
 
-The `lab` network carries Ethernet frames only. `vm` does not implicitly add
+The `lab` network carries Ethernet frames only. vmctl does not implicitly add
 DHCP, routing, DNS, or NAT to a managed network; the NAT and DHCP VMs provide
 those services like appliances on a physical lab network.
 
@@ -171,7 +171,7 @@ vm image build \
   library/roots/ubuntu-26.04-amd64/build
 ```
 
-Recipes declare their parent, but `vm` never recursively builds or pulls a
+Recipes declare their parent, but vmctl never recursively builds or pulls a
 missing parent. This keeps image acquisition deliberate. Inspect the root's
 single-layer identity with:
 
@@ -357,7 +357,7 @@ bridge, guest-subnet route, or second NAT configuration is needed.
 
 ## 8. Extend the lab across architecture-native hosts
 
-`vm` can extend one ordinary managed network across exactly two Linux hosts
+vmctl can extend one ordinary managed network across exactly two Linux hosts
 using WireGuard and VXLAN. This lets an aarch64 workload stay on an arm64 host
 and an x86_64 workload stay on an amd64 host for native acceleration while both
 remain on one guest-visible Ethernet segment.
@@ -365,7 +365,7 @@ remain on one guest-visible Ethernet segment.
 Pairing is a network operation, not a stack relationship: each host selects
 its local network by name. The networks may be stack-owned or created with
 `vm network create`, and their MTUs must match. At least one host must advertise
-a numeric UDP endpoint reachable from the other. `vm` does not select the host,
+a numeric UDP endpoint reachable from the other. vmctl does not select the host,
 move a VM, or synchronize the two stacks; the operator places each workload and
 pairs only the network that should be shared.
 

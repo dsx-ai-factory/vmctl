@@ -1,0 +1,26 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+-->
+
+# Power targets
+
+A power target is the VM that a baseboard management controller (BMC) VM is
+authorized to control. Both the controller and its target are ordinary
+[VMs](vms.md).
+
+## A management relationship
+
+The controller can manage its target's power and select a one-time boot source.
+Virtual-media operations use the same relationship to identify the target.
+This models a machine with a separate management controller.
+
+## Scoped control
+
+The relationship grants control over one specific VM. The
+[daemon](runtime.md) enforces that boundary; the controller does not gain
+general access to other machines or host operations.
+
+See [power-control configuration](../../stack-file-specification.md#dependencies-and-power-control)
+for startup and binding rules, and [virtual media](../../virtual-media.md) for
+media behavior.

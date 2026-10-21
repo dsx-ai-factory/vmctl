@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
   <img src="docs/images/vmctl-logo.png" alt="vmctl logo" width="180">
 </p>
 
-# vm
+# vmctl
 
 Build and run local VM labs from YAML.
 

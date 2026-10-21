@@ -31,7 +31,7 @@ The derived disk retains the source virtual size, architecture, CPU and memory
 defaults, network-boot behavior, SSH user, and probe configuration. Its disk
 digest and parentless image identity are newly calculated, so the command
 prints a different image hash without registering that derived image in the
-local catalog. This also works with `--output -`; `vm` uses temporary private
+local catalog. This also works with `--output -`; vmctl uses temporary private
 storage beneath the selected state directory so the new manifest identity is
 known before streaming begins.
 
@@ -171,7 +171,7 @@ default-registry: registry.example.com
 
 With that setting, `vm image pull team/image` resolves to
 `registry.example.com/team/image:latest`. An explicit registry always wins.
-Without the setting, registry hosts remain explicit and `vm` does not infer
+Without the setting, registry hosts remain explicit and vmctl does not infer
 Docker Hub. A push or pull reference without a tag or digest uses the `latest`
 tag. Push refuses to move an existing remote tag to a different manifest unless
 `--replace` is supplied. Pull uses the final repository component as its local
