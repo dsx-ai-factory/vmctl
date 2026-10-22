@@ -119,6 +119,6 @@ func TestVolumeDeletionRecoversAfterEveryAction(t *testing.T) {
 				t.Fatalf("ResolveVolume after recovery error = %v", err)
 			}
 		},
-		WantPlan: []string{"register volume deletion intent", "remove volume block storage", "remove volume state"},
+		WantPlan: []string{"register volume deletion intent", "remove volume block storage", "remove volume state", "clean unused media metadata"},
 	})
 }
