@@ -47,6 +47,7 @@ source "qemu" "nico_control_plane" {
   vm_name              = "nico.qcow2"
   memory               = 32768
   cpus                 = 16
+  cpu_model            = "host"
   ssh_username         = "vm"
   ssh_private_key_file = var.vm_ssh_private_key_file
   ssh_timeout          = "45m"

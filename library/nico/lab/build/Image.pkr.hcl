@@ -47,6 +47,7 @@ source "qemu" "nico_lab" {
   disk_image           = true
   qemu_binary          = "qemu-system-x86_64"
   machine_type         = "q35"
+  cpu_model            = "host"
   efi_boot             = false
   efi_firmware_code    = null
   efi_firmware_vars    = null

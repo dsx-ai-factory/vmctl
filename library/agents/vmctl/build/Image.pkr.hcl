@@ -40,6 +40,7 @@ source "qemu" "vmctl_dev" {
   iso_url              = var.vm_parent_url
   iso_checksum         = var.vm_parent_checksum
   disk_image           = true
+  cpu_model            = "host"
   headless             = true
   format               = "qcow2"
   use_backing_file     = true

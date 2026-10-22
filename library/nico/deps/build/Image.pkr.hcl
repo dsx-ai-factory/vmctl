@@ -52,6 +52,7 @@ source "qemu" "nico_deps" {
   vm_name              = "nico-deps.qcow2"
   memory               = 8192
   cpus                 = 4
+  cpu_model            = "host"
   ssh_username         = "vm"
   ssh_private_key_file = var.vm_ssh_private_key_file
   ssh_timeout          = "30m"

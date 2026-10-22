@@ -47,7 +47,7 @@ source "qemu" "nico_lab" {
   disk_image           = true
   qemu_binary          = "qemu-system-aarch64"
   machine_type         = "virt"
-  cpu_model            = "cortex-a72"
+  cpu_model            = "host"
   efi_boot             = true
   efi_firmware_code    = "/usr/share/AAVMF/AAVMF_CODE.fd"
   efi_firmware_vars    = "/usr/share/AAVMF/AAVMF_VARS.fd"

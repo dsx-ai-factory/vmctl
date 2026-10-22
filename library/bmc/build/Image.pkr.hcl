@@ -36,6 +36,7 @@ source "qemu" "bmc" {
   disk_image           = true
   qemu_binary          = "qemu-system-x86_64"
   machine_type         = "q35"
+  cpu_model            = "host"
   headless             = true
   format               = "qcow2"
   use_backing_file     = true

@@ -72,6 +72,7 @@ source "qemu" "nico_images" {
   vm_name              = "nico-images.qcow2"
   memory               = 24576
   cpus                 = 8
+  cpu_model            = "host"
   ssh_username         = "vm"
   ssh_private_key_file = var.vm_ssh_private_key_file
   ssh_timeout          = "45m"
