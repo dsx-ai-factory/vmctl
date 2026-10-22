@@ -5,10 +5,11 @@ SPDX-License-Identifier: Apache-2.0
 
 # Extend a lab with MicroK8s
 
-This example adds a reusable MicroK8s image layer on top of Ubuntu, then runs it
-as a single-node host. It deploys an nginx workload and makes its HTTP service
-available on the host at `127.0.0.1:8889`. The guest's Kubernetes `NodePort`
-listens on port `30080`; the stack publishes that port through vmctl.
+This example extends vmctl's reusable Ubuntu 26.04 library image with a
+MicroK8s layer, then runs it as a single-node host. It deploys an nginx workload
+and makes its HTTP service available on the host at `127.0.0.1:8889`. The
+guest's Kubernetes `NodePort` listens on port `30080`; the stack publishes that
+port through vmctl.
 
 The image installs MicroK8s 1.35 from Canonical's stable snap channel. Each
 build waits for MicroK8s to become ready, then resets its generated cluster
@@ -18,10 +19,13 @@ installation method and [cluster guide](https://microk8s.io/docs/clustering) if
 you want to extend this single-node lab to multiple VMs.
 
 The example runs natively on x86_64 and AArch64 Linux hosts with vmctl and KVM
-set up. It needs internet access for the image build and workload image pull,
-and at least 4 GiB of memory available to the guest. The x86_64 recipe uses
-OVMF firmware; the AArch64 recipe uses AAVMF. MicroK8s and its workload are
-slow under software emulation.
+set up. It needs internet access for the MicroK8s image build and workload
+image pull, and at least 4 GiB of memory available to the guest. The matching
+published Ubuntu 26.04 library image must already be available in vmctl's local
+image catalog: `library/ubuntu-26.04-amd64:latest` on x86_64 or
+`library/ubuntu-26.04-arm64:latest` on AArch64. The startup script builds only
+the MicroK8s layer on top of that base; it does not build Ubuntu. MicroK8s and
+its workload are slow under software emulation.
 
 From the core repository root, start the lab and verify the web service. The
 script selects the matching x86_64 or AArch64 stack and image recipe from the

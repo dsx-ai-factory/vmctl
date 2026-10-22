@@ -11,6 +11,11 @@ packer {
   }
 }
 
+locals {
+  vm_name = "microk8s/ubuntu"
+  vm_from = "library/ubuntu-26.04-arm64:latest"
+}
+
 variable "vm_ssh_authorized_key" {
   type      = string
   sensitive = true
@@ -21,9 +26,13 @@ variable "vm_ssh_private_key_file" {
   sensitive = true
 }
 
+variable "vm_parent_url" { type = string }
+variable "vm_parent_checksum" { type = string }
+variable "vm_parent_virtual_size_bytes" { type = string }
+
 source "qemu" "microk8s" {
-  iso_url              = "https://cloud-images.ubuntu.com/releases/resolute/release/ubuntu-26.04-server-cloudimg-arm64.img"
-  iso_checksum         = "file:https://cloud-images.ubuntu.com/releases/resolute/release/SHA256SUMS"
+  iso_url              = var.vm_parent_url
+  iso_checksum         = var.vm_parent_checksum
   disk_image           = true
   qemu_binary          = "qemu-system-aarch64"
   machine_type         = "virt"
@@ -34,6 +43,8 @@ source "qemu" "microk8s" {
   efi_drop_efivars     = true
   headless             = true
   format               = "qcow2"
+  use_backing_file     = true
+  skip_compaction      = true
   disk_size            = "24G"
   output_directory     = "output/microk8s"
   vm_name              = "microk8s.qcow2"
