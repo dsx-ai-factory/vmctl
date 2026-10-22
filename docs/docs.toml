@@ -9,7 +9,11 @@ nav = [
     { title = "Host compatibility", path = "docs/compatibility.md" },
     { title = "Your first VM", path = "docs/user/first-vm.md" },
     { title = "Your first lab", path = "GETTING_STARTED.md" },
-    { title = "Extend a lab with MicroK8s", path = "examples/microk8s/README.md" },
+    { title = "Getting started labs", children = [
+      { title = "Private network lab", path = "docs/user/examples/getting-started.md" },
+      { title = "PXE boot lab", path = "docs/user/examples/pxe.md" },
+      { title = "Extend Ubuntu with MicroK8s", path = "docs/user/examples/microk8s.md" },
+    ] },
   ] },
   { title = "Guides", children = [
     { title = "Manage a stack", path = "docs/user/manage-stacks.md" },
