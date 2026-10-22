@@ -22,10 +22,16 @@ variable "vm_ssh_private_key_file" {
 }
 
 source "qemu" "microk8s" {
-  iso_url              = "https://cloud-images.ubuntu.com/releases/resolute/release/ubuntu-26.04-server-cloudimg-amd64.img"
+  iso_url              = "https://cloud-images.ubuntu.com/releases/resolute/release/ubuntu-26.04-server-cloudimg-arm64.img"
   iso_checksum         = "file:https://cloud-images.ubuntu.com/releases/resolute/release/SHA256SUMS"
   disk_image           = true
-  accelerator          = "kvm"
+  qemu_binary          = "qemu-system-aarch64"
+  machine_type         = "virt"
+  cpu_model            = "host"
+  efi_boot             = true
+  efi_firmware_code    = "/usr/share/AAVMF/AAVMF_CODE.fd"
+  efi_firmware_vars    = "/usr/share/AAVMF/AAVMF_VARS.fd"
+  efi_drop_efivars     = true
   headless             = true
   format               = "qcow2"
   disk_size            = "24G"
@@ -98,7 +104,7 @@ build {
 
 locals {
   vm_format     = "qcow2"
-  vm_arch       = "x86_64"
+  vm_arch       = "aarch64"
   vm_cpus       = "2"
   vm_memory_mib = "4096"
   vm_ssh_user   = "vm"

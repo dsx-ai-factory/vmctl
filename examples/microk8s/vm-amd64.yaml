@@ -6,11 +6,13 @@ name: microk8s-lab
 
 images:
   microk8s/ubuntu:
-    build: ubuntu-microk8s
+    build: ubuntu-microk8s/amd64
 
 vms:
   microk8s:
     image: microk8s/ubuntu
+    arch: x86_64
+    accelerator: kvm
     cpus: 2
     memory_mib: 4096
     allow_egress: true
