@@ -5,6 +5,7 @@ package model
 
 import (
 	"encoding/binary"
+	"sync"
 	"time"
 )
 
@@ -15,6 +16,9 @@ const meterObjectLimit = 1 << meterObjectMaxLog
 // Each ASO object contains two independent meters. The command namespace and
 // protection domain belong to this function, just like its queues and mkeys.
 type meterObject struct {
+	// mu protects both parameter slots and their credits. Resource lookup and
+	// lifetime still require the native PF-family callback guard.
+	mu              sync.Mutex
 	owner           uint16
 	base, count, pd uint32
 	credit          [2]meterCredit
@@ -108,7 +112,9 @@ func (m *Model) meterCommand(op uint16, in, out []byte) error {
 		obj = m.meters[id+param]
 		binary.BigEndian.PutUint32(out[8:12], id)
 		binary.BigEndian.PutUint32(out[32:36], obj.pd)
+		obj.mu.Lock()
 		copy(out[80:144], obj.data[:])
+		obj.mu.Unlock()
 	case 0xa03:
 		if param != 0 {
 			m.resourceFailure(out, 3)
@@ -160,7 +166,9 @@ func (m *Model) prepareMeterASO(sq *nicObject, wqe []byte) (func(), bool) {
 		return nil, false
 	}
 	mask := binary.BigEndian.Uint64(ctrl[40:48])
+	obj.mu.Lock()
 	data := obj.data
+	obj.mu.Unlock()
 	for i := range data {
 		if mask&(uint64(1)<<(63-i)) != 0 {
 			data[i] = wqe[64+i]
@@ -176,13 +184,22 @@ func (m *Model) prepareMeterASO(sq *nicObject, wqe []byte) (func(), bool) {
 			return nil, false
 		}
 	}
+	// Only the selected bytes are applied at commit: another update must not
+	// be overwritten by the snapshot used for validation. The family guard
+	// serializes command validation, completion publication, and retirement.
 	return func() {
+		obj.mu.Lock()
+		defer obj.mu.Unlock()
+		for i := range data {
+			if mask&(uint64(1)<<(63-i)) != 0 {
+				obj.data[i] = data[i]
+			}
+		}
 		for i := range obj.credit {
 			if mask&(uint64(0xffffffff)<<(32*(1-i))) != 0 {
 				obj.credit[i] = meterCredit{}
 			}
 		}
-		obj.data = data
 	}, true
 }
 
