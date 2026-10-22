@@ -20,6 +20,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
+	"github.com/nvidia-dev/vmctl/internal/volumestorage"
 )
 
 const blockFileName = "disk.raw"
@@ -35,6 +36,7 @@ type Store interface {
 	BeginDeviceMediaVolumeRemoval(context.Context, string, string) (domain.Volume, error)
 	AbortMediaVolumeCreation(context.Context, string) error
 	RemoveDeletingVolume(context.Context, string) error
+	PruneMediaMetadata(context.Context) error
 }
 
 type Service struct {
@@ -139,6 +141,9 @@ func (s Service) Import(ctx context.Context, requested domain.Volume, source io.
 		return domain.Volume{}, err
 	}
 	expectedPath, err := Path(s.Store.Dir(), requested.ID)
+	if requested.OwnerDevice != nil {
+		expectedPath, err = volumestorage.Path(s.Store.Dir(), requested.ID)
+	}
 	if err != nil {
 		return domain.Volume{}, err
 	}
@@ -192,6 +197,9 @@ func (s Service) Import(ctx context.Context, requested domain.Volume, source io.
 			return domain.Volume{}, s.abortImport(ctx, mediaVolume, failure)
 		}
 		return domain.Volume{}, s.abortImport(ctx, mediaVolume, storageError(mediaVolume, "store uploaded block image", err))
+	}
+	if err := volumestorage.SyncPayloadParent(mediaVolume); err != nil {
+		return domain.Volume{}, s.abortImport(ctx, mediaVolume, err)
 	}
 	ready, err := s.Store.CompareAndSwapVolumePhase(ctx, mediaVolume.ID, domain.VolumeCreating, domain.VolumeReady)
 	if err != nil {
@@ -380,7 +388,7 @@ func (s Service) abortImport(ctx context.Context, volume domain.Volume, primary 
 		return diagnostic.WithRelated(primary, invalidOperation("saved media ownership changed during upload cleanup"))
 	}
 	removeErr := action.Do(cleanupCtx, "remove rejected virtual media storage", func() error {
-		return os.RemoveAll(filepath.Dir(volume.Path))
+		return volumestorage.RemovePayload(volume)
 	})
 	if removeErr != nil {
 		// Retain the creating intent whenever storage cleanup is incomplete.
@@ -394,6 +402,9 @@ func (s Service) abortImport(ctx context.Context, volume domain.Volume, primary 
 	}
 	if stateErr != nil {
 		return diagnostic.WithRelated(primary, stateErr)
+	}
+	if err := s.Store.PruneMediaMetadata(cleanupCtx); err != nil {
+		return diagnostic.WithRelated(primary, err)
 	}
 	return primary
 }
@@ -473,14 +484,13 @@ func (s Service) DestroyDeviceMedia(ctx context.Context, target, id string) (dom
 
 func (s Service) validateStoragePath(volume domain.Volume) error {
 	expected, err := Path(s.Store.Dir(), volume.ID)
+	if volume.OwnerDevice != nil {
+		expected, err = volumestorage.Path(s.Store.Dir(), volume.ID)
+	}
 	if err != nil {
 		return err
 	}
 	if volume.Path == expected {
-		return nil
-	}
-	// Schema 52 preserves backing paths of already-running schema-51 boots.
-	if volume.OwnerDevice != nil && volume.Path == filepath.Join(s.Store.Dir(), "device-boot", volume.ID, "media.raw") {
 		return nil
 	}
 	return invalidOperation("saved volume storage target is unsafe")
@@ -491,12 +501,14 @@ func (s Service) destroyRecorded(ctx context.Context, volume domain.Volume) (dom
 		return domain.Volume{}, err
 	}
 	if err := action.Do(ctx, "remove volume block storage", func() error {
-		err := os.RemoveAll(filepath.Dir(volume.Path))
-		return err
+		return volumestorage.RemovePayload(volume)
 	}); err != nil {
 		return domain.Volume{}, storageError(volume, "remove block storage", err)
 	}
 	if err := s.Store.RemoveDeletingVolume(ctx, volume.ID); err != nil {
+		return domain.Volume{}, err
+	}
+	if err := s.Store.PruneMediaMetadata(ctx); err != nil {
 		return domain.Volume{}, err
 	}
 	return volume, nil

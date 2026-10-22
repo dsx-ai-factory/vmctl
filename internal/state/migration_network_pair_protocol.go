@@ -17,11 +17,7 @@ const networkPairProtocolMigrationVersion = 11
 func stateMigrationProvider(db *sql.DB, migrationFS fs.FS) (*goose.Provider, error) {
 	migration := goose.NewGoMigration(networkPairProtocolMigrationVersion, &goose.GoFunc{RunTx: addNetworkPairProtocolVersion}, nil)
 	migration.Source = "00011_network_pair_protocol_version.go"
-	mediaMigration := goose.NewGoMigration(52, &goose.GoFunc{RunTx: unifyMediaOwnership}, nil)
-	mediaMigration.Source = "00052_unified_media_ownership.go"
-	bootMigration := goose.NewGoMigration(53, &goose.GoFunc{RunTx: unifyBootSelections}, nil)
-	bootMigration.Source = "00053_unified_media_boot.go"
-	return goose.NewProvider(goose.DialectSQLite3, db, migrationFS, goose.WithGoMigrations(migration, mediaMigration, bootMigration))
+	return goose.NewProvider(goose.DialectSQLite3, db, migrationFS, goose.WithGoMigrations(migration))
 }
 
 // addNetworkPairProtocolVersion repairs state created while migration 10 was

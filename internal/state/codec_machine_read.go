@@ -10,6 +10,7 @@ import (
 	"fmt"
 
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/volumestorage"
 )
 
 func listMachines(ctx context.Context, r sqlRunner) ([]domain.Machine, error) {
@@ -165,6 +166,9 @@ WHERE a.machine_id = ? ORDER BY a.ordinal`, machine.ID)
 			&attachment.Path, &readOnly, &attachment.OwnerBMCID, &attachment.OwnerTargetID, &attachment.ContentSHA256, &attachment.SizeBytes); err != nil {
 			primary := stateDecodeError(fmt.Errorf("decode volume for machine %q: %w", machine.Name, err))
 			return closeRows(primary, volumeRows)
+		}
+		if volumestorage.HasMetadata(attachment.Path) {
+			return closeRows(stateDecodeError(fmt.Errorf("machine %q has a persistent attachment to managed boot media", machine.Name)), volumeRows)
 		}
 		attachment.ReadOnly = readOnly != 0
 		if attachment.Type != domain.VolumeTypeData && attachment.Type != domain.VolumeTypeMedia {

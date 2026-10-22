@@ -176,10 +176,11 @@ or without an exact generation, retain an explicit obstruction instead of
 silently guessing which device to execute. Inspect those records and explicitly
 stop/reselect/start when the intended source cannot be recovered from evidence.
 
-Schema 53 converts the former native-device `device_media` selections into the
-same `media` representation used here. Existing BMC selections remain unchanged,
-including their IDs and accepted runtime generations. Owner-specific authority
-remains part of the saved selection and is rechecked before execution.
+Native-device boot writes the same `media` representation directly into the
+existing JSON fields. This adds no database migration. Existing BMC selections
+remain unchanged, including their IDs and accepted runtime generations.
+Owner-specific authority remains part of the saved selection and is rechecked
+before execution.
 
 Background media cleanup respects the target's operation claim while an upload
 is active and rechecks its state before removal. This prevents an in-progress

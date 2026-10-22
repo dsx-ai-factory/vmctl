@@ -21,6 +21,7 @@ import (
 	vmmedia "github.com/nvidia-dev/vmctl/internal/media"
 	"github.com/nvidia-dev/vmctl/internal/state"
 	vmvolume "github.com/nvidia-dev/vmctl/internal/volume"
+	"github.com/nvidia-dev/vmctl/internal/volumestorage"
 	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 
@@ -69,7 +70,7 @@ func TestDeviceBootUsesSharedVolumeStorage(t *testing.T) {
 	if volume.Type != domain.VolumeTypeMedia || volume.Phase != domain.VolumeReady || volume.OwnerTargetID != owner.OwnerTargetID {
 		t.Fatalf("unexpected shared media: %+v", volume)
 	}
-	want := filepath.Join(store.Dir(), "volumes", selection.ID, "disk.raw")
+	want := filepath.Join(store.Dir(), "volumes", selection.ID, "media", "disk.raw")
 	if volume.Path != want {
 		t.Fatalf("media path = %q, want %q", volume.Path, want)
 	}
@@ -249,7 +250,7 @@ func TestDeviceBootRecoveryWaitsForTargetClaim(t *testing.T) {
 
 func reservedVolume(t *testing.T, store *state.Store, owner domain.Volume) domain.Volume {
 	t.Helper()
-	path, err := vmvolume.Path(store.Dir(), owner.ID)
+	path, err := volumestorage.Path(store.Dir(), owner.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,37 +340,6 @@ func TestSharedMediaKeepsOwnerPoliciesSeparate(t *testing.T) {
 	}
 	if _, err := os.Stat(v.Path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("backing file after cleanup=%v", err)
-	}
-}
-
-func TestSharedMediaValidatesAndRemovesLegacyDevicePath(t *testing.T) {
-	store, owner := fixture(t)
-	data := []byte("legacy image")
-	owner = content(owner, data)
-	owner.ID, owner.Phase = "legacy-image", "ready"
-	media := reservedVolume(t, store, owner)
-	media.Path = filepath.Join(store.Dir(), "device-boot", owner.ID, "media.raw")
-	if err := os.MkdirAll(filepath.Dir(media.Path), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(media.Path, data, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.AddVolume(t.Context(), media); err != nil {
-		t.Fatal(err)
-	}
-	service := vmmedia.NewService(store)
-	if err := validateBootContent(t.Context(), service, owner.OwnerTargetID, owner.BootSelection()); err != nil {
-		t.Fatal(err)
-	}
-	if path, err := bootPath(t.Context(), service, owner.OwnerTargetID, owner.BootSelection()); err != nil || path != media.Path {
-		t.Fatalf("legacy boot path=%q error=%v", path, err)
-	}
-	if err := vmmedia.NewService(store).DestroyOwnedByMachine(t.Context(), owner.OwnerTargetID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(media.Path); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("legacy image remains after cleanup: %v", err)
 	}
 }
 

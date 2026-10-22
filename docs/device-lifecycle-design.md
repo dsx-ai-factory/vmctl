@@ -187,7 +187,7 @@ flowchart TB
     boot["Shared media service: import, verify, resolve read-only attachment"]
     intent["One media boot selection and managed execution / recovery"]
     media["Verified managed boot image on disk"]
-    ownership[("volumes + media_volumes: file state and typed ownership")]
+    ownership[("Existing volumes catalog + immutable media metadata")]
 
     subgraph target["DPU VM's QEMU process"]
         runtime["QEMU runtime and ARM64 firmware"]
@@ -270,43 +270,46 @@ acceptance results are recorded in [the RShim README](../devices/rshim/README.md
 
 ### Shared boot-media storage
 
-Both BMC and RShim uploads use `volumes` for file identity, path, size and the
-`creating` / `ready` / `deleting` lifecycle. `media_volumes` records the content
-hash, target and exactly one owner type:
+Both BMC and RShim uploads use the existing `volumes` catalog for file identity,
+path, size and the `creating` / `ready` / `deleting` lifecycle. The database
+schema stays at version 50: this feature adds no tables, columns, indexes or
+migrations, and it does not rewrite existing migration files.
 
-| Owner | Required relationship |
-| --- | --- |
-| BMC | The BMC/target pair references an existing `power_bindings` row. |
-| Device | Device ID, chip port, binding ID and activation epoch identify the authorized attachment. Only one device-owned image may exist per target. |
+BMC ownership remains in the existing `media_volumes` table, including its
+foreign key to the BMC/target `power_bindings` row. Device ownership is immutable
+file metadata in `<state>/volumes/<id>/media.json`: target, content hash, size,
+device ID, chip port, binding ID and activation epoch. The volume's recorded
+payload path, `<state>/volumes/<id>/media/disk.raw`, identifies this layout.
+Missing or invalid metadata is an error; it cannot turn the image into an
+ordinary writable data volume. Existing BMC images keep their storage layout.
 
-Database constraints reject mixed or incomplete owners, preserve the BMC
-power-binding relationship and restrict deletion of referenced devices and
-targets. The daemon rechecks current device authority before making an upload
-ready and again before executing its boot selection. BMC insert/eject/destroy
-operations cannot access device-owned media, and ordinary data-volume deletion
-cannot remove managed media.
+The state service publishes and syncs metadata before committing the volume
+reservation, under the existing state lock. Only then can upload bytes be read.
+It enforces one device image per target and prevents removal of a referenced
+owner in the same serialized state operations. Current device authority is
+rechecked before readiness and immediately before boot. BMC media operations
+cannot access device-owned images, and ordinary data-volume attachment and
+removal cannot bypass these ownership checks.
 
 The common volume service imports and hashes the bytes, checks exact length,
-and records readiness only after durable storage. Device upload EOF remains the
+and records readiness only after durable storage. Device upload EOF is the
 explicit commit marker. Shared quota accounting includes both owner types and
 reserves capacity before reading content. The common media service reconciles
-interrupted uploads and deletions under the target operation claim, and removes
-owned media before target destruction. The BMC and native-device adapters retain their authentication and input
-policies; both call the common media service.
+interrupted uploads and deletions under the target operation claim and removes
+owned images before target destruction.
 
-New images live at `<state>/volumes/<id>/disk.raw`. Consuming a one-time boot
-selection does not remove the backing image while QEMU may still use it.
-Replacement requires a powered-off target and removes the previous device
-image before accepting another. One-time selection continues to use the common
-`machine_boot_settings` and `machine_boot_intents` machinery.
+Deletion removes the payload before its catalog row, retaining metadata until
+the row is gone. Reconciliation also removes metadata-only directories left by
+an interruption before insertion or after deletion. It diagnoses an unexpected
+uncatalogued payload rather than deleting unknown data. Consuming a one-time
+boot selection leaves the backing image intact while QEMU can still use it.
+Replacement requires a powered-off target and removes the previous device image
+before accepting another.
 
-Schema 52 migrates existing schema-51 device media into these shared tables and
-drops `device_boot_media`. It preserves IDs, ownership, upload phases, boot
-selections and existing backing paths, so an active runtime retains its file.
-Legacy `<state>/device-boot/<id>/media.raw` files remain recognized by shared
-validation and cleanup until replacement or target destruction. Migration 51
-is retained solely as history for catalogs created by earlier revisions of this
-PR; the resulting schema has no separate device-media table.
+Catalogs from earlier, unmerged revisions of this PR are not migrated. Tests of
+this revision use schema-50 state; the existing newer-schema guard rejects those
+draft catalogs. This compatibility choice does not change existing mainline
+BMC data or boot selections.
 
 ### Shared media boot model and execution
 
@@ -331,9 +334,8 @@ that boot only, and current device binding and activation epoch are checked
 again immediately before execution. A replacement upload requires the target
 to be stopped and leaves BMC-owned media untouched.
 
-Schema 53 converts legacy `device_media` options in both pending settings and
-accepted intents to the common `media` representation. It preserves intent and
-selection IDs, runtime generations, lifetimes and existing files, and rejects
-ambiguous legacy selections. Existing BMC, disk and network options remain
-unchanged. Runtime volume ordering is preserved when recovering older paused
-launches. No stack YAML fields change.
+Both protocols write the common `media` representation directly into the
+existing boot-setting and boot-intent JSON fields. No conversion of earlier PR
+drafts is included. Existing BMC, disk and network options remain unchanged.
+Runtime volume ordering is preserved for paused-launch recovery. No stack YAML
+fields change.

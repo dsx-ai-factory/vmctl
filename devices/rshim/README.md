@@ -24,11 +24,21 @@ YAML schema is unchanged.
 
 BMC CD/media boot and RShim boot share one media selection, storage service,
 read-only runtime attachment, execution gate and recovery path. Both use
-`volumes` and `media_volumes`; there is no separate device-media table or
-`internal/deviceboot` service. Schema 53 migrates legacy boot selections while
-preserving accepted intent and existing backing files. See
+the existing `volumes` catalog. BMC ownership stays in `media_volumes`; device
+ownership is immutable metadata beside the shared volume payload. There is no
+separate device-media table or `internal/deviceboot` service, and no database
+schema changes or new migrations. Boot selections use the existing JSON fields.
+The acceptance results below describe the earlier tested revisions; the
+schema-50 storage revision has separate regression validation. See
 [the architecture and storage design](../../docs/device-lifecycle-design.md#rshim-architecture)
 and its [PNG diagram](../../docs/rshim-architecture.png).
+
+The schema-50 follow-up passed a Linux build, full race suites for state,
+media, volume, metadata, boot selection, lifecycle, daemon and QEMU, the CLI
+version regressions, and affected-package vet on 2026-10-22. Coverage includes
+reopening without a migration, ownership after restart, interrupted publication
+and deletion, quota and authority checks, and rejecting missing/corrupt metadata.
+The five DPF acceptance cases below have not been rerun after this storage change.
 
 The mlx5 fixes landed separately in [PR #275](https://github.com/NVIDIA-dev/vmctl/pull/275).
 This branch includes that merge (`15608dff`) and adds no changes under

@@ -12,6 +12,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/acceleration"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
+	"github.com/nvidia-dev/vmctl/internal/volumestorage"
 )
 
 func insertMachine(ctx context.Context, r sqlRunner, machine domain.Machine) error {
@@ -125,6 +126,9 @@ WHERE v.id = ?`, attachment.VolumeID).Scan(&name, &path, &phase, &volumeType, &o
 				return fmt.Errorf("machine %q volume %q: %w", machine.Name, attachment.VolumeID, identifier.ErrNotFound)
 			}
 			return fmt.Errorf("inspect volume for machine %q: %w", machine.Name, err)
+		}
+		if volumestorage.HasMetadata(path) {
+			return fmt.Errorf("machine %q cannot attach managed boot media %q as a data volume", machine.Name, name)
 		}
 		if phase != string(domain.VolumeReady) {
 			return fmt.Errorf("machine %q volume %q is not ready", machine.Name, name)
