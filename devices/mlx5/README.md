@@ -705,3 +705,29 @@ No command payloads are recorded outside the requested window. Treat artifacts
 as diagnostic data, keep them local, and recreate required device/resource state
 before replaying captured requests. A successful capture is not by itself a
 standalone replay fixture.
+
+### Meter transaction synchronization
+
+A flow evaluation reserves each enabled meter object from its first access
+until commit or discard. The lock covers both parameter slots and their credit
+state; repeated actions reuse the reservation. Commit publishes the tentative
+credits once, while discard releases the reservation without charging a packet.
+Disabled slots are read under the lock without allocating a transaction.
+Software-queue backpressure discards the evaluation. Meter queries and masked
+ACCESS_ASO writes use the same object lock; failed command completion still
+leaves the prepared write unapplied.
+
+This is additional protection within the existing PF-family callback guard,
+not permission to execute model callbacks concurrently. Resource lookup,
+configuration validation, deletion/reset, counters, and multi-object steering
+walks still require that guard. Never retain a meter reservation across callbacks
+or invoke a second evaluation of the same meter before finishing the first.
+
+Run the object-level benchmark from the mlx5 module in the prepared source
+workspace:
+
+```sh
+go test ./model -run '^$' -bench '^BenchmarkMeterAtomicTransaction' -benchmem -cpu=1,8
+```
+
+It measures shared and independent meter transactions, not complete forwarding or hardware throughput.
