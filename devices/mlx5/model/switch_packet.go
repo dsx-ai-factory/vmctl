@@ -347,6 +347,7 @@ func (m *Model) forwardSwitchPacket(packet *switchPacket) (bool, error) {
 	}
 	var state flowEvaluation
 	evaluation := &state
+	defer evaluation.discard()
 	flow := flowPacket{frame: packet.frame, owned: packet.owned, registerB: packet.registerB, flowTag: packet.flowTag}
 	hit, match, err := m.evaluateFlowPacketInto(m.fdbRoot, match, &flow, time.Now(), evaluation)
 	if packet.owned && len(evaluation.frame) > 0 && &packet.frame[0] != &evaluation.frame[0] {
@@ -375,6 +376,7 @@ func (m *Model) deliverSwitch(packet switchPacket, hit *flowEntry, match [512]by
 	return m.deliverSwitchPacket(&packet, hit, match, evaluation)
 }
 func (m *Model) deliverSwitchPacket(packet *switchPacket, hit *flowEntry, match [512]byte, evaluation *flowEvaluation) (bool, error) {
+	defer evaluation.discard()
 	packet.frame = evaluation.frame
 	// Every path commits the flow's meter/counter evaluation except a
 	// transient software-queue-full drop: that is an artifact of our own

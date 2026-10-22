@@ -30,6 +30,17 @@ type flowEvaluation struct {
 	registerB    uint32
 }
 
+// discard releases reservations without charging speculative packet work.
+// Callers must finish each evaluation with commit or discard, including errors.
+func (e *flowEvaluation) discard() {
+	for meter := range e.meters {
+		meter.mu.Unlock()
+	}
+	e.meters = nil
+	e.firstCounter = nil
+	e.counters = nil
+}
+
 func (e *flowEvaluation) commit() {
 	if counter := e.firstCounter; counter != nil {
 		counter.packets++
@@ -37,11 +48,15 @@ func (e *flowEvaluation) commit() {
 	}
 	for meter, credits := range e.meters {
 		meter.credit = credits
+		meter.mu.Unlock()
 	}
+	e.meters = nil
 	for _, counter := range e.counters {
 		counter.packets++
 		counter.octets += e.octets
 	}
+	e.firstCounter = nil
+	e.counters = nil
 }
 
 func (m *Model) parseMeterAction(ctx []byte) (*meterAction, bool) {
@@ -89,7 +104,10 @@ func (m *Model) evaluateFlowPacketInto(table uint32, match [512]byte, packet *fl
 
 // flowWalkEffects keeps rule accounting concrete so the compiler can prove
 // that apply never retains the walker's match buffer. Credits and counters
-// remain speculative until the existing flowEvaluation.commit call.
+// remain speculative until commit. The first access reserves the whole meter;
+// repeated actions on either slot reuse that reservation. The family callback
+// guard must still serialize multi-object walks and model resource lifetimes;
+// object locks alone do not make the steering graph safe for concurrent walks.
 type flowWalkEffects struct {
 	evaluation  *flowEvaluation
 	applyMeters bool
@@ -100,14 +118,20 @@ func (e *flowWalkEffects) apply(m *Model, entry *flowEntry, match *[512]byte) {
 		object := m.meters[action.id]
 		color := uint64(0)
 		if object != nil {
+			credits, exists := e.evaluation.meters[object]
+			if !exists {
+				object.mu.Lock()
+				credits = object.credit
+			}
 			parameters := object.data[int(action.index)*32 : int(action.index+1)*32]
 			if parameters[0]&0x80 == 0 {
 				color = 2
-			} else {
-				credits, exists := e.evaluation.meters[object]
+				// A disabled slot has no tentative state to publish. Preserve any
+				// reservation already held for the object's other slot.
 				if !exists {
-					credits = object.credit
+					object.mu.Unlock()
 				}
+			} else {
 				next, green := credits[action.index].consume(parameters, 128, e.evaluation.now)
 				credits[action.index] = next
 				if e.evaluation.meters == nil {
