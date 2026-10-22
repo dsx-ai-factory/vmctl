@@ -17,7 +17,7 @@ the VM, and internet access. The matching published Ubuntu library image for
 the host must already be available in vmctl's local image catalog. The lab
 builds the MicroK8s layer; it does not build Ubuntu from scratch.
 
-From the Core repository root, start the lab:
+From the vmctl repository root, start the lab:
 
 ```sh
 ./examples/microk8s/run.sh

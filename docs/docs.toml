@@ -1,5 +1,5 @@
 version = 1
-title = "Core user docs"
+title = "vmctl user docs"
 source_url = "https://github.com/NVIDIA-dev/vmctl/blob/main"
 nav = [
   { title = "Getting started", children = [

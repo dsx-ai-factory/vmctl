@@ -12,7 +12,7 @@ network, with the infrastructure and workload visible as separate machines.
 ## Before you start
 
 Use a Linux host with vmctl configured, usable KVM (`/dev/kvm`), and internet
-access. From the Core repository root, start the lab:
+access. From the vmctl repository root, start the lab:
 
 ```sh
 ./examples/simple-pxe/run.sh

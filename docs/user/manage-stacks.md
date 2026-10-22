@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 A stack is a YAML description of related machines, networks, and other
 resources. The commands below use the single-machine tutorial; substitute your
-own manifest path when managing another lab. Run them from the core repository
+own manifest path when managing another lab. Run them from the vmctl repository
 root after [host setup](installation.md).
 
 ## Check the configuration

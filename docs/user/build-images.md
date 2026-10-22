@@ -9,7 +9,7 @@ An image is a reusable base for machines. Building it once lets multiple stacks
 use the same prepared operating system or service. Each machine has its own
 writable disk on top of the image.
 
-Run these commands from the core repository root.
+Run these commands from the vmctl repository root.
 
 ## Build images declared by a stack
 

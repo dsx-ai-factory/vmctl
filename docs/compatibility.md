@@ -5,12 +5,12 @@ SPDX-License-Identifier: Apache-2.0
 
 # Version 1 compatibility and support
 
-Version 1 stabilizes the documented core vmctl interfaces used to assemble
+Version 1 stabilizes the documented vmctl interfaces used to assemble
 local and cross-host labs. A lab is the operator-facing environment, not a new
 stable resource or API; hosts still own independent state and stacks. See the
-[lab model](lab-model.md). Examples—including the complete NICo lab—are
-consumers of the core interfaces, not stable core product surfaces. Host-safe
-example contracts run in the core validation gate; VM example acceptance is
+[lab model](lab-model.md). Example labs—including the complete NICo lab—are
+consumers of the vmctl interfaces, not stable vmctl product surfaces. Host-safe
+example contracts run in the vmctl validation gate; VM example acceptance is
 supplemental.
 
 Prepare the host using [host setup](user/installation.md) and run `vm doctor`
@@ -18,7 +18,7 @@ to check readiness before starting a lab.
 
 ## Semantic versioning
 
-The project follows Semantic Versioning for documented core behavior. Within
+The project follows Semantic Versioning for documented vmctl behavior. Within
 the 1.x line, releases may add commands, flags, YAML fields, JSON fields, state
 migrations, and new explicitly versioned formats. They do not remove or change
 the meaning of the stable surfaces below without a major release.
@@ -66,14 +66,14 @@ cannot by itself qualify kernel- or service-manager integration.
 
 | Host | Support level | Notes |
 | --- | --- | --- |
-| Debian or Ubuntu, amd64, systemd user manager | Supported core host | `vm host deps --install`, `vm host setup --apply`, and `vm setup` own the installation path. Distribution QEMU and networking packages are used. |
+| Debian or Ubuntu, amd64, systemd user manager | Supported vmctl host | `vm host deps --install`, `vm host setup --apply`, and `vm setup` own the installation path. Distribution QEMU and networking packages are used. |
 | Other Linux amd64 hosts | Manual / best effort | The runtime can work when equivalent QEMU, managed passt, vhost-vsock, iproute2, ACL, WireGuard, and service dependencies are installed, but automatic host setup is unavailable. |
 | Linux arm64 hosts | Binary provided; best effort | Debian and Ubuntu support automatic dependency and host setup. Other distributions require manual setup. The runtime model supports aarch64; the clean-host runtime matrix is not yet qualified. |
 | Non-Linux hosts | Unsupported | Runtime networking, devices, namespaces, and service ownership are Linux-specific. |
 
 KVM is optional; native guests fall back to QEMU TCG when it is unavailable.
 `/dev/vhost-vsock` is required for the supported runtime. Packer is a required
-host dependency because image construction is a core vmctl operation, although
+host dependency because image construction is a vmctl operation, although
 running or transferring an existing image does not invoke it. `vm doctor`
 reports the effective host capabilities, including the `systemctl` and
 user-manager support required to register the daemon, before mutation.
@@ -88,9 +88,9 @@ a VM.
 
 L1 host compatibility on the checked-in Debian, Ubuntu, and Rocky images
 supplies clean setup, doctor, user-daemon, and read-only command evidence. A
-clean L1 VM can qualify core host behavior when it satisfies the capability
+clean L1 VM can qualify vmctl host behavior when it satisfies the capability
 boundary above. Complex functional acceptance runs separately on L0 hardware;
-neither matrix expands the core host support table or blocks a core release.
+neither matrix expands the vmctl host support table or blocks a vmctl release.
 
 ## Upgrade and rollback
 

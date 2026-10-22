@@ -9,8 +9,8 @@ Start with [installation and host setup](installation.md), then create your
 [first VM](first-vm.md) or follow the [Getting Started lab](../../GETTING_STARTED.md)
 to connect an Ubuntu VM to a private network with DHCP and NAT.
 
-The [vmctl examples catalog](https://github.com/NVIDIA-dev/vmctl-examples/blob/main/README.md)
-helps you choose a lab and explains what each one demonstrates. Core's
+The [examples catalog](https://github.com/NVIDIA-dev/vmctl-examples/blob/main/README.md)
+helps you choose a lab and explains what each one demonstrates. vmctl's
 [getting started lab guides](examples/getting-started.md) cover the runnable
 private-network, PXE, and MicroK8s examples; their READMEs contain the full
 lab details.
