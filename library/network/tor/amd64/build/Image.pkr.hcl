@@ -31,7 +31,6 @@ source "qemu" "tor" {
   disk_image           = true
   qemu_binary          = "qemu-system-x86_64"
   machine_type         = "q35"
-  accelerator          = "kvm"
   cpu_model            = "host"
   headless             = true
   format               = "qcow2"
