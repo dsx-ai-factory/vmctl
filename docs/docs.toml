@@ -9,6 +9,7 @@ nav = [
     { title = "Host compatibility", path = "docs/compatibility.md" },
     { title = "Your first VM", path = "docs/user/first-vm.md" },
     { title = "Your first lab", path = "GETTING_STARTED.md" },
+    { title = "Extend a lab with MicroK8s", path = "examples/microk8s/README.md" },
   ] },
   { title = "Guides", children = [
     { title = "Manage a stack", path = "docs/user/manage-stacks.md" },

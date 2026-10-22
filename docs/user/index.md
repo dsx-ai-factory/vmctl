@@ -3,30 +3,40 @@ SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All 
 SPDX-License-Identifier: Apache-2.0
 -->
 
-# Use vmctl to build a lab
+# Choose a lab
 
-vmctl builds reusable machine images and runs local VM labs described in YAML.
-A stack brings related machines and networks up together and provides a single
-place to inspect or remove them.
+vmctl gives machines private Ethernet networks. It does not automatically add
+services such as DHCP, routing, DNS, or network boot; you can build those into
+the lab as VMs. This lets you explore how networking services work with the
+machines and emulated hardware they support.
 
-Browse the examples for ideas about what a lab can model. Read the
-[concepts](concepts/vms.md) to decide which resources fit the behavior you want
-to explore. The guides then help you run, inspect, and change that environment.
+## Getting started labs
 
-Start with [installation and host setup](installation.md), then
-[run one VM](first-vm.md). Once that works, follow
-[Your first lab](../../GETTING_STARTED.md) to add DHCP, routing, and a private
-network shared by several machines.
+Start with a small lab, then add network boot, hardware management, or a larger
+software stack:
 
-| Task | Guide |
-| --- | --- |
-| Validate, start, inspect, stop, or remove a stack | [Manage a stack](manage-stacks.md) |
-| Reach a VM's web server from the host | [Publish a port](publish-ports.md) |
-| Build an image and reuse cached layers | [Build and reuse images](build-images.md) |
-| Understand resource ownership and networking | [VMs and related resources](concepts/vms.md) |
+- [Getting started with vmctl](../../GETTING_STARTED.md) — Build a small private
+  network with DHCP and NAT, then connect an Ubuntu VM.
+- [Four-VM PXE lab](../../examples/simple-pxe/README.md) — Add DHCP and PXE
+  services, then install an Ubuntu workload over the network.
+- [BMC and Redfish lab](../../examples/bmc-redfish/README.md) — Explore
+  out-of-band management and automated provisioning from inventory through
+  network installation and boot.
+- [Extend a lab with MicroK8s](../../examples/microk8s/README.md) — Turn an
+  Ubuntu VM into a single-node Kubernetes host, deploy nginx, and reach it
+  through a published port.
 
-These instructions use the installed `vm` command. Run example commands from
-the core repository root unless a page says otherwise. Complete product labs
-and reusable product components have their own documentation sections.
+## Production hardware management stacks
 
-The project is pre-release; the examples describe their tested scope.
+These larger examples combine services, management controllers, and emulated
+hardware to model rack-scale workflows:
+
+- [NICo local lab](../../examples/nico-local/README.md) — Explore discovery,
+  provisioning, and tenant allocation across a control plane, switch, compute
+  systems, DPUs, and management controllers.
+- [DPF lab](../../examples/dpf/README.md) — Follow DPF provisioning and DPU
+  software management across management and DPU clusters.
+
+Run example commands from the core repository root unless a page says
+otherwise. They use the installed `vm` command. The project is pre-release; each
+example describes its tested scope.
