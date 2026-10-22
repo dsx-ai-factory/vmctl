@@ -54,7 +54,6 @@ to remove that lab while retaining its built images.
 Keep the build cache enabled for routine builds. Check the reported input or
 missing-parent error before forcing a rebuild. Use the
 [image transfer guide](../image-transfer.md) when another host needs the image.
-The default OCI storage namespace is `nvcr.io/0494871591892252/devtech-core`.
 
 See [image layering](../image-layering.md) for identity, sizing, retention,
 and cache behavior.
