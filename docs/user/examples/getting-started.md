@@ -11,8 +11,8 @@ bridge, while ordinary NAT and DHCP VMs provide the services.
 
 ## Before you start
 
-Install vmctl and complete its per-user setup. The [full Getting Started
-tutorial](../../../GETTING_STARTED.md) covers host setup and explains the
+Install vmctl first by following the [host setup guide](../installation.md).
+The [full Getting Started tutorial](../../../GETTING_STARTED.md) explains the
 stack's image layers and networking model. Run the commands below from the Core
 repository root.
 
