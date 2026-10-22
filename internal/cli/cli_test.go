@@ -528,7 +528,7 @@ func TestHarnessPrintsVersionAsJSON(t *testing.T) {
 	if code := c.Run(t.Context(), []string{"version", "--format", "json"}); code != 0 {
 		t.Fatalf("code = %d, stderr = %q", code, stderr.String())
 	}
-	want := "{\"version\":\"1.0.0\",\"revision\":\"abc123\",\"buildTime\":\"2026-08-22T12:00:00Z\",\"dirty\":true,\"formats\":{\"stack\":[\"0.1\",\"0.2\",\"0.3\",\"0.4\",\"0.5\",\"0.6\"],\"stateSchema\":50,\"imageArtifact\":[\"vm.image/v1\",\"vm.image/v2\"],\"imageRegistry\":[\"vm.image/v1\",\"vm.image/registry/v2\",\"vm.image/registry/v3\"],\"imageIdentity\":[2,3,4,5],\"networkPairToken\":[\"vmp2o\",\"vmp2r\"]}}\n"
+	want := "{\"version\":\"1.0.0\",\"revision\":\"abc123\",\"buildTime\":\"2026-08-22T12:00:00Z\",\"dirty\":true,\"formats\":{\"stack\":[\"0.1\",\"0.2\",\"0.3\",\"0.4\",\"0.5\",\"0.6\"],\"stateSchema\":51,\"imageArtifact\":[\"vm.image/v1\",\"vm.image/v2\"],\"imageRegistry\":[\"vm.image/v1\",\"vm.image/registry/v2\",\"vm.image/registry/v3\"],\"imageIdentity\":[2,3,4,5],\"networkPairToken\":[\"vmp2o\",\"vmp2r\"]}}\n"
 	if stdout.String() != want {
 		t.Fatalf("stdout = %q, want %q", stdout.String(), want)
 	}
