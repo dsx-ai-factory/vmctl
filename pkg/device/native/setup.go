@@ -253,6 +253,35 @@ func (s *Setup) OnClose(close func() error) error {
 	return nil
 }
 
+// ControlPower declares that this device owns the attached chip's complete power
+// and boot lifecycle. Call it before AttachChip. The daemon still validates the
+// live source, exact target binding and stack epoch for every operation. Console
+// access remains independent. Existing AttachChip declarations gain no authority.
+func (s *Setup) ControlPower() error {
+	if err := s.mutable(); err != nil {
+		return err
+	}
+	if s.layout.PowerControl {
+		return setupError("device setup accepts exactly one power control declaration")
+	}
+	s.layout.PowerControl = true
+	return nil
+}
+
+// ControlConsole declares exclusive serial access to the attached chip.
+// Call it before AttachChip. It grants no power operations or access to other
+// machines. Existing AttachChip declarations gain no authority.
+func (s *Setup) ControlConsole() error {
+	if err := s.mutable(); err != nil {
+		return err
+	}
+	if s.layout.ConsoleControl {
+		return setupError("device setup accepts exactly one console control declaration")
+	}
+	s.layout.ConsoleControl = true
+	return nil
+}
+
 // AttachChip declares a chip owned by vmd. It creates no guest PCI function,
 // model worker or peer connection. The host obtains its handle from VMD.Chip.
 func (s *Setup) AttachChip() error {

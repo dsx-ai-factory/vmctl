@@ -7,9 +7,28 @@ import (
 	"context"
 	"errors"
 
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/invocation"
 )
+
+// isRecoveryCancellation excludes combined failures so yielding to a force
+// owner cannot hide a failed claim release, cleanup or state finalization.
+func isRecoveryCancellation(err error) bool {
+	for err != nil {
+		if structured, ok := err.(*diagnostic.Error); ok && len(structured.Related) != 0 {
+			return false
+		}
+		if _, combined := err.(interface{ Unwrap() []error }); combined {
+			return false
+		}
+		if err == context.Canceled {
+			return true
+		}
+		err = errors.Unwrap(err)
+	}
+	return false
+}
 
 func (s MachineService) withMachineControl(ctx context.Context, target string, force bool, operation func(context.Context, string) (domain.Machine, error)) (domain.Machine, error) {
 	return s.withMachineControlContext(ctx, target, force, func(ctx context.Context, machineID string) (domain.Machine, error) {

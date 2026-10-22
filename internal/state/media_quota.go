@@ -30,6 +30,12 @@ func validateMediaQuota(directory string, requested domain.Volume, volumes []dom
 	}
 	var ownerBytes, stateBytes int64
 	var ownerCount, stateCount int
+	ownerScope, ownerLabel, ownerID := "BMC", "BMC machine", requested.OwnerBMCMachineID
+	ownerByteLimit, ownerObjectLimit := maximumMediaBytesPerBMC, int64(maximumMediaObjectsPerBMC)
+	if requested.OwnerDevice != nil {
+		ownerScope, ownerLabel, ownerID = "device uploads", "device", requested.OwnerDevice.DeviceID
+		ownerByteLimit, ownerObjectLimit = maximumMediaBytesPerState, 32
+	}
 	for _, v := range volumes {
 		if v.Type != domain.VolumeTypeMedia {
 			continue
@@ -48,14 +54,14 @@ func validateMediaQuota(directory string, requested domain.Volume, volumes []dom
 		scope, unit            string
 		used, requested, limit int64
 	}{
-		{"BMC", "bytes", ownerBytes, requested.SizeBytes, maximumMediaBytesPerBMC},
-		{"BMC", "objects", int64(ownerCount), 1, maximumMediaObjectsPerBMC},
+		{ownerScope, "bytes", ownerBytes, requested.SizeBytes, ownerByteLimit},
+		{ownerScope, "objects", int64(ownerCount), 1, ownerObjectLimit},
 		{"state directory", "bytes", stateBytes, requested.SizeBytes, maximumMediaBytesPerState},
 		{"state directory", "objects", int64(stateCount), 1, maximumMediaObjectsPerState},
 	} {
 		if quota.used > quota.limit || quota.requested > quota.limit-quota.used {
 			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "virtual media quota would be exceeded", Fields: []diagnostic.Field{
-				{Label: "quota scope", Value: quota.scope}, {Label: "state directory", Value: directory}, {Label: "BMC machine", Value: requested.OwnerBMCMachineID},
+				{Label: "quota scope", Value: quota.scope}, {Label: "state directory", Value: directory}, {Label: ownerLabel, Value: ownerID},
 				{Label: "reserved " + quota.unit, Value: fmt.Sprint(quota.used)}, {Label: "requested " + quota.unit, Value: fmt.Sprint(quota.requested)}, {Label: "maximum " + quota.unit, Value: fmt.Sprint(quota.limit)},
 			}, Hint: "delete unused virtual media and retry the upload"}
 		}

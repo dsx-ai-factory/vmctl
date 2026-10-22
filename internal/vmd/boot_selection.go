@@ -103,7 +103,8 @@ func (b *PowerBroker) SetBootMedia(ctx context.Context, peerCID uint32, mediaID 
 		var selected *domain.MediaBootSelection
 		for _, volume := range volumes {
 			if volume.ID == mediaID && volume.Phase == domain.VolumeReady && volume.AttachedMachineID == target.ID {
-				selected = &domain.MediaBootSelection{MediaID: volume.ID, SHA256: volume.ContentSHA256, BMCID: binding.BMCMachineID}
+				selection := volume.BootSelection()
+				selected = &selection
 				break
 			}
 		}

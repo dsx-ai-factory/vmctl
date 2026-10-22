@@ -5,6 +5,7 @@ package volume
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -20,6 +21,47 @@ import (
 )
 
 const testVolumeID = "aa000000-0000-4000-8000-000000000031"
+
+type lostReadyAcknowledgementStore struct {
+	*state.Store
+	failure error
+}
+
+func (s lostReadyAcknowledgementStore) CompareAndSwapVolumePhase(ctx context.Context, id string, expected, desired domain.VolumePhase) (domain.Volume, error) {
+	if _, err := s.Store.CompareAndSwapVolumePhase(ctx, id, expected, desired); err != nil {
+		return domain.Volume{}, err
+	}
+	return domain.Volume{}, s.failure
+}
+
+func TestImportRetainsCommittedMediaWhenAcknowledgementFails(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	addMediaOwners(t, store)
+	payload := []byte("committed image")
+	digest := sha256.Sum256(payload)
+	lost := errors.New("ready acknowledgement lost")
+	service := NewService(lostReadyAcknowledgementStore{Store: store, failure: lost})
+	_, err := service.Import(t.Context(), domain.Volume{
+		ID: testVolumeID, Name: "committed", Type: domain.VolumeTypeMedia, Phase: domain.VolumeCreating,
+		SizeBytes: int64(len(payload)), ContentSHA256: hex.EncodeToString(digest[:]),
+		OwnerBMCMachineID: "bmc-id", OwnerTargetID: "target-id", CreatedAt: time.Now(),
+	}, bytes.NewReader(payload))
+	if !errors.Is(err, lost) {
+		t.Fatalf("lost acknowledgement error=%v", err)
+	}
+	media, err := store.ResolveVolume(t.Context(), testVolumeID)
+	if err != nil || media.Phase != domain.VolumeReady {
+		t.Fatalf("committed state was removed: %+v %v", media, err)
+	}
+	if stored, err := os.ReadFile(media.Path); err != nil || !bytes.Equal(stored, payload) {
+		t.Fatalf("committed image was removed: %q %v", stored, err)
+	}
+}
 
 func TestPathRejectsUnsafeVolumeIdentity(t *testing.T) {
 	for _, id := range []string{"", ".", "..", "nested/id", "../id"} {

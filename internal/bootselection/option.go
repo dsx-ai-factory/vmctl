@@ -4,6 +4,9 @@
 package bootselection
 
 import (
+	"path/filepath"
+	"strings"
+
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 )
@@ -16,13 +19,8 @@ func ValidateOption(option domain.BootOption) error {
 			return nil
 		}
 	case domain.BootMedia:
-		if option.Media != nil && option.Media.MediaID != "" && option.Media.BMCID != "" && len(option.Media.SHA256) == 64 {
-			for _, c := range option.Media.SHA256 {
-				if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
-					return invalidOption()
-				}
-			}
-			return nil
+		if option.Media != nil {
+			return ValidateMediaSelection(*option.Media)
 		}
 	}
 	return invalidOption()
@@ -35,6 +33,9 @@ func invalidOption() error {
 func ValidateSetting(setting domain.BootSetting) error {
 	if setting.ID == "" || setting.Lifetime != domain.BootOnce && setting.Lifetime != domain.BootPersistent {
 		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "boot setting identity or lifetime is invalid", Hint: "provide a selection identity and a once or persistent lifetime"}
+	}
+	if setting.Option.Media != nil && setting.Option.Media.OwnerDevice != nil && setting.Lifetime != domain.BootOnce {
+		return invalidOption()
 	}
 	return ValidateOption(setting.Option)
 }
@@ -49,6 +50,10 @@ func Reserve(machine domain.Machine, intentID string) domain.BootIntent {
 		intent.Lifetime = machine.BootSetting.Lifetime
 		if intent.Option.Media != nil {
 			media := *intent.Option.Media
+			if media.OwnerDevice != nil {
+				owner := *media.OwnerDevice
+				media.OwnerDevice = &owner
+			}
 			intent.Option.Media = &media
 		}
 	}
@@ -64,5 +69,25 @@ func Complete(machine *domain.Machine, intentID string) error {
 		machine.BootSetting = nil
 	}
 	machine.BootIntent = nil
+	return nil
+}
+
+// ValidateMediaSelection requires an immutable identity and exactly one owner.
+func ValidateMediaSelection(m domain.MediaBootSelection) error {
+	if m.MediaID == "" || m.MediaID == "." || m.MediaID == ".." || filepath.Base(m.MediaID) != m.MediaID || strings.ContainsAny(m.MediaID, "\\\x00") || len(m.SHA256) != 64 || m.SizeBytes < 0 {
+		return invalidOption()
+	}
+	if owner := m.OwnerDevice; owner != nil {
+		if m.BMCID != "" || owner.DeviceID == "" || owner.Port == "" || owner.BindingID == "" || owner.Epoch == "" || m.SizeBytes <= 0 || m.SizeBytes > 4<<30 {
+			return invalidOption()
+		}
+	} else if m.BMCID == "" {
+		return invalidOption()
+	}
+	for _, c := range m.SHA256 {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return invalidOption()
+		}
+	}
 	return nil
 }

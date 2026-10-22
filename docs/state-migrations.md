@@ -201,3 +201,17 @@ older binary for rollback. See [boot selection](bmc-media-boot-once.md#storage-m
 
 Migration 50 adds shared device parameters. Existing devices receive an empty
 parameter map and retain their identity and persistent device files.
+
+Migration 51 separates common media identity from its owner. `media_volumes`
+retains the volume ID, hash and target; `bmc_media_volumes` preserves each
+existing BMC/target pair and `device_media_volumes` stores native-device
+ownership. Composite foreign keys retain target agreement and BMC power-binding
+constraints. Deferred subtype foreign keys plus insert, update and delete
+triggers enforce exactly one immutable owner per common media record.
+Existing media paths, attachments, boot settings and intents are unchanged.
+
+An active file-backed RShim upload from the unmerged schema-50 draft prevents
+migration; clean up that draft's resources with its matching CLI first. Such
+rows are never silently reclassified as ordinary data. There is no sidecar
+reader in the current storage path. Downgrade cannot represent device owners;
+restore the verified pre-migration backup with a compatible older binary.

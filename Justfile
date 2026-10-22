@@ -33,6 +33,11 @@ build: _require-go
     go build -o build/bin/ ./...
     go -C tools/builder build -o ../../build/bin/library-builder .
 
+# Build the source-only ARM64 loader before compiling or testing the RShim device.
+[group("build")]
+build-rshim-assets:
+    bash "{{ justfile_directory() }}/devices/rshim/bootmedia/loader/build.sh"
+
 # Format every Go source file in the repository.
 [group("format")]
 fmt: _require-go
@@ -121,7 +126,8 @@ install-vm: _require-go
 
 # Run the short Go suite in the normal production build.
 [group("test")]
-test-short: _require-go
+test-short: _require-go build-rshim-assets
+    just --justfile "{{ justfile_directory() }}/devices/rshim/bootmedia/loader/Justfile" test
     go test ./...
     go -C tools/builder test ./...
     for module in {{ device_modules }}; do go -C "{{ justfile_directory() }}/$module" test ./...; done
@@ -165,7 +171,7 @@ test-compat base:
 
 # Run the host-safe Go suite with the race detector.
 [group("test")]
-test-race: _require-go
+test-race: _require-go build-rshim-assets
     go test -race -timeout 30m ./...
     for module in {{ device_modules }}; do go -C "{{ justfile_directory() }}/$module" test -race -timeout 30m ./...; done
 
@@ -191,7 +197,7 @@ require-library-kvm:
 
 # Run Go's static analysis.
 [group("check")]
-vet: _require-go
+vet: _require-go build-rshim-assets
     go vet ./...
     go -C tools/builder vet ./...
     for module in {{ device_modules }}; do go -C "{{ justfile_directory() }}/$module" vet ./...; done
@@ -232,7 +238,7 @@ actionlint: _require-actionlint
 
 # Scan Go code for security problems. Suppressions must be narrow and justified.
 [group("check")]
-gosec: _require-go _require-gosec
+gosec: _require-go _require-gosec build-rshim-assets
     "{{ justfile_directory() }}/build/tools/gosec" \
         -quiet -nosec-require-rules -nosec-require-justification ./...
     cd tools/builder && "{{ justfile_directory() }}/build/tools/gosec" \
@@ -241,7 +247,7 @@ gosec: _require-go _require-gosec
 
 # Run the full configured Staticcheck suite.
 [group("check")]
-staticcheck: _require-go _require-staticcheck
+staticcheck: _require-go _require-staticcheck build-rshim-assets
     "{{ justfile_directory() }}/build/tools/staticcheck" ./...
     cd tools/builder && "{{ justfile_directory() }}/build/tools/staticcheck" ./...
     for module in {{ device_modules }}; do (cd "{{ justfile_directory() }}/$module" && "{{ justfile_directory() }}/build/tools/staticcheck" ./...); done

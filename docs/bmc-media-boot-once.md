@@ -19,6 +19,12 @@ not make data-only media bootable: the uploaded block image must contain a
 bootloader compatible with the target's architecture and firmware. A primary
 disk is required.
 
+BMC media and native-device uploads such as RShim use the same media selection,
+content verification, read-only attachment, execution gate and recovery path.
+The BMC protocol still requires its own inserted media and power binding; a BMC
+cannot select a device-owned upload. See the
+[shared boot architecture](device-lifecycle-design.md#shared-media-boot-model-and-execution).
+
 Installer media should have filesystem labels and UUIDs distinct from the
 primary OS. Duplicate identifiers can make a guest bootloader or root-device
 lookup choose the wrong filesystem even when firmware selects the correct disk.
@@ -169,6 +175,12 @@ boot intent. Legacy incomplete launches without a trustworthy reserved source,
 or without an exact generation, retain an explicit obstruction instead of
 silently guessing which device to execute. Inspect those records and explicitly
 stop/reselect/start when the intended source cannot be recovered from evidence.
+
+Native-device boot writes the same `media` representation directly into the
+existing JSON fields. This adds no database migration. Existing BMC selections
+remain unchanged, including their IDs and accepted runtime generations.
+Owner-specific authority remains part of the saved selection and is rechecked
+before execution.
 
 Background media cleanup respects the target's operation claim while an upload
 is active and rechecks its state before removal. This prevents an in-progress
