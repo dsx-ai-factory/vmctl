@@ -32,6 +32,7 @@ type Store interface {
 	CompareAndSwapVolumePhase(context.Context, string, domain.VolumePhase, domain.VolumePhase) (domain.Volume, error)
 	BeginVolumeRemoval(context.Context, string) (domain.Volume, error)
 	BeginMediaVolumeRemoval(context.Context, string, string, string) (domain.Volume, error)
+	BeginDeviceMediaVolumeRemoval(context.Context, string, string) (domain.Volume, error)
 	AbortMediaVolumeCreation(context.Context, string) error
 	RemoveDeletingVolume(context.Context, string) error
 }
@@ -47,7 +48,7 @@ func Path(stateDir, id string) (string, error) {
 	if stateDir == "." || !filepath.IsAbs(stateDir) {
 		return "", invalidOperation("state directory is unavailable")
 	}
-	if id == "" || filepath.Base(id) != id || id == "." || id == ".." {
+	if id == "" || filepath.Base(id) != id || id == "." || id == ".." || strings.ContainsAny(id, "\\\x00") {
 		return "", invalidOperation("volume identity is unsafe")
 	}
 	return filepath.Join(stateDir, "volumes", id, blockFileName), nil
@@ -131,9 +132,11 @@ func (s Service) Import(ctx context.Context, requested domain.Volume, source io.
 	}
 	if source == nil || requested.ID == "" || requested.Name == "" ||
 		requested.Type != domain.VolumeTypeMedia || requested.SizeBytes <= 0 ||
-		requested.Phase != domain.VolumeCreating || !validSHA256(requested.ContentSHA256) ||
-		requested.OwnerBMCMachineID == "" || requested.OwnerTargetID == "" {
+		requested.Phase != domain.VolumeCreating || !validSHA256(requested.ContentSHA256) {
 		return domain.Volume{}, invalidOperation("virtual media import request is incomplete")
+	}
+	if err := requested.ValidateMediaOwnership(); err != nil {
+		return domain.Volume{}, err
 	}
 	expectedPath, err := Path(s.Store.Dir(), requested.ID)
 	if err != nil {
@@ -159,14 +162,14 @@ func (s Service) Import(ctx context.Context, requested domain.Volume, source io.
 		return domain.Volume{}, &diagnostic.Error{
 			Code: diagnostic.CodeConflict, Summary: "saved virtual media does not match the requested upload",
 			Fields: []diagnostic.Field{{Label: "volume", Value: requested.Name}},
-			Hint:   "list the BMC virtual media and retry with a new upload",
+			Hint:   "list the managed media and retry with a new upload",
 		}
 	}
 	if mediaVolume.Phase == domain.VolumeDeleting {
 		return domain.Volume{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "virtual media deletion is in progress", Fields: []diagnostic.Field{{Label: "volume", Value: mediaVolume.Name}}}
 	}
 	if mediaVolume.Phase == domain.VolumeReady {
-		if err := validateImportedBlockFile(mediaVolume); err != nil {
+		if err := validateImportedBlockFile(ctx, mediaVolume); err != nil {
 			return domain.Volume{}, err
 		}
 		return mediaVolume, nil
@@ -177,7 +180,7 @@ func (s Service) Import(ctx context.Context, requested domain.Volume, source io.
 		return domain.Volume{}, s.abortImport(ctx, mediaVolume, storageError(mediaVolume, "create storage directory", err))
 	}
 	if err := action.Do(ctx, "store uploaded virtual media block image", func() error {
-		return importBlockFile(mediaVolume, source)
+		return importBlockFile(ctx, mediaVolume, contextReader{ctx: ctx, source: source})
 	}); err != nil {
 		var mismatch *checksumMismatchError
 		if errors.As(err, &mismatch) {
@@ -192,7 +195,7 @@ func (s Service) Import(ctx context.Context, requested domain.Volume, source io.
 	}
 	ready, err := s.Store.CompareAndSwapVolumePhase(ctx, mediaVolume.ID, domain.VolumeCreating, domain.VolumeReady)
 	if err != nil {
-		return domain.Volume{}, err
+		return domain.Volume{}, s.abortImport(ctx, mediaVolume, err)
 	}
 	return ready, nil
 }
@@ -201,7 +204,21 @@ func sameMediaImport(saved, requested domain.Volume) bool {
 	return saved.ID == requested.ID && saved.Name == requested.Name && saved.Type == requested.Type &&
 		saved.Path == requested.Path && saved.SizeBytes == requested.SizeBytes &&
 		saved.ContentSHA256 == requested.ContentSHA256 &&
-		saved.OwnerBMCMachineID == requested.OwnerBMCMachineID && saved.OwnerTargetID == requested.OwnerTargetID
+		saved.OwnerBMCMachineID == requested.OwnerBMCMachineID && saved.OwnerTargetID == requested.OwnerTargetID &&
+		((saved.OwnerDevice == nil && requested.OwnerDevice == nil) ||
+			(saved.OwnerDevice != nil && requested.OwnerDevice != nil && *saved.OwnerDevice == *requested.OwnerDevice))
+}
+
+type contextReader struct {
+	ctx    context.Context
+	source io.Reader
+}
+
+func (r contextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.source.Read(p)
 }
 
 type checksumMismatchError struct{ received string }
@@ -215,9 +232,9 @@ func validSHA256(value string) bool {
 	return err == nil && len(decoded) == sha256.Size && value == strings.ToLower(value)
 }
 
-func importBlockFile(volume domain.Volume, source io.Reader) (returnErr error) {
+func importBlockFile(ctx context.Context, volume domain.Volume, source io.Reader) (returnErr error) {
 	if _, err := os.Lstat(volume.Path); err == nil {
-		return validateImportedBlockFile(volume)
+		return validateImportedBlockFile(ctx, volume)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -246,6 +263,15 @@ func importBlockFile(volume domain.Volume, source io.Reader) (returnErr error) {
 	if err != nil {
 		return fmt.Errorf("copy %d of %d virtual media bytes: %w", written, volume.SizeBytes, err)
 	}
+	// Device streams use EOF as their explicit commit marker. BMC uploads are
+	// length-delimited by the protocol adapter before reaching this importer.
+	var extra [1]byte
+	if n, err := source.Read(extra[:]); n != 0 || err != io.EOF {
+		if err == nil {
+			err = errors.New("extra upload data or missing commit marker")
+		}
+		return fmt.Errorf("virtual media upload did not end at its declared size: %w", err)
+	}
 	received := hex.EncodeToString(hash.Sum(nil))
 	if received != volume.ContentSHA256 {
 		return &checksumMismatchError{received: received}
@@ -267,15 +293,33 @@ func importBlockFile(volume domain.Volume, source io.Reader) (returnErr error) {
 	if err != nil {
 		return err
 	}
-	if err := directory.Sync(); err != nil {
-		return errors.Join(err, directory.Close())
+	if err := errors.Join(directory.Sync(), directory.Close()); err != nil {
+		return err
 	}
-	return directory.Close()
+	// Persist the volume directory and, on the first upload, the volumes
+	// directory itself before publishing ready in the database.
+	for _, path := range []string{filepath.Dir(filepath.Dir(volume.Path)), filepath.Dir(filepath.Dir(filepath.Dir(volume.Path)))} {
+		parent, err := os.Open(path) // #nosec G304 -- validated volume storage parents
+		if err != nil {
+			return err
+		}
+		if err := errors.Join(parent.Sync(), parent.Close()); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-func validateImportedBlockFile(volume domain.Volume) (returnErr error) {
+func validateImportedBlockFile(ctx context.Context, volume domain.Volume) (returnErr error) {
 	if err := validateBlockFile(volume); err != nil {
 		return err
+	}
+	info, err := os.Lstat(volume.Path)
+	if err != nil {
+		return storageError(volume, "inspect uploaded block image", err)
+	}
+	if info.Mode().Perm()&0077 != 0 {
+		return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "virtual media block image permissions changed", Fields: []diagnostic.Field{{Label: "volume", Value: volume.ID}, {Label: "expected access", Value: "owner only"}}}
 	}
 	file, err := os.Open(volume.Path) // #nosec G304 -- saved path is validated against the state directory before import
 	if err != nil {
@@ -283,7 +327,7 @@ func validateImportedBlockFile(volume domain.Volume) (returnErr error) {
 	}
 	defer func() { returnErr = errors.Join(returnErr, file.Close()) }()
 	hash := sha256.New()
-	if _, err := io.Copy(hash, file); err != nil {
+	if _, err := io.Copy(hash, contextReader{ctx: ctx, source: file}); err != nil {
 		return storageError(volume, "verify uploaded block image", err)
 	}
 	received := hex.EncodeToString(hash.Sum(nil))
@@ -297,10 +341,57 @@ func validateImportedBlockFile(volume domain.Volume) (returnErr error) {
 	return nil
 }
 
+// ValidateMedia checks the saved immutable image, including migrated device
+// paths. Owner-specific authorization belongs to the calling media policy.
+func (s Service) ValidateMedia(ctx context.Context, id string) (domain.Volume, error) {
+	media, err := s.ResolveMedia(ctx, id)
+	if err != nil {
+		return domain.Volume{}, err
+	}
+	if err := validateImportedBlockFile(ctx, media); err != nil {
+		return domain.Volume{}, err
+	}
+	return media, ctx.Err()
+}
+
+// ResolveMedia validates the saved storage identity without rehashing content.
+func (s Service) ResolveMedia(ctx context.Context, id string) (domain.Volume, error) {
+	media, err := s.Store.ResolveVolume(ctx, id)
+	if err != nil {
+		return domain.Volume{}, err
+	}
+	if media.Type != domain.VolumeTypeMedia || media.Phase != domain.VolumeReady {
+		return domain.Volume{}, invalidOperation("selected media is not ready")
+	}
+	if err := s.validateStoragePath(media); err != nil {
+		return domain.Volume{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return domain.Volume{}, err
+	}
+	return media, ctx.Err()
+}
+
 func (s Service) abortImport(ctx context.Context, volume domain.Volume, primary error) error {
 	cleanupCtx := context.WithoutCancel(ctx)
+	// A failed acknowledgement can follow a committed transition to ready.
+	// Preserve that image: recovery must inspect durable state, not infer a
+	// failed upload from the caller's error alone.
+	current, err := s.Store.ResolveVolume(cleanupCtx, volume.ID)
+	if errors.Is(err, identifier.ErrNotFound) {
+		return primary
+	}
+	if err != nil {
+		return diagnostic.WithRelated(primary, err)
+	}
+	if current.Phase != domain.VolumeCreating {
+		return primary
+	}
+	if !sameMediaImport(current, volume) {
+		return diagnostic.WithRelated(primary, invalidOperation("saved media ownership changed during upload cleanup"))
+	}
 	removeErr := action.Do(cleanupCtx, "remove rejected virtual media storage", func() error {
-		return os.RemoveAll(filepath.Dir(volume.Path))
+		return removeVolumeStorage(volume)
 	})
 	if removeErr != nil {
 		// Retain the creating intent whenever storage cleanup is incomplete.
@@ -382,17 +473,32 @@ func (s Service) DestroyMedia(ctx context.Context, bmcMachineID, targetMachineID
 	return s.destroyRecorded(ctx, mediaVolume)
 }
 
-func (s Service) destroyRecorded(ctx context.Context, volume domain.Volume) (domain.Volume, error) {
-	expected, err := Path(s.Store.Dir(), volume.ID)
+// DestroyDeviceMedia requires the caller to hold the target operation claim.
+func (s Service) DestroyDeviceMedia(ctx context.Context, target, id string) (domain.Volume, error) {
+	media, err := s.Store.BeginDeviceMediaVolumeRemoval(ctx, target, id)
 	if err != nil {
 		return domain.Volume{}, err
 	}
-	if volume.Path != expected {
-		return domain.Volume{}, invalidOperation("saved volume storage target is unsafe")
+	return s.destroyRecorded(ctx, media)
+}
+
+func (s Service) validateStoragePath(volume domain.Volume) error {
+	expected, err := Path(s.Store.Dir(), volume.ID)
+	if err != nil {
+		return err
+	}
+	if volume.Path == expected {
+		return nil
+	}
+	return invalidOperation("saved volume storage target is unsafe")
+}
+
+func (s Service) destroyRecorded(ctx context.Context, volume domain.Volume) (domain.Volume, error) {
+	if err := s.validateStoragePath(volume); err != nil {
+		return domain.Volume{}, err
 	}
 	if err := action.Do(ctx, "remove volume block storage", func() error {
-		err := os.RemoveAll(filepath.Dir(volume.Path))
-		return err
+		return removeVolumeStorage(volume)
 	}); err != nil {
 		return domain.Volume{}, storageError(volume, "remove block storage", err)
 	}
@@ -400,6 +506,23 @@ func (s Service) destroyRecorded(ctx context.Context, volume domain.Volume) (dom
 		return domain.Volume{}, err
 	}
 	return volume, nil
+}
+
+// removeVolumeStorage persists payload removal before the catalog loses the
+// owner. A retry can still resolve ownership entirely from the database.
+func removeVolumeStorage(volume domain.Volume) error {
+	directory := filepath.Dir(volume.Path)
+	if err := os.RemoveAll(directory); err != nil {
+		return err
+	}
+	parent, err := os.Open(filepath.Dir(directory)) // #nosec G304 -- validated volume storage path
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return errors.Join(parent.Sync(), parent.Close())
 }
 
 func storageError(volume domain.Volume, stage string, cause error) error {

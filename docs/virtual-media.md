@@ -82,7 +82,7 @@ Stack reconciliation preserves BMC-managed media independently of the YAML
 machine. Do not declare firmware media as a stack data volume. Changes to
 declared data-volume identities, order, or read-only settings remain errors.
 
-Every media volume is owned by the exact BMC/target relationship. Removing
+Every BMC media volume is owned by the exact BMC/target relationship. Removing
 either machine, removing `power_target`, or retargeting the relationship first
 ejects and destroys all media owned by the old pair. If storage cleanup fails,
 the relationship or machine removal fails instead of orphaning the media.
@@ -92,3 +92,10 @@ Startup reconciliation removes interrupted create/delete records.
 type `media`. `vm volume inspect` shows media ownership and the content digest.
 The ordinary `vm volume rm` path refuses media volumes; their owning BMC must
 use `destroy`.
+
+BMC and native-device media share the volume catalog, content importer, total
+byte budget, boot execution and cleanup infrastructure. Native-device media
+has a separate attachment owner and is excluded from this BMC API's lists and
+mutations. The ordinary volume-removal command also refuses that media; device
+replacement or target destruction removes it through the managed lifecycle.
+See the [shared media boot design](device-lifecycle-design.md#shared-media-boot-model-and-execution).

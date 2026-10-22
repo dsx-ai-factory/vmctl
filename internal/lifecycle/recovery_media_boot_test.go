@@ -3,13 +3,18 @@
 package lifecycle
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/nvidia-dev/vmctl/internal/backend"
+	"github.com/nvidia-dev/vmctl/internal/bootselection"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/media"
 	"github.com/nvidia-dev/vmctl/internal/state"
 )
 
@@ -299,5 +304,81 @@ func TestRecoveryAfterMachineDeletionCompletesWithoutBoot(t *testing.T) {
 	}
 	if provider.starts != 0 || provider.resumes != 0 {
 		t.Fatal("recovery revived a deleted machine")
+	}
+}
+
+func TestMediaBootRecoverySharesAttachmentAndIntegrityChecks(t *testing.T) {
+	for _, ownerKind := range []string{"bmc", "device"} {
+		for _, scenario := range []string{"paused", "corrupt paused", "already executing"} {
+			t.Run(ownerKind+"/"+scenario, func(t *testing.T) {
+				var store *state.Store
+				if ownerKind == "bmc" {
+					store, _, _ = newMediaLifecycle(t)
+				} else {
+					var owner domain.Volume
+					store, _, _, owner = deviceBootLifecycle(t)
+					v, err := media.NewService(store).Import(t.Context(), owner, bytes.NewBufferString("media"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					selection := v.BootSelection()
+					if _, err := store.Update(t.Context(), "target", func(m *domain.Machine) error {
+						m.BootSetting = &domain.BootSetting{ID: "selected", Lifetime: domain.BootOnce, Option: domain.BootOption{Source: domain.BootMedia, Media: &selection}}
+						return nil
+					}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				machine, err := store.Update(t.Context(), "target", func(m *domain.Machine) error {
+					intent := bootselection.Reserve(*m, "accepted")
+					m.BootIntent = &intent
+					m.Runtime = &domain.Runtime{Generation: "original-generation", Phase: domain.RuntimeLaunching, PIDFile: "/runtime/qemu.pid", QMPPath: "/runtime/qmp.sock"}
+					return nil
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				selected, err := store.ResolveVolume(t.Context(), machine.BootIntent.Option.Media.MediaID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				provider := &durableBootBackend{execution: backend.BootPaused}
+				if scenario != "paused" {
+					if err := os.Chmod(selected.Path, 0600); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(selected.Path, bytes.Repeat([]byte("x"), int(selected.SizeBytes)), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if scenario == "already executing" {
+					provider.execution = backend.BootExecuting
+				}
+				err = NewMachineService(store, nil, provider, nil).Recover(t.Context(), "target")
+				saved, readErr := store.Resolve(t.Context(), "target")
+				if readErr != nil {
+					t.Fatal(readErr)
+				}
+				if scenario == "corrupt paused" {
+					if !diagnostic.IsCode(err, diagnostic.CodeCorrupt) || provider.resumes != 0 || saved.BootIntent == nil {
+						t.Fatalf("corrupt media resumed: %v %+v", err, saved)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if saved.State != domain.MachineRunning || saved.BootIntent != nil || saved.Runtime.Generation != "original-generation" || provider.starts != 0 {
+					t.Fatalf("recovery replayed boot: %+v", saved)
+				}
+				if scenario == "paused" {
+					if provider.resumes != 1 || provider.resumeOptions.BootMedia == nil || provider.resumeOptions.BootMedia.VolumeID != selected.ID || provider.resumeOptions.BootMedia.Path != selected.Path || !provider.resumeOptions.BootMedia.ReadOnly {
+						t.Fatalf("shared attachment lost: %+v", provider.resumeOptions)
+					}
+				} else if provider.resumes != 0 {
+					t.Fatal("executing generation resumed twice")
+				}
+			})
+		}
 	}
 }

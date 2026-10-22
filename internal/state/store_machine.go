@@ -298,6 +298,9 @@ func (s *Store) Remove(ctx context.Context, target string) (domain.Machine, erro
 			if err := s.ValidateMachineRemoval(machine); err != nil {
 				return err
 			}
+			if err := rejectOwnedDeviceMedia(ctx, conn, machine.ID, ""); err != nil {
+				return err
+			}
 			if _, err := conn.ExecContext(ctx, `DELETE FROM machines WHERE id = ?`, machine.ID); err != nil {
 				return fmt.Errorf("remove machine %q: %w", machine.Name, err)
 			}

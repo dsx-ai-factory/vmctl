@@ -177,3 +177,11 @@ func TestChipEndpointCreatesNoNativeFrontendOrPeer(t *testing.T) {
 		t.Fatalf("wrong scope: %+v", native.Daemon)
 	}
 }
+
+func TestChipControllerGetsDaemonWithoutHostObservation(t *testing.T) {
+	host := domain.DeviceAttachment{DeviceID: "board", Port: "host", Descriptor: domain.DeviceDescriptor{Ports: map[string]device.PCIInterface{"host": {}, "chip": {Chip: true}}}}
+	request := startRequest(domain.Machine{Devices: []domain.DeviceAttachment{host}}, domain.NetworkAttachment{}, backend.StartOptions{DeviceStateDirectory: "/catalog"})
+	if len(request.Devices) != 1 || request.Devices[0].Daemon == nil || request.ObserveLifecycle {
+		t.Fatalf("scoped chip control missing or implicit host observation: %+v", request)
+	}
+}

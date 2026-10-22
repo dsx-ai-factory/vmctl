@@ -369,3 +369,80 @@ func TestSetupRegistrationAndDescriptorFailures(t *testing.T) {
 		t.Fatalf("writer failure: %v", err)
 	}
 }
+
+func TestChipPowerControlDeclaration(t *testing.T) {
+	for _, declared := range []bool{false, true} {
+		model, err := configure("chip", metadataPeers{}, func(s *Setup) error {
+			if declared {
+				if err := s.ControlPower(); err != nil {
+					return err
+				}
+			}
+			return s.AttachChip()
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := model.description(); !got.Chip || got.PowerControl != declared {
+			t.Fatalf("declaration=%+v", got)
+		}
+		if err := model.ControlPower(); err == nil || err.Error() != "device setup is sealed" {
+			t.Fatalf("sealed mutation: %v", err)
+		}
+		if err := model.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := configure("host", metadataPeers{}, func(s *Setup) error {
+		if err := basicSetup(s); err != nil {
+			return err
+		}
+		if err := s.ControlPower(); err != nil {
+			return err
+		}
+		return s.Attach()
+	})
+	if err == nil || err.Error() != "device power control requires a chip port" {
+		t.Fatalf("PCI power ownership: %v", err)
+	}
+}
+
+func TestChipConsoleControlDeclaration(t *testing.T) {
+	for _, declared := range []bool{false, true} {
+		model, err := configure("chip", metadataPeers{}, func(s *Setup) error {
+			if declared {
+				if err := s.ControlConsole(); err != nil {
+					return err
+				}
+				if err := s.ControlConsole(); err == nil || err.Error() != "device setup accepts exactly one console control declaration" {
+					t.Fatalf("duplicate declaration: %v", err)
+				}
+			}
+			return s.AttachChip()
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := model.description(); !got.Chip || got.ConsoleControl != declared || got.PowerControl {
+			t.Fatalf("declaration=%+v", got)
+		}
+		if err := model.ControlConsole(); err == nil || err.Error() != "device setup is sealed" {
+			t.Fatalf("sealed mutation: %v", err)
+		}
+		if err := model.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := configure("host", metadataPeers{}, func(s *Setup) error {
+		if err := basicSetup(s); err != nil {
+			return err
+		}
+		if err := s.ControlConsole(); err != nil {
+			return err
+		}
+		return s.Attach()
+	})
+	if err == nil || err.Error() != "device console control requires a chip port" {
+		t.Fatalf("PCI console ownership: %v", err)
+	}
+}

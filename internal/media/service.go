@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// Package media owns BMC/target-scoped virtual-media policy. Uploaded content
-// remains an opaque block image; this package never interprets its filesystem.
+// Package media owns managed boot media for BMC and native-device callers.
+// Upload, boot resolution, recovery and cleanup share one content lifecycle.
 package media
 
 import (
@@ -21,6 +21,7 @@ import (
 const MaximumUploadBytes int64 = 4 << 30
 
 type Store interface {
+	ValidateMediaBoot(context.Context, string, domain.MediaBootSelection) (domain.Volume, error)
 	vmvolume.Store
 	ListMediaVolumes(context.Context, string, string) ([]domain.Volume, error)
 	ListMediaVolumesOwnedByMachine(context.Context, string) ([]domain.Volume, error)
@@ -43,30 +44,84 @@ func NewService(store Store) Service {
 }
 
 func (s Service) Create(ctx context.Context, binding domain.PowerBinding, sizeBytes int64, contentSHA256 string, source io.Reader) (domain.Volume, error) {
+	if binding.BMCMachineID == "" || binding.TargetMachineID == "" {
+		return domain.Volume{}, invalid("virtual media upload is incomplete")
+	}
+	return s.Import(ctx, domain.Volume{OwnerBMCMachineID: binding.BMCMachineID, OwnerTargetID: binding.TargetMachineID, SizeBytes: sizeBytes, ContentSHA256: contentSHA256}, source)
+}
+
+// Import accepts opaque bytes with daemon-resolved ownership. Callers hold the
+// target operation claim; native-device EOF is its explicit upload commit.
+func (s Service) Import(ctx context.Context, requested domain.Volume, source io.Reader) (domain.Volume, error) {
 	if s.Store == nil || s.NewID == nil || s.Now == nil {
 		return domain.Volume{}, unavailable("virtual media service is not configured")
 	}
-	if binding.BMCMachineID == "" || binding.TargetMachineID == "" || source == nil || sizeBytes <= 0 {
+	if source == nil || requested.SizeBytes <= 0 {
 		return domain.Volume{}, invalid("virtual media upload is incomplete")
 	}
-	if sizeBytes > MaximumUploadBytes {
+	if requested.SizeBytes > MaximumUploadBytes {
 		return domain.Volume{}, &diagnostic.Error{
 			Code: diagnostic.CodeInvalidInput, Summary: "virtual media upload is too large",
-			Fields: []diagnostic.Field{{Label: "maximum size", Value: fmt.Sprintf("%d bytes", MaximumUploadBytes)}, {Label: "received size", Value: fmt.Sprintf("%d bytes", sizeBytes)}},
+			Fields: []diagnostic.Field{
+				{Label: "maximum size", Value: fmt.Sprintf("%d bytes", MaximumUploadBytes)},
+				{Label: "received size", Value: fmt.Sprintf("%d bytes", requested.SizeBytes)},
+			},
 		}
 	}
 	id, err := s.NewID()
 	if err != nil {
 		return domain.Volume{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "virtual media identity cannot be created", Cause: err}
 	}
-	mediaVolume := domain.Volume{
+	v := domain.Volume{
 		ID: id, Name: "media-" + shortID(id), Type: domain.VolumeTypeMedia,
-		SizeBytes: sizeBytes, Phase: domain.VolumeCreating,
-		ContentSHA256:     strings.ToLower(contentSHA256),
-		OwnerBMCMachineID: binding.BMCMachineID, OwnerTargetID: binding.TargetMachineID,
-		CreatedAt: s.Now().UTC(),
+		Phase: domain.VolumeCreating, SizeBytes: requested.SizeBytes,
+		ContentSHA256:     strings.ToLower(requested.ContentSHA256),
+		OwnerBMCMachineID: requested.OwnerBMCMachineID, OwnerTargetID: requested.OwnerTargetID,
+		OwnerDevice: requested.BootSelection().OwnerDevice, CreatedAt: s.Now().UTC(),
 	}
-	return s.Volumes.Import(ctx, mediaVolume, source)
+	if err := v.ValidateMediaOwnership(); err != nil {
+		return domain.Volume{}, err
+	}
+	return s.Volumes.Import(ctx, v, source)
+}
+
+// ResolveBoot validates current ownership and immutable bytes and returns the
+// same read-only attachment for either caller. No caller supplies a host path.
+func (s Service) ResolveBoot(ctx context.Context, target string, selection domain.MediaBootSelection) (domain.VolumeAttachment, error) {
+	if err := s.ValidateBoot(ctx, target, selection); err != nil {
+		return domain.VolumeAttachment{}, err
+	}
+	v, err := s.Volumes.ValidateMedia(ctx, selection.MediaID)
+	if err != nil {
+		return domain.VolumeAttachment{}, err
+	}
+	return v.BootAttachment(), nil
+}
+
+// ValidateBoot is also the execution fence immediately before CPUs run.
+func (s Service) ValidateBoot(ctx context.Context, target string, selection domain.MediaBootSelection) error {
+	if s.Store == nil {
+		return unavailable("virtual media store is unavailable")
+	}
+	_, err := s.Store.ValidateMediaBoot(ctx, target, selection)
+	return err
+}
+
+// ReplaceDeviceMedia removes only the old device upload. BMC slots are not
+// affected by a native-device request. The target operation claim is held.
+func (s Service) ReplaceDeviceMedia(ctx context.Context, target string) error {
+	volumes, err := s.Store.ListMediaVolumesOwnedByMachine(ctx, target)
+	if err != nil {
+		return err
+	}
+	for _, v := range volumes {
+		if v.OwnerDevice != nil && v.OwnerTargetID == target {
+			if _, err := s.Volumes.DestroyDeviceMedia(ctx, target, v.ID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (s Service) List(ctx context.Context, binding domain.PowerBinding) ([]domain.Volume, error) {
@@ -131,13 +186,17 @@ func (s Service) reconcileVolume(ctx context.Context, volume domain.Volume) (ret
 			}
 		}
 	}()
-	volumes, err := s.Store.ListMediaVolumes(ctx, volume.OwnerBMCMachineID, volume.OwnerTargetID)
+	volumes, err := s.Store.ListMediaVolumesOwnedByMachine(ctx, volume.OwnerTargetID)
 	if err != nil {
 		return err
 	}
 	for _, current := range volumes {
 		if current.ID != volume.ID || current.Phase == domain.VolumeReady {
 			continue
+		}
+		if current.OwnerDevice != nil {
+			_, err := s.Volumes.DestroyDeviceMedia(ctx, current.OwnerTargetID, current.ID)
+			return err
 		}
 		binding := domain.PowerBinding{BMCMachineID: current.OwnerBMCMachineID, TargetMachineID: current.OwnerTargetID}
 		_, err := s.Destroy(ctx, binding, current.ID)
@@ -158,6 +217,12 @@ func (s Service) DestroyOwnedByMachine(ctx context.Context, machineID string) er
 		return err
 	}
 	for _, mediaVolume := range volumes {
+		if mediaVolume.OwnerDevice != nil {
+			if _, err := s.Volumes.DestroyDeviceMedia(ctx, mediaVolume.OwnerTargetID, mediaVolume.ID); err != nil {
+				return err
+			}
+			continue
+		}
 		binding := domain.PowerBinding{BMCMachineID: mediaVolume.OwnerBMCMachineID, TargetMachineID: mediaVolume.OwnerTargetID}
 		if mediaVolume.AttachedMachineID != "" {
 			if _, err := s.Eject(ctx, binding, mediaVolume.ID); err != nil {

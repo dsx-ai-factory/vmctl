@@ -63,6 +63,12 @@ type PCIIdentity struct {
 type PCIInterface struct {
 	// Network declares one optional managed Ethernet uplink, without another PCI function.
 	Network bool `json:"network,omitempty"`
+	// PowerControl declares ownership of this chip's power and boot lifecycle.
+	// It is device metadata, not a stack lifecycle grant. Existing packages omit it.
+	PowerControl bool `json:"power_control,omitempty"`
+	// ConsoleControl declares exclusive serial access to this chip.
+	// It is independent of power ownership and absent from existing packages.
+	ConsoleControl bool `json:"console_control,omitempty"`
 	// Chip declares a VM-backed chip power endpoint with no PCI presentation.
 	Chip           bool        `json:"chip,omitempty"`
 	PCI            PCIIdentity `json:"pci,omitzero"`

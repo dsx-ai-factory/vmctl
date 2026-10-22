@@ -31,7 +31,6 @@ source "qemu" "tor" {
   disk_image           = true
   qemu_binary          = "qemu-system-aarch64"
   machine_type         = "virt"
-  accelerator          = "kvm"
   cpu_model            = "host"
   efi_boot             = true
   efi_firmware_code    = "/usr/share/AAVMF/AAVMF_CODE.fd"

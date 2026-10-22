@@ -148,6 +148,9 @@ func (b *Backend) ConnectConsole(ctx context.Context, machine domain.Machine) (i
 	if err == nil {
 		return connection, nil
 	}
+	if d := diagnostic.Primary(err); d != nil {
+		return nil, &diagnostic.Error{Code: d.Code, Summary: d.Summary, Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Cause: err}
+	}
 	fields := []diagnostic.Field{{Label: "machine", Value: machine.Name}}
 	var path *toolqemu.PathError
 	if errors.As(err, &path) {
@@ -177,6 +180,7 @@ func (b *Backend) StartWithBootGate(ctx context.Context, machine domain.Machine,
 }
 
 func (b *Backend) start(ctx context.Context, machine domain.Machine, attachment domain.NetworkAttachment, options backend.StartOptions, commit func(context.Context) error) (_ *domain.Runtime, returnErr error) {
+	machine = withBootMedia(machine, options)
 	if bootOption(machine).Media != nil {
 		if err := bootselection.ValidateMedia(machine, *bootOption(machine).Media); err != nil {
 			return nil, err
@@ -337,7 +341,13 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 			}
 		}
 		var daemon *deviceipc.Configuration
-		if len(attached.Lifecycle) != 0 {
+		// A host may control a chip without observing its own VM. Authentication
+		// exposes only the sibling grants that vmd checks on every operation.
+		chipBound := false
+		for _, port := range attached.Descriptor.Ports {
+			chipBound = chipBound || port.Chip
+		}
+		if len(attached.Lifecycle) != 0 || chipBound {
 			daemon = &deviceipc.Configuration{Attachment: deviceipc.Attachment{Directory: options.DeviceStateDirectory, DeviceID: attached.DeviceID, Port: attached.Port}}
 		}
 		// Power-only ports have no guest peer transport.
@@ -358,9 +368,9 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 		}
 		request.Devices = append(request.Devices, toolqemu.NativeDevice{Parameters: attached.Parameters, NetworkFile: uplink, NetworkRequired: networkRequired, PCIAddress: attached.PCIAddress, Daemon: daemon, Filesystem: attached.Descriptor.Filesystem, FilesystemDirectory: options.DeviceFilesystems[attached.DeviceID], Library: attached.Library, Interface: attached.Descriptor.Ports[attached.Port], Configuration: configuration})
 	}
-	for _, attached := range machine.Volumes {
+	for _, attached := range withBootMedia(machine, options).Volumes {
 		serial := domain.VolumeSerial(attached.VolumeID)
-		if attached.Type == domain.VolumeTypeMedia {
+		if attached.Type == domain.VolumeTypeMedia && attached.OwnerBMCID != "" {
 			serial = domain.MediaVolumeSerial(attached.OwnerBMCID, attached.OwnerTargetID)
 		}
 		request.Volumes = append(request.Volumes, toolqemu.Volume{
@@ -930,4 +940,23 @@ func (b *Backend) ReconcileTransport(ctx context.Context, machine domain.Machine
 		return transport.ReconcileTransport(ctx, target)
 	}
 	return nil
+}
+
+// withBootMedia combines the resolved boot attachment with persistent volumes.
+// Existing slots keep their order; transient media precedes them so interrupted
+// launches from older catalogs retain their runtime device index.
+func withBootMedia(machine domain.Machine, options backend.StartOptions) domain.Machine {
+	selection := bootOption(machine).Media
+	if selection == nil || options.BootMedia == nil {
+		return machine
+	}
+	machine.Volumes = append([]domain.VolumeAttachment(nil), machine.Volumes...)
+	for i, v := range machine.Volumes {
+		if v.VolumeID == selection.MediaID {
+			machine.Volumes[i] = *options.BootMedia
+			return machine
+		}
+	}
+	machine.Volumes = append([]domain.VolumeAttachment{*options.BootMedia}, machine.Volumes...)
+	return machine
 }

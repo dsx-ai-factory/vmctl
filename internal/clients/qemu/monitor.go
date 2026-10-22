@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net"
 	"strconv"
+	"sync"
 	"syscall"
 )
 
@@ -105,11 +106,8 @@ func (m qmpMonitor) AttachNIC(ctx context.Context, socket string, nic NIC) (retu
 	if err != nil {
 		return fmt.Errorf("connect QMP: %w", err)
 	}
-	defer func() {
-		if closeErr := conn.Close(); closeErr != nil {
-			returnErr = errors.Join(returnErr, fmt.Errorf("close QMP connection: %w", closeErr))
-		}
-	}()
+	finish := interruptQMP(ctx, conn)
+	defer func() { returnErr = finish(returnErr) }()
 	if deadline, ok := ctx.Deadline(); ok {
 		if err := conn.SetDeadline(deadline); err != nil {
 			return fmt.Errorf("set QMP deadline: %w", err)
@@ -230,11 +228,8 @@ func (m qmpMonitor) execute(ctx context.Context, socket, command string, argumen
 	if err != nil {
 		return nil, fmt.Errorf("connect QMP: %w", err)
 	}
-	defer func() {
-		if closeErr := conn.Close(); closeErr != nil {
-			returnErr = errors.Join(returnErr, fmt.Errorf("close QMP connection: %w", closeErr))
-		}
-	}()
+	finish := interruptQMP(ctx, conn)
+	defer func() { returnErr = finish(returnErr) }()
 	if deadline, ok := ctx.Deadline(); ok {
 		if err := conn.SetDeadline(deadline); err != nil {
 			return nil, fmt.Errorf("set QMP deadline: %w", err)
@@ -253,6 +248,33 @@ func (m qmpMonitor) execute(ctx context.Context, socket, command string, argumen
 		return nil, err
 	}
 	return qmpExecute(decoder, encoder, command, arguments)
+}
+
+// A deadline alone does not interrupt an operation canceled before that time.
+// Close exactly once, and join the cancellation callback before reading its
+// result so blocked greetings, commands and descriptor transfers all unwind.
+func interruptQMP(ctx context.Context, conn net.Conn) func(error) error {
+	var once sync.Once
+	var closeErr error
+	closeConn := func() { once.Do(func() { closeErr = conn.Close() }) }
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		closeConn()
+		close(done)
+	})
+	return func(primary error) error {
+		if !stop() {
+			<-done
+		}
+		closeConn()
+		if closeErr != nil {
+			primary = errors.Join(primary, fmt.Errorf("close QMP connection: %w", closeErr))
+		}
+		if primary != nil && ctx.Err() != nil {
+			primary = errors.Join(primary, ctx.Err())
+		}
+		return primary
+	}
 }
 
 func qmpExecute(decoder *json.Decoder, encoder *json.Encoder, command string, arguments map[string]any) (json.RawMessage, error) {

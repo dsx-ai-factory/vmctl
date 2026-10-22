@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+build:
+    bash build.sh
+
+test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    test_binary=$(mktemp)
+    trap 'rm -f -- "$test_binary"' EXIT
+    cc -std=c11 -O2 -Wall -Wextra -Werror main_test.c -o "$test_binary"
+    "$test_binary"

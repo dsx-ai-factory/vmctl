@@ -5,8 +5,11 @@ package lifecycle
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -91,9 +94,17 @@ func newMediaLifecycle(t *testing.T) (*state.Store, *gatedMediaBackend, MachineS
 	if err := store.ConfigurePowerBinding(t.Context(), "bmc", "target", time.Unix(1, 0)); err != nil {
 		t.Fatal(err)
 	}
+	data := make([]byte, 4096)
+	digest := sha256.Sum256(data)
 	volume := domain.Volume{ID: "installer", Name: "installer", Type: domain.VolumeTypeMedia,
 		Path: filepath.Join(store.Dir(), "volumes", "installer", "disk.raw"), SizeBytes: 4096,
-		Phase: domain.VolumeReady, ContentSHA256: strings.Repeat("a", 64), OwnerBMCMachineID: "bmc", OwnerTargetID: "target", CreatedAt: time.Unix(1, 0)}
+		Phase: domain.VolumeReady, ContentSHA256: hex.EncodeToString(digest[:]), OwnerBMCMachineID: "bmc", OwnerTargetID: "target", CreatedAt: time.Unix(1, 0)}
+	if err := os.MkdirAll(filepath.Dir(volume.Path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(volume.Path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.AddVolume(t.Context(), volume); err != nil {
 		t.Fatal(err)
 	}

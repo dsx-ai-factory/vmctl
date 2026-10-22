@@ -69,6 +69,9 @@ type RuntimeFactory func(context.Context, Scope) (Runtime, error)
 // Runtime groups the typed application capabilities composed for one scope.
 type Runtime struct {
 	machinePower     lifecycle.PowerControl
+	bootDeviceMedia  func(context.Context, string, func(context.Context) error, domain.Volume, io.Reader) (domain.Machine, error)
+	useDeviceMachine func(context.Context, string, func(context.Context) error, string, func(context.Context, domain.Machine) error) (domain.Machine, error)
+	deviceConsole    ConnectResolvedMachineConsole
 	ensureDeviceOn   func(context.Context, string, func(context.Context) error) (domain.Machine, error)
 	StateDir         string
 	VMDConfig        vmdconfig.VMDConfig

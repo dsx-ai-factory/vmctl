@@ -1,0 +1,55 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Guest-only QEMU linux-user compatibility; upstream DPF binaries are unchanged.
+
+--- a/linux-user/mmap.c
++++ b/linux-user/mmap.c
+@@ -491,7 +491,18 @@
+          */
+         repeat = (ptr == prev ? repeat + 1 : 0);
+ 
+-        if (h2g_valid(ptr + size - 1)) {
++        /* Match x86's default 47-bit mmap window on wider-address hosts.
++         * The fixed vsyscall mapping does not pass through this allocator.
++         * Explicit high-address hints retain their existing behavior.
++         */
++        bool valid = h2g_valid(ptr + size - 1);
++#ifdef TARGET_X86_64
++        if (valid && start < (1ull << TARGET_VIRT_ADDR_SPACE_BITS)) {
++            valid = h2g(ptr + size - 1) <
++                    (1ull << TARGET_VIRT_ADDR_SPACE_BITS);
++        }
++#endif
++        if (valid) {
+             addr = h2g(ptr);
+ 
+             if ((addr & (align - 1)) == 0) {
+@@ -945,6 +956,28 @@
+         }
+     }
+ 
++#ifdef TARGET_X86_64
++    /* Reserve normal x86 mappings in its default mmap window before asking
++     * a wider-address host kernel to install them.  Fixed mappings (including
++     * vsyscall) and explicit high-address hints keep their existing semantics.
++     */
++    if (!reserved_va && !(flags & (MAP_FIXED | MAP_FIXED_NOREPLACE)) &&
++        start < (1ull << TARGET_VIRT_ADDR_SPACE_BITS)) {
++        abi_ulong real_start = start & -host_page_size;
++        off_t host_offset = offset & -host_page_size;
++        size_t real_len = len + offset - host_offset;
++        abi_ulong align = MAX(host_page_size, TARGET_PAGE_SIZE);
++
++        start = mmap_find_vma(real_start, real_len, align);
++        if (start == (abi_ulong)-1) {
++            errno = ENOMEM;
++            return -1;
++        }
++        start += offset - host_offset;
++        flags |= MAP_FIXED;
++    }
++#endif
++
+     host_prot = target_to_host_prot(target_prot);
+ 
+     if (host_page_size == TARGET_PAGE_SIZE) {
