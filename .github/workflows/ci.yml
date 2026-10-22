@@ -45,6 +45,11 @@ jobs:
           INSTALL_DIR: ${{ runner.temp }}/vm-tools/bin
         run: ./install_just.sh
 
+      - name: Install RShim loader build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes clang lld
+
       - name: Run host-safe tests
         run: just test-short
 
@@ -110,7 +115,10 @@ jobs:
 
       - name: Install static analysis tools
         if: matrix.install_analysis_tools
-        run: just install-check-tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes clang lld
+          just install-check-tools
 
       - name: Run check
         env:

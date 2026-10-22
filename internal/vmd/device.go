@@ -64,13 +64,21 @@ func (s *Server) serveDevice(ctx context.Context, conn *net.UnixConn, attachment
 		}
 		return wire.Send(deviceipc.Message{Error: deviceipc.Error(err)})
 	}
-	var chips []string
+	var chips, powerControl []string
+	grants := make(map[string][]string)
 	for _, port := range scope.device.Ports {
-		if slices.Contains(port.Lifecycle, "ensure_on") {
+		grants[port.Name] = slices.Clone(port.Lifecycle)
+		if scope.device.AllowsOperation(port, "console") && !slices.Contains(grants[port.Name], "console") {
+			grants[port.Name] = append(grants[port.Name], "console")
+		}
+		if scope.device.Descriptor.Ports[port.Name].PowerControl {
+			powerControl = append(powerControl, port.Name)
+		}
+		if scope.device.AllowsOperation(port, "ensure_on") {
 			chips = append(chips, port.Name)
 		}
 	}
-	if err := wire.Send(deviceipc.Message{Method: "attached", Chips: chips, Observe: scope.watch != nil}); err != nil {
+	if err := wire.Send(deviceipc.Message{Method: "attached", Chips: chips, PowerControl: powerControl, Grants: grants, Observe: scope.watch != nil}); err != nil {
 		return err
 	}
 	if scope.watch != nil {
@@ -110,15 +118,24 @@ func (s *Server) serveDevice(ctx context.Context, conn *net.UnixConn, attachment
 			return nil
 		case request := <-requests:
 			var err error
-			if request.Method != "ensure_on" {
-				err = &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device daemon request is unsupported"}
-			} else {
+			response := deviceipc.Message{Method: request.Method}
+			switch request.Method {
+			case "ensure_on":
 				err = s.ensureDeviceOn(ctx, scope, request.Port)
+			case "reset", "power_off", "observe_state":
+				response.State, err = s.controlDevice(ctx, scope, request.Port, request.Method)
+			case "boot":
+				return s.serveDeviceBoot(ctx, wire, scope, request, requests)
+			case "console":
+				return s.serveDeviceConsole(ctx, wire, conn, scope, request.Port, requests)
+			default:
+				err = &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device daemon request is unsupported"}
 			}
+			response.Error = deviceipc.Error(err)
 			if ctx.Err() != nil {
 				return nil
 			}
-			if err := wire.Send(deviceipc.Message{Method: "ensure_on", Error: deviceipc.Error(err)}); err != nil {
+			if err := wire.Send(response); err != nil {
 				return err
 			}
 		}
@@ -239,6 +256,12 @@ func (s *Server) ensureDeviceOn(ctx context.Context, scope deviceScope, port str
 	if s.devices.executor == nil {
 		return deviceFailure("device power executor is unavailable", nil)
 	}
+	return s.withDeviceGrant(ctx, scope, port, "ensure_on", func(ctx context.Context, target string, authorize func(context.Context) error, config vmdconfig.VMDConfig) error {
+		return s.devices.executor.EnsureDeviceOn(ctx, scope.attachment.Directory, target, authorize, config)
+	})
+}
+
+func (s *Server) withDeviceGrant(ctx context.Context, scope deviceScope, port, grant string, operation func(context.Context, string, func(context.Context) error, vmdconfig.VMDConfig) error) (returnErr error) {
 	ctx, cancel := context.WithTimeout(ctx, scope.config.ActionTimeout)
 	defer cancel()
 	if err := s.stateMu.RLock(ctx); err != nil {
@@ -259,13 +282,13 @@ func (s *Server) ensureDeviceOn(ctx context.Context, scope deviceScope, port str
 		return err
 	}
 	defer func() { returnErr = errors.Join(returnErr, releaseStack()) }()
-	target, err := store.DeviceLifecyclePort(ctx, scope.device.ID, scope.device.LifecycleEpoch, port, "ensure_on")
+	target, err := store.DeviceLifecyclePort(ctx, scope.device.ID, scope.device.LifecycleEpoch, port, grant)
 	if err != nil {
 		return err
 	}
 	var expected domain.DevicePort
 	for _, attached := range scope.device.Ports {
-		if attached.Name == port && slices.Contains(attached.Lifecycle, "ensure_on") {
+		if attached.Name == port && scope.device.AllowsOperation(attached, grant) {
 			expected = attached
 		}
 	}
@@ -277,11 +300,11 @@ func (s *Server) ensureDeviceOn(ctx context.Context, scope deviceScope, port str
 	// acquiring it here would deadlock the lifecycle callback against its caller.
 	// Lifecycle authority is durable and the executor claims the target before
 	// starting it; those checks serialize source removal with the queued start.
-	return s.devices.executor.EnsureDeviceOn(ctx, scope.attachment.Directory, target.MachineID, func(ctx context.Context) error {
+	return operation(ctx, target.MachineID, func(ctx context.Context) error {
 		if err := scope.authorizeSource(ctx, store); err != nil {
 			return err
 		}
-		current, err := store.DeviceLifecyclePort(ctx, scope.device.ID, scope.device.LifecycleEpoch, port, "ensure_on")
+		current, err := store.DeviceLifecyclePort(ctx, scope.device.ID, scope.device.LifecycleEpoch, port, grant)
 		if err != nil {
 			return err
 		}

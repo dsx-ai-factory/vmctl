@@ -35,7 +35,6 @@ source "qemu" "bmc" {
   iso_checksum         = var.vm_parent_checksum
   disk_image           = true
   qemu_binary          = "qemu-system-x86_64"
-  accelerator          = "kvm"
   machine_type         = "q35"
   cpu_model            = "host"
   headless             = true

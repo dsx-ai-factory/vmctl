@@ -4,6 +4,8 @@
 package domain
 
 import (
+	"slices"
+
 	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
 	"github.com/nvidia-dev/vmctl/pkg/device"
 )
@@ -64,4 +66,29 @@ type DeviceAttachment struct {
 type DeviceImageUpdate struct {
 	Expected VirtualDevice
 	Desired  VirtualDevice
+}
+
+// AllowsOperation combines explicit lifecycle grants with power and console
+// ownership declared by the installed device package. Both declarations are
+// restricted to their chip port and grant no arbitrary machine control.
+func (d VirtualDevice) AllowsOperation(port DevicePort, operation string) bool {
+	if slices.Contains(port.Lifecycle, operation) {
+		return true
+	}
+	layout := d.Descriptor.Ports[port.Name]
+	if !layout.Chip {
+		return false
+	}
+	if operation == "console" {
+		return layout.ConsoleControl
+	}
+	if !layout.PowerControl {
+		return false
+	}
+	switch operation {
+	case "ensure_on", "reset", "observe_state", "power_off", "boot":
+		return true
+	default:
+		return false
+	}
 }

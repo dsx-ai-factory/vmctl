@@ -1,0 +1,83 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+version: "0.5"
+name: rshim-discovery
+devices:
+  board-a:
+    build: ..
+  board-b:
+    build: ..
+  nic-a:
+    build: ../../mlx5/cmd/mlx5-device
+  nic-b:
+    build: ../../mlx5/cmd/mlx5-device
+vms:
+  rshim-host:
+    image: library/ubuntu-26.04-arm64:latest
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    firmware: /usr/share/AAVMF/AAVMF_CODE.fd
+    cpus: 4
+    memory_mib: 12288
+    allow_egress: true
+    wait_ready: true
+    ready_timeout: 5m
+    devices:
+      nic-a:
+        source: nic-a
+        port: host
+        pci_address: '0000:08:00.0'
+      board-a:
+        source: board-a
+        port: host
+        pci_address: '0000:08:00.2'
+      nic-b:
+        source: nic-b
+        port: host
+        pci_address: '0000:09:00.0'
+      board-b:
+        source: board-b
+        port: host
+        pci_address: '0000:09:00.2'
+  rshim-dpu-a:
+    image: library/ubuntu-26.04-arm64:latest
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    firmware: /usr/share/AAVMF/AAVMF_CODE.fd
+    cpus: 2
+    memory_mib: 2048
+    wait_ready: true
+    ready_timeout: 5m
+    devices:
+      board:
+        source: board-a
+        port: chip
+      nic:
+        source: nic-a
+        port: dpu
+      authority:
+        source: nic-a
+        port: server
+  rshim-dpu-b:
+    image: library/ubuntu-26.04-arm64:latest
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    firmware: /usr/share/AAVMF/AAVMF_CODE.fd
+    cpus: 2
+    memory_mib: 2048
+    wait_ready: true
+    ready_timeout: 5m
+    devices:
+      board:
+        source: board-b
+        port: chip
+      nic:
+        source: nic-b
+        port: dpu
+      authority:
+        source: nic-b
+        port: server

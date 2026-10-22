@@ -70,9 +70,11 @@ type Machine struct {
 // slot or launch-time device index. It deliberately survives media ejection so
 // an invalidated request fails at launch instead of booting a different device.
 type MediaBootSelection struct {
-	MediaID string `json:"media_id"`
-	SHA256  string `json:"sha256"`
-	BMCID   string `json:"bmc_id"`
+	MediaID     string            `json:"media_id"`
+	SHA256      string            `json:"sha256"`
+	BMCID       string            `json:"bmc_id,omitempty"`
+	OwnerDevice *DeviceMediaOwner `json:"owner_device,omitempty"`
+	SizeBytes   int64             `json:"size_bytes,omitempty"`
 }
 
 // MachineDisk is a fresh observation of one machine's writable disk. Allocated

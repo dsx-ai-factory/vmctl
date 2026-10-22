@@ -6,6 +6,7 @@ package qemu
 import (
 	"context"
 	"errors"
+	"golang.org/x/sys/unix"
 	"io"
 	"net"
 	"os"
@@ -158,5 +159,56 @@ func TestOpenSerialDoesNotCreateMissingRuntimeDirectory(t *testing.T) {
 	}
 	if _, statErr := os.Stat(runtimeDir); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("missing runtime directory was created: %v", statErr)
+	}
+}
+
+func TestConsoleLeaseRejectsSecondOwnerAndReleasesOnClose(t *testing.T) {
+	directory, err := os.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := directory.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	first, err := acquireConsoleLease(directory, directory.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := acquireConsoleLease(directory, directory.Name()); err == nil || err.Error() != "serial console is already in use\n  system error: "+unix.EWOULDBLOCK.Error() {
+		t.Fatalf("competing owner: %v", err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	next, err := acquireConsoleLease(directory, directory.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := next.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestConsoleLeaseRejectsSymlink(t *testing.T) {
+	directory, err := os.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := directory.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	outside := filepath.Join(t.TempDir(), "outside")
+	if err := os.WriteFile(outside, []byte("private"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(directory.Name(), "console.lease")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := acquireConsoleLease(directory, directory.Name()); err == nil {
+		t.Fatal("symlink lease accepted")
 	}
 }

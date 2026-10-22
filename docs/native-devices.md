@@ -25,6 +25,11 @@ The policy runs for the lifetime of its native attachment. Blocking lifecycle
 calls belong in an `OnAttach` worker that is canceled and joined by `OnClose`.
 A port declared with `AttachChip()` is a daemon-owned chip power endpoint; it
 creates no PCI function, consumes no PCI slot, and needs no running chip VM.
+A device that owns that chip's power lifecycle calls `ControlPower()` before
+`AttachChip()`. Its descriptor then includes `power_control: true`; the scoped
+`ChipPowerController` supports power-off, power-on, reset, and state observation
+without additional stack lifecycle strings. Console access remains a separate
+grant. Existing chip declarations retain their current authority.
 
 ## Stack declaration
 

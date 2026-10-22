@@ -52,6 +52,9 @@ func (s *Store) BeginDeviceRemoval(ctx context.Context, id string) error {
 
 func (s *Store) RemoveDeletingDevice(ctx context.Context, id string) error {
 	return s.write(ctx, "remove deleted virtual device state", func(r *sql.Conn) error {
+		if err := rejectOwnedDeviceMedia(ctx, r, "", id); err != nil {
+			return err
+		}
 		result, err := r.ExecContext(ctx, `DELETE FROM virtual_devices WHERE id = ? AND phase = 'deleting'`, id)
 		if err != nil {
 			return err

@@ -412,6 +412,12 @@ The existing native attachment lifetime and PCI slot limits apply. See the
 [controller guide](device-lifecycle-design.md) for the complete two-VM example
 and activation/teardown behavior.
 
+A device package may additionally declare ownership of its chip's power lifecycle
+with `ControlPower()` and its serial console with `ControlConsole()`. These
+independent capabilities are part of the installed device manifest; they do not
+add lifecycle values to stack YAML. Existing packages without these declarations
+retain their explicit grants. See the controller guide for details.
+
 See [native-devices.md](native-devices.md) for the exact declaration, lifecycle,
 Go API, cross-host pairing, and simple broadcast interrupt register map.
 Three-port devices use the same fields and require one local catalog. Each

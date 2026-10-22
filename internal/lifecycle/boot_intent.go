@@ -16,5 +16,5 @@ func (s transitionService) checkBootIntent(ctx context.Context, machine domain.M
 	if current.BootIntent == nil || current.BootIntent.ID != intentID || current.Runtime == nil || machine.Runtime == nil || current.Runtime.Generation != machine.Runtime.Generation || current.Runtime.Phase != domain.RuntimeLaunching {
 		return stateRace("resume boot", &current, "the accepted boot intent and launch generation")
 	}
-	return nil
+	return s.validateMediaBoot(ctx, current)
 }

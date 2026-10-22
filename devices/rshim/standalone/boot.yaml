@@ -1,0 +1,38 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+version: "0.5"
+name: rshim-boot
+devices:
+  board:
+    build: ..
+vms:
+  rshim-host:
+    image: library/ubuntu-26.04-arm64:latest
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    firmware: /usr/share/AAVMF/AAVMF_CODE.fd
+    cpus: 4
+    memory_mib: 4096
+    allow_egress: true
+    wait_ready: true
+    ready_timeout: 5m
+    devices:
+      board:
+        source: board
+        port: host
+        pci_address: '0000:08:00.0'
+  rshim-dpu:
+    image: library/ubuntu-26.04-arm64:latest
+    arch: aarch64
+    accelerator: kvm
+    cpu_model: host
+    firmware: /usr/share/AAVMF/AAVMF_CODE.fd
+    cpus: 4
+    memory_mib: 16384
+    wait_ready: true
+    ready_timeout: 5m
+    devices:
+      board:
+        source: board
+        port: chip

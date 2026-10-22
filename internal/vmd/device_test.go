@@ -23,7 +23,7 @@ import (
 	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 
-func nativeStore(t *testing.T) (*state.Store, domain.VirtualDevice) {
+func nativeStore(t *testing.T, capabilities ...bool) (*state.Store, domain.VirtualDevice) {
 	t.Helper()
 	directory, err := os.MkdirTemp("", "vmlife-")
 	if err != nil {
@@ -35,7 +35,7 @@ func nativeStore(t *testing.T) (*state.Store, domain.VirtualDevice) {
 			t.Error(err)
 		}
 	})
-	d := domain.VirtualDevice{ID: "power", Name: "board/power", Stack: "board", Descriptor: domain.DeviceDescriptor{ABI: 2, Name: "fixture", Ports: map[string]device.PCIInterface{"host": {}, "chip": {Chip: true}}}, Ports: []domain.DevicePort{{Name: "host", BindingID: "host-binding", Policy: transport.Config{BindingID: "host-binding"}}, {Name: "chip", BindingID: "chip-binding", Policy: transport.Config{BindingID: "chip-binding"}}}}
+	d := domain.VirtualDevice{ID: "power", Name: "board/power", Stack: "board", Descriptor: domain.DeviceDescriptor{ABI: 2, Name: "fixture", Ports: map[string]device.PCIInterface{"host": {}, "chip": {Chip: true, PowerControl: len(capabilities) > 0 && capabilities[0], ConsoleControl: len(capabilities) > 1 && capabilities[1]}}}, Ports: []domain.DevicePort{{Name: "host", BindingID: "host-binding", Policy: transport.Config{BindingID: "host-binding"}}, {Name: "chip", BindingID: "chip-binding", Policy: transport.Config{BindingID: "chip-binding"}}}}
 	if err := store.AddDevice(t.Context(), d); err != nil {
 		t.Fatal(err)
 	}
