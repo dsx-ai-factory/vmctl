@@ -41,19 +41,7 @@ variable "ubuntu_iso_checksum" {
   default = "sha256:dec49008a71f6098d0bcfc822021f4d042d5f2db279e4d75bdd981304f1ca5d9"
 }
 
-variable "vm_accelerator" {
-  type    = string
-  default = "tcg"
-}
-
-variable "vm_cpu_model" {
-  type    = string
-  default = "qemu64"
-}
-
 source "qemu" "pxe" {
-  cpu_model            = var.vm_cpu_model
-  accelerator          = var.vm_accelerator
   iso_url              = var.vm_parent_url
   iso_checksum         = var.vm_parent_checksum
   disk_image           = true

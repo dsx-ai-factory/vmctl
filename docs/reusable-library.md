@@ -134,7 +134,7 @@ The selected image's parent must already be available as `latest`. Build and
 publish dependencies in parent-first order; the workflow does not recursively
 build them. The library build wrappers and publication workflow require usable
 KVM and reject a TCG-only builder before starting the build. Direct
-`vm image build` commands automatically select KVM or TCG. Restoring push-,
+`vm image build` commands defer accelerator selection to the Packer recipe. Restoring push-,
 schedule-, or matrix-triggered library publication requires KVM-capable
 builder nodes.
 

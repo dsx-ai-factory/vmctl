@@ -93,24 +93,12 @@ variable "vm_parent_url" { type = string }
 variable "vm_parent_checksum" { type = string }
 variable "vm_parent_virtual_size_bytes" { type = string }
 
-variable "vm_accelerator" {
-  type    = string
-  default = "tcg"
-}
-
-variable "vm_cpu_model" {
-  type    = string
-  default = "qemu64"
-}
-
 source "qemu" "bmc" {
   iso_url              = var.vm_parent_url
   iso_checksum         = var.vm_parent_checksum
   disk_image           = true
   qemu_binary          = local.bmc_is_aarch64 ? "qemu-system-aarch64" : "qemu-system-x86_64"
-  accelerator          = var.vm_accelerator
   machine_type         = local.bmc_is_aarch64 ? "virt" : "q35"
-  cpu_model            = var.vm_cpu_model
   efi_boot             = local.bmc_is_aarch64
   efi_firmware_code    = local.bmc_is_aarch64 ? "/usr/share/AAVMF/AAVMF_CODE.fd" : null
   efi_firmware_vars    = local.bmc_is_aarch64 ? "/usr/share/AAVMF/AAVMF_VARS.fd" : null

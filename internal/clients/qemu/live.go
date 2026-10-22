@@ -9,7 +9,6 @@ import (
 	gort "runtime"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/acceleration"
 	"github.com/nvidia-dev/vmctl/internal/clients/passt"
 	"github.com/nvidia-dev/vmctl/internal/egress"
 	"github.com/nvidia-dev/vmctl/internal/launch"
@@ -90,7 +89,7 @@ func NewLive(runtimeDir string) *Live {
 	return &Live{
 		Egress: egress.New(), RuntimeDir: runtimeDir, HostArchitecture: gort.GOARCH,
 		Runner: execRunner{}, Monitor: newMonitor(), Process: osProcess{}, Now: time.Now,
-		KVMProbe: acceleration.ProbeKVM, Warn: warnKVMFallback, InspectProcess: InspectProcess,
+		KVMProbe: probeKVM, Warn: warnKVMFallback, InspectProcess: InspectProcess,
 		InspectIdentity: identityInspector.Identity,
 	}
 }

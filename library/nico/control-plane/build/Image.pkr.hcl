@@ -30,22 +30,11 @@ variable "vm_parent_url" { type = string }
 variable "vm_parent_checksum" { type = string }
 variable "vm_parent_virtual_size_bytes" { type = string }
 
-variable "vm_accelerator" {
-  type    = string
-  default = "tcg"
-}
-
-variable "vm_cpu_model" {
-  type    = string
-  default = "qemu64"
-}
-
 source "qemu" "nico_control_plane" {
   iso_url              = var.vm_parent_url
   iso_checksum         = var.vm_parent_checksum
   disk_image           = true
   qemu_binary          = "qemu-system-x86_64"
-  accelerator          = var.vm_accelerator
   machine_type         = "q35"
   headless             = true
   format               = "qcow2"
@@ -58,7 +47,6 @@ source "qemu" "nico_control_plane" {
   vm_name              = "nico.qcow2"
   memory               = 32768
   cpus                 = 16
-  cpu_model            = var.vm_cpu_model
   ssh_username         = "vm"
   ssh_private_key_file = var.vm_ssh_private_key_file
   ssh_timeout          = "45m"

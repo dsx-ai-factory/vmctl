@@ -25,24 +25,12 @@ variable "vm_ssh_private_key_file" {
 variable "vm_parent_url" { type = string }
 variable "vm_parent_checksum" { type = string }
 variable "vm_parent_virtual_size_bytes" { type = string }
-variable "vm_accelerator" {
-  type    = string
-  default = "tcg"
-}
-
-variable "vm_cpu_model" {
-  type    = string
-  default = "qemu64"
-}
-
 source "qemu" "tor" {
   iso_url              = var.vm_parent_url
   iso_checksum         = var.vm_parent_checksum
   disk_image           = true
   qemu_binary          = "qemu-system-x86_64"
   machine_type         = "q35"
-  accelerator          = var.vm_accelerator
-  cpu_model            = var.vm_cpu_model
   headless             = true
   format               = "qcow2"
   use_backing_file     = true

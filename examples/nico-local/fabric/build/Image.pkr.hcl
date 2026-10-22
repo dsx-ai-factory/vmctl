@@ -32,24 +32,12 @@ locals {
   arm     = var.nico_fabric_arch == "aarch64"
   vm_from = local.arm ? "library/tor-arm64:latest" : "library/tor-amd64:latest"
 }
-variable "vm_accelerator" {
-  type    = string
-  default = "tcg"
-}
-
-variable "vm_cpu_model" {
-  type    = string
-  default = "qemu64"
-}
-
 source "qemu" "fabric" {
   iso_url              = var.vm_parent_url
   iso_checksum         = var.vm_parent_checksum
   disk_image           = true
   qemu_binary          = local.arm ? "qemu-system-aarch64" : "qemu-system-x86_64"
   machine_type         = local.arm ? "virt" : "q35"
-  accelerator          = var.vm_accelerator
-  cpu_model            = var.vm_cpu_model
   efi_boot             = local.arm
   efi_firmware_code    = local.arm ? "/usr/share/AAVMF/AAVMF_CODE.fd" : null
   efi_firmware_vars    = local.arm ? "/usr/share/AAVMF/AAVMF_VARS.fd" : null

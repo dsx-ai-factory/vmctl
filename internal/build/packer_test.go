@@ -123,9 +123,7 @@ func TestPackerBuildMapsArtifactAndSemanticRequest(t *testing.T) {
 	variables := map[string]string{"release": "stable"}
 	disks := qemuimgdry.New()
 	disks.SetInfo(artifact.DiskPath, qemuimg.Info{Format: "qcow2", VirtualSizeBytes: 8 << 30})
-	builder := NewPackerWithClients(client, disks)
-	builder.HostArchitecture = "amd64"
-	image, err := builder.Build(t.Context(), directory, variables, nil, recipe)
+	image, err := NewPackerWithClients(client, disks).Build(t.Context(), directory, variables, nil, recipe)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,10 +135,7 @@ func TestPackerBuildMapsArtifactAndSemanticRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	actions := client.Actions()
-	wantVariables := cloneVariables(variables)
-	wantVariables["vm_accelerator"] = "tcg"
-	wantVariables["vm_cpu_model"] = "cortex-a72"
-	want := toolpacker.BuildRequest{Directory: absDirectory, Variables: wantVariables}
+	want := toolpacker.BuildRequest{Directory: absDirectory, Variables: variables}
 	if len(actions) != 1 || !reflect.DeepEqual(actions[0].Request, want) {
 		t.Fatalf("actions = %#v, want request %#v", actions, want)
 	}

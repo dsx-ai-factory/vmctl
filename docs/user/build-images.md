@@ -32,10 +32,10 @@ vm image build \
 vm image layers library/ubuntu-26.04-amd64:latest
 ```
 
-Builds automatically use KVM when the guest architecture matches the host and
-`/dev/kvm` can be opened for reading and writing. Otherwise they use QEMU
-software emulation (TCG). A failed KVM probe produces a warning and the build
-continues with TCG.
+Packer owns accelerator selection during image builds. Recipes that omit
+`accelerator` use Packer's built-in KVM detection and TCG fallback. Explicit
+recipe settings still apply, including the existing ARM-specific settings.
+vmctl does not probe KVM or override the recipe's accelerator or CPU model.
 
 The first command builds and tags the root image. The second shows its layers.
 NAT and DHCP recipes can then build child layers from that root:

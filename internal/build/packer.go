@@ -27,11 +27,8 @@ import (
 const Entrypoint = toolpacker.Entrypoint
 
 type Packer struct {
-	Client           toolpacker.Client
-	Disks            qemuimg.Client
-	HostArchitecture string
-	KVMProbe         func() error
-	Warn             func(error)
+	Client toolpacker.Client
+	Disks  qemuimg.Client
 }
 
 func NewPacker() Packer {
@@ -80,9 +77,6 @@ func (p Packer) Build(ctx context.Context, directory string, variables map[strin
 		return domain.Image{}, err
 	}
 	buildVariables := cloneVariables(variables)
-	if err := p.accelerationVariables(recipe.Arch, buildVariables); err != nil {
-		return domain.Image{}, err
-	}
 	parentSource := ""
 	parentSize := int64(0)
 	cleanupParent := func() error { return nil }

@@ -175,36 +175,6 @@ running the image. A child that omits this value
 inherits the parent's effective CPU model; a child that sets it replaces the
 parent value. The resulting effective value is part of image identity.
 
-## Build acceleration
-
-vmctl supplies reserved Packer variables `vm_accelerator` and `vm_cpu_model`
-when building an image. Wire the QEMU source to them to use automatic detection:
-
-```hcl
-variable "vm_accelerator" {
-  type    = string
-  default = "tcg"
-}
-variable "vm_cpu_model" {
-  type    = string
-  default = "qemu64"
-}
-source "qemu" "image" {
-  accelerator = var.vm_accelerator
-  cpu_model   = var.vm_cpu_model
-  # Other source settings omitted.
-}
-```
-
-Detection uses `local.vm_arch` (default `x86_64`) and the builder host's
-architecture. A matching architecture with readable and writable KVM uses
-`kvm` and `host`; otherwise builds use `tcg` with `qemu64` for x86_64 or
-`cortex-a72` for aarch64. A failed KVM probe emits a warning before continuing.
-These CPU defaults apply only to the build; `local.vm_cpu_model` still controls
-runtime metadata and inheritance. Recipes with explicit source settings retain
-those settings until they adopt the reserved variables. The bundled library
-and example recipes use the detected values.
-
 ## Build arguments
 
 Both image-build spellings accept repeatable non-secret Packer variables:

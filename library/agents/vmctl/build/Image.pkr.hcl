@@ -36,22 +36,10 @@ variable "vm_parent_url" { type = string }
 variable "vm_parent_checksum" { type = string }
 variable "vm_parent_virtual_size_bytes" { type = string }
 
-variable "vm_accelerator" {
-  type    = string
-  default = "tcg"
-}
-
-variable "vm_cpu_model" {
-  type    = string
-  default = "qemu64"
-}
-
 source "qemu" "vmctl_dev" {
   iso_url              = var.vm_parent_url
   iso_checksum         = var.vm_parent_checksum
   disk_image           = true
-  accelerator          = var.vm_accelerator
-  cpu_model            = var.vm_cpu_model
   headless             = true
   format               = "qcow2"
   use_backing_file     = true
