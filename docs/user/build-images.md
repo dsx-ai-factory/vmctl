@@ -32,6 +32,11 @@ vm image build \
 vm image layers library/ubuntu-26.04-amd64:latest
 ```
 
+Builds automatically use KVM when the guest architecture matches the host and
+`/dev/kvm` can be opened for reading and writing. Otherwise they use QEMU
+software emulation (TCG). A failed KVM probe produces a warning and the build
+continues with TCG.
+
 The first command builds and tags the root image. The second shows its layers.
 NAT and DHCP recipes can then build child layers from that root:
 

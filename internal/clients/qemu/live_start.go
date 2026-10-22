@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/acceleration"
 	"github.com/nvidia-dev/vmctl/internal/action"
 	"github.com/nvidia-dev/vmctl/internal/clients/passt"
 	"github.com/nvidia-dev/vmctl/internal/logging"
@@ -91,7 +92,7 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 	if probeKVMForRequest {
 		probe := c.KVMProbe
 		if probe == nil {
-			probe = probeKVM
+			probe = acceleration.ProbeKVM
 		}
 		if probeErr := probe(); probeErr != nil {
 			if requireKVM {
@@ -544,19 +545,6 @@ func shouldFallbackFromKVM(logPath string, readFile func(string) ([]byte, error)
 		}
 	}
 	return false, nil
-}
-
-func probeKVM() (returnErr error) {
-	device, err := os.OpenFile("/dev/kvm", os.O_RDWR, 0)
-	if err != nil {
-		return fmt.Errorf("open /dev/kvm: %w", err)
-	}
-	defer func() {
-		if closeErr := device.Close(); closeErr != nil {
-			returnErr = errors.Join(returnErr, fmt.Errorf("close /dev/kvm: %w", closeErr))
-		}
-	}()
-	return nil
 }
 
 func warnKVMFallback(err error) {

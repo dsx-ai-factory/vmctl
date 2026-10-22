@@ -25,14 +25,24 @@ variable "vm_ssh_private_key_file" {
 variable "vm_parent_url" { type = string }
 variable "vm_parent_checksum" { type = string }
 variable "vm_parent_virtual_size_bytes" { type = string }
+variable "vm_accelerator" {
+  type    = string
+  default = "tcg"
+}
+
+variable "vm_cpu_model" {
+  type    = string
+  default = "cortex-a72"
+}
+
 source "qemu" "tor" {
   iso_url              = var.vm_parent_url
   iso_checksum         = var.vm_parent_checksum
   disk_image           = true
   qemu_binary          = "qemu-system-aarch64"
   machine_type         = "virt"
-  accelerator          = "kvm"
-  cpu_model            = "host"
+  accelerator          = var.vm_accelerator
+  cpu_model            = var.vm_cpu_model
   efi_boot             = true
   efi_firmware_code    = "/usr/share/AAVMF/AAVMF_CODE.fd"
   efi_firmware_vars    = "/usr/share/AAVMF/AAVMF_VARS.fd"

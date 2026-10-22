@@ -21,11 +21,22 @@ variable "vm_ssh_private_key_file" {
   sensitive = true
 }
 
+variable "vm_accelerator" {
+  type    = string
+  default = "tcg"
+}
+
+variable "vm_cpu_model" {
+  type    = string
+  default = "qemu64"
+}
+
 source "qemu" "endpoint" {
+  cpu_model            = var.vm_cpu_model
   iso_url              = "https://cloud-images.ubuntu.com/releases/resolute/release/ubuntu-26.04-server-cloudimg-amd64.img"
   iso_checksum         = "file:https://cloud-images.ubuntu.com/releases/resolute/release/SHA256SUMS"
   disk_image           = true
-  accelerator          = "kvm"
+  accelerator          = var.vm_accelerator
   headless             = true
   format               = "qcow2"
   disk_size            = "8G"
