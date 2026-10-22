@@ -25,6 +25,7 @@ source "qemu" "dpu" {
   iso_url              = "https://cloud-images.ubuntu.com/releases/resolute/release/ubuntu-26.04-server-cloudimg-amd64.img"
   iso_checksum         = "file:https://cloud-images.ubuntu.com/releases/resolute/release/SHA256SUMS"
   disk_image           = true
+  accelerator          = "kvm"
   headless             = true
   format               = "qcow2"
   disk_size            = "8G"

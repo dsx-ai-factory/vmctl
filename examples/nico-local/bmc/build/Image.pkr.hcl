@@ -98,7 +98,9 @@ source "qemu" "bmc" {
   iso_checksum         = var.vm_parent_checksum
   disk_image           = true
   qemu_binary          = local.bmc_is_aarch64 ? "qemu-system-aarch64" : "qemu-system-x86_64"
+  accelerator          = "kvm"
   machine_type         = local.bmc_is_aarch64 ? "virt" : "q35"
+  cpu_model            = "host"
   efi_boot             = local.bmc_is_aarch64
   efi_firmware_code    = local.bmc_is_aarch64 ? "/usr/share/AAVMF/AAVMF_CODE.fd" : null
   efi_firmware_vars    = local.bmc_is_aarch64 ? "/usr/share/AAVMF/AAVMF_VARS.fd" : null

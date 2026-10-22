@@ -160,7 +160,7 @@ workflow with an explicit root digest. L1 runs only on pushes to `main`, with
 changed compatibility images built before the matrix consumes them. Neither
 workflow has a scheduled trigger. Both use KVM when available and TCG otherwise,
 subject to each case's KVM requirements. Library publication and acceptance are
-manual, and the library build wrappers and publication workflow require KVM.
+manual, and library builds require KVM.
 
 ## Required layers
 

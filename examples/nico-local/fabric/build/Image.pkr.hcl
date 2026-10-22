@@ -38,6 +38,8 @@ source "qemu" "fabric" {
   disk_image           = true
   qemu_binary          = local.arm ? "qemu-system-aarch64" : "qemu-system-x86_64"
   machine_type         = local.arm ? "virt" : "q35"
+  accelerator          = "kvm"
+  cpu_model            = "host"
   efi_boot             = local.arm
   efi_firmware_code    = local.arm ? "/usr/share/AAVMF/AAVMF_CODE.fd" : null
   efi_firmware_vars    = local.arm ? "/usr/share/AAVMF/AAVMF_VARS.fd" : null
