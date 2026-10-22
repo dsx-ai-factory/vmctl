@@ -85,7 +85,16 @@ func initializeSchemaAt(ctx context.Context, db *sql.DB, path string, backupMigr
 		if backupPath != "" {
 			fields = append(fields, diagnostic.Field{Label: "migration backup", Value: backupPath})
 		}
-		return &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "state database migration failed", Fields: fields, Hint: "preserve the database and retry with a compatible vm version", Cause: err}
+		failure := &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "state database migration failed", Fields: fields, Hint: "preserve the database and retry with a compatible vm version", Cause: err}
+		if detail := diagnostic.Primary(err); detail != nil {
+			failure.Code = detail.Code
+			failure.Fields = append(failure.Fields, diagnostic.Field{Label: "problem", Value: detail.Summary})
+			failure.Fields = append(failure.Fields, detail.Fields...)
+			if detail.Hint != "" {
+				failure.Hint = detail.Hint
+			}
+		}
+		return failure
 	}
 	version, err := provider.GetDBVersion(ctx)
 	if err != nil {

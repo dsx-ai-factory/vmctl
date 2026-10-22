@@ -12,7 +12,6 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
-	"github.com/nvidia-dev/vmctl/internal/volumestorage"
 )
 
 var (
@@ -27,13 +26,17 @@ const volumeColumns = `v.id, v.name,
 CASE WHEN media.volume_id IS NULL THEN 'data' ELSE 'media' END,
 v.path, v.size_bytes, v.phase, v.stack,
 COALESCE(media.content_sha256, ''),
-COALESCE(media.bmc_machine_id, ''), COALESCE(bmc.name, ''),
+COALESCE(bmc_media.bmc_machine_id, ''), COALESCE(bmc.name, ''),
 COALESCE(media.target_machine_id, ''), COALESCE(target.name, ''),
-v.created_at, COALESCE(attached.id, ''), COALESCE(attached.name, '')`
+v.created_at, COALESCE(attached.id, ''), COALESCE(attached.name, ''),
+COALESCE(device_media.device_id, ''), COALESCE(device_media.device_port, ''),
+COALESCE(device_media.device_binding_id, ''), COALESCE(device_media.device_epoch, '')`
 
 const volumeJoins = `
 LEFT JOIN media_volumes media ON media.volume_id = v.id
-LEFT JOIN machines bmc ON bmc.id = media.bmc_machine_id
+LEFT JOIN bmc_media_volumes bmc_media ON bmc_media.volume_id = v.id
+LEFT JOIN device_media_volumes device_media ON device_media.volume_id = v.id
+LEFT JOIN machines bmc ON bmc.id = bmc_media.bmc_machine_id
 LEFT JOIN machines target ON target.id = media.target_machine_id
 LEFT JOIN machine_volume_attachments a ON a.volume_id = v.id
 LEFT JOIN machines attached ON attached.id = a.machine_id`
@@ -72,11 +75,13 @@ ORDER BY v.created_at, v.id`)
 func scanVolume(row scanner) (domain.Volume, error) {
 	var volume domain.Volume
 	var volumeType, phase, createdAt string
+	var owner domain.DeviceMediaOwner
 	if err := row.Scan(&volume.ID, &volume.Name, &volumeType, &volume.Path, &volume.SizeBytes, &phase,
 		&volume.Stack, &volume.ContentSHA256,
 		&volume.OwnerBMCMachineID, &volume.OwnerBMCMachineName,
 		&volume.OwnerTargetID, &volume.OwnerTargetName,
-		&createdAt, &volume.AttachedMachineID, &volume.AttachedMachineName); err != nil {
+		&createdAt, &volume.AttachedMachineID, &volume.AttachedMachineName,
+		&owner.DeviceID, &owner.Port, &owner.BindingID, &owner.Epoch); err != nil {
 		return volume, stateDecodeError(fmt.Errorf("decode volume row: %w", err))
 	}
 	volume.Type = domain.VolumeType(volumeType)
@@ -92,8 +97,11 @@ func scanVolume(row scanner) (domain.Volume, error) {
 	if err != nil {
 		return volume, stateDecodeError(fmt.Errorf("decode volume %q creation time: %w", volume.Name, err))
 	}
-	if volumestorage.HasMetadata(volume.Path) {
-		return volumestorage.Read(volume)
+	if owner.DeviceID != "" {
+		volume.OwnerDevice = &owner
+	}
+	if err := volume.ValidateMediaOwnership(); err != nil {
+		return volume, stateDecodeError(err)
 	}
 	return volume, nil
 }
@@ -160,31 +168,34 @@ func (s *Store) AddVolume(ctx context.Context, volume domain.Volume) error {
 		if err := validateMediaQuota(s.Dir(), volume, volumes); err != nil {
 			return err
 		}
-		if volume.OwnerDevice != nil {
-			expected, err := volumestorage.Path(s.Dir(), volume.ID)
-			if err != nil {
-				return err
-			}
-			if volume.Path != expected {
-				return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device media storage path does not match its identity", Fields: []diagnostic.Field{{Label: "volume", Value: volume.ID}, {Label: "expected path", Value: expected}, {Label: "received path", Value: volume.Path}}}
-			}
-			if err := volumestorage.Write(volume); err != nil {
-				return err
-			}
-		} else if volumestorage.HasMetadata(volume.Path) {
-			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "volume uses a reserved managed media path", Fields: []diagnostic.Field{{Label: "volume", Value: volume.ID}, {Label: "received path", Value: volume.Path}}}
-		}
+
 		_, err = conn.ExecContext(ctx, `INSERT INTO volumes
 (id, name, path, size_bytes, phase, stack, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 			volume.ID, volume.Name, volume.Path, volume.SizeBytes, string(volume.Phase), volume.Stack, formatTime(volume.CreatedAt))
 		if err != nil {
 			return fmt.Errorf("add volume %q: %w", volume.Name, err)
 		}
-		if volume.Type == domain.VolumeTypeMedia && volume.OwnerDevice == nil {
+		if volume.Type == domain.VolumeTypeMedia {
+			// The subtype is inserted first. Its composite FK is deferred
+			// until this transaction also publishes the common media row.
+			if owner := volume.OwnerDevice; owner != nil {
+				if _, err := conn.ExecContext(ctx, `INSERT INTO device_media_volumes
+(volume_id, target_machine_id, device_id, device_port, device_binding_id, device_epoch)
+VALUES (?, ?, ?, ?, ?, ?)`, volume.ID, volume.OwnerTargetID,
+					owner.DeviceID, owner.Port, owner.BindingID, owner.Epoch); err != nil {
+					return fmt.Errorf("add device media ownership for volume %q: %w", volume.Name, err)
+				}
+			} else {
+				if _, err := conn.ExecContext(ctx, `INSERT INTO bmc_media_volumes
+(volume_id, target_machine_id, bmc_machine_id) VALUES (?, ?, ?)`,
+					volume.ID, volume.OwnerTargetID, volume.OwnerBMCMachineID); err != nil {
+					return fmt.Errorf("add BMC media ownership for volume %q: %w", volume.Name, err)
+				}
+			}
 			if _, err := conn.ExecContext(ctx, `INSERT INTO media_volumes
-(volume_id, content_sha256, bmc_machine_id, target_machine_id) VALUES (?, ?, ?, ?)`,
-				volume.ID, volume.ContentSHA256, volume.OwnerBMCMachineID, volume.OwnerTargetID); err != nil {
-				return fmt.Errorf("add virtual media ownership for volume %q: %w", volume.Name, err)
+(volume_id, content_sha256, target_machine_id) VALUES (?, ?, ?)`,
+				volume.ID, volume.ContentSHA256, volume.OwnerTargetID); err != nil {
+				return fmt.Errorf("add shared media identity for volume %q: %w", volume.Name, err)
 			}
 		}
 		return nil

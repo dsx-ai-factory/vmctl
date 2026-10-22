@@ -12,7 +12,6 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/acceleration"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
-	"github.com/nvidia-dev/vmctl/internal/volumestorage"
 )
 
 func insertMachine(ctx context.Context, r sqlRunner, machine domain.Machine) error {
@@ -119,16 +118,14 @@ func syncMachineVolumes(ctx context.Context, r sqlRunner, machine domain.Machine
 		var name, path, phase, volumeType, ownerBMCID, ownerTargetID string
 		if err := r.QueryRowContext(ctx, `SELECT v.name, v.path, v.phase,
 CASE WHEN media.volume_id IS NULL THEN 'data' ELSE 'media' END,
-COALESCE(media.bmc_machine_id, ''), COALESCE(media.target_machine_id, '')
+COALESCE(bmc_media.bmc_machine_id, ''), COALESCE(media.target_machine_id, '')
 FROM volumes v LEFT JOIN media_volumes media ON media.volume_id = v.id
+LEFT JOIN bmc_media_volumes bmc_media ON bmc_media.volume_id = v.id
 WHERE v.id = ?`, attachment.VolumeID).Scan(&name, &path, &phase, &volumeType, &ownerBMCID, &ownerTargetID); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return fmt.Errorf("machine %q volume %q: %w", machine.Name, attachment.VolumeID, identifier.ErrNotFound)
 			}
 			return fmt.Errorf("inspect volume for machine %q: %w", machine.Name, err)
-		}
-		if volumestorage.HasMetadata(path) {
-			return fmt.Errorf("machine %q cannot attach managed boot media %q as a data volume", machine.Name, name)
 		}
 		if phase != string(domain.VolumeReady) {
 			return fmt.Errorf("machine %q volume %q is not ready", machine.Name, name)

@@ -21,7 +21,6 @@ import (
 	vmmedia "github.com/nvidia-dev/vmctl/internal/media"
 	"github.com/nvidia-dev/vmctl/internal/state"
 	vmvolume "github.com/nvidia-dev/vmctl/internal/volume"
-	"github.com/nvidia-dev/vmctl/internal/volumestorage"
 	"github.com/nvidia-dev/vmctl/pkg/device"
 )
 
@@ -70,7 +69,7 @@ func TestDeviceBootUsesSharedVolumeStorage(t *testing.T) {
 	if volume.Type != domain.VolumeTypeMedia || volume.Phase != domain.VolumeReady || volume.OwnerTargetID != owner.OwnerTargetID {
 		t.Fatalf("unexpected shared media: %+v", volume)
 	}
-	want := filepath.Join(store.Dir(), "volumes", selection.ID, "media", "disk.raw")
+	want := filepath.Join(store.Dir(), "volumes", selection.ID, "disk.raw")
 	if volume.Path != want {
 		t.Fatalf("media path = %q, want %q", volume.Path, want)
 	}
@@ -250,7 +249,7 @@ func TestDeviceBootRecoveryWaitsForTargetClaim(t *testing.T) {
 
 func reservedVolume(t *testing.T, store *state.Store, owner domain.Volume) domain.Volume {
 	t.Helper()
-	path, err := volumestorage.Path(store.Dir(), owner.ID)
+	path, err := vmvolume.Path(store.Dir(), owner.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

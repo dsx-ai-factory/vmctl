@@ -20,7 +20,6 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
-	"github.com/nvidia-dev/vmctl/internal/volumestorage"
 )
 
 const blockFileName = "disk.raw"
@@ -36,7 +35,6 @@ type Store interface {
 	BeginDeviceMediaVolumeRemoval(context.Context, string, string) (domain.Volume, error)
 	AbortMediaVolumeCreation(context.Context, string) error
 	RemoveDeletingVolume(context.Context, string) error
-	PruneMediaMetadata(context.Context) error
 }
 
 type Service struct {
@@ -141,9 +139,6 @@ func (s Service) Import(ctx context.Context, requested domain.Volume, source io.
 		return domain.Volume{}, err
 	}
 	expectedPath, err := Path(s.Store.Dir(), requested.ID)
-	if requested.OwnerDevice != nil {
-		expectedPath, err = volumestorage.Path(s.Store.Dir(), requested.ID)
-	}
 	if err != nil {
 		return domain.Volume{}, err
 	}
@@ -197,9 +192,6 @@ func (s Service) Import(ctx context.Context, requested domain.Volume, source io.
 			return domain.Volume{}, s.abortImport(ctx, mediaVolume, failure)
 		}
 		return domain.Volume{}, s.abortImport(ctx, mediaVolume, storageError(mediaVolume, "store uploaded block image", err))
-	}
-	if err := volumestorage.SyncPayloadParent(mediaVolume); err != nil {
-		return domain.Volume{}, s.abortImport(ctx, mediaVolume, err)
 	}
 	ready, err := s.Store.CompareAndSwapVolumePhase(ctx, mediaVolume.ID, domain.VolumeCreating, domain.VolumeReady)
 	if err != nil {
@@ -301,10 +293,21 @@ func importBlockFile(ctx context.Context, volume domain.Volume, source io.Reader
 	if err != nil {
 		return err
 	}
-	if err := directory.Sync(); err != nil {
-		return errors.Join(err, directory.Close())
+	if err := errors.Join(directory.Sync(), directory.Close()); err != nil {
+		return err
 	}
-	return directory.Close()
+	// Persist the volume directory and, on the first upload, the volumes
+	// directory itself before publishing ready in the database.
+	for _, path := range []string{filepath.Dir(filepath.Dir(volume.Path)), filepath.Dir(filepath.Dir(filepath.Dir(volume.Path)))} {
+		parent, err := os.Open(path) // #nosec G304 -- validated volume storage parents
+		if err != nil {
+			return err
+		}
+		if err := errors.Join(parent.Sync(), parent.Close()); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func validateImportedBlockFile(ctx context.Context, volume domain.Volume) (returnErr error) {
@@ -388,7 +391,7 @@ func (s Service) abortImport(ctx context.Context, volume domain.Volume, primary 
 		return diagnostic.WithRelated(primary, invalidOperation("saved media ownership changed during upload cleanup"))
 	}
 	removeErr := action.Do(cleanupCtx, "remove rejected virtual media storage", func() error {
-		return volumestorage.RemovePayload(volume)
+		return removeVolumeStorage(volume)
 	})
 	if removeErr != nil {
 		// Retain the creating intent whenever storage cleanup is incomplete.
@@ -402,9 +405,6 @@ func (s Service) abortImport(ctx context.Context, volume domain.Volume, primary 
 	}
 	if stateErr != nil {
 		return diagnostic.WithRelated(primary, stateErr)
-	}
-	if err := s.Store.PruneMediaMetadata(cleanupCtx); err != nil {
-		return diagnostic.WithRelated(primary, err)
 	}
 	return primary
 }
@@ -484,9 +484,6 @@ func (s Service) DestroyDeviceMedia(ctx context.Context, target, id string) (dom
 
 func (s Service) validateStoragePath(volume domain.Volume) error {
 	expected, err := Path(s.Store.Dir(), volume.ID)
-	if volume.OwnerDevice != nil {
-		expected, err = volumestorage.Path(s.Store.Dir(), volume.ID)
-	}
 	if err != nil {
 		return err
 	}
@@ -501,17 +498,31 @@ func (s Service) destroyRecorded(ctx context.Context, volume domain.Volume) (dom
 		return domain.Volume{}, err
 	}
 	if err := action.Do(ctx, "remove volume block storage", func() error {
-		return volumestorage.RemovePayload(volume)
+		return removeVolumeStorage(volume)
 	}); err != nil {
 		return domain.Volume{}, storageError(volume, "remove block storage", err)
 	}
 	if err := s.Store.RemoveDeletingVolume(ctx, volume.ID); err != nil {
 		return domain.Volume{}, err
 	}
-	if err := s.Store.PruneMediaMetadata(ctx); err != nil {
-		return domain.Volume{}, err
-	}
 	return volume, nil
+}
+
+// removeVolumeStorage persists payload removal before the catalog loses the
+// owner. A retry can still resolve ownership entirely from the database.
+func removeVolumeStorage(volume domain.Volume) error {
+	directory := filepath.Dir(volume.Path)
+	if err := os.RemoveAll(directory); err != nil {
+		return err
+	}
+	parent, err := os.Open(filepath.Dir(directory)) // #nosec G304 -- validated volume storage path
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return errors.Join(parent.Sync(), parent.Close())
 }
 
 func storageError(volume domain.Volume, stage string, cause error) error {

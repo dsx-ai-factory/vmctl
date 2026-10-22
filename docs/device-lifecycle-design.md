@@ -187,7 +187,7 @@ flowchart TB
     boot["Shared media service: import, verify, resolve read-only attachment"]
     intent["One media boot selection and managed execution / recovery"]
     media["Verified managed boot image on disk"]
-    ownership[("Existing volumes catalog + immutable media metadata")]
+    ownership[("Database: volumes, shared media, BMC/device owners")]
 
     subgraph target["DPU VM's QEMU process"]
         runtime["QEMU runtime and ARM64 firmware"]
@@ -271,45 +271,58 @@ acceptance results are recorded in [the RShim README](../devices/rshim/README.md
 ### Shared boot-media storage
 
 Both BMC and RShim uploads use the existing `volumes` catalog for file identity,
-path, size and the `creating` / `ready` / `deleting` lifecycle. The database
-schema stays at version 50: this feature adds no tables, columns, indexes or
-migrations, and it does not rewrite existing migration files.
+path, size and the `creating` / `ready` / `deleting` lifecycle. Schema 51 stores
+all ownership in the database. The payload for both owners is
+`<state>/volumes/<id>/disk.raw`; there is no `media.json` sidecar.
 
-BMC ownership remains in the existing `media_volumes` table, including its
-foreign key to the BMC/target `power_bindings` row. Device ownership is immutable
-file metadata in `<state>/volumes/<id>/media.json`: target, content hash, size,
-device ID, chip port, binding ID and activation epoch. The volume's recorded
-payload path, `<state>/volumes/<id>/media/disk.raw`, identifies this layout.
-Missing or invalid metadata is an error; it cannot turn the image into an
-ordinary writable data volume. Existing BMC images keep their storage layout.
+`media_volumes` holds the common volume ID, content SHA-256 and target machine.
+Each media record has exactly one owner subtype:
 
-The state service publishes and syncs metadata before committing the volume
-reservation, under the existing state lock. Only then can upload bytes be read.
-It enforces one device image per target and prevents removal of a referenced
-owner in the same serialized state operations. Current device authority is
-rechecked before readiness and immediately before boot. BMC media operations
-cannot access device-owned images, and ordinary data-volume attachment and
-removal cannot bypass these ownership checks.
+- `bmc_media_volumes` holds the BMC/target pair, constrained by `power_bindings`.
+- `device_media_volumes` holds the target, device ID, chip port, binding ID and
+  activation epoch. A unique target permits one device-owned image per DPU.
 
-The common volume service imports and hashes the bytes, checks exact length,
-and records readiness only after durable storage. Device upload EOF is the
-explicit commit marker. Shared quota accounting includes both owner types and
-reserves capacity before reading content. The common media service reconciles
-interrupted uploads and deletions under the target operation claim and removes
-owned images before target destruction.
+```mermaid
+erDiagram
+    volumes ||--o| media_volumes : "volume_id"
+    machines ||--o{ media_volumes : "target_machine_id"
+    media_volumes ||--o| bmc_media_volumes : "volume_id + target"
+    media_volumes ||--o| device_media_volumes : "volume_id + target"
+    power_bindings ||--o{ bmc_media_volumes : "bmc + target"
+    virtual_devices ||--o{ device_media_volumes : "device_id"
+```
 
-Deletion removes the payload before its catalog row, retaining metadata until
-the row is gone. Reconciliation also removes metadata-only directories left by
-an interruption before insertion or after deletion. It diagnoses an unexpected
-uncatalogued payload rather than deleting unknown data. Consuming a one-time
-boot selection leaves the backing image intact while QEMU can still use it.
-Replacement requires a powered-off target and removes the previous device image
-before accepting another.
+The two optional subtype edges are exclusive: every common media record must
+have one, never zero or two. Creation inserts the volume and owner subtype,
+then the common media row in one state transaction. The subtype's composite
+foreign key is deferred to commit; an insert trigger requires exactly one owner
+when the common row is created. Other triggers reject a second owner, ownership
+changes and direct deletion of common/subtype rows while their parent exists.
+Deleting the volume cascades through both ownership levels. Thus neither a
+partially completed transaction nor direct SQL can leave an ownerless media
+record or turn media into ordinary data by dropping its ownership.
 
-Catalogs from earlier, unmerged revisions of this PR are not migrated. Tests of
-this revision use schema-50 state; the existing newer-schema guard rejects those
-draft catalogs. This compatibility choice does not change existing mainline
-BMC data or boot selections.
+Repeated target IDs are constrained to match the common row. Device and target
+foreign keys protect their referenced entities. Port, binding, epoch and boot
+capability remain live authority checks before readiness and immediately before
+boot. BMC operations cannot access device-owned images, and data-volume
+attachment/removal cannot bypass media ownership checks.
+
+The common volume service reserves quota before reading content, imports and
+hashes the bytes, checks exact length, syncs the payload and its directories,
+and only then records readiness. Device upload EOF is the explicit commit
+marker. Recovery inspects database phases under the target operation claim.
+Deletion removes and syncs payload storage before deleting the catalog row;
+interruption retains enough database ownership to resume cleanup. A consumed
+one-time boot selection leaves its backing image intact while QEMU can use it.
+Replacement requires a powered-off target and removes its previous device image.
+
+Migration 51 preserves existing BMC media, data volumes, payload paths, media
+attachments and boot selections, with the normal verified pre-migration backup.
+Earlier unmerged preview catalogs are not an upgrade source. In particular,
+active file-backed uploads from the schema-50 draft are rejected before any
+schema changes; use that preview's matching CLI to clean up its stacks/media
+first. Downgrade requires restoring the backup with a compatible executable.
 
 ### Shared media boot model and execution
 

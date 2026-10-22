@@ -24,21 +24,18 @@ YAML schema is unchanged.
 
 BMC CD/media boot and RShim boot share one media selection, storage service,
 read-only runtime attachment, execution gate and recovery path. Both use
-the existing `volumes` catalog. BMC ownership stays in `media_volumes`; device
-ownership is immutable metadata beside the shared volume payload. There is no
-separate device-media table or `internal/deviceboot` service, and no database
-schema changes or new migrations. Boot selections use the existing JSON fields.
-The acceptance results below describe the earlier tested revisions; the
-schema-50 storage revision has separate regression validation. See
-[the architecture and storage design](../../docs/device-lifecycle-design.md#rshim-architecture)
+`volumes` and the common `media_volumes` record. Schema 51 stores ownership in
+`bmc_media_volumes` or `device_media_volumes`, with foreign keys and triggers
+requiring exactly one owner. All metadata lives in the database; payloads use
+`<state>/volumes/<id>/disk.raw`. There is no metadata sidecar or separate
+`internal/deviceboot` service. Boot selections use the existing JSON fields.
+See [the architecture and storage design](../../docs/device-lifecycle-design.md#shared-boot-media-storage)
 and its [PNG diagram](../../docs/rshim-architecture.png).
 
-The schema-50 follow-up passed a Linux build, full race suites for state,
-media, volume, metadata, boot selection, lifecycle, daemon and QEMU, the CLI
-version regressions, and affected-package vet on 2026-10-22. Coverage includes
-reopening without a migration, ownership after restart, interrupted publication
-and deletion, quota and authority checks, and rejecting missing/corrupt metadata.
-The five DPF acceptance cases below have not been rerun after this storage change.
+The acceptance results below describe earlier tested revisions. The owner
+subtype schema is undergoing migration, ownership and recovery validation; its
+five DPF acceptance cases require a fresh rerun. Results from the schema-50
+file-metadata revision do not qualify this storage change.
 
 The mlx5 fixes landed separately in [PR #275](https://github.com/NVIDIA-dev/vmctl/pull/275).
 This branch includes that merge (`15608dff`) and adds no changes under

@@ -155,9 +155,6 @@ func (s Service) Reconcile(ctx context.Context) error {
 	if s.Store == nil {
 		return unavailable("virtual media store is unavailable")
 	}
-	if err := s.Store.PruneMediaMetadata(ctx); err != nil {
-		return err
-	}
 	volumes, err := s.Store.ListVolumes(ctx)
 	if err != nil {
 		return err

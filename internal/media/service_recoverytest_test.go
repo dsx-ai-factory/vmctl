@@ -423,7 +423,6 @@ func TestMediaDestroyBootRecoveryAfterEveryMutableAction(t *testing.T) {
 			"register virtual media deletion intent",
 			"remove volume block storage",
 			"remove volume state",
-			"clean unused media metadata",
 		},
 	})
 }
