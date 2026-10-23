@@ -53,6 +53,7 @@ type SetupOptions struct {
 	Apply         bool
 	Development   bool
 	SkipDeps      bool
+	BuildTools    bool
 	NativeDevices bool
 	// DeviceBuilds installs the managed Go toolchain and a C compiler for
 	// 'vm devices build' and stack build declarations.
@@ -382,6 +383,11 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 		if err := m.write("Required package repository: %s (%s)\n", repository.Name, repository.URI); err != nil {
 			return err
 		}
+		if options.BuildTools {
+			if err := m.write("Image-build packages: %s\n", strings.Join(BuildPackages, " ")); err != nil {
+				return err
+			}
+		}
 	}
 	if options.NativeDevices {
 		if err := m.write("Native QEMU: %s (build %s)\n", nativeqemu.Root, native.BuildID()); err != nil {
@@ -418,13 +424,16 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 		if options.DeviceBuilds {
 			command += " --device-builds"
 		}
+		if options.BuildTools {
+			command += " --build-tools"
+		}
 		return m.write("No changes made. Re-run with `%s` after reviewing this plan.\n", command)
 	}
 	if m.effectiveUID() != 0 {
 		return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "host setup requires root", Hint: "retry with 'sudo vm host setup --apply'"}
 	}
 	if !options.SkipDeps {
-		if err := m.Dependencies(ctx, true, false); err != nil {
+		if err := m.Dependencies(ctx, true, options.BuildTools); err != nil {
 			return err
 		}
 	}

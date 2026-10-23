@@ -11,6 +11,8 @@ images. The `vm` CLI sends requests to it.
 The runtime consists of the host processes that run VMs and provide their
 networking. These processes have a separate lifetime from the daemon.
 
+![The Vmctl CLI sends requests to one per-user daemon, which manages separate resource catalogs containing images and volumes and independent runtime processes for VMs and networks. Cards use matching colors for each resource type. Saved resources remain when the daemon stops, and launched VMs can keep running.](diagrams/daemon-runtime.svg)
+
 ## Resource ownership
 
 One daemon can manage several resource catalogs for the same user. Each catalog

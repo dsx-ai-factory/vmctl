@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # Lab model
 
-vmctl is a local-first lab infrastructure tool for building reproducible
+Vmctl is a local-first lab infrastructure tool for building reproducible
 multi-machine environments directly on QEMU. Virtual machines are the
 execution primitive; the operator-facing goal is the lab: images, machines,
 flat L2 networks, services, readiness, and explicit cross-host connections
@@ -27,7 +27,7 @@ resources keep their current ownership and lifecycle:
 
 A small lab commonly fits in one project and one stack. A larger lab can use
 multiple stacks, and a heterogeneous lab uses independently managed state on
-each host. vmctl does not synchronize state directories, schedule machines,
+each host. Vmctl does not synchronize state directories, schedule machines,
 migrate guests, or infer placement from image architecture. The operator
 chooses which stack or machine runs on each host.
 

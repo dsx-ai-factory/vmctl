@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # Machine port publishing
 
-vmctl can publish a TCP service from a running machine on host loopback. The
+Vmctl can publish a TCP service from a running machine on host loopback. The
 feature reuses the machine's managed passt egress NIC; it does not address,
 route, inspect, or otherwise change a managed flat L2 network.
 
@@ -23,7 +23,7 @@ vm publish 8888:web:80
 curl http://127.0.0.1:8888/
 ```
 
-The per-user vmctl daemon handles publication requests. Managed passt owns the
+The per-user Vmctl daemon handles publication requests. Managed passt owns the
 host listener and forwards traffic through QEMU's `egress` UNIX-stream network
 backend. Live changes update the managed egress process; legacy runtimes retain
 the QMP `hostfwd_add`/`hostfwd_remove` fallback. No privileged host networking

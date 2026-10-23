@@ -8,6 +8,8 @@ SPDX-License-Identifier: Apache-2.0
 A named volume is persistent block storage separate from a VM's system disk.
 Use one for data that must survive replacing a VM or taking a stack down.
 
+![A named volume survives removal of the original VM and can attach to its replacement as an additional disk. Only one VM can hold the attachment at a time; deleting the volume is a separate explicit action.](diagrams/volume-lifetime.svg)
+
 ## Storage inside the guest
 
 A VM sees an attached volume as an additional disk. New volumes are empty;

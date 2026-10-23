@@ -3,12 +3,12 @@ SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All 
 SPDX-License-Identifier: Apache-2.0
 -->
 
-# vmctl Documentation
+# Vmctl Documentation
 
-**vmctl is Docker for VMs.**
+**Vmctl is Docker for VMs.**
 
 Rack-scale software and distributed operating systems need more than a single
-process to develop and test. vmctl brings those environments to your machine
+process to develop and test. Vmctl brings those environments to your machine
 with a familiar workflow: define a topology, bring it up, inspect it, and share it.
 
 The goal is to make an entire datacenter deployable locally—from the BMCs
@@ -22,7 +22,7 @@ managing your compute nodes to the ASICs inside your switches.
 
 ## Decide what to model
 
-Use vmctl when the behavior you want to explore spans machines, networks, or
+Use Vmctl when the behavior you want to explore spans machines, networks, or
 virtual hardware. You might need a management controller beside a compute
 node, an appliance between network segments, or a device shared by several VMs.
 

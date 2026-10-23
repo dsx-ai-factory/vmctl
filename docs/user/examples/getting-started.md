@@ -6,14 +6,14 @@ SPDX-License-Identifier: Apache-2.0
 # Start with a private network lab
 
 This lab connects an Ubuntu VM to a private network with DHCP and NAT. It is a
-small way to see vmctl's networking model in action: the network is a layer-2
+small way to see Vmctl's networking model in action: the network is a layer-2
 bridge, while ordinary NAT and DHCP VMs provide the services.
 
 ## Before you start
 
-Install vmctl first by following the [host setup guide](../installation.md).
+Install Vmctl first by following the [host setup guide](../installation.md).
 The [full Getting Started tutorial](../../../GETTING_STARTED.md) explains the
-stack's image layers and networking model. Run the commands below from the vmctl
+stack's image layers and networking model. Run the commands below from the Vmctl
 repository root.
 
 ## Start and verify the lab

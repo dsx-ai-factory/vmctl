@@ -17,6 +17,8 @@ operating-system image.
 Images can share parent layers. Build caching reuses unchanged inputs to
 avoid repeating work.
 
+![A root operating-system image has no parent. A web service image and a DHCP service image each add their own software layer on top of that root.](diagrams/image-parents.svg)
+
 ## Reuse and lifetime
 
 Names and tags select image versions. An existing VM keeps its selected

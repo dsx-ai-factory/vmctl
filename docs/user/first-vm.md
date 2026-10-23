@@ -8,7 +8,7 @@ SPDX-License-Identifier: Apache-2.0
 Run one Ubuntu VM serving an nginx web page, reachable on port 8888 of your
 host. This example publishes its web service on host TCP port 8888.
 
-Run the following commands from the vmctl repository root. The maintained
+Run the following commands from the Vmctl repository root. The maintained
 [port-publishing example](../../examples/port-publish/README.md) owns the stack
 and its build recipe; there is no YAML to copy into another directory.
 

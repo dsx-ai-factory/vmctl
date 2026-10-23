@@ -20,8 +20,7 @@ your host. Run the user-service commands without `sudo`:
 sudo install -m 0755 ./vm /usr/local/bin/vm
 export PATH="/usr/local/bin:$PATH"
 vm version
-sudo vm host deps --install --build-tools
-sudo vm host setup --apply --skip-deps
+sudo vm host setup --apply --build-tools
 vm setup
 vm doctor
 ```

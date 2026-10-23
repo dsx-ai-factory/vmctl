@@ -220,7 +220,7 @@ vm devices build ./devices/simple --tag localhost/simple:dev
 The build runs the package's `main`, whose `native.WriteDescriptor` call writes
 the interface declared by setup, then compiles the shared library, which runs
 `init` and serves attachments. The interface is recorded only in the package;
-nothing is generated into the source tree. vmctl passes it to QEMU before the
+nothing is generated into the source tree. Vmctl passes it to QEMU before the
 library is loaded, and the runtime rejects a library whose setup declares
 anything else. Stack `build` declarations use the same builder. The device is
 its own Go module that imports only the SDK packages, `pkg/device` and
@@ -249,7 +249,7 @@ This is a Go source compatibility break. The native C ABI remains version 2;
 stack YAML and device package metadata formats are unchanged. Newly built
 libraries require the expected PCI interface in their private launch configuration
 and reject mismatches before `OnAttach`. Already compiled libraries contain their
-own SDK code and do not acquire this validation merely by updating vmctl.
+own SDK code and do not acquire this validation merely by updating Vmctl.
 Legacy ABI 1 remains unsupported.
 
 ## Optional capabilities

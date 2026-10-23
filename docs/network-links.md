@@ -44,7 +44,7 @@ text output and `options.forward-lldp` in JSON.
 LLDP forwarding covers destination `01:80:c2:00:00:0e`. It does not enable LACP
 or change IP link-local configuration. Existing networks keep LLDP forwarding
 disabled; recreate a network to change its options. Any additional bridges
-outside vmctl must also permit LLDP for advertisements to cross them.
+outside Vmctl must also permit LLDP for advertisements to cross them.
 
 Stacks expose the same option under each owned network:
 

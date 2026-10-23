@@ -5,12 +5,12 @@ SPDX-License-Identifier: Apache-2.0
 
 # Version 1 compatibility and support
 
-Version 1 stabilizes the documented vmctl interfaces used to assemble
+Version 1 stabilizes the documented Vmctl interfaces used to assemble
 local and cross-host labs. A lab is the operator-facing environment, not a new
 stable resource or API; hosts still own independent state and stacks. See the
 [lab model](lab-model.md). Example labs—including the complete NICo lab—are
-consumers of the vmctl interfaces, not stable vmctl product surfaces. Host-safe
-example contracts run in the vmctl validation gate; VM example acceptance is
+consumers of the Vmctl interfaces, not stable Vmctl product surfaces. Host-safe
+example contracts run in the Vmctl validation gate; VM example acceptance is
 supplemental.
 
 Prepare the host using [host setup](user/installation.md) and run `vm doctor`
@@ -18,7 +18,7 @@ to check readiness before starting a lab.
 
 ## Semantic versioning
 
-The project follows Semantic Versioning for documented vmctl behavior. Within
+The project follows Semantic Versioning for documented Vmctl behavior. Within
 the 1.x line, releases may add commands, flags, YAML fields, JSON fields, state
 migrations, and new explicitly versioned formats. They do not remove or change
 the meaning of the stable surfaces below without a major release.
@@ -35,7 +35,7 @@ unknown JSON fields.
 | CLI | Documented commands, options, exit-code classes, and machine-readable output retain their meaning throughout 1.x. New optional fields and commands may be added. Exact prose and help layout may improve. |
 | Stack YAML | Quoted root markers `version: "0.1"`, `version: "0.2"`, `version: "0.3"`, `version: "0.4"`, `version: "0.5"`, and `version: "0.6"` are accepted throughout 1.x. An omitted marker is interpreted as legacy 0.1 throughout 1.x. Unsupported, malformed, numeric, blank, or null markers fail before state opens. Format 0.3 adds optional stack-owned `networks.<name>.link.interface` intent without changing older grammars. The optional `vms.<name>.cpu_model` final override is accepted in every supported format. Only format 0.6 interprets explicit `nics: []` as zero ordinary managed NICs; omitted/null lists and earlier formats retain the default NIC. Existing files require no migration; older clients reject 0.6 before runtime mutation. |
 | Project config | Documented `.vm.cfg` fields and precedence retain their meaning throughout 1.x. Unknown fields continue to fail closed. |
-| Image artifacts | Single-disk `.vmi` schema `vm.image/v1` with identity version 2 remains importable throughout 1.x. `vm.image/v2` bundles may contain an ordered QCOW layer chain; identity versions 3 and 4 remain importable. New artifacts use identity version 5 with the zero-block-aware disk digest described in [image transfer](image-transfer.md#disk-content-digest); their identities still cover the effective CPU model. Existing image hashes are preserved. State schema 40 and version-5 artifacts require an updated executable. Migrated local identity-version-1 records remain locally readable but are not transferable. |
+| Image artifacts | Single-disk `.vmi` schema `vm.image/v1` with identity version 2 remains importable throughout 1.x. `vm.image/v2` bundles may contain an ordered QCOW layer chain; identity versions 3 and 4 remain importable. New artifacts use identity version 5 with the zero-block-aware disk digest described in [image transfer](image-transfer.md#image-identity); their identities still cover the effective CPU model. Existing image hashes are preserved. State schema 40 and version-5 artifacts require an updated executable. Migrated local identity-version-1 records remain locally readable but are not transferable. |
 | Registry images | Legacy `vm.image/v1` and `vm.image/registry/v2` objects remain pullable throughout 1.x. New pushes use `vm.image/registry/v3`, which may map one logical VM layer to multiple ordered OCI blobs while retaining the same VM identity and local chain. Older clients cannot pull v3 objects. |
 | Network pairing | Version-2 offer/response tokens and their `vmp2o`/`vmp2r` prefixes remain accepted throughout 1.x. One pair joins one managed network on each of exactly two hosts and carries guest Ethernet traffic without stack pairing metadata. A future protocol uses a new prefix rather than reinterpreting an old token. |
 | State | A newer 1.x binary migrates state created by an older supported 1.x binary. Migrations preserve accepted state and are forward-only; downgrade after migration is unsupported. SQLite tables are not a user API. |
@@ -66,14 +66,14 @@ cannot by itself qualify kernel- or service-manager integration.
 
 | Host | Support level | Notes |
 | --- | --- | --- |
-| Debian or Ubuntu, amd64, systemd user manager | Supported vmctl host | `vm host deps --install`, `vm host setup --apply`, and `vm setup` own the installation path. Distribution QEMU and networking packages are used. |
+| Debian or Ubuntu, amd64, systemd user manager | Supported Vmctl host | `vm host setup --apply` and `vm setup` own the installation path. Distribution QEMU and networking packages are used. |
 | Other Linux amd64 hosts | Manual / best effort | The runtime can work when equivalent QEMU, managed passt, vhost-vsock, iproute2, ACL, WireGuard, and service dependencies are installed, but automatic host setup is unavailable. |
 | Linux arm64 hosts | Binary provided; best effort | Debian and Ubuntu support automatic dependency and host setup. Other distributions require manual setup. The runtime model supports aarch64; the clean-host runtime matrix is not yet qualified. |
 | Non-Linux hosts | Unsupported | Runtime networking, devices, namespaces, and service ownership are Linux-specific. |
 
 KVM is optional; native guests fall back to QEMU TCG when it is unavailable.
 `/dev/vhost-vsock` is required for the supported runtime. Packer is a required
-host dependency because image construction is a vmctl operation, although
+host dependency because image construction is a Vmctl operation, although
 running or transferring an existing image does not invoke it. `vm doctor`
 reports the effective host capabilities, including the `systemctl` and
 user-manager support required to register the daemon, before mutation.
@@ -88,9 +88,9 @@ a VM.
 
 L1 host compatibility on the checked-in Debian, Ubuntu, and Rocky images
 supplies clean setup, doctor, user-daemon, and read-only command evidence. A
-clean L1 VM can qualify vmctl host behavior when it satisfies the capability
+clean L1 VM can qualify Vmctl host behavior when it satisfies the capability
 boundary above. Complex functional acceptance runs separately on L0 hardware;
-neither matrix expands the vmctl host support table or blocks a vmctl release.
+neither matrix expands the Vmctl host support table or blocks a Vmctl release.
 
 ## Upgrade and rollback
 

@@ -5,19 +5,19 @@ SPDX-License-Identifier: Apache-2.0
 
 # Extend Ubuntu with MicroK8s
 
-This lab adds a MicroK8s image layer on top of vmctl's reusable Ubuntu library
+This lab adds a MicroK8s image layer on top of Vmctl's reusable Ubuntu library
 image, then runs it as a single-node VM with an nginx workload. Choose it to
 see how to add your own software to a library image and carry that layer into a
 working service.
 
 ## Before you start
 
-Use a Linux host with vmctl and KVM configured, at least 4 GiB available for
+Use a Linux host with Vmctl and KVM configured, at least 4 GiB available for
 the VM, and internet access. The matching published Ubuntu library image for
-the host must already be available in vmctl's local image catalog. The lab
+the host must already be available in Vmctl's local image catalog. The lab
 builds the MicroK8s layer; it does not build Ubuntu from scratch.
 
-From the vmctl repository root, start the lab:
+From the Vmctl repository root, start the lab:
 
 ```sh
 ./examples/microk8s/run.sh

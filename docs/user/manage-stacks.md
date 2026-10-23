@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 A stack is a YAML description of related machines, networks, and other
 resources. The commands below use the single-machine tutorial; substitute your
-own manifest path when managing another lab. Run them from the vmctl repository
+own manifest path when managing another lab. Run them from the Vmctl repository
 root after [host setup](installation.md).
 
 ## Check the configuration
@@ -27,8 +27,8 @@ vm stack build -f examples/port-publish/vm.yaml
 vm stack up -f examples/port-publish/vm.yaml
 ```
 
-For modern stack formats, `up` uses existing images. To explicitly permit image
-builds and then start the stack in one command:
+By default, `vm stack up` uses existing local images. To build inline images
+and start the stack in one command, pass `--build`:
 
 ```sh
 vm stack up --build -f examples/port-publish/vm.yaml

@@ -11,9 +11,9 @@ guest operating system and can attach to [networks](networks.md),
 
 ## Familiar container concepts
 
-If you have used containers, many vmctl concepts will feel familiar:
+If you have used containers, many Vmctl concepts will feel familiar:
 
-| Container concept | vmctl equivalent |
+| Container concept | Vmctl equivalent |
 | --- | --- |
 | Image | A reusable image that provides the starting disk contents. |
 | Container instance | A VM created from an image, with its own writable state. |
@@ -23,12 +23,18 @@ If you have used containers, many vmctl concepts will feel familiar:
 
 The workflow is similar: build or pull an image, create instances, connect their
 resources, and manage them together. These are conceptual parallels; each
-resource's page explains vmctl's behavior.
+resource's page explains Vmctl's behavior.
+
+Two major differences from Docker containers are that Vmctl can emulate devices
+and interact with VM firmware. This supports workflows such as network booting
+a guest.
 
 ## Images and writable disks
 
 A VM starts from a reusable [image](images.md). Each VM has its own writable
 system disk, so changes inside one VM do not change the image or other VMs.
+
+![VM 1 and VM 2 start from the same reusable image and keep separate writable system disks. A named volume attaches to VM 2 and survives its removal.](diagrams/vm-disks.svg)
 
 Stopping a VM preserves its disk. Removing the VM deletes that disk and its
 contents. Named volumes have a separate lifetime and survive machine removal.
