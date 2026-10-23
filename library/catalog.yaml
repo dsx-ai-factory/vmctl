@@ -13,10 +13,14 @@ images:
   ubuntu-26.04-arm64:
     source: roots/ubuntu-26.04-arm64/build
     test: roots/ubuntu-26.04-arm64/boots
-  vmctl-dev:
+  vmctl-dev-amd64:
     source: agents/vmctl/build
     parent: ubuntu-26.04-amd64
     test: agents/vmctl/host-ready
+  vmctl-dev-arm64:
+    source: agents/vmctl/arm64/build
+    parent: ubuntu-26.04-arm64
+    test: agents/vmctl/arm64/host-ready
   bmc-amd64:
     source: bmc/build
     parent: ubuntu-26.04-amd64
@@ -25,18 +29,26 @@ images:
     source: bmc/arm64/build
     parent: ubuntu-26.04-arm64
     test: bmc/arm64/boots
-  dhcp:
+  dhcp-amd64:
     source: network/dhcp/build
     parent: ubuntu-26.04-amd64
     test: network/dhcp/leases
+  dhcp-arm64:
+    source: network/dhcp/arm64/build
+    parent: ubuntu-26.04-arm64
+    test: network/dhcp/arm64/leases
   dpu:
     source: dpu/build
     parent: ubuntu-24.04-arm64
     test: dpu/services
-  nat:
+  nat-amd64:
     source: network/nat/build
     parent: ubuntu-26.04-amd64
     test: network/nat/gateway
+  nat-arm64:
+    source: network/nat/arm64/build
+    parent: ubuntu-26.04-arm64
+    test: network/nat/arm64/gateway
   tor-amd64:
     source: network/tor/amd64/build
     parent: ubuntu-26.04-amd64
@@ -85,10 +97,14 @@ images:
     source: nico/control-plane-arm64/build
     parent: nico-images-arm64
     test: nico/arm64/microk8s
-  pxe:
+  pxe-amd64:
     source: network/pxe/build
     parent: ubuntu-26.04-amd64
     test: network/pxe/services
+  pxe-arm64:
+    source: network/pxe/arm64/build
+    parent: ubuntu-26.04-arm64
+    test: network/pxe/arm64/services
 tests:
   roots/ubuntu-24.04-arm64/boots:
     source: roots/ubuntu-24.04-arm64/tests/boots
@@ -101,7 +117,10 @@ tests:
     images: [ubuntu-26.04-arm64]
   agents/vmctl/host-ready:
     source: agents/vmctl/tests/host-ready
-    images: [vmctl-dev]
+    images: [vmctl-dev-amd64]
+  agents/vmctl/arm64/host-ready:
+    source: agents/vmctl/arm64/tests/host-ready
+    images: [vmctl-dev-arm64]
   bmc/redfish-power:
     source: bmc/tests/redfish-power
     images: [ubuntu-26.04-amd64, bmc-amd64]
@@ -174,13 +193,19 @@ tests:
     images: [ubuntu-26.04-arm64, bmc-arm64]
   network/dhcp/leases:
     source: network/dhcp/tests/leases
-    images: [ubuntu-26.04-amd64, dhcp]
+    images: [ubuntu-26.04-amd64, dhcp-amd64]
+  network/dhcp/arm64/leases:
+    source: network/dhcp/arm64/tests/leases
+    images: [ubuntu-26.04-arm64, dhcp-arm64]
   dpu/services:
     source: dpu/tests/services
     images: [dpu]
   network/nat/gateway:
     source: network/nat/tests/gateway
-    images: [nat]
+    images: [nat-amd64]
+  network/nat/arm64/gateway:
+    source: network/nat/arm64/tests/gateway
+    images: [nat-arm64]
   network/tor/amd64/boots:
     source: network/tor/amd64/tests/boots
     images: [tor-amd64]
@@ -213,10 +238,13 @@ tests:
     images: [nico-images-arm64]
   network/pxe/services:
     source: network/pxe/tests/services
-    images: [pxe]
+    images: [pxe-amd64]
+  network/pxe/arm64/services:
+    source: network/pxe/arm64/tests/services
+    images: [pxe-arm64]
   network-stack:
     source: tests/network-stack
-    images: [ubuntu-26.04-amd64, dhcp, nat, pxe]
+    images: [ubuntu-26.04-amd64, dhcp-amd64, nat-amd64, pxe-amd64]
     after_all: true
   nico/lab/services:
     source: nico/lab/tests/services

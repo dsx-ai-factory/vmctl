@@ -12,9 +12,8 @@ packer {
 }
 
 locals {
-  vm_name        = "library/pxe"
+  vm_name        = "library/pxe-amd64"
   vm_from        = "library/ubuntu-26.04-amd64:latest"
-  vm_input_paths = ["runtime"]
 }
 
 variable "vm_ssh_authorized_key" {
@@ -51,7 +50,7 @@ source "qemu" "pxe" {
   skip_compaction      = true
   disk_size            = "8192M"
   output_directory     = "output/pxe"
-  vm_name              = "pxe.qcow2"
+  vm_name              = "pxe-amd64.qcow2"
   memory               = 2048
   cpus                 = 2
   ssh_username         = "vm"
@@ -60,7 +59,7 @@ source "qemu" "pxe" {
   shutdown_command     = "sudo shutdown -P now"
   cd_label             = "cidata"
   cd_content = {
-    "meta-data" = "instance-id: vm-library-pxe\nlocal-hostname: pxe\n"
+    "meta-data" = "instance-id: vm-library-pxe-amd64\nlocal-hostname: pxe\n"
     "user-data" = <<-CLOUD
       #cloud-config
       users:
@@ -80,27 +79,27 @@ build {
   sources = ["source.qemu.pxe"]
 
   provisioner "file" {
-    source      = "../install.sh"
+    source      = "install.sh"
     destination = "/tmp/vm-component-install"
   }
 
   provisioner "file" {
-    source      = "../first-boot.sh"
+    source      = "first-boot.sh"
     destination = "/tmp/vm-component-configure"
   }
 
   provisioner "file" {
-    source      = "../netplan.yaml.tmpl"
+    source      = "netplan.yaml.tmpl"
     destination = "/tmp/vm-component-netplan"
   }
 
   provisioner "file" {
-    source      = "../../../runtime/first-boot.sh"
+    source      = "runtime/first-boot.sh"
     destination = "/tmp/vm-library-first-boot"
   }
 
   provisioner "file" {
-    source      = "../../../runtime/vm-guest-environment.service"
+    source      = "runtime/vm-guest-environment.service"
     destination = "/tmp/vm-guest-environment.service"
   }
 
@@ -112,7 +111,7 @@ build {
       "UBUNTU_ISO_URL=${var.ubuntu_iso_url}",
       "UBUNTU_ISO_CHECKSUM=${var.ubuntu_iso_checksum}",
     ]
-    script = "../../../runtime/install-component.sh"
+    script = "runtime/install-component.sh"
   }
 }
 

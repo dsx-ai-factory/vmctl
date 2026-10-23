@@ -19,7 +19,7 @@ vm() {
 readonly MINIMUM_ROOT_BYTES=214748364800
 
 library_test_task 'validate vmctl development image layers' \
-  validate_library_image_layers library/vmctl-dev:latest 2 'vmctl development image'
+  validate_library_image_layers library/vmctl-dev-amd64:latest 2 'vmctl development image'
 library_test_task 'wait for vmctl development SSH-over-vsock service' \
   wait_for_guest_service vmctl-dev sshd-vsock.socket
 library_test_task 'validate vmctl development host' vm shell vmctl-dev -- \

@@ -6,7 +6,7 @@ name: library-network-stack
 
 vms:
   nat:
-    image: library/nat:latest
+    image: library/nat-amd64:latest
     env:
       NAT_CIDR: {value: 10.88.0.0/24}
     nics:
@@ -16,7 +16,7 @@ vms:
     wait_ready: true
 
   pxe:
-    image: library/pxe:latest
+    image: library/pxe-amd64:latest
     env:
       PXE_CIDR: {value: 10.88.0.0/24}
     nics:
@@ -27,7 +27,7 @@ vms:
     depends_on: [nat]
 
   dhcp:
-    image: library/dhcp:latest
+    image: library/dhcp-amd64:latest
     env:
       DHCP_CIDR: {value: 10.88.0.0/24}
     nics:

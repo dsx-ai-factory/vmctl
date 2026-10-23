@@ -16,7 +16,7 @@ vm() {
 }
 
 library_test_task 'validate DHCP image layers' \
-  validate_library_image_layers library/dhcp:latest 2 'DHCP image'
+  validate_library_image_layers library/dhcp-amd64:latest 2 'DHCP image'
 library_test_task 'wait for DHCP service' wait_for_guest_service dhcp dnsmasq
 library_test_task 'validate DHCP server configuration' vm shell dhcp -- sh -ceu '
   grep -Fq "dhcp-option=option:router,10.83.0.9" /etc/dnsmasq.d/vm.conf

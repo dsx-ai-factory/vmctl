@@ -12,9 +12,8 @@ packer {
 }
 
 locals {
-  vm_name        = "library/nat"
+  vm_name        = "library/nat-amd64"
   vm_from        = "library/ubuntu-26.04-amd64:latest"
-  vm_input_paths = ["runtime"]
 }
 
 variable "vm_ssh_authorized_key" {
@@ -41,7 +40,7 @@ source "qemu" "nat" {
   skip_compaction      = true
   disk_size            = "8192M"
   output_directory     = "output/nat"
-  vm_name              = "nat.qcow2"
+  vm_name              = "nat-amd64.qcow2"
   memory               = 1024
   cpus                 = 1
   ssh_username         = "vm"
@@ -50,7 +49,7 @@ source "qemu" "nat" {
   shutdown_command     = "sudo shutdown -P now"
   cd_label             = "cidata"
   cd_content = {
-    "meta-data" = "instance-id: vm-library-nat\nlocal-hostname: nat\n"
+    "meta-data" = "instance-id: vm-library-nat-amd64\nlocal-hostname: nat\n"
     "user-data" = <<-CLOUD
       #cloud-config
       users:
@@ -70,27 +69,27 @@ build {
   sources = ["source.qemu.nat"]
 
   provisioner "file" {
-    source      = "../install.sh"
+    source      = "install.sh"
     destination = "/tmp/vm-component-install"
   }
 
   provisioner "file" {
-    source      = "../first-boot.sh"
+    source      = "first-boot.sh"
     destination = "/tmp/vm-component-configure"
   }
 
   provisioner "file" {
-    source      = "../netplan.yaml.tmpl"
+    source      = "netplan.yaml.tmpl"
     destination = "/tmp/vm-component-netplan"
   }
 
   provisioner "file" {
-    source      = "../../../runtime/first-boot.sh"
+    source      = "runtime/first-boot.sh"
     destination = "/tmp/vm-library-first-boot"
   }
 
   provisioner "file" {
-    source      = "../../../runtime/vm-guest-environment.service"
+    source      = "runtime/vm-guest-environment.service"
     destination = "/tmp/vm-guest-environment.service"
   }
 
@@ -100,7 +99,7 @@ build {
       "VM_LIBRARY_IMAGE=nat",
       "VM_LIBRARY_COMPONENT=network--nat",
     ]
-    script = "../../../runtime/install-component.sh"
+    script = "runtime/install-component.sh"
   }
 }
 

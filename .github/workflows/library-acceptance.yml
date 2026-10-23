@@ -13,12 +13,15 @@ on:
         options:
           - ubuntu-26.04-amd64
           - ubuntu-26.04-arm64
-          - vmctl-dev
+          - vmctl-dev-amd64
+          - vmctl-dev-arm64
           - bmc-amd64
           - bmc-arm64
-          - dhcp
+          - dhcp-amd64
+          - dhcp-arm64
           - dpu
-          - nat
+          - nat-amd64
+          - nat-arm64
           - nico-deps-amd64
           - nico-deps-arm64
           - nico-images-amd64
@@ -27,7 +30,8 @@ on:
           - nico-dpf-arm64
           - nico-pxe-amd64
           - nico-pxe-arm64
-          - pxe
+          - pxe-amd64
+          - pxe-arm64
 
 permissions:
   contents: read
@@ -41,7 +45,7 @@ jobs:
     name: Build library/${{ inputs.image }}:latest
     runs-on:
       group: nv-cpu-general
-      labels: linux-amd64-cpu16
+      labels: ${{ contains(fromJSON('["dhcp-arm64","nat-arm64","pxe-arm64","vmctl-dev-arm64"]'), inputs.image) && 'linux-arm64-cpu16' || 'linux-amd64-cpu16' }}
     timeout-minutes: 720
     env:
       NVCR_REPOSITORY: ${{ vars.NVCR_REPOSITORY }}

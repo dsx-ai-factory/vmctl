@@ -6,7 +6,7 @@ name: library-nat-gateway
 
 vms:
   nat:
-    image: library/nat:latest
+    image: library/nat-amd64:latest
     env:
       NAT_CIDR: {value: 10.84.0.0/24}
       NAT_ADDRESS: {value: 10.84.0.9/24}

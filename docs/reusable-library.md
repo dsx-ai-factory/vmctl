@@ -16,9 +16,8 @@ The Packer recipe declares build-graph metadata as literal local values:
 
 ```hcl
 locals {
-  vm_name        = "library/dhcp"
+  vm_name        = "library/dhcp-amd64"
   vm_from        = "library/ubuntu-26.04-amd64:latest"
-  vm_input_paths = ["runtime"]
 }
 ```
 
@@ -30,15 +29,16 @@ be literal strings; absolute paths, parent traversal, duplicates, symbolic
 links, and non-regular files are rejected. An image that compiles a repository
 tool may additionally declare `local.vm_repository_input_paths`. Those paths
 are normalized relative to the repository root and follow the same safety
-rules. `library/vmctl-dev` uses this metadata so a change to the `vm` command,
-its internal packages, or its Go module inputs changes the image fingerprint.
+rules. `library/vmctl-dev-amd64` and `library/vmctl-dev-arm64` declare their repository
+source inputs so changes to the `vm` command, internal and SDK packages, or Go
+module inputs change the image fingerprint.
 Library VM images therefore form a rooted forest: a node has zero or one
 parent, while one parent may have any number of children. Multiple child image
 artifacts are never merged.
 
 Names use slash-separated lowercase path segments. Physical organization and
 logical naming are independent, so `library/network/dhcp/build` can continue
-to publish `library/dhcp`. Names must be unique. Their CI slugs replace `/`
+to publish `library/dhcp-amd64`. Names must be unique. Their CI slugs replace `/`
 after the `library/` prefix with `--`; the planner rejects names whose encoded
 slugs would collide.
 
@@ -92,8 +92,8 @@ changes to shared builder semantics require an intentional bump of the
 Print a stable tab-separated input report or only the composite hash:
 
 ```sh
-build/bin/library-builder --library-dir library inputs library/dhcp
-build/bin/library-builder --library-dir library node library/dhcp input-hash
+build/bin/library-builder --library-dir library inputs library/dhcp-amd64
+build/bin/library-builder --library-dir library node library/dhcp-amd64 input-hash
 ```
 
 The report contains one `file` or `parent` row per input followed by an `image`
@@ -113,7 +113,7 @@ passing explicit configuration or state options:
 
 ```sh
 build/bin/library-builder --library-dir library \
-  build library/dhcp
+  build library/dhcp-amd64
 ```
 
 It runs an optional image-owned `build-inputs.sh` adjacent to `build/`, then
@@ -142,12 +142,11 @@ diagnosis, and future automation, but they do not select current registry tags.
 
 ## Agent development image
 
-`library/vmctl-dev` is a direct child of the amd64 Ubuntu root. Its image-owned
-build-input hook currently compiles repository source on the host and the recipe
-installs that binary at `/usr/local/bin/vm`. This existing recipe consumes
-`../output/vm` and `../provision.sh`; it does not yet meet the build-directory
-hermeticity contract above. The planner's repository fingerprint is separate
-from core's selected-directory cache key. The image has a
+`library/vmctl-dev-amd64` and `library/vmctl-dev-arm64` are direct children of
+their matching Ubuntu roots. Their build-input hooks stage repository source
+inside each image's `build/source/` directory. The recipe compiles the binary
+inside the guest with Go 1.26.7 after image-cache lookup and installs it at
+`/usr/local/bin/vm`. Each image has a
 sparse 220 GiB disk, installs the complete runtime and image-build dependencies
 plus Go, `just`, and `ripgrep`, applies production host setup for the `vm`
 account with lingering enabled, and requires `vm doctor` to pass during
@@ -163,15 +162,15 @@ host.
 ## Network images
 
 DHCP, NAT, and PXE live beneath `library/network/` as three independent VM
-images. Each is a direct child of `library/ubuntu-26.04-amd64`; there is no
-combined Router image or multi-parent composition:
+images. Each architecture variant is a direct child of its matching Ubuntu
+root:
 
 ```text
-library/ubuntu-26.04-amd64
-├── library/dhcp
-├── library/nat
-├── library/pxe
-└── library/vmctl-dev
+library/ubuntu-26.04-amd64       library/ubuntu-26.04-arm64
+├── library/dhcp-amd64          ├── library/dhcp-arm64
+├── library/nat-amd64           ├── library/nat-arm64
+├── library/pxe-amd64           ├── library/pxe-arm64
+└── library/vmctl-dev-amd64     └── library/vmctl-dev-arm64
 ```
 
 NAT uses subnet offset 1, PXE offset 2, and DHCP offset 3. Each image installs

@@ -19,7 +19,7 @@ func TestReusableLibraryStackConfiguration(t *testing.T) {
 	if config.Version != vmstack.FormatVersionV2 {
 		t.Fatalf("stack version = %q, want %q", config.Version, vmstack.FormatVersionV2)
 	}
-	for name, tag := range map[string]string{"nat": "library/nat:latest", "dhcp": "library/dhcp:latest"} {
+	for name, tag := range map[string]string{"nat": "library/nat-amd64:latest", "dhcp": "library/dhcp-amd64:latest"} {
 		machine := config.VMs[name]
 		if machine.Image != tag || machine.ImageBuild != nil {
 			t.Fatalf("%s image = %#v, want prebuilt %s", name, machine, tag)

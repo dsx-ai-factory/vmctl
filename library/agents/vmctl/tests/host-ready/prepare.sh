@@ -10,7 +10,7 @@ expected_binary="$REPOSITORY_DIR/build/bin/vm-library-vmctl-dev-expected"
 install -d -m 0755 "$(dirname -- "$expected_binary")"
 (
   cd -- "$REPOSITORY_DIR"
-  CGO_ENABLED=0 go build -buildvcs=false -trimpath \
+  GOTOOLCHAIN=go1.26.7 CGO_ENABLED=0 go build -buildvcs=false -trimpath \
     -o "$expected_binary" ./cmd/vm
 )
 export VM_LIBRARY_VMCTL_DEV_SHA256

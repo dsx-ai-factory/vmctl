@@ -16,10 +16,10 @@ vm() {
 }
 
 library_test_task 'validate PXE image layers' \
-  validate_library_image_layers library/pxe:latest 2 'PXE image'
+  validate_library_image_layers library/pxe-amd64:latest 2 'PXE image'
 library_test_task 'wait for PXE HTTP service' wait_for_guest_service pxe nginx
 library_test_task 'wait for PXE TFTP service' wait_for_guest_service pxe tftpd-hpa
-library_test_task 'validate PXE service content' vm shell pxe -- sh -ceu '
+library_test_task 'validate PXE service content' vm shell pxe -- sudo sh -ceu '
   . /etc/vm/environment
   grep -Fq "http://10.85.0.9/vmlinuz" /srv/tftp/boot.ipxe
   grep -Fq -- "$VM_SSH_AUTHORIZED_KEY" /srv/http/autoinstall/user-data

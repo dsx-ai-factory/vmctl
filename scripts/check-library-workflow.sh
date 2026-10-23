@@ -233,12 +233,12 @@ for contract in \
   exit 1
 done
 for image in \
-    ubuntu-26.04-amd64 ubuntu-26.04-arm64 vmctl-dev \
-    bmc-amd64 bmc-arm64 dhcp dpu nat \
+    ubuntu-26.04-amd64 ubuntu-26.04-arm64 vmctl-dev-amd64 vmctl-dev-arm64 \
+    bmc-amd64 bmc-arm64 dhcp-amd64 dhcp-arm64 dpu nat-amd64 nat-arm64 \
     nico-deps-amd64 nico-deps-arm64 \
     nico-images-amd64 nico-images-arm64 \
     nico-dpf-amd64 nico-dpf-arm64 \
-    nico-pxe-amd64 nico-pxe-arm64 pxe; do
+    nico-pxe-amd64 nico-pxe-arm64 pxe-amd64 pxe-arm64; do
   if grep -Fq -- "          - $image" "$LIBRARY_WORKFLOW"; then
     continue
   fi
@@ -486,11 +486,11 @@ cleanup_reference_mapping() {
 }
 trap cleanup_reference_mapping EXIT
 reference_digest="sha256:$(printf 'b%.0s' {1..64})"
-printf 'library/dhcp\t%s\n' "$reference_digest" >"$reference_mapping"
+printf 'library/dhcp-amd64\t%s\n' "$reference_digest" >"$reference_mapping"
 reference=$(NVCR_REPOSITORY=nvcr.io/example-org/example-team \
   VM_INTEGRATION_LIBRARY_DIGESTS_FILE="$reference_mapping" \
-  remote_library_reference library/dhcp)
-expected_reference="nvcr.io/example-org/example-team/library-dhcp@$reference_digest"
+  remote_library_reference library/dhcp-amd64)
+expected_reference="nvcr.io/example-org/example-team/library-dhcp-amd64@$reference_digest"
 if [[ "$reference" != "$expected_reference" ]]; then
   printf 'Reusable-library digest mapping resolved the wrong reference.\n' >&2
   printf '  expected reference: %s\n' "$expected_reference" >&2
@@ -507,14 +507,14 @@ if [[ "$nested_reference" != "nvcr.io/example-org/example-team/library-network--
 fi
 if NVCR_REPOSITORY=nvcr.io/example-org/example-team \
     VM_INTEGRATION_LIBRARY_DIGESTS_FILE="$reference_mapping" \
-    remote_library_reference library/nat >/dev/null 2>&1; then
+    remote_library_reference library/nat-amd64 >/dev/null 2>&1; then
   printf 'Reusable-library digest mapping permits a mutable fallback.\n' >&2
   exit 1
 fi
-printf 'library/dhcp\t%s\n' "$reference_digest" >>"$reference_mapping"
+printf 'library/dhcp-amd64\t%s\n' "$reference_digest" >>"$reference_mapping"
 if NVCR_REPOSITORY=nvcr.io/example-org/example-team \
     VM_INTEGRATION_LIBRARY_DIGESTS_FILE="$reference_mapping" \
-    remote_library_reference library/dhcp >/dev/null 2>&1; then
+    remote_library_reference library/dhcp-amd64 >/dev/null 2>&1; then
   printf 'Reusable-library digest mapping permits duplicate image entries.\n' >&2
   exit 1
 fi
