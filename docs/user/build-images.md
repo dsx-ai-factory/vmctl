@@ -9,7 +9,7 @@ An image is a reusable base for machines. Building it once lets multiple stacks
 use the same prepared operating system or service. Each machine has its own
 writable disk on top of the image.
 
-Run these commands from the core repository root.
+Run these commands from the vmctl repository root.
 
 ## Build images declared by a stack
 
@@ -54,7 +54,6 @@ to remove that lab while retaining its built images.
 Keep the build cache enabled for routine builds. Check the reported input or
 missing-parent error before forcing a rebuild. Use the
 [image transfer guide](../image-transfer.md) when another host needs the image.
-The default OCI storage namespace is `nvcr.io/0494871591892252/devtech-core`.
 
 See [image layering](../image-layering.md) for identity, sizing, retention,
 and cache behavior.
