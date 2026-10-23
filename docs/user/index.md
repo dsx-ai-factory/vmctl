@@ -15,5 +15,18 @@ helps you choose a lab and explains what each one demonstrates. vmctl's
 private-network, PXE, and MicroK8s examples; their READMEs contain the full
 lab details.
 
-Use the guides in [this navigation](../docs.toml) to manage stacks, build and
-reuse images, publish ports, and learn how vmctl networking and devices work.
+## Guides
+
+| Guide | Use it to |
+| --- | --- |
+| [Manage a stack](manage-stacks.md) | Validate, start, inspect, and stop stack resources. |
+| [Build and reuse images](build-images.md) | Build images and understand how to reuse them. |
+| [Transfer images](../image-transfer.md) | Export and import images between vmctl state directories. |
+| [Publish a port](publish-ports.md) | Make a VM's TCP service available on host loopback. |
+| [Connect hosts](connect-hosts.md) | Pair managed networks across two hosts. |
+| [Private network lab](examples/getting-started.md) | Run an Ubuntu VM with private networking, DHCP, and NAT. |
+| [PXE boot lab](examples/pxe.md) | Boot a workload VM over the network. |
+| [MicroK8s lab](examples/microk8s.md) | Add a thin MicroK8s layer to extend the Ubuntu library image and run it in a VM. |
+
+See the [full navigation](../docs.toml) for host setup details, compatibility,
+concepts, and reference documentation.

@@ -39,8 +39,27 @@ NAT and DHCP recipes can then build child layers from that root:
 vm stack up --build -f examples/getting-started/stack.yaml
 ```
 
-Managed parents must be built or acquired explicitly before their children.
-vmctl does not recursively build or pull a missing parent. Follow
+Each child is a QCOW2 layer backed by its parent. `vm image layers` lists the
+QCOW2 layers from the root image through the selected image. A Packer recipe
+can name its parent with the `local.vm_from` local:
+
+```hcl
+locals {
+  vm_from = "library/ubuntu-26.04-amd64:latest"
+}
+```
+
+Like Docker's `FROM`, `local.vm_from` selects the base image for the build. The
+parent must already exist in the local catalog; vmctl does not recursively
+build or pull a missing parent. See [image layering](../image-layering.md) for
+the full Packer contract.
+
+When stored in an OCI registry, a QCOW2 layer larger than 4 GiB is split into
+ordered transport blobs of up to 4 GiB each. These blobs are slices of one
+logical image layer, not separate vmctl layers. Pull reconstructs the original
+QCOW2 layer and its parent chain.
+
+Follow
 [Your first lab](../../GETTING_STARTED.md) for verification and use:
 
 ```sh
@@ -57,3 +76,11 @@ missing-parent error before forcing a rebuild. Use the
 
 See [image layering](../image-layering.md) for identity, sizing, retention,
 and cache behavior.
+
+To see this in practice, see the [MicroK8s extension lab](examples/microk8s.md).
+
+## Layer read performance
+
+We have experimented with collapsing image layers at launch time to improve
+read speed, but have not found much improvement in practice. Open an issue if
+you would like to discuss this further.
