@@ -22,7 +22,7 @@ variable "vm_ssh_private_key_file" {
 }
 
 locals {
-  vm_from = "library/pxe:latest"
+  vm_from = "library/pxe-amd64:latest"
 }
 
 variable "vm_parent_url" { type = string }

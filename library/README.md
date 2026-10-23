@@ -43,10 +43,13 @@ cache metadata instead records the resolved parent's immutable output image
 hash, so rebuilding a changed parent invalidates a later child build.
 The planner reports changes for that image and its descendants. Core cache
 invalidation depends on staging consumed inputs inside the selected build
-directory and on the resolved parent's output hash. DHCP, NAT, and PXE declare `library/runtime` because they
-install that shared runtime payload.
+directory and on the resolved parent's output hash. DHCP, NAT, and PXE keep
+their runtime payloads inside each image's build directory.
 
-The NICo graph publishes amd64 and arm64 variants of
+The Ubuntu roots and core network and development images publish
+architecture-suffixed amd64 and arm64 variants. DHCP, NAT, and PXE share the
+same runtime configuration contract across both architectures. The NICo graph
+publishes amd64 and arm64 variants of
 `library/nico-deps-<architecture>:latest`,
 `library/nico-images-<architecture>:latest`, and explicit control-plane
 contracts. `library/nico-dpf-amd64` and `library/nico-dpf-arm64` are the
@@ -70,8 +73,8 @@ The planner prints the complete per-image input set and composite hash for
 build logs and local diagnosis:
 
 ```sh
-build/bin/library-builder --library-dir library inputs library/dhcp
-build/bin/library-builder --library-dir library node library/dhcp input-hash
+build/bin/library-builder --library-dir library inputs library/dhcp-amd64
+build/bin/library-builder --library-dir library node library/dhcp-amd64 input-hash
 ```
 
 NVCR uses one flat repository per image beneath the configured organization or
@@ -92,7 +95,7 @@ To build and publish one image locally or through equivalent runner setup:
 ```sh
 NVCR_REPOSITORY=nvcr.io/<organization>/<team> \
 VM_INTEGRATION_LIBRARY_TAG=latest \
-just library-publish dhcp build-push
+just library-publish dhcp-amd64 build-push
 ```
 
 Build catalog images explicitly in parent-first order:
@@ -100,10 +103,16 @@ Build catalog images explicitly in parent-first order:
 ```sh
 just library-list
 just library-build ubuntu-26.04-amd64
-just library-build vmctl-dev
-just library-build dhcp
-just library-build nat
-just library-build pxe
+just library-build vmctl-dev-amd64
+just library-build dhcp-amd64
+just library-build nat-amd64
+just library-build pxe-amd64
+# On an ARM64 KVM host, select the matching arm64 variants.
+just library-build ubuntu-26.04-arm64
+just library-build vmctl-dev-arm64
+just library-build dhcp-arm64
+just library-build nat-arm64
+just library-build pxe-arm64
 ```
 
 Run these commands on the prepared VM test host. Image builds never recursively
@@ -117,7 +126,7 @@ version: "0.2"
 name: lab
 vms:
   gateway:
-    image: library/nat:latest
+    image: library/nat-amd64:latest
     env:
       NAT_CIDR: {value: 10.77.0.0/24}
     allow_egress: true
@@ -130,17 +139,17 @@ during image construction, as described below:
 | Image | Required VM environment | Purpose |
 | --- | --- | --- |
 | `library/bmc-amd64`, `library/bmc-arm64` | Redfish after binding a runtime power target | Include the pinned architecture-native `bmc-mock` application, startup service, and compiled virsh-to-vmd power shim; no runtime registry pull. |
-| `library/dhcp` | `DHCP_CIDR` | Configures a static service interface, serves offsets 10 through broadcast-minus-2, and forwards DNS through the configured upstream resolver. |
+| `library/dhcp-amd64`, `library/dhcp-arm64` | `DHCP_CIDR` | Configures a static service interface, serves offsets 10 through broadcast-minus-2, and forwards DNS through the configured upstream resolver. |
 | `library/dpu` | None | Supplies the ARM64 NICo DPU guest layer: workload prerequisites, agent launcher units, writable HBN layout, and the compiled NVUE/flint QEMU shims. |
-| `library/nat` | `NAT_CIDR` | Configures a static internal interface, exposes a forwarding resolver on that address, and masquerades through the DHCP-configured uplink. |
+| `library/nat-amd64`, `library/nat-arm64` | `NAT_CIDR` | Configures a static internal interface, exposes a forwarding resolver on that address, and masquerades through the DHCP-configured uplink. |
 | `library/tor-amd64`, `library/tor-arm64` | None until configured by a derived deployment | Preinstall stock FRR and generic IPv4/IPv6 forwarding; a site child owns BGP policy and fabric interfaces. |
 | `library/nico-deps-amd64`, `library/nico-deps-arm64` | None; build-stage image | Install and initialize native MicroK8s, its registry and required addons, and the NICo build/runtime toolchain. |
 | `library/nico-images-amd64`, `library/nico-images-arm64` | None; build-stage image | Clone NICo and build native upstream Core, REST, DNS, Keycloak, and DPF service payloads and charts plus the ARM64 DPU payloads. The AMD64 variant also builds the x86 PXE bundle. |
 | `library/nico-dpf-amd64`, `library/nico-dpf-arm64` | `NICO_ADMIN_MAC`, `NICO_FABRIC_MAC`, `NICO_ADMIN_ADDRESS` | Deploy complete architecture-native DPF-backed single-node NICo stacks from the matching `library/nico-images-*` parent. The current supported address is `192.168.49.250/24`; `NICO_NETWORK_MTU` defaults to 1500, which is also the current deployed topology's supported MTU. |
 | `library/nico-pxe-amd64`, `library/nico-pxe-arm64` | Same as `library/nico-dpf-*` | Deploy architecture-native single-node NICo stacks with `--skip-dpf` for PXE-managed DPU provisioning. |
 | `library/nico-lab-amd64`, `library/nico-lab-arm64` | Same as its selected NICo parent | Adds the patched BMC mock, static PXE tooling and boot artifacts, and NICo-local integration on top of a fixed control-plane image. The running PXE example streams its site-specific DPU payload into this VM, so that payload and its CA are not captured in the control-plane image. It is built explicitly by the examples and is not offered by the manual publication workflow. |
-| `library/pxe` | `PXE_CIDR` | Configures a static service interface and renders matching iPXE/autoinstall URLs. |
-| `library/vmctl-dev` | None | Provides the current `vm` build on a doctor-verified, nested-KVM-ready 220 GiB host with Go, `just`, and `ripgrep`. |
+| `library/pxe-amd64`, `library/pxe-arm64` | `PXE_CIDR` | Configures a static service interface and renders matching iPXE/autoinstall URLs. |
+| `library/vmctl-dev-amd64`, `library/vmctl-dev-arm64` | None | Provides the current `vm` build on a doctor-verified, nested-KVM-ready 220 GiB host with Go, `just`, and `ripgrep`. |
 
 The network images render their checked-in `netplan.yaml.tmpl` during the
 cloud-init configuration hook. Defaults retain the catalog convention while
@@ -148,9 +157,9 @@ each address remains independently configurable:
 
 | Image | Optional address overrides | Default |
 | --- | --- | --- |
-| `library/nat` | `NAT_ADDRESS` | CIDR offset 1 with the CIDR prefix |
-| `library/pxe` | `PXE_ADDRESS`, `PXE_GATEWAY`, `PXE_DNS_SERVER` | CIDR offsets 2, 1, and 3 respectively |
-| `library/dhcp` | `DHCP_ADDRESS`, `DHCP_ROUTER`, `DHCP_DNS_SERVER`, `DHCP_UPSTREAM_DNS_SERVER`, `DHCP_BOOT_SERVER` | CIDR offset 3, offset 1, the DHCP address, the router, and offset 2 respectively |
+| `library/nat-amd64`, `library/nat-arm64` | `NAT_ADDRESS` | CIDR offset 1 with the CIDR prefix |
+| `library/pxe-amd64`, `library/pxe-arm64` | `PXE_ADDRESS`, `PXE_GATEWAY`, `PXE_DNS_SERVER` | CIDR offsets 2, 1, and 3 respectively |
+| `library/dhcp-amd64`, `library/dhcp-arm64` | `DHCP_ADDRESS`, `DHCP_ROUTER`, `DHCP_DNS_SERVER`, `DHCP_UPSTREAM_DNS_SERVER`, `DHCP_BOOT_SERVER` | CIDR offset 3, offset 1, the DHCP address, the router, and offset 2 respectively |
 
 Rendered plans replace the root image's catch-all DHCP configuration. DHCP is
 enabled only on the NAT uplink; NAT's internal interface and the PXE and DHCP
@@ -183,15 +192,13 @@ Each configurable network image installs one shared oneshot dispatcher. On
 later boots it reapplies the runtime environment, renders and applies its
 netplan, restarts the relevant service, and emits one fresh readiness marker.
 
-Library build hosts must expose usable KVM. A cross-ISA ARM build on an x86_64
-KVM host still uses QEMU TCG for that guest and is correspondingly slow. For
-performance, build and run arm64 roles on an arm64 lab host and x86_64 roles on
-an amd64 lab host, then pair the managed networks that should remain one
-guest-visible L2. Catalogs remain host-local; use the documented image
-export/import or registry workflow when another host needs an image. DHCP,
-NAT, and PXE select the amd64 root. BMC and NICo publish both amd64 and arm64
-variants on Ubuntu 26.04. `library/dpu` instead inherits from
-`library/ubuntu-24.04-arm64` to match BlueField's Ubuntu userspace for native HBN.
+Library build hosts must expose usable KVM. Build and run the core arm64
+variants on an ARM64 KVM host and amd64 variants on an x86_64 KVM host. The
+DHCP, NAT, PXE, and vmctl-dev variants each inherit their matching Ubuntu 26.04
+root. BMC and NICo also publish both architectures. Catalogs remain host-local;
+use image export/import or the registry workflow when another host needs an
+image. `library/dpu` inherits from `library/ubuntu-24.04-arm64` to match
+BlueField's Ubuntu userspace for native HBN.
 The DPU image adds Ubuntu's HWE kernel for software RDMA and the `fwctl`
 interface required by native DOCA telemetry, and loads `fwctl` on boot.
 
@@ -326,7 +333,7 @@ by the modeled hardware. It does not interpret DPF firmware requests or expose
 an arbitrary machine selector, state path, QMP socket, or general daemon API.
 Suspend, resume, and NMI are not part of this layer's contract.
 
-On x86_64, the ARM recipe and `vm` runtime use `cortex-a72` as the default TCG
+On x86_64, the ARM root recipe and `vm` runtime use `cortex-a72` as the default TCG
 CPU. QEMU 10's synthetic `max` CPU can leave AAVMF spinning before disk boot;
 an explicit CPU selection is still honored. The ARM root gives its SSH
 readiness probe 30 seconds per attempt so the same image remains usable when a
@@ -367,6 +374,9 @@ just test-library nico/images/payloads
 just test-library nico/microk8s
 just test-library nico/pxe-microk8s
 just test-library network/pxe/services
+just test-library network/dhcp/arm64/leases
+just test-library network/nat/arm64/gateway
+just test-library network/pxe/arm64/services
 just test-library roots/ubuntu-26.04-arm64/boots
 just test-library agents/vmctl/host-ready
 ```

@@ -12,9 +12,8 @@ packer {
 }
 
 locals {
-  vm_name        = "library/dhcp"
+  vm_name        = "library/dhcp-amd64"
   vm_from        = "library/ubuntu-26.04-amd64:latest"
-  vm_input_paths = ["runtime"]
 }
 
 variable "vm_ssh_authorized_key" {
@@ -41,7 +40,7 @@ source "qemu" "dhcp" {
   skip_compaction      = true
   disk_size            = "8192M"
   output_directory     = "output/dhcp"
-  vm_name              = "dhcp.qcow2"
+  vm_name              = "dhcp-amd64.qcow2"
   memory               = 1024
   cpus                 = 1
   ssh_username         = "vm"
@@ -50,7 +49,7 @@ source "qemu" "dhcp" {
   shutdown_command     = "sudo shutdown -P now"
   cd_label             = "cidata"
   cd_content = {
-    "meta-data" = "instance-id: vm-library-dhcp\nlocal-hostname: dhcp\n"
+    "meta-data" = "instance-id: vm-library-dhcp-amd64\nlocal-hostname: dhcp\n"
     "user-data" = <<-CLOUD
       #cloud-config
       users:
@@ -70,27 +69,27 @@ build {
   sources = ["source.qemu.dhcp"]
 
   provisioner "file" {
-    source      = "../install.sh"
+    source      = "install.sh"
     destination = "/tmp/vm-component-install"
   }
 
   provisioner "file" {
-    source      = "../first-boot.sh"
+    source      = "first-boot.sh"
     destination = "/tmp/vm-component-configure"
   }
 
   provisioner "file" {
-    source      = "../netplan.yaml.tmpl"
+    source      = "netplan.yaml.tmpl"
     destination = "/tmp/vm-component-netplan"
   }
 
   provisioner "file" {
-    source      = "../../../runtime/first-boot.sh"
+    source      = "runtime/first-boot.sh"
     destination = "/tmp/vm-library-first-boot"
   }
 
   provisioner "file" {
-    source      = "../../../runtime/vm-guest-environment.service"
+    source      = "runtime/vm-guest-environment.service"
     destination = "/tmp/vm-guest-environment.service"
   }
 
@@ -100,7 +99,7 @@ build {
       "VM_LIBRARY_IMAGE=dhcp",
       "VM_LIBRARY_COMPONENT=network--dhcp",
     ]
-    script = "../../../runtime/install-component.sh"
+    script = "runtime/install-component.sh"
   }
 }
 

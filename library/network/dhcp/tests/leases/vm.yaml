@@ -6,7 +6,7 @@ name: library-dhcp-leases
 
 vms:
   dhcp:
-    image: library/dhcp:latest
+    image: library/dhcp-amd64:latest
     env:
       DHCP_CIDR: {value: 10.83.0.0/24}
       DHCP_ADDRESS: {value: 10.83.0.8/24}

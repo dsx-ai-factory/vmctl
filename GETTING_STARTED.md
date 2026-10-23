@@ -92,7 +92,7 @@ networks:
 vms:
   nat:
     image:
-      tag: library/nat:latest
+      tag: library/nat-amd64:latest
       build:
         path: ../../library/network/nat/build
     env:
@@ -107,7 +107,7 @@ vms:
 
   dhcp:
     image:
-      tag: library/dhcp:latest
+      tag: library/dhcp-amd64:latest
       build:
         path: ../../library/network/dhcp/build
     env:

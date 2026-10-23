@@ -58,7 +58,7 @@ Local library tags retain their `library/` namespace. NVCR repositories are
 flat beneath the configured organization or team, so publication maps those
 tags to names such as
 `${NVCR_REPOSITORY}/library-ubuntu-26.04-amd64:${VM_INTEGRATION_LIBRARY_TAG}`
-and `${NVCR_REPOSITORY}/library-dhcp:${VM_INTEGRATION_LIBRARY_TAG}`. Current
+and `${NVCR_REPOSITORY}/library-dhcp-amd64:${VM_INTEGRATION_LIBRARY_TAG}`. Current
 manual publication sets `VM_INTEGRATION_LIBRARY_TAG=latest` and builds one
 selected image at a time. Parent images are pulled from their `latest` tags,
 so callers publish in parent-first order. All library builds must run on a

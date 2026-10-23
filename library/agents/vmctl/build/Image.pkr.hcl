@@ -12,13 +12,15 @@ packer {
 }
 
 locals {
-  vm_name = "library/vmctl-dev"
+  vm_name = "library/vmctl-dev-amd64"
   vm_from = "library/ubuntu-26.04-amd64:latest"
   vm_repository_input_paths = [
-    "cmd/vm",
+    "cmd",
+    "internal",
+    "pkg",
+    "devicesdk.go",
     "go.mod",
     "go.sum",
-    "internal",
   ]
 }
 
@@ -49,7 +51,7 @@ source "qemu" "vmctl_dev" {
   disk_detect_zeroes   = "unmap"
   disk_size            = "220G"
   output_directory     = "output/vmctl-dev"
-  vm_name              = "vmctl-dev.qcow2"
+  vm_name              = "vmctl-dev-amd64.qcow2"
   memory               = 8192
   cpus                 = 4
   ssh_username         = "vm"
@@ -58,7 +60,7 @@ source "qemu" "vmctl_dev" {
   shutdown_command     = "sudo shutdown -P now"
   cd_label             = "cidata"
   cd_content = {
-    "meta-data" = "instance-id: vm-library-vmctl-dev\nlocal-hostname: vmctl-dev\n"
+    "meta-data" = "instance-id: vm-library-vmctl-dev-amd64\nlocal-hostname: vmctl-dev\n"
     "user-data" = <<-CLOUD
       #cloud-config
       users:
@@ -78,14 +80,13 @@ build {
   sources = ["source.qemu.vmctl_dev"]
 
   provisioner "file" {
-    source      = "../output/vm"
-    destination = "/tmp/vm-current"
-    generated   = true
+    source      = "source"
+    destination = "/tmp/vmctl-source/"
   }
 
   provisioner "shell" {
     execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
-    script          = "../provision.sh"
+    script          = "provision.sh"
   }
 }
 

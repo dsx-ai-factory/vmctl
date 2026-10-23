@@ -6,7 +6,7 @@ name: library-vmctl-dev-host-ready
 
 vms:
   vmctl-dev:
-    image: library/vmctl-dev:latest
+    image: library/vmctl-dev-amd64:latest
     accelerator: kvm
     cpu_model: host
     cpus: 8

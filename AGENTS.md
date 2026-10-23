@@ -73,7 +73,7 @@ SPDX-License-Identifier: Apache-2.0
   `vm`. A library or example that depends on such an unmerged vmctl change also
   belongs in the disposable outer VM.
 - The skill owns the disposable outer-VM workflow and launches
-  `library/vmctl-dev:latest`, a doctor-verified Ubuntu 26.04 amd64 development
+  `library/vmctl-dev-amd64:latest`, a doctor-verified Ubuntu 26.04 amd64 development
   image with the current published `vm` build, Go, `just`, `ripgrep`, complete
   image-build dependencies, and at least 200 GiB of root filesystem space. Use
   the client matching the development host's daemon only to launch, inspect,
@@ -83,7 +83,7 @@ SPDX-License-Identifier: Apache-2.0
   it there with `just build`, and use only its checkout-built `build/bin/vm` for
   inner image builds and VM operations. Never use the installed guest copy of
   `vm` as the binary under test.
-- Use `library/vmctl-dev:latest` as the default outer test image unless the
+- Use `library/vmctl-dev-amd64:latest` as the default outer test image unless the
   behavior under test requires another OS or architecture. Always remove the
   disposable outer VM through `$deploy-vmctl-vm` after testing, including after
   failures.

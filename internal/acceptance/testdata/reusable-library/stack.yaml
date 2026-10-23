@@ -9,7 +9,7 @@ networks:
 
 vms:
   nat:
-    image: library/nat:latest
+    image: library/nat-amd64:latest
     env:
       NAT_CIDR: {value: 10.78.0.0/24}
     nics:
@@ -21,7 +21,7 @@ vms:
     ready_timeout: 10m
 
   dhcp:
-    image: library/dhcp:latest
+    image: library/dhcp-amd64:latest
     env:
       DHCP_CIDR: {value: 10.78.0.0/24}
     nics:

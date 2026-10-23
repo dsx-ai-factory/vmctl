@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+version: "0.1"
+name: library-vmctl-dev-arm64-host-ready
+
+vms:
+  vmctl-dev:
+    image: library/vmctl-dev-arm64:latest
+    accelerator: kvm
+    cpu_model: host
+    arch: aarch64
+    firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+    cpus: 8
+    memory_mib: 8192
+    allow_egress: true
+    wait_ready: true
+    ready_timeout: 10m

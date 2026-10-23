@@ -76,7 +76,7 @@ images:
   ubuntu-26.04-arm64:
     source: roots/ubuntu-26.04-arm64/build
     test: roots/ubuntu-26.04-arm64/boots
-  dhcp:
+  dhcp-amd64:
     source: network/dhcp/build
     parent: ubuntu-26.04-amd64
     test: network/dhcp/leases
@@ -93,17 +93,17 @@ tests:
     images: [ubuntu-26.04-arm64]
   network/dhcp/leases:
     source: network/dhcp/tests/leases
-    images: [ubuntu-26.04-amd64, dhcp]
+    images: [ubuntu-26.04-amd64, dhcp-amd64]
   dpu/services:
     source: dpu/tests/services
     images: [dpu]
   network-stack:
     source: tests/network-stack
-    images: [ubuntu-26.04-amd64, dhcp]
+    images: [ubuntu-26.04-amd64, dhcp-amd64]
     after_all: true'
 write_fixture_file library/roots/ubuntu-26.04-amd64/build/Image.pkr.hcl $'locals {\n  vm_name = "library/ubuntu-26.04-amd64"\n}'
 write_fixture_file library/roots/ubuntu-26.04-arm64/build/Image.pkr.hcl $'locals {\n  vm_name = "library/ubuntu-26.04-arm64"\n}'
-write_fixture_file library/network/dhcp/build/Image.pkr.hcl $'locals {\n  vm_name        = "library/dhcp"\n  vm_from        = "library/ubuntu-26.04-amd64:latest"\n  vm_input_paths = ["runtime"]\n}'
+write_fixture_file library/network/dhcp/build/Image.pkr.hcl $'locals {\n  vm_name        = "library/dhcp-amd64"\n  vm_from        = "library/ubuntu-26.04-amd64:latest"\n  vm_input_paths = ["runtime"]\n}'
 write_fixture_file library/dpu/build/Image.pkr.hcl $'locals {\n  vm_name = "library/dpu"\n  vm_from = "library/ubuntu-26.04-arm64:latest"\n}'
 install -d -m 0755 "$fixture/scripts" "$fixture/integration/scripts"
 cp "$REPOSITORY_DIR/scripts/library-ci.sh" "$fixture/scripts/library-ci.sh"
@@ -118,14 +118,14 @@ fingerprint() {
 }
 
 amd64_root_before=$(fingerprint image-fingerprint ubuntu-26.04-amd64)
-dhcp_before=$(fingerprint image-fingerprint dhcp)
+dhcp_before=$(fingerprint image-fingerprint dhcp-amd64)
 dpu_before=$(fingerprint image-fingerprint dpu)
 dhcp_test_before=$(fingerprint test-fingerprint network/dhcp/leases)
 dpu_test_before=$(fingerprint test-fingerprint dpu/services)
 composition_test_before=$(fingerprint test-fingerprint network-stack)
 
 printf 'changed documentation\n' >> "$fixture/docs/unrelated.md"
-[[ "$(fingerprint image-fingerprint dhcp)" == "$dhcp_before" ]] \
+[[ "$(fingerprint image-fingerprint dhcp-amd64)" == "$dhcp_before" ]] \
   || fail 'an unrelated documentation change altered an image fingerprint'
 [[ "$(fingerprint test-fingerprint network/dhcp/leases)" == "$dhcp_test_before" ]] \
   || fail 'an unrelated documentation change altered a test fingerprint'
@@ -141,7 +141,7 @@ printf 'changed composition workflow\n' >> "$fixture/.github/workflows/library-a
 dhcp_test_before=$(fingerprint test-fingerprint network/dhcp/leases)
 dpu_test_before=$(fingerprint test-fingerprint dpu/services)
 printf 'changed test\n' >> "$fixture/library/network/dhcp/tests/leases/test.sh"
-dhcp_after_test=$(fingerprint image-fingerprint dhcp)
+dhcp_after_test=$(fingerprint image-fingerprint dhcp-amd64)
 dhcp_test_after=$(fingerprint test-fingerprint network/dhcp/leases)
 dpu_test_after=$(fingerprint test-fingerprint dpu/services)
 [[ "$dhcp_after_test" == "$dhcp_before" ]] \
@@ -152,20 +152,20 @@ dpu_test_after=$(fingerprint test-fingerprint dpu/services)
   || fail 'a test-only change altered an unrelated test fingerprint'
 
 root_before_child=$(fingerprint image-fingerprint ubuntu-26.04-amd64)
-dhcp_before_child=$(fingerprint image-fingerprint dhcp)
+dhcp_before_child=$(fingerprint image-fingerprint dhcp-amd64)
 dpu_before_child=$(fingerprint image-fingerprint dpu)
 printf 'changed child\n' >> "$fixture/library/network/dhcp/install.sh"
 [[ "$(fingerprint image-fingerprint ubuntu-26.04-amd64)" == "$root_before_child" ]] \
   || fail 'a child-image change altered its parent fingerprint'
-[[ "$(fingerprint image-fingerprint dhcp)" != "$dhcp_before_child" ]] \
+[[ "$(fingerprint image-fingerprint dhcp-amd64)" != "$dhcp_before_child" ]] \
   || fail 'a child-image change did not alter its image fingerprint'
 [[ "$(fingerprint image-fingerprint dpu)" == "$dpu_before_child" ]] \
   || fail 'a child-image change altered an unrelated image fingerprint'
 
-dhcp_before_root=$(fingerprint image-fingerprint dhcp)
+dhcp_before_root=$(fingerprint image-fingerprint dhcp-amd64)
 printf '# changed root\n' >> "$fixture/library/roots/ubuntu-26.04-amd64/build/Image.pkr.hcl"
 amd64_root_after=$(fingerprint image-fingerprint ubuntu-26.04-amd64)
-dhcp_after_root=$(fingerprint image-fingerprint dhcp)
+dhcp_after_root=$(fingerprint image-fingerprint dhcp-amd64)
 dpu_after_root=$(fingerprint image-fingerprint dpu)
 [[ "$amd64_root_after" != "$amd64_root_before" ]] \
   || fail 'a root change did not alter the root fingerprint'
@@ -174,12 +174,12 @@ dpu_after_root=$(fingerprint image-fingerprint dpu)
 [[ "$dpu_after_root" == "$dpu_before" ]] \
   || fail 'an AMD64 root change altered the ARM child fingerprint'
 
-dhcp_before_harness=$(fingerprint image-fingerprint dhcp)
+dhcp_before_harness=$(fingerprint image-fingerprint dhcp-amd64)
 dpu_before_harness=$(fingerprint image-fingerprint dpu)
 dhcp_test_before_harness=$(fingerprint test-fingerprint network/dhcp/leases)
 dpu_test_before_harness=$(fingerprint test-fingerprint dpu/services)
 printf 'changed harness\n' >> "$fixture/library/run-test.sh"
-[[ "$(fingerprint image-fingerprint dhcp)" == "$dhcp_before_harness" ]] \
+[[ "$(fingerprint image-fingerprint dhcp-amd64)" == "$dhcp_before_harness" ]] \
   || fail 'a shared test-harness change altered an image fingerprint'
 [[ "$(fingerprint image-fingerprint dpu)" == "$dpu_before_harness" ]] \
   || fail 'a shared test-harness change altered an unrelated image fingerprint'
@@ -188,12 +188,12 @@ printf 'changed harness\n' >> "$fixture/library/run-test.sh"
 [[ "$(fingerprint test-fingerprint dpu/services)" != "$dpu_test_before_harness" ]] \
   || fail 'a shared test-harness change did not alter every test fingerprint'
 
-dhcp_before_cleanup=$(fingerprint image-fingerprint dhcp)
+dhcp_before_cleanup=$(fingerprint image-fingerprint dhcp-amd64)
 dpu_before_cleanup=$(fingerprint image-fingerprint dpu)
 dhcp_test_before_cleanup=$(fingerprint test-fingerprint network/dhcp/leases)
 dpu_test_before_cleanup=$(fingerprint test-fingerprint dpu/services)
 printf 'changed process cleanup\n' >> "$fixture/library/process-cleanup.sh"
-[[ "$(fingerprint image-fingerprint dhcp)" == "$dhcp_before_cleanup" ]] \
+[[ "$(fingerprint image-fingerprint dhcp-amd64)" == "$dhcp_before_cleanup" ]] \
   || fail 'a process-cleanup change altered an image fingerprint'
 [[ "$(fingerprint image-fingerprint dpu)" == "$dpu_before_cleanup" ]] \
   || fail 'a process-cleanup change altered an unrelated image fingerprint'
@@ -202,18 +202,18 @@ printf 'changed process cleanup\n' >> "$fixture/library/process-cleanup.sh"
 [[ "$(fingerprint test-fingerprint dpu/services)" != "$dpu_test_before_cleanup" ]] \
   || fail 'a process-cleanup change did not alter every test fingerprint'
 
-dhcp_before_builder=$(fingerprint image-fingerprint dhcp)
+dhcp_before_builder=$(fingerprint image-fingerprint dhcp-amd64)
 dpu_before_builder=$(fingerprint image-fingerprint dpu)
 printf 'changed builder\n' >> "$fixture/integration/scripts/build-library.sh"
-[[ "$(fingerprint image-fingerprint dhcp)" == "$dhcp_before_builder" ]] \
+[[ "$(fingerprint image-fingerprint dhcp-amd64)" == "$dhcp_before_builder" ]] \
   || fail 'an orchestration-only builder change altered an AMD64 image fingerprint'
 [[ "$(fingerprint image-fingerprint dpu)" == "$dpu_before_builder" ]] \
   || fail 'an orchestration-only builder change altered an ARM image fingerprint'
 
-dhcp_before_runtime=$(fingerprint image-fingerprint dhcp)
+dhcp_before_runtime=$(fingerprint image-fingerprint dhcp-amd64)
 dpu_before_runtime=$(fingerprint image-fingerprint dpu)
 printf 'changed runtime\n' >> "$fixture/library/runtime/first-boot.sh"
-[[ "$(fingerprint image-fingerprint dhcp)" != "$dhcp_before_runtime" ]] \
+[[ "$(fingerprint image-fingerprint dhcp-amd64)" != "$dhcp_before_runtime" ]] \
   || fail 'a declared shared input change did not alter its image fingerprint'
 [[ "$(fingerprint image-fingerprint dpu)" == "$dpu_before_runtime" ]] \
   || fail 'a declared shared input change altered an unrelated image fingerprint'

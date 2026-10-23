@@ -117,9 +117,10 @@ done < <(find "$INTEGRATION_DIR" -type f -name '*.sh' -print | sort)
 
 readonly REFERENCE_TEST_REPOSITORY=nvcr.io/example-org/example-team
 readonly REFERENCE_TEST_TAG=0123456789abcdef
-for image in ubuntu-26.04-amd64 ubuntu-26.04-arm64 bmc-amd64 bmc-arm64 dhcp dpu nat \
+for image in ubuntu-26.04-amd64 ubuntu-26.04-arm64 vmctl-dev-amd64 vmctl-dev-arm64 \
+    bmc-amd64 bmc-arm64 dhcp-amd64 dhcp-arm64 dpu nat-amd64 nat-arm64 \
     nico-deps-amd64 nico-deps-arm64 nico-images-amd64 nico-images-arm64 \
-    nico-dpf-amd64 nico-dpf-arm64 nico-pxe-amd64 nico-pxe-arm64 pxe; do
+    nico-dpf-amd64 nico-dpf-arm64 nico-pxe-amd64 nico-pxe-arm64 pxe-amd64 pxe-arm64; do
   reference=$(NVCR_REPOSITORY="$REFERENCE_TEST_REPOSITORY" \
     VM_INTEGRATION_LIBRARY_TAG="$REFERENCE_TEST_TAG" \
     remote_library_reference "library/$image")

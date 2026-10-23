@@ -25,3 +25,6 @@ __pycache__/
 
 # Local working notes.
 /HANDOFF.md
+
+# vmctl development image source staged by build-inputs.sh.
+/library/agents/vmctl/**/build/source/
