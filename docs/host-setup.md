@@ -20,24 +20,18 @@ these VMs. Provide QEMU 8.0 or newer in the daemon's PATH before using egress.
 Installing `--native-devices` alone does not change the emulator selected for
 ordinary VMs; the managed frontend is selected only for native-device launches.
 
-## Dependency commands
+## Setup command
 
-Inspect the runtime package set without changing the host:
+Review the setup plan without changing the host:
 
 ```sh
-vm host deps
+vm host setup
 ```
 
-Install it explicitly:
+Apply setup, including packages used by checked-in image builds:
 
 ```sh
-sudo vm host deps --install
-```
-
-Add the system packages used by checked-in image builds:
-
-```sh
-sudo vm host deps --install --build-tools
+sudo vm host setup --apply --build-tools
 ```
 
 The required set includes QEMU, `qemu-img`, passt, iPXE ROMs, iproute2, OpenSSH,
@@ -69,19 +63,7 @@ not enable a fallback. Restart existing VMs through `vm` to move their running
 networking processes onto the managed release. Distro packages and older
 source builds are left in place for other consumers.
 
-## Setup commands
-
-Review the production setup without mutation:
-
-```sh
-vm host setup
-```
-
-Apply it as root:
-
-```sh
-sudo vm host setup --apply
-```
+## Setup modes
 
 Production setup installs the currently running executable as
 `/usr/local/bin/vm`, installs the required dependency set including Packer,

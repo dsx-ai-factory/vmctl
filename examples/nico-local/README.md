@@ -44,7 +44,7 @@ command -v vm
 systemctl --user show vm-daemon.service -p MainPID -p ExecStart
 ```
 
-Install missing build dependencies with `sudo vm host deps --install --build-tools`.
+Install missing build dependencies with `sudo vm host setup --apply --build-tools`.
 Export the [stock CNI image](../../library/nico/lab/build/cni-image/README.md), then from the repository root:
 
 ```sh

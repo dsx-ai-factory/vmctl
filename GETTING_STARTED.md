@@ -64,8 +64,8 @@ vm setup
 vm doctor
 ```
 
-The executable also provides read-only `vm host deps` and `vm host setup`
-inspection plus explicit root-applied setup. Their supported platform,
+The executable also provides read-only `vm host setup` inspection plus explicit
+root-applied setup. Its supported platform,
 security, ownership, and verification boundaries are documented in
 [`docs/host-setup.md`](docs/host-setup.md).
 

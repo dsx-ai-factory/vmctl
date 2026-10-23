@@ -34,8 +34,8 @@ security rules:
 sudo vm host setup --apply --build-tools
 ```
 
-Use `vm host deps` and `vm host setup` without `--apply` to inspect their plans
-before making changes.
+Run `vm host setup` without `--apply` to review the setup plan before making
+changes.
 
 ## Start the user runtime
 

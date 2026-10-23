@@ -22,8 +22,8 @@ The unit records the absolute path of the executable used for setup. Rerun
 installation.
 
 Host dependency and security-policy installation remains a separate
-administrator boundary under `vm host deps` and `vm host setup`. User daemon
-setup never installs packages, writes system policy, or elevates itself.
+administrator operation under `vm host setup`. User daemon setup never installs
+packages, writes system policy, or elevates itself.
 
 Unregister the user service with:
 
