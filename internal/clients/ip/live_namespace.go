@@ -84,39 +84,62 @@ func (c *Live) StartNamespace(ctx context.Context, owner string) (int, error) {
 	pid := process.PID()
 	waitResult := make(chan error, 1)
 	go func() { waitResult <- process.Wait() }()
+	if err := c.waitForNamespaceReady(ctx, pid, owner, hostNamespace, waitResult); err != nil {
+		killErr := action.Do(context.WithoutCancel(ctx), "stop unready network namespace anchor", process.Kill)
+		return 0, namespaceStartCleanupError(err, killErr)
+	}
+	return pid, nil
+}
 
+func (c *Live) waitForNamespaceReady(ctx context.Context, pid int, owner, hostNamespace string, waitResult <-chan error) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	readlink := c.readlink
+	if readlink == nil {
+		readlink = os.Readlink
+	}
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		alive, aliveErr := processAlive(pid)
+		alive, aliveErr := c.namespaceProcessAlive(pid)
 		if aliveErr != nil {
-			return 0, &StartError{Executable: "unshare", Cause: aliveErr}
+			return &StartError{Executable: "unshare", Cause: aliveErr}
 		}
 		if !alive {
-			return 0, &StartError{Executable: "unshare", Policy: true, Cause: errors.New("blocked by host security policy")}
+			return &StartError{Executable: "unshare", Policy: true, Cause: errors.New("blocked by host security policy")}
 		}
-		targetNamespace, readErr := os.Readlink(fmt.Sprintf("/proc/%d/ns/net", pid))
+		targetNamespace, readErr := readlink(fmt.Sprintf("/proc/%d/ns/net", pid))
 		if readErr == nil && targetNamespace != hostNamespace {
-			return pid, nil
+			observed, err := c.ObserveNamespace(pid, owner)
+			if err != nil {
+				return &StartError{Executable: "unshare", Cause: err}
+			}
+			// unshare changes namespace before exec publishes the anchor's
+			// command line. Do not hand off a transient, unowned identity.
+			if observed.Alive && observed.Owned && observed.ProcessStartTime > 0 && observed.HostBootID != "" {
+				return nil
+			}
+		} else if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+			return &StartError{Executable: "unshare", Cause: readErr}
 		}
 		select {
 		case <-ctx.Done():
-			killErr := action.Do(context.WithoutCancel(ctx), "stop canceled network namespace anchor", func() error {
-				return syscall.Kill(pid, syscall.SIGTERM)
-			})
-			return 0, namespaceStartCancellationError("unshare", ctx.Err(), killErr)
+			return &StartError{Executable: "unshare", Cause: ctx.Err()}
 		case waitErr := <-waitResult:
-			return 0, &StartError{Executable: "unshare", Policy: true, Cause: waitErr}
+			if waitErr == nil {
+				waitErr = errors.New("network namespace anchor exited before becoming ready")
+			}
+			return &StartError{Executable: "unshare", Policy: true, Cause: waitErr}
 		case <-ticker.C:
 		}
 	}
 }
 
-func namespaceStartCancellationError(executable string, contextErr, killErr error) error {
-	if errors.Is(killErr, syscall.ESRCH) {
+func namespaceStartCleanupError(startErr, killErr error) error {
+	if errors.Is(killErr, syscall.ESRCH) || errors.Is(killErr, os.ErrProcessDone) {
 		killErr = nil
 	}
-	return &StartError{Executable: executable, Cause: errors.Join(contextErr, killErr)}
+	return errors.Join(startErr, killErr)
 }
 
 func invokingUserCredential() (*syscall.Credential, bool, error) {
@@ -243,7 +266,11 @@ func (c *Live) ObserveNamespace(pid int, owner string) (NamespaceObservation, er
 	if owner == "" {
 		return observation, nil
 	}
-	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+	readFile := c.readFile
+	if readFile == nil {
+		readFile = os.ReadFile
+	}
+	data, err := readFile(fmt.Sprintf("/proc/%d/cmdline", pid))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return NamespaceObservation{}, nil
@@ -256,12 +283,9 @@ func (c *Live) ObserveNamespace(pid int, owner string) (NamespaceObservation, er
 
 func namespaceCommandOwned(commandLine []byte, owner string) bool {
 	arguments := bytes.Split(bytes.TrimSuffix(commandLine, []byte{0}), []byte{0})
-	for index := 0; index+1 < len(arguments); index++ {
-		if string(arguments[index]) == "_network-anchor" && string(arguments[index+1]) == owner {
-			return true
-		}
-	}
-	return false
+	// The unshare launcher also contains these arguments, but has not yet
+	// exec'd the anchor. Only the final command establishes ownership.
+	return len(arguments) == 3 && string(arguments[1]) == "_network-anchor" && string(arguments[2]) == owner
 }
 
 func processAlive(pid int) (bool, error) {

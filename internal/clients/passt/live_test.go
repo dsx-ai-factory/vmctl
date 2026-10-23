@@ -6,7 +6,9 @@ package passt
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -76,6 +78,20 @@ func TestStopAbsentProcessNeedsNoServiceManager(t *testing.T) {
 	client := NewLive()
 	if err := client.Stop(t.Context(), t.TempDir()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestStopAndInspectUnpublishedPIDAfterFailedLaunch(t *testing.T) {
+	directory := t.TempDir()
+	if err := os.WriteFile(filepath.Join(directory, "passt.pid"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	client := NewLive()
+	if err := client.Stop(t.Context(), directory); err != nil {
+		t.Fatal(err)
+	}
+	if running, err := client.Running(t.Context(), directory); err != nil || running {
+		t.Fatalf("running=%v error=%v", running, err)
 	}
 }
 
