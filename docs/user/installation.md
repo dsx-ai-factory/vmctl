@@ -5,9 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # Installation and host setup
 
-Prepare a Linux host and the per-user runtime before starting a VM. The initial
-single-VM tutorial targets an amd64 Debian or Ubuntu host with usable KVM,
-a systemd user session, and QEMU 8.0 or newer. See the
+Prepare a Linux host and the per-user runtime before starting a VM. See the
 [host setup reference](../host-setup.md) for arm64 and other host details.
 
 ## Install the command
@@ -47,12 +45,11 @@ vm doctor
 ```
 
 `vm setup` registers and starts the per-user daemon. Resolve any required
-checks reported by `vm doctor` before continuing. KVM can be optional for some
-runtime operations, but the image builds used in these tutorials require
-usable `/dev/kvm`.
+checks reported by `vm doctor` before continuing. Some image builds may require
+usable `/dev/kvm` when they use host CPU features or explicitly require
+acceleration.
 
 After upgrading the installed command, follow the
 [host setup reference](../host-setup.md) and rerun `vm setup` so the client and
 daemon use the intended installation.
 
-Continue with [Your first VM](first-vm.md).
