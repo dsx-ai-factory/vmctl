@@ -184,7 +184,7 @@ func validateUnpublishedPID(pidFile, procRoot string) error {
 		if !ok {
 			return failure("inspect unpublished process", pidFile, errors.New("process owner is unavailable"))
 		}
-		if uint64(stat.Uid) != uint64(os.Geteuid()) {
+		if int64(stat.Uid) != int64(os.Geteuid()) {
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join(procRoot, entry.Name(), "cmdline")) // #nosec G304 -- procRoot is /proc outside package tests
