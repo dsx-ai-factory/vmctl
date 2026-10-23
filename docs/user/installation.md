@@ -24,22 +24,18 @@ sudo install -m 0755 "$HOME/.local/bin/vm" /usr/local/bin/vm
 export PATH="/usr/local/bin:$PATH"
 ```
 
-For an existing source checkout, use that checkout rather than cloning another.
-Keep its root directory open for the following tutorials.
-
 ## Prepare the host
 
-These commands install dependencies and configure host access for the invoking
-user. They require sudo and can install packages and host security rules:
+Install the runtime and image-build dependencies, then configure host access
+for the invoking user. This requires sudo and can install packages and host
+security rules:
 
 ```sh
-sudo vm host deps --install --build-tools
-sudo vm host setup --apply --skip-deps
+sudo vm host setup --apply --build-tools
 ```
 
-Here `--skip-deps` avoids repeating the dependency installation that just
-completed. It is not a way to bypass missing dependencies. Inspect the proposed
-host configuration with `vm host deps` and `vm host setup` if needed.
+Use `vm host deps` and `vm host setup` without `--apply` to inspect their plans
+before making changes.
 
 ## Start the user runtime
 
