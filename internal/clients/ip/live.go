@@ -34,6 +34,8 @@ type Live struct {
 	enter                func(context.Context, int) (int, func() error, error)
 	processAliveByID     func(int) (bool, error)
 	inspectProcess       func(int) (runtimeprocess.Identity, error)
+	readlink             func(string) (string, error)
+	readFile             func(string) ([]byte, error)
 	namespaceStopTimeout time.Duration
 }
 
