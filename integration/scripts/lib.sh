@@ -447,7 +447,6 @@ run_in_launcher() {
 # The test daemon and its directly launched transports need no user manager.
 prepare_l1_runtime() {
   local config_root=$1
-  require_command passt || return
   install -d -m 0700 "$config_root" || return
   L1_RUNTIME_DIR=$(create_vm_runtime_directory) || return
   export XDG_RUNTIME_DIR="$L1_RUNTIME_DIR"

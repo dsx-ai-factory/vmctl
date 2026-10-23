@@ -29,6 +29,8 @@ readonly SOURCE_REVISION="${VM_INTEGRATION_SOURCE_REVISION:-unknown}"
 readonly RUN_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 readonly ACCELERATION="$(host_acceleration)"
 
+"$VM_BINARY" doctor
+
 install -d -m 0700 "$RUN_ROOT" "$STATE_ROOT" "$RESULTS_DIR"
 prepare_l1_runtime "$CONFIG_ROOT"
 
