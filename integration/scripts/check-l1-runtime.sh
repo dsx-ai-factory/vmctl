@@ -25,7 +25,6 @@ work_root=$(mktemp -d /tmp/vc.XXXXXX)
 # Exercise filesystem behavior in a private fixture, with the same path length.
 vm_runtime_user_directory() { printf '%s\n' "$work_root"; }
 trap 'rm -rf -- "$work_root"' EXIT
-passt() { return 0; }
 systemctl() { printf 'Unexpected service-manager access.\n' >&2; return 91; }
 unset DBUS_SESSION_BUS_ADDRESS
 export XDG_RUNTIME_DIR="$work_root/no-user-session"

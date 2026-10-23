@@ -29,6 +29,11 @@ assert 'VM_INTEGRATION_USE_LOCAL' not in matrix
 assert 'Build the L1 image under review' not in matrix
 
 assert 'go clean -cache' not in matrix
+run_l1 = (Path(sys.argv[1]).parents[2] / 'integration' / 'scripts' / 'run-l1-compat.sh').read_text()
+assert '"$VM_BINARY" doctor' in run_l1
+assert 'require_command passt' not in run_l1
+runtime_library = (Path(sys.argv[1]).parents[2] / 'integration' / 'scripts' / 'lib.sh').read_text()
+assert 'require_command passt' not in runtime_library
 
 # Diagnose the same runner at each boundary, including failed L1 runs.
 diagnostic_steps = ('Analyze storage before setup', 'Install Go',
