@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # Host dependency and setup commands
 
-vmctl can inspect and apply its supported Linux host prerequisites without
+Vmctl can inspect and apply its supported Linux host prerequisites without
 invoking `sudo` itself. Read-only commands print the intended work. Mutating
 commands require both an explicit option and an already-root process.
 
@@ -46,7 +46,7 @@ installing the owned deb822 source. `--build-tools` additionally installs
 `xorriso`, `qemu-user-binfmt`, and the AArch64 cross-compiler used by checked-in
 cross-architecture image and iPXE builds.
 
-Passt is a required vmctl-managed dependency on every supported Ubuntu release.
+Passt is a required Vmctl-managed dependency on every supported Ubuntu release.
 Dependency installation adds `build-essential`, `curl`, and `xz-utils`, downloads
 the pinned `2026_01_20.386b5f5` source archive, verifies its SHA-256 checksum,
 and builds it with the host compiler. No opt-in flag is needed.
@@ -57,7 +57,7 @@ existing executable. Both VM networking and `vm doctor` use this exact managed
 path, regardless of `PATH` or any distro passt installation. This release
 includes the TCP ACK fix needed for guest NAT traffic, including pod egress.
 
-After upgrading vmctl, run `sudo vm host setup --apply` before starting VMs.
+After upgrading Vmctl, run `sudo vm host setup --apply` before starting VMs.
 `--skip-deps` assumes that this managed dependency is already installed; it does
 not enable a fallback. Restart existing VMs through `vm` to move their running
 networking processes onto the managed release. Distro packages and older
@@ -95,7 +95,7 @@ Use `--skip-deps` when packages are managed separately. Setup derives the
 device ACL user from `SUDO_UID`; direct root automation must pass an explicit
 nonzero `--user-id`.
 
-vmctl never invokes `sudo`, prompts for credentials, or elevates itself. A
+Vmctl never invokes `sudo`, prompts for credentials, or elevates itself. A
 read-only invocation performs no package, filesystem, AppArmor, udev, module,
 ACL, or database mutation.
 

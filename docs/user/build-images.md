@@ -9,7 +9,7 @@ An image is a reusable base for machines. Building it once lets multiple stacks
 use the same prepared operating system or service. Each machine has its own
 writable disk on top of the image.
 
-Run these commands from the vmctl repository root.
+Run these commands from the Vmctl repository root.
 
 ## Build images declared by a stack
 
@@ -50,13 +50,13 @@ locals {
 ```
 
 Like Docker's `FROM`, `local.vm_from` selects the base image for the build. The
-parent must already exist in the local catalog; vmctl does not recursively
+parent must already exist in the local catalog; Vmctl does not recursively
 build or pull a missing parent. See [image layering](../image-layering.md) for
 the full Packer contract.
 
 When stored in an OCI registry, a QCOW2 layer larger than 4 GiB is split into
 ordered transport blobs of up to 4 GiB each. These blobs are slices of one
-logical image layer, not separate vmctl layers. Pull reconstructs the original
+logical image layer, not separate Vmctl layers. Pull reconstructs the original
 QCOW2 layer and its parent chain.
 
 Follow

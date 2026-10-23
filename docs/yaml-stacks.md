@@ -15,7 +15,7 @@ VMs with ordered network and volume attachments.
 
 A cross-host lab applies its intended stack independently on each host and
 pairs selected managed networks afterward. Stack YAML contains no host
-placement or pairing metadata, and vmctl does not synchronize the files. See the
+placement or pairing metadata, and Vmctl does not synchronize the files. See the
 [lab model](lab-model.md) and [cross-host network guide](cross-node-networks.md).
 
 This guide explains lifecycle and operator workflows. The normative field
@@ -486,7 +486,7 @@ The host administrator must provision enough free HugeTLB pages of the host's
 NUMA nodes allowed for the VM daemon. For example, 320GiB requires 163,840
 2MiB pages. The VM memory size must be a multiple of that page size. The daemon
 must have permission to allocate HugeTLB memory, such as membership in the group
-selected by `vm.hugetlb_shm_group`. vmctl does not resize the host pool or change
+selected by `vm.hugetlb_shm_group`. Vmctl does not resize the host pool or change
 host permissions automatically. Startup fails if allocation is unavailable;
 there is no fallback to ordinary pages.
 

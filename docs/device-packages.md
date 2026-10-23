@@ -44,11 +44,11 @@ A device is its own Go module: the directory, or one of its parents, contains
 the device's `go.mod`. The device imports only the device SDK,
 `github.com/nvidia-dev/vmctl/pkg/device` and `pkg/device/native`, and never
 another device. `vm` embeds that SDK and compiles every device against it, so
-no vmctl checkout or module download is needed and the SDK always matches the
+no Vmctl checkout or module download is needed and the SDK always matches the
 installed `vm`. The build works on a private copy of the module whose `go.mod`
 requires the embedded SDK; the device's own `go.mod` and `go.sum` are never
-changed. Its `go.mod` may also keep a `replace` of vmctl to a local checkout
-for editing and testing outside `vm`. A device that imports any other vmctl
+changed. Its `go.mod` may also keep a `replace` of Vmctl to a local checkout
+for editing and testing outside `vm`. A device that imports any other Vmctl
 package fails to compile.
 
 | Option | Default | Meaning |

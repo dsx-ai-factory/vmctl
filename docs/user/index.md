@@ -3,14 +3,14 @@ SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All 
 SPDX-License-Identifier: Apache-2.0
 -->
 
-# vmctl user guides
+# Vmctl user guides
 
 Start with [installation and host setup](installation.md), then create your
 [first VM](first-vm.md) or follow the [Getting Started lab](../../GETTING_STARTED.md)
 to connect an Ubuntu VM to a private network with DHCP and NAT.
 
 The [examples catalog](https://github.com/NVIDIA-dev/vmctl-examples/blob/main/README.md)
-helps you choose a lab and explains what each one demonstrates. vmctl's
+helps you choose a lab and explains what each one demonstrates. Vmctl's
 [getting started lab guides](examples/getting-started.md) cover the runnable
 private-network, PXE, and MicroK8s examples; their READMEs contain the full
 lab details.
@@ -21,7 +21,7 @@ lab details.
 | --- | --- |
 | [Manage a stack](manage-stacks.md) | Validate, start, inspect, and stop stack resources. |
 | [Build and reuse images](build-images.md) | Build images and understand how to reuse them. |
-| [Transfer images](../image-transfer.md) | Export and import images between vmctl state directories. |
+| [Transfer images](../image-transfer.md) | Export and import images between Vmctl state directories. |
 | [Publish a port](publish-ports.md) | Make a VM's TCP service available on host loopback. |
 | [Connect hosts](connect-hosts.md) | Pair managed networks across two hosts. |
 | [Private network lab](examples/getting-started.md) | Run an Ubuntu VM with private networking, DHCP, and NAT. |

@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # Cross-host lab networks
 
-vmctl can join two ordinary managed Ethernet networks across two Linux lab
+Vmctl can join two ordinary managed Ethernet networks across two Linux lab
 hosts. The intended heterogeneous-lab workflow runs aarch64 guests on arm64
 hardware and x86_64 guests on amd64 hardware for native acceleration, then
 pairs the networks that those guests should share.
@@ -25,7 +25,7 @@ arm64 host / aarch64 guests          amd64 host / x86_64 guests
 Pairing belongs to networks, not stacks. A participating network may be created
 imperatively or owned by any stack; stack YAML contains no pairing metadata.
 Each pair joins exactly one local network to exactly one remote network. The
-two hosts keep independent state directories and stacks; vmctl does not choose
+two hosts keep independent state directories and stacks; Vmctl does not choose
 placement, distribute images, synchronize state, or migrate machines. See the
 [lab model](lab-model.md) for the complete product boundary.
 

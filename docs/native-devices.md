@@ -119,7 +119,7 @@ cached package and leaves the device and its guests alone. When the output chang
 `vm stack up` applies it exactly like a changed image reference, and
 `vm stack build` stages it without applying it. Changing the build directory,
 or switching between `build` and `image`, is also an update. Devices created by
-earlier vmctl versions keep their artifact until their build output changes.
+earlier Vmctl versions keep their artifact until their build output changes.
 
 After changing a binding or the device descriptor, such as its ports or PCI
 interfaces, run `vm stack down`, then build and apply the stack again.
@@ -168,7 +168,7 @@ The [core runtime](../internal/devicecore) owns configuration, authorization
 enforcement, TLS, framing, queues and reconnects. Each peer has independent
 bounded queues; receive polls them fairly. Ordering holds within each peer
 connection, with no global order across peers. Transport configuration and
-credentials are internal to vmctl and absent from the device-facing API.
+credentials are internal to Vmctl and absent from the device-facing API.
 
 The [simple model](../devices/simple/model/model.go) uses this API to broadcast
 notifications and maintain a pending interrupt. Core supports multiple peers,
@@ -187,7 +187,7 @@ shutdown. Device authors supply setup callbacks and handle registration errors.
 
 Setup handlers process guest register accesses and interrupts; `Host` provides the
 attachment's hypervisor services; `Peers` communicates with other attachments.
-The `native` package owns registration and lifetime on behalf of vmctl. The
+The `native` package owns registration and lifetime on behalf of Vmctl. The
 daemon prepares attachments and membership, and is outside the DMA data path.
 
 ```go
@@ -289,7 +289,7 @@ selection and frontend build wiring without compiling QEMU. After configuring
 the release tree, run `python3 internal/clients/qemu/native/check.py /path/to/qemu-10.2.4`
 to compile and run the native frontend regression tests.
 
-Use a disposable vmctl test host for this workflow. The frontend is pinned to
+Use a disposable Vmctl test host for this workflow. The frontend is pinned to
 QEMU 10.2.4. Install a C toolchain, Meson, Ninja, pkg-config, Python, GLib, Pixman,
 zlib, libfdt and libslirp development packages there. The preparation script
 downloads the pinned release, verifies its checksum and compiles the frontend:

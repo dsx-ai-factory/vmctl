@@ -38,7 +38,7 @@ machines and their writable disks can be removed.
 
 Each host runs its own stacks. You place architecture-native workloads on the
 appropriate host and pair selected networks when they need to share a segment.
-vmctl does not schedule machines across hosts or synchronize stack files.
+Vmctl does not schedule machines across hosts or synchronize stack files.
 
 Read the [lab model](../lab-model.md) and
 [cross-host network guide](../cross-node-networks.md) for the full boundary.

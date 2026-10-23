@@ -46,6 +46,8 @@ state with any surviving runtime.
 
 ## Command boundary
 
+![Ordinary stateful Vmctl commands pass through a same-user Unix socket to one daemon, which shares state stores and coordinates detached runtime processes. Successfully launched runtimes survive client exit and daemon restart.](diagrams/runtime-daemon.svg)
+
 Machine, image, network, and stack commands are sent to
 `$XDG_RUNTIME_DIR/vm/daemon.sock`. Administrative commands (`setup`, `daemon`,
 `host`, and `doctor`), help, version, completion, and hidden helper processes
@@ -117,7 +119,7 @@ control wait, then acquire the usual machine claim after bounded finalization;
 see [operation ordering](operations.md#machine-operations).
 
 QEMU and passt use the shared `internal/launch.Launch(ctx, Spec)` boundary.
-Each tool daemonizes itself; vmctl does not create a per-VM systemd service.
+Each tool daemonizes itself; Vmctl does not create a per-VM systemd service.
 Passt writes `passt.log` in the private VM runtime directory. Its durable
 process record includes PID, process start time, and host boot ID. Stop uses
 an identity-verified pidfd, so PID reuse cannot redirect a signal to another

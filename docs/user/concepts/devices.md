@@ -9,9 +9,11 @@ A virtual device supplies hardware behavior to a VM. It can connect several
 VMs through named ports, with each port serving a role defined by the device.
 Native devices are currently a prototype feature.
 
+![A lab device instance pins a reusable package version and creates a separate device attachment for each VM. The attachments bind to named ports and list each other as peers. An optional Ethernet uplink connects the instance to a managed network.](diagrams/device-bindings.svg)
+
 ## Written in Go
 
-Devices are written in Go using vmctl's device SDK and compiled into reusable
+Devices are written in Go using Vmctl's device SDK and compiled into reusable
 shared libraries. You can build from local source or use a prebuilt package
 from a registry.
 
@@ -20,13 +22,13 @@ from a registry.
 The device's Go setup code declares the hardware interface presented to the
 VM: its ports, PCI identity, registers, and interrupt capabilities.
 
-vmctl records these declarations in the package descriptor. It uses that
+Vmctl records these declarations in the package descriptor. It uses that
 descriptor to configure attachments and checks that the loaded implementation
 matches the declared interface.
 
 ## Dynamic attachment
 
-A stack binds VMs to the device's ports. When a VM starts, vmctl dynamically
+A stack binds VMs to the device's ports. When a VM starts, Vmctl dynamically
 loads the device library and creates the attachment. The guest interacts with
 it as hardware through its driver.
 
@@ -37,9 +39,9 @@ not supported.
 
 A device can declare an optional Ethernet uplink. The stack connects that
 uplink to a managed network, allowing the device to send and receive Ethernet
-frames through vmctl's network capability.
+frames through Vmctl's network capability.
 
-vmctl manages the host networking behind that connection. Device code works
+Vmctl manages the host networking behind that connection. Device code works
 with frames rather than host interfaces.
 
 ## Lifecycle and versioning

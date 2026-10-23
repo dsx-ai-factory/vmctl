@@ -12,8 +12,10 @@ on one host.
 ## Relationships and startup
 
 The stack describes what each VM uses and which machines it depends on.
-vmctl uses those relationships to prepare resources and start machines in
+Vmctl uses those relationships to prepare resources and start machines in
 dependency order, with configured readiness checks.
+
+![Vmctl reads a stack definition and manages its resources on one host. In this example, VM 1 passes its configured readiness check before the dependent VM 2 starts; both attach to the same Ethernet network.](diagrams/stack-resources.svg)
 
 ## Ownership and lifetime
 

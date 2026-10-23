@@ -8,6 +8,17 @@ SPDX-License-Identifier: Apache-2.0
 A managed network is an Ethernet segment connecting VM network interfaces.
 A VM can join multiple networks to participate in different parts of a lab.
 
+![VM A and an appliance share Ethernet network A; VM B and a second appliance interface share network B. The appliance provides explicitly configured DHCP, DNS, and routing. Host-provided egress and published ports are separate access features.](diagrams/network-segments.svg)
+
+## Example network topologies
+
+The ToR example shows three separate managed Ethernet segments, one for each
+child VM. The second example shows one segment shared by three VMs.
+
+![A ToR switch VM has an interface on each of three separate Ethernet segments; each segment connects to one child VM.](diagrams/network-tor-cable.svg)
+
+![A router provides a gateway to one shared Ethernet segment for VM 1, VM 2, and VM 3, which share a broadcast domain like devices on a home network.](diagrams/network-home-lan.svg)
+
 ## Connectivity and services
 
 Networks carry Ethernet traffic. Services such as DHCP, DNS, and routing are

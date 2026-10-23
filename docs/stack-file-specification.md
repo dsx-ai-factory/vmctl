@@ -278,7 +278,7 @@ size after creation is rejected; resize is not supported.
 
 `stack up` creates an owner-only sparse raw block image under the selected
 state directory and exposes it to QEMU as an additional virtio block device.
-The volume is unpartitioned and unformatted. vmctl never partitions, formats,
+The volume is unpartitioned and unformatted. Vmctl never partitions, formats,
 checks, or mounts it; guest policy owns all filesystem behavior. The stable
 volume identity is exposed in the guest as
 `/dev/disk/by-id/virtio-<first-20-hex-characters-of-volume-UUID>`.
@@ -293,7 +293,7 @@ Named volumes survive machine deletion and ordinary `stack down`. The explicit
 `stack down --volumes` or `stack rm --volumes` form removes all volumes owned
 by that stack after its machines are destroyed. `vm volume ls` and
 `vm volume inspect` expose the absolute backing-file path. An operator may use
-that raw file with host block tooling only while the volume is detached; vmctl
+that raw file with host block tooling only while the volume is detached; Vmctl
 does not perform or coordinate host mounts. `vm volume rm` refuses an attached
 volume.
 
