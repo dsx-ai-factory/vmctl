@@ -4,6 +4,7 @@
 package launch
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
@@ -22,6 +24,8 @@ import (
 )
 
 const stopTimeout = 5 * time.Second
+
+var errUnpublishedPID = errors.New("process has not published its PID")
 
 // Running checks the durable identity; a reused PID is not the managed process.
 func Running(ctx context.Context, path string) (bool, error) {
@@ -120,6 +124,9 @@ func readPID(path string) (process.Identity, error) {
 	if err != nil {
 		return process.Identity{}, err
 	}
+	if len(data) == 0 {
+		return process.Identity{}, errUnpublishedPID
+	}
 	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
 	if err != nil {
 		return process.Identity{}, err
@@ -134,6 +141,12 @@ func ValidateExisting(path, pidFile string) error {
 		return err
 	}
 	identity, err := readPID(pidFile)
+	if errors.Is(err, errUnpublishedPID) {
+		// A failed launcher can leave an empty file before publishing its
+		// identity. Fence off any in-flight process before allowing cleanup;
+		// never adopt or signal a process discovered through this scan.
+		return validateUnpublishedPID(pidFile, "/proc")
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -143,7 +156,52 @@ func ValidateExisting(path, pidFile string) error {
 	if identity.State == 'Z' || identity.State == 'X' {
 		return nil
 	}
+	return unrecordedProcess(pidFile)
+}
+
+func unrecordedProcess(pidFile string) error {
 	return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "existing process has no durable identity", Fields: []diagnostic.Field{{Label: "PID file", Value: pidFile}}, Hint: "stop the VM using the version that launched it before starting it with this version"}
+}
+
+func validateUnpublishedPID(pidFile, procRoot string) error {
+	entries, err := os.ReadDir(procRoot)
+	if err != nil {
+		return failure("inspect unpublished process", pidFile, err)
+	}
+	for _, entry := range entries {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil || pid < 1 || !entry.IsDir() {
+			continue
+		}
+		info, err := entry.Info()
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return failure("inspect unpublished process", pidFile, err)
+		}
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		if !ok {
+			return failure("inspect unpublished process", pidFile, errors.New("process owner is unavailable"))
+		}
+		if uint64(stat.Uid) != uint64(os.Geteuid()) {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(procRoot, entry.Name(), "cmdline")) // #nosec G304 -- procRoot is /proc outside package tests
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return failure("inspect unpublished process", pidFile, err)
+		}
+		for _, argument := range bytes.Split(data, []byte{0}) {
+			value := string(argument)
+			if value == pidFile || strings.HasSuffix(value, "="+pidFile) {
+				return unrecordedProcess(pidFile)
+			}
+		}
+	}
+	return nil
 }
 func read(path string) (data []byte, returnErr error) {
 	root, err := os.OpenRoot(filepath.Dir(path))

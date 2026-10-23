@@ -75,6 +75,13 @@ func TestNamespaceCommandOwnershipRequiresExactOwnerArgument(t *testing.T) {
 	}
 }
 
+func TestNamespaceCommandOwnershipRejectsUnshareLauncher(t *testing.T) {
+	command := []byte("unshare\x00--user\x00--map-root-user\x00--net\x00--\x00vm\x00_network-anchor\x00network-id\x00")
+	if namespaceCommandOwned(command, "network-id") {
+		t.Fatal("unshare launcher was accepted before exec of the network anchor")
+	}
+}
+
 func TestStopNamespaceWaitsForExactProcessExit(t *testing.T) {
 	command := exec.Command("sleep", "60")
 	if err := command.Start(); err != nil {
@@ -367,12 +374,12 @@ func TestMissingHostLinkClassificationDoesNotHideOtherNetworkErrors(t *testing.T
 
 func TestNamespaceStartCancellationRetainsTerminationFailure(t *testing.T) {
 	terminationErr := errors.New("cannot terminate namespace holder")
-	err := namespaceStartCancellationError("unshare", context.Canceled, terminationErr)
+	err := namespaceStartCleanupError(context.Canceled, terminationErr)
 	if !errors.Is(err, context.Canceled) || !errors.Is(err, terminationErr) {
 		t.Fatalf("cancellation error = %v, want context and termination failures", err)
 	}
 
-	err = namespaceStartCancellationError("unshare", context.Canceled, syscall.ESRCH)
+	err = namespaceStartCleanupError(context.Canceled, syscall.ESRCH)
 	if !errors.Is(err, context.Canceled) || errors.Is(err, syscall.ESRCH) {
 		t.Fatalf("already-exited cancellation error = %v, want only context failure", err)
 	}
