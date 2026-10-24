@@ -110,31 +110,49 @@ assert '  cancel-in-progress: false\n' in workflow
 step = workflow.split('      - name: Detect changed image inputs\n', 1)[1]
 block = step.split('        run: |\n', 1)[1].split('\n      - name:', 1)[0]
 script = '\n'.join(line[10:] for line in block.splitlines())
-# Simulate diff results; this never invokes Git or changes a checkout.
-preamble = 'git() { printf "called\\n" >> "$DIFF_TRACE"; return "$DIFF_STATUS"; }\n'
+# Simulate changed paths; this never invokes Git or changes a checkout.
+preamble = r'''git() {
+  printf '%s\n' "$*" >> "$DIFF_TRACE"
+  [[ "${DIFF_ERROR:-0}" == 0 ]] || return "$DIFF_ERROR"
+  while [[ "$#" != 0 && "$1" != -- ]]; do shift; done
+  [[ "$#" != 0 ]] || return 2
+  shift
+  local requested changed
+  for requested in "$@"; do
+    for changed in ${CHANGED_PATHS:-}; do
+      case "$changed" in
+        "$requested"|"$requested"/*) return 1 ;;
+      esac
+    done
+  done
+  return 0
+}
+'''
 cases = [
-    ('pull request', 'pull_request', 'refs/pull/257/merge', '', '1', False, False),
-    ('merge queue', 'merge_group', 'refs/heads/gh-readonly-queue/main/test', '', '1', False, False),
-    ('branch push', 'push', 'refs/heads/fix/test', 'before', '1', False, False),
-    ('new branch push', 'push', 'refs/heads/fix/new', '000000', '1', False, False),
-    ('main changed', 'push', 'refs/heads/main', 'before', '1', True, True),
-    ('main unchanged', 'push', 'refs/heads/main', 'before', '0', False, True),
-    ('new main', 'push', 'refs/heads/main', '000000', '0', True, False),
-    ('manual branch', 'workflow_dispatch', 'refs/heads/fix/test', '', '1', False, False),
-    ('manual main', 'workflow_dispatch', 'refs/heads/main', '', '1', False, False),
-    ('scheduled', 'schedule', 'refs/heads/main', '', '1', False, False),
+    ('pull request', 'pull_request', 'refs/pull/257/merge', '', '', False, '', False),
+    ('merge queue', 'merge_group', 'refs/heads/gh-readonly-queue/main/test', '', '', False, '', False),
+    ('branch push', 'push', 'refs/heads/fix/test', 'before', 'integration/bases/rocky-10.2/provision.sh', False, '', False),
+    ('new branch push', 'push', 'refs/heads/fix/new', '000000', 'integration/bases/rocky-10.2/provision.sh', False, '', False),
+    ('workflow-only main push', 'push', 'refs/heads/main', 'before', '.github/workflows/l1-acceptance.yml', False, '', True),
+    ('one base changed', 'push', 'refs/heads/main', 'before', 'integration/bases/rocky-10.2/provision.sh', True, 'rocky-10.2', True),
+    ('global build input changed', 'push', 'refs/heads/main', 'before', 'integration/Dockerfile', True, 'debian-13 ubuntu-22.04 ubuntu-24.04 ubuntu-26.04 rocky-10.2', True),
+    ('main unchanged', 'push', 'refs/heads/main', 'before', '', False, '', True),
+    ('new main', 'push', 'refs/heads/main', '000000', '', True, 'debian-13 ubuntu-22.04 ubuntu-24.04 ubuntu-26.04 rocky-10.2', False),
+    ('manual branch', 'workflow_dispatch', 'refs/heads/fix/test', '', '', False, '', False),
+    ('manual main', 'workflow_dispatch', 'refs/heads/main', '', '', False, '', False),
+    ('scheduled', 'schedule', 'refs/heads/main', '', '', False, '', False),
 ]
 with tempfile.TemporaryDirectory() as directory:
-    for label, event, ref, before, diff, rebuild, called in cases:
+    for label, event, ref, before, changed_paths, rebuild, bases, called in cases:
         output = Path(directory) / 'output'
         trace = Path(directory) / 'trace'
         output.write_text('')
         trace.write_text('')
         env = dict(os.environ, EVENT_NAME=event, GITHUB_REF=ref, BEFORE_SHA=before,
                    GITHUB_SHA='after', GITHUB_OUTPUT=str(output), DIFF_TRACE=str(trace),
-                   DIFF_STATUS=diff)
+                   CHANGED_PATHS=changed_paths)
         subprocess.run(['bash', '-c', preamble + script], env=env, check=True)
-        assert output.read_text() == f'rebuild={str(rebuild).lower()}\n', label
+        assert output.read_text() == f'rebuild={str(rebuild).lower()}\nbases={bases}\n', label
         assert bool(trace.read_text()) == called, label
 gate = required_ci.split('  host-safe-and-static-checks:\n', 1)[1]
 assert '    name: Host-safe and static checks\n' in gate

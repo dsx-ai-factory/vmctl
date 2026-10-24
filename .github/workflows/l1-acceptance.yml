@@ -42,28 +42,49 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          rebuild=false
+          # Workflow and harness changes do not alter image contents. Keep the
+          # supported image targets here so recipe changes can be scoped by OS.
+          all_bases=(debian-13 ubuntu-22.04 ubuntu-24.04 ubuntu-26.04 rocky-10.2)
+          selected_bases=()
           if [[ "$EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
             if [[ -z "$BEFORE_SHA" || "$BEFORE_SHA" =~ ^0+$ ]]; then
-              rebuild=true
+              selected_bases=("${all_bases[@]}")
             else
-              status=0
-              git diff --quiet "$BEFORE_SHA" "$GITHUB_SHA" -- \
-                .github/workflows/l1-acceptance.yml \
+              # Shared build inputs affect every target. Per-OS recipe changes
+              # are selected individually below.
+              for path in \
                 integration/Dockerfile \
                 integration/Justfile \
-                integration/bases \
-                integration/roots \
                 integration/scripts/build.sh \
-                integration/scripts/lib.sh || status=$?
-              case "$status" in
-                0) ;;
-                1) rebuild=true ;;
-                *) exit "$status" ;;
-              esac
+                integration/scripts/lib.sh; do
+                status=0
+                git diff --quiet "$BEFORE_SHA" "$GITHUB_SHA" -- "$path" || status=$?
+                case "$status" in
+                  0) ;;
+                  1) selected_bases=("${all_bases[@]}"); break ;;
+                  *) exit "$status" ;;
+                esac
+              done
+              if [[ "${#selected_bases[@]}" == 0 ]]; then
+                for base in "${all_bases[@]}"; do
+                  status=0
+                  git diff --quiet "$BEFORE_SHA" "$GITHUB_SHA" -- \
+                    "integration/roots/$base" "integration/bases/$base" || status=$?
+                  case "$status" in
+                    0) ;;
+                    1) selected_bases+=("$base") ;;
+                    *) exit "$status" ;;
+                  esac
+                done
+              fi
             fi
           fi
+          rebuild=false
+          if [[ "${#selected_bases[@]}" != 0 ]]; then
+            rebuild=true
+          fi
           printf 'rebuild=%s\n' "$rebuild" >> "$GITHUB_OUTPUT"
+          printf 'bases=%s\n' "${selected_bases[*]}" >> "$GITHUB_OUTPUT"
 
       - name: Install Go
         if: steps.changes.outputs.rebuild == 'true'
@@ -108,6 +129,8 @@ jobs:
 
       - name: Build and publish L1 compatibility images
         if: steps.changes.outputs.rebuild == 'true'
+        env:
+          VM_INTEGRATION_BASES: ${{ steps.changes.outputs.bases }}
         run: just --justfile integration/Justfile build-push
 
       - name: Log out of NVCR
