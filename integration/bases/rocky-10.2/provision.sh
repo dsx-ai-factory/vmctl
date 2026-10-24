@@ -10,11 +10,13 @@ dnf install -y \
   ca-certificates \
   curl \
   dnf-plugins-core \
+  gcc \
+  make \
+  xz \
   edk2-ovmf \
   iproute \
   ipxe-roms-qemu \
   openssh-clients \
-  passt \
   qemu-img \
   qemu-kvm-core \
   socat \
@@ -27,6 +29,17 @@ dnf install -y \
 dnf config-manager --add-repo \
   https://rpm.releases.hashicorp.com/RHEL/hashicorp.repo
 dnf install -y packer
+
+# --skip-deps requires vm's managed release, not the distro passt package.
+passt_version=2026_01_20.386b5f5
+passt_destination=/usr/local/lib/vm/passt/$passt_version
+install -d -m 0755 "$passt_destination"
+passt_work=$(mktemp -d)
+trap 'rm -rf -- "$passt_work"' EXIT
+(cd "$passt_work" && PASST_VERSION="$passt_version" bash /tmp/vm-install-passt)
+install -m 0755 "$passt_work/passt" "$passt_destination/passt"
+rm -rf -- "$passt_work"
+trap - EXIT
 
 ln -s /usr/libexec/qemu-kvm /usr/local/bin/qemu-system-x86_64
 usermod --append --groups kvm vm

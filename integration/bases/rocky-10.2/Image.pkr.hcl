@@ -77,6 +77,11 @@ build {
     destination = "/tmp/vm-integration-first-boot"
   }
 
+  provisioner "file" {
+    source      = "install-passt.sh"
+    destination = "/tmp/vm-install-passt"
+  }
+
   # systemd-ssh-generator supplies Rocky 10.2's native AF_VSOCK port 22
   # listener. A second socat listener would contend with that socket.
 
