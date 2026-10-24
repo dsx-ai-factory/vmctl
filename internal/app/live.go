@@ -148,6 +148,7 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 		PairEndpointCheck: pairing.HostEndpointAvailabilityChecker{},
 		Host: func(scope Scope) HostService {
 			setup := host.NewSetupManager(scope.Stdout, scope.Stderr)
+			setup.Stdin = scope.Stdin
 			readiness := host.NewReadinessService()
 			return NewHostService(HostServiceConfig{
 				DependenciesResolved: setup.Dependencies,

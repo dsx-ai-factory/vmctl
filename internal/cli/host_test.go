@@ -90,10 +90,10 @@ func TestHostDepsAndSetupDispatch(t *testing.T) {
 	if backend.depsCalls != 1 || !backend.installed || !backend.buildTools {
 		t.Fatalf("dependency calls = %d, installed = %t, build tools = %t", backend.depsCalls, backend.installed, backend.buildTools)
 	}
-	if code := c.Run(t.Context(), []string{"host", "setup", "--apply", "--development", "--skip-deps", "--native-devices", "--user-id", "1234"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"host", "setup", "--apply", "--development", "--skip-deps", "--native-devices", "--accept-all", "--user-id", "1234"}); code != 0 {
 		t.Fatalf("host setup code = %d, stderr = %q", code, stderr.String())
 	}
-	if backend.setups != 1 || !backend.setup.Apply || !backend.setup.Development || !backend.setup.SkipDeps || !backend.setup.NativeDevices || backend.setup.UserID != 1234 {
+	if backend.setups != 1 || !backend.setup.Apply || !backend.setup.Development || !backend.setup.SkipDeps || !backend.setup.NativeDevices || !backend.setup.AcceptAll || backend.setup.UserID != 1234 {
 		t.Fatalf("setup options = %#v", backend.setup)
 	}
 }

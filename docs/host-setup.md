@@ -9,9 +9,10 @@ Vmctl can inspect and apply its supported Linux host prerequisites without
 invoking `sudo` itself. Read-only commands print the intended work. Mutating
 commands require both an explicit option and an already-root process.
 
-The automatic installation path supports Debian or Ubuntu on amd64 and arm64
-through `apt-get`. The binary selects the matching APT repository architecture
-at build time.
+The automatic installation path supports Linux on amd64 and arm64. Host setup
+selects the first available package-manager executable in this order: `apt-get`,
+`dnf`, then `yum`. It maps Vmctl's dependencies to that package manager's package
+names and configures HashiCorp's Packer repository for the selected ecosystem.
 
 VMs with `allow_egress` or `--allow-egress` require QEMU 8.0 or newer.
 Installation support does not guarantee that a distribution supplies that
@@ -35,19 +36,23 @@ sudo vm host setup --apply --build-tools
 ```
 
 The required set includes QEMU, `qemu-img`, passt, iPXE ROMs, iproute2, OpenSSH,
-ACL, util-linux, WireGuard tools, AppArmor, Packer, and the host's systemd user
-manager with `systemctl`. Before updating package
-metadata, `vm` installs HashiCorp's HTTPS APT source with a repository-specific
-ASCII signing key under `/etc/apt/keyrings` and a deb822 source under
-`/etc/apt/sources.list.d`. It does not use the deprecated `apt-key` command or
-trust the key for unrelated repositories. Setup removes the legacy
-`hashicorp.list` source previously created by the repository Justfile before
-installing the owned deb822 source. `--build-tools` additionally installs
-`xorriso`, `qemu-user-binfmt`, and the AArch64 cross-compiler used by checked-in
-cross-architecture image and iPXE builds.
+ACL, util-linux, WireGuard tools, Packer, and the host's systemd user manager
+with `systemctl`. On APT hosts, `vm` installs HashiCorp's HTTPS source with a
+repository-specific ASCII signing key and deb822 source. It does not use the
+deprecated `apt-key` command or trust the key for unrelated repositories. On
+DNF/YUM hosts, setup installs HashiCorp's RPM repository configuration. The
+package names and repository configuration are selected by the detected package
+manager. `--build-tools` additionally installs the distribution's `xorriso`,
+QEMU user-mode emulation, and AArch64 cross-compiler packages.
 
-Passt is a required Vmctl-managed dependency on every supported Ubuntu release.
-Dependency installation adds `build-essential`, `curl`, and `xz-utils`, downloads
+On Rocky Linux, native QEMU build dependencies require the CRB repository. If
+CRB exists but is disabled, `vm host setup --apply --native-devices` explains
+that enabling it changes DNF repository configuration and asks for confirmation
+before proceeding. Answer `y` to enable it, or pass `--accept-all` to accept
+the repository change without a prompt. The default answer is no.
+
+Passt is a required Vmctl-managed dependency on every supported host. Dependency
+installation adds the selected distribution's compiler, `curl`, and `xz` packages, downloads
 the pinned `2026_01_20.386b5f5` source archive, verifies its SHA-256 checksum,
 and builds it with the host compiler. No opt-in flag is needed.
 
@@ -135,8 +140,8 @@ This release includes ARM nested KVM support for the `virt` machine with
 `virtualization=on`; the ARM host kernel must also support nested KVM.
 The frontend and build recipes are embedded in `vm`; no checkout is required.
 The first installation needs network access, build disk space, and time to compile
-QEMU. `--skip-deps` skips APT installation but still prepares native QEMU, so
-its build prerequisites must already be installed.
+QEMU. `--skip-deps` skips package installation but still prepares native QEMU,
+so its build prerequisites must already be installed.
 
 Completed builds live under `/usr/local/lib/vm/qemu/`, identified by the host
 architecture and embedded build inputs. Setup verifies both emulators before
@@ -212,9 +217,8 @@ undo administrator-owned host setup or remove VM state and storage.
 
 ## Verification boundary
 
-CLI dispatch, privilege refusal, platform checks, dependency ordering,
-filesystem isolation, production/development modes, AppArmor, udev, module,
-and ACL effects are covered with deterministic tests and dry tool clients.
-Clean-host installation, reboot persistence, and distribution support beyond
-the stated Debian/Ubuntu amd64 and arm64 boundary are not recorded as live
-acceptance in this repository.
+CLI dispatch, privilege refusal, package-manager selection, dependency ordering,
+filesystem isolation, production/development modes, AppArmor, udev, module, and
+ACL effects are covered with deterministic tests and dry tool clients. Clean-host
+installation and reboot persistence across every supported distribution are not
+recorded as live acceptance in this repository.

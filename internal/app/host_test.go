@@ -24,7 +24,7 @@ func TestHostServiceTranslatesTypedRequestsAndPartialInspection(t *testing.T) {
 		SetupResolved: func(_ context.Context, options host.SetupOptions) error {
 			setup = HostSetupRequest{
 				Apply: options.Apply, Development: options.Development,
-				SkipDeps: options.SkipDeps, UserID: options.UserID, NativeDevices: options.NativeDevices,
+				SkipDeps: options.SkipDeps, UserID: options.UserID, NativeDevices: options.NativeDevices, AcceptAll: options.AcceptAll,
 			}
 			return nil
 		},
@@ -38,7 +38,7 @@ func TestHostServiceTranslatesTypedRequestsAndPartialInspection(t *testing.T) {
 	if _, err := service.Dependencies(t.Context(), wantDependencies); err != nil {
 		t.Fatal(err)
 	}
-	wantSetup := HostSetupRequest{Apply: true, Development: true, SkipDeps: true, UserID: 1234, NativeDevices: true}
+	wantSetup := HostSetupRequest{Apply: true, Development: true, SkipDeps: true, UserID: 1234, NativeDevices: true, AcceptAll: true}
 	if _, err := service.Setup(t.Context(), wantSetup); err != nil {
 		t.Fatal(err)
 	}
