@@ -256,6 +256,15 @@ jobs:
           artifact_directory="$GITHUB_WORKSPACE/integration/.work/$VM_INTEGRATION_RUN_ID/native-qemu-artifact"
           integration/scripts/test-native-qemu-vm.sh "$VM_INTEGRATION_BASES" "$artifact_directory"
 
+      - name: Retain native QEMU TCG diagnostics
+        if: always() && matrix.base != 'debian-13'
+        uses: actions/upload-artifact@v7
+        with:
+          name: native-qemu-tcg-diagnostics-${{ matrix.base }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: integration/.work/${{ env.VM_INTEGRATION_RUN_ID }}/native-qemu-runtime/diagnostics
+          if-no-files-found: ignore
+          retention-days: 30
+
       - name: Run L1 host compatibility
         id: compatibility
         run: integration/scripts/run-l1-compat.sh

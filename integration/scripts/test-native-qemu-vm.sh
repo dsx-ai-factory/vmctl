@@ -33,6 +33,7 @@ if [[ "$VM_BINARY" != */* ]]; then
 fi
 readonly VM_BINARY
 readonly BUILD_ROOT="${VM_INTEGRATION_NATIVE_QEMU_BUILD_ROOT:-$INTEGRATION_DIR/.work/native-qemu}"
+readonly DIAGNOSTICS_DIRECTORY="$BUILD_ROOT/diagnostics"
 readonly STATE_DIR="${VM_INTEGRATION_STATE_DIR:-$INTEGRATION_DIR/.work/build/state}"
 readonly IMAGE="integration/l1-$BASE"
 command -v python3 >/dev/null || { printf 'python3 is required.\n' >&2; exit 1; }
@@ -76,6 +77,40 @@ stack_file="$work_directory/stack.yaml"
 test_running=0
 runtime_directory=
 
+capture_diagnostic() {
+  local label=$1
+  shift
+  local status=0
+  if timeout --foreground 30s "$@" >"$DIAGNOSTICS_DIRECTORY/$label.log" 2>&1; then
+    return 0
+  else
+    status=$?
+  fi
+  printf 'Diagnostic command exited with status %d.\n' "$status" \
+    >>"$DIAGNOSTICS_DIRECTORY/$label.log"
+}
+
+capture_failure_diagnostics() {
+  if ! install -d -m 0700 "$DIAGNOSTICS_DIRECTORY"; then
+    printf 'warning: unable to create native QEMU diagnostics directory: %s\n' \
+      "$DIAGNOSTICS_DIRECTORY" >&2
+    return
+  fi
+  printf 'Collecting native QEMU TCG guest diagnostics in %s\n' \
+    "$DIAGNOSTICS_DIRECTORY" >&2
+  capture_diagnostic machine-inspect \
+    "$VM_BINARY" --state-dir "$STATE_DIR" inspect l1
+  capture_diagnostic serial-console \
+    "$VM_BINARY" --state-dir "$STATE_DIR" logs l1
+  capture_diagnostic guest-boot-journal \
+    "$VM_BINARY" --state-dir "$STATE_DIR" shell l1 -- \
+      sudo journalctl --no-pager -b -n 300
+  if [[ -f "$BUILD_ROOT/vm-daemon.log" ]]; then
+    cp -- "$BUILD_ROOT/vm-daemon.log" "$DIAGNOSTICS_DIRECTORY/vm-daemon.log" \
+      || printf 'warning: unable to copy the VM daemon log.\n' >&2
+  fi
+}
+
 cleanup_stack() {
   local manifest=$1
   if "$VM_BINARY" --state-dir "$STATE_DIR" stack down -f "$manifest" >/dev/null; then
@@ -88,6 +123,9 @@ cleanup_stack() {
 cleanup() {
   local status=$?
   trap - EXIT
+  if (( test_running )) && (( status != 0 )); then
+    capture_failure_diagnostics
+  fi
   if (( test_running )); then
     cleanup_stack "$stack_file" || status=1
   fi
