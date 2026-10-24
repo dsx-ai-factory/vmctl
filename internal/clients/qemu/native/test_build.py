@@ -24,7 +24,7 @@ class ReleaseBuildTest(unittest.TestCase):
             configure.chmod(0o755)
             tools = root / "bin"
             tools.mkdir()
-            for command in ("cat", "cp", "dirname", "grep", "mkdir", "realpath"):
+            for command in ("cat", "cp", "dirname", "mkdir", "realpath"):
                 tools.joinpath(command).symlink_to(shutil.which(command))
             ninja = tools / "ninja"
             ninja.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> ninja.args\n')
