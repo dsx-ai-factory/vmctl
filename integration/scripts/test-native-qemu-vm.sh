@@ -23,8 +23,16 @@ case "$base" in
   *) usage; exit 2 ;;
 esac
 readonly BASE="$base"
-readonly VM_BINARY="${VM_INTEGRATION_VM_BINARY:-$REPOSITORY_DIR/build/bin/vm}"
-readonly BUILD_ROOT="$INTEGRATION_DIR/.work/native-qemu"
+VM_BINARY=${VM_INTEGRATION_VM_BINARY:-vm}
+if [[ "$VM_BINARY" != */* ]]; then
+  resolved_vm_binary=$(command -v -- "$VM_BINARY") || {
+    printf 'Vmctl executable is unavailable on PATH.\n  command: %s\n' "$VM_BINARY" >&2
+    exit 1
+  }
+  VM_BINARY=$resolved_vm_binary
+fi
+readonly VM_BINARY
+readonly BUILD_ROOT="${VM_INTEGRATION_NATIVE_QEMU_BUILD_ROOT:-$INTEGRATION_DIR/.work/native-qemu}"
 readonly STATE_DIR="${VM_INTEGRATION_STATE_DIR:-$INTEGRATION_DIR/.work/build/state}"
 readonly IMAGE="integration/l1-$BASE"
 command -v python3 >/dev/null || { printf 'python3 is required.\n' >&2; exit 1; }
@@ -107,6 +115,11 @@ install -d -m 0700 "$STATE_DIR"
 prepare_l1_runtime "$BUILD_ROOT/config"
 runtime_directory=$L1_RUNTIME_DIR
 start_vm_daemon "$VM_BINARY" "$BUILD_ROOT/vm-daemon.log"
+if [[ "${VM_INTEGRATION_PULL_REMOTE:-}" == 1 ]]; then
+  remote_reference=$(remote_l1_reference "$BASE")
+  printf 'Pulling %s\n' "$remote_reference"
+  "$VM_BINARY" --state-dir "$STATE_DIR" image pull --tag "$IMAGE" "$remote_reference"
+fi
 cat >"$stack_file" <<EOF
 version: "0.1"
 name: native-qemu-build-test

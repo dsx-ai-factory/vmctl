@@ -27,6 +27,11 @@ assert '    needs:\n      - l1-image-build\n' in matrix
 assert '      fail-fast: false\n' in matrix
 assert 'VM_INTEGRATION_USE_LOCAL' not in matrix
 assert 'Build the L1 image under review' not in matrix
+assert "      - name: Build native QEMU in matching Docker image\n        if: matrix.base != 'debian-13'\n" in matrix
+assert "      - name: Verify native QEMU host setup under TCG\n        if: matrix.base != 'debian-13'\n" in matrix
+assert 'scripts/build-native-qemu-container.sh "$VM_INTEGRATION_BASES" "$artifact_directory"' in matrix
+assert 'integration/scripts/test-native-qemu-vm.sh "$VM_INTEGRATION_BASES" "$artifact_directory"' in matrix
+assert 'VM_INTEGRATION_PULL_REMOTE: "1"' in matrix
 
 assert 'go clean -cache' not in matrix
 run_l1 = (Path(sys.argv[1]).parents[2] / 'integration' / 'scripts' / 'run-l1-compat.sh').read_text()

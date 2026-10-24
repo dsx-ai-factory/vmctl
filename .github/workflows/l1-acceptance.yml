@@ -124,7 +124,7 @@ jobs:
           esac
 
   l1-compatibility:
-    name: L1 compatibility (${{ matrix.base }})${{ (matrix.base == 'debian-13' || matrix.base == 'ubuntu-24.04') && ' + native QEMU' || '' }}
+    name: L1 compatibility (${{ matrix.base }})${{ matrix.base != 'debian-13' && ' + native QEMU' || '' }}
     needs:
       - l1-image-build
     runs-on:
@@ -238,6 +238,23 @@ jobs:
         run: |
           install -d -m 0700 "$DOCKER_CONFIG"
           printf '%s' "$NGC_CLI_API_KEY" | docker login nvcr.io --username "$NVCR_USERNAME" --password-stdin
+
+      - name: Build native QEMU in matching Docker image
+        if: matrix.base != 'debian-13'
+        run: |
+          artifact_directory="$GITHUB_WORKSPACE/integration/.work/$VM_INTEGRATION_RUN_ID/native-qemu-artifact"
+          scripts/build-native-qemu-container.sh "$VM_INTEGRATION_BASES" "$artifact_directory"
+
+      - name: Verify native QEMU host setup under TCG
+        if: matrix.base != 'debian-13'
+        env:
+          VM_INTEGRATION_VM_BINARY: vm
+          VM_INTEGRATION_PULL_REMOTE: "1"
+          VM_INTEGRATION_NATIVE_QEMU_BUILD_ROOT: ${{ github.workspace }}/integration/.work/${{ env.VM_INTEGRATION_RUN_ID }}/native-qemu-runtime
+          VM_INTEGRATION_STATE_DIR: ${{ github.workspace }}/integration/.state/${{ env.VM_INTEGRATION_RUN_ID }}/native-qemu
+        run: |
+          artifact_directory="$GITHUB_WORKSPACE/integration/.work/$VM_INTEGRATION_RUN_ID/native-qemu-artifact"
+          integration/scripts/test-native-qemu-vm.sh "$VM_INTEGRATION_BASES" "$artifact_directory"
 
       - name: Run L1 host compatibility
         id: compatibility
