@@ -262,6 +262,20 @@ func TestDependenciesSelectDNFAndUseRPMPackageNames(t *testing.T) {
 	if err != nil || !strings.Contains(string(repository), "rpm.releases.hashicorp.com") {
 		t.Fatalf("HashiCorp RPM repository = %q, err = %v", repository, err)
 	}
+	repositoryDirInfo, err := os.Stat(filepath.Join(root, "etc/yum.repos.d"))
+	if err != nil {
+		t.Fatalf("stat HashiCorp repository directory: %v", err)
+	}
+	if repositoryDirInfo.Mode().Perm() != 0o750 {
+		t.Fatalf("HashiCorp repository directory mode = %v; want 0750", repositoryDirInfo.Mode().Perm())
+	}
+	repositoryInfo, err := os.Stat(filepath.Join(root, "etc/yum.repos.d/hashicorp.repo"))
+	if err != nil {
+		t.Fatalf("stat HashiCorp repository file: %v", err)
+	}
+	if repositoryInfo.Mode().Perm() != 0o640 {
+		t.Fatalf("HashiCorp repository file mode = %v; want 0640", repositoryInfo.Mode().Perm())
+	}
 }
 
 func TestPackageManagerPrefersDNFToYUM(t *testing.T) {

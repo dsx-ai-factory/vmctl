@@ -137,11 +137,11 @@ func (p hostPackageManager) configureRepository(ctx context.Context, manager *Se
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return hostPathError("HashiCorp package repository state could not be read", path, err)
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return hostPathError("HashiCorp package repository directory could not be created", filepath.Dir(path), err)
 	}
 	content := "[hashicorp]\nname=HashiCorp Stable - $basearch\nbaseurl=https://rpm.releases.hashicorp.com/RHEL/$releasever/$basearch/stable\nenabled=1\ngpgcheck=1\ngpgkey=https://rpm.releases.hashicorp.com/gpg\n"
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(content), 0o640); err != nil {
 		return hostPathError("HashiCorp package repository could not be configured", path, err)
 	}
 	return nil
