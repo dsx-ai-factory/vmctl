@@ -384,7 +384,7 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 	if err := m.write("Mode: %s\nExecutable attachment: %s\nDevice ACL user: %d\n", mode, attachment, uid); err != nil {
 		return err
 	}
-	if options.NativeDevices && !options.SkipDeps && packageManager.rpm != nil {
+	if options.Apply && options.NativeDevices && !options.SkipDeps && packageManager.rpm != nil {
 		if err := m.confirmCRB(ctx, packageManager.rpm, options.AcceptAll); err != nil {
 			return err
 		}

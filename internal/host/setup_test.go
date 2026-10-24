@@ -199,6 +199,28 @@ func TestSetupPromptsBeforeEnablingCRB(t *testing.T) {
 	}
 }
 
+func TestSetupDryRunDoesNotPromptOrEnableCRB(t *testing.T) {
+	manager, tools := testSetupManager(t, t.TempDir(), &bytes.Buffer{})
+	manager.Apt = aptAvailabilityClient{err: &apt.Error{Operation: apt.OperationAvailable, Sentinel: apt.ErrOperationNotSupported, Cause: errors.New("apt-get is unavailable")}}
+	tools.dnf.available = true
+	no := false
+	tools.dnf.crbEnabled = &no
+
+	var stdout bytes.Buffer
+	manager.Stdout = &stdout
+	manager.Stdin = strings.NewReader("y\n")
+	err := manager.Setup(t.Context(), SetupOptions{NativeDevices: true, UserID: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tools.dnf.crbEnableCalls != 0 || tools.dnf.updated {
+		t.Fatalf("dry run mutated RPM state: enabled calls=%d updated=%v", tools.dnf.crbEnableCalls, tools.dnf.updated)
+	}
+	if strings.Contains(stdout.String(), "Enable CRB now?") || !strings.Contains(stdout.String(), "No changes made.") {
+		t.Fatalf("dry-run output = %q", stdout.String())
+	}
+}
+
 func TestDependenciesReportDoesNotMutate(t *testing.T) {
 	var stdout bytes.Buffer
 	manager, tools := testSetupManager(t, t.TempDir(), &stdout)
