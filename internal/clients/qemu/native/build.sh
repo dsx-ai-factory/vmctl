@@ -15,7 +15,7 @@ device_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 [[ $(cat "$source_dir/VERSION") == 10.2.4 ]] || { echo 'expected QEMU 10.2.4 release source' >&2; exit 1; }
 [[ ! -e $source_dir/.git ]] || { echo 'use a release tarball without Git metadata' >&2; exit 1; }
 cp "$device_dir/vmctl-pci.c" "$source_dir/hw/misc/vmctl-pci.c"
-if ! rg -q 'vmctl-pci.c' "$source_dir/hw/misc/meson.build"; then
+if ! grep -q 'vmctl-pci.c' "$source_dir/hw/misc/meson.build"; then
     printf "\nsystem_ss.add(when: 'CONFIG_PCI', if_true: files('vmctl-pci.c'))\n" >> "$source_dir/hw/misc/meson.build"
 fi
 mkdir -p "$source_dir/build-vmctl"

@@ -4,6 +4,7 @@
 """Exercise the release build recipe without compiling or launching QEMU."""
 import os
 import pathlib
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -23,14 +24,15 @@ class ReleaseBuildTest(unittest.TestCase):
             configure.chmod(0o755)
             tools = root / "bin"
             tools.mkdir()
+            for command in ("cat", "cp", "dirname", "grep", "mkdir", "realpath"):
+                tools.joinpath(command).symlink_to(shutil.which(command))
             ninja = tools / "ninja"
             ninja.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> ninja.args\n')
             ninja.chmod(0o755)
             recipe = pathlib.Path(__file__).with_name("build.sh")
             result = subprocess.run(
-                ["bash", str(recipe), str(source), str(root / "install")],
-                env=dict(os.environ, PATH=str(tools) + os.pathsep + os.environ["PATH"],
-                         VMCTL_QEMU_JOBS="2"),
+                ["/bin/bash", str(recipe), str(source), str(root / "install")],
+                env=dict(os.environ, PATH=str(tools), VMCTL_QEMU_JOBS="2"),
                 capture_output=True, text=True, check=False,
             )
             if version != "10.2.4":
