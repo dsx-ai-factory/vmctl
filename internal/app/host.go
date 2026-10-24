@@ -25,6 +25,7 @@ type HostSetupRequest struct {
 	BuildTools    bool
 	NativeDevices bool
 	DeviceBuilds  bool
+	AcceptAll     bool
 	UserID        int
 }
 
@@ -77,7 +78,7 @@ func NewHostService(config HostServiceConfig) HostService {
 			options := host.SetupOptions{
 				Apply: request.Apply, Development: request.Development,
 				SkipDeps: request.SkipDeps, BuildTools: request.BuildTools, UserID: request.UserID, NativeDevices: request.NativeDevices,
-				DeviceBuilds: request.DeviceBuilds,
+				DeviceBuilds: request.DeviceBuilds, AcceptAll: request.AcceptAll,
 			}
 			return HostSetupResponse{}, config.SetupResolved(ctx, options)
 		}

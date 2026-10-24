@@ -38,7 +38,7 @@ func (c *CLI) hostDeps(ctx context.Context, args []string, install, buildTools b
 
 func (c *CLI) hostSetup(ctx context.Context, args []string, options host.SetupOptions) int {
 	if len(args) != 0 || options.UserID < 0 {
-		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "host setup options are invalid", Fields: []diagnostic.Field{{Label: "command", Value: "vm host setup"}, {Label: "usage", Value: "vm host setup [--apply] [--development] [--skip-deps] [--build-tools] [--native-devices] [--device-builds] [--user-id UID]"}}})
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "host setup options are invalid", Fields: []diagnostic.Field{{Label: "command", Value: "vm host setup"}, {Label: "usage", Value: "vm host setup [--apply] [--development] [--skip-deps] [--build-tools] [--native-devices] [--device-builds] [--accept-all] [--user-id UID]"}}})
 	}
 	service := c.hostApplicationService()
 	if service.Setup == nil {
@@ -47,7 +47,7 @@ func (c *CLI) hostSetup(ctx context.Context, args []string, options host.SetupOp
 	if _, err := service.Setup(ctx, app.HostSetupRequest{
 		Apply: options.Apply, Development: options.Development,
 		SkipDeps: options.SkipDeps, BuildTools: options.BuildTools, UserID: options.UserID, NativeDevices: options.NativeDevices,
-		DeviceBuilds: options.DeviceBuilds,
+		DeviceBuilds: options.DeviceBuilds, AcceptAll: options.AcceptAll,
 	}); err != nil {
 		return c.fail(err)
 	}

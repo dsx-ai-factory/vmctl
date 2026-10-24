@@ -23,6 +23,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/clients/aptrepository"
 	aptrepositorydry "github.com/nvidia-dev/vmctl/internal/clients/aptrepository/dryrun"
 	moduledry "github.com/nvidia-dev/vmctl/internal/clients/module/dryrun"
+	toolrpm "github.com/nvidia-dev/vmctl/internal/clients/rpm"
 	udevdry "github.com/nvidia-dev/vmctl/internal/clients/udev/dryrun"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/subprocess"
@@ -35,7 +36,36 @@ type setupTools struct {
 	udev       *udevdry.Client
 	modules    *moduledry.Client
 	acl        *acldry.Client
+	dnf        *fakeRPMClient
+	yum        *fakeRPMClient
 }
+
+type fakeRPMClient struct {
+	available      bool
+	updated        bool
+	packages       [][]string
+	crbEnabled     *bool
+	crbEnableCalls int
+}
+
+func (c *fakeRPMClient) Available() (bool, error) { return c.available, nil }
+func (c *fakeRPMClient) Update(context.Context) error {
+	c.updated = true
+	return nil
+}
+func (c *fakeRPMClient) Install(_ context.Context, packages []string) error {
+	c.packages = append(c.packages, append([]string(nil), packages...))
+	return nil
+}
+func (c *fakeRPMClient) CRBStatus(context.Context) (bool, bool, error) {
+	if c.crbEnabled == nil {
+		return true, true, nil
+	}
+	return true, *c.crbEnabled, nil
+}
+func (c *fakeRPMClient) EnableCRB(context.Context) error { c.crbEnableCalls++; return nil }
+
+var _ toolrpm.Client = (*fakeRPMClient)(nil)
 
 type hostFailWriter struct{ err error }
 
@@ -104,10 +134,15 @@ func testSetupManager(t *testing.T, root string, stdout *bytes.Buffer) (*SetupMa
 	if err := os.WriteFile(osReleasePath, []byte("ID=ubuntu\nVERSION_CODENAME=noble\nUBUNTU_CODENAME=noble\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	tools := setupTools{apt: aptdry.New(), repository: aptrepositorydry.New(), apparmor: apparmordry.New(), udev: udevdry.New(), modules: moduledry.New(), acl: acldry.New()}
+	tools := setupTools{
+		apt: aptdry.New(), repository: aptrepositorydry.New(), apparmor: apparmordry.New(), udev: udevdry.New(), modules: moduledry.New(), acl: acldry.New(),
+		dnf: &fakeRPMClient{}, yum: &fakeRPMClient{},
+	}
 	manager := &SetupManager{
 		Stdout: stdout, Stderr: &bytes.Buffer{},
-		Apt: tools.apt, AptRepository: tools.repository, AppArmor: tools.apparmor, Udev: tools.udev, Modules: tools.modules, ACL: tools.acl,
+		Stdin: strings.NewReader(""),
+		Apt:   tools.apt, AptRepository: tools.repository, DNF: tools.dnf, YUM: tools.yum,
+		AppArmor: tools.apparmor, Udev: tools.udev, Modules: tools.modules, ACL: tools.acl,
 		GOOS: "linux", GOARCH: runtime.GOARCH, Root: root,
 		Executable:   func() (string, error) { return executable, nil },
 		EffectiveUID: func() int { return 0 }, RealUID: func() int { return 0 },
@@ -123,6 +158,47 @@ func testSetupManager(t *testing.T, root string, stdout *bytes.Buffer) (*SetupMa
 	return manager, tools
 }
 
+func TestSetupPromptsBeforeEnablingCRB(t *testing.T) {
+	for _, test := range []struct {
+		name, answer        string
+		acceptAll, declined bool
+	}{
+		{name: "yes", answer: "y\n"}, {name: "default no", answer: "n\n", declined: true}, {name: "accept all", acceptAll: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			manager, tools := testSetupManager(t, t.TempDir(), &bytes.Buffer{})
+			manager.Apt = aptAvailabilityClient{err: &apt.Error{Operation: apt.OperationAvailable, Sentinel: apt.ErrOperationNotSupported, Cause: errors.New("apt-get is unavailable")}}
+			tools.dnf.available = true
+			no := false
+			tools.dnf.crbEnabled = &no
+			var stdout bytes.Buffer
+			manager.Stdout = &stdout
+			manager.Stdin = strings.NewReader(test.answer)
+			manager.InstallNative = func(context.Context) error { return nil }
+			manager.InstallPasst = func(context.Context) error { return nil }
+			err := manager.Setup(t.Context(), SetupOptions{Apply: true, NativeDevices: true, UserID: 1000, AcceptAll: test.acceptAll})
+			if test.declined {
+				if err == nil || !strings.Contains(err.Error(), "CRB repository enablement was declined") {
+					t.Fatalf("Setup() error = %v", err)
+				}
+				if tools.dnf.updated || tools.dnf.crbEnableCalls != 0 {
+					t.Fatalf("declined prompt mutated RPM state: updated=%v enabled calls=%d", tools.dnf.updated, tools.dnf.crbEnableCalls)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tools.dnf.crbEnableCalls != 1 || !strings.Contains(stdout.String(), "future package installs and updates") {
+				t.Fatalf("CRB calls=%d output=%q", tools.dnf.crbEnableCalls, stdout.String())
+			}
+			if !test.acceptAll && !strings.Contains(stdout.String(), "Enable CRB now? [y/N]") {
+				t.Fatalf("confirmation missing from output: %q", stdout.String())
+			}
+		})
+	}
+}
+
 func TestDependenciesReportDoesNotMutate(t *testing.T) {
 	var stdout bytes.Buffer
 	manager, tools := testSetupManager(t, t.TempDir(), &stdout)
@@ -135,7 +211,93 @@ func TestDependenciesReportDoesNotMutate(t *testing.T) {
 	}
 }
 
-func TestHostSetupReportsMissingOrInvalidAptGetAsUnsupportedOS(t *testing.T) {
+func TestDependenciesSelectDNFAndUseRPMPackageNames(t *testing.T) {
+	root := t.TempDir()
+	var stdout bytes.Buffer
+	manager, tools := testSetupManager(t, root, &stdout)
+	cause := errors.New("apt-get is unavailable")
+	manager.Apt = aptAvailabilityClient{err: &apt.Error{Operation: apt.OperationAvailable, Sentinel: apt.ErrOperationNotSupported, Cause: cause}}
+	tools.dnf.available = true
+	manager.InstallPasst = func(context.Context) error { return nil }
+
+	if err := manager.Dependencies(t.Context(), true, false); err != nil {
+		t.Fatal(err)
+	}
+
+	if !tools.dnf.updated || len(tools.dnf.packages) != 1 {
+		t.Fatalf("dnf updated=%v package installs=%#v", tools.dnf.updated, tools.dnf.packages)
+	}
+	packages := strings.Join(tools.dnf.packages[0], " ")
+	for _, want := range []string{"qemu-kvm-core", "qemu-img", "iproute", "openssh-clients", "gcc", "gcc-c++", "packer"} {
+		if !strings.Contains(packages, want) {
+			t.Errorf("RPM package list %q does not contain %q", packages, want)
+		}
+	}
+	if strings.Contains(packages, "build-essential") || len(tools.apt.Actions()) != 0 {
+		t.Fatalf("RPM package list or apt actions are incorrect: %q %#v", packages, tools.apt.Actions())
+	}
+	repository, err := os.ReadFile(filepath.Join(root, "etc/yum.repos.d/hashicorp.repo"))
+	if err != nil || !strings.Contains(string(repository), "rpm.releases.hashicorp.com") {
+		t.Fatalf("HashiCorp RPM repository = %q, err = %v", repository, err)
+	}
+}
+
+func TestPackageManagerPrefersDNFToYUM(t *testing.T) {
+	manager, tools := testSetupManager(t, t.TempDir(), &bytes.Buffer{})
+	manager.Apt = aptAvailabilityClient{err: &apt.Error{Operation: apt.OperationAvailable, Sentinel: apt.ErrOperationNotSupported, Cause: errors.New("apt-get is unavailable")}}
+	tools.dnf.available = true
+	tools.yum.available = true
+
+	selected, err := manager.packageManager()
+	if err != nil || selected.name != "dnf" {
+		t.Fatalf("selected package manager = %#v, err = %v", selected, err)
+	}
+}
+
+func TestHostSetupSelectsDNFAndInstallsNativeRPMDependencies(t *testing.T) {
+	root := t.TempDir()
+	var stdout bytes.Buffer
+	manager, tools := testSetupManager(t, root, &stdout)
+	manager.Apt = aptAvailabilityClient{err: &apt.Error{Operation: apt.OperationAvailable, Sentinel: apt.ErrOperationNotSupported, Cause: errors.New("apt-get is unavailable")}}
+	tools.dnf.available = true
+	manager.InstallPasst = func(context.Context) error { return nil }
+	manager.InstallNative = func(context.Context) error { return nil }
+
+	if err := manager.Setup(t.Context(), SetupOptions{Apply: true, NativeDevices: true, UserID: 1000}); err != nil {
+		t.Fatal(err)
+	}
+	if !tools.dnf.updated || len(tools.dnf.packages) != 2 {
+		t.Fatalf("dnf updated=%v package installs=%#v", tools.dnf.updated, tools.dnf.packages)
+	}
+	runtimePackages := strings.Join(tools.dnf.packages[0], " ")
+	nativePackages := strings.Join(tools.dnf.packages[1], " ")
+	for _, want := range []string{"qemu-kvm-core", "packer"} {
+		if !strings.Contains(runtimePackages, want) {
+			t.Errorf("RPM runtime package list %q does not contain %q", runtimePackages, want)
+		}
+	}
+	for _, want := range []string{"meson", "ninja-build", "glib2-devel", "pixman-devel", "libfdt-devel", "libslirp-devel"} {
+		if !strings.Contains(nativePackages, want) {
+			t.Errorf("RPM native package list %q does not contain %q", nativePackages, want)
+		}
+	}
+	if strings.Contains(nativePackages, "libglib2.0-dev") || len(tools.apt.Actions()) != 0 {
+		t.Fatalf("RPM setup selected Debian dependencies or invoked apt: %q %#v", nativePackages, tools.apt.Actions())
+	}
+}
+
+func TestPackageManagerUsesYUMWhenDNFIsAbsent(t *testing.T) {
+	manager, tools := testSetupManager(t, t.TempDir(), &bytes.Buffer{})
+	manager.Apt = aptAvailabilityClient{err: &apt.Error{Operation: apt.OperationAvailable, Sentinel: apt.ErrOperationNotSupported, Cause: errors.New("apt-get is unavailable")}}
+	tools.yum.available = true
+
+	selected, err := manager.packageManager()
+	if err != nil || selected.name != "yum" {
+		t.Fatalf("selected package manager = %#v, err = %v", selected, err)
+	}
+}
+
+func TestHostSetupReportsMissingPackageManagersAsUnsupportedOS(t *testing.T) {
 	var stdout bytes.Buffer
 	manager, _ := testSetupManager(t, t.TempDir(), &stdout)
 	cause := errors.New("apt-get is unavailable")
@@ -145,10 +307,9 @@ func TestHostSetupReportsMissingOrInvalidAptGetAsUnsupportedOS(t *testing.T) {
 	err := manager.Setup(t.Context(), SetupOptions{})
 
 	want := "this host OS isn't supported\n" +
-		"  expected executable: apt-get\n" +
-		"  stage: locate apt-get\n" +
-		"  system error: apt.available: apt-get is unavailable"
-	if !errors.Is(err, apt.ErrOperationNotSupported) || !errors.Is(err, cause) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != want {
+		"  expected executable: apt-get, dnf, or yum\n" +
+		"  stage: locate package manager"
+	if err == nil || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != want {
 		t.Fatalf("Setup() error = %q, want %q", err, want)
 	}
 }
