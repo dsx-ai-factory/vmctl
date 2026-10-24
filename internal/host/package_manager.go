@@ -141,7 +141,7 @@ func (p hostPackageManager) configureRepository(ctx context.Context, manager *Se
 		return hostPathError("HashiCorp package repository directory could not be created", filepath.Dir(path), err)
 	}
 	content := "[hashicorp]\nname=HashiCorp Stable - $basearch\nbaseurl=https://rpm.releases.hashicorp.com/RHEL/$releasever/$basearch/stable\nenabled=1\ngpgcheck=1\ngpgkey=https://rpm.releases.hashicorp.com/gpg\n"
-	if err := os.WriteFile(path, []byte(content), 0o640); err != nil {
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		return hostPathError("HashiCorp package repository could not be configured", path, err)
 	}
 	return nil
