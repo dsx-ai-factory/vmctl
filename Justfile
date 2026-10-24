@@ -289,6 +289,7 @@ check-workflows:
     "{{ justfile_directory() }}/scripts/check-race-workflow.sh"
     bash "{{ justfile_directory() }}/integration/scripts/check-l1-runtime.sh"
     bash "{{ justfile_directory() }}/integration/scripts/check-l1-shell-retry.sh"
+    bash "{{ justfile_directory() }}/integration/scripts/check-native-qemu-vm-helper.sh"
     "{{ justfile_directory() }}/scripts/check-example-workflow.sh"
     "{{ justfile_directory() }}/scripts/check-required-ci-workflow.sh"
 

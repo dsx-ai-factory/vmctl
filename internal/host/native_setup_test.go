@@ -62,6 +62,9 @@ func TestNativeSetupIsOptInAndHonorsSkipDeps(t *testing.T) {
 			if tc.native && !tc.skip && !tools.apt.Installed()["meson"] {
 				t.Fatalf("build prerequisites missing: %v", actions)
 			}
+			if tc.native && !tc.skip && !tools.apt.Installed()["bzip2"] {
+				t.Fatalf("bzip2 build prerequisite missing: %v", actions)
+			}
 			if !tc.native && tools.apt.Installed()["meson"] {
 				t.Fatalf("ordinary setup installed compiler dependencies: %v", actions)
 			}

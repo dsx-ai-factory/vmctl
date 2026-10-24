@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+set -euo pipefail
+
+readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib.sh
+. "$SCRIPT_DIR/lib.sh"
+
+usage() {
+  printf 'Usage: %s BASE OUTPUT_DIRECTORY\n\n' "${0##*/}" >&2
+  printf 'BASE must be debian-13, ubuntu-22.04, ubuntu-24.04, ubuntu-26.04, or rocky-10.2. The matching integration L1 image and Docker-built QEMU artifact must exist.\n' >&2
+}
+
+if [[ $# != 2 || -z "$1" || -z "$2" ]]; then
+  usage
+  exit 2
+fi
+
+base=$1
+case "$base" in
+  debian-13|ubuntu-22.04|ubuntu-24.04|ubuntu-26.04|rocky-10.2) ;;
+  *) usage; exit 2 ;;
+esac
+readonly BASE="$base"
+readonly VM_BINARY="${VM_INTEGRATION_VM_BINARY:-$REPOSITORY_DIR/build/bin/vm}"
+readonly BUILD_ROOT="$INTEGRATION_DIR/.work/native-qemu"
+readonly STATE_DIR="${VM_INTEGRATION_STATE_DIR:-$INTEGRATION_DIR/.work/build/state}"
+readonly IMAGE="integration/l1-$BASE"
+command -v python3 >/dev/null || { printf 'python3 is required.\n' >&2; exit 1; }
+command -v go >/dev/null || { printf 'go is required to calculate the native QEMU BuildID.\n' >&2; exit 1; }
+readonly BUILD_ID="$(python3 - "$REPOSITORY_DIR" <<'PY'
+import hashlib
+import pathlib
+import subprocess
+import sys
+
+root = pathlib.Path(sys.argv[1])
+arch = subprocess.check_output(["go", "env", "GOARCH"], text=True).strip()
+parts = [arch.encode()]
+for name in ("prepare.sh", "build.sh", "vmctl-pci.c"):
+    parts.append((root / "internal/clients/qemu/native" / name).read_bytes())
+print(hashlib.sha256(b"\0".join(parts)).hexdigest())
+PY
+)"
+
+if [[ ! -x "$VM_BINARY" ]]; then
+  printf 'Vmctl executable is missing or not executable.\n  expected path: %s\n' "$VM_BINARY" >&2
+  exit 1
+fi
+install -d -m 0755 -- "$(dirname -- "$2")"
+output_parent=$(cd -- "$(dirname -- "$2")" && pwd)
+output_directory="$output_parent/$(basename -- "$2")"
+install -d -m 0755 "$output_parent"
+artifact_available=0
+if [[ -e "$output_directory" || -L "$output_directory" ]]; then
+  if [[ -d "$output_directory" && ! -L "$output_directory" \
+      && -x "$output_directory/$BUILD_ID/bin/qemu-system-x86_64" \
+      && -x "$output_directory/$BUILD_ID/bin/qemu-system-aarch64" ]]; then
+    artifact_available=1
+  else
+    printf 'Output directory exists but does not contain the expected native QEMU artifact.\n  output directory: %s\n' "$output_directory" >&2
+    exit 1
+  fi
+fi
+work_directory=$(mktemp -d "$output_parent/.native-qemu-test.XXXXXXXX")
+stack_file="$work_directory/stack.yaml"
+test_running=0
+runtime_directory=
+
+cleanup_stack() {
+  local manifest=$1
+  if "$VM_BINARY" --state-dir "$STATE_DIR" stack down -f "$manifest" >/dev/null; then
+    return 0
+  fi
+  "$VM_BINARY" --state-dir "$STATE_DIR" kill l1 >/dev/null || return 1
+  "$VM_BINARY" --state-dir "$STATE_DIR" stack rm native-qemu-build-test >/dev/null
+}
+
+cleanup() {
+  local status=$?
+  trap - EXIT
+  if (( test_running )); then
+    cleanup_stack "$stack_file" || status=1
+  fi
+  if [[ -n "$runtime_directory" ]]; then
+    stop_vm_daemon || status=1
+    remove_vm_runtime_directory "$runtime_directory" || status=1
+  fi
+  rm -rf -- "$work_directory" || status=1
+  exit "$status"
+}
+trap cleanup EXIT
+
+wait_for_guest() {
+  local deadline=$((SECONDS + 180))
+  until "$VM_BINARY" --state-dir "$STATE_DIR" shell l1 -- true >/dev/null 2>&1; do
+    if (( SECONDS >= deadline )); then
+      printf 'The %s guest did not accept vm shell commands before the startup deadline.\n' "$IMAGE" >&2
+      return 1
+    fi
+    sleep 2
+  done
+}
+
+install -d -m 0700 "$STATE_DIR"
+prepare_l1_runtime "$BUILD_ROOT/config"
+runtime_directory=$L1_RUNTIME_DIR
+start_vm_daemon "$VM_BINARY" "$BUILD_ROOT/vm-daemon.log"
+cat >"$stack_file" <<EOF
+version: "0.1"
+name: native-qemu-build-test
+vms:
+  l1:
+    image: $IMAGE
+    cpus: 4
+    memory_mib: 8192
+    allow_egress: true
+    accelerator: tcg
+EOF
+if (( artifact_available )); then
+  printf 'Using the Docker-built QEMU artifact.\n  artifact: %s/%s\n' "$output_directory" "$BUILD_ID"
+else
+  printf 'The Docker-built QEMU artifact is missing. Build it on the host with:\n  %s %s %s\n' \
+    "$REPOSITORY_DIR/scripts/build-native-qemu-container.sh" "$BASE" "$output_directory" >&2
+  exit 1
+fi
+printf 'Starting a fresh %s TCG test guest.\n' "$IMAGE"
+test_running=1
+"$VM_BINARY" --state-dir "$STATE_DIR" stack up -f "$stack_file"
+wait_for_guest
+
+tar -C "$(dirname -- "$VM_BINARY")" -cf - "$(basename -- "$VM_BINARY")" \
+| "$VM_BINARY" --state-dir "$STATE_DIR" shell l1 -- \
+    sudo sh -ceu 'tar -C /tmp -xf -; install -m 0755 "/tmp/'"$(basename -- "$VM_BINARY")"'" /usr/local/bin/vm'
+
+tar -C "$output_directory" -cf - "$BUILD_ID" \
+| "$VM_BINARY" --state-dir "$STATE_DIR" shell l1 -- \
+    sudo sh -ceu 'install -d -m 0755 /usr/local/lib/vm/qemu; tar -C /usr/local/lib/vm/qemu -xf -'
+
+"$VM_BINARY" --state-dir "$STATE_DIR" shell l1 -- \
+  sudo /usr/local/bin/vm host setup --apply --native-devices --user-id 1000 --accept-all
+"$VM_BINARY" --state-dir "$STATE_DIR" shell l1 -- /usr/local/bin/vm doctor
+
+printf 'Native QEMU TCG doctor test passed.\n  artifact: %s/%s\n' "$output_directory" "$BUILD_ID"

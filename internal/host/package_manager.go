@@ -95,7 +95,7 @@ func (p hostPackageManager) nativePackages() []string {
 		return append([]string(nil), nativeQEMUPackages...)
 	}
 	return []string{
-		"gcc", "gcc-c++", "make", "meson", "ninja-build", "pkgconf-pkg-config", "python3",
+		"gcc", "gcc-c++", "make", "bzip2", "meson", "ninja-build", "pkgconf-pkg-config", "python3",
 		"glib2-devel", "pixman-devel", "zlib-devel", "libfdt-devel", "libslirp-devel", "curl", "xz",
 	}
 }
