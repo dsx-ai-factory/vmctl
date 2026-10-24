@@ -299,6 +299,37 @@ bash internal/clients/qemu/native/prepare.sh /path/to/native-qemu
 export PATH="/path/to/native-qemu/bin:$PATH"
 ```
 
+To build QEMU for the integration L1 guests, build it in matching Docker
+containers on the development host. This exports one managed runtime per OS:
+
+```sh
+for base in debian-13 ubuntu-22.04 ubuntu-24.04 ubuntu-26.04 rocky-10.2; do
+  scripts/build-native-qemu-container.sh "$base" "/tmp/native-qemu-$base"
+done
+```
+
+For the checkout-built `vm` test, use the disposable outer VM workflow in
+[`deploy-vmctl-vm`](../.codex/skills/deploy-vmctl-vm/SKILL.md). Transfer the
+checkout and exported artifact directories into that outer VM, then build the
+integration L1 images and run the guest checks there:
+
+```sh
+VM_INTEGRATION_BASES="debian-13 ubuntu-22.04 ubuntu-24.04 ubuntu-26.04 rocky-10.2" \
+  VM_INTEGRATION_CONTAINER=1 \
+  integration/scripts/build.sh build
+
+for base in debian-13 ubuntu-22.04 ubuntu-24.04 ubuntu-26.04 rocky-10.2; do
+  integration/scripts/test-native-qemu-vm.sh "$base" \
+    "$HOME/native-qemu-artifacts/native-qemu-$base"
+done
+```
+
+The Docker build copies the managed QEMU directory and its BuildID out of each
+container. The test helper starts a fresh TCG guest, copies in the artifact,
+runs `vm host setup`, and verifies the result with `vm doctor`. Host setup
+selects its package-manager commands from the available executable (`apt-get`,
+`dnf`, or `yum`); an explicit override is a planned follow-up.
+
 Save the stack above as `lab.yaml` in the checkout root and replace `my-image`
 with a prepared guest image. Set the device `image` to your published package,
 or use `build: ./devices/simple` to compile the checked-in model. After starting

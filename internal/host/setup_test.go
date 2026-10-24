@@ -276,7 +276,7 @@ func TestHostSetupSelectsDNFAndInstallsNativeRPMDependencies(t *testing.T) {
 			t.Errorf("RPM runtime package list %q does not contain %q", runtimePackages, want)
 		}
 	}
-	for _, want := range []string{"meson", "ninja-build", "glib2-devel", "pixman-devel", "libfdt-devel", "libslirp-devel"} {
+	for _, want := range []string{"bzip2", "meson", "ninja-build", "glib2-devel", "pixman-devel", "libfdt-devel", "libslirp-devel"} {
 		if !strings.Contains(nativePackages, want) {
 			t.Errorf("RPM native package list %q does not contain %q", nativePackages, want)
 		}
