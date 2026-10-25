@@ -150,6 +150,9 @@ wait_for_guest() {
 }
 
 install -d -m 0700 "$STATE_DIR"
+ensure_vm_identity "$STATE_DIR"
+export VM_INTEGRATION_SSH_AUTHORIZED_KEY
+VM_INTEGRATION_SSH_AUTHORIZED_KEY=$(tr -d '\n' <"$STATE_DIR/ssh/identity.pub")
 prepare_l1_runtime "$BUILD_ROOT/config"
 runtime_directory=$L1_RUNTIME_DIR
 start_vm_daemon "$VM_BINARY" "$BUILD_ROOT/vm-daemon.log"
@@ -167,6 +170,10 @@ vms:
     cpus: 4
     memory_mib: 8192
     allow_egress: true
+    env:
+      VM_INTEGRATION_SSH_AUTHORIZED_KEY:
+        valueFrom:
+          env: VM_INTEGRATION_SSH_AUTHORIZED_KEY
     accelerator: tcg
 EOF
 if (( artifact_available )); then

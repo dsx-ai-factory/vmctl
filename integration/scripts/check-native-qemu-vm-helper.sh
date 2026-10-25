@@ -10,6 +10,13 @@ if ! rg -Fq \
   printf 'Native QEMU L1 setup must accept all package-manager prompts.\n' >&2
   exit 1
 fi
+if ! rg -Fq 'ensure_vm_identity "$STATE_DIR"' "$SCRIPT_DIR/test-native-qemu-vm.sh" \
+  || ! rg -Fq 'VM_INTEGRATION_SSH_AUTHORIZED_KEY=' "$SCRIPT_DIR/test-native-qemu-vm.sh" \
+  || ! rg -Fq 'VM_INTEGRATION_SSH_AUTHORIZED_KEY:' "$SCRIPT_DIR/test-native-qemu-vm.sh" \
+  || ! rg -Fq 'env: VM_INTEGRATION_SSH_AUTHORIZED_KEY' "$SCRIPT_DIR/test-native-qemu-vm.sh"; then
+  printf 'Native QEMU L1 test must pass its managed SSH public key through the guest environment.\n' >&2
+  exit 1
+fi
 
 output=$(mktemp)
 trap 'rm -f -- "$output"' EXIT
