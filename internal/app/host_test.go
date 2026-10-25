@@ -17,8 +17,8 @@ func TestHostServiceTranslatesTypedRequestsAndPartialInspection(t *testing.T) {
 	var setup HostSetupRequest
 	wantErr := errors.New("host is not ready")
 	service := NewHostService(HostServiceConfig{
-		DependenciesResolved: func(_ context.Context, install, buildTools bool) error {
-			dependencies = HostDependenciesRequest{Install: install, BuildTools: buildTools}
+		DependenciesResolved: func(_ context.Context, install, buildTools, nativeDevices bool) error {
+			dependencies = HostDependenciesRequest{Install: install, BuildTools: buildTools, NativeDevices: nativeDevices}
 			return nil
 		},
 		SetupResolved: func(_ context.Context, options host.SetupOptions) error {
@@ -34,7 +34,7 @@ func TestHostServiceTranslatesTypedRequestsAndPartialInspection(t *testing.T) {
 			}}}, wantErr
 		},
 	})
-	wantDependencies := HostDependenciesRequest{Install: true, BuildTools: true}
+	wantDependencies := HostDependenciesRequest{Install: true, BuildTools: true, NativeDevices: true}
 	if _, err := service.Dependencies(t.Context(), wantDependencies); err != nil {
 		t.Fatal(err)
 	}

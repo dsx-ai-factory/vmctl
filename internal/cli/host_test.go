@@ -15,12 +15,13 @@ import (
 )
 
 type fakeHostSetup struct {
-	installed  bool
-	buildTools bool
-	setup      host.SetupOptions
-	depsCalls  int
-	setups     int
-	err        error
+	installed     bool
+	buildTools    bool
+	nativeDevices bool
+	setup         host.SetupOptions
+	depsCalls     int
+	setups        int
+	err           error
 }
 
 type fakeHostReadiness struct {
@@ -32,10 +33,11 @@ func (f fakeHostReadiness) Inspect(context.Context) (host.ReadinessReport, error
 	return f.report, f.err
 }
 
-func (f *fakeHostSetup) Dependencies(_ context.Context, boolValue, buildTools bool) error {
+func (f *fakeHostSetup) DependenciesWithNativeDevices(_ context.Context, boolValue, buildTools, nativeDevices bool) error {
 	f.depsCalls++
 	f.installed = boolValue
 	f.buildTools = buildTools
+	f.nativeDevices = nativeDevices
 	return f.err
 }
 
@@ -84,11 +86,11 @@ func TestHostDepsAndSetupDispatch(t *testing.T) {
 	c := newTestCLI(&stdout, &stderr)
 	c.HostSetup = backend
 	c.Reconciler = nil
-	if code := c.Run(t.Context(), []string{"host", "deps", "--install", "--build-tools"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"host", "deps", "--install", "--build-tools", "--native-devices"}); code != 0 {
 		t.Fatalf("host deps code = %d, stderr = %q", code, stderr.String())
 	}
-	if backend.depsCalls != 1 || !backend.installed || !backend.buildTools {
-		t.Fatalf("dependency calls = %d, installed = %t, build tools = %t", backend.depsCalls, backend.installed, backend.buildTools)
+	if backend.depsCalls != 1 || !backend.installed || !backend.buildTools || !backend.nativeDevices {
+		t.Fatalf("dependency calls = %d, installed = %t, build tools = %t, native devices = %t", backend.depsCalls, backend.installed, backend.buildTools, backend.nativeDevices)
 	}
 	if code := c.Run(t.Context(), []string{"host", "setup", "--apply", "--development", "--skip-deps", "--native-devices", "--accept-all", "--user-id", "1234"}); code != 0 {
 		t.Fatalf("host setup code = %d, stderr = %q", code, stderr.String())

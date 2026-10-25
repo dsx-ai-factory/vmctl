@@ -151,7 +151,7 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 			setup.Stdin = scope.Stdin
 			readiness := host.NewReadinessService()
 			return NewHostService(HostServiceConfig{
-				DependenciesResolved: setup.Dependencies,
+				DependenciesResolved: setup.DependenciesWithNativeDevices,
 				SetupResolved:        setup.Setup,
 				InspectResolved:      readiness.Inspect,
 			})

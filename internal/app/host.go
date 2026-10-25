@@ -10,8 +10,9 @@ import (
 )
 
 type HostDependenciesRequest struct {
-	Install    bool
-	BuildTools bool
+	Install       bool
+	BuildTools    bool
+	NativeDevices bool
 }
 
 type HostDependenciesResponse struct{}
@@ -55,7 +56,7 @@ type HostService struct {
 	Inspect      InspectHost
 }
 
-type RunHostDependencies func(context.Context, bool, bool) error
+type RunHostDependencies func(context.Context, bool, bool, bool) error
 type RunHostSetup func(context.Context, host.SetupOptions) error
 type RunHostInspection func(context.Context) (host.ReadinessReport, error)
 
@@ -69,7 +70,7 @@ func NewHostService(config HostServiceConfig) HostService {
 	var dependencies ConfigureHostDependencies
 	if config.DependenciesResolved != nil {
 		dependencies = func(ctx context.Context, request HostDependenciesRequest) (HostDependenciesResponse, error) {
-			return HostDependenciesResponse{}, config.DependenciesResolved(ctx, request.Install, request.BuildTools)
+			return HostDependenciesResponse{}, config.DependenciesResolved(ctx, request.Install, request.BuildTools, request.NativeDevices)
 		}
 	}
 	var setup SetupHost
