@@ -36,7 +36,7 @@ var RuntimePackages = []string{
 	"acl", "util-linux", "wireguard-tools", "apparmor", "packer", "build-essential", "curl", "xz-utils",
 }
 
-var nativeQEMUPackages = []string{"build-essential", "bzip2", "meson", "ninja-build", "pkg-config", "python3-venv", "libglib2.0-dev", "libpixman-1-dev", "zlib1g-dev", "libfdt-dev", "libslirp-dev", "curl", "xz-utils"}
+var nativeQEMUPackages = []string{"build-essential", "bzip2", "meson", "ninja-build", "pkg-config", "python3-venv", "python3-tomli", "libglib2.0-dev", "libpixman-1-dev", "zlib1g-dev", "libfdt-dev", "libslirp-dev", "curl", "xz-utils"}
 
 var BuildPackages = []string{"xorriso", "qemu-user-binfmt", "gcc-aarch64-linux-gnu"}
 
@@ -136,10 +136,10 @@ func NewSetupManager(stdout, stderr io.Writer) *SetupManager {
 }
 
 func (m *SetupManager) Dependencies(ctx context.Context, install, buildTools bool) error {
-	return m.DependenciesWithNativeDevices(ctx, install, buildTools, false)
+	return m.DependenciesWithNativeDevices(ctx, install, buildTools, false, false)
 }
 
-func (m *SetupManager) DependenciesWithNativeDevices(ctx context.Context, install, buildTools, nativeDevices bool) error {
+func (m *SetupManager) DependenciesWithNativeDevices(ctx context.Context, install, buildTools, nativeDevices, acceptAll bool) error {
 	if err := m.validatePlatform(); err != nil {
 		return err
 	}
@@ -185,6 +185,11 @@ func (m *SetupManager) DependenciesWithNativeDevices(ctx context.Context, instal
 	}
 	if m.effectiveUID() != 0 {
 		return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "host dependency installation requires root", Hint: "retry with 'sudo vm host deps --install'"}
+	}
+	if nativeDevices && manager.rpm != nil {
+		if err := m.confirmCRB(ctx, manager.rpm, acceptAll); err != nil {
+			return err
+		}
 	}
 	if err := manager.configureRepository(ctx, m); err != nil {
 		return err
@@ -790,6 +795,9 @@ func (m *SetupManager) confirmCRB(ctx context.Context, client toolrpm.Client, ac
 		if !strings.EqualFold(strings.TrimSpace(answer), "y") && !strings.EqualFold(strings.TrimSpace(answer), "yes") {
 			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "CRB repository enablement was declined", Hint: "enable CRB manually or rerun with '--accept-all' to continue"}
 		}
+	}
+	if err := client.Install(ctx, []string{"dnf-plugins-core"}); err != nil {
+		return handleRPMDependencyError("dnf", "install repository management tools", err)
 	}
 	if err := repositories.EnableCRB(ctx); err != nil {
 		return handleRPMDependencyError("dnf", "enable CRB repository", err)

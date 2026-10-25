@@ -120,6 +120,39 @@ stage_l1_vm_binary() {
     ' -- /usr/local/bin <"$source_binary"
 }
 
+stage_l1_passt_binary() {
+  if [[ "$#" != 3 ]]; then
+    printf 'L1 passt staging requires a vm binary, state directory, and artifact directory.\n' >&2
+    return 1
+  fi
+  local vm_binary=$1 state_dir=$2 artifact_directory=$3
+  local -a candidates=("$artifact_directory"/passt/*/passt)
+  if [[ ${#candidates[@]} != 1 || ! -f "${candidates[0]}" || ! -x "${candidates[0]}" ]]; then
+    printf 'Expected one executable prebuilt passt artifact.\n  artifact directory: %s\n' \
+      "$artifact_directory" >&2
+    return 1
+  fi
+  local source_binary=${candidates[0]}
+  local version
+  version=$(basename -- "$(dirname -- "$source_binary")") || return
+  if [[ ! "$version" =~ ^[A-Za-z0-9._-]+$ ]]; then
+    printf 'Prebuilt passt artifact has an invalid version directory.\n  version: %s\n' \
+      "$version" >&2
+    return 1
+  fi
+  printf 'Staging prebuilt passt %s in the L1 host.\n' "$version" || return
+  "$vm_binary" --state-dir "$state_dir" shell l1 -- sudo sh -ceu '
+    version=$1
+    destination="/usr/local/lib/vm/passt/$version"
+    install -d -m 0755 "$destination"
+    staged=$(mktemp "$destination/.passt.XXXXXXXX")
+    trap '\''rm -f -- "$staged"'\'' EXIT
+    cat >"$staged"
+    chmod 0755 "$staged"
+    mv -f -- "$staged" "$destination/passt"
+  ' sh "$version" <"$source_binary"
+}
+
 # Keep source-build coverage on two clean APT distributions. Other cells still
 # exercise the default setup path, including Rocky's manual dependencies.
 run_l1_native_setup() {

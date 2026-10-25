@@ -9,7 +9,7 @@ readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 usage() {
   printf 'Usage: %s BASE OUTPUT_DIRECTORY\n\n' "${0##*/}" >&2
-  printf 'BASE must be debian-13, ubuntu-22.04, ubuntu-24.04, ubuntu-26.04, or rocky-10.2. The matching integration L1 image and Docker-built QEMU artifact must exist.\n' >&2
+  printf 'BASE must be debian-13, ubuntu-22.04, ubuntu-24.04, ubuntu-26.04, or rocky-10.2. The matching integration L1 image and Docker-built QEMU and passt artifacts must exist.\n' >&2
 }
 
 if [[ $# != 2 || -z "$1" || -z "$2" ]]; then
@@ -32,6 +32,15 @@ if [[ "$VM_BINARY" != */* ]]; then
   VM_BINARY=$resolved_vm_binary
 fi
 readonly VM_BINARY
+GUEST_VM_BINARY=${VM_INTEGRATION_GUEST_VM_BINARY:-$VM_BINARY}
+if [[ "$GUEST_VM_BINARY" != */* ]]; then
+  resolved_guest_vm_binary=$(command -v -- "$GUEST_VM_BINARY") || {
+    printf 'Guest vm executable is unavailable on PATH.\n  command: %s\n' "$GUEST_VM_BINARY" >&2
+    exit 1
+  }
+  GUEST_VM_BINARY=$resolved_guest_vm_binary
+fi
+readonly GUEST_VM_BINARY
 readonly BUILD_ROOT="${VM_INTEGRATION_NATIVE_QEMU_BUILD_ROOT:-$INTEGRATION_DIR/.work/native-qemu}"
 readonly DIAGNOSTICS_DIRECTORY="$BUILD_ROOT/diagnostics"
 readonly STATE_DIR="${VM_INTEGRATION_STATE_DIR:-$INTEGRATION_DIR/.work/build/state}"
@@ -52,9 +61,25 @@ for name in ("prepare.sh", "build.sh", "vmctl-pci.c"):
 print(hashlib.sha256(b"\0".join(parts)).hexdigest())
 PY
 )"
+readonly PASST_VERSION="$(python3 - "$REPOSITORY_DIR/internal/clients/passt/install.go" <<'PY'
+import pathlib
+import re
+import sys
+
+source = pathlib.Path(sys.argv[1]).read_text()
+match = re.search(r'^const Version = "([^\"]+)"$', source, re.MULTILINE)
+if not match:
+    raise SystemExit("could not read the pinned passt version")
+print(match.group(1))
+PY
+)"
 
 if [[ ! -x "$VM_BINARY" ]]; then
   printf 'Vmctl executable is missing or not executable.\n  expected path: %s\n' "$VM_BINARY" >&2
+  exit 1
+fi
+if [[ ! -x "$GUEST_VM_BINARY" ]]; then
+  printf 'Guest vm executable is missing or not executable.\n  expected path: %s\n' "$GUEST_VM_BINARY" >&2
   exit 1
 fi
 install -d -m 0755 -- "$(dirname -- "$2")"
@@ -65,10 +90,11 @@ artifact_available=0
 if [[ -e "$output_directory" || -L "$output_directory" ]]; then
   if [[ -d "$output_directory" && ! -L "$output_directory" \
       && -x "$output_directory/$BUILD_ID/bin/qemu-system-x86_64" \
-      && -x "$output_directory/$BUILD_ID/bin/qemu-system-aarch64" ]]; then
+      && -x "$output_directory/$BUILD_ID/bin/qemu-system-aarch64" \
+      && -x "$output_directory/passt/$PASST_VERSION/passt" ]]; then
     artifact_available=1
   else
-    printf 'Output directory exists but does not contain the expected native QEMU artifact.\n  output directory: %s\n' "$output_directory" >&2
+    printf 'Output directory exists but does not contain the expected native QEMU and passt artifacts.\n  output directory: %s\n' "$output_directory" >&2
     exit 1
   fi
 fi
@@ -149,6 +175,23 @@ wait_for_guest() {
   done
 }
 
+wait_for_package_manager() {
+  printf 'Waiting for first-boot package manager activity to finish.\n'
+  if ! "$VM_BINARY" --state-dir "$STATE_DIR" shell l1 -- sh -ceu '
+    deadline=$(( $(date +%s) + 300 ))
+    while systemctl is-active --quiet apt-daily.service apt-daily-upgrade.service dnf-makecache.service packagekit.service; do
+      if [ "$(date +%s)" -ge "$deadline" ]; then
+        echo "Timed out waiting for the first-boot package manager activity to finish." >&2
+        exit 1
+      fi
+      sleep 2
+    done
+  '; then
+    printf 'The %s guest package manager did not become idle.\n' "$IMAGE" >&2
+    return 1
+  fi
+}
+
 install -d -m 0700 "$STATE_DIR"
 ensure_vm_identity "$STATE_DIR"
 export VM_INTEGRATION_SSH_AUTHORIZED_KEY
@@ -177,9 +220,10 @@ vms:
     accelerator: tcg
 EOF
 if (( artifact_available )); then
-  printf 'Using the Docker-built QEMU artifact.\n  artifact: %s/%s\n' "$output_directory" "$BUILD_ID"
+  printf 'Using the Docker-built QEMU and passt artifacts.\n  QEMU: %s/%s\n  passt: %s/passt/%s/passt\n' \
+    "$output_directory" "$BUILD_ID" "$output_directory" "$PASST_VERSION"
 else
-  printf 'The Docker-built QEMU artifact is missing. Build it on the host with:\n  %s %s %s\n' \
+  printf 'The Docker-built QEMU and passt artifacts are missing. Build them on the host with:\n  %s %s %s\n' \
     "$REPOSITORY_DIR/scripts/build-native-qemu-container.sh" "$BASE" "$output_directory" >&2
   exit 1
 fi
@@ -188,13 +232,19 @@ test_running=1
 "$VM_BINARY" --state-dir "$STATE_DIR" stack up -f "$stack_file"
 wait_for_guest
 
-tar -C "$(dirname -- "$VM_BINARY")" -cf - "$(basename -- "$VM_BINARY")" \
+tar -C "$(dirname -- "$GUEST_VM_BINARY")" -cf - "$(basename -- "$GUEST_VM_BINARY")" \
 | "$VM_BINARY" --state-dir "$STATE_DIR" shell l1 -- \
-    sudo sh -ceu 'tar -C /tmp -xf -; install -m 0755 "/tmp/'"$(basename -- "$VM_BINARY")"'" /usr/local/bin/vm'
+    sudo sh -ceu 'tar -C /tmp -xf -; install -m 0755 "/tmp/'"$(basename -- "$GUEST_VM_BINARY")"'" /usr/local/bin/vm'
 
 tar -C "$output_directory" -cf - "$BUILD_ID" \
 | "$VM_BINARY" --state-dir "$STATE_DIR" shell l1 -- \
     sudo sh -ceu 'install -d -m 0755 /usr/local/lib/vm/qemu; tar -C /usr/local/lib/vm/qemu -xf -'
+
+tar -C "$output_directory" -cf - passt \
+| "$VM_BINARY" --state-dir "$STATE_DIR" shell l1 -- \
+    sudo sh -ceu 'install -d -m 0755 /usr/local/lib/vm; tar -C /usr/local/lib/vm -xf -'
+
+wait_for_package_manager
 
 "$VM_BINARY" --state-dir "$STATE_DIR" shell l1 -- \
   sudo /usr/local/bin/vm host setup --apply --native-devices --user-id 1000 --accept-all

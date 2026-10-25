@@ -22,15 +22,15 @@ func (c *CLI) hostApplicationService() app.HostService {
 	return c.application.Host
 }
 
-func (c *CLI) hostDeps(ctx context.Context, args []string, install, buildTools, nativeDevices bool) int {
+func (c *CLI) hostDeps(ctx context.Context, args []string, install, buildTools, nativeDevices, acceptAll bool) int {
 	if len(args) != 0 {
-		return c.usageFail(unexpectedArguments("vm host deps", args, "vm host deps [--install] [--build-tools] [--native-devices]"))
+		return c.usageFail(unexpectedArguments("vm host deps", args, "vm host deps [--install] [--build-tools] [--native-devices] [--accept-all]"))
 	}
 	service := c.hostApplicationService()
 	if service.Dependencies == nil {
 		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "host setup is unavailable"})
 	}
-	if _, err := service.Dependencies(ctx, app.HostDependenciesRequest{Install: install, BuildTools: buildTools, NativeDevices: nativeDevices}); err != nil {
+	if _, err := service.Dependencies(ctx, app.HostDependenciesRequest{Install: install, BuildTools: buildTools, NativeDevices: nativeDevices, AcceptAll: acceptAll}); err != nil {
 		return c.fail(err)
 	}
 	return 0

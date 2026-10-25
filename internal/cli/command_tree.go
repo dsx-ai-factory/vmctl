@@ -265,8 +265,8 @@ func (c *CLI) hostCommand() *urfavecli.Command {
 		OnUsageError: frameworkUsageError,
 		Commands: []*urfavecli.Command{
 			commandLeaf("deps", "inspect or install host dependencies", "", func(ctx context.Context, command *urfavecli.Command) int {
-				return c.hostDeps(ctx, command.Args().Slice(), command.Bool("install"), command.Bool("build-tools"), command.Bool("native-devices"))
-			}, boolOption("install", "install required runtime packages"), boolOption("build-tools", "include optional image-build system packages"), boolOption("native-devices", "build and install QEMU with the native PCI frontend")),
+				return c.hostDeps(ctx, command.Args().Slice(), command.Bool("install"), command.Bool("build-tools"), command.Bool("native-devices"), command.Bool("accept-all"))
+			}, boolOption("install", "install required runtime packages"), boolOption("build-tools", "include optional image-build system packages"), boolOption("native-devices", "build and install QEMU with the native PCI frontend"), boolOption("accept-all", "accept required repository changes without prompting")),
 			commandLeaf("setup", "configure the host for vm", "", func(ctx context.Context, command *urfavecli.Command) int {
 				return c.hostSetup(ctx, command.Args().Slice(), host.SetupOptions{
 					Apply: command.Bool("apply"), Development: command.Bool("development"),

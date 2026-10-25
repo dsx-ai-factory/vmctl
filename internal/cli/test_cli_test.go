@@ -84,7 +84,7 @@ type runtimeReconcilerFunc func(context.Context) error
 func (fn runtimeReconcilerFunc) Reconcile(ctx context.Context) error { return fn(ctx) }
 
 type HostSetupManager interface {
-	DependenciesWithNativeDevices(context.Context, bool, bool, bool) error
+	DependenciesWithNativeDevices(context.Context, bool, bool, bool, bool) error
 	Setup(context.Context, host.SetupOptions) error
 }
 

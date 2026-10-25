@@ -25,9 +25,6 @@ func TestInstallerPublishesOnlyAfterSuccessfulBuild(t *testing.T) {
 		if err := os.MkdirAll(filepath.Dir(destination), 0755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(destination, []byte("existing"), 0755); err != nil {
-			t.Fatal(err)
-		}
 		cause := errors.New("compiler failed")
 		var work string
 		installer := Installer{Root: root, Run: func(_ context.Context, spec subprocess.Spec) error {
@@ -46,7 +43,6 @@ func TestInstallerPublishesOnlyAfterSuccessfulBuild(t *testing.T) {
 		err := installer.Install(t.Context())
 		want := "built"
 		if failed {
-			want = "existing"
 			if !errors.Is(err, cause) || err.Error() != "passt could not be installed\n  stage: build source release\n  system error: compiler failed" {
 				t.Fatalf("error: %v", err)
 			}
@@ -54,12 +50,38 @@ func TestInstallerPublishesOnlyAfterSuccessfulBuild(t *testing.T) {
 			t.Fatal(err)
 		}
 		data, err := os.ReadFile(destination)
-		if err != nil || string(data) != want {
+		if failed {
+			if !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("failed build published executable %q: %v", data, err)
+			}
+		} else if err != nil || string(data) != want {
 			t.Fatalf("installed content %q: %v", data, err)
 		}
 		if _, err := os.Stat(work); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("build directory remains: %v", err)
 		}
+	}
+}
+
+func TestInstallerReusesExistingVersionedExecutable(t *testing.T) {
+	root := t.TempDir()
+	destination := filepath.Join(root, Executable)
+	if err := os.MkdirAll(filepath.Dir(destination), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(destination, []byte("prebuilt"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	installer := Installer{Root: root, Run: func(context.Context, subprocess.Spec) error {
+		t.Fatal("installer rebuilt an existing versioned executable")
+		return nil
+	}}
+	if err := installer.Install(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(destination)
+	if err != nil || string(data) != "prebuilt" {
+		t.Fatalf("reused executable = %q, %v", data, err)
 	}
 }
 
