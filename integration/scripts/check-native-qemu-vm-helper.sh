@@ -11,6 +11,7 @@ if ! rg -Fq \
   exit 1
 fi
 if ! rg -Fq 'ensure_vm_identity "$STATE_DIR"' "$SCRIPT_DIR/test-native-qemu-vm.sh" \
+  || ! rg -Fq 'wait_for_package_manager' "$SCRIPT_DIR/test-native-qemu-vm.sh" \
   || ! rg -Fq 'VM_INTEGRATION_SSH_AUTHORIZED_KEY=' "$SCRIPT_DIR/test-native-qemu-vm.sh" \
   || ! rg -Fq 'VM_INTEGRATION_SSH_AUTHORIZED_KEY:' "$SCRIPT_DIR/test-native-qemu-vm.sh" \
   || ! rg -Fq 'env: VM_INTEGRATION_SSH_AUTHORIZED_KEY' "$SCRIPT_DIR/test-native-qemu-vm.sh"; then
@@ -32,3 +33,21 @@ if [[ "$status" != 2 ]] || ! rg -q \
 fi
 
 printf 'Native QEMU test helper checks passed.\n'
+
+readonly NATIVE_BUILD_SCRIPT="$SCRIPT_DIR/../../scripts/build-native-qemu-container.sh"
+if ! rg -Fq 'docker exec "$container" /usr/local/bin/vm host deps "${dependency_args[@]}"' \
+    "$NATIVE_BUILD_SCRIPT" \
+  || ! rg -Fq 'dependency_args=(--install --accept-all)' "$NATIVE_BUILD_SCRIPT" \
+  || ! rg -Fq 'dependency_args+=(--native-devices)' "$NATIVE_BUILD_SCRIPT"; then
+  printf 'Container native artifact builds must use vm host deps with native-device dependencies accepted.\n' >&2
+  exit 1
+fi
+
+if ! rg -Fq 'GUEST_VM_BINARY=${VM_INTEGRATION_GUEST_VM_BINARY:-$VM_BINARY}' \
+    "$SCRIPT_DIR/test-native-qemu-vm.sh" \
+  || ! rg -Fq '"$(dirname -- "$GUEST_VM_BINARY")"' "$SCRIPT_DIR/test-native-qemu-vm.sh"; then
+  printf 'Native QEMU L1 tests must allow injecting the checkout vm into the guest while using the installed host vm.\n' >&2
+  exit 1
+fi
+
+printf 'Container host-dependency command checks passed.\n'

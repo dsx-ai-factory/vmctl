@@ -262,11 +262,14 @@ jobs:
           install -d -m 0700 "$DOCKER_CONFIG"
           printf '%s' "$NGC_CLI_API_KEY" | docker login nvcr.io --username "$NVCR_USERNAME" --password-stdin
 
-      - name: Build native QEMU in matching Docker image
-        if: matrix.base != 'debian-13'
+      - name: Build native QEMU and passt in matching Docker image
         run: |
           artifact_directory="$GITHUB_WORKSPACE/integration/.work/$VM_INTEGRATION_RUN_ID/native-qemu-artifact"
-          scripts/build-native-qemu-container.sh "$VM_INTEGRATION_BASES" "$artifact_directory"
+          build_mode=both
+          if [[ "$VM_INTEGRATION_BASES" == debian-13 ]]; then
+            build_mode=passt-only
+          fi
+          scripts/build-native-qemu-container.sh "$VM_INTEGRATION_BASES" "$artifact_directory" "$build_mode"
 
       - name: Verify native QEMU host setup under TCG
         if: matrix.base != 'debian-13'
@@ -290,6 +293,8 @@ jobs:
 
       - name: Run L1 host compatibility
         id: compatibility
+        env:
+          VM_INTEGRATION_PASST_ARTIFACT_DIRECTORY: ${{ github.workspace }}/integration/.work/github-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.base }}/native-qemu-artifact
         run: integration/scripts/run-l1-compat.sh
 
       - name: Analyze storage after L1

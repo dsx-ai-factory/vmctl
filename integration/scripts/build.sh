@@ -25,7 +25,7 @@ fi
 readonly VM_BINARY="${VM_INTEGRATION_VM_BINARY:-$REPOSITORY_DIR/build/bin/vm}"
 require_file "$VM_BINARY"
 validate_base_selection
-readonly BUILD_ROOT="$INTEGRATION_DIR/.work/build"
+readonly BUILD_ROOT="${VM_INTEGRATION_BUILD_ROOT:-$INTEGRATION_DIR/.work/build}"
 readonly STATE_DIR="$BUILD_ROOT/state"
 install -d -m 0700 "$BUILD_ROOT" "$STATE_DIR"
 

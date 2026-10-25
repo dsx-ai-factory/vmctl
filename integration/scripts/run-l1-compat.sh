@@ -251,6 +251,12 @@ run_base() {
     failed_phase=payload-copy
     return 1
   fi
+  if [[ -n "${VM_INTEGRATION_PASST_ARTIFACT_DIRECTORY:-}" ]] && \
+      ! stage_l1_passt_binary \
+        "$VM_BINARY" "$state_dir" "$VM_INTEGRATION_PASST_ARTIFACT_DIRECTORY"; then
+    failed_phase=passt-copy
+    return 1
+  fi
 
   local -a host_setup=(/usr/local/bin/vm host setup --apply --user-id 1000)
   if [[ "$base" == rocky-* ]]; then

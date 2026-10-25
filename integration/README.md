@@ -132,9 +132,11 @@ documented manual/best-effort host: its compatibility image provides the
 equivalent packages and the harness passes `--skip-deps` without claiming DNF
 support in `vm host setup`.
 
-Ubuntu 22.04 has no distro passt package. Host setup installs compiler
-dependencies and builds a pinned, checksum-verified passt source release there.
-Other Debian and Ubuntu releases use their distro package.
+Host setup requires vmctl's pinned, checksum-verified passt release. When the
+versioned executable is already installed, setup validates that it is a regular
+executable and reuses it. L1 CI builds that release in a container matching the
+target OS and stages it before setup, avoiding source compilation under TCG.
+Without a staged executable, host setup builds the pinned release on the host.
 
 The Debian and Ubuntu L1 images contain only the boot, SSH/vsock, network,
 sudo, and user-manager plumbing needed to reach that sequence; Rocky adds its

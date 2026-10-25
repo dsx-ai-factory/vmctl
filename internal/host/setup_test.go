@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -192,6 +193,9 @@ func TestSetupPromptsBeforeEnablingCRB(t *testing.T) {
 			if tools.dnf.crbEnableCalls != 1 || !strings.Contains(stdout.String(), "future package installs and updates") {
 				t.Fatalf("CRB calls=%d output=%q", tools.dnf.crbEnableCalls, stdout.String())
 			}
+			if len(tools.dnf.packages) == 0 || !reflect.DeepEqual(tools.dnf.packages[0], []string{"dnf-plugins-core"}) {
+				t.Fatalf("repository management dependencies = %#v", tools.dnf.packages)
+			}
 			if !test.acceptAll && !strings.Contains(stdout.String(), "Enable CRB now? [y/N]") {
 				t.Fatalf("confirmation missing from output: %q", stdout.String())
 			}
@@ -237,7 +241,7 @@ func TestDependenciesNativeDevicesPlansAndInstallsQEMU(t *testing.T) {
 	t.Run("dry run", func(t *testing.T) {
 		var stdout bytes.Buffer
 		manager, tools := testSetupManager(t, t.TempDir(), &stdout)
-		if err := manager.DependenciesWithNativeDevices(t.Context(), false, false, true); err != nil {
+		if err := manager.DependenciesWithNativeDevices(t.Context(), false, false, true, false); err != nil {
 			t.Fatal(err)
 		}
 		for _, want := range []string{"libslirp-dev", "libfdt-dev", "--native-devices", "Native QEMU:"} {
@@ -255,7 +259,7 @@ func TestDependenciesNativeDevicesPlansAndInstallsQEMU(t *testing.T) {
 		manager, tools := testSetupManager(t, t.TempDir(), &stdout)
 		var installed bool
 		manager.InstallNative = func(context.Context) error { installed = true; return nil }
-		if err := manager.DependenciesWithNativeDevices(t.Context(), true, false, true); err != nil {
+		if err := manager.DependenciesWithNativeDevices(t.Context(), true, false, true, false); err != nil {
 			t.Fatal(err)
 		}
 		if !installed {
@@ -272,6 +276,25 @@ func TestDependenciesNativeDevicesPlansAndInstallsQEMU(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestDependenciesNativeDevicesAcceptsCRBForContainerBuild(t *testing.T) {
+	manager, tools := testSetupManager(t, t.TempDir(), &bytes.Buffer{})
+	manager.Apt = aptAvailabilityClient{err: &apt.Error{Operation: apt.OperationAvailable, Sentinel: apt.ErrOperationNotSupported, Cause: errors.New("apt-get is unavailable")}}
+	tools.dnf.available = true
+	no := false
+	tools.dnf.crbEnabled = &no
+	manager.InstallNative = func(context.Context) error { return nil }
+
+	if err := manager.DependenciesWithNativeDevices(t.Context(), true, false, true, true); err != nil {
+		t.Fatal(err)
+	}
+	if tools.dnf.crbEnableCalls != 1 {
+		t.Fatalf("CRB enable calls = %d, want 1", tools.dnf.crbEnableCalls)
+	}
+	if len(tools.dnf.packages) < 2 || !reflect.DeepEqual(tools.dnf.packages[0], []string{"dnf-plugins-core"}) {
+		t.Fatalf("RPM package installs = %#v, want repository tooling first", tools.dnf.packages)
+	}
 }
 
 func TestDependenciesSelectDNFAndUseRPMPackageNames(t *testing.T) {
