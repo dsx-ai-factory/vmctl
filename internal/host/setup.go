@@ -136,6 +136,10 @@ func NewSetupManager(stdout, stderr io.Writer) *SetupManager {
 }
 
 func (m *SetupManager) Dependencies(ctx context.Context, install, buildTools bool) error {
+	return m.DependenciesWithNativeDevices(ctx, install, buildTools, false)
+}
+
+func (m *SetupManager) DependenciesWithNativeDevices(ctx context.Context, install, buildTools, nativeDevices bool) error {
 	if err := m.validatePlatform(); err != nil {
 		return err
 	}
@@ -150,7 +154,7 @@ func (m *SetupManager) Dependencies(ctx context.Context, install, buildTools boo
 	if err := m.write("Required package repository: %s (%s)\n", manager.repositoryName(), manager.repository()); err != nil {
 		return err
 	}
-	if err := m.write("Passt: build required pinned source release %s\n", toolpasst.Version); err != nil {
+	if err := m.write("Passt: pinned source release %s (reuse an installed executable when present)\n", toolpasst.Version); err != nil {
 		return err
 	}
 	if buildTools {
@@ -159,8 +163,25 @@ func (m *SetupManager) Dependencies(ctx context.Context, install, buildTools boo
 			return err
 		}
 	}
+	if nativeDevices {
+		nativePackages := manager.nativePackages()
+		packages = append(packages, nativePackages...)
+		if err := m.write("Native QEMU: %s (build %s)\n", m.target(nativeqemu.Root), native.BuildID()); err != nil {
+			return err
+		}
+		if err := m.write("Native QEMU build dependencies: %s\n", strings.Join(nativePackages, " ")); err != nil {
+			return err
+		}
+	}
 	if !install {
-		return m.write("No changes made. Run `sudo vm host deps --install` to install required packages.\n")
+		command := "sudo vm host deps --install"
+		if buildTools {
+			command += " --build-tools"
+		}
+		if nativeDevices {
+			command += " --native-devices"
+		}
+		return m.write("No changes made. Run `%s` to install required packages.\n", command)
 	}
 	if m.effectiveUID() != 0 {
 		return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "host dependency installation requires root", Hint: "retry with 'sudo vm host deps --install'"}
@@ -181,6 +202,16 @@ func (m *SetupManager) Dependencies(ctx context.Context, install, buildTools boo
 	}
 	if err := action.Do(ctx, "install passt source release", func() error { return installPasst(ctx) }); err != nil {
 		return err
+	}
+	if nativeDevices {
+		install := m.InstallNative
+		if install == nil {
+			installer := nativeqemu.Installer{Root: m.target(nativeqemu.Root), Builder: native.Builder{Stdout: m.Stdout, Stderr: m.Stderr}}
+			install = installer.Install
+		}
+		if err := action.Do(ctx, "install native QEMU frontend", func() error { return install(ctx) }); err != nil {
+			return err
+		}
 	}
 	return m.write("Required host dependencies installed.\n")
 }
@@ -396,7 +427,7 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 		if err := m.write("Dependencies: %s\n", strings.Join(packageManager.runtimePackages(), " ")); err != nil {
 			return err
 		}
-		if err := m.write("Passt: build required pinned source release %s\n", toolpasst.Version); err != nil {
+		if err := m.write("Passt: pinned source release %s (reuse an installed executable when present)\n", toolpasst.Version); err != nil {
 			return err
 		}
 		if err := m.write("Required package repository: %s (%s)\n", packageManager.repositoryName(), packageManager.repository()); err != nil {

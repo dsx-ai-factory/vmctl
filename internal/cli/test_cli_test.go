@@ -84,7 +84,7 @@ type runtimeReconcilerFunc func(context.Context) error
 func (fn runtimeReconcilerFunc) Reconcile(ctx context.Context) error { return fn(ctx) }
 
 type HostSetupManager interface {
-	Dependencies(context.Context, bool, bool) error
+	DependenciesWithNativeDevices(context.Context, bool, bool, bool) error
 	Setup(context.Context, host.SetupOptions) error
 }
 
@@ -290,7 +290,7 @@ func (c *testCLI) runtimeFactory() app.RuntimeFactory {
 			var dependencies app.RunHostDependencies
 			var setup app.RunHostSetup
 			if c.HostSetup != nil {
-				dependencies, setup = c.HostSetup.Dependencies, c.HostSetup.Setup
+				dependencies, setup = c.HostSetup.DependenciesWithNativeDevices, c.HostSetup.Setup
 			}
 			var inspect app.RunHostInspection
 			if c.HostReadiness != nil {

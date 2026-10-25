@@ -233,6 +233,47 @@ func TestDependenciesReportDoesNotMutate(t *testing.T) {
 	}
 }
 
+func TestDependenciesNativeDevicesPlansAndInstallsQEMU(t *testing.T) {
+	t.Run("dry run", func(t *testing.T) {
+		var stdout bytes.Buffer
+		manager, tools := testSetupManager(t, t.TempDir(), &stdout)
+		if err := manager.DependenciesWithNativeDevices(t.Context(), false, false, true); err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"libslirp-dev", "libfdt-dev", "--native-devices", "Native QEMU:"} {
+			if !strings.Contains(stdout.String(), want) {
+				t.Errorf("dependency plan %q does not contain %q", stdout.String(), want)
+			}
+		}
+		if len(tools.apt.Actions()) != 0 {
+			t.Fatalf("dry run changed apt state: %#v", tools.apt.Actions())
+		}
+	})
+
+	t.Run("install", func(t *testing.T) {
+		var stdout bytes.Buffer
+		manager, tools := testSetupManager(t, t.TempDir(), &stdout)
+		var installed bool
+		manager.InstallNative = func(context.Context) error { installed = true; return nil }
+		if err := manager.DependenciesWithNativeDevices(t.Context(), true, false, true); err != nil {
+			t.Fatal(err)
+		}
+		if !installed {
+			t.Fatal("native QEMU installer was not called")
+		}
+		actions := tools.apt.Actions()
+		if len(actions) != 2 || actions[0].Operation != apt.OperationUpdate || actions[1].Operation != apt.OperationInstall {
+			t.Fatalf("apt actions = %#v, want one update and one install", actions)
+		}
+		packages := strings.Join(actions[1].Packages, " ")
+		for _, want := range []string{"libslirp-dev", "libfdt-dev", "meson", "ninja-build"} {
+			if !strings.Contains(packages, want) {
+				t.Errorf("installed package list %q does not contain %q", packages, want)
+			}
+		}
+	})
+}
+
 func TestDependenciesSelectDNFAndUseRPMPackageNames(t *testing.T) {
 	root := t.TempDir()
 	var stdout bytes.Buffer
@@ -1913,7 +1954,7 @@ func TestDependenciesRequireManagedPasstOnEveryUbuntuRelease(t *testing.T) {
 				if called != apply {
 					t.Fatalf("source install called=%v, apply=%v", called, apply)
 				}
-				if !strings.Contains(stdout.String(), "Passt: build required pinned source release 2026_01_20.386b5f5\n") {
+				if !strings.Contains(stdout.String(), "Passt: pinned source release 2026_01_20.386b5f5 (reuse an installed executable when present)\n") {
 					t.Fatalf("missing source-install plan: %s", stdout.String())
 				}
 				if !apply && len(tools.apt.Actions()) != 0 {
