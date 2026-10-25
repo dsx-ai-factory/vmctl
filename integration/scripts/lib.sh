@@ -155,6 +155,18 @@ run_l1_host_setup() {
   local -a shell_command=(
     "$vm_binary" --state-dir "$state_dir" shell l1 --
   )
+  local journal_tail_pid=
+  stop_journal_tail() {
+    if [[ -n "$journal_tail_pid" ]]; then
+      if kill "$journal_tail_pid" 2>/dev/null; then
+        :
+      fi
+      if wait "$journal_tail_pid" 2>/dev/null; then
+        :
+      fi
+      journal_tail_pid=
+    fi
+  }
   local start_status=0
   if "${shell_command[@]}" sudo systemd-run \
       --quiet \
@@ -174,6 +186,13 @@ run_l1_host_setup() {
     fi
   fi
 
+  # Stream setup output into the CI job log while observing the unit. Include
+  # existing entries because the unit can start before systemd-run returns.
+  "${shell_command[@]}" sudo journalctl \
+    --quiet --no-pager --output=cat --lines=all --follow \
+    --unit="$L1_HOST_SETUP_UNIT" &
+  journal_tail_pid=$!
+
   local observation status load_state active_state sub_state result main_status
   local field value attempt=0 now
   while true; do
@@ -189,18 +208,29 @@ run_l1_host_setup() {
     else
       status=$?
       if [[ "$status" == 255 ]]; then
-        now=$(l1_now_seconds) || return
+        if ! now=$(l1_now_seconds); then
+          stop_journal_tail
+          return 1
+        fi
         if ((now >= deadline)); then
+          stop_journal_tail
           printf 'L1 host setup did not finish within %d seconds.\n' \
             "$timeout_seconds" >&2
           printf '  unit: %s\n' "$L1_HOST_SETUP_UNIT" >&2
           return 124
         fi
-        printf 'vm shell disconnected with status 255 while observing L1 host setup; retrying attempt %d before the %d-second deadline\n' \
-          "$((attempt + 1))" "$timeout_seconds" >&2 || return
-        sleep "$L1_VM_SHELL_RETRY_DELAY_SECONDS" || return
+        if ! printf 'vm shell disconnected with status 255 while observing L1 host setup; retrying attempt %d before the %d-second deadline\n' \
+            "$((attempt + 1))" "$timeout_seconds" >&2; then
+          stop_journal_tail
+          return 1
+        fi
+        if ! sleep "$L1_VM_SHELL_RETRY_DELAY_SECONDS"; then
+          stop_journal_tail
+          return 1
+        fi
         continue
       fi
+      stop_journal_tail
       printf 'L1 host setup state could not be observed for %s (status %d).\n' \
         "$L1_HOST_SETUP_UNIT" "$status" >&2
       return "$status"
@@ -222,6 +252,7 @@ run_l1_host_setup() {
     done <<<"$observation"
 
     if [[ "$load_state" != loaded ]]; then
+      stop_journal_tail
       printf 'L1 host setup unit is unavailable after its single start attempt.\n' >&2
       printf '  unit: %s\n  load state: %s\n' \
         "$L1_HOST_SETUP_UNIT" "${load_state:-unknown}" >&2
@@ -232,11 +263,13 @@ run_l1_host_setup() {
     fi
     if [[ "$active_state" == active && "$sub_state" == exited \
         && "$result" == success && "$main_status" == 0 ]]; then
+      stop_journal_tail
       "${shell_command[@]}" sudo systemctl stop "$L1_HOST_SETUP_UNIT"
       return
     fi
     if [[ "$active_state" == failed || "$result" != success \
         && -n "$result" ]]; then
+      stop_journal_tail
       printf 'L1 host setup unit failed.\n' >&2
       printf '  unit: %s\n  active state: %s\n  substate: %s\n  result: %s\n  exit status: %s\n' \
         "$L1_HOST_SETUP_UNIT" "${active_state:-unknown}" \
@@ -258,16 +291,24 @@ run_l1_host_setup() {
     fi
     if [[ "$active_state" == activating \
         || "$active_state" == active && "$sub_state" == running ]]; then
-      now=$(l1_now_seconds) || return
+      if ! now=$(l1_now_seconds); then
+        stop_journal_tail
+        return 1
+      fi
       if ((now >= deadline)); then
+        stop_journal_tail
         printf 'L1 host setup did not finish within %d seconds.\n' \
           "$timeout_seconds" >&2
         printf '  unit: %s\n' "$L1_HOST_SETUP_UNIT" >&2
         return 124
       fi
-      sleep "$L1_VM_SHELL_RETRY_DELAY_SECONDS" || return
+      if ! sleep "$L1_VM_SHELL_RETRY_DELAY_SECONDS"; then
+        stop_journal_tail
+        return 1
+      fi
       continue
     fi
+    stop_journal_tail
     printf 'L1 host setup unit entered an unexpected state.\n' >&2
     printf '  unit: %s\n  active state: %s\n  substate: %s\n  result: %s\n  exit status: %s\n' \
       "$L1_HOST_SETUP_UNIT" "${active_state:-unknown}" \
