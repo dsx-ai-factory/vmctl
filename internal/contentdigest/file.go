@@ -7,10 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 
-	"github.com/nvidia-dev/vmctl/internal/contextio"
 	"golang.org/x/sys/unix"
 )
 
@@ -60,7 +58,7 @@ func digestFile(ctx context.Context, file *os.File, algorithm string, seek seekF
 		}
 	}
 	if sequential {
-		if _, err := contextio.Copy(ctx, w, io.NewSectionReader(file, 0, info.Size())); err != nil {
+		if err := w.copyRange(ctx, file, 0, info.Size()); err != nil {
 			return 0, "", err
 		}
 	}
@@ -110,7 +108,7 @@ func hashExtents(ctx context.Context, file *os.File, w *Writer, size int64, seek
 			return fmt.Errorf("filesystem returned an invalid image hole extent")
 		}
 		hole = min(hole, size)
-		if _, err := contextio.Copy(ctx, w, io.NewSectionReader(file, data, hole-data)); err != nil {
+		if err := w.copyRange(ctx, file, data, hole-data); err != nil {
 			return err
 		}
 		offset = hole
