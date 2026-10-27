@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -167,5 +168,74 @@ func TestParallelCopyNeverExceedsMaxHashWorkers(t *testing.T) {
 		t.Fatalf("peak concurrent batches = %d, want at most %d", peak, maxHashWorkers)
 	} else if peak < 2 {
 		t.Fatalf("peak concurrent batches = %d, want parallel reads", peak)
+	}
+}
+
+func TestParallelCopyReusesBatchBuffers(t *testing.T) {
+	if raceEnabled {
+		t.Skip("the race detector makes sync.Pool drop items")
+	}
+	// A collection would empty the pool and hide the reuse being asserted.
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	size := int64(2 * batchBlocks * BlockSize)
+	src := failingReaderAt{limit: size}
+	copyOnce := func() {
+		w, err := New(Nonzero, size)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := w.copyRange(t.Context(), src, 0, size); err != nil {
+			t.Fatal(err)
+		}
+	}
+	copyOnce()
+	const calls = 8
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	for range calls {
+		copyOnce()
+	}
+	runtime.ReadMemStats(&after)
+	// Allocating fresh batches costs at least workers*4 MiB per call.
+	if perCall := (after.TotalAlloc - before.TotalAlloc) / calls; perCall > batchBlocks*BlockSize/2 {
+		t.Fatalf("copyRange allocated %d bytes per call, want pooled batch buffers to be reused", perCall)
+	}
+}
+
+// fragmentedFile writes count data extents of extentSize bytes separated by
+// holes, the shape of a sparse image with many large data runs.
+func fragmentedFile(b *testing.B, count int, extentSize int64) string {
+	b.Helper()
+	path := filepath.Join(b.TempDir(), "content")
+	file, err := os.Create(path)
+	if err != nil {
+		b.Fatal(err)
+	}
+	payload := parallelPayload(int(extentSize))
+	const hole = 1 << 20
+	for i := range count {
+		if _, err := file.WriteAt(payload, int64(i)*(extentSize+hole)); err != nil {
+			b.Fatal(errors.Join(err, file.Close()))
+		}
+	}
+	if err := file.Truncate(int64(count) * (extentSize + hole)); err != nil {
+		b.Fatal(errors.Join(err, file.Close()))
+	}
+	if err := file.Close(); err != nil {
+		b.Fatal(err)
+	}
+	return path
+}
+
+func BenchmarkFileFragmentedExtents(b *testing.B) {
+	const count, extentSize = 64, 8 << 20
+	path := fragmentedFile(b, count, extentSize)
+	b.SetBytes(count * extentSize)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		if _, _, err := File(b.Context(), path, Nonzero); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

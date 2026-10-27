@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"runtime"
+	"sync"
 
 	"github.com/nvidia-dev/vmctl/internal/contextio"
 )
@@ -22,6 +23,12 @@ const (
 	// starve running machines.
 	maxHashWorkers = 8
 )
+
+// batchPool reuses batches, and their 4 MiB read buffers, across hashBlocks
+// calls so many-extent images do not allocate (workers+2) buffers per extent.
+var batchPool = sync.Pool{New: func() any {
+	return &batch{buf: make([]byte, batchBlocks*BlockSize)}
+}}
 
 type blockSum struct {
 	zero bool
@@ -105,8 +112,15 @@ func (w *Writer) hashBlocks(ctx context.Context, src io.ReaderAt, offset, blocks
 
 	free := make(chan *batch, workers+2)
 	for range cap(free) {
-		free <- &batch{buf: make([]byte, batchBlocks*BlockSize)}
+		free <- batchPool.Get().(*batch)
 	}
+	// Every batch is back in free once the producer has exited and the consumer
+	// has drained ordered, so nothing still reads or writes a pooled buffer.
+	defer func() {
+		for range cap(free) {
+			batchPool.Put(<-free)
+		}
+	}()
 	// The extra buffers let the reader run ahead of the consumer but must not
 	// add workers, so running batches are bounded separately.
 	running := make(chan struct{}, workers)
