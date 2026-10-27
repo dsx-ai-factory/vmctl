@@ -1,0 +1,133 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package contentdigest
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func parallelPayload(size int) []byte {
+	payload := make([]byte, size)
+	value := uint64(88172645463325252)
+	for i := range payload {
+		value ^= value << 13
+		value ^= value >> 7
+		value ^= value << 17
+		payload[i] = byte(value)
+	}
+	// Zero blocks inside and across batch boundaries must stay skipped.
+	for _, block := range []int{0, 1, batchBlocks - 1, batchBlocks, 3*batchBlocks + 5} {
+		if start := block * BlockSize; start+BlockSize <= len(payload) {
+			clear(payload[start : start+BlockSize])
+		}
+	}
+	return payload
+}
+
+func TestParallelCopyMatchesSequentialDigest(t *testing.T) {
+	payload := parallelPayload(5*batchBlocks*BlockSize + 12345)
+	want, err := Bytes(Nonzero, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, prefix := range []int{0, 1, 4096, BlockSize - 1, BlockSize} {
+		w, err := New(Nonzero, int64(len(payload)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(payload[:prefix]); err != nil {
+			t.Fatal(err)
+		}
+		rest := payload[prefix:]
+		if err := w.copyRange(t.Context(), bytes.NewReader(payload), int64(prefix), int64(len(rest))); err != nil {
+			t.Fatalf("prefix %d: %v", prefix, err)
+		}
+		got, err := w.Sum()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Fatalf("prefix %d: digest %s, want %s", prefix, got, want)
+		}
+	}
+}
+
+func TestParallelFileDigestMatchesSequentialAcrossMisalignedExtents(t *testing.T) {
+	size := int64(9 * batchBlocks * BlockSize)
+	path := filepath.Join(t.TempDir(), "content")
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := parallelPayload(4 * batchBlocks * BlockSize)
+	for _, offset := range []int64{4096, size - int64(len(payload)) - 8192} {
+		if _, err := file.WriteAt(payload, offset); err != nil {
+			t.Fatal(errors.Join(err, file.Close()))
+		}
+	}
+	if err := file.Truncate(size); err != nil {
+		t.Fatal(errors.Join(err, file.Close()))
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	dense, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := Bytes(Nonzero, dense)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotSize, got, err := File(t.Context(), path, Nonzero)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotSize != size || got != want {
+		t.Fatalf("File() = %d, %s; want %d, %s", gotSize, got, size, want)
+	}
+}
+
+type failingReaderAt struct {
+	limit int64
+	err   error
+}
+
+func (r failingReaderAt) ReadAt(p []byte, offset int64) (int, error) {
+	if offset+int64(len(p)) > r.limit {
+		return 0, r.err
+	}
+	clear(p)
+	p[0] = 1
+	return len(p), nil
+}
+
+func TestParallelCopyPropagatesReadErrorsAndCancellation(t *testing.T) {
+	size := int64(8 * batchBlocks * BlockSize)
+	readErr := errors.New("disk read failed")
+	w, err := New(Nonzero, size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = w.copyRange(t.Context(), failingReaderAt{limit: 3 * batchBlocks * BlockSize, err: readErr}, 0, size)
+	if !errors.Is(err, readErr) {
+		t.Fatalf("copyRange() error = %v, want %v", err, readErr)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	w, err = New(Nonzero, size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = w.copyRange(ctx, failingReaderAt{limit: size}, 0, size)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("copyRange() error = %v, want context cancellation", err)
+	}
+}
