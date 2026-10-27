@@ -195,7 +195,7 @@ func expiredPhase(t *testing.T, parent context.Context) context.Context {
 func TestWithTimeoutSettingNamesSettingAndHint(t *testing.T) {
 	inner := &Error{Code: CodeTimeout, Summary: "managed image artifact verification timed out", Fields: []Field{{Label: "image", Value: "lab"}}, Cause: context.DeadlineExceeded}
 	got := WithTimeoutSetting(t.Context(), expiredPhase(t, t.Context()), fmt.Errorf("wrapped: %w", inner), "reconciliation", 30*time.Second, Field{Label: "machine", Value: "node"})
-	want := "managed image artifact verification timed out\n  machine: node\n  image: lab\n  configured timeout: 30s\n  timeout setting: timeouts.reconciliation\n  hint: increase timeouts.reconciliation in .vm.cfg and retry"
+	want := "wrapped: managed image artifact verification timed out\n  machine: node\n  image: lab\n  configured timeout: 30s\n  timeout setting: timeouts.reconciliation\n  hint: increase timeouts.reconciliation in .vm.cfg and retry"
 	if got.Error() != want {
 		t.Fatalf("WithTimeoutSetting() = %q, want %q", got.Error(), want)
 	}
@@ -204,6 +204,33 @@ func TestWithTimeoutSettingNamesSettingAndHint(t *testing.T) {
 	}
 	if inner.Hint != "" || len(inner.Fields) != 1 {
 		t.Fatalf("WithTimeoutSetting() mutated its input: %+v", inner)
+	}
+}
+
+func TestWithTimeoutSettingPreservesRelatedFailures(t *testing.T) {
+	timeout := &Error{Code: CodeTimeout, Summary: "phase timed out", Cause: context.DeadlineExceeded}
+	cleanup := errors.New("cleanup failed")
+	for name, test := range map[string]struct {
+		err  error
+		want string
+	}{
+		"related":         {WithRelated(timeout, cleanup), "phase timed out"},
+		"joined":          {errors.Join(timeout, cleanup), "phase timed out"},
+		"wrapped related": {fmt.Errorf("outer: %w", WithRelated(timeout, cleanup)), "outer: phase timed out"},
+	} {
+		got := WithTimeoutSetting(t.Context(), expiredPhase(t, t.Context()), test.err, "reconciliation", time.Second)
+		if primary := Primary(got); primary == nil || primary.Hint == "" {
+			t.Errorf("%s: primary diagnostic was not annotated: %v", name, got)
+		}
+		if !errors.Is(got, cleanup) || !errors.Is(got, context.DeadlineExceeded) {
+			t.Errorf("%s: lost part of the error chain: %v", name, got)
+		}
+		if !strings.HasPrefix(got.Error(), test.want) || !strings.Contains(got.Error(), "hint: increase timeouts.reconciliation") {
+			t.Errorf("%s: rendering = %q", name, got.Error())
+		}
+		if name == "joined" && !strings.Contains(got.Error(), "cleanup failed") {
+			t.Errorf("%s: rendering dropped the joined failure: %q", name, got.Error())
+		}
 	}
 }
 
