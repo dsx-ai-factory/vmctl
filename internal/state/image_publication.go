@@ -270,6 +270,12 @@ func (s *Store) VerifyImageContext(ctx context.Context, image domain.Image) erro
 	}
 	size, digest, err := contentdigest.File(ctx, image.DiskPath, algorithm)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return &diagnostic.Error{Code: diagnostic.CodeTimeout, Summary: "managed image artifact verification timed out", Fields: imageArtifactFields(image), Cause: err}
+		}
+		if errors.Is(err, context.Canceled) {
+			return err
+		}
 		if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) {
 			return imageArtifactUnavailable(image, "managed image artifact is unavailable", "rebuild the image or recreate this version", err)
 		}
@@ -311,7 +317,11 @@ func builtArtifactError(path, problem string, cause error) error {
 }
 
 func imageArtifactUnavailable(image domain.Image, summary, hint string, cause error) error {
-	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: summary, Fields: []diagnostic.Field{{Label: "image", Value: image.Tag}, {Label: "version", Value: fmt.Sprint(image.Version)}, {Label: "hash", Value: image.Hash}, {Label: "expected path", Value: image.DiskPath}}, Hint: hint, Cause: cause}
+	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: summary, Fields: imageArtifactFields(image), Hint: hint, Cause: cause}
+}
+
+func imageArtifactFields(image domain.Image) []diagnostic.Field {
+	return []diagnostic.Field{{Label: "image", Value: image.Tag}, {Label: "version", Value: fmt.Sprint(image.Version)}, {Label: "hash", Value: image.Hash}, {Label: "expected path", Value: image.DiskPath}}
 }
 
 func syncDirectory(path string) error {

@@ -68,11 +68,16 @@ func (s transitionService) verifyMachineImage(ctx context.Context, machine domai
 	validationCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	err := s.Store.VerifyMachineImage(validationCtx, machine)
+	err = diagnostic.WithTimeoutSetting(ctx, validationCtx, err, "image-validation", timeout,
+		diagnostic.Field{Label: "machine", Value: machine.Name}, diagnostic.Field{Label: "phase", Value: "image validation"})
 	return s.phaseTimeout(ctx, validationCtx, machine.Name, "image validation", timeout, err)
 }
 
 func (s transitionService) phaseTimeout(parent, phase context.Context, machine, phaseName string, timeout time.Duration, err error) error {
 	if err == nil || parent.Err() != nil || !errors.Is(context.Cause(phase), context.DeadlineExceeded) {
+		return err
+	}
+	if primary := diagnostic.Primary(err); primary != nil && primary.Code == diagnostic.CodeTimeout && primary.Hint != "" {
 		return err
 	}
 	return &diagnostic.Error{
