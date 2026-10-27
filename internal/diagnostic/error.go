@@ -298,9 +298,9 @@ func WithRelated(primary error, related ...error) error {
 // When the phase's own deadline expired, as opposed to its parent's, it
 // annotates the primary timeout diagnostic of err with the configured value and
 // a hint to raise the setting. Diagnostics that already carry a hint and every
-// other error are returned unchanged. Apply it before adding surrounding
-// context, because the result replaces err with the annotated diagnostic.
-// Leading fields are rendered before the diagnostic's own fields.
+// other error are returned unchanged. The rest of err's chain, such as related
+// cleanup failures and surrounding context, stays rendered and reachable by
+// errors.Is and errors.As. Leading fields are rendered before the diagnostic's own fields.
 func WithTimeoutSetting(parent, phase context.Context, err error, setting string, timeout time.Duration, leading ...Field) error {
 	if err == nil || parent.Err() != nil || !errors.Is(context.Cause(phase), context.DeadlineExceeded) {
 		return err
@@ -316,5 +316,27 @@ func WithTimeoutSetting(parent, phase context.Context, err error, setting string
 	}
 	annotated.Fields = append(annotated.Fields, Field{Label: "timeout setting", Value: "timeouts." + setting})
 	annotated.Hint = fmt.Sprintf("increase timeouts.%s in .vm.cfg and retry", setting)
-	return &annotated
+	if primary == err {
+		return &annotated
+	}
+	return &annotatedError{original: err, primary: primary, annotated: &annotated}
 }
+
+// annotatedError presents an error chain with its primary diagnostic replaced
+// by an annotated copy while keeping every other cause of the chain.
+type annotatedError struct {
+	original  error
+	primary   *Error
+	annotated *Error
+}
+
+func (e *annotatedError) Error() string {
+	original, primary := e.original.Error(), e.primary.Error()
+	if !strings.Contains(original, primary) {
+		return e.annotated.Error()
+	}
+	return strings.Replace(original, primary, e.annotated.Error(), 1)
+}
+
+// Unwrap lists the annotated diagnostic first so Primary and IsPrimary see it.
+func (e *annotatedError) Unwrap() []error { return []error{e.annotated, e.original} }
