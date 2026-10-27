@@ -4,10 +4,14 @@
 package diagnostic
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"log"
 	"reflect"
+	"slices"
 	"strings"
+	"time"
 )
 
 // Code is a stable, machine-comparable classification for an error. It is not
@@ -288,4 +292,29 @@ func WithRelated(primary error, related ...error) error {
 		return &copy
 	}
 	return &relatedError{primary: primary, related: filtered}
+}
+
+// WithTimeoutSetting names the configuration setting behind a phase deadline.
+// When the phase's own deadline expired, as opposed to its parent's, it
+// annotates the primary timeout diagnostic of err with the configured value and
+// a hint to raise the setting. Diagnostics that already carry a hint and every
+// other error are returned unchanged. Apply it before adding surrounding
+// context, because the result replaces err with the annotated diagnostic.
+// Leading fields are rendered before the diagnostic's own fields.
+func WithTimeoutSetting(parent, phase context.Context, err error, setting string, timeout time.Duration, leading ...Field) error {
+	if err == nil || parent.Err() != nil || !errors.Is(context.Cause(phase), context.DeadlineExceeded) {
+		return err
+	}
+	primary := Primary(err)
+	if primary == nil || primary.Code != CodeTimeout || primary.Hint != "" {
+		return err
+	}
+	annotated := *primary
+	annotated.Fields = append(slices.Clone(leading), primary.Fields...)
+	if !slices.ContainsFunc(annotated.Fields, func(field Field) bool { return field.Label == "configured timeout" }) {
+		annotated.Fields = append(annotated.Fields, Field{Label: "configured timeout", Value: timeout.String()})
+	}
+	annotated.Fields = append(annotated.Fields, Field{Label: "timeout setting", Value: "timeouts." + setting})
+	annotated.Hint = fmt.Sprintf("increase timeouts.%s in .vm.cfg and retry", setting)
+	return &annotated
 }

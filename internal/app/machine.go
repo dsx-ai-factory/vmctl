@@ -236,6 +236,7 @@ func reconcileRuntimeState(ctx context.Context, reconcile ReconcileRuntime, conf
 	reconcileCtx, cancel := context.WithTimeout(ctx, config.ReconciliationTimeout)
 	defer cancel()
 	if err := reconcile(reconcileCtx); err != nil {
+		err = diagnostic.WithTimeoutSetting(ctx, reconcileCtx, err, "reconciliation", config.ReconciliationTimeout)
 		if diagnostic.Primary(err) != nil || diagnostic.IsPrimary(err, context.Canceled) || diagnostic.IsPrimary(err, context.DeadlineExceeded) {
 			return err
 		}
@@ -255,6 +256,7 @@ func reconcileExactRuntimeState(ctx context.Context, reconcile func(context.Cont
 	reconcileCtx, cancel := context.WithTimeout(ctx, config.ReconciliationTimeout)
 	defer cancel()
 	if err := reconcile(reconcileCtx, target); err != nil {
+		err = diagnostic.WithTimeoutSetting(ctx, reconcileCtx, err, "reconciliation", config.ReconciliationTimeout)
 		if diagnostic.Primary(err) != nil || diagnostic.IsPrimary(err, context.Canceled) || diagnostic.IsPrimary(err, context.DeadlineExceeded) {
 			return err
 		}

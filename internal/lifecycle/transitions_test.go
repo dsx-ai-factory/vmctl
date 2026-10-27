@@ -54,7 +54,7 @@ func TestStartClassifiesImageValidationTimeoutAndLeavesStateAvailable(t *testing
 	if !diagnostic.IsCode(err, diagnostic.CodeTimeout) || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Start() error = %v, want classified image-validation timeout", err)
 	}
-	for _, expected := range []string{"phase: image validation", "configured timeout: 20ms"} {
+	for _, expected := range []string{"phase: image validation", "configured timeout: 20ms", "timeout setting: timeouts.image-validation", "hint: increase timeouts.image-validation in .vm.cfg and retry"} {
 		if !strings.Contains(err.Error(), expected) {
 			t.Fatalf("Start() error = %q, want %q", err, expected)
 		}

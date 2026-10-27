@@ -4,11 +4,13 @@
 package diagnostic
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestErrorRendersStructuredMessageWithoutCause(t *testing.T) {
@@ -179,5 +181,61 @@ func TestErrorRendersMultilineField(t *testing.T) {
 	want := "machine reference is ambiguous\n  matches:\n    abc  alpha\n    def  delta"
 	if got := err.Error(); got != want {
 		t.Fatalf("Error() = %q, want %q", got, want)
+	}
+}
+
+func expiredPhase(t *testing.T, parent context.Context) context.Context {
+	t.Helper()
+	phase, cancel := context.WithTimeout(parent, time.Nanosecond)
+	t.Cleanup(cancel)
+	<-phase.Done()
+	return phase
+}
+
+func TestWithTimeoutSettingNamesSettingAndHint(t *testing.T) {
+	inner := &Error{Code: CodeTimeout, Summary: "managed image artifact verification timed out", Fields: []Field{{Label: "image", Value: "lab"}}, Cause: context.DeadlineExceeded}
+	got := WithTimeoutSetting(t.Context(), expiredPhase(t, t.Context()), fmt.Errorf("wrapped: %w", inner), "reconciliation", 30*time.Second, Field{Label: "machine", Value: "node"})
+	want := "managed image artifact verification timed out\n  machine: node\n  image: lab\n  configured timeout: 30s\n  timeout setting: timeouts.reconciliation\n  hint: increase timeouts.reconciliation in .vm.cfg and retry"
+	if got.Error() != want {
+		t.Fatalf("WithTimeoutSetting() = %q, want %q", got.Error(), want)
+	}
+	if !errors.Is(got, context.DeadlineExceeded) || !IsCode(got, CodeTimeout) {
+		t.Fatalf("WithTimeoutSetting() lost its cause or code: %v", got)
+	}
+	if inner.Hint != "" || len(inner.Fields) != 1 {
+		t.Fatalf("WithTimeoutSetting() mutated its input: %+v", inner)
+	}
+}
+
+func TestWithTimeoutSettingKeepsExistingConfiguredTimeout(t *testing.T) {
+	inner := &Error{Code: CodeTimeout, Summary: "phase timed out", Fields: []Field{{Label: "configured timeout", Value: "20ms"}}, Cause: context.DeadlineExceeded}
+	got := WithTimeoutSetting(t.Context(), expiredPhase(t, t.Context()), inner, "image-validation", 20*time.Millisecond)
+	want := "phase timed out\n  configured timeout: 20ms\n  timeout setting: timeouts.image-validation\n  hint: increase timeouts.image-validation in .vm.cfg and retry"
+	if got.Error() != want {
+		t.Fatalf("WithTimeoutSetting() = %q, want %q", got.Error(), want)
+	}
+}
+
+func TestWithTimeoutSettingLeavesOtherFailuresUnchanged(t *testing.T) {
+	timeout := &Error{Code: CodeTimeout, Summary: "timed out", Cause: context.DeadlineExceeded}
+	hinted := &Error{Code: CodeTimeout, Summary: "timed out", Hint: "retry", Cause: context.DeadlineExceeded}
+	corrupt := &Error{Code: CodeCorrupt, Summary: "corrupt"}
+	plain := errors.New("plain")
+	canceledParent, cancel := context.WithCancel(t.Context())
+	cancel()
+	for name, test := range map[string]struct {
+		parent, phase context.Context
+		err           error
+	}{
+		"phase did not time out": {t.Context(), t.Context(), timeout},
+		"parent canceled":        {canceledParent, expiredPhase(t, canceledParent), timeout},
+		"already hinted":         {t.Context(), expiredPhase(t, t.Context()), hinted},
+		"not a timeout code":     {t.Context(), expiredPhase(t, t.Context()), corrupt},
+		"not a diagnostic":       {t.Context(), expiredPhase(t, t.Context()), plain},
+		"nil":                    {t.Context(), expiredPhase(t, t.Context()), nil},
+	} {
+		if got := WithTimeoutSetting(test.parent, test.phase, test.err, "reconciliation", time.Second); got != test.err {
+			t.Errorf("%s: WithTimeoutSetting() = %v, want the original error", name, got)
+		}
 	}
 }

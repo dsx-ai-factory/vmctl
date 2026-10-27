@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
 )
@@ -430,6 +431,27 @@ func TestManagedImageVerificationObservesCancellationWhileReading(t *testing.T) 
 	})
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("VerifyImageContext() error = %v, want context deadline", err)
+	}
+}
+
+func TestManagedImageVerificationReportsDeadlineAsTimeoutNotCorruption(t *testing.T) {
+	store := MustNew(t.TempDir())
+	image := domain.Image{
+		Managed: true, Tag: "lab", Version: 1, Hash: "sha256:abc", DiskPath: "/images/lab/disk.qcow2",
+		ContentDigest: "sha256:" + strings.Repeat("0", 64), SizeBytes: 1,
+	}
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	err := store.VerifyImageContext(ctx, image)
+	want := "managed image artifact verification timed out\n  image: lab\n  version: 1\n  hash: sha256:abc\n  expected path: /images/lab/disk.qcow2\n  system error: context deadline exceeded"
+	if err == nil || err.Error() != want || !diagnostic.IsCode(err, diagnostic.CodeTimeout) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("VerifyImageContext() error = %v, want timeout diagnostic %q", err, want)
+	}
+
+	canceled, stop := context.WithCancel(t.Context())
+	stop()
+	if err := store.VerifyImageContext(canceled, image); !errors.Is(err, context.Canceled) || diagnostic.Primary(err) != nil {
+		t.Fatalf("VerifyImageContext() canceled error = %v, want the bare cancellation", err)
 	}
 }
 
