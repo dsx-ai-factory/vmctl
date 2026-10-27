@@ -43,9 +43,11 @@ func digestFile(ctx context.Context, file *os.File, algorithm string, seek seekF
 	if err != nil {
 		return 0, "", err
 	}
+	pool := new(bufferPool)
+	defer pool.release()
 	sequential := algorithm == SHA256
 	if !sequential {
-		if err := hashExtents(ctx, file, w, info.Size(), seek); err != nil {
+		if err := hashExtents(ctx, file, w, info.Size(), seek, pool); err != nil {
 			if !errors.Is(err, errExtentUnavailable) {
 				return 0, "", err
 			}
@@ -58,7 +60,7 @@ func digestFile(ctx context.Context, file *os.File, algorithm string, seek seekF
 		}
 	}
 	if sequential {
-		if err := w.copyRange(ctx, file, 0, info.Size()); err != nil {
+		if err := w.copyRange(ctx, file, 0, info.Size(), pool); err != nil {
 			return 0, "", err
 		}
 	}
@@ -79,7 +81,7 @@ func digestFile(ctx context.Context, file *os.File, algorithm string, seek seekF
 	return info.Size(), digest, nil
 }
 
-func hashExtents(ctx context.Context, file *os.File, w *Writer, size int64, seek seekFunc) error {
+func hashExtents(ctx context.Context, file *os.File, w *Writer, size int64, seek seekFunc, pool *bufferPool) error {
 	for offset := int64(0); offset < size; {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -108,7 +110,7 @@ func hashExtents(ctx context.Context, file *os.File, w *Writer, size int64, seek
 			return fmt.Errorf("filesystem returned an invalid image hole extent")
 		}
 		hole = min(hole, size)
-		if err := w.copyRange(ctx, file, data, hole-data); err != nil {
+		if err := w.copyRange(ctx, file, data, hole-data, pool); err != nil {
 			return err
 		}
 		offset = hole
