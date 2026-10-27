@@ -9,7 +9,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func parallelPayload(size int) []byte {
@@ -129,5 +132,40 @@ func TestParallelCopyPropagatesReadErrorsAndCancellation(t *testing.T) {
 	err = w.copyRange(ctx, failingReaderAt{limit: size}, 0, size)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("copyRange() error = %v, want context cancellation", err)
+	}
+}
+
+// concurrencyReaderAt reports the most overlapping ReadAt calls it observed.
+type concurrencyReaderAt struct {
+	active, peak atomic.Int64
+}
+
+func (r *concurrencyReaderAt) ReadAt(p []byte, _ int64) (int, error) {
+	now := r.active.Add(1)
+	defer r.active.Add(-1)
+	for peak := r.peak.Load(); now > peak && !r.peak.CompareAndSwap(peak, now); peak = r.peak.Load() {
+	}
+	time.Sleep(20 * time.Millisecond)
+	clear(p)
+	p[0] = 1
+	return len(p), nil
+}
+
+func TestParallelCopyNeverExceedsMaxHashWorkers(t *testing.T) {
+	previous := runtime.GOMAXPROCS(2 * maxHashWorkers)
+	t.Cleanup(func() { runtime.GOMAXPROCS(previous) })
+	size := int64(4 * maxHashWorkers * batchBlocks * BlockSize)
+	w, err := New(Nonzero, size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := &concurrencyReaderAt{}
+	if err := w.copyRange(t.Context(), src, 0, size); err != nil {
+		t.Fatal(err)
+	}
+	if peak := src.peak.Load(); peak > maxHashWorkers {
+		t.Fatalf("peak concurrent batches = %d, want at most %d", peak, maxHashWorkers)
+	} else if peak < 2 {
+		t.Fatalf("peak concurrent batches = %d, want parallel reads", peak)
 	}
 }

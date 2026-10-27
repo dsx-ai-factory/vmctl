@@ -107,6 +107,9 @@ func (w *Writer) hashBlocks(ctx context.Context, src io.ReaderAt, offset, blocks
 	for range cap(free) {
 		free <- &batch{buf: make([]byte, batchBlocks*BlockSize)}
 	}
+	// The extra buffers let the reader run ahead of the consumer but must not
+	// add workers, so running batches are bounded separately.
+	running := make(chan struct{}, workers)
 	// ordered never blocks: at most cap(free) batches exist.
 	ordered := make(chan *batch, cap(free))
 	go func() {
@@ -118,9 +121,18 @@ func (w *Writer) hashBlocks(ctx context.Context, src io.ReaderAt, offset, blocks
 			case <-ctx.Done():
 				return
 			}
+			select {
+			case running <- struct{}{}:
+			case <-ctx.Done():
+				free <- b
+				return
+			}
 			count := min(remaining, batchBlocks)
 			b.count, b.err, b.done = int(count), nil, make(chan struct{})
-			go b.run(src, offset)
+			go func(offset int64) {
+				defer func() { <-running }()
+				b.run(src, offset)
+			}(offset)
 			ordered <- b
 			offset += count * BlockSize
 			remaining -= count
