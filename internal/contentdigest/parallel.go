@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"runtime"
-	"sync"
 
 	"github.com/nvidia-dev/vmctl/internal/contextio"
 )
@@ -24,11 +23,26 @@ const (
 	maxHashWorkers = 8
 )
 
-// batchPool reuses batches, and their 4 MiB read buffers, across hashBlocks
-// calls so many-extent images do not allocate (workers+2) buffers per extent.
-var batchPool = sync.Pool{New: func() any {
-	return &batch{buf: make([]byte, batchBlocks*BlockSize)}
-}}
+// bufferPool holds the batches of one validation. hashBlocks runs once per data
+// extent, so reusing them avoids allocating (workers+2) 4 MiB buffers for every
+// extent of a many-extent image. The pool is not safe for concurrent use; the
+// validation that created it must release it when finished.
+type bufferPool struct {
+	batches []*batch
+}
+
+// take returns n quiescent batches, allocating only those not yet in the pool.
+func (p *bufferPool) take(n int) []*batch {
+	for len(p.batches) < n {
+		p.batches = append(p.batches, &batch{buf: make([]byte, batchBlocks*BlockSize)})
+	}
+	return p.batches[:n]
+}
+
+// release drops every batch so their memory can be reclaimed.
+func (p *bufferPool) release() {
+	p.batches = nil
+}
 
 type blockSum struct {
 	zero bool
@@ -66,7 +80,7 @@ func (b *batch) run(src io.ReaderAt, offset int64) {
 // copyRange writes exactly n bytes of src starting at offset into w. For the nonzero digest the
 // per-block hashes are computed concurrently; only the outer hash, which binds
 // block order, consumes them serially, so the result equals sequential Writes.
-func (w *Writer) copyRange(ctx context.Context, src io.ReaderAt, offset, n int64) error {
+func (w *Writer) copyRange(ctx context.Context, src io.ReaderAt, offset, n int64, pool *bufferPool) error {
 	workers := min(runtime.GOMAXPROCS(0), maxHashWorkers)
 	var head int64
 	if w.buffered > 0 {
@@ -81,7 +95,7 @@ func (w *Writer) copyRange(ctx context.Context, src io.ReaderAt, offset, n int64
 			return err
 		}
 	}
-	if err := w.hashBlocks(ctx, src, offset+head, blocks, workers); err != nil {
+	if err := w.hashBlocks(ctx, src, offset+head, blocks, workers, pool); err != nil {
 		return err
 	}
 	if tail := n - head - blocks*BlockSize; tail > 0 {
@@ -97,7 +111,7 @@ func copyContext(ctx context.Context, w *Writer, src io.Reader) error {
 
 // hashBlocks consumes exactly blocks whole blocks of src starting at offset.
 // The writer must be at a block boundary.
-func (w *Writer) hashBlocks(ctx context.Context, src io.ReaderAt, offset, blocks int64, workers int) error {
+func (w *Writer) hashBlocks(ctx context.Context, src io.ReaderAt, offset, blocks int64, workers int, pool *bufferPool) error {
 	if w.finished {
 		return fmt.Errorf("image content digest is already finalized")
 	}
@@ -111,16 +125,9 @@ func (w *Writer) hashBlocks(ctx context.Context, src io.ReaderAt, offset, blocks
 	defer cancel()
 
 	free := make(chan *batch, workers+2)
-	for range cap(free) {
-		free <- batchPool.Get().(*batch)
+	for _, b := range pool.take(cap(free)) {
+		free <- b
 	}
-	// Every batch is back in free once the producer has exited and the consumer
-	// has drained ordered, so nothing still reads or writes a pooled buffer.
-	defer func() {
-		for range cap(free) {
-			batchPool.Put(<-free)
-		}
-	}()
 	// The extra buffers let the reader run ahead of the consumer but must not
 	// add workers, so running batches are bounded separately.
 	running := make(chan struct{}, workers)

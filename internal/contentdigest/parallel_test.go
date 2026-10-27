@@ -10,10 +10,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"runtime/debug"
 	"sync/atomic"
 	"testing"
 	"time"
+	"weak"
 )
 
 func parallelPayload(size int) []byte {
@@ -49,7 +49,7 @@ func TestParallelCopyMatchesSequentialDigest(t *testing.T) {
 			t.Fatal(err)
 		}
 		rest := payload[prefix:]
-		if err := w.copyRange(t.Context(), bytes.NewReader(payload), int64(prefix), int64(len(rest))); err != nil {
+		if err := w.copyRange(t.Context(), bytes.NewReader(payload), int64(prefix), int64(len(rest)), new(bufferPool)); err != nil {
 			t.Fatalf("prefix %d: %v", prefix, err)
 		}
 		got, err := w.Sum()
@@ -119,7 +119,7 @@ func TestParallelCopyPropagatesReadErrorsAndCancellation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = w.copyRange(t.Context(), failingReaderAt{limit: 3 * batchBlocks * BlockSize, err: readErr}, 0, size)
+	err = w.copyRange(t.Context(), failingReaderAt{limit: 3 * batchBlocks * BlockSize, err: readErr}, 0, size, new(bufferPool))
 	if !errors.Is(err, readErr) {
 		t.Fatalf("copyRange() error = %v, want %v", err, readErr)
 	}
@@ -130,7 +130,7 @@ func TestParallelCopyPropagatesReadErrorsAndCancellation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = w.copyRange(ctx, failingReaderAt{limit: size}, 0, size)
+	err = w.copyRange(ctx, failingReaderAt{limit: size}, 0, size, new(bufferPool))
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("copyRange() error = %v, want context cancellation", err)
 	}
@@ -161,7 +161,7 @@ func TestParallelCopyNeverExceedsMaxHashWorkers(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := &concurrencyReaderAt{}
-	if err := w.copyRange(t.Context(), src, 0, size); err != nil {
+	if err := w.copyRange(t.Context(), src, 0, size, new(bufferPool)); err != nil {
 		t.Fatal(err)
 	}
 	if peak := src.peak.Load(); peak > maxHashWorkers {
@@ -171,40 +171,44 @@ func TestParallelCopyNeverExceedsMaxHashWorkers(t *testing.T) {
 	}
 }
 
-func TestParallelCopyReusesBatchBuffers(t *testing.T) {
-	if raceEnabled {
-		t.Skip("the race detector makes sync.Pool drop items")
-	}
-	// A collection would empty the pool and hide the reuse being asserted.
-	defer debug.SetGCPercent(debug.SetGCPercent(-1))
-	size := int64(2 * batchBlocks * BlockSize)
-	src := failingReaderAt{limit: size}
-	copyOnce := func() {
-		w, err := New(Nonzero, size)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := w.copyRange(t.Context(), src, 0, size); err != nil {
-			t.Fatal(err)
-		}
-	}
-	copyOnce()
-	const calls = 8
+func TestFileReusesBatchBuffersAcrossExtents(t *testing.T) {
+	const extents, extentSize = 8, 8 << 20
+	path := fragmentedTestFile(t, extents, extentSize)
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
-	for range calls {
-		copyOnce()
+	if _, _, err := File(t.Context(), path, Nonzero); err != nil {
+		t.Fatal(err)
 	}
 	runtime.ReadMemStats(&after)
-	// Allocating fresh batches costs at least workers*4 MiB per call.
-	if perCall := (after.TotalAlloc - before.TotalAlloc) / calls; perCall > batchBlocks*BlockSize/2 {
-		t.Fatalf("copyRange allocated %d bytes per call, want pooled batch buffers to be reused", perCall)
+	// One validation holds at most workers+2 batches however many extents it has;
+	// allocating them per extent would cost extents times as much.
+	limit := uint64(maxHashWorkers+2) * batchBlocks * BlockSize * 3 / 2
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > limit {
+		t.Fatalf("File() allocated %d bytes for %d extents, want at most %d from reused batches", allocated, extents, limit)
+	}
+}
+
+func TestBufferPoolReleaseDropsBatches(t *testing.T) {
+	pool := new(bufferPool)
+	taken := pool.take(3)
+	if again := pool.take(3); again[0] != taken[0] {
+		t.Fatal("take() allocated new batches instead of reusing the pool's")
+	}
+	tracked := weak.Make(taken[0])
+	taken = nil
+	pool.release()
+	runtime.GC()
+	if tracked.Value() != nil {
+		t.Fatal("release() left a batch reachable")
+	}
+	if got := len(pool.take(2)); got != 2 {
+		t.Fatalf("take() after release returned %d batches, want 2", got)
 	}
 }
 
 // fragmentedFile writes count data extents of extentSize bytes separated by
 // holes, the shape of a sparse image with many large data runs.
-func fragmentedFile(b *testing.B, count int, extentSize int64) string {
+func fragmentedTestFile(b testing.TB, count int, extentSize int64) string {
 	b.Helper()
 	path := filepath.Join(b.TempDir(), "content")
 	file, err := os.Create(path)
@@ -229,7 +233,7 @@ func fragmentedFile(b *testing.B, count int, extentSize int64) string {
 
 func BenchmarkFileFragmentedExtents(b *testing.B) {
 	const count, extentSize = 64, 8 << 20
-	path := fragmentedFile(b, count, extentSize)
+	path := fragmentedTestFile(b, count, extentSize)
 	b.SetBytes(count * extentSize)
 	b.ReportAllocs()
 	b.ResetTimer()
