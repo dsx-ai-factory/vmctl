@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/nvidia-dev/vmctl"
 	"github.com/nvidia-dev/vmctl/internal/clients/deviceregistry"
 	"github.com/nvidia-dev/vmctl/internal/clients/godevice"
 	"github.com/nvidia-dev/vmctl/internal/deviceartifact"
@@ -53,7 +54,26 @@ func New(store *state.Store) (*Service, error) {
 	if err != nil {
 		return nil, localError("device registry credentials cannot be located", "", err)
 	}
-	return &Service{Store: store, Platform: HostPlatform(), Compiler: godevice.Compiler{Resolve: gotoolchain.Resolve}, Registry: deviceregistry.Client{Keychain: ociregistry.StoreKeychain{Store: credentials, Fallback: authn.DefaultKeychain}}}, nil
+	minimum, err := deviceSDKGoVersion()
+	if err != nil {
+		return nil, err
+	}
+	return &Service{Store: store, Platform: HostPlatform(), Compiler: godevice.Compiler{Resolve: gotoolchain.Resolve, Minimum: minimum}, Registry: deviceregistry.Client{Keychain: ociregistry.StoreKeychain{Store: credentials, Fallback: authn.DefaultKeychain}}}, nil
+}
+
+// deviceSDKGoVersion is the go directive of the embedded device SDK, the oldest
+// Go that can build a device against it.
+func deviceSDKGoVersion() (string, error) {
+	sdk, err := vmctl.EmbeddedDeviceSDK()
+	if err != nil {
+		return "", &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "embedded device SDK is unavailable", Cause: err}
+	}
+	for _, line := range strings.Split(string(sdk.Files["go.mod"]), "\n") {
+		if value, ok := strings.CutPrefix(strings.TrimSpace(line), "go "); ok {
+			return strings.TrimSpace(value), nil
+		}
+	}
+	return "", &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "embedded device SDK declares no go version"}
 }
 
 // HostPlatform is the portable package baseline for this host's CPU architecture.
