@@ -179,7 +179,9 @@ the flag with `--native-devices` to set up both at once.
 
 Device builds use the managed toolchain with `GOTOOLCHAIN=local`, so they never
 download another toolchain. Without it they use `go` from the daemon's PATH,
-which must satisfy the embedded device SDK. `vm doctor` reports optional `cc`
+which must satisfy the embedded device SDK; a `go` older than the SDK's Go
+version is rejected before the build starts, naming the executable and both
+versions. `vm doctor` reports optional `cc`
 and `go` checks, including the Go version device builds expect and the version
 the selected `go` reports.
 

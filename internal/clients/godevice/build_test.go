@@ -5,11 +5,15 @@ package godevice
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 )
 
 // A comment-only edit must not change the library, or stacks would restart
@@ -92,5 +96,67 @@ func TestCompilerUsesManagedToolchainLocally(t *testing.T) {
 	unmanaged := Compiler{Resolve: func() (string, error) { return "", nil }}
 	if toolchain, err := unmanaged.Toolchain(t.Context(), t.TempDir()); err != nil || toolchain["GOVERSION"] == "go1.99.0" {
 		t.Fatalf("PATH fallback toolchain = %v, %v", toolchain, err)
+	}
+}
+
+// A go on PATH older than the SDK needs is reported by version up front rather
+// than through its own failure partway through a build.
+func TestCompilerRejectsOldPathGo(t *testing.T) {
+	bin := t.TempDir()
+	script := "#!/bin/sh\necho go1.22.1\n"
+	if err := os.WriteFile(filepath.Join(bin, "go"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	compiler := Compiler{Resolve: func() (string, error) { return "", nil }, Minimum: "1.26.0"}
+	_, err := compiler.Toolchain(t.Context(), t.TempDir())
+	var diag *diagnostic.Error
+	if !errors.As(err, &diag) || diag.Summary != "go on PATH is too old to build native devices" {
+		t.Fatalf("error = %v", err)
+	}
+	want := []diagnostic.Field{{Label: "go executable", Value: filepath.Join(bin, "go")}, {Label: "reported version", Value: "go1.22.1"}, {Label: "minimum version", Value: "go1.26.0"}}
+	if !reflect.DeepEqual(diag.Fields, want) || !strings.Contains(diag.Hint, "Go 1.26.0 or newer") {
+		t.Fatalf("fields = %+v hint = %q", diag.Fields, diag.Hint)
+	}
+	compiler.Minimum = "1.22.0"
+	if _, err := compiler.Toolchain(t.Context(), t.TempDir()); errors.As(err, &diag) && diag.Summary == "go on PATH is too old to build native devices" {
+		t.Fatalf("a sufficient go was rejected: %v", err)
+	}
+}
+
+// Compile errors from go reach the user, and a device that calls SDK
+// functions this vm lacks is pointed at the vm version.
+func TestCompilerShowsGoOutputForSDKMismatch(t *testing.T) {
+	bin := t.TempDir()
+	fake := filepath.Join(bin, "go")
+	script := "#!/bin/sh\n" +
+		"case \"$1\" in mod) exit 0;; esac\n" +
+		"echo '# example.com/device' >&2\n" +
+		"echo './main.go:38:4: d.NewFeature undefined (type *native.Setup has no field or method NewFeature)' >&2\n" +
+		"exit 1\n"
+	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	compiler := Compiler{Resolve: func() (string, error) { return fake, nil }}
+	module := Module{Source: t.TempDir(), Root: t.TempDir(), SDK: "../sdk"}
+	_, err := compiler.Describe(t.Context(), module)
+	want := "native device interface cannot be generated\n" +
+		"  source directory: " + module.Source + "\n" +
+		"  go output:\n" +
+		"    # example.com/device\n" +
+		"    ./main.go:38:4: d.NewFeature undefined (type *native.Setup has no field or method NewFeature)\n" +
+		"  hint: fix the reported error; if the device uses newer device SDK functions than this vm embeds, upgrade vm and restart its daemon; main must call native.WriteDescriptor(os.Stdout)"
+	if err == nil || err.Error() != want {
+		t.Fatalf("Describe error:\n%v\nwant:\n%s", err, want)
+	}
+	err = compiler.Build(t.Context(), module, filepath.Join(t.TempDir(), "device.so"))
+	want = "native device build failed\n" +
+		"  source directory: " + module.Source + "\n" +
+		"  go output:\n" +
+		"    # example.com/device\n" +
+		"    ./main.go:38:4: d.NewFeature undefined (type *native.Setup has no field or method NewFeature)\n" +
+		"  hint: fix the reported error; if the device uses newer device SDK functions than this vm embeds, upgrade vm and restart its daemon; if Go or a C compiler is missing, run 'sudo vm host setup --apply --device-builds', then retry"
+	if err == nil || err.Error() != want {
+		t.Fatalf("Build error:\n%v\nwant:\n%s", err, want)
 	}
 }
