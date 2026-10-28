@@ -203,11 +203,8 @@ func TestIndependentProcessAdapterScope(t *testing.T) {
 		independent bool
 	}{
 		{"examples", true},
-		{"library/dpu/build", true},
-		{"library/nico/lab/build", true},
 		{"library", false},
 		{"library/tools", false},
-		{"library/dpu/builder", false},
 		{"internal/build", false},
 		{"internal/clients", false},
 		{"cmd/vm", false},

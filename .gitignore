@@ -18,9 +18,6 @@ __pycache__/
 **/.state/
 
 # Generated NICo payloads are hashed as part of each build context.
-/examples/nico-local/**/build/inputs/
-/library/nico/**/build/inputs/
-/library/dpu/build/inputs/
 /library/bmc/**/inputs/
 
 # Local working notes.

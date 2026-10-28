@@ -65,10 +65,7 @@ so callers publish in parent-first order. All library builds must run on a
 KVM-capable host; the manual GitHub workflow rejects its assigned builder when
 only TCG is available.
 
-The NICo graph has amd64 and arm64 variants of `library/nico-deps-*`,
-`library/nico-images-*`, `library/nico-dpf-*`, `library/nico-pxe-*`, and
-`library/nico-lab-*`. Each architecture shares ancestor layers. The manual
-workflow's image choices are a subset of this catalog.
+The manual workflow's image choices are a subset of this catalog.
 
 Run one case or the complete default suite on a prepared host after configuring
 NVCR credentials, the repository, and the published root digest:

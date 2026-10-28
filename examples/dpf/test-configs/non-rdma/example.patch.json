@@ -1,1 +1,0 @@
-[{"op":"test","path":"/spec/interfaces/0/name","value":"net1"},{"op":"replace","path":"/spec/interfaces/0/network","value":"mock-brsfc"}]

@@ -44,10 +44,10 @@ Use `amd64` on an x86-64 build host. Build explicitly in parent-first order.
 Changing a parent source does not make a child rebuild that parent: rebuild
 the parent manually, then its child. Do not change core/builder cache semantics.
 
-The NICo example derives `nico-local-dpf/fabric:latest` from the appropriate
-ToR image and bakes its own BGP configuration and MAC-based uplink setup into
-that child. The generic parent installs the packages and reusable port setup; the example does not
-install FRR again. No upstream source is patched.
+A derived deployment can build its own child from the appropriate ToR image and
+bake in its BGP configuration and MAC-based uplink setup. The generic parent
+installs the packages and reusable port setup, so a child does not install FRR
+again. No upstream source is patched.
 
 Each architecture owns a `tests/boots` acceptance case registered in
 `library/catalog.yaml`. It checks the parent-layer count, package/service

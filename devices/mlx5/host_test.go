@@ -84,8 +84,7 @@ func TestHostCommandThroughNativeDMA(t *testing.T) {
 // with "Operation not supported" and issued zero commands to the mock,
 // before the SF/host-functions wiring below was added). Its packet peer is
 // routed independently through the server as role 3. Full eswitch-manager
-// identity requires a live server peer to configure (see
-// devices/mlx5/standalone/vm-eswitch-debug.yaml for live verification); this
+// identity requires a live server peer to configure; this
 // isolated harness has none, so eswitch_manager reads back unset here, same
 // as the isolated host fixture below.
 func TestSecondPhysicalPortIsAnIndependentPF(t *testing.T) {

@@ -8,9 +8,7 @@ SPDX-License-Identifier: Apache-2.0
 This directory builds NVIDIA's public [`infra-controller`](https://github.com/NVIDIA/infra-controller)
 `bmc-mock` at [`5bd234db9575ebb88bcc0b12a37c1c7c1e072575`](https://github.com/NVIDIA/infra-controller/tree/5bd234db9575ebb88bcc0b12a37c1c7c1e072575/crates/bmc-mock).
 [`source.env`](source.env) pins the commit, immutable archive URL, and SHA-256.
-The NICo controller and Scout retain their separate default in
-[`library/nico/source.env`](../../nico/source.env); advancing this BMC pin does
-not advance their revision.
+This pin is independent of any controller revision a consumer deploys.
 
 Upstream now supplies all five DPU firmware CLI options and account persistence.
 The former `configurable-dpu-firmware.patch` and `persistent-accounts.patch` have

@@ -417,11 +417,11 @@ machine. The command exits zero only when all report `healthy`; observations
 are diagnostic and do not cause `stack up` to restart or replace machines.
 
 The checked-in [simple PXE stack](../examples/simple-pxe/vm.yaml),
-[BMC/Redfish stack](../examples/bmc-redfish/vm.yaml),
 [network-pairing stack](../examples/stack-pairing/vm.yaml), and
 [stack-owned network-link example](../examples/stack-network-link/vm.yaml),
-[persistent volume example](../examples/stack-volume/vm.yaml), and
-[NICo lab](../examples/nico-local/vm.yaml) are executable examples.
+[persistent volume example](../examples/stack-volume/vm.yaml) are executable examples.
+The BMC/Redfish, DPF, and NICo labs live in the
+[vmctl-examples repository](https://github.com/NVIDIA-dev/vmctl-examples).
 There is no special point-to-point network type; examples compose ordinary L2
 networks, guests, explicit environment values, and optional `power_target`
 bindings. Guest environment values are plaintext rather than protected secrets.
