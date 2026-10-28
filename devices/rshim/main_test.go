@@ -24,7 +24,7 @@ func TestDiscoveryDescriptor(t *testing.T) {
 	}
 	want := device.Descriptor{ABI: 2, Name: "rshim", Filesystem: true, Ports: map[string]device.PCIInterface{
 		"chip": {Chip: true, PowerControl: true, ConsoleControl: true},
-		"host": {PCI: device.PCIIdentity{VendorID: 0x15b3, DeviceID: 0xc2d4, ClassID: 0x0801}, BARs: []uint64{8 << 20}, NoINTx: true, Events: true, Network: true},
+		"host": {PCI: device.PCIIdentity{VendorID: 0x15b3, DeviceID: 0xc2d4, ClassID: 0x0801}, BARs: []uint64{8 << 20}, NoINTx: true, Events: true, Network: true, DMA: true, PCIVendorBytes: 32},
 	}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("descriptor = %s", data.Bytes())

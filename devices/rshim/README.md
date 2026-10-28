@@ -11,6 +11,11 @@ Source builds require one preparation step: install Clang and LLD, then run
 ignored build output; no EFI executable is checked in. The test and analysis
 recipes prepare it automatically. See [loader build instructions](bootmedia/loader/README.md).
 
+The optional [bulk boot DMA extension](DMA.md) accelerates BFB uploads with a
+patched userspace RShim daemon and Linux VFIO. Stock daemons continue to use
+the register FIFO. The extension uses the existing device SDK and does not
+change vmctl core or the BFB installation path.
+
 This directory contains a BlueField-3 register/FIFO model, TMFIFO codec, and
 native frontend with stock-daemon discovery, interactive DPU serial login,
 managed reset, and bidirectional Ethernet tested in Linux guests. The

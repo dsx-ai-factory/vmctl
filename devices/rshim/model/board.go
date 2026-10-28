@@ -35,6 +35,7 @@ type Board struct {
 	mu             sync.Mutex
 	owner          string
 	boot, htt, tth wordFIFO
+	bootOrder      bootQueue
 	sp             [4]uint64
 	bootMode       uint64
 	semaphore      uint64
@@ -244,6 +245,7 @@ func (b *Board) Write(offset, value uint64, size uint32) error {
 		}
 		b.session++
 		b.boot.reset()
+		b.bootOrder.reset()
 		b.htt.reset()
 		b.tth.reset()
 		b.resetError = nil
@@ -266,6 +268,7 @@ func (b *Board) Write(offset, value uint64, size uint32) error {
 		}
 		q.push(value)
 		if offset == BootFIFOData {
+			b.bootOrder.push(nil)
 			b.notifyBoot()
 		}
 	case Semaphore0:
@@ -314,6 +317,7 @@ func (b *Board) Disconnect() {
 	defer b.mu.Unlock()
 	b.session++
 	b.boot.reset()
+	b.bootOrder.reset()
 	b.htt.reset()
 	b.tth.reset()
 	b.reset, b.resetError = nil, nil
@@ -341,7 +345,7 @@ func (b *Board) ReceiveBoot(session uint64, words []uint64) (int, error) {
 	if err := b.checkSession(session, BootFIFOData); err != nil {
 		return 0, err
 	}
-	return b.boot.drain(words), nil
+	return b.bootOrder.drainWords(&b.boot, words), nil
 }
 func (b *Board) ReceiveHost(session uint64, words []uint64) (int, error) {
 	b.mu.Lock()

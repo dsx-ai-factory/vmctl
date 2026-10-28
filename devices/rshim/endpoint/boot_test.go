@@ -66,6 +66,47 @@ func TestReceiveBootPreservesBackpressuredStreamAndClosingTail(t *testing.T) {
 	}
 }
 
+func TestReceiveBootDMAChunksAndStockClosingTail(t *testing.T) {
+	board := model.New("dma-boot")
+	if err := board.Write(model.BootControl, 0, 8); err != nil {
+		t.Fatal(err)
+	}
+	if err := board.Write(model.BootFIFOData, 0, 8); err != nil {
+		t.Fatal(err)
+	}
+	chunk := make([]byte, model.DMAMaxChunk)
+	for i := 0; i < len(chunk)/8; i++ {
+		binary.LittleEndian.PutUint64(chunk[i*8:], uint64(i+1))
+	}
+	if err := board.SendBootDMA(board.Session(), chunk); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var output bytes.Buffer
+	done := make(chan error, 1)
+	go func() { _, err := receiveBoot(ctx, board, board.Session(), &output); done <- err }()
+	if err := board.Write(model.BootControl, 1, 8); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(25 * time.Millisecond)
+	count := len(chunk)/8 + 2
+	if err := board.Write(model.BootFIFOData, uint64(count-1), 8); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if output.Len() != count*8 {
+		t.Fatalf("bytes=%d want=%d", output.Len(), count*8)
+	}
+	for i := range count {
+		if got := binary.LittleEndian.Uint64(output.Bytes()[i*8:]); got != uint64(i) {
+			t.Fatalf("word %d=%d", i, got)
+		}
+	}
+}
+
 type failedBootWriter struct{ err error }
 
 func (w failedBootWriter) Write([]byte) (int, error) { return 0, w.err }

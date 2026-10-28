@@ -4,7 +4,6 @@ package endpoint
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"io"
 	"io/fs"
@@ -88,8 +87,7 @@ func (t Transport) bootLocked(ctx context.Context, chip device.ChipBootControlle
 // incomplete headers/payloads remain errors in the subsequent full CRC pass.
 // The idle limit bounds interrupted uploads without declaring them successful.
 func receiveBoot(ctx context.Context, board *model.Board, session uint64, output io.Writer) (size int64, result error) {
-	var words [model.BootWords]uint64
-	var bytes [model.BootWords * 8]byte
+	data := make([]byte, model.DMAMaxChunk)
 	idle := time.NewTimer(2 * time.Minute)
 	defer idle.Stop()
 	// The daemon restores mode 1 before flushing a final partial word. Give
@@ -103,19 +101,16 @@ func receiveBoot(ctx context.Context, board *model.Board, session uint64, output
 		if err := ctx.Err(); err != nil {
 			return size, err
 		}
-		n, err := board.ReceiveBoot(session, words[:])
+		n, err := board.ReceiveBootBytes(session, data)
 		if err != nil {
 			return size, err
 		}
 		if n > 0 {
-			if size+int64(n*8) > bootmedia.MaxBFB {
+			if size+int64(n) > bootmedia.MaxBFB {
 				return size, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "RShim BFB exceeds the 2 GiB upload limit"}
 			}
-			for i, word := range words[:n] {
-				binary.LittleEndian.PutUint64(bytes[i*8:], word)
-			}
-			written, err := output.Write(bytes[:n*8])
-			if err == nil && written != n*8 {
+			written, err := output.Write(data[:n])
+			if err == nil && written != n {
 				err = io.ErrShortWrite
 			}
 			if err != nil {

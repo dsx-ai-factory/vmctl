@@ -124,9 +124,15 @@ install-golang:
 install-vm: _require-go
     go install ./cmd/vm
 
-# Run the short Go suite in the normal production build.
+# Test the RShim userspace DMA transport without launching VMs.
 [group("test")]
-test-short: _require-go build-rshim-assets
+test-rshim-guest:
+    bash "{{ justfile_directory() }}/devices/rshim/guest/tests/run.sh"
+    python3 "{{ justfile_directory() }}/devices/rshim/standalone/dma-report-test.py"
+
+# Run the short suite in the normal production build.
+[group("test")]
+test-short: _require-go build-rshim-assets test-rshim-guest
     just --justfile "{{ justfile_directory() }}/devices/rshim/bootmedia/loader/Justfile" test
     go test ./...
     go -C tools/builder test ./...

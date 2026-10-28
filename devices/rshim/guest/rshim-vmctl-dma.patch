@@ -1,0 +1,403 @@
+--- a/src/Makefile.am
++++ b/src/Makefile.am
+@@ -15,7 +15,8 @@
+ 
+ # PCIe
+ if BUILD_RSHIM_PCIE
+-rshim_SOURCES += rshim_pcie.c rshim_pcie_lf.c
++rshim_SOURCES += rshim_pcie.c rshim_pcie_lf.c rshim_dma.c rshim_dma.h \
++                 rshim_dma_vfio.c rshim_dma_vfio.h
+ rshim_CPPFLAGS += $(libpci_CFLAGS) -DHAVE_RSHIM_PCIE
+ LIBS += $(libpci_LIBS)
+ endif
+--- a/src/rshim.c
++++ b/src/rshim.c
+@@ -853,6 +853,10 @@
+   if (!bd->has_reprobe)
+     sleep(bd->reset_delay);
+   time(&bd->boot_write_time);
++  pthread_mutex_lock(&bd->mutex);
++  if (bd->boot_transport_begin)
++    bd->boot_transport_begin(bd);
++  pthread_mutex_unlock(&bd->mutex);
+ 
+   return 0;
+ }
+@@ -874,6 +878,8 @@
+   rc = wait_for_boot_done(bd);
+   if (rc) {
+     RSHIM_ERR("rshim%d boot write fail (boot not done %d)\n", bd->index, rc);
++    if (bd->boot_transport_abort)
++      bd->boot_transport_abort(bd, rc);
+     pthread_mutex_unlock(&bd->mutex);
+     return rc;
+   }
+@@ -906,7 +912,10 @@
+     if (rc < 0)
+       break;
+ 
+-    rc = bd->write(bd, RSH_DEV_TYPE_BOOT, buf, buf_bytes);
++    rc = bd->boot_transport_write ?
++      bd->boot_transport_write(bd, buf, buf_bytes) : -EOPNOTSUPP;
++    if (rc == -EOPNOTSUPP)
++      rc = bd->write(bd, RSH_DEV_TYPE_BOOT, buf, buf_bytes);
+     if (rc > bd->boot_rem_cnt) {
+       len = rc - bd->boot_rem_cnt;
+       count -= len;
+@@ -950,6 +959,8 @@
+     bytes_written += count;
+   }
+ 
++  if (rc < 0 && bd->boot_transport_abort)
++    bd->boot_transport_abort(bd, rc);
+   bd->is_in_boot_write = 0;
+   pthread_mutex_unlock(&bd->mutex);
+ 
+@@ -964,25 +975,65 @@
+ 
+ void rshim_boot_release(rshim_backend_t *bd)
+ {
+-  int rc;
++  int rc, tail_error = 0, defer_control;
+ 
+   pthread_mutex_lock(&bd->mutex);
+ 
+-  /* Restore the boot mode register. */
+-  rc = bd->write_rshim(bd, RSHIM_CHANNEL,
+-                       bd->regs->boot_control,
+-                       RSH_BOOT_CONTROL__BOOT_MODE_VAL_EMMC,
+-                       RSHIM_REG_SIZE_8B);
+-  if (rc)
+-    RSHIM_ERR("rshim%d failed to write boot control(%d)\n", bd->index, rc);
++  defer_control = bd->boot_transport_defer_close &&
++                  bd->boot_transport_defer_close(bd);
++  /* DMA must acknowledge the tail before starting the device close timer. */
++  if (!defer_control) {
++    rc = bd->write_rshim(bd, RSHIM_CHANNEL, bd->regs->boot_control,
++                         RSH_BOOT_CONTROL__BOOT_MODE_VAL_EMMC,
++                         RSHIM_REG_SIZE_8B);
++    if (rc) {
++      tail_error = rc;
++      RSHIM_ERR("rshim%d failed to write boot control(%d)\n", bd->index, rc);
++    }
++  }
+ 
+   /* Flush the leftover data with zeros padded. */
+   if (bd->boot_rem_cnt) {
+     memset((uint8_t *)&bd->boot_rem_data + bd->boot_rem_cnt, 0,
+            sizeof(uint64_t) - bd->boot_rem_cnt);
+-    bd->write_rshim(bd, RSHIM_CHANNEL, bd->regs->boot_fifo_data,
+-           bd->boot_rem_data, RSHIM_REG_SIZE_8B);
+-  }
++    if (bd->boot_transport_write) {
++      time_t now;
++      do {
++        rc = bd->boot_transport_write(bd, (const char *)&bd->boot_rem_data,
++                                       sizeof(bd->boot_rem_data));
++        if (rc != 0)
++          break;
++        time(&now);
++        if (difftime(now, bd->boot_write_time) > bd->boot_timeout) {
++          rc = -ETIMEDOUT;
++          break;
++        }
++        pthread_mutex_unlock(&bd->mutex);
++        usleep(1000);
++        pthread_mutex_lock(&bd->mutex);
++      } while (1);
++    } else {
++      rc = -EOPNOTSUPP;
++    }
++    if (rc == -EOPNOTSUPP)
++      rc = bd->write_rshim(bd, RSHIM_CHANNEL, bd->regs->boot_fifo_data,
++                           bd->boot_rem_data, RSHIM_REG_SIZE_8B);
++    if (rc < 0) {
++      tail_error = rc;
++      RSHIM_ERR("rshim%d boot tail write failed (%d)\n", bd->index, rc);
++    }
++  }
++  if (defer_control) {
++    rc = bd->write_rshim(bd, RSHIM_CHANNEL, bd->regs->boot_control,
++                         RSH_BOOT_CONTROL__BOOT_MODE_VAL_EMMC,
++                         RSHIM_REG_SIZE_8B);
++    if (rc) {
++      tail_error = rc;
++      RSHIM_ERR("rshim%d failed to write boot control(%d)\n", bd->index, rc);
++    }
++  }
++  if (bd->boot_transport_end)
++    bd->boot_transport_end(bd, tail_error);
+   bd->is_boot_open = 0;
+   bd->boot_rem_cnt = 0;
+   rshim_work_signal(bd);
+@@ -3491,6 +3542,12 @@
+     }
+   }
+ 
++  /* Continuing foreground paths have not written stdout during option parsing. */
++  if (!rshim_daemon_mode && setvbuf(stdout, NULL, _IOLBF, 0)) {
++    fprintf(stderr, "Failed to configure foreground log buffering\n");
++    return 1;
++  }
++
+   /* Load configuration. */
+   rshim_load_cfg();
+ 
+--- a/src/rshim.h
++++ b/src/rshim.h
+@@ -453,6 +453,14 @@
+   ssize_t (*write)(rshim_backend_t *bd, int devtype,
+        const char *buf, size_t count);
+ 
++  /* Optional negotiated boot transport; only -EOPNOTSUPP selects FIFO. */
++  void (*boot_transport_begin)(rshim_backend_t *bd);
++  int (*boot_transport_defer_close)(rshim_backend_t *bd);
++  ssize_t (*boot_transport_write)(rshim_backend_t *bd, const char *buf,
++                                  size_t count);
++  void (*boot_transport_abort)(rshim_backend_t *bd, int error);
++  void (*boot_transport_end)(rshim_backend_t *bd, int error);
++
+   /* API to read bulk data from RShim via the backend. */
+   ssize_t (*read)(rshim_backend_t *bd, int devtype, char *buf, size_t count);
+ 
+--- a/src/rshim_pcie.c
++++ b/src/rshim_pcie.c
+@@ -37,6 +37,9 @@
+ #endif
+ 
+ #include "rshim.h"
++#ifdef __linux__
++#include "rshim_dma_vfio.h"
++#endif
+ 
+ /* Our Vendor/Device IDs. */
+ #define TILERA_VENDOR_ID            0x15b3
+@@ -143,6 +146,8 @@
+ #ifdef __linux__
+ static const char *rshim_sys_pci_path;
+ static bool rshim_pcie_has_uio(void);
++/* auto=0, off=1, required=2; applies only to this virtual extension. */
++static int rshim_vmctl_dma_policy;
+ #endif
+ 
+ static inline uint64_t
+@@ -229,6 +234,10 @@
+ 
+   /* BAR size */
+   uint32_t bar_size;
++#ifdef __linux__
++  struct rshim_dma_vfio dma;
++  pthread_mutex_t dma_mutex;
++#endif
+ } rshim_pcie_t;
+ 
+ static const int bf3_rshim_pcie_chan_map[] = {
+@@ -312,10 +321,15 @@
+ }
+ 
+ /* Release pcie resource. */
+-static void rshim_pcie_mmap_release(rshim_pcie_t *dev)
++static void rshim_pcie_mmap_release_locked(rshim_pcie_t *dev)
+ {
+   volatile void *ptr;
++  int rc;
+   rshim_pcie_enable_irq(dev, false);
++  rc = rshim_dma_vfio_unmap(&dev->dma);
++  if (rc)
++    RSHIM_WARN("rshim%d vmctl-dma unmap error=%d; retaining buffer until VFIO closes\n",
++               dev->bd.index, rc);
+ 
+   ptr = dev->rshim_regs;
+   if (ptr) {
+@@ -338,6 +352,14 @@
+     close(dev->container_fd);
+     dev->container_fd = -1;
+   }
++  rshim_dma_vfio_free(&dev->dma);
++}
++
++static void rshim_pcie_mmap_release(rshim_pcie_t *dev)
++{
++  pthread_mutex_lock(&dev->dma_mutex);
++  rshim_pcie_mmap_release_locked(dev);
++  pthread_mutex_unlock(&dev->dma_mutex);
+ }
+ 
+ static void rshim_pcie_bind(rshim_pcie_t *dev, bool enable)
+@@ -609,8 +631,11 @@
+   }
+ 
+   if (!(group_status.flags & VFIO_GROUP_FLAGS_CONTAINER_SET)) {
+-    ioctl(group_fd, VFIO_GROUP_SET_CONTAINER, &container_fd);
+-    ioctl(container_fd, VFIO_SET_IOMMU, VFIO_TYPE1_IOMMU);
++    if (ioctl(group_fd, VFIO_GROUP_SET_CONTAINER, &container_fd) < 0 ||
++        ioctl(container_fd, VFIO_SET_IOMMU, VFIO_TYPE1_IOMMU) < 0) {
++      rc = -errno;
++      goto fail;
++    }
+   }
+ 
+   snprintf(path, sizeof(path), "%04x:%02x:%02x.%d", dev->domain,
+@@ -772,6 +797,7 @@
+     return 0;
+   }
+ 
++  pthread_mutex_lock(&dev->dma_mutex);
+   if (dev->mmap_mode == RSHIM_PCIE_MMAP_VFIO)
+     rc = rshim_pcie_mmap_vfio(dev);
+   else if (dev->mmap_mode == RSHIM_PCIE_MMAP_UIO)
+@@ -779,6 +805,27 @@
+   else if (dev->mmap_mode == RSHIM_PCIE_MMAP_DIRECT)
+     rc = rshim_pcie_mmap_direct(dev);
+ 
++  if (!rc && rshim_vmctl_dma_policy != 1) {
++    int dma_rc = -ENOTSUP;
++    dev->dma.setup_stage = "vfio-backend";
++    if (dev->mmap_mode == RSHIM_PCIE_MMAP_VFIO)
++      dma_rc = rshim_dma_vfio_setup(&dev->dma, dev->device_fd,
++                                    dev->container_fd, dev->rshim_regs,
++                                    dev->bar_size, BOOT_BUF_SIZE);
++    if (dev->dma.transport.enabled) {
++      RSHIM_INFO("rshim%d vmctl-dma enabled max_chunk=%zu\n",
++                  dev->bd.index, dev->dma.transport.capacity);
++    } else if (rshim_vmctl_dma_policy == 2) {
++      rc = dma_rc ? dma_rc : -ENOTSUP;
++      RSHIM_ERR("rshim%d vmctl-dma required but unavailable stage=%s error=%d\n",
++                 dev->bd.index, dev->dma.setup_stage, rc);
++      rshim_pcie_mmap_release_locked(dev);
++    } else if (dma_rc) {
++      RSHIM_WARN("rshim%d vmctl-dma unavailable; using FIFO stage=%s error=%d\n",
++                  dev->bd.index, dev->dma.setup_stage, dma_rc);
++    }
++  }
++  pthread_mutex_unlock(&dev->dma_mutex);
+   return rc;
+ }
+ 
+@@ -1147,6 +1194,72 @@
+   return rc;
+ }
+ 
++#ifdef __linux__
++static void rshim_pcie_boot_begin(rshim_backend_t *bd)
++{
++  rshim_pcie_t *dev = container_of(bd, rshim_pcie_t, bd);
++  pthread_mutex_lock(&dev->dma_mutex);
++  rshim_dma_begin(&dev->dma.transport);
++  pthread_mutex_unlock(&dev->dma_mutex);
++}
++
++static int rshim_pcie_boot_defer_close(rshim_backend_t *bd)
++{
++  rshim_pcie_t *dev = container_of(bd, rshim_pcie_t, bd);
++  struct rshim_dma *dma = &dev->dma.transport;
++  int defer;
++  pthread_mutex_lock(&dev->dma_mutex);
++  defer = dma->mode != RSHIM_DMA_FIFO &&
++          (dma->enabled || dma->mode == RSHIM_DMA_ACTIVE ||
++           dma->mode == RSHIM_DMA_FAILED);
++  pthread_mutex_unlock(&dev->dma_mutex);
++  return defer;
++}
++
++static ssize_t rshim_pcie_boot_write(rshim_backend_t *bd, const char *buf,
++                                      size_t count)
++{
++  rshim_pcie_t *dev = container_of(bd, rshim_pcie_t, bd);
++  struct rshim_dma *dma = &dev->dma.transport;
++  int was_failed;
++  ssize_t rc;
++  pthread_mutex_lock(&dev->dma_mutex);
++  was_failed = dma->mode == RSHIM_DMA_FAILED;
++  if (dma->enabled && count > dma->capacity)
++    count = dma->capacity;
++  rc = rshim_dma_write(dma, buf, count);
++  if (rc < 0 && rc != -EOPNOTSUPP && !was_failed)
++    RSHIM_ERR("rshim%d vmctl-dma boot write failed error=%zd\n", bd->index, rc);
++  pthread_mutex_unlock(&dev->dma_mutex);
++  return rc;
++}
++
++static void rshim_pcie_boot_abort(rshim_backend_t *bd, int error)
++{
++  rshim_pcie_t *dev = container_of(bd, rshim_pcie_t, bd);
++  pthread_mutex_lock(&dev->dma_mutex);
++  rshim_dma_abort(&dev->dma.transport, error);
++  pthread_mutex_unlock(&dev->dma_mutex);
++}
++
++static void rshim_pcie_boot_end(rshim_backend_t *bd, int error)
++{
++  rshim_pcie_t *dev = container_of(bd, rshim_pcie_t, bd);
++  struct rshim_dma *dma = &dev->dma.transport;
++  const char *mode;
++  pthread_mutex_lock(&dev->dma_mutex);
++  if (dma->error)
++    error = dma->error;
++  if (!error && dma->pending)
++    error = -ECANCELED;
++  mode = error ? "failed" : dma->mode == RSHIM_DMA_ACTIVE ? "dma" : "fifo";
++  RSHIM_INFO("rshim%d vmctl-dma boot-close mode=%s chunks=%llu bytes=%llu error=%d\n",
++              bd->index, mode, (unsigned long long)dma->chunks,
++              (unsigned long long)dma->bytes, error);
++  pthread_mutex_unlock(&dev->dma_mutex);
++}
++#endif
++
+ static void rshim_pcie_delete(rshim_backend_t *bd)
+ {
+   rshim_pcie_t *dev = container_of(bd, rshim_pcie_t, bd);
+@@ -1222,8 +1335,8 @@
+     rc = rshim_pcie_mmap(dev, true);
+ 
+     /* Fall-back to uio if failed. */
+-    if (rc < 0 && dev->mmap_mode == RSHIM_PCIE_MMAP_VFIO &&
+-        rshim_pcie_has_uio()) {
++    if (rc < 0 && rshim_vmctl_dma_policy != 2 &&
++        dev->mmap_mode == RSHIM_PCIE_MMAP_VFIO && rshim_pcie_has_uio()) {
+       RSHIM_INFO("rshim%d fall-back to uio\n", bd->index);
+       rshim_pcie_bind(dev, false);
+       dev->pci_path = SYS_UIO_PCI_PATH;
+@@ -1234,7 +1347,8 @@
+     }
+ 
+     /* Fall-back to direct map if failed. */
+-    if (rc < 0 && dev->mmap_mode != RSHIM_PCIE_MMAP_DIRECT) {
++    if (rc < 0 && rshim_vmctl_dma_policy != 2 &&
++        dev->mmap_mode != RSHIM_PCIE_MMAP_DIRECT) {
+       RSHIM_INFO("rshim%d fall-back to direct io\n", bd->index);
+       rshim_pcie_bind(dev, false);
+       dev->pci_path = NULL;
+@@ -1368,6 +1482,14 @@
+     bd->destroy = rshim_pcie_delete;
+     bd->enable_device = rshim_pcie_enable;
+     bd->pcie_refresh_dev = rshim_pcie_refresh_dev;
++#ifdef __linux__
++    pthread_mutex_init(&dev->dma_mutex, NULL);
++    bd->boot_transport_begin = rshim_pcie_boot_begin;
++    bd->boot_transport_defer_close = rshim_pcie_boot_defer_close;
++    bd->boot_transport_write = rshim_pcie_boot_write;
++    bd->boot_transport_abort = rshim_pcie_boot_abort;
++    bd->boot_transport_end = rshim_pcie_boot_end;
++#endif
+     dev->write_count = 0;
+     dev->device_fd = -1;
+     dev->group_fd = -1;
+@@ -1532,6 +1654,17 @@
+   int rc;
+ 
+ #ifdef __linux__
++  const char *dma_policy = getenv("RSHIM_VMCTL_DMA");
++  if (!dma_policy || !strcmp(dma_policy, "auto"))
++    rshim_vmctl_dma_policy = 0;
++  else if (!strcmp(dma_policy, "off"))
++    rshim_vmctl_dma_policy = 1;
++  else if (!strcmp(dma_policy, "required"))
++    rshim_vmctl_dma_policy = 2;
++  else {
++    RSHIM_ERR("RSHIM_VMCTL_DMA must be auto, off, or required\n");
++    return -EINVAL;
++  }
+   if (rshim_pcie_has_vfio()) {
+     rshim_pcie_mmap_mode = RSHIM_PCIE_MMAP_VFIO;
+     rshim_sys_pci_path = SYS_VFIO_PCI_PATH;

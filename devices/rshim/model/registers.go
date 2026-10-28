@@ -40,3 +40,37 @@ const (
 	ResetKey     uint64 = 0xca710001
 	ResetPending uint64 = 1 << 33
 )
+
+// Boot DMA is an optional vmctl extension, discovered through the PCI vendor
+// capability. The stock BlueField register map and FIFO counts are unchanged.
+const (
+	DMACapabilityBytes = 32
+	DMAMagic           = 0x4d485352 // "RSHM" in little endian.
+	DMAVersion         = 1
+	// Version one copies coherent shared guest RAM with the host CPU, after
+	// the guest's publication barrier, and finishes the copy before acceptance.
+	// This is an emulated-memory contract, not physical PCI NoSnoop support.
+	DMAFlags                  = 1
+	DMAMaxChunk               = 1 << 20
+	DMAQueueChunks            = 4
+	DMARegisterBase    uint64 = 0x700000
+	DMARegisterSpan    uint64 = 0x100
+	DMAAddress         uint64 = DMARegisterBase + 0x00
+	DMALength          uint64 = DMARegisterBase + 0x08
+	DMASession         uint64 = DMARegisterBase + 0x10
+	DMAExpectedSession uint64 = DMARegisterBase + 0x18
+	DMADoorbell        uint64 = DMARegisterBase + 0x20
+	DMACompleted       uint64 = DMARegisterBase + 0x28
+	DMAStatus          uint64 = DMARegisterBase + 0x30
+	DMAMaximum         uint64 = DMARegisterBase + 0x38
+)
+
+const (
+	DMAIdle uint64 = iota
+	DMAAccepted
+	DMABusy
+	DMAInvalid
+	DMAFault
+	DMAStale
+	DMAUnavailable
+)

@@ -21,6 +21,8 @@ type Frontend struct {
 	notifier device.Notifier
 	fault    error
 	reported bool
+	memory   device.Memory
+	dma      dmaState
 }
 
 func (f *Frontend) fail(err error) {
@@ -35,6 +37,13 @@ func (f *Frontend) Read(offset uint64, size uint32) uint64 {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.fault == nil {
+		if dmaRegister(offset) {
+			value, err := f.readDMA(offset, size)
+			if err != nil {
+				warnDMA(err)
+			}
+			return value
+		}
 		value, err := f.board.Read(offset, size)
 		if err == nil {
 			return value
@@ -50,6 +59,12 @@ func (f *Frontend) Write(offset, value uint64, size uint32) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.fault != nil {
+		return
+	}
+	if dmaRegister(offset) {
+		if err := f.writeDMA(offset, value, size); err != nil {
+			warnDMA(err)
+		}
 		return
 	}
 	if err := f.board.Write(offset, value, size); err != nil {

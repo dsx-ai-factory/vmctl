@@ -46,6 +46,17 @@ func setup(d *native.Setup) error {
 	if err := d.BAR(model.BARSize, f.Read, f.Write); err != nil {
 		return err
 	}
+	if err := d.EnableDMA(); err != nil {
+		return err
+	}
+	memory, err := d.Host().Memory()
+	if err != nil {
+		return err
+	}
+	f.SetDMA(memory)
+	if err := d.PCIVendorCapability(model.DMACapabilityBytes, frontend.ReadDMACapability, nil); err != nil {
+		return err
+	}
 	if err := d.NoInterrupts(); err != nil {
 		return err
 	}
@@ -119,7 +130,7 @@ func setup(d *native.Setup) error {
 	}
 	// A PCI function reset must not fabricate a DPU reboot or erase the
 	// board's scratchpads. Actual DPU resets require a lifecycle consumer.
-	if err := d.OnReset(func() {}); err != nil {
+	if err := d.OnReset(f.ResetDMA); err != nil {
 		return err
 	}
 	return d.Attach()
