@@ -25,7 +25,6 @@ readonly LOCAL_LIBRARY_BUILD_SCRIPT="$REPOSITORY_DIR/scripts/build-local-library
 readonly LIBRARY_KVM_CHECK="$REPOSITORY_DIR/scripts/require-library-kvm.sh"
 readonly L0_RUNNER="$REPOSITORY_DIR/integration/scripts/run-l0-acceptance.sh"
 readonly BMC_TEMPLATE="$REPOSITORY_DIR/library/bmc/build/Image.pkr.hcl"
-readonly DPU_TEMPLATE="$REPOSITORY_DIR/library/dpu/build/Image.pkr.hcl"
 readonly BMC_TEST="$REPOSITORY_DIR/library/bmc/tests/redfish-power/test.sh"
 readonly NETWORK_STACK_TEST="$REPOSITORY_DIR/library/tests/network-stack/test.sh"
 
@@ -234,11 +233,8 @@ for contract in \
 done
 for image in \
     ubuntu-26.04-amd64 ubuntu-26.04-arm64 vmctl-dev-amd64 vmctl-dev-arm64 \
-    bmc-amd64 bmc-arm64 dhcp-amd64 dhcp-arm64 dpu nat-amd64 nat-arm64 \
-    nico-deps-amd64 nico-deps-arm64 \
-    nico-images-amd64 nico-images-arm64 \
-    nico-dpf-amd64 nico-dpf-arm64 \
-    nico-pxe-amd64 nico-pxe-arm64 pxe-amd64 pxe-arm64; do
+    bmc-amd64 bmc-arm64 dhcp-amd64 dhcp-arm64 nat-amd64 nat-arm64 \
+    pxe-amd64 pxe-arm64; do
   if grep -Fq -- "          - $image" "$LIBRARY_WORKFLOW"; then
     continue
   fi
@@ -288,7 +284,6 @@ done
 for source in \
     "$LOCAL_LIBRARY_BUILD_SCRIPT" \
     "$LIBRARY_BUILD_SCRIPT" \
-    "$REPOSITORY_DIR/examples/nico-local/prepare.sh" \
     "$REPOSITORY_DIR/examples/simple-pxe/run.sh"; do
   if grep -Fq -- 'require-library-kvm.sh' "$source"; then
     continue
@@ -551,7 +546,7 @@ if rg_matches -n 'shims/build-(amd64|arm64)|output/shims|vm-bmc-virsh|nico-hardw
   printf '  hint: keep image-specific source staging and validation in each image directory\n' >&2
   exit 1
 fi
-if rg_matches -n 'provisioner "shell-local"' "$BMC_TEMPLATE" "$DPU_TEMPLATE"; then
+if rg_matches -n 'provisioner "shell-local"' "$BMC_TEMPLATE"; then
   printf 'Library image templates invoke host-side provisioners.\n' >&2
   printf '  hint: stage source inputs and compile them inside the image build guest\n' >&2
   exit 1

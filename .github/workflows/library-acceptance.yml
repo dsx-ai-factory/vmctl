@@ -19,17 +19,8 @@ on:
           - bmc-arm64
           - dhcp-amd64
           - dhcp-arm64
-          - dpu
           - nat-amd64
           - nat-arm64
-          - nico-deps-amd64
-          - nico-deps-arm64
-          - nico-images-amd64
-          - nico-images-arm64
-          - nico-dpf-amd64
-          - nico-dpf-arm64
-          - nico-pxe-amd64
-          - nico-pxe-arm64
           - pxe-amd64
           - pxe-arm64
 

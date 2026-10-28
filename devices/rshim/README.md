@@ -140,7 +140,7 @@ All six VMs were removed after collection.
 Deployment setup then stalled because DPF's NAD controller always selected
 `interface_type: dpdk`, while this fixture uses kernel OVS. Authenticated RShim
 login showed actual SF link-up events and OVS rejecting the DPDK port type.
-The fixture now installs `hostagent/ovs-cni.py` in a separate plugin directory
+The fixture now installs the removed `hostagent/ovs-cni.py` in a separate plugin directory
 selected through the released Multus chart's `binDir` value. It translates only
 the port type for `br-sfc` and `br-hbn`, then invokes the unchanged released OVS
 CNI binary. Device allocation, network namespaces, IPAM, chaining, plugin
@@ -167,7 +167,7 @@ Regression tests exercise the installer hook and default-network ordering.
 second installation cycle. The fixture's `rshim-uplink` Netplan ID and DPF's
 MTU entry under the actual interface name generated competing networkd files.
 After reboot, the MTU-only file won and the egress interface was no longer a
-bridge member. `hostagent/host-bridge.py` now uses the kernel interface name for
+bridge member. the removed `hostagent/host-bridge.py` now uses the kernel interface name for
 both the Netplan ID and match. A regression runs the real Netplan generator
 with DPF's MTU update and checks the resulting bridge binding. Applying this
 configuration restored both host routes and allowed both DPUs to join.
@@ -347,7 +347,7 @@ go -C devices/rshim test ./tmfifo -run '^$' -fuzz FuzzDecoder -fuzztime 10s
 The fixture's Python regressions run without starting VMs:
 
 ```sh
-for test in devices/rshim/standalone/*-test.py devices/rshim/standalone/hostagent/*-test.py; do
+for test in devices/rshim/standalone/*-test.py; do
   python3 "$test" || exit
 done
 ```
@@ -539,37 +539,18 @@ around command output without accepting the echoed command as success:
 python3 devices/rshim/standalone/activation-console-test.py
 ```
 
-The separate [HostAgent topology](standalone/hostagent/vm.yaml) uses two actual
-host/DPU pairs, the existing mlx5 direct fabric frontend, and two isolated
-TMFIFO links. Its node image, Kubernetes control planes, upstream PCI discovery,
-DPF operator and two three-container DMS pods have started successfully. The
-unchanged DPF runner exercises two DPU nodes with provisioning enabled. The
-acceptance table above distinguishes completed test cases from setup checks.
-
-The control-plane image pins Kubernetes v1.34.0 because the unchanged DPF
-cluster prerequisite checks that exact version. Test workloads are built from
-the pinned upstream source and served by a TLS registry on the management VM's
-private interface. The generated flavor installs its public certificate through
-`bf.cfg`. This registry and its storage disappear with the management VM.
-
-```sh
-bash devices/rshim/standalone/hostagent/build-node.sh management
-bash devices/rshim/standalone/hostagent/build-node.sh control-plane
-examples/dpf/test-configs/build-runner.sh /tmp/rshim-dpf-runner
-examples/dpf/test-configs/build-images.sh /tmp/rshim-dpf-runner /tmp/rshim-dpf-images
-vm stack up -f devices/rshim/standalone/hostagent/vm.yaml
-bash devices/rshim/standalone/hostagent/unattended-console.sh
-bash devices/rshim/standalone/hostagent/bootstrap.sh
-bash devices/rshim/standalone/hostagent/configure.sh /tmp/rshim-dpf-images
-bash devices/rshim/standalone/hostagent/run-core.sh /tmp/rshim-dpf-runner all /tmp/rshim-reboot-results
-# Collect reports, then remove the entire topology, including after failures.
-vm stack down --force -f devices/rshim/standalone/hostagent/vm.yaml
-```
+The HostAgent topology and the cross-release DPF upgrade fixture that were
+checked in under `standalone/hostagent` have been removed from core. The
+supported DPF lab is [`examples/dpf`](https://github.com/NVIDIA-dev/vmctl-examples/tree/main/examples/dpf) in the
+vmctl-examples repository; it provisions two virtual DPUs with the stock BFB
+through this device. The v25.10.1-to-v26.4.0 DMS upgrade case is not carried
+over. The runs recorded below (`hostagent-N`, `upgrade-N`) used the removed
+fixture and are kept as historical evidence.
 
 Host Multus preserves the existing Flannel primary-network name and plugins.
 The initial chart default created a second IPAM allocation pool and duplicate
 pod addresses, preventing controller API access. The repaired fixture keeps
-existing allocations in the same pool; `hostagent/host-cni-test.py` covers this
+existing allocations in the same pool; the removed `hostagent/host-cni-test.py` covers this
 identity requirement. Failures in these setup prerequisites do not count as
 executed or passing DPF cases.
 
@@ -595,7 +576,7 @@ the TMFIFO interface name available during bootstrap and selects kernel DMFS
 before enabling switchdev. The physical-board `ib_umad` module hook is replaced
 with a normal module load; a checked systemd service performs the virtual NIC
 configuration. The flavor uses the modeled 63-SF, 228-vector PCI profile.
-`hostagent/platform-config-test.py` exercises early file installation and the
+the removed `hostagent/platform-config-test.py` exercises early file installation and the
 steering transition, including rejecting an unsupported active mode. It also
 checks the previous-release registry listener and preserves the current-release
 operator profile.
@@ -874,7 +855,7 @@ nodes. An empty pod list is not evidence of upgrade coverage. These selectors
 are the acceptance selectors. Execution results and remaining gates are
 recorded above.
 
-`hostagent/verify-dms-upgrade.py` adds independent evidence checks for snapshots
+the removed `hostagent/verify-dms-upgrade.py` adds independent evidence checks for snapshots
 from both hosts: ready DMS and HostAgent containers, distinct release tags,
 replaced pod UIDs and changed running image IDs. It accounts for v25.10.1
 running RShim inside DMS and v26.4.0 moving it to a restartable init container,
@@ -981,22 +962,10 @@ upgrade; failures retain their exit code and detailed serial evidence.
 `upgrade-12` passed all baseline tests with the corrected service-chain inputs;
 its report-helper failure and the subsequent rerun are described above.
 
-```sh
-bash devices/rshim/standalone/hostagent/build-upgrade-runner.sh /tmp/rshim-dpf-previous
-vm stack up -f devices/rshim/standalone/hostagent/vm.yaml
-bash devices/rshim/standalone/hostagent/bootstrap.sh /tmp/rshim-dpf-previous
-bash devices/rshim/standalone/hostagent/configure.sh /tmp/rshim-dpf-images v25.10.1
-bash devices/rshim/standalone/hostagent/run-upgrade.sh \
-  /tmp/rshim-dpf-previous/runner /tmp/rshim-dpf-runner /tmp/rshim-upgrade-results
-# Collect reports before cleanup, including after failures.
-bash devices/rshim/standalone/hostagent/collect.sh /tmp/rshim-upgrade-results/guests
-vm stack down --force -f devices/rshim/standalone/hostagent/vm.yaml
-```
-
 ## Findings
 
-Investigation used DPF v26.4.0, the existing [standalone DPF
-example](../../examples/dpf/README.md), and the consolidated
+Investigation used DPF v26.4.0, the existing [DPF
+example](https://github.com/NVIDIA-dev/vmctl-examples/tree/main/examples/dpf), and the consolidated
 [mlx5 device](../mlx5/README.md).
 
 ### HostAgent consumes a hardware-backed RShim interface

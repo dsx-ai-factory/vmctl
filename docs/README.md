@@ -93,7 +93,6 @@ core checkout; the combined site and Fern integration live separately.
 ## Accepted examples
 
 - [Simple PXE acceptance](simple-pxe-acceptance.md)
-- [Behavioral DPU and NICo acceptance](dpu-and-nico.md)
 
 These documents record accepted behavior; they are not a complete example
 catalog. Browse [examples/](../examples/) for maintained runnable examples, including

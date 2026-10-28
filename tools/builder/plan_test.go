@@ -291,8 +291,8 @@ func TestRunTreeIncludesBuildDirectoryHierarchy(t *testing.T) {
 	library := t.TempDir()
 	writeRecipe(t, library, "roots/base/build", "library/base", "")
 	writeRecipe(t, library, "network/dhcp/build", "library/network/dhcp", "library/base")
-	writeRecipe(t, library, "nico/control-plane/build", "library/nico", "library/base")
-	writeRecipe(t, library, "nico/deps/build", "library/nico-deps", "library/base")
+	writeRecipe(t, library, "platform/control-plane/build", "library/platform", "library/base")
+	writeRecipe(t, library, "platform/deps/build", "library/platform-deps", "library/base")
 	var output bytes.Buffer
 	if err := run(t.Context(), []string{"--library-dir", library, "tree"}, &output, rejectingRunner{}); err != nil {
 		t.Fatal(err)
@@ -300,9 +300,9 @@ func TestRunTreeIncludesBuildDirectoryHierarchy(t *testing.T) {
 	want := "library\n" +
 		"├── network\n" +
 		"│   └── dhcp\n" +
-		"├── nico\n" +
-		"│   ├── control-plane (image: nico)\n" +
-		"│   └── deps (image: nico-deps)\n" +
+		"├── platform\n" +
+		"│   ├── control-plane (image: platform)\n" +
+		"│   └── deps (image: platform-deps)\n" +
 		"└── roots\n" +
 		"    └── base\n"
 	if output.String() != want {

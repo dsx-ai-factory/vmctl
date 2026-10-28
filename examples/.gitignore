@@ -1,7 +1,5 @@
 # Local VM state and image build artifacts.
 build/
-# NICo image recipes are source; generated inputs remain ignored at repo root.
-!/nico-local/**/build/
 state/
 .state/
 output/

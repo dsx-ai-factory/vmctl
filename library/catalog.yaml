@@ -37,10 +37,6 @@ images:
     source: network/dhcp/arm64/build
     parent: ubuntu-26.04-arm64
     test: network/dhcp/arm64/leases
-  dpu:
-    source: dpu/build
-    parent: ubuntu-24.04-arm64
-    test: dpu/services
   nat-amd64:
     source: network/nat/build
     parent: ubuntu-26.04-amd64
@@ -57,46 +53,6 @@ images:
     source: network/tor/arm64/build
     parent: ubuntu-26.04-arm64
     test: network/tor/arm64/boots
-  nico-deps-amd64:
-    source: nico/deps/build
-    parent: ubuntu-26.04-amd64
-    test: nico/deps/toolchain
-  nico-deps-arm64:
-    source: nico/deps-arm64/build
-    parent: ubuntu-26.04-arm64
-    test: nico/deps-arm64/toolchain
-  nico-images-amd64:
-    source: nico/images/build
-    parent: nico-deps-amd64
-    test: nico/images/payloads
-  nico-images-arm64:
-    source: nico/images-arm64/build
-    parent: nico-deps-arm64
-    test: nico/images-arm64/payloads
-  nico-dpf-amd64:
-    source: nico/control-plane/build
-    parent: nico-images-amd64
-    test: nico/microk8s
-  nico-dpf-arm64:
-    source: nico/control-plane-dpf-arm64/build
-    parent: nico-images-arm64
-    test: nico/arm64/dpf-microk8s
-  nico-lab-amd64:
-    source: nico/lab/build
-    parent: nico-dpf-amd64
-    test: nico/lab/services
-  nico-lab-arm64:
-    source: nico/lab-arm64/build
-    parent: nico-dpf-arm64
-    test: nico/lab-arm64/services
-  nico-pxe-amd64:
-    source: nico/pxe/build
-    parent: nico-images-amd64
-    test: nico/pxe-microk8s
-  nico-pxe-arm64:
-    source: nico/control-plane-arm64/build
-    parent: nico-images-arm64
-    test: nico/arm64/microk8s
   pxe-amd64:
     source: network/pxe/build
     parent: ubuntu-26.04-amd64
@@ -197,9 +153,6 @@ tests:
   network/dhcp/arm64/leases:
     source: network/dhcp/arm64/tests/leases
     images: [ubuntu-26.04-arm64, dhcp-arm64]
-  dpu/services:
-    source: dpu/tests/services
-    images: [dpu]
   network/nat/gateway:
     source: network/nat/tests/gateway
     images: [nat-amd64]
@@ -212,30 +165,6 @@ tests:
   network/tor/arm64/boots:
     source: network/tor/arm64/tests/boots
     images: [tor-arm64]
-  nico/microk8s:
-    source: nico/control-plane/tests/microk8s
-    images: [nico-dpf-amd64]
-  nico/arm64/dpf-microk8s:
-    source: nico/control-plane-dpf-arm64/tests/microk8s
-    images: [nico-dpf-arm64]
-  nico/pxe-microk8s:
-    source: nico/pxe/tests/microk8s
-    images: [nico-pxe-amd64]
-  nico/arm64/microk8s:
-    source: nico/control-plane-arm64/tests/microk8s
-    images: [nico-pxe-arm64]
-  nico/deps/toolchain:
-    source: nico/deps/tests/toolchain
-    images: [nico-deps-amd64]
-  nico/deps-arm64/toolchain:
-    source: nico/deps-arm64/tests/toolchain
-    images: [nico-deps-arm64]
-  nico/images/payloads:
-    source: nico/images/tests/payloads
-    images: [nico-images-amd64, dpu]
-  nico/images-arm64/payloads:
-    source: nico/images-arm64/tests/payloads
-    images: [nico-images-arm64]
   network/pxe/services:
     source: network/pxe/tests/services
     images: [pxe-amd64]
@@ -246,9 +175,3 @@ tests:
     source: tests/network-stack
     images: [ubuntu-26.04-amd64, dhcp-amd64, nat-amd64, pxe-amd64]
     after_all: true
-  nico/lab/services:
-    source: nico/lab/tests/services
-    images: [nico-lab-amd64]
-  nico/lab-arm64/services:
-    source: nico/lab-arm64/tests/services
-    images: [nico-lab-arm64]

@@ -84,9 +84,9 @@ Examples expose their own imported Just recipes and discover tests from
 ```sh
 just test-examples-list
 just check-examples
-just check-examples nico-local/scout-lifecycle
+just check-examples test-support/error-reporting
 just test-examples
-just test-examples nico-local/scout-lifecycle
+just test-examples test-support/error-reporting
 ```
 
 The definition check validates either the complete catalog or one selected

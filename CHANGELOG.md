@@ -8,7 +8,7 @@ SPDX-License-Identifier: Apache-2.0
 All notable core product changes are recorded here. This project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-Examples, including the NICo lab, demonstrate ways to build on `vm`; they are
+Examples demonstrate ways to build on `vm`; they are
 not part of the core compatibility promise.
 
 ## [1.0.0] - Unreleased
@@ -94,6 +94,15 @@ not part of the core compatibility promise.
 ### Deprecated
 
 - None.
+
+### Removed
+
+- Moved the DPF and NICo labs, the BMC/Redfish example, and the DPU and NICo
+  library images to the vmctl-examples and vmctl-library repositories, and
+  removed the core tests and standalone rigs that depended on them: the
+  HostAgent topology (including its v25.10.1-to-v26.4.0 DMS upgrade case) and
+  the DPU-image mlx5 rigs. The BMC library image and its power-control tests
+  remain in core.
 
 ### Security
 
