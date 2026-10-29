@@ -84,6 +84,9 @@ not part of the core compatibility promise.
 
 ### Fixed
 
+- The emulated mlx5 host PF sizes its CQ, SQ, RQ, TIR and RQT limits by its
+  completion vectors instead of a fixed 64, so guests with more than 12 CPUs
+  can open an mlx5e channel per CPU.
 - x86_64 guests running under QEMU TCG default to its portable `qemu64` CPU
   model instead of the synthetic `max` model, while images and stacks can opt
   into `max` or another required CPU expression. The Ubuntu 26.04 integration

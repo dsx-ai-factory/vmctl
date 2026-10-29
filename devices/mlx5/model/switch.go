@@ -69,6 +69,14 @@ func (m *Model) maximumCaps() [256]byte {
 			set(caps[:], "cmd_hca_cap", name, m.objectLimitLog(kind))
 		}
 	}
+	if m.hostPF() {
+		for name, kind := range map[string]uint16{
+			"log_max_tir": 0x900, "log_max_rqt": 0x916,
+			"log_max_cq": 0x400, "log_max_sq": 0x904, "log_max_rq": 0x908,
+		} {
+			set(caps[:], "cmd_hca_cap", name, m.objectLimitLog(kind))
+		}
+	}
 	return caps
 }
 
@@ -114,7 +122,32 @@ func (m *Model) objectLimit(kind uint16) uint32 {
 			return 1 << bits.Len32(vports*(1+MSIXVectors)-1)
 		}
 	}
+	if m.hostPF() {
+		// mlx5e opens one channel per CPU, up to the completion vectors. Each channel has RX, TX, XDP-SQ and two control
+		// CQs and four SQs (TX, XDP and two control), plus a drop CQ and RQ for the function; an MTU change opens the
+		// replacement set before closing the old one. Receive steering adds a direct and an XSK TIR and RQT per channel
+		// to the RSS and PTP ones. Bound all of it by the vectors, not by the CPU count: 64 objects stopped a 24-CPU
+		// host at CREATE_CQ.
+		switch kind {
+		case 0x400:
+			return 1 << bits.Len32(1+2*MSIXVectors*5-1)
+		case 0x904:
+			return 1 << bits.Len32(2*MSIXVectors*4-1)
+		case 0x908:
+			return 1 << bits.Len32(1+2*MSIXVectors-1)
+		case 0x900:
+			return 1 << bits.Len32(11+1+2*MSIXVectors-1)
+		case 0x916:
+			return 1 << bits.Len32(1+1+2*MSIXVectors-1)
+		}
+	}
 	return 64
+}
+
+// hostPF is the host-side PF of the device: no SFs (the DPU PFs declare them), not a VF or SF, not the DPU's embedded
+// manager and not a DPU-side stand-in for a remote host function.
+func (m *Model) hostPF() bool {
+	return m.parent == nil && m.sf == nil && !m.sfSupported && !m.embedded && !m.remoteHostPort
 }
 
 func (m *Model) objectLimitLog(kind uint16) uint64 {
