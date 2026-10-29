@@ -8,6 +8,8 @@ import (
 	"encoding/binary"
 	"fmt"
 	"testing"
+
+	"github.com/nvidia-dev/vmctl/devices/mlx5/internal/limits"
 )
 
 type testLink struct {
@@ -383,7 +385,7 @@ func TestTCPSegmentationChecksumsSequenceAndFlags(t *testing.T) {
 			if !bytes.Equal(payload, packet[54:]) {
 				t.Fatal("segmentation changed payload")
 			}
-			if _, ok := segmentTCP(packet, 9238); ok {
+			if _, ok := segmentTCP(packet, limits.MaxFrame); ok {
 				t.Fatal("segmentation exceeds maximum frame including headers")
 			}
 		})

@@ -8,9 +8,11 @@ package limits
 // after host reset; the factory configuration continues to expose two VFs.
 const MaxVFs = 32
 
-// MaxMTU is the largest Linux Ethernet payload. mlx5's PMTU includes the
-// Ethernet header, VLAN tag and FCS, which mlx5e subtracts from max_mtu.
-const MaxMTU = 9216
+// MaxMTU is the largest Linux Ethernet payload, ConnectX-7's 9978 (PMTU
+// max_mtu 10000). mlx5's PMTU includes the Ethernet header, VLAN tag and FCS,
+// which mlx5e subtracts from max_mtu. DPDK's mlx5 PMD keeps further headroom,
+// so a 9216-byte jumbo MTU on a DPDK datapath needs more than 9216 here.
+const MaxMTU = 9978
 const MaxFrame = MaxMTU + 22
 
 // SoftwareQueueDepth bounds the internal switch, transport demultiplexer, and

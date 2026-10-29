@@ -54,3 +54,14 @@ func TestFlavorGlobalPCIRequest(t *testing.T) {
 		t.Fatalf("saved VF allocation: %+v %v", config, err)
 	}
 }
+
+func TestFlavorPFPCIReservesFewerSFs(t *testing.T) {
+	store, _ := openTestStore(t, ZeroTrust)
+	for total, want := range map[uint32]byte{30: 0, 63: 0, 64: 7} {
+		data := nvProfile(NVPFPCI)
+		binary.BigEndian.PutUint32(data, 10<<24|1<<23|total)
+		if _, status, err := store.NVConfig(t.Context(), DPU, NVPFPCI, true, false, data); err != nil || status != want {
+			t.Fatalf("PF_TOTAL_SF=%d: status %d %v, want %d", total, status, err, want)
+		}
+	}
+}

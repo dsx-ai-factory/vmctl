@@ -84,6 +84,10 @@ not part of the core compatibility promise.
 
 ### Fixed
 
+- The emulated mlx5 accepts next-boot PF_TOTAL_SF values below 63, as
+  BlueField-3 firmware does, instead of rejecting any SF count but 63.
+- The emulated mlx5 advertises ConnectX-7's 9978-byte maximum MTU instead of
+  9216, so a 9216-byte jumbo MTU fits a DPDK datapath's extra headroom.
 - x86_64 guests running under QEMU TCG default to its portable `qemu64` CPU
   model instead of the synthetic `max` model, while images and stacks can opt
   into `max` or another required CPU expression. The Ubuntu 26.04 integration

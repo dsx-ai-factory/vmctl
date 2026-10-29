@@ -63,8 +63,10 @@ func validNVProfile(kind uint32, data []byte) bool {
 	case NVLinkPort1, NVLinkPort2:
 		return len(data) == 4 && w(0) == 2<<2
 	case NVPFPCI, NVPFPCI | 1<<10:
-		// The fixed hardware profile has 63 one-MiB SFs and 228 vectors.
-		return len(data) == 16 && w(0) == 10<<24|1<<23|63 && w(4) == 228 && w(8) == 0 && w(12) == 0
+		// The hardware profile has 63 one-MiB SFs and 228 vectors. As on BlueField-3, next-boot configuration may
+		// reserve fewer SFs (PF_TOTAL_SF below 63) within that capacity, but not more.
+		return len(data) == 16 && w(0)&^0xffff == 10<<24|1<<23 && w(0)&0xffff <= 63 && w(4) == 228 && w(8) == 0 &&
+			w(12) == 0
 	}
 	return false
 }
