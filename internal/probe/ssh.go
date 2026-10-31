@@ -95,7 +95,7 @@ func (p SSHProvider) Check(ctx context.Context, machine domain.Machine, spec dom
 		client = toolssh.NewLive(nil, nil, nil)
 	}
 	result, err := client.Run(ctx, toolssh.SessionRequest{
-		VMExecutable: executable, IdentityPath: managedIdentity.PrivateKeyPath,
+		VMExecutable: executable, IdentityPath: managedIdentity.PrivateKeyPath, KnownHostsPath: managedIdentity.KnownHostsPath,
 		MachineID: machine.ID, VsockCID: machine.VsockCID, User: user,
 		Command: spec.Command,
 	})
