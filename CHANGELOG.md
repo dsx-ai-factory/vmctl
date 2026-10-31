@@ -103,6 +103,11 @@ not part of the core compatibility promise.
   image pins `qemu64` for boot readiness.
 - Failed L1 compatibility runs retain bounded machine, console, cloud-init,
   and network diagnostics before teardown.
+- QEMU no longer refuses to start a machine with a config drive, a NIC, and an
+  inserted medium or data volume: volumes now follow every explicitly
+  addressed PCI device, so automatic placement cannot take the NIC's slot.
+- Firmware can read an inserted medium that is not the boot target: every
+  medium is in the boot order after the primary disk.
 
 ### Deprecated
 
