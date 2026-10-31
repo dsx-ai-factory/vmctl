@@ -277,18 +277,22 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 	return executable, args, nil
 }
 
-// mediaBootIndexBase orders inserted media after the root disk (1) and a
-// one-shot network boot (1 or 2).
+// mediaBootIndexBase orders the other inserted media after the root disk (1)
+// during a one-time media boot.
 const mediaBootIndexBase = 10
 
 // volumeArguments attaches data and media volumes. They follow every device
 // with an explicit PCI address so that QEMU's automatic placement cannot give
 // a volume a slot reserved for a NIC, vsock or the probe serial bus; emitted
 // before the NICs, a volume took slot 0x3 whenever a config drive was present
-// and QEMU refused to start. Every medium is in the boot order, after the
-// disk, because firmware connects only boot-order devices: a medium that is
-// not the one-shot boot target stays readable by a boot loader. Data volumes
-// stay out of the boot order.
+// and QEMU refused to start.
+//
+// While a one-time media boot is armed, the other inserted media follow the
+// disk in the boot order, because firmware connects only boot-order devices:
+// the media being booted can then read a companion medium, such as a
+// configuration image. Otherwise media are not in the boot order, so an
+// unbootable disk never falls through to an inserted medium. Data volumes are
+// never in the boot order.
 func volumeArguments(request StartRequest) []string {
 	var args []string
 	for index, volume := range request.Volumes {
@@ -301,7 +305,7 @@ func volumeArguments(request StartRequest) []string {
 		device := "virtio-blk-pci,id=" + deviceID + ",drive=" + driveID + ",serial=" + volume.Serial
 		if volume.ID != "" && volume.ID == request.BootOnceVolumeID {
 			device += ",bootindex=0"
-		} else if volume.Media {
+		} else if volume.Media && request.BootOnceVolumeID != "" {
 			device += ",bootindex=" + strconv.Itoa(mediaBootIndexBase+index)
 		}
 		args = append(args, "-drive", drive, "-device", device)

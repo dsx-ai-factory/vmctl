@@ -49,10 +49,11 @@ func TestVolumesFollowExplicitlyAddressedDevices(t *testing.T) {
 	}
 }
 
-// Firmware connects only boot-order devices, so an inserted medium that is not
-// the one-shot boot target is listed after the disk; data volumes are not.
-func TestMediaListedAfterDiskAndDataVolumesUnlisted(t *testing.T) {
+// Firmware connects only boot-order devices. During a one-time media boot the
+// other inserted media follow the disk so the booted media can read them.
+func TestArmedMediaBootListsOtherMediaAfterDisk(t *testing.T) {
 	request := StartRequest{Name: "host", Architecture: "aarch64", CPUs: 1, MemoryMiB: 512, DiskPath: "/d.qcow2",
+		BootOnceVolumeID: "os",
 		Volumes: []Volume{
 			{ID: "os", Path: "/os.raw", Serial: "os", ReadOnly: true, Media: true},
 			{ID: "data", Path: "/data.raw", Serial: "data"},
@@ -63,22 +64,41 @@ func TestMediaListedAfterDiskAndDataVolumesUnlisted(t *testing.T) {
 		t.Fatal(err)
 	}
 	joined := strings.Join(args, " ")
-	for _, want := range []string{"id=vm-root-device,drive=vm-root-disk,bootindex=1", "serial=os,bootindex=10", "serial=cfg,bootindex=12"} {
+	for _, want := range []string{"serial=os,bootindex=0", "id=vm-root-device,drive=vm-root-disk,bootindex=1", "serial=cfg,bootindex=12"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("missing %q in %s", want, joined)
 		}
 	}
-	if strings.Contains(joined, "serial=data,bootindex") {
-		t.Fatalf("data volume is in the boot order: %s", joined)
+	if strings.Count(joined, "bootindex=0") != 1 || strings.Contains(joined, "serial=data,bootindex") {
+		t.Fatalf("unexpected one-time media boot order: %s", joined)
 	}
+}
 
-	request.BootOnceVolumeID = "os"
-	_, args, err = commandForHost(request, Runtime{}, "amd64")
-	if err != nil {
-		t.Fatal(err)
-	}
-	joined = strings.Join(args, " ")
-	if !strings.Contains(joined, "serial=os,bootindex=0") || !strings.Contains(joined, "serial=cfg,bootindex=12") || strings.Count(joined, "bootindex=0") != 1 {
-		t.Fatalf("unexpected one-shot media boot order: %s", joined)
+// Without an armed media boot, media stay out of the boot order, so an
+// unbootable disk cannot fall through to an inserted medium; data volumes are
+// never listed.
+func TestUnarmedBootListsNoMedia(t *testing.T) {
+	for _, disk := range []string{"/d.qcow2", ""} {
+		t.Run("disk="+disk, func(t *testing.T) {
+			request := StartRequest{Name: "host", Architecture: "aarch64", CPUs: 1, MemoryMiB: 512, DiskPath: disk,
+				Volumes: []Volume{
+					{ID: "os", Path: "/os.raw", Serial: "os", ReadOnly: true, Media: true},
+					{ID: "data", Path: "/data.raw", Serial: "data"},
+					{ID: "cfg", Path: "/cfg.raw", Serial: "cfg", ReadOnly: true, Media: true},
+				}}
+			_, args, err := commandForHost(request, Runtime{}, "amd64")
+			if err != nil {
+				t.Fatal(err)
+			}
+			joined := strings.Join(args, " ")
+			for _, serial := range []string{"os", "data", "cfg"} {
+				if strings.Contains(joined, "serial="+serial+",bootindex") {
+					t.Fatalf("volume %s is in the boot order: %s", serial, joined)
+				}
+			}
+			if disk != "" && !strings.Contains(joined, "id=vm-root-device,drive=vm-root-disk,bootindex=1") {
+				t.Fatalf("root disk is not first in the boot order: %s", joined)
+			}
+		})
 	}
 }

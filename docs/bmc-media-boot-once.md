@@ -159,11 +159,13 @@ priority while CPUs are paused. Removing its runtime priority before execution
 makes subsequent guest resets use normal boot ordering. Persistent selections
 retain their priority and remain effective for later boots.
 
-Every inserted medium is also in the normal boot order, after the primary disk
-and a one-time network boot, because firmware connects only boot-order
-devices. A boot loader can therefore read an inserted medium, such as a
-configuration image, that is not the boot target. Stack data volumes are not
-in the boot order.
+Firmware connects only boot-order devices. While a one-time media boot is
+armed, the other inserted media follow the primary disk in the boot order, so
+the booted media can read a companion medium such as a configuration image.
+Otherwise inserted media are not in the boot order: an unbootable disk never
+falls through to them, and a diskless machine does not boot them. The guest
+operating system still sees every inserted medium. Stack data volumes are
+never in the boot order.
 
 ## Storage migration
 
