@@ -108,16 +108,27 @@ func buildArguments(request Request) []string {
 		"-p",
 		"-i", request.IdentityPath,
 		"-o", "IdentitiesOnly=yes",
-		"-o", "UserKnownHostsFile=/dev/null",
-		"-o", "StrictHostKeyChecking=no",
-		"-o", "LogLevel=ERROR",
-		"-o", "ProxyCommand=" + proxy,
 	}
+	arguments = append(arguments, hostKeyOptions(request.KnownHostsPath)...)
+	arguments = append(arguments, "-o", "LogLevel=ERROR", "-o", "ProxyCommand="+proxy)
 	remote := request.User + "@vm-" + request.MachineID + ":" + rootedGuestPath(request.GuestPath)
 	if request.Direction == FromMachine {
 		return append(arguments, remote, request.LocalPath)
 	}
 	return append(arguments, request.LocalPath, remote)
+}
+
+// hostKeyOptions verifies guest host keys only against knownHostsPath when it
+// is set; otherwise guest host keys are neither verified nor recorded.
+func hostKeyOptions(knownHostsPath string) []string {
+	if knownHostsPath == "" {
+		return []string{"-o", "UserKnownHostsFile=/dev/null", "-o", "StrictHostKeyChecking=no"}
+	}
+	return []string{
+		"-o", "UserKnownHostsFile=" + knownHostsPath,
+		"-o", "GlobalKnownHostsFile=/dev/null",
+		"-o", "StrictHostKeyChecking=yes",
+	}
 }
 
 func rootedGuestPath(path string) string {

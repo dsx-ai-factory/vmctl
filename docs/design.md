@@ -131,9 +131,14 @@ SPDX-License-Identifier: Apache-2.0
   once to create the managed console socket.
 - Each machine has a stable, non-reserved AF_VSOCK CID. QEMU exposes
   `vhost-vsock-pci`; `vm shell` runs the system SSH client through `vm`'s own
-  AF_VSOCK proxy and manages its private key. Guest host keys are ephemeral:
-  `vm shell` neither verifies nor persists them, so reinstalling or replacing
-  a guest does not require known-host cleanup.
+  AF_VSOCK proxy and manages its private key. Guest host keys are ephemeral by
+  default: `vm shell` neither verifies nor persists them, so reinstalling or
+  replacing a guest does not require known-host cleanup. An operator who
+  provisions guests with known host keys can place an OpenSSH `known_hosts`
+  file at `ssh/identity.known_hosts` in the state directory; `vm shell`,
+  `vm cp`, and SSH readiness probes then trust only that file and refuse a
+  guest whose host key it does not list. `vm` reads that file but never
+  writes it.
 - `vm image build` (and its compatible `vm build` spelling) supplies
   `PKR_VAR_vm_ssh_authorized_key` and the matching
   build-only `PKR_VAR_vm_ssh_private_key_file`. A shell-capable image must

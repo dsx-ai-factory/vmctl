@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -61,6 +62,40 @@ func TestEnsureRejectsIncompleteIdentity(t *testing.T) {
 	}
 	_, err := Ensure(t.Context(), dir)
 	if err == nil || !strings.Contains(err.Error(), "managed SSH identity is incomplete") || !strings.Contains(err.Error(), "missing file: "+privatePath+".pub") {
+		t.Fatalf("Ensure error = %v", err)
+	}
+}
+
+func TestEnsureReportsManagedKnownHostsOnlyWhenPresent(t *testing.T) {
+	dir := t.TempDir()
+	created, err := Ensure(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.KnownHostsPath != "" {
+		t.Fatalf("KnownHostsPath without a known_hosts file = %q", created.KnownHostsPath)
+	}
+	knownHosts := filepath.Join(dir, KnownHostsFile)
+	if err := os.WriteFile(knownHosts, []byte("vm-* ssh-ed25519 AAAA\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reused, err := Ensure(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reused.KnownHostsPath != knownHosts {
+		t.Fatalf("KnownHostsPath = %q, want %q", reused.KnownHostsPath, knownHosts)
+	}
+}
+
+func TestEnsureRejectsNonRegularManagedKnownHosts(t *testing.T) {
+	dir := t.TempDir()
+	knownHosts := filepath.Join(dir, KnownHostsFile)
+	if err := os.Symlink("/dev/null", knownHosts); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Ensure(t.Context(), dir)
+	if err == nil || !strings.Contains(err.Error(), "managed SSH known hosts is not a regular file") || !strings.Contains(err.Error(), "expected path: "+knownHosts) {
 		t.Fatalf("Ensure error = %v", err)
 	}
 }

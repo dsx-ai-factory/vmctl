@@ -15,7 +15,7 @@ import (
 
 func TestOpenDescribesManagedSSHSession(t *testing.T) {
 	ssh := sshdry.New()
-	client := Client{VMExecutable: "/opt/vm tools/vm", Identity: identity.Identity{PrivateKeyPath: "/state/identity"}, SSH: ssh}
+	client := Client{VMExecutable: "/opt/vm tools/vm", Identity: identity.Identity{PrivateKeyPath: "/state/identity", KnownHostsPath: "/state/identity.known_hosts"}, SSH: ssh}
 	machine := domain.Machine{ID: "abcdef", Name: "node", VsockCID: 42, SSHUser: "ubuntu"}
 	command := []string{"printf", "%s\n", "two words", "it's literal", "$HOME"}
 	if err := client.Open(t.Context(), machine, command); err != nil {
@@ -23,10 +23,10 @@ func TestOpenDescribesManagedSSHSession(t *testing.T) {
 	}
 	actions := ssh.Actions()
 	want := toolssh.SessionRequest{
-		VMExecutable: "/opt/vm tools/vm", IdentityPath: "/state/identity",
+		VMExecutable: "/opt/vm tools/vm", IdentityPath: "/state/identity", KnownHostsPath: "/state/identity.known_hosts",
 		MachineID: "abcdef", VsockCID: 42, User: "ubuntu", Command: command,
 	}
-	if len(actions) != 1 || actions[0].Request.MachineID != want.MachineID || actions[0].Request.VMExecutable != want.VMExecutable || actions[0].Request.IdentityPath != want.IdentityPath || actions[0].Request.User != want.User || len(actions[0].Request.Command) != len(want.Command) {
+	if len(actions) != 1 || actions[0].Request.MachineID != want.MachineID || actions[0].Request.VMExecutable != want.VMExecutable || actions[0].Request.IdentityPath != want.IdentityPath || actions[0].Request.KnownHostsPath != want.KnownHostsPath || actions[0].Request.User != want.User || len(actions[0].Request.Command) != len(want.Command) {
 		t.Fatalf("actions = %#v, want request %#v", actions, want)
 	}
 }
