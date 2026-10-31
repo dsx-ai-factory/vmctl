@@ -181,21 +181,6 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 	if request.ConfigDrivePath != "" {
 		args = append(args, "-drive", "file="+request.ConfigDrivePath+",if=virtio,format=raw,readonly=on")
 	}
-	for index, volume := range request.Volumes {
-		driveID := "vm-volume-" + strconv.Itoa(index)
-		deviceID := "vm-volume-device-" + strconv.Itoa(index)
-		drive := "file=" + volume.Path + ",if=none,id=" + driveID + ",format=raw"
-		if volume.ReadOnly {
-			drive += ",readonly=on"
-		}
-		device := "virtio-blk-pci,id=" + deviceID + ",drive=" + driveID + ",serial=" + volume.Serial
-		if volume.ID != "" && volume.ID == request.BootOnceVolumeID {
-			device += ",bootindex=0"
-		}
-		args = append(args,
-			"-drive", drive,
-			"-device", device)
-	}
 	if indexedDiskBoot {
 		// AAVMF consumes per-device boot indexes. Strict mode prevents an
 		// unbootable blank disk from falling through to an attached NIC before
@@ -278,6 +263,7 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		}
 		args = append(args, "-netdev", usernet, "-device", device)
 	}
+	args = append(args, volumeArguments(request)...)
 	if request.ObserveLifecycle {
 		args = append(args, "-qmp", "unix:"+LifecycleSocket(qemuRuntime.QMPPath)+",server=on,wait=off")
 	}
@@ -285,10 +271,42 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		// QEMU snapshots the indexed device list into fw_cfg during its
 		// initial reset. Keep the CPUs paused until Start removes the selected
 		// device's runtime index; the snapshot selects it now, while the next
-		// reset regenerates a disk-only order.
+		// reset regenerates an order without it.
 		args = append(args, "-S")
 	}
 	return executable, args, nil
+}
+
+// mediaBootIndexBase orders inserted media after the root disk (1) and a
+// one-shot network boot (1 or 2).
+const mediaBootIndexBase = 10
+
+// volumeArguments attaches data and media volumes. They follow every device
+// with an explicit PCI address so that QEMU's automatic placement cannot give
+// a volume a slot reserved for a NIC, vsock or the probe serial bus; emitted
+// before the NICs, a volume took slot 0x3 whenever a config drive was present
+// and QEMU refused to start. Every medium is in the boot order, after the
+// disk, because firmware connects only boot-order devices: a medium that is
+// not the one-shot boot target stays readable by a boot loader. Data volumes
+// stay out of the boot order.
+func volumeArguments(request StartRequest) []string {
+	var args []string
+	for index, volume := range request.Volumes {
+		driveID := "vm-volume-" + strconv.Itoa(index)
+		deviceID := "vm-volume-device-" + strconv.Itoa(index)
+		drive := "file=" + volume.Path + ",if=none,id=" + driveID + ",format=raw"
+		if volume.ReadOnly {
+			drive += ",readonly=on"
+		}
+		device := "virtio-blk-pci,id=" + deviceID + ",drive=" + driveID + ",serial=" + volume.Serial
+		if volume.ID != "" && volume.ID == request.BootOnceVolumeID {
+			device += ",bootindex=0"
+		} else if volume.Media {
+			device += ",bootindex=" + strconv.Itoa(mediaBootIndexBase+index)
+		}
+		args = append(args, "-drive", drive, "-device", device)
+	}
+	return args
 }
 
 func selectedBootVolumeDevice(request StartRequest) (string, error) {

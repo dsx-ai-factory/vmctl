@@ -375,6 +375,7 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 		}
 		request.Volumes = append(request.Volumes, toolqemu.Volume{
 			ID: attached.VolumeID, Path: attached.Path, Serial: serial, ReadOnly: attached.ReadOnly,
+			Media: attached.Type == domain.VolumeTypeMedia,
 		})
 	}
 	return request
