@@ -69,10 +69,12 @@ not part of the core compatibility promise.
   checksum-verified Go toolchain matching `vm` for native device builds.
   `vm doctor` reports optional `cc` and `go` checks with the expected Go
   version.
-- Optional guest host key verification: when `ssh/identity.known_hosts`
-  exists in the state directory, `vm shell`, `vm cp`, and SSH readiness probes
-  verify guest host keys strictly against it. Without the file, guest host keys
-  remain unverified as before.
+- Optional guest host key verification: `ssh.strict-host-key-checking: true`
+  in `.vm.cfg` makes `vm shell`, `vm cp`, and SSH command readiness probes
+  verify guest host keys strictly against `ssh/identity.known_hosts` in the
+  state directory, and fail closed when that file is missing. The default stays
+  off: guest host keys remain unverified as before, and the file alone enables
+  nothing.
 
 ### Upgrade and compatibility
 

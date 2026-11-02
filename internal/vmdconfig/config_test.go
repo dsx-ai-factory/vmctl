@@ -38,6 +38,9 @@ func TestDefaultIsValidAndComplete(t *testing.T) {
 	if config.DefaultImageRegistry != "" {
 		t.Fatalf("DefaultImageRegistry = %q, want opt-in empty default", config.DefaultImageRegistry)
 	}
+	if config.StrictHostKeyChecking {
+		t.Fatal("StrictHostKeyChecking is on by default, want opt-in")
+	}
 }
 
 func TestValidateRejectsInvalidDefaultImageRegistry(t *testing.T) {
