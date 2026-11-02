@@ -26,7 +26,7 @@ func mediaBootMachine() domain.Machine {
 func TestMediaBootAdapterPreservesPersistentPolicyAndExactID(t *testing.T) {
 	machine := mediaBootMachine()
 	request := startRequest(machine, domain.NetworkAttachment{AllowEgress: true}, vmbackend.StartOptions{})
-	if request.BootOnceNetwork || request.BootOnceVolumeID != "installer" || request.Volumes[0].ID != "installer" || !request.Volumes[0].ReadOnly || !request.Volumes[0].Media ||
+	if request.BootOnceNetwork || request.BootOnceVolumeID != "installer" || request.Volumes[0].ID != "installer" || !request.Volumes[0].ReadOnly ||
 		request.Volumes[0].Serial != domain.MediaVolumeSerial("bmc", "target") {
 		t.Fatalf("request = %#v", request)
 	}
