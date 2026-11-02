@@ -94,6 +94,9 @@ not part of the core compatibility promise.
 
 ### Fixed
 
+- Imported images allocate version numbers from the receiving catalog, so
+  replacing an image advances local history without colliding with the
+  source's version number.
 - x86_64 guests running under QEMU TCG default to its portable `qemu64` CPU
   model instead of the synthetic `max` model, while images and stacks can opt
   into `max` or another required CPU expression. The Ubuntu 26.04 integration
