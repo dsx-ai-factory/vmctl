@@ -87,6 +87,12 @@ python3 "$TEST_DIR/check.py" recipe "$producer/images/node/Image.pkr.hcl" "$gues
 if [[ "$guest_arch" == aarch64 ]]; then
   install -d -m 0700 "$producer/images/node/firmware"
   install -m 0600 /usr/share/AAVMF/AAVMF_CODE.fd /usr/share/AAVMF/AAVMF_VARS.fd "$producer/images/node/firmware/"
+  # Firmware is a runtime asset, retained alongside the unchanged consumer
+  # manifest even though the consumer has no image build directory.
+  for directory in "$producer" "$consumer"; do
+    install -d -m 0700 "$directory/firmware"
+    install -m 0600 /usr/share/qemu-efi-aarch64/QEMU_EFI.fd "$directory/firmware/QEMU_EFI.fd"
+  done
 fi
 
 # Export only through the caller's matching daemon, before isolating this run.
@@ -152,6 +158,17 @@ cp "$producer/vm.yaml" "$consumer/vm.yaml"
 cmp "$producer/vm.yaml" "$consumer/vm.yaml"
 test ! -e "$consumer/images"
 
+# Build the replacement before installing the consumer's failing Packer sentinel.
+# Only the tracked recipe changes; the published tag still selects the first
+# image when the source-free consumer starts.
+python3 "$TEST_DIR/check.py" replacement-recipe "$producer/images/node/Image.pkr.hcl"
+vm --state-dir "$producer/state" stack build -f "$producer/vm.yaml"
+replacement_hash=$(vm --state-dir "$producer/state" image layers "$reference" | tail -n 1)
+if [[ ! "$replacement_hash" =~ ^sha256:[0-9a-f]{64}$ || "$replacement_hash" == "$expected_hash" ]]; then
+  printf 'stack-publishing: changed build input did not produce a distinct image hash\n' >&2
+  exit 1
+fi
+
 # A consumer must not invoke Packer. Restart the owned daemon with a failing
 # sentinel first in PATH, without changing the installed builder.
 stop_vm_daemon
@@ -186,23 +203,84 @@ if ((after - before != 1)); then
 fi
 
 snapshot() {
-  local directory=$1 machine
+  local directory=$1 machine actual_marker
   install -d -m 0700 "$directory"
   for machine in controller worker; do
     vm --state-dir "$consumer/state" inspect "$machine" >"$directory/$machine.json"
-    vm --state-dir "$consumer/state" shell "$machine" -- test -f /etc/vm-stack-publishing
+    actual_marker=$(vm --state-dir "$consumer/state" shell "$machine" -- cat /etc/vm-stack-publishing)
+    if [[ "$actual_marker" != "$expected_marker" ]]; then
+      printf 'stack-publishing: %s booted unexpected image contents\n' "$machine" >&2
+      exit 1
+    fi
   done
   python3 "$TEST_DIR/check.py" machines "$directory" "$expected_hash" "$reference"
 }
+expected_marker='stack publishing acceptance'
 snapshot "$run_dir/initial"
+
+# Moving a registry tag must be explicit and must not replace running guest
+# disks. Preserve a guest-written marker in addition to runtime identities.
+for machine in controller worker; do
+  vm --state-dir "$consumer/state" shell "$machine" -- sh -c \
+    'printf "%s\n" "$1" > /var/tmp/vm-stack-publishing-state' sh "$machine-private-state"
+done
+if vm --state-dir "$producer/state" stack push -f "$producer/vm.yaml" >"$run_dir/push-conflict.out" 2>"$run_dir/push-conflict.err"; then
+  printf 'stack-publishing: push replaced an existing registry tag without --replace\n' >&2
+  exit 1
+fi
+python3 "$TEST_DIR/check.py" failure "$run_dir/push-conflict.err" \
+  "retry with '--replace' to move the existing remote tag"
+vm --state-dir "$producer/state" image inspect "$reference" >"$run_dir/remote-after-conflict.json"
+python3 "$TEST_DIR/check.py" remote "$run_dir/remote-after-conflict.json" "$expected_hash"
+vm --state-dir "$producer/state" stack push --replace -f "$producer/vm.yaml"
+vm --state-dir "$producer/state" image inspect "$reference" >"$run_dir/remote-replaced.json"
+python3 "$TEST_DIR/check.py" remote "$run_dir/remote-replaced.json" "$replacement_hash"
+if vm --state-dir "$consumer/state" stack pull -f "$consumer/vm.yaml" >"$run_dir/pull-conflict.out" 2>"$run_dir/pull-conflict.err"; then
+  printf 'stack-publishing: pull replaced an existing local image without --replace\n' >&2
+  exit 1
+fi
+python3 "$TEST_DIR/check.py" failure "$run_dir/pull-conflict.err" \
+  'image name already points to a different artifact'
+selected_hash=$(vm --state-dir "$consumer/state" image layers "$reference" | tail -n 1)
+if [[ "$selected_hash" != "$expected_hash" ]]; then
+  printf 'stack-publishing: rejected pull changed the local image\n' >&2
+  exit 1
+fi
+vm --state-dir "$consumer/state" stack pull --replace -f "$consumer/vm.yaml"
+selected_hash=$(vm --state-dir "$consumer/state" image layers "$reference" | tail -n 1)
+retained_hash=$(vm --state-dir "$consumer/state" image layers "$expected_hash" | tail -n 1)
+if [[ "$selected_hash" != "$replacement_hash" || "$retained_hash" != "$expected_hash" ]]; then
+  printf 'stack-publishing: replacing the image lost its original history or selected the wrong hash\n' >&2
+  exit 1
+fi
+vm --state-dir "$consumer/state" image list >"$run_dir/replacement-history.txt"
+python3 "$TEST_DIR/check.py" history "$run_dir/replacement-history.txt" "$reference" "$expected_hash" "$replacement_hash"
+if vm --state-dir "$consumer/state" stack up -f "$consumer/vm.yaml" >"$run_dir/drift.out" 2>"$run_dir/drift.err"; then
+  printf 'stack-publishing: up silently accepted a changed image for running machines\n' >&2
+  exit 1
+fi
+python3 "$TEST_DIR/check.py" failure "$run_dir/drift.err" \
+  'stack machine configuration changed' 'changed field: image'
+snapshot "$run_dir/replaced"
+python3 "$TEST_DIR/check.py" machines "$run_dir/replaced" "$expected_hash" "$reference" --previous "$run_dir/initial"
+for machine in controller worker; do
+  private_state=$(vm --state-dir "$consumer/state" shell "$machine" -- cat /var/tmp/vm-stack-publishing-state)
+  if [[ "$private_state" != "$machine-private-state" ]]; then
+    printf 'stack-publishing: replacement changed %s writable guest state\n' "$machine" >&2
+    exit 1
+  fi
+done
 
 # Exercise explicit pull independently of the automatic acquisition path.
 vm --state-dir "$consumer/state" stack down --force -f "$consumer/vm.yaml"
 vm --state-dir "$consumer/state" system prune --all
-if [[ -n $(vm --state-dir "$consumer/state" image list --quiet) ]]; then
+remaining_images=$(vm --state-dir "$consumer/state" image list --quiet)
+if [[ -n "$remaining_images" ]]; then
   printf 'stack-publishing: consumer images remain after teardown and prune\n' >&2
   exit 1
 fi
+expected_hash="$replacement_hash"
+expected_marker='stack publishing replacement'
 vm --state-dir "$consumer/state" stack pull -f "$consumer/vm.yaml" controller worker
 pulled_hash=$(vm --state-dir "$consumer/state" image layers "$reference" | tail -n 1)
 if [[ "$pulled_hash" != "$expected_hash" ]]; then
@@ -217,4 +295,4 @@ vm --state-dir "$consumer/state" stack up -f "$consumer/vm.yaml"
 snapshot "$run_dir/repeated"
 python3 "$TEST_DIR/check.py" machines "$run_dir/repeated" "$expected_hash" "$reference" --previous "$run_dir/offline"
 test ! -e "$VM_STACK_PUBLISHING_BUILD_SENTINEL"
-printf 'stack-publishing: build, push, source-free up, explicit pull, and offline reuse passed for %s\n' "$expected_hash"
+printf 'stack-publishing: build, push, source-free up, replacement, retained guest state, explicit pull, and offline reuse passed for %s\n' "$expected_hash"
