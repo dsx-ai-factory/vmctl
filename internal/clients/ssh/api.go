@@ -21,10 +21,13 @@ type Client interface {
 type SessionRequest struct {
 	VMExecutable string
 	IdentityPath string
-	MachineID    string
-	VsockCID     uint32
-	User         string
-	Command      []string
+	// KnownHostsPath, when set, is the only file of trusted guest host keys and
+	// the session requires a matching key. Empty keeps host keys unverified.
+	KnownHostsPath string
+	MachineID      string
+	VsockCID       uint32
+	User           string
+	Command        []string
 }
 
 type Result struct {

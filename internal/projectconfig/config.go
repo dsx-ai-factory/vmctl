@@ -39,6 +39,11 @@ type fileConfig struct {
 	DefaultRegistry *string           `yaml:"default-registry,omitempty"`
 	Output          *fileOutputConfig `yaml:"output,omitempty"`
 	Timeouts        map[string]string `yaml:"timeouts,omitempty"`
+	SSH             *fileSSHConfig    `yaml:"ssh,omitempty"`
+}
+
+type fileSSHConfig struct {
+	StrictHostKeyChecking *bool `yaml:"strict-host-key-checking,omitempty"`
 }
 
 type fileOutputConfig struct {
@@ -144,6 +149,9 @@ func Load(path string) (_ Config, returnErr error) {
 			return Config{}, invalidConfig(path, "output.ps.columns "+err.Error(), err)
 		}
 		config.Output = &OutputConfig{PSColumns: columns}
+	}
+	if raw.SSH != nil && raw.SSH.StrictHostKeyChecking != nil {
+		config.VMDConfig.StrictHostKeyChecking = *raw.SSH.StrictHostKeyChecking
 	}
 	keys := make([]string, 0, len(raw.Timeouts))
 	for key := range raw.Timeouts {

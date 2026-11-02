@@ -90,6 +90,10 @@ func MustNew(dir string, configs ...vmdconfig.VMDConfig) *Store {
 
 func (s *Store) Dir() string { return s.dir }
 
+// StrictHostKeyChecking reports whether the request's configuration requires
+// guest SSH to verify host keys against the managed known_hosts file.
+func (s *Store) StrictHostKeyChecking() bool { return s.config.StrictHostKeyChecking }
+
 func (s *Store) databaseLockTimeout() time.Duration {
 	timeout := s.config.DatabaseLockTimeout
 	if timeout <= 0 {
