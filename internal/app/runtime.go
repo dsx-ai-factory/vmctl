@@ -307,6 +307,8 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			StopResolved:              stackResourceService.Stop,
 			DownResolved:              stackResourceService.Down,
 			BuildImage:                images.Build,
+			PushImage:                 images.Push,
+			PullImage:                 images.Pull,
 			ResolveImage:              store.ResolveImage,
 			ResolveNetwork: func(ctx context.Context, target string) (domain.Network, error) {
 				return network.Resolve(ctx, store, target)

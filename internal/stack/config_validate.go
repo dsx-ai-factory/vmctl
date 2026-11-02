@@ -60,7 +60,7 @@ func (c Config) Validate() error {
 		if network.Link == nil {
 			continue
 		}
-		if version != FormatVersionV3 && version != FormatVersionV4 && version != FormatVersionV5 && version != FormatVersionV6 {
+		if version != FormatVersionV3 && version != FormatVersionV4 && version != FormatVersionV5 && version != FormatVersionV6 && version != FormatVersionV7 {
 			return fmt.Errorf("network %q link requires stack format 0.3", name)
 		}
 		if network.External {
@@ -75,7 +75,7 @@ func (c Config) Validate() error {
 		}
 		linkOwners[iface] = name
 	}
-	if len(c.Volumes) != 0 && version != FormatVersionV4 && version != FormatVersionV5 && version != FormatVersionV6 {
+	if len(c.Volumes) != 0 && version != FormatVersionV4 && version != FormatVersionV5 && version != FormatVersionV6 && version != FormatVersionV7 {
 		return fmt.Errorf("top-level volumes require stack format 0.4")
 	}
 	for _, name := range SortedKeys(c.Volumes) {
@@ -95,7 +95,7 @@ func (c Config) Validate() error {
 	for _, name := range SortedKeys(c.VMs) {
 		vm := c.VMs[name]
 		if vm.FirmwareImage != nil {
-			if version != FormatVersionV5 && version != FormatVersionV6 {
+			if version != FormatVersionV5 && version != FormatVersionV6 && version != FormatVersionV7 {
 				return fmt.Errorf("VM %q firmware image requires stack format 0.5", name)
 			}
 			if vm.Firmware != "" || strings.TrimSpace(vm.FirmwareImage.Image) == "" {
@@ -118,27 +118,43 @@ func (c Config) Validate() error {
 		if vm.imageObject && vm.ImageBuild == nil {
 			return fmt.Errorf("VM %q image mapping requires build", name)
 		}
+		imageName := vm.Image
+		if version == FormatVersionV7 && vm.HasExplicitImageReference() {
+			reference, registry, err := RegistryImageReference(vm.Image, vm.ImageBuild != nil)
+			if err != nil {
+				return fmt.Errorf("VM %q image: %w", name, err)
+			}
+			if registry {
+				imageName = reference.Name()
+			}
+		}
 		if vm.ImageBuild != nil {
-			if strings.TrimSpace(vm.ImageBuild.Path) == "" {
+			if version == FormatVersionV7 {
+				if err := validateImageBuildPath(c.Name, name, vm.ImageBuild.Path); err != nil {
+					return err
+				}
+			} else if strings.TrimSpace(vm.ImageBuild.Path) == "" {
 				return fmt.Errorf("VM %q image build requires path", name)
 			}
 			if err := vmimage.ValidateBuildArguments(vm.ImageBuild.Args); err != nil {
 				return fmt.Errorf("VM %q image build arguments: %w", name, err)
 			}
-			if err := validateBuildDirectory(vm.Image, vm.ImageBuild.Path); err != nil {
-				return err
+			if version != FormatVersionV7 {
+				if err := validateBuildDirectory(vm.Image, vm.ImageBuild.Path); err != nil {
+					return err
+				}
 			}
-			definition := ImageBuildDefinition{Tag: vm.Image, Path: vm.ImageBuild.Path, Arguments: vm.ImageBuild.Args}
-			if existing, exists := builds[vm.Image]; exists && !sameImageBuild(existing, definition) {
-				return fmt.Errorf("VM %q and VM %q declare different builds for image %q", buildOwners[vm.Image], name, vm.Image)
+			definition := ImageBuildDefinition{Tag: imageName, Path: vm.ImageBuild.Path, Arguments: vm.ImageBuild.Args}
+			if existing, exists := builds[imageName]; exists && !sameImageBuild(existing, definition) {
+				return fmt.Errorf("VM %q and VM %q declare different builds for image %q", buildOwners[imageName], name, imageName)
 			}
-			builds[vm.Image] = definition
-			buildOwners[vm.Image] = name
+			builds[imageName] = definition
+			buildOwners[imageName] = name
 		}
 		if vm.SMBIOS != nil && vm.SMBIOS.Manufacturer == "" && vm.SMBIOS.Product == "" && vm.SMBIOS.Serial == "" {
 			return fmt.Errorf("VM %q smbios must set at least one of manufacturer, product, or serial", name)
 		}
-		if len(vm.Volumes) != 0 && version != FormatVersionV4 && version != FormatVersionV5 && version != FormatVersionV6 {
+		if len(vm.Volumes) != 0 && version != FormatVersionV4 && version != FormatVersionV5 && version != FormatVersionV6 && version != FormatVersionV7 {
 			return fmt.Errorf("VM %q volumes require stack format 0.4", name)
 		}
 		for _, attachment := range vm.Volumes {
