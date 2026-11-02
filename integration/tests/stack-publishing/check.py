@@ -21,6 +21,19 @@ def main():
     recipe = commands.add_parser("recipe")
     recipe.add_argument("path", type=Path)
     recipe.add_argument("arch", choices=["x86_64", "aarch64"])
+    replacement = commands.add_parser("replacement-recipe")
+    replacement.add_argument("path", type=Path)
+    remote = commands.add_parser("remote")
+    remote.add_argument("path", type=Path)
+    remote.add_argument("expected_hash")
+    history = commands.add_parser("history")
+    history.add_argument("path", type=Path)
+    history.add_argument("reference")
+    history.add_argument("original_hash")
+    history.add_argument("replacement_hash")
+    failure = commands.add_parser("failure")
+    failure.add_argument("path", type=Path)
+    failure.add_argument("expected", nargs="+")
     machines = commands.add_parser("machines")
     machines.add_argument("directory", type=Path)
     machines.add_argument("expected_hash")
@@ -42,13 +55,49 @@ def main():
         if count != 1:
             raise ValueError("expected one architecture metadata field in the recipe")
         args.path.write_text(content)
+    elif args.command == "replacement-recipe":
+        content = args.path.read_text()
+        original = "stack publishing acceptance"
+        if content.count(original) != 1:
+            raise ValueError("expected one guest marker in the recipe")
+        args.path.write_text(content.replace(original, "stack publishing replacement"))
+    elif args.command == "remote":
+        metadata = json.loads(args.path.read_text())
+        if metadata.get("vm_hash") != args.expected_hash:
+            raise ValueError(f"remote tag selected an unexpected image: {metadata.get('vm_hash')}")
+    elif args.command == "history":
+        versions = []
+        for line in args.path.read_text().splitlines()[1:]:
+            columns = line.split()
+            if len(columns) < 3:
+                raise ValueError(f"invalid image list row: {line!r}")
+            if columns[1] == args.reference:
+                versions.append((columns[0], int(columns[2]), columns[-1] == "yes"))
+        if len(versions) != 2:
+            raise ValueError(f"expected two retained local image versions, got {versions}")
+        for digest, version, current in versions:
+            expected_hash = {1: args.original_hash, 2: args.replacement_hash}.get(version)
+            if (
+                expected_hash is None
+                or not expected_hash.removeprefix("sha256:").startswith(digest)
+                or current != (version == 2)
+            ):
+                raise ValueError(f"unexpected retained image version: {(digest, version, current)}")
+        if {version for _, version, _ in versions} != {1, 2}:
+            raise ValueError(f"replacement did not retain both local versions: {versions}")
+    elif args.command == "failure":
+        message = args.path.read_text()
+        for expected in args.expected:
+            if expected not in message:
+                raise ValueError(f"expected diagnostic {expected!r}, got {message!r}")
     elif args.command == "render":
         # JSON-quoted scalars are valid YAML and avoid shell substitution.
         config = 'version: "0.7"\nname: stack-publishing\nvms:\n'
+        firmware = "    firmware: ./firmware/QEMU_EFI.fd\n" if args.arch == "aarch64" else ""
         for name in ("controller", "worker"):
             config += f"""  {name}:
     arch: {args.arch}
-    accelerator: kvm
+{firmware}    accelerator: kvm
     cpu_model: host
     cpus: 1
     memory_mib: 1024
