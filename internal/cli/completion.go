@@ -6,11 +6,13 @@ package cli
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/nvidia-dev/vmctl/internal/app"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	vmstack "github.com/nvidia-dev/vmctl/internal/stack"
 	urfavecli "github.com/urfave/cli/v3"
 )
 
@@ -55,6 +57,15 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 	prefix := args[len(args)-1]
 	if c.completeCommandNames(args[:len(args)-1], prefix) {
 		return 0
+	}
+	if args[0] == "stack" {
+		handled, err := c.completeStackImageArguments(args)
+		if err != nil {
+			return c.fail(err)
+		}
+		if handled {
+			return 0
+		}
 	}
 	if args[0] == "shell" {
 		if len(args) == 3 && strings.HasPrefix("--", prefix) {
@@ -278,6 +289,90 @@ func (c *CLI) completionApplicationService() app.CompletionService {
 
 func unavailableCompletion(resource string) error {
 	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "completion capability is unavailable", Fields: []diagnostic.Field{{Label: "resource", Value: resource}}}
+}
+
+// completeStackImageArguments reads only the manifest for VM-key completion.
+// It never resolves images or invokes the publishing/deployment services.
+func (c *CLI) completeStackImageArguments(args []string) (bool, error) {
+	if len(args) < 3 {
+		return false, nil
+	}
+	file, command, valueOption := "vm.yaml", "", ""
+	selected := make(map[string]bool)
+	positionalOnly := false
+	for _, argument := range args[1 : len(args)-1] {
+		if valueOption != "" {
+			if valueOption == "f" {
+				file = argument
+			}
+			valueOption = ""
+			continue
+		}
+		if !positionalOnly {
+			switch {
+			case argument == "--":
+				positionalOnly = true
+				continue
+			case argument == "-f" || argument == "--f":
+				valueOption = "f"
+				continue
+			case argument == "--pull":
+				valueOption = "pull"
+				continue
+			case strings.HasPrefix(argument, "-f=") || strings.HasPrefix(argument, "--f="):
+				_, file, _ = strings.Cut(argument, "=")
+				continue
+			case argument == "--replace" || strings.HasPrefix(argument, "--replace=") || argument == "--build" || argument == "--no-cache" || argument == "--force" || strings.HasPrefix(argument, "--pull="):
+				continue
+			case strings.HasPrefix(argument, "-"):
+				return true, nil
+			}
+		}
+		if command == "" {
+			command = argument
+		} else {
+			selected[argument] = true
+		}
+	}
+	prefix := args[len(args)-1]
+	if command == "up" {
+		policyPrefix, optionPrefix := prefix, ""
+		if strings.HasPrefix(prefix, "--pull=") {
+			policyPrefix = strings.TrimPrefix(prefix, "--pull=")
+			optionPrefix = "--pull="
+		} else if valueOption != "pull" {
+			return false, nil
+		}
+		for _, policy := range []string{"missing", "never"} {
+			if strings.HasPrefix(policy, policyPrefix) {
+				c.printStdout(optionPrefix + policy)
+			}
+		}
+		return true, nil
+	}
+	if command != "push" && command != "pull" {
+		return false, nil
+	}
+	if valueOption != "" || !positionalOnly && strings.HasPrefix(prefix, "-") {
+		return true, nil
+	}
+	if !filepath.IsAbs(file) {
+		directory, err := c.currentWorkingDirectory()
+		if err != nil {
+			return true, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stack working directory cannot be determined", Cause: err}
+		}
+		file = filepath.Join(directory, file)
+	}
+	config, err := vmstack.Load(file)
+	if err != nil {
+		return true, err
+	}
+	for _, name := range vmstack.SortedKeys(config.VMs) {
+		if !selected[name] && strings.HasPrefix(name, prefix) {
+			c.printStdout(name)
+		}
+	}
+	return true, nil
 }
 
 func (c *CLI) completeCommandNames(path []string, prefix string) bool {

@@ -24,11 +24,15 @@ not part of the core compatibility promise.
 - Versioned `.vmi` image artifacts with four-way OCI registry transfer,
   automatic 4-GiB payload chunking for large logical layers, and pull
   compatibility for retained registry-v1 and registry-v2 objects.
-- Strict stack formats 0.1 through 0.6, including VM-owned image builds,
+- Strict stack formats 0.1 through 0.7, including VM-owned image builds,
   optional inferred tags, typed build arguments, explicit build-before-up
   behavior, stack-owned links to existing Ethernet interfaces, and persistent
   raw block volumes with explicit guest attachment, firmware images, and
   explicit zero-NIC guests in format 0.6.
+- Format 0.7 stack image publishing with `vm stack push` and `vm stack pull`,
+  full registry references as local image names, missing-image acquisition
+  during `up`, and deployment without VM build sources. Older formats retain
+  their image-resolution and validation behavior.
 - Recipe-owned QCOW parents, direct image build arguments, and reusable Ubuntu,
   BMC, DHCP, DPU, NAT, and PXE image recipes.
 - Apache-2.0 licensing with NVIDIA copyright notices and enforced SPDX headers

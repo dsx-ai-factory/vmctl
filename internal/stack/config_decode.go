@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/nvidia-dev/vmctl/internal/acceleration"
 	"github.com/nvidia-dev/vmctl/internal/architecture"
@@ -115,15 +116,31 @@ func decode(abs string, data []byte) (Config, error) {
 		}
 		config.Volumes[name] = configured
 	}
-	for name, vm := range config.VMs {
+	for _, name := range SortedKeys(config.VMs) {
+		vm := config.VMs[name]
 		for binding, attachment := range vm.Devices {
 			sort.Strings(attachment.Lifecycle)
 			vm.Devices[binding] = attachment
 		}
 		if vm.ImageBuild != nil {
+			if config.Version == FormatVersionV7 {
+				if err := validateImageBuildPath(config.Name, name, vm.ImageBuild.Path); err != nil {
+					return Config{}, err
+				}
+			}
 			vm.ImageBuild.Path = resolvePath(base, vm.ImageBuild.Path)
 			if vm.Image == "" && !vm.imageTagSet {
 				vm.Image = config.Name + "/" + name
+				vm.imageInferred = config.Version == FormatVersionV7
+			}
+		}
+		if config.Version == FormatVersionV7 && vm.HasExplicitImageReference() && strings.TrimSpace(vm.Image) != "" {
+			reference, registry, err := RegistryImageReference(vm.Image, vm.ImageBuild != nil)
+			if err != nil {
+				return Config{}, fmt.Errorf("VM %q image: %w", name, err)
+			}
+			if registry {
+				vm.Image = reference.Name()
 			}
 		}
 		if vm.Arch != "" {
@@ -143,9 +160,9 @@ func decode(abs string, data []byte) (Config, error) {
 		if vm.Firmware != "" {
 			vm.Firmware = resolvePath(base, vm.Firmware)
 		}
-		// Format 0.6 distinguishes an explicit empty list from omission/null.
+		// Formats 0.6 and 0.7 distinguish an explicit empty list from omission/null.
 		// Older formats retain their existing empty-list default.
-		if vm.NICs == nil || config.Version != FormatVersionV6 && len(vm.NICs) == 0 {
+		if vm.NICs == nil || config.Version != FormatVersionV6 && config.Version != FormatVersionV7 && len(vm.NICs) == 0 {
 			vm.NICs = []NICConfig{{Network: "default"}}
 		}
 		for index := range vm.NICs {
@@ -221,11 +238,11 @@ func declaredStackVersion(document *yaml.Node) (string, bool, error) {
 }
 
 func supportedFormatVersion(version string) bool {
-	return version == FormatVersion || version == FormatVersionV2 || version == FormatVersionV3 || version == FormatVersionV4 || version == FormatVersionV5 || version == FormatVersionV6
+	return version == FormatVersion || version == FormatVersionV2 || version == FormatVersionV3 || version == FormatVersionV4 || version == FormatVersionV5 || version == FormatVersionV6 || version == FormatVersionV7
 }
 
 func supportedFormatVersionsDescription() string {
-	return fmt.Sprintf("%q, %q, %q, %q, %q, and %q", FormatVersion, FormatVersionV2, FormatVersionV3, FormatVersionV4, FormatVersionV5, FormatVersionV6)
+	return fmt.Sprintf("%q, %q, %q, %q, %q, %q, and %q", FormatVersion, FormatVersionV2, FormatVersionV3, FormatVersionV4, FormatVersionV5, FormatVersionV6, FormatVersionV7)
 }
 
 func resolvePath(base, path string) string {
