@@ -146,8 +146,6 @@ type Volume struct {
 	Path     string
 	Serial   string
 	ReadOnly bool
-	// Media marks BMC virtual media, which firmware must be able to read.
-	Media bool
 }
 
 type NICObservation struct {
