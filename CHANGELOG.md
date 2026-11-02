@@ -106,6 +106,9 @@ not part of the core compatibility promise.
 - QEMU no longer refuses to start a machine with a config drive, a NIC, and an
   inserted medium or data volume: volumes now follow every explicitly
   addressed PCI device, so automatic placement cannot take the NIC's slot.
+- During a one-time media boot, firmware can read the other inserted media,
+  such as a configuration image: they follow the primary disk in the boot
+  order. Normal boots keep media out of the boot order.
 
 ### Deprecated
 
