@@ -130,10 +130,9 @@ func buildArguments(request SessionRequest, batch, tty bool) []string {
 	arguments := []string{
 		"-i", request.IdentityPath,
 		"-o", "IdentitiesOnly=yes",
-		"-o", "UserKnownHostsFile=/dev/null",
-		"-o", "StrictHostKeyChecking=no",
-		"-o", "LogLevel=ERROR",
 	}
+	arguments = append(arguments, hostKeyOptions(request.KnownHostsPath)...)
+	arguments = append(arguments, "-o", "LogLevel=ERROR")
 	if batch {
 		arguments = append(arguments, "-o", "BatchMode=yes")
 	}
@@ -150,6 +149,19 @@ func buildArguments(request SessionRequest, batch, tty bool) []string {
 		arguments = append(arguments, strings.Join(quoted, " "))
 	}
 	return arguments
+}
+
+// hostKeyOptions verifies guest host keys only against knownHostsPath when it
+// is set; otherwise guest host keys are neither verified nor recorded.
+func hostKeyOptions(knownHostsPath string) []string {
+	if knownHostsPath == "" {
+		return []string{"-o", "UserKnownHostsFile=/dev/null", "-o", "StrictHostKeyChecking=no"}
+	}
+	return []string{
+		"-o", "UserKnownHostsFile=" + knownHostsPath,
+		"-o", "GlobalKnownHostsFile=/dev/null",
+		"-o", "StrictHostKeyChecking=yes",
+	}
 }
 
 func shellQuote(value string) string {

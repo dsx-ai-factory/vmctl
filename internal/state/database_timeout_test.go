@@ -60,3 +60,14 @@ func TestStoreUsesConfiguredDatabaseLockTimeout(t *testing.T) {
 		t.Fatalf("List() error = %q, want %q", err, want)
 	}
 }
+
+func TestStoreReportsConfiguredStrictHostKeyChecking(t *testing.T) {
+	if MustNew(t.TempDir()).StrictHostKeyChecking() {
+		t.Fatal("default store enables strict host key checking")
+	}
+	config := vmdconfig.Default()
+	config.StrictHostKeyChecking = true
+	if !MustNew(t.TempDir(), config).StrictHostKeyChecking() {
+		t.Fatal("store ignores the configured strict host key checking")
+	}
+}

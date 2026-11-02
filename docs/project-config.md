@@ -112,6 +112,41 @@ The selected value is part of the immutable daemon configuration snapshot for
 the request and is retained with the state-directory registration used by
 daemon startup reconciliation and guest-originated BMC requests.
 
+## Guest SSH host keys
+
+`vm shell`, `vm cp`, and SSH command readiness probes reach guests through
+`vm`'s local AF_VSOCK proxy. By default they neither verify nor record guest
+host keys. This fits vmctl's trusted-host model:
+
+- The connection uses the local vsock transport, not the guest network, so
+  there is no network path for a man in the middle.
+- Anyone who controls the managing account could also modify a trusted-key
+  file, so verification adds no protection against that account.
+- Guest OS identities are expected to change when a machine is reprovisioned,
+  which is routine for short-lived local lab machines.
+
+For long-lived, desktop-like guests with stable host keys, host key
+verification can be enabled as defense in depth:
+
+```yaml
+ssh:
+  strict-host-key-checking: true
+```
+
+With the setting enabled, those commands trust only the OpenSSH
+`known_hosts` file at `ssh/identity.known_hosts` in the selected state
+directory, ignore the user's and system known-hosts files, and refuse a guest
+whose host key that file does not list. Guests are named `vm-<machine-id>` in
+it. The file must already exist as a regular file; if it is missing, the
+command fails before connecting instead of falling back to unverified host
+keys. `vm` reads the file but never writes it, so the operator who provisions
+the guests' host keys maintains it. Without the setting, the file is ignored
+even when present. The default is `false`.
+
+The setting is part of the daemon configuration snapshot, so readiness probes
+run by the daemon use the same value as the foreground command. The nearest
+`.vm.cfg` decides it, like other project settings.
+
 ## Daemon logging
 
 `log-level` selects `debug`, `info`, `warn`, or `error`; the default is
