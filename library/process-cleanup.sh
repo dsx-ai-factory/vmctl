@@ -33,13 +33,14 @@ stop_library_test_process() {
       return 1
     fi
     wait_for_library_test_process "$pid" "$label" graceful
-    return
+    # Bash 5.2 can make a bare return inherit the incoming EXIT-trap status.
+    return $?
   fi
 
   for ((attempt = 0; attempt < timeout_seconds * 10; attempt++)); do
     if ! kill -0 "$pid" 2>/dev/null; then
       wait_for_library_test_process "$pid" "$label" graceful
-      return
+      return $?
     fi
     if ! sleep 0.1; then
       printf '%s SIGTERM wait was interrupted.\n' "$label" >&2
@@ -55,7 +56,7 @@ stop_library_test_process() {
       return 1
     fi
     wait_for_library_test_process "$pid" "$label" graceful
-    return
+    return $?
   fi
   wait_for_library_test_process "$pid" "$label" forced
 }
