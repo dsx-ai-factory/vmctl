@@ -22,15 +22,33 @@ import (
 type Identity struct {
 	PrivateKeyPath string
 	PublicKey      string
-	// KnownHostsPath is identity.known_hosts beside the private key when that
-	// file exists. Guest SSH then verifies host keys strictly against it;
-	// without it, guest host keys stay ephemeral and unverified.
+	// KnownHostsPath is set only when strict host key checking is enabled. It
+	// is then the managed known_hosts file, and guest SSH verifies host keys
+	// strictly against it. Empty keeps guest host keys unverified.
 	KnownHostsPath string
 }
 
-// KnownHostsFile is the optional file of trusted guest host keys beside the
-// managed identity.
+// KnownHostsFile is the file of trusted guest host keys beside the managed
+// identity. vm reads it only when strict host key checking is enabled and
+// never writes it.
 const KnownHostsFile = "identity.known_hosts"
+
+// EnsureForGuestSSH returns the managed identity for guest SSH. Unless strict is
+// set, guest host keys stay unverified and the known_hosts file is ignored even
+// when it exists. With strict set, the known_hosts file must exist as a regular
+// file; it then becomes the only source of trusted guest host keys.
+func EnsureForGuestSSH(ctx context.Context, dir string, strict bool) (Identity, error) {
+	id, err := Ensure(ctx, dir)
+	if err != nil || !strict {
+		return id, err
+	}
+	path, err := knownHostsPath(dir)
+	if err != nil {
+		return Identity{}, err
+	}
+	id.KnownHostsPath = path
+	return id, nil
+}
 
 func Ensure(ctx context.Context, dir string) (Identity, error) {
 	privatePath := filepath.Join(dir, "identity")
@@ -38,11 +56,7 @@ func Ensure(ctx context.Context, dir string) (Identity, error) {
 	public, publicErr := os.ReadFile(publicPath) // #nosec G304 -- publicPath is fixed beneath the caller-provided identity state directory
 	_, privateErr := os.Stat(privatePath)
 	if publicErr == nil && privateErr == nil {
-		knownHosts, err := knownHostsPath(dir)
-		if err != nil {
-			return Identity{}, err
-		}
-		return Identity{PrivateKeyPath: privatePath, PublicKey: string(public), KnownHostsPath: knownHosts}, nil
+		return Identity{PrivateKeyPath: privatePath, PublicKey: string(public)}, nil
 	}
 	publicMissing, privateMissing := os.IsNotExist(publicErr), os.IsNotExist(privateErr)
 	if publicErr != nil && !publicMissing {
@@ -89,26 +103,23 @@ func Ensure(ctx context.Context, dir string) (Identity, error) {
 			return Identity{}, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "managed SSH identity could not be installed", Fields: []diagnostic.Field{{Label: "expected path", Value: publicPath}}, Cause: diagnostic.WithRelated(err, inspectErr)}
 		}
 	}
-	knownHosts, err := knownHostsPath(dir)
-	if err != nil {
-		return Identity{}, err
-	}
-	return Identity{PrivateKeyPath: privatePath, PublicKey: publicSSH, KnownHostsPath: knownHosts}, nil
+	return Identity{PrivateKeyPath: privatePath, PublicKey: publicSSH}, nil
 }
 
-// knownHostsPath returns the managed known-hosts file when it exists. A
-// missing file is not an error; any other file type or inspection failure is.
+// knownHostsPath returns the managed known_hosts file that strict host key
+// checking requires. It fails closed when the file is missing, is not a
+// regular file, or cannot be inspected.
 func knownHostsPath(dir string) (string, error) {
 	path := filepath.Join(dir, KnownHostsFile)
 	info, err := os.Lstat(path)
 	if os.IsNotExist(err) {
-		return "", nil
+		return "", &diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "strict host key checking requires managed SSH known hosts", Fields: []diagnostic.Field{{Label: "expected path", Value: path}}, Hint: "add the guests' host keys to that OpenSSH known_hosts file, or set ssh.strict-host-key-checking to false in .vm.cfg"}
 	}
 	if err != nil {
 		return "", &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "managed SSH known hosts cannot be inspected", Fields: []diagnostic.Field{{Label: "expected path", Value: path}}, Cause: err}
 	}
 	if !info.Mode().IsRegular() {
-		return "", &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "managed SSH known hosts is not a regular file", Fields: []diagnostic.Field{{Label: "expected path", Value: path}}, Hint: "replace it with a regular known_hosts file or remove it to skip host key verification"}
+		return "", &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "managed SSH known hosts is not a regular file", Fields: []diagnostic.Field{{Label: "expected path", Value: path}}, Hint: "replace it with a regular OpenSSH known_hosts file"}
 	}
 	return path, nil
 }
