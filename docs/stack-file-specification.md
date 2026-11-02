@@ -144,7 +144,10 @@ directory containing the stack file, not from the caller's working directory.
 
 ## Images and builds
 
-In formats 0.2, 0.3, 0.4, 0.5, 0.6, and 0.7, `image` is either an existing catalog tag or a build mapping:
+In formats 0.2 through 0.7, `image` is either a string reference or a build
+mapping. Formats 0.2–0.6 require string references to resolve locally. Format
+0.7 also accepts registry tags and manifest digests that `up` can pull when
+missing from the local catalog:
 
 ```yaml
 vms:
@@ -162,7 +165,7 @@ vms:
 | Field | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
 | `tag` | string | no | `<stack-name>/<VM-key>` | Catalog tag assigned to the built image; in 0.7, an explicit registry reference also names its publishing destination. |
-| `build` | mapping | yes in the mapping form | none | Packer build definition. Use the string form for an existing image. |
+| `build` | mapping | yes in the mapping form | none | Packer build definition. Use the string form when no local build recipe is declared. |
 | `build.path` | string path | yes | none | Directory containing `Image.pkr.hcl`. In 0.7, its existence is checked only when building. |
 | `build.args` | mapping of string to string | no | empty | Non-confidential Packer variables supplied to this build. |
 
@@ -490,7 +493,7 @@ Each `vms` key is the stack-local VM name.
 
 | Field | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
-| `image` | string or 0.2–0.7 build mapping | yes | none | Existing image catalog tag, or inline image build. |
+| `image` | string or 0.2–0.7 build mapping | yes | none | Image reference or inline image build. In 0.7, string references may name registry tags or manifest digests absent from the local catalog. |
 | `arch` | string | no | `host` | Guest ISA selection. |
 | `accelerator` | string | no | `auto` | QEMU accelerator policy: `auto`, `kvm`, or `tcg`. |
 | `machine_type` | string | no | architecture-specific runtime default | QEMU machine selection and properties; changes preserve the VM and use the restart confirmation flow. |
