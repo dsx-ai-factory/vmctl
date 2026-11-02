@@ -382,3 +382,72 @@ func TestMediaBootRecoverySharesAttachmentAndIntegrityChecks(t *testing.T) {
 		}
 	}
 }
+
+// A provider may lose its original process between resume and the second
+// observation. Recovery must validate that evidence again before consuming intent.
+type postResumeIdentityBackend struct {
+	durableBootBackend
+	after domain.ProcessIdentity
+}
+
+func (b *postResumeIdentityBackend) ObserveBoot(ctx context.Context, machine domain.Machine) (backend.BootObservation, error) {
+	observation, err := b.durableBootBackend.ObserveBoot(ctx, machine)
+	if err != nil {
+		return backend.BootObservation{}, err
+	}
+	if b.resumes != 0 {
+		observation.Identity = b.after
+	}
+	return observation, nil
+}
+
+func TestBootRecoveryRechecksIdentityAfterResume(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		identity  domain.ProcessIdentity
+		wantError string
+	}{
+		{name: "same process", identity: domain.ProcessIdentity{PID: 42, StartTime: 100, HostBootID: "host"}},
+		{name: "recycled PID", identity: domain.ProcessIdentity{PID: 42, StartTime: 101, HostBootID: "host"}, wantError: "accepted boot process identity changed"},
+		{name: "different host boot", identity: domain.ProcessIdentity{PID: 42, StartTime: 100, HostBootID: "new-host"}, wantError: "accepted boot process identity changed"},
+		{name: "incomplete identity", wantError: "accepted boot process identity is incomplete"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store := state.MustNew(t.TempDir())
+			t.Cleanup(func() {
+				if err := store.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			machine := domain.Machine{ID: "target", Name: "target", State: domain.MachineStopped,
+				BootSetting: testNetworkSetting(true),
+				Runtime:     &domain.Runtime{Generation: "generation", Phase: domain.RuntimeLaunching, PIDFile: "/runtime/qemu.pid", QMPPath: "/runtime/qmp.sock"}}
+			intent := bootselection.Reserve(machine, "accepted")
+			machine.BootIntent = &intent
+			if err := store.Add(t.Context(), machine); err != nil {
+				t.Fatal(err)
+			}
+			provider := &postResumeIdentityBackend{durableBootBackend: durableBootBackend{execution: backend.BootPaused}, after: test.identity}
+			service := NewMachineService(store, nil, provider, nil)
+			err := service.Recover(t.Context(), machine.ID)
+			if test.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), test.wantError) {
+					t.Fatalf("recovery error = %v, want %q", err, test.wantError)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			saved, err := store.Resolve(t.Context(), machine.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.wantError != "" {
+				if saved.State != domain.MachineStopped || saved.BootIntent == nil || saved.BootIntent.ID != intent.ID || saved.BootSetting == nil || saved.Runtime.Generation != machine.Runtime.Generation {
+					t.Fatalf("untrusted resumed process consumed accepted intent: %+v", saved)
+				}
+			} else if saved.State != domain.MachineRunning || saved.BootIntent != nil || saved.BootSetting != nil {
+				t.Fatalf("valid resumed process did not complete: %+v", saved)
+			}
+		})
+	}
+}

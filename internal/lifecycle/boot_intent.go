@@ -13,8 +13,12 @@ func (s transitionService) checkBootIntent(ctx context.Context, machine domain.M
 	if err != nil {
 		return err
 	}
-	if current.BootIntent == nil || current.BootIntent.ID != intentID || current.Runtime == nil || machine.Runtime == nil || current.Runtime.Generation != machine.Runtime.Generation || current.Runtime.Phase != domain.RuntimeLaunching {
-		return stateRace("resume boot", &current, "the accepted boot intent and launch generation")
+	generation := ""
+	if machine.Runtime != nil {
+		generation = machine.Runtime.Generation
+	}
+	if _, err := stepBoot(current, bootEvent{Kind: bootExecutionGate, IntentID: intentID, Generation: generation}); err != nil {
+		return err
 	}
 	return s.validateMediaBoot(ctx, current)
 }
