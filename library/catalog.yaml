@@ -84,6 +84,10 @@ tests:
     source: bmc/tests/companion-media
     images: [ubuntu-26.04-amd64, bmc-amd64]
     after_all: true
+  bmc/media-container-recreation:
+    source: bmc/tests/media-container-recreation
+    images: [ubuntu-26.04-amd64, bmc-amd64]
+    after_all: true
   bmc/power-operation-query:
     source: bmc/tests/power-operation-query
     images: [ubuntu-26.04-amd64, bmc-amd64]

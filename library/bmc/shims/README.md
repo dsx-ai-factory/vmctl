@@ -49,8 +49,10 @@ its HTTP(S) block image into a bounded temporary file, and composes daemon
 `list`, `create`, `insert`, `eject`, and `destroy` operations. Each drive holds
 one medium, so a target holds at most two; replacing or detaching one drive's
 medium never touches the other's. The shim records which medium backs each
-drive in a file that lives as long as the BMC container; a medium it has no
-record for belongs to `ConfigCd`, the only drive before `Cd` support. It still
+drive in `/var/lib/vm-bmc-virsh/media-slots.json`, a guest directory mounted
+into the BMC container, so the record survives container recreation like the
+media themselves. A medium it has no record for belongs to `ConfigCd`, the
+only drive before `Cd` support. It still
 rejects general libvirt inventory, other device forms, arbitrary disks,
 suspend, resume, and NMI commands and never reports success for effects it
 cannot apply. The media boot extensions do not map Redfish `UefiTarget` to an

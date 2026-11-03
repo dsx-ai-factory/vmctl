@@ -15,7 +15,9 @@ The default simulator is a `generic_ami` host, instance 1, with no DPUs. Firmwar
 metadata defaults are explicitly `mock-*`. These defaults live in
 `/etc/vm/bmc-defaults`; deployment values in `/etc/vm/environment` override them.
 The application image ID is recorded in `/etc/vm/bmc-image-id`. Persistent account
-state lives in `/var/lib/vm-bmc-mock`, independently of container replacement.
+state lives in `/var/lib/vm-bmc-mock`, and the virsh shim's record of which
+medium backs each virtual media drive in `/var/lib/vm-bmc-virsh`, independently
+of container replacement.
 
 Declare `power_target` in the stack to authorize control of one target VM. This
 runtime binding is required by the upstream libvirt backend: without it, startup
@@ -100,6 +102,11 @@ what firmware connected, and prints `COMPANION-CD-VISIBLE` or
 starts. The test requires `COMPANION-CD-VISIBLE`. The target boots
 `/usr/share/ovmf/OVMF.fd`, so the host needs Ubuntu's `ovmf` package; the BMC
 fixture installs `efi-shell-x64`, `mtools` and `dosfstools` at image build.
+
+`just test-library bmc/media-container-recreation` inserts media into `Cd` and
+`ConfigCd` through Redfish, recreates the `vm-bmc-mock` container, and checks
+that the shim still lists each medium at its own drive and that replacing and
+then ejecting `ConfigCd` leaves the `Cd` medium inserted.
 
 
 ## Qualification on spark2 (2026-10-14)

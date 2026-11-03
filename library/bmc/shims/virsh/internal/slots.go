@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"path/filepath"
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 )
@@ -18,9 +17,10 @@ const OSMediaTarget = "sdb"
 
 var mediaTargetSerial = map[string]string{OSMediaTarget: "Cd", ConfigMediaTarget: configMediaSerial}
 
-// defaultMediaSlotsFile records which vm media ID backs each bmc-mock target. It
-// lives as long as the BMC container, like bmc-mock's own in-memory media state.
-var defaultMediaSlotsFile = filepath.Join(os.TempDir(), "vm-bmc-virsh-media-slots.json")
+// defaultMediaSlotsFile records which vm media ID backs each bmc-mock target.
+// Inserted media outlive the BMC container, so the record lives in the guest
+// directory run-bmc-mock mounts into every container it creates.
+const defaultMediaSlotsFile = "/var/lib/vm-bmc-virsh/media-slots.json"
 
 type mediaSlots map[string]string
 
@@ -37,7 +37,7 @@ func (c Client) mediaSlotsFile() string {
 }
 
 // loadMediaSlots reads the target record. A missing record means no medium has
-// been inserted through a target since the BMC container started.
+// been inserted through a target since the record was created.
 func loadMediaSlots(path string) (mediaSlots, error) {
 	data, err := os.ReadFile(path) // #nosec G304 -- the shim's own record path, fixed by the Client
 	if errors.Is(err, os.ErrNotExist) {
@@ -78,8 +78,8 @@ func (s mediaSlots) save(path string) error {
 }
 
 // targetFor returns the bmc-mock target recorded for a media ID. Unrecorded media
-// (inserted before OS media support, or before the BMC container restarted) are
-// the configuration target's, which was the only target before.
+// (inserted before OS media support, or before the record moved out of the
+// container) are the configuration target's, which was the only target before.
 func (s mediaSlots) targetFor(mediaID string) string {
 	for target, id := range s {
 		if id == mediaID {

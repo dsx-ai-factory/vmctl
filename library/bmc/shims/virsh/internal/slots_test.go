@@ -197,3 +197,12 @@ func TestDefineCDBootSelectsInsertedOperatingSystemMedia(t *testing.T) {
 	}
 	dialer.wait()
 }
+
+// Inserted media outlive the BMC container, so the drive record must not live
+// in the container's temporary directory, which recreation discards.
+func TestDefaultMediaSlotsFileOutlivesContainer(t *testing.T) {
+	path := Client{}.mediaSlotsFile()
+	if path != "/var/lib/vm-bmc-virsh/media-slots.json" || strings.HasPrefix(path, os.TempDir()) {
+		t.Fatalf("default media slot record = %q", path)
+	}
+}
