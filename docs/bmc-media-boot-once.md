@@ -169,6 +169,13 @@ falls through to them, and a diskless machine does not boot them. The guest
 operating system still sees every inserted medium. Stack data volumes are
 never in the boot order.
 
+The library test `bmc/companion-media` (`just test-library bmc/companion-media`)
+checks this through Redfish before any operating system starts: a UEFI Shell
+booted once from `Cd` must see the marker file on the inserted `ConfigCd`.
+Without the companion boot index, EDK2 leaves that medium unconnected. A
+standalone QEMU run of the same layout on AAVMF and OVMF (edk2 2024.02)
+reported the companion missing without an index and visible with one.
+
 ## Storage migration
 
 Schema 49 replaces `machine_restarts`, `machine_media_boot`, and

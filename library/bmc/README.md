@@ -91,6 +91,16 @@ actual isolated power transitions, then removes every fixture VM. Use `--image`
 to test a newly built candidate without replacing the library tag. Existing
 power/media adapter and account-persistence suites remain applicable.
 
+`just test-library bmc/companion-media` checks companion virtual media at the
+firmware level. Through Redfish it inserts a UEFI Shell CD as `Cd` and a marker
+CD as `ConfigCd`, sets a one-time `Cd` boot override and restarts the target.
+The shell's startup script runs only `map` (no `connect -r`), so it sees only
+what firmware connected, and prints `COMPANION-CD-VISIBLE` or
+`COMPANION-CD-MISSING` to the serial console before any operating system
+starts. The test requires `COMPANION-CD-VISIBLE`. The target boots
+`/usr/share/ovmf/OVMF.fd`, so the host needs Ubuntu's `ovmf` package; the BMC
+fixture installs `efi-shell-x64`, `mtools` and `dosfstools` at image build.
+
 
 ## Qualification on spark2 (2026-10-14)
 

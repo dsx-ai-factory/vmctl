@@ -65,9 +65,11 @@ the incomplete creation intent.
 
 ## Attachment and ownership behavior
 
-A BMC/target pair can own multiple detached media volumes, but only one can be
-inserted. Inserting the already-selected volume and ejecting an already-ejected
-volume are idempotent. Selecting a different volume requires an eject first;
+A BMC/target pair can own multiple detached media volumes, and at most two can
+be inserted at once: one per BMC drive, such as bmc-mock's operating-system `Cd`
+and configuration `ConfigCd`. Inserting an already-inserted volume and ejecting
+an already-ejected volume are idempotent. Inserting a third volume requires an
+eject first;
 destroy requires the volume to be ejected. Media changes are rejected while a
 durable target restart is in progress.
 
