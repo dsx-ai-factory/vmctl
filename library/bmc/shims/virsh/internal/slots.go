@@ -20,8 +20,8 @@ const OSMediaTarget = "sdb"
 var mediaTargetSerial = map[string]string{OSMediaTarget: "Cd", ConfigMediaTarget: configMediaSerial}
 
 // defaultMediaSlotsFile records which vm media ID backs each bmc-mock target.
-// Inserted media outlive the BMC container, so the record lives in the guest
-// directory run-bmc-mock mounts into every container it creates.
+// Inserted media outlive the BMC container, so the record lives on the named
+// Podman volume run-bmc-mock mounts into every container it creates.
 const defaultMediaSlotsFile = "/var/lib/vm-bmc-virsh/media-slots.json"
 
 type mediaSlots map[string]string

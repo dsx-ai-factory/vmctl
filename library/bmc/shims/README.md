@@ -49,9 +49,9 @@ its HTTP(S) block image into a bounded temporary file, and composes daemon
 `list`, `create`, `insert`, `eject`, and `destroy` operations. Each drive holds
 one medium, so a target holds at most two; replacing or detaching one drive's
 medium never touches the other's. The shim records which medium backs each
-drive in `/var/lib/vm-bmc-virsh/media-slots.json`, a guest directory mounted
-into the BMC container, so the record survives container recreation like the
-media themselves. Commands that change media hold a lock on the record, so two
+drive in `/var/lib/vm-bmc-virsh/media-slots.json`, on the named Podman volume
+`vm-bmc-virsh-media` that `run-bmc-mock.sh` mounts into the BMC container, so the
+record survives container recreation like the media themselves. Commands that change media hold a lock on the record, so two
 concurrent commands cannot overwrite each other's update, and a replacement
 records the old medium's removal before it uploads the new one. A medium it has
 no record for belongs to `ConfigCd`, the only drive before `Cd` support. It still

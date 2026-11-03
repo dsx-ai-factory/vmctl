@@ -15,9 +15,10 @@ The default simulator is a `generic_ami` host, instance 1, with no DPUs. Firmwar
 metadata defaults are explicitly `mock-*`. These defaults live in
 `/etc/vm/bmc-defaults`; deployment values in `/etc/vm/environment` override them.
 The application image ID is recorded in `/etc/vm/bmc-image-id`. Persistent account
-state lives in `/var/lib/vm-bmc-mock`, and the virsh shim's record of which
-medium backs each virtual media drive in `/var/lib/vm-bmc-virsh`, independently
-of container replacement.
+state lives in `/var/lib/vm-bmc-mock`, independently of container replacement.
+The virsh shim's record of which medium backs each virtual media drive lives in
+the named Podman volume `vm-bmc-virsh-media`, mounted at `/var/lib/vm-bmc-virsh`,
+so it also survives container replacement.
 
 Declare `power_target` in the stack to authorize control of one target VM. This
 runtime binding is required by the upstream libvirt backend: without it, startup
