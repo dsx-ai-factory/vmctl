@@ -217,6 +217,11 @@ func (c Client) replaceVirtualMedia(ctx context.Context, source *url.URL, target
 			returnErr = errors.Join(returnErr, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "temporary BMC virtual media cannot be removed", Cause: cleanupErr})
 		}
 	}()
+	unlock, err := lockMediaSlots(c.mediaSlotsFile())
+	if err != nil {
+		return err
+	}
+	defer func() { returnErr = errors.Join(returnErr, unlock()) }()
 	listed, err := c.sendMediaRequest(ctx, mediaRequest{Version: mediaProtocolVersion, Operation: "list"}, nil)
 	if err != nil {
 		return err
@@ -239,7 +244,12 @@ func (c Client) replaceVirtualMedia(ctx context.Context, source *url.URL, target
 	if err := c.removeListedVirtualMedia(ctx, slots.removable(target, *listed.Media)); err != nil {
 		return err
 	}
+	// Record the removal before uploading the replacement, so a failed upload
+	// cannot leave the record naming a destroyed medium.
 	delete(slots, target)
+	if err := slots.save(c.mediaSlotsFile()); err != nil {
+		return err
+	}
 	file, err := os.Open(path) // #nosec G304,G703 -- downloadVirtualMedia returns an os.CreateTemp path containing the bounded downloaded media.
 	if err != nil {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC virtual media cannot be opened for upload", Cause: err}
@@ -260,7 +270,12 @@ func (c Client) replaceVirtualMedia(ctx context.Context, source *url.URL, target
 	return slots.save(c.mediaSlotsFile())
 }
 
-func (c Client) removeVirtualMedia(ctx context.Context, target string) error {
+func (c Client) removeVirtualMedia(ctx context.Context, target string) (returnErr error) {
+	unlock, err := lockMediaSlots(c.mediaSlotsFile())
+	if err != nil {
+		return err
+	}
+	defer func() { returnErr = errors.Join(returnErr, unlock()) }()
 	listed, err := c.sendMediaRequest(ctx, mediaRequest{Version: mediaProtocolVersion, Operation: "list"}, nil)
 	if err != nil {
 		return err

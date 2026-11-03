@@ -4,9 +4,12 @@
 package virsh
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -204,5 +207,117 @@ func TestDefaultMediaSlotsFileOutlivesContainer(t *testing.T) {
 	path := Client{}.mediaSlotsFile()
 	if path != "/var/lib/vm-bmc-virsh/media-slots.json" || strings.HasPrefix(path, os.TempDir()) {
 		t.Fatalf("default media slot record = %q", path)
+	}
+}
+
+// A replacement removes the drive's old medium before uploading the new one. If
+// the upload fails, the record must not still name the destroyed medium, which
+// a later one-time CD boot would otherwise select.
+func TestFailedReplacementForgetsTheRemovedMedium(t *testing.T) {
+	path := testMediaSlots(t)
+	if err := (mediaSlots{"sdb": "os", "sdc": "old-config"}).save(path); err != nil {
+		t.Fatal(err)
+	}
+	content := "replacement configuration"
+	dialer := newSequenceDialer(t,
+		mediaExchange(t, "list", mediaResponse{Version: mediaProtocolVersion, Media: mediaDevices(
+			mediaDevice{ID: "os", Inserted: true}, mediaDevice{ID: "old-config", Inserted: true})}),
+		mediaExchangeWithID(t, "eject", "old-config", mediaResponse{Version: mediaProtocolVersion, Device: &mediaDevice{ID: "old-config"}}),
+		mediaExchangeWithID(t, "destroy", "old-config", mediaResponse{Version: mediaProtocolVersion, Device: &mediaDevice{ID: "old-config"}}),
+		// The daemon drops the connection after the create header: the upload fails.
+		func(connection net.Conn) error {
+			var request mediaRequest
+			header, err := bufio.NewReader(connection).ReadBytes('\n')
+			if err != nil {
+				return err
+			}
+			if err := json.Unmarshal(header, &request); err != nil {
+				return err
+			}
+			if request.Operation != "create" {
+				return fmt.Errorf("unexpected media operation %s", request.Operation)
+			}
+			return nil
+		},
+	)
+	client := Client{Dialer: dialer, Deadline: time.Second, MediaSlotsPath: path,
+		HTTPClient: httpDoerFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, ContentLength: int64(len(content)), Body: io.NopCloser(strings.NewReader(content))}, nil
+		}),
+	}
+	if _, err := client.Run(t.Context(), []string{"attach-device", PowerTargetDomain, writeMediaXML(t, ConfigMediaTarget, true), "--persistent"}); err == nil {
+		t.Fatal("replacement succeeded although the upload failed")
+	}
+	dialer.wait()
+	slots, err := loadMediaSlots(path)
+	if err != nil || len(slots) != 1 || slots["sdb"] != "os" {
+		t.Fatalf("slots after failed replacement = %v (err %v), want only sdb=os", slots, err)
+	}
+}
+
+// bmc-mock can run two media commands at once. A command that changes the
+// record waits for the one holding the record lock before it reads the
+// daemon's media, so neither overwrites the other's update.
+func TestMediaChangesWaitForTheRecordLock(t *testing.T) {
+	path := testMediaSlots(t)
+	if err := (mediaSlots{"sdc": "config"}).save(path); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := lockMediaSlots(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dialer := newSequenceDialer(t,
+		mediaExchange(t, "list", mediaResponse{Version: mediaProtocolVersion, Media: mediaDevices(mediaDevice{ID: "config", Inserted: true})}),
+		mediaExchangeWithID(t, "eject", "config", mediaResponse{Version: mediaProtocolVersion, Device: &mediaDevice{ID: "config"}}),
+		mediaExchangeWithID(t, "destroy", "config", mediaResponse{Version: mediaProtocolVersion, Device: &mediaDevice{ID: "config"}}),
+	)
+	client := Client{Dialer: dialer, Deadline: 5 * time.Second, MediaSlotsPath: path}
+	done := make(chan error, 1)
+	go func() {
+		_, err := client.Run(t.Context(), []string{"detach-disk", PowerTargetDomain, ConfigMediaTarget, "--persistent"})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("detach finished while another command held the record lock: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	dialer.mu.Lock()
+	connections := len(dialer.ports)
+	dialer.mu.Unlock()
+	if connections != 0 {
+		t.Fatalf("detach reached the daemon %d times while another command held the record lock", connections)
+	}
+	if err := unlock(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	dialer.wait()
+	slots, err := loadMediaSlots(path)
+	if err != nil || len(slots) != 0 {
+		t.Fatalf("slots = %v (err %v), want none", slots, err)
+	}
+}
+
+func TestSavingTheRecordLeavesNoPendingFile(t *testing.T) {
+	path := testMediaSlots(t)
+	for range 2 {
+		if err := (mediaSlots{"sdc": "config"}).save(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != filepath.Base(path) {
+		names := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		t.Fatalf("record directory = %v, want only %s", names, filepath.Base(path))
 	}
 }

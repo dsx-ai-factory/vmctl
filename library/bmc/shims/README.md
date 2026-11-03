@@ -51,8 +51,10 @@ one medium, so a target holds at most two; replacing or detaching one drive's
 medium never touches the other's. The shim records which medium backs each
 drive in `/var/lib/vm-bmc-virsh/media-slots.json`, a guest directory mounted
 into the BMC container, so the record survives container recreation like the
-media themselves. A medium it has no record for belongs to `ConfigCd`, the
-only drive before `Cd` support. It still
+media themselves. Commands that change media hold a lock on the record, so two
+concurrent commands cannot overwrite each other's update, and a replacement
+records the old medium's removal before it uploads the new one. A medium it has
+no record for belongs to `ConfigCd`, the only drive before `Cd` support. It still
 rejects general libvirt inventory, other device forms, arbitrary disks,
 suspend, resume, and NMI commands and never reports success for effects it
 cannot apply. The media boot extensions do not map Redfish `UefiTarget` to an
