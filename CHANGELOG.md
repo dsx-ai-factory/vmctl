@@ -79,6 +79,13 @@ not part of the core compatibility promise.
   state directory, and fail closed when that file is missing. The default stays
   off: guest host keys remain unverified as before, and the file alone enables
   nothing.
+- BMCs can insert two virtual media at once, an operating-system CD at
+  bmc-mock's `Cd` drive and a configuration CD at its `ConfigCd` drive, and a
+  Redfish one-time CD boot boots the inserted operating-system CD. A target
+  holds at most two media; a third insertion requires an eject first.
+- During a one-time media boot, firmware can read the other inserted media,
+  such as a configuration image: they follow the primary disk in the boot
+  order. Normal boots keep media out of the boot order.
 
 ### Upgrade and compatibility
 
@@ -106,9 +113,6 @@ not part of the core compatibility promise.
 - QEMU no longer refuses to start a machine with a config drive, a NIC, and an
   inserted medium or data volume: volumes now follow every explicitly
   addressed PCI device, so automatic placement cannot take the NIC's slot.
-- During a one-time media boot, firmware can read the other inserted media,
-  such as a configuration image: they follow the primary disk in the boot
-  order. Normal boots keep media out of the boot order.
 
 ### Deprecated
 
