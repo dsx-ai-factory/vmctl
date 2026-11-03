@@ -164,7 +164,9 @@ retain their priority and remain effective for later boots.
 Firmware connects only boot-order devices. While a one-time media boot is
 armed, the other inserted media follow the primary disk in the boot order, so
 the booted media can read a companion medium such as a configuration image.
-Otherwise inserted media are not in the boot order: an unbootable disk never
+Their runtime priority is removed with the selected medium's while CPUs are
+paused, so a later guest reset of the same QEMU process does not fall through
+to a companion medium. Otherwise inserted media are not in the boot order: an unbootable disk never
 falls through to them, and a diskless machine does not boot them. The guest
 operating system still sees every inserted medium. Stack data volumes are
 never in the boot order.

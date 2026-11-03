@@ -87,6 +87,7 @@ func TestMediaBootRejectsInvalidAttachmentBeforeLaunching(t *testing.T) {
 
 type mediaBootMonitor struct {
 	recordingBootIndexMonitor
+	indexes              map[string]int
 	disarmErr, resumeErr error
 }
 
@@ -94,6 +95,10 @@ func (m *mediaBootMonitor) SetBootIndex(ctx context.Context, socket, device stri
 	if err := m.recordingBootIndexMonitor.SetBootIndex(ctx, socket, device, index); err != nil {
 		return err
 	}
+	if m.indexes == nil {
+		m.indexes = map[string]int{}
+	}
+	m.indexes[device] = index
 	return m.disarmErr
 }
 func (m *mediaBootMonitor) Execute(ctx context.Context, socket, command string) error {
@@ -150,6 +155,36 @@ func TestMediaBootDisarmsAndCommitsBeforeExecution(t *testing.T) {
 				t.Fatalf("monitor = %#v args = %v", monitor, runner.arguments)
 			}
 		})
+	}
+}
+
+func TestMediaBootClearsCompanionMediaBeforeExecution(t *testing.T) {
+	parent := t.TempDir()
+	if err := os.Chmod(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	monitor := &mediaBootMonitor{}
+	runner := &argumentRunner{}
+	client := &Live{RuntimeDir: filepath.Join(parent, "vm"), HostArchitecture: "amd64", Runner: runner, Monitor: monitor}
+	request := mediaBootRequest()
+	request.Volumes[1].Media = true
+	request.Volumes = append(request.Volumes, Volume{ID: "config", Path: "/config.raw", Serial: "config-slot", ReadOnly: true, Media: true})
+	request.BeforeGuestStart = func(context.Context) error {
+		monitor.commands = append(monitor.commands, "commit")
+		return nil
+	}
+	if _, err := client.Start(t.Context(), request); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(runner.arguments, " ")
+	if !strings.Contains(joined, "id=vm-volume-device-2,drive=vm-volume-2,serial=config-slot,bootindex=12") {
+		t.Fatalf("companion is not in the initial boot order: %s", joined)
+	}
+	if want := map[string]int{"vm-volume-device-1": -1, "vm-volume-device-2": -1}; !reflect.DeepEqual(monitor.indexes, want) {
+		t.Fatalf("runtime boot indexes = %v, want %v", monitor.indexes, want)
+	}
+	if want := []string{"set-boot-index", "set-boot-index", "commit", "cont"}; !reflect.DeepEqual(monitor.commands, want) {
+		t.Fatalf("commands = %v, want %v", monitor.commands, want)
 	}
 }
 

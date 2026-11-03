@@ -85,7 +85,8 @@ not part of the core compatibility promise.
   holds at most two media; a third insertion requires an eject first.
 - During a one-time media boot, firmware can read the other inserted media,
   such as a configuration image: they follow the primary disk in the boot
-  order. Normal boots keep media out of the boot order.
+  order for that boot only, so a later guest reset does not fall through to
+  them. Normal boots keep media out of the boot order.
 - Library test `bmc/companion-media` boots an inserted UEFI Shell CD once
   through Redfish and checks, before any operating system starts, that
   firmware connected the inserted configuration CD.

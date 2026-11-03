@@ -313,6 +313,18 @@ func volumeArguments(request StartRequest) []string {
 	return args
 }
 
+// companionMediaDevices returns the media devices that volumeArguments lists
+// after the disk during a one-time media boot.
+func companionMediaDevices(request StartRequest) []string {
+	var devices []string
+	for index, volume := range request.Volumes {
+		if volume.Media && volume.ID != request.BootOnceVolumeID {
+			devices = append(devices, "vm-volume-device-"+strconv.Itoa(index))
+		}
+	}
+	return devices
+}
+
 func selectedBootVolumeDevice(request StartRequest) (string, error) {
 	if request.BootOnceNetwork || request.DiskPath == "" {
 		return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput,
