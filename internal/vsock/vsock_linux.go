@@ -19,6 +19,10 @@ import (
 
 const afVsock = 40
 
+// soVMSocketsConnectTimeout is SO_VM_SOCKETS_CONNECT_TIMEOUT (the _OLD value,
+// which takes a native struct timeval) at the AF_VSOCK socket level.
+const soVMSocketsConnectTimeout = 6
+
 type rawSockaddrVM struct {
 	Family    uint16
 	Reserved1 uint16
@@ -35,6 +39,9 @@ func (Dialer) DialContext(ctx context.Context, cid, port uint32) (net.Conn, erro
 	if err != nil {
 		return nil, fmt.Errorf("create vsock: %w", err)
 	}
+	if err := configureConnectTimeout(ctx, fd); err != nil {
+		return nil, errors.Join(fmt.Errorf("configure vsock connect timeout: %w", err), closeVsock(fd))
+	}
 	address := rawSockaddrVM{Family: afVsock, CID: cid, Port: port}
 	_, _, errno := syscall.Syscall(syscall.SYS_CONNECT, uintptr(fd), uintptr(unsafe.Pointer(&address)), unsafe.Sizeof(address)) // #nosec G103 -- audited Linux AF_VSOCK sockaddr syscall boundary
 	if errno != 0 && errno != syscall.EINPROGRESS {
@@ -48,6 +55,25 @@ func (Dialer) DialContext(ctx context.Context, cid, port uint32) (net.Conn, erro
 		}
 	}
 	return newConn(fd, cid, port)
+}
+
+// configureConnectTimeout lets the caller's deadline, rather than the kernel,
+// end the connection handshake. Linux otherwise fails a pending AF_VSOCK
+// connect with ETIMEDOUT after two seconds, even when the caller allows much
+// longer. Without a remaining deadline the kernel default stays in place and
+// waitConnected reports the context error; cancellation still interrupts the
+// wait either way.
+func configureConnectTimeout(ctx context.Context, fd int) error {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return nil
+	}
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		return nil
+	}
+	timeout := syscall.NsecToTimeval(remaining.Nanoseconds())
+	return syscall.SetsockoptTimeval(fd, afVsock, soVMSocketsConnectTimeout, &timeout)
 }
 
 func newConn(fd int, cid, port uint32) (*Conn, error) {
