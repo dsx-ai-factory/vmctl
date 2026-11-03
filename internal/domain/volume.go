@@ -6,6 +6,7 @@ package domain
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"strconv"
 	"strings"
 	"time"
 
@@ -106,6 +107,9 @@ type VolumeAttachment struct {
 	OwnerBMCID    string            `json:"owner_bmc_machine_id,omitempty"`
 	OwnerTargetID string            `json:"owner_target_machine_id,omitempty"`
 	ContentSHA256 string            `json:"content_sha256,omitempty"`
+	// MediaSlot is the target-scoped position of an inserted BMC medium. Each
+	// inserted medium holds a distinct slot, which selects its guest serial.
+	MediaSlot int `json:"media_slot,omitempty"`
 }
 
 // VolumeSerial returns the stable 20-byte virtio-blk serial derived from a
@@ -118,10 +122,15 @@ func VolumeSerial(id string) string {
 	return serial
 }
 
-// MediaVolumeSerial is stable across media replacement for one BMC/target
-// relationship, so a guest can use one device identity for its virtual-media
-// slot without learning host paths or individual volume UUIDs.
-func MediaVolumeSerial(bmcMachineID, targetMachineID string) string {
-	digest := sha256.Sum256([]byte(bmcMachineID + "\x00" + targetMachineID))
+// MediaVolumeSerial is stable across media replacement for one slot of a
+// BMC/target relationship, so a guest can use one device identity for each
+// virtual-media slot without learning host paths or individual volume UUIDs.
+// Slot 0 keeps the serial of the former single-medium layout.
+func MediaVolumeSerial(bmcMachineID, targetMachineID string, slot int) string {
+	identity := bmcMachineID + "\x00" + targetMachineID
+	if slot != 0 {
+		identity += "\x00" + strconv.Itoa(slot)
+	}
+	digest := sha256.Sum256([]byte(identity))
 	return hex.EncodeToString(digest[:])[:20]
 }

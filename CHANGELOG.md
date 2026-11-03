@@ -82,7 +82,9 @@ not part of the core compatibility promise.
 - BMCs can insert two virtual media at once, an operating-system CD at
   bmc-mock's `Cd` drive and a configuration CD at its `ConfigCd` drive, and a
   Redfish one-time CD boot boots the inserted operating-system CD. A target
-  holds at most two media; a third insertion requires an eject first.
+  holds at most two media; a third insertion requires an eject first. Each
+  inserted medium has its own guest serial, stable when that medium is
+  replaced; the first keeps the former single-medium serial.
 - During a one-time media boot, firmware can read the other inserted media,
   such as a configuration image: they follow the primary disk in the boot
   order for that boot only, so a later guest reset does not fall through to

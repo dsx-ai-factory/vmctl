@@ -633,7 +633,7 @@ func TestStartBuildsDirectQEMUCommand(t *testing.T) {
 		t.Fatalf("executable = %q", runner.name)
 	}
 	joined := strings.Join(runner.args, " ")
-	for _, want := range []string{"q35,accel=kvm", "-smp 4", "-m 4096", "/images/node.qcow2", "file=/machines/id/config-drive.img,if=virtio,format=raw,readonly=on", "file=/volumes/data.raw,if=none,id=vm-volume-0,format=raw", "serial=aa000000000040008000", "file=/volumes/media.raw,if=none,id=vm-volume-1,format=raw,readonly=on", "serial=" + domain.MediaVolumeSerial("bmc-id", "target-id"), runtime.QMPPath, "ifname=vmtabcdef", "stream,id=egress", "bootindex=2", "bootindex=1", "strict=on", "pcie-root-port,id=nic-slot-0", "id=nic-device-0,bus=nic-slot-0,addr=0x0", "addr=0x4,netdev=egress", "addr=0x5,guest-cid=42"} {
+	for _, want := range []string{"q35,accel=kvm", "-smp 4", "-m 4096", "/images/node.qcow2", "file=/machines/id/config-drive.img,if=virtio,format=raw,readonly=on", "file=/volumes/data.raw,if=none,id=vm-volume-0,format=raw", "serial=aa000000000040008000", "file=/volumes/media.raw,if=none,id=vm-volume-1,format=raw,readonly=on", "serial=" + domain.MediaVolumeSerial("bmc-id", "target-id", 0), runtime.QMPPath, "ifname=vmtabcdef", "stream,id=egress", "bootindex=2", "bootindex=1", "strict=on", "pcie-root-port,id=nic-slot-0", "id=nic-device-0,bus=nic-slot-0,addr=0x0", "addr=0x4,netdev=egress", "addr=0x5,guest-cid=42"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("QEMU args missing %q: %s", want, joined)
 		}

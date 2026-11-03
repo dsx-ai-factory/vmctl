@@ -385,8 +385,12 @@ func (s *Store) InsertMediaVolume(ctx context.Context, bmcMachineID, targetMachi
 FROM machine_volume_attachments WHERE machine_id = ?`, targetMachineID).Scan(&ordinal); err != nil {
 			return fmt.Errorf("choose virtual media attachment position: %w", err)
 		}
+		slot, err := freeMediaSlot(ctx, conn, targetMachineID)
+		if err != nil {
+			return err
+		}
 		if _, err := conn.ExecContext(ctx, `INSERT INTO machine_volume_attachments
-(machine_id, volume_id, ordinal, read_only) VALUES (?, ?, ?, 1)`, targetMachineID, volumeID, ordinal); err != nil {
+(machine_id, volume_id, ordinal, read_only, media_slot) VALUES (?, ?, ?, 1, ?)`, targetMachineID, volumeID, ordinal, slot); err != nil {
 			return fmt.Errorf("insert virtual media %q: %w", volume.Name, err)
 		}
 		selected = volume
@@ -426,6 +430,38 @@ ORDER BY a.ordinal`, targetMachineID)
 		return nil, fmt.Errorf("inspect inserted virtual media: %w", err)
 	}
 	return names, nil
+}
+
+// freeMediaSlot returns the lowest media slot no inserted medium of the target
+// holds. Ejecting a medium frees its slot, so replacing one drive's medium
+// reuses that slot and leaves the other medium's slot, and serial, unchanged.
+func freeMediaSlot(ctx context.Context, conn *sql.Conn, targetMachineID string) (_ int, returnErr error) {
+	rows, err := conn.QueryContext(ctx, `SELECT media_slot FROM machine_volume_attachments
+WHERE machine_id = ? AND media_slot IS NOT NULL`, targetMachineID)
+	if err != nil {
+		return 0, fmt.Errorf("inspect virtual media slots: %w", err)
+	}
+	defer func() {
+		if closeErr := rows.Close(); closeErr != nil {
+			returnErr = errors.Join(returnErr, fmt.Errorf("close virtual media slot query: %w", closeErr))
+		}
+	}()
+	taken := map[int]bool{}
+	for rows.Next() {
+		var slot int
+		if err := rows.Scan(&slot); err != nil {
+			return 0, fmt.Errorf("read virtual media slot: %w", err)
+		}
+		taken[slot] = true
+	}
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("inspect virtual media slots: %w", err)
+	}
+	slot := 0
+	for taken[slot] {
+		slot++
+	}
+	return slot, nil
 }
 
 // EjectMediaVolume removes desired attachment intent. An already-ejected
