@@ -28,6 +28,11 @@ import (
 var (
 	ErrInvalidState             = errors.New("invalid machine state")
 	ErrRuntimeStateDisagreement = errors.New("machine runtime and saved state may disagree")
+	// ErrGracefulShutdownTimeout marks a stop whose guest was asked to shut
+	// down but did not exit within graceful_shutdown_timeout while the caller
+	// was still waiting. It is attached as a related error, so it does not
+	// change the rendered diagnostic.
+	ErrGracefulShutdownTimeout = errors.New("machine did not complete graceful shutdown before its timeout")
 )
 
 type appliedTransitionContextCause struct {
@@ -384,6 +389,9 @@ func (s transitionService) executeStop(ctx context.Context, change transitionCha
 	stopErr := s.Backend.Stop(stopCtx, machine)
 	cancelStop()
 	if err := s.phaseTimeout(ctx, stopCtx, machine.Name, "graceful shutdown", s.config().GracefulShutdownTimeout, stopErr); err != nil {
+		if ctx.Err() == nil && errors.Is(context.Cause(stopCtx), context.DeadlineExceeded) {
+			err = diagnostic.WithRelated(err, ErrGracefulShutdownTimeout)
+		}
 		if errors.Is(context.Cause(ctx), invocation.ErrClientDisconnected) || errors.Is(context.Cause(ctx), invocation.ErrOperationPreempted) {
 			finalizeCtx, cancelFinalize := s.transitionFinalizationContext(ctx)
 			defer cancelFinalize()

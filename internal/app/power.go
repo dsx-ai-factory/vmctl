@@ -60,7 +60,7 @@ func (e powerExecutor) Apply(ctx context.Context, directory, target, action stri
 			if machines.Stop == nil {
 				return MachineResponse{}, unavailableMachineOperation("stop")
 			}
-			return machines.Stop(ctx, MachineTargetRequest{Target: target})
+			return gracefulShutdown(ctx, machines, target)
 		}
 	case "ForceOff":
 		change = func(ctx context.Context, machines MachineService) (MachineResponse, error) {
@@ -83,6 +83,21 @@ func (e powerExecutor) Apply(ctx context.Context, directory, target, action stri
 	}
 	_, err := e.withRuntime(ctx, directory, config, change)
 	return err
+}
+
+// gracefulShutdown asks the guest to shut down and forces it off only when it
+// did not exit within graceful_shutdown_timeout. A guest that cannot act on the
+// ACPI power-button event, such as a host still in firmware, would otherwise
+// fail the BMC request and keep running until a later reconciliation finishes
+// the stop. Every other stop failure, including cancellation and preemption,
+// is returned unchanged.
+func gracefulShutdown(ctx context.Context, machines MachineService, target string) (MachineResponse, error) {
+	response, err := machines.Stop(ctx, MachineTargetRequest{Target: target})
+	if !errors.Is(err, lifecycle.ErrGracefulShutdownTimeout) || machines.Kill == nil {
+		return response, err
+	}
+	logging.Warn(ctx, "BMC graceful shutdown timed out; forcing the machine off", "target_machine_id", target, "error", err)
+	return machines.Kill(ctx, MachineTargetRequest{Target: target})
 }
 
 func (e powerExecutor) EnsureDeviceOn(ctx context.Context, directory, target string, authorize func(context.Context) error, config vmdconfig.VMDConfig) error {

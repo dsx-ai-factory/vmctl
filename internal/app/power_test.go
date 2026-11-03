@@ -8,12 +8,14 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/acceleration"
 	"github.com/nvidia-dev/vmctl/internal/backend"
 	qemubackend "github.com/nvidia-dev/vmctl/internal/backend/qemu"
+	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
 	qemudry "github.com/nvidia-dev/vmctl/internal/clients/qemu/dryrun"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
@@ -329,6 +331,77 @@ func TestPowerExecutorTimeoutClosesRuntime(t *testing.T) {
 	}
 }
 
+func TestPowerExecutorGracefulShutdownForcesOffOnlyAfterShutdownTimeout(t *testing.T) {
+	timedOut := diagnostic.WithRelated(&diagnostic.Error{
+		Code: diagnostic.CodeTimeout, Summary: "machine did not stop before the timeout",
+		Fields: []diagnostic.Field{{Label: "machine", Value: "target"}}, Hint: "run 'vm kill target' to force the machine to stop",
+		Cause: context.DeadlineExceeded,
+	}, lifecycle.ErrGracefulShutdownTimeout)
+	// A QMP request timeout is not an expired graceful-shutdown wait: the guest
+	// may never have been asked to shut down.
+	controlTimeout := &diagnostic.Error{Code: diagnostic.CodeTimeout, Summary: "machine control operation timed out", Cause: context.DeadlineExceeded}
+	controlFailure := &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine control channel is unavailable"}
+	killFailure := &diagnostic.Error{Code: diagnostic.CodeTimeout, Summary: "machine did not exit after a forced stop"}
+	for _, tc := range []struct {
+		name      string
+		stopErr   error
+		killErr   error
+		wantCalls []string
+		wantErr   error
+		wantWarn  bool
+	}{
+		{name: "guest shuts down", wantCalls: []string{"stop"}},
+		{name: "guest ignores the shutdown request", stopErr: timedOut, wantCalls: []string{"stop", "kill"}, wantWarn: true},
+		{name: "forced stop fails", stopErr: timedOut, killErr: killFailure, wantCalls: []string{"stop", "kill"}, wantErr: killFailure, wantWarn: true},
+		{name: "control request times out", stopErr: controlTimeout, wantCalls: []string{"stop"}, wantErr: controlTimeout},
+		{name: "control channel fails", stopErr: controlFailure, wantCalls: []string{"stop"}, wantErr: controlFailure},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls []string
+			var logs bytes.Buffer
+			// The machine is still running, so only the stop error decides
+			// whether it is forced off.
+			running := MachineResponse{Machine: domain.Machine{ID: "target-id", Name: "target", State: domain.MachineRunning}}
+			executor := powerExecutor{stderr: &logs, factory: func(context.Context, Scope) (Runtime, error) {
+				return Runtime{Machines: MachineService{
+					InspectExact: func(context.Context, MachineTargetRequest) (MachineResponse, error) { return running, nil },
+					Stop: func(context.Context, MachineTargetRequest) (MachineResponse, error) {
+						calls = append(calls, "stop")
+						return MachineResponse{}, tc.stopErr
+					},
+					Kill: func(_ context.Context, request MachineTargetRequest) (MachineResponse, error) {
+						if request.Target != "target-id" {
+							t.Fatalf("kill target = %q", request.Target)
+						}
+						calls = append(calls, "kill")
+						return MachineResponse{}, tc.killErr
+					},
+				}}, nil
+			}}
+			err := executor.Apply(t.Context(), "/state", "target-id", "GracefulShutdown", vmdconfig.Default())
+			if !reflect.DeepEqual(calls, tc.wantCalls) {
+				t.Fatalf("calls = %#v, want %#v", calls, tc.wantCalls)
+			}
+			if tc.wantErr == nil && err != nil {
+				t.Fatalf("Apply error = %v", err)
+			}
+			if tc.wantErr != nil && !errors.Is(err, tc.wantErr) {
+				t.Fatalf("Apply error = %v, want %v", err, tc.wantErr)
+			}
+			if tc.killErr != nil && errors.Is(err, lifecycle.ErrGracefulShutdownTimeout) {
+				t.Fatalf("Apply returned the shutdown timeout it already logged: %v", err)
+			}
+			// The text handler inserts process_pid between the message and the
+			// warning's own attributes.
+			message := `level=WARN msg="BMC graceful shutdown timed out; forcing the machine off" process_pid=`
+			attributes := ` target_machine_id=target-id error="machine did not stop before the timeout\n  machine: target\n  hint: run 'vm kill target' to force the machine to stop"` + "\n"
+			if logged := strings.Contains(logs.String(), message) && strings.HasSuffix(logs.String(), attributes); logged != tc.wantWarn {
+				t.Fatalf("warning logged = %t, want %t; log:\n%s", logged, tc.wantWarn, logs.String())
+			}
+		})
+	}
+}
+
 func TestPowerExecutorRejectsUnsupportedAndUnavailableOperations(t *testing.T) {
 	for _, action := range []string{"unknown"} {
 		err := (powerExecutor{}).Apply(t.Context(), "/state", "target-id", action, vmdconfig.Default())
@@ -403,6 +476,50 @@ func TestPowerExecutorDrivesLifecycleThroughSharedApplicationRuntime(t *testing.
 		if err != nil || !reflect.DeepEqual(observed, saved) {
 			t.Fatalf("%s inspection differs from saved state: %v", step.action, err)
 		}
+	}
+}
+
+func TestPowerExecutorGracefulShutdownForcesOffGuestThatIgnoresACPI(t *testing.T) {
+	config := vmdconfig.Default()
+	config.GracefulShutdownTimeout = 50 * time.Millisecond
+	directory := t.TempDir()
+	stores := state.NewSharedStores()
+	store, release, err := stores.Open(directory, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := errors.Join(release(), stores.Close()); err != nil {
+			t.Error(err)
+		}
+	})
+	machine := domain.Machine{ID: "machine-id", Name: "node", DiskPath: "/images/node.qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024, State: domain.MachineStopped}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	// Firmware without an ACPI OS never acts on system_powerdown; QEMU keeps
+	// running until the graceful wait expires.
+	runtime := qemudry.NewScripted(qemudry.New(t.TempDir()), qemudry.ResponseScript{Stop: []qemudry.StopResponse{
+		func(ctx context.Context, target toolqemu.Target, _ func(context.Context, toolqemu.Target) error) error {
+			<-ctx.Done()
+			return &toolqemu.WaitError{Mode: "graceful", PIDFile: target.Runtime.PIDFile, Cause: ctx.Err()}
+		},
+	}})
+	executor := powerExecutor{factory: NewRuntimeFactory(RuntimeDependencies{
+		OpenStore: stores.Open, Backend: qemubackend.NewWithClient(runtime),
+	})}
+	if err := executor.Apply(t.Context(), directory, machine.ID, "On", config); err != nil {
+		t.Fatal(err)
+	}
+	if err := executor.Apply(t.Context(), directory, machine.ID, "GracefulShutdown", config); err != nil {
+		t.Fatalf("Apply(GracefulShutdown) = %v, want a forced stop after the graceful timeout", err)
+	}
+	if err := runtime.VerifyResponsesConsumed(); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := store.Resolve(t.Context(), machine.ID)
+	if err != nil || saved.State != domain.MachineStopped || saved.Runtime != nil {
+		t.Fatalf("saved machine = %+v, %v; want stopped without a runtime", saved, err)
 	}
 }
 

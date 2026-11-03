@@ -255,7 +255,12 @@ request, so conflicting operations are serialized across both lanes rather
 than only inside the BMC broker. Supported reset actions are `On`, `ForceOn`,
 `ForceOff`, `GracefulShutdown`, `GracefulRestart`, `ForceRestart`, `PowerCycle`,
 and `ACPowerCycle`. On, shutdown, and force-off requests return target state
-after the semantic operation completes. Restart and power-cycle requests return
+after the semantic operation completes. A `GracefulShutdown` whose guest does
+not exit within the graceful shutdown timeout (five minutes by default), such
+as a host still in firmware that cannot act on the ACPI power-button event,
+falls back to a forced stop and logs a warning. Only that expired wait falls
+back; other shutdown failures, cancellation, and `vm stop` itself never force
+the machine off. Restart and power-cycle requests return
 `on` as soon as their restart intent is durably committed; they do not wait for
 QEMU shutdown or replacement launch.
 

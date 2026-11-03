@@ -106,6 +106,9 @@ not part of the core compatibility promise.
 - QEMU no longer refuses to start a machine with a config drive, a NIC, and an
   inserted medium or data volume: volumes now follow every explicitly
   addressed PCI device, so automatic placement cannot take the NIC's slot.
+- A BMC `GracefulShutdown` of a guest that cannot answer ACPI, such as a host
+  still in firmware, falls back to a forced stop once the graceful shutdown
+  timeout expires instead of failing and leaving the machine running.
 
 ### Deprecated
 
