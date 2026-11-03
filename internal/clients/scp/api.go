@@ -24,12 +24,15 @@ const (
 type Request struct {
 	VMExecutable string
 	IdentityPath string
-	MachineID    string
-	VsockCID     uint32
-	User         string
-	LocalPath    string
-	GuestPath    string
-	Direction    Direction
+	// KnownHostsPath, when set, is the only file of trusted guest host keys and
+	// the copy requires a matching key. Empty keeps host keys unverified.
+	KnownHostsPath string
+	MachineID      string
+	VsockCID       uint32
+	User           string
+	LocalPath      string
+	GuestPath      string
+	Direction      Direction
 }
 
 type Client interface {

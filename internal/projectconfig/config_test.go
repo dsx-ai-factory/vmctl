@@ -183,3 +183,60 @@ func writeConfig(t *testing.T, dir, contents string) {
 		t.Fatal(err)
 	}
 }
+
+func TestLoadEnablesStrictHostKeyCheckingOnlyWhenConfigured(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		want       bool
+	}{
+		{name: "unset", body: "log-level: info\n", want: false},
+		{name: "true", body: "ssh:\n  strict-host-key-checking: true\n", want: true},
+		{name: "false", body: "ssh:\n  strict-host-key-checking: false\n", want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeConfig(t, dir, tc.body)
+			config, err := Load(filepath.Join(dir, Filename))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if config.VMDConfig.StrictHostKeyChecking != tc.want {
+				t.Fatalf("StrictHostKeyChecking = %v, want %v", config.VMDConfig.StrictHostKeyChecking, tc.want)
+			}
+		})
+	}
+}
+
+func TestLoadRejectsInvalidSSHSettings(t *testing.T) {
+	for _, body := range []string{"ssh:\n  strict-host-key-checking: maybe\n", "ssh:\n  known-hosts: /tmp/known_hosts\n"} {
+		dir := t.TempDir()
+		writeConfig(t, dir, body)
+		if _, err := Load(filepath.Join(dir, Filename)); err == nil || !strings.Contains(err.Error(), "project configuration is invalid") {
+			t.Fatalf("Load(%q) error = %v", body, err)
+		}
+	}
+}
+
+func TestNearestConfigDecidesStrictHostKeyChecking(t *testing.T) {
+	root := t.TempDir()
+	child := filepath.Join(root, "project")
+	if err := os.MkdirAll(child, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeConfig(t, root, "ssh:\n  strict-host-key-checking: true\n")
+	writeConfig(t, child, "ssh:\n  strict-host-key-checking: false\n")
+	config, err := Discover(child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.VMDConfig.StrictHostKeyChecking {
+		t.Fatal("nearest .vm.cfg disabled strict host key checking, but the ancestor setting won")
+	}
+	config, err = Discover(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !config.VMDConfig.StrictHostKeyChecking {
+		t.Fatal("root .vm.cfg did not enable strict host key checking")
+	}
+}

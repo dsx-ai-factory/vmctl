@@ -20,9 +20,10 @@ placement or pairing metadata, and Vmctl does not synchronize the files. See the
 
 This guide explains lifecycle and operator workflows. The normative field
 reference is the [stack file specification](stack-file-specification.md).
-Native device stacks declare `version: "0.5"` or `version: "0.6"` at the document root.
-Format 0.6 supports an explicit empty NIC list. Existing 0.1,
-0.2, 0.3, 0.4, and unversioned legacy 0.1 files remain accepted throughout the 1.x
+Native device stacks declare version 0.5, 0.6, or 0.7 at the document root.
+Format 0.6 supports an explicit empty NIC list; format 0.7 adds VM image
+publishing and deployment without VM build sources. Existing formats 0.1–0.6
+and unversioned legacy 0.1 files remain accepted throughout the 1.x
 release line, and `vm stack config` emits the effective explicit quoted marker.
 
 ```sh
@@ -46,10 +47,11 @@ vm volume rm <volume>
 
 `-f` defaults to `vm.yaml`. Relative build directories resolve from the
 directory containing that file, independent of the caller's current directory.
-Each image build directory must contain `Image.pkr.hcl`. Native device build
-directories contain the device's Go main package; see [native devices](native-devices.md). Unknown fields, duplicate YAML
-keys, aliases/anchors, invalid
-references, and dependency cycles are rejected before mutation. VM startup is
+Each image build directory must contain `Image.pkr.hcl` when building. In
+format 0.7, deploying a published image does not require that directory. Native
+device build directories contain the device's Go main package; see
+[native devices](native-devices.md). Unknown fields, duplicate YAML keys,
+aliases/anchors, invalid references, and dependency cycles are rejected before mutation. VM startup is
 topologically ordered by `depends_on`, with alphabetical ordering among ready
 peers.
 
@@ -98,6 +100,61 @@ build paths reuse a current image whose core build-input hash matches; add
 `--no-cache` to force the explicitly requested builds. Format
 0.1 retains its legacy top-level `images` declarations and implicit missing
 image builds. Explicit stack values override image defaults.
+
+## Publish a stack and deploy without VM build sources
+
+Use format 0.7 and give each build output its full registry reference:
+
+```yaml
+version: "0.7"
+name: demo
+vms:
+  controller:
+    arch: arm64
+    image:
+      tag: registry.example.com/team/controller:v1-arm64
+      build:
+        path: ./images/controller
+```
+
+On the producer, prepare the host and recipe's local parent images, authenticate
+with `vm image login registry.example.com`, then build and publish:
+
+```sh
+vm stack build -f vm.yaml
+vm stack push -f vm.yaml
+```
+
+On a prepared receiving host, copy the same `vm.yaml` and any runtime assets.
+The VM build directory and Packer are not used for this deployment:
+
+```sh
+vm stack up -f vm.yaml
+vm stack down -f vm.yaml
+```
+
+`up` reuses local images and pulls missing registry-backed images before creating
+runtime resources. It does not build VM images implicitly. Registry credentials
+must be available on the receiver when required. Runtime assets, including
+native device build sources, still have their existing requirements.
+
+To prefetch explicitly and then deploy without automatic VM image pulls:
+
+```sh
+vm stack pull -f vm.yaml
+vm stack up -f vm.yaml --pull never
+```
+
+Push and pull accept VM keys, for example `vm stack push -f vm.yaml controller`.
+Shared references transfer once. Push skips VMs without a declared image build;
+pull skips local-only references. Every push build output must have an explicit
+registry-qualified tag. Use `--replace` with push or pull to advance a changed
+tag; existing VMs retain their pinned images and disks. A later `up` reports
+image drift and requires recreation. Use `up --build` only when intentionally
+building from sources. Formats 0.1–0.6 keep their previous contracts; only 0.7
+supports these stack publishing commands and automatic VM-image pulls.
+
+## VM resources and lifecycle
 
 Format 0.4 adds persistent named raw block volumes. The top-level declaration
 sets a required positive IEC size, and a VM attaches it by local source name:
@@ -157,7 +214,7 @@ TCG fallback, `kvm` requires usable KVM, and `tcg` forces software emulation.
 Changing the policy of a running or frozen stack VM uses the same restart
 confirmation flow as other stack changes that must recycle a guest.
 
-In formats `0.5` and `0.6`, `firmware: {image: registry.example.com/team/uefi:1.0.0}`
+In formats `0.5`, `0.6`, and `0.7`, `firmware: {image: registry.example.com/team/uefi:1.0.0}`
 selects a verified OCI boot firmware package for the guest architecture. Each
 VM pins its package digest; a new reference requires VM recreation. See
 [firmware packages](firmware-packages.md) for publishing and cache behavior.
@@ -229,7 +286,7 @@ The sequence order is the guest NIC order. Omitted MACs are derived from the
 machine and network UUIDs and remain stable across restarts. Explicit MACs are
 normalized and become part of the immutable stack definition. A VM cannot
 attach the same network twice or repeat a MAC. Omitting `nics` attaches the VM
-to the network named `default`. In format 0.6, `nics: []` requests zero ordinary
+to the network named `default`. In formats 0.6 and 0.7, `nics: []` requests zero ordinary
 managed NICs; omitted or null values still select `default`. In formats 0.1–0.5,
 an empty list also selects `default`. For an isolated or native-NIC-only guest:
 
@@ -380,7 +437,7 @@ reconciliation requires one or more running guests to restart, interactive
 Non-interactive use requires `stack up --force`, which skips confirmation and
 force-stops the affected guests before restarting them. Appended NICs hot-plug
 without a restart when the saved runtime supports live attachment.
-In formats 0.5 and 0.6, changing a device's `image` reference applies a compatible package
+In formats 0.5 through 0.7, changing a device's `image` reference applies a compatible package
 update while preserving device identity, bindings, persistent device files,
 and VM disks. All affected guests stop before shared device packages switch;
 starts follow dependency order. Unchanged references remain pinned even if

@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # Stack file specification
 
-Specification version: 0.6 (native devices are a prototype)
+Specification version: 0.7 (native devices are a prototype)
 
 Status: accepted description of the current implementation
 
@@ -21,9 +21,10 @@ schema. Each host applies its own stack and pairs an existing local network
 through the `vm network pair` workflow described in
 [lab-model.md](lab-model.md).
 
-Stack files using devices declare `version: "0.5"` or `version: "0.6"`.
+Stack files using devices declare version 0.5, 0.6, or 0.7.
 Format 0.6 adds an explicit empty NIC list for guests without ordinary network
-attachments. Formats 0.1 through 0.5 remain supported, and an omitted version
+attachments. Format 0.7 adds registry-backed VM image references and deployment
+without VM build sources. Formats 0.1 through 0.6 remain supported, and an omitted version
 remains legacy format 0.1
 throughout the 1.x release line. `vm stack config` emits the effective explicit
 quoted marker. Numeric, blank, malformed, and unsupported versions fail before
@@ -51,7 +52,7 @@ resolves guest environment references.
 ## Complete shape
 
 This example shows the format 0.4 resource types and main nested forms.
-Formats 0.5 and 0.6 additionally support the native devices described below. It
+Formats 0.5 through 0.7 additionally support the native devices described below. It
 is illustrative; values remain subject to the rules in the following sections.
 
 ```yaml
@@ -130,12 +131,12 @@ vms:
 
 | Field | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
-| `version` | string | yes for 0.2, 0.3, 0.4, 0.5, and 0.6; no for legacy 0.1 | `"0.1"` when omitted | Stack format version. Accepted explicit values are the quoted strings `"0.1"`, `"0.2"`, `"0.3"`, `"0.4"`, `"0.5"`, and `"0.6"`. |
+| `version` | string | yes for 0.2, 0.3, 0.4, 0.5, 0.6, and 0.7; no for legacy 0.1 | `"0.1"` when omitted | Stack format version. Accepted explicit values are the quoted strings `"0.1"`, `"0.2"`, `"0.3"`, `"0.4"`, `"0.5"`, `"0.6"`, and `"0.7"`. |
 | `name` | string | no | directory name containing the stack file | Stable stack ownership name. It must not be blank. |
-| `images` | mapping of image tag to image | 0.1 only | empty | Legacy locally buildable image declarations. It is rejected in 0.2, 0.3, 0.4, 0.5, and 0.6. |
+| `images` | mapping of image tag to image | 0.1 only | empty | Legacy locally buildable image declarations. It is rejected in 0.2, 0.3, 0.4, 0.5, 0.6, and 0.7. |
 | `networks` | mapping of local name to network | no | empty | Owned networks or aliases for external networks. |
-| `volumes` | mapping of local name to volume | no; 0.4, 0.5, and 0.6 only | empty | Persistent stack-owned raw block volumes. |
-| `devices` | mapping of local name to device | no; 0.5 and 0.6 only | empty | Native device declarations requiring exactly one of `image` or `build`. |
+| `volumes` | mapping of local name to volume | no; 0.4, 0.5, 0.6, and 0.7 only | empty | Persistent stack-owned raw block volumes. |
+| `devices` | mapping of local name to device | no; 0.5 through 0.7 only | empty | Native device declarations requiring exactly one of `image` or `build`. |
 | `vms` | mapping of local name to VM | no | empty | Machines managed by the stack. |
 
 The source path is not a YAML field. Relative paths are resolved from the
@@ -143,7 +144,10 @@ directory containing the stack file, not from the caller's working directory.
 
 ## Images and builds
 
-In formats 0.2, 0.3, 0.4, 0.5, and 0.6, `image` is either an existing catalog tag or a build mapping:
+In formats 0.2 through 0.7, `image` is either a string reference or a build
+mapping. Formats 0.2–0.6 require string references to resolve locally. Format
+0.7 also accepts registry tags and manifest digests that `up` can pull when
+missing from the local catalog:
 
 ```yaml
 vms:
@@ -160,14 +164,17 @@ vms:
 
 | Field | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
-| `tag` | string | no | `<stack-name>/<VM-key>` | Catalog tag assigned to the built image. |
-| `build` | mapping | yes in the mapping form | none | Packer build definition. Use the string form for an existing image. |
-| `build.path` | string path | yes | none | Directory containing `Image.pkr.hcl`. |
+| `tag` | string | no | `<stack-name>/<VM-key>` | Catalog tag assigned to the built image; in 0.7, an explicit registry reference also names its publishing destination. |
+| `build` | mapping | yes in the mapping form | none | Packer build definition. Use the string form when no local build recipe is declared. |
+| `build.path` | string path | yes | none | Directory containing `Image.pkr.hcl`. In 0.7, its existence is checked only when building. |
 | `build.args` | mapping of string to string | no | empty | Non-confidential Packer variables supplied to this build. |
 
 Relative build paths become absolute during normalization. An omitted `tag`
-is inferred exactly as `<stack-name>/<VM-key>`; `vm stack config` emits that
-inferred tag explicitly. The default prevents accidental sharing. To share one
+is inferred exactly as `<stack-name>/<VM-key>`. In formats 0.2–0.6,
+`vm stack config` emits that inferred tag explicitly. Format 0.7 preserves its
+omission and emits the effective stack name, so the inferred name stays local
+even when the stack name resembles a registry hostname. The default prevents
+accidental sharing. To share one
 built image among multiple VMs, give each mapping the same explicit tag and an
 identical normalized `build.path` and `build.args`. Conflicting definitions for
 one tag are rejected. `vm stack build` builds each unique tag once and accepts
@@ -181,7 +188,7 @@ prefix. Values must be YAML strings, including values that look numeric or
 boolean. Build arguments are not a secret transport; use them only for
 non-confidential artifact configuration.
 
-`vm stack up` in formats 0.2, 0.3, 0.4, 0.5, and 0.6 never invokes Packer. It resolves every referenced
+`vm stack up` in formats 0.2 through 0.6 never invokes Packer. It resolves every referenced
 image first and reports all missing tags and their VM consumers before runtime
 reconciliation or stack resource mutation. Run `vm stack build` first, or use
 the explicit `vm stack up --build` form to build every inline definition before
@@ -193,6 +200,62 @@ Every recipe may declare its direct parent through `local.vm_from`. The parent
 must already exist in the selected local catalog. Stack operations do not
 discover, recursively build, or pull parents; the missing-parent diagnostic
 instructs the operator to build or pull it.
+
+### Format 0.7 image publishing
+
+Format 0.7 retains the image string and build mapping shapes. Explicit registry
+references are canonicalized, including an omitted tag becoming `:latest`.
+The full registry, repository, and tag or manifest digest are the local catalog
+name. Unqualified names and VM image hashes remain local; stack operations do
+not apply `default-registry` to them. A build output must use a tag, not a
+manifest digest. An omitted mapping tag still becomes `<stack-name>/<VM-key>`.
+
+```yaml
+version: "0.7"
+name: demo
+vms:
+  controller:
+    arch: arm64
+    image:
+      tag: registry.example.com/team/controller:v1-arm64
+      build:
+        path: ./images/controller
+```
+
+`vm stack push` publishes declared VM build outputs to those exact references.
+It validates every selected destination and resolves all selected local images
+before the first upload, then publishes those immutable versions. An inferred
+or local-only build tag is rejected. Image-only entries are reported as skipped.
+`vm stack pull` fetches registry-backed VM images, including entries with build
+recipes, and records their complete canonical references as local names.
+Local-only entries are reported as skipped. Both commands require format 0.7,
+accept optional VM keys, deduplicate shared references, never build or capture
+running VMs, and report completed transfers if a later transfer fails.
+
+Plain `vm stack up` defaults to `--pull missing` in 0.7: reuse a locally
+available VM image and pull only after a confirmed local absence. Authentication,
+permission, transport, verification, and architecture failures remain errors.
+There is no implicit VM image build fallback. All required VM images are acquired
+and checked before runtime resources are created. Cached images may remain after
+a failure. `--pull never` disables automatic VM image acquisition. Older formats
+retain their existing behavior and reject `--pull missing`.
+
+With `stack up --build`, missing registry-backed image-only dependencies are
+acquired before explicit builds. VM build-directory and `Image.pkr.hcl`
+existence are checked by `stack build` and `up --build`; ordinary `up`, `config`,
+`validate`, `push`, and `pull` do not require those sources in 0.7. Paths must
+still be nonempty, argument syntax and conflicting build checks remain strict,
+and runtime assets retain their existing requirements. This relaxation applies
+to VM image recipes, not native device builds or firmware assets.
+
+Explicit `stack pull` checks the registry even when a local image exists;
+`--replace` permits a changed tag to advance while preserving local history.
+`stack push --replace` similarly permits replacing a remote tag. `latest` has
+no special refresh policy. A pull or build never replaces an existing VM disk:
+a subsequent `up` detects image drift and requires recreation under the normal
+stack rules. Use versioned tags for repeatable deployments. A registry manifest
+digest is distinct from the VM image hash, and `arch` checks compatibility
+rather than selecting an image from a multi-architecture index.
 
 ### Format 0.1 images
 
@@ -219,13 +282,13 @@ Each `networks` key is the local name used by VM NICs.
 | --- | --- | --- | --- | --- |
 | `name` | string | for external networks | local map key | Actual managed-network name. It permits a local alias for an external network. |
 | `mtu` | integer | no | `1500` for owned networks | Owned-network MTU, from 576 through 65535. |
-| `options` | mapping | no | all options disabled | Owned-network options, supported in formats 0.1–0.6. Rejected with `external: true`, including an empty mapping. Unknown options are rejected. |
+| `options` | mapping | no | all options disabled | Owned-network options, supported in formats 0.1–0.7. Rejected with `external: true`, including an empty mapping. Unknown options are rejected. |
 | `options.forward-lldp` | boolean | no | `false` | Forward LLDP frames destined to `01:80:c2:00:00:0e` on the network bridge and any managed host-link bridge. |
 | `external` | boolean | no | `false` | When true, use an existing managed network and never create or delete it. |
-| `link` | mapping | no; 0.3, 0.4, 0.5, and 0.6 only | no link | Connect this owned network to one existing Ethernet interface in the current network namespace. Rejected with `external: true`. |
+| `link` | mapping | no; 0.3, 0.4, 0.5, 0.6, and 0.7 only | no link | Connect this owned network to one existing Ethernet interface in the current network namespace. Rejected with `external: true`. |
 | `link.interface` | string | yes when `link` is present | none | Existing Linux interface name of 1–15 characters. |
 
-Formats 0.3, 0.4, 0.5, and 0.6 validate every declared link target before creating any stack
+Formats 0.3, 0.4, 0.5, 0.6, and 0.7 validate every declared link target before creating any stack
 resource. Targets must satisfy the [managed network-link contract](network-links.md):
 they are up, unnumbered Ethernet endpoints at the network MTU with no foreign
 master. Interface names cannot be repeated across the stack because that would
@@ -297,7 +360,7 @@ that raw file with host block tooling only while the volume is detached; Vmctl
 does not perform or coordinate host mounts. `vm volume rm` refuses an attached
 volume.
 
-## Native devices (0.5 and 0.6 prototype)
+## Native devices (0.5–0.7 prototype)
 
 A top-level `devices.<name>` mapping requires exactly one of these string fields:
 
@@ -430,21 +493,21 @@ Each `vms` key is the stack-local VM name.
 
 | Field | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
-| `image` | string or 0.2/0.3/0.4/0.5/0.6 build mapping | yes | none | Existing image catalog tag, or inline image build. |
+| `image` | string or 0.2–0.7 build mapping | yes | none | Image reference or inline image build. In 0.7, string references may name registry tags or manifest digests absent from the local catalog. |
 | `arch` | string | no | `host` | Guest ISA selection. |
 | `accelerator` | string | no | `auto` | QEMU accelerator policy: `auto`, `kvm`, or `tcg`. |
 | `machine_type` | string | no | architecture-specific runtime default | QEMU machine selection and properties; changes preserve the VM and use the restart confirmation flow. |
 | `cpu_model` | string | no | image or runtime default | Final QEMU CPU model expression override, such as `max` or `max,+feature`. |
 | `smbios` | mapping | no | empty platform identity | SMBIOS system and baseboard identity override. |
 | `nic_model` | string | no | runtime platform default | QEMU NIC model and optional device properties. |
-| `firmware` | string path or mapping (0.5 and 0.6) | no | runtime platform default | QEMU boot firmware file or OCI package. |
+| `firmware` | string path or mapping (0.5–0.7) | no | runtime platform default | QEMU boot firmware file or OCI package. |
 | `cpus` | integer | no | image or runtime defaults | Restart-mutable positive virtual CPU override; zero means unset. |
 | `memory_mib` | integer | no | image or runtime defaults | Restart-mutable positive memory override in MiB; zero means unset. |
 | `hugetlb_backed` | boolean | no | `false` | Preallocate guest RAM from the host default-size HugeTLB pool; changes restart the VM while preserving its identity and disk. |
 | `max_nic_slots` | integer | no | `8` | Ordinary managed NIC capacity, from 1 through 33 and not less than the declared ordinary NIC count. Checked by offline validation; egress and native-device uplinks do not consume these slots. |
-| `nics` | ordered list of NICs | no | one NIC on `default` when omitted or null | Guest network attachments in PCI/device order. In 0.6, an explicit empty list disables ordinary managed NICs. |
-| `volumes` | ordered list of volume attachments | no; 0.4, 0.5, and 0.6 only | empty | Additional persistent raw block devices declared at the top level. |
-| `devices` | mapping of local binding name to device attachment | no; 0.5 and 0.6 only | empty | Each attachment requires `source` (a top-level device) and `port` (a declared device port); optional `pci_address` selects a guest endpoint address, optional `network` binds a declared managed network to a supported uplink, and optional `lifecycle` lists independent `observe` / `ensure_on` grants. |
+| `nics` | ordered list of NICs | no | one NIC on `default` when omitted or null | Guest network attachments in PCI/device order. In 0.6 and 0.7, an explicit empty list disables ordinary managed NICs. |
+| `volumes` | ordered list of volume attachments | no; 0.4, 0.5, 0.6, and 0.7 only | empty | Additional persistent raw block devices declared at the top level. |
+| `devices` | mapping of local binding name to device attachment | no; 0.5 through 0.7 only | empty | Each attachment requires `source` (a top-level device) and `port` (a declared device port); optional `pci_address` selects a guest endpoint address, optional `network` binds a declared managed network to a supported uplink, and optional `lifecycle` lists independent `observe` / `ensure_on` grants. |
 | `allow_egress` | boolean | no | `false` | Permit host-mediated VM egress. Required when `publish` is non-empty. |
 | `publish` | list of publications | no | empty | Host TCP ports forwarded to guest TCP ports. |
 | `env` | mapping of name to environment value | no | empty | First-boot guest environment values. |
@@ -460,7 +523,7 @@ paths become absolute during normalization. `cpu_model` is passed to QEMU as
 one `-cpu` expression and has higher precedence than both the inherited image
 default and vm's platform default.
 
-In formats `0.5` and `0.6`, `vms.<name>.firmware` may instead be a mapping with exactly
+In formats `0.5`, `0.6`, and `0.7`, `vms.<name>.firmware` may instead be a mapping with exactly
 one required string field, `image`, containing an OCI tag or digest reference.
 Packages are selected for the guest architecture and pinned by digest when the
 VM is created. Changing the reference requires VM recreation. See
@@ -503,7 +566,7 @@ SMBIOS arguments.
 NIC list order defines stable guest attachment order. A VM cannot attach the
 same network more than once.
 
-In format 0.6, `nics: []` requests zero ordinary managed NICs. Omission and
+In formats 0.6 and 0.7, `nics: []` requests zero ordinary managed NICs. Omission and
 `nics: null` retain the default attachment. Formats 0.1 through 0.5 retain
 their existing behavior: omission, null, and an empty list all select one NIC
 on `default`. Nonempty lists behave identically in every format.
@@ -631,7 +694,7 @@ YAML schema. `stack list` and `stack inspect <name>` expose that registration.
 owned resource set without reopening the manifest, so teardown still works
 after the file moves or is deleted.
 
-This ownership behavior is shared by formats 0.1, 0.2, 0.3, 0.4, 0.5, and 0.6 because the meaning of a stack
+This ownership behavior is shared by formats 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, and 0.7 because the meaning of a stack
 file includes both its desired resources and the deliberate absence of
 implicit pruning.
 
@@ -648,6 +711,10 @@ automatically upgrade 0.1, 0.2, or 0.3 files.
 Format 0.6 retains format 0.5 and gives an explicit empty `nics` list its
 zero-NIC meaning; omitted and null lists retain the default. No earlier format
 is reinterpreted or automatically migrated.
+Format 0.7 retains the 0.6 resource shape and opts into the image reference,
+source-validation, and acquisition rules above. Existing files need no migration;
+change the quoted version to opt in after choosing explicit registry references
+for publishable images. Clients without 0.7 support reject it before mutation.
 Normalized output always carries the effective marker so generated files are
 self-describing. Within each accepted format:
 

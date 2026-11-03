@@ -994,7 +994,7 @@ func TestStackListAliasAndUnknownCommandValidation(t *testing.T) {
 		t.Fatalf("unknown stack command code = %d, stderr = %q", code, stderr.String())
 	}
 	want := "vm: unknown stack command \"frobnicate\"\n" +
-		"  expected: validate, config, build, up, list, inspect, ps, stop, down, or rm\n" +
+		"  expected: validate, config, build, push, pull, up, list, inspect, ps, stop, down, or rm\n" +
 		"  hint: run 'vm help'\n"
 	if stderr.String() != want {
 		t.Fatalf("unknown stack command error = %q, want %q", stderr.String(), want)

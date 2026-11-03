@@ -15,7 +15,7 @@ import (
 
 func TestCopyDescribesManagedSCPTransfer(t *testing.T) {
 	scp := scpdry.New()
-	client := Client{VMExecutable: "/opt/vm tools/vm", Identity: identity.Identity{PrivateKeyPath: "/state/identity"}, SCP: scp}
+	client := Client{VMExecutable: "/opt/vm tools/vm", Identity: identity.Identity{PrivateKeyPath: "/state/identity", KnownHostsPath: "/state/identity.known_hosts"}, SCP: scp}
 	machine := domain.Machine{ID: "abcdef", Name: "node", VsockCID: 42, SSHUser: "ubuntu"}
 	request := Request{LocalPath: "/work/input", GuestPath: "tmp/output", Direction: toolscp.ToMachine}
 	if err := client.Copy(t.Context(), machine, request); err != nil {
@@ -23,7 +23,7 @@ func TestCopyDescribesManagedSCPTransfer(t *testing.T) {
 	}
 	requests := scp.Requests()
 	want := toolscp.Request{
-		VMExecutable: "/opt/vm tools/vm", IdentityPath: "/state/identity",
+		VMExecutable: "/opt/vm tools/vm", IdentityPath: "/state/identity", KnownHostsPath: "/state/identity.known_hosts",
 		MachineID: "abcdef", VsockCID: 42, User: "ubuntu",
 		LocalPath: "/work/input", GuestPath: "tmp/output", Direction: toolscp.ToMachine,
 	}

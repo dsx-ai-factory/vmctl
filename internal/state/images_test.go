@@ -345,7 +345,7 @@ func TestImportedImagePolicyIsAtomicAndIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	second.ID, second.Tag, second.Version, second.DiskPath, second.CreatedAt = "imported-second", "base", 0, secondPath, time.Now().UTC().Add(2*time.Second)
+	second.ID, second.Tag, second.DiskPath, second.CreatedAt = "imported-second", "base", secondPath, time.Now().UTC().Add(2*time.Second)
 	if _, err := store.PublishImportedImage(t.Context(), second, false); err == nil || !strings.Contains(err.Error(), "already points") {
 		t.Fatalf("non-replacing import error = %v", err)
 	}
@@ -359,6 +359,42 @@ func TestImportedImagePolicyIsAtomicAndIdempotent(t *testing.T) {
 	}
 	if replaced.Version != 2 || replaced.Hash != second.Hash || !replaced.Current {
 		t.Fatalf("replacement = %#v", replaced)
+	}
+	images, err = store.ListImages(t.Context())
+	if err != nil || len(images) != 2 {
+		t.Fatalf("replacement history = %#v, %v", images, err)
+	}
+	for _, image := range images {
+		switch image.ID {
+		case first.ID:
+			if image.Hash != first.Hash || image.Version != first.Version || image.Current {
+				t.Fatalf("replacement changed the original version: %#v", image)
+			}
+		case replaced.ID:
+			if image.Hash != replaced.Hash || image.Version != replaced.Version || !image.Current {
+				t.Fatalf("replacement was not retained as current: %#v", image)
+			}
+		default:
+			t.Fatalf("replacement created an unexpected version: %#v", image)
+		}
+	}
+}
+
+func TestImportedImageStartsNewLocalVersionSequence(t *testing.T) {
+	store := MustNew(t.TempDir())
+	source := filepath.Join(t.TempDir(), "disk.raw")
+	if err := os.WriteFile(source, []byte("imported image"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	image, err := store.PublishImportedImage(t.Context(), domain.Image{
+		ID: "imported", Tag: "base", Version: 17, DiskPath: source,
+		Format: "raw", Arch: "x86_64", CreatedAt: time.Now().UTC(),
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if image.Version != 1 || !image.Current {
+		t.Fatalf("first imported local version = %#v", image)
 	}
 }
 

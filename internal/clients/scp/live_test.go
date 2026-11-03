@@ -53,6 +53,30 @@ func TestLiveCopiesToMachineOverVsock(t *testing.T) {
 	}
 }
 
+func TestLiveVerifiesHostKeysAgainstManagedKnownHosts(t *testing.T) {
+	runner := &recordingRunner{result: processResult{exited: true}}
+	client := &Live{stdout: io.Discard, stderr: io.Discard, runner: runner}
+	request := Request{
+		VMExecutable: "/opt/vm", IdentityPath: "/state/identity", KnownHostsPath: "/state/identity.known_hosts",
+		MachineID: "abcdef", VsockCID: 42, User: "ubuntu",
+		LocalPath: "/work/source", GuestPath: "/tmp/target", Direction: ToMachine,
+	}
+	if err := client.Copy(t.Context(), request); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(runner.spec.arguments, " ")
+	for _, want := range []string{"UserKnownHostsFile=/state/identity.known_hosts", "GlobalKnownHostsFile=/dev/null", "StrictHostKeyChecking=yes", "LogLevel=ERROR", "ProxyCommand='/opt/vm' _vsock-connect 42 22"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("SCP args missing %q: %s", want, joined)
+		}
+	}
+	for _, unwanted := range []string{"UserKnownHostsFile=/dev/null", "StrictHostKeyChecking=no"} {
+		if strings.Contains(joined, unwanted) {
+			t.Fatalf("SCP args contain %q with managed known hosts: %s", unwanted, joined)
+		}
+	}
+}
+
 func TestLiveCopiesFromMachineAndPreservesAbsoluteGuestPath(t *testing.T) {
 	runner := &recordingRunner{result: processResult{exited: true}}
 	client := &Live{runner: runner}

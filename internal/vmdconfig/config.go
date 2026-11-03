@@ -46,6 +46,10 @@ type VMDConfig struct {
 	PowerRequestTimeout          time.Duration `json:"power_request_timeout"`
 	CleanupTimeout               time.Duration `json:"cleanup_timeout"`
 	FinalizationTimeout          time.Duration `json:"finalization_timeout"`
+	// StrictHostKeyChecking makes vm shell, vm cp, and SSH readiness probes
+	// verify guest host keys against the managed known_hosts file. Off by
+	// default: guest host keys are neither verified nor recorded.
+	StrictHostKeyChecking bool `json:"strict_host_key_checking,omitempty"`
 }
 
 // Default returns the compiled vm daemon configuration. These defaults are
