@@ -3,7 +3,7 @@
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-go_version := "1.26.7"
+go_version := "1.26.10"
 actionlint_version := "v1.7.12"
 gosec_version := "v2.28.0"
 staticcheck_version := "v0.8.0-rc.1"
@@ -315,6 +315,7 @@ check-license:
 # Validate every reusable-library test definition without starting a VM.
 [group("check")]
 check-library: build
+    python3 "{{ justfile_directory() }}/scripts/stage-go-source-test.py"
     "{{ justfile_directory() }}/scripts/check-library-ci.sh"
     bash "{{ justfile_directory() }}/scripts/check-library-plan.sh"
     bash "{{ justfile_directory() }}/scripts/check-library-plan-test.sh"

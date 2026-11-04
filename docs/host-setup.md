@@ -169,7 +169,7 @@ sudo vm host setup --apply --device-builds
 ```
 
 Applying it installs `build-essential` for the C compiler and a managed Go
-toolchain. Setup downloads the pinned Go 1.26.7 release,
+toolchain. Setup downloads the pinned Go 1.26.10 release,
 verifies its pinned size and SHA-256, unpacks only its regular
 files and directories, confirms the toolchain reports that version, and
 atomically activates it through `/usr/local/lib/vm/go/current`. Reapplying

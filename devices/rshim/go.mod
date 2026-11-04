@@ -1,6 +1,6 @@
 module github.com/nvidia-dev/vmctl/devices/rshim
 
-go 1.26.0
+go 1.26.10
 
 require (
 	github.com/diskfs/go-diskfs v1.9.2

@@ -14,7 +14,13 @@ def stage(root, destination, packages):
     module_text = (root / 'go.mod').read_text()
     module = re.search(r'^module\s+(\S+)', module_text, re.M).group(1)
     toolchain = re.search(r'^toolchain\s+(go\S+)', module_text, re.M)
-    if not toolchain:
+    release = re.search(r'^go\s+(\d+\.\d+\.\d+)\s*$', module_text, re.M)
+    if toolchain:
+        pinned = toolchain.group(1)
+    elif release:
+        # Go omits a redundant toolchain directive when it equals the minimum.
+        pinned = 'go' + release.group(1)
+    else:
         raise ValueError(f'missing pinned Go toolchain in {root / "go.mod"}')
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.go-source-', dir=destination.parent) as temporary:
@@ -24,7 +30,7 @@ def stage(root, destination, packages):
             if (root / name).is_file():
                 shutil.copy2(root / name, staged / name)
         shutil.copy2(Path(__file__).with_name('image-build-go.sh'), staged / 'image-build-go.sh')
-        (staged / 'go-toolchain').write_text(toolchain.group(1) + '\n')
+        (staged / 'go-toolchain').write_text(pinned + '\n')
         pending = list(packages)
         visited = set()
         while pending:

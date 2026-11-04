@@ -31,7 +31,7 @@ fi
 apt-get install -y --no-install-recommends golang-go build-essential just ripgrep
 (
   cd /tmp/vmctl-source
-  GOTOOLCHAIN=go1.26.7 CGO_ENABLED=0 go build -buildvcs=false -trimpath \
+  GOTOOLCHAIN=go1.26.10 CGO_ENABLED=0 go build -buildvcs=false -trimpath \
     -o /usr/local/bin/vm ./cmd/vm
 )
 /usr/local/bin/vm host deps --install --build-tools

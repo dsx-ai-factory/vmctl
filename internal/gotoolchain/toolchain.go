@@ -28,7 +28,7 @@ const Root = "/usr/local/lib/vm/go"
 
 // Version is the Go release vm is built with. It satisfies the embedded
 // device SDK's go directive; TestVersionSatisfiesDeviceSDK keeps it so.
-const Version = "1.26.7"
+const Version = "1.26.10"
 
 // Archive is an official release archive pinned by size and SHA-256.
 type Archive struct {
@@ -38,8 +38,8 @@ type Archive struct {
 }
 
 var archives = map[string]Archive{
-	"amd64": {Name: "go" + Version + ".linux-amd64.tar.gz", SHA256: "ffb5f8de10c62550dfddab66b36b57030721e0a44a3218e9e1181d7b59f121ca", Size: 66890901},
-	"arm64": {Name: "go" + Version + ".linux-arm64.tar.gz", SHA256: "5a4ec883379d51ee9ce1040d5e87f8d35e20387574dd8c947feb01eabc3c1b37", Size: 63809550},
+	"amd64": {Name: "go" + Version + ".linux-amd64.tar.gz", SHA256: "ccfe7ae822d2c2f41f4fe7c956199967a4dac22d0ee0d2b2bfdb440aab3b20c5", Size: 66936659},
+	"arm64": {Name: "go" + Version + ".linux-arm64.tar.gz", SHA256: "3f4227ce7b206a513e794f1393adb473a07b46e94d18bd15d1c684bbb7319797", Size: 63827526},
 }
 
 // maxExtracted bounds the unpacked toolchain, which is about 250 MiB.
