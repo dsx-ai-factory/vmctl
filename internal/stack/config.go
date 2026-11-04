@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 
 package stack
 
@@ -29,6 +29,7 @@ const (
 	FormatVersionV4 = "0.4"
 	FormatVersionV5 = "0.5"
 	FormatVersionV6 = "0.6"
+	FormatVersionV7 = "0.7"
 )
 
 type ImageConfig struct {
@@ -104,6 +105,7 @@ type VMConfig struct {
 	ImageBuild    *VMImageBuildConfig       `yaml:"-" stackdiff:"recreate"`
 	imageObject   bool                      `yaml:"-"`
 	imageTagSet   bool                      `yaml:"-"`
+	imageInferred bool                      `yaml:"-"`
 	Arch          string                    `yaml:"arch,omitempty" stackdiff:"recreate"`
 	Accelerator   string                    `yaml:"accelerator,omitempty" stackdiff:"restart"`
 	MachineType   string                    `yaml:"machine_type,omitempty" stackdiff:"restart"`

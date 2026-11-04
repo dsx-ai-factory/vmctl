@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 
 // Package ssh isolates OpenSSH client behavior behind a semantic interface.
 // Callers describe a VM session; only this package constructs SSH and
@@ -21,10 +21,13 @@ type Client interface {
 type SessionRequest struct {
 	VMExecutable string
 	IdentityPath string
-	MachineID    string
-	VsockCID     uint32
-	User         string
-	Command      []string
+	// KnownHostsPath, when set, is the only file of trusted guest host keys and
+	// the session requires a matching key. Empty keeps host keys unverified.
+	KnownHostsPath string
+	MachineID      string
+	VsockCID       uint32
+	User           string
+	Command        []string
 }
 
 type Result struct {

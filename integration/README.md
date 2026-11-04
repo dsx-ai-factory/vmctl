@@ -1,6 +1,6 @@
 <!--
 SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-SPDX-License-Identifier: Apache-2.0
+SPDX-License-Identifier: MIT
 -->
 
 # Functional acceptance and host compatibility
@@ -15,6 +15,10 @@ The integration harness has two intentionally separate suites:
 
 Functional behavior is not multiplied across the operating-system matrix.
 The compatibility suite never builds or boots an L2 guest.
+
+The standalone [stack image publishing workflow](tests/stack-publishing/README.md)
+tests format 0.7 build, publish, and source-free deployment inside a disposable
+development VM with nested KVM. It is separate from the default L0 cases.
 
 ## L0 functional acceptance
 

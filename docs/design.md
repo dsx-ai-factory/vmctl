@@ -1,6 +1,6 @@
 <!--
 SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-SPDX-License-Identifier: Apache-2.0
+SPDX-License-Identifier: MIT
 -->
 
 # Design contract
@@ -131,9 +131,20 @@ SPDX-License-Identifier: Apache-2.0
   once to create the managed console socket.
 - Each machine has a stable, non-reserved AF_VSOCK CID. QEMU exposes
   `vhost-vsock-pci`; `vm shell` runs the system SSH client through `vm`'s own
-  AF_VSOCK proxy and manages its private key. Guest host keys are ephemeral:
-  `vm shell` neither verifies nor persists them, so reinstalling or replacing
-  a guest does not require known-host cleanup.
+  AF_VSOCK proxy and manages its private key. Guest host keys are ephemeral by
+  default: `vm shell` neither verifies nor persists them, so reinstalling or
+  replacing a guest does not require known-host cleanup. This default fits
+  vmctl's trusted-host model. The session runs over the local vsock transport,
+  not the guest network, so there is no network path for a man in the middle,
+  and anyone who controls the managing account could edit a trusted-key file
+  anyway. Guest OS identities are also expected to change whenever a machine
+  is reprovisioned. Setting `ssh.strict-host-key-checking: true` in `.vm.cfg`
+  (see [project-config.md](project-config.md#guest-ssh-host-keys)) adds host
+  key verification as defense in depth for long-lived, desktop-like guests
+  with stable host keys: `vm shell`, `vm cp`, and SSH command readiness probes
+  then trust only `ssh/identity.known_hosts` in the state directory and refuse
+  a guest whose host key it does not list. `vm` reads that file but never
+  writes it, and its presence alone changes nothing.
 - `vm image build` (and its compatible `vm build` spelling) supplies
   `PKR_VAR_vm_ssh_authorized_key` and the matching
   build-only `PKR_VAR_vm_ssh_private_key_file`. A shell-capable image must

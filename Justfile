@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: MIT
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-go_version := "1.26.7"
+go_version := "1.26.10"
 actionlint_version := "v1.7.12"
 gosec_version := "v2.28.0"
 staticcheck_version := "v0.8.0-rc.1"
@@ -306,7 +306,7 @@ check-release-packaging:
 [group("check")]
 check-ci: actionlint check-fmt check-repository test-examples test check-static
 
-# Verify Apache-2.0 SPDX headers on first-party source and documentation.
+# Verify MIT SPDX headers on first-party source and documentation.
 [group("check")]
 check-license:
     "{{ justfile_directory() }}/scripts/check-license-headers.sh"
@@ -315,6 +315,7 @@ check-license:
 # Validate every reusable-library test definition without starting a VM.
 [group("check")]
 check-library: build
+    python3 "{{ justfile_directory() }}/scripts/stage-go-source-test.py"
     "{{ justfile_directory() }}/scripts/check-library-ci.sh"
     bash "{{ justfile_directory() }}/scripts/check-library-plan.sh"
     bash "{{ justfile_directory() }}/scripts/check-library-plan-test.sh"

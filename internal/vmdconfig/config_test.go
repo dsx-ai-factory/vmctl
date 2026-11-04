@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 
 package vmdconfig
 
@@ -37,6 +37,9 @@ func TestDefaultIsValidAndComplete(t *testing.T) {
 	}
 	if config.DefaultImageRegistry != "" {
 		t.Fatalf("DefaultImageRegistry = %q, want opt-in empty default", config.DefaultImageRegistry)
+	}
+	if config.StrictHostKeyChecking {
+		t.Fatal("StrictHostKeyChecking is on by default, want opt-in")
 	}
 }
 

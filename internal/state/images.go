@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 
 package state
 
@@ -90,6 +90,9 @@ FROM image_tags t JOIN image_versions v ON v.id = t.version_id WHERE t.name = ?`
 		} else if !errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("inspect image name %q: %w", image.Tag, err)
 		}
+		// Version numbers belong to the local name's history, not the source
+		// catalog or registry bundle. Allocate the next local version atomically.
+		image.Version = 0
 		if err := addImageVersion(ctx, conn, image); err != nil {
 			return err
 		}

@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 
 package ssh
 
@@ -43,6 +43,26 @@ func TestLiveOpensInteractiveSessionOverVsock(t *testing.T) {
 	}
 	if strings.Contains(joined, "BatchMode=yes") || runner.spec.stdin != stdin || runner.spec.stdout != io.Discard || runner.spec.stderr != io.Discard {
 		t.Fatalf("interactive process spec = %#v", runner.spec)
+	}
+}
+
+func TestLiveVerifiesHostKeysAgainstManagedKnownHosts(t *testing.T) {
+	runner := &recordingRunner{result: processResult{exited: true}}
+	client := &Live{stdout: io.Discard, stderr: io.Discard, runner: runner}
+	request := SessionRequest{VMExecutable: "/opt/vm", IdentityPath: "/state/identity", KnownHostsPath: "/state/identity.known_hosts", MachineID: "abcdef", VsockCID: 42, User: "ubuntu", Command: []string{"true"}}
+	if _, err := client.Run(t.Context(), request); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(runner.spec.arguments, " ")
+	for _, want := range []string{"UserKnownHostsFile=/state/identity.known_hosts", "GlobalKnownHostsFile=/dev/null", "StrictHostKeyChecking=yes", "LogLevel=ERROR", "BatchMode=yes"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("SSH args missing %q: %s", want, joined)
+		}
+	}
+	for _, unwanted := range []string{"UserKnownHostsFile=/dev/null", "StrictHostKeyChecking=no"} {
+		if strings.Contains(joined, unwanted) {
+			t.Fatalf("SSH args contain %q with managed known hosts: %s", unwanted, joined)
+		}
 	}
 }
 

@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 
 package stack
 
@@ -13,7 +13,7 @@ import (
 )
 
 func TestNetworkOptionsSupportedAcrossStackFormats(t *testing.T) {
-	for _, version := range []string{FormatVersion, FormatVersionV2, FormatVersionV3, FormatVersionV4, FormatVersionV5, FormatVersionV6} {
+	for _, version := range []string{FormatVersion, FormatVersionV2, FormatVersionV3, FormatVersionV4, FormatVersionV5, FormatVersionV6, FormatVersionV7} {
 		for _, tt := range []struct {
 			name, declaration string
 			present, forward  bool

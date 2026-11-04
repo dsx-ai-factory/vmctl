@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 
 package identity
 
@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -62,5 +63,58 @@ func TestEnsureRejectsIncompleteIdentity(t *testing.T) {
 	_, err := Ensure(t.Context(), dir)
 	if err == nil || !strings.Contains(err.Error(), "managed SSH identity is incomplete") || !strings.Contains(err.Error(), "missing file: "+privatePath+".pub") {
 		t.Fatalf("Ensure error = %v", err)
+	}
+}
+
+func TestEnsureForGuestSSHIgnoresKnownHostsUnlessStrict(t *testing.T) {
+	dir := t.TempDir()
+	knownHosts := filepath.Join(dir, KnownHostsFile)
+	if err := os.WriteFile(knownHosts, []byte("vm-* ssh-ed25519 AAAA\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loose, err := EnsureForGuestSSH(t.Context(), dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loose.KnownHostsPath != "" {
+		t.Fatalf("KnownHostsPath without strict checking = %q, want empty even though the file exists", loose.KnownHostsPath)
+	}
+	plain, err := Ensure(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain.KnownHostsPath != "" {
+		t.Fatalf("Ensure KnownHostsPath = %q, want empty", plain.KnownHostsPath)
+	}
+	strict, err := EnsureForGuestSSH(t.Context(), dir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strict.KnownHostsPath != knownHosts || strict.PrivateKeyPath != loose.PrivateKeyPath {
+		t.Fatalf("strict identity = %#v, want known hosts %q and the same private key", strict, knownHosts)
+	}
+}
+
+func TestEnsureForGuestSSHStrictRequiresKnownHosts(t *testing.T) {
+	dir := t.TempDir()
+	_, err := EnsureForGuestSSH(t.Context(), dir, true)
+	knownHosts := filepath.Join(dir, KnownHostsFile)
+	if err == nil || !strings.Contains(err.Error(), "strict host key checking requires managed SSH known hosts") || !strings.Contains(err.Error(), "expected path: "+knownHosts) {
+		t.Fatalf("EnsureForGuestSSH error = %v", err)
+	}
+	if _, err := EnsureForGuestSSH(t.Context(), dir, false); err != nil {
+		t.Fatalf("EnsureForGuestSSH without strict checking error = %v", err)
+	}
+}
+
+func TestEnsureForGuestSSHStrictRejectsNonRegularKnownHosts(t *testing.T) {
+	dir := t.TempDir()
+	knownHosts := filepath.Join(dir, KnownHostsFile)
+	if err := os.Symlink("/dev/null", knownHosts); err != nil {
+		t.Fatal(err)
+	}
+	_, err := EnsureForGuestSSH(t.Context(), dir, true)
+	if err == nil || !strings.Contains(err.Error(), "managed SSH known hosts is not a regular file") || !strings.Contains(err.Error(), "expected path: "+knownHosts) {
+		t.Fatalf("EnsureForGuestSSH error = %v", err)
 	}
 }

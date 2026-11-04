@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="900" height="730" viewBox="0 0 900 730" role="img" aria-labelledby="title desc">
   <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION &amp; AFFILIATES. All rights reserved. -->
-  <!-- SPDX-License-Identifier: Apache-2.0 -->
+  <!-- SPDX-License-Identifier: MIT -->
   <title id="title">Vmctl daemon, resource catalogs, and independent runtime processes</title>
   <desc id="desc">On one host, the vm CLI sends requests to one daemon running with the user's permissions. The daemon reads and saves resources in separate catalogs and launches and reconciles runtime processes for VMs and networking. Catalog examples include Image A, Image B, and Volume C; runtime examples include VM A, VM B, Net A, and Net C. Matching colors identify each resource type. Stopping the daemon preserves saved resources, and successfully launched VMs can continue running. When the daemon restarts, it reconciles saved state with running processes.</desc>
   <defs>

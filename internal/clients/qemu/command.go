@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 
 package qemu
 
@@ -181,21 +181,6 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 	if request.ConfigDrivePath != "" {
 		args = append(args, "-drive", "file="+request.ConfigDrivePath+",if=virtio,format=raw,readonly=on")
 	}
-	for index, volume := range request.Volumes {
-		driveID := "vm-volume-" + strconv.Itoa(index)
-		deviceID := "vm-volume-device-" + strconv.Itoa(index)
-		drive := "file=" + volume.Path + ",if=none,id=" + driveID + ",format=raw"
-		if volume.ReadOnly {
-			drive += ",readonly=on"
-		}
-		device := "virtio-blk-pci,id=" + deviceID + ",drive=" + driveID + ",serial=" + volume.Serial
-		if volume.ID != "" && volume.ID == request.BootOnceVolumeID {
-			device += ",bootindex=0"
-		}
-		args = append(args,
-			"-drive", drive,
-			"-device", device)
-	}
 	if indexedDiskBoot {
 		// AAVMF consumes per-device boot indexes. Strict mode prevents an
 		// unbootable blank disk from falling through to an attached NIC before
@@ -278,6 +263,7 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		}
 		args = append(args, "-netdev", usernet, "-device", device)
 	}
+	args = append(args, volumeArguments(request)...)
 	if request.ObserveLifecycle {
 		args = append(args, "-qmp", "unix:"+LifecycleSocket(qemuRuntime.QMPPath)+",server=on,wait=off")
 	}
@@ -289,6 +275,29 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		args = append(args, "-S")
 	}
 	return executable, args, nil
+}
+
+// volumeArguments attaches data and media volumes. They follow every device
+// with an explicit PCI address so that QEMU's automatic placement cannot give
+// a volume a slot reserved for a NIC, vsock or the probe serial bus; emitted
+// before the NICs, a volume took slot 0x3 whenever a config drive was present
+// and QEMU refused to start. Only the one-time boot volume joins the boot order.
+func volumeArguments(request StartRequest) []string {
+	var args []string
+	for index, volume := range request.Volumes {
+		driveID := "vm-volume-" + strconv.Itoa(index)
+		deviceID := "vm-volume-device-" + strconv.Itoa(index)
+		drive := "file=" + volume.Path + ",if=none,id=" + driveID + ",format=raw"
+		if volume.ReadOnly {
+			drive += ",readonly=on"
+		}
+		device := "virtio-blk-pci,id=" + deviceID + ",drive=" + driveID + ",serial=" + volume.Serial
+		if volume.ID != "" && volume.ID == request.BootOnceVolumeID {
+			device += ",bootindex=0"
+		}
+		args = append(args, "-drive", drive, "-device", device)
+	}
+	return args
 }
 
 func selectedBootVolumeDevice(request StartRequest) (string, error) {

@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 
 package probe
 
@@ -23,10 +23,13 @@ type Dialer interface {
 }
 
 type SSHProvider struct {
-	Dialer     Dialer
-	StateDir   string
-	Executable func() (string, error)
-	SSH        toolssh.Client
+	Dialer   Dialer
+	StateDir string
+	// StrictHostKeyChecking verifies guest host keys against the managed
+	// known_hosts file for command probes.
+	StrictHostKeyChecking bool
+	Executable            func() (string, error)
+	SSH                   toolssh.Client
 }
 
 func (p SSHProvider) Check(ctx context.Context, machine domain.Machine, spec domain.ProbeSpec) (domain.ProbeObservation, error) {
@@ -62,7 +65,7 @@ func (p SSHProvider) Check(ctx context.Context, machine domain.Machine, spec dom
 		}
 		return closeProbeResource(domain.ProbeObservation{Status: domain.ProbeHealthy, Detail: "SSH banner received"}, nil, conn, "SSH readiness connection")
 	}
-	managedIdentity, err := identity.Ensure(ctx, filepath.Join(p.StateDir, "ssh"))
+	managedIdentity, err := identity.EnsureForGuestSSH(ctx, filepath.Join(p.StateDir, "ssh"), p.StrictHostKeyChecking)
 	if err != nil {
 		return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: "managed SSH identity is unavailable"}, &diagnostic.Error{
 			Code: diagnostic.CodeUnavailable, Summary: "managed SSH identity is unavailable for readiness check",
@@ -95,7 +98,7 @@ func (p SSHProvider) Check(ctx context.Context, machine domain.Machine, spec dom
 		client = toolssh.NewLive(nil, nil, nil)
 	}
 	result, err := client.Run(ctx, toolssh.SessionRequest{
-		VMExecutable: executable, IdentityPath: managedIdentity.PrivateKeyPath,
+		VMExecutable: executable, IdentityPath: managedIdentity.PrivateKeyPath, KnownHostsPath: managedIdentity.KnownHostsPath,
 		MachineID: machine.ID, VsockCID: machine.VsockCID, User: user,
 		Command: spec.Command,
 	})

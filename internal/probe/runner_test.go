@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 
 package probe
 
@@ -22,6 +22,7 @@ import (
 	sshdry "github.com/nvidia-dev/vmctl/internal/clients/ssh/dryrun"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/identity"
 )
 
 type fakeProvider struct {
@@ -524,6 +525,51 @@ func TestSSHCommandProviderUsesSemanticClient(t *testing.T) {
 	request := actions[0].Request
 	if request.VMExecutable != "/opt/vm tools/vm" || request.MachineID != "abcdef" || request.VsockCID != 42 || request.User != "ubuntu" || len(request.Command) != 3 {
 		t.Fatalf("request = %#v", request)
+	}
+}
+
+func TestSSHCommandProviderVerifiesHostKeysOnlyWhenStrict(t *testing.T) {
+	stateDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(stateDir, "ssh"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	knownHosts := filepath.Join(stateDir, "ssh", identity.KnownHostsFile)
+	if err := os.WriteFile(knownHosts, []byte("vm-abcdef ssh-ed25519 AAAA\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	machine := domain.Machine{ID: "abcdef", VsockCID: 42, SSHUser: "ubuntu"}
+	spec := domain.ProbeSpec{Command: []string{"true"}}
+	for _, tc := range []struct {
+		strict bool
+		want   string
+	}{{strict: false, want: ""}, {strict: true, want: knownHosts}} {
+		ssh := sshdry.New()
+		provider := SSHProvider{
+			StateDir: stateDir, StrictHostKeyChecking: tc.strict, SSH: ssh,
+			Executable: func() (string, error) { return "/usr/bin/vm", nil },
+		}
+		if observation, err := provider.Check(t.Context(), machine, spec); err != nil || observation.Status != domain.ProbeHealthy {
+			t.Fatalf("strict=%v observation = %#v, error = %v", tc.strict, observation, err)
+		}
+		actions := ssh.Actions()
+		if len(actions) != 1 || actions[0].Request.KnownHostsPath != tc.want {
+			t.Fatalf("strict=%v actions = %#v, want KnownHostsPath %q", tc.strict, actions, tc.want)
+		}
+	}
+}
+
+func TestSSHCommandProviderStrictFailsClosedWithoutKnownHosts(t *testing.T) {
+	ssh := sshdry.New()
+	provider := SSHProvider{
+		StateDir: t.TempDir(), StrictHostKeyChecking: true, SSH: ssh,
+		Executable: func() (string, error) { return "/usr/bin/vm", nil },
+	}
+	observation, err := provider.Check(t.Context(), domain.Machine{ID: "abcdef", VsockCID: 42, SSHUser: "ubuntu"}, domain.ProbeSpec{Command: []string{"true"}})
+	if err == nil || observation.Status != domain.ProbeUnavailable || !strings.Contains(err.Error(), "strict host key checking requires managed SSH known hosts") {
+		t.Fatalf("observation = %#v, error = %v", observation, err)
+	}
+	if actions := ssh.Actions(); len(actions) != 0 {
+		t.Fatalf("SSH ran without a known_hosts file under strict checking: %#v", actions)
 	}
 }
 

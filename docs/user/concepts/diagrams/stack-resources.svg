@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="900" height="580" viewBox="0 0 900 580" role="img" aria-labelledby="title desc">
   <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION &amp; AFFILIATES. All rights reserved. -->
-  <!-- SPDX-License-Identifier: Apache-2.0 -->
+  <!-- SPDX-License-Identifier: MIT -->
   <title id="title">Vmctl stack resources and startup relationships on one host</title>
   <desc id="desc">A stack YAML definition is read by Vmctl, which prepares resources on one host. This example stack has VM 1 and VM 2 connected to the same private Ethernet network. A dashed arrow from VM 1 to VM 2 shows startup order: Vmctl waits for VM 1 to pass its configured readiness check before starting VM 2. Solid lines between the VMs and network show Ethernet attachments.</desc>
   <defs>

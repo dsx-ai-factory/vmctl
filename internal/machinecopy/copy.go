@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 
 // Package machinecopy adapts managed machine identity to the host SCP client.
 package machinecopy
@@ -43,7 +43,7 @@ func (c Client) Copy(ctx context.Context, machine domain.Machine, request Reques
 		client = toolscp.NewLive(nil, nil)
 	}
 	err := client.Copy(ctx, toolscp.Request{
-		VMExecutable: c.VMExecutable, IdentityPath: c.Identity.PrivateKeyPath,
+		VMExecutable: c.VMExecutable, IdentityPath: c.Identity.PrivateKeyPath, KnownHostsPath: c.Identity.KnownHostsPath,
 		MachineID: machine.ID, VsockCID: machine.VsockCID, User: user,
 		LocalPath: request.LocalPath, GuestPath: request.GuestPath, Direction: request.Direction,
 	})

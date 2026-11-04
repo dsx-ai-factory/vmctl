@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 
 package stack
 
@@ -13,7 +13,7 @@ import (
 )
 
 func TestStackNICDefaultsByFormat(t *testing.T) {
-	for _, version := range []string{"", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6"} {
+	for _, version := range []string{"", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7"} {
 		for _, test := range []struct {
 			name, field string
 			want        []NICConfig
@@ -29,7 +29,7 @@ func TestStackNICDefaultsByFormat(t *testing.T) {
 					prefix = fmt.Sprintf("version: %q\n", version)
 				}
 				want := test.want
-				if test.name == "empty" && version != "0.6" {
+				if test.name == "empty" && version != "0.6" && version != "0.7" {
 					want = []NICConfig{{Network: "default"}}
 				}
 				config, err := Load(writeConfig(t, prefix+"name: lab\nvms:\n  node:\n    image: base\n"+test.field))
@@ -43,7 +43,7 @@ func TestStackNICDefaultsByFormat(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if version == "0.6" && test.name == "empty" && !strings.Contains(string(normalized), "nics: []") {
+				if (version == "0.6" || version == "0.7") && test.name == "empty" && !strings.Contains(string(normalized), "nics: []") {
 					t.Fatalf("normalized output lost explicit empty NICs:\n%s", normalized)
 				}
 				reloaded, err := Load(writeConfig(t, string(normalized)))

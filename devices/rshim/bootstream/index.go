@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 
 // Package bootstream validates BFB records before a boot consumer may use them.
 // The wire layout and CRC follow upstream Mellanox/rshim-user-space's

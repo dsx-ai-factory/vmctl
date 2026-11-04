@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="900" height="590" viewBox="0 0 900 590" role="img" aria-labelledby="title desc">
   <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION &amp; AFFILIATES. All rights reserved. -->
-  <!-- SPDX-License-Identifier: Apache-2.0 -->
+  <!-- SPDX-License-Identifier: MIT -->
   <title id="title">Vmctl VMs: a shared image and independent writable disks</title>
   <desc id="desc">VM 1 and VM 2 start from one reusable image. Each VM has its own CPU, memory, guest operating system, and writable system disk. Guest writes do not change the image or the other VM. A named volume is attached as an additional disk to VM 2 and survives VM removal.</desc>
   <defs>

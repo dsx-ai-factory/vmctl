@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 
 package stack
 
@@ -117,7 +117,13 @@ func (vm VMConfig) MarshalYAML() (any, error) {
 	}
 	image := any(vm.Image)
 	if vm.imageObject || vm.ImageBuild != nil {
-		image = vmImageObject{Tag: vm.Image, Build: vm.ImageBuild}
+		tag := vm.Image
+		if vm.imageInferred {
+			// Format 0.7 inferred names remain local even when the stack name
+			// resembles a registry host. Preserve that meaning on reload.
+			tag = ""
+		}
+		image = vmImageObject{Tag: tag, Build: vm.ImageBuild}
 	}
 	firmware := any(vm.Firmware)
 	if vm.FirmwareImage != nil {
@@ -126,7 +132,7 @@ func (vm VMConfig) MarshalYAML() (any, error) {
 	result := wire{plainVMConfig: plainVMConfig(vm), Image: image, Firmware: firmware}
 	if vm.NICs != nil && len(vm.NICs) == 0 {
 		// Preserve an explicit empty list: omitting it would restore the
-		// default NIC when a format 0.6 normalized file is loaded again.
+		// default NIC when a format 0.6 or later normalized file is loaded again.
 		var node yaml.Node
 		if err := node.Encode(result); err != nil {
 			return nil, err

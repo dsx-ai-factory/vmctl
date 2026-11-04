@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 
 package shell
 
@@ -32,7 +32,7 @@ func (c Client) Open(ctx context.Context, machine domain.Machine, remoteCommand 
 		client = toolssh.NewLive(nil, nil, nil)
 	}
 	err := client.Open(ctx, toolssh.SessionRequest{
-		VMExecutable: c.VMExecutable, IdentityPath: c.Identity.PrivateKeyPath,
+		VMExecutable: c.VMExecutable, IdentityPath: c.Identity.PrivateKeyPath, KnownHostsPath: c.Identity.KnownHostsPath,
 		MachineID: machine.ID, VsockCID: machine.VsockCID, User: user,
 		Command: remoteCommand,
 	})

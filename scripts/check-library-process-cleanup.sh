@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: MIT
 
 set -euo pipefail
 
@@ -88,4 +88,65 @@ grep -Fxq \
   "$fixture/resistant.stderr" \
   || fail 'SIGKILL escalation did not emit the expected warning'
 
-printf 'Library test daemon cleanup escalates from SIGTERM to SIGKILL within a bounded interval.\n'
+check_failed_exit_trap() {
+  local mode=$1 expected_cleanup_status=$2 shell_status=0
+  local case_directory="$fixture/exit-trap-$mode"
+  mkdir -m 0700 -- "$case_directory"
+  bash -s -- "$REPOSITORY_DIR/library/process-cleanup.sh" "$mode" "$case_directory" \
+    >"$case_directory/stdout" 2>"$case_directory/stderr" <<'SH' || shell_status=$?
+set -euo pipefail
+. "$1"
+mode=$2
+case_directory=$3
+child_pid=
+cleanup() {
+  local status=$? cleanup_status=0
+  trap - EXIT INT TERM
+  if [[ -n "$child_pid" ]]; then
+    if stop_library_test_process "$child_pid" 'EXIT-trap fixture' 1; then
+      cleanup_status=0
+    else
+      cleanup_status=$?
+    fi
+  fi
+  printf '%s\n' "$cleanup_status" >"$case_directory/status"
+  exit "$status"
+}
+trap cleanup EXIT
+case "$mode" in
+  running)
+    sleep 30 &
+    child_pid=$!
+    ;;
+  exited | failed)
+    child_status=0
+    if [[ "$mode" == failed ]]; then child_status=9; fi
+    (exit "$child_status") &
+    child_pid=$!
+    observed=0
+    wait "$child_pid" || observed=$?
+    [[ "$observed" == "$child_status" ]]
+    ;;
+  *) exit 2 ;;
+esac
+exit 7
+SH
+  [[ "$shell_status" == 7 ]] \
+    || fail "the $mode EXIT-trap fixture did not preserve its original failure"
+  [[ $(cat "$case_directory/status") == "$expected_cleanup_status" ]] \
+    || fail "the $mode child returned an incorrect cleanup status inside a failing EXIT trap"
+  if [[ "$mode" == failed ]]; then
+    grep -Fxq 'EXIT-trap fixture exited with status 9 during cleanup.' \
+      "$case_directory/stderr" \
+      || fail 'a failed child lost its cleanup diagnostic inside an EXIT trap'
+  else
+    [[ ! -s "$case_directory/stderr" ]] \
+      || fail "the $mode child emitted an unexpected cleanup diagnostic inside an EXIT trap"
+  fi
+}
+
+check_failed_exit_trap running 0
+check_failed_exit_trap exited 0
+check_failed_exit_trap failed 1
+
+printf 'Library test daemon cleanup handles SIGTERM, SIGKILL, and failing EXIT traps.\n'

@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 
 package state
 
@@ -58,5 +58,16 @@ func TestStoreUsesConfiguredDatabaseLockTimeout(t *testing.T) {
 		"  hint: wait for the other vm operation to finish and retry"
 	if err == nil || err.Error() != want {
 		t.Fatalf("List() error = %q, want %q", err, want)
+	}
+}
+
+func TestStoreReportsConfiguredStrictHostKeyChecking(t *testing.T) {
+	if MustNew(t.TempDir()).StrictHostKeyChecking() {
+		t.Fatal("default store enables strict host key checking")
+	}
+	config := vmdconfig.Default()
+	config.StrictHostKeyChecking = true
+	if !MustNew(t.TempDir(), config).StrictHostKeyChecking() {
+		t.Fatal("store ignores the configured strict host key checking")
 	}
 }

@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 
 // Package app composes scoped application services independently from command
 // syntax and presentation adapters.
@@ -307,6 +307,8 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			StopResolved:              stackResourceService.Stop,
 			DownResolved:              stackResourceService.Down,
 			BuildImage:                images.Build,
+			PushImage:                 images.Push,
+			PullImage:                 images.Pull,
 			ResolveImage:              store.ResolveImage,
 			ResolveNetwork: func(ctx context.Context, target string) (domain.Network, error) {
 				return network.Resolve(ctx, store, target)

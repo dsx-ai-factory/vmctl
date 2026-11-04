@@ -1,6 +1,6 @@
 <!--
 SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-SPDX-License-Identifier: Apache-2.0
+SPDX-License-Identifier: MIT
 -->
 
 # Changelog
@@ -24,14 +24,18 @@ not part of the core compatibility promise.
 - Versioned `.vmi` image artifacts with four-way OCI registry transfer,
   automatic 4-GiB payload chunking for large logical layers, and pull
   compatibility for retained registry-v1 and registry-v2 objects.
-- Strict stack formats 0.1 through 0.6, including VM-owned image builds,
+- Strict stack formats 0.1 through 0.7, including VM-owned image builds,
   optional inferred tags, typed build arguments, explicit build-before-up
   behavior, stack-owned links to existing Ethernet interfaces, and persistent
   raw block volumes with explicit guest attachment, firmware images, and
   explicit zero-NIC guests in format 0.6.
+- Format 0.7 stack image publishing with `vm stack push` and `vm stack pull`,
+  full registry references as local image names, missing-image acquisition
+  during `up`, and deployment without VM build sources. Older formats retain
+  their image-resolution and validation behavior.
 - Recipe-owned QCOW parents, direct image build arguments, and reusable Ubuntu,
   BMC, DHCP, DPU, NAT, and PXE image recipes.
-- Apache-2.0 licensing with NVIDIA copyright notices and enforced SPDX headers
+- MIT licensing with NVIDIA copyright notices and enforced SPDX headers
   across first-party source and documentation.
 - Executable-owned Debian/Ubuntu host dependency installation with a scoped
   HashiCorp APT repository for required Packer.
@@ -69,6 +73,12 @@ not part of the core compatibility promise.
   checksum-verified Go toolchain matching `vm` for native device builds.
   `vm doctor` reports optional `cc` and `go` checks with the expected Go
   version.
+- Optional guest host key verification: `ssh.strict-host-key-checking: true`
+  in `.vm.cfg` makes `vm shell`, `vm cp`, and SSH command readiness probes
+  verify guest host keys strictly against `ssh/identity.known_hosts` in the
+  state directory, and fail closed when that file is missing. The default stays
+  off: guest host keys remain unverified as before, and the file alone enables
+  nothing.
 
 ### Upgrade and compatibility
 
@@ -84,12 +94,18 @@ not part of the core compatibility promise.
 
 ### Fixed
 
+- Imported images allocate version numbers from the receiving catalog, so
+  replacing an image advances local history without colliding with the
+  source's version number.
 - x86_64 guests running under QEMU TCG default to its portable `qemu64` CPU
   model instead of the synthetic `max` model, while images and stacks can opt
   into `max` or another required CPU expression. The Ubuntu 26.04 integration
   image pins `qemu64` for boot readiness.
 - Failed L1 compatibility runs retain bounded machine, console, cloud-init,
   and network diagnostics before teardown.
+- QEMU no longer refuses to start a machine with a config drive, a NIC, and an
+  inserted medium or data volume: volumes now follow every explicitly
+  addressed PCI device, so automatic placement cannot take the NIC's slot.
 
 ### Deprecated
 

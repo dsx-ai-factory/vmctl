@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 
 package app
 
@@ -20,7 +20,7 @@ import (
 func newLiveShellFactory() ShellFactory {
 	return func(store *state.Store) PrepareResolvedMachineShell {
 		return func(ctx context.Context, machine domain.Machine, remoteCommand []string) (MachineShellSession, error) {
-			sshIdentity, err := identity.Ensure(ctx, filepath.Join(store.Dir(), "ssh"))
+			sshIdentity, err := identity.EnsureForGuestSSH(ctx, filepath.Join(store.Dir(), "ssh"), store.StrictHostKeyChecking())
 			if err != nil {
 				return nil, err
 			}

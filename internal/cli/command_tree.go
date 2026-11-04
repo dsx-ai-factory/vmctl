@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 
 package cli
 
@@ -217,7 +217,9 @@ func (c *CLI) stackCommand() *urfavecli.Command {
 			args := append([]string{name}, command.Args().Slice()...)
 			return c.stack(ctx, args, stackOptions{
 				file: command.String("f"), fileSet: command.IsSet("f"), buildImages: command.Bool("build"), force: command.Bool("force"),
-				noCache:       command.Bool("no-cache"),
+				noCache:    command.Bool("no-cache"),
+				replace:    command.Bool("replace"),
+				pullPolicy: command.String("pull"), pullPolicySet: command.IsSet("pull"),
 				removeOrphans: command.Bool("remove-orphans"),
 				removeVolumes: command.Bool("volumes"),
 				checkHealth:   command.Bool("check"), quiet: command.Bool("quiet"), checkTimeout: command.Duration("timeout"),
@@ -236,9 +238,12 @@ func (c *CLI) stackCommand() *urfavecli.Command {
 			c.localActions(stackLeaf("validate", "validate a stack file", "")),
 			c.localActions(stackLeaf("config", "print normalized stack configuration", "")),
 			c.daemonActions(stackLeaf("build", "build stack images", "[target...]", boolOption("no-cache", "build even when inputs match current images"))),
+			c.daemonActions(stackLeaf("push", "publish declared VM image builds", "[vm...]", boolOption("replace", "replace conflicting remote image tags"))),
+			c.daemonActions(stackLeaf("pull", "pull registry-backed VM images", "[vm...]", boolOption("replace", "replace conflicting local image tags"))),
 			c.daemonActions(stackLeaf("up", "create and start a stack", "",
 				boolOption("build", "build stack images before creating machines"),
 				boolOption("no-cache", "build even when image inputs match"),
+				stringOption("pull", "", "VM image pull policy: missing or never (default missing in format 0.7, never in older formats)"),
 				boolOption("force", "skip confirmation and force-stop guests requiring network reconciliation"))),
 			c.daemonActions(stackLeaf("list", "list known stacks", "")),
 			c.daemonActions(stackLeaf("inspect", "inspect a known stack", "<stack>")),

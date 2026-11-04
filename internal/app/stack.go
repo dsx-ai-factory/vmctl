@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 
 package app
 
@@ -50,6 +50,8 @@ type LookupEnvironment func(string) (string, bool)
 
 type StackService struct {
 	Build           BuildStack
+	Push            PushStack
+	Pull            PullStack
 	PrepareUp       PrepareStackUp
 	Up              ApplyStackUp
 	List            ListStack
@@ -71,6 +73,8 @@ type StackServiceConfig struct {
 	StopResolved               StopResolvedStack
 	DownResolved               DownResolvedStack
 	BuildImage                 BuildImage
+	PushImage                  PushImage
+	PullImage                  PullImage
 	ResolveImage               ResolveImage
 	ResolveNetwork             ResolveNetworkTarget
 	ListMachines               ListResolvedMachines
@@ -98,6 +102,7 @@ type StackUpRequest struct {
 	RebuildImages bool
 	ForceRestart  bool
 	NoCache       bool
+	PullPolicy    string
 }
 
 type StackUpPlan struct {
@@ -158,7 +163,7 @@ type stackApplication struct {
 func NewStackService(config StackServiceConfig) StackService {
 	config.VMDConfig = normalizedVMDConfig(config.VMDConfig)
 	service := stackApplication{config: config}
-	result := StackService{}
+	result := StackService{Push: service.push, Pull: service.pull}
 	if config.BuildImage != nil {
 		result.Build = service.build
 	}
@@ -190,8 +195,20 @@ func NewStackService(config StackServiceConfig) StackService {
 }
 
 func (s stackApplication) build(ctx context.Context, request StackBuildRequest) (StackBuildResponse, error) {
-	if _, err := s.prepareDevices(ctx, request.Config); err != nil {
-		return StackBuildResponse{}, err
+	return s.buildImages(ctx, request, true)
+}
+
+func (s stackApplication) buildImages(ctx context.Context, request StackBuildRequest, prepareAssets bool) (StackBuildResponse, error) {
+	if request.Config.Version == vmstack.FormatVersionV7 {
+		if err := request.Config.Validate(); err != nil {
+			return StackBuildResponse{}, err
+		}
+	}
+	// Legacy formats retain their existing validation and preparation order.
+	if prepareAssets && request.Config.Version != vmstack.FormatVersionV7 {
+		if _, err := s.prepareDevices(ctx, request.Config); err != nil {
+			return StackBuildResponse{}, err
+		}
 	}
 	builds := request.Config.ImageBuilds()
 	buildTargets := make(map[string]struct{})
@@ -215,8 +232,23 @@ func (s stackApplication) build(ctx context.Context, request StackBuildRequest) 
 			return StackBuildResponse{}, &diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "stack build target not found", Fields: []diagnostic.Field{{Label: "stack", Value: request.Config.Name}, {Label: "requested target", Value: target}}, Hint: "select a buildable image tag or VM"}
 		}
 	}
-	if err := s.prepareFirmwareBuild(ctx, request); err != nil {
-		return StackBuildResponse{}, err
+	if request.Config.Version == vmstack.FormatVersionV7 {
+		if err := request.Config.ValidateImageBuilds(vmstack.SortedKeys(buildTargets)); err != nil {
+			return StackBuildResponse{}, err
+		}
+		if prepareAssets {
+			if _, err := s.prepareDevices(ctx, request.Config); err != nil {
+				return StackBuildResponse{}, err
+			}
+		}
+	}
+	if prepareAssets {
+		if err := s.prepareFirmwareBuild(ctx, request); err != nil {
+			return StackBuildResponse{}, err
+		}
+	}
+	if len(buildTargets) != 0 && s.config.BuildImage == nil {
+		return StackBuildResponse{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stack build capability is unavailable"}
 	}
 	response := StackBuildResponse{Images: make([]domain.Image, 0, len(buildTargets))}
 	for _, tag := range vmstack.SortedKeys(buildTargets) {
@@ -234,6 +266,10 @@ func (s stackApplication) build(ctx context.Context, request StackBuildRequest) 
 
 func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest) (StackUpPlan, error) {
 	plan := StackUpPlan{config: request.Config}
+	pullPolicy, err := stackPullPolicy(request.Config, request.PullPolicy)
+	if err != nil {
+		return plan, err
+	}
 	environments, err := s.resolveEnvironments(request.Config)
 	if err != nil {
 		return plan, err
@@ -252,7 +288,15 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 			return plan, err
 		}
 	}
-	if request.Config.Version == vmstack.FormatVersionV2 || request.Config.Version == vmstack.FormatVersionV3 || request.Config.Version == vmstack.FormatVersionV4 || request.Config.Version == vmstack.FormatVersionV5 || request.Config.Version == vmstack.FormatVersionV6 {
+	if request.Config.Version == vmstack.FormatVersionV7 {
+		resolvedImages, plan.BuiltImages, err = s.preparePublishedImages(ctx, request, pullPolicy)
+		if err != nil {
+			return plan, err
+		}
+		if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
+			return plan, err
+		}
+	} else if request.Config.Version == vmstack.FormatVersionV2 || request.Config.Version == vmstack.FormatVersionV3 || request.Config.Version == vmstack.FormatVersionV4 || request.Config.Version == vmstack.FormatVersionV5 || request.Config.Version == vmstack.FormatVersionV6 {
 		if request.RebuildImages {
 			if _, err := s.resolveImages(ctx, request.Config, false); err != nil {
 				return plan, err
@@ -290,7 +334,7 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 			}
 		}
 	}
-	if request.Config.Version == vmstack.FormatVersionV2 || request.Config.Version == vmstack.FormatVersionV3 || request.Config.Version == vmstack.FormatVersionV4 || request.Config.Version == vmstack.FormatVersionV5 || request.Config.Version == vmstack.FormatVersionV6 {
+	if request.Config.Version == vmstack.FormatVersionV2 || request.Config.Version == vmstack.FormatVersionV3 || request.Config.Version == vmstack.FormatVersionV4 || request.Config.Version == vmstack.FormatVersionV5 || request.Config.Version == vmstack.FormatVersionV6 || request.Config.Version == vmstack.FormatVersionV7 {
 		plan.targets, err = s.config.ResolveUpResolved(ctx, request.Config)
 		if err != nil {
 			return plan, err

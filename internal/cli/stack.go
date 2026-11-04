@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 
 package cli
 
@@ -25,6 +25,9 @@ type stackOptions struct {
 	fileSet       bool
 	buildImages   bool
 	noCache       bool
+	replace       bool
+	pullPolicy    string
+	pullPolicySet bool
 	force         bool
 	removeOrphans bool
 	removeVolumes bool
@@ -35,25 +38,25 @@ type stackOptions struct {
 
 func (c *CLI) stack(ctx context.Context, args []string, options stackOptions) int {
 	if len(args) == 0 {
-		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "stack command is required", Fields: []diagnostic.Field{{Label: "usage", Value: "vm stack <validate|config|build|up|list|inspect|ps|stop|down|rm>"}}, Hint: "run 'vm help' to see available commands"})
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "stack command is required", Fields: []diagnostic.Field{{Label: "usage", Value: "vm stack <validate|config|build|push|pull|up|list|inspect|ps|stop|down|rm>"}}, Hint: "run 'vm help' to see available commands"})
 	}
 	command := args[0]
 	switch command {
-	case "validate", "config", "build", "up", "list", "inspect", "ps", "stop", "down", "rm":
+	case "validate", "config", "build", "push", "pull", "up", "list", "inspect", "ps", "stop", "down", "rm":
 	default:
 		return c.usageFail(&diagnostic.Error{
 			Code:    diagnostic.CodeInvalidInput,
 			Summary: fmt.Sprintf("unknown stack command %q", command),
 			Fields: []diagnostic.Field{{
 				Label: "expected",
-				Value: "validate, config, build, up, list, inspect, ps, stop, down, or rm",
+				Value: "validate, config, build, push, pull, up, list, inspect, ps, stop, down, or rm",
 			}},
 			Hint: "run 'vm help'",
 		})
 	}
 	positionals := args[1:]
 	switch command {
-	case "build", "stop":
+	case "build", "push", "pull", "stop":
 	case "inspect", "rm":
 		if len(positionals) == 0 {
 			return c.usageFail(requiredInput("stack", "vm stack "+command, "vm stack "+command+" <stack>"))
@@ -83,6 +86,12 @@ func (c *CLI) stack(ctx context.Context, args []string, options stackOptions) in
 	}
 	if command == "up" && options.noCache && !options.buildImages {
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "option requires another option", Fields: []diagnostic.Field{{Label: "command", Value: "vm stack up"}, {Label: "option", Value: "--no-cache"}, {Label: "required option", Value: "--build"}}})
+	}
+	if command == "up" && options.pullPolicySet && options.pullPolicy != "missing" && options.pullPolicy != "never" {
+		return c.usageFail(&diagnostic.Error{
+			Code: diagnostic.CodeInvalidInput, Summary: "stack image pull policy is invalid",
+			Fields: []diagnostic.Field{{Label: "command", Value: "vm stack up"}, {Label: "received policy", Value: fmt.Sprintf("%q", options.pullPolicy)}, {Label: "supported policies", Value: "missing, never"}},
+		})
 	}
 	if command == "ps" && options.checkTimeout <= 0 {
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "timeout must be greater than zero", Fields: []diagnostic.Field{{Label: "command", Value: "vm stack ps"}, {Label: "received timeout", Value: options.checkTimeout.String()}}})
@@ -127,8 +136,12 @@ func (c *CLI) stack(ctx context.Context, args []string, options stackOptions) in
 		return 0
 	case "build":
 		return c.stackBuild(ctx, config, positionals, options.noCache)
+	case "push":
+		return c.stackPush(ctx, config, positionals, options.replace)
+	case "pull":
+		return c.stackPull(ctx, config, positionals, options.replace)
 	case "up":
-		return c.stackUp(ctx, config, options.buildImages, options.force, options.noCache)
+		return c.stackUp(ctx, config, options.buildImages, options.force, options.noCache, options.pullPolicy)
 	case "ps":
 		return c.stackPS(ctx, config, options.checkHealth, options.quiet, options.checkTimeout)
 	case "stop":
@@ -281,12 +294,51 @@ func (c *CLI) stackBuild(ctx context.Context, config vmstack.Config, selected []
 	return 0
 }
 
-func (c *CLI) stackUp(ctx context.Context, config vmstack.Config, rebuild, force, noCache bool) int {
+func (c *CLI) stackPush(ctx context.Context, config vmstack.Config, selected []string, replace bool) int {
+	service := c.stackApplicationService()
+	if service.Push == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stack push capability is unavailable"})
+	}
+	response, err := service.Push(ctx, app.StackPushRequest{Config: config, Targets: selected, Replace: replace})
+	c.printStackImageTransfers("pushed", response)
+	if err != nil {
+		return c.fail(err)
+	}
+	return 0
+}
+
+func (c *CLI) stackPull(ctx context.Context, config vmstack.Config, selected []string, replace bool) int {
+	service := c.stackApplicationService()
+	if service.Pull == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stack pull capability is unavailable"})
+	}
+	response, err := service.Pull(ctx, app.StackPullRequest{Config: config, Targets: selected, Replace: replace})
+	c.printStackImageTransfers("pulled", response)
+	if err != nil {
+		return c.fail(err)
+	}
+	return 0
+}
+
+func (c *CLI) printStackImageTransfers(operation string, response app.StackImageTransferResponse) {
+	for _, transfer := range response.Transferred {
+		identity := transfer.Image.Hash
+		if operation == "pushed" {
+			identity = transfer.Metadata.ManifestDigest
+		}
+		c.printStdoutf("%s\t%s\t%s\n", operation, oneLine(transfer.Reference), oneLine(identity))
+	}
+	for _, skipped := range response.Skipped {
+		c.printStdoutf("skipped\t%s\t%s\t%s\n", oneLine(skipped.Machine), oneLine(skipped.Image), oneLine(skipped.Reason))
+	}
+}
+
+func (c *CLI) stackUp(ctx context.Context, config vmstack.Config, rebuild, force, noCache bool, pullPolicy string) int {
 	service := c.stackApplicationService()
 	if service.PrepareUp == nil || service.Up == nil {
 		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stack up capability is unavailable"})
 	}
-	plan, err := service.PrepareUp(ctx, app.StackUpRequest{Config: config, RebuildImages: rebuild, ForceRestart: force, NoCache: noCache})
+	plan, err := service.PrepareUp(ctx, app.StackUpRequest{Config: config, RebuildImages: rebuild, ForceRestart: force, NoCache: noCache, PullPolicy: pullPolicy})
 	for _, image := range plan.BuiltImages {
 		c.printStdout(image.Hash)
 	}
