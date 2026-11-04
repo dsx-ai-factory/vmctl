@@ -8,6 +8,9 @@
 #define type_init(function)
 #include "../vmctl-pci.c"
 
+/* This fixture never requests a PCI function reset. */
+void pci_device_reset(PCIDevice *dev) { abort(); }
+
 /* Callback-only fixtures never install read-memory apertures. */
 void memory_region_del_subregion(MemoryRegion *parent, MemoryRegion *child) { abort(); }
 void object_unparent(Object *object) { abort(); }
