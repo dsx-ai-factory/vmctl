@@ -2,7 +2,7 @@
 <title id="title">mlx5 · What works today</title>
 <desc id="desc">Status from the September 29 handoff and current implementation. Recorded validations, not a new live test. Working Linux Ethernet and software OVS paths; incomplete DEVX, multiport and hardware offload. Gigabit performance confirmed by the user.</desc>
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION &amp; AFFILIATES. All rights reserved. -->
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: MIT -->
 <style>text{font-family:Inter,Segoe UI,Arial,sans-serif;fill:#203d49}</style>
 <rect width="960" height="1060" fill="white"/>
 <rect x="60" y="49" width="5" height="40" rx="2" fill="#76b900" stroke="none"/>

@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 
 // Wire field positions from the public mlx5 interface, Linux v6.12 mlx5_ifc.h.
 // These are protocol field names, bit offsets, and lengths; no driver code is embedded.

@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 
 // Package scp isolates OpenSSH file-copy behavior behind a semantic interface.
 // Callers describe one local-to-VM or VM-to-local transfer; only this package

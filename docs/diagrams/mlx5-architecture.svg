@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="2000" height="1010" viewBox="0 0 2000 1010" role="img" aria-label="mlx5 architecture · target">
 <desc>Target architecture. Device models run in QEMU outside guest operating systems. Host and DPU clients exchange all packets through the server. The host mlx5 driver binds the host client; the DPU mlx5 driver binds the DPU client and creates representors consumed by OVS. The DPU mlx5-backend service accesses the server over PCI/UIO and connects to OVS. Firmware state is device-owned. This diagram expresses intent, not current implementation.</desc>
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION &amp; AFFILIATES. All rights reserved. -->
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: MIT -->
 <defs>
 <marker id="data" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1 L8 5 L2 9" fill="none" stroke="#2876b7" stroke-width="1.7"/></marker>
 <marker id="ctrl" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1 L8 5 L2 9" fill="none" stroke="#39824f" stroke-width="1.7"/></marker>

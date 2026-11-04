@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="740" viewBox="0 0 1200 740" role="img" aria-labelledby="title desc">
   <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION &amp; AFFILIATES. All rights reserved. -->
-  <!-- SPDX-License-Identifier: Apache-2.0 -->
+  <!-- SPDX-License-Identifier: MIT -->
   <title id="title">A reusable device package and its VM attachments</title>
   <desc id="desc">A reusable device package is pinned by a lab's device instance. The instance contains a separate device attachment for each VM, with each attachment bound to a named port. The attachments list each other as peers. An optional network attachment connects the device instance to a managed network.</desc>
   <defs>

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="900" height="530" viewBox="0 0 900 530" role="img" aria-labelledby="title desc">
   <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION &amp; AFFILIATES. All rights reserved. -->
-  <!-- SPDX-License-Identifier: Apache-2.0 -->
+  <!-- SPDX-License-Identifier: MIT -->
   <title id="title">Vmctl named volumes survive VM replacement</title>
   <desc id="desc">Two successive stages show an original VM and its replacement, each with its own system disk. The same named volume persists through removal of the original VM or ordinary stack teardown, then attaches to the replacement as an additional disk. These attachments occur at different times: a volume can attach to only one VM at a time.</desc>
   <defs>

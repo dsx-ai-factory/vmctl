@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: MIT
 # Diagnostic probe only: successful execution does not qualify provisioning.
 set -euo pipefail
 readonly fixture=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)

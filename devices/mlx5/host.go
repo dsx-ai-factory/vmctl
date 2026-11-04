@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 
 // Package mlx5 supplies firmware control and Ethernet PF/VF functions for a
 // device with one host attachment and separate DPU client/server attachments.

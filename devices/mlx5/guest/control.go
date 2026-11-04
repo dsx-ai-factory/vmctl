@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 
 // Package guest implements the DPU backend and client for the device's control
 // BAR. Firmware commands and Ethernet traffic still use the mlx5 client BAR.

@@ -1,6 +1,6 @@
 module github.com/nvidia-dev/vmctl/devices/mlx5
 
-go 1.26.0
+go 1.26.10
 
 require (
 	github.com/nvidia-dev/vmctl v0.0.0

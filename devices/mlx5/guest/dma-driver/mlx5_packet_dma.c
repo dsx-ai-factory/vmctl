@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
-// SPDX-License-Identifier: GPL-2.0-only
+// SPDX-License-Identifier: MIT
 /* Kernel-owned, coherent packet buffers for the emulated mlx5 server.
  * DMA is synchronous with a BAR doorbell, never initiated by peer arrival.
  * The misc endpoint is exclusive; closing it revokes addresses before freeing
@@ -248,5 +248,5 @@ static struct pci_driver packet_driver = {
  .probe = packet_probe, .remove = packet_remove,
 };
 module_pci_driver(packet_driver);
-MODULE_LICENSE("GPL");
+MODULE_LICENSE("Dual MIT/GPL");
 MODULE_DESCRIPTION("Coherent packet buffers and UIO interrupt for vm mlx5 server");
