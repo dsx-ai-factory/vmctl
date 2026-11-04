@@ -1,6 +1,6 @@
 ------------------------------ MODULE CoreGraph ------------------------------
 \* SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-\* SPDX-License-Identifier: Apache-2.0
+\* SPDX-License-Identifier: MIT
 EXTENDS Naturals, Sequences, TLC
 \* The generated module initializes these immutable tables before workers
 \* start. They are never written during exploration. Keeping them in TLC value
