@@ -252,6 +252,36 @@ and reject mismatches before `OnAttach`. Already compiled libraries contain thei
 own SDK code and do not acquire this validation merely by updating Vmctl.
 Legacy ABI 1 remains unsupported.
 
+## PCI function reset
+
+Native PCIe functions advertise Function Level Reset (FLR). A guest request
+through the PCIe Device Control register runs QEMU's PCI reset path and the
+attachment's required `OnReset` callback. It does not restart the VM or recreate
+the native library. No stack field or additional setup declaration is needed.
+Existing device packages acquire this capability when used with the updated
+native QEMU runtime; updating only the device package is insufficient.
+
+The frontend drains posted writes, cancels pending interrupt and event callbacks,
+clears VPD access registers and MSI-X state, and reopens deferred readiness.
+QEMU also resets PCI configuration according to the function type; VF BAR
+placement remains controlled by the PF. Guest software
+must quiesce the driver and restore/reinitialize the device through the normal
+PCI reset lifecycle. Model reset handlers must discard queues, invalidate old
+memory-access permissions, and prevent pre-reset work from affecting newly
+allocated resources. Persistent device identity remains the model's responsibility.
+For SR-IOV, resetting a PF disables its owned VF group and closes those models;
+resetting one VF preserves the PF and its sibling VF attachments.
+
+The event SDK requests reconciliation of fresh state after a normal reset.
+As documented above, a terminal event-handler error permanently revokes that
+attachment's notifier; FLR does not reactivate it. Recreate the attachment after
+correcting such a failure.
+
+The native C regression suite links QEMU's actual FLR helpers and checks byte,
+word, and dword triggers, the self-clearing request bit, per-function isolation,
+and reset callback ordering. Live guest tests must separately verify driver
+reinitialization and successful I/O after reset.
+
 ## Optional capabilities
 
 ### MSI-X

@@ -9,6 +9,9 @@
 #define type_init(function)
 #include "../vmctl-pci.c"
 
+/* This fixture never requests a PCI function reset. */
+void pci_device_reset(PCIDevice *dev) { abort(); }
+
 QEMUBH *qemu_bh_new_full(QEMUBHFunc *cb, void *opaque, const char *name,
                          MemReentrancyGuard *guard) { abort(); }
 MemTxResult address_space_rw(AddressSpace *as, hwaddr addr, MemTxAttrs attrs,
