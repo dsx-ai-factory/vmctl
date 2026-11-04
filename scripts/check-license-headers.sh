@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: MIT
 
 set -euo pipefail
 
 readonly REPOSITORY_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly COPYRIGHT='SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.'
-readonly LICENSE_ID='SPDX-License-Identifier: Apache-2.0'
+readonly LICENSE_ID='SPDX-License-Identifier: MIT'
 
 line() {
   sed -n "${2}p" "$1"
 }
 
 report_missing() {
-  printf 'Missing or misplaced Apache-2.0 header: %s\n' \
+  printf 'Missing or misplaced MIT header: %s\n' \
     "${1#"$REPOSITORY_DIR"/}" >&2
   return 1
 }
@@ -88,6 +88,11 @@ source_files() {
 
 status=0
 while IFS= read -r -d '' file; do
+  # The closed-contributions policy is a complete single-line document.
+  if [[ "$file" == "$REPOSITORY_DIR/CONTRIBUTING.md" ]] \
+      && [[ "$(cat -- "$file")" == 'This project is currently not accepting contributions.' ]]; then
+    continue
+  fi
   # JSON cannot carry comments, and upstream fixtures must stay byte-for-byte
   # intact. An adjacent SPDX sidecar records their license without changing them.
   if [[ -f "$file.license" ]]; then
@@ -125,4 +130,4 @@ fi
 if [[ "$status" != 0 ]]; then
   exit "$status"
 fi
-printf 'Apache-2.0 license headers are complete.\n'
+printf 'MIT license headers are complete.\n'

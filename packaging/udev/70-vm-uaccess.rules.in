@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: MIT
 
 # QEMU opens these devices after entering vm's one-ID user namespace. A
 # per-user ACL survives the namespace UID mapping; supplemental groups do not.

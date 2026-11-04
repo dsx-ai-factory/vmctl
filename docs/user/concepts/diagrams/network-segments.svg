@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="900" height="560" viewBox="0 0 900 560" role="img" aria-labelledby="title desc">
   <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION &amp; AFFILIATES. All rights reserved. -->
-  <!-- SPDX-License-Identifier: Apache-2.0 -->
+  <!-- SPDX-License-Identifier: MIT -->
   <title id="title">Vmctl managed networks connect VM interfaces</title>
   <desc id="desc">VM A and an appliance VM attach to Ethernet network A. VM B and a second interface on the same appliance attach to Ethernet network B. The appliance can provide explicitly configured DHCP, DNS, and routing services. Each network is a separate Ethernet segment. Host-provided egress and published ports are separate access features.</desc>
   <style>

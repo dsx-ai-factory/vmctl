@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: MIT
 # Run only inside the disposable host guest after dms-probe stages official.bfb.
 # This diagnoses activation; it does not assert HostAgent or DPU readiness.
 set -euo pipefail

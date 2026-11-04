@@ -1,5 +1,5 @@
 -- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
--- SPDX-License-Identifier: Apache-2.0
+-- SPDX-License-Identifier: MIT
 
 ALTER TABLE media_volumes RENAME TO legacy_bmc_media_volumes;
 DROP INDEX media_volumes_owner;

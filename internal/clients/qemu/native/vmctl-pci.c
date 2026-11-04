@@ -2,7 +2,7 @@
 
 /*
  * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * SPDX-License-Identifier: MIT
  *
  * Native PCI frontend for vmctl's in-process Go device ABI, QEMU 10.2.
  * Load Go only at realize: QEMU has already completed -daemonize's fork.

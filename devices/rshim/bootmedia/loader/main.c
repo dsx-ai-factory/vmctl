@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 // Minimal ARM64 UEFI application. ABI layouts follow the UEFI specification;
 // see README.md for references. It loads a Linux EFI kernel and bounded ASCII
 // command line from its own media. It neither interprets nor executes host data.

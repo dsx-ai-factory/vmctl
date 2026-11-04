@@ -1,6 +1,6 @@
 <!--
 SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-SPDX-License-Identifier: Apache-2.0
+SPDX-License-Identifier: MIT
 -->
 
 # Releases and compatibility policy
@@ -11,7 +11,7 @@ Priority: HIGH
 
 ## Motivation
 
-The repository source reports `1.0.0-dev`, is licensed under Apache-2.0, defines
+The repository source reports `1.0.0-dev`, is licensed under MIT, defines
 the intended 1.x compatibility lifetime, embeds deterministic build identity,
 and can build checksummed amd64/arm64 archives with GitHub/Sigstore provenance
 attestations.
@@ -49,7 +49,7 @@ the contract has been publicly released. The current gaps are explicit:
 
 | Area | Current repository state | Required release decision or evidence |
 | --- | --- | --- |
-| License | `LICENSE` carries Apache-2.0 and the NVIDIA notice; first-party source and documentation carry SPDX headers; `just check-license` is part of local and required GitHub CI; release archives include `LICENSE`. | No remaining license decision; preserve these checks in the exact candidate evidence. |
+| License | `LICENSE` carries MIT and the NVIDIA notice; first-party source and documentation carry SPDX headers; `just check-license` is part of local and required GitHub CI; release archives include `LICENSE`. | No remaining license decision; preserve these checks in the exact candidate evidence. |
 | Binary identity | `vm version` reports linked version, revision, build time, dirty state, and every supported persisted/wire format in text or JSON. | Confirm the tagged binary identifies the exact qualified revision. |
 | Stack compatibility | Formats 0.1, 0.2, and 0.3 have explicit quoted markers; legacy unversioned files remain 0.1 throughout 1.x. | Preserve all three accepted formats for 1.x and enforce the documented deprecation policy for any later format. |
 | State upgrade and rollback | SQLite migrations are automatic and an existing older schema receives a verified owner-only rollback point before migration; whole-directory disaster recovery remains operator-managed. | Exercise the documented same-directory rollback procedure in the exact upgrade candidate. |
