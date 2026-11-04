@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: MIT
 
 # Insert an operating-system CD (Cd) and a companion configuration CD (ConfigCd)
 # through the BMC's Redfish VirtualMedia, boot the Cd once, and prove that

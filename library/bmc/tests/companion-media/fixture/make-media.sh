@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: MIT
 
 # make-media.sh OUTDIR: build the two FAT media the companion-media test inserts.
 #   os.img      UEFI Shell as \EFI\BOOT\BOOTX64.EFI with a startup.nsh that
