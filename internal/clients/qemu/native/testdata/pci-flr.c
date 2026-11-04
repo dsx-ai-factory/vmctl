@@ -1,6 +1,6 @@
 /*
  * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: MIT
  */
 /* check.py links QEMU's actual PCIe FLR helpers. Mock only the surrounding
  * machine services and the PCI reset boundary; never launch a hypervisor. */
