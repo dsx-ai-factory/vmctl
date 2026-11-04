@@ -1,5 +1,5 @@
 -- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
--- SPDX-License-Identifier: Apache-2.0
+-- SPDX-License-Identifier: MIT
 
 -- +goose Up
 ALTER TABLE image_versions ADD COLUMN profile_suite TEXT NOT NULL DEFAULT '';

@@ -1,6 +1,6 @@
 /*
  * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * SPDX-License-Identifier: MIT
  * Test-only guest module: allocate buffers with the kernel DMA API and drive
  * the membership fixture. No runtime guest driver is added to vmctl.
  */
@@ -119,4 +119,4 @@ static int __init dma_check_init(void)
 static void __exit dma_check_exit(void) {}
 module_init(dma_check_init);
 module_exit(dma_check_exit);
-MODULE_LICENSE("GPL");
+MODULE_LICENSE("Dual MIT/GPL");

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: MIT
 # Run while the membership stack is live; the owning acceptance workflow cleans
 # up its VMs on success and failure. No root-host module or driver is installed.
 set -euo pipefail

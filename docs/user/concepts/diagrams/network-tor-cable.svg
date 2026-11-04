@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="560" viewBox="0 0 1000 560" role="img" aria-labelledby="title desc">
   <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION &amp; AFFILIATES. All rights reserved. -->
-  <!-- SPDX-License-Identifier: Apache-2.0 -->
+  <!-- SPDX-License-Identifier: MIT -->
   <title id="title">A top-of-rack switch VM connects three VM networks</title>
   <desc id="desc">A ToR switch VM sits above three child VMs. Its first interface connects through teal Network A to VM 1, its second through purple Network B to VM 2, and its third through blue Network C to VM 3. Each labeled colored path represents a separate Ethernet segment with an interface at each end.</desc>
   <style>

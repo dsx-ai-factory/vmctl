@@ -1,6 +1,6 @@
 <!--
 SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-SPDX-License-Identifier: Apache-2.0
+SPDX-License-Identifier: MIT
 -->
 
 <p align="center">
@@ -51,5 +51,6 @@ vm stack down -f examples/port-publish/vm.yaml
 [Host setup](docs/host-setup.md)
 
 Pre-release software. See the [compatibility policy](docs/compatibility.md).
-Licensed under [Apache 2.0](LICENSE). Report vulnerabilities through
+Licensed under [MIT](LICENSE). This project is currently
+[not accepting contributions](CONTRIBUTING.md). Report vulnerabilities through
 [SECURITY.md](SECURITY.md).
