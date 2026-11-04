@@ -94,6 +94,10 @@ not part of the core compatibility promise.
 
 ### Fixed
 
+- The BMC `vm-bmc-virsh` shim accepts `boot-once-network power-target`, which
+  arms a one-shot network boot directly, like a network-first `define` but
+  without writing domain XML. The daemon already accepted the request; only
+  the shim command was missing.
 - Imported images allocate version numbers from the receiving catalog, so
   replacing an image advances local history without colliding with the
   source's version number.

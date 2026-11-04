@@ -274,6 +274,8 @@ func parseCommand(arguments []string) (command, error) {
 	switch remaining[0] {
 	case "boot-selection":
 		return command{request: powerRequest{Version: 1, Operation: "boot_selection"}, renderSelection: true}, nil
+	case "boot-once-network":
+		return command{request: powerRequest{Operation: "set_boot_device", BootDevice: "network"}}, nil
 	case "boot-default":
 		return command{request: powerRequest{Operation: "set_boot_device", BootDevice: "disk"}}, nil
 	case "domstate":
