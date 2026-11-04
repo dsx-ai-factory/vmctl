@@ -1,6 +1,6 @@
 ---
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: MIT
 name: deploy-vmctl-vm
 description: Deploy and clean up the disposable library/vmctl-dev outer VM used to test checkout-built vmctl itself with real nested KVM. Use when a feature test may restart or replace the daemon under test, changes setup or state migration, requires build/bin/vm, or cannot run with the installed development-host vm. Ordinary library and example development should use the matching vm from the host PATH instead. The library image has a doctor-verified current vm build, Go, just, ripgrep, complete image-build dependencies, and at least 200 GiB of root space.
 ---

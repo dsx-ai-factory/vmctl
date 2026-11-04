@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="2145" height="880" viewBox="0 0 2145 880" role="img" aria-labelledby="title desc">
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION &amp; AFFILIATES. All rights reserved. -->
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: MIT -->
 <title id="title">Independently reusable assets — vmctl roadmap</title>
 <desc id="desc">Every asset hangs from its own vertical connection to nvcr.io, in one horizontal row. Dotted boxes indicate reused Ubuntu and NICo parents. Extends labels describe inheritance. Blue arrows select DPU, BMC, and nico-with-netris into a user-assembled vmctl stack.</desc>
 <defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M2 1 L8 5 L2 9" fill="none" stroke="#78909a" stroke-width="1.7"/></marker><marker id="selected-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M2 1 L8 5 L2 9" fill="none" stroke="#2876b7" stroke-width="1.8"/></marker></defs>

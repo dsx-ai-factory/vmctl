@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="900" height="780" viewBox="0 0 900 780" role="img" aria-labelledby="title desc">
   <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION &amp; AFFILIATES. All rights reserved. -->
-  <!-- SPDX-License-Identifier: Apache-2.0 -->
+  <!-- SPDX-License-Identifier: MIT -->
   <title id="title">Vmctl client, daemon, and runtime ownership</title>
   <desc id="desc">Within one local user's account, the foreground Vmctl CLI sends ordinary stateful commands through an owner-only Unix socket to one runtime daemon. The daemon runs concurrent commands, retains one shared Store per state directory, and serializes changes to each VM. It reads and saves durable SQLite state and launches and reconciles detached QEMU, passt, and network-anchor processes. Successfully launched runtimes survive client exit and daemon restart, but end when the user's systemd slice stops or the host reboots.</desc>
   <defs>

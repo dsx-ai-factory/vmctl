@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 // Isolated benchmark: one DPDK port <-> a raw TAP, drop on full, no TX retries.
 #define _GNU_SOURCE
 #include <errno.h>

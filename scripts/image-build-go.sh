@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: MIT
 # Run inside the image builder; all input paths belong to the staged module.
 set -euo pipefail
 [[ $# == 4 || $# == 5 ]] || { echo 'usage: image-build-go.sh SOURCE GOARCH OUTPUT PACKAGE [MODULE_DIR]' >&2; exit 2; }

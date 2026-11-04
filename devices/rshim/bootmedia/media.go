@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 
 // Package bootmedia adapts the kernel and initramfs in a BFB to the managed
 // ARM64 virtual platform. It does not execute BlueField firmware or authenticate

@@ -1,6 +1,6 @@
 <!--
 SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-SPDX-License-Identifier: Apache-2.0
+SPDX-License-Identifier: MIT
 -->
 
 # Testing contract
@@ -130,7 +130,7 @@ just install-check-tools
 just check-ci
 ```
 
-That gate begins with the canonical Go formatting and Apache-2.0 header
+That gate begins with the canonical Go formatting and MIT header
 contracts, then runs the internal, recovery, vet, and build checks. The GitHub
 workflow keeps the build and unit tests in one required job, runs the
 formatting, recovery, static-analysis, and repository checks in parallel,

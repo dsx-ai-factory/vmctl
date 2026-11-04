@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="900" height="548" viewBox="0 0 900 548" role="img" aria-labelledby="title desc">
   <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION &amp; AFFILIATES. All rights reserved. -->
-  <!-- SPDX-License-Identifier: Apache-2.0 -->
+  <!-- SPDX-License-Identifier: MIT -->
   <title id="title">Vmctl power control is scoped to one target VM</title>
   <desc id="desc">A controller VM running BMC software sends management requests to the Vmctl daemon. The daemon checks the controller's binding and permits actions only on its target VM. The relationship allows power control, one-time boot selection, and virtual-media operations. Both controller and target are ordinary VMs.</desc>
   <defs>

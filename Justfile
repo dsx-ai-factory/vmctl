@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: MIT
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
@@ -306,7 +306,7 @@ check-release-packaging:
 [group("check")]
 check-ci: actionlint check-fmt check-repository test-examples test check-static
 
-# Verify Apache-2.0 SPDX headers on first-party source and documentation.
+# Verify MIT SPDX headers on first-party source and documentation.
 [group("check")]
 check-license:
     "{{ justfile_directory() }}/scripts/check-license-headers.sh"
