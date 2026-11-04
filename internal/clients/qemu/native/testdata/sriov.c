@@ -52,6 +52,7 @@ void address_space_cache_destroy(MemoryRegionCache *cache) { abort(); }
 static bool ready_value, fail_vf;
 static uint16_t capacity_value, active_vfs;
 static unsigned capacity_calls, resets, opens, closes, warnings;
+static unsigned pci_resets, vf_resets[4];
 static bool fail_backend;
 static VMCTLPCI *active;
 void warn_report(const char *fmt, ...) { warnings++; }
@@ -130,12 +131,29 @@ void pcie_sriov_pf_reset(PCIDevice *dev)
 }
 void msix_reset(PCIDevice *dev) { }
 void pci_set_irq(PCIDevice *dev, int level) { abort(); }
+void pci_device_reset(PCIDevice *dev)
+{
+    assert(pci_get_word(dev->config + dev->exp.exp_cap + PCI_EXP_DEVCTL) &
+           PCI_EXP_DEVCTL_BCR_FLR);
+    pci_resets++;
+    vmctl_reset(DEVICE(dev));
+}
 static void reset_model(uint64_t handle)
 {
     assert(handle == 1 && vmctl_dma_owner == active);
     assert(active_vfs == 0 && !active->enumeration_ready);
     ready_value = false;
     resets++;
+}
+static void reset_vf_model(uint64_t handle)
+{
+    assert(handle >= 2 && handle <= 5);
+    VMCTLPCI *vf = VMCTL_PCI(active->parent_obj.exp.sriov_pf.vf[handle - 2]);
+    assert(vmctl_dma_owner == vf && !vf->enumeration_ready);
+    assert(vf->event_bh && !vf->event_bh->scheduled);
+    assert(active_vfs == 2 && active->handle == 1 && active->enumeration_ready);
+    vf_resets[handle - 2]++;
+    vmctl_notify((uintptr_t)vf);
 }
 static uint32_t ready_model(uint64_t handle)
 {
@@ -152,14 +170,26 @@ int main(void)
 {
     VMCTLPCI device = {0}, previous = {0}, children[4] = {0};
     PCIDevice *vfs[4];
+    uint8_t vf_config[4][PCIE_CONFIG_SPACE_SIZE] = {{0}};
+    uint8_t vf_masks[4][PCIE_CONFIG_SPACE_SIZE] = {{0}};
     for (unsigned i = 0; i < 4; i++) {
         vfs[i] = &children[i].parent_obj;
+        vfs[i]->config = vf_config[i];
+        vfs[i]->wmask = vf_masks[i];
+        vfs[i]->exp.exp_cap = 0x80;
+        pcie_cap_flr_init(vfs[i]);
         children[i].open_vf = open_model;
         children[i].close = close_model;
+        children[i].reset = reset_vf_model;
     }
     device.parent_obj.exp.sriov_pf.vf = vfs;
     uint8_t config[PCIE_CONFIG_SPACE_SIZE] = {0};
+    uint8_t masks[PCIE_CONFIG_SPACE_SIZE] = {0};
     device.parent_obj.config = config;
+    device.parent_obj.wmask = masks;
+    device.parent_obj.exp.exp_cap = 0x80;
+    pcie_cap_flr_init(&device.parent_obj);
+    const unsigned flr_control = 0x80 + PCI_EXP_DEVCTL;
     device.handle = 1;
     device.sriov_vfs = 4;
     device.no_intx = true;
@@ -206,7 +236,11 @@ int main(void)
     fail_vf = false;
     vmctl_write_config(&device.parent_obj, 0x100 + PCI_SRIOV_CTRL, PCI_SRIOV_CTRL_VFE, 2);
     assert(active_vfs == 2);
-    vmctl_reset((DeviceState *)&device);
+    /* PF FLR closes its owned VF models and withdraws readiness, just as
+     * the existing device-reset lifecycle does. The real QEMU FLR helper
+     * must reach that lifecycle through a guest config-space write. */
+    vmctl_write_config(&device.parent_obj, flr_control, PCI_EXP_DEVCTL_BCR_FLR, 2);
+    assert(pci_resets == 1 && !(pci_get_word(config + flr_control) & PCI_EXP_DEVCTL_BCR_FLR));
     assert(resets == 1 && active_vfs == 0 && vmctl_dma_owner == &previous);
     assert(closes == 7 && !children[0].handle && !children[1].handle);
     assert(vmctl_read_config(&device.parent_obj, 0, 4) == 0xffff0001U);
@@ -223,6 +257,22 @@ int main(void)
     for (unsigned cycle = 0; cycle < 2; cycle++) {
         vmctl_write_config(&device.parent_obj, 0x100 + PCI_SRIOV_CTRL, PCI_SRIOV_CTRL_VFE, 2);
         assert(active_vfs == 2);
+        /* Reset each VF in turn while its sibling has pending work. Its
+         * model and notifier survive, and neither the PF nor sibling reset. */
+        VMCTLPCI *target = &children[cycle];
+        VMCTLPCI *sibling = &children[1 - cycle];
+        unsigned saved_closes = closes, saved_opens = opens;
+        unsigned sibling_resets = vf_resets[1 - cycle];
+        QEMUBH *target_bh = target->event_bh, *sibling_bh = sibling->event_bh;
+        vmctl_write_config(&target->parent_obj, flr_control, PCI_EXP_DEVCTL_BCR_FLR, 2);
+        assert(pci_resets == cycle + 2 && vf_resets[cycle] == 1);
+        assert(resets == 1 && vf_resets[1 - cycle] == sibling_resets);
+        assert(active_vfs == 2 && children[0].handle == 2 && children[1].handle == 3);
+        assert(closes == saved_closes && opens == saved_opens);
+        assert(target->event_bh == target_bh && target_bh->scheduled);
+        assert(sibling->event_bh == sibling_bh && sibling_bh->scheduled);
+        assert(!target->enumeration_ready && vmctl_dma_owner == &previous);
+        assert(!(pci_get_word(vf_config[cycle] + flr_control) & PCI_EXP_DEVCTL_BCR_FLR));
         for (unsigned i = 0; i < 2; i++) {
             QEMUBH *bh = children[i].event_bh;
             assert(bh && bh->scheduled);
@@ -239,5 +289,16 @@ int main(void)
     assert(bh_created == 6 && bh_deleted == 6);
     assert(!children[0].handle && !children[1].handle);
     assert(!children[0].event_bh && !children[1].event_bh);
+    /* A PF FLR with event-enabled children must close their models before
+     * deleting callback contexts; no retained VF may keep scheduling work. */
+    fail_backend = false;
+    vmctl_write_config(&device.parent_obj, 0x100 + PCI_SRIOV_CTRL, PCI_SRIOV_CTRL_VFE, 2);
+    assert(active_vfs == 2 && bh_created == 8);
+    vmctl_write_config(&device.parent_obj, flr_control + 1, 0x80, 1);
+    assert(pci_resets == 4 && resets == 2 && active_vfs == 0);
+    assert(vf_resets[0] == 1 && vf_resets[1] == 1);
+    assert(bh_deleted == 8 && !children[0].handle && !children[1].handle);
+    assert(!children[0].event_bh && !children[1].event_bh);
+    assert(vmctl_dma_owner == &previous);
     return 0;
 }
