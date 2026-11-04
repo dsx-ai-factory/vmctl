@@ -12,7 +12,7 @@ This pin is independent of any controller revision a consumer deploys.
 
 Upstream now supplies all five DPU firmware CLI options and account persistence.
 The former `configurable-dpu-firmware.patch` and `persistent-accounts.patch` have
-been removed. Five downstream patches remain:
+been removed. Six downstream patches remain:
 
 | Patch | Behavior retained | Regression |
 |---|---|---|
@@ -21,6 +21,7 @@ been removed. Five downstream patches remain:
 | [`dpu-config-media.patch`](dpu-config-media.patch) | Expose the DPU's read-only `ConfigCd` with the libvirt backend | Generated DPU media selection |
 | [`boot-once-virtual-media.patch`](boot-once-virtual-media.patch) | Boot an exact inserted medium through the VM adapter | Identity checks, retry states, cancellation and boot failures, and Redfish-to-actor completion |
 | [`hpe-warm-reset.patch`](hpe-warm-reset.patch) | Translate HPE `GracefulRestart` to backend `ForceRestart` | HPE host, Dell host, and BlueField-in-HPE reset/shutdown semantics |
+| [`virtual-media-policy.patch`](virtual-media-policy.patch) | Apply `VM_VIRTUAL_MEDIA_POLICY` to the import watchdog only; retain bounded child cleanup | Strict policy parsing, import timeout, and unchanged non-import deadline |
 
 The boot-order adaptations are scoped to `vm:///system`. Native libvirt retains
 upstream's reset/reboot behavior. The mock's asynchronous actor owns backend
@@ -82,7 +83,7 @@ password changed.
 
 ## Build and test
 
-[`build.sh`](build.sh) verifies the archive digest, applies the five patches with
+[`build.sh`](build.sh) verifies the archive digest, applies the six patches with
 fuzz disabled, and builds the OCI image. [`image-reference.sh`](image-reference.sh)
 derives the default tag from the commit with a fixed `-vm` suffix:
 

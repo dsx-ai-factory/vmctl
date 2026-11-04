@@ -72,7 +72,8 @@ for patch_file in \
   once-libvirt-boot-override.patch \
   dpu-config-media.patch \
   boot-once-virtual-media.patch \
-  hpe-warm-reset.patch; do
+  hpe-warm-reset.patch \
+  virtual-media-policy.patch; do
   patch --batch --fuzz=0 --directory "$source_dir" -p1 \
     <"$script_dir/$patch_file"
 done

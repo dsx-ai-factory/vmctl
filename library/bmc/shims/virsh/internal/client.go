@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/mediapolicy"
 )
 
 const (
@@ -32,12 +33,13 @@ type Dialer interface {
 }
 
 type Client struct {
-	Dialer     Dialer
-	HTTPClient HTTPDoer
-	HostCID    uint32
-	Port       uint32
-	MediaPort  uint32
-	Deadline   time.Duration
+	MediaPolicy mediapolicy.Policy
+	Dialer      Dialer
+	HTTPClient  HTTPDoer
+	HostCID     uint32
+	Port        uint32
+	MediaPort   uint32
+	Deadline    time.Duration
 }
 
 type powerRequest struct {

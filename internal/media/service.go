@@ -33,10 +33,12 @@ type Store interface {
 }
 
 type Service struct {
-	Store   Store
-	Volumes vmvolume.Service
-	NewID   func() (string, error)
-	Now     func() time.Time
+	// BMCMaximumUploadBytes applies only to BMC-owned media. Zero retains the default.
+	BMCMaximumUploadBytes int64
+	Store                 Store
+	Volumes               vmvolume.Service
+	NewID                 func() (string, error)
+	Now                   func() time.Time
 }
 
 func NewService(store Store) Service {
@@ -59,11 +61,15 @@ func (s Service) Import(ctx context.Context, requested domain.Volume, source io.
 	if source == nil || requested.SizeBytes <= 0 {
 		return domain.Volume{}, invalid("virtual media upload is incomplete")
 	}
-	if requested.SizeBytes > MaximumUploadBytes {
+	maximum := int64(MaximumUploadBytes)
+	if requested.OwnerDevice == nil && s.BMCMaximumUploadBytes > 0 {
+		maximum = s.BMCMaximumUploadBytes
+	}
+	if requested.SizeBytes > maximum {
 		return domain.Volume{}, &diagnostic.Error{
 			Code: diagnostic.CodeInvalidInput, Summary: "virtual media upload is too large",
 			Fields: []diagnostic.Field{
-				{Label: "maximum size", Value: fmt.Sprintf("%d bytes", MaximumUploadBytes)},
+				{Label: "maximum size", Value: fmt.Sprintf("%d bytes", maximum)},
 				{Label: "received size", Value: fmt.Sprintf("%d bytes", requested.SizeBytes)},
 			},
 		}

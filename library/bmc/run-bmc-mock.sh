@@ -41,6 +41,17 @@ if ! podman image exists "$BMC_MOCK_IMAGE"; then
   echo "BMC container is missing from this image; rebuild with the required container: $BMC_MOCK_IMAGE" >&2
   exit 1
 fi
+if [ "${VM_VIRTUAL_MEDIA_POLICY+x}" = x ]; then
+  case "$VM_VIRTUAL_MEDIA_POLICY" in
+    *:*|*'
+'*|''|[!/]*) echo "invalid VM_VIRTUAL_MEDIA_POLICY path" >&2; exit 2 ;;
+  esac
+  if [ ! -f "$VM_VIRTUAL_MEDIA_POLICY" ] || [ ! -r "$VM_VIRTUAL_MEDIA_POLICY" ]; then
+    echo "VM_VIRTUAL_MEDIA_POLICY must name a readable regular file" >&2
+    exit 2
+  fi
+fi
+
 # Account state belongs to this guest, not the disposable container layer.
 install -d -m 0700 /var/lib/vm-bmc-mock
 set -- \
@@ -66,6 +77,14 @@ if [ "$BMC_MACHINE_ROLE" = dpu ]; then
   set -- "$@" --dpu-index "$BMC_DPU_INDEX"
 fi
 
+set -- "$BMC_MOCK_IMAGE" "$@"
+if [ "${VM_VIRTUAL_MEDIA_POLICY+x}" = x ]; then
+  set -- \
+    --volume "$VM_VIRTUAL_MEDIA_POLICY:/run/vm-virtual-media-policy.json:ro" \
+    --env VM_VIRTUAL_MEDIA_POLICY=/run/vm-virtual-media-policy.json \
+    "$@"
+fi
+
 exec podman run --pull=never \
   --rm \
   --replace \
@@ -74,4 +93,4 @@ exec podman run --pull=never \
   --security-opt seccomp=unconfined \
   --volume /var/lib/vm-bmc-mock:/var/lib/vm-bmc-mock:rw \
   --volume /usr/local/libexec/vm-bmc-virsh:/usr/local/libexec/vm-bmc-virsh:ro \
-  "$BMC_MOCK_IMAGE" "$@"
+  "$@"
