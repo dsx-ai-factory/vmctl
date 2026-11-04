@@ -1,6 +1,6 @@
 <!--
 SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-SPDX-License-Identifier: Apache-2.0
+SPDX-License-Identifier: MIT
 -->
 
 # vm
@@ -36,6 +36,6 @@ Examples and their build inputs are in the source repository, not this archive.
 Use the source revision reported by `vm version` when selecting matching examples
 and documentation.
 
-Licensed under [Apache 2.0](https://github.com/NVIDIA-dev/vmctl/blob/main/LICENSE);
+Licensed under [MIT](https://github.com/NVIDIA-dev/vmctl/blob/main/LICENSE);
 a copy is included as `LICENSE`. Report vulnerabilities through the
 [security policy](https://github.com/NVIDIA-dev/vmctl/blob/main/SECURITY.md).

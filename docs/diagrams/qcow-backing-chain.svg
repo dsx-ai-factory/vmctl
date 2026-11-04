@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="900" height="620" viewBox="0 0 900 620" role="img" aria-labelledby="title desc">
   <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION &amp; AFFILIATES. All rights reserved. -->
-  <!-- SPDX-License-Identifier: Apache-2.0 -->
+  <!-- SPDX-License-Identifier: MIT -->
   <title id="title">Vmctl QCOW backing chain from root to child</title>
   <desc id="desc">Three immutable image layers appear in root-to-child order. The root system/base has no backing file. Its child applications/web is also the parent of applications/site. Arrows point upward from each child's backing file to its immediate parent. Each child stores its own changes; reads of unchanged blocks follow the chain toward the root.</desc>
   <defs>

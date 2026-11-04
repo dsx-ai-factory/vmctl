@@ -1,6 +1,6 @@
 <!--
 SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-SPDX-License-Identifier: Apache-2.0
+SPDX-License-Identifier: MIT
 -->
 
 # Changelog
@@ -35,7 +35,7 @@ not part of the core compatibility promise.
   their image-resolution and validation behavior.
 - Recipe-owned QCOW parents, direct image build arguments, and reusable Ubuntu,
   BMC, DHCP, DPU, NAT, and PXE image recipes.
-- Apache-2.0 licensing with NVIDIA copyright notices and enforced SPDX headers
+- MIT licensing with NVIDIA copyright notices and enforced SPDX headers
   across first-party source and documentation.
 - Executable-owned Debian/Ubuntu host dependency installation with a scoped
   HashiCorp APT repository for required Packer.

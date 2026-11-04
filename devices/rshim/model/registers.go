@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 
 // Package model implements the BlueField-3 host RShim register and FIFO boundary.
 // Register offsets are BAR-relative, after the upstream PCI backend's channel

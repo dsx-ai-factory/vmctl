@@ -1,6 +1,6 @@
 <!--
 SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-SPDX-License-Identifier: Apache-2.0
+SPDX-License-Identifier: MIT
 -->
 
 # Reusable library builds
@@ -145,7 +145,7 @@ diagnosis, and future automation, but they do not select current registry tags.
 `library/vmctl-dev-amd64` and `library/vmctl-dev-arm64` are direct children of
 their matching Ubuntu roots. Their build-input hooks stage repository source
 inside each image's `build/source/` directory. The recipe compiles the binary
-inside the guest with Go 1.26.7 after image-cache lookup and installs it at
+inside the guest with Go 1.26.10 after image-cache lookup and installs it at
 `/usr/local/bin/vm`. Each image has a
 sparse 220 GiB disk, installs the complete runtime and image-build dependencies
 plus Go, `just`, and `ripgrep`, applies production host setup for the `vm`

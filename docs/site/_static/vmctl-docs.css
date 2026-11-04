@@ -1,3 +1,8 @@
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: MIT
+ */
+
 /* A documentation-first layout, following Newton's persistent global navigation. */
 .bd-page-width { max-width: 100%; }
 .bd-sidebar-primary { width: 22.5rem; flex-basis: 22.5rem; }
