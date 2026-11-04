@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: MIT
 set -euo pipefail
 [[ $EUID == 0 && ${VM_TOR_ROUTING_TEST:-} == 1 ]] || {
   echo 'Run this only in the disposable ToR library acceptance VM.' >&2

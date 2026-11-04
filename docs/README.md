@@ -1,6 +1,6 @@
 <!--
 SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-SPDX-License-Identifier: Apache-2.0
+SPDX-License-Identifier: MIT
 -->
 
 # Documentation
@@ -9,7 +9,7 @@ This directory contains accepted product and engineering contracts. Runnable
 example-specific instructions stay beside their examples; active planning is
 tracked in project issues.
 
-Checkout builds print version `1.0.0-dev`, are Apache-2.0 licensed, and have
+Checkout builds print version `1.0.0-dev`, are MIT licensed, and have
 defined compatibility, artifact, and provenance contracts. Release builds
 replace that marker with the exact tag version. One prerelease revision must
 still complete clean-host qualification before publication; the remaining

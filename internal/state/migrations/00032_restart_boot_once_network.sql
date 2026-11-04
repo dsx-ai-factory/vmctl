@@ -1,5 +1,5 @@
 -- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
--- SPDX-License-Identifier: Apache-2.0
+-- SPDX-License-Identifier: MIT
 
 -- +goose Up
 ALTER TABLE machine_restarts ADD COLUMN boot_once_network INTEGER NOT NULL DEFAULT 0 CHECK (boot_once_network IN (0, 1));

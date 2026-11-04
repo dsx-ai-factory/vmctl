@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1900" height="1100" viewBox="0 0 1900 1100" role="img" aria-labelledby="title desc">
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION &amp; AFFILIATES. All rights reserved. -->
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: MIT -->
 <title id="title">vmctl platform — eight API contracts</title>
 <desc id="desc">API contracts: 1 CLI and configuration; 2 state and migrations; 3 CLI–daemon and runtime protocols; 4 image and device artifact formats; 5 device SDK and ABI; 6 stack YAML; 7 image authoring API; 8 library layer contracts. Ubuntu is an example library layer. Device is drawn beside QEMU to expose its interface; the native model runs within QEMU.</desc>
 <defs>

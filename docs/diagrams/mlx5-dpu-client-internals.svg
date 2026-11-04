@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="2200" height="1145" viewBox="0 0 2200 1145" role="img" aria-label="DPU client interfaces · target">
 <desc>Target DPU client interfaces. Guest OS software sits above an explicit boundary; all device models and frontend services sit outside the OS. Linux drivers access BAR0 and BAR2, MFT uses PCI VSC, and mlx5-control uses BAR1. The native frontend provides DMA and MSI-X. All packets and firmware-control requests go to the server; no direct host-client connection is shown.</desc>
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION &amp; AFFILIATES. All rights reserved. -->
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: MIT -->
 <defs>
 <marker id="data" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1 L8 5 L2 9" fill="none" stroke="#2876b7" stroke-width="1.7"/></marker>
 <marker id="ctrl" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1 L8 5 L2 9" fill="none" stroke="#39824f" stroke-width="1.7"/></marker>
