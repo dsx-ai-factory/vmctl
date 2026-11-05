@@ -501,6 +501,7 @@ Each `vms` key is the stack-local VM name.
 | `smbios` | mapping | no | empty platform identity | SMBIOS system and baseboard identity override. |
 | `nic_model` | string | no | runtime platform default | QEMU NIC model and optional device properties. |
 | `firmware` | string path or mapping (0.5–0.7) | no | runtime platform default | QEMU boot firmware file or OCI package. |
+| `netboot_mode` | string | no | `any` | `any` keeps the firmware's network boot behavior; `http` disables EDK2's IPv4 and IPv6 PXE so UEFI network boot uses HTTP only and requires `firmware`. |
 | `cpus` | integer | no | image or runtime defaults | Restart-mutable positive virtual CPU override; zero means unset. |
 | `memory_mib` | integer | no | image or runtime defaults | Restart-mutable positive memory override in MiB; zero means unset. |
 | `hugetlb_backed` | boolean | no | `false` | Preallocate guest RAM from the host default-size HugeTLB pool; changes restart the VM while preserving its identity and disk. |

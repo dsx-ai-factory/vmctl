@@ -884,3 +884,43 @@ func TestMultilineGuestEnvironment(t *testing.T) {
 	}
 	check(reloaded)
 }
+
+func TestNetbootModeStackConfiguration(t *testing.T) {
+	for _, field := range []string{"", "    netboot_mode: any\n", "    netboot_mode: http\n"} {
+		config, err := decode("/tmp/vm.yaml", []byte("vms:\n  dpu:\n    image: base\n    firmware: /firmware/edk2.fd\n"+field))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(field), "netboot_mode:"))
+		if config.VMs["dpu"].NetbootMode != want {
+			t.Fatalf("field=%q: %+v", field, config.VMs["dpu"])
+		}
+		encoded, err := Marshal(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		roundtrip, err := decode("/tmp/vm.yaml", encoded)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if roundtrip.VMs["dpu"].NetbootMode != want {
+			t.Fatal("round trip changed the netboot mode")
+		}
+	}
+	for _, test := range []struct{ yaml, want string }{
+		{"    firmware: /firmware/edk2.fd\n    netboot_mode: pxe\n", `VM "dpu" netboot_mode "pxe" is unsupported; use "any" or "http"`},
+		{"    netboot_mode: http\n", `VM "dpu" netboot_mode requires firmware`},
+		{"    firmware: /firmware/edk2.fd\n    netboot_mode: true\n", `line 5: field "netboot_mode" must be a string`},
+	} {
+		_, err := decode("/tmp/vm.yaml", []byte("vms:\n  dpu:\n    image: base\n"+test.yaml))
+		if err == nil || !strings.Contains(err.Error(), test.want) {
+			t.Fatalf("yaml=%q error=%v want %q", test.yaml, err, test.want)
+		}
+	}
+	if got := stackDiffEffectForMachineField(machinespec.FieldNetbootMode); got != stackDiffRecreate {
+		t.Fatalf("effect=%s", got)
+	}
+	if got := machineDriftLabel(machinespec.FieldNetbootMode); got != "netboot mode" {
+		t.Fatalf("label=%q", got)
+	}
+}

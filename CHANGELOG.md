@@ -15,6 +15,9 @@ not part of the core compatibility promise.
 
 ### Added
 
+- Stack `netboot_mode` (`any`, the default, or `http`). `http` disables EDK2
+  firmware PXE so a guest network-boots over UEFI HTTP only, as a BlueField
+  DPU does.
 - Local-first lab infrastructure for composing VM, image, network, stack,
   runtime-daemon, readiness, and health workflows on direct QEMU hosts.
 - Managed passt egress and loopback TCP publication through the per-user daemon.

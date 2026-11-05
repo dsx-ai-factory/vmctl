@@ -21,6 +21,17 @@ const (
 	MaximumMaxNICSlots = 33
 )
 
+// Netboot modes for a stack VM's firmware network boot.
+const (
+	// NetbootModeAny keeps the firmware's own network boot behavior. It is the
+	// default and is stored as unset.
+	NetbootModeAny = "any"
+	// NetbootModeHTTP limits UEFI network boot to HTTP boot: EDK2 firmware
+	// (OVMF/AAVMF) gets its IPv4 and IPv6 PXE support disabled through fw_cfg,
+	// as on hardware whose firmware network-boots over UEFI HTTP only.
+	NetbootModeHTTP = "http"
+)
+
 type Machine struct {
 	ID                   string             `json:"id"`
 	Name                 string             `json:"name"`
@@ -40,6 +51,7 @@ type Machine struct {
 	Firmware             string             `json:"firmware,omitempty"`
 	FirmwareImage        string             `json:"firmware_image,omitempty"`
 	FirmwareDigest       string             `json:"firmware_digest,omitempty"`
+	NetbootMode      string             `json:"netboot_mode,omitempty"`
 	CPUs                 int                `json:"cpus"`
 	HugetlbBacked        bool               `json:"hugetlb_backed,omitempty"`
 	MemoryMiB            int                `json:"memory_mib"`

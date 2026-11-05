@@ -175,6 +175,15 @@ func (c Config) Validate() error {
 		if _, err := acceleration.Parse(vm.Accelerator); err != nil {
 			return fmt.Errorf("VM %q accelerator: %w", name, err)
 		}
+		switch vm.NetbootMode {
+		case "", domain.NetbootModeAny:
+		case domain.NetbootModeHTTP:
+			if vm.Firmware == "" && vm.FirmwareImage == nil {
+				return fmt.Errorf("VM %q netboot_mode requires firmware", name)
+			}
+		default:
+			return fmt.Errorf("VM %q netboot_mode %q is unsupported; use %q or %q", name, vm.NetbootMode, domain.NetbootModeAny, domain.NetbootModeHTTP)
+		}
 		if _, err := vm.ResolveEnv(func(string) (string, bool) { return "", true }); err != nil {
 			return fmt.Errorf("VM %q env: %w", name, err)
 		}

@@ -61,7 +61,7 @@ func Resolve(input Input) (ResolvedMachineSpec, error) {
 				FieldArch:  SourcePlatform, FieldMachineType: SourcePlatform,
 				FieldCPUModel: SourcePlatform, FieldSMBIOSManufacturer: SourcePlatform, FieldSMBIOSProduct: SourcePlatform, FieldSMBIOSSerial: SourcePlatform, FieldCPUs: SourcePlatform,
 				FieldHugetlbBacked: SourcePlatform, FieldMemory: SourcePlatform, FieldMaxNICSlots: SourcePlatform, FieldNICModel: SourcePlatform,
-				FieldFirmware: SourcePlatform, FieldNICs: intentSource,
+				FieldFirmware: SourcePlatform, FieldNetbootMode: SourcePlatform, FieldNICs: intentSource,
 				FieldAllowEgress: SourcePlatform, FieldPublications: intentSource,
 				FieldEnvironment: SourcePlatform, FieldBootOnceNetwork: SourcePlatform,
 				FieldVsockCID: intentSource, FieldSSHUser: SourcePlatform,
@@ -158,6 +158,11 @@ func Resolve(input Input) (ResolvedMachineSpec, error) {
 	if input.Overrides.NICModel != "" {
 		resolved.NICModel = input.Overrides.NICModel
 		resolved.Provenance.Fields[FieldNICModel] = overrideSource
+	}
+	// "any" is the firmware default, so it resolves (and is stored) as unset.
+	if input.Overrides.NetbootMode != "" && input.Overrides.NetbootMode != domain.NetbootModeAny {
+		resolved.NetbootMode = input.Overrides.NetbootMode
+		resolved.Provenance.Fields[FieldNetbootMode] = overrideSource
 	}
 	if input.Overrides.CPUs != 0 {
 		resolved.CPUs = input.Overrides.CPUs
