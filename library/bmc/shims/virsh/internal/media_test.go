@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -47,7 +48,7 @@ func TestClientRendersInsertedConfigMediaForBMCMock(t *testing.T) {
 		Version: mediaProtocolVersion,
 		Media:   mediaDevices(mediaDevice{ID: "media-1", Inserted: true}),
 	}))
-	client := Client{Dialer: dialer, Deadline: time.Second}
+	client := Client{Dialer: dialer, Deadline: time.Second, MediaSlotsPath: testMediaSlots(t)}
 	output, err := client.Run(t.Context(), []string{"domblklist", "--details", PowerTargetDomain})
 	if err != nil {
 		t.Fatal(err)
@@ -89,7 +90,8 @@ func TestClientAttachesConfigMediaThroughDaemon(t *testing.T) {
 	)
 	xmlPath := writeMediaXML(t, ConfigMediaTarget, true)
 	client := Client{
-		Dialer: dialer,
+		MediaSlotsPath: testMediaSlots(t),
+		Dialer:         dialer,
 		HTTPClient: httpDoerFunc(func(request *http.Request) (*http.Response, error) {
 			if request.URL.String() != "http://registry.test:8080/config.img" {
 				return nil, errors.New("unexpected media URL")
@@ -115,7 +117,7 @@ func TestClientDetachesAndDestroysConfigMediaThroughDaemon(t *testing.T) {
 		mediaExchangeWithID(t, "eject", "media-1", mediaResponse{Version: mediaProtocolVersion, Device: &mediaDevice{ID: "media-1"}}),
 		mediaExchangeWithID(t, "destroy", "media-1", mediaResponse{Version: mediaProtocolVersion, Device: &mediaDevice{ID: "media-1"}}),
 	)
-	client := Client{Dialer: dialer, Deadline: time.Second}
+	client := Client{Dialer: dialer, Deadline: time.Second, MediaSlotsPath: testMediaSlots(t)}
 	if _, err := client.Run(t.Context(), []string{"detach-disk", PowerTargetDomain, ConfigMediaTarget, "--persistent"}); err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +131,7 @@ func TestIdenticalMediaRetryRetainsItsBootIdentity(t *testing.T) {
 		Version: 1, Media: mediaDevices(mediaDevice{ID: "original-id", Inserted: true,
 			SHA256: hex.EncodeToString(digest[:]), SizeBytes: int64(len(content))}),
 	}))
-	client := Client{Dialer: dialer, Deadline: time.Second,
+	client := Client{Dialer: dialer, Deadline: time.Second, MediaSlotsPath: testMediaSlots(t),
 		HTTPClient: httpDoerFunc(func(*http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: 200, ContentLength: int64(len(content)), Body: io.NopCloser(strings.NewReader(content))}, nil
 		}),
@@ -145,7 +147,7 @@ func TestClientRendersBoundedMediaDaemonRejection(t *testing.T) {
 		Version: mediaProtocolVersion,
 		Error:   "BMC peer is not authorized to control virtual media",
 	}))
-	client := Client{Dialer: dialer, Deadline: time.Second}
+	client := Client{Dialer: dialer, Deadline: time.Second, MediaSlotsPath: testMediaSlots(t)}
 	_, err := client.Run(t.Context(), []string{"domblklist", "--details", PowerTargetDomain})
 	const want = "BMC virtual media request was rejected\n  daemon response: BMC peer is not authorized to control virtual media"
 	if err == nil || err.Error() != want {
@@ -154,17 +156,17 @@ func TestClientRendersBoundedMediaDaemonRejection(t *testing.T) {
 	dialer.wait()
 }
 
-func TestClientRejectsNonConfigOrWritableMediaXML(t *testing.T) {
+func TestClientRejectsUnknownOrWritableMediaXML(t *testing.T) {
 	for _, testCase := range []struct {
 		name     string
 		target   string
 		readonly bool
 	}{
-		{name: "operating system media", target: "sdb", readonly: true},
+		{name: "unknown media target", target: "sdz", readonly: true},
 		{name: "writable media", target: ConfigMediaTarget, readonly: false},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
-			client := Client{Dialer: newSequenceDialer(t), Deadline: time.Second}
+			client := Client{Dialer: newSequenceDialer(t), Deadline: time.Second, MediaSlotsPath: testMediaSlots(t)}
 			_, err := client.Run(t.Context(), []string{"attach-device", PowerTargetDomain, writeMediaXML(t, testCase.target, testCase.readonly), "--persistent"})
 			if err == nil || !strings.Contains(err.Error(), "device is not supported") {
 				t.Fatalf("Run error = %v", err)
@@ -179,7 +181,7 @@ func writeMediaXML(t *testing.T, target string, readonly bool) string {
 	if readonly {
 		readOnlyElement = "<readonly/>"
 	}
-	content := `<disk type="network" device="cdrom"><driver name="qemu" type="raw"/><source protocol="http" name="/config.img"><host name="registry.test" port="8080"/></source><target dev="` + target + `" bus="sata"/>` + readOnlyElement + `<alias name="ua-bmc-mock-vmedia-ConfigCd"/></disk>`
+	content := `<disk type="network" device="cdrom"><driver name="qemu" type="raw"/><source protocol="http" name="/config.img"><host name="registry.test" port="8080"/></source><target dev="` + target + `" bus="sata"/>` + readOnlyElement + `<alias name="ua-bmc-mock-vmedia-` + mediaAlias(target) + `"/></disk>`
 	path := t.TempDir() + "/device.xml"
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
@@ -226,6 +228,9 @@ type sequenceDialer struct {
 	handlers []func(net.Conn) error
 	errors   chan error
 	ports    []uint32
+	// wantPorts lists the expected port of each connection; empty expects the
+	// media port for all of them.
+	wantPorts []uint32
 }
 
 func newSequenceDialer(t *testing.T, handlers ...func(net.Conn) error) *sequenceDialer {
@@ -265,9 +270,13 @@ func (d *sequenceDialer) wait() {
 			d.t.Fatal(err)
 		}
 	}
-	for _, port := range ports {
-		if port != MediaPort {
-			d.t.Fatalf("daemon port = %d, want %d", port, MediaPort)
+	for index, port := range ports {
+		want := MediaPort
+		if len(d.wantPorts) > 0 {
+			want = d.wantPorts[index]
+		}
+		if port != want {
+			d.t.Fatalf("daemon connection %d port = %d, want %d", index, port, want)
 		}
 	}
 }
@@ -276,4 +285,16 @@ type httpDoerFunc func(*http.Request) (*http.Response, error)
 
 func (f httpDoerFunc) Do(request *http.Request) (*http.Response, error) {
 	return f(request)
+}
+
+func testMediaSlots(t *testing.T) string {
+	t.Helper()
+	return filepath.Join(t.TempDir(), "media-slots.json")
+}
+
+func mediaAlias(target string) string {
+	if serial, ok := mediaTargetSerial[target]; ok {
+		return serial
+	}
+	return configMediaSerial
 }

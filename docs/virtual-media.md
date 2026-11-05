@@ -65,17 +65,23 @@ the incomplete creation intent.
 
 ## Attachment and ownership behavior
 
-A BMC/target pair can own multiple detached media volumes, but only one can be
-inserted. Inserting the already-selected volume and ejecting an already-ejected
-volume are idempotent. Selecting a different volume requires an eject first;
+A BMC/target pair can own multiple detached media volumes, and at most two can
+be inserted at once: one per BMC drive, such as bmc-mock's operating-system `Cd`
+and configuration `ConfigCd`. Inserting an already-inserted volume and ejecting
+an already-ejected volume are idempotent. Inserting a third volume requires an
+eject first;
 destroy requires the volume to be ejected. Media changes are rejected while a
 durable target restart is in progress.
 
 Insert and eject change desired attachment state; they do not hot-plug or
 hot-unplug a running QEMU process. Any later daemon-controlled QEMU launch uses
 the selected image. An in-guest reboot of the same QEMU process keeps the
-device it already opened. The virtio block serial is stable for the
-BMC/target pair across replacement images.
+device it already opened. Each inserted medium takes the lowest slot that no
+other inserted medium of the target holds, and its virtio block serial derives
+from the BMC/target pair and that slot. The two inserted media therefore have
+distinct `/dev/disk/by-id/virtio-<serial>` names, and replacing one drive's
+medium (eject, then insert) reuses that slot and serial without changing the
+other's. Slot 0 keeps the serial of the former single-medium layout.
 
 Stack reconciliation preserves BMC-managed media independently of the YAML
 `volumes` list, including when a network or resource change restarts an existing
