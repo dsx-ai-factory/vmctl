@@ -1465,7 +1465,7 @@ func TestStackUpTPMChangeRestartsWithoutRecreation(t *testing.T) {
 	}
 	runtime := &recordingRuntime{}
 	service := NewStackService(store, runtime)
-	config := Config{Name: "demo", VMs: map[string]VMConfig{"node": {TPM: true, CPUs: 2, MemoryMiB: 2048}}}
+	config := Config{Name: "demo", VMs: map[string]VMConfig{"node": {TPM: &TPMConfig{}, CPUs: 2, MemoryMiB: 2048}}}
 	targets, err := service.ResolveUp(t.Context(), config)
 	if err != nil {
 		t.Fatal(err)

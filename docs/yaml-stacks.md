@@ -575,16 +575,18 @@ ordinary host allocations. Do not combine this flag with an explicit
 
 ## Persistent TPM 2.0
 
-Set `vms.<name>.tpm: true` to give a VM a TPM 2.0 that keeps its state across
+Set `vms.<name>.tpm: {}` to give a VM a TPM 2.0 that keeps its state across
 guest reboots, `vm stop`/`vm start`, and daemon restarts, as a hardware TPM
-does. The default is `false`. Values must be YAML booleans.
+does. Omit `tpm` for a VM without a TPM. `tpm` is a mapping so TPM settings can
+be added later; it has no keys yet, so the only accepted value is the empty
+mapping. Booleans such as `tpm: true` and unknown keys are rejected.
 
 ```yaml
 vms:
   host:
     image: library/ubuntu-arm64:latest
     arch: aarch64
-    tpm: true
+    tpm: {}
 ```
 
 `vm` runs one swtpm emulator per running VM and attaches it as `tpm-crb` on

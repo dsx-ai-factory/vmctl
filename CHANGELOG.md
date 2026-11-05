@@ -59,7 +59,7 @@ not part of the core compatibility promise.
   immutable artifacts.
 - Restart-mutable stack CPU and memory values that preserve machine identity
   and disk while using the existing guest-restart confirmation flow.
-- Optional persistent TPM 2.0 per stack VM (`vms.<name>.tpm`), backed by
+- Optional persistent TPM 2.0 per stack VM (`vms.<name>.tpm: {}`), backed by
   swtpm, with endorsement-key and platform certificates from one manufacturer
   CA per state directory. TPM state survives guest reboots, `vm stop`/`start`
   and daemon restarts, and is destroyed with the machine.

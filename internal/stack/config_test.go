@@ -843,32 +843,39 @@ func TestHugeTLBStackConfiguration(t *testing.T) {
 }
 
 func TestTPMStackConfiguration(t *testing.T) {
-	for _, field := range []string{"", "    tpm: false\n", "    tpm: true\n"} {
+	for _, field := range []string{"", "    tpm: {}\n", "    tpm:\n      {}\n"} {
 		config, err := decode("/tmp/vm.yaml", []byte("vms:\n  node:\n    image: base\n"+field))
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := strings.Contains(field, "true")
-		if config.VMs["node"].TPM != want {
+		want := field != ""
+		if got := config.VMs["node"].TPM != nil; got != want {
 			t.Fatalf("field=%q: %+v", field, config.VMs["node"])
 		}
 		encoded, err := Marshal(config)
 		if err != nil {
 			t.Fatal(err)
 		}
+		if got := strings.Contains(string(encoded), "tpm: {}\n"); got != want {
+			t.Fatalf("field=%q: normalized output:\n%s", field, encoded)
+		}
 		roundtrip, err := decode("/tmp/vm.yaml", encoded)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if roundtrip.VMs["node"].TPM != want {
+		if got := roundtrip.VMs["node"].TPM != nil; got != want {
 			t.Fatal("round trip changed TPM setting")
 		}
 	}
-	for _, value := range []string{"1", "null", "yes", "\"true\"", "{}"} {
+	for _, value := range []string{"true", "false", "1", "null", "\"{}\"", "[]"} {
 		_, err := decode("/tmp/vm.yaml", []byte("vms:\n  node:\n    image: base\n    tpm: "+value+"\n"))
-		if err == nil || err.Error() != "line 4: tpm must be a boolean" {
+		if err == nil || err.Error() != "line 4: tpm must be a mapping; use tpm: {} to attach a TPM and omit tpm for none" {
 			t.Fatalf("value=%s error=%v", value, err)
 		}
+	}
+	_, err := decode("/tmp/vm.yaml", []byte("vms:\n  node:\n    image: base\n    tpm:\n      version: \"2.0\"\n"))
+	if err == nil || err.Error() != "yaml: unmarshal errors:\n  line 5: field version not found in type stack.TPMConfig" {
+		t.Fatalf("unknown TPM key error = %v", err)
 	}
 	if got := stackDiffEffectForMachineField(machinespec.FieldTPM); got != stackDiffRestart {
 		t.Fatalf("effect=%s", got)
