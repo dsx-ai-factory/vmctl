@@ -51,7 +51,7 @@ type Machine struct {
 	Firmware             string             `json:"firmware,omitempty"`
 	FirmwareImage        string             `json:"firmware_image,omitempty"`
 	FirmwareDigest       string             `json:"firmware_digest,omitempty"`
-	NetbootMode      string             `json:"netboot_mode,omitempty"`
+	NetbootMode          string             `json:"netboot_mode,omitempty"`
 	CPUs                 int                `json:"cpus"`
 	HugetlbBacked        bool               `json:"hugetlb_backed,omitempty"`
 	MemoryMiB            int                `json:"memory_mib"`

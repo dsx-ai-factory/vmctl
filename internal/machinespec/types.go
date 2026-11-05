@@ -32,7 +32,7 @@ const (
 	FieldMaxNICSlots        Field = "max-nic-slots"
 	FieldNICModel           Field = "nic-model"
 	FieldFirmware           Field = "firmware"
-	FieldNetbootMode    Field = "netboot-mode"
+	FieldNetbootMode        Field = "netboot-mode"
 	FieldNICs               Field = "nics"
 	FieldAllowEgress        Field = "allow-egress"
 	FieldPublications       Field = "publications"
@@ -52,7 +52,7 @@ type Overrides struct {
 	SMBIOSSerial       string
 	NICModel           string
 	Firmware           string
-	NetbootMode    string
+	NetbootMode        string
 	CPUs               int
 	HugetlbBacked      bool
 	MemoryMiB          int
@@ -114,7 +114,7 @@ type ResolvedMachineSpec struct {
 	Firmware           string
 	FirmwareImage      string
 	FirmwareDigest     string
-	NetbootMode    string
+	NetbootMode        string
 
 	NICs         []domain.MachineNIC
 	AllowEgress  bool
