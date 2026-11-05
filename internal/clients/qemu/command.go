@@ -13,6 +13,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/acceleration"
 	"github.com/nvidia-dev/vmctl/internal/architecture"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
 )
 
 const oneShotNetworkBootDeviceID = "vm-network-boot-device"
@@ -160,6 +161,29 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 	}
 	if request.Firmware != "" {
 		args = append(args, "-bios", request.Firmware)
+	}
+	switch request.NetbootMode {
+	case "", domain.NetbootModeAny:
+	case domain.NetbootModeHTTP:
+		if request.Firmware == "" {
+			return "", nil, &diagnostic.Error{
+				Code: diagnostic.CodeInvalidInput, Summary: "netboot mode http needs UEFI firmware",
+				Fields: []diagnostic.Field{{Label: "machine", Value: request.Name}, {Label: "netboot mode", Value: request.NetbootMode}},
+				Hint:   "set firmware to an EDK2 (OVMF or AAVMF) image, or remove netboot_mode",
+			}
+		}
+		// EDK2 reads these fw_cfg knobs at boot. Without its PXE drivers the
+		// firmware goes straight to UEFI HTTP boot instead of first waiting out
+		// PXE over IPv4 and IPv6.
+		args = append(args,
+			"-fw_cfg", "name=opt/org.tianocore/IPv4PXESupport,string=no",
+			"-fw_cfg", "name=opt/org.tianocore/IPv6PXESupport,string=no")
+	default:
+		return "", nil, &diagnostic.Error{
+			Code: diagnostic.CodeInvalidInput, Summary: "netboot mode is unsupported",
+			Fields: []diagnostic.Field{{Label: "machine", Value: request.Name}, {Label: "netboot mode", Value: request.NetbootMode}},
+			Hint:   "use " + domain.NetbootModeAny + " or " + domain.NetbootModeHTTP,
+		}
 	}
 	networkBootDeviceID, networkBootAssigned := oneShotNetworkBootDevice(request, hostArchitecture)
 	indexedNetworkBoot := request.BootOnceNetwork && networkBootAssigned

@@ -365,3 +365,28 @@ func TestEgressUsesReconnectablePasstSocket(t *testing.T) {
 		t.Fatalf("SLIRP remains active: %s", joined)
 	}
 }
+
+func TestCommandNetbootModeHTTPDisablesFirmwarePXE(t *testing.T) {
+	pxeOff := "-fw_cfg name=opt/org.tianocore/IPv4PXESupport,string=no -fw_cfg name=opt/org.tianocore/IPv6PXESupport,string=no"
+	for _, arch := range []string{"amd64", "arm64"} {
+		for _, setting := range []string{"", "any", "http"} {
+			request := StartRequest{Name: "dpu", Architecture: arch, CPUs: 2, MemoryMiB: 1024, Firmware: "/firmware/edk2.fd", NetbootMode: setting}
+			_, args, err := commandForHost(request, Runtime{}, arch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(strings.Join(args, " "), pxeOff); got != (setting == "http") {
+				t.Fatalf("arch=%s setting=%q: PXE disabled=%t: %v", arch, setting, got, args)
+			}
+		}
+	}
+	_, _, err := commandForHost(StartRequest{Name: "dpu", Architecture: "arm64", NetbootMode: "http"}, Runtime{}, "arm64")
+	want := "netboot mode http needs UEFI firmware\n  machine: dpu\n  netboot mode: http\n  hint: set firmware to an EDK2 (OVMF or AAVMF) image, or remove netboot_mode"
+	if err == nil || err.Error() != want {
+		t.Fatalf("error = %v, want %q", err, want)
+	}
+	_, _, err = commandForHost(StartRequest{Name: "dpu", Architecture: "arm64", Firmware: "/firmware/edk2.fd", NetbootMode: "pxe"}, Runtime{}, "arm64")
+	if err == nil || !strings.HasPrefix(err.Error(), "netboot mode is unsupported") {
+		t.Fatalf("error = %v", err)
+	}
+}

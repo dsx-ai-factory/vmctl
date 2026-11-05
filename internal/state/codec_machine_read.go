@@ -79,6 +79,9 @@ func hydrateMachine(ctx context.Context, r sqlRunner, machine *domain.Machine) e
 	if err := r.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM machine_hugetlb WHERE machine_id = ?)", machine.ID).Scan(&machine.HugetlbBacked); err != nil {
 		return fmt.Errorf("load machine HugeTLB setting: %w", err)
 	}
+	if err := r.QueryRowContext(ctx, "SELECT mode FROM machine_netboot_mode WHERE machine_id = ?", machine.ID).Scan(&machine.NetbootMode); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("load machine netboot mode: %w", err)
+	}
 	err := r.QueryRowContext(ctx, "SELECT image,digest FROM machine_firmware WHERE machine_id = ?", machine.ID).Scan(&machine.FirmwareImage, &machine.FirmwareDigest)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("load machine firmware pin: %w", err)

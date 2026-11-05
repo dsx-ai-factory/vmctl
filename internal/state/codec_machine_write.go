@@ -31,7 +31,10 @@ func insertMachine(ctx context.Context, r sqlRunner, machine domain.Machine) err
 	if err != nil {
 		return err
 	}
-	return syncMachineChildren(ctx, r, machine)
+	if err := syncMachineChildren(ctx, r, machine); err != nil {
+		return err
+	}
+	return saveMachineNetbootMode(ctx, r, machine, false)
 }
 
 func updateMachineRow(ctx context.Context, r sqlRunner, machine domain.Machine) error {
@@ -59,7 +62,27 @@ WHERE id = ?`,
 	if rows != 1 {
 		return fmt.Errorf("machine update affected %d rows, want 1", rows)
 	}
-	return syncMachineChildren(ctx, r, machine)
+	if err := syncMachineChildren(ctx, r, machine); err != nil {
+		return err
+	}
+	return saveMachineNetbootMode(ctx, r, machine, true)
+}
+
+// saveMachineNetbootMode stores the machine's netboot mode. A
+// new machine has no setting to replace: deleting a machine row cascades it.
+func saveMachineNetbootMode(ctx context.Context, r sqlRunner, machine domain.Machine, replace bool) error {
+	if replace {
+		if _, err := r.ExecContext(ctx, "DELETE FROM machine_netboot_mode WHERE machine_id = ?", machine.ID); err != nil {
+			return fmt.Errorf("remove machine netboot mode: %w", err)
+		}
+	}
+	if machine.NetbootMode == "" {
+		return nil
+	}
+	if _, err := r.ExecContext(ctx, "INSERT INTO machine_netboot_mode (machine_id, mode) VALUES (?, ?)", machine.ID, machine.NetbootMode); err != nil {
+		return fmt.Errorf("save machine netboot mode: %w", err)
+	}
+	return nil
 }
 
 func syncMachineChildren(ctx context.Context, r sqlRunner, machine domain.Machine) error {

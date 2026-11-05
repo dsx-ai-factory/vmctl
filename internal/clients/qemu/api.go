@@ -108,6 +108,7 @@ type StartRequest struct {
 	SMBIOSSerial       string
 	NICModel           string
 	Firmware           string
+	NetbootMode    string
 	CPUs               int
 	HugetlbBacked      bool
 	MemoryMiB          int
