@@ -227,6 +227,12 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 			"-chardev", "socket,id=serial-console,path="+qemuRuntime.ConsolePath+",server=on,wait=off,logfile="+qemuRuntime.SerialPath+",logappend=on",
 			"-serial", "chardev:serial-console")
 	}
+	if qemuRuntime.TPMSocketPath != "" {
+		args = append(args,
+			"-chardev", "socket,id=vm-tpm-chardev,path="+qemuRuntime.TPMSocketPath,
+			"-tpmdev", "emulator,id=vm-tpm,chardev=vm-tpm-chardev",
+			"-device", tpmDevice(guestISA)+",tpmdev=vm-tpm")
+	}
 	if usesNetworkRootPorts(request, hostArchitecture) {
 		maxSlots := request.MaxNICSlots
 		if maxSlots == 0 {

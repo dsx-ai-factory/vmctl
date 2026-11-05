@@ -38,7 +38,7 @@ func TestDeviceMediaReopensWithDatabaseOwnership(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got.BootSelection(), v.BootSelection()) || got.OwnerTargetID != v.OwnerTargetID {
 		t.Fatalf("reopened volume=%+v error=%v", got, err)
 	}
-	if state.SchemaVersion() != 53 {
+	if state.SchemaVersion() != 54 {
 		t.Fatalf("schema changed to %d", state.SchemaVersion())
 	}
 	if _, err := vmmedia.NewService(reopened).ResolveBoot(t.Context(), v.OwnerTargetID, v.BootSelection()); err != nil {

@@ -83,6 +83,20 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 	if err := removeStartArtifacts(ctx, directory, directoryPath, request.GuestAgent); err != nil {
 		return Runtime{}, err
 	}
+	stopTPM, err := c.startTPM(ctx, request, runtime, directory, directoryPath)
+	if err != nil {
+		return Runtime{}, err
+	}
+	defer func() {
+		// swtpm exits on its own once QEMU disconnects; stop it here only when
+		// this launch failed before QEMU could take it over.
+		if returnErr == nil {
+			return
+		}
+		if alive, aliveErr := process.Alive(runtime.PIDFile); aliveErr == nil && !alive {
+			stopTPM()
+		}
+	}()
 	kvmAvailable := true
 	probeKVMForRequest, requireKVM, err := kvmProbeForRequest(request, hostArchitecture)
 	if err != nil {

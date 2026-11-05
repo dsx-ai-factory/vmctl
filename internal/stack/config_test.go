@@ -842,6 +842,39 @@ func TestHugeTLBStackConfiguration(t *testing.T) {
 	}
 }
 
+func TestTPMStackConfiguration(t *testing.T) {
+	for _, field := range []string{"", "    tpm: false\n", "    tpm: true\n"} {
+		config, err := decode("/tmp/vm.yaml", []byte("vms:\n  node:\n    image: base\n"+field))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := strings.Contains(field, "true")
+		if config.VMs["node"].TPM != want {
+			t.Fatalf("field=%q: %+v", field, config.VMs["node"])
+		}
+		encoded, err := Marshal(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		roundtrip, err := decode("/tmp/vm.yaml", encoded)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if roundtrip.VMs["node"].TPM != want {
+			t.Fatal("round trip changed TPM setting")
+		}
+	}
+	for _, value := range []string{"1", "null", "yes", "\"true\"", "{}"} {
+		_, err := decode("/tmp/vm.yaml", []byte("vms:\n  node:\n    image: base\n    tpm: "+value+"\n"))
+		if err == nil || err.Error() != "line 4: tpm must be a boolean" {
+			t.Fatalf("value=%s error=%v", value, err)
+		}
+	}
+	if got := stackDiffEffectForMachineField(machinespec.FieldTPM); got != stackDiffRestart {
+		t.Fatalf("effect=%s", got)
+	}
+}
+
 func TestMultilineGuestEnvironment(t *testing.T) {
 	const value = "first\nsecond\n"
 	config, err := Load(writeConfig(t, `vms:

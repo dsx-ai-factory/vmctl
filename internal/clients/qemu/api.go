@@ -128,6 +128,12 @@ type StartRequest struct {
 	PortForwards       []PortForward
 	Devices            []NativeDevice
 	Volumes            []Volume
+	// TPMStateDir attaches a persistent swtpm TPM 2.0 whose state lives in
+	// this directory; empty means no TPM.
+	TPMStateDir string
+	// TPMCADir holds the local CA that signs a new TPM's endorsement-key and
+	// platform certificates.
+	TPMCADir string
 }
 
 type NIC struct {
@@ -178,6 +184,8 @@ type Runtime struct {
 	ConsolePath            string
 	NetworkTopologyVersion int
 	MaxNICSlots            int
+	TPMSocketPath          string
+	TPMPIDFile             string
 }
 
 type Target struct {

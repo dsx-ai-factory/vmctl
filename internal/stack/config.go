@@ -117,6 +117,7 @@ type VMConfig struct {
 	NetbootMode string                    `yaml:"netboot_mode,omitempty" stackdiff:"recreate"`
 	CPUs            int                       `yaml:"cpus,omitempty" stackdiff:"restart"`
 	HugetlbBacked   bool                      `yaml:"hugetlb_backed,omitempty" stackdiff:"restart"`
+	TPM             bool                      `yaml:"tpm,omitempty" stackdiff:"restart"`
 	MemoryMiB       int                       `yaml:"memory_mib,omitempty" stackdiff:"restart"`
 	MaxNICSlots     *int                      `yaml:"max_nic_slots,omitempty" stackdiff:"recreate"`
 	NICs            []NICConfig               `yaml:"nics,omitempty" stackdiff:"reconcile"`

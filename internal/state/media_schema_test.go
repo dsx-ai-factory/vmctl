@@ -156,7 +156,8 @@ func TestMediaOwnerMigrationPreservesBMCAndData(t *testing.T) {
 	dir := t.TempDir()
 	db := openStoreAtMigrationVersion(t, dir, 50)
 	for _, id := range []string{"bmc", "target"} {
-		if err := insertMachine(t.Context(), db, domain.Machine{ID: id, Name: id, State: domain.MachineStopped}); err != nil {
+		// Schema 50 predates later machine child tables; write only the row.
+		if err := insertMachineRow(t.Context(), db, domain.Machine{ID: id, Name: id, State: domain.MachineStopped}); err != nil {
 			t.Fatal(err)
 		}
 	}

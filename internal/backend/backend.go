@@ -52,6 +52,17 @@ type StartOptions struct {
 	BootMedia            *domain.VolumeAttachment
 	WaitForCloudInit     bool
 	Accelerator          acceleration.Policy
+	// TPM attaches a persistent TPM 2.0 emulator. Lifecycle derives its paths
+	// from the owning state directory; nil means the machine has no TPM.
+	TPM *TPMOptions
+}
+
+// TPMOptions locates one machine's persistent TPM state and the manufacturer
+// CA, shared by every machine in the state directory, that signs a new TPM's
+// endorsement-key and platform certificates.
+type TPMOptions struct {
+	StateDirectory                string
+	CertificateAuthorityDirectory string
 }
 
 type PortPublisher interface {

@@ -18,6 +18,7 @@ type StackMachineResources struct {
 	MachineType   string
 	CPUs          int
 	HugetlbBacked bool
+	TPM           bool
 	MemoryMiB     int
 }
 
@@ -53,7 +54,7 @@ func (s MachineService) updateStackResources(ctx context.Context, target, stack 
 			Hint:   "retry 'vm stack up' so it can reconcile the complete resource change",
 		}
 	}
-	current := StackMachineResources{MachineType: machine.MachineType, CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, HugetlbBacked: machine.HugetlbBacked}
+	current := StackMachineResources{MachineType: machine.MachineType, CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, HugetlbBacked: machine.HugetlbBacked, TPM: machine.TPM}
 	if current == desired {
 		return machine, nil
 	}
@@ -61,7 +62,7 @@ func (s MachineService) updateStackResources(ctx context.Context, target, stack 
 		return domain.Machine{}, stackResourceChangeError(machine, stack, expected, "saved machine type, CPU, or memory configuration changed")
 	}
 	return s.store.Update(ctx, machine.ID, func(latest *domain.Machine) error {
-		latestResources := StackMachineResources{MachineType: latest.MachineType, CPUs: latest.CPUs, MemoryMiB: latest.MemoryMiB, HugetlbBacked: latest.HugetlbBacked}
+		latestResources := StackMachineResources{MachineType: latest.MachineType, CPUs: latest.CPUs, MemoryMiB: latest.MemoryMiB, HugetlbBacked: latest.HugetlbBacked, TPM: latest.TPM}
 		if latest.Stack != stack || latest.State != domain.MachineStopped || latest.Runtime != nil || latestResources != expected {
 			return stackResourceChangeError(*latest, stack, expected, "saved machine state or resources changed")
 		}
@@ -69,6 +70,7 @@ func (s MachineService) updateStackResources(ctx context.Context, target, stack 
 		latest.CPUs = desired.CPUs
 		latest.MemoryMiB = desired.MemoryMiB
 		latest.HugetlbBacked = desired.HugetlbBacked
+		latest.TPM = desired.TPM
 		return nil
 	})
 }

@@ -572,3 +572,38 @@ independent of nested virtualization and guest transparent hugepages. Host KSM
 cannot deduplicate this RAM, and unused reserved pool capacity is unavailable to
 ordinary host allocations. Do not combine this flag with an explicit
 `memory-backend` property in `machine_type`.
+
+## Persistent TPM 2.0
+
+Set `vms.<name>.tpm: true` to give a VM a TPM 2.0 that keeps its state across
+guest reboots, `vm stop`/`vm start`, and daemon restarts, as a hardware TPM
+does. The default is `false`. Values must be YAML booleans.
+
+```yaml
+vms:
+  host:
+    image: library/ubuntu-arm64:latest
+    arch: aarch64
+    tpm: true
+```
+
+`vm` runs one swtpm emulator per running VM and attaches it as `tpm-crb` on
+x86_64 and `tpm-tis-device` on AArch64 `virt`, so firmware and the guest kernel
+discover it without extra configuration. The host needs the `swtpm` and
+`swtpm-tools` packages; starting a TPM VM without them fails before QEMU
+starts.
+
+Like a manufactured TPM, a new TPM gets an endorsement-key (EK) certificate and
+a platform certificate, so attestation services that require an EK certificate
+accept it. One manufacturer CA in the state directory, `<state>/tpm-ca`, signs
+every TPM in that state directory. If the directory holds no CA when the first
+TPM is created, swtpm creates one there. To use your own CA, place its
+`signkey.pem` and `issuercert.pem` in `<state>/tpm-ca` (mode 0700) before the
+first TPM VM starts. Attestation services trust `issuercert.pem` (and its root,
+`swtpm-localca-rootca-cert.pem`, when swtpm created the CA).
+
+The TPM state lives in the machine's storage directory, so its EK and NV
+indexes are unique to that machine and are destroyed with it; a recreated
+machine gets a new TPM identity. Adding or removing `tpm` uses `vm stack up`'s
+restart flow and keeps the machine and its disks. Removing it keeps the stored
+TPM state, so adding it back restores the same TPM.

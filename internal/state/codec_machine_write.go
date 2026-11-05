@@ -18,6 +18,14 @@ func insertMachine(ctx context.Context, r sqlRunner, machine domain.Machine) err
 	if err := rejectStackTeardown(ctx, r, machine.Stack); err != nil {
 		return err
 	}
+	if err := insertMachineRow(ctx, r, machine); err != nil {
+		return err
+	}
+	return syncMachineChildren(ctx, r, machine)
+}
+
+// insertMachineRow writes only the machines row; child tables hold the rest.
+func insertMachineRow(ctx context.Context, r sqlRunner, machine domain.Machine) error {
 	_, err := r.ExecContext(ctx, `INSERT INTO machines (`+machineColumns+`) VALUES (
 ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		machine.ID, machine.Name, machine.Image, nullString(machine.BackingImageID), machine.BackingImageHash,
@@ -34,7 +42,10 @@ func insertMachine(ctx context.Context, r sqlRunner, machine domain.Machine) err
 	if err := syncMachineChildren(ctx, r, machine); err != nil {
 		return err
 	}
-	return saveMachineNetbootMode(ctx, r, machine, false)
+	if err := saveMachineNetbootMode(ctx, r, machine, false); err != nil {
+		return err
+	}
+	return saveMachineTPM(ctx, r, machine, false)
 }
 
 func updateMachineRow(ctx context.Context, r sqlRunner, machine domain.Machine) error {
@@ -65,7 +76,10 @@ WHERE id = ?`,
 	if err := syncMachineChildren(ctx, r, machine); err != nil {
 		return err
 	}
-	return saveMachineNetbootMode(ctx, r, machine, true)
+	if err := saveMachineNetbootMode(ctx, r, machine, true); err != nil {
+		return err
+	}
+	return saveMachineTPM(ctx, r, machine, true)
 }
 
 // saveMachineNetbootMode stores the machine's netboot mode. A
@@ -81,6 +95,23 @@ func saveMachineNetbootMode(ctx context.Context, r sqlRunner, machine domain.Mac
 	}
 	if _, err := r.ExecContext(ctx, "INSERT INTO machine_netboot_mode (machine_id, mode) VALUES (?, ?)", machine.ID, machine.NetbootMode); err != nil {
 		return fmt.Errorf("save machine netboot mode: %w", err)
+	}
+	return nil
+}
+
+// saveMachineTPM stores whether the machine has a persistent TPM. A new machine
+// has no setting to replace: deleting a machine row cascades it.
+func saveMachineTPM(ctx context.Context, r sqlRunner, machine domain.Machine, replace bool) error {
+	if replace {
+		if _, err := r.ExecContext(ctx, "DELETE FROM machine_tpm WHERE machine_id = ?", machine.ID); err != nil {
+			return fmt.Errorf("remove machine TPM setting: %w", err)
+		}
+	}
+	if !machine.TPM {
+		return nil
+	}
+	if _, err := r.ExecContext(ctx, "INSERT INTO machine_tpm (machine_id) VALUES (?)", machine.ID); err != nil {
+		return fmt.Errorf("save machine TPM setting: %w", err)
 	}
 	return nil
 }
