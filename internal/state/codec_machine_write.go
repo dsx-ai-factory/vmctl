@@ -136,14 +136,16 @@ WHERE v.id = ?`, attachment.VolumeID).Scan(&name, &path, &phase, &volumeType, &o
 		if attachment.Type != "" && string(attachment.Type) != volumeType {
 			return fmt.Errorf("machine %q volume %q type changed", machine.Name, name)
 		}
+		var mediaSlot sql.NullInt64
 		if volumeType == string(domain.VolumeTypeMedia) {
 			if ownerBMCID == "" || ownerTargetID != machine.ID || !attachment.ReadOnly {
 				return fmt.Errorf("machine %q virtual media %q has invalid ownership or access", machine.Name, name)
 			}
+			mediaSlot = sql.NullInt64{Int64: int64(attachment.MediaSlot), Valid: true}
 		}
 		if _, err := r.ExecContext(ctx, `INSERT INTO machine_volume_attachments
-(machine_id, volume_id, ordinal, read_only) VALUES (?, ?, ?, ?)`,
-			machine.ID, attachment.VolumeID, ordinal, boolInt(attachment.ReadOnly)); err != nil {
+(machine_id, volume_id, ordinal, read_only, media_slot) VALUES (?, ?, ?, ?, ?)`,
+			machine.ID, attachment.VolumeID, ordinal, boolInt(attachment.ReadOnly), mediaSlot); err != nil {
 			return fmt.Errorf("attach volume %q to machine %q: %w", name, machine.Name, err)
 		}
 	}

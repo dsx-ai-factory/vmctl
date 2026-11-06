@@ -1,8 +1,6 @@
 /bin/
 /build/
 /dist/
-# Generated RShim EFI loader; only its C source belongs in Git.
-/devices/rshim/bootmedia/loader/build/
 *.efi
 *.EFI
 *.test

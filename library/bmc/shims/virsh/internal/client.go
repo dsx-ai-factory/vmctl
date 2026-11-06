@@ -38,6 +38,9 @@ type Client struct {
 	Port       uint32
 	MediaPort  uint32
 	Deadline   time.Duration
+	// MediaSlotsPath records which medium backs each BMC virtual media target.
+	// Empty selects a file in the system temporary directory.
+	MediaSlotsPath string
 }
 
 type powerRequest struct {
@@ -116,6 +119,18 @@ func (c Client) Run(ctx context.Context, arguments []string) (stdout string, ret
 			return "", readErr
 		}
 		command.request.BootDevice = bootDevice
+		if bootDevice == "media" {
+			mediaID, mediaErr := c.bootMediaID(ctx)
+			if mediaErr != nil {
+				return "", mediaErr
+			}
+			// vmctl refuses to replace a pending selection (e.g. the provisioning network
+			// boot); a Redfish one-time CD boot replaces it, so cancel it first.
+			if _, cancelErr := c.Run(ctx, []string{"boot-default", PowerTargetDomain}); cancelErr != nil {
+				return "", cancelErr
+			}
+			command.request = powerRequest{Version: 1, Operation: "set_boot_media", MediaID: mediaID}
+		}
 	}
 	if command.media != nil {
 		return c.runMediaCommand(ctx, *command.media)
@@ -168,6 +183,9 @@ func (c Client) Run(ctx context.Context, arguments []string) (stdout string, ret
 			Code: diagnostic.CodeUnavailable, Summary: "BMC power request was rejected",
 			Fields: []diagnostic.Field{{Label: "daemon response", Value: response.Error}},
 		}
+	}
+	if command.request.Operation == "set_boot_media" && !command.renderSelection {
+		return "", validateBootSelectionResponse(command.request, response)
 	}
 	if command.renderSelection {
 		if err := validateBootSelectionResponse(command.request, response); err != nil {
@@ -250,10 +268,10 @@ func parseCommand(arguments []string) (command, error) {
 		if remaining[1] != PowerTargetDomain {
 			return command{}, invalidArguments("domain must be " + PowerTargetDomain)
 		}
-		if remaining[2] != ConfigMediaTarget {
-			return command{}, invalidArguments("virtual media target must be " + ConfigMediaTarget)
+		if !validMediaTarget(remaining[2]) {
+			return command{}, invalidArguments("virtual media target must be " + OSMediaTarget + " or " + ConfigMediaTarget)
 		}
-		return command{media: &mediaCommand{operation: mediaDetach}}, nil
+		return command{media: &mediaCommand{operation: mediaDetach, target: remaining[2]}}, nil
 	}
 	if len(remaining) == 4 && remaining[0] == "attach-device" && remaining[3] == "--persistent" {
 		if remaining[1] != PowerTargetDomain {
@@ -443,15 +461,43 @@ func bootDeviceFromDomainXML(path string) (bootDevice string, returnErr error) {
 	}
 	for _, boot := range definition.OS.Boot {
 		switch boot.Device {
-		case "network", "hd":
+		case "network", "hd", "cdrom":
 		default:
 			return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC domain XML boot device is not supported", Fields: []diagnostic.Field{{Label: "received boot device", Value: boot.Device}}}
 		}
 	}
-	if definition.OS.Boot[0].Device == "network" {
+	switch definition.OS.Boot[0].Device {
+	case "network":
 		return "network", nil
+	case "cdrom":
+		return "media", nil
 	}
 	return "disk", nil
+}
+
+// bootMediaID selects the medium for a one-time CD boot: the operating-system
+// target's medium, or the configuration target's when only that one is inserted.
+func (c Client) bootMediaID(ctx context.Context) (string, error) {
+	listed, err := c.sendMediaRequest(ctx, mediaRequest{Version: mediaProtocolVersion, Operation: "list"}, nil)
+	if err != nil {
+		return "", err
+	}
+	if listed.Media == nil {
+		return "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC virtual media list response is invalid"}
+	}
+	slots, err := loadMediaSlots(c.mediaSlotsFile())
+	if err != nil {
+		return "", err
+	}
+	for _, target := range []string{OSMediaTarget, ConfigMediaTarget} {
+		for _, device := range *listed.Media {
+			if device.ID != "" && device.Inserted && slots.targetFor(device.ID) == target {
+				return device.ID, nil
+			}
+		}
+	}
+	return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC CD boot requires inserted virtual media",
+		Hint: "insert the operating-system or configuration CD before selecting a CD boot"}
 }
 
 func renderDomainXML(bootDevice string) (string, error) {
@@ -461,6 +507,8 @@ func renderDomainXML(bootDevice string) (string, error) {
 		boot = "    <boot dev=\"hd\"/>\n"
 	case "network":
 		boot = "    <boot dev=\"network\"/>\n    <boot dev=\"hd\"/>\n"
+	case "media":
+		boot = "    <boot dev=\"cdrom\"/>\n    <boot dev=\"hd\"/>\n"
 	default:
 		return "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC boot device response is invalid", Fields: []diagnostic.Field{{Label: "received boot device", Value: bootDevice}}}
 	}

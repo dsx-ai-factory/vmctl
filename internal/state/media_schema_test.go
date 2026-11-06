@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -190,11 +191,11 @@ func TestMediaOwnerMigrationPreservesBMCAndData(t *testing.T) {
 	if err := db.QueryRowContext(t.Context(), `SELECT option_json FROM machine_boot_settings`).Scan(&saved); err != nil || saved != selection {
 		t.Fatalf("boot setting changed: %q %v", saved, err)
 	}
-	if backups := migrationBackups(t, dir, 50, 51); len(backups) != 1 {
+	if backups := migrationBackups(t, dir, 50, latestSchemaVersion); len(backups) != 1 {
 		t.Fatalf("migration backups=%v", backups)
 	}
 	version, err := readStoredSchemaVersion(t.Context(), db)
-	if err != nil || version != 51 {
+	if err != nil || version != latestSchemaVersion {
 		t.Fatalf("version=%d %v", version, err)
 	}
 	rows, err := db.QueryContext(t.Context(), `PRAGMA foreign_key_check`)
@@ -219,11 +220,11 @@ func TestMediaOwnerMigrationRejectsUnmergedFileBackedMedia(t *testing.T) {
 	store := MustNew(dir)
 	t.Cleanup(func() { closeTestResource(t, store) })
 	_, err := store.ListVolumes(t.Context())
-	backups := migrationBackups(t, dir, 50, 51)
+	backups := migrationBackups(t, dir, 50, latestSchemaVersion)
 	if len(backups) != 1 {
 		t.Fatalf("migration backup = %v", backups)
 	}
-	want := "state database migration failed\n  source: " + filepath.Join(dir, databaseName) + "\n  target version: 51\n  migration backup: " + backups[0] + "\n  problem: unmerged file-backed media must be cleaned up before migration\n  volume: draft\n  storage path: " + path + "\n  hint: use the matching preview vm to remove its test stacks and media, then retry; the database has not been changed"
+	want := "state database migration failed\n  source: " + filepath.Join(dir, databaseName) + "\n  target version: " + strconv.Itoa(latestSchemaVersion) + "\n  migration backup: " + backups[0] + "\n  problem: unmerged file-backed media must be cleaned up before migration\n  volume: draft\n  storage path: " + path + "\n  hint: use the matching preview vm to remove its test stacks and media, then retry; the database has not been changed"
 	if err == nil || err.Error() != want {
 		t.Fatalf("migration error=%v, want %s", err, want)
 	}
@@ -239,5 +240,53 @@ func TestMediaOwnerMigrationRejectsUnmergedFileBackedMedia(t *testing.T) {
 	var saved string
 	if err := db.QueryRowContext(t.Context(), `SELECT path FROM volumes WHERE id='draft'`).Scan(&saved); err != nil || saved != path {
 		t.Fatalf("draft volume changed: %q %v", saved, err)
+	}
+}
+
+// Before two inserted media a target held at most one, so migration 52 keeps an
+// inserted medium at slot 0, the slot whose serial matches the former layout.
+func TestMediaSlotMigrationKeepsInsertedMediaAtSlotZero(t *testing.T) {
+	dir := t.TempDir()
+	db := openStoreAtMigrationVersion(t, dir, 51)
+	for _, id := range []string{"bmc", "target"} {
+		if err := insertMachine(t.Context(), db, domain.Machine{ID: id, Name: id, State: domain.MachineStopped}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	execMediaSQL(t, db, `INSERT INTO power_bindings VALUES ('bmc','target','2026-10-22T00:00:00Z','2026-10-22T00:00:00Z')`)
+	for _, id := range []string{"data", "cd"} {
+		execMediaSQL(t, db, `INSERT INTO volumes VALUES (?, ?, ?,4,'ready','','2026-10-22T00:00:00Z')`, id, id, filepath.Join(dir, "volumes", id, "disk.raw"))
+	}
+	tx, err := db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execMediaSQL(t, tx, `INSERT INTO bmc_media_volumes VALUES ('cd','target','bmc')`)
+	execMediaSQL(t, tx, `INSERT INTO media_volumes VALUES ('cd',?,'target')`, strings.Repeat("b", 64))
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	execMediaSQL(t, db, `INSERT INTO machine_volume_attachments VALUES ('target','data',0,0)`)
+	execMediaSQL(t, db, `INSERT INTO machine_volume_attachments VALUES ('target','cd',1,1)`)
+	closeTestResource(t, db)
+	store := MustNew(dir)
+	t.Cleanup(func() { closeTestResource(t, store) })
+	target, err := store.Resolve(t.Context(), "target")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(target.Volumes) != 2 || target.Volumes[0].VolumeID != "data" || target.Volumes[1].VolumeID != "cd" || target.Volumes[1].MediaSlot != 0 {
+		t.Fatalf("migrated volumes = %+v", target.Volumes)
+	}
+	db, err = store.database(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dataSlot sql.NullInt64
+	if err := db.QueryRowContext(t.Context(), `SELECT media_slot FROM machine_volume_attachments WHERE volume_id = 'data'`).Scan(&dataSlot); err != nil || dataSlot.Valid {
+		t.Fatalf("data volume slot = %+v %v, want NULL", dataSlot, err)
+	}
+	if backups := migrationBackups(t, dir, 51, 52); len(backups) != 1 {
+		t.Fatalf("migration backups=%v", backups)
 	}
 }
