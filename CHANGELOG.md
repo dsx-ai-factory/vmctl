@@ -133,6 +133,9 @@ not part of the core compatibility promise.
 - QEMU no longer refuses to start a machine with a config drive, a NIC, and an
   inserted medium or data volume: volumes now follow every explicitly
   addressed PCI device, so automatic placement cannot take the NIC's slot.
+- AF_VSOCK connections, such as `vm shell`, `vm cp`, and readiness and health
+  probes, wait for the caller's deadline instead of failing after Linux's
+  two-second connect timeout when the guest is slow to answer.
 
 ### Deprecated
 
