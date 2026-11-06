@@ -254,10 +254,13 @@ and boot-device goroutines enter the same per-machine claim as an ordinary CLI
 request, so conflicting operations are serialized across both lanes rather
 than only inside the BMC broker. Supported reset actions are `On`, `ForceOn`,
 `ForceOff`, `GracefulShutdown`, `GracefulRestart`, `ForceRestart`, `PowerCycle`,
-and `ACPowerCycle`. On, shutdown, and force-off requests return target state
-after the semantic operation completes. Restart and power-cycle requests return
-`on` as soon as their restart intent is durably committed; they do not wait for
-QEMU shutdown or replacement launch.
+and `ACPowerCycle`. Every action is recorded as a power operation and returns
+once that operation is accepted; a background worker then carries it out. On,
+shutdown, and force-off requests return the target's power state as observed
+when the request was accepted, not the state after the operation completes, so
+callers read the outcome from later power-state queries. Restart and
+power-cycle requests are accepted only after their restart intent is durably
+committed; they do not wait for QEMU shutdown or replacement launch.
 
 Power inspection and synchronous actions call the typed machine application
 services directly. They share the daemon's state stores, foreground priority,
