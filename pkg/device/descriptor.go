@@ -59,7 +59,7 @@ func ValidatePort(p PCIInterface) error {
 		}
 		return ValidatePCIInterface(p)
 	}
-	if p.Network || p.PCI != (PCIIdentity{}) || len(p.BARs) != 0 || p.DMA || p.NoINTx || p.MSIXVectors != 0 || p.DeferredReady || p.SRIOV != nil || p.PCIVendorBytes != 0 || p.PCIVPDBytes != 0 || p.PCIROMBytes != 0 {
+	if p.Network || p.PCI != (PCIIdentity{}) || len(p.BARs) != 0 || p.BAR64Mask != 0 || p.DMA || p.NoINTx || p.MSIXVectors != 0 || p.DeferredReady || p.SRIOV != nil || p.PCIVendorBytes != 0 || p.PCIVPDBytes != 0 || p.PCIROMBytes != 0 {
 		return invalid("chip power port cannot declare a PCI interface")
 	}
 	return nil
@@ -88,7 +88,21 @@ func ValidatePCIInterface(p PCIInterface) error {
 	if v := p.SRIOV; v != nil && (v.TotalVFs == 0 || v.TotalVFs > 255 || v.DeviceID == 0 || !p.DMA || p.MSIXVectors == 0) {
 		return invalid("device SR-IOV requires 1 to 255 VFs, a VF device ID, DMA and MSI-X")
 	}
-	for _, size := range p.BARs {
+	if p.BAR64Mask & ^uint8(0x1f) != 0 {
+		return invalid("device 64-bit BAR mask must select lower slots BAR0 through BAR4")
+	}
+	for index := 0; index < 6; index++ {
+		if p.BAR64Mask&(1<<index) == 0 {
+			continue
+		}
+		if index+1 >= len(p.BARs) || p.BARs[index] == 0 || p.BARs[index+1] != 0 || p.BAR64Mask&(1<<(index+1)) != 0 {
+			return invalid("device 64-bit BAR requires one nonzero lower slot and a reserved zero upper slot")
+		}
+	}
+	for index, size := range p.BARs {
+		if index > 0 && p.BAR64Mask&(1<<(index-1)) != 0 {
+			continue
+		}
 		if size < 4096 || size > 1<<30 || size&(size-1) != 0 {
 			return invalid("device memory BAR size must be a power of two from 4 KiB to 1 GiB")
 		}

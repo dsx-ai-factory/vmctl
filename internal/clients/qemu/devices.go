@@ -140,6 +140,9 @@ func nativeDeviceArguments(request StartRequest, runtime Runtime, isa, machine s
 		for bar, size := range d.Interface.BARs {
 			frontend += fmt.Sprintf(",bar%d-size=%d", bar, size)
 		}
+		if d.Interface.BAR64Mask != 0 {
+			frontend += fmt.Sprintf(",bar64-mask=%d", d.Interface.BAR64Mask)
+		}
 		if d.Interface.NoINTx {
 			frontend += ",no-intx=on"
 		}

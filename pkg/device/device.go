@@ -70,18 +70,20 @@ type PCIInterface struct {
 	// It is independent of power ownership and absent from existing packages.
 	ConsoleControl bool `json:"console_control,omitempty"`
 	// Chip declares a VM-backed chip power endpoint with no PCI presentation.
-	Chip           bool        `json:"chip,omitempty"`
-	PCI            PCIIdentity `json:"pci,omitzero"`
-	BARs           []uint64    `json:"bars,omitempty"`
-	DMA            bool        `json:"dma,omitempty"`
-	Events         bool        `json:"events,omitempty"`
-	NoINTx         bool        `json:"no_intx,omitempty"`
-	MSIXVectors    uint32      `json:"msix_vectors,omitempty"`
-	DeferredReady  bool        `json:"deferred_ready,omitempty"`
-	SRIOV          *SRIOV      `json:"sriov,omitempty"`
-	PCIVendorBytes uint32      `json:"pci_vendor_bytes,omitempty"`
-	PCIVPDBytes    uint32      `json:"pci_vpd_bytes,omitempty"`
-	PCIROMBytes    uint32      `json:"pci_rom_bytes,omitempty"`
+	Chip bool        `json:"chip,omitempty"`
+	PCI  PCIIdentity `json:"pci,omitzero"`
+	BARs []uint64    `json:"bars,omitempty"`
+	// BAR64Mask marks prefetchable 64-bit BARs. The following slot must be zero.
+	BAR64Mask      uint8  `json:"bar64_mask,omitempty"`
+	DMA            bool   `json:"dma,omitempty"`
+	Events         bool   `json:"events,omitempty"`
+	NoINTx         bool   `json:"no_intx,omitempty"`
+	MSIXVectors    uint32 `json:"msix_vectors,omitempty"`
+	DeferredReady  bool   `json:"deferred_ready,omitempty"`
+	SRIOV          *SRIOV `json:"sriov,omitempty"`
+	PCIVendorBytes uint32 `json:"pci_vendor_bytes,omitempty"`
+	PCIVPDBytes    uint32 `json:"pci_vpd_bytes,omitempty"`
+	PCIROMBytes    uint32 `json:"pci_rom_bytes,omitempty"`
 }
 
 // PCIROMModel exposes immutable PCI expansion ROM bytes. The frontend owns

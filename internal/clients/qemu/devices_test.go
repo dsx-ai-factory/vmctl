@@ -189,3 +189,16 @@ func TestNativeEventsRequirePortOptIn(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeBAR64MaskReachesFrontend(t *testing.T) {
+	r := StartRequest{Architecture: "aarch64", CPUs: 1, MemoryMiB: 512, Devices: []NativeDevice{{Library: "/devices/large.so", Interface: device.PCIInterface{PCI: device.PCIIdentity{VendorID: 1, DeviceID: 2}, BARs: []uint64{4096, 4096, 512 << 20, 0}, BAR64Mask: 4}}}}
+	_, args, err := commandForHost(r, Runtime{PIDFile: "/run/vm/one/qemu.pid"}, "arm64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"bar2-size=536870912", "bar3-size=0", "bar64-mask=4"} {
+		if !strings.Contains(strings.Join(args, " "), want) {
+			t.Fatal("missing", want, args)
+		}
+	}
+}
