@@ -42,7 +42,7 @@ func insertMachineRow(ctx context.Context, r sqlRunner, machine domain.Machine) 
 	if err := syncMachineChildren(ctx, r, machine); err != nil {
 		return err
 	}
-	if err := saveMachineNetbootMode(ctx, r, machine, false); err != nil {
+	if err := saveMachineNetbootProtocols(ctx, r, machine, false); err != nil {
 		return err
 	}
 	return saveMachineTPM(ctx, r, machine, false)
@@ -76,25 +76,24 @@ WHERE id = ?`,
 	if err := syncMachineChildren(ctx, r, machine); err != nil {
 		return err
 	}
-	if err := saveMachineNetbootMode(ctx, r, machine, true); err != nil {
+	if err := saveMachineNetbootProtocols(ctx, r, machine, true); err != nil {
 		return err
 	}
 	return saveMachineTPM(ctx, r, machine, true)
 }
 
-// saveMachineNetbootMode stores the machine's netboot mode. A
-// new machine has no setting to replace: deleting a machine row cascades it.
-func saveMachineNetbootMode(ctx context.Context, r sqlRunner, machine domain.Machine, replace bool) error {
+// saveMachineNetbootProtocols stores the machine's enabled netboot protocols.
+// A new machine has nothing to replace: deleting a machine row cascades them.
+func saveMachineNetbootProtocols(ctx context.Context, r sqlRunner, machine domain.Machine, replace bool) error {
 	if replace {
-		if _, err := r.ExecContext(ctx, "DELETE FROM machine_netboot_mode WHERE machine_id = ?", machine.ID); err != nil {
-			return fmt.Errorf("remove machine netboot mode: %w", err)
+		if _, err := r.ExecContext(ctx, "DELETE FROM machine_netboot_protocols WHERE machine_id = ?", machine.ID); err != nil {
+			return fmt.Errorf("remove machine netboot protocols: %w", err)
 		}
 	}
-	if machine.NetbootMode == "" {
-		return nil
-	}
-	if _, err := r.ExecContext(ctx, "INSERT INTO machine_netboot_mode (machine_id, mode) VALUES (?, ?)", machine.ID, machine.NetbootMode); err != nil {
-		return fmt.Errorf("save machine netboot mode: %w", err)
+	for _, protocol := range machine.NetbootProtocols {
+		if _, err := r.ExecContext(ctx, "INSERT INTO machine_netboot_protocols (machine_id, protocol) VALUES (?, ?)", machine.ID, protocol); err != nil {
+			return fmt.Errorf("save machine netboot protocols: %w", err)
+		}
 	}
 	return nil
 }

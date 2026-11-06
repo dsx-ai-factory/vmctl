@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -329,43 +330,35 @@ func TestResolveSwitchPortCapacity(t *testing.T) {
 	}
 }
 
-func TestResolveNetbootMode(t *testing.T) {
-	for _, setting := range []string{"", domain.NetbootModeHTTP} {
-		spec, err := Resolve(Input{Name: "dpu", Overrides: Overrides{NetbootMode: setting, Source: SourceStack}})
+func TestResolveNetbootProtocols(t *testing.T) {
+	for _, test := range []struct {
+		protocols, want []string
+	}{
+		{nil, nil},
+		{[]string{domain.NetbootProtocolHTTP}, []string{domain.NetbootProtocolHTTP}},
+		// PXE and HTTP together are the firmware default, in either order.
+		{[]string{domain.NetbootProtocolPXE, domain.NetbootProtocolHTTP}, nil},
+		{[]string{domain.NetbootProtocolHTTP, domain.NetbootProtocolPXE}, nil},
+	} {
+		spec, err := Resolve(Input{Name: "dpu", Overrides: Overrides{NetbootProtocols: test.protocols, Source: SourceStack}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if spec.NetbootMode != setting {
-			t.Fatalf("netboot mode=%q want=%q", spec.NetbootMode, setting)
+		if !reflect.DeepEqual(spec.NetbootProtocols, test.want) {
+			t.Fatalf("protocols=%v resolved=%v want=%v", test.protocols, spec.NetbootProtocols, test.want)
 		}
 		wantSource := SourcePlatform
-		if setting != "" {
+		if test.want != nil {
 			wantSource = SourceStack
 		}
-		if got := spec.Provenance.Fields[FieldNetbootMode]; got != wantSource {
-			t.Fatalf("setting=%q provenance=%s want=%s", setting, got, wantSource)
+		if got := spec.Provenance.Fields[FieldNetbootProtocols]; got != wantSource {
+			t.Fatalf("protocols=%v provenance=%s want=%s", test.protocols, got, wantSource)
 		}
-		machine := domain.Machine{NetbootMode: domain.NetbootModeHTTP}
-		if setting == domain.NetbootModeHTTP {
-			machine.NetbootMode = ""
-		}
-		spec = ResolvedMachineSpec{NetbootMode: setting}
-		if got := MachineDifferences(spec, machine); !reflect.DeepEqual(got, []Field{FieldNetbootMode}) {
-			t.Fatalf("differences=%v", got)
-		}
-	}
-	// "any" is the firmware default: it resolves to unset, from the platform, and
-	// shows no drift against a machine created without the field.
-	spec, err := Resolve(Input{Name: "dpu", Overrides: Overrides{NetbootMode: domain.NetbootModeAny, Source: SourceStack}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if spec.NetbootMode != "" || spec.Provenance.Fields[FieldNetbootMode] != SourcePlatform {
-		t.Fatalf("any resolved to %q from %s", spec.NetbootMode, spec.Provenance.Fields[FieldNetbootMode])
-	}
-	for _, field := range MachineDifferences(spec, domain.Machine{}) {
-		if field == FieldNetbootMode {
-			t.Fatal("any drifted from a machine without a netboot mode")
+		// The default shows no drift against a machine created without the field;
+		// a restricted set drifts from it.
+		differences := MachineDifferences(spec, domain.Machine{})
+		if drifted := slices.Contains(differences, FieldNetbootProtocols); drifted != (test.want != nil) {
+			t.Fatalf("protocols=%v differences=%v", test.protocols, differences)
 		}
 	}
 }

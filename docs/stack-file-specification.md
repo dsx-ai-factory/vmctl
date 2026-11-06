@@ -501,7 +501,7 @@ Each `vms` key is the stack-local VM name.
 | `smbios` | mapping | no | empty platform identity | SMBIOS system and baseboard identity override. |
 | `nic_model` | string | no | runtime platform default | QEMU NIC model and optional device properties. |
 | `firmware` | string path or mapping (0.5–0.7) | no | runtime platform default | QEMU boot firmware file or OCI package. |
-| `netboot_mode` | string | no | `any` | `any` keeps the firmware's network boot behavior; `http` disables EDK2's IPv4 and IPv6 PXE so UEFI network boot uses HTTP only and requires `firmware`. |
+| `netboot` | mapping | no | firmware default | Network boot protocols the EDK2 firmware enables; see below. |
 | `cpus` | integer | no | image or runtime defaults | Restart-mutable positive virtual CPU override; zero means unset. |
 | `memory_mib` | integer | no | image or runtime defaults | Restart-mutable positive memory override in MiB; zero means unset. |
 | `hugetlb_backed` | boolean | no | `false` | Preallocate guest RAM from the host default-size HugeTLB pool; changes restart the VM while preserving its identity and disk. |
@@ -562,6 +562,29 @@ When `smbios` is present, at least one field must be non-empty.
 
 Commas and newlines are invalid because these values are encoded into QEMU
 SMBIOS arguments.
+
+## Netboot
+
+`netboot` selects which network boot protocols the VM's EDK2 (OVMF or AAVMF)
+firmware enables. Omitting it keeps the firmware default.
+
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `protocols` | list of strings | yes | none | Enabled protocols: `pxe` and `http`. |
+
+`protocols` is a set, not a boot order. EDK2 creates the PXE and HTTP boot
+options on the same NIC and orders them itself, so vmctl cannot put one before
+the other. Each value may appear once.
+
+- `[pxe, http]` (either order) is the firmware default and is stored as unset.
+- `[http]` disables EDK2's IPv4 and IPv6 PXE through the
+  `opt/org.tianocore/IPv4PXESupport` and `IPv6PXESupport` `fw_cfg` settings, so
+  UEFI network boot uses HTTP only. It requires `firmware`, and the firmware
+  must be built with UEFI HTTP boot.
+- `[pxe]` is rejected: EDK2 has runtime settings for its PXE support but none
+  that disables UEFI HTTP boot.
+
+Changing `netboot` recreates the VM.
 
 ## NICs
 

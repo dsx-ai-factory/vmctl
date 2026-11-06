@@ -114,7 +114,7 @@ type VMConfig struct {
 	NICModel      string                    `yaml:"nic_model,omitempty" stackdiff:"recreate"`
 	FirmwareImage *FirmwareImageConfig      `yaml:"-" stackdiff:"recreate"`
 	Firmware      string                    `yaml:"-" stackdiff:"recreate"`
-	NetbootMode   string                    `yaml:"netboot_mode,omitempty" stackdiff:"recreate"`
+	Netboot       *NetbootConfig            `yaml:"netboot,omitempty" stackdiff:"recreate"`
 	CPUs          int                       `yaml:"cpus,omitempty" stackdiff:"restart"`
 	HugetlbBacked bool                      `yaml:"hugetlb_backed,omitempty" stackdiff:"restart"`
 	TPM           *TPMConfig                `yaml:"tpm,omitempty" stackdiff:"restart"`
@@ -137,6 +137,21 @@ type VMConfig struct {
 // options yet; the mapping form leaves room for TPM settings without another
 // schema change.
 type TPMConfig struct{}
+
+// NetbootConfig selects the network boot protocols a VM's UEFI firmware
+// enables. Protocols is a set, not an order.
+type NetbootConfig struct {
+	Protocols []string `yaml:"protocols"`
+}
+
+// NetbootProtocols returns the VM's enabled network boot protocols in their
+// stored form, nil for the firmware default.
+func (vm VMConfig) NetbootProtocols() []string {
+	if vm.Netboot == nil {
+		return nil
+	}
+	return domain.CanonicalNetbootProtocols(vm.Netboot.Protocols)
+}
 
 type SMBIOSConfig struct {
 	Manufacturer string `yaml:"manufacturer,omitempty"`

@@ -90,7 +90,7 @@ volume names.
 In formats 0.2 through 0.6, each VM names an existing image tag or owns an
 inline image build. An inline build requires a path containing
 `Image.pkr.hcl`; its optional tag defaults to `<stack-name>/<VM-key>`. A VM may
-also set `arch`, `smbios`, `accelerator`, `machine_type`, `cpu_model`, `nic_model`, `firmware`, `netboot_mode`,
+also set `arch`, `smbios`, `accelerator`, `machine_type`, `cpu_model`, `nic_model`, `firmware`, `netboot`,
 `cpus`, `memory_mib`, `max_nic_slots`, `nics`, `volumes`, `allow_egress`, `env`,
 `wait_ready`, `ready_timeout`, `probes`, `depends_on`, and `power_target`.
 `vm stack build` explicitly builds each unique inline image. Plain `stack up`
@@ -231,15 +231,18 @@ vms:
     firmware: /usr/share/OVMF/OVMF.fd
 ```
 
-`netboot_mode` selects how the firmware network-boots: `any` (the default)
-keeps the firmware's own behavior, and `http` limits an EDK2 (OVMF or AAVMF) guest's network boot to
-UEFI HTTP boot. Vmctl passes EDK2's `opt/org.tianocore/IPv4PXESupport` and
-`IPv6PXESupport` `fw_cfg` settings as `no`, so the firmware does not first try
-PXE over IPv4 and then IPv6 before HTTP boot. That models hardware whose firmware
-network-boots over HTTP only, such as a BlueField DPU, and keeps a provisioning
-system's one-time network boot from expiring while the guest waits out PXE. `http`
-requires `firmware`; `any`, or omitting the field, keeps the firmware's default
-PXE and HTTP boot order.
+`netboot.protocols` selects which network boot protocols an EDK2 (OVMF or
+AAVMF) guest's firmware enables. It is a set, not an order: EDK2 creates the PXE
+and HTTP boot options on the same NIC and orders them itself. `[http]` limits
+network boot to UEFI HTTP boot. Vmctl passes EDK2's
+`opt/org.tianocore/IPv4PXESupport` and `IPv6PXESupport` `fw_cfg` settings as
+`no`, so the firmware does not first try PXE over IPv4 and then IPv6 before HTTP
+boot. That models hardware whose firmware network-boots over HTTP only, such as
+a BlueField DPU, and keeps a provisioning system's one-time network boot from
+expiring while the guest waits out PXE. `[http]` requires `firmware`. Omitting
+`netboot`, or `[pxe, http]`, keeps the firmware's default PXE and HTTP boot.
+`[pxe]` alone is rejected because EDK2 has no runtime setting that disables
+UEFI HTTP boot.
 
 ```yaml
 vms:
@@ -247,7 +250,8 @@ vms:
     image: demo/dpu
     arch: aarch64
     firmware: /opt/qemu-efi-aarch64/QEMU_EFI.fd
-    netboot_mode: http
+    netboot:
+      protocols: [http]
 ```
 
 `nic_model` selects the QEMU NIC device model and may include device properties.
@@ -274,7 +278,7 @@ vms:
       serial: MT020000010003
 ```
 
-The selected SMBIOS manufacturer, product, serial, firmware, netboot mode, and NIC
+The selected SMBIOS manufacturer, product, serial, firmware, netboot protocols, and NIC
 model are immutable machine configuration. Changing any requires tearing down and
 recreating the stack VM.
 `nics` is an ordered sequence whose entries require `network` and may set

@@ -347,13 +347,20 @@ func rejectCoercedStrings(node *yaml.Node) error {
 	stringFields := map[string]bool{
 		"name": true, "tag": true, "path": true, "size": true, "source": true, "pci_address": true,
 		"build": true, "image": true, "network": true, "interface": true,
-		"ip": true, "mac": true, "arch": true, "accelerator": true, "cpu_model": true, "machine_type": true, "nic_model": true, "manufacturer": true, "product": true, "serial": true, "firmware": true, "netboot_mode": true, "ready_timeout": true, "segment": true, "power_target": true,
+		"ip": true, "mac": true, "arch": true, "accelerator": true, "cpu_model": true, "machine_type": true, "nic_model": true, "manufacturer": true, "product": true, "serial": true, "firmware": true, "ready_timeout": true, "segment": true, "power_target": true,
 	}
 	if node.Kind == yaml.MappingNode {
 		for index := 0; index+1 < len(node.Content); index += 2 {
 			key, value := node.Content[index], node.Content[index+1]
 			if stringFields[key.Value] && value.Kind == yaml.ScalarNode && value.Tag != "!!str" {
 				return fmt.Errorf("line %d: field %q must be a string", value.Line, key.Value)
+			}
+			if key.Value == "protocols" && value.Kind == yaml.SequenceNode {
+				for _, protocol := range value.Content {
+					if protocol.Kind != yaml.ScalarNode || protocol.Tag != "!!str" {
+						return fmt.Errorf("line %d: netboot protocols must be strings", protocol.Line)
+					}
+				}
 			}
 			if key.Value == "depends_on" && value.Kind == yaml.SequenceNode {
 				for _, dependency := range value.Content {
