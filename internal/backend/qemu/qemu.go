@@ -371,10 +371,11 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 	for _, attached := range withBootMedia(machine, options).Volumes {
 		serial := domain.VolumeSerial(attached.VolumeID)
 		if attached.Type == domain.VolumeTypeMedia && attached.OwnerBMCID != "" {
-			serial = domain.MediaVolumeSerial(attached.OwnerBMCID, attached.OwnerTargetID)
+			serial = domain.MediaVolumeSerial(attached.OwnerBMCID, attached.OwnerTargetID, attached.MediaSlot)
 		}
 		request.Volumes = append(request.Volumes, toolqemu.Volume{
 			ID: attached.VolumeID, Path: attached.Path, Serial: serial, ReadOnly: attached.ReadOnly,
+			Media: attached.Type == domain.VolumeTypeMedia,
 		})
 	}
 	return request
@@ -953,7 +954,9 @@ func withBootMedia(machine domain.Machine, options backend.StartOptions) domain.
 	machine.Volumes = append([]domain.VolumeAttachment(nil), machine.Volumes...)
 	for i, v := range machine.Volumes {
 		if v.VolumeID == selection.MediaID {
-			machine.Volumes[i] = *options.BootMedia
+			boot := *options.BootMedia
+			boot.MediaSlot = v.MediaSlot
+			machine.Volumes[i] = boot
 			return machine
 		}
 	}

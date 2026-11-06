@@ -26,8 +26,8 @@ func mediaBootMachine() domain.Machine {
 func TestMediaBootAdapterPreservesPersistentPolicyAndExactID(t *testing.T) {
 	machine := mediaBootMachine()
 	request := startRequest(machine, domain.NetworkAttachment{AllowEgress: true}, vmbackend.StartOptions{})
-	if request.BootOnceNetwork || request.BootOnceVolumeID != "installer" || request.Volumes[0].ID != "installer" || !request.Volumes[0].ReadOnly ||
-		request.Volumes[0].Serial != domain.MediaVolumeSerial("bmc", "target") {
+	if request.BootOnceNetwork || request.BootOnceVolumeID != "installer" || request.Volumes[0].ID != "installer" || !request.Volumes[0].ReadOnly || !request.Volumes[0].Media ||
+		request.Volumes[0].Serial != domain.MediaVolumeSerial("bmc", "target", 0) {
 		t.Fatalf("request = %#v", request)
 	}
 	if !machine.BootOnceNetwork {
@@ -97,7 +97,7 @@ func TestMediaBootAttachmentOrderingSurvivesRecovery(t *testing.T) {
 			attached := machine.Volumes[0]
 			machine.Volumes = append([]domain.VolumeAttachment{data}, machine.Volumes...)
 			selectedIndex := 1
-			serial := domain.MediaVolumeSerial("bmc", "target")
+			serial := domain.MediaVolumeSerial("bmc", "target", 0)
 			if ownerKind == "device" {
 				owner := &domain.DeviceMediaOwner{DeviceID: "board", Port: "chip", BindingID: "binding", Epoch: "epoch"}
 				machine.BootSetting.Option.Media.BMCID = ""
@@ -117,5 +117,29 @@ func TestMediaBootAttachmentOrderingSurvivesRecovery(t *testing.T) {
 				t.Fatal("transient attachment changed persistent volumes")
 			}
 		})
+	}
+}
+
+// Two media inserted through one BMC/target pair must not share a guest serial,
+// or they contend for one /dev/disk/by-id/virtio-<serial> name. The selected
+// boot medium keeps its slot's serial.
+func TestBMCMediaSlotsHaveDistinctSerials(t *testing.T) {
+	machine := mediaBootMachine()
+	config := machine.Volumes[0]
+	config.VolumeID, config.Path, config.MediaSlot = "config", "/config.raw", 1
+	machine.Volumes = append(machine.Volumes, config)
+	machine.BootSetting.Option.Media.MediaID = "config"
+	boot := domain.Volume{ID: "config", Name: "config", Type: domain.VolumeTypeMedia, Path: "/config.raw",
+		OwnerBMCMachineID: "bmc", OwnerTargetID: "target", ContentSHA256: machine.BootSetting.Option.Media.SHA256}.BootAttachment()
+	request := startRequest(machine, domain.NetworkAttachment{AllowEgress: true}, vmbackend.StartOptions{BootMedia: &boot})
+	if len(request.Volumes) != 2 {
+		t.Fatalf("volumes = %#v", request.Volumes)
+	}
+	want := []string{domain.MediaVolumeSerial("bmc", "target", 0), domain.MediaVolumeSerial("bmc", "target", 1)}
+	if got := []string{request.Volumes[0].Serial, request.Volumes[1].Serial}; !reflect.DeepEqual(got, want) || got[0] == got[1] {
+		t.Fatalf("media serials = %v, want distinct %v", got, want)
+	}
+	if request.BootOnceVolumeID != "config" {
+		t.Fatalf("boot media = %q", request.BootOnceVolumeID)
 	}
 }

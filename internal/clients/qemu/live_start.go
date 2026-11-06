@@ -460,11 +460,19 @@ func (c *Live) configureOneShotMediaBoot(ctx context.Context, request StartReque
 		return &ControlError{Operation: "configure one-shot media boot", Socket: runtime.QMPPath,
 			Cause: errors.New("media boot requires boot-index support and a durable execution gate")}
 	}
+	// Firmware has already snapshotted the boot order, so the first boot still
+	// connects the companion media. Clearing every media index keeps later resets
+	// of this QEMU process from falling through to any inserted medium.
 	if err := action.Do(ctx, "configure QEMU one-shot media boot", func() error {
 		if request.BootPersistent {
 			return nil
 		}
-		return bootIndexMonitor.SetBootIndex(ctx, runtime.QMPPath, deviceID, -1)
+		for _, device := range append([]string{deviceID}, companionMediaDevices(request)...) {
+			if err := bootIndexMonitor.SetBootIndex(ctx, runtime.QMPPath, device, -1); err != nil {
+				return err
+			}
+		}
+		return nil
 	}); err != nil {
 		return &ControlError{Operation: "configure one-shot media boot", Socket: runtime.QMPPath, Cause: err}
 	}

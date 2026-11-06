@@ -79,6 +79,24 @@ not part of the core compatibility promise.
   state directory, and fail closed when that file is missing. The default stays
   off: guest host keys remain unverified as before, and the file alone enables
   nothing.
+- BMCs can insert two virtual media at once, an operating-system CD at
+  bmc-mock's `Cd` drive and a configuration CD at its `ConfigCd` drive, and a
+  Redfish one-time CD boot boots the inserted operating-system CD. A target
+  holds at most two media; a third insertion requires an eject first. Each
+  inserted medium has its own guest serial, stable when that medium is
+  replaced; the first keeps the former single-medium serial. The BMC's record
+  of which medium backs each drive lives on a named Podman volume, so
+  recreating the bmc-mock container keeps both drives' media apart.
+- During a one-time media boot, firmware can read the other inserted media,
+  such as a configuration image: they follow the primary disk in the boot
+  order for that boot only, so a later guest reset does not fall through to
+  them. Normal boots keep media out of the boot order.
+- Library test `bmc/companion-media` boots an inserted UEFI Shell CD once
+  through Redfish and checks, before any operating system starts, that
+  firmware connected the inserted configuration CD.
+- Library test `bmc/media-container-recreation` recreates the bmc-mock
+  container with both CDs inserted and checks that listing, replacing and
+  ejecting `ConfigCd` leave the `Cd` medium in place.
 
 ### Upgrade and compatibility
 

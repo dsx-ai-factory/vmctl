@@ -319,6 +319,10 @@ static void vmctl_write_config(PCIDevice *pdev, uint32_t address,
     }
     bool was_msix_enabled = s->events && s->msix_vectors && msix_enabled(pdev);
     pci_default_write_config(pdev, address, value, length);
+    /* Use QEMU's function reset path, including PCI command/BAR state, rather
+     * than resetting only the Go model. The helper consumes the FLR request
+     * synchronously and leaves its write-only trigger clear for guest reads. */
+    pcie_cap_flr_write_config(pdev, address, value, length);
     if (s->event_bh && !s->events_failed && s->msix_vectors &&
         !was_msix_enabled && msix_enabled(pdev)) {
         /* A completion retained while disabled needs no new device event. */
@@ -967,6 +971,8 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
     pdev->config[PCI_REVISION_ID] = s->revision;
     pdev->config[PCI_INTERRUPT_PIN] = s->no_intx ? 0 : 1;
     pcie_endpoint_cap_init(pdev, 0x80);
+    /* Every native model supplies the required OnReset callback. */
+    pcie_cap_flr_init(pdev);
     if (s->pci_rom_bytes) {
         memory_region_init_io(&s->option_rom, OBJECT(s), &vmctl_rom_ops, s,
                               "vmctl-option-rom", s->pci_rom_bytes);

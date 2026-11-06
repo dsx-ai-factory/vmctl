@@ -179,22 +179,34 @@ func TestRuntimeExitMonitorPeriodicSweepRequestsReconciliation(t *testing.T) {
 			t.Error(err)
 		}
 	})
+	// Schema migrations are setup, not part of the sweep's response deadline.
+	if _, err := store.List(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	reconciled := make(chan struct{}, 1)
-	monitor := NewRuntimeExitMonitor(testStoreOpener(store), func(string, vmdconfig.VMDConfig) { reconciled <- struct{}{} }, nil)
+	monitor := NewRuntimeExitMonitor(testStoreOpener(store), func(string, vmdconfig.VMDConfig) {
+		// Repeated sweeps coalesce, just as requests to the background service do.
+		select {
+		case reconciled <- struct{}{}:
+		default:
+		}
+	}, nil)
 	monitor.SweepInterval = 20 * time.Millisecond
 	monitor.PollInterval = 5 * time.Millisecond
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- monitor.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
 	monitor.Request(store.Dir(), vmdconfig.Default())
 	select {
 	case <-reconciled:
 	case <-time.After(5 * time.Second):
 		t.Fatal("periodic sweep did not request reconciliation")
-	}
-	cancel()
-	if err := <-done; err != nil {
-		t.Fatal(err)
 	}
 }
 
