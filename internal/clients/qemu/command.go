@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/nvidia-dev/vmctl/internal/acceleration"
 	"github.com/nvidia-dev/vmctl/internal/architecture"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
 )
 
 const oneShotNetworkBootDeviceID = "vm-network-boot-device"
@@ -160,6 +162,29 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 	}
 	if request.Firmware != "" {
 		args = append(args, "-bios", request.Firmware)
+	}
+	switch {
+	case request.NetbootProtocols == nil:
+	case slices.Equal(request.NetbootProtocols, []string{domain.NetbootProtocolHTTP}):
+		if request.Firmware == "" {
+			return "", nil, &diagnostic.Error{
+				Code: diagnostic.CodeInvalidInput, Summary: "HTTP-only network boot needs UEFI firmware",
+				Fields: []diagnostic.Field{{Label: "machine", Value: request.Name}, {Label: "netboot protocols", Value: strings.Join(request.NetbootProtocols, ",")}},
+				Hint:   "set firmware to an EDK2 (OVMF or AAVMF) image, or remove netboot",
+			}
+		}
+		// EDK2 reads these fw_cfg knobs at boot. Without its PXE drivers the
+		// firmware goes straight to UEFI HTTP boot instead of first waiting out
+		// PXE over IPv4 and IPv6.
+		args = append(args,
+			"-fw_cfg", "name=opt/org.tianocore/IPv4PXESupport,string=no",
+			"-fw_cfg", "name=opt/org.tianocore/IPv6PXESupport,string=no")
+	default:
+		return "", nil, &diagnostic.Error{
+			Code: diagnostic.CodeInvalidInput, Summary: "netboot protocols are unsupported",
+			Fields: []diagnostic.Field{{Label: "machine", Value: request.Name}, {Label: "netboot protocols", Value: strings.Join(request.NetbootProtocols, ",")}},
+			Hint:   "enable http, or pxe and http (the firmware default)",
+		}
 	}
 	networkBootDeviceID, networkBootAssigned := oneShotNetworkBootDevice(request, hostArchitecture)
 	indexedNetworkBoot := request.BootOnceNetwork && networkBootAssigned

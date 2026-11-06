@@ -5,6 +5,7 @@ package domain
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/acceleration"
@@ -20,6 +21,30 @@ const (
 	DefaultMaxNICSlots = 8
 	MaximumMaxNICSlots = 33
 )
+
+// Network boot protocols a stack VM's UEFI firmware may use. A machine's
+// netboot protocols are the set it enables, not an order: EDK2 creates the PXE
+// and HTTP boot options on the same NIC and decides their order itself.
+const (
+	NetbootProtocolPXE  = "pxe"
+	NetbootProtocolHTTP = "http"
+)
+
+// CanonicalNetbootProtocols returns an enabled protocol set in its stored
+// form: nil for the firmware default (PXE and HTTP), otherwise sorted and
+// without duplicates. Callers validate the values first.
+func CanonicalNetbootProtocols(protocols []string) []string {
+	if len(protocols) == 0 {
+		return nil
+	}
+	set := slices.Clone(protocols)
+	slices.Sort(set)
+	set = slices.Compact(set)
+	if slices.Equal(set, []string{NetbootProtocolHTTP, NetbootProtocolPXE}) {
+		return nil
+	}
+	return set
+}
 
 type Machine struct {
 	ID                   string             `json:"id"`
@@ -40,6 +65,7 @@ type Machine struct {
 	Firmware             string             `json:"firmware,omitempty"`
 	FirmwareImage        string             `json:"firmware_image,omitempty"`
 	FirmwareDigest       string             `json:"firmware_digest,omitempty"`
+	NetbootProtocols     []string           `json:"netboot_protocols,omitempty"`
 	CPUs                 int                `json:"cpus"`
 	HugetlbBacked        bool               `json:"hugetlb_backed,omitempty"`
 	MemoryMiB            int                `json:"memory_mib"`

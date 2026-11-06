@@ -286,7 +286,7 @@ func TestMediaSlotMigrationKeepsInsertedMediaAtSlotZero(t *testing.T) {
 	if err := db.QueryRowContext(t.Context(), `SELECT media_slot FROM machine_volume_attachments WHERE volume_id = 'data'`).Scan(&dataSlot); err != nil || dataSlot.Valid {
 		t.Fatalf("data volume slot = %+v %v, want NULL", dataSlot, err)
 	}
-	if backups := migrationBackups(t, dir, 51, 52); len(backups) != 1 {
+	if backups := migrationBackups(t, dir, 51, latestSchemaVersion); len(backups) != 1 {
 		t.Fatalf("migration backups=%v", backups)
 	}
 }

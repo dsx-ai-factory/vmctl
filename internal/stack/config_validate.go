@@ -175,6 +175,9 @@ func (c Config) Validate() error {
 		if _, err := acceleration.Parse(vm.Accelerator); err != nil {
 			return fmt.Errorf("VM %q accelerator: %w", name, err)
 		}
+		if err := validateNetboot(name, vm); err != nil {
+			return err
+		}
 		if _, err := vm.ResolveEnv(func(string) (string, bool) { return "", true }); err != nil {
 			return fmt.Errorf("VM %q env: %w", name, err)
 		}
@@ -294,4 +297,36 @@ func sameImageBuild(left, right ImageBuildDefinition) bool {
 		}
 	}
 	return true
+}
+
+// validateNetboot checks a VM's netboot protocol set. EDK2 has runtime
+// (fw_cfg) switches for its IPv4 and IPv6 PXE support but none for UEFI HTTP
+// boot, so PXE alone cannot be selected.
+func validateNetboot(name string, vm VMConfig) error {
+	if vm.Netboot == nil {
+		return nil
+	}
+	protocols := vm.Netboot.Protocols
+	if len(protocols) == 0 {
+		return fmt.Errorf("VM %q netboot.protocols must list %q, or %q and %q", name, domain.NetbootProtocolHTTP, domain.NetbootProtocolPXE, domain.NetbootProtocolHTTP)
+	}
+	seen := map[string]bool{}
+	for _, protocol := range protocols {
+		switch protocol {
+		case domain.NetbootProtocolPXE, domain.NetbootProtocolHTTP:
+		default:
+			return fmt.Errorf("VM %q netboot.protocols %q is unsupported; use %q or %q", name, protocol, domain.NetbootProtocolPXE, domain.NetbootProtocolHTTP)
+		}
+		if seen[protocol] {
+			return fmt.Errorf("VM %q netboot.protocols lists %q more than once", name, protocol)
+		}
+		seen[protocol] = true
+	}
+	if !seen[domain.NetbootProtocolHTTP] {
+		return fmt.Errorf("VM %q netboot.protocols cannot disable %q: EDK2 firmware has no runtime setting that turns off UEFI HTTP boot; list %q, or %q and %q", name, domain.NetbootProtocolHTTP, domain.NetbootProtocolHTTP, domain.NetbootProtocolPXE, domain.NetbootProtocolHTTP)
+	}
+	if vm.NetbootProtocols() != nil && vm.Firmware == "" && vm.FirmwareImage == nil {
+		return fmt.Errorf("VM %q netboot.protocols %v requires firmware", name, protocols)
+	}
+	return nil
 }

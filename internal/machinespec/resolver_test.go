@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -326,5 +327,38 @@ func TestResolveSwitchPortCapacity(t *testing.T) {
 	_, err = Resolve(Input{ID: "switch", Name: "switch", Overrides: Overrides{MaxNICSlots: 34}})
 	if err == nil {
 		t.Fatal("accepted capacity above 33")
+	}
+}
+
+func TestResolveNetbootProtocols(t *testing.T) {
+	for _, test := range []struct {
+		protocols, want []string
+	}{
+		{nil, nil},
+		{[]string{domain.NetbootProtocolHTTP}, []string{domain.NetbootProtocolHTTP}},
+		// PXE and HTTP together are the firmware default, in either order.
+		{[]string{domain.NetbootProtocolPXE, domain.NetbootProtocolHTTP}, nil},
+		{[]string{domain.NetbootProtocolHTTP, domain.NetbootProtocolPXE}, nil},
+	} {
+		spec, err := Resolve(Input{Name: "dpu", Overrides: Overrides{NetbootProtocols: test.protocols, Source: SourceStack}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(spec.NetbootProtocols, test.want) {
+			t.Fatalf("protocols=%v resolved=%v want=%v", test.protocols, spec.NetbootProtocols, test.want)
+		}
+		wantSource := SourcePlatform
+		if test.want != nil {
+			wantSource = SourceStack
+		}
+		if got := spec.Provenance.Fields[FieldNetbootProtocols]; got != wantSource {
+			t.Fatalf("protocols=%v provenance=%s want=%s", test.protocols, got, wantSource)
+		}
+		// The default shows no drift against a machine created without the field;
+		// a restricted set drifts from it.
+		differences := MachineDifferences(spec, domain.Machine{})
+		if drifted := slices.Contains(differences, FieldNetbootProtocols); drifted != (test.want != nil) {
+			t.Fatalf("protocols=%v differences=%v", test.protocols, differences)
+		}
 	}
 }

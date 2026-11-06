@@ -355,6 +355,13 @@ func rejectCoercedStrings(node *yaml.Node) error {
 			if stringFields[key.Value] && value.Kind == yaml.ScalarNode && value.Tag != "!!str" {
 				return fmt.Errorf("line %d: field %q must be a string", value.Line, key.Value)
 			}
+			if key.Value == "protocols" && value.Kind == yaml.SequenceNode {
+				for _, protocol := range value.Content {
+					if protocol.Kind != yaml.ScalarNode || protocol.Tag != "!!str" {
+						return fmt.Errorf("line %d: netboot protocols must be strings", protocol.Line)
+					}
+				}
+			}
 			if key.Value == "depends_on" && value.Kind == yaml.SequenceNode {
 				for _, dependency := range value.Content {
 					if dependency.Kind != yaml.ScalarNode || dependency.Tag != "!!str" {

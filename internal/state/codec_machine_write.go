@@ -31,7 +31,10 @@ func insertMachine(ctx context.Context, r sqlRunner, machine domain.Machine) err
 	if err != nil {
 		return err
 	}
-	return syncMachineChildren(ctx, r, machine)
+	if err := syncMachineChildren(ctx, r, machine); err != nil {
+		return err
+	}
+	return saveMachineNetbootProtocols(ctx, r, machine, false)
 }
 
 func updateMachineRow(ctx context.Context, r sqlRunner, machine domain.Machine) error {
@@ -59,7 +62,26 @@ WHERE id = ?`,
 	if rows != 1 {
 		return fmt.Errorf("machine update affected %d rows, want 1", rows)
 	}
-	return syncMachineChildren(ctx, r, machine)
+	if err := syncMachineChildren(ctx, r, machine); err != nil {
+		return err
+	}
+	return saveMachineNetbootProtocols(ctx, r, machine, true)
+}
+
+// saveMachineNetbootProtocols stores the machine's enabled netboot protocols.
+// A new machine has nothing to replace: deleting a machine row cascades them.
+func saveMachineNetbootProtocols(ctx context.Context, r sqlRunner, machine domain.Machine, replace bool) error {
+	if replace {
+		if _, err := r.ExecContext(ctx, "DELETE FROM machine_netboot_protocols WHERE machine_id = ?", machine.ID); err != nil {
+			return fmt.Errorf("remove machine netboot protocols: %w", err)
+		}
+	}
+	for _, protocol := range machine.NetbootProtocols {
+		if _, err := r.ExecContext(ctx, "INSERT INTO machine_netboot_protocols (machine_id, protocol) VALUES (?, ?)", machine.ID, protocol); err != nil {
+			return fmt.Errorf("save machine netboot protocols: %w", err)
+		}
+	}
+	return nil
 }
 
 func syncMachineChildren(ctx context.Context, r sqlRunner, machine domain.Machine) error {
