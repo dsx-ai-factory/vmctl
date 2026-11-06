@@ -321,3 +321,65 @@ func TestSavingTheRecordLeavesNoPendingFile(t *testing.T) {
 		t.Fatalf("record directory = %v, want only %s", names, filepath.Base(path))
 	}
 }
+
+// A BMC container run without run-bmc-mock's media volume has no record
+// directory. Locking and saving the record create it (owner-only), so media
+// changes still work; an existing directory keeps its mode.
+func TestMediaRecordCreatesAMissingDirectory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "var", "lib", "vm-bmc-virsh", "media-slots.json")
+	unlock, err := lockMediaSlots(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (mediaSlots{"sdc": "config"}).save(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := unlock(); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := info.Mode().Perm(); mode != 0o700 {
+		t.Fatalf("record directory mode = %o, want 700", mode)
+	}
+	slots, err := loadMediaSlots(path)
+	if err != nil || slots["sdc"] != "config" {
+		t.Fatalf("record = %v, %v", slots, err)
+	}
+
+	existing := t.TempDir()
+	if err := os.Chmod(existing, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := (mediaSlots{}).save(filepath.Join(existing, "media-slots.json")); err != nil {
+		t.Fatal(err)
+	}
+	info, err = os.Stat(existing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := info.Mode().Perm(); mode != 0o755 {
+		t.Fatalf("existing directory mode changed to %o", mode)
+	}
+}
+
+// Ejecting a medium rewrites the record, so it must work on a BMC whose record
+// directory does not exist yet.
+func TestDetachWorksWithoutTheMediaVolume(t *testing.T) {
+	dialer := newSequenceDialer(t,
+		mediaExchange(t, "list", mediaResponse{Version: mediaProtocolVersion, Media: mediaDevices(mediaDevice{ID: "media-1", Inserted: true})}),
+		mediaExchangeWithID(t, "eject", "media-1", mediaResponse{Version: mediaProtocolVersion, Device: &mediaDevice{ID: "media-1"}}),
+		mediaExchangeWithID(t, "destroy", "media-1", mediaResponse{Version: mediaProtocolVersion, Device: &mediaDevice{ID: "media-1"}}),
+	)
+	path := filepath.Join(t.TempDir(), "missing", "media-slots.json")
+	client := Client{Dialer: dialer, Deadline: 5 * time.Second, MediaSlotsPath: path}
+	if _, err := client.Run(t.Context(), []string{"detach-disk", PowerTargetDomain, ConfigMediaTarget, "--persistent"}); err != nil {
+		t.Fatal(err)
+	}
+	dialer.wait()
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("record not written: %v", err)
+	}
+}

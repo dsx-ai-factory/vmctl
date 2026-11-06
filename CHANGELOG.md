@@ -112,6 +112,11 @@ not part of the core compatibility promise.
 
 ### Fixed
 
+- The BMC virsh shim creates its media target record's directory
+  (`/var/lib/vm-bmc-virsh`) when it is missing, so inserting or ejecting
+  virtual media no longer fails in a BMC container that does not mount the
+  `vm-bmc-virsh-media` volume. Keeping the record across container recreation
+  still requires the volume.
 - Imported images allocate version numbers from the receiving catalog, so
   replacing an image advances local history without colliding with the
   source's version number.
