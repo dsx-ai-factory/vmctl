@@ -1519,6 +1519,17 @@ func TestMachineConstraintsRetainSentinelErrors(t *testing.T) {
 func TestConcurrentStoresSerializeDuplicateMachineNames(t *testing.T) {
 	dir := t.TempDir()
 	const count = 8
+	// Initialize the schema and open each independent connection before racing
+	// Add calls. Migration time under -race must not consume the lock timeout.
+	stores := make([]*Store, count)
+	for index := range stores {
+		store := MustNew(dir)
+		t.Cleanup(func() { closeTestResource(t, store) })
+		if _, err := store.List(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		stores[index] = store
+	}
 	errorsByWriter := make(chan error, count)
 	var ready sync.WaitGroup
 	ready.Add(count)
@@ -1527,9 +1538,7 @@ func TestConcurrentStoresSerializeDuplicateMachineNames(t *testing.T) {
 		go func(index int) {
 			ready.Done()
 			<-start
-			store := MustNew(dir)
-			defer closeTestResource(t, store)
-			errorsByWriter <- store.Add(t.Context(), domain.Machine{ID: string(rune('a' + index)), Name: "node", State: domain.MachineStopped})
+			errorsByWriter <- stores[index].Add(t.Context(), domain.Machine{ID: string(rune('a' + index)), Name: "node", State: domain.MachineStopped})
 		}(index)
 	}
 	ready.Wait()
@@ -1543,7 +1552,7 @@ func TestConcurrentStoresSerializeDuplicateMachineNames(t *testing.T) {
 		case errors.Is(err, ErrNameExists):
 			duplicates++
 		default:
-			t.Fatalf("concurrent Add error = %v", err)
+			t.Errorf("concurrent Add error = %v", err)
 		}
 	}
 	if succeeded != 1 || duplicates != count-1 {
