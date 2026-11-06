@@ -133,14 +133,25 @@ func (s Store) load() (Snapshot, error) {
 		if _, statErr := fs.Stat(s.FS, "firmware"); !errors.Is(statErr, fs.ErrNotExist) {
 			return Snapshot{}, failure("state is missing from initialized storage", errors.Join(err, statErr))
 		}
-		if err := s.FS.MkdirAll("firmware", 0700); err != nil {
+		// Publish the directory only after its initial state is durable. A
+		// failed attempt leaves only firmware.init, which is safe to rebuild
+		// while holding firmware.lock. An established firmware directory
+		// with missing state still fails closed above.
+		const staging = "firmware.init"
+		if err := s.FS.MkdirAll(staging, 0700); err != nil {
 			return Snapshot{}, failure("storage cannot be initialized", err)
+		}
+		state := Snapshot{Schema: 1, PSID: s.PSID, Phase: "idle"}
+		if err := s.saveAt(staging, state); err != nil {
+			return Snapshot{}, err
+		}
+		if err := s.FS.Rename(staging, "firmware"); err != nil {
+			return Snapshot{}, failure("storage cannot be published", err)
 		}
 		if err := s.FS.Sync("."); err != nil {
 			return Snapshot{}, failure("storage directory cannot be persisted", err)
 		}
-		state := Snapshot{Schema: 1, PSID: s.PSID, Phase: "idle"}
-		return state, s.save(state)
+		return state, nil
 	}
 	if err != nil {
 		return Snapshot{}, failure("state cannot be opened", err)
@@ -185,14 +196,22 @@ func (s Store) load() (Snapshot, error) {
 	if err := state.Validate(); err != nil {
 		return Snapshot{}, err
 	}
+	// A previous initialization may have published the directory but failed
+	// to sync its parent. Confirm durability before acknowledging a retry.
+	if err := s.FS.Sync("."); err != nil {
+		return Snapshot{}, failure("storage directory cannot be persisted", err)
+	}
 	return state, nil
 }
-func (s Store) save(state Snapshot) (result error) {
+func (s Store) save(state Snapshot) error {
+	return s.saveAt("firmware", state)
+}
+func (s Store) saveAt(directory string, state Snapshot) (result error) {
 	bytes, err := json.Marshal(state)
 	if err != nil {
 		return failure("state cannot be encoded", err)
 	}
-	file, err := s.FS.OpenFile("firmware/state.next", os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+	file, err := s.FS.OpenFile(directory+"/state.next", os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
 	if err != nil {
 		return failure("state cannot be staged", err)
 	}
@@ -204,10 +223,10 @@ func (s Store) save(state Snapshot) (result error) {
 	if err != nil {
 		return failure("state cannot be saved", err)
 	}
-	if err := s.FS.Rename("firmware/state.next", "firmware/state.json"); err != nil {
+	if err := s.FS.Rename(directory+"/state.next", directory+"/state.json"); err != nil {
 		return failure("state cannot be committed", err)
 	}
-	if err := s.FS.Sync("firmware"); err != nil {
+	if err := s.FS.Sync(directory); err != nil {
 		return failure("state commit durability is uncertain", err)
 	}
 	return nil
