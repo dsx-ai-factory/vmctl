@@ -8,6 +8,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
@@ -18,7 +20,7 @@ var (
 	ErrVolumeExists       = errors.New("volume name already exists")
 	ErrVolumeInUse        = errors.New("volume is attached to a machine")
 	ErrManagedMediaVolume = errors.New("volume is managed by the BMC virtual media API")
-	ErrMediaInserted      = errors.New("another virtual media volume is inserted")
+	ErrMediaInserted      = errors.New("the virtual media limit is reached")
 	ErrMediaRestarting    = errors.New("target machine restart is in progress")
 )
 
@@ -335,9 +337,15 @@ func (s *Store) ListMediaVolumesOwnedByMachine(ctx context.Context, machineID st
 	return result, nil
 }
 
+// MaximumInsertedMedia is the number of virtual media a target machine can
+// hold at once: one per BMC virtual media drive, an operating-system CD and a
+// configuration CD.
+const MaximumInsertedMedia = 2
+
 // InsertMediaVolume records read-only attachment intent for the next target
-// launch. Repeating the same insertion is idempotent; selecting a different
-// media volume requires an explicit eject first.
+// launch. Repeating the same insertion is idempotent. A target holds at most
+// MaximumInsertedMedia media; inserting another requires an explicit eject
+// first.
 func (s *Store) InsertMediaVolume(ctx context.Context, bmcMachineID, targetMachineID, volumeID string) (domain.Volume, error) {
 	var selected domain.Volume
 	err := s.write(ctx, "insert BMC virtual media", func(conn *sql.Conn) error {
@@ -358,29 +366,31 @@ func (s *Store) InsertMediaVolume(ctx context.Context, bmcMachineID, targetMachi
 			selected = volume
 			return nil
 		}
-		var insertedName string
-		err = conn.QueryRowContext(ctx, `SELECT v.name
-FROM machine_volume_attachments a
-JOIN volumes v ON v.id = a.volume_id
-JOIN media_volumes media ON media.volume_id = v.id
-WHERE a.machine_id = ? LIMIT 1`, targetMachineID).Scan(&insertedName)
-		if err == nil {
-			return &diagnostic.Error{
-				Code: diagnostic.CodeConflict, Summary: "another virtual media volume is already inserted",
-				Fields: []diagnostic.Field{{Label: "inserted volume", Value: insertedName}},
-				Hint:   "eject the inserted media before selecting another volume", Cause: ErrMediaInserted,
-			}
+		inserted, err := insertedMediaNames(ctx, conn, targetMachineID)
+		if err != nil {
+			return err
 		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("inspect inserted virtual media: %w", err)
+		if len(inserted) >= MaximumInsertedMedia {
+			return &diagnostic.Error{
+				Code: diagnostic.CodeConflict, Summary: "the target already holds the maximum number of virtual media volumes",
+				Fields: []diagnostic.Field{
+					{Label: "inserted volumes", Value: strings.Join(inserted, ", ")},
+					{Label: "maximum", Value: strconv.Itoa(MaximumInsertedMedia)},
+				},
+				Hint: "eject an inserted medium before inserting another volume", Cause: ErrMediaInserted,
+			}
 		}
 		var ordinal int
 		if err := conn.QueryRowContext(ctx, `SELECT COALESCE(MAX(ordinal) + 1, 0)
 FROM machine_volume_attachments WHERE machine_id = ?`, targetMachineID).Scan(&ordinal); err != nil {
 			return fmt.Errorf("choose virtual media attachment position: %w", err)
 		}
+		slot, err := freeMediaSlot(ctx, conn, targetMachineID)
+		if err != nil {
+			return err
+		}
 		if _, err := conn.ExecContext(ctx, `INSERT INTO machine_volume_attachments
-(machine_id, volume_id, ordinal, read_only) VALUES (?, ?, ?, 1)`, targetMachineID, volumeID, ordinal); err != nil {
+(machine_id, volume_id, ordinal, read_only, media_slot) VALUES (?, ?, ?, 1, ?)`, targetMachineID, volumeID, ordinal, slot); err != nil {
 			return fmt.Errorf("insert virtual media %q: %w", volume.Name, err)
 		}
 		selected = volume
@@ -389,6 +399,69 @@ FROM machine_volume_attachments WHERE machine_id = ?`, targetMachineID).Scan(&or
 		return nil
 	})
 	return selected, err
+}
+
+// insertedMediaNames lists the media volumes inserted into a target machine in
+// attachment order.
+func insertedMediaNames(ctx context.Context, conn *sql.Conn, targetMachineID string) (_ []string, returnErr error) {
+	rows, err := conn.QueryContext(ctx, `SELECT v.name
+FROM machine_volume_attachments a
+JOIN volumes v ON v.id = a.volume_id
+JOIN media_volumes media ON media.volume_id = v.id
+WHERE a.machine_id = ?
+ORDER BY a.ordinal`, targetMachineID)
+	if err != nil {
+		return nil, fmt.Errorf("inspect inserted virtual media: %w", err)
+	}
+	defer func() {
+		if closeErr := rows.Close(); closeErr != nil {
+			returnErr = errors.Join(returnErr, fmt.Errorf("close inserted virtual media query: %w", closeErr))
+		}
+	}()
+	var names []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, fmt.Errorf("read inserted virtual media: %w", err)
+		}
+		names = append(names, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("inspect inserted virtual media: %w", err)
+	}
+	return names, nil
+}
+
+// freeMediaSlot returns the lowest media slot no inserted medium of the target
+// holds. Ejecting a medium frees its slot, so replacing one drive's medium
+// reuses that slot and leaves the other medium's slot, and serial, unchanged.
+func freeMediaSlot(ctx context.Context, conn *sql.Conn, targetMachineID string) (_ int, returnErr error) {
+	rows, err := conn.QueryContext(ctx, `SELECT media_slot FROM machine_volume_attachments
+WHERE machine_id = ? AND media_slot IS NOT NULL`, targetMachineID)
+	if err != nil {
+		return 0, fmt.Errorf("inspect virtual media slots: %w", err)
+	}
+	defer func() {
+		if closeErr := rows.Close(); closeErr != nil {
+			returnErr = errors.Join(returnErr, fmt.Errorf("close virtual media slot query: %w", closeErr))
+		}
+	}()
+	taken := map[int]bool{}
+	for rows.Next() {
+		var slot int
+		if err := rows.Scan(&slot); err != nil {
+			return 0, fmt.Errorf("read virtual media slot: %w", err)
+		}
+		taken[slot] = true
+	}
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("inspect virtual media slots: %w", err)
+	}
+	slot := 0
+	for taken[slot] {
+		slot++
+	}
+	return slot, nil
 }
 
 // EjectMediaVolume removes desired attachment intent. An already-ejected

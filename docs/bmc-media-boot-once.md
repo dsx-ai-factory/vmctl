@@ -54,12 +54,14 @@ An older shim cannot represent a pending media selection as domain XML and
 fails explicitly.
 
 These extensions are BMC vsock operations. They do not change bmc-mock's
-Redfish routes. Its existing `Cd`, `Hdd`, and `UefiTarget` overrides do not
-identify this attachment. The modeled medium is a read-only virtio block
-device; its opaque media ID is neither a CD drive identifier nor a UEFI device
-path. A Redfish adapter must carry that identity explicitly, for example in
-an OEM action, before it can expose this capability. The DPF proxy and
-installer integration remain a separate follow-up.
+Redfish routes. A Redfish `Cd` boot override reaches the shim as a
+CD-first domain definition, and the shim turns it into a one-time media boot of
+the medium inserted at bmc-mock's `Cd` drive, or of its `ConfigCd` medium when
+only that one is inserted. The override replaces a pending selection, as a
+one-time CD boot does on hardware. `Hdd` and `UefiTarget` overrides do not
+identify an attachment: the modeled medium is a read-only virtio block device,
+and its opaque media ID is neither a disk nor a UEFI device path. The DPF proxy
+and installer integration remain a separate follow-up.
 
 ## Vsock wire protocol
 
@@ -158,6 +160,23 @@ For one-time media and network boot, QEMU snapshots the selected device's boot
 priority while CPUs are paused. Removing its runtime priority before execution
 makes subsequent guest resets use normal boot ordering. Persistent selections
 retain their priority and remain effective for later boots.
+
+Firmware connects only boot-order devices. While a one-time media boot is
+armed, the other inserted media follow the primary disk in the boot order, so
+the booted media can read a companion medium such as a configuration image.
+Their runtime priority is removed with the selected medium's while CPUs are
+paused, so a later guest reset of the same QEMU process does not fall through
+to a companion medium. Otherwise inserted media are not in the boot order: an unbootable disk never
+falls through to them, and a diskless machine does not boot them. The guest
+operating system still sees every inserted medium. Stack data volumes are
+never in the boot order.
+
+The library test `bmc/companion-media` (`just test-library bmc/companion-media`)
+checks this through Redfish before any operating system starts: a UEFI Shell
+booted once from `Cd` must see the marker file on the inserted `ConfigCd`.
+Without the companion boot index, EDK2 leaves that medium unconnected. A
+standalone QEMU run of the same layout on AAVMF and OVMF (edk2 2024.02)
+reported the companion missing without an index and visible with one.
 
 ## Storage migration
 

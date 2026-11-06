@@ -215,3 +215,8 @@ migration; clean up that draft's resources with its matching CLI first. Such
 rows are never silently reclassified as ordinary data. There is no sidecar
 reader in the current storage path. Downgrade cannot represent device owners;
 restore the verified pre-migration backup with a compatible older binary.
+
+Migration 52 adds `machine_volume_attachments.media_slot`, the target-scoped
+slot of each inserted medium, unique per machine and empty for data volumes.
+Inserted media take slots in attachment order; a target held at most one
+before, so existing media keep slot 0 and their guest serial.

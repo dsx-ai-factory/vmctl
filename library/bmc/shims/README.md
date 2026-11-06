@@ -29,7 +29,9 @@ These commands are standalone developer builds. Library image builds use
 inside the guest after cache lookup; it does not require host Go compilation.
 
 The shim accepts `dumpxml --inactive` and `define` only for bmc-mock's bounded
-disk/network boot-order sequence. A network-first definition arms durable
+disk/network/CD boot-order sequence. A CD-first definition selects a one-time
+boot of the inserted `Cd` medium, or of the `ConfigCd` medium when only that
+one is inserted, replacing any pending selection. A network-first definition arms durable
 one-shot state on the bound target; a disk-first definition disarms it. The
 daemon consumes the pending override only after a successful target launch.
 The shim also exposes `boot-once-media power-target MEDIA_ID`,
@@ -39,15 +41,27 @@ reserved intent, and cancel pending selection over the authenticated power
 vsock connection. See [BMC media boot once](../../../docs/bmc-media-boot-once.md)
 for the protocol, recovery semantics, and firmware validation status.
 
-For DPU configuration media, the shim accepts only bmc-mock's
-`domblklist --details`, `attach-device`, and `detach-disk` forms for the fixed
-`power-target`. It validates a read-only raw `ConfigCd` device at `sdc`, fetches
+For virtual media, the shim accepts only bmc-mock's `domblklist --details`,
+`attach-device`, and `detach-disk` forms for the fixed `power-target`. It
+validates a read-only raw device at one of bmc-mock's two drives, the
+operating-system `Cd` at `sdb` or the configuration `ConfigCd` at `sdc`, fetches
 its HTTP(S) block image into a bounded temporary file, and composes daemon
-`list`, `create`, `insert`, `eject`, and `destroy` operations. It still rejects
-general libvirt inventory, other device forms, arbitrary disks, suspend,
-resume, and NMI commands and never reports success for effects it cannot apply.
-The media boot extensions do not map Redfish `Cd` or `UefiTarget` to an
-arbitrary attachment.
+`list`, `create`, `insert`, `eject`, and `destroy` operations. Each drive holds
+one medium, so a target holds at most two; replacing or detaching one drive's
+medium never touches the other's. The shim records which medium backs each
+drive in `/var/lib/vm-bmc-virsh/media-slots.json`, on the named Podman volume
+`vm-bmc-virsh-media` that `run-bmc-mock.sh` mounts into the BMC container, so the
+record survives container recreation like the media themselves. The shim creates
+the record's directory (owner-only) when it is missing, so a BMC container run
+without that volume still records its media; the record then lasts only as long
+as the container. Commands that change media hold a lock on the record, so two
+concurrent commands cannot overwrite each other's update, and a replacement
+records the old medium's removal before it uploads the new one. A medium it has
+no record for belongs to `ConfigCd`, the only drive before `Cd` support. It still
+rejects general libvirt inventory, other device forms, arbitrary disks,
+suspend, resume, and NMI commands and never reports success for effects it
+cannot apply. The media boot extensions do not map Redfish `UefiTarget` to an
+attachment.
 
 `domblklist --details` reports the opaque identity as `vm-media://MEDIA_ID`.
 Reinserting identical content (digest and size) retains the inserted volume and

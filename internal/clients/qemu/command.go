@@ -271,17 +271,28 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		// QEMU snapshots the indexed device list into fw_cfg during its
 		// initial reset. Keep the CPUs paused until Start removes the selected
 		// device's runtime index; the snapshot selects it now, while the next
-		// reset regenerates a disk-only order.
+		// reset regenerates an order without it.
 		args = append(args, "-S")
 	}
 	return executable, args, nil
 }
 
+// mediaBootIndexBase orders the other inserted media after the root disk (1)
+// during a one-time media boot.
+const mediaBootIndexBase = 10
+
 // volumeArguments attaches data and media volumes. They follow every device
 // with an explicit PCI address so that QEMU's automatic placement cannot give
 // a volume a slot reserved for a NIC, vsock or the probe serial bus; emitted
 // before the NICs, a volume took slot 0x3 whenever a config drive was present
-// and QEMU refused to start. Only the one-time boot volume joins the boot order.
+// and QEMU refused to start.
+//
+// While a one-time media boot is armed, the other inserted media follow the
+// disk in the boot order, because firmware connects only boot-order devices:
+// the media being booted can then read a companion medium, such as a
+// configuration image. Otherwise media are not in the boot order, so an
+// unbootable disk never falls through to an inserted medium. Data volumes are
+// never in the boot order.
 func volumeArguments(request StartRequest) []string {
 	var args []string
 	for index, volume := range request.Volumes {
@@ -294,10 +305,24 @@ func volumeArguments(request StartRequest) []string {
 		device := "virtio-blk-pci,id=" + deviceID + ",drive=" + driveID + ",serial=" + volume.Serial
 		if volume.ID != "" && volume.ID == request.BootOnceVolumeID {
 			device += ",bootindex=0"
+		} else if volume.Media && request.BootOnceVolumeID != "" {
+			device += ",bootindex=" + strconv.Itoa(mediaBootIndexBase+index)
 		}
 		args = append(args, "-drive", drive, "-device", device)
 	}
 	return args
+}
+
+// companionMediaDevices returns the media devices that volumeArguments lists
+// after the disk during a one-time media boot.
+func companionMediaDevices(request StartRequest) []string {
+	var devices []string
+	for index, volume := range request.Volumes {
+		if volume.Media && volume.ID != request.BootOnceVolumeID {
+			devices = append(devices, "vm-volume-device-"+strconv.Itoa(index))
+		}
+	}
+	return devices
 }
 
 func selectedBootVolumeDevice(request StartRequest) (string, error) {

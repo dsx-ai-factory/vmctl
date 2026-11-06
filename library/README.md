@@ -191,7 +191,7 @@ additional image layer. A missing container or target binding fails startup.
 The service bind-mounts the
 static shim into the pinned `bmc-mock` container as its `--virsh-path`. The
 shim calls vm's existing AF_VSOCK protocols directly and supports only the
-bounded power, boot-order, and standard read-only `ConfigCd` surfaces required
+bounded power, boot-order, and standard read-only `Cd` and `ConfigCd` surfaces required
 by the modeled hardware. It does not interpret DPF firmware requests or expose
 an arbitrary machine selector, state path, QMP socket, or general daemon API.
 Suspend, resume, and NMI are not part of this layer's contract.

@@ -42,6 +42,8 @@ if ! podman image exists "$BMC_MOCK_IMAGE"; then
   exit 1
 fi
 # Account state belongs to this guest, not the disposable container layer.
+# The virsh shim's media drive record lives in the named Podman volume
+# vm-bmc-virsh-media, because inserted media outlive the container.
 install -d -m 0700 /var/lib/vm-bmc-mock
 set -- \
   --state-file /var/lib/vm-bmc-mock/accounts.json \
@@ -73,5 +75,6 @@ exec podman run --pull=never \
   --network host \
   --security-opt seccomp=unconfined \
   --volume /var/lib/vm-bmc-mock:/var/lib/vm-bmc-mock:rw \
+  --volume vm-bmc-virsh-media:/var/lib/vm-bmc-virsh:rw \
   --volume /usr/local/libexec/vm-bmc-virsh:/usr/local/libexec/vm-bmc-virsh:ro \
   "$BMC_MOCK_IMAGE" "$@"

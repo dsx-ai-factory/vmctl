@@ -16,6 +16,9 @@ metadata defaults are explicitly `mock-*`. These defaults live in
 `/etc/vm/bmc-defaults`; deployment values in `/etc/vm/environment` override them.
 The application image ID is recorded in `/etc/vm/bmc-image-id`. Persistent account
 state lives in `/var/lib/vm-bmc-mock`, independently of container replacement.
+The virsh shim's record of which medium backs each virtual media drive lives in
+the named Podman volume `vm-bmc-virsh-media`, mounted at `/var/lib/vm-bmc-virsh`,
+so it also survives container replacement.
 
 Declare `power_target` in the stack to authorize control of one target VM. This
 runtime binding is required by the upstream libvirt backend: without it, startup
@@ -90,6 +93,21 @@ Redfish is probed through guest-local HTTPS. It checks container identity and
 actual isolated power transitions, then removes every fixture VM. Use `--image`
 to test a newly built candidate without replacing the library tag. Existing
 power/media adapter and account-persistence suites remain applicable.
+
+`just test-library bmc/companion-media` checks companion virtual media at the
+firmware level. Through Redfish it inserts a UEFI Shell CD as `Cd` and a marker
+CD as `ConfigCd`, sets a one-time `Cd` boot override and restarts the target.
+The shell's startup script runs only `map` (no `connect -r`), so it sees only
+what firmware connected, and prints `COMPANION-CD-VISIBLE` or
+`COMPANION-CD-MISSING` to the serial console before any operating system
+starts. The test requires `COMPANION-CD-VISIBLE`. The target boots
+`/usr/share/ovmf/OVMF.fd`, so the host needs Ubuntu's `ovmf` package; the BMC
+fixture installs `efi-shell-x64`, `mtools` and `dosfstools` at image build.
+
+`just test-library bmc/media-container-recreation` inserts media into `Cd` and
+`ConfigCd` through Redfish, recreates the `vm-bmc-mock` container, and checks
+that the shim still lists each medium at its own drive and that replacing and
+then ejecting `ConfigCd` leaves the `Cd` medium inserted.
 
 
 ## Qualification on spark2 (2026-10-14)

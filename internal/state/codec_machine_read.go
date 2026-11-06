@@ -150,7 +150,7 @@ FROM machine_nics WHERE machine_id = ? ORDER BY ordinal`, machine.ID)
 	volumeRows, err := r.QueryContext(ctx, `SELECT v.id, v.name,
 CASE WHEN media.volume_id IS NULL THEN 'data' ELSE 'media' END,
 v.path, a.read_only, COALESCE(bmc_media.bmc_machine_id, ''),
-COALESCE(media.target_machine_id, ''), COALESCE(media.content_sha256, ''), v.size_bytes
+COALESCE(media.target_machine_id, ''), COALESCE(media.content_sha256, ''), v.size_bytes, a.media_slot
 FROM machine_volume_attachments a
 JOIN volumes v ON v.id = a.volume_id
 LEFT JOIN media_volumes media ON media.volume_id = v.id
@@ -162,8 +162,9 @@ WHERE a.machine_id = ? ORDER BY a.ordinal`, machine.ID)
 	for volumeRows.Next() {
 		var attachment domain.VolumeAttachment
 		var readOnly int
+		var mediaSlot sql.NullInt64
 		if err := volumeRows.Scan(&attachment.VolumeID, &attachment.Name, &attachment.Type,
-			&attachment.Path, &readOnly, &attachment.OwnerBMCID, &attachment.OwnerTargetID, &attachment.ContentSHA256, &attachment.SizeBytes); err != nil {
+			&attachment.Path, &readOnly, &attachment.OwnerBMCID, &attachment.OwnerTargetID, &attachment.ContentSHA256, &attachment.SizeBytes, &mediaSlot); err != nil {
 			primary := stateDecodeError(fmt.Errorf("decode volume for machine %q: %w", machine.Name, err))
 			return closeRows(primary, volumeRows)
 		}
@@ -176,6 +177,11 @@ WHERE a.machine_id = ? ORDER BY a.ordinal`, machine.ID)
 			primary := stateDecodeError(fmt.Errorf("decode virtual media ownership for machine %q", machine.Name))
 			return closeRows(primary, volumeRows)
 		}
+		if mediaSlot.Valid != (attachment.Type == domain.VolumeTypeMedia) {
+			primary := stateDecodeError(fmt.Errorf("decode virtual media slot for machine %q volume %q", machine.Name, attachment.Name))
+			return closeRows(primary, volumeRows)
+		}
+		attachment.MediaSlot = int(mediaSlot.Int64)
 		machine.Volumes = append(machine.Volumes, attachment)
 	}
 	if err := volumeRows.Close(); err != nil {
