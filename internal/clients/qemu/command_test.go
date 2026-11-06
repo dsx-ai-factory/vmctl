@@ -366,27 +366,28 @@ func TestEgressUsesReconnectablePasstSocket(t *testing.T) {
 	}
 }
 
-func TestCommandNetbootModeHTTPDisablesFirmwarePXE(t *testing.T) {
+func TestCommandNetbootProtocolsHTTPDisablesFirmwarePXE(t *testing.T) {
 	pxeOff := "-fw_cfg name=opt/org.tianocore/IPv4PXESupport,string=no -fw_cfg name=opt/org.tianocore/IPv6PXESupport,string=no"
 	for _, arch := range []string{"amd64", "arm64"} {
-		for _, setting := range []string{"", "any", "http"} {
-			request := StartRequest{Name: "dpu", Architecture: arch, CPUs: 2, MemoryMiB: 1024, Firmware: "/firmware/edk2.fd", NetbootMode: setting}
+		for _, protocols := range [][]string{nil, {"http"}} {
+			request := StartRequest{Name: "dpu", Architecture: arch, CPUs: 2, MemoryMiB: 1024, Firmware: "/firmware/edk2.fd", NetbootProtocols: protocols}
 			_, args, err := commandForHost(request, Runtime{}, arch)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := strings.Contains(strings.Join(args, " "), pxeOff); got != (setting == "http") {
-				t.Fatalf("arch=%s setting=%q: PXE disabled=%t: %v", arch, setting, got, args)
+			if got := strings.Contains(strings.Join(args, " "), pxeOff); got != (protocols != nil) {
+				t.Fatalf("arch=%s protocols=%v: PXE disabled=%t: %v", arch, protocols, got, args)
 			}
 		}
 	}
-	_, _, err := commandForHost(StartRequest{Name: "dpu", Architecture: "arm64", NetbootMode: "http"}, Runtime{}, "arm64")
-	want := "netboot mode http needs UEFI firmware\n  machine: dpu\n  netboot mode: http\n  hint: set firmware to an EDK2 (OVMF or AAVMF) image, or remove netboot_mode"
+	_, _, err := commandForHost(StartRequest{Name: "dpu", Architecture: "arm64", NetbootProtocols: []string{"http"}}, Runtime{}, "arm64")
+	want := "HTTP-only network boot needs UEFI firmware\n  machine: dpu\n  netboot protocols: http\n  hint: set firmware to an EDK2 (OVMF or AAVMF) image, or remove netboot"
 	if err == nil || err.Error() != want {
 		t.Fatalf("error = %v, want %q", err, want)
 	}
-	_, _, err = commandForHost(StartRequest{Name: "dpu", Architecture: "arm64", Firmware: "/firmware/edk2.fd", NetbootMode: "pxe"}, Runtime{}, "arm64")
-	if err == nil || !strings.HasPrefix(err.Error(), "netboot mode is unsupported") {
+	// EDK2 has no runtime switch for UEFI HTTP boot, so PXE alone cannot be launched.
+	_, _, err = commandForHost(StartRequest{Name: "dpu", Architecture: "arm64", Firmware: "/firmware/edk2.fd", NetbootProtocols: []string{"pxe"}}, Runtime{}, "arm64")
+	if err == nil || !strings.HasPrefix(err.Error(), "netboot protocols are unsupported") {
 		t.Fatalf("error = %v", err)
 	}
 }

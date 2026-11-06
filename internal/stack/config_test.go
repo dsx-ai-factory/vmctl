@@ -885,15 +885,22 @@ func TestMultilineGuestEnvironment(t *testing.T) {
 	check(reloaded)
 }
 
-func TestNetbootModeStackConfiguration(t *testing.T) {
-	for _, field := range []string{"", "    netboot_mode: any\n", "    netboot_mode: http\n"} {
-		config, err := decode("/tmp/vm.yaml", []byte("vms:\n  dpu:\n    image: base\n    firmware: /firmware/edk2.fd\n"+field))
+func TestNetbootStackConfiguration(t *testing.T) {
+	for _, test := range []struct {
+		field string
+		want  []string
+	}{
+		{"", nil},
+		{"    netboot:\n      protocols: [http]\n", []string{"http"}},
+		{"    netboot:\n      protocols: [pxe, http]\n", nil},
+		{"    netboot:\n      protocols: [http, pxe]\n", nil},
+	} {
+		config, err := decode("/tmp/vm.yaml", []byte("vms:\n  dpu:\n    image: base\n    firmware: /firmware/edk2.fd\n"+test.field))
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(field), "netboot_mode:"))
-		if config.VMs["dpu"].NetbootMode != want {
-			t.Fatalf("field=%q: %+v", field, config.VMs["dpu"])
+		if got := config.VMs["dpu"].NetbootProtocols(); !reflect.DeepEqual(got, test.want) {
+			t.Fatalf("field=%q: protocols=%v want=%v", test.field, got, test.want)
 		}
 		encoded, err := Marshal(config)
 		if err != nil {
@@ -903,24 +910,34 @@ func TestNetbootModeStackConfiguration(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if roundtrip.VMs["dpu"].NetbootMode != want {
-			t.Fatal("round trip changed the netboot mode")
+		if !reflect.DeepEqual(roundtrip.VMs["dpu"].Netboot, config.VMs["dpu"].Netboot) {
+			t.Fatalf("round trip changed netboot: %+v", roundtrip.VMs["dpu"].Netboot)
 		}
 	}
+	firmware := "    firmware: /firmware/edk2.fd\n"
 	for _, test := range []struct{ yaml, want string }{
-		{"    firmware: /firmware/edk2.fd\n    netboot_mode: pxe\n", `VM "dpu" netboot_mode "pxe" is unsupported; use "any" or "http"`},
-		{"    netboot_mode: http\n", `VM "dpu" netboot_mode requires firmware`},
-		{"    firmware: /firmware/edk2.fd\n    netboot_mode: true\n", `line 5: field "netboot_mode" must be a string`},
+		{firmware + "    netboot:\n      protocols: [pxe]\n", `VM "dpu" netboot.protocols cannot disable "http": EDK2 firmware has no runtime setting that turns off UEFI HTTP boot`},
+		{firmware + "    netboot:\n      protocols: [tftp]\n", `VM "dpu" netboot.protocols "tftp" is unsupported; use "pxe" or "http"`},
+		{firmware + "    netboot:\n      protocols: [http, http]\n", `VM "dpu" netboot.protocols lists "http" more than once`},
+		{firmware + "    netboot:\n      protocols: []\n", `VM "dpu" netboot.protocols must list "http", or "pxe" and "http"`},
+		{firmware + "    netboot: {}\n", `VM "dpu" netboot.protocols must list "http", or "pxe" and "http"`},
+		{firmware + "    netboot:\n      protocols: [true]\n", `line 6: netboot protocols must be strings`},
+		{firmware + "    netboot:\n      order: [http]\n", `field order not found`},
+		{"    netboot:\n      protocols: [http]\n", `VM "dpu" netboot.protocols [http] requires firmware`},
 	} {
 		_, err := decode("/tmp/vm.yaml", []byte("vms:\n  dpu:\n    image: base\n"+test.yaml))
 		if err == nil || !strings.Contains(err.Error(), test.want) {
 			t.Fatalf("yaml=%q error=%v want %q", test.yaml, err, test.want)
 		}
 	}
-	if got := stackDiffEffectForMachineField(machinespec.FieldNetbootMode); got != stackDiffRecreate {
+	// The firmware default needs no firmware: it changes nothing.
+	if _, err := decode("/tmp/vm.yaml", []byte("vms:\n  dpu:\n    image: base\n    netboot:\n      protocols: [pxe, http]\n")); err != nil {
+		t.Fatal(err)
+	}
+	if got := stackDiffEffectForMachineField(machinespec.FieldNetbootProtocols); got != stackDiffRecreate {
 		t.Fatalf("effect=%s", got)
 	}
-	if got := machineDriftLabel(machinespec.FieldNetbootMode); got != "netboot mode" {
+	if got := machineDriftLabel(machinespec.FieldNetbootProtocols); got != "netboot protocols" {
 		t.Fatalf("label=%q", got)
 	}
 }

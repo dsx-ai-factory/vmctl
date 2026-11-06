@@ -570,8 +570,8 @@ func machineDriftLabel(field machinespec.Field) string {
 		return "NIC model"
 	case machinespec.FieldFirmware:
 		return "firmware"
-	case machinespec.FieldNetbootMode:
-		return "netboot mode"
+	case machinespec.FieldNetbootProtocols:
+		return "netboot protocols"
 	case machinespec.FieldNICs:
 		return "network configuration"
 	case machinespec.FieldAllowEgress:
