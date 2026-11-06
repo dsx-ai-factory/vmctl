@@ -15,6 +15,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/action"
 	"github.com/nvidia-dev/vmctl/internal/architecture"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/hostcheck"
 )
 
 const (
@@ -27,12 +28,8 @@ const (
 )
 
 // swtpmLocalCATools lists where distributions install swtpm_setup's
-// certificate tool.
-var swtpmLocalCATools = []string{
-	"/usr/lib/aarch64-linux-gnu/swtpm/swtpm-localca",
-	"/usr/lib/x86_64-linux-gnu/swtpm/swtpm-localca",
-	"/usr/bin/swtpm_localca",
-}
+// certificate tool; vm doctor checks the same paths.
+var swtpmLocalCATools = hostcheck.SwtpmLocalCATools
 
 // lookTPMExecutable is replaced in tests.
 var lookTPMExecutable = exec.LookPath

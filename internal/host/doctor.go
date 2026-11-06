@@ -118,6 +118,13 @@ func (i Inspector) Checks(ctx context.Context) ([]Check, error) {
 			if command.Name == "passt" {
 				detail = "required managed passt missing: " + command.Executable + "; run 'sudo vm host setup --apply'"
 			}
+			if command.Name == "swtpm" || command.Name == "swtpm_setup" || command.Name == "swtpm-localca" {
+				detail = command.Executable + " not found"
+				if len(command.Candidates) == 0 {
+					detail += " on PATH"
+				}
+				detail += "; VMs with tpm need swtpm and swtpm-tools; run 'sudo vm host setup --apply'"
+			}
 			if command.Name == "go" || command.Name == "cc" {
 				detail += "; to build devices, run 'sudo vm host setup --apply --device-builds'"
 			}

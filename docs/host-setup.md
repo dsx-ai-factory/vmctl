@@ -36,8 +36,11 @@ sudo vm host setup --apply --build-tools
 ```
 
 The required set includes QEMU, `qemu-img`, passt, iPXE ROMs, iproute2, OpenSSH,
-ACL, util-linux, WireGuard tools, Packer, and the host's systemd user manager
-with `systemctl`. On APT hosts, `vm` installs HashiCorp's HTTPS source with a
+ACL, util-linux, WireGuard tools, Packer, the `swtpm` and `swtpm-tools`
+packages that back VMs with a persistent TPM, and the host's systemd user manager
+with `systemctl`. `vm doctor` requires the `swtpm` emulator and the `swtpm_setup`
+and `swtpm-localca` tools it uses to manufacture a TPM; `swtpm-localca` is found
+in the distribution's library directory or as `/usr/bin/swtpm_localca`. On APT hosts, `vm` installs HashiCorp's HTTPS source with a
 repository-specific ASCII signing key and deb822 source. It does not use the
 deprecated `apt-key` command or trust the key for unrelated repositories. On
 DNF/YUM hosts, setup installs HashiCorp's RPM repository configuration. The

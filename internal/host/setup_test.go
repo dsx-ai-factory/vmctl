@@ -314,7 +314,7 @@ func TestDependenciesSelectDNFAndUseRPMPackageNames(t *testing.T) {
 		t.Fatalf("dnf updated=%v package installs=%#v", tools.dnf.updated, tools.dnf.packages)
 	}
 	packages := strings.Join(tools.dnf.packages[0], " ")
-	for _, want := range []string{"qemu-kvm-core", "qemu-img", "iproute", "openssh-clients", "gcc", "gcc-c++", "packer"} {
+	for _, want := range []string{"qemu-kvm-core", "qemu-img", "iproute", "openssh-clients", "gcc", "gcc-c++", "packer", "swtpm", "swtpm-tools"} {
 		if !strings.Contains(packages, want) {
 			t.Errorf("RPM package list %q does not contain %q", packages, want)
 		}
@@ -918,7 +918,7 @@ func TestDependenciesInstallUsesAptSemantics(t *testing.T) {
 		t.Fatalf("apt actions = %#v", actions)
 	}
 	installed := tools.apt.Installed()
-	for _, name := range []string{"wireguard-tools", "packer", "xorriso", "qemu-user-binfmt", "gcc-aarch64-linux-gnu"} {
+	for _, name := range []string{"wireguard-tools", "packer", "swtpm", "swtpm-tools", "xorriso", "qemu-user-binfmt", "gcc-aarch64-linux-gnu"} {
 		if !installed[name] {
 			t.Fatalf("installed packages missing %q: %#v", name, installed)
 		}

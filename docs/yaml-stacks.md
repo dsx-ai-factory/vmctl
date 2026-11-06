@@ -596,8 +596,8 @@ vms:
 `vm` runs one swtpm emulator per running VM and attaches it as `tpm-crb` on
 x86_64 and `tpm-tis-device` on AArch64 `virt`, so firmware and the guest kernel
 discover it without extra configuration. The host needs the `swtpm` and
-`swtpm-tools` packages; starting a TPM VM without them fails before QEMU
-starts.
+`swtpm-tools` packages, which `vm host setup --apply` installs and `vm doctor`
+checks; starting a TPM VM without them fails before QEMU starts.
 
 Like a manufactured TPM, a new TPM gets an endorsement-key (EK) certificate and
 a platform certificate, so attestation services that require an EK certificate

@@ -63,7 +63,9 @@ not part of the core compatibility promise.
 - Optional persistent TPM 2.0 per stack VM (`vms.<name>.tpm: {}`), backed by
   swtpm, with endorsement-key and platform certificates from one manufacturer
   CA per state directory. TPM state survives guest reboots, `vm stop`/`start`
-  and daemon restarts, and is destroyed with the machine.
+  and daemon restarts, and is destroyed with the machine. `vm host setup
+  --apply` installs `swtpm` and `swtpm-tools`, and `vm doctor` requires the
+  `swtpm` emulator and its `swtpm_setup` and `swtpm-localca` tools.
 - Crash-recoverable named-volume creation and deletion, stable guest block
   identities, explicit `stack down --volumes` cleanup, and volume list/inspect
   output containing the absolute raw backing-file path.

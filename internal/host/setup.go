@@ -34,6 +34,8 @@ import (
 var RuntimePackages = []string{
 	"qemu-system-x86", "qemu-system-arm", "qemu-efi-aarch64", "qemu-utils", "ipxe-qemu", "iproute2", "openssh-client",
 	"acl", "util-linux", "wireguard-tools", "apparmor", "packer", "build-essential", "curl", "xz-utils",
+	// swtpm backs stack VMs that declare tpm; swtpm-tools supplies swtpm_setup and swtpm-localca.
+	"swtpm", "swtpm-tools",
 }
 
 var nativeQEMUPackages = []string{"build-essential", "bzip2", "meson", "ninja-build", "pkg-config", "python3-venv", "python3-tomli", "libglib2.0-dev", "libpixman-1-dev", "zlib1g-dev", "libfdt-dev", "libslirp-dev", "curl", "xz-utils"}

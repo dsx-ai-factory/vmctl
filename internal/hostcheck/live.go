@@ -30,7 +30,7 @@ func (c *Live) Inspect() ([]Check, error) {
 	requirements := requirementsForHost(c.HostArchitecture)
 	checks := make([]Check, 0, len(requirements))
 	for _, requirement := range requirements {
-		path, err := lookup(requirement.Executable)
+		path, err := lookupRequirement(lookup, requirement)
 		if err != nil && !errors.Is(err, exec.ErrNotFound) && !errors.Is(err, os.ErrNotExist) {
 			return checks, fmt.Errorf("locate %s: %w", requirement.Executable, err)
 		}
@@ -41,6 +41,32 @@ func (c *Live) Inspect() ([]Check, error) {
 		checks = append(checks, requirement)
 	}
 	return checks, nil
+}
+
+func lookupRequirement(lookup func(string) (string, error), requirement Check) (string, error) {
+	if len(requirement.Candidates) == 0 {
+		return lookup(requirement.Executable)
+	}
+	err := error(exec.ErrNotFound)
+	for _, candidate := range requirement.Candidates {
+		path, candidateErr := lookup(candidate)
+		if candidateErr == nil {
+			return path, nil
+		}
+		if !errors.Is(candidateErr, exec.ErrNotFound) && !errors.Is(candidateErr, os.ErrNotExist) {
+			err = candidateErr
+		}
+	}
+	return "", err
+}
+
+// SwtpmLocalCATools lists where distributions install swtpm_setup's
+// certificate tool, which a persistent TPM uses to issue its endorsement-key
+// and platform certificates.
+var SwtpmLocalCATools = []string{
+	"/usr/lib/aarch64-linux-gnu/swtpm/swtpm-localca",
+	"/usr/lib/x86_64-linux-gnu/swtpm/swtpm-localca",
+	"/usr/bin/swtpm_localca",
 }
 
 var baseRequirements = []Check{
@@ -57,6 +83,11 @@ var baseRequirements = []Check{
 	{Name: "passt", Executable: passt.Executable, Required: true},
 	{Name: "wireguard", Executable: "wg", Required: true},
 	{Name: "packer", Executable: "packer", Required: true},
+	// Host setup installs swtpm and swtpm-tools for VMs that declare tpm: the
+	// emulator, the TPM manufacturing tool and its certificate tool.
+	{Name: "swtpm", Executable: "swtpm", Required: true},
+	{Name: "swtpm_setup", Executable: "swtpm_setup", Required: true},
+	{Name: "swtpm-localca", Executable: "swtpm-localca", Candidates: SwtpmLocalCATools, Required: true},
 	// Building native devices from source; published device packages need neither.
 	{Name: "cc", Executable: "cc"},
 	{Name: "go", Executable: "go"},
