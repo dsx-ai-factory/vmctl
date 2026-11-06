@@ -35,10 +35,11 @@ one is inserted, replacing any pending selection. A network-first definition arm
 one-shot state on the bound target; a disk-first definition disarms it. The
 daemon consumes the pending override only after a successful target launch.
 The shim also exposes `boot-once-media power-target MEDIA_ID`,
-`boot-selection power-target`, and `boot-default power-target` as explicit
-BMC extensions. They select one exact inserted medium, query pending and
-reserved intent, and cancel pending selection over the authenticated power
-vsock connection. See [BMC media boot once](../../../docs/bmc-media-boot-once.md)
+`boot-once-network power-target`, `boot-selection power-target`, and
+`boot-default power-target` as explicit BMC extensions. They select one exact
+inserted medium, arm a one-shot network boot without a domain XML file, query
+pending and reserved intent, and cancel pending selection over the
+authenticated power vsock connection. See [BMC media boot once](../../../docs/bmc-media-boot-once.md)
 for the protocol, recovery semantics, and firmware validation status.
 
 For virtual media, the shim accepts only bmc-mock's `domblklist --details`,

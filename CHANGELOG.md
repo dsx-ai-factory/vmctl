@@ -112,6 +112,10 @@ not part of the core compatibility promise.
 
 ### Fixed
 
+- The BMC `vm-bmc-virsh` shim accepts `boot-once-network power-target`, which
+  arms a one-shot network boot directly, like a network-first `define` but
+  without writing domain XML. The daemon already accepted the request; only
+  the shim command was missing.
 - The BMC virsh shim creates its media target record's directory
   (`/var/lib/vm-bmc-virsh`) when it is missing, so inserting or ejecting
   virtual media no longer fails in a BMC container that does not mount the
