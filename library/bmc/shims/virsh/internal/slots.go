@@ -67,6 +67,9 @@ func (s mediaSlots) save(path string) error {
 	if err != nil {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC virtual media targets cannot be encoded", Cause: err}
 	}
+	if err := ensureMediaSlotsDir(path); err != nil {
+		return err
+	}
 	pending, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.pending")
 	if err != nil {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC virtual media targets cannot be saved",
@@ -92,11 +95,27 @@ func removePending(path string) error {
 	return nil
 }
 
+// ensureMediaSlotsDir creates the record's directory when it is missing.
+// run-bmc-mock mounts a named volume there so the record outlives the
+// container; a BMC run without that volume still records its media, but the
+// record then lasts only as long as the container.
+func ensureMediaSlotsDir(path string) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC virtual media target directory cannot be created",
+			Fields: []diagnostic.Field{{Label: "expected directory", Value: dir}}, Cause: err}
+	}
+	return nil
+}
+
 // lockMediaSlots serializes the commands that change the target record.
 // bmc-mock can run two virsh commands at once, and each one reads the record,
 // changes the daemon's media and rewrites the record. The returned function
 // releases the lock.
 func lockMediaSlots(path string) (func() error, error) {
+	if err := ensureMediaSlotsDir(path); err != nil {
+		return nil, err
+	}
 	lockPath := path + ".lock"
 	file, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600) // #nosec G304 -- the shim's own lock path next to its record
 	if err != nil {
