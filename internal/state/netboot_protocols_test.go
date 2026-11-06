@@ -4,15 +4,16 @@
 package state
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/nvidia-dev/vmctl/internal/domain"
 )
 
-func TestNetbootModePersistsAndCanBeCleared(t *testing.T) {
+func TestNetbootProtocolsPersistAndCanBeCleared(t *testing.T) {
 	dir := t.TempDir()
 	store := MustNew(dir)
-	if err := store.Add(t.Context(), domain.Machine{ID: "dpu", Name: "dpu", State: domain.MachineStopped, NetbootMode: domain.NetbootModeHTTP}); err != nil {
+	if err := store.Add(t.Context(), domain.Machine{ID: "dpu", Name: "dpu", State: domain.MachineStopped, NetbootProtocols: []string{domain.NetbootProtocolHTTP}}); err != nil {
 		t.Fatal(err)
 	}
 	closeTestResource(t, store)
@@ -22,22 +23,22 @@ func TestNetbootModePersistsAndCanBeCleared(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.NetbootMode != domain.NetbootModeHTTP {
-		t.Fatalf("netboot mode = %q after reopen", m.NetbootMode)
+	if !reflect.DeepEqual(m.NetbootProtocols, []string{domain.NetbootProtocolHTTP}) {
+		t.Fatalf("netboot protocols = %v after reopen", m.NetbootProtocols)
 	}
-	if _, err := store.Update(t.Context(), m.ID, func(m *domain.Machine) error { m.NetbootMode = ""; return nil }); err != nil {
+	if _, err := store.Update(t.Context(), m.ID, func(m *domain.Machine) error { m.NetbootProtocols = nil; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	m, err = store.Resolve(t.Context(), "dpu")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.NetbootMode != "" {
-		t.Fatalf("netboot mode = %q, want cleared", m.NetbootMode)
+	if m.NetbootProtocols != nil {
+		t.Fatalf("netboot protocols = %v, want cleared", m.NetbootProtocols)
 	}
 }
 
-func TestNetbootModeMigrationLeavesExistingMachinesUnset(t *testing.T) {
+func TestNetbootProtocolsMigrationLeavesExistingMachinesUnset(t *testing.T) {
 	dir := t.TempDir()
 	db := openStoreAtMigrationVersion(t, dir, 51)
 	if _, err := db.ExecContext(t.Context(), `INSERT INTO machines (`+machineColumns+`) VALUES (
@@ -52,7 +53,7 @@ func TestNetbootModeMigrationLeavesExistingMachinesUnset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.NetbootMode != "" {
-		t.Fatalf("migration set netboot mode %q on an existing machine", m.NetbootMode)
+	if m.NetbootProtocols != nil {
+		t.Fatalf("migration set netboot protocols %v on an existing machine", m.NetbootProtocols)
 	}
 }

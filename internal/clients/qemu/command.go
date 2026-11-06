@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -162,14 +163,14 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 	if request.Firmware != "" {
 		args = append(args, "-bios", request.Firmware)
 	}
-	switch request.NetbootMode {
-	case "", domain.NetbootModeAny:
-	case domain.NetbootModeHTTP:
+	switch {
+	case request.NetbootProtocols == nil:
+	case slices.Equal(request.NetbootProtocols, []string{domain.NetbootProtocolHTTP}):
 		if request.Firmware == "" {
 			return "", nil, &diagnostic.Error{
-				Code: diagnostic.CodeInvalidInput, Summary: "netboot mode http needs UEFI firmware",
-				Fields: []diagnostic.Field{{Label: "machine", Value: request.Name}, {Label: "netboot mode", Value: request.NetbootMode}},
-				Hint:   "set firmware to an EDK2 (OVMF or AAVMF) image, or remove netboot_mode",
+				Code: diagnostic.CodeInvalidInput, Summary: "HTTP-only network boot needs UEFI firmware",
+				Fields: []diagnostic.Field{{Label: "machine", Value: request.Name}, {Label: "netboot protocols", Value: strings.Join(request.NetbootProtocols, ",")}},
+				Hint:   "set firmware to an EDK2 (OVMF or AAVMF) image, or remove netboot",
 			}
 		}
 		// EDK2 reads these fw_cfg knobs at boot. Without its PXE drivers the
@@ -180,9 +181,9 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 			"-fw_cfg", "name=opt/org.tianocore/IPv6PXESupport,string=no")
 	default:
 		return "", nil, &diagnostic.Error{
-			Code: diagnostic.CodeInvalidInput, Summary: "netboot mode is unsupported",
-			Fields: []diagnostic.Field{{Label: "machine", Value: request.Name}, {Label: "netboot mode", Value: request.NetbootMode}},
-			Hint:   "use " + domain.NetbootModeAny + " or " + domain.NetbootModeHTTP,
+			Code: diagnostic.CodeInvalidInput, Summary: "netboot protocols are unsupported",
+			Fields: []diagnostic.Field{{Label: "machine", Value: request.Name}, {Label: "netboot protocols", Value: strings.Join(request.NetbootProtocols, ",")}},
+			Hint:   "enable http, or pxe and http (the firmware default)",
 		}
 	}
 	networkBootDeviceID, networkBootAssigned := oneShotNetworkBootDevice(request, hostArchitecture)

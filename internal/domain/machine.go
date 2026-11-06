@@ -5,6 +5,7 @@ package domain
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/acceleration"
@@ -21,16 +22,29 @@ const (
 	MaximumMaxNICSlots = 33
 )
 
-// Netboot modes for a stack VM's firmware network boot.
+// Network boot protocols a stack VM's UEFI firmware may use. A machine's
+// netboot protocols are the set it enables, not an order: EDK2 creates the PXE
+// and HTTP boot options on the same NIC and decides their order itself.
 const (
-	// NetbootModeAny keeps the firmware's own network boot behavior. It is the
-	// default and is stored as unset.
-	NetbootModeAny = "any"
-	// NetbootModeHTTP limits UEFI network boot to HTTP boot: EDK2 firmware
-	// (OVMF/AAVMF) gets its IPv4 and IPv6 PXE support disabled through fw_cfg,
-	// as on hardware whose firmware network-boots over UEFI HTTP only.
-	NetbootModeHTTP = "http"
+	NetbootProtocolPXE  = "pxe"
+	NetbootProtocolHTTP = "http"
 )
+
+// CanonicalNetbootProtocols returns an enabled protocol set in its stored
+// form: nil for the firmware default (PXE and HTTP), otherwise sorted and
+// without duplicates. Callers validate the values first.
+func CanonicalNetbootProtocols(protocols []string) []string {
+	if len(protocols) == 0 {
+		return nil
+	}
+	set := slices.Clone(protocols)
+	slices.Sort(set)
+	set = slices.Compact(set)
+	if slices.Equal(set, []string{NetbootProtocolHTTP, NetbootProtocolPXE}) {
+		return nil
+	}
+	return set
+}
 
 type Machine struct {
 	ID                   string             `json:"id"`
@@ -51,7 +65,7 @@ type Machine struct {
 	Firmware             string             `json:"firmware,omitempty"`
 	FirmwareImage        string             `json:"firmware_image,omitempty"`
 	FirmwareDigest       string             `json:"firmware_digest,omitempty"`
-	NetbootMode          string             `json:"netboot_mode,omitempty"`
+	NetbootProtocols     []string           `json:"netboot_protocols,omitempty"`
 	CPUs                 int                `json:"cpus"`
 	HugetlbBacked        bool               `json:"hugetlb_backed,omitempty"`
 	MemoryMiB            int                `json:"memory_mib"`

@@ -79,8 +79,8 @@ func hydrateMachine(ctx context.Context, r sqlRunner, machine *domain.Machine) e
 	if err := r.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM machine_hugetlb WHERE machine_id = ?)", machine.ID).Scan(&machine.HugetlbBacked); err != nil {
 		return fmt.Errorf("load machine HugeTLB setting: %w", err)
 	}
-	if err := r.QueryRowContext(ctx, "SELECT mode FROM machine_netboot_mode WHERE machine_id = ?", machine.ID).Scan(&machine.NetbootMode); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("load machine netboot mode: %w", err)
+	if err := loadMachineNetbootProtocols(ctx, r, machine); err != nil {
+		return err
 	}
 	err := r.QueryRowContext(ctx, "SELECT image,digest FROM machine_firmware WHERE machine_id = ?", machine.ID).Scan(&machine.FirmwareImage, &machine.FirmwareDigest)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -303,4 +303,26 @@ FROM machine_observations WHERE machine_id = ? ORDER BY slot`, machine.ID)
 
 func closeRows(primary error, rows *sql.Rows) error {
 	return errors.Join(primary, rows.Close())
+}
+
+// loadMachineNetbootProtocols reads the machine's enabled netboot protocols,
+// sorted. No rows is the firmware default.
+func loadMachineNetbootProtocols(ctx context.Context, r sqlRunner, machine *domain.Machine) error {
+	rows, err := r.QueryContext(ctx, "SELECT protocol FROM machine_netboot_protocols WHERE machine_id = ? ORDER BY protocol", machine.ID)
+	if err != nil {
+		return fmt.Errorf("load machine netboot protocols: %w", err)
+	}
+	defer rows.Close()
+	machine.NetbootProtocols = nil
+	for rows.Next() {
+		var protocol string
+		if err := rows.Scan(&protocol); err != nil {
+			return fmt.Errorf("load machine netboot protocols: %w", err)
+		}
+		machine.NetbootProtocols = append(machine.NetbootProtocols, protocol)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("load machine netboot protocols: %w", err)
+	}
+	return nil
 }
