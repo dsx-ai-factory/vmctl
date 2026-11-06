@@ -8,8 +8,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"github.com/nvidia-dev/vmctl/internal/devicefs"
 	"github.com/nvidia-dev/vmctl/pkg/device"
+	"io"
+	"io/fs"
 	"os"
 	"testing"
 )
@@ -176,5 +179,119 @@ func TestNICVersionFields(t *testing.T) {
 		if _, err := ParseVersion(value); err == nil {
 			t.Fatalf("accepted %q", value)
 		}
+	}
+}
+
+// initializationFaultFS injects one I/O failure while preserving the bytes on
+// disk, so a newly opened store must recover without an in-memory cleanup.
+type initializationFaultFS struct {
+	device.LockedFileSystem
+	operation string
+	fired     bool
+}
+
+var errInitializationIO = errors.New("injected initialization I/O failure")
+
+func (f *initializationFaultFS) fail(operation string) bool {
+	if !f.fired && f.operation == operation {
+		f.fired = true
+		return true
+	}
+	return false
+}
+func (f *initializationFaultFS) MkdirAll(name string, mode fs.FileMode) error {
+	if f.fail("mkdir") {
+		return errInitializationIO
+	}
+	return f.LockedFileSystem.MkdirAll(name, mode)
+}
+func (f *initializationFaultFS) OpenFile(name string, flag int, mode fs.FileMode) (device.File, error) {
+	if f.fail("open") {
+		return nil, errInitializationIO
+	}
+	file, err := f.LockedFileSystem.OpenFile(name, flag, mode)
+	if err != nil {
+		return nil, err
+	}
+	return &initializationFaultFile{File: file, owner: f}, nil
+}
+func (f *initializationFaultFS) Rename(old, next string) error {
+	operation := "state-rename"
+	if next == "firmware" {
+		operation = "publish"
+	}
+	if f.fail(operation) {
+		return errInitializationIO
+	}
+	return f.LockedFileSystem.Rename(old, next)
+}
+func (f *initializationFaultFS) Sync(name string) error {
+	operation := "directory-sync"
+	if name == "." {
+		operation = "root-sync"
+	}
+	if f.fail(operation) {
+		return errInitializationIO
+	}
+	return f.LockedFileSystem.Sync(name)
+}
+
+type initializationFaultFile struct {
+	device.File
+	owner *initializationFaultFS
+}
+
+func (f *initializationFaultFile) Write(p []byte) (int, error) {
+	if f.owner.fail("write") {
+		return 0, errInitializationIO
+	}
+	if f.owner.fail("short-write") {
+		return f.File.Write(p[:len(p)/2])
+	}
+	return f.File.Write(p)
+}
+func (f *initializationFaultFile) Sync() error {
+	if f.owner.fail("file-sync") {
+		return errInitializationIO
+	}
+	return f.File.Sync()
+}
+func TestInitializationFailureCanBeRetriedAfterReopen(t *testing.T) {
+	for _, operation := range []string{"mkdir", "open", "write", "short-write", "file-sync", "state-rename", "directory-sync", "publish", "root-sync"} {
+		t.Run(operation, func(t *testing.T) {
+			path := t.TempDir()
+			s, close := openStore(t, path)
+			fault := &initializationFaultFS{LockedFileSystem: s.FS, operation: operation}
+			s.FS = fault
+			_, err := s.Read(t.Context(), true)
+			expected := errInitializationIO
+			if operation == "short-write" {
+				expected = io.ErrShortWrite
+			}
+			if !fault.fired || !errors.Is(err, expected) {
+				t.Fatalf("fault fired=%v err=%v", fault.fired, err)
+			}
+			close()
+			s, close = openStore(t, path)
+			defer close()
+			state, err := s.Read(t.Context(), true)
+			if err != nil || state.Phase != "idle" {
+				t.Fatalf("retry state=%+v err=%v", state, err)
+			}
+			data := []byte("firmware after recovered initialization")
+			m := image(data)
+			if _, err := s.Stage(t.Context(), m, bytes.NewReader(data)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.Activate(t.Context(), m.SHA256); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.FS.Remove("firmware/state.json"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.Read(t.Context(), false); err == nil {
+				t.Fatal("reinitialized established storage with missing state")
+			}
+		})
 	}
 }
