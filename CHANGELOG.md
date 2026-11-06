@@ -115,6 +115,15 @@ not part of the core compatibility promise.
 
 ### Fixed
 
+- The BMC `vm-bmc-virsh` shim accepts `boot-once-network power-target`, which
+  arms a one-shot network boot directly, like a network-first `define` but
+  without writing domain XML. The daemon already accepted the request; only
+  the shim command was missing.
+- The BMC virsh shim creates its media target record's directory
+  (`/var/lib/vm-bmc-virsh`) when it is missing, so inserting or ejecting
+  virtual media no longer fails in a BMC container that does not mount the
+  `vm-bmc-virsh-media` volume. Keeping the record across container recreation
+  still requires the volume.
 - Imported images allocate version numbers from the receiving catalog, so
   replacing an image advances local history without colliding with the
   source's version number.
@@ -127,6 +136,9 @@ not part of the core compatibility promise.
 - QEMU no longer refuses to start a machine with a config drive, a NIC, and an
   inserted medium or data volume: volumes now follow every explicitly
   addressed PCI device, so automatic placement cannot take the NIC's slot.
+- AF_VSOCK connections, such as `vm shell`, `vm cp`, and readiness and health
+  probes, wait for the caller's deadline instead of failing after Linux's
+  two-second connect timeout when the guest is slow to answer.
 
 ### Deprecated
 
