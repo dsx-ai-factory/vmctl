@@ -52,6 +52,7 @@ func main() {
 | `Port()` | Select behavior for the named attachment. |
 | `PCI(identity)` | Declare its PCI identity once. |
 | `BAR(size, read, write)` | Add one memory BAR; declaration order determines its index. |
+| `BAR64(size, read, write)` | Add a prefetchable 64-bit memory BAR and reserve its upper PCI slot. Later callbacks use physical BAR indices; the existing 4 KiB–1 GiB size bound applies. |
 | `BARReadMemory(bar, offset, size)` | Overlay page-aligned register memory for direct guest reads; retain BAR write callbacks. |
 | `INTx(level)` | Register the optional interrupt-level callback. |
 | `MSIX(vectors, pending)` | Declare up to 64 MSI-X vectors and their notification callback. |
