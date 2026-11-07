@@ -613,3 +613,11 @@ indexes are unique to that machine and are destroyed with it; a recreated
 machine gets a new TPM identity. Adding or removing `tpm` uses `vm stack up`'s
 restart flow and keeps the machine and its disks. Removing it keeps the stored
 TPM state, so adding it back restores the same TPM.
+
+A new TPM is manufactured in a staging directory next to its state directory
+and moved into place only after its certificates are written, so an interrupted
+manufacture leaves no TPM state and the next start manufactures it again. A
+TPM state directory without vmctl's manufacturing record is treated as
+unfinished and manufactured again. If the record exists but is damaged, the VM
+does not start; remove the TPM state directory to manufacture a new TPM, which
+changes the machine's TPM identity.

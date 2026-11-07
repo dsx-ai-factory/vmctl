@@ -6,6 +6,7 @@ package qemu
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -64,12 +65,10 @@ func TestNewTPMGetsCertificatesOnce(t *testing.T) {
 	defer func(saved []string) { swtpmLocalCATools = saved }(swtpmLocalCATools)
 	swtpmLocalCATools = []string{tool}
 	state, ca, config := filepath.Join(dir, "tpm"), filepath.Join(dir, "tpm-ca"), filepath.Join(dir, "run")
-	for _, d := range []string{state, config} {
-		if err := os.Mkdir(d, 0o700); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.Mkdir(config, 0o700); err != nil {
+		t.Fatal(err)
 	}
-	runner := &recordingRunner{}
+	runner := &swtpmSetupRunner{}
 	if err := manufactureTPM(context.Background(), runner, state, ca, config); err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +76,7 @@ func TestNewTPMGetsCertificatesOnce(t *testing.T) {
 		t.Fatalf("calls = %v", runner.calls)
 	}
 	joined := strings.Join(runner.calls[0], " ")
-	for _, want := range []string{"--tpmstate " + state, "--create-ek-cert", "--create-platform-cert", "--not-overwrite"} {
+	for _, want := range []string{"--tpmstate " + state + tpmStagingSuffix, "--create-ek-cert", "--create-platform-cert", "--not-overwrite"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("missing %q in %s", want, joined)
 		}
@@ -89,11 +88,182 @@ func TestNewTPMGetsCertificatesOnce(t *testing.T) {
 	if info, err := os.Stat(ca); err != nil || info.Mode().Perm() != 0o700 {
 		t.Fatalf("CA directory = %v, %v", info, err)
 	}
-	if err := os.WriteFile(filepath.Join(state, tpmStateFile), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	assertManufactured(t, state)
 	if err := manufactureTPM(context.Background(), runner, state, ca, config); err != nil || len(runner.calls) != 1 {
 		t.Fatalf("existing TPM state was manufactured again: %v %v", runner.calls, err)
+	}
+}
+
+// swtpmSetupRunner stands in for swtpm_setup. Like swtpm_setup, it writes
+// the TPM state file before its certificate tool runs; interrupt makes the
+// certificate step fail after that, as when swtpm_setup is killed there.
+type swtpmSetupRunner struct {
+	calls     [][]string
+	interrupt bool
+	identity  string
+}
+
+func (r *swtpmSetupRunner) Run(_ context.Context, name string, _ []*os.File, args ...string) error {
+	r.calls = append(r.calls, append([]string{name}, args...))
+	for i, arg := range args {
+		if arg == "--tpmstate" && i+1 < len(args) {
+			identity := r.identity
+			if identity == "" {
+				identity = fmt.Sprintf("ek-%d", len(r.calls))
+			}
+			if err := os.WriteFile(filepath.Join(args[i+1], tpmStateFile), []byte(identity), 0o600); err != nil {
+				return err
+			}
+		}
+	}
+	if r.interrupt {
+		return errors.New("swtpm-localca: signal: killed")
+	}
+	return nil
+}
+
+func newTPMFixture(t *testing.T) (state, ca, config string) {
+	t.Helper()
+	dir := t.TempDir()
+	tool := filepath.Join(dir, "swtpm-localca")
+	if err := os.WriteFile(tool, nil, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	saved := swtpmLocalCATools
+	t.Cleanup(func() { swtpmLocalCATools = saved })
+	swtpmLocalCATools = []string{tool}
+	config = filepath.Join(dir, "run")
+	if err := os.Mkdir(config, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(dir, "machine", "tpm"), filepath.Join(dir, "tpm-ca"), config
+}
+
+func assertManufactured(t *testing.T, state string) {
+	t.Helper()
+	complete, err := tpmManufactured(state)
+	if err != nil || !complete {
+		t.Fatalf("TPM state not complete: %v %v", complete, err)
+	}
+	if _, err := os.Stat(state + tpmStagingSuffix); !os.IsNotExist(err) {
+		t.Fatalf("staging directory left behind: %v", err)
+	}
+}
+
+// swtpm writes tpm2-00.permall before its certificate tool runs. An
+// interruption there must leave no state the next start treats as a
+// finished TPM; the next start manufactures it again.
+func TestInterruptedTPMManufacturingIsRetried(t *testing.T) {
+	state, ca, config := newTPMFixture(t)
+	if err := os.MkdirAll(filepath.Dir(state), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	interrupted := &swtpmSetupRunner{interrupt: true}
+	if err := manufactureTPM(context.Background(), interrupted, state, ca, config); err == nil {
+		t.Fatal("interrupted manufacturing reported success")
+	}
+	if _, err := os.Stat(state); !os.IsNotExist(err) {
+		t.Fatalf("interrupted manufacturing left TPM state: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(state+tpmStagingSuffix, tpmStateFile)); err != nil {
+		t.Fatalf("fixture did not simulate a partial state file: %v", err)
+	}
+	retry := &swtpmSetupRunner{}
+	if err := manufactureTPM(context.Background(), retry, state, ca, config); err != nil {
+		t.Fatal(err)
+	}
+	if len(retry.calls) != 1 {
+		t.Fatalf("retry calls = %v", retry.calls)
+	}
+	assertManufactured(t, state)
+}
+
+// State left by an interrupted run before the completion record existed has
+// a state file and no record. It is discarded and manufactured again rather
+// than started without certificates.
+func TestTPMStateWithoutCompletionRecordIsRemanufactured(t *testing.T) {
+	state, ca, config := newTPMFixture(t)
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(state, tpmStateFile), []byte("partial"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runner := &swtpmSetupRunner{identity: "fresh"}
+	if err := manufactureTPM(context.Background(), runner, state, ca, config); err != nil {
+		t.Fatal(err)
+	}
+	if len(runner.calls) != 1 {
+		t.Fatalf("incomplete TPM state was not manufactured again: %v", runner.calls)
+	}
+	assertManufactured(t, state)
+	if got, _ := os.ReadFile(filepath.Join(state, tpmStateFile)); string(got) != "fresh" {
+		t.Fatalf("state file = %q", got)
+	}
+}
+
+// A completed TPM keeps its identity across restarts.
+func TestManufacturedTPMKeepsItsIdentity(t *testing.T) {
+	state, ca, config := newTPMFixture(t)
+	if err := os.MkdirAll(filepath.Dir(state), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := manufactureTPM(context.Background(), &swtpmSetupRunner{identity: "ek-original"}, state, ca, config); err != nil {
+		t.Fatal(err)
+	}
+	again := &swtpmSetupRunner{}
+	for range 2 {
+		if err := manufactureTPM(context.Background(), again, state, ca, config); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(again.calls) != 0 {
+		t.Fatalf("manufactured TPM was manufactured again: %v", again.calls)
+	}
+	if got, _ := os.ReadFile(filepath.Join(state, tpmStateFile)); string(got) != "ek-original" {
+		t.Fatalf("TPM identity changed: %q", got)
+	}
+}
+
+// A damaged completion record, or a record whose state file is gone, is not
+// silently replaced: that would change a provisioned TPM's identity.
+func TestDamagedTPMStateIsReportedNotReplaced(t *testing.T) {
+	for _, tc := range []struct {
+		name, record string
+		stateFile    bool
+	}{
+		{"truncated record", `{"version":1,"ek_cert`, true},
+		{"incomplete record", `{"version":1,"ek_certificate":true}`, true},
+		{"missing state file", `{"version":1,"ek_certificate":true,"platform_certificate":true}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state, ca, config := newTPMFixture(t)
+			if err := os.MkdirAll(state, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(state, tpmManufacturedFile), []byte(tc.record), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if tc.stateFile {
+				if err := os.WriteFile(filepath.Join(state, tpmStateFile), []byte("ek"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			runner := &swtpmSetupRunner{}
+			err := manufactureTPM(context.Background(), runner, state, ca, config)
+			var diag *diagnostic.Error
+			if !errors.As(err, &diag) || diag.Code != diagnostic.CodeConflict {
+				t.Fatalf("err = %v", err)
+			}
+			if len(runner.calls) != 0 {
+				t.Fatalf("damaged TPM state was replaced: %v", runner.calls)
+			}
+			if tc.stateFile {
+				if got, _ := os.ReadFile(filepath.Join(state, tpmStateFile)); string(got) != "ek" {
+					t.Fatalf("damaged TPM state was modified: %q", got)
+				}
+			}
+		})
 	}
 }
 
@@ -132,6 +302,9 @@ func TestStartTPMLaunchesPersistentEmulator(t *testing.T) {
 	}
 	// An already-manufactured TPM keeps its identity: only swtpm runs.
 	if err := os.WriteFile(filepath.Join(state, tpmStateFile), []byte("ek"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(state, tpmManufacturedFile), []byte(`{"version":1,"ek_certificate":true,"platform_certificate":true}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	directory, err := os.Open(dir)

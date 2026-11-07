@@ -65,7 +65,9 @@ not part of the core compatibility promise.
   CA per state directory. TPM state survives guest reboots, `vm stop`/`start`
   and daemon restarts, and is destroyed with the machine. `vm host setup
   --apply` installs `swtpm` and `swtpm-tools`, and `vm doctor` requires the
-  `swtpm` emulator and its `swtpm_setup` and `swtpm-localca` tools.
+  `swtpm` emulator and its `swtpm_setup` and `swtpm-localca` tools. A TPM is
+  manufactured in a staging directory and committed only once its certificates
+  exist, so an interrupted manufacture is retried rather than kept.
 - Crash-recoverable named-volume creation and deletion, stable guest block
   identities, explicit `stack down --volumes` cleanup, and volume list/inspect
   output containing the absolute raw backing-file path.

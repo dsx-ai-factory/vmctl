@@ -5,6 +5,7 @@ package qemu
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -25,7 +26,27 @@ const (
 	// tpmStateFile is the swtpm TPM 2.0 state that holds the endorsement key,
 	// its certificate and the NV indexes.
 	tpmStateFile = "tpm2-00.permall"
+	// tpmManufacturedFile marks a TPM state directory whose manufacturing
+	// finished: swtpm_setup created the endorsement key and wrote both
+	// certificates. swtpm writes tpmStateFile before its certificate tool
+	// runs, so that file alone does not mean the TPM is complete.
+	tpmManufacturedFile = "vmctl-manufactured.json"
+	// tpmStagingSuffix names the sibling directory a new TPM is manufactured
+	// in. It is renamed to the state directory only once complete, so the
+	// state directory is either absent or fully manufactured.
+	tpmStagingSuffix = ".manufacturing"
 )
+
+// tpmManufactureRecord is the content of tpmManufacturedFile.
+type tpmManufactureRecord struct {
+	Version             int  `json:"version"`
+	EKCertificate       bool `json:"ek_certificate"`
+	PlatformCertificate bool `json:"platform_certificate"`
+}
+
+func (r tpmManufactureRecord) complete() bool {
+	return r.Version == 1 && r.EKCertificate && r.PlatformCertificate
+}
 
 // swtpmLocalCATools lists where distributions install swtpm_setup's
 // certificate tool; vm doctor checks the same paths.
@@ -53,11 +74,32 @@ func tpmToolsUnavailable(missing string, cause error) error {
 
 // manufactureTPM gives a new TPM the endorsement-key and platform
 // certificates real TPMs ship with, signed by the CA in caDir. Attestation
-// refuses a TPM whose endorsement key has no certificate. An existing TPM is
-// never manufactured again.
+// refuses a TPM whose endorsement key has no certificate.
+//
+// A TPM is manufactured in a sibling staging directory. Only after
+// swtpm_setup and its certificate tool succeed is the completion record
+// written there (atomically) and the staging directory renamed to stateDir.
+// An interrupted run therefore leaves no stateDir, and the next call starts
+// over from a fresh staging directory. A stateDir with a valid completion
+// record is never manufactured again, so the TPM keeps its identity.
+//
+// A stateDir without the record can only come from manufacturing that never
+// finished, including state written before this record existed. Its
+// endorsement key may lack certificates and nothing cheap can tell, so it is
+// discarded and the TPM manufactured again. A record that exists but cannot
+// be read is not discarded: that is damage to a completed TPM, and replacing
+// it would silently change the TPM's identity.
 func manufactureTPM(ctx context.Context, runner Runner, stateDir, caDir, configDir string) error {
-	if _, err := os.Stat(filepath.Join(stateDir, tpmStateFile)); err == nil {
-		return nil
+	complete, err := tpmManufactured(stateDir)
+	if err != nil || complete {
+		return err
+	}
+	if _, err := os.Lstat(stateDir); err == nil {
+		if err := action.Do(ctx, "discard incomplete TPM state", func() error {
+			return discardTPMDir(stateDir)
+		}); err != nil {
+			return fmt.Errorf("discard incomplete TPM state: %w", err)
+		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("inspect TPM state: %w", err)
 	}
@@ -74,6 +116,13 @@ func manufactureTPM(ctx context.Context, runner Runner, stateDir, caDir, configD
 	if err := os.MkdirAll(caDir, 0o700); err != nil {
 		return fmt.Errorf("create TPM CA directory: %w", err)
 	}
+	staging := stateDir + tpmStagingSuffix
+	if err := discardTPMDir(staging); err != nil {
+		return fmt.Errorf("discard interrupted TPM manufacturing: %w", err)
+	}
+	if err := os.MkdirAll(staging, 0o700); err != nil {
+		return fmt.Errorf("create TPM staging directory: %w", err)
+	}
 	// swtpm-localca creates its own CA in caDir when caDir holds none.
 	files := map[string]string{
 		"swtpm-localca.conf":    fmt.Sprintf("statedir = %[1]s\nsigningkey = %[1]s/signkey.pem\nissuercert = %[1]s/issuercert.pem\ncertserial = %[1]s/certserial\n", caDir),
@@ -87,13 +136,106 @@ func manufactureTPM(ctx context.Context, runner Runner, stateDir, caDir, configD
 		}
 	}
 	if err := action.Do(ctx, "manufacture TPM", func() error {
-		return runner.Run(ctx, "swtpm_setup", nil, "--tpm2", "--tpmstate", stateDir,
+		return runner.Run(ctx, "swtpm_setup", nil, "--tpm2", "--tpmstate", staging,
 			"--config", filepath.Join(configDir, "swtpm_setup.conf"),
 			"--create-ek-cert", "--create-platform-cert", "--lock-nvram", "--not-overwrite")
 	}); err != nil {
 		return fmt.Errorf("manufacture TPM: %w", err)
 	}
+	if info, err := os.Stat(filepath.Join(staging, tpmStateFile)); err != nil || !info.Mode().IsRegular() {
+		return fmt.Errorf("manufacture TPM: swtpm_setup left no %s", tpmStateFile)
+	}
+	record, err := json.Marshal(tpmManufactureRecord{Version: 1, EKCertificate: true, PlatformCertificate: true})
+	if err != nil {
+		return err
+	}
+	if err := writeFileSynced(staging, tpmManufacturedFile, record); err != nil {
+		return fmt.Errorf("record TPM manufacturing: %w", err)
+	}
+	if err := os.Rename(staging, stateDir); err != nil {
+		return fmt.Errorf("commit manufactured TPM: %w", err)
+	}
+	if err := syncDir(filepath.Dir(stateDir)); err != nil {
+		return fmt.Errorf("commit manufactured TPM: %w", err)
+	}
 	return nil
+}
+
+// tpmManufactured reports whether stateDir holds a completely manufactured
+// TPM. A missing directory is not an error.
+func tpmManufactured(stateDir string) (bool, error) {
+	data, err := os.ReadFile(filepath.Join(stateDir, tpmManufacturedFile)) // #nosec G304 -- fixed record name in the machine's managed TPM state directory
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("inspect TPM state: %w", err)
+	}
+	var record tpmManufactureRecord
+	if err := json.Unmarshal(data, &record); err != nil || !record.complete() {
+		return false, damagedTPM(stateDir, "its manufacturing record is unreadable")
+	}
+	if info, err := os.Stat(filepath.Join(stateDir, tpmStateFile)); err != nil || !info.Mode().IsRegular() {
+		return false, damagedTPM(stateDir, "its state file is missing")
+	}
+	return true, nil
+}
+
+func damagedTPM(stateDir, reason string) error {
+	return &diagnostic.Error{
+		Code: diagnostic.CodeConflict, Summary: "TPM state is damaged: " + reason,
+		Fields: []diagnostic.Field{{Label: "TPM state", Value: stateDir}},
+		Hint:   "remove the TPM state directory to manufacture a new TPM; the machine's TPM identity changes",
+	}
+}
+
+// discardTPMDir removes a TPM state or staging directory that does not hold
+// a completed TPM. Only that one directory is removed.
+func discardTPMDir(path string) error {
+	if path == "" || filepath.Clean(path) == string(filepath.Separator) {
+		return fmt.Errorf("refusing to remove %q", path)
+	}
+	if err := os.RemoveAll(path); err != nil {
+		return err
+	}
+	return syncDir(filepath.Dir(path))
+}
+
+func writeFileSynced(dir, name string, data []byte) error {
+	temp, err := os.CreateTemp(dir, "."+name+".*")
+	if err != nil {
+		return err
+	}
+	tempName := temp.Name()
+	defer func() { _ = os.Remove(tempName) }()
+	if _, err := temp.Write(data); err != nil {
+		_ = temp.Close()
+		return err
+	}
+	if err := temp.Chmod(0o600); err != nil {
+		_ = temp.Close()
+		return err
+	}
+	if err := temp.Sync(); err != nil {
+		_ = temp.Close()
+		return err
+	}
+	if err := temp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tempName, filepath.Join(dir, name)); err != nil {
+		return err
+	}
+	return syncDir(dir)
+}
+
+func syncDir(path string) error {
+	directory, err := os.Open(path) // #nosec G304 -- path is a managed TPM state directory or its parent being durably synchronized
+	if err != nil {
+		return err
+	}
+	defer func() { _ = directory.Close() }()
+	return directory.Sync()
 }
 
 // startTPM launches a TPM 2.0 emulator whose state persists in
@@ -117,8 +259,9 @@ func (c *Live) startTPM(ctx context.Context, request StartRequest, runtime Runti
 			return noop, err
 		}
 	}
-	if err := os.MkdirAll(request.TPMStateDir, 0o700); err != nil {
-		return noop, fmt.Errorf("create TPM state directory: %w", err)
+	// The state directory itself appears only once its TPM is manufactured.
+	if err := os.MkdirAll(filepath.Dir(request.TPMStateDir), 0o700); err != nil {
+		return noop, fmt.Errorf("create TPM state parent directory: %w", err)
 	}
 	runner := c.Runner
 	if runner == nil {
