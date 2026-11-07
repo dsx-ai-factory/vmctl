@@ -109,6 +109,7 @@ type StartRequest struct {
 	SMBIOSProduct      string
 	SMBIOSSerial       string
 	NICModel           string
+	DiskModel          string
 	Firmware           string
 	NetbootProtocols   []string
 	CPUs               int

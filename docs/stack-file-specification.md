@@ -94,6 +94,7 @@ vms:
       manufacturer: Example
       product: Controller
       serial: CTRL-001
+    disk_model: nvme
     nic_model: virtio-net-pci
     firmware: ./firmware/OVMF.fd
     cpus: 4
@@ -508,6 +509,7 @@ Each `vms` key is the stack-local VM name.
 | `machine_type` | string | no | architecture-specific runtime default | QEMU machine selection and properties; changes preserve the VM and use the restart confirmation flow. |
 | `cpu_model` | string | no | image or runtime default | Final QEMU CPU model expression override, such as `max` or `max,+feature`. |
 | `smbios` | mapping | no | empty platform identity | SMBIOS system and baseboard identity override. |
+| `disk_model` | string | no | `virtio-blk-pci` | Primary disk controller: `virtio-blk-pci` or `nvme`. Changing the effective model requires VM recreation; additional volumes are unaffected. |
 | `nic_model` | string | no | runtime platform default | QEMU NIC model and optional device properties. |
 | `firmware` | string path or mapping (0.5–0.7) | no | runtime platform default | QEMU boot firmware file or OCI package. |
 | `netboot` | mapping | no | firmware default | Network boot protocols the EDK2 firmware enables; see below. |

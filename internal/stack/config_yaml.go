@@ -21,6 +21,11 @@ var yamlLine = regexp.MustCompile(`\bline ([0-9]+)\b`)
 func (vm *VMConfig) UnmarshalYAML(node *yaml.Node) error {
 	for i := 0; i+1 < len(node.Content); i += 2 {
 		switch node.Content[i].Value {
+		case "disk_model":
+			value := node.Content[i+1]
+			if value.Kind != yaml.ScalarNode || value.Tag != "!!str" || value.Value == "" {
+				return fmt.Errorf("line %d: disk_model must be a nonempty string", value.Line)
+			}
 		case "hugetlb_backed":
 			value := node.Content[i+1]
 			if value.Kind != yaml.ScalarNode || value.Tag != "!!bool" {

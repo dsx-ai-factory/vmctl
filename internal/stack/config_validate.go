@@ -93,6 +93,9 @@ func (c Config) Validate() error {
 	buildOwners := make(map[string]string)
 	for _, name := range SortedKeys(c.VMs) {
 		vm := c.VMs[name]
+		if err := domain.ValidateDiskModel(name, vm.DiskModel); err != nil {
+			return err
+		}
 		if vm.FirmwareImage != nil {
 			if version != FormatVersionV5 && version != FormatVersionV6 && version != FormatVersionV7 {
 				return fmt.Errorf("VM %q firmware image requires stack format 0.5", name)
