@@ -82,31 +82,39 @@ func TestNewTPMGetsCertificatesOnce(t *testing.T) {
 		}
 	}
 	localca, err := os.ReadFile(filepath.Join(config, "swtpm-localca.conf"))
-	if err != nil || !strings.Contains(string(localca), "statedir = "+ca) {
+	if err != nil || !strings.Contains(string(localca), "statedir = "+ca+tpmCAStagingSuffix) {
 		t.Fatalf("local CA config = %q, %v", localca, err)
 	}
 	if info, err := os.Stat(ca); err != nil || info.Mode().Perm() != 0o700 {
 		t.Fatalf("CA directory = %v, %v", info, err)
 	}
+	assertCA(t, ca)
 	assertManufactured(t, state)
 	if err := manufactureTPM(context.Background(), runner, state, ca, config); err != nil || len(runner.calls) != 1 {
 		t.Fatalf("existing TPM state was manufactured again: %v %v", runner.calls, err)
 	}
 }
 
-// swtpmSetupRunner stands in for swtpm_setup. Like swtpm_setup, it writes
-// the TPM state file before its certificate tool runs; interrupt makes the
-// certificate step fail after that, as when swtpm_setup is killed there.
+// swtpmSetupRunner stands in for swtpm_setup and its swtpm-localca
+// certificate tool. Like swtpm_setup, it writes the TPM state file before the
+// certificate tool runs. interrupt fails the certificate step right after
+// that; interruptCA fails it partway through creating a new CA.
 type swtpmSetupRunner struct {
-	calls     [][]string
-	interrupt bool
-	identity  string
+	calls       [][]string
+	interrupt   bool
+	interruptCA bool
+	identity    string
 }
 
 func (r *swtpmSetupRunner) Run(_ context.Context, name string, _ []*os.File, args ...string) error {
 	r.calls = append(r.calls, append([]string{name}, args...))
+	config := ""
 	for i, arg := range args {
-		if arg == "--tpmstate" && i+1 < len(args) {
+		if i+1 >= len(args) {
+			break
+		}
+		switch arg {
+		case "--tpmstate":
 			identity := r.identity
 			if identity == "" {
 				identity = fmt.Sprintf("ek-%d", len(r.calls))
@@ -114,12 +122,45 @@ func (r *swtpmSetupRunner) Run(_ context.Context, name string, _ []*os.File, arg
 			if err := os.WriteFile(filepath.Join(args[i+1], tpmStateFile), []byte(identity), 0o600); err != nil {
 				return err
 			}
+		case "--config":
+			config = args[i+1]
 		}
 	}
 	if r.interrupt {
 		return errors.New("swtpm-localca: signal: killed")
 	}
-	return nil
+	ca, err := localCAStateDir(filepath.Dir(config))
+	if err != nil {
+		return err
+	}
+	if !regularNonEmpty(filepath.Join(ca, tpmCASigningKey)) {
+		if err := os.WriteFile(filepath.Join(ca, tpmCARootPrefix+"privkey.pem"), []byte("root key"), 0o600); err != nil {
+			return err
+		}
+		if r.interruptCA {
+			return errors.New("swtpm-localca: signal: killed while creating its CA")
+		}
+		for _, f := range []string{tpmCARootPrefix + "cert.pem", tpmCASigningKey, tpmCAIssuerCert} {
+			if err := os.WriteFile(filepath.Join(ca, f), []byte(f), 0o600); err != nil {
+				return err
+			}
+		}
+	}
+	return os.WriteFile(filepath.Join(ca, tpmCACertSerial), []byte(fmt.Sprint(len(r.calls))), 0o600)
+}
+
+// localCAStateDir reads the CA directory swtpm-localca was configured with.
+func localCAStateDir(configDir string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(configDir, "swtpm-localca.conf"))
+	if err != nil {
+		return "", err
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if value, ok := strings.CutPrefix(line, "statedir = "); ok {
+			return value, nil
+		}
+	}
+	return "", errors.New("no statedir in swtpm-localca.conf")
 }
 
 func newTPMFixture(t *testing.T) (state, ca, config string) {
@@ -346,5 +387,139 @@ func TestStartTPMLaunchesPersistentEmulator(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, tpmPIDName)); !os.IsNotExist(err) {
 		t.Fatalf("stale TPM PID file kept: %v", err)
+	}
+}
+
+func assertCA(t *testing.T, ca string) {
+	t.Helper()
+	complete, err := inspectTPMCA(ca)
+	if err != nil || !complete {
+		t.Fatalf("TPM CA not complete: %v %v", complete, err)
+	}
+	if _, err := os.Stat(ca + tpmCAStagingSuffix); !os.IsNotExist(err) {
+		t.Fatalf("CA staging directory left behind: %v", err)
+	}
+}
+
+// swtpm-localca creates the CA during the first TPM's certificate step. An
+// interruption there must not leave a half-built CA that later TPMs are
+// signed with; the next start creates the CA again.
+func TestInterruptedTPMCACreationIsRetried(t *testing.T) {
+	state, ca, config := newTPMFixture(t)
+	if err := manufactureTPM(context.Background(), &swtpmSetupRunner{interruptCA: true}, state, ca, config); err == nil {
+		t.Fatal("interrupted CA creation reported success")
+	}
+	if _, err := os.Stat(ca); !os.IsNotExist(err) {
+		t.Fatalf("interrupted CA creation left a CA: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(ca+tpmCAStagingSuffix, tpmCARootPrefix+"privkey.pem")); err != nil {
+		t.Fatalf("fixture did not simulate a partial CA: %v", err)
+	}
+	if err := manufactureTPM(context.Background(), &swtpmSetupRunner{}, state, ca, config); err != nil {
+		t.Fatal(err)
+	}
+	assertCA(t, ca)
+	assertManufactured(t, state)
+}
+
+// A CA left half-built by swtpm-localca writing into the CA directory
+// directly, before it issued any certificate, is rebuilt.
+func TestPartialUnusedTPMCAIsRebuilt(t *testing.T) {
+	state, ca, config := newTPMFixture(t)
+	if err := os.MkdirAll(ca, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ca, tpmCARootPrefix+"privkey.pem"), []byte("root key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := manufactureTPM(context.Background(), &swtpmSetupRunner{}, state, ca, config); err != nil {
+		t.Fatal(err)
+	}
+	assertCA(t, ca)
+}
+
+// A completed CA signs every later TPM; it is never recreated.
+func TestCompletedTPMCAIsKept(t *testing.T) {
+	state, ca, config := newTPMFixture(t)
+	if err := manufactureTPM(context.Background(), &swtpmSetupRunner{}, state, ca, config); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ca, tpmCASigningKey), []byte("original signing key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	second := filepath.Join(filepath.Dir(filepath.Dir(state)), "machine-2", "tpm")
+	if err := manufactureTPM(context.Background(), &swtpmSetupRunner{}, second, ca, config); err != nil {
+		t.Fatal(err)
+	}
+	localca, _ := os.ReadFile(filepath.Join(config, "swtpm-localca.conf"))
+	if !strings.Contains(string(localca), "statedir = "+ca+"\n") {
+		t.Fatalf("second TPM not signed by the existing CA: %q", localca)
+	}
+	if got, _ := os.ReadFile(filepath.Join(ca, tpmCASigningKey)); string(got) != "original signing key" {
+		t.Fatalf("CA signing key replaced: %q", got)
+	}
+	assertManufactured(t, second)
+}
+
+// An operator-provided CA (signing key and issuer certificate, no vmctl
+// record) is used as is.
+func TestOperatorTPMCAIsUsedAsIs(t *testing.T) {
+	state, ca, config := newTPMFixture(t)
+	if err := os.MkdirAll(ca, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{tpmCASigningKey, tpmCAIssuerCert} {
+		if err := os.WriteFile(filepath.Join(ca, f), []byte("operator "+f), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := manufactureTPM(context.Background(), &swtpmSetupRunner{}, state, ca, config); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{tpmCASigningKey, tpmCAIssuerCert} {
+		if got, _ := os.ReadFile(filepath.Join(ca, f)); string(got) != "operator "+f {
+			t.Fatalf("operator CA %s replaced: %q", f, got)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(ca, tpmCARecordFile)); !os.IsNotExist(err) {
+		t.Fatalf("operator CA was marked as vmctl's: %v", err)
+	}
+}
+
+// A CA that is incomplete but has signed TPMs, or an operator CA staged only
+// in part, is reported and left as it is.
+func TestDamagedTPMCAIsReportedNotReplaced(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		files []string
+	}{
+		{"issued certificates, signing key lost", []string{tpmCARootPrefix + "cert.pem", tpmCAIssuerCert, tpmCACertSerial}},
+		{"operator CA without its issuer certificate", []string{tpmCASigningKey}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state, ca, config := newTPMFixture(t)
+			if err := os.MkdirAll(ca, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range tc.files {
+				if err := os.WriteFile(filepath.Join(ca, f), []byte(f), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			runner := &swtpmSetupRunner{}
+			err := manufactureTPM(context.Background(), runner, state, ca, config)
+			var diag *diagnostic.Error
+			if !errors.As(err, &diag) || diag.Code != diagnostic.CodeConflict {
+				t.Fatalf("err = %v", err)
+			}
+			if len(runner.calls) != 0 {
+				t.Fatalf("manufactured with a damaged CA: %v", runner.calls)
+			}
+			for _, f := range tc.files {
+				if got, _ := os.ReadFile(filepath.Join(ca, f)); string(got) != f {
+					t.Fatalf("damaged CA file %s modified: %q", f, got)
+				}
+			}
+		})
 	}
 }

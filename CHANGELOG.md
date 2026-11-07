@@ -67,7 +67,9 @@ not part of the core compatibility promise.
   --apply` installs `swtpm` and `swtpm-tools`, and `vm doctor` requires the
   `swtpm` emulator and its `swtpm_setup` and `swtpm-localca` tools. A TPM is
   manufactured in a staging directory and committed only once its certificates
-  exist, so an interrupted manufacture is retried rather than kept.
+  exist, so an interrupted manufacture is retried rather than kept. The
+  manufacturer CA swtpm creates is committed the same way, and a CA that has
+  signed TPMs, or an operator's CA, is never replaced.
 - Crash-recoverable named-volume creation and deletion, stable guest block
   identities, explicit `stack down --volumes` cleanup, and volume list/inspect
   output containing the absolute raw backing-file path.

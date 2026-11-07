@@ -606,7 +606,15 @@ every TPM in that state directory. If the directory holds no CA when the first
 TPM is created, swtpm creates one there. To use your own CA, place its
 `signkey.pem` and `issuercert.pem` in `<state>/tpm-ca` (mode 0700) before the
 first TPM VM starts. Attestation services trust `issuercert.pem` (and its root,
-`swtpm-localca-rootca-cert.pem`, when swtpm created the CA).
+`swtpm-localca-rootca-cert.pem`, when swtpm created the CA). A CA that swtpm
+creates is built in `<state>/tpm-ca.creating` and moved into place only once
+its signing key and issuer certificate exist, so an interrupted first start
+leaves no CA and the next start creates it again. vmctl never modifies a CA
+that has both files. If `<state>/tpm-ca` holds only part of a CA, vmctl
+rebuilds it only when swtpm created it and it has issued no certificate (no
+`certserial`); otherwise the VM does not start and reports the CA, because
+replacing it would invalidate the certificates of every TPM it signed, or
+replace an operator's key.
 
 The TPM state lives in the machine's storage directory, so its EK and NV
 indexes are unique to that machine and are destroyed with it; a recreated

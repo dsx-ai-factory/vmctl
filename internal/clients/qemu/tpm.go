@@ -11,7 +11,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/nvidia-dev/vmctl/internal/action"
 	"github.com/nvidia-dev/vmctl/internal/architecture"
@@ -35,6 +38,19 @@ const (
 	// in. It is renamed to the state directory only once complete, so the
 	// state directory is either absent or fully manufactured.
 	tpmStagingSuffix = ".manufacturing"
+	// A CA that vmctl lets swtpm-localca create is built in a sibling staging
+	// directory and committed with tpmCARecordFile only once its signing key
+	// and issuer certificate exist.
+	tpmCAStagingSuffix = ".creating"
+	tpmCARecordFile    = "vmctl-ca.json"
+	tpmCASigningKey    = "signkey.pem"
+	tpmCAIssuerCert    = "issuercert.pem"
+	// tpmCACertSerial is written by swtpm-localca when it issues a
+	// certificate, so its presence means TPM certificates chain to this CA.
+	tpmCACertSerial = "certserial"
+	// tpmCARootPrefix names the root CA files swtpm-localca writes when it
+	// creates a CA itself; an operator-provided CA has none of them.
+	tpmCARootPrefix = "swtpm-localca-rootca-"
 )
 
 // tpmManufactureRecord is the content of tpmManufacturedFile.
@@ -113,8 +129,33 @@ func manufactureTPM(ctx context.Context, runner Runner, stateDir, caDir, configD
 	if tool == "" {
 		return tpmToolsUnavailable("swtpm-localca", nil)
 	}
-	if err := os.MkdirAll(caDir, 0o700); err != nil {
-		return fmt.Errorf("create TPM CA directory: %w", err)
+	// Every TPM in a state directory shares caDir. Hold its lock while the CA
+	// may be created and a TPM is signed with it, so two machines starting at
+	// once cannot both create (and one discard) the CA.
+	unlock, err := lockTPMCA(ctx, caDir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	caComplete, err := inspectTPMCA(caDir)
+	if err != nil {
+		return err
+	}
+	// signingDir is where swtpm-localca reads (or, for a new CA, creates) the
+	// CA for this run: caDir itself, or a staging directory committed below.
+	signingDir, caStaging := caDir, ""
+	if !caComplete {
+		if err := discardTPMDir(caDir); err != nil {
+			return fmt.Errorf("discard incomplete TPM CA: %w", err)
+		}
+		caStaging = caDir + tpmCAStagingSuffix
+		if err := discardTPMDir(caStaging); err != nil {
+			return fmt.Errorf("discard interrupted TPM CA creation: %w", err)
+		}
+		if err := os.MkdirAll(caStaging, 0o700); err != nil {
+			return fmt.Errorf("create TPM CA staging directory: %w", err)
+		}
+		signingDir = caStaging
 	}
 	staging := stateDir + tpmStagingSuffix
 	if err := discardTPMDir(staging); err != nil {
@@ -123,9 +164,9 @@ func manufactureTPM(ctx context.Context, runner Runner, stateDir, caDir, configD
 	if err := os.MkdirAll(staging, 0o700); err != nil {
 		return fmt.Errorf("create TPM staging directory: %w", err)
 	}
-	// swtpm-localca creates its own CA in caDir when caDir holds none.
+	// swtpm-localca creates its own CA in signingDir when it holds none.
 	files := map[string]string{
-		"swtpm-localca.conf":    fmt.Sprintf("statedir = %[1]s\nsigningkey = %[1]s/signkey.pem\nissuercert = %[1]s/issuercert.pem\ncertserial = %[1]s/certserial\n", caDir),
+		"swtpm-localca.conf":    fmt.Sprintf("statedir = %[1]s\nsigningkey = %[1]s/signkey.pem\nissuercert = %[1]s/issuercert.pem\ncertserial = %[1]s/certserial\n", signingDir),
 		"swtpm-localca.options": "--platform-manufacturer vmctl\n--platform-version 2.1\n--platform-model vmctl\n",
 		"swtpm_setup.conf": fmt.Sprintf("create_certs_tool = %s\ncreate_certs_tool_config = %s\ncreate_certs_tool_options = %s\n",
 			tool, filepath.Join(configDir, "swtpm-localca.conf"), filepath.Join(configDir, "swtpm-localca.options")),
@@ -145,6 +186,11 @@ func manufactureTPM(ctx context.Context, runner Runner, stateDir, caDir, configD
 	if info, err := os.Stat(filepath.Join(staging, tpmStateFile)); err != nil || !info.Mode().IsRegular() {
 		return fmt.Errorf("manufacture TPM: swtpm_setup left no %s", tpmStateFile)
 	}
+	if caStaging != "" {
+		if err := commitTPMCA(caStaging, caDir); err != nil {
+			return err
+		}
+	}
 	record, err := json.Marshal(tpmManufactureRecord{Version: 1, EKCertificate: true, PlatformCertificate: true})
 	if err != nil {
 		return err
@@ -159,6 +205,116 @@ func manufactureTPM(ctx context.Context, runner Runner, stateDir, caDir, configD
 		return fmt.Errorf("commit manufactured TPM: %w", err)
 	}
 	return nil
+}
+
+// inspectTPMCA reports whether caDir holds a usable CA: its signing key and
+// issuer certificate, whether vmctl had swtpm-localca create them or the
+// operator placed them there. A usable CA is never modified.
+//
+// Anything else is an incomplete CA. vmctl creates its CA in a staging
+// directory and commits it whole, so a partial caDir comes either from
+// swtpm-localca writing into caDir directly (an interruption under an earlier
+// revision) or from an operator who has staged only part of their own CA. It
+// is safe to rebuild only when swtpm-localca created it and it never issued a
+// certificate: no TPM certificate chains to it. Otherwise it is reported,
+// since replacing it would orphan existing TPM certificates or an operator's
+// key.
+func inspectTPMCA(caDir string) (bool, error) {
+	entries, err := os.ReadDir(caDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("inspect TPM CA: %w", err)
+	}
+	present := map[string]bool{}
+	created := false
+	for _, entry := range entries {
+		present[entry.Name()] = entry.Type().IsRegular()
+		if strings.HasPrefix(entry.Name(), tpmCARootPrefix) {
+			created = true
+		}
+	}
+	key, cert := regularNonEmpty(filepath.Join(caDir, tpmCASigningKey)), regularNonEmpty(filepath.Join(caDir, tpmCAIssuerCert))
+	if key && cert {
+		return true, nil
+	}
+	if present[tpmCACertSerial] {
+		return false, damagedTPMCA(caDir, "its signing key or issuer certificate is missing, but it has issued TPM certificates")
+	}
+	if (present[tpmCASigningKey] || present[tpmCAIssuerCert]) && !created {
+		return false, damagedTPMCA(caDir, "it holds only part of a CA; provide both "+tpmCASigningKey+" and "+tpmCAIssuerCert)
+	}
+	return false, nil
+}
+
+// lockTPMCA takes an exclusive lock on caDir's lock file, next to caDir.
+func lockTPMCA(ctx context.Context, caDir string) (func(), error) {
+	if err := os.MkdirAll(filepath.Dir(caDir), 0o700); err != nil {
+		return nil, fmt.Errorf("create TPM CA parent directory: %w", err)
+	}
+	lock, err := os.OpenFile(caDir+".lock", os.O_RDWR|os.O_CREATE, 0o600) // #nosec G304 -- fixed lock file next to the managed TPM CA directory
+	if err != nil {
+		return nil, fmt.Errorf("open TPM CA lock: %w", err)
+	}
+	for {
+		err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, unix.EWOULDBLOCK) {
+			_ = lock.Close()
+			return nil, fmt.Errorf("lock TPM CA: %w", err)
+		}
+		select {
+		case <-ctx.Done():
+			_ = lock.Close()
+			return nil, ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	return func() {
+		_ = unix.Flock(int(lock.Fd()), unix.LOCK_UN)
+		_ = lock.Close()
+	}, nil
+}
+
+func regularNonEmpty(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().IsRegular() && info.Size() > 0
+}
+
+// commitTPMCA moves a CA swtpm-localca created in staging into caDir once
+// its signing key and issuer certificate exist.
+func commitTPMCA(staging, caDir string) error {
+	if !regularNonEmpty(filepath.Join(staging, tpmCASigningKey)) || !regularNonEmpty(filepath.Join(staging, tpmCAIssuerCert)) {
+		return fmt.Errorf("create TPM CA: swtpm-localca left no %s and %s", tpmCASigningKey, tpmCAIssuerCert)
+	}
+	record, err := json.Marshal(struct {
+		Version int    `json:"version"`
+		Creator string `json:"creator"`
+	}{1, "swtpm-localca"})
+	if err != nil {
+		return err
+	}
+	if err := writeFileSynced(staging, tpmCARecordFile, record); err != nil {
+		return fmt.Errorf("record TPM CA: %w", err)
+	}
+	if err := os.Rename(staging, caDir); err != nil {
+		return fmt.Errorf("commit TPM CA: %w", err)
+	}
+	if err := syncDir(filepath.Dir(caDir)); err != nil {
+		return fmt.Errorf("commit TPM CA: %w", err)
+	}
+	return nil
+}
+
+func damagedTPMCA(caDir, reason string) error {
+	return &diagnostic.Error{
+		Code: diagnostic.CodeConflict, Summary: "TPM CA is incomplete: " + reason,
+		Fields: []diagnostic.Field{{Label: "TPM CA", Value: caDir}},
+		Hint:   "restore the CA's " + tpmCASigningKey + " and " + tpmCAIssuerCert + "; replacing the CA invalidates the certificates of every TPM it signed",
+	}
 }
 
 // tpmManufactured reports whether stateDir holds a completely manufactured
@@ -194,6 +350,11 @@ func damagedTPM(stateDir, reason string) error {
 func discardTPMDir(path string) error {
 	if path == "" || filepath.Clean(path) == string(filepath.Separator) {
 		return fmt.Errorf("refusing to remove %q", path)
+	}
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
 	}
 	if err := os.RemoveAll(path); err != nil {
 		return err
