@@ -65,7 +65,11 @@ not part of the core compatibility promise.
   CA per state directory. TPM state survives guest reboots, `vm stop`/`start`
   and daemon restarts, and is destroyed with the machine. `vm host setup
   --apply` installs `swtpm` and `swtpm-tools`, and `vm doctor` requires the
-  `swtpm` emulator and its `swtpm_setup` and `swtpm-localca` tools. A TPM is
+  `swtpm` emulator and its `swtpm_setup` and `swtpm-localca` tools. Where the
+  distribution ships a `swtpm` AppArmor profile, host setup adds an owner-only
+  local rule for the TPM log, PID file, and socket under `/run/user/<uid>` and
+  reloads the profile, and `vm doctor` reports a missing rule. A TPM launch
+  failure includes the launcher's stderr. A TPM is
   manufactured in a staging directory and committed only once its certificates
   exist, so an interrupted manufacture is retried rather than kept. The
   manufacturer CA swtpm creates is committed the same way, and a CA that has

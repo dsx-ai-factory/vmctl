@@ -390,6 +390,41 @@ func TestStartTPMLaunchesPersistentEmulator(t *testing.T) {
 	}
 }
 
+type tpmLauncherFailure struct {
+	cause  error
+	output string
+}
+
+func (e tpmLauncherFailure) Error() string       { return "exit status 1" }
+func (e tpmLauncherFailure) Unwrap() error       { return e.cause }
+func (e tpmLauncherFailure) DebugOutput() string { return e.output }
+
+func TestStartTPMReportsLauncherStderrAndPreservesCause(t *testing.T) {
+	defer func(saved func(string) (string, error)) { lookTPMExecutable = saved }(lookTPMExecutable)
+	lookTPMExecutable = func(name string) (string, error) { return "/usr/bin/" + name, nil }
+	state, ca, config := newTPMFixture(t)
+	if err := manufactureTPM(t.Context(), &swtpmSetupRunner{}, state, ca, config); err != nil {
+		t.Fatal(err)
+	}
+	directory, err := os.Open(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := directory.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	request := StartRequest{ID: "host", TPMStateDir: state, TPMCADir: ca}
+	cause := errors.New("launcher failure")
+	live := &Live{Runner: failingRunner{err: tpmLauncherFailure{cause: cause, output: "swtpm: Could not open logfile for writing: Permission denied\n"}}}
+	_, err = live.startTPM(t.Context(), request, plannedRuntime(request, config), directory, config)
+	const want = "TPM emulator could not be started\n  executable: swtpm\n  launcher stderr:\n    swtpm: Could not open logfile for writing: Permission denied\n  system error: exit status 1"
+	if err == nil || err.Error() != want || !errors.Is(err, cause) {
+		t.Fatalf("error = %v, want %q with preserved cause", err, want)
+	}
+}
+
 func assertCA(t *testing.T, ca string) {
 	t.Helper()
 	complete, err := inspectTPMCA(ca)

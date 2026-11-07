@@ -440,7 +440,14 @@ func (c *Live) startTPM(ctx context.Context, request StartRequest, runtime Runti
 	if err := action.Do(ctx, "start TPM emulator", func() error {
 		return runner.Run(ctx, "swtpm", nil, arguments...)
 	}); err != nil {
-		return noop, fmt.Errorf("start swtpm: %w", err)
+		fields := []diagnostic.Field{{Label: "executable", Value: "swtpm"}}
+		var detail interface{ DebugOutput() string }
+		if errors.As(err, &detail) {
+			if output := strings.TrimSpace(detail.DebugOutput()); output != "" {
+				fields = append(fields, diagnostic.Field{Label: "launcher stderr", Lines: strings.Split(output, "\n")})
+			}
+		}
+		return noop, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "TPM emulator could not be started", Fields: fields, Cause: err}
 	}
 	stop := func() {
 		if pid, err := readPID(runtime.TPMPIDFile); err == nil {

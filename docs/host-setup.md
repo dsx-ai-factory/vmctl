@@ -71,6 +71,22 @@ not enable a fallback. Restart existing VMs through `vm` to move their running
 networking processes onto the managed release. Distro packages and older
 source builds are left in place for other consumers.
 
+When the distribution installs `/etc/apparmor.d/usr.bin.swtpm`, host setup
+adds owner-only access for vmctl's TPM log, PID file, and socket under
+`/run/user/<uid>/vm/<machine>/<generation>/` to
+`/etc/apparmor.d/local/usr.bin.swtpm` and reloads the profile. Existing local
+rules and the packaged profile are preserved. Repeated setup runs do not
+duplicate rules and always reload the profile, including after an interrupted
+setup. Distributions without that profile need no override. A custom
+`XDG_RUNTIME_DIR` outside `/run/user/<uid>` and the paths already permitted by
+the distribution profile requires an administrator-provided local rule.
+
+`vm doctor` checks that these permissions are configured on disk and recommends
+rerunning host setup when they are missing. It does not inspect the kernel's
+loaded policy; rerun host setup to reload it. A TPM launch failure includes the
+launcher stderr, so AppArmor failures such as a log-file permission denial are
+visible.
+
 ## Setup modes
 
 Production setup installs the currently running executable as

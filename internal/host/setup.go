@@ -642,6 +642,9 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 	if err := m.ensurePasstPolicy(ctx); err != nil {
 		return err
 	}
+	if err := m.ensureSwtpmPolicy(ctx); err != nil {
+		return err
+	}
 	rule := strings.ReplaceAll(udevRule, "@VM_UID@", strconv.Itoa(uid))
 	rulePath := fmt.Sprintf(deviceACLRulePathFormat, uid)
 	if err := m.installFile(ctx, "install udev device ACL rule", rulePath, []byte(rule), 0o644); err != nil {
@@ -854,6 +857,9 @@ func (m *SetupManager) write(format string, values ...any) error {
 }
 
 func (m *SetupManager) writeSetupPolicies(profilePath string, appArmorABI4Available bool, uid int) error {
+	if err := m.write("TPM AppArmor local policy: %s (when the packaged swtpm profile exists)\n", swtpmLocalPolicyPath); err != nil {
+		return err
+	}
 	if appArmorABI4Available {
 		if err := m.write("AppArmor profile: %s\n", profilePath); err != nil {
 			return err

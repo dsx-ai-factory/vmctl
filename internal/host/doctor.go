@@ -33,6 +33,7 @@ type Inspector struct {
 	// GoVersion reports a go executable's release, such as go1.26.7.
 	GoVersion func(context.Context, string) (string, error)
 	Stat      func(string) (os.FileInfo, error)
+	ReadFile  func(string) ([]byte, error)
 	Access    func(string, uint32) error
 	GOOS      string
 }
@@ -76,7 +77,7 @@ func (s ReadinessService) Inspect(ctx context.Context) (ReadinessReport, error) 
 }
 
 func NewInspector() Inspector {
-	return Inspector{Commands: hostcheck.NewLive(), ManagedGo: gotoolchain.Resolve, GoVersion: godevice.Version, Stat: os.Stat, Access: syscall.Access, GOOS: runtime.GOOS}
+	return Inspector{Commands: hostcheck.NewLive(), ManagedGo: gotoolchain.Resolve, GoVersion: godevice.Version, Stat: os.Stat, ReadFile: os.ReadFile, Access: syscall.Access, GOOS: runtime.GOOS}
 }
 
 func (i Inspector) Checks(ctx context.Context) ([]Check, error) {
@@ -100,6 +101,13 @@ func (i Inspector) Checks(ctx context.Context) ([]Check, error) {
 	commands, err := i.Commands.Inspect()
 	if err != nil {
 		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "host command availability could not be inspected", Cause: err}
+	}
+	if i.GOOS == "linux" && i.ReadFile != nil {
+		check, err := i.swtpmPolicyCheck()
+		if err != nil {
+			return nil, err
+		}
+		checks = append(checks, check)
 	}
 	for _, command := range commands {
 		// Device builds prefer the managed toolchain, which is not on PATH.
