@@ -71,6 +71,7 @@ struct VMCTLPCI {
     uint16_t class_id;
     uint8_t revision;
     uint64_t bar_sizes[6];
+    uint8_t bar64_mask;
     bool dma;
     bool no_intx;
     uint32_t msix_vectors;
@@ -822,6 +823,7 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
         s->msix_vectors = pf->msix_vectors;
         s->dma = true;
         memcpy(s->bar_sizes, pf->bar_sizes, sizeof(s->bar_sizes));
+        s->bar64_mask = pf->bar64_mask;
     }
 
     if (!s->library || !s->config || !s->vendor_id || !s->device_id ||
@@ -829,10 +831,23 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
         error_setg(errp, "vmctl-pci requires a library, launch configuration, PCI identity and memory BARs");
         return;
     }
+    if (s->bar64_mask & ~0x1f) {
+        error_setg(errp, "vmctl-pci 64-bit BAR mask selects an invalid lower slot");
+        return;
+    }
+    for (unsigned i = 0; i < ARRAY_SIZE(s->bars); i++) {
+        if (!(s->bar64_mask & (1u << i))) { continue; }
+        if (i + 1 >= ARRAY_SIZE(s->bars) || !s->bar_sizes[i] ||
+            s->bar_sizes[i + 1] || (s->bar64_mask & (1u << (i + 1)))) {
+            error_setg(errp, "vmctl-pci 64-bit BAR requires a reserved zero upper slot");
+            return;
+        }
+    }
     bool gap = false;
     for (unsigned i = 0; i < ARRAY_SIZE(s->bars); i++) {
         uint64_t size = s->bar_sizes[i];
         if (!size) {
+            if (i && (s->bar64_mask & (1u << (i - 1)))) { continue; }
             gap = true;
             continue;
         }
@@ -842,7 +857,7 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
         }
     }
     if (s->msix_vectors > 2048 || (s->msix_vectors &&
-        (!s->no_intx || s->bar_sizes[5]))) {
+        (!s->no_intx || s->bar_sizes[5] || (s->bar64_mask & (1u << 4))))) {
         error_setg(errp, "vmctl-pci MSI-X requires 1 to 2048 vectors, no INTx and an unused BAR5");
         return;
     }
@@ -1004,7 +1019,8 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
         pci_set_word(pdev->wmask + s->pci_vpd_offset + PCI_VPD_ADDR, 0xfffc);
         vmctl_vpd_reset(s);
     }
-    for (unsigned i = 0; i < ARRAY_SIZE(s->bars) && s->bar_sizes[i]; i++) {
+    for (unsigned i = 0; i < ARRAY_SIZE(s->bars); i++) {
+        if (!s->bar_sizes[i]) { continue; }
         VMCTLBar *bar = &s->bars[i];
         g_autofree char *name = g_strdup_printf("vmctl-device-bar%u", i);
         bar->device = s;
@@ -1014,7 +1030,10 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
         if (s->lockless) {
             memory_region_enable_lockless_io(&bar->region);
         }
-        pci_register_bar(pdev, i, PCI_BASE_ADDRESS_SPACE_MEMORY, &bar->region);
+        pci_register_bar(pdev, i, PCI_BASE_ADDRESS_SPACE_MEMORY |
+                         ((s->bar64_mask & (1u << i)) ?
+                          PCI_BASE_ADDRESS_MEM_TYPE_64 | PCI_BASE_ADDRESS_MEM_PREFETCH : 0),
+                         &bar->region);
         vmctl_coalesce_sf_eq(s, i);
     }
     if (!vmctl_map_read_memory(s, errp)) {
@@ -1059,8 +1078,11 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
             pcie_cap_exit(pdev);
             return;
         }
-        for (unsigned i = 0; i < ARRAY_SIZE(s->bars) && s->bar_sizes[i]; i++) {
-            pcie_sriov_pf_init_vf_bar(pdev, i, PCI_BASE_ADDRESS_SPACE_MEMORY,
+        for (unsigned i = 0; i < ARRAY_SIZE(s->bars); i++) {
+            if (!s->bar_sizes[i]) { continue; }
+            pcie_sriov_pf_init_vf_bar(pdev, i, PCI_BASE_ADDRESS_SPACE_MEMORY |
+                                    ((s->bar64_mask & (1u << i)) ?
+                                     PCI_BASE_ADDRESS_MEM_TYPE_64 | PCI_BASE_ADDRESS_MEM_PREFETCH : 0),
                                     s->bar_sizes[i]);
         }
         pcie_sriov_pf_init_vf_bar(pdev, 5, PCI_BASE_ADDRESS_SPACE_MEMORY,
@@ -1111,6 +1133,7 @@ static const Property vmctl_properties[] = {
     DEFINE_PROP_UINT16("device-id", VMCTLPCI, device_id, 0),
     DEFINE_PROP_UINT16("class-id", VMCTLPCI, class_id, 0),
     DEFINE_PROP_UINT8("revision", VMCTLPCI, revision, 0),
+    DEFINE_PROP_UINT8("bar64-mask", VMCTLPCI, bar64_mask, 0),
     DEFINE_PROP_UINT64("bar0-size", VMCTLPCI, bar_sizes[0], 0),
     DEFINE_PROP_UINT64("bar1-size", VMCTLPCI, bar_sizes[1], 0),
     DEFINE_PROP_UINT64("bar2-size", VMCTLPCI, bar_sizes[2], 0),

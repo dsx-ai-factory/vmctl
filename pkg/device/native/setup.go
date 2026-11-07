@@ -143,6 +143,25 @@ func (s *Setup) BAR(size uint64, read func(uint64, uint32) uint64, write func(ui
 	return nil
 }
 
+// BAR64 adds a prefetchable 64-bit memory BAR and reserves its upper PCI slot.
+// Subsequent registrations and BARReadMemory use physical PCI slot indices.
+func (s *Setup) BAR64(size uint64, read func(uint64, uint32) uint64, write func(uint64, uint64, uint32)) error {
+	if err := s.mutable(); err != nil {
+		return err
+	}
+	if len(s.regions) > 4 {
+		return setupError("device 64-bit BAR requires two available PCI slots")
+	}
+	index := len(s.regions)
+	if err := s.BAR(size, read, write); err != nil {
+		return err
+	}
+	s.layout.BAR64Mask |= 1 << index
+	s.layout.BARs = append(s.layout.BARs, 0)
+	s.regions = append(s.regions, regionHandler{})
+	return nil
+}
+
 // INTx adds the PCI INTx level callback. QEMU samples it after accesses
 // and periodically; no Go worker calls into QEMU to assert an interrupt.
 func (s *Setup) INTx(level func() bool) error {
