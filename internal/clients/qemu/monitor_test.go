@@ -322,7 +322,7 @@ func TestQMPMonitorPassesTapDescriptorAndAddsNIC(t *testing.T) {
 				runErr = fmt.Errorf("netdev arguments = %#v", request.Arguments)
 				return
 			}
-			if want == "device_add" && (request.Arguments["id"] != "nic-device-3" || request.Arguments["bus"] != "nic-slot-3" || request.Arguments["mac"] != "02:00:00:00:00:03") {
+			if want == "device_add" && (request.Arguments["id"] != "nic-device-3" || request.Arguments["bus"] != "vm-pci-bus-42" || request.Arguments["mac"] != "02:00:00:00:00:03") {
 				runErr = fmt.Errorf("device arguments = %#v", request.Arguments)
 				return
 			}
@@ -345,7 +345,7 @@ func TestQMPMonitorPassesTapDescriptorAndAddsNIC(t *testing.T) {
 	defer cancel()
 	monitor := newMonitor()
 	if err := monitor.AttachNIC(ctx, socket, NIC{
-		Slot: 3, DeviceID: "nic-device-3", NetdevID: "nic-netdev-3", File: tap, MAC: "02:00:00:00:00:03",
+		PCIBus: "vm-pci-bus-42", PCIAddress: "0x0.0", Slot: 3, DeviceID: "nic-device-3", NetdevID: "nic-netdev-3", File: tap, MAC: "02:00:00:00:00:03",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -485,7 +485,7 @@ func TestQMPMonitorCleansPartialNICAndRetriesAfterDeviceAddFailure(t *testing.T)
 			t.Error(err)
 		}
 	}()
-	nic := NIC{Slot: 3, DeviceID: "nic-device-3", NetdevID: "nic-netdev-3", File: tap}
+	nic := NIC{PCIBus: "vm-pci-bus-42", PCIAddress: "0x0.0", Slot: 3, DeviceID: "nic-device-3", NetdevID: "nic-netdev-3", File: tap}
 	monitor := newMonitor()
 	if err := monitor.AttachNIC(t.Context(), socket, nic); err == nil || !strings.Contains(err.Error(), "QMP device_add failed") {
 		t.Fatalf("first AttachNIC() error = %v", err)

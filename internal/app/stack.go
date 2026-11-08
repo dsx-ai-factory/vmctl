@@ -419,11 +419,7 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 				pciCount++
 			}
 		}
-		if pciCount > domain.MaximumNativeDeviceAttachments {
-			return plan, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "VM has too many native device attachments",
-				Fields: []diagnostic.Field{{Label: "VM", Value: name}, {Label: "attachments", Value: fmt.Sprint(pciCount)}, {Label: "maximum", Value: fmt.Sprint(domain.MaximumNativeDeviceAttachments)}},
-				Hint:   "split device attachments across VMs"}
-		}
+
 		if pciCount != 0 && !((spec.Arch == "x86_64" && (board == "" || board == "q35")) || (spec.Arch == "aarch64" && (board == "" || board == "virt"))) {
 			return plan, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "native PCI devices require x86_64 q35 or aarch64 virt guests"}
 		}
@@ -536,10 +532,6 @@ func (s stackApplication) resolveMachineSpec(ctx context.Context, config vmstack
 	if vm.Probes != nil {
 		probeOverride = vm.Probes.Override
 	}
-	maxNICSlots := 0
-	if vm.MaxNICSlots != nil {
-		maxNICSlots = *vm.MaxNICSlots
-	}
 	smbios := vmstack.SMBIOSConfig{}
 	if vm.SMBIOS != nil {
 		smbios = *vm.SMBIOS
@@ -550,8 +542,7 @@ func (s stackApplication) resolveMachineSpec(ctx context.Context, config vmstack
 		Image: image, ImageSource: machinespec.SourceStack,
 		NICs: nics, Publications: publications,
 		Overrides: machinespec.Overrides{
-			Arch: vm.Arch, MachineType: vm.MachineType, CPUModel: vm.CPUModel, NICModel: vm.NICModel, SMBIOSManufacturer: smbios.Manufacturer, SMBIOSProduct: smbios.Product, SMBIOSSerial: smbios.Serial, Firmware: vm.Firmware, NetbootProtocols: vm.NetbootProtocols(), CPUs: vm.CPUs, MemoryMiB: vm.MemoryMiB, HugetlbBacked: vm.HugetlbBacked, TPM: vm.TPM != nil,
-			MaxNICSlots: maxNICSlots, MaxNICSlotsSet: vm.MaxNICSlots != nil, AllowEgress: vm.AllowEgress,
+			Arch: vm.Arch, MachineType: vm.MachineType, CPUModel: vm.CPUModel, NICModel: vm.NICModel, SMBIOSManufacturer: smbios.Manufacturer, SMBIOSProduct: smbios.Product, SMBIOSSerial: smbios.Serial, Firmware: vm.Firmware, NetbootProtocols: vm.NetbootProtocols(), CPUs: vm.CPUs, MemoryMiB: vm.MemoryMiB, HugetlbBacked: vm.HugetlbBacked, TPM: vm.TPM != nil, AllowEgress: vm.AllowEgress,
 			Environment: environment, ProbeOverride: probeOverride, Source: machinespec.SourceStack,
 		},
 	})

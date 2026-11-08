@@ -361,7 +361,7 @@ func TestStartConfiguresNextAArch64RebootForDisk(t *testing.T) {
 	if !reflect.DeepEqual(monitor.commands, []string{"set-boot-index", "cont"}) {
 		t.Fatalf("QMP commands = %#v, want boot-index change before resume", monitor.commands)
 	}
-	if monitor.socket != runtime.QMPPath || monitor.deviceID != oneShotNetworkBootDeviceID || monitor.bootIndex != -1 {
+	if monitor.socket != runtime.QMPPath || monitor.deviceID != "nic-device-0" || monitor.bootIndex != -1 {
 		t.Fatalf("boot-index update = socket %q, device %q, index %d", monitor.socket, monitor.deviceID, monitor.bootIndex)
 	}
 }

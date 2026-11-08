@@ -22,6 +22,7 @@ import (
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/identifier"
 	"github.com/NVIDIA/vmctl/internal/logging"
+	"github.com/NVIDIA/vmctl/internal/pciplan"
 	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 )
 
@@ -58,6 +59,7 @@ func backendConfig(configs []vmdconfig.VMDConfig) vmdconfig.VMDConfig {
 }
 
 func (b *Backend) PrepareStart(ctx context.Context, machine domain.Machine, attachment domain.NetworkAttachment, options backend.StartOptions) (*domain.Runtime, error) {
+	machine = withBootMedia(machine, options)
 	planner, ok := b.tool().(toolqemu.StartPlanner)
 	if !ok {
 		return nil, &diagnostic.Error{
@@ -239,12 +241,12 @@ func runtimeResult(runtime toolqemu.Runtime, attachment domain.NetworkAttachment
 	result := &domain.Runtime{
 		Generation:  runtime.Generation,
 		Phase:       domain.RuntimeRunning,
+		Hardware:    runtime.Hardware,
 		Accelerator: runtime.Accelerator,
 		PIDFile:     runtime.PIDFile, PID: runtime.PID, ProcessStartTime: runtime.ProcessStartTime, HostBootID: runtime.HostBootID,
 		QMPPath: runtime.QMPPath, LogPath: runtime.LogPath, BootID: runtime.BootID,
 		GuestAgentPath: runtime.GuestAgentPath, SerialPath: runtime.SerialPath, NamespacePID: attachment.NamespacePID,
-		NetworkTopologyVersion: runtime.NetworkTopologyVersion, MaxNICSlots: runtime.MaxNICSlots,
-	}
+		NetworkTopologyVersion: runtime.NetworkTopologyVersion}
 	for _, nic := range attachment.NICs {
 		result.NICs = append(result.NICs, domain.RuntimeNIC{
 			AttachmentID: nic.AttachmentID, Slot: nic.Slot, NetworkID: nic.NetworkID, Tap: nic.Tap,
@@ -268,9 +270,10 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 		diskPath = machine.Image
 	}
 	request := toolqemu.StartRequest{
-		ID: machine.ID, Name: machine.Name, Architecture: machine.Arch, MachineType: machine.MachineType,
+		Hardware: machine.Hardware,
+		ID:       machine.ID, Name: machine.Name, Architecture: machine.Arch, MachineType: machine.MachineType,
 		CPUModel: machine.CPUModel, SMBIOSManufacturer: machine.SMBIOSManufacturer, SMBIOSProduct: machine.SMBIOSProduct, SMBIOSSerial: machine.SMBIOSSerial, NICModel: machine.NICModel, Firmware: machine.Firmware, NetbootProtocols: append([]string(nil), machine.NetbootProtocols...),
-		CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, HugetlbBacked: machine.HugetlbBacked, MaxNICSlots: machine.MaxNICSlots, DiskPath: diskPath, ConfigDrivePath: machine.ConfigDrivePath,
+		CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, HugetlbBacked: machine.HugetlbBacked, DiskPath: diskPath, ConfigDrivePath: machine.ConfigDrivePath,
 		// Lifecycle selects the request for this launch, including a reserved
 		// restart. The image default was already seeded at machine creation.
 		BootOnceNetwork: bootOption(machine).Source == domain.BootNetwork, BootPersistent: machine.BootIntent != nil && machine.BootIntent.Lifetime == domain.BootPersistent, VsockCID: machine.VsockCID,
@@ -287,6 +290,9 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 		request.BootOnceNetwork = false
 	}
 	if machine.Runtime != nil {
+		if machine.Runtime.Hardware != nil {
+			request.Hardware = machine.Runtime.Hardware
+		}
 		request.Generation = machine.Runtime.Generation
 		request.BootID = machine.Runtime.BootID
 	}
@@ -370,7 +376,7 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 				networkRequired = true
 			}
 		}
-		request.Devices = append(request.Devices, toolqemu.NativeDevice{Parameters: attached.Parameters, NetworkFile: uplink, NetworkRequired: networkRequired, PCIAddress: attached.PCIAddress, Daemon: daemon, Filesystem: attached.Descriptor.Filesystem, FilesystemDirectory: options.DeviceFilesystems[attached.DeviceID], Library: attached.Library, Interface: attached.Descriptor.Ports[attached.Port], Configuration: configuration})
+		request.Devices = append(request.Devices, toolqemu.NativeDevice{Parameters: attached.Parameters, NetworkFile: uplink, NetworkRequired: networkRequired, ID: attached.Name, PCIAddress: attached.PCIAddress, Daemon: daemon, Filesystem: attached.Descriptor.Filesystem, FilesystemDirectory: options.DeviceFilesystems[attached.DeviceID], Library: attached.Library, Interface: attached.Descriptor.Ports[attached.Port], Configuration: configuration})
 	}
 	for _, attached := range withBootMedia(machine, options).Volumes {
 		serial := domain.VolumeSerial(attached.VolumeID)
@@ -386,20 +392,16 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 }
 
 func (b *Backend) AttachNetwork(ctx context.Context, machine domain.Machine, nic domain.MachineNIC, attachment domain.NICAttachment) (_ domain.RuntimeNIC, returnErr error) {
-	if machine.Runtime == nil || machine.Runtime.NetworkTopologyVersion != toolqemu.NetworkTopologyVersion ||
-		machine.Runtime.MaxNICSlots != machine.MaxNICSlots {
+	if machine.Runtime == nil || machine.Runtime.NetworkTopologyVersion != toolqemu.NetworkTopologyVersion {
 		return domain.RuntimeNIC{}, &diagnostic.Error{
 			Code: diagnostic.CodeConflict, Summary: "machine runtime does not support live network attachment",
-			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "required topology", Value: "reserved Q35 managed-NIC slots"}},
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "required topology", Value: "saved PCI topology with hotplug root ports"}},
 			Hint:   fmt.Sprintf("stop and start %s once before retrying the attachment", machine.Name),
 		}
 	}
-	if nic.Slot < 0 || nic.Slot >= machine.Runtime.MaxNICSlots {
-		return domain.RuntimeNIC{}, &diagnostic.Error{
-			Code: diagnostic.CodeConflict, Summary: "managed NIC slot is unavailable",
-			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "slot", Value: fmt.Sprint(nic.Slot)}, {Label: "runtime capacity", Value: fmt.Sprint(machine.Runtime.MaxNICSlots)}},
-			Hint:   "recreate the machine with a larger --max-nic-slots value",
-		}
+
+	if nic.Slot < 0 {
+		return domain.RuntimeNIC{}, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "managed NIC slot is invalid", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "slot", Value: fmt.Sprint(nic.Slot)}}}
 	}
 	if attachment.TapFile == nil {
 		return domain.RuntimeNIC{}, &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "prepared network attachment is incomplete", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "network", Value: nic.NetworkName}, {Label: "missing field", Value: "TAP descriptor"}}}
@@ -417,6 +419,12 @@ func (b *Backend) AttachNetwork(ctx context.Context, machine domain.Machine, nic
 		AttachmentID: nic.AttachmentID, Slot: nic.Slot, DeviceID: deviceID(nic.Slot), NetdevID: netdevID(nic.Slot),
 		Model: machine.NICModel, Tap: attachment.Tap, File: attachment.TapFile, NamespacePID: attachment.NamespacePID, MAC: nic.MAC,
 	}
+	position, err := machine.Runtime.Hardware.Lookup("nic:" + nic.AttachmentID)
+	if err != nil {
+		return domain.RuntimeNIC{}, err
+	}
+	request.PCIBus = pciplan.BusName(position.Address.Bus)
+	request.PCIAddress = position.Address.QEMU()
 	if err := b.tool().AttachNIC(ctx, target, request); err != nil {
 		return domain.RuntimeNIC{}, controlDiagnostic(machine, err, ctx)
 	}
@@ -685,6 +693,9 @@ func runtimeTarget(machine domain.Machine) (toolqemu.Target, error) {
 }
 
 func startDiagnostic(machine domain.Machine, err error) error {
+	if detail := diagnostic.Primary(err); detail != nil && (detail.Code == diagnostic.CodeInvalidInput || detail.Code == diagnostic.CodeConflict) {
+		return err
+	}
 	var accelerator *toolqemu.AccelerationError
 	if errors.As(err, &accelerator) {
 		code := diagnostic.CodeInvalidInput

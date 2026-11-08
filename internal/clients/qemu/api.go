@@ -16,6 +16,7 @@ import (
 
 	"github.com/NVIDIA/vmctl/internal/acceleration"
 	"github.com/NVIDIA/vmctl/internal/architecture"
+	"github.com/NVIDIA/vmctl/internal/pciplan"
 )
 
 type Client interface {
@@ -95,6 +96,7 @@ type NICBackendCleaner interface {
 }
 
 type StartRequest struct {
+	Hardware           *pciplan.Layout
 	ObserveLifecycle   bool
 	ID                 string
 	Generation         string
@@ -112,7 +114,6 @@ type StartRequest struct {
 	CPUs               int
 	HugetlbBacked      bool
 	MemoryMiB          int
-	MaxNICSlots        int
 	DiskPath           string
 	ConfigDrivePath    string
 	BootPersistent     bool
@@ -137,6 +138,8 @@ type StartRequest struct {
 }
 
 type NIC struct {
+	PCIBus       string
+	PCIAddress   string
 	AttachmentID string
 	Slot         int
 	DeviceID     string
@@ -170,6 +173,7 @@ type PortForward struct {
 }
 
 type Runtime struct {
+	Hardware               *pciplan.Layout
 	Generation             string
 	Accelerator            acceleration.Policy
 	PIDFile                string
@@ -183,7 +187,6 @@ type Runtime struct {
 	SerialPath             string
 	ConsolePath            string
 	NetworkTopologyVersion int
-	MaxNICSlots            int
 	TPMSocketPath          string
 	TPMPIDFile             string
 }
@@ -408,7 +411,7 @@ type Action struct {
 	At        time.Time
 }
 
-const NetworkTopologyVersion = 1
+const NetworkTopologyVersion = 2
 
 func SupportsNetworkHotplug(request StartRequest) bool {
 	return supportsNetworkHotplugForHost(request, runtime.GOARCH)

@@ -18,6 +18,7 @@ import (
 
 	"github.com/NVIDIA/vmctl/internal/acceleration"
 	"github.com/NVIDIA/vmctl/internal/architecture"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	vmvolume "github.com/NVIDIA/vmctl/internal/volume"
 	"gopkg.in/yaml.v3"
 )
@@ -48,6 +49,9 @@ func Load(path string) (Config, error) {
 func decode(abs string, data []byte) (Config, error) {
 	var document yaml.Node
 	if err := yaml.Unmarshal(data, &document); err != nil {
+		return Config{}, err
+	}
+	if err := rejectRemovedNICCapacity(&document); err != nil {
 		return Config{}, err
 	}
 	if err := rejectAliases(&document); err != nil {
@@ -424,6 +428,28 @@ func rejectCoercedStrings(node *yaml.Node) error {
 	for _, child := range node.Content {
 		if err := rejectCoercedStrings(child); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+func rejectRemovedNICCapacity(document *yaml.Node) error {
+	if document.Kind != yaml.DocumentNode || len(document.Content) == 0 {
+		return nil
+	}
+	root := document.Content[0]
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Value != "vms" {
+			continue
+		}
+		vms := root.Content[i+1]
+		for j := 0; j+1 < len(vms.Content); j += 2 {
+			vm := vms.Content[j+1]
+			for k := 0; k+1 < len(vm.Content); k += 2 {
+				if vm.Content[k].Value == "max_nic_slots" {
+					return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "max_nic_slots has been removed", Fields: []diagnostic.Field{{Label: "machine", Value: vms.Content[j].Value}}, Hint: "remove max_nic_slots; NIC capacity is determined by the PCI topology"}
+				}
+			}
 		}
 	}
 	return nil

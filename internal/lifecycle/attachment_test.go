@@ -6,6 +6,7 @@ package lifecycle
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -13,8 +14,46 @@ import (
 	"github.com/NVIDIA/vmctl/internal/backend"
 	"github.com/NVIDIA/vmctl/internal/domain"
 	vmnetwork "github.com/NVIDIA/vmctl/internal/network"
+	"github.com/NVIDIA/vmctl/internal/pciplan"
 	"github.com/NVIDIA/vmctl/internal/state"
 )
+
+func TestLiveNICUsesOnlyMaterializedPorts(t *testing.T) {
+	layout, err := pciplan.Plan("node", []pciplan.Device{{ID: "disk"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	machine := domain.Machine{Name: "node", Hardware: layout, Runtime: &domain.Runtime{Hardware: layout}}
+	for i := 0; i < 8; i++ {
+		if err := changeRuntimeNICLayout(&machine, "", fmt.Sprintf("net-%d", i)); err != nil {
+			t.Fatal(err)
+		}
+		if got := pciplan.LiveCapacity(machine.Runtime.Hardware); got != 7-i {
+			t.Fatalf("live capacity=%d, want %d", got, 7-i)
+		}
+	}
+	err = changeRuntimeNICLayout(&machine, "", "overflow")
+	want := "machine network attachments require restart reconciliation\n  machine: node\n  reason: new NIC requires an additional PCI root port\n  hint: stop and start node to rebuild its network attachments"
+	if err == nil || err.Error() != want || !errors.Is(err, ErrAttachmentChanged) {
+		t.Fatalf("error=%v, want %s", err, want)
+	}
+	if len(machine.Runtime.Hardware.Devices) != 9 {
+		t.Fatal("rejected attachment changed saved hardware")
+	}
+	if err := changeRuntimeNICLayout(&machine, "net-0", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := changeRuntimeNICLayout(&machine, "", "replacement"); err != nil {
+		t.Fatal(err)
+	}
+	assigned, err := machine.Runtime.Hardware.Lookup("nic:replacement")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if assigned.Address.String() != "0000:02:00.0" {
+		t.Fatalf("replacement address=%s", assigned.Address)
+	}
+}
 
 type attachmentNetwork struct {
 	events      *[]string
@@ -66,8 +105,7 @@ func (n attachmentNetwork) ObserveNIC(_ context.Context, _ domain.RuntimeNIC) (v
 func TestStoppedNetworkAttachmentUsesStableLowestAvailableSlot(t *testing.T) {
 	store := state.MustNew(t.TempDir())
 	machine := domain.Machine{
-		ID: "machine-id", Name: "node", State: domain.MachineStopped, MaxNICSlots: 8,
-		NICs: []domain.MachineNIC{
+		ID: "machine-id", Name: "node", State: domain.MachineStopped, NICs: []domain.MachineNIC{
 			{AttachmentID: "admin-id", Slot: 0, NetworkID: "admin-id", NetworkName: "admin", MAC: "02:00:00:00:00:01"},
 			{AttachmentID: "storage-id", Slot: 2, NetworkID: "storage-id", NetworkName: "storage", MAC: "02:00:00:00:00:03"},
 		},
@@ -97,10 +135,8 @@ func TestStoppedNetworkAttachmentUsesStableLowestAvailableSlot(t *testing.T) {
 func TestRunningAttachPersistsAttachedRuntimePhase(t *testing.T) {
 	store := state.MustNew(t.TempDir())
 	machine := domain.Machine{
-		ID: "machine-id", Name: "node", State: domain.MachineRunning, MaxNICSlots: 8,
-		Runtime: &domain.Runtime{
-			QMPPath: "/qmp", BootID: "boot", NetworkTopologyVersion: 1, MaxNICSlots: 8,
-		},
+		ID: "machine-id", Name: "node", State: domain.MachineRunning, Runtime: &domain.Runtime{
+			QMPPath: "/qmp", BootID: "boot", NetworkTopologyVersion: 1},
 	}
 	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
@@ -131,12 +167,11 @@ func TestRunningDetachRecyclesGuestAndForceSelectsKill(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			store := state.MustNew(t.TempDir())
 			machine := domain.Machine{
-				ID: "machine-id", Name: "node", State: domain.MachineRunning, MaxNICSlots: 8,
-				NICs: []domain.MachineNIC{
+				ID: "machine-id", Name: "node", State: domain.MachineRunning, NICs: []domain.MachineNIC{
 					{NetworkID: "admin-id", NetworkName: "admin", MAC: "02:00:00:00:00:01"},
 					{NetworkID: "data-id", NetworkName: "data", MAC: "02:00:00:00:00:02"},
 				},
-				Runtime: &domain.Runtime{QMPPath: "/qmp", BootID: "boot", NetworkTopologyVersion: 1, MaxNICSlots: 8},
+				Runtime: &domain.Runtime{QMPPath: "/qmp", BootID: "boot", NetworkTopologyVersion: 1},
 			}
 			if err := store.Add(t.Context(), machine); err != nil {
 				t.Fatal(err)
@@ -178,8 +213,7 @@ func TestStackNetworkEffectsRequireExactOwnerAndStoppedSnapshot(t *testing.T) {
 	store := state.MustNew(t.TempDir())
 	admin := domain.MachineNIC{AttachmentID: "admin-id", Slot: 0, NetworkID: "admin-id", NetworkName: "admin", MAC: "02:00:00:00:00:01"}
 	machine := domain.Machine{
-		ID: "machine-id", Name: "node", Stack: "demo", State: domain.MachineStopped, MaxNICSlots: 8,
-		NICs: []domain.MachineNIC{admin},
+		ID: "machine-id", Name: "node", Stack: "demo", State: domain.MachineStopped, NICs: []domain.MachineNIC{admin},
 	}
 	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
@@ -207,8 +241,7 @@ func TestStackNetworkEffectsRequireExactOwnerAndStoppedSnapshot(t *testing.T) {
 func TestFailedLiveAttachRetainsPreparedStateForRestartReconciliation(t *testing.T) {
 	store := state.MustNew(t.TempDir())
 	machine := domain.Machine{
-		ID: "machine-id", Name: "node", Arch: "x86_64", State: domain.MachineRunning, MaxNICSlots: 8,
-		Runtime: &domain.Runtime{QMPPath: "/qmp", BootID: "boot", NetworkTopologyVersion: 1, MaxNICSlots: 8},
+		ID: "machine-id", Name: "node", Arch: "x86_64", State: domain.MachineRunning, Runtime: &domain.Runtime{QMPPath: "/qmp", BootID: "boot", NetworkTopologyVersion: 1},
 	}
 	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
@@ -327,6 +360,12 @@ func TestPreparedNetworkReconciliationRejectsDeviceWithoutTapExactly(t *testing.
 func TestPreparedOrphanReconciliationRemovesUnreferencedEffects(t *testing.T) {
 	store := state.MustNew(t.TempDir())
 	machine := preparedAttachmentMachine()
+	layout, planErr := pciplan.Plan(machine.Name, []pciplan.Device{{ID: "nic:data-id"}, {ID: "root-disk"}}, nil)
+	if planErr != nil {
+		t.Fatal(planErr)
+	}
+	machine.Hardware = layout
+	machine.Runtime.Hardware = layout
 	machine.NICs = nil
 	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
@@ -341,6 +380,22 @@ func TestPreparedOrphanReconciliationRemovesUnreferencedEffects(t *testing.T) {
 	if len(updated.Runtime.NICs) != 0 || join(backend.commands) != "observe-network,cleanup-network-backend" || join(networkEvents) != "observe-network,release-network" {
 		t.Fatalf("orphan result/events = %#v, %q, %q", updated, join(backend.commands), join(networkEvents))
 	}
+	freed, err := layout.Lookup("nic:data-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := pciplan.Plan(machine.Name, []pciplan.Device{{ID: "root-disk"}, {ID: "nic:new"}}, updated.Hardware)
+	if err != nil {
+		t.Fatal(err)
+	}
+	added, err := next.Lookup("nic:new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if added.Address != freed.Address || len(updated.Hardware.Devices) != 1 {
+		t.Fatal("orphan cleanup did not release its PCI position")
+	}
+
 }
 
 func TestPreparedNetworkReconciliationRejectsReplacedBootBeforeAttach(t *testing.T) {
@@ -401,11 +456,9 @@ func TestAttachedNetworkReconciliationRequiresRestartWhenDeviceIsMissing(t *test
 
 func preparedAttachmentMachine() domain.Machine {
 	return domain.Machine{
-		ID: "machine-id", Name: "node", Arch: "x86_64", State: domain.MachineRunning, MaxNICSlots: 8,
-		NICs: []domain.MachineNIC{{AttachmentID: "data-id", Slot: 1, NetworkID: "data-id", NetworkName: "data", MAC: "02:00:00:00:00:02"}},
+		ID: "machine-id", Name: "node", Arch: "x86_64", State: domain.MachineRunning, NICs: []domain.MachineNIC{{AttachmentID: "data-id", Slot: 1, NetworkID: "data-id", NetworkName: "data", MAC: "02:00:00:00:00:02"}},
 		Runtime: &domain.Runtime{
-			QMPPath: "/qmp", BootID: "boot", NetworkTopologyVersion: 1, MaxNICSlots: 8,
-			NICs: []domain.RuntimeNIC{{AttachmentID: "data-id", Slot: 1, NetworkID: "data-id", Tap: "tap-data", NamespacePID: 4242, DeviceID: "nic-device-1", NetdevID: "nic-netdev-1", Phase: domain.RuntimeNICPrepared}},
+			QMPPath: "/qmp", BootID: "boot", NetworkTopologyVersion: 1, NICs: []domain.RuntimeNIC{{AttachmentID: "data-id", Slot: 1, NetworkID: "data-id", Tap: "tap-data", NamespacePID: 4242, DeviceID: "nic-device-1", NetdevID: "nic-netdev-1", Phase: domain.RuntimeNICPrepared}},
 		},
 	}
 }
@@ -417,9 +470,8 @@ func presentTapObservation() vmnetwork.NICRuntimeObservation {
 func TestDetachRestartFailureLeavesDetachedMachineStopped(t *testing.T) {
 	store := state.MustNew(t.TempDir())
 	machine := domain.Machine{
-		ID: "machine-id", Name: "node", State: domain.MachineRunning, MaxNICSlots: 8,
-		NICs:    []domain.MachineNIC{{NetworkID: "data-id", NetworkName: "data", MAC: "02:00:00:00:00:02"}},
-		Runtime: &domain.Runtime{QMPPath: "/qmp", BootID: "boot", NetworkTopologyVersion: 1, MaxNICSlots: 8},
+		ID: "machine-id", Name: "node", State: domain.MachineRunning, NICs: []domain.MachineNIC{{NetworkID: "data-id", NetworkName: "data", MAC: "02:00:00:00:00:02"}},
+		Runtime: &domain.Runtime{QMPPath: "/qmp", BootID: "boot", NetworkTopologyVersion: 1},
 	}
 	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
@@ -440,22 +492,12 @@ func TestDetachRestartFailureLeavesDetachedMachineStopped(t *testing.T) {
 	}
 }
 
-func TestNativeAttachmentSlotsRemainValidAfterCapacityIncrease(t *testing.T) {
-	for _, capacity := range []int{8, 16, 33} {
-		machine := domain.Machine{Name: "dpu", MaxNICSlots: capacity}
-		slot := 16
-		if capacity == 33 {
-			slot = 33
-		}
-		nic := domain.MachineNIC{AttachmentID: "uplink", NetworkID: "uplink", NetworkName: "fabric", NativeDevice: "mlx5", Slot: slot}
-		if err := validatePlannedStackNICs(machine, []domain.MachineNIC{nic}); err != nil {
-			t.Fatal(err)
-		}
-		if got := availableNICSlot(nil, capacity, true); got != slot {
-			t.Fatalf("capacity %d allocated slot %d, want %d", capacity, got, slot)
-		}
-		if got := availableNICSlot([]domain.MachineNIC{nic}, capacity, true); got != slot+1 {
-			t.Fatalf("existing native slot reused: %d", got)
-		}
+func TestNativeAndManagedAttachmentsShareStableLogicalSlots(t *testing.T) {
+	nic := domain.MachineNIC{AttachmentID: "uplink", NetworkID: "uplink", NetworkName: "fabric", NativeDevice: "mlx5", Slot: 40}
+	if err := validatePlannedStackNICs(domain.Machine{Name: "dpu"}, []domain.MachineNIC{nic}); err != nil {
+		t.Fatal(err)
+	}
+	if got := availableNICSlot([]domain.MachineNIC{nic}); got != 0 {
+		t.Fatalf("slot=%d", got)
 	}
 }

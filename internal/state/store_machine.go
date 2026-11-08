@@ -220,12 +220,26 @@ func (s *Store) Update(ctx context.Context, target string, update func(*domain.M
 			}
 			oldID := machine.ID
 			before = runtimeLogStateOf(machine.Runtime)
+			previousVolumes := make(map[string]struct{}, len(machine.Volumes))
+			for _, volume := range machine.Volumes {
+				previousVolumes[volume.VolumeID] = struct{}{}
+			}
 			if err := update(&machine); err != nil {
 				return err
 			}
 			domain.NormalizeMachineNICs(&machine)
 			if err := checkMachineConflicts(machine, machines, oldID); err != nil {
 				return err
+			}
+			for _, volume := range machine.Volumes {
+				if _, retained := previousVolumes[volume.VolumeID]; !retained {
+					// Recheck additions in the attachment transaction. A volume
+					// inspected by stack planning may since have begun deletion.
+					if err := validateMachineVolumeReferences(ctx, conn, machine); err != nil {
+						return err
+					}
+					break
+				}
 			}
 			if err := updateMachine(ctx, conn, oldID, machine); err != nil {
 				return fmt.Errorf("update machine %q: %w", machine.Name, err)

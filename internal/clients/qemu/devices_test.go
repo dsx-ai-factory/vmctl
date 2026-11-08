@@ -19,7 +19,7 @@ func TestNativeDeviceUsesPCIAndPrivateLaunchFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	joined := strings.Join(args, " ")
-	for _, want := range []string{"pcie-root-port,id=vm-native-port", "vmctl-pci,id=vm-native-device", "library=/devices/a,,b.so", "config=/run/vm/one/device-0.json", "vendor-id=5555,device-id=49875,class-id=2176,revision=255,bar0-size=1048576"} {
+	for _, want := range []string{"pcie-root-port,id=vm-pci-bus-1", "vmctl-pci,id=vm-native-device", "library=/devices/a,,b.so", "config=/run/vm/one/device-0.json", "vendor-id=5555,device-id=49875,class-id=2176,revision=255,bar0-size=1048576"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing %s", want)
 		}

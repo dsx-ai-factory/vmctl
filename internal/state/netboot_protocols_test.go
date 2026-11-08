@@ -41,7 +41,7 @@ func TestNetbootProtocolsPersistAndCanBeCleared(t *testing.T) {
 func TestNetbootProtocolsMigrationLeavesExistingMachinesUnset(t *testing.T) {
 	dir := t.TempDir()
 	db := openStoreAtMigrationVersion(t, dir, 51)
-	if _, err := db.ExecContext(t.Context(), `INSERT INTO machines (`+machineColumns+`) VALUES (
+	if _, err := db.ExecContext(t.Context(), `INSERT INTO machines (`+machineColumns+`, max_nic_slots) VALUES (
  ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		"dpu", "dpu", "", nil, "", "", "aarch64", "", "", "", "", "", "", "/firmware/edk2.fd", 2, 512, 0, 0, 42, "vm", "stopped", "2026-11-04T00:00:00Z", "", "", 8); err != nil {
 		t.Fatal(err)

@@ -587,8 +587,7 @@ func TestSQLiteRoundTripsAllNestedState(t *testing.T) {
 	wantMachine := domain.Machine{
 		ID: "machine-id", Name: "node", Image: "demo/base", DiskPath: "/disk", Arch: "x86_64",
 		MachineType: "q35", CPUModel: "host", SMBIOSManufacturer: "Nvidia", SMBIOSProduct: "BlueField-3 DPU", SMBIOSSerial: "MT020000010003", NICModel: "virtio-net-pci",
-		Firmware: "/firmware", CPUs: 4, MemoryMiB: 2048, MaxNICSlots: domain.DefaultMaxNICSlots,
-		NICs: []domain.MachineNIC{
+		Firmware: "/firmware", CPUs: 4, MemoryMiB: 2048, NICs: []domain.MachineNIC{
 			{NetworkID: "network-id", NetworkName: "lab", MAC: "02:00:00:00:00:01", IP: "10.0.0.2/24"},
 			{NetworkID: "data-id", NetworkName: "data", MAC: "02:00:00:00:00:02", IP: "10.1.0.2/24"},
 		},
@@ -599,7 +598,7 @@ func TestSQLiteRoundTripsAllNestedState(t *testing.T) {
 		State:                domain.MachineRunning,
 		Runtime: &domain.Runtime{Accelerator: acceleration.TCG, PIDFile: "/pid", PID: 321, ProcessStartTime: 654, HostBootID: "host-boot", QMPPath: "/qmp", LogPath: "/log", NICs: []domain.RuntimeNIC{
 			{NetworkID: "network-id", Tap: "tap0", NamespacePID: 123}, {NetworkID: "data-id", Tap: "tap1", NamespacePID: 456},
-		}, BootID: "boot", GuestAgentPath: "/ga", SerialPath: "/serial", NamespacePID: 123, NetworkTopologyVersion: 1, MaxNICSlots: 8, StartedAt: now.Add(-time.Hour)},
+		}, BootID: "boot", GuestAgentPath: "/ga", SerialPath: "/serial", NamespacePID: 123, NetworkTopologyVersion: 1, StartedAt: now.Add(-time.Hour)},
 		BootIntent: &domain.BootIntent{ID: "accepted", Lifetime: domain.BootOnce, Option: domain.BootOption{Source: domain.BootNetwork}, Force: true, Accelerator: acceleration.KVM},
 		CreatedAt:  now, Stack: "demo",
 	}
@@ -714,8 +713,7 @@ func TestMigrationReservesPendingNetworkBootForExistingRestart(t *testing.T) {
 	directory := t.TempDir()
 	database := openStoreAtMigrationVersion(t, directory, 31)
 	machine := domain.Machine{
-		ID: "machine-id", Name: "node", Arch: "x86_64", MaxNICSlots: domain.DefaultMaxNICSlots,
-		State: domain.MachineRunning, BootSetting: testNetworkSetting(true),
+		ID: "machine-id", Name: "node", Arch: "x86_64", State: domain.MachineRunning, BootSetting: testNetworkSetting(true),
 	}
 	if _, err := database.ExecContext(t.Context(), `INSERT INTO machines (`+legacyMachineColumnsV48+`) VALUES (
 ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -725,7 +723,7 @@ func TestMigrationReservesPendingNetworkBootForExistingRestart(t *testing.T) {
 		machine.NICModel, machine.Firmware, machine.CPUs, machine.MemoryMiB,
 		boolInt(machine.AllowEgress), boolInt(machine.BootOnceNetwork), boolInt(testPendingNetwork(machine)),
 		machine.VsockCID, machine.SSHUser, string(machine.State), formatTime(machine.CreatedAt), machine.Stack,
-		machine.ConfigDrivePath, machine.MaxNICSlots); err != nil {
+		machine.ConfigDrivePath, 8); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := database.Exec(`INSERT INTO machine_restarts (machine_id, force, accelerator) VALUES (?, ?, ?)`,
@@ -1454,15 +1452,12 @@ func TestGooseAdoptsLegacyVersionOneState(t *testing.T) {
 	if tap != "tap0" || runtimeNamespacePID != 0 {
 		t.Fatalf("migrated runtime NIC = tap %q namespace %d", tap, runtimeNamespacePID)
 	}
-	var maxNICSlots, topologyVersion, runtimeMaxNICSlots int
-	if err := db.QueryRow(`SELECT max_nic_slots FROM machines WHERE id = 'machine-id'`).Scan(&maxNICSlots); err != nil {
+	var topologyVersion int
+	if err := db.QueryRow(`SELECT network_topology_version, accelerator, generation, phase FROM machine_runtimes WHERE machine_id = 'machine-id'`).Scan(&topologyVersion, &accelerator, &generation, &runtimePhase); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.QueryRow(`SELECT network_topology_version, max_nic_slots, accelerator, generation, phase FROM machine_runtimes WHERE machine_id = 'machine-id'`).Scan(&topologyVersion, &runtimeMaxNICSlots, &accelerator, &generation, &runtimePhase); err != nil {
-		t.Fatal(err)
-	}
-	if maxNICSlots != 8 || topologyVersion != 0 || runtimeMaxNICSlots != 0 || accelerator != "auto" || generation != domain.LegacyRuntimeGeneration || runtimePhase != string(domain.RuntimeLaunching) {
-		t.Fatalf("migrated NIC capacity/topology/accelerator/runtime = %d/%d/%d/%q/%q/%q", maxNICSlots, topologyVersion, runtimeMaxNICSlots, accelerator, generation, runtimePhase)
+	if topologyVersion != 0 || accelerator != "auto" || generation != domain.LegacyRuntimeGeneration || runtimePhase != string(domain.RuntimeLaunching) {
+		t.Fatal("legacy runtime changed")
 	}
 	var defaultNetworkID string
 	if err := db.QueryRow(`SELECT network_id FROM machine_nics WHERE machine_id = 'default-machine'`).Scan(&defaultNetworkID); err != nil {

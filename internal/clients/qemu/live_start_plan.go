@@ -18,6 +18,10 @@ func (c *Live) PlanStart(ctx context.Context, request StartRequest) (Runtime, er
 	if err := ctx.Err(); err != nil {
 		return Runtime{}, err
 	}
+	request, err := planHardwareForHost(request, c.HostArchitecture)
+	if err != nil {
+		return Runtime{}, err
+	}
 	directoryPath, err := c.plannedMachineRuntimePath(request.ID, request.Generation)
 	if err != nil {
 		return Runtime{}, err
@@ -95,6 +99,7 @@ func (c *Live) DiscoverRuntimes(ctx context.Context, machineID string) (_ []Runt
 func plannedRuntime(request StartRequest, directoryPath string) Runtime {
 	runtime := Runtime{
 		Generation:  request.Generation,
+		Hardware:    request.Hardware,
 		Accelerator: request.Accelerator,
 		BootID:      request.BootID,
 		PIDFile:     filepath.Join(directoryPath, "qemu.pid"), QMPPath: filepath.Join(directoryPath, "qmp.sock"),
@@ -103,10 +108,6 @@ func plannedRuntime(request StartRequest, directoryPath string) Runtime {
 	}
 	if SupportsNetworkHotplug(request) {
 		runtime.NetworkTopologyVersion = NetworkTopologyVersion
-		runtime.MaxNICSlots = request.MaxNICSlots
-		if runtime.MaxNICSlots == 0 {
-			runtime.MaxNICSlots = 8
-		}
 	}
 	if request.GuestAgent {
 		runtime.GuestAgentPath = filepath.Join(directoryPath, "guest-agent.sock")

@@ -14,7 +14,6 @@ import (
 	"github.com/NVIDIA/vmctl/internal/acceleration"
 	"github.com/NVIDIA/vmctl/internal/architecture"
 	vmbuild "github.com/NVIDIA/vmctl/internal/build"
-	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/domain"
 	vmimage "github.com/NVIDIA/vmctl/internal/image"
 	"github.com/NVIDIA/vmctl/internal/ociregistry"
@@ -182,22 +181,6 @@ func (c Config) Validate() error {
 			return fmt.Errorf("VM %q env: %w", name, err)
 		}
 		seenNetworks := make(map[string]bool, len(vm.NICs))
-		maxNICSlots := domain.DefaultMaxNICSlots
-		if vm.MaxNICSlots != nil {
-			maxNICSlots = *vm.MaxNICSlots
-		}
-		if maxNICSlots < 1 || maxNICSlots > domain.MaximumMaxNICSlots || maxNICSlots < len(vm.NICs) {
-			return &diagnostic.Error{
-				Code: diagnostic.CodeInvalidInput, Summary: "managed NIC slot capacity is invalid",
-				Fields: []diagnostic.Field{
-					{Label: "stack", Value: c.Name},
-					{Label: "machine", Value: name},
-					{Label: "configured max NIC slots", Value: fmt.Sprint(maxNICSlots)},
-					{Label: "declared managed NICs", Value: fmt.Sprint(len(vm.NICs))},
-					{Label: "supported range", Value: fmt.Sprintf("1 through %d, and at least the declared NIC count", domain.MaximumMaxNICSlots)},
-				},
-			}
-		}
 		seenMACs := make(map[string]bool, len(vm.NICs))
 		for _, nic := range vm.NICs {
 			if nic.Network == "" {
