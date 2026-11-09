@@ -186,7 +186,7 @@ func manufactureTPM(ctx context.Context, runner Runner, stateDir, caDir, configD
 			"--config", filepath.Join(configDir, "swtpm_setup.conf"),
 			"--create-ek-cert", "--create-platform-cert", "--lock-nvram", "--not-overwrite")
 	}); err != nil {
-		return fmt.Errorf("manufacture TPM: %w", err)
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "TPM could not be manufactured", Fields: launcherFields("swtpm_setup", err), Cause: err}
 	}
 	if info, err := os.Stat(filepath.Join(staging, tpmStateFile)); err != nil || !info.Mode().IsRegular() {
 		return fmt.Errorf("manufacture TPM: swtpm_setup left no %s", tpmStateFile)
@@ -479,14 +479,7 @@ func (c *Live) startTPM(ctx context.Context, request StartRequest, runtime Runti
 			},
 		})
 	}); err != nil {
-		fields := []diagnostic.Field{{Label: "executable", Value: "swtpm"}}
-		var detail interface{ DebugOutput() string }
-		if errors.As(err, &detail) {
-			if output := strings.TrimSpace(detail.DebugOutput()); output != "" {
-				fields = append(fields, diagnostic.Field{Label: "launcher stderr", Lines: strings.Split(output, "\n")})
-			}
-		}
-		return noop, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "TPM emulator could not be started", Fields: fields, Cause: err}
+		return noop, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "TPM emulator could not be started", Fields: launcherFields("swtpm", err), Cause: err}
 	}
 	stop := func() {
 		// Cleanup also runs after cancellation; launch.Stop bounds its own wait.
@@ -563,6 +556,19 @@ func (c *Live) stopEarlierTPMEmulators(ctx context.Context, request StartRequest
 		}
 	}
 	return nil
+}
+
+// launcherFields names a failed swtpm tool and keeps the stderr it captured,
+// which holds the reason, such as an AppArmor permission denial.
+func launcherFields(executable string, err error) []diagnostic.Field {
+	fields := []diagnostic.Field{{Label: "executable", Value: executable}}
+	var detail interface{ DebugOutput() string }
+	if errors.As(err, &detail) {
+		if output := strings.TrimSpace(detail.DebugOutput()); output != "" {
+			fields = append(fields, diagnostic.Field{Label: "launcher stderr", Lines: strings.Split(output, "\n")})
+		}
+	}
+	return fields
 }
 
 func tpmEmulatorStopError(pidFile string, cause error) error {

@@ -801,3 +801,22 @@ func TestStartTPMKeepsEmulatorOfRunningEarlierGeneration(t *testing.T) {
 		t.Fatal("the emulator of a running generation was signaled or replaced")
 	}
 }
+
+// swtpm_setup reports why manufacturing failed on stderr, for example an
+// AppArmor denial on the TPM state directory. Keep it in the diagnostic.
+func TestManufactureTPMReportsSetupStderrAndPreservesCause(t *testing.T) {
+	state, ca, config := newTPMFixture(t)
+	if err := os.MkdirAll(filepath.Dir(state), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cause := errors.New("launcher failure")
+	runner := failingRunner{err: tpmLauncherFailure{cause: cause, output: "swtpm_setup: Could not open TPM state: Permission denied\n"}}
+	err := manufactureTPM(t.Context(), runner, state, ca, config)
+	const want = "TPM could not be manufactured\n  executable: swtpm_setup\n  launcher stderr:\n    swtpm_setup: Could not open TPM state: Permission denied\n  system error: exit status 1"
+	if err == nil || err.Error() != want || !errors.Is(err, cause) {
+		t.Fatalf("error = %v, want %q with preserved cause", err, want)
+	}
+	if _, statErr := os.Stat(state); !os.IsNotExist(statErr) {
+		t.Fatalf("failed manufacturing left TPM state: %v", statErr)
+	}
+}
