@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/commandlog"
+	"github.com/NVIDIA/vmctl/internal/commandlog"
 )
 
 type shortForwardingWriter struct{}

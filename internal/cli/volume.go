@@ -10,8 +10,8 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/app"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/app"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 )
 
 func (c *CLI) volumeApplicationService() app.VolumeService { return c.application.Volumes }

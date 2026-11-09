@@ -17,13 +17,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/action"
-	"github.com/nvidia-dev/vmctl/internal/deviceipc"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/invocation"
-	"github.com/nvidia-dev/vmctl/internal/logging"
-	"github.com/nvidia-dev/vmctl/internal/state"
-	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
+	"github.com/NVIDIA/vmctl/internal/action"
+	"github.com/NVIDIA/vmctl/internal/deviceipc"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/invocation"
+	"github.com/NVIDIA/vmctl/internal/logging"
+	"github.com/NVIDIA/vmctl/internal/state"
+	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 	"golang.org/x/sys/unix"
 )
 

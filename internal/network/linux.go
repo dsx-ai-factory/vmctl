@@ -13,14 +13,14 @@ import (
 	"syscall"
 	"time"
 
-	toolip "github.com/nvidia-dev/vmctl/internal/clients/ip"
-	toolwireguard "github.com/nvidia-dev/vmctl/internal/clients/wireguard"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/identifier"
-	"github.com/nvidia-dev/vmctl/internal/macaddr"
-	"github.com/nvidia-dev/vmctl/internal/state"
-	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
+	toolip "github.com/NVIDIA/vmctl/internal/clients/ip"
+	toolwireguard "github.com/NVIDIA/vmctl/internal/clients/wireguard"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/identifier"
+	"github.com/NVIDIA/vmctl/internal/macaddr"
+	"github.com/NVIDIA/vmctl/internal/state"
+	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 )
 
 type namespaceRuntime struct {

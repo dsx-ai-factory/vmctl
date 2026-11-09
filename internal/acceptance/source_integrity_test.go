@@ -71,9 +71,9 @@ func TestThirdPartyProcessBoundariesDoNotExpand(t *testing.T) {
 	}
 	// Shared launch policy is the only adapter-independent caller of subprocess.
 	infrastructure := map[string]map[string]bool{
-		"internal/launch/launch.go": {"github.com/nvidia-dev/vmctl/internal/subprocess": true},
+		"internal/launch/launch.go": {"github.com/NVIDIA/vmctl/internal/subprocess": true},
 	}
-	guarded := map[string]bool{"github.com/nvidia-dev/vmctl/internal/subprocess": true, "github.com/nvidia-dev/vmctl/internal/launch": true}
+	guarded := map[string]bool{"github.com/NVIDIA/vmctl/internal/subprocess": true, "github.com/NVIDIA/vmctl/internal/launch": true}
 	seen := make(map[string]map[string]bool)
 	var violations []string
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {

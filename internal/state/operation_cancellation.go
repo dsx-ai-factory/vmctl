@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/nvidia-dev/vmctl/internal/invocation"
+	"github.com/NVIDIA/vmctl/internal/invocation"
 )
 
 type machineOperationCancellations struct {

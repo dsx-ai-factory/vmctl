@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	"github.com/google/go-containerregistry/pkg/v1/remote"
-	"github.com/nvidia-dev/vmctl/internal/contentdigest"
-	"github.com/nvidia-dev/vmctl/internal/imageartifact"
+	"github.com/NVIDIA/vmctl/internal/contentdigest"
+	"github.com/NVIDIA/vmctl/internal/imageartifact"
 )
 
 func TestRegistryNonzeroDigestAcrossUnalignedParts(t *testing.T) {

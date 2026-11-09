@@ -9,10 +9,10 @@ import (
 	"runtime"
 	"testing"
 
-	qemubackend "github.com/nvidia-dev/vmctl/internal/backend/qemu"
-	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/state"
+	qemubackend "github.com/NVIDIA/vmctl/internal/backend/qemu"
+	toolqemu "github.com/NVIDIA/vmctl/internal/clients/qemu"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/state"
 )
 
 func TestReconcileFailedLaunchWithUnpublishedPasstPID(t *testing.T) {

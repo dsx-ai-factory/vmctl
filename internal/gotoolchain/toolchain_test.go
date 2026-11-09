@@ -16,7 +16,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl"
+	"github.com/NVIDIA/vmctl"
 )
 
 type entry struct {

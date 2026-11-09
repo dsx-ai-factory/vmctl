@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/contentdigest"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/imageartifact"
+	"github.com/NVIDIA/vmctl/internal/contentdigest"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/imageartifact"
 )
 
 func TestPublishedImageUsesNonzeroDigestAndRetainsLegacyIdentity(t *testing.T) {

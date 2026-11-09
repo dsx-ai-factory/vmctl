@@ -7,10 +7,10 @@ import (
 	"errors"
 	"testing"
 
-	toolscp "github.com/nvidia-dev/vmctl/internal/clients/scp"
-	scpdry "github.com/nvidia-dev/vmctl/internal/clients/scp/dryrun"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/identity"
+	toolscp "github.com/NVIDIA/vmctl/internal/clients/scp"
+	scpdry "github.com/NVIDIA/vmctl/internal/clients/scp/dryrun"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/identity"
 )
 
 func TestCopyDescribesManagedSCPTransfer(t *testing.T) {

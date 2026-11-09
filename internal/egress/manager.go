@@ -18,8 +18,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/clients/passt"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/clients/passt"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 )
 
 const manifestName = "egress.json"

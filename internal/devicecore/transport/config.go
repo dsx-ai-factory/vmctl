@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 )
 
 // Config is private launch material produced by vmctl, never by a device model.

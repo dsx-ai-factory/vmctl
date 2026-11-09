@@ -12,11 +12,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/logging"
-	"github.com/nvidia-dev/vmctl/internal/machineview"
-	"github.com/nvidia-dev/vmctl/internal/registryhost"
-	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/logging"
+	"github.com/NVIDIA/vmctl/internal/machineview"
+	"github.com/NVIDIA/vmctl/internal/registryhost"
+	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 	"gopkg.in/yaml.v3"
 )
 

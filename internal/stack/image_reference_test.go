@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 )
 
 func TestRegistryImageReferenceClassification(t *testing.T) {

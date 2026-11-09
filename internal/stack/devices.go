@@ -12,10 +12,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nvidia-dev/vmctl/internal/device"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/ociregistry"
+	"github.com/NVIDIA/vmctl/internal/device"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/ociregistry"
 	"gopkg.in/yaml.v3"
 )
 

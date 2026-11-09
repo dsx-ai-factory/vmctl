@@ -18,9 +18,9 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/nvidia-dev/vmctl/internal/clients/godevice"
-	"github.com/nvidia-dev/vmctl/internal/clients/godownload"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/clients/godevice"
+	"github.com/NVIDIA/vmctl/internal/clients/godownload"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"golang.org/x/sys/unix"
 )
 

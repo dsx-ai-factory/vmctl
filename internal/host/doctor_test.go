@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/hostcheck"
-	hostcheckdry "github.com/nvidia-dev/vmctl/internal/hostcheck/dryrun"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/hostcheck"
+	hostcheckdry "github.com/NVIDIA/vmctl/internal/hostcheck/dryrun"
 )
 
 func availableCommands() []hostcheck.Check {

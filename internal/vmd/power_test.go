@@ -14,12 +14,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/acceleration"
-	clientvsock "github.com/nvidia-dev/vmctl/internal/clients/vsock"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/state"
-	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
+	"github.com/NVIDIA/vmctl/internal/acceleration"
+	clientvsock "github.com/NVIDIA/vmctl/internal/clients/vsock"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/state"
+	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 )
 
 type fixedStateRegistry struct {

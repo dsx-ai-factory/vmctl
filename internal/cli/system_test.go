@@ -13,13 +13,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/app"
-	"github.com/nvidia-dev/vmctl/internal/commandlog"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/state"
-	"github.com/nvidia-dev/vmctl/internal/vmd"
-	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
+	"github.com/NVIDIA/vmctl/internal/app"
+	"github.com/NVIDIA/vmctl/internal/commandlog"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/state"
+	"github.com/NVIDIA/vmctl/internal/vmd"
+	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 )
 
 func TestSystemPruneUsesSelectedState(t *testing.T) {

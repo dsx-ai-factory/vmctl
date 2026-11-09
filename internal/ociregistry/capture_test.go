@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/clients/qemuimg"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	vmimage "github.com/nvidia-dev/vmctl/internal/image"
-	"github.com/nvidia-dev/vmctl/internal/imageartifact"
-	"github.com/nvidia-dev/vmctl/internal/lifecycle"
-	"github.com/nvidia-dev/vmctl/internal/state"
+	"github.com/NVIDIA/vmctl/internal/clients/qemuimg"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	vmimage "github.com/NVIDIA/vmctl/internal/image"
+	"github.com/NVIDIA/vmctl/internal/imageartifact"
+	"github.com/NVIDIA/vmctl/internal/lifecycle"
+	"github.com/NVIDIA/vmctl/internal/state"
 )
 
 type captureFixture struct {

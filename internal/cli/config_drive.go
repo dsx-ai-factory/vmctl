@@ -6,7 +6,7 @@ package cli
 import (
 	"context"
 
-	"github.com/nvidia-dev/vmctl/internal/app"
+	"github.com/NVIDIA/vmctl/internal/app"
 )
 
 func (c *CLI) detachConfigDrive(ctx context.Context, args []string) int {

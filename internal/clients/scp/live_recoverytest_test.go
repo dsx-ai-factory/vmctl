@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/recoverymatrix"
+	"github.com/NVIDIA/vmctl/internal/recoverymatrix"
 )
 
 type convergingCopyRunner struct {

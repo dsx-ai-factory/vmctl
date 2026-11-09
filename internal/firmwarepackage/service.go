@@ -17,12 +17,12 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
-	"github.com/nvidia-dev/vmctl/internal/clients/firmwareregistry"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/firmwareartifact"
-	"github.com/nvidia-dev/vmctl/internal/identifier"
-	"github.com/nvidia-dev/vmctl/internal/ociregistry"
-	"github.com/nvidia-dev/vmctl/internal/state"
+	"github.com/NVIDIA/vmctl/internal/clients/firmwareregistry"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/firmwareartifact"
+	"github.com/NVIDIA/vmctl/internal/identifier"
+	"github.com/NVIDIA/vmctl/internal/ociregistry"
+	"github.com/NVIDIA/vmctl/internal/state"
 )
 
 type Registry interface {

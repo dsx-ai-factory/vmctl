@@ -19,10 +19,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/buildinput"
-	"github.com/nvidia-dev/vmctl/internal/contentdigest"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/sparsefile"
+	"github.com/NVIDIA/vmctl/internal/buildinput"
+	"github.com/NVIDIA/vmctl/internal/contentdigest"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/sparsefile"
 )
 
 const (

@@ -9,9 +9,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/nvidia-dev/vmctl/internal/acceleration"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/identifier"
+	"github.com/NVIDIA/vmctl/internal/acceleration"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/identifier"
 )
 
 func insertMachine(ctx context.Context, r sqlRunner, machine domain.Machine) error {

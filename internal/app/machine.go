@@ -12,14 +12,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/identifier"
-	"github.com/nvidia-dev/vmctl/internal/lifecycle"
-	"github.com/nvidia-dev/vmctl/internal/machinespec"
-	"github.com/nvidia-dev/vmctl/internal/network"
-	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
-	"github.com/nvidia-dev/vmctl/internal/vsock"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/identifier"
+	"github.com/NVIDIA/vmctl/internal/lifecycle"
+	"github.com/NVIDIA/vmctl/internal/machinespec"
+	"github.com/NVIDIA/vmctl/internal/network"
+	"github.com/NVIDIA/vmctl/internal/vmdconfig"
+	"github.com/NVIDIA/vmctl/internal/vsock"
 )
 
 // CreateMachine is the typed machine-creation application capability.

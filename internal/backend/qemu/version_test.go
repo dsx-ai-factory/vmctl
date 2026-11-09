@@ -8,9 +8,9 @@ import (
 	"errors"
 	"testing"
 
-	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
-	"github.com/nvidia-dev/vmctl/internal/clients/qemu/dryrun"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	toolqemu "github.com/NVIDIA/vmctl/internal/clients/qemu"
+	"github.com/NVIDIA/vmctl/internal/clients/qemu/dryrun"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 )
 
 type versionClient struct {

@@ -18,9 +18,9 @@ import (
 	"github.com/google/go-containerregistry/pkg/registry"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/firmwareartifact"
-	"github.com/nvidia-dev/vmctl/internal/firmwareartifact/firmwaretest"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/firmwareartifact"
+	"github.com/NVIDIA/vmctl/internal/firmwareartifact/firmwaretest"
 )
 
 func bundle(t *testing.T, arch string) firmwareartifact.Bundle {

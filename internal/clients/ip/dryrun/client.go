@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/action"
-	toolip "github.com/nvidia-dev/vmctl/internal/clients/ip"
+	"github.com/NVIDIA/vmctl/internal/action"
+	toolip "github.com/NVIDIA/vmctl/internal/clients/ip"
 )
 
 type EffectPoint string

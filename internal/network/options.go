@@ -3,7 +3,7 @@
 
 package network
 
-import "github.com/nvidia-dev/vmctl/internal/domain"
+import "github.com/NVIDIA/vmctl/internal/domain"
 
 func groupForwardMask(options domain.NetworkOptions) uint16 {
 	if options.ForwardLLDP {

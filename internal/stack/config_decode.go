@@ -16,9 +16,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/nvidia-dev/vmctl/internal/acceleration"
-	"github.com/nvidia-dev/vmctl/internal/architecture"
-	vmvolume "github.com/nvidia-dev/vmctl/internal/volume"
+	"github.com/NVIDIA/vmctl/internal/acceleration"
+	"github.com/NVIDIA/vmctl/internal/architecture"
+	vmvolume "github.com/NVIDIA/vmctl/internal/volume"
 	"gopkg.in/yaml.v3"
 )
 

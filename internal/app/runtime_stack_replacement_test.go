@@ -17,13 +17,13 @@ import (
 	"time"
 
 	"github.com/google/go-containerregistry/pkg/registry"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/lifecycle"
-	"github.com/nvidia-dev/vmctl/internal/machinespec"
-	"github.com/nvidia-dev/vmctl/internal/ociregistry"
-	vmstack "github.com/nvidia-dev/vmctl/internal/stack"
-	"github.com/nvidia-dev/vmctl/internal/state"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/lifecycle"
+	"github.com/NVIDIA/vmctl/internal/machinespec"
+	"github.com/NVIDIA/vmctl/internal/ociregistry"
+	vmstack "github.com/NVIDIA/vmctl/internal/stack"
+	"github.com/NVIDIA/vmctl/internal/state"
 )
 
 func TestRuntimeStackReplacementRetainsHistoryAndExistingMachine(t *testing.T) {

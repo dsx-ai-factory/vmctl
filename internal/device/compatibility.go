@@ -9,10 +9,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nvidia-dev/vmctl/internal/architecture"
-	"github.com/nvidia-dev/vmctl/internal/deviceartifact"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/architecture"
+	"github.com/NVIDIA/vmctl/internal/deviceartifact"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
 )
 
 type QEMUVersionReader func(context.Context, string) (string, error)

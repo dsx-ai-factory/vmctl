@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/acceleration"
-	"github.com/nvidia-dev/vmctl/internal/subprocess"
+	"github.com/NVIDIA/vmctl/internal/acceleration"
+	"github.com/NVIDIA/vmctl/internal/subprocess"
 )
 
 func TestManagedQEMUSelectedOnlyForNativeDeviceLaunches(t *testing.T) {

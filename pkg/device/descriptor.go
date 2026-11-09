@@ -8,7 +8,7 @@ import (
 	"regexp"
 	"slices"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 )
 
 // Descriptor is the interface a device's registered setup declares for each

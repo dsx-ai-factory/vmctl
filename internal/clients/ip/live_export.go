@@ -17,10 +17,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/action"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/invocation"
-	"github.com/nvidia-dev/vmctl/internal/subprocess"
+	"github.com/NVIDIA/vmctl/internal/action"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/invocation"
+	"github.com/NVIDIA/vmctl/internal/subprocess"
 )
 
 func (c *Live) ObserveExport(ctx context.Context, pid int, export Export) (ExportObservation, error) {

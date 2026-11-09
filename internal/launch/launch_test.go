@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	process "github.com/nvidia-dev/vmctl/internal/reconcile/process"
+	process "github.com/NVIDIA/vmctl/internal/reconcile/process"
 	"golang.org/x/sys/unix"
 )
 

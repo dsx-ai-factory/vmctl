@@ -15,8 +15,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	runtimeprocess "github.com/nvidia-dev/vmctl/internal/reconcile/process"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	runtimeprocess "github.com/NVIDIA/vmctl/internal/reconcile/process"
 )
 
 func TestTPMDeviceMatchesGuestArchitecture(t *testing.T) {

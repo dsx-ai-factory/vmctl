@@ -9,9 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/nvidia-dev/vmctl/internal/app"
-	toolscp "github.com/nvidia-dev/vmctl/internal/clients/scp"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/app"
+	toolscp "github.com/NVIDIA/vmctl/internal/clients/scp"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 )
 
 type copyEndpoint struct {

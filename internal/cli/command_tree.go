@@ -7,7 +7,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/host"
+	"github.com/NVIDIA/vmctl/internal/host"
 	urfavecli "github.com/urfave/cli/v3"
 )
 

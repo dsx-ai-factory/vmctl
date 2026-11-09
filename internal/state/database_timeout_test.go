@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
+	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 )
 
 func TestStoreUsesConfiguredDatabaseLockTimeout(t *testing.T) {

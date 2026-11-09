@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/pkg/device"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/pkg/device"
 )
 
 func execMediaSQL(t *testing.T, db sqlRunner, query string, args ...any) {

@@ -9,8 +9,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/subprocess"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/subprocess"
 )
 
 func TestLiveRunsConfiguredVirshCompatibleExecutable(t *testing.T) {

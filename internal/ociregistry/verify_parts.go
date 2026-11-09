@@ -9,8 +9,8 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/nvidia-dev/vmctl/internal/contentdigest"
-	"github.com/nvidia-dev/vmctl/internal/imageartifact"
+	"github.com/NVIDIA/vmctl/internal/contentdigest"
+	"github.com/NVIDIA/vmctl/internal/imageartifact"
 	"golang.org/x/sync/errgroup"
 )
 

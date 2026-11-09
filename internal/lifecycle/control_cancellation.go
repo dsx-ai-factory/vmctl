@@ -7,9 +7,9 @@ import (
 	"context"
 	"errors"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/invocation"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/invocation"
 )
 
 // isRecoveryCancellation excludes combined failures so yielding to a force

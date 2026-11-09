@@ -15,12 +15,12 @@ import (
 	"testing"
 	"time"
 
-	toolip "github.com/nvidia-dev/vmctl/internal/clients/ip"
-	ipdry "github.com/nvidia-dev/vmctl/internal/clients/ip/dryrun"
-	wgdry "github.com/nvidia-dev/vmctl/internal/clients/wireguard/dryrun"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/state"
+	toolip "github.com/NVIDIA/vmctl/internal/clients/ip"
+	ipdry "github.com/NVIDIA/vmctl/internal/clients/ip/dryrun"
+	wgdry "github.com/NVIDIA/vmctl/internal/clients/wireguard/dryrun"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/state"
 )
 
 func dryServices(store *state.Store) (RuntimeServices, *ipdry.Client) {

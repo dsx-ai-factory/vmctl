@@ -11,9 +11,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/app"
-	"github.com/nvidia-dev/vmctl/internal/vmd"
-	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
+	"github.com/NVIDIA/vmctl/internal/app"
+	"github.com/NVIDIA/vmctl/internal/vmd"
+	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 )
 
 func TestRunDaemonCommandBuildsRequestScopedCLI(t *testing.T) {

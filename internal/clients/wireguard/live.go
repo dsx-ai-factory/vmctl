@@ -12,9 +12,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nvidia-dev/vmctl/internal/action"
-	toolip "github.com/nvidia-dev/vmctl/internal/clients/ip"
-	"github.com/nvidia-dev/vmctl/internal/subprocess"
+	"github.com/NVIDIA/vmctl/internal/action"
+	toolip "github.com/NVIDIA/vmctl/internal/clients/ip"
+	"github.com/NVIDIA/vmctl/internal/subprocess"
 )
 
 type linkClient interface {

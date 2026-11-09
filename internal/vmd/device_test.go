@@ -14,13 +14,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/devicecore/daemonclient"
-	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
-	"github.com/nvidia-dev/vmctl/internal/deviceipc"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/state"
-	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
-	"github.com/nvidia-dev/vmctl/pkg/device"
+	"github.com/NVIDIA/vmctl/internal/devicecore/daemonclient"
+	"github.com/NVIDIA/vmctl/internal/devicecore/transport"
+	"github.com/NVIDIA/vmctl/internal/deviceipc"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/state"
+	"github.com/NVIDIA/vmctl/internal/vmdconfig"
+	"github.com/NVIDIA/vmctl/pkg/device"
 )
 
 func nativeStore(t *testing.T, capabilities ...bool) (*state.Store, domain.VirtualDevice) {

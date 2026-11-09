@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	ipdry "github.com/nvidia-dev/vmctl/internal/clients/ip/dryrun"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/state"
+	ipdry "github.com/NVIDIA/vmctl/internal/clients/ip/dryrun"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/state"
 )
 
 func TestAnchorReconcilerClearsProvenDeadNamespace(t *testing.T) {

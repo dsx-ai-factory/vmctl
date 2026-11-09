@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/devicecore"
-	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
+	"github.com/NVIDIA/vmctl/internal/devicecore"
+	"github.com/NVIDIA/vmctl/internal/devicecore/transport"
 )
 
 func TestFilesystemLaunchGrantRequiresDeclaration(t *testing.T) {

@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/logging"
-	"github.com/nvidia-dev/vmctl/internal/machineview"
+	"github.com/NVIDIA/vmctl/internal/logging"
+	"github.com/NVIDIA/vmctl/internal/machineview"
 )
 
 func TestDiscoverUsesNearestAncestorAndResolvesRelativeStateDir(t *testing.T) {

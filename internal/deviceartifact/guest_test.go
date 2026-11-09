@@ -4,7 +4,7 @@
 package deviceartifact_test
 
 import (
-	"github.com/nvidia-dev/vmctl/internal/deviceartifact"
+	"github.com/NVIDIA/vmctl/internal/deviceartifact"
 	"testing"
 )
 

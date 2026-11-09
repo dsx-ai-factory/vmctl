@@ -13,9 +13,9 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/nvidia-dev/vmctl/internal/action"
-	internalerrors "github.com/nvidia-dev/vmctl/internal/errors"
-	"github.com/nvidia-dev/vmctl/internal/subprocess"
+	"github.com/NVIDIA/vmctl/internal/action"
+	internalerrors "github.com/NVIDIA/vmctl/internal/errors"
+	"github.com/NVIDIA/vmctl/internal/subprocess"
 )
 
 type commandRunner interface {

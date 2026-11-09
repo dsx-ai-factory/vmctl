@@ -16,8 +16,8 @@ import (
 	"strconv"
 	"strings"
 
-	builderclient "github.com/nvidia-dev/vmctl/internal/clients/librarybuilder"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	builderclient "github.com/NVIDIA/vmctl/internal/clients/librarybuilder"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 )
 
 const defaultMaximumLayer = 6

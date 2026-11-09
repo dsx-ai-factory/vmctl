@@ -6,7 +6,7 @@ package app
 import (
 	"context"
 
-	"github.com/nvidia-dev/vmctl/internal/host"
+	"github.com/NVIDIA/vmctl/internal/host"
 )
 
 type HostDependenciesRequest struct {

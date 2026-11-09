@@ -9,8 +9,8 @@ import (
 	"io"
 	"net"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 )
 
 type DialVsock func(context.Context, uint32, uint32) (net.Conn, error)

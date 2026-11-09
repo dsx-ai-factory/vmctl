@@ -6,8 +6,8 @@ package deviceartifact_test
 import (
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/deviceartifact"
-	"github.com/nvidia-dev/vmctl/pkg/device"
+	"github.com/NVIDIA/vmctl/internal/deviceartifact"
+	"github.com/NVIDIA/vmctl/pkg/device"
 )
 
 func TestPCIVPDInterfaceValidation(t *testing.T) {

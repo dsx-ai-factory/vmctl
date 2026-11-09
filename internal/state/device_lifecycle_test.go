@@ -6,8 +6,8 @@ package state
 import (
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/pkg/device"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/pkg/device"
 )
 
 func controllerStore(t *testing.T) (*Store, domain.VirtualDevice) {

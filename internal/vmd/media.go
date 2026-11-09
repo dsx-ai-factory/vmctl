@@ -16,12 +16,12 @@ import (
 	"sync"
 	"time"
 
-	clientvsock "github.com/nvidia-dev/vmctl/internal/clients/vsock"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	vmmedia "github.com/nvidia-dev/vmctl/internal/media"
-	"github.com/nvidia-dev/vmctl/internal/state"
-	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
+	clientvsock "github.com/NVIDIA/vmctl/internal/clients/vsock"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	vmmedia "github.com/NVIDIA/vmctl/internal/media"
+	"github.com/NVIDIA/vmctl/internal/state"
+	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 )
 
 const (

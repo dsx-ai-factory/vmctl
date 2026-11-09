@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	vmstack "github.com/nvidia-dev/vmctl/internal/stack"
+	vmstack "github.com/NVIDIA/vmctl/internal/stack"
 )
 
 func TestReusableLibraryStackConfiguration(t *testing.T) {

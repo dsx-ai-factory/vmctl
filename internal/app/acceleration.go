@@ -4,8 +4,8 @@
 package app
 
 import (
-	"github.com/nvidia-dev/vmctl/internal/acceleration"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/acceleration"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 )
 
 func acceleratorPolicy(value string) (acceleration.Policy, error) {

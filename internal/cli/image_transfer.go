@@ -6,8 +6,8 @@ package cli
 import (
 	"context"
 
-	"github.com/nvidia-dev/vmctl/internal/app"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/app"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 )
 
 func (c *CLI) imageExport(ctx context.Context, args []string, output string, flatten bool) int {

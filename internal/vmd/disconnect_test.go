@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/invocation"
-	"github.com/nvidia-dev/vmctl/internal/subprocess"
-	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
+	"github.com/NVIDIA/vmctl/internal/invocation"
+	"github.com/NVIDIA/vmctl/internal/subprocess"
+	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 	"golang.org/x/sys/unix"
 )
 

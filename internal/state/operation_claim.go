@@ -15,8 +15,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/logging"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/logging"
 )
 
 const machineOperationLockPrefix = "machine-operation-"

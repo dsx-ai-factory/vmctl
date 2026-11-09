@@ -6,7 +6,7 @@ package app
 import (
 	"context"
 
-	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/domain"
 )
 
 type CompleteMachines func(context.Context, CompletionRequest) (MachineCompletions, error)

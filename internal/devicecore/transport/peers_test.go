@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/pkg/device"
+	"github.com/NVIDIA/vmctl/pkg/device"
 )
 
 func identityForTest(t *testing.T, port string) Config {

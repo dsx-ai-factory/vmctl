@@ -7,10 +7,10 @@ import (
 	"context"
 	"errors"
 
-	"github.com/nvidia-dev/vmctl/internal/backend"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/identifier"
+	"github.com/NVIDIA/vmctl/internal/backend"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/identifier"
 )
 
 // EnsureDeviceOn rechecks scoped authority under the same machine claim used

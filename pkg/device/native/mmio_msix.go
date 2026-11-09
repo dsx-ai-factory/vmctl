@@ -3,7 +3,7 @@
 
 package native
 
-import "github.com/nvidia-dev/vmctl/pkg/device"
+import "github.com/NVIDIA/vmctl/pkg/device"
 
 func collectMSIX(model device.Model, pending []uint64) {
 	clear(pending)

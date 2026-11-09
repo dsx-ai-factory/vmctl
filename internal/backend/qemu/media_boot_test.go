@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	vmbackend "github.com/nvidia-dev/vmctl/internal/backend"
-	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
-	qemudry "github.com/nvidia-dev/vmctl/internal/clients/qemu/dryrun"
-	"github.com/nvidia-dev/vmctl/internal/domain"
+	vmbackend "github.com/NVIDIA/vmctl/internal/backend"
+	toolqemu "github.com/NVIDIA/vmctl/internal/clients/qemu"
+	qemudry "github.com/NVIDIA/vmctl/internal/clients/qemu/dryrun"
+	"github.com/NVIDIA/vmctl/internal/domain"
 )
 
 func mediaBootMachine() domain.Machine {

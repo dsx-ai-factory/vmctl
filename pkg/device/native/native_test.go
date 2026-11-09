@@ -9,8 +9,8 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/clients/godevice"
-	"github.com/nvidia-dev/vmctl/internal/subprocess"
+	"github.com/NVIDIA/vmctl/internal/clients/godevice"
+	"github.com/NVIDIA/vmctl/internal/subprocess"
 )
 
 func TestSharedLibraryExportsCoreABI(t *testing.T) {

@@ -9,8 +9,8 @@ import (
 	"io"
 	"os/exec"
 
-	"github.com/nvidia-dev/vmctl/internal/action"
-	"github.com/nvidia-dev/vmctl/internal/subprocess"
+	"github.com/NVIDIA/vmctl/internal/action"
+	"github.com/NVIDIA/vmctl/internal/subprocess"
 )
 
 type commandRunner interface {

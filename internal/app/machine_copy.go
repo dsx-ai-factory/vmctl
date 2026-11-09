@@ -8,10 +8,10 @@ import (
 	"fmt"
 	"strings"
 
-	toolscp "github.com/nvidia-dev/vmctl/internal/clients/scp"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/machinecopy"
+	toolscp "github.com/NVIDIA/vmctl/internal/clients/scp"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/machinecopy"
 )
 
 type CopyMachineFiles func(context.Context, CopyMachineFilesRequest) error

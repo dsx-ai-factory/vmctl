@@ -7,7 +7,7 @@ package model
 import (
 	"fmt"
 
-	"github.com/nvidia-dev/vmctl/pkg/device"
+	"github.com/NVIDIA/vmctl/pkg/device"
 )
 
 const (

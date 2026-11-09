@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/action"
-	toolmodule "github.com/nvidia-dev/vmctl/internal/clients/module"
+	"github.com/NVIDIA/vmctl/internal/action"
+	toolmodule "github.com/NVIDIA/vmctl/internal/clients/module"
 )
 
 type EffectPoint string

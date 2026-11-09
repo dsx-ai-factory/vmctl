@@ -17,8 +17,8 @@ import (
 	"time"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
-	"github.com/nvidia-dev/vmctl/internal/imageartifact"
-	"github.com/nvidia-dev/vmctl/internal/ociregistry"
+	"github.com/NVIDIA/vmctl/internal/imageartifact"
+	"github.com/NVIDIA/vmctl/internal/ociregistry"
 )
 
 const maximumInspectionResponseSize = 1 << 20

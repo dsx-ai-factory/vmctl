@@ -12,7 +12,7 @@ import (
 	"net"
 	"path/filepath"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 )
 
 func LifecycleSocket(qmp string) string { return filepath.Join(filepath.Dir(qmp), "lifecycle.sock") }

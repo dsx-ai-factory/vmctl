@@ -12,9 +12,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/commandlog"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/invocation"
+	"github.com/NVIDIA/vmctl/internal/commandlog"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/invocation"
 )
 
 func failureBundleContents(t *testing.T, result error) string {

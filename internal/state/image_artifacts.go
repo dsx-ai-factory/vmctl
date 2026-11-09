@@ -10,8 +10,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
 )
 
 func validateImageArtifactCollision(ctx context.Context, conn *sql.Conn, image domain.Image) error {

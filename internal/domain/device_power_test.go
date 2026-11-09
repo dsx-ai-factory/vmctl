@@ -5,7 +5,7 @@ package domain
 import (
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/pkg/device"
+	"github.com/NVIDIA/vmctl/pkg/device"
 )
 
 func TestDevicePowerOwnershipIsExplicitAndScoped(t *testing.T) {

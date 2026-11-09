@@ -11,13 +11,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/acceleration"
-	"github.com/nvidia-dev/vmctl/internal/architecture"
-	vmbuild "github.com/nvidia-dev/vmctl/internal/build"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	vmimage "github.com/nvidia-dev/vmctl/internal/image"
-	"github.com/nvidia-dev/vmctl/internal/ociregistry"
+	"github.com/NVIDIA/vmctl/internal/acceleration"
+	"github.com/NVIDIA/vmctl/internal/architecture"
+	vmbuild "github.com/NVIDIA/vmctl/internal/build"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	vmimage "github.com/NVIDIA/vmctl/internal/image"
+	"github.com/NVIDIA/vmctl/internal/ociregistry"
 )
 
 func (c Config) Validate() error {

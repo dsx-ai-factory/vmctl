@@ -8,7 +8,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 )
 
 // ValidateImageBuilds checks the source directories and entrypoints of exactly

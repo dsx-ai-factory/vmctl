@@ -7,9 +7,9 @@ import (
 	"context"
 	"net/netip"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/network"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/network"
 )
 
 type AttachMachineNetwork func(context.Context, AttachMachineNetworkRequest) (MachineResponse, error)

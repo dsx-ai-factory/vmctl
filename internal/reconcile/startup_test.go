@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
+	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 )
 
 type startupRegistry struct {

@@ -18,11 +18,11 @@ import (
 	"testing"
 	"time"
 
-	toolssh "github.com/nvidia-dev/vmctl/internal/clients/ssh"
-	sshdry "github.com/nvidia-dev/vmctl/internal/clients/ssh/dryrun"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/identity"
+	toolssh "github.com/NVIDIA/vmctl/internal/clients/ssh"
+	sshdry "github.com/NVIDIA/vmctl/internal/clients/ssh/dryrun"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/identity"
 )
 
 type fakeProvider struct {

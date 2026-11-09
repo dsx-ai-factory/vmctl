@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/launch"
+	"github.com/NVIDIA/vmctl/internal/launch"
 )
 
 func TestArgumentsPreserveGuestNetworkAndExplicitPublications(t *testing.T) {

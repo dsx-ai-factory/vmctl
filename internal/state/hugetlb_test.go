@@ -4,7 +4,7 @@
 package state
 
 import (
-	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/domain"
 	"testing"
 )
 

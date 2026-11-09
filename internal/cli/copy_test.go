@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	toolscp "github.com/nvidia-dev/vmctl/internal/clients/scp"
-	scpdry "github.com/nvidia-dev/vmctl/internal/clients/scp/dryrun"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/state"
+	toolscp "github.com/NVIDIA/vmctl/internal/clients/scp"
+	scpdry "github.com/NVIDIA/vmctl/internal/clients/scp/dryrun"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/state"
 )
 
 func TestCopyUsesDockerStyleLocalToMachineShape(t *testing.T) {

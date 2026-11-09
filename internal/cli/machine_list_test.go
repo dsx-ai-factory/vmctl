@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/app"
-	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/app"
+	"github.com/NVIDIA/vmctl/internal/domain"
 )
 
 func TestMachineListSelectedDiskColumnsRequestFreshObservation(t *testing.T) {

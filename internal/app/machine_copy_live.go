@@ -8,12 +8,12 @@ import (
 	"os"
 	"path/filepath"
 
-	toolscp "github.com/nvidia-dev/vmctl/internal/clients/scp"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/identity"
-	"github.com/nvidia-dev/vmctl/internal/machinecopy"
-	"github.com/nvidia-dev/vmctl/internal/state"
+	toolscp "github.com/NVIDIA/vmctl/internal/clients/scp"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/identity"
+	"github.com/NVIDIA/vmctl/internal/machinecopy"
+	"github.com/NVIDIA/vmctl/internal/state"
 )
 
 func newLiveCopyFactory() CopyFactory {

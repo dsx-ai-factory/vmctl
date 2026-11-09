@@ -10,8 +10,8 @@ import (
 	"reflect"
 	"testing"
 
-	vmmedia "github.com/nvidia-dev/vmctl/internal/media"
-	"github.com/nvidia-dev/vmctl/internal/state"
+	vmmedia "github.com/NVIDIA/vmctl/internal/media"
+	"github.com/NVIDIA/vmctl/internal/state"
 )
 
 func TestDeviceMediaOwnershipLivesInDatabase(t *testing.T) {

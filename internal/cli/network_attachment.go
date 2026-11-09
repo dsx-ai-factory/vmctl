@@ -10,8 +10,8 @@ import (
 	"io"
 	"strings"
 
-	"github.com/nvidia-dev/vmctl/internal/app"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/app"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 )
 
 func (c *CLI) networkAttach(ctx context.Context, args []string, ip, mac string) int {

@@ -10,7 +10,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/action"
+	"github.com/NVIDIA/vmctl/internal/action"
 )
 
 func TestControllerDiscoversNestedPlanAndInjectsByOccurrence(t *testing.T) {

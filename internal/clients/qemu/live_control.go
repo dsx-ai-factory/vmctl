@@ -7,12 +7,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/nvidia-dev/vmctl/internal/clients/passt"
+	"github.com/NVIDIA/vmctl/internal/clients/passt"
 	"path/filepath"
 	"strings"
 
-	"github.com/nvidia-dev/vmctl/internal/action"
-	"github.com/nvidia-dev/vmctl/internal/logging"
+	"github.com/NVIDIA/vmctl/internal/action"
+	"github.com/NVIDIA/vmctl/internal/logging"
 )
 
 func (c *Live) Stop(ctx context.Context, target Target) error {

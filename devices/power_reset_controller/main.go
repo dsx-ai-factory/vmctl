@@ -9,9 +9,9 @@ import (
 	"log"
 	"os"
 
-	"github.com/nvidia-dev/vmctl/devices/power_reset_controller/model"
-	"github.com/nvidia-dev/vmctl/pkg/device"
-	"github.com/nvidia-dev/vmctl/pkg/device/native"
+	"github.com/NVIDIA/vmctl/devices/power_reset_controller/model"
+	"github.com/NVIDIA/vmctl/pkg/device"
+	"github.com/NVIDIA/vmctl/pkg/device/native"
 )
 
 func init() {

@@ -6,9 +6,9 @@ package app
 import (
 	"context"
 
-	"github.com/nvidia-dev/vmctl/internal/device"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/logging"
+	"github.com/NVIDIA/vmctl/internal/device"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/logging"
 )
 
 func deviceStartCheck(devices *device.Service, version device.QEMUVersionReader, emit EmitEvent) func(context.Context, domain.Machine) error {

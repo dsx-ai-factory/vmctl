@@ -4,10 +4,10 @@
 package app
 
 import (
-	"github.com/nvidia-dev/vmctl/internal/deviceartifact/devicetest"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	vmstack "github.com/nvidia-dev/vmctl/internal/stack"
-	"github.com/nvidia-dev/vmctl/internal/state"
+	"github.com/NVIDIA/vmctl/internal/deviceartifact/devicetest"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	vmstack "github.com/NVIDIA/vmctl/internal/stack"
+	"github.com/NVIDIA/vmctl/internal/state"
 	"testing"
 )
 

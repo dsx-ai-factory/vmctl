@@ -15,13 +15,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/identifier"
-	vmmedia "github.com/nvidia-dev/vmctl/internal/media"
-	"github.com/nvidia-dev/vmctl/internal/state"
-	vmvolume "github.com/nvidia-dev/vmctl/internal/volume"
-	"github.com/nvidia-dev/vmctl/pkg/device"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/identifier"
+	vmmedia "github.com/NVIDIA/vmctl/internal/media"
+	"github.com/NVIDIA/vmctl/internal/state"
+	vmvolume "github.com/NVIDIA/vmctl/internal/volume"
+	"github.com/NVIDIA/vmctl/pkg/device"
 )
 
 func fixture(t *testing.T) (*state.Store, domain.Volume) {

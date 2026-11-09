@@ -16,12 +16,12 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/nvidia-dev/vmctl/internal/action"
-	"github.com/nvidia-dev/vmctl/internal/architecture"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/hostcheck"
-	"github.com/nvidia-dev/vmctl/internal/launch"
-	"github.com/nvidia-dev/vmctl/internal/logging"
+	"github.com/NVIDIA/vmctl/internal/action"
+	"github.com/NVIDIA/vmctl/internal/architecture"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/hostcheck"
+	"github.com/NVIDIA/vmctl/internal/launch"
+	"github.com/NVIDIA/vmctl/internal/logging"
 )
 
 const (

@@ -11,7 +11,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/subprocess"
+	"github.com/NVIDIA/vmctl/internal/subprocess"
 )
 
 type recordingRunner struct{ specs []subprocess.Spec }

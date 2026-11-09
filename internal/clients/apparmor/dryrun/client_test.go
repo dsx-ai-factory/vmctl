@@ -8,7 +8,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/clients/apparmor"
+	"github.com/NVIDIA/vmctl/internal/clients/apparmor"
 )
 
 func TestReloadClassifiesCanceledContextBeforeEffect(t *testing.T) {

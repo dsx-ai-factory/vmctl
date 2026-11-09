@@ -8,8 +8,8 @@ import (
 	"database/sql"
 	"fmt"
 
-	"github.com/nvidia-dev/vmctl/internal/buildinput"
-	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/buildinput"
+	"github.com/NVIDIA/vmctl/internal/domain"
 )
 
 func listImages(ctx context.Context, r sqlRunner) ([]domain.Image, error) {

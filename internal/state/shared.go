@@ -9,8 +9,8 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 )
 
 // StoreOpener returns a Store and an idempotent release function.

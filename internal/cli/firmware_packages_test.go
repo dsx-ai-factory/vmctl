@@ -16,12 +16,12 @@ import (
 	"testing"
 
 	"github.com/google/go-containerregistry/pkg/registry"
-	"github.com/nvidia-dev/vmctl/internal/app"
-	"github.com/nvidia-dev/vmctl/internal/clients/firmwareregistry"
-	"github.com/nvidia-dev/vmctl/internal/firmwareartifact"
-	"github.com/nvidia-dev/vmctl/internal/firmwareartifact/firmwaretest"
-	"github.com/nvidia-dev/vmctl/internal/firmwarepackage"
-	"github.com/nvidia-dev/vmctl/internal/state"
+	"github.com/NVIDIA/vmctl/internal/app"
+	"github.com/NVIDIA/vmctl/internal/clients/firmwareregistry"
+	"github.com/NVIDIA/vmctl/internal/firmwareartifact"
+	"github.com/NVIDIA/vmctl/internal/firmwareartifact/firmwaretest"
+	"github.com/NVIDIA/vmctl/internal/firmwarepackage"
+	"github.com/NVIDIA/vmctl/internal/state"
 )
 
 func TestFirmwarePackageCommandsRoundTrip(t *testing.T) {

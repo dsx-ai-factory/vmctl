@@ -7,8 +7,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/subprocess"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/subprocess"
 )
 
 var allowedExecutables = map[string]struct{}{

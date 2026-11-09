@@ -8,9 +8,9 @@ import (
 	"database/sql"
 	"fmt"
 
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/identifier"
-	"github.com/nvidia-dev/vmctl/internal/logging"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/identifier"
+	"github.com/NVIDIA/vmctl/internal/logging"
 )
 
 func (s *Store) CompareAndSwapMachineRuntimeIdentity(ctx context.Context, id, generation, pidFile string, identity domain.ProcessIdentity) (bool, error) {

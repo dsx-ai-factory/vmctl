@@ -9,8 +9,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/devicecore/transport"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 )
 
 // HydrateLocalPeers derives all-pairs membership for devices with three or

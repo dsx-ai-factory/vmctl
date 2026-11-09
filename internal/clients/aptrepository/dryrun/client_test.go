@@ -7,7 +7,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/clients/aptrepository"
+	"github.com/NVIDIA/vmctl/internal/clients/aptrepository"
 )
 
 func repository() aptrepository.Repository {

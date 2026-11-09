@@ -4,7 +4,7 @@
 package device
 
 import (
-	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/domain"
 	"maps"
 	"testing"
 )

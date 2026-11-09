@@ -18,8 +18,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	process "github.com/nvidia-dev/vmctl/internal/reconcile/process"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	process "github.com/NVIDIA/vmctl/internal/reconcile/process"
 	"golang.org/x/sys/unix"
 )
 

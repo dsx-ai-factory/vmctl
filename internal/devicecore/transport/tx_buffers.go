@@ -6,7 +6,7 @@ package transport
 import (
 	"encoding/binary"
 
-	"github.com/nvidia-dev/vmctl/pkg/device"
+	"github.com/NVIDIA/vmctl/pkg/device"
 )
 
 // copyTX acquires exclusive storage for a queued message. It never hands the

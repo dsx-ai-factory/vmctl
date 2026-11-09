@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/action"
-	toolssh "github.com/nvidia-dev/vmctl/internal/clients/ssh"
+	"github.com/NVIDIA/vmctl/internal/action"
+	toolssh "github.com/NVIDIA/vmctl/internal/clients/ssh"
 )
 
 type EffectPoint string

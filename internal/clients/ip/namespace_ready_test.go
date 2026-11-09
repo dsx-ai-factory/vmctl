@@ -10,7 +10,7 @@ import (
 	"testing"
 	"testing/synctest"
 
-	runtimeprocess "github.com/nvidia-dev/vmctl/internal/reconcile/process"
+	runtimeprocess "github.com/NVIDIA/vmctl/internal/reconcile/process"
 )
 
 func readyNamespaceClient() *Live {

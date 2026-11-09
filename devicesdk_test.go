@@ -10,8 +10,24 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/subprocess"
+	"github.com/NVIDIA/vmctl/internal/subprocess"
 )
+
+// The SDK module identity must match the public repository so external devices
+// can import the same packages as checkout builds.
+func TestDeviceSDKUsesPublicModulePath(t *testing.T) {
+	const expected = "github.com/NVIDIA/vmctl"
+	if ModulePath != expected {
+		t.Fatalf("SDK module path = %q, want %q", ModulePath, expected)
+	}
+	sdk, err := EmbeddedDeviceSDK()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(sdk.Files["go.mod"]), "module "+expected+"\n") {
+		t.Fatalf("embedded SDK has unexpected module declaration: %s", sdk.Files["go.mod"])
+	}
+}
 
 // The embedded SDK must be exactly what devices link: every vmctl package in
 // the native SDK's import closure, and nothing else or from other modules.

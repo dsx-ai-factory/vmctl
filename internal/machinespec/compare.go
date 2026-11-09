@@ -8,7 +8,7 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/domain"
 )
 
 // FirstMachineDifference reports the first canonical desired field that does

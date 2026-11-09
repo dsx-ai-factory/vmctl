@@ -8,10 +8,10 @@ import (
 	"errors"
 	"io"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
-	"github.com/nvidia-dev/vmctl/pkg/device"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/vmdconfig"
+	"github.com/NVIDIA/vmctl/pkg/device"
 )
 
 func (e powerExecutor) ControlDevice(ctx context.Context, directory, target, action string, authorize func(context.Context) error, config vmdconfig.VMDConfig) (state device.ChipState, console io.ReadWriteCloser, returnErr error) {

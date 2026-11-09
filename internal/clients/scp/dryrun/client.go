@@ -9,8 +9,8 @@ import (
 	"context"
 	"sync"
 
-	"github.com/nvidia-dev/vmctl/internal/action"
-	toolscp "github.com/nvidia-dev/vmctl/internal/clients/scp"
+	"github.com/NVIDIA/vmctl/internal/action"
+	toolscp "github.com/NVIDIA/vmctl/internal/clients/scp"
 )
 
 type Client struct {

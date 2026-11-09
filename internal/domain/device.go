@@ -6,8 +6,8 @@ package domain
 import (
 	"slices"
 
-	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
-	"github.com/nvidia-dev/vmctl/pkg/device"
+	"github.com/NVIDIA/vmctl/internal/devicecore/transport"
+	"github.com/NVIDIA/vmctl/pkg/device"
 )
 
 // MaximumNativeDeviceAttachments bounds the supported native PCI placement

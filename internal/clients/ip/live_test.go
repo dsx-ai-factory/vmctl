@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	runtimeprocess "github.com/nvidia-dev/vmctl/internal/reconcile/process"
-	"github.com/nvidia-dev/vmctl/internal/subprocess"
-	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
+	runtimeprocess "github.com/NVIDIA/vmctl/internal/reconcile/process"
+	"github.com/NVIDIA/vmctl/internal/subprocess"
+	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 )
 
 type recordingCommandRunner struct {

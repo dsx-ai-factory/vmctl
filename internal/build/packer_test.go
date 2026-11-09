@@ -13,11 +13,11 @@ import (
 	"syscall"
 	"testing"
 
-	toolpacker "github.com/nvidia-dev/vmctl/internal/clients/packer"
-	packerdry "github.com/nvidia-dev/vmctl/internal/clients/packer/dryrun"
-	"github.com/nvidia-dev/vmctl/internal/clients/qemuimg"
-	qemuimgdry "github.com/nvidia-dev/vmctl/internal/clients/qemuimg/dryrun"
-	"github.com/nvidia-dev/vmctl/internal/domain"
+	toolpacker "github.com/NVIDIA/vmctl/internal/clients/packer"
+	packerdry "github.com/NVIDIA/vmctl/internal/clients/packer/dryrun"
+	"github.com/NVIDIA/vmctl/internal/clients/qemuimg"
+	qemuimgdry "github.com/NVIDIA/vmctl/internal/clients/qemuimg/dryrun"
+	"github.com/NVIDIA/vmctl/internal/domain"
 )
 
 func TestPackerBuildCreatesCanonicalChildLayer(t *testing.T) {

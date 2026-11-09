@@ -14,13 +14,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/acceleration"
-	vmbackend "github.com/nvidia-dev/vmctl/internal/backend"
-	"github.com/nvidia-dev/vmctl/internal/clients/passt"
-	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
-	qemudry "github.com/nvidia-dev/vmctl/internal/clients/qemu/dryrun"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/subprocess"
+	"github.com/NVIDIA/vmctl/internal/acceleration"
+	vmbackend "github.com/NVIDIA/vmctl/internal/backend"
+	"github.com/NVIDIA/vmctl/internal/clients/passt"
+	toolqemu "github.com/NVIDIA/vmctl/internal/clients/qemu"
+	qemudry "github.com/NVIDIA/vmctl/internal/clients/qemu/dryrun"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/subprocess"
 )
 
 func TestAliveReturnsRuntimeObservationFailure(t *testing.T) {

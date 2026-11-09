@@ -10,9 +10,9 @@ import (
 	"os/exec"
 	"strconv"
 
-	"github.com/nvidia-dev/vmctl/internal/action"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/subprocess"
+	"github.com/NVIDIA/vmctl/internal/action"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/subprocess"
 )
 
 func (c *Live) EnsureBridge(ctx context.Context, pid int, bridge Bridge) error {

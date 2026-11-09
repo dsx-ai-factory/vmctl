@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
+	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 )
 
 func TestBackgroundQuietDirectoryDoesNotBlockOtherDirectories(t *testing.T) {

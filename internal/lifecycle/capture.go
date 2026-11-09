@@ -5,8 +5,8 @@ package lifecycle
 
 import (
 	"context"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
 )
 
 // WithCaptureMachine holds the lifecycle claim through capture and publication.

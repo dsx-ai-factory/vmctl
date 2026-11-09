@@ -17,7 +17,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/nvidia-dev/vmctl/internal/contextio"
+	"github.com/NVIDIA/vmctl/internal/contextio"
 )
 
 const Schema = "vm.image.build-input/v1"

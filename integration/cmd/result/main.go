@@ -10,7 +10,7 @@ import (
 	"os"
 	"strings"
 
-	resultmodel "github.com/nvidia-dev/vmctl/integration/result"
+	resultmodel "github.com/NVIDIA/vmctl/integration/result"
 )
 
 func main() { os.Exit(run(os.Args[1:], os.Stderr)) }

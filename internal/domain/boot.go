@@ -3,7 +3,7 @@
 
 package domain
 
-import "github.com/nvidia-dev/vmctl/internal/acceleration"
+import "github.com/NVIDIA/vmctl/internal/acceleration"
 
 // BootOption selects a device, not the protocol used by firmware on that device.
 // Network preserves firmware-controlled discovery (including PXE and HTTP).

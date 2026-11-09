@@ -9,7 +9,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/domain"
 )
 
 func listMachines(ctx context.Context, r sqlRunner) ([]domain.Machine, error) {

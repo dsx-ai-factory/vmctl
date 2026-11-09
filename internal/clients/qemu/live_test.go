@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/acceleration"
-	"github.com/nvidia-dev/vmctl/internal/architecture"
-	"github.com/nvidia-dev/vmctl/internal/logging"
-	runtimeprocess "github.com/nvidia-dev/vmctl/internal/reconcile/process"
+	"github.com/NVIDIA/vmctl/internal/acceleration"
+	"github.com/NVIDIA/vmctl/internal/architecture"
+	"github.com/NVIDIA/vmctl/internal/logging"
+	runtimeprocess "github.com/NVIDIA/vmctl/internal/reconcile/process"
 )
 
 type immediateRunner struct{}

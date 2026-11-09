@@ -9,8 +9,8 @@ import (
 	"context"
 	"testing"
 
-	toolscp "github.com/nvidia-dev/vmctl/internal/clients/scp"
-	"github.com/nvidia-dev/vmctl/internal/recoverymatrix"
+	toolscp "github.com/NVIDIA/vmctl/internal/clients/scp"
+	"github.com/NVIDIA/vmctl/internal/recoverymatrix"
 )
 
 type dryRunRecoveryFixture struct {

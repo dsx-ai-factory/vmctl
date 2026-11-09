@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/action"
+	"github.com/NVIDIA/vmctl/internal/action"
 )
 
 type testFixture struct{ state int }

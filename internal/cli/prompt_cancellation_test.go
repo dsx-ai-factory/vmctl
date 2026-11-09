@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/app"
+	"github.com/NVIDIA/vmctl/internal/app"
 )
 
 type promptCancellationCase struct {
