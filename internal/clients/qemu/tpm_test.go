@@ -820,3 +820,44 @@ func TestManufactureTPMReportsSetupStderrAndPreservesCause(t *testing.T) {
 		t.Fatalf("failed manufacturing left TPM state: %v", statErr)
 	}
 }
+
+// swtpm --terminate exits only some time after QEMU disconnects. Stop and Kill
+// wait for that recorded emulator too, so a restart does not race it for the
+// TPM state lock and deleting the machine does not remove state it may still
+// write.
+func TestStopAndKillStopTheRecordedTPMEmulator(t *testing.T) {
+	for _, operation := range []string{"stop", "kill"} {
+		t.Run(operation, func(t *testing.T) {
+			directory, request, runtime, config := newTPMStartFixture(t)
+			runner := &swtpmDaemonRunner{t: t}
+			stat := func(string) (os.FileInfo, error) { return os.Stat(config) }
+			if _, err := (&Live{Runner: runner, Stat: stat}).startTPM(t.Context(), request, runtime, directory, config); err != nil {
+				t.Fatal(err)
+			}
+			emulator := runner.daemons[0].Process.Pid
+			client := &Live{Monitor: &recordingControlMonitor{}, Process: fixedProcess{}}
+			target := Target{ID: "host", Runtime: runtime}
+			stop := client.Stop
+			if operation == "kill" {
+				stop = client.Kill
+			}
+			if err := stop(t.Context(), target); err != nil {
+				t.Fatal(err)
+			}
+			if processRunning(t, emulator) {
+				t.Fatalf("%s returned while the TPM emulator still runs", operation)
+			}
+			assertManufactured(t, request.TPMStateDir)
+		})
+	}
+}
+
+// A machine without a TPM has no emulator record; Stop does nothing more.
+func TestStopWithoutTPMEmulatorRecord(t *testing.T) {
+	dir := t.TempDir()
+	client := &Live{Monitor: &recordingControlMonitor{}, Process: fixedProcess{}}
+	target := Target{ID: "host", Runtime: Runtime{PIDFile: filepath.Join(dir, "qemu.pid"), QMPPath: filepath.Join(dir, "qmp.sock")}}
+	if err := client.Stop(t.Context(), target); err != nil {
+		t.Fatal(err)
+	}
+}

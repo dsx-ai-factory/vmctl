@@ -558,6 +558,30 @@ func (c *Live) stopEarlierTPMEmulators(ctx context.Context, request StartRequest
 	return nil
 }
 
+// stopTPMEmulator stops the recorded emulator of a runtime whose QEMU has
+// exited. swtpm --terminate exits on its own once QEMU disconnects, but only
+// some time later; waiting here keeps a restart from racing it for the TPM
+// state lock and a delete from removing state it may still write. A runtime
+// without a TPM has no record and needs nothing.
+func (c *Live) stopTPMEmulator(ctx context.Context, directoryPath string) error {
+	identityPath := filepath.Join(directoryPath, tpmIdentityName)
+	pidFile := filepath.Join(directoryPath, tpmPIDName)
+	if _, err := os.Lstat(identityPath); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return tpmEmulatorStopError(pidFile, err)
+	}
+	if err := action.Do(ctx, "stop TPM emulator", func() error {
+		return launch.Stop(ctx, identityPath)
+	}); err != nil {
+		if ctx.Err() != nil {
+			return err
+		}
+		return tpmEmulatorStopError(pidFile, err)
+	}
+	return nil
+}
+
 // launcherFields names a failed swtpm tool and keeps the stderr it captured,
 // which holds the reason, such as an AppArmor permission denial.
 func launcherFields(executable string, err error) []diagnostic.Field {
