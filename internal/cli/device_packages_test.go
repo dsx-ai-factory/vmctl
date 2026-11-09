@@ -15,13 +15,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/google/go-containerregistry/pkg/registry"
 	"github.com/NVIDIA/vmctl/internal/app"
 	"github.com/NVIDIA/vmctl/internal/clients/deviceregistry"
 	"github.com/NVIDIA/vmctl/internal/deviceartifact"
 	"github.com/NVIDIA/vmctl/internal/deviceartifact/devicetest"
 	"github.com/NVIDIA/vmctl/internal/devicepackage"
 	"github.com/NVIDIA/vmctl/internal/state"
+	"github.com/google/go-containerregistry/pkg/registry"
 )
 
 func TestDevicePackageCommandsRoundTrip(t *testing.T) {

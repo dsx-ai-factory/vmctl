@@ -14,8 +14,8 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/NVIDIA/vmctl/internal/imageartifact"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
 )
 
 func TestDirectBundlePreservesOCIManifestAndDiskContents(t *testing.T) {

@@ -16,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/go-containerregistry/pkg/registry"
 	"github.com/NVIDIA/vmctl/internal/buildinput"
 	"github.com/NVIDIA/vmctl/internal/clients/qemuimg"
 	qemuimgdry "github.com/NVIDIA/vmctl/internal/clients/qemuimg/dryrun"
@@ -25,6 +24,7 @@ import (
 	"github.com/NVIDIA/vmctl/internal/identifier"
 	"github.com/NVIDIA/vmctl/internal/ociregistry"
 	"github.com/NVIDIA/vmctl/internal/state"
+	"github.com/google/go-containerregistry/pkg/registry"
 )
 
 type deadlineReadyWaiter struct {

@@ -12,10 +12,10 @@ import (
 	"sort"
 	"strings"
 
-	filebackend "github.com/diskfs/go-diskfs/backend/file"
-	"github.com/diskfs/go-diskfs/filesystem/fat12"
 	"github.com/NVIDIA/vmctl/internal/action"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	filebackend "github.com/diskfs/go-diskfs/backend/file"
+	"github.com/diskfs/go-diskfs/filesystem/fat12"
 )
 
 const (

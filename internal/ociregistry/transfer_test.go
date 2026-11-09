@@ -16,15 +16,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/go-containerregistry/pkg/name"
-	registryserver "github.com/google/go-containerregistry/pkg/registry"
-	registrytransport "github.com/google/go-containerregistry/pkg/v1/remote/transport"
 	"github.com/NVIDIA/vmctl/internal/clients/qemuimg"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/domain"
 	vmimage "github.com/NVIDIA/vmctl/internal/image"
 	"github.com/NVIDIA/vmctl/internal/imageartifact"
 	"github.com/NVIDIA/vmctl/internal/state"
+	"github.com/google/go-containerregistry/pkg/name"
+	registryserver "github.com/google/go-containerregistry/pkg/registry"
+	registrytransport "github.com/google/go-containerregistry/pkg/v1/remote/transport"
 )
 
 func TestTransferServicePushesAndPullsPublishedImage(t *testing.T) {

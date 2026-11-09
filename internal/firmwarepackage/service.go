@@ -15,14 +15,14 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/google/go-containerregistry/pkg/authn"
-	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/NVIDIA/vmctl/internal/clients/firmwareregistry"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/firmwareartifact"
 	"github.com/NVIDIA/vmctl/internal/identifier"
 	"github.com/NVIDIA/vmctl/internal/ociregistry"
 	"github.com/NVIDIA/vmctl/internal/state"
+	"github.com/google/go-containerregistry/pkg/authn"
+	"github.com/google/go-containerregistry/pkg/name"
 )
 
 type Registry interface {

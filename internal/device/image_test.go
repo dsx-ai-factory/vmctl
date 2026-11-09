@@ -13,8 +13,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/google/go-containerregistry/pkg/name"
-	"github.com/google/go-containerregistry/pkg/registry"
 	"github.com/NVIDIA/vmctl/internal/clients/deviceregistry"
 	"github.com/NVIDIA/vmctl/internal/deviceartifact"
 	"github.com/NVIDIA/vmctl/internal/deviceartifact/devicetest"
@@ -22,6 +20,8 @@ import (
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/state"
 	"github.com/NVIDIA/vmctl/pkg/device"
+	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/google/go-containerregistry/pkg/registry"
 )
 
 func imageService(t *testing.T, filesystem ...bool) (Service, name.Reference, func()) {

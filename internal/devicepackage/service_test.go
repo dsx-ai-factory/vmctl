@@ -15,12 +15,12 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/google/go-containerregistry/pkg/name"
-	"github.com/google/go-containerregistry/pkg/registry"
 	"github.com/NVIDIA/vmctl/internal/clients/deviceregistry"
 	"github.com/NVIDIA/vmctl/internal/deviceartifact"
 	"github.com/NVIDIA/vmctl/internal/deviceartifact/devicetest"
 	"github.com/NVIDIA/vmctl/internal/state"
+	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/google/go-containerregistry/pkg/registry"
 )
 
 func packageFixture(t *testing.T) (*Service, name.Reference, func()) {

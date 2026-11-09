@@ -11,8 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/go-containerregistry/pkg/name"
-	"github.com/google/go-containerregistry/pkg/registry"
 	"github.com/NVIDIA/vmctl/internal/clients/firmwareregistry"
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/firmwareartifact"
@@ -20,6 +18,8 @@ import (
 	"github.com/NVIDIA/vmctl/internal/machinespec"
 	vmstack "github.com/NVIDIA/vmctl/internal/stack"
 	"github.com/NVIDIA/vmctl/internal/state"
+	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/google/go-containerregistry/pkg/registry"
 )
 
 func TestStackFirmwarePinsGuestVariantAndRequiresRecreation(t *testing.T) {

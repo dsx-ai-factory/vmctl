@@ -16,12 +16,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/go-containerregistry/pkg/registry"
 	"github.com/NVIDIA/vmctl/internal/clients/qemuimg"
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/identifier"
 	vmstack "github.com/NVIDIA/vmctl/internal/stack"
 	"github.com/NVIDIA/vmctl/internal/state"
+	"github.com/google/go-containerregistry/pkg/registry"
 )
 
 func TestRuntimeStackPublishingPreparesSourceFreeConsumers(t *testing.T) {

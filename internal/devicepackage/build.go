@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/NVIDIA/vmctl"
 	"github.com/NVIDIA/vmctl/internal/buildinput"
 	"github.com/NVIDIA/vmctl/internal/clients/deviceregistry"
@@ -20,6 +19,7 @@ import (
 	"github.com/NVIDIA/vmctl/internal/clients/qemu/native"
 	"github.com/NVIDIA/vmctl/internal/deviceartifact"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/google/go-containerregistry/pkg/name"
 )
 
 // DevelopmentVersion identifies packages built without an explicit release version.

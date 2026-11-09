@@ -16,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/go-containerregistry/pkg/registry"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/lifecycle"
@@ -24,6 +23,7 @@ import (
 	"github.com/NVIDIA/vmctl/internal/ociregistry"
 	vmstack "github.com/NVIDIA/vmctl/internal/stack"
 	"github.com/NVIDIA/vmctl/internal/state"
+	"github.com/google/go-containerregistry/pkg/registry"
 )
 
 func TestRuntimeStackReplacementRetainsHistoryAndExistingMachine(t *testing.T) {

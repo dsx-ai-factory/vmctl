@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strconv"
 
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/firmwareartifact"
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
@@ -22,8 +24,6 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 	"github.com/google/go-containerregistry/pkg/v1/static"
 	"github.com/google/go-containerregistry/pkg/v1/types"
-	"github.com/NVIDIA/vmctl/internal/diagnostic"
-	"github.com/NVIDIA/vmctl/internal/firmwareartifact"
 )
 
 type Client struct {

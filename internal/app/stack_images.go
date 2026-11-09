@@ -10,13 +10,13 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/NVIDIA/vmctl/internal/architecture"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/identifier"
 	"github.com/NVIDIA/vmctl/internal/ociregistry"
 	vmstack "github.com/NVIDIA/vmctl/internal/stack"
+	"github.com/google/go-containerregistry/pkg/name"
 )
 
 type PushStack func(context.Context, StackPushRequest) (StackImageTransferResponse, error)

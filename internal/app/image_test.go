@@ -10,10 +10,10 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/NVIDIA/vmctl/internal/domain"
 	vmimage "github.com/NVIDIA/vmctl/internal/image"
 	"github.com/NVIDIA/vmctl/internal/ociregistry"
+	"github.com/google/go-containerregistry/pkg/name"
 )
 
 func TestImageExportForwardsFlattenIntent(t *testing.T) {

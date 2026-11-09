@@ -19,6 +19,8 @@ import (
 
 	"net/http/httptest"
 
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/imageartifact"
 	"github.com/google/go-containerregistry/pkg/registry"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/empty"
@@ -26,8 +28,6 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/google/go-containerregistry/pkg/v1/types"
-	"github.com/NVIDIA/vmctl/internal/domain"
-	"github.com/NVIDIA/vmctl/internal/imageartifact"
 )
 
 func TestServiceV3RoundTripsMixedThreeLayerChain(t *testing.T) {

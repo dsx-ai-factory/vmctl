@@ -16,9 +16,9 @@ import (
 	"strings"
 	"time"
 
-	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/NVIDIA/vmctl/internal/imageartifact"
 	"github.com/NVIDIA/vmctl/internal/ociregistry"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
 )
 
 const maximumInspectionResponseSize = 1 << 20

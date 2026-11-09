@@ -13,15 +13,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/go-containerregistry/pkg/authn"
-	"github.com/google/go-containerregistry/pkg/name"
-	registrytransport "github.com/google/go-containerregistry/pkg/v1/remote/transport"
 	"github.com/NVIDIA/vmctl/internal/action"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/domain"
 	vmimage "github.com/NVIDIA/vmctl/internal/image"
 	"github.com/NVIDIA/vmctl/internal/imageartifact"
 	"github.com/NVIDIA/vmctl/internal/vmdconfig"
+	"github.com/google/go-containerregistry/pkg/authn"
+	"github.com/google/go-containerregistry/pkg/name"
+	registrytransport "github.com/google/go-containerregistry/pkg/v1/remote/transport"
 )
 
 type ImageTransfer interface {

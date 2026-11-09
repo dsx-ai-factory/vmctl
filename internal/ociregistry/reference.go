@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/NVIDIA/vmctl/internal/registryhost"
+	"github.com/google/go-containerregistry/pkg/name"
 )
 
 const defaultImageTag = "latest"
