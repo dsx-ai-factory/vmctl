@@ -81,9 +81,11 @@ setup. Distributions without that profile need no override. A custom
 `XDG_RUNTIME_DIR` outside `/run/user/<uid>` and the paths already permitted by
 the distribution profile requires an administrator-provided local rule.
 
-`vm doctor` checks that these permissions are configured on disk and recommends
-rerunning host setup when they are missing. It does not inspect the kernel's
-loaded policy; rerun host setup to reload it. A TPM launch failure includes the
+Setup marks the rule as reloaded only after the profile reload succeeds.
+`vm doctor` checks that these permissions are configured on disk with that
+mark and recommends rerunning host setup when they are missing or a setup
+stopped before the reload. It does not inspect the kernel's loaded policy;
+rerun host setup to reload it. A TPM launch failure includes the
 launcher stderr, so AppArmor failures such as a log-file permission denial are
 visible.
 
