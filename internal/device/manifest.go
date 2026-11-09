@@ -4,8 +4,8 @@
 package device
 
 import (
-	"github.com/nvidia-dev/vmctl/internal/deviceartifact"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/deviceartifact"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 )
 
 func ValidName(name string) bool { return deviceartifact.ValidName(name) }

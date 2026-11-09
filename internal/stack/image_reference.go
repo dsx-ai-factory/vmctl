@@ -7,10 +7,10 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/ociregistry"
+	"github.com/NVIDIA/vmctl/internal/registryhost"
 	"github.com/google/go-containerregistry/pkg/name"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/ociregistry"
-	"github.com/nvidia-dev/vmctl/internal/registryhost"
 )
 
 // HasExplicitImageReference reports whether the VM image was named explicitly.

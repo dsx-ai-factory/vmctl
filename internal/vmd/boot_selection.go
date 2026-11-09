@@ -7,11 +7,11 @@ import (
 	"context"
 	"strings"
 
-	"github.com/nvidia-dev/vmctl/internal/bootselection"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/identifier"
-	"github.com/nvidia-dev/vmctl/internal/state"
+	"github.com/NVIDIA/vmctl/internal/bootselection"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/identifier"
+	"github.com/NVIDIA/vmctl/internal/state"
 )
 
 const bootSelectionProtocolVersion = 1

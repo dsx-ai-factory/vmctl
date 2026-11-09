@@ -8,8 +8,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/nvidia-dev/vmctl/internal/devicefs"
-	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/devicefs"
+	"github.com/NVIDIA/vmctl/internal/domain"
 )
 
 // prepareFilesystem runs only for a new logical identity. Existing storage

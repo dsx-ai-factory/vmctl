@@ -7,9 +7,9 @@ import (
 	"log"
 	"os"
 
-	"github.com/nvidia-dev/vmctl/integration/tests/devices/testdata/model"
-	"github.com/nvidia-dev/vmctl/pkg/device"
-	"github.com/nvidia-dev/vmctl/pkg/device/native"
+	"github.com/NVIDIA/vmctl/integration/tests/devices/testdata/model"
+	"github.com/NVIDIA/vmctl/pkg/device"
+	"github.com/NVIDIA/vmctl/pkg/device/native"
 )
 
 // Reuse the simple device's protocol with SEND and RECEIVE in separate banks.

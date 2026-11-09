@@ -9,7 +9,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	urfavecli "github.com/urfave/cli/v3"
 )
 

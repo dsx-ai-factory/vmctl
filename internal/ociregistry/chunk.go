@@ -6,7 +6,7 @@ package ociregistry
 import (
 	"fmt"
 
-	"github.com/nvidia-dev/vmctl/internal/imageartifact"
+	"github.com/NVIDIA/vmctl/internal/imageartifact"
 )
 
 const (

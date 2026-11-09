@@ -8,9 +8,9 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/deviceartifact"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/pkg/device"
+	"github.com/NVIDIA/vmctl/internal/deviceartifact"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/pkg/device"
 )
 
 func TestDescriptorHasIndependentPortInterfaces(t *testing.T) {

@@ -6,7 +6,7 @@ package domain
 import (
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/buildinput"
+	"github.com/NVIDIA/vmctl/internal/buildinput"
 )
 
 // ImageRecipe contains dependency and runtime metadata declared by an image

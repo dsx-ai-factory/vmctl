@@ -9,11 +9,11 @@ import (
 	gort "runtime"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/clients/passt"
-	"github.com/nvidia-dev/vmctl/internal/egress"
-	"github.com/nvidia-dev/vmctl/internal/launch"
-	runtimeprocess "github.com/nvidia-dev/vmctl/internal/reconcile/process"
-	"github.com/nvidia-dev/vmctl/internal/subprocess"
+	"github.com/NVIDIA/vmctl/internal/clients/passt"
+	"github.com/NVIDIA/vmctl/internal/egress"
+	"github.com/NVIDIA/vmctl/internal/launch"
+	runtimeprocess "github.com/NVIDIA/vmctl/internal/reconcile/process"
+	"github.com/NVIDIA/vmctl/internal/subprocess"
 )
 
 type Runner interface {

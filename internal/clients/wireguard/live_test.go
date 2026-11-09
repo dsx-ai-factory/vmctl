@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	toolip "github.com/nvidia-dev/vmctl/internal/clients/ip"
-	"github.com/nvidia-dev/vmctl/internal/subprocess"
+	toolip "github.com/NVIDIA/vmctl/internal/clients/ip"
+	"github.com/NVIDIA/vmctl/internal/subprocess"
 )
 
 type recordingLinks struct {

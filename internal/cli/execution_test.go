@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/logging"
-	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
+	"github.com/NVIDIA/vmctl/internal/logging"
+	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 	urfavecli "github.com/urfave/cli/v3"
 )
 

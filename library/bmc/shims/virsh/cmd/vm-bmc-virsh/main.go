@@ -11,8 +11,8 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/nvidia-dev/vmctl/internal/vsock"
-	virsh "github.com/nvidia-dev/vmctl/library/bmc/shims/virsh/internal"
+	"github.com/NVIDIA/vmctl/internal/vsock"
+	virsh "github.com/NVIDIA/vmctl/library/bmc/shims/virsh/internal"
 )
 
 func main() {

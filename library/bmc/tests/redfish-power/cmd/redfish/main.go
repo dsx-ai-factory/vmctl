@@ -26,7 +26,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/clients/virsh"
+	"github.com/NVIDIA/vmctl/internal/clients/virsh"
 )
 
 const (

@@ -5,8 +5,8 @@ package qemu
 
 import (
 	"encoding/json"
-	"github.com/nvidia-dev/vmctl/internal/devicecore"
-	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
+	"github.com/NVIDIA/vmctl/internal/devicecore"
+	"github.com/NVIDIA/vmctl/internal/devicecore/transport"
 	"os"
 	"path/filepath"
 	"testing"

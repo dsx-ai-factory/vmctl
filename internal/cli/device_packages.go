@@ -9,10 +9,10 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/nvidia-dev/vmctl/internal/deviceartifact"
-	"github.com/nvidia-dev/vmctl/internal/devicepackage"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/ociregistry"
+	"github.com/NVIDIA/vmctl/internal/deviceartifact"
+	"github.com/NVIDIA/vmctl/internal/devicepackage"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/ociregistry"
 	urfavecli "github.com/urfave/cli/v3"
 )
 

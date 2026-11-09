@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/gotoolchain"
-	"github.com/nvidia-dev/vmctl/internal/hostcheck"
+	"github.com/NVIDIA/vmctl/internal/gotoolchain"
+	"github.com/NVIDIA/vmctl/internal/hostcheck"
 )
 
 func TestDeviceBuildSetupPlansWithoutInstalling(t *testing.T) {

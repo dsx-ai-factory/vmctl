@@ -1,10 +1,10 @@
-module github.com/nvidia-dev/vmctl/tools/builder
+module github.com/NVIDIA/vmctl/tools/builder
 
 go 1.26.10
 
 require (
 	github.com/hashicorp/hcl/v2 v2.24.0
-	github.com/nvidia-dev/vmctl v0.0.0
+	github.com/NVIDIA/vmctl v0.0.0
 	github.com/zclconf/go-cty v1.16.3
 )
 
@@ -18,4 +18,4 @@ require (
 	golang.org/x/tools v0.48.0 // indirect
 )
 
-replace github.com/nvidia-dev/vmctl => ../..
+replace github.com/NVIDIA/vmctl => ../..

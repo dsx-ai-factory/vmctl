@@ -10,11 +10,11 @@ import (
 	"path/filepath"
 	"reflect"
 
-	"github.com/nvidia-dev/vmctl/internal/action"
-	"github.com/nvidia-dev/vmctl/internal/backend"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/guestenv"
+	"github.com/NVIDIA/vmctl/internal/action"
+	"github.com/NVIDIA/vmctl/internal/backend"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/guestenv"
 )
 
 type CreationStore interface {

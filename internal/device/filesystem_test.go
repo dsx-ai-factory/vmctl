@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/deviceartifact/devicetest"
-	"github.com/nvidia-dev/vmctl/internal/devicefs"
-	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/deviceartifact/devicetest"
+	"github.com/NVIDIA/vmctl/internal/devicefs"
+	"github.com/NVIDIA/vmctl/internal/domain"
 )
 
 func deviceDirectory(t *testing.T, s Service, d domain.VirtualDevice) string {

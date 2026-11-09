@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/identifier"
-	vmmedia "github.com/nvidia-dev/vmctl/internal/media"
-	"github.com/nvidia-dev/vmctl/internal/state"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/identifier"
+	vmmedia "github.com/NVIDIA/vmctl/internal/media"
+	"github.com/NVIDIA/vmctl/internal/state"
 )
 
 func stoppedDestructionMachine() domain.Machine {

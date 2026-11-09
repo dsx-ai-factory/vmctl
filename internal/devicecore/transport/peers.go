@@ -9,8 +9,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/pkg/device"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/pkg/device"
 )
 
 // PeerConfig is private launch material, supplied by vmctl rather than models.

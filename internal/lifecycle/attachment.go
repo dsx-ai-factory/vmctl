@@ -10,10 +10,10 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/nvidia-dev/vmctl/internal/backend"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	vmnetwork "github.com/nvidia-dev/vmctl/internal/network"
+	"github.com/NVIDIA/vmctl/internal/backend"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	vmnetwork "github.com/NVIDIA/vmctl/internal/network"
 )
 
 var ErrAttachmentChanged = errors.New("machine network attachments changed during operation")

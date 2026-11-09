@@ -8,8 +8,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
 )
 
 var ErrMachineResourcesChanged = errors.New("machine resources changed during operation")

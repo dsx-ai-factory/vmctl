@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/invocation"
-	"github.com/nvidia-dev/vmctl/internal/subprocess"
+	"github.com/NVIDIA/vmctl/internal/invocation"
+	"github.com/NVIDIA/vmctl/internal/subprocess"
 )
 
 type recordingRunner struct {

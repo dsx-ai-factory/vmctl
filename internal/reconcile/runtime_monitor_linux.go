@@ -13,12 +13,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/logging"
-	runtimeprocess "github.com/nvidia-dev/vmctl/internal/reconcile/process"
-	"github.com/nvidia-dev/vmctl/internal/state"
-	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/logging"
+	runtimeprocess "github.com/NVIDIA/vmctl/internal/reconcile/process"
+	"github.com/NVIDIA/vmctl/internal/state"
+	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 	"golang.org/x/sys/unix"
 )
 

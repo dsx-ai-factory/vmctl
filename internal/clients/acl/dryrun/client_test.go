@@ -8,7 +8,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/clients/acl"
+	"github.com/NVIDIA/vmctl/internal/clients/acl"
 )
 
 func TestGrantReadWriteClassifiesCanceledContextBeforeEffect(t *testing.T) {

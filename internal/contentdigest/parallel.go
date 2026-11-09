@@ -12,7 +12,7 @@ import (
 	"io"
 	"runtime"
 
-	"github.com/nvidia-dev/vmctl/internal/contextio"
+	"github.com/NVIDIA/vmctl/internal/contextio"
 )
 
 const (

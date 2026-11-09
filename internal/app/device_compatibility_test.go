@@ -13,13 +13,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/NVIDIA/vmctl/internal/backend"
+	"github.com/NVIDIA/vmctl/internal/clients/deviceregistry"
+	"github.com/NVIDIA/vmctl/internal/deviceartifact"
+	"github.com/NVIDIA/vmctl/internal/deviceartifact/devicetest"
+	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/registry"
-	"github.com/nvidia-dev/vmctl/internal/backend"
-	"github.com/nvidia-dev/vmctl/internal/clients/deviceregistry"
-	"github.com/nvidia-dev/vmctl/internal/deviceartifact"
-	"github.com/nvidia-dev/vmctl/internal/deviceartifact/devicetest"
-	"github.com/nvidia-dev/vmctl/internal/domain"
 )
 
 type versionWarningBackend struct {

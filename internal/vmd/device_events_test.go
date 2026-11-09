@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
-	"github.com/nvidia-dev/vmctl/internal/deviceipc"
-	"github.com/nvidia-dev/vmctl/internal/invocation"
-	"github.com/nvidia-dev/vmctl/pkg/device"
+	toolqemu "github.com/NVIDIA/vmctl/internal/clients/qemu"
+	"github.com/NVIDIA/vmctl/internal/deviceipc"
+	"github.com/NVIDIA/vmctl/internal/invocation"
+	"github.com/NVIDIA/vmctl/pkg/device"
 )
 
 func TestDaemonDeliversOnlySystemResetFromQMP(t *testing.T) {

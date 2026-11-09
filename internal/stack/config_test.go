@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/machinespec"
+	"github.com/NVIDIA/vmctl/internal/machinespec"
 )
 
 func TestVMConfigFieldsDeclareStackDiffEffect(t *testing.T) {

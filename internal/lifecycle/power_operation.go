@@ -7,8 +7,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
 )
 
 // PowerControl is the lifecycle boundary for accepted management operations.

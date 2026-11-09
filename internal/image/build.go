@@ -12,12 +12,12 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/nvidia-dev/vmctl/internal/buildinput"
-	"github.com/nvidia-dev/vmctl/internal/commandlog"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/identifier"
-	"github.com/nvidia-dev/vmctl/internal/imageartifact"
+	"github.com/NVIDIA/vmctl/internal/buildinput"
+	"github.com/NVIDIA/vmctl/internal/commandlog"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/identifier"
+	"github.com/NVIDIA/vmctl/internal/imageartifact"
 )
 
 var imageBuildArgumentName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)

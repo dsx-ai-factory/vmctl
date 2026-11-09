@@ -8,13 +8,13 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/nvidia-dev/vmctl/internal/backend"
-	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/identifier"
-	"github.com/nvidia-dev/vmctl/internal/logging"
-	"github.com/nvidia-dev/vmctl/internal/network"
+	"github.com/NVIDIA/vmctl/internal/backend"
+	toolqemu "github.com/NVIDIA/vmctl/internal/clients/qemu"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/identifier"
+	"github.com/NVIDIA/vmctl/internal/logging"
+	"github.com/NVIDIA/vmctl/internal/network"
 )
 
 // RecoveryStore exposes the atomic state operations needed by machine recovery.

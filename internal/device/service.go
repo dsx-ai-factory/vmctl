@@ -15,13 +15,13 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/action"
-	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
-	"github.com/nvidia-dev/vmctl/internal/devicepackage"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/identifier"
-	"github.com/nvidia-dev/vmctl/internal/state"
+	"github.com/NVIDIA/vmctl/internal/action"
+	"github.com/NVIDIA/vmctl/internal/devicecore/transport"
+	"github.com/NVIDIA/vmctl/internal/devicepackage"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/identifier"
+	"github.com/NVIDIA/vmctl/internal/state"
 )
 
 type Service struct {

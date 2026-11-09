@@ -3,7 +3,7 @@
 
 package machinespec
 
-import "github.com/nvidia-dev/vmctl/internal/domain"
+import "github.com/NVIDIA/vmctl/internal/domain"
 
 type Source string
 

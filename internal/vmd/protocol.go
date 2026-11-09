@@ -6,8 +6,8 @@ package vmd
 import (
 	"errors"
 
-	"github.com/nvidia-dev/vmctl/internal/deviceipc"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/deviceipc"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 )
 
 const (

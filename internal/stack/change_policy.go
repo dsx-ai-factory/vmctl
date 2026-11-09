@@ -6,7 +6,7 @@ package stack
 import (
 	"reflect"
 
-	"github.com/nvidia-dev/vmctl/internal/machinespec"
+	"github.com/NVIDIA/vmctl/internal/machinespec"
 )
 
 type stackDiffEffect string

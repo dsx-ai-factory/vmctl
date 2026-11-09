@@ -4,9 +4,9 @@ package qemu
 
 import (
 	"context"
-	"github.com/nvidia-dev/vmctl/internal/backend"
-	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
-	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/backend"
+	toolqemu "github.com/NVIDIA/vmctl/internal/clients/qemu"
+	"github.com/NVIDIA/vmctl/internal/domain"
 	"testing"
 )
 

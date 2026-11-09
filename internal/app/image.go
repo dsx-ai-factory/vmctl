@@ -8,12 +8,12 @@ import (
 	"io"
 	"sync"
 
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	vmimage "github.com/NVIDIA/vmctl/internal/image"
+	"github.com/NVIDIA/vmctl/internal/ociregistry"
+	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 	"github.com/google/go-containerregistry/pkg/name"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	vmimage "github.com/nvidia-dev/vmctl/internal/image"
-	"github.com/nvidia-dev/vmctl/internal/ociregistry"
-	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
 type CaptureImageRequest = vmimage.CaptureRequest

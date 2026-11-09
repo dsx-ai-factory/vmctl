@@ -10,11 +10,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nvidia-dev/vmctl/internal/architecture"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/guestenv"
-	vmprobe "github.com/nvidia-dev/vmctl/internal/probe"
+	"github.com/NVIDIA/vmctl/internal/architecture"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/guestenv"
+	vmprobe "github.com/NVIDIA/vmctl/internal/probe"
 )
 
 var ErrInvalidResources = errors.New("invalid machine resources")

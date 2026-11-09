@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/architecture"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/nativeqemu"
-	"github.com/nvidia-dev/vmctl/internal/subprocess"
+	"github.com/NVIDIA/vmctl/internal/architecture"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/nativeqemu"
+	"github.com/NVIDIA/vmctl/internal/subprocess"
 )
 
 var emulatorVersion = regexp.MustCompile(`^QEMU emulator version ([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)(?:\s|$)`)

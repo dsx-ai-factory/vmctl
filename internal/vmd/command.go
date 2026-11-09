@@ -7,7 +7,7 @@ import (
 	"context"
 	"io"
 
-	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
+	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 )
 
 // CommandInvocation is one authenticated CLI request executed inside the

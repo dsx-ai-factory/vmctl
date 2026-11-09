@@ -6,12 +6,12 @@ package app
 import (
 	"context"
 
-	toolssh "github.com/nvidia-dev/vmctl/internal/clients/ssh"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/probe"
-	"github.com/nvidia-dev/vmctl/internal/readiness"
-	"github.com/nvidia-dev/vmctl/internal/state"
+	toolssh "github.com/NVIDIA/vmctl/internal/clients/ssh"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/probe"
+	"github.com/NVIDIA/vmctl/internal/readiness"
+	"github.com/NVIDIA/vmctl/internal/state"
 )
 
 func newProbeReadinessFactory(dialer readiness.Dialer) ReadinessFactory {

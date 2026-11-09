@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/nvidia-dev/vmctl/internal/clients/qemu"
+	"github.com/NVIDIA/vmctl/internal/clients/qemu"
 )
 
 // StopResponse controls one ordered Stop call. The next function invokes the

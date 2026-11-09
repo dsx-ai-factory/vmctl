@@ -6,8 +6,8 @@ package app
 import (
 	"context"
 
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/lifecycle"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/lifecycle"
 )
 
 type InspectMachine func(context.Context, MachineTargetRequest) (MachineResponse, error)

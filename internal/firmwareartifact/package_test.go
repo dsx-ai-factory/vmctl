@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/firmwareartifact"
-	"github.com/nvidia-dev/vmctl/internal/firmwareartifact/firmwaretest"
+	"github.com/NVIDIA/vmctl/internal/firmwareartifact"
+	"github.com/NVIDIA/vmctl/internal/firmwareartifact/firmwaretest"
 )
 
 func TestLayerRoundTripAndRejectUnsafeEntries(t *testing.T) {

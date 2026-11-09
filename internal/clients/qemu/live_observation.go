@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/logging"
-	runtimeprocess "github.com/nvidia-dev/vmctl/internal/reconcile/process"
+	"github.com/NVIDIA/vmctl/internal/logging"
+	runtimeprocess "github.com/NVIDIA/vmctl/internal/reconcile/process"
 )
 
 func (c *Live) Observe(ctx context.Context, target Target) (Observation, error) {

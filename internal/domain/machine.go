@@ -8,7 +8,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/acceleration"
+	"github.com/NVIDIA/vmctl/internal/acceleration"
 )
 
 type MachineState string

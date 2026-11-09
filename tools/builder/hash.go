@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/nvidia-dev/vmctl/internal/buildinput"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/buildinput"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 )
 
 func calculateInputHashes(libraryDirectory string, nodes []Node, byName map[string]int) error {

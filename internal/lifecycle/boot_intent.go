@@ -4,7 +4,7 @@ package lifecycle
 
 import (
 	"context"
-	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/domain"
 )
 
 // checkBootIntent is an execution fence, not consumption of the selection.

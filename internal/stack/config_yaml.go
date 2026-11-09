@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nvidia-dev/vmctl/internal/guestenv"
-	vmprobe "github.com/nvidia-dev/vmctl/internal/probe"
+	"github.com/NVIDIA/vmctl/internal/guestenv"
+	vmprobe "github.com/NVIDIA/vmctl/internal/probe"
 	"gopkg.in/yaml.v3"
 )
 

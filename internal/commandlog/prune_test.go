@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 )
 
 func TestPruneFailureBundlesRemovesOnlyBundlesAndIsIdempotent(t *testing.T) {

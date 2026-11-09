@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/acceleration"
-	"github.com/nvidia-dev/vmctl/internal/backend"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/lifecycle"
+	"github.com/NVIDIA/vmctl/internal/acceleration"
+	"github.com/NVIDIA/vmctl/internal/backend"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/lifecycle"
 )
 
 func TestMachineStopAllowsSoftwareEmulatedShutdown(t *testing.T) {

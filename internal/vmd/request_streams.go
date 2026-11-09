@@ -10,7 +10,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"golang.org/x/sys/unix"
 )
 

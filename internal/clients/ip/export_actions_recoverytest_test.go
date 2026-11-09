@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/action"
+	"github.com/NVIDIA/vmctl/internal/action"
 )
 
 type actionRecorder struct {

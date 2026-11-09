@@ -12,14 +12,14 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/NVIDIA/vmctl"
+	"github.com/NVIDIA/vmctl/internal/buildinput"
+	"github.com/NVIDIA/vmctl/internal/clients/deviceregistry"
+	"github.com/NVIDIA/vmctl/internal/clients/godevice"
+	"github.com/NVIDIA/vmctl/internal/clients/qemu/native"
+	"github.com/NVIDIA/vmctl/internal/deviceartifact"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/google/go-containerregistry/pkg/name"
-	"github.com/nvidia-dev/vmctl"
-	"github.com/nvidia-dev/vmctl/internal/buildinput"
-	"github.com/nvidia-dev/vmctl/internal/clients/deviceregistry"
-	"github.com/nvidia-dev/vmctl/internal/clients/godevice"
-	"github.com/nvidia-dev/vmctl/internal/clients/qemu/native"
-	"github.com/nvidia-dev/vmctl/internal/deviceartifact"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 )
 
 // DevelopmentVersion identifies packages built without an explicit release version.

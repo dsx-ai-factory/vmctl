@@ -16,7 +16,7 @@ import (
 	"syscall"
 	"time"
 
-	runtimeprocess "github.com/nvidia-dev/vmctl/internal/reconcile/process"
+	runtimeprocess "github.com/NVIDIA/vmctl/internal/reconcile/process"
 )
 
 type osProcess struct{}

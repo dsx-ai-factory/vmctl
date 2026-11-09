@@ -14,8 +14,8 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/acceleration"
-	"github.com/nvidia-dev/vmctl/internal/architecture"
+	"github.com/NVIDIA/vmctl/internal/acceleration"
+	"github.com/NVIDIA/vmctl/internal/architecture"
 )
 
 type Client interface {

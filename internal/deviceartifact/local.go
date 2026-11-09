@@ -11,7 +11,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/domain"
 )
 
 // BaselineGlibc is recorded for libraries without versioned glibc imports.

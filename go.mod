@@ -1,4 +1,4 @@
-module github.com/nvidia-dev/vmctl
+module github.com/NVIDIA/vmctl
 
 go 1.26.10
 

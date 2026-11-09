@@ -13,13 +13,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/app"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/ociregistry"
-	vmstack "github.com/nvidia-dev/vmctl/internal/stack"
-	"github.com/nvidia-dev/vmctl/internal/vmd"
-	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
+	"github.com/NVIDIA/vmctl/internal/app"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/ociregistry"
+	vmstack "github.com/NVIDIA/vmctl/internal/stack"
+	"github.com/NVIDIA/vmctl/internal/vmd"
+	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 )
 
 func writePublishingStack(t *testing.T) string {

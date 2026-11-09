@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/domain"
 )
 
 type Dialer interface {

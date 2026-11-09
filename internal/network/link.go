@@ -9,9 +9,9 @@ import (
 	"fmt"
 	"time"
 
-	toolip "github.com/nvidia-dev/vmctl/internal/clients/ip"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
+	toolip "github.com/NVIDIA/vmctl/internal/clients/ip"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
 )
 
 type LinkRuntime struct {

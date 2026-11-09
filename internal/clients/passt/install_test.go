@@ -15,7 +15,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/subprocess"
+	"github.com/NVIDIA/vmctl/internal/subprocess"
 )
 
 func TestInstallerPublishesOnlyAfterSuccessfulBuild(t *testing.T) {

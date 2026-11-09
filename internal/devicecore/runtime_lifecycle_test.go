@@ -5,7 +5,7 @@ package devicecore
 import (
 	"context"
 	"errors"
-	"github.com/nvidia-dev/vmctl/internal/deviceipc"
+	"github.com/NVIDIA/vmctl/internal/deviceipc"
 	"net"
 	"path/filepath"
 	"testing"

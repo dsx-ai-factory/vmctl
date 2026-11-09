@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	toolapt "github.com/nvidia-dev/vmctl/internal/clients/apt"
-	toolrpm "github.com/nvidia-dev/vmctl/internal/clients/rpm"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	toolapt "github.com/NVIDIA/vmctl/internal/clients/apt"
+	toolrpm "github.com/NVIDIA/vmctl/internal/clients/rpm"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 )
 
 type hostPackageManager struct {

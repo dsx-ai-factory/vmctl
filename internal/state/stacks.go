@@ -10,8 +10,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/identifier"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/identifier"
 )
 
 const stackRegistrationColumns = `name, source_path, source_digest, machine_order_json, created_at, updated_at`

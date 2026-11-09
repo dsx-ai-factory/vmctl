@@ -7,8 +7,8 @@ import (
 	"errors"
 	"sync"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/pkg/device"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/pkg/device"
 )
 
 var ErrEventsUnavailable = errors.New("frontend event notifications are unavailable")

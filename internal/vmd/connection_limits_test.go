@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	clientvsock "github.com/nvidia-dev/vmctl/internal/clients/vsock"
+	clientvsock "github.com/NVIDIA/vmctl/internal/clients/vsock"
 )
 
 type admissionConnection struct {

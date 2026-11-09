@@ -10,9 +10,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/nvidia-dev/vmctl/internal/acceleration"
-	"github.com/nvidia-dev/vmctl/internal/bootselection"
-	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/acceleration"
+	"github.com/NVIDIA/vmctl/internal/bootselection"
+	"github.com/NVIDIA/vmctl/internal/domain"
 )
 
 func syncMachineBoot(ctx context.Context, r sqlRunner, machine domain.Machine) error {

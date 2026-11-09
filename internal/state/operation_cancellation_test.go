@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/invocation"
+	"github.com/NVIDIA/vmctl/internal/invocation"
 )
 
 func TestForceControlCancelsExistingAndNewGracefulWaitsOnlyForItsMachine(t *testing.T) {

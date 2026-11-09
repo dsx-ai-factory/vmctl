@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/identifier"
-	vmvolume "github.com/nvidia-dev/vmctl/internal/volume"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/identifier"
+	vmvolume "github.com/NVIDIA/vmctl/internal/volume"
 )
 
 const MaximumUploadBytes int64 = 4 << 30

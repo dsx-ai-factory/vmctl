@@ -17,7 +17,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"gopkg.in/yaml.v3"
 )
 

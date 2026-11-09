@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/contextio"
+	"github.com/NVIDIA/vmctl/internal/contextio"
 )
 
 func BenchmarkContentDigest(b *testing.B) {

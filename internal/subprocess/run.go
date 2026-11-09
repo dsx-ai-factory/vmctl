@@ -16,10 +16,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/commandlog"
-	internalerrors "github.com/nvidia-dev/vmctl/internal/errors"
-	"github.com/nvidia-dev/vmctl/internal/invocation"
-	"github.com/nvidia-dev/vmctl/internal/processgroup"
+	"github.com/NVIDIA/vmctl/internal/commandlog"
+	internalerrors "github.com/NVIDIA/vmctl/internal/errors"
+	"github.com/NVIDIA/vmctl/internal/invocation"
+	"github.com/NVIDIA/vmctl/internal/processgroup"
 )
 
 const DebugDirectoryEnvironment = "VM_SUBCOMMAND_DEBUG_DIR"

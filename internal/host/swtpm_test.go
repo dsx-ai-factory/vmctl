@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	toolapparmor "github.com/nvidia-dev/vmctl/internal/clients/apparmor"
-	apparmordry "github.com/nvidia-dev/vmctl/internal/clients/apparmor/dryrun"
+	toolapparmor "github.com/NVIDIA/vmctl/internal/clients/apparmor"
+	apparmordry "github.com/NVIDIA/vmctl/internal/clients/apparmor/dryrun"
 )
 
 const packagedSwtpmProfile = "#include <tunables/global>\nprofile swtpm /usr/bin/swtpm {\n  #include <local/usr.bin.swtpm>\n  owner @{HOME}/** rwk,\n}\n"

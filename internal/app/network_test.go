@@ -8,8 +8,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/network"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/network"
 )
 
 func TestNetworkCreateForwardsIntentWithDeadline(t *testing.T) {

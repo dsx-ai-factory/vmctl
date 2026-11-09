@@ -8,9 +8,9 @@ import (
 	"maps"
 	"strings"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/guestenv"
-	"github.com/nvidia-dev/vmctl/internal/machinespec"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/guestenv"
+	"github.com/NVIDIA/vmctl/internal/machinespec"
 )
 
 // ResolveManagedSSHPublicKey returns the public half of the state-owned SSH

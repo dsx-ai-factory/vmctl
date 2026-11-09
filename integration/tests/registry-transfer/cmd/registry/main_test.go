@@ -18,9 +18,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/NVIDIA/vmctl/internal/ociregistry"
 	registryserver "github.com/google/go-containerregistry/pkg/registry"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
-	"github.com/nvidia-dev/vmctl/internal/ociregistry"
 )
 
 func TestAuthenticatedRegistry(t *testing.T) {

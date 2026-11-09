@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/imageartifact"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/imageartifact"
 )
 
 // BenchmarkRegistryPreparation compares the VMI bridge with direct OCI image

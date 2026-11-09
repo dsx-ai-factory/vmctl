@@ -6,7 +6,7 @@ package apt
 import (
 	"errors"
 
-	internalerrors "github.com/nvidia-dev/vmctl/internal/errors"
+	internalerrors "github.com/NVIDIA/vmctl/internal/errors"
 )
 
 var (

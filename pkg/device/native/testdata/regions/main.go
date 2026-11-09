@@ -8,8 +8,8 @@ import (
 	"log"
 	"os"
 
-	"github.com/nvidia-dev/vmctl/pkg/device"
-	"github.com/nvidia-dev/vmctl/pkg/device/native"
+	"github.com/NVIDIA/vmctl/pkg/device"
+	"github.com/NVIDIA/vmctl/pkg/device/native"
 )
 
 type model struct{ values [2][2]uint64 }

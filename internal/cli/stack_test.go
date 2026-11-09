@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/backend"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/identifier"
-	vmnetwork "github.com/nvidia-dev/vmctl/internal/network"
-	vmstack "github.com/nvidia-dev/vmctl/internal/stack"
-	"github.com/nvidia-dev/vmctl/internal/state"
+	"github.com/NVIDIA/vmctl/internal/backend"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/identifier"
+	vmnetwork "github.com/NVIDIA/vmctl/internal/network"
+	vmstack "github.com/NVIDIA/vmctl/internal/stack"
+	"github.com/NVIDIA/vmctl/internal/state"
 )
 
 type privilegeFailingNetwork struct{}

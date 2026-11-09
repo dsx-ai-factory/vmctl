@@ -9,7 +9,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/clients/qemu"
+	"github.com/NVIDIA/vmctl/internal/clients/qemu"
 )
 
 func TestClientMaintainsRuntimeAndPortState(t *testing.T) {

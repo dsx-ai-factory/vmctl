@@ -14,8 +14,8 @@ import (
 	"os"
 	"strconv"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/librarycatalog"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/librarycatalog"
 )
 
 type matrixEntry struct {

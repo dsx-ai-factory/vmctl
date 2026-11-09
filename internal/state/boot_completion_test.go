@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/bootselection"
-	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/bootselection"
+	"github.com/NVIDIA/vmctl/internal/domain"
 )
 
 func TestBootCompletionCommitsRequestAndSelectionAtomically(t *testing.T) {

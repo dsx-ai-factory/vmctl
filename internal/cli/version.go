@@ -8,13 +8,13 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/nvidia-dev/vmctl/internal/buildinfo"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/imageartifact"
-	"github.com/nvidia-dev/vmctl/internal/ociregistry"
-	"github.com/nvidia-dev/vmctl/internal/pairing"
-	"github.com/nvidia-dev/vmctl/internal/stack"
-	"github.com/nvidia-dev/vmctl/internal/state"
+	"github.com/NVIDIA/vmctl/internal/buildinfo"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/imageartifact"
+	"github.com/NVIDIA/vmctl/internal/ociregistry"
+	"github.com/NVIDIA/vmctl/internal/pairing"
+	"github.com/NVIDIA/vmctl/internal/stack"
+	"github.com/NVIDIA/vmctl/internal/state"
 )
 
 type supportedFormats struct {

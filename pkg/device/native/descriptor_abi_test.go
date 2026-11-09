@@ -11,11 +11,11 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/clients/godevice"
-	"github.com/nvidia-dev/vmctl/internal/devicecore"
-	"github.com/nvidia-dev/vmctl/internal/devicecore/transport"
-	"github.com/nvidia-dev/vmctl/internal/subprocess"
-	"github.com/nvidia-dev/vmctl/pkg/device"
+	"github.com/NVIDIA/vmctl/internal/clients/godevice"
+	"github.com/NVIDIA/vmctl/internal/devicecore"
+	"github.com/NVIDIA/vmctl/internal/devicecore/transport"
+	"github.com/NVIDIA/vmctl/internal/subprocess"
+	"github.com/NVIDIA/vmctl/pkg/device"
 )
 
 func TestSharedLibraryRejectsMissingAndMismatchedDescriptors(t *testing.T) {

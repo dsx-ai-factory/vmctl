@@ -14,11 +14,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/action"
-	toolscp "github.com/nvidia-dev/vmctl/internal/clients/scp"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/identity"
-	"github.com/nvidia-dev/vmctl/internal/recoverymatrix"
+	"github.com/NVIDIA/vmctl/internal/action"
+	toolscp "github.com/NVIDIA/vmctl/internal/clients/scp"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/identity"
+	"github.com/NVIDIA/vmctl/internal/recoverymatrix"
 )
 
 type copyRecoverySCP struct {

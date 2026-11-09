@@ -5,7 +5,7 @@ package stack
 
 import (
 	"errors"
-	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/domain"
 	"maps"
 	"reflect"
 	"testing"

@@ -11,7 +11,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 )
 
 // PruneFailureBundles removes saved image-build failure logs from the given

@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/logging"
+	"github.com/NVIDIA/vmctl/internal/logging"
 )
 
 func (c *Live) PlanStart(ctx context.Context, request StartRequest) (Runtime, error) {

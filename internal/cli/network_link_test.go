@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	vmnetwork "github.com/nvidia-dev/vmctl/internal/network"
-	"github.com/nvidia-dev/vmctl/internal/state"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	vmnetwork "github.com/NVIDIA/vmctl/internal/network"
+	"github.com/NVIDIA/vmctl/internal/state"
 )
 
 type fakeNetworkLinkManager struct {

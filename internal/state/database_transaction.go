@@ -11,8 +11,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/action"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/action"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 )
 
 func withImmediate(ctx context.Context, db *sql.DB, fn func(*sql.Conn) error) (err error) {

@@ -13,7 +13,7 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 )
 
 // Client downloads from the Go project's release server.

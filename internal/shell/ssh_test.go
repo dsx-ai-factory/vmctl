@@ -7,10 +7,10 @@ import (
 	"errors"
 	"testing"
 
-	toolssh "github.com/nvidia-dev/vmctl/internal/clients/ssh"
-	sshdry "github.com/nvidia-dev/vmctl/internal/clients/ssh/dryrun"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/identity"
+	toolssh "github.com/NVIDIA/vmctl/internal/clients/ssh"
+	sshdry "github.com/NVIDIA/vmctl/internal/clients/ssh/dryrun"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/identity"
 )
 
 func TestOpenDescribesManagedSSHSession(t *testing.T) {

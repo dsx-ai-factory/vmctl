@@ -19,7 +19,7 @@ import (
 )
 
 // ModulePath is the import path devices use for the SDK.
-const ModulePath = "github.com/nvidia-dev/vmctl"
+const ModulePath = "github.com/NVIDIA/vmctl"
 
 // The device-only SDK: its public API and the runtime packages it links.
 // TestDeviceSDKIsTheNativeImportClosure keeps this list exact.

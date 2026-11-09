@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/vmd"
+	"github.com/NVIDIA/vmctl/internal/vmd"
 )
 
 func TestStateListPrintsDaemonRegistryWithoutSelectingState(t *testing.T) {

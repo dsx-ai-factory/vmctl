@@ -6,7 +6,7 @@ package domain
 import (
 	"fmt"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 )
 
 // NativePCIBuses reserves explicit endpoint addresses before assigning the

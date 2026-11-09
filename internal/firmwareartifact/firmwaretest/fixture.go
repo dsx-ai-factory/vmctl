@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 package firmwaretest
 
-import "github.com/nvidia-dev/vmctl/internal/firmwareartifact"
+import "github.com/NVIDIA/vmctl/internal/firmwareartifact"
 
 func Bundle(arch string) (firmwareartifact.Bundle, error) {
 	data := []byte("boot firmware fixture " + arch)

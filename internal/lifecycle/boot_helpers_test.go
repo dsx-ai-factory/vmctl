@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 package lifecycle
 
-import "github.com/nvidia-dev/vmctl/internal/domain"
+import "github.com/NVIDIA/vmctl/internal/domain"
 
 func testNetworkSetting(enabled bool) *domain.BootSetting {
 	if !enabled {

@@ -10,8 +10,8 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/host"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/host"
 )
 
 type fakeHostSetup struct {

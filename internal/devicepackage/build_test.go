@@ -16,13 +16,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/clients/godevice"
-	"github.com/nvidia-dev/vmctl/internal/clients/qemu/native"
-	"github.com/nvidia-dev/vmctl/internal/deviceartifact"
-	"github.com/nvidia-dev/vmctl/internal/deviceartifact/devicetest"
-	"github.com/nvidia-dev/vmctl/internal/ociregistry"
-	"github.com/nvidia-dev/vmctl/internal/state"
-	"github.com/nvidia-dev/vmctl/pkg/device"
+	"github.com/NVIDIA/vmctl/internal/clients/godevice"
+	"github.com/NVIDIA/vmctl/internal/clients/qemu/native"
+	"github.com/NVIDIA/vmctl/internal/deviceartifact"
+	"github.com/NVIDIA/vmctl/internal/deviceartifact/devicetest"
+	"github.com/NVIDIA/vmctl/internal/ociregistry"
+	"github.com/NVIDIA/vmctl/internal/state"
+	"github.com/NVIDIA/vmctl/pkg/device"
 )
 
 func buildFixture(t *testing.T, compiler Compiler) *Service {
@@ -225,7 +225,7 @@ func TestModuleRootRejectsMissingAndVmctlModules(t *testing.T) {
 	if err := os.MkdirAll(inside, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(filepath.Dir(inside), "go.mod"), []byte("module github.com/nvidia-dev/vmctl\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(filepath.Dir(inside), "go.mod"), []byte("module github.com/NVIDIA/vmctl\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := moduleRoot(inside); err == nil || !strings.Contains(err.Error(), "device must be its own Go module") {

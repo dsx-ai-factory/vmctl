@@ -10,7 +10,7 @@ import (
 	"os/exec"
 	"runtime"
 
-	"github.com/nvidia-dev/vmctl/internal/clients/passt"
+	"github.com/NVIDIA/vmctl/internal/clients/passt"
 )
 
 type Live struct {

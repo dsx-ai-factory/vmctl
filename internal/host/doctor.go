@@ -11,10 +11,10 @@ import (
 	"runtime"
 	"syscall"
 
-	"github.com/nvidia-dev/vmctl/internal/clients/godevice"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/gotoolchain"
-	"github.com/nvidia-dev/vmctl/internal/hostcheck"
+	"github.com/NVIDIA/vmctl/internal/clients/godevice"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/gotoolchain"
+	"github.com/NVIDIA/vmctl/internal/hostcheck"
 )
 
 const readWriteAccess = 6 // R_OK | W_OK for access(2).

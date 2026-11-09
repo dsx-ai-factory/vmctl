@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/clients/qemu/native"
-	"github.com/nvidia-dev/vmctl/internal/nativeqemu"
+	"github.com/NVIDIA/vmctl/internal/clients/qemu/native"
+	"github.com/NVIDIA/vmctl/internal/nativeqemu"
 )
 
 func TestNativeSetupPlansWithoutInstalling(t *testing.T) {

@@ -6,8 +6,8 @@ package stack
 import (
 	"errors"
 
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	vmvolume "github.com/nvidia-dev/vmctl/internal/volume"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	vmvolume "github.com/NVIDIA/vmctl/internal/volume"
 )
 
 type Config struct {

@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/state"
+	"github.com/NVIDIA/vmctl/internal/state"
 )
 
 func TestStackNetworkOptionsPersistAndRequireRecreation(t *testing.T) {

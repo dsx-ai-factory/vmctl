@@ -15,16 +15,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/acceleration"
-	"github.com/nvidia-dev/vmctl/internal/backend"
-	qemubackend "github.com/nvidia-dev/vmctl/internal/backend/qemu"
-	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
-	qemudry "github.com/nvidia-dev/vmctl/internal/clients/qemu/dryrun"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/lifecycle"
-	"github.com/nvidia-dev/vmctl/internal/media"
-	"github.com/nvidia-dev/vmctl/internal/recoverymatrix"
-	"github.com/nvidia-dev/vmctl/internal/state"
+	"github.com/NVIDIA/vmctl/internal/acceleration"
+	"github.com/NVIDIA/vmctl/internal/backend"
+	qemubackend "github.com/NVIDIA/vmctl/internal/backend/qemu"
+	toolqemu "github.com/NVIDIA/vmctl/internal/clients/qemu"
+	qemudry "github.com/NVIDIA/vmctl/internal/clients/qemu/dryrun"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/lifecycle"
+	"github.com/NVIDIA/vmctl/internal/media"
+	"github.com/NVIDIA/vmctl/internal/recoverymatrix"
+	"github.com/NVIDIA/vmctl/internal/state"
 )
 
 type stackMediaRecoveryRuntime struct {

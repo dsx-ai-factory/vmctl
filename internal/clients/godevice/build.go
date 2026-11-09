@@ -13,12 +13,12 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/subprocess"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/subprocess"
 )
 
 // SDKModule is the import path the device SDK is resolved from.
-const SDKModule = "github.com/nvidia-dev/vmctl"
+const SDKModule = "github.com/NVIDIA/vmctl"
 
 // Compiler builds native devices from a Go main package. Resolve selects a
 // managed go executable, run with GOTOOLCHAIN=local so that it never switches

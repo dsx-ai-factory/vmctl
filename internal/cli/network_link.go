@@ -10,10 +10,10 @@ import (
 	"os"
 	"text/tabwriter"
 
-	"github.com/nvidia-dev/vmctl/internal/app"
-	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	vmnetwork "github.com/nvidia-dev/vmctl/internal/network"
+	"github.com/NVIDIA/vmctl/internal/app"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	vmnetwork "github.com/NVIDIA/vmctl/internal/network"
 )
 
 type networkLinkView struct {

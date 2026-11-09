@@ -16,11 +16,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/identifier"
-	"github.com/nvidia-dev/vmctl/internal/recoverymatrix"
-	"github.com/nvidia-dev/vmctl/internal/state"
-	vmvolume "github.com/nvidia-dev/vmctl/internal/volume"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/identifier"
+	"github.com/NVIDIA/vmctl/internal/recoverymatrix"
+	"github.com/NVIDIA/vmctl/internal/state"
+	vmvolume "github.com/NVIDIA/vmctl/internal/volume"
 )
 
 const mediaRecoveryID = "aa000000-0000-4000-8000-000000000032"

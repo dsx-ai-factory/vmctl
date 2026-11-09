@@ -15,12 +15,12 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/NVIDIA/vmctl/internal/clients/firmwareregistry"
+	"github.com/NVIDIA/vmctl/internal/firmwareartifact"
+	"github.com/NVIDIA/vmctl/internal/firmwareartifact/firmwaretest"
+	"github.com/NVIDIA/vmctl/internal/state"
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/registry"
-	"github.com/nvidia-dev/vmctl/internal/clients/firmwareregistry"
-	"github.com/nvidia-dev/vmctl/internal/firmwareartifact"
-	"github.com/nvidia-dev/vmctl/internal/firmwareartifact/firmwaretest"
-	"github.com/nvidia-dev/vmctl/internal/state"
 )
 
 func packageFixture(t *testing.T) (*Service, name.Reference, func()) {

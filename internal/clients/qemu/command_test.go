@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nvidia-dev/vmctl/internal/acceleration"
+	"github.com/NVIDIA/vmctl/internal/acceleration"
 )
 
 func TestCommandBuildsHardwareAndCloudInitContract(t *testing.T) {
