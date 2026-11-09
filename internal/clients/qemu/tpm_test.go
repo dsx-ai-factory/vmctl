@@ -5,14 +5,18 @@ package qemu
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	runtimeprocess "github.com/nvidia-dev/vmctl/internal/reconcile/process"
 )
 
 func TestTPMDeviceMatchesGuestArchitecture(t *testing.T) {
@@ -360,7 +364,7 @@ func TestStartTPMLaunchesPersistentEmulator(t *testing.T) {
 	}
 	request := StartRequest{ID: "host", TPMStateDir: state, TPMCADir: filepath.Join(dir, "tpm-ca")}
 	runtime := plannedRuntime(request, dir)
-	runner := &recordingRunner{}
+	runner := &swtpmDaemonRunner{t: t}
 	sockets := 0
 	live := &Live{Runner: runner, Stat: func(path string) (os.FileInfo, error) {
 		if path == runtime.TPMSocketPath && len(runner.calls) == 1 {
@@ -385,9 +389,168 @@ func TestStartTPMLaunchesPersistentEmulator(t *testing.T) {
 	if got, err := os.ReadFile(filepath.Join(state, tpmStateFile)); err != nil || string(got) != "ek" {
 		t.Fatalf("TPM state replaced: %q %v", got, err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, tpmPIDName)); !os.IsNotExist(err) {
-		t.Fatalf("stale TPM PID file kept: %v", err)
+	daemon := runner.daemons[0].Process.Pid
+	if pid, err := readPID(runtime.TPMPIDFile); err != nil || pid != daemon {
+		t.Fatalf("TPM PID file names %d (%v), want the launched emulator %d", pid, err, daemon)
 	}
+	if _, err := os.Stat(filepath.Join(dir, tpmIdentityName)); err != nil {
+		t.Fatalf("TPM emulator identity not recorded: %v", err)
+	}
+	stop()
+	if processRunning(t, daemon) {
+		t.Fatal("stop left the launched TPM emulator running")
+	}
+}
+
+// An emulator from an interrupted start keeps the TPM state locked. The next
+// start stops exactly that recorded process and keeps the TPM state.
+func TestStartTPMStopsRecordedEmulatorFromInterruptedStart(t *testing.T) {
+	directory, request, runtime, config := newTPMStartFixture(t)
+	runner := &swtpmDaemonRunner{t: t}
+	live := &Live{Runner: runner, Stat: func(string) (os.FileInfo, error) { return os.Stat(config) }}
+	if _, err := live.startTPM(t.Context(), request, runtime, directory, config); err != nil {
+		t.Fatal(err)
+	}
+	original := runner.daemons[0].Process.Pid
+	if _, err := (&Live{Runner: runner, Stat: live.Stat}).startTPM(t.Context(), request, runtime, directory, config); err != nil {
+		t.Fatal(err)
+	}
+	if processRunning(t, original) {
+		t.Fatal("the emulator from the interrupted start is still running")
+	}
+	if len(runner.daemons) != 2 || !processRunning(t, runner.daemons[1].Process.Pid) {
+		t.Fatalf("launched %d emulators, want a running replacement", len(runner.daemons))
+	}
+	assertManufactured(t, request.TPMStateDir)
+}
+
+// A recorded identity whose PID now belongs to another process (a reused PID)
+// is not signaled.
+func TestStartTPMDoesNotSignalReusedPID(t *testing.T) {
+	directory, request, runtime, config := newTPMStartFixture(t)
+	unrelated := startSleepingProcess(t)
+	identity, err := runtimeprocess.Live().Identity(unrelated.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity.StartTime++
+	record, err := json.Marshal(identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(config, tpmIdentityName), record, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(runtime.TPMPIDFile, []byte(strconv.Itoa(unrelated.Process.Pid)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runner := &swtpmDaemonRunner{t: t}
+	live := &Live{Runner: runner, Stat: func(string) (os.FileInfo, error) { return os.Stat(config) }}
+	if _, err := live.startTPM(t.Context(), request, runtime, directory, config); err != nil {
+		t.Fatal(err)
+	}
+	if !processRunning(t, unrelated.Process.Pid) {
+		t.Fatal("a process with a reused PID was signaled")
+	}
+}
+
+// A PID file without a recorded identity can name any process. Starting does
+// not signal it and does not launch a second emulator over the same state.
+func TestStartTPMRefusesUnrecordedLiveEmulator(t *testing.T) {
+	directory, request, runtime, config := newTPMStartFixture(t)
+	unrelated := startSleepingProcess(t)
+	if err := os.WriteFile(runtime.TPMPIDFile, []byte(strconv.Itoa(unrelated.Process.Pid)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runner := &swtpmDaemonRunner{t: t}
+	_, err := (&Live{Runner: runner}).startTPM(t.Context(), request, runtime, directory, config)
+	var diagnosticErr *diagnostic.Error
+	if !errors.As(err, &diagnosticErr) || diagnosticErr.Code != diagnostic.CodeConflict ||
+		diagnosticErr.Summary != "TPM emulator from an earlier start could not be stopped" {
+		t.Fatalf("error = %v, want a TPM emulator conflict", err)
+	}
+	if len(runner.daemons) != 0 {
+		t.Fatalf("launched %d emulators over an unrecorded live process", len(runner.daemons))
+	}
+	if !processRunning(t, unrelated.Process.Pid) {
+		t.Fatal("an unrecorded process was signaled")
+	}
+}
+
+func newTPMStartFixture(t *testing.T) (*os.File, StartRequest, Runtime, string) {
+	t.Helper()
+	saved := lookTPMExecutable
+	t.Cleanup(func() { lookTPMExecutable = saved })
+	lookTPMExecutable = func(name string) (string, error) { return "/usr/bin/" + name, nil }
+	state, ca, config := newTPMFixture(t)
+	if err := manufactureTPM(t.Context(), &swtpmSetupRunner{}, state, ca, config); err != nil {
+		t.Fatal(err)
+	}
+	directory, err := os.Open(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := directory.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	request := StartRequest{ID: "host", TPMStateDir: state, TPMCADir: ca}
+	return directory, request, plannedRuntime(request, config), config
+}
+
+// swtpmDaemonRunner stands in for a daemonizing swtpm: it starts a real,
+// long-running process and publishes its PID where swtpm --pid would.
+type swtpmDaemonRunner struct {
+	t       *testing.T
+	calls   [][]string
+	daemons []*exec.Cmd
+}
+
+func (r *swtpmDaemonRunner) Run(_ context.Context, name string, _ []*os.File, args ...string) error {
+	r.calls = append(r.calls, append([]string{name}, args...))
+	pidFile := ""
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "--pid" {
+			pidFile = strings.TrimPrefix(args[i+1], "file=")
+		}
+	}
+	if pidFile == "" {
+		return errors.New("swtpm launched without --pid")
+	}
+	daemon := startSleepingProcess(r.t)
+	r.daemons = append(r.daemons, daemon)
+	return os.WriteFile(pidFile, []byte(strconv.Itoa(daemon.Process.Pid)), 0o600)
+}
+
+func startSleepingProcess(t *testing.T) *exec.Cmd {
+	t.Helper()
+	command := exec.Command("sleep", "300")
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := command.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			t.Error(err)
+		}
+		// The process was killed above, so Wait reports that signal.
+		_ = command.Wait()
+	})
+	return command
+}
+
+// processRunning reports whether pid names a process that has not exited.
+// Test children are reaped only at cleanup, so an exited child is a zombie.
+func processRunning(t *testing.T, pid int) bool {
+	t.Helper()
+	identity, err := runtimeprocess.Live().Identity(pid)
+	if errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return identity.State != 'Z' && identity.State != 'X' && identity.State != 'x'
 }
 
 type tpmLauncherFailure struct {

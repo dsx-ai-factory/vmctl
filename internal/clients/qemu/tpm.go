@@ -20,12 +20,17 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/architecture"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/hostcheck"
+	"github.com/nvidia-dev/vmctl/internal/launch"
+	"github.com/nvidia-dev/vmctl/internal/logging"
 )
 
 const (
 	tpmSocketName = "swtpm.sock"
 	tpmPIDName    = "swtpm.pid"
 	tpmLogName    = "swtpm.log"
+	// tpmIdentityName records the PID, start time and host boot ID of the
+	// emulator vmctl launched, so a later start can stop exactly that process.
+	tpmIdentityName = "swtpm-process.json"
 	// tpmStateFile is the swtpm TPM 2.0 state that holds the endorsement key,
 	// its certificate and the NV indexes.
 	tpmStateFile = "tpm2-00.permall"
@@ -403,6 +408,12 @@ func syncDir(path string) error {
 // request.TPMStateDir. With --terminate, swtpm exits once QEMU disconnects,
 // so it follows the QEMU lifetime. The returned function stops an emulator
 // that QEMU never took over.
+//
+// The launch records the emulator's process identity next to its PID file.
+// An emulator from an interrupted start has no QEMU to disconnect from, so it
+// keeps running and holds the TPM state lock; the next start stops exactly
+// that recorded process before it launches a new one. The TPM state itself is
+// left as it is, so the TPM keeps its identity.
 func (c *Live) startTPM(ctx context.Context, request StartRequest, runtime Runtime, directory *os.File, directoryPath string) (func(), error) {
 	noop := func() {}
 	if request.TPMStateDir == "" || runtime.TPMSocketPath == "" {
@@ -413,7 +424,27 @@ func (c *Live) startTPM(ctx context.Context, request StartRequest, runtime Runti
 			return noop, tpmToolsUnavailable(executable, err)
 		}
 	}
-	for _, stale := range []struct{ name, artifact string }{{tpmSocketName, "TPM socket"}, {tpmPIDName, "TPM PID file"}, {tpmLogName, "TPM log"}} {
+	identityPath := filepath.Join(directoryPath, tpmIdentityName)
+	// Only a process that matches the recorded identity is signaled. A PID
+	// file without a record that names a live process is reported, never
+	// signaled, because its PID may have been reused.
+	if err := action.Do(ctx, "stop interrupted TPM emulator", func() error {
+		if err := launch.ValidateExisting(identityPath, runtime.TPMPIDFile); err != nil {
+			return err
+		}
+		return launch.Stop(ctx, identityPath)
+	}); err != nil {
+		if ctx.Err() != nil {
+			return noop, err
+		}
+		return noop, &diagnostic.Error{
+			Code: diagnostic.CodeConflict, Summary: "TPM emulator from an earlier start could not be stopped",
+			Fields: []diagnostic.Field{{Label: "TPM PID file", Value: runtime.TPMPIDFile}},
+			Hint:   "stop the swtpm process that uses this PID file, then start the machine again", Cause: err,
+		}
+	}
+	// swtpm publishes its own PID file; launch removes a stale one under its lock.
+	for _, stale := range []struct{ name, artifact string }{{tpmSocketName, "TPM socket"}, {tpmLogName, "TPM log"}} {
 		if err := action.Do(ctx, "remove stale "+stale.artifact, func() error {
 			return removeRuntimeArtifact(directory, directoryPath, stale.name, stale.artifact)
 		}); err != nil {
@@ -438,7 +469,16 @@ func (c *Live) startTPM(ctx context.Context, request StartRequest, runtime Runti
 		"--log", "file=" + filepath.Join(directoryPath, tpmLogName),
 		"--daemon", "--terminate"}
 	if err := action.Do(ctx, "start TPM emulator", func() error {
-		return runner.Run(ctx, "swtpm", nil, arguments...)
+		return launch.Launch(ctx, launch.Spec{
+			Operation: "swtpm start", Executable: "swtpm", Arguments: arguments,
+			PIDFile: runtime.TPMPIDFile, IdentityPath: identityPath,
+			Run: func(ctx context.Context) error {
+				if err := runner.Run(ctx, "swtpm", nil, arguments...); err != nil {
+					return err
+				}
+				return waitForTPMPID(ctx, runtime.TPMPIDFile)
+			},
+		})
 	}); err != nil {
 		fields := []diagnostic.Field{{Label: "executable", Value: "swtpm"}}
 		var detail interface{ DebugOutput() string }
@@ -450,10 +490,9 @@ func (c *Live) startTPM(ctx context.Context, request StartRequest, runtime Runti
 		return noop, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "TPM emulator could not be started", Fields: fields, Cause: err}
 	}
 	stop := func() {
-		if pid, err := readPID(runtime.TPMPIDFile); err == nil {
-			if process, findErr := os.FindProcess(pid); findErr == nil {
-				_ = process.Kill()
-			}
+		// Cleanup also runs after cancellation; launch.Stop bounds its own wait.
+		if err := launch.Stop(context.WithoutCancel(ctx), identityPath); err != nil {
+			logging.Warn(ctx, "TPM emulator could not be stopped after a failed start; the next start stops it", "identity_path", identityPath, "error", err)
 		}
 	}
 	stat := c.Stat
@@ -471,6 +510,27 @@ func (c *Live) startTPM(ctx context.Context, request StartRequest, runtime Runti
 		if time.Now().After(deadline) {
 			stop()
 			return noop, errors.New("swtpm socket did not appear")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// waitForTPMPID waits for swtpm to publish its PID file. A daemonized swtpm
+// writes it from the child process, which can finish after the launcher exits.
+func waitForTPMPID(ctx context.Context, pidFile string) error {
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		_, err := readPID(pidFile)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, ErrInvalidPIDFile) {
+			return fmt.Errorf("read swtpm PID file: %w", err)
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("swtpm did not publish its PID file %s", pidFile)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
