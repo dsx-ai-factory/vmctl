@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"time"
 
@@ -729,6 +730,14 @@ func (s transitionService) runtimeStartOptions(ctx context.Context, machine doma
 	options.DeviceFilesystems = nil
 	options.DeviceStateDirectory = s.StateDirectory
 	options.BootMedia = nil
+	options.TPM = nil
+	if machine.TPM {
+		tpm, err := machineTPMOptions(s.StateDirectory, machine.ID)
+		if err != nil {
+			return backend.StartOptions{}, err
+		}
+		options.TPM = &tpm
+	}
 	if machine.BootIntent != nil && machine.BootIntent.Option.Media != nil {
 		store, ok := s.Store.(media.Store)
 		if !ok {
@@ -757,4 +766,22 @@ func (s transitionService) runtimeStartOptions(ctx context.Context, machine doma
 		options.DeviceFilesystems[attached.DeviceID] = directory
 	}
 	return options, nil
+}
+
+// machineTPMDirectories are the TPM state directory in machine storage and the
+// staging directory the QEMU client manufactures a new TPM in.
+var machineTPMDirectories = []string{"tpm", "tpm.manufacturing"}
+
+// machineTPMOptions keeps a machine's TPM state in its storage directory, so
+// destroying the machine destroys its TPM identity, and places the
+// manufacturer CA at the state root so all machines share one issuer.
+func machineTPMOptions(stateDir, machineID string) (backend.TPMOptions, error) {
+	storage, err := destructionStoragePath(stateDir, machineID)
+	if err != nil {
+		return backend.TPMOptions{}, err
+	}
+	return backend.TPMOptions{
+		StateDirectory:                filepath.Join(storage, machineTPMDirectories[0]),
+		CertificateAuthorityDirectory: filepath.Join(filepath.Clean(stateDir), "tpm-ca"),
+	}, nil
 }

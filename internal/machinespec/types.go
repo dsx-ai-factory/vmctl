@@ -29,6 +29,7 @@ const (
 	FieldCPUs               Field = "cpus"
 	FieldMemory             Field = "memory"
 	FieldHugetlbBacked      Field = "hugetlb-backed"
+	FieldTPM                Field = "tpm"
 	FieldMaxNICSlots        Field = "max-nic-slots"
 	FieldNICModel           Field = "nic-model"
 	FieldFirmware           Field = "firmware"
@@ -55,6 +56,7 @@ type Overrides struct {
 	NetbootProtocols   []string
 	CPUs               int
 	HugetlbBacked      bool
+	TPM                bool
 	MemoryMiB          int
 	MaxNICSlots        int
 	MaxNICSlotsSet     bool
@@ -108,6 +110,7 @@ type ResolvedMachineSpec struct {
 	SMBIOSSerial       string
 	CPUs               int
 	HugetlbBacked      bool
+	TPM                bool
 	MemoryMiB          int
 	MaxNICSlots        int
 	NICModel           string

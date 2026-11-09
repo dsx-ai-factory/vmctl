@@ -144,13 +144,29 @@ func (s destructionService) execute(ctx context.Context, change destructionChang
 			return domain.Machine{}, err
 		}
 	}
-	removed, err := s.Store.Remove(ctx, machine.ID)
-	if err != nil {
-		return domain.Machine{}, err
-	}
 	removeStorage := s.removeStorage
 	if removeStorage == nil {
 		removeStorage = os.RemoveAll
+	}
+	// The TPM state holds the machine's endorsement key. Remove it while the
+	// record still exists, so an interrupted delete is retried rather than
+	// leaving the key in storage that nothing resolves any more.
+	for _, name := range machineTPMDirectories {
+		path := filepath.Join(change.storagePath, name)
+		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return domain.Machine{}, machineTPMStateError(machine, path, err)
+		}
+		if err := action.Do(ctx, "remove machine TPM state", func() error {
+			return removeStorage(path)
+		}); err != nil {
+			return domain.Machine{}, machineTPMStateError(machine, path, err)
+		}
+	}
+	removed, err := s.Store.Remove(ctx, machine.ID)
+	if err != nil {
+		return domain.Machine{}, err
 	}
 	if err := action.Do(ctx, "remove machine storage", func() error {
 		return removeStorage(change.storagePath)
@@ -245,6 +261,14 @@ func destructionChanged(operation destructionChange, change string) error {
 		Code: diagnostic.CodeConflict, Summary: "machine changed during destruction",
 		Fields: []diagnostic.Field{{Label: "machine", Value: operation.snapshot.MachineName}, {Label: "change", Value: change}},
 		Hint:   "inspect the machine and retry destruction", Cause: ErrDestructionChanged,
+	}
+}
+
+func machineTPMStateError(machine domain.Machine, path string, cause error) error {
+	return &diagnostic.Error{
+		Code: diagnostic.CodeUnavailable, Summary: "machine TPM state could not be removed",
+		Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "TPM state", Value: path}},
+		Hint:   "retry the delete; the machine is kept until its TPM state is removed", Cause: cause,
 	}
 }
 

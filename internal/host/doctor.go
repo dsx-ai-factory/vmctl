@@ -33,6 +33,7 @@ type Inspector struct {
 	// GoVersion reports a go executable's release, such as go1.26.7.
 	GoVersion func(context.Context, string) (string, error)
 	Stat      func(string) (os.FileInfo, error)
+	ReadFile  func(string) ([]byte, error)
 	Access    func(string, uint32) error
 	GOOS      string
 }
@@ -76,7 +77,7 @@ func (s ReadinessService) Inspect(ctx context.Context) (ReadinessReport, error) 
 }
 
 func NewInspector() Inspector {
-	return Inspector{Commands: hostcheck.NewLive(), ManagedGo: gotoolchain.Resolve, GoVersion: godevice.Version, Stat: os.Stat, Access: syscall.Access, GOOS: runtime.GOOS}
+	return Inspector{Commands: hostcheck.NewLive(), ManagedGo: gotoolchain.Resolve, GoVersion: godevice.Version, Stat: os.Stat, ReadFile: os.ReadFile, Access: syscall.Access, GOOS: runtime.GOOS}
 }
 
 func (i Inspector) Checks(ctx context.Context) ([]Check, error) {
@@ -101,6 +102,13 @@ func (i Inspector) Checks(ctx context.Context) ([]Check, error) {
 	if err != nil {
 		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "host command availability could not be inspected", Cause: err}
 	}
+	if i.GOOS == "linux" && i.ReadFile != nil {
+		check, err := i.swtpmPolicyCheck()
+		if err != nil {
+			return nil, err
+		}
+		checks = append(checks, check)
+	}
 	for _, command := range commands {
 		// Device builds prefer the managed toolchain, which is not on PATH.
 		if command.Name == "go" && i.ManagedGo != nil {
@@ -117,6 +125,13 @@ func (i Inspector) Checks(ctx context.Context) ([]Check, error) {
 			detail = command.Executable + " not found on PATH"
 			if command.Name == "passt" {
 				detail = "required managed passt missing: " + command.Executable + "; run 'sudo vm host setup --apply'"
+			}
+			if command.Name == "swtpm" || command.Name == "swtpm_setup" || command.Name == "swtpm-localca" {
+				detail = command.Executable + " not found"
+				if len(command.Candidates) == 0 {
+					detail += " on PATH"
+				}
+				detail += "; VMs with tpm need swtpm and swtpm-tools; run 'sudo vm host setup --apply'"
 			}
 			if command.Name == "go" || command.Name == "cc" {
 				detail += "; to build devices, run 'sudo vm host setup --apply --device-builds'"

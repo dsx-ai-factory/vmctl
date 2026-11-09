@@ -11,6 +11,9 @@ type Client interface {
 type Check struct {
 	Name       string
 	Executable string
+	// Candidates, when set, are absolute paths checked in order instead of
+	// looking Executable up on PATH; the first executable one satisfies the check.
+	Candidates []string
 	Required   bool
 	Available  bool
 	Path       string

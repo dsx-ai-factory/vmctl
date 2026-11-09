@@ -146,6 +146,7 @@ type MachineResources struct {
 	MachineType   string
 	CPUs          int
 	HugetlbBacked bool
+	TPM           bool
 	MemoryMiB     int
 }
 
@@ -564,6 +565,8 @@ func machineDriftLabel(field machinespec.Field) string {
 		return "CPU count"
 	case machinespec.FieldHugetlbBacked:
 		return "HugeTLB memory backing"
+	case machinespec.FieldTPM:
+		return "TPM"
 	case machinespec.FieldMemory:
 		return "memory"
 	case machinespec.FieldNICModel:

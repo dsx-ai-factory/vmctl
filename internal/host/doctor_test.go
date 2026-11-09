@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
@@ -26,7 +27,32 @@ func availableCommands() []hostcheck.Check {
 		{Name: "nsenter", Executable: "nsenter", Required: true, Available: true, Path: "/usr/bin/nsenter"},
 		{Name: "systemctl", Executable: "systemctl", Required: true, Available: true, Path: "/usr/bin/systemctl"},
 		{Name: "wireguard", Executable: "wg", Required: true, Available: true, Path: "/usr/bin/wg"},
+		{Name: "swtpm", Executable: "swtpm", Required: true, Available: true, Path: "/usr/bin/swtpm"},
+		{Name: "swtpm_setup", Executable: "swtpm_setup", Required: true, Available: true, Path: "/usr/bin/swtpm_setup"},
+		{Name: "swtpm-localca", Executable: "swtpm-localca", Candidates: hostcheck.SwtpmLocalCATools, Required: true, Available: true, Path: "/usr/bin/swtpm_localca"},
 		{Name: "packer", Executable: "packer", Required: true, Available: true, Path: "/usr/bin/packer"},
+	}
+}
+
+func TestMissingTPMToolsMakeHostUnready(t *testing.T) {
+	for _, name := range []string{"swtpm", "swtpm_setup", "swtpm-localca"} {
+		t.Run(name, func(t *testing.T) {
+			commands := availableCommands()
+			for index := range commands {
+				if commands[index].Name == name {
+					commands[index].Available, commands[index].Path = false, ""
+				}
+			}
+			checks := requireChecks(t, testInspector(commands))
+			if Ready(checks) {
+				t.Fatalf("missing %s left host ready", name)
+			}
+			for _, check := range checks {
+				if check.Name == name && (!check.Required || check.OK || !strings.Contains(check.Detail, "swtpm-tools") || !strings.Contains(check.Detail, "vm host setup --apply")) {
+					t.Fatalf("%s check = %+v", name, check)
+				}
+			}
+		})
 	}
 }
 
@@ -116,7 +142,7 @@ func TestReadinessServiceReturnsReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !report.Ready || len(report.Checks) != 14 || report.Checks[len(report.Checks)-1].Name != "packer" || !report.Checks[len(report.Checks)-1].OK || !report.Checks[len(report.Checks)-1].Required {
+	if !report.Ready || len(report.Checks) != 17 || report.Checks[len(report.Checks)-1].Name != "packer" || !report.Checks[len(report.Checks)-1].OK || !report.Checks[len(report.Checks)-1].Required {
 		t.Fatalf("readiness report = %#v", report)
 	}
 }

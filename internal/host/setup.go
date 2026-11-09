@@ -34,6 +34,8 @@ import (
 var RuntimePackages = []string{
 	"qemu-system-x86", "qemu-system-arm", "qemu-efi-aarch64", "qemu-utils", "ipxe-qemu", "iproute2", "openssh-client",
 	"acl", "util-linux", "wireguard-tools", "apparmor", "packer", "build-essential", "curl", "xz-utils",
+	// swtpm backs stack VMs that declare tpm; swtpm-tools supplies swtpm_setup and swtpm-localca.
+	"swtpm", "swtpm-tools",
 }
 
 var nativeQEMUPackages = []string{"build-essential", "bzip2", "meson", "ninja-build", "pkg-config", "python3-venv", "python3-tomli", "libglib2.0-dev", "libpixman-1-dev", "zlib1g-dev", "libfdt-dev", "libslirp-dev", "curl", "xz-utils"}
@@ -640,6 +642,9 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 	if err := m.ensurePasstPolicy(ctx); err != nil {
 		return err
 	}
+	if err := m.ensureSwtpmPolicy(ctx); err != nil {
+		return err
+	}
 	rule := strings.ReplaceAll(udevRule, "@VM_UID@", strconv.Itoa(uid))
 	rulePath := fmt.Sprintf(deviceACLRulePathFormat, uid)
 	if err := m.installFile(ctx, "install udev device ACL rule", rulePath, []byte(rule), 0o644); err != nil {
@@ -852,6 +857,9 @@ func (m *SetupManager) write(format string, values ...any) error {
 }
 
 func (m *SetupManager) writeSetupPolicies(profilePath string, appArmorABI4Available bool, uid int) error {
+	if err := m.write("TPM AppArmor local policy: %s (when the packaged swtpm profile exists)\n", swtpmLocalPolicyPath); err != nil {
+		return err
+	}
 	if appArmorABI4Available {
 		if err := m.write("AppArmor profile: %s\n", profilePath); err != nil {
 			return err

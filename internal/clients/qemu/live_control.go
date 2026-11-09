@@ -26,6 +26,11 @@ func (c *Live) Stop(ctx context.Context, target Target) error {
 		return &WaitError{Mode: "graceful", PIDFile: target.Runtime.PIDFile, Cause: err}
 	}
 	logging.Debug(ctx, "graceful QEMU stop completed", "machine", target.Name, "machine_id", target.ID, "pid_file", target.Runtime.PIDFile)
+	if target.Runtime.QMPPath != "" {
+		if err := c.stopTPMEmulator(ctx, filepath.Dir(target.Runtime.QMPPath)); err != nil {
+			return err
+		}
+	}
 	if c.Egress != nil {
 		return c.Egress.Stop(ctx, filepath.Dir(target.Runtime.QMPPath))
 	}
@@ -43,6 +48,11 @@ func (c *Live) Kill(ctx context.Context, target Target) error {
 		return &WaitError{Mode: "forced", PIDFile: target.Runtime.PIDFile, Cause: err}
 	}
 	logging.Debug(ctx, "forced QEMU stop completed", "machine", target.Name, "machine_id", target.ID, "pid_file", target.Runtime.PIDFile)
+	if target.Runtime.QMPPath != "" {
+		if err := c.stopTPMEmulator(ctx, filepath.Dir(target.Runtime.QMPPath)); err != nil {
+			return err
+		}
+	}
 	if c.Egress != nil {
 		return c.Egress.Stop(ctx, filepath.Dir(target.Runtime.QMPPath))
 	}

@@ -6,6 +6,7 @@ package hostcheck
 import (
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 )
 
@@ -63,4 +64,48 @@ func TestInspectDoesNotAcceptDistroPasstAsManagedDependency(t *testing.T) {
 		}
 	}
 	t.Fatal("missing required passt check")
+}
+
+func TestInspectRequiresTPMToolsAndFindsLocalCAOffPath(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		present   string
+		available bool
+	}{
+		{name: "debian library path", present: "/usr/lib/x86_64-linux-gnu/swtpm/swtpm-localca", available: true},
+		{name: "bin path", present: "/usr/bin/swtpm_localca", available: true},
+		{name: "missing", available: false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			client := NewLive()
+			client.lookPath = func(name string) (string, error) {
+				if strings.HasPrefix(name, "/") {
+					if name == test.present {
+						return name, nil
+					}
+					return "", &os.PathError{Op: "stat", Path: name, Err: os.ErrNotExist}
+				}
+				if name == "swtpm-localca" {
+					t.Fatal("swtpm-localca was looked up on PATH instead of its install paths")
+				}
+				return "/usr/bin/" + name, nil
+			}
+			checks, err := client.Inspect()
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := map[string]Check{}
+			for _, check := range checks {
+				found[check.Name] = check
+			}
+			for _, name := range []string{"swtpm", "swtpm_setup", "swtpm-localca"} {
+				if !found[name].Required {
+					t.Fatalf("%s check is not required: %+v", name, found[name])
+				}
+			}
+			if localCA := found["swtpm-localca"]; localCA.Available != test.available || (test.available && localCA.Path != test.present) {
+				t.Fatalf("swtpm-localca check = %+v", localCA)
+			}
+		})
+	}
 }

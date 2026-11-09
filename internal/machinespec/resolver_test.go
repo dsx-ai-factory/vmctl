@@ -362,3 +362,20 @@ func TestResolveNetbootProtocols(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveTPM(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		spec, err := Resolve(Input{Name: "node", Overrides: Overrides{TPM: enabled, Source: SourceStack}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if spec.TPM != enabled {
+			t.Fatalf("TPM=%t want=%t", spec.TPM, enabled)
+		}
+		machine := domain.Machine{TPM: !enabled}
+		spec = ResolvedMachineSpec{TPM: enabled}
+		if got := MachineDifferences(spec, machine); !reflect.DeepEqual(got, []Field{FieldTPM}) {
+			t.Fatalf("differences=%v", got)
+		}
+	}
+}

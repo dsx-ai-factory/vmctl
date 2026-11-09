@@ -60,6 +60,20 @@ not part of the core compatibility promise.
   immutable artifacts.
 - Restart-mutable stack CPU and memory values that preserve machine identity
   and disk while using the existing guest-restart confirmation flow.
+- Optional persistent TPM 2.0 per stack VM (`vms.<name>.tpm: {}`), backed by
+  swtpm, with endorsement-key and platform certificates from one manufacturer
+  CA per state directory. TPM state survives guest reboots, `vm stop`/`start`
+  and daemon restarts, and is destroyed with the machine. `vm host setup
+  --apply` installs `swtpm` and `swtpm-tools`, and `vm doctor` requires the
+  `swtpm` emulator and its `swtpm_setup` and `swtpm-localca` tools. Where the
+  distribution ships a `swtpm` AppArmor profile, host setup adds an owner-only
+  local rule for the TPM log, PID file, and socket under `/run/user/<uid>` and
+  reloads the profile, and `vm doctor` reports a missing rule. A TPM launch
+  failure includes the launcher's stderr. A TPM is
+  manufactured in a staging directory and committed only once its certificates
+  exist, so an interrupted manufacture is retried rather than kept. The
+  manufacturer CA swtpm creates is committed the same way, and a CA that has
+  signed TPMs, or an operator's CA, is never replaced.
 - Crash-recoverable named-volume creation and deletion, stable guest block
   identities, explicit `stack down --volumes` cleanup, and volume list/inspect
   output containing the absolute raw backing-file path.

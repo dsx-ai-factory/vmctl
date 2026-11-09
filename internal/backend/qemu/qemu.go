@@ -278,6 +278,10 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 		Accelerator: options.Accelerator,
 		AllowEgress: attachment.AllowEgress,
 	}
+	if options.TPM != nil {
+		request.TPMStateDir = options.TPM.StateDirectory
+		request.TPMCADir = options.TPM.CertificateAuthorityDirectory
+	}
 	if bootOption(machine).Media != nil {
 		request.BootOnceVolumeID = bootOption(machine).Media.MediaID
 		request.BootOnceNetwork = false

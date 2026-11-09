@@ -60,7 +60,7 @@ func Resolve(input Input) (ResolvedMachineSpec, error) {
 				FieldImage: SourcePlatform,
 				FieldArch:  SourcePlatform, FieldMachineType: SourcePlatform,
 				FieldCPUModel: SourcePlatform, FieldSMBIOSManufacturer: SourcePlatform, FieldSMBIOSProduct: SourcePlatform, FieldSMBIOSSerial: SourcePlatform, FieldCPUs: SourcePlatform,
-				FieldHugetlbBacked: SourcePlatform, FieldMemory: SourcePlatform, FieldMaxNICSlots: SourcePlatform, FieldNICModel: SourcePlatform,
+				FieldHugetlbBacked: SourcePlatform, FieldTPM: SourcePlatform, FieldMemory: SourcePlatform, FieldMaxNICSlots: SourcePlatform, FieldNICModel: SourcePlatform,
 				FieldFirmware: SourcePlatform, FieldNetbootProtocols: SourcePlatform, FieldNICs: intentSource,
 				FieldAllowEgress: SourcePlatform, FieldPublications: intentSource,
 				FieldEnvironment: SourcePlatform, FieldBootOnceNetwork: SourcePlatform,
@@ -172,6 +172,10 @@ func Resolve(input Input) (ResolvedMachineSpec, error) {
 	resolved.HugetlbBacked = input.Overrides.HugetlbBacked
 	if input.Overrides.HugetlbBacked {
 		resolved.Provenance.Fields[FieldHugetlbBacked] = overrideSource
+	}
+	resolved.TPM = input.Overrides.TPM
+	if input.Overrides.TPM {
+		resolved.Provenance.Fields[FieldTPM] = overrideSource
 	}
 	if input.Overrides.MemoryMiB != 0 {
 		resolved.MemoryMiB = input.Overrides.MemoryMiB

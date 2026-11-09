@@ -36,8 +36,11 @@ sudo vm host setup --apply --build-tools
 ```
 
 The required set includes QEMU, `qemu-img`, passt, iPXE ROMs, iproute2, OpenSSH,
-ACL, util-linux, WireGuard tools, Packer, and the host's systemd user manager
-with `systemctl`. On APT hosts, `vm` installs HashiCorp's HTTPS source with a
+ACL, util-linux, WireGuard tools, Packer, the `swtpm` and `swtpm-tools`
+packages that back VMs with a persistent TPM, and the host's systemd user manager
+with `systemctl`. `vm doctor` requires the `swtpm` emulator and the `swtpm_setup`
+and `swtpm-localca` tools it uses to manufacture a TPM; `swtpm-localca` is found
+in the distribution's library directory or as `/usr/bin/swtpm_localca`. On APT hosts, `vm` installs HashiCorp's HTTPS source with a
 repository-specific ASCII signing key and deb822 source. It does not use the
 deprecated `apt-key` command or trust the key for unrelated repositories. On
 DNF/YUM hosts, setup installs HashiCorp's RPM repository configuration. The
@@ -67,6 +70,24 @@ After upgrading Vmctl, run `sudo vm host setup --apply` before starting VMs.
 not enable a fallback. Restart existing VMs through `vm` to move their running
 networking processes onto the managed release. Distro packages and older
 source builds are left in place for other consumers.
+
+When the distribution installs `/etc/apparmor.d/usr.bin.swtpm`, host setup
+adds owner-only access for vmctl's TPM log, PID file, and socket under
+`/run/user/<uid>/vm/<machine>/<generation>/` to
+`/etc/apparmor.d/local/usr.bin.swtpm` and reloads the profile. Existing local
+rules and the packaged profile are preserved. Repeated setup runs do not
+duplicate rules and always reload the profile, including after an interrupted
+setup. Distributions without that profile need no override. A custom
+`XDG_RUNTIME_DIR` outside `/run/user/<uid>` and the paths already permitted by
+the distribution profile requires an administrator-provided local rule.
+
+Setup marks the rule as reloaded only after the profile reload succeeds.
+`vm doctor` checks that these permissions are configured on disk with that
+mark and recommends rerunning host setup when they are missing or a setup
+stopped before the reload. It does not inspect the kernel's loaded policy;
+rerun host setup to reload it. A TPM launch failure includes the
+launcher stderr, so AppArmor failures such as a log-file permission denial are
+visible.
 
 ## Setup modes
 

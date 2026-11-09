@@ -30,6 +30,10 @@ type Spec struct {
 	ExtraFiles   []*os.File
 	PIDFile      string
 	IdentityPath string
+	// Run, when set, replaces the native invocation for an adapter that routes
+	// its launcher through its own runner. It must return only after the
+	// daemon has published PIDFile. Its error is returned unchanged.
+	Run func(context.Context) error
 }
 
 // Launch waits for native daemonization to complete. When requested, it records
@@ -94,6 +98,9 @@ func Launch(ctx context.Context, spec Spec) (returnErr error) {
 }
 
 func run(ctx context.Context, spec Spec) error {
+	if spec.Run != nil {
+		return spec.Run(ctx)
+	}
 	if err := subprocess.Run(ctx, subprocess.Spec{Operation: spec.Operation, Executable: spec.Executable, Directory: spec.Directory, Arguments: spec.Arguments, ExtraFiles: spec.ExtraFiles}); err != nil {
 		return failure("launch process", spec.Executable, err)
 	}

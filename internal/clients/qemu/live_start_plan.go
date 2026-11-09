@@ -111,5 +111,9 @@ func plannedRuntime(request StartRequest, directoryPath string) Runtime {
 	if request.GuestAgent {
 		runtime.GuestAgentPath = filepath.Join(directoryPath, "guest-agent.sock")
 	}
+	if request.TPMStateDir != "" {
+		runtime.TPMSocketPath = filepath.Join(directoryPath, tpmSocketName)
+		runtime.TPMPIDFile = filepath.Join(directoryPath, tpmPIDName)
+	}
 	return runtime
 }

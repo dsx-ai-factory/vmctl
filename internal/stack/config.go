@@ -117,6 +117,7 @@ type VMConfig struct {
 	Netboot       *NetbootConfig            `yaml:"netboot,omitempty" stackdiff:"recreate"`
 	CPUs          int                       `yaml:"cpus,omitempty" stackdiff:"restart"`
 	HugetlbBacked bool                      `yaml:"hugetlb_backed,omitempty" stackdiff:"restart"`
+	TPM           *TPMConfig                `yaml:"tpm,omitempty" stackdiff:"restart"`
 	MemoryMiB     int                       `yaml:"memory_mib,omitempty" stackdiff:"restart"`
 	MaxNICSlots   *int                      `yaml:"max_nic_slots,omitempty" stackdiff:"recreate"`
 	NICs          []NICConfig               `yaml:"nics,omitempty" stackdiff:"reconcile"`
@@ -131,6 +132,11 @@ type VMConfig struct {
 	DependsOn     []string                  `yaml:"depends_on,omitempty" stackdiff:"none"`
 	PowerTarget   string                    `yaml:"power_target,omitempty" stackdiff:"none"`
 }
+
+// TPMConfig attaches a persistent TPM 2.0 to a VM when present. It has no
+// options yet; the mapping form leaves room for TPM settings without another
+// schema change.
+type TPMConfig struct{}
 
 // NetbootConfig selects the network boot protocols a VM's UEFI firmware
 // enables. Protocols is a set, not an order.

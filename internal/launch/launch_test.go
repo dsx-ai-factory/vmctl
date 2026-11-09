@@ -190,6 +190,37 @@ func TestFailureDiagnostic(t *testing.T) {
 	}
 }
 
+func TestLaunchRecordsDaemonStartedByCallerRunner(t *testing.T) {
+	spec := daemonSpec(t)
+	cleanupProcess(t, spec)
+	native := spec
+	spec.Executable = "/definitely-missing-vm-test"
+	calls := 0
+	spec.Run = func(ctx context.Context) error {
+		calls++
+		return run(ctx, native)
+	}
+	if err := Launch(t.Context(), spec); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatalf("caller runner calls = %d, want 1", calls)
+	}
+	if running, err := Running(t.Context(), spec.IdentityPath); err != nil || !running {
+		t.Fatalf("running=%v err=%v", running, err)
+	}
+	cause := errors.New("caller runner failure")
+	spec.Run = func(context.Context) error { return cause }
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := Stop(ctx, spec.IdentityPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := Launch(t.Context(), spec); !errors.Is(err, cause) {
+		t.Fatalf("caller runner error = %v, want %v", err, cause)
+	}
+}
+
 func TestLaunchUsesWorkingDirectory(t *testing.T) {
 	directory := t.TempDir()
 	if err := Launch(t.Context(), Spec{Operation: "test working directory", Executable: "/bin/sh", Directory: directory, Arguments: []string{"-c", "pwd -P > working-directory"}}); err != nil {

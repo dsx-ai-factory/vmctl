@@ -576,3 +576,58 @@ independent of nested virtualization and guest transparent hugepages. Host KSM
 cannot deduplicate this RAM, and unused reserved pool capacity is unavailable to
 ordinary host allocations. Do not combine this flag with an explicit
 `memory-backend` property in `machine_type`.
+
+## Persistent TPM 2.0
+
+Set `vms.<name>.tpm: {}` to give a VM a TPM 2.0 that keeps its state across
+guest reboots, `vm stop`/`vm start`, and daemon restarts, as a hardware TPM
+does. Omit `tpm` for a VM without a TPM. `tpm` is a mapping so TPM settings can
+be added later; it has no keys yet, so the only accepted value is the empty
+mapping. Booleans such as `tpm: true` and unknown keys are rejected.
+
+```yaml
+vms:
+  host:
+    image: library/ubuntu-arm64:latest
+    arch: aarch64
+    tpm: {}
+```
+
+`vm` runs one swtpm emulator per running VM and attaches it as `tpm-crb` on
+x86_64 and `tpm-tis-device` on AArch64 `virt`, so firmware and the guest kernel
+discover it without extra configuration. The host needs the `swtpm` and
+`swtpm-tools` packages, which `vm host setup --apply` installs and `vm doctor`
+checks; starting a TPM VM without them fails before QEMU starts.
+
+Like a manufactured TPM, a new TPM gets an endorsement-key (EK) certificate and
+a platform certificate, so attestation services that require an EK certificate
+accept it. One manufacturer CA in the state directory, `<state>/tpm-ca`, signs
+every TPM in that state directory. If the directory holds no CA when the first
+TPM is created, swtpm creates one there. To use your own CA, place its
+`signkey.pem` and `issuercert.pem` in `<state>/tpm-ca` (mode 0700) before the
+first TPM VM starts. Attestation services trust `issuercert.pem` (and its root,
+`swtpm-localca-rootca-cert.pem`, when swtpm created the CA). A CA that swtpm
+creates is built in `<state>/tpm-ca.creating` and moved into place only once
+its signing key and issuer certificate exist, so an interrupted first start
+leaves no CA and the next start creates it again. vmctl never modifies a CA
+that has both files. If `<state>/tpm-ca` holds only part of a CA, vmctl
+rebuilds it only when swtpm created it and it has issued no certificate (no
+`certserial`); otherwise the VM does not start and reports the CA, because
+replacing it would invalidate the certificates of every TPM it signed, or
+replace an operator's key.
+
+The TPM state lives in the machine's storage directory, so its EK and NV
+indexes are unique to that machine and are destroyed with it; a recreated
+machine gets a new TPM identity. Deleting a machine removes its TPM state
+before its record, so an interrupted delete is retried rather than leaving the
+endorsement key on disk. Adding or removing `tpm` uses `vm stack up`'s
+restart flow and keeps the machine and its disks. Removing it keeps the stored
+TPM state, so adding it back restores the same TPM.
+
+A new TPM is manufactured in a staging directory next to its state directory
+and moved into place only after its certificates are written, so an interrupted
+manufacture leaves no TPM state and the next start manufactures it again. A
+TPM state directory without vmctl's manufacturing record is treated as
+unfinished and manufactured again. If the record exists but is damaged, the VM
+does not start; remove the TPM state directory to manufacture a new TPM, which
+changes the machine's TPM identity.

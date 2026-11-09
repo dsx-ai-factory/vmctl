@@ -20,10 +20,15 @@ var yamlLine = regexp.MustCompile(`\bline ([0-9]+)\b`)
 
 func (vm *VMConfig) UnmarshalYAML(node *yaml.Node) error {
 	for i := 0; i+1 < len(node.Content); i += 2 {
-		if node.Content[i].Value == "hugetlb_backed" {
+		switch node.Content[i].Value {
+		case "hugetlb_backed":
 			value := node.Content[i+1]
 			if value.Kind != yaml.ScalarNode || value.Tag != "!!bool" {
 				return fmt.Errorf("line %d: hugetlb_backed must be a boolean", value.Line)
+			}
+		case "tpm":
+			if value := node.Content[i+1]; value.Kind != yaml.MappingNode {
+				return fmt.Errorf("line %d: tpm must be a mapping; use tpm: {} to attach a TPM and omit tpm for none", value.Line)
 			}
 		}
 	}
