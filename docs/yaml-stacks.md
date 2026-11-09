@@ -618,7 +618,9 @@ replace an operator's key.
 
 The TPM state lives in the machine's storage directory, so its EK and NV
 indexes are unique to that machine and are destroyed with it; a recreated
-machine gets a new TPM identity. Adding or removing `tpm` uses `vm stack up`'s
+machine gets a new TPM identity. Deleting a machine removes its TPM state
+before its record, so an interrupted delete is retried rather than leaving the
+endorsement key on disk. Adding or removing `tpm` uses `vm stack up`'s
 restart flow and keeps the machine and its disks. Removing it keeps the stored
 TPM state, so adding it back restores the same TPM.
 

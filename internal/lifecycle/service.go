@@ -768,6 +768,10 @@ func (s transitionService) runtimeStartOptions(ctx context.Context, machine doma
 	return options, nil
 }
 
+// machineTPMDirectories are the TPM state directory in machine storage and the
+// staging directory the QEMU client manufactures a new TPM in.
+var machineTPMDirectories = []string{"tpm", "tpm.manufacturing"}
+
 // machineTPMOptions keeps a machine's TPM state in its storage directory, so
 // destroying the machine destroys its TPM identity, and places the
 // manufacturer CA at the state root so all machines share one issuer.
@@ -777,7 +781,7 @@ func machineTPMOptions(stateDir, machineID string) (backend.TPMOptions, error) {
 		return backend.TPMOptions{}, err
 	}
 	return backend.TPMOptions{
-		StateDirectory:                filepath.Join(storage, "tpm"),
+		StateDirectory:                filepath.Join(storage, machineTPMDirectories[0]),
 		CertificateAuthorityDirectory: filepath.Join(filepath.Clean(stateDir), "tpm-ca"),
 	}, nil
 }

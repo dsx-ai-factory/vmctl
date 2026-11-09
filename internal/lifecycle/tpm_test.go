@@ -4,11 +4,14 @@
 package lifecycle
 
 import (
+	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/nvidia-dev/vmctl/internal/backend"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/identifier"
 	"github.com/nvidia-dev/vmctl/internal/state"
 )
 
@@ -64,5 +67,79 @@ func TestUpdateStackResourcesTogglesTPM(t *testing.T) {
 			t.Fatalf("unexpected machine: %+v", got)
 		}
 		expected = desired
+	}
+}
+
+func addMachineWithTPMState(t *testing.T) (*state.Store, domain.Machine, string) {
+	t.Helper()
+	store := state.MustNew(t.TempDir())
+	machine := stoppedDestructionMachine()
+	machine.TPM = true
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	storage := filepath.Join(store.Dir(), "machines", machine.ID)
+	for _, name := range []string{"tpm", "tpm.manufacturing"} {
+		if err := os.MkdirAll(filepath.Join(storage, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(storage, name, "tpm2-00.permall"), []byte("ek"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return store, machine, storage
+}
+
+// Deleting the machine record first and the storage after left the TPM
+// state, including its endorsement key, on disk when the delete was
+// interrupted in between, and a retry could no longer resolve the machine.
+// The TPM state is removed before the record.
+func TestMachineDestructionRemovesTPMStateBeforeRecord(t *testing.T) {
+	store, machine, storage := addMachineWithTPMState(t)
+	interrupted := errors.New("interrupted after removing the machine record")
+	service := NewMachineService(store, nil, &fakeBackend{}, nil)
+	service.destruction.removeStorage = func(path string) error {
+		if path == storage {
+			return interrupted
+		}
+		return os.RemoveAll(path)
+	}
+	if _, err := service.Destroy(t.Context(), DestructionRequest{Target: "node"}); !errors.Is(err, interrupted) {
+		t.Fatalf("Destroy error = %v, want the injected storage failure", err)
+	}
+	for _, name := range []string{"tpm", "tpm.manufacturing"} {
+		if _, err := os.Stat(filepath.Join(storage, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s survived a delete interrupted after the record was removed: %v", name, err)
+		}
+	}
+	if _, err := store.Resolve(t.Context(), machine.ID); !errors.Is(err, identifier.ErrNotFound) {
+		t.Fatalf("machine record resolve error = %v", err)
+	}
+}
+
+// A failure while removing the TPM state keeps the machine record, so the
+// delete can be retried and finishes.
+func TestMachineDestructionRetriesAfterTPMStateRemovalFailure(t *testing.T) {
+	store, machine, storage := addMachineWithTPMState(t)
+	failure := errors.New("permission denied")
+	service := NewMachineService(store, nil, &fakeBackend{}, nil)
+	service.destruction.removeStorage = func(string) error { return failure }
+	_, err := service.Destroy(t.Context(), DestructionRequest{Target: "node"})
+	want := "machine TPM state could not be removed\n" +
+		"  machine: node\n" +
+		"  TPM state: " + filepath.Join(storage, "tpm") + "\n" +
+		"  hint: retry the delete; the machine is kept until its TPM state is removed"
+	if err == nil || err.Error() != want || !errors.Is(err, failure) {
+		t.Fatalf("Destroy error = %q, want %q with preserved cause", err, want)
+	}
+	if _, err := store.Resolve(t.Context(), machine.ID); err != nil {
+		t.Fatalf("TPM state failure removed the machine record: %v", err)
+	}
+	service.destruction.removeStorage = nil
+	if _, err := service.Destroy(t.Context(), DestructionRequest{Target: "node"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(storage); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("retried delete left storage: %v", err)
 	}
 }
