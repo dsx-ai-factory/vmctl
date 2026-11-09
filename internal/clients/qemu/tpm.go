@@ -437,11 +437,10 @@ func (c *Live) startTPM(ctx context.Context, request StartRequest, runtime Runti
 		if ctx.Err() != nil {
 			return noop, err
 		}
-		return noop, &diagnostic.Error{
-			Code: diagnostic.CodeConflict, Summary: "TPM emulator from an earlier start could not be stopped",
-			Fields: []diagnostic.Field{{Label: "TPM PID file", Value: runtime.TPMPIDFile}},
-			Hint:   "stop the swtpm process that uses this PID file, then start the machine again", Cause: err,
-		}
+		return noop, tpmEmulatorStopError(runtime.TPMPIDFile, err)
+	}
+	if err := c.stopEarlierTPMEmulators(ctx, request, directoryPath); err != nil {
+		return noop, err
 	}
 	// swtpm publishes its own PID file; launch removes a stale one under its lock.
 	for _, stale := range []struct{ name, artifact string }{{tpmSocketName, "TPM socket"}, {tpmLogName, "TPM log"}} {
@@ -512,6 +511,65 @@ func (c *Live) startTPM(ctx context.Context, request StartRequest, runtime Runti
 			return noop, errors.New("swtpm socket did not appear")
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// stopEarlierTPMEmulators stops the emulators that interrupted starts left in
+// the machine's earlier runtime generations. Every start runs in a new
+// generation directory, so a retried start never finds such an emulator in
+// its own directory, but the emulator still holds the TPM state lock and the
+// new emulator cannot start. An emulator is stopped only through its recorded
+// identity, and never while the QEMU of its generation runs.
+func (c *Live) stopEarlierTPMEmulators(ctx context.Context, request StartRequest, directoryPath string) error {
+	if request.Generation == "" || request.Generation == "legacy" {
+		return nil
+	}
+	machineRoot := filepath.Dir(directoryPath)
+	entries, err := os.ReadDir(machineRoot)
+	if err != nil {
+		return runtimeValidationError(machineRoot, "machine runtime directory cannot be read", err)
+	}
+	for _, entry := range entries {
+		// ReadDir does not follow symbolic links, so IsDir excludes them.
+		if !entry.IsDir() || entry.Name() == request.Generation {
+			continue
+		}
+		generationPath := filepath.Join(machineRoot, entry.Name())
+		identityPath := filepath.Join(generationPath, tpmIdentityName)
+		pidFile := filepath.Join(generationPath, tpmPIDName)
+		if _, err := os.Lstat(identityPath); errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return tpmEmulatorStopError(pidFile, err)
+		}
+		running, err := c.process().Alive(filepath.Join(generationPath, "qemu.pid"))
+		if err != nil {
+			return tpmEmulatorStopError(pidFile, err)
+		}
+		if running {
+			return &diagnostic.Error{
+				Code: diagnostic.CodeConflict, Summary: "TPM state is in use by another runtime of this machine",
+				Fields: []diagnostic.Field{{Label: "TPM state", Value: request.TPMStateDir}, {Label: "runtime directory", Value: generationPath}},
+				Hint:   "stop the machine's running QEMU process, then start the machine again",
+			}
+		}
+		if err := action.Do(ctx, "stop TPM emulator from an earlier runtime", func() error {
+			return launch.Stop(ctx, identityPath)
+		}); err != nil {
+			if ctx.Err() != nil {
+				return err
+			}
+			return tpmEmulatorStopError(pidFile, err)
+		}
+	}
+	return nil
+}
+
+func tpmEmulatorStopError(pidFile string, cause error) error {
+	return &diagnostic.Error{
+		Code: diagnostic.CodeConflict, Summary: "TPM emulator from an earlier start could not be stopped",
+		Fields: []diagnostic.Field{{Label: "TPM PID file", Value: pidFile}},
+		Hint:   "stop the swtpm process that uses this PID file, then start the machine again", Cause: cause,
 	}
 }
 

@@ -721,3 +721,83 @@ func TestDamagedTPMCAIsReportedNotReplaced(t *testing.T) {
 		})
 	}
 }
+
+// tpmGeneration is one runtime generation directory of a machine. Every
+// start of a machine runs in a new generation under the machine's runtime
+// directory.
+type tpmGeneration struct {
+	request   StartRequest
+	runtime   Runtime
+	directory *os.File
+	path      string
+}
+
+func openTPMGeneration(t *testing.T, machineRoot string, request StartRequest, generation string) tpmGeneration {
+	t.Helper()
+	path := filepath.Join(machineRoot, generation)
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	directory, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := directory.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	request.Generation = generation
+	return tpmGeneration{request: request, runtime: plannedRuntime(request, path), directory: directory, path: path}
+}
+
+// A retried start runs in a new runtime generation. The emulator that an
+// interrupted start left in the earlier generation still holds the TPM state
+// lock, so the new start stops exactly that recorded process.
+func TestStartTPMStopsRecordedEmulatorFromEarlierGeneration(t *testing.T) {
+	_, request, _, machineRoot := newTPMStartFixture(t)
+	first := openTPMGeneration(t, machineRoot, request, "first")
+	second := openTPMGeneration(t, machineRoot, request, "second")
+	runner := &swtpmDaemonRunner{t: t}
+	stat := func(string) (os.FileInfo, error) { return os.Stat(machineRoot) }
+	if _, err := (&Live{Runner: runner, Stat: stat}).startTPM(t.Context(), first.request, first.runtime, first.directory, first.path); err != nil {
+		t.Fatal(err)
+	}
+	original := runner.daemons[0].Process.Pid
+	if _, err := (&Live{Runner: runner, Stat: stat}).startTPM(t.Context(), second.request, second.runtime, second.directory, second.path); err != nil {
+		t.Fatal(err)
+	}
+	if processRunning(t, original) {
+		t.Fatal("the emulator from the earlier generation is still running")
+	}
+	if len(runner.daemons) != 2 || !processRunning(t, runner.daemons[1].Process.Pid) {
+		t.Fatalf("launched %d emulators, want a running replacement", len(runner.daemons))
+	}
+	assertManufactured(t, request.TPMStateDir)
+}
+
+// An earlier generation whose QEMU still runs owns its emulator: the guest
+// uses that TPM. The new start reports the conflict and signals nothing.
+func TestStartTPMKeepsEmulatorOfRunningEarlierGeneration(t *testing.T) {
+	_, request, _, machineRoot := newTPMStartFixture(t)
+	first := openTPMGeneration(t, machineRoot, request, "first")
+	second := openTPMGeneration(t, machineRoot, request, "second")
+	runner := &swtpmDaemonRunner{t: t}
+	stat := func(string) (os.FileInfo, error) { return os.Stat(machineRoot) }
+	if _, err := (&Live{Runner: runner, Stat: stat}).startTPM(t.Context(), first.request, first.runtime, first.directory, first.path); err != nil {
+		t.Fatal(err)
+	}
+	live := &Live{Runner: runner, Stat: stat, Process: fixedProcess{alive: true}}
+	_, err := live.startTPM(t.Context(), second.request, second.runtime, second.directory, second.path)
+	const want = "TPM state is in use by another runtime of this machine\n  TPM state: " + "%s" + "\n  runtime directory: %s\n  hint: stop the machine's running QEMU process, then start the machine again"
+	if err == nil || err.Error() != fmt.Sprintf(want, request.TPMStateDir, first.path) {
+		t.Fatalf("error = %v, want a TPM state conflict", err)
+	}
+	var diagnosticErr *diagnostic.Error
+	if !errors.As(err, &diagnosticErr) || diagnosticErr.Code != diagnostic.CodeConflict {
+		t.Fatalf("error = %#v, want a conflict diagnostic", err)
+	}
+	if len(runner.daemons) != 1 || !processRunning(t, runner.daemons[0].Process.Pid) {
+		t.Fatal("the emulator of a running generation was signaled or replaced")
+	}
+}

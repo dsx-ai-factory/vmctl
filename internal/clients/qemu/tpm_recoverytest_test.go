@@ -244,3 +244,68 @@ func TestTPMStartRecoversAfterEmulatorLaunch(t *testing.T) {
 		})
 	}
 }
+
+// Every start of a machine runs in a new runtime generation, so a real retry
+// does not find the interrupted emulator in its own runtime directory. The
+// helper still holds the TPM storage lock, and the retry must stop it.
+func TestTPMStartRecoversInNewGenerationAfterEmulatorLaunch(t *testing.T) {
+	for _, cancelAttempt := range []bool{false, true} {
+		name := "failure"
+		if cancelAttempt {
+			name = "cancellation"
+		}
+		t.Run(name, func(t *testing.T) {
+			state, ca, machineRoot := newTPMFixture(t)
+			if err := manufactureTPM(t.Context(), &swtpmSetupRunner{}, state, ca, machineRoot); err != nil {
+				t.Fatal(err)
+			}
+			originalState, err := os.ReadFile(filepath.Join(state, tpmStateFile))
+			if err != nil {
+				t.Fatal(err)
+			}
+			savedLookup := lookTPMExecutable
+			t.Cleanup(func() { lookTPMExecutable = savedLookup })
+			lookTPMExecutable = func(name string) (string, error) { return "/test/" + name, nil }
+			request := StartRequest{ID: "node", TPMStateDir: state, TPMCADir: ca}
+			first := openTPMGeneration(t, machineRoot, request, "first")
+			second := openTPMGeneration(t, machineRoot, request, "second")
+			runner := &tpmRecoveryRunner{t: t}
+			t.Cleanup(runner.cleanup)
+			injected := error(recoverymatrix.ErrInjected)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if cancelAttempt {
+				injected = context.Canceled
+			}
+			// Three stale-file removals precede the emulator-launch action.
+			controller := recoverymatrix.NewInjector(recoverymatrix.Injection{Occurrence: 4, Phase: recoverymatrix.After, Err: injected})
+			var actionController action.Controller = controller
+			if cancelAttempt {
+				actionController = tpmRecoveryCancellation{Controller: controller, cancel: cancel}
+			}
+			_, err = (&Live{Runner: runner}).startTPM(action.WithController(ctx, actionController), first.request, first.runtime, first.directory, first.path)
+			if !errors.Is(err, injected) {
+				t.Fatalf("first start = %v, want %v; actions = %v", err, injected, controller.Plan())
+			}
+			if len(runner.emulators) != 1 {
+				t.Fatalf("launched %d helpers, want one", len(runner.emulators))
+			}
+			if _, err := (&Live{Runner: runner}).startTPM(t.Context(), second.request, second.runtime, second.directory, second.path); err != nil {
+				t.Fatalf("TPM start in a new generation did not recover after %s: %v", name, err)
+			}
+			select {
+			case <-runner.emulators[0].done:
+			default:
+				t.Fatal("the interrupted emulator is still running")
+			}
+			assertManufactured(t, state)
+			recoveredState, err := os.ReadFile(filepath.Join(state, tpmStateFile))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(originalState, recoveredState) {
+				t.Fatal("recovery replaced manufactured TPM state")
+			}
+		})
+	}
+}
