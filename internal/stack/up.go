@@ -169,6 +169,9 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 		}
 		request.Machines[name] = resolved
 		if target.existing != nil {
+			if !samePhysicalAttachments(resolved.PhysicalDevices, target.existing.PhysicalDevices) {
+				return Result{}, machineChanged(name, "devices")
+			}
 			hardwareChanged[name] = !sameDeviceAttachments(resolved.Devices, updatedDeviceAttachments(target.existing.Devices, request.DeviceUpdates)) || !sameVolumeAttachments(resolved.Volumes, target.existing.Volumes)
 			if hardwareChanged[name] && !hasHardwareRuntime {
 				return Result{}, invalidStackOperation("stack runtime cannot update machine hardware")

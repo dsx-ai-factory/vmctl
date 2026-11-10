@@ -51,6 +51,7 @@ func IsAppliedTransitionContextError(err error) bool {
 }
 
 type transitionService struct {
+	PCI            physicalPCIHost
 	StateDirectory string
 	Store          MachineStore
 	Backend        backend.VM
@@ -132,6 +133,12 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 		}
 		machine = launching
 		pendingRuntime = cloneRuntime(launching.Runtime)
+	}
+	machine, err = s.preparePhysicalDevices(ctx, machine)
+	if err != nil {
+		cleanupCtx, cancelCleanup := s.startCleanupContext(ctx)
+		defer cancelCleanup()
+		return domain.Machine{}, diagnostic.WithRelated(err, releasePhysicalDevices(cleanupCtx, s.Store, machine, s.PCI))
 	}
 	launchMachine = machine
 	launchCtx, cancelLaunch := context.WithCancelCause(ctx)
@@ -293,6 +300,9 @@ func (s transitionService) finishPendingStartCleanup(ctx context.Context, machin
 	if killErr == nil && prepareNetwork {
 		releaseErr = s.Network.Release(ctx, attachment)
 	}
+	if killErr == nil && releaseErr == nil {
+		releaseErr = releasePhysicalDevices(ctx, s.Store, machine, s.PCI)
+	}
 	var clearErr error
 	if killErr == nil && releaseErr == nil {
 		clearErr = s.clearPendingRuntime(ctx, machine.ID, prepared)
@@ -382,6 +392,9 @@ func (s transitionService) executeStop(ctx context.Context, change transitionCha
 	logging.Debug(ctx, "graceful machine runtime process stop completed", runtimeLogArguments(machine)...)
 	finalizeCtx, cancelFinalize := s.transitionFinalizationContext(ctx)
 	defer cancelFinalize()
+	if err := releasePhysicalDevices(finalizeCtx, s.Store, machine, s.PCI); err != nil {
+		return domain.Machine{}, err
+	}
 	if change.releaseNetwork && machine.Runtime != nil {
 		attachment := runtimeAttachment(machine.Runtime)
 		if err := s.Network.Release(finalizeCtx, attachment); err != nil {
@@ -462,6 +475,9 @@ func (s transitionService) executeKill(ctx context.Context, change transitionCha
 	logging.Debug(ctx, "forced machine runtime process stop completed", runtimeLogArguments(machine)...)
 	finalizeCtx, cancelFinalize := s.transitionFinalizationContext(ctx)
 	defer cancelFinalize()
+	if err := releasePhysicalDevices(finalizeCtx, s.Store, machine, s.PCI); err != nil {
+		return domain.Machine{}, err
+	}
 	if change.releaseNetwork && machine.Runtime != nil {
 		attachment := runtimeAttachment(machine.Runtime)
 		if err := s.Network.Release(finalizeCtx, attachment); err != nil {
