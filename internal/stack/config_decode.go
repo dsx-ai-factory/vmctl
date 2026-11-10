@@ -107,6 +107,9 @@ func decode(abs string, data []byte) (Config, error) {
 		}
 		return Config{}, err
 	}
+	if err := validatePhysicalFieldPresence(&document, config); err != nil {
+		return Config{}, err
+	}
 	config.Source = abs
 	config.SourceDigest = ManifestDigest(data)
 	base := filepath.Dir(abs)
@@ -114,6 +117,9 @@ func decode(abs string, data []byte) (Config, error) {
 		config.Name = filepath.Base(base)
 	}
 	for name, device := range config.Devices {
+		if device.Type == "" {
+			device.Type = "emulated"
+		}
 		if device.Build != "" {
 			device.Build = resolvePath(base, device.Build)
 		}
@@ -365,7 +371,7 @@ func validateNetworkMappings(document *yaml.Node) error {
 
 func rejectCoercedStrings(node *yaml.Node) error {
 	stringFields := map[string]bool{
-		"name": true, "tag": true, "path": true, "size": true, "source": true, "pci_address": true,
+		"name": true, "tag": true, "path": true, "size": true, "source": true, "pci_address": true, "host_pci_address": true, "type": true, "port": true,
 		"build": true, "image": true, "network": true, "interface": true,
 		"ip": true, "mac": true, "arch": true, "accelerator": true, "cpu_model": true, "machine_type": true, "nic_model": true, "controller": true, "manufacturer": true, "product": true, "serial": true, "firmware": true, "ready_timeout": true, "segment": true, "power_target": true,
 	}

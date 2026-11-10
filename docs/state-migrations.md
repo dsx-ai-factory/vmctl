@@ -255,3 +255,8 @@ Migration 68 adds the per-machine default boot order and snapshots that default
 in accepted boot intents. Existing machines retain the implicit disk policy;
 board type and memory-merge settings introduced by earlier migrations are
 preserved.
+
+Migration 69 adds `machine_physical_devices`, recording host PCI reservations,
+guest PCI placement, and pending driver-binding restoration for each machine.
+Host PCI addresses are unique within a state directory. Existing machines keep
+their settings and have no physical devices until explicitly configured.

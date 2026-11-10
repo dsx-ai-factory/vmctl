@@ -171,6 +171,7 @@ func (r *stackRuntime) CreateMachine(ctx context.Context, resolved vmstack.Resol
 		now = time.Now
 	}
 	machine := machineFromResolvedSpec(resolved.Spec, now().UTC())
+	machine.PhysicalDevices = append([]domain.PhysicalDeviceAttachment(nil), resolved.PhysicalDevices...)
 	machine.Devices = append([]domain.DeviceAttachment(nil), resolved.Devices...)
 	machine.Volumes = append([]domain.VolumeAttachment(nil), resolved.Volumes...)
 	image := resolved.Image

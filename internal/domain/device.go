@@ -88,3 +88,14 @@ func (d VirtualDevice) AllowsOperation(port DevicePort, operation string) bool {
 		return false
 	}
 }
+
+// PhysicalDeviceAttachment reserves one host PCI function for a machine.
+// RestoreUnbound and DriverOverride are a write-ahead record for VFIO cleanup.
+type PhysicalDeviceAttachment struct {
+	Name           string `json:"name"`
+	Source         string `json:"source"`
+	HostPCIAddress string `json:"host_pci_address"`
+	PCIAddress     string `json:"pci_address,omitempty"`
+	RestoreUnbound bool   `json:"-"`
+	DriverOverride string `json:"-"`
+}

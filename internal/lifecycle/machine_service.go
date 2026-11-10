@@ -469,6 +469,9 @@ func (s MachineService) shutdownRestartRuntime(ctx context.Context, machine doma
 			return domain.Machine{}, diagnostic.WithRelated(shutdownErr, observeErr)
 		}
 	}
+	if err := releasePhysicalDevices(finalizeCtx, s.transitions.Store, machine, s.transitions.PCI); err != nil {
+		return domain.Machine{}, err
+	}
 	if change.releaseNetwork {
 		if err := s.transitions.Network.Release(finalizeCtx, runtimeAttachment(machine.Runtime)); err != nil {
 			return domain.Machine{}, &diagnostic.Error{
@@ -579,6 +582,9 @@ func (s MachineService) recoverRestartRuntime(ctx context.Context, machine domai
 	}
 	if decision.Action != bootRelease {
 		return domain.Machine{}, false, invalidBootEvent("boot recovery did not select completion or cleanup")
+	}
+	if err := releasePhysicalDevices(ctx, s.transitions.Store, machine, s.transitions.PCI); err != nil {
+		return domain.Machine{}, false, err
 	}
 	if s.transitions.Network != nil {
 		if err := s.transitions.Network.Release(ctx, runtimeAttachment(machine.Runtime)); err != nil {

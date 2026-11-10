@@ -51,6 +51,9 @@ func resolveNetworkCandidate(target string, networks []domain.Network) (identifi
 }
 
 func checkMachineConflicts(machine domain.Machine, existing []domain.Machine, excludeID string) error {
+	if err := checkPhysicalDeviceConflicts(machine, existing, excludeID); err != nil {
+		return err
+	}
 	for index, publication := range machine.Publications {
 		address, err := domain.ParsePublicationAddress(publication.ListenAddress)
 		if err != nil {

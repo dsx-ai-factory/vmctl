@@ -406,9 +406,105 @@ that raw file with host block tooling only while the volume is detached; Vmctl
 does not perform or coordinate host mounts. `vm volume rm` refuses an attached
 volume.
 
+## Physical PCI devices (0.5–0.7)
+
+Device-capable formats accept `devices.<name>.type` as `emulated` or `physical`.
+Omission defaults to `emulated`, preserving existing stack files; normalized
+output emits the effective type. No format-version change is required. Formats
+0.1–0.4 continue to reject device declarations.
+
+A physical declaration requires `host_pci_address`, a lowercase full host PCI
+function address, and forbids `image`, `build`, and `parameters`. An emulated
+declaration forbids `host_pci_address` and retains its existing package rules.
+A physical VM attachment requires `source`, accepts optional guest `pci_address`,
+and forbids `port`, `network`, and `lifecycle`. The host and guest addresses
+identify different PCI topologies. Existing guest address ranges, multifunction
+rules, and the combined 13-attachment PCI limit apply to both device types.
+Automatic placement assigns emulated attachments first and physical attachments
+second, in binding-name order within each type. Explicit guest addresses reserve
+placement before either type receives automatic addresses.
+
+This example assigns two separate GPUs, including their companion audio
+functions, to two VMs. Replace the host addresses with the functions present on
+the deployment host. A physical function cannot be shared by the two VMs.
+
+```yaml
+version: "0.7"
+name: dual-gpu
+
+devices:
+  gpu-a:
+    type: physical
+    host_pci_address: "0000:01:00.0"
+  audio-a:
+    type: physical
+    host_pci_address: "0000:01:00.1"
+  gpu-b:
+    type: physical
+    host_pci_address: "0000:e1:00.0"
+  audio-b:
+    type: physical
+    host_pci_address: "0000:e1:00.1"
+
+networks:
+  default: {}
+
+vms:
+  node-a:
+    image: library/ubuntu-26.04-amd64:latest
+    accelerator: kvm
+    cpus: 4
+    memory_mib: 8192
+    devices:
+      gpu: {source: gpu-a, pci_address: "0000:01:00.0"}
+      audio: {source: audio-a, pci_address: "0000:01:00.1"}
+  node-b:
+    image: library/ubuntu-26.04-amd64:latest
+    accelerator: kvm
+    cpus: 4
+    memory_mib: 8192
+    devices:
+      gpu: {source: gpu-b, pci_address: "0000:01:00.0"}
+      audio: {source: audio-b, pci_address: "0000:01:00.1"}
+```
+
+`stack validate` and `stack config` check declaration syntax and duplicate
+ownership without inspecting host hardware. `stack up` additionally checks host
+PCI existence, driver ownership, and IOMMU-group membership before VM creation;
+launch repeats eligibility checks. Every function in an IOMMU group must be
+explicitly assigned to the same VM. Vmctl never attaches sibling functions
+implicitly. This initial implementation conservatively requires every group
+member, including any bridge functions, to be declared; choose an isolated group
+when that is not possible.
+
+Physical attachments require host-native KVM with q35 on x86_64 or virt on
+aarch64. Vmctl accepts unbound functions and functions already bound to
+`vfio-pci`. It refuses functions held by any other host driver. The host must
+have IOMMU support enabled and `vfio-pci` loaded. The daemon needs read/write
+access to VFIO control/group nodes and, for initially unbound functions, write
+access to PCI driver-override and binding files. Ordinary guest GPU drivers
+remain part of the guest image or guest provisioning.
+
+Before binding an unbound function, vmctl durably records its original driver
+override. After a confirmed guest process exit, stop, forced stop, failed-launch
+recovery, and teardown restore that function to unbound and restore its original
+override. Functions already bound to VFIO remain bound to VFIO. Cleanup failures
+retain the restore record for retry. Host drivers are never automatically
+unbound or reprobed.
+
+Each physical address is reserved transactionally within the daemon's selected
+state directory when its machine is registered. Reservations survive daemon
+restarts and remain held while machines are stopped; machine removal releases
+them. Duplicate declarations and attachments within a stack fail validation;
+another stack or machine in that daemon cannot reserve the same address.
+Reservations do not coordinate separate daemons or state directories. Changing
+physical sources, addresses, or bindings requires machine recreation. Machines
+with physical attachments cannot be cloned. Existing state migrates with no
+physical attachments, leaving emulated devices unchanged.
+
 ## Native devices (0.5–0.7 prototype)
 
-A top-level `devices.<name>` mapping requires exactly one of these string fields:
+An emulated top-level `devices.<name>` mapping requires exactly one of these string fields:
 
 - `image`: an OCI device reference with an explicit registry host, such as
   `nvcr.io/<org>/<team>/device-simple:1.0.0`. Tags and digests are accepted;
@@ -449,7 +545,7 @@ devices:
       mac: "02:00:00:01:00:02"
 ```
 
-`vms.<machine>.devices.<binding>` contains required string fields `source` and
+For emulated devices, `vms.<machine>.devices.<binding>` contains required string fields `source` and
 `port`, and optional strings `pci_address` and `network`. `source` must name a top-level
 declaration; `port` must name an interface in that ABI 2 device manifest.
 A descriptor requires at least one named port. For native PCI devices, the selected port

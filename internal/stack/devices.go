@@ -6,6 +6,7 @@ package stack
 import (
 	"context"
 	"fmt"
+	"github.com/NVIDIA/vmctl/internal/physicalpci"
 	"maps"
 	"os"
 	"reflect"
@@ -21,26 +22,48 @@ import (
 )
 
 type DeviceConfig struct {
-	Parameters map[string]string `yaml:"parameters,omitempty"`
-	Build      string            `yaml:"build,omitempty"`
-	Image      string            `yaml:"image,omitempty"`
+	Type           string            `yaml:"type,omitempty"`
+	HostPCIAddress string            `yaml:"host_pci_address,omitempty"`
+	Parameters     map[string]string `yaml:"parameters,omitempty"`
+	Build          string            `yaml:"build,omitempty"`
+	Image          string            `yaml:"image,omitempty"`
 }
 type VMDeviceConfig struct {
 	Network    string   `yaml:"network,omitempty"`
 	PCIAddress string   `yaml:"pci_address,omitempty"`
 	Lifecycle  []string `yaml:"lifecycle,omitempty"`
 	Source     string   `yaml:"source"`
-	Port       string   `yaml:"port"`
+	Port       string   `yaml:"port,omitempty"`
 }
 
 func (c Config) validateDevices() error {
 	if len(c.Devices) != 0 && c.Version != FormatVersionV5 && c.Version != FormatVersionV6 && c.Version != FormatVersionV7 {
 		return fmt.Errorf("devices require stack format 0.5")
 	}
+	hostOwners := make(map[string]string)
 	for _, name := range SortedKeys(c.Devices) {
 		configured := c.Devices[name]
 		if !device.ValidName(name) {
 			return fmt.Errorf("device %q requires a valid local name", name)
+		}
+		if configured.Type != "" && configured.Type != "emulated" && configured.Type != "physical" {
+			return deviceConfigError(name, "device type must be physical or emulated")
+		}
+		if configured.Type == "physical" {
+			if err := physicalpci.ValidateAddress(configured.HostPCIAddress); err != nil {
+				return err
+			}
+			if configured.Build != "" || configured.Image != "" || len(configured.Parameters) != 0 {
+				return deviceConfigError(name, "physical devices cannot declare build, image, or parameters")
+			}
+			if owner, exists := hostOwners[configured.HostPCIAddress]; exists {
+				return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "host PCI address is declared more than once", Fields: []diagnostic.Field{{Label: "device", Value: name}, {Label: "existing device", Value: owner}, {Label: "host PCI address", Value: configured.HostPCIAddress}}}
+			}
+			hostOwners[configured.HostPCIAddress] = name
+			continue
+		}
+		if configured.HostPCIAddress != "" {
+			return deviceConfigError(name, "emulated devices cannot declare host_pci_address")
 		}
 		if (configured.Build == "") == (configured.Image == "") || (strings.TrimSpace(configured.Build) == "" && strings.TrimSpace(configured.Image) == "") {
 			return fmt.Errorf("device %q requires exactly one of build or image", name)
@@ -108,6 +131,17 @@ func (c Config) validateDevices() error {
 			}
 			if _, ok := c.Devices[attachment.Source]; !ok {
 				return fmt.Errorf("VM %q references unknown device %q", name, attachment.Source)
+			}
+			if c.Devices[attachment.Source].Type == "physical" {
+				if attachment.Port != "" || attachment.Network != "" || len(attachment.Lifecycle) != 0 {
+					return deviceConfigError(attachment.Source, "physical attachments cannot declare port, network, or lifecycle")
+				}
+				key := attachment.Source
+				if owner, exists := owners[key]; exists {
+					return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "physical device is attached more than once", Fields: []diagnostic.Field{{Label: "device", Value: key}, {Label: "VM", Value: name}, {Label: "existing VM", Value: owner}}}
+				}
+				owners[key] = name
+				continue
 			}
 			if !device.ValidName(attachment.Port) {
 				return fmt.Errorf("VM %q device %q references unknown port %q", name, attachment.Source, attachment.Port)
@@ -248,4 +282,81 @@ func sameLifecycleGrants(a, b []string) bool {
 	slices.Sort(a)
 	slices.Sort(b)
 	return slices.Equal(a, b)
+}
+
+func deviceConfigError(name, summary string) error {
+	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: summary, Fields: []diagnostic.Field{{Label: "device", Value: name}}}
+}
+
+func samePhysicalAttachments(a, b []domain.PhysicalDeviceAttachment) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Name != b[i].Name || a[i].Source != b[i].Source || a[i].HostPCIAddress != b[i].HostPCIAddress || a[i].PCIAddress != b[i].PCIAddress {
+			return false
+		}
+	}
+	return true
+}
+
+// Inspect key presence as well as values: empty package or port fields are
+// still invalid on a physical declaration or attachment.
+func validatePhysicalFieldPresence(document *yaml.Node, config Config) error {
+	if len(document.Content) == 0 {
+		return nil
+	}
+	root := document.Content[0]
+	declarations := stackMappingValue(root, "devices")
+	if declarations != nil {
+		for i := 0; i+1 < len(declarations.Content); i += 2 {
+			name, declaration := declarations.Content[i].Value, declarations.Content[i+1]
+			if config.Devices[name].Type != "physical" {
+				if stackMappingValue(declaration, "host_pci_address") != nil {
+					return deviceConfigError(name, "emulated devices cannot declare host_pci_address")
+				}
+				continue
+			}
+			for _, field := range []string{"build", "image", "parameters"} {
+				if stackMappingValue(declaration, field) != nil {
+					return deviceConfigError(name, "physical devices cannot declare build, image, or parameters")
+				}
+			}
+		}
+	}
+	vms := stackMappingValue(root, "vms")
+	if vms == nil {
+		return nil
+	}
+	for i := 0; i+1 < len(vms.Content); i += 2 {
+		name, vm := vms.Content[i].Value, vms.Content[i+1]
+		bindings := stackMappingValue(vm, "devices")
+		if bindings == nil {
+			continue
+		}
+		for j := 0; j+1 < len(bindings.Content); j += 2 {
+			binding, attachment := bindings.Content[j].Value, bindings.Content[j+1]
+			source := config.VMs[name].Devices[binding].Source
+			if config.Devices[source].Type != "physical" {
+				continue
+			}
+			for _, field := range []string{"port", "network", "lifecycle"} {
+				if stackMappingValue(attachment, field) != nil {
+					return deviceConfigError(source, "physical attachments cannot declare port, network, or lifecycle")
+				}
+			}
+		}
+	}
+	return nil
+}
+func stackMappingValue(node *yaml.Node, key string) *yaml.Node {
+	if node == nil || node.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if node.Content[i].Value == key {
+			return node.Content[i+1]
+		}
+	}
+	return nil
 }

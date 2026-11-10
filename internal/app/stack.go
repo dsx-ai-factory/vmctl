@@ -25,6 +25,7 @@ import (
 	"github.com/NVIDIA/vmctl/internal/identifier"
 	"github.com/NVIDIA/vmctl/internal/machinespec"
 	"github.com/NVIDIA/vmctl/internal/network"
+	"github.com/NVIDIA/vmctl/internal/physicalpci"
 	vmstack "github.com/NVIDIA/vmctl/internal/stack"
 	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 	"github.com/NVIDIA/vmctl/internal/vsock"
@@ -74,6 +75,7 @@ type StackService struct {
 }
 
 type StackServiceConfig struct {
+	PhysicalPCI               physicalpci.Host
 	ResolvePlatform           func(context.Context, domain.RequestedPlatform, *domain.QEMURuntime) (domain.ResolvedPlatform, error)
 	FirmwarePackages          *firmwarepackage.Service
 	VMDConfig                 vmdconfig.VMDConfig
@@ -477,6 +479,11 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 		i2cBindings := domain.I2CBindings{}
 		for _, binding := range vmstack.SortedKeys(vm.Devices) {
 			configured := vm.Devices[binding]
+			declaration := request.Config.Devices[configured.Source]
+			if declaration.Type == "physical" {
+				resolvedMachine.PhysicalDevices = append(resolvedMachine.PhysicalDevices, domain.PhysicalDeviceAttachment{Name: binding, Source: request.Config.Name + "/" + configured.Source, HostPCIAddress: declaration.HostPCIAddress, PCIAddress: configured.PCIAddress})
+				continue
+			}
 			d := devices[configured.Source]
 			layout := d.Descriptor.Ports[configured.Port]
 			if layout.I2C != nil {
@@ -519,6 +526,9 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 					resolvedMachine.Devices = append(resolvedMachine.Devices, domain.DeviceAttachment{Parameters: d.Parameters, PCIAddress: configured.PCIAddress, Lifecycle: append([]string(nil), configured.Lifecycle...), Name: binding, DeviceID: d.ID, Source: d.Name, Port: port.Name, Library: d.Library, Descriptor: d.Descriptor, Policy: port.Policy, Peers: port.Peers})
 				}
 			}
+		}
+		if _, err := s.config.PhysicalPCI.Plan(resolvedMachine.PhysicalDevices); err != nil {
+			return plan, err
 		}
 		for _, configuredVolume := range vm.Volumes {
 			volume, ok := plan.targets.Volume(configuredVolume.Source)
@@ -827,9 +837,6 @@ func (s stackApplication) prepareDevices(ctx context.Context, config vmstack.Con
 	if len(config.Devices) == 0 {
 		return result, nil
 	}
-	if s.config.Devices == nil {
-		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stack device management is unavailable"}
-	}
 	order, err := config.ResourceOrder()
 	if err != nil {
 		return nil, err
@@ -837,6 +844,12 @@ func (s stackApplication) prepareDevices(ctx context.Context, config vmstack.Con
 	for _, resource := range order {
 		if resource.Kind == "device" {
 			declaration := config.Devices[resource.Name]
+			if declaration.Type == "physical" {
+				continue
+			}
+			if s.config.Devices == nil {
+				return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stack device management is unavailable"}
+			}
 			var d domain.VirtualDevice
 			var err error
 			if len(preview) != 0 && preview[0] {
@@ -861,6 +874,9 @@ func (s stackApplication) prepareDevices(ctx context.Context, config vmstack.Con
 	for _, machine := range vmstack.SortedKeys(config.VMs) {
 		for _, binding := range vmstack.SortedKeys(config.VMs[machine].Devices) {
 			a := config.VMs[machine].Devices[binding]
+			if config.Devices[a.Source].Type == "physical" {
+				continue
+			}
 			if _, declared := result[a.Source].Descriptor.Ports[a.Port]; !declared {
 				return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device binding references an unknown port", Fields: []diagnostic.Field{{Label: "VM", Value: machine}, {Label: "device", Value: a.Source}, {Label: "port", Value: a.Port}}, Hint: "use a port declared by the device"}
 			}

@@ -369,6 +369,9 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 		request.NICs = append(request.NICs, nic)
 	}
 	request.PortForwards = portForwards(machine.Publications)
+	for _, attached := range machine.PhysicalDevices {
+		request.PhysicalDevices = append(request.PhysicalDevices, toolqemu.PhysicalDevice{HostPCIAddress: attached.HostPCIAddress, PCIAddress: attached.PCIAddress})
+	}
 	for _, attached := range machine.Devices {
 		if attached.Descriptor.Ports[attached.Port].Chip {
 			continue
