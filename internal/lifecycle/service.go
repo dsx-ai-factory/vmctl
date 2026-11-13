@@ -14,7 +14,6 @@ import (
 	"github.com/NVIDIA/vmctl/internal/acceleration"
 	"github.com/NVIDIA/vmctl/internal/action"
 	"github.com/NVIDIA/vmctl/internal/backend"
-	"github.com/NVIDIA/vmctl/internal/bootselection"
 	"github.com/NVIDIA/vmctl/internal/devicefs"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/domain"
@@ -82,16 +81,7 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 			return domain.Machine{}, err
 		}
 		accepted, err := s.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
-			if current.BootIntent != nil {
-				return nil
-			}
-			if current.State != domain.MachineStopped || current.Runtime != nil {
-				return stateRace("accept boot", current, "stopped without a runtime")
-			}
-			intent := bootselection.Reserve(*current, id)
-			intent.Accelerator = change.startOptions.Accelerator
-			current.BootIntent = &intent
-			return nil
+			return applyBoot(current, bootEvent{Kind: bootAcceptStart, IntentID: id, Accelerator: change.startOptions.Accelerator})
 		})
 		if err != nil {
 			return domain.Machine{}, err
@@ -183,18 +173,9 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 	runtime.StartedAt = s.now().UTC()
 
 	running, err := s.Store.CompleteBoot(ctx, machine.ID, intentID, func(current *domain.Machine) error {
-		if current.State != change.target.CurrentState {
-			return stateRace("start", current, string(change.target.CurrentState))
-		}
-		if pendingRuntime != nil && !reflect.DeepEqual(current.Runtime, pendingRuntime) {
-			return stateRace("start", current, "the prepared runtime locator")
-		}
-		runtime.Phase = domain.RuntimeRunning
-		current.Runtime = runtime
-		current.State = change.target.ResultState
-		current.ReadinessObservation = nil
-		current.HealthObservation = nil
-		return bootselection.Complete(current, intentID)
+		return applyBoot(current, bootEvent{Kind: bootExecutionCommitted, IntentID: intentID,
+			ExpectedState: change.target.CurrentState, ExpectedRuntime: pendingRuntime,
+			Runtime: runtime, At: runtime.StartedAt})
 	})
 	if err != nil {
 		observed, observeErr := s.Store.Resolve(ctx, machine.ID)
@@ -269,11 +250,12 @@ func normalizeRuntimeAccelerator(machine string, runtime *domain.Runtime, fallba
 
 func (s transitionService) savePendingRuntime(ctx context.Context, change transitionChange, machine domain.Machine, runtime *domain.Runtime) (domain.Machine, error) {
 	pending, err := s.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
-		if current.State != change.target.CurrentState || current.Runtime != nil {
-			return stateRace("start", current, string(change.target.CurrentState)+" without a prepared runtime")
+		intentID := ""
+		if machine.BootIntent != nil {
+			intentID = machine.BootIntent.ID
 		}
-		current.Runtime = cloneRuntime(runtime)
-		return nil
+		return applyBoot(current, bootEvent{Kind: bootRuntimePrepared, IntentID: intentID,
+			ExpectedState: change.target.CurrentState, Runtime: runtime})
 	})
 	if err == nil {
 		return pending, nil
@@ -287,12 +269,12 @@ func (s transitionService) savePendingRuntime(ctx context.Context, change transi
 
 func (s transitionService) markPendingRuntimeLaunching(ctx context.Context, change transitionChange, machine domain.Machine, expected *domain.Runtime) (domain.Machine, error) {
 	launching, err := s.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
-		if current.State != change.target.CurrentState || !reflect.DeepEqual(current.Runtime, expected) {
-			return stateRace("start", current, "the prepared runtime generation")
+		intentID := ""
+		if machine.BootIntent != nil {
+			intentID = machine.BootIntent.ID
 		}
-		current.Runtime = cloneRuntime(expected)
-		current.Runtime.Phase = domain.RuntimeLaunching
-		return nil
+		return applyBoot(current, bootEvent{Kind: bootRuntimeLaunching, IntentID: intentID,
+			ExpectedState: change.target.CurrentState, ExpectedRuntime: expected})
 	})
 	if err == nil {
 		return launching, nil
@@ -407,14 +389,8 @@ func (s transitionService) executeStop(ctx context.Context, change transitionCha
 		}
 	}
 	updated, err := s.Store.Update(finalizeCtx, machine.ID, func(current *domain.Machine) error {
-		if current.State != change.target.CurrentState {
-			return stateRace("stop", current, string(change.target.CurrentState))
-		}
-		current.State = change.target.ResultState
-		current.Runtime = nil
-		current.ReadinessObservation = nil
-		current.HealthObservation = nil
-		return nil
+		return applyBoot(current, bootEvent{Kind: bootStopped, ExpectedState: change.target.CurrentState,
+			Generation: machine.Runtime.Generation, Operation: "stop"})
 	})
 	if err != nil {
 		observed, observeErr := s.Store.Resolve(finalizeCtx, machine.ID)
@@ -493,14 +469,8 @@ func (s transitionService) executeKill(ctx context.Context, change transitionCha
 		}
 	}
 	updated, err := s.Store.Update(finalizeCtx, machine.ID, func(current *domain.Machine) error {
-		if current.State != change.target.CurrentState {
-			return stateRace("force stop", current, string(change.target.CurrentState))
-		}
-		current.State = change.target.ResultState
-		current.Runtime = nil
-		current.ReadinessObservation = nil
-		current.HealthObservation = nil
-		return nil
+		return applyBoot(current, bootEvent{Kind: bootStopped, ExpectedState: change.target.CurrentState,
+			Generation: machine.Runtime.Generation, Operation: "force stop"})
 	})
 	if err != nil {
 		observed, observeErr := s.Store.Resolve(finalizeCtx, machine.ID)
@@ -522,13 +492,8 @@ func (s transitionService) markRuntimeCleaning(ctx context.Context, change trans
 		return machine, nil
 	}
 	updated, err := s.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
-		if current.State != change.target.CurrentState || current.Runtime == nil ||
-			current.Runtime.Generation != machine.Runtime.Generation {
-			return stateRace(operationLabel(change.operation), current, "the selected runtime generation")
-		}
-		current.Runtime = cloneRuntime(current.Runtime)
-		current.Runtime.Phase = domain.RuntimeCleaning
-		return nil
+		return applyBoot(current, bootEvent{Kind: bootCleaning, ExpectedState: change.target.CurrentState,
+			Generation: machine.Runtime.Generation, Operation: operationLabel(change.operation)})
 	})
 	if err == nil {
 		return updated, nil

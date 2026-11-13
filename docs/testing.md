@@ -206,6 +206,37 @@ at external and durable-state boundaries. For every workflow, tests prove:
 The cross-resource operation and recovery contract is recorded in
 [operations.md](operations.md).
 
+### Lifecycle model conformance
+
+Production boot decisions and saved-state transitions run through the pure
+`stepBoot` reducer. `TestBootCoreExhaustive`, included in the ordinary Go suite,
+uses breadth-first search to enumerate bounded requests, provider outcomes,
+failures, and delayed results. It checks each reached state and edge and requires
+fault-free recovery from every reached pending state. No operation scenario list
+is needed.
+
+```sh
+go test ./internal/lifecycle -run '^TestBootCoreExhaustive$' -v -count=1
+```
+
+An opt-in runner exports this Go-discovered graph and checks independent TLA+
+properties over its edges. With Java, Python 3, Go, and `TLA_TOOLS_JAR` pointing
+to the tools JAR, run from the repository root:
+
+```sh
+python3 spec/lifecycle/check_go_core.py --tools-jar "$TLA_TOOLS_JAR"
+```
+
+The [lifecycle validation guide](../spec/lifecycle/README.md) defines the bounds,
+environment assumptions, API, and checked properties. The ordinary Go suite
+needs no Java installation. Generated graph modules and TLC logs stay outside
+the checkout; the TLC runner is separate from the required CI gate.
+
+Recovery-tagged sampled traces additionally exercise real temporary SQLite and
+dry QEMU integration. `check_go_traces.py` checks those adapter traces against
+the standalone design model. Those checks supplement core exploration and do
+not establish conformance for all Go executions or model lock contention.
+
 ### Tool-adapter and simulated integration tests
 
 Every production third-party executable or protocol is isolated behind a thin

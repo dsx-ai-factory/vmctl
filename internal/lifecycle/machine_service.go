@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/NVIDIA/vmctl/internal/backend"
-	"github.com/NVIDIA/vmctl/internal/bootselection"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/identifier"
@@ -200,11 +199,8 @@ func (s MachineService) acceptStart(ctx context.Context, target, operationID str
 	if machine.BootIntent != nil {
 		if operationID != "" && machine.BootIntent.PowerOperationID != operationID {
 			return s.transitions.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
-				if current.BootIntent == nil || current.BootIntent.ID != machine.BootIntent.ID {
-					return stateRace("join boot", current, "the accepted boot intent")
-				}
-				current.BootIntent.PowerOperationID = operationID
-				return nil
+				return applyBoot(current, bootEvent{Kind: bootIntentJoined, IntentID: machine.BootIntent.ID,
+					OperationID: operationID, Operation: "join boot"})
 			})
 		}
 		return machine, nil
@@ -218,17 +214,8 @@ func (s MachineService) acceptStart(ctx context.Context, target, operationID str
 		return domain.Machine{}, err
 	}
 	return s.transitions.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
-		if current.BootIntent != nil {
-			return nil
-		}
-		if current.State != domain.MachineStopped || current.Runtime != nil {
-			return stateRace("accept start", current, "stopped without a runtime")
-		}
-		intent := bootselection.Reserve(*current, id)
-		intent.PowerOperationID = operationID
-		intent.Accelerator = change.startOptions.Accelerator
-		current.BootIntent = &intent
-		return nil
+		return applyBoot(current, bootEvent{Kind: bootAcceptStart, IntentID: id,
+			OperationID: operationID, Accelerator: change.startOptions.Accelerator})
 	})
 }
 
@@ -330,14 +317,8 @@ func (s MachineService) beginRestartForRuntime(ctx context.Context, target strin
 	if machine.BootIntent != nil {
 		if (force && !machine.BootIntent.Force) || (operationID != "" && machine.BootIntent.PowerOperationID != operationID) {
 			return s.transitions.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
-				if current.BootIntent == nil {
-					return stateRace("force restart", current, "the pending restart intent")
-				}
-				current.BootIntent.Force = current.BootIntent.Force || force
-				if operationID != "" {
-					current.BootIntent.PowerOperationID = operationID
-				}
-				return nil
+				return applyBoot(current, bootEvent{Kind: bootIntentJoined, IntentID: machine.BootIntent.ID,
+					OperationID: operationID, Force: force, Operation: "force restart"})
 			})
 		}
 		return machine, nil
@@ -359,20 +340,9 @@ func (s MachineService) beginRestartForRuntime(ctx context.Context, target strin
 		return domain.Machine{}, err
 	}
 	prepared, err := s.transitions.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
-		if current.BootIntent != nil {
-			return nil
-		}
-		if current.State != state || current.Runtime == nil || current.Runtime.Generation != generation ||
-			current.Runtime.Phase != phase {
-			return stateRace("prepare restart", current, "the selected running runtime generation")
-		}
-		intent := bootselection.Reserve(*current, intentID)
-		intent.PowerOperationID = operationID
-		intent.OriginalGeneration = generation
-		intent.Force = force
-		intent.Accelerator = options.Accelerator
-		current.BootIntent = &intent
-		return nil
+		return applyBoot(current, bootEvent{Kind: bootAcceptRestart, IntentID: intentID,
+			ExpectedState: state, ExpectedRuntime: &domain.Runtime{Generation: generation, Phase: phase},
+			OperationID: operationID, Force: force, Accelerator: options.Accelerator})
 	})
 	if err == nil {
 		return prepared, nil
@@ -389,22 +359,20 @@ func (s MachineService) resumeRestart(ctx context.Context, target string) (domai
 	if err != nil {
 		return domain.Machine{}, err
 	}
-	if machine.BootIntent == nil {
+	decision, err := stepBoot(machine, bootEvent{Kind: bootContinue})
+	if err != nil {
+		return domain.Machine{}, err
+	}
+	if decision.Action == bootDone {
 		return machine, nil
 	}
-	if machine.Runtime != nil && machine.BootIntent.OriginalGeneration == machine.Runtime.Generation && (machine.State == domain.MachineRunning || machine.State == domain.MachineFrozen) {
+	if decision.Action == bootShutdown {
 		machine, err = s.shutdownRestartRuntime(ctx, machine)
 		if err != nil {
 			return domain.Machine{}, err
 		}
 	}
-	if machine.State != domain.MachineStopped {
-		return domain.Machine{}, &diagnostic.Error{
-			Code: diagnostic.CodeConflict, Summary: "durable machine restart has an invalid saved state",
-			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "saved state", Value: string(machine.State)}},
-			Hint:   "inspect the machine restart record before retrying reconciliation",
-		}
-	}
+
 	restarted, err := s.resumeRestartStart(ctx, machine)
 	if err == nil && restarted.BootIntent == nil {
 		logging.Debug(ctx, "machine runtime restart completed", append(runtimeLogArguments(restarted), "forced", machine.BootIntent.Force)...)
@@ -505,15 +473,8 @@ func (s MachineService) shutdownRestartRuntime(ctx context.Context, machine doma
 	}
 	generation := machine.Runtime.Generation
 	stopped, err := s.transitions.Store.Update(finalizeCtx, machine.ID, func(current *domain.Machine) error {
-		if current.BootIntent == nil || current.Runtime == nil || current.Runtime.Generation != generation ||
-			current.Runtime.Phase != domain.RuntimeCleaning {
-			return stateRace("continue restart", current, "the cleaning runtime generation and durable restart intent")
-		}
-		current.State = domain.MachineStopped
-		current.Runtime = nil
-		current.ReadinessObservation = nil
-		current.HealthObservation = nil
-		return nil
+		return applyBoot(current, bootEvent{Kind: bootOriginalStopped,
+			IntentID: restart.ID, Generation: generation})
 	})
 	if err != nil {
 		observed, observeErr := s.transitions.Store.Resolve(finalizeCtx, machine.ID)
@@ -532,15 +493,21 @@ func (s MachineService) shutdownRestartRuntime(ctx context.Context, machine doma
 }
 
 func (s MachineService) resumeRestartStart(ctx context.Context, machine domain.Machine) (domain.Machine, error) {
-	if machine.BootIntent.Obstruction != "" {
-		return domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "accepted boot is obstructed", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "reason", Value: machine.BootIntent.Obstruction}}}
+	decision, err := stepBoot(machine, bootEvent{Kind: bootContinue})
+	if err != nil {
+		return domain.Machine{}, err
 	}
-	if machine.Runtime != nil {
+	if decision.Action == bootDone {
+		return machine, nil
+	}
+	if decision.Action == bootObserve {
 		recovered, complete, err := s.recoverRestartRuntime(ctx, machine)
 		if err != nil || complete {
 			return recovered, err
 		}
 		machine = recovered
+	} else if decision.Action != bootPrepare {
+		return domain.Machine{}, invalidBootEvent("boot launch requires preparation or runtime observation")
 	}
 	change, err := s.transitions.prepareStart(ctx, machine.ID, backend.StartOptions{Accelerator: machine.BootIntent.Accelerator})
 	if err != nil {
@@ -561,46 +528,39 @@ func (s MachineService) recoverRestartRuntime(ctx context.Context, machine domai
 	}
 	generation, intentID := machine.Runtime.Generation, machine.BootIntent.ID
 	logging.Debug(ctx, "accepted boot observed", "machine_id", machine.ID, "operation_id", machine.BootIntent.PowerOperationID, "boot_intent_id", intentID, "runtime_generation", generation, "execution_state", observation.State)
-	if observation.State == backend.BootPaused || observation.State == backend.BootExecuting {
-		if !observation.Identity.Complete() {
-			return domain.Machine{}, false, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "accepted boot process identity is incomplete"}
+	decision, err := stepBoot(machine, bootEvent{Kind: bootRuntimeObserved, Observation: observation})
+	if err != nil {
+		return domain.Machine{}, false, err
+	}
+	machine = decision.Machine
+	if decision.Action == bootResume {
+		options, err := s.transitions.runtimeStartOptions(ctx, machine, backend.StartOptions{})
+		if err != nil {
+			return domain.Machine{}, false, err
 		}
-		saved := domain.ProcessIdentity{PID: machine.Runtime.PID, StartTime: machine.Runtime.ProcessStartTime, HostBootID: machine.Runtime.HostBootID}
-		if saved.Complete() && saved != observation.Identity {
-			return domain.Machine{}, false, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "accepted boot process identity changed"}
+		if err := observer.ResumeBoot(ctx, machine, options, func(gateCtx context.Context) error {
+			return s.transitions.checkBootIntent(gateCtx, machine, intentID)
+		}); err != nil {
+			return domain.Machine{}, false, err
 		}
-		machine.Runtime = cloneRuntime(machine.Runtime)
-		machine.Runtime.PID, machine.Runtime.ProcessStartTime, machine.Runtime.HostBootID = observation.Identity.PID, observation.Identity.StartTime, observation.Identity.HostBootID
-		if observation.State == backend.BootPaused {
-			options, err := s.transitions.runtimeStartOptions(ctx, machine, backend.StartOptions{})
-			if err != nil {
-				return domain.Machine{}, false, err
-			}
-			if err := observer.ResumeBoot(ctx, machine, options, func(gateCtx context.Context) error { return s.transitions.checkBootIntent(gateCtx, machine, intentID) }); err != nil {
-				return domain.Machine{}, false, err
-			}
-			observation, err = observer.ObserveBoot(ctx, machine)
-			if err != nil {
-				return domain.Machine{}, false, err
-			}
-			if observation.State != backend.BootExecuting {
-				return domain.Machine{}, false, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "accepted boot has not begun executing"}
-			}
+		observation, err = observer.ObserveBoot(ctx, machine)
+		if err != nil {
+			return domain.Machine{}, false, err
 		}
+		if observation.State != backend.BootExecuting {
+			return domain.Machine{}, false, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "accepted boot has not begun executing"}
+		}
+		decision, err = stepBoot(machine, bootEvent{Kind: bootRuntimeObserved, Observation: observation})
+		if err != nil {
+			return domain.Machine{}, false, err
+		}
+		machine = decision.Machine
+	}
+	if decision.Action == bootCommit {
 		running, err := s.transitions.Store.CompleteBoot(ctx, machine.ID, intentID, func(current *domain.Machine) error {
-			if current.BootIntent == nil || current.BootIntent.ID != intentID || current.Runtime == nil || current.Runtime.Generation != generation || current.State != domain.MachineStopped {
-				return stateRace("finish boot", current, "the accepted intent and runtime generation")
-			}
-			current.Runtime = cloneRuntime(machine.Runtime)
-			current.Runtime.Phase = domain.RuntimeRunning
-			if current.Runtime.BootID == "" {
-				current.Runtime.BootID = "recovered-" + generation
-			}
-			current.Runtime.StartedAt = s.transitions.now().UTC()
-			current.State = domain.MachineRunning
-			current.ReadinessObservation = nil
-			current.HealthObservation = nil
-			return bootselection.Complete(current, intentID)
+			return applyBoot(current, bootEvent{Kind: bootExecutionCommitted, IntentID: intentID,
+				Generation: generation, ExpectedState: domain.MachineStopped,
+				Runtime: machine.Runtime, At: s.transitions.now().UTC(), Recovered: true})
 		})
 		if err == nil {
 			return running, true, nil
@@ -611,8 +571,8 @@ func (s MachineService) recoverRestartRuntime(ctx context.Context, machine domai
 		}
 		return domain.Machine{}, false, diagnostic.WithRelated(err, observeErr)
 	}
-	if observation.State != backend.BootAbsent {
-		return domain.Machine{}, false, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "accepted boot execution state is unknown"}
+	if decision.Action != bootRelease {
+		return domain.Machine{}, false, invalidBootEvent("boot recovery did not select completion or cleanup")
 	}
 	if s.transitions.Network != nil {
 		if err := s.transitions.Network.Release(ctx, runtimeAttachment(machine.Runtime)); err != nil {
@@ -620,11 +580,7 @@ func (s MachineService) recoverRestartRuntime(ctx context.Context, machine domai
 		}
 	}
 	cleared, err := s.transitions.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
-		if current.BootIntent == nil || current.BootIntent.ID != intentID || current.Runtime == nil || current.Runtime.Generation != generation || current.State != domain.MachineStopped {
-			return stateRace("retry boot", current, "the absent accepted runtime generation")
-		}
-		current.Runtime = nil
-		return nil
+		return applyBoot(current, bootEvent{Kind: bootAbsentCleared, IntentID: intentID, Generation: generation})
 	})
 	return cleared, false, err
 }
