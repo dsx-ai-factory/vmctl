@@ -16,6 +16,7 @@ SPDX-License-Identifier: MIT
   {% endfor %}
 </ul>
 {%- endmacro %}
+{% set schema_page = pagename.startswith('components/core/docs/schema/') %}
 <nav class="bd-docs-nav bd-links" aria-label="Table of Contents">
   <p class="bd-links__title" role="heading" aria-level="2">Table of Contents</p>
   <div class="bd-toc-item navbar-nav">
@@ -24,11 +25,17 @@ SPDX-License-Identifier: MIT
     {% for component in component_navigation %}
       {% if loop.first %}
         {% for node in component.nodes %}
+          {% if schema_page and node.title != 'Schema' %}
+          {% elif not schema_page and node.title == 'Schema' %}
+            <p class="caption"><span class="caption-text">Schema</span></p>
+            {{ links([node.children[0]]) }}
+          {% else %}
           {% if node.children is defined %}
             <p class="caption"><span class="caption-text">{{ node.title }}</span></p>
             {{ links(node.children) }}
           {% else %}
             {{ links([node]) }}
+          {% endif %}
           {% endif %}
         {% endfor %}
       {% else %}

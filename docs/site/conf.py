@@ -14,12 +14,14 @@ html_theme_options = {
     "show_toc_level": 2,
     "navbar_center": ["vmctl-navbar.html"],
     "navbar_end": ["theme-switcher"],
+    "navbar_persistent": ["search-button"],
     "logo": {"text": "vmctl documentation"},
     "show_prev_next": False,
 }
 html_show_sourcelink = False
 html_logo = "_static/vmctl-logo.png"
 html_static_path = ["_static"]
+html_extra_path = ["_review_downloads"]
 html_css_files = ["vmctl-docs.css"]
 templates_path = ["_templates"]
 html_sidebars = {"**": ["vmctl-sidebar.html"]}

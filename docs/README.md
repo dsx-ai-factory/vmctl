@@ -105,3 +105,10 @@ The root [README](../README.md) gives the product overview and
   and its per-device lifetime.
 
 - [Device setup and attachment](device-interfaces.md)
+
+## YAML schema
+
+The [YAML schema documentation](schema/index.md) is generated from the YAML sources.
+It includes the [field reference](schema/reference/index.md),
+[examples](schema/examples/index.md), and [editor setup](schema/sources.md).
+For authoring and build commands, see the [source guide](../schema/README.md).
