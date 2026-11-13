@@ -5,7 +5,7 @@ SPDX-License-Identifier: MIT
 
 # Build and serve core documentation
 
-Core documentation builds independently with Sphinx. It needs Python 3.11+,
+Core documentation builds independently with Sphinx. It needs Python 3.11.5+,
 uv, and just; no sibling checkout, Node.js, Fern account, or daemon is required.
 
 From the repository root:
