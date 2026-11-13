@@ -168,19 +168,19 @@ const (
 )
 
 type MachineNIC struct {
-	NativeDevice string `json:"native_device,omitempty"`
-	AttachmentID string `json:"attachment_id"`
-	Slot         int    `json:"slot"`
-	NetworkID    string `json:"network_id"`
-	NetworkName  string `json:"network_name"`
-	MAC          string `json:"mac"`
-	IP           string `json:"ip,omitempty"`
+	AttachmentName string `json:"attachment_name,omitempty"`
+	NativeDevice   string `json:"native_device,omitempty"`
+	AttachmentID   string `json:"attachment_id"`
+	Slot           int    `json:"slot"`
+	NetworkID      string `json:"network_id"`
+	NetworkName    string `json:"network_name"`
+	MAC            string `json:"mac"`
+	IP             string `json:"ip,omitempty"`
 }
 
 // NormalizeMachineNICs upgrades registrations created before stable NIC slots
-// existed and canonicalizes newly resolved machine definitions. A managed
-// network can occur only once on a machine, so its durable network identity is
-// also a stable attachment identity within that machine.
+// existed and canonicalizes newly resolved machine definitions. Legacy NICs
+// retain network-based identity; named NICs identify their logical attachment.
 func NormalizeMachineNICs(machine *Machine) {
 
 	used := make(map[int]struct{}, len(machine.NICs))
@@ -197,6 +197,9 @@ func NormalizeMachineNICs(machine *Machine) {
 			continue
 		}
 		nic.AttachmentID = nic.NetworkID
+		if nic.AttachmentName != "" {
+			nic.AttachmentID = NamedNICAttachmentID(nic.AttachmentName)
+		}
 		if nic.AttachmentID == "" {
 			nic.AttachmentID = nic.NetworkName
 		}
@@ -224,12 +227,19 @@ func NormalizeMachineNICs(machine *Machine) {
 		}
 	}
 	byNetwork := make(map[string]MachineNIC, len(machine.NICs))
+	byAttachment := make(map[string]MachineNIC, len(machine.NICs))
 	for _, nic := range machine.NICs {
-		byNetwork[nic.NetworkID] = nic
+		if nic.AttachmentName == "" {
+			byNetwork[nic.NetworkID] = nic
+		}
+		byAttachment[nic.AttachmentID] = nic
 	}
 	for index := range machine.Runtime.NICs {
 		runtimeNIC := &machine.Runtime.NICs[index]
-		desired, exists := byNetwork[runtimeNIC.NetworkID]
+		desired, exists := byAttachment[runtimeNIC.AttachmentID]
+		if !exists {
+			desired, exists = byNetwork[runtimeNIC.NetworkID]
+		}
 		if !exists {
 			continue
 		}

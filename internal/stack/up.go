@@ -24,6 +24,12 @@ import (
 // machines in dependency order, starts stopped machines, and performs any
 // requested readiness waits.
 func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, request UpRequest) (_ Result, returnErr error) {
+	if err := config.RequireRuntimeSupport("up"); err != nil {
+		return Result{}, err
+	}
+	if err := request.Config.RequireRuntimeSupport("up"); err != nil {
+		return Result{}, err
+	}
 	if s.Store == nil {
 		return Result{}, invalidStackOperation("stack store is unavailable")
 	}
@@ -147,6 +153,20 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 			return Result{}, invalidStackOperationCause(fmt.Sprintf("resolved accelerator for machine %q is invalid", name), parseErr)
 		}
 		resolved.Accelerator = accelerator
+		if config.Version == FormatVersionV1 {
+			var saved domain.Machine
+			if target.existing != nil {
+				saved = *target.existing
+			}
+			resolved.Spec.NICs, err = domain.ReconcileNamedNICs(name, resolved.Spec.NICs, saved.NICs)
+			if err != nil {
+				return Result{}, err
+			}
+			resolved.Volumes, err = domain.ReconcileNamedVolumes(name, resolved.Volumes, saved.Volumes)
+			if err != nil {
+				return Result{}, err
+			}
+		}
 		request.Machines[name] = resolved
 		if target.existing != nil {
 			hardwareChanged[name] = !sameDeviceAttachments(resolved.Devices, updatedDeviceAttachments(target.existing.Devices, request.DeviceUpdates)) || !sameVolumeAttachments(resolved.Volumes, target.existing.Volumes)
@@ -420,6 +440,32 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 // the power binding, not the stack manifest; reconciliation must leave those
 // attachments in place for the existing machine's next start.
 func sameVolumeAttachments(declared, attached []domain.VolumeAttachment) bool {
+	if hasNamedVolumes(declared) || hasNamedVolumes(attached) {
+		byName := make(map[string]domain.VolumeAttachment)
+		for _, volume := range attached {
+			if volume.Type == domain.VolumeTypeMedia {
+				continue
+			}
+			if volume.AttachmentName == "" {
+				return false
+			}
+			if _, duplicate := byName[volume.AttachmentName]; duplicate {
+				return false
+			}
+			byName[volume.AttachmentName] = volume
+		}
+		if len(declared) != len(byName) {
+			return false
+		}
+		for _, volume := range declared {
+			saved, exists := byName[volume.AttachmentName]
+			if !exists || saved.VolumeID != volume.VolumeID || saved.ReadOnly != volume.ReadOnly || domain.EffectiveDiskController(saved.Controller) != domain.EffectiveDiskController(volume.Controller) {
+				return false
+			}
+			delete(byName, volume.AttachmentName)
+		}
+		return len(byName) == 0
+	}
 	index := 0
 	for _, volume := range attached {
 		if volume.Type == domain.VolumeTypeMedia {
@@ -431,6 +477,15 @@ func sameVolumeAttachments(declared, attached []domain.VolumeAttachment) bool {
 		index++
 	}
 	return index == len(declared)
+}
+
+func hasNamedVolumes(volumes []domain.VolumeAttachment) bool {
+	for _, volume := range volumes {
+		if volume.AttachmentName != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func savedAccelerator(machine domain.Machine) (acceleration.Policy, error) {
@@ -526,6 +581,11 @@ func planStackMachineResources(spec machinespec.ResolvedMachineSpec, machine dom
 // membership changes while retaining identities and logical slots regardless
 // of their position in the YAML list.
 func planStackMachineNICs(spec machinespec.ResolvedMachineSpec, machine domain.Machine) (stackMachineNICPlan, error) {
+	for _, nic := range append(append([]domain.MachineNIC(nil), spec.NICs...), machine.NICs...) {
+		if nic.AttachmentName != "" {
+			return planNamedStackMachineNICs(spec, machine)
+		}
+	}
 	currentByNetwork := make(map[string]int, len(machine.NICs))
 	for index, nic := range machine.NICs {
 		currentByNetwork[nic.NetworkID] = index
@@ -567,6 +627,40 @@ func planStackMachineNICs(spec machinespec.ResolvedMachineSpec, machine domain.M
 	for _, nic := range plan.additions {
 		nativeAddition = nativeAddition || nic.NativeDevice != ""
 	}
+	plan.recycle = active && (removed || nativeAddition || hasPreparedStackNIC(machine) || len(plan.additions) != 0 && !stackMachineCanAttachLive(machine))
+	if active && machine.Runtime != nil && machine.Runtime.Hardware != nil && len(plan.additions) > pciplan.LiveCapacity(machine.Runtime.Hardware) {
+		plan.recycle = true
+	}
+	return plan, nil
+}
+
+func planNamedStackMachineNICs(spec machinespec.ResolvedMachineSpec, machine domain.Machine) (stackMachineNICPlan, error) {
+	desired, err := domain.ReconcileNamedNICs(machine.Name, spec.NICs, machine.NICs)
+	if err != nil {
+		return stackMachineNICPlan{}, err
+	}
+	current := make(map[string]domain.MachineNIC, len(machine.NICs))
+	for _, nic := range machine.NICs {
+		current[nic.AttachmentID] = nic
+	}
+	plan := stackMachineNICPlan{desired: desired}
+	for _, nic := range desired {
+		if saved, exists := current[nic.AttachmentID]; exists {
+			if !sameStackNICConfiguration(saved, nic) {
+				return stackMachineNICPlan{}, unsupportedStackNICChange(machine.Name, "an existing named NIC's network, MAC, or IP metadata changed")
+			}
+			delete(current, nic.AttachmentID)
+		} else {
+			plan.additions = append(plan.additions, nic)
+		}
+	}
+	removed := len(current) != 0
+	plan.membershipChanged = removed || len(plan.additions) != 0
+	nativeAddition := false
+	for _, nic := range plan.additions {
+		nativeAddition = nativeAddition || nic.NativeDevice != ""
+	}
+	active := machine.State == domain.MachineRunning || machine.State == domain.MachineFrozen
 	plan.recycle = active && (removed || nativeAddition || hasPreparedStackNIC(machine) || len(plan.additions) != 0 && !stackMachineCanAttachLive(machine))
 	if active && machine.Runtime != nil && machine.Runtime.Hardware != nil && len(plan.additions) > pciplan.LiveCapacity(machine.Runtime.Hardware) {
 		plan.recycle = true

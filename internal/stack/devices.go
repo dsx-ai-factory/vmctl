@@ -179,11 +179,19 @@ func sameDeviceAttachments(left, right []domain.DeviceAttachment) bool {
 	if len(left) != len(right) {
 		return false
 	}
-	for i, a := range left {
-		b := right[i]
-		if !maps.Equal(a.Parameters, b.Parameters) || a.Name != b.Name || a.DeviceID != b.DeviceID || a.Port != b.Port || a.PCIAddress != b.PCIAddress || a.Library != b.Library || a.Source != b.Source || !reflect.DeepEqual(a.Descriptor, b.Descriptor) || !sameLifecycleGrants(a.Lifecycle, b.Lifecycle) {
+	byName := make(map[string]domain.DeviceAttachment, len(right))
+	for _, attachment := range right {
+		if _, duplicate := byName[attachment.Name]; duplicate {
 			return false
 		}
+		byName[attachment.Name] = attachment
+	}
+	for _, a := range left {
+		b, exists := byName[a.Name]
+		if !exists || !maps.Equal(a.Parameters, b.Parameters) || a.DeviceID != b.DeviceID || a.Port != b.Port || a.PCIAddress != b.PCIAddress || a.Library != b.Library || a.Source != b.Source || !reflect.DeepEqual(a.Descriptor, b.Descriptor) || !sameLifecycleGrants(a.Lifecycle, b.Lifecycle) {
+			return false
+		}
+		delete(byName, a.Name)
 	}
 	return true
 }

@@ -97,17 +97,21 @@ func (v Volume) BootAttachment() VolumeAttachment {
 
 // VolumeAttachment records one machine's durable block-device intent.
 type VolumeAttachment struct {
-	Controller    string            `json:"controller,omitempty"`
-	OwnerDevice   *DeviceMediaOwner `json:"owner_device,omitempty"`
-	SizeBytes     int64             `json:"size_bytes,omitempty"`
-	VolumeID      string            `json:"volume_id"`
-	Name          string            `json:"name"`
-	Type          VolumeType        `json:"type"`
-	Path          string            `json:"path"`
-	ReadOnly      bool              `json:"read_only,omitempty"`
-	OwnerBMCID    string            `json:"owner_bmc_machine_id,omitempty"`
-	OwnerTargetID string            `json:"owner_target_machine_id,omitempty"`
-	ContentSHA256 string            `json:"content_sha256,omitempty"`
+	// AttachmentSlot stabilizes named disk object identity independently of the
+	// machine's persisted PCI layout.
+	AttachmentName string            `json:"attachment_name,omitempty"`
+	AttachmentSlot *int              `json:"attachment_slot,omitempty"`
+	Controller     string            `json:"controller,omitempty"`
+	OwnerDevice    *DeviceMediaOwner `json:"owner_device,omitempty"`
+	SizeBytes      int64             `json:"size_bytes,omitempty"`
+	VolumeID       string            `json:"volume_id"`
+	Name           string            `json:"name"`
+	Type           VolumeType        `json:"type"`
+	Path           string            `json:"path"`
+	ReadOnly       bool              `json:"read_only,omitempty"`
+	OwnerBMCID     string            `json:"owner_bmc_machine_id,omitempty"`
+	OwnerTargetID  string            `json:"owner_target_machine_id,omitempty"`
+	ContentSHA256  string            `json:"content_sha256,omitempty"`
 	// MediaSlot is the target-scoped position of an inserted BMC medium. Each
 	// inserted medium holds a distinct slot, which selects its guest serial.
 	MediaSlot int `json:"media_slot,omitempty"`

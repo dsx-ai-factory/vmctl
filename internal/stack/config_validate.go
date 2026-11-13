@@ -20,6 +20,9 @@ import (
 )
 
 func (c Config) Validate() error {
+	if c.Version == FormatVersionV1 {
+		return c.validateV1()
+	}
 	version := c.Version
 	if version == "" {
 		version = FormatVersion

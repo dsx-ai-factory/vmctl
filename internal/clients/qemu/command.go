@@ -336,8 +336,9 @@ const mediaBootIndexBase = 10
 func volumeArguments(request StartRequest, placements map[string]string) []string {
 	var args []string
 	for index, volume := range request.Volumes {
-		driveID := "vm-volume-" + strconv.Itoa(index)
-		deviceID := "vm-volume-device-" + strconv.Itoa(index)
+		suffix := volumeIdentitySuffix(volume, index)
+		driveID := "vm-volume-" + suffix
+		deviceID := "vm-volume-device-" + suffix
 		drive := "file=" + volume.Path + ",if=none,id=" + driveID + ",format=raw"
 		if volume.ReadOnly {
 			drive += ",readonly=on"
@@ -354,13 +355,20 @@ func volumeArguments(request StartRequest, placements map[string]string) []strin
 	return args
 }
 
+func volumeIdentitySuffix(volume Volume, index int) string {
+	if volume.AttachmentSlot != nil {
+		return "named-" + strconv.Itoa(*volume.AttachmentSlot)
+	}
+	return strconv.Itoa(index)
+}
+
 // companionMediaDevices returns the media devices that volumeArguments lists
 // after the disk during a one-time media boot.
 func companionMediaDevices(request StartRequest) []string {
 	var devices []string
 	for index, volume := range request.Volumes {
 		if volume.Media && volume.ID != request.BootOnceVolumeID {
-			devices = append(devices, "vm-volume-device-"+strconv.Itoa(index))
+			devices = append(devices, "vm-volume-device-"+volumeIdentitySuffix(volume, index))
 		}
 	}
 	return devices
@@ -379,7 +387,7 @@ func selectedBootVolumeDevice(request StartRequest) (string, error) {
 		if deviceID != "" || !volume.ReadOnly || volume.Path == "" {
 			return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "selected boot media attachment is invalid"}
 		}
-		deviceID = "vm-volume-device-" + strconv.Itoa(index)
+		deviceID = "vm-volume-device-" + volumeIdentitySuffix(volume, index)
 	}
 	if deviceID == "" {
 		return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "selected boot media attachment is missing"}

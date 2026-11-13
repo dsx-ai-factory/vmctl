@@ -196,6 +196,9 @@ type Result struct {
 }
 
 func (s StackService) ResolveUp(ctx context.Context, config Config) (UpTargets, error) {
+	if err := config.RequireRuntimeSupport("up"); err != nil {
+		return UpTargets{}, err
+	}
 	if s.Store == nil {
 		return UpTargets{}, invalidStackOperation("stack store is unavailable")
 	}
