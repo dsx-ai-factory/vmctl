@@ -2,8 +2,9 @@
 name = "vmctl-core-documentation"
 version = "0.1.0"
 description = "Standalone core documentation for vmctl"
-requires-python = ">=3.11"
+requires-python = ">=3.11.5"
 dependencies = [
+  "soupsieve>=4,<5",
   "markdown-it-py>=3,<5",
   "sphinx>=8.2,<9",
   "myst-parser>=4,<5",
