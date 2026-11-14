@@ -54,7 +54,7 @@ func (s attachmentService) Reconcile(ctx context.Context, target string) (domain
 	if machine.Runtime.BootID == "" {
 		return domain.Machine{}, restartRequired(machine, "current runtime has no boot identity", nil, vmnetwork.NICRuntimeObservation{})
 	}
-	if !supportsLiveNetworkAttach(machine) || machine.Runtime.NetworkTopologyVersion == 0 {
+	if !supportsLiveNetworkAttach(machine) || machine.Runtime.NetworkTopologyVersion != pciplan.NetworkTopologyVersion || machine.Runtime.Hardware == nil {
 		return domain.Machine{}, restartRequired(machine, "current runtime does not support managed NIC reconciliation", nil, vmnetwork.NICRuntimeObservation{})
 	}
 	if s.Runtime == nil || s.Observer == nil || s.Cleaner == nil || s.Networks == nil || s.NetworkObserver == nil {
@@ -361,7 +361,7 @@ func (s attachmentService) attach(ctx context.Context, target, stack string, nic
 			Hint:   fmt.Sprintf("stop %s, attach the network while it is stopped, then start it", machine.Name),
 		}
 	}
-	if machine.Runtime == nil || machine.Runtime.NetworkTopologyVersion == 0 {
+	if machine.Runtime == nil || machine.Runtime.NetworkTopologyVersion != pciplan.NetworkTopologyVersion || machine.Runtime.Hardware == nil {
 		return domain.Machine{}, &diagnostic.Error{
 			Code: diagnostic.CodeConflict, Summary: "machine runtime does not support live network attachment",
 			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "network", Value: nic.NetworkName}},

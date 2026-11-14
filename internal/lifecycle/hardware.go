@@ -5,12 +5,14 @@ package lifecycle
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
 
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/pciplan"
 )
 
 var ErrMachineHardwareChanged = errors.New("machine hardware changed during operation")
@@ -52,6 +54,9 @@ func (s MachineService) UpdateStackHardware(ctx context.Context, target, stack s
 			if err := validatePlannedStackNICs(*machine, desired.NICs); err != nil {
 				return err
 			}
+			if err := ValidateStackHardware(*machine, desired); err != nil {
+				return err
+			}
 			machine.Devices = slices.Clone(desired.Devices)
 			machine.NICs = append([]domain.MachineNIC(nil), desired.NICs...)
 			machine.Volumes = slices.Clone(desired.Volumes)
@@ -71,4 +76,55 @@ func hardwareVolumeIDs(volumes []domain.VolumeAttachment) string {
 		ids = append(ids, volume.VolumeID)
 	}
 	return strings.Join(ids, ", ")
+}
+
+// ValidateStackHardware checks desired membership against the durable PCI map
+// before stopping a guest or changing its saved attachments. Launch-only devices
+// keep their saved identities; stack-owned endpoints use the desired membership.
+func ValidateStackHardware(machine domain.Machine, desired StackMachineHardware) error {
+	previous := machine.Hardware
+	if machine.Runtime != nil && machine.Runtime.Hardware != nil {
+		previous = machine.Runtime.Hardware
+	}
+	if previous == nil {
+		return nil
+	}
+	var inventory []pciplan.Device
+	for _, saved := range previous.Devices {
+		if strings.HasPrefix(saved.ID, "device:") || strings.HasPrefix(saved.ID, "volume:") || strings.HasPrefix(saved.ID, "nic:") || strings.HasPrefix(saved.ID, "nic-slot:") {
+			continue
+		}
+		inventory = append(inventory, pciplan.Device{ID: saved.ID, VFs: saved.VFCount})
+	}
+	for _, attached := range desired.Devices {
+		port := attached.Descriptor.Ports[attached.Port]
+		if port.Chip {
+			continue
+		}
+		vfs := 0
+		if port.SRIOV != nil {
+			vfs = int(port.SRIOV.TotalVFs)
+		}
+		inventory = append(inventory, pciplan.Device{ID: "device:" + attached.Name, Requested: attached.PCIAddress, VFs: vfs})
+	}
+	for _, attached := range desired.Volumes {
+		inventory = append(inventory, pciplan.Device{ID: "volume:" + attached.VolumeID})
+	}
+	for _, attached := range machine.Volumes {
+		if attached.Type == domain.VolumeTypeMedia {
+			inventory = append(inventory, pciplan.Device{ID: "volume:" + attached.VolumeID})
+		}
+	}
+	for _, nic := range desired.NICs {
+		if nic.NativeDevice != "" {
+			continue
+		}
+		id := "nic:" + nic.AttachmentID
+		if nic.AttachmentID == "" {
+			id = fmt.Sprintf("nic-slot:%d", nic.Slot)
+		}
+		inventory = append(inventory, pciplan.Device{ID: id})
+	}
+	_, err := pciplan.PlanForPlatform(machine.Name, inventory, previous, previous.Platform)
+	return err
 }

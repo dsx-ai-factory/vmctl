@@ -271,3 +271,46 @@ func TestAddressDiagnostics(t *testing.T) {
 		}
 	}
 }
+
+func TestRemovingRootEndpointPreservesTopologyFunctionZero(t *testing.T) {
+	inventory := []Device{{ID: "native", Requested: "0000:00:02.0"}}
+	for i := 0; i < 14; i++ {
+		inventory = append(inventory, Device{ID: fmt.Sprintf("disk-%d", i)})
+	}
+	initial, err := Plan("node", inventory, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	removed, err := Plan("node", inventory[1:], initial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, device := range removed.Devices {
+		if device.Address != placement(t, initial, device.ID).Address {
+			t.Fatalf("survivor moved: %s", device.ID)
+		}
+	}
+	upstream := map[Address]bool{}
+	for _, bus := range removed.Buses {
+		upstream[bus.Upstream] = true
+	}
+	for _, bus := range removed.Buses {
+		zero := bus.Upstream
+		zero.Function = 0
+		if !upstream[zero] {
+			t.Fatalf("bus %02x at %s lost its topology-owned function zero", bus.Number, bus.Upstream)
+		}
+	}
+}
+
+func TestRemovingFunctionZeroFromLegacyTopologyIsRejected(t *testing.T) {
+	previous := &Layout{Version: 1, Platform: "q35", Buses: []Bus{{Number: 1, Upstream: Address{Slot: 2, Function: 1}}}, Devices: []Assignment{{ID: "native", Address: Address{Slot: 2}}, {ID: "disk", Address: Address{Bus: 1}}}}
+	if _, err := Plan("node", []Device{{ID: "native"}, {ID: "disk"}}, previous); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Plan("node", []Device{{ID: "disk"}}, previous)
+	want := "PCI topology function zero is missing\n  machine: node\n  PCI bus: 01\n  expected PCI address: 0000:00:02.0\n  hint: recreate the machine to rebuild its PCI topology"
+	if err == nil || err.Error() != want {
+		t.Fatalf("error = %v, want %s", err, want)
+	}
+}

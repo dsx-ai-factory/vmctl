@@ -411,7 +411,7 @@ type Action struct {
 	At        time.Time
 }
 
-const NetworkTopologyVersion = 2
+const NetworkTopologyVersion = pciplan.NetworkTopologyVersion
 
 func SupportsNetworkHotplug(request StartRequest) bool {
 	return supportsNetworkHotplugForHost(request, runtime.GOARCH)

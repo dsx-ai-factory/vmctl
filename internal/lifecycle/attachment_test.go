@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -136,7 +137,7 @@ func TestRunningAttachPersistsAttachedRuntimePhase(t *testing.T) {
 	store := state.MustNew(t.TempDir())
 	machine := domain.Machine{
 		ID: "machine-id", Name: "node", State: domain.MachineRunning, Runtime: &domain.Runtime{
-			QMPPath: "/qmp", BootID: "boot", NetworkTopologyVersion: 1},
+			QMPPath: "/qmp", BootID: "boot", NetworkTopologyVersion: pciplan.NetworkTopologyVersion, Hardware: attachmentTestHardware(t)},
 	}
 	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
@@ -171,7 +172,7 @@ func TestRunningDetachRecyclesGuestAndForceSelectsKill(t *testing.T) {
 					{NetworkID: "admin-id", NetworkName: "admin", MAC: "02:00:00:00:00:01"},
 					{NetworkID: "data-id", NetworkName: "data", MAC: "02:00:00:00:00:02"},
 				},
-				Runtime: &domain.Runtime{QMPPath: "/qmp", BootID: "boot", NetworkTopologyVersion: 1},
+				Runtime: &domain.Runtime{QMPPath: "/qmp", BootID: "boot", NetworkTopologyVersion: pciplan.NetworkTopologyVersion, Hardware: attachmentTestHardware(t)},
 			}
 			if err := store.Add(t.Context(), machine); err != nil {
 				t.Fatal(err)
@@ -241,7 +242,7 @@ func TestStackNetworkEffectsRequireExactOwnerAndStoppedSnapshot(t *testing.T) {
 func TestFailedLiveAttachRetainsPreparedStateForRestartReconciliation(t *testing.T) {
 	store := state.MustNew(t.TempDir())
 	machine := domain.Machine{
-		ID: "machine-id", Name: "node", Arch: "x86_64", State: domain.MachineRunning, Runtime: &domain.Runtime{QMPPath: "/qmp", BootID: "boot", NetworkTopologyVersion: 1},
+		ID: "machine-id", Name: "node", Arch: "x86_64", State: domain.MachineRunning, Runtime: &domain.Runtime{QMPPath: "/qmp", BootID: "boot", NetworkTopologyVersion: pciplan.NetworkTopologyVersion, Hardware: attachmentTestHardware(t)},
 	}
 	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
@@ -264,7 +265,7 @@ func TestFailedLiveAttachRetainsPreparedStateForRestartReconciliation(t *testing
 
 func TestPreparedNetworkReconciliationFinalizesObservedAttachment(t *testing.T) {
 	store := state.MustNew(t.TempDir())
-	machine := preparedAttachmentMachine()
+	machine := preparedAttachmentMachine(t)
 	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +283,7 @@ func TestPreparedNetworkReconciliationFinalizesObservedAttachment(t *testing.T) 
 
 func TestPreparedNetworkReconciliationCleansAndRetriesMissingDevice(t *testing.T) {
 	store := state.MustNew(t.TempDir())
-	machine := preparedAttachmentMachine()
+	machine := preparedAttachmentMachine(t)
 	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +307,7 @@ func TestPreparedNetworkReconciliationCleansAndRetriesMissingDevice(t *testing.T
 
 func TestPreparedNetworkReconciliationResolvesAmbiguousAttachByObservation(t *testing.T) {
 	store := state.MustNew(t.TempDir())
-	machine := preparedAttachmentMachine()
+	machine := preparedAttachmentMachine(t)
 	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
 	}
@@ -333,7 +334,7 @@ func TestPreparedNetworkReconciliationResolvesAmbiguousAttachByObservation(t *te
 
 func TestPreparedNetworkReconciliationRejectsDeviceWithoutTapExactly(t *testing.T) {
 	store := state.MustNew(t.TempDir())
-	machine := preparedAttachmentMachine()
+	machine := preparedAttachmentMachine(t)
 	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +360,7 @@ func TestPreparedNetworkReconciliationRejectsDeviceWithoutTapExactly(t *testing.
 
 func TestPreparedOrphanReconciliationRemovesUnreferencedEffects(t *testing.T) {
 	store := state.MustNew(t.TempDir())
-	machine := preparedAttachmentMachine()
+	machine := preparedAttachmentMachine(t)
 	layout, planErr := pciplan.Plan(machine.Name, []pciplan.Device{{ID: "nic:data-id"}, {ID: "root-disk"}}, nil)
 	if planErr != nil {
 		t.Fatal(planErr)
@@ -400,7 +401,7 @@ func TestPreparedOrphanReconciliationRemovesUnreferencedEffects(t *testing.T) {
 
 func TestPreparedNetworkReconciliationRejectsReplacedBootBeforeAttach(t *testing.T) {
 	store := state.MustNew(t.TempDir())
-	machine := preparedAttachmentMachine()
+	machine := preparedAttachmentMachine(t)
 	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
 	}
@@ -438,7 +439,7 @@ func TestPreparedNetworkReconciliationRejectsReplacedBootBeforeAttach(t *testing
 
 func TestAttachedNetworkReconciliationRequiresRestartWhenDeviceIsMissing(t *testing.T) {
 	store := state.MustNew(t.TempDir())
-	machine := preparedAttachmentMachine()
+	machine := preparedAttachmentMachine(t)
 	machine.Runtime.NICs[0].Phase = domain.RuntimeNICAttached
 	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
@@ -454,11 +455,11 @@ func TestAttachedNetworkReconciliationRequiresRestartWhenDeviceIsMissing(t *test
 	}
 }
 
-func preparedAttachmentMachine() domain.Machine {
+func preparedAttachmentMachine(t *testing.T) domain.Machine {
 	return domain.Machine{
 		ID: "machine-id", Name: "node", Arch: "x86_64", State: domain.MachineRunning, NICs: []domain.MachineNIC{{AttachmentID: "data-id", Slot: 1, NetworkID: "data-id", NetworkName: "data", MAC: "02:00:00:00:00:02"}},
 		Runtime: &domain.Runtime{
-			QMPPath: "/qmp", BootID: "boot", NetworkTopologyVersion: 1, NICs: []domain.RuntimeNIC{{AttachmentID: "data-id", Slot: 1, NetworkID: "data-id", Tap: "tap-data", NamespacePID: 4242, DeviceID: "nic-device-1", NetdevID: "nic-netdev-1", Phase: domain.RuntimeNICPrepared}},
+			QMPPath: "/qmp", BootID: "boot", NetworkTopologyVersion: pciplan.NetworkTopologyVersion, Hardware: attachmentTestHardware(t, "data-id"), NICs: []domain.RuntimeNIC{{AttachmentID: "data-id", Slot: 1, NetworkID: "data-id", Tap: "tap-data", NamespacePID: 4242, DeviceID: "nic-device-1", NetdevID: "nic-netdev-1", Phase: domain.RuntimeNICPrepared}},
 		},
 	}
 }
@@ -471,7 +472,7 @@ func TestDetachRestartFailureLeavesDetachedMachineStopped(t *testing.T) {
 	store := state.MustNew(t.TempDir())
 	machine := domain.Machine{
 		ID: "machine-id", Name: "node", State: domain.MachineRunning, NICs: []domain.MachineNIC{{NetworkID: "data-id", NetworkName: "data", MAC: "02:00:00:00:00:02"}},
-		Runtime: &domain.Runtime{QMPPath: "/qmp", BootID: "boot", NetworkTopologyVersion: 1},
+		Runtime: &domain.Runtime{QMPPath: "/qmp", BootID: "boot", NetworkTopologyVersion: pciplan.NetworkTopologyVersion, Hardware: attachmentTestHardware(t)},
 	}
 	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
@@ -500,4 +501,56 @@ func TestNativeAndManagedAttachmentsShareStableLogicalSlots(t *testing.T) {
 	if got := availableNICSlot([]domain.MachineNIC{nic}); got != 0 {
 		t.Fatalf("slot=%d", got)
 	}
+}
+
+func TestLegacyLiveAttachRejectedBeforePreparingNetwork(t *testing.T) {
+	for _, version := range []int{1, 2} {
+		t.Run(fmt.Sprint(version), func(t *testing.T) {
+			store := state.MustNew(t.TempDir())
+			t.Cleanup(func() {
+				if err := store.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			machine := domain.Machine{ID: "machine-id", Name: "node", Arch: "x86_64", State: domain.MachineRunning, Runtime: &domain.Runtime{BootID: "boot", NetworkTopologyVersion: version}}
+			if err := store.Add(t.Context(), machine); err != nil {
+				t.Fatal(err)
+			}
+			before, err := store.Resolve(t.Context(), machine.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var events []string
+			backend := &fakeBackend{}
+			service := NewMachineService(store, nil, backend, attachmentNetwork{events: &events})
+			_, err = service.AttachNetwork(t.Context(), machine.ID, domain.MachineNIC{NetworkID: "data", NetworkName: "data"})
+			want := "machine runtime does not support live network attachment\n  machine: node\n  network: data\n  hint: stop and start node once before retrying the attachment"
+			if err == nil || err.Error() != want {
+				t.Fatalf("error = %v, want %s", err, want)
+			}
+			if len(events) != 0 || len(backend.commands) != 0 {
+				t.Fatalf("rejected attach caused effects: %v / %v", events, backend.commands)
+			}
+			after, err := store.Resolve(t.Context(), machine.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(before, after) {
+				t.Fatal("rejected attach changed saved machine")
+			}
+		})
+	}
+}
+
+func attachmentTestHardware(t *testing.T, ids ...string) *pciplan.Layout {
+	t.Helper()
+	var inventory []pciplan.Device
+	for _, id := range ids {
+		inventory = append(inventory, pciplan.Device{ID: "nic:" + id})
+	}
+	layout, err := pciplan.Plan("node", inventory, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return layout
 }

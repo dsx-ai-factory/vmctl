@@ -100,7 +100,11 @@ func TestHardwareRemovalIncludesNativeDeviceUplink(t *testing.T) {
 	if err := store.AddDevice(t.Context(), device); err != nil {
 		t.Fatal(err)
 	}
-	machine := domain.Machine{ID: "node-id", Name: "node", Stack: "lab", State: domain.MachineStopped, Devices: []domain.DeviceAttachment{{Name: "nic", DeviceID: device.ID, Source: device.Name, Port: "left", Library: device.Library}}, NICs: []domain.MachineNIC{{NativeDevice: "nic", NetworkID: "fabric-id", NetworkName: "fabric"}}}
+	layout, err := pciplan.Plan("node", []pciplan.Device{{ID: "device:nic", Requested: "0000:01:00.0"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	machine := domain.Machine{ID: "node-id", Name: "node", Stack: "lab", State: domain.MachineStopped, Hardware: layout, Devices: []domain.DeviceAttachment{{Name: "nic", DeviceID: device.ID, Source: device.Name, Port: "left", Library: device.Library, PCIAddress: "0000:01:00.0"}}, NICs: []domain.MachineNIC{{NativeDevice: "nic", NetworkID: "fabric-id", NetworkName: "fabric"}}}
 	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
 	}
@@ -109,6 +113,20 @@ func TestHardwareRemovalIncludesNativeDeviceUplink(t *testing.T) {
 		t.Fatal(err)
 	}
 	service := NewMachineService(store, nil, nil, nil)
+	invalid := StackMachineHardware{Devices: append([]domain.DeviceAttachment(nil), saved.Devices...), Volumes: saved.Volumes, NICs: saved.NICs}
+	invalid.Devices[0].PCIAddress = "0000:02:00.0"
+	_, err = service.UpdateStackHardware(t.Context(), saved.ID, "lab", StackMachineHardware{Devices: saved.Devices, Volumes: saved.Volumes, NICs: saved.NICs}, invalid)
+	want := "explicit PCI request changes a saved hardware position\n  machine: node\n  device: device:nic\n  saved PCI address: 0000:01:00.0\n  requested PCI address: 0000:02:00.0\n  hint: recreate the machine to change an existing device's PCI address"
+	if err == nil || err.Error() != want {
+		t.Fatalf("error = %v, want %s", err, want)
+	}
+	unchanged, err := store.Resolve(t.Context(), saved.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(saved, unchanged) {
+		t.Fatal("rejected hardware change altered saved machine")
+	}
 	updated, err := service.UpdateStackHardware(t.Context(), saved.ID, "lab", StackMachineHardware{Devices: saved.Devices, Volumes: saved.Volumes, NICs: saved.NICs}, StackMachineHardware{})
 	if err != nil {
 		t.Fatal(err)

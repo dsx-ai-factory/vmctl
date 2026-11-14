@@ -15,6 +15,9 @@ import (
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 )
 
+// NetworkTopologyVersion identifies runtimes with durable PCI hotplug ports.
+const NetworkTopologyVersion = 2
+
 type Address struct {
 	Bus      int `json:"bus"`
 	Slot     int `json:"slot"`
@@ -251,6 +254,19 @@ func PlanForPlatform(machine string, devices []Device, previous *Layout, platfor
 			return nil, exhausted(machine, "no free bus for the PCI expander root")
 		}
 		expanders := map[int]bool{pivot: true}
+		// A removable endpoint must never supply function zero for topology
+		// functions. Reserve whole occupied slots before allocating bridges.
+		endpointSlots := map[Address]bool{}
+		for address := range used {
+			address.Function = 0
+			endpointSlots[address] = true
+		}
+		upstreamAvailable := func(a Address) bool {
+			zero := a
+			zero.Function = 0
+			_, occupied := used[a]
+			return !occupied && !endpointSlots[zero]
+		}
 		rootNext := 0
 		freeUpstream := func(parent int) (Address, error) {
 			for fn := 0; fn < 256; fn++ {
@@ -258,7 +274,7 @@ func PlanForPlatform(machine string, devices []Device, previous *Layout, platfor
 					continue
 				}
 				a := Address{parent, fn / 8, fn % 8}
-				if _, ok := used[a]; !ok {
+				if upstreamAvailable(a) {
 					used[a] = "PCI topology"
 					if parent == 0 {
 						rootNext = fn + 1
@@ -285,7 +301,7 @@ func PlanForPlatform(machine string, devices []Device, previous *Layout, platfor
 			}
 			free := 0
 			for f := 0; f < 256; f++ {
-				if _, ok := used[Address{parent, f / 8, f % 8}]; !ok {
+				if upstreamAvailable(Address{parent, f / 8, f % 8}) {
 					free++
 				}
 			}
@@ -398,6 +414,15 @@ func PlanForPlatform(machine string, devices []Device, previous *Layout, platfor
 			if _, ok := used[zero]; !ok {
 				return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "PCI function zero is missing", Fields: []diagnostic.Field{{Label: "machine", Value: machine}, {Label: "device", Value: a.ID}, {Label: "expected PCI address", Value: zero.String()}}, Hint: "assign function zero before using other functions of the same slot"}
 			}
+		}
+	}
+	// Older saved layouts may share a slot with a removable endpoint.
+	// Reject its removal rather than retaining bridges the guest cannot enumerate.
+	for _, bus := range result.Buses {
+		zero := bus.Upstream
+		zero.Function = 0
+		if _, ok := used[zero]; !ok {
+			return nil, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "PCI topology function zero is missing", Fields: []diagnostic.Field{{Label: "machine", Value: machine}, {Label: "PCI bus", Value: fmt.Sprintf("%02x", bus.Number)}, {Label: "expected PCI address", Value: zero.String()}}, Hint: "recreate the machine to rebuild its PCI topology"}
 		}
 	}
 	activatePorts(result)

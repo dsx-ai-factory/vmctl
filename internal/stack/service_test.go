@@ -550,7 +550,7 @@ func TestStackUpHotAttachesAppendedNetworkWithoutRestart(t *testing.T) {
 	admin := domain.MachineNIC{AttachmentID: "admin-id", Slot: 0, NetworkID: "admin-id", NetworkName: "admin", MAC: "02:00:00:00:00:01"}
 	data := domain.MachineNIC{AttachmentID: "data-id", NetworkID: "data-id", NetworkName: "data", MAC: "02:00:00:00:00:02"}
 	machine := matchingStackMachine(domain.MachineRunning, []domain.MachineNIC{admin})
-	machine.Runtime = &domain.Runtime{QMPPath: "/qmp", BootID: "boot", NetworkTopologyVersion: 1, NICs: []domain.RuntimeNIC{{AttachmentID: admin.AttachmentID, Slot: admin.Slot, NetworkID: admin.NetworkID, Phase: domain.RuntimeNICAttached}}}
+	machine.Runtime = &domain.Runtime{QMPPath: "/qmp", BootID: "boot", NetworkTopologyVersion: pciplan.NetworkTopologyVersion, Hardware: stackTestHardware(t, machine.NICs), NICs: []domain.RuntimeNIC{{AttachmentID: admin.AttachmentID, Slot: admin.Slot, NetworkID: admin.NetworkID, Phase: domain.RuntimeNICAttached}}}
 	for _, network := range []domain.Network{{ID: "admin-id", Name: "admin", Bridge: "vmbadmin"}, {ID: "data-id", Name: "data", Bridge: "vmbdata"}} {
 		if err := store.AddNetwork(t.Context(), network); err != nil {
 			t.Fatal(err)
@@ -588,7 +588,7 @@ func TestStackUpRemovalRequiresAuthorizationThenRecyclesOnce(t *testing.T) {
 			admin := domain.MachineNIC{AttachmentID: "admin-id", Slot: 0, NetworkID: "admin-id", NetworkName: "admin", MAC: "02:00:00:00:00:01"}
 			data := domain.MachineNIC{AttachmentID: "data-id", Slot: 1, NetworkID: "data-id", NetworkName: "data", MAC: "02:00:00:00:00:02"}
 			machine := matchingStackMachine(domain.MachineRunning, []domain.MachineNIC{admin, data})
-			machine.Runtime = &domain.Runtime{QMPPath: "/qmp", BootID: "boot", NetworkTopologyVersion: 1}
+			machine.Runtime = &domain.Runtime{QMPPath: "/qmp", BootID: "boot", NetworkTopologyVersion: pciplan.NetworkTopologyVersion, Hardware: stackTestHardware(t, machine.NICs)}
 			for _, network := range []domain.Network{{ID: "admin-id", Name: "admin", Bridge: "vmbadmin"}, {ID: "data-id", Name: "data", Bridge: "vmbdata"}} {
 				if err := store.AddNetwork(t.Context(), network); err != nil {
 					t.Fatal(err)
@@ -815,7 +815,7 @@ func TestStackUpNICPlannerKeepsMembershipRulesNarrow(t *testing.T) {
 	admin := domain.MachineNIC{AttachmentID: "admin-id", Slot: 0, NetworkID: "admin-id", NetworkName: "admin", MAC: "02:00:00:00:00:01"}
 	data := domain.MachineNIC{AttachmentID: "data-id", Slot: 2, NetworkID: "data-id", NetworkName: "data", MAC: "02:00:00:00:00:02"}
 	machine := matchingStackMachine(domain.MachineRunning, []domain.MachineNIC{admin, data})
-	machine.Runtime = &domain.Runtime{NetworkTopologyVersion: 1}
+	machine.Runtime = &domain.Runtime{NetworkTopologyVersion: pciplan.NetworkTopologyVersion, Hardware: stackTestHardware(t, machine.NICs)}
 
 	appendNIC := domain.MachineNIC{NetworkID: "storage-id", NetworkName: "storage", MAC: "02:00:00:00:00:03"}
 	plan, err := planStackMachineNICs(matchingResolvedStackMachine(machine, []domain.MachineNIC{admin, data, appendNIC}).Spec, machine)

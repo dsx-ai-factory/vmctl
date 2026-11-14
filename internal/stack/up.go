@@ -157,6 +157,12 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 			if planErr != nil {
 				return Result{}, planErr
 			}
+			if hardwareChanged[name] {
+				desired := lifecycle.StackMachineHardware{Devices: resolved.Devices, Volumes: resolved.Volumes, NICs: plan.desired}
+				if err := lifecycle.ValidateStackHardware(*target.existing, desired); err != nil {
+					return Result{}, err
+				}
+			}
 			resources, resourcePlanErr := planStackMachineResources(resolved.Spec, *target.existing)
 			if resourcePlanErr != nil {
 				return Result{}, resourcePlanErr
@@ -594,7 +600,7 @@ func hasPreparedStackNIC(machine domain.Machine) bool {
 }
 
 func stackMachineCanAttachLive(machine domain.Machine) bool {
-	if machine.State != domain.MachineRunning || machine.Runtime == nil || machine.Runtime.NetworkTopologyVersion == 0 {
+	if machine.State != domain.MachineRunning || machine.Runtime == nil || machine.Runtime.NetworkTopologyVersion != pciplan.NetworkTopologyVersion || machine.Runtime.Hardware == nil {
 		return false
 	}
 	if machine.Arch != "" && machine.Arch != "x86_64" && machine.Arch != "amd64" {
