@@ -104,6 +104,12 @@ func nativeDeviceArguments(request StartRequest, runtime Runtime, isa, machine s
 		pci := d.Interface.PCI
 		addr := placement.Address.QEMU()
 		frontend := fmt.Sprintf("vmctl-pci,id=vm-native-device%s,bus=%s,addr=%s,library=%s,config=%s,vendor-id=%d,device-id=%d,class-id=%d,revision=%d", suffix, port, addr, escape(d.Library), escape(config), pci.VendorID, pci.DeviceID, pci.ClassID, pci.Revision)
+		if d.Interface.Checkpoint {
+			frontend += ",checkpoint=on"
+			if request.RestoreExecution != "" {
+				frontend += ",checkpoint-restore=on"
+			}
+		}
 		for bar, size := range d.Interface.BARs {
 			frontend += fmt.Sprintf(",bar%d-size=%d", bar, size)
 		}

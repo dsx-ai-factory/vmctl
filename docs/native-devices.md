@@ -263,6 +263,49 @@ local register state. Messages are ordered within a connection, but messages
 in flight are discarded on disconnect; there is no replay or failover. Protocols
 requiring delivery acknowledgements must implement them in the device model.
 
+## Device checkpoints
+
+Checkpoint support is opt-in per PCI port. Register a handler during setup:
+
+```go
+if err := setup.Checkpoint(model); err != nil {
+    return err
+}
+```
+
+The handler implements `device.Checkpointer`:
+
+```go
+type Checkpointer interface {
+    Freeze(context.Context) error
+    Serialize() (json.RawMessage, error)
+    Deserialize(json.RawMessage) error
+    Resume(context.Context) error
+}
+```
+
+`Freeze` stops and joins author-owned workers and flushes persistent writes.
+The SDK gates ordinary model callbacks before calling it. `Serialize` selects
+only fields the author considers safe and necessary to preserve, including
+logical queue ownership and steering rules. Do not serialize host pointers,
+locks, goroutines, DMA callbacks or transport handles. Recreate runtime
+resources on restore. The SDK validates JSON and bounds each attachment's
+combined model and BAR checkpoint to 64 MiB.
+
+`Deserialize` runs on a newly constructed, frozen model before `OnAttach`.
+Validate the complete state before applying it. The SDK retains the new
+attachment's host capabilities and restores its own BAR read memory.
+On resume it calls deferred `OnAttach`, then `Resume`, then ungates callbacks.
+Both hooks must tolerate a failed operation being retried. Authors remain
+responsible for quiescing workers that operate outside SDK callbacks.
+
+There is no author-state version field. Stack bundles capture the exact device
+library, and restore requires that implementation. In-flight traffic and
+transport sessions are not part of the contract. Active VFs and external
+bindings are currently unsupported. Ports without checkpoint registration
+are rejected by stack checkpoint preflight. See [stack checkpoints](stack-checkpoints.md)
+for capture ordering, bundle ownership and failure cleanup.
+
 ## Installing the native frontend
 
 Install the managed runtime through host setup, then start the current daemon:

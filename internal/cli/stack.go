@@ -21,6 +21,8 @@ import (
 )
 
 type stackOptions struct {
+	bundleInput   string
+	bundleOutput  string
 	file          string
 	fileSet       bool
 	buildImages   bool
@@ -38,9 +40,15 @@ type stackOptions struct {
 
 func (c *CLI) stack(ctx context.Context, args []string, options stackOptions) int {
 	if len(args) == 0 {
-		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "stack command is required", Fields: []diagnostic.Field{{Label: "usage", Value: "vm stack <validate|config|build|push|pull|up|list|inspect|ps|stop|down|rm>"}}, Hint: "run 'vm help' to see available commands"})
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "stack command is required", Fields: []diagnostic.Field{{Label: "usage", Value: "vm stack <validate|config|build|push|pull|up|list|inspect|ps|freeze|restore|stop|down|rm>"}}, Hint: "run 'vm help' to see available commands"})
 	}
 	command := args[0]
+	if command == "push" && options.bundleInput != "" || command == "pull" && options.bundleOutput != "" {
+		return c.stackBundleTransfer(ctx, command, args[1:], options)
+	}
+	if command == "freeze" || command == "restore" {
+		return c.stackCheckpoint(ctx, command, args[1:], options)
+	}
 	switch command {
 	case "validate", "config", "build", "push", "pull", "up", "list", "inspect", "ps", "stop", "down", "rm":
 	default:
@@ -49,7 +57,7 @@ func (c *CLI) stack(ctx context.Context, args []string, options stackOptions) in
 			Summary: fmt.Sprintf("unknown stack command %q", command),
 			Fields: []diagnostic.Field{{
 				Label: "expected",
-				Value: "validate, config, build, push, pull, up, list, inspect, ps, stop, down, or rm",
+				Value: "validate, config, build, push, pull, up, list, inspect, ps, freeze, restore, stop, down, or rm",
 			}},
 			Hint: "run 'vm help'",
 		})

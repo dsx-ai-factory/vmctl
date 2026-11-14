@@ -58,7 +58,7 @@ func syncMachineBoot(ctx context.Context, r sqlRunner, machine domain.Machine) e
 	if err != nil {
 		return err
 	}
-	_, err = r.ExecContext(ctx, `INSERT INTO machine_boot_intents (machine_id,intent_id,power_operation_id,original_generation,selection_id,lifetime,option_json,force,accelerator,obstruction) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(machine_id) DO UPDATE SET intent_id=excluded.intent_id,power_operation_id=excluded.power_operation_id,original_generation=excluded.original_generation,selection_id=excluded.selection_id,lifetime=excluded.lifetime,option_json=excluded.option_json,force=excluded.force,accelerator=excluded.accelerator,obstruction=excluded.obstruction`, machine.ID, i.ID, nullString(i.PowerOperationID), i.OriginalGeneration, i.SettingID, i.Lifetime, option, boolInt(i.Force), policy, i.Obstruction)
+	_, err = r.ExecContext(ctx, `INSERT INTO machine_boot_intents (machine_id,intent_id,power_operation_id,original_generation,selection_id,lifetime,option_json,force,accelerator,obstruction,restore_execution,leave_paused) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(machine_id) DO UPDATE SET intent_id=excluded.intent_id,power_operation_id=excluded.power_operation_id,original_generation=excluded.original_generation,selection_id=excluded.selection_id,lifetime=excluded.lifetime,option_json=excluded.option_json,force=excluded.force,accelerator=excluded.accelerator,obstruction=excluded.obstruction,restore_execution=excluded.restore_execution,leave_paused=excluded.leave_paused`, machine.ID, i.ID, nullString(i.PowerOperationID), i.OriginalGeneration, i.SettingID, i.Lifetime, option, boolInt(i.Force), policy, i.Obstruction, i.RestoreExecution, boolInt(i.LeavePaused))
 	if err != nil {
 		return err
 	}
@@ -85,9 +85,9 @@ func hydrateMachineBoot(ctx context.Context, r sqlRunner, machine *domain.Machin
 	}
 	var intent domain.BootIntent
 	var owner sql.NullString
-	var force int
+	var force, leavePaused int
 	var policy string
-	err = r.QueryRowContext(ctx, `SELECT intent_id,power_operation_id,original_generation,selection_id,lifetime,option_json,force,accelerator,obstruction FROM machine_boot_intents WHERE machine_id=?`, machine.ID).Scan(&intent.ID, &owner, &intent.OriginalGeneration, &intent.SettingID, &intent.Lifetime, &option, &force, &policy, &intent.Obstruction)
+	err = r.QueryRowContext(ctx, `SELECT intent_id,power_operation_id,original_generation,selection_id,lifetime,option_json,force,accelerator,obstruction,restore_execution,leave_paused FROM machine_boot_intents WHERE machine_id=?`, machine.ID).Scan(&intent.ID, &owner, &intent.OriginalGeneration, &intent.SettingID, &intent.Lifetime, &option, &force, &policy, &intent.Obstruction, &intent.RestoreExecution, &leavePaused)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -96,6 +96,7 @@ func hydrateMachineBoot(ctx context.Context, r sqlRunner, machine *domain.Machin
 	}
 	intent.PowerOperationID = owner.String
 	intent.Force = force != 0
+	intent.LeavePaused = leavePaused != 0
 	intent.Accelerator, err = acceleration.Parse(policy)
 	if err != nil {
 		return stateDecodeError(err)

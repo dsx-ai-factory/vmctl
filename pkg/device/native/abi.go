@@ -76,6 +76,20 @@ func VMDeviceOpenEvents(path *C.char, transfer C.vm_device_dma_fn, notify C.vm_d
 	return opened(i, err, message, capacity)
 }
 
+//export VMDeviceOpenFrozen
+func VMDeviceOpenFrozen(path *C.char, transfer C.vm_device_dma_fn, notify C.vm_device_notify_fn, opaque C.uintptr_t, message *C.char, capacity C.uint32_t) C.uint64_t {
+	var memory device.Memory
+	if transfer != nil {
+		memory = nativeDMA{transfer: transfer, opaque: opaque}
+	}
+	var signal func()
+	if notify != nil {
+		signal = func() { C.vm_device_notify_call(notify, opaque) }
+	}
+	i, err := openEventsMode(C.GoString(path), memory, signal, true)
+	return opened(i, err, message, capacity)
+}
+
 //export VMDeviceHandleEvents
 func VMDeviceHandleEvents(handle C.uint64_t, message *C.char, capacity C.uint32_t) C.uint32_t {
 	i := instance(handle)

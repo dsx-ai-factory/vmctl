@@ -189,7 +189,7 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 			}
 		}
 	case "stack":
-		if len(args) == 3 && (args[1] == "inspect" || args[1] == "down" || args[1] == "rm") {
+		if len(args) == 3 && (args[1] == "inspect" || args[1] == "down" || args[1] == "rm" || args[1] == "freeze") {
 			stackService := c.stackApplicationService()
 			if stackService.ListDeployments == nil {
 				return c.fail(unavailableCompletion("stacks"))

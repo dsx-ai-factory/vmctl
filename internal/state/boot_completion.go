@@ -28,11 +28,15 @@ func (s *Store) CompleteBoot(ctx context.Context, id, intentID string, complete 
 		if machine.BootIntent == nil || machine.BootIntent.ID != intentID {
 			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "accepted boot intent changed before completion"}
 		}
+		expectedState := domain.MachineRunning
+		if machine.BootIntent.RestoreExecution != "" && machine.BootIntent.LeavePaused {
+			expectedState = domain.MachineFrozen
+		}
 		owner := machine.BootIntent.PowerOperationID
 		if err := complete(&machine); err != nil {
 			return err
 		}
-		if machine.BootIntent != nil || machine.Runtime == nil || machine.Runtime.Phase != domain.RuntimeRunning || machine.State != domain.MachineRunning {
+		if machine.BootIntent != nil || machine.Runtime == nil || machine.Runtime.Phase != domain.RuntimeRunning || machine.State != expectedState {
 			return &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "boot completion did not produce an executing runtime"}
 		}
 		domain.NormalizeMachineNICs(&machine)

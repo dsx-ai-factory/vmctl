@@ -90,7 +90,7 @@ func (m qmpMonitor) Status(ctx context.Context, socket string) (RuntimeState, er
 		return "", fmt.Errorf("decode QMP query-status response: %w", err)
 	}
 	switch status.Status {
-	case "paused", "prelaunch":
+	case "paused", "prelaunch", "postmigrate":
 		return RuntimePaused, nil
 	case "running":
 		return RuntimeRunning, nil

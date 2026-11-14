@@ -177,6 +177,7 @@ func TestQMPMonitorReportsExecutionStatus(t *testing.T) {
 		{status: "running", want: RuntimeRunning},
 		{status: "paused", want: RuntimePaused},
 		{status: "prelaunch", want: RuntimePaused},
+		{status: "postmigrate", want: RuntimePaused},
 		{status: "inmigrate", wantErr: `QEMU execution is obstructed by run state "inmigrate"`},
 		{status: "shutdown", wantErr: `QEMU execution is obstructed by run state "shutdown"`},
 		{status: "internal-error", wantErr: `QEMU execution is obstructed by run state "internal-error"`},

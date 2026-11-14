@@ -736,6 +736,9 @@ func withExistingMachineReconciliationClaim(ctx context.Context, store MachineSe
 }
 
 func withMachineOperationClaim[T any](ctx context.Context, store MachineServiceStore, machineID string, operation func(string) (T, error)) (_ T, returnErr error) {
+	if held, ok := ctx.Value(heldMachineClaimsKey{}).(map[string]bool); ok && held[machineID] {
+		return operation(machineID)
+	}
 	if store == nil {
 		return operation(machineID)
 	}

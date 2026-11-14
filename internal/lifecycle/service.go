@@ -81,7 +81,7 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 			return domain.Machine{}, err
 		}
 		accepted, err := s.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
-			return applyBoot(current, bootEvent{Kind: bootAcceptStart, IntentID: id, Accelerator: change.startOptions.Accelerator})
+			return applyBoot(current, bootEvent{Kind: bootAcceptStart, IntentID: id, Accelerator: change.startOptions.Accelerator, RestoreExecution: change.startOptions.RestoreExecution, LeavePaused: change.startOptions.LeavePaused})
 		})
 		if err != nil {
 			return domain.Machine{}, err
@@ -618,7 +618,12 @@ func validTransition(change transitionChange) bool {
 		return false
 	}
 	switch change.operation {
-	case operationStart, operationRestart, operationUnfreeze:
+	case operationStart:
+		if change.startOptions.RestoreExecution != "" && change.startOptions.LeavePaused {
+			return change.target.ResultState == domain.MachineFrozen
+		}
+		return change.target.ResultState == domain.MachineRunning
+	case operationRestart, operationUnfreeze:
 		return change.target.ResultState == domain.MachineRunning
 	case operationStop, operationKill:
 		return change.target.ResultState == domain.MachineStopped

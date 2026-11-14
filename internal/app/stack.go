@@ -28,6 +28,7 @@ import (
 	vmstack "github.com/NVIDIA/vmctl/internal/stack"
 	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 	"github.com/NVIDIA/vmctl/internal/vsock"
+	"github.com/google/go-containerregistry/pkg/name"
 )
 
 type BuildStack func(context.Context, StackBuildRequest) (StackBuildResponse, error)
@@ -50,6 +51,10 @@ type DownResolvedStack func(context.Context, vmstack.Config, vmstack.DownOptions
 type LookupEnvironment func(string) (string, bool)
 
 type StackService struct {
+	PushBundle      func(context.Context, name.Reference, string, bool) (string, error)
+	PullBundle      func(context.Context, name.Reference, string) (string, error)
+	Freeze          func(context.Context, string, string) error
+	Restore         func(context.Context, string) error
 	Build           BuildStack
 	Push            PushStack
 	Pull            PullStack

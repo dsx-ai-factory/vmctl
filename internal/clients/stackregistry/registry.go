@@ -1,0 +1,408 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: MIT
+
+// Package stackregistry transfers frozen stack bundles as OCI artifacts.
+package stackregistry
+
+import (
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/stackbundle"
+	"github.com/google/go-containerregistry/pkg/authn"
+	"github.com/google/go-containerregistry/pkg/name"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/empty"
+	"github.com/google/go-containerregistry/pkg/v1/mutate"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
+	"github.com/google/go-containerregistry/pkg/v1/types"
+	"golang.org/x/sys/unix"
+)
+
+const (
+	artifactType                 = "application/vnd.nvidia.vmctl.stack.checkpoint.v1"
+	configType   types.MediaType = artifactType + "+json"
+	layerType    types.MediaType = "application/vnd.nvidia.vmctl.stack.chunk.v1+gzip"
+	maxMetadata                  = 1 << 20
+)
+
+type Client struct {
+	Keychain  authn.Keychain
+	Transport http.RoundTripper
+}
+
+func (c Client) options(ctx context.Context) []remote.Option {
+	opts := []remote.Option{remote.WithContext(ctx), remote.WithJobs(1)}
+	if c.Keychain != nil {
+		opts = append(opts, remote.WithAuthFromKeychain(c.Keychain))
+	}
+	if c.Transport != nil {
+		opts = append(opts, remote.WithTransport(c.Transport))
+	}
+	return opts
+}
+
+func failure(operation string, ref name.Reference, cause error) error {
+	var d *diagnostic.Error
+	if errors.As(cause, &d) {
+		return cause
+	}
+	code := diagnostic.CodeUnavailable
+	hint := ""
+	var response *transport.Error
+	if errors.As(cause, &response) {
+		hint = "check registry connectivity and retry"
+		switch response.StatusCode {
+		case http.StatusUnauthorized, http.StatusForbidden:
+			code = diagnostic.CodePermission
+			hint = "run 'vm image login' for this registry and check repository permissions"
+		case http.StatusNotFound:
+			code = diagnostic.CodeNotFound
+			hint = "check the stack repository, tag, or digest"
+		}
+	}
+	if errors.Is(cause, context.DeadlineExceeded) {
+		code = diagnostic.CodeTimeout
+	}
+	return &diagnostic.Error{Code: code, Summary: "stack bundle " + operation + " failed", Fields: []diagnostic.Field{{Label: "reference", Value: ref.Name()}}, Hint: hint, Cause: cause, CauseSensitive: response != nil}
+}
+
+// Chunks are ordered by their bundle-relative paths. The config retains the
+// machine/device maps, checksums and sizes; identical chunks share OCI blobs.
+func chunks(b stackbundle.Bundle) ([]stackbundle.File, error) {
+	var files []stackbundle.File
+	for _, m := range b.Machines {
+		for _, f := range m.Files {
+			files = append(files, f)
+		}
+	}
+	for _, d := range b.Devices {
+		for _, f := range d.Files {
+			files = append(files, f)
+		}
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+	for i, f := range files {
+		h, err := hex.DecodeString(f.SHA256)
+		if !filepath.IsLocal(f.Path) || filepath.Clean(f.Path) != f.Path || f.Path == "bundle.json" || f.Size < 0 || err != nil || len(h) != sha256.Size || (i > 0 && files[i-1].Path == f.Path) {
+			return nil, fmt.Errorf("invalid or duplicate bundle chunk %q", f.Path)
+		}
+	}
+	return files, nil
+}
+
+type checkpointImage struct {
+	v1.Image
+	config []byte
+}
+
+func (i checkpointImage) RawConfigFile() ([]byte, error) { return i.config, nil }
+func digest(data []byte) v1.Hash {
+	sum := sha256.Sum256(data)
+	return v1.Hash{Algorithm: "sha256", Hex: hex.EncodeToString(sum[:])}
+}
+func (i checkpointImage) ConfigName() (v1.Hash, error) { return digest(i.config), nil }
+func (i checkpointImage) Manifest() (*v1.Manifest, error) {
+	m, err := i.Image.Manifest()
+	if err != nil {
+		return nil, err
+	}
+	m = m.DeepCopy()
+	m.Config = v1.Descriptor{MediaType: configType, Digest: digest(i.config), Size: int64(len(i.config))}
+	m.ArtifactType = artifactType
+	return m, nil
+}
+func (i checkpointImage) RawManifest() ([]byte, error) {
+	m, err := i.Manifest()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(m)
+}
+func (i checkpointImage) Digest() (v1.Hash, error) {
+	data, err := i.RawManifest()
+	return digest(data), err
+}
+func (i checkpointImage) Size() (int64, error) {
+	data, err := i.RawManifest()
+	return int64(len(data)), err
+}
+
+type fileLayer struct {
+	path       string
+	hash, diff v1.Hash
+	size       int64
+}
+
+func (l fileLayer) Digest() (v1.Hash, error)            { return l.hash, nil }
+func (l fileLayer) DiffID() (v1.Hash, error)            { return l.diff, nil }
+func (l fileLayer) Size() (int64, error)                { return l.size, nil }
+func (l fileLayer) MediaType() (types.MediaType, error) { return layerType, nil }
+func (l fileLayer) Compressed() (io.ReadCloser, error)  { return os.Open(l.path) }
+func (l fileLayer) Uncompressed() (io.ReadCloser, error) {
+	f, err := os.Open(l.path)
+	if err != nil {
+		return nil, err
+	}
+	z, err := gzip.NewReader(f)
+	if err != nil {
+		return nil, errors.Join(err, f.Close())
+	}
+	return &gzipFile{Reader: z, file: f}, nil
+}
+
+type gzipFile struct {
+	*gzip.Reader
+	file *os.File
+}
+
+func (f *gzipFile) Close() error { return errors.Join(f.Reader.Close(), f.file.Close()) }
+
+type contextReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (r contextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.r.Read(p)
+}
+
+func compress(ctx context.Context, root *os.Root, chunk stackbundle.File, path string) (_ v1.Layer, resultErr error) {
+	in, err := root.Open(chunk.Path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { resultErr = errors.Join(resultErr, in.Close()) }()
+	info, err := in.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("chunk %q is not a regular file", chunk.Path)
+	}
+	out, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { resultErr = errors.Join(resultErr, out.Close()) }()
+	compressedHash, plainHash := sha256.New(), sha256.New()
+	z := gzip.NewWriter(io.MultiWriter(out, compressedHash))
+	n, copyErr := io.Copy(z, io.TeeReader(contextReader{ctx, in}, plainHash))
+	if err := errors.Join(copyErr, z.Close()); err != nil {
+		return nil, err
+	}
+	if n != chunk.Size || hex.EncodeToString(plainHash.Sum(nil)) != chunk.SHA256 {
+		return nil, fmt.Errorf("chunk changed during upload preparation: %s", chunk.Path)
+	}
+	info, err = out.Stat()
+	if err != nil {
+		return nil, err
+	}
+	return fileLayer{path: path, hash: v1.Hash{Algorithm: "sha256", Hex: hex.EncodeToString(compressedHash.Sum(nil))}, diff: v1.Hash{Algorithm: "sha256", Hex: chunk.SHA256}, size: info.Size()}, nil
+}
+
+// Push validates and compresses chunks to private temporary files. Uploads do
+// not buffer RAM or disk snapshots in memory and never freeze a running stack.
+func (c Client) Push(ctx context.Context, ref name.Reference, directory string, replace bool) (_ string, resultErr error) {
+	defer func() {
+		if resultErr != nil {
+			resultErr = failure("push", ref, resultErr)
+		}
+	}()
+	if _, ok := ref.(name.Tag); !ok {
+		return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "stack bundle push requires a tag"}
+	}
+	b, err := stackbundle.Read(ctx, directory)
+	if err != nil {
+		return "", err
+	}
+	config, err := json.Marshal(b)
+	if err != nil {
+		return "", err
+	}
+	if len(config) > maxMetadata {
+		return "", fmt.Errorf("bundle metadata exceeds %d bytes", maxMetadata)
+	}
+	files, err := chunks(b)
+	if err != nil {
+		return "", err
+	}
+	staging, err := os.MkdirTemp("", "vm-stack-push-")
+	if err != nil {
+		return "", err
+	}
+	defer func() { resultErr = errors.Join(resultErr, os.RemoveAll(staging)) }()
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		return "", err
+	}
+	defer func() { resultErr = errors.Join(resultErr, root.Close()) }()
+	var layers []v1.Layer
+	for index, f := range files {
+		layer, err := compress(ctx, root, f, filepath.Join(staging, fmt.Sprint(index)))
+		if err != nil {
+			return "", err
+		}
+		layers = append(layers, layer)
+	}
+	base, err := mutate.AppendLayers(empty.Image, layers...)
+	if err != nil {
+		return "", err
+	}
+	img := checkpointImage{Image: mutate.MediaType(base, types.OCIManifestSchema1), config: config}
+	raw, err := img.RawManifest()
+	if err != nil {
+		return "", err
+	}
+	if len(raw) > maxMetadata {
+		return "", fmt.Errorf("OCI manifest exceeds %d bytes", maxMetadata)
+	}
+	h := digest(raw)
+	existing, err := remote.Get(ref, c.options(ctx)...)
+	if err == nil {
+		if existing.Digest == h {
+			return h.String(), nil
+		}
+		if !replace {
+			return "", &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "stack bundle tag already refers to different content", Fields: []diagnostic.Field{{Label: "reference", Value: ref.Name()}}, Hint: "choose another tag or use --replace"}
+		}
+	} else {
+		var response *transport.Error
+		if !errors.As(err, &response) || response.StatusCode != http.StatusNotFound {
+			return "", err
+		}
+	}
+	if err := remote.Write(ref, img, c.options(ctx)...); err != nil {
+		return "", err
+	}
+	return h.String(), nil
+}
+
+func extract(ctx context.Context, layer v1.Layer, chunk stackbundle.File, directory string) (resultErr error) {
+	compressed, err := layer.Compressed()
+	if err != nil {
+		return err
+	}
+	defer func() { resultErr = errors.Join(resultErr, compressed.Close()) }()
+	z, err := gzip.NewReader(compressed)
+	if err != nil {
+		return err
+	}
+	defer func() { resultErr = errors.Join(resultErr, z.Close()) }()
+	path := filepath.Join(directory, chunk.Path)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	out, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	defer func() { resultErr = errors.Join(resultErr, out.Close()) }()
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(out, h), io.LimitReader(contextReader{ctx, z}, chunk.Size))
+	if err != nil {
+		return err
+	}
+	var extra [1]byte
+	count, endErr := z.Read(extra[:])
+	if n != chunk.Size || count != 0 || endErr != io.EOF || hex.EncodeToString(h.Sum(nil)) != chunk.SHA256 {
+		return fmt.Errorf("bundle chunk size or checksum does not match: %s: %w", chunk.Path, errors.Join(endErr, errors.New("integrity check failed")))
+	}
+	return out.Sync()
+}
+
+// Pull resolves a tag once, verifies every chunk, then publishes a new private
+// directory. It never replaces an existing bundle or creates VM resources.
+func (c Client) Pull(ctx context.Context, ref name.Reference, directory string) (_ string, resultErr error) {
+	defer func() {
+		if resultErr != nil {
+			resultErr = failure("pull", ref, resultErr)
+		}
+	}()
+	if _, err := os.Lstat(directory); !errors.Is(err, os.ErrNotExist) {
+		if err != nil {
+			return "", err
+		}
+		return "", &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "stack bundle destination already exists", Fields: []diagnostic.Field{{Label: "destination", Value: directory}}}
+	}
+	desc, err := remote.Get(ref, c.options(ctx)...)
+	if err != nil {
+		return "", err
+	}
+	if len(desc.Manifest) > maxMetadata || desc.MediaType != types.OCIManifestSchema1 {
+		return "", fmt.Errorf("unsupported stack artifact manifest")
+	}
+	img, err := remote.Image(ref.Context().Digest(desc.Digest.String()), c.options(ctx)...)
+	if err != nil {
+		return "", err
+	}
+	m, err := img.Manifest()
+	if err != nil {
+		return "", err
+	}
+	if m.ArtifactType != artifactType || m.Config.MediaType != configType || m.Config.Size < 0 || m.Config.Size > maxMetadata || len(m.Config.URLs) != 0 {
+		return "", fmt.Errorf("unsupported stack artifact config")
+	}
+	config, err := img.RawConfigFile()
+	if err != nil {
+		return "", err
+	}
+	if int64(len(config)) != m.Config.Size || digest(config) != m.Config.Digest {
+		return "", fmt.Errorf("stack artifact config checksum or size does not match")
+	}
+	var b stackbundle.Bundle
+	if err := json.Unmarshal(config, &b); err != nil {
+		return "", fmt.Errorf("invalid stack artifact config: %w", err)
+	}
+	files, err := chunks(b)
+	if err != nil {
+		return "", err
+	}
+	if b.Version != stackbundle.Version || len(b.Machines) == 0 || len(files) != len(m.Layers) {
+		return "", fmt.Errorf("stack artifact version or chunk count does not match")
+	}
+	for _, l := range m.Layers {
+		if l.MediaType != layerType || l.Size < 0 || len(l.URLs) != 0 {
+			return "", fmt.Errorf("unsupported stack chunk descriptor")
+		}
+	}
+	staging, err := os.MkdirTemp(filepath.Dir(directory), ".stack-pull-")
+	if err != nil {
+		return "", err
+	}
+	defer func() { resultErr = errors.Join(resultErr, os.RemoveAll(staging)) }()
+	for index, f := range files {
+		layer, err := img.LayerByDigest(m.Layers[index].Digest)
+		if err != nil {
+			return "", err
+		}
+		if err := extract(ctx, layer, f, staging); err != nil {
+			return "", err
+		}
+	}
+	if err := os.WriteFile(filepath.Join(staging, "bundle.json"), config, 0600); err != nil {
+		return "", err
+	}
+	if _, err := stackbundle.Read(ctx, staging); err != nil {
+		return "", err
+	}
+	if err := unix.Renameat2(unix.AT_FDCWD, staging, unix.AT_FDCWD, directory, unix.RENAME_NOREPLACE); err != nil {
+		return "", err
+	}
+	return desc.Digest.String(), nil
+}

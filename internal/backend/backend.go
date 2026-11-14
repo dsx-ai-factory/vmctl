@@ -46,6 +46,8 @@ type RuntimeDiscoverer interface {
 }
 
 type StartOptions struct {
+	RestoreExecution string
+	LeavePaused      bool
 	// DeviceFilesystems contains vmd-derived private grants, never user paths.
 	DeviceFilesystems    map[string]string
 	DeviceStateDirectory string

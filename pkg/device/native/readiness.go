@@ -20,6 +20,9 @@ func (m *attachedModel) Ready() bool {
 	if m.closed {
 		return false
 	}
+	if m.gated {
+		return m.readyLatched
+	}
 	if m.readyLatched {
 		return true
 	}

@@ -61,6 +61,8 @@ type PCIIdentity struct {
 // have one level INTx interrupt unless NoINTx is set. MSI-X reserves BAR5 for
 // the frontend-owned table and pending-bit array. The model owns register behavior.
 type PCIInterface struct {
+	// Checkpoint declares author-defined execution state serialization.
+	Checkpoint bool `json:"checkpoint,omitempty"`
 	// Network declares one optional managed Ethernet uplink, without another PCI function.
 	Network bool `json:"network,omitempty"`
 	// PowerControl declares ownership of this chip's power and boot lifecycle.
