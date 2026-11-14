@@ -36,6 +36,13 @@ type Document struct {
 var yamlErrorLine = regexp.MustCompile(`(?:^|\s)line ([0-9]+)`)
 var yamlDecimalNumber = regexp.MustCompile(`^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$`)
 
+// SyntaxDiagnostic reports a YAML parse failure without exposing literal values.
+// Format detection uses it before a document can be assigned a stack version.
+func SyntaxDiagnostic(source string, cause error) error {
+	document := &Document{Source: source, positions: make(map[string]Position)}
+	return document.syntaxDiagnostic(cause)
+}
+
 func (d *Document) syntaxDiagnostic(cause error) error {
 	problem := "cannot parse YAML"
 	if strings.Contains(cause.Error(), "unknown anchor") {

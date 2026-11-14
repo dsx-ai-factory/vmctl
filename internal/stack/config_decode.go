@@ -19,6 +19,7 @@ import (
 	"github.com/NVIDIA/vmctl/internal/acceleration"
 	"github.com/NVIDIA/vmctl/internal/architecture"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/stackschema"
 	vmvolume "github.com/NVIDIA/vmctl/internal/volume"
 	"gopkg.in/yaml.v3"
 )
@@ -57,7 +58,7 @@ func Load(path string) (Config, error) {
 func decode(abs string, data []byte) (Config, error) {
 	isV1, err := isV1Document(data)
 	if err != nil {
-		return Config{}, err
+		return Config{}, stackschema.SyntaxDiagnostic(abs, err)
 	}
 	if isV1 {
 		return decodeV1(abs, data)

@@ -369,3 +369,21 @@ func TestV1UnsupportedFieldsAndNumericVersionAreRejected(t *testing.T) {
 		}
 	}
 }
+
+func TestV1LoadRedactsFormatDetectionErrors(t *testing.T) {
+	for _, field := range []string{"environment", "x-metadata"} {
+		t.Run(field, func(t *testing.T) {
+			path := writeConfig(t, "version: \"1.0\"\nname: demo\nmachines:\n  node:\n    image: base\n    "+field+": {PASSWORD: *private-value}\n")
+			_, err := Load(path)
+			want := "stack file is invalid\n  source: " + path +
+				"\n  location: line 1, column 1\n  field: /\n  problem: YAML anchors and aliases are not supported"
+			if err == nil || err.Error() != want {
+				t.Fatalf("diagnostic = %v; want %s", err, want)
+			}
+			var detail *diagnostic.Error
+			if !errors.As(err, &detail) || detail.Code != diagnostic.CodeInvalidInput || !detail.CauseSensitive || errors.Unwrap(err) == nil {
+				t.Fatalf("diagnostic does not retain a sensitive cause: %v", err)
+			}
+		})
+	}
+}
