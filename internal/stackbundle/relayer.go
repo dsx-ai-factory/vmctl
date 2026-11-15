@@ -42,6 +42,9 @@ func (s Service) Relayer(ctx context.Context, input, output string) (resultErr e
 	if b.Protection != nil {
 		return failure("overlay conversion requires a plaintext checkpoint", nil)
 	}
+	if b.SSHKey != nil {
+		return keyProtectionRequired()
+	}
 	parents := map[string]domain.Image{}
 	for name, m := range b.Machines {
 		parent, err := s.resolveBase(ctx, m.Spec.BackingImageHash, m.Spec.Arch)

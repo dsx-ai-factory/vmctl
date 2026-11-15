@@ -11,7 +11,7 @@ omitted from a subsequently edited manifest. Every member must be running or
 already frozen, without a pending boot operation.
 
 ```sh
-vm stack freeze my-stack --output /srv/checkpoints/my-stack
+vm stack freeze my-stack --output /srv/checkpoints/my-stack --protect
 vm stack down --force my-stack
 vm stack restore /srv/checkpoints/my-stack
 ```
@@ -22,7 +22,7 @@ directory and leaves successfully paused machines frozen; it does not publish
 an incomplete bundle. Never remove retained staging while a capture may still
 be writing it.
 
-The bundle contains `bundle.json` and chunks under `<stack>/<machine>/`:
+The decrypted bundle contains `bundle.json` and chunks under `<stack>/<machine>/`:
 
 - `execution.bin`: QEMU execution state, including RAM, CPU and supported device
   state. QEMU's emulator TPM migration state belongs in this stream when the
@@ -38,13 +38,14 @@ version. The bundle is owner-only because execution and disk state can contain
 credentials. Files are flushed and hashed before publication. Restore verifies
 all chunks before registering resources and verifies each copy again.
 
-New bundles use format version 2 and pin each disk base by its full image hash.
+New bundles use format version 3 and pin each disk base by its full image hash.
 Capture requires a managed immutable base; it never silently flattens disks.
 Restore requires the exact base image and its parent chain in the destination
 image catalog. Import or pull them separately before restore. Restore verifies
 their contents, reconnects each overlay to the destination paths, and preserves
 the machine backing-image identity for future snapshots and image retention.
-Older version-1 flattened bundles remain readable; older clients reject version 2.
+Version-1 flattened bundles and version-2 overlay bundles remain readable;
+clients without format-3 support reject new bundles.
 
 Restore requires the original stack to have been removed and its machine,
 network and storage identities to be unused. The QEMU version must match.
@@ -75,12 +76,15 @@ that flag, a set but empty variable is an error, never a request for plaintext.
 Restore detects protection automatically, uses the same environment variable
 when present, or prompts once. `vm stack restore ... --protect` forces a prompt.
 A prompt requires a terminal; piped stdin is not interpreted as a password.
-Existing unprotected snapshots remain supported.
+Existing unprotected snapshots remain supported. New stacks use a per-stack SSH
+identity, and their snapshots require protection; a capture without a password
+fails before pausing any machine.
 
 A protected directory contains a small public `bundle.json` describing only
 the format, ciphertext size and checksum, plus `snapshot.tar.zst.age`.
 All original assets and the original manifest, including stack YAML, machine
-configuration, TPM and device state, are inside the encrypted archive.
+configuration, TPM and device state, and the stack SSH identity are inside the
+encrypted archive.
 Compression uses vmctl’s shared `compress` package, defaulting to zstd at the
 fastest level with four workers and parallel blocks. See the request-scoped
 [compression settings](project-config.md#compression). Encryption uses `filippo.io/age`: a fresh random file key, an
@@ -283,3 +287,30 @@ Password options are not supported for this conversion command.
 
 Stack bundle push/pull transfers these overlays and metadata; it does not
 automatically publish or pull the referenced base images.
+
+## Stack SSH identities
+
+New stacks receive independent Ed25519 keypairs. The state database stores key
+material in `keys`; each stack registration references its key through
+`ssh_key_id`. Stack metadata and ordinary JSON responses contain only the ID.
+Shell, file copy, and command-based readiness and health probes use this key.
+Standalone machines continue to use the host-managed identity.
+
+Snapshot format 3 includes the stack key inside the encrypted payload. Restore
+validates the key ID and each machine's configured authorized key, installs the
+key in the destination catalog, and binds the stack before loading or resuming
+machines. No source-host private key needs to be copied. Formats 1 and 2 remain
+readable. A protected snapshot's public metadata and registry layers expose no
+plaintext key material. Importing or publishing an unprotected key-bearing
+bundle is rejected.
+
+The destination's strict host-key checking policy still applies. Trusted guest
+host keys remain in the destination's managed `ssh/identity.known_hosts` file;
+a snapshot does not authorize its own server identity.
+
+Existing stacks retain their host identity and are not silently rotated during
+an upgrade. Their old snapshots retain the same cross-host SSH limitation.
+Recreating a stack gives it an independent identity; preserve needed guest data
+before doing so. A stack key persists through ordinary stack updates and partial
+restores. Removing a stack removes its reference but retains key material in the
+local catalog; automatic key garbage collection and rotation are not included.

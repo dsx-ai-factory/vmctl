@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/NVIDIA/vmctl/internal/compress"
+	"github.com/NVIDIA/vmctl/internal/identity"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -24,10 +25,10 @@ import (
 	"github.com/NVIDIA/vmctl/internal/state"
 )
 
-const Version = 2
+const Version = 3
 
 // SupportsVersion retains read support for legacy flattened checkpoints.
-func SupportsVersion(version int) bool { return version == 1 || version == Version }
+func SupportsVersion(version int) bool { return version == 1 || version == 2 || version == Version }
 
 type Machine struct {
 	BaseImage   string          `json:"base_image,omitempty"`
@@ -38,6 +39,7 @@ type Machine struct {
 }
 
 type Bundle struct {
+	SSHKey     *SnapshotKey             `json:"ssh_key,omitempty"`
 	Protection *Protection              `json:"protection,omitempty"`
 	StackYAML  *File                    `json:"stack_yaml,omitempty"`
 	Devices    map[string]Device        `json:"devices,omitempty"`
@@ -72,7 +74,11 @@ func failure(summary string, err error) error {
 // Freeze publishes a bundle only after every chunk has been flushed and hashed.
 // On failure the private staging directory is retained: QEMU may still own an
 // output after an uncertain timeout. No incomplete bundle is published.
-func (s Service) Freeze(ctx context.Context, stack, output string) (resultErr error) {
+func (s Service) Freeze(ctx context.Context, stack, output string) error {
+	return s.freeze(ctx, stack, output, false)
+}
+
+func (s Service) freeze(ctx context.Context, stack, output string, protected bool) (resultErr error) {
 	if !validName(stack) || output == "" {
 		return failure("stack and bundle output are required", nil)
 	}
@@ -108,6 +114,16 @@ func (s Service) Freeze(ctx context.Context, stack, output string) (resultErr er
 		return err
 	}
 	bundle := Bundle{Version: Version, Stack: registration, CreatedAt: time.Now().UTC(), Machines: map[string]Machine{}}
+	if registration.SSHKeyID != "" {
+		if !protected {
+			return keyProtectionRequired()
+		}
+		key, err := s.Store.Key(ctx, registration.SSHKeyID)
+		if err != nil {
+			return err
+		}
+		bundle.SSHKey = &SnapshotKey{ID: key.ID, Seed: key.Seed}
+	}
 	parents := map[string]domain.Image{}
 	var ids []string
 	for _, machine := range all {
@@ -134,6 +150,9 @@ func (s Service) Freeze(ctx context.Context, stack, output string) (resultErr er
 	}
 	if len(ids) == 0 {
 		return failure("stack has no machines to freeze", nil)
+	}
+	if err := bundle.validateSSHKey(); err != nil {
+		return err
 	}
 	if err := s.collectDevices(ctx, &bundle); err != nil {
 		return err
@@ -404,6 +423,9 @@ func readBundleManifest(ctx context.Context, directory string, verify func(File)
 			return b, failure("bundle stack YAML checksum or size does not match", nil)
 		}
 	}
+	if err := b.validateSSHKey(); err != nil {
+		return b, err
+	}
 	ids := map[string]bool{}
 	for name, m := range b.Machines {
 		if name != m.Spec.Name || m.Spec.Stack != b.Stack.Name || ids[m.Spec.ID] {
@@ -464,6 +486,9 @@ func (s Service) restoreDirectory(ctx context.Context, directory string, persist
 	}
 	if b.Protection != nil {
 		return failure("snapshot requires a password", nil)
+	}
+	if b.SSHKey != nil && !persistYAML {
+		return keyProtectionRequired()
 	}
 	release, err := s.Store.ClaimStackOperation(ctx, b.Stack.Name)
 	if err != nil {
@@ -565,6 +590,11 @@ func (s Service) restore(ctx context.Context, directory string, b Bundle, names 
 	}
 	if len(b.Stack.MachineOrder) == 0 {
 		b.Stack.MachineOrder = names
+	}
+	if b.SSHKey != nil {
+		if err := s.Store.PutKey(ctx, identity.Key{ID: b.SSHKey.ID, Seed: b.SSHKey.Seed}); err != nil {
+			return err
+		}
 	}
 	if err := s.Store.UpsertStackRegistration(ctx, b.Stack); err != nil {
 		return err

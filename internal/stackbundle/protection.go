@@ -41,7 +41,7 @@ func (b Bundle) ValidateProtection() error {
 	if err != nil || len(hash) != sha256.Size {
 		return failure("protected snapshot checksum is invalid", err)
 	}
-	if b.Stack.Name != "" || b.StackYAML != nil || len(b.Machines) != 0 || len(b.Devices) != 0 || len(b.Networks) != 0 {
+	if b.SSHKey != nil || b.Stack.SSHKeyID != "" || b.Stack.Name != "" || b.StackYAML != nil || len(b.Machines) != 0 || len(b.Devices) != 0 || len(b.Networks) != 0 {
 		return failure("protected snapshot contains unexpected plaintext metadata", nil)
 	}
 	return nil
@@ -367,7 +367,7 @@ func (s Service) FreezeProtected(ctx context.Context, stack, output, password st
 	}
 	// Freeze retains its own incomplete staging on uncertain QEMU failures.
 	plain := filepath.Join(staging, "plain")
-	if err := s.Freeze(ctx, stack, plain); err != nil {
+	if err := s.freeze(ctx, stack, plain, true); err != nil {
 		return failure("snapshot capture failed; private staging retained at "+staging, err)
 	}
 	defer func() { resultErr = errors.Join(resultErr, os.RemoveAll(staging)) }()

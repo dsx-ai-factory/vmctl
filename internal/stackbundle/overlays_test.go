@@ -173,7 +173,7 @@ func TestRelayerComputesDeltaWithoutChangingCheckpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if converted.Version != 2 || !converted.CreatedAt.Equal(b.CreatedAt) {
+	if converted.Version != Version || !converted.CreatedAt.Equal(b.CreatedAt) {
 		t.Fatal("checkpoint identity changed")
 	}
 	if len(disks.rebases) != 6 {

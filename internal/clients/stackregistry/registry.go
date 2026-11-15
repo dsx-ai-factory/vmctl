@@ -91,6 +91,9 @@ func chunks(b stackbundle.Bundle) ([]stackbundle.File, error) {
 		}
 		return []stackbundle.File{b.Protection.Payload}, nil
 	}
+	if b.SSHKey != nil || b.Stack.SSHKeyID != "" {
+		return nil, errors.New("stack SSH keys require a protected snapshot")
+	}
 	var files []stackbundle.File
 	if b.StackYAML != nil {
 		files = append(files, *b.StackYAML)

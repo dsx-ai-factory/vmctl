@@ -19,6 +19,8 @@ import (
 
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/guestenv"
+	"github.com/NVIDIA/vmctl/internal/identity"
 	"github.com/NVIDIA/vmctl/internal/stackbundle"
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/registry"
@@ -254,6 +256,35 @@ func TestPullRejectsUntrustedMetadataAndCleansStaging(t *testing.T) {
 
 func TestProtectedRegistryRoundTrip(t *testing.T) {
 	source := fixture(t, "secret-memory-")
+	key, err := identity.NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, err := key.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle, err := stackbundle.Read(t.Context(), source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle.Stack.SSHKeyID = key.ID
+	bundle.SSHKey = &stackbundle.SnapshotKey{ID: key.ID, Seed: key.Seed}
+	for name, machine := range bundle.Machines {
+		machine.Spec.Env = map[string]string{guestenv.SSHAuthorizedKeyEnvironment: strings.TrimSpace(public)}
+		bundle.Machines[name] = machine
+	}
+	metadata, err := json.Marshal(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "bundle.json"), metadata, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (Client{}).Push(t.Context(), localRegistry(t), source, false); err == nil {
+		t.Fatal("published plaintext SSH private key")
+	}
+
 	protected := filepath.Join(t.TempDir(), "protected")
 	if err := stackbundle.Protect(t.Context(), source, protected, "test password"); err != nil {
 		t.Fatal(err)
@@ -289,6 +320,9 @@ func TestProtectedRegistryRoundTrip(t *testing.T) {
 	}
 	if len(b.Machines) != 3 || len(b.Devices) != 1 {
 		t.Fatal("lost snapshot assets")
+	}
+	if b.SSHKey == nil || b.SSHKey.ID != key.ID || !bytes.Equal(b.SSHKey.Seed, key.Seed) {
+		t.Fatal("lost encrypted stack SSH identity")
 	}
 }
 
