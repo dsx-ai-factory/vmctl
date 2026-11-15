@@ -23,6 +23,7 @@ type Dialer interface {
 }
 
 type SSHProvider struct {
+	Identity func(context.Context, domain.Machine) (identity.Identity, error)
 	Dialer   Dialer
 	StateDir string
 	// StrictHostKeyChecking verifies guest host keys against the managed
@@ -65,7 +66,13 @@ func (p SSHProvider) Check(ctx context.Context, machine domain.Machine, spec dom
 		}
 		return closeProbeResource(domain.ProbeObservation{Status: domain.ProbeHealthy, Detail: "SSH banner received"}, nil, conn, "SSH readiness connection")
 	}
-	managedIdentity, err := identity.EnsureForGuestSSH(ctx, filepath.Join(p.StateDir, "ssh"), p.StrictHostKeyChecking)
+	resolve := p.Identity
+	if resolve == nil {
+		resolve = func(ctx context.Context, _ domain.Machine) (identity.Identity, error) {
+			return identity.EnsureForGuestSSH(ctx, filepath.Join(p.StateDir, "ssh"), p.StrictHostKeyChecking)
+		}
+	}
+	managedIdentity, err := resolve(ctx, machine)
 	if err != nil {
 		return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: "managed SSH identity is unavailable"}, &diagnostic.Error{
 			Code: diagnostic.CodeUnavailable, Summary: "managed SSH identity is unavailable for readiness check",

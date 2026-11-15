@@ -10,11 +10,12 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/identifier"
 )
 
-const stackRegistrationColumns = `name, source_path, source_digest, machine_order_json, created_at, updated_at`
+const stackRegistrationColumns = `name, source_path, source_digest, machine_order_json, created_at, updated_at, coalesce(ssh_key_id, '')`
 
 func (s *Store) ListStackRegistrations(ctx context.Context) ([]domain.StackRegistration, error) {
 	return readStore(ctx, s, func(r sqlRunner) ([]domain.StackRegistration, error) {
@@ -60,15 +61,26 @@ func (s *Store) UpsertStackRegistration(ctx context.Context, registration domain
 		if err := rejectStackTeardown(ctx, conn, registration.Name); err != nil {
 			return err
 		}
+		if registration.SSHKeyID != "" {
+			var old string
+			err := conn.QueryRowContext(ctx, "SELECT coalesce(ssh_key_id, '') FROM stack_registrations WHERE name = ?", registration.Name).Scan(&old)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if old != "" && old != registration.SSHKeyID {
+				return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "stack SSH identity changed", Fields: []diagnostic.Field{{Label: "stack", Value: registration.Name}}, Hint: "prepare the stack operation again"}
+			}
+		}
 		_, err := conn.ExecContext(ctx, `INSERT INTO stack_registrations (
-name, source_path, source_digest, machine_order_json, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?)
+name, source_path, source_digest, machine_order_json, created_at, updated_at, ssh_key_id
+) VALUES (?, ?, ?, ?, ?, ?, nullif(?, ''))
 ON CONFLICT(name) DO UPDATE SET
 source_path = excluded.source_path,
 source_digest = excluded.source_digest,
 machine_order_json = excluded.machine_order_json,
-updated_at = excluded.updated_at`, registration.Name, registration.Source,
-			registration.SourceDigest, string(machineOrder), formatTime(registration.CreatedAt), formatTime(registration.UpdatedAt))
+updated_at = excluded.updated_at,
+ssh_key_id = coalesce(excluded.ssh_key_id, stack_registrations.ssh_key_id)`, registration.Name, registration.Source,
+			registration.SourceDigest, string(machineOrder), formatTime(registration.CreatedAt), formatTime(registration.UpdatedAt), registration.SSHKeyID)
 		if err != nil {
 			return fmt.Errorf("register stack %q: %w", registration.Name, err)
 		}
@@ -103,7 +115,7 @@ func scanStackRegistration(row scanner) (domain.StackRegistration, error) {
 	var registration domain.StackRegistration
 	var machineOrder, createdAt, updatedAt string
 	if err := row.Scan(&registration.Name, &registration.Source, &registration.SourceDigest,
-		&machineOrder, &createdAt, &updatedAt); err != nil {
+		&machineOrder, &createdAt, &updatedAt, &registration.SSHKeyID); err != nil {
 		return registration, err
 	}
 	if err := json.Unmarshal([]byte(machineOrder), &registration.MachineOrder); err != nil {

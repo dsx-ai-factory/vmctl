@@ -6,7 +6,6 @@ package app
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -85,7 +84,11 @@ func TestStackServicePreparesCanonicalMachineWithoutCLI(t *testing.T) {
 	if !ok {
 		t.Fatalf("plan = %#v", plan)
 	}
-	publicKey, err := os.ReadFile(filepath.Join(directory, "ssh", "identity.pub"))
+	stackKey, err := store.Key(t.Context(), plan.request.SSHKeyID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicKey, err := stackKey.PublicKey()
 	if err != nil {
 		t.Fatal(err)
 	}

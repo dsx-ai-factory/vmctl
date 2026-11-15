@@ -5,6 +5,7 @@ package app
 
 import (
 	"context"
+	"github.com/NVIDIA/vmctl/internal/identity"
 
 	toolssh "github.com/NVIDIA/vmctl/internal/clients/ssh"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
@@ -17,7 +18,7 @@ import (
 func newProbeReadinessFactory(dialer readiness.Dialer) ReadinessFactory {
 	return func(store *state.Store, emit EmitEvent) WaitMachineReady {
 		return func(waitCtx, saveCtx context.Context, machine domain.Machine) error {
-			runner := newProbeRunner(dialer, store.Dir(), store.StrictHostKeyChecking(), emit, waitCtx)
+			runner := newProbeRunner(dialer, store.Dir(), store.StrictHostKeyChecking(), emit, waitCtx, store.GuestSSHIdentity)
 			observation, waitErr := runner.Wait(waitCtx, machine, "readiness")
 			if saveErr := saveProbeObservation(saveCtx, store, machine.ID, observation); saveErr != nil {
 				return saveErr
@@ -30,7 +31,7 @@ func newProbeReadinessFactory(dialer readiness.Dialer) ReadinessFactory {
 func newProbeHealthFactory(dialer readiness.Dialer) HealthFactory {
 	return func(store *state.Store, emit EmitEvent) ObserveMachineHealth {
 		return func(probeCtx, saveCtx context.Context, machine domain.Machine, wait bool) (domain.ProbeObservation, error) {
-			runner := newProbeRunner(dialer, store.Dir(), store.StrictHostKeyChecking(), emit, probeCtx)
+			runner := newProbeRunner(dialer, store.Dir(), store.StrictHostKeyChecking(), emit, probeCtx, store.GuestSSHIdentity)
 			var observation domain.ProbeObservation
 			var probeErr error
 			if wait {
@@ -49,9 +50,13 @@ func newProbeHealthFactory(dialer readiness.Dialer) HealthFactory {
 	}
 }
 
-func newProbeRunner(dialer readiness.Dialer, stateDir string, strictHostKeys bool, emit EmitEvent, eventCtx context.Context) probe.Runner {
+func newProbeRunner(dialer readiness.Dialer, stateDir string, strictHostKeys bool, emit EmitEvent, eventCtx context.Context, identities ...func(context.Context, domain.Machine) (identity.Identity, error)) probe.Runner {
+	var resolve func(context.Context, domain.Machine) (identity.Identity, error)
+	if len(identities) > 0 {
+		resolve = identities[0]
+	}
 	runner := probe.Runner{Providers: map[string]probe.Provider{
-		"ssh":         probe.SSHProvider{Dialer: dialer, StateDir: stateDir, StrictHostKeyChecking: strictHostKeys, SSH: toolssh.NewLive(nil, nil, nil)},
+		"ssh":         probe.SSHProvider{Identity: resolve, Dialer: dialer, StateDir: stateDir, StrictHostKeyChecking: strictHostKeys, SSH: toolssh.NewLive(nil, nil, nil)},
 		"guest-agent": probe.GuestAgentProvider{},
 		"http":        probe.HTTPProvider{Dialer: dialer},
 		"cloud-init":  probe.CloudInitProvider{},
