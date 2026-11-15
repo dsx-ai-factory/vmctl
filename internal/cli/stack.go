@@ -21,7 +21,7 @@ import (
 )
 
 type stackOptions struct {
-	protect       bool
+	insecure      bool
 	bundleInput   string
 	bundleOutput  string
 	file          string
@@ -41,9 +41,12 @@ type stackOptions struct {
 
 func (c *CLI) stack(ctx context.Context, args []string, options stackOptions) int {
 	if len(args) == 0 {
-		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "stack command is required", Fields: []diagnostic.Field{{Label: "usage", Value: "vm stack <validate|config|build|push|pull|up|list|inspect|ps|freeze|snapshot|restore|stop|down|rm>"}}, Hint: "run 'vm help' to see available commands"})
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "stack command is required", Fields: []diagnostic.Field{{Label: "usage", Value: "vm stack <validate|config|build|push|pull|up|list|inspect|ps|repair-checkpoint|freeze|snapshot|restore|stop|down|rm>"}}, Hint: "run 'vm help' to see available commands"})
 	}
 	command := args[0]
+	if command == "repair-checkpoint" {
+		return c.stackRepairCheckpoint(ctx, args[1:], options)
+	}
 	if command == "push" && options.bundleInput != "" || command == "pull" && options.bundleOutput != "" {
 		return c.stackBundleTransfer(ctx, command, args[1:], options)
 	}

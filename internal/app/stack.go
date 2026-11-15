@@ -51,6 +51,7 @@ type DownResolvedStack func(context.Context, vmstack.Config, vmstack.DownOptions
 type LookupEnvironment func(string) (string, bool)
 
 type StackService struct {
+	RepairCheckpoint func(context.Context, string, string) error
 	Relayer          func(context.Context, string, string) error
 	FreezeProtected  func(context.Context, string, string, string) error
 	RestoreProtected func(context.Context, string, string) error
@@ -416,7 +417,7 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 			spec.Provenance.Fields[machinespec.FieldFirmware] = machinespec.SourceStack
 		}
 		if managed {
-			if err := applyManagedSSHPublicKey(&spec, managedKey); err != nil {
+			if err := applyStackSSHPublicKey(&spec, managedKey, plan.targets.MachineEnvironment(name)); err != nil {
 				return plan, err
 			}
 		}

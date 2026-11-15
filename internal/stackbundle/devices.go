@@ -41,6 +41,9 @@ func (s Service) collectDevices(ctx context.Context, b *Bundle) error {
 		if d.Stack != b.Stack.Name {
 			continue
 		}
+		if d.Phase != "ready" || d.LifecycleEpoch == "" {
+			return failure("checkpoint device lifecycle authority is unavailable", fmt.Errorf("device %s: repair legacy checkpoint metadata before retrying", d.Name))
+		}
 		if !validName(deviceChunkName(b.Stack.Name, d.Name)) {
 			return failure("checkpoint device name is invalid", fmt.Errorf("device %s", d.Name))
 		}

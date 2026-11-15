@@ -49,7 +49,7 @@ func TestSnapshotPasswordEnvironment(t *testing.T) {
 	}
 }
 
-func TestSnapshotProtectPrompt(t *testing.T) {
+func TestSnapshotDefaultPrompt(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		answers []string
@@ -60,7 +60,7 @@ func TestSnapshotProtectPrompt(t *testing.T) {
 		{"empty", []string{""}, "snapshot password must not be empty"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv(snapshotPasswordVariable, "environment-must-not-win")
+			// No password supplied: prompt by default.
 			var out, errout bytes.Buffer
 			called := false
 			c := NewWithRuntimeFactory(&out, &errout, func(_ context.Context, scope app.Scope) (app.Runtime, error) {
@@ -72,6 +72,7 @@ func TestSnapshotProtectPrompt(t *testing.T) {
 					return nil
 				}}, Close: func() error { return nil }}, nil
 			})
+			c.environment = []string{"PATH=/bin"}
 			index := 0
 			c.readSnapshotPassword = func() ([]byte, error) {
 				if index >= len(tc.answers) {
@@ -81,7 +82,7 @@ func TestSnapshotProtectPrompt(t *testing.T) {
 				index++
 				return v, nil
 			}
-			code := c.Run(t.Context(), []string{"--state-dir", t.TempDir(), "stack", "snapshot", "cluster", "--output", filepath.Join(t.TempDir(), "bundle"), "--protect"})
+			code := c.Run(t.Context(), []string{"--state-dir", t.TempDir(), "stack", "snapshot", "cluster", "--output", filepath.Join(t.TempDir(), "bundle")})
 			if tc.want == "" {
 				if code != 0 || !called {
 					t.Fatalf("code %d: %s", code, errout.String())
@@ -102,11 +103,11 @@ func TestSnapshotPasswordNoninteractiveAndEmpty(t *testing.T) {
 	var out, errout bytes.Buffer
 	c := New(&out, &errout)
 	c.Stdin = strings.NewReader("must-not-read-plaintext-from-pipe")
-	if _, err := c.snapshotPassword(true, false); err == nil || err.Error() != "snapshot password prompt requires a terminal\n  hint: set VM_STACK_SNAPSHOT_PASSWORD for noninteractive use" {
+	if _, err := c.snapshotPassword(false); err == nil || err.Error() != "snapshot password prompt requires a terminal\n  hint: set VM_STACK_SNAPSHOT_PASSWORD for noninteractive use" {
 		t.Fatalf("unexpected diagnostic: %v", err)
 	}
 	c.snapshotPasswordSet = true
-	if _, err := c.snapshotPassword(false, false); err == nil || !strings.HasPrefix(err.Error(), "snapshot password must not be empty") {
+	if _, err := c.snapshotPassword(false); err == nil || !strings.HasPrefix(err.Error(), "snapshot password must not be empty") {
 		t.Fatalf("accepted empty environment password: %v", err)
 	}
 }
@@ -162,5 +163,71 @@ func TestSnapshotRestoreDetectsProtection(t *testing.T) {
 				t.Fatalf("unexpected prompt count: %d", prompts)
 			}
 		})
+	}
+}
+
+func TestSnapshotProtectionIsDefault(t *testing.T) {
+	for _, operation := range []string{"snapshot", "freeze"} {
+		for _, interactive := range []bool{true, false} {
+			t.Run(operation+map[bool]string{true: "/prompt", false: "/noninteractive"}[interactive], func(t *testing.T) {
+				var out, errout bytes.Buffer
+				protectedCalls, plainCalls, prompts := 0, 0, 0
+				c := NewWithRuntimeFactory(&out, &errout, func(_ context.Context, scope app.Scope) (app.Runtime, error) {
+					return app.Runtime{StateDir: scope.StateDir, Stacks: app.StackService{
+						Freeze: func(context.Context, string, string) error { plainCalls++; return nil },
+						FreezeProtected: func(_ context.Context, _, _, password string) error {
+							protectedCalls++
+							if password != "default-secret" {
+								return errors.New("incorrect password")
+							}
+							return nil
+						},
+					}, Close: func() error { return nil }}, nil
+				})
+				c.environment = []string{"PATH=/bin"}
+				c.Stdin = strings.NewReader("must-not-use-piped-password")
+				if interactive {
+					c.readSnapshotPassword = func() ([]byte, error) { prompts++; return []byte("default-secret"), nil }
+				}
+				code := c.Run(t.Context(), []string{"--state-dir", t.TempDir(), "stack", operation, "cluster", "--output", filepath.Join(t.TempDir(), "bundle")})
+				if plainCalls != 0 {
+					t.Fatal("fell back to plaintext capture")
+				}
+				if interactive {
+					if code != 0 || protectedCalls != 1 || prompts != 2 {
+						t.Fatalf("code=%d protected=%d prompts=%d: %s", code, protectedCalls, prompts, errout.String())
+					}
+				} else {
+					if code == 0 || protectedCalls != 0 || !strings.Contains(errout.String(), "snapshot password prompt requires a terminal\n  hint: set VM_STACK_SNAPSHOT_PASSWORD for noninteractive use") {
+						t.Fatalf("code=%d protected=%d: %s", code, protectedCalls, errout.String())
+					}
+				}
+				if strings.Contains(out.String()+errout.String(), "default-secret") {
+					t.Fatal("password leaked")
+				}
+			})
+		}
+	}
+}
+
+func TestSnapshotInsecureSkipsPassword(t *testing.T) {
+	for _, operation := range []string{"snapshot", "freeze"} {
+		for _, environment := range [][]string{{"PATH=/bin"}, {snapshotPasswordVariable + "=ignored"}, {snapshotPasswordVariable + "="}} {
+			var out, errout bytes.Buffer
+			plain, protected := 0, 0
+			c := NewWithRuntimeFactory(&out, &errout, func(_ context.Context, scope app.Scope) (app.Runtime, error) {
+				return app.Runtime{StateDir: scope.StateDir, Stacks: app.StackService{
+					Freeze:          func(context.Context, string, string) error { plain++; return nil },
+					FreezeProtected: func(context.Context, string, string, string) error { protected++; return nil },
+				}, Close: func() error { return nil }}, nil
+			})
+			c.environment = environment
+			c.Stdin = strings.NewReader("")
+			c.readSnapshotPassword = func() ([]byte, error) { t.Fatal("insecure capture prompted"); return nil, nil }
+			code := c.Run(t.Context(), []string{"--state-dir", t.TempDir(), "stack", operation, "cluster", "--output", filepath.Join(t.TempDir(), "bundle"), "--insecure"})
+			if code != 0 || plain != 1 || protected != 0 {
+				t.Fatalf("%s: code=%d plain=%d protected=%d: %s", operation, code, plain, protected, errout.String())
+			}
+		}
 	}
 }

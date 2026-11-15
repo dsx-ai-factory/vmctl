@@ -11,7 +11,7 @@ omitted from a subsequently edited manifest. Every member must be running or
 already frozen, without a pending boot operation.
 
 ```sh
-vm stack freeze my-stack --output /srv/checkpoints/my-stack --protect
+vm stack freeze my-stack --output /srv/checkpoints/my-stack
 vm stack down --force my-stack
 vm stack restore /srv/checkpoints/my-stack
 ```
@@ -61,31 +61,40 @@ protocols must tolerate retransmissions, disconnections and timeouts.
 ## Password-protected snapshots
 
 `vm stack snapshot` is an alias for `vm stack freeze`: it leaves the captured
-machines paused. Set `VM_STACK_SNAPSHOT_PASSWORD` to a nonempty value to enable
-protection for automation. Load it through your environment or secret manager;
-do not put a literal password in shell history. Alternatively, use a bare
-`--protect` to prompt without echo and confirm the password:
+machines paused. New captures are password-protected by default. Without a
+password environment variable, capture prompts without echo and asks for
+confirmation. Set `VM_STACK_SNAPSHOT_PASSWORD` to a nonempty value for automation.
+Load it through your environment or secret manager; do not put a literal password
+in shell history. No protection flag is needed:
 
 ```sh
-vm stack snapshot my-stack --output /srv/checkpoints/my-stack --protect
+vm stack snapshot my-stack --output /srv/checkpoints/my-stack
 vm stack restore /srv/checkpoints/my-stack
 ```
 
-`--protect` always prompts, even if the environment variable is set. Without
-that flag, a set but empty variable is an error, never a request for plaintext.
-Restore detects protection automatically, uses the same environment variable
-when present, or prompts once. `vm stack restore ... --protect` forces a prompt.
-A prompt requires a terminal; piped stdin is not interpreted as a password.
-Existing unprotected snapshots remain supported. New stacks use a per-stack SSH
-identity, and their snapshots require protection; a capture without a password
-fails before pausing any machine.
+A set but empty password variable is an error. Restore detects encryption
+and uses the environment password when present, or prompts once. Prompts require
+a terminal; piped stdin is not interpreted as a password.
+
+Use `--insecure` to capture without encryption or a password prompt:
+
+```sh
+vm stack snapshot my-stack --output /srv/checkpoints/my-stack --insecure
+```
+
+`--insecure` overrides the password environment variable. The resulting bundle
+contains plaintext assets, including the stack SSH private key when present.
+Plaintext snapshots remain restorable without a password. Without `--insecure`,
+noninteractive captures without a password fail before pausing any machine.
+The plaintext `--bundle` overlay-conversion operation remains a conversion,
+not a new capture.
 
 Existing stacks retain their current SSH identity during database migration:
 the existing global key is imported once into the keys table and associated
 with every previously unbound stack. Migration does not contact guests, change
 authorized keys, or require machines to be running. These stacks continue to
 share their original key; newly created stacks receive independent keys.
-Snapshots carrying an imported identity require password protection too.
+Snapshots carrying an imported identity are encrypted by default too.
 
 A protected directory contains a small public `bundle.json` describing only
 the format, ciphertext size and checksum, plus `snapshot.tar.zst.age`.
@@ -303,12 +312,13 @@ material in `keys`; each stack registration references its key through
 Shell, file copy, and command-based readiness and health probes use this key.
 Standalone machines continue to use the host-managed identity.
 
-Snapshot format 3 includes the stack key inside the encrypted payload. Restore
+Snapshot format 3 includes the stack key inside the encrypted payload by default;
+`--insecure` stores it in the plaintext bundle metadata instead. Restore
 validates the key ID and each machine's configured authorized key, installs the
 key in the destination catalog, and binds the stack before loading or resuming
 machines. No source-host private key needs to be copied. Formats 1 and 2 remain
 readable. A protected snapshot's public metadata and registry layers expose no
-plaintext key material. Importing or publishing an unprotected key-bearing
+plaintext key material. Publishing an unprotected key-bearing
 bundle is rejected.
 
 The destination's strict host-key checking policy still applies. Trusted guest
@@ -321,3 +331,34 @@ Recreating a stack gives it an independent identity; preserve needed guest data
 before doing so. A stack key persists through ordinary stack updates and partial
 restores. Removing a stack removes its reference but retains key material in the
 local catalog; automatic key garbage collection and rotation are not included.
+
+## Repair metadata after a legacy restore
+
+Older version-1 restores discarded the original base-image reference and did
+not establish device lifecycle authorization or BMC power bindings. Recover missing metadata from the original plaintext checkpoint before capturing the running stack:
+
+```sh
+vm stack repair-checkpoint my-stack --bundle /srv/checkpoints/original
+vm stack snapshot my-stack --output /srv/checkpoints/current
+```
+
+Repair verifies the checkpoint's machine identities and the exact immutable
+images in the local catalog, then atomically repairs original image names, pinned
+image references, and
+missing device lifecycle authorization and BMC power bindings. Power bindings
+come from the hash-verified captured stack YAML; conflicting existing bindings
+abort the entire repair. Device identities and bindings must
+match the checkpoint; existing valid authorization is preserved.
+It does not pause guests, change disks, or require guest SSH. Conflicting
+references or membership abort the repair.
+
+A subsequent snapshot of a legacy standalone disk uses a temporary full capture
+and safely computes its delta against the pinned image. It verifies equivalent
+guest-visible contents and removes the temporary capture before publication.
+The resulting bundle contains only disk overlays. Allow temporary disk space
+for the largest standalone root disk and additional time for delta conversion.
+New legacy restores retain their original image hashes. Every restore enables
+device lifecycle authorization and the captured YAML’s BMC power bindings before
+loading machine execution. Capture rejects
+missing authorization before pausing guests. A device process that already
+latched an authorization failure may require a restart after metadata repair.

@@ -9,7 +9,7 @@ import (
 	"github.com/NVIDIA/vmctl/internal/identity"
 )
 
-// SnapshotKey lives only inside the authenticated encrypted snapshot payload.
+// SnapshotKey carries the stack identity. Insecure snapshots store it in plaintext.
 // Its ID is derived from the public key and is portable between catalogs.
 type SnapshotKey struct {
 	ID   string `json:"id"`
@@ -17,7 +17,7 @@ type SnapshotKey struct {
 }
 
 func keyProtectionRequired() error {
-	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "stack SSH keys require a protected snapshot", Hint: "use --protect or set VM_STACK_SNAPSHOT_PASSWORD"}
+	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "stack SSH keys require a protected snapshot", Hint: "use a password-protected snapshot"}
 }
 
 func (b Bundle) validateSSHKey() error {

@@ -15,6 +15,10 @@ import (
 	"github.com/NVIDIA/vmctl/internal/identifier"
 )
 
+// ErrStandaloneRoot allows the checkpoint layer to perform a verified legacy
+// conversion. A different, nonempty backing file must never take this path.
+var ErrStandaloneRoot = errors.New("live root disk is standalone")
+
 // CaptureDisk makes a point-in-time copy without changing the source graph.
 func (c *Live) CaptureDisk(ctx context.Context, target Target, source, parent, destination string) error {
 	if err := c.validateSavedProcessIdentity(ctx, target.Runtime); err != nil {
@@ -60,6 +64,9 @@ func (m qmpMonitor) CaptureDisk(ctx context.Context, socket, source, parent, des
 	for _, candidate := range devices {
 		if filepath.Clean(candidate.Inserted.Image.Filename) != filepath.Clean(source) {
 			continue
+		}
+		if parent != "" && candidate.Inserted.Image.Backing == "" {
+			return ErrStandaloneRoot
 		}
 		if parent != "" && filepath.Clean(candidate.Inserted.Image.Backing) != filepath.Clean(parent) {
 			return errors.New("live root disk does not reference the recorded immutable parent")

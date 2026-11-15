@@ -42,10 +42,10 @@ func (c *CLI) captureSnapshotPassword(ctx context.Context) context.Context {
 	return ctx
 }
 
-func (c *CLI) snapshotPassword(prompt, confirm bool) (string, error) {
-	if !prompt && c.snapshotPasswordSet {
+func (c *CLI) snapshotPassword(confirm bool) (string, error) {
+	if c.snapshotPasswordSet {
 		if c.snapshotPasswordEnv == "" {
-			return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "snapshot password must not be empty", Hint: "set VM_STACK_SNAPSHOT_PASSWORD to a nonempty value or use --protect"}
+			return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "snapshot password must not be empty", Hint: "set VM_STACK_SNAPSHOT_PASSWORD to a nonempty value or unset it to prompt"}
 		}
 		return c.snapshotPasswordEnv, nil
 	}

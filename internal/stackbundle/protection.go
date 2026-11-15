@@ -367,7 +367,7 @@ func (s Service) FreezeProtected(ctx context.Context, stack, output, password st
 	}
 	// Freeze retains its own incomplete staging on uncertain QEMU failures.
 	plain := filepath.Join(staging, "plain")
-	if err := s.freeze(ctx, stack, plain, true); err != nil {
+	if err := s.freeze(ctx, stack, plain); err != nil {
 		return failure("snapshot capture failed; private staging retained at "+staging, err)
 	}
 	defer func() { resultErr = errors.Join(resultErr, os.RemoveAll(staging)) }()

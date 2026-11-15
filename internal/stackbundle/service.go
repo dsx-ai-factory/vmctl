@@ -71,14 +71,16 @@ func failure(summary string, err error) error {
 	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: summary, Cause: err}
 }
 
-// Freeze publishes a bundle only after every chunk has been flushed and hashed.
+// Freeze publishes an unencrypted bundle, including its stack SSH identity,
+// only after every chunk has been flushed and hashed. CLI capture requires an
+// explicit --insecure opt-out to use this instead of FreezeProtected.
 // On failure the private staging directory is retained: QEMU may still own an
 // output after an uncertain timeout. No incomplete bundle is published.
 func (s Service) Freeze(ctx context.Context, stack, output string) error {
-	return s.freeze(ctx, stack, output, false)
+	return s.freeze(ctx, stack, output)
 }
 
-func (s Service) freeze(ctx context.Context, stack, output string, protected bool) (resultErr error) {
+func (s Service) freeze(ctx context.Context, stack, output string) (resultErr error) {
 	if !validName(stack) || output == "" {
 		return failure("stack and bundle output are required", nil)
 	}
@@ -115,9 +117,6 @@ func (s Service) freeze(ctx context.Context, stack, output string, protected boo
 	}
 	bundle := Bundle{Version: Version, Stack: registration, CreatedAt: time.Now().UTC(), Machines: map[string]Machine{}}
 	if registration.SSHKeyID != "" {
-		if !protected {
-			return keyProtectionRequired()
-		}
 		key, err := s.Store.Key(ctx, registration.SSHKeyID)
 		if err != nil {
 			return err
@@ -247,7 +246,7 @@ func (s Service) freeze(ctx context.Context, stack, output string, protected boo
 			if err := os.MkdirAll(dir, 0700); err != nil {
 				return err
 			}
-			if err := s.Runtime.CaptureDisk(ctx, frozen, parents[frozen.Name].DiskPath, filepath.Join(dir, "disk.qcow2")); err != nil {
+			if err := s.captureOverlay(ctx, frozen, parents[frozen.Name], filepath.Join(dir, "disk.qcow2")); err != nil {
 				return err
 			}
 			if err := s.canonicalizeOverlay(ctx, filepath.Join(dir, "disk.qcow2"), parents[frozen.Name]); err != nil {
@@ -487,9 +486,6 @@ func (s Service) restoreDirectory(ctx context.Context, directory string, persist
 	if b.Protection != nil {
 		return failure("snapshot requires a password", nil)
 	}
-	if b.SSHKey != nil && !persistYAML {
-		return keyProtectionRequired()
-	}
 	release, err := s.Store.ClaimStackOperation(ctx, b.Stack.Name)
 	if err != nil {
 		return err
@@ -546,6 +542,10 @@ func (s Service) restoreDirectory(ctx context.Context, directory string, persist
 }
 
 func (s Service) restore(ctx context.Context, directory string, b Bundle, names []string, persistYAML bool) (resultErr error) {
+	bindings, err := checkpointPowerBindings(ctx, directory, b)
+	if err != nil {
+		return err
+	}
 	unregistered := make(map[string]bool)
 	defer func() {
 		for directory := range unregistered {
@@ -642,9 +642,9 @@ func (s Service) restore(ctx context.Context, directory string, b Bundle, names 
 		m.BootIntent = nil
 		m.State = domain.MachineStopped
 		m.DiskPath = filepath.Join(dir, "disk.qcow2")
-		m.Image = m.DiskPath
+		m.Image = chunk.Spec.Image
 		m.BackingImageID = ""
-		m.BackingImageHash = ""
+		// Legacy standalone disks still retain their original immutable provenance.
 		if chunk.BaseImage != "" {
 			parent, err := s.resolveBase(ctx, chunk.BaseImage, m.Arch)
 			if err != nil {
@@ -664,6 +664,15 @@ func (s Service) restore(ctx context.Context, directory string, b Bundle, names 
 			return err
 		}
 		delete(unregistered, dir)
+	}
+	for _, binding := range bindings {
+		if err := s.Store.ConfigurePowerBinding(ctx, binding.BMCMachineID, binding.TargetMachineID, time.Now()); err != nil {
+			return err
+		}
+	}
+	// Bind fresh lifecycle authority before any restored device can attach.
+	if err := s.Store.SetStackDeviceLifecycle(ctx, b.Stack.Name, true); err != nil {
+		return err
 	}
 	for _, name := range names {
 		chunk := b.Machines[name]

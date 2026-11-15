@@ -15,7 +15,7 @@ import (
 
 func (c *CLI) stackCheckpoint(ctx context.Context, command string, args []string, options stackOptions) int {
 	if command == "snapshot" && options.bundleInput != "" {
-		if len(args) != 0 || options.fileSet || options.bundleOutput == "" || options.protect || c.snapshotPasswordSet {
+		if len(args) != 0 || options.fileSet || options.bundleOutput == "" || options.insecure || c.snapshotPasswordSet {
 			return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "overlay conversion arguments are invalid", Hint: "use vm stack snapshot --bundle <plaintext-directory> --output <new-directory> without password options"})
 		}
 		cwd, err := c.currentWorkingDirectory()
@@ -58,7 +58,7 @@ func (c *CLI) stackCheckpoint(ctx context.Context, command string, args []string
 		path = filepath.Join(dir, path)
 	}
 	var err error
-	protected := options.protect || c.snapshotPasswordSet
+	protected := command == "freeze" && !options.insecure
 	if command == "restore" {
 		encrypted, checkErr := stackbundle.IsProtected(path)
 		if checkErr != nil && !errors.Is(checkErr, os.ErrNotExist) {
@@ -67,7 +67,7 @@ func (c *CLI) stackCheckpoint(ctx context.Context, command string, args []string
 		protected = encrypted
 	}
 	if protected {
-		password, passwordErr := c.snapshotPassword(options.protect, command == "freeze")
+		password, passwordErr := c.snapshotPassword(command == "freeze")
 		if passwordErr != nil {
 			return c.fail(passwordErr)
 		}

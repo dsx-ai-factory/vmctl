@@ -57,18 +57,47 @@ func keyedFixture(t *testing.T) (Service, string, *testRuntime, identity.Key) {
 	return s, path, runtime, key
 }
 
-func TestStackIdentityRequiresProtectionBeforePausing(t *testing.T) {
-	s, path, runtime, _ := keyedFixture(t)
-	err := s.Freeze(t.Context(), "cluster", path)
-	want := "stack SSH keys require a protected snapshot\n  hint: use --protect or set VM_STACK_SNAPSHOT_PASSWORD"
-	if err == nil || err.Error() != want {
-		t.Fatalf("error = %v", err)
+func TestInsecureSnapshotRestoresStackIdentity(t *testing.T) {
+	s, path, _, key := keyedFixture(t)
+	if err := s.Freeze(t.Context(), "cluster", path); err != nil {
+		t.Fatal(err)
 	}
-	if runtime.paused {
-		t.Fatal("paused guests before checking protection")
+	b, err := Read(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatal("published plaintext snapshot")
+	if b.Protection != nil || b.SSHKey == nil || b.SSHKey.ID != key.ID {
+		t.Fatal("missing plaintext identity")
+	}
+	destination := state.MustNew(t.TempDir())
+	t.Cleanup(func() {
+		if err := destination.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	fixtureBase(t, destination)
+	s.Store = destination
+	resumed := 0
+	s.RestoreMachine = func(ctx context.Context, _, _, _ string) error {
+		restored, err := destination.GuestSSHIdentity(ctx, domain.Machine{Stack: "cluster"})
+		if err != nil {
+			return err
+		}
+		public, err := key.PublicKey()
+		if err != nil {
+			return err
+		}
+		if restored.PublicKey != public {
+			t.Fatal("wrong restored identity")
+		}
+		return nil
+	}
+	s.UnfreezeMachine = func(context.Context, string) (domain.Machine, error) { resumed++; return domain.Machine{}, nil }
+	if err := s.Restore(t.Context(), path); err != nil {
+		t.Fatal(err)
+	}
+	if resumed != 3 {
+		t.Fatal("missing resumed machines")
 	}
 }
 
@@ -150,14 +179,11 @@ func TestSnapshotRejectsMissingOrMismatchedIdentity(t *testing.T) {
 	}
 }
 
-func TestPlaintextIdentityCannotBeRestoredOrRelayered(t *testing.T) {
+func TestPlaintextIdentityCannotBeRelayered(t *testing.T) {
 	s, path, _, _ := keyedFixture(t)
-	// Exercise the private staging format, which is never a published snapshot.
-	if err := s.freeze(t.Context(), "cluster", path, true); err != nil {
+	// Overlay conversion retains its existing protection requirement.
+	if err := s.freeze(t.Context(), "cluster", path); err != nil {
 		t.Fatal(err)
-	}
-	if err := s.Restore(t.Context(), path); err == nil || !strings.Contains(err.Error(), "require a protected snapshot") {
-		t.Fatalf("plaintext restore: %v", err)
 	}
 	output := filepath.Join(t.TempDir(), "relayered")
 	if err := s.Relayer(t.Context(), path, output); err == nil || !strings.Contains(err.Error(), "require a protected snapshot") {

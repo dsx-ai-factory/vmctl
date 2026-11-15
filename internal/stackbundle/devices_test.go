@@ -60,6 +60,9 @@ func TestDeviceCheckpointBarrierStorageAndLibraryRestore(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := s.Store.SetStackDeviceLifecycle(t.Context(), "cluster", true); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Freeze(t.Context(), "cluster", path); err != nil {
 		t.Fatal(err)
 	}
@@ -70,6 +73,15 @@ func TestDeviceCheckpointBarrierStorageAndLibraryRestore(t *testing.T) {
 	s.Store = destination
 	fixtureBase(t, s.Store)
 	s.RestoreMachine = func(ctx context.Context, id, execution, accelerator string) error {
+		devices, err := destination.ListDevices(ctx)
+		if err != nil {
+			return err
+		}
+		for _, d := range devices {
+			if d.LifecycleEpoch == "" {
+				return errors.New("restored device has no lifecycle authority")
+			}
+		}
 		m, err := destination.Resolve(ctx, id)
 		if err != nil {
 			return err
