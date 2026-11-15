@@ -27,6 +27,9 @@ import (
 )
 
 type CLI struct {
+	snapshotPasswordEnv     string
+	snapshotPasswordSet     bool
+	readSnapshotPassword    func() ([]byte, error)
 	Stdout                  io.Writer
 	Stderr                  io.Writer
 	stdout                  *trackedWriter
@@ -97,6 +100,14 @@ func (c *CLI) Run(ctx context.Context, args []string) (exitCode int) {
 	c.stdout.reset()
 	c.stderr.reset()
 	c.command = "vm"
+	originalEnvironment := c.environment
+	ctx = c.captureSnapshotPassword(ctx)
+	defer func() {
+		if c.executionMode != executionDaemon {
+			c.environment = originalEnvironment
+		}
+	}()
+	defer func() { c.snapshotPasswordEnv = ""; c.snapshotPasswordSet = false }()
 	c.arguments = append(c.arguments[:0], args...)
 	c.requestedStateDirectory = ""
 	c.resolvedStateDirectory = ""

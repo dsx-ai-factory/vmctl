@@ -38,7 +38,11 @@ func (r *testRuntime) SaveExecution(_ context.Context, m domain.Machine, path st
 func fixture(t *testing.T) (Service, string, *testRuntime) {
 	t.Helper()
 	store := state.MustNew(t.TempDir())
-	if err := store.UpsertStackRegistration(t.Context(), domain.StackRegistration{Name: "cluster"}); err != nil {
+	source := filepath.Join(t.TempDir(), "stack.yaml")
+	if err := os.WriteFile(source, []byte("version: '0.6'\nname: cluster\nvms: {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpsertStackRegistration(t.Context(), domain.StackRegistration{Name: "cluster", Source: source}); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"one", "two", "three"} {
@@ -240,5 +244,117 @@ func TestTPMCheckpointRequiresAndPreservesIdentityFiles(t *testing.T) {
 	}
 	if _, err := Read(t.Context(), path); err == nil {
 		t.Fatal("accepted bundle with missing TPM identity")
+	}
+}
+
+func TestBundleRetainsStackYAMLAndFirmwareReference(t *testing.T) {
+	s, path, _ := fixture(t)
+	registration, err := s.Store.StackRegistration(t.Context(), "cluster")
+	if err != nil {
+		t.Fatal(err)
+	}
+	yaml := []byte("version: '0.6'\nname: cluster\nvms:\n  one:\n    firmware: /stack/firmware.fd\n")
+	if err := os.WriteFile(registration.Source, yaml, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Store.Update(t.Context(), "one", func(m *domain.Machine) error { m.Firmware = "/stack/firmware.fd"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Freeze(t.Context(), "cluster", path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(registration.Source); err != nil {
+		t.Fatal(err)
+	}
+	actual, err := os.ReadFile(filepath.Join(path, "stack.yaml"))
+	if err != nil || string(actual) != string(yaml) {
+		t.Fatalf("stack YAML: %q, %v", actual, err)
+	}
+	s.Store = state.MustNew(t.TempDir())
+	s.RestoreMachine = func(ctx context.Context, id, execution, accelerator string) error {
+		m, err := s.Store.Resolve(ctx, id)
+		if err != nil {
+			return err
+		}
+		if id == "one" && m.Firmware != "/stack/firmware.fd" {
+			t.Fatalf("firmware reference changed: %q", m.Firmware)
+		}
+		return nil
+	}
+	s.UnfreezeMachine = func(context.Context, string) (domain.Machine, error) { return domain.Machine{}, nil }
+	if err := s.Restore(t.Context(), path); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := s.Store.StackRegistration(t.Context(), "cluster")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restored.Source != filepath.Join(path, "stack.yaml") || restored.SourceDigest == "" {
+		t.Fatalf("restored registration: %+v", restored)
+	}
+}
+
+func TestBundleRejectsChangedStackYAMLBeforeRestore(t *testing.T) {
+	s, path, _ := fixture(t)
+	if err := s.Freeze(t.Context(), "cluster", path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "stack.yaml"), []byte("name: changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s.Store = state.MustNew(t.TempDir())
+	s.RestoreMachine = func(context.Context, string, string, string) error {
+		t.Fatal("started restore before validating YAML")
+		return nil
+	}
+	if err := s.Restore(t.Context(), path); err == nil {
+		t.Fatal("accepted changed stack YAML")
+	}
+	machines, err := s.Store.List(t.Context())
+	if err != nil || len(machines) != 0 {
+		t.Fatalf("restore mutated catalog: %v, %v", machines, err)
+	}
+}
+
+func TestFreezeRejectsChangedDeployedManifestBeforePause(t *testing.T) {
+	s, path, runtime := fixture(t)
+	registration, err := s.Store.StackRegistration(t.Context(), "cluster")
+	if err != nil {
+		t.Fatal(err)
+	}
+	registration.SourceDigest = "sha256:not-the-deployed-manifest"
+	if err := s.Store.UpsertStackRegistration(t.Context(), registration); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Freeze(t.Context(), "cluster", path); err == nil || !strings.Contains(err.Error(), "differs from the deployed manifest") {
+		t.Fatalf("error: %v", err)
+	}
+	if runtime.paused {
+		t.Fatal("paused before checking stack YAML")
+	}
+}
+
+func TestReadLegacyBundleWithoutStackYAML(t *testing.T) {
+	s, path, _ := fixture(t)
+	if err := s.Freeze(t.Context(), "cluster", path); err != nil {
+		t.Fatal(err)
+	}
+	b, err := Read(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.StackYAML = nil
+	data, err := json.Marshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "bundle.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(path, "stack.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Read(t.Context(), path); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -49,6 +49,64 @@ An interrupted checkpoint boot must not silently fall back to a fresh boot.
 Network traffic and established transport sessions are not preserved. Guest
 protocols must tolerate retransmissions, disconnections and timeouts.
 
+## Password-protected snapshots
+
+`vm stack snapshot` is an alias for `vm stack freeze`: it leaves the captured
+machines paused. Set `VM_STACK_SNAPSHOT_PASSWORD` to a nonempty value to enable
+protection for automation. Load it through your environment or secret manager;
+do not put a literal password in shell history. Alternatively, use a bare
+`--protect` to prompt without echo and confirm the password:
+
+```sh
+vm stack snapshot my-stack --output /srv/checkpoints/my-stack --protect
+vm stack restore /srv/checkpoints/my-stack
+```
+
+`--protect` always prompts, even if the environment variable is set. Without
+that flag, a set but empty variable is an error, never a request for plaintext.
+Restore detects protection automatically, uses the same environment variable
+when present, or prompts once. `vm stack restore ... --protect` forces a prompt.
+A prompt requires a terminal; piped stdin is not interpreted as a password.
+Existing unprotected snapshots remain supported.
+
+A protected directory contains a small public `bundle.json` describing only
+the format, ciphertext size and checksum, plus `snapshot.tar.zst.age`.
+All original assets and the original manifest, including stack YAML, machine
+configuration, TPM and device state, are inside the encrypted archive.
+Compression uses `github.com/klauspost/compress/zstd`, fastest level with four
+workers. Encryption uses `filippo.io/age`: a fresh random file key, an
+age scrypt password recipient (salted, work factor 18), and authenticated
+ChaCha20-Poly1305 streaming encryption. A plain password hash is not used as
+an encryption key. There is no password recovery without the password.
+
+Capture first writes an owner-only plaintext staging bundle; protection then
+compresses and encrypts it, atomically publishes the protected directory, and
+removes successful capture staging. An uncertain capture failure retains staging
+as described above; interrupted processes can also leave private staging.
+Restore requires space for the decrypted bundle and restored machine storage.
+It authenticates the complete archive and checks asset hashes before creating
+resources, then removes decrypted staging. The restored stack YAML is retained
+in owner-only local state so stack operations continue to work. Live restored
+machine storage is plaintext, just as for an ordinary restore.
+
+Protected registry transfers need no password: push uploads ciphertext directly
+without another gzip pass; pull returns the same protected directory. This first
+format uses one archive/layer, so it does not support per-machine downloads or
+reuse unchanged layers across newly encrypted snapshots. Existing unprotected
+bundles retain their per-file gzip layers.
+
+### NICo measurement
+
+On Spark5 (ARM64), the 2026-11-15 NICo bundle measured 237.02 GiB before
+protection and 98.41 GiB as an encrypted stream (105,662,436,389 bytes).
+The production `WriteProtected` path took 1,070.729 seconds (17m 51s), including
+initial source verification and checksums during archive serialization.
+This streamed measurement excluded capture, archive disk writes, and upload;
+no encrypted archive was retained. It used the Go zstd/age implementation above,
+not the native `zstd` CLI. The opt-in `TestMeasureProtectedSnapshot` test accepts
+an existing bundle through `VM_TEST_SNAPSHOT_DIRECTORY` and generates its test
+password in memory.
+
 ## Registry storage
 
 Publish an existing frozen bundle and download it into a new directory:

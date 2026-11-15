@@ -334,6 +334,8 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		stacks.PullBundle = stackRegistry.Pull
 		if checkpointRuntime, ok := dependencies.Backend.(stackbundle.Runtime); ok {
 			bundles := stackbundle.Service{Store: store, Runtime: checkpointRuntime, WithFrozen: resourceService.WithFrozenMachines, WithClaims: resourceService.WithMachineClaims, RestoreMachine: resourceService.RestoreFrozen, UnfreezeMachine: resourceService.Unfreeze}
+			stacks.FreezeProtected = bundles.FreezeProtected
+			stacks.RestoreProtected = bundles.RestoreProtected
 			stacks.Freeze = bundles.Freeze
 			stacks.Restore = bundles.Restore
 		}

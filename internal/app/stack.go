@@ -51,21 +51,23 @@ type DownResolvedStack func(context.Context, vmstack.Config, vmstack.DownOptions
 type LookupEnvironment func(string) (string, bool)
 
 type StackService struct {
-	PushBundle      func(context.Context, name.Reference, string, bool) (string, error)
-	PullBundle      func(context.Context, name.Reference, string) (string, error)
-	Freeze          func(context.Context, string, string) error
-	Restore         func(context.Context, string) error
-	Build           BuildStack
-	Push            PushStack
-	Pull            PullStack
-	PrepareUp       PrepareStackUp
-	Up              ApplyStackUp
-	List            ListStack
-	ListDeployments ListStackDeployments
-	Inspect         InspectStackDeployment
-	DownRegistered  DownRegisteredStack
-	Stop            StopStack
-	Down            DownStack
+	FreezeProtected  func(context.Context, string, string, string) error
+	RestoreProtected func(context.Context, string, string) error
+	PushBundle       func(context.Context, name.Reference, string, bool) (string, error)
+	PullBundle       func(context.Context, name.Reference, string) (string, error)
+	Freeze           func(context.Context, string, string) error
+	Restore          func(context.Context, string) error
+	Build            BuildStack
+	Push             PushStack
+	Pull             PullStack
+	PrepareUp        PrepareStackUp
+	Up               ApplyStackUp
+	List             ListStack
+	ListDeployments  ListStackDeployments
+	Inspect          InspectStackDeployment
+	DownRegistered   DownRegisteredStack
+	Stop             StopStack
+	Down             DownStack
 }
 
 type StackServiceConfig struct {

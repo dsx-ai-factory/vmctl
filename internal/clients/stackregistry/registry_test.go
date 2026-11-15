@@ -28,6 +28,12 @@ func fixture(t *testing.T, payload string) string {
 	t.Helper()
 	dir := t.TempDir()
 	b := stackbundle.Bundle{Version: stackbundle.Version, Stack: domain.StackRegistration{Name: "kube"}, Machines: map[string]stackbundle.Machine{}}
+	yaml := []byte("version: '0.6'\nname: kube\nvms: {}\n")
+	if err := os.WriteFile(filepath.Join(dir, "stack.yaml"), yaml, 0600); err != nil {
+		t.Fatal(err)
+	}
+	b.StackYAML = &stackbundle.File{Path: "stack.yaml", Size: int64(len(yaml)), SHA256: digest(yaml).Hex}
+	b.Stack.SourceDigest = "sha256:" + b.StackYAML.SHA256
 	for _, node := range []string{"control", "worker-a", "worker-b"} {
 		m := stackbundle.Machine{Spec: domain.Machine{ID: node, Name: node, Stack: "kube", DiskPath: "/original/disk", TPM: true}, QEMUVersion: "test", Files: map[string]stackbundle.File{}}
 		for _, key := range []string{"disk.qcow2", "execution.bin", "tpm/tpm2-00.permall", "tpm/vmctl-manufactured.json"} {
@@ -103,7 +109,7 @@ func TestRoundTripAndTagProtection(t *testing.T) {
 	if len(b.Devices) != 1 || b.Devices["mlx5"].Directories[0] != "files/empty" {
 		t.Fatal("lost device metadata")
 	}
-	for _, path := range []string{"bundle.json", "kube/.devices/mlx5/library.so"} {
+	for _, path := range []string{"bundle.json", "stack.yaml", "kube/.devices/mlx5/library.so"} {
 		want, err := os.ReadFile(filepath.Join(source, path))
 		if err != nil {
 			t.Fatal(err)
@@ -237,5 +243,45 @@ func TestPullRejectsUntrustedMetadataAndCleansStaging(t *testing.T) {
 				t.Fatalf("left partial output: %v", entries)
 			}
 		})
+	}
+}
+
+func TestProtectedRegistryRoundTrip(t *testing.T) {
+	source := fixture(t, "secret-memory-")
+	protected := filepath.Join(t.TempDir(), "protected")
+	if err := stackbundle.Protect(t.Context(), source, protected, "test password"); err != nil {
+		t.Fatal(err)
+	}
+	ref := localRegistry(t)
+	c := Client{}
+	hash, err := c.Push(t.Context(), ref, protected, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := remote.Image(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := img.Manifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Layers) != 1 || m.Layers[0].MediaType != protectedLayerType {
+		t.Fatal("ciphertext was recompressed or split")
+	}
+	pulled := filepath.Join(t.TempDir(), "pulled")
+	if _, err := c.Pull(t.Context(), ref.Context().Digest(hash), pulled); err != nil {
+		t.Fatal(err)
+	}
+	restored := filepath.Join(t.TempDir(), "plain")
+	if err := stackbundle.Unprotect(t.Context(), pulled, restored, "test password"); err != nil {
+		t.Fatal(err)
+	}
+	b, err := stackbundle.Read(t.Context(), restored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b.Machines) != 3 || len(b.Devices) != 1 {
+		t.Fatal("lost snapshot assets")
 	}
 }

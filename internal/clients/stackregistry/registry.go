@@ -32,10 +32,11 @@ import (
 )
 
 const (
-	artifactType                 = "application/vnd.nvidia.vmctl.stack.checkpoint.v1"
-	configType   types.MediaType = artifactType + "+json"
-	layerType    types.MediaType = "application/vnd.nvidia.vmctl.stack.chunk.v1+gzip"
-	maxMetadata                  = 1 << 20
+	artifactType                       = "application/vnd.nvidia.vmctl.stack.checkpoint.v1"
+	configType         types.MediaType = artifactType + "+json"
+	layerType          types.MediaType = "application/vnd.nvidia.vmctl.stack.chunk.v1+gzip"
+	protectedLayerType types.MediaType = "application/vnd.nvidia.vmctl.stack.protected.v1+age"
+	maxMetadata                        = 1 << 20
 )
 
 type Client struct {
@@ -82,7 +83,16 @@ func failure(operation string, ref name.Reference, cause error) error {
 // Chunks are ordered by their bundle-relative paths. The config retains the
 // machine/device maps, checksums and sizes; identical chunks share OCI blobs.
 func chunks(b stackbundle.Bundle) ([]stackbundle.File, error) {
+	if b.Protection != nil {
+		if err := b.ValidateProtection(); err != nil {
+			return nil, err
+		}
+		return []stackbundle.File{b.Protection.Payload}, nil
+	}
 	var files []stackbundle.File
+	if b.StackYAML != nil {
+		files = append(files, *b.StackYAML)
+	}
 	for _, m := range b.Machines {
 		for _, f := range m.Files {
 			files = append(files, f)
@@ -141,17 +151,26 @@ func (i checkpointImage) Size() (int64, error) {
 }
 
 type fileLayer struct {
+	raw        bool
 	path       string
 	hash, diff v1.Hash
 	size       int64
 }
 
-func (l fileLayer) Digest() (v1.Hash, error)            { return l.hash, nil }
-func (l fileLayer) DiffID() (v1.Hash, error)            { return l.diff, nil }
-func (l fileLayer) Size() (int64, error)                { return l.size, nil }
-func (l fileLayer) MediaType() (types.MediaType, error) { return layerType, nil }
-func (l fileLayer) Compressed() (io.ReadCloser, error)  { return os.Open(l.path) }
+func (l fileLayer) Digest() (v1.Hash, error) { return l.hash, nil }
+func (l fileLayer) DiffID() (v1.Hash, error) { return l.diff, nil }
+func (l fileLayer) Size() (int64, error)     { return l.size, nil }
+func (l fileLayer) MediaType() (types.MediaType, error) {
+	if l.raw {
+		return protectedLayerType, nil
+	}
+	return layerType, nil
+}
+func (l fileLayer) Compressed() (io.ReadCloser, error) { return os.Open(l.path) }
 func (l fileLayer) Uncompressed() (io.ReadCloser, error) {
+	if l.raw {
+		return l.Compressed()
+	}
 	f, err := os.Open(l.path)
 	if err != nil {
 		return nil, err
@@ -254,7 +273,14 @@ func (c Client) Push(ctx context.Context, ref name.Reference, directory string, 
 	defer func() { resultErr = errors.Join(resultErr, root.Close()) }()
 	var layers []v1.Layer
 	for index, f := range files {
-		layer, err := compress(ctx, root, f, filepath.Join(staging, fmt.Sprint(index)))
+		var layer v1.Layer
+		var err error
+		if b.Protection != nil {
+			// Ciphertext is already compressed and authenticated; do not gzip it again.
+			layer, err = stageProtected(ctx, root, f, filepath.Join(staging, fmt.Sprint(index)))
+		} else {
+			layer, err = compress(ctx, root, f, filepath.Join(staging, fmt.Sprint(index)))
+		}
 		if err != nil {
 			return "", err
 		}
@@ -299,11 +325,19 @@ func extract(ctx context.Context, layer v1.Layer, chunk stackbundle.File, direct
 		return err
 	}
 	defer func() { resultErr = errors.Join(resultErr, compressed.Close()) }()
-	z, err := gzip.NewReader(compressed)
+	var z io.Reader = compressed
+	media, err := layer.MediaType()
 	if err != nil {
 		return err
 	}
-	defer func() { resultErr = errors.Join(resultErr, z.Close()) }()
+	if media != protectedLayerType {
+		gz, err := gzip.NewReader(compressed)
+		if err != nil {
+			return err
+		}
+		defer func() { resultErr = errors.Join(resultErr, gz.Close()) }()
+		z = gz
+	}
 	path := filepath.Join(directory, chunk.Path)
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
@@ -373,11 +407,15 @@ func (c Client) Pull(ctx context.Context, ref name.Reference, directory string) 
 	if err != nil {
 		return "", err
 	}
-	if b.Version != stackbundle.Version || len(b.Machines) == 0 || len(files) != len(m.Layers) {
+	if b.Version != stackbundle.Version || (b.Protection == nil && len(b.Machines) == 0) || len(files) != len(m.Layers) {
 		return "", fmt.Errorf("stack artifact version or chunk count does not match")
 	}
+	expectedLayerType := layerType
+	if b.Protection != nil {
+		expectedLayerType = protectedLayerType
+	}
 	for _, l := range m.Layers {
-		if l.MediaType != layerType || l.Size < 0 || len(l.URLs) != 0 {
+		if l.MediaType != expectedLayerType || l.Size < 0 || len(l.URLs) != 0 {
 			return "", fmt.Errorf("unsupported stack chunk descriptor")
 		}
 	}
@@ -405,4 +443,27 @@ func (c Client) Pull(ctx context.Context, ref name.Reference, directory string) 
 		return "", err
 	}
 	return desc.Digest.String(), nil
+}
+
+func stageProtected(ctx context.Context, root *os.Root, chunk stackbundle.File, path string) (_ v1.Layer, resultErr error) {
+	in, err := root.Open(chunk.Path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { resultErr = errors.Join(resultErr, in.Close()) }()
+	out, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { resultErr = errors.Join(resultErr, out.Close()) }()
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(out, h), contextReader{ctx, in})
+	if err != nil {
+		return nil, err
+	}
+	if n != chunk.Size || hex.EncodeToString(h.Sum(nil)) != chunk.SHA256 {
+		return nil, fmt.Errorf("protected snapshot changed during upload preparation")
+	}
+	hash := v1.Hash{Algorithm: "sha256", Hex: chunk.SHA256}
+	return fileLayer{raw: true, path: path, hash: hash, diff: hash, size: n}, nil
 }

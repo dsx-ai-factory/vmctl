@@ -33,12 +33,14 @@ type Machine struct {
 }
 
 type Bundle struct {
-	Devices   map[string]Device        `json:"devices,omitempty"`
-	Version   int                      `json:"version"`
-	Stack     domain.StackRegistration `json:"stack"`
-	CreatedAt time.Time                `json:"created_at"`
-	Networks  []domain.Network         `json:"networks"`
-	Machines  map[string]Machine       `json:"machines"`
+	Protection *Protection              `json:"protection,omitempty"`
+	StackYAML  *File                    `json:"stack_yaml,omitempty"`
+	Devices    map[string]Device        `json:"devices,omitempty"`
+	Version    int                      `json:"version"`
+	Stack      domain.StackRegistration `json:"stack"`
+	CreatedAt  time.Time                `json:"created_at"`
+	Networks   []domain.Network         `json:"networks"`
+	Machines   map[string]Machine       `json:"machines"`
 }
 
 type Runtime interface {
@@ -181,6 +183,18 @@ func (s Service) Freeze(ctx context.Context, stack, output string) (resultErr er
 			resultErr = &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stack freeze did not publish a bundle", Fields: []diagnostic.Field{{Label: "stack", Value: stack}, {Label: "retained staging directory", Value: staging}}, Cause: resultErr}
 		}
 	}()
+	if err := copyFile(ctx, registration.Source, filepath.Join(staging, "stack.yaml")); err != nil {
+		return failure("stack YAML could not be included in the bundle", err)
+	}
+	yamlFile, err := describeFile(ctx, staging, "stack.yaml")
+	if err != nil {
+		return failure("stack YAML could not be verified", err)
+	}
+	if registration.SourceDigest != "" && registration.SourceDigest != "sha256:"+yamlFile.SHA256 {
+		return failure("stack YAML differs from the deployed manifest", fmt.Errorf("stack %s: source %s", stack, registration.Source))
+	}
+	bundle.StackYAML = &yamlFile
+	bundle.Stack.SourceDigest = "sha256:" + yamlFile.SHA256
 	err = s.WithFrozen(ctx, ids, func(machines []domain.Machine) error {
 		if err := s.captureDevices(ctx, &bundle, staging, machines); err != nil {
 			return err
@@ -226,9 +240,6 @@ func (s Service) Freeze(ctx context.Context, stack, output string) (resultErr er
 					return err
 				}
 				chunk.Files["config-drive.img"] = file
-			}
-			if frozen.Firmware != "" {
-				return failure("checkpoint of an external firmware file is not yet supported", nil)
 			}
 			tpmDir := filepath.Join(s.Store.Dir(), "machines", frozen.ID, "tpm")
 			if _, err := os.Stat(tpmDir); err == nil {
@@ -297,8 +308,8 @@ func (s Service) Freeze(ctx context.Context, stack, output string) (resultErr er
 }
 
 func validateMachine(m domain.Machine) error {
-	if !validName(m.Name) || !validName(m.ID) || m.Name == ".devices" || len(m.Volumes) != 0 || m.Firmware != "" || m.DiskPath == "" {
-		return failure("machine configuration cannot be checkpointed", fmt.Errorf("machine %s: requires a root disk and no attached volumes or external firmware", m.Name))
+	if !validName(m.Name) || !validName(m.ID) || m.Name == ".devices" || len(m.Volumes) != 0 || m.DiskPath == "" {
+		return failure("machine configuration cannot be checkpointed", fmt.Errorf("machine %s: requires a root disk and no attached volumes", m.Name))
 	}
 	for _, a := range m.Devices {
 		if p, ok := a.Descriptor.Ports[a.Port]; !ok || (!p.Chip && !p.Checkpoint) {
@@ -322,8 +333,33 @@ func Read(ctx context.Context, directory string) (_ Bundle, resultErr error) {
 	if err := json.Unmarshal(data, &b); err != nil {
 		return b, failure("bundle manifest is invalid", err)
 	}
+	if b.Protection != nil {
+		if err := b.ValidateProtection(); err != nil {
+			return b, err
+		}
+		actual, err := describeFile(ctx, directory, b.Protection.Payload.Path)
+		if err != nil {
+			return b, err
+		}
+		if actual != b.Protection.Payload {
+			return b, failure("protected snapshot checksum or size does not match", nil)
+		}
+		return b, nil
+	}
 	if b.Version != Version || !validName(b.Stack.Name) || len(b.Machines) == 0 {
 		return b, failure("bundle version or stack identity is invalid", nil)
+	}
+	if b.StackYAML != nil {
+		if b.StackYAML.Path != "stack.yaml" {
+			return b, failure("bundle stack YAML path is invalid", nil)
+		}
+		actual, err := describeFile(ctx, directory, "stack.yaml")
+		if err != nil {
+			return b, failure("bundle stack YAML cannot be verified", err)
+		}
+		if actual != *b.StackYAML || b.Stack.SourceDigest != "sha256:"+actual.SHA256 {
+			return b, failure("bundle stack YAML checksum or size does not match", nil)
+		}
 	}
 	ids := map[string]bool{}
 	for name, m := range b.Machines {
@@ -364,7 +400,11 @@ func Read(ctx context.Context, directory string) (_ Bundle, resultErr error) {
 
 // Restore validates all chunks and conflicts before registering any resources.
 // All restored machines remain paused until the complete group has loaded.
-func (s Service) Restore(ctx context.Context, directory string) (resultErr error) {
+func (s Service) Restore(ctx context.Context, directory string) error {
+	return s.restoreDirectory(ctx, directory, false)
+}
+
+func (s Service) restoreDirectory(ctx context.Context, directory string, persistYAML bool) (resultErr error) {
 	defer func() {
 		if resultErr != nil {
 			resultErr = failure("stack bundle restore failed", resultErr)
@@ -377,6 +417,9 @@ func (s Service) Restore(ctx context.Context, directory string) (resultErr error
 	b, err := Read(ctx, directory)
 	if err != nil {
 		return err
+	}
+	if b.Protection != nil {
+		return failure("snapshot requires a password", nil)
 	}
 	release, err := s.Store.ClaimStackOperation(ctx, b.Stack.Name)
 	if err != nil {
@@ -423,12 +466,12 @@ func (s Service) Restore(ctx context.Context, directory string) (resultErr error
 		ids = append(ids, chunk.Spec.ID)
 	}
 	if s.WithClaims != nil {
-		return s.WithClaims(ctx, ids, func(ctx context.Context) error { return s.restore(ctx, directory, b, names) })
+		return s.WithClaims(ctx, ids, func(ctx context.Context) error { return s.restore(ctx, directory, b, names, persistYAML) })
 	}
-	return s.restore(ctx, directory, b, names)
+	return s.restore(ctx, directory, b, names, persistYAML)
 }
 
-func (s Service) restore(ctx context.Context, directory string, b Bundle, names []string) (resultErr error) {
+func (s Service) restore(ctx context.Context, directory string, b Bundle, names []string, persistYAML bool) (resultErr error) {
 	unregistered := make(map[string]bool)
 	defer func() {
 		for directory := range unregistered {
@@ -446,11 +489,39 @@ func (s Service) restore(ctx context.Context, directory string, b Bundle, names 
 	}
 	defer func() { resultErr = errors.Join(resultErr, root.Close()) }()
 	slices.Sort(names)
-	b.Stack.Source = ""
-	b.Stack.SourceDigest = ""
-	b.Stack.MachineOrder = names
+	if b.StackYAML != nil {
+		b.Stack.Source = filepath.Join(directory, "stack.yaml")
+		if persistYAML {
+			yamlDir, err := os.MkdirTemp(s.Store.Dir(), "stack-manifest-")
+			if err != nil {
+				return err
+			}
+			unregistered[yamlDir] = true
+			target := filepath.Join(yamlDir, "stack.yaml")
+			if err := copyFile(ctx, b.Stack.Source, target); err != nil {
+				return err
+			}
+			if err := syncDir(yamlDir); err != nil {
+				return err
+			}
+			if err := syncDir(s.Store.Dir()); err != nil {
+				return err
+			}
+			b.Stack.Source = target
+		}
+	} else {
+		// Bundles produced before stack YAML capture retain legacy restore behavior.
+		b.Stack.Source = ""
+		b.Stack.SourceDigest = ""
+	}
+	if len(b.Stack.MachineOrder) == 0 {
+		b.Stack.MachineOrder = names
+	}
 	if err := s.Store.UpsertStackRegistration(ctx, b.Stack); err != nil {
 		return err
+	}
+	if persistYAML && b.StackYAML != nil {
+		delete(unregistered, filepath.Dir(b.Stack.Source))
 	}
 	// Retain partial restores under the stack registration for normal stack down
 	// cleanup. Never overwrite another machine or silently cold boot a failure.
