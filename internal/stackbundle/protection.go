@@ -34,7 +34,7 @@ type Protection struct {
 const protectionFormat = "tar+" + compress.Format + "+age-v1"
 
 func (b Bundle) ValidateProtection() error {
-	if b.Version != Version || b.Protection == nil || b.Protection.Format != protectionFormat || b.Protection.Payload.Path != protectedPayload || b.Protection.Payload.Size <= 0 {
+	if !SupportsVersion(b.Version) || b.Protection == nil || b.Protection.Format != protectionFormat || b.Protection.Payload.Path != protectedPayload || b.Protection.Payload.Size <= 0 {
 		return failure("protected snapshot metadata is invalid", nil)
 	}
 	hash, err := hex.DecodeString(b.Protection.Payload.SHA256)

@@ -24,10 +24,10 @@ type testRuntime struct {
 
 func (*testRuntime) Version(context.Context, string) (string, error) { return "test-qemu", nil }
 func (r *testRuntime) CaptureDisk(_ context.Context, m domain.Machine, parent, path string) error {
-	if !r.paused || parent != "" {
-		return errors.New("capture must follow the group pause and flatten its disk")
+	if !r.paused || parent == "" {
+		return errors.New("capture must follow the group pause and preserve its parent")
 	}
-	return os.WriteFile(path, []byte("disk:"+m.Name), 0600)
+	return os.WriteFile(path, []byte("disk:"+m.Name+"\nbacking:"+parent), 0600)
 }
 func (r *testRuntime) SaveExecution(_ context.Context, m domain.Machine, path string) error {
 	if r.fail {
@@ -45,14 +45,15 @@ func fixture(t *testing.T) (Service, string, *testRuntime) {
 	if err := store.UpsertStackRegistration(t.Context(), domain.StackRegistration{Name: "cluster", Source: source}); err != nil {
 		t.Fatal(err)
 	}
+	parent := fixtureBase(t, store)
 	for _, name := range []string{"one", "two", "three"} {
-		m := domain.Machine{ID: name, Name: name, Stack: "cluster", Arch: "x86_64", DiskPath: "/source/disk", State: domain.MachineRunning, Runtime: &domain.Runtime{}}
+		m := domain.Machine{Image: "base", BackingImageID: parent.ID, BackingImageHash: parent.Hash, ID: name, Name: name, Stack: "cluster", Arch: "x86_64", DiskPath: "/source/disk", State: domain.MachineRunning, Runtime: &domain.Runtime{}}
 		if err := store.Add(t.Context(), m); err != nil {
 			t.Fatal(err)
 		}
 	}
 	runtime := &testRuntime{}
-	s := Service{Store: store, Runtime: runtime}
+	s := Service{Disks: overlayDisks{}, Store: store, Runtime: runtime}
 	s.WithFrozen = func(ctx context.Context, ids []string, fn func([]domain.Machine) error) error {
 		if len(ids) != 3 {
 			return errors.New("missing stack member")
@@ -87,6 +88,7 @@ func TestFreezeAndRestoreAllMachinesBeforeResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Store = destination
+	fixtureBase(t, s.Store)
 	var events []string
 	s.RestoreMachine = func(_ context.Context, id, path, accelerator string) error {
 		data, err := os.ReadFile(path)
@@ -186,6 +188,7 @@ func TestRestoreCopyFailureRemovesUnregisteredStorage(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Store = state.MustNew(t.TempDir())
+	fixtureBase(t, s.Store)
 	s.WithClaims = func(ctx context.Context, ids []string, action func(context.Context) error) error {
 		if err := os.Remove(filepath.Join(path, "cluster", "one", "execution.bin")); err != nil {
 			return err
@@ -271,6 +274,7 @@ func TestBundleRetainsStackYAMLAndFirmwareReference(t *testing.T) {
 		t.Fatalf("stack YAML: %q, %v", actual, err)
 	}
 	s.Store = state.MustNew(t.TempDir())
+	fixtureBase(t, s.Store)
 	s.RestoreMachine = func(ctx context.Context, id, execution, accelerator string) error {
 		m, err := s.Store.Resolve(ctx, id)
 		if err != nil {
@@ -303,6 +307,7 @@ func TestBundleRejectsChangedStackYAMLBeforeRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Store = state.MustNew(t.TempDir())
+	fixtureBase(t, s.Store)
 	s.RestoreMachine = func(context.Context, string, string, string) error {
 		t.Fatal("started restore before validating YAML")
 		return nil

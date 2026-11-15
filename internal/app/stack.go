@@ -51,6 +51,7 @@ type DownResolvedStack func(context.Context, vmstack.Config, vmstack.DownOptions
 type LookupEnvironment func(string) (string, bool)
 
 type StackService struct {
+	Relayer          func(context.Context, string, string) error
 	FreezeProtected  func(context.Context, string, string, string) error
 	RestoreProtected func(context.Context, string, string) error
 	PushBundle       func(context.Context, name.Reference, string, bool) (string, error)

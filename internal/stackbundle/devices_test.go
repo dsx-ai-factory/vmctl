@@ -68,6 +68,7 @@ func TestDeviceCheckpointBarrierStorageAndLibraryRestore(t *testing.T) {
 	}
 	destination := state.MustNew(t.TempDir())
 	s.Store = destination
+	fixtureBase(t, s.Store)
 	s.RestoreMachine = func(ctx context.Context, id, execution, accelerator string) error {
 		m, err := destination.Resolve(ctx, id)
 		if err != nil {

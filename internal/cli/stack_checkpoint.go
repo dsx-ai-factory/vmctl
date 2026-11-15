@@ -14,6 +14,31 @@ import (
 )
 
 func (c *CLI) stackCheckpoint(ctx context.Context, command string, args []string, options stackOptions) int {
+	if command == "snapshot" && options.bundleInput != "" {
+		if len(args) != 0 || options.fileSet || options.bundleOutput == "" || options.protect || c.snapshotPasswordSet {
+			return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "overlay conversion arguments are invalid", Hint: "use vm stack snapshot --bundle <plaintext-directory> --output <new-directory> without password options"})
+		}
+		cwd, err := c.currentWorkingDirectory()
+		if err != nil {
+			return c.fail(err)
+		}
+		input, output := options.bundleInput, options.bundleOutput
+		if !filepath.IsAbs(input) {
+			input = filepath.Join(cwd, input)
+		}
+		if !filepath.IsAbs(output) {
+			output = filepath.Join(cwd, output)
+		}
+		service := c.stackApplicationService()
+		if service.Relayer == nil {
+			return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "checkpoint overlay conversion is unavailable"})
+		}
+		if err := service.Relayer(ctx, input, output); err != nil {
+			return c.fail(err)
+		}
+		c.printStdoutf("%s\n", output)
+		return 0
+	}
 	if command == "snapshot" {
 		command = "freeze"
 	}

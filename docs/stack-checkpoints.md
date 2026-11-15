@@ -27,8 +27,8 @@ The bundle contains `bundle.json` and chunks under `<stack>/<machine>/`:
 - `execution.bin`: QEMU execution state, including RAM, CPU and supported device
   state. QEMU's emulator TPM migration state belongs in this stream when the
   machine has a supported software TPM.
-- `disk.qcow2`: a flattened copy of the root disk, independent of the original
-  image layers.
+- `disk.qcow2`: only the writable layer above the exact immutable base image.
+  The base and its parent layers are dependencies, not copied into the bundle.
 - `config-drive.img`: the original configuration drive, when present.
 - `tpm/`: per-machine TPM storage and manufacturing metadata, when present.
 
@@ -37,6 +37,14 @@ checksums, machine configuration, network identities, accelerator and QEMU
 version. The bundle is owner-only because execution and disk state can contain
 credentials. Files are flushed and hashed before publication. Restore verifies
 all chunks before registering resources and verifies each copy again.
+
+New bundles use format version 2 and pin each disk base by its full image hash.
+Capture requires a managed immutable base; it never silently flattens disks.
+Restore requires the exact base image and its parent chain in the destination
+image catalog. Import or pull them separately before restore. Restore verifies
+their contents, reconnects each overlay to the destination paths, and preserves
+the machine backing-image identity for future snapshots and image retention.
+Older version-1 flattened bundles remain readable; older clients reject version 2.
 
 Restore requires the original stack to have been removed and its machine,
 network and storage identities to be unused. The QEMU version must match.
@@ -98,8 +106,10 @@ layers remain readable.
 
 ### NICo measurement
 
-On Spark5 (ARM64), the 2026-11-15 NICo bundle measured 237.02 GiB before
-protection.
+The earlier flattened NICo bundle on Spark5 (ARM64), captured on 2026-11-15,
+measured 237.02 GiB before protection. These historical measurements compare
+compression settings against that same legacy bundle; new captures preserve
+base-image dependencies instead of flattening disks.
 
 | Protection implementation | Duration | Encrypted size |
 | --- | --- | --- |
@@ -130,6 +140,33 @@ The opt-in `TestMeasureProtectedSnapshot` test accepts an existing bundle throug
 `VM_TEST_SNAPSHOT_DIRECTORY`, optionally overrides encoder concurrency through
 `VM_TEST_SNAPSHOT_WORKERS` and parallel jobs through
 `VM_TEST_SNAPSHOT_CONCURRENT_BLOCKS`, and generates its test password in memory.
+
+### Overlay-only NICo measurement
+
+The same saved checkpoint was converted to version-2 overlays on Spark5.
+All 14 guest-visible disks compared equal to the original standalone disks;
+RAM, device assets, and stack YAML retained their original checksums.
+The five distinct base images and their parent chains are external dependencies.
+
+| Asset / operation | Legacy flattened bundle | Overlay bundle |
+| --- | --- | --- |
+| Disk files | 168.835815 GiB | 58.308228 GiB |
+| All uncompressed assets | 237.024825 GiB | 126.497237 GiB |
+| Compressed + encrypted stream | 98.438236 GiB | 57.466362 GiB |
+| Compression + encryption duration | 337.234 s | 178.157 s |
+
+Compression alone produced 61,688,975,628 bytes (57.452336 GiB) in 180.805 s.
+Compression plus age produced 61,704,036,594 bytes in 178.157 s. These are
+single-run observations using `fastest`, four workers, and parallel blocks;
+the small timing difference between these two sequential runs does not measure
+isolated encryption overhead. Both include source checksum verification and tar
+framing, and exclude output-file writes and upload. No encrypted archive was retained.
+
+The one-time conversion of the legacy bundle took 1,162.74 s, separately from
+compression. This was not a fresh capture of the running stack. New captures
+copy the existing top layer; the historical flattened checkpoint required
+reconstructing a delta against its recorded base. Restoring the converted
+bundle reconnects the live disks to those bases for subsequent captures.
 
 ## Registry storage
 
@@ -224,3 +261,22 @@ This validates the independent PF profile. GTA hardware steering forwarding
 and deletion after model serialization are covered separately by the mlx5
 model regression test; active VFs/SFs and remote firmware authorities are not
 covered by this acceptance run. See the [fixture instructions](../integration/stack-freeze-mlx5/README.md).
+
+## Convert a legacy flattened checkpoint
+
+For an existing plaintext checkpoint that retained original machine image hashes:
+
+```sh
+vm stack snapshot --bundle /srv/checkpoints/legacy --output /srv/checkpoints/overlays
+```
+
+This is an offline conversion of the same checkpoint instant, not a new live
+capture. The exact original images and their parent chains must already be in
+the local catalog. Each standalone disk becomes an overlay containing only
+the changes relative to its pinned base. Conversion verifies guest-visible
+disk contents before publication. RAM, TPM, device state and stack YAML are
+unchanged. The original bundle and running machines remain untouched.
+Password options are not supported for this conversion command.
+
+Stack bundle push/pull transfers these overlays and metadata; it does not
+automatically publish or pull the referenced base images.

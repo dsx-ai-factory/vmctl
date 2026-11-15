@@ -416,7 +416,7 @@ func (c Client) Pull(ctx context.Context, ref name.Reference, directory string) 
 	if err != nil {
 		return "", err
 	}
-	if b.Version != stackbundle.Version || (b.Protection == nil && len(b.Machines) == 0) || len(files) != len(m.Layers) {
+	if !stackbundle.SupportsVersion(b.Version) || (b.Protection == nil && len(b.Machines) == 0) || len(files) != len(m.Layers) {
 		return "", fmt.Errorf("stack artifact version or chunk count does not match")
 	}
 	expectedLayerType := layerType

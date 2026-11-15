@@ -254,7 +254,7 @@ func (c *CLI) stackCommand() *urfavecli.Command {
 				boolOption("check", "actively check VM health probes"), boolOption("quiet", "print stable name and health fields only", "q"),
 				durationOption("timeout", 2*time.Minute, "overall health-check deadline"))),
 			c.daemonActions(stackLeaf("freeze", "pause every stack machine and save a checkpoint bundle", "<stack>", stringOption("output", "", "new bundle directory outside the state directory"), boolOption("protect", "prompt for a snapshot password"))),
-			c.daemonActions(stackLeaf("snapshot", "pause every stack machine and save a checkpoint bundle", "<stack>", stringOption("output", "", "new bundle directory outside the state directory"), boolOption("protect", "prompt for a snapshot password"))),
+			c.daemonActions(stackLeaf("snapshot", "save a stack checkpoint or derive overlays from an existing bundle", "[stack]", stringOption("bundle", "", "existing plaintext checkpoint to convert to base-image overlays"), stringOption("output", "", "new bundle directory outside the state directory"), boolOption("protect", "prompt for a snapshot password"))),
 			c.daemonActions(stackLeaf("restore", "restore and resume every machine from a checkpoint bundle", "<bundle-directory>", boolOption("protect", "prompt for the snapshot password"))),
 			c.daemonActions(stackLeaf("stop", "stop stack machines", "[machine...]")),
 			c.daemonActions(stackLeaf("down", "destroy a stack", "[stack]",

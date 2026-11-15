@@ -24,9 +24,13 @@ import (
 	"github.com/NVIDIA/vmctl/internal/state"
 )
 
-const Version = 1
+const Version = 2
+
+// SupportsVersion retains read support for legacy flattened checkpoints.
+func SupportsVersion(version int) bool { return version == 1 || version == Version }
 
 type Machine struct {
+	BaseImage   string          `json:"base_image,omitempty"`
 	Spec        domain.Machine  `json:"spec"`
 	Accelerator string          `json:"accelerator"`
 	QEMUVersion string          `json:"qemu_version"`
@@ -51,6 +55,7 @@ type Runtime interface {
 }
 
 type Service struct {
+	Disks           DiskImages
 	Compression     compress.Settings
 	WithClaims      func(context.Context, []string, func(context.Context) error) error
 	Store           *state.Store
@@ -103,6 +108,7 @@ func (s Service) Freeze(ctx context.Context, stack, output string) (resultErr er
 		return err
 	}
 	bundle := Bundle{Version: Version, Stack: registration, CreatedAt: time.Now().UTC(), Machines: map[string]Machine{}}
+	parents := map[string]domain.Image{}
 	var ids []string
 	for _, machine := range all {
 		if machine.Stack != stack {
@@ -118,7 +124,12 @@ func (s Service) Freeze(ctx context.Context, stack, output string) (resultErr er
 		if err != nil {
 			return err
 		}
-		bundle.Machines[machine.Name] = Machine{Spec: machine, QEMUVersion: version, Files: map[string]File{}}
+		parent, err := s.resolveBase(ctx, machine.BackingImageHash, machine.Arch)
+		if err != nil {
+			return failure("checkpoint requires the machine immutable base image: "+machine.Name, err)
+		}
+		parents[machine.Name] = parent
+		bundle.Machines[machine.Name] = Machine{BaseImage: parent.Hash, Spec: machine, QEMUVersion: version, Files: map[string]File{}}
 		ids = append(ids, machine.ID)
 	}
 	if len(ids) == 0 {
@@ -217,7 +228,10 @@ func (s Service) Freeze(ctx context.Context, stack, output string) (resultErr er
 			if err := os.MkdirAll(dir, 0700); err != nil {
 				return err
 			}
-			if err := s.Runtime.CaptureDisk(ctx, frozen, "", filepath.Join(dir, "disk.qcow2")); err != nil {
+			if err := s.Runtime.CaptureDisk(ctx, frozen, parents[frozen.Name].DiskPath, filepath.Join(dir, "disk.qcow2")); err != nil {
+				return err
+			}
+			if err := s.canonicalizeOverlay(ctx, filepath.Join(dir, "disk.qcow2"), parents[frozen.Name]); err != nil {
 				return err
 			}
 			if err := s.Runtime.SaveExecution(ctx, frozen, filepath.Join(dir, "execution.bin")); err != nil {
@@ -376,7 +390,7 @@ func readBundleManifest(ctx context.Context, directory string, verify func(File)
 		}
 		return b, nil
 	}
-	if b.Version != Version || !validName(b.Stack.Name) || len(b.Machines) == 0 {
+	if !SupportsVersion(b.Version) || !validName(b.Stack.Name) || len(b.Machines) == 0 {
 		return b, failure("bundle version or stack identity is invalid", nil)
 	}
 	if b.StackYAML != nil {
@@ -394,6 +408,11 @@ func readBundleManifest(ctx context.Context, directory string, verify func(File)
 	for name, m := range b.Machines {
 		if name != m.Spec.Name || m.Spec.Stack != b.Stack.Name || ids[m.Spec.ID] {
 			return b, failure("bundle machine identity is invalid", nil)
+		}
+		if m.BaseImage != "" {
+			if b.Version < 2 || !validBaseHash(m.BaseImage) || m.Spec.BackingImageHash != m.BaseImage {
+				return b, failure("bundle base image identity is invalid", fmt.Errorf("machine %s", name))
+			}
 		}
 		ids[m.Spec.ID] = true
 		if err := validateMachine(m.Spec); err != nil {
@@ -473,6 +492,11 @@ func (s Service) restoreDirectory(ctx context.Context, directory string, persist
 		}
 		if _, err := os.Lstat(filepath.Join(s.Store.Dir(), "machines", chunk.Spec.ID)); !errors.Is(err, os.ErrNotExist) {
 			return failure("restore machine storage already exists", err)
+		}
+		if chunk.BaseImage != "" {
+			if _, err := s.resolveBase(ctx, chunk.BaseImage, chunk.Spec.Arch); err != nil {
+				return err
+			}
 		}
 		names = append(names, name)
 	}
@@ -591,6 +615,16 @@ func (s Service) restore(ctx context.Context, directory string, b Bundle, names 
 		m.Image = m.DiskPath
 		m.BackingImageID = ""
 		m.BackingImageHash = ""
+		if chunk.BaseImage != "" {
+			parent, err := s.resolveBase(ctx, chunk.BaseImage, m.Arch)
+			if err != nil {
+				return err
+			}
+			if err := s.restoreOverlay(ctx, m.DiskPath, parent); err != nil {
+				return err
+			}
+			m.Image, m.BackingImageID, m.BackingImageHash = chunk.Spec.Image, parent.ID, parent.Hash
+		}
 		if _, ok := chunk.Files["config-drive.img"]; ok {
 			m.ConfigDrivePath = filepath.Join(dir, "config-drive.img")
 		} else {

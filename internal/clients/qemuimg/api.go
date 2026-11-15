@@ -64,6 +64,7 @@ const (
 	OperationConvert       Operation = "qemu-img.convert"
 	OperationInspect       Operation = "qemu-img.inspect"
 	OperationRebase        Operation = "qemu-img.rebase"
+	OperationCompare       Operation = "qemu-img.compare"
 )
 
 var ErrNotInstalled = errors.New("qemu-img is not installed")

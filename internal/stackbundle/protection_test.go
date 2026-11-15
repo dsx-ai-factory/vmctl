@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -115,6 +116,7 @@ func TestProtectedRestoreKeepsManifestAfterCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Store = state.MustNew(t.TempDir())
+	fixtureBase(t, s.Store)
 	if err := os.MkdirAll(filepath.Join(s.Store.Dir(), "machines"), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -433,4 +435,72 @@ func TestProtectionParallelBlocksRoundTrip(t *testing.T) {
 	if !bytes.Equal(actual, content) {
 		t.Fatal("parallel compression changed asset contents")
 	}
+}
+
+// Read-only compression-only counterpart to TestMeasureProtectedSnapshot.
+func TestMeasureCompressedSnapshot(t *testing.T) {
+	directory := os.Getenv("VM_TEST_SNAPSHOT_DIRECTORY")
+	if directory == "" {
+		t.Skip("set VM_TEST_SNAPSHOT_DIRECTORY to measure an existing bundle")
+	}
+	start := time.Now()
+	b, err := readBundleManifest(t.Context(), directory, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Protection != nil {
+		t.Fatal("requires plaintext bundle")
+	}
+	files := map[string]File{}
+	if b.StackYAML != nil {
+		files[b.StackYAML.Path] = *b.StackYAML
+	}
+	for _, m := range b.Machines {
+		for _, f := range m.Files {
+			files[f.Path] = f
+		}
+	}
+	for _, d := range b.Devices {
+		for _, f := range d.Files {
+			files[f.Path] = f
+		}
+	}
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := root.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	output := &countWriter{writer: io.Discard}
+	z, err := compress.NewWriter(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := tar.NewWriter(z)
+	metadata, err := json.Marshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = archive.WriteHeader(&tar.Header{Name: "bundle.json", Mode: 0600, Size: int64(len(metadata)), Typeflag: tar.TypeReg})
+	if err == nil {
+		_, err = archive.Write(metadata)
+	}
+	for _, name := range names {
+		if err != nil {
+			break
+		}
+		err = archiveFile(t.Context(), root, archive, files[name])
+	}
+	if err := errors.Join(err, archive.Close(), z.Close()); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("compressed_bytes=%d compressed_gib=%.6f duration_seconds=%.3f (tar+zstd and source verification; excludes encryption, disk output and upload)", output.n, float64(output.n)/(1<<30), time.Since(start).Seconds())
 }
