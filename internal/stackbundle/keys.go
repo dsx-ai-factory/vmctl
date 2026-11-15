@@ -4,8 +4,6 @@
 package stackbundle
 
 import (
-	"strings"
-
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/guestenv"
 	"github.com/NVIDIA/vmctl/internal/identity"
@@ -41,7 +39,7 @@ func (b Bundle) validateSSHKey() error {
 		return err
 	}
 	for _, machine := range b.Machines {
-		if strings.TrimSpace(machine.Spec.Env[guestenv.SSHAuthorizedKeyEnvironment]) != strings.TrimSpace(public) {
+		if err := identity.SamePublicKey(machine.Spec.Env[guestenv.SSHAuthorizedKeyEnvironment], public); err != nil {
 			return failure("snapshot machine does not authorize its stack SSH key", nil)
 		}
 	}

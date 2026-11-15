@@ -48,7 +48,7 @@ func keyedFixture(t *testing.T) (Service, string, *testRuntime, identity.Key) {
 	}
 	for _, id := range []string{"one", "two", "three"} {
 		if _, err := s.Store.Update(t.Context(), id, func(m *domain.Machine) error {
-			m.Env = map[string]string{guestenv.SSHAuthorizedKeyEnvironment: strings.TrimSpace(public)}
+			m.Env = map[string]string{guestenv.SSHAuthorizedKeyEnvironment: strings.TrimSpace(strings.ReplaceAll(public, "vm-stack", "vm-managed"))}
 			return nil
 		}); err != nil {
 			t.Fatal(err)

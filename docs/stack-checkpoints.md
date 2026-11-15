@@ -80,6 +80,13 @@ Existing unprotected snapshots remain supported. New stacks use a per-stack SSH
 identity, and their snapshots require protection; a capture without a password
 fails before pausing any machine.
 
+Existing stacks retain their current SSH identity during database migration:
+the existing global key is imported once into the keys table and associated
+with every previously unbound stack. Migration does not contact guests, change
+authorized keys, or require machines to be running. These stacks continue to
+share their original key; newly created stacks receive independent keys.
+Snapshots carrying an imported identity require password protection too.
+
 A protected directory contains a small public `bundle.json` describing only
 the format, ciphertext size and checksum, plus `snapshot.tar.zst.age`.
 All original assets and the original manifest, including stack YAML, machine
