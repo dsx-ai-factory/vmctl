@@ -242,7 +242,7 @@ func (c *CLI) stackCommand() *urfavecli.Command {
 			c.localActions(stackLeaf("config", "print normalized stack configuration", "")),
 			c.daemonActions(stackLeaf("build", "build stack images", "[target...]", boolOption("no-cache", "build even when inputs match current images"))),
 			c.daemonActions(stackLeaf("push", "publish stack images or a frozen bundle", "[vm... | reference]", stringOption("bundle", "", "frozen bundle directory to publish"), boolOption("replace", "replace conflicting remote tags"))),
-			c.daemonActions(stackLeaf("pull", "pull stack images or a frozen bundle", "[vm... | reference]", stringOption("output", "", "new directory for a frozen bundle"), boolOption("replace", "replace conflicting local image tags"))),
+			c.daemonActions(stackLeaf("pull", "pull all remote stack assets or a frozen bundle", "[vm... | reference]", stringOption("output", "", "new directory for a frozen bundle"), boolOption("replace", "replace conflicting local image tags"))),
 			c.daemonActions(stackLeaf("up", "create and start a stack", "",
 				boolOption("build", "build stack images before creating machines"),
 				boolOption("no-cache", "build even when image inputs match"),

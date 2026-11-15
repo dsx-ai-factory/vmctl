@@ -231,6 +231,16 @@ before the first upload, then publishes those immutable versions. An inferred
 or local-only build tag is rejected. Image-only entries are reported as skipped.
 `vm stack pull` fetches registry-backed VM images, including entries with build
 recipes, and records their complete canonical references as local names.
+It also pulls remote `devices.*.image` packages for the host and
+`vms.*.firmware.image` packages for each guest architecture. Without VM keys,
+all declared remote device packages are included, even if unattached; with VM
+keys, only their device and firmware dependencies are included. Shared package
+references transfer once per required platform. Explicit pulls check the registry
+even for cached packages; digest references retain their exact identity. Local
+device source directories and firmware paths are not downloaded or built.
+Package transfers report their kind, reference, digest, and architecture.
+`--replace` applies to VM image tag conflicts; package caches retain immutable
+versions while updating their reference to the fetched version.
 Local-only entries are reported as skipped. Both commands require format 0.7,
 accept optional VM keys, deduplicate shared references, never build or capture
 running VMs, and report completed transfers if a later transfer fails.

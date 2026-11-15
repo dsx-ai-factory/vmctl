@@ -199,8 +199,11 @@ staging directory before publishing the completed bundle. Allow space for
 compressed chunks when pushing and the complete uncompressed bundle when
 pulling. This artifact is a frozen checkpoint, not a runnable container image.
 
-Without `--bundle` or `--output`, `stack push` and `stack pull` retain their
-existing YAML-based VM image behavior.
+Without `--bundle` or `--output`, `stack push` publishes YAML-declared VM image
+build outputs. `vm stack pull -f stack.yaml` fetches remote VM images, device
+packages, and firmware packages declared in that YAML. This is separate from
+downloading a checkpoint. A YAML tag may have moved since capture: restore
+still requires the exact base image hash recorded in the checkpoint.
 
 ## Supported configurations
 

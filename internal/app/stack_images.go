@@ -46,9 +46,18 @@ type StackImageSkip struct {
 	Reason  string
 }
 
+// StackPackageTransfer identifies a cached device or firmware package.
+type StackPackageTransfer struct {
+	Kind         string
+	Reference    string
+	Digest       string
+	Architecture string
+}
+
 // StackImageTransferResponse retains completed work if a later transfer fails.
-// Publishing several images is deliberately not a registry transaction.
+// Multiple asset transfers are not a registry transaction.
 type StackImageTransferResponse struct {
+	Packages    []StackPackageTransfer
 	Transferred []StackImageTransfer
 	Skipped     []StackImageSkip
 }
@@ -215,6 +224,10 @@ func (s stackApplication) pull(ctx context.Context, request StackPullRequest) (S
 		return response, err
 	}
 	response.Skipped = skipped
+	packages, err := s.stackPackageSelections(request.Config, machines, len(request.Targets) == 0)
+	if err != nil {
+		return response, err
+	}
 	if len(selected) != 0 && s.config.PullImage == nil {
 		return response, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stack image pull capability is unavailable",
 			Fields: []diagnostic.Field{{Label: "stack", Value: request.Config.Name}}}
@@ -232,6 +245,9 @@ func (s stackApplication) pull(ctx context.Context, request StackPullRequest) (S
 		if err := s.checkImageArchitectures(request.Config, selection.machines, result.Image); err != nil {
 			return response, err
 		}
+	}
+	if err := s.pullStackPackages(ctx, request.Config, packages, &response); err != nil {
+		return response, err
 	}
 	return response, nil
 }

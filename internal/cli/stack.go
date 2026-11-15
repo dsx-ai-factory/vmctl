@@ -337,6 +337,9 @@ func (c *CLI) printStackImageTransfers(operation string, response app.StackImage
 		}
 		c.printStdoutf("%s\t%s\t%s\n", operation, oneLine(transfer.Reference), oneLine(identity))
 	}
+	for _, transfer := range response.Packages {
+		c.printStdoutf("%s\t%s\t%s\t%s\t%s\n", operation, oneLine(transfer.Kind), oneLine(transfer.Reference), oneLine(transfer.Digest), oneLine(transfer.Architecture))
+	}
 	for _, skipped := range response.Skipped {
 		c.printStdoutf("skipped\t%s\t%s\t%s\n", oneLine(skipped.Machine), oneLine(skipped.Image), oneLine(skipped.Reason))
 	}
