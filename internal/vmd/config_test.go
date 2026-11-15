@@ -17,6 +17,9 @@ func TestConfigurationSnapshotRoundTripsInRequest(t *testing.T) {
 	config := vmdconfig.Default()
 	config.DefaultImageRegistry = "registry.example.com"
 	config.ImageValidationTimeout = 47 * time.Minute
+	config.Compression.Level = "better"
+	config.Compression.Workers = 2
+	config.Compression.ParallelBlocks = false
 	snapshot, err := newConfigurationSnapshot(config)
 	if err != nil {
 		t.Fatal(err)

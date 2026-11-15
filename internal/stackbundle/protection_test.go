@@ -13,14 +13,15 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"filippo.io/age"
+	"github.com/NVIDIA/vmctl/internal/compress"
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/state"
-	"github.com/klauspost/compress/zstd"
 )
 
 func TestProtectionRoundTripAndAuthentication(t *testing.T) {
@@ -167,12 +168,28 @@ func TestMeasureProtectedSnapshot(t *testing.T) {
 	if directory == "" {
 		t.Skip("set VM_TEST_SNAPSHOT_DIRECTORY to measure an existing bundle")
 	}
+	workers := compress.Default().Workers
+	if value := os.Getenv("VM_TEST_SNAPSHOT_WORKERS"); value != "" {
+		var err error
+		workers, err = strconv.Atoi(value)
+		if err != nil || workers < 1 {
+			t.Fatal("invalid worker count")
+		}
+	}
+	concurrentBlocks := compress.Default().ParallelBlocks
+	if value := os.Getenv("VM_TEST_SNAPSHOT_CONCURRENT_BLOCKS"); value != "" {
+		var err error
+		concurrentBlocks, err = strconv.ParseBool(value)
+		if err != nil {
+			t.Fatal("invalid concurrent blocks setting")
+		}
+	}
 	output := &countWriter{writer: io.Discard}
 	start := time.Now()
-	if err := WriteProtected(t.Context(), directory, output, rand.Text()); err != nil {
+	if err := writeProtected(t.Context(), directory, output, rand.Text(), compress.Settings{Level: "fastest", Workers: workers, ParallelBlocks: concurrentBlocks}); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("encrypted_bytes=%d encrypted_gib=%.6f duration_seconds=%.3f (includes source verification; excludes disk output and upload)", output.n, float64(output.n)/(1<<30), time.Since(start).Seconds())
+	t.Logf("workers=%d concurrent_blocks=%t encrypted_bytes=%d encrypted_gib=%.6f duration_seconds=%.3f (includes source verification; excludes disk output and upload)", workers, concurrentBlocks, output.n, float64(output.n)/(1<<30), time.Since(start).Seconds())
 }
 
 func TestProtectionRejectsCorruptionCancellationAndOverwrite(t *testing.T) {
@@ -227,7 +244,7 @@ func TestProtectedArchiveRejectsUnsafeEntries(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			compressed, err := zstd.NewWriter(encrypted)
+			compressed, err := compress.NewWriter(encrypted)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -265,5 +282,155 @@ func TestProtectedArchiveRejectsUnsafeEntries(t *testing.T) {
 				t.Fatal("unsafe archive left files")
 			}
 		})
+	}
+}
+
+func TestProtectionVerifiesAssetsDuringStreaming(t *testing.T) {
+	s, plain, _ := fixture(t)
+	if err := s.Freeze(t.Context(), "cluster", plain); err != nil {
+		t.Fatal(err)
+	}
+	asset := filepath.Join(plain, "cluster", "one", "disk.qcow2")
+	original, err := os.ReadFile(asset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(original) == 0 {
+		t.Fatal("expected nonempty fixture disk")
+	}
+	original[0] ^= 0xff
+	if err := os.WriteFile(asset, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Manifest validation must not hash assets. The streaming pass owns that
+	// verification and must reject even same-length corruption before publication.
+	if _, err := readBundleManifest(t.Context(), plain, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Read(t.Context(), plain); err == nil {
+		t.Fatal("Read accepted corruption")
+	}
+	parent := t.TempDir()
+	output := filepath.Join(parent, "protected")
+	if err := Protect(t.Context(), plain, output, "password"); err == nil || !strings.Contains(err.Error(), "snapshot asset changed during protection") {
+		t.Fatalf("expected streaming checksum failure, got %v", err)
+	}
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatal("failed protection retained output or staging")
+	}
+}
+
+func TestValidateFileDescriptor(t *testing.T) {
+	valid := File{Path: "cluster/one/disk.qcow2", SHA256: strings.Repeat("a", 64), Size: 1}
+	if err := validateFileDescriptor(valid); err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []func(*File){
+		func(f *File) { f.Size = -1 },
+		func(f *File) { f.SHA256 = strings.Repeat("g", 64) },
+		func(f *File) { f.SHA256 = "aa" },
+		func(f *File) { f.Path = "../disk" },
+		func(f *File) { f.Path = "cluster/./disk" },
+	} {
+		invalid := valid
+		change(&invalid)
+		if err := validateFileDescriptor(invalid); err == nil {
+			t.Fatalf("accepted invalid descriptor: %+v", invalid)
+		}
+	}
+}
+
+func TestProtectionRejectsConflictingAssetDescriptors(t *testing.T) {
+	s, plain, _ := fixture(t)
+	if err := s.Freeze(t.Context(), "cluster", plain); err != nil {
+		t.Fatal(err)
+	}
+	b, err := Read(t.Context(), plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	machine := b.Machines["one"]
+	conflict := machine.Files["disk.qcow2"]
+	conflict.Size++
+	machine.Files["./disk.qcow2"] = conflict
+	data, err := json.Marshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(plain, "bundle.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if err := WriteProtected(t.Context(), plain, &output, "password"); err == nil || !strings.Contains(err.Error(), "bundle file descriptors conflict") {
+		t.Fatalf("expected conflicting descriptors to fail, got %v", err)
+	}
+	if output.Len() != 0 {
+		t.Fatal("wrote ciphertext before rejecting conflicting metadata")
+	}
+}
+
+func TestProtectionParallelBlocksRoundTrip(t *testing.T) {
+	s, plain, _ := fixture(t)
+	if err := s.Freeze(t.Context(), "cluster", plain); err != nil {
+		t.Fatal(err)
+	}
+	b, err := Read(t.Context(), plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Exceed three 16 MiB compression jobs to exercise job boundaries and overlap.
+	content := bytes.Repeat([]byte("parallel snapshot disk contents\n"), (50<<20)/31+1)
+	for offset := 0; offset < len(content); offset += 1 << 20 {
+		content[offset] = byte(offset >> 20)
+	}
+	asset := b.Machines["one"].Files["disk.qcow2"].Path
+	if err := os.WriteFile(filepath.Join(plain, asset), content, 0600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := describeFile(t.Context(), plain, asset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Machines["one"].Files["disk.qcow2"] = file
+	metadata, err := json.Marshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(plain, "bundle.json"), metadata, 0600); err != nil {
+		t.Fatal(err)
+	}
+	encrypted := t.TempDir()
+	var ciphertext bytes.Buffer
+	if err := writeProtected(t.Context(), plain, &ciphertext, "test password", compress.Default()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(encrypted, protectedPayload), ciphertext.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	payload, err := describeFile(t.Context(), encrypted, protectedPayload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelope, err := json.Marshal(Bundle{Version: Version, Protection: &Protection{Format: protectionFormat, Payload: payload}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(encrypted, "bundle.json"), envelope, 0600); err != nil {
+		t.Fatal(err)
+	}
+	restored := filepath.Join(t.TempDir(), "restored")
+	if err := Unprotect(t.Context(), encrypted, restored, "test password"); err != nil {
+		t.Fatal(err)
+	}
+	actual, err := os.ReadFile(filepath.Join(restored, asset))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(actual, content) {
+		t.Fatal("parallel compression changed asset contents")
 	}
 }

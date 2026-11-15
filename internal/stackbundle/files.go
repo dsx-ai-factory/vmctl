@@ -23,6 +23,14 @@ type File struct {
 	Size   int64  `json:"size"`
 }
 
+func validateFileDescriptor(file File) error {
+	digest, err := hex.DecodeString(file.SHA256)
+	if !filepath.IsLocal(file.Path) || filepath.Clean(file.Path) != file.Path || file.Size < 0 || err != nil || len(digest) != sha256.Size || hex.EncodeToString(digest) != file.SHA256 {
+		return failure("bundle file descriptor is invalid", fmt.Errorf("%s", file.Path))
+	}
+	return nil
+}
+
 func validName(name string) bool {
 	return name != "" && name != "." && name != ".." && filepath.Base(name) == name && !strings.ContainsAny(name, "\\\x00")
 }

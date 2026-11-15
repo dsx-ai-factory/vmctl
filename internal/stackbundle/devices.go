@@ -140,7 +140,7 @@ func (s Service) captureDevices(ctx context.Context, b *Bundle, staging string, 
 	return nil
 }
 
-func validateDeviceChunks(ctx context.Context, b Bundle, directory string) error {
+func validateDeviceChunks(b Bundle, check func(File) error) error {
 	ids := map[string]bool{}
 	for name, d := range b.Devices {
 		if !validName(name) || name != deviceChunkName(b.Stack.Name, d.Spec.Name) || !validName(d.Spec.ID) || ids[d.Spec.ID] || d.Spec.Stack != b.Stack.Name {
@@ -159,12 +159,8 @@ func validateDeviceChunks(ctx context.Context, b Bundle, directory string) error
 			if !filepath.IsLocal(key) || file.Path != filepath.Join(b.Stack.Name, ".devices", name, key) {
 				return failure("bundle device chunk path is invalid", nil)
 			}
-			actual, err := describeFile(ctx, directory, file.Path)
-			if err != nil {
-				return err
-			}
-			if actual != file {
-				return failure("bundle device chunk checksum or size does not match", fmt.Errorf("device %s, chunk %s", name, key))
+			if err := check(file); err != nil {
+				return failure("bundle device chunk cannot be verified", err)
 			}
 		}
 		for _, p := range d.Spec.Ports {

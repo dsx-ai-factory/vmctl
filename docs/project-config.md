@@ -61,6 +61,41 @@ file also declares `state-dir`.
 Unknown keys, empty values, malformed YAML, and multiple YAML documents fail
 closed. Paths are not subject to shell or environment-variable expansion.
 
+## Compression
+
+Images, device packages, and stack snapshots share vmctl's compression settings.
+New artifacts use zstd; existing gzip artifacts remain readable. Configure new
+writes in `.vm.cfg`:
+
+```yaml
+compression:
+  level: fastest
+  workers: 4
+  parallel-blocks: true
+```
+
+These are the defaults. `level` accepts `fastest`, `default`, `better`, or `best`.
+`workers` accepts integers from 1 to 32. `parallel-blocks` enables compression of
+independent sections concurrently; it has no effect with one worker. Higher levels
+trade CPU time for smaller output. More workers increase memory and CPU use per
+stream; concurrent image-layer transfers can have several streams active at once.
+Use `workers: 1` to reduce resource use.
+
+The CLI copies these values into `VMDConfig.Compression` for each daemon request.
+There is no mutable process-wide compression configuration. Reader settings are
+independent of these writer choices, so changing them does not prevent reading an
+older artifact. The codec is identified by the artifact's format or OCI layer
+media type, not by the project's current configuration.
+
+New zstd image/device/stack layers require a reader that supports them; older
+vmctl versions that only accept gzip layers must be upgraded. The daemon request
+configuration version also changes, requiring matching client and daemon builds.
+
+The shared `internal/compress` package owns `Format = "zstd"`, codec selection,
+and decoding of legacy gzip. Its zstd implementation is
+[`github.com/klauspost/compress`](https://github.com/klauspost/compress/blob/v1.20.3/LICENSE),
+under the BSD 3-Clause license. Artifact callers use standard Go I/O interfaces.
+
 ## Machine list output
 
 The optional `output.ps.columns` list selects and orders the human-readable

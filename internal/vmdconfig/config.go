@@ -9,6 +9,7 @@ package vmdconfig
 import (
 	"time"
 
+	"github.com/NVIDIA/vmctl/internal/compress"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/logging"
 	"github.com/NVIDIA/vmctl/internal/registryhost"
@@ -21,31 +22,32 @@ import (
 // The value is designed to be copied once per request. Callers must validate a
 // complete snapshot before using it; zero values never imply defaults.
 type VMDConfig struct {
-	LogLevel                     logging.Level `json:"log_level"`
-	DefaultImageRegistry         string        `json:"default_image_registry,omitempty"`
-	RequestTimeout               time.Duration `json:"request_timeout"`
-	ActionTimeout                time.Duration `json:"action_timeout"`
-	ReconciliationTimeout        time.Duration `json:"reconciliation_timeout"`
-	StartupReconciliationTimeout time.Duration `json:"startup_reconciliation_timeout"`
-	ImageValidationTimeout       time.Duration `json:"image_validation_timeout"`
-	ImageBuildTimeout            time.Duration `json:"image_build_timeout"`
-	ImagePackTimeout             time.Duration `json:"image_pack_timeout"`
-	ImageUnpackTimeout           time.Duration `json:"image_unpack_timeout"`
-	ImagePullTimeout             time.Duration `json:"image_pull_timeout"`
-	ImagePushTimeout             time.Duration `json:"image_push_timeout"`
-	DiskCloneTimeout             time.Duration `json:"disk_clone_timeout"`
-	RuntimeLaunchTimeout         time.Duration `json:"runtime_launch_timeout"`
-	GracefulShutdownTimeout      time.Duration `json:"graceful_shutdown_timeout"`
-	ForcedShutdownTimeout        time.Duration `json:"forced_shutdown_timeout"`
-	RuntimeControlTimeout        time.Duration `json:"runtime_control_timeout"`
-	RuntimeObservationTimeout    time.Duration `json:"runtime_observation_timeout"`
-	NetworkOperationTimeout      time.Duration `json:"network_operation_timeout"`
-	NetworkNamespaceStopTimeout  time.Duration `json:"network_namespace_stop_timeout"`
-	DatabaseLockTimeout          time.Duration `json:"database_lock_timeout"`
-	PublicationTimeout           time.Duration `json:"publication_timeout"`
-	PowerRequestTimeout          time.Duration `json:"power_request_timeout"`
-	CleanupTimeout               time.Duration `json:"cleanup_timeout"`
-	FinalizationTimeout          time.Duration `json:"finalization_timeout"`
+	Compression                  compress.Settings `json:"compression"`
+	LogLevel                     logging.Level     `json:"log_level"`
+	DefaultImageRegistry         string            `json:"default_image_registry,omitempty"`
+	RequestTimeout               time.Duration     `json:"request_timeout"`
+	ActionTimeout                time.Duration     `json:"action_timeout"`
+	ReconciliationTimeout        time.Duration     `json:"reconciliation_timeout"`
+	StartupReconciliationTimeout time.Duration     `json:"startup_reconciliation_timeout"`
+	ImageValidationTimeout       time.Duration     `json:"image_validation_timeout"`
+	ImageBuildTimeout            time.Duration     `json:"image_build_timeout"`
+	ImagePackTimeout             time.Duration     `json:"image_pack_timeout"`
+	ImageUnpackTimeout           time.Duration     `json:"image_unpack_timeout"`
+	ImagePullTimeout             time.Duration     `json:"image_pull_timeout"`
+	ImagePushTimeout             time.Duration     `json:"image_push_timeout"`
+	DiskCloneTimeout             time.Duration     `json:"disk_clone_timeout"`
+	RuntimeLaunchTimeout         time.Duration     `json:"runtime_launch_timeout"`
+	GracefulShutdownTimeout      time.Duration     `json:"graceful_shutdown_timeout"`
+	ForcedShutdownTimeout        time.Duration     `json:"forced_shutdown_timeout"`
+	RuntimeControlTimeout        time.Duration     `json:"runtime_control_timeout"`
+	RuntimeObservationTimeout    time.Duration     `json:"runtime_observation_timeout"`
+	NetworkOperationTimeout      time.Duration     `json:"network_operation_timeout"`
+	NetworkNamespaceStopTimeout  time.Duration     `json:"network_namespace_stop_timeout"`
+	DatabaseLockTimeout          time.Duration     `json:"database_lock_timeout"`
+	PublicationTimeout           time.Duration     `json:"publication_timeout"`
+	PowerRequestTimeout          time.Duration     `json:"power_request_timeout"`
+	CleanupTimeout               time.Duration     `json:"cleanup_timeout"`
+	FinalizationTimeout          time.Duration     `json:"finalization_timeout"`
 	// StrictHostKeyChecking makes vm shell, vm cp, and SSH readiness probes
 	// verify guest host keys against the managed known_hosts file. Off by
 	// default: guest host keys are neither verified nor recorded.
@@ -57,6 +59,7 @@ type VMDConfig struct {
 // phase-specific failure detection.
 func Default() VMDConfig {
 	return VMDConfig{
+		Compression:                  compress.Default(),
 		LogLevel:                     logging.LevelInfo,
 		RequestTimeout:               24 * time.Hour,
 		ActionTimeout:                12 * time.Hour,
@@ -148,7 +151,7 @@ func (c VMDConfig) Validate() error {
 			return invalidTimeout(value, "no greater than action_timeout ("+c.ActionTimeout.String()+")")
 		}
 	}
-	return nil
+	return c.Compression.Validate()
 }
 
 type timeoutValue struct {

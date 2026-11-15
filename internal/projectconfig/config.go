@@ -33,13 +33,20 @@ type OutputConfig struct {
 	PSColumns []machineview.Column
 }
 
+type fileCompressionConfig struct {
+	Level          *string `yaml:"level,omitempty"`
+	Workers        *int    `yaml:"workers,omitempty"`
+	ParallelBlocks *bool   `yaml:"parallel-blocks,omitempty"`
+}
+
 type fileConfig struct {
-	StateDir        *string           `yaml:"state-dir,omitempty"`
-	LogLevel        *string           `yaml:"log-level,omitempty"`
-	DefaultRegistry *string           `yaml:"default-registry,omitempty"`
-	Output          *fileOutputConfig `yaml:"output,omitempty"`
-	Timeouts        map[string]string `yaml:"timeouts,omitempty"`
-	SSH             *fileSSHConfig    `yaml:"ssh,omitempty"`
+	Compression     *fileCompressionConfig `yaml:"compression,omitempty"`
+	StateDir        *string                `yaml:"state-dir,omitempty"`
+	LogLevel        *string                `yaml:"log-level,omitempty"`
+	DefaultRegistry *string                `yaml:"default-registry,omitempty"`
+	Output          *fileOutputConfig      `yaml:"output,omitempty"`
+	Timeouts        map[string]string      `yaml:"timeouts,omitempty"`
+	SSH             *fileSSHConfig         `yaml:"ssh,omitempty"`
 }
 
 type fileSSHConfig struct {
@@ -117,6 +124,21 @@ func Load(path string) (_ Config, returnErr error) {
 	}
 
 	config := Config{Path: path, VMDConfig: vmdconfig.Default()}
+	if raw.Compression != nil {
+		c := &config.VMDConfig.Compression
+		if raw.Compression.Level != nil {
+			c.Level = *raw.Compression.Level
+		}
+		if raw.Compression.Workers != nil {
+			c.Workers = *raw.Compression.Workers
+		}
+		if raw.Compression.ParallelBlocks != nil {
+			c.ParallelBlocks = *raw.Compression.ParallelBlocks
+		}
+		if err := c.Validate(); err != nil {
+			return Config{}, invalidConfig(path, "compression settings are invalid", err)
+		}
+	}
 	if raw.LogLevel != nil {
 		level, err := logging.ParseLevel(*raw.LogLevel)
 		if err != nil {

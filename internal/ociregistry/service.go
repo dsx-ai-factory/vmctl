@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/NVIDIA/vmctl/internal/compress"
 	"io"
 	"net/http"
 	"os"
@@ -78,8 +79,9 @@ type Metadata struct {
 }
 
 type Service struct {
-	Keychain  authn.Keychain
-	Transport http.RoundTripper
+	Compression compress.Settings
+	Keychain    authn.Keychain
+	Transport   http.RoundTripper
 }
 
 // Inspect reads and validates a remote VM image manifest and config without
@@ -130,7 +132,7 @@ func (s Service) Inspect(ctx context.Context, reference name.Reference) (Metadat
 }
 
 func (s Service) Push(ctx context.Context, reference name.Reference, vmiPath, vmHash, architecture string, replace bool) (_ Metadata, returnErr error) {
-	image, cleanup, err := imageFromVMI(ctx, vmiPath, vmHash, architecture)
+	image, cleanup, err := imageFromVMI(ctx, vmiPath, vmHash, architecture, s.Compression)
 	if err != nil {
 		return Metadata{}, err
 	}
@@ -141,7 +143,7 @@ func (s Service) Push(ctx context.Context, reference name.Reference, vmiPath, vm
 // PushBundle encodes OCI blobs directly from a verified immutable disk chain.
 // The caller owns directory and must remove it after the transfer completes.
 func (s Service) PushBundle(ctx context.Context, reference name.Reference, bundle imageartifact.Bundle, directory string, replace bool) (Metadata, error) {
-	image, err := imageFromBundle(ctx, bundle, directory, productionChunkPolicy())
+	image, err := imageFromBundle(ctx, bundle, directory, productionChunkPolicy(), s.Compression)
 	if err != nil {
 		return Metadata{}, err
 	}
@@ -194,7 +196,7 @@ func (s Service) Pull(ctx context.Context, reference name.Reference, destination
 	if err != nil {
 		return Metadata{}, fmt.Errorf("create downloaded vm image artifact: %w", err)
 	}
-	writeErr := imageartifact.Write(output, bundle.Image, bundle.Layers)
+	writeErr := imageartifact.WriteWithSettings(output, bundle.Image, s.Compression, bundle.Layers)
 	if writeErr == nil {
 		writeErr = output.Sync()
 	}
@@ -313,7 +315,7 @@ func pullRegistryImage(
 		return imageartifact.Bundle{}, Metadata{}, fmt.Errorf("OCI manifest, config, and vm image blob counts do not match")
 	}
 	for _, descriptor := range manifest.Layers {
-		if descriptor.MediaType != types.OCILayer || descriptor.Size < 1 || descriptor.Size > maximumBlobSize {
+		if (descriptor.MediaType != types.MediaType(compress.OCILayerMediaType) && descriptor.MediaType != types.MediaType(compress.LegacyOCILayerMediaType)) || descriptor.Size < 1 || descriptor.Size > maximumBlobSize {
 			return imageartifact.Bundle{}, Metadata{}, fmt.Errorf("vm image blob descriptor is invalid")
 		}
 	}
@@ -387,7 +389,7 @@ func downloadPhysicalLayersWithJobs(ctx context.Context, layers []v1.Layer, desc
 	archives := make([]string, len(layers))
 	jobs := make(chan int, len(layers))
 	for index := range layers {
-		archives[index] = filepath.Join(root, fmt.Sprintf("blob-%06d.tar.gz", index))
+		archives[index] = filepath.Join(root, fmt.Sprintf("blob-%06d.tar."+compress.Format, index))
 		jobs <- index
 	}
 	close(jobs)
@@ -552,15 +554,15 @@ func (s Service) pullLegacyBundle(ctx context.Context, image v1.Image, manifest 
 	return bundle, metadata, nil
 }
 
-func imageFromVMI(ctx context.Context, path, vmHash, architecture string) (_ v1.Image, _ func() error, returnErr error) {
-	return imageFromVMIWithPolicyContext(ctx, path, vmHash, architecture, productionChunkPolicy())
+func imageFromVMI(ctx context.Context, path, vmHash, architecture string, settings ...compress.Settings) (_ v1.Image, _ func() error, returnErr error) {
+	return imageFromVMIWithPolicyContext(ctx, path, vmHash, architecture, productionChunkPolicy(), settings...)
 }
 
 func imageFromVMIWithPolicy(path, vmHash, architecture string, policy chunkPolicy) (_ v1.Image, _ func() error, returnErr error) {
 	return imageFromVMIWithPolicyContext(context.Background(), path, vmHash, architecture, policy)
 }
 
-func imageFromVMIWithPolicyContext(ctx context.Context, path, vmHash, architecture string, policy chunkPolicy) (_ v1.Image, _ func() error, returnErr error) {
+func imageFromVMIWithPolicyContext(ctx context.Context, path, vmHash, architecture string, policy chunkPolicy, settings ...compress.Settings) (_ v1.Image, _ func() error, returnErr error) {
 	temporary, err := os.MkdirTemp(filepath.Dir(path), ".vm-registry-push-")
 	if err != nil {
 		return nil, func() error { return nil }, fmt.Errorf("create temporary registry layer storage: %w", err)
@@ -589,7 +591,7 @@ func imageFromVMIWithPolicyContext(ctx context.Context, path, vmHash, architectu
 		return nil, cleanup, fmt.Errorf("vm image artifact does not match requested registry metadata")
 	}
 	// ReadBundle already verified the private extracted copy.
-	image, err := prepareBundle(ctx, bundle, temporary, policy, false)
+	image, err := prepareBundle(ctx, bundle, temporary, policy, false, settings...)
 	if err != nil {
 		return nil, cleanup, err
 	}
@@ -597,11 +599,11 @@ func imageFromVMIWithPolicyContext(ctx context.Context, path, vmHash, architectu
 	return image, cleanup, nil
 }
 
-func imageFromBundle(ctx context.Context, bundle imageartifact.Bundle, temporary string, policy chunkPolicy) (v1.Image, error) {
-	return prepareBundle(ctx, bundle, temporary, policy, true)
+func imageFromBundle(ctx context.Context, bundle imageartifact.Bundle, temporary string, policy chunkPolicy, settings ...compress.Settings) (v1.Image, error) {
+	return prepareBundle(ctx, bundle, temporary, policy, true, settings...)
 }
 
-func prepareBundle(ctx context.Context, bundle imageartifact.Bundle, temporary string, policy chunkPolicy, verifyContent bool) (v1.Image, error) {
+func prepareBundle(ctx context.Context, bundle imageartifact.Bundle, temporary string, policy chunkPolicy, verifyContent bool, settings ...compress.Settings) (v1.Image, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -644,7 +646,7 @@ func prepareBundle(ctx context.Context, bundle imageartifact.Bundle, temporary s
 		offset := int64(0)
 		for part, size := range chunkSizes[logicalIndex] {
 			plans = append(plans, physicalLayerPlan{
-				artifact: artifact, archive: filepath.Join(temporary, fmt.Sprintf("blob-%06d.tar.gz", physicalIndex)),
+				artifact: artifact, archive: filepath.Join(temporary, fmt.Sprintf("blob-%06d.tar."+compress.Format, physicalIndex)),
 				part: part, offset: offset, size: size, whole: len(chunkSizes[logicalIndex]) == 1,
 				verifyContent: verifyContent,
 			})
@@ -652,7 +654,9 @@ func prepareBundle(ctx context.Context, bundle imageartifact.Bundle, temporary s
 			physicalIndex++
 		}
 	}
-	ociLayers, err := preparePhysicalLayers(ctx, plans, preparePhysicalLayer)
+	ociLayers, err := preparePhysicalLayers(ctx, plans, func(ctx context.Context, plan physicalLayerPlan) (v1.Layer, error) {
+		return preparePhysicalLayerWithSettings(ctx, plan, settings...)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -766,6 +770,10 @@ func preparePhysicalLayersWithJobs(ctx context.Context, plans []physicalLayerPla
 }
 
 func preparePhysicalLayer(ctx context.Context, plan physicalLayerPlan) (v1.Layer, error) {
+	return preparePhysicalLayerWithSettings(ctx, plan)
+}
+
+func preparePhysicalLayerWithSettings(ctx context.Context, plan physicalLayerPlan, settings ...compress.Settings) (v1.Layer, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -775,11 +783,11 @@ func preparePhysicalLayer(ctx context.Context, plan physicalLayerPlan) (v1.Layer
 	}
 	var writeErr error
 	if plan.whole && plan.verifyContent {
-		writeErr = imageartifact.WriteVerifiedLayer(output, plan.artifact)
+		writeErr = imageartifact.WriteVerifiedLayer(output, plan.artifact, settings...)
 	} else if plan.whole {
-		writeErr = imageartifact.WriteLayer(output, plan.artifact)
+		writeErr = imageartifact.WriteLayer(output, plan.artifact, settings...)
 	} else {
-		writeErr = imageartifact.WriteLayerPart(output, plan.artifact, plan.part, plan.offset, plan.size)
+		writeErr = imageartifact.WriteLayerPart(output, plan.artifact, plan.part, plan.offset, plan.size, settings...)
 	}
 	if writeErr == nil {
 		writeErr = output.Sync()
@@ -795,7 +803,7 @@ func preparePhysicalLayer(ctx context.Context, plan physicalLayerPlan) (v1.Layer
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	layer, err := tarball.LayerFromFile(plan.archive, tarball.WithMediaType(types.OCILayer))
+	layer, err := tarball.LayerFromFile(plan.archive, tarball.WithMediaType(types.MediaType(compress.OCILayerMediaType)))
 	if err != nil {
 		return nil, fmt.Errorf("open registry image layer %q blob %d: %w", plan.artifact.Hash, plan.part, err)
 	}
@@ -843,7 +851,7 @@ func downloadLayer(ctx context.Context, layer v1.Layer, descriptor v1.Descriptor
 	if written != descriptor.Size {
 		return fmt.Errorf("downloaded vm image layer is %d bytes; expected %d", written, descriptor.Size)
 	}
-	downloaded, err := tarball.LayerFromFile(destination, tarball.WithMediaType(types.OCILayer))
+	downloaded, err := tarball.LayerFromFile(destination, tarball.WithMediaType(descriptor.MediaType))
 	if err != nil {
 		return fmt.Errorf("inspect downloaded vm image layer: %w", err)
 	}

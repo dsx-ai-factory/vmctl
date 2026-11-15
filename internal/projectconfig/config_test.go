@@ -240,3 +240,38 @@ func TestNearestConfigDecidesStrictHostKeyChecking(t *testing.T) {
 		t.Fatal("root .vm.cfg did not enable strict host key checking")
 	}
 }
+
+func TestCompressionSettings(t *testing.T) {
+	for _, test := range []struct {
+		name, config string
+		fail         bool
+	}{
+		{"override", "compression:\n  level: better\n  workers: 2\n  parallel-blocks: false\n", false},
+		{"zero", "compression:\n  workers: 0\n", true},
+		{"negative", "compression:\n  workers: -1\n", true},
+		{"excessive", "compression:\n  workers: 33\n", true},
+		{"level", "compression:\n  level: nonsense\n", true},
+		{"unknown", "compression:\n  unknown: true\n", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), Filename)
+			if err := os.WriteFile(path, []byte(test.config), 0600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := Load(path)
+			if test.fail {
+				if err == nil {
+					t.Fatal("accepted invalid compression config")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := got.VMDConfig.Compression
+			if c.Level != "better" || c.Workers != 2 || c.ParallelBlocks {
+				t.Fatalf("settings lost: %+v", c)
+			}
+		})
+	}
+}

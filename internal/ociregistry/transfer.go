@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/NVIDIA/vmctl/internal/compress"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -93,17 +94,21 @@ func NewTransferService(stateDir string, images ImageTransfer, configs ...vmdcon
 	}
 	return TransferService{
 		StateDir: stateDir, Images: images, PushTimeout: config.ImagePushTimeout, PullTimeout: config.ImagePullTimeout,
-		newTransport: defaultTransport, mkdirAll: os.MkdirAll, mkdirTemp: os.MkdirTemp,
+		newTransport: func() (Transport, error) { return defaultTransport(config.Compression) }, mkdirAll: os.MkdirAll, mkdirTemp: os.MkdirTemp,
 		removeAll: os.RemoveAll,
 	}
 }
 
-func defaultTransport() (Transport, error) {
+func defaultTransport(settings ...compress.Settings) (Transport, error) {
 	store, err := DefaultCredentialStore()
 	if err != nil {
 		return nil, err
 	}
-	return Service{Keychain: StoreKeychain{Store: store, Fallback: authn.DefaultKeychain}}, nil
+	compression := compress.Default()
+	if len(settings) > 0 {
+		compression = settings[0]
+	}
+	return Service{Compression: compression, Keychain: StoreKeychain{Store: store, Fallback: authn.DefaultKeychain}}, nil
 }
 
 func (s TransferService) Push(ctx context.Context, request PushRequest) (_ Metadata, returnErr error) {

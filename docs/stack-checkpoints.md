@@ -73,8 +73,9 @@ A protected directory contains a small public `bundle.json` describing only
 the format, ciphertext size and checksum, plus `snapshot.tar.zst.age`.
 All original assets and the original manifest, including stack YAML, machine
 configuration, TPM and device state, are inside the encrypted archive.
-Compression uses `github.com/klauspost/compress/zstd`, fastest level with four
-workers. Encryption uses `filippo.io/age`: a fresh random file key, an
+Compression uses vmctl’s shared `compress` package, defaulting to zstd at the
+fastest level with four workers and parallel blocks. See the request-scoped
+[compression settings](project-config.md#compression). Encryption uses `filippo.io/age`: a fresh random file key, an
 age scrypt password recipient (salted, work factor 18), and authenticated
 ChaCha20-Poly1305 streaming encryption. A plain password hash is not used as
 an encryption key. There is no password recovery without the password.
@@ -90,22 +91,45 @@ in owner-only local state so stack operations continue to work. Live restored
 machine storage is plaintext, just as for an ordinary restore.
 
 Protected registry transfers need no password: push uploads ciphertext directly
-without another gzip pass; pull returns the same protected directory. This first
+without another compression pass; pull returns the same protected directory. This first
 format uses one archive/layer, so it does not support per-machine downloads or
-reuse unchanged layers across newly encrypted snapshots. Existing unprotected
-bundles retain their per-file gzip layers.
+reuse unchanged layers across newly encrypted snapshots. Unprotected bundles use per-file zstd layers for new uploads; existing gzip
+layers remain readable.
 
 ### NICo measurement
 
 On Spark5 (ARM64), the 2026-11-15 NICo bundle measured 237.02 GiB before
-protection and 98.41 GiB as an encrypted stream (105,662,436,389 bytes).
-The production `WriteProtected` path took 1,070.729 seconds (17m 51s), including
-initial source verification and checksums during archive serialization.
-This streamed measurement excluded capture, archive disk writes, and upload;
-no encrypted archive was retained. It used the Go zstd/age implementation above,
-not the native `zstd` CLI. The opt-in `TestMeasureProtectedSnapshot` test accepts
-an existing bundle through `VM_TEST_SNAPSHOT_DIRECTORY` and generates its test
-password in memory.
+protection.
+
+| Protection implementation | Duration | Encrypted size |
+| --- | --- | --- |
+| Initial full verification pass, concurrency 4 | 1,070.729 s (17m 51s) | 98.405812 GiB |
+| Single-pass verification, concurrency 4, parallel blocks off | 734.629 s (12m 15s) | 98.405812 GiB |
+| Single-pass verification, concurrency 1 | 708.437 s (11m 48s) | 98.405812 GiB |
+| Single-pass verification, concurrency 4, parallel blocks on (current default) | 337.234 s (5m 37s) | 98.438236 GiB |
+
+Enabling `WithConcurrentBlocks(true)` splits the stream into compression jobs
+processed in parallel. Merely increasing `WithEncoderConcurrency` did not enable
+this mode in the earlier comparison. The current default took 52.4% less time
+than the single-worker implementation and 68.5% less time than the original.
+Encrypted output increased from 105,662,436,389 to 105,697,251,089 bytes:
+33.20 MiB (0.033%). During polling, resident memory reached approximately 735 MiB
+and CPU use approximately two cores; these are observed samples, not peak measurements.
+
+Manifest structure is validated first; asset size and SHA-256 are verified while
+streaming into the archive. Failed protection never publishes the staged bundle.
+Encryption and password derivation are unchanged. A multi-job round-trip test
+also verifies compatibility with the existing decryption and restore reader.
+
+These streamed measurements excluded capture, archive disk writes, and upload;
+no encrypted archive was retained. They used the Go zstd/age implementation above,
+not the native `zstd` CLI. Runs were sequential against the same existing snapshot;
+these are single-run observations, not a statistical benchmark.
+
+The opt-in `TestMeasureProtectedSnapshot` test accepts an existing bundle through
+`VM_TEST_SNAPSHOT_DIRECTORY`, optionally overrides encoder concurrency through
+`VM_TEST_SNAPSHOT_WORKERS` and parallel jobs through
+`VM_TEST_SNAPSHOT_CONCURRENT_BLOCKS`, and generates its test password in memory.
 
 ## Registry storage
 
@@ -130,7 +154,7 @@ an existing directory. Neither transfer command starts or stops machines;
 the restore prerequisites above still apply.
 
 The OCI artifact stores the bundle manifest as its config and each machine or
-shared-device file as a separate gzip-compressed blob, ordered by bundle path.
+shared-device file as a separate zstd-compressed blob, ordered by bundle path.
 Identical file contents share registry blobs. Transfers stream payloads;
 push temporarily stages compressed chunks on disk (under `TMPDIR`, or the
 system temporary directory), and pull verifies sizes and checksums in a private

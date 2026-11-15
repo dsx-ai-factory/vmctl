@@ -88,7 +88,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		}
 		networkManager := networkRuntime.Attachments
 		deviceService := &device.Service{Store: store}
-		devicePackages, err := devicepackage.New(store)
+		devicePackages, err := devicepackage.New(store, config.Compression)
 		if err != nil {
 			return Runtime{}, errors.Join(err, closeStore())
 		}
@@ -329,11 +329,11 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		if err != nil {
 			return Runtime{}, errors.Join(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stack registry credentials cannot be located", Cause: err}, closeStore())
 		}
-		stackRegistry := stackregistry.Client{Keychain: ociregistry.StoreKeychain{Store: credentials, Fallback: authn.DefaultKeychain}}
+		stackRegistry := stackregistry.Client{Compression: config.Compression, Keychain: ociregistry.StoreKeychain{Store: credentials, Fallback: authn.DefaultKeychain}}
 		stacks.PushBundle = stackRegistry.Push
 		stacks.PullBundle = stackRegistry.Pull
 		if checkpointRuntime, ok := dependencies.Backend.(stackbundle.Runtime); ok {
-			bundles := stackbundle.Service{Store: store, Runtime: checkpointRuntime, WithFrozen: resourceService.WithFrozenMachines, WithClaims: resourceService.WithMachineClaims, RestoreMachine: resourceService.RestoreFrozen, UnfreezeMachine: resourceService.Unfreeze}
+			bundles := stackbundle.Service{Compression: config.Compression, Store: store, Runtime: checkpointRuntime, WithFrozen: resourceService.WithFrozenMachines, WithClaims: resourceService.WithMachineClaims, RestoreMachine: resourceService.RestoreFrozen, UnfreezeMachine: resourceService.Unfreeze}
 			stacks.FreezeProtected = bundles.FreezeProtected
 			stacks.RestoreProtected = bundles.RestoreProtected
 			stacks.Freeze = bundles.Freeze

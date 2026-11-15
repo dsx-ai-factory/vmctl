@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/NVIDIA/vmctl/internal/compress"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -50,6 +51,7 @@ type Runtime interface {
 }
 
 type Service struct {
+	Compression     compress.Settings
 	WithClaims      func(context.Context, []string, func(context.Context) error) error
 	Store           *state.Store
 	Runtime         Runtime
@@ -319,7 +321,39 @@ func validateMachine(m domain.Machine) error {
 	return nil
 }
 
-func Read(ctx context.Context, directory string) (_ Bundle, resultErr error) {
+func Read(ctx context.Context, directory string) (Bundle, error) {
+	return readBundleManifest(ctx, directory, func(file File) error {
+		actual, err := describeFile(ctx, directory, file.Path)
+		if err != nil {
+			return err
+		}
+		if actual != file {
+			return failure("bundle chunk checksum or size does not match", fmt.Errorf("%s", file.Path))
+		}
+		return nil
+	})
+}
+
+// readBundleManifest validates metadata without reading asset contents when verify
+// is nil. Streaming consumers must verify every asset before publishing output.
+func readBundleManifest(ctx context.Context, directory string, verify func(File) error) (_ Bundle, resultErr error) {
+	files := map[string]File{}
+	check := func(file File) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := validateFileDescriptor(file); err != nil {
+			return err
+		}
+		if previous, ok := files[file.Path]; ok && previous != file {
+			return failure("bundle file descriptors conflict", fmt.Errorf("%s", file.Path))
+		}
+		files[file.Path] = file
+		if verify != nil {
+			return verify(file)
+		}
+		return nil
+	}
 	root, err := os.OpenRoot(directory)
 	if err != nil {
 		return Bundle{}, failure("bundle cannot be opened", err)
@@ -337,12 +371,8 @@ func Read(ctx context.Context, directory string) (_ Bundle, resultErr error) {
 		if err := b.ValidateProtection(); err != nil {
 			return b, err
 		}
-		actual, err := describeFile(ctx, directory, b.Protection.Payload.Path)
-		if err != nil {
+		if err := check(b.Protection.Payload); err != nil {
 			return b, err
-		}
-		if actual != b.Protection.Payload {
-			return b, failure("protected snapshot checksum or size does not match", nil)
 		}
 		return b, nil
 	}
@@ -353,11 +383,10 @@ func Read(ctx context.Context, directory string) (_ Bundle, resultErr error) {
 		if b.StackYAML.Path != "stack.yaml" {
 			return b, failure("bundle stack YAML path is invalid", nil)
 		}
-		actual, err := describeFile(ctx, directory, "stack.yaml")
-		if err != nil {
+		if err := check(*b.StackYAML); err != nil {
 			return b, failure("bundle stack YAML cannot be verified", err)
 		}
-		if actual != *b.StackYAML || b.Stack.SourceDigest != "sha256:"+actual.SHA256 {
+		if b.Stack.SourceDigest != "sha256:"+b.StackYAML.SHA256 {
 			return b, failure("bundle stack YAML checksum or size does not match", nil)
 		}
 	}
@@ -383,16 +412,12 @@ func Read(ctx context.Context, directory string) (_ Bundle, resultErr error) {
 			if !filepath.IsLocal(key) || file.Path != filepath.Join(b.Stack.Name, name, key) {
 				return b, failure("bundle chunk path is invalid", nil)
 			}
-			actual, err := describeFile(ctx, directory, file.Path)
-			if err != nil {
+			if err := check(file); err != nil {
 				return b, failure("bundle chunk cannot be verified", err)
-			}
-			if actual != file {
-				return b, failure("bundle chunk checksum or size does not match", fmt.Errorf("%s", file.Path))
 			}
 		}
 	}
-	if err := validateDeviceChunks(ctx, b, directory); err != nil {
+	if err := validateDeviceChunks(b, check); err != nil {
 		return b, err
 	}
 	return b, nil

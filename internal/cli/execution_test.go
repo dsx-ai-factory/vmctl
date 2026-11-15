@@ -78,6 +78,7 @@ func TestDaemonDispatchUsesProjectTimeoutSnapshot(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(project, ".vm.cfg"), []byte(
 		"state-dir: .state\n"+
 			"default-registry: registry.example.com\n"+
+			"compression:\n  level: better\n  workers: 2\n  parallel-blocks: false\n"+
 			"timeouts:\n"+
 			"  image-validation: 47m\n"+
 			"  power-request: 11m\n",
@@ -97,6 +98,9 @@ func TestDaemonDispatchUsesProjectTimeoutSnapshot(t *testing.T) {
 	}
 	if received.DefaultImageRegistry != "registry.example.com" || received.ImageValidationTimeout != 47*time.Minute || received.PowerRequestTimeout != 11*time.Minute {
 		t.Fatalf("dispatched daemon configuration = %#v", received)
+	}
+	if received.Compression.Level != "better" || received.Compression.Workers != 2 || received.Compression.ParallelBlocks {
+		t.Fatalf("compression settings were not dispatched: %+v", received.Compression)
 	}
 }
 

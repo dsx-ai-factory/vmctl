@@ -5,6 +5,7 @@ package stackregistry
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,7 +22,12 @@ import (
 	"github.com/NVIDIA/vmctl/internal/stackbundle"
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/registry"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/empty"
+	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/google/go-containerregistry/pkg/v1/static"
+	"github.com/google/go-containerregistry/pkg/v1/types"
 )
 
 func fixture(t *testing.T, payload string) string {
@@ -283,5 +289,54 @@ func TestProtectedRegistryRoundTrip(t *testing.T) {
 	}
 	if len(b.Machines) != 3 || len(b.Devices) != 1 {
 		t.Fatal("lost snapshot assets")
+	}
+}
+
+func TestPullLegacyGzipStack(t *testing.T) {
+	source := fixture(t, "legacy-")
+	b, err := stackbundle.Read(t.Context(), source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := chunks(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var layers []v1.Layer
+	for _, file := range files {
+		data, err := os.ReadFile(filepath.Join(source, file.Path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var payload bytes.Buffer
+		writer := gzip.NewWriter(&payload)
+		if _, err := writer.Write(data); err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		layers = append(layers, static.NewLayer(payload.Bytes(), legacyLayerType))
+	}
+	base, err := mutate.AppendLayers(empty.Image, layers...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := json.Marshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := checkpointImage{Image: mutate.MediaType(base, types.OCIManifestSchema1), config: config}
+	c := Client{}
+	ref := localRegistry(t)
+	if err := remote.Write(ref, legacy, c.options(t.Context())...); err != nil {
+		t.Fatal(err)
+	}
+	output := filepath.Join(t.TempDir(), "legacy")
+	if _, err := c.Pull(t.Context(), ref, output); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stackbundle.Read(t.Context(), output); err != nil {
+		t.Fatal(err)
 	}
 }

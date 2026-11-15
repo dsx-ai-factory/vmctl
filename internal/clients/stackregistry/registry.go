@@ -5,13 +5,13 @@
 package stackregistry
 
 import (
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/NVIDIA/vmctl/internal/compress"
 	"io"
 	"net/http"
 	"os"
@@ -34,14 +34,16 @@ import (
 const (
 	artifactType                       = "application/vnd.nvidia.vmctl.stack.checkpoint.v1"
 	configType         types.MediaType = artifactType + "+json"
-	layerType          types.MediaType = "application/vnd.nvidia.vmctl.stack.chunk.v1+gzip"
+	layerType          types.MediaType = "application/vnd.nvidia.vmctl.stack.chunk.v1+" + compress.Format
+	legacyLayerType    types.MediaType = "application/vnd.nvidia.vmctl.stack.chunk.v1+" + compress.LegacyFormat
 	protectedLayerType types.MediaType = "application/vnd.nvidia.vmctl.stack.protected.v1+age"
 	maxMetadata                        = 1 << 20
 )
 
 type Client struct {
-	Keychain  authn.Keychain
-	Transport http.RoundTripper
+	Compression compress.Settings
+	Keychain    authn.Keychain
+	Transport   http.RoundTripper
 }
 
 func (c Client) options(ctx context.Context) []remote.Option {
@@ -175,19 +177,19 @@ func (l fileLayer) Uncompressed() (io.ReadCloser, error) {
 	if err != nil {
 		return nil, err
 	}
-	z, err := gzip.NewReader(f)
+	z, err := compress.NewReader(f, compress.Format)
 	if err != nil {
 		return nil, errors.Join(err, f.Close())
 	}
-	return &gzipFile{Reader: z, file: f}, nil
+	return &compressedFile{ReadCloser: z, file: f}, nil
 }
 
-type gzipFile struct {
-	*gzip.Reader
+type compressedFile struct {
+	io.ReadCloser
 	file *os.File
 }
 
-func (f *gzipFile) Close() error { return errors.Join(f.Reader.Close(), f.file.Close()) }
+func (f *compressedFile) Close() error { return errors.Join(f.ReadCloser.Close(), f.file.Close()) }
 
 type contextReader struct {
 	ctx context.Context
@@ -201,7 +203,7 @@ func (r contextReader) Read(p []byte) (int, error) {
 	return r.r.Read(p)
 }
 
-func compress(ctx context.Context, root *os.Root, chunk stackbundle.File, path string) (_ v1.Layer, resultErr error) {
+func compressChunk(ctx context.Context, root *os.Root, chunk stackbundle.File, path string, settings ...compress.Settings) (_ v1.Layer, resultErr error) {
 	in, err := root.Open(chunk.Path)
 	if err != nil {
 		return nil, err
@@ -220,7 +222,10 @@ func compress(ctx context.Context, root *os.Root, chunk stackbundle.File, path s
 	}
 	defer func() { resultErr = errors.Join(resultErr, out.Close()) }()
 	compressedHash, plainHash := sha256.New(), sha256.New()
-	z := gzip.NewWriter(io.MultiWriter(out, compressedHash))
+	z, err := compress.NewWriter(io.MultiWriter(out, compressedHash), settings...)
+	if err != nil {
+		return nil, err
+	}
 	n, copyErr := io.Copy(z, io.TeeReader(contextReader{ctx, in}, plainHash))
 	if err := errors.Join(copyErr, z.Close()); err != nil {
 		return nil, err
@@ -279,7 +284,7 @@ func (c Client) Push(ctx context.Context, ref name.Reference, directory string, 
 			// Ciphertext is already compressed and authenticated; do not gzip it again.
 			layer, err = stageProtected(ctx, root, f, filepath.Join(staging, fmt.Sprint(index)))
 		} else {
-			layer, err = compress(ctx, root, f, filepath.Join(staging, fmt.Sprint(index)))
+			layer, err = compressChunk(ctx, root, f, filepath.Join(staging, fmt.Sprint(index)), c.Compression)
 		}
 		if err != nil {
 			return "", err
@@ -331,7 +336,11 @@ func extract(ctx context.Context, layer v1.Layer, chunk stackbundle.File, direct
 		return err
 	}
 	if media != protectedLayerType {
-		gz, err := gzip.NewReader(compressed)
+		format := compress.Format
+		if media == legacyLayerType {
+			format = compress.LegacyFormat
+		}
+		gz, err := compress.NewReader(compressed, format)
 		if err != nil {
 			return err
 		}
@@ -415,7 +424,7 @@ func (c Client) Pull(ctx context.Context, ref name.Reference, directory string) 
 		expectedLayerType = protectedLayerType
 	}
 	for _, l := range m.Layers {
-		if l.MediaType != expectedLayerType || l.Size < 0 || len(l.URLs) != 0 {
+		if (l.MediaType != expectedLayerType && !(b.Protection == nil && l.MediaType == legacyLayerType)) || l.Size < 0 || len(l.URLs) != 0 {
 			return "", fmt.Errorf("unsupported stack chunk descriptor")
 		}
 	}

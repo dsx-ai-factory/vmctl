@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/NVIDIA/vmctl/internal/compress"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -433,7 +434,7 @@ func prepareTestV2Image(t *testing.T, path, vmHash, architecture string) (v1.Ima
 		if writeErr != nil {
 			t.Fatal(writeErr)
 		}
-		ociLayers[index], err = tarball.LayerFromFile(archive, tarball.WithMediaType(types.OCILayer))
+		ociLayers[index], err = tarball.LayerFromFile(archive, tarball.WithMediaType(types.MediaType(compress.OCILayerMediaType)))
 		if err != nil {
 			t.Fatal(err)
 		}

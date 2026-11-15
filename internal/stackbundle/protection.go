@@ -17,8 +17,8 @@ import (
 	"sort"
 
 	"filippo.io/age"
+	"github.com/NVIDIA/vmctl/internal/compress"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
-	"github.com/klauspost/compress/zstd"
 	"golang.org/x/sys/unix"
 )
 
@@ -31,7 +31,7 @@ type Protection struct {
 	Payload File   `json:"payload"`
 }
 
-const protectionFormat = "tar+zstd+age-v1"
+const protectionFormat = "tar+" + compress.Format + "+age-v1"
 
 func (b Bundle) ValidateProtection() error {
 	if b.Version != Version || b.Protection == nil || b.Protection.Format != protectionFormat || b.Protection.Payload.Path != protectedPayload || b.Protection.Payload.Size <= 0 {
@@ -63,15 +63,20 @@ func IsProtected(directory string) (bool, error) {
 	return true, b.ValidateProtection()
 }
 
-// WriteProtected streams the entire verified bundle through zstd and age.
+// WriteProtected streams the entire bundle through zstd and age, verifying
+// asset checksums as it reads. Callers must discard output if it returns an error.
 // age generates a random file key and wraps it with a salted scrypt-derived
 // password key. No bespoke cryptographic construction is used here.
-func WriteProtected(ctx context.Context, directory string, output io.Writer, password string) (resultErr error) {
+func WriteProtected(ctx context.Context, directory string, output io.Writer, password string, settings ...compress.Settings) error {
+	return writeProtected(ctx, directory, output, password, settings...)
+}
+
+func writeProtected(ctx context.Context, directory string, output io.Writer, password string, settings ...compress.Settings) (resultErr error) {
 	recipient, err := age.NewScryptRecipient(password)
 	if err != nil {
 		return failure("snapshot password is invalid", err)
 	}
-	b, err := Read(ctx, directory)
+	b, err := readBundleManifest(ctx, directory, nil)
 	if err != nil {
 		return err
 	}
@@ -106,7 +111,7 @@ func WriteProtected(ctx context.Context, directory string, output io.Writer, pas
 	if err != nil {
 		return err
 	}
-	compressed, err := zstd.NewWriter(encrypted, zstd.WithEncoderLevel(zstd.SpeedFastest), zstd.WithEncoderConcurrency(4))
+	compressed, err := compress.NewWriter(encrypted, settings...)
 	if err != nil {
 		return errors.Join(err, encrypted.Close())
 	}
@@ -160,7 +165,7 @@ func archiveFile(ctx context.Context, root *os.Root, archive *tar.Writer, expect
 }
 
 // Protect publishes a new directory atomically; the input bundle is untouched.
-func Protect(ctx context.Context, directory, output, password string) (resultErr error) {
+func Protect(ctx context.Context, directory, output, password string, settings ...compress.Settings) (resultErr error) {
 	defer func() {
 		if resultErr != nil {
 			resultErr = failure("snapshot protection failed", resultErr)
@@ -183,7 +188,7 @@ func Protect(ctx context.Context, directory, output, password string) (resultErr
 	}
 	hash := sha256.New()
 	counter := &countWriter{writer: io.MultiWriter(f, hash)}
-	err = WriteProtected(ctx, directory, counter, password)
+	err = WriteProtected(ctx, directory, counter, password, settings...)
 	err = errors.Join(err, f.Sync(), f.Close())
 	if err != nil {
 		return err
@@ -273,11 +278,11 @@ func Unprotect(ctx context.Context, directory, output, password string) (resultE
 	if err != nil {
 		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "snapshot password is incorrect or encrypted data is damaged", Cause: err, CauseSensitive: true, Hint: "check the snapshot password and retry"}
 	}
-	compressed, err := zstd.NewReader(decrypted, zstd.WithDecoderConcurrency(2), zstd.WithDecoderMaxMemory(256<<20))
+	compressed, err := compress.NewReader(decrypted, compress.Format)
 	if err != nil {
 		return err
 	}
-	defer compressed.Close()
+	defer func() { resultErr = errors.Join(resultErr, compressed.Close()) }()
 	staging, err := os.MkdirTemp(filepath.Dir(output), ".stack-decrypt-")
 	if err != nil {
 		return err
@@ -366,7 +371,7 @@ func (s Service) FreezeProtected(ctx context.Context, stack, output, password st
 		return failure("snapshot capture failed; private staging retained at "+staging, err)
 	}
 	defer func() { resultErr = errors.Join(resultErr, os.RemoveAll(staging)) }()
-	return Protect(ctx, plain, output, password)
+	return Protect(ctx, plain, output, password, s.Compression)
 }
 
 func (s Service) RestoreProtected(ctx context.Context, directory, password string) (resultErr error) {
