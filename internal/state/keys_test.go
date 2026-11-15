@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/NVIDIA/vmctl/internal/domain"
@@ -115,6 +116,14 @@ func TestLegacyStackKeepsHostIdentity(t *testing.T) {
 
 func TestStackKeyMigrationAndValidation(t *testing.T) {
 	dir := t.TempDir()
+	old, err := identity.Ensure(t.Context(), filepath.Join(dir, "ssh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyID, err := identity.ImportKey(old.PrivateKeyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	db := openStoreAtMigrationVersion(t, dir, 54)
 	if _, err := db.Exec("INSERT INTO stack_registrations VALUES ('old','','','[]','2026-11-15T00:00:00Z','2026-11-15T00:00:00Z')"); err != nil {
 		t.Fatal(err)
@@ -129,7 +138,7 @@ func TestStackKeyMigrationAndValidation(t *testing.T) {
 		}
 	})
 	reg, err := s.StackRegistration(t.Context(), "old")
-	if err != nil || reg.SSHKeyID != "" {
+	if err != nil || reg.SSHKeyID != keyID.ID {
 		t.Fatalf("migration: %v", err)
 	}
 	if err := s.UpsertStackRegistration(t.Context(), domain.StackRegistration{Name: "bad", SSHKeyID: "missing"}); err == nil {

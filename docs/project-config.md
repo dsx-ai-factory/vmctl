@@ -211,3 +211,11 @@ originate from a normal CLI request.
 An explicit `--state-dir` overrides only the file's `state-dir` setting. The
 nearest configuration's `default-registry`, `log-level`, and `timeouts` remain
 part of the request snapshot sent to the daemon.
+
+### Existing stack SSH identities
+
+On upgrade, vm imports the existing global SSH private key into the keys table
+and associates previously unbound stacks with that key. Existing stacks keep
+their guest access without SSH connections, guest changes, or key rotation.
+Stacks that already have dedicated keys keep them; newly created stacks receive
+independent keys. The existing global key file is preserved for standalone VMs.
