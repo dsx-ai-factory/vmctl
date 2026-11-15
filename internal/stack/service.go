@@ -151,6 +151,7 @@ type MachineResources struct {
 }
 
 type UpRequest struct {
+	SSHKeyID          string
 	DeviceUpdates     []domain.DeviceImageUpdate
 	Config            Config
 	Machines          map[string]ResolvedMachine

@@ -812,3 +812,33 @@ func TestProbeDetailsDoNotExposeHostErrors(t *testing.T) {
 		}
 	})
 }
+
+func TestSSHCommandProviderUsesResolvedStackIdentity(t *testing.T) {
+	client := sshdry.New()
+	provider := SSHProvider{
+		StateDir: t.TempDir(), SSH: client,
+		Executable: func() (string, error) { return "/usr/bin/vm", nil },
+		Identity: func(_ context.Context, machine domain.Machine) (identity.Identity, error) {
+			if machine.Stack != "demo" {
+				t.Fatal("lost stack ownership")
+			}
+			return identity.Identity{PrivateKeyPath: "/stack/key", KnownHostsPath: "/host/known_hosts"}, nil
+		},
+	}
+	if _, err := provider.Check(t.Context(), domain.Machine{ID: "node", Stack: "demo", SSHUser: "vm"}, domain.ProbeSpec{Command: []string{"true"}}); err != nil {
+		t.Fatal(err)
+	}
+	actions := client.Actions()
+	if len(actions) != 1 || actions[0].Request.IdentityPath != "/stack/key" || actions[0].Request.KnownHostsPath != "/host/known_hosts" {
+		t.Fatal("probe ignored resolved identity")
+	}
+	provider.Identity = func(context.Context, domain.Machine) (identity.Identity, error) {
+		return identity.Identity{}, errors.New("key unavailable")
+	}
+	if _, err := provider.Check(t.Context(), domain.Machine{Stack: "demo"}, domain.ProbeSpec{Command: []string{"true"}}); err == nil {
+		t.Fatal("fell back after key resolution failure")
+	}
+	if len(client.Actions()) != 1 {
+		t.Fatal("attempted SSH with the wrong key")
+	}
+}

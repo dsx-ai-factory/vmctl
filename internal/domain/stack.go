@@ -8,6 +8,7 @@ import "time"
 // StackRegistration records the last manifest accepted for a named stack and
 // the dependency order needed to tear it down without reopening that manifest.
 type StackRegistration struct {
+	SSHKeyID     string    `json:"ssh_key_id,omitempty"`
 	Name         string    `json:"name"`
 	Source       string    `json:"source,omitempty"`
 	SourceDigest string    `json:"source_digest,omitempty"`

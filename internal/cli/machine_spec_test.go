@@ -5,13 +5,16 @@ package cli
 
 import (
 	"bytes"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/guestenv"
 	"github.com/NVIDIA/vmctl/internal/state"
 )
 
@@ -60,8 +63,25 @@ vms:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := comparableMachineSpec(imperative), comparableMachineSpec(declarative); !reflect.DeepEqual(got, want) {
-		t.Fatalf("imperative and stack specs differ:\nimperative: %#v\nstack:      %#v", got, want)
+	keyField := guestenv.SSHAuthorizedKeyEnvironment
+	if imperative.Env[keyField] == declarative.Env[keyField] {
+		t.Fatal("stack reused the host SSH key")
+	}
+	for _, machine := range []domain.Machine{imperative, declarative} {
+		id, err := c.Store.GuestSSHIdentity(t.Context(), machine)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.TrimSpace(id.PublicKey) != machine.Env[keyField] {
+			t.Fatal("guest does not authorize its selected SSH identity")
+		}
+	}
+	got, want := comparableMachineSpec(imperative), comparableMachineSpec(declarative)
+	got.Environment, want.Environment = maps.Clone(got.Environment), maps.Clone(want.Environment)
+	delete(got.Environment, keyField)
+	delete(want.Environment, keyField)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("imperative and stack specs differ apart from SSH identity:\nimperative: %#v\nstack:      %#v", got, want)
 	}
 }
 
