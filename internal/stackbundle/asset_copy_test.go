@@ -8,6 +8,8 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -83,5 +85,24 @@ func TestSnapshotReadAheadBoundedAndJoined(t *testing.T) {
 	// The copy has joined its reader, so the channel is stable now.
 	if len(reads) != 0 {
 		t.Fatal("reader continued after cancellation")
+	}
+}
+
+func TestLocalAssetOpenRejectsEscapingSymlink(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	target := filepath.Join(outside, "asset")
+	if err := os.WriteFile(target, []byte("private"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "link")
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	file, err := openLocalFile(path, os.O_RDONLY, 0)
+	if err == nil {
+		if closeErr := file.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+		t.Fatal("opened asset outside its parent")
 	}
 }

@@ -188,7 +188,7 @@ func TestMeasureProtectedSnapshot(t *testing.T) {
 			t.Fatal("invalid concurrent blocks setting")
 		}
 	}
-	var destination io.Writer = io.Discard
+	destination := io.Discard
 	var file *os.File
 	if path := os.Getenv("VM_TEST_SNAPSHOT_OUTPUT"); path != "" {
 		var err error
@@ -526,4 +526,20 @@ func TestMeasureCompressedSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("compressed_bytes=%d compressed_gib=%.6f duration_seconds=%.3f (tar+zstd and source verification; excludes encryption, disk output and upload)", output.n, float64(output.n)/(1<<30), time.Since(start).Seconds())
+}
+
+func TestProtectedExtractionCannotEscapeStaging(t *testing.T) {
+	staging, outside := t.TempDir(), t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(staging, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"escape/asset", "../asset"} {
+		err := extractProtectedFile(t.Context(), staging, &tar.Header{Name: name, Size: 4}, strings.NewReader("data"))
+		if err == nil {
+			t.Fatalf("extracted unsafe path %q", name)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(outside, "asset")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("wrote outside staging: %v", err)
+	}
 }

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
@@ -71,7 +72,12 @@ func (m qmpMonitor) SaveExecution(ctx context.Context, socket, destination strin
 	}
 	// Create owner-only before giving QEMU the pathname. QEMU opens this file
 	// itself; no shell command or exec migration URI is involved.
-	f, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	root, err := os.OpenRoot(filepath.Dir(destination))
+	if err != nil {
+		return err
+	}
+	defer func() { resultErr = errors.Join(resultErr, root.Close()) }()
+	f, err := root.OpenFile(filepath.Base(destination), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}
@@ -106,7 +112,7 @@ func (m qmpMonitor) SaveExecution(ctx context.Context, socket, destination strin
 		switch status.Status {
 		case "completed":
 			completed = true
-			file, err := os.OpenFile(destination, os.O_RDWR, 0)
+			file, err := root.OpenFile(filepath.Base(destination), os.O_RDWR, 0)
 			if err != nil {
 				return err
 			}

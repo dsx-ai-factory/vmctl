@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/NVIDIA/vmctl/pkg/device"
 )
 
 func TestRestoreCommandLoadsExecutionWithoutRunning(t *testing.T) {
@@ -163,6 +165,26 @@ func TestExecutionCaptureRejectsInvalidBandwidth(t *testing.T) {
 	for _, bandwidth := range []uint64{0, 1 << 63} {
 		if err := (qmpMonitor{}).SaveExecution(t.Context(), "socket", "unused", bandwidth); err == nil || err.Error() != "checkpoint migration bandwidth must be between 1 and 9223372036854775807 bytes/s" {
 			t.Fatalf("unexpected error: %v", err)
+		}
+	}
+}
+
+func TestNativeCheckpointRestoreArguments(t *testing.T) {
+	for _, checkpoint := range []bool{false, true} {
+		for _, restore := range []bool{false, true} {
+			request := StartRequest{Architecture: "x86_64", CPUs: 1, MemoryMiB: 512, Devices: []NativeDevice{{Library: "/devices/model.so", Interface: device.PCIInterface{PCI: device.PCIIdentity{VendorID: 1, DeviceID: 2}, BARs: []uint64{4096}, Checkpoint: checkpoint}}}}
+			if restore {
+				request.RestoreExecution = "/execution.bin"
+				request.LeavePaused = true
+			}
+			_, args, err := commandForHost(request, Runtime{PIDFile: "/run/vm/qemu.pid"}, "amd64")
+			if err != nil {
+				t.Fatal(err)
+			}
+			command := strings.Join(args, " ")
+			if strings.Contains(command, ",checkpoint=on") != checkpoint || strings.Contains(command, ",checkpoint-restore=on") != (checkpoint && restore) {
+				t.Fatalf("checkpoint=%v restore=%v: incorrect native restore arguments: %s", checkpoint, restore, command)
+			}
 		}
 	}
 }

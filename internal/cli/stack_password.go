@@ -14,6 +14,7 @@ import (
 	"golang.org/x/term"
 )
 
+// #nosec G101 -- Environment variable name, not a credential.
 const snapshotPasswordVariable = "VM_STACK_SNAPSHOT_PASSWORD"
 
 // Keep the request password out of application and child-process environments.

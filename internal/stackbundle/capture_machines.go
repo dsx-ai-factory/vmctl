@@ -80,7 +80,11 @@ func (s Service) captureMachine(ctx context.Context, stack, staging string, froz
 		return err
 	}
 	if err := measureCapture(ctx, frozen.Name, "execution", func() error {
-		return s.Runtime.SaveExecution(ctx, frozen, filepath.Join(dir, "execution.bin"), uint64(s.MigrationBandwidthMiB)<<20)
+		bandwidth := s.MigrationBandwidthMiB
+		if bandwidth <= 0 {
+			return failure("snapshot migration bandwidth must be positive", nil)
+		}
+		return s.Runtime.SaveExecution(ctx, frozen, filepath.Join(dir, "execution.bin"), uint64(bandwidth)<<20)
 	}); err != nil {
 		return err
 	}

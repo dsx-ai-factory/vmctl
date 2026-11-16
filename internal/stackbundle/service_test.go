@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/pciplan"
 	"github.com/NVIDIA/vmctl/internal/state"
 )
 
@@ -80,6 +81,13 @@ func fixture(t *testing.T) (Service, string, *testRuntime) {
 }
 func TestFreezeAndRestoreAllMachinesBeforeResume(t *testing.T) {
 	s, path, _ := fixture(t)
+	layout, err := pciplan.Plan("one", []pciplan.Device{{ID: "root-disk"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Store.Update(t.Context(), "one", func(m *domain.Machine) error { m.Hardware = layout; return nil }); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Freeze(t.Context(), "cluster", path); err != nil {
 		t.Fatal(err)
 	}
@@ -104,6 +112,15 @@ func TestFreezeAndRestoreAllMachinesBeforeResume(t *testing.T) {
 		}
 		if string(data) != "ram:"+id {
 			return errors.New("wrong execution state")
+		}
+		if id == "one" {
+			restored, err := destination.Resolve(t.Context(), id)
+			if err != nil {
+				return err
+			}
+			if !reflect.DeepEqual(restored.Hardware, layout) {
+				return errors.New("restore changed persisted PCI layout")
+			}
 		}
 		events = append(events, "load:"+id)
 		return nil

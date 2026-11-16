@@ -288,7 +288,7 @@ func (s Service) freeze(ctx context.Context, stack, output string) (resultErr er
 	if err := os.WriteFile(manifest, data, 0600); err != nil {
 		return failure("bundle manifest cannot be written", err)
 	}
-	f, err := os.OpenFile(manifest, os.O_RDWR, 0)
+	f, err := openLocalFile(manifest, os.O_RDWR, 0)
 	if err != nil {
 		return err
 	}

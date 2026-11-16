@@ -35,7 +35,12 @@ func VMDeviceCheckpoint(handle C.uint64_t, action C.uint32_t, buffer *C.char, le
 		case 1:
 			i.checkpointData, err = m.Serialize()
 			if err == nil && length != nil {
-				*length = C.uint32_t(len(i.checkpointData))
+				size := len(i.checkpointData)
+				if size > MaxCheckpointBytes {
+					err = checkpointError("serialize", fmt.Errorf("checkpoint exceeds %d bytes", MaxCheckpointBytes))
+				} else {
+					*length = C.uint32_t(size)
+				}
 			}
 		case 2:
 			if length == nil || buffer == nil || i.checkpointData == nil || uint64(*length) != uint64(len(i.checkpointData)) {

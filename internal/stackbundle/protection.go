@@ -49,7 +49,12 @@ func (b Bundle) ValidateProtection() error {
 
 // IsProtected examines metadata only; authentication happens before restore.
 func IsProtected(directory string) (bool, error) {
-	data, err := os.ReadFile(filepath.Join(directory, "bundle.json"))
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		return false, failure("bundle manifest cannot be read", err)
+	}
+	data, readErr := root.ReadFile("bundle.json")
+	err = errors.Join(readErr, root.Close())
 	if err != nil {
 		return false, failure("bundle manifest cannot be read", err)
 	}
@@ -216,7 +221,7 @@ func protectWithWriter(ctx context.Context, output, password string, write func(
 		return err
 	}
 	defer func() { resultErr = errors.Join(resultErr, os.RemoveAll(staging)) }()
-	f, err := os.OpenFile(filepath.Join(staging, protectedPayload), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	f, err := openLocalFile(filepath.Join(staging, protectedPayload), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}
@@ -369,11 +374,15 @@ func Unprotect(ctx context.Context, directory, output, password string) (resultE
 }
 
 func extractProtectedFile(ctx context.Context, staging string, h *tar.Header, r io.Reader) (resultErr error) {
-	path := filepath.Join(staging, h.Name)
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	root, err := os.OpenRoot(staging)
+	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	defer func() { resultErr = errors.Join(resultErr, root.Close()) }()
+	if err := root.MkdirAll(filepath.Dir(h.Name), 0700); err != nil {
+		return err
+	}
+	f, err := root.OpenFile(h.Name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}

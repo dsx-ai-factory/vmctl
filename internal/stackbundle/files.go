@@ -77,7 +77,7 @@ func (r *contextReader) Read(p []byte) (int, error) {
 }
 
 func copyFile(ctx context.Context, source, destination string) (resultErr error) {
-	input, err := os.Open(source)
+	input, err := openLocalFile(source, os.O_RDONLY, 0)
 	if err != nil {
 		return err
 	}
@@ -89,7 +89,7 @@ func copyFile(ctx context.Context, source, destination string) (resultErr error)
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("source %q is not a regular file", source)
 	}
-	output, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	output, err := openLocalFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
 	}
@@ -101,7 +101,7 @@ func copyFile(ctx context.Context, source, destination string) (resultErr error)
 }
 
 func syncDir(path string) (resultErr error) {
-	f, err := os.Open(path)
+	f, err := openLocalFile(path, os.O_RDONLY, 0)
 	if err != nil {
 		return err
 	}
@@ -124,7 +124,7 @@ func copyChunk(ctx context.Context, root *os.Root, chunk File, destination strin
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("chunk is not a regular file: %s", chunk.Path)
 	}
-	output, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	output, err := openLocalFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
 	}
@@ -142,7 +142,7 @@ func copyChunk(ctx context.Context, root *os.Root, chunk File, destination strin
 
 // sealFile makes hypervisor-created chunks private and durable before publication.
 func sealFile(path string) (resultErr error) {
-	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	f, err := openLocalFile(path, os.O_RDWR, 0)
 	if err != nil {
 		return err
 	}
@@ -151,4 +151,20 @@ func sealFile(path string) (resultErr error) {
 		return err
 	}
 	return f.Sync()
+}
+
+// openLocalFile confines the final path component to its selected parent.
+func openLocalFile(path string, flags int, mode os.FileMode) (*os.File, error) {
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	file, openErr := root.OpenFile(filepath.Base(path), flags, mode)
+	if err := errors.Join(openErr, root.Close()); err != nil {
+		if file != nil {
+			err = errors.Join(err, file.Close())
+		}
+		return nil, err
+	}
+	return file, nil
 }

@@ -219,7 +219,12 @@ func compressChunk(ctx context.Context, root *os.Root, chunk stackbundle.File, p
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("chunk %q is not a regular file", chunk.Path)
 	}
-	out, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	outputRoot, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { resultErr = errors.Join(resultErr, outputRoot.Close()) }()
+	out, err := outputRoot.OpenFile(filepath.Base(path), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return nil, err
 	}
@@ -350,11 +355,15 @@ func extract(ctx context.Context, layer v1.Layer, chunk stackbundle.File, direct
 		defer func() { resultErr = errors.Join(resultErr, gz.Close()) }()
 		z = gz
 	}
-	path := filepath.Join(directory, chunk.Path)
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	outputRoot, err := os.OpenRoot(directory)
+	if err != nil {
 		return err
 	}
-	out, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	defer func() { resultErr = errors.Join(resultErr, outputRoot.Close()) }()
+	if err := outputRoot.MkdirAll(filepath.Dir(chunk.Path), 0700); err != nil {
+		return err
+	}
+	out, err := outputRoot.OpenFile(chunk.Path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}
@@ -463,7 +472,12 @@ func stageProtected(ctx context.Context, root *os.Root, chunk stackbundle.File, 
 		return nil, err
 	}
 	defer func() { resultErr = errors.Join(resultErr, in.Close()) }()
-	out, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	outputRoot, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { resultErr = errors.Join(resultErr, outputRoot.Close()) }()
+	out, err := outputRoot.OpenFile(filepath.Base(path), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return nil, err
 	}

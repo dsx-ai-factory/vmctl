@@ -321,7 +321,8 @@ New stacks receive independent Ed25519 keypairs. The state database stores key
 material in `keys`; each stack registration references its key through
 `ssh_key_id`. Stack metadata and ordinary JSON responses contain only the ID.
 Shell, file copy, and command-based readiness and health probes use this key.
-Standalone machines continue to use the host-managed identity.
+Standalone machines use the key marked `default` in the same keys table.
+Private-key files are derived caches; the database holds the key material.
 
 Snapshot format 3 includes the stack key inside the encrypted payload by default;
 `--insecure` stores it in the plaintext bundle metadata instead. Restore
@@ -336,10 +337,10 @@ The destination's strict host-key checking policy still applies. Trusted guest
 host keys remain in the destination's managed `ssh/identity.known_hosts` file;
 a snapshot does not authorize its own server identity.
 
-Existing stacks retain their host identity and are not silently rotated during
-an upgrade. Their old snapshots retain the same cross-host SSH limitation.
-Recreating a stack gives it an independent identity; preserve needed guest data
-before doing so. A stack key persists through ordinary stack updates and partial
+Existing stacks retain their imported identity and are not silently rotated during
+an upgrade. New format-3 snapshots include that identity and can restore it on
+another host. Older snapshots without an embedded key still require the original
+identity to be available at the destination. A stack key persists through ordinary stack updates and partial
 restores. Removing a stack removes its reference but retains key material in the
 local catalog; automatic key garbage collection and rotation are not included.
 
