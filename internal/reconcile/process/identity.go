@@ -12,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 const hostBootIDPath = "/proc/sys/kernel/random/boot_id"
@@ -72,7 +73,9 @@ func (i Inspector) Match(expected Identity) (bool, Identity, error) {
 	}
 	observed, err := i.Identity(expected.PID)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		// A process can exit after procfs opens its stat file but before the
+		// read completes. Linux reports ESRCH in that case rather than ENOENT.
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
 			return false, Identity{}, nil
 		}
 		return false, Identity{}, err
