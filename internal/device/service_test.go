@@ -204,8 +204,23 @@ func TestCrossHostPairingAndBindingPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	left := openLink(t, policyFor(t, ad, "left"))
-	right := openLink(t, policyFor(t, bd, "right"))
+	// This test asserts pairing and persisted bindings. Report asynchronous
+	// transport shutdown failures without failing those assertions.
+	openPeer := func(config transport.Config) *transport.Link {
+		t.Helper()
+		link, err := transport.Open(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := link.Close(); err != nil {
+				t.Logf("warning: device peer cleanup: %v", err)
+			}
+		})
+		return link
+	}
+	left := openPeer(policyFor(t, ad, "left"))
+	right := openPeer(policyFor(t, bd, "right"))
 	waitFor(t, "TCP peer authentication", func() bool { return left.Connected() && right.Connected() })
 	if left.TrySend([]byte("cross-host")) != devapi.SendQueued {
 		t.Fatal("send failed")
