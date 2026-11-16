@@ -226,6 +226,7 @@ func (c *CLI) stackCommand() *urfavecli.Command {
 				removeOrphans: command.Bool("remove-orphans"),
 				removeVolumes: command.Bool("volumes"),
 				checkHealth:   command.Bool("check"), quiet: command.Bool("quiet"), checkTimeout: command.Duration("timeout"),
+				identityPath: command.Bool("path"), identityPublic: command.Bool("public"),
 			})
 		}, options...)
 	}
@@ -250,6 +251,8 @@ func (c *CLI) stackCommand() *urfavecli.Command {
 				boolOption("force", "skip confirmation and force-stop guests requiring network reconciliation"))),
 			c.daemonActions(stackLeaf("list", "list known stacks", "")),
 			c.daemonActions(stackLeaf("inspect", "inspect a known stack", "<stack>")),
+			c.daemonActions(stackLeaf("identity", "print a known stack's guest SSH identity", "<stack>",
+				boolOption("path", "print only the private key path"), boolOption("public", "print only the public key"))),
 			c.daemonActions(stackLeaf("ps", "list stack machines", "",
 				boolOption("check", "actively check VM health probes"), boolOption("quiet", "print stable name and health fields only", "q"),
 				durationOption("timeout", 2*time.Minute, "overall health-check deadline"))),

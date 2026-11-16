@@ -67,6 +67,7 @@ type StackService struct {
 	List             ListStack
 	ListDeployments  ListStackDeployments
 	Inspect          InspectStackDeployment
+	Identity         InspectStackIdentity
 	DownRegistered   DownRegisteredStack
 	Stop             StopStack
 	Down             DownStack
@@ -95,6 +96,7 @@ type StackServiceConfig struct {
 	AllowReadinessWithoutProbe bool
 	ManagedSSHPublicKey        ResolveManagedSSHPublicKey
 	StackSSHKey                func(context.Context, string) (identity.Key, error)
+	StackSSHIdentity           func(context.Context, string) (identity.Identity, error)
 	Devices                    *device.Service
 }
 
@@ -154,6 +156,16 @@ type StackInspectResponse struct {
 	Stack vmstack.Deployment
 }
 
+// StackIdentityResponse names a stack's guest SSH identity: the materialized
+// private key path and the public key. The private key itself is never returned.
+type StackIdentityResponse struct {
+	Name           string
+	PrivateKeyPath string
+	PublicKey      string
+}
+
+type InspectStackIdentity func(context.Context, StackTargetRequest) (StackIdentityResponse, error)
+
 type StackMachineStatus struct {
 	Machine domain.Machine
 	Health  string
@@ -189,6 +201,9 @@ func NewStackService(config StackServiceConfig) StackService {
 	}
 	if config.InspectDeploymentResolved != nil {
 		result.Inspect = service.inspectDeployment
+	}
+	if config.StackSSHIdentity != nil {
+		result.Identity = service.identity
 	}
 	if config.DownRegisteredResolved != nil {
 		result.DownRegistered = service.downRegistered
@@ -681,6 +696,18 @@ func (s stackApplication) listDeployments(ctx context.Context, _ StackCatalogReq
 func (s stackApplication) inspectDeployment(ctx context.Context, request StackTargetRequest) (StackInspectResponse, error) {
 	stack, err := s.config.InspectDeploymentResolved(ctx, request.Name)
 	return StackInspectResponse{Stack: stack}, err
+}
+
+func (s stackApplication) identity(ctx context.Context, request StackTargetRequest) (StackIdentityResponse, error) {
+	sshIdentity, err := s.config.StackSSHIdentity(ctx, request.Name)
+	if errors.Is(err, identifier.ErrNotFound) {
+		return StackIdentityResponse{}, &diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "stack is not registered",
+			Fields: []diagnostic.Field{{Label: "stack", Value: request.Name}}, Hint: "run 'vm stack list' to see known stacks", Cause: err}
+	}
+	if err != nil {
+		return StackIdentityResponse{}, err
+	}
+	return StackIdentityResponse{Name: request.Name, PrivateKeyPath: sshIdentity.PrivateKeyPath, PublicKey: strings.TrimSpace(sshIdentity.PublicKey)}, nil
 }
 
 func (s stackApplication) downRegistered(ctx context.Context, request StackTargetRequest) (StackResponse, error) {

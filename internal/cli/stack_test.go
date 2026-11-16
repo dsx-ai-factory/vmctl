@@ -994,12 +994,83 @@ func TestStackListAliasAndUnknownCommandValidation(t *testing.T) {
 		t.Fatalf("unknown stack command code = %d, stderr = %q", code, stderr.String())
 	}
 	want := "vm: unknown stack command \"frobnicate\"\n" +
-		"  expected: validate, config, build, push, pull, up, list, inspect, ps, freeze, snapshot, restore, stop, down, or rm\n" +
+		"  expected: validate, config, build, push, pull, up, list, inspect, identity, ps, freeze, snapshot, restore, stop, down, or rm\n" +
 		"  hint: run 'vm help'\n"
 	if stderr.String() != want {
 		t.Fatalf("unknown stack command error = %q, want %q", stderr.String(), want)
 	}
 	if strings.Contains(stderr.String(), missing) {
 		t.Fatalf("unknown command tried to load stack file: %q", stderr.String())
+	}
+}
+
+func TestStackIdentityPrintsPathAndPublicKey(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "vm.yaml")
+	if err := os.WriteFile(configPath, []byte("name: demo\nnetworks:\n  lab: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := state.MustNew(filepath.Join(dir, "state"))
+	c := newTestCLI(&stdout, &stderr)
+	c.Store = store
+	c.Reconciler = nil
+	if code := c.Run(t.Context(), []string{"stack", "up", "-f", configPath}); code != 0 {
+		t.Fatalf("stack up code = %d, stderr = %q", code, stderr.String())
+	}
+	registration, err := store.StackRegistration(t.Context(), "demo")
+	if err != nil || registration.SSHKeyID == "" {
+		t.Fatalf("stack registration = %#v, %v", registration, err)
+	}
+	key, err := store.Key(t.Context(), registration.SSHKeyID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, err := key.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPath := filepath.Join(store.Dir(), "ssh", "keys", key.ID, "identity")
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := c.Run(t.Context(), []string{"stack", "identity", "demo", "--path"}); code != 0 || stdout.String() != wantPath+"\n" {
+		t.Fatalf("stack identity --path code = %d, stdout = %q, stderr = %q", code, stdout.String(), stderr.String())
+	}
+	if info, err := os.Stat(wantPath); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("materialized private key: %v", err)
+	}
+	stdout.Reset()
+	if code := c.Run(t.Context(), []string{"stack", "identity", "demo", "--public"}); code != 0 || stdout.String() != public {
+		t.Fatalf("stack identity --public code = %d, stdout = %q", code, stdout.String())
+	}
+	stdout.Reset()
+	if code := c.Run(t.Context(), []string{"stack", "identity", "demo"}); code != 0 {
+		t.Fatalf("stack identity code = %d, stderr = %q", code, stderr.String())
+	}
+	for _, want := range []string{"STACK", "demo", "IDENTITY FILE", wantPath, "PUBLIC KEY", strings.TrimSpace(public)} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Fatalf("stack identity output lacks %q: %q", want, stdout.String())
+		}
+	}
+	if strings.Contains(stdout.String(), "BEGIN OPENSSH") {
+		t.Fatalf("stack identity printed key material: %q", stdout.String())
+	}
+
+	for _, args := range [][]string{
+		{"stack", "identity", "demo", "--path", "--public"},
+		{"stack", "identity"},
+		{"stack", "identity", "demo", "extra"},
+		{"stack", "identity", "-f", configPath, "demo"},
+	} {
+		stdout.Reset()
+		stderr.Reset()
+		if code := c.Run(t.Context(), args); code == 0 {
+			t.Fatalf("%q succeeded: %q", args, stdout.String())
+		}
+	}
+	stderr.Reset()
+	if code := c.Run(t.Context(), []string{"stack", "identity", "missing"}); code == 0 || !strings.Contains(stderr.String(), "stack is not registered") {
+		t.Fatalf("unknown stack code = %d, stderr = %q", code, stderr.String())
 	}
 }

@@ -15,6 +15,9 @@ not part of the core compatibility promise.
 
 ### Added
 
+- `vm stack identity <stack> [--path | --public]` prints a known stack's guest
+  SSH identity: the private key path, materialized from the state database
+  when missing, and the OpenSSH public key. Key material is never printed.
 - A shared PCI hardware planner with explicit-address reservations, collision
   diagnostics naming both owners, persisted endpoint and bridge positions,
   stable remove/re-add behavior, and reserved package SR-IOV ranges. Device

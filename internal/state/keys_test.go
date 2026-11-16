@@ -153,3 +153,60 @@ func TestStackKeyMigrationAndValidation(t *testing.T) {
 		t.Fatal("accepted mismatched key material")
 	}
 }
+
+func TestStackSSHIdentityMaterializesTheStackKey(t *testing.T) {
+	s := MustNew(t.TempDir())
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := s.StackSSHIdentity(t.Context(), "missing"); !errors.Is(err, identifier.ErrNotFound) {
+		t.Fatalf("unregistered stack identity error = %v", err)
+	}
+	key, err := s.PrepareStackKey(t.Context(), "lab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertStackRegistration(t.Context(), domain.StackRegistration{Name: "lab", SSHKeyID: key.ID}); err != nil {
+		t.Fatal(err)
+	}
+	id, err := s.StackSSHIdentity(t.Context(), "lab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, err := key.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id.PublicKey != public || id.PrivateKeyPath != filepath.Join(s.Dir(), "ssh", "keys", key.ID, "identity") {
+		t.Fatalf("stack identity = %#v", id)
+	}
+	// The cache is regenerated from the database when it is missing.
+	if err := os.RemoveAll(filepath.Dir(id.PrivateKeyPath)); err != nil {
+		t.Fatal(err)
+	}
+	again, err := s.StackSSHIdentity(t.Context(), "lab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(again.PrivateKeyPath)
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatalf("rematerialized key: %v", err)
+	}
+	// The guests of a stack registered without its own key use the default key.
+	if err := s.UpsertStackRegistration(t.Context(), domain.StackRegistration{Name: "legacy"}); err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := s.StackSSHIdentity(t.Context(), "legacy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	guest, err := s.GuestSSHIdentity(t.Context(), domain.Machine{Stack: "legacy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if legacy.PublicKey != guest.PublicKey || legacy.PublicKey == public {
+		t.Fatalf("legacy stack identity = %#v, guests use %#v", legacy, guest)
+	}
+}
