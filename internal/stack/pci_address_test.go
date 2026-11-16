@@ -15,7 +15,7 @@ func TestDevicePCIAddressRoundTrip(t *testing.T) {
 name: pci-placement
 devices:
   nic:
-    image: nvcr.io/0494871591892252/devtech-core/test-nic:latest
+    image: registry.example.com/team/test-nic:latest
 vms:
   dpu:
     image: base
@@ -76,7 +76,7 @@ func TestMultifunctionPCIAddressRoundTrip(t *testing.T) {
 	input := `version: "0.5"
 name: multifunction
 devices:
-  nic: {image: nvcr.io/0494871591892252/devtech-core/test-nic:latest}
+  nic: {image: registry.example.com/team/test-nic:latest}
 vms:
   dpu:
     image: base

@@ -15,6 +15,7 @@
 #include "hw/pci/msix.h"
 #include "hw/qdev-properties.h"
 #include "system/system.h"
+#include "system/runstate.h"
 #include "qapi/error.h"
 #include "qemu/module.h"
 #include "qemu/timer.h"
@@ -50,6 +51,13 @@ typedef struct VMCTLReadMemory {
 
 struct VMCTLPCI {
     PCIDevice parent_obj;
+    bool checkpoint_enabled;
+    bool checkpoint_restore;
+    uint64_t (*open_frozen)(char *, VMCTLDMATransfer, VMCTLNotify, uintptr_t, char *, uint32_t);
+    bool checkpoint_frozen;
+    uint32_t checkpoint_length;
+    uint8_t *checkpoint_data;
+    uint32_t (*checkpoint)(uint64_t, uint32_t, char *, uint32_t *, char *, uint32_t);
     VMCTLBar bars[6];
     VMCTLReadMemory *read_memory;
     uint32_t (*bar_memory)(uint64_t, uint32_t, uint32_t *, uint64_t *, uint64_t *);
@@ -619,7 +627,7 @@ static void vmctl_notify(uintptr_t opaque)
 static void vmctl_handle_events(void *opaque)
 {
     VMCTLPCI *s = opaque;
-    if (!s->handle || s->events_failed) {
+    if (!s->handle || s->events_failed || s->checkpoint_frozen) {
         return;
     }
     char message[1024] = {0};
@@ -902,6 +910,7 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
         return;
     }
     LOAD("VMDeviceOpen", open);
+    if (s->checkpoint_restore) { LOAD("VMDeviceOpenFrozen", open_frozen); }
     if (s->dma) {
         LOAD("VMDeviceOpenDMA", open_dma);
     }
@@ -942,6 +951,7 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
         LOAD("VMDeviceVFCapacity", vf_capacity);
     }
     LOAD("VMDeviceClose", close);
+    if (s->checkpoint_enabled) { LOAD("VMDeviceCheckpoint", checkpoint); }
     if (s->events) {
         LOAD("VMDeviceOpenEvents", open_events);
         LOAD("VMDeviceHandleEvents", handle_events);
@@ -967,8 +977,11 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
         vmctl_prepare_irq(s);
         if (s->events) {
             s->event_bh = qemu_bh_new(vmctl_dispatch_events, s);
-            s->handle = s->open_events(s->config, s->dma ? vmctl_dma : NULL,
+            s->handle = (s->checkpoint_restore ? s->open_frozen : s->open_events)(s->config, s->dma ? vmctl_dma : NULL,
                 vmctl_notify, (uintptr_t)s, message, sizeof(message));
+        } else if (s->checkpoint_restore) {
+            s->handle = s->open_frozen(s->config, s->dma ? vmctl_dma : NULL,
+                NULL, (uintptr_t)s, message, sizeof(message));
         } else {
             s->handle = s->dma ?
                 s->open_dma(s->config, vmctl_dma, (uintptr_t)s, message, sizeof(message)) :
@@ -1110,10 +1123,13 @@ static void vmctl_exit(PCIDevice *pdev)
         msix_uninit_exclusive_bar(pdev);
     }
     vmctl_close_model(s);
+    g_free(s->checkpoint_data);
     pcie_cap_exit(pdev);
 }
 
 static const Property vmctl_properties[] = {
+    DEFINE_PROP_BOOL("checkpoint-restore", VMCTLPCI, checkpoint_restore, false),
+    DEFINE_PROP_BOOL("checkpoint", VMCTLPCI, checkpoint_enabled, false),
     DEFINE_PROP_STRING("library", VMCTLPCI, library),
     DEFINE_PROP_STRING("config", VMCTLPCI, config),
     DEFINE_PROP_BOOL("dma", VMCTLPCI, dma, false),
@@ -1142,10 +1158,132 @@ static const Property vmctl_properties[] = {
     DEFINE_PROP_UINT64("bar5-size", VMCTLPCI, bar_sizes[5], 0),
 };
 
+#define VMCTL_CHECKPOINT_MAX (64U << 20)
+
+static bool vmctl_checkpoint_frozen(Object *obj, Error **errp)
+{
+    return VMCTL_PCI(obj)->checkpoint_frozen;
+}
+
+static void vmctl_set_checkpoint_frozen(Object *obj, bool frozen, Error **errp)
+{
+    VMCTLPCI *s = VMCTL_PCI(obj);
+    char message[1024] = {0};
+    if (!s->handle || !s->checkpoint_enabled || !s->checkpoint) {
+        error_setg(errp, "native device has no checkpoint support");
+        return;
+    }
+    if (frozen && runstate_is_running()) {
+        error_setg(errp, "native device checkpoint requires a paused machine");
+        return;
+    }
+    if (frozen && s->sriov_vfs &&
+        (pci_get_word(s->parent_obj.config + 0x100 + PCI_SRIOV_CTRL) & PCI_SRIOV_CTRL_VFE)) {
+        error_setg(errp, "native device checkpoint does not yet support enabled VFs");
+        return;
+    }
+    qemu_flush_coalesced_mmio_buffer();
+    if (s->checkpoint(s->handle, frozen ? 0 : 4, NULL, NULL,
+                      message, sizeof(message))) {
+        error_setg(errp, "%s", message);
+        return;
+    }
+    s->checkpoint_frozen = frozen;
+    if (!frozen && s->event_bh) {
+        qemu_bh_schedule(s->event_bh);
+    }
+}
+
+static int vmctl_checkpoint_pre_save(void *opaque)
+{
+    VMCTLPCI *s = opaque;
+    char message[1024] = {0};
+    if (!s->handle && pci_is_vf(&s->parent_obj)) {
+        s->checkpoint_length = 0;
+        return 0;
+    }
+    if (!s->checkpoint_enabled || !s->checkpoint || !s->checkpoint_frozen) {
+        error_report("native device must be checkpoint-enabled and frozen before capture");
+        return -EINVAL;
+    }
+    if (s->checkpoint(s->handle, 1, NULL, &s->checkpoint_length, message, sizeof(message))) {
+        error_report("%s", message);
+        return -EINVAL;
+    }
+    if (!s->checkpoint_length || s->checkpoint_length > VMCTL_CHECKPOINT_MAX) {
+        return -E2BIG;
+    }
+    g_free(s->checkpoint_data);
+    s->checkpoint_data = g_malloc(s->checkpoint_length);
+    if (s->checkpoint(s->handle, 2, (char *)s->checkpoint_data,
+                      &s->checkpoint_length, message, sizeof(message))) {
+        error_report("%s", message);
+        return -EINVAL;
+    }
+    return 0;
+}
+
+static int vmctl_checkpoint_pre_load(void *opaque)
+{
+    VMCTLPCI *s = opaque;
+    if (!s->handle && pci_is_vf(&s->parent_obj)) {
+        return 0;
+    }
+    Error *err = NULL;
+    vmctl_set_checkpoint_frozen(OBJECT(s), true, &err);
+    if (err) {
+        error_report_err(err);
+        return -EINVAL;
+    }
+    g_clear_pointer(&s->checkpoint_data, g_free);
+    return 0;
+}
+
+static bool vmctl_checkpoint_size_valid(void *opaque, int version_id)
+{
+    VMCTLPCI *s = opaque;
+    return s->checkpoint_length <= VMCTL_CHECKPOINT_MAX;
+}
+
+static bool vmctl_checkpoint_has_msix(void *opaque, int version_id)
+{
+    return VMCTL_PCI(opaque)->msix_initialized;
+}
+
+static int vmctl_checkpoint_post_load(void *opaque, int version_id)
+{
+    VMCTLPCI *s = opaque;
+    char message[1024] = {0};
+    if (!s->handle && pci_is_vf(&s->parent_obj) && !s->checkpoint_length) {
+        return 0;
+    }
+    if (!s->checkpoint_length || s->checkpoint(s->handle, 3,
+        (char *)s->checkpoint_data, &s->checkpoint_length, message, sizeof(message))) {
+        error_report("native device restore failed: %s", message);
+        return -EINVAL;
+    }
+    g_clear_pointer(&s->checkpoint_data, g_free);
+    return 0;
+}
+
 static const VMStateDescription vmctl_vmstate = {
     .name = TYPE_VMCTL_PCI,
-    .unmigratable = 1,
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .pre_save = vmctl_checkpoint_pre_save,
+    .pre_load = vmctl_checkpoint_pre_load,
+    .post_load = vmctl_checkpoint_post_load,
+    .fields = (const VMStateField[]) {
+        VMSTATE_PCI_DEVICE(parent_obj, VMCTLPCI),
+        VMSTATE_MSIX_TEST(parent_obj, VMCTLPCI, vmctl_checkpoint_has_msix),
+        VMSTATE_BOOL(enumeration_ready, VMCTLPCI),
+        VMSTATE_UINT32(checkpoint_length, VMCTLPCI),
+        VMSTATE_VALIDATE("bounded native model checkpoint", vmctl_checkpoint_size_valid),
+        VMSTATE_VBUFFER_ALLOC_UINT32(checkpoint_data, VMCTLPCI, 1, NULL, checkpoint_length),
+        VMSTATE_END_OF_LIST()
+    },
 };
+
 
 static void vmctl_class_init(ObjectClass *klass, const void *data)
 {
@@ -1161,6 +1299,7 @@ static void vmctl_class_init(ObjectClass *klass, const void *data)
     device_class_set_legacy_reset(dc, vmctl_reset);
     device_class_set_props(dc, vmctl_properties);
     object_class_property_add_bool(klass, "enumeration-ready", vmctl_get_ready, NULL);
+    object_class_property_add_bool(klass, "checkpoint-frozen", vmctl_checkpoint_frozen, vmctl_set_checkpoint_frozen);
 }
 
 static void vmctl_instance_init(Object *obj)

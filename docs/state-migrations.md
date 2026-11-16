@@ -233,3 +233,16 @@ a runtime retains the machine layout. Machines that have never recorded a map
 receive one on their next launch; legacy addresses can change on that launch.
 Subsequent launches, removals, and additions preserve retained assignments.
 The YAML `max_nic_slots` field and CLI `--max-nic-slots` option are removed.
+
+Migrations 56–58 store SSH identities in the `keys` table, associate existing
+stacks with their imported identity, and mark the standalone-machine identity
+as the default. The database owns private key material after migration; key
+files are regenerable caches. See [SSH configuration](project-config.md).
+
+Migration 59 unifies disk attachments and records their controller configuration.
+
+Migration 60 adds checkpoint execution paths and the paused-restore flag to
+boot intents. Existing intents retain normal boot behavior. The migration
+preserves default and stack SSH identities and tolerates checkpoint fields
+already present in the database. It does not renumber or reinterpret the
+released PCI and SSH migrations.

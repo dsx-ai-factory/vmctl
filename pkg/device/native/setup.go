@@ -24,6 +24,7 @@ type SetupFunc func(*Setup) error
 // Attach freezes registration and returns immediately. QEMU subsequently owns
 // callback dispatch; setup and handlers must never block its execution thread.
 type Setup struct {
+	checkpointer     device.Checkpointer
 	parameters       map[string]string
 	layout           device.PCIInterface
 	vmd              device.VMD
@@ -331,8 +332,11 @@ func (s *Setup) Attach() error {
 }
 
 type attachedModel struct {
+	attachPending bool
 	*Setup
 	closed       bool
+	gated        bool
+	frozen       bool
 	children     map[uint16]*attachedModel
 	parent       *attachedModel
 	vfIndex      uint16
@@ -374,7 +378,7 @@ func configureEvents(port string, peers device.Peers, setup SetupFunc, dma devic
 }
 
 func (m *attachedModel) validAccess(region uint32, offset uint64, size uint32) bool {
-	if m.closed || uint64(region) >= uint64(len(m.regions)) || (size != 1 && size != 2 && size != 4 && size != 8) {
+	if m.closed || m.gated || uint64(region) >= uint64(len(m.regions)) || (size != 1 && size != 2 && size != 4 && size != 8) {
 		return false
 	}
 	length := m.layout.BARs[region]
@@ -403,19 +407,19 @@ func (m *attachedModel) Write(region uint32, offset, value uint64, size uint32) 
 }
 
 func (m *attachedModel) Reset() {
-	if !m.closed && m.reset != nil {
+	if !m.closed && !m.gated && m.reset != nil {
 		m.readyLatched = false
 		m.vfLimit = 0
 		m.reset()
 	}
 }
 func (m *attachedModel) IRQ() bool {
-	return !m.closed && len(m.interrupts) != 0 && m.interrupts[0]()
+	return !m.closed && !m.gated && len(m.interrupts) != 0 && m.interrupts[0]()
 }
 
 func (m *attachedModel) MSIXPending() uint64 { return m.MSIXPendingWord(0) }
 func (m *attachedModel) MSIXPendingWord(word uint32) uint64 {
-	if m.closed || m.msix == nil || word >= (m.layout.MSIXVectors+63)/64 {
+	if m.closed || m.gated || m.msix == nil || word >= (m.layout.MSIXVectors+63)/64 {
 		return 0
 	}
 	count := min(uint32(64), m.layout.MSIXVectors-word*64)

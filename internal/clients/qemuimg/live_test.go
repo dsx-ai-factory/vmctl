@@ -144,3 +144,19 @@ func TestLiveClassifiesMissingExecutableAndPreservesDebugArtifact(t *testing.T) 
 		t.Fatalf("debug log = %q", failure.LogPath)
 	}
 }
+
+func TestLiveComparesGuestVisibleContents(t *testing.T) {
+	runner := &recordingRunner{}
+	client := &Live{runner: runner}
+	if err := client.Compare(t.Context(), "/old.qcow2", "/overlay.qcow2"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"compare", "-f", "qcow2", "-F", "qcow2", "/old.qcow2", "/overlay.qcow2"}
+	if len(runner.specs) != 1 || !reflect.DeepEqual(runner.specs[0].Arguments, want) {
+		t.Fatalf("got %#v", runner.specs)
+	}
+	runner.err = errors.New("different content")
+	if err := client.Compare(t.Context(), "/old.qcow2", "/overlay.qcow2"); !errors.Is(err, runner.err) {
+		t.Fatalf("comparison failure lost: %v", err)
+	}
+}

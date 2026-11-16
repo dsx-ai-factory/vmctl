@@ -115,7 +115,7 @@ func (s *Service) Build(ctx context.Context, request BuildRequest) (_ devicearti
 		GuestArchitectures: []string{"x86_64", "aarch64"}, GuestMachines: []string{"q35", "virt"},
 		Device:  descriptor,
 		Library: deviceartifact.Library{Digest: deviceartifact.Digest(library), Size: int64(len(library))},
-	}})
+	}}, s.Compression)
 	if err != nil {
 		return deviceartifact.Entry{}, err
 	}

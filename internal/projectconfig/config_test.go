@@ -242,6 +242,107 @@ func TestNearestConfigDecidesStrictHostKeyChecking(t *testing.T) {
 	}
 }
 
+func TestCompressionSettings(t *testing.T) {
+	for _, test := range []struct {
+		name, config string
+		fail         bool
+	}{
+		{"override", "compression:\n  level: better\n  workers: 2\n  parallel-blocks: false\n", false},
+		{"zero", "compression:\n  workers: 0\n", true},
+		{"negative", "compression:\n  workers: -1\n", true},
+		{"excessive", "compression:\n  workers: 33\n", true},
+		{"level", "compression:\n  level: nonsense\n", true},
+		{"unknown", "compression:\n  unknown: true\n", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), Filename)
+			if err := os.WriteFile(path, []byte(test.config), 0600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := Load(path)
+			if test.fail {
+				if err == nil {
+					t.Fatal("accepted invalid compression config")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := got.VMDConfig.Compression
+			if c.Level != "better" || c.Workers != 2 || c.ParallelBlocks {
+				t.Fatalf("settings lost: %+v", c)
+			}
+		})
+	}
+}
+
+func TestSnapshotCaptureWorkers(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  int
+		fail  bool
+	}{
+		{"1", 1, false}, {"2", 2, false}, {"8", 8, false}, {"0", 0, true}, {"-1", 0, true}, {"9", 0, true},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), Filename)
+			if err := os.WriteFile(path, []byte("snapshot:\n  capture-workers: "+tc.value+"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := Load(path)
+			if tc.fail {
+				if err == nil {
+					t.Fatal("accepted invalid worker count")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.VMDConfig.SnapshotCaptureWorkers != tc.want {
+				t.Fatalf("workers=%d", got.VMDConfig.SnapshotCaptureWorkers)
+			}
+		})
+	}
+}
+
+func TestSnapshotMigrationBandwidth(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  int64
+		fail  bool
+	}{
+		{"", 1024, false}, {"128", 128, false}, {"512", 512, false}, {"1024", 1024, false},
+		{"1", 1, false}, {"8796093022207", 8796093022207, false},
+		{"0", 0, true}, {"-1", 0, true}, {"8796093022208", 0, true}, {"1.5", 0, true}, {"fast", 0, true}, {"true", 0, true}, {"9223372036854775808", 0, true},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), Filename)
+			content := "snapshot:\n  capture-workers: 2\n"
+			if tc.value != "" {
+				content += "  migration-bandwidth-mib: " + tc.value + "\n"
+			}
+			if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := Load(path)
+			if tc.fail {
+				if err == nil {
+					t.Fatal("accepted invalid bandwidth")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.VMDConfig.SnapshotMigrationBandwidthMiB != tc.want {
+				t.Fatalf("bandwidth=%d", got.VMDConfig.SnapshotMigrationBandwidthMiB)
+			}
+		})
+	}
+}
+
 func TestLoadAppliesGracefulRestartEscalation(t *testing.T) {
 	for _, tc := range []struct {
 		name string

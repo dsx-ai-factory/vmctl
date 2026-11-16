@@ -37,16 +37,25 @@ func ImportKey(path string) (Key, error) {
 
 // SamePublicKey compares key material, ignoring authorized-key comments.
 func SamePublicKey(a, b string) error {
-	left, _, options, rest, err := ssh.ParseAuthorizedKey([]byte(a))
-	if err != nil || len(options) != 0 || len(bytes.TrimSpace(rest)) != 0 {
-		return keyFailure(errors.New("invalid managed public key"))
+	equal, err := PublicKeysEqual(a, b)
+	if err != nil {
+		return err
 	}
-	right, _, options, rest, err := ssh.ParseAuthorizedKey([]byte(b))
-	if err != nil || len(options) != 0 || len(bytes.TrimSpace(rest)) != 0 {
-		return keyFailure(errors.New("invalid managed public key"))
-	}
-	if !bytes.Equal(left.Marshal(), right.Marshal()) {
+	if !equal {
 		return keyFailure(errors.New("managed public key does not match private key"))
 	}
 	return nil
+}
+
+// PublicKeysEqual distinguishes malformed keys from different valid identities.
+func PublicKeysEqual(a, b string) (bool, error) {
+	left, _, options, rest, err := ssh.ParseAuthorizedKey([]byte(a))
+	if err != nil || len(options) != 0 || len(bytes.TrimSpace(rest)) != 0 {
+		return false, keyFailure(errors.New("invalid managed public key"))
+	}
+	right, _, options, rest, err := ssh.ParseAuthorizedKey([]byte(b))
+	if err != nil || len(options) != 0 || len(bytes.TrimSpace(rest)) != 0 {
+		return false, keyFailure(errors.New("invalid managed public key"))
+	}
+	return bytes.Equal(left.Marshal(), right.Marshal()), nil
 }

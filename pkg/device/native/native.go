@@ -4,6 +4,7 @@
 package native
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -46,6 +47,7 @@ func RegisterSetup(name string, ports []string, setup SetupFunc) error {
 }
 
 type deviceInstance struct {
+	checkpointData []byte
 	// ABI callbacks share a guard across a PF and its VFs. Model workers must
 	// still use notifications rather than entering the model themselves.
 	callbackMu sync.Mutex
@@ -76,6 +78,10 @@ func openDMA(path string, backend device.Memory) (*deviceInstance, error) {
 }
 
 func openEvents(path string, backend device.Memory, signal func()) (*deviceInstance, error) {
+	return openEventsMode(path, backend, signal, false)
+}
+
+func openEventsMode(path string, backend device.Memory, signal func(), frozen bool) (*deviceInstance, error) {
 	registration.RLock()
 	d := registration.definition
 	registration.RUnlock()
@@ -106,7 +112,7 @@ func openEvents(path string, backend device.Memory, signal func()) (*deviceInsta
 		if backend != nil {
 			capability = memory
 		}
-		return d.openRuntimeEvents(port, peers, expected, capability, vmd, notifications, parameters)
+		return d.openRuntimeEventsMode(port, peers, expected, capability, vmd, notifications, frozen, parameters)
 	})
 	if err != nil {
 		if notifier != nil {
@@ -133,6 +139,10 @@ func (d *definition) openRuntime(port string, peers device.Peers, expected *devi
 }
 
 func (d *definition) openRuntimeEvents(port string, peers device.Peers, expected *device.PCIInterface, dma device.Memory, vmd device.VMD, notifier device.Notifier, parameters ...map[string]string) (device.Model, error) {
+	return d.openRuntimeEventsMode(port, peers, expected, dma, vmd, notifier, false, parameters...)
+}
+
+func (d *definition) openRuntimeEventsMode(port string, peers device.Peers, expected *device.PCIInterface, dma device.Memory, vmd device.VMD, notifier device.Notifier, frozen bool, parameters ...map[string]string) (device.Model, error) {
 	if !slices.Contains(d.ports, port) {
 		return nil, setupError("native device setup does not declare the selected port")
 	}
@@ -156,6 +166,13 @@ func (d *definition) openRuntimeEvents(port string, peers device.Peers, expected
 		if _, err := vmd.FS(); err != nil {
 			return nil, errors.Join(err, m.Close())
 		}
+	}
+	if frozen {
+		if err := m.Freeze(context.Background()); err != nil {
+			return nil, errors.Join(err, m.Close())
+		}
+		m.attachPending = true
+		return m, nil
 	}
 	if m.onAttach != nil {
 		if err := m.onAttach(); err != nil {

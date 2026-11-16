@@ -6,13 +6,13 @@ package imageartifact_test
 import (
 	"archive/tar"
 	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/NVIDIA/vmctl/internal/compress"
 	"io"
 	"net/http"
 	"net/url"
@@ -31,7 +31,7 @@ import (
 const (
 	ociManifestMediaType = "application/vnd.oci.image.manifest.v1+json"
 	ociConfigMediaType   = "application/vnd.oci.image.config.v1+json"
-	ociLayerMediaType    = "application/vnd.oci.image.layer.v1.tar+gzip"
+	ociLayerMediaType    = compress.OCILayerMediaType
 )
 
 func closeTestResource(t *testing.T, resource interface{ Close() error }) {
@@ -43,7 +43,7 @@ func closeTestResource(t *testing.T, resource interface{ Close() error }) {
 
 // TestOCIRegistryAcceptsVMIAsContainerLayer is an opt-in compatibility probe,
 // not the final registry client contract. It deliberately labels the exact
-// .vmi gzip-tar stream as an ordinary OCI filesystem layer and proves that a
+// .vmi compressed tar stream as an ordinary OCI filesystem layer and proves that a
 // Distribution server and Docker can store and pull it without transformation.
 func TestOCIRegistryAcceptsVMIAsContainerLayer(t *testing.T) {
 	registryAddress := strings.TrimSpace(os.Getenv("VM_OCI_REGISTRY_ADDRESS"))
@@ -86,6 +86,19 @@ func TestOCIRegistryAcceptsVMIAsContainerLayer(t *testing.T) {
 	}
 	layerDigest, layerSize := fileDigest(t, vmiPath)
 	diffID := uncompressedFileDigest(t, vmiPath)
+	mediaType := ociLayerMediaType
+	headerFile, err := os.Open(vmiPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var header [2]byte
+	_, readErr := io.ReadFull(headerFile, header[:])
+	if err := errors.Join(readErr, headerFile.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if header == [2]byte{0x1f, 0x8b} {
+		mediaType = compress.LegacyOCILayerMediaType
+	}
 	config := mustJSON(t, map[string]any{
 		"architecture": "amd64",
 		"os":           "linux",
@@ -107,7 +120,7 @@ func TestOCIRegistryAcceptsVMIAsContainerLayer(t *testing.T) {
 			"size":      len(config),
 		},
 		"layers": []map[string]any{{
-			"mediaType": ociLayerMediaType,
+			"mediaType": mediaType,
 			"digest":    layerDigest,
 			"size":      layerSize,
 		}},
@@ -221,7 +234,7 @@ func uncompressedFileDigest(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	defer closeTestResource(t, file)
-	reader, err := gzip.NewReader(file)
+	reader, err := compress.NewReader(file, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +255,7 @@ func vmiManifestHash(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	defer closeTestResource(t, file)
-	compressed, err := gzip.NewReader(file)
+	compressed, err := compress.NewReader(file, "")
 	if err != nil {
 		t.Fatal(err)
 	}

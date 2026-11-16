@@ -52,6 +52,8 @@ const (
 // IDs, observations, time, and provider-produced runtime locators are inputs.
 // ExpectedRuntime is a transaction fence, not permission to overwrite state.
 type bootEvent struct {
+	RestoreExecution   string
+	LeavePaused        bool
 	Kind               bootEventKind
 	IntentID           string
 	Generation         string
@@ -81,6 +83,9 @@ func stepBoot(machine domain.Machine, event bootEvent) (bootDecision, error) {
 		if machine.BootIntent == nil {
 			return bootDecision{machine, bootDone}, nil
 		}
+		if machine.BootIntent.RestoreExecution != "" {
+			return bootDecision{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "checkpoint restore was interrupted", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Hint: "remove the partial stack with 'vm stack down --force <stack>' and retry stack restore"}
+		}
 		if machine.Runtime != nil && machine.BootIntent.OriginalGeneration == machine.Runtime.Generation &&
 			(machine.State == domain.MachineRunning || machine.State == domain.MachineFrozen) {
 			return bootDecision{machine, bootShutdown}, nil
@@ -109,8 +114,14 @@ func stepBoot(machine domain.Machine, event bootEvent) (bootDecision, error) {
 		if event.IntentID == "" {
 			return bootDecision{}, invalidBootEvent("accepted intent identity is empty")
 		}
-		intent := bootselection.Reserve(machine, event.IntentID)
+		selection := machine
+		if event.RestoreExecution != "" {
+			// Resuming execution must not consume a selection for the next boot.
+			selection.BootSetting = nil
+		}
+		intent := bootselection.Reserve(selection, event.IntentID)
 		intent.PowerOperationID, intent.Accelerator = event.OperationID, event.Accelerator
+		intent.RestoreExecution, intent.LeavePaused = event.RestoreExecution, event.LeavePaused
 		next.BootIntent = &intent
 	case bootAcceptRestart:
 		if machine.BootIntent != nil {
@@ -203,6 +214,9 @@ func stepBoot(machine domain.Machine, event bootEvent) (bootDecision, error) {
 			next.Runtime.BootID = "recovered-" + event.Generation
 		}
 		next.State = domain.MachineRunning
+		if machine.BootIntent.RestoreExecution != "" && machine.BootIntent.LeavePaused {
+			next.State = domain.MachineFrozen
+		}
 		next.ReadinessObservation, next.HealthObservation = nil, nil
 		if err := bootselection.Complete(&next, event.IntentID); err != nil {
 			return bootDecision{}, err

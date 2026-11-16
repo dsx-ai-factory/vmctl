@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/NVIDIA/vmctl/internal/compress"
 	"io"
 	"os"
 	"path/filepath"
@@ -43,13 +44,18 @@ type Compiler interface {
 }
 
 type Service struct {
-	Store    *state.Store
-	Registry Registry
-	Compiler Compiler
-	Platform deviceartifact.Platform
+	Compression compress.Settings
+	Store       *state.Store
+	Registry    Registry
+	Compiler    Compiler
+	Platform    deviceartifact.Platform
 }
 
-func New(store *state.Store) (*Service, error) {
+func New(store *state.Store, settings ...compress.Settings) (*Service, error) {
+	compression := compress.Default()
+	if len(settings) > 0 {
+		compression = settings[0]
+	}
 	credentials, err := ociregistry.DefaultCredentialStore()
 	if err != nil {
 		return nil, localError("device registry credentials cannot be located", "", err)
@@ -58,7 +64,7 @@ func New(store *state.Store) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Service{Store: store, Platform: HostPlatform(), Compiler: godevice.Compiler{Resolve: gotoolchain.Resolve, Minimum: minimum}, Registry: deviceregistry.Client{Keychain: ociregistry.StoreKeychain{Store: credentials, Fallback: authn.DefaultKeychain}}}, nil
+	return &Service{Compression: compression, Store: store, Platform: HostPlatform(), Compiler: godevice.Compiler{Resolve: gotoolchain.Resolve, Minimum: minimum}, Registry: deviceregistry.Client{Compression: compression, Keychain: ociregistry.StoreKeychain{Store: credentials, Fallback: authn.DefaultKeychain}}}, nil
 }
 
 // deviceSDKGoVersion is the go directive of the embedded device SDK, the oldest

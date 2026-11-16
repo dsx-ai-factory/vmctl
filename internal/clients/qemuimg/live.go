@@ -92,6 +92,11 @@ func (c *Live) inspect(ctx context.Context, path string, shared bool) (Info, err
 	}, nil
 }
 
+// Compare verifies guest-visible contents, independent of allocation and backing layout.
+func (c *Live) Compare(ctx context.Context, source, destination string) error {
+	return c.run(ctx, OperationCompare, []string{"compare", "-f", "qcow2", "-F", "qcow2", source, destination})
+}
+
 func (c *Live) Rebase(ctx context.Context, request RebaseRequest) error {
 	arguments := []string{"rebase"}
 	if request.Unsafe {
@@ -130,6 +135,8 @@ func operationDescription(operation Operation) string {
 		return "convert QEMU image"
 	case OperationInspect:
 		return "inspect QEMU image"
+	case OperationCompare:
+		return "verify QEMU image content equivalence"
 	case OperationRebase:
 		return "canonicalize QEMU image backing reference"
 	default:
@@ -152,6 +159,8 @@ func operationName(operation Operation) string {
 		return "qemu-img convert"
 	case OperationInspect:
 		return "qemu-img info"
+	case OperationCompare:
+		return "qemu-img compare"
 	case OperationRebase:
 		return "qemu-img rebase"
 	default:

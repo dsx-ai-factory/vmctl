@@ -98,6 +98,7 @@ func vfGeometryError(port string, index uint16, expected, actual device.PCIInter
 	for i := range min(len(expected.BARs), len(actual.BARs)) {
 		difference(fmt.Sprintf("BAR%d size", i), fmt.Sprintf("%d bytes", expected.BARs[i]), fmt.Sprintf("%d bytes", actual.BARs[i]))
 	}
+	difference("checkpoint", state(expected.Checkpoint), state(actual.Checkpoint))
 	difference("DMA", state(expected.DMA), state(actual.DMA))
 	difference("event dispatch", state(expected.Events), state(actual.Events))
 	difference("INTx", state(!expected.NoINTx), state(!actual.NoINTx))

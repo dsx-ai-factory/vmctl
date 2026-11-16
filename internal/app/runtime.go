@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/NVIDIA/vmctl/internal/backend"
+	"github.com/NVIDIA/vmctl/internal/clients/stackregistry"
 	"github.com/NVIDIA/vmctl/internal/commandlog"
 	"github.com/NVIDIA/vmctl/internal/device"
 	"github.com/NVIDIA/vmctl/internal/devicepackage"
@@ -26,9 +27,11 @@ import (
 	"github.com/NVIDIA/vmctl/internal/ociregistry"
 	"github.com/NVIDIA/vmctl/internal/pairing"
 	vmstack "github.com/NVIDIA/vmctl/internal/stack"
+	"github.com/NVIDIA/vmctl/internal/stackbundle"
 	"github.com/NVIDIA/vmctl/internal/state"
 	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 	vmvolume "github.com/NVIDIA/vmctl/internal/volume"
+	"github.com/google/go-containerregistry/pkg/authn"
 )
 
 // NewRuntimeFactory returns a factory that opens a store and composes the
@@ -85,7 +88,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		}
 		networkManager := networkRuntime.Attachments
 		deviceService := &device.Service{Store: store}
-		devicePackages, err := devicepackage.New(store)
+		devicePackages, err := devicepackage.New(store, config.Compression)
 		if err != nil {
 			return Runtime{}, errors.Join(err, closeStore())
 		}
@@ -322,6 +325,22 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			AllowReadinessWithoutProbe: dependencies.AllowReadinessWithoutProbe,
 			ManagedSSHPublicKey:        resolveManagedSSHPublicKey,
 		})
+		credentials, err := ociregistry.DefaultCredentialStore()
+		if err != nil {
+			return Runtime{}, errors.Join(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stack registry credentials cannot be located", Cause: err}, closeStore())
+		}
+		stackRegistry := stackregistry.Client{Compression: config.Compression, Keychain: ociregistry.StoreKeychain{Store: credentials, Fallback: authn.DefaultKeychain}}
+		stacks.PushBundle = stackRegistry.Push
+		stacks.PullBundle = stackRegistry.Pull
+		if checkpointRuntime, ok := dependencies.Backend.(stackbundle.Runtime); ok {
+			bundles := stackbundle.Service{MigrationBandwidthMiB: config.SnapshotMigrationBandwidthMiB, CaptureWorkers: config.SnapshotCaptureWorkers, Compression: config.Compression, Store: store, Runtime: checkpointRuntime, WithFrozen: resourceService.WithFrozenMachines, WithClaims: resourceService.WithMachineClaims, RestoreMachine: resourceService.RestoreFrozen, UnfreezeMachine: resourceService.Unfreeze}
+			stacks.RepairCheckpoint = bundles.RepairCheckpoint
+			stacks.Relayer = bundles.Relayer
+			stacks.FreezeProtected = bundles.FreezeProtected
+			stacks.RestoreProtected = bundles.RestoreProtected
+			stacks.Freeze = bundles.Freeze
+			stacks.Restore = bundles.Restore
+		}
 		return Runtime{bootDeviceMedia: resourceService.BootDeviceMedia, useDeviceMachine: resourceService.UseDeviceMachine, deviceConsole: connectConsole, machinePower: resourceService, ensureDeviceOn: resourceService.EnsureDeviceOn, StateDir: store.Dir(), VMDConfig: config, Machines: machines, Images: images, System: system, Networks: networks, Volumes: volumes, Devices: deviceService, DevicePackages: devicePackages, FirmwarePackages: firmwarePackages, Pairing: pairs, Stacks: stacks, Host: hostService, Daemon: daemonService, Completion: completion, Vsock: vsockService, Close: closeStore}, nil
 	}
 }

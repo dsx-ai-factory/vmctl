@@ -32,7 +32,7 @@ workflow:
 ```sh
 vm image capture -t applications/saved my-machine
 vm image layers applications/saved
-vm image push applications/saved nvcr.io/0494871591892252/devtech-core/saved:latest
+vm image push applications/saved registry.example.com/team/saved:latest
 ```
 
 The machine must be running or frozen and have a managed QCOW2 backing image.

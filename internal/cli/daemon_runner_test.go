@@ -21,6 +21,9 @@ func TestRunDaemonCommandBuildsRequestScopedCLI(t *testing.T) {
 	workingDirectory := t.TempDir()
 	config := vmdconfig.Default()
 	config.DefaultImageRegistry = "registry.example.com"
+	config.Compression.Level = "better"
+	config.Compression.Workers = 2
+	config.Compression.ParallelBlocks = false
 	environment := []string{"PATH=/request/bin", "STACK_VALUE=from-request"}
 	var received app.Scope
 	var closes atomic.Int32

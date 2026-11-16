@@ -4,7 +4,9 @@
 package deviceregistry
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"errors"
 	"io"
 	"log"
@@ -19,8 +21,12 @@ import (
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/registry"
+	"github.com/google/go-containerregistry/pkg/v1/empty"
+	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
+	"github.com/google/go-containerregistry/pkg/v1/static"
+	"github.com/google/go-containerregistry/pkg/v1/types"
 )
 
 func bundle(t *testing.T, arch string) deviceartifact.Bundle {
@@ -173,5 +179,44 @@ func TestManifestMustIdentifyADeviceArtifact(t *testing.T) {
 	}
 	if _, err := c.Pull(t.Context(), ref, b.Metadata.Platform); err == nil {
 		t.Fatal("ordinary image accepted as device")
+	}
+}
+
+func TestPullLegacyGzipPackage(t *testing.T) {
+	c, ref := registryFixture(t)
+	b := bundle(t, "amd64")
+	var payload bytes.Buffer
+	gz := gzip.NewWriter(&payload)
+	archive := tar.NewWriter(gz)
+	if err := archive.WriteHeader(&tar.Header{Name: "device.so", Mode: 0600, Size: int64(len(b.Library))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := archive.Write(b.Library); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(archive.Close(), gz.Close()); err != nil {
+		t.Fatal(err)
+	}
+	base, err := mutate.AppendLayers(empty.Image, static.NewLayer(payload.Bytes(), deviceartifact.LegacyLayerMediaType))
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := deviceartifact.Encode(b.Metadata)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := image{Image: mutate.MediaType(base, types.OCIManifestSchema1), config: config}
+	if err := remote.Write(ref, legacy, c.options(t.Context())...); err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.Pull(t.Context(), ref, b.Metadata.Platform)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got.Library, b.Library) {
+		t.Fatal("legacy library changed")
+	}
+	if _, err := deviceartifact.ValidateCached(got.Config, got.Manifest, got.Library, got.Digest); err != nil {
+		t.Fatal(err)
 	}
 }

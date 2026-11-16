@@ -31,6 +31,8 @@ type BootSetting struct {
 // BootIntent exists only until execution has been observed and committed, or
 // an explicit stop/delete/supersession cancels it. Request deadlines do not own it.
 type BootIntent struct {
+	RestoreExecution   string              `json:"restore_execution,omitempty"`
+	LeavePaused        bool                `json:"leave_paused,omitempty"`
 	ID                 string              `json:"id"`
 	PowerOperationID   string              `json:"power_operation_id,omitempty"`
 	OriginalGeneration string              `json:"original_generation,omitempty"`

@@ -379,6 +379,17 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 }
 
 func (c *Live) configureOneShotBoot(ctx context.Context, request StartRequest, runtime Runtime, hostArchitecture string) error {
+	if request.RestoreExecution != "" {
+		monitor, ok := c.monitor().(interface {
+			WaitRestore(context.Context, string) error
+		})
+		if !ok {
+			return &ControlError{Operation: "load checkpoint", Socket: runtime.QMPPath, Cause: errors.New("QMP monitor cannot observe incoming migration")}
+		}
+		if err := monitor.WaitRestore(ctx, runtime.QMPPath); err != nil {
+			return &ControlError{Operation: "load checkpoint", Socket: runtime.QMPPath, Cause: err}
+		}
+	}
 	if err := c.waitForNativeDevices(ctx, request, runtime); err != nil {
 		return err
 	}
@@ -389,6 +400,12 @@ func (c *Live) configureOneShotBoot(ctx context.Context, request StartRequest, r
 		if err := c.ObserveBeforeStart(ctx, request, runtime); err != nil {
 			return err
 		}
+	}
+	if request.LeavePaused {
+		if request.BeforeGuestStart != nil {
+			return request.BeforeGuestStart(ctx)
+		}
+		return nil
 	}
 	if request.BootOnceVolumeID != "" {
 		return c.configureOneShotMediaBoot(ctx, request, runtime)

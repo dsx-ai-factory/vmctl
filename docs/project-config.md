@@ -61,6 +61,41 @@ file also declares `state-dir`.
 Unknown keys, empty values, malformed YAML, and multiple YAML documents fail
 closed. Paths are not subject to shell or environment-variable expansion.
 
+## Compression
+
+Images, device packages, and stack snapshots share vmctl's compression settings.
+New artifacts use zstd; existing gzip artifacts remain readable. Configure new
+writes in `.vm.cfg`:
+
+```yaml
+compression:
+  level: fastest
+  workers: 4
+  parallel-blocks: true
+```
+
+These are the defaults. `level` accepts `fastest`, `default`, `better`, or `best`.
+`workers` accepts integers from 1 to 32. `parallel-blocks` enables compression of
+independent sections concurrently; it has no effect with one worker. Higher levels
+trade CPU time for smaller output. More workers increase memory and CPU use per
+stream; concurrent image-layer transfers can have several streams active at once.
+Use `workers: 1` to reduce resource use.
+
+The CLI copies these values into `VMDConfig.Compression` for each daemon request.
+There is no mutable process-wide compression configuration. Reader settings are
+independent of these writer choices, so changing them does not prevent reading an
+older artifact. The codec is identified by the artifact's format or OCI layer
+media type, not by the project's current configuration.
+
+New zstd image/device/stack layers require a reader that supports them; older
+vmctl versions that only accept gzip layers must be upgraded. The daemon request
+configuration version also changes, requiring matching client and daemon builds.
+
+The shared `internal/compress` package owns `Format = "zstd"`, codec selection,
+and decoding of legacy gzip. Its zstd implementation is
+[`github.com/klauspost/compress`](https://github.com/klauspost/compress/blob/v1.20.3/LICENSE),
+under the BSD 3-Clause license. Artifact callers use standard Go I/O interfaces.
+
 ## Machine list output
 
 The optional `output.ps.columns` list selects and orders the human-readable
@@ -262,3 +297,40 @@ After the default-key migration, a consistent database backup contains both the
 default and stack private keys. SSH identity recovery then needs no legacy file
 or cached key files. This covers SSH credentials only: restoring a complete VM
 still requires its disks and other assets, and known-hosts policy remains local.
+
+## Snapshot capture settings
+
+Configure the maximum number of machines captured together in `.vm.cfg`:
+
+```yaml
+snapshot:
+  capture-workers: 2
+  migration-bandwidth-mib: 1024
+```
+
+The default is two; values from one through eight are accepted. One preserves
+serial capture and is useful for benchmarking or limiting storage contention.
+Every machine and shared device is frozen before workers start. Each worker
+captures one machine's disk, execution state, TPM, and auxiliary files. A failure
+cancels the other workers and waits for their cleanup before releasing claims;
+no incomplete bundle is published. Machines remain frozen on capture failure.
+This setting is independent of compression workers. Client and daemon must both
+be upgraded to use the new request configuration version.
+
+Checkpoint logs report `checkpoint stage` start/finish events with machine,
+phase, duration in seconds, and success. `machine_total`, `capture_total`, and
+`disk` include their nested stages: do not sum a parent with its children.
+With parallel capture, summed machine time is work time, not elapsed wall time.
+
+`migration-bandwidth-mib` limits each machine's QEMU execution-state transfer in
+MiB/s (1 MiB = 1,048,576 bytes). The default is 1024; use 128 to reproduce QEMU's
+previous default or 512 to reduce I/O contention. The limit is per guest, not
+shared across capture workers, and does not limit disk capture or compression.
+Positive integers up to 8796093022207 are accepted; zero, negative values, and
+values that overflow QEMU's signed byte-rate range are rejected.
+
+Capture applies the requested rate only after confirming the machine is paused.
+It restores QEMU's previous rate after success, failure, or cancellation, and
+reports cleanup failures instead of publishing a successful checkpoint. Existing
+persisted configurations gain the 1024 MiB/s default on upgrade; their other
+settings are preserved. This changes `.vm.cfg`, not the stack YAML or bundle format.

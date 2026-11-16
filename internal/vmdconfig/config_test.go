@@ -105,6 +105,29 @@ func TestValidateRejectsPhaseLongerThanAction(t *testing.T) {
 	}
 }
 
+func TestValidateRejectsInvalidSnapshotCaptureWorkers(t *testing.T) {
+	c := Default()
+	c.SnapshotCaptureWorkers = 9
+	err := c.Validate()
+	want := "vm daemon configuration is invalid\n  setting: snapshot_capture_workers\n  received value: 9\n  expected: an integer between 1 and 8"
+	if err == nil || err.Error() != want {
+		t.Fatalf("got %v, want %s", err, want)
+	}
+}
+
+func TestSnapshotMigrationBandwidthValidation(t *testing.T) {
+	c := Default()
+	if c.SnapshotMigrationBandwidthMiB != 1024 {
+		t.Fatal("unexpected bandwidth default")
+	}
+	c.SnapshotMigrationBandwidthMiB = 0
+	err := c.Validate()
+	want := "vm daemon configuration is invalid\n  setting: snapshot_migration_bandwidth_mib\n  received value: 0\n  expected: an integer between 1 and 8796093022207 MiB/s"
+	if err == nil || err.Error() != want {
+		t.Fatalf("got %v; want %s", err, want)
+	}
+}
+
 func TestValidateGracefulRestartEscalation(t *testing.T) {
 	for _, value := range []GracefulRestartEscalation{"", GracefulRestartEscalationNone, GracefulRestartEscalationForce} {
 		config := Default()

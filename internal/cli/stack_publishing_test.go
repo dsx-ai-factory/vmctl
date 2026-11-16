@@ -235,3 +235,16 @@ func TestStackPublishingCompletion(t *testing.T) {
 		})
 	}
 }
+
+func TestStackPackageTransferOutput(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	command := NewWithRuntimeFactory(&stdout, &stderr, nil)
+	command.printStackImageTransfers("pulled", app.StackImageTransferResponse{Packages: []app.StackPackageTransfer{
+		{Kind: "device", Reference: "registry.example/nic:v1", Digest: "sha256:device", Architecture: "amd64"},
+		{Kind: "firmware", Reference: "registry.example/uefi:v1", Digest: "sha256:firmware", Architecture: "aarch64"},
+	}})
+	want := "pulled\tdevice\tregistry.example/nic:v1\tsha256:device\tamd64\npulled\tfirmware\tregistry.example/uefi:v1\tsha256:firmware\taarch64\n"
+	if stdout.String() != want {
+		t.Fatalf("output=%q", stdout.String())
+	}
+}

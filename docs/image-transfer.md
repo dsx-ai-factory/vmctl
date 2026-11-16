@@ -87,12 +87,18 @@ the bottleneck during checksum verification.
 
 ## Artifact envelope
 
-A new `.vmi` file is a gzip-compressed tar stream containing regular files in
+A new `.vmi` file is a zstd-compressed tar stream containing regular files in
 this exact order:
 
 1. `manifest.json`, a strict `vm.image/v2` manifest bounded to 1 MiB.
 2. One `layers/<hash>/disk.<format>` payload per immutable artifact, ordered
    from the root through the selected top layer.
+
+Writers use the shared [compression settings](project-config.md#compression).
+Readers continue to accept gzip-compressed `.vmi` files and OCI layers. New OCI
+image blobs declare `application/vnd.oci.image.layer.v1.tar+zstd`; legacy blobs
+declare `application/vnd.oci.image.layer.v1.tar+gzip`. Disk format and image
+content identity remain independent of transport compression.
 
 The importer rejects unknown manifest fields, unsupported schemas, malformed
 digests, invalid metadata, unexpected archive entries,

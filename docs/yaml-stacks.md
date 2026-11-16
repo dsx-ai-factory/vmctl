@@ -139,7 +139,8 @@ runtime resources. It does not build VM images implicitly. Registry credentials
 must be available on the receiver when required. Runtime assets, including
 native device build sources, still have their existing requirements.
 
-To prefetch explicitly and then deploy without automatic VM image pulls:
+To prefetch remote VM images, device packages, and guest firmware packages,
+then deploy without automatic VM image pulls:
 
 ```sh
 vm stack pull -f vm.yaml

@@ -19,7 +19,7 @@ func ValidateCached(config, manifest, library []byte, digest string) (Bundle, er
 	if err := json.Unmarshal(manifest, &m); err != nil {
 		return Bundle{}, Invalid("cached device manifest is invalid", err)
 	}
-	if len(manifest) > MaxConfigSize || m.SchemaVersion != 2 || m.MediaType != types.OCIManifestSchema1 || m.ArtifactType != ArtifactType || m.Config.MediaType != ConfigMediaType || len(m.Layers) != 1 || m.Layers[0].MediaType != LayerMediaType || m.Layers[0].Size <= 0 || m.Layers[0].Size > MaxLayerSize || len(m.Config.URLs) != 0 || len(m.Layers[0].URLs) != 0 {
+	if len(manifest) > MaxConfigSize || m.SchemaVersion != 2 || m.MediaType != types.OCIManifestSchema1 || m.ArtifactType != ArtifactType || m.Config.MediaType != ConfigMediaType || len(m.Layers) != 1 || (m.Layers[0].MediaType != LayerMediaType && m.Layers[0].MediaType != LegacyLayerMediaType) || m.Layers[0].Size <= 0 || m.Layers[0].Size > MaxLayerSize || len(m.Config.URLs) != 0 || len(m.Layers[0].URLs) != 0 {
 		return Bundle{}, Invalid("cached artifact is not a supported device package", nil)
 	}
 	if m.Config.Digest.String() != Digest(config) || m.Config.Size != int64(len(config)) {

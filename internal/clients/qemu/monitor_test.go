@@ -126,7 +126,8 @@ func TestQMPMonitorSetsDeviceBootIndex(t *testing.T) {
 			return
 		}
 		var capabilities struct {
-			Execute string `json:"execute"`
+			Execute   string         `json:"execute"`
+			Arguments map[string]any `json:"arguments"`
 		}
 		if err := reader.Decode(&capabilities); err != nil {
 			runErr = err
@@ -177,6 +178,7 @@ func TestQMPMonitorReportsExecutionStatus(t *testing.T) {
 		{status: "running", want: RuntimeRunning},
 		{status: "paused", want: RuntimePaused},
 		{status: "prelaunch", want: RuntimePaused},
+		{status: "postmigrate", want: RuntimePaused},
 		{status: "inmigrate", wantErr: `QEMU execution is obstructed by run state "inmigrate"`},
 		{status: "shutdown", wantErr: `QEMU execution is obstructed by run state "shutdown"`},
 		{status: "internal-error", wantErr: `QEMU execution is obstructed by run state "internal-error"`},
@@ -394,7 +396,8 @@ func TestQMPMonitorCleansPartialNICAndRetriesAfterDeviceAddFailure(t *testing.T)
 					return err
 				}
 				var request struct {
-					Execute string `json:"execute"`
+					Execute   string         `json:"execute"`
+					Arguments map[string]any `json:"arguments"`
 				}
 				if err := reader.Decode(&request); err != nil {
 					return err
@@ -599,6 +602,7 @@ func TestQMPMonitorNetdevCleanupTreatsStructuredMissingErrorAsConverged(t *testi
 }
 
 type qmpTestReply struct {
+	arguments          map[string]any
 	command            string
 	result             any
 	failureClass       string
@@ -625,7 +629,8 @@ func scriptedQMP(t *testing.T, replies ...qmpTestReply) (func(context.Context, s
 			}
 			for _, want := range []string{"qmp_capabilities", reply.command} {
 				var request struct {
-					Execute string `json:"execute"`
+					Execute   string         `json:"execute"`
+					Arguments map[string]any `json:"arguments"`
 				}
 				if err := reader.Decode(&request); err != nil {
 					runErr = err
@@ -634,6 +639,22 @@ func scriptedQMP(t *testing.T, replies ...qmpTestReply) (func(context.Context, s
 				if request.Execute != want {
 					runErr = fmt.Errorf("command = %q, want %q", request.Execute, want)
 					return
+				}
+				if want == reply.command && reply.arguments != nil {
+					expected, err := json.Marshal(reply.arguments)
+					if err != nil {
+						runErr = err
+						return
+					}
+					actual, err := json.Marshal(request.Arguments)
+					if err != nil {
+						runErr = err
+						return
+					}
+					if string(expected) != string(actual) {
+						runErr = fmt.Errorf("arguments = %s, want %s", actual, expected)
+						return
+					}
 				}
 				response := map[string]any{"return": map[string]any{}}
 				if want == reply.command {
