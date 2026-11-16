@@ -10,18 +10,18 @@ import (
 	"github.com/NVIDIA/vmctl/internal/domain"
 )
 
-func (b *Backend) SaveExecution(ctx context.Context, machine domain.Machine, path string) error {
+func (b *Backend) SaveExecution(ctx context.Context, machine domain.Machine, path string, bandwidth uint64) error {
 	target, err := runtimeTarget(machine)
 	if err != nil {
 		return err
 	}
 	client, ok := b.tool().(interface {
-		SaveExecution(context.Context, toolqemu.Target, string) error
+		SaveExecution(context.Context, toolqemu.Target, string, uint64) error
 	})
 	if !ok {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine backend does not support execution capture"}
 	}
-	return client.SaveExecution(ctx, target, path)
+	return client.SaveExecution(ctx, target, path, bandwidth)
 }
 
 // FreezeDevices forms the native-worker barrier after all guest CPUs stop.

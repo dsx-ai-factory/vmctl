@@ -47,6 +47,11 @@ the machine backing-image identity for future snapshots and image retention.
 Version-1 flattened bundles and version-2 overlay bundles remain readable;
 clients without format-3 support reject new bundles.
 
+Snapshot preflight verifies each distinct immutable base layer once, including
+ancestors shared by different images. Each machine still receives its own
+compatibility checks. Verification is repeated for every new snapshot; results
+are not cached across snapshots.
+
 Restore requires the original stack to have been removed and its machine,
 network and storage identities to be unused. The QEMU version must match.
 Use the same host and CPU configuration for this initial implementation; this

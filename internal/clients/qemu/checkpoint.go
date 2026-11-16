@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"time"
 
@@ -16,29 +17,57 @@ import (
 
 // SaveExecution saves RAM, CPU and migratable device state (including the TPM
 // emulator) through QEMU's migration stream. The source must already be paused.
-func (c *Live) SaveExecution(ctx context.Context, target Target, destination string) error {
+func (c *Live) SaveExecution(ctx context.Context, target Target, destination string, bandwidth uint64) error {
 	if err := c.validateSavedProcessIdentity(ctx, target.Runtime); err != nil {
 		return err
 	}
 	monitor, ok := c.monitor().(interface {
-		SaveExecution(context.Context, string, string) error
+		SaveExecution(context.Context, string, string, uint64) error
 	})
 	if !ok {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "QEMU execution capture is unavailable"}
 	}
-	if err := monitor.SaveExecution(ctx, target.Runtime.QMPPath, destination); err != nil {
+	if err := monitor.SaveExecution(ctx, target.Runtime.QMPPath, destination, bandwidth); err != nil {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "QEMU execution capture failed", Fields: []diagnostic.Field{{Label: "machine", Value: target.Name}}, Cause: err}
 	}
 	return nil
 }
 
-func (m qmpMonitor) SaveExecution(ctx context.Context, socket, destination string) (resultErr error) {
+func (m qmpMonitor) SaveExecution(ctx context.Context, socket, destination string, bandwidth uint64) (resultErr error) {
+	if bandwidth == 0 || bandwidth > math.MaxInt64 {
+		return errors.New("checkpoint migration bandwidth must be between 1 and 9223372036854775807 bytes/s")
+	}
 	state, err := m.Status(ctx, socket)
 	if err != nil {
 		return err
 	}
 	if state != RuntimePaused {
 		return errors.New("execution capture requires a paused machine")
+	}
+	parameters, err := m.execute(ctx, socket, "query-migrate-parameters", nil)
+	if err != nil {
+		return err
+	}
+	var original struct {
+		MaxBandwidth *uint64 `json:"max-bandwidth"`
+	}
+	if err := json.Unmarshal(parameters, &original); err != nil {
+		return fmt.Errorf("decode QEMU migration parameters: %w", err)
+	}
+	if original.MaxBandwidth == nil {
+		return errors.New("QEMU migration parameters omit max-bandwidth")
+	}
+	// Register before setting: a failed response may still have changed QEMU.
+	// The later migration cancellation defer runs first, even if ctx is cancelled.
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		if _, err := m.execute(cleanup, socket, "migrate-set-parameters", map[string]any{"max-bandwidth": *original.MaxBandwidth}); err != nil {
+			resultErr = errors.Join(resultErr, fmt.Errorf("restore QEMU migration bandwidth: %w", err))
+		}
+	}()
+	if _, err := m.execute(ctx, socket, "migrate-set-parameters", map[string]any{"max-bandwidth": bandwidth}); err != nil {
+		return err
 	}
 	// Create owner-only before giving QEMU the pathname. QEMU opens this file
 	// itself; no shell command or exec migration URI is involved.

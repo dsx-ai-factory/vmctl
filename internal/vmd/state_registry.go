@@ -379,6 +379,10 @@ func (r *FileStateRegistry) document() (stateRegistryDocument, error) {
 		}
 		if registration.Configuration.Version == 3 {
 			registration.Configuration.Value.SnapshotCaptureWorkers = vmdconfig.Default().SnapshotCaptureWorkers
+			registration.Configuration.Version = 4
+		}
+		if registration.Configuration.Version == 4 {
+			registration.Configuration.Value.SnapshotMigrationBandwidthMiB = vmdconfig.Default().SnapshotMigrationBandwidthMiB
 			registration.Configuration.Version = configurationSnapshotVersion
 		}
 		directory := registration.Directory

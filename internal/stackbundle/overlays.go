@@ -39,6 +39,35 @@ func validBaseHash(hash string) bool {
 }
 
 func (s Service) resolveBase(ctx context.Context, hash, arch string) (domain.Image, error) {
+	return s.resolveBaseWithVerifier(ctx, hash, arch, s.Store.VerifyImageContext)
+}
+
+// uniqueImageVerifier is scoped to one serial preflight. Only successful checks
+// are reused, and different paths or integrity expectations require a new check.
+func uniqueImageVerifier(verify func(context.Context, domain.Image) error) func(context.Context, domain.Image) error {
+	type identity struct {
+		hash, path, digest string
+		size               int64
+		managed            bool
+	}
+	verified := make(map[identity]struct{})
+	return func(ctx context.Context, image domain.Image) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		key := identity{image.Hash, image.DiskPath, image.ContentDigest, image.SizeBytes, image.Managed}
+		if _, ok := verified[key]; ok {
+			return nil
+		}
+		if err := verify(ctx, image); err != nil {
+			return err
+		}
+		verified[key] = struct{}{}
+		return nil
+	}
+}
+
+func (s Service) resolveBaseWithVerifier(ctx context.Context, hash, arch string, verify func(context.Context, domain.Image) error) (domain.Image, error) {
 	if !validBaseHash(hash) {
 		return domain.Image{}, failure("checkpoint has no pinned base image", nil)
 	}
@@ -54,7 +83,7 @@ func (s Service) resolveBase(ctx context.Context, hash, arch string) (domain.Ima
 		return domain.Image{}, err
 	}
 	for _, parent := range chain {
-		if err := s.Store.VerifyImageContext(ctx, parent); err != nil {
+		if err := verify(ctx, parent); err != nil {
 			return domain.Image{}, err
 		}
 	}

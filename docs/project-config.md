@@ -272,13 +272,14 @@ default and stack private keys. SSH identity recovery then needs no legacy file
 or cached key files. This covers SSH credentials only: restoring a complete VM
 still requires its disks and other assets, and known-hosts policy remains local.
 
-## Snapshot capture concurrency
+## Snapshot capture settings
 
 Configure the maximum number of machines captured together in `.vm.cfg`:
 
 ```yaml
 snapshot:
   capture-workers: 2
+  migration-bandwidth-mib: 1024
 ```
 
 The default is two; values from one through eight are accepted. One preserves
@@ -294,3 +295,16 @@ Checkpoint logs report `checkpoint stage` start/finish events with machine,
 phase, duration in seconds, and success. `machine_total`, `capture_total`, and
 `disk` include their nested stages: do not sum a parent with its children.
 With parallel capture, summed machine time is work time, not elapsed wall time.
+
+`migration-bandwidth-mib` limits each machine's QEMU execution-state transfer in
+MiB/s (1 MiB = 1,048,576 bytes). The default is 1024; use 128 to reproduce QEMU's
+previous default or 512 to reduce I/O contention. The limit is per guest, not
+shared across capture workers, and does not limit disk capture or compression.
+Positive integers up to 8796093022207 are accepted; zero, negative values, and
+values that overflow QEMU's signed byte-rate range are rejected.
+
+Capture applies the requested rate only after confirming the machine is paused.
+It restores QEMU's previous rate after success, failure, or cancellation, and
+reports cleanup failures instead of publishing a successful checkpoint. Existing
+persisted configurations gain the 1024 MiB/s default on upgrade; their other
+settings are preserved. This changes `.vm.cfg`, not the stack YAML or bundle format.

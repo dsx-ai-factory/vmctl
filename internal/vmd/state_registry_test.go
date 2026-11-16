@@ -468,3 +468,29 @@ func TestFileStateRegistryMigratesCaptureWorkers(t *testing.T) {
 		t.Fatalf("migration changed other settings or lost workers: %+v", got)
 	}
 }
+
+func TestFileStateRegistryMigratesMigrationBandwidth(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "daemon-state-dirs.json")
+	directory := filepath.Join(root, "state")
+	old := vmdconfig.Default()
+	old.SnapshotMigrationBandwidthMiB = 0
+	old.SnapshotCaptureWorkers = 3
+	old.Compression.Level = "better"
+	payload, err := json.Marshal(stateRegistryDocument{Version: stateRegistryVersion, Registrations: []stateRegistration{{Directory: directory, Configuration: configurationSnapshot{Version: 4, Value: old}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, payload, 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := (&FileStateRegistry{Path: path}).Configuration(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := old
+	want.SnapshotMigrationBandwidthMiB = 1024
+	if got != want {
+		t.Fatalf("migration changed unrelated settings: %+v", got)
+	}
+}

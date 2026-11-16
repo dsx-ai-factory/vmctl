@@ -305,3 +305,39 @@ func TestSnapshotCaptureWorkers(t *testing.T) {
 		})
 	}
 }
+
+func TestSnapshotMigrationBandwidth(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  int64
+		fail  bool
+	}{
+		{"", 1024, false}, {"128", 128, false}, {"512", 512, false}, {"1024", 1024, false},
+		{"1", 1, false}, {"8796093022207", 8796093022207, false},
+		{"0", 0, true}, {"-1", 0, true}, {"8796093022208", 0, true}, {"1.5", 0, true}, {"fast", 0, true}, {"true", 0, true}, {"9223372036854775808", 0, true},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), Filename)
+			content := "snapshot:\n  capture-workers: 2\n"
+			if tc.value != "" {
+				content += "  migration-bandwidth-mib: " + tc.value + "\n"
+			}
+			if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := Load(path)
+			if tc.fail {
+				if err == nil {
+					t.Fatal("accepted invalid bandwidth")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.VMDConfig.SnapshotMigrationBandwidthMiB != tc.want {
+				t.Fatalf("bandwidth=%d", got.VMDConfig.SnapshotMigrationBandwidthMiB)
+			}
+		})
+	}
+}

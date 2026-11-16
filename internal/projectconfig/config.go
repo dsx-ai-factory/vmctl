@@ -39,8 +39,24 @@ type fileCompressionConfig struct {
 	ParallelBlocks *bool   `yaml:"parallel-blocks,omitempty"`
 }
 
+// YAML's ordinary integer decoder truncates floats; bandwidth must be integral.
+type snapshotBandwidth int64
+
+func (b *snapshotBandwidth) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind != yaml.ScalarNode || node.Tag != "!!int" {
+		return fmt.Errorf("snapshot.migration-bandwidth-mib must be an integer, received %q", node.Value)
+	}
+	var value int64
+	if err := node.Decode(&value); err != nil {
+		return err
+	}
+	*b = snapshotBandwidth(value)
+	return nil
+}
+
 type fileSnapshotConfig struct {
-	CaptureWorkers *int `yaml:"capture-workers,omitempty"`
+	MigrationBandwidthMiB *snapshotBandwidth `yaml:"migration-bandwidth-mib,omitempty"`
+	CaptureWorkers        *int               `yaml:"capture-workers,omitempty"`
 }
 
 type fileConfig struct {
@@ -129,6 +145,9 @@ func Load(path string) (_ Config, returnErr error) {
 	}
 
 	config := Config{Path: path, VMDConfig: vmdconfig.Default()}
+	if raw.Snapshot != nil && raw.Snapshot.MigrationBandwidthMiB != nil {
+		config.VMDConfig.SnapshotMigrationBandwidthMiB = int64(*raw.Snapshot.MigrationBandwidthMiB)
+	}
 	if raw.Snapshot != nil && raw.Snapshot.CaptureWorkers != nil {
 		config.VMDConfig.SnapshotCaptureWorkers = *raw.Snapshot.CaptureWorkers
 	}

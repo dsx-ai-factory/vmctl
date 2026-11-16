@@ -79,7 +79,9 @@ func (s Service) captureMachine(ctx context.Context, stack, staging string, froz
 	if err := s.canonicalizeOverlay(ctx, filepath.Join(dir, "disk.qcow2"), parent); err != nil {
 		return err
 	}
-	if err := measureCapture(ctx, frozen.Name, "execution", func() error { return s.Runtime.SaveExecution(ctx, frozen, filepath.Join(dir, "execution.bin")) }); err != nil {
+	if err := measureCapture(ctx, frozen.Name, "execution", func() error {
+		return s.Runtime.SaveExecution(ctx, frozen, filepath.Join(dir, "execution.bin"), uint64(s.MigrationBandwidthMiB)<<20)
+	}); err != nil {
 		return err
 	}
 	for _, name := range []string{"disk.qcow2", "execution.bin"} {

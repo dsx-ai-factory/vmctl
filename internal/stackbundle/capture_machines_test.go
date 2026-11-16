@@ -136,3 +136,30 @@ func TestInvalidCaptureWorkersFailBeforePause(t *testing.T) {
 		t.Fatal("paused before validation")
 	}
 }
+
+func TestCapturePassesMigrationBandwidth(t *testing.T) {
+	for _, bandwidth := range []int64{0, 512, 1024} {
+		s, path, r := fixture(t)
+		s.MigrationBandwidthMiB = bandwidth
+		if bandwidth == 0 {
+			bandwidth = 1024
+		}
+		r.expectedBandwidth = uint64(bandwidth) << 20
+		if err := s.Freeze(t.Context(), "cluster", path); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestInvalidMigrationBandwidthFailsBeforePause(t *testing.T) {
+	for _, bandwidth := range []int64{-1, 8796093022208} {
+		s, path, r := fixture(t)
+		s.MigrationBandwidthMiB = bandwidth
+		if err := s.Freeze(t.Context(), "cluster", path); err == nil {
+			t.Fatal("accepted invalid bandwidth")
+		}
+		if r.paused {
+			t.Fatal("paused guests before validating bandwidth")
+		}
+	}
+}

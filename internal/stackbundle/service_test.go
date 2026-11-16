@@ -18,8 +18,9 @@ import (
 )
 
 type testRuntime struct {
-	paused bool
-	fail   bool
+	expectedBandwidth uint64
+	paused            bool
+	fail              bool
 }
 
 func (*testRuntime) Version(context.Context, string) (string, error) { return "test-qemu", nil }
@@ -29,7 +30,13 @@ func (r *testRuntime) CaptureDisk(_ context.Context, m domain.Machine, parent, p
 	}
 	return os.WriteFile(path, []byte("disk:"+m.Name+"\nbacking:"+parent), 0600)
 }
-func (r *testRuntime) SaveExecution(_ context.Context, m domain.Machine, path string) error {
+func (r *testRuntime) SaveExecution(_ context.Context, m domain.Machine, path string, bandwidth uint64) error {
+	if r.expectedBandwidth != 0 && bandwidth != r.expectedBandwidth {
+		return errors.New("incorrect migration bandwidth")
+	}
+	if bandwidth == 0 {
+		return errors.New("missing migration bandwidth")
+	}
 	if r.fail {
 		return errors.New("capture failed")
 	}

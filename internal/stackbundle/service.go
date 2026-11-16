@@ -22,6 +22,7 @@ import (
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/identifier"
 	"github.com/NVIDIA/vmctl/internal/state"
+	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 )
 
 const Version = 3
@@ -51,20 +52,21 @@ type Bundle struct {
 
 type Runtime interface {
 	CaptureDisk(context.Context, domain.Machine, string, string) error
-	SaveExecution(context.Context, domain.Machine, string) error
+	SaveExecution(context.Context, domain.Machine, string, uint64) error
 	Version(context.Context, string) (string, error)
 }
 
 type Service struct {
-	CaptureWorkers  int
-	Disks           DiskImages
-	Compression     compress.Settings
-	WithClaims      func(context.Context, []string, func(context.Context) error) error
-	Store           *state.Store
-	Runtime         Runtime
-	WithFrozen      func(context.Context, []string, func([]domain.Machine) error) error
-	RestoreMachine  func(context.Context, string, string, string) error
-	UnfreezeMachine func(context.Context, string) (domain.Machine, error)
+	MigrationBandwidthMiB int64
+	CaptureWorkers        int
+	Disks                 DiskImages
+	Compression           compress.Settings
+	WithClaims            func(context.Context, []string, func(context.Context) error) error
+	Store                 *state.Store
+	Runtime               Runtime
+	WithFrozen            func(context.Context, []string, func([]domain.Machine) error) error
+	RestoreMachine        func(context.Context, string, string, string) error
+	UnfreezeMachine       func(context.Context, string) (domain.Machine, error)
 }
 
 func failure(summary string, err error) error {
@@ -90,6 +92,12 @@ func (s Service) freeze(ctx context.Context, stack, output string) (resultErr er
 			preflight(resultErr)
 		}
 	}()
+	if s.MigrationBandwidthMiB == 0 {
+		s.MigrationBandwidthMiB = vmdconfig.Default().SnapshotMigrationBandwidthMiB
+	}
+	if err := vmdconfig.ValidateSnapshotMigrationBandwidthMiB(s.MigrationBandwidthMiB); err != nil {
+		return err
+	}
 	if s.CaptureWorkers < 0 || s.CaptureWorkers > 8 {
 		return failure("snapshot capture workers must be between 1 and 8", nil)
 	}
@@ -136,6 +144,7 @@ func (s Service) freeze(ctx context.Context, stack, output string) (resultErr er
 		bundle.SSHKey = &SnapshotKey{ID: key.ID, Seed: key.Seed}
 	}
 	parents := map[string]domain.Image{}
+	verifyBase := uniqueImageVerifier(s.Store.VerifyImageContext)
 	var ids []string
 	for _, machine := range all {
 		if machine.Stack != stack {
@@ -151,7 +160,7 @@ func (s Service) freeze(ctx context.Context, stack, output string) (resultErr er
 		if err != nil {
 			return err
 		}
-		parent, err := s.resolveBase(ctx, machine.BackingImageHash, machine.Arch)
+		parent, err := s.resolveBaseWithVerifier(ctx, machine.BackingImageHash, machine.Arch, verifyBase)
 		if err != nil {
 			return failure("checkpoint requires the machine immutable base image: "+machine.Name, err)
 		}

@@ -114,3 +114,16 @@ func TestValidateRejectsInvalidSnapshotCaptureWorkers(t *testing.T) {
 		t.Fatalf("got %v, want %s", err, want)
 	}
 }
+
+func TestSnapshotMigrationBandwidthValidation(t *testing.T) {
+	c := Default()
+	if c.SnapshotMigrationBandwidthMiB != 1024 {
+		t.Fatal("unexpected bandwidth default")
+	}
+	c.SnapshotMigrationBandwidthMiB = 0
+	err := c.Validate()
+	want := "vm daemon configuration is invalid\n  setting: snapshot_migration_bandwidth_mib\n  received value: 0\n  expected: an integer between 1 and 8796093022207 MiB/s"
+	if err == nil || err.Error() != want {
+		t.Fatalf("got %v; want %s", err, want)
+	}
+}

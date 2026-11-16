@@ -4,8 +4,12 @@
 package qemu
 
 import (
+	"context"
+	"errors"
+	"net"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -21,7 +25,7 @@ func TestRestoreCommandLoadsExecutionWithoutRunning(t *testing.T) {
 }
 func TestExecutionCaptureRequiresPause(t *testing.T) {
 	dial, wait := scriptedQMP(t, qmpTestReply{command: "query-status", result: map[string]any{"status": "running"}})
-	if err := (qmpMonitor{dial: dial}).SaveExecution(t.Context(), "socket", filepath.Join(t.TempDir(), "execution")); err == nil {
+	if err := (qmpMonitor{dial: dial}).SaveExecution(t.Context(), "socket", filepath.Join(t.TempDir(), "execution"), 1024<<20); err == nil {
 		t.Fatal("captured a running guest")
 	}
 	wait()
@@ -29,12 +33,13 @@ func TestExecutionCaptureRequiresPause(t *testing.T) {
 func TestExecutionCaptureChecksMigrationResult(t *testing.T) {
 	for _, status := range []string{"completed", "failed"} {
 		t.Run(status, func(t *testing.T) {
-			replies := []qmpTestReply{{command: "query-status", result: map[string]any{"status": "paused"}}, {command: "migrate", result: map[string]any{}}, {command: "query-migrate", result: map[string]any{"status": status, "error-desc": "device cannot migrate"}}}
+			replies := []qmpTestReply{{command: "query-status", result: map[string]any{"status": "paused"}}, {command: "query-migrate-parameters", result: map[string]any{"max-bandwidth": 134217728}}, {command: "migrate-set-parameters", result: map[string]any{}, arguments: map[string]any{"max-bandwidth": 1073741824}}, {command: "migrate", result: map[string]any{}}, {command: "query-migrate", result: map[string]any{"status": status, "error-desc": "device cannot migrate"}}}
 			if status == "failed" {
 				replies = append(replies, qmpTestReply{command: "migrate_cancel", result: map[string]any{}})
 			}
+			replies = append(replies, qmpTestReply{command: "migrate-set-parameters", result: map[string]any{}, arguments: map[string]any{"max-bandwidth": 134217728}})
 			dial, wait := scriptedQMP(t, replies...)
-			err := (qmpMonitor{dial: dial}).SaveExecution(t.Context(), "socket", filepath.Join(t.TempDir(), "execution"))
+			err := (qmpMonitor{dial: dial}).SaveExecution(t.Context(), "socket", filepath.Join(t.TempDir(), "execution"), 1024<<20)
 			wait()
 			if (err == nil) != (status == "completed") {
 				t.Fatalf("result %v", err)
@@ -68,4 +73,96 @@ func TestDeviceCheckpointControlRequiresPausedMachine(t *testing.T) {
 		t.Fatal("froze device on running CPUs")
 	}
 	wait()
+}
+
+func TestExecutionCaptureRestoresBandwidthAfterSetFailure(t *testing.T) {
+	dial, wait := scriptedQMP(t,
+		qmpTestReply{command: "query-status", result: map[string]any{"status": "paused"}},
+		qmpTestReply{command: "query-migrate-parameters", result: map[string]any{"max-bandwidth": 67108864}},
+		qmpTestReply{command: "migrate-set-parameters", arguments: map[string]any{"max-bandwidth": 536870912}, failureClass: "GenericError", failureDescription: "setting failed"},
+		qmpTestReply{command: "migrate-set-parameters", arguments: map[string]any{"max-bandwidth": 67108864}, result: map[string]any{}},
+	)
+	if err := (qmpMonitor{dial: dial}).SaveExecution(t.Context(), "socket", filepath.Join(t.TempDir(), "execution"), 512<<20); err == nil {
+		t.Fatal("lost parameter failure")
+	}
+	wait()
+}
+
+func TestExecutionCaptureRejectsMissingBandwidth(t *testing.T) {
+	dial, wait := scriptedQMP(t,
+		qmpTestReply{command: "query-status", result: map[string]any{"status": "paused"}},
+		qmpTestReply{command: "query-migrate-parameters", result: map[string]any{}},
+	)
+	if err := (qmpMonitor{dial: dial}).SaveExecution(t.Context(), "socket", filepath.Join(t.TempDir(), "execution"), 1024<<20); err == nil || err.Error() != "QEMU migration parameters omit max-bandwidth" {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	wait()
+}
+
+func TestExecutionCaptureReportsBandwidthRestoreFailure(t *testing.T) {
+	dial, wait := scriptedQMP(t,
+		qmpTestReply{command: "query-status", result: map[string]any{"status": "paused"}},
+		qmpTestReply{command: "query-migrate-parameters", result: map[string]any{"max-bandwidth": 134217728}},
+		qmpTestReply{command: "migrate-set-parameters", result: map[string]any{}},
+		qmpTestReply{command: "migrate", result: map[string]any{}},
+		qmpTestReply{command: "query-migrate", result: map[string]any{"status": "completed"}},
+		qmpTestReply{command: "migrate-set-parameters", failureClass: "GenericError", failureDescription: "restore failed"},
+	)
+	err := (qmpMonitor{dial: dial}).SaveExecution(t.Context(), "socket", filepath.Join(t.TempDir(), "execution"), 1024<<20)
+	if err == nil || !strings.Contains(err.Error(), "restore QEMU migration bandwidth") {
+		t.Fatalf("lost restore failure: %v", err)
+	}
+	wait()
+}
+
+type cancelOnCloseConnection struct {
+	net.Conn
+	cancel context.CancelFunc
+}
+
+func (c cancelOnCloseConnection) Close() error {
+	defer c.cancel()
+	return c.Conn.Close()
+}
+
+func TestExecutionCaptureRestoresBandwidthAfterCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	dial, wait := scriptedQMP(t,
+		qmpTestReply{command: "query-status", result: map[string]any{"status": "paused"}},
+		qmpTestReply{command: "query-migrate-parameters", result: map[string]any{"max-bandwidth": 67108864}},
+		qmpTestReply{command: "migrate-set-parameters", arguments: map[string]any{"max-bandwidth": 536870912}, result: map[string]any{}},
+		qmpTestReply{command: "migrate", result: map[string]any{}},
+		qmpTestReply{command: "query-migrate", result: map[string]any{"status": "active"}},
+		qmpTestReply{command: "migrate_cancel", result: map[string]any{}},
+		qmpTestReply{command: "migrate-set-parameters", arguments: map[string]any{"max-bandwidth": 67108864}, result: map[string]any{}},
+	)
+	calls := 0
+	monitor := qmpMonitor{dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		conn, err := dial(ctx, network, address)
+		if err != nil {
+			return nil, err
+		}
+		calls++
+		if calls == 5 {
+			return cancelOnCloseConnection{conn, cancel}, nil
+		}
+		return conn, nil
+	}}
+	err := monitor.SaveExecution(ctx, "socket", filepath.Join(t.TempDir(), "execution"), 512<<20)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("lost cancellation: %v", err)
+	}
+	wait()
+}
+
+func TestExecutionCaptureRejectsInvalidBandwidth(t *testing.T) {
+	for _, bandwidth := range []uint64{0, 1 << 63} {
+		if err := (qmpMonitor{}).SaveExecution(t.Context(), "socket", "unused", bandwidth); err == nil || err.Error() != "checkpoint migration bandwidth must be between 1 and 9223372036854775807 bytes/s" {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	}
 }
