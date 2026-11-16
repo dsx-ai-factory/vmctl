@@ -28,8 +28,13 @@ These commands are standalone developer builds. Library image builds use
 `build/inputs`. The image recipe compiles the shim with the pinned Go toolchain
 inside the guest after cache lookup; it does not require host Go compilation.
 
-The shim accepts `dumpxml --inactive` and `define` only for bmc-mock's bounded
-disk/network/CD boot-order sequence. A CD-first definition selects a one-time
+The shim accepts `dumpxml [--inactive]` and `define` only for bmc-mock's bounded
+disk/network/CD boot-order sequence. The vm daemon keeps one definition, so the
+live and saved definitions are the same. Both list bmc-mock's CD-ROM drives as
+empty `<disk>` devices, `Cd` at `sdb` and `ConfigCd` at `sdc` (aliases
+`ua-bmc-mock-vmedia-Cd` and `ua-bmc-mock-vmedia-ConfigCd`), so bmc-mock finds
+them at startup and does not attach them; `domblklist` reports which media are
+inserted. A DPU BMC configures only `ConfigCd`. A CD-first definition selects a one-time
 boot of the inserted `Cd` medium, or of the `ConfigCd` medium when only that
 one is inserted, replacing any pending selection. A network-first definition arms durable
 one-shot state on the bound target; a disk-first definition disarms it. The
@@ -43,11 +48,16 @@ authenticated power vsock connection. See [BMC media boot once](../../../docs/bm
 for the protocol, recovery semantics, and firmware validation status.
 
 For virtual media, the shim accepts only bmc-mock's `domblklist --details`,
-`attach-device`, and `detach-disk` forms for the fixed `power-target`. It
-validates a read-only raw device at one of bmc-mock's two drives, the
-operating-system `Cd` at `sdb` or the configuration `ConfigCd` at `sdc`, fetches
-its HTTP(S) block image into a bounded temporary file, and composes daemon
-`list`, `create`, `insert`, `eject`, and `destroy` operations. Each drive holds
+`update-device`, `attach-device`, and `detach-disk` forms for the fixed
+`power-target`. `attach-device power-target FILE --persistent` validates a
+read-only raw device at one of bmc-mock's two drives, the operating-system `Cd`
+at `sdb` or the configuration `ConfigCd` at `sdc`. `update-device power-target
+FILE` with `--config`, `--live`, or `--live --config` changes that drive's medium
+in place: a raw CD-ROM with an HTTP(S) network source inserts it, and the empty
+drive ejects the drive's medium. `attach-device` with the same flags accepts
+only an empty drive, which is always present, and changes nothing. An insert
+fetches the HTTP(S) block image into a bounded temporary file, and the shim
+composes daemon `list`, `create`, `insert`, `eject`, and `destroy` operations. Each drive holds
 one medium; replacing or detaching one drive's medium never touches the other's.
 The shim exposes two drives; vmctl itself has no inserted-media count quota. The shim records which medium backs each
 drive in `/var/lib/vm-bmc-virsh/media-slots.json`, on the named Podman volume

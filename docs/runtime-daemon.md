@@ -268,7 +268,7 @@ request deadlines, and runtime monitoring. Their error causes remain available
 to the broker, while guest responses retain the existing bounded diagnostic
 summaries.
 
-The bounded virsh shim also implements the `dumpxml --inactive` and `define`
+The bounded virsh shim also implements the `dumpxml [--inactive]` and `define`
 sequence used by `bmc-mock` for Redfish `Pxe` and `UefiHttp` boot overrides. A
 network-first definition durably arms one network boot for the bound target; a
 disk-first definition disarms it. The pending override is retained when launch

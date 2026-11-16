@@ -227,8 +227,10 @@ func parseCommand(arguments []string) (command, error) {
 		}
 		remaining = remaining[2:]
 	}
-	if len(remaining) == 3 && remaining[0] == "dumpxml" && remaining[1] == "--inactive" {
-		if remaining[2] != PowerTargetDomain {
+	// bmc-mock reads the saved definition (--inactive) and, while the target
+	// runs, the live one. The vm daemon keeps one definition for both.
+	if len(remaining) >= 2 && remaining[0] == "dumpxml" && (len(remaining) == 2 || len(remaining) == 3 && remaining[1] == "--inactive") {
+		if remaining[len(remaining)-1] != PowerTargetDomain {
 			return command{}, invalidArguments("domain must be " + PowerTargetDomain)
 		}
 		return command{request: powerRequest{Operation: "boot_device"}, renderXML: true}, nil
@@ -281,6 +283,24 @@ func parseCommand(arguments []string) (command, error) {
 			return command{}, invalidArguments("virtual media XML path is required")
 		}
 		return command{media: &mediaCommand{operation: mediaAttach, deviceXML: remaining[2]}}, nil
+	}
+	// bmc-mock changes media in place with update-device and creates a missing
+	// CD-ROM with attach-device, both with libvirt's configuration flags.
+	if len(remaining) >= 4 && (remaining[0] == "update-device" || remaining[0] == "attach-device") {
+		if remaining[1] != PowerTargetDomain {
+			return command{}, invalidArguments("domain must be " + PowerTargetDomain)
+		}
+		if strings.TrimSpace(remaining[2]) == "" {
+			return command{}, invalidArguments("virtual media XML path is required")
+		}
+		if err := validateDeviceConfigurationFlags(remaining[0], remaining[3:]); err != nil {
+			return command{}, err
+		}
+		operation := mediaUpdate
+		if remaining[0] == "attach-device" {
+			operation = mediaAttachEmpty
+		}
+		return command{media: &mediaCommand{operation: operation, deviceXML: remaining[2]}}, nil
 	}
 	if len(remaining) != 2 {
 		return command{}, invalidArguments("expected one power command and the bound domain")
@@ -500,6 +520,24 @@ func (c Client) bootMediaID(ctx context.Context) (string, error) {
 		Hint: "insert the operating-system or configuration CD before selecting a CD boot"}
 }
 
+// validateDeviceConfigurationFlags accepts the flag sets bmc-mock sends with
+// update-device and attach-device. The daemon keeps one media state, so each
+// set changes the same medium.
+func validateDeviceConfigurationFlags(command string, flags []string) error {
+	switch received := strings.Join(flags, " "); received {
+	case "--config", "--live", "--live --config":
+		return nil
+	default:
+		return &diagnostic.Error{
+			Code: diagnostic.CodeInvalidInput, Summary: "BMC virsh command is invalid",
+			Fields: []diagnostic.Field{
+				{Label: "reason", Value: command + " flags must be --config, --live, or --live --config"},
+				{Label: "received flags", Value: received},
+			},
+		}
+	}
+}
+
 func renderDomainXML(bootDevice string) (string, error) {
 	var boot string
 	switch bootDevice {
@@ -512,7 +550,7 @@ func renderDomainXML(bootDevice string) (string, error) {
 	default:
 		return "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC boot device response is invalid", Fields: []diagnostic.Field{{Label: "received boot device", Value: bootDevice}}}
 	}
-	return "<domain type=\"vm\">\n  <name>" + PowerTargetDomain + "</name>\n  <os>\n" + boot + "  </os>\n</domain>\n", nil
+	return "<domain type=\"vm\">\n  <name>" + PowerTargetDomain + "</name>\n  <os>\n" + boot + "  </os>\n" + renderMediaDevices() + "</domain>\n", nil
 }
 
 func invalidArguments(reason string) error {
