@@ -8,7 +8,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"path/filepath"
 
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/identifier"
@@ -88,5 +87,20 @@ func (s *Store) GuestSSHIdentity(ctx context.Context, machine domain.Machine) (i
 			return key.Materialize(ctx, s.Dir(), s.StrictHostKeyChecking())
 		}
 	}
-	return identity.EnsureForGuestSSH(ctx, filepath.Join(s.Dir(), "ssh"), s.StrictHostKeyChecking())
+	key, err := s.DefaultKey(ctx)
+	if err != nil {
+		return identity.Identity{}, err
+	}
+	return key.Materialize(ctx, s.Dir(), s.StrictHostKeyChecking())
+}
+
+// DefaultKey resolves the database key marked as default used by standalone machines.
+func (s *Store) DefaultKey(ctx context.Context) (identity.Key, error) {
+	return readStore(ctx, s, func(r sqlRunner) (identity.Key, error) {
+		var key identity.Key
+		if err := r.QueryRowContext(ctx, `SELECT id,seed FROM keys WHERE "default"=TRUE`).Scan(&key.ID, &key.Seed); err != nil {
+			return key, stateDecodeError(err)
+		}
+		return key, key.Validate()
+	})
 }

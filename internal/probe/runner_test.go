@@ -509,7 +509,7 @@ func TestSSHBannerCloseFailureIsRecoverablyClassified(t *testing.T) {
 func TestSSHCommandProviderUsesSemanticClient(t *testing.T) {
 	ssh := sshdry.New()
 	provider := SSHProvider{
-		StateDir: t.TempDir(), SSH: ssh,
+		Identity: testSSHIdentity(t, t.TempDir(), false), SSH: ssh,
 		Executable: func() (string, error) { return "/opt/vm tools/vm", nil },
 	}
 	machine := domain.Machine{ID: "abcdef", VsockCID: 42, SSHUser: "ubuntu"}
@@ -545,7 +545,7 @@ func TestSSHCommandProviderVerifiesHostKeysOnlyWhenStrict(t *testing.T) {
 	}{{strict: false, want: ""}, {strict: true, want: knownHosts}} {
 		ssh := sshdry.New()
 		provider := SSHProvider{
-			StateDir: stateDir, StrictHostKeyChecking: tc.strict, SSH: ssh,
+			Identity: testSSHIdentity(t, stateDir, tc.strict), SSH: ssh,
 			Executable: func() (string, error) { return "/usr/bin/vm", nil },
 		}
 		if observation, err := provider.Check(t.Context(), machine, spec); err != nil || observation.Status != domain.ProbeHealthy {
@@ -561,7 +561,7 @@ func TestSSHCommandProviderVerifiesHostKeysOnlyWhenStrict(t *testing.T) {
 func TestSSHCommandProviderStrictFailsClosedWithoutKnownHosts(t *testing.T) {
 	ssh := sshdry.New()
 	provider := SSHProvider{
-		StateDir: t.TempDir(), StrictHostKeyChecking: true, SSH: ssh,
+		Identity: testSSHIdentity(t, t.TempDir(), true), SSH: ssh,
 		Executable: func() (string, error) { return "/usr/bin/vm", nil },
 	}
 	observation, err := provider.Check(t.Context(), domain.Machine{ID: "abcdef", VsockCID: 42, SSHUser: "ubuntu"}, domain.ProbeSpec{Command: []string{"true"}})
@@ -577,7 +577,7 @@ func TestSSHCommandProviderClassifiesRemoteExit(t *testing.T) {
 	ssh := sshdry.New()
 	ssh.AddOutcome(sshdry.Outcome{Operation: toolssh.OperationRun, Result: toolssh.Result{ExitCode: 7}})
 	provider := SSHProvider{
-		StateDir: t.TempDir(), SSH: ssh,
+		Identity: testSSHIdentity(t, t.TempDir(), false), SSH: ssh,
 		Executable: func() (string, error) { return "/usr/bin/vm", nil },
 	}
 	observation, err := provider.Check(t.Context(), domain.Machine{ID: "abcdef", VsockCID: 42, SSHUser: "vm"}, domain.ProbeSpec{Command: []string{"false"}})
@@ -590,7 +590,7 @@ func TestSSHCommandProviderClassifiesLocalClientFailure(t *testing.T) {
 	ssh := sshdry.New()
 	ssh.AddFault(sshdry.Fault{Operation: toolssh.OperationRun, Err: toolssh.ErrNotInstalled})
 	provider := SSHProvider{
-		StateDir: t.TempDir(), SSH: ssh,
+		Identity: testSSHIdentity(t, t.TempDir(), false), SSH: ssh,
 		Executable: func() (string, error) { return "/usr/bin/vm", nil },
 	}
 	observation, err := provider.Check(t.Context(), domain.Machine{ID: "abcdef", VsockCID: 42, SSHUser: "vm"}, domain.ProbeSpec{Command: []string{"true"}})
@@ -840,5 +840,16 @@ func TestSSHCommandProviderUsesResolvedStackIdentity(t *testing.T) {
 	}
 	if len(client.Actions()) != 1 {
 		t.Fatal("attempted SSH with the wrong key")
+	}
+}
+
+func testSSHIdentity(t *testing.T, dir string, strict bool) func(context.Context, domain.Machine) (identity.Identity, error) {
+	t.Helper()
+	key, err := identity.NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(ctx context.Context, _ domain.Machine) (identity.Identity, error) {
+		return key.Materialize(ctx, dir, strict)
 	}
 }

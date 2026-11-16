@@ -233,7 +233,11 @@ func TestBuildImagesAndRun(t *testing.T) {
 	if machine.State != domain.MachineRunning || machine.DiskPath != "/machines/node/disk.qcow2" || len(machine.NICs) != 1 || machine.NICs[0].NetworkName != "default" {
 		t.Fatalf("unexpected machine: %#v", machine)
 	}
-	publicKey, err := os.ReadFile(filepath.Join(c.Store.Dir(), "ssh", "identity.pub"))
+	key, err := c.Store.DefaultKey(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicKey, err := key.PublicKey()
 	if err != nil {
 		t.Fatal(err)
 	}

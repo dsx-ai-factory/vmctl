@@ -218,4 +218,9 @@ On upgrade, vm imports the existing global SSH private key into the keys table
 and associates previously unbound stacks with that key. Existing stacks keep
 their guest access without SSH connections, guest changes, or key rotation.
 Stacks that already have dedicated keys keep them; newly created stacks receive
-independent keys. The existing global key file is preserved for standalone VMs.
+independent keys. The imported key is marked `default=true` in the keys table. Standalone VMs
+and image builds resolve that default key from the database; new stack keys
+have `default=false`. A unique index allows at most one default. Fresh state
+creates its default key in the database. The old global file is only an upgrade
+input and is no longer used after migration. Files under `ssh/keys/<id>/` are
+regenerable SSH-client caches; the database owns the key material.

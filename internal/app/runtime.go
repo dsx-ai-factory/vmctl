@@ -19,7 +19,6 @@ import (
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/firmwarepackage"
-	"github.com/NVIDIA/vmctl/internal/identity"
 	vmimage "github.com/NVIDIA/vmctl/internal/image"
 	"github.com/NVIDIA/vmctl/internal/lifecycle"
 	vmmedia "github.com/NVIDIA/vmctl/internal/media"
@@ -74,11 +73,11 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			return Runtime{}, err
 		}
 		resolveManagedSSHPublicKey := func(ctx context.Context) (string, error) {
-			managedIdentity, err := identity.Ensure(ctx, filepath.Join(store.Dir(), "ssh"))
+			key, err := store.DefaultKey(ctx)
 			if err != nil {
 				return "", err
 			}
-			return managedIdentity.PublicKey, nil
+			return key.PublicKey()
 		}
 		var networkRuntime NetworkRuntime
 		if dependencies.Network != nil {

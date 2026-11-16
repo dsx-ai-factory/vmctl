@@ -9,7 +9,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"path/filepath"
 	"time"
 
 	toolssh "github.com/NVIDIA/vmctl/internal/clients/ssh"
@@ -68,8 +67,9 @@ func (p SSHProvider) Check(ctx context.Context, machine domain.Machine, spec dom
 	}
 	resolve := p.Identity
 	if resolve == nil {
-		resolve = func(ctx context.Context, _ domain.Machine) (identity.Identity, error) {
-			return identity.EnsureForGuestSSH(ctx, filepath.Join(p.StateDir, "ssh"), p.StrictHostKeyChecking)
+		return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: "managed SSH identity is unavailable"}, &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "SSH identity resolver is unavailable",
+			Cause: classifyProviderFailure(ErrDependencyUnavailable, nil),
 		}
 	}
 	managedIdentity, err := resolve(ctx, machine)

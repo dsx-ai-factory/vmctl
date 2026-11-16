@@ -21,7 +21,9 @@ func stateMigrationProvider(db *sql.DB, migrationFS fs.FS) (*goose.Provider, err
 	media.Source = "00051_media_owners.go"
 	legacyKeys := goose.NewGoMigration(56, &goose.GoFunc{RunTx: migrateLegacyStackKeys}, nil)
 	legacyKeys.Source = "00056_legacy_stack_keys.go"
-	return goose.NewProvider(goose.DialectSQLite3, db, migrationFS, goose.WithGoMigrations(migration, media, legacyKeys))
+	defaultKey := goose.NewGoMigration(57, &goose.GoFunc{RunTx: migrateDefaultKey}, nil)
+	defaultKey.Source = "00057_default_key.go"
+	return goose.NewProvider(goose.DialectSQLite3, db, migrationFS, goose.WithGoMigrations(migration, media, legacyKeys, defaultKey))
 }
 
 // addNetworkPairProtocolVersion repairs state created while migration 10 was
