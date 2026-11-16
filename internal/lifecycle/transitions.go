@@ -100,6 +100,13 @@ func (s transitionService) startChange(machine domain.Machine, options ...backen
 	if err != nil {
 		return transitionChange{}, err
 	}
+	if machine.BootIntent != nil && machine.BootIntent.RestoreExecution != "" {
+		normalized.RestoreExecution = machine.BootIntent.RestoreExecution
+		normalized.LeavePaused = machine.BootIntent.LeavePaused
+	}
+	if normalized.LeavePaused {
+		change.target.ResultState = domain.MachineFrozen
+	}
 	change.startOptions = normalized
 	change.prepareNetwork = s.Network != nil
 	return change, nil

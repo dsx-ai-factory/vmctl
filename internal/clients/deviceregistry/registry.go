@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/NVIDIA/vmctl/internal/compress"
 	"io"
 	"net/http"
 	"sort"
@@ -27,8 +28,9 @@ import (
 )
 
 type Client struct {
-	Keychain  authn.Keychain
-	Transport http.RoundTripper
+	Compression compress.Settings
+	Keychain    authn.Keychain
+	Transport   http.RoundTripper
 }
 
 func (c Client) options(ctx context.Context) []remote.Option {
@@ -110,7 +112,7 @@ func (i image) Digest() (v1.Hash, error) {
 }
 func (i image) Size() (int64, error) { b, err := i.RawManifest(); return int64(len(b)), err }
 
-func encode(bundle deviceartifact.Bundle) (v1.Image, error) {
+func encode(bundle deviceartifact.Bundle, settings ...compress.Settings) (v1.Image, error) {
 	if err := bundle.Metadata.Validate(); err != nil {
 		return nil, err
 	}
@@ -121,7 +123,7 @@ func encode(bundle deviceartifact.Bundle) (v1.Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	layer, err := deviceartifact.EncodeLayer(bundle.Library)
+	layer, err := deviceartifact.EncodeLayer(bundle.Library, settings...)
 	if err != nil {
 		return nil, err
 	}
@@ -135,8 +137,8 @@ func encode(bundle deviceartifact.Bundle) (v1.Image, error) {
 
 // Encode supplies the single-platform manifest and digest that Push would
 // publish, so a locally built package is addressed exactly like a pulled one.
-func Encode(bundle deviceartifact.Bundle) (deviceartifact.Bundle, error) {
-	img, err := encode(bundle)
+func Encode(bundle deviceartifact.Bundle, settings ...compress.Settings) (deviceartifact.Bundle, error) {
+	img, err := encode(bundle, settings...)
 	if err != nil {
 		return deviceartifact.Bundle{}, err
 	}
@@ -170,7 +172,7 @@ func (c Client) Push(ctx context.Context, ref name.Reference, bundles []devicear
 			return "", deviceartifact.Invalid("device package host platform is repeated", nil)
 		}
 		seen[platform.Architecture] = true
-		img, err := encode(bundle)
+		img, err := encode(bundle, c.Compression)
 		if err != nil {
 			return "", registryError("encoding", ref, err)
 		}
@@ -249,7 +251,11 @@ func (c Client) Pull(ctx context.Context, ref name.Reference, platform deviceart
 	if int64(len(data)) != manifest.Layers[0].Size || deviceartifact.Digest(data) != manifest.Layers[0].Digest.String() {
 		return bundle, deviceartifact.Invalid("device package layer does not match its digest and size", nil)
 	}
-	bundle.Library, err = deviceartifact.DecodeLayer(bundle.Metadata, data)
+	format := compress.Format
+	if manifest.Layers[0].MediaType == deviceartifact.LegacyLayerMediaType {
+		format = compress.LegacyFormat
+	}
+	bundle.Library, err = deviceartifact.DecodeLayer(bundle.Metadata, data, format)
 	if err != nil {
 		return bundle, registryError("unpacking", pinned, err)
 	}
@@ -276,7 +282,7 @@ func inspectImage(img v1.Image) (deviceartifact.Bundle, error) {
 	if err := json.Unmarshal(manifest, &m); err != nil {
 		return b, err
 	}
-	if m.SchemaVersion != 2 || m.MediaType != types.OCIManifestSchema1 || m.ArtifactType != deviceartifact.ArtifactType || m.Config.MediaType != deviceartifact.ConfigMediaType || m.Config.Size <= 0 || m.Config.Size > deviceartifact.MaxConfigSize || len(m.Layers) != 1 || m.Layers[0].MediaType != deviceartifact.LayerMediaType || m.Layers[0].Size <= 0 || m.Layers[0].Size > deviceartifact.MaxLayerSize || len(m.Layers[0].URLs) != 0 || len(m.Config.URLs) != 0 {
+	if m.SchemaVersion != 2 || m.MediaType != types.OCIManifestSchema1 || m.ArtifactType != deviceartifact.ArtifactType || m.Config.MediaType != deviceartifact.ConfigMediaType || m.Config.Size <= 0 || m.Config.Size > deviceartifact.MaxConfigSize || len(m.Layers) != 1 || (m.Layers[0].MediaType != deviceartifact.LayerMediaType && m.Layers[0].MediaType != deviceartifact.LegacyLayerMediaType) || m.Layers[0].Size <= 0 || m.Layers[0].Size > deviceartifact.MaxLayerSize || len(m.Layers[0].URLs) != 0 || len(m.Config.URLs) != 0 {
 		return b, deviceartifact.Invalid("registry artifact is not a supported device package", nil)
 	}
 	config, err := img.RawConfigFile()

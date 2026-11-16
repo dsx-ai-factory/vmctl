@@ -357,7 +357,8 @@ func (r *FileStateRegistry) document() (stateRegistryDocument, error) {
 			if registrations[index].Configuration.Value.LogLevel == "" {
 				registrations[index].Configuration.Value.LogLevel = vmdconfig.Default().LogLevel
 			}
-			registrations[index].Configuration.Version = configurationSnapshotVersion
+			registrations[index].Configuration.Value.Compression = vmdconfig.Default().Compression
+			registrations[index].Configuration.Version = 3
 		}
 	case legacySnapshotStateRegistryVersion:
 		document.Default = ""
@@ -370,6 +371,20 @@ func (r *FileStateRegistry) document() (stateRegistryDocument, error) {
 	seen := make(map[string]struct{}, len(registrations))
 	result := make([]stateRegistration, 0, len(registrations))
 	for _, registration := range registrations {
+		// Persisted version-2 configurations predate artifact compression settings.
+		// Upgrade only stored snapshots; wire requests still require a matching version.
+		if registration.Configuration.Version == 2 {
+			registration.Configuration.Value.Compression = vmdconfig.Default().Compression
+			registration.Configuration.Version = 3
+		}
+		if registration.Configuration.Version == 3 {
+			registration.Configuration.Value.SnapshotCaptureWorkers = vmdconfig.Default().SnapshotCaptureWorkers
+			registration.Configuration.Version = 4
+		}
+		if registration.Configuration.Version == 4 {
+			registration.Configuration.Value.SnapshotMigrationBandwidthMiB = vmdconfig.Default().SnapshotMigrationBandwidthMiB
+			registration.Configuration.Version = configurationSnapshotVersion
+		}
 		directory := registration.Directory
 		if !filepath.IsAbs(directory) || filepath.Clean(directory) != directory {
 			return stateRegistryDocument{}, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "daemon state registry is invalid", Fields: []diagnostic.Field{{Label: "source", Value: path}, {Label: "invalid directory", Value: directory}}, Hint: "remove the registry and run one vm command for each required state directory"}

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/NVIDIA/vmctl/internal/compress"
 	"io"
 	"os"
 	"path/filepath"
@@ -99,13 +100,13 @@ func (s ImageService) Export(ctx context.Context, request ExportRequest) (result
 		if request.Output == nil {
 			return ExportResult{}, invalidOperation("image export stream is unavailable")
 		}
-		if err := writeResolvedArtifact(ctx, image, chain, request.Output); err != nil {
+		if err := writeResolvedArtifact(ctx, image, chain, request.Output, s.Compression); err != nil {
 			return ExportResult{}, exportError(request.Target, "standard output", err)
 		}
 		return ExportResult{Image: image, Streamed: true}, nil
 	}
 	if err := writeArtifactFile(ctx, request.Destination, func(writer io.Writer) error {
-		if err := writeResolvedArtifact(ctx, image, chain, writer); err != nil {
+		if err := writeResolvedArtifact(ctx, image, chain, writer, s.Compression); err != nil {
 			return err
 		}
 		if cleanup == nil {
@@ -195,17 +196,17 @@ func (s ImageService) WriteArtifact(ctx context.Context, image domain.Image, out
 	if err != nil {
 		return err
 	}
-	return writeResolvedArtifact(ctx, image, chain, output)
+	return writeResolvedArtifact(ctx, image, chain, output, s.Compression)
 }
 
-func writeResolvedArtifact(ctx context.Context, image domain.Image, chain []domain.Image, output io.Writer) error {
+func writeResolvedArtifact(ctx context.Context, image domain.Image, chain []domain.Image, output io.Writer, settings compress.Settings) error {
 	if output == nil {
 		return invalidOperation("image export stream is unavailable")
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return imageartifact.Write(output, image, chain)
+	return imageartifact.WriteWithSettings(output, image, settings, chain)
 }
 
 func (s ImageService) prepareFlattenedExport(ctx context.Context, target string, source domain.Image, chain []domain.Image) (_ domain.Image, _ func() error, returnErr error) {

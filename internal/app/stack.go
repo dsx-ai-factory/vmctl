@@ -28,6 +28,7 @@ import (
 	vmstack "github.com/NVIDIA/vmctl/internal/stack"
 	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 	"github.com/NVIDIA/vmctl/internal/vsock"
+	"github.com/google/go-containerregistry/pkg/name"
 )
 
 type BuildStack func(context.Context, StackBuildRequest) (StackBuildResponse, error)
@@ -50,17 +51,25 @@ type DownResolvedStack func(context.Context, vmstack.Config, vmstack.DownOptions
 type LookupEnvironment func(string) (string, bool)
 
 type StackService struct {
-	Build           BuildStack
-	Push            PushStack
-	Pull            PullStack
-	PrepareUp       PrepareStackUp
-	Up              ApplyStackUp
-	List            ListStack
-	ListDeployments ListStackDeployments
-	Inspect         InspectStackDeployment
-	DownRegistered  DownRegisteredStack
-	Stop            StopStack
-	Down            DownStack
+	RepairCheckpoint func(context.Context, string, string) error
+	Relayer          func(context.Context, string, string) error
+	FreezeProtected  func(context.Context, string, string, string) error
+	RestoreProtected func(context.Context, string, string) error
+	PushBundle       func(context.Context, name.Reference, string, bool) (string, error)
+	PullBundle       func(context.Context, name.Reference, string) (string, error)
+	Freeze           func(context.Context, string, string) error
+	Restore          func(context.Context, string) error
+	Build            BuildStack
+	Push             PushStack
+	Pull             PullStack
+	PrepareUp        PrepareStackUp
+	Up               ApplyStackUp
+	List             ListStack
+	ListDeployments  ListStackDeployments
+	Inspect          InspectStackDeployment
+	DownRegistered   DownRegisteredStack
+	Stop             StopStack
+	Down             DownStack
 }
 
 type StackServiceConfig struct {
@@ -408,7 +417,7 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 			spec.Provenance.Fields[machinespec.FieldFirmware] = machinespec.SourceStack
 		}
 		if managed {
-			if err := applyManagedSSHPublicKey(&spec, managedKey); err != nil {
+			if err := applyStackSSHPublicKey(&spec, managedKey, plan.targets.MachineEnvironment(name)); err != nil {
 				return plan, err
 			}
 		}

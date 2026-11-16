@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/NVIDIA/vmctl/internal/compress"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -67,11 +68,12 @@ type MachineDestroyer interface {
 }
 
 type ImageService struct {
-	Store    Store
-	Machines MachineDestroyer
-	Builder  Builder
-	Disks    qemuimg.Client
-	Capturer DiskCapturer
+	Compression compress.Settings
+	Store       Store
+	Machines    MachineDestroyer
+	Builder     Builder
+	Disks       qemuimg.Client
+	Capturer    DiskCapturer
 
 	MachineTimeout time.Duration
 	ensureIdentity func(context.Context, string) (identity.Identity, error)
@@ -115,7 +117,7 @@ func NewImageService(store Store, machines MachineDestroyer, builder Builder, co
 		config = configs[0]
 	}
 	return ImageService{
-		Store: store, Machines: machines, Builder: builder, Disks: qemuimg.NewLive(), MachineTimeout: config.CleanupTimeout,
+		Compression: config.Compression, Store: store, Machines: machines, Builder: builder, Disks: qemuimg.NewLive(), MachineTimeout: config.CleanupTimeout,
 		ensureIdentity: func(ctx context.Context, _ string) (identity.Identity, error) {
 			key, err := store.DefaultKey(ctx)
 			if err != nil {

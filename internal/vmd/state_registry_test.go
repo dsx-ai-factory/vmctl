@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/NVIDIA/vmctl/internal/compress"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -406,5 +407,90 @@ func TestResolveRegisteredStateIDRejectsAmbiguousPrefix(t *testing.T) {
 		"  hint: retry with a longer state ID prefix"
 	if err == nil || err.Error() != want {
 		t.Fatalf("resolveRegisteredStateID() error = %q, want %q", err, want)
+	}
+}
+
+func TestFileStateRegistryMigratesCompressionDefaults(t *testing.T) {
+	for _, registryVersion := range []int{legacyConfiguredStateRegistryVersion, legacySnapshotStateRegistryVersion, stateRegistryVersion} {
+		t.Run(fmt.Sprint(registryVersion), func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, "daemon-state-dirs.json")
+			directory := filepath.Join(root, "state")
+			old := vmdconfig.Default()
+			old.Compression = compress.Settings{}
+			old.ImagePackTimeout = 73 * time.Minute
+			version := 2
+			if registryVersion == legacyConfiguredStateRegistryVersion {
+				version = 1
+			}
+			payload, err := json.Marshal(stateRegistryDocument{Version: registryVersion, Registrations: []stateRegistration{{Directory: directory, Configuration: configurationSnapshot{Version: version, Value: old}}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, payload, 0600); err != nil {
+				t.Fatal(err)
+			}
+			registry := &FileStateRegistry{Path: path}
+			got, err := registry.Configuration(directory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := old
+			want.Compression = compress.Default()
+			if got != want {
+				t.Fatalf("migration lost settings: got %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+func TestFileStateRegistryMigratesCaptureWorkers(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "daemon-state-dirs.json")
+	directory := filepath.Join(root, "state")
+	old := vmdconfig.Default()
+	old.SnapshotCaptureWorkers = 0
+	old.Compression.Level = "better"
+	payload, err := json.Marshal(stateRegistryDocument{Version: stateRegistryVersion, Registrations: []stateRegistration{{Directory: directory, Configuration: configurationSnapshot{Version: 3, Value: old}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, payload, 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := (&FileStateRegistry{Path: path}).Configuration(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := old
+	want.SnapshotCaptureWorkers = 2
+	if got != want {
+		t.Fatalf("migration changed other settings or lost workers: %+v", got)
+	}
+}
+
+func TestFileStateRegistryMigratesMigrationBandwidth(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "daemon-state-dirs.json")
+	directory := filepath.Join(root, "state")
+	old := vmdconfig.Default()
+	old.SnapshotMigrationBandwidthMiB = 0
+	old.SnapshotCaptureWorkers = 3
+	old.Compression.Level = "better"
+	payload, err := json.Marshal(stateRegistryDocument{Version: stateRegistryVersion, Registrations: []stateRegistration{{Directory: directory, Configuration: configurationSnapshot{Version: 4, Value: old}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, payload, 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := (&FileStateRegistry{Path: path}).Configuration(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := old
+	want.SnapshotMigrationBandwidthMiB = 1024
+	if got != want {
+		t.Fatalf("migration changed unrelated settings: %+v", got)
 	}
 }

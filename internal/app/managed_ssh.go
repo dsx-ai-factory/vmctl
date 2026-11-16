@@ -10,6 +10,7 @@ import (
 
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/guestenv"
+	"github.com/NVIDIA/vmctl/internal/identity"
 	"github.com/NVIDIA/vmctl/internal/machinespec"
 )
 
@@ -52,4 +53,20 @@ func applyManagedSSHPublicKey(spec *machinespec.ResolvedMachineSpec, key string)
 	}
 	spec.Provenance.Environment[guestenv.SSHAuthorizedKeyEnvironment] = machinespec.SourcePlatform
 	return nil
+}
+
+// Keep the existing serialized environment when only the authorized-key comment
+// changed. Different key material retains the desired value so normal stack
+// drift validation rejects the update; malformed keys fail immediately.
+func applyStackSSHPublicKey(spec *machinespec.ResolvedMachineSpec, key string, previous map[string]string) error {
+	if saved := previous[guestenv.SSHAuthorizedKeyEnvironment]; saved != "" {
+		equal, err := identity.PublicKeysEqual(saved, key)
+		if err != nil {
+			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "stack SSH identity does not match the existing machine", Fields: []diagnostic.Field{{Label: "machine", Value: spec.Name}}, Cause: err}
+		}
+		if equal {
+			key = saved
+		}
+	}
+	return applyManagedSSHPublicKey(spec, key)
 }

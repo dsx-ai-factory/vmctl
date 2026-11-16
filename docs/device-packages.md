@@ -283,10 +283,15 @@ saved digest rather than the current tag.
 
 The artifact uses `application/vnd.oci.image.manifest.v1+json`, with artifact type
 `application/vnd.vmctl.device.v1`, config type
-`application/vnd.vmctl.device.config.v1+json`, and one gzip tar layer of type
-`application/vnd.vmctl.device.layer.v1.tar+gzip`. The layer contains exactly one
+`application/vnd.vmctl.device.config.v1+json`, and one zstd tar layer of type
+`application/vnd.vmctl.device.layer.v1.tar+zstd`. The layer contains exactly one
 regular `device.so` file. Multi-platform releases use an OCI image index with
 OS, architecture, and CPU variant on each child descriptor.
+
+Readers also accept existing `application/vnd.vmctl.device.layer.v1.tar+gzip`
+packages. New writes use the shared [compression settings](project-config.md#compression).
+Compression changes the OCI blob and manifest digests, not the device library
+bytes or its library digest.
 
 Devices may declare `filesystem: true` in their device descriptor to obtain the
 [vmd filesystem capability](device-filesystem.md). This declaration is shared

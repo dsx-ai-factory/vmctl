@@ -114,3 +114,12 @@ func TestCaptureCleanupPreservesMonitorFailure(t *testing.T) {
 		t.Fatalf("lost cause: %v", err)
 	}
 }
+
+func TestCaptureIdentifiesStandaloneRootBeforeBackup(t *testing.T) {
+	dial, wait := scriptedQMP(t, qmpTestReply{command: "query-block", result: []any{map[string]any{"device": "root", "inserted": map[string]any{"image": map[string]any{"filename": "/root.qcow2"}}}}})
+	err := (qmpMonitor{dial: dial}).CaptureDisk(t.Context(), "socket", "/root.qcow2", "/parent.qcow2", "/capture.qcow2")
+	wait()
+	if !errors.Is(err, ErrStandaloneRoot) {
+		t.Fatalf("error=%v", err)
+	}
+}

@@ -33,13 +33,41 @@ type OutputConfig struct {
 	PSColumns []machineview.Column
 }
 
+type fileCompressionConfig struct {
+	Level          *string `yaml:"level,omitempty"`
+	Workers        *int    `yaml:"workers,omitempty"`
+	ParallelBlocks *bool   `yaml:"parallel-blocks,omitempty"`
+}
+
+// YAML's ordinary integer decoder truncates floats; bandwidth must be integral.
+type snapshotBandwidth int64
+
+func (b *snapshotBandwidth) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind != yaml.ScalarNode || node.Tag != "!!int" {
+		return fmt.Errorf("snapshot.migration-bandwidth-mib must be an integer, received %q", node.Value)
+	}
+	var value int64
+	if err := node.Decode(&value); err != nil {
+		return err
+	}
+	*b = snapshotBandwidth(value)
+	return nil
+}
+
+type fileSnapshotConfig struct {
+	MigrationBandwidthMiB *snapshotBandwidth `yaml:"migration-bandwidth-mib,omitempty"`
+	CaptureWorkers        *int               `yaml:"capture-workers,omitempty"`
+}
+
 type fileConfig struct {
-	StateDir        *string           `yaml:"state-dir,omitempty"`
-	LogLevel        *string           `yaml:"log-level,omitempty"`
-	DefaultRegistry *string           `yaml:"default-registry,omitempty"`
-	Output          *fileOutputConfig `yaml:"output,omitempty"`
-	Timeouts        map[string]string `yaml:"timeouts,omitempty"`
-	SSH             *fileSSHConfig    `yaml:"ssh,omitempty"`
+	Snapshot        *fileSnapshotConfig    `yaml:"snapshot,omitempty"`
+	Compression     *fileCompressionConfig `yaml:"compression,omitempty"`
+	StateDir        *string                `yaml:"state-dir,omitempty"`
+	LogLevel        *string                `yaml:"log-level,omitempty"`
+	DefaultRegistry *string                `yaml:"default-registry,omitempty"`
+	Output          *fileOutputConfig      `yaml:"output,omitempty"`
+	Timeouts        map[string]string      `yaml:"timeouts,omitempty"`
+	SSH             *fileSSHConfig         `yaml:"ssh,omitempty"`
 }
 
 type fileSSHConfig struct {
@@ -117,6 +145,27 @@ func Load(path string) (_ Config, returnErr error) {
 	}
 
 	config := Config{Path: path, VMDConfig: vmdconfig.Default()}
+	if raw.Snapshot != nil && raw.Snapshot.MigrationBandwidthMiB != nil {
+		config.VMDConfig.SnapshotMigrationBandwidthMiB = int64(*raw.Snapshot.MigrationBandwidthMiB)
+	}
+	if raw.Snapshot != nil && raw.Snapshot.CaptureWorkers != nil {
+		config.VMDConfig.SnapshotCaptureWorkers = *raw.Snapshot.CaptureWorkers
+	}
+	if raw.Compression != nil {
+		c := &config.VMDConfig.Compression
+		if raw.Compression.Level != nil {
+			c.Level = *raw.Compression.Level
+		}
+		if raw.Compression.Workers != nil {
+			c.Workers = *raw.Compression.Workers
+		}
+		if raw.Compression.ParallelBlocks != nil {
+			c.ParallelBlocks = *raw.Compression.ParallelBlocks
+		}
+		if err := c.Validate(); err != nil {
+			return Config{}, invalidConfig(path, "compression settings are invalid", err)
+		}
+	}
 	if raw.LogLevel != nil {
 		level, err := logging.ParseLevel(*raw.LogLevel)
 		if err != nil {

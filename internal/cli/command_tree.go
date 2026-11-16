@@ -216,7 +216,10 @@ func (c *CLI) stackCommand() *urfavecli.Command {
 		return commandLeaf(name, usage, argsUsage, func(ctx context.Context, command *urfavecli.Command) int {
 			args := append([]string{name}, command.Args().Slice()...)
 			return c.stack(ctx, args, stackOptions{
-				file: command.String("f"), fileSet: command.IsSet("f"), buildImages: command.Bool("build"), force: command.Bool("force"),
+				bundleInput:  command.String("bundle"),
+				bundleOutput: command.String("output"),
+				insecure:     command.Bool("insecure"),
+				file:         command.String("f"), fileSet: command.IsSet("f"), buildImages: command.Bool("build"), force: command.Bool("force"),
 				noCache:    command.Bool("no-cache"),
 				replace:    command.Bool("replace"),
 				pullPolicy: command.String("pull"), pullPolicySet: command.IsSet("pull"),
@@ -238,8 +241,8 @@ func (c *CLI) stackCommand() *urfavecli.Command {
 			c.localActions(stackLeaf("validate", "validate a stack file", "")),
 			c.localActions(stackLeaf("config", "print normalized stack configuration", "")),
 			c.daemonActions(stackLeaf("build", "build stack images", "[target...]", boolOption("no-cache", "build even when inputs match current images"))),
-			c.daemonActions(stackLeaf("push", "publish declared VM image builds", "[vm...]", boolOption("replace", "replace conflicting remote image tags"))),
-			c.daemonActions(stackLeaf("pull", "pull registry-backed VM images", "[vm...]", boolOption("replace", "replace conflicting local image tags"))),
+			c.daemonActions(stackLeaf("push", "publish stack images or a frozen bundle", "[vm... | reference]", stringOption("bundle", "", "frozen bundle directory to publish"), boolOption("replace", "replace conflicting remote tags"))),
+			c.daemonActions(stackLeaf("pull", "pull all remote stack assets or a frozen bundle", "[vm... | reference]", stringOption("output", "", "new directory for a frozen bundle"), boolOption("replace", "replace conflicting local image tags"))),
 			c.daemonActions(stackLeaf("up", "create and start a stack", "",
 				boolOption("build", "build stack images before creating machines"),
 				boolOption("no-cache", "build even when image inputs match"),
@@ -250,6 +253,10 @@ func (c *CLI) stackCommand() *urfavecli.Command {
 			c.daemonActions(stackLeaf("ps", "list stack machines", "",
 				boolOption("check", "actively check VM health probes"), boolOption("quiet", "print stable name and health fields only", "q"),
 				durationOption("timeout", 2*time.Minute, "overall health-check deadline"))),
+			c.daemonActions(stackLeaf("freeze", "pause every stack machine and save a checkpoint bundle", "<stack>", stringOption("output", "", "new bundle directory outside the state directory"), boolOption("insecure", "save an unencrypted snapshot without prompting"))),
+			c.daemonActions(stackLeaf("repair-checkpoint", "repair metadata lost by a legacy checkpoint restore", "<stack>", stringOption("bundle", "", "original plaintext version-1 checkpoint"))),
+			c.daemonActions(stackLeaf("snapshot", "save a stack checkpoint or derive overlays from an existing bundle", "[stack]", stringOption("bundle", "", "existing plaintext checkpoint to convert to base-image overlays"), stringOption("output", "", "new bundle directory outside the state directory"), boolOption("insecure", "save an unencrypted snapshot without prompting"))),
+			c.daemonActions(stackLeaf("restore", "restore and resume every machine from a checkpoint bundle", "<bundle-directory>")),
 			c.daemonActions(stackLeaf("stop", "stop stack machines", "[machine...]")),
 			c.daemonActions(stackLeaf("down", "destroy a stack", "[stack]",
 				boolOption("force", "force immediate termination of running VMs"),

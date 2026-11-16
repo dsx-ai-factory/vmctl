@@ -106,7 +106,7 @@ func (i *deviceInstance) startPeerEvents(subscribe func() device.PeerSubscriptio
 }
 
 func (m *attachedModel) HandleEvents() error {
-	if m.closed || m.onEvent == nil {
+	if m.closed || m.gated || m.onEvent == nil {
 		return nil
 	}
 	return m.onEvent()

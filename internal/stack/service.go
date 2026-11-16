@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 	"time"
 
@@ -125,6 +126,16 @@ func (t UpTargets) Machine(name string) (MachineTarget, bool) {
 	}
 	target.existing = nil
 	return target, true
+}
+
+// MachineEnvironment returns the saved environment used to preserve managed
+// identity formatting across compatible key migrations.
+func (t UpTargets) MachineEnvironment(name string) map[string]string {
+	target, ok := t.machines[name]
+	if !ok || target.existing == nil {
+		return nil
+	}
+	return maps.Clone(target.existing.Env)
 }
 
 func (t UpTargets) Volume(name string) (domain.Volume, bool) {

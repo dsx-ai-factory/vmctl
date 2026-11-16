@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/NVIDIA/vmctl/internal/compress"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -230,7 +231,7 @@ func BenchmarkDownloadPhysicalLayers(b *testing.B) {
 	if writeErr != nil {
 		b.Fatal(writeErr)
 	}
-	layer, err := tarball.LayerFromFile(archive, tarball.WithMediaType(types.OCILayer))
+	layer, err := tarball.LayerFromFile(archive, tarball.WithMediaType(types.MediaType(compress.OCILayerMediaType)))
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -251,7 +252,7 @@ func BenchmarkDownloadPhysicalLayers(b *testing.B) {
 	diffIDs := make([]v1.Hash, layerCount)
 	for index := range layers {
 		layers[index] = layer
-		descriptors[index] = v1.Descriptor{MediaType: types.OCILayer, Digest: digest, Size: size}
+		descriptors[index] = v1.Descriptor{MediaType: types.MediaType(compress.OCILayerMediaType), Digest: digest, Size: size}
 		diffIDs[index] = diffID
 	}
 	downloadRoot := filepath.Join(directory, "downloads")
@@ -528,7 +529,7 @@ func writeConcurrencyTestLayer(t *testing.T) (v1.Layer, v1.Descriptor, v1.Hash) 
 	if writeErr != nil {
 		t.Fatal(writeErr)
 	}
-	layer, err := tarball.LayerFromFile(archive, tarball.WithMediaType(types.OCILayer))
+	layer, err := tarball.LayerFromFile(archive, tarball.WithMediaType(types.MediaType(compress.OCILayerMediaType)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -544,7 +545,7 @@ func writeConcurrencyTestLayer(t *testing.T) (v1.Layer, v1.Descriptor, v1.Hash) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	return layer, v1.Descriptor{MediaType: types.OCILayer, Digest: digest, Size: size}, diffID
+	return layer, v1.Descriptor{MediaType: types.MediaType(compress.OCILayerMediaType), Digest: digest, Size: size}, diffID
 }
 
 func imageartifactTestImage(path string, size int64) domain.Image {

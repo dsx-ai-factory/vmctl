@@ -7,13 +7,13 @@ package deviceartifact
 import (
 	"archive/tar"
 	"bytes"
-	"compress/gzip"
 	"crypto/sha256"
 	"debug/elf"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/NVIDIA/vmctl/internal/compress"
 	"io"
 	"maps"
 	"regexp"
@@ -26,13 +26,14 @@ import (
 )
 
 const (
-	Schema          = "vm.device/registry/v1"
-	ArtifactType    = "application/vnd.vmctl.device.v1"
-	ConfigMediaType = "application/vnd.vmctl.device.config.v1+json"
-	LayerMediaType  = "application/vnd.vmctl.device.layer.v1.tar+gzip"
-	MaxConfigSize   = 64 << 10
-	MaxLibrarySize  = 64 << 20
-	MaxLayerSize    = MaxLibrarySize + (1 << 20)
+	Schema               = "vm.device/registry/v1"
+	ArtifactType         = "application/vnd.vmctl.device.v1"
+	ConfigMediaType      = "application/vnd.vmctl.device.config.v1+json"
+	LayerMediaType       = "application/vnd.vmctl.device.layer.v1.tar+" + compress.Format
+	LegacyLayerMediaType = "application/vnd.vmctl.device.layer.v1.tar+" + compress.LegacyFormat
+	MaxConfigSize        = 64 << 10
+	MaxLibrarySize       = 64 << 20
+	MaxLayerSize         = MaxLibrarySize + (1 << 20)
 )
 
 type Platform struct {
@@ -238,9 +239,12 @@ func CompatibleRelease(a, b Metadata) bool {
 	})
 }
 
-func EncodeLayer(data []byte) ([]byte, error) {
+func EncodeLayer(data []byte, settings ...compress.Settings) ([]byte, error) {
 	var out bytes.Buffer
-	gz := gzip.NewWriter(&out)
+	gz, err := compress.NewWriter(&out, settings...)
+	if err != nil {
+		return nil, err
+	}
 	tw := tar.NewWriter(gz)
 	if err := tw.WriteHeader(&tar.Header{Name: "device.so", Mode: 0600, Size: int64(len(data))}); err != nil {
 		return nil, errors.Join(err, tw.Close(), gz.Close())
@@ -254,10 +258,17 @@ func EncodeLayer(data []byte) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-func DecodeLayer(m Metadata, data []byte) (_ []byte, returnErr error) {
-	gz, err := gzip.NewReader(bytes.NewReader(data))
+func DecodeLayer(m Metadata, data []byte, formats ...string) (_ []byte, returnErr error) {
+	format := ""
+	if len(formats) > 1 {
+		return nil, Invalid("device package layer declares multiple compression formats", nil)
+	}
+	if len(formats) == 1 {
+		format = formats[0]
+	}
+	gz, err := compress.NewReader(bytes.NewReader(data), format)
 	if err != nil {
-		return nil, Invalid("device package layer is not gzip data", err)
+		return nil, Invalid("device package layer compression is invalid", err)
 	}
 	defer func() { returnErr = errors.Join(returnErr, gz.Close()) }()
 	tr := tar.NewReader(io.LimitReader(gz, MaxLibrarySize+(1<<20)))
@@ -275,7 +286,7 @@ func DecodeLayer(m Metadata, data []byte) (_ []byte, returnErr error) {
 	if _, err := tr.Next(); err != io.EOF {
 		return nil, Invalid("device package layer contains additional entries or invalid trailing data", err)
 	}
-	// Force gzip footer verification without permitting an unbounded trailer.
+	// Force compression checksum verification without permitting an unbounded trailer.
 	if tail, err := io.ReadAll(io.LimitReader(gz, 1<<20)); err != nil {
 		return nil, Invalid("device package layer checksum is invalid", err)
 	} else if len(tail) != 0 {

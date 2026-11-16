@@ -21,6 +21,9 @@ import (
 )
 
 type stackOptions struct {
+	insecure      bool
+	bundleInput   string
+	bundleOutput  string
 	file          string
 	fileSet       bool
 	buildImages   bool
@@ -38,9 +41,18 @@ type stackOptions struct {
 
 func (c *CLI) stack(ctx context.Context, args []string, options stackOptions) int {
 	if len(args) == 0 {
-		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "stack command is required", Fields: []diagnostic.Field{{Label: "usage", Value: "vm stack <validate|config|build|push|pull|up|list|inspect|ps|stop|down|rm>"}}, Hint: "run 'vm help' to see available commands"})
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "stack command is required", Fields: []diagnostic.Field{{Label: "usage", Value: "vm stack <validate|config|build|push|pull|up|list|inspect|ps|repair-checkpoint|freeze|snapshot|restore|stop|down|rm>"}}, Hint: "run 'vm help' to see available commands"})
 	}
 	command := args[0]
+	if command == "repair-checkpoint" {
+		return c.stackRepairCheckpoint(ctx, args[1:], options)
+	}
+	if command == "push" && options.bundleInput != "" || command == "pull" && options.bundleOutput != "" {
+		return c.stackBundleTransfer(ctx, command, args[1:], options)
+	}
+	if command == "freeze" || command == "snapshot" || command == "restore" {
+		return c.stackCheckpoint(ctx, command, args[1:], options)
+	}
 	switch command {
 	case "validate", "config", "build", "push", "pull", "up", "list", "inspect", "ps", "stop", "down", "rm":
 	default:
@@ -49,7 +61,7 @@ func (c *CLI) stack(ctx context.Context, args []string, options stackOptions) in
 			Summary: fmt.Sprintf("unknown stack command %q", command),
 			Fields: []diagnostic.Field{{
 				Label: "expected",
-				Value: "validate, config, build, push, pull, up, list, inspect, ps, stop, down, or rm",
+				Value: "validate, config, build, push, pull, up, list, inspect, ps, freeze, snapshot, restore, stop, down, or rm",
 			}},
 			Hint: "run 'vm help'",
 		})
@@ -327,6 +339,9 @@ func (c *CLI) printStackImageTransfers(operation string, response app.StackImage
 			identity = transfer.Metadata.ManifestDigest
 		}
 		c.printStdoutf("%s\t%s\t%s\n", operation, oneLine(transfer.Reference), oneLine(identity))
+	}
+	for _, transfer := range response.Packages {
+		c.printStdoutf("%s\t%s\t%s\t%s\t%s\n", operation, oneLine(transfer.Kind), oneLine(transfer.Reference), oneLine(transfer.Digest), oneLine(transfer.Architecture))
 	}
 	for _, skipped := range response.Skipped {
 		c.printStdoutf("skipped\t%s\t%s\t%s\n", oneLine(skipped.Machine), oneLine(skipped.Image), oneLine(skipped.Reason))

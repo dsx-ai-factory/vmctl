@@ -227,7 +227,11 @@ func (b *Backend) start(ctx context.Context, machine domain.Machine, attachment 
 	if observeErr != nil {
 		return nil, startDiagnostic(machine, observeErr)
 	}
-	if state != toolqemu.RuntimeRunning {
+	expected := toolqemu.RuntimeRunning
+	if options.LeavePaused {
+		expected = toolqemu.RuntimePaused
+	}
+	if state != expected {
 		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine launch has not begun executing", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "observed execution state", Value: string(state)}}}
 	}
 	started = true
@@ -273,6 +277,7 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 		Hardware: machine.Hardware,
 		ID:       machine.ID, Name: machine.Name, Architecture: machine.Arch, MachineType: machine.MachineType,
 		CPUModel: machine.CPUModel, SMBIOSManufacturer: machine.SMBIOSManufacturer, SMBIOSProduct: machine.SMBIOSProduct, SMBIOSSerial: machine.SMBIOSSerial, NICModel: machine.NICModel, Disk: domain.DiskAttachment{Controller: machine.PrimaryDisk.Controller}, Firmware: machine.Firmware, NetbootProtocols: append([]string(nil), machine.NetbootProtocols...),
+		RestoreExecution: options.RestoreExecution, LeavePaused: options.LeavePaused,
 		CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, HugetlbBacked: machine.HugetlbBacked, DiskPath: diskPath, ConfigDrivePath: machine.ConfigDrivePath,
 		// Lifecycle selects the request for this launch, including a reserved
 		// restart. The image default was already seeded at machine creation.
@@ -503,6 +508,9 @@ func (b *Backend) Freeze(ctx context.Context, machine domain.Machine) error {
 }
 
 func (b *Backend) Unfreeze(ctx context.Context, machine domain.Machine) error {
+	if err := b.setDevicesFrozen(ctx, machine, false); err != nil {
+		return err
+	}
 	return b.transition(ctx, machine, toolqemu.RuntimeRunning, b.tool().Resume)
 }
 

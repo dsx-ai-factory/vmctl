@@ -98,6 +98,8 @@ type NICBackendCleaner interface {
 
 type StartRequest struct {
 	Hardware           *pciplan.Layout
+	RestoreExecution   string
+	LeavePaused        bool
 	ObserveLifecycle   bool
 	ID                 string
 	Generation         string

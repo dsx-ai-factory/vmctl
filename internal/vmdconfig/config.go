@@ -7,8 +7,11 @@
 package vmdconfig
 
 import (
+	"math"
+	"strconv"
 	"time"
 
+	"github.com/NVIDIA/vmctl/internal/compress"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/logging"
 	"github.com/NVIDIA/vmctl/internal/registryhost"
@@ -21,31 +24,34 @@ import (
 // The value is designed to be copied once per request. Callers must validate a
 // complete snapshot before using it; zero values never imply defaults.
 type VMDConfig struct {
-	LogLevel                     logging.Level `json:"log_level"`
-	DefaultImageRegistry         string        `json:"default_image_registry,omitempty"`
-	RequestTimeout               time.Duration `json:"request_timeout"`
-	ActionTimeout                time.Duration `json:"action_timeout"`
-	ReconciliationTimeout        time.Duration `json:"reconciliation_timeout"`
-	StartupReconciliationTimeout time.Duration `json:"startup_reconciliation_timeout"`
-	ImageValidationTimeout       time.Duration `json:"image_validation_timeout"`
-	ImageBuildTimeout            time.Duration `json:"image_build_timeout"`
-	ImagePackTimeout             time.Duration `json:"image_pack_timeout"`
-	ImageUnpackTimeout           time.Duration `json:"image_unpack_timeout"`
-	ImagePullTimeout             time.Duration `json:"image_pull_timeout"`
-	ImagePushTimeout             time.Duration `json:"image_push_timeout"`
-	DiskCloneTimeout             time.Duration `json:"disk_clone_timeout"`
-	RuntimeLaunchTimeout         time.Duration `json:"runtime_launch_timeout"`
-	GracefulShutdownTimeout      time.Duration `json:"graceful_shutdown_timeout"`
-	ForcedShutdownTimeout        time.Duration `json:"forced_shutdown_timeout"`
-	RuntimeControlTimeout        time.Duration `json:"runtime_control_timeout"`
-	RuntimeObservationTimeout    time.Duration `json:"runtime_observation_timeout"`
-	NetworkOperationTimeout      time.Duration `json:"network_operation_timeout"`
-	NetworkNamespaceStopTimeout  time.Duration `json:"network_namespace_stop_timeout"`
-	DatabaseLockTimeout          time.Duration `json:"database_lock_timeout"`
-	PublicationTimeout           time.Duration `json:"publication_timeout"`
-	PowerRequestTimeout          time.Duration `json:"power_request_timeout"`
-	CleanupTimeout               time.Duration `json:"cleanup_timeout"`
-	FinalizationTimeout          time.Duration `json:"finalization_timeout"`
+	SnapshotMigrationBandwidthMiB int64             `json:"snapshot_migration_bandwidth_mib"`
+	SnapshotCaptureWorkers        int               `json:"snapshot_capture_workers"`
+	Compression                   compress.Settings `json:"compression"`
+	LogLevel                      logging.Level     `json:"log_level"`
+	DefaultImageRegistry          string            `json:"default_image_registry,omitempty"`
+	RequestTimeout                time.Duration     `json:"request_timeout"`
+	ActionTimeout                 time.Duration     `json:"action_timeout"`
+	ReconciliationTimeout         time.Duration     `json:"reconciliation_timeout"`
+	StartupReconciliationTimeout  time.Duration     `json:"startup_reconciliation_timeout"`
+	ImageValidationTimeout        time.Duration     `json:"image_validation_timeout"`
+	ImageBuildTimeout             time.Duration     `json:"image_build_timeout"`
+	ImagePackTimeout              time.Duration     `json:"image_pack_timeout"`
+	ImageUnpackTimeout            time.Duration     `json:"image_unpack_timeout"`
+	ImagePullTimeout              time.Duration     `json:"image_pull_timeout"`
+	ImagePushTimeout              time.Duration     `json:"image_push_timeout"`
+	DiskCloneTimeout              time.Duration     `json:"disk_clone_timeout"`
+	RuntimeLaunchTimeout          time.Duration     `json:"runtime_launch_timeout"`
+	GracefulShutdownTimeout       time.Duration     `json:"graceful_shutdown_timeout"`
+	ForcedShutdownTimeout         time.Duration     `json:"forced_shutdown_timeout"`
+	RuntimeControlTimeout         time.Duration     `json:"runtime_control_timeout"`
+	RuntimeObservationTimeout     time.Duration     `json:"runtime_observation_timeout"`
+	NetworkOperationTimeout       time.Duration     `json:"network_operation_timeout"`
+	NetworkNamespaceStopTimeout   time.Duration     `json:"network_namespace_stop_timeout"`
+	DatabaseLockTimeout           time.Duration     `json:"database_lock_timeout"`
+	PublicationTimeout            time.Duration     `json:"publication_timeout"`
+	PowerRequestTimeout           time.Duration     `json:"power_request_timeout"`
+	CleanupTimeout                time.Duration     `json:"cleanup_timeout"`
+	FinalizationTimeout           time.Duration     `json:"finalization_timeout"`
 	// StrictHostKeyChecking makes vm shell, vm cp, and SSH readiness probes
 	// verify guest host keys against the managed known_hosts file. Off by
 	// default: guest host keys are neither verified nor recorded.
@@ -57,36 +63,40 @@ type VMDConfig struct {
 // phase-specific failure detection.
 func Default() VMDConfig {
 	return VMDConfig{
-		LogLevel:                     logging.LevelInfo,
-		RequestTimeout:               24 * time.Hour,
-		ActionTimeout:                12 * time.Hour,
-		ReconciliationTimeout:        30 * time.Second,
-		StartupReconciliationTimeout: 30 * time.Second,
-		ImageValidationTimeout:       2 * time.Hour,
-		ImageBuildTimeout:            12 * time.Hour,
-		ImagePackTimeout:             2 * time.Hour,
-		ImageUnpackTimeout:           2 * time.Hour,
-		ImagePullTimeout:             2 * time.Hour,
-		ImagePushTimeout:             2 * time.Hour,
-		DiskCloneTimeout:             30 * time.Minute,
-		RuntimeLaunchTimeout:         5 * time.Minute,
-		GracefulShutdownTimeout:      5 * time.Minute,
-		ForcedShutdownTimeout:        30 * time.Second,
-		RuntimeControlTimeout:        2 * time.Minute,
-		RuntimeObservationTimeout:    30 * time.Second,
-		NetworkOperationTimeout:      2 * time.Minute,
-		NetworkNamespaceStopTimeout:  5 * time.Second,
-		DatabaseLockTimeout:          5 * time.Second,
-		PublicationTimeout:           30 * time.Second,
-		PowerRequestTimeout:          5 * time.Minute,
-		CleanupTimeout:               2 * time.Minute,
-		FinalizationTimeout:          30 * time.Second,
+		SnapshotMigrationBandwidthMiB: 1024,
+		SnapshotCaptureWorkers:        2,
+		Compression:                   compress.Default(),
+		LogLevel:                      logging.LevelInfo,
+		RequestTimeout:                24 * time.Hour,
+		ActionTimeout:                 12 * time.Hour,
+		ReconciliationTimeout:         30 * time.Second,
+		StartupReconciliationTimeout:  30 * time.Second,
+		ImageValidationTimeout:        2 * time.Hour,
+		ImageBuildTimeout:             12 * time.Hour,
+		ImagePackTimeout:              2 * time.Hour,
+		ImageUnpackTimeout:            2 * time.Hour,
+		ImagePullTimeout:              2 * time.Hour,
+		ImagePushTimeout:              2 * time.Hour,
+		DiskCloneTimeout:              30 * time.Minute,
+		RuntimeLaunchTimeout:          5 * time.Minute,
+		GracefulShutdownTimeout:       5 * time.Minute,
+		ForcedShutdownTimeout:         30 * time.Second,
+		RuntimeControlTimeout:         2 * time.Minute,
+		RuntimeObservationTimeout:     30 * time.Second,
+		NetworkOperationTimeout:       2 * time.Minute,
+		NetworkNamespaceStopTimeout:   5 * time.Second,
+		DatabaseLockTimeout:           5 * time.Second,
+		PublicationTimeout:            30 * time.Second,
+		PowerRequestTimeout:           5 * time.Minute,
+		CleanupTimeout:                2 * time.Minute,
+		FinalizationTimeout:           30 * time.Second,
 	}
 }
 
 // Validate rejects incomplete snapshots and budgets that escape their owning
 // action or request ceiling.
 func (c VMDConfig) Validate() error {
+
 	if !c.LogLevel.Valid() {
 		return &diagnostic.Error{
 			Code: diagnostic.CodeInvalidInput, Summary: "vm daemon configuration is invalid",
@@ -148,7 +158,20 @@ func (c VMDConfig) Validate() error {
 			return invalidTimeout(value, "no greater than action_timeout ("+c.ActionTimeout.String()+")")
 		}
 	}
-	return nil
+	if err := ValidateSnapshotMigrationBandwidthMiB(c.SnapshotMigrationBandwidthMiB); err != nil {
+		return err
+	}
+	if c.SnapshotCaptureWorkers < 1 || c.SnapshotCaptureWorkers > 8 {
+		return &diagnostic.Error{
+			Code: diagnostic.CodeInvalidInput, Summary: "vm daemon configuration is invalid",
+			Fields: []diagnostic.Field{
+				{Label: "setting", Value: "snapshot_capture_workers"},
+				{Label: "received value", Value: strconv.Itoa(c.SnapshotCaptureWorkers)},
+				{Label: "expected", Value: "an integer between 1 and 8"},
+			},
+		}
+	}
+	return c.Compression.Validate()
 }
 
 type timeoutValue struct {
@@ -165,4 +188,16 @@ func invalidTimeout(value timeoutValue, expected string) error {
 			{Label: "expected", Value: expected},
 		},
 	}
+}
+
+// ValidateSnapshotMigrationBandwidthMiB bounds conversion to QEMU's byte rate.
+func ValidateSnapshotMigrationBandwidthMiB(value int64) error {
+	if value > 0 && value <= math.MaxInt64>>20 {
+		return nil
+	}
+	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "vm daemon configuration is invalid", Fields: []diagnostic.Field{
+		{Label: "setting", Value: "snapshot_migration_bandwidth_mib"},
+		{Label: "received value", Value: strconv.FormatInt(value, 10)},
+		{Label: "expected", Value: "an integer between 1 and 8796093022207 MiB/s"},
+	}}
 }

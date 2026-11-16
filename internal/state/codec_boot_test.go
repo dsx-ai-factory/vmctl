@@ -15,7 +15,7 @@ func TestBootReservationSurvivesReopen(t *testing.T) {
 	media := domain.BootOption{Source: domain.BootMedia, Media: &domain.MediaBootSelection{MediaID: "media", BMCID: "bmc", SHA256: strings.Repeat("a", 64)}}
 	machine := domain.Machine{ID: "target", Name: "target", State: domain.MachineStopped,
 		BootSetting: &domain.BootSetting{ID: "next", Lifetime: domain.BootOnce, Option: domain.BootOption{Source: domain.BootNetwork}},
-		BootIntent:  &domain.BootIntent{ID: "accepted", SettingID: "previous", Lifetime: domain.BootOnce, Option: media, Accelerator: "auto"}}
+		BootIntent:  &domain.BootIntent{ID: "accepted", RestoreExecution: "/saved/execution.bin", LeavePaused: true, SettingID: "previous", Lifetime: domain.BootOnce, Option: media, Accelerator: "auto"}}
 	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
 	}

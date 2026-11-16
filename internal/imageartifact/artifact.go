@@ -6,12 +6,12 @@ package imageartifact
 import (
 	"archive/tar"
 	"bufio"
-	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/NVIDIA/vmctl/internal/compress"
 	"io"
 	"os"
 	"path/filepath"
@@ -318,7 +318,11 @@ func ValidateLayers(layers []Layer, topHash string) error {
 	return nil
 }
 
-func Write(output io.Writer, image domain.Image, supplied ...[]domain.Image) (returnErr error) {
+func Write(output io.Writer, image domain.Image, supplied ...[]domain.Image) error {
+	return WriteWithSettings(output, image, compress.Default(), supplied...)
+}
+
+func WriteWithSettings(output io.Writer, image domain.Image, settings compress.Settings, supplied ...[]domain.Image) (returnErr error) {
 	chain := []domain.Image{image}
 	if len(supplied) > 1 {
 		return fmt.Errorf("image export accepts at most one layer chain")
@@ -348,9 +352,10 @@ func Write(output io.Writer, image domain.Image, supplied ...[]domain.Image) (re
 	if len(encoded) > maxManifestSize {
 		return fmt.Errorf("image manifest exceeds %d bytes", maxManifestSize)
 	}
-	gz := gzip.NewWriter(output)
-	gz.ModTime = time.Time{}
-	gz.OS = 255
+	gz, err := compress.NewWriter(output, settings)
+	if err != nil {
+		return err
+	}
 	tw := tar.NewWriter(gz)
 	twClosed, gzClosed := false, false
 	defer func() {
@@ -397,20 +402,20 @@ func Write(output io.Writer, image domain.Image, supplied ...[]domain.Image) (re
 	return nil
 }
 
-// WriteLayer writes one deterministic OCI-compatible gzip/tar layer. The
+// WriteLayer writes one deterministic OCI-compatible zstd/tar layer. The
 // chain manifest travels separately in the OCI config, allowing registries to
 // de-duplicate and transfer QCOW layers independently.
-func WriteLayer(output io.Writer, image domain.Image) (returnErr error) {
-	return writeLayer(output, image, false)
+func WriteLayer(output io.Writer, image domain.Image, settings ...compress.Settings) (returnErr error) {
+	return writeLayer(output, image, false, settings...)
 }
 
 // WriteVerifiedLayer verifies the bytes as they enter the archive, avoiding a
 // second disk read or an intermediate VMI when publishing immutable images.
-func WriteVerifiedLayer(output io.Writer, image domain.Image) error {
-	return writeLayer(output, image, true)
+func WriteVerifiedLayer(output io.Writer, image domain.Image, settings ...compress.Settings) error {
+	return writeLayer(output, image, true, settings...)
 }
 
-func writeLayer(output io.Writer, image domain.Image, verify bool) (returnErr error) {
+func writeLayer(output io.Writer, image domain.Image, verify bool, settings ...compress.Settings) (returnErr error) {
 	file, err := os.Open(image.DiskPath)
 	if err != nil {
 		return fmt.Errorf("open image layer %q: %w", image.Hash, err)
@@ -423,9 +428,10 @@ func writeLayer(output io.Writer, image domain.Image, verify bool) (returnErr er
 	if !info.Mode().IsRegular() || info.Size() != image.SizeBytes {
 		return fmt.Errorf("image layer %q does not match its recorded size", image.Hash)
 	}
-	gz := gzip.NewWriter(output)
-	gz.ModTime = time.Time{}
-	gz.OS = 255
+	gz, err := compress.NewWriter(output, settings...)
+	if err != nil {
+		return err
+	}
 	tw := tar.NewWriter(gz)
 	twClosed, gzClosed := false, false
 	defer func() {
@@ -472,11 +478,11 @@ func writeLayer(output io.Writer, image domain.Image, verify bool) (returnErr er
 	return nil
 }
 
-// WriteLayerPart writes one deterministic OCI-compatible gzip/tar layer for a
+// WriteLayerPart writes one deterministic OCI-compatible zstd/tar layer for a
 // contiguous byte range of an image disk. Part archives are registry transport
 // objects only; the local image artifact continues to contain the complete
 // logical disk.
-func WriteLayerPart(output io.Writer, image domain.Image, part int, offset, size int64) (returnErr error) {
+func WriteLayerPart(output io.Writer, image domain.Image, part int, offset, size int64, settings ...compress.Settings) (returnErr error) {
 	if part < 0 || part > 999999 || offset < 0 || size <= 0 || offset > image.SizeBytes || size > image.SizeBytes-offset {
 		return fmt.Errorf("image layer part range is invalid")
 	}
@@ -492,9 +498,10 @@ func WriteLayerPart(output io.Writer, image domain.Image, part int, offset, size
 	if !info.Mode().IsRegular() || info.Size() != image.SizeBytes {
 		return fmt.Errorf("image layer %q does not match its recorded size", image.Hash)
 	}
-	gz := gzip.NewWriter(output)
-	gz.ModTime = time.Time{}
-	gz.OS = 255
+	gz, err := compress.NewWriter(output, settings...)
+	if err != nil {
+		return err
+	}
 	tw := tar.NewWriter(gz)
 	twClosed, gzClosed := false, false
 	defer func() {
@@ -524,11 +531,10 @@ func WriteLayerPart(output io.Writer, image domain.Image, part int, offset, size
 // into the same relative layout used by a complete image bundle.
 func ReadLayer(input io.Reader, layer Layer, root string) (_ domain.Image, returnErr error) {
 	buffered := bufio.NewReader(input)
-	gz, err := gzip.NewReader(buffered)
+	gz, err := compress.NewReader(buffered, "")
 	if err != nil {
 		return domain.Image{}, fmt.Errorf("open compressed image layer: %w", err)
 	}
-	gz.Multistream(false)
 	closed := false
 	defer func() {
 		if !closed {
@@ -580,11 +586,10 @@ func ReadLayerPart(input io.Reader, layer Layer, part int, size int64, output io
 		return 0, fmt.Errorf("image layer part description is invalid")
 	}
 	buffered := bufio.NewReader(input)
-	gz, err := gzip.NewReader(buffered)
+	gz, err := compress.NewReader(buffered, "")
 	if err != nil {
 		return 0, fmt.Errorf("open compressed image layer part: %w", err)
 	}
-	gz.Multistream(false)
 	closed := false
 	defer func() {
 		if !closed {
@@ -650,11 +655,10 @@ func Read(input io.Reader, diskPath string) (_ domain.Image, _ Source, returnErr
 
 func ReadBundle(input io.Reader, root string) (_ Bundle, returnErr error) {
 	buffered := bufio.NewReader(input)
-	gz, err := gzip.NewReader(buffered)
+	gz, err := compress.NewReader(buffered, "")
 	if err != nil {
 		return Bundle{}, fmt.Errorf("open compressed image archive: %w", err)
 	}
-	gz.Multistream(false)
 	closed := false
 	defer func() {
 		if !closed {
@@ -707,10 +711,10 @@ func ReadBundle(input io.Reader, root string) (_ Bundle, returnErr error) {
 	return bundle, nil
 }
 
-func drainCompressedTrailer(gz *gzip.Reader) error {
+func drainCompressedTrailer(gz io.Reader) error {
 	written, err := io.CopyN(io.Discard, gz, maxArchiveTrailerSize+1)
 	if err != nil && !errors.Is(err, io.EOF) {
-		return err
+		return fmt.Errorf("archive checksum or trailing data is invalid: %w", err)
 	}
 	if written > maxArchiveTrailerSize {
 		return fmt.Errorf("archive contains more than %d bytes after the tar trailer", maxArchiveTrailerSize)

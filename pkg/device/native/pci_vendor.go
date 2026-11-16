@@ -20,7 +20,7 @@ func (s *Setup) PCIVendorCapability(size uint32, read func(uint64, uint32) uint6
 }
 
 func (m *attachedModel) validPCIVendor(offset uint64, size uint32) bool {
-	return !m.closed && (size == 1 || size == 2 || size == 4) && offset%uint64(size) == 0 &&
+	return !m.closed && !m.gated && (size == 1 || size == 2 || size == 4) && offset%uint64(size) == 0 &&
 		offset < uint64(m.layout.PCIVendorBytes) && uint64(size) <= uint64(m.layout.PCIVendorBytes)-offset
 }
 
