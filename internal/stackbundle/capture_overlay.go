@@ -28,7 +28,7 @@ func (s Service) captureOverlay(ctx context.Context, m domain.Machine, parent do
 	}
 	defer func() { returnErr = errors.Join(returnErr, os.RemoveAll(temporary)) }()
 	full := filepath.Join(temporary, "disk.qcow2")
-	if err := s.Runtime.CaptureDisk(ctx, m, "", full); err != nil {
+	if err := measureCapture(ctx, m.Name, "legacy_full_disk", func() error { return s.Runtime.CaptureDisk(ctx, m, "", full) }); err != nil {
 		return err
 	}
 	info, err := s.diskImages().Inspect(ctx, full)
@@ -41,10 +41,12 @@ func (s Service) captureOverlay(ctx context.Context, m domain.Machine, parent do
 	if err := s.diskImages().CreateOverlay(ctx, qemuimg.OverlayRequest{BackingPath: full, BackingFormat: "qcow2", Destination: path, Format: "qcow2"}); err != nil {
 		return err
 	}
-	if err := s.diskImages().Rebase(ctx, qemuimg.RebaseRequest{Path: path, Format: "qcow2", BackingPath: parent.DiskPath, BackingFormat: "qcow2"}); err != nil {
+	if err := measureCapture(ctx, m.Name, "legacy_delta", func() error {
+		return s.diskImages().Rebase(ctx, qemuimg.RebaseRequest{Path: path, Format: "qcow2", BackingPath: parent.DiskPath, BackingFormat: "qcow2"})
+	}); err != nil {
 		return failure("legacy checkpoint delta cannot be computed", err)
 	}
-	if err := s.diskImages().Compare(ctx, full, path); err != nil {
+	if err := measureCapture(ctx, m.Name, "legacy_compare", func() error { return s.diskImages().Compare(ctx, full, path) }); err != nil {
 		return failure("legacy checkpoint overlay differs from captured disk", err)
 	}
 	return nil

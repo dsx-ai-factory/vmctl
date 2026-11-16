@@ -39,7 +39,12 @@ type fileCompressionConfig struct {
 	ParallelBlocks *bool   `yaml:"parallel-blocks,omitempty"`
 }
 
+type fileSnapshotConfig struct {
+	CaptureWorkers *int `yaml:"capture-workers,omitempty"`
+}
+
 type fileConfig struct {
+	Snapshot        *fileSnapshotConfig    `yaml:"snapshot,omitempty"`
 	Compression     *fileCompressionConfig `yaml:"compression,omitempty"`
 	StateDir        *string                `yaml:"state-dir,omitempty"`
 	LogLevel        *string                `yaml:"log-level,omitempty"`
@@ -124,6 +129,9 @@ func Load(path string) (_ Config, returnErr error) {
 	}
 
 	config := Config{Path: path, VMDConfig: vmdconfig.Default()}
+	if raw.Snapshot != nil && raw.Snapshot.CaptureWorkers != nil {
+		config.VMDConfig.SnapshotCaptureWorkers = *raw.Snapshot.CaptureWorkers
+	}
 	if raw.Compression != nil {
 		c := &config.VMDConfig.Compression
 		if raw.Compression.Level != nil {

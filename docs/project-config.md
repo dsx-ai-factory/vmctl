@@ -271,3 +271,26 @@ After the default-key migration, a consistent database backup contains both the
 default and stack private keys. SSH identity recovery then needs no legacy file
 or cached key files. This covers SSH credentials only: restoring a complete VM
 still requires its disks and other assets, and known-hosts policy remains local.
+
+## Snapshot capture concurrency
+
+Configure the maximum number of machines captured together in `.vm.cfg`:
+
+```yaml
+snapshot:
+  capture-workers: 2
+```
+
+The default is two; values from one through eight are accepted. One preserves
+serial capture and is useful for benchmarking or limiting storage contention.
+Every machine and shared device is frozen before workers start. Each worker
+captures one machine's disk, execution state, TPM, and auxiliary files. A failure
+cancels the other workers and waits for their cleanup before releasing claims;
+no incomplete bundle is published. Machines remain frozen on capture failure.
+This setting is independent of compression workers. Client and daemon must both
+be upgraded to use the new request configuration version.
+
+Checkpoint logs report `checkpoint stage` start/finish events with machine,
+phase, duration in seconds, and success. `machine_total`, `capture_total`, and
+`disk` include their nested stages: do not sum a parent with its children.
+With parallel capture, summed machine time is work time, not elapsed wall time.

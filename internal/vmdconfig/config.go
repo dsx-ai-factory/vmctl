@@ -7,6 +7,7 @@
 package vmdconfig
 
 import (
+	"strconv"
 	"time"
 
 	"github.com/NVIDIA/vmctl/internal/compress"
@@ -22,6 +23,7 @@ import (
 // The value is designed to be copied once per request. Callers must validate a
 // complete snapshot before using it; zero values never imply defaults.
 type VMDConfig struct {
+	SnapshotCaptureWorkers       int               `json:"snapshot_capture_workers"`
 	Compression                  compress.Settings `json:"compression"`
 	LogLevel                     logging.Level     `json:"log_level"`
 	DefaultImageRegistry         string            `json:"default_image_registry,omitempty"`
@@ -59,6 +61,7 @@ type VMDConfig struct {
 // phase-specific failure detection.
 func Default() VMDConfig {
 	return VMDConfig{
+		SnapshotCaptureWorkers:       2,
 		Compression:                  compress.Default(),
 		LogLevel:                     logging.LevelInfo,
 		RequestTimeout:               24 * time.Hour,
@@ -90,6 +93,7 @@ func Default() VMDConfig {
 // Validate rejects incomplete snapshots and budgets that escape their owning
 // action or request ceiling.
 func (c VMDConfig) Validate() error {
+
 	if !c.LogLevel.Valid() {
 		return &diagnostic.Error{
 			Code: diagnostic.CodeInvalidInput, Summary: "vm daemon configuration is invalid",
@@ -149,6 +153,16 @@ func (c VMDConfig) Validate() error {
 	for _, value := range values[2:] {
 		if value.duration > c.ActionTimeout {
 			return invalidTimeout(value, "no greater than action_timeout ("+c.ActionTimeout.String()+")")
+		}
+	}
+	if c.SnapshotCaptureWorkers < 1 || c.SnapshotCaptureWorkers > 8 {
+		return &diagnostic.Error{
+			Code: diagnostic.CodeInvalidInput, Summary: "vm daemon configuration is invalid",
+			Fields: []diagnostic.Field{
+				{Label: "setting", Value: "snapshot_capture_workers"},
+				{Label: "received value", Value: strconv.Itoa(c.SnapshotCaptureWorkers)},
+				{Label: "expected", Value: "an integer between 1 and 8"},
+			},
 		}
 	}
 	return c.Compression.Validate()

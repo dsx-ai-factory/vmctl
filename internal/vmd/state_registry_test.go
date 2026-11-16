@@ -443,3 +443,28 @@ func TestFileStateRegistryMigratesCompressionDefaults(t *testing.T) {
 		})
 	}
 }
+
+func TestFileStateRegistryMigratesCaptureWorkers(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "daemon-state-dirs.json")
+	directory := filepath.Join(root, "state")
+	old := vmdconfig.Default()
+	old.SnapshotCaptureWorkers = 0
+	old.Compression.Level = "better"
+	payload, err := json.Marshal(stateRegistryDocument{Version: stateRegistryVersion, Registrations: []stateRegistration{{Directory: directory, Configuration: configurationSnapshot{Version: 3, Value: old}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, payload, 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := (&FileStateRegistry{Path: path}).Configuration(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := old
+	want.SnapshotCaptureWorkers = 2
+	if got != want {
+		t.Fatalf("migration changed other settings or lost workers: %+v", got)
+	}
+}

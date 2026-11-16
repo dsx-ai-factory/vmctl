@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"github.com/NVIDIA/vmctl/internal/compress"
 	"github.com/NVIDIA/vmctl/internal/identity"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -57,6 +56,7 @@ type Runtime interface {
 }
 
 type Service struct {
+	CaptureWorkers  int
 	Disks           DiskImages
 	Compression     compress.Settings
 	WithClaims      func(context.Context, []string, func(context.Context) error) error
@@ -81,6 +81,18 @@ func (s Service) Freeze(ctx context.Context, stack, output string) error {
 }
 
 func (s Service) freeze(ctx context.Context, stack, output string) (resultErr error) {
+	finish := captureStage(ctx, stack, "capture_total")
+	defer func() { finish(resultErr) }()
+	preflight := captureStage(ctx, stack, "preflight")
+	preflightDone := false
+	defer func() {
+		if !preflightDone {
+			preflight(resultErr)
+		}
+	}()
+	if s.CaptureWorkers < 0 || s.CaptureWorkers > 8 {
+		return failure("snapshot capture workers must be between 1 and 8", nil)
+	}
 	if !validName(stack) || output == "" {
 		return failure("stack and bundle output are required", nil)
 	}
@@ -226,90 +238,22 @@ func (s Service) freeze(ctx context.Context, stack, output string) (resultErr er
 	}
 	bundle.StackYAML = &yamlFile
 	bundle.Stack.SourceDigest = "sha256:" + yamlFile.SHA256
+	preflight(nil)
+	preflightDone = true
+	freezeFinished := captureStage(ctx, stack, "freeze_group")
+	freezeDone := false
+	defer func() {
+		if !freezeDone {
+			freezeFinished(resultErr)
+		}
+	}()
 	err = s.WithFrozen(ctx, ids, func(machines []domain.Machine) error {
-		if err := s.captureDevices(ctx, &bundle, staging, machines); err != nil {
+		freezeFinished(nil)
+		freezeDone = true
+		if err := measureCapture(ctx, stack, "devices", func() error { return s.captureDevices(ctx, &bundle, staging, machines) }); err != nil {
 			return err
 		}
-		for _, frozen := range machines {
-			if err := validateMachine(frozen); err != nil {
-				return err
-			}
-			if err := s.validateTPM(frozen); err != nil {
-				return err
-			}
-			chunk := bundle.Machines[frozen.Name]
-			chunk.Accelerator = string(frozen.Runtime.Accelerator)
-			chunk.Spec = frozen
-			chunk.Spec.Runtime = nil
-			base := filepath.Join(stack, frozen.Name)
-			dir := filepath.Join(staging, base)
-			if err := os.MkdirAll(dir, 0700); err != nil {
-				return err
-			}
-			if err := s.captureOverlay(ctx, frozen, parents[frozen.Name], filepath.Join(dir, "disk.qcow2")); err != nil {
-				return err
-			}
-			if err := s.canonicalizeOverlay(ctx, filepath.Join(dir, "disk.qcow2"), parents[frozen.Name]); err != nil {
-				return err
-			}
-			if err := s.Runtime.SaveExecution(ctx, frozen, filepath.Join(dir, "execution.bin")); err != nil {
-				return err
-			}
-			for _, name := range []string{"disk.qcow2", "execution.bin"} {
-				if err := sealFile(filepath.Join(dir, name)); err != nil {
-					return err
-				}
-				file, err := describeFile(ctx, staging, filepath.Join(base, name))
-				if err != nil {
-					return err
-				}
-				chunk.Files[name] = file
-			}
-			if frozen.ConfigDrivePath != "" {
-				if err := copyFile(ctx, frozen.ConfigDrivePath, filepath.Join(dir, "config-drive.img")); err != nil {
-					return err
-				}
-				file, err := describeFile(ctx, staging, filepath.Join(base, "config-drive.img"))
-				if err != nil {
-					return err
-				}
-				chunk.Files["config-drive.img"] = file
-			}
-			tpmDir := filepath.Join(s.Store.Dir(), "machines", frozen.ID, "tpm")
-			if _, err := os.Stat(tpmDir); err == nil {
-				if err := filepath.WalkDir(tpmDir, func(path string, entry fs.DirEntry, walkErr error) error {
-					if walkErr != nil {
-						return walkErr
-					}
-					rel, err := filepath.Rel(tpmDir, path)
-					if err != nil {
-						return err
-					}
-					if entry.IsDir() {
-						return os.MkdirAll(filepath.Join(dir, "tpm", rel), 0700)
-					}
-					name := filepath.Join("tpm", rel)
-					if err := copyFile(ctx, path, filepath.Join(dir, name)); err != nil {
-						return err
-					}
-					file, err := describeFile(ctx, staging, filepath.Join(base, name))
-					if err != nil {
-						return err
-					}
-					chunk.Files[name] = file
-					return nil
-				}); err != nil {
-					return err
-				}
-			} else if !errors.Is(err, os.ErrNotExist) {
-				return err
-			}
-			bundle.Machines[frozen.Name] = chunk
-			if err := syncDir(dir); err != nil {
-				return err
-			}
-		}
-		return nil
+		return s.captureMachines(ctx, stack, staging, &bundle, machines, parents)
 	})
 	if err != nil {
 		return err

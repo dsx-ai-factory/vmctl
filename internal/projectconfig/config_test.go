@@ -275,3 +275,33 @@ func TestCompressionSettings(t *testing.T) {
 		})
 	}
 }
+
+func TestSnapshotCaptureWorkers(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  int
+		fail  bool
+	}{
+		{"1", 1, false}, {"2", 2, false}, {"8", 8, false}, {"0", 0, true}, {"-1", 0, true}, {"9", 0, true},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), Filename)
+			if err := os.WriteFile(path, []byte("snapshot:\n  capture-workers: "+tc.value+"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := Load(path)
+			if tc.fail {
+				if err == nil {
+					t.Fatal("accepted invalid worker count")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.VMDConfig.SnapshotCaptureWorkers != tc.want {
+				t.Fatalf("workers=%d", got.VMDConfig.SnapshotCaptureWorkers)
+			}
+		})
+	}
+}

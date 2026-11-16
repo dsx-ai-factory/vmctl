@@ -104,3 +104,13 @@ func TestValidateRejectsPhaseLongerThanAction(t *testing.T) {
 		t.Fatalf("Validate() error = %q, want %q", err, want)
 	}
 }
+
+func TestValidateRejectsInvalidSnapshotCaptureWorkers(t *testing.T) {
+	c := Default()
+	c.SnapshotCaptureWorkers = 9
+	err := c.Validate()
+	want := "vm daemon configuration is invalid\n  setting: snapshot_capture_workers\n  received value: 9\n  expected: an integer between 1 and 8"
+	if err == nil || err.Error() != want {
+		t.Fatalf("got %v, want %s", err, want)
+	}
+}

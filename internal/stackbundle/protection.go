@@ -371,7 +371,7 @@ func (s Service) FreezeProtected(ctx context.Context, stack, output, password st
 		return failure("snapshot capture failed; private staging retained at "+staging, err)
 	}
 	defer func() { resultErr = errors.Join(resultErr, os.RemoveAll(staging)) }()
-	return Protect(ctx, plain, output, password, s.Compression)
+	return measureCapture(ctx, stack, "compress_encrypt", func() error { return Protect(ctx, plain, output, password, s.Compression) })
 }
 
 func (s Service) RestoreProtected(ctx context.Context, directory, password string) (resultErr error) {

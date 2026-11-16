@@ -362,3 +362,44 @@ device lifecycle authorization and the captured YAML’s BMC power bindings befo
 loading machine execution. Capture rejects
 missing authorization before pausing guests. A device process that already
 latched an authorization failure may require a restart after metadata repair.
+
+## Measuring capture performance
+
+Measure disk layout and concurrency separately. Keep the same host, stack,
+immutable bases, compression settings, and workload for each comparison:
+
+1. Capture the existing layout with `snapshot.capture-workers: 1` in `.vm.cfg`.
+2. Restore that checkpoint through `vm stack restore` after removing the source
+   stack. Current-format restore reconnects each overlay to its pinned base;
+   subsequent captures avoid legacy standalone-disk conversion. Retain a verified
+   checkpoint outside the state directory before removing a source stack.
+3. Capture the restored stack with one worker, then with two workers. Check guest
+   and application health after each resume, and retain each run's output and logs.
+
+Record wall duration, archive bytes, per-machine disk/execution/hash durations,
+and host disk I/O and CPU activity. Checkpoint stage events are in the daemon
+journal. Legacy disk timings split into `legacy_full_disk`, `legacy_delta`, and
+`legacy_compare`. `disk` includes all three; `capture_total` includes preflight,
+freezing, devices, and every machine. `compress_encrypt` is a separate phase.
+New captures also report disk/execution asset byte counts. Compare throughput
+as well as duration if the workload changes asset sizes between runs.
+
+Avoid concurrent builds or transfers during measurements. Record cache and
+workload conditions; a single run establishes a useful direction, not a precise
+speedup guarantee. Do not add nested durations together, and do not equate summed
+parallel worker durations with wall time. Failure runs are not timing samples.
+
+The repository includes a single-run harness (Linux, Python 3.11+):
+
+```sh
+python3 scripts/benchmark-stack-capture.py my-stack --output /outside/state/run-1 \
+  --health-check /path/to/cluster-health-check
+```
+
+Set `VM_STACK_SNAPSHOT_PASSWORD` in the invoking environment, or explicitly pass
+`--insecure`. Use `log-level: info` to retain stage timings. The output directory
+must be new; the harness stores the checkpoint, binary hash, stage events, wall
+duration, host resource samples, and health results there. It resumes the original
+processes only after a successful capture. Failed captures remain frozen for
+inspection. The health hook must be an executable and may implement its own
+readiness wait; omitting it checks process identity only, not application health.

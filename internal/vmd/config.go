@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	configurationSnapshotVersion = 3
+	configurationSnapshotVersion = 4
 )
 
 type configurationSnapshot struct {

@@ -358,7 +358,7 @@ func (r *FileStateRegistry) document() (stateRegistryDocument, error) {
 				registrations[index].Configuration.Value.LogLevel = vmdconfig.Default().LogLevel
 			}
 			registrations[index].Configuration.Value.Compression = vmdconfig.Default().Compression
-			registrations[index].Configuration.Version = configurationSnapshotVersion
+			registrations[index].Configuration.Version = 3
 		}
 	case legacySnapshotStateRegistryVersion:
 		document.Default = ""
@@ -375,6 +375,10 @@ func (r *FileStateRegistry) document() (stateRegistryDocument, error) {
 		// Upgrade only stored snapshots; wire requests still require a matching version.
 		if registration.Configuration.Version == 2 {
 			registration.Configuration.Value.Compression = vmdconfig.Default().Compression
+			registration.Configuration.Version = 3
+		}
+		if registration.Configuration.Version == 3 {
+			registration.Configuration.Value.SnapshotCaptureWorkers = vmdconfig.Default().SnapshotCaptureWorkers
 			registration.Configuration.Version = configurationSnapshotVersion
 		}
 		directory := registration.Directory
