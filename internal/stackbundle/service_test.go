@@ -85,7 +85,7 @@ func TestFreezeAndRestoreAllMachinesBeforeResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Store.Update(t.Context(), "one", func(m *domain.Machine) error { m.Hardware = layout; return nil }); err != nil {
+	if _, err := s.Store.Update(t.Context(), "one", func(m *domain.Machine) error { m.Hardware = layout; m.PrimaryDisk.Controller = "nvme"; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Freeze(t.Context(), "cluster", path); err != nil {
@@ -117,6 +117,9 @@ func TestFreezeAndRestoreAllMachinesBeforeResume(t *testing.T) {
 			restored, err := destination.Resolve(t.Context(), id)
 			if err != nil {
 				return err
+			}
+			if restored.PrimaryDisk.Controller != "nvme" {
+				return errors.New("restore changed disk controller")
 			}
 			if !reflect.DeepEqual(restored.Hardware, layout) {
 				return errors.New("restore changed persisted PCI layout")
