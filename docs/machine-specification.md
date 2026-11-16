@@ -29,7 +29,7 @@ does not erase a lower value unless stated otherwise.
 | image identity | explicit CLI or stack selection | the catalog resolves tag, UUID, or hash before canonical resolution | `Image`, `BackingImageID`, `BackingImageHash`; stack drift compares the complete resolved identity and backing hash |
 | architecture | host ISA; stack `arch`; `create --arch` or `run --arch` | empty or `host` selects the host ISA. `x86`, `x86_64`, and `amd64` normalize to `x86_64`; `aarch`, `aarch64`, and `arm64` normalize to `aarch64`. The selected ISA must match image metadata, so cross-ISA execution is intentional rather than inferred from an image. | canonical `Arch`; stack drift compares the resolved value |
 | CPU model | empty platform value; inherited image `vm.cpu_model`; stack `cpu_model` | Native KVM defaults to `host`; TCG defaults to `cortex-a72` for aarch64 and portable `qemu64` for x86_64. An image layer inherits its parent CPU model when its build metadata omits one. A stack value is the final override and is passed as one QEMU `-cpu` expression. | `CPUModel`; stack drift compares the inherited or overridden expression. An empty value defers the acceleration-specific default to runtime launch |
-| primary disk attachment controller | platform `virtio-blk-pci`; stack `disk.controller` override | Accepts `virtio-blk-pci` or `nvme`. Omitted and explicit virtio are equivalent. | `domain.Machine.PrimaryDisk.Controller`; a change requires recreation |
+| primary disk attachment controller | platform `virtio-blk-pci`; stack `volumes.default.controller` override | Accepts `virtio-blk-pci` or `nvme`. Omitted and explicit virtio are equivalent. | `domain.Machine.PrimaryDisk.Controller`; a change requires recreation |
 | machine type, SMBIOS manufacturer, product, and serial, NIC model, firmware | platform empty; stack `smbios.manufacturer`, `smbios.product`, `smbios.serial`, `nic_model`, and `firmware` overrides | QEMU selects an architecture-appropriate machine and `virtio-net-pci` NIC by default. A missing or inaccessible KVM device selects TCG, as does a recognized ARM host-CPU probe failure during automatic KVM startup; both paths emit a warning. Cross-ISA guests also use TCG. An explicit machine `accel=` option takes precedence and is never replaced by the automatic probe. SMBIOS values are mirrored into the system and baseboard records and must not contain commas or newlines; relative firmware paths resolve from the stack file directory. | matching `domain.Machine` fields; stack drift compares every resolved value |
 | CPU count and memory | platform 2 CPUs and 2048 MiB; image metadata; non-zero stack/CLI override | both resolved values must be greater than zero; a negative explicit value reaches the same resolved-resource diagnostic | `CPUs`, `MemoryMiB`; stack drift compares effective values and restart-reconciles changes while preserving machine identity and disk |
 | Netboot protocols | platform empty (firmware default); stack `netboot.protocols` | a set of `pxe` and `http`, not an order; `[pxe, http]` is the firmware default and is stored as unset; `[http]` requires firmware and QEMU receives EDK2's `IPv4PXESupport` and `IPv6PXESupport` `fw_cfg` settings as `no`; `[pxe]` is rejected because EDK2 has no runtime setting that disables UEFI HTTP boot | `NetbootProtocols`; persisted; stack drift requires recreation |
@@ -49,9 +49,11 @@ specification.
 
 ### Disk attachment controllers
 
-`disk.controller` selects the controller for the implicit primary-disk
+`volumes.default.controller` selects the controller for the implicit primary-disk
 attachment. Each named-volume attachment selects its own controller using
-`volumes[].controller`. Both accept `virtio-blk-pci` (the default) or `nvme`.
+`volumes.<binding>.controller`. Both accept `virtio-blk-pci` (the default) or `nvme`.
+The `default` attachment is implicit and derives its backing disk from `image`;
+omitting it retains the existing default. It accepts only `controller`.
 The controller belongs to the attachment, so a retained backing volume can be
 reattached through a different controller. Config drives retain virtio.
 NVMe boot requires compatible guest firmware and an operating system with NVMe

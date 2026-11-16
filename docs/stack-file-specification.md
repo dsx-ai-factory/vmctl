@@ -78,7 +78,8 @@ vms:
   database:
     image: lab/node
     volumes:
-      - source: database-data
+      database-data:
+        source: database-data
         read_only: false
 
   controller:
@@ -94,8 +95,9 @@ vms:
       manufacturer: Example
       product: Controller
       serial: CTRL-001
-    disk:
-      controller: nvme
+    volumes:
+      default:
+        controller: nvme
     nic_model: virtio-net-pci
     firmware: ./firmware/OVMF.fd
     cpus: 4
@@ -331,7 +333,10 @@ vms:
   node:
     image: lab/node
     volumes:
-      - source: data
+      default:
+        controller: nvme
+      data:
+        source: data
         read_only: false
         controller: nvme
 ```
@@ -350,16 +355,38 @@ volume serial is the first 20 hexadecimal characters of its UUID; virtio
 attachments expose it as `/dev/disk/by-id/virtio-<serial>`. NVMe attachments
 use the same serial, with the guest NVMe driver determining its device path.
 
-The VM `volumes` list is ordered. Every entry requires `source`, which names a
-top-level volume, and accepts optional `read_only` with default `false` and
-`controller` with default `virtio-blk-pci`. The controller accepts `virtio-blk-pci`
-or `nvme`; it belongs to this attachment, so reattaching a retained volume can
-select a different controller without changing its backing image. Top-level
-volume definitions contain no controller. A
-volume may be attached to exactly one managed machine at a time, including in
-read-only mode. Changing an existing machine's attachment list or read-only
-mode or effective controller requires a machine restart. Retained attachments keep their saved PCI
-positions; new attachments use the first available positions.
+The VM `volumes` mapping configures disk attachments by local binding name.
+Names must be non-empty strings without `/`. The reserved `default` binding
+configures the implicit primary disk supplied by `image`; it accepts only
+`controller`, defaulting to `virtio-blk-pci`. Omitting `volumes.default` or using
+`default: {}` keeps that primary disk and its default controller. It does not
+create a named volume. `source` and `read_only` are not accepted on `default`.
+Changing its effective controller requires VM recreation.
+
+Other bindings require `source`, naming a top-level volume, and accept optional
+`read_only` (default `false`) and `controller` (default `virtio-blk-pci`). Both
+attachment types accept `virtio-blk-pci` or `nvme`. The controller belongs to the
+attachment; reattaching a retained volume can select a different controller
+without changing its backing image. Top-level volume definitions contain no
+controller. A top-level volume named `default` can still be attached through a
+different binding name using `source: default`.
+
+Mapping entries are processed in binding-name order, independent of YAML key
+order. Retained attachments keep their saved PCI positions; new attachments
+use the first available positions. Binding names select YAML entries; backing
+volume identities continue to identify named attachments in managed state.
+A volume may be attached to exactly one managed machine at a time, including
+in read-only mode. Changing named attachments, their read-only mode, or their
+effective controller requires a machine restart.
+
+Existing ordered list-form `volumes` and the former `disk.controller` primary
+setting remain accepted. Normalization preserves legacy lists and their order;
+with a legacy list, `disk.controller` is also preserved. Otherwise the primary
+setting is emitted under `volumes.default`. Specifying both `disk` and
+`volumes.default` is rejected, even if they request the same controller. To
+migrate a list, choose a binding name for each existing `source` and add the
+optional `default` entry. Named attachments still require format 0.4 or later;
+the primary override is supported in every existing format.
 
 Named volumes survive machine deletion and ordinary `stack down`. The explicit
 `stack down --volumes` or `stack rm --volumes` form removes all volumes owned
@@ -517,7 +544,7 @@ Each `vms` key is the stack-local VM name.
 | `machine_type` | string | no | architecture-specific runtime default | QEMU machine selection and properties; changes preserve the VM and use the restart confirmation flow. |
 | `cpu_model` | string | no | image or runtime default | Final QEMU CPU model expression override, such as `max` or `max,+feature`. |
 | `smbios` | mapping | no | empty platform identity | SMBIOS system and baseboard identity override. |
-| `disk` | mapping | no | `{}` | Primary-disk attachment. Its optional `controller` string accepts `virtio-blk-pci` (default) or `nvme`. Changing the effective controller requires VM recreation. |
+| `disk` | mapping | no | `{}` | Legacy primary attachment alias; use `volumes.default` in new files. Cannot be combined with `volumes.default`. |
 | `nic_model` | string | no | runtime platform default | QEMU NIC model and optional device properties. |
 | `firmware` | string path or mapping (0.5–0.7) | no | runtime platform default | QEMU boot firmware file or OCI package. |
 | `netboot` | mapping | no | firmware default | Network boot protocols the EDK2 firmware enables; see below. |
@@ -526,7 +553,7 @@ Each `vms` key is the stack-local VM name.
 | `hugetlb_backed` | boolean | no | `false` | Preallocate guest RAM from the host default-size HugeTLB pool; changes restart the VM while preserving its identity and disk. |
 | `tpm` | mapping | no | no TPM | When present, attach a persistent TPM 2.0 emulated by swtpm, with endorsement-key and platform certificates signed by the state directory's TPM manufacturer CA; changes restart the VM while preserving its identity, disk, and TPM state. Requires `swtpm` and `swtpm-tools` on the host. The mapping has no keys yet, so write `tpm: {}`; booleans and unknown keys are rejected. |
 | `nics` | ordered list of NICs | no | one NIC on `default` when omitted or null | List order determines initial allocation; retained attachments keep their saved PCI positions after reordering. In 0.6 and 0.7, an explicit empty list disables ordinary managed NICs. |
-| `volumes` | ordered list of volume attachments | no; 0.4, 0.5, 0.6, and 0.7 only | empty | Additional persistent raw block devices declared at the top level. |
+| `volumes` | mapping of binding names to attachments; legacy ordered list also accepted | no; named attachments require 0.4–0.7 | implicit primary attachment | `default` configures the primary disk controller. Other bindings attach persistent raw volumes declared at the top level. |
 | `devices` | mapping of local binding name to device attachment | no; 0.5 through 0.7 only | empty | Each attachment requires `source` (a top-level device) and `port` (a declared device port); optional `pci_address` selects a guest endpoint address, optional `network` binds a declared managed network to a supported uplink, and optional `lifecycle` lists independent `observe` / `ensure_on` grants. |
 | `allow_egress` | boolean | no | `false` | Permit host-mediated VM egress. Required when `publish` is non-empty. |
 | `publish` | list of publications | no | empty | Host TCP ports forwarded to guest TCP ports. |
@@ -574,16 +601,17 @@ The primary disk is implicit from `image`. Its attachment can be configured as:
 vms:
   node:
     image: lab/node
-    disk:
-      controller: nvme
+    volumes:
+      default:
+        controller: nvme
 ```
 
-Omitting `disk`, using `disk: {}`, or selecting `virtio-blk-pci` retains the
-existing primary controller. NVMe boot requires compatible guest firmware and
-an operating system with NVMe support. Named volumes select their controllers
-independently in `vms.<name>.volumes[]`; config drives retain virtio.
-The former preview field `disk_model` is rejected; replace it with
-`disk: {controller: nvme}` for a preview stack that used NVMe.
+Omitting `volumes.default`, using `default: {}`, or selecting `virtio-blk-pci`
+retains the default primary controller. NVMe boot requires compatible guest
+firmware and an operating system with NVMe support. Named volumes select their
+controllers independently in `vms.<name>.volumes.<binding>`; config drives retain
+virtio. The former preview field `disk_model` is rejected; replace it with
+`volumes: {default: {controller: nvme}}` for a preview stack that used NVMe.
 
 ## SMBIOS
 

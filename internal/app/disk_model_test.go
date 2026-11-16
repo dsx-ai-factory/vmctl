@@ -4,6 +4,8 @@
 package app
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -32,9 +34,28 @@ func TestStackDiskModelReachesMachineRegistration(t *testing.T) {
 	if err := store.AddImage(t.Context(), domain.Image{ID: "base-id", Tag: "base", Hash: "sha256:base", Current: true, Arch: "amd64", CPUs: 2, MemoryMiB: 2048}); err != nil {
 		t.Fatal(err)
 	}
-	config := vmstack.Config{Version: vmstack.FormatVersionV6, Name: "storage", Volumes: map[string]vmstack.VolumeConfig{"data": {Size: "1GiB"}}, VMs: map[string]vmstack.VMConfig{
-		"dpu": {Image: "base", Disk: vmstack.DiskConfig{Controller: "nvme"}, Volumes: []vmstack.VMVolumeConfig{{Source: "data", Controller: "nvme"}}},
-	}}
+	path := filepath.Join(t.TempDir(), "vm.yaml")
+	if err := os.WriteFile(path, []byte(`version: "0.6"
+name: storage
+volumes:
+  data:
+    size: 1GiB
+vms:
+  dpu:
+    image: base
+    volumes:
+      default:
+        controller: nvme
+      storage:
+        source: data
+        controller: nvme
+`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	config, err := vmstack.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	plan, err := runtime.Stacks.PrepareUp(t.Context(), StackUpRequest{Config: config})
 	if err != nil {
 		t.Fatal(err)
