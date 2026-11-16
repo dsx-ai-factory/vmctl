@@ -27,14 +27,14 @@ func insertMachine(ctx context.Context, r sqlRunner, machine domain.Machine) err
 // insertMachineRow writes only the machines row; child tables hold the rest.
 func insertMachineRow(ctx context.Context, r sqlRunner, machine domain.Machine) error {
 	_, err := r.ExecContext(ctx, `INSERT INTO machines (`+machineColumns+`) VALUES (
-?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		machine.ID, machine.Name, machine.Image, nullString(machine.BackingImageID), machine.BackingImageHash,
 		machine.DiskPath, machine.Arch,
 		machine.MachineType, machine.CPUModel, machine.SMBIOSManufacturer, machine.SMBIOSProduct, machine.SMBIOSSerial, machine.NICModel,
 		machine.Firmware, machine.CPUs, machine.MemoryMiB,
 		boolInt(machine.AllowEgress), boolInt(machine.BootOnceNetwork),
 		machine.VsockCID, machine.SSHUser, string(machine.State), formatTime(machine.CreatedAt), machine.Stack,
-		machine.ConfigDrivePath, machine.DiskModel,
+		machine.ConfigDrivePath,
 	)
 	if err != nil {
 		return err
@@ -49,7 +49,7 @@ func insertMachineRow(ctx context.Context, r sqlRunner, machine domain.Machine) 
 }
 
 func updateMachineRow(ctx context.Context, r sqlRunner, machine domain.Machine) error {
-	if err := domain.ValidateDiskModel(machine.Name, machine.DiskModel); err != nil {
+	if err := machine.ValidateDiskAttachments(); err != nil {
 		return err
 	}
 	result, err := r.ExecContext(ctx, `UPDATE machines SET
@@ -57,14 +57,14 @@ name = ?, image = ?, backing_image_id = ?, backing_image_hash = ?, disk_path = ?
 arch = ?, machine_type = ?, cpu_model = ?, smbios_manufacturer = ?, smbios_product = ?, smbios_serial = ?, nic_model = ?, firmware = ?, cpus = ?,
 memory_mib = ?, allow_egress = ?, boot_once_network = ?, vsock_cid = ?,
 ssh_user = ?, state = ?, created_at = ?,
-stack = ?, config_drive_path = ?, disk_model = ?
+stack = ?, config_drive_path = ?
 WHERE id = ?`,
 		machine.Name, machine.Image, nullString(machine.BackingImageID), machine.BackingImageHash,
 		machine.DiskPath, machine.Arch, machine.MachineType, machine.CPUModel, machine.SMBIOSManufacturer, machine.SMBIOSProduct, machine.SMBIOSSerial, machine.NICModel,
 		machine.Firmware, machine.CPUs, machine.MemoryMiB,
 		boolInt(machine.AllowEgress), boolInt(machine.BootOnceNetwork), machine.VsockCID,
 		machine.SSHUser, string(machine.State), formatTime(machine.CreatedAt), machine.Stack,
-		machine.ConfigDrivePath, machine.DiskModel, machine.ID,
+		machine.ConfigDrivePath, machine.ID,
 	)
 	if err != nil {
 		return err
@@ -119,6 +119,9 @@ func saveMachineTPM(ctx context.Context, r sqlRunner, machine domain.Machine, re
 }
 
 func syncMachineChildren(ctx context.Context, r sqlRunner, machine domain.Machine) error {
+	if err := savePrimaryDiskAttachment(ctx, r, machine); err != nil {
+		return err
+	}
 	if _, err := r.ExecContext(ctx, "DELETE FROM machine_hugetlb WHERE machine_id = ?", machine.ID); err != nil {
 		return fmt.Errorf("remove machine HugeTLB setting: %w", err)
 	}
@@ -168,6 +171,9 @@ func syncMachineVolumes(ctx context.Context, r sqlRunner, machine domain.Machine
 		return err
 	}
 	for ordinal, attachment := range machine.Volumes {
+		if err := domain.ValidateDiskController(machine.Name, attachment.Name, attachment.Controller); err != nil {
+			return err
+		}
 		if attachment.VolumeID == "" {
 			return fmt.Errorf("machine %q has a volume attachment without an ID", machine.Name)
 		}
@@ -200,8 +206,8 @@ WHERE v.id = ?`, attachment.VolumeID).Scan(&name, &path, &phase, &volumeType, &o
 			mediaSlot = sql.NullInt64{Int64: int64(attachment.MediaSlot), Valid: true}
 		}
 		if _, err := r.ExecContext(ctx, `INSERT INTO machine_volume_attachments
-(machine_id, volume_id, ordinal, read_only, media_slot) VALUES (?, ?, ?, ?, ?)`,
-			machine.ID, attachment.VolumeID, ordinal, boolInt(attachment.ReadOnly), mediaSlot); err != nil {
+(machine_id, volume_id, ordinal, read_only, media_slot, controller) VALUES (?, ?, ?, ?, ?, ?)`,
+			machine.ID, attachment.VolumeID, ordinal, boolInt(attachment.ReadOnly), mediaSlot, attachment.Controller); err != nil {
 			return fmt.Errorf("attach volume %q to machine %q: %w", name, machine.Name, err)
 		}
 	}

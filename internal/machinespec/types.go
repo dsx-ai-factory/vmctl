@@ -31,7 +31,7 @@ const (
 	FieldHugetlbBacked      Field = "hugetlb-backed"
 	FieldTPM                Field = "tpm"
 	FieldNICModel           Field = "nic-model"
-	FieldDiskModel          Field = "disk-model"
+	FieldDiskController     Field = "disk-controller"
 	FieldFirmware           Field = "firmware"
 	FieldNetbootProtocols   Field = "netboot-protocols"
 	FieldNICs               Field = "nics"
@@ -52,7 +52,7 @@ type Overrides struct {
 	SMBIOSProduct      string
 	SMBIOSSerial       string
 	NICModel           string
-	DiskModel          string
+	Disk               domain.DiskAttachment
 	Firmware           string
 	NetbootProtocols   []string
 	CPUs               int
@@ -112,7 +112,7 @@ type ResolvedMachineSpec struct {
 	TPM                bool
 	MemoryMiB          int
 	NICModel           string
-	DiskModel          string
+	Disk               domain.DiskAttachment
 	Firmware           string
 	FirmwareImage      string
 	FirmwareDigest     string

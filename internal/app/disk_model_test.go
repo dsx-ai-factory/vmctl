@@ -32,15 +32,19 @@ func TestStackDiskModelReachesMachineRegistration(t *testing.T) {
 	if err := store.AddImage(t.Context(), domain.Image{ID: "base-id", Tag: "base", Hash: "sha256:base", Current: true, Arch: "amd64", CPUs: 2, MemoryMiB: 2048}); err != nil {
 		t.Fatal(err)
 	}
-	config := vmstack.Config{Version: vmstack.FormatVersionV6, Name: "storage", VMs: map[string]vmstack.VMConfig{
-		"dpu": {Image: "base", DiskModel: "nvme"},
+	config := vmstack.Config{Version: vmstack.FormatVersionV6, Name: "storage", Volumes: map[string]vmstack.VolumeConfig{"data": {Size: "1GiB"}}, VMs: map[string]vmstack.VMConfig{
+		"dpu": {Image: "base", Disk: vmstack.DiskConfig{Controller: "nvme"}, Volumes: []vmstack.VMVolumeConfig{{Source: "data", Controller: "nvme"}}},
 	}}
 	plan, err := runtime.Stacks.PrepareUp(t.Context(), StackUpRequest{Config: config})
 	if err != nil {
 		t.Fatal(err)
 	}
 	machine := machineFromResolvedSpec(plan.request.Machines["dpu"].Spec, time.Now())
-	if machine.DiskModel != "nvme" {
+	attachments := plan.request.Machines["dpu"].Volumes
+	if len(attachments) != 1 || attachments[0].Controller != "nvme" {
+		t.Fatalf("named volume controller lost: %+v", attachments)
+	}
+	if machine.PrimaryDisk.Controller != "nvme" {
 		t.Fatalf("stack disk model lost before registration: %#v", machine)
 	}
 }

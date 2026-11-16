@@ -11,8 +11,11 @@ import (
 )
 
 func TestDiskModelReachesLaunchAndKeepsRootIdentity(t *testing.T) {
-	request := startRequest(domain.Machine{ID: "dpu", Name: "dpu", Arch: "aarch64", DiskPath: "/managed/disk.qcow2", DiskModel: "nvme"}, domain.NetworkAttachment{}, backend.StartOptions{})
-	if request.DiskModel != "nvme" || request.DiskPath != "/managed/disk.qcow2" || request.ID != "dpu" {
+	request := startRequest(domain.Machine{ID: "dpu", Name: "dpu", Arch: "aarch64", DiskPath: "/managed/disk.qcow2", PrimaryDisk: domain.DiskAttachment{Controller: "nvme"}, Volumes: []domain.VolumeAttachment{{VolumeID: "data", Path: "/data.raw", Controller: "nvme"}}}, domain.NetworkAttachment{}, backend.StartOptions{})
+	if len(request.Volumes) != 1 || request.Volumes[0].Controller != "nvme" {
+		t.Fatalf("named attachment controller lost: %+v", request.Volumes)
+	}
+	if request.Disk.Controller != "nvme" || request.DiskPath != "/managed/disk.qcow2" || request.ID != "dpu" {
 		t.Fatalf("NVMe launch request lost managed root identity: %#v", request)
 	}
 }

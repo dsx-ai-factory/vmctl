@@ -16,6 +16,7 @@ import (
 
 	"github.com/NVIDIA/vmctl/internal/acceleration"
 	"github.com/NVIDIA/vmctl/internal/architecture"
+	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/pciplan"
 )
 
@@ -109,7 +110,7 @@ type StartRequest struct {
 	SMBIOSProduct      string
 	SMBIOSSerial       string
 	NICModel           string
-	DiskModel          string
+	Disk               domain.DiskAttachment
 	Firmware           string
 	NetbootProtocols   []string
 	CPUs               int
@@ -152,11 +153,13 @@ type NIC struct {
 	NamespacePID int
 }
 
+// Volume describes a launch attachment, including its controller.
 type Volume struct {
-	ID       string
-	Path     string
-	Serial   string
-	ReadOnly bool
+	Controller string
+	ID         string
+	Path       string
+	Serial     string
+	ReadOnly   bool
 	// Media marks BMC virtual media, which firmware must be able to read.
 	Media bool
 }

@@ -27,7 +27,7 @@ func TestVolumeAndMachineAttachmentPersistAcrossStoreReopen(t *testing.T) {
 	}
 	machine := domain.Machine{
 		ID: "bb000000-0000-4000-8000-000000000031", Name: "node", State: domain.MachineStopped,
-		Volumes: []domain.VolumeAttachment{{VolumeID: volume.ID, ReadOnly: true}},
+		Volumes: []domain.VolumeAttachment{{VolumeID: volume.ID, ReadOnly: true, Controller: "nvme"}},
 	}
 	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
@@ -49,7 +49,7 @@ func TestVolumeAndMachineAttachmentPersistAcrossStoreReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(persisted.Volumes) != 1 || persisted.Volumes[0].VolumeID != volume.ID ||
-		persisted.Volumes[0].Name != volume.Name || persisted.Volumes[0].Path != volume.Path || !persisted.Volumes[0].ReadOnly {
+		persisted.Volumes[0].Name != volume.Name || persisted.Volumes[0].Path != volume.Path || !persisted.Volumes[0].ReadOnly || persisted.Volumes[0].Controller != "nvme" {
 		t.Fatalf("persisted attachments = %#v", persisted.Volumes)
 	}
 	listed, err := reopened.ResolveVolume(t.Context(), volume.Name)
@@ -68,6 +68,13 @@ func TestVolumeAndMachineAttachmentPersistAcrossStoreReopen(t *testing.T) {
 	}
 	if err := reopened.Add(t.Context(), replacement); err != nil {
 		t.Fatal(err)
+	}
+	savedReplacement, err := reopened.Resolve(t.Context(), replacement.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(savedReplacement.Volumes) != 1 || savedReplacement.Volumes[0].Controller != "" {
+		t.Fatalf("controller leaked from prior attachment: %+v", savedReplacement.Volumes)
 	}
 	reattached, err := reopened.ResolveVolume(t.Context(), volume.ID)
 	if err != nil {

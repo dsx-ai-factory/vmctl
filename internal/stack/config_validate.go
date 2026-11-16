@@ -93,7 +93,7 @@ func (c Config) Validate() error {
 	buildOwners := make(map[string]string)
 	for _, name := range SortedKeys(c.VMs) {
 		vm := c.VMs[name]
-		if err := domain.ValidateDiskModel(name, vm.DiskModel); err != nil {
+		if err := domain.ValidateDiskController(name, "primary disk", vm.Disk.Controller); err != nil {
 			return err
 		}
 		if vm.FirmwareImage != nil {
@@ -160,6 +160,9 @@ func (c Config) Validate() error {
 			return fmt.Errorf("VM %q volumes require stack format 0.4", name)
 		}
 		for _, attachment := range vm.Volumes {
+			if err := domain.ValidateDiskController(name, attachment.Source, attachment.Controller); err != nil {
+				return err
+			}
 			if strings.TrimSpace(attachment.Source) == "" {
 				return fmt.Errorf("VM %q has a volume without a source", name)
 			}

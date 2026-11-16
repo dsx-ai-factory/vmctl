@@ -21,7 +21,7 @@ func (s *Store) List(ctx context.Context) ([]domain.Machine, error) {
 }
 
 func (s *Store) Add(ctx context.Context, machine domain.Machine) error {
-	if err := domain.ValidateDiskModel(machine.Name, machine.DiskModel); err != nil {
+	if err := machine.ValidateDiskAttachments(); err != nil {
 		return err
 	}
 	domain.NormalizeMachineNICs(&machine)
@@ -64,7 +64,7 @@ func (s *Store) Add(ctx context.Context, machine domain.Machine) error {
 // before machine storage is prepared. Add repeats the same check inside its
 // write transaction so a concurrent registration cannot race this preflight.
 func (s *Store) ValidateMachineRegistration(ctx context.Context, machine domain.Machine) error {
-	if err := domain.ValidateDiskModel(machine.Name, machine.DiskModel); err != nil {
+	if err := machine.ValidateDiskAttachments(); err != nil {
 		return err
 	}
 	domain.NormalizeMachineNICs(&machine)

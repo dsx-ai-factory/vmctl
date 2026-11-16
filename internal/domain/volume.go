@@ -97,6 +97,7 @@ func (v Volume) BootAttachment() VolumeAttachment {
 
 // VolumeAttachment records one machine's durable block-device intent.
 type VolumeAttachment struct {
+	Controller    string            `json:"controller,omitempty"`
 	OwnerDevice   *DeviceMediaOwner `json:"owner_device,omitempty"`
 	SizeBytes     int64             `json:"size_bytes,omitempty"`
 	VolumeID      string            `json:"volume_id"`

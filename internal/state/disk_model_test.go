@@ -32,11 +32,11 @@ VALUES ('legacy','dpu','','','/managed/disk.qcow2','aarch64','','','','','','','
 	closeTestResource(t, db)
 	store := MustNew(dir)
 	legacy, err := store.Resolve(t.Context(), "dpu")
-	if err != nil || legacy.DiskModel != "" || domain.EffectiveDiskModel(legacy.DiskModel) != "virtio-blk-pci" {
+	if err != nil || legacy.PrimaryDisk.Controller != "" || domain.EffectiveDiskController(legacy.PrimaryDisk.Controller) != "virtio-blk-pci" {
 		t.Fatalf("migrated legacy = %#v, %v", legacy, err)
 	}
 	if _, err := store.Update(t.Context(), "dpu", func(machine *domain.Machine) error {
-		machine.DiskModel = "nvme"
+		machine.PrimaryDisk.Controller = "nvme"
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -45,20 +45,20 @@ VALUES ('legacy','dpu','','','/managed/disk.qcow2','aarch64','','','','','','','
 	reopened := MustNew(dir)
 	t.Cleanup(func() { closeTestResource(t, reopened) })
 	saved, err := reopened.Resolve(t.Context(), "dpu")
-	if err != nil || saved.DiskModel != "nvme" || saved.DiskPath != legacy.DiskPath || saved.ID != legacy.ID {
+	if err != nil || saved.PrimaryDisk.Controller != "nvme" || saved.DiskPath != legacy.DiskPath || saved.ID != legacy.ID {
 		t.Fatalf("saved model or disk identity changed = %#v, %v", saved, err)
 	}
 	for _, model := range []string{"", "virtio-blk-pci", "nvme"} {
-		machine := domain.Machine{ID: "id-" + model, Name: "node-" + model, DiskModel: model, CreatedAt: time.Now().UTC(), State: domain.MachineStopped}
+		machine := domain.Machine{ID: "id-" + model, Name: "node-" + model, PrimaryDisk: domain.DiskAttachment{Controller: model}, CreatedAt: time.Now().UTC(), State: domain.MachineStopped}
 		if err := reopened.Add(t.Context(), machine); err != nil {
 			t.Fatal(err)
 		}
 		got, err := reopened.Resolve(t.Context(), machine.Name)
-		if err != nil || got.DiskModel != model {
-			t.Fatalf("added model = %q, %v", got.DiskModel, err)
+		if err != nil || got.PrimaryDisk.Controller != model {
+			t.Fatalf("added model = %q, %v", got.PrimaryDisk.Controller, err)
 		}
 	}
-	if err := reopened.Add(t.Context(), domain.Machine{ID: "bad", Name: "bad", DiskModel: "bad", CreatedAt: time.Now(), State: domain.MachineStopped}); err == nil {
+	if err := reopened.Add(t.Context(), domain.Machine{ID: "bad", Name: "bad", PrimaryDisk: domain.DiskAttachment{Controller: "bad"}, CreatedAt: time.Now(), State: domain.MachineStopped}); err == nil {
 		t.Fatal("database accepted invalid disk model")
 	}
 }
@@ -116,15 +116,22 @@ VALUES (?,?,'','','/managed/disk.qcow2','aarch64','','','','','','','',
 			if err != nil {
 				t.Fatal(err)
 			}
-			if target.DiskModel != "nvme" || target.ID != "target" || target.DiskPath != "/managed/disk.qcow2" {
+			if target.PrimaryDisk.Controller != "nvme" || target.ID != "target" || target.DiskPath != "/managed/disk.qcow2" {
 				t.Fatalf("lost root disk identity: %+v", target)
 			}
-			if len(target.Volumes) != 2 || target.Volumes[0].VolumeID != "data" || target.Volumes[1].VolumeID != "cd" || target.Volumes[1].MediaSlot != 0 {
+			if len(target.Volumes) != 2 || target.Volumes[0].VolumeID != "data" || target.Volumes[1].VolumeID != "cd" || target.Volumes[1].MediaSlot != 0 || target.Volumes[0].Controller != "" || target.Volumes[1].Controller != "" {
 				t.Fatalf("migrated volumes = %+v", target.Volumes)
 			}
 			db, err = store.database(t.Context())
 			if err != nil {
 				t.Fatal(err)
+			}
+			var oldColumn int
+			if err := db.QueryRowContext(t.Context(), `SELECT count(*) FROM pragma_table_info('machines') WHERE name = 'disk_model'`).Scan(&oldColumn); err != nil {
+				t.Fatal(err)
+			}
+			if oldColumn != 0 {
+				t.Fatal("preview controller remains on machine row")
 			}
 			var dataSlot sql.NullInt64
 			if err := db.QueryRowContext(t.Context(), `SELECT media_slot FROM machine_volume_attachments WHERE volume_id = 'data'`).Scan(&dataSlot); err != nil || dataSlot.Valid {
@@ -195,11 +202,11 @@ VALUES ('node','node','','','/managed/disk.qcow2','aarch64','','','','','','',''
 	if err != nil {
 		t.Fatal(err)
 	}
-	if machine.DiskModel != "" || !machine.TPM || !reflect.DeepEqual(machine.Hardware, layout) || machine.DiskPath != "/managed/disk.qcow2" {
+	if machine.PrimaryDisk.Controller != "" || !machine.TPM || !reflect.DeepEqual(machine.Hardware, layout) || machine.DiskPath != "/managed/disk.qcow2" {
 		t.Fatalf("migration changed machine identity or hardware: %+v", machine)
 	}
 	if _, err := store.Update(t.Context(), "node", func(machine *domain.Machine) error {
-		machine.DiskModel = "nvme"
+		machine.PrimaryDisk.Controller = "nvme"
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -208,10 +215,28 @@ VALUES ('node','node','','','/managed/disk.qcow2','aarch64','','','','','','',''
 	if err != nil {
 		t.Fatal(err)
 	}
-	if machine.DiskModel != "nvme" || !machine.TPM || !reflect.DeepEqual(machine.Hardware, layout) {
+	if machine.PrimaryDisk.Controller != "nvme" || !machine.TPM || !reflect.DeepEqual(machine.Hardware, layout) {
 		t.Fatalf("disk model update changed TPM or hardware: %+v", machine)
 	}
 	if backups := migrationBackups(t, dir, 55, latestSchemaVersion); len(backups) != 1 {
 		t.Fatalf("migration backups = %v", backups)
+	}
+}
+
+func TestVolumeAttachmentControllerRejectedBeforeRegistration(t *testing.T) {
+	store := MustNew(t.TempDir())
+	t.Cleanup(func() { closeTestResource(t, store) })
+	machine := domain.Machine{ID: "node", Name: "node", State: domain.MachineStopped,
+		Volumes: []domain.VolumeAttachment{{VolumeID: "data", Controller: "bad"}},
+	}
+	want := "disk attachment controller is not supported\n  machine: node\n  attachment: data\n  received controller: bad\n  supported controllers: virtio-blk-pci, nvme"
+	for _, operation := range []func() error{
+		func() error { return store.ValidateMachineRegistration(t.Context(), machine) },
+		func() error { return store.Add(t.Context(), machine) },
+	} {
+		err := operation()
+		if err == nil || err.Error() != want {
+			t.Fatalf("error=%v, want %q", err, want)
+		}
 	}
 }

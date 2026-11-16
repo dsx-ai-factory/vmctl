@@ -466,7 +466,7 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 				return plan, &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "resolved stack volume target is missing", Fields: []diagnostic.Field{{Label: "stack", Value: request.Config.Name}, {Label: "machine", Value: name}, {Label: "volume", Value: configuredVolume.Source}}}
 			}
 			resolvedMachine.Volumes = append(resolvedMachine.Volumes, domain.VolumeAttachment{
-				VolumeID: volume.ID, Name: volume.Name, Path: volume.Path, ReadOnly: configuredVolume.ReadOnly,
+				VolumeID: volume.ID, Name: volume.Name, Path: volume.Path, ReadOnly: configuredVolume.ReadOnly, Controller: configuredVolume.Controller,
 			})
 		}
 		plan.request.Machines[name] = resolvedMachine
@@ -557,7 +557,7 @@ func (s stackApplication) resolveMachineSpec(ctx context.Context, config vmstack
 		Image: image, ImageSource: machinespec.SourceStack,
 		NICs: nics, Publications: publications,
 		Overrides: machinespec.Overrides{
-			Arch: vm.Arch, MachineType: vm.MachineType, CPUModel: vm.CPUModel, NICModel: vm.NICModel, DiskModel: vm.DiskModel, SMBIOSManufacturer: smbios.Manufacturer, SMBIOSProduct: smbios.Product, SMBIOSSerial: smbios.Serial, Firmware: vm.Firmware, NetbootProtocols: vm.NetbootProtocols(), CPUs: vm.CPUs, MemoryMiB: vm.MemoryMiB, HugetlbBacked: vm.HugetlbBacked, TPM: vm.TPM != nil, AllowEgress: vm.AllowEgress,
+			Arch: vm.Arch, MachineType: vm.MachineType, CPUModel: vm.CPUModel, NICModel: vm.NICModel, Disk: domain.DiskAttachment{Controller: vm.Disk.Controller}, SMBIOSManufacturer: smbios.Manufacturer, SMBIOSProduct: smbios.Product, SMBIOSSerial: smbios.Serial, Firmware: vm.Firmware, NetbootProtocols: vm.NetbootProtocols(), CPUs: vm.CPUs, MemoryMiB: vm.MemoryMiB, HugetlbBacked: vm.HugetlbBacked, TPM: vm.TPM != nil, AllowEgress: vm.AllowEgress,
 			Environment: environment, ProbeOverride: probeOverride, Source: machinespec.SourceStack,
 		},
 	})

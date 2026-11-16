@@ -23,8 +23,8 @@ func stateMigrationProvider(db *sql.DB, migrationFS fs.FS) (*goose.Provider, err
 	legacyKeys.Source = "00057_legacy_stack_keys.go"
 	defaultKey := goose.NewGoMigration(58, &goose.GoFunc{RunTx: migrateDefaultKey}, nil)
 	defaultKey.Source = "00058_default_key.go"
-	disk := goose.NewGoMigration(59, &goose.GoFunc{RunTx: migrateDiskModel}, nil)
-	disk.Source = "00059_machine_disk_model.go"
+	disk := goose.NewGoMigration(59, &goose.GoFunc{RunTx: migrateDiskAttachments}, nil)
+	disk.Source = "00059_disk_attachments.go"
 	return goose.NewProvider(goose.DialectSQLite3, db, migrationFS, goose.WithGoMigrations(migration, media, legacyKeys, defaultKey, disk))
 }
 

@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-func migrateDiskModel(ctx context.Context, tx *sql.Tx) error {
+func migrateDiskAttachments(ctx context.Context, tx *sql.Tx) error {
 	disk, err := tableColumnExists(ctx, tx, "machines", "disk_model")
 	if err != nil {
 		return fmt.Errorf("inspect disk model column: %w", err)
@@ -30,10 +30,6 @@ func migrateDiskModel(ctx context.Context, tx *sql.Tx) error {
 		if invalid != 0 {
 			return fmt.Errorf("existing disk_model column contains %d unsupported values", invalid)
 		}
-	} else {
-		if _, err := tx.ExecContext(ctx, `ALTER TABLE machines ADD COLUMN disk_model TEXT NOT NULL DEFAULT '' CHECK (disk_model IN ('','virtio-blk-pci','nvme'))`); err != nil {
-			return fmt.Errorf("add disk model: %w", err)
-		}
 	}
 	// The NVMe preview used version 52 before main assigned it to media slots.
 	// Replay that migration's Up section only when its column is missing.
@@ -49,6 +45,23 @@ func migrateDiskModel(ctx context.Context, tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, up); err != nil {
 			return fmt.Errorf("repair preview media slots: %w", err)
 		}
+	}
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE machine_primary_disk_attachments (
+ machine_id TEXT PRIMARY KEY REFERENCES machines(id) ON DELETE CASCADE,
+ controller TEXT NOT NULL CHECK (controller IN ('','virtio-blk-pci','nvme'))
+)`); err != nil {
+		return fmt.Errorf("create primary disk attachments: %w", err)
+	}
+	if disk {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO machine_primary_disk_attachments (machine_id, controller) SELECT id, disk_model FROM machines`); err != nil {
+			return fmt.Errorf("migrate preview primary disk attachments: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `ALTER TABLE machines DROP COLUMN disk_model`); err != nil {
+			return fmt.Errorf("remove preview disk model: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `ALTER TABLE machine_volume_attachments ADD COLUMN controller TEXT NOT NULL DEFAULT '' CHECK (controller IN ('','virtio-blk-pci','nvme'))`); err != nil {
+		return fmt.Errorf("add volume attachment controllers: %w", err)
 	}
 	return nil
 }

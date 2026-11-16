@@ -34,6 +34,8 @@ func TestStackVolumeComparisonExcludesOnlyManagedMedia(t *testing.T) {
 		{name: "undeclared data", attached: []domain.VolumeAttachment{data, media}},
 		{name: "missing data", declared: []domain.VolumeAttachment{data}, attached: []domain.VolumeAttachment{media}},
 		{name: "changed data", declared: []domain.VolumeAttachment{other}, attached: []domain.VolumeAttachment{data, media}},
+		{name: "explicit default controller", declared: []domain.VolumeAttachment{{VolumeID: "data", Controller: "virtio-blk-pci"}}, attached: []domain.VolumeAttachment{data, media}, want: true},
+		{name: "changed controller", declared: []domain.VolumeAttachment{{VolumeID: "data", Controller: "nvme"}}, attached: []domain.VolumeAttachment{data, media}},
 		{name: "changed access", declared: []domain.VolumeAttachment{{VolumeID: "data", ReadOnly: true}}, attached: []domain.VolumeAttachment{data, media}},
 		{name: "reordered data", declared: []domain.VolumeAttachment{other, data}, attached: []domain.VolumeAttachment{data, media, other}},
 		{name: "untyped attachment is not media", attached: []domain.VolumeAttachment{{VolumeID: "media"}}},
@@ -53,15 +55,17 @@ func TestStackVolumeComparisonExcludesOnlyManagedMedia(t *testing.T) {
 
 func TestStackUpPreservesManagedMedia(t *testing.T) {
 	for _, test := range []struct {
-		name       string
-		appendNIC  bool
-		declared   bool
-		changeData bool
+		name             string
+		appendNIC        bool
+		declared         bool
+		changeData       bool
+		changeController bool
 	}{
 		{name: "unchanged media-only stack"},
 		{name: "NIC append with media", appendNIC: true},
 		{name: "NIC append with data and media", appendNIC: true, declared: true},
 		{name: "data access change preserves media", declared: true, changeData: true},
+		{name: "data controller change preserves media", declared: true, changeController: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			store := state.MustNew(t.TempDir())
@@ -132,7 +136,10 @@ func TestStackUpPreservesManagedMedia(t *testing.T) {
 				resolved.Volumes[0].ReadOnly = true
 			}
 			request := UpRequest{Config: config, Machines: map[string]ResolvedMachine{"node": resolved}}
-			if test.appendNIC || test.changeData {
+			if test.changeController {
+				resolved.Volumes[0].Controller = "nvme"
+			}
+			if test.appendNIC || test.changeData || test.changeController {
 				_, err := service.Up(t.Context(), config, targets, request)
 				var restart *GuestRestartRequiredError
 				if !errors.As(err, &restart) || !reflect.DeepEqual(restart.Machines, []string{"node"}) {
@@ -151,7 +158,7 @@ func TestStackUpPreservesManagedMedia(t *testing.T) {
 			if test.appendNIC {
 				wantEvents = []string{"kill:machine-id", "update-networks:machine-id:admin,fabric", "start:machine-id", "inspect-exports:demo"}
 			}
-			if test.changeData {
+			if test.changeData || test.changeController {
 				wantEvents = []string{"kill:machine-id", "update-hardware:machine-id", "start:machine-id", "inspect-exports:demo"}
 			}
 			if !reflect.DeepEqual(runtime.events, wantEvents) {
@@ -167,6 +174,13 @@ func TestStackUpPreservesManagedMedia(t *testing.T) {
 				for i := range expectedVolumes {
 					if expectedVolumes[i].Type != domain.VolumeTypeMedia {
 						expectedVolumes[i].ReadOnly = true
+					}
+				}
+			}
+			if test.changeController {
+				for i := range expectedVolumes {
+					if expectedVolumes[i].Type != domain.VolumeTypeMedia {
+						expectedVolumes[i].Controller = "nvme"
 					}
 				}
 			}
