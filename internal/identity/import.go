@@ -8,13 +8,19 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"os"
+	"path/filepath"
 
 	"golang.org/x/crypto/ssh"
 )
 
 // ImportKey reads an existing managed identity without generating or changing it.
 func ImportKey(path string) (Key, error) {
-	data, err := os.ReadFile(path)
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return Key{}, keyFailure(err)
+	}
+	data, readErr := root.ReadFile(filepath.Base(path))
+	err = errors.Join(readErr, root.Close())
 	if err != nil {
 		return Key{}, keyFailure(err)
 	}

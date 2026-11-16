@@ -3,7 +3,11 @@
 
 package identity
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestImportExistingKeyAndCompareComments(t *testing.T) {
 	id, err := Ensure(t.Context(), t.TempDir())
@@ -34,5 +38,19 @@ func TestImportExistingKeyAndCompareComments(t *testing.T) {
 	}
 	if err := SamePublicKey(public, public+otherPublic); err == nil {
 		t.Fatal("multiple keys accepted")
+	}
+}
+
+func TestImportKeyRejectsEscapingSymlink(t *testing.T) {
+	outside, err := Ensure(t.Context(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "identity")
+	if err := os.Symlink(outside.PrivateKeyPath, path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ImportKey(path); err == nil {
+		t.Fatal("imported key outside the identity directory")
 	}
 }
