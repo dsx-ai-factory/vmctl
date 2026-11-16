@@ -28,6 +28,14 @@ func commandForHost(request StartRequest, qemuRuntime Runtime, hostArchitecture 
 }
 
 func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitecture string, kvmAvailable bool) (string, []string, error) {
+	if err := domain.ValidateDiskController(request.Name, "primary disk", request.Disk.Controller); err != nil {
+		return "", nil, err
+	}
+	for index, volume := range request.Volumes {
+		if err := domain.ValidateDiskController(request.Name, volumeIdentity(volume, index), volume.Controller); err != nil {
+			return "", nil, err
+		}
+	}
 	if request.BootOnceVolumeID != "" {
 		if _, err := selectedBootVolumeDevice(request); err != nil {
 			return "", nil, err
@@ -204,10 +212,16 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 			if indexedNetworkBoot {
 				bootIndex = 2
 			}
+			rootDevice := "virtio-blk-pci,id=vm-root-device,drive=vm-root-disk,bootindex=" + strconv.Itoa(bootIndex)
+			if request.Disk.Controller == "nvme" {
+				rootDevice = "nvme,id=vm-root-device,drive=vm-root-disk,serial=vmctl-root,bootindex=" + strconv.Itoa(bootIndex)
+			} else {
+				args = append(args, "-object", "iothread,id=vm-root-io")
+				rootDevice += ",iothread=vm-root-io"
+			}
 			args = append(args,
-				"-object", "iothread,id=vm-root-io",
 				"-drive", "file="+request.DiskPath+",if=none,id=vm-root-disk,format=qcow2,cache=none",
-				"-device", "virtio-blk-pci,id=vm-root-device,drive=vm-root-disk,bootindex="+strconv.Itoa(bootIndex)+",iothread=vm-root-io"+placements["root-disk"])
+				"-device", rootDevice+placements["root-disk"])
 		} else {
 			args = append(args, "-drive", "file="+request.DiskPath+",if=none,id=vm-root-disk,format=qcow2,cache=none", "-device", "virtio-blk-pci,id=vm-root-device,drive=vm-root-disk"+placements["root-disk"])
 		}
@@ -325,7 +339,7 @@ func volumeArguments(request StartRequest, placements map[string]string) []strin
 		if volume.ReadOnly {
 			drive += ",readonly=on"
 		}
-		device := "virtio-blk-pci,id=" + deviceID + ",drive=" + driveID + ",serial=" + volume.Serial
+		device := domain.EffectiveDiskController(volume.Controller) + ",id=" + deviceID + ",drive=" + driveID + ",serial=" + volume.Serial
 		if volume.ID != "" && volume.ID == request.BootOnceVolumeID {
 			device += ",bootindex=0"
 		} else if volume.Media && request.BootOnceVolumeID != "" {

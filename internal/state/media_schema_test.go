@@ -156,10 +156,13 @@ func TestMediaOwnerMigrationPreservesBMCAndData(t *testing.T) {
 	dir := t.TempDir()
 	db := openStoreAtMigrationVersion(t, dir, 50)
 	for _, id := range []string{"bmc", "target"} {
-		// Schema 50 predates later machine child tables; write only the row.
-		if err := insertMachineRow(t.Context(), db, domain.Machine{ID: id, Name: id, State: domain.MachineStopped}); err != nil {
-			t.Fatal(err)
-		}
+		execMediaSQL(t, db, `INSERT INTO machines
+(id,name,image,backing_image_hash,disk_path,arch,machine_type,cpu_model,
+smbios_manufacturer,smbios_product,smbios_serial,nic_model,firmware,cpus,
+memory_mib,allow_egress,boot_once_network,vsock_cid,ssh_user,state,created_at,
+stack,config_drive_path,max_nic_slots)
+VALUES (?,?,'','','/managed/disk.qcow2','aarch64','','','','','','','',
+4,8192,0,0,0,'vm','stopped','2026-11-04T00:00:00Z','','',8)`, id, id)
 	}
 	execMediaSQL(t, db, `INSERT INTO power_bindings VALUES ('bmc','target','2026-10-22T00:00:00Z','2026-10-22T00:00:00Z')`)
 	for _, id := range []string{"data", "cd"} {
@@ -250,9 +253,13 @@ func TestMediaSlotMigrationKeepsInsertedMediaAtSlotZero(t *testing.T) {
 	dir := t.TempDir()
 	db := openStoreAtMigrationVersion(t, dir, 51)
 	for _, id := range []string{"bmc", "target"} {
-		if err := insertMachine(t.Context(), db, domain.Machine{ID: id, Name: id, State: domain.MachineStopped}); err != nil {
-			t.Fatal(err)
-		}
+		execMediaSQL(t, db, `INSERT INTO machines
+(id,name,image,backing_image_hash,disk_path,arch,machine_type,cpu_model,
+smbios_manufacturer,smbios_product,smbios_serial,nic_model,firmware,cpus,
+memory_mib,allow_egress,boot_once_network,vsock_cid,ssh_user,state,created_at,
+stack,config_drive_path,max_nic_slots)
+VALUES (?,?,'','','/managed/disk.qcow2','aarch64','','','','','','','',
+4,8192,0,0,0,'vm','stopped','2026-11-04T00:00:00Z','','',8)`, id, id)
 	}
 	execMediaSQL(t, db, `INSERT INTO power_bindings VALUES ('bmc','target','2026-10-22T00:00:00Z','2026-10-22T00:00:00Z')`)
 	for _, id := range []string{"data", "cd"} {

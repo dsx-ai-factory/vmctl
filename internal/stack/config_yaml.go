@@ -21,6 +21,10 @@ var yamlLine = regexp.MustCompile(`\bline ([0-9]+)\b`)
 func (vm *VMConfig) UnmarshalYAML(node *yaml.Node) error {
 	for i := 0; i+1 < len(node.Content); i += 2 {
 		switch node.Content[i].Value {
+		case "disk":
+			if value := node.Content[i+1]; value.Kind != yaml.MappingNode {
+				return fmt.Errorf("line %d: disk must be an attachment mapping", value.Line)
+			}
 		case "hugetlb_backed":
 			value := node.Content[i+1]
 			if value.Kind != yaml.ScalarNode || value.Tag != "!!bool" {
@@ -35,8 +39,10 @@ func (vm *VMConfig) UnmarshalYAML(node *yaml.Node) error {
 	type plainVMConfig VMConfig
 	type wire struct {
 		plainVMConfig `yaml:",inline"`
-		Image         yaml.Node `yaml:"image"`
-		Firmware      yaml.Node `yaml:"firmware"`
+		Image         yaml.Node  `yaml:"image"`
+		Firmware      yaml.Node  `yaml:"firmware"`
+		Disk          DiskConfig `yaml:"disk,omitempty"`
+		Volumes       yaml.Node  `yaml:"volumes"`
 	}
 	data, err := yaml.Marshal(node)
 	if err != nil {
@@ -50,6 +56,21 @@ func (vm *VMConfig) UnmarshalYAML(node *yaml.Node) error {
 		return errors.New(offsetYAMLLines(message, node.Line-1))
 	}
 	result := VMConfig(decoded.plainVMConfig)
+	result.Disk = decoded.Disk
+	if err := result.decodeVolumes(&decoded.Volumes); err != nil {
+		return &yamlLineOffsetError{cause: err, offset: node.Line - 1}
+	}
+	if result.volumesMapping {
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			if node.Content[i].Value == "disk" {
+				for j := 0; j+1 < len(decoded.Volumes.Content); j += 2 {
+					if decoded.Volumes.Content[j].Value == "default" {
+						return fmt.Errorf("line %d: disk and volumes.default cannot both configure the primary attachment", node.Content[i].Line)
+					}
+				}
+			}
+		}
+	}
 	switch decoded.Image.Kind {
 	case 0:
 	case yaml.ScalarNode:
@@ -99,6 +120,18 @@ func (vm *VMConfig) UnmarshalYAML(node *yaml.Node) error {
 	return nil
 }
 
+// yamlLineOffsetError adjusts the human location without losing the parser error.
+type yamlLineOffsetError struct {
+	cause  error
+	offset int
+}
+
+func (err *yamlLineOffsetError) Error() string {
+	return offsetYAMLLines(err.cause.Error(), err.offset)
+}
+
+func (err *yamlLineOffsetError) Unwrap() error { return err.cause }
+
 func offsetYAMLLines(message string, offset int) string {
 	if offset == 0 {
 		return message
@@ -117,8 +150,10 @@ func (vm VMConfig) MarshalYAML() (any, error) {
 	type plainVMConfig VMConfig
 	type wire struct {
 		plainVMConfig `yaml:",inline"`
-		Image         any `yaml:"image,omitempty"`
-		Firmware      any `yaml:"firmware,omitempty"`
+		Image         any         `yaml:"image,omitempty"`
+		Firmware      any         `yaml:"firmware,omitempty"`
+		Disk          *DiskConfig `yaml:"disk,omitempty"`
+		Volumes       any         `yaml:"volumes,omitempty"`
 	}
 	image := any(vm.Image)
 	if vm.imageObject || vm.ImageBuild != nil {
@@ -134,7 +169,11 @@ func (vm VMConfig) MarshalYAML() (any, error) {
 	if vm.FirmwareImage != nil {
 		firmware = vm.FirmwareImage
 	}
-	result := wire{plainVMConfig: plainVMConfig(vm), Image: image, Firmware: firmware}
+	result := wire{plainVMConfig: plainVMConfig(vm), Image: image, Firmware: firmware, Volumes: vm.marshalVolumes()}
+	if !vm.volumesMapping && len(vm.Volumes) != 0 && vm.Disk.Controller != "" {
+		// Keep legacy ordered lists readable without changing their attachment order.
+		result.Disk = &vm.Disk
+	}
 	if vm.NICs != nil && len(vm.NICs) == 0 {
 		// Preserve an explicit empty list: omitting it would restore the
 		// default NIC when a format 0.6 or later normalized file is loaded again.
@@ -238,4 +277,37 @@ func Marshal(config Config) ([]byte, error) {
 	}
 	config.Source = ""
 	return yaml.Marshal(config)
+}
+
+// decodeDiskAttachment preserves strict fields and rejects coerced or empty
+// controller values while allowing an omitted controller to retain virtio.
+func decodeDiskAttachment(node *yaml.Node, destination any) error {
+	if node.Kind != yaml.MappingNode {
+		return fmt.Errorf("line %d: disk attachment must be a mapping", node.Line)
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if node.Content[i].Value == "controller" {
+			value := node.Content[i+1]
+			if value.Kind != yaml.ScalarNode || value.Tag != "!!str" || value.Value == "" {
+				return fmt.Errorf("line %d: controller must be a nonempty string", value.Line)
+			}
+		}
+	}
+	data, err := yaml.Marshal(node)
+	if err != nil {
+		return err
+	}
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true)
+	return decoder.Decode(destination)
+}
+
+func (disk *DiskConfig) UnmarshalYAML(node *yaml.Node) error {
+	type plain DiskConfig
+	return decodeDiskAttachment(node, (*plain)(disk))
+}
+
+func (volume *VMVolumeConfig) UnmarshalYAML(node *yaml.Node) error {
+	type plain VMVolumeConfig
+	return decodeDiskAttachment(node, (*plain)(volume))
 }

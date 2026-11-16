@@ -66,7 +66,9 @@ func MachineDifferences(spec ResolvedMachineSpec, machine domain.Machine) []Fiel
 	if spec.MemoryMiB != machine.MemoryMiB {
 		differences = append(differences, FieldMemory)
 	}
-
+	if domain.EffectiveDiskController(spec.Disk.Controller) != domain.EffectiveDiskController(machine.PrimaryDisk.Controller) {
+		differences = append(differences, FieldDiskController)
+	}
 	if spec.NICModel != machine.NICModel {
 		differences = append(differences, FieldNICModel)
 	}

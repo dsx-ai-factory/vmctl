@@ -7,12 +7,10 @@ import (
 	"context"
 	"io"
 	"os"
-	"path/filepath"
 
 	toolssh "github.com/NVIDIA/vmctl/internal/clients/ssh"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/domain"
-	"github.com/NVIDIA/vmctl/internal/identity"
 	"github.com/NVIDIA/vmctl/internal/shell"
 	"github.com/NVIDIA/vmctl/internal/state"
 )
@@ -20,7 +18,7 @@ import (
 func newLiveShellFactory() ShellFactory {
 	return func(store *state.Store) PrepareResolvedMachineShell {
 		return func(ctx context.Context, machine domain.Machine, remoteCommand []string) (MachineShellSession, error) {
-			sshIdentity, err := identity.EnsureForGuestSSH(ctx, filepath.Join(store.Dir(), "ssh"), store.StrictHostKeyChecking())
+			sshIdentity, err := store.GuestSSHIdentity(ctx, machine)
 			if err != nil {
 				return nil, err
 			}

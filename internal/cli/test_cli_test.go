@@ -23,7 +23,6 @@ import (
 	"github.com/NVIDIA/vmctl/internal/disk"
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/host"
-	"github.com/NVIDIA/vmctl/internal/identity"
 	vmimage "github.com/NVIDIA/vmctl/internal/image"
 	"github.com/NVIDIA/vmctl/internal/lifecycle"
 	"github.com/NVIDIA/vmctl/internal/machinecopy"
@@ -256,7 +255,7 @@ func (c *testCLI) runtimeFactory() app.RuntimeFactory {
 		},
 		Shell: func(store *state.Store) app.PrepareResolvedMachineShell {
 			return func(ctx context.Context, machine domain.Machine, remoteCommand []string) (app.MachineShellSession, error) {
-				sshIdentity, err := identity.Ensure(ctx, filepath.Join(store.Dir(), "ssh"))
+				sshIdentity, err := store.GuestSSHIdentity(ctx, machine)
 				if err != nil {
 					return nil, err
 				}
@@ -273,7 +272,7 @@ func (c *testCLI) runtimeFactory() app.RuntimeFactory {
 		},
 		Copy: func(store *state.Store, _ app.Scope) app.CopyResolvedMachineFiles {
 			return func(ctx context.Context, machine domain.Machine, request machinecopy.Request) error {
-				sshIdentity, err := identity.Ensure(ctx, filepath.Join(store.Dir(), "ssh"))
+				sshIdentity, err := store.GuestSSHIdentity(ctx, machine)
 				if err != nil {
 					return err
 				}

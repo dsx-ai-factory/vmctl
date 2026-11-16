@@ -76,6 +76,9 @@ func scanMachine(row scanner) (domain.Machine, error) {
 }
 
 func hydrateMachine(ctx context.Context, r sqlRunner, machine *domain.Machine) error {
+	if err := loadPrimaryDiskAttachment(ctx, r, machine); err != nil {
+		return err
+	}
 	if err := loadMachineHardware(ctx, r, machine); err != nil {
 		return err
 	}
@@ -159,7 +162,7 @@ FROM machine_nics WHERE machine_id = ? ORDER BY ordinal`, machine.ID)
 	volumeRows, err := r.QueryContext(ctx, `SELECT v.id, v.name,
 CASE WHEN media.volume_id IS NULL THEN 'data' ELSE 'media' END,
 v.path, a.read_only, COALESCE(bmc_media.bmc_machine_id, ''),
-COALESCE(media.target_machine_id, ''), COALESCE(media.content_sha256, ''), v.size_bytes, a.media_slot
+COALESCE(media.target_machine_id, ''), COALESCE(media.content_sha256, ''), v.size_bytes, a.media_slot, a.controller
 FROM machine_volume_attachments a
 JOIN volumes v ON v.id = a.volume_id
 LEFT JOIN media_volumes media ON media.volume_id = v.id
@@ -173,9 +176,12 @@ WHERE a.machine_id = ? ORDER BY a.ordinal`, machine.ID)
 		var readOnly int
 		var mediaSlot sql.NullInt64
 		if err := volumeRows.Scan(&attachment.VolumeID, &attachment.Name, &attachment.Type,
-			&attachment.Path, &readOnly, &attachment.OwnerBMCID, &attachment.OwnerTargetID, &attachment.ContentSHA256, &attachment.SizeBytes, &mediaSlot); err != nil {
+			&attachment.Path, &readOnly, &attachment.OwnerBMCID, &attachment.OwnerTargetID, &attachment.ContentSHA256, &attachment.SizeBytes, &mediaSlot, &attachment.Controller); err != nil {
 			primary := stateDecodeError(fmt.Errorf("decode volume for machine %q: %w", machine.Name, err))
 			return closeRows(primary, volumeRows)
+		}
+		if err := domain.ValidateDiskController(machine.Name, attachment.Name, attachment.Controller); err != nil {
+			return closeRows(stateDecodeError(err), volumeRows)
 		}
 		attachment.ReadOnly = readOnly != 0
 		if attachment.Type != domain.VolumeTypeData && attachment.Type != domain.VolumeTypeMedia {

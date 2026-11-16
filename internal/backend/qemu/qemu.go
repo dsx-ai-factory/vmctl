@@ -272,7 +272,7 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 	request := toolqemu.StartRequest{
 		Hardware: machine.Hardware,
 		ID:       machine.ID, Name: machine.Name, Architecture: machine.Arch, MachineType: machine.MachineType,
-		CPUModel: machine.CPUModel, SMBIOSManufacturer: machine.SMBIOSManufacturer, SMBIOSProduct: machine.SMBIOSProduct, SMBIOSSerial: machine.SMBIOSSerial, NICModel: machine.NICModel, Firmware: machine.Firmware, NetbootProtocols: append([]string(nil), machine.NetbootProtocols...),
+		CPUModel: machine.CPUModel, SMBIOSManufacturer: machine.SMBIOSManufacturer, SMBIOSProduct: machine.SMBIOSProduct, SMBIOSSerial: machine.SMBIOSSerial, NICModel: machine.NICModel, Disk: domain.DiskAttachment{Controller: machine.PrimaryDisk.Controller}, Firmware: machine.Firmware, NetbootProtocols: append([]string(nil), machine.NetbootProtocols...),
 		CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, HugetlbBacked: machine.HugetlbBacked, DiskPath: diskPath, ConfigDrivePath: machine.ConfigDrivePath,
 		// Lifecycle selects the request for this launch, including a reserved
 		// restart. The image default was already seeded at machine creation.
@@ -384,7 +384,7 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 			serial = domain.MediaVolumeSerial(attached.OwnerBMCID, attached.OwnerTargetID, attached.MediaSlot)
 		}
 		request.Volumes = append(request.Volumes, toolqemu.Volume{
-			ID: attached.VolumeID, Path: attached.Path, Serial: serial, ReadOnly: attached.ReadOnly,
+			ID: attached.VolumeID, Path: attached.Path, Serial: serial, ReadOnly: attached.ReadOnly, Controller: attached.Controller,
 			Media: attached.Type == domain.VolumeTypeMedia,
 		})
 	}

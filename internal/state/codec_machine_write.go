@@ -49,6 +49,9 @@ func insertMachineRow(ctx context.Context, r sqlRunner, machine domain.Machine) 
 }
 
 func updateMachineRow(ctx context.Context, r sqlRunner, machine domain.Machine) error {
+	if err := machine.ValidateDiskAttachments(); err != nil {
+		return err
+	}
 	result, err := r.ExecContext(ctx, `UPDATE machines SET
 name = ?, image = ?, backing_image_id = ?, backing_image_hash = ?, disk_path = ?,
 arch = ?, machine_type = ?, cpu_model = ?, smbios_manufacturer = ?, smbios_product = ?, smbios_serial = ?, nic_model = ?, firmware = ?, cpus = ?,
@@ -116,6 +119,9 @@ func saveMachineTPM(ctx context.Context, r sqlRunner, machine domain.Machine, re
 }
 
 func syncMachineChildren(ctx context.Context, r sqlRunner, machine domain.Machine) error {
+	if err := savePrimaryDiskAttachment(ctx, r, machine); err != nil {
+		return err
+	}
 	if _, err := r.ExecContext(ctx, "DELETE FROM machine_hugetlb WHERE machine_id = ?", machine.ID); err != nil {
 		return fmt.Errorf("remove machine HugeTLB setting: %w", err)
 	}
@@ -165,6 +171,9 @@ func syncMachineVolumes(ctx context.Context, r sqlRunner, machine domain.Machine
 		return err
 	}
 	for ordinal, attachment := range machine.Volumes {
+		if err := domain.ValidateDiskController(machine.Name, attachment.Name, attachment.Controller); err != nil {
+			return err
+		}
 		if attachment.VolumeID == "" {
 			return fmt.Errorf("machine %q has a volume attachment without an ID", machine.Name)
 		}
@@ -197,8 +206,8 @@ WHERE v.id = ?`, attachment.VolumeID).Scan(&name, &path, &phase, &volumeType, &o
 			mediaSlot = sql.NullInt64{Int64: int64(attachment.MediaSlot), Valid: true}
 		}
 		if _, err := r.ExecContext(ctx, `INSERT INTO machine_volume_attachments
-(machine_id, volume_id, ordinal, read_only, media_slot) VALUES (?, ?, ?, ?, ?)`,
-			machine.ID, attachment.VolumeID, ordinal, boolInt(attachment.ReadOnly), mediaSlot); err != nil {
+(machine_id, volume_id, ordinal, read_only, media_slot, controller) VALUES (?, ?, ?, ?, ?, ?)`,
+			machine.ID, attachment.VolumeID, ordinal, boolInt(attachment.ReadOnly), mediaSlot, attachment.Controller); err != nil {
 			return fmt.Errorf("attach volume %q to machine %q: %w", name, machine.Name, err)
 		}
 	}

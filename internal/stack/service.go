@@ -151,6 +151,7 @@ type MachineResources struct {
 }
 
 type UpRequest struct {
+	SSHKeyID          string
 	DeviceUpdates     []domain.DeviceImageUpdate
 	Config            Config
 	Machines          map[string]ResolvedMachine
@@ -569,6 +570,8 @@ func machineDriftLabel(field machinespec.Field) string {
 		return "TPM"
 	case machinespec.FieldMemory:
 		return "memory"
+	case machinespec.FieldDiskController:
+		return "primary disk controller"
 	case machinespec.FieldNICModel:
 		return "NIC model"
 	case machinespec.FieldFirmware:

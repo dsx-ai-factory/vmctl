@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/NVIDIA/vmctl/internal/identity"
 	"maps"
 	"os"
 	"slices"
@@ -84,6 +85,7 @@ type StackServiceConfig struct {
 	HostArchitecture           string
 	AllowReadinessWithoutProbe bool
 	ManagedSSHPublicKey        ResolveManagedSSHPublicKey
+	StackSSHKey                func(context.Context, string) (identity.Key, error)
 	Devices                    *device.Service
 }
 
@@ -274,7 +276,19 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 	if err != nil {
 		return plan, err
 	}
-	managedKey, managed, err := managedSSHPublicKey(ctx, s.config.ManagedSSHPublicKey)
+	var keyID string
+	resolveKey := s.config.ManagedSSHPublicKey
+	if s.config.StackSSHKey != nil {
+		key, keyErr := s.config.StackSSHKey(ctx, request.Config.Name)
+		if keyErr != nil {
+			return plan, keyErr
+		}
+		keyID = key.ID
+		if keyID != "" {
+			resolveKey = func(context.Context) (string, error) { return key.PublicKey() }
+		}
+	}
+	managedKey, managed, err := managedSSHPublicKey(ctx, resolveKey)
 	if err != nil {
 		return plan, err
 	}
@@ -341,7 +355,8 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 		}
 	}
 	plan.request = vmstack.UpRequest{
-		Config: request.Config, Machines: make(map[string]vmstack.ResolvedMachine, len(request.Config.VMs)),
+		SSHKeyID: keyID,
+		Config:   request.Config, Machines: make(map[string]vmstack.ResolvedMachine, len(request.Config.VMs)),
 		RestartAuthorized: request.ForceRestart, ForceRestart: request.ForceRestart,
 	}
 	devices, err := s.prepareDevices(ctx, request.Config)
@@ -451,7 +466,7 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 				return plan, &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "resolved stack volume target is missing", Fields: []diagnostic.Field{{Label: "stack", Value: request.Config.Name}, {Label: "machine", Value: name}, {Label: "volume", Value: configuredVolume.Source}}}
 			}
 			resolvedMachine.Volumes = append(resolvedMachine.Volumes, domain.VolumeAttachment{
-				VolumeID: volume.ID, Name: volume.Name, Path: volume.Path, ReadOnly: configuredVolume.ReadOnly,
+				VolumeID: volume.ID, Name: volume.Name, Path: volume.Path, ReadOnly: configuredVolume.ReadOnly, Controller: configuredVolume.Controller,
 			})
 		}
 		plan.request.Machines[name] = resolvedMachine
@@ -542,7 +557,7 @@ func (s stackApplication) resolveMachineSpec(ctx context.Context, config vmstack
 		Image: image, ImageSource: machinespec.SourceStack,
 		NICs: nics, Publications: publications,
 		Overrides: machinespec.Overrides{
-			Arch: vm.Arch, MachineType: vm.MachineType, CPUModel: vm.CPUModel, NICModel: vm.NICModel, SMBIOSManufacturer: smbios.Manufacturer, SMBIOSProduct: smbios.Product, SMBIOSSerial: smbios.Serial, Firmware: vm.Firmware, NetbootProtocols: vm.NetbootProtocols(), CPUs: vm.CPUs, MemoryMiB: vm.MemoryMiB, HugetlbBacked: vm.HugetlbBacked, TPM: vm.TPM != nil, AllowEgress: vm.AllowEgress,
+			Arch: vm.Arch, MachineType: vm.MachineType, CPUModel: vm.CPUModel, NICModel: vm.NICModel, Disk: domain.DiskAttachment{Controller: vm.Disk.Controller}, SMBIOSManufacturer: smbios.Manufacturer, SMBIOSProduct: smbios.Product, SMBIOSSerial: smbios.Serial, Firmware: vm.Firmware, NetbootProtocols: vm.NetbootProtocols(), CPUs: vm.CPUs, MemoryMiB: vm.MemoryMiB, HugetlbBacked: vm.HugetlbBacked, TPM: vm.TPM != nil, AllowEgress: vm.AllowEgress,
 			Environment: environment, ProbeOverride: probeOverride, Source: machinespec.SourceStack,
 		},
 	})

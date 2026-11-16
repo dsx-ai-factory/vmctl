@@ -229,7 +229,7 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 	}
 	registrationTime := registeredAt().UTC()
 	if err := s.Store.UpsertStackRegistration(ctx, domain.StackRegistration{
-		Name: config.Name, Source: config.Source, SourceDigest: config.SourceDigest,
+		Name: config.Name, Source: config.Source, SourceDigest: config.SourceDigest, SSHKeyID: request.SSHKeyID,
 		MachineOrder: append([]string(nil), order...), CreatedAt: registrationTime, UpdatedAt: registrationTime,
 	}); err != nil {
 		return Result{}, err
@@ -425,7 +425,7 @@ func sameVolumeAttachments(declared, attached []domain.VolumeAttachment) bool {
 		if volume.Type == domain.VolumeTypeMedia {
 			continue
 		}
-		if index >= len(declared) || declared[index].VolumeID != volume.VolumeID || declared[index].ReadOnly != volume.ReadOnly {
+		if index >= len(declared) || declared[index].VolumeID != volume.VolumeID || declared[index].ReadOnly != volume.ReadOnly || domain.EffectiveDiskController(declared[index].Controller) != domain.EffectiveDiskController(volume.Controller) {
 			return false
 		}
 		index++
