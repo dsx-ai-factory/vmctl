@@ -21,6 +21,10 @@ var yamlLine = regexp.MustCompile(`\bline ([0-9]+)\b`)
 func (vm *VMConfig) UnmarshalYAML(node *yaml.Node) error {
 	for i := 0; i+1 < len(node.Content); i += 2 {
 		switch node.Content[i].Value {
+		case "disk":
+			if value := node.Content[i+1]; value.Kind != yaml.MappingNode {
+				return fmt.Errorf("line %d: disk must be an attachment mapping", value.Line)
+			}
 		case "hugetlb_backed":
 			value := node.Content[i+1]
 			if value.Kind != yaml.ScalarNode || value.Tag != "!!bool" {
@@ -238,4 +242,37 @@ func Marshal(config Config) ([]byte, error) {
 	}
 	config.Source = ""
 	return yaml.Marshal(config)
+}
+
+// decodeDiskAttachment preserves strict fields and rejects coerced or empty
+// controller values while allowing an omitted controller to retain virtio.
+func decodeDiskAttachment(node *yaml.Node, destination any) error {
+	if node.Kind != yaml.MappingNode {
+		return fmt.Errorf("line %d: disk attachment must be a mapping", node.Line)
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if node.Content[i].Value == "controller" {
+			value := node.Content[i+1]
+			if value.Kind != yaml.ScalarNode || value.Tag != "!!str" || value.Value == "" {
+				return fmt.Errorf("line %d: controller must be a nonempty string", value.Line)
+			}
+		}
+	}
+	data, err := yaml.Marshal(node)
+	if err != nil {
+		return err
+	}
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true)
+	return decoder.Decode(destination)
+}
+
+func (disk *DiskConfig) UnmarshalYAML(node *yaml.Node) error {
+	type plain DiskConfig
+	return decodeDiskAttachment(node, (*plain)(disk))
+}
+
+func (volume *VMVolumeConfig) UnmarshalYAML(node *yaml.Node) error {
+	type plain VMVolumeConfig
+	return decodeDiskAttachment(node, (*plain)(volume))
 }

@@ -59,7 +59,7 @@ func Resolve(input Input) (ResolvedMachineSpec, error) {
 				FieldImage: SourcePlatform,
 				FieldArch:  SourcePlatform, FieldMachineType: SourcePlatform,
 				FieldCPUModel: SourcePlatform, FieldSMBIOSManufacturer: SourcePlatform, FieldSMBIOSProduct: SourcePlatform, FieldSMBIOSSerial: SourcePlatform, FieldCPUs: SourcePlatform,
-				FieldHugetlbBacked: SourcePlatform, FieldTPM: SourcePlatform, FieldMemory: SourcePlatform, FieldNICModel: SourcePlatform,
+				FieldHugetlbBacked: SourcePlatform, FieldTPM: SourcePlatform, FieldMemory: SourcePlatform, FieldNICModel: SourcePlatform, FieldDiskController: SourcePlatform,
 				FieldFirmware: SourcePlatform, FieldNetbootProtocols: SourcePlatform, FieldNICs: intentSource,
 				FieldAllowEgress: SourcePlatform, FieldPublications: intentSource,
 				FieldEnvironment: SourcePlatform, FieldBootOnceNetwork: SourcePlatform,
@@ -153,6 +153,13 @@ func Resolve(input Input) (ResolvedMachineSpec, error) {
 		}
 		resolved.SMBIOSSerial = input.Overrides.SMBIOSSerial
 		resolved.Provenance.Fields[FieldSMBIOSSerial] = overrideSource
+	}
+	if err := domain.ValidateDiskController(input.Name, "primary disk", input.Overrides.Disk.Controller); err != nil {
+		return ResolvedMachineSpec{}, err
+	}
+	resolved.Disk.Controller = input.Overrides.Disk.Controller
+	if resolved.Disk.Controller != "" {
+		resolved.Provenance.Fields[FieldDiskController] = overrideSource
 	}
 	if input.Overrides.NICModel != "" {
 		resolved.NICModel = input.Overrides.NICModel

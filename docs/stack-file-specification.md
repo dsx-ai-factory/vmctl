@@ -94,6 +94,8 @@ vms:
       manufacturer: Example
       product: Controller
       serial: CTRL-001
+    disk:
+      controller: nvme
     nic_model: virtio-net-pci
     firmware: ./firmware/OVMF.fd
     cpus: 4
@@ -331,6 +333,7 @@ vms:
     volumes:
       - source: data
         read_only: false
+        controller: nvme
 ```
 
 Each top-level key is a non-empty stack-local name without `/`. `size` is a
@@ -339,17 +342,23 @@ or `TiB`. It is normalized to bytes in managed state. Changing the declared
 size after creation is rejected; resize is not supported.
 
 `stack up` creates an owner-only sparse raw block image under the selected
-state directory and exposes it to QEMU as an additional virtio block device.
+state directory and exposes it through the controller selected by its VM
+attachment.
 The volume is unpartitioned and unformatted. Vmctl never partitions, formats,
 checks, or mounts it; guest policy owns all filesystem behavior. The stable
-volume identity is exposed in the guest as
-`/dev/disk/by-id/virtio-<first-20-hex-characters-of-volume-UUID>`.
+volume serial is the first 20 hexadecimal characters of its UUID; virtio
+attachments expose it as `/dev/disk/by-id/virtio-<serial>`. NVMe attachments
+use the same serial, with the guest NVMe driver determining its device path.
 
 The VM `volumes` list is ordered. Every entry requires `source`, which names a
-top-level volume, and accepts optional `read_only` with default `false`. A
+top-level volume, and accepts optional `read_only` with default `false` and
+`controller` with default `virtio-blk-pci`. The controller accepts `virtio-blk-pci`
+or `nvme`; it belongs to this attachment, so reattaching a retained volume can
+select a different controller without changing its backing image. Top-level
+volume definitions contain no controller. A
 volume may be attached to exactly one managed machine at a time, including in
 read-only mode. Changing an existing machine's attachment list or read-only
-mode requires a machine restart. Retained attachments keep their saved PCI
+mode or effective controller requires a machine restart. Retained attachments keep their saved PCI
 positions; new attachments use the first available positions.
 
 Named volumes survive machine deletion and ordinary `stack down`. The explicit
@@ -508,6 +517,7 @@ Each `vms` key is the stack-local VM name.
 | `machine_type` | string | no | architecture-specific runtime default | QEMU machine selection and properties; changes preserve the VM and use the restart confirmation flow. |
 | `cpu_model` | string | no | image or runtime default | Final QEMU CPU model expression override, such as `max` or `max,+feature`. |
 | `smbios` | mapping | no | empty platform identity | SMBIOS system and baseboard identity override. |
+| `disk` | mapping | no | `{}` | Primary-disk attachment. Its optional `controller` string accepts `virtio-blk-pci` (default) or `nvme`. Changing the effective controller requires VM recreation. |
 | `nic_model` | string | no | runtime platform default | QEMU NIC model and optional device properties. |
 | `firmware` | string path or mapping (0.5–0.7) | no | runtime platform default | QEMU boot firmware file or OCI package. |
 | `netboot` | mapping | no | firmware default | Network boot protocols the EDK2 firmware enables; see below. |
@@ -557,6 +567,23 @@ running or frozen machine requires the stack guest-restart confirmation and is
 restarted once after both values are saved; its identity, disk, and other
 configuration are retained. This is restart reconciliation, not live CPU or
 memory hotplug.
+
+The primary disk is implicit from `image`. Its attachment can be configured as:
+
+```yaml
+vms:
+  node:
+    image: lab/node
+    disk:
+      controller: nvme
+```
+
+Omitting `disk`, using `disk: {}`, or selecting `virtio-blk-pci` retains the
+existing primary controller. NVMe boot requires compatible guest firmware and
+an operating system with NVMe support. Named volumes select their controllers
+independently in `vms.<name>.volumes[]`; config drives retain virtio.
+The former preview field `disk_model` is rejected; replace it with
+`disk: {controller: nvme}` for a preview stack that used NVMe.
 
 ## SMBIOS
 

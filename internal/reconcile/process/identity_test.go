@@ -4,9 +4,35 @@
 package process
 
 import (
+	"errors"
 	"os"
+	"syscall"
 	"testing"
 )
+
+func TestInspectorMatchHandlesProcessExitDuringStatRead(t *testing.T) {
+	for _, cause := range []error{os.ErrNotExist, syscall.ESRCH, os.ErrPermission} {
+		t.Run(cause.Error(), func(t *testing.T) {
+			inspector := Inspector{ReadFile: func(path string) ([]byte, error) {
+				if path == hostBootIDPath {
+					return []byte("boot-one\n"), nil
+				}
+				return nil, &os.PathError{Op: "read", Path: path, Err: cause}
+			}}
+			matched, observed, err := inspector.Match(Identity{PID: 42, StartTime: 987, HostBootID: "boot-one"})
+			if matched || observed != (Identity{}) {
+				t.Fatalf("Match() = %t, %#v, %v", matched, observed, err)
+			}
+			if errors.Is(cause, os.ErrPermission) {
+				if !errors.Is(err, cause) {
+					t.Fatalf("permission failure lost: %v", err)
+				}
+			} else if err != nil {
+				t.Fatalf("exited process should not match: %v", err)
+			}
+		})
+	}
+}
 
 func TestInspectorReadsPIDStartTimeAndHostBoot(t *testing.T) {
 	inspector := Inspector{ReadFile: func(path string) ([]byte, error) {

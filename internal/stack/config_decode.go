@@ -351,7 +351,7 @@ func rejectCoercedStrings(node *yaml.Node) error {
 	stringFields := map[string]bool{
 		"name": true, "tag": true, "path": true, "size": true, "source": true, "pci_address": true,
 		"build": true, "image": true, "network": true, "interface": true,
-		"ip": true, "mac": true, "arch": true, "accelerator": true, "cpu_model": true, "machine_type": true, "nic_model": true, "manufacturer": true, "product": true, "serial": true, "firmware": true, "ready_timeout": true, "segment": true, "power_target": true,
+		"ip": true, "mac": true, "arch": true, "accelerator": true, "cpu_model": true, "machine_type": true, "nic_model": true, "controller": true, "manufacturer": true, "product": true, "serial": true, "firmware": true, "ready_timeout": true, "segment": true, "power_target": true,
 	}
 	if node.Kind == yaml.MappingNode {
 		for index := 0; index+1 < len(node.Content); index += 2 {

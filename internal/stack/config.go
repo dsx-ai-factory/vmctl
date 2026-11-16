@@ -91,9 +91,15 @@ func (v VolumeConfig) sizeInBytes() (int64, error) {
 	return size, nil
 }
 
+// DiskConfig configures the implicit primary disk attachment.
+type DiskConfig struct {
+	Controller string `yaml:"controller,omitempty"`
+}
+
 type VMVolumeConfig struct {
-	Source   string `yaml:"source"`
-	ReadOnly bool   `yaml:"read_only,omitempty"`
+	Controller string `yaml:"controller,omitempty"`
+	Source     string `yaml:"source"`
+	ReadOnly   bool   `yaml:"read_only,omitempty"`
 }
 
 // VMConfig describes a VM declared by a stack. Its stackdiff tags record the
@@ -112,6 +118,7 @@ type VMConfig struct {
 	CPUModel      string                    `yaml:"cpu_model,omitempty" stackdiff:"recreate"`
 	SMBIOS        *SMBIOSConfig             `yaml:"smbios,omitempty" stackdiff:"recreate"`
 	NICModel      string                    `yaml:"nic_model,omitempty" stackdiff:"recreate"`
+	Disk          DiskConfig                `yaml:"disk,omitempty" stackdiff:"recreate"`
 	FirmwareImage *FirmwareImageConfig      `yaml:"-" stackdiff:"recreate"`
 	Firmware      string                    `yaml:"-" stackdiff:"recreate"`
 	Netboot       *NetbootConfig            `yaml:"netboot,omitempty" stackdiff:"recreate"`
