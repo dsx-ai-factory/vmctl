@@ -15,9 +15,9 @@ import (
 )
 
 func TestLegacyMigrationRecoversCatalogKeyWithoutFile(t *testing.T) {
-	for _, version := range []int64{55, 56} {
+	for _, version := range []int64{56, 57} {
 		for _, brokenFile := range []bool{false, true} {
-			if version == 55 && brokenFile {
+			if version == 56 && brokenFile {
 				continue
 			}
 			dir := t.TempDir()
@@ -34,7 +34,7 @@ func TestLegacyMigrationRecoversCatalogKeyWithoutFile(t *testing.T) {
 				t.Fatal(err)
 			}
 			stack := ""
-			if version == 55 {
+			if version == 56 {
 				stack = "legacy"
 				if _, err := db.Exec("INSERT INTO stack_registrations VALUES ('legacy','','','[]','2026-11-15T00:00:00Z','2026-11-15T00:00:00Z',NULL)"); err != nil {
 					t.Fatal(err)
@@ -82,7 +82,7 @@ func TestLegacyDefaultMissingPrivateKeyDoesNotRotate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db := openStoreAtMigrationVersion(t, dir, 56)
+	db := openStoreAtMigrationVersion(t, dir, 57)
 	if _, err := db.Exec(`INSERT INTO machines (id,name,image,disk_path,arch,machine_type,cpu_model,nic_model,firmware,cpus,memory_mib,allow_egress,boot_once_network,vsock_cid,ssh_user,state,created_at,stack) VALUES ('node','node','','','x86_64','','','','',2,1024,0,0,0,'','stopped','2026-10-06T00:00:00Z','')`); err != nil {
 		t.Fatal(err)
 	}

@@ -29,9 +29,9 @@ func TestLegacyKeysImportedWithoutGuestAccess(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			db := openStoreAtMigrationVersion(t, dir, 54)
+			db := openStoreAtMigrationVersion(t, dir, 55)
 			if draft {
-				for _, q := range []string{"ALTER TABLE machine_boot_intents ADD COLUMN restore_execution TEXT NOT NULL DEFAULT ''", "ALTER TABLE machine_boot_intents ADD COLUMN leave_paused INTEGER NOT NULL DEFAULT 0", "INSERT INTO goose_db_version(version_id,is_applied) VALUES(55,1)"} {
+				for _, q := range []string{"ALTER TABLE machine_boot_intents ADD COLUMN restore_execution TEXT NOT NULL DEFAULT ''", "ALTER TABLE machine_boot_intents ADD COLUMN leave_paused INTEGER NOT NULL DEFAULT 0", "INSERT INTO goose_db_version(version_id,is_applied) VALUES(56,1)"} {
 					if _, err := db.Exec(q); err != nil {
 						t.Fatal(err)
 					}
@@ -94,7 +94,7 @@ func TestLegacyKeysImportedWithoutGuestAccess(t *testing.T) {
 
 func TestLegacyKeyMigrationMissingKeyDoesNotGenerateReplacement(t *testing.T) {
 	dir := t.TempDir()
-	db := openStoreAtMigrationVersion(t, dir, 55)
+	db := openStoreAtMigrationVersion(t, dir, 56)
 	if _, err := db.Exec("INSERT INTO stack_registrations VALUES ('legacy','','','[]','2026-11-15T00:00:00Z','2026-11-15T00:00:00Z',NULL)"); err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestLegacyMigrationPreservesDedicatedKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db := openStoreAtMigrationVersion(t, dir, 55)
+	db := openStoreAtMigrationVersion(t, dir, 56)
 	if _, err := db.Exec("INSERT INTO keys(id,seed) VALUES(?,?)", dedicated.ID, dedicated.Seed); err != nil {
 		t.Fatal(err)
 	}

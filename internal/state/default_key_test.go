@@ -16,7 +16,7 @@ func TestDefaultKeyMigrationSurvivesLegacyFileRemoval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db := openStoreAtMigrationVersion(t, dir, 56)
+	db := openStoreAtMigrationVersion(t, dir, 57)
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestDefaultKeyMigrationSurvivesLegacyFileRemoval(t *testing.T) {
 	}
 }
 func TestKeysAllowOnlyOneDefault(t *testing.T) {
-	db := openStoreAtMigrationVersion(t, t.TempDir(), 57)
+	db := openStoreAtMigrationVersion(t, t.TempDir(), 58)
 	defer func() {
 		if err := db.Close(); err != nil {
 			t.Error(err)

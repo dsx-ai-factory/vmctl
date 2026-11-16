@@ -12,7 +12,7 @@ import (
 
 // Existing stacks share the existing global identity; only new stacks get new keys.
 func migrateLegacyStackKeys(ctx context.Context, tx *sql.Tx) error {
-	// Preview snapshot builds also used schema 55, without the keys table.
+	// Preview snapshot builds also used the keys migration version, without the keys table.
 	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS keys (id TEXT PRIMARY KEY, seed BLOB NOT NULL CHECK(length(seed)=32))`); err != nil {
 		return err
 	}
