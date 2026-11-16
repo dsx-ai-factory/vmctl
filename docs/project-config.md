@@ -224,3 +224,15 @@ have `default=false`. A unique index allows at most one default. Fresh state
 creates its default key in the database. The old global file is only an upgrade
 input and is no longer used after migration. Files under `ssh/keys/<id>/` are
 regenerable SSH-client caches; the database owns the key material.
+
+A database backup made before key import does not contain the old private key.
+Keep its matching `ssh/identity` file when upgrading or restoring that backup.
+If the table already contains the matching key, migration can recover it using
+the public key recorded for a legacy guest. If neither source supplies the
+required private key, migration stops with recovery instructions rather than
+changing the guest's identity.
+
+After the default-key migration, a consistent database backup contains both the
+default and stack private keys. SSH identity recovery then needs no legacy file
+or cached key files. This covers SSH credentials only: restoring a complete VM
+still requires its disks and other assets, and known-hosts policy remains local.

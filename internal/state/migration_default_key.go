@@ -6,9 +6,6 @@ package state
 import (
 	"context"
 	"database/sql"
-	"errors"
-	"os"
-	"path/filepath"
 
 	"github.com/NVIDIA/vmctl/internal/identity"
 )
@@ -22,14 +19,7 @@ func migrateDefaultKey(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx, `CREATE UNIQUE INDEX keys_one_default ON keys("default") WHERE "default"=TRUE`); err != nil {
 		return err
 	}
-	var path string
-	if err := tx.QueryRowContext(ctx, "SELECT file FROM pragma_database_list WHERE name='main'").Scan(&path); err != nil {
-		return err
-	}
-	key, err := identity.ImportKey(filepath.Join(filepath.Dir(path), "ssh", "identity"))
-	if errors.Is(err, os.ErrNotExist) {
-		key, err = identity.NewKey()
-	}
+	key, err := legacyMigrationKey(ctx, tx, false)
 	if err != nil {
 		return err
 	}

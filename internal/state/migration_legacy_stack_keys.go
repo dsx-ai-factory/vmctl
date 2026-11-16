@@ -8,9 +8,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"path/filepath"
-
-	"github.com/NVIDIA/vmctl/internal/identity"
 )
 
 // Existing stacks share the existing global identity; only new stacks get new keys.
@@ -35,11 +32,7 @@ func migrateLegacyStackKeys(ctx context.Context, tx *sql.Tx) error {
 	if count == 0 {
 		return nil
 	}
-	var path string
-	if err := tx.QueryRowContext(ctx, "SELECT file FROM pragma_database_list WHERE name='main'").Scan(&path); err != nil {
-		return err
-	}
-	key, err := identity.ImportKey(filepath.Join(filepath.Dir(path), "ssh", "identity"))
+	key, err := legacyMigrationKey(ctx, tx, true)
 	if err != nil {
 		return err
 	}
