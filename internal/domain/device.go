@@ -10,10 +10,6 @@ import (
 	"github.com/NVIDIA/vmctl/pkg/device"
 )
 
-// MaximumNativeDeviceAttachments bounds the supported native PCI placement
-// window, slots 0x12 through 0x1e. Direct NICs can reduce the available capacity.
-const MaximumNativeDeviceAttachments = 13
-
 // DeviceDescriptor is the SDK's device interface declaration.
 type DeviceDescriptor = device.Descriptor
 

@@ -26,7 +26,7 @@ func TestCommandBuildsHardwareAndCloudInitContract(t *testing.T) {
 		t.Fatalf("executable = %q", executable)
 	}
 	joined := strings.Join(args, " ")
-	for _, want := range []string{"virt,accel=tcg", "-cpu max", "-smbios type=1,manufacturer=Nvidia,product=BlueField-3 DPU,serial=MT020000010003", "-smbios type=2,manufacturer=Nvidia,product=BlueField-3 DPU,serial=MT020000010003", "-bios /firmware/aavmf.fd", "e1000,addr=0x3", "socket,id=serial-console,path=/run/console.sock,server=on,wait=off,logfile=/run/serial.log,logappend=on", "chardev:serial-console"} {
+	for _, want := range []string{"virt,accel=tcg", "-cpu max", "-smbios type=1,manufacturer=Nvidia,product=BlueField-3 DPU,serial=MT020000010003", "-smbios type=2,manufacturer=Nvidia,product=BlueField-3 DPU,serial=MT020000010003", "-bios /firmware/aavmf.fd", "e1000,id=nic-device-0,bus=vm-pci-bus-1,addr=0x0.0", "socket,id=serial-console,path=/run/console.sock,server=on,wait=off,logfile=/run/serial.log,logappend=on", "chardev:serial-console"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("QEMU args missing %q: %s", want, joined)
 		}
@@ -173,7 +173,7 @@ func TestCommandUsesStrictIndexedNetworkBootForARM(t *testing.T) {
 	for _, want := range []string{
 		"-drive file=/images/dpu.qcow2,if=none,id=vm-root-disk,format=qcow2",
 		"virtio-blk-pci,id=vm-root-device,drive=vm-root-disk,bootindex=2",
-		"virtio-net-pci,addr=0x3,netdev=l2,id=" + oneShotNetworkBootDeviceID + ",bootindex=1",
+		"virtio-net-pci,id=nic-device-0,bus=vm-pci-bus-2,addr=0x0.0,multifunction=on,netdev=l2,bootindex=1",
 		"-boot strict=on",
 		"-S",
 	} {
@@ -200,7 +200,7 @@ func TestCommandUsesStrictIndexedNetworkBootForX86(t *testing.T) {
 	for _, want := range []string{
 		"-drive file=/images/host.qcow2,if=none,id=vm-root-disk,format=qcow2",
 		"virtio-blk-pci,id=vm-root-device,drive=vm-root-disk,bootindex=2",
-		"virtio-net-pci,id=nic-device-0,bus=nic-slot-0,addr=0x0,netdev=nic-netdev-0,bootindex=1",
+		"virtio-net-pci,id=nic-device-0,bus=vm-pci-bus-2,addr=0x0.0,multifunction=on,netdev=nic-netdev-0,bootindex=1",
 		"-boot strict=on",
 		"-S",
 	} {
@@ -270,7 +270,7 @@ func TestCommandUsesEgressForIndexedNetworkBootOnARM(t *testing.T) {
 		t.Fatal(err)
 	}
 	joined := strings.Join(args, " ")
-	if !strings.Contains(joined, "virtio-net-pci,addr=0x3,netdev=egress,id="+oneShotNetworkBootDeviceID+",bootindex=1") {
+	if !strings.Contains(joined, "virtio-net-pci,bus=vm-pci-bus-2,addr=0x0.0,multifunction=on,netdev=egress,id="+oneShotNetworkBootDeviceID+",bootindex=1") {
 		t.Fatalf("ARM QEMU args do not prioritize the only network device: %s", joined)
 	}
 	if !strings.Contains(joined, " -S") {
@@ -285,23 +285,15 @@ func TestCommandRejectsUnsupportedArchitecture(t *testing.T) {
 	}
 }
 
-func TestCommandReservesConfiguredQ35NICSlots(t *testing.T) {
-	_, args, err := command(StartRequest{
-		Name: "node", Architecture: "x86_64", CPUs: 2, MemoryMiB: 1024, MaxNICSlots: 3,
-		NICs: []NIC{{Slot: 2, DeviceID: "nic-device-2", NetdevID: "nic-netdev-2", Tap: "tap-data"}},
-	}, Runtime{PIDFile: "/pid", QMPPath: "/qmp", LogPath: "/log"})
+func TestCommandEmitsSharedHardwareTopology(t *testing.T) {
+	_, args, err := command(StartRequest{Name: "node", Architecture: "x86_64", NICs: []NIC{{Slot: 2, DeviceID: "nic-device-2", NetdevID: "nic-netdev-2", Tap: "tap-data"}}}, Runtime{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	joined := strings.Join(args, " ")
-	for _, want := range []string{"id=nic-slot-0", "id=nic-slot-1", "id=nic-slot-2", "id=nic-device-2,bus=nic-slot-2,addr=0x0,netdev=nic-netdev-2"} {
-		if !strings.Contains(joined, want) {
-			t.Fatalf("QEMU args missing %q: %s", want, joined)
-		}
+	if !strings.Contains(strings.Join(args, " "), "id=nic-device-2,bus=vm-pci-bus-1,addr=0x0.0,multifunction=on,netdev=nic-netdev-2") {
+		t.Fatal("NIC did not use its assigned position")
 	}
-	if strings.Contains(joined, "id=nic-slot-3") {
-		t.Fatalf("QEMU args reserved more than three NIC slots: %s", joined)
-	}
+	assertNoPCICollisions(t, args)
 }
 
 func TestCommandHugeTLBBacking(t *testing.T) {

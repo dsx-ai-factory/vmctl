@@ -61,7 +61,7 @@ func TestStackUpPreservesManagedMedia(t *testing.T) {
 		{name: "unchanged media-only stack"},
 		{name: "NIC append with media", appendNIC: true},
 		{name: "NIC append with data and media", appendNIC: true, declared: true},
-		{name: "data drift still rejected with media", appendNIC: true, declared: true, changeData: true},
+		{name: "data access change preserves media", declared: true, changeData: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			store := state.MustNew(t.TempDir())
@@ -80,7 +80,7 @@ func TestStackUpPreservesManagedMedia(t *testing.T) {
 			machine := matchingStackMachine(domain.MachineRunning, []domain.MachineNIC{admin})
 			machine.Arch = "aarch64" // Appending an ARM NIC must retain the restart gate.
 			machine.DiskPath = "/retained/disk.qcow2"
-			machine.Runtime = &domain.Runtime{QMPPath: "/qmp", BootID: "boot", NetworkTopologyVersion: 1, MaxNICSlots: 8}
+			machine.Runtime = &domain.Runtime{QMPPath: "/qmp", BootID: "boot", NetworkTopologyVersion: 1}
 			var declared []domain.VolumeAttachment
 			if test.declared {
 				volume := domain.Volume{ID: "data-id", Name: "demo/data", Type: domain.VolumeTypeData, Path: filepath.Join(store.Dir(), "volumes", "data-id", "disk.raw"), SizeBytes: 4096, Phase: domain.VolumeReady, Stack: "demo"}
@@ -113,7 +113,7 @@ func TestStackUpPreservesManagedMedia(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			runtime := &recordingRuntime{}
+			runtime := &recordingRuntime{store: store}
 			service := NewStackService(store, runtime)
 			nics := []NICConfig{{Network: "admin"}}
 			desiredNICs := []domain.MachineNIC{admin}
@@ -132,7 +132,7 @@ func TestStackUpPreservesManagedMedia(t *testing.T) {
 				resolved.Volumes[0].ReadOnly = true
 			}
 			request := UpRequest{Config: config, Machines: map[string]ResolvedMachine{"node": resolved}}
-			if test.appendNIC && !test.changeData {
+			if test.appendNIC || test.changeData {
 				_, err := service.Up(t.Context(), config, targets, request)
 				var restart *GuestRestartRequiredError
 				if !errors.As(err, &restart) || !reflect.DeepEqual(restart.Machines, []string{"node"}) {
@@ -144,28 +144,33 @@ func TestStackUpPreservesManagedMedia(t *testing.T) {
 				request.RestartAuthorized, request.ForceRestart = true, true
 			}
 			_, err = service.Up(t.Context(), config, targets, request)
-			if test.changeData {
-				const want = "stack machine configuration changed\n  machine: node\n  changed field: volumes\n  hint: run 'vm stack down' before recreating it"
-				if err == nil || err.Error() != want || len(runtime.events) != 0 {
-					t.Fatalf("data drift error/events = %v/%v, want unchanged volume diagnostic and no effects", err, runtime.events)
-				}
-			} else {
-				if err != nil {
-					t.Fatal(err)
-				}
-				wantEvents := []string{"inspect-exports:demo"}
-				if test.appendNIC {
-					wantEvents = []string{"kill:machine-id", "update-networks:machine-id:admin,fabric", "start:machine-id", "inspect-exports:demo"}
-				}
-				if !reflect.DeepEqual(runtime.events, wantEvents) {
-					t.Fatalf("events = %v, want %v", runtime.events, wantEvents)
-				}
+			if err != nil {
+				t.Fatal(err)
 			}
+			wantEvents := []string{"inspect-exports:demo"}
+			if test.appendNIC {
+				wantEvents = []string{"kill:machine-id", "update-networks:machine-id:admin,fabric", "start:machine-id", "inspect-exports:demo"}
+			}
+			if test.changeData {
+				wantEvents = []string{"kill:machine-id", "update-hardware:machine-id", "start:machine-id", "inspect-exports:demo"}
+			}
+			if !reflect.DeepEqual(runtime.events, wantEvents) {
+				t.Fatalf("events=%v, want %v", runtime.events, wantEvents)
+			}
+
 			after, err := store.Resolve(t.Context(), machine.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if after.ID != before.ID || after.DiskPath != before.DiskPath || !reflect.DeepEqual(after.Volumes, before.Volumes) {
+			expectedVolumes := append([]domain.VolumeAttachment(nil), before.Volumes...)
+			if test.changeData {
+				for i := range expectedVolumes {
+					if expectedVolumes[i].Type != domain.VolumeTypeMedia {
+						expectedVolumes[i].ReadOnly = true
+					}
+				}
+			}
+			if after.ID != before.ID || after.DiskPath != before.DiskPath || !reflect.DeepEqual(after.Volumes, expectedVolumes) {
 				t.Fatalf("stack changed retained identity, disk or attachments: before=%#v after=%#v", before, after)
 			}
 			persisted, err := store.ResolveVolume(t.Context(), media.ID)

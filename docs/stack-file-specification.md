@@ -98,7 +98,6 @@ vms:
     firmware: ./firmware/OVMF.fd
     cpus: 4
     memory_mib: 4096
-    max_nic_slots: 8
     nics:
       - network: admin
         ip: 10.20.0.10/24
@@ -350,7 +349,8 @@ The VM `volumes` list is ordered. Every entry requires `source`, which names a
 top-level volume, and accepts optional `read_only` with default `false`. A
 volume may be attached to exactly one managed machine at a time, including in
 read-only mode. Changing an existing machine's attachment list or read-only
-mode is immutable drift and requires machine recreation.
+mode requires a machine restart. Retained attachments keep their saved PCI
+positions; new attachments use the first available positions.
 
 Named volumes survive machine deletion and ordinary `stack down`. The explicit
 `stack down --volumes` or `stack rm --volumes` form removes all volumes owned
@@ -408,45 +408,53 @@ devices:
 declaration; `port` must name an interface in that ABI 2 device manifest.
 A descriptor requires at least one named port. For native PCI devices, the selected port
 determines the attachment's PCI identity and BAR layout. A port may be bound once across
-the stack. The prototype accepts up to 13 native PCI attachments per x86_64 q35 or aarch64 virt VM.
+the stack. Native PCI attachments are supported on x86_64 q35 and aarch64 virt VMs.
 `network` names a network declared in the top-level `networks` mapping and
 connects that attachment's declared Ethernet uplink. The device package must
 declare network support for the selected port. Unknown networks and unsupported
 ports are rejected before VM creation. Omission or an empty string creates no
 direct uplink; existing device stacks keep their behavior. Each managed network
 may occur only once per VM, including ordinary NICs and device uplinks.
-The binding creates no additional guest PCI NIC and consumes no `max_nic_slots`
-slot. The native device owns its Ethernet identity and the guest owns network
+The binding creates no additional guest PCI NIC. The native device owns its Ethernet identity and the guest owns network
 policy. Uplink additions/removals require a stopped VM; stack reconciliation
 recycles an active VM when applying them. Retargeting an existing binding follows
 the existing stack network reconciliation constraints.
 
-When every attachment omits `pci_address` (or sets it to an empty string),
-attachments retain their existing placement in binding-name order, each on its
-own PCI root port in slots `0x12` through `0x1e`. Direct NICs and egress reserve any overlapping slots;
-startup rejects attachments beyond the remaining capacity. Existing single-device
-stacks need no changes.
+`pci_address` selects the endpoint address visible inside the guest. It is an
+optional lowercase string in `0000:bb:ss.f` form: domain zero, buses `00`–`ff`,
+slots `00`–`1f`, and functions zero through seven. For example,
+`pci_address: "0000:20:05.0"` selects slot five on bus 32. The machine chipset
+owns some root-bus positions; requests for those positions fail with an owner
+and address diagnostic. Function zero must exist before other functions of
+the same slot can be enumerated. Power-only ports cannot select a PCI address.
 
-`pci_address: "0000:03:00.0"` selects the endpoint address visible inside the
-guest, not the root-port address. Supported addresses are lowercase
-`0000:01:00.0` through `0000:0d:00.7`: domain zero, buses 1–13, slot zero,
-functions zero through seven. Functions sharing a bus share one PCI slot and
-root port; function zero must be explicitly present on that bus. For example,
-`0000:01:00.0` and `0000:01:00.1` expose two PFs of one device.
-When any attachment selects an address, all explicit addresses
-are reserved first. Remaining attachments receive incrementing free buses
-starting at 1 in binding-name order, skipping reservations. Duplicate and
-unsupported addresses are rejected. Power-only device ports cannot select a PCI
-address. This topology reserves all 13 native buses,
-including unused ones, ahead of hotplug NIC buses. Its root slots `0x10`–`0x11`
-(and `0x12`–`0x13` for hotplug NICs) cannot overlap directly attached NICs or
-egress; conflicting configurations are rejected before launch. Introducing an
-override can change automatic device and NIC addresses within that VM.
-Changing or removing an override requires teardown and recreation. Existing
-stack files require no migration. On a shared bus, slot zero is reserved for
-PFs and VFs receive disjoint address ranges starting at slot one, with at most
-248 VFs in total across the attached PFs. Single-PF buses retain their existing
-VF layout.
+The hardware planner collects the full inventory before placing any endpoint.
+It reserves every explicit request, retained position, and package VF range
+first. New automatic attachments take the first free downstream endpoint
+position, starting at bus one. NICs, volumes, vsock, guest-agent controllers,
+and native devices share this planner. There are no per-kind device-count
+quotas; PCI bus/function space and the machine topology remain finite.
+
+Unused bus numbers remain reserved without creating every empty root port in
+the guest. Launches create the required ports and a spare pool for live NIC
+additions. When that pool is occupied, a stack addition restarts the guest to
+create more ports; stopped guests can continue adding devices within the
+available PCI address space.
+
+Before launch, the daemon persists the attachment identities, PCI positions,
+and supporting root complexes and ports. Removing an attachment leaves all
+surviving positions unchanged. Additions fill the first available positions,
+including holes left by removals. Restarts and YAML ordering changes do not
+renumber surviving devices. Device and volume membership changes restart the
+existing guest without replacing its disk or PCI map. A request that conflicts
+with a retained endpoint or its supporting topology fails; changing an existing
+explicit address requires recreating the machine. Package VF ranges remain
+reserved even when their VFs are currently disabled.
+
+Remove the retired `max_nic_slots` field from existing stack files. Machines
+without a saved PCI map receive one on their first launch with this version;
+that launch can change addresses assigned by the legacy placement rules.
+Already-running guests keep their current hardware until restarted.
 
 Unknown fields,
 declarations, and ports are rejected. Image port membership is checked after resolving its
@@ -463,8 +471,9 @@ restart. Stopped consumers use the replacement on their next start.
 `stack build` verifies and caches replacements without applying them to existing
 devices. Unchanged references stay pinned; pulling a moved tag does not update
 an existing device. Changing the build directory or switching between `build`
-and `image` uses the same compatible update flow. Binding changes and incompatible
-device descriptors still require teardown and recreation. Existing 0.5 files
+and `image` uses the same compatible update flow. Binding membership changes
+restart the existing machine; incompatible device descriptors still require
+teardown and recreation. Existing 0.5 files
 need no migration; device fields are not recognized by formats 0.1–0.4. Format 0.5 retains the other 0.4 rules.
 
 A native device binding may add optional `lifecycle: [observe, ensure_on]`;
@@ -506,8 +515,7 @@ Each `vms` key is the stack-local VM name.
 | `memory_mib` | integer | no | image or runtime defaults | Restart-mutable positive memory override in MiB; zero means unset. |
 | `hugetlb_backed` | boolean | no | `false` | Preallocate guest RAM from the host default-size HugeTLB pool; changes restart the VM while preserving its identity and disk. |
 | `tpm` | mapping | no | no TPM | When present, attach a persistent TPM 2.0 emulated by swtpm, with endorsement-key and platform certificates signed by the state directory's TPM manufacturer CA; changes restart the VM while preserving its identity, disk, and TPM state. Requires `swtpm` and `swtpm-tools` on the host. The mapping has no keys yet, so write `tpm: {}`; booleans and unknown keys are rejected. |
-| `max_nic_slots` | integer | no | `8` | Ordinary managed NIC capacity, from 1 through 33 and not less than the declared ordinary NIC count. Checked by offline validation; egress and native-device uplinks do not consume these slots. |
-| `nics` | ordered list of NICs | no | one NIC on `default` when omitted or null | Guest network attachments in PCI/device order. In 0.6 and 0.7, an explicit empty list disables ordinary managed NICs. |
+| `nics` | ordered list of NICs | no | one NIC on `default` when omitted or null | List order determines initial allocation; retained attachments keep their saved PCI positions after reordering. In 0.6 and 0.7, an explicit empty list disables ordinary managed NICs. |
 | `volumes` | ordered list of volume attachments | no; 0.4, 0.5, 0.6, and 0.7 only | empty | Additional persistent raw block devices declared at the top level. |
 | `devices` | mapping of local binding name to device attachment | no; 0.5 through 0.7 only | empty | Each attachment requires `source` (a top-level device) and `port` (a declared device port); optional `pci_address` selects a guest endpoint address, optional `network` binds a declared managed network to a supported uplink, and optional `lifecycle` lists independent `observe` / `ensure_on` grants. |
 | `allow_egress` | boolean | no | `false` | Permit host-mediated VM egress. Required when `publish` is non-empty. |
@@ -588,8 +596,9 @@ Changing `netboot` recreates the VM.
 
 ## NICs
 
-NIC list order defines stable guest attachment order. A VM cannot attach the
-same network more than once.
+NIC list order determines initial allocation. Retained NICs keep their saved
+guest PCI positions after list reordering. A VM cannot attach the same network
+more than once.
 
 In formats 0.6 and 0.7, `nics: []` requests zero ordinary managed NICs. Omission and
 `nics: null` retain the default attachment. Formats 0.1 through 0.5 retain
@@ -627,10 +636,11 @@ IP prefixes and MAC addresses are canonicalized. Explicit multicast MACs and
 duplicate explicit MACs on one VM are invalid. Omitted MACs are derived from
 machine and network identities and remain stable across restarts.
 
-Membership-only reconciliation preserves retained NIC order and values. New
-NICs may be appended and can be hot-attached when supported. Removal requires a
-guest recycle; reordering, insertion before a retained NIC, or changing a
-retained NIC's IP or MAC is immutable drift.
+Membership-only reconciliation preserves retained NIC slots, PCI positions,
+and values. New NICs use the first free slots and can be hot-attached when
+supported, regardless of their YAML order. Removal requires a guest recycle.
+Reordering retained NICs leaves their positions unchanged; changing a retained
+NIC's IP or MAC is immutable drift.
 
 ## Port publications
 

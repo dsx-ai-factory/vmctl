@@ -16,6 +16,7 @@ import (
 	"github.com/NVIDIA/vmctl/internal/identifier"
 	"github.com/NVIDIA/vmctl/internal/lifecycle"
 	"github.com/NVIDIA/vmctl/internal/machinespec"
+	"github.com/NVIDIA/vmctl/internal/pciplan"
 	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 )
 
@@ -127,6 +128,10 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 	if err != nil {
 		return Result{}, err
 	}
+	hardwareChanged := make(map[string]bool, len(order))
+	hardwareRuntime, hasHardwareRuntime := s.Runtime.(interface {
+		UpdateMachineHardware(context.Context, string, string, lifecycle.StackMachineHardware, lifecycle.StackMachineHardware) (domain.Machine, error)
+	})
 	plans := make(map[string]stackMachineNICPlan, len(order))
 	resourcePlans := make(map[string]stackMachineResourcePlan, len(order))
 	recycles := make(map[string]bool, len(order))
@@ -144,15 +149,19 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 		resolved.Accelerator = accelerator
 		request.Machines[name] = resolved
 		if target.existing != nil {
-			if !sameDeviceAttachments(resolved.Devices, updatedDeviceAttachments(target.existing.Devices, request.DeviceUpdates)) {
-				return Result{}, machineChanged(name, "devices")
-			}
-			if !sameVolumeAttachments(resolved.Volumes, target.existing.Volumes) {
-				return Result{}, machineChanged(name, "volumes")
+			hardwareChanged[name] = !sameDeviceAttachments(resolved.Devices, updatedDeviceAttachments(target.existing.Devices, request.DeviceUpdates)) || !sameVolumeAttachments(resolved.Volumes, target.existing.Volumes)
+			if hardwareChanged[name] && !hasHardwareRuntime {
+				return Result{}, invalidStackOperation("stack runtime cannot update machine hardware")
 			}
 			plan, planErr := planStackMachineNICs(resolved.Spec, *target.existing)
 			if planErr != nil {
 				return Result{}, planErr
+			}
+			if hardwareChanged[name] {
+				desired := lifecycle.StackMachineHardware{Devices: resolved.Devices, Volumes: resolved.Volumes, NICs: plan.desired}
+				if err := lifecycle.ValidateStackHardware(*target.existing, desired); err != nil {
+					return Result{}, err
+				}
 			}
 			resources, resourcePlanErr := planStackMachineResources(resolved.Spec, *target.existing)
 			if resourcePlanErr != nil {
@@ -165,7 +174,7 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 			if acceleratorErr != nil {
 				return Result{}, acceleratorErr
 			}
-			recycles[name] = plan.recycle || active && (resources.changed || currentAccelerator != resolved.Accelerator || deviceMachines[name])
+			recycles[name] = plan.recycle || active && (resources.changed || hardwareChanged[name] || currentAccelerator != resolved.Accelerator || deviceMachines[name])
 			if recycles[name] {
 				restartMachines = append(restartMachines, name)
 			}
@@ -197,7 +206,7 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 		if _, different := machinespec.FirstMachineDifference(expected, current); different {
 			return Result{}, staleStack("machine", name, "saved machine configuration changed")
 		}
-		if !reflect.DeepEqual(current.Runtime, target.existing.Runtime) {
+		if !reflect.DeepEqual(current.Runtime, target.existing.Runtime) || !reflect.DeepEqual(current.Hardware, target.existing.Hardware) {
 			return Result{}, staleStack("machine", name, "saved machine runtime changed")
 		}
 	}
@@ -330,6 +339,15 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 				}
 				changed = true
 			}
+			if hardwareChanged[name] {
+				expected := lifecycle.StackMachineHardware{Devices: updatedDeviceAttachments(target.existing.Devices, request.DeviceUpdates), Volumes: target.existing.Volumes, NICs: target.existing.NICs}
+				desired := lifecycle.StackMachineHardware{Devices: resolved.Devices, Volumes: resolved.Volumes, NICs: plan.desired}
+				machine, err = hardwareRuntime.UpdateMachineHardware(ctx, target.ID, config.Name, expected, desired)
+				if err != nil {
+					return result, err
+				}
+				changed = true
+			}
 			if resources.changed {
 				machine, err = s.Runtime.UpdateMachineResources(ctx, target.ID, config.Name, resources.expected, resources.desired)
 				if err != nil {
@@ -337,7 +355,7 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 				}
 				changed = true
 			}
-			if plan.membershipChanged {
+			if plan.membershipChanged && !hardwareChanged[name] {
 				if machine.State == domain.MachineStopped {
 					machine, err = s.Runtime.UpdateMachineNetworks(ctx, target.ID, config.Name, target.existing.NICs, plan.desired)
 					if err != nil {
@@ -505,8 +523,8 @@ func planStackMachineResources(spec machinespec.ResolvedMachineSpec, machine dom
 }
 
 // planStackMachineNICs is intentionally private to stack-up. It accepts only
-// membership changes: retained NICs must remain unchanged and in their saved
-// order, while new NICs must be appended after all retained NICs.
+// membership changes while retaining identities and logical slots regardless
+// of their position in the YAML list.
 func planStackMachineNICs(spec machinespec.ResolvedMachineSpec, machine domain.Machine) (stackMachineNICPlan, error) {
 	currentByNetwork := make(map[string]int, len(machine.NICs))
 	for index, nic := range machine.NICs {
@@ -515,29 +533,19 @@ func planStackMachineNICs(spec machinespec.ResolvedMachineSpec, machine domain.M
 	plan := stackMachineNICPlan{desired: make([]domain.MachineNIC, 0, len(spec.NICs))}
 	retained := make(map[string]struct{}, len(machine.NICs))
 	usedSlots := make(map[int]struct{}, len(spec.NICs))
-	lastCurrentIndex := -1
-	additionSeen := false
 	for _, requested := range spec.NICs {
 		currentIndex, exists := currentByNetwork[requested.NetworkID]
 		if !exists {
-			additionSeen = true
 			plan.additions = append(plan.additions, requested)
 			continue
 		}
 		current := machine.NICs[currentIndex]
-		if additionSeen {
-			return stackMachineNICPlan{}, unsupportedStackNICChange(machine.Name, "new NICs must be appended after retained NICs")
-		}
-		if currentIndex <= lastCurrentIndex {
-			return stackMachineNICPlan{}, unsupportedStackNICChange(machine.Name, "retained NICs were reordered")
-		}
 		if !sameStackNICConfiguration(current, requested) {
 			return stackMachineNICPlan{}, unsupportedStackNICChange(machine.Name, "an existing NIC's network, MAC, or IP metadata changed")
 		}
 		plan.desired = append(plan.desired, current)
 		retained[current.NetworkID] = struct{}{}
 		usedSlots[current.Slot] = struct{}{}
-		lastCurrentIndex = currentIndex
 	}
 
 	for index := range plan.additions {
@@ -546,22 +554,8 @@ func planStackMachineNICs(spec machinespec.ResolvedMachineSpec, machine domain.M
 		if nic.AttachmentID == "" {
 			nic.AttachmentID = nic.NetworkName
 		}
-		nic.Slot = lowestFreeStackNICSlot(usedSlots, machine.MaxNICSlots)
-		if nic.NativeDevice != "" {
-			for slot := domain.NativeNICSlotStart(machine.MaxNICSlots); ; slot++ {
-				if _, used := usedSlots[slot]; !used {
-					nic.Slot = slot
-					break
-				}
-			}
-		}
-		if nic.Slot < 0 {
-			return stackMachineNICPlan{}, &diagnostic.Error{
-				Code: diagnostic.CodeConflict, Summary: "stack machine has no available managed NIC slots",
-				Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "configured capacity", Value: fmt.Sprint(machine.MaxNICSlots)}},
-				Hint:   "run 'vm stack down' before recreating the machine with a larger max_nic_slots value",
-			}
-		}
+		nic.Slot = lowestFreeStackNICSlot(usedSlots)
+
 		usedSlots[nic.Slot] = struct{}{}
 		plan.desired = append(plan.desired, *nic)
 	}
@@ -574,6 +568,9 @@ func planStackMachineNICs(spec machinespec.ResolvedMachineSpec, machine domain.M
 		nativeAddition = nativeAddition || nic.NativeDevice != ""
 	}
 	plan.recycle = active && (removed || nativeAddition || hasPreparedStackNIC(machine) || len(plan.additions) != 0 && !stackMachineCanAttachLive(machine))
+	if active && machine.Runtime != nil && machine.Runtime.Hardware != nil && len(plan.additions) > pciplan.LiveCapacity(machine.Runtime.Hardware) {
+		plan.recycle = true
+	}
 	return plan, nil
 }
 
@@ -582,13 +579,12 @@ func sameStackNICConfiguration(current, requested domain.MachineNIC) bool {
 		current.MAC == requested.MAC && current.IP == requested.IP
 }
 
-func lowestFreeStackNICSlot(used map[int]struct{}, capacity int) int {
-	for slot := 0; slot < capacity; slot++ {
+func lowestFreeStackNICSlot(used map[int]struct{}) int {
+	for slot := 0; ; slot++ {
 		if _, exists := used[slot]; !exists {
 			return slot
 		}
 	}
-	return -1
 }
 
 func hasPreparedStackNIC(machine domain.Machine) bool {
@@ -604,8 +600,7 @@ func hasPreparedStackNIC(machine domain.Machine) bool {
 }
 
 func stackMachineCanAttachLive(machine domain.Machine) bool {
-	if machine.State != domain.MachineRunning || machine.Runtime == nil || machine.Runtime.NetworkTopologyVersion == 0 ||
-		machine.Runtime.MaxNICSlots != machine.MaxNICSlots {
+	if machine.State != domain.MachineRunning || machine.Runtime == nil || machine.Runtime.NetworkTopologyVersion != pciplan.NetworkTopologyVersion || machine.Runtime.Hardware == nil {
 		return false
 	}
 	if machine.Arch != "" && machine.Arch != "x86_64" && machine.Arch != "amd64" {

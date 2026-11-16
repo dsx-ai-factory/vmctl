@@ -37,7 +37,7 @@ func TestVolumesFollowExplicitlyAddressedDevices(t *testing.T) {
 				t.Fatal(err)
 			}
 			first := deviceArgumentIndex(t, args, "id=vm-volume-device-0,")
-			for _, explicit := range []string{",netdev=l2", "vhost-vsock-pci,addr=0x5,", ",netdev=egress"} {
+			for _, explicit := range []string{",netdev=l2", "vhost-vsock-pci,bus=", ",netdev=egress"} {
 				if index := deviceArgumentIndex(t, args, explicit); index > first {
 					t.Fatalf("volume device precedes %q: %s", explicit, strings.Join(args, " "))
 				}

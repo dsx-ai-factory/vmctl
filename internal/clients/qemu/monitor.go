@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"net"
 	"strconv"
 	"sync"
@@ -102,6 +103,9 @@ func (m qmpMonitor) AttachNIC(ctx context.Context, socket string, nic NIC) (retu
 	if nic.File == nil {
 		return errors.New("attach QMP NIC: TAP descriptor is missing")
 	}
+	if nic.PCIBus == "" || nic.PCIAddress == "" {
+		return &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "network attachment has no saved PCI position"}
+	}
 	conn, err := m.dial(ctx, "unix", socket)
 	if err != nil {
 		return fmt.Errorf("connect QMP: %w", err)
@@ -159,7 +163,7 @@ func (m qmpMonitor) AttachNIC(ctx context.Context, socket string, nic NIC) (retu
 	}
 	arguments := map[string]any{
 		"driver": model, "id": nic.DeviceID, "netdev": nic.NetdevID,
-		"bus": "nic-slot-" + strconv.Itoa(nic.Slot), "addr": "0x0",
+		"bus": nic.PCIBus, "addr": nic.PCIAddress,
 	}
 	if nic.MAC != "" {
 		arguments["mac"] = nic.MAC

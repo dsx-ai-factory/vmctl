@@ -69,11 +69,12 @@ vms:
 ```
 
 Here `nic` names a top-level device declaration in a format 0.5 stack.
-Omit `pci_address` to retain automatic placement. Explicit addresses are reserved
-before automatic assignments, which advance through free buses in binding-name
-order. Supported endpoints are `0000:01:00.0` through `0000:0d:00.7`;
-see the [placement rules](stack-file-specification.md) for topology
-constraints. Changing placement requires teardown and recreation.
+Omit `pci_address` to use automatic placement. Explicit addresses and retained
+positions are reserved before new automatic assignments. Addresses use domain
+zero, buses `00` through `ff`, slots `00` through `1f`, and functions `0` through
+`7`; chipset and topology reservations still apply. See the
+[placement rules](stack-file-specification.md) for topology constraints.
+Changing a retained attachment's explicit address requires machine recreation.
 
 `stack up` records the stack name, absolute manifest path, manifest content
 digest, and dependency order before it begins resource effects. Reapplying the
@@ -91,7 +92,7 @@ In formats 0.2 through 0.6, each VM names an existing image tag or owns an
 inline image build. An inline build requires a path containing
 `Image.pkr.hcl`; its optional tag defaults to `<stack-name>/<VM-key>`. A VM may
 also set `arch`, `smbios`, `accelerator`, `machine_type`, `cpu_model`, `nic_model`, `firmware`, `netboot`,
-`cpus`, `memory_mib`, `max_nic_slots`, `nics`, `volumes`, `allow_egress`, `env`,
+`cpus`, `memory_mib`, `nics`, `volumes`, `allow_egress`, `env`,
 `wait_ready`, `ready_timeout`, `probes`, `depends_on`, and `power_target`.
 `vm stack build` explicitly builds each unique inline image. Plain `stack up`
 does not invoke Packer; it reports every missing image without creating stack
@@ -227,7 +228,6 @@ with Ubuntu's OVMF package can request UEFI firmware explicitly:
 vms:
   node:
     image: demo/node
-    max_nic_slots: 8
     firmware: /usr/share/OVMF/OVMF.fd
 ```
 
@@ -305,7 +305,8 @@ builds. Multiple VMs share an inline build only by declaring the same explicit
 tag and identical build path and arguments. Recipe parents remain explicit in
 `Image.pkr.hcl` through `local.vm_from` and must already exist locally.
 
-The sequence order is the guest NIC order. Omitted MACs are derived from the
+The sequence order determines initial NIC allocation. Reordering retained NICs
+preserves their saved hardware positions. Omitted MACs are derived from the
 machine and network UUIDs and remain stable across restarts. Explicit MACs are
 normalized and become part of the immutable stack definition. A VM cannot
 attach the same network twice or repeat a MAC. Omitting `nics` attaches the VM
@@ -324,14 +325,13 @@ vms:
 
 Native device bindings remain independent; `allow_egress: true` adds its own NIC.
 Changing to zero NICs uses the existing removal/restart workflow.
-`max_nic_slots` defaults to 8, must be at least the number of declared NICs,
-and reserves the machine's managed-NIC capacity. Imperative attach and detach
-reject stack-owned machines. Repeating `stack up` reconciles membership-only
-NIC changes: retained NIC entries must remain unchanged and ordered, and new
-entries must be appended. Retained NICs keep their stable slots; additions use
-the lowest free slot. Removing a NIC recycles a running guest once. Reordering,
-inserting before a retained NIC, or changing an existing entry's `mac` or `ip`
-remains immutable drift.
+There is no configured NIC-count maximum; remove the retired `max_nic_slots`
+field from existing stacks. Imperative attach and detach reject stack-owned
+machines. Repeating `stack up` reconciles NIC membership while preserving
+retained identities and hardware positions. NIC entries can be reordered or
+inserted anywhere in YAML; additions use the first free position. Removing a
+NIC recycles a running guest once. Changing an existing entry's network, `mac`
+or `ip` remains immutable drift.
 
 `env` is a strict map of runtime configuration values. A value may be a literal
 or an explicit process-environment reference:

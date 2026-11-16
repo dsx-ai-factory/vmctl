@@ -57,7 +57,7 @@ func scanMachine(row scanner) (domain.Machine, error) {
 		&machine.Firmware, &machine.CPUs, &machine.MemoryMiB,
 		&allowEgress, &bootOnce, &machine.VsockCID,
 		&machine.SSHUser, &state, &createdAt, &machine.Stack,
-		&machine.ConfigDrivePath, &machine.MaxNICSlots,
+		&machine.ConfigDrivePath,
 	)
 	if err != nil {
 		return machine, stateDecodeError(fmt.Errorf("decode machine row: %w", err))
@@ -76,6 +76,9 @@ func scanMachine(row scanner) (domain.Machine, error) {
 }
 
 func hydrateMachine(ctx context.Context, r sqlRunner, machine *domain.Machine) error {
+	if err := loadMachineHardware(ctx, r, machine); err != nil {
+		return err
+	}
 	if err := r.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM machine_hugetlb WHERE machine_id = ?)", machine.ID).Scan(&machine.HugetlbBacked); err != nil {
 		return fmt.Errorf("load machine HugeTLB setting: %w", err)
 	}
@@ -199,15 +202,19 @@ WHERE a.machine_id = ? ORDER BY a.ordinal`, machine.ID)
 	var runtime domain.Runtime
 	var runtimeAccelerator sql.NullString
 	var runtimeStartedAt string
+	var hardware sql.NullString
 	err = r.QueryRowContext(ctx, `SELECT generation, phase, pid_file, pid, process_start_time, host_boot_id, qmp_path, log_path, boot_id,
-	guest_agent_path, serial_path, namespace_pid, network_topology_version, max_nic_slots, accelerator, started_at FROM machine_runtimes WHERE machine_id = ?`, machine.ID).Scan(
+	guest_agent_path, serial_path, namespace_pid, network_topology_version, accelerator, started_at, hardware FROM machine_runtimes WHERE machine_id = ?`, machine.ID).Scan(
 		&runtime.Generation, &runtime.Phase,
 		&runtime.PIDFile, &runtime.PID, &runtime.ProcessStartTime, &runtime.HostBootID,
 		&runtime.QMPPath, &runtime.LogPath, &runtime.BootID,
 		&runtime.GuestAgentPath, &runtime.SerialPath, &runtime.NamespacePID,
-		&runtime.NetworkTopologyVersion, &runtime.MaxNICSlots, &runtimeAccelerator, &runtimeStartedAt,
+		&runtime.NetworkTopologyVersion, &runtimeAccelerator, &runtimeStartedAt, &hardware,
 	)
 	if err == nil {
+		if err := decodeOptionalJSON(hardware, &runtime.Hardware); err != nil {
+			return stateDecodeError(fmt.Errorf("decode runtime hardware: %w", err))
+		}
 		runtime.Accelerator, err = decodeAccelerator(runtimeAccelerator)
 		if err != nil {
 			return stateDecodeError(fmt.Errorf("decode runtime accelerator for machine %q: %w", machine.Name, err))

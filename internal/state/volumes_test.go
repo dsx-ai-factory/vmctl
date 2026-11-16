@@ -187,7 +187,7 @@ func TestVolumeCanBelongToOnlyOneMachine(t *testing.T) {
 
 // A BMC exposes an operating-system CD and a configuration CD, so a target
 // holds two media at once; a third insertion is refused until one is ejected.
-func TestInsertMediaVolumeHoldsTwoMediaPerTarget(t *testing.T) {
+func TestInsertMediaVolumeHasNoDeviceCountQuota(t *testing.T) {
 	store := MustNew(t.TempDir())
 	t.Cleanup(func() {
 		if err := store.Close(); err != nil {
@@ -222,22 +222,14 @@ func TestInsertMediaVolumeHoldsTwoMediaPerTarget(t *testing.T) {
 	if _, err := store.InsertMediaVolume(t.Context(), bmc.ID, target.ID, "config"); err != nil {
 		t.Fatalf("repeated insertion is not idempotent: %v", err)
 	}
-	_, err := store.InsertMediaVolume(t.Context(), bmc.ID, target.ID, "extra")
-	if !errors.Is(err, ErrMediaInserted) {
-		t.Fatalf("third insertion error = %v, want ErrMediaInserted", err)
-	}
-	want := "the target already holds the maximum number of virtual media volumes\n" +
-		"  inserted volumes: media-os, media-config\n" +
-		"  maximum: 2\n" +
-		"  hint: eject an inserted medium before inserting another volume"
-	if err.Error() != want {
-		t.Fatalf("third insertion error =\n%s\nwant\n%s", err.Error(), want)
+	if _, err := store.InsertMediaVolume(t.Context(), bmc.ID, target.ID, "extra"); err != nil {
+		t.Fatal(err)
 	}
 	persisted, err := store.Resolve(t.Context(), target.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(persisted.Volumes) != 2 || persisted.Volumes[0].VolumeID != "os" || persisted.Volumes[1].VolumeID != "config" {
+	if len(persisted.Volumes) != 3 || persisted.Volumes[0].VolumeID != "os" || persisted.Volumes[1].VolumeID != "config" || persisted.Volumes[2].VolumeID != "extra" {
 		t.Fatalf("target volumes = %+v, want os then config", persisted.Volumes)
 	}
 	if _, err := store.EjectMediaVolume(t.Context(), bmc.ID, target.ID, "os"); err != nil {

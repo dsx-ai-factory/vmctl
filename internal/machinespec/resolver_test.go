@@ -84,7 +84,7 @@ func TestResolveRetainsImageResources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resolved.CPUModel != "qemu64" || resolved.CPUs != 2 || resolved.MemoryMiB != 1024 || resolved.MaxNICSlots != domain.DefaultMaxNICSlots || resolved.Provenance.Fields[FieldCPUModel] != SourceImage || resolved.Provenance.Fields[FieldCPUs] != SourceImage || resolved.Provenance.Fields[FieldMemory] != SourceImage {
+	if resolved.CPUModel != "qemu64" || resolved.CPUs != 2 || resolved.MemoryMiB != 1024 || resolved.Provenance.Fields[FieldCPUModel] != SourceImage || resolved.Provenance.Fields[FieldCPUs] != SourceImage || resolved.Provenance.Fields[FieldMemory] != SourceImage {
 		t.Fatalf("resolved resources/sources = %d/%d %#v", resolved.CPUs, resolved.MemoryMiB, resolved.Provenance.Fields)
 	}
 	if resolved.NICs[0].AttachmentID != "default" || resolved.NICs[0].Slot != 0 {
@@ -183,33 +183,17 @@ func TestResolveRejectsSMBIOSSerialOptionInjection(t *testing.T) {
 	}
 }
 
-func TestResolveValidatesAndOverridesManagedNICCapacity(t *testing.T) {
-	resolved, err := Resolve(Input{
-		ID: "machine-id", Name: "node", NICs: []domain.MachineNIC{{NetworkID: "lab-id", NetworkName: "lab"}},
-		Overrides: Overrides{MaxNICSlots: 12, Source: SourceCommand},
-	})
+func TestResolveHasNoManagedNICQuota(t *testing.T) {
+	nics := make([]domain.MachineNIC, 64)
+	for i := range nics {
+		nics[i] = domain.MachineNIC{NetworkID: fmt.Sprint(i), NetworkName: fmt.Sprintf("net-%d", i)}
+	}
+	resolved, err := Resolve(Input{ID: "node", Name: "node", NICs: nics})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resolved.MaxNICSlots != 12 || resolved.Provenance.Fields[FieldMaxNICSlots] != SourceCommand {
-		t.Fatalf("max NIC slots/source = %d/%q", resolved.MaxNICSlots, resolved.Provenance.Fields[FieldMaxNICSlots])
-	}
-	_, err = Resolve(Input{
-		ID: "machine-id", Name: "node",
-		NICs:      []domain.MachineNIC{{NetworkName: "admin"}, {NetworkName: "data"}},
-		Overrides: Overrides{MaxNICSlots: 1},
-	})
-	want := "managed NIC slot capacity is invalid\n" +
-		"  machine: node\n" +
-		"  resolved max NIC slots: 1\n" +
-		"  declared managed NICs: 2\n" +
-		"  supported range: 1 through 33, and at least the declared NIC count"
-	if err == nil || err.Error() != want {
-		t.Fatalf("Resolve error = %q, want %q", err, want)
-	}
-	_, err = Resolve(Input{ID: "machine-id", Name: "node", Overrides: Overrides{MaxNICSlotsSet: true}})
-	if err == nil || !strings.Contains(err.Error(), "resolved max NIC slots: 0") {
-		t.Fatalf("explicit zero MaxNICSlots error = %v", err)
+	if len(resolved.NICs) != 64 || resolved.NICs[63].Slot != 63 {
+		t.Fatalf("NICs: %+v", resolved.NICs)
 	}
 }
 
@@ -309,24 +293,6 @@ func TestResolveHugeTLBBacking(t *testing.T) {
 		if got := MachineDifferences(spec, machine); len(got) == 0 || !reflect.DeepEqual(got, []Field{FieldHugetlbBacked}) {
 			t.Fatalf("differences=%v", got)
 		}
-	}
-}
-
-func TestResolveSwitchPortCapacity(t *testing.T) {
-	nics := make([]domain.MachineNIC, 33)
-	for i := range nics {
-		nics[i].NetworkName = fmt.Sprintf("port-%d", i)
-	}
-	resolved, err := Resolve(Input{ID: "switch", Name: "switch", NICs: nics, Overrides: Overrides{MaxNICSlots: 33}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if resolved.MaxNICSlots != 33 || len(resolved.NICs) != 33 {
-		t.Fatalf("unexpected capacity: %+v", resolved)
-	}
-	_, err = Resolve(Input{ID: "switch", Name: "switch", Overrides: Overrides{MaxNICSlots: 34}})
-	if err == nil {
-		t.Fatal("accepted capacity above 33")
 	}
 }
 

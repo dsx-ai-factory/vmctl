@@ -326,7 +326,6 @@ func (c *CLI) runCommand() *urfavecli.Command {
 		stringOption("arch", "", "machine architecture: host, x86_64, or aarch64"),
 		intOption("cpus", 0, "virtual CPU override"),
 		intOption("memory", 0, "memory override in MiB"),
-		intOption("max-nic-slots", 0, "maximum managed NIC attachments (default 8)"),
 	)
 	return commandLeaf("run", "create and start a machine from an image", "<image>", func(ctx context.Context, command *urfavecli.Command) int {
 		return c.run(ctx, command.Args().Slice(), runOptions{
@@ -334,7 +333,6 @@ func (c *CLI) runCommand() *urfavecli.Command {
 			macs: command.StringSlice("mac"), publications: command.StringSlice("publish"), allowEgress: command.Bool("allow-egress"),
 			probesFile: command.String("probes-file"), waitReady: command.Bool("wait-ready"), readyTimeout: command.Duration("ready-timeout"),
 			attach: command.Bool("attach"), arch: command.String("arch"), cpus: command.Int("cpus"), memory: command.Int("memory"),
-			maxNICSlots: command.Int("max-nic-slots"), maxNICSlotsSet: command.IsSet("max-nic-slots"),
 		})
 	}, options...)
 }

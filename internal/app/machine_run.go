@@ -25,8 +25,6 @@ type RunMachineRequest struct {
 	Architecture     string
 	CPUs             int
 	MemoryMiB        int
-	MaxNICSlots      int
-	MaxNICSlotsSet   bool
 	AllowEgress      bool
 	Networks         []string
 	NetworkIPs       []MachineNetworkValue
@@ -89,7 +87,6 @@ func (s machineApplication) run(ctx context.Context, request RunMachineRequest) 
 		NICs: nics, Publications: request.Publications,
 		Overrides: machinespec.Overrides{
 			Arch: request.Architecture, CPUs: request.CPUs, MemoryMiB: request.MemoryMiB,
-			MaxNICSlots: request.MaxNICSlots, MaxNICSlotsSet: request.MaxNICSlotsSet,
 			AllowEgress: request.AllowEgress, ProbeOverride: request.ProbeOverride, Source: machinespec.SourceCommand,
 		},
 	})

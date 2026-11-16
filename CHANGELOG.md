@@ -15,6 +15,14 @@ not part of the core compatibility promise.
 
 ### Added
 
+- A shared PCI hardware planner with explicit-address reservations, collision
+  diagnostics naming both owners, persisted endpoint and bridge positions,
+  stable remove/re-add behavior, and reserved package SR-IOV ranges. Device
+  and volume membership changes restart the existing stack VM. Arbitrary NIC,
+  native-device and inserted-media count quotas are removed, along with
+  `max_nic_slots` and `--max-nic-slots`. Existing machines acquire their first
+  saved map on the next launch, which can change legacy addresses.
+
 - Stack `netboot.protocols`, the set of network boot protocols a VM's EDK2
   firmware enables. `[http]` disables EDK2 PXE so a guest network-boots over
   UEFI HTTP only, as a BlueField DPU does; omitting `netboot`, or `[pxe, http]`,

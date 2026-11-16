@@ -24,7 +24,6 @@ vms:
     image: test/node
     cpus: 6
     memory_mib: 4096
-    max_nic_slots: 12
     allow_egress: true
     nics:
       - network: default
@@ -43,7 +42,7 @@ vms:
 	stdout.Reset()
 	stderr.Reset()
 	if code := c.Run(t.Context(), []string{
-		"run", "--name", "imperative", "--cpus", "6", "--memory", "4096", "--max-nic-slots", "12", "--allow-egress", "test/node",
+		"run", "--name", "imperative", "--cpus", "6", "--memory", "4096", "--allow-egress", "test/node",
 	}); code != 0 {
 		t.Fatalf("imperative run code = %d, stderr = %q", code, stderr.String())
 	}
@@ -113,7 +112,6 @@ type comparableResolvedMachine struct {
 	Firmware         string
 	CPUs             int
 	MemoryMiB        int
-	MaxNICSlots      int
 	Networks         []string
 	AllowEgress      bool
 	Environment      map[string]string
@@ -133,7 +131,7 @@ func comparableMachineSpec(machine domain.Machine) comparableResolvedMachine {
 		Image: machine.Image, BackingImageHash: machine.BackingImageHash,
 		Arch: machine.Arch, MachineType: machine.MachineType, CPUModel: machine.CPUModel,
 		NICModel: machine.NICModel, Firmware: machine.Firmware,
-		CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, MaxNICSlots: machine.MaxNICSlots, Networks: networks,
+		CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, Networks: networks,
 		AllowEgress: machine.AllowEgress, Environment: machine.Env,
 		BootOnceNetwork: machine.BootOnceNetwork, SSHUser: machine.SSHUser,
 		ImageProbes: machine.ImageProbes, ProbeOverride: machine.ProbeOverride, Probes: machine.Probes,

@@ -4,6 +4,7 @@
 package qemu
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -22,7 +23,7 @@ func TestNativeDeviceOnARM64(t *testing.T) {
 				t.Fatalf("emulator = %q", binary)
 			}
 			joined := strings.Join(args, " ")
-			for _, want := range []string{"-machine virt", "pcie-root-port,id=vm-native-port", "bus=pcie.0,addr=0x12", "vmctl-pci,id=vm-native-device", "vendor-id=4660,device-id=4592,class-id=2176,revision=255,bar0-size=4096"} {
+			for _, want := range []string{"-machine virt", "pcie-root-port,id=vm-pci-bus-1", "bus=pcie.0,addr=0x1.1", "vmctl-pci,id=vm-native-device", "vendor-id=4660,device-id=4592,class-id=2176,revision=255,bar0-size=4096"} {
 				if !strings.Contains(joined, want) {
 					t.Errorf("missing %q in %s", want, joined)
 				}
@@ -59,5 +60,20 @@ func TestNativeDevicePlatformAndAttachmentLimits(t *testing.T) {
 		} else if err == nil || err.Error() != "native PCI devices require x86_64 q35 or aarch64 virt guests" {
 			t.Fatalf("%+v: diagnostic = %v", tc, err)
 		}
+	}
+}
+
+func TestPlanStartUsesHostArchitectureForPCIReservations(t *testing.T) {
+	directory := t.TempDir()
+	if err := os.Chmod(directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	client := &Live{RuntimeDir: directory, HostArchitecture: "arm64"}
+	planned, err := client.PlanStart(t.Context(), StartRequest{ID: "node", Architecture: "host", Devices: []NativeDevice{{ID: "native", PCIAddress: "0000:00:1f.0"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if planned.Hardware.Platform != "virt" {
+		t.Fatalf("platform=%s", planned.Hardware.Platform)
 	}
 }

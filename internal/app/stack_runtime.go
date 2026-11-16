@@ -25,6 +25,7 @@ import (
 type ConfigureStackPowerBinding func(context.Context, string, string, time.Time) error
 type AttachStackMachineNetwork func(context.Context, string, string, domain.MachineNIC) (domain.Machine, error)
 type UpdateStackMachineResources func(context.Context, string, string, lifecycle.StackMachineResources, lifecycle.StackMachineResources) (domain.Machine, error)
+type UpdateStackMachineHardware func(context.Context, string, string, lifecycle.StackMachineHardware, lifecycle.StackMachineHardware) (domain.Machine, error)
 type UpdateStackMachineNetworks func(context.Context, string, string, []domain.MachineNIC, []domain.MachineNIC) (domain.Machine, error)
 type PreflightStackNetworkLink func(context.Context, domain.Network, string, string) error
 type CreateStackNetworkLink func(context.Context, domain.Network, string, string) (network.LinkResult, error)
@@ -47,6 +48,7 @@ type StackRuntimeConfig struct {
 	AttachMachineNetwork   AttachStackMachineNetwork
 	UpdateMachineResources UpdateStackMachineResources
 	UpdateMachineNetworks  UpdateStackMachineNetworks
+	UpdateMachineHardware  UpdateStackMachineHardware
 	StartMachine           StartResolvedMachine
 	StopMachine            ChangeResolvedMachineState
 	KillMachine            ChangeResolvedMachineState
@@ -421,4 +423,13 @@ func shellStackArgument(value string) string {
 		return value
 	}
 	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
+}
+
+func (r *stackRuntime) UpdateMachineHardware(ctx context.Context, target, stack string, expected, desired lifecycle.StackMachineHardware) (domain.Machine, error) {
+	if r.config.UpdateMachineHardware == nil {
+		return domain.Machine{}, unavailableMachineOperation("update stack machine hardware")
+	}
+	opCtx, cancel := context.WithTimeout(ctx, r.config.VMDConfig.ActionTimeout)
+	defer cancel()
+	return r.config.UpdateMachineHardware(opCtx, target, stack, expected, desired)
 }

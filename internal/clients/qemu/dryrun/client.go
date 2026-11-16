@@ -124,6 +124,11 @@ func cloneSet(source map[string]struct{}) map[string]struct{} {
 }
 
 func (c *Client) PlanStart(ctx context.Context, request qemu.StartRequest) (qemu.Runtime, error) {
+	var err error
+	request, err = qemu.PlanHardware(request)
+	if err != nil {
+		return qemu.Runtime{}, err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -133,6 +138,7 @@ func (c *Client) PlanStart(ctx context.Context, request qemu.StartRequest) (qemu
 	directory := runtimeDirectory(c.runtimeDir, request.ID, request.Generation)
 	runtime := qemu.Runtime{
 		Generation:  request.Generation,
+		Hardware:    request.Hardware,
 		Accelerator: request.Accelerator,
 		BootID:      fmt.Sprintf("dry-boot-%d", c.nextBoot),
 		PIDFile:     filepath.Join(directory, "qemu.pid"), QMPPath: filepath.Join(directory, "qmp.sock"),
@@ -141,10 +147,6 @@ func (c *Client) PlanStart(ctx context.Context, request qemu.StartRequest) (qemu
 	}
 	if qemu.SupportsNetworkHotplug(request) {
 		runtime.NetworkTopologyVersion = qemu.NetworkTopologyVersion
-		runtime.MaxNICSlots = request.MaxNICSlots
-		if runtime.MaxNICSlots == 0 {
-			runtime.MaxNICSlots = 8
-		}
 	}
 	if request.GuestAgent {
 		runtime.GuestAgentPath = filepath.Join(directory, "guest-agent.sock")
@@ -187,6 +189,11 @@ func (c *Client) ObserveLaunch(ctx context.Context, target qemu.Target) (qemu.La
 }
 
 func (c *Client) Start(ctx context.Context, request qemu.StartRequest) (qemu.Runtime, error) {
+	var planErr error
+	request, planErr = qemu.PlanHardware(request)
+	if planErr != nil {
+		return qemu.Runtime{}, planErr
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -211,6 +218,7 @@ func (c *Client) Start(ctx context.Context, request qemu.StartRequest) (qemu.Run
 		directory := runtimeDirectory(c.runtimeDir, request.ID, request.Generation)
 		runtime := qemu.Runtime{
 			Generation:  request.Generation,
+			Hardware:    request.Hardware,
 			Accelerator: request.Accelerator,
 			PIDFile:     filepath.Join(directory, "qemu.pid"), PID: 5000 + c.nextBoot,
 			ProcessStartTime: c.nextStart, HostBootID: "dry-run-host-boot",
@@ -221,10 +229,7 @@ func (c *Client) Start(ctx context.Context, request qemu.StartRequest) (qemu.Run
 		}
 		if qemu.SupportsNetworkHotplug(request) {
 			runtime.NetworkTopologyVersion = qemu.NetworkTopologyVersion
-			runtime.MaxNICSlots = request.MaxNICSlots
-			if runtime.MaxNICSlots == 0 {
-				runtime.MaxNICSlots = 8
-			}
+			runtime.Hardware = request.Hardware
 		}
 		if request.GuestAgent {
 			runtime.GuestAgentPath = filepath.Join(directory, "guest-agent.sock")

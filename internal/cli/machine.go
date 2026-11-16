@@ -21,21 +21,19 @@ import (
 )
 
 type runOptions struct {
-	name           string
-	networks       []string
-	ips            []string
-	macs           []string
-	publications   []string
-	allowEgress    bool
-	probesFile     string
-	waitReady      bool
-	readyTimeout   time.Duration
-	attach         bool
-	arch           string
-	cpus           int
-	memory         int
-	maxNICSlots    int
-	maxNICSlotsSet bool
+	name         string
+	networks     []string
+	ips          []string
+	macs         []string
+	publications []string
+	allowEgress  bool
+	probesFile   string
+	waitReady    bool
+	readyTimeout time.Duration
+	attach       bool
+	arch         string
+	cpus         int
+	memory       int
 }
 
 func (c *CLI) run(ctx context.Context, args []string, options runOptions) int {
@@ -72,7 +70,6 @@ func (c *CLI) run(ctx context.Context, args []string, options runOptions) int {
 	response, err := service.Run(ctx, app.RunMachineRequest{
 		Name: options.name, Image: args[0], Architecture: options.arch,
 		CPUs: options.cpus, MemoryMiB: options.memory,
-		MaxNICSlots: options.maxNICSlots, MaxNICSlotsSet: options.maxNICSlotsSet,
 		AllowEgress: options.allowEgress,
 		Networks:    options.networks, NetworkIPs: machineNetworkValues(options.ips), NetworkMACs: machineNetworkValues(options.macs),
 		Publications: parsedPublications, ProbeOverride: probeOverride,
