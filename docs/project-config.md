@@ -147,6 +147,32 @@ The setting is part of the daemon configuration snapshot, so readiness probes
 run by the daemon use the same value as the foreground command. The nearest
 `.vm.cfg` decides it, like other project settings.
 
+## BMC graceful restart
+
+A BMC `GracefulRestart` asks the target guest to shut down, then waits up to
+the `graceful-shutdown` timeout. A guest without an ACPI-aware operating
+system never answers that request: for example, one sitting in its firmware or
+UEFI shell after a failed network boot. A physical platform restarts such a
+host anyway, because no operating system handles the power button. By default
+vmctl instead fails the operation and recommends `ForceRestart`, and a BMC that
+does not act on that recommendation leaves the guest where it is.
+
+```yaml
+power:
+  graceful-restart-escalation: force
+```
+
+With `force`, a `GracefulRestart` whose target is still shutting down when the
+`graceful-shutdown` timeout expires is escalated, within the same operation, to
+a forced restart. The operation records the `escalated_force` phase, and the
+forced shutdown then has the `forced-shutdown` timeout. A guest that shuts down
+within the graceful timeout is restarted gracefully as before. `none`, the
+default, keeps the failure. `GracefulShutdown` is never escalated.
+
+The setting is part of the daemon configuration snapshot retained with the
+state-directory registration, so it applies to BMC requests for that state
+directory's machines.
+
 ## Daemon logging
 
 `log-level` selects `debug`, `info`, `warn`, or `error`; the default is

@@ -13,6 +13,7 @@ import (
 
 	"github.com/NVIDIA/vmctl/internal/logging"
 	"github.com/NVIDIA/vmctl/internal/machineview"
+	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 )
 
 func TestDiscoverUsesNearestAncestorAndResolvesRelativeStateDir(t *testing.T) {
@@ -238,5 +239,43 @@ func TestNearestConfigDecidesStrictHostKeyChecking(t *testing.T) {
 	}
 	if !config.VMDConfig.StrictHostKeyChecking {
 		t.Fatal("root .vm.cfg did not enable strict host key checking")
+	}
+}
+
+func TestLoadAppliesGracefulRestartEscalation(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		want vmdconfig.GracefulRestartEscalation
+	}{
+		{name: "unset", body: "log-level: info\n", want: ""},
+		{name: "none", body: "power:\n  graceful-restart-escalation: none\n", want: vmdconfig.GracefulRestartEscalationNone},
+		{name: "force", body: "power:\n  graceful-restart-escalation: force\n", want: vmdconfig.GracefulRestartEscalationForce},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeConfig(t, dir, tc.body)
+			config, err := Load(filepath.Join(dir, Filename))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if config.VMDConfig.GracefulRestartEscalation != tc.want {
+				t.Fatalf("GracefulRestartEscalation = %q, want %q", config.VMDConfig.GracefulRestartEscalation, tc.want)
+			}
+		})
+	}
+}
+
+func TestLoadRejectsInvalidPowerSettings(t *testing.T) {
+	for _, body := range []string{
+		"power:\n  graceful-restart-escalation: always\n",
+		"power:\n  graceful-restart-escalation: \"\"\n",
+		"power:\n  forced-restart: true\n",
+	} {
+		dir := t.TempDir()
+		writeConfig(t, dir, body)
+		if _, err := Load(filepath.Join(dir, Filename)); err == nil || !strings.Contains(err.Error(), "project configuration is invalid") {
+			t.Fatalf("Load(%q) error = %v", body, err)
+		}
 	}
 }

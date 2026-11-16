@@ -761,6 +761,9 @@ func (b *PowerBroker) waitForRestart(ctx context.Context, resolved resolvedPower
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	lastRequest := b.now()
+	// An escalated GracefulRestart (graceful_restart_escalation: force) waits
+	// for its forced shutdown under its own phase, also after daemon recovery.
+	escalated := operation.Phase == powerPhaseEscalatedForce
 	for {
 		machine, err := b.savedPowerTarget(ctx, resolved)
 		if err != nil {
@@ -790,6 +793,9 @@ func (b *PowerBroker) waitForRestart(ctx context.Context, resolved resolvedPower
 			phase, budget = "waiting_boot", resolved.Config.RuntimeLaunchTimeout
 		} else if machine.Runtime != nil && machine.Runtime.Phase == domain.RuntimeCleaning {
 			phase = "waiting_shutdown"
+			if escalated {
+				phase, budget = powerPhaseEscalatedForce, resolved.Config.ForcedShutdownTimeout
+			}
 		}
 		if phase != "" {
 			if operation.Phase != phase {
@@ -803,6 +809,17 @@ func (b *PowerBroker) waitForRestart(ctx context.Context, resolved resolvedPower
 			}
 			if !operation.Status.Active() {
 				return invocation.ErrOperationPreempted
+			}
+			if !b.now().Before(operation.UpdatedAt.Add(budget)) && phase == "waiting_shutdown" && !escalated &&
+				operation.Action == domain.PowerActionGracefulRestart && resolved.Config.GracefulRestartEscalation.Forces() {
+				// The target ignored the graceful request, as a guest without an
+				// ACPI-aware operating system (for example in firmware) does.
+				// Restart it forcibly within this operation, as a platform does.
+				if err := b.escalateGracefulRestart(ctx, resolved, &operation); err != nil {
+					return err
+				}
+				escalated = true
+				continue
 			}
 			if !b.now().Before(operation.UpdatedAt.Add(budget)) {
 				cause := error(context.DeadlineExceeded)
@@ -821,10 +838,45 @@ func (b *PowerBroker) waitForRestart(ctx context.Context, resolved resolvedPower
 	}
 }
 
+// powerPhaseEscalatedForce is the phase of a GracefulRestart whose target
+// ignored the graceful request and is being restarted forcibly
+// (graceful_restart_escalation: force).
+const powerPhaseEscalatedForce = "escalated_force"
+
+// escalateGracefulRestart upgrades the operation's restart intent to a forced
+// restart and records the escalated phase, whose budget is
+// forced_shutdown_timeout.
+func (b *PowerBroker) escalateGracefulRestart(ctx context.Context, resolved resolvedPowerBinding, operation *domain.PowerOperation) error {
+	log.Printf("vm daemon: BMC GracefulRestart %s: target %s did not shut down within %s; restarting it forcibly (graceful_restart_escalation: force)",
+		operation.ID, operation.TargetMachineID, resolved.Config.GracefulShutdownTimeout)
+	if _, err := b.requestRestart(ctx, resolved, true, operation.InitialRuntimeGeneration, operation.ID); err != nil {
+		return err
+	}
+	if err := b.updateOperation(ctx, resolved, func(store *state.Store) error {
+		updated, err := store.SetPowerOperationPhase(ctx, operation.ID, powerPhaseEscalatedForce, formatPowerOperationTime(b.now()))
+		if err == nil {
+			*operation = updated
+		}
+		return err
+	}); err != nil {
+		return err
+	}
+	if !operation.Status.Active() {
+		return invocation.ErrOperationPreempted
+	}
+	if b.RequestReconcile != nil {
+		b.RequestReconcile(resolved.Directory, restartReconciliationConfig(resolved.Config, domain.PowerActionForceRestart), operation.TargetMachineID)
+	}
+	return nil
+}
+
 func restartReconciliationConfig(config vmdconfig.VMDConfig, action domain.PowerAction) vmdconfig.VMDConfig {
 	shutdown := config.ForcedShutdownTimeout
 	if action == domain.PowerActionGracefulRestart {
 		shutdown = config.GracefulShutdownTimeout
+		if config.GracefulRestartEscalation.Forces() {
+			shutdown += config.ForcedShutdownTimeout
+		}
 	}
 	budget := shutdown + config.RuntimeLaunchTimeout + config.CleanupTimeout
 	if budget > config.ActionTimeout {

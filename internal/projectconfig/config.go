@@ -40,6 +40,11 @@ type fileConfig struct {
 	Output          *fileOutputConfig `yaml:"output,omitempty"`
 	Timeouts        map[string]string `yaml:"timeouts,omitempty"`
 	SSH             *fileSSHConfig    `yaml:"ssh,omitempty"`
+	Power           *filePowerConfig  `yaml:"power,omitempty"`
+}
+
+type filePowerConfig struct {
+	GracefulRestartEscalation *string `yaml:"graceful-restart-escalation,omitempty"`
 }
 
 type fileSSHConfig struct {
@@ -152,6 +157,13 @@ func Load(path string) (_ Config, returnErr error) {
 	}
 	if raw.SSH != nil && raw.SSH.StrictHostKeyChecking != nil {
 		config.VMDConfig.StrictHostKeyChecking = *raw.SSH.StrictHostKeyChecking
+	}
+	if raw.Power != nil && raw.Power.GracefulRestartEscalation != nil {
+		escalation := vmdconfig.GracefulRestartEscalation(strings.TrimSpace(*raw.Power.GracefulRestartEscalation))
+		if escalation == "" || !escalation.Valid() {
+			return Config{}, invalidConfig(path, "power.graceful-restart-escalation must be none or force", nil)
+		}
+		config.VMDConfig.GracefulRestartEscalation = escalation
 	}
 	keys := make([]string, 0, len(raw.Timeouts))
 	for key := range raw.Timeouts {

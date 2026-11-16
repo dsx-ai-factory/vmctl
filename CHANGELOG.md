@@ -15,6 +15,12 @@ not part of the core compatibility promise.
 
 ### Added
 
+- `power.graceful-restart-escalation: force` in `.vm.cfg` escalates a BMC
+  `GracefulRestart` to a forced restart within the same operation when the
+  target has not shut down within the graceful shutdown timeout, as a platform
+  restarts a host whose firmware has no operating system to handle the power
+  button. The default, `none`, keeps failing the operation with `ForceRestart`
+  recommended.
 - A shared PCI hardware planner with explicit-address reservations, collision
   diagnostics naming both owners, persisted endpoint and bridge positions,
   stable remove/re-add behavior, and reserved package SR-IOV ranges. Device

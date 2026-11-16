@@ -50,7 +50,36 @@ type VMDConfig struct {
 	// verify guest host keys against the managed known_hosts file. Off by
 	// default: guest host keys are neither verified nor recorded.
 	StrictHostKeyChecking bool `json:"strict_host_key_checking,omitempty"`
+	// GracefulRestartEscalation selects what a BMC GracefulRestart does when
+	// the target has not shut down within graceful_shutdown_timeout. Empty and
+	// GracefulRestartEscalationNone fail the operation with ForceRestart
+	// recommended; GracefulRestartEscalationForce restarts the target forcibly
+	// within the same operation.
+	GracefulRestartEscalation GracefulRestartEscalation `json:"graceful_restart_escalation,omitempty"`
 }
+
+// GracefulRestartEscalation is the BMC GracefulRestart policy for a target
+// that ignores the graceful shutdown request.
+type GracefulRestartEscalation string
+
+const (
+	// GracefulRestartEscalationNone fails the operation, recommending
+	// ForceRestart to the caller. It is the default.
+	GracefulRestartEscalationNone GracefulRestartEscalation = "none"
+	// GracefulRestartEscalationForce restarts the target forcibly after the
+	// graceful shutdown budget, as a platform does when no operating system
+	// handles the power button (for example while the guest is in firmware).
+	GracefulRestartEscalationForce GracefulRestartEscalation = "force"
+)
+
+// Valid reports whether the policy is empty or a supported value.
+func (e GracefulRestartEscalation) Valid() bool {
+	return e == "" || e == GracefulRestartEscalationNone || e == GracefulRestartEscalationForce
+}
+
+// Forces reports whether a timed-out GracefulRestart escalates to a forced
+// restart.
+func (e GracefulRestartEscalation) Forces() bool { return e == GracefulRestartEscalationForce }
 
 // Default returns the compiled vm daemon configuration. These defaults are
 // deliberately generous at the request boundary while retaining bounded,
@@ -108,6 +137,16 @@ func (c VMDConfig) Validate() error {
 				Hint:  "use an explicit registry host such as registry.example.com, or remove the setting",
 				Cause: err,
 			}
+		}
+	}
+	if !c.GracefulRestartEscalation.Valid() {
+		return &diagnostic.Error{
+			Code: diagnostic.CodeInvalidInput, Summary: "vm daemon configuration is invalid",
+			Fields: []diagnostic.Field{
+				{Label: "setting", Value: "graceful_restart_escalation"},
+				{Label: "received value", Value: string(c.GracefulRestartEscalation)},
+				{Label: "expected", Value: "none or force"},
+			},
 		}
 	}
 	values := []timeoutValue{

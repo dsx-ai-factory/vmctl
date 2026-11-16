@@ -116,7 +116,10 @@ only the foreground wait. Starts and restarts continue through background
 reconciliation until execution completes or explicit stop, deletion, or a
 superseding operation cancels them. A force request can interrupt a graceful
 control wait, then acquire the usual machine claim after bounded finalization;
-see [operation ordering](operations.md#machine-operations).
+see [operation ordering](operations.md#machine-operations). With
+`power.graceful-restart-escalation: force` the broker makes that force request
+itself for a BMC `GracefulRestart` whose target ignores the graceful shutdown;
+see [BMC graceful restart](project-config.md#bmc-graceful-restart).
 
 QEMU and passt use the shared `internal/launch.Launch(ctx, Spec)` boundary.
 Each tool daemonizes itself; Vmctl does not create a per-VM systemd service.

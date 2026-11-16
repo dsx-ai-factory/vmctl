@@ -6,6 +6,7 @@ package vmd
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -560,5 +561,154 @@ func TestPowerRecoveryDoesNotRearmCanceledInheritedReservation(t *testing.T) {
 	machine, err := store.Resolve(t.Context(), "target-id")
 	if err != nil || machine.BootIntent != nil {
 		t.Fatalf("rearmed canceled inherited restart: %#v, %v", machine.BootIntent, err)
+	}
+}
+
+// gracefulRestartInCleanup applies a GracefulRestart whose target has been
+// asked to shut down since past and is still cleaning up.
+func gracefulRestartInCleanup(t *testing.T, escalation vmdconfig.GracefulRestartEscalation) (*PowerBroker, *state.Store, resolvedPowerBinding, domain.PowerOperation) {
+	t.Helper()
+	broker, store, resolved := reviewPowerBroker(t)
+	resolved.Config.GracefulRestartEscalation = escalation
+	broker.workers = map[string]context.CancelCauseFunc{"operation-id": func(error) {}}
+	if _, err := broker.Apply(t.Context(), 88, "GracefulRestart"); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-6 * time.Minute)
+	operation, err := store.SetPowerOperationPhase(t.Context(), "operation-id", "waiting_shutdown", formatPowerOperationTime(past))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Update(t.Context(), "target-id", func(m *domain.Machine) error { m.Runtime.Phase = domain.RuntimeCleaning; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	return broker, store, resolved, operation
+}
+
+func TestPowerGracefulRestartEscalatesToForceAfterShutdownTimeout(t *testing.T) {
+	broker, store, resolved, operation := gracefulRestartInCleanup(t, vmdconfig.GracefulRestartEscalationForce)
+	var reconciled []vmdconfig.VMDConfig
+	broker.RequestReconcile = func(_ string, config vmdconfig.VMDConfig, _ string) { reconciled = append(reconciled, config) }
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- broker.waitForRestart(ctx, resolved, operation) }()
+	// The target ignores the graceful request: the operation escalates instead
+	// of failing, with a forced boot intent for the same operation.
+	for {
+		current, err := store.PowerOperation(t.Context(), operation.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if current.Phase == powerPhaseEscalatedForce {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("restart ended before escalating: %v", err)
+		case <-ctx.Done():
+			t.Fatal("restart did not escalate")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	machine, err := store.Resolve(t.Context(), "target-id")
+	if err != nil || machine.BootIntent == nil || !machine.BootIntent.Force || machine.BootIntent.PowerOperationID != operation.ID {
+		t.Fatalf("escalated intent = %#v, %v", machine.BootIntent, err)
+	}
+	// The forced restart replaces the runtime: the operation succeeds.
+	if _, err := store.Update(t.Context(), "target-id", func(m *domain.Machine) error {
+		m.BootIntent = nil
+		m.Runtime.Generation = "replacement"
+		m.Runtime.Phase = domain.RuntimeRunning
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("escalated restart error = %v", err)
+	}
+	if len(reconciled) == 0 {
+		t.Fatal("escalation did not request reconciliation")
+	}
+}
+
+func TestPowerGracefulRestartWithoutEscalationFailsAfterShutdownTimeout(t *testing.T) {
+	for _, escalation := range []vmdconfig.GracefulRestartEscalation{"", vmdconfig.GracefulRestartEscalationNone} {
+		t.Run(string(escalation), func(t *testing.T) {
+			broker, store, resolved, operation := gracefulRestartInCleanup(t, escalation)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			err := broker.waitForRestart(ctx, resolved, operation)
+			code, _, recommended := powerFailure(err, operation.Action)
+			if code != "graceful_shutdown_timeout" || recommended != domain.PowerActionForceRestart {
+				t.Fatalf("code=%s recommended=%s error=%v", code, recommended, err)
+			}
+			machine, err := store.Resolve(t.Context(), "target-id")
+			if err != nil || machine.BootIntent == nil || machine.BootIntent.Force {
+				t.Fatalf("intent without escalation = %#v, %v", machine.BootIntent, err)
+			}
+		})
+	}
+}
+
+func TestPowerGracefulRestartWithinBudgetDoesNotEscalate(t *testing.T) {
+	broker, store, resolved := reviewPowerBroker(t)
+	resolved.Config.GracefulRestartEscalation = vmdconfig.GracefulRestartEscalationForce
+	broker.workers = map[string]context.CancelCauseFunc{"operation-id": func(error) {}}
+	if _, err := broker.Apply(t.Context(), 88, "GracefulRestart"); err != nil {
+		t.Fatal(err)
+	}
+	operation, err := store.ActivePowerOperation(t.Context(), "target-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Update(t.Context(), "target-id", func(m *domain.Machine) error {
+		m.BootIntent = nil
+		m.Runtime.Generation = "replacement"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if err := broker.waitForRestart(ctx, resolved, operation); err != nil {
+		t.Fatal(err)
+	}
+	current, err := store.PowerOperation(t.Context(), operation.ID)
+	if err != nil || current.Phase == powerPhaseEscalatedForce {
+		t.Fatalf("operation = %#v, %v", current, err)
+	}
+}
+
+func TestPowerEscalatedRestartTimesOutOnForcedBudget(t *testing.T) {
+	broker, store, resolved, operation := gracefulRestartInCleanup(t, vmdconfig.GracefulRestartEscalationForce)
+	// Recovered after escalation: the forced phase keeps its own budget.
+	past := time.Now().Add(-time.Minute)
+	operation, err := store.SetPowerOperationPhase(t.Context(), operation.ID, powerPhaseEscalatedForce, formatPowerOperationTime(past))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	err = broker.waitForRestart(ctx, resolved, operation)
+	if err == nil || !strings.Contains(err.Error(), powerPhaseEscalatedForce) {
+		t.Fatalf("escalated phase timeout error = %v", err)
+	}
+}
+
+func TestForceRestartStillSupersedesGracefulRestart(t *testing.T) {
+	if !supersedesPowerOperation(domain.PowerActionGracefulRestart, domain.PowerActionForceRestart) {
+		t.Fatal("ForceRestart no longer supersedes an active GracefulRestart")
+	}
+}
+
+func TestRestartReconciliationBudgetCoversEscalation(t *testing.T) {
+	config := vmdconfig.Default()
+	config.ReconciliationTimeout = time.Second
+	plain := restartReconciliationConfig(config, domain.PowerActionGracefulRestart).ReconciliationTimeout
+	config.GracefulRestartEscalation = vmdconfig.GracefulRestartEscalationForce
+	escalating := restartReconciliationConfig(config, domain.PowerActionGracefulRestart).ReconciliationTimeout
+	if escalating != plain+config.ForcedShutdownTimeout {
+		t.Fatalf("reconciliation budget = %s, want %s", escalating, plain+config.ForcedShutdownTimeout)
 	}
 }

@@ -104,3 +104,22 @@ func TestValidateRejectsPhaseLongerThanAction(t *testing.T) {
 		t.Fatalf("Validate() error = %q, want %q", err, want)
 	}
 }
+
+func TestValidateGracefulRestartEscalation(t *testing.T) {
+	for _, value := range []GracefulRestartEscalation{"", GracefulRestartEscalationNone, GracefulRestartEscalationForce} {
+		config := Default()
+		config.GracefulRestartEscalation = value
+		if err := config.Validate(); err != nil {
+			t.Fatalf("Validate(%q) error = %v", value, err)
+		}
+	}
+	config := Default()
+	config.GracefulRestartEscalation = "always"
+	err := config.Validate()
+	if !diagnostic.IsCode(err, diagnostic.CodeInvalidInput) || !strings.Contains(err.Error(), "graceful_restart_escalation") {
+		t.Fatalf("Validate(always) error = %v", err)
+	}
+	if Default().GracefulRestartEscalation.Forces() || GracefulRestartEscalationNone.Forces() || !GracefulRestartEscalationForce.Forces() {
+		t.Fatal("only force escalates")
+	}
+}
