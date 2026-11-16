@@ -12,6 +12,7 @@ require (
 	github.com/pierrec/lz4/v4 v4.1.26
 	github.com/pressly/goose/v3 v3.26.0
 	github.com/urfave/cli/v3 v3.11.0
+	golang.org/x/crypto v0.55.0
 	golang.org/x/sync v0.22.0
 	golang.org/x/sys v0.47.0
 	gopkg.in/yaml.v3 v3.0.1

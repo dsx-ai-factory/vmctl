@@ -6,12 +6,10 @@ package app
 import (
 	"context"
 	"os"
-	"path/filepath"
 
 	toolscp "github.com/NVIDIA/vmctl/internal/clients/scp"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/domain"
-	"github.com/NVIDIA/vmctl/internal/identity"
 	"github.com/NVIDIA/vmctl/internal/machinecopy"
 	"github.com/NVIDIA/vmctl/internal/state"
 )
@@ -19,7 +17,7 @@ import (
 func newLiveCopyFactory() CopyFactory {
 	return func(store *state.Store, scope Scope) CopyResolvedMachineFiles {
 		return func(ctx context.Context, machine domain.Machine, request machinecopy.Request) error {
-			sshIdentity, err := identity.EnsureForGuestSSH(ctx, filepath.Join(store.Dir(), "ssh"), store.StrictHostKeyChecking())
+			sshIdentity, err := store.GuestSSHIdentity(ctx, machine)
 			if err != nil {
 				return err
 			}

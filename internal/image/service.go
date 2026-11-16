@@ -34,6 +34,7 @@ const parallelImageValidationJobs = 4
 
 type Store interface {
 	Dir() string
+	DefaultKey(context.Context) (identity.Key, error)
 	CheckImageBuild(context.Context, string) error
 	TagImage(context.Context, string, string, string, time.Time) (domain.Image, error)
 	PublishImage(context.Context, domain.Image) (domain.Image, error)
@@ -115,7 +116,13 @@ func NewImageService(store Store, machines MachineDestroyer, builder Builder, co
 	}
 	return ImageService{
 		Store: store, Machines: machines, Builder: builder, Disks: qemuimg.NewLive(), MachineTimeout: config.CleanupTimeout,
-		ensureIdentity: identity.Ensure, newIdentifier: identifier.New,
+		ensureIdentity: func(ctx context.Context, _ string) (identity.Identity, error) {
+			key, err := store.DefaultKey(ctx)
+			if err != nil {
+				return identity.Identity{}, err
+			}
+			return key.Materialize(ctx, store.Dir(), false)
+		}, newIdentifier: identifier.New,
 		now: time.Now, remove: os.Remove, removeAll: os.RemoveAll,
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/NVIDIA/vmctl/internal/identity"
 	"maps"
 	"os"
 	"slices"
@@ -84,6 +85,7 @@ type StackServiceConfig struct {
 	HostArchitecture           string
 	AllowReadinessWithoutProbe bool
 	ManagedSSHPublicKey        ResolveManagedSSHPublicKey
+	StackSSHKey                func(context.Context, string) (identity.Key, error)
 	Devices                    *device.Service
 }
 
@@ -274,7 +276,19 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 	if err != nil {
 		return plan, err
 	}
-	managedKey, managed, err := managedSSHPublicKey(ctx, s.config.ManagedSSHPublicKey)
+	var keyID string
+	resolveKey := s.config.ManagedSSHPublicKey
+	if s.config.StackSSHKey != nil {
+		key, keyErr := s.config.StackSSHKey(ctx, request.Config.Name)
+		if keyErr != nil {
+			return plan, keyErr
+		}
+		keyID = key.ID
+		if keyID != "" {
+			resolveKey = func(context.Context) (string, error) { return key.PublicKey() }
+		}
+	}
+	managedKey, managed, err := managedSSHPublicKey(ctx, resolveKey)
 	if err != nil {
 		return plan, err
 	}
@@ -341,7 +355,8 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 		}
 	}
 	plan.request = vmstack.UpRequest{
-		Config: request.Config, Machines: make(map[string]vmstack.ResolvedMachine, len(request.Config.VMs)),
+		SSHKeyID: keyID,
+		Config:   request.Config, Machines: make(map[string]vmstack.ResolvedMachine, len(request.Config.VMs)),
 		RestartAuthorized: request.ForceRestart, ForceRestart: request.ForceRestart,
 	}
 	devices, err := s.prepareDevices(ctx, request.Config)

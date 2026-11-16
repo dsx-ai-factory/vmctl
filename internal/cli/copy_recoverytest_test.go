@@ -17,7 +17,6 @@ import (
 	"github.com/NVIDIA/vmctl/internal/action"
 	toolscp "github.com/NVIDIA/vmctl/internal/clients/scp"
 	"github.com/NVIDIA/vmctl/internal/domain"
-	"github.com/NVIDIA/vmctl/internal/identity"
 	"github.com/NVIDIA/vmctl/internal/recoverymatrix"
 )
 
@@ -81,7 +80,7 @@ func newCLICopyRecoveryFixture(t *testing.T, direction toolscp.Direction) *cliCo
 	command.Store = stateWithCopyMachine(t, domain.MachineRunning)
 	command.Reconciler = nil
 	command.workingDirectory = t.TempDir()
-	if _, err := identity.Ensure(t.Context(), filepath.Join(command.Store.Dir(), "ssh")); err != nil {
+	if _, err := command.Store.GuestSSHIdentity(t.Context(), domain.Machine{}); err != nil {
 		t.Fatalf("prepare managed identity: %v", err)
 	}
 	scp := &copyRecoverySCP{guest: make(map[string][]byte)}

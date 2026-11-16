@@ -211,3 +211,28 @@ originate from a normal CLI request.
 An explicit `--state-dir` overrides only the file's `state-dir` setting. The
 nearest configuration's `default-registry`, `log-level`, and `timeouts` remain
 part of the request snapshot sent to the daemon.
+
+### Existing stack SSH identities
+
+On upgrade, vm imports the existing global SSH private key into the keys table
+and associates previously unbound stacks with that key. Existing stacks keep
+their guest access without SSH connections, guest changes, or key rotation.
+Stacks that already have dedicated keys keep them; newly created stacks receive
+independent keys. The imported key is marked `default=true` in the keys table. Standalone VMs
+and image builds resolve that default key from the database; new stack keys
+have `default=false`. A unique index allows at most one default. Fresh state
+creates its default key in the database. The old global file is only an upgrade
+input and is no longer used after migration. Files under `ssh/keys/<id>/` are
+regenerable SSH-client caches; the database owns the key material.
+
+A database backup made before key import does not contain the old private key.
+Keep its matching `ssh/identity` file when upgrading or restoring that backup.
+If the table already contains the matching key, migration can recover it using
+the public key recorded for a legacy guest. If neither source supplies the
+required private key, migration stops with recovery instructions rather than
+changing the guest's identity.
+
+After the default-key migration, a consistent database backup contains both the
+default and stack private keys. SSH identity recovery then needs no legacy file
+or cached key files. This covers SSH credentials only: restoring a complete VM
+still requires its disks and other assets, and known-hosts policy remains local.

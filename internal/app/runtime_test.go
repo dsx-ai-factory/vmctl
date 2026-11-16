@@ -61,7 +61,11 @@ func TestRuntimeFactoryScopesMachineServiceToStore(t *testing.T) {
 	if stored.Name != "node" || stored.ID != response.Machine.ID {
 		t.Fatalf("stored machine = %#v, response = %#v", stored, response.Machine)
 	}
-	publicKey, err := os.ReadFile(filepath.Join(directory, "ssh", "identity.pub"))
+	key, err := store.DefaultKey(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicKey, err := key.PublicKey()
 	if err != nil {
 		t.Fatal(err)
 	}
