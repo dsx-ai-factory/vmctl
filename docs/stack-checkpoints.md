@@ -35,7 +35,11 @@ The decrypted bundle contains `bundle.json` and chunks under `<stack>/<machine>/
 The manifest indexes machine chunks by name and records their sizes, SHA-256
 checksums, machine configuration, network identities, accelerator and QEMU
 version. The bundle is owner-only because execution and disk state can contain
-credentials. Files are flushed and hashed before publication. Restore verifies
+credentials. Files are flushed and hashed before publication. Fresh protected captures hash
+disk and execution assets while streaming them into the encrypted archive,
+then write the completed manifest as its last tar entry. This avoids a separate
+full read of those assets. Packaging an existing bundle still verifies its
+recorded checksums. Restore verifies
 all chunks before registering resources and verifies each copy again.
 
 New bundles use format version 3 and pin each disk base by its full image hash.

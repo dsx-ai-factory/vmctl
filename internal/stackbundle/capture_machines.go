@@ -85,11 +85,25 @@ func (s Service) captureMachine(ctx context.Context, stack, staging string, froz
 		return err
 	}
 	for _, name := range []string{"disk.qcow2", "execution.bin"} {
-		if err := measureCapture(ctx, frozen.Name, "seal_hash_"+name, func() error {
+		phase := "seal_hash_" + name
+		if s.captured != nil {
+			phase = "seal_" + name
+		}
+		if err := measureCapture(ctx, frozen.Name, phase, func() error {
 			if err := sealFile(filepath.Join(dir, name)); err != nil {
 				return err
 			}
-			file, err := describeFile(ctx, staging, filepath.Join(base, name))
+			var file File
+			var err error
+			if s.captured != nil {
+				info, statErr := os.Stat(filepath.Join(dir, name))
+				err = statErr
+				if err == nil {
+					file = File{Path: filepath.Join(base, name), Size: info.Size()}
+				}
+			} else {
+				file, err = describeFile(ctx, staging, filepath.Join(base, name))
+			}
 			if err != nil {
 				return err
 			}

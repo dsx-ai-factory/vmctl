@@ -72,13 +72,20 @@ func WriteProtected(ctx context.Context, directory string, output io.Writer, pas
 }
 
 func writeProtected(ctx context.Context, directory string, output io.Writer, password string, settings ...compress.Settings) (resultErr error) {
-	recipient, err := age.NewScryptRecipient(password)
-	if err != nil {
-		return failure("snapshot password is invalid", err)
-	}
 	b, err := readBundleManifest(ctx, directory, nil)
 	if err != nil {
 		return err
+	}
+	return writeProtectedBundle(ctx, directory, output, password, b, false, settings...)
+}
+
+// Fresh captures write their manifest last, after checksums have been calculated
+// over the exact bytes entering the archive. Existing bundles still verify every
+// expected checksum. Readers already accept either tar entry order.
+func writeProtectedBundle(ctx context.Context, directory string, output io.Writer, password string, b Bundle, fresh bool, settings ...compress.Settings) (resultErr error) {
+	recipient, err := age.NewScryptRecipient(password)
+	if err != nil {
+		return failure("snapshot password is invalid", err)
 	}
 	if b.Protection != nil {
 		return failure("snapshot is already protected", nil)
@@ -116,56 +123,83 @@ func writeProtected(ctx context.Context, directory string, output io.Writer, pas
 		return errors.Join(err, encrypted.Close())
 	}
 	archive := tar.NewWriter(compressed)
-	// Serialize the verified metadata, not a second potentially changed read.
-	metadata, marshalErr := json.Marshal(b)
-	if marshalErr != nil {
-		return errors.Join(marshalErr, archive.Close(), compressed.Close(), encrypted.Close())
-	}
-	err = archive.WriteHeader(&tar.Header{Name: "bundle.json", Mode: 0600, Size: int64(len(metadata)), Typeflag: tar.TypeReg})
-	if err == nil {
+	writeManifest := func() error {
+		metadata, err := json.Marshal(b)
+		if err != nil {
+			return err
+		}
+		if err := archive.WriteHeader(&tar.Header{Name: "bundle.json", Mode: 0600, Size: int64(len(metadata)), Typeflag: tar.TypeReg}); err != nil {
+			return err
+		}
 		_, err = archive.Write(metadata)
+		return err
+	}
+	if !fresh {
+		err = writeManifest()
 	}
 	for _, name := range names {
 		if err != nil {
 			break
 		}
-		if err = archiveFile(ctx, root, archive, files[name]); err != nil {
-			break
+		expected := files[name]
+		var actual File
+		actual, err = archiveFileDigest(ctx, root, archive, expected, fresh && expected.SHA256 == "")
+		if err == nil {
+			files[name] = actual
 		}
+	}
+	if err == nil && fresh {
+		for _, m := range b.Machines {
+			for name, file := range m.Files {
+				m.Files[name] = files[file.Path]
+			}
+		}
+		err = writeManifest()
 	}
 	return errors.Join(err, archive.Close(), compressed.Close(), encrypted.Close())
 }
 
-func archiveFile(ctx context.Context, root *os.Root, archive *tar.Writer, expected File) (resultErr error) {
+func archiveFile(ctx context.Context, root *os.Root, archive *tar.Writer, expected File) error {
+	_, err := archiveFileDigest(ctx, root, archive, expected, false)
+	return err
+}
+
+func archiveFileDigest(ctx context.Context, root *os.Root, archive *tar.Writer, expected File, calculate bool) (_ File, resultErr error) {
 	name := expected.Path
 	f, err := root.Open(name)
 	if err != nil {
-		return err
+		return File{}, err
 	}
 	defer func() { resultErr = errors.Join(resultErr, f.Close()) }()
 	info, err := f.Stat()
 	if err != nil {
-		return err
+		return File{}, err
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("snapshot asset is not a regular file: %s", name)
+		return File{}, fmt.Errorf("snapshot asset is not a regular file: %s", name)
 	}
 	if err := archive.WriteHeader(&tar.Header{Name: filepath.ToSlash(name), Mode: 0600, Size: info.Size(), Typeflag: tar.TypeReg}); err != nil {
-		return err
+		return File{}, err
 	}
 	hash := sha256.New()
 	n, err := io.Copy(io.MultiWriter(archive, hash), &contextReader{ctx: ctx, reader: f})
 	if err != nil {
-		return err
+		return File{}, err
 	}
-	if n != expected.Size || hex.EncodeToString(hash.Sum(nil)) != expected.SHA256 {
-		return failure("snapshot asset changed during protection", fmt.Errorf("%s", name))
+	if n != expected.Size || (!calculate && hex.EncodeToString(hash.Sum(nil)) != expected.SHA256) {
+		return File{}, failure("snapshot asset changed during protection", fmt.Errorf("%s", name))
 	}
-	return nil
+	return File{Path: name, Size: n, SHA256: hex.EncodeToString(hash.Sum(nil))}, nil
 }
 
 // Protect publishes a new directory atomically; the input bundle is untouched.
-func Protect(ctx context.Context, directory, output, password string, settings ...compress.Settings) (resultErr error) {
+func Protect(ctx context.Context, directory, output, password string, settings ...compress.Settings) error {
+	return protectWithWriter(ctx, output, password, func(w io.Writer) error {
+		return WriteProtected(ctx, directory, w, password, settings...)
+	})
+}
+
+func protectWithWriter(ctx context.Context, output, password string, write func(io.Writer) error) (resultErr error) {
 	defer func() {
 		if resultErr != nil {
 			resultErr = failure("snapshot protection failed", resultErr)
@@ -188,7 +222,7 @@ func Protect(ctx context.Context, directory, output, password string, settings .
 	}
 	hash := sha256.New()
 	counter := &countWriter{writer: io.MultiWriter(f, hash)}
-	err = WriteProtected(ctx, directory, counter, password, settings...)
+	err = write(counter)
 	err = errors.Join(err, f.Sync(), f.Close())
 	if err != nil {
 		return err
@@ -367,11 +401,16 @@ func (s Service) FreezeProtected(ctx context.Context, stack, output, password st
 	}
 	// Freeze retains its own incomplete staging on uncertain QEMU failures.
 	plain := filepath.Join(staging, "plain")
+	s.captured = &capturedBundle{}
 	if err := s.freeze(ctx, stack, plain); err != nil {
 		return failure("snapshot capture failed; private staging retained at "+staging, err)
 	}
 	defer func() { resultErr = errors.Join(resultErr, os.RemoveAll(staging)) }()
-	return measureCapture(ctx, stack, "compress_encrypt", func() error { return Protect(ctx, plain, output, password, s.Compression) })
+	return measureCapture(ctx, stack, "compress_encrypt", func() error {
+		return protectWithWriter(ctx, output, password, func(w io.Writer) error {
+			return writeProtectedBundle(ctx, s.captured.directory, w, password, s.captured.bundle, true, s.Compression)
+		})
+	})
 }
 
 func (s Service) RestoreProtected(ctx context.Context, directory, password string) (resultErr error) {

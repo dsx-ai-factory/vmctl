@@ -56,7 +56,15 @@ type Runtime interface {
 	Version(context.Context, string) (string, error)
 }
 
+// capturedBundle is private, unpublished capture state. Missing checksums are
+// permitted only here, until the protected writer consumes the completed files.
+type capturedBundle struct {
+	directory string
+	bundle    Bundle
+}
+
 type Service struct {
+	captured              *capturedBundle
 	MigrationBandwidthMiB int64
 	CaptureWorkers        int
 	Disks                 DiskImages
@@ -266,6 +274,11 @@ func (s Service) freeze(ctx context.Context, stack, output string) (resultErr er
 	})
 	if err != nil {
 		return err
+	}
+	if s.captured != nil {
+		s.captured.directory = staging
+		s.captured.bundle = bundle
+		return nil
 	}
 	data, err := json.MarshalIndent(bundle, "", "  ")
 	if err != nil {
