@@ -91,7 +91,7 @@ func (v VolumeConfig) sizeInBytes() (int64, error) {
 	return size, nil
 }
 
-// DiskConfig configures the implicit primary disk attachment.
+// DiskConfig is the normalized primary attachment configured by volumes.default.
 type DiskConfig struct {
 	Controller string `yaml:"controller,omitempty"`
 }
@@ -100,6 +100,8 @@ type VMVolumeConfig struct {
 	Controller string `yaml:"controller,omitempty"`
 	Source     string `yaml:"source"`
 	ReadOnly   bool   `yaml:"read_only,omitempty"`
+
+	attachmentName string
 }
 
 // VMConfig describes a VM declared by a stack. Its stackdiff tags record the
@@ -118,7 +120,7 @@ type VMConfig struct {
 	CPUModel      string                    `yaml:"cpu_model,omitempty" stackdiff:"recreate"`
 	SMBIOS        *SMBIOSConfig             `yaml:"smbios,omitempty" stackdiff:"recreate"`
 	NICModel      string                    `yaml:"nic_model,omitempty" stackdiff:"recreate"`
-	Disk          DiskConfig                `yaml:"disk,omitempty" stackdiff:"recreate"`
+	Disk          DiskConfig                `yaml:"-" stackdiff:"recreate"`
 	FirmwareImage *FirmwareImageConfig      `yaml:"-" stackdiff:"recreate"`
 	Firmware      string                    `yaml:"-" stackdiff:"recreate"`
 	Netboot       *NetbootConfig            `yaml:"netboot,omitempty" stackdiff:"recreate"`
@@ -128,7 +130,7 @@ type VMConfig struct {
 	MemoryMiB     int                       `yaml:"memory_mib,omitempty" stackdiff:"restart"`
 	NICs          []NICConfig               `yaml:"nics,omitempty" stackdiff:"reconcile"`
 	Devices       map[string]VMDeviceConfig `yaml:"devices,omitempty" stackdiff:"restart"`
-	Volumes       []VMVolumeConfig          `yaml:"volumes,omitempty" stackdiff:"restart"`
+	Volumes       []VMVolumeConfig          `yaml:"-" stackdiff:"restart"`
 	AllowEgress   bool                      `yaml:"allow_egress,omitempty" stackdiff:"recreate"`
 	Publish       []PortPublicationConfig   `yaml:"publish,omitempty" stackdiff:"recreate"`
 	Env           map[string]EnvValue       `yaml:"env,omitempty" stackdiff:"recreate"`
@@ -137,6 +139,8 @@ type VMConfig struct {
 	Probes        *ProbeConfig              `yaml:"probes,omitempty" stackdiff:"recreate"`
 	DependsOn     []string                  `yaml:"depends_on,omitempty" stackdiff:"none"`
 	PowerTarget   string                    `yaml:"power_target,omitempty" stackdiff:"none"`
+
+	volumesMapping bool
 }
 
 // TPMConfig attaches a persistent TPM 2.0 to a VM when present. It has no
