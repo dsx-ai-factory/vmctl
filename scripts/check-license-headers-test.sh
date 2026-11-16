@@ -25,27 +25,41 @@ assert_rejected() {
     printf 'License check accepted %s\n' "$1" >&2
     exit 1
   fi
-  if ! grep -Fq "Missing or misplaced MIT header: library/network/tor/$2" "$fixture/output"; then
+  if ! grep -Fq "Missing or misplaced MIT header: $2" "$fixture/output"; then
     cat "$fixture/output" >&2
     exit 1
   fi
 }
 
 printf '! %s\n' "$copyright" > "$config"
-assert_rejected 'an FRR header without a license' frr.conf
+assert_rejected 'an FRR header without a license' library/network/tor/frr.conf
 printf '! %s\n! SPDX-License-Identifier: BSD-3-Clause\n' "$copyright" > "$config"
-assert_rejected 'an FRR header with the wrong license' frr.conf
+assert_rejected 'an FRR header with the wrong license' library/network/tor/frr.conf
 printf '! %s\n! %s\n' "$copyright" "$license" > "$config"
 mv "$config" "$fixture/library/network/tor/networkd.conf"
-assert_rejected 'FRR comments in a non-FRR configuration' networkd.conf
+assert_rejected 'FRR comments in a non-FRR configuration' library/network/tor/networkd.conf
 rm "$fixture/library/network/tor/networkd.conf"
 json="$fixture/library/network/tor/loopback.conf"
 printf '{"type":"loopback"}\n' > "$json"
-assert_rejected 'JSON without a license sidecar' loopback.conf
+assert_rejected 'JSON without a license sidecar' library/network/tor/loopback.conf
 printf '%s\n%s\n' "$copyright" "$license" > "$json.license"
 bash "$fixture/scripts/check-license-headers.sh"
 printf '%s\nSPDX-License-Identifier: BSD-3-Clause\n' "$copyright" > "$json.license"
-assert_rejected 'a sidecar with the wrong license' loopback.conf.license
+assert_rejected 'a sidecar with the wrong license' library/network/tor/loopback.conf.license
 printf '%s\n' "$license" > "$json.license"
-assert_rejected 'a sidecar without copyright' loopback.conf.license
+assert_rejected 'a sidecar without copyright' library/network/tor/loopback.conf.license
+# Source added by the documentation site must participate in header checks.
+printf '%s\n%s\n' "$copyright" "$license" > "$json.license"
+for name in docs.toml template.html; do
+  file="$fixture/$name"
+  printf 'unlicensed fixture\n' > "$file"
+  assert_rejected 'documentation source without a header' "$name"
+  if [[ "$name" == *.html ]]; then
+    printf '<!--\n%s\n%s\n-->\n' "$copyright" "$license" > "$file"
+  else
+    printf '# %s\n# %s\n' "$copyright" "$license" > "$file"
+  fi
+  bash "$fixture/scripts/check-license-headers.sh"
+  rm "$file"
+done
 printf '%s\n' 'License header format regression tests passed.'

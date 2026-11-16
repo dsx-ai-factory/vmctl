@@ -81,7 +81,8 @@ source_files() {
       -o -name '*.yaml' -o -name '*.yml' -o -name '*.hcl' \
       -o -name '*.md' -o -name '*.sql' -o -name '*.service' \
       -o -name '*.conf' -o -name '*.network' -o -name '*.in' \
-      -o -name '*.ipxe' -o -name Dockerfile -o -name Justfile \) \
+      -o -name '*.ipxe' -o -name '*.toml' -o -name '*.html' \
+      -o -name Dockerfile -o -name Justfile \) \
     -print0
   printf '%s\0' "$REPOSITORY_DIR/packaging/apparmor/usr.local.bin.vm"
 }
@@ -109,7 +110,7 @@ while IFS= read -r -d '' file; do
     */SKILL.md)
       check_skill_header "$file" || { report_missing "$file"; status=1; }
       ;;
-    *.md)
+    *.md|*.html)
       check_markdown_header "$file" || { report_missing "$file"; status=1; }
       ;;
     *.sql)
