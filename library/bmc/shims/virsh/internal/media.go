@@ -43,7 +43,29 @@ const (
 	mediaList mediaOperation = iota + 1
 	mediaAttach
 	mediaDetach
+	mediaUpdate
+	mediaAttachEmpty
 )
+
+const mediaAliasPrefix = "ua-bmc-mock-vmedia-"
+
+// renderMediaDevices renders bmc-mock's CD-ROM drives, one per target, empty.
+// bmc-mock finds them in dumpxml at startup, so it does not attach them, and
+// reads the inserted media from domblklist. A DPU BMC uses only ConfigCd.
+func renderMediaDevices() string {
+	var output strings.Builder
+	output.WriteString("  <devices>\n")
+	for _, target := range []string{OSMediaTarget, ConfigMediaTarget} {
+		output.WriteString("    <disk type=\"file\" device=\"cdrom\">\n" +
+			"      <driver name=\"qemu\" type=\"raw\"/>\n" +
+			"      <target dev=\"" + target + "\" bus=\"sata\"/>\n" +
+			"      <readonly/>\n" +
+			"      <alias name=\"" + mediaAliasPrefix + mediaTargetSerial[target] + "\"/>\n" +
+			"    </disk>\n")
+	}
+	output.WriteString("  </devices>\n")
+	return output.String()
+}
 
 type mediaCommand struct {
 	operation mediaOperation
@@ -81,7 +103,7 @@ type virtualMediaXML struct {
 		Name string `xml:"name,attr"`
 		Type string `xml:"type,attr"`
 	} `xml:"driver"`
-	Source struct {
+	Source *struct {
 		Protocol string `xml:"protocol,attr"`
 		Name     string `xml:"name,attr"`
 		Host     struct {
@@ -122,6 +144,26 @@ func (c Client) runMediaCommand(ctx context.Context, command mediaCommand) (stri
 		return "", c.replaceVirtualMedia(ctx, source, target)
 	case mediaDetach:
 		return "", c.removeVirtualMedia(ctx, command.target)
+	case mediaUpdate:
+		target, source, err := mediaUpdateFromXML(command.deviceXML)
+		if err != nil {
+			return "", err
+		}
+		if source == nil {
+			return "", c.removeVirtualMedia(ctx, target)
+		}
+		return "", c.replaceVirtualMedia(ctx, source, target)
+	case mediaAttachEmpty:
+		// Both drives are always present (see renderMediaDevices), so attaching
+		// an empty one changes nothing.
+		target, source, err := mediaUpdateFromXML(command.deviceXML)
+		if err != nil {
+			return "", err
+		}
+		if source != nil {
+			return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC virtual media attach accepts only an empty CD-ROM", Fields: []diagnostic.Field{{Label: "target", Value: target}}, Hint: "change the inserted medium with update-device"}
+		}
+		return "", nil
 	default:
 		return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC virtual media operation is invalid"}
 	}
@@ -138,10 +180,52 @@ func renderBlockList(media []mediaDevice, slots mediaSlots) string {
 	return output.String()
 }
 
-func mediaSourceFromXML(path string) (source *url.URL, target string, returnErr error) {
-	file, err := os.Open(path) // #nosec G304 -- bmc-mock supplies its generated temporary XML path
+func mediaSourceFromXML(path string) (*url.URL, string, error) {
+	device, err := readMediaXML(path)
 	if err != nil {
-		return nil, "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC virtual media XML cannot be read", Fields: []diagnostic.Field{{Label: "expected path", Value: path}}, Cause: err}
+		return nil, "", err
+	}
+	if device.Type != "network" || device.Device != "cdrom" || device.Driver.Name != "qemu" || device.Driver.Type != "raw" || !validMediaTarget(device.Target.Device) || device.Target.Bus != "sata" || device.ReadOnly == nil || device.Alias.Name != mediaAliasPrefix+mediaTargetSerial[device.Target.Device] {
+		return nil, "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC virtual media device is not supported"}
+	}
+	source, err := networkMediaSource(device)
+	if err != nil {
+		return nil, "", err
+	}
+	return source, device.Target.Device, nil
+}
+
+// mediaUpdateFromXML reads the CD-ROM XML bmc-mock pipes to update-device or
+// attach-device. It returns the drive's target and, when the drive holds a
+// medium, its HTTP(S) source; a nil source means an empty drive (eject).
+func mediaUpdateFromXML(path string) (string, *url.URL, error) {
+	device, err := readMediaXML(path)
+	if err != nil {
+		return "", nil, err
+	}
+	if !validMediaTarget(device.Target.Device) || device.Alias.Name != mediaAliasPrefix+mediaTargetSerial[device.Target.Device] || device.Device != "cdrom" || device.Driver.Name != "qemu" || device.Driver.Type != "raw" || device.Target.Bus != "sata" {
+		return "", nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC virtual media device is not supported"}
+	}
+	if device.Source == nil {
+		if device.Type != "file" {
+			return "", nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC virtual media device is not supported"}
+		}
+		return device.Target.Device, nil, nil
+	}
+	if device.Type != "network" {
+		return "", nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC virtual media source must be an HTTP or HTTPS URL"}
+	}
+	source, err := networkMediaSource(device)
+	if err != nil {
+		return "", nil, err
+	}
+	return device.Target.Device, source, nil
+}
+
+func readMediaXML(path string) (device virtualMediaXML, returnErr error) {
+	file, err := os.Open(path) // #nosec G304 -- bmc-mock supplies its generated temporary XML path or /dev/stdin
+	if err != nil {
+		return virtualMediaXML{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC virtual media XML cannot be read", Fields: []diagnostic.Field{{Label: "expected path", Value: path}}, Cause: err}
 	}
 	defer func() {
 		if closeErr := file.Close(); closeErr != nil {
@@ -150,28 +234,35 @@ func mediaSourceFromXML(path string) (source *url.URL, target string, returnErr 
 	}()
 	info, err := file.Stat()
 	if err != nil {
-		return nil, "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC virtual media XML cannot be inspected", Fields: []diagnostic.Field{{Label: "expected path", Value: path}}, Cause: err}
+		return virtualMediaXML{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC virtual media XML cannot be inspected", Fields: []diagnostic.Field{{Label: "expected path", Value: path}}, Cause: err}
 	}
 	if info.Size() > maximumMediaXMLBytes {
-		return nil, "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC virtual media XML is too large"}
+		return virtualMediaXML{}, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC virtual media XML is too large"}
 	}
+	// A pipe reports size 0; the reader limit bounds it.
 	decoder := xml.NewDecoder(io.LimitReader(file, maximumMediaXMLBytes+1))
-	var device virtualMediaXML
 	if err := decoder.Decode(&device); err != nil {
-		return nil, "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC virtual media XML is invalid", Cause: err}
+		return virtualMediaXML{}, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC virtual media XML is invalid", Cause: err}
 	}
 	if err := ensureXMLEOF(decoder); err != nil {
-		return nil, "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC virtual media XML is invalid", Cause: err}
+		return virtualMediaXML{}, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC virtual media XML is invalid", Cause: err}
 	}
-	if device.Type != "network" || device.Device != "cdrom" || device.Driver.Name != "qemu" || device.Driver.Type != "raw" || !validMediaTarget(device.Target.Device) || device.Target.Bus != "sata" || device.ReadOnly == nil || device.Alias.Name != "ua-bmc-mock-vmedia-"+mediaTargetSerial[device.Target.Device] {
-		return nil, "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC virtual media device is not supported"}
+	if decoder.InputOffset() > maximumMediaXMLBytes {
+		return virtualMediaXML{}, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC virtual media XML is too large"}
+	}
+	return device, nil
+}
+
+func networkMediaSource(device virtualMediaXML) (*url.URL, error) {
+	if device.Source == nil {
+		return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC virtual media source is invalid"}
 	}
 	if device.Source.Protocol != "http" && device.Source.Protocol != "https" {
-		return nil, "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC virtual media source protocol is not supported"}
+		return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC virtual media source protocol is not supported"}
 	}
 	host := strings.TrimSpace(device.Source.Host.Name)
 	if host == "" || strings.ContainsAny(host, "/?#@") || !strings.HasPrefix(device.Source.Name, "/") {
-		return nil, "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC virtual media source is invalid"}
+		return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC virtual media source is invalid"}
 	}
 	port := device.Source.Host.Port
 	if port == "" {
@@ -183,9 +274,9 @@ func mediaSourceFromXML(path string) (source *url.URL, target string, returnErr 
 	}
 	portNumber, err := strconv.ParseUint(port, 10, 16)
 	if err != nil || portNumber == 0 {
-		return nil, "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC virtual media source port is invalid"}
+		return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC virtual media source port is invalid"}
 	}
-	return &url.URL{Scheme: device.Source.Protocol, Host: net.JoinHostPort(host, port), Path: device.Source.Name}, device.Target.Device, nil
+	return &url.URL{Scheme: device.Source.Protocol, Host: net.JoinHostPort(host, port), Path: device.Source.Name}, nil
 }
 
 func ensureXMLEOF(decoder *xml.Decoder) error {

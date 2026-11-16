@@ -130,6 +130,14 @@ not part of the core compatibility promise.
 
 ### Fixed
 
+- The BMC `vm-bmc-virsh` shim accepts the virsh forms that newer bmc-mock
+  revisions send at startup and for virtual media: plain `dumpxml power-target`
+  (the live definition), `update-device`, and `attach-device` with `--config`,
+  `--live`, or `--live --config`. Both definitions list bmc-mock's two empty
+  CD-ROM drives, `Cd` at `sdb` and `ConfigCd` at `sdc`; `update-device` inserts
+  or ejects the medium on either drive without touching the other, and
+  attaching an empty drive changes nothing. Before, the plain `dumpxml` was
+  rejected, so the Redfish service of such a bmc-mock exited at startup.
 - The BMC `vm-bmc-virsh` shim accepts `boot-once-network power-target`, which
   arms a one-shot network boot directly, like a network-first `define` but
   without writing domain XML. The daemon already accepted the request; only
