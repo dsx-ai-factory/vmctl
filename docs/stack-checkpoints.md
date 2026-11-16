@@ -38,7 +38,9 @@ version. The bundle is owner-only because execution and disk state can contain
 credentials. Files are flushed and hashed before publication. Fresh protected captures hash
 disk and execution assets while streaming them into the encrypted archive,
 then write the completed manifest as its last tar entry. This avoids a separate
-full read of those assets. Packaging an existing bundle still verifies its
+full read of those assets. Packaging reads assets in 4 MiB chunks with one
+buffer of read-ahead, bounding reader-buffer memory to 8 MiB while overlapping
+reads with checksum calculation and compression. Packaging an existing bundle still verifies its
 recorded checksums. Restore verifies
 all chunks before registering resources and verifies each copy again.
 

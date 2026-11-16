@@ -182,7 +182,7 @@ func archiveFileDigest(ctx context.Context, root *os.Root, archive *tar.Writer, 
 		return File{}, err
 	}
 	hash := sha256.New()
-	n, err := io.Copy(io.MultiWriter(archive, hash), &contextReader{ctx: ctx, reader: f})
+	n, err := copySnapshotAsset(ctx, io.MultiWriter(archive, hash), f, snapshotReadBufferSize, true)
 	if err != nil {
 		return File{}, err
 	}

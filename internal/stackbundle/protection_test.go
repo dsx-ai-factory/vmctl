@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
@@ -164,7 +165,8 @@ func TestProtectedRestoreKeepsManifestAfterCleanup(t *testing.T) {
 }
 
 // Opt-in read-only measurement against an existing bundle. The generated test
-// password remains in memory and encrypted output is counted, not saved.
+// password remains in memory. By default output is discarded; set
+// VM_TEST_SNAPSHOT_OUTPUT to measure a real encrypted file, including flush.
 func TestMeasureProtectedSnapshot(t *testing.T) {
 	directory := os.Getenv("VM_TEST_SNAPSHOT_DIRECTORY")
 	if directory == "" {
@@ -186,12 +188,33 @@ func TestMeasureProtectedSnapshot(t *testing.T) {
 			t.Fatal("invalid concurrent blocks setting")
 		}
 	}
-	output := &countWriter{writer: io.Discard}
+	var destination io.Writer = io.Discard
+	var file *os.File
+	if path := os.Getenv("VM_TEST_SNAPSHOT_OUTPUT"); path != "" {
+		var err error
+		file, err = os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := file.Close(); err != nil {
+				t.Error(err)
+			}
+		}()
+		// Match Protect's ciphertext checksum work as well as its file output.
+		destination = io.MultiWriter(file, sha256.New())
+	}
+	output := &countWriter{writer: destination}
 	start := time.Now()
 	if err := writeProtected(t.Context(), directory, output, rand.Text(), compress.Settings{Level: "fastest", Workers: workers, ParallelBlocks: concurrentBlocks}); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("workers=%d concurrent_blocks=%t encrypted_bytes=%d encrypted_gib=%.6f duration_seconds=%.3f (includes source verification; excludes disk output and upload)", workers, concurrentBlocks, output.n, float64(output.n)/(1<<30), time.Since(start).Seconds())
+	if file != nil {
+		if err := file.Sync(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Logf("workers=%d concurrent_blocks=%t encrypted_bytes=%d encrypted_gib=%.6f duration_seconds=%.3f (includes source verification; disk output enabled=%t; excludes upload)", workers, concurrentBlocks, output.n, float64(output.n)/(1<<30), time.Since(start).Seconds(), file != nil)
 }
 
 func TestProtectionRejectsCorruptionCancellationAndOverwrite(t *testing.T) {
