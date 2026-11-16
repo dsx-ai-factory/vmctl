@@ -22,22 +22,22 @@ naming, and configuration.
 
 ## Capacity and slots
 
-Every machine persists `max_nic_slots`. The canonical default is 8, and the
-supported creation range is 1 through 33. `vm run --max-nic-slots <count>` and
-stack `max_nic_slots` override the default. The value must be at least the
-number of declared managed NICs. The host-provided userspace egress NIC does
-not consume this capacity. Existing capacities and placements up to 16 remain
-unchanged. Capacities above 16 use downstream PCIe ports on both AMD64 and
-ARM64, and place the management egress NIC separately on the root bus. ARM64
-still does not support live managed NIC attachment. Native attachment slot
-numbers remain unchanged for existing configurations.
+There is no configured NIC-count maximum. The retired `max_nic_slots` YAML
+field and `--max-nic-slots` option have been removed. Capacity is determined by
+available PCI endpoint positions in the saved machine topology.
 
-Managed NICs have a stable attachment identity and slot independent from their
-current list position. Attach selects the lowest free slot; detach does not
-renumber the remaining NICs. On the supported live configuration—x86_64 Q35
-with the default `virtio-net-pci` model—QEMU startup reserves one PCIe root port
-per configured slot. A runtime created before this topology was introduced
-must be stopped and started once before it can accept a live attachment.
+Managed NICs have stable identities and logical slots independent of list
+order. The shared hardware planner assigns their guest PCI positions alongside
+volumes, native devices, and controllers. Removing a NIC leaves the others in
+place; adding one uses the first free position. The daemon saves the full PCI
+map and supporting buses before launch and preserves them across restarts.
+
+Live managed NIC attachment is supported on x86_64 Q35 with the default
+`virtio-net-pci` model. Startup prepares the available PCIe root ports so a
+later attach can use a free port without moving another device. A legacy
+runtime must be stopped and started once to acquire the new topology. Its
+first launch with the new planner can change legacy PCI positions; subsequent
+launches use the saved map. ARM64 retains stopped-machine attachment support.
 
 Stopped-machine attach and detach change saved intent only. A subsequent start
 realizes all desired attachments in their stable slots. A running attach
@@ -96,15 +96,13 @@ owns stack NIC membership reconciliation.
 
 ## Stack reconciliation
 
-For an existing stack machine, `vm stack up` accepts a deliberately narrow
-network change: retained NICs must keep the same network, MAC, IP metadata, and
-relative YAML order, while new NICs must be appended after all retained NICs.
-Retained NICs keep their attachment IDs and slots. Appended NICs receive the
-lowest free slot. Pure reordering, insertion before a retained NIC, and changes
-to an existing NIC's MAC or IP metadata remain immutable drift and require
+For an existing stack machine, `vm stack up` preserves retained NIC identities
+and slots. Entries may be reordered and additions may occur anywhere in YAML.
+New NICs use the lowest free logical slot and PCI position. Retained entries
+must keep their network, MAC and IP metadata; changing those values requires
 stack teardown and recreation.
 
-An appended NIC is attached live when the running runtime supports it. A
+A new NIC is attached live when the running runtime supports it. A
 stopped machine receives the complete desired NIC set before normal startup.
 Removing any NIC, reconciling a prepared attachment, or adding to a runtime
 without live-attach support recycles the guest exactly once with the complete

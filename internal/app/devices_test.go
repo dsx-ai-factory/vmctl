@@ -309,12 +309,7 @@ func TestPackagedChipBindingsDoNotUsePCICapacity(t *testing.T) {
 				t.Fatalf("capacity checked before resolving interfaces: %v", err)
 			}
 			plan, err := runtime.Stacks.PrepareUp(t.Context(), StackUpRequest{Config: config})
-			if port == "left" {
-				want := "VM has too many native device attachments\n  VM: node\n  attachments: 14\n  maximum: 13\n  hint: split device attachments across VMs"
-				if err == nil || err.Error() != want {
-					t.Fatalf("error=%v; want %s", err, want)
-				}
-			} else if scenario.address != "" {
+			if port != "left" && scenario.address != "" {
 				want := "power-only device port cannot have a PCI address\n  VM: node\n  attachment: device0\n  hint: omit pci_address from the power-only attachment"
 				if err == nil || err.Error() != want {
 					t.Fatalf("error=%v; want %s", err, want)

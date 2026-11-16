@@ -12,8 +12,8 @@ func TestSwitchPortPoolHasDistinctPCIBusesAndValidEgress(t *testing.T) {
 	for _, arch := range []string{"x86_64", "aarch64"} {
 		for _, native := range []string{"none", "automatic", "explicit"} {
 			t.Run(fmt.Sprintf("%s/native=%s", arch, native), func(t *testing.T) {
-				request := StartRequest{Architecture: arch, CPUs: 2, MemoryMiB: 2048, MaxNICSlots: 33, AllowEgress: true}
-				for i := 0; i < 33; i++ {
+				request := StartRequest{Architecture: arch, CPUs: 2, MemoryMiB: 2048, AllowEgress: true}
+				for i := 0; i < 64; i++ {
 					request.NICs = append(request.NICs, NIC{Slot: i, Tap: fmt.Sprintf("tap%d", i)})
 				}
 				if native != "none" {
@@ -27,12 +27,12 @@ func TestSwitchPortPoolHasDistinctPCIBusesAndValidEgress(t *testing.T) {
 					t.Fatal(err)
 				}
 				joined := strings.Join(args, " ")
-				for i := 0; i < 33; i++ {
-					if !strings.Contains(joined, fmt.Sprintf("id=nic-device-%d,bus=nic-slot-%d,addr=0x0,", i, i)) {
+				for i := 0; i < 64; i++ {
+					if !strings.Contains(joined, fmt.Sprintf("id=nic-device-%d,bus=vm-pci-bus-", i)) {
 						t.Fatalf("missing port %d: %s", i, joined)
 					}
 				}
-				if !strings.Contains(joined, "virtio-net-pci,addr=0x3,netdev=egress") {
+				if !strings.Contains(joined, ",netdev=egress") {
 					t.Fatalf("invalid management address: %s", joined)
 				}
 				addresses := map[string]string{}

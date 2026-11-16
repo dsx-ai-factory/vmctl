@@ -66,9 +66,7 @@ func MachineDifferences(spec ResolvedMachineSpec, machine domain.Machine) []Fiel
 	if spec.MemoryMiB != machine.MemoryMiB {
 		differences = append(differences, FieldMemory)
 	}
-	if spec.MaxNICSlots != machine.MaxNICSlots {
-		differences = append(differences, FieldMaxNICSlots)
-	}
+
 	if spec.NICModel != machine.NICModel {
 		differences = append(differences, FieldNICModel)
 	}

@@ -221,6 +221,15 @@ slot of each inserted medium, unique per machine and empty for data volumes.
 Inserted media take slots in attachment order; a target held at most one
 before, so existing media keep slot 0 and their guest serial.
 
+Migration 53 stores per-machine network boot protocol selection.
+
 Migration 54 adds `machine_tpm`, recording which machines have a persistent TPM
 2.0. Existing machines default to no TPM. The TPM state itself is a file set in
 the machine's storage directory, not a database row.
+
+Migration 55 removes the machine and runtime NIC-capacity columns and adds a
+persistent hardware-layout record plus the prepared runtime's PCI map. Clearing
+a runtime retains the machine layout. Machines that have never recorded a map
+receive one on their next launch; legacy addresses can change on that launch.
+Subsequent launches, removals, and additions preserve retained assignments.
+The YAML `max_nic_slots` field and CLI `--max-nic-slots` option are removed.

@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -18,12 +18,13 @@ import (
 	"github.com/NVIDIA/vmctl/internal/devicecore/transport"
 	"github.com/NVIDIA/vmctl/internal/deviceipc"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
-	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/pciplan"
 	"github.com/NVIDIA/vmctl/pkg/device"
 	"golang.org/x/sys/unix"
 )
 
 type NativeDevice struct {
+	ID                  string
 	Parameters          map[string]string
 	NetworkFile         *os.File
 	NetworkRequired     bool
@@ -55,58 +56,34 @@ func nativeDeviceArguments(request StartRequest, runtime Runtime, isa, machine s
 	if !((isa == "x86_64" && board == "q35") || (isa == "aarch64" && board == "virt")) {
 		return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "native PCI devices require x86_64 q35 or aarch64 virt guests"}
 	}
-	addresses := make([]string, len(request.Devices))
-	for i, d := range request.Devices {
-		addresses[i] = d.PCIAddress
-	}
-	buses, err := domain.NativePCIBuses(addresses)
-	if err != nil {
-		return nil, err
-	}
-	slots := nativeDeviceSlots(request, isa)
-	if buses == nil && len(request.Devices) > len(slots) {
-		return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "native PCI device capacity is exhausted",
-			Fields: []diagnostic.Field{{Label: "requested attachments", Value: strconv.Itoa(len(request.Devices))}, {Label: "available slots", Value: strconv.Itoa(len(slots))}, {Label: "PCI slot range", Value: "0x12 through 0x1e"}},
-			Hint:   "reduce native device attachments or directly attached NICs"}
-	}
-	var args []string
-	if buses != nil {
-		if err := validateExplicitNativeSlots(request, isa); err != nil {
+	if request.Hardware == nil {
+		planned, err := planHardwareForHost(request, isa)
+		if err != nil {
 			return nil, err
 		}
-		// Reserve every downstream bus, including gaps. Firmware enumerates
-		// these root ports before NIC ports in ascending PCI function order.
-		// Keep the default bus reservation: an explicit zero makes SeaBIOS
-		// emit invalid subordinate bus numbers, which Linux then renumbers.
-		for bus := 1; bus <= domain.MaximumNativeDeviceAttachments; bus++ {
-			args = append(args, "-device", fmt.Sprintf("pcie-root-port,id=vm-native-bus-%d,chassis=%d,slot=%d,bus=pcie.0,addr=0x%x.%d,multifunction=on", bus, 32+bus, 17+bus, 0x10+(bus-1)/8, (bus-1)%8))
-		}
+		request = planned
 	}
+	var args []string
 	order := make([]int, len(request.Devices))
-	functions := make([]int, len(request.Devices))
-	counts := make(map[int]int)
+	positions := make([]pciplan.Assignment, len(request.Devices))
 	for i, d := range request.Devices {
+		position, err := request.Hardware.Lookup(nativeIdentity(d, i))
+		if err != nil {
+			return nil, err
+		}
+		positions[i] = position
 		order[i] = i
-		if buses != nil {
-			counts[buses[i]]++
-		}
-		if d.PCIAddress != "" {
-			functions[i] = int(d.PCIAddress[11] - '0')
-		}
 	}
-	if buses != nil {
-		sort.SliceStable(order, func(i, j int) bool {
-			a, b := order[i], order[j]
-			if buses[a] != buses[b] {
-				return buses[a] < buses[b]
-			}
-			return functions[a] < functions[b]
-		})
-	}
-	// Reserve slot zero for PFs; shared-bus VFs occupy disjoint ranges above it.
-	nextVF := make(map[int]int)
+	slices.SortStableFunc(order, func(i, j int) int {
+		a, b := positions[i].Address, positions[j].Address
+		return a.Bus*256 + a.Devfn() - b.Bus*256 - b.Devfn()
+	})
 	for _, i := range order {
 		d := request.Devices[i]
+		placement, err := request.Hardware.Lookup(nativeIdentity(d, i))
+		if err != nil {
+			return nil, err
+		}
 		if d.NetworkRequired && d.NetworkFile == nil {
 			return nil, &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "device network descriptor is missing"}
 		}
@@ -123,20 +100,10 @@ func nativeDeviceArguments(request StartRequest, runtime Runtime, isa, machine s
 		if i != 0 {
 			suffix = "-" + strconv.Itoa(i)
 		}
-		port := "vm-native-port" + suffix
-		if buses != nil {
-			port = fmt.Sprintf("vm-native-bus-%d", buses[i])
-		}
+		port := pciplan.BusName(placement.Address.Bus)
 		pci := d.Interface.PCI
-		addr := "0"
-		if functions[i] != 0 {
-			addr = fmt.Sprintf("0.%d", functions[i])
-		}
+		addr := placement.Address.QEMU()
 		frontend := fmt.Sprintf("vmctl-pci,id=vm-native-device%s,bus=%s,addr=%s,library=%s,config=%s,vendor-id=%d,device-id=%d,class-id=%d,revision=%d", suffix, port, addr, escape(d.Library), escape(config), pci.VendorID, pci.DeviceID, pci.ClassID, pci.Revision)
-		shared := buses != nil && counts[buses[i]] > 1
-		if shared {
-			frontend += ",multifunction=on"
-		}
 		for bar, size := range d.Interface.BARs {
 			frontend += fmt.Sprintf(",bar%d-size=%d", bar, size)
 		}
@@ -172,21 +139,7 @@ func nativeDeviceArguments(request StartRequest, runtime Runtime, isa, machine s
 		}
 		if v := d.Interface.SRIOV; v != nil {
 			frontend += fmt.Sprintf(",sriov-vfs=%d,vf-device-id=%d", v.TotalVFs, v.DeviceID)
-			if shared {
-				bus := buses[i]
-				start := nextVF[bus]
-				if start == 0 {
-					start = 8
-				}
-				end := start + int(v.TotalVFs)
-				if end > 256 {
-					return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "native PCI VF address capacity is exhausted",
-						Fields: []diagnostic.Field{{Label: "PCI bus", Value: fmt.Sprintf("0000:%02x", bus)}},
-						Hint:   "reduce total VF capacity on this bus to at most 248 or place PFs on separate buses"}
-				}
-				frontend += fmt.Sprintf(",vf-offset=%d", start-functions[i])
-				nextVF[bus] = end
-			}
+			frontend += fmt.Sprintf(",vf-offset=%d", placement.VFFirst-placement.Address.Devfn())
 			if v.Dynamic {
 				frontend += ",dynamic-vfs=on"
 			}
@@ -194,10 +147,7 @@ func nativeDeviceArguments(request StartRequest, runtime Runtime, isa, machine s
 		if d.Interface.DMA {
 			frontend += ",dma=on"
 		}
-		if buses == nil {
-			args = append(args, "-device", fmt.Sprintf("pcie-root-port,id=vm-native-port%s,chassis=%d,slot=%d,bus=pcie.0,addr=0x%x", suffix, 33+i, 18+i, slots[i]))
-		}
-		args = append(args, "-device", frontend)
+		args = append(args, "-device", frontend+",multifunction=on")
 	}
 	return args, nil
 }
@@ -217,36 +167,6 @@ func hasDeferredNativeDevices(request StartRequest) bool {
 	}
 	return false
 }
-
-// Native root ports are emitted before QEMU auto-places disks. The window is
-// above the NIC hotplug root ports (0x10/0x11) and below q35's ICH9 slot (0x1f).
-// Legacy NICs and egress use explicit addresses; reserve those here as well.
-func nativeDeviceSlots(request StartRequest, isa string) []int {
-	occupied := make(map[string]bool)
-	if usesNetworkRootPorts(request, isa) {
-		for slot := 0; slot < request.MaxNICSlots; slot++ {
-			occupied[fmt.Sprintf("0x%x", 0x10+slot/8)] = true
-		}
-	}
-	if !usesNetworkRootPorts(request, isa) {
-		for i, nic := range request.NICs {
-			if nic.Tap != "" {
-				occupied[pciAddress(i)] = true
-			}
-		}
-	}
-	if request.AllowEgress {
-		occupied[egressPCIAddress(request)] = true
-	}
-	slots := make([]int, 0, domain.MaximumNativeDeviceAttachments)
-	for slot := 0x12; slot < 0x12+domain.MaximumNativeDeviceAttachments; slot++ {
-		if !occupied[fmt.Sprintf("0x%x", slot)] {
-			slots = append(slots, slot)
-		}
-	}
-	return slots
-}
-
 func writeDeviceConfigurations(directory *os.File, directoryPath string, devices []NativeDevice) error {
 	for i, d := range devices {
 		if err := d.Configuration.Validate(); err != nil {

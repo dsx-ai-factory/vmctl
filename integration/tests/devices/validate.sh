@@ -110,7 +110,7 @@ multiple_pair() {
 
 exercise_multiple() {
   vm_for "$LOCAL_STATE" shell multiple-host -- sh -ceu '
-    for address in 0000:01:00.0 0000:03:00.0; do
+    for address in 0000:01:00.0 0000:20:05.0; do
       path=/sys/bus/pci/devices/$address
       test "$(cat "$path/vendor")" = 0x1234
       test "$(cat "$path/device")" = 0x11f0

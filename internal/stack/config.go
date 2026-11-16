@@ -119,10 +119,9 @@ type VMConfig struct {
 	HugetlbBacked bool                      `yaml:"hugetlb_backed,omitempty" stackdiff:"restart"`
 	TPM           *TPMConfig                `yaml:"tpm,omitempty" stackdiff:"restart"`
 	MemoryMiB     int                       `yaml:"memory_mib,omitempty" stackdiff:"restart"`
-	MaxNICSlots   *int                      `yaml:"max_nic_slots,omitempty" stackdiff:"recreate"`
 	NICs          []NICConfig               `yaml:"nics,omitempty" stackdiff:"reconcile"`
-	Devices       map[string]VMDeviceConfig `yaml:"devices,omitempty" stackdiff:"recreate"`
-	Volumes       []VMVolumeConfig          `yaml:"volumes,omitempty" stackdiff:"recreate"`
+	Devices       map[string]VMDeviceConfig `yaml:"devices,omitempty" stackdiff:"restart"`
+	Volumes       []VMVolumeConfig          `yaml:"volumes,omitempty" stackdiff:"restart"`
 	AllowEgress   bool                      `yaml:"allow_egress,omitempty" stackdiff:"recreate"`
 	Publish       []PortPublicationConfig   `yaml:"publish,omitempty" stackdiff:"recreate"`
 	Env           map[string]EnvValue       `yaml:"env,omitempty" stackdiff:"recreate"`

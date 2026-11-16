@@ -48,8 +48,8 @@ validates a read-only raw device at one of bmc-mock's two drives, the
 operating-system `Cd` at `sdb` or the configuration `ConfigCd` at `sdc`, fetches
 its HTTP(S) block image into a bounded temporary file, and composes daemon
 `list`, `create`, `insert`, `eject`, and `destroy` operations. Each drive holds
-one medium, so a target holds at most two; replacing or detaching one drive's
-medium never touches the other's. The shim records which medium backs each
+one medium; replacing or detaching one drive's medium never touches the other's.
+The shim exposes two drives; vmctl itself has no inserted-media count quota. The shim records which medium backs each
 drive in `/var/lib/vm-bmc-virsh/media-slots.json`, on the named Podman volume
 `vm-bmc-virsh-media` that `run-bmc-mock.sh` mounts into the BMC container, so the
 record survives container recreation like the media themselves. The shim creates

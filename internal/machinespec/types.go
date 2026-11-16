@@ -30,7 +30,6 @@ const (
 	FieldMemory             Field = "memory"
 	FieldHugetlbBacked      Field = "hugetlb-backed"
 	FieldTPM                Field = "tpm"
-	FieldMaxNICSlots        Field = "max-nic-slots"
 	FieldNICModel           Field = "nic-model"
 	FieldFirmware           Field = "firmware"
 	FieldNetbootProtocols   Field = "netboot-protocols"
@@ -58,8 +57,6 @@ type Overrides struct {
 	HugetlbBacked      bool
 	TPM                bool
 	MemoryMiB          int
-	MaxNICSlots        int
-	MaxNICSlotsSet     bool
 	AllowEgress        bool
 	Environment        map[string]string
 	ProbeOverride      *domain.ProbeOverride
@@ -112,7 +109,6 @@ type ResolvedMachineSpec struct {
 	HugetlbBacked      bool
 	TPM                bool
 	MemoryMiB          int
-	MaxNICSlots        int
 	NICModel           string
 	Firmware           string
 	FirmwareImage      string

@@ -107,7 +107,7 @@ func newStartRecoveryFixture(t *testing.T) startRecoveryFixture {
 	store := state.MustNew(t.TempDir())
 	machine := domain.Machine{
 		ID: recoveryMachineID, Name: "node", DiskPath: "/images/node.qcow2",
-		Arch: "x86_64", CPUs: 2, MemoryMiB: 1024, MaxNICSlots: 4, State: domain.MachineStopped,
+		Arch: "x86_64", CPUs: 2, MemoryMiB: 1024, State: domain.MachineStopped,
 	}
 	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)

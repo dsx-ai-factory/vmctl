@@ -16,6 +16,7 @@ import (
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/ociregistry"
+	"github.com/NVIDIA/vmctl/internal/pciplan"
 	"gopkg.in/yaml.v3"
 )
 
@@ -63,14 +64,30 @@ func (c Config) validateDevices() error {
 		if len(vm.Devices) != 0 && c.Version != FormatVersionV5 && c.Version != FormatVersionV6 && c.Version != FormatVersionV7 {
 			return fmt.Errorf("VM %q devices require stack format 0.5", name)
 		}
-		var addresses []string
+		addresses := map[pciplan.Address]string{}
+		byBinding := map[string]pciplan.Address{}
 		for _, binding := range SortedKeys(vm.Devices) {
 			if address := vm.Devices[binding].PCIAddress; address != "" {
-				addresses = append(addresses, address)
+				parsed, err := pciplan.Parse(address)
+				if err != nil {
+					return fmt.Errorf("VM %q attachment %q: %w", name, binding, err)
+				}
+				if owner, ok := addresses[parsed]; ok {
+					return pciplan.Collision(name, parsed, binding, owner)
+				}
+				addresses[parsed] = binding
+				byBinding[binding] = parsed
 			}
 		}
-		if _, err := domain.NativePCIBuses(addresses); err != nil {
-			return fmt.Errorf("VM %q: %w", name, err)
+		for _, binding := range SortedKeys(byBinding) {
+			address := byBinding[binding]
+			if address.Function != 0 {
+				zero := address
+				zero.Function = 0
+				if _, ok := addresses[zero]; !ok {
+					return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "PCI function zero is missing", Fields: []diagnostic.Field{{Label: "machine", Value: name}, {Label: "device", Value: binding}, {Label: "expected PCI address", Value: zero.String()}}, Hint: "assign function zero before using other functions of the same slot"}
+				}
+			}
 		}
 		for _, binding := range SortedKeys(vm.Devices) {
 			attachment := vm.Devices[binding]

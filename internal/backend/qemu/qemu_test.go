@@ -633,7 +633,7 @@ func TestStartBuildsDirectQEMUCommand(t *testing.T) {
 		t.Fatalf("executable = %q", runner.name)
 	}
 	joined := strings.Join(runner.args, " ")
-	for _, want := range []string{"q35,accel=kvm", "-smp 4", "-m 4096", "/images/node.qcow2", "file=/machines/id/config-drive.img,if=virtio,format=raw,readonly=on", "file=/volumes/data.raw,if=none,id=vm-volume-0,format=raw", "serial=aa000000000040008000", "file=/volumes/media.raw,if=none,id=vm-volume-1,format=raw,readonly=on", "serial=" + domain.MediaVolumeSerial("bmc-id", "target-id", 0), runtime.QMPPath, "ifname=vmtabcdef", "stream,id=egress", "bootindex=2", "bootindex=1", "strict=on", "pcie-root-port,id=nic-slot-0", "id=nic-device-0,bus=nic-slot-0,addr=0x0", "addr=0x4,netdev=egress", "addr=0x5,guest-cid=42"} {
+	for _, want := range []string{"q35,accel=kvm", "-smp 4", "-m 4096", "/images/node.qcow2", "file=/machines/id/config-drive.img,if=none,id=vm-config-disk,format=raw,readonly=on", "file=/volumes/data.raw,if=none,id=vm-volume-0,format=raw", "serial=aa000000000040008000", "file=/volumes/media.raw,if=none,id=vm-volume-1,format=raw,readonly=on", "serial=" + domain.MediaVolumeSerial("bmc-id", "target-id", 0), runtime.QMPPath, "ifname=vmtabcdef", "stream,id=egress", "bootindex=2", "bootindex=1", "strict=on", "pcie-root-port,id=vm-pci-bus-5", "id=nic-device-0,bus=vm-pci-bus-5,addr=0x0.0", "bus=vm-pci-bus-6,addr=0x0.0,multifunction=on,netdev=egress", "bus=vm-pci-bus-7,addr=0x0.0,multifunction=on,guest-cid=42"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("QEMU args missing %q: %s", want, joined)
 		}
@@ -704,12 +704,12 @@ func TestStartPassesTapFileDescriptorAndPersistsNetworkNamespace(t *testing.T) {
 		t.Fatalf("executable = %q, want direct QEMU", runner.name)
 	}
 	joined := strings.Join(runner.args, " ")
-	for _, want := range []string{"tap,id=nic-netdev-0,fd=3", "id=nic-device-0,bus=nic-slot-0,addr=0x0,netdev=nic-netdev-0"} {
+	for _, want := range []string{"tap,id=nic-netdev-0,fd=3", "id=nic-device-0,bus=vm-pci-bus-1,addr=0x0.0,multifunction=on,netdev=nic-netdev-0"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("namespaced QEMU args missing %q: %s", want, joined)
 		}
 	}
-	if len(runner.files) != 1 || runtime.NamespacePID != 4242 || len(runtime.NICs) != 1 || runtime.NICs[0].NamespacePID != 4242 || runtime.NetworkTopologyVersion != 1 || runtime.MaxNICSlots != 8 {
+	if len(runner.files) != 1 || runtime.NamespacePID != 4242 || len(runtime.NICs) != 1 || runtime.NICs[0].NamespacePID != 4242 || runtime.NetworkTopologyVersion != toolqemu.NetworkTopologyVersion {
 		t.Fatalf("runtime/files = %#v/%d, want one TAP and per-network namespace", runtime, len(runner.files))
 	}
 }
@@ -762,8 +762,8 @@ func TestStartPassesOrderedMultiNICFileDescriptors(t *testing.T) {
 	}
 	joined := strings.Join(runner.args, " ")
 	for _, want := range []string{
-		"tap,id=nic-netdev-0,fd=3", "id=nic-device-0,bus=nic-slot-0,addr=0x0,netdev=nic-netdev-0,mac=02:00:00:00:00:11",
-		"tap,id=nic-netdev-1,fd=4", "id=nic-device-1,bus=nic-slot-1,addr=0x0,netdev=nic-netdev-1,mac=02:00:00:00:00:12", "addr=0x7,netdev=egress",
+		"tap,id=nic-netdev-0,fd=3", "id=nic-device-0,bus=vm-pci-bus-1,addr=0x0.0,multifunction=on,netdev=nic-netdev-0,mac=02:00:00:00:00:11",
+		"tap,id=nic-netdev-1,fd=4", "id=nic-device-1,bus=vm-pci-bus-2,addr=0x0.0,multifunction=on,netdev=nic-netdev-1,mac=02:00:00:00:00:12", "bus=vm-pci-bus-3,addr=0x0.0,multifunction=on,netdev=egress",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("multi-NIC QEMU args missing %q: %s", want, joined)
@@ -782,10 +782,16 @@ func TestAttachNetworkPassesStableSlotAndTapDescriptorToQMP(t *testing.T) {
 		t.Fatal(err)
 	}
 	machine := domain.Machine{
-		ID: "machine-id", Name: "node", Arch: "x86_64", MaxNICSlots: 8,
-		Runtime: &domain.Runtime{QMPPath: "/run/qmp.sock", NetworkTopologyVersion: 1, MaxNICSlots: 8},
+		ID: "machine-id", Name: "node", Arch: "x86_64", Runtime: &domain.Runtime{QMPPath: "/run/qmp.sock", NetworkTopologyVersion: 1},
 	}
 	nic := domain.MachineNIC{AttachmentID: "data-id", Slot: 2, NetworkID: "data-id", NetworkName: "data", MAC: "02:00:00:00:00:02"}
+	planned, planErr := toolqemu.PlanHardware(toolqemu.StartRequest{Name: machine.Name, NICs: []toolqemu.NIC{{AttachmentID: nic.AttachmentID, Slot: nic.Slot}}})
+	if planErr != nil {
+		t.Fatal(planErr)
+	}
+	machine.Runtime.NetworkTopologyVersion = toolqemu.NetworkTopologyVersion
+	machine.Runtime.Hardware = planned.Hardware
+
 	runtimeNIC, err := backend.AttachNetwork(t.Context(), machine, nic, domain.NICAttachment{
 		AttachmentID: nic.AttachmentID, Slot: nic.Slot, NetworkID: nic.NetworkID, Tap: "tap-data", NamespacePID: 4242, TapFile: tap,
 	})
@@ -910,7 +916,7 @@ func TestCommandAppliesHardwareProfile(t *testing.T) {
 		t.Fatalf("ordinary runtime does not record its serial console: runtime=%#v args=%q", runtime, runner.args)
 	}
 	joined := strings.Join(runner.args, " ")
-	for _, want := range []string{"virt,accel=tcg", "-cpu max", "-bios /firmware/aavmf.fd", "e1000,addr=0x3"} {
+	for _, want := range []string{"virt,accel=tcg", "-cpu max", "-bios /firmware/aavmf.fd", "e1000,id=nic-device-0,bus=vm-pci-bus-1,addr=0x0.0"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("profiled QEMU args missing %q: %s", want, joined)
 		}

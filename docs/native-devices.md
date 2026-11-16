@@ -242,24 +242,21 @@ bounded queues; a QEMU virtual-clock timer samples the interrupt level on the
 QEMU thread. No Go-created thread calls QEMU APIs. The Go runtime stays loaded
 until QEMU exits.
 
-The prototype supports Linux hosts, x86_64 q35 and aarch64 virt guests, up to 13
-native attachments per VM, one to six contiguous 32-bit memory BARs per
+The prototype supports Linux hosts, x86_64 q35 and aarch64 virt guests, one to six contiguous 32-bit memory BARs per
 attachment, and a choice of INTx, MSI-X, or no interrupts. MSI-X reserves BAR5,
 leaving up to five model BARs. BAR sizes must be powers of two from 4 KiB through 1 GiB.
 All BARs are non-prefetchable memory; I/O BARs and 64-bit BARs are not supported.
-Attachments use the existing `vms.<name>.devices` map and are placed in binding-name
-order. Each gets its own PCI root port, model instance and private launch
-configuration. With no `pci_address` overrides, root ports use available PCI slots `0x12` through `0x1e`; directly
-attached NICs and egress can reduce that capacity. Startup rejects attachments
-that do not fit. An unchanged configuration retains its placement across restart,
-with placement independent of each port's PCI identity and BAR layout. Attachments
-may set `pci_address: "0000:03:00.0"` alongside `source` and `port` to select
-the guest-visible endpoint address. Supported endpoints range from
-`0000:01:00.0` through `0000:0d:00.7`. Explicit addresses are reserved first;
-automatic attachments then take incrementing free buses in binding-name order.
-Overrides use a dedicated layout that can change other automatic addresses;
-see the [stack specification](stack-file-specification.md) for conflicts and
-compatibility rules. Changing an override requires teardown and recreation.
+Attachments use the existing `vms.<name>.devices` map. Each has its own model
+instance and private launch configuration. A shared hardware planner reserves
+explicit `pci_address` requests and VF ranges before assigning automatic
+endpoints alongside disks, NICs and controllers. Addresses use
+`0000:bb:ss.f` with buses `00`–`ff`, slots `00`–`1f`, and functions `0`–`7`,
+subject to machine-owned positions and the supporting topology. There is no
+native-device count quota. The daemon persists positions before launch;
+removing an attachment leaves surviving devices in place, and new automatic
+attachments reuse the first free positions. See the
+[stack specification](stack-file-specification.md) for migration and collision
+behavior.
 
 Migration and hotplug are disabled. There is no shared-memory or zero-copy assumption between endpoints. Each endpoint owns its
 local register state. Messages are ordered within a connection, but messages

@@ -33,6 +33,13 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 			return "", nil, err
 		}
 	}
+	var err error
+	request.GuestAgent = request.GuestAgent || qemuRuntime.GuestAgentPath != ""
+	request, err = planHardwareForHost(request, hostArchitecture)
+	if err != nil {
+		return "", nil, err
+	}
+	placements := pciArguments(request.Hardware)
 	var machineType string
 	executable, guestISA, err := systemEmulator(request.Architecture, hostArchitecture)
 	if err != nil {
@@ -123,6 +130,7 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		"-smp", strconv.Itoa(request.CPUs),
 		"-m", strconv.Itoa(request.MemoryMiB),
 		"-display", "none",
+		"-vga", "none",
 		"-daemonize",
 		"-pidfile", qemuRuntime.PIDFile,
 		"-qmp", "unix:" + qemuRuntime.QMPPath + ",server=on,wait=off",
@@ -138,6 +146,7 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		// guest RAM before boot. Never fall back to ordinary pages.
 		args = append(args, "-object", fmt.Sprintf("memory-backend-memfd,id=vm-ram,size=%dM,hugetlb=on,prealloc=on", request.MemoryMiB))
 	}
+	args = append(args, pciBusArguments(request.Hardware)...)
 	nativeArgs, err := nativeDeviceArguments(request, qemuRuntime, guestISA, machineType)
 	if err != nil {
 		return "", nil, err
@@ -198,13 +207,13 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 			args = append(args,
 				"-object", "iothread,id=vm-root-io",
 				"-drive", "file="+request.DiskPath+",if=none,id=vm-root-disk,format=qcow2,cache=none",
-				"-device", "virtio-blk-pci,id=vm-root-device,drive=vm-root-disk,bootindex="+strconv.Itoa(bootIndex)+",iothread=vm-root-io")
+				"-device", "virtio-blk-pci,id=vm-root-device,drive=vm-root-disk,bootindex="+strconv.Itoa(bootIndex)+",iothread=vm-root-io"+placements["root-disk"])
 		} else {
-			args = append(args, "-drive", "file="+request.DiskPath+",if=virtio,format=qcow2,cache=none")
+			args = append(args, "-drive", "file="+request.DiskPath+",if=none,id=vm-root-disk,format=qcow2,cache=none", "-device", "virtio-blk-pci,id=vm-root-device,drive=vm-root-disk"+placements["root-disk"])
 		}
 	}
 	if request.ConfigDrivePath != "" {
-		args = append(args, "-drive", "file="+request.ConfigDrivePath+",if=virtio,format=raw,readonly=on")
+		args = append(args, "-drive", "file="+request.ConfigDrivePath+",if=none,id=vm-config-disk,format=raw,readonly=on", "-device", "virtio-blk-pci,id=vm-config-device,drive=vm-config-disk"+placements["config-drive"])
 	}
 	if indexedDiskBoot {
 		// AAVMF consumes per-device boot indexes. Strict mode prevents an
@@ -215,11 +224,11 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		args = append(args, "-boot", "strict=on")
 	}
 	if request.VsockCID >= 3 {
-		args = append(args, "-device", "vhost-vsock-pci,addr=0x5,guest-cid="+strconv.FormatUint(uint64(request.VsockCID), 10))
+		args = append(args, "-device", "vhost-vsock-pci"+placements["vsock"]+",guest-cid="+strconv.FormatUint(uint64(request.VsockCID), 10))
 	}
 	if qemuRuntime.GuestAgentPath != "" {
 		args = append(args,
-			"-device", "virtio-serial-pci,addr=0x6,id=probe-serial-bus",
+			"-device", "virtio-serial-pci,id=probe-serial-bus"+placements["guest-agent"],
 			"-chardev", "socket,id=probe-qga,path="+qemuRuntime.GuestAgentPath+",server=on,wait=off",
 			"-device", "virtserialport,bus=probe-serial-bus.0,chardev=probe-qga,name=org.qemu.guest_agent.0")
 	}
@@ -233,15 +242,6 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 			"-chardev", "socket,id=vm-tpm-chardev,path="+qemuRuntime.TPMSocketPath,
 			"-tpmdev", "emulator,id=vm-tpm,chardev=vm-tpm-chardev",
 			"-device", tpmDevice(guestISA)+",tpmdev=vm-tpm")
-	}
-	if usesNetworkRootPorts(request, hostArchitecture) {
-		maxSlots := request.MaxNICSlots
-		if maxSlots == 0 {
-			maxSlots = 8
-		}
-		for slot := 0; slot < maxSlots; slot++ {
-			args = append(args, "-device", rootPortAt(slot, explicitNativePlacement(request)))
-		}
 	}
 	nicModel := request.NICModel
 	if nicModel == "" {
@@ -260,21 +260,16 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 				backendID += "-" + strconv.Itoa(index)
 			}
 		}
-		device := nicModel + ",addr=" + pciAddress(index) + ",netdev=" + backendID
-		if usesNetworkRootPorts(request, hostArchitecture) {
-			deviceID := nic.DeviceID
-			if deviceID == "" {
-				deviceID = "nic-device-" + strconv.Itoa(nic.Slot)
-			}
-			device = nicModel + ",id=" + deviceID + ",bus=nic-slot-" + strconv.Itoa(nic.Slot) + ",addr=0x0,netdev=" + backendID
+		deviceID := nic.DeviceID
+		if deviceID == "" {
+			deviceID = "nic-device-" + strconv.Itoa(nic.Slot)
 		}
+		device := nicModel + ",id=" + deviceID + placements[nicIdentity(nic)] + ",netdev=" + backendID
 		if nic.MAC != "" {
 			device += ",mac=" + nic.MAC
 		}
 		if indexedNetworkBoot && !indexedNetworkBootAssigned {
-			if !usesNetworkRootPorts(request, hostArchitecture) {
-				device += ",id=" + networkBootDeviceID
-			}
+
 			device += ",bootindex=1"
 			indexedNetworkBootAssigned = true
 		}
@@ -287,14 +282,14 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 	}
 	if request.AllowEgress {
 		usernet := "stream,id=egress,server=off,addr.type=unix,addr.path=" + strings.ReplaceAll(filepath.Join(filepath.Dir(qemuRuntime.QMPPath), "egress.sock"), ",", ",,") + ",reconnect-ms=1000"
-		device := nicModel + ",addr=" + egressPCIAddress(request) + ",netdev=egress"
+		device := nicModel + placements["egress"] + ",netdev=egress"
 		if indexedNetworkBoot && !indexedNetworkBootAssigned {
 			device += ",id=" + networkBootDeviceID + ",bootindex=1"
 			indexedNetworkBootAssigned = true
 		}
 		args = append(args, "-netdev", usernet, "-device", device)
 	}
-	args = append(args, volumeArguments(request)...)
+	args = append(args, volumeArguments(request, placements)...)
 	if request.ObserveLifecycle {
 		args = append(args, "-qmp", "unix:"+LifecycleSocket(qemuRuntime.QMPPath)+",server=on,wait=off")
 	}
@@ -312,11 +307,8 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 // during a one-time media boot.
 const mediaBootIndexBase = 10
 
-// volumeArguments attaches data and media volumes. They follow every device
-// with an explicit PCI address so that QEMU's automatic placement cannot give
-// a volume a slot reserved for a NIC, vsock or the probe serial bus; emitted
-// before the NICs, a volume took slot 0x3 whenever a config drive was present
-// and QEMU refused to start.
+// volumeArguments emits the volume frontends using their precomputed positions.
+// Command-line emission order does not participate in PCI allocation.
 //
 // While a one-time media boot is armed, the other inserted media follow the
 // disk in the boot order, because firmware connects only boot-order devices:
@@ -324,7 +316,7 @@ const mediaBootIndexBase = 10
 // configuration image. Otherwise media are not in the boot order, so an
 // unbootable disk never falls through to an inserted medium. Data volumes are
 // never in the boot order.
-func volumeArguments(request StartRequest) []string {
+func volumeArguments(request StartRequest, placements map[string]string) []string {
 	var args []string
 	for index, volume := range request.Volumes {
 		driveID := "vm-volume-" + strconv.Itoa(index)
@@ -339,6 +331,7 @@ func volumeArguments(request StartRequest) []string {
 		} else if volume.Media && request.BootOnceVolumeID != "" {
 			device += ",bootindex=" + strconv.Itoa(mediaBootIndexBase+index)
 		}
+		device += placements[volumeIdentity(volume, index)]
 		args = append(args, "-drive", drive, "-device", device)
 	}
 	return args
@@ -386,7 +379,7 @@ func needsOneShotNetworkBootDisarm(request StartRequest, hostArchitecture string
 }
 
 func oneShotNetworkBootDevice(request StartRequest, hostArchitecture string) (string, bool) {
-	hotplug := usesNetworkRootPorts(request, hostArchitecture)
+	hotplug := true
 	for _, nic := range request.NICs {
 		if nic.Tap == "" {
 			continue
@@ -454,48 +447,4 @@ func configuredAcceleration(machineType string) string {
 		}
 	}
 	return ""
-}
-
-func rootPortAt(slot int, explicitNative bool) string {
-	address := 0x10 + slot/8
-	if explicitNative {
-		address += 2
-	}
-	function := slot % 8
-	chassis := slot + 1
-	if slot >= 16 {
-		// Native device ports use chassis 33 through 45.
-		chassis = 64 + slot
-	}
-	device := fmt.Sprintf("pcie-root-port,id=nic-slot-%d,chassis=%d,slot=%d,addr=0x%x.%d", slot, chassis, slot+1, address, function)
-	if function == 0 {
-		device += ",multifunction=on"
-	}
-	return device
-}
-
-func pciAddress(index int) string {
-	address := 3
-	for current := 0; current < index; current++ {
-		address++
-		if address == 5 {
-			address = 7
-		}
-	}
-	return fmt.Sprintf("0x%x", address)
-}
-
-// Large fixed port pools need downstream PCIe buses on both supported ISAs.
-// This does not change which platforms support live managed NIC hotplug.
-func usesNetworkRootPorts(request StartRequest, hostArchitecture string) bool {
-	return request.MaxNICSlots > 16 || supportsNetworkHotplugForHost(request, hostArchitecture)
-}
-
-func egressPCIAddress(request StartRequest) string {
-	if request.MaxNICSlots > 16 {
-		// Managed NICs are downstream; keep egress on the root bus, outside
-		// the native-device and network-port windows.
-		return "0x3"
-	}
-	return pciAddress(len(request.NICs))
 }

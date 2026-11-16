@@ -25,7 +25,7 @@ vms:
         port: client
         pci_address: "0000:03:00.0"
 `
-	for _, address := range []string{"0000:03:00.0", ""} {
+	for _, address := range []string{"0000:03:00.0", "0000:20:05.0", "0000:00:0a.0", "0000:ff:1f.0", ""} {
 		data := strings.ReplaceAll(input, "0000:03:00.0", address)
 		config, err := decode("/work/vm.yaml", []byte(data))
 		if err != nil {
@@ -56,7 +56,7 @@ vms:
 		}
 	}
 	data := input + "      second: {source: nic, port: server, pci_address: \"0000:03:00.0\"}\n"
-	if _, err := decode("/work/vm.yaml", []byte(data)); err == nil || !strings.Contains(err.Error(), "native PCI address is assigned more than once") {
+	if _, err := decode("/work/vm.yaml", []byte(data)); err == nil || !strings.Contains(err.Error(), "PCI address is assigned more than once") {
 		t.Fatalf("duplicate address: %v", err)
 	}
 }

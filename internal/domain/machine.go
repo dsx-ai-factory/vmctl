@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/NVIDIA/vmctl/internal/acceleration"
+	"github.com/NVIDIA/vmctl/internal/pciplan"
 )
 
 type MachineState string
@@ -17,9 +18,6 @@ const (
 	MachineStopped MachineState = "stopped"
 	MachineRunning MachineState = "running"
 	MachineFrozen  MachineState = "frozen"
-
-	DefaultMaxNICSlots = 8
-	MaximumMaxNICSlots = 33
 )
 
 // Network boot protocols a stack VM's UEFI firmware may use. A machine's
@@ -47,6 +45,7 @@ func CanonicalNetbootProtocols(protocols []string) []string {
 }
 
 type Machine struct {
+	Hardware             *pciplan.Layout    `json:"hardware,omitempty"`
 	ID                   string             `json:"id"`
 	Name                 string             `json:"name"`
 	Image                string             `json:"image"`
@@ -70,7 +69,6 @@ type Machine struct {
 	HugetlbBacked        bool               `json:"hugetlb_backed,omitempty"`
 	TPM                  bool               `json:"tpm,omitempty"`
 	MemoryMiB            int                `json:"memory_mib"`
-	MaxNICSlots          int                `json:"max_nic_slots"`
 	NICs                 []MachineNIC       `json:"nics"`
 	Devices              []DeviceAttachment `json:"devices,omitempty"`
 	Volumes              []VolumeAttachment `json:"volumes,omitempty"`
@@ -119,6 +117,7 @@ type PortPublication struct {
 }
 
 type Runtime struct {
+	Hardware               *pciplan.Layout     `json:"hardware,omitempty"`
 	Generation             string              `json:"generation"`
 	Phase                  RuntimePhase        `json:"phase"`
 	Accelerator            acceleration.Policy `json:"accelerator,omitempty"`
@@ -134,7 +133,6 @@ type Runtime struct {
 	SerialPath             string              `json:"serial_path,omitempty"`
 	NamespacePID           int                 `json:"namespace_pid,omitempty"`
 	NetworkTopologyVersion int                 `json:"network_topology_version,omitempty"`
-	MaxNICSlots            int                 `json:"max_nic_slots,omitempty"`
 	StartedAt              time.Time           `json:"started_at,omitempty"`
 }
 
@@ -165,12 +163,7 @@ type MachineNIC struct {
 // network can occur only once on a machine, so its durable network identity is
 // also a stable attachment identity within that machine.
 func NormalizeMachineNICs(machine *Machine) {
-	if machine.MaxNICSlots == 0 {
-		machine.MaxNICSlots = DefaultMaxNICSlots
-		if GuestNICCount(machine.NICs) > machine.MaxNICSlots {
-			machine.MaxNICSlots = GuestNICCount(machine.NICs)
-		}
-	}
+
 	used := make(map[int]struct{}, len(machine.NICs))
 	for index := range machine.NICs {
 		nic := &machine.NICs[index]
@@ -189,9 +182,6 @@ func NormalizeMachineNICs(machine *Machine) {
 			nic.AttachmentID = nic.NetworkName
 		}
 		start := 0
-		if nic.NativeDevice != "" {
-			start = NativeNICSlotStart(machine.MaxNICSlots)
-		}
 		for slot := start; ; slot++ {
 			if _, exists := used[slot]; exists {
 				continue
@@ -267,10 +257,4 @@ func GuestNICCount(nics []MachineNIC) int {
 		}
 	}
 	return count
-}
-
-// NativeNICSlotStart preserves the existing attachment namespace for ordinary
-// VMs while keeping native bindings outside an expanded managed port pool.
-func NativeNICSlotStart(maxNICSlots int) int {
-	return max(16, maxNICSlots)
 }

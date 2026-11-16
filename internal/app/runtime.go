@@ -285,6 +285,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			AttachMachineNetwork:   resourceService.AttachStackNetwork,
 			UpdateMachineResources: resourceService.UpdateStackResources,
 			UpdateMachineNetworks:  resourceService.UpdateStackNetworks,
+			UpdateMachineHardware:  resourceService.UpdateStackHardware,
 			StartMachine:           resourceService.Start,
 			StopMachine:            resourceService.Stop,
 			KillMachine:            resourceService.Kill,

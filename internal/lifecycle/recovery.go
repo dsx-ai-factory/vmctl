@@ -276,9 +276,6 @@ func (r machineRecovery) adoptDiscoveredRuntime(ctx context.Context, machine dom
 	if runtime.BootID == "" {
 		runtime.BootID = "recovered-" + runtime.Generation
 	}
-	if runtime.MaxNICSlots == 0 {
-		runtime.MaxNICSlots = machine.MaxNICSlots
-	}
 	_, err = r.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
 		if current.Runtime != nil {
 			return fmt.Errorf("machine runtime appeared while adopting generation %s", runtime.Generation)

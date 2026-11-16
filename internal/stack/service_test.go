@@ -17,8 +17,33 @@ import (
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/identifier"
 	"github.com/NVIDIA/vmctl/internal/machinespec"
+	"github.com/NVIDIA/vmctl/internal/pciplan"
 	"github.com/NVIDIA/vmctl/internal/state"
 )
+
+func TestStackNICAdditionRecyclesWhenLivePortsAreOccupied(t *testing.T) {
+	admin := domain.MachineNIC{AttachmentID: "admin-id", NetworkID: "admin-id", NetworkName: "admin"}
+	data := domain.MachineNIC{AttachmentID: "data-id", NetworkID: "data-id", NetworkName: "data"}
+	machine := domain.Machine{Name: "node", State: domain.MachineRunning, NICs: []domain.MachineNIC{admin}, Runtime: &domain.Runtime{NetworkTopologyVersion: 2, Hardware: &pciplan.Layout{
+		Version: 1, Buses: []pciplan.Bus{{Number: 1}, {Number: 2, Dormant: true}},
+		Devices: []pciplan.Assignment{{ID: "nic:admin-id", Address: pciplan.Address{Bus: 1}}},
+	}}}
+	plan, err := planStackMachineNICs(machinespec.ResolvedMachineSpec{NICs: []domain.MachineNIC{admin, data}}, machine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plan.recycle {
+		t.Fatal("addition requiring a dormant PCI port must recycle the guest")
+	}
+	machine.Runtime.Hardware.Buses[1].Dormant = false
+	plan, err = planStackMachineNICs(machinespec.ResolvedMachineSpec{NICs: []domain.MachineNIC{admin, data}}, machine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.recycle {
+		t.Fatal("existing spare PCI port should allow live attachment")
+	}
+}
 
 type recordingRuntime struct {
 	store            *state.Store
@@ -525,7 +550,7 @@ func TestStackUpHotAttachesAppendedNetworkWithoutRestart(t *testing.T) {
 	admin := domain.MachineNIC{AttachmentID: "admin-id", Slot: 0, NetworkID: "admin-id", NetworkName: "admin", MAC: "02:00:00:00:00:01"}
 	data := domain.MachineNIC{AttachmentID: "data-id", NetworkID: "data-id", NetworkName: "data", MAC: "02:00:00:00:00:02"}
 	machine := matchingStackMachine(domain.MachineRunning, []domain.MachineNIC{admin})
-	machine.Runtime = &domain.Runtime{QMPPath: "/qmp", BootID: "boot", NetworkTopologyVersion: 1, MaxNICSlots: 8, NICs: []domain.RuntimeNIC{{AttachmentID: admin.AttachmentID, Slot: admin.Slot, NetworkID: admin.NetworkID, Phase: domain.RuntimeNICAttached}}}
+	machine.Runtime = &domain.Runtime{QMPPath: "/qmp", BootID: "boot", NetworkTopologyVersion: pciplan.NetworkTopologyVersion, Hardware: stackTestHardware(t, machine.NICs), NICs: []domain.RuntimeNIC{{AttachmentID: admin.AttachmentID, Slot: admin.Slot, NetworkID: admin.NetworkID, Phase: domain.RuntimeNICAttached}}}
 	for _, network := range []domain.Network{{ID: "admin-id", Name: "admin", Bridge: "vmbadmin"}, {ID: "data-id", Name: "data", Bridge: "vmbdata"}} {
 		if err := store.AddNetwork(t.Context(), network); err != nil {
 			t.Fatal(err)
@@ -563,7 +588,7 @@ func TestStackUpRemovalRequiresAuthorizationThenRecyclesOnce(t *testing.T) {
 			admin := domain.MachineNIC{AttachmentID: "admin-id", Slot: 0, NetworkID: "admin-id", NetworkName: "admin", MAC: "02:00:00:00:00:01"}
 			data := domain.MachineNIC{AttachmentID: "data-id", Slot: 1, NetworkID: "data-id", NetworkName: "data", MAC: "02:00:00:00:00:02"}
 			machine := matchingStackMachine(domain.MachineRunning, []domain.MachineNIC{admin, data})
-			machine.Runtime = &domain.Runtime{QMPPath: "/qmp", BootID: "boot", NetworkTopologyVersion: 1, MaxNICSlots: 8}
+			machine.Runtime = &domain.Runtime{QMPPath: "/qmp", BootID: "boot", NetworkTopologyVersion: pciplan.NetworkTopologyVersion, Hardware: stackTestHardware(t, machine.NICs)}
 			for _, network := range []domain.Network{{ID: "admin-id", Name: "admin", Bridge: "vmbadmin"}, {ID: "data-id", Name: "data", Bridge: "vmbdata"}} {
 				if err := store.AddNetwork(t.Context(), network); err != nil {
 					t.Fatal(err)
@@ -790,7 +815,7 @@ func TestStackUpNICPlannerKeepsMembershipRulesNarrow(t *testing.T) {
 	admin := domain.MachineNIC{AttachmentID: "admin-id", Slot: 0, NetworkID: "admin-id", NetworkName: "admin", MAC: "02:00:00:00:00:01"}
 	data := domain.MachineNIC{AttachmentID: "data-id", Slot: 2, NetworkID: "data-id", NetworkName: "data", MAC: "02:00:00:00:00:02"}
 	machine := matchingStackMachine(domain.MachineRunning, []domain.MachineNIC{admin, data})
-	machine.Runtime = &domain.Runtime{NetworkTopologyVersion: 1, MaxNICSlots: 8}
+	machine.Runtime = &domain.Runtime{NetworkTopologyVersion: pciplan.NetworkTopologyVersion, Hardware: stackTestHardware(t, machine.NICs)}
 
 	appendNIC := domain.MachineNIC{NetworkID: "storage-id", NetworkName: "storage", MAC: "02:00:00:00:00:03"}
 	plan, err := planStackMachineNICs(matchingResolvedStackMachine(machine, []domain.MachineNIC{admin, data, appendNIC}).Spec, machine)
@@ -798,13 +823,23 @@ func TestStackUpNICPlannerKeepsMembershipRulesNarrow(t *testing.T) {
 		t.Fatalf("append plan = %#v, err=%v", plan, err)
 	}
 
+	for _, desired := range [][]domain.MachineNIC{{admin, appendNIC, data}, {data, admin}} {
+		plan, err := planStackMachineNICs(matchingResolvedStackMachine(machine, desired).Spec, machine)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, nic := range plan.desired {
+			if nic.NetworkID == admin.NetworkID && nic.Slot != 0 || nic.NetworkID == data.NetworkID && nic.Slot != 2 {
+				t.Fatalf("retained NIC moved: %+v", nic)
+			}
+		}
+	}
+
 	for _, test := range []struct {
 		name    string
 		desired []domain.MachineNIC
 		want    string
 	}{
-		{name: "insert", desired: []domain.MachineNIC{admin, appendNIC, data}, want: "must be appended"},
-		{name: "reorder", desired: []domain.MachineNIC{data, admin}, want: "reordered"},
 		{name: "change MAC", desired: []domain.MachineNIC{admin, {NetworkID: data.NetworkID, NetworkName: data.NetworkName, MAC: "02:00:00:00:00:ff"}}, want: "MAC, or IP"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -1342,7 +1377,7 @@ func resolvedStackMachine(id, name, stackName, environmentValue string) Resolved
 func matchingStackMachine(state domain.MachineState, nics []domain.MachineNIC) domain.Machine {
 	return domain.Machine{
 		ID: "machine-id", Name: "node", Stack: "demo", State: state,
-		Arch: "x86_64", MaxNICSlots: 8, NICs: append([]domain.MachineNIC(nil), nics...),
+		Arch: "x86_64", NICs: append([]domain.MachineNIC(nil), nics...),
 	}
 }
 
@@ -1353,7 +1388,7 @@ func matchingResolvedStackMachine(machine domain.Machine, nics []domain.MachineN
 			Image: machinespec.ImageIdentity{ID: machine.BackingImageID, Tag: machine.Image, Hash: machine.BackingImageHash},
 			Arch:  machine.Arch, MachineType: machine.MachineType, CPUModel: machine.CPUModel,
 			SMBIOSManufacturer: machine.SMBIOSManufacturer, SMBIOSProduct: machine.SMBIOSProduct, SMBIOSSerial: machine.SMBIOSSerial,
-			CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, HugetlbBacked: machine.HugetlbBacked, TPM: machine.TPM, MaxNICSlots: machine.MaxNICSlots,
+			CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, HugetlbBacked: machine.HugetlbBacked, TPM: machine.TPM,
 			NICModel: machine.NICModel, Firmware: machine.Firmware,
 			NICs: append([]domain.MachineNIC(nil), nics...), AllowEgress: machine.AllowEgress,
 			Publications: append([]domain.PortPublication(nil), machine.Publications...), Environment: machine.Env,

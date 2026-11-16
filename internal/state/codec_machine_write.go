@@ -27,14 +27,14 @@ func insertMachine(ctx context.Context, r sqlRunner, machine domain.Machine) err
 // insertMachineRow writes only the machines row; child tables hold the rest.
 func insertMachineRow(ctx context.Context, r sqlRunner, machine domain.Machine) error {
 	_, err := r.ExecContext(ctx, `INSERT INTO machines (`+machineColumns+`) VALUES (
-?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		machine.ID, machine.Name, machine.Image, nullString(machine.BackingImageID), machine.BackingImageHash,
 		machine.DiskPath, machine.Arch,
 		machine.MachineType, machine.CPUModel, machine.SMBIOSManufacturer, machine.SMBIOSProduct, machine.SMBIOSSerial, machine.NICModel,
 		machine.Firmware, machine.CPUs, machine.MemoryMiB,
 		boolInt(machine.AllowEgress), boolInt(machine.BootOnceNetwork),
 		machine.VsockCID, machine.SSHUser, string(machine.State), formatTime(machine.CreatedAt), machine.Stack,
-		machine.ConfigDrivePath, machine.MaxNICSlots,
+		machine.ConfigDrivePath,
 	)
 	if err != nil {
 		return err
@@ -54,14 +54,14 @@ name = ?, image = ?, backing_image_id = ?, backing_image_hash = ?, disk_path = ?
 arch = ?, machine_type = ?, cpu_model = ?, smbios_manufacturer = ?, smbios_product = ?, smbios_serial = ?, nic_model = ?, firmware = ?, cpus = ?,
 memory_mib = ?, allow_egress = ?, boot_once_network = ?, vsock_cid = ?,
 ssh_user = ?, state = ?, created_at = ?,
-stack = ?, config_drive_path = ?, max_nic_slots = ?
+stack = ?, config_drive_path = ?
 WHERE id = ?`,
 		machine.Name, machine.Image, nullString(machine.BackingImageID), machine.BackingImageHash,
 		machine.DiskPath, machine.Arch, machine.MachineType, machine.CPUModel, machine.SMBIOSManufacturer, machine.SMBIOSProduct, machine.SMBIOSSerial, machine.NICModel,
 		machine.Firmware, machine.CPUs, machine.MemoryMiB,
 		boolInt(machine.AllowEgress), boolInt(machine.BootOnceNetwork), machine.VsockCID,
 		machine.SSHUser, string(machine.State), formatTime(machine.CreatedAt), machine.Stack,
-		machine.ConfigDrivePath, machine.MaxNICSlots, machine.ID,
+		machine.ConfigDrivePath, machine.ID,
 	)
 	if err != nil {
 		return err
@@ -247,6 +247,9 @@ machine_id, listen_address, host_port, guest_port, protocol) VALUES (?, ?, ?, ?,
 }
 
 func syncMachineRuntime(ctx context.Context, r sqlRunner, machine domain.Machine) error {
+	if err := saveMachineHardware(ctx, r, machine); err != nil {
+		return err
+	}
 	if err := rejectNewStackRuntime(ctx, r, machine); err != nil {
 		return err
 	}
@@ -255,13 +258,17 @@ func syncMachineRuntime(ctx context.Context, r sqlRunner, machine domain.Machine
 		return err
 	}
 	runtime := machine.Runtime
+	hardware, err := encodeOptionalJSON(runtime.Hardware)
+	if err != nil {
+		return err
+	}
 	accelerator, err := acceleration.Parse(string(runtime.Accelerator))
 	if err != nil {
 		return stateDecodeError(fmt.Errorf("encode runtime accelerator for machine %q: %w", machine.Name, err))
 	}
 	if _, err := r.ExecContext(ctx, `INSERT INTO machine_runtimes (
 	machine_id, generation, phase, pid_file, pid, process_start_time, host_boot_id, qmp_path, log_path, boot_id, guest_agent_path, serial_path, namespace_pid,
-	network_topology_version, max_nic_slots, accelerator, started_at
+	network_topology_version, accelerator, started_at, hardware
 	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT(machine_id) DO UPDATE SET
 	generation = excluded.generation, phase = excluded.phase,
@@ -272,11 +279,10 @@ log_path = excluded.log_path, boot_id = excluded.boot_id,
 	guest_agent_path = excluded.guest_agent_path, serial_path = excluded.serial_path,
 namespace_pid = excluded.namespace_pid,
 network_topology_version = excluded.network_topology_version,
-		max_nic_slots = excluded.max_nic_slots,
 		accelerator = excluded.accelerator,
-		started_at = excluded.started_at`, machine.ID, runtime.Generation, runtime.Phase, runtime.PIDFile, runtime.PID, runtime.ProcessStartTime, runtime.HostBootID, runtime.QMPPath,
+		started_at = excluded.started_at, hardware = excluded.hardware`, machine.ID, runtime.Generation, runtime.Phase, runtime.PIDFile, runtime.PID, runtime.ProcessStartTime, runtime.HostBootID, runtime.QMPPath,
 		runtime.LogPath, runtime.BootID, runtime.GuestAgentPath, runtime.SerialPath,
-		runtime.NamespacePID, runtime.NetworkTopologyVersion, runtime.MaxNICSlots, accelerator, formatOptionalTime(runtime.StartedAt)); err != nil {
+		runtime.NamespacePID, runtime.NetworkTopologyVersion, accelerator, formatOptionalTime(runtime.StartedAt), hardware); err != nil {
 		return err
 	}
 	if _, err := r.ExecContext(ctx, `DELETE FROM machine_runtime_nics WHERE machine_id = ?`, machine.ID); err != nil {

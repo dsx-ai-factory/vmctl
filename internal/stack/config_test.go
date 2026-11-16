@@ -37,7 +37,8 @@ func TestVMConfigFieldsDeclareStackDiffEffect(t *testing.T) {
 		"NICs":          stackDiffReconcile,
 		"Firmware":      stackDiffRecreate,
 		"FirmwareImage": stackDiffRecreate,
-		"Volumes":       stackDiffRecreate,
+		"Volumes":       stackDiffRestart,
+		"Devices":       stackDiffRestart,
 		"WaitReady":     stackDiffNone,
 	} {
 		definition, ok := typeOfConfig.FieldByName(field)
@@ -156,7 +157,6 @@ vms:
     arch: arm64
     cpu_model: max
     machine_type: virt,virtualization=on
-    max_nic_slots: 12
     nic_model: virtio-net-pci,romfile=/usr/lib/ipxe/qemu/efi-virtio.rom
     smbios:
       manufacturer: Nvidia
@@ -210,9 +210,6 @@ vms:
 	if got, want := smbios.Serial, "MT020000010003"; got != want {
 		t.Fatalf("SMBIOS serial = %q, want %q", got, want)
 	}
-	if got := config.VMs["node"].MaxNICSlots; got == nil || *got != 12 {
-		t.Fatalf("max NIC slots = %v, want 12", got)
-	}
 	order, err := config.VMOrder()
 	if err != nil || strings.Join(order, ",") != "gateway,node" {
 		t.Fatalf("order = %v, %v", order, err)
@@ -252,9 +249,6 @@ vms:
 	wantSMBIOS := "        smbios:\n            manufacturer: Nvidia\n            product: BlueField-3 DPU\n            serial: MT020000010003\n"
 	if !strings.Contains(string(normalized), wantSMBIOS) {
 		t.Fatalf("normalized config did not emit nested SMBIOS config:\n%s", normalized)
-	}
-	if !strings.Contains(string(normalized), "max_nic_slots: 12") {
-		t.Fatalf("normalized config did not emit max NIC slots:\n%s", normalized)
 	}
 }
 
