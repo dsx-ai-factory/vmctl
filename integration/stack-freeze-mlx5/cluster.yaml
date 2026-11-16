@@ -20,7 +20,7 @@ devices:
       mac: "02:00:00:77:00:0c"
 vms:
   freeze-control:
-    image: library/ubuntu-26.04-amd64
+    image: library/ubuntu-26.04-amd64:latest
     accelerator: kvm
     cpu_model: host
     cpus: 2
@@ -35,7 +35,7 @@ vms:
         network: freeze-lan
     wait_ready: true
   freeze-worker-a:
-    image: library/ubuntu-26.04-amd64
+    image: library/ubuntu-26.04-amd64:latest
     accelerator: kvm
     cpu_model: host
     cpus: 1
@@ -50,7 +50,7 @@ vms:
         network: freeze-lan
     wait_ready: true
   freeze-worker-b:
-    image: library/ubuntu-26.04-amd64
+    image: library/ubuntu-26.04-amd64:latest
     accelerator: kvm
     cpu_model: host
     cpus: 1
