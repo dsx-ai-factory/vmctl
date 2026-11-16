@@ -138,6 +138,13 @@ not part of the core compatibility promise.
 
 ### Fixed
 
+- `vm stack freeze` and `vm stack snapshot` accept an `--output` directory
+  whose parent is a symlink to another directory or file system, and a stack
+  deployed from a symlinked manifest. Before, the bundle was published and the
+  command then failed its final directory sync with "path escapes from parent"
+  (reporting that no bundle was published), and a retry failed because the
+  output already existed. Bundle members and vmctl-managed machine, TPM and
+  device files are still opened confined to their directory.
 - The BMC `vm-bmc-virsh` shim accepts the virsh forms that newer bmc-mock
   revisions send at startup and for virtual media: plain `dumpxml power-target`
   (the live definition), `update-device`, and `attach-device` with `--config`,
