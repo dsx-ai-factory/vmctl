@@ -199,6 +199,25 @@ func TestWatcherHonorsTheDaemonsGracefulTimeout(t *testing.T) {
 	}
 }
 
+func TestWatcherForcesAGracefulTimeoutWithoutARecommendation(t *testing.T) {
+	// The daemon omits ForceRestart while the failed operation still owns the
+	// target's boot intent, as it does for a guest that never shut down.
+	timedOut := operationResponse("GracefulRestart", "failed",
+		&PowerOperationFailure{Code: "graceful_shutdown_timeout", Summary: "target did not shut down"}, "")
+	daemon := &scriptedDaemon{respond: sequence(operationResponse("GracefulRestart", "running", nil, ""), timedOut)}
+	clock := &fakeClock{at: time.Unix(0, 0), step: time.Second}
+	var log bytes.Buffer
+	if err := watcherClient(daemon, clock).WatchGracefulRestart(t.Context(), "graceful-1", 30*time.Minute, &log); err != nil {
+		t.Fatal(err)
+	}
+	if got := daemon.actions(); len(got) != 1 || got[0] != "ForceRestart" {
+		t.Fatalf("applied actions = %v", got)
+	}
+	if !strings.Contains(log.String(), "the guest did not shut down (graceful_shutdown_timeout)") {
+		t.Fatalf("log = %q", log.String())
+	}
+}
+
 func TestWatcherLeavesACompletedOrUnrelatedResultAlone(t *testing.T) {
 	for _, final := range []powerResponse{
 		operationResponse("GracefulRestart", "succeeded", nil, ""),

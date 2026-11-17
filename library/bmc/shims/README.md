@@ -28,10 +28,14 @@ A BMC can opt in to escalating its own restarts by setting
 example `5m`). Empty or `0` disables it, and an invalid value fails every shim
 command. When it is set, an accepted `reboot` starts a detached watcher for
 that operation, so bmc-mock's call still returns at once. The watcher sends
-`ForceRestart` when the daemon fails the operation and recommends
-`ForceRestart` (its `graceful_shutdown_timeout`), or when the operation is
-still accepted or running after the configured delay, whichever comes first;
-a `ForceRestart` sent while the graceful operation is active supersedes it.
+`ForceRestart` when the daemon fails the operation with
+`graceful_shutdown_timeout` (the guest did not shut down in time) or
+recommends `ForceRestart`, or when the operation is still accepted or running
+after the configured delay, whichever comes first; a `ForceRestart` sent while
+the graceful operation is active supersedes it. The daemon leaves out its
+`ForceRestart` recommendation while the failed operation still owns the
+target's boot intent, as it does for a guest that never shut down, so the
+timeout code alone triggers escalation.
 It does nothing when the operation succeeds, is canceled or superseded, or
 fails for another reason. `shutdown` is never escalated. Watcher messages go
 to the BMC container's log. `library/bmc/run-bmc-mock.sh` passes the variable

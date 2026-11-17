@@ -26,6 +26,10 @@ const MaximumGracefulRestartForceAfter = time.Hour
 
 const defaultEscalationPollInterval = 5 * time.Second
 
+// gracefulShutdownTimeoutCode is the daemon's failure code for a guest that
+// did not complete a graceful shutdown before its deadline.
+const gracefulShutdownTimeoutCode = "graceful_shutdown_timeout"
+
 // ParseGracefulRestartForceAfter reads the opt-in escalation delay.
 // An empty value or zero disables escalation.
 func ParseGracefulRestartForceAfter(value string) (time.Duration, error) {
@@ -103,12 +107,15 @@ func (c Client) queryOperation(ctx context.Context, operationID string) (*PowerO
 
 // WatchGracefulRestart escalates one GracefulRestart to ForceRestart.
 //
-// It issues ForceRestart when the daemon fails the operation and recommends
-// ForceRestart (its graceful_shutdown_timeout), or when the operation is still
-// accepted or running after the configured delay, whichever comes first. A
-// ForceRestart issued while the graceful operation is active supersedes it.
-// The watcher exits without acting once the operation succeeds, is canceled or
-// superseded, or fails for any other reason.
+// It issues ForceRestart when the daemon fails the operation because the guest
+// did not shut down in time (graceful_shutdown_timeout) or recommends
+// ForceRestart, or when the operation is still accepted or running after the
+// configured delay, whichever comes first. The timeout alone is enough: the
+// daemon omits its recommendation while the failed operation still owns the
+// target's boot intent, which is exactly the case of a guest that never shut
+// down. A ForceRestart issued while the graceful operation is active
+// supersedes it. The watcher exits without acting once the operation
+// succeeds, is canceled or superseded, or fails for any other reason.
 func (c Client) WatchGracefulRestart(ctx context.Context, operationID string, after time.Duration, log io.Writer) error {
 	if operationID == "" || after <= 0 || after > MaximumGracefulRestartForceAfter {
 		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC graceful restart watcher arguments are invalid"}
@@ -152,6 +159,9 @@ func (c Client) WatchGracefulRestart(ctx context.Context, operationID string, af
 			case "failed":
 				if operation.RecommendedAction == "ForceRestart" {
 					return escalate("the daemon recommends ForceRestart after " + failureCode(operation))
+				}
+				if failureCode(operation) == gracefulShutdownTimeoutCode {
+					return escalate("the guest did not shut down (" + gracefulShutdownTimeoutCode + ")")
 				}
 				logf("failed with %s; not escalating", failureCode(operation))
 				return nil
