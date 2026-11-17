@@ -52,6 +52,17 @@ class RuntimeTests(unittest.TestCase):
         self.assertIn('--dpu-bmc-firmware mock-bmc', calls[-1])
         self.assertIn('localhost/custom/bmc:preloaded', calls[-1])
 
+    def test_graceful_restart_escalation_is_passed_only_when_set(self):
+        result, calls = self.launch()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('VM_BMC_GRACEFUL_RESTART_FORCE_AFTER', calls[-1])
+        result, calls = self.launch(overrides='VM_BMC_GRACEFUL_RESTART_FORCE_AFTER=5m\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('--env VM_BMC_GRACEFUL_RESTART_FORCE_AFTER=5m localhost/vm-library/bmc-mock:test', calls[-1])
+        result, calls = self.launch(overrides='VM_BMC_GRACEFUL_RESTART_FORCE_AFTER="5m;x"\n')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(any(c.startswith('run ') for c in calls))
+
     def test_invalid_configuration_does_not_start_container(self):
         result, calls = self.launch(overrides='BMC_INSTANCE_INDEX=invalid\n')
         self.assertNotEqual(result.returncode, 0)
