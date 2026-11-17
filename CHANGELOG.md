@@ -15,6 +15,11 @@ not part of the core compatibility promise.
 
 ### Added
 
+- `vm-bmc-virsh` can escalate its own accepted `GracefulRestart` to
+  `ForceRestart` when `VM_BMC_GRACEFUL_RESTART_FORCE_AFTER` is set. It is off
+  by default, and the vm daemon still never escalates a graceful operation by
+  itself. `library/bmc/run-bmc-mock.sh` passes the setting into the bmc-mock
+  container.
 - A shared PCI hardware planner with explicit-address reservations, collision
   diagnostics naming both owners, persisted endpoint and bridge positions,
   stable remove/re-add behavior, and reserved package SR-IOV ranges. Device

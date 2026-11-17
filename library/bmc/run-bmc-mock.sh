@@ -68,6 +68,16 @@ if [ "$BMC_MACHINE_ROLE" = dpu ]; then
   set -- "$@" --dpu-index "$BMC_DPU_INDEX"
 fi
 
+# Optional: the virsh shim escalates its own GracefulRestart to ForceRestart
+# after this delay (library/bmc/shims/README.md). Unset leaves it off.
+set -- "$BMC_MOCK_IMAGE" "$@"
+if [ -n "${VM_BMC_GRACEFUL_RESTART_FORCE_AFTER:-}" ]; then
+  case "$VM_BMC_GRACEFUL_RESTART_FORCE_AFTER" in
+    *[!0-9a-z.]*) echo "invalid VM_BMC_GRACEFUL_RESTART_FORCE_AFTER" >&2; exit 2 ;;
+  esac
+  set -- --env "VM_BMC_GRACEFUL_RESTART_FORCE_AFTER=$VM_BMC_GRACEFUL_RESTART_FORCE_AFTER" "$@"
+fi
+
 exec podman run --pull=never \
   --rm \
   --replace \
@@ -77,4 +87,4 @@ exec podman run --pull=never \
   --volume /var/lib/vm-bmc-mock:/var/lib/vm-bmc-mock:rw \
   --volume vm-bmc-virsh-media:/var/lib/vm-bmc-virsh:rw \
   --volume /usr/local/libexec/vm-bmc-virsh:/usr/local/libexec/vm-bmc-virsh:ro \
-  "$BMC_MOCK_IMAGE" "$@"
+  "$@"

@@ -16,6 +16,27 @@ to the host. The vm daemon authenticates the calling guest by its kernel-
 reported CID and resolves the only permitted target from the stack's durable
 `power_target` binding.
 
+## Optional graceful restart escalation
+
+By default `reboot` sends `GracefulRestart` and returns once the daemon accepts
+it. The daemon never escalates a graceful operation: a guest that ignores the
+ACPI power button, such as a host waiting at its UEFI shell after a failed
+network boot, can wait indefinitely, as it can on some physical BMCs.
+
+A BMC can opt in to escalating its own restarts by setting
+`VM_BMC_GRACEFUL_RESTART_FORCE_AFTER` to a duration of at most `1h` (for
+example `5m`). Empty or `0` disables it, and an invalid value fails every shim
+command. When it is set, an accepted `reboot` starts a detached watcher for
+that operation, so bmc-mock's call still returns at once. The watcher sends
+`ForceRestart` when the daemon fails the operation and recommends
+`ForceRestart` (its `graceful_shutdown_timeout`), or when the operation is
+still accepted or running after the configured delay, whichever comes first;
+a `ForceRestart` sent while the graceful operation is active supersedes it.
+It does nothing when the operation succeeds, is canceled or superseded, or
+fails for another reason. `shutdown` is never escalated. Watcher messages go
+to the BMC container's log. `library/bmc/run-bmc-mock.sh` passes the variable
+from `/etc/vm/environment` into the bmc-mock container.
+
 Build the image payload with:
 
 ```sh
