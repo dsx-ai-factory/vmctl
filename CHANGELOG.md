@@ -18,6 +18,11 @@ not part of the core compatibility promise.
 - `vm stack identity <stack> [--path | --public]` prints a known stack's guest
   SSH identity: the private key path, materialized from the state database
   when missing, and the OpenSSH public key. Key material is never printed.
+- `vm-bmc-virsh` can escalate its own accepted `GracefulRestart` to
+  `ForceRestart` when `VM_BMC_GRACEFUL_RESTART_FORCE_AFTER` is set. It is off
+  by default, and the vm daemon still never escalates a graceful operation by
+  itself. `library/bmc/run-bmc-mock.sh` passes the setting into the bmc-mock
+  container.
 - A shared PCI hardware planner with explicit-address reservations, collision
   diagnostics naming both owners, persisted endpoint and bridge positions,
   stable remove/re-add behavior, and reserved package SR-IOV ranges. Device
@@ -141,6 +146,13 @@ not part of the core compatibility promise.
 
 ### Fixed
 
+- `vm stack freeze` and `vm stack snapshot` accept an `--output` directory
+  whose parent is a symlink to another directory or file system, and a stack
+  deployed from a symlinked manifest. Before, the bundle was published and the
+  command then failed its final directory sync with "path escapes from parent"
+  (reporting that no bundle was published), and a retry failed because the
+  output already existed. Bundle members and vmctl-managed machine, TPM and
+  device files are still opened confined to their directory.
 - The BMC `vm-bmc-virsh` shim accepts the virsh forms that newer bmc-mock
   revisions send at startup and for virtual media: plain `dumpxml power-target`
   (the live definition), `update-device`, and `attach-device` with `--config`,

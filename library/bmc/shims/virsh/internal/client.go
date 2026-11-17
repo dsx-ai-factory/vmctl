@@ -41,6 +41,15 @@ type Client struct {
 	// MediaSlotsPath records which medium backs each BMC virtual media target.
 	// Empty selects a file in the system temporary directory.
 	MediaSlotsPath string
+	// GracefulRestartForceAfter opts this BMC into escalating its own accepted
+	// GracefulRestart to ForceRestart (see GracefulRestartForceAfterEnv).
+	// Zero leaves GracefulRestart unchanged.
+	GracefulRestartForceAfter time.Duration
+	// StartEscalation starts the watcher for an accepted GracefulRestart.
+	StartEscalation EscalationStarter
+	// EscalationPollInterval and Now are test seams for the watcher.
+	EscalationPollInterval time.Duration
+	Now                    func() time.Time
 }
 
 type powerRequest struct {
@@ -202,6 +211,9 @@ func (c Client) Run(ctx context.Context, arguments []string) (stdout string, ret
 	}
 	if command.renderXML {
 		return renderDomainXML(response.BootDevice)
+	}
+	if command.request.Operation == "apply" && command.request.Action == "GracefulRestart" {
+		return "", c.armGracefulRestartEscalation(ctx)
 	}
 	if !command.renderState {
 		return "", nil
