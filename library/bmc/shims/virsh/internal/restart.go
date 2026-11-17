@@ -6,9 +6,13 @@ package virsh
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
@@ -87,6 +91,31 @@ func (c Client) armGracefulRestartEscalation(ctx context.Context) error {
 		return armFailure("the escalation watcher could not be started", err)
 	}
 	return nil
+}
+
+// ClaimGracefulRestartWatch makes a watcher the only one for its operation.
+// The daemon coalesces a repeated GracefulRestart into the operation that is
+// already active, so a second reboot request arms a second watcher for the same
+// operation. Each watcher holds an exclusive lock on a per-operation file in
+// dir for as long as it runs; a watcher that finds the lock held is a duplicate
+// and must exit without acting, so one operation is escalated at most once. The
+// kernel releases the lock when the watcher exits.
+func ClaimGracefulRestartWatch(dir, operationID string) (release func(), claimed bool, err error) {
+	if operationID == "" || strings.Trim(operationID, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_") != "" {
+		return nil, false, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC graceful restart watcher operation id is invalid"}
+	}
+	file, err := os.OpenFile(filepath.Join(dir, "vm-bmc-virsh-watch-"+operationID+".lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = file.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	return func() { _ = file.Close() }, true, nil
 }
 
 func (c Client) queryOperation(ctx context.Context, operationID string) (*PowerOperation, error) {

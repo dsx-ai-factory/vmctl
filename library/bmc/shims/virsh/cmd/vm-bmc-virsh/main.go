@@ -99,6 +99,18 @@ func watch(ctx context.Context, client virsh.Client, operationID, afterValue str
 		_, _ = fmt.Fprintf(log, "vm-bmc-virsh: graceful restart watcher: invalid delay %q\n", afterValue)
 		return 2
 	}
+	release, claimed, err := virsh.ClaimGracefulRestartWatch(os.TempDir(), operationID)
+	if err != nil {
+		_, _ = fmt.Fprintf(log, "vm-bmc-virsh: graceful restart %s: watcher lock: %s\n", operationID, err)
+		return 1
+	}
+	if !claimed {
+		// A repeated GracefulRestart coalesced into this operation, which
+		// another watcher already escalates.
+		_, _ = fmt.Fprintf(log, "vm-bmc-virsh: graceful restart %s: already watched; not starting a second watcher\n", operationID)
+		return 0
+	}
+	defer release()
 	if err := client.WatchGracefulRestart(ctx, operationID, after, log); err != nil {
 		return 1
 	}

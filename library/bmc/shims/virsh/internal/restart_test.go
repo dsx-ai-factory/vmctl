@@ -247,3 +247,33 @@ func TestWatcherRejectsInvalidArguments(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlyOneWatcherClaimsAnOperation(t *testing.T) {
+	dir := t.TempDir()
+	release, claimed, err := ClaimGracefulRestartWatch(dir, "graceful-1")
+	if err != nil || !claimed {
+		t.Fatalf("first claim = %v, %v", claimed, err)
+	}
+	if _, again, err := ClaimGracefulRestartWatch(dir, "graceful-1"); err != nil || again {
+		t.Fatalf("duplicate claim = %v, %v; want refused", again, err)
+	}
+	other, otherClaimed, err := ClaimGracefulRestartWatch(dir, "graceful-2")
+	if err != nil || !otherClaimed {
+		t.Fatalf("claim for another operation = %v, %v", otherClaimed, err)
+	}
+	other()
+	release()
+	if next, reclaimed, err := ClaimGracefulRestartWatch(dir, "graceful-1"); err != nil || !reclaimed {
+		t.Fatalf("claim after release = %v, %v", reclaimed, err)
+	} else {
+		next()
+	}
+}
+
+func TestWatchClaimRejectsUnsafeOperationIDs(t *testing.T) {
+	for _, id := range []string{"", "../escape", "a/b", "id with space"} {
+		if _, _, err := ClaimGracefulRestartWatch(t.TempDir(), id); !diagnostic.IsCode(err, diagnostic.CodeInvalidInput) {
+			t.Fatalf("ClaimGracefulRestartWatch(%q) error = %v", id, err)
+		}
+	}
+}

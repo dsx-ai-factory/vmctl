@@ -37,7 +37,10 @@ the graceful operation is active supersedes it. The daemon leaves out its
 target's boot intent, as it does for a guest that never shut down, so the
 timeout code alone triggers escalation.
 It does nothing when the operation succeeds, is canceled or superseded, or
-fails for another reason. `shutdown` is never escalated. Watcher messages go
+fails for another reason. A repeated `reboot` that the daemon coalesces into the
+same active operation does not start a second watcher: each watcher holds a
+per-operation lock, so an operation is escalated at most once. `shutdown` is
+never escalated. Watcher messages go
 to the BMC container's log. `library/bmc/run-bmc-mock.sh` passes the variable
 from `/etc/vm/environment` into the bmc-mock container.
 
