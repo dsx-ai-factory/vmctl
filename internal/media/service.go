@@ -7,6 +7,7 @@ package media
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -159,15 +160,19 @@ func (s Service) Reconcile(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var failures []error
 	for _, mediaVolume := range volumes {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(append(failures, err)...)
+		}
 		if mediaVolume.Type != domain.VolumeTypeMedia || mediaVolume.Phase == domain.VolumeReady {
 			continue
 		}
 		if err := s.reconcileVolume(ctx, mediaVolume); err != nil {
-			return err
+			failures = append(failures, err)
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 func (s Service) reconcileVolume(ctx context.Context, volume domain.Volume) (returnErr error) {

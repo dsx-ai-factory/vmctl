@@ -12,6 +12,7 @@ import (
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/identifier"
+	"github.com/NVIDIA/vmctl/internal/logging"
 	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 )
 
@@ -204,10 +205,10 @@ func (s ObservationService) reconcileRuntime(ctx context.Context) error {
 	reconcileContext, cancel := observationContext(ctx, s.ReconcileTimeout)
 	defer cancel()
 	if err := s.Reconciler.Reconcile(reconcileContext); err != nil {
-		return &diagnostic.Error{
-			Code: diagnostic.CodeUnavailable, Summary: "runtime state could not be reconciled",
-			Hint: "inspect machine and network state before retrying", Cause: err,
+		if ctx.Err() != nil {
+			return err
 		}
+		logging.Warn(ctx, "runtime reconciliation incomplete; continuing network observation", "error", err)
 	}
 	return nil
 }

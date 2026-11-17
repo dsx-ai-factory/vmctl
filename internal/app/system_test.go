@@ -41,7 +41,7 @@ func TestSystemPrunePreservesScopeAndCompletedResults(t *testing.T) {
 }
 
 func TestSystemPruneStopsBeforeLaterDeletionsOnFailure(t *testing.T) {
-	for _, phase := range []string{"reconcile", "images", "cancellation"} {
+	for _, phase := range []string{"images", "cancellation"} {
 		t.Run(phase, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -50,16 +50,8 @@ func TestSystemPruneStopsBeforeLaterDeletionsOnFailure(t *testing.T) {
 				cause = context.Canceled
 			}
 			service := NewSystemService(SystemServiceConfig{
-				Reconcile: func(context.Context) error {
-					if phase == "reconcile" {
-						return cause
-					}
-					return nil
-				},
+				Reconcile: func(context.Context) error { return nil },
 				PruneImages: func(context.Context, bool) ([]domain.Image, error) {
-					if phase == "reconcile" {
-						t.Fatal("images pruned after reconciliation failure")
-					}
 					if phase == "cancellation" {
 						cancel()
 						return nil, nil

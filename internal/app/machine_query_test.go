@@ -5,6 +5,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
 
@@ -81,5 +82,17 @@ func TestMachinePublicationCapabilitiesOwnReconciliationAndDeadlines(t *testing.
 	wantActions := []string{"reconcile", "publish node", "reconcile", "unpublish", "reconcile", "list node"}
 	if !reflect.DeepEqual(actions, wantActions) {
 		t.Fatalf("actions = %#v, want %#v", actions, wantActions)
+	}
+}
+
+func TestInspectContinuesAfterRecoveryFailureAndPreservesOperationError(t *testing.T) {
+	recoveryFailure := errors.New("checkpoint restore was interrupted")
+	operationFailure := errors.New("target machine does not exist")
+	service := NewMachineService(MachineServiceConfig{
+		Reconcile:      func(context.Context) error { return recoveryFailure },
+		ResolveMachine: func(context.Context, string) (domain.Machine, error) { return domain.Machine{}, operationFailure },
+	})
+	if _, err := service.Inspect(t.Context(), MachineTargetRequest{Target: "node"}); !errors.Is(err, operationFailure) {
+		t.Fatalf("inspect error = %v, want operation failure", err)
 	}
 }

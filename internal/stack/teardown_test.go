@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/NVIDIA/vmctl/internal/device"
@@ -246,5 +247,28 @@ func TestStackRetainsBoundDeviceWhenMachineCleanupDoesNotComplete(t *testing.T) 
 	}
 	if _, err := os.Stat(f.device.Library); err != nil {
 		t.Fatal(err)
+	}
+}
+
+type failingTeardownClaims struct {
+	Store
+	calls []string
+}
+
+func (*failingTeardownClaims) ListStackTeardowns(context.Context) ([]domain.StackTeardown, error) {
+	return []domain.StackTeardown{{Stack: "first"}, {Stack: "second"}}, nil
+}
+
+func (s *failingTeardownClaims) ClaimStackOperation(_ context.Context, name string) (func() error, error) {
+	s.calls = append(s.calls, name)
+	return nil, errors.New("claim unavailable for " + name)
+}
+
+func TestReconcileAttemptsEveryStackTeardown(t *testing.T) {
+	store := &failingTeardownClaims{}
+	service := NewStackService(store, &recordingRuntime{})
+	err := service.Reconcile(t.Context())
+	if len(store.calls) != 2 || err == nil || !strings.Contains(err.Error(), "first") || !strings.Contains(err.Error(), "second") {
+		t.Fatalf("teardown attempts = %v, failures = %v", store.calls, err)
 	}
 }

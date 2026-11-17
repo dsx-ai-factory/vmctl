@@ -237,3 +237,28 @@ type countedRecovery struct {
 }
 
 func (r countedRecovery) RecoverAll(context.Context) error { *r.count++; return nil }
+
+func TestRuntimeReconciliationAttemptsEveryPhase(t *testing.T) {
+	first := errors.New("media cleanup unavailable")
+	second := errors.New("stack cleanup unavailable")
+	calls := 0
+	err := reconcileRuntimePhases(t.Context(),
+		func(context.Context) error { calls++; return first },
+		func(context.Context) error { calls++; return second },
+		func(context.Context) error { calls++; return nil },
+	)
+	if calls != 3 || !errors.Is(err, first) || !errors.Is(err, second) {
+		t.Fatalf("phase attempts = %d, failures = %v", calls, err)
+	}
+}
+
+func TestRuntimeReconciliationHonorsCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	err := reconcileRuntimePhases(ctx,
+		func(context.Context) error { cancel(); return context.Canceled },
+		func(context.Context) error { t.Fatal("phase started after cancellation"); return nil },
+	)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v", err)
+	}
+}

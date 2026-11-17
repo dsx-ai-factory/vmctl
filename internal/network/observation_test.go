@@ -108,13 +108,11 @@ func TestObservationServiceReconcileReportsOnlySavedExports(t *testing.T) {
 	}
 }
 
-func TestObservationServiceClassifiesReconciliationFailure(t *testing.T) {
+func TestObservationServiceContinuesAfterReconciliationFailure(t *testing.T) {
 	cause := errors.New("reconcile failed")
 	service := NewObservationService(state.MustNew(t.TempDir()), nil, observationReconcilerFunc(func(context.Context) error { return cause }))
-	_, err := service.List(t.Context())
-	const want = "runtime state could not be reconciled\n  hint: inspect machine and network state before retrying"
-	if err == nil || err.Error() != want || !errors.Is(err, cause) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) {
-		t.Fatalf("List() error = %q, want %q", err, want)
+	if _, err := service.List(t.Context()); err != nil {
+		t.Fatalf("List() blocked by reconciliation: %v", err)
 	}
 }
 

@@ -16,6 +16,7 @@ import (
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/identifier"
 	"github.com/NVIDIA/vmctl/internal/lifecycle"
+	"github.com/NVIDIA/vmctl/internal/logging"
 	"github.com/NVIDIA/vmctl/internal/machinespec"
 	"github.com/NVIDIA/vmctl/internal/network"
 	"github.com/NVIDIA/vmctl/internal/vmdconfig"
@@ -225,6 +226,8 @@ func (s machineApplication) create(ctx context.Context, request CreateMachineReq
 	return CreateMachineResponse{Machine: created}, nil
 }
 
+// Reconciliation is a best-effort attempt before the requested operation.
+// Only cancellation of the command itself interrupts that operation.
 func reconcileRuntimeState(ctx context.Context, reconcile ReconcileRuntime, configs ...vmdconfig.VMDConfig) error {
 	if reconcile == nil {
 		return nil
@@ -237,10 +240,10 @@ func reconcileRuntimeState(ctx context.Context, reconcile ReconcileRuntime, conf
 	defer cancel()
 	if err := reconcile(reconcileCtx); err != nil {
 		err = diagnostic.WithTimeoutSetting(ctx, reconcileCtx, err, "reconciliation", config.ReconciliationTimeout)
-		if diagnostic.Primary(err) != nil || diagnostic.IsPrimary(err, context.Canceled) || diagnostic.IsPrimary(err, context.DeadlineExceeded) {
+		if ctx.Err() != nil {
 			return err
 		}
-		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "runtime state could not be reconciled", Hint: "inspect machine and network state before retrying", Cause: err}
+		logging.Warn(ctx, "runtime reconciliation incomplete; continuing command", "error", err)
 	}
 	return nil
 }
@@ -257,10 +260,10 @@ func reconcileExactRuntimeState(ctx context.Context, reconcile func(context.Cont
 	defer cancel()
 	if err := reconcile(reconcileCtx, target); err != nil {
 		err = diagnostic.WithTimeoutSetting(ctx, reconcileCtx, err, "reconciliation", config.ReconciliationTimeout)
-		if diagnostic.Primary(err) != nil || diagnostic.IsPrimary(err, context.Canceled) || diagnostic.IsPrimary(err, context.DeadlineExceeded) {
+		if ctx.Err() != nil {
 			return err
 		}
-		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine runtime state could not be reconciled", Fields: []diagnostic.Field{{Label: "machine", Value: target}}, Hint: "inspect the machine runtime state before retrying", Cause: err}
+		logging.Warn(ctx, "machine runtime reconciliation incomplete; continuing command", "machine", target, "error", err)
 	}
 	return nil
 }

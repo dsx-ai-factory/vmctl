@@ -20,12 +20,16 @@ func (s StackService) Reconcile(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var failures []error
 	for _, plan := range plans {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(append(failures, err)...)
+		}
 		if err := s.reconcileTeardown(ctx, plan.Stack); err != nil {
-			return err
+			failures = append(failures, err)
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 func (s StackService) reconcileTeardown(ctx context.Context, name string) (returnErr error) {

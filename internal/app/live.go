@@ -99,19 +99,7 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 					defer monitor.Request(directory, directoryConfig)
 				}
 				ctx = logging.WithLogger(ctx, logger)
-				if err := mediaService.Reconcile(ctx); err != nil {
-					return err
-				}
-				if err := stacks.Reconcile(ctx); err != nil {
-					return err
-				}
-				if err := devices.Reconcile(ctx); err != nil {
-					return err
-				}
-				if err := resources.RecoverAll(ctx); err != nil {
-					return err
-				}
-				return anchors.Reconcile(ctx)
+				return reconcileRuntimePhases(ctx, mediaService.Reconcile, stacks.Reconcile, devices.Reconcile, resources.RecoverAll, anchors.Reconcile)
 			},
 			ReconcileMachine: func(ctx context.Context, machineID string) error {
 				if monitor != nil {
@@ -188,12 +176,9 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 				Request:  background.Request,
 			}
 			server.Startup = func(ctx context.Context) ([]error, error) {
-				mediaReport, err := mediaStartup.Reconcile(ctx)
-				if err != nil {
-					return mediaReport.Warnings, err
-				}
-				report, err := startup.Schedule(ctx)
-				return append(mediaReport.Warnings, report.Warnings...), err
+				mediaReport, mediaErr := mediaStartup.Reconcile(ctx)
+				report, scheduleErr := startup.Schedule(ctx)
+				return append(mediaReport.Warnings, report.Warnings...), errors.Join(mediaErr, scheduleErr)
 			}
 			bindDeviceHost := func(run func(context.Context) error) func(context.Context) error {
 				return func(ctx context.Context) error {
@@ -284,4 +269,19 @@ func prioritizedDaemonCommandRunner(runner vmd.CommandRunner, priority *reconcil
 		}
 		return exitCode, err
 	}
+}
+
+// reconcileRuntimePhases advances independent resource kinds even when an
+// earlier phase cannot complete. The background runner owns warning output.
+func reconcileRuntimePhases(ctx context.Context, phases ...func(context.Context) error) error {
+	var failures []error
+	for _, phase := range phases {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(append(failures, err)...)
+		}
+		if err := phase(ctx); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
 }

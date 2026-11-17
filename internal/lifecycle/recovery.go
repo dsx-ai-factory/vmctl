@@ -87,29 +87,36 @@ func newMachineRecovery(store RecoveryStore, manager network.Manager, observers 
 	return reconciler
 }
 
+// Reconcile attempts every independent phase and machine. Failures are returned
+// together for the owning runner to report as recoverable warnings.
 func (r machineRecovery) Reconcile(ctx context.Context) error {
-	bootErr := r.reconcileRestarts(ctx)
-	if err := r.reconcileMissingRuntimes(ctx); err != nil {
-		return errors.Join(bootErr, err)
-	}
-	if err := r.reconcilePendingRuntimes(ctx); err != nil {
-		return errors.Join(bootErr, err)
+	var failures []error
+	for _, phase := range []func(context.Context) error{r.reconcileRestarts, r.reconcileMissingRuntimes, r.reconcilePendingRuntimes} {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(append(failures, err)...)
+		}
+		if err := phase(ctx); err != nil {
+			failures = append(failures, err)
+		}
 	}
 	machines, err := r.Store.List(ctx)
 	if err != nil {
-		return errors.Join(bootErr, err)
+		return errors.Join(append(failures, err)...)
 	}
 	for _, machine := range machines {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(append(failures, err)...)
+		}
 		if machine.BootIntent != nil || machine.State == domain.MachineStopped || machine.Runtime == nil {
 			continue
 		}
 		if err := r.withMachineOperationClaim(ctx, machine.ID, func() error {
 			return r.reconcileRunningRuntime(ctx, machine.ID)
 		}); err != nil {
-			return errors.Join(bootErr, err)
+			failures = append(failures, err)
 		}
 	}
-	return bootErr
+	return errors.Join(failures...)
 }
 
 // ReconcileMachine repairs one exact machine without walking or claiming
@@ -173,15 +180,19 @@ func (r machineRecovery) reconcileRestarts(ctx context.Context) error {
 	}
 	var failures []error
 	for _, machine := range machines {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(append(failures, err)...)
+		}
 		if machine.BootIntent == nil {
 			continue
 		}
 		if r.Restart == nil {
-			return &diagnostic.Error{
+			failures = append(failures, &diagnostic.Error{
 				Code: diagnostic.CodeUnavailable, Summary: "durable machine restart cannot be reconciled",
 				Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}},
 				Hint:   "retry with machine restart recovery available",
-			}
+			})
+			continue
 		}
 		if err := r.Restart(ctx, machine.ID); err != nil {
 			failures = append(failures, err)
@@ -195,17 +206,21 @@ func (r machineRecovery) reconcileMissingRuntimes(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var failures []error
 	for _, machine := range machines {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(append(failures, err)...)
+		}
 		if machine.BootIntent != nil || machine.Runtime != nil {
 			continue
 		}
 		if err := r.withMachineOperationClaim(ctx, machine.ID, func() error {
 			return r.reconcileMissingRuntime(ctx, machine.ID)
 		}); err != nil {
-			return err
+			failures = append(failures, err)
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 func (r machineRecovery) reconcileMissingRuntime(ctx context.Context, machineID string) error {
@@ -389,17 +404,21 @@ func (r machineRecovery) reconcilePendingRuntimes(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var failures []error
 	for _, machine := range machines {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(append(failures, err)...)
+		}
 		if machine.BootIntent != nil || machine.State != domain.MachineStopped || machine.Runtime == nil {
 			continue
 		}
 		if err := r.withMachineOperationClaim(ctx, machine.ID, func() error {
 			return r.reconcilePendingRuntime(ctx, machine.ID)
 		}); err != nil {
-			return err
+			failures = append(failures, err)
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 func (r machineRecovery) withMachineOperationClaim(ctx context.Context, machineID string, reconcile func() error) (returnErr error) {

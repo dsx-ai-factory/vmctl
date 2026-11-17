@@ -99,3 +99,34 @@ func TestAnchorReconcilerPreservesIdentityConflict(t *testing.T) {
 		t.Fatalf("conflicting network = %#v, %v", current, resolveErr)
 	}
 }
+
+func TestAnchorReconcilerContinuesAfterIdentityConflict(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	ip := ipdry.New()
+	pid, err := ip.StartNamespace(t.Context(), "conflict")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, network := range []domain.Network{
+		{ID: "conflict", Name: "a-conflict", NamespacePID: pid, NamespaceProcessStartTime: 999, NamespaceHostBootID: "dry-run-host-boot"},
+		{ID: "dead", Name: "z-dead", NamespacePID: 9999, NamespaceProcessStartTime: 42, NamespaceHostBootID: "old-boot"},
+	} {
+		if err := store.AddNetwork(t.Context(), network); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err = (AnchorReconciler{Store: store, IP: ip}).Reconcile(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "identity does not match") {
+		t.Fatalf("missing identity conflict: %v", err)
+	}
+	current, err := store.ResolveNetwork(t.Context(), "dead")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.NamespacePID != 0 {
+		t.Fatalf("dead anchor not reconciled: %#v", current)
+	}
+	if !ip.Namespaces()[pid].Alive {
+		t.Fatal("conflicting live anchor was terminated")
+	}
+}

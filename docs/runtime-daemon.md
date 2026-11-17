@@ -162,6 +162,14 @@ unavailable state directory is reported as a recoverable warning and does not
 block unrelated directories. Startup reconciliation inventories saved
 resources and owner-controlled runtime generations for registered machines.
 
+Reconciliation is best effort. A failed resource remains available for a later
+attempt while the pass continues with other resources and resource kinds.
+Failures, including a reconciliation timeout or unreadable startup inventory,
+are reported as warnings rather than preventing daemon startup or CLI commands.
+Cancellation still interrupts a pass. The requested command retains its own
+validation and can fail when its operation cannot safely proceed. Reconciliation
+never clears uncertain process identities merely to complete a pass.
+
 If a stopped machine has no saved runtime but its owner-controlled runtime
 directory contains exactly one matching live QEMU process with a complete
 process identity and runtime locator, reconciliation atomically adopts it as

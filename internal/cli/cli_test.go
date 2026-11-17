@@ -217,23 +217,22 @@ func TestRunPropagatesCanceledContext(t *testing.T) {
 	}
 }
 
-func TestRunClassifiesReconciliationDeadline(t *testing.T) {
+func TestRunContinuesAfterReconciliationDeadline(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := newTestCLI(&stdout, &stderr)
 	c.Reconciler = runtimeReconcilerFunc(func(context.Context) error {
 		return fmt.Errorf("reconcile deadline: %w", context.DeadlineExceeded)
 	})
 
-	if code := c.Run(t.Context(), []string{"--state-dir", t.TempDir(), "ps"}); code != 1 {
-		t.Fatalf("Run() code = %d, want 1", code)
+	if code := c.Run(t.Context(), []string{"--state-dir", t.TempDir(), "ps"}); code != 0 {
+		t.Fatalf("Run() code = %d, want 0", code)
 	}
-	want := "vm: operation timed out\n  command: vm ps\n  hint: retry the command or increase its timeout\n"
-	if stderr.String() != want {
-		t.Fatalf("stderr = %q, want %q", stderr.String(), want)
+	if stderr.Len() != 0 {
+		t.Fatalf("stderr = %q", stderr.String())
 	}
 }
 
-func TestRuntimeReconciliationPreservesStructuredDiagnostic(t *testing.T) {
+func TestRuntimeReconciliationFailureDoesNotBlockCommand(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := newTestCLI(&stdout, &stderr)
 	c.Reconciler = runtimeReconcilerFunc(func(context.Context) error {
@@ -244,15 +243,11 @@ func TestRuntimeReconciliationPreservesStructuredDiagnostic(t *testing.T) {
 		}
 	})
 
-	if code := c.Run(t.Context(), []string{"--state-dir", t.TempDir(), "ps"}); code != 1 {
-		t.Fatalf("Run() code = %d, want 1", code)
+	if code := c.Run(t.Context(), []string{"--state-dir", t.TempDir(), "ps"}); code != 0 {
+		t.Fatalf("Run() code = %d, want 0", code)
 	}
-	want := "vm: stale machine runtime could not be reconciled\n" +
-		"  machine: ubuntu\n" +
-		"  stage: release machine networking\n" +
-		"  hint: inspect the machine network namespace before retrying\n"
-	if stderr.String() != want {
-		t.Fatalf("stderr = %q, want %q", stderr.String(), want)
+	if stderr.Len() != 0 {
+		t.Fatalf("stderr = %q", stderr.String())
 	}
 }
 
@@ -280,12 +275,11 @@ func TestStructuredFailureStillHidesSensitiveCause(t *testing.T) {
 		}
 	})
 
-	if code := c.Run(t.Context(), []string{"--state-dir", t.TempDir(), "ps"}); code != 1 {
-		t.Fatalf("Run() code = %d, want 1", code)
+	if code := c.Run(t.Context(), []string{"--state-dir", t.TempDir(), "ps"}); code != 0 {
+		t.Fatalf("Run() code = %d, want 0", code)
 	}
-	want := "vm: custom backend is unavailable\n"
-	if stderr.String() != want {
-		t.Fatalf("stderr = %q, want %q", stderr.String(), want)
+	if strings.Contains(stderr.String(), "do-not-render") {
+		t.Fatalf("sensitive cause leaked: %q", stderr.String())
 	}
 }
 
