@@ -14,6 +14,7 @@ import (
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/identifier"
 	"github.com/NVIDIA/vmctl/internal/identity"
+	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 )
 
 func TestStackKeysPersistAndSelectGuestIdentity(t *testing.T) {
@@ -208,5 +209,35 @@ func TestStackSSHIdentityMaterializesTheStackKey(t *testing.T) {
 	}
 	if legacy.PublicKey != guest.PublicKey || legacy.PublicKey == public {
 		t.Fatalf("legacy stack identity = %#v, guests use %#v", legacy, guest)
+	}
+}
+
+func TestStackSSHIdentityIgnoresKnownHosts(t *testing.T) {
+	config := vmdconfig.Default()
+	config.StrictHostKeyChecking = true
+	s := MustNew(t.TempDir(), config)
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	key, err := s.PrepareStackKey(t.Context(), "lab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertStackRegistration(t.Context(), domain.StackRegistration{Name: "lab", SSHKeyID: key.ID}); err != nil {
+		t.Fatal(err)
+	}
+	// Strict host key checking is on and no managed known_hosts file exists.
+	// Reporting the client key must neither require nor create it.
+	id, err := s.StackSSHIdentity(t.Context(), "lab")
+	if err != nil {
+		t.Fatalf("StackSSHIdentity() with strict checking and no known_hosts: %v", err)
+	}
+	if id.KnownHostsPath != "" {
+		t.Fatalf("KnownHostsPath = %q, want empty", id.KnownHostsPath)
+	}
+	if _, err := os.Lstat(filepath.Join(s.Dir(), "ssh", identity.KnownHostsFile)); !os.IsNotExist(err) {
+		t.Fatalf("known_hosts was touched: %v", err)
 	}
 }

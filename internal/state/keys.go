@@ -87,7 +87,9 @@ func (s *Store) StackSSHIdentity(ctx context.Context, stack string) (identity.Id
 	if err != nil {
 		return identity.Identity{}, err
 	}
-	return key.Materialize(ctx, s.Dir(), s.StrictHostKeyChecking())
+	// Only the client key is reported, so strict host key checking's managed
+	// known_hosts file is neither needed nor checked here.
+	return key.Materialize(ctx, s.Dir(), false)
 }
 
 func (s *Store) GuestSSHIdentity(ctx context.Context, machine domain.Machine) (identity.Identity, error) {
