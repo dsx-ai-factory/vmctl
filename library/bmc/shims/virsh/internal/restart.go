@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -104,7 +103,12 @@ func ClaimGracefulRestartWatch(dir, operationID string) (release func(), claimed
 	if operationID == "" || strings.Trim(operationID, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_") != "" {
 		return nil, false, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC graceful restart watcher operation id is invalid"}
 	}
-	file, err := os.OpenFile(filepath.Join(dir, "vm-bmc-virsh-watch-"+operationID+".lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, false, err
+	}
+	file, err := root.OpenFile("vm-bmc-virsh-watch-"+operationID+".lock", os.O_RDWR|os.O_CREATE, 0o600)
+	_ = root.Close()
 	if err != nil {
 		return nil, false, err
 	}
