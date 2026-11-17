@@ -99,7 +99,9 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 					defer monitor.Request(directory, directoryConfig)
 				}
 				ctx = logging.WithLogger(ctx, logger)
-				return reconcileRuntimePhases(ctx, mediaService.Reconcile, stacks.Reconcile, devices.Reconcile, resources.RecoverAll, anchors.Reconcile)
+				return reconcileRuntimePhases(ctx, mediaService.Reconcile, stacks.Reconcile, devices.Reconcile, func(ctx context.Context) error {
+					return reconcileMachineDependencies(ctx, resources.RecoverAll, anchors.Reconcile)
+				})
 			},
 			ReconcileMachine: func(ctx context.Context, machineID string) error {
 				if monitor != nil {
@@ -274,4 +276,13 @@ func reconcileRuntimePhases(ctx context.Context, phases ...func(context.Context)
 		}
 	}
 	return errors.Join(failures...)
+}
+
+// Anchor cleanup depends on successful machine discovery, unlike independent
+// resource recovery phases. An uncertain consumer must retain its namespace.
+func reconcileMachineDependencies(ctx context.Context, machines, anchors func(context.Context) error) error {
+	if err := machines(ctx); err != nil {
+		return err
+	}
+	return anchors(ctx)
 }

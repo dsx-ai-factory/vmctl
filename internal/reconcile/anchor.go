@@ -121,11 +121,15 @@ func (r AnchorReconciler) anchorConsumers(ctx context.Context) (map[string]bool,
 		return nil, err
 	}
 	for _, machine := range machines {
-		if machine.State == domain.MachineStopped || machine.Runtime == nil {
-			continue
-		}
-		for _, nic := range machine.Runtime.NICs {
+		// Saved stopped state is not proof of process absence. Keep configured
+		// dependencies while the machine exists, including missing-runtime orphans.
+		for _, nic := range machine.NICs {
 			consumers[nic.NetworkID] = true
+		}
+		if machine.Runtime != nil {
+			for _, nic := range machine.Runtime.NICs {
+				consumers[nic.NetworkID] = true
+			}
 		}
 	}
 	pairs, err := r.Store.ListNetworkPairs(ctx)

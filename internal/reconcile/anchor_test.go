@@ -130,3 +130,39 @@ func TestAnchorReconcilerContinuesAfterIdentityConflict(t *testing.T) {
 		t.Fatal("conflicting live anchor was terminated")
 	}
 }
+
+func TestAnchorRetainedForUncertainMachineConsumer(t *testing.T) {
+	for _, savedRuntime := range []bool{false, true} {
+		t.Run(map[bool]string{false: "missing runtime", true: "stopped with runtime"}[savedRuntime], func(t *testing.T) {
+			store := state.MustNew(t.TempDir())
+			defer func() {
+				if err := store.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			ip := ipdry.New()
+			pid, err := ip.StartNamespace(t.Context(), "network-id")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.AddNetwork(t.Context(), domain.Network{ID: "network-id", Name: "lab", NamespacePID: pid}); err != nil {
+				t.Fatal(err)
+			}
+			machine := domain.Machine{ID: "node-id", Name: "node", State: domain.MachineStopped}
+			if savedRuntime {
+				machine.Runtime = &domain.Runtime{NICs: []domain.RuntimeNIC{{NetworkID: "network-id"}}}
+			} else {
+				machine.NICs = []domain.MachineNIC{{NetworkID: "network-id"}}
+			}
+			if err := store.Add(t.Context(), machine); err != nil {
+				t.Fatal(err)
+			}
+			if err := (AnchorReconciler{Store: store, IP: ip}).Reconcile(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if !ip.Namespaces()[pid].Alive {
+				t.Fatal("uncertain consumer lost its anchor")
+			}
+		})
+	}
+}

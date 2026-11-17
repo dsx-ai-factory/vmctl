@@ -598,9 +598,18 @@ func (s MachineService) Kill(ctx context.Context, target string) (domain.Machine
 			if err != nil {
 				return domain.Machine{}, err
 			}
-			if machine.State == domain.MachineStopped && machine.Runtime == nil {
-				return machine, nil
+		}
+		if machine.Runtime == nil {
+			if err := s.discoverForCleanup(ctx, machineID, true); err != nil {
+				return domain.Machine{}, err
 			}
+		}
+		machine, err = s.transitions.Store.Resolve(ctx, machineID)
+		if err != nil {
+			return domain.Machine{}, err
+		}
+		if machine.State == domain.MachineStopped && machine.Runtime == nil {
+			return machine, nil
 		}
 		return s.kill(ctx, machineID)
 	})
@@ -681,8 +690,25 @@ func (s MachineService) ClearPublications(ctx context.Context, target string) (d
 }
 
 func (s MachineService) Destroy(ctx context.Context, request DestructionRequest) (domain.Machine, error) {
-	return withExistingMachineOperationClaim(ctx, s.store, request.Target, func(machineID string) (domain.Machine, error) {
+	return s.withMachineControl(ctx, request.Target, request.Force, func(ctx context.Context, machineID string) (domain.Machine, error) {
 		request.Target = machineID
+		// Discover under the deletion claim, even when saved state says stopped.
+		// Force cancellation preserves runtime locators for identity-checked cleanup.
+		if request.Force {
+			machine, err := s.transitions.Store.Resolve(ctx, machineID)
+			if err != nil {
+				return domain.Machine{}, err
+			}
+			if machine.Stack != "" && !request.AllowStackManaged {
+				return domain.Machine{}, managedMachineError(machine)
+			}
+			if _, err := s.clearRestartIntent(ctx, machineID, false); err != nil {
+				return domain.Machine{}, err
+			}
+		}
+		if err := s.discoverForCleanup(ctx, machineID, request.Force); err != nil {
+			return domain.Machine{}, err
+		}
 		change, err := s.destruction.prepare(ctx, request)
 		if err != nil {
 			return domain.Machine{}, err

@@ -29,16 +29,16 @@ type requestRecovery struct {
 }
 
 type recoveryTargets struct {
-	// Teardown owns target recovery under its stack claim, including accepting
-	// an explicit force upgrade before retrying a pending plan.
-	operationReconcilesTarget bool
-	hostPort                  int
-	link                      string
-	machines                  []string
-	networks                  []string
-	volumes                   []string
-	stack                     string
-	exact                     bool
+	// Repair operations own cleanup under their claims; diagnostic reads must
+	// remain accessible without replaying broken target intent.
+	skipTargetRecovery bool
+	hostPort           int
+	link               string
+	machines           []string
+	networks           []string
+	volumes            []string
+	stack              string
+	exact              bool
 }
 
 type recoveryItem struct {
@@ -91,6 +91,7 @@ func (r requestRecovery) before(ctx context.Context, targets recoveryTargets) er
 	}
 	selectedStack := func(stack string) bool { return targets.stack != "" && stack == targets.stack }
 	var items []recoveryItem
+	var anchors []recoveryItem
 	// Inventory failures are represented as work too, so unrelated inventory
 	// cannot prevent other resource kinds or the requested operation from running.
 	inventoryFailure := func(err error, selected bool) {
@@ -99,6 +100,7 @@ func (r requestRecovery) before(ctx context.Context, targets recoveryTargets) er
 		}
 	}
 	machines, err := r.store.List(ctx)
+	uncertainMachines := err != nil
 	inventoryFailure(err, len(machineIDs) != 0 || targets.stack != "")
 	for _, machine := range machines {
 		for _, publication := range machine.Publications {
@@ -108,6 +110,21 @@ func (r requestRecovery) before(ctx context.Context, targets recoveryTargets) er
 		}
 		if selectedStack(machine.Stack) {
 			machineIDs[machine.ID] = true
+		}
+	}
+	// A selected machine's network dependencies must follow its recovery, never
+	// run as unrelated cleanup before runtime discovery.
+	for _, machine := range machines {
+		if !machineIDs[machine.ID] {
+			continue
+		}
+		for _, nic := range machine.NICs {
+			networkIDs[nic.NetworkID] = true
+		}
+		if machine.Runtime != nil {
+			for _, nic := range machine.Runtime.NICs {
+				networkIDs[nic.NetworkID] = true
+			}
 		}
 	}
 	volumes, err := r.store.ListVolumes(ctx)
@@ -157,7 +174,13 @@ func (r requestRecovery) before(ctx context.Context, targets recoveryTargets) er
 	}
 
 	for _, machine := range machines {
-		items = append(items, recoveryItem{machineIDs[machine.ID], func(ctx context.Context) error { return r.recoverMachine(ctx, machine.ID) }})
+		items = append(items, recoveryItem{machineIDs[machine.ID], func(ctx context.Context) error {
+			err := r.recoverMachine(ctx, machine.ID)
+			if err != nil || ctx.Err() != nil {
+				uncertainMachines = true
+			}
+			return err
+		}})
 	}
 	if r.anchor != nil {
 		networks, err := r.store.ListNetworks(ctx)
@@ -166,10 +189,15 @@ func (r requestRecovery) before(ctx context.Context, targets recoveryTargets) er
 			if network.NamespacePID < 1 {
 				continue
 			}
-			items = append(items, recoveryItem{networkIDs[network.ID] || selectedStack(network.Stack), func(ctx context.Context) error { return r.anchor(ctx, network.ID) }})
+			anchors = append(anchors, recoveryItem{networkIDs[network.ID] || selectedStack(network.Stack), func(ctx context.Context) error {
+				if uncertainMachines {
+					return nil
+				}
+				return r.anchor(ctx, network.ID)
+			}})
 		}
 	}
-	if targets.operationReconcilesTarget {
+	if targets.skipTargetRecovery {
 		unrelated := make([]recoveryItem, 0, len(items))
 		for _, item := range items {
 			if !item.selected {
@@ -178,7 +206,17 @@ func (r requestRecovery) before(ctx context.Context, targets recoveryTargets) er
 		}
 		items = unrelated
 	}
-	return runRequestRecovery(ctx, items, r.timeout)
+	if err := runRequestRecovery(ctx, items, r.timeout); err != nil {
+		return err
+	}
+	// All machine discovery precedes anchor cleanup, including selected
+	// machines whose surviving runtime may reveal additional network consumers.
+	// A repair or diagnostic request leaves its target uncertain until its own
+	// operation runs, so defer anchor maintenance to a later pass.
+	if targets.skipTargetRecovery || uncertainMachines {
+		return nil
+	}
+	return runRequestRecovery(ctx, anchors, r.timeout)
 }
 
 func runRequestRecovery(ctx context.Context, items []recoveryItem, timeout time.Duration) error {
@@ -217,11 +255,11 @@ func requestTargets(request any) recoveryTargets {
 	case StartMachineRequest:
 		return recoveryTargets{machines: []string{q.Target}}
 	case RestartMachineRequest:
-		return recoveryTargets{machines: []string{q.Target}}
+		return recoveryTargets{machines: []string{q.Target}, skipTargetRecovery: q.Force}
 	case CloneMachineRequest:
 		return recoveryTargets{machines: []string{q.Source}}
 	case DestroyMachinesRequest:
-		return recoveryTargets{machines: q.Targets}
+		return recoveryTargets{machines: q.Targets, skipTargetRecovery: true}
 	case HealthMachinesRequest:
 		return recoveryTargets{machines: q.Targets}
 	case UnpublishMachinePortRequest:
@@ -273,12 +311,18 @@ func requestTargets(request any) recoveryTargets {
 // Nested application calls share a pass; they must not recursively sweep the
 // catalog while an outer operation owns resource claims.
 func withRequestRecovery[Q, R any, F ~func(context.Context, Q) (R, error)](r requestRecovery, operation F) F {
+	return withRequestRecoveryPolicy(r, operation, false)
+}
+
+func withRequestRecoveryPolicy[Q, R any, F ~func(context.Context, Q) (R, error)](r requestRecovery, operation F, skipTarget bool) F {
 	if operation == nil {
 		return nil
 	}
 	return func(ctx context.Context, request Q) (R, error) {
 		if ctx.Value(requestRecoveryDone{}) == nil {
-			if err := r.before(ctx, requestTargets(request)); err != nil {
+			targets := requestTargets(request)
+			targets.skipTargetRecovery = targets.skipTargetRecovery || skipTarget
+			if err := r.before(ctx, targets); err != nil {
 				var zero R
 				return zero, err
 			}

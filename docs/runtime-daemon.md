@@ -170,11 +170,22 @@ individual recovery target, so a broken stack cannot fail those commands.
 Each resource attempt uses the configured reconciliation timeout. Failed attempts
 are left for a later pass; requests do not run an indefinite retry loop.
 
-Targeted `stack stop` treats only its selected machines as fatal recovery targets.
-`stack down` performs target recovery within teardown itself, under the stack
-claim, so an explicit `--force` retry can first strengthen a pending teardown
-plan. Teardown failures still fail the command; unrelated recovery stays best
-effort and runs serially before teardown.
+Targeted `stack stop` treats its selected machines and their dependencies as fatal
+recovery targets. All anchor maintenance follows machine recovery, with attached
+networks treated as target dependencies. Anchor cleanup is
+skipped when machine recovery fails, and anchors referenced by configured or
+saved runtime NICs are retained while those machines exist, even if saved state
+says stopped.
+
+Machine inspection and logs skip target recovery so broken intent remains
+inspectable. Kill, force restart, machine deletion, and stack teardown also skip
+target preflight and use their operation-owned claims and checks. Force commands
+can cancel or strengthen pending intent before attempting termination. Kill and
+deletion discover missing runtimes under the machine claim: non-force deletion
+refuses a live orphan, and force cleanup persists a verified process identity
+before termination. Discovery or termination failures preserve storage. Stack
+teardown accepts `--force` before retrying its plan and uses these same machine
+cleanup paths. Teardown failures remain fatal.
 
 Unrelated request-reconciliation failures are recorded at debug level rather than
 shown as command warnings. Target recovery errors and operation errors are returned

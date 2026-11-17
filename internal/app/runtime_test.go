@@ -221,3 +221,12 @@ func TestRuntimeReconciliationHonorsCancellation(t *testing.T) {
 		t.Fatalf("error = %v", err)
 	}
 }
+
+func TestBackgroundRetainsAnchorsAfterMachineRecoveryFailure(t *testing.T) {
+	failure := errors.New("runtime discovery unavailable")
+	cleaned := false
+	err := reconcileMachineDependencies(t.Context(), func(context.Context) error { return failure }, func(context.Context) error { cleaned = true; return nil })
+	if !errors.Is(err, failure) || cleaned {
+		t.Fatalf("cleanup=%t error=%v", cleaned, err)
+	}
+}

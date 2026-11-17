@@ -6,7 +6,12 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -73,11 +78,15 @@ func TestRequestsIsolateUnrelatedReconciliationFailures(t *testing.T) {
 				t.Run(name, func(t *testing.T) {
 					runtimeBackend.observations = 0
 					err := request()
-					targeted := name == "start machine" || name == "inspect machine" || name == "inspect exact machine" || name == "list stack"
+					targeted := name == "start machine" || name == "list stack"
 					if (err != nil) != targeted {
 						t.Fatalf("targeted=%t error=%v", targeted, err)
 					}
-					if runtimeBackend.observations != 1 {
+					wantObservations := 1
+					if name == "inspect machine" || name == "inspect exact machine" {
+						wantObservations = 0
+					}
+					if runtimeBackend.observations != wantObservations {
 						t.Fatalf("request performed %d maintenance observations", runtimeBackend.observations)
 					}
 				})
@@ -262,4 +271,276 @@ func TestStackStopReconcilesOnlySelectedMachinesFatally(t *testing.T) {
 			}
 		})
 	}
+}
+
+type cleanupDiscoveryBackend struct {
+	backend.VM
+	discovered   []backend.RuntimeDiscovery
+	discoveryErr error
+	kills        int
+	killErr      error
+}
+
+func (b *cleanupDiscoveryBackend) Alive(context.Context, domain.Machine) (bool, error) {
+	return true, nil
+}
+func (b *cleanupDiscoveryBackend) DiscoverRuntimes(context.Context, domain.Machine) ([]backend.RuntimeDiscovery, error) {
+	return b.discovered, b.discoveryErr
+}
+func (b *cleanupDiscoveryBackend) Kill(_ context.Context, m domain.Machine) error {
+	b.kills++
+	if m.Runtime == nil || m.Runtime.Generation != "survivor" {
+		return errors.New("kill lost runtime identity")
+	}
+	if b.killErr != nil {
+		return b.killErr
+	}
+	b.discovered = nil
+	return nil
+}
+func (b *cleanupDiscoveryBackend) OpenConsole(domain.Machine) (io.ReadCloser, error) {
+	return io.NopCloser(strings.NewReader("restore interrupted\n")), nil
+}
+func cleanupDiscoveredRuntime() domain.Runtime {
+	return domain.Runtime{Generation: "survivor", Phase: domain.RuntimeRunning, PID: 4242, ProcessStartTime: 73, HostBootID: "boot", PIDFile: "/unused/qemu.pid", QMPPath: "/unused/qmp.sock"}
+}
+
+func TestStackDownProtectsDiscoveredRuntimeStorage(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		for _, uncertain := range []bool{false, true} {
+			t.Run(fmt.Sprintf("force=%t/uncertain=%t", force, uncertain), func(t *testing.T) {
+				directory := t.TempDir()
+				store := state.MustNew(directory)
+				m := domain.Machine{ID: "node-id", Name: "node", Stack: "lab", State: domain.MachineStopped}
+				if err := store.Add(t.Context(), m); err != nil {
+					t.Fatal(err)
+				}
+				if err := store.BeginStackTeardown(t.Context(), domain.StackTeardown{Stack: "lab", Machines: []string{m.ID}}); err != nil {
+					t.Fatal(err)
+				}
+				disk := filepath.Join(directory, "machines", m.ID, "disk")
+				if err := os.MkdirAll(filepath.Dir(disk), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(disk, []byte("live guest disk"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := store.Close(); err != nil {
+					t.Fatal(err)
+				}
+				b := &cleanupDiscoveryBackend{discovered: []backend.RuntimeDiscovery{{Alive: true, Runtime: cleanupDiscoveredRuntime()}}}
+				if uncertain {
+					b.discoveryErr = errors.New("runtime discovery unavailable")
+				}
+				runtime, err := NewRuntimeFactory(RuntimeDependencies{Backend: b})(t.Context(), Scope{StateDir: directory})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() {
+					if err := runtime.Close(); err != nil {
+						t.Error(err)
+					}
+				}()
+				_, err = runtime.Stacks.Down(t.Context(), vmstack.Config{Name: "lab"}, vmstack.DownOptions{Force: force})
+				if force && !uncertain {
+					if err != nil || b.kills != 1 {
+						t.Fatalf("kills=%d error=%v", b.kills, err)
+					}
+					if _, err := os.Stat(disk); !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("disk still present: %v", err)
+					}
+				} else {
+					if err == nil || b.kills != 0 {
+						t.Fatalf("unsafe deletion: kills=%d error=%v", b.kills, err)
+					}
+					if _, err := os.Stat(disk); err != nil {
+						t.Fatalf("live/uncertain disk removed: %v", err)
+					}
+					if !force && !uncertain {
+						want := "machine cannot be destroyed while a discovered runtime is running\n  machine: node\n  runtime generation: survivor\n  hint: retry deletion with force to terminate the discovered runtime"
+						if err.Error() != want {
+							t.Fatalf("diagnostic=%q want=%q", err.Error(), want)
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestRepairAndDiagnosticCommandsBypassBrokenTargetRecovery(t *testing.T) {
+	for _, operation := range []string{"inspect", "inspect exact", "logs", "kill", "destroy", "force restart"} {
+		t.Run(operation, func(t *testing.T) {
+			directory := t.TempDir()
+			store := state.MustNew(directory)
+			m := domain.Machine{ID: "node-id", Name: "node", State: domain.MachineStopped, Runtime: ptrCleanupRuntime(), BootIntent: &domain.BootIntent{ID: "restore", Lifetime: domain.BootOnce, Option: domain.BootOption{Source: domain.BootDisk}, RestoreExecution: "interrupted"}}
+			if operation == "force restart" {
+				m.State = domain.MachineRunning
+				m.BootIntent = &domain.BootIntent{ID: "restart", Lifetime: domain.BootOnce, Option: domain.BootOption{Source: domain.BootDisk}, OriginalGeneration: "survivor"}
+			}
+			if err := store.Add(t.Context(), m); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Close(); err != nil {
+				t.Fatal(err)
+			}
+			failure := errors.New("identity checked kill failed")
+			b := &cleanupDiscoveryBackend{killErr: failure}
+			runtime, err := NewRuntimeFactory(RuntimeDependencies{Backend: b})(t.Context(), Scope{StateDir: directory})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := runtime.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			switch operation {
+			case "inspect":
+				_, err = runtime.Machines.Inspect(t.Context(), MachineTargetRequest{Target: m.ID})
+			case "inspect exact":
+				_, err = runtime.Machines.InspectExact(t.Context(), MachineTargetRequest{Target: m.ID})
+			case "logs":
+				var response MachineLogsResponse
+				response, err = runtime.Machines.Logs(t.Context(), MachineTargetRequest{Target: m.ID})
+				if err == nil {
+					if closeErr := response.Console.Close(); closeErr != nil {
+						t.Fatal(closeErr)
+					}
+				}
+			case "kill":
+				_, err = runtime.Machines.Kill(t.Context(), MachineTargetRequest{Target: m.ID})
+			case "destroy":
+				_, err = runtime.Machines.Destroy(t.Context(), DestroyMachinesRequest{Targets: []string{m.ID}, Force: true})
+			case "force restart":
+				_, err = runtime.Machines.Restart(t.Context(), RestartMachineRequest{Target: m.ID, Force: true})
+			}
+			if operation == "kill" || operation == "destroy" || operation == "force restart" {
+				if !errors.Is(err, failure) || b.kills != 1 {
+					t.Fatalf("did not reach termination: kills=%d error=%v", b.kills, err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+func ptrCleanupRuntime() *domain.Runtime { r := cleanupDiscoveredRuntime(); return &r }
+
+func TestSelectedMachineRecoveryPrecedesAttachedAnchor(t *testing.T) {
+	for _, failed := range []bool{false, true} {
+		t.Run(fmt.Sprint(failed), func(t *testing.T) {
+			directory := t.TempDir()
+			store := state.MustNew(directory)
+			if err := store.AddNetwork(t.Context(), domain.Network{ID: "network-id", Name: "net", NamespacePID: 4242}); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Add(t.Context(), domain.Machine{ID: "node-id", Name: "node", State: domain.MachineStopped, NICs: []domain.MachineNIC{{NetworkID: "network-id"}}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Close(); err != nil {
+				t.Fatal(err)
+			}
+			var calls []string
+			failure := errors.New("uncertain runtime")
+			anchorFailure := errors.New("attached anchor unavailable")
+			runtime, err := NewRuntimeFactory(RuntimeDependencies{
+				MachineRecovery: func(*state.Store) func(context.Context, string) error {
+					return func(context.Context, string) error {
+						calls = append(calls, "machine")
+						if failed {
+							return failure
+						}
+						return nil
+					}
+				},
+				ReconcileNetworkAnchor: func(*state.Store) func(context.Context, string) error {
+					return func(context.Context, string) error { calls = append(calls, "anchor"); return anchorFailure }
+				},
+			})(t.Context(), Scope{StateDir: directory})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := runtime.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			// Use a machine-target mutation that can finish without running a backend.
+			// The recovery ordering itself is independent of the operation's state error.
+			_, err = runtime.Machines.Freeze(t.Context(), MachineTargetRequest{Target: "node-id"})
+			want := []string{"machine", "anchor"}
+			if failed {
+				want = []string{"machine"}
+				if !errors.Is(err, failure) {
+					t.Fatalf("error=%v", err)
+				}
+			}
+			if !failed && !errors.Is(err, anchorFailure) {
+				t.Fatalf("attached anchor failure was not fatal: %v", err)
+			}
+			if !reflect.DeepEqual(calls, want) {
+				t.Fatalf("calls=%v want=%v", calls, want)
+			}
+		})
+	}
+}
+
+func (b *cleanupDiscoveryBackend) ObserveBoot(_ context.Context, m domain.Machine) (backend.BootObservation, error) {
+	r := m.Runtime
+	return backend.BootObservation{State: backend.BootExecuting, Identity: domain.ProcessIdentity{PID: r.PID, StartTime: r.ProcessStartTime, HostBootID: r.HostBootID}}, nil
+}
+func (b *cleanupDiscoveryBackend) ResumeBoot(context.Context, domain.Machine, backend.StartOptions, func(context.Context) error) error {
+	return errors.New("unexpected resume")
+}
+
+func TestStackDownPreservesDiscoveredRuntimeAfterFailedKill(t *testing.T) {
+	directory := t.TempDir()
+	store := state.MustNew(directory)
+	m := domain.Machine{ID: "node-id", Name: "node", Stack: "lab", State: domain.MachineStopped}
+	if err := store.Add(t.Context(), m); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.BeginStackTeardown(t.Context(), domain.StackTeardown{Stack: "lab", Machines: []string{m.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	disk := filepath.Join(directory, "machines", m.ID, "disk")
+	if err := os.MkdirAll(filepath.Dir(disk), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(disk, []byte("guest storage"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	failure := errors.New("termination could not be confirmed")
+	b := &cleanupDiscoveryBackend{killErr: failure, discovered: []backend.RuntimeDiscovery{{Alive: true, Runtime: cleanupDiscoveredRuntime()}}}
+	runtime, err := NewRuntimeFactory(RuntimeDependencies{Backend: b})(t.Context(), Scope{StateDir: directory})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := runtime.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	_, err = runtime.Stacks.Down(t.Context(), vmstack.Config{Name: "lab"}, vmstack.DownOptions{Force: true})
+	if !errors.Is(err, failure) || b.kills != 1 {
+		t.Fatalf("kills=%d error=%v", b.kills, err)
+	}
+	response, err := runtime.Machines.Inspect(t.Context(), MachineTargetRequest{Target: m.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Machine.Runtime == nil || response.Machine.Runtime.Generation != "survivor" || response.Machine.Runtime.Phase != domain.RuntimeCleaning {
+		t.Fatalf("cleanup locator lost: %+v", response.Machine)
+	}
+	if _, err := os.Stat(disk); err != nil {
+		t.Fatalf("uncertain guest storage removed: %v", err)
+	}
+}
+
+func (b *cleanupDiscoveryBackend) Stop(context.Context, domain.Machine) error {
+	return errors.New("unexpected graceful shutdown before the force request")
 }

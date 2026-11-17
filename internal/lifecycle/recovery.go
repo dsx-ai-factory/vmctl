@@ -56,15 +56,17 @@ type RuntimeCleaner interface {
 type RestartReconciler func(context.Context, string) error
 
 type machineRecovery struct {
-	Store    RecoveryStore
-	Network  network.Manager
-	Alive    RuntimeAlive
-	Observer RuntimeObserver
-	Identity RuntimeIdentityObserver
-	Launch   RuntimeLaunchObserver
-	Cleaner  RuntimeCleaner
-	Discover backend.RuntimeDiscoverer
-	Restart  RestartReconciler
+	Store        RecoveryStore
+	Network      network.Manager
+	Alive        RuntimeAlive
+	Observer     RuntimeObserver
+	Identity     RuntimeIdentityObserver
+	Launch       RuntimeLaunchObserver
+	Cleaner      RuntimeCleaner
+	Discover     backend.RuntimeDiscoverer
+	Restart      RestartReconciler
+	Cleanup      bool
+	ForceCleanup bool
 }
 
 func newMachineRecovery(store RecoveryStore, manager network.Manager, observers ...RuntimeObserver) machineRecovery {
@@ -286,6 +288,18 @@ func (r machineRecovery) adoptDiscoveredRuntime(ctx context.Context, machine dom
 	}
 	if observation.State != backend.BootExecuting || observation.Identity != identity {
 		return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "discovered runtime is not executing with its saved identity", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "runtime generation", Value: runtime.Generation}, {Label: "observed execution state", Value: observation.State}}}
+	}
+	if r.Cleanup {
+		if !r.ForceCleanup {
+			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "machine cannot be destroyed while a discovered runtime is running", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "runtime generation", Value: runtime.Generation}}, Hint: "retry deletion with force to terminate the discovered runtime"}
+		}
+		store, ok := r.Store.(interface {
+			AdoptMachineRuntimeForCleanup(context.Context, string, domain.Runtime) error
+		})
+		if !ok {
+			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "discovered runtime cleanup cannot be recorded", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}}
+		}
+		return store.AdoptMachineRuntimeForCleanup(ctx, machine.ID, runtime)
 	}
 	runtime.Phase = domain.RuntimeRunning
 	if runtime.BootID == "" {
@@ -629,6 +643,9 @@ func (s MachineService) recovery() machineRecovery {
 		observers = append(observers, observer)
 	}
 	recovery := newMachineRecovery(s.store, s.transitions.Network, observers...)
+	if discoverer, ok := s.transitions.Backend.(backend.RuntimeDiscoverer); ok {
+		recovery.Discover = discoverer
+	}
 	recovery.Restart = func(ctx context.Context, id string) error {
 		_, err := s.ReconcileRestart(ctx, id)
 		return err
@@ -645,4 +662,20 @@ func (s MachineService) Recover(ctx context.Context, id string) error {
 // RecoverAll retains restart, orphan, pending-launch and running-runtime ordering.
 func (s MachineService) RecoverAll(ctx context.Context) error {
 	return s.recovery().Reconcile(ctx)
+}
+
+// discoverForCleanup only observes a missing runtime; it never replays boot
+// intent. Callers hold the machine operation claim through cleanup/deletion.
+func (s MachineService) discoverForCleanup(ctx context.Context, id string, force bool) error {
+	r := s.recovery()
+	machine, err := r.Store.MachineByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if machine.Runtime == nil && r.Discover == nil {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine runtime absence cannot be verified", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Hint: "retry with the runtime discovery provider available"}
+	}
+	r.Cleanup = true
+	r.ForceCleanup = force
+	return r.reconcileMissingRuntime(ctx, id)
 }

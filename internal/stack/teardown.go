@@ -72,7 +72,7 @@ func (s StackService) resumeTeardown(ctx context.Context, plan domain.StackTeard
 			return result, staleStack("machine", id, "teardown ownership changed")
 		}
 		machines = append(machines, machine)
-		if machine.State == domain.MachineStopped && machine.Runtime == nil {
+		if machine.State == domain.MachineStopped && machine.Runtime == nil && !plan.Force {
 			continue
 		}
 		if machine.State == domain.MachineStopped && !plan.Force {

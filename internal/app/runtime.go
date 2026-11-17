@@ -335,12 +335,12 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		machines.Create = withRequestRecovery(requestRecovery, machines.Create)
 		machines.Run = withRequestRecovery(requestRecovery, machines.Run)
 		machines.List = withRequestRecovery(requestRecovery, machines.List)
-		machines.Inspect = withRequestRecovery(requestRecovery, machines.Inspect)
+		machines.Inspect = withRequestRecoveryPolicy(requestRecovery, machines.Inspect, true)
 		machines.Clone = withRequestRecovery(requestRecovery, machines.Clone)
 		machines.Start = withRequestRecovery(requestRecovery, machines.Start)
 		machines.Stop = withRequestRecovery(requestRecovery, machines.Stop)
 		machines.Restart = withRequestRecovery(requestRecovery, machines.Restart)
-		machines.Kill = withRequestRecovery(requestRecovery, machines.Kill)
+		machines.Kill = withRequestRecoveryPolicy(requestRecovery, machines.Kill, true)
 		machines.Freeze = withRequestRecovery(requestRecovery, machines.Freeze)
 		machines.Unfreeze = withRequestRecovery(requestRecovery, machines.Unfreeze)
 		machines.Destroy = withRequestRecovery(requestRecovery, machines.Destroy)
@@ -348,7 +348,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		machines.Unpublish = withRequestRecovery(requestRecovery, machines.Unpublish)
 		machines.ListPublications = withRequestRecovery(requestRecovery, machines.ListPublications)
 		machines.Health = withRequestRecovery(requestRecovery, machines.Health)
-		machines.Logs = withRequestRecovery(requestRecovery, machines.Logs)
+		machines.Logs = withRequestRecoveryPolicy(requestRecovery, machines.Logs, true)
 		machines.Console = withRequestRecovery(requestRecovery, machines.Console)
 		machines.Shell = withRequestRecovery(requestRecovery, machines.Shell)
 		machines.AttachNetwork = withRequestRecovery(requestRecovery, machines.AttachNetwork)
@@ -391,12 +391,12 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		stacks.Up = withRequestRecovery(requestRecovery, stacks.Up)
 		stacks.List = withRequestRecovery(requestRecovery, stacks.List)
 		stacks.ListDeployments = withRequestRecovery(requestRecovery, stacks.ListDeployments)
-		stacks.Inspect = withRequestRecovery(requestRecovery, stacks.Inspect)
+		stacks.Inspect = withRequestRecoveryPolicy(requestRecovery, stacks.Inspect, true)
 		system.Prune = withRequestRecovery(requestRecovery, system.Prune)
 
 		inspectExact := machines.InspectExact
 		machines.InspectExact = func(ctx context.Context, request MachineTargetRequest) (MachineResponse, error) {
-			if err := requestRecovery.before(ctx, recoveryTargets{machines: []string{request.Target}, exact: true}); err != nil {
+			if err := requestRecovery.before(ctx, recoveryTargets{machines: []string{request.Target}, exact: true, skipTargetRecovery: true}); err != nil {
 				return MachineResponse{}, err
 			}
 			return inspectExact(ctx, request)
@@ -425,7 +425,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		}
 		downStack := stacks.Down
 		stacks.Down = func(ctx context.Context, config vmstack.Config, options vmstack.DownOptions) (StackResponse, error) {
-			if err := requestRecovery.before(ctx, recoveryTargets{stack: config.Name, operationReconcilesTarget: true}); err != nil {
+			if err := requestRecovery.before(ctx, recoveryTargets{stack: config.Name, skipTargetRecovery: true}); err != nil {
 				return StackResponse{}, err
 			}
 			return downStack(context.WithValue(ctx, requestRecoveryDone{}, true), config, options)
@@ -433,7 +433,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 
 		downRegisteredStack := stacks.DownRegistered
 		stacks.DownRegistered = func(ctx context.Context, request StackTargetRequest) (StackResponse, error) {
-			if err := requestRecovery.before(ctx, recoveryTargets{stack: request.Name, operationReconcilesTarget: true}); err != nil {
+			if err := requestRecovery.before(ctx, recoveryTargets{stack: request.Name, skipTargetRecovery: true}); err != nil {
 				return StackResponse{}, err
 			}
 			return downRegisteredStack(context.WithValue(ctx, requestRecoveryDone{}, true), request)
