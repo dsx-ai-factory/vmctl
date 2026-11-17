@@ -167,3 +167,19 @@ func anchorConflict(network domain.Network, reason string) error {
 		Hint: "inspect the saved network namespace before retrying",
 	}
 }
+
+// ReconcileNetwork validates one saved anchor without reconciling other networks.
+func (r AnchorReconciler) ReconcileNetwork(ctx context.Context, id string) error {
+	network, err := r.Store.ResolveNetwork(ctx, id)
+	if err != nil {
+		return err
+	}
+	if network.NamespacePID < 1 {
+		return nil
+	}
+	consumers, err := r.anchorConsumers(ctx)
+	if err != nil {
+		return err
+	}
+	return r.reconcileAnchor(ctx, network, consumers[network.ID])
+}

@@ -15,10 +15,7 @@ func TestMachineNetworkAttachResolvesAndNormalizesIntent(t *testing.T) {
 	var actions []string
 	var received domain.MachineNIC
 	service := NewMachineService(MachineServiceConfig{
-		Reconcile: func(context.Context) error {
-			actions = append(actions, "reconcile")
-			return nil
-		},
+
 		ResolveNetwork: func(_ context.Context, target string) (domain.Network, error) {
 			actions = append(actions, "resolve network "+target)
 			return domain.Network{ID: "network-id", Name: "data"}, nil
@@ -45,7 +42,7 @@ func TestMachineNetworkAttachResolvesAndNormalizesIntent(t *testing.T) {
 	if response.Machine.ID != "machine-id" || received.NetworkID != "network-id" || received.IP != "10.81.0.11/24" || received.MAC != "02:00:00:00:80:11" {
 		t.Fatalf("response/NIC = %#v/%#v", response, received)
 	}
-	wantActions := []string{"reconcile", "resolve network data", "resolve machine node", "attach machine-id"}
+	wantActions := []string{"resolve network data", "resolve machine node", "attach machine-id"}
 	if !reflect.DeepEqual(actions, wantActions) {
 		t.Fatalf("actions = %#v, want %#v", actions, wantActions)
 	}
@@ -54,10 +51,7 @@ func TestMachineNetworkAttachResolvesAndNormalizesIntent(t *testing.T) {
 func TestMachineNetworkDetachSeparatesConfirmationCheckFromMutation(t *testing.T) {
 	var actions []string
 	service := NewMachineService(MachineServiceConfig{
-		Reconcile: func(context.Context) error {
-			actions = append(actions, "reconcile")
-			return nil
-		},
+
 		ResolveNetwork: func(_ context.Context, target string) (domain.Network, error) {
 			actions = append(actions, "resolve network "+target)
 			return domain.Network{ID: "network-id", Name: "data"}, nil
@@ -92,8 +86,8 @@ func TestMachineNetworkDetachSeparatesConfirmationCheckFromMutation(t *testing.T
 		t.Fatal(err)
 	}
 	wantActions := []string{
-		"reconcile", "resolve network data", "resolve machine node", "check machine-id network-id",
-		"reconcile", "resolve network data", "detach node network-id",
+		"resolve network data", "resolve machine node", "check machine-id network-id",
+		"resolve network data", "detach node network-id",
 	}
 	if !reflect.DeepEqual(actions, wantActions) {
 		t.Fatalf("actions = %#v, want %#v", actions, wantActions)

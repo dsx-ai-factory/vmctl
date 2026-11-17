@@ -16,7 +16,6 @@ import (
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/identifier"
 	"github.com/NVIDIA/vmctl/internal/lifecycle"
-	"github.com/NVIDIA/vmctl/internal/logging"
 	"github.com/NVIDIA/vmctl/internal/machinespec"
 	"github.com/NVIDIA/vmctl/internal/network"
 	"github.com/NVIDIA/vmctl/internal/vmdconfig"
@@ -127,13 +126,11 @@ type MachineServiceConfig struct {
 	// that does not depend on the machine's registered probe configuration.
 	AllowReadinessWithoutProbe bool
 	Emit                       EmitEvent
-	Reconcile                  ReconcileRuntime
-	ReconcileMachine           func(context.Context, string) error
-	RequestReconcile           func()
-	HostArchitecture           string
-	NewID                      func() (string, error)
-	Now                        func() time.Time
-	ManagedSSHPublicKey        ResolveManagedSSHPublicKey
+
+	HostArchitecture    string
+	NewID               func() (string, error)
+	Now                 func() time.Time
+	ManagedSSHPublicKey ResolveManagedSSHPublicKey
 }
 
 // NewMachineService constructs the typed machine application capabilities.
@@ -171,9 +168,6 @@ func (s machineApplication) create(ctx context.Context, request CreateMachineReq
 			return CreateMachineResponse{}, err
 		}
 		registeredImage = &image
-	}
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
-		return CreateMachineResponse{}, err
 	}
 	newID := s.config.NewID
 	if newID == nil {
@@ -224,48 +218,6 @@ func (s machineApplication) create(ctx context.Context, request CreateMachineReq
 		return CreateMachineResponse{}, err
 	}
 	return CreateMachineResponse{Machine: created}, nil
-}
-
-// Reconciliation is a best-effort attempt before the requested operation.
-// Only cancellation of the command itself interrupts that operation.
-func reconcileRuntimeState(ctx context.Context, reconcile ReconcileRuntime, configs ...vmdconfig.VMDConfig) error {
-	if reconcile == nil {
-		return nil
-	}
-	config := vmdconfig.Default()
-	if len(configs) > 0 {
-		config = normalizedVMDConfig(configs[0])
-	}
-	reconcileCtx, cancel := context.WithTimeout(ctx, config.ReconciliationTimeout)
-	defer cancel()
-	if err := reconcile(reconcileCtx); err != nil {
-		err = diagnostic.WithTimeoutSetting(ctx, reconcileCtx, err, "reconciliation", config.ReconciliationTimeout)
-		if ctx.Err() != nil {
-			return err
-		}
-		logging.Warn(ctx, "runtime reconciliation incomplete; continuing command", "error", err)
-	}
-	return nil
-}
-
-func reconcileExactRuntimeState(ctx context.Context, reconcile func(context.Context, string) error, target string, configs ...vmdconfig.VMDConfig) error {
-	if reconcile == nil {
-		return nil
-	}
-	config := vmdconfig.Default()
-	if len(configs) > 0 {
-		config = normalizedVMDConfig(configs[0])
-	}
-	reconcileCtx, cancel := context.WithTimeout(ctx, config.ReconciliationTimeout)
-	defer cancel()
-	if err := reconcile(reconcileCtx, target); err != nil {
-		err = diagnostic.WithTimeoutSetting(ctx, reconcileCtx, err, "reconciliation", config.ReconciliationTimeout)
-		if ctx.Err() != nil {
-			return err
-		}
-		logging.Warn(ctx, "machine runtime reconciliation incomplete; continuing command", "machine", target, "error", err)
-	}
-	return nil
 }
 
 func (s machineApplication) resolveNICs(ctx context.Context, machineID string, request CreateMachineRequest) ([]domain.MachineNIC, error) {

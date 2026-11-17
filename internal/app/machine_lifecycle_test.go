@@ -43,9 +43,7 @@ func TestForceOperationsDoNotResumeRestartDuringPreflight(t *testing.T) {
 		t.Run(operation, func(t *testing.T) {
 			called := false
 			service := NewMachineService(MachineServiceConfig{
-				Reconcile: func(context.Context) error {
-					return errors.New("force command resumed graceful restart before preemption")
-				},
+
 				KillResolved: func(context.Context, string) (domain.Machine, error) {
 					called = true
 					return domain.Machine{State: domain.MachineStopped}, nil
@@ -101,42 +99,10 @@ func TestMachineListObservesDisksOnlyWhenRequested(t *testing.T) {
 	}
 }
 
-func TestMachineListRequestsBackgroundReconciliationAfterReadingSavedState(t *testing.T) {
+func TestMachineListReadsSavedStateWithoutBackgroundRequester(t *testing.T) {
 	var actions []string
 	service := NewMachineService(MachineServiceConfig{
-		Reconcile: func(context.Context) error {
-			actions = append(actions, "synchronous reconcile")
-			return nil
-		},
-		RequestReconcile: func() {
-			actions = append(actions, "request background reconcile")
-		},
-		ListResolved: func(context.Context) ([]domain.Machine, error) {
-			actions = append(actions, "list saved state")
-			return []domain.Machine{{ID: "machine-id", Name: "node"}}, nil
-		},
-	})
 
-	response, err := service.List(t.Context(), ListMachinesRequest{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(response.Machines) != 1 || response.Machines[0].ID != "machine-id" {
-		t.Fatalf("List() response = %#v", response)
-	}
-	want := []string{"list saved state", "request background reconcile"}
-	if !reflect.DeepEqual(actions, want) {
-		t.Fatalf("List() actions = %#v, want %#v", actions, want)
-	}
-}
-
-func TestMachineListRetainsSynchronousReconciliationWithoutBackgroundRequester(t *testing.T) {
-	var actions []string
-	service := NewMachineService(MachineServiceConfig{
-		Reconcile: func(context.Context) error {
-			actions = append(actions, "reconcile")
-			return nil
-		},
 		ListResolved: func(context.Context) ([]domain.Machine, error) {
 			actions = append(actions, "list")
 			return nil, nil
@@ -146,19 +112,16 @@ func TestMachineListRetainsSynchronousReconciliationWithoutBackgroundRequester(t
 	if _, err := service.List(t.Context(), ListMachinesRequest{}); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"reconcile", "list"}
+	want := []string{"list"}
 	if !reflect.DeepEqual(actions, want) {
 		t.Fatalf("List() actions = %#v, want %#v", actions, want)
 	}
 }
 
-func TestMachineStartOwnsReconciliationAndStartOptions(t *testing.T) {
+func TestMachineStartOwnsStartOptions(t *testing.T) {
 	var actions []string
 	service := NewMachineService(MachineServiceConfig{
-		Reconcile: func(context.Context) error {
-			actions = append(actions, "reconcile")
-			return nil
-		},
+
 		StartResolved: func(_ context.Context, target string, options ...backend.StartOptions) (domain.Machine, error) {
 			actions = append(actions, "start "+target)
 			if len(options) != 1 || !options[0].WaitForCloudInit || options[0].Accelerator != acceleration.TCG {
@@ -173,7 +136,7 @@ func TestMachineStartOwnsReconciliationAndStartOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if response.Machine.ID != "machine-id" || !reflect.DeepEqual(actions, []string{"reconcile", "start node"}) {
+	if response.Machine.ID != "machine-id" || !reflect.DeepEqual(actions, []string{"start node"}) {
 		t.Fatalf("response/actions = %#v %#v", response, actions)
 	}
 }

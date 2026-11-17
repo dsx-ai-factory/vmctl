@@ -101,18 +101,6 @@ type NetworkRuntime struct {
 
 type NetworkRuntimeFactory func(*state.Store) NetworkRuntime
 
-// ReconcileRuntime performs one runtime observation and durable-state
-// reconciliation pass.
-type ReconcileRuntime func(context.Context) error
-
-// RequestRuntimeReconcile asks the daemon to reconcile one state directory in
-// the background. Requests are hints and must not block the calling command.
-type RequestRuntimeReconcile func(string, vmdconfig.VMDConfig)
-
-// RecoveryFactory optionally decorates the shared machine lifecycle recovery capability.
-// Both exact-machine and directory recovery use the same capability.
-type RecoveryFactory func(lifecycle.Recovery) lifecycle.Recovery
-
 // WaitMachineReady waits using the first context and persists its observation
 // using the second, invocation-scoped context. Keeping those lifetimes
 // separate allows a timed-out probe result to be recorded before returning.
@@ -137,6 +125,10 @@ type DaemonServiceFactory func(Scope) DaemonService
 // RuntimeDependencies contains process-level dependencies shared by the
 // scoped services constructed by NewRuntimeFactory.
 type RuntimeDependencies struct {
+	// MachineRecovery optionally supplies exact-machine recovery for an injected runtime.
+	MachineRecovery        func(*state.Store) func(context.Context, string) error
+	ReconcileNetworkAnchor func(*state.Store) func(context.Context, string) error
+
 	OpenStore          state.StoreOpener
 	Backend            backend.VM
 	QEMUVersion        device.QEMUVersionReader
@@ -145,13 +137,12 @@ type RuntimeDependencies struct {
 	Disk               lifecycle.MachineDisk
 	ObserveDisk        ObserveMachineDisk
 	Network            NetworkRuntimeFactory
-	Recovery           RecoveryFactory
-	RequestReconcile   RequestRuntimeReconcile
-	Readiness          ReadinessFactory
-	Health             HealthFactory
-	Shell              ShellFactory
-	Copy               CopyFactory
-	ImageBuilder       vmimage.Builder
+
+	Readiness    ReadinessFactory
+	Health       HealthFactory
+	Shell        ShellFactory
+	Copy         CopyFactory
+	ImageBuilder vmimage.Builder
 	// ImageDisks overrides image inspection and transformation; nil uses the live client.
 	ImageDisks        qemuimg.Client
 	PairEndpoints     DiscoverPairEndpoints

@@ -15,10 +15,6 @@ import (
 	"github.com/NVIDIA/vmctl/internal/state"
 )
 
-type observationReconcilerFunc func(context.Context) error
-
-func (fn observationReconcilerFunc) Reconcile(ctx context.Context) error { return fn(ctx) }
-
 func TestObservationServiceListsCatalogAndObservedExports(t *testing.T) {
 	store := state.MustNew(t.TempDir())
 	createdAt := time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC)
@@ -33,11 +29,7 @@ func TestObservationServiceListsCatalogAndObservedExports(t *testing.T) {
 		t.Fatal(err)
 	}
 	runtime := &recordingExportRuntime{observed: domain.ExportRuntimeAttached}
-	reconciles := 0
-	service := NewObservationService(store, runtime, observationReconcilerFunc(func(context.Context) error {
-		reconciles++
-		return nil
-	}))
+	service := NewObservationService(store, runtime)
 	service.NewID = func() (string, error) { return "default-id", nil }
 	service.Now = func() time.Time { return createdAt.Add(time.Hour) }
 
@@ -45,8 +37,8 @@ func TestObservationServiceListsCatalogAndObservedExports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reconciles != 1 || runtime.observes != 1 || len(observations) != 2 {
-		t.Fatalf("list calls/results = reconcile %d, observe %d, %#v", reconciles, runtime.observes, observations)
+	if runtime.observes != 1 || len(observations) != 2 {
+		t.Fatalf("list observations = %d, %#v", runtime.observes, observations)
 	}
 	byName := make(map[string]Observation, len(observations))
 	for _, observation := range observations {
@@ -67,7 +59,7 @@ func TestObservationServiceInspectReturnsUnexportedNetwork(t *testing.T) {
 		t.Fatal(err)
 	}
 	runtime := &recordingExportRuntime{observed: domain.ExportRuntimePresent}
-	service := NewObservationService(store, runtime, nil)
+	service := NewObservationService(store, runtime)
 	observation, err := service.Inspect(t.Context(), network.Name)
 	if err != nil {
 		t.Fatal(err)
@@ -98,21 +90,13 @@ func TestObservationServiceReconcileReportsOnlySavedExports(t *testing.T) {
 	if err := store.AddNetworkExport(t.Context(), export); err != nil {
 		t.Fatal(err)
 	}
-	service := NewObservationService(store, &recordingExportRuntime{observed: domain.ExportRuntimeAbsent}, nil)
+	service := NewObservationService(store, &recordingExportRuntime{observed: domain.ExportRuntimeAbsent})
 	observations, err := service.Reconcile(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(observations) != 1 || observations[0].Network.Name != "one" || observations[0].Export == nil || observations[0].Runtime != domain.ExportRuntimeAbsent {
 		t.Fatalf("reconcile observations = %#v", observations)
-	}
-}
-
-func TestObservationServiceContinuesAfterReconciliationFailure(t *testing.T) {
-	cause := errors.New("reconcile failed")
-	service := NewObservationService(state.MustNew(t.TempDir()), nil, observationReconcilerFunc(func(context.Context) error { return cause }))
-	if _, err := service.List(t.Context()); err != nil {
-		t.Fatalf("List() blocked by reconciliation: %v", err)
 	}
 }
 
@@ -127,7 +111,7 @@ func TestObservationServiceClassifiesExportObservationFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	cause := errors.New("observe failed")
-	service := NewObservationService(store, &recordingExportRuntime{observeErr: cause}, nil)
+	service := NewObservationService(store, &recordingExportRuntime{observeErr: cause})
 	_, err := service.Inspect(t.Context(), network.Name)
 	const want = "network export could not be inspected\n  network: private\n  hint: inspect host network state and retry 'vm network inspect private'"
 	if err == nil || err.Error() != want || !errors.Is(err, cause) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) {
@@ -138,10 +122,7 @@ func TestObservationServiceClassifiesExportObservationFailure(t *testing.T) {
 func TestObservationServiceHonorsCanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	service := NewObservationService(state.MustNew(t.TempDir()), nil, observationReconcilerFunc(func(context.Context) error {
-		t.Fatal("reconciler called after cancellation")
-		return nil
-	}))
+	service := NewObservationService(state.MustNew(t.TempDir()), nil)
 	_, err := service.List(ctx)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("List() error = %v", err)

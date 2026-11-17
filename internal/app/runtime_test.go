@@ -14,7 +14,6 @@ import (
 
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/guestenv"
-	"github.com/NVIDIA/vmctl/internal/lifecycle"
 	"github.com/NVIDIA/vmctl/internal/reconcile"
 	"github.com/NVIDIA/vmctl/internal/state"
 	"github.com/NVIDIA/vmctl/internal/vmd"
@@ -85,44 +84,6 @@ func TestRuntimeFactoryRequiresStateDirectory(t *testing.T) {
 	}
 }
 
-func TestRuntimeFactoryRequestsBackgroundReconciliationOnlyForDaemonLists(t *testing.T) {
-	synchronous := 0
-	requested := 0
-	factory := NewRuntimeFactory(RuntimeDependencies{
-		Recovery: func(machines lifecycle.Recovery) lifecycle.Recovery {
-			return countedRecovery{Recovery: machines, count: &synchronous}
-		},
-		RequestReconcile: func(string, vmdconfig.VMDConfig) { requested++ },
-	})
-	daemon, err := factory(t.Context(), Scope{StateDir: t.TempDir(), DaemonRequest: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := daemon.Machines.List(t.Context(), ListMachinesRequest{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := daemon.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if synchronous != 0 || requested != 1 {
-		t.Fatalf("daemon list reconciliations = synchronous %d, requested %d", synchronous, requested)
-	}
-
-	local, err := factory(t.Context(), Scope{StateDir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := local.Machines.List(t.Context(), ListMachinesRequest{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := local.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if synchronous != 1 || requested != 1 {
-		t.Fatalf("all list reconciliations = synchronous %d, requested %d", synchronous, requested)
-	}
-}
-
 func TestRuntimeFactoryIsolatesScopes(t *testing.T) {
 	factory := NewRuntimeFactory(RuntimeDependencies{})
 	firstDirectory := t.TempDir()
@@ -162,7 +123,7 @@ func TestRuntimeFactoryIsolatesScopes(t *testing.T) {
 	}
 }
 
-func TestPrioritizedDaemonCommandRunnerPreemptsMaintenanceAndRefreshesWatches(t *testing.T) {
+func TestPrioritizedDaemonCommandRunnerPreemptsMaintenanceAndQueuesAfterCompletion(t *testing.T) {
 	priority := reconcile.NewBackgroundPriority(time.Second)
 	backgroundCtx, done, _, ok := priority.BeginBackground(t.Context(), "/state/project")
 	if !ok {
@@ -170,6 +131,7 @@ func TestPrioritizedDaemonCommandRunnerPreemptsMaintenanceAndRefreshesWatches(t 
 	}
 	defer done()
 	cause := errors.New("command failed")
+	commandFinished := false
 	requested := make(chan vmd.CommandInvocation, 1)
 	runner := prioritizedDaemonCommandRunner(func(_ context.Context, invocation vmd.CommandInvocation) (int, error) {
 		select {
@@ -177,8 +139,12 @@ func TestPrioritizedDaemonCommandRunnerPreemptsMaintenanceAndRefreshesWatches(t 
 		case <-time.After(5 * time.Second):
 			t.Fatal("foreground command did not preempt maintenance")
 		}
+		commandFinished = true
 		return 23, cause
 	}, priority, func(directory string, config vmdconfig.VMDConfig) {
+		if !commandFinished {
+			t.Fatal("maintenance queued before command completion")
+		}
 		requested <- vmd.CommandInvocation{StateDir: directory, Configuration: config}
 	})
 	config := vmdconfig.Default()
@@ -230,13 +196,6 @@ func TestDaemonBackgroundServicesValidateBeforeStarting(t *testing.T) {
 		t.Fatal("background service started before all dependencies were validated")
 	}
 }
-
-type countedRecovery struct {
-	lifecycle.Recovery
-	count *int
-}
-
-func (r countedRecovery) RecoverAll(context.Context) error { *r.count++; return nil }
 
 func TestRuntimeReconciliationAttemptsEveryPhase(t *testing.T) {
 	first := errors.New("media cleanup unavailable")

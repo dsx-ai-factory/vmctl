@@ -5,7 +5,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"github.com/NVIDIA/vmctl/internal/domain"
@@ -17,9 +16,9 @@ func TestCleanupCanReachInterruptedRestore(t *testing.T) {
 	for _, force := range []bool{false, true} {
 		for _, operation := range []string{"machine", "stack-file", "stack-name"} {
 			t.Run(operation+map[bool]string{true: "-force", false: "-normal"}[force], func(t *testing.T) {
-				interrupted := errors.New("checkpoint restore was interrupted")
+
 				called := false
-				reconcile := func(context.Context) error { return interrupted }
+
 				down := func(_ context.Context, _ vmstack.Config, options vmstack.DownOptions) (vmstack.Result, error) {
 					called = true
 					if options.Force != force {
@@ -27,10 +26,10 @@ func TestCleanupCanReachInterruptedRestore(t *testing.T) {
 					}
 					return vmstack.Result{}, nil
 				}
-				stack := stackApplication{config: StackServiceConfig{Reconcile: reconcile, DownResolved: down, DownRegisteredResolved: func(ctx context.Context, _ string, options vmstack.DownOptions) (vmstack.Result, error) {
+				stack := stackApplication{config: StackServiceConfig{DownResolved: down, DownRegisteredResolved: func(ctx context.Context, _ string, options vmstack.DownOptions) (vmstack.Result, error) {
 					return down(ctx, vmstack.Config{}, options)
 				}}}
-				machine := machineApplication{config: MachineServiceConfig{Reconcile: reconcile, DestroyResolved: func(_ context.Context, request lifecycle.DestructionRequest) (domain.Machine, error) {
+				machine := machineApplication{config: MachineServiceConfig{DestroyResolved: func(_ context.Context, request lifecycle.DestructionRequest) (domain.Machine, error) {
 					called = true
 					if request.Force != force {
 						t.Fatal("lost force")

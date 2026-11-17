@@ -41,8 +41,8 @@ This operation unregisters the daemon; it is not VM teardown. It does not
 delete state databases, images, disks, runtime directories, or network intent,
 and it does not request that direct VM or network runtime processes stop.
 Stopping the daemon can cancel a command currently in flight. Run `vm setup`
-again before ordinary lifecycle operations; the next command reconciles saved
-state with any surviving runtime.
+again before ordinary lifecycle operations; the daemon reconciles saved state
+with surviving runtimes in the background.
 
 ## Command boundary
 
@@ -162,13 +162,30 @@ unavailable state directory is reported as a recoverable warning and does not
 block unrelated directories. Startup reconciliation inventories saved
 resources and owner-controlled runtime generations for registered machines.
 
-Reconciliation is best effort. A failed resource remains available for a later
-attempt while the pass continues with other resources and resource kinds.
-Failures, including a reconciliation timeout or unreadable startup inventory,
-are reported as warnings rather than preventing daemon startup or CLI commands.
-Cancellation still interrupts a pass. The requested command retains its own
-validation and can fail when its operation cannot safely proceed. Reconciliation
-never clears uncertain process identities merely to complete a pass.
+Requests reconcile resources serially before executing their operation. Each pass
+first attempts unrelated resources, continuing after failures. It then reconciles
+the selected machine, stack, network, or media resource; failure in this stage
+stops the requested operation. Collection reads such as `vm image list` have no
+individual recovery target, so a broken stack cannot fail those commands.
+Each resource attempt uses the configured reconciliation timeout. Failed attempts
+are left for a later pass; requests do not run an indefinite retry loop.
+
+Targeted `stack stop` treats only its selected machines as fatal recovery targets.
+`stack down` performs target recovery within teardown itself, under the stack
+claim, so an explicit `--force` retry can first strengthen a pending teardown
+plan. Teardown failures still fail the command; unrelated recovery stays best
+effort and runs serially before teardown.
+
+Unrelated request-reconciliation failures are recorded at debug level rather than
+shown as command warnings. Target recovery errors and operation errors are returned
+to the caller. Cancellation interrupts the pass. Recovery and requested mutations
+retain their resource claims and state validation, and never clear uncertain
+process identities merely to complete a pass.
+
+Daemon maintenance also runs independently: startup queues registered state
+directories, process exits queue exact-machine recovery, and the runtime monitor
+schedules a full sweep every 30 seconds. Command completion queues another pass.
+Background failures are reported in daemon logs and do not become command errors.
 
 If a stopped machine has no saved runtime but its owner-controlled runtime
 directory contains exactly one matching live QEMU process with a complete

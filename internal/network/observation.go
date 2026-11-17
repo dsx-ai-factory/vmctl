@@ -12,7 +12,6 @@ import (
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/identifier"
-	"github.com/NVIDIA/vmctl/internal/logging"
 	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 )
 
@@ -28,10 +27,6 @@ type ExportObserver interface {
 	Observe(context.Context, domain.Network, domain.NetworkExport) (domain.ExportRuntimeState, error)
 }
 
-type RuntimeStateReconciler interface {
-	Reconcile(context.Context) error
-}
-
 type Observation struct {
 	Network domain.Network
 	Export  *domain.NetworkExport
@@ -39,33 +34,28 @@ type Observation struct {
 }
 
 type ObservationService struct {
-	Store      ObservationStore
-	Runtime    ExportObserver
-	Reconciler RuntimeStateReconciler
+	Store   ObservationStore
+	Runtime ExportObserver
 
-	ReconcileTimeout time.Duration
-	ObserveTimeout   time.Duration
-	NewID            func() (string, error)
-	Now              func() time.Time
+	ObserveTimeout time.Duration
+	NewID          func() (string, error)
+	Now            func() time.Time
 }
 
-func NewObservationService(store ObservationStore, runtime ExportObserver, reconciler RuntimeStateReconciler, configs ...vmdconfig.VMDConfig) ObservationService {
+func NewObservationService(store ObservationStore, runtime ExportObserver, configs ...vmdconfig.VMDConfig) ObservationService {
 	config := vmdconfig.Default()
 	if len(configs) > 0 && configs[0] != (vmdconfig.VMDConfig{}) {
 		config = configs[0]
 	}
 	return ObservationService{
-		Store: store, Runtime: runtime, Reconciler: reconciler,
-		ReconcileTimeout: config.ReconciliationTimeout, ObserveTimeout: config.RuntimeObservationTimeout,
-		NewID: identifier.New, Now: time.Now,
+		Store: store, Runtime: runtime,
+		ObserveTimeout: config.RuntimeObservationTimeout,
+		NewID:          identifier.New, Now: time.Now,
 	}
 }
 
 func (s ObservationService) List(ctx context.Context) ([]Observation, error) {
 	if err := s.validate(); err != nil {
-		return nil, err
-	}
-	if err := s.reconcileRuntime(ctx); err != nil {
 		return nil, err
 	}
 	if _, err := s.ensureDefault(ctx); err != nil {
@@ -103,9 +93,6 @@ func (s ObservationService) Inspect(ctx context.Context, target string) (Observa
 	if target == "" {
 		return Observation{}, invalidObservation("network inspection target is empty")
 	}
-	if err := s.reconcileRuntime(ctx); err != nil {
-		return Observation{}, err
-	}
 	network, err := s.resolve(ctx, target)
 	if err != nil {
 		return Observation{}, err
@@ -126,9 +113,6 @@ func (s ObservationService) Inspect(ctx context.Context, target string) (Observa
 
 func (s ObservationService) Reconcile(ctx context.Context) ([]Observation, error) {
 	if err := s.validate(); err != nil {
-		return nil, err
-	}
-	if err := s.reconcileRuntime(ctx); err != nil {
 		return nil, err
 	}
 	networks, exports, err := s.catalog(ctx)
@@ -193,24 +177,6 @@ func (s ObservationService) ensureDefault(ctx context.Context) (domain.Network, 
 		CreatedAt: s.Now().UTC(),
 	}
 	return s.Store.EnsureDefaultNetwork(ctx, network)
-}
-
-func (s ObservationService) reconcileRuntime(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if s.Reconciler == nil {
-		return nil
-	}
-	reconcileContext, cancel := observationContext(ctx, s.ReconcileTimeout)
-	defer cancel()
-	if err := s.Reconciler.Reconcile(reconcileContext); err != nil {
-		if ctx.Err() != nil {
-			return err
-		}
-		logging.Warn(ctx, "runtime reconciliation incomplete; continuing network observation", "error", err)
-	}
-	return nil
 }
 
 func (s ObservationService) observe(ctx context.Context, network domain.Network, export domain.NetworkExport) (domain.ExportRuntimeState, error) {

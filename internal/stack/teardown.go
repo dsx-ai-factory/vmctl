@@ -25,14 +25,15 @@ func (s StackService) Reconcile(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return errors.Join(append(failures, err)...)
 		}
-		if err := s.reconcileTeardown(ctx, plan.Stack); err != nil {
+		if err := s.ReconcileStack(ctx, plan.Stack); err != nil {
 			failures = append(failures, err)
 		}
 	}
 	return errors.Join(failures...)
 }
 
-func (s StackService) reconcileTeardown(ctx context.Context, name string) (returnErr error) {
+// ReconcileStack resumes a committed teardown for one stack.
+func (s StackService) ReconcileStack(ctx context.Context, name string) (returnErr error) {
 	release, err := s.Store.ClaimStackOperation(ctx, name)
 	if err != nil {
 		return err

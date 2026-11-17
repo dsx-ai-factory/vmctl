@@ -168,14 +168,15 @@ func (s Service) Reconcile(ctx context.Context) error {
 		if mediaVolume.Type != domain.VolumeTypeMedia || mediaVolume.Phase == domain.VolumeReady {
 			continue
 		}
-		if err := s.reconcileVolume(ctx, mediaVolume); err != nil {
+		if err := s.ReconcileVolume(ctx, mediaVolume); err != nil {
 			failures = append(failures, err)
 		}
 	}
 	return errors.Join(failures...)
 }
 
-func (s Service) reconcileVolume(ctx context.Context, volume domain.Volume) (returnErr error) {
+// ReconcileVolume attempts cleanup of one interrupted media operation.
+func (s Service) ReconcileVolume(ctx context.Context, volume domain.Volume) (returnErr error) {
 	// Uploads and BMC media mutations hold the target's operation claim.
 	// A creating record is only abandoned when no such operation owns it.
 	release, acquired, err := s.Store.TryClaimMachineOperation(ctx, volume.OwnerTargetID)

@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -23,6 +22,7 @@ import (
 	sshdry "github.com/NVIDIA/vmctl/internal/clients/ssh/dryrun"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/lifecycle"
 	vmnetwork "github.com/NVIDIA/vmctl/internal/network"
 	"github.com/NVIDIA/vmctl/internal/state"
 	urfavecli "github.com/urfave/cli/v3"
@@ -198,56 +198,14 @@ func (r *fakeProbeRunner) Wait(ctx context.Context, machine domain.Machine, kind
 func TestRunPropagatesCanceledContext(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := newTestCLI(&stdout, &stderr)
-	var observed error
-	c.Reconciler = runtimeReconcilerFunc(func(ctx context.Context) error {
-		observed = ctx.Err()
-		return observed
-	})
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
 	if code := c.Run(ctx, []string{"--state-dir", t.TempDir(), "ps"}); code != 1 {
 		t.Fatalf("Run() code = %d, want 1; stderr = %q", code, stderr.String())
 	}
-	if !errors.Is(observed, context.Canceled) {
-		t.Fatalf("reconciler context error = %v, want context cancellation", observed)
-	}
 	if got, want := stderr.String(), "vm: operation was canceled\n  command: vm ps\n  system error: context canceled\n"; got != want {
 		t.Fatalf("stderr = %q, want %q", got, want)
-	}
-}
-
-func TestRunContinuesAfterReconciliationDeadline(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	c := newTestCLI(&stdout, &stderr)
-	c.Reconciler = runtimeReconcilerFunc(func(context.Context) error {
-		return fmt.Errorf("reconcile deadline: %w", context.DeadlineExceeded)
-	})
-
-	if code := c.Run(t.Context(), []string{"--state-dir", t.TempDir(), "ps"}); code != 0 {
-		t.Fatalf("Run() code = %d, want 0", code)
-	}
-	if stderr.Len() != 0 {
-		t.Fatalf("stderr = %q", stderr.String())
-	}
-}
-
-func TestRuntimeReconciliationFailureDoesNotBlockCommand(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	c := newTestCLI(&stdout, &stderr)
-	c.Reconciler = runtimeReconcilerFunc(func(context.Context) error {
-		return &diagnostic.Error{
-			Code: diagnostic.CodeUnavailable, Summary: "stale machine runtime could not be reconciled",
-			Fields: []diagnostic.Field{{Label: "machine", Value: "ubuntu"}, {Label: "stage", Value: "release machine networking"}},
-			Hint:   "inspect the machine network namespace before retrying",
-		}
-	})
-
-	if code := c.Run(t.Context(), []string{"--state-dir", t.TempDir(), "ps"}); code != 0 {
-		t.Fatalf("Run() code = %d, want 0", code)
-	}
-	if stderr.Len() != 0 {
-		t.Fatalf("stderr = %q", stderr.String())
 	}
 }
 
@@ -262,24 +220,6 @@ func TestSuccessfulCommandFailsWhenStandardOutputCannotBeWritten(t *testing.T) {
 	want := "vm: command output could not be written\n  stream: standard output\n  system error: closed output\n"
 	if stderr.String() != want {
 		t.Fatalf("stderr = %q, want %q", stderr.String(), want)
-	}
-}
-
-func TestStructuredFailureStillHidesSensitiveCause(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	c := newTestCLI(&stdout, &stderr)
-	c.Reconciler = runtimeReconcilerFunc(func(context.Context) error {
-		return &diagnostic.Error{
-			Code: diagnostic.CodeUnavailable, Summary: "custom backend is unavailable",
-			Cause: errors.New("credential=do-not-render"), CauseSensitive: true,
-		}
-	})
-
-	if code := c.Run(t.Context(), []string{"--state-dir", t.TempDir(), "ps"}); code != 0 {
-		t.Fatalf("Run() code = %d, want 0", code)
-	}
-	if strings.Contains(stderr.String(), "do-not-render") {
-		t.Fatalf("sensitive cause leaked: %q", stderr.String())
 	}
 }
 
@@ -1781,5 +1721,53 @@ func TestInvalidDurationOptionIsStructured(t *testing.T) {
 		"  hint: run 'vm help' for command usage\n"
 	if stderr.String() != want {
 		t.Fatalf("stderr = %q, want %q", stderr.String(), want)
+	}
+}
+
+// A failed durable operation in one stack must not become an image command's
+// preflight work, error, or warning.
+func TestImageListIgnoresBrokenStackRecovery(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := newTestCLI(&stdout, &stderr)
+	directory := t.TempDir()
+	store := state.MustNew(directory)
+	machine := domain.Machine{ID: "broken-node", Name: "node", Stack: "broken-stack", State: domain.MachineStopped,
+		BootIntent: &domain.BootIntent{ID: "interrupted-boot", Lifetime: domain.BootOnce,
+			Option: domain.BootOption{Source: domain.BootDisk}, Obstruction: "saved boot source is unavailable"}}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	// Prove the fixture really fails recovery, rather than injecting an unused callback.
+	err := lifecycle.NewMachineService(store, nil, c.Backend, nil).RecoverAll(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "saved boot source is unavailable") {
+		t.Fatalf("expected broken stack recovery, got %v", err)
+	}
+	closeTestStore(t, store)
+	if code := c.Run(t.Context(), []string{"--state-dir", directory, "image", "list"}); code != 0 {
+		t.Fatalf("image list exit = %d, stderr = %q", code, stderr.String())
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("unrelated maintenance output: %q", stderr.String())
+	}
+
+	// Acting on the obstructed machine itself must still fail, once, before start.
+	stdout.Reset()
+	stderr.Reset()
+	c = newTestCLI(&stdout, &stderr)
+	if code := c.Run(t.Context(), []string{"--state-dir", directory, "start", machine.Name}); code != 1 {
+		t.Fatalf("start exit = %d, stderr = %q", code, stderr.String())
+	}
+	want := "vm: accepted boot is obstructed\n  machine: node\n  reason: saved boot source is unavailable\n"
+	if stderr.String() != want {
+		t.Fatalf("target recovery diagnostic = %q, want %q", stderr.String(), want)
+	}
+	store = state.MustNew(directory)
+	defer closeTestStore(t, store)
+	saved, err := store.Resolve(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.BootIntent == nil || saved.BootIntent.ID != machine.BootIntent.ID {
+		t.Fatalf("image request changed unrelated recovery intent: %#v", saved.BootIntent)
 	}
 }

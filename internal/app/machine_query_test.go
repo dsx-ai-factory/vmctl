@@ -13,13 +13,10 @@ import (
 	"github.com/NVIDIA/vmctl/internal/lifecycle"
 )
 
-func TestMachineInspectReconcilesBeforeResolving(t *testing.T) {
+func TestMachineInspectResolvesSavedState(t *testing.T) {
 	var actions []string
 	service := NewMachineService(MachineServiceConfig{
-		Reconcile: func(context.Context) error {
-			actions = append(actions, "reconcile")
-			return nil
-		},
+
 		ResolveMachine: func(_ context.Context, target string) (domain.Machine, error) {
 			actions = append(actions, "resolve "+target)
 			return domain.Machine{ID: "machine-id", Name: "node"}, nil
@@ -29,19 +26,16 @@ func TestMachineInspectReconcilesBeforeResolving(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if response.Machine.ID != "machine-id" || !reflect.DeepEqual(actions, []string{"reconcile", "resolve node"}) {
+	if response.Machine.ID != "machine-id" || !reflect.DeepEqual(actions, []string{"resolve node"}) {
 		t.Fatalf("response/actions = %#v/%#v", response, actions)
 	}
 }
 
-func TestMachinePublicationCapabilitiesOwnReconciliationAndDeadlines(t *testing.T) {
+func TestMachinePublicationCapabilitiesOwnDeadlines(t *testing.T) {
 	publication := domain.PortPublication{ListenAddress: "127.0.0.1", HostPort: 8080, GuestPort: 80, Protocol: "tcp"}
 	var actions []string
 	service := NewMachineService(MachineServiceConfig{
-		Reconcile: func(context.Context) error {
-			actions = append(actions, "reconcile")
-			return nil
-		},
+
 		PublishResolved: func(ctx context.Context, target string, got domain.PortPublication) (lifecycle.PublicationResult, error) {
 			if _, ok := ctx.Deadline(); !ok {
 				t.Fatal("publish context has no deadline")
@@ -79,17 +73,17 @@ func TestMachinePublicationCapabilitiesOwnReconciliationAndDeadlines(t *testing.
 	if len(listed.Results) != 1 || listed.Results[0].Machine.Name != "node" {
 		t.Fatalf("list response = %#v", listed)
 	}
-	wantActions := []string{"reconcile", "publish node", "reconcile", "unpublish", "reconcile", "list node"}
+	wantActions := []string{"publish node", "unpublish", "list node"}
 	if !reflect.DeepEqual(actions, wantActions) {
 		t.Fatalf("actions = %#v, want %#v", actions, wantActions)
 	}
 }
 
-func TestInspectContinuesAfterRecoveryFailureAndPreservesOperationError(t *testing.T) {
-	recoveryFailure := errors.New("checkpoint restore was interrupted")
+func TestInspectPreservesOperationError(t *testing.T) {
+
 	operationFailure := errors.New("target machine does not exist")
 	service := NewMachineService(MachineServiceConfig{
-		Reconcile:      func(context.Context) error { return recoveryFailure },
+
 		ResolveMachine: func(context.Context, string) (domain.Machine, error) { return domain.Machine{}, operationFailure },
 	})
 	if _, err := service.Inspect(t.Context(), MachineTargetRequest{Target: "node"}); !errors.Is(err, operationFailure) {

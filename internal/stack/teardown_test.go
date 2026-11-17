@@ -163,7 +163,7 @@ func TestStaleTeardownWorkerDoesNotDeleteNewStack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.stacks.reconcileTeardown(t.Context(), "lab"); err != nil {
+	if err := f.stacks.ReconcileStack(t.Context(), "lab"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.devices.Resolve(t.Context(), replacement.ID); err != nil {

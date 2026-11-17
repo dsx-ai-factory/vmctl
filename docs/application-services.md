@@ -62,9 +62,17 @@ not use context values.
 An operation context owns only the request and its launch handshake. It does
 not become the lifetime owner of an acknowledged QEMU process or network
 anchor. Those long-lived resources run as direct detached processes and are
-reconciled from their durable process identities on later requests. Canceling
+reconciled from their durable process identities by request passes and background
+workers. Requests attempt unrelated recovery first, then require selected-resource
+recovery to succeed before executing the operation. Canceling
 a request therefore stops unfinished command work without making daemon or
 transport lifetime an implicit VM lifecycle policy.
+
+Targeted `stack stop` treats only its selected machines as fatal recovery targets.
+`stack down` performs target recovery within teardown itself, under the stack
+claim, so an explicit `--force` retry can first strengthen a pending teardown
+plan. Teardown failures still fail the command; unrelated recovery stays best
+effort and runs serially before teardown.
 
 A stateful invocation lazily opens at most one runtime after resolving its
 effective state directory. All services in that runtime share the same store
