@@ -4,6 +4,8 @@
 package reconcile
 
 import (
+	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -162,6 +164,49 @@ func TestAnchorRetainedForUncertainMachineConsumer(t *testing.T) {
 			}
 			if !ip.Namespaces()[pid].Alive {
 				t.Fatal("uncertain consumer lost its anchor")
+			}
+		})
+	}
+}
+
+func TestValidateNetworkDoesNotMutateUnusedAnchor(t *testing.T) {
+	for _, alive := range []bool{false, true} {
+		t.Run(fmt.Sprint(alive), func(t *testing.T) {
+			store := state.MustNew(t.TempDir())
+			defer func() {
+				if err := store.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			ip := ipdry.New()
+			pid := 4242
+			if alive {
+				var err error
+				pid, err = ip.StartNamespace(t.Context(), "network-id")
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			network := domain.Network{ID: "network-id", Name: "net", NamespacePID: pid}
+			if err := store.AddNetwork(t.Context(), network); err != nil {
+				t.Fatal(err)
+			}
+			before, err := store.ResolveNetwork(t.Context(), network.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := (AnchorReconciler{Store: store, IP: ip}).ValidateNetwork(t.Context(), network.ID); err != nil {
+				t.Fatal(err)
+			}
+			after, err := store.ResolveNetwork(t.Context(), network.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(before, after) {
+				t.Fatalf("validation changed saved network: before=%+v after=%+v", before, after)
+			}
+			if alive && !ip.Namespaces()[pid].Alive {
+				t.Fatal("validation stopped unused anchor")
 			}
 		})
 	}

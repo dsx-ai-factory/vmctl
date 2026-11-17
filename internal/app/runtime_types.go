@@ -128,6 +128,7 @@ type RuntimeDependencies struct {
 	// MachineRecovery optionally supplies exact-machine recovery for an injected runtime.
 	MachineRecovery        func(*state.Store) func(context.Context, string) error
 	ReconcileNetworkAnchor func(*state.Store) func(context.Context, string) error
+	ValidateNetworkAnchor  func(*state.Store) func(context.Context, string) error
 
 	OpenStore          state.StoreOpener
 	Backend            backend.VM

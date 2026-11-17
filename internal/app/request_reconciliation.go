@@ -24,6 +24,7 @@ type requestRecovery struct {
 	stacks         vmstack.StackService
 	devices        *device.Service
 	anchor         func(context.Context, string) error
+	validateAnchor func(context.Context, string) error
 	timeout        time.Duration
 	linkNetwork    func(context.Context, string) (domain.Network, error)
 }
@@ -182,15 +183,19 @@ func (r requestRecovery) before(ctx context.Context, targets recoveryTargets) er
 			return err
 		}})
 	}
-	if r.anchor != nil {
+	if r.anchor != nil || r.validateAnchor != nil {
 		networks, err := r.store.ListNetworks(ctx)
 		inventoryFailure(err, len(networkIDs) != 0 || targets.stack != "")
 		for _, network := range networks {
 			if network.NamespacePID < 1 {
 				continue
 			}
-			anchors = append(anchors, recoveryItem{networkIDs[network.ID] || selectedStack(network.Stack), func(ctx context.Context) error {
-				if uncertainMachines {
+			selected := networkIDs[network.ID] || selectedStack(network.Stack)
+			anchors = append(anchors, recoveryItem{selected, func(ctx context.Context) error {
+				if uncertainMachines || r.anchor == nil {
+					if selected && r.validateAnchor != nil {
+						return r.validateAnchor(ctx, network.ID)
+					}
 					return nil
 				}
 				return r.anchor(ctx, network.ID)
@@ -213,7 +218,7 @@ func (r requestRecovery) before(ctx context.Context, targets recoveryTargets) er
 	// machines whose surviving runtime may reveal additional network consumers.
 	// A repair or diagnostic request leaves its target uncertain until its own
 	// operation runs, so defer anchor maintenance to a later pass.
-	if targets.skipTargetRecovery || uncertainMachines {
+	if targets.skipTargetRecovery {
 		return nil
 	}
 	return runRequestRecovery(ctx, anchors, r.timeout)

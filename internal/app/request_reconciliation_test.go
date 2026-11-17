@@ -16,7 +16,9 @@ import (
 	"time"
 
 	"github.com/NVIDIA/vmctl/internal/backend"
+	ipdry "github.com/NVIDIA/vmctl/internal/clients/ip/dryrun"
 	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/reconcile"
 	vmstack "github.com/NVIDIA/vmctl/internal/stack"
 	"github.com/NVIDIA/vmctl/internal/state"
 	"github.com/NVIDIA/vmctl/internal/vmdconfig"
@@ -543,4 +545,73 @@ func TestStackDownPreservesDiscoveredRuntimeAfterFailedKill(t *testing.T) {
 
 func (b *cleanupDiscoveryBackend) Stop(context.Context, domain.Machine) error {
 	return errors.New("unexpected graceful shutdown before the force request")
+}
+
+func TestUnrelatedMachineFailurePreservesSelectedAnchorValidation(t *testing.T) {
+	for _, conflict := range []bool{false, true} {
+		t.Run(fmt.Sprint(conflict), func(t *testing.T) {
+			directory := t.TempDir()
+			store := state.MustNew(directory)
+			ip := ipdry.New()
+			pid, err := ip.StartNamespace(t.Context(), "network-id")
+			if err != nil {
+				t.Fatal(err)
+			}
+			identity := uint64(pid)
+			if conflict {
+				identity++
+			}
+			network := domain.Network{ID: "network-id", Name: "net", NamespacePID: pid, NamespaceProcessStartTime: identity, NamespaceHostBootID: "dry-run-host-boot"}
+			if err := store.AddNetwork(t.Context(), network); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Add(t.Context(), domain.Machine{ID: "broken", Name: "broken", State: domain.MachineStopped}); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Close(); err != nil {
+				t.Fatal(err)
+			}
+			cleanupCalls := 0
+			validationCalls := 0
+			runtime, err := NewRuntimeFactory(RuntimeDependencies{
+				MachineRecovery: func(*state.Store) func(context.Context, string) error {
+					return func(context.Context, string) error { return errors.New("interrupted unrelated restore") }
+				},
+				ReconcileNetworkAnchor: func(s *state.Store) func(context.Context, string) error {
+					return func(ctx context.Context, id string) error {
+						cleanupCalls++
+						return (reconcile.AnchorReconciler{Store: s, IP: ip}).ReconcileNetwork(ctx, id)
+					}
+				},
+				ValidateNetworkAnchor: func(s *state.Store) func(context.Context, string) error {
+					return func(ctx context.Context, id string) error {
+						validationCalls++
+						return (reconcile.AnchorReconciler{Store: s, IP: ip}).ValidateNetwork(ctx, id)
+					}
+				},
+			})(t.Context(), Scope{StateDir: directory})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := runtime.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			_, err = runtime.Networks.Inspect(t.Context(), NetworkTargetRequest{Target: "network-id"})
+			if conflict {
+				if err == nil || !strings.Contains(err.Error(), "identity does not match") {
+					t.Fatalf("selected anchor error was not fatal: %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if cleanupCalls != 0 || validationCalls != 1 {
+				t.Fatalf("cleanup=%d validation=%d", cleanupCalls, validationCalls)
+			}
+			if !ip.Namespaces()[pid].Alive {
+				t.Fatal("uncertain consumer anchor was stopped")
+			}
+		})
+	}
 }

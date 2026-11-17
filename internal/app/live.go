@@ -118,6 +118,9 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 	var factory RuntimeFactory
 	factory = NewRuntimeFactory(RuntimeDependencies{
 		OpenStore: stores.Open,
+		ValidateNetworkAnchor: func(store *state.Store) func(context.Context, string) error {
+			return (reconcile.AnchorReconciler{Store: store, IP: toolip.NewLive(config)}).ValidateNetwork
+		},
 		ReconcileNetworkAnchor: func(store *state.Store) func(context.Context, string) error {
 			return (reconcile.AnchorReconciler{Store: store, IP: toolip.NewLive(config)}).ReconcileNetwork
 		},

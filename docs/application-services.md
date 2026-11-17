@@ -71,7 +71,8 @@ transport lifetime an implicit VM lifecycle policy.
 Targeted `stack stop` treats its selected machines and their dependencies as fatal
 recovery targets. All anchor maintenance follows machine recovery, with attached
 networks treated as target dependencies. Anchor cleanup is
-skipped when machine recovery fails, and anchors referenced by configured or
+skipped when machine recovery fails; selected anchors still receive fatal,
+read-only identity validation. Anchors referenced by configured or
 saved runtime NICs are retained while those machines exist, even if saved state
 says stopped.
 

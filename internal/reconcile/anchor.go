@@ -38,14 +38,14 @@ func (r AnchorReconciler) Reconcile(ctx context.Context) error {
 		if network.NamespacePID < 1 {
 			continue
 		}
-		if err := r.reconcileAnchor(ctx, network, consumers[network.ID]); err != nil {
+		if err := r.reconcileAnchor(ctx, network, consumers[network.ID], false); err != nil {
 			failures = append(failures, err)
 		}
 	}
 	return errors.Join(failures...)
 }
 
-func (r AnchorReconciler) reconcileAnchor(ctx context.Context, network domain.Network, consumed bool) error {
+func (r AnchorReconciler) reconcileAnchor(ctx context.Context, network domain.Network, consumed, validateOnly bool) error {
 	observed, err := r.IP.ObserveNamespace(network.NamespacePID, network.ID)
 	if err != nil {
 		return &diagnostic.Error{
@@ -54,6 +54,9 @@ func (r AnchorReconciler) reconcileAnchor(ctx context.Context, network domain.Ne
 		}
 	}
 	if !observed.Alive {
+		if validateOnly {
+			return nil
+		}
 		var clearErr error
 		saved := domain.ProcessIdentity{PID: network.NamespacePID, StartTime: network.NamespaceProcessStartTime, HostBootID: network.NamespaceHostBootID}
 		if saved.Complete() {
@@ -83,6 +86,9 @@ func (r AnchorReconciler) reconcileAnchor(ctx context.Context, network domain.Ne
 	}
 	if saved.Complete() && identity.Complete() && saved != identity {
 		return anchorConflict(network, "the saved PID was reused by another network anchor")
+	}
+	if validateOnly {
+		return nil
 	}
 	if !saved.Complete() && identity.Complete() {
 		updated, err := r.Store.CompareAndSwapNetworkNamespacePID(ctx, network.ID, network.NamespacePID, network.NamespacePID, identity)
@@ -185,5 +191,18 @@ func (r AnchorReconciler) ReconcileNetwork(ctx context.Context, id string) error
 	if err != nil {
 		return err
 	}
-	return r.reconcileAnchor(ctx, network, consumers[network.ID])
+	return r.reconcileAnchor(ctx, network, consumers[network.ID], false)
+}
+
+// ValidateNetwork checks saved anchor identity without changing state or stopping
+// processes. It remains safe when machine recovery leaves consumers uncertain.
+func (r AnchorReconciler) ValidateNetwork(ctx context.Context, id string) error {
+	network, err := r.Store.ResolveNetwork(ctx, id)
+	if err != nil {
+		return err
+	}
+	if network.NamespacePID < 1 {
+		return nil
+	}
+	return r.reconcileAnchor(ctx, network, true, true)
 }

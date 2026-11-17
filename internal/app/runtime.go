@@ -329,6 +329,9 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		if dependencies.MachineRecovery != nil {
 			requestRecovery.recoverMachine = dependencies.MachineRecovery(store)
 		}
+		if dependencies.ValidateNetworkAnchor != nil {
+			requestRecovery.validateAnchor = dependencies.ValidateNetworkAnchor(store)
+		}
 		if dependencies.ReconcileNetworkAnchor != nil {
 			requestRecovery.anchor = dependencies.ReconcileNetworkAnchor(store)
 		}
