@@ -107,6 +107,10 @@ func (r *tpmRecoveryRunner) Run(ctx context.Context, executable string, _ []*os.
 		emulator.err = emulator.command.Wait()
 		close(emulator.done)
 	}()
+	return waitForTPMRecoveryEmulator(ctx, emulator, pidFile, readPID)
+}
+
+func waitForTPMRecoveryEmulator(ctx context.Context, emulator *tpmRecoveryEmulator, pidFile string, read func(string) (int, error)) error {
 	deadline := time.NewTimer(5 * time.Second)
 	defer deadline.Stop()
 	ticker := time.NewTicker(10 * time.Millisecond)
@@ -120,14 +124,72 @@ func (r *tpmRecoveryRunner) Run(ctx context.Context, executable string, _ []*os.
 		case <-deadline.C:
 			return errors.New("TPM helper did not become ready")
 		case <-ticker.C:
-			pid, err := readPID(pidFile)
+			pid, err := read(pidFile)
 			if err == nil && pid == emulator.command.Process.Pid {
 				return nil
 			}
-			if err != nil && !errors.Is(err, os.ErrNotExist) {
+			// PID publication can briefly expose an empty or partial file.
+			// Keep waiting, as the production waitForTPMPID path does.
+			if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, ErrInvalidPIDFile) {
 				return err
 			}
 		}
+	}
+}
+
+func TestTPMRecoveryRunnerWaitsForPIDPublication(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		initial string
+		missing bool
+	}{
+		{name: "missing", missing: true},
+		{name: "empty"},
+		{name: "partial", initial: "not-a-pid"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			pidFile := filepath.Join(t.TempDir(), "swtpm.pid")
+			if !test.missing {
+				if err := os.WriteFile(pidFile, []byte(test.initial), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			pid := os.Getpid()
+			emulator := &tpmRecoveryEmulator{
+				command: &exec.Cmd{Process: &os.Process{Pid: pid}},
+				done:    make(chan struct{}),
+			}
+			reads := 0
+			read := func(path string) (int, error) {
+				reads++
+				got, err := readPID(path)
+				if reads == 1 {
+					// Publish only after the first read has observed the incomplete
+					// state, so the regression does not depend on process timing.
+					if writeErr := os.WriteFile(path, []byte(strconv.Itoa(pid)), 0o600); writeErr != nil {
+						return 0, writeErr
+					}
+				}
+				return got, err
+			}
+			if err := waitForTPMRecoveryEmulator(t.Context(), emulator, pidFile, read); err != nil {
+				t.Fatalf("wait for PID publication: %v", err)
+			}
+			if reads != 2 {
+				t.Fatalf("PID reads = %d, want 2", reads)
+			}
+		})
+	}
+}
+
+func TestTPMRecoveryRunnerPreservesPIDReadErrors(t *testing.T) {
+	want := errors.New("injected PID read failure")
+	emulator := &tpmRecoveryEmulator{done: make(chan struct{})}
+	err := waitForTPMRecoveryEmulator(t.Context(), emulator, "unused", func(string) (int, error) {
+		return 0, want
+	})
+	if !errors.Is(err, want) {
+		t.Fatalf("PID read error = %v, want %v", err, want)
 	}
 }
 

@@ -243,7 +243,7 @@ func (s Service) freeze(ctx context.Context, stack, output string) (resultErr er
 			resultErr = &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stack freeze did not publish a bundle", Fields: []diagnostic.Field{{Label: "stack", Value: stack}, {Label: "retained staging directory", Value: staging}}, Cause: resultErr}
 		}
 	}()
-	if err := copyFile(ctx, registration.Source, filepath.Join(staging, "stack.yaml")); err != nil {
+	if err := copyOperatorFile(ctx, registration.Source, filepath.Join(staging, "stack.yaml")); err != nil {
 		return failure("stack YAML could not be included in the bundle", err)
 	}
 	yamlFile, err := describeFile(ctx, staging, "stack.yaml")

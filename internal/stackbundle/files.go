@@ -76,11 +76,29 @@ func (r *contextReader) Read(p []byte) (int, error) {
 	return r.reader.Read(p)
 }
 
-func copyFile(ctx context.Context, source, destination string) (resultErr error) {
+// copyFile copies a vmctl-managed file (machine, TPM or device state, or a
+// bundle member) into staging. Both ends stay confined to their parent
+// directory, so a substituted final-component symlink cannot redirect them.
+func copyFile(ctx context.Context, source, destination string) error {
 	input, err := openLocalFile(source, os.O_RDONLY, 0)
 	if err != nil {
 		return err
 	}
+	return copyOpenedFile(ctx, input, source, destination)
+}
+
+// copyOperatorFile copies a file the operator chose, such as a deployed stack
+// manifest, into staging. The source may be a symlink to another directory;
+// the destination remains confined.
+func copyOperatorFile(ctx context.Context, source, destination string) error {
+	input, err := os.Open(source) // #nosec G304 -- operator-selected stack manifest.
+	if err != nil {
+		return err
+	}
+	return copyOpenedFile(ctx, input, source, destination)
+}
+
+func copyOpenedFile(ctx context.Context, input *os.File, source, destination string) (resultErr error) {
 	defer func() { resultErr = errors.Join(resultErr, input.Close()) }()
 	info, err := input.Stat()
 	if err != nil {
@@ -100,8 +118,11 @@ func copyFile(ctx context.Context, source, destination string) (resultErr error)
 	return output.Sync()
 }
 
+// syncDir flushes a directory entry. Callers pass directories the operator or
+// vmctl chose (the output parent, the state directory, staging), which may be
+// symlinks to another file system; fsync reads and writes no file data.
 func syncDir(path string) (resultErr error) {
-	f, err := openLocalFile(path, os.O_RDONLY, 0)
+	f, err := os.Open(path) // #nosec G304 -- directory chosen by the operator or vmctl, opened only to fsync.
 	if err != nil {
 		return err
 	}
