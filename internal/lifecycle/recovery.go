@@ -627,3 +627,31 @@ func (s MachineService) Recover(ctx context.Context, id string) error {
 func (s MachineService) RecoverAll(ctx context.Context) error {
 	return s.recovery().Reconcile(ctx)
 }
+
+// DiscoverStackRuntimes recovers missing runtime identities before destructive
+// stack teardown without replaying accepted boots or resuming execution.
+func (s MachineService) DiscoverStackRuntimes(ctx context.Context, stack string) error {
+	machines, err := s.store.List(ctx)
+	if err != nil {
+		return err
+	}
+	recovery := s.recovery()
+	for _, machine := range machines {
+		if machine.Stack != stack || machine.Runtime != nil {
+			continue
+		}
+		if _, err := withMachineOperationClaim(ctx, s.store, machine.ID, func(string) (struct{}, error) {
+			current, err := s.store.Resolve(ctx, machine.ID)
+			if err != nil {
+				return struct{}{}, err
+			}
+			if current.Stack != stack {
+				return struct{}{}, nil
+			}
+			return struct{}{}, recovery.reconcileMissingRuntime(ctx, current.ID)
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
