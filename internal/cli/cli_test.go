@@ -136,6 +136,11 @@ type fakeVMBackend struct {
 	unpublished     []domain.PortPublication
 }
 
+// This fake never launches external processes beyond its saved runtime records.
+func (*fakeVMBackend) DiscoverRuntimes(context.Context, domain.Machine) ([]backend.RuntimeDiscovery, error) {
+	return nil, nil
+}
+
 func (b *fakeVMBackend) Start(_ context.Context, machine domain.Machine, _ domain.NetworkAttachment, _ backend.StartOptions) (*domain.Runtime, error) {
 	b.started = true
 	b.startedMachines = append(b.startedMachines, machine)
@@ -793,6 +798,11 @@ func TestStateDirFlagOverridesProjectConfig(t *testing.T) {
 }
 
 func TestMachineCatalogCommands(t *testing.T) {
+	runtimeDir := t.TempDir()
+	if err := os.Chmod(runtimeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
 	var stdout, stderr bytes.Buffer
 	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
@@ -905,6 +915,11 @@ func TestCreateFromRegisteredImageClonesWritableDisk(t *testing.T) {
 }
 
 func TestQuietPSFeedsMultiMachineRM(t *testing.T) {
+	runtimeDir := t.TempDir()
+	if err := os.Chmod(runtimeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
 	var stdout, stderr bytes.Buffer
 	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
