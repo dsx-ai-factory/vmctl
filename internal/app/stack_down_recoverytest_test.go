@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/NVIDIA/vmctl/internal/backend"
 	qemubackend "github.com/NVIDIA/vmctl/internal/backend/qemu"
 	toolqemu "github.com/NVIDIA/vmctl/internal/clients/qemu"
 	qemudry "github.com/NVIDIA/vmctl/internal/clients/qemu/dryrun"
@@ -131,9 +132,10 @@ func TestStackDownDoesNotDeleteMachineWhileQEMUIdentityRemainsAlive(t *testing.T
 		KillMachine: machines.Kill, DestroyMachine: machines.Destroy,
 	})
 	stacks := vmstack.NewStackService(store, stackRuntime)
+	application := stackApplication{config: StackServiceConfig{DownResolved: stacks.Down}}
 	config := vmstack.Config{Name: "demo", VMs: map[string]vmstack.VMConfig{"node": {}}}
 
-	_, downErr := stacks.Down(t.Context(), config, vmstack.DownOptions{Force: true})
+	_, downErr := application.down(t.Context(), config, vmstack.DownOptions{Force: true})
 	if downErr == nil {
 		t.Error("Down() error = nil, want live durable process identity to block teardown")
 	}
@@ -151,7 +153,7 @@ func TestStackDownDoesNotDeleteMachineWhileQEMUIdentityRemainsAlive(t *testing.T
 	}
 
 	probe.alive = false
-	if _, err := stacks.Down(t.Context(), config, vmstack.DownOptions{Force: true}); err != nil {
+	if _, err := application.down(t.Context(), config, vmstack.DownOptions{Force: true}); err != nil {
 		t.Fatalf("retry Down(): %v", err)
 	}
 	if len(monitor.commands) != 2 || monitor.commands[0] != "quit" || monitor.commands[1] != "quit" {
@@ -253,4 +255,173 @@ func TestStackDownRemovesQEMUOverlayWhenShutdownFinishesAtDeadline(t *testing.T)
 	if _, err := os.Stat(machineDirectory); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("machine storage after stack down stat error = %v, want not found", err)
 	}
+}
+
+// Forced teardown is the documented recovery path after a checkpoint boot
+// fails. It must not attempt to replay that boot before deleting the stack.
+func TestStackDownForceRemovesInterruptedCheckpointRestore(t *testing.T) {
+	for _, registered := range []bool{false, true} {
+		t.Run(fmtStackCleanupCase(registered, true), func(t *testing.T) {
+			store := state.MustNew(t.TempDir())
+			t.Cleanup(func() {
+				if err := store.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			const id = "bb000000-0000-4000-8000-000000000024"
+			machine := domain.Machine{ID: id, Name: "node", Stack: "checkpoint", State: domain.MachineStopped,
+				BootIntent: &domain.BootIntent{ID: "restore", Lifetime: domain.BootOnce, Option: domain.BootOption{Source: domain.BootDisk}, RestoreExecution: "/saved/execution.bin", LeavePaused: true}}
+			if err := store.Add(t.Context(), machine); err != nil {
+				t.Fatal(err)
+			}
+			unrelated := domain.Machine{ID: "bb000000-0000-4000-8000-000000000025", Name: "other", Stack: "other", State: domain.MachineStopped}
+			if err := store.Add(t.Context(), unrelated); err != nil {
+				t.Fatal(err)
+			}
+			if registered {
+				if err := store.UpsertStackRegistration(t.Context(), domain.StackRegistration{Name: "checkpoint", Source: "/missing/stack.yaml", SourceDigest: "saved", MachineOrder: []string{"node"}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			machines := lifecycle.NewMachineService(store, nil, &stackOrphanBackend{killed: true}, nil)
+			runtime := NewStackRuntime(StackRuntimeConfig{Store: store, KillMachine: machines.Kill, DestroyMachine: machines.Destroy})
+			stacks := vmstack.NewStackService(store, runtime)
+			s := stackApplication{config: StackServiceConfig{DownResolved: stacks.Down, DownRegisteredResolved: stacks.DownRegistered}}
+			var err error
+			if registered {
+				_, err = s.downRegistered(t.Context(), StackTargetRequest{Name: "checkpoint", Force: true})
+			} else {
+				_, err = s.down(t.Context(), vmstack.Config{Name: "checkpoint", VMs: map[string]vmstack.VMConfig{"node": {}}}, vmstack.DownOptions{Force: true})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.Resolve(t.Context(), id); !errors.Is(err, identifier.ErrNotFound) {
+				t.Fatalf("partial restore remains: %v", err)
+			}
+			if _, err := store.Resolve(t.Context(), unrelated.ID); err != nil {
+				t.Fatalf("unrelated machine changed: %v", err)
+			}
+			if registered {
+				if _, err := store.StackRegistration(t.Context(), "checkpoint"); !errors.Is(err, identifier.ErrNotFound) {
+					t.Fatalf("stack registration remains: %v", err)
+				}
+			}
+		})
+	}
+}
+
+// The backend starts with an orphan process whose locator is absent from the
+// catalog. Teardown must discover it before deciding that storage is unused.
+type stackOrphanBackend struct {
+	backend.VM
+	discovered []backend.RuntimeDiscovery
+	killed     bool
+}
+
+func (b *stackOrphanBackend) Alive(context.Context, domain.Machine) (bool, error) {
+	return !b.killed, nil
+}
+func (b *stackOrphanBackend) DiscoverRuntimes(context.Context, domain.Machine) ([]backend.RuntimeDiscovery, error) {
+	if b.killed {
+		return nil, nil
+	}
+	return b.discovered, nil
+}
+func (b *stackOrphanBackend) ObserveBoot(_ context.Context, m domain.Machine) (backend.BootObservation, error) {
+	return backend.BootObservation{State: backend.BootExecuting, Identity: domain.ProcessIdentity{PID: m.Runtime.PID, StartTime: m.Runtime.ProcessStartTime, HostBootID: m.Runtime.HostBootID}}, nil
+}
+func (*stackOrphanBackend) ResumeBoot(context.Context, domain.Machine, backend.StartOptions, func(context.Context) error) error {
+	return errors.New("unexpected boot replay")
+}
+func (b *stackOrphanBackend) Kill(_ context.Context, m domain.Machine) error {
+	if m.Runtime == nil || m.Runtime.PID != 4242 {
+		return errors.New("orphan identity was not recovered")
+	}
+	b.killed = true
+	return nil
+}
+
+func TestForcedStackDownDiscoversOrphanBeforeDeletingStorage(t *testing.T) {
+	for _, registered := range []bool{false, true} {
+		for _, ambiguous := range []bool{false, true} {
+			name := fmtStackCleanupCase(registered, true)
+			if ambiguous {
+				name += "/ambiguous"
+			} else {
+				name += "/live"
+			}
+			t.Run(name, func(t *testing.T) {
+				store := state.MustNew(t.TempDir())
+				t.Cleanup(func() {
+					if err := store.Close(); err != nil {
+						t.Error(err)
+					}
+				})
+				const id = "bb000000-0000-4000-8000-000000000026"
+				directory := filepath.Join(store.Dir(), "machines", id)
+				if err := os.MkdirAll(directory, 0700); err != nil {
+					t.Fatal(err)
+				}
+				disk := filepath.Join(directory, "disk.qcow2")
+				if err := os.WriteFile(disk, []byte("retained storage"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := store.Add(t.Context(), domain.Machine{ID: id, Name: "node", Stack: "orphan", State: domain.MachineStopped, DiskPath: disk}); err != nil {
+					t.Fatal(err)
+				}
+				if registered {
+					if err := store.UpsertStackRegistration(t.Context(), domain.StackRegistration{Name: "orphan", Source: "/missing/stack.yaml", SourceDigest: "saved", MachineOrder: []string{"node"}}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				found := backend.RuntimeDiscovery{Alive: true, Runtime: domain.Runtime{Generation: "generation", PIDFile: "/runtime/qemu.pid", QMPPath: "/runtime/qmp.sock", PID: 4242, ProcessStartTime: 73, HostBootID: "host"}}
+				provider := &stackOrphanBackend{discovered: []backend.RuntimeDiscovery{found}}
+				if ambiguous {
+					provider.discovered = append(provider.discovered, found)
+				}
+				machines := lifecycle.NewMachineService(store, nil, provider, nil)
+				stacks := vmstack.NewStackService(store, NewStackRuntime(StackRuntimeConfig{Store: store, KillMachine: machines.Kill, DestroyMachine: machines.Destroy}))
+				s := stackApplication{config: StackServiceConfig{DownResolved: stacks.Down, DownRegisteredResolved: stacks.DownRegistered}}
+				var err error
+				if registered {
+					_, err = s.downRegistered(t.Context(), StackTargetRequest{Name: "orphan", Force: true})
+				} else {
+					_, err = s.down(t.Context(), vmstack.Config{Name: "orphan", VMs: map[string]vmstack.VMConfig{"node": {}}}, vmstack.DownOptions{Force: true})
+				}
+				if ambiguous {
+					if err == nil || provider.killed {
+						t.Fatalf("ambiguous discovery allowed teardown: err=%v killed=%v", err, provider.killed)
+					}
+					if _, err := store.Resolve(t.Context(), id); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := os.Stat(disk); err != nil {
+						t.Fatalf("live storage removed: %v", err)
+					}
+				} else {
+					if err != nil || !provider.killed {
+						t.Fatalf("orphan cleanup: err=%v killed=%v", err, provider.killed)
+					}
+					if _, err := store.Resolve(t.Context(), id); !errors.Is(err, identifier.ErrNotFound) {
+						t.Fatalf("machine remains: %v", err)
+					}
+					if _, err := os.Stat(directory); !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("storage remains: %v", err)
+					}
+				}
+			})
+		}
+	}
+}
+
+func fmtStackCleanupCase(registered, force bool) string {
+	a, b := "manifest", "normal"
+	if registered {
+		a = "registered"
+	}
+	if force {
+		b = "force"
+	}
+	return a + "/" + b
 }
