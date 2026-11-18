@@ -148,6 +148,10 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 		PairEndpointCheck: pairing.HostEndpointAvailabilityChecker{},
 		Host: func(scope Scope) HostService {
 			setup := host.NewSetupManager(scope.Stdout, scope.Stderr)
+			setup.NativeQEMUSourceSHA256 = scope.VMDConfig.NativeQEMUSourceSHA256
+			setup.NativeQEMUQMPSHA256 = scope.VMDConfig.NativeQEMUQMPSHA256
+			setup.NativeQEMUSourceURL = scope.VMDConfig.NativeQEMUSourceURL
+			setup.NativeQEMUQMPWheelURL = scope.VMDConfig.NativeQEMUQMPWheelURL
 			setup.Stdin = scope.Stdin
 			readiness := host.NewReadinessService()
 			return NewHostService(HostServiceConfig{

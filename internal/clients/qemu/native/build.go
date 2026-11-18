@@ -39,9 +39,11 @@ func BuildID() string {
 }
 
 type Builder struct {
-	Stdout, Stderr io.Writer
-	Run            func(context.Context, subprocess.Spec) error
-	Output         func(context.Context, subprocess.Spec) ([]byte, error)
+	SourceSHA256, QMPSHA256 string
+	SourceURL, QMPWheelURL  string
+	Stdout, Stderr          io.Writer
+	Run                     func(context.Context, subprocess.Spec) error
+	Output                  func(context.Context, subprocess.Spec) ([]byte, error)
 }
 
 // Build installs under destination+prefix via DESTDIR, keeping the final prefix
@@ -69,7 +71,7 @@ func (b Builder) Build(ctx context.Context, prefix, destination string) (returnE
 		run = subprocess.Run
 	}
 	if err := run(ctx, subprocess.Spec{
-		Operation: "build native QEMU", Executable: "bash", Arguments: []string{filepath.Join(directory, "prepare.sh"), prefix},
+		Operation: "build native QEMU", Executable: "bash", Arguments: []string{filepath.Join(directory, "prepare.sh"), prefix, b.SourceURL, b.QMPWheelURL, b.SourceSHA256, b.QMPSHA256},
 		Environment: []string{"DESTDIR=" + destination, "TMPDIR=" + directory}, Stdout: b.Stdout, Stderr: b.Stderr,
 	}); err != nil {
 		return failure("native QEMU could not be built", "compile and install frontend", err)
@@ -108,4 +110,19 @@ func failure(summary, stage string, cause error) error {
 		code = diagnostic.CodeTimeout
 	}
 	return &diagnostic.Error{Code: code, Summary: summary, Fields: []diagnostic.Field{{Label: "stage", Value: stage}}, Cause: cause}
+}
+
+// BuildID includes custom artifact contents while keeping mirrors cache-neutral.
+func (b Builder) BuildID() string {
+	source, wheel := strings.ToLower(b.SourceSHA256), strings.ToLower(b.QMPSHA256)
+	if source == "" {
+		source = "6ee1d1a61f68212476b27108c26da5f449dc09b626d42f8279ba0dc2e08fa858"
+	}
+	if wheel == "" {
+		wheel = "5d7c5af0e9de427696e3bf72e333965c3a697929f77f6b7ddc30c989fc7b539b"
+	}
+	if source == "6ee1d1a61f68212476b27108c26da5f449dc09b626d42f8279ba0dc2e08fa858" && wheel == "5d7c5af0e9de427696e3bf72e333965c3a697929f77f6b7ddc30c989fc7b539b" {
+		return BuildID()
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(BuildID()+"\x00"+source+"\x00"+wheel)))
 }

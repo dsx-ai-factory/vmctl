@@ -7,6 +7,7 @@
 package vmdconfig
 
 import (
+	"encoding/hex"
 	"math"
 	"strconv"
 	"time"
@@ -24,6 +25,10 @@ import (
 // The value is designed to be copied once per request. Callers must validate a
 // complete snapshot before using it; zero values never imply defaults.
 type VMDConfig struct {
+	NativeQEMUSourceSHA256        string            `json:"native_qemu_source_sha256,omitempty"`
+	NativeQEMUQMPSHA256           string            `json:"native_qemu_qmp_sha256,omitempty"`
+	NativeQEMUSourceURL           string            `json:"native_qemu_source_url,omitempty"`
+	NativeQEMUQMPWheelURL         string            `json:"native_qemu_qmp_wheel_url,omitempty"`
 	SnapshotMigrationBandwidthMiB int64             `json:"snapshot_migration_bandwidth_mib"`
 	SnapshotCaptureWorkers        int               `json:"snapshot_capture_workers"`
 	Compression                   compress.Settings `json:"compression"`
@@ -96,6 +101,18 @@ func Default() VMDConfig {
 // Validate rejects incomplete snapshots and budgets that escape their owning
 // action or request ceiling.
 func (c VMDConfig) Validate() error {
+	for _, setting := range []struct{ name, value string }{
+		{"native-qemu.source-sha256", c.NativeQEMUSourceSHA256},
+		{"native-qemu.qmp-wheel-sha256", c.NativeQEMUQMPSHA256},
+	} {
+		if setting.value == "" {
+			continue
+		}
+		decoded, err := hex.DecodeString(setting.value)
+		if err != nil || len(decoded) != 32 {
+			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "native QEMU checksum is invalid", Fields: []diagnostic.Field{{Label: "setting", Value: setting.name}}, Hint: "use a 64-character hexadecimal SHA-256 digest", Cause: err}
+		}
+	}
 
 	if !c.LogLevel.Valid() {
 		return &diagnostic.Error{

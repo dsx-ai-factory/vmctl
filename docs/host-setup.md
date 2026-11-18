@@ -248,3 +248,31 @@ filesystem isolation, production/development modes, AppArmor, udev, module, and
 ACL effects are covered with deterministic tests and dry tool clients. Clean-host
 installation and reboot persistence across every supported distribution are not
 recorded as live acceptance in this repository.
+
+### Mirrored native QEMU downloads
+
+Configure the nearest `.vm.cfg` before running host setup:
+
+```yaml
+native-qemu:
+  source-url: https://mirror.example/qemu-11.1.0.tar.xz
+  source-sha256: "6ee1d1a61f68212476b27108c26da5f449dc09b626d42f8279ba0dc2e08fa858"
+  qmp-wheel-url: https://mirror.example/qemu_qmp-0.0.6-py3-none-any.whl
+  qmp-wheel-sha256: "5d7c5af0e9de427696e3bf72e333965c3a697929f77f6b7ddc30c989fc7b539b"
+```
+
+Then run `sudo vm host setup --apply --native-devices` from that project.
+Omitted or empty values use the upstream URLs. Both artifacts must match their configured SHA-256 hashes. Omitted or empty
+hashes use the pinned release hashes shown above. Custom hashes select a distinct
+installation cache entry; URL-only changes preserve cache reuse. The build
+recipe still requires QEMU 11.1.0 and the expected wheel filename.
+
+For pre-staged artifacts, both settings accept `file:///absolute/path` URLs
+readable by the build process. Other prerequisites must already be available
+for an offline build.
+
+For container builds, pass the configuration file as the fourth argument:
+`scripts/build-native-qemu-container.sh ubuntu-24.04 OUTPUT both /path/to/.vm.cfg`.
+The helper copies it into the container and runs host dependency installation
+from that directory. Use mirror URLs reachable from the container; host-local
+`file://` paths are not automatically mounted.

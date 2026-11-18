@@ -70,7 +70,11 @@ func (i Installer) Install(ctx context.Context) (returnErr error) {
 	if builder == nil {
 		builder = native.Builder{}
 	}
-	prefix := filepath.Join(root, native.BuildID())
+	buildID := native.BuildID()
+	if identified, ok := builder.(interface{ BuildID() string }); ok {
+		buildID = identified.BuildID()
+	}
+	prefix := filepath.Join(root, buildID)
 	if _, err := os.Lstat(prefix); err == nil {
 		if err := builder.Verify(ctx, prefix); err != nil {
 			return err

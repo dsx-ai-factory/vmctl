@@ -67,28 +67,32 @@ type SetupOptions struct {
 }
 
 type SetupManager struct {
-	InstallNative func(context.Context) error
-	InstallPasst  func(context.Context) error
-	InstallGo     func(context.Context) error
-	Stdout        io.Writer
-	Stderr        io.Writer
-	Stdin         io.Reader
-	Apt           toolapt.Client
-	AptRepository toolaptrepository.Client
-	DNF           toolrpm.Client
-	YUM           toolrpm.Client
-	AppArmor      toolapparmor.Client
-	Udev          tooludev.Client
-	Modules       toolmodule.Client
-	ACL           toolacl.Client
-	GOOS          string
-	GOARCH        string
-	Root          string
-	Executable    func() (string, error)
-	EffectiveUID  func() int
-	RealUID       func() int
-	Getenv        func(string) string
-	Stat          func(string) (os.FileInfo, error)
+	NativeQEMUSourceSHA256 string
+	NativeQEMUQMPSHA256    string
+	NativeQEMUSourceURL    string
+	NativeQEMUQMPWheelURL  string
+	InstallNative          func(context.Context) error
+	InstallPasst           func(context.Context) error
+	InstallGo              func(context.Context) error
+	Stdout                 io.Writer
+	Stderr                 io.Writer
+	Stdin                  io.Reader
+	Apt                    toolapt.Client
+	AptRepository          toolaptrepository.Client
+	DNF                    toolrpm.Client
+	YUM                    toolrpm.Client
+	AppArmor               toolapparmor.Client
+	Udev                   tooludev.Client
+	Modules                toolmodule.Client
+	ACL                    toolacl.Client
+	GOOS                   string
+	GOARCH                 string
+	Root                   string
+	Executable             func() (string, error)
+	EffectiveUID           func() int
+	RealUID                func() int
+	Getenv                 func(string) string
+	Stat                   func(string) (os.FileInfo, error)
 }
 
 type aptDependencyOperation struct {
@@ -168,7 +172,7 @@ func (m *SetupManager) DependenciesWithNativeDevices(ctx context.Context, instal
 	if nativeDevices {
 		nativePackages := manager.nativePackages()
 		packages = append(packages, nativePackages...)
-		if err := m.write("Native QEMU: %s (build %s)\n", m.target(nativeqemu.Root), native.BuildID()); err != nil {
+		if err := m.write("Native QEMU: %s (build %s)\n", m.target(nativeqemu.Root), (native.Builder{SourceSHA256: m.NativeQEMUSourceSHA256, QMPSHA256: m.NativeQEMUQMPSHA256}).BuildID()); err != nil {
 			return err
 		}
 		if err := m.write("Native QEMU build dependencies: %s\n", strings.Join(nativePackages, " ")); err != nil {
@@ -213,7 +217,7 @@ func (m *SetupManager) DependenciesWithNativeDevices(ctx context.Context, instal
 	if nativeDevices {
 		install := m.InstallNative
 		if install == nil {
-			installer := nativeqemu.Installer{Root: m.target(nativeqemu.Root), Builder: native.Builder{Stdout: m.Stdout, Stderr: m.Stderr}}
+			installer := nativeqemu.Installer{Root: m.target(nativeqemu.Root), Builder: native.Builder{Stdout: m.Stdout, Stderr: m.Stderr, SourceURL: m.NativeQEMUSourceURL, QMPWheelURL: m.NativeQEMUQMPWheelURL, SourceSHA256: m.NativeQEMUSourceSHA256, QMPSHA256: m.NativeQEMUQMPSHA256}}
 			install = installer.Install
 		}
 		if err := action.Do(ctx, "install native QEMU frontend", func() error { return install(ctx) }); err != nil {
@@ -447,7 +451,7 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 		}
 	}
 	if options.NativeDevices {
-		if err := m.write("Native QEMU: %s (build %s)\n", nativeqemu.Root, native.BuildID()); err != nil {
+		if err := m.write("Native QEMU: %s (build %s)\n", nativeqemu.Root, (native.Builder{SourceSHA256: m.NativeQEMUSourceSHA256, QMPSHA256: m.NativeQEMUQMPSHA256}).BuildID()); err != nil {
 			return err
 		}
 		if !options.SkipDeps {
@@ -502,7 +506,7 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 		}
 		install := m.InstallNative
 		if install == nil {
-			installer := nativeqemu.Installer{Root: m.target(nativeqemu.Root), Builder: native.Builder{Stdout: m.Stdout, Stderr: m.Stderr}}
+			installer := nativeqemu.Installer{Root: m.target(nativeqemu.Root), Builder: native.Builder{Stdout: m.Stdout, Stderr: m.Stderr, SourceURL: m.NativeQEMUSourceURL, QMPWheelURL: m.NativeQEMUQMPWheelURL, SourceSHA256: m.NativeQEMUSourceSHA256, QMPSHA256: m.NativeQEMUQMPSHA256}}
 			install = installer.Install
 		}
 		if err := action.Do(ctx, "install native QEMU frontend", func() error { return install(ctx) }); err != nil {

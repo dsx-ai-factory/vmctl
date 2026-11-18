@@ -59,7 +59,15 @@ type fileSnapshotConfig struct {
 	CaptureWorkers        *int               `yaml:"capture-workers,omitempty"`
 }
 
+type fileNativeQEMUConfig struct {
+	SourceSHA256 string `yaml:"source-sha256,omitempty"`
+	QMPSHA256    string `yaml:"qmp-wheel-sha256,omitempty"`
+	SourceURL    string `yaml:"source-url,omitempty"`
+	QMPWheelURL  string `yaml:"qmp-wheel-url,omitempty"`
+}
+
 type fileConfig struct {
+	NativeQEMU      *fileNativeQEMUConfig  `yaml:"native-qemu,omitempty"`
 	Snapshot        *fileSnapshotConfig    `yaml:"snapshot,omitempty"`
 	Compression     *fileCompressionConfig `yaml:"compression,omitempty"`
 	StateDir        *string                `yaml:"state-dir,omitempty"`
@@ -145,6 +153,12 @@ func Load(path string) (_ Config, returnErr error) {
 	}
 
 	config := Config{Path: path, VMDConfig: vmdconfig.Default()}
+	if raw.NativeQEMU != nil {
+		config.VMDConfig.NativeQEMUSourceSHA256 = raw.NativeQEMU.SourceSHA256
+		config.VMDConfig.NativeQEMUQMPSHA256 = raw.NativeQEMU.QMPSHA256
+		config.VMDConfig.NativeQEMUSourceURL = raw.NativeQEMU.SourceURL
+		config.VMDConfig.NativeQEMUQMPWheelURL = raw.NativeQEMU.QMPWheelURL
+	}
 	if raw.Snapshot != nil && raw.Snapshot.MigrationBandwidthMiB != nil {
 		config.VMDConfig.SnapshotMigrationBandwidthMiB = int64(*raw.Snapshot.MigrationBandwidthMiB)
 	}

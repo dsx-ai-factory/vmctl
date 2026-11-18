@@ -308,3 +308,18 @@ It restores QEMU's previous rate after success, failure, or cancellation, and
 reports cleanup failures instead of publishing a successful checkpoint. Existing
 persisted configurations gain the 1024 MiB/s default on upgrade; their other
 settings are preserved. This changes `.vm.cfg`, not the stack YAML or bundle format.
+
+## Native QEMU download sources
+
+```yaml
+native-qemu:
+  source-url: https://mirror.example/qemu-11.1.0.tar.xz
+  source-sha256: "6ee1d1a61f68212476b27108c26da5f449dc09b626d42f8279ba0dc2e08fa858"
+  qmp-wheel-url: https://mirror.example/qemu_qmp-0.0.6-py3-none-any.whl
+  qmp-wheel-sha256: "5d7c5af0e9de427696e3bf72e333965c3a697929f77f6b7ddc30c989fc7b539b"
+```
+
+These optional settings select download locations for native QEMU host setup
+and dependency installation. Empty values retain upstream defaults. Optional SHA-256 values default to the pinned release hashes shown above.
+HTTPS mirrors and absolute `file://` URLs must supply artifacts matching those
+hashes. Custom hashes change the installation cache identity. See [host setup](host-setup.md#mirrored-native-qemu-downloads).
