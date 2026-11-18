@@ -130,7 +130,9 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 	if err != nil {
 		return Runtime{}, err
 	}
-	if len(request.Devices) != 0 {
+	if request.QEMU != nil {
+		executable = filepath.Join(request.QEMU.Directory, "bin", executable)
+	} else {
 		executable, err = c.nativeExecutable(executable)
 		if err != nil {
 			return Runtime{}, err

@@ -23,7 +23,7 @@ func TestTransportRecoveryRequiresMatchingLiveQEMU(t *testing.T) {
 			if state == "reused" {
 				identity.StartTime++
 			}
-			client := &Live{Egress: transport, InspectProcess: func(string) (process.Identity, bool, error) { return identity, state != "dead", nil }}
+			client := &Live{NativeExecutable: func(name string) (string, error) { return name, nil }, Egress: transport, InspectProcess: func(string) (process.Identity, bool, error) { return identity, state != "dead", nil }}
 			err := client.ReconcileTransport(t.Context(), Target{Runtime: Runtime{PID: 42, ProcessStartTime: 73, HostBootID: "boot", PIDFile: "/runtime/qemu.pid", QMPPath: "/runtime/qmp.sock"}})
 			if state == "reused" {
 				if err == nil {

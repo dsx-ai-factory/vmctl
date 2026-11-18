@@ -119,7 +119,7 @@ func TestMediaBootDisarmsAndCommitsBeforeExecution(t *testing.T) {
 			if err := os.Chmod(parent, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			client := &Live{RuntimeDir: filepath.Join(parent, "vm"), HostArchitecture: "amd64", Runner: runner, Monitor: monitor}
+			client := &Live{NativeExecutable: func(name string) (string, error) { return name, nil }, RuntimeDir: filepath.Join(parent, "vm"), HostArchitecture: "amd64", Runner: runner, Monitor: monitor}
 			if stage == "disarm" {
 				monitor.disarmErr = failure
 			}
@@ -165,7 +165,7 @@ func TestMediaBootClearsCompanionMediaBeforeExecution(t *testing.T) {
 	}
 	monitor := &mediaBootMonitor{}
 	runner := &argumentRunner{}
-	client := &Live{RuntimeDir: filepath.Join(parent, "vm"), HostArchitecture: "amd64", Runner: runner, Monitor: monitor}
+	client := &Live{NativeExecutable: func(name string) (string, error) { return name, nil }, RuntimeDir: filepath.Join(parent, "vm"), HostArchitecture: "amd64", Runner: runner, Monitor: monitor}
 	request := mediaBootRequest()
 	request.Volumes[1].Media = true
 	request.Volumes = append(request.Volumes, Volume{ID: "config", Path: "/config.raw", Serial: "config-slot", ReadOnly: true, Media: true})
@@ -194,7 +194,7 @@ func TestMediaBootDoesNotReuseExistingRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 	monitor := &mediaBootMonitor{}
-	client := &Live{RuntimeDir: filepath.Join(parent, "vm"), HostArchitecture: "amd64", Monitor: monitor, Process: fixedProcess{alive: true}}
+	client := &Live{NativeExecutable: func(name string) (string, error) { return name, nil }, RuntimeDir: filepath.Join(parent, "vm"), HostArchitecture: "amd64", Monitor: monitor, Process: fixedProcess{alive: true}}
 	request := mediaBootRequest()
 	committed := false
 	request.BeforeGuestStart = func(context.Context) error { committed = true; return nil }

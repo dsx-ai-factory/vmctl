@@ -97,6 +97,7 @@ type NICBackendCleaner interface {
 }
 
 type StartRequest struct {
+	QEMU               *domain.QEMURuntime
 	Hardware           *pciplan.Layout
 	RestoreExecution   string
 	LeavePaused        bool
@@ -179,6 +180,7 @@ type PortForward struct {
 }
 
 type Runtime struct {
+	QEMU                   *domain.QEMURuntime
 	Hardware               *pciplan.Layout
 	Generation             string
 	Accelerator            acceleration.Policy
@@ -428,7 +430,7 @@ func supportsNetworkHotplugForHost(request StartRequest, hostArchitecture string
 	if err != nil || guestArchitecture != architecture.X86_64 {
 		return false
 	}
-	if request.MachineType != "" && request.MachineType != "q35" {
+	if !domain.IsQ35(request.MachineType) {
 		return false
 	}
 	return request.NICModel == "" || request.NICModel == "virtio-net-pci"

@@ -146,40 +146,95 @@ the installed udev rule grants device access again.
 
 ## Native PCI device runtime
 
-Opt in to the native-device frontend when reviewing or applying host setup:
+Every VM uses a managed QEMU runtime, including VMs without native devices.
+There is no implicit fallback to the daemon's `PATH`. Host setup installs the
+pinned QEMU 11.1.0 frontend for both x86_64 and aarch64 guests:
 
 ```sh
-vm host setup --native-devices
-sudo vm host setup --apply --native-devices
+vm host setup
+sudo vm host setup --apply
 vm setup
 ```
 
-The first command only prints the plan. Applying it installs the compiler and
-QEMU build dependencies, downloads and checksum-verifies the pinned QEMU 11.1.0
-release and Python QMP tooling wheel, and builds the `vmctl-pci` frontend for
-x86_64 and aarch64 guests. Python pip, wheel and setuptools come from the host
-package manager; the QMP tooling wheel is pinned separately in the embedded
-recipe. QEMU configuration keeps automatic downloads disabled.
-This release includes ARM nested KVM support for the `virt` machine with
-`virtualization=on`; the ARM host kernel must also support nested KVM.
-The frontend and build recipes are embedded in `vm`; no checkout is required.
-The first installation needs network access, build disk space, and time to compile
-QEMU. `--skip-deps` skips package installation but still prepares native QEMU,
-so its build prerequisites must already be installed.
+With no runtime configuration, setup builds from the pinned source and QMP wheel.
+The existing `--native-devices` flag remains accepted. `--skip-deps` skips package
+installation, but still verifies or installs QEMU. Source build prerequisites
+must already be installed when using that flag.
 
-Completed builds live under `/usr/local/lib/vm/qemu/`, identified by the host
-architecture and embedded build inputs. Setup verifies both emulators before
-atomically activating the build through the `current` symlink. Reapplying the
-same build verifies and reuses it. Failed builds leave the active installation
-unchanged; previous completed builds remain available to running VMs. Use
-`--native-devices` again when upgrading `vm` to install a changed frontend.
+Build without activating, or select a previously built directory:
 
-Native-device launches and their QEMU version checks automatically select this
-managed runtime. Ordinary VMs continue using QEMU from the daemon's PATH.
-No service PATH override is needed; `vm setup` starts the newly installed daemon.
-When no managed installation exists, native-device launches retain the existing
-custom-QEMU-on-PATH workflow. A broken managed installation is an error rather
-than a fallback to another emulator.
+```sh
+vm host qemu-build /var/tmp/qemu-builds
+sudo vm host qemu-use /opt/vmctl/qemu/BUILD_ID BUILD_ID
+```
+
+`qemu-build` prints the completed runtime directory to stdout and sends build
+output to stderr. It does not change the active runtime. Each directory includes
+`vmctl-runtime.json`: the build ID, QEMU version, host architecture, and SHA-256
+inventory of its files and internal relative links. The build ID identifies the
+source inputs, frontend, recipe, manifest format, and host architecture. The
+inventory verifies the installed artifact; it is not a signature.
+
+To use a preinstalled directory, set these daemon options in `.vm.cfg`:
+
+```yaml
+qemu_runtime_path: /opt/vmctl/qemu/BUILD_ID
+qemu_runtime_build_id: BUILD_ID
+```
+
+The path must be absolute. Setup verifies the full inventory, both emulators'
+versions, and frontend capabilities before registering the directory. It skips
+compilation and compiler dependency installation. Keep registered directories
+immutable and available for as long as VMs or checkpoints reference them.
+
+Alternatively, distribute a tar.gz containing the runtime directory's contents
+(`bin/`, `share/`, and `vmctl-runtime.json` at the archive root):
+
+```yaml
+native-qemu:
+  prebuilt-url: https://mirror.example/qemu-linux-amd64-ubuntu24.04.tar.gz
+  prebuilt-sha256: "<archive SHA-256>"
+```
+
+Use an artifact built for the host architecture and OS; a build for Ubuntu 22.04
+is not assumed to work on Ubuntu 24.04 or vice versa. HTTPS, HTTP, and absolute
+`file://` archive URLs are supported. The archive hash is required and checked
+before extraction or execution. Invalid downloads fail without falling back to
+a source build. Omit both prebuilt settings to select source builds. A configured
+preinstalled directory and a prebuilt URL are mutually exclusive.
+
+Activation atomically changes `/usr/local/lib/vm/qemu/current`. Older runtime
+directories stay installed. Running VMs keep their original executable; later
+starts use the selected default. `vm inspect` records the runtime identity and
+machine type; `vm ps` displays the QEMU version. Use
+`vm ps --columns name,qemu,qemu-build,machine-type` for more detail. A stopped
+VM retains its last runtime identity. Existing processes whose launch predates
+identity recording display `unknown` until restarted.
+
+Machine creation resolves aliases such as `q35` and `virt` to versioned machine
+types. Existing unpinned machines are pinned on their next launch. Runtime
+upgrades preserve that hardware version. To explicitly change a stopped VM:
+
+```sh
+vm machine-type node pc-q35-11.1
+```
+
+New checkpoints record the running QEMU version and runtime build ID. Restore
+selects that installed build, even when another build is active. Missing builds
+produce an error naming the required version and ID. Legacy bundles without an
+ID require a unique installed build matching their version.
+
+Older device-less bundles may have recorded the managed version even though the
+VM used distro QEMU. An explicit compatibility override is available:
+
+```sh
+vm stack restore /path/to/bundle --allow-legacy-qemu-version
+```
+
+It uses the active runtime and accepts the version mismatch only for device-less
+bundles without a build ID. This does not guarantee QEMU migration compatibility;
+restore still fails if QEMU cannot load the saved execution state. The override
+is off by default and never bypasses build-ID checks in new bundles.
 
 ## Native device build tools
 

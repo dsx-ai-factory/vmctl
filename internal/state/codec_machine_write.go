@@ -256,6 +256,24 @@ machine_id, listen_address, host_port, guest_port, protocol) VALUES (?, ?, ?, ?,
 }
 
 func syncMachineRuntime(ctx context.Context, r sqlRunner, machine domain.Machine) error {
+	identity := machine.QEMU
+	if machine.Runtime != nil && machine.Runtime.QEMU != nil {
+		identity = machine.Runtime.QEMU
+	}
+	if machine.Runtime != nil && machine.Runtime.QEMU != nil && identity.MachineType != "" {
+		if _, err := r.ExecContext(ctx, `UPDATE machines SET machine_type = ? WHERE id = ?`, identity.MachineType, machine.ID); err != nil {
+			return err
+		}
+	}
+	encodedIdentity, err := encodeOptionalJSON(identity)
+	if err != nil {
+		return err
+	}
+	if identity != nil {
+		if _, err := r.ExecContext(ctx, `UPDATE machines SET qemu_runtime = ? WHERE id = ?`, encodedIdentity, machine.ID); err != nil {
+			return err
+		}
+	}
 	if err := saveMachineHardware(ctx, r, machine); err != nil {
 		return err
 	}
@@ -267,6 +285,10 @@ func syncMachineRuntime(ctx context.Context, r sqlRunner, machine domain.Machine
 		return err
 	}
 	runtime := machine.Runtime
+	runtimeIdentity, err := encodeOptionalJSON(runtime.QEMU)
+	if err != nil {
+		return err
+	}
 	hardware, err := encodeOptionalJSON(runtime.Hardware)
 	if err != nil {
 		return err
@@ -281,8 +303,8 @@ func syncMachineRuntime(ctx context.Context, r sqlRunner, machine domain.Machine
 	}
 	if _, err := r.ExecContext(ctx, `INSERT INTO machine_runtimes (
 	machine_id, generation, phase, pid_file, pid, process_start_time, host_boot_id, qmp_path, log_path, boot_id, guest_agent_path, serial_path, namespace_pid,
-	network_topology_version, accelerator, started_at, hardware, volume_attachments
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	network_topology_version, accelerator, started_at, hardware, volume_attachments, qemu_runtime
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT(machine_id) DO UPDATE SET
 	generation = excluded.generation, phase = excluded.phase,
 	pid_file = excluded.pid_file, pid = excluded.pid,
@@ -293,9 +315,9 @@ log_path = excluded.log_path, boot_id = excluded.boot_id,
 namespace_pid = excluded.namespace_pid,
 network_topology_version = excluded.network_topology_version,
 		accelerator = excluded.accelerator,
-		started_at = excluded.started_at, hardware = excluded.hardware, volume_attachments = excluded.volume_attachments`, machine.ID, runtime.Generation, runtime.Phase, runtime.PIDFile, runtime.PID, runtime.ProcessStartTime, runtime.HostBootID, runtime.QMPPath,
+		started_at = excluded.started_at, hardware = excluded.hardware, volume_attachments = excluded.volume_attachments, qemu_runtime = excluded.qemu_runtime`, machine.ID, runtime.Generation, runtime.Phase, runtime.PIDFile, runtime.PID, runtime.ProcessStartTime, runtime.HostBootID, runtime.QMPPath,
 		runtime.LogPath, runtime.BootID, runtime.GuestAgentPath, runtime.SerialPath,
-		runtime.NamespacePID, runtime.NetworkTopologyVersion, accelerator, formatOptionalTime(runtime.StartedAt), hardware, volumeAttachments); err != nil {
+		runtime.NamespacePID, runtime.NetworkTopologyVersion, accelerator, formatOptionalTime(runtime.StartedAt), hardware, volumeAttachments, runtimeIdentity); err != nil {
 		return err
 	}
 	if _, err := r.ExecContext(ctx, `DELETE FROM machine_runtime_nics WHERE machine_id = ?`, machine.ID); err != nil {

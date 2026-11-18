@@ -381,3 +381,22 @@ func TestNativeQEMUChecksumConfiguration(t *testing.T) {
 		t.Fatalf("error = %v", err)
 	}
 }
+
+func TestPreinstalledRuntimeConfiguration(t *testing.T) {
+	root := t.TempDir()
+	id := strings.Repeat("a", 64)
+	writeConfig(t, root, "qemu_runtime_path: /opt/vmctl/qemu/test\nqemu_runtime_build_id: "+id+"\n")
+	config, err := Discover(root)
+	if err != nil || config.VMDConfig.QEMURuntimePath != "/opt/vmctl/qemu/test" || config.VMDConfig.QEMURuntimeBuildID != id {
+		t.Fatalf("configuration: %#v %v", config, err)
+	}
+}
+func TestPrebuiltRuntimeConfiguration(t *testing.T) {
+	root := t.TempDir()
+	digest := strings.Repeat("b", 64)
+	writeConfig(t, root, "native-qemu:\n  prebuilt-url: https://mirror.example/runtime.tar.gz\n  prebuilt-sha256: "+digest+"\n")
+	config, err := Discover(root)
+	if err != nil || config.VMDConfig.QEMUPrebuiltURL != "https://mirror.example/runtime.tar.gz" || config.VMDConfig.QEMUPrebuiltSHA256 != digest {
+		t.Fatalf("configuration: %#v %v", config, err)
+	}
+}

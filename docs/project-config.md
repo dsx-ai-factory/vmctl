@@ -323,3 +323,13 @@ These optional settings select download locations for native QEMU host setup
 and dependency installation. Empty values retain upstream defaults. Optional SHA-256 values default to the pinned release hashes shown above.
 HTTPS mirrors and absolute `file://` URLs must supply artifacts matching those
 hashes. Custom hashes change the installation cache identity. See [host setup](host-setup.md#mirrored-native-qemu-downloads).
+
+## QEMU runtime directories and prebuilt archives
+
+Use `qemu_runtime_path` (an absolute directory) with `qemu_runtime_build_id`
+to select a preinstalled, manifest-bearing runtime. As an alternative, configure
+`native-qemu.prebuilt-url` and `native-qemu.prebuilt-sha256` to install a runtime
+archive. These options are mutually exclusive. With neither option, host setup
+builds from the configured source and wheel. See [runtime installation and
+activation](host-setup.md#native-pci-device-runtime) for commands, artifact format,
+and checkpoint compatibility.

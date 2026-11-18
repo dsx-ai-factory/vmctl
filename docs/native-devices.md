@@ -339,8 +339,8 @@ setuptools. The preparation script downloads the pinned release and Python QMP
 tooling wheel, verifies both checksums and compiles the frontend:
 
 ```sh
-bash internal/clients/qemu/native/prepare.sh /path/to/native-qemu
-export PATH="/path/to/native-qemu/bin:$PATH"
+vm host qemu-build /path/to/qemu-builds
+sudo vm host qemu-use /path/to/qemu-builds/BUILD_ID BUILD_ID
 ```
 
 To build QEMU for the integration L1 guests, build it in matching Docker

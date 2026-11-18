@@ -76,3 +76,34 @@ func (c *CLI) doctor(ctx context.Context) int {
 	}
 	return 0
 }
+
+func (c *CLI) qemuBuild(ctx context.Context, args []string) int {
+	if len(args) != 1 {
+		return c.usageFail(requiredInput("output directory", "vm host qemu-build", "vm host qemu-build OUTPUT_DIRECTORY"))
+	}
+	service := c.hostApplicationService()
+	if service.BuildQEMU == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "QEMU build service is unavailable"})
+	}
+	path, err := service.BuildQEMU(ctx, args[0])
+	if err != nil {
+		return c.fail(err)
+	}
+	c.printStdoutf("%s\n", path)
+	return 0
+}
+func (c *CLI) qemuUse(ctx context.Context, args []string) int {
+	if len(args) != 2 {
+		return c.usageFail(requiredInput("runtime directory and build ID", "vm host qemu-use", "vm host qemu-use DIRECTORY BUILD_ID"))
+	}
+	service := c.hostApplicationService()
+	if service.UseQEMU == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "QEMU runtime selection service is unavailable"})
+	}
+	path, err := service.UseQEMU(ctx, args[0], args[1])
+	if err != nil {
+		return c.fail(err)
+	}
+	c.printStdoutf("%s\n", path)
+	return 0
+}

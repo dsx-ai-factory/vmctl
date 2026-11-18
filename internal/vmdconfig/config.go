@@ -9,6 +9,7 @@ package vmdconfig
 import (
 	"encoding/hex"
 	"math"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -25,6 +26,11 @@ import (
 // The value is designed to be copied once per request. Callers must validate a
 // complete snapshot before using it; zero values never imply defaults.
 type VMDConfig struct {
+	QEMURuntimePath    string `json:"qemu_runtime_path,omitempty"`
+	QEMURuntimeBuildID string `json:"qemu_runtime_build_id,omitempty"`
+	QEMUPrebuiltURL    string `json:"qemu_prebuilt_url,omitempty"`
+	QEMUPrebuiltSHA256 string `json:"qemu_prebuilt_sha256,omitempty"`
+
 	NativeQEMUSourceSHA256        string            `json:"native_qemu_source_sha256,omitempty"`
 	NativeQEMUQMPSHA256           string            `json:"native_qemu_qmp_sha256,omitempty"`
 	NativeQEMUSourceURL           string            `json:"native_qemu_source_url,omitempty"`
@@ -102,6 +108,8 @@ func Default() VMDConfig {
 // action or request ceiling.
 func (c VMDConfig) Validate() error {
 	for _, setting := range []struct{ name, value string }{
+		{"qemu_runtime_build_id", c.QEMURuntimeBuildID},
+		{"native-qemu.prebuilt-sha256", c.QEMUPrebuiltSHA256},
 		{"native-qemu.source-sha256", c.NativeQEMUSourceSHA256},
 		{"native-qemu.qmp-wheel-sha256", c.NativeQEMUQMPSHA256},
 	} {
@@ -114,6 +122,18 @@ func (c VMDConfig) Validate() error {
 		}
 	}
 
+	if c.QEMURuntimePath != "" && !filepath.IsAbs(c.QEMURuntimePath) {
+		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "QEMU runtime directory must be absolute", Fields: []diagnostic.Field{{Label: "runtime directory", Value: c.QEMURuntimePath}}}
+	}
+	if (c.QEMUPrebuiltURL == "") != (c.QEMUPrebuiltSHA256 == "") {
+		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "prebuilt QEMU requires both a URL and SHA-256 digest"}
+	}
+	if c.QEMURuntimePath != "" && c.QEMURuntimeBuildID == "" {
+		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "preinstalled QEMU requires a build ID"}
+	}
+	if c.QEMURuntimePath != "" && c.QEMUPrebuiltURL != "" {
+		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "choose either a preinstalled QEMU directory or a prebuilt archive"}
+	}
 	if !c.LogLevel.Valid() {
 		return &diagnostic.Error{
 			Code: diagnostic.CodeInvalidInput, Summary: "vm daemon configuration is invalid",

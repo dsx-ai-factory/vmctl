@@ -134,7 +134,7 @@ func TestPlanStartValidatesWithoutCreatingRuntimeDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	runtimeDir := filepath.Join(parent, "vm")
-	client := &Live{RuntimeDir: runtimeDir}
+	client := &Live{NativeExecutable: func(name string) (string, error) { return name, nil }, RuntimeDir: runtimeDir}
 	runtime, err := client.PlanStart(t.Context(), StartRequest{ID: "machine-id", Architecture: "x86_64"})
 	if err != nil {
 		t.Fatal(err)
@@ -159,7 +159,7 @@ func TestDiscoverRuntimesFindsLiveGeneratedRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantPIDFile := filepath.Join(generationDir, "qemu.pid")
-	client := &Live{
+	client := &Live{NativeExecutable: func(name string) (string, error) { return name, nil },
 		RuntimeDir: runtimeDir,
 		InspectProcess: func(pidFile string) (runtimeprocess.Identity, bool, error) {
 			if pidFile != wantPIDFile {
@@ -188,7 +188,7 @@ func TestPlanStartRejectsUnsafeRuntimeParent(t *testing.T) {
 	if err := os.Chmod(parent, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	client := &Live{RuntimeDir: filepath.Join(parent, "vm")}
+	client := &Live{NativeExecutable: func(name string) (string, error) { return name, nil }, RuntimeDir: filepath.Join(parent, "vm")}
 	_, err := client.PlanStart(t.Context(), StartRequest{ID: "machine-id", Architecture: "x86_64"})
 	want := "validate-runtime-directory " + parent + ": directory permissions are 0755; expected 0700"
 	if err == nil || err.Error() != want || !errors.Is(err, ErrUnsafeRuntimeDirectory) {
@@ -202,7 +202,7 @@ func TestStartAdoptsMatchingLiveRuntimeBeforeRemovingArtifacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	runner := &argumentRunner{}
-	client := &Live{
+	client := &Live{NativeExecutable: func(name string) (string, error) { return name, nil },
 		RuntimeDir: filepath.Join(parent, "vm"), Runner: runner, Process: fixedProcess{alive: true},
 		Now: func() time.Time { return time.Unix(123, 0) },
 	}
@@ -226,7 +226,7 @@ func TestStartFallsBackToTCGWhenNativeKVMIsUnavailable(t *testing.T) {
 	probeErr := errors.New("KVM device is missing")
 	runner := &argumentRunner{}
 	var warning error
-	client := &Live{
+	client := &Live{NativeExecutable: func(name string) (string, error) { return name, nil },
 		RuntimeDir: filepath.Join(parent, "vm"), HostArchitecture: "amd64", Runner: runner,
 		KVMProbe: func() error { return probeErr }, Warn: func(err error) { warning = err },
 	}
@@ -250,7 +250,7 @@ func TestStartForcesTCGWithoutProbingKVM(t *testing.T) {
 	}
 	runner := &argumentRunner{}
 	probed := false
-	client := &Live{
+	client := &Live{NativeExecutable: func(name string) (string, error) { return name, nil },
 		RuntimeDir: filepath.Join(parent, "vm"), HostArchitecture: "amd64", Runner: runner,
 		KVMProbe: func() error { probed = true; return nil },
 		Warn:     func(err error) { t.Fatalf("forced TCG warning = %v", err) },
@@ -277,7 +277,7 @@ func TestStartRequiresAvailableKVM(t *testing.T) {
 	}
 	probeErr := errors.New("KVM device is missing")
 	runner := &argumentRunner{}
-	client := &Live{
+	client := &Live{NativeExecutable: func(name string) (string, error) { return name, nil },
 		RuntimeDir: filepath.Join(parent, "vm"), HostArchitecture: "amd64", Runner: runner,
 		KVMProbe: func() error { return probeErr },
 		Warn:     func(err error) { t.Fatalf("required KVM warning = %v", err) },
@@ -299,7 +299,7 @@ func TestStartUsesConfiguredHostArchitecture(t *testing.T) {
 		t.Fatal(err)
 	}
 	runner := &argumentRunner{}
-	client := &Live{
+	client := &Live{NativeExecutable: func(name string) (string, error) { return name, nil },
 		RuntimeDir: filepath.Join(parent, "vm"), HostArchitecture: "arm64", Runner: runner,
 		KVMProbe: func() error { return nil },
 	}
@@ -321,7 +321,7 @@ func TestStartRecordsDurableProcessIdentity(t *testing.T) {
 	if err := os.Chmod(parent, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	client := &Live{
+	client := &Live{NativeExecutable: func(name string) (string, error) { return name, nil },
 		RuntimeDir: filepath.Join(parent, "vm"), HostArchitecture: "amd64", Runner: immediateRunner{},
 		KVMProbe: func() error { return nil },
 		InspectProcess: func(string) (runtimeprocess.Identity, bool, error) {
@@ -344,7 +344,7 @@ func TestStartConfiguresNextAArch64RebootForDisk(t *testing.T) {
 	}
 	runner := &argumentRunner{}
 	monitor := &recordingBootIndexMonitor{}
-	client := &Live{
+	client := &Live{NativeExecutable: func(name string) (string, error) { return name, nil },
 		RuntimeDir: filepath.Join(parent, "vm"), HostArchitecture: architecture.X86_64,
 		Runner: runner, Monitor: monitor,
 	}
@@ -373,7 +373,7 @@ func TestStartConfiguresNextX86RebootForDisk(t *testing.T) {
 	}
 	runner := &argumentRunner{}
 	monitor := &recordingBootIndexMonitor{}
-	client := &Live{
+	client := &Live{NativeExecutable: func(name string) (string, error) { return name, nil },
 		RuntimeDir: filepath.Join(parent, "vm"), HostArchitecture: architecture.X86_64,
 		Runner: runner, Monitor: monitor,
 	}
@@ -397,7 +397,7 @@ func TestStartConfiguresNextX86RebootForDisk(t *testing.T) {
 }
 
 func TestObserveRejectsReusedSavedPID(t *testing.T) {
-	client := &Live{
+	client := &Live{NativeExecutable: func(name string) (string, error) { return name, nil },
 		Process: fixedProcess{alive: true},
 		InspectProcess: func(string) (runtimeprocess.Identity, bool, error) {
 			return runtimeprocess.Identity{PID: 4242, StartTime: 88, HostBootID: "host-boot"}, true, nil
@@ -413,7 +413,7 @@ func TestObserveRejectsReusedSavedPID(t *testing.T) {
 
 func TestObserveUsesSavedIdentityAfterPIDFileDisappears(t *testing.T) {
 	identity := runtimeprocess.Identity{PID: 4242, StartTime: 77, HostBootID: "host-boot"}
-	client := &Live{
+	client := &Live{NativeExecutable: func(name string) (string, error) { return name, nil },
 		Process: fixedProcess{alive: false},
 		InspectProcess: func(string) (runtimeprocess.Identity, bool, error) {
 			return runtimeprocess.Identity{}, false, nil
@@ -436,7 +436,7 @@ func TestObserveUsesSavedIdentityAfterPIDFileDisappears(t *testing.T) {
 func TestKillWaitsForSavedIdentityAfterPIDFileDisappears(t *testing.T) {
 	identity := runtimeprocess.Identity{PID: 4242, StartTime: 77, HostBootID: "host-boot"}
 	monitor := &recordingControlMonitor{}
-	client := &Live{
+	client := &Live{NativeExecutable: func(name string) (string, error) { return name, nil },
 		Monitor: monitor, Process: fixedProcess{alive: false},
 		InspectProcess: func(string) (runtimeprocess.Identity, bool, error) {
 			return runtimeprocess.Identity{}, false, nil
@@ -466,7 +466,7 @@ func TestObserveDebugLogsSavedAndObservedRuntimeIdentities(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := logging.WithLogger(t.Context(), logger)
-	client := &Live{
+	client := &Live{NativeExecutable: func(name string) (string, error) { return name, nil },
 		Process: fixedProcess{alive: true},
 		InspectProcess: func(string) (runtimeprocess.Identity, bool, error) {
 			return runtimeprocess.Identity{PID: 4243, StartTime: 88, HostBootID: "host-boot"}, true, nil
@@ -490,7 +490,7 @@ func TestObserveDebugLogsSavedAndObservedRuntimeIdentities(t *testing.T) {
 
 func TestControlRejectsReusedSavedPIDBeforeQMP(t *testing.T) {
 	monitor := &recordingControlMonitor{}
-	client := &Live{
+	client := &Live{NativeExecutable: func(name string) (string, error) { return name, nil },
 		Monitor: monitor,
 		InspectProcess: func(string) (runtimeprocess.Identity, bool, error) {
 			return runtimeprocess.Identity{PID: 4242, StartTime: 88, HostBootID: "host-boot"}, true, nil
@@ -516,7 +516,7 @@ func TestStartFallsBackToTCGWhenArmKVMHostCPUProbeFails(t *testing.T) {
 	cause := errors.New("QEMU launcher failed")
 	runner := &kvmFallbackRunner{cause: cause}
 	var warning error
-	client := &Live{
+	client := &Live{NativeExecutable: func(name string) (string, error) { return name, nil },
 		RuntimeDir: filepath.Join(parent, "vm"), HostArchitecture: "arm64", Runner: runner,
 		KVMProbe: func() error { return nil }, Warn: func(err error) { warning = err },
 	}
@@ -577,7 +577,7 @@ func TestStartDoesNotProbeKVMForExplicitTCG(t *testing.T) {
 	if err := os.Chmod(parent, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	client := &Live{
+	client := &Live{NativeExecutable: func(name string) (string, error) { return name, nil },
 		RuntimeDir: filepath.Join(parent, "vm"), Runner: &argumentRunner{},
 		KVMProbe: func() error { t.Fatal("KVM probe called for explicit TCG"); return nil },
 	}
@@ -593,7 +593,7 @@ func TestStartReturnsRunnerFailureEvenWhenSerialLogExists(t *testing.T) {
 		t.Fatal(err)
 	}
 	cause := errors.New("QEMU launcher failed")
-	client := &Live{
+	client := &Live{NativeExecutable: func(name string) (string, error) { return name, nil },
 		RuntimeDir: filepath.Join(parent, "vm"), Runner: failingRunner{err: cause},
 		Stat: func(string) (os.FileInfo, error) { return nil, nil },
 	}
@@ -609,7 +609,7 @@ func TestStartReportsSerialLogInspectionFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	inspectionErr := errors.New("console metadata unavailable")
-	client := &Live{
+	client := &Live{NativeExecutable: func(name string) (string, error) { return name, nil },
 		RuntimeDir: filepath.Join(parent, "vm"), Runner: immediateRunner{},
 		Stat: func(string) (os.FileInfo, error) { return nil, inspectionErr },
 	}

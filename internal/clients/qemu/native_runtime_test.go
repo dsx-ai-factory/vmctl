@@ -14,7 +14,7 @@ import (
 	"github.com/NVIDIA/vmctl/internal/subprocess"
 )
 
-func TestManagedQEMUSelectedOnlyForNativeDeviceLaunches(t *testing.T) {
+func TestManagedQEMUSelectedForEveryLaunch(t *testing.T) {
 	for _, hasDevices := range []bool{false, true} {
 		parent := t.TempDir()
 		if err := os.Chmod(parent, 0700); err != nil {
@@ -32,10 +32,7 @@ func TestManagedQEMUSelectedOnlyForNativeDeviceLaunches(t *testing.T) {
 		if _, err := client.Start(t.Context(), request); err != nil {
 			t.Fatal(err)
 		}
-		want, calls := "qemu-system-x86_64", 0
-		if hasDevices {
-			want, calls = "/managed/bin/"+want, 1
-		}
+		want, calls := "/managed/bin/qemu-system-x86_64", 1
 		if runner.executable != want || resolved != calls {
 			t.Fatalf("launch = %q, resolution count = %d", runner.executable, resolved)
 		}

@@ -21,6 +21,7 @@ import (
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/invocation"
 	"github.com/NVIDIA/vmctl/internal/machineview"
+	"github.com/NVIDIA/vmctl/internal/projectconfig"
 	"github.com/NVIDIA/vmctl/internal/state"
 	"github.com/NVIDIA/vmctl/internal/vmd"
 	"github.com/NVIDIA/vmctl/internal/vmdconfig"
@@ -218,6 +219,15 @@ func (c *CLI) initializeProcessApplication(ctx context.Context) error {
 	workingDir, err := c.currentWorkingDirectory()
 	if err != nil {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "command working directory cannot be determined", Cause: err}
+	}
+	if c.executionMode != executionDaemon {
+		configuration, err := projectconfig.Discover(workingDir)
+		if err != nil {
+			return err
+		}
+		if configuration.Path != "" {
+			c.VMDConfig = configuration.VMDConfig
+		}
 	}
 	runtime, err := c.RuntimeFactory(ctx, app.Scope{
 		WorkingDir: workingDir, Environment: append([]string(nil), c.environment...), ProcessOnly: true, VMDConfig: c.VMDConfig,

@@ -152,3 +152,22 @@ func TestConfiguredHashesChangeBuildIdentity(t *testing.T) {
 		t.Fatal("digest case changed identity")
 	}
 }
+
+func TestManifestVersionIsCheckedForBothEmulators(t *testing.T) {
+	calls := 0
+	b := Builder{Output: func(_ context.Context, spec subprocess.Spec) ([]byte, error) {
+		calls++
+		return []byte("QEMU emulator version 11.1.0\n"), nil
+	}}
+	if err := b.VerifyVersion(t.Context(), "/runtime", "11.1.0"); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 {
+		t.Fatalf("version checks = %d", calls)
+	}
+	err := b.VerifyVersion(t.Context(), "/runtime", "10.2.4")
+	want := "QEMU runtime version does not match its manifest\n  executable: /runtime/bin/qemu-system-x86_64\n  expected version: 10.2.4\n  received version output: QEMU emulator version 11.1.0"
+	if err == nil || err.Error() != want {
+		t.Fatalf("version mismatch: %v", err)
+	}
+}

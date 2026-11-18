@@ -155,6 +155,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 				return network.Resolve(ctx, store, name)
 			},
 			CreateResolved:            resourceService.Create,
+			SetMachineType:            resourceService.SetMachineType,
 			ListResolved:              store.List,
 			ObserveDisk:               dependencies.ObserveDisk,
 			CloneResolved:             resourceService.Clone,
@@ -359,6 +360,13 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		machines.CheckDetachNetwork = withRequestRecovery(requestRecovery, machines.CheckDetachNetwork)
 		machines.DetachNetwork = withRequestRecovery(requestRecovery, machines.DetachNetwork)
 		machines.DetachConfigDrive = withRequestRecovery(requestRecovery, machines.DetachConfigDrive)
+		setMachineType := machines.SetMachineType
+		machines.SetMachineType = func(ctx context.Context, target, machineType string) (domain.Machine, error) {
+			if err := requestRecovery.before(ctx, recoveryTargets{machines: []string{target}}); err != nil {
+				return domain.Machine{}, err
+			}
+			return setMachineType(ctx, target, machineType)
+		}
 		images.Capture = withRequestRecovery(requestRecovery, images.Capture)
 		images.Build = withRequestRecovery(requestRecovery, images.Build)
 		images.Tag = withRequestRecovery(requestRecovery, images.Tag)

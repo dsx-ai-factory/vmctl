@@ -308,3 +308,48 @@ func TestNilRuntimeFactoryRejectsStatefulCommand(t *testing.T) {
 		t.Fatalf("stdout = %q", stdout.String())
 	}
 }
+
+func TestHostProcessLoadsQEMURuntimeConfiguration(t *testing.T) {
+	for _, kind := range []string{"preinstalled", "prebuilt", "source"} {
+		t.Run(kind, func(t *testing.T) {
+			root := t.TempDir()
+			t.Chdir(root)
+			digest := strings.Repeat("a", 64)
+			configuration := "qemu_runtime_path: /opt/vmctl/qemu/runtime\nqemu_runtime_build_id: " + digest + "\n"
+			if kind == "prebuilt" {
+				configuration = "native-qemu:\n  prebuilt-url: https://mirror.example/runtime.tar.gz\n  prebuilt-sha256: " + digest + "\n"
+			}
+			if kind == "source" {
+				configuration = "native-qemu:\n  source-url: https://mirror.example/source.tar.xz\n  source-sha256: " + digest + "\n"
+			}
+			if err := os.WriteFile(filepath.Join(root, ".vm.cfg"), []byte(configuration), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var stdout, stderr bytes.Buffer
+			called := false
+			command := NewWithRuntimeFactory(&stdout, &stderr, func(_ context.Context, scope app.Scope) (app.Runtime, error) {
+				if !scope.ProcessOnly || scope.StateDir != "" {
+					t.Fatalf("host command opened state: %#v", scope)
+				}
+				switch kind {
+				case "preinstalled":
+					if scope.VMDConfig.QEMURuntimePath != "/opt/vmctl/qemu/runtime" || scope.VMDConfig.QEMURuntimeBuildID != digest {
+						t.Fatalf("lost runtime selection: %#v", scope.VMDConfig)
+					}
+				case "prebuilt":
+					if scope.VMDConfig.QEMUPrebuiltURL != "https://mirror.example/runtime.tar.gz" || scope.VMDConfig.QEMUPrebuiltSHA256 != digest {
+						t.Fatalf("lost archive selection: %#v", scope.VMDConfig)
+					}
+				case "source":
+					if scope.VMDConfig.NativeQEMUSourceURL != "https://mirror.example/source.tar.xz" || scope.VMDConfig.NativeQEMUSourceSHA256 != digest {
+						t.Fatalf("lost source selection: %#v", scope.VMDConfig)
+					}
+				}
+				return app.Runtime{Host: app.HostService{BuildQEMU: func(context.Context, string) (string, error) { called = true; return "/built/runtime", nil }}}, nil
+			})
+			if code := command.Run(t.Context(), []string{"host", "qemu-build", "/output"}); code != 0 || !called || stdout.String() != "/built/runtime\n" || stderr.Len() != 0 {
+				t.Fatalf("build-only output: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+			}
+		})
+	}
+}

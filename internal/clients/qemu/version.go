@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -146,9 +147,9 @@ func (c *Live) LaunchVersion(ctx context.Context, request StartRequest) (string,
 	if host == "" {
 		host = runtime.GOARCH
 	}
-	resolve := func(name string) (string, error) { return name, nil }
-	if len(request.Devices) != 0 {
-		resolve = c.nativeExecutable
+	resolve := c.nativeExecutable
+	if request.QEMU != nil {
+		resolve = func(name string) (string, error) { return filepath.Join(request.QEMU.Directory, "bin", name), nil }
 	}
 	output := c.VersionOutput
 	if output == nil {

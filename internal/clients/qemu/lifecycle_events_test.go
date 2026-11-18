@@ -126,7 +126,7 @@ func TestLifecycleMonitorIsInstalledBeforeCPUsRun(t *testing.T) {
 func TestLifecycleObservationPrecedesResume(t *testing.T) {
 	monitor := &recordingControlMonitor{}
 	called := false
-	client := &Live{Monitor: monitor, ObserveBeforeStart: func(context.Context, StartRequest, Runtime) error {
+	client := &Live{NativeExecutable: func(name string) (string, error) { return name, nil }, Monitor: monitor, ObserveBeforeStart: func(context.Context, StartRequest, Runtime) error {
 		if len(monitor.commands) != 0 {
 			return fmt.Errorf("CPUs ran before observation")
 		}

@@ -138,10 +138,10 @@ func TestFailedInstallPreservesCurrentRuntime(t *testing.T) {
 	}
 }
 
-func TestResolveFallbackAndBrokenManagedInstallation(t *testing.T) {
+func TestResolveRequiresManagedInstallation(t *testing.T) {
 	root := t.TempDir()
 	name := "qemu-system-x86_64"
-	if path, err := resolve(root, name); err != nil || path != name {
+	if path, err := resolve(root, name); err == nil || path != "" {
 		t.Fatalf("fallback = %q, %v", path, err)
 	}
 	if err := os.Symlink("missing", filepath.Join(root, "current")); err != nil {

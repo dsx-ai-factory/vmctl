@@ -142,7 +142,7 @@ func TestRunningVersionRejectsChangedProcess(t *testing.T) {
 	for _, changedAt := range []int{1, 2} {
 		t.Run(fmt.Sprint(changedAt), func(t *testing.T) {
 			calls, probes := 0, 0
-			live := &Live{
+			live := &Live{NativeExecutable: func(name string) (string, error) { return name, nil },
 				InspectIdentity: func(pid int) (runtimeprocess.Identity, error) {
 					calls++
 					start := uint64(42)
@@ -164,7 +164,7 @@ func TestRunningVersionRejectsChangedProcess(t *testing.T) {
 	}
 }
 func TestRunningVersionUnavailableDiagnostic(t *testing.T) {
-	_, err := (&Live{}).RunningVersion(t.Context(), Target{Name: "node"})
+	_, err := (&Live{NativeExecutable: func(name string) (string, error) { return name, nil }}).RunningVersion(t.Context(), Target{Name: "node"})
 	want := "running QEMU version could not be read\n  machine: node\n  system error: saved QEMU process identity is incomplete"
 	if err == nil || err.Error() != want {
 		t.Fatalf("diagnostic: %v", err)
@@ -184,10 +184,7 @@ func TestLaunchVersionMatchesDeviceSelection(t *testing.T) {
 				request.Devices = append(request.Devices, NativeDevice{})
 			}
 			got, err := live.LaunchVersion(t.Context(), request)
-			want := "qemu-system-x86_64"
-			if native {
-				want = "/managed/" + want
-			}
+			want := "/managed/qemu-system-x86_64"
 			if err != nil || got != "11.1.0" || selected != want {
 				t.Fatalf("version %q selected %q: %v", got, selected, err)
 			}

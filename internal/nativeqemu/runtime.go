@@ -14,14 +14,13 @@ import (
 
 const Root = "/usr/local/lib/vm/qemu"
 
-// Resolve uses the managed installation when present. Otherwise the existing
-// daemon PATH workflow remains available for custom frontend development.
+// Resolve requires the managed installation for every VM.
 func Resolve(executable string) (string, error) { return resolve(Root, executable) }
 
 func resolve(root, executable string) (string, error) {
 	current := filepath.Join(root, "current")
 	if _, err := os.Lstat(current); errors.Is(err, os.ErrNotExist) {
-		return executable, nil
+		return "", installError("managed QEMU runtime is not installed", current, err)
 	} else if err != nil {
 		return "", installError("native QEMU installation could not be inspected", current, err)
 	}

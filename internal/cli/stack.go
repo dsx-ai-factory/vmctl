@@ -21,6 +21,7 @@ import (
 )
 
 type stackOptions struct {
+	legacyQEMU    bool
 	insecure      bool
 	bundleInput   string
 	bundleOutput  string

@@ -68,7 +68,7 @@ func TestPlanStartUsesHostArchitectureForPCIReservations(t *testing.T) {
 	if err := os.Chmod(directory, 0700); err != nil {
 		t.Fatal(err)
 	}
-	client := &Live{RuntimeDir: directory, HostArchitecture: "arm64"}
+	client := &Live{NativeExecutable: func(name string) (string, error) { return name, nil }, RuntimeDir: directory, HostArchitecture: "arm64"}
 	planned, err := client.PlanStart(t.Context(), StartRequest{ID: "node", Architecture: "host", Devices: []NativeDevice{{ID: "native", PCIAddress: "0000:00:1f.0"}}})
 	if err != nil {
 		t.Fatal(err)

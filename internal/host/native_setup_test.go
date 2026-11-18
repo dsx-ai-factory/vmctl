@@ -36,13 +36,13 @@ func TestNativeSetupPlansWithoutInstalling(t *testing.T) {
 	}
 }
 
-func TestNativeSetupIsOptInAndHonorsSkipDeps(t *testing.T) {
+func TestManagedSetupIsDefaultAndHonorsSkipDeps(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
 		native, skip bool
 		calls        int
 	}{
-		{"ordinary", false, false, 0}, {"native", true, false, 1}, {"native existing prerequisites", true, true, 1},
+		{"ordinary", false, false, 1}, {"native", true, false, 1}, {"native existing prerequisites", true, true, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var stdout bytes.Buffer
@@ -72,8 +72,8 @@ func TestNativeSetupIsOptInAndHonorsSkipDeps(t *testing.T) {
 					}
 				}
 			}
-			if !tc.native && tools.apt.Installed()["meson"] {
-				t.Fatalf("ordinary setup installed compiler dependencies: %v", actions)
+			if !tc.skip && !tools.apt.Installed()["meson"] {
+				t.Fatalf("ordinary setup omitted compiler dependencies: %v", actions)
 			}
 		})
 	}
@@ -104,5 +104,26 @@ func TestNativeSetupRequiresRootBeforeBuilding(t *testing.T) {
 	manager.InstallNative = func(context.Context) error { t.Fatal("unprivileged build"); return nil }
 	if err := manager.Setup(t.Context(), SetupOptions{Apply: true, SkipDeps: true, NativeDevices: true}); err == nil {
 		t.Fatal("unprivileged setup succeeded")
+	}
+}
+
+func TestPreinstalledSetupSkipsCompilerDependenciesAndInstallsOnce(t *testing.T) {
+	var output bytes.Buffer
+	manager, tools := testSetupManager(t, t.TempDir(), &output)
+	manager.QEMURuntimePath = "/opt/qemu/runtime"
+	manager.QEMURuntimeBuildID = strings.Repeat("a", 64)
+	calls := 0
+	manager.InstallNative = func(context.Context) error { calls++; return nil }
+	if err := manager.Setup(t.Context(), SetupOptions{Apply: true}); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatalf("runtime installations = %d", calls)
+	}
+	if tools.apt.Installed()["meson"] {
+		t.Fatal("preinstalled runtime installed compiler dependencies")
+	}
+	if strings.Contains(output.String(), "Native QEMU build dependencies:") {
+		t.Fatal("preinstalled runtime advertised a source build")
 	}
 }

@@ -35,7 +35,7 @@ const QEMUVersion = "11.1.0"
 
 // BuildID changes whenever the pinned source, frontend, recipe, or host ISA changes.
 func BuildID() string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(runtime.GOARCH+"\x00"+prepareScript+"\x00"+buildScript+"\x00"+frontend)))
+	return fmt.Sprintf("%x", sha256.Sum256([]byte("runtime-manifest-v1\x00"+runtime.GOARCH+"\x00"+prepareScript+"\x00"+buildScript+"\x00"+frontend)))
 }
 
 type Builder struct {
@@ -125,4 +125,26 @@ func (b Builder) BuildID() string {
 		return BuildID()
 	}
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(BuildID()+"\x00"+source+"\x00"+wheel)))
+}
+
+// VerifyVersion checks both guest emulators against the artifact's declared
+// version before the directory becomes active.
+func (b Builder) VerifyVersion(ctx context.Context, prefix, version string) error {
+	output := b.Output
+	if output == nil {
+		output = subprocess.Output
+	}
+	for _, isa := range []string{"x86_64", "aarch64"} {
+		executable := filepath.Join(prefix, "bin", "qemu-system-"+isa)
+		data, err := output(ctx, subprocess.Spec{Operation: "inspect QEMU runtime version", Executable: executable, Arguments: []string{"--version"}})
+		if err != nil {
+			return failure("QEMU runtime version cannot be inspected", executable, err)
+		}
+		line, _, _ := strings.Cut(string(data), "\n")
+		fields := strings.Fields(line)
+		if len(fields) < 4 || strings.Join(fields[:3], " ") != "QEMU emulator version" || fields[3] != version {
+			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "QEMU runtime version does not match its manifest", Fields: []diagnostic.Field{{Label: "executable", Value: executable}, {Label: "expected version", Value: version}, {Label: "received version output", Value: line}}}
+		}
+	}
+	return nil
 }

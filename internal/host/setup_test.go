@@ -140,7 +140,8 @@ func testSetupManager(t *testing.T, root string, stdout *bytes.Buffer) (*SetupMa
 		dnf: &fakeRPMClient{}, yum: &fakeRPMClient{},
 	}
 	manager := &SetupManager{
-		Stdout: stdout, Stderr: &bytes.Buffer{},
+		InstallNative: func(context.Context) error { return nil },
+		Stdout:        stdout, Stderr: &bytes.Buffer{},
 		Stdin: strings.NewReader(""),
 		Apt:   tools.apt, AptRepository: tools.repository, DNF: tools.dnf, YUM: tools.yum,
 		AppArmor: tools.apparmor, Udev: tools.udev, Modules: tools.modules, ACL: tools.acl,

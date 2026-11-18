@@ -731,7 +731,7 @@ func supportsLiveNetworkAttach(machine domain.Machine) bool {
 	if machine.Arch != "" && machine.Arch != "x86_64" && machine.Arch != "amd64" {
 		return false
 	}
-	if machine.MachineType != "" && machine.MachineType != "q35" {
+	if !domain.IsQ35(machine.MachineType) {
 		return false
 	}
 	return machine.NICModel == "" || machine.NICModel == "virtio-net-pci"

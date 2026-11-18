@@ -54,6 +54,9 @@ func (s MachineService) updateStackResources(ctx context.Context, target, stack 
 			Hint:   "retry 'vm stack up' so it can reconcile the complete resource change",
 		}
 	}
+	if domain.MachineTypeMatches(desired.MachineType, machine.MachineType, machine.Arch) {
+		desired.MachineType = machine.MachineType
+	}
 	current := StackMachineResources{MachineType: machine.MachineType, CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, HugetlbBacked: machine.HugetlbBacked, TPM: machine.TPM}
 	if current == desired {
 		return machine, nil

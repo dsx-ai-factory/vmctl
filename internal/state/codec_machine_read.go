@@ -76,6 +76,13 @@ func scanMachine(row scanner) (domain.Machine, error) {
 }
 
 func hydrateMachine(ctx context.Context, r sqlRunner, machine *domain.Machine) error {
+	var identity sql.NullString
+	if err := r.QueryRowContext(ctx, `SELECT qemu_runtime FROM machines WHERE id = ?`, machine.ID).Scan(&identity); err != nil {
+		return err
+	}
+	if err := decodeOptionalJSON(identity, &machine.QEMU); err != nil {
+		return stateDecodeError(fmt.Errorf("decode machine QEMU runtime: %w", err))
+	}
 	if err := loadPrimaryDiskAttachment(ctx, r, machine); err != nil {
 		return err
 	}
@@ -208,16 +215,19 @@ WHERE a.machine_id = ? ORDER BY a.ordinal`, machine.ID)
 	var runtime domain.Runtime
 	var runtimeAccelerator sql.NullString
 	var runtimeStartedAt string
-	var hardware, volumeAttachments sql.NullString
+	var hardware, volumeAttachments, qemuIdentity sql.NullString
 	err = r.QueryRowContext(ctx, `SELECT generation, phase, pid_file, pid, process_start_time, host_boot_id, qmp_path, log_path, boot_id,
-	guest_agent_path, serial_path, namespace_pid, network_topology_version, accelerator, started_at, hardware, volume_attachments FROM machine_runtimes WHERE machine_id = ?`, machine.ID).Scan(
+	guest_agent_path, serial_path, namespace_pid, network_topology_version, accelerator, started_at, hardware, volume_attachments, qemu_runtime FROM machine_runtimes WHERE machine_id = ?`, machine.ID).Scan(
 		&runtime.Generation, &runtime.Phase,
 		&runtime.PIDFile, &runtime.PID, &runtime.ProcessStartTime, &runtime.HostBootID,
 		&runtime.QMPPath, &runtime.LogPath, &runtime.BootID,
 		&runtime.GuestAgentPath, &runtime.SerialPath, &runtime.NamespacePID,
-		&runtime.NetworkTopologyVersion, &runtimeAccelerator, &runtimeStartedAt, &hardware, &volumeAttachments,
+		&runtime.NetworkTopologyVersion, &runtimeAccelerator, &runtimeStartedAt, &hardware, &volumeAttachments, &qemuIdentity,
 	)
 	if err == nil {
+		if err := decodeOptionalJSON(qemuIdentity, &runtime.QEMU); err != nil {
+			return stateDecodeError(fmt.Errorf("decode launch QEMU runtime: %w", err))
+		}
 		if err := decodeOptionalJSON(hardware, &runtime.Hardware); err != nil {
 			return stateDecodeError(fmt.Errorf("decode runtime hardware: %w", err))
 		}

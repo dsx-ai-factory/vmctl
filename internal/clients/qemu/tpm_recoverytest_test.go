@@ -260,7 +260,7 @@ func TestTPMStartRecoversAfterEmulatorLaunch(t *testing.T) {
 			// Three stale-file removals precede the emulator-launch action. Inject
 			// after the external effect has published its PID and control socket.
 			controller := recoverymatrix.NewInjector(recoverymatrix.Injection{Occurrence: 4, Phase: recoverymatrix.After, Err: injected})
-			client := &Live{Runner: runner}
+			client := &Live{NativeExecutable: func(name string) (string, error) { return name, nil }, Runner: runner}
 			var actionController action.Controller = controller
 			if cancelAttempt {
 				actionController = tpmRecoveryCancellation{Controller: controller, cancel: cancel}
@@ -279,7 +279,7 @@ func TestTPMStartRecoversAfterEmulatorLaunch(t *testing.T) {
 			t.Logf("injected %s after successful TPM launch (PID %d); retrying with a fresh client", name, originalPID)
 			// Recovery must succeed while preserving the manufactured identity. This
 			// runner and its subprocesses model the external world, not client memory.
-			recoveredClient := &Live{Runner: runner}
+			recoveredClient := &Live{NativeExecutable: func(name string) (string, error) { return name, nil }, Runner: runner}
 			_, err = recoveredClient.startTPM(t.Context(), request, runtime, directory, config)
 			if err != nil {
 				t.Errorf("TPM start did not recover after %s: %v", name, err)
@@ -290,7 +290,7 @@ func TestTPMStartRecoversAfterEmulatorLaunch(t *testing.T) {
 					t.Fatal(killErr)
 				}
 				<-orphan.done
-				if _, retryErr := (&Live{Runner: runner}).startTPM(t.Context(), request, runtime, directory, config); retryErr != nil {
+				if _, retryErr := (&Live{NativeExecutable: func(name string) (string, error) { return name, nil }, Runner: runner}).startTPM(t.Context(), request, runtime, directory, config); retryErr != nil {
 					t.Fatalf("retry still failed after removing the orphan: %v", retryErr)
 				}
 				t.Log("retry succeeded after stopping the orphan; manufactured TPM state preserved")
@@ -345,14 +345,14 @@ func TestTPMStartRecoversInNewGenerationAfterEmulatorLaunch(t *testing.T) {
 			if cancelAttempt {
 				actionController = tpmRecoveryCancellation{Controller: controller, cancel: cancel}
 			}
-			_, err = (&Live{Runner: runner}).startTPM(action.WithController(ctx, actionController), first.request, first.runtime, first.directory, first.path)
+			_, err = (&Live{NativeExecutable: func(name string) (string, error) { return name, nil }, Runner: runner}).startTPM(action.WithController(ctx, actionController), first.request, first.runtime, first.directory, first.path)
 			if !errors.Is(err, injected) {
 				t.Fatalf("first start = %v, want %v; actions = %v", err, injected, controller.Plan())
 			}
 			if len(runner.emulators) != 1 {
 				t.Fatalf("launched %d helpers, want one", len(runner.emulators))
 			}
-			if _, err := (&Live{Runner: runner}).startTPM(t.Context(), second.request, second.runtime, second.directory, second.path); err != nil {
+			if _, err := (&Live{NativeExecutable: func(name string) (string, error) { return name, nil }, Runner: runner}).startTPM(t.Context(), second.request, second.runtime, second.directory, second.path); err != nil {
 				t.Fatalf("TPM start in a new generation did not recover after %s: %v", name, err)
 			}
 			select {

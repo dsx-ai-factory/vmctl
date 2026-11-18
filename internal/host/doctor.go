@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"syscall"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/gotoolchain"
 	"github.com/NVIDIA/vmctl/internal/hostcheck"
+	"github.com/NVIDIA/vmctl/internal/nativeqemu"
 )
 
 const readWriteAccess = 6 // R_OK | W_OK for access(2).
@@ -27,7 +29,8 @@ type Check struct {
 }
 
 type Inspector struct {
-	Commands hostcheck.Client
+	ManagedQEMU func(context.Context, string) (string, error)
+	Commands    hostcheck.Client
 	// ManagedGo returns the managed Go toolchain, or "" when none is installed.
 	ManagedGo func() (string, error)
 	// GoVersion reports a go executable's release, such as go1.26.7.
@@ -77,7 +80,7 @@ func (s ReadinessService) Inspect(ctx context.Context) (ReadinessReport, error) 
 }
 
 func NewInspector() Inspector {
-	return Inspector{Commands: hostcheck.NewLive(), ManagedGo: gotoolchain.Resolve, GoVersion: godevice.Version, Stat: os.Stat, ReadFile: os.ReadFile, Access: syscall.Access, GOOS: runtime.GOOS}
+	return Inspector{ManagedQEMU: QEMUInspector("", ""), Commands: hostcheck.NewLive(), ManagedGo: gotoolchain.Resolve, GoVersion: godevice.Version, Stat: os.Stat, ReadFile: os.ReadFile, Access: syscall.Access, GOOS: runtime.GOOS}
 }
 
 func (i Inspector) Checks(ctx context.Context) ([]Check, error) {
@@ -110,6 +113,13 @@ func (i Inspector) Checks(ctx context.Context) ([]Check, error) {
 		checks = append(checks, check)
 	}
 	for _, command := range commands {
+		if (command.Name == "qemu" || command.Name == "qemu-arm64") && i.ManagedQEMU != nil {
+			path, err := i.ManagedQEMU(ctx, command.Executable)
+			if err != nil {
+				return nil, err
+			}
+			command.Available, command.Path = true, path
+		}
 		// Device builds prefer the managed toolchain, which is not on PATH.
 		if command.Name == "go" && i.ManagedGo != nil {
 			managed, err := i.ManagedGo()
@@ -180,4 +190,19 @@ func Ready(checks []Check) bool {
 		}
 	}
 	return true
+}
+
+// QEMUInspector checks the directory selected by this request, including its
+// inventory, so doctor cannot report a distro emulator as the managed runtime.
+func QEMUInspector(directory, expected string) func(context.Context, string) (string, error) {
+	return func(ctx context.Context, name string) (string, error) {
+		path := directory
+		if path == "" {
+			path = filepath.Join(nativeqemu.Root, "current")
+		}
+		if _, err := nativeqemu.ValidateDirectory(ctx, path, expected); err != nil {
+			return "", err
+		}
+		return filepath.Join(path, "bin", name), nil
+	}
 }

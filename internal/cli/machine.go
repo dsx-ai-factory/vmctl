@@ -397,3 +397,19 @@ func attachmentValue(raw string, networkNames []string, byName map[string]int, k
 	}
 	return 0, "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: kind + " does not identify a network", Fields: []diagnostic.Field{{Label: "received value", Value: raw}, {Label: "attached networks", Value: strings.Join(networkNames, ", ")}}, Hint: fmt.Sprintf("use '--%s <network>:%s'", strings.ToLower(kind), strings.ToLower(kind))}
 }
+
+func (c *CLI) setMachineType(ctx context.Context, args []string) int {
+	if len(args) != 2 {
+		return c.usageFail(requiredInput("machine and type", "vm machine-type", "vm machine-type <machine> <type>"))
+	}
+	service := c.machineApplicationService()
+	if service.SetMachineType == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine type selection is unavailable"})
+	}
+	machine, err := service.SetMachineType(ctx, args[0], args[1])
+	if err != nil {
+		return c.fail(err)
+	}
+	c.printStdoutf("%s\n", machine.MachineType)
+	return 0
+}

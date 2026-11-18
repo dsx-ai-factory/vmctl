@@ -154,6 +154,15 @@ func (s MachineService) Create(ctx context.Context, request CreationRequest) (do
 	if err := s.creation.validateRequest(request); err != nil {
 		return domain.Machine{}, err
 	}
+	if pinner, ok := s.transitions.Backend.(interface {
+		PinMachine(context.Context, domain.Machine) (domain.Machine, error)
+	}); ok {
+		var err error
+		request.Machine, err = pinner.PinMachine(ctx, request.Machine)
+		if err != nil {
+			return domain.Machine{}, err
+		}
+	}
 	return withMachineOperationClaim(ctx, s.store, request.Machine.ID, func(string) (domain.Machine, error) {
 		change, err := s.creation.prepare(ctx, request)
 		if err != nil {
