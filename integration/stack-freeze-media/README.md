@@ -18,3 +18,7 @@ inserts two, leaves one ejected, and restarts the target normally to apply its m
 It captures both guests, removes the stack, restores it, and verifies unchanged
 boot ID/RAM, both guest block-device serials, bytes and read-only access, plus
 the BMC's inserted/ejected media catalog. Cleanup removes both guests on every exit.
+
+Before capture, the fixture reverses the inserted media without restarting and
+checks that snapshot rejects the changed order without pausing the target. It
+then restores the original desired order to match the running launch.

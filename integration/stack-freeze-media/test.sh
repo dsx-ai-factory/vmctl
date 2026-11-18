@@ -24,6 +24,16 @@ wait_guest checkpoint-media-node
 bmc=$(vm inspect checkpoint-media-bmc | python3 -c 'import json,sys;print(json.load(sys.stdin)["id"])')
 node=$(vm inspect checkpoint-media-node | python3 -c 'import json,sys;print(json.load(sys.stdin)["id"])')
 vm shell checkpoint-media-node -- sudo python3 - program "$bmc" "$node" < "$here/guest.py"
+# Same IDs with changed slots must be rejected before freezing the guests.
+vm shell checkpoint-media-bmc -- python3 - reverse < "$here/bmc.py" > /dev/null
+if vm stack snapshot checkpoint-media --output "$VM_CHECKPOINT_TEST_OUTPUT/rejected" --insecure > "$VM_CHECKPOINT_TEST_OUTPUT/rejected.log" 2>&1; then
+ echo 'checkpoint accepted reordered media' >&2
+ exit 1
+fi
+rg -q 'checkpoint media differs from the running launch' "$VM_CHECKPOINT_TEST_OUTPUT/rejected.log"
+test ! -e "$VM_CHECKPOINT_TEST_OUTPUT/rejected"
+vm shell checkpoint-media-node -- true
+vm shell checkpoint-media-bmc -- python3 - original < "$here/bmc.py" > /dev/null
 vm stack snapshot checkpoint-media --output "$VM_CHECKPOINT_TEST_OUTPUT/snapshot" --insecure
 vm unpause checkpoint-media-node
 vm unpause checkpoint-media-bmc

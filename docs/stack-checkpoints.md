@@ -427,6 +427,9 @@ protect media bytes and metadata along with the rest of the checkpoint.
 
 Media insertion and ejection update next-boot intent. Restart the target with
 `vm restart` to apply pending attachment changes before taking a snapshot.
+Launch records retain the ordered attachments, including their media slots.
+VMs started by an older version must be restarted before checkpointing attached
+media, because their runtime records lack this evidence.
 Capture rejects media that differs from the running hardware, changes during
 capture, or belongs to a BMC or target outside the stack. Restore rejects
 conflicting media identities or storage before registering guests.

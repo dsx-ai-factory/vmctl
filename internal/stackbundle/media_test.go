@@ -22,6 +22,7 @@ func mediaFixture(t *testing.T) (Service, string, *testRuntime) {
 	t.Helper()
 	s, path, r := fixture(t)
 	addFixtureMedia(t, s)
+	recordFixtureMediaLaunch(t, s)
 	return s, path, r
 }
 func addFixtureMedia(t *testing.T, s Service) {
@@ -207,12 +208,13 @@ func TestBMCMediaRejectsPendingHardwareBeforePause(t *testing.T) {
 	s, path, r := mediaFixture(t)
 	if _, err := s.Store.Update(t.Context(), "one", func(m *domain.Machine) error {
 		m.Runtime.Hardware = &pciplan.Layout{Version: 1}
+		m.Runtime.VolumeAttachments = &domain.RuntimeVolumeAttachments{}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 	err := s.Freeze(t.Context(), "cluster", path)
-	want := "checkpoint media is not attached to the running machine\n  system error: machine one: restart the machine to apply media changes"
+	want := "checkpoint media differs from the running launch\n  machine: one\n  hint: restart the machine to apply media changes before taking a checkpoint"
 	if err == nil || err.Error() != want || r.paused {
 		t.Fatalf("error=%v paused=%v", err, r.paused)
 	}
@@ -223,6 +225,7 @@ func TestBMCMediaEjectedCheckpointRoundtrip(t *testing.T) {
 	if _, err := s.Store.EjectMediaVolume(t.Context(), "two", "one", "media-0"); err != nil {
 		t.Fatal(err)
 	}
+	recordFixtureMediaLaunch(t, s)
 	if err := s.Freeze(t.Context(), "cluster", path); err != nil {
 		t.Fatal(err)
 	}
@@ -279,5 +282,59 @@ func TestCheckpointInvalidMachineDiagnostic(t *testing.T) {
 	want := "machine configuration cannot be checkpointed\n  system error: machine one: requires valid non-reserved identifiers and a root disk"
 	if err == nil || err.Error() != want {
 		t.Fatalf("error=%v", err)
+	}
+}
+
+func recordFixtureMediaLaunch(t *testing.T, s Service) {
+	t.Helper()
+	if _, err := s.Store.Update(t.Context(), "one", func(m *domain.Machine) error {
+		m.Runtime.VolumeAttachments = &domain.RuntimeVolumeAttachments{Volumes: append([]domain.VolumeAttachment(nil), m.Volumes...)}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBMCMediaRejectsSameIDsReinsertedInReverseOrder(t *testing.T) {
+	s, path, runtime := mediaFixture(t)
+	for _, id := range []string{"media-0", "media-1"} {
+		if _, err := s.Store.EjectMediaVolume(t.Context(), "two", "one", id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"media-1", "media-0"} {
+		if _, err := s.Store.InsertMediaVolume(t.Context(), "two", "one", id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := s.Freeze(t.Context(), "cluster", path)
+	want := "checkpoint media differs from the running launch\n  machine: one\n  hint: restart the machine to apply media changes before taking a checkpoint"
+	if err == nil || err.Error() != want || runtime.paused {
+		t.Fatalf("error=%v paused=%v", err, runtime.paused)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("published rejected snapshot: %v", err)
+	}
+}
+
+func TestBMCMediaRejectsMissingLaunchEvidence(t *testing.T) {
+	for _, hardware := range []bool{false, true} {
+		t.Run(fmt.Sprint(hardware), func(t *testing.T) {
+			s, path, runtime := mediaFixture(t)
+			if _, err := s.Store.Update(t.Context(), "one", func(m *domain.Machine) error {
+				m.Runtime.VolumeAttachments = nil
+				if hardware {
+					m.Runtime.Hardware = &pciplan.Layout{Version: 1, Devices: []pciplan.Assignment{{ID: "volume:media-0"}, {ID: "volume:media-1"}}}
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			err := s.Freeze(t.Context(), "cluster", path)
+			want := "checkpoint media launch evidence is unavailable\n  machine: one\n  hint: restart the machine to record its media attachments before taking a checkpoint"
+			if err == nil || err.Error() != want || runtime.paused {
+				t.Fatalf("error=%v paused=%v", err, runtime.paused)
+			}
+		})
 	}
 }

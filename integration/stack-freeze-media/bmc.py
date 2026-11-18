@@ -27,4 +27,14 @@ if sys.argv[1] == 'program':
                            sha256=hashlib.sha256(payload).hexdigest())
         if slot < 2:
             request('insert', media_id=response['device']['id'])
+elif sys.argv[1] in ('reverse', 'original'):
+    media = [v for v in request('list')['media'] if v['inserted']]
+    assert len(media) == 2, media
+    by_hash = {v['sha256']: v['id'] for v in media}
+    for item in media:
+        request('eject', media_id=item['id'])
+    order = (1, 0) if sys.argv[1] == 'reverse' else (0, 1)
+    for slot in order:
+        payload = ('checkpoint-media-slot-' + str(slot)).encode().ljust(4096, b'0')
+        request('insert', media_id=by_hash[hashlib.sha256(payload).hexdigest()])
 print(json.dumps(request('list')['media'], sort_keys=True))

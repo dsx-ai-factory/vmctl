@@ -161,6 +161,9 @@ func (s Service) freeze(ctx context.Context, stack, output string) (resultErr er
 		if machine.Stack != stack {
 			continue
 		}
+		if err := validateRuntimeMedia(machine); err != nil {
+			return err
+		}
 		if err := validateMachine(machine); err != nil {
 			return err
 		}
@@ -331,9 +334,6 @@ func (s Service) freeze(ctx context.Context, stack, output string) (resultErr er
 func validateMachine(m domain.Machine) error {
 	if !validName(m.Name) || !validName(m.ID) || m.Name == ".devices" || m.Name == ".media" || m.DiskPath == "" {
 		return failure("machine configuration cannot be checkpointed", fmt.Errorf("machine %s: requires valid non-reserved identifiers and a root disk", m.Name))
-	}
-	if err := validateRuntimeMedia(m); err != nil {
-		return err
 	}
 	for _, a := range m.Volumes {
 		if err := validateMediaAttachment(a); err != nil {

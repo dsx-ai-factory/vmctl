@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/identifier"
 )
@@ -227,24 +228,22 @@ func (b Bundle) validateMediaBindings(bindings []domain.PowerBinding) error {
 // Desired media can change while a guest runs. A capture must use the block
 // devices from the current launch, rather than next-boot attachment intent.
 func validateRuntimeMedia(m domain.Machine) error {
-	if m.Runtime == nil || m.Runtime.Hardware == nil {
+	known := m.Runtime != nil && m.Runtime.VolumeAttachments != nil
+	if known {
+		launched := m.Runtime.VolumeAttachments.Volumes
+		if len(launched) != len(m.Volumes) || !slices.EqualFunc(launched, m.Volumes, func(a, b domain.VolumeAttachment) bool { return reflect.DeepEqual(a, b) }) {
+			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "checkpoint media differs from the running launch", Fields: []diagnostic.Field{{Label: "machine", Value: m.Name}}, Hint: "restart the machine to apply media changes before taking a checkpoint"}
+		}
 		return nil
 	}
-	expected := map[string]bool{}
-	for _, a := range m.Volumes {
-		expected["volume:"+a.VolumeID] = true
-	}
-	for _, a := range m.Runtime.Hardware.Devices {
-		if !strings.HasPrefix(a.ID, "volume:") {
-			continue
+	hasMedia := len(m.Volumes) != 0
+	if m.Runtime != nil && m.Runtime.Hardware != nil {
+		for _, a := range m.Runtime.Hardware.Devices {
+			hasMedia = hasMedia || strings.HasPrefix(a.ID, "volume:")
 		}
-		if !expected[a.ID] {
-			return failure("checkpoint media differs from running hardware", fmt.Errorf("machine %s, runtime attachment %s: restart the machine to apply media changes", m.Name, a.ID))
-		}
-		delete(expected, a.ID)
 	}
-	if len(expected) > 0 {
-		return failure("checkpoint media is not attached to the running machine", fmt.Errorf("machine %s: restart the machine to apply media changes", m.Name))
+	if hasMedia {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "checkpoint media launch evidence is unavailable", Fields: []diagnostic.Field{{Label: "machine", Value: m.Name}}, Hint: "restart the machine to record its media attachments before taking a checkpoint"}
 	}
 	return nil
 }
@@ -252,6 +251,9 @@ func (s Service) validateFrozenMedia(ctx context.Context, b Bundle, machines []d
 	for _, m := range machines {
 		if !reflect.DeepEqual(m.Volumes, b.Machines[m.Name].Spec.Volumes) {
 			return failure("virtual media attachments changed before pause", fmt.Errorf("machine %s", m.Name))
+		}
+		if err := validateRuntimeMedia(m); err != nil {
+			return err
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(b.Media)) {
