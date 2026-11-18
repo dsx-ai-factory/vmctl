@@ -920,6 +920,11 @@ func TestStackCatalogAndRemovalDoNotRequireManifest(t *testing.T) {
 }
 
 func TestStackListDiscoversLegacyOwnedResources(t *testing.T) {
+	runtimeDir := t.TempDir()
+	if err := os.Chmod(runtimeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
 	var stdout, stderr bytes.Buffer
 	store := state.MustNew(filepath.Join(t.TempDir(), "state"))
 	if err := store.Add(t.Context(), domain.Machine{ID: "node-id", Name: "node", Stack: "legacy", State: domain.MachineStopped}); err != nil {

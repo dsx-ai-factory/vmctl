@@ -41,8 +41,8 @@ This operation unregisters the daemon; it is not VM teardown. It does not
 delete state databases, images, disks, runtime directories, or network intent,
 and it does not request that direct VM or network runtime processes stop.
 Stopping the daemon can cancel a command currently in flight. Run `vm setup`
-again before ordinary lifecycle operations; the next command reconciles saved
-state with any surviving runtime.
+again before ordinary lifecycle operations; the daemon reconciles saved state
+with surviving runtimes in the background.
 
 ## Command boundary
 
@@ -161,6 +161,43 @@ conflict without adopting or signaling a different live process. A corrupt or
 unavailable state directory is reported as a recoverable warning and does not
 block unrelated directories. Startup reconciliation inventories saved
 resources and owner-controlled runtime generations for registered machines.
+
+Requests reconcile resources serially before executing their operation. Each pass
+first attempts unrelated resources, continuing after failures. It then reconciles
+the selected machine, stack, network, or media resource; failure in this stage
+stops the requested operation. Collection reads such as `vm image list` have no
+individual recovery target, so a broken stack cannot fail those commands.
+Each resource attempt uses the configured reconciliation timeout. Failed attempts
+are left for a later pass; requests do not run an indefinite retry loop.
+
+Targeted `stack stop` treats its selected machines and their dependencies as fatal
+recovery targets. All anchor maintenance follows machine recovery, with attached
+networks treated as target dependencies. Anchor cleanup is
+skipped when machine recovery fails; selected anchors still receive fatal,
+read-only identity validation. Anchors referenced by configured or
+saved runtime NICs are retained while those machines exist, even if saved state
+says stopped.
+
+Machine inspection and logs skip target recovery so broken intent remains
+inspectable. Kill, force restart, machine deletion, and stack teardown also skip
+target preflight and use their operation-owned claims and checks. Force commands
+can cancel or strengthen pending intent before attempting termination. Kill and
+deletion discover missing runtimes under the machine claim: non-force deletion
+refuses a live orphan, and force cleanup persists a verified process identity
+before termination. Discovery or termination failures preserve storage. Stack
+teardown accepts `--force` before retrying its plan and uses these same machine
+cleanup paths. Teardown failures remain fatal.
+
+Unrelated request-reconciliation failures are recorded at debug level rather than
+shown as command warnings. Target recovery errors and operation errors are returned
+to the caller. Cancellation interrupts the pass. Recovery and requested mutations
+retain their resource claims and state validation, and never clear uncertain
+process identities merely to complete a pass.
+
+Daemon maintenance also runs independently: startup queues registered state
+directories, process exits queue exact-machine recovery, and the runtime monitor
+schedules a full sweep every 30 seconds. Command completion queues another pass.
+Background failures are reported in daemon logs and do not become command errors.
 
 If a stopped machine has no saved runtime but its owner-controlled runtime
 directory contains exactly one matching live QEMU process with a complete
