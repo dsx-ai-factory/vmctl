@@ -21,7 +21,6 @@ import (
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/firmwarepackage"
 	vmimage "github.com/NVIDIA/vmctl/internal/image"
-	"github.com/NVIDIA/vmctl/internal/lifecycle"
 	vmmedia "github.com/NVIDIA/vmctl/internal/media"
 	"github.com/NVIDIA/vmctl/internal/network"
 	"github.com/NVIDIA/vmctl/internal/ociregistry"
@@ -37,7 +36,10 @@ import (
 // NewRuntimeFactory returns a factory that opens a store and composes the
 // application services for one explicit scope.
 func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
-	return func(_ context.Context, scope Scope) (Runtime, error) {
+	return func(ctx context.Context, scope Scope) (Runtime, error) {
+		if err := ctx.Err(); err != nil {
+			return Runtime{}, err
+		}
 		config := normalizedVMDConfig(scope.VMDConfig)
 		if err := config.Validate(); err != nil {
 			return Runtime{}, err
@@ -99,22 +101,6 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		deviceService.Packages = devicePackages
 		mediaResourceService := vmmedia.NewService(store)
 		resourceService := newMachineResources(store, dependencies.Disk, dependencies.Backend, networkManager, config, deviceService, dependencies.QEMUVersion, firmwarePackages, mediaResourceService, scope.Emit)
-		var recovery lifecycle.Recovery = resourceService
-		if dependencies.Recovery != nil {
-			recovery = dependencies.Recovery(resourceService)
-		}
-		var reconcile ReconcileRuntime
-		var reconcileMachine func(context.Context, string) error
-		if recovery != nil {
-			reconcile = recovery.RecoverAll
-			reconcileMachine = recovery.Recover
-		}
-		var requestReconcile func()
-		if scope.DaemonRequest && dependencies.RequestReconcile != nil {
-			requestReconcile = func() {
-				dependencies.RequestReconcile(store.Dir(), config)
-			}
-		}
 		var waitReady WaitMachineReady
 		if dependencies.Readiness != nil {
 			waitReady = dependencies.Readiness(store, scope.Emit)
@@ -138,7 +124,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		volumeResourceService := vmvolume.NewService(store)
 		networkExportService := network.NewExportService(store, networkRuntime.Exports)
 		networkLinkService := network.NewLinkService(store, networkRuntime.Links, networkExportService)
-		networkObservationService := network.NewObservationService(store, networkRuntime.Exports, reconcileRuntimeAdapter{reconcile: reconcile}, config)
+		networkObservationService := network.NewObservationService(store, networkRuntime.Exports, config)
 		pairingResourceService := pairing.NewService(store, networkRuntime.Pairs, config)
 		pairingResourceService.EndpointCheck = dependencies.PairEndpointCheck
 		var openConsole OpenResolvedMachineConsole
@@ -168,34 +154,32 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			ResolveNetwork: func(ctx context.Context, name string) (domain.Network, error) {
 				return network.Resolve(ctx, store, name)
 			},
-			CreateResolved:             resourceService.Create,
-			ListResolved:               store.List,
-			ObserveDisk:                dependencies.ObserveDisk,
-			CloneResolved:              resourceService.Clone,
-			StartResolved:              resourceService.Start,
-			StopResolved:               resourceService.Stop,
-			RestartResolved:            resourceService.Restart,
-			KillResolved:               resourceService.Kill,
-			FreezeResolved:             resourceService.Freeze,
-			UnfreezeResolved:           resourceService.Unfreeze,
-			DestroyResolved:            resourceService.Destroy,
-			PublishResolved:            resourceService.Publish,
-			UnpublishResolved:          resourceService.Unpublish,
-			ListPublicationsResolved:   resourceService.ListPublications,
-			WaitReady:                  waitReady,
-			ObserveHealth:              observeHealth,
-			OpenConsole:                openConsole,
-			ConnectConsole:             connectConsole,
-			PrepareShell:               prepareShell,
-			CopyFilesResolved:          copyFiles,
-			AttachNetworkResolved:      resourceService.AttachNetwork,
-			DetachNetworkResolved:      resourceService.DetachNetwork,
-			DetachRequiresRestart:      resourceService.NetworkDetachRequiresRestart,
-			DetachConfigDriveResolved:  resourceService.DetachConfigDrive,
-			Emit:                       scope.Emit,
-			Reconcile:                  reconcile,
-			ReconcileMachine:           reconcileMachine,
-			RequestReconcile:           requestReconcile,
+			CreateResolved:            resourceService.Create,
+			ListResolved:              store.List,
+			ObserveDisk:               dependencies.ObserveDisk,
+			CloneResolved:             resourceService.Clone,
+			StartResolved:             resourceService.Start,
+			StopResolved:              resourceService.Stop,
+			RestartResolved:           resourceService.Restart,
+			KillResolved:              resourceService.Kill,
+			FreezeResolved:            resourceService.Freeze,
+			UnfreezeResolved:          resourceService.Unfreeze,
+			DestroyResolved:           resourceService.Destroy,
+			PublishResolved:           resourceService.Publish,
+			UnpublishResolved:         resourceService.Unpublish,
+			ListPublicationsResolved:  resourceService.ListPublications,
+			WaitReady:                 waitReady,
+			ObserveHealth:             observeHealth,
+			OpenConsole:               openConsole,
+			ConnectConsole:            connectConsole,
+			PrepareShell:              prepareShell,
+			CopyFilesResolved:         copyFiles,
+			AttachNetworkResolved:     resourceService.AttachNetwork,
+			DetachNetworkResolved:     resourceService.DetachNetwork,
+			DetachRequiresRestart:     resourceService.NetworkDetachRequiresRestart,
+			DetachConfigDriveResolved: resourceService.DetachConfigDrive,
+			Emit:                      scope.Emit,
+
 			HostArchitecture:           dependencies.HostArchitecture,
 			AllowReadinessWithoutProbe: dependencies.AllowReadinessWithoutProbe,
 			NewID:                      dependencies.NewID,
@@ -220,10 +204,9 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			PullResolved:    registryTransfer.Pull,
 			InspectResolved: registryTransfer.Inspect,
 			Emit:            scope.Emit,
-			Reconcile:       reconcile,
 		})
 		system := NewSystemService(SystemServiceConfig{
-			VMDConfig: config, Reconcile: reconcile,
+			VMDConfig:   config,
 			PruneImages: imageResourceService.PruneUnused,
 			PruneFailureBundles: func(ctx context.Context) ([]string, error) {
 				return commandlog.PruneFailureBundles(ctx, filepath.Join(store.Dir(), "failures", "image-build"))
@@ -318,9 +301,9 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			ResolveNetwork: func(ctx context.Context, target string) (domain.Network, error) {
 				return network.Resolve(ctx, store, target)
 			},
-			ListMachines:               store.List,
-			ObserveHealth:              observeHealth,
-			Reconcile:                  reconcile,
+			ListMachines:  store.List,
+			ObserveHealth: observeHealth,
+
 			LookupEnv:                  environmentLookup(scope.Environment),
 			HostArchitecture:           dependencies.HostArchitecture,
 			AllowReadinessWithoutProbe: dependencies.AllowReadinessWithoutProbe,
@@ -341,6 +324,123 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			stacks.RestoreProtected = bundles.RestoreProtected
 			stacks.Freeze = bundles.Freeze
 			stacks.Restore = bundles.Restore
+		}
+
+		requestRecovery := requestRecovery{linkNetwork: networkLinkService.ResolveNetwork, store: store, recoverMachine: resourceService.Recover, media: mediaResourceService, stacks: stackResourceService, devices: deviceService, timeout: config.ReconciliationTimeout}
+		if dependencies.MachineRecovery != nil {
+			requestRecovery.recoverMachine = dependencies.MachineRecovery(store)
+		}
+		if dependencies.ValidateNetworkAnchor != nil {
+			requestRecovery.validateAnchor = dependencies.ValidateNetworkAnchor(store)
+		}
+		if dependencies.ReconcileNetworkAnchor != nil {
+			requestRecovery.anchor = dependencies.ReconcileNetworkAnchor(store)
+		}
+		machines.Create = withRequestRecovery(requestRecovery, machines.Create)
+		machines.Run = withRequestRecovery(requestRecovery, machines.Run)
+		machines.List = withRequestRecovery(requestRecovery, machines.List)
+		machines.Inspect = withRequestRecoveryPolicy(requestRecovery, machines.Inspect, true)
+		machines.Clone = withRequestRecovery(requestRecovery, machines.Clone)
+		machines.Start = withRequestRecovery(requestRecovery, machines.Start)
+		machines.Stop = withRequestRecovery(requestRecovery, machines.Stop)
+		machines.Restart = withRequestRecovery(requestRecovery, machines.Restart)
+		machines.Kill = withRequestRecoveryPolicy(requestRecovery, machines.Kill, true)
+		machines.Freeze = withRequestRecovery(requestRecovery, machines.Freeze)
+		machines.Unfreeze = withRequestRecovery(requestRecovery, machines.Unfreeze)
+		machines.Destroy = withRequestRecovery(requestRecovery, machines.Destroy)
+		machines.Publish = withRequestRecovery(requestRecovery, machines.Publish)
+		machines.Unpublish = withRequestRecovery(requestRecovery, machines.Unpublish)
+		machines.ListPublications = withRequestRecovery(requestRecovery, machines.ListPublications)
+		machines.Health = withRequestRecovery(requestRecovery, machines.Health)
+		machines.Logs = withRequestRecoveryPolicy(requestRecovery, machines.Logs, true)
+		machines.Console = withRequestRecovery(requestRecovery, machines.Console)
+		machines.Shell = withRequestRecovery(requestRecovery, machines.Shell)
+		machines.AttachNetwork = withRequestRecovery(requestRecovery, machines.AttachNetwork)
+		machines.CheckDetachNetwork = withRequestRecovery(requestRecovery, machines.CheckDetachNetwork)
+		machines.DetachNetwork = withRequestRecovery(requestRecovery, machines.DetachNetwork)
+		machines.DetachConfigDrive = withRequestRecovery(requestRecovery, machines.DetachConfigDrive)
+		images.Capture = withRequestRecovery(requestRecovery, images.Capture)
+		images.Build = withRequestRecovery(requestRecovery, images.Build)
+		images.Tag = withRequestRecovery(requestRecovery, images.Tag)
+		images.List = withRequestRecovery(requestRecovery, images.List)
+		images.Layers = withRequestRecovery(requestRecovery, images.Layers)
+		images.Delete = withRequestRecovery(requestRecovery, images.Delete)
+		images.Prune = withRequestRecovery(requestRecovery, images.Prune)
+		images.Export = withRequestRecovery(requestRecovery, images.Export)
+		images.Import = withRequestRecovery(requestRecovery, images.Import)
+		images.Login = withRequestRecovery(requestRecovery, images.Login)
+		images.Logout = withRequestRecovery(requestRecovery, images.Logout)
+		images.Push = withRequestRecovery(requestRecovery, images.Push)
+		images.Pull = withRequestRecovery(requestRecovery, images.Pull)
+		images.InspectRemote = withRequestRecovery(requestRecovery, images.InspectRemote)
+		networks.Create = withRequestRecovery(requestRecovery, networks.Create)
+		networks.List = withRequestRecovery(requestRecovery, networks.List)
+		networks.Inspect = withRequestRecovery(requestRecovery, networks.Inspect)
+		networks.Destroy = withRequestRecovery(requestRecovery, networks.Destroy)
+		networks.Export = withRequestRecovery(requestRecovery, networks.Export)
+		networks.Unexport = withRequestRecovery(requestRecovery, networks.Unexport)
+		networks.Reconcile = withRequestRecovery(requestRecovery, networks.Reconcile)
+		networks.Links.Create = withRequestRecovery(requestRecovery, networks.Links.Create)
+		networks.Links.List = withRequestRecovery(requestRecovery, networks.Links.List)
+		networks.Links.Inspect = withRequestRecovery(requestRecovery, networks.Links.Inspect)
+		networks.Links.Reconcile = withRequestRecovery(requestRecovery, networks.Links.Reconcile)
+		networks.Links.Remove = withRequestRecovery(requestRecovery, networks.Links.Remove)
+		volumes.List = withRequestRecovery(requestRecovery, volumes.List)
+		volumes.Inspect = withRequestRecovery(requestRecovery, volumes.Inspect)
+		volumes.Remove = withRequestRecovery(requestRecovery, volumes.Remove)
+		stacks.Build = withRequestRecovery(requestRecovery, stacks.Build)
+		stacks.Push = withRequestRecovery(requestRecovery, stacks.Push)
+		stacks.Pull = withRequestRecovery(requestRecovery, stacks.Pull)
+		stacks.PrepareUp = withRequestRecovery(requestRecovery, stacks.PrepareUp)
+		stacks.Up = withRequestRecovery(requestRecovery, stacks.Up)
+		stacks.List = withRequestRecovery(requestRecovery, stacks.List)
+		stacks.ListDeployments = withRequestRecovery(requestRecovery, stacks.ListDeployments)
+		stacks.Inspect = withRequestRecoveryPolicy(requestRecovery, stacks.Inspect, true)
+		system.Prune = withRequestRecovery(requestRecovery, system.Prune)
+
+		inspectExact := machines.InspectExact
+		machines.InspectExact = func(ctx context.Context, request MachineTargetRequest) (MachineResponse, error) {
+			if err := requestRecovery.before(ctx, recoveryTargets{machines: []string{request.Target}, exact: true, skipTargetRecovery: true}); err != nil {
+				return MachineResponse{}, err
+			}
+			return inspectExact(ctx, request)
+		}
+		copyFilesRequest := machines.CopyFiles
+		machines.CopyFiles = func(ctx context.Context, request CopyMachineFilesRequest) error {
+			if err := requestRecovery.before(ctx, requestTargets(request)); err != nil {
+				return err
+			}
+			return copyFilesRequest(ctx, request)
+		}
+		stopStack := stacks.Stop
+		stacks.Stop = func(ctx context.Context, config vmstack.Config, targets []string) (StackResponse, error) {
+			selected, err := stackResourceService.ResolveStopMachines(ctx, config, targets)
+			if err != nil {
+				return StackResponse{}, err
+			}
+			ids := make([]string, 0, len(selected))
+			for _, machine := range selected {
+				ids = append(ids, machine.ID)
+			}
+			if err := requestRecovery.before(ctx, recoveryTargets{machines: ids, exact: true}); err != nil {
+				return StackResponse{}, err
+			}
+			return stopStack(context.WithValue(ctx, requestRecoveryDone{}, true), config, targets)
+		}
+		downStack := stacks.Down
+		stacks.Down = func(ctx context.Context, config vmstack.Config, options vmstack.DownOptions) (StackResponse, error) {
+			if err := requestRecovery.before(ctx, recoveryTargets{stack: config.Name, skipTargetRecovery: true}); err != nil {
+				return StackResponse{}, err
+			}
+			return downStack(context.WithValue(ctx, requestRecoveryDone{}, true), config, options)
+		}
+
+		downRegisteredStack := stacks.DownRegistered
+		stacks.DownRegistered = func(ctx context.Context, request StackTargetRequest) (StackResponse, error) {
+			if err := requestRecovery.before(ctx, recoveryTargets{stack: request.Name, skipTargetRecovery: true}); err != nil {
+				return StackResponse{}, err
+			}
+			return downRegisteredStack(context.WithValue(ctx, requestRecoveryDone{}, true), request)
 		}
 		return Runtime{bootDeviceMedia: resourceService.BootDeviceMedia, useDeviceMachine: resourceService.UseDeviceMachine, deviceConsole: connectConsole, machinePower: resourceService, ensureDeviceOn: resourceService.EnsureDeviceOn, StateDir: store.Dir(), VMDConfig: config, Machines: machines, Images: images, System: system, Networks: networks, Volumes: volumes, Devices: deviceService, DevicePackages: devicePackages, FirmwarePackages: firmwarePackages, Pairing: pairs, Stacks: stacks, Host: hostService, Daemon: daemonService, Completion: completion, Vsock: vsockService, Close: closeStore}, nil
 	}
@@ -366,15 +466,4 @@ func normalizedVMDConfig(config vmdconfig.VMDConfig) vmdconfig.VMDConfig {
 		return vmdconfig.Default()
 	}
 	return config
-}
-
-type reconcileRuntimeAdapter struct {
-	reconcile ReconcileRuntime
-}
-
-func (a reconcileRuntimeAdapter) Reconcile(ctx context.Context) error {
-	if a.reconcile == nil {
-		return nil
-	}
-	return a.reconcile(ctx)
 }

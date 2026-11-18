@@ -126,13 +126,11 @@ type MachineServiceConfig struct {
 	// that does not depend on the machine's registered probe configuration.
 	AllowReadinessWithoutProbe bool
 	Emit                       EmitEvent
-	Reconcile                  ReconcileRuntime
-	ReconcileMachine           func(context.Context, string) error
-	RequestReconcile           func()
-	HostArchitecture           string
-	NewID                      func() (string, error)
-	Now                        func() time.Time
-	ManagedSSHPublicKey        ResolveManagedSSHPublicKey
+
+	HostArchitecture    string
+	NewID               func() (string, error)
+	Now                 func() time.Time
+	ManagedSSHPublicKey ResolveManagedSSHPublicKey
 }
 
 // NewMachineService constructs the typed machine application capabilities.
@@ -170,9 +168,6 @@ func (s machineApplication) create(ctx context.Context, request CreateMachineReq
 			return CreateMachineResponse{}, err
 		}
 		registeredImage = &image
-	}
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
-		return CreateMachineResponse{}, err
 	}
 	newID := s.config.NewID
 	if newID == nil {
@@ -223,46 +218,6 @@ func (s machineApplication) create(ctx context.Context, request CreateMachineReq
 		return CreateMachineResponse{}, err
 	}
 	return CreateMachineResponse{Machine: created}, nil
-}
-
-func reconcileRuntimeState(ctx context.Context, reconcile ReconcileRuntime, configs ...vmdconfig.VMDConfig) error {
-	if reconcile == nil {
-		return nil
-	}
-	config := vmdconfig.Default()
-	if len(configs) > 0 {
-		config = normalizedVMDConfig(configs[0])
-	}
-	reconcileCtx, cancel := context.WithTimeout(ctx, config.ReconciliationTimeout)
-	defer cancel()
-	if err := reconcile(reconcileCtx); err != nil {
-		err = diagnostic.WithTimeoutSetting(ctx, reconcileCtx, err, "reconciliation", config.ReconciliationTimeout)
-		if diagnostic.Primary(err) != nil || diagnostic.IsPrimary(err, context.Canceled) || diagnostic.IsPrimary(err, context.DeadlineExceeded) {
-			return err
-		}
-		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "runtime state could not be reconciled", Hint: "inspect machine and network state before retrying", Cause: err}
-	}
-	return nil
-}
-
-func reconcileExactRuntimeState(ctx context.Context, reconcile func(context.Context, string) error, target string, configs ...vmdconfig.VMDConfig) error {
-	if reconcile == nil {
-		return nil
-	}
-	config := vmdconfig.Default()
-	if len(configs) > 0 {
-		config = normalizedVMDConfig(configs[0])
-	}
-	reconcileCtx, cancel := context.WithTimeout(ctx, config.ReconciliationTimeout)
-	defer cancel()
-	if err := reconcile(reconcileCtx, target); err != nil {
-		err = diagnostic.WithTimeoutSetting(ctx, reconcileCtx, err, "reconciliation", config.ReconciliationTimeout)
-		if diagnostic.Primary(err) != nil || diagnostic.IsPrimary(err, context.Canceled) || diagnostic.IsPrimary(err, context.DeadlineExceeded) {
-			return err
-		}
-		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine runtime state could not be reconciled", Fields: []diagnostic.Field{{Label: "machine", Value: target}}, Hint: "inspect the machine runtime state before retrying", Cause: err}
-	}
-	return nil
 }
 
 func (s machineApplication) resolveNICs(ctx context.Context, machineID string, request CreateMachineRequest) ([]domain.MachineNIC, error) {

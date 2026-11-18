@@ -95,10 +95,7 @@ func TestImageTagForwardsTypedIntent(t *testing.T) {
 func TestImageListOwnsReconciliation(t *testing.T) {
 	var actions []string
 	service := NewImageService(ImageServiceConfig{
-		Reconcile: func(context.Context) error {
-			actions = append(actions, "reconcile")
-			return nil
-		},
+
 		ListResolved: func(context.Context) ([]domain.Image, error) {
 			actions = append(actions, "list")
 			return []domain.Image{{Hash: "sha256:first"}}, nil
@@ -108,7 +105,7 @@ func TestImageListOwnsReconciliation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(response.Images) != 1 || !reflect.DeepEqual(actions, []string{"reconcile", "list"}) {
+	if len(response.Images) != 1 || !reflect.DeepEqual(actions, []string{"list"}) {
 		t.Fatalf("response/actions = %#v/%#v", response, actions)
 	}
 }

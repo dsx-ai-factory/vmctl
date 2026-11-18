@@ -337,3 +337,30 @@ func TestPairingInputDiagnostics(t *testing.T) {
 		t.Fatalf("error=%v", err)
 	}
 }
+
+func TestReconcileContinuesAfterInvalidDeletingDevice(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	service := Service{Store: store}
+	for _, d := range []domain.VirtualDevice{
+		{ID: ".", Name: "a-invalid"},
+		{ID: "good", Name: "z-good"},
+	} {
+		if err := store.AddDevice(t.Context(), d); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.BeginDeviceRemoval(t.Context(), d.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := service.Reconcile(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "artifact identity is invalid") {
+		t.Fatalf("missing invalid identity error: %v", err)
+	}
+	devices, err := service.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(devices) != 1 || devices[0].ID != "." {
+		t.Fatalf("remaining devices = %#v, want only failed deletion", devices)
+	}
+}

@@ -4,6 +4,7 @@
 package vmd
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -548,24 +549,47 @@ func TestDaemonFailsWhenReadinessCannotBeReported(t *testing.T) {
 	}
 }
 
-func TestDaemonFailsWhenStartupInventoryCannotBeRead(t *testing.T) {
+func TestDaemonServesWhenStartupInventoryCannotBeRead(t *testing.T) {
 	root := t.TempDir()
 	runtimeDirectory := filepath.Join(root, "runtime")
 	if err := os.Mkdir(runtimeDirectory, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	cause := errors.New("registry is corrupt")
+	var warnings bytes.Buffer
+	ready := make(chan struct{})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	socketPath := filepath.Join(runtimeDirectory, "vm", SocketName)
 	server := &Server{
-		SocketPath: socketPath, EffectiveUID: os.Geteuid,
+		SocketPath: socketPath, EffectiveUID: os.Geteuid, Stderr: &warnings,
 		Startup: func(context.Context) ([]error, error) { return nil, cause },
+		Ready:   func() error { close(ready); return nil },
 	}
-	err := server.ServeCommands(t.Context())
-	if !errors.Is(err, cause) || !strings.Contains(err.Error(), "startup reconciliation could not be completed") {
-		t.Fatalf("ServeCommands() error = %v, want startup inventory failure", err)
+	done := make(chan error, 1)
+	go func() { done <- server.ServeCommands(ctx) }()
+	select {
+	case <-ready:
+	case err := <-done:
+		t.Fatalf("daemon exited before readiness: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("daemon did not become ready")
 	}
-	if _, statErr := os.Lstat(socketPath); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("socket after startup failure = %v, want absent", statErr)
+	if info, err := os.Lstat(socketPath); err != nil || info.Mode()&os.ModeSocket == 0 {
+		t.Fatalf("daemon socket unavailable: %v", err)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("daemon did not stop")
+	}
+	const want = "vm daemon: warning: startup reconciliation: registry is corrupt\n"
+	if warnings.String() != want {
+		t.Fatalf("warnings = %q, want %q", warnings.String(), want)
 	}
 }
 

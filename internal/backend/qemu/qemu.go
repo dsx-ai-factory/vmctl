@@ -80,6 +80,7 @@ func (b *Backend) PrepareStart(ctx context.Context, machine domain.Machine, atta
 	}
 	prepared := runtimeResult(runtime, attachment)
 	if prepared != nil {
+		prepared.VolumeAttachments = &domain.RuntimeVolumeAttachments{Volumes: append([]domain.VolumeAttachment(nil), machine.Volumes...)}
 		prepared.Phase = domain.RuntimePrepared
 		for index := range prepared.NICs {
 			prepared.NICs[index].Phase = domain.RuntimeNICPrepared
@@ -208,6 +209,9 @@ func (b *Backend) start(ctx context.Context, machine domain.Machine, attachment 
 	client := b.tool()
 	runtime, err := client.Start(ctx, request)
 	result := runtimeResult(runtime, attachment)
+	if result != nil {
+		result.VolumeAttachments = &domain.RuntimeVolumeAttachments{Volumes: append([]domain.VolumeAttachment(nil), machine.Volumes...)}
+	}
 	if err != nil {
 		identity := domain.ProcessIdentity{}
 		if result != nil {

@@ -28,10 +28,7 @@ func TestMachineRunOwnsCreationAndReadinessWorkflow(t *testing.T) {
 			actions = append(actions, "resolve network "+target)
 			return domain.Network{ID: "network-id", Name: target}, nil
 		},
-		Reconcile: func(context.Context) error {
-			actions = append(actions, "reconcile")
-			return nil
-		},
+
 		CreateResolved: func(_ context.Context, request lifecycle.CreationRequest) (domain.Machine, error) {
 			actions = append(actions, "create and start")
 			creation = request
@@ -72,7 +69,7 @@ func TestMachineRunOwnsCreationAndReadinessWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantActions := []string{"resolve image demo/base", "reconcile", "resolve network default", "resolve managed SSH key", "create and start", "emit machine-waiting node", "wait ready"}
+	wantActions := []string{"resolve image demo/base", "resolve network default", "resolve managed SSH key", "create and start", "emit machine-waiting node", "wait ready"}
 	if !reflect.DeepEqual(actions, wantActions) {
 		t.Fatalf("actions = %#v, want %#v", actions, wantActions)
 	}

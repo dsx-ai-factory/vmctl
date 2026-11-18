@@ -4,6 +4,7 @@
 package native
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"reflect"
@@ -37,7 +38,13 @@ func (m *attachedModel) OpenVF(index uint16, dma device.Memory) (device.Model, e
 }
 
 func (m *attachedModel) OpenVFEvents(index uint16, dma device.Memory, notifier device.Notifier) (device.Model, error) {
-	if m.closed || m.layout.SRIOV == nil || !m.Ready() || index >= m.VFCapacity() || m.children[index] != nil {
+	return m.openVFEventsMode(index, dma, notifier, false)
+}
+
+// Restore opens an enabled child only after its frozen parent state has loaded.
+// OnAttach is deferred until the complete machine is ready to resume.
+func (m *attachedModel) openVFEventsMode(index uint16, dma device.Memory, notifier device.Notifier, frozen bool) (device.Model, error) {
+	if m.closed || m.gated != frozen || frozen && !m.frozen || m.layout.SRIOV == nil || !m.Ready() || index >= m.VFCapacity() || m.children[index] != nil {
 		return nil, setupError("device virtual function is unavailable or already open")
 	}
 	vf, err := configureEvents(m.Port(), m.peers, func(s *Setup) error {
@@ -62,7 +69,12 @@ func (m *attachedModel) OpenVFEvents(index uint16, dma device.Memory, notifier d
 			return nil, errors.Join(err, vf.Close())
 		}
 	}
-	if vf.onAttach != nil {
+	if frozen {
+		if err := vf.Freeze(context.Background()); err != nil {
+			return nil, errors.Join(err, vf.Close())
+		}
+		vf.attachPending = true
+	} else if vf.onAttach != nil {
 		if err := vf.onAttach(); err != nil {
 			return nil, errors.Join(err, vf.Close())
 		}
@@ -119,6 +131,10 @@ func openVF(parent *deviceInstance, index uint16, backend device.Memory) (*devic
 }
 
 func openVFEvents(parent *deviceInstance, index uint16, backend device.Memory, signal func()) (*deviceInstance, error) {
+	return openVFEventsMode(parent, index, backend, signal, false)
+}
+
+func openVFEventsMode(parent *deviceInstance, index uint16, backend device.Memory, signal func(), frozen bool) (*deviceInstance, error) {
 	factory, ok := parent.Model.(device.VFModel)
 	if !ok || backend == nil || parent.memory.closed.Load() {
 		return nil, setupError("native device requires an SR-IOV-capable model and VF DMA")
@@ -129,6 +145,19 @@ func openVFEvents(parent *deviceInstance, index uint16, backend device.Memory, s
 	var err error
 	if signal != nil {
 		notifier = &eventNotifier{signal: signal}
+	}
+	if frozen {
+		if pf, ok := parent.Model.(*attachedModel); ok {
+			// Do not place a nil *eventNotifier in the Notifier interface.
+			var signaler device.Notifier
+			if notifier != nil {
+				signaler = notifier
+			}
+			model, err = pf.openVFEventsMode(index, memory, signaler, true)
+		} else {
+			err = setupError("frozen virtual function requires a native checkpoint parent")
+		}
+	} else if signal != nil {
 		if eventFactory, ok := parent.Model.(device.EventVFModel); ok {
 			model, err = eventFactory.OpenVFEvents(index, memory, notifier)
 		} else {

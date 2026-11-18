@@ -208,18 +208,21 @@ WHERE a.machine_id = ? ORDER BY a.ordinal`, machine.ID)
 	var runtime domain.Runtime
 	var runtimeAccelerator sql.NullString
 	var runtimeStartedAt string
-	var hardware sql.NullString
+	var hardware, volumeAttachments sql.NullString
 	err = r.QueryRowContext(ctx, `SELECT generation, phase, pid_file, pid, process_start_time, host_boot_id, qmp_path, log_path, boot_id,
-	guest_agent_path, serial_path, namespace_pid, network_topology_version, accelerator, started_at, hardware FROM machine_runtimes WHERE machine_id = ?`, machine.ID).Scan(
+	guest_agent_path, serial_path, namespace_pid, network_topology_version, accelerator, started_at, hardware, volume_attachments FROM machine_runtimes WHERE machine_id = ?`, machine.ID).Scan(
 		&runtime.Generation, &runtime.Phase,
 		&runtime.PIDFile, &runtime.PID, &runtime.ProcessStartTime, &runtime.HostBootID,
 		&runtime.QMPPath, &runtime.LogPath, &runtime.BootID,
 		&runtime.GuestAgentPath, &runtime.SerialPath, &runtime.NamespacePID,
-		&runtime.NetworkTopologyVersion, &runtimeAccelerator, &runtimeStartedAt, &hardware,
+		&runtime.NetworkTopologyVersion, &runtimeAccelerator, &runtimeStartedAt, &hardware, &volumeAttachments,
 	)
 	if err == nil {
 		if err := decodeOptionalJSON(hardware, &runtime.Hardware); err != nil {
 			return stateDecodeError(fmt.Errorf("decode runtime hardware: %w", err))
+		}
+		if err := decodeOptionalJSON(volumeAttachments, &runtime.VolumeAttachments); err != nil {
+			return stateDecodeError(fmt.Errorf("decode runtime volume attachments: %w", err))
 		}
 		runtime.Accelerator, err = decodeAccelerator(runtimeAccelerator)
 		if err != nil {

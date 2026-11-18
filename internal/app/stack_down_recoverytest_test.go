@@ -109,8 +109,13 @@ func TestStackDownDoesNotDeleteMachineWhileQEMUIdentityRemainsAlive(t *testing.T
 
 	monitor := &acceptingControlMonitor{}
 	probe := &durableIdentityProbe{identity: identity, alive: true}
+	runtimeDir := t.TempDir()
+	if err := os.Chmod(runtimeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	client := &toolqemu.Live{
-		Monitor: monitor, Process: vanishedPIDFileProcess{},
+		RuntimeDir: filepath.Join(runtimeDir, "vm"),
+		Monitor:    monitor, Process: vanishedPIDFileProcess{},
 		InspectProcess: func(string) (runtimeprocess.Identity, bool, error) {
 			return runtimeprocess.Identity{}, false, nil
 		},
