@@ -18,6 +18,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/NVIDIA/vmctl/internal/deviceartifact"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/identifier"
@@ -25,11 +26,12 @@ import (
 	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 )
 
-const Version = 3
+// Version is the current checkpoint format.
+const Version = 6
 
 // SupportsVersion retains read support for legacy flattened checkpoints.
 func SupportsVersion(version int) bool {
-	return version == mediaVersion || version == 1 || version == 2 || version == Version
+	return version == 1 || version == 2 || version == 3 || version == mediaVersion || version == Version
 }
 
 type Machine struct {
@@ -69,6 +71,7 @@ type capturedBundle struct {
 }
 
 type Service struct {
+	ResolveDevicePackage  func(context.Context, string) (deviceartifact.Entry, error)
 	captured              *capturedBundle
 	MigrationBandwidthMiB int64
 	CaptureWorkers        int
@@ -504,6 +507,9 @@ func (s Service) restoreDirectory(ctx context.Context, directory string, persist
 	if err := s.checkDeviceConflicts(ctx, b); err != nil {
 		return err
 	}
+	if err := s.resolveDevicePackages(ctx, &b); err != nil {
+		return err
+	}
 	names := make([]string, 0, len(b.Machines))
 	for name, chunk := range b.Machines {
 		for _, target := range []string{chunk.Spec.ID, name} {
@@ -640,9 +646,6 @@ func (s Service) restore(ctx context.Context, directory string, b Bundle, names 
 	for _, name := range names {
 		chunk := b.Machines[name]
 		m := machineWithoutMedia(chunk.Spec)
-		for i := range m.Devices {
-			m.Devices[i].Library = filepath.Join(s.Store.Dir(), "devices", m.Devices[i].DeviceID, "library.so")
-		}
 		dir := filepath.Join(s.Store.Dir(), "machines", m.ID)
 		if err := os.MkdirAll(filepath.Dir(dir), 0700); err != nil {
 			return err

@@ -59,8 +59,8 @@ func fixture(t *testing.T, payload string) string {
 		}
 		b.Machines[node] = m
 	}
-	devicePath := "kube/.devices/mlx5/library.so"
-	library := []byte("checkpointable-device-library")
+	devicePath := "kube/.devices/mlx5/files/identity"
+	library := []byte("saved-device-state")
 	if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(devicePath)), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -68,9 +68,9 @@ func fixture(t *testing.T, payload string) string {
 		t.Fatal(err)
 	}
 	b.Devices = map[string]stackbundle.Device{"mlx5": {
-		Spec:        domain.VirtualDevice{ID: "nic", Name: "kube/mlx5", Stack: "kube"},
+		Spec:        domain.VirtualDevice{ID: "nic", Name: "kube/mlx5", Stack: "kube", ImageDigest: "sha256:" + strings.Repeat("a", 64)},
 		Directories: []string{"files/empty"},
-		Files:       map[string]stackbundle.File{"library.so": {Path: devicePath, Size: int64(len(library)), SHA256: digest(library).Hex}},
+		Files:       map[string]stackbundle.File{"files/identity": {Path: devicePath, Size: int64(len(library)), SHA256: digest(library).Hex}},
 	}}
 	data, err := json.Marshal(b)
 	if err != nil {
@@ -119,7 +119,7 @@ func TestRoundTripAndTagProtection(t *testing.T) {
 	if len(b.Devices) != 1 || b.Devices["mlx5"].Directories[0] != "files/empty" {
 		t.Fatal("lost device metadata")
 	}
-	for _, path := range []string{"bundle.json", "stack.yaml", "kube/.devices/mlx5/library.so"} {
+	for _, path := range []string{"bundle.json", "stack.yaml", "kube/.devices/mlx5/files/identity"} {
 		want, err := os.ReadFile(filepath.Join(source, path))
 		if err != nil {
 			t.Fatal(err)

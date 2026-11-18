@@ -44,14 +44,26 @@ reads with checksum calculation and compression. Packaging an existing bundle st
 recorded checksums. Restore verifies
 all chunks before registering resources and verifies each copy again.
 
-New bundles use format version 3 and pin each disk base by its full image hash.
+New bundles use format version 6 and pin each disk base by its full image hash.
 Capture requires a managed immutable base; it never silently flattens disks.
 Restore requires the exact base image and its parent chain in the destination
 image catalog. Import or pull them separately before restore. Restore verifies
 their contents, reconnects each overlay to the destination paths, and preserves
 the machine backing-image identity for future snapshots and image retention.
-Version-1 flattened bundles and version-2 overlay bundles remain readable;
-clients without format-3 support reject new bundles.
+Version-1 flattened bundles and version-2/3 overlay bundles without embedded
+device libraries remain readable. Older clients reject format-6 bundles.
+
+Device packages follow the same reference model as base images. The saved stack
+spec retains device links; device metadata pins the exact package digest. The
+bundle contains device execution state and persistent files, but no device
+package, shared library, or source tree. Restore requires the exact package in
+the destination device cache; pull it by digest or build the identical package
+separately before restoring. Mutable tags are never used to select replacement
+code. Package integrity, host compatibility, and descriptor compatibility are
+checked before any restored resources are registered. Libraries are loaded
+from the destination package cache. Older snapshots containing embedded device
+libraries must be recaptured; restore and conversion reject them rather than
+loading or republishing embedded code.
 
 Snapshot preflight verifies each distinct immutable base layer once, including
 ancestors shared by different images. Each machine still receives its own
@@ -452,6 +464,6 @@ Once machine locks are held, capture rechecks the complete media inventory,
 including ejected uploads. If media was added, removed, or changed after
 preparation, capture rejects the snapshot; retry to capture the current inventory.
 
-Snapshots containing media use bundle format 5. Existing formats 1–3 remain
-readable; older vmctl versions cannot restore format-5 snapshots. This does not
-change the stack YAML schema.
+New snapshots containing media use bundle format 6. Existing formats 1–3 and 5
+remain readable; restoring format-6 snapshots requires a vmctl version that
+supports format 6. This does not change the stack YAML schema.

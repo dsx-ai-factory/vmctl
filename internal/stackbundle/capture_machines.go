@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/logging"
@@ -65,6 +66,10 @@ func (s Service) captureMachine(ctx context.Context, stack, staging string, froz
 	}
 	chunk.Accelerator = string(frozen.Runtime.Accelerator)
 	chunk.Spec = frozen
+	chunk.Spec.Devices = slices.Clone(frozen.Devices)
+	for i := range chunk.Spec.Devices {
+		chunk.Spec.Devices[i].Library = ""
+	}
 	chunk.Spec.Runtime = nil
 	base := filepath.Join(stack, frozen.Name)
 	dir := filepath.Join(staging, base)

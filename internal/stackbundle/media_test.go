@@ -165,7 +165,7 @@ func TestBMCMediaRejectsTamperedMetadata(t *testing.T) {
 			case "owner":
 				m.Spec.Volumes[0].OwnerBMCID = "three"
 			case "version":
-				b.Version = Version
+				b.Version = 3
 			}
 			b.Machines["one"] = m
 			data, err := json.Marshal(b)
@@ -361,7 +361,7 @@ func TestRelayerPreservesBMCMedia(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Version != mediaVersion || !reflect.DeepEqual(before, got) {
+	if got.Version != Version || !reflect.DeepEqual(before, got) {
 		t.Fatal("checkpoint metadata changed")
 	}
 	for id, media := range got.Media {
@@ -490,5 +490,30 @@ func TestFreezeRejectsEjectedMediaAddedAfterPreparation(t *testing.T) {
 	}
 	if _, err := s.Store.ResolveVolume(t.Context(), "late-upload"); err != nil {
 		t.Fatalf("lost uploaded media: %v", err)
+	}
+}
+
+func TestMediaSnapshotFormatCompatibility(t *testing.T) {
+	s, path, _ := mediaFixture(t)
+	if err := s.Freeze(t.Context(), "cluster", path); err != nil {
+		t.Fatal(err)
+	}
+	b, err := Read(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Version != Version {
+		t.Fatalf("media capture downgraded format: got %d, want %d", b.Version, Version)
+	}
+	b.Version = mediaVersion
+	data, err := json.Marshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "bundle.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Read(t.Context(), path); err != nil {
+		t.Fatalf("legacy media snapshot rejected: %v", err)
 	}
 }
