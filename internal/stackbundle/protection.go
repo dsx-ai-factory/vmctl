@@ -41,7 +41,7 @@ func (b Bundle) ValidateProtection() error {
 	if err != nil || len(hash) != sha256.Size {
 		return failure("protected snapshot checksum is invalid", err)
 	}
-	if b.SSHKey != nil || b.Stack.SSHKeyID != "" || b.Stack.Name != "" || b.StackYAML != nil || len(b.Machines) != 0 || len(b.Devices) != 0 || len(b.Networks) != 0 {
+	if len(b.Media) != 0 || b.SSHKey != nil || b.Stack.SSHKeyID != "" || b.Stack.Name != "" || b.StackYAML != nil || len(b.Machines) != 0 || len(b.Devices) != 0 || len(b.Networks) != 0 {
 		return failure("protected snapshot contains unexpected plaintext metadata", nil)
 	}
 	return nil
@@ -108,6 +108,9 @@ func writeProtectedBundle(ctx context.Context, directory string, output io.Write
 		for _, f := range d.Files {
 			files[f.Path] = f
 		}
+	}
+	for _, media := range b.Media {
+		files[media.File.Path] = media.File
 	}
 	names := make([]string, 0, len(files))
 	for name := range files {

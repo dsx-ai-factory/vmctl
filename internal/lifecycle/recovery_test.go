@@ -548,3 +548,53 @@ func (o discoveryObserver) ObserveBoot(_ context.Context, m domain.Machine) (bac
 func (o discoveryObserver) ResumeBoot(context.Context, domain.Machine, backend.StartOptions, func(context.Context) error) error {
 	return errors.New("unexpected resume of discovered runtime")
 }
+
+type recoveryObserverFunc func(context.Context, domain.Machine) (bool, error)
+
+func (f recoveryObserverFunc) Alive(ctx context.Context, machine domain.Machine) (bool, error) {
+	return f(ctx, machine)
+}
+
+func TestReconcileContinuesAcrossFailedMachinesAndPhases(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	for _, machine := range []domain.Machine{
+		{ID: "missing", Name: "a-missing", State: domain.MachineRunning},
+		{ID: "broken-pending", Name: "b-pending", State: domain.MachineStopped, Runtime: &domain.Runtime{PIDFile: "/pending-broken"}},
+		{ID: "pending", Name: "c-pending", State: domain.MachineStopped, Runtime: &domain.Runtime{PIDFile: "/pending"}},
+		{ID: "broken-running", Name: "d-running", State: domain.MachineRunning, Runtime: &domain.Runtime{PIDFile: "/running-broken"}},
+		{ID: "running", Name: "e-running", State: domain.MachineRunning, Runtime: &domain.Runtime{PIDFile: "/running"}},
+	} {
+		if err := store.Add(t.Context(), machine); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cause := errors.New("runtime observation unavailable")
+	recovery := machineRecovery{Store: store, Observer: recoveryObserverFunc(func(_ context.Context, machine domain.Machine) (bool, error) {
+		if strings.HasPrefix(machine.ID, "broken-") {
+			return false, cause
+		}
+		return false, nil
+	})}
+	err := recovery.Reconcile(t.Context())
+	if !errors.Is(err, cause) {
+		t.Fatalf("missing recoverable observation failure: %v", err)
+	}
+	for _, id := range []string{"pending", "running"} {
+		current, err := store.MachineByID(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if current.State != domain.MachineStopped || current.Runtime != nil {
+			t.Fatalf("%s did not advance: %#v", id, current)
+		}
+	}
+	for _, id := range []string{"broken-pending", "broken-running"} {
+		current, err := store.MachineByID(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if current.Runtime == nil {
+			t.Fatalf("%s runtime cleared despite failed observation", id)
+		}
+	}
+}

@@ -357,6 +357,27 @@ func VMDeviceOpenVFEvents(parent C.uint64_t, index C.uint16_t, transfer C.vm_dev
 	return opened(child, err, message, capacity)
 }
 
+// VMDeviceOpenVFFrozen is an optional ABI 2 checkpoint extension. The PF must
+// already have loaded its state; the child starts gated with workers deferred.
+//
+//export VMDeviceOpenVFFrozen
+func VMDeviceOpenVFFrozen(parent C.uint64_t, index C.uint16_t, transfer C.vm_device_dma_fn, notify C.vm_device_notify_fn, opaque C.uintptr_t, message *C.char, capacity C.uint32_t) C.uint64_t {
+	i := instance(parent)
+	guard := i.callbackFamily()
+	guard.callbackMu.Lock()
+	defer guard.callbackMu.Unlock()
+	var memory device.Memory
+	if transfer != nil {
+		memory = nativeDMA{transfer: transfer, opaque: opaque}
+	}
+	var signal func()
+	if notify != nil {
+		signal = func() { C.vm_device_notify_call(notify, opaque) }
+	}
+	child, err := openVFEventsMode(i, uint16(index), memory, signal, true)
+	return opened(child, err, message, capacity)
+}
+
 //export VMDeviceReady
 func VMDeviceReady(handle C.uint64_t) C.uint32_t {
 	i := instance(handle)

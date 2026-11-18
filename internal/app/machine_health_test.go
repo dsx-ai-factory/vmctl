@@ -18,10 +18,7 @@ func TestMachineHealthReturnsOrderedTypedResults(t *testing.T) {
 	healthProbe := &domain.ProbeSpec{Provider: "http"}
 	var actions []string
 	service := NewMachineService(MachineServiceConfig{
-		Reconcile: func(context.Context) error {
-			actions = append(actions, "reconcile")
-			return nil
-		},
+
 		ResolveMachine: func(_ context.Context, target string) (domain.Machine, error) {
 			actions = append(actions, "resolve "+target)
 			switch target {
@@ -71,7 +68,7 @@ func TestMachineHealthReturnsOrderedTypedResults(t *testing.T) {
 		t.Fatalf("healthy result = %#v", response.Results[2])
 	}
 	wantActions := []string{
-		"reconcile", "resolve stopped", "resolve missing", "resolve healthy",
+		"resolve stopped", "resolve missing", "resolve healthy",
 		"emit machine-health-waiting healthy", "observe healthy",
 	}
 	if !reflect.DeepEqual(actions, wantActions) {

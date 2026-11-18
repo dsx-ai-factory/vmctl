@@ -79,7 +79,7 @@ func TestPowerExecutorUsesTypedMachineOperations(t *testing.T) {
 	}
 }
 
-func TestPowerExecutorUsesExactReconciliation(t *testing.T) {
+func TestPowerExecutorUsesExactTargetWithoutMaintenance(t *testing.T) {
 	config := vmdconfig.Default()
 	var exact []string
 	fullReconcile := false
@@ -92,14 +92,7 @@ func TestPowerExecutorUsesExactReconciliation(t *testing.T) {
 			}
 			return machine, nil
 		},
-		Reconcile: func(context.Context) error {
-			fullReconcile = true
-			return errors.New("full reconciliation must not run for BMC power")
-		},
-		ReconcileMachine: func(_ context.Context, target string) error {
-			exact = append(exact, target)
-			return nil
-		},
+
 		StartResolved: func(_ context.Context, target string, _ ...backend.StartOptions) (domain.Machine, error) {
 			return machine, nil
 		},
@@ -120,7 +113,7 @@ func TestPowerExecutorUsesExactReconciliation(t *testing.T) {
 	if fullReconcile {
 		t.Fatal("BMC power operation invoked full-directory reconciliation")
 	}
-	if !reflect.DeepEqual(exact, []string{machine.ID, machine.ID, machine.ID}) {
+	if len(exact) != 0 {
 		t.Fatalf("exact reconciliation targets = %#v", exact)
 	}
 }
@@ -171,14 +164,6 @@ func TestPowerBrokerForceRestartDoesNotReconcileUnrelatedMachines(t *testing.T) 
 		VMDConfig: config,
 		ResolveMachine: func(_ context.Context, machineID string) (domain.Machine, error) {
 			return machines[machineID], nil
-		},
-		Reconcile: func(context.Context) error {
-			fullReconcile = true
-			return errors.New("unrelated graceful restart reconciliation failed")
-		},
-		ReconcileMachine: func(_ context.Context, machineID string) error {
-			exact = append(exact, machineID)
-			return nil
 		},
 	})
 	executor := powerExecutor{factory: func(_ context.Context, scope Scope) (Runtime, error) {

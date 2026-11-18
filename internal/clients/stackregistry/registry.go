@@ -38,6 +38,7 @@ const (
 	legacyLayerType    types.MediaType = "application/vnd.nvidia.vmctl.stack.chunk.v1+" + compress.LegacyFormat
 	protectedLayerType types.MediaType = "application/vnd.nvidia.vmctl.stack.protected.v1+age"
 	maxMetadata                        = 1 << 20
+	maxConfig                          = 16 << 20
 )
 
 type Client struct {
@@ -107,6 +108,9 @@ func chunks(b stackbundle.Bundle) ([]stackbundle.File, error) {
 		for _, f := range d.Files {
 			files = append(files, f)
 		}
+	}
+	for _, media := range b.Media {
+		files = append(files, media.File)
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	for i, f := range files {
@@ -267,8 +271,8 @@ func (c Client) Push(ctx context.Context, ref name.Reference, directory string, 
 	if err != nil {
 		return "", err
 	}
-	if len(config) > maxMetadata {
-		return "", fmt.Errorf("bundle metadata exceeds %d bytes", maxMetadata)
+	if len(config) > maxConfig {
+		return "", fmt.Errorf("bundle metadata exceeds %d bytes: got %d", maxConfig, len(config))
 	}
 	files, err := chunks(b)
 	if err != nil {
@@ -410,7 +414,7 @@ func (c Client) Pull(ctx context.Context, ref name.Reference, directory string) 
 	if err != nil {
 		return "", err
 	}
-	if m.ArtifactType != artifactType || m.Config.MediaType != configType || m.Config.Size < 0 || m.Config.Size > maxMetadata || len(m.Config.URLs) != 0 {
+	if m.ArtifactType != artifactType || m.Config.MediaType != configType || m.Config.Size < 0 || m.Config.Size > maxConfig || len(m.Config.URLs) != 0 {
 		return "", fmt.Errorf("unsupported stack artifact config")
 	}
 	config, err := img.RawConfigFile()

@@ -247,8 +247,10 @@ still requires the exact base image hash recorded in the checkpoint.
 
 Supported configurations use root-disk VMs, ordinary emulated devices or
 native devices with explicit checkpoint support, and stack-owned, unpaired
-managed networks. Additional volumes, external firmware files, host network
-links, exported networks, external device bindings and active VFs are rejected.
+managed networks. Additional volumes other than read-only BMC virtual media,
+external firmware files, host network links, exported networks and external
+device bindings are rejected. Active VFs require checkpoint-capable PF/VF
+models and the frozen-VF factory extension.
 
 Native devices register the [checkpoint SDK hooks](native-devices.md#device-checkpoints).
 Every CPU is paused before device models are frozen. Only after all device
@@ -422,3 +424,27 @@ duration, host resource samples, and health results there. It resumes the origin
 processes only after a successful capture. Failed captures remain frozen for
 inspection. The health hook must be an executable and may implement its own
 readiness wait; omitting it checks process identity only, not application health.
+
+### BMC virtual media
+
+Snapshots include immutable, read-only BMC virtual media when the BMC and its
+power target belong to the captured stack. Media bytes, content hashes, catalog
+identities, ownership, attachment slots, and inserted/ejected state survive
+restore. Restored paths point into the destination catalog. Encrypted snapshots
+protect media bytes and metadata along with the rest of the checkpoint.
+
+Media insertion and ejection update next-boot intent. Restart the target with
+`vm restart` to apply pending attachment changes before taking a snapshot.
+Launch records retain the ordered attachments, including their media slots.
+VMs started by an older version must be restarted before checkpointing attached
+media, because their runtime records lack this evidence.
+Capture rejects media that differs from the running hardware, changes during
+capture, or belongs to a BMC or target outside the stack. Restore rejects
+conflicting media identities or storage before registering guests.
+Once machine locks are held, capture rechecks the complete media inventory,
+including ejected uploads. If media was added, removed, or changed after
+preparation, capture rejects the snapshot; retry to capture the current inventory.
+
+Snapshots containing media use bundle format 5. Existing formats 1–3 remain
+readable; older vmctl versions cannot restore format-5 snapshots. This does not
+change the stack YAML schema.

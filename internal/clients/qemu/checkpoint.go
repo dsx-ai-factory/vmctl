@@ -132,7 +132,9 @@ func (m qmpMonitor) WaitRestore(ctx context.Context, socket string) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	for {
-		response, err := m.captureExecute(ctx, socket, "query-migrate", nil)
+		// Device post-load can delay QMP negotiation on QEMU's main loop.
+		// Use the restore deadline rather than the shorter capture exchange limit.
+		response, err := m.execute(ctx, socket, "query-migrate", nil)
 		if err != nil {
 			return err
 		}
