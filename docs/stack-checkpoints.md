@@ -241,8 +241,9 @@ still requires the exact base image hash recorded in the checkpoint.
 Supported configurations use root-disk VMs, ordinary emulated devices or
 native devices with explicit checkpoint support, and stack-owned, unpaired
 managed networks. Additional volumes other than read-only BMC virtual media,
-external firmware files, host network links, exported networks, external device
-bindings and active VFs are rejected.
+external firmware files, host network links, exported networks and external
+device bindings are rejected. Active VFs require checkpoint-capable PF/VF
+models and the frozen-VF factory extension.
 
 Native devices register the [checkpoint SDK hooks](native-devices.md#device-checkpoints).
 Every CPU is paused before device models are frozen. Only after all device
