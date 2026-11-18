@@ -6,6 +6,7 @@ package device
 import (
 	"context"
 	"errors"
+	"github.com/NVIDIA/vmctl/internal/devicecompat"
 	"maps"
 	"os"
 	"path/filepath"
@@ -158,7 +159,12 @@ func (s Service) adopt(ctx context.Context, existing domain.VirtualDevice, decla
 		}
 	}
 	if sameOrigin && entry.Digest == existing.ImageDigest {
-		if entry.LibraryPath != existing.Library || !reflect.DeepEqual(entry.Metadata.Device, existing.Descriptor) {
+		// Restores retain a private captured library rather than the cache path.
+		same, err := sameLibrary(existing.Library, entry.Metadata.Library.Digest)
+		if err != nil {
+			return domain.VirtualDevice{}, err
+		}
+		if !same || !reflect.DeepEqual(entry.Metadata.Device, existing.Descriptor) {
 			return domain.VirtualDevice{}, failure("device "+declared.kind()+" does not match its saved identity", nil)
 		}
 		return existing, s.checkFilesystem(existing)
@@ -166,7 +172,7 @@ func (s Service) adopt(ctx context.Context, existing domain.VirtualDevice, decla
 	if sameOrigin && declared.image != "" {
 		return domain.VirtualDevice{}, failure("device image does not match its saved identity", nil)
 	}
-	if !reflect.DeepEqual(entry.Metadata.Device, existing.Descriptor) {
+	if !devicecompat.SameHardware(entry.Metadata.Device, existing.Descriptor) {
 		hint := "use an image with the same device descriptor or run 'vm stack down' before recreating the device"
 		if declared.build != "" {
 			hint = "keep the device's ports and interfaces unchanged or run 'vm stack down' before recreating the device"
@@ -188,6 +194,7 @@ func (s Service) adopt(ctx context.Context, existing domain.VirtualDevice, decla
 			}
 		}
 	}
+	existing.Descriptor = entry.Metadata.Device
 	existing.Image, existing.Build, existing.ImageDigest, existing.Library = declared.image, declared.build, entry.Digest, entry.LibraryPath
 	return existing, s.checkFilesystem(existing)
 }

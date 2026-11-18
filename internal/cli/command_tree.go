@@ -216,6 +216,7 @@ func (c *CLI) stackCommand() *urfavecli.Command {
 		return commandLeaf(name, usage, argsUsage, func(ctx context.Context, command *urfavecli.Command) int {
 			args := append([]string{name}, command.Args().Slice()...)
 			return c.stack(ctx, args, stackOptions{
+				deviceImages: command.StringSlice("device-image"),
 				bundleInput:  command.String("bundle"),
 				bundleOutput: command.String("output"),
 				insecure:     command.Bool("insecure"),
@@ -256,7 +257,7 @@ func (c *CLI) stackCommand() *urfavecli.Command {
 			c.daemonActions(stackLeaf("freeze", "pause every stack machine and save a checkpoint bundle", "<stack>", stringOption("output", "", "new bundle directory outside the state directory"), boolOption("insecure", "save an unencrypted snapshot without prompting"))),
 			c.daemonActions(stackLeaf("repair-checkpoint", "repair metadata lost by a legacy checkpoint restore", "<stack>", stringOption("bundle", "", "original plaintext version-1 checkpoint"))),
 			c.daemonActions(stackLeaf("snapshot", "save a stack checkpoint or derive overlays from an existing bundle", "[stack]", stringOption("bundle", "", "existing plaintext checkpoint to convert to base-image overlays"), stringOption("output", "", "new bundle directory outside the state directory"), boolOption("insecure", "save an unencrypted snapshot without prompting"))),
-			c.daemonActions(stackLeaf("restore", "restore and resume every machine from a checkpoint bundle", "<bundle-directory>")),
+			c.daemonActions(stackLeaf("restore", "restore and resume every machine from a checkpoint bundle", "<bundle-directory>", stringSliceOption("device-image", "compatible cached replacement: stack/device=image (repeatable)"))),
 			c.daemonActions(stackLeaf("stop", "stop stack machines", "[machine...]")),
 			c.daemonActions(stackLeaf("down", "destroy a stack", "[stack]",
 				boolOption("force", "force immediate termination of running VMs"),

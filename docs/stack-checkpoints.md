@@ -415,3 +415,42 @@ duration, host resource samples, and health results there. It resumes the origin
 processes only after a successful capture. Failed captures remain frozen for
 inspection. The health hook must be an executable and may implement its own
 readiness wait; omitting it checks process identity only, not application health.
+
+## Connected stacks
+
+Use an explicit comma-separated selection to capture connected stacks together:
+
+```sh
+vm stack snapshot nico-local-dpf,nico-astra-fabric --output /private/astra-checkpoint
+```
+
+The selected stacks are claimed together, and every selected VM is paused
+before capture starts. The group bundle retains each stack's manifest, SSH
+identity, devices and ownership. Restore loads the entire group before resuming
+any VM. Remove all original selected stacks before restoring the group.
+
+All attached machines must belong to the selection. The default egress network
+can be included only when no outside machine uses it. On restore, an existing
+default network must be empty, compatible and free of links, exports or pairs;
+only its host network identity may be rebound, retaining guest attachment IDs
+and PCI layout. Other shared networks must be owned by selected stacks.
+Groups retain the existing prohibitions on linked, exported and paired networks.
+
+Group bundles use format 4; single-stack captures retain format 3. Protect
+snapshots containing SSH identities before publishing them to a registry.
+
+### BMC installer and configuration media
+
+Checkpoints include ready, immutable BMC virtual media when the BMC and its
+power target are both included in the checkpoint. Bundle format 5 retains the
+media catalog, content hashes, inserted/ejected state, ownership and guest
+slots. Restore verifies every media asset and destination conflict before
+registering resources, restores the catalog and attachments before loading
+execution, and relocates host paths while retaining guest device identities.
+The media assets are included in protected snapshots and OCI transport.
+
+Writable data volumes and device-owned boot media remain unsupported. Apply
+pending media attachment changes with a normal guest restart before capturing;
+a snapshot cannot substitute next-boot media intent for running hardware.
+Snapshot capture leaves the source frozen. After a successful capture, use
+`vm unpause <machine>` for each source machine to resume it.

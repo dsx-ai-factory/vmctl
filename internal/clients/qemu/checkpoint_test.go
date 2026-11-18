@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/NVIDIA/vmctl/pkg/device"
 )
@@ -187,4 +188,19 @@ func TestNativeCheckpointRestoreArguments(t *testing.T) {
 			}
 		}
 	}
+}
+
+// QEMU can accept its monitor socket but block its main loop while loading
+// native devices. Restores must allow that load to exceed capture's 5s exchange.
+func TestRestoreAllowsSlowDeviceLoadBeforeMonitorCapabilities(t *testing.T) {
+	dial, wait := scriptedQMP(t,
+		qmpTestReply{capabilityDelay: 6 * time.Second, command: "query-migrate", result: map[string]any{"status": "completed"}},
+		qmpTestReply{command: "query-status", result: map[string]any{"status": "paused"}},
+	)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	if err := (qmpMonitor{dial: dial}).WaitRestore(ctx, "socket"); err != nil {
+		t.Fatal(err)
+	}
+	wait()
 }

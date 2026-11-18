@@ -21,6 +21,7 @@ import (
 )
 
 type stackOptions struct {
+	deviceImages  []string
 	insecure      bool
 	bundleInput   string
 	bundleOutput  string

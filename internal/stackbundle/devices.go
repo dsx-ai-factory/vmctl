@@ -38,13 +38,13 @@ func (s Service) collectDevices(ctx context.Context, b *Bundle) error {
 	}
 	b.Devices = map[string]Device{}
 	for _, d := range all {
-		if d.Stack != b.Stack.Name {
+		if !b.ownsStack(d.Stack) {
 			continue
 		}
 		if d.Phase != "ready" || d.LifecycleEpoch == "" {
 			return failure("checkpoint device lifecycle authority is unavailable", fmt.Errorf("device %s: repair legacy checkpoint metadata before retrying", d.Name))
 		}
-		if !validName(deviceChunkName(b.Stack.Name, d.Name)) {
+		if !validName(b.deviceKey(d.Stack, d.Name)) {
 			return failure("checkpoint device name is invalid", fmt.Errorf("device %s", d.Name))
 		}
 		chunk := Device{Spec: d, Policies: map[string]transport.Config{}, Files: map[string]File{}}
@@ -61,11 +61,11 @@ func (s Service) collectDevices(ctx context.Context, b *Bundle) error {
 			}
 			chunk.Policies[p.Name] = p.Policy
 		}
-		b.Devices[deviceChunkName(b.Stack.Name, d.Name)] = chunk
+		b.Devices[b.deviceKey(d.Stack, d.Name)] = chunk
 	}
 	for _, m := range b.Machines {
 		for _, a := range m.Spec.Devices {
-			d, ok := b.Devices[deviceChunkName(b.Stack.Name, a.Source)]
+			d, ok := b.Devices[b.deviceKey(m.Spec.Stack, a.Source)]
 			if !ok || d.Spec.ID != a.DeviceID {
 				return failure("checkpoint device ownership is invalid", fmt.Errorf("machine %s, device %s", m.Spec.Name, a.Name))
 			}
@@ -146,7 +146,7 @@ func (s Service) captureDevices(ctx context.Context, b *Bundle, staging string, 
 func validateDeviceChunks(b Bundle, check func(File) error) error {
 	ids := map[string]bool{}
 	for name, d := range b.Devices {
-		if !validName(name) || name != deviceChunkName(b.Stack.Name, d.Spec.Name) || !validName(d.Spec.ID) || ids[d.Spec.ID] || d.Spec.Stack != b.Stack.Name {
+		if !validName(name) || name != b.deviceKey(d.Spec.Stack, d.Spec.Name) || !validName(d.Spec.ID) || ids[d.Spec.ID] || !b.ownsStack(d.Spec.Stack) {
 			return failure("bundle device identity is invalid", nil)
 		}
 		ids[d.Spec.ID] = true
@@ -174,7 +174,7 @@ func validateDeviceChunks(b Bundle, check func(File) error) error {
 	}
 	for _, m := range b.Machines {
 		for _, a := range m.Spec.Devices {
-			d, ok := b.Devices[deviceChunkName(b.Stack.Name, a.Source)]
+			d, ok := b.Devices[b.deviceKey(m.Spec.Stack, a.Source)]
 			if !ok || d.Spec.ID != a.DeviceID {
 				return failure("bundle machine device is missing", nil)
 			}
@@ -201,8 +201,12 @@ func (s Service) checkDeviceConflicts(ctx context.Context, b Bundle) error {
 	return nil
 }
 
-func (s Service) restoreDevices(ctx context.Context, b Bundle, root *os.Root) (resultErr error) {
-	for _, chunk := range b.Devices {
+func (s Service) restoreDevices(ctx context.Context, b Bundle, root *os.Root) error {
+	return s.restoreDevicesWithLibraries(ctx, b, root, nil)
+}
+
+func (s Service) restoreDevicesWithLibraries(ctx context.Context, b Bundle, root *os.Root, libraries map[string]string) (resultErr error) {
+	for deviceKey, chunk := range b.Devices {
 		d := chunk.Spec
 		dir := filepath.Join(s.Store.Dir(), "devices", d.ID)
 		if err := os.MkdirAll(filepath.Dir(dir), 0700); err != nil {
@@ -227,7 +231,11 @@ func (s Service) restoreDevices(ctx context.Context, b Bundle, root *os.Root) (r
 			if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
 				return err
 			}
-			if err := copyChunk(ctx, root, file, target); err != nil {
+			if replacement := libraries[deviceKey]; key == "library.so" && replacement != "" {
+				if err := copyFile(ctx, replacement, target); err != nil {
+					return err
+				}
+			} else if err := copyChunk(ctx, root, file, target); err != nil {
 				return err
 			}
 		}

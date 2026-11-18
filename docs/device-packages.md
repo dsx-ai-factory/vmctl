@@ -142,7 +142,7 @@ SHA-256 and byte count):
   "runtime": {
     "native_abi": 2,
     "frontend": "vmctl-pci-v2",
-    "qemu_versions": ["10.2.4"]
+    "qemu_versions": ["11.1.0"]
   },
   "libc": {"name": "glibc", "minimum_version": "2.35"},
   "guest_architectures": ["x86_64"],

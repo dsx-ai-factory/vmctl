@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"github.com/NVIDIA/vmctl/internal/compress"
-	"github.com/NVIDIA/vmctl/internal/identity"
 	"os"
 	"path/filepath"
 	"slices"
@@ -28,7 +27,9 @@ import (
 const Version = 3
 
 // SupportsVersion retains read support for legacy flattened checkpoints.
-func SupportsVersion(version int) bool { return version == 1 || version == 2 || version == Version }
+func SupportsVersion(version int) bool {
+	return version == mediaVersion || version == 1 || version == 2 || version == Version || version == groupVersion
+}
 
 type Machine struct {
 	BaseImage   string          `json:"base_image,omitempty"`
@@ -39,6 +40,8 @@ type Machine struct {
 }
 
 type Bundle struct {
+	Media      map[string]Media         `json:"media,omitempty"`
+	Group      []StackMember            `json:"group,omitempty"`
 	SSHKey     *SnapshotKey             `json:"ssh_key,omitempty"`
 	Protection *Protection              `json:"protection,omitempty"`
 	StackYAML  *File                    `json:"stack_yaml,omitempty"`
@@ -64,6 +67,8 @@ type capturedBundle struct {
 }
 
 type Service struct {
+	ResolveDeviceImage func(context.Context, string) (DeviceImageReplacement, error)
+
 	captured              *capturedBundle
 	MigrationBandwidthMiB int64
 	CaptureWorkers        int
@@ -91,6 +96,11 @@ func (s Service) Freeze(ctx context.Context, stack, output string) error {
 }
 
 func (s Service) freeze(ctx context.Context, stack, output string) (resultErr error) {
+	selected, err := checkpointStacks(stack)
+	if err != nil {
+		return err
+	}
+	stack = selected[0]
 	finish := captureStage(ctx, stack, "capture_total")
 	defer func() { finish(resultErr) }()
 	preflight := captureStage(ctx, stack, "preflight")
@@ -112,7 +122,7 @@ func (s Service) freeze(ctx context.Context, stack, output string) (resultErr er
 	if !validName(stack) || output == "" {
 		return failure("stack and bundle output are required", nil)
 	}
-	output, err := filepath.Abs(output)
+	output, err = filepath.Abs(output)
 	if err != nil {
 		return failure("bundle destination cannot be resolved", err)
 	}
@@ -127,35 +137,24 @@ func (s Service) freeze(ctx context.Context, stack, output string) (resultErr er
 	if filepath.IsLocal(relative) {
 		return failure("bundle destination must be outside the state directory", nil)
 	}
-	release, err := s.Store.ClaimStackOperation(ctx, stack)
+	release, err := s.claimStacks(ctx, selected)
 	if err != nil {
 		return err
 	}
 	defer func() { resultErr = errors.Join(resultErr, release()) }()
-	if err := s.Store.CheckStackActive(ctx, stack); err != nil {
-		return err
-	}
-	registration, err := s.Store.StackRegistration(ctx, stack)
-	if err != nil {
+	bundle := Bundle{Version: Version, CreatedAt: time.Now().UTC(), Machines: map[string]Machine{}}
+	if err := s.loadGroup(ctx, &bundle, selected); err != nil {
 		return err
 	}
 	all, err := s.Store.List(ctx)
 	if err != nil {
 		return err
 	}
-	bundle := Bundle{Version: Version, Stack: registration, CreatedAt: time.Now().UTC(), Machines: map[string]Machine{}}
-	if registration.SSHKeyID != "" {
-		key, err := s.Store.Key(ctx, registration.SSHKeyID)
-		if err != nil {
-			return err
-		}
-		bundle.SSHKey = &SnapshotKey{ID: key.ID, Seed: key.Seed}
-	}
 	parents := map[string]domain.Image{}
 	verifyBase := uniqueImageVerifier(s.Store.VerifyImageContext)
 	var ids []string
 	for _, machine := range all {
-		if machine.Stack != stack {
+		if !bundle.ownsStack(machine.Stack) {
 			continue
 		}
 		if err := validateMachine(machine); err != nil {
@@ -176,8 +175,22 @@ func (s Service) freeze(ctx context.Context, stack, output string) (resultErr er
 		bundle.Machines[machine.Name] = Machine{BaseImage: parent.Hash, Spec: machine, QEMUVersion: version, Files: map[string]File{}}
 		ids = append(ids, machine.ID)
 	}
+	if len(bundle.Group) > 0 {
+		for _, name := range selected {
+			found := false
+			for _, m := range bundle.Machines {
+				found = found || m.Spec.Stack == name
+			}
+			if !found {
+				return failure("checkpoint group stack has no machines", fmt.Errorf("stack %s", name))
+			}
+		}
+	}
 	if len(ids) == 0 {
 		return failure("stack has no machines to freeze", nil)
+	}
+	if err := s.collectMedia(ctx, &bundle); err != nil {
+		return err
 	}
 	if err := bundle.validateSSHKey(); err != nil {
 		return err
@@ -190,8 +203,14 @@ func (s Service) freeze(ctx context.Context, stack, output string) (resultErr er
 		return err
 	}
 	owned := map[string]bool{}
+	usedNetworks := map[string]bool{}
+	for _, machine := range bundle.Machines {
+		for _, nic := range machine.Spec.NICs {
+			usedNetworks[nic.NetworkID] = true
+		}
+	}
 	for _, network := range networks {
-		if network.Stack != stack {
+		if !bundle.ownsStack(network.Stack) && !(len(bundle.Group) > 0 && network.Stack == "" && network.Name == "default" && usedNetworks[network.ID]) {
 			continue
 		}
 		network.NamespacePID = 0
@@ -199,6 +218,9 @@ func (s Service) freeze(ctx context.Context, stack, output string) (resultErr er
 		network.NamespaceHostBootID = ""
 		bundle.Networks = append(bundle.Networks, network)
 		owned[network.ID] = true
+	}
+	if err := validateClosedNetworks(bundle, all, owned); err != nil {
+		return err
 	}
 	links, err := s.Store.ListNetworkLinks(ctx)
 	if err != nil {
@@ -243,18 +265,18 @@ func (s Service) freeze(ctx context.Context, stack, output string) (resultErr er
 			resultErr = &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stack freeze did not publish a bundle", Fields: []diagnostic.Field{{Label: "stack", Value: stack}, {Label: "retained staging directory", Value: staging}}, Cause: resultErr}
 		}
 	}()
-	if err := copyFile(ctx, registration.Source, filepath.Join(staging, "stack.yaml")); err != nil {
-		return failure("stack YAML could not be included in the bundle", err)
+	if err := s.captureManifests(ctx, &bundle, staging); err != nil {
+		return err
 	}
-	yamlFile, err := describeFile(ctx, staging, "stack.yaml")
-	if err != nil {
-		return failure("stack YAML could not be verified", err)
+	if len(bundle.Media) > 0 {
+		mediaBindings, err := checkpointPowerBindings(ctx, staging, bundle)
+		if err != nil {
+			return err
+		}
+		if err := bundle.validateMediaBindings(mediaBindings); err != nil {
+			return err
+		}
 	}
-	if registration.SourceDigest != "" && registration.SourceDigest != "sha256:"+yamlFile.SHA256 {
-		return failure("stack YAML differs from the deployed manifest", fmt.Errorf("stack %s: source %s", stack, registration.Source))
-	}
-	bundle.StackYAML = &yamlFile
-	bundle.Stack.SourceDigest = "sha256:" + yamlFile.SHA256
 	preflight(nil)
 	preflightDone = true
 	freezeFinished := captureStage(ctx, stack, "freeze_group")
@@ -265,9 +287,15 @@ func (s Service) freeze(ctx context.Context, stack, output string) (resultErr er
 		}
 	}()
 	err = s.WithFrozen(ctx, ids, func(machines []domain.Machine) error {
+		if err := s.validateFrozenMedia(ctx, bundle, machines); err != nil {
+			return err
+		}
 		freezeFinished(nil)
 		freezeDone = true
 		if err := measureCapture(ctx, stack, "devices", func() error { return s.captureDevices(ctx, &bundle, staging, machines) }); err != nil {
+			return err
+		}
+		if err := s.captureMedia(ctx, bundle, staging); err != nil {
 			return err
 		}
 		return s.captureMachines(ctx, stack, staging, &bundle, machines, parents)
@@ -308,8 +336,16 @@ func (s Service) freeze(ctx context.Context, stack, output string) (resultErr er
 }
 
 func validateMachine(m domain.Machine) error {
-	if !validName(m.Name) || !validName(m.ID) || m.Name == ".devices" || len(m.Volumes) != 0 || m.DiskPath == "" {
+	if !validName(m.Name) || !validName(m.ID) || m.Name == ".devices" || m.Name == ".media" || m.DiskPath == "" {
 		return failure("machine configuration cannot be checkpointed", fmt.Errorf("machine %s: requires a root disk and no attached volumes", m.Name))
+	}
+	if err := validateRuntimeMedia(m); err != nil {
+		return err
+	}
+	for _, a := range m.Volumes {
+		if err := validateMediaAttachment(a); err != nil {
+			return err
+		}
 	}
 	for _, a := range m.Devices {
 		if p, ok := a.Descriptor.Ports[a.Port]; !ok || (!p.Chip && !p.Checkpoint) {
@@ -388,12 +424,15 @@ func readBundleManifest(ctx context.Context, directory string, verify func(File)
 			return b, failure("bundle stack YAML checksum or size does not match", nil)
 		}
 	}
+	if err := b.validateGroup(check); err != nil {
+		return b, err
+	}
 	if err := b.validateSSHKey(); err != nil {
 		return b, err
 	}
 	ids := map[string]bool{}
 	for name, m := range b.Machines {
-		if name != m.Spec.Name || m.Spec.Stack != b.Stack.Name || ids[m.Spec.ID] {
+		if name != m.Spec.Name || !b.ownsStack(m.Spec.Stack) || ids[m.Spec.ID] {
 			return b, failure("bundle machine identity is invalid", nil)
 		}
 		if m.BaseImage != "" {
@@ -423,6 +462,9 @@ func readBundleManifest(ctx context.Context, directory string, verify func(File)
 			}
 		}
 	}
+	if err := b.validateMedia(check); err != nil {
+		return b, err
+	}
 	if err := validateDeviceChunks(b, check); err != nil {
 		return b, err
 	}
@@ -435,7 +477,11 @@ func (s Service) Restore(ctx context.Context, directory string) error {
 	return s.restoreDirectory(ctx, directory, false)
 }
 
-func (s Service) restoreDirectory(ctx context.Context, directory string, persistYAML bool) (resultErr error) {
+func (s Service) restoreDirectory(ctx context.Context, directory string, persistYAML bool) error {
+	return s.restoreDirectoryWithImages(ctx, directory, persistYAML, nil)
+}
+
+func (s Service) restoreDirectoryWithImages(ctx context.Context, directory string, persistYAML bool, images map[string]string) (resultErr error) {
 	defer func() {
 		if resultErr != nil {
 			resultErr = failure("stack bundle restore failed", resultErr)
@@ -452,13 +498,26 @@ func (s Service) restoreDirectory(ctx context.Context, directory string, persist
 	if b.Protection != nil {
 		return failure("snapshot requires a password", nil)
 	}
-	release, err := s.Store.ClaimStackOperation(ctx, b.Stack.Name)
+	replacements, err := s.prepareRestoreDeviceImages(ctx, directory, &b, images)
+	if err != nil {
+		return err
+	}
+	var selected []string
+	for _, member := range b.members() {
+		selected = append(selected, member.Registration.Name)
+	}
+	release, err := s.claimStacks(ctx, selected)
 	if err != nil {
 		return err
 	}
 	defer func() { resultErr = errors.Join(resultErr, release()) }()
-	if _, err := s.Store.StackRegistration(ctx, b.Stack.Name); !errors.Is(err, identifier.ErrNotFound) {
-		return failure("restore requires the original stack to be removed", err)
+	for _, name := range selected {
+		if _, err := s.Store.StackRegistration(ctx, name); !errors.Is(err, identifier.ErrNotFound) {
+			return failure("restore requires the original stack to be removed", err)
+		}
+	}
+	if err := s.checkMediaConflicts(ctx, b); err != nil {
+		return err
 	}
 	if err := s.checkDeviceConflicts(ctx, b); err != nil {
 		return err
@@ -487,8 +546,11 @@ func (s Service) restoreDirectory(ctx context.Context, directory string, persist
 		}
 		names = append(names, name)
 	}
+	if err := s.prepareGroupDefault(ctx, &b); err != nil {
+		return err
+	}
 	for _, network := range b.Networks {
-		if !validName(network.ID) || !validName(network.Name) || network.Stack != b.Stack.Name {
+		if !validName(network.ID) || !validName(network.Name) || (!b.ownsStack(network.Stack) && !(len(b.Group) > 0 && network.Stack == "" && network.Name == "default")) {
 			return failure("bundle network identity is invalid", nil)
 		}
 		for _, target := range []string{network.ID, network.Name} {
@@ -502,14 +564,23 @@ func (s Service) restoreDirectory(ctx context.Context, directory string, persist
 		ids = append(ids, chunk.Spec.ID)
 	}
 	if s.WithClaims != nil {
-		return s.WithClaims(ctx, ids, func(ctx context.Context) error { return s.restore(ctx, directory, b, names, persistYAML) })
+		return s.WithClaims(ctx, ids, func(ctx context.Context) error {
+			return s.restoreWithDeviceImages(ctx, directory, b, names, persistYAML, replacements)
+		})
 	}
-	return s.restore(ctx, directory, b, names, persistYAML)
+	return s.restoreWithDeviceImages(ctx, directory, b, names, persistYAML, replacements)
 }
 
-func (s Service) restore(ctx context.Context, directory string, b Bundle, names []string, persistYAML bool) (resultErr error) {
+func (s Service) restore(ctx context.Context, directory string, b Bundle, names []string, persistYAML bool) error {
+	return s.restoreWithDeviceImages(ctx, directory, b, names, persistYAML, restoreDeviceImages{})
+}
+
+func (s Service) restoreWithDeviceImages(ctx context.Context, directory string, b Bundle, names []string, persistYAML bool, replacements restoreDeviceImages) (resultErr error) {
 	bindings, err := checkpointPowerBindings(ctx, directory, b)
 	if err != nil {
+		return err
+	}
+	if err := b.validateMediaBindings(bindings); err != nil {
 		return err
 	}
 	unregistered := make(map[string]bool)
@@ -519,7 +590,7 @@ func (s Service) restore(ctx context.Context, directory string, b Bundle, names 
 		}
 	}()
 	for _, chunk := range b.Machines {
-		if err := s.Store.ValidateMachineRegistration(ctx, chunk.Spec); err != nil {
+		if err := s.Store.ValidateMachineRegistration(ctx, machineWithoutMedia(chunk.Spec)); err != nil {
 			return err
 		}
 	}
@@ -529,44 +600,8 @@ func (s Service) restore(ctx context.Context, directory string, b Bundle, names 
 	}
 	defer func() { resultErr = errors.Join(resultErr, root.Close()) }()
 	slices.Sort(names)
-	if b.StackYAML != nil {
-		b.Stack.Source = filepath.Join(directory, "stack.yaml")
-		if persistYAML {
-			yamlDir, err := os.MkdirTemp(s.Store.Dir(), "stack-manifest-")
-			if err != nil {
-				return err
-			}
-			unregistered[yamlDir] = true
-			target := filepath.Join(yamlDir, "stack.yaml")
-			if err := copyFile(ctx, b.Stack.Source, target); err != nil {
-				return err
-			}
-			if err := syncDir(yamlDir); err != nil {
-				return err
-			}
-			if err := syncDir(s.Store.Dir()); err != nil {
-				return err
-			}
-			b.Stack.Source = target
-		}
-	} else {
-		// Bundles produced before stack YAML capture retain legacy restore behavior.
-		b.Stack.Source = ""
-		b.Stack.SourceDigest = ""
-	}
-	if len(b.Stack.MachineOrder) == 0 {
-		b.Stack.MachineOrder = names
-	}
-	if b.SSHKey != nil {
-		if err := s.Store.PutKey(ctx, identity.Key{ID: b.SSHKey.ID, Seed: b.SSHKey.Seed}); err != nil {
-			return err
-		}
-	}
-	if err := s.Store.UpsertStackRegistration(ctx, b.Stack); err != nil {
+	if err := s.registerGroupWithManifests(ctx, &b, directory, persistYAML, unregistered, names, replacements.manifests); err != nil {
 		return err
-	}
-	if persistYAML && b.StackYAML != nil {
-		delete(unregistered, filepath.Dir(b.Stack.Source))
 	}
 	// Retain partial restores under the stack registration for normal stack down
 	// cleanup. Never overwrite another machine or silently cold boot a failure.
@@ -578,12 +613,12 @@ func (s Service) restore(ctx context.Context, directory string, b Bundle, names 
 			return err
 		}
 	}
-	if err := s.restoreDevices(ctx, b, root); err != nil {
+	if err := s.restoreDevicesWithLibraries(ctx, b, root, replacements.libraries); err != nil {
 		return err
 	}
 	for _, name := range names {
 		chunk := b.Machines[name]
-		m := chunk.Spec
+		m := machineWithoutMedia(chunk.Spec)
 		for i := range m.Devices {
 			m.Devices[i].Library = filepath.Join(s.Store.Dir(), "devices", m.Devices[i].DeviceID, "library.so")
 		}
@@ -636,9 +671,14 @@ func (s Service) restore(ctx context.Context, directory string, b Bundle, names 
 			return err
 		}
 	}
-	// Bind fresh lifecycle authority before any restored device can attach.
-	if err := s.Store.SetStackDeviceLifecycle(ctx, b.Stack.Name, true); err != nil {
+	if err := s.restoreMedia(ctx, b, root); err != nil {
 		return err
+	}
+	// Bind fresh lifecycle authority before any restored device can attach.
+	for _, member := range b.members() {
+		if err := s.Store.SetStackDeviceLifecycle(ctx, member.Registration.Name, true); err != nil {
+			return err
+		}
 	}
 	for _, name := range names {
 		chunk := b.Machines[name]

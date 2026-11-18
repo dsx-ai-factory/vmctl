@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-License-Identifier: MIT
+version: '0.6'
+name: checkpoint-group-compute
+networks:
+  checkpoint-group-link:
+    name: checkpoint-group-link
+    external: true
+vms:
+  checkpoint-group-node:
+    image: library/ubuntu-26.04-amd64:latest
+    accelerator: kvm
+    cpu_model: host
+    cpus: 1
+    memory_mib: 1024
+    allow_egress: true
+    nics:
+      - network: checkpoint-group-link
+        mac: '02:00:00:60:01:01'
+    wait_ready: true
+    ready_timeout: 3m

@@ -75,11 +75,23 @@ func (s Service) Relayer(ctx context.Context, input, output string) (resultErr e
 			return err
 		}
 	}
+	for _, member := range b.Group {
+		if member.YAML != nil {
+			if err := copyAsset(*member.YAML); err != nil {
+				return err
+			}
+		}
+	}
 	for _, d := range b.Devices {
 		for _, f := range d.Files {
 			if err := copyAsset(f); err != nil {
 				return err
 			}
+		}
+	}
+	for _, media := range b.Media {
+		if err := copyAsset(media.File); err != nil {
+			return err
 		}
 	}
 	for name, m := range b.Machines {
@@ -128,7 +140,13 @@ func (s Service) Relayer(ctx context.Context, input, output string) (resultErr e
 		m.BaseImage = parent.Hash
 		b.Machines[name] = m
 	}
-	b.Version = Version
+	if len(b.Media) > 0 {
+		b.Version = mediaVersion
+	} else if len(b.Group) > 0 {
+		b.Version = groupVersion
+	} else {
+		b.Version = Version
+	}
 	data, err := json.MarshalIndent(b, "", "  ")
 	if err != nil {
 		return err

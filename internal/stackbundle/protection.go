@@ -41,7 +41,7 @@ func (b Bundle) ValidateProtection() error {
 	if err != nil || len(hash) != sha256.Size {
 		return failure("protected snapshot checksum is invalid", err)
 	}
-	if b.SSHKey != nil || b.Stack.SSHKeyID != "" || b.Stack.Name != "" || b.StackYAML != nil || len(b.Machines) != 0 || len(b.Devices) != 0 || len(b.Networks) != 0 {
+	if len(b.Media) != 0 || len(b.Group) != 0 || b.SSHKey != nil || b.Stack.SSHKeyID != "" || b.Stack.Name != "" || b.StackYAML != nil || len(b.Machines) != 0 || len(b.Devices) != 0 || len(b.Networks) != 0 {
 		return failure("protected snapshot contains unexpected plaintext metadata", nil)
 	}
 	return nil
@@ -99,6 +99,11 @@ func writeProtectedBundle(ctx context.Context, directory string, output io.Write
 	if b.StackYAML != nil {
 		files[b.StackYAML.Path] = *b.StackYAML
 	}
+	for _, member := range b.Group {
+		if member.YAML != nil {
+			files[member.YAML.Path] = *member.YAML
+		}
+	}
 	for _, m := range b.Machines {
 		for _, f := range m.Files {
 			files[f.Path] = f
@@ -108,6 +113,9 @@ func writeProtectedBundle(ctx context.Context, directory string, output io.Write
 		for _, f := range d.Files {
 			files[f.Path] = f
 		}
+	}
+	for _, media := range b.Media {
+		files[media.File.Path] = media.File
 	}
 	names := make([]string, 0, len(files))
 	for name := range files {
@@ -422,7 +430,11 @@ func (s Service) FreezeProtected(ctx context.Context, stack, output, password st
 	})
 }
 
-func (s Service) RestoreProtected(ctx context.Context, directory, password string) (resultErr error) {
+func (s Service) RestoreProtected(ctx context.Context, directory, password string) error {
+	return s.restoreProtectedWithImages(ctx, directory, password, nil)
+}
+
+func (s Service) restoreProtectedWithImages(ctx context.Context, directory, password string, images map[string]string) (resultErr error) {
 	staging, err := os.MkdirTemp(s.Store.Dir(), ".stack-restore-")
 	if err != nil {
 		return err
@@ -432,5 +444,5 @@ func (s Service) RestoreProtected(ctx context.Context, directory, password strin
 	if err := Unprotect(ctx, directory, plain, password); err != nil {
 		return err
 	}
-	return s.restoreDirectory(ctx, plain, true)
+	return s.restoreDirectoryWithImages(ctx, plain, true, images)
 }

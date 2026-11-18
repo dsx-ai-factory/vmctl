@@ -430,3 +430,96 @@ func TestPrepareImageDoesNotCheckGuestArchitectureForChipAttachments(t *testing.
 		t.Fatal("chip attachment prevented image update")
 	}
 }
+
+func TestPrepareImageUpdatesCheckpointCapabilityWithoutReplacingIdentity(t *testing.T) {
+	s, ref, _ := imageService(t, true)
+	original, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	retained := filepath.Join(s.Store.Dir(), "devices", original.ID, "files", "retained")
+	if err = os.WriteFile(retained, []byte("firmware"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	b, err := devicetest.Bundle("amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Metadata.Device.Filesystem = true
+	for name, p := range b.Metadata.Device.Ports {
+		p.Checkpoint = true
+		b.Metadata.Device.Ports[name] = p
+	}
+	b.Config, err = deviceartifact.Encode(b.Metadata)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := ref.Context().Tag("checkpoint")
+	if _, err = s.Packages.Registry.Push(t.Context(), replacement, []deviceartifact.Bundle{b}, false); err != nil {
+		t.Fatal(err)
+	}
+	candidate, err := s.PrepareImage(t.Context(), "lab", "simple0", replacement.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if candidate.ID != original.ID || !reflect.DeepEqual(candidate.Ports, original.Ports) || !candidate.Descriptor.Ports["left"].Checkpoint {
+		t.Fatal("checkpoint update changed identity or lost capability")
+	}
+	if err = s.Store.UpdateDeviceImages(t.Context(), "lab", []domain.DeviceImageUpdate{{Expected: original, Desired: candidate}}); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := s.Resolve(t.Context(), original.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !saved.Descriptor.Ports["left"].Checkpoint || !reflect.DeepEqual(saved.Ports, original.Ports) {
+		t.Fatal("descriptor update was not persisted")
+	}
+	data, err := os.ReadFile(retained)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "firmware" {
+		t.Fatal("persistent device state changed")
+	}
+	// A normal package rollback may remove checkpoint hooks without changing PCI hardware.
+	rollback, err := s.PrepareImage(t.Context(), "lab", "simple0", ref.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Store.UpdateDeviceImages(t.Context(), "lab", []domain.DeviceImageUpdate{{Expected: saved, Desired: rollback}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPrepareImageRetainsRestoredLibraryAndRejectsCorruption(t *testing.T) {
+	s, ref, _ := imageService(t)
+	original, err := s.EnsureImage(t.Context(), "lab", "simple0", ref.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(original.Library)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored := original
+	restored.Library = filepath.Join(t.TempDir(), "restored.so")
+	if err := os.WriteFile(restored.Library, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	entry, err := s.Packages.Resolve(t.Context(), original.ImageDigest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	declared := origin{image: original.Image}
+	again, err := s.adopt(t.Context(), restored, declared, entry)
+	if err != nil || !reflect.DeepEqual(restored, again) {
+		t.Fatalf("relocated verified library changed identity: %v", err)
+	}
+	if err := os.WriteFile(restored.Library, []byte("modified"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.adopt(t.Context(), restored, declared, entry); err == nil {
+		t.Fatal("modified restored library accepted")
+	}
+}

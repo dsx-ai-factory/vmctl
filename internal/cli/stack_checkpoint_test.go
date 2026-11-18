@@ -74,3 +74,19 @@ func TestStackRepairCheckpointDispatch(t *testing.T) {
 		t.Fatalf("output=%q", out.String())
 	}
 }
+
+func TestStackSnapshotGroupDispatch(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "snapshot")
+	var out, errout bytes.Buffer
+	called := false
+	command := NewWithRuntimeFactory(&out, &errout, func(context.Context, app.Scope) (app.Runtime, error) {
+		return app.Runtime{StateDir: dir, Stacks: app.StackService{Freeze: func(_ context.Context, selector, output string) error {
+			called = selector == "compute,fabric" && output == path
+			return nil
+		}}, Close: func() error { return nil }}, nil
+	})
+	if code := command.Run(t.Context(), []string{"--state-dir", dir, "stack", "snapshot", "compute,fabric", "--output", path, "--insecure"}); code != 0 || !called {
+		t.Fatalf("code=%d called=%v error=%s", code, called, errout.String())
+	}
+}

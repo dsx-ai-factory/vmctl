@@ -602,6 +602,7 @@ func TestQMPMonitorNetdevCleanupTreatsStructuredMissingErrorAsConverged(t *testi
 }
 
 type qmpTestReply struct {
+	capabilityDelay    time.Duration
 	arguments          map[string]any
 	command            string
 	result             any
@@ -663,6 +664,9 @@ func scriptedQMP(t *testing.T, replies ...qmpTestReply) (func(context.Context, s
 					} else {
 						response = map[string]any{"return": reply.result}
 					}
+				}
+				if want == "qmp_capabilities" && reply.capabilityDelay != 0 {
+					time.Sleep(reply.capabilityDelay)
 				}
 				if err := writer.Encode(response); err != nil {
 					runErr = err

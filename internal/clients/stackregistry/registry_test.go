@@ -200,7 +200,7 @@ func TestRejectsCorruptSourceAndCancelledPush(t *testing.T) {
 }
 
 func TestPullRejectsUntrustedMetadataAndCleansStaging(t *testing.T) {
-	for _, kind := range []string{"traversal", "checksum", "size", "version"} {
+	for _, kind := range []string{"traversal", "checksum", "size", "version", "config-bound"} {
 		t.Run(kind, func(t *testing.T) {
 			ref := localRegistry(t)
 			c := Client{}
@@ -230,8 +230,11 @@ func TestPullRejectsUntrustedMetadataAndCleansStaging(t *testing.T) {
 				f.Size--
 			case "version":
 				b.Version = -1
+			case "config-bound":
+				m.Spec.Env = map[string]string{"OVERSIZED": strings.Repeat("x", maxConfig+1)}
 			}
 			m.Files["disk.qcow2"] = f
+			b.Machines["control"] = m
 			config, err = json.Marshal(b)
 			if err != nil {
 				t.Fatal(err)
@@ -372,5 +375,68 @@ func TestPullLegacyGzipStack(t *testing.T) {
 	}
 	if _, err := stackbundle.Read(t.Context(), output); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestGroupSSHKeysRequireProtection(t *testing.T) {
+	for _, key := range []stackbundle.StackMember{
+		{Registration: domain.StackRegistration{Name: "fabric", SSHKeyID: "key"}},
+		{Registration: domain.StackRegistration{Name: "fabric"}, Key: &stackbundle.SnapshotKey{ID: "key", Seed: []byte("private")}},
+	} {
+		_, err := chunks(stackbundle.Bundle{Group: []stackbundle.StackMember{key}})
+		if err == nil || err.Error() != "stack SSH keys require a protected snapshot" {
+			t.Fatalf("group key protection error: %v", err)
+		}
+	}
+}
+
+func TestChunksIncludeReadOnlyBMCMedia(t *testing.T) {
+	b := stackbundle.Bundle{Media: map[string]stackbundle.Media{"media-id": {File: stackbundle.File{Path: "cluster/.media/media-id/disk.raw", SHA256: strings.Repeat("a", 64), Size: 4096}}}}
+	files, err := chunks(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 1 || files[0] != b.Media["media-id"].File {
+		t.Fatal("OCI transport omitted BMC media")
+	}
+}
+
+func TestRoundTripConfigLargerThanOneMiB(t *testing.T) {
+	source := fixture(t, "large-config-")
+	b, err := stackbundle.Read(t.Context(), source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Large stacks accumulate hardware and device descriptors. A metadata value
+	// reproduces their config size without allocating large guest disk fixtures.
+	m := b.Machines["control"]
+	m.Spec.Env = map[string]string{"CHECKPOINT_METADATA": strings.Repeat("x", (1<<20)+1024)}
+	b.Machines["control"] = m
+	raw, err := json.Marshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) <= 1<<20 {
+		t.Fatal("fixture does not cross old config limit")
+	}
+	if err := os.WriteFile(filepath.Join(source, "bundle.json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	c := Client{}
+	ref := localRegistry(t)
+	h, err := c.Push(t.Context(), ref, source, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := filepath.Join(t.TempDir(), "restored")
+	if got, err := c.Pull(t.Context(), ref.Context().Digest(h), output); err != nil || got != h {
+		t.Fatalf("large-config pull: %s %v", got, err)
+	}
+	restored, err := stackbundle.Read(t.Context(), output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restored.Machines["control"].Spec.Env["CHECKPOINT_METADATA"] != m.Spec.Env["CHECKPOINT_METADATA"] {
+		t.Fatal("large config lost state")
 	}
 }

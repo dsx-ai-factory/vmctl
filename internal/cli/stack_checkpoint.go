@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/stackbundle"
@@ -46,6 +47,17 @@ func (c *CLI) stackCheckpoint(ctx context.Context, command string, args []string
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "stack checkpoint arguments are invalid", Hint: "use 'vm stack freeze <stack> --output <directory>' or 'vm stack restore <directory>'"})
 	}
 	service := c.stackApplicationService()
+	images := map[string]string{}
+	for _, value := range options.deviceImages {
+		name, image, ok := strings.Cut(value, "=")
+		if !ok || name == "" || image == "" || strings.ContainsAny(name, "\r\n") {
+			return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "checkpoint device image option is invalid", Hint: "use --device-image stack/device=image"})
+		}
+		if _, exists := images[name]; exists {
+			return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "checkpoint device image is specified more than once", Fields: []diagnostic.Field{{Label: "device", Value: name}}})
+		}
+		images[name] = image
+	}
 	path := options.bundleOutput
 	if command == "restore" {
 		path = args[0]
@@ -65,6 +77,24 @@ func (c *CLI) stackCheckpoint(ctx context.Context, command string, args []string
 			return c.fail(checkErr)
 		}
 		protected = encrypted
+	}
+	if command == "restore" && len(images) != 0 {
+		if service.RestoreWithDeviceImages == nil {
+			return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "checkpoint device image replacement is unavailable"})
+		}
+		password := ""
+		if protected {
+			var passwordErr error
+			password, passwordErr = c.snapshotPassword(false)
+			if passwordErr != nil {
+				return c.fail(passwordErr)
+			}
+		}
+		if err := service.RestoreWithDeviceImages(ctx, path, password, images); err != nil {
+			return c.fail(err)
+		}
+		c.printStdoutf("%s\n", path)
+		return 0
 	}
 	if protected {
 		password, passwordErr := c.snapshotPassword(command == "freeze")

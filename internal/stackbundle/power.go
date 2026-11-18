@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 
 	"github.com/NVIDIA/vmctl/internal/domain"
@@ -17,14 +18,33 @@ import (
 
 // checkpointPowerBindings reads only the captured relationships. Restoring a
 // checkpoint must not require the original image/device build directories.
-func checkpointPowerBindings(ctx context.Context, directory string, b Bundle) (_ []domain.PowerBinding, resultErr error) {
+func checkpointPowerBindings(ctx context.Context, directory string, b Bundle) ([]domain.PowerBinding, error) {
+	var result []domain.PowerBinding
+	targets := map[string]bool{}
+	for _, member := range b.members() {
+		part := Bundle{Stack: member.Registration, StackYAML: member.YAML, Machines: b.Machines}
+		bindings, err := checkpointMemberPowerBindings(ctx, directory, part)
+		if err != nil {
+			return nil, err
+		}
+		for _, binding := range bindings {
+			if targets[binding.TargetMachineID] {
+				return nil, failure("checkpoint power relationship is invalid", fmt.Errorf("duplicate power target %s", binding.TargetMachineID))
+			}
+			targets[binding.TargetMachineID] = true
+			result = append(result, binding)
+		}
+	}
+	return result, nil
+}
+func checkpointMemberPowerBindings(ctx context.Context, directory string, b Bundle) (_ []domain.PowerBinding, resultErr error) {
 	if b.StackYAML == nil {
 		return nil, nil
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if b.StackYAML.Path != "stack.yaml" {
+	if b.StackYAML.Path != "stack.yaml" && b.StackYAML.Path != filepath.Join("stacks", b.Stack.Name+".yaml") {
 		return nil, failure("checkpoint stack YAML path is invalid", nil)
 	}
 	root, err := os.OpenRoot(directory)
@@ -32,7 +52,7 @@ func checkpointPowerBindings(ctx context.Context, directory string, b Bundle) (_
 		return nil, err
 	}
 	defer func() { resultErr = errors.Join(resultErr, root.Close()) }()
-	data, err := root.ReadFile("stack.yaml")
+	data, err := root.ReadFile(b.StackYAML.Path)
 	if err != nil {
 		return nil, err
 	}

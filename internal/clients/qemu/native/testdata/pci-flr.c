@@ -30,7 +30,7 @@ void error_report(const char *fmt, ...) { abort(); }
 void warn_report(const char *fmt, ...) { abort(); }
 void msix_notify(PCIDevice *dev, unsigned vector) { abort(); }
 void pci_set_irq(PCIDevice *dev, int level) { abort(); }
-MemTxResult address_space_rw(AddressSpace *as, hwaddr addr, MemTxAttrs attrs,
+MemTxResult address_space_rw(const AddressSpace *as, hwaddr addr, MemTxAttrs attrs,
                              void *buf, hwaddr len, bool is_write) { abort(); }
 uint16_t pcie_sriov_num_vfs(PCIDevice *dev) { return 0; }
 void pcie_sriov_pf_reset(PCIDevice *dev) { abort(); }
@@ -40,10 +40,10 @@ QEMU_DEFINE_CO_TLS(struct rcu_reader_data, rcu_reader)
 unsigned long rcu_gp_ctr;
 QemuEvent rcu_gp_event;
 void qemu_event_set(QemuEvent *event) { abort(); }
-int64_t address_space_cache_init(MemoryRegionCache *cache, AddressSpace *as,
+int64_t address_space_cache_init(MemoryRegionCache *cache, const AddressSpace *as,
                                  hwaddr addr, hwaddr len, bool is_write)
 { abort(); }
-void address_space_cache_invalidate(MemoryRegionCache *cache, hwaddr addr,
+void address_space_cache_invalidate(const MemoryRegionCache *cache, hwaddr addr,
                                      hwaddr len) { abort(); }
 void address_space_cache_destroy(MemoryRegionCache *cache) { abort(); }
 
@@ -117,11 +117,14 @@ int main(void)
 {
     VMCTLPCI devices[2] = {0}, previous = {0};
     uint8_t config[2][PCI_CONFIG_SPACE_SIZE] = {{0}};
+    uint8_t compare_masks[2][PCI_CONFIG_SPACE_SIZE];
+    memset(compare_masks, 0xff, sizeof(compare_masks));
     uint8_t masks[2][PCI_CONFIG_SPACE_SIZE] = {{0}};
     QEMUBH irq_bh[2] = {{0}}, event_bh[2] = {{0}};
     for (unsigned i = 0; i < 2; i++) {
         VMCTLPCI *s = &devices[i];
         s->parent_obj.config = config[i];
+        s->parent_obj.cmask = compare_masks[i];
         s->parent_obj.wmask = masks[i];
         s->parent_obj.exp.exp_cap = 0x80;
         s->parent_obj.msix_cap = 0x40;

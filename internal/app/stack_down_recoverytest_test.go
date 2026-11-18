@@ -249,3 +249,30 @@ func TestStackDownRemovesQEMUOverlayWhenShutdownFinishesAtDeadline(t *testing.T)
 		t.Fatalf("machine storage after stack down stat error = %v, want not found", err)
 	}
 }
+
+// Forced teardown is the documented recovery path after a checkpoint boot
+// fails. It must not attempt to replay that boot before deleting the stack.
+func TestStackDownForceRemovesInterruptedCheckpointRestore(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	const id = "bb000000-0000-4000-8000-000000000024"
+	machine := domain.Machine{ID: id, Name: "node", Stack: "checkpoint", State: domain.MachineStopped,
+		BootIntent: &domain.BootIntent{ID: "restore", Lifetime: domain.BootOnce, Option: domain.BootOption{Source: domain.BootDisk}, RestoreExecution: "/saved/execution.bin", LeavePaused: true}}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	machines := lifecycle.NewMachineService(store, nil, nil, nil)
+	runtime := NewStackRuntime(StackRuntimeConfig{Store: store, KillMachine: machines.Kill, DestroyMachine: machines.Destroy})
+	stacks := vmstack.NewStackService(store, runtime)
+	s := stackApplication{config: StackServiceConfig{Reconcile: machines.RecoverAll, DownResolved: stacks.Down}}
+	if _, err := s.down(t.Context(), vmstack.Config{Name: "checkpoint", VMs: map[string]vmstack.VMConfig{"node": {}}}, vmstack.DownOptions{Force: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Resolve(t.Context(), id); !errors.Is(err, identifier.ErrNotFound) {
+		t.Fatalf("partial restore remains: %v", err)
+	}
+}

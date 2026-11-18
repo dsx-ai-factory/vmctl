@@ -21,26 +21,31 @@ func keyProtectionRequired() error {
 }
 
 func (b Bundle) validateSSHKey() error {
-	if b.SSHKey == nil {
-		if b.Stack.SSHKeyID != "" {
-			return failure("snapshot is missing its stack SSH key", nil)
+	for _, member := range b.members() {
+		if member.Key == nil {
+			if member.Registration.SSHKeyID != "" {
+				return failure("snapshot is missing its stack SSH key", nil)
+			}
+			continue
 		}
-		return nil
-	}
-	if b.Version < 3 {
-		return failure("snapshot SSH keys require format 3", nil)
-	}
-	if b.SSHKey.ID != b.Stack.SSHKeyID {
-		return failure("snapshot SSH key does not match its stack", nil)
-	}
-	key := identity.Key{ID: b.SSHKey.ID, Seed: b.SSHKey.Seed}
-	public, err := key.PublicKey()
-	if err != nil {
-		return err
-	}
-	for _, machine := range b.Machines {
-		if err := identity.SamePublicKey(machine.Spec.Env[guestenv.SSHAuthorizedKeyEnvironment], public); err != nil {
-			return failure("snapshot machine does not authorize its stack SSH key", nil)
+		if b.Version < 3 {
+			return failure("snapshot SSH keys require format 3", nil)
+		}
+		if member.Key.ID != member.Registration.SSHKeyID {
+			return failure("snapshot SSH key does not match its stack", nil)
+		}
+		key := identity.Key{ID: member.Key.ID, Seed: member.Key.Seed}
+		public, err := key.PublicKey()
+		if err != nil {
+			return err
+		}
+		for _, machine := range b.Machines {
+			if machine.Spec.Stack != member.Registration.Name {
+				continue
+			}
+			if err := identity.SamePublicKey(machine.Spec.Env[guestenv.SSHAuthorizedKeyEnvironment], public); err != nil {
+				return failure("snapshot machine does not authorize its stack SSH key", nil)
+			}
 		}
 	}
 	return nil

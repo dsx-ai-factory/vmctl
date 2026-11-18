@@ -51,25 +51,26 @@ type DownResolvedStack func(context.Context, vmstack.Config, vmstack.DownOptions
 type LookupEnvironment func(string) (string, bool)
 
 type StackService struct {
-	RepairCheckpoint func(context.Context, string, string) error
-	Relayer          func(context.Context, string, string) error
-	FreezeProtected  func(context.Context, string, string, string) error
-	RestoreProtected func(context.Context, string, string) error
-	PushBundle       func(context.Context, name.Reference, string, bool) (string, error)
-	PullBundle       func(context.Context, name.Reference, string) (string, error)
-	Freeze           func(context.Context, string, string) error
-	Restore          func(context.Context, string) error
-	Build            BuildStack
-	Push             PushStack
-	Pull             PullStack
-	PrepareUp        PrepareStackUp
-	Up               ApplyStackUp
-	List             ListStack
-	ListDeployments  ListStackDeployments
-	Inspect          InspectStackDeployment
-	DownRegistered   DownRegisteredStack
-	Stop             StopStack
-	Down             DownStack
+	RestoreWithDeviceImages func(context.Context, string, string, map[string]string) error
+	RepairCheckpoint        func(context.Context, string, string) error
+	Relayer                 func(context.Context, string, string) error
+	FreezeProtected         func(context.Context, string, string, string) error
+	RestoreProtected        func(context.Context, string, string) error
+	PushBundle              func(context.Context, name.Reference, string, bool) (string, error)
+	PullBundle              func(context.Context, name.Reference, string) (string, error)
+	Freeze                  func(context.Context, string, string) error
+	Restore                 func(context.Context, string) error
+	Build                   BuildStack
+	Push                    PushStack
+	Pull                    PullStack
+	PrepareUp               PrepareStackUp
+	Up                      ApplyStackUp
+	List                    ListStack
+	ListDeployments         ListStackDeployments
+	Inspect                 InspectStackDeployment
+	DownRegistered          DownRegisteredStack
+	Stop                    StopStack
+	Down                    DownStack
 }
 
 type StackServiceConfig struct {
@@ -684,8 +685,12 @@ func (s stackApplication) inspectDeployment(ctx context.Context, request StackTa
 }
 
 func (s stackApplication) downRegistered(ctx context.Context, request StackTargetRequest) (StackResponse, error) {
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
-		return StackResponse{}, err
+	// Force must reach teardown claims before recovery can resume a pending
+	// boot or reject an interrupted checkpoint restore.
+	if !request.Force {
+		if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
+			return StackResponse{}, err
+		}
 	}
 	result, err := s.config.DownRegisteredResolved(ctx, request.Name, vmstack.DownOptions{Force: request.Force, RemoveVolumes: request.Volumes})
 	return StackResponse{Result: result}, err
@@ -723,8 +728,12 @@ func (s stackApplication) stop(ctx context.Context, config vmstack.Config, targe
 }
 
 func (s stackApplication) down(ctx context.Context, config vmstack.Config, options vmstack.DownOptions) (StackResponse, error) {
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
-		return StackResponse{}, err
+	// Force must reach teardown claims before recovery can resume a pending
+	// boot or reject an interrupted checkpoint restore.
+	if !options.Force {
+		if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
+			return StackResponse{}, err
+		}
 	}
 	result, err := s.config.DownResolved(ctx, config, options)
 	return StackResponse{Result: result}, err

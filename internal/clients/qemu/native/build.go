@@ -31,7 +31,7 @@ var buildScript string
 var frontend string
 
 // QEMUVersion is the upstream release that prepare.sh and build.sh pin.
-const QEMUVersion = "10.2.4"
+const QEMUVersion = "11.1.0"
 
 // BuildID changes whenever the pinned source, frontend, recipe, or host ISA changes.
 func BuildID() string {

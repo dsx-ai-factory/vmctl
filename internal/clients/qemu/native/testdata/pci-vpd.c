@@ -21,7 +21,7 @@ QEMUBH *qemu_bh_new_full(QEMUBHFunc *cb, void *opaque, const char *name,
 void qemu_bh_delete(QEMUBH *bh) { abort(); }
 void error_report(const char *fmt, ...) { abort(); }
 void msix_notify(PCIDevice *dev, unsigned vector) { abort(); }
-MemTxResult address_space_rw(AddressSpace *as, hwaddr addr, MemTxAttrs attrs,
+MemTxResult address_space_rw(const AddressSpace *as, hwaddr addr, MemTxAttrs attrs,
                              void *buf, hwaddr len, bool is_write) { abort(); }
 
 
@@ -78,8 +78,11 @@ int main(void)
     uint8_t config[PCI_CONFIG_SPACE_SIZE] = {0};
     uint8_t other_config[PCI_CONFIG_SPACE_SIZE] = {0};
     uint8_t masks[PCI_CONFIG_SPACE_SIZE] = {0};
+    uint8_t compare_masks[PCI_CONFIG_SPACE_SIZE];
+    memset(compare_masks, 0xff, sizeof(compare_masks));
     first.parent_obj.config = config;
     first.parent_obj.wmask = masks;
+    first.parent_obj.cmask = compare_masks;
     first.handle = 1;
     first.no_intx = true;
     first.pci_vpd_offset = 0x40;
@@ -91,6 +94,7 @@ int main(void)
     config[0x40] = PCI_CAP_ID_VPD;
     config[0x41] = 0x80;
     pci_set_word(masks + 0x42, 0xfffc);
+    vmctl_vpd_reset(&first);
     vmctl_dma_owner = &previous;
 
     vmctl_write_config(&first.parent_obj, 0x42, 4, 2);
@@ -104,6 +108,21 @@ int main(void)
     assert(vmctl_read_config(&first.parent_obj, 0x45, 1) == 1);
     assert(vmctl_read_config(&first.parent_obj, 0x46, 2) == 0x1234);
     assert(reads == 1); /* Polling and data reads do not call the model. */
+
+    /* A guest-read VPD dword differs from a fresh destination's zero data.
+     * Exercise QEMU's readonly PCI migration comparison on the whole cap. */
+    uint8_t destination[PCI_CONFIG_SPACE_SIZE];
+    memcpy(destination, config, sizeof(destination));
+    memset(destination + 0x42, 0, 6);
+    for (unsigned i = 0x40; i < 0x48; i++) {
+        assert(((config[i] ^ destination[i]) & compare_masks[i] & ~masks[i]) == 0);
+    }
+    for (unsigned i = 0x44; i < 0x48; i++) {
+        assert(masks[i] == 0); /* Restore permission is not guest write permission. */
+    }
+    assert(compare_masks[0x40] == 0xff && compare_masks[0x41] == 0xff);
+    assert(compare_masks[0x42] == 0xff && compare_masks[0x43] == 0xff);
+    assert(((config[0x40] ^ (config[0x40] ^ 1)) & compare_masks[0x40]) != 0);
 
     /* Low-byte staging waits for the high-byte command. */
     vmctl_write_config(&first.parent_obj, 0x42, 8, 1);
