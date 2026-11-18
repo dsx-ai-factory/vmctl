@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -336,5 +337,47 @@ func TestBMCMediaRejectsMissingLaunchEvidence(t *testing.T) {
 				t.Fatalf("error=%v paused=%v", err, runtime.paused)
 			}
 		})
+	}
+}
+
+func TestRelayerPreservesBMCMedia(t *testing.T) {
+	s, input, _ := mediaFixture(t)
+	if _, err := s.Store.EjectMediaVolume(t.Context(), "two", "one", "media-1"); err != nil {
+		t.Fatal(err)
+	}
+	recordFixtureMediaLaunch(t, s)
+	if err := s.Freeze(t.Context(), "cluster", input); err != nil {
+		t.Fatal(err)
+	}
+	before, err := Read(t.Context(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := filepath.Join(t.TempDir(), "overlay")
+	if err := s.Relayer(t.Context(), input, output); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Read(t.Context(), output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Version != mediaVersion || !reflect.DeepEqual(before, got) {
+		t.Fatal("checkpoint metadata changed")
+	}
+	for id, media := range got.Media {
+		data, err := os.ReadFile(filepath.Join(output, media.File.Path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(data) != "immutable-"+id {
+			t.Fatalf("media content changed: %s", data)
+		}
+	}
+	original, err := Read(t.Context(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(before, original) {
+		t.Fatal("source changed")
 	}
 }
