@@ -34,8 +34,8 @@ func validateMediaAttachment(a domain.VolumeAttachment) error {
 	return nil
 }
 func (b Bundle) validateMedia(check func(File) error) error {
-	if len(b.Media) > 0 && b.Version != mediaVersion {
-		return failure("bundle virtual media requires format 5", nil)
+	if len(b.Media) > 0 && b.Version < mediaVersion {
+		return failure("bundle virtual media requires format 5 or later", nil)
 	}
 	machines := map[string]bool{}
 	for _, m := range b.Machines {
@@ -124,7 +124,7 @@ func (s Service) collectMedia(ctx context.Context, b *Bundle) error {
 		file.Path = filepath.Join(b.Stack.Name, ".media", v.ID, "disk.raw")
 		b.Media[v.ID] = Media{Spec: v, File: file}
 	}
-	if len(b.Media) > 0 {
+	if len(b.Media) > 0 && b.Version < mediaVersion {
 		b.Version = mediaVersion
 	}
 	if err := b.validateMedia(func(File) error { return nil }); err != nil {

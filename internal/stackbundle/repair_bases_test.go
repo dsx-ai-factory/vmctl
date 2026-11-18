@@ -257,7 +257,7 @@ func TestRepairCheckpointRestoresOnlyMatchingDeviceAuthority(t *testing.T) {
 	for _, conflict := range []bool{false, true} {
 		t.Run(map[bool]string{false: "repair", true: "conflict"}[conflict], func(t *testing.T) {
 			s, path, _ := legacyFixture(t)
-			d := domain.VirtualDevice{ID: "device-one", Name: "cluster/device", Stack: "cluster", Ports: []domain.DevicePort{{Name: "nic", BindingID: "binding-one"}}}
+			d := domain.VirtualDevice{ImageDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ID: "device-one", Name: "cluster/device", Stack: "cluster", Ports: []domain.DevicePort{{Name: "nic", BindingID: "binding-one"}}}
 			if err := s.Store.AddDevice(t.Context(), d); err != nil {
 				t.Fatal(err)
 			}
@@ -279,9 +279,7 @@ func TestRepairCheckpointRestoresOnlyMatchingDeviceAuthority(t *testing.T) {
 			if conflict {
 				original.Ports[0].BindingID = "different-binding"
 			}
-			file := b.Machines["one"].Files["disk.qcow2"]
-			file.Path = "cluster/.devices/device/library.so"
-			b.Devices = map[string]Device{"device": {Spec: original, Files: map[string]File{"library.so": file}, Policies: map[string]transport.Config{"nic": original.Ports[0].Policy}}}
+			b.Devices = map[string]Device{"device": {Spec: original, Files: map[string]File{}, Policies: map[string]transport.Config{"nic": original.Ports[0].Policy}}}
 			data, err := json.Marshal(b)
 			if err != nil {
 				t.Fatal(err)

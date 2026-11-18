@@ -361,7 +361,7 @@ func TestRelayerPreservesBMCMedia(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Version != mediaVersion || !reflect.DeepEqual(before, got) {
+	if got.Version != Version || !reflect.DeepEqual(before, got) {
 		t.Fatal("checkpoint metadata changed")
 	}
 	for id, media := range got.Media {
