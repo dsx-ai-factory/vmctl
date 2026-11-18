@@ -381,3 +381,114 @@ func TestRelayerPreservesBMCMedia(t *testing.T) {
 		t.Fatal("source changed")
 	}
 }
+
+func addEjectedInventoryMedia(t *testing.T, s Service, id string) {
+	t.Helper()
+	data := []byte("ejected inventory media")
+	path := filepath.Join(s.Store.Dir(), "volumes", id, "disk.raw")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	v := domain.Volume{ID: id, Name: id, Path: path, Type: domain.VolumeTypeMedia, Phase: domain.VolumeReady, OwnerBMCMachineID: "two", OwnerTargetID: "one", SizeBytes: int64(len(data)), ContentSHA256: fmt.Sprintf("%x", sha256.Sum256(data)), CreatedAt: time.Now()}
+	if err := s.Store.AddVolume(t.Context(), v); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFrozenMediaValidatesCompleteInventory(t *testing.T) {
+	for _, change := range []string{"added", "first", "removed", "replaced", "changed", "unchanged", "unrelated"} {
+		t.Run(change, func(t *testing.T) {
+			s, _, _ := fixture(t)
+			if err := s.Store.ConfigurePowerBinding(t.Context(), "two", "one", time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if change != "first" {
+				addEjectedInventoryMedia(t, s, "ejected")
+			}
+			machines, err := s.Store.List(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			b := Bundle{Stack: domain.StackRegistration{Name: "cluster"}, Machines: map[string]Machine{}}
+			for _, m := range machines {
+				b.Machines[m.Name] = Machine{Spec: m}
+			}
+			if err := s.collectMedia(t.Context(), &b); err != nil {
+				t.Fatal(err)
+			}
+			id := "ejected"
+			wantChange := change
+			switch change {
+			case "added", "first":
+				id = "new-media"
+				wantChange = "added"
+				addEjectedInventoryMedia(t, s, id)
+			case "unrelated":
+				v, err := s.Store.ResolveVolume(t.Context(), "ejected")
+				if err != nil {
+					t.Fatal(err)
+				}
+				v.ID, v.Name = "unrelated", "unrelated"
+				v.Path = filepath.Join(s.Store.Dir(), "volumes", v.ID, "disk.raw")
+				v.OwnerBMCMachineID, v.OwnerTargetID = "outside-bmc", "outside-target"
+				for _, id := range []string{v.OwnerBMCMachineID, v.OwnerTargetID} {
+					if err := s.Store.Add(t.Context(), domain.Machine{ID: id, Name: id, State: domain.MachineStopped}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := s.Store.ConfigurePowerBinding(t.Context(), v.OwnerBMCMachineID, v.OwnerTargetID, time.Now()); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.Store.AddVolume(t.Context(), v); err != nil {
+					t.Fatal(err)
+				}
+			case "removed", "replaced", "changed":
+				if _, err := s.Store.BeginMediaVolumeRemoval(t.Context(), "two", "one", id); err != nil {
+					t.Fatal(err)
+				}
+				if change == "removed" || change == "replaced" {
+					if err := s.Store.RemoveDeletingVolume(t.Context(), id); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if change == "replaced" {
+				addEjectedInventoryMedia(t, s, "replacement")
+				wantChange = "removed"
+			}
+			err = s.validateFrozenMedia(t.Context(), b, machines)
+			if change == "unchanged" || change == "unrelated" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			want := "virtual media inventory changed during checkpoint preparation\n  volume: " + id + "\n  change: " + wantChange + "\n  hint: retry the checkpoint to capture the current media inventory"
+			if err == nil || err.Error() != want {
+				t.Fatalf("error=%v, want %q", err, want)
+			}
+		})
+	}
+}
+
+func TestFreezeRejectsEjectedMediaAddedAfterPreparation(t *testing.T) {
+	s, path, _ := mediaFixture(t)
+	freeze := s.WithFrozen
+	s.WithFrozen = func(ctx context.Context, ids []string, capture func([]domain.Machine) error) error {
+		addEjectedInventoryMedia(t, s, "late-upload")
+		return freeze(ctx, ids, capture)
+	}
+	err := s.Freeze(t.Context(), "cluster", path)
+	if err == nil || !strings.Contains(err.Error(), "virtual media inventory changed during checkpoint preparation") {
+		t.Fatalf("error=%v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("published incomplete snapshot: %v", err)
+	}
+	if _, err := s.Store.ResolveVolume(t.Context(), "late-upload"); err != nil {
+		t.Fatalf("lost uploaded media: %v", err)
+	}
+}

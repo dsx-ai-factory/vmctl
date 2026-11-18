@@ -84,20 +84,35 @@ func (b Bundle) validateMedia(check func(File) error) error {
 	}
 	return nil
 }
-func (s Service) collectMedia(ctx context.Context, b *Bundle) error {
+
+// mediaInventory includes ejected media and either captured ownership endpoint.
+// Preparation and locked validation must use the same membership rule.
+func (s Service) mediaInventory(ctx context.Context, b Bundle) (map[string]domain.Volume, error) {
 	all, err := s.Store.ListVolumes(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	machines := map[string]bool{}
 	for _, m := range b.Machines {
 		machines[m.Spec.ID] = true
 	}
-	b.Media = map[string]Media{}
+	inventory := map[string]domain.Volume{}
 	for _, v := range all {
-		if v.Type != domain.VolumeTypeMedia || (!machines[v.OwnerTargetID] && !machines[v.OwnerBMCMachineID]) {
-			continue
+		if v.Type == domain.VolumeTypeMedia && (machines[v.OwnerTargetID] || machines[v.OwnerBMCMachineID]) {
+			inventory[v.ID] = v
 		}
+	}
+	return inventory, nil
+}
+
+func (s Service) collectMedia(ctx context.Context, b *Bundle) error {
+	inventory, err := s.mediaInventory(ctx, *b)
+	if err != nil {
+		return err
+	}
+	b.Media = map[string]Media{}
+	for _, id := range slices.Sorted(maps.Keys(inventory)) {
+		v := inventory[id]
 		if v.Path != filepath.Join(s.Store.Dir(), "volumes", v.ID, "disk.raw") {
 			return failure("checkpoint virtual media storage path is invalid", fmt.Errorf("volume %s", v.ID))
 		}
@@ -256,14 +271,38 @@ func (s Service) validateFrozenMedia(ctx context.Context, b Bundle, machines []d
 			return err
 		}
 	}
-	for _, id := range slices.Sorted(maps.Keys(b.Media)) {
-		media := b.Media[id]
-		current, err := s.Store.ResolveVolume(ctx, id)
-		if err != nil {
-			return err
+	// WithFrozen holds the machine claims, preventing media mutations while
+	// this complete catalog snapshot is compared and subsequently captured.
+	current, err := s.mediaInventory(ctx, b)
+	if err != nil {
+		return err
+	}
+	ids := map[string]bool{}
+	for id := range b.Media {
+		ids[id] = true
+	}
+	for id := range current {
+		ids[id] = true
+	}
+	for _, id := range slices.Sorted(maps.Keys(ids)) {
+		expected, existed := b.Media[id]
+		volume, exists := current[id]
+		change := ""
+		switch {
+		case !existed:
+			change = "added"
+		case !exists:
+			change = "removed"
+		case !reflect.DeepEqual(volume, expected.Spec):
+			change = "changed"
 		}
-		if !reflect.DeepEqual(current, media.Spec) {
-			return failure("virtual media catalog changed before pause", fmt.Errorf("volume %s", id))
+		if change != "" {
+			return &diagnostic.Error{
+				Code:    diagnostic.CodeConflict,
+				Summary: "virtual media inventory changed during checkpoint preparation",
+				Fields:  []diagnostic.Field{{Label: "volume", Value: id}, {Label: "change", Value: change}},
+				Hint:    "retry the checkpoint to capture the current media inventory",
+			}
 		}
 	}
 	return nil

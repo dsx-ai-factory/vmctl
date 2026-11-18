@@ -434,6 +434,9 @@ media, because their runtime records lack this evidence.
 Capture rejects media that differs from the running hardware, changes during
 capture, or belongs to a BMC or target outside the stack. Restore rejects
 conflicting media identities or storage before registering guests.
+Once machine locks are held, capture rechecks the complete media inventory,
+including ejected uploads. If media was added, removed, or changed after
+preparation, capture rejects the snapshot; retry to capture the current inventory.
 
 Snapshots containing media use bundle format 5. Existing formats 1–3 remain
 readable; older vmctl versions cannot restore format-5 snapshots. This does not
