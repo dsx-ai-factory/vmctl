@@ -301,8 +301,11 @@ responsible for quiescing workers that operate outside SDK callbacks.
 
 There is no author-state version field. Stack bundles capture the exact device
 library, and restore requires that implementation. In-flight traffic and
-transport sessions are not part of the contract. Active VFs and external
-bindings are currently unsupported. Ports without checkpoint registration
+transport sessions are not part of the contract. Active VFs are supported when
+the device package exports the optional
+`VMDeviceOpenVFFrozen` ABI 2 extension and both PF and VF register checkpoint
+handlers. External bindings are currently unsupported. Ports without checkpoint
+registration
 are rejected by stack checkpoint preflight. See [stack checkpoints](stack-checkpoints.md)
 for capture ordering, bundle ownership and failure cleanup.
 
@@ -547,6 +550,20 @@ the three-port stack phase also checks both remaining DPU endpoints after the
 host disconnects, followed by host reconnection.
 
 The [setup and attachment API](device-interfaces.md) generates manifests from the same declarations used at runtime.
+
+### SR-IOV checkpoint ordering
+
+The frontend freezes enabled VFs before their PF and resumes the PF before its
+VFs. Each function retains its own model payload, PCI configuration and MSI-X
+state. Restore loads the PF payload before opening frozen VF children with fresh
+DMA callbacks. VF `OnAttach` handlers are deferred until resume, including VFs
+without event notifiers. Model setup must defer workers to `OnAttach`.
+
+The native migration stream is version 2 and restores captured read-only
+SR-IOV capacity before PCI configuration validation. Version 1 streams remain
+readable; new streams require the updated frontend. Older device packages
+remain runnable, but capturing enabled VFs requires rebuilding with this SDK.
+See `integration/stack-freeze-sriov` for the Linux PF/VF acceptance fixture.
 
 ## BMC firmware bridge
 
