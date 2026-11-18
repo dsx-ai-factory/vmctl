@@ -34,9 +34,6 @@ func (s machineApplication) copyFiles(ctx context.Context, request CopyMachineFi
 			Fields: []diagnostic.Field{{Label: "received direction", Value: fmt.Sprint(request.Direction)}},
 		}
 	}
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
-		return err
-	}
 	if s.config.ResolveMachine == nil || s.config.CopyFilesResolved == nil {
 		return unavailableMachineOperation("copy")
 	}

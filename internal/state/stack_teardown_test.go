@@ -323,3 +323,50 @@ func TestStackTeardownRetryKeepsOriginalSelection(t *testing.T) {
 		t.Fatalf("retry changed the selection: %+v", plan)
 	}
 }
+
+func TestTeardownAllowsOnlyCleanupAdoptionOfMissingRuntime(t *testing.T) {
+	s := MustNew(t.TempDir())
+	defer func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	machine := domain.Machine{ID: "node-id", Name: "node", Stack: "lab", State: domain.MachineStopped}
+	if err := s.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.BeginStackTeardown(t.Context(), domain.StackTeardown{Stack: "lab", Machines: []string{machine.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	runtime := domain.Runtime{Generation: "survivor", Phase: domain.RuntimeRunning, PID: 42, ProcessStartTime: 73, HostBootID: "boot", PIDFile: "/runtime/qemu.pid", QMPPath: "/runtime/qmp.sock"}
+	if _, err := s.Update(t.Context(), machine.ID, func(m *domain.Machine) error { m.State = domain.MachineRunning; m.Runtime = &runtime; return nil }); err == nil {
+		t.Fatal("teardown accepted a new running runtime")
+	}
+	if err := s.AdoptMachineRuntimeForCleanup(t.Context(), machine.ID, runtime); err != nil {
+		t.Fatal(err)
+	}
+	current, err := s.Resolve(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.State != domain.MachineStopped || current.Runtime == nil || current.Runtime.Phase != domain.RuntimeCleaning || current.Runtime.PID != runtime.PID {
+		t.Fatalf("unsafe adoption: %+v", current)
+	}
+	if err := s.AdoptMachineRuntimeForCleanup(t.Context(), machine.ID, runtime); err == nil {
+		t.Fatal("replaced an existing runtime")
+	}
+}
+
+func TestCleanupAdoptionRejectsIncompleteIdentity(t *testing.T) {
+	s := MustNew(t.TempDir())
+	defer func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	err := s.AdoptMachineRuntimeForCleanup(t.Context(), "node-id", domain.Runtime{Generation: "survivor"})
+	want := "discovered runtime cleanup identity is incomplete\n  machine ID: node-id"
+	if err == nil || err.Error() != want {
+		t.Fatalf("error=%v want=%s", err, want)
+	}
+}

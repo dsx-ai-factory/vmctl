@@ -25,8 +25,8 @@ type SystemService struct {
 }
 
 type SystemServiceConfig struct {
-	VMDConfig           vmdconfig.VMDConfig
-	Reconcile           ReconcileRuntime
+	VMDConfig vmdconfig.VMDConfig
+
 	PruneImages         func(context.Context, bool) ([]domain.Image, error)
 	PruneFailureBundles func(context.Context) ([]string, error)
 }
@@ -39,9 +39,6 @@ func NewSystemService(config SystemServiceConfig) SystemService {
 			return response, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "system prune capability is unavailable"}
 		}
 		if err := ctx.Err(); err != nil {
-			return response, err
-		}
-		if err := reconcileRuntimeState(ctx, config.Reconcile, config.VMDConfig); err != nil {
 			return response, err
 		}
 		var err error
