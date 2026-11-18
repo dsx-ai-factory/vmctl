@@ -6,11 +6,14 @@ package qemu
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/NVIDIA/vmctl/pkg/device"
 )
@@ -186,5 +189,64 @@ func TestNativeCheckpointRestoreArguments(t *testing.T) {
 				t.Fatalf("checkpoint=%v restore=%v: incorrect native restore arguments: %s", checkpoint, restore, command)
 			}
 		}
+	}
+}
+
+// The delayed peer returns a migration failure so this test can distinguish a
+// completed QMP exchange from an early negotiation timeout.
+func TestRestoreNegotiationCanExceedCaptureTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dial, wait := scriptedQMP(t, qmpTestReply{
+			greetingDelay: 6 * time.Second,
+			command:       "query-migrate",
+			result:        map[string]any{"status": "failed", "error-desc": "test migration failure"},
+		})
+		err := (qmpMonitor{dial: dial}).WaitRestore(t.Context(), "socket")
+		wait()
+		if err == nil || err.Error() != "incoming execution restore failed: test migration failure" {
+			t.Fatalf("restore did not finish delayed QMP negotiation: %v", err)
+		}
+	})
+}
+
+func TestRestoreNegotiationHonorsContext(t *testing.T) {
+	for _, mode := range []string{"restore deadline", "caller deadline", "caller cancellation"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				wantDuration := 5 * time.Minute
+				wantError := context.DeadlineExceeded
+				if mode == "caller deadline" {
+					var deadlineCancel context.CancelFunc
+					ctx, deadlineCancel = context.WithTimeout(ctx, time.Second)
+					defer deadlineCancel()
+					wantDuration = time.Second
+				} else if mode == "caller cancellation" {
+					wantDuration = time.Second
+					wantError = context.Canceled
+					go func() { time.Sleep(time.Second); cancel() }()
+				}
+				client, server := net.Pipe()
+				defer func() {
+					if err := server.Close(); err != nil {
+						t.Error(err)
+					}
+				}()
+				monitor := qmpMonitor{dial: func(context.Context, string, string) (net.Conn, error) { return client, nil }}
+				start := time.Now()
+				err := monitor.WaitRestore(ctx, "socket")
+				if !errors.Is(err, wantError) {
+					t.Fatalf("restore error = %v, want %v", err, wantError)
+				}
+				if elapsed := time.Since(start); elapsed != wantDuration {
+					t.Fatalf("restore waited %v, want %v", elapsed, wantDuration)
+				}
+				var b [1]byte
+				if _, err := server.Read(b[:]); !errors.Is(err, io.EOF) {
+					t.Fatalf("QMP connection not closed: %v", err)
+				}
+			})
+		})
 	}
 }

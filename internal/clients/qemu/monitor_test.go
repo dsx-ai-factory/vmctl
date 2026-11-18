@@ -602,6 +602,7 @@ func TestQMPMonitorNetdevCleanupTreatsStructuredMissingErrorAsConverged(t *testi
 }
 
 type qmpTestReply struct {
+	greetingDelay      time.Duration
 	arguments          map[string]any
 	command            string
 	result             any
@@ -621,6 +622,7 @@ func scriptedQMP(t *testing.T, replies ...qmpTestReply) (func(context.Context, s
 		go func() {
 			var runErr error
 			defer func() { finished <- errors.Join(runErr, server.Close()) }()
+			time.Sleep(reply.greetingDelay)
 			writer := json.NewEncoder(server)
 			reader := json.NewDecoder(bufio.NewReader(server))
 			if err := writer.Encode(map[string]any{"QMP": map[string]any{}}); err != nil {
