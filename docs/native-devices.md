@@ -547,3 +547,23 @@ the three-port stack phase also checks both remaining DPU endpoints after the
 host disconnects, followed by host reconnection.
 
 The [setup and attachment API](device-interfaces.md) generates manifests from the same declarations used at runtime.
+
+## BMC firmware bridge
+
+The embedded device SDK includes `pkg/device/firmware` for persistent modeled
+board flash. BMC adapters use the version-1 media protocol on vsock port 4052
+for `firmware-state`, `firmware-stage`, and `firmware-activate`. Stage requests
+carry a firmware manifest and matching `size_bytes`, followed by the payload;
+activation requests carry the staged SHA-256 digest. Successful firmware
+responses include a `firmware` snapshot. Payloads are bounded to 512 MiB and
+validated by digest and board PSID.
+
+The daemon authenticates the BMC by its peer CID and existing power-target
+binding. It selects the single BF4 board attached to the target through `dpu`
+or `dpu-b`, with a granted filesystem and explicit `firmware_psid`. Missing or
+ambiguous authorities are rejected. Requests cannot select host paths or other
+machines. The broker and device share the same transaction-locked flash store.
+
+The `require-host-privilege` operation verifies that the bound board explicitly
+sets `privilege_mode` to `zero-trust`. It checks configuration; it does not
+change privileges. Guest adapters must support these operations to use them.
