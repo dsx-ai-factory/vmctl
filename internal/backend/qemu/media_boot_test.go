@@ -143,3 +143,33 @@ func TestBMCMediaSlotsHaveDistinctSerials(t *testing.T) {
 		t.Fatalf("boot media = %q", request.BootOnceVolumeID)
 	}
 }
+
+func TestLaunchRecordsIndependentOrderedVolumeAttachments(t *testing.T) {
+	client := qemudry.New(t.TempDir())
+	backend := NewWithClient(client)
+	machine := mediaBootMachine()
+	machine.BootSetting = nil
+	machine.Arch = "x86_64"
+	machine.CPUs, machine.MemoryMiB = 1, 512
+	machine.Volumes = append(machine.Volumes, domain.VolumeAttachment{VolumeID: "second", Path: "/second.raw", Type: domain.VolumeTypeMedia, ReadOnly: true, OwnerBMCID: "bmc", OwnerTargetID: "target", MediaSlot: 1})
+	prepared, err := backend.PrepareStart(t.Context(), machine, domain.NetworkAttachment{}, vmbackend.StartOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	machine.Runtime = prepared
+	started, err := backend.Start(t.Context(), machine, domain.NetworkAttachment{}, vmbackend.StartOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, runtime := range []*domain.Runtime{prepared, started} {
+		if runtime.VolumeAttachments == nil || !reflect.DeepEqual(runtime.VolumeAttachments.Volumes, machine.Volumes) {
+			t.Fatalf("launch record=%+v", runtime.VolumeAttachments)
+		}
+	}
+	machine.Volumes[0].MediaSlot = 7
+	for _, runtime := range []*domain.Runtime{prepared, started} {
+		if runtime.VolumeAttachments.Volumes[0].MediaSlot != 0 {
+			t.Fatal("desired mutation changed launch evidence")
+		}
+	}
+}

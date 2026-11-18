@@ -117,24 +117,32 @@ type PortPublication struct {
 	Protocol      string `json:"protocol"`
 }
 
+// RuntimeVolumeAttachments records the ordered attachments used by a launch.
+// A nil record means an older runtime has no launch evidence; an empty record
+// means the runtime was launched without volumes.
+type RuntimeVolumeAttachments struct {
+	Volumes []VolumeAttachment `json:"volumes"`
+}
+
 type Runtime struct {
-	Hardware               *pciplan.Layout     `json:"hardware,omitempty"`
-	Generation             string              `json:"generation"`
-	Phase                  RuntimePhase        `json:"phase"`
-	Accelerator            acceleration.Policy `json:"accelerator,omitempty"`
-	PIDFile                string              `json:"pid_file"`
-	PID                    int                 `json:"pid,omitempty"`
-	ProcessStartTime       uint64              `json:"process_start_time,omitempty"`
-	HostBootID             string              `json:"host_boot_id,omitempty"`
-	QMPPath                string              `json:"qmp_path"`
-	LogPath                string              `json:"log_path"`
-	NICs                   []RuntimeNIC        `json:"nics,omitempty"`
-	BootID                 string              `json:"boot_id,omitempty"`
-	GuestAgentPath         string              `json:"guest_agent_path,omitempty"`
-	SerialPath             string              `json:"serial_path,omitempty"`
-	NamespacePID           int                 `json:"namespace_pid,omitempty"`
-	NetworkTopologyVersion int                 `json:"network_topology_version,omitempty"`
-	StartedAt              time.Time           `json:"started_at,omitempty"`
+	VolumeAttachments      *RuntimeVolumeAttachments `json:"volume_attachments,omitempty"`
+	Hardware               *pciplan.Layout           `json:"hardware,omitempty"`
+	Generation             string                    `json:"generation"`
+	Phase                  RuntimePhase              `json:"phase"`
+	Accelerator            acceleration.Policy       `json:"accelerator,omitempty"`
+	PIDFile                string                    `json:"pid_file"`
+	PID                    int                       `json:"pid,omitempty"`
+	ProcessStartTime       uint64                    `json:"process_start_time,omitempty"`
+	HostBootID             string                    `json:"host_boot_id,omitempty"`
+	QMPPath                string                    `json:"qmp_path"`
+	LogPath                string                    `json:"log_path"`
+	NICs                   []RuntimeNIC              `json:"nics,omitempty"`
+	BootID                 string                    `json:"boot_id,omitempty"`
+	GuestAgentPath         string                    `json:"guest_agent_path,omitempty"`
+	SerialPath             string                    `json:"serial_path,omitempty"`
+	NamespacePID           int                       `json:"namespace_pid,omitempty"`
+	NetworkTopologyVersion int                       `json:"network_topology_version,omitempty"`
+	StartedAt              time.Time                 `json:"started_at,omitempty"`
 }
 
 type RuntimePhase string

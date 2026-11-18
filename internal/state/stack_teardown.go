@@ -200,6 +200,11 @@ func rejectNewStackRuntime(ctx context.Context, r sqlRunner, machine domain.Mach
 	if machine.Stack == "" || machine.Runtime == nil {
 		return nil
 	}
+	if adoption, ok := ctx.Value(cleanupRuntimeAdoptionKey{}).(cleanupRuntimeAdoption); ok &&
+		adoption.machineID == machine.ID && adoption.generation == machine.Runtime.Generation &&
+		machine.State == domain.MachineStopped && machine.Runtime.Phase == domain.RuntimeCleaning {
+		return nil
+	}
 	var generation string
 	err := r.QueryRowContext(ctx, "SELECT generation FROM machine_runtimes WHERE machine_id = ?", machine.ID).Scan(&generation)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -217,4 +222,27 @@ func rejectStackNetworkChange(ctx context.Context, r sqlRunner, networkID string
 		return fmt.Errorf("inspect network owner: %w", err)
 	}
 	return rejectStackTeardown(ctx, r, stack)
+}
+
+// Only the explicit cleanup-adoption API can admit a newly discovered runtime
+// through the teardown fence. It cannot reserve a boot or mark a guest running.
+type cleanupRuntimeAdoptionKey struct{}
+type cleanupRuntimeAdoption struct{ machineID, generation string }
+
+func (s *Store) AdoptMachineRuntimeForCleanup(ctx context.Context, id string, runtime domain.Runtime) error {
+	identity := domain.ProcessIdentity{PID: runtime.PID, StartTime: runtime.ProcessStartTime, HostBootID: runtime.HostBootID}
+	if !identity.Complete() || runtime.Generation == "" || runtime.PIDFile == "" || runtime.QMPPath == "" {
+		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "discovered runtime cleanup identity is incomplete", Fields: []diagnostic.Field{{Label: "machine ID", Value: id}}}
+	}
+	runtime.Phase = domain.RuntimeCleaning
+	ctx = context.WithValue(ctx, cleanupRuntimeAdoptionKey{}, cleanupRuntimeAdoption{id, runtime.Generation})
+	_, err := s.Update(ctx, id, func(machine *domain.Machine) error {
+		if machine.Runtime != nil || machine.BootIntent != nil {
+			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "machine changed before discovered runtime cleanup", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}}
+		}
+		machine.Runtime = &runtime
+		machine.State = domain.MachineStopped
+		return nil
+	})
+	return err
 }

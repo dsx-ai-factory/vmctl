@@ -30,21 +30,21 @@ func TestDeviceSDKUsesPublicModulePath(t *testing.T) {
 }
 
 // The embedded SDK must be exactly what devices link: every vmctl package in
-// the native SDK's import closure, and nothing else or from other modules.
-func TestDeviceSDKIsTheNativeImportClosure(t *testing.T) {
+// the public SDK packages' import closure, and nothing else or from other modules.
+func TestDeviceSDKIsThePublicImportClosure(t *testing.T) {
 	sdk, err := EmbeddedDeviceSDK()
 	if err != nil {
 		t.Fatal(err)
 	}
 	listed, err := subprocess.Output(t.Context(), subprocess.Spec{Operation: "list device SDK closure", Executable: "go",
-		Arguments:   []string{"list", "-buildvcs=false", "-deps", "-f", "{{if not .Standard}}{{.ImportPath}}{{end}}", "./pkg/device/native"},
+		Arguments:   []string{"list", "-buildvcs=false", "-deps", "-f", "{{if not .Standard}}{{.ImportPath}}{{end}}", "./pkg/device/native", "./pkg/device/firmware"},
 		Environment: []string{"CGO_ENABLED=1"}, CaptureOutput: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	closure := slices.Sorted(slices.Values(strings.Fields(string(listed))))
 	if !slices.Equal(closure, sdk.Packages) {
-		t.Fatalf("native SDK closure differs from the embedded SDK\nclosure:  %v\nembedded: %v", closure, sdk.Packages)
+		t.Fatalf("public SDK closure differs from the embedded SDK\nclosure:  %v\nembedded: %v", closure, sdk.Packages)
 	}
 }
 
@@ -73,5 +73,15 @@ func TestDeviceSDKBuildsAsStandaloneModule(t *testing.T) {
 		Arguments: []string{"build", "-buildvcs=false", "./..."}, Directory: directory,
 		Environment: []string{"CGO_ENABLED=1", "GOWORK=off", "GOFLAGS=-mod=mod"}, CaptureOutput: true}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDeviceSDKIncludesFirmwareStore(t *testing.T) {
+	sdk, err := EmbeddedDeviceSDK()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(sdk.Packages, ModulePath+"/pkg/device/firmware") {
+		t.Fatal("embedded SDK is missing the public firmware store used by native devices")
 	}
 }

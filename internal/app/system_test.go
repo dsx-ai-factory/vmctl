@@ -17,7 +17,7 @@ func TestSystemPrunePreservesScopeAndCompletedResults(t *testing.T) {
 		var calls []string
 		cause := errors.New("second bundle could not be removed")
 		service := NewSystemService(SystemServiceConfig{
-			Reconcile: func(context.Context) error { calls = append(calls, "reconcile"); return nil },
+
 			PruneImages: func(_ context.Context, receivedAll bool) ([]domain.Image, error) {
 				calls = append(calls, "images")
 				if receivedAll != all {
@@ -34,14 +34,14 @@ func TestSystemPrunePreservesScopeAndCompletedResults(t *testing.T) {
 		if !errors.Is(err, cause) || len(response.Images) != 1 || len(response.FailureBundles) != 1 {
 			t.Fatalf("response/error = %#v, %v", response, err)
 		}
-		if !reflect.DeepEqual(calls, []string{"reconcile", "images", "bundles"}) {
+		if !reflect.DeepEqual(calls, []string{"images", "bundles"}) {
 			t.Fatalf("calls = %v", calls)
 		}
 	}
 }
 
 func TestSystemPruneStopsBeforeLaterDeletionsOnFailure(t *testing.T) {
-	for _, phase := range []string{"reconcile", "images", "cancellation"} {
+	for _, phase := range []string{"images", "cancellation"} {
 		t.Run(phase, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -50,16 +50,8 @@ func TestSystemPruneStopsBeforeLaterDeletionsOnFailure(t *testing.T) {
 				cause = context.Canceled
 			}
 			service := NewSystemService(SystemServiceConfig{
-				Reconcile: func(context.Context) error {
-					if phase == "reconcile" {
-						return cause
-					}
-					return nil
-				},
+
 				PruneImages: func(context.Context, bool) ([]domain.Image, error) {
-					if phase == "reconcile" {
-						t.Fatal("images pruned after reconciliation failure")
-					}
 					if phase == "cancellation" {
 						cancel()
 						return nil, nil

@@ -49,9 +49,6 @@ func (s machineApplication) run(ctx context.Context, request RunMachineRequest) 
 	if err != nil {
 		return MachineResponse{}, err
 	}
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
-		return MachineResponse{}, err
-	}
 	effectiveProbes := probe.Resolve(image.Probes, request.ProbeOverride)
 	if request.WaitReady && effectiveProbes != nil && effectiveProbes.Readiness != nil && s.config.WaitReady == nil {
 		return MachineResponse{}, unavailableMachineOperation("wait for readiness")

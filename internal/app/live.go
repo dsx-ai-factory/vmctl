@@ -99,19 +99,9 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 					defer monitor.Request(directory, directoryConfig)
 				}
 				ctx = logging.WithLogger(ctx, logger)
-				if err := mediaService.Reconcile(ctx); err != nil {
-					return err
-				}
-				if err := stacks.Reconcile(ctx); err != nil {
-					return err
-				}
-				if err := devices.Reconcile(ctx); err != nil {
-					return err
-				}
-				if err := resources.RecoverAll(ctx); err != nil {
-					return err
-				}
-				return anchors.Reconcile(ctx)
+				return reconcileRuntimePhases(ctx, mediaService.Reconcile, stacks.Reconcile, devices.Reconcile, func(ctx context.Context) error {
+					return reconcileMachineDependencies(ctx, resources.RecoverAll, anchors.Reconcile)
+				})
 			},
 			ReconcileMachine: func(ctx context.Context, machineID string) error {
 				if monitor != nil {
@@ -127,7 +117,13 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 	monitor.RequestMachineReconcile = background.RequestMachine
 	var factory RuntimeFactory
 	factory = NewRuntimeFactory(RuntimeDependencies{
-		OpenStore:   stores.Open,
+		OpenStore: stores.Open,
+		ValidateNetworkAnchor: func(store *state.Store) func(context.Context, string) error {
+			return (reconcile.AnchorReconciler{Store: store, IP: toolip.NewLive(config)}).ValidateNetwork
+		},
+		ReconcileNetworkAnchor: func(store *state.Store) func(context.Context, string) error {
+			return (reconcile.AnchorReconciler{Store: store, IP: toolip.NewLive(config)}).ReconcileNetwork
+		},
 		Backend:     qemu,
 		QEMUVersion: qemu.Version,
 		Disk:        disks,
@@ -136,11 +132,11 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 			services := network.NewRuntimeServices(store, config)
 			return NetworkRuntime{Attachments: services.Attachments, Exports: services.Exports, Links: services.Links, Pairs: services.Pairs}
 		},
-		RequestReconcile: background.Request,
-		Readiness:        newProbeReadinessFactory(vsock.Dialer{}),
-		Health:           newProbeHealthFactory(vsock.Dialer{}),
-		Shell:            newLiveShellFactory(),
-		Copy:             newLiveCopyFactory(),
+
+		Readiness: newProbeReadinessFactory(vsock.Dialer{}),
+		Health:    newProbeHealthFactory(vsock.Dialer{}),
+		Shell:     newLiveShellFactory(),
+		Copy:      newLiveCopyFactory(),
 		ImageBuilderFactory: func(scope Scope) vmimage.Builder {
 			return vmbuild.NewPackerWithClient(toolpacker.NewLive(scope.Stdout, scope.Stderr))
 		},
@@ -163,7 +159,10 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 		Daemon: func(scope Scope) DaemonService {
 			setup := vmd.NewSetupManager(toolsystemd.NewLive())
 			server := vmd.NewServer(scope.Stderr, scope.VMDConfig)
-			server.SetCommandRunner(prioritizedDaemonCommandRunner(runner, priority, monitor.Request))
+			server.SetCommandRunner(prioritizedDaemonCommandRunner(runner, priority, func(directory string, config vmdconfig.VMDConfig) {
+				background.Request(directory, config)
+				monitor.Request(directory, config)
+			}))
 			server.SetPowerExecutor(powerExecutor{factory: factory, stderr: os.Stderr, priority: priority, requestMonitor: monitor.Request})
 			server.SetStorePool(stores)
 			server.SetPowerReconcileRequester(background.RequestMachine)
@@ -172,32 +171,13 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 			server.Background = func(ctx context.Context) error {
 				return runDaemonBackgroundServices(ctx, background.Run, monitor.Run)
 			}
-			mediaStartup := reconcile.StartupService{
-				PerDirectoryTimeout: scope.VMDConfig.StartupReconciliationTimeout,
-				Registry:            server.Registry,
-				Open: func(directory string, directoryConfig vmdconfig.VMDConfig) (reconcile.StartupRuntime, error) {
-					if err := validateStartupState(directory); err != nil {
-						return reconcile.StartupRuntime{}, err
-					}
-					store, release, err := stores.Open(directory, directoryConfig)
-					if err != nil {
-						return reconcile.StartupRuntime{}, err
-					}
-					mediaService := vmmedia.NewService(store)
-					return reconcile.StartupRuntime{Reconcile: mediaService.Reconcile, Close: release}, nil
-				},
-			}
 			startup := reconcile.StartupScheduler{
 				Registry: server.Registry,
 				Request:  background.Request,
 			}
 			server.Startup = func(ctx context.Context) ([]error, error) {
-				mediaReport, err := mediaStartup.Reconcile(ctx)
-				if err != nil {
-					return mediaReport.Warnings, err
-				}
 				report, err := startup.Schedule(ctx)
-				return append(mediaReport.Warnings, report.Warnings...), err
+				return report.Warnings, err
 			}
 			bindDeviceHost := func(run func(context.Context) error) func(context.Context) error {
 				return func(ctx context.Context) error {
@@ -275,7 +255,7 @@ func runDaemonBackgroundServices(ctx context.Context, services ...func(context.C
 	return errors.Join(failures...)
 }
 
-func prioritizedDaemonCommandRunner(runner vmd.CommandRunner, priority *reconcile.BackgroundPriority, requestMonitor func(string, vmdconfig.VMDConfig)) vmd.CommandRunner {
+func prioritizedDaemonCommandRunner(runner vmd.CommandRunner, priority *reconcile.BackgroundPriority, requestMaintenance func(string, vmdconfig.VMDConfig)) vmd.CommandRunner {
 	if runner == nil {
 		return nil
 	}
@@ -283,9 +263,33 @@ func prioritizedDaemonCommandRunner(runner vmd.CommandRunner, priority *reconcil
 		priority.NotifyForeground(invocation.StateDir)
 		exitCode, err := runner(ctx, invocation)
 		priority.NotifyForeground(invocation.StateDir)
-		if requestMonitor != nil {
-			requestMonitor(invocation.StateDir, invocation.Configuration)
+		if requestMaintenance != nil {
+			requestMaintenance(invocation.StateDir, invocation.Configuration)
 		}
 		return exitCode, err
 	}
+}
+
+// reconcileRuntimePhases advances independent resource kinds even when an
+// earlier phase cannot complete. The background runner owns warning output.
+func reconcileRuntimePhases(ctx context.Context, phases ...func(context.Context) error) error {
+	var failures []error
+	for _, phase := range phases {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(append(failures, err)...)
+		}
+		if err := phase(ctx); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
+}
+
+// Anchor cleanup depends on successful machine discovery, unlike independent
+// resource recovery phases. An uncertain consumer must retain its namespace.
+func reconcileMachineDependencies(ctx context.Context, machines, anchors func(context.Context) error) error {
+	if err := machines(ctx); err != nil {
+		return err
+	}
+	return anchors(ctx)
 }

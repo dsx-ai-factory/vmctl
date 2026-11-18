@@ -22,10 +22,10 @@ import (
 const ModulePath = "github.com/NVIDIA/vmctl"
 
 // The device-only SDK: its public API and the runtime packages it links.
-// TestDeviceSDKIsTheNativeImportClosure keeps this list exact.
+// TestDeviceSDKIsThePublicImportClosure keeps this list exact.
 //
 //go:embed go.mod
-//go:embed pkg/device/*.go pkg/device/native/*.go
+//go:embed pkg/device/*.go pkg/device/native/*.go pkg/device/firmware/*.go
 //go:embed internal/diagnostic/*.go internal/deviceipc/*.go internal/devicefs/*.go
 //go:embed internal/devicecore/*.go internal/devicecore/transport/*.go internal/devicecore/daemonclient/*.go
 var deviceSDK embed.FS

@@ -65,9 +65,6 @@ func (s machineApplication) logs(ctx context.Context, request MachineTargetReque
 }
 
 func (s machineApplication) console(ctx context.Context, request MachineTargetRequest) (MachineConsoleResponse, error) {
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
-		return MachineConsoleResponse{}, err
-	}
 	if s.config.ResolveMachine == nil || s.config.ConnectConsole == nil {
 		return MachineConsoleResponse{}, unavailableMachineOperation("interactive console")
 	}
@@ -90,9 +87,6 @@ func (s machineApplication) console(ctx context.Context, request MachineTargetRe
 }
 
 func (s machineApplication) shell(ctx context.Context, request MachineShellRequest) (MachineShellResponse, error) {
-	if err := s.reconcileForTarget(ctx, request.Target); err != nil {
-		return MachineShellResponse{}, err
-	}
 	if s.config.ResolveMachine == nil || s.config.PrepareShell == nil {
 		return MachineShellResponse{}, unavailableMachineOperation("shell")
 	}

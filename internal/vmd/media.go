@@ -22,6 +22,7 @@ import (
 	vmmedia "github.com/NVIDIA/vmctl/internal/media"
 	"github.com/NVIDIA/vmctl/internal/state"
 	"github.com/NVIDIA/vmctl/internal/vmdconfig"
+	"github.com/NVIDIA/vmctl/pkg/device/firmware"
 )
 
 const (
@@ -40,11 +41,12 @@ type MediaRequestBroker interface {
 }
 
 type mediaRequest struct {
-	Version   int    `json:"version"`
-	Operation string `json:"operation"`
-	MediaID   string `json:"media_id,omitempty"`
-	SizeBytes int64  `json:"size_bytes,omitempty"`
-	SHA256    string `json:"sha256,omitempty"`
+	Manifest  *firmware.Manifest `json:"manifest,omitempty"`
+	Version   int                `json:"version"`
+	Operation string             `json:"operation"`
+	MediaID   string             `json:"media_id,omitempty"`
+	SizeBytes int64              `json:"size_bytes,omitempty"`
+	SHA256    string             `json:"sha256,omitempty"`
 }
 
 type mediaDevice struct {
@@ -56,10 +58,11 @@ type mediaDevice struct {
 }
 
 type mediaResponse struct {
-	Version int            `json:"version"`
-	Device  *mediaDevice   `json:"device,omitempty"`
-	Media   *[]mediaDevice `json:"media,omitempty"`
-	Error   string         `json:"error,omitempty"`
+	Firmware *firmware.Snapshot `json:"firmware,omitempty"`
+	Version  int                `json:"version"`
+	Device   *mediaDevice       `json:"device,omitempty"`
+	Media    *[]mediaDevice     `json:"media,omitempty"`
+	Error    string             `json:"error,omitempty"`
 }
 
 type MediaService struct {
@@ -194,7 +197,7 @@ func (s *MediaService) handle(ctx context.Context, connection clientvsock.Conn) 
 		return s.respond(connection, mediaResponse{Version: mediaProtocolVersion, Error: safeMediaError(err)}, err)
 	}
 	requestDeadline := deadline
-	if request.Operation == "create" {
+	if request.Operation == "create" || request.Operation == "firmware-stage" {
 		requestDeadline = s.UploadDeadline
 		if requestDeadline <= 0 {
 			requestDeadline = defaultMediaUploadTimeout
@@ -214,6 +217,28 @@ func (s *MediaService) handle(ctx context.Context, connection clientvsock.Conn) 
 	response := mediaResponse{Version: mediaProtocolVersion}
 	var operationErr error
 	switch request.Operation {
+	case "require-host-privilege":
+		broker, ok := s.Broker.(interface {
+			RequireRestrictedHost(context.Context, uint32) error
+		})
+		if !ok {
+			operationErr = hostPrivilegeFailure("broker is unavailable")
+		} else {
+			operationErr = broker.RequireRestrictedHost(requestCtx, connection.PeerCID())
+		}
+	case "firmware-state", "firmware-stage", "firmware-activate":
+		broker, ok := s.Broker.(interface {
+			Firmware(context.Context, uint32, string, *firmware.Manifest, string, io.Reader) (firmware.Snapshot, error)
+		})
+		if !ok {
+			operationErr = firmwareFailure("broker is unavailable")
+		} else {
+			snapshot, err := broker.Firmware(requestCtx, connection.PeerCID(), request.Operation, request.Manifest, request.SHA256, io.LimitReader(reader, request.SizeBytes))
+			operationErr = err
+			if err == nil {
+				response.Firmware = &snapshot
+			}
+		}
 	case "create":
 		var volume domain.Volume
 		volume, operationErr = s.Broker.Create(requestCtx, connection.PeerCID(), request.SizeBytes, request.SHA256, io.LimitReader(reader, request.SizeBytes))
@@ -256,7 +281,23 @@ func validateMediaRequest(request mediaRequest) error {
 	if request.Version != mediaProtocolVersion {
 		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC virtual media protocol version is not supported"}
 	}
+	if request.Manifest != nil && request.Operation != "firmware-stage" {
+		return firmwareFailure("manifest is only valid for staging")
+	}
 	switch request.Operation {
+	case "require-host-privilege", "firmware-state":
+		if request.MediaID != "" || request.SizeBytes != 0 || request.SHA256 != "" {
+			return firmwareFailure("state request must not include media fields")
+		}
+	case "firmware-activate":
+		if request.MediaID != "" || request.SizeBytes != 0 || !validMediaSHA256(request.SHA256) {
+			return firmwareFailure("activation requires only a SHA256 digest")
+		}
+	case "firmware-stage":
+		if request.MediaID != "" || request.SHA256 != "" || request.Manifest == nil || request.SizeBytes != request.Manifest.Size {
+			return firmwareFailure("stage request is invalid")
+		}
+		return request.Manifest.Validate()
 	case "create":
 		if request.MediaID != "" || request.SizeBytes <= 0 || request.SizeBytes > vmmedia.MaximumUploadBytes || !validMediaSHA256(request.SHA256) {
 			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC virtual media create request is invalid"}

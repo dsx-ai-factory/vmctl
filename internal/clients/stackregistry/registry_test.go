@@ -9,11 +9,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -200,7 +202,7 @@ func TestRejectsCorruptSourceAndCancelledPush(t *testing.T) {
 }
 
 func TestPullRejectsUntrustedMetadataAndCleansStaging(t *testing.T) {
-	for _, kind := range []string{"traversal", "checksum", "size", "version"} {
+	for _, kind := range []string{"traversal", "checksum", "size", "version", "config bound"} {
 		t.Run(kind, func(t *testing.T) {
 			ref := localRegistry(t)
 			c := Client{}
@@ -228,6 +230,9 @@ func TestPullRejectsUntrustedMetadataAndCleansStaging(t *testing.T) {
 				f.SHA256 = strings.Repeat("0", 64)
 			case "size":
 				f.Size--
+			case "config bound":
+				m.Spec.Env = map[string]string{"OVERSIZED": strings.Repeat("x", 16<<20)}
+				b.Machines["control"] = m
 			case "version":
 				b.Version = -1
 			}
@@ -372,5 +377,109 @@ func TestPullLegacyGzipStack(t *testing.T) {
 	}
 	if _, err := stackbundle.Read(t.Context(), output); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLargeMetadataRegistryRoundTrip(t *testing.T) {
+	source := fixture(t, "payload")
+	b, err := stackbundle.Read(t.Context(), source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := b.Machines["control"]
+	m.Spec.Env = map[string]string{"LARGE": strings.Repeat("x", (1<<20)+1)}
+	b.Machines["control"] = m
+	writeTestBundle(t, source, b)
+	ref := localRegistry(t)
+	h, err := (Client{}).Push(t.Context(), ref, source, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := filepath.Join(t.TempDir(), "pulled")
+	if _, err := (Client{}).Pull(t.Context(), ref.Context().Digest(h), output); err != nil {
+		t.Fatal(err)
+	}
+	got, err := stackbundle.Read(t.Context(), output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Machines["control"].Spec.Env, m.Spec.Env) {
+		t.Fatal("metadata changed")
+	}
+
+	m.Spec.Env["LARGE"] = strings.Repeat("x", 16<<20)
+	b.Machines["control"] = m
+	data := writeTestBundle(t, source, b)
+	_, err = (Client{}).Push(t.Context(), ref, source, true)
+	want := fmt.Sprintf("stack bundle push failed\n  reference: %s\n  system error: bundle metadata exceeds %d bytes: got %d", ref.Name(), 16<<20, len(data))
+	if err == nil || err.Error() != want {
+		t.Fatalf("oversized push: %v; want %s", err, want)
+	}
+}
+
+func writeTestBundle(t *testing.T, dir string, b stackbundle.Bundle) []byte {
+	t.Helper()
+	data, err := json.Marshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "bundle.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func TestBMCMediaRegistryRoundTrip(t *testing.T) {
+	source := fixture(t, "payload")
+	b, err := stackbundle.Read(t.Context(), source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Version = 5
+	b.Media = map[string]stackbundle.Media{}
+	for _, id := range []string{"inserted", "ejected"} {
+		data := []byte("immutable-" + id)
+		path := filepath.Join("kube", ".media", id, "disk.raw")
+		if err := os.MkdirAll(filepath.Join(source, filepath.Dir(path)), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(source, path), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		v := domain.Volume{ID: id, Name: id, Type: domain.VolumeTypeMedia, Phase: domain.VolumeReady, Path: "/original/" + id,
+			OwnerBMCMachineID: "control", OwnerTargetID: "worker-a", SizeBytes: int64(len(data)), ContentSHA256: digest(data).Hex}
+		if id == "inserted" {
+			v.AttachedMachineID = "worker-a"
+			m := b.Machines["worker-a"]
+			m.Spec.Volumes = []domain.VolumeAttachment{v.BootAttachment()}
+			b.Machines["worker-a"] = m
+		}
+		b.Media[id] = stackbundle.Media{Spec: v, File: stackbundle.File{Path: path, Size: int64(len(data)), SHA256: digest(data).Hex}}
+	}
+	writeTestBundle(t, source, b)
+	ref := localRegistry(t)
+	h, err := (Client{}).Push(t.Context(), ref, source, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := filepath.Join(t.TempDir(), "pulled")
+	if _, err := (Client{}).Pull(t.Context(), ref.Context().Digest(h), output); err != nil {
+		t.Fatal(err)
+	}
+	got, err := stackbundle.Read(t.Context(), output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(b.Media, got.Media) || !reflect.DeepEqual(b.Machines, got.Machines) {
+		t.Fatal("media metadata changed")
+	}
+	for id, media := range got.Media {
+		data, err := os.ReadFile(filepath.Join(output, media.File.Path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(data) != "immutable-"+id {
+			t.Fatal("media content changed")
+		}
 	}
 }

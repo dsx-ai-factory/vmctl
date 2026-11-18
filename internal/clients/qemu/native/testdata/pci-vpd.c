@@ -78,6 +78,9 @@ int main(void)
     uint8_t config[PCI_CONFIG_SPACE_SIZE] = {0};
     uint8_t other_config[PCI_CONFIG_SPACE_SIZE] = {0};
     uint8_t masks[PCI_CONFIG_SPACE_SIZE] = {0};
+    uint8_t compare_masks[PCI_CONFIG_SPACE_SIZE];
+    memset(compare_masks, 0xff, sizeof(compare_masks));
+    first.parent_obj.cmask = compare_masks;
     first.parent_obj.config = config;
     first.parent_obj.wmask = masks;
     first.handle = 1;
@@ -91,6 +94,7 @@ int main(void)
     config[0x40] = PCI_CAP_ID_VPD;
     config[0x41] = 0x80;
     pci_set_word(masks + 0x42, 0xfffc);
+    vmctl_vpd_reset(&first);
     vmctl_dma_owner = &previous;
 
     vmctl_write_config(&first.parent_obj, 0x42, 4, 2);
@@ -104,6 +108,26 @@ int main(void)
     assert(vmctl_read_config(&first.parent_obj, 0x45, 1) == 1);
     assert(vmctl_read_config(&first.parent_obj, 0x46, 2) == 0x1234);
     assert(reads == 1); /* Polling and data reads do not call the model. */
+
+    /* QEMU compares read-only PCI config against the fresh destination.
+     * A completed read must migrate even though its result is not zero. */
+    uint8_t destination[PCI_CONFIG_SPACE_SIZE];
+    memcpy(destination, config, sizeof(destination));
+    memset(destination + 0x42, 0, 6);
+    for (unsigned i = 0; i < PCI_CONFIG_SPACE_SIZE; i++) {
+        assert(((config[i] ^ destination[i]) & compare_masks[i] & ~masks[i]) == 0);
+        assert(compare_masks[i] == ((i >= 0x44 && i < 0x48) ? 0 : 0xff));
+    }
+    /* Identity, capability chaining and reserved address bits still reject
+     * mismatches. Restorable data does not become guest-writable. */
+    for (unsigned i = 0x40; i < 0x43; i++) {
+        assert(((config[i] ^ (destination[i] ^ 1)) & compare_masks[i] & ~masks[i]) != 0);
+    }
+    vmctl_write_config(&first.parent_obj, 0x44, 0xdeadbeef, 4);
+    assert(vmctl_read_config(&first.parent_obj, 0x44, 4) == 0x12340104);
+    for (unsigned i = 0x44; i < 0x48; i++) {
+        assert(masks[i] == 0);
+    }
 
     /* Low-byte staging waits for the high-byte command. */
     vmctl_write_config(&first.parent_obj, 0x42, 8, 1);

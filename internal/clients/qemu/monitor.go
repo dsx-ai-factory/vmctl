@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"sync"
 	"syscall"
+	"time"
 )
 
 type qmpMonitor struct {
@@ -274,8 +275,17 @@ func interruptQMP(ctx context.Context, conn net.Conn) func(error) error {
 		if closeErr != nil {
 			primary = errors.Join(primary, fmt.Errorf("close QMP connection: %w", closeErr))
 		}
-		if primary != nil && ctx.Err() != nil {
-			primary = errors.Join(primary, ctx.Err())
+		if primary != nil {
+			contextErr := ctx.Err()
+			// Socket and context timers can fire in either order. A socket
+			// timeout at the context deadline still means that deadline expired.
+			var timeout net.Error
+			if contextErr == nil && errors.As(primary, &timeout) && timeout.Timeout() {
+				if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+					contextErr = context.DeadlineExceeded
+				}
+			}
+			primary = errors.Join(primary, contextErr)
 		}
 		return primary
 	}

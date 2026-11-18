@@ -55,7 +55,9 @@ struct VMCTLPCI {
     bool checkpoint_enabled;
     bool checkpoint_restore;
     uint64_t (*open_frozen)(char *, VMCTLDMATransfer, VMCTLNotify, uintptr_t, char *, uint32_t);
+    uint64_t (*open_vf_frozen)(uint64_t, uint16_t, VMCTLDMATransfer, VMCTLNotify, uintptr_t, char *, uint32_t);
     bool checkpoint_frozen;
+    uint16_t checkpoint_vf_capacity;
     uint32_t checkpoint_length;
     uint8_t *checkpoint_data;
     uint32_t (*checkpoint)(uint64_t, uint32_t, char *, uint32_t *, char *, uint32_t);
@@ -204,6 +206,10 @@ static void vmctl_vpd_reset(VMCTLPCI *s)
 {
     if (s->pci_vpd_offset > 0) {
         memset(s->parent_obj.config + s->pci_vpd_offset + PCI_VPD_ADDR, 0, 6);
+        /* VPD read results change without guest writes. PCI migration must
+         * load these bytes instead of comparing them with reset defaults.
+         * Keep wmask unchanged: the data remains read-only to the guest. */
+        memset(s->parent_obj.cmask + s->pci_vpd_offset + PCI_VPD_DATA, 0, 4);
     }
 }
 
@@ -270,7 +276,7 @@ static void vmctl_close_vfs(VMCTLPCI *s)
 
 /* Config writes cannot return an error. Report a failed backend once and
  * leave the entire VF group disabled so the guest can retry activation. */
-static bool vmctl_open_vfs(VMCTLPCI *s, uint16_t count)
+static bool vmctl_open_vfs_mode(VMCTLPCI *s, uint16_t count, bool frozen)
 {
     for (unsigned i = 0; i < count; i++) {
         VMCTLPCI *vf = VMCTL_PCI(s->parent_obj.exp.sriov_pf.vf[i]);
@@ -280,6 +286,12 @@ static bool vmctl_open_vfs(VMCTLPCI *s, uint16_t count)
         if (vf->events) {
             vf->event_bh = qemu_bh_new_guarded(vmctl_handle_events, vf,
                                             &DEVICE(vf)->mem_reentrancy_guard);
+        }
+        if (frozen) {
+            vf->handle = s->open_vf_frozen(s->handle, i, vmctl_dma,
+                vf->events ? vmctl_notify : NULL, (uintptr_t)vf, message, sizeof(message));
+            vf->checkpoint_frozen = vf->handle != 0;
+        } else if (vf->events) {
             vf->handle = vf->open_vf_events(s->handle, i, vmctl_dma,
                 vmctl_notify, (uintptr_t)vf, message, sizeof(message));
         } else {
@@ -295,6 +307,11 @@ static bool vmctl_open_vfs(VMCTLPCI *s, uint16_t count)
         }
     }
     return true;
+}
+
+static bool vmctl_open_vfs(VMCTLPCI *s, uint16_t count)
+{
+    return vmctl_open_vfs_mode(s, count, false);
 }
 
 static void vmctl_write_config(PCIDevice *pdev, uint32_t address,
@@ -829,6 +846,8 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
         s->revision = pf->revision;
         s->no_intx = true;
         s->events = pf->events;
+        s->checkpoint_enabled = pf->checkpoint_enabled;
+        s->checkpoint_restore = pf->checkpoint_restore;
         s->msix_vectors = pf->msix_vectors;
         s->dma = true;
         memcpy(s->bar_sizes, pf->bar_sizes, sizeof(s->bar_sizes));
@@ -952,7 +971,11 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
         LOAD("VMDeviceVFCapacity", vf_capacity);
     }
     LOAD("VMDeviceClose", close);
-    if (s->checkpoint_enabled) { LOAD("VMDeviceCheckpoint", checkpoint); }
+    if (s->checkpoint_enabled) {
+        LOAD("VMDeviceCheckpoint", checkpoint);
+        /* Optional extension: older checkpoint packages remain runnable. */
+        g_module_symbol(module, "VMDeviceOpenVFFrozen", (gpointer *)&s->open_vf_frozen);
+    }
     if (s->events) {
         LOAD("VMDeviceOpenEvents", open_events);
         LOAD("VMDeviceHandleEvents", handle_events);
@@ -1160,15 +1183,15 @@ static const Property vmctl_properties[] = {
 };
 
 #define VMCTL_CHECKPOINT_MAX (64U << 20)
+#define VMCTL_CHECKPOINT_VFS 1
 
 static bool vmctl_checkpoint_frozen(Object *obj, Error **errp)
 {
     return VMCTL_PCI(obj)->checkpoint_frozen;
 }
 
-static void vmctl_set_checkpoint_frozen(Object *obj, bool frozen, Error **errp)
+static void vmctl_checkpoint_one(VMCTLPCI *s, bool frozen, Error **errp)
 {
-    VMCTLPCI *s = VMCTL_PCI(obj);
     char message[1024] = {0};
     if (!s->handle || !s->checkpoint_enabled || !s->checkpoint) {
         error_setg(errp, "native device has no checkpoint support");
@@ -1176,11 +1199,6 @@ static void vmctl_set_checkpoint_frozen(Object *obj, bool frozen, Error **errp)
     }
     if (frozen && runstate_is_running()) {
         error_setg(errp, "native device checkpoint requires a paused machine");
-        return;
-    }
-    if (frozen && s->sriov_vfs &&
-        (pci_get_word(s->parent_obj.config + 0x100 + PCI_SRIOV_CTRL) & PCI_SRIOV_CTRL_VFE)) {
-        error_setg(errp, "native device checkpoint does not yet support enabled VFs");
         return;
     }
     qemu_flush_coalesced_mmio_buffer();
@@ -1195,10 +1213,43 @@ static void vmctl_set_checkpoint_frozen(Object *obj, bool frozen, Error **errp)
     }
 }
 
+/* The PF owns the checkpoint control property. Each enabled VF still has an
+ * independent VMState payload, DMA domain, and MSI-X state. */
+static void vmctl_set_checkpoint_frozen(Object *obj, bool frozen, Error **errp)
+{
+    VMCTLPCI *s = VMCTL_PCI(obj);
+    Error *err = NULL;
+    if (frozen && s->sriov_vfs && pcie_sriov_num_vfs(&s->parent_obj) && !s->open_vf_frozen) {
+        error_setg(errp, "native VF checkpoint requires the frozen-VF factory; rebuild the device package");
+        return;
+    }
+    if (!frozen) {
+        vmctl_checkpoint_one(s, false, &err);
+        if (err) { error_propagate(errp, err); return; }
+    }
+    if (s->sriov_vfs) {
+        for (unsigned i = 0; i < s->sriov_vfs; i++) {
+            VMCTLPCI *vf = VMCTL_PCI(s->parent_obj.exp.sriov_pf.vf[i]);
+            if (!vf->handle) { continue; }
+            vmctl_checkpoint_one(vf, frozen, &err);
+            if (err) {
+                error_prepend(&err, "VF %u: ", i);
+                error_propagate(errp, err);
+                return;
+            }
+        }
+    }
+    if (frozen) {
+        vmctl_checkpoint_one(s, true, errp);
+    }
+}
+
 static int vmctl_checkpoint_pre_save(void *opaque)
 {
     VMCTLPCI *s = opaque;
     char message[1024] = {0};
+    s->checkpoint_vf_capacity = s->sriov_vfs ?
+        pci_get_word(s->parent_obj.config + 0x100 + PCI_SRIOV_TOTAL_VF) : 0;
     if (!s->handle && pci_is_vf(&s->parent_obj)) {
         s->checkpoint_length = 0;
         return 0;
@@ -1240,6 +1291,29 @@ static int vmctl_checkpoint_pre_load(void *opaque)
     return 0;
 }
 
+/* PCI migration checks readonly bytes before the model payload is loaded.
+ * Frozen-open models deliberately do not enumerate, so their default maximum
+ * VF capacity can differ from the exact capacity exposed at capture time.
+ * Load this bounded prefix before VMSTATE_PCI_DEVICE, without enabling VFs or
+ * consulting a fresh model. Version 1 streams have no prefix. */
+static bool vmctl_checkpoint_capacity_valid(void *opaque, int version_id)
+{
+    VMCTLPCI *s = opaque;
+    if (version_id < 2) {
+        return true;
+    }
+    if (s->checkpoint_vf_capacity > s->sriov_vfs) {
+        return false;
+    }
+    if (s->sriov_vfs) {
+        pci_set_word(s->parent_obj.config + 0x100 + PCI_SRIOV_TOTAL_VF,
+                     s->checkpoint_vf_capacity);
+        pci_set_word(s->parent_obj.config + 0x100 + PCI_SRIOV_INITIAL_VF,
+                     s->checkpoint_vf_capacity);
+    }
+    return true;
+}
+
 static bool vmctl_checkpoint_size_valid(void *opaque, int version_id)
 {
     VMCTLPCI *s = opaque;
@@ -1264,17 +1338,20 @@ static int vmctl_checkpoint_post_load(void *opaque, int version_id)
         return -EINVAL;
     }
     g_clear_pointer(&s->checkpoint_data, g_free);
+    if (s->sriov_vfs && pcie_sriov_num_vfs(&s->parent_obj)) {
+        unsigned count = pcie_sriov_num_vfs(&s->parent_obj);
+        if (!s->open_vf_frozen || count > s->checkpoint_vf_capacity ||
+            !vmctl_open_vfs_mode(s, count, true)) {
+            error_report("native VF checkpoint restore could not open %u frozen functions", count);
+            return -EINVAL;
+        }
+    }
     return 0;
 }
 
-static const VMStateDescription vmctl_vmstate = {
-    .name = TYPE_VMCTL_PCI,
-    .version_id = 1,
-    .minimum_version_id = 1,
-    .pre_save = vmctl_checkpoint_pre_save,
-    .pre_load = vmctl_checkpoint_pre_load,
-    .post_load = vmctl_checkpoint_post_load,
-    .fields = (const VMStateField[]) {
+static const VMStateField vmctl_checkpoint_fields[] = {
+        VMSTATE_UINT16_V(checkpoint_vf_capacity, VMCTLPCI, 2),
+        VMSTATE_VALIDATE("saved native SR-IOV capacity", vmctl_checkpoint_capacity_valid),
         VMSTATE_PCI_DEVICE(parent_obj, VMCTLPCI),
         VMSTATE_MSIX_TEST(parent_obj, VMCTLPCI, vmctl_checkpoint_has_msix),
         VMSTATE_BOOL(enumeration_ready, VMCTLPCI),
@@ -1282,7 +1359,29 @@ static const VMStateDescription vmctl_vmstate = {
         VMSTATE_VALIDATE("bounded native model checkpoint", vmctl_checkpoint_size_valid),
         VMSTATE_VBUFFER_ALLOC_UINT32(checkpoint_data, VMCTLPCI, 1, NULL, checkpoint_length),
         VMSTATE_END_OF_LIST()
-    },
+};
+
+static const VMStateDescription vmctl_vmstate = {
+    .name = TYPE_VMCTL_PCI,
+    .version_id = 2,
+    .minimum_version_id = 1,
+    .pre_save = vmctl_checkpoint_pre_save,
+    .pre_load = vmctl_checkpoint_pre_load,
+    .post_load = vmctl_checkpoint_post_load,
+    .fields = vmctl_checkpoint_fields,
+};
+
+/* PF realization creates/registers its VFs first. Load the parent payload
+ * first so its native VF enablement and policy exist before frozen VF open. */
+static const VMStateDescription vmctl_vf_vmstate = {
+    .name = TYPE_VMCTL_PCI,
+    .version_id = 2,
+    .minimum_version_id = 1,
+    .pre_save = vmctl_checkpoint_pre_save,
+    .pre_load = vmctl_checkpoint_pre_load,
+    .post_load = vmctl_checkpoint_post_load,
+    .fields = vmctl_checkpoint_fields,
+    .priority = MIG_PRI_LOW,
 };
 
 
@@ -1332,6 +1431,7 @@ static void vmctl_vf_class_init(ObjectClass *klass, const void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(klass);
     dc->desc = "vmctl native Go SR-IOV virtual function";
+    dc->vmsd = &vmctl_vf_vmstate;
     dc->user_creatable = false;
     dc->hotpluggable = true;
 }
