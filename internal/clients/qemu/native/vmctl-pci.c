@@ -206,6 +206,10 @@ static void vmctl_vpd_reset(VMCTLPCI *s)
 {
     if (s->pci_vpd_offset > 0) {
         memset(s->parent_obj.config + s->pci_vpd_offset + PCI_VPD_ADDR, 0, 6);
+        /* VPD read results change without guest writes. PCI migration must
+         * load these bytes instead of comparing them with reset defaults.
+         * Keep wmask unchanged: the data remains read-only to the guest. */
+        memset(s->parent_obj.cmask + s->pci_vpd_offset + PCI_VPD_DATA, 0, 4);
     }
 }
 

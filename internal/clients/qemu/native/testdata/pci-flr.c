@@ -118,11 +118,14 @@ int main(void)
     VMCTLPCI devices[2] = {0}, previous = {0};
     uint8_t config[2][PCI_CONFIG_SPACE_SIZE] = {{0}};
     uint8_t masks[2][PCI_CONFIG_SPACE_SIZE] = {{0}};
+    uint8_t compare_masks[2][PCI_CONFIG_SPACE_SIZE];
+    memset(compare_masks, 0xff, sizeof(compare_masks));
     QEMUBH irq_bh[2] = {{0}}, event_bh[2] = {{0}};
     for (unsigned i = 0; i < 2; i++) {
         VMCTLPCI *s = &devices[i];
         s->parent_obj.config = config[i];
         s->parent_obj.wmask = masks[i];
+        s->parent_obj.cmask = compare_masks[i];
         s->parent_obj.exp.exp_cap = 0x80;
         s->parent_obj.msix_cap = 0x40;
         s->handle = i + 1;
