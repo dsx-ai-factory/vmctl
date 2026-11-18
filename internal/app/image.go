@@ -83,7 +83,6 @@ type ImageServiceConfig struct {
 	PullResolved    PullResolvedImage
 	InspectResolved InspectResolvedImage
 	Emit            EmitEvent
-	Reconcile       ReconcileRuntime
 }
 
 type BuildImageRequest struct {
@@ -220,9 +219,6 @@ func (s imageApplication) tag(ctx context.Context, request TagImageRequest) (Ima
 }
 
 func (s imageApplication) list(ctx context.Context, _ ListImagesRequest) (ListImagesResponse, error) {
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
-		return ListImagesResponse{}, err
-	}
 	if s.config.ListResolved == nil {
 		return ListImagesResponse{}, unavailableImageOperation("list")
 	}
@@ -244,9 +240,6 @@ func (s imageApplication) layers(ctx context.Context, request ImageTargetRequest
 
 func (s imageApplication) delete(ctx context.Context, request DeleteImagesRequest) (ListImagesResponse, error) {
 	response := ListImagesResponse{Images: make([]domain.Image, 0)}
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
-		return response, err
-	}
 	if s.config.DeleteResolved == nil {
 		return response, unavailableImageOperation("delete")
 	}
@@ -261,9 +254,6 @@ func (s imageApplication) delete(ctx context.Context, request DeleteImagesReques
 }
 
 func (s imageApplication) prune(ctx context.Context, _ PruneImagesRequest) (ListImagesResponse, error) {
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
-		return ListImagesResponse{}, err
-	}
 	if s.config.PruneResolved == nil {
 		return ListImagesResponse{}, unavailableImageOperation("prune")
 	}
