@@ -44,6 +44,7 @@ func activate(ctx context.Context, root, directory, expected string, verify func
 	if err := verify(ctx, absolute, m); err != nil {
 		return "", err
 	}
+	// #nosec G301 -- Shared runtime executables must be accessible to unprivileged VM users.
 	if err := os.MkdirAll(root, 0755); err != nil {
 		return "", installError("QEMU runtime registry cannot be created", root, err)
 	}
@@ -99,7 +100,7 @@ func Find(ctx context.Context, root, buildID, version string) (string, Manifest,
 		}
 		candidate := filepath.Join(root, entry.Name())
 		// Inspect identity first, then verify every byte of the selected candidate.
-		data, err := os.ReadFile(filepath.Join(candidate, ManifestName))
+		data, err := readRuntimeFile(candidate, ManifestName)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		} // Pre-manifest installations are not registered runtime artifacts.

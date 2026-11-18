@@ -39,9 +39,14 @@ func manifestError(summary, path string, cause error) error {
 	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: summary, Fields: []diagnostic.Field{{Label: "runtime directory", Value: path}}, Cause: cause}
 }
 
-func inventory(ctx context.Context, directory string) (map[string]string, error) {
+func inventory(ctx context.Context, directory string) (_ map[string]string, resultErr error) {
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		return nil, manifestError("QEMU runtime inventory cannot be read", directory, err)
+	}
+	defer func() { resultErr = errors.Join(resultErr, root.Close()) }()
 	files := map[string]string{}
-	err := filepath.WalkDir(directory, func(path string, entry fs.DirEntry, walkErr error) error {
+	err = fs.WalkDir(root.FS(), ".", func(rel string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -51,24 +56,20 @@ func inventory(ctx context.Context, directory string) (map[string]string, error)
 		if entry.IsDir() {
 			return nil
 		}
-		rel, err := filepath.Rel(directory, path)
-		if err != nil {
-			return err
-		}
 		if rel == ManifestName {
 			return nil
 		}
 		// Include internal symlink targets in the manifest and require every link
 		// to resolve inside the runtime. Never hash files outside the artifact.
 		if entry.Type()&os.ModeSymlink != 0 {
-			target, err := os.Readlink(path)
+			target, err := root.Readlink(rel)
 			if err != nil {
 				return err
 			}
 			if filepath.IsAbs(target) {
 				return manifestError("QEMU runtime contains an absolute symlink", directory, errors.New(rel))
 			}
-			resolved, err := filepath.EvalSymlinks(path)
+			resolved, err := filepath.EvalSymlinks(filepath.Join(directory, rel))
 			if err != nil {
 				return err
 			}
@@ -86,7 +87,7 @@ func inventory(ctx context.Context, directory string) (map[string]string, error)
 		if !entry.Type().IsRegular() {
 			return manifestError("QEMU runtime contains a non-regular file", directory, errors.New(rel))
 		}
-		f, err := os.Open(path)
+		f, err := root.Open(rel)
 		if err != nil {
 			return err
 		}
@@ -117,6 +118,7 @@ func WriteManifest(ctx context.Context, directory, buildID, version string) erro
 	if err != nil {
 		return err
 	}
+	// #nosec G306 -- The manifest contains public runtime checksums and must be readable by VM users.
 	if err := os.WriteFile(filepath.Join(directory, ManifestName), data, 0644); err != nil {
 		return manifestError("QEMU runtime manifest cannot be written", directory, err)
 	}
@@ -138,7 +140,7 @@ func ValidateDirectory(ctx context.Context, directory, expected string) (Manifes
 	if !info.Mode().IsRegular() {
 		return m, manifestError("QEMU runtime manifest is not a regular file", directory, nil)
 	}
-	data, err := os.ReadFile(manifestPath)
+	data, err := readRuntimeFile(directory, ManifestName)
 	if err != nil {
 		return m, manifestError("QEMU runtime manifest is unavailable", directory, err)
 	}
@@ -176,4 +178,14 @@ func ValidateDirectory(ctx context.Context, directory, expected string) (Manifes
 		}
 	}
 	return m, nil
+}
+
+// readRuntimeFile confines manifest reads to the selected runtime directory.
+func readRuntimeFile(directory, name string) (_ []byte, resultErr error) {
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { resultErr = errors.Join(resultErr, root.Close()) }()
+	return root.ReadFile(name)
 }

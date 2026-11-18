@@ -422,7 +422,8 @@ func TestReconcileDoesNotForgetQEMUBeforePIDPublication(t *testing.T) {
 	}
 	client := &toolqemu.Live{
 		RuntimeDir: runtimeDir, HostArchitecture: "amd64", Runner: runner,
-		InspectProcess: toolqemu.InspectProcess,
+		NativeExecutable: func(name string) (string, error) { return name, nil },
+		InspectProcess:   toolqemu.InspectProcess,
 	}
 	planned, err := client.PlanStart(t.Context(), request)
 	if err != nil {

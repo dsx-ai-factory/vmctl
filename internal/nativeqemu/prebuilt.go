@@ -36,6 +36,7 @@ func InstallArchive(ctx context.Context, root, source, digest, expected string) 
 	if !validDigest(digest) {
 		return "", manifestError("prebuilt QEMU archive requires a SHA-256 digest", root, nil)
 	}
+	// #nosec G301 -- Shared runtime executables must be accessible to unprivileged VM users.
 	if err := os.MkdirAll(root, 0755); err != nil {
 		return "", installError("QEMU installation directory cannot be created", root, err)
 	}
@@ -44,7 +45,12 @@ func InstallArchive(ctx context.Context, root, source, digest, expected string) 
 		return "", err
 	}
 	defer func() { resultErr = errors.Join(resultErr, os.RemoveAll(staging)) }()
-	archive, err := os.Create(filepath.Join(staging, "runtime.tar.gz"))
+	stagingRoot, err := os.OpenRoot(staging)
+	if err != nil {
+		return "", err
+	}
+	defer func() { resultErr = errors.Join(resultErr, stagingRoot.Close()) }()
+	archive, err := stagingRoot.OpenFile("runtime.tar.gz", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return "", err
 	}
@@ -61,7 +67,7 @@ func InstallArchive(ctx context.Context, root, source, digest, expected string) 
 		return "", &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "prebuilt QEMU archive checksum does not match", Fields: []diagnostic.Field{{Label: "expected SHA-256", Value: strings.ToLower(digest)}, {Label: "actual SHA-256", Value: hex.EncodeToString(hash.Sum(nil))}}}
 	}
 	destination := filepath.Join(staging, "runtime")
-	if err := os.Mkdir(destination, 0755); err != nil {
+	if err := stagingRoot.Mkdir("runtime", 0755); err != nil {
 		return "", err
 	}
 	if err := extractArchive(ctx, filepath.Join(staging, "runtime.tar.gz"), destination); err != nil {
@@ -91,7 +97,7 @@ func InstallArchive(ctx context.Context, root, source, digest, expected string) 
 }
 
 func extractArchive(ctx context.Context, archive, destination string) (resultErr error) {
-	file, err := os.Open(archive)
+	file, err := os.OpenInRoot(filepath.Dir(archive), filepath.Base(archive))
 	if err != nil {
 		return err
 	}
@@ -107,6 +113,7 @@ func extractArchive(ctx context.Context, archive, destination string) (resultErr
 	}
 	defer func() { resultErr = errors.Join(resultErr, root.Close()) }()
 	reader := tar.NewReader(zipped)
+	remaining := int64(8 << 30) // Bound total uncompressed regular-file data to 8 GiB.
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -131,6 +138,7 @@ func extractArchive(ctx context.Context, archive, destination string) (resultErr
 				return err
 			}
 		case tar.TypeSymlink:
+			// #nosec G305 -- This join validates the link target; all extraction writes are confined by os.Root.
 			if filepath.IsAbs(header.Linkname) || !filepath.IsLocal(filepath.Join(filepath.Dir(name), header.Linkname)) {
 				return errors.New("QEMU archive contains an escaping symlink")
 			}
@@ -141,14 +149,18 @@ func extractArchive(ctx context.Context, archive, destination string) (resultErr
 				return err
 			}
 		case tar.TypeReg:
+			if header.Size < 0 || header.Size > remaining {
+				return errors.New("QEMU archive exceeds the 8 GiB extraction limit")
+			}
+			remaining -= header.Size
 			if err := root.MkdirAll(filepath.Dir(name), 0755); err != nil {
 				return err
 			}
-			output, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, os.FileMode(header.Mode)&0755)
+			output, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, os.FileMode(header.Mode&0755))
 			if err != nil {
 				return err
 			}
-			_, copyErr := io.Copy(output, reader)
+			_, copyErr := io.CopyN(output, reader, header.Size)
 			if err := errors.Join(copyErr, output.Close()); err != nil {
 				return err
 			}

@@ -35,7 +35,7 @@ fi
 printf 'Native QEMU test helper checks passed.\n'
 
 readonly NATIVE_BUILD_SCRIPT="$SCRIPT_DIR/../../scripts/build-native-qemu-container.sh"
-if ! rg -Fq 'docker exec "$container" /usr/local/bin/vm host deps "${dependency_args[@]}"' \
+if ! rg -Fq 'docker exec "${config_args[@]}" "$container" /usr/local/bin/vm host deps "${dependency_args[@]}"' \
     "$NATIVE_BUILD_SCRIPT" \
   || ! rg -Fq 'dependency_args=(--install --accept-all)' "$NATIVE_BUILD_SCRIPT" \
   || ! rg -Fq 'dependency_args+=(--native-devices)' "$NATIVE_BUILD_SCRIPT"; then

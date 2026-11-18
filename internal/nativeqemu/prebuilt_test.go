@@ -130,3 +130,28 @@ func TestPrebuiltCannotSilentlyReuseDifferentContents(t *testing.T) {
 		t.Fatalf("conflicting artifact: %v", err)
 	}
 }
+
+func TestArchiveRejectsOversizedEntryBeforeExtraction(t *testing.T) {
+	archive := filepath.Join(t.TempDir(), "runtime.tar.gz")
+	file, err := os.Create(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gz := gzip.NewWriter(file)
+	tw := tar.NewWriter(gz)
+	if err := tw.WriteHeader(&tar.Header{Name: "oversized", Typeflag: tar.TypeReg, Mode: 0755, Size: (8 << 30) + 1}); err != nil {
+		t.Fatal(err)
+	}
+	// Deliberately omit the body: the size must be rejected before any read or write.
+	if err := errors.Join(gz.Close(), file.Close()); err != nil {
+		t.Fatal(err)
+	}
+	destination := t.TempDir()
+	err = extractArchive(t.Context(), archive, destination)
+	if err == nil || err.Error() != "QEMU archive exceeds the 8 GiB extraction limit" {
+		t.Fatalf("oversized entry: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(destination, "oversized")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("oversized file created: %v", err)
+	}
+}
