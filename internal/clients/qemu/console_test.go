@@ -52,7 +52,7 @@ func TestConnectSerialOpensValidatedRuntimeSocket(t *testing.T) {
 		serverResult <- writeErr
 	}()
 
-	connection, err := (&Live{RuntimeDir: runtimeDir}).ConnectSerial(context.Background(), Target{ID: "machine-id"})
+	connection, err := (&Live{NativeExecutable: func(name string) (string, error) { return name, nil }, RuntimeDir: runtimeDir}).ConnectSerial(context.Background(), Target{ID: "machine-id"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestConnectSerialRejectsNonSocketArtifact(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err := (&Live{RuntimeDir: runtimeDir}).ConnectSerial(context.Background(), Target{ID: "machine-id"})
+	_, err := (&Live{NativeExecutable: func(name string) (string, error) { return name, nil }, RuntimeDir: runtimeDir}).ConnectSerial(context.Background(), Target{ID: "machine-id"})
 	var pathErr *PathError
 	if !errors.As(err, &pathErr) || !errors.Is(err, ErrUnsafeRuntimeDirectory) || pathErr.Path != path || pathErr.Reason != "expected a socket; found regular file" {
 		t.Fatalf("ConnectSerial() error = %#v", err)
@@ -110,7 +110,7 @@ func TestOpenSerialReadsValidatedRuntimeArtifact(t *testing.T) {
 	if err := os.WriteFile(path, []byte("guest console\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	reader, err := (&Live{RuntimeDir: runtimeDir}).OpenSerial(Target{ID: "machine-id"})
+	reader, err := (&Live{NativeExecutable: func(name string) (string, error) { return name, nil }, RuntimeDir: runtimeDir}).OpenSerial(Target{ID: "machine-id"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestOpenSerialRejectsSymbolicLink(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err := (&Live{RuntimeDir: runtimeDir}).OpenSerial(Target{ID: "machine-id"})
+	_, err := (&Live{NativeExecutable: func(name string) (string, error) { return name, nil }, RuntimeDir: runtimeDir}).OpenSerial(Target{ID: "machine-id"})
 	var pathErr *PathError
 	if !errors.As(err, &pathErr) || !errors.Is(err, ErrUnsafeRuntimeDirectory) || pathErr.Path != path || pathErr.Reason != "expected a regular file; found symbolic link" {
 		t.Fatalf("OpenSerial() error = %#v", err)
@@ -153,7 +153,7 @@ func TestOpenSerialDoesNotCreateMissingRuntimeDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	runtimeDir := filepath.Join(parent, "vm")
-	_, err := (&Live{RuntimeDir: runtimeDir}).OpenSerial(Target{ID: "machine-id"})
+	_, err := (&Live{NativeExecutable: func(name string) (string, error) { return name, nil }, RuntimeDir: runtimeDir}).OpenSerial(Target{ID: "machine-id"})
 	if err == nil {
 		t.Fatal("OpenSerial() succeeded without a runtime directory")
 	}

@@ -323,7 +323,7 @@ func TestTPMWithoutSwtpmIsUnavailable(t *testing.T) {
 	defer func() { _ = directory.Close() }()
 	request := StartRequest{ID: "host", TPMStateDir: filepath.Join(dir, "tpm"), TPMCADir: filepath.Join(dir, "tpm-ca")}
 	runner := &recordingRunner{}
-	live := &Live{Runner: runner}
+	live := &Live{NativeExecutable: func(name string) (string, error) { return name, nil }, Runner: runner}
 	_, err = live.startTPM(context.Background(), request, plannedRuntime(request, dir), directory, dir)
 	var diag *diagnostic.Error
 	if !errors.As(err, &diag) || diag.Code != diagnostic.CodeUnavailable {
@@ -366,7 +366,7 @@ func TestStartTPMLaunchesPersistentEmulator(t *testing.T) {
 	runtime := plannedRuntime(request, dir)
 	runner := &swtpmDaemonRunner{t: t}
 	sockets := 0
-	live := &Live{Runner: runner, Stat: func(path string) (os.FileInfo, error) {
+	live := &Live{NativeExecutable: func(name string) (string, error) { return name, nil }, Runner: runner, Stat: func(path string) (os.FileInfo, error) {
 		if path == runtime.TPMSocketPath && len(runner.calls) == 1 {
 			sockets++
 			return os.Stat(dir)
@@ -407,12 +407,12 @@ func TestStartTPMLaunchesPersistentEmulator(t *testing.T) {
 func TestStartTPMStopsRecordedEmulatorFromInterruptedStart(t *testing.T) {
 	directory, request, runtime, config := newTPMStartFixture(t)
 	runner := &swtpmDaemonRunner{t: t}
-	live := &Live{Runner: runner, Stat: func(string) (os.FileInfo, error) { return os.Stat(config) }}
+	live := &Live{NativeExecutable: func(name string) (string, error) { return name, nil }, Runner: runner, Stat: func(string) (os.FileInfo, error) { return os.Stat(config) }}
 	if _, err := live.startTPM(t.Context(), request, runtime, directory, config); err != nil {
 		t.Fatal(err)
 	}
 	original := runner.daemons[0].Process.Pid
-	if _, err := (&Live{Runner: runner, Stat: live.Stat}).startTPM(t.Context(), request, runtime, directory, config); err != nil {
+	if _, err := (&Live{NativeExecutable: func(name string) (string, error) { return name, nil }, Runner: runner, Stat: live.Stat}).startTPM(t.Context(), request, runtime, directory, config); err != nil {
 		t.Fatal(err)
 	}
 	if processRunning(t, original) {
@@ -445,7 +445,7 @@ func TestStartTPMDoesNotSignalReusedPID(t *testing.T) {
 		t.Fatal(err)
 	}
 	runner := &swtpmDaemonRunner{t: t}
-	live := &Live{Runner: runner, Stat: func(string) (os.FileInfo, error) { return os.Stat(config) }}
+	live := &Live{NativeExecutable: func(name string) (string, error) { return name, nil }, Runner: runner, Stat: func(string) (os.FileInfo, error) { return os.Stat(config) }}
 	if _, err := live.startTPM(t.Context(), request, runtime, directory, config); err != nil {
 		t.Fatal(err)
 	}
@@ -463,7 +463,7 @@ func TestStartTPMRefusesUnrecordedLiveEmulator(t *testing.T) {
 		t.Fatal(err)
 	}
 	runner := &swtpmDaemonRunner{t: t}
-	_, err := (&Live{Runner: runner}).startTPM(t.Context(), request, runtime, directory, config)
+	_, err := (&Live{NativeExecutable: func(name string) (string, error) { return name, nil }, Runner: runner}).startTPM(t.Context(), request, runtime, directory, config)
 	var diagnosticErr *diagnostic.Error
 	if !errors.As(err, &diagnosticErr) || diagnosticErr.Code != diagnostic.CodeConflict ||
 		diagnosticErr.Summary != "TPM emulator from an earlier start could not be stopped" {
@@ -580,7 +580,7 @@ func TestStartTPMReportsLauncherStderrAndPreservesCause(t *testing.T) {
 	})
 	request := StartRequest{ID: "host", TPMStateDir: state, TPMCADir: ca}
 	cause := errors.New("launcher failure")
-	live := &Live{Runner: failingRunner{err: tpmLauncherFailure{cause: cause, output: "swtpm: Could not open logfile for writing: Permission denied\n"}}}
+	live := &Live{NativeExecutable: func(name string) (string, error) { return name, nil }, Runner: failingRunner{err: tpmLauncherFailure{cause: cause, output: "swtpm: Could not open logfile for writing: Permission denied\n"}}}
 	_, err = live.startTPM(t.Context(), request, plannedRuntime(request, config), directory, config)
 	const want = "TPM emulator could not be started\n  executable: swtpm\n  launcher stderr:\n    swtpm: Could not open logfile for writing: Permission denied\n  system error: exit status 1"
 	if err == nil || err.Error() != want || !errors.Is(err, cause) {
@@ -760,11 +760,11 @@ func TestStartTPMStopsRecordedEmulatorFromEarlierGeneration(t *testing.T) {
 	second := openTPMGeneration(t, machineRoot, request, "second")
 	runner := &swtpmDaemonRunner{t: t}
 	stat := func(string) (os.FileInfo, error) { return os.Stat(machineRoot) }
-	if _, err := (&Live{Runner: runner, Stat: stat}).startTPM(t.Context(), first.request, first.runtime, first.directory, first.path); err != nil {
+	if _, err := (&Live{NativeExecutable: func(name string) (string, error) { return name, nil }, Runner: runner, Stat: stat}).startTPM(t.Context(), first.request, first.runtime, first.directory, first.path); err != nil {
 		t.Fatal(err)
 	}
 	original := runner.daemons[0].Process.Pid
-	if _, err := (&Live{Runner: runner, Stat: stat}).startTPM(t.Context(), second.request, second.runtime, second.directory, second.path); err != nil {
+	if _, err := (&Live{NativeExecutable: func(name string) (string, error) { return name, nil }, Runner: runner, Stat: stat}).startTPM(t.Context(), second.request, second.runtime, second.directory, second.path); err != nil {
 		t.Fatal(err)
 	}
 	if processRunning(t, original) {
@@ -784,10 +784,10 @@ func TestStartTPMKeepsEmulatorOfRunningEarlierGeneration(t *testing.T) {
 	second := openTPMGeneration(t, machineRoot, request, "second")
 	runner := &swtpmDaemonRunner{t: t}
 	stat := func(string) (os.FileInfo, error) { return os.Stat(machineRoot) }
-	if _, err := (&Live{Runner: runner, Stat: stat}).startTPM(t.Context(), first.request, first.runtime, first.directory, first.path); err != nil {
+	if _, err := (&Live{NativeExecutable: func(name string) (string, error) { return name, nil }, Runner: runner, Stat: stat}).startTPM(t.Context(), first.request, first.runtime, first.directory, first.path); err != nil {
 		t.Fatal(err)
 	}
-	live := &Live{Runner: runner, Stat: stat, Process: fixedProcess{alive: true}}
+	live := &Live{NativeExecutable: func(name string) (string, error) { return name, nil }, Runner: runner, Stat: stat, Process: fixedProcess{alive: true}}
 	_, err := live.startTPM(t.Context(), second.request, second.runtime, second.directory, second.path)
 	const want = "TPM state is in use by another runtime of this machine\n  TPM state: " + "%s" + "\n  runtime directory: %s\n  hint: stop the machine's running QEMU process, then start the machine again"
 	if err == nil || err.Error() != fmt.Sprintf(want, request.TPMStateDir, first.path) {
@@ -831,11 +831,11 @@ func TestStopAndKillStopTheRecordedTPMEmulator(t *testing.T) {
 			directory, request, runtime, config := newTPMStartFixture(t)
 			runner := &swtpmDaemonRunner{t: t}
 			stat := func(string) (os.FileInfo, error) { return os.Stat(config) }
-			if _, err := (&Live{Runner: runner, Stat: stat}).startTPM(t.Context(), request, runtime, directory, config); err != nil {
+			if _, err := (&Live{NativeExecutable: func(name string) (string, error) { return name, nil }, Runner: runner, Stat: stat}).startTPM(t.Context(), request, runtime, directory, config); err != nil {
 				t.Fatal(err)
 			}
 			emulator := runner.daemons[0].Process.Pid
-			client := &Live{Monitor: &recordingControlMonitor{}, Process: fixedProcess{}}
+			client := &Live{NativeExecutable: func(name string) (string, error) { return name, nil }, Monitor: &recordingControlMonitor{}, Process: fixedProcess{}}
 			target := Target{ID: "host", Runtime: runtime}
 			stop := client.Stop
 			if operation == "kill" {
@@ -855,7 +855,7 @@ func TestStopAndKillStopTheRecordedTPMEmulator(t *testing.T) {
 // A machine without a TPM has no emulator record; Stop does nothing more.
 func TestStopWithoutTPMEmulatorRecord(t *testing.T) {
 	dir := t.TempDir()
-	client := &Live{Monitor: &recordingControlMonitor{}, Process: fixedProcess{}}
+	client := &Live{NativeExecutable: func(name string) (string, error) { return name, nil }, Monitor: &recordingControlMonitor{}, Process: fixedProcess{}}
 	target := Target{ID: "host", Runtime: Runtime{PIDFile: filepath.Join(dir, "qemu.pid"), QMPPath: filepath.Join(dir, "qmp.sock")}}
 	if err := client.Stop(t.Context(), target); err != nil {
 		t.Fatal(err)

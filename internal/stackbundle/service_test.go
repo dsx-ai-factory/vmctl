@@ -24,7 +24,13 @@ type testRuntime struct {
 	fail              bool
 }
 
-func (*testRuntime) Version(context.Context, string) (string, error) { return "test-qemu", nil }
+func (*testRuntime) RunningVersion(context.Context, domain.Machine) (string, error) {
+	return "test-qemu", nil
+}
+
+func (*testRuntime) LaunchVersion(context.Context, domain.Machine) (string, error) {
+	return "test-qemu", nil
+}
 func (r *testRuntime) CaptureDisk(_ context.Context, m domain.Machine, parent, path string) error {
 	if !r.paused || parent == "" {
 		return errors.New("capture must follow the group pause and preserve its parent")
@@ -387,6 +393,118 @@ func TestReadLegacyBundleWithoutStackYAML(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := Read(t.Context(), path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type upgradedRuntime struct{ *testRuntime }
+
+func (*upgradedRuntime) LaunchVersion(context.Context, domain.Machine) (string, error) {
+	return "new-installed-qemu", nil
+}
+
+func TestCaptureRecordsRunningVersionAfterUpgrade(t *testing.T) {
+	s, path, runtime := fixture(t)
+	s.Runtime = &upgradedRuntime{runtime}
+	if err := s.Freeze(t.Context(), "cluster", path); err != nil {
+		t.Fatal(err)
+	}
+	b, err := Read(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, machine := range b.Machines {
+		if machine.QEMUVersion != "test-qemu" {
+			t.Fatalf("%s mislabeled with installed version %q", name, machine.QEMUVersion)
+		}
+	}
+
+	destination := state.MustNew(t.TempDir())
+	fixtureBase(t, destination)
+	s.Store = destination
+	err = s.Restore(t.Context(), path)
+	if err == nil || !strings.Contains(err.Error(), "restore requires the captured QEMU version") || !strings.Contains(err.Error(), "expected test-qemu, found new-installed-qemu") {
+		t.Fatalf("old checkpoint accepted after upgrade: %v", err)
+	}
+	machines, err := destination.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(machines) != 0 {
+		t.Fatal("version rejection registered machines")
+	}
+}
+
+type selectingRuntime struct {
+	*testRuntime
+	selectedID      string
+	selectedVersion string
+}
+
+func (r *selectingRuntime) SelectRestoreRuntime(_ context.Context, m domain.Machine, version, id string, legacy bool) (domain.Machine, error) {
+	r.selectedID = id
+	r.selectedVersion = version
+	if legacy {
+		return m, errors.New("unexpected legacy override for a build-ID checkpoint")
+	}
+	m.QEMU = &domain.QEMURuntime{BuildID: id, Version: version, Directory: "/destination/runtime"}
+	return m, nil
+}
+func (r *selectingRuntime) LaunchVersion(_ context.Context, m domain.Machine) (string, error) {
+	if m.QEMU == nil || m.QEMU.Directory != "/destination/runtime" {
+		return "", errors.New("restore used the source host runtime path")
+	}
+	return m.QEMU.Version, nil
+}
+func TestRestoreSelectsAndPersistsCheckpointBuild(t *testing.T) {
+	s, path, r := fixture(t)
+	id := strings.Repeat("a", 64)
+	for _, name := range []string{"one", "two", "three"} {
+		if _, err := s.Store.Update(t.Context(), name, func(m *domain.Machine) error {
+			m.Runtime.QEMU = &domain.QEMURuntime{BuildID: id, Version: "test-qemu", Directory: "/source/runtime"}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Freeze(t.Context(), "cluster", path); err != nil {
+		t.Fatal(err)
+	}
+	destination := state.MustNew(t.TempDir())
+	fixtureBase(t, destination)
+	s.Store = destination
+	selected := &selectingRuntime{testRuntime: r}
+	s.Runtime = selected
+	s.RestoreMachine = func(ctx context.Context, name, execution, accelerator string) error {
+		m, err := destination.Resolve(ctx, name)
+		if err != nil {
+			return err
+		}
+		if m.QEMU == nil || m.QEMU.BuildID != id || m.QEMU.Directory != "/destination/runtime" {
+			return errors.New("selected identity was lost before restore")
+		}
+		return nil
+	}
+	s.UnfreezeMachine = func(context.Context, string) (domain.Machine, error) { return domain.Machine{}, nil }
+	if err := s.Restore(WithLegacyRuntimeOverride(t.Context()), path); err != nil {
+		t.Fatal(err)
+	}
+	if selected.selectedID != id || selected.selectedVersion != "test-qemu" {
+		t.Fatalf("restore selected %#v", selected)
+	}
+}
+
+func TestExplicitLegacyOverrideAcceptsMislabeledDeviceLessBundle(t *testing.T) {
+	s, path, r := fixture(t)
+	if err := s.Freeze(t.Context(), "cluster", path); err != nil {
+		t.Fatal(err)
+	}
+	s.Store = state.MustNew(t.TempDir())
+	fixtureBase(t, s.Store)
+	s.Runtime = &upgradedRuntime{r}
+	s.RestoreMachine = func(context.Context, string, string, string) error { return nil }
+	s.UnfreezeMachine = func(context.Context, string) (domain.Machine, error) { return domain.Machine{}, nil }
+	if err := s.Restore(WithLegacyRuntimeOverride(t.Context()), path); err != nil {
 		t.Fatal(err)
 	}
 }

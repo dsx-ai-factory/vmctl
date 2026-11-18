@@ -14,6 +14,9 @@ import (
 )
 
 func (c *CLI) stackCheckpoint(ctx context.Context, command string, args []string, options stackOptions) int {
+	if options.legacyQEMU {
+		ctx = stackbundle.WithLegacyRuntimeOverride(ctx)
+	}
 	if command == "snapshot" && options.bundleInput != "" {
 		if len(args) != 0 || options.fileSet || options.bundleOutput == "" || options.insecure || c.snapshotPasswordSet {
 			return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "overlay conversion arguments are invalid", Hint: "use vm stack snapshot --bundle <plaintext-directory> --output <new-directory> without password options"})

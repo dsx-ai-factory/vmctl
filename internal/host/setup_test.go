@@ -140,7 +140,8 @@ func testSetupManager(t *testing.T, root string, stdout *bytes.Buffer) (*SetupMa
 		dnf: &fakeRPMClient{}, yum: &fakeRPMClient{},
 	}
 	manager := &SetupManager{
-		Stdout: stdout, Stderr: &bytes.Buffer{},
+		InstallNative: func(context.Context) error { return nil },
+		Stdout:        stdout, Stderr: &bytes.Buffer{},
 		Stdin: strings.NewReader(""),
 		Apt:   tools.apt, AptRepository: tools.repository, DNF: tools.dnf, YUM: tools.yum,
 		AppArmor: tools.apparmor, Udev: tools.udev, Modules: tools.modules, ACL: tools.acl,
@@ -376,7 +377,7 @@ func TestHostSetupSelectsDNFAndInstallsNativeRPMDependencies(t *testing.T) {
 			t.Errorf("RPM runtime package list %q does not contain %q", runtimePackages, want)
 		}
 	}
-	for _, want := range []string{"bzip2", "meson", "ninja-build", "glib2-devel", "pixman-devel", "libfdt-devel", "libslirp-devel"} {
+	for _, want := range []string{"bzip2", "meson", "ninja-build", "python3-pip", "python3-wheel", "python3-setuptools", "glib2-devel", "pixman-devel", "libfdt-devel", "libslirp-devel"} {
 		if !strings.Contains(nativePackages, want) {
 			t.Errorf("RPM native package list %q does not contain %q", nativePackages, want)
 		}

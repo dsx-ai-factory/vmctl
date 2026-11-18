@@ -219,6 +219,7 @@ func (c *CLI) stackCommand() *urfavecli.Command {
 				bundleInput:  command.String("bundle"),
 				bundleOutput: command.String("output"),
 				insecure:     command.Bool("insecure"),
+				legacyQEMU:   command.Bool("allow-legacy-qemu-version"),
 				file:         command.String("f"), fileSet: command.IsSet("f"), buildImages: command.Bool("build"), force: command.Bool("force"),
 				noCache:    command.Bool("no-cache"),
 				replace:    command.Bool("replace"),
@@ -259,7 +260,7 @@ func (c *CLI) stackCommand() *urfavecli.Command {
 			c.daemonActions(stackLeaf("freeze", "pause every stack machine and save a checkpoint bundle", "<stack>", stringOption("output", "", "new bundle directory outside the state directory"), boolOption("insecure", "save an unencrypted snapshot without prompting"))),
 			c.daemonActions(stackLeaf("repair-checkpoint", "repair metadata lost by a legacy checkpoint restore", "<stack>", stringOption("bundle", "", "original plaintext version-1 checkpoint"))),
 			c.daemonActions(stackLeaf("snapshot", "save a stack checkpoint or derive overlays from an existing bundle", "[stack]", stringOption("bundle", "", "existing plaintext checkpoint to convert to base-image overlays"), stringOption("output", "", "new bundle directory outside the state directory"), boolOption("insecure", "save an unencrypted snapshot without prompting"))),
-			c.daemonActions(stackLeaf("restore", "restore and resume every machine from a checkpoint bundle", "<bundle-directory>")),
+			c.daemonActions(stackLeaf("restore", "restore and resume every machine from a checkpoint bundle", "<bundle-directory>", boolOption("allow-legacy-qemu-version", "accept a mislabeled QEMU version in a legacy device-less checkpoint"))),
 			c.daemonActions(stackLeaf("stop", "stop stack machines", "[machine...]")),
 			c.daemonActions(stackLeaf("down", "destroy a stack", "[stack]",
 				boolOption("force", "force immediate termination of running VMs"),
@@ -279,6 +280,13 @@ func (c *CLI) hostCommand() *urfavecli.Command {
 		Action:       actionFor(c.host),
 		OnUsageError: frameworkUsageError,
 		Commands: []*urfavecli.Command{
+			commandLeaf("qemu-build", "build a QEMU runtime without activating it", "OUTPUT_DIRECTORY", func(ctx context.Context, command *urfavecli.Command) int {
+				return c.qemuBuild(ctx, command.Args().Slice())
+			}),
+			commandLeaf("qemu-use", "validate and activate an installed QEMU runtime", "DIRECTORY BUILD_ID", func(ctx context.Context, command *urfavecli.Command) int {
+				return c.qemuUse(ctx, command.Args().Slice())
+			}),
+
 			commandLeaf("deps", "inspect or install host dependencies", "", func(ctx context.Context, command *urfavecli.Command) int {
 				return c.hostDeps(ctx, command.Args().Slice(), command.Bool("install"), command.Bool("build-tools"), command.Bool("native-devices"), command.Bool("accept-all"))
 			}, boolOption("install", "install required runtime packages"), boolOption("build-tools", "include optional image-build system packages"), boolOption("native-devices", "build and install QEMU with the native PCI frontend"), boolOption("accept-all", "accept required repository changes without prompting")),
@@ -462,6 +470,7 @@ func (c *CLI) rootCommands() []*urfavecli.Command {
 			return c.logs(ctx, command.Args().Slice(), command.Bool("follow"))
 		}, boolOption("follow", "follow new serial console output", "f"))),
 		c.daemonActions(c.healthCommand()),
+		c.daemonActions(leaf("machine-type", "select a versioned machine type for a stopped VM", "<machine> <type>", c.setMachineType)),
 		c.daemonActions(leaf("inspect", "show machine diagnostics", "<machine>", c.inspect)),
 		c.daemonActions(commandLeaf("build", "build and tag an image", "<directory>", func(ctx context.Context, command *urfavecli.Command) int {
 			return c.buildImage(ctx, command.Args().Slice(), command.String("t"), command.String("from"), command.StringSlice("arg"), command.Bool("no-cache"), "vm build")

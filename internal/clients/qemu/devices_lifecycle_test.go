@@ -36,7 +36,7 @@ func TestMultipleDeviceLaunchCleanup(t *testing.T) {
 				t.Fatal(err)
 			}
 			request := StartRequest{ID: "node", Architecture: "x86_64", Accelerator: acceleration.TCG, CPUs: 1, MemoryMiB: 512, Devices: multipleNativeDevices(2)}
-			client := &Live{RuntimeDir: filepath.Join(parent, "vm"), HostArchitecture: "amd64", Process: fixedProcess{}}
+			client := &Live{NativeExecutable: func(name string) (string, error) { return name, nil }, RuntimeDir: filepath.Join(parent, "vm"), HostArchitecture: "amd64", Process: fixedProcess{}}
 			planned, err := client.PlanStart(t.Context(), request)
 			if err != nil {
 				t.Fatal(err)

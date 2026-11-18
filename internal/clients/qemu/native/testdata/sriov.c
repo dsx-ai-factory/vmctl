@@ -42,10 +42,10 @@ QEMU_DEFINE_CO_TLS(struct rcu_reader_data, rcu_reader)
 unsigned long rcu_gp_ctr;
 QemuEvent rcu_gp_event;
 void qemu_event_set(QemuEvent *event) { abort(); }
-int64_t address_space_cache_init(MemoryRegionCache *cache, AddressSpace *as,
+int64_t address_space_cache_init(MemoryRegionCache *cache, const AddressSpace *as,
                                  hwaddr addr, hwaddr len, bool is_write)
 { abort(); }
-void address_space_cache_invalidate(MemoryRegionCache *cache, hwaddr addr,
+void address_space_cache_invalidate(const MemoryRegionCache *cache, hwaddr addr,
                                      hwaddr len) { abort(); }
 void address_space_cache_destroy(MemoryRegionCache *cache) { abort(); }
 
@@ -56,7 +56,7 @@ static unsigned pci_resets, vf_resets[4];
 static bool fail_backend;
 static VMCTLPCI *active;
 void warn_report(const char *fmt, ...) { warnings++; }
-MemTxResult address_space_rw(AddressSpace *as, hwaddr addr, MemTxAttrs attrs,
+MemTxResult address_space_rw(const AddressSpace *as, hwaddr addr, MemTxAttrs attrs,
                              void *buf, hwaddr len, bool is_write)
 {
     abort();

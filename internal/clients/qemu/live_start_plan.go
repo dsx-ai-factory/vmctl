@@ -98,6 +98,7 @@ func (c *Live) DiscoverRuntimes(ctx context.Context, machineID string) (_ []Runt
 
 func plannedRuntime(request StartRequest, directoryPath string) Runtime {
 	runtime := Runtime{
+		QEMU:        request.QEMU,
 		Generation:  request.Generation,
 		Hardware:    request.Hardware,
 		Accelerator: request.Accelerator,

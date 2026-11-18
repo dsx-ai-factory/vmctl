@@ -1,0 +1,106 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: MIT
+package qemu
+
+import (
+	"context"
+	toolqemu "github.com/NVIDIA/vmctl/internal/clients/qemu"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/nativeqemu"
+	"github.com/NVIDIA/vmctl/internal/subprocess"
+	"github.com/NVIDIA/vmctl/internal/vmdconfig"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func installedFixture(t *testing.T, id, version string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "bin"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, isa := range []string{"x86_64", "aarch64"} {
+		if err := os.WriteFile(filepath.Join(dir, "bin", "qemu-system-"+isa), []byte("fixture"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := nativeqemu.WriteManifest(t.Context(), dir, id, version); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestSelectedLaunchSurvivesDefaultRuntimeUpgrade(t *testing.T) {
+	a := strings.Repeat("a", 64)
+	b := strings.Repeat("b", 64)
+	first := installedFixture(t, a, "10.2.4")
+	second := installedFixture(t, b, "11.1.0")
+	backend := New("", vmdconfig.VMDConfig{QEMURuntimePath: first, QEMURuntimeBuildID: a})
+	selected, err := backend.selectRuntime(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend.Config.QEMURuntimePath = second
+	backend.Config.QEMURuntimeBuildID = b
+	prepared, err := backend.selectRuntime(t.Context(), selected)
+	if err != nil || prepared.BuildID != a || prepared.Directory != first {
+		t.Fatalf("prepared launch switched: %#v %v", prepared, err)
+	}
+	next, err := backend.selectRuntime(t.Context(), nil)
+	if err != nil || next.BuildID != b {
+		t.Fatalf("next launch not upgraded: %#v %v", next, err)
+	}
+}
+
+func TestPinMachinePreservesVersionedHardwareOnUpgrade(t *testing.T) {
+	id := strings.Repeat("a", 64)
+	dir := installedFixture(t, id, "11.1.0")
+	client := toolqemu.NewLive("")
+	client.HostArchitecture = "amd64"
+	client.VersionOutput = func(_ context.Context, spec subprocess.Spec) ([]byte, error) {
+		if spec.Operation != "inspect QEMU machine types" {
+			t.Fatalf("invalid operation %q", spec.Operation)
+		}
+		if spec.Executable != filepath.Join(dir, "bin", "qemu-system-x86_64") {
+			t.Fatalf("unexpected executable %q", spec.Executable)
+		}
+		return []byte("q35 Standard PC (alias of pc-q35-11.1)\npc-q35-11.1 Standard PC\npc-q35-10.2 Standard PC\n"), nil
+	}
+	backend := NewWithClient(client, vmdconfig.VMDConfig{QEMURuntimePath: dir, QEMURuntimeBuildID: id})
+	for requested, want := range map[string]string{"q35": "pc-q35-11.1", "pc-q35-10.2": "pc-q35-10.2"} {
+		machine, err := backend.PinMachine(t.Context(), domain.Machine{Arch: "amd64", MachineType: requested})
+		if err != nil || machine.MachineType != want {
+			t.Fatalf("pin %q: %#v %v", requested, machine, err)
+		}
+	}
+}
+
+func TestRestoreUsesConfiguredPreinstalledDirectory(t *testing.T) {
+	id := strings.Repeat("d", 64)
+	dir := installedFixture(t, id, "11.1.0")
+	b := New("", vmdconfig.VMDConfig{QEMURuntimePath: dir, QEMURuntimeBuildID: id})
+	m, err := b.SelectRestoreRuntime(t.Context(), domain.Machine{}, "11.1.0", id, false)
+	if err != nil || m.QEMU == nil || m.QEMU.Directory != dir || m.QEMU.BuildID != id {
+		t.Fatalf("restore ignored configured runtime: %#v %v", m, err)
+	}
+}
+
+func TestPreparedRuntimeRejectsChangedVersionMetadata(t *testing.T) {
+	id := strings.Repeat("a", 64)
+	dir := installedFixture(t, id, "11.1.0")
+	b := New("", vmdconfig.VMDConfig{QEMURuntimePath: dir, QEMURuntimeBuildID: id})
+	saved, err := b.selectRuntime(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := nativeqemu.WriteManifest(t.Context(), dir, id, "10.2.4"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = b.selectRuntime(t.Context(), saved)
+	want := "prepared QEMU runtime version changed\n  build ID: " + id + "\n  expected version: 11.1.0\n  actual version: 10.2.4"
+	if err == nil || err.Error() != want {
+		t.Fatalf("version change: %v", err)
+	}
+}

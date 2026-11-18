@@ -45,6 +45,7 @@ func CanonicalNetbootProtocols(protocols []string) []string {
 }
 
 type Machine struct {
+	QEMU                 *QEMURuntime       `json:"qemu,omitempty"`
 	Hardware             *pciplan.Layout    `json:"hardware,omitempty"`
 	ID                   string             `json:"id"`
 	Name                 string             `json:"name"`
@@ -124,7 +125,16 @@ type RuntimeVolumeAttachments struct {
 	Volumes []VolumeAttachment `json:"volumes"`
 }
 
+// QEMURuntime identifies an immutable runtime directory selected for a launch.
+type QEMURuntime struct {
+	MachineType string `json:"machine_type,omitempty"`
+	BuildID     string `json:"build_id"`
+	Version     string `json:"version"`
+	Directory   string `json:"directory"`
+}
+
 type Runtime struct {
+	QEMU                   *QEMURuntime              `json:"qemu,omitempty"`
 	VolumeAttachments      *RuntimeVolumeAttachments `json:"volume_attachments,omitempty"`
 	Hardware               *pciplan.Layout           `json:"hardware,omitempty"`
 	Generation             string                    `json:"generation"`

@@ -35,9 +35,9 @@ class ReleaseBuildTest(unittest.TestCase):
                 env=dict(os.environ, PATH=str(tools), VMCTL_QEMU_JOBS="2"),
                 capture_output=True, text=True, check=False,
             )
-            if version != "10.2.4":
+            if version != "11.1.0":
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn("expected QEMU 10.2.4 release source", result.stderr)
+                self.assertIn("expected QEMU 11.1.0 release source", result.stderr)
                 self.assertFalse((source / "build-vmctl").exists())
                 return
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -51,8 +51,8 @@ class ReleaseBuildTest(unittest.TestCase):
             self.assertEqual((build / "ninja.args").read_text().splitlines(),
                              ["-j 2", "install"])
 
-    def test_builds_both_emulators_with_native_frontend_on_10_2_4(self):
-        self.run_recipe("10.2.4")
+    def test_builds_both_emulators_with_native_frontend_on_11_1_0(self):
+        self.run_recipe("11.1.0")
 
     def test_rejects_old_release_without_arm_nested_kvm(self):
         self.run_recipe("9.2.4")

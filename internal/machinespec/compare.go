@@ -39,7 +39,7 @@ func MachineDifferences(spec ResolvedMachineSpec, machine domain.Machine) []Fiel
 	if spec.Arch != machine.Arch {
 		differences = append(differences, FieldArch)
 	}
-	if spec.MachineType != machine.MachineType {
+	if !domain.MachineTypeMatches(spec.MachineType, machine.MachineType, machine.Arch) {
 		differences = append(differences, FieldMachineType)
 	}
 	if spec.CPUModel != machine.CPUModel {

@@ -12,6 +12,9 @@ import (
 type Column string
 
 const (
+	ColumnQEMU         Column = "qemu"
+	ColumnQEMUBuild    Column = "qemu-build"
+	ColumnMachineType  Column = "machine-type"
 	ColumnID           Column = "id"
 	ColumnName         Column = "name"
 	ColumnImage        Column = "image"
@@ -39,6 +42,7 @@ var supportedColumns = []Column{
 	ColumnDiskCapacity,
 	ColumnNetworks,
 	ColumnIPs,
+	ColumnQEMU, ColumnQEMUBuild, ColumnMachineType,
 }
 
 var defaultColumns = []Column{
@@ -47,6 +51,7 @@ var defaultColumns = []Column{
 	ColumnImage,
 	ColumnCreated,
 	ColumnStatus,
+	ColumnQEMU,
 	ColumnHealth,
 	ColumnCPUs,
 	ColumnMemory,

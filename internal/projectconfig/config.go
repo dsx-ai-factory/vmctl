@@ -59,7 +59,21 @@ type fileSnapshotConfig struct {
 	CaptureWorkers        *int               `yaml:"capture-workers,omitempty"`
 }
 
+type fileNativeQEMUConfig struct {
+	PrebuiltURL    string `yaml:"prebuilt-url,omitempty"`
+	PrebuiltSHA256 string `yaml:"prebuilt-sha256,omitempty"`
+
+	SourceSHA256 string `yaml:"source-sha256,omitempty"`
+	QMPSHA256    string `yaml:"qmp-wheel-sha256,omitempty"`
+	SourceURL    string `yaml:"source-url,omitempty"`
+	QMPWheelURL  string `yaml:"qmp-wheel-url,omitempty"`
+}
+
 type fileConfig struct {
+	QEMURuntimePath    string `yaml:"qemu_runtime_path,omitempty"`
+	QEMURuntimeBuildID string `yaml:"qemu_runtime_build_id,omitempty"`
+
+	NativeQEMU      *fileNativeQEMUConfig  `yaml:"native-qemu,omitempty"`
 	Snapshot        *fileSnapshotConfig    `yaml:"snapshot,omitempty"`
 	Compression     *fileCompressionConfig `yaml:"compression,omitempty"`
 	StateDir        *string                `yaml:"state-dir,omitempty"`
@@ -145,6 +159,16 @@ func Load(path string) (_ Config, returnErr error) {
 	}
 
 	config := Config{Path: path, VMDConfig: vmdconfig.Default()}
+	config.VMDConfig.QEMURuntimePath = raw.QEMURuntimePath
+	config.VMDConfig.QEMURuntimeBuildID = raw.QEMURuntimeBuildID
+	if raw.NativeQEMU != nil {
+		config.VMDConfig.QEMUPrebuiltURL = raw.NativeQEMU.PrebuiltURL
+		config.VMDConfig.QEMUPrebuiltSHA256 = raw.NativeQEMU.PrebuiltSHA256
+		config.VMDConfig.NativeQEMUSourceSHA256 = raw.NativeQEMU.SourceSHA256
+		config.VMDConfig.NativeQEMUQMPSHA256 = raw.NativeQEMU.QMPSHA256
+		config.VMDConfig.NativeQEMUSourceURL = raw.NativeQEMU.SourceURL
+		config.VMDConfig.NativeQEMUQMPWheelURL = raw.NativeQEMU.QMPWheelURL
+	}
 	if raw.Snapshot != nil && raw.Snapshot.MigrationBandwidthMiB != nil {
 		config.VMDConfig.SnapshotMigrationBandwidthMiB = int64(*raw.Snapshot.MigrationBandwidthMiB)
 	}

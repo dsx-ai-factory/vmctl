@@ -14,6 +14,7 @@ import (
 	"github.com/NVIDIA/vmctl/internal/backend"
 	qemubackend "github.com/NVIDIA/vmctl/internal/backend/qemu"
 	vmbuild "github.com/NVIDIA/vmctl/internal/build"
+	qemudry "github.com/NVIDIA/vmctl/internal/clients/qemu/dryrun"
 	toolqemuimg "github.com/NVIDIA/vmctl/internal/clients/qemuimg"
 	toolscp "github.com/NVIDIA/vmctl/internal/clients/scp"
 	scpdry "github.com/NVIDIA/vmctl/internal/clients/scp/dryrun"
@@ -117,7 +118,7 @@ var defaultTestNetworkManager vmnetwork.Manager = testDefaultNetworkManager{}
 
 func newTestCLI(stdout, stderr io.Writer) *testCLI {
 	runtimeDir := defaultQEMURuntimeDir()
-	qemu := qemubackend.New(runtimeDir)
+	qemu := qemubackend.NewWithClient(qemudry.New(runtimeDir))
 	disks := disk.NewCloner(toolqemuimg.NewLive())
 	tracked := New(stdout, stderr)
 	c := &testCLI{

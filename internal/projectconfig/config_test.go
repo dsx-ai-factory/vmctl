@@ -341,3 +341,62 @@ func TestSnapshotMigrationBandwidth(t *testing.T) {
 		})
 	}
 }
+
+func TestNativeQEMUDownloadConfiguration(t *testing.T) {
+	for _, contents := range []string{
+		"native-qemu: {}\n",
+		"native-qemu:\n  source-url: https://mirror.example/qemu.tar.xz\n  qmp-wheel-url: file:///cache/qmp.whl\n",
+	} {
+		dir := t.TempDir()
+		writeConfig(t, dir, contents)
+		config, err := Discover(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		source, wheel := "", ""
+		if strings.Contains(contents, "source-url") {
+			source, wheel = "https://mirror.example/qemu.tar.xz", "file:///cache/qmp.whl"
+		}
+		if config.VMDConfig.NativeQEMUSourceURL != source || config.VMDConfig.NativeQEMUQMPWheelURL != wheel {
+			t.Fatalf("download configuration = %+v", config.VMDConfig)
+		}
+	}
+}
+
+func TestNativeQEMUChecksumConfiguration(t *testing.T) {
+	dir := t.TempDir()
+	digest := strings.Repeat("a", 64)
+	writeConfig(t, dir, "native-qemu:\n  source-sha256: "+digest+"\n  qmp-wheel-sha256: "+digest+"\n")
+	config, err := Discover(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.VMDConfig.NativeQEMUSourceSHA256 != digest || config.VMDConfig.NativeQEMUQMPSHA256 != digest {
+		t.Fatal("lost checksum settings")
+	}
+	config.VMDConfig.NativeQEMUSourceSHA256 = "invalid"
+	err = config.VMDConfig.Validate()
+	want := "native QEMU checksum is invalid\n  setting: native-qemu.source-sha256\n  hint: use a 64-character hexadecimal SHA-256 digest"
+	if err == nil || err.Error() != want {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestPreinstalledRuntimeConfiguration(t *testing.T) {
+	root := t.TempDir()
+	id := strings.Repeat("a", 64)
+	writeConfig(t, root, "qemu_runtime_path: /opt/vmctl/qemu/test\nqemu_runtime_build_id: "+id+"\n")
+	config, err := Discover(root)
+	if err != nil || config.VMDConfig.QEMURuntimePath != "/opt/vmctl/qemu/test" || config.VMDConfig.QEMURuntimeBuildID != id {
+		t.Fatalf("configuration: %#v %v", config, err)
+	}
+}
+func TestPrebuiltRuntimeConfiguration(t *testing.T) {
+	root := t.TempDir()
+	digest := strings.Repeat("b", 64)
+	writeConfig(t, root, "native-qemu:\n  prebuilt-url: https://mirror.example/runtime.tar.gz\n  prebuilt-sha256: "+digest+"\n")
+	config, err := Discover(root)
+	if err != nil || config.VMDConfig.QEMUPrebuiltURL != "https://mirror.example/runtime.tar.gz" || config.VMDConfig.QEMUPrebuiltSHA256 != digest {
+		t.Fatalf("configuration: %#v %v", config, err)
+	}
+}

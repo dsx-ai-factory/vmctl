@@ -6,6 +6,7 @@ package qemu
 import (
 	"context"
 	"errors"
+	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 	"net"
 	"os"
 	"path/filepath"
@@ -27,7 +28,7 @@ func TestAliveReturnsRuntimeObservationFailure(t *testing.T) {
 	cause := errors.New("runtime observation failed")
 	client := qemudry.New(t.TempDir())
 	client.AddFault(qemudry.Fault{Operation: toolqemu.OperationObserve, Err: cause})
-	backend := NewWithClient(client)
+	backend := newTestBackendWithClient(client)
 	alive, err := backend.Alive(t.Context(), domain.Machine{
 		ID: "id", Name: "node", Runtime: &domain.Runtime{QMPPath: "/runtime/qmp.sock"},
 	})
@@ -45,7 +46,7 @@ func TestConnectConsoleExplainsHowToUpgradeAnExistingRuntime(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(runtimeDir, "machine-id"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	backend := New(runtimeDir)
+	backend := newTestBackend(runtimeDir)
 	_, err := backend.ConnectConsole(t.Context(), domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineRunning, Runtime: &domain.Runtime{Generation: domain.LegacyRuntimeGeneration, QMPPath: filepath.Join(runtimeDir, "machine-id", "qmp.sock")}})
 	want := "machine interactive console is unavailable\n" +
 		"  machine: node\n" +
@@ -86,7 +87,7 @@ func TestProcessIdentityDiagnosticReportsSavedAndObservedRuntime(t *testing.T) {
 func TestTransitionReobservesWithFreshContextAfterDeadline(t *testing.T) {
 	base := qemudry.New(t.TempDir())
 	scripted := qemudry.NewScripted(base, qemudry.ResponseScript{})
-	backend := NewWithClient(scripted)
+	backend := newTestBackendWithClient(scripted)
 	machine := domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}
 	runtime, err := backend.Start(t.Context(), machine, domain.NetworkAttachment{}, vmbackend.StartOptions{})
 	if err != nil {
@@ -124,7 +125,7 @@ func TestTransitionReobservesWithFreshContextAfterDeadline(t *testing.T) {
 
 func TestPrepareStartMatchesLaunchedRuntimeWithoutClaimingProcessIdentity(t *testing.T) {
 	client := qemudry.New(t.TempDir())
-	backend := NewWithClient(client)
+	backend := newTestBackendWithClient(client)
 	machine := domain.Machine{
 		ID: "machine-id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512,
 		NICs: []domain.MachineNIC{{AttachmentID: "network-id", NetworkID: "network-id", Slot: 0}},
@@ -190,7 +191,7 @@ func TestPrepareStartKeepsUUIDConsoleSocketWithinLinuxPathLimit(t *testing.T) {
 	}
 	runtimeDir := filepath.Join(runtimeRoot, "vm")
 	const machineID = "00000000-0000-4000-8000-000000000000"
-	backend := New(runtimeDir)
+	backend := newTestBackend(runtimeDir)
 	prepared, err := backend.PrepareStart(t.Context(), domain.Machine{
 		ID: machineID, Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512,
 	}, domain.NetworkAttachment{}, vmbackend.StartOptions{})
@@ -277,7 +278,7 @@ func TestQEMUStartMissingExecutableIsClassified(t *testing.T) {
 	if err := os.Chmod(runtimeDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	backend := New(runtimeDir)
+	backend := newTestBackend(runtimeDir)
 	_, err := backend.Start(t.Context(), domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}, domain.NetworkAttachment{}, vmbackend.StartOptions{})
 	if err == nil || !strings.HasPrefix(err.Error(), "QEMU is not installed\n") {
 		t.Fatalf("start error = %v", err)
@@ -558,6 +559,7 @@ func testBackend(t *testing.T, runtimeDir string, runner toolqemu.Runner, monito
 		}
 	}
 	live := toolqemu.NewLive(runtimeDir)
+	live.NativeExecutable = func(name string) (string, error) { return name, nil }
 	live.Egress = &recordingEgress{}
 	live.VersionOutput = func(context.Context, subprocess.Spec) ([]byte, error) {
 		return []byte("QEMU emulator version 10.2.1\n"), nil
@@ -572,9 +574,9 @@ func testBackend(t *testing.T, runtimeDir string, runner toolqemu.Runner, monito
 		live.Monitor = monitor
 	}
 	if _, ok := runner.(*recordingRunner); ok {
-		return NewWithClient(commandRecordingClient{Live: live})
+		return newTestBackendWithClient(commandRecordingClient{Live: live})
 	}
-	return NewWithClient(live)
+	return newTestBackendWithClient(live)
 }
 
 func (q *recordingQMP) HumanMonitorCommand(_ context.Context, socket, command string) (string, error) {
@@ -1014,4 +1016,16 @@ func TestFailedQEMULaunchStopsPasst(t *testing.T) {
 	if manager.starts != 1 || manager.stops != 1 {
 		t.Fatalf("helper starts=%d stops=%d", manager.starts, manager.stops)
 	}
+}
+
+func newTestBackend(dir string, configs ...vmdconfig.VMDConfig) *Backend {
+	b := New(dir, configs...)
+	b.resolveRuntime = func(context.Context, *domain.QEMURuntime) (*domain.QEMURuntime, error) { return nil, nil }
+	b.Client.(*toolqemu.Live).NativeExecutable = func(name string) (string, error) { return name, nil }
+	return b
+}
+func newTestBackendWithClient(client toolqemu.Client, configs ...vmdconfig.VMDConfig) *Backend {
+	b := NewWithClient(client, configs...)
+	b.resolveRuntime = func(context.Context, *domain.QEMURuntime) (*domain.QEMURuntime, error) { return nil, nil }
+	return b
 }

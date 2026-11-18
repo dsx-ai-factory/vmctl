@@ -31,17 +31,19 @@ var buildScript string
 var frontend string
 
 // QEMUVersion is the upstream release that prepare.sh and build.sh pin.
-const QEMUVersion = "10.2.4"
+const QEMUVersion = "11.1.0"
 
 // BuildID changes whenever the pinned source, frontend, recipe, or host ISA changes.
 func BuildID() string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(runtime.GOARCH+"\x00"+prepareScript+"\x00"+buildScript+"\x00"+frontend)))
+	return fmt.Sprintf("%x", sha256.Sum256([]byte("runtime-manifest-v1\x00"+runtime.GOARCH+"\x00"+prepareScript+"\x00"+buildScript+"\x00"+frontend)))
 }
 
 type Builder struct {
-	Stdout, Stderr io.Writer
-	Run            func(context.Context, subprocess.Spec) error
-	Output         func(context.Context, subprocess.Spec) ([]byte, error)
+	SourceSHA256, QMPSHA256 string
+	SourceURL, QMPWheelURL  string
+	Stdout, Stderr          io.Writer
+	Run                     func(context.Context, subprocess.Spec) error
+	Output                  func(context.Context, subprocess.Spec) ([]byte, error)
 }
 
 // Build installs under destination+prefix via DESTDIR, keeping the final prefix
@@ -69,7 +71,7 @@ func (b Builder) Build(ctx context.Context, prefix, destination string) (returnE
 		run = subprocess.Run
 	}
 	if err := run(ctx, subprocess.Spec{
-		Operation: "build native QEMU", Executable: "bash", Arguments: []string{filepath.Join(directory, "prepare.sh"), prefix},
+		Operation: "build native QEMU", Executable: "bash", Arguments: []string{filepath.Join(directory, "prepare.sh"), prefix, b.SourceURL, b.QMPWheelURL, b.SourceSHA256, b.QMPSHA256},
 		Environment: []string{"DESTDIR=" + destination, "TMPDIR=" + directory}, Stdout: b.Stdout, Stderr: b.Stderr,
 	}); err != nil {
 		return failure("native QEMU could not be built", "compile and install frontend", err)
@@ -108,4 +110,41 @@ func failure(summary, stage string, cause error) error {
 		code = diagnostic.CodeTimeout
 	}
 	return &diagnostic.Error{Code: code, Summary: summary, Fields: []diagnostic.Field{{Label: "stage", Value: stage}}, Cause: cause}
+}
+
+// BuildID includes custom artifact contents while keeping mirrors cache-neutral.
+func (b Builder) BuildID() string {
+	source, wheel := strings.ToLower(b.SourceSHA256), strings.ToLower(b.QMPSHA256)
+	if source == "" {
+		source = "6ee1d1a61f68212476b27108c26da5f449dc09b626d42f8279ba0dc2e08fa858"
+	}
+	if wheel == "" {
+		wheel = "5d7c5af0e9de427696e3bf72e333965c3a697929f77f6b7ddc30c989fc7b539b"
+	}
+	if source == "6ee1d1a61f68212476b27108c26da5f449dc09b626d42f8279ba0dc2e08fa858" && wheel == "5d7c5af0e9de427696e3bf72e333965c3a697929f77f6b7ddc30c989fc7b539b" {
+		return BuildID()
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(BuildID()+"\x00"+source+"\x00"+wheel)))
+}
+
+// VerifyVersion checks both guest emulators against the artifact's declared
+// version before the directory becomes active.
+func (b Builder) VerifyVersion(ctx context.Context, prefix, version string) error {
+	output := b.Output
+	if output == nil {
+		output = subprocess.Output
+	}
+	for _, isa := range []string{"x86_64", "aarch64"} {
+		executable := filepath.Join(prefix, "bin", "qemu-system-"+isa)
+		data, err := output(ctx, subprocess.Spec{Operation: "inspect QEMU runtime version", Executable: executable, Arguments: []string{"--version"}})
+		if err != nil {
+			return failure("QEMU runtime version cannot be inspected", executable, err)
+		}
+		line, _, _ := strings.Cut(string(data), "\n")
+		fields := strings.Fields(line)
+		if len(fields) < 4 || strings.Join(fields[:3], " ") != "QEMU emulator version" || fields[3] != version {
+			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "QEMU runtime version does not match its manifest", Fields: []diagnostic.Field{{Label: "executable", Value: executable}, {Label: "expected version", Value: version}, {Label: "received version output", Value: line}}}
+		}
+	}
+	return nil
 }

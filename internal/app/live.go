@@ -144,12 +144,22 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 		PairEndpointCheck: pairing.HostEndpointAvailabilityChecker{},
 		Host: func(scope Scope) HostService {
 			setup := host.NewSetupManager(scope.Stdout, scope.Stderr)
+			setup.NativeQEMUSourceSHA256 = scope.VMDConfig.NativeQEMUSourceSHA256
+			setup.NativeQEMUQMPSHA256 = scope.VMDConfig.NativeQEMUQMPSHA256
+			setup.NativeQEMUSourceURL = scope.VMDConfig.NativeQEMUSourceURL
+			setup.NativeQEMUQMPWheelURL = scope.VMDConfig.NativeQEMUQMPWheelURL
+			setup.QEMURuntimePath = scope.VMDConfig.QEMURuntimePath
+			setup.QEMURuntimeBuildID = scope.VMDConfig.QEMURuntimeBuildID
+			setup.QEMUPrebuiltURL = scope.VMDConfig.QEMUPrebuiltURL
+			setup.QEMUPrebuiltSHA256 = scope.VMDConfig.QEMUPrebuiltSHA256
 			setup.Stdin = scope.Stdin
 			readiness := host.NewReadinessService()
+			readiness.Inspector.ManagedQEMU = host.QEMUInspector(scope.VMDConfig.QEMURuntimePath, scope.VMDConfig.QEMURuntimeBuildID)
 			return NewHostService(HostServiceConfig{
 				DependenciesResolved: setup.DependenciesWithNativeDevices,
-				SetupResolved:        setup.Setup,
-				InspectResolved:      readiness.Inspect,
+				BuildQEMU:            setup.BuildQEMU, UseQEMU: setup.UseQEMU,
+				SetupResolved:   setup.Setup,
+				InspectResolved: readiness.Inspect,
 			})
 		},
 		Daemon: func(scope Scope) DaemonService {

@@ -27,11 +27,19 @@ import (
 )
 
 type Backend struct {
-	Client toolqemu.Client
-	Config vmdconfig.VMDConfig
+	resolveRuntime func(context.Context, *domain.QEMURuntime) (*domain.QEMURuntime, error)
+	Client         toolqemu.Client
+	Config         vmdconfig.VMDConfig
 }
 
 func (b *Backend) Version(ctx context.Context, architecture string) (string, error) {
+	if live, ok := b.tool().(*toolqemu.Live); ok {
+		selected, err := b.selectRuntime(ctx, nil)
+		if err != nil {
+			return "", err
+		}
+		return live.LaunchVersion(ctx, toolqemu.StartRequest{Architecture: architecture, QEMU: selected})
+	}
 	client, ok := b.tool().(interface {
 		Version(context.Context, string) (string, error)
 	})
@@ -74,6 +82,19 @@ func (b *Backend) PrepareStart(ctx context.Context, machine domain.Machine, atta
 	}
 	request := startRequest(machine, attachment, options)
 	request.Generation = generation
+	if _, live := b.tool().(*toolqemu.Live); live {
+		request.QEMU, err = b.selectRuntime(ctx, request.QEMU)
+		if err != nil {
+			return nil, err
+		}
+		if request.QEMU != nil {
+			request.MachineType, err = b.tool().(*toolqemu.Live).ResolveMachineType(ctx, request.Architecture, request.MachineType, request.QEMU.Directory)
+			if err != nil {
+				return nil, err
+			}
+			request.QEMU.MachineType = request.MachineType
+		}
+	}
 	runtime, err := planner.PlanStart(ctx, request)
 	if err != nil {
 		return nil, startDiagnostic(machine, err)
@@ -206,6 +227,16 @@ func (b *Backend) start(ctx context.Context, machine domain.Machine, attachment 
 	}
 	request := startRequest(machine, attachment, options)
 	request.BeforeGuestStart = commit
+	if request.QEMU != nil && request.QEMU.MachineType != "" {
+		request.MachineType = request.QEMU.MachineType
+	}
+	if _, live := b.tool().(*toolqemu.Live); live {
+		var err error
+		request.QEMU, err = b.selectRuntime(ctx, request.QEMU)
+		if err != nil {
+			return nil, err
+		}
+	}
 	client := b.tool()
 	runtime, err := client.Start(ctx, request)
 	result := runtimeResult(runtime, attachment)
@@ -247,6 +278,7 @@ func runtimeResult(runtime toolqemu.Runtime, attachment domain.NetworkAttachment
 		return nil
 	}
 	result := &domain.Runtime{
+		QEMU:        runtime.QEMU,
 		Generation:  runtime.Generation,
 		Phase:       domain.RuntimeRunning,
 		Hardware:    runtime.Hardware,
@@ -298,7 +330,11 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 		request.BootOnceVolumeID = bootOption(machine).Media.MediaID
 		request.BootOnceNetwork = false
 	}
+	if options.RestoreExecution != "" {
+		request.QEMU = machine.QEMU
+	}
 	if machine.Runtime != nil {
+		request.QEMU = machine.Runtime.QEMU
 		if machine.Runtime.Hardware != nil {
 			request.Hardware = machine.Runtime.Hardware
 		}
@@ -989,4 +1025,32 @@ func withBootMedia(machine domain.Machine, options backend.StartOptions) domain.
 	}
 	machine.Volumes = append([]domain.VolumeAttachment{*options.BootMedia}, machine.Volumes...)
 	return machine
+}
+
+// RunningVersion reports the emulator already running this machine.
+func (b *Backend) RunningVersion(ctx context.Context, machine domain.Machine) (string, error) {
+	target, err := runtimeTarget(machine)
+	if err != nil {
+		return "", err
+	}
+	client, ok := b.tool().(interface {
+		RunningVersion(context.Context, toolqemu.Target) (string, error)
+	})
+	if !ok {
+		return "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "running QEMU version inspection is unavailable"}
+	}
+	return client.RunningVersion(ctx, target)
+}
+
+// LaunchVersion inspects the executable that would restore this machine.
+func (b *Backend) LaunchVersion(ctx context.Context, machine domain.Machine) (string, error) {
+	client, ok := b.tool().(interface {
+		LaunchVersion(context.Context, toolqemu.StartRequest) (string, error)
+	})
+	if !ok {
+		return "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "QEMU launch version inspection is unavailable"}
+	}
+	request := startRequest(machine, domain.NetworkAttachment{}, backend.StartOptions{})
+	request.QEMU = machine.QEMU
+	return client.LaunchVersion(ctx, request)
 }

@@ -52,6 +52,8 @@ type InspectHostResponse struct {
 type InspectHost func(context.Context, InspectHostRequest) (InspectHostResponse, error)
 
 type HostService struct {
+	BuildQEMU    func(context.Context, string) (string, error)
+	UseQEMU      func(context.Context, string, string) (string, error)
 	Dependencies ConfigureHostDependencies
 	Setup        SetupHost
 	Inspect      InspectHost
@@ -62,6 +64,8 @@ type RunHostSetup func(context.Context, host.SetupOptions) error
 type RunHostInspection func(context.Context) (host.ReadinessReport, error)
 
 type HostServiceConfig struct {
+	BuildQEMU            func(context.Context, string) (string, error)
+	UseQEMU              func(context.Context, string, string) (string, error)
 	DependenciesResolved RunHostDependencies
 	SetupResolved        RunHostSetup
 	InspectResolved      RunHostInspection
@@ -98,5 +102,5 @@ func NewHostService(config HostServiceConfig) HostService {
 			return response, err
 		}
 	}
-	return HostService{Dependencies: dependencies, Setup: setup, Inspect: inspect}
+	return HostService{BuildQEMU: config.BuildQEMU, UseQEMU: config.UseQEMU, Dependencies: dependencies, Setup: setup, Inspect: inspect}
 }

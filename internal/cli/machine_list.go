@@ -156,6 +156,22 @@ func machineColumnHeading(column machineview.Column) string {
 }
 
 func machineColumnValue(machine domain.Machine, column machineview.Column, now time.Time) string {
+	if column == machineview.ColumnMachineType {
+		return machine.MachineType
+	}
+	if column == machineview.ColumnQEMU || column == machineview.ColumnQEMUBuild {
+		identity := machine.QEMU
+		if machine.Runtime != nil {
+			identity = machine.Runtime.QEMU
+		}
+		if identity == nil {
+			return "unknown"
+		}
+		if column == machineview.ColumnQEMU {
+			return identity.Version
+		}
+		return identity.BuildID
+	}
 	switch column {
 	case machineview.ColumnID:
 		return shortID(machine.ID)

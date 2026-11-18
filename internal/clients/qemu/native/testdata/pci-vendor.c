@@ -22,7 +22,7 @@ void qemu_bh_delete(QEMUBH *bh) { abort(); }
 void error_report(const char *fmt, ...) { abort(); }
 void msix_notify(PCIDevice *dev, unsigned vector) { abort(); }
 void pci_set_irq(PCIDevice *dev, int level) { abort(); }
-MemTxResult address_space_rw(AddressSpace *as, hwaddr addr, MemTxAttrs attrs,
+MemTxResult address_space_rw(const AddressSpace *as, hwaddr addr, MemTxAttrs attrs,
                              void *buf, hwaddr len, bool is_write) { abort(); }
 
 

@@ -38,6 +38,7 @@ type Machine struct {
 	BaseImage   string          `json:"base_image,omitempty"`
 	Spec        domain.Machine  `json:"spec"`
 	Accelerator string          `json:"accelerator"`
+	QEMUBuildID string          `json:"qemu_build_id,omitempty"`
 	QEMUVersion string          `json:"qemu_version"`
 	Files       map[string]File `json:"files"`
 }
@@ -58,7 +59,8 @@ type Bundle struct {
 type Runtime interface {
 	CaptureDisk(context.Context, domain.Machine, string, string) error
 	SaveExecution(context.Context, domain.Machine, string, uint64) error
-	Version(context.Context, string) (string, error)
+	LaunchVersion(context.Context, domain.Machine) (string, error)
+	RunningVersion(context.Context, domain.Machine) (string, error)
 }
 
 // capturedBundle is private, unpublished capture state. Missing checksums are
@@ -173,7 +175,7 @@ func (s Service) freeze(ctx context.Context, stack, output string) (resultErr er
 		if err := s.validateTPM(machine); err != nil {
 			return err
 		}
-		version, err := s.Runtime.Version(ctx, machine.Arch)
+		version, err := s.Runtime.RunningVersion(ctx, machine)
 		if err != nil {
 			return err
 		}
@@ -182,7 +184,11 @@ func (s Service) freeze(ctx context.Context, stack, output string) (resultErr er
 			return failure("checkpoint requires the machine immutable base image: "+machine.Name, err)
 		}
 		parents[machine.Name] = parent
-		bundle.Machines[machine.Name] = Machine{BaseImage: parent.Hash, Spec: machine, QEMUVersion: version, Files: map[string]File{}}
+		buildID := ""
+		if machine.Runtime != nil && machine.Runtime.QEMU != nil {
+			buildID = machine.Runtime.QEMU.BuildID
+		}
+		bundle.Machines[machine.Name] = Machine{QEMUBuildID: buildID, BaseImage: parent.Hash, Spec: machine, QEMUVersion: version, Files: map[string]File{}}
 		ids = append(ids, machine.ID)
 	}
 	if len(ids) == 0 {
@@ -511,11 +517,23 @@ func (s Service) restoreDirectory(ctx context.Context, directory string, persist
 				return failure("restore machine identity is already in use", err)
 			}
 		}
-		version, err := s.Runtime.Version(ctx, chunk.Spec.Arch)
+		legacy := legacyRuntimeOverride(ctx) && chunk.QEMUBuildID == "" && chunk.Spec.QEMU == nil && (chunk.Spec.Runtime == nil || chunk.Spec.Runtime.QEMU == nil) && len(chunk.Spec.Devices) == 0
+		if selector, ok := s.Runtime.(interface {
+			SelectRestoreRuntime(context.Context, domain.Machine, string, string, bool) (domain.Machine, error)
+		}); ok {
+			selected, err := selector.SelectRestoreRuntime(ctx, chunk.Spec, chunk.QEMUVersion, chunk.QEMUBuildID, legacy)
+			if err != nil {
+				return err
+			}
+			chunk.Spec = selected
+			chunk.Spec.Runtime = nil
+			b.Machines[name] = chunk
+		}
+		version, err := s.Runtime.LaunchVersion(ctx, chunk.Spec)
 		if err != nil {
 			return err
 		}
-		if version != chunk.QEMUVersion {
+		if version != chunk.QEMUVersion && !legacy {
 			return failure("restore requires the captured QEMU version", fmt.Errorf("machine %s: expected %s, found %s", name, chunk.QEMUVersion, version))
 		}
 		if _, err := os.Lstat(filepath.Join(s.Store.Dir(), "machines", chunk.Spec.ID)); !errors.Is(err, os.ErrNotExist) {

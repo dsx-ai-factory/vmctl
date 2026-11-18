@@ -9,10 +9,10 @@ readonly SOURCE_DIR="$REPOSITORY_DIR/internal/clients/qemu/native"
 readonly PASST_SOURCE_DIR="$REPOSITORY_DIR/internal/clients/passt"
 
 usage() {
-  printf 'Usage: %s BASE OUTPUT_DIRECTORY [both|passt-only]\n' "${0##*/}" >&2
+  printf 'Usage: %s BASE OUTPUT_DIRECTORY [both|passt-only] [CONFIG_FILE]\n' "${0##*/}" >&2
   printf 'BASE must be debian-13, ubuntu-22.04, ubuntu-24.04, ubuntu-26.04, or rocky-10.2.\n' >&2
 }
-if [[ ( $# != 2 && $# != 3 ) || -z "$1" || -z "$2" ]]; then usage; exit 2; fi
+if [[ ( $# -lt 2 || $# -gt 4 ) || -z "$1" || -z "$2" ]]; then usage; exit 2; fi
 
 base=$1
 build_mode=${3:-both}
@@ -38,7 +38,7 @@ fi
 [[ -x "$vm_binary" ]] || { printf 'vm executable is missing or not executable.\n  expected path: %s\n' "$vm_binary" >&2; exit 1; }
 command -v go >/dev/null || { printf 'go is required to calculate the native QEMU BuildID.\n' >&2; exit 1; }
 command -v python3 >/dev/null || { printf 'python3 is required to calculate the native QEMU BuildID.\n' >&2; exit 1; }
-readonly BUILD_ID="$(python3 - "$REPOSITORY_DIR" <<'PY'
+BUILD_ID="$(python3 - "$REPOSITORY_DIR" <<'PY'
 import hashlib
 import pathlib
 import subprocess
@@ -95,9 +95,16 @@ container=$(docker create --network=host "$image" sleep infinity)
 docker start "$container" >/dev/null
 dependency_args=(--install --accept-all)
 if [[ "$build_qemu" == 1 ]]; then dependency_args+=(--native-devices); fi
-docker exec "$container" /usr/local/bin/vm host deps "${dependency_args[@]}"
+config_args=()
+if [[ -n "${4:-}" ]]; then
+  docker exec "$container" mkdir -p /vm-project
+  docker cp "$4" "$container:/vm-project/.vm.cfg"
+  config_args+=(--workdir /vm-project)
+fi
+docker exec "${config_args[@]}" "$container" /usr/local/bin/vm host deps "${dependency_args[@]}"
 install -d -m 0755 "$output_directory"
 if [[ "$build_qemu" == 1 ]]; then
+  BUILD_ID=$(docker exec "$container" readlink /usr/local/lib/vm/qemu/current)
   docker cp "$container:/usr/local/lib/vm/qemu/$BUILD_ID" "$output_directory/$BUILD_ID"
   test -x "$output_directory/$BUILD_ID/bin/qemu-system-x86_64"
   test -x "$output_directory/$BUILD_ID/bin/qemu-system-aarch64"

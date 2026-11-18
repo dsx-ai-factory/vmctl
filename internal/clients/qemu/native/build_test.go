@@ -30,7 +30,7 @@ func TestBuildUsesEmbeddedSourcesAndCleansUpOnFailure(t *testing.T) {
 		destination := t.TempDir()
 		var sourceDir string
 		builder := Builder{Run: func(_ context.Context, spec subprocess.Spec) error {
-			if spec.Executable != "bash" || len(spec.Arguments) != 2 || spec.Arguments[1] != "/managed/prefix" || !reflect.DeepEqual(spec.Environment, []string{"DESTDIR=" + destination, "TMPDIR=" + filepath.Dir(spec.Arguments[0])}) {
+			if spec.Executable != "bash" || len(spec.Arguments) != 6 || spec.Arguments[1] != "/managed/prefix" || !reflect.DeepEqual(spec.Environment, []string{"DESTDIR=" + destination, "TMPDIR=" + filepath.Dir(spec.Arguments[0])}) {
 				t.Fatalf("build invocation = %#v", spec)
 			}
 			sourceDir = filepath.Dir(spec.Arguments[0])
@@ -117,5 +117,57 @@ func TestBuildKeepsCompilerTemporaryFilesOnInstallationFilesystem(t *testing.T) 
 	}
 	if _, err := os.Stat(work); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("build directory remains after completion: %v", err)
+	}
+}
+
+func TestBuildPassesConfiguredDownloadURLs(t *testing.T) {
+	source, wheel := "https://mirror.example/qemu.tar.xz", "file:///cache/qmp.whl"
+	called := false
+	builder := Builder{SourceURL: source, QMPWheelURL: wheel, SourceSHA256: strings.Repeat("a", 64), QMPSHA256: strings.Repeat("b", 64), Run: func(_ context.Context, spec subprocess.Spec) error {
+		called = true
+		if !reflect.DeepEqual(spec.Arguments[1:], []string{"/prefix", source, wheel, strings.Repeat("a", 64), strings.Repeat("b", 64)}) {
+			t.Fatalf("download arguments = %v", spec.Arguments)
+		}
+		return nil
+	}}
+	if err := builder.Build(t.Context(), "/prefix", t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if !called {
+		t.Fatal("build was not invoked")
+	}
+}
+
+func TestConfiguredHashesChangeBuildIdentity(t *testing.T) {
+	if (Builder{SourceURL: "https://mirror.example/source"}).BuildID() != BuildID() {
+		t.Fatal("mirror changed build identity")
+	}
+	a := Builder{SourceSHA256: strings.Repeat("a", 64)}
+	b := Builder{QMPSHA256: strings.Repeat("b", 64)}
+	if a.BuildID() == BuildID() || b.BuildID() == BuildID() || a.BuildID() == b.BuildID() {
+		t.Fatal("custom artifacts reused build identity")
+	}
+	a.SourceSHA256 = strings.ToUpper(a.SourceSHA256)
+	if a.BuildID() != (Builder{SourceSHA256: strings.Repeat("a", 64)}).BuildID() {
+		t.Fatal("digest case changed identity")
+	}
+}
+
+func TestManifestVersionIsCheckedForBothEmulators(t *testing.T) {
+	calls := 0
+	b := Builder{Output: func(_ context.Context, spec subprocess.Spec) ([]byte, error) {
+		calls++
+		return []byte("QEMU emulator version 11.1.0\n"), nil
+	}}
+	if err := b.VerifyVersion(t.Context(), "/runtime", "11.1.0"); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 {
+		t.Fatalf("version checks = %d", calls)
+	}
+	err := b.VerifyVersion(t.Context(), "/runtime", "10.2.4")
+	want := "QEMU runtime version does not match its manifest\n  executable: /runtime/bin/qemu-system-x86_64\n  expected version: 10.2.4\n  received version output: QEMU emulator version 11.1.0"
+	if err == nil || err.Error() != want {
+		t.Fatalf("version mismatch: %v", err)
 	}
 }

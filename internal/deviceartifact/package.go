@@ -166,8 +166,9 @@ func validGuestPlatforms(architectures, machines []string) bool {
 }
 
 func CheckGuest(m Metadata, architecture, machine string) error {
-	validPair := (architecture == "x86_64" && machine == "q35") || (architecture == "aarch64" && machine == "virt")
-	if !validPair || !slices.Contains(m.GuestArchitectures, architecture) || !slices.Contains(m.GuestMachines, machine) {
+	family := domain.MachineTypeFamily(machine)
+	validPair := (architecture == "x86_64" && family == "q35") || (architecture == "aarch64" && family == "virt")
+	if !validPair || !slices.Contains(m.GuestArchitectures, architecture) || !slices.Contains(m.GuestMachines, family) {
 		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device package is incompatible with this guest", Fields: []diagnostic.Field{{Label: "guest architecture", Value: architecture}, {Label: "guest machine", Value: machine}, {Label: "supported architectures", Value: strings.Join(m.GuestArchitectures, ", ")}, {Label: "supported machines", Value: strings.Join(m.GuestMachines, ", ")}}}
 	}
 	return nil

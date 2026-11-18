@@ -20,8 +20,9 @@ type Builder interface {
 }
 
 type Installer struct {
-	Root    string
-	Builder Builder
+	NoActivate bool
+	Root       string
+	Builder    Builder
 }
 
 // Install publishes only fully built and verified runtimes. Old versions stay
@@ -70,10 +71,20 @@ func (i Installer) Install(ctx context.Context) (returnErr error) {
 	if builder == nil {
 		builder = native.Builder{}
 	}
-	prefix := filepath.Join(root, native.BuildID())
+	buildID := native.BuildID()
+	if identified, ok := builder.(interface{ BuildID() string }); ok {
+		buildID = identified.BuildID()
+	}
+	prefix := filepath.Join(root, buildID)
 	if _, err := os.Lstat(prefix); err == nil {
+		if _, err := ValidateDirectory(ctx, prefix, buildID); err != nil {
+			return err
+		}
 		if err := builder.Verify(ctx, prefix); err != nil {
 			return err
+		}
+		if i.NoActivate {
+			return nil
 		}
 		return publish(root, prefix)
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -92,6 +103,9 @@ func (i Installer) Install(ctx context.Context) (returnErr error) {
 		return err
 	}
 	prepared := filepath.Join(staging, prefix)
+	if err := WriteManifest(ctx, prepared, buildID, native.QEMUVersion); err != nil {
+		return err
+	}
 	if err := builder.Verify(ctx, prepared); err != nil {
 		return err
 	}
@@ -100,6 +114,9 @@ func (i Installer) Install(ctx context.Context) (returnErr error) {
 	}
 	if err := os.Rename(prepared, prefix); err != nil {
 		return installError("native QEMU build could not be installed", prefix, err)
+	}
+	if i.NoActivate {
+		return nil
 	}
 	return publish(root, prefix)
 }
