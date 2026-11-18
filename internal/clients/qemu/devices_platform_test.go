@@ -39,6 +39,10 @@ func TestNativeDevicePlatformAndAttachmentLimits(t *testing.T) {
 		valid        bool
 	}{
 		{"x86_64", "q35", 1, true},
+		{"x86_64", "pc-q35-11.1", 1, true},
+		{"aarch64", "virt-11.1,gic-version=3", 1, true},
+		{"aarch64", "pc-q35-11.1", 1, false},
+		{"x86_64", "virt-11.1", 1, false},
 		{"aarch64", "virt", 1, true},
 		{"aarch64", "virt,gic-version=3", 1, true},
 		{"aarch64", "q35", 1, false},
@@ -75,5 +79,23 @@ func TestPlanStartUsesHostArchitectureForPCIReservations(t *testing.T) {
 	}
 	if planned.Hardware.Platform != "virt" {
 		t.Fatalf("platform=%s", planned.Hardware.Platform)
+	}
+}
+
+func TestNativeDeviceCommandPreservesPinnedMachine(t *testing.T) {
+	for _, tc := range []struct{ arch, machine string }{{"x86_64", "pc-q35-11.1"}, {"aarch64", "virt-11.1,gic-version=3"}} {
+		t.Run(tc.machine, func(t *testing.T) {
+			request := StartRequest{Architecture: tc.arch, MachineType: tc.machine, CPUs: 1, MemoryMiB: 512, Devices: []NativeDevice{{Library: "/devices/simple.so", Interface: device.PCIInterface{PCI: device.PCIIdentity{VendorID: 4660, DeviceID: 4592, ClassID: 2176}, BARs: []uint64{4096}}}}}
+			_, args, err := commandForHost(request, Runtime{PIDFile: "/run/vm/test/qemu.pid"}, "amd64")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, arg := range args {
+				if arg == "-machine" && i+1 < len(args) && strings.HasPrefix(args[i+1], tc.machine) {
+					return
+				}
+			}
+			t.Fatalf("pinned machine missing: %v", args)
+		})
 	}
 }

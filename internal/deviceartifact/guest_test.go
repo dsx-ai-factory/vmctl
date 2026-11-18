@@ -48,7 +48,7 @@ func TestDevicePackageChecksDeclaredGuest(t *testing.T) {
 		t.Fatalf("diagnostic = %v", err)
 	}
 	m.GuestArchitectures, m.GuestMachines = []string{"x86_64", "aarch64"}, []string{"q35", "virt"}
-	for _, platform := range [][2]string{{"x86_64", "q35"}, {"aarch64", "virt"}} {
+	for _, platform := range [][2]string{{"x86_64", "q35"}, {"aarch64", "virt"}, {"x86_64", "pc-q35-11.1"}, {"aarch64", "virt-11.1,gic-version=3"}} {
 		if err := deviceartifact.CheckGuest(m, platform[0], platform[1]); err != nil {
 			t.Fatal(err)
 		}

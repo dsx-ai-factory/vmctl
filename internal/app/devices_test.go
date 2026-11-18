@@ -23,8 +23,9 @@ import (
 )
 
 func TestNativeBindingAcceptsDefaultGuestMachineType(t *testing.T) {
-	for _, arch := range []string{"amd64", "arm64"} {
-		t.Run(arch, func(t *testing.T) {
+	for _, tc := range []struct{ arch, machine string }{{"amd64", ""}, {"arm64", ""}, {"amd64", "pc-q35-11.1"}, {"arm64", "virt-11.1"}} {
+		arch := tc.arch
+		t.Run(arch+"/"+tc.machine, func(t *testing.T) {
 			directory := t.TempDir()
 			runtime, err := NewRuntimeFactory(RuntimeDependencies{HostArchitecture: arch})(t.Context(), Scope{StateDir: directory})
 			if err != nil {
@@ -49,7 +50,7 @@ func TestNativeBindingAcceptsDefaultGuestMachineType(t *testing.T) {
 			source, _ := sources.Add(t, devicetest.Simple())
 			config := vmstack.Config{Version: vmstack.FormatVersionV5, Name: "lab",
 				Devices: map[string]vmstack.DeviceConfig{"simple0": {Build: source}, "simple1": {Build: source}},
-				VMs: map[string]vmstack.VMConfig{"host0": {Image: "base", Devices: map[string]vmstack.VMDeviceConfig{
+				VMs: map[string]vmstack.VMConfig{"host0": {Image: "base", MachineType: tc.machine, Devices: map[string]vmstack.VMDeviceConfig{
 					"second": {Source: "simple0", Port: "left"}, "first": {Source: "simple1", Port: "right"},
 				}}}}
 			plan, err := runtime.Stacks.PrepareUp(t.Context(), StackUpRequest{Config: config})
@@ -57,8 +58,8 @@ func TestNativeBindingAcceptsDefaultGuestMachineType(t *testing.T) {
 				t.Fatal(err)
 			}
 			resolved := plan.request.Machines["host0"]
-			if resolved.Spec.MachineType != "" {
-				t.Fatal("fixture must exercise the runtime's default machine selection")
+			if resolved.Spec.MachineType != tc.machine {
+				t.Fatalf("machine type changed: got %q, want %q", resolved.Spec.MachineType, tc.machine)
 			}
 			if len(resolved.Devices) != 2 || resolved.Devices[0].Name != "first" || resolved.Devices[0].Port != "right" || resolved.Devices[0].Source != "lab/simple1" || resolved.Devices[1].Name != "second" || resolved.Devices[1].Source != "lab/simple0" {
 				t.Fatal("native bindings were not resolved in binding-name order")

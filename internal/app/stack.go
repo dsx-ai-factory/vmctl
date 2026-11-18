@@ -442,7 +442,7 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 			Spec: spec, Image: image, Accelerator: accelerator, WaitReady: vm.WaitReady, ReadyTimeout: vm.ReadyTimeout,
 		}
 		resolvedMachine := plan.request.Machines[name]
-		board := strings.Split(spec.MachineType, ",")[0]
+		board := domain.MachineTypeFamily(spec.MachineType)
 		pciCount := 0
 		for _, attachment := range vm.Devices {
 			if !devices[attachment.Source].Descriptor.Ports[attachment.Port].Chip {

@@ -18,6 +18,7 @@ import (
 	"github.com/NVIDIA/vmctl/internal/devicecore/transport"
 	"github.com/NVIDIA/vmctl/internal/deviceipc"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/pciplan"
 	"github.com/NVIDIA/vmctl/pkg/device"
 	"golang.org/x/sys/unix"
@@ -52,7 +53,7 @@ func nativeDeviceArguments(request StartRequest, runtime Runtime, isa, machine s
 	if len(request.Devices) == 0 {
 		return nil, nil
 	}
-	board := strings.Split(machine, ",")[0]
+	board := domain.MachineTypeFamily(machine)
 	if !((isa == "x86_64" && board == "q35") || (isa == "aarch64" && board == "virt")) {
 		return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "native PCI devices require x86_64 q35 or aarch64 virt guests"}
 	}

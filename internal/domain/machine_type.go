@@ -4,9 +4,22 @@ package domain
 
 import "strings"
 
-func IsQ35(machineType string) bool {
+// MachineTypeFamily identifies platform capabilities without changing the machine
+// name or options passed to QEMU.
+func MachineTypeFamily(machineType string) string {
 	name, _, _ := strings.Cut(machineType, ",")
-	return name == "" || name == "q35" || strings.HasPrefix(name, "pc-q35-")
+	if strings.HasPrefix(name, "pc-q35-") {
+		return "q35"
+	}
+	if strings.HasPrefix(name, "virt-") {
+		return "virt"
+	}
+	return name
+}
+
+func IsQ35(machineType string) bool {
+	family := MachineTypeFamily(machineType)
+	return family == "" || family == "q35"
 }
 
 // MachineTypeMatches treats a desired alias as the already-pinned family,
