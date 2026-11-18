@@ -301,8 +301,11 @@ responsible for quiescing workers that operate outside SDK callbacks.
 
 There is no author-state version field. Stack bundles capture the exact device
 library, and restore requires that implementation. In-flight traffic and
-transport sessions are not part of the contract. Active VFs and external
-bindings are currently unsupported. Ports without checkpoint registration
+transport sessions are not part of the contract. Active VFs are supported when
+the device package exports the optional
+`VMDeviceOpenVFFrozen` ABI 2 extension and both PF and VF register checkpoint
+handlers. External bindings are currently unsupported. Ports without checkpoint
+registration
 are rejected by stack checkpoint preflight. See [stack checkpoints](stack-checkpoints.md)
 for capture ordering, bundle ownership and failure cleanup.
 
@@ -547,3 +550,55 @@ the three-port stack phase also checks both remaining DPU endpoints after the
 host disconnects, followed by host reconnection.
 
 The [setup and attachment API](device-interfaces.md) generates manifests from the same declarations used at runtime.
+
+### SR-IOV checkpoint ordering
+
+The frontend freezes enabled VFs before their PF and resumes the PF before its
+VFs. Each function retains its own model payload, PCI configuration and MSI-X
+state. Restore loads the PF payload before opening frozen VF children with fresh
+DMA callbacks. VF `OnAttach` handlers are deferred until resume, including VFs
+without event notifiers. Model setup must defer workers to `OnAttach`.
+
+The native migration stream is version 2 and restores captured read-only
+SR-IOV capacity before PCI configuration validation. Version 1 streams remain
+readable; new streams require the updated frontend. Older device packages
+remain runnable, but capturing enabled VFs requires rebuilding with this SDK.
+See `integration/stack-freeze-sriov` for the Linux PF/VF acceptance fixture.
+
+## BMC firmware bridge
+
+The embedded device SDK includes `pkg/device/firmware` for persistent modeled
+board flash. BMC adapters use the version-1 media protocol on vsock port 4052
+for `firmware-state`, `firmware-stage`, and `firmware-activate`. Stage requests
+carry a firmware manifest and matching `size_bytes`, followed by the payload;
+activation requests carry the staged SHA-256 digest. Successful firmware
+responses include a `firmware` snapshot. Payloads are bounded to 512 MiB and
+validated by digest and board PSID.
+
+The broker receives and verifies uploads in a private temporary file before
+acquiring the target power-control lock, lifecycle claim, or shared flash lock.
+A slow upload therefore does not block power control or firmware-state reads.
+After reception it rechecks the original binding and board identity and commits
+the verified bytes using bounded local file I/O under the locks. An upload is
+rejected if its authority or board changed; it is never redirected to a new
+target. The temporary file is unlinked immediately and closed on every exit.
+Interrupted or invalid reception leaves the active and pending selections intact.
+This upload recheck does not synchronize general binding revocation with other
+firmware or privilege operations.
+
+The daemon authenticates the BMC by its peer CID and existing power-target
+binding. It selects the single BF4 board attached to the target through `dpu`
+or `dpu-b`, with a granted filesystem and explicit `firmware_psid`. Missing or
+ambiguous authorities are rejected. Requests cannot select host paths or other
+machines. The broker and device share the same transaction-locked flash store.
+
+The `require-host-privilege` operation verifies that the bound board explicitly
+sets `privilege_mode` to `zero-trust`. It checks configuration; it does not
+change privileges. Guest adapters must support these operations to use them.
+
+Firmware may be staged while the bound DPU target runs. Activation requires
+that target to be stopped with no remaining runtime or pending boot intent.
+The daemon holds the target's lifecycle claim through activation and rejects
+an incomplete stop without changing the pending firmware selection. The BMC
+does not automatically stop the target. This check applies to the bound DPU
+target; it does not require attached host VMs to stop.

@@ -187,6 +187,12 @@ func (s *Server) serve(ctx context.Context, servePower bool) (returnErr error) {
 	}()
 	if s.Startup != nil {
 		warnings, startupErr := s.Startup(ctx)
+		if ctx.Err() != nil {
+			return errors.Join(ctx.Err(), startupErr, errors.Join(warnings...))
+		}
+		if startupErr != nil {
+			warnings = append(warnings, startupErr)
+		}
 		for _, warning := range warnings {
 			if warning == nil {
 				continue
@@ -194,9 +200,6 @@ func (s *Server) serve(ctx context.Context, servePower bool) (returnErr error) {
 			if warningErr := s.writeWarning("startup reconciliation", warning); warningErr != nil {
 				return warningErr
 			}
-		}
-		if startupErr != nil {
-			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon startup reconciliation could not be completed", Cause: startupErr}
 		}
 	}
 	if err := action.Do(ctx, "remove stale vm daemon socket", func() error {

@@ -43,10 +43,7 @@ func TestMachineServiceCreateResolvesUserIntent(t *testing.T) {
 			actions = append(actions, "resolve network "+target)
 			return domain.Network{ID: target + "-id", Name: target}, nil
 		},
-		Reconcile: func(context.Context) error {
-			actions = append(actions, "reconcile")
-			return nil
-		},
+
 		CreateResolved: func(_ context.Context, request lifecycle.CreationRequest) (domain.Machine, error) {
 			actions = append(actions, "create")
 			received = request
@@ -70,7 +67,7 @@ func TestMachineServiceCreateResolvesUserIntent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := actions, []string{"resolve image base", "reconcile", "resolve network admin", "resolve network data", "resolve managed SSH key", "create"}; !reflect.DeepEqual(got, want) {
+	if got, want := actions, []string{"resolve image base", "resolve network admin", "resolve network data", "resolve managed SSH key", "create"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("actions = %#v, want %#v", got, want)
 	}
 	machine := response.Machine

@@ -5,6 +5,7 @@ package media
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -148,5 +149,31 @@ func TestMediaQuotaRejectsBeforeReadingUpload(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(store.Dir(), "volumes", "rejected")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("rejected upload created storage: %v", err)
+	}
+}
+
+type failingMediaClaims struct {
+	Store
+	calls []string
+}
+
+func (*failingMediaClaims) ListVolumes(context.Context) ([]domain.Volume, error) {
+	return []domain.Volume{
+		{ID: "first", Type: domain.VolumeTypeMedia, Phase: domain.VolumeCreating, OwnerTargetID: "first"},
+		{ID: "second", Type: domain.VolumeTypeMedia, Phase: domain.VolumeCreating, OwnerTargetID: "second"},
+	}, nil
+}
+
+func (s *failingMediaClaims) TryClaimMachineOperation(_ context.Context, target string) (func() error, bool, error) {
+	s.calls = append(s.calls, target)
+	return nil, false, errors.New("claim unavailable for " + target)
+}
+
+func TestReconcileAttemptsEveryMediaVolume(t *testing.T) {
+	store := &failingMediaClaims{}
+	service := NewService(store)
+	err := service.Reconcile(t.Context())
+	if len(store.calls) != 2 || err == nil || !strings.Contains(err.Error(), "first") || !strings.Contains(err.Error(), "second") {
+		t.Fatalf("media attempts = %v, failures = %v", store.calls, err)
 	}
 }
