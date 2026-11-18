@@ -6,6 +6,7 @@ package qemu
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os/exec"
 	"reflect"
 	"testing"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/NVIDIA/vmctl/internal/architecture"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	runtimeprocess "github.com/NVIDIA/vmctl/internal/reconcile/process"
 	"github.com/NVIDIA/vmctl/internal/subprocess"
 )
 
@@ -109,5 +111,86 @@ func TestPasstMinimumVersionDiagnostic(t *testing.T) {
 	want := "QEMU is too old for managed passt networking\n  installed version: 7.2.0\n  minimum version: 8.0\n  hint: upgrade QEMU to version 8.0 or newer"
 	if err == nil || err.Error() != want {
 		t.Fatalf("diagnostic=%v", err)
+	}
+}
+
+func TestRunningVersionUsesSavedExecutable(t *testing.T) {
+	for _, version := range []string{"10.2.4", "9.2.4+vmctl.1", "10.0.0-rc1"} {
+		t.Run(version, func(t *testing.T) {
+			calls := 0
+			live := &Live{
+				InspectIdentity: func(pid int) (runtimeprocess.Identity, error) {
+					calls++
+					return runtimeprocess.Identity{PID: pid, StartTime: 42, HostBootID: "boot"}, nil
+				},
+				VersionOutput: func(ctx context.Context, spec subprocess.Spec) ([]byte, error) {
+					if spec.Executable != "/proc/123/exe" || !reflect.DeepEqual(spec.Arguments, []string{"--version"}) {
+						t.Fatalf("wrong executable probe: %+v", spec)
+					}
+					return []byte("QEMU emulator version " + version + "\n"), nil
+				},
+				NativeExecutable: func(string) (string, error) { t.Fatal("queried installed emulator"); return "", nil },
+			}
+			got, err := live.RunningVersion(t.Context(), Target{Name: "node", Runtime: Runtime{PID: 123, ProcessStartTime: 42, HostBootID: "boot"}})
+			if err != nil || got != version || calls != 2 {
+				t.Fatalf("got %q, %v, identity checks %d", got, err, calls)
+			}
+		})
+	}
+}
+func TestRunningVersionRejectsChangedProcess(t *testing.T) {
+	for _, changedAt := range []int{1, 2} {
+		t.Run(fmt.Sprint(changedAt), func(t *testing.T) {
+			calls, probes := 0, 0
+			live := &Live{
+				InspectIdentity: func(pid int) (runtimeprocess.Identity, error) {
+					calls++
+					start := uint64(42)
+					if calls >= changedAt {
+						start++
+					}
+					return runtimeprocess.Identity{PID: pid, StartTime: start, HostBootID: "boot"}, nil
+				},
+				VersionOutput: func(context.Context, subprocess.Spec) ([]byte, error) {
+					probes++
+					return []byte("QEMU emulator version 11.1.0"), nil
+				},
+			}
+			_, err := live.RunningVersion(t.Context(), Target{Name: "node", Runtime: Runtime{PID: 123, ProcessStartTime: 42, HostBootID: "boot"}})
+			if !errors.Is(err, ErrProcessIdentityMismatch) || probes != changedAt-1 {
+				t.Fatalf("unsafe identity: %v, probes %d", err, probes)
+			}
+		})
+	}
+}
+func TestRunningVersionUnavailableDiagnostic(t *testing.T) {
+	_, err := (&Live{}).RunningVersion(t.Context(), Target{Name: "node"})
+	want := "running QEMU version could not be read\n  machine: node\n  system error: saved QEMU process identity is incomplete"
+	if err == nil || err.Error() != want {
+		t.Fatalf("diagnostic: %v", err)
+	}
+}
+
+func TestLaunchVersionMatchesDeviceSelection(t *testing.T) {
+	for _, native := range []bool{false, true} {
+		t.Run(fmt.Sprint(native), func(t *testing.T) {
+			selected := ""
+			live := &Live{HostArchitecture: "amd64", NativeExecutable: func(name string) (string, error) { return "/managed/" + name, nil }, VersionOutput: func(_ context.Context, spec subprocess.Spec) ([]byte, error) {
+				selected = spec.Executable
+				return []byte("QEMU emulator version 11.1.0"), nil
+			}}
+			request := StartRequest{Architecture: "amd64"}
+			if native {
+				request.Devices = append(request.Devices, NativeDevice{})
+			}
+			got, err := live.LaunchVersion(t.Context(), request)
+			want := "qemu-system-x86_64"
+			if native {
+				want = "/managed/" + want
+			}
+			if err != nil || got != "11.1.0" || selected != want {
+				t.Fatalf("version %q selected %q: %v", got, selected, err)
+			}
+		})
 	}
 }

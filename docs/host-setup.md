@@ -155,8 +155,11 @@ vm setup
 ```
 
 The first command only prints the plan. Applying it installs the compiler and
-QEMU build dependencies, downloads and checksum-verifies the pinned QEMU 10.2.4
-release, and builds the `vmctl-pci` frontend for x86_64 and aarch64 guests.
+QEMU build dependencies, downloads and checksum-verifies the pinned QEMU 11.1.0
+release and Python QMP tooling wheel, and builds the `vmctl-pci` frontend for
+x86_64 and aarch64 guests. Python pip, wheel and setuptools come from the host
+package manager; the QMP tooling wheel is pinned separately in the embedded
+recipe. QEMU configuration keeps automatic downloads disabled.
 This release includes ARM nested KVM support for the `virt` machine with
 `virtualization=on`; the ARM host kernel must also support nested KVM.
 The frontend and build recipes are embedded in `vm`; no checkout is required.

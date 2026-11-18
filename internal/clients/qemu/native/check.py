@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""Compile frontend unit tests against a configured QEMU 10.2.4 release tree."""
+"""Compile frontend unit tests against a configured QEMU 11.1.0 release tree."""
 import json
 import pathlib
 import shlex
@@ -29,10 +29,10 @@ def compilation_flags(commands, filename):
 
 def main():
     if len(sys.argv) != 2:
-        raise ValueError("usage: check.py QEMU-10.2.4-SOURCE")
+        raise ValueError("usage: check.py QEMU-11.1.0-SOURCE")
     source = pathlib.Path(sys.argv[1]).resolve()
-    if (source / "VERSION").read_text().strip() != "10.2.4":
-        raise ValueError("expected QEMU 10.2.4 release source")
+    if (source / "VERSION").read_text().strip() != "11.1.0":
+        raise ValueError("expected QEMU 11.1.0 release source")
     build = source / "build-vmctl"
     commands = json.loads((build / "compile_commands.json").read_text())
     flags = compilation_flags(commands, "vmctl-pci.c")

@@ -4,7 +4,7 @@
  * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * SPDX-License-Identifier: MIT
  *
- * Native PCI frontend for vmctl's in-process Go device ABI, QEMU 10.2.
+ * Native PCI frontend for vmctl's in-process Go device ABI, QEMU 11.1.
  * Load Go only at realize: QEMU has already completed -daemonize's fork.
  */
 #include "qemu/osdep.h"
@@ -13,9 +13,10 @@
 #include "hw/pci/pci_device.h"
 #include "hw/pci/pcie.h"
 #include "hw/pci/msix.h"
-#include "hw/qdev-properties.h"
+#include "hw/core/qdev-properties.h"
 #include "system/system.h"
 #include "system/runstate.h"
+#include "system/memory_cached.h"
 #include "qapi/error.h"
 #include "qemu/module.h"
 #include "qemu/timer.h"

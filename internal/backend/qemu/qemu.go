@@ -986,3 +986,29 @@ func withBootMedia(machine domain.Machine, options backend.StartOptions) domain.
 	machine.Volumes = append([]domain.VolumeAttachment{*options.BootMedia}, machine.Volumes...)
 	return machine
 }
+
+// RunningVersion reports the emulator already running this machine.
+func (b *Backend) RunningVersion(ctx context.Context, machine domain.Machine) (string, error) {
+	target, err := runtimeTarget(machine)
+	if err != nil {
+		return "", err
+	}
+	client, ok := b.tool().(interface {
+		RunningVersion(context.Context, toolqemu.Target) (string, error)
+	})
+	if !ok {
+		return "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "running QEMU version inspection is unavailable"}
+	}
+	return client.RunningVersion(ctx, target)
+}
+
+// LaunchVersion inspects the executable that would restore this machine.
+func (b *Backend) LaunchVersion(ctx context.Context, machine domain.Machine) (string, error) {
+	client, ok := b.tool().(interface {
+		LaunchVersion(context.Context, toolqemu.StartRequest) (string, error)
+	})
+	if !ok {
+		return "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "QEMU launch version inspection is unavailable"}
+	}
+	return client.LaunchVersion(ctx, startRequest(machine, domain.NetworkAttachment{}, backend.StartOptions{}))
+}

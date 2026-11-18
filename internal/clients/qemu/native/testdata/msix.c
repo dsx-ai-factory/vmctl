@@ -14,7 +14,7 @@ void pci_device_reset(PCIDevice *dev) { abort(); }
 
 QEMUBH *qemu_bh_new_full(QEMUBHFunc *cb, void *opaque, const char *name,
                          MemReentrancyGuard *guard) { abort(); }
-MemTxResult address_space_rw(AddressSpace *as, hwaddr addr, MemTxAttrs attrs,
+MemTxResult address_space_rw(const AddressSpace *as, hwaddr addr, MemTxAttrs attrs,
                              void *buf, hwaddr len, bool is_write) { abort(); }
 void warn_report(const char *fmt, ...) { abort(); }
 
@@ -27,9 +27,9 @@ bool memory_region_init_rom_device(MemoryRegion *mr, Object *owner,
                                    const MemoryRegionOps *ops, void *opaque,
                                    const char *name, uint64_t size, Error **errp)
 { abort(); }
-uint64_t memory_region_size(MemoryRegion *mr) { abort(); }
+uint64_t memory_region_size(const MemoryRegion *mr) { abort(); }
 void memory_region_enable_lockless_io(MemoryRegion *mr) { abort(); }
-void *memory_region_get_ram_ptr(MemoryRegion *mr) { abort(); }
+void *memory_region_get_ram_ptr(const MemoryRegion *mr) { abort(); }
 void memory_region_add_subregion_overlap(MemoryRegion *parent, hwaddr offset,
                                          MemoryRegion *child, int priority) { abort(); }
 void error_setg_internal(Error **errp, const char *src, int line,

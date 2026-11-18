@@ -60,6 +60,13 @@ are not cached across snapshots.
 
 Restore requires the original stack to have been removed and its machine,
 network and storage identities to be unused. The QEMU version must match.
+Capture records the running process executable version, even if the installed
+runtime has changed since launch. Upgrading the managed native runtime from 10.2.4
+to 11.1.0 enables NVMe execution-state capture, but does not convert existing
+checkpoints: a checkpoint captured with 10.2.4 still requires 10.2.4 to restore.
+Restore and resume needed older checkpoints before upgrading, then capture new
+checkpoints after restarting those machines on the upgraded runtime. Retained
+older runtime installations are not automatically selected during restore.
 Use the same host and CPU configuration for this initial implementation; this
 is not a cross-host migration contract. All machines load paused before any
 are resumed. If restore fails, retained resources belong to the registered

@@ -59,6 +59,10 @@ func readVersionWithResolver(ctx context.Context, guest, host string, output fun
 	if err != nil {
 		return "", err
 	}
+	return readExecutableVersion(ctx, executable, output)
+}
+
+func readExecutableVersion(ctx context.Context, executable string, output func(context.Context, subprocess.Spec) ([]byte, error)) (string, error) {
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	data, err := output(probeCtx, subprocess.Spec{Operation: "inspect QEMU version", Executable: executable, Arguments: []string{"--version"}, CaptureOutput: true})
@@ -96,4 +100,59 @@ func streamReconnect(version string) (string, error) {
 		return "reconnect-ms=1000", nil
 	}
 	return "reconnect=1", nil
+}
+
+// RunningVersion probes the saved process executable rather than the current
+// launch installation, retaining release suffixes that QMP's numeric version omits.
+func (c *Live) RunningVersion(ctx context.Context, target Target) (string, error) {
+	failure := func(err error) (string, error) {
+		return "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "running QEMU version could not be read", Fields: []diagnostic.Field{{Label: "machine", Value: target.Name}}, Cause: err}
+	}
+	saved := target.Runtime
+	if c.InspectIdentity == nil || saved.PID < 1 || saved.ProcessStartTime == 0 || saved.HostBootID == "" {
+		return failure(errors.New("saved QEMU process identity is incomplete"))
+	}
+	validate := func() error {
+		observed, err := c.InspectIdentity(saved.PID)
+		if err != nil {
+			return err
+		}
+		if observed.PID != saved.PID || observed.StartTime != saved.ProcessStartTime || observed.HostBootID != saved.HostBootID {
+			return &ProcessIdentityError{SavedPID: saved.PID, SavedStartTime: saved.ProcessStartTime, SavedHostBootID: saved.HostBootID, ObservedPID: observed.PID, ObservedStartTime: observed.StartTime, ObservedHostBootID: observed.HostBootID}
+		}
+		return nil
+	}
+	if err := validate(); err != nil {
+		return failure(err)
+	}
+	output := c.VersionOutput
+	if output == nil {
+		output = subprocess.Output
+	}
+	version, err := readExecutableVersion(ctx, fmt.Sprintf("/proc/%d/exe", saved.PID), output)
+	if err != nil {
+		return failure(err)
+	}
+	// PID reuse while the probe ran must not publish another process's version.
+	if err := validate(); err != nil {
+		return failure(err)
+	}
+	return version, nil
+}
+
+// LaunchVersion follows the same executable selection as Start.
+func (c *Live) LaunchVersion(ctx context.Context, request StartRequest) (string, error) {
+	host := c.HostArchitecture
+	if host == "" {
+		host = runtime.GOARCH
+	}
+	resolve := func(name string) (string, error) { return name, nil }
+	if len(request.Devices) != 0 {
+		resolve = c.nativeExecutable
+	}
+	output := c.VersionOutput
+	if output == nil {
+		output = subprocess.Output
+	}
+	return readVersionWithResolver(ctx, request.Architecture, host, output, resolve)
 }

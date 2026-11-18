@@ -326,13 +326,14 @@ prerequisites and installation behavior.
 
 Run `python3 internal/clients/qemu/native/test_build.py` to check release
 selection and frontend build wiring without compiling QEMU. After configuring
-the release tree, run `python3 internal/clients/qemu/native/check.py /path/to/qemu-10.2.4`
+the release tree, run `python3 internal/clients/qemu/native/check.py /path/to/qemu-11.1.0`
 to compile and run the native frontend regression tests.
 
 Use a disposable Vmctl test host for this workflow. The frontend is pinned to
-QEMU 10.2.4. Install a C toolchain, Meson, Ninja, pkg-config, Python, GLib, Pixman,
-zlib, libfdt and libslirp development packages there. The preparation script
-downloads the pinned release, verifies its checksum and compiles the frontend:
+QEMU 11.1.0. Install a C toolchain, Meson, Ninja, pkg-config, Python, GLib, Pixman,
+zlib, libfdt and libslirp development packages there, plus Python pip, wheel and
+setuptools. The preparation script downloads the pinned release and Python QMP
+tooling wheel, verifies both checksums and compiles the frontend:
 
 ```sh
 bash internal/clients/qemu/native/prepare.sh /path/to/native-qemu

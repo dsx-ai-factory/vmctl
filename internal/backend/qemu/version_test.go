@@ -11,6 +11,7 @@ import (
 	toolqemu "github.com/NVIDIA/vmctl/internal/clients/qemu"
 	"github.com/NVIDIA/vmctl/internal/clients/qemu/dryrun"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
 )
 
 type versionClient struct {
@@ -39,5 +40,31 @@ func TestVersionUsesConfiguredQEMUClient(t *testing.T) {
 	_, err := NewWithClient(dryrun.New(t.TempDir())).Version(t.Context(), "amd64")
 	if !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != "QEMU version inspection is unavailable" {
 		t.Fatalf("unsupported inspection = %v", err)
+	}
+}
+
+type runningVersionClient struct {
+	toolqemu.Client
+	read func(context.Context, toolqemu.Target) (string, error)
+}
+
+func (c runningVersionClient) RunningVersion(ctx context.Context, target toolqemu.Target) (string, error) {
+	return c.read(ctx, target)
+}
+func TestRunningVersionPreservesRuntimeIdentity(t *testing.T) {
+	cause := errors.New("probe failed")
+	b := NewWithClient(runningVersionClient{read: func(ctx context.Context, target toolqemu.Target) (string, error) {
+		if ctx != t.Context() || target.Name != "node" || target.Runtime.PID != 123 || target.Runtime.ProcessStartTime != 42 || target.Runtime.HostBootID != "boot" {
+			t.Fatalf("lost target: %+v", target)
+		}
+		return "", cause
+	}})
+	_, err := b.RunningVersion(t.Context(), domain.Machine{Name: "node", Runtime: &domain.Runtime{QMPPath: "socket", PID: 123, ProcessStartTime: 42, HostBootID: "boot"}})
+	if !errors.Is(err, cause) {
+		t.Fatalf("lost cause: %v", err)
+	}
+	_, err = NewWithClient(dryrun.New(t.TempDir())).RunningVersion(t.Context(), domain.Machine{Name: "node", Runtime: &domain.Runtime{QMPPath: "socket"}})
+	if err == nil || err.Error() != "running QEMU version inspection is unavailable" {
+		t.Fatalf("diagnostic: %v", err)
 	}
 }

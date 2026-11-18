@@ -53,7 +53,8 @@ type Bundle struct {
 type Runtime interface {
 	CaptureDisk(context.Context, domain.Machine, string, string) error
 	SaveExecution(context.Context, domain.Machine, string, uint64) error
-	Version(context.Context, string) (string, error)
+	LaunchVersion(context.Context, domain.Machine) (string, error)
+	RunningVersion(context.Context, domain.Machine) (string, error)
 }
 
 // capturedBundle is private, unpublished capture state. Missing checksums are
@@ -164,7 +165,7 @@ func (s Service) freeze(ctx context.Context, stack, output string) (resultErr er
 		if err := s.validateTPM(machine); err != nil {
 			return err
 		}
-		version, err := s.Runtime.Version(ctx, machine.Arch)
+		version, err := s.Runtime.RunningVersion(ctx, machine)
 		if err != nil {
 			return err
 		}
@@ -470,7 +471,7 @@ func (s Service) restoreDirectory(ctx context.Context, directory string, persist
 				return failure("restore machine identity is already in use", err)
 			}
 		}
-		version, err := s.Runtime.Version(ctx, chunk.Spec.Arch)
+		version, err := s.Runtime.LaunchVersion(ctx, chunk.Spec)
 		if err != nil {
 			return err
 		}

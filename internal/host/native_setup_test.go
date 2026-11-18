@@ -65,6 +65,13 @@ func TestNativeSetupIsOptInAndHonorsSkipDeps(t *testing.T) {
 			if tc.native && !tc.skip && !tools.apt.Installed()["bzip2"] {
 				t.Fatalf("bzip2 build prerequisite missing: %v", actions)
 			}
+			if tc.native && !tc.skip {
+				for _, name := range []string{"python3-pip", "python3-wheel", "python3-setuptools"} {
+					if !tools.apt.Installed()[name] {
+						t.Errorf("QEMU Python build prerequisite missing: %s", name)
+					}
+				}
+			}
 			if !tc.native && tools.apt.Installed()["meson"] {
 				t.Fatalf("ordinary setup installed compiler dependencies: %v", actions)
 			}
