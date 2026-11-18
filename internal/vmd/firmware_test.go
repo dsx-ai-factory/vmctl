@@ -8,11 +8,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/NVIDIA/vmctl/internal/devicefs"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/state"
 	"github.com/NVIDIA/vmctl/pkg/device"
@@ -111,6 +114,56 @@ func TestFirmwareBridgeUsesBoundDeviceStore(t *testing.T) {
 		t.Fatal("corrupt payload accepted")
 	}
 	if _, err := invoke(88, "firmware-stage", &manifest, "", payload); err != nil {
+		t.Fatal(err)
+	}
+	// Staging is allowed while running; activation must preserve the pending
+	// image until the bound target is fully stopped, including cleanup/boot work.
+	for _, scenario := range []struct {
+		name    string
+		state   domain.MachineState
+		runtime *domain.Runtime
+		boot    *domain.BootIntent
+	}{
+		{name: "running", state: domain.MachineRunning},
+		{name: "frozen", state: domain.MachineFrozen},
+		{name: "runtime cleanup", state: domain.MachineStopped, runtime: &domain.Runtime{Generation: "cleanup", Phase: domain.RuntimeCleaning}},
+		{name: "pending boot", state: domain.MachineStopped, boot: &domain.BootIntent{ID: "boot", Lifetime: domain.BootOnce, Option: domain.BootOption{Source: domain.BootDisk}}},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			store := state.MustNew(directory)
+			_, updateErr := store.Update(t.Context(), target.ID, func(m *domain.Machine) error {
+				m.State, m.Runtime, m.BootIntent = scenario.state, scenario.runtime, scenario.boot
+				return nil
+			})
+			closeErr := store.Close()
+			if err := errors.Join(updateErr, closeErr); err != nil {
+				t.Fatal(err)
+			}
+			_, err := invoke(88, "firmware-activate", nil, digest, nil)
+			var failure *diagnostic.Error
+			if !errors.As(err, &failure) || failure.Code != diagnostic.CodeConflict {
+				t.Fatalf("activation must reject incomplete stop: %v", err)
+			}
+			want := "BMC firmware activation requires a fully stopped target\n  board: board\n  target machine: target\n  state: " + string(scenario.state) +
+				"\n  runtime present: " + strconv.FormatBool(scenario.runtime != nil) +
+				"\n  boot intent present: " + strconv.FormatBool(scenario.boot != nil) +
+				"\n  hint: stop the bound DPU target and wait for cleanup to finish before activating firmware"
+			if err.Error() != want {
+				t.Fatalf("diagnostic = %q, want %q", err.Error(), want)
+			}
+			pending, err := invoke(88, "firmware-state", nil, "", nil)
+			if err != nil || pending.Active != nil || pending.Pending == nil || pending.Pending.SHA256 != digest {
+				t.Fatalf("rejected activation changed firmware: %+v, %v", pending, err)
+			}
+		})
+	}
+	store = state.MustNew(directory)
+	_, updateErr := store.Update(t.Context(), target.ID, func(m *domain.Machine) error {
+		m.State, m.Runtime, m.BootIntent = domain.MachineStopped, nil, nil
+		return nil
+	})
+	closeErr := store.Close()
+	if err := errors.Join(updateErr, closeErr); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := invoke(88, "firmware-activate", nil, digest, nil); err != nil {

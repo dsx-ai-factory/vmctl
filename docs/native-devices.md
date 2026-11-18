@@ -567,3 +567,10 @@ machines. The broker and device share the same transaction-locked flash store.
 The `require-host-privilege` operation verifies that the bound board explicitly
 sets `privilege_mode` to `zero-trust`. It checks configuration; it does not
 change privileges. Guest adapters must support these operations to use them.
+
+Firmware may be staged while the bound DPU target runs. Activation requires
+that target to be stopped with no remaining runtime or pending boot intent.
+The daemon holds the target's lifecycle claim through activation and rejects
+an incomplete stop without changing the pending firmware selection. The BMC
+does not automatically stop the target. This check applies to the bound DPU
+target; it does not require attached host VMs to stop.

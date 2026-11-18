@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strconv"
 
 	"github.com/NVIDIA/vmctl/internal/devicefs"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
@@ -67,6 +68,21 @@ func (b *MediaBroker) Firmware(ctx context.Context, cid uint32, operation string
 			}
 			return flash.Stage(ctx, *manifest, payload)
 		case "firmware-activate":
+			// withBoundTarget holds the lifecycle claim through activation, so
+			// a concurrent start cannot invalidate this persisted-state check.
+			if target.State != domain.MachineStopped || target.Runtime != nil || target.BootIntent != nil {
+				return snapshot, &diagnostic.Error{
+					Code: diagnostic.CodeConflict, Summary: "BMC firmware activation requires a fully stopped target",
+					Fields: []diagnostic.Field{
+						{Label: "board", Value: board.ID},
+						{Label: "target machine", Value: target.ID},
+						{Label: "state", Value: string(target.State)},
+						{Label: "runtime present", Value: strconv.FormatBool(target.Runtime != nil)},
+						{Label: "boot intent present", Value: strconv.FormatBool(target.BootIntent != nil)},
+					},
+					Hint: "stop the bound DPU target and wait for cleanup to finish before activating firmware",
+				}
+			}
 			return flash.Activate(ctx, digest)
 		default:
 			return snapshot, firmwareFailure("operation is unsupported")
