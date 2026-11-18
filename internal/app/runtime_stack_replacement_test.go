@@ -4,6 +4,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -16,9 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/NVIDIA/vmctl/internal/backend"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/domain"
-	"github.com/NVIDIA/vmctl/internal/lifecycle"
 	"github.com/NVIDIA/vmctl/internal/machinespec"
 	"github.com/NVIDIA/vmctl/internal/ociregistry"
 	vmstack "github.com/NVIDIA/vmctl/internal/stack"
@@ -50,11 +51,10 @@ vms:
 	if err != nil {
 		t.Fatal(err)
 	}
-	// No guest process exists in this host-safe fixture. Disable process recovery
-	// while retaining real stack, image, registry, and durable-catalog services.
+	// Model a live guest without creating a host process, while retaining real
+	// stack, image, registry, and durable-catalog services.
 	factory := NewRuntimeFactory(RuntimeDependencies{
-		HostArchitecture: "amd64", ImageDisks: stackPublishingRawDisks{},
-		Recovery: func(lifecycle.Recovery) lifecycle.Recovery { return nil },
+		HostArchitecture: "amd64", ImageDisks: stackPublishingRawDisks{}, Backend: stackReplacementBackend{},
 	})
 	producer, producerStore := stackPublishingRuntime(t, factory, workingDir)
 	consumer, consumerStore := stackPublishingRuntime(t, factory, workingDir)
@@ -231,3 +231,7 @@ func registerStackReplacementMachine(t *testing.T, store *state.Store, spec mach
 	}
 	return stored
 }
+
+type stackReplacementBackend struct{ backend.VM }
+
+func (stackReplacementBackend) Alive(context.Context, domain.Machine) (bool, error) { return true, nil }

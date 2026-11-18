@@ -47,9 +47,6 @@ type ListMachinePublicationsResponse struct {
 }
 
 func (s machineApplication) inspect(ctx context.Context, request MachineTargetRequest) (MachineResponse, error) {
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
-		return MachineResponse{}, err
-	}
 	if s.config.ResolveMachine == nil {
 		return MachineResponse{}, unavailableMachineOperation("inspect")
 	}
@@ -61,9 +58,6 @@ func (s machineApplication) inspect(ctx context.Context, request MachineTargetRe
 }
 
 func (s machineApplication) inspectExact(ctx context.Context, request MachineTargetRequest) (MachineResponse, error) {
-	if err := reconcileExactRuntimeState(ctx, s.config.ReconcileMachine, request.Target, s.config.VMDConfig); err != nil {
-		return MachineResponse{}, err
-	}
 	if s.config.ResolveMachine == nil {
 		return MachineResponse{}, unavailableMachineOperation("inspect")
 	}
@@ -78,9 +72,6 @@ func (s machineApplication) publish(ctx context.Context, request PublishMachineP
 	if s.config.PublishResolved == nil {
 		return MachinePublicationResponse{}, unavailableMachineOperation("publish")
 	}
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
-		return MachinePublicationResponse{}, err
-	}
 	opCtx, cancel := context.WithTimeout(ctx, s.config.VMDConfig.PublicationTimeout)
 	defer cancel()
 	result, err := s.config.PublishResolved(opCtx, request.Target, request.Publication)
@@ -94,9 +85,6 @@ func (s machineApplication) unpublish(ctx context.Context, request UnpublishMach
 	if s.config.UnpublishResolved == nil {
 		return MachinePublicationResponse{}, unavailableMachineOperation("unpublish")
 	}
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
-		return MachinePublicationResponse{}, err
-	}
 	opCtx, cancel := context.WithTimeout(ctx, s.config.VMDConfig.PublicationTimeout)
 	defer cancel()
 	result, err := s.config.UnpublishResolved(opCtx, request.HostPort)
@@ -107,9 +95,6 @@ func (s machineApplication) unpublish(ctx context.Context, request UnpublishMach
 }
 
 func (s machineApplication) listPublications(ctx context.Context, request ListMachinePublicationsRequest) (ListMachinePublicationsResponse, error) {
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
-		return ListMachinePublicationsResponse{}, err
-	}
 	if s.config.ListPublicationsResolved == nil {
 		return ListMachinePublicationsResponse{}, unavailableMachineOperation("list publications")
 	}

@@ -6,7 +6,6 @@ package app
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"reflect"
 	"strings"
@@ -48,10 +47,7 @@ func TestMachineConsoleReturnsResolvedInteractiveConnection(t *testing.T) {
 	connection := testConsoleConnection{Reader: strings.NewReader("login: "), Writer: io.Discard}
 	var actions []string
 	service := NewMachineService(MachineServiceConfig{
-		Reconcile: func(context.Context) error {
-			actions = append(actions, "reconcile")
-			return nil
-		},
+
 		ResolveMachine: func(_ context.Context, target string) (domain.Machine, error) {
 			actions = append(actions, "resolve "+target)
 			return domain.Machine{ID: "machine-id", Name: target, State: domain.MachineRunning}, nil
@@ -68,7 +64,7 @@ func TestMachineConsoleReturnsResolvedInteractiveConnection(t *testing.T) {
 	if response.Machine.Name != "node" || response.Connection != connection {
 		t.Fatalf("response = %#v", response)
 	}
-	if !reflect.DeepEqual(actions, []string{"reconcile", "resolve node", "connect node"}) {
+	if !reflect.DeepEqual(actions, []string{"resolve node", "connect node"}) {
 		t.Fatalf("actions = %#v", actions)
 	}
 }
@@ -97,10 +93,7 @@ func TestMachineShellReturnsPreparedTypedSession(t *testing.T) {
 	var actions []string
 	var receivedCommand []string
 	service := NewMachineService(MachineServiceConfig{
-		Reconcile: func(context.Context) error {
-			actions = append(actions, "reconcile")
-			return nil
-		},
+
 		ResolveMachine: func(_ context.Context, target string) (domain.Machine, error) {
 			actions = append(actions, "resolve "+target)
 			return domain.Machine{ID: "machine-id", Name: target, State: domain.MachineRunning}, nil
@@ -128,23 +121,18 @@ func TestMachineShellReturnsPreparedTypedSession(t *testing.T) {
 	if !reflect.DeepEqual(receivedCommand, []string{"uname", "-a"}) {
 		t.Fatalf("remote command = %#v", receivedCommand)
 	}
-	if !reflect.DeepEqual(actions, []string{"reconcile", "resolve node", "prepare node", "open"}) {
+	if !reflect.DeepEqual(actions, []string{"resolve node", "prepare node", "open"}) {
 		t.Fatalf("actions = %#v", actions)
 	}
 }
 
-func TestMachineShellReconcilesOnlyItsResolvedTarget(t *testing.T) {
+func TestMachineShellPreparesItsResolvedTarget(t *testing.T) {
 	machine := domain.Machine{ID: "bmc-id", Name: "bmc", State: domain.MachineRunning}
-	var exactTarget string
+
 	service := NewMachineService(MachineServiceConfig{
-		Reconcile: func(context.Context) error {
-			return errors.New("unrelated machine is stuck shutting down")
-		},
+
 		ResolveMachine: func(context.Context, string) (domain.Machine, error) { return machine, nil },
-		ReconcileMachine: func(_ context.Context, target string) error {
-			exactTarget = target
-			return nil
-		},
+
 		PrepareShell: func(context.Context, domain.Machine, []string) (MachineShellSession, error) {
 			return func(context.Context, io.Reader, io.Writer, io.Writer) error { return nil }, nil
 		},
@@ -152,9 +140,7 @@ func TestMachineShellReconcilesOnlyItsResolvedTarget(t *testing.T) {
 	if _, err := service.Shell(t.Context(), MachineShellRequest{Target: "bmc"}); err != nil {
 		t.Fatal(err)
 	}
-	if exactTarget != machine.ID {
-		t.Fatalf("reconciled %q, want exact machine %q", exactTarget, machine.ID)
-	}
+
 }
 
 func TestMachineShellRejectsStoppedMachineBeforePreparation(t *testing.T) {
