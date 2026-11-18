@@ -14,6 +14,7 @@ import (
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/identifier"
 	"github.com/NVIDIA/vmctl/internal/identity"
+	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 )
 
 func TestStackKeysPersistAndSelectGuestIdentity(t *testing.T) {
@@ -151,5 +152,92 @@ func TestStackKeyMigrationAndValidation(t *testing.T) {
 	key.ID = "wrong"
 	if err := s.PutKey(t.Context(), key); err == nil {
 		t.Fatal("accepted mismatched key material")
+	}
+}
+
+func TestStackSSHIdentityMaterializesTheStackKey(t *testing.T) {
+	s := MustNew(t.TempDir())
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := s.StackSSHIdentity(t.Context(), "missing"); !errors.Is(err, identifier.ErrNotFound) {
+		t.Fatalf("unregistered stack identity error = %v", err)
+	}
+	key, err := s.PrepareStackKey(t.Context(), "lab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertStackRegistration(t.Context(), domain.StackRegistration{Name: "lab", SSHKeyID: key.ID}); err != nil {
+		t.Fatal(err)
+	}
+	id, err := s.StackSSHIdentity(t.Context(), "lab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, err := key.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id.PublicKey != public || id.PrivateKeyPath != filepath.Join(s.Dir(), "ssh", "keys", key.ID, "identity") {
+		t.Fatalf("stack identity = %#v", id)
+	}
+	// The cache is regenerated from the database when it is missing.
+	if err := os.RemoveAll(filepath.Dir(id.PrivateKeyPath)); err != nil {
+		t.Fatal(err)
+	}
+	again, err := s.StackSSHIdentity(t.Context(), "lab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(again.PrivateKeyPath)
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatalf("rematerialized key: %v", err)
+	}
+	// The guests of a stack registered without its own key use the default key.
+	if err := s.UpsertStackRegistration(t.Context(), domain.StackRegistration{Name: "legacy"}); err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := s.StackSSHIdentity(t.Context(), "legacy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	guest, err := s.GuestSSHIdentity(t.Context(), domain.Machine{Stack: "legacy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if legacy.PublicKey != guest.PublicKey || legacy.PublicKey == public {
+		t.Fatalf("legacy stack identity = %#v, guests use %#v", legacy, guest)
+	}
+}
+
+func TestStackSSHIdentityIgnoresKnownHosts(t *testing.T) {
+	config := vmdconfig.Default()
+	config.StrictHostKeyChecking = true
+	s := MustNew(t.TempDir(), config)
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	key, err := s.PrepareStackKey(t.Context(), "lab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertStackRegistration(t.Context(), domain.StackRegistration{Name: "lab", SSHKeyID: key.ID}); err != nil {
+		t.Fatal(err)
+	}
+	// Strict host key checking is on and no managed known_hosts file exists.
+	// Reporting the client key must neither require nor create it.
+	id, err := s.StackSSHIdentity(t.Context(), "lab")
+	if err != nil {
+		t.Fatalf("StackSSHIdentity() with strict checking and no known_hosts: %v", err)
+	}
+	if id.KnownHostsPath != "" {
+		t.Fatalf("KnownHostsPath = %q, want empty", id.KnownHostsPath)
+	}
+	if _, err := os.Lstat(filepath.Join(s.Dir(), "ssh", identity.KnownHostsFile)); !os.IsNotExist(err) {
+		t.Fatalf("known_hosts was touched: %v", err)
 	}
 }

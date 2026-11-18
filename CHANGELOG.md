@@ -15,6 +15,9 @@ not part of the core compatibility promise.
 
 ### Added
 
+- `vm stack identity <stack> [--path | --public]` prints a known stack's guest
+  SSH identity: the private key path, materialized from the state database
+  when missing, and the OpenSSH public key. Key material is never printed.
 - `vm-bmc-virsh` can escalate its own accepted `GracefulRestart` to
   `ForceRestart` when `VM_BMC_GRACEFUL_RESTART_FORCE_AFTER` is set. It is off
   by default, and the vm daemon still never escalates a graceful operation by

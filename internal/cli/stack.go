@@ -37,11 +37,14 @@ type stackOptions struct {
 	checkHealth   bool
 	quiet         bool
 	checkTimeout  time.Duration
+	// identity selects one field of `vm stack identity`.
+	identityPath   bool
+	identityPublic bool
 }
 
 func (c *CLI) stack(ctx context.Context, args []string, options stackOptions) int {
 	if len(args) == 0 {
-		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "stack command is required", Fields: []diagnostic.Field{{Label: "usage", Value: "vm stack <validate|config|build|push|pull|up|list|inspect|ps|repair-checkpoint|freeze|snapshot|restore|stop|down|rm>"}}, Hint: "run 'vm help' to see available commands"})
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "stack command is required", Fields: []diagnostic.Field{{Label: "usage", Value: "vm stack <validate|config|build|push|pull|up|list|inspect|identity|ps|repair-checkpoint|freeze|snapshot|restore|stop|down|rm>"}}, Hint: "run 'vm help' to see available commands"})
 	}
 	command := args[0]
 	if command == "repair-checkpoint" {
@@ -54,14 +57,14 @@ func (c *CLI) stack(ctx context.Context, args []string, options stackOptions) in
 		return c.stackCheckpoint(ctx, command, args[1:], options)
 	}
 	switch command {
-	case "validate", "config", "build", "push", "pull", "up", "list", "inspect", "ps", "stop", "down", "rm":
+	case "validate", "config", "build", "push", "pull", "up", "list", "inspect", "identity", "ps", "stop", "down", "rm":
 	default:
 		return c.usageFail(&diagnostic.Error{
 			Code:    diagnostic.CodeInvalidInput,
 			Summary: fmt.Sprintf("unknown stack command %q", command),
 			Fields: []diagnostic.Field{{
 				Label: "expected",
-				Value: "validate, config, build, push, pull, up, list, inspect, ps, freeze, snapshot, restore, stop, down, or rm",
+				Value: "validate, config, build, push, pull, up, list, inspect, identity, ps, freeze, snapshot, restore, stop, down, or rm",
 			}},
 			Hint: "run 'vm help'",
 		})
@@ -69,7 +72,7 @@ func (c *CLI) stack(ctx context.Context, args []string, options stackOptions) in
 	positionals := args[1:]
 	switch command {
 	case "build", "push", "pull", "stop":
-	case "inspect", "rm":
+	case "inspect", "identity", "rm":
 		if len(positionals) == 0 {
 			return c.usageFail(requiredInput("stack", "vm stack "+command, "vm stack "+command+" <stack>"))
 		}
@@ -85,7 +88,7 @@ func (c *CLI) stack(ctx context.Context, args []string, options stackOptions) in
 			return c.usageFail(unexpectedArguments("vm stack "+command, positionals, "vm stack "+command+" [-f vm.yaml]"))
 		}
 	}
-	manifestIndependent := command == "list" || command == "inspect" || command == "rm" || command == "down" && len(positionals) == 1
+	manifestIndependent := command == "list" || command == "inspect" || command == "identity" || command == "rm" || command == "down" && len(positionals) == 1
 	if manifestIndependent && options.fileSet {
 		return c.usageFail(&diagnostic.Error{
 			Code: diagnostic.CodeInvalidInput, Summary: "stack manifest option is not accepted with a stack name",
@@ -113,6 +116,8 @@ func (c *CLI) stack(ctx context.Context, args []string, options stackOptions) in
 		return c.stackList(ctx)
 	case "inspect":
 		return c.stackInspect(ctx, positionals[0])
+	case "identity":
+		return c.stackIdentity(ctx, positionals[0], options.identityPath, options.identityPublic)
 	case "rm":
 		return c.stackDownRegistered(ctx, positionals[0], options.force, options.removeVolumes)
 	case "down":
@@ -229,6 +234,38 @@ func (c *CLI) stackInspect(ctx context.Context, name string) int {
 		oneLine(deployment.Registration.Name), oneLine(source), c.stackManifestStatus(deployment), strings.Join(machines, ", "), strings.Join(networks, ", "), strings.Join(volumes, ", "))
 	if err := w.Flush(); err != nil {
 		return c.fail(err)
+	}
+	return 0
+}
+
+// stackIdentity prints the stack's guest SSH identity for scripts that reach its
+// machines without vm shell: the private key path (materialized from the state
+// database when needed) and the OpenSSH public key. The key material itself is
+// never printed.
+func (c *CLI) stackIdentity(ctx context.Context, name string, pathOnly, publicOnly bool) int {
+	if pathOnly && publicOnly {
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "options are mutually exclusive",
+			Fields: []diagnostic.Field{{Label: "command", Value: "vm stack identity"}, {Label: "options", Value: "--path, --public"}}})
+	}
+	service := c.stackApplicationService()
+	if service.Identity == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stack identity capability is unavailable"})
+	}
+	response, err := service.Identity(ctx, app.StackTargetRequest{Name: name})
+	if err != nil {
+		return c.fail(err)
+	}
+	switch {
+	case pathOnly:
+		c.printStdoutf("%s\n", response.PrivateKeyPath)
+	case publicOnly:
+		c.printStdoutf("%s\n", response.PublicKey)
+	default:
+		w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
+		c.printTablef(w, "STACK\t%s\nIDENTITY FILE\t%s\nPUBLIC KEY\t%s\n", oneLine(response.Name), oneLine(response.PrivateKeyPath), oneLine(response.PublicKey))
+		if err := w.Flush(); err != nil {
+			return c.fail(err)
+		}
 	}
 	return 0
 }
