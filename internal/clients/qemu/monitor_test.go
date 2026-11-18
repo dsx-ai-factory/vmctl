@@ -602,6 +602,7 @@ func TestQMPMonitorNetdevCleanupTreatsStructuredMissingErrorAsConverged(t *testi
 }
 
 type qmpTestReply struct {
+	greetingDelay      time.Duration
 	arguments          map[string]any
 	command            string
 	result             any
@@ -621,6 +622,7 @@ func scriptedQMP(t *testing.T, replies ...qmpTestReply) (func(context.Context, s
 		go func() {
 			var runErr error
 			defer func() { finished <- errors.Join(runErr, server.Close()) }()
+			time.Sleep(reply.greetingDelay)
 			writer := json.NewEncoder(server)
 			reader := json.NewDecoder(bufio.NewReader(server))
 			if err := writer.Encode(map[string]any{"QMP": map[string]any{}}); err != nil {
@@ -689,4 +691,38 @@ func scriptedQMP(t *testing.T, replies ...qmpTestReply) (func(context.Context, s
 		}
 	}
 	return dial, wait
+}
+
+// Model the interval after the connection deadline fires but before the
+// context's timer publishes Err.
+type pendingDeadlineContext struct {
+	context.Context
+	deadline time.Time
+}
+
+func (c pendingDeadlineContext) Deadline() (time.Time, bool) { return c.deadline, true }
+
+func TestQMPDeadlineBeforeContextTimer(t *testing.T) {
+	for _, elapsed := range []bool{true, false} {
+		t.Run(fmt.Sprint(elapsed), func(t *testing.T) {
+			deadline := time.Now().Add(time.Hour)
+			if elapsed {
+				deadline = time.Now().Add(-time.Second)
+			}
+			ctx := pendingDeadlineContext{context.Background(), deadline}
+			client, server := net.Pipe()
+			defer func() {
+				if err := server.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			err := interruptQMP(ctx, client)(fmt.Errorf("read QMP greeting: %w", os.ErrDeadlineExceeded))
+			if errors.Is(err, context.DeadlineExceeded) != elapsed {
+				t.Fatalf("elapsed=%v: deadline classification: %v", elapsed, err)
+			}
+			if !errors.Is(err, os.ErrDeadlineExceeded) {
+				t.Fatalf("lost socket timeout: %v", err)
+			}
+		})
+	}
 }
