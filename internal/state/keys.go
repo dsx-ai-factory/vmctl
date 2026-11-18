@@ -73,6 +73,25 @@ func (s *Store) PrepareStackKey(ctx context.Context, stack string) (identity.Key
 	return key, s.PutKey(ctx, key)
 }
 
+// StackSSHIdentity materializes the guest SSH identity of a registered stack:
+// its own key when it has one, otherwise the default key its guests use.
+func (s *Store) StackSSHIdentity(ctx context.Context, stack string) (identity.Identity, error) {
+	registration, err := s.StackRegistration(ctx, stack)
+	if err != nil {
+		return identity.Identity{}, err
+	}
+	key, err := s.DefaultKey(ctx)
+	if registration.SSHKeyID != "" {
+		key, err = s.Key(ctx, registration.SSHKeyID)
+	}
+	if err != nil {
+		return identity.Identity{}, err
+	}
+	// Only the client key is reported, so strict host key checking's managed
+	// known_hosts file is neither needed nor checked here.
+	return key.Materialize(ctx, s.Dir(), false)
+}
+
 func (s *Store) GuestSSHIdentity(ctx context.Context, machine domain.Machine) (identity.Identity, error) {
 	if machine.Stack != "" {
 		registration, err := s.StackRegistration(ctx, machine.Stack)
