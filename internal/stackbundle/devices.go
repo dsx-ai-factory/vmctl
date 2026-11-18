@@ -10,9 +10,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 
+	"github.com/NVIDIA/vmctl/internal/deviceartifact"
 	"github.com/NVIDIA/vmctl/internal/devicecore/transport"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/identifier"
 )
@@ -47,6 +50,10 @@ func (s Service) collectDevices(ctx context.Context, b *Bundle) error {
 		if !validName(deviceChunkName(b.Stack.Name, d.Name)) {
 			return failure("checkpoint device name is invalid", fmt.Errorf("device %s", d.Name))
 		}
+		if _, err := s.resolveDevicePackage(ctx, d); err != nil {
+			return err
+		}
+		d.Library = ""
 		chunk := Device{Spec: d, Policies: map[string]transport.Config{}, Files: map[string]File{}}
 		bindings := map[string]bool{}
 		for _, p := range d.Ports {
@@ -110,9 +117,6 @@ func (s Service) captureDevices(ctx context.Context, b *Bundle, staging string, 
 			chunk.Files[key] = f
 			return nil
 		}
-		if err := add("library.so", chunk.Spec.Library); err != nil {
-			return failure("device library cannot be captured", err)
-		}
 		source := filepath.Join(s.Store.Dir(), "devices", chunk.Spec.ID, "files")
 		if chunk.Spec.Descriptor.Filesystem {
 			if err := filepath.WalkDir(source, func(path string, e fs.DirEntry, err error) error {
@@ -150,16 +154,19 @@ func validateDeviceChunks(b Bundle, check func(File) error) error {
 			return failure("bundle device identity is invalid", nil)
 		}
 		ids[d.Spec.ID] = true
-		if _, ok := d.Files["library.so"]; !ok {
-			return failure("bundle device library is missing", nil)
+		if _, ok := d.Files["library.so"]; ok {
+			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "snapshot contains an embedded device library", Fields: []diagnostic.Field{{Label: "device", Value: d.Spec.Name}}, Hint: "capture a new snapshot that references the device package"}
+		}
+		if !deviceartifact.ValidDigest(d.Spec.ImageDigest) || d.Spec.Library != "" {
+			return failure("bundle device package reference is invalid", fmt.Errorf("device %s", d.Spec.Name))
 		}
 		for _, directory := range d.Directories {
-			if directory != "files" && (!filepath.IsLocal(directory) || !strings.HasPrefix(directory, "files/")) {
+			if directory != "files" && (filepath.Clean(directory) != directory || !filepath.IsLocal(directory) || !strings.HasPrefix(directory, "files/")) {
 				return failure("bundle device directory path is invalid", nil)
 			}
 		}
 		for key, file := range d.Files {
-			if !filepath.IsLocal(key) || file.Path != filepath.Join(b.Stack.Name, ".devices", name, key) {
+			if filepath.Clean(key) != key || !filepath.IsLocal(key) || !strings.HasPrefix(key, "files/") || file.Path != filepath.Join(b.Stack.Name, ".devices", name, key) {
 				return failure("bundle device chunk path is invalid", nil)
 			}
 			if err := check(file); err != nil {
@@ -177,6 +184,9 @@ func validateDeviceChunks(b Bundle, check func(File) error) error {
 			d, ok := b.Devices[deviceChunkName(b.Stack.Name, a.Source)]
 			if !ok || d.Spec.ID != a.DeviceID {
 				return failure("bundle machine device is missing", nil)
+			}
+			if a.Library != "" || !reflect.DeepEqual(a.Descriptor, d.Spec.Descriptor) {
+				return failure("bundle machine device package metadata is invalid", fmt.Errorf("machine %s, device %s", m.Spec.Name, a.Name))
 			}
 		}
 	}
@@ -236,7 +246,6 @@ func (s Service) restoreDevices(ctx context.Context, b Bundle, root *os.Root) (r
 				return err
 			}
 		}
-		d.Library = filepath.Join(dir, "library.so")
 		for i := range d.Ports {
 			d.Ports[i].Policy = chunk.Policies[d.Ports[i].Name]
 		}
@@ -250,3 +259,50 @@ func (s Service) restoreDevices(ctx context.Context, b Bundle, root *os.Root) (r
 
 // Catalog device names may be qualified by their stack; bundle keys are local.
 func deviceChunkName(stack, name string) string { return strings.TrimPrefix(name, stack+"/") }
+
+// Resolve by immutable digest, never by the potentially mutable image tag or a
+// captured host path. Resolve verifies package content and host compatibility.
+func (s Service) resolveDevicePackage(ctx context.Context, d domain.VirtualDevice) (deviceartifact.Entry, error) {
+	if !deviceartifact.ValidDigest(d.ImageDigest) {
+		return deviceartifact.Entry{}, failure("checkpoint device has no pinned package", fmt.Errorf("device %s", d.Name))
+	}
+	if s.ResolveDevicePackage == nil {
+		return deviceartifact.Entry{}, failure("checkpoint device package resolution is unavailable", nil)
+	}
+	entry, err := s.ResolveDevicePackage(ctx, d.ImageDigest)
+	if err != nil {
+		return deviceartifact.Entry{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "checkpoint device package is unavailable", Fields: []diagnostic.Field{{Label: "device", Value: d.Name}, {Label: "package digest", Value: d.ImageDigest}, {Label: "package reference", Value: d.Image}}, Hint: "pull or build the exact device package before retrying", Cause: err}
+	}
+	if entry.Digest != d.ImageDigest {
+		return deviceartifact.Entry{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "checkpoint device package digest does not match", Fields: []diagnostic.Field{{Label: "device", Value: d.Name}, {Label: "expected digest", Value: d.ImageDigest}, {Label: "actual digest", Value: entry.Digest}}}
+	}
+	if entry.LibraryPath == "" {
+		return deviceartifact.Entry{}, failure("checkpoint device package has no library path", fmt.Errorf("device %s, package %s", d.Name, d.ImageDigest))
+	}
+	if !reflect.DeepEqual(entry.Metadata.Device, d.Descriptor) {
+		return deviceartifact.Entry{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "checkpoint device descriptor does not match its package", Fields: []diagnostic.Field{{Label: "device", Value: d.Name}, {Label: "package digest", Value: d.ImageDigest}}}
+	}
+	return entry, nil
+}
+
+// Resolve every device before registering any restored resources. The in-memory
+// manifest receives destination cache paths; serialized snapshots never do.
+func (s Service) resolveDevicePackages(ctx context.Context, b *Bundle) error {
+	libraries := make(map[string]string)
+	for name, chunk := range b.Devices {
+		entry, err := s.resolveDevicePackage(ctx, chunk.Spec)
+		if err != nil {
+			return err
+		}
+		chunk.Spec.Library = entry.LibraryPath
+		b.Devices[name] = chunk
+		libraries[chunk.Spec.ID] = entry.LibraryPath
+	}
+	for name, chunk := range b.Machines {
+		for i := range chunk.Spec.Devices {
+			chunk.Spec.Devices[i].Library = libraries[chunk.Spec.Devices[i].DeviceID]
+		}
+		b.Machines[name] = chunk
+	}
+	return nil
+}
