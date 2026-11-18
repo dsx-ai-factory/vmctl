@@ -547,3 +547,8 @@ func join(values []string) string {
 	}
 	return result
 }
+
+// This backend has no external processes outside its saved runtime snapshots.
+func (b *fakeBackend) DiscoverRuntimes(context.Context, domain.Machine) ([]backend.RuntimeDiscovery, error) {
+	return nil, nil
+}

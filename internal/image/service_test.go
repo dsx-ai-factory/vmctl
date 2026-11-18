@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/NVIDIA/vmctl/internal/backend"
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/identifier"
 	"github.com/NVIDIA/vmctl/internal/identity"
@@ -449,6 +450,13 @@ func TestImageServiceRejectsDeletionWithDependents(t *testing.T) {
 	}
 }
 
+// The stopped-machine fixture has no external runtime to discover.
+type absentRuntimeBackend struct{ backend.VM }
+
+func (absentRuntimeBackend) DiscoverRuntimes(context.Context, domain.Machine) ([]backend.RuntimeDiscovery, error) {
+	return nil, nil
+}
+
 func TestImageServiceForceDeletionUsesMachineService(t *testing.T) {
 	store := state.MustNew(t.TempDir())
 	image := addLegacyImage(t, store, testImageID, "base", filepath.Join(t.TempDir(), "base.qcow2"))
@@ -467,7 +475,7 @@ func TestImageServiceForceDeletionUsesMachineService(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	destroyer := &recordingMachineDestroyer{MachineDestroyer: lifecycle.NewMachineService(store, nil, nil, nil)}
+	destroyer := &recordingMachineDestroyer{MachineDestroyer: lifecycle.NewMachineService(store, nil, absentRuntimeBackend{}, nil)}
 	service := NewImageService(store, destroyer, nil)
 
 	if _, err := service.Delete(t.Context(), DeletionRequest{Target: image.Tag, Force: true}); err != nil {

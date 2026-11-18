@@ -4,7 +4,6 @@
 package app
 
 import (
-	"context"
 	"testing"
 
 	"github.com/NVIDIA/vmctl/internal/domain"
@@ -12,7 +11,7 @@ import (
 	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 )
 
-func TestReconcileForTargetResolvesNamesAndPrefixes(t *testing.T) {
+func TestInspectResolvesNamesAndPrefixes(t *testing.T) {
 	store := state.MustNew(t.TempDir())
 	t.Cleanup(func() {
 		if err := store.Close(); err != nil {
@@ -25,20 +24,12 @@ func TestReconcileForTargetResolvesNamesAndPrefixes(t *testing.T) {
 	}
 	for _, target := range []string{machine.Name, "12345678", machine.ID} {
 		t.Run(target, func(t *testing.T) {
-			called := false
+
 			application := machineApplication{config: MachineServiceConfig{
 				VMDConfig: vmdconfig.Default(), ResolveMachine: store.Resolve,
-				ReconcileMachine: func(ctx context.Context, id string) error {
-					called = true
-					_, err := store.MachineByID(ctx, id)
-					return err
-				},
 			}}
-			if err := application.reconcileForTarget(t.Context(), target); err != nil {
+			if _, err := application.inspect(t.Context(), MachineTargetRequest{Target: target}); err != nil {
 				t.Fatal(err)
-			}
-			if !called {
-				t.Fatal("target was not reconciled")
 			}
 		})
 	}

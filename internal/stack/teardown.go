@@ -20,15 +20,20 @@ func (s StackService) Reconcile(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var failures []error
 	for _, plan := range plans {
-		if err := s.reconcileTeardown(ctx, plan.Stack); err != nil {
-			return err
+		if err := ctx.Err(); err != nil {
+			return errors.Join(append(failures, err)...)
+		}
+		if err := s.ReconcileStack(ctx, plan.Stack); err != nil {
+			failures = append(failures, err)
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
-func (s StackService) reconcileTeardown(ctx context.Context, name string) (returnErr error) {
+// ReconcileStack resumes a committed teardown for one stack.
+func (s StackService) ReconcileStack(ctx context.Context, name string) (returnErr error) {
 	release, err := s.Store.ClaimStackOperation(ctx, name)
 	if err != nil {
 		return err
@@ -67,7 +72,7 @@ func (s StackService) resumeTeardown(ctx context.Context, plan domain.StackTeard
 			return result, staleStack("machine", id, "teardown ownership changed")
 		}
 		machines = append(machines, machine)
-		if machine.State == domain.MachineStopped && machine.Runtime == nil {
+		if machine.State == domain.MachineStopped && machine.Runtime == nil && !plan.Force {
 			continue
 		}
 		if machine.State == domain.MachineStopped && !plan.Force {

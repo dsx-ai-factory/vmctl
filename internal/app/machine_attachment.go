@@ -45,9 +45,6 @@ type DetachMachineNetworkRequest struct {
 }
 
 func (s machineApplication) attachNetwork(ctx context.Context, request AttachMachineNetworkRequest) (MachineResponse, error) {
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
-		return MachineResponse{}, err
-	}
 	resolvedNetwork, machine, err := s.resolveNetworkAndMachine(ctx, request.Network, request.Target)
 	if err != nil {
 		return MachineResponse{}, err
@@ -85,9 +82,6 @@ func (s machineApplication) attachNetwork(ctx context.Context, request AttachMac
 }
 
 func (s machineApplication) checkDetachNetwork(ctx context.Context, request CheckMachineNetworkDetachRequest) (CheckMachineNetworkDetachResponse, error) {
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
-		return CheckMachineNetworkDetachResponse{}, err
-	}
 	resolvedNetwork, machine, err := s.resolveNetworkAndMachine(ctx, request.Network, request.Target)
 	if err != nil {
 		return CheckMachineNetworkDetachResponse{}, err
@@ -103,9 +97,6 @@ func (s machineApplication) checkDetachNetwork(ctx context.Context, request Chec
 }
 
 func (s machineApplication) detachNetwork(ctx context.Context, request DetachMachineNetworkRequest) (MachineResponse, error) {
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
-		return MachineResponse{}, err
-	}
 	if s.config.ResolveNetwork == nil || s.config.DetachNetworkResolved == nil {
 		return MachineResponse{}, unavailableMachineOperation("detach network")
 	}

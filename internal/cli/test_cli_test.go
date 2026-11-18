@@ -141,10 +141,8 @@ func newTestCLI(stdout, stderr io.Writer) *testCLI {
 		c.Store = store
 		return nil
 	}
-	c.Reconciler = runtimeReconcilerFunc(func(ctx context.Context) error {
-		machines := lifecycle.NewMachineService(c.Store, c.Disk, c.Backend, c.Network)
-		return machines.RecoverAll(ctx)
-	})
+	c.Reconciler = cliRuntimeRecovery{cli: c}
+
 	return c
 }
 
@@ -183,6 +181,20 @@ func hasStateDirectoryArgument(arguments []string) bool {
 
 func (c *testCLI) runtimeFactory() app.RuntimeFactory {
 	return app.NewRuntimeFactory(app.RuntimeDependencies{
+		MachineRecovery: func(*state.Store) func(context.Context, string) error {
+			return func(ctx context.Context, id string) error {
+				// Synthetic runtime fixtures explicitly disable recovery.
+				if c.Reconciler == nil {
+					return nil
+				}
+				if exact, ok := c.Reconciler.(interface {
+					ReconcileMachine(context.Context, string) error
+				}); ok {
+					return exact.ReconcileMachine(ctx, id)
+				}
+				return c.Reconciler.Reconcile(ctx)
+			}
+		},
 		Backend: c.Backend, Console: c.Console, InteractiveConsole: c.InteractiveConsole, Disk: c.Disk, ObserveDisk: c.DiskObserver, ImageBuilder: c.Builder, ImageDisks: c.ImageDisks,
 		Network: func(store *state.Store) app.NetworkRuntime {
 			services := vmnetwork.NewRuntimeServices(store)
@@ -207,12 +219,7 @@ func (c *testCLI) runtimeFactory() app.RuntimeFactory {
 			}
 			return app.NetworkRuntime{Attachments: attachments, Exports: exports, Links: links, Pairs: pairs}
 		},
-		Recovery: func(_ lifecycle.Recovery) lifecycle.Recovery {
-			if c.Reconciler == nil {
-				return nil
-			}
-			return cliFixtureRecovery{RuntimeReconciler: c.Reconciler}
-		},
+
 		Readiness: func(store *state.Store, emit app.EmitEvent) app.WaitMachineReady {
 			if c.Ready != nil {
 				return func(waitCtx, _ context.Context, machine domain.Machine) error {
@@ -379,9 +386,16 @@ func saveTestObservation(ctx context.Context, store *state.Store, target string,
 	return err
 }
 
-// Presentation fixtures may supply saved snapshots without a live provider.
-// They explicitly replace both recovery paths instead of leaving one live.
-type cliFixtureRecovery struct{ RuntimeReconciler }
+// The default fixture uses real, exact recovery. Tests with synthetic process
+// state explicitly set Reconciler to nil; callbacks remain available to test
+// command validation before recovery.
+type cliRuntimeRecovery struct{ cli *testCLI }
 
-func (r cliFixtureRecovery) RecoverAll(ctx context.Context) error { return r.Reconcile(ctx) }
-func (cliFixtureRecovery) Recover(context.Context, string) error  { return nil }
+func (r cliRuntimeRecovery) Reconcile(ctx context.Context) error {
+	c := r.cli
+	return lifecycle.NewMachineService(c.Store, c.Disk, c.Backend, c.Network).RecoverAll(ctx)
+}
+func (r cliRuntimeRecovery) ReconcileMachine(ctx context.Context, id string) error {
+	c := r.cli
+	return lifecycle.NewMachineService(c.Store, c.Disk, c.Backend, c.Network).Recover(ctx, id)
+}
