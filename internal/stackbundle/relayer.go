@@ -134,9 +134,6 @@ func (s Service) Relayer(ctx context.Context, input, output string) (resultErr e
 		b.Machines[name] = m
 	}
 	b.Version = Version
-	if len(b.Media) > 0 {
-		b.Version = mediaVersion
-	}
 	data, err := json.MarshalIndent(b, "", "  ")
 	if err != nil {
 		return err

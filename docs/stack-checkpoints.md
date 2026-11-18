@@ -450,6 +450,6 @@ Once machine locks are held, capture rechecks the complete media inventory,
 including ejected uploads. If media was added, removed, or changed after
 preparation, capture rejects the snapshot; retry to capture the current inventory.
 
-Snapshots containing media use bundle format 5. Existing formats 1–3 remain
-readable; older vmctl versions cannot restore format-5 snapshots. This does not
-change the stack YAML schema.
+New snapshots containing media use bundle format 6. Existing formats 1–3 and 5
+remain readable; restoring format-6 snapshots requires a vmctl version that
+supports format 6. This does not change the stack YAML schema.
