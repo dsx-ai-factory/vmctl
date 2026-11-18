@@ -140,7 +140,7 @@ func (f *restartRecoveryFixture) reconcile(ctx context.Context) error {
 func (f *restartRecoveryFixture) service() MachineService {
 	resources := f.resources()
 	return NewMachineService(MachineServiceConfig{
-		Reconcile: f.reconcile, RestartResolved: resources.Restart,
+		RestartResolved: resources.Restart,
 	})
 }
 
@@ -343,22 +343,23 @@ func newOrphanRecoveryFixture(t *testing.T) orphanRecoveryFixture {
 }
 
 func (f orphanRecoveryFixture) service() MachineService {
-	reconciler := lifecycle.NewMachineService(f.store, nil, f.runtime, nil)
 	return NewMachineService(MachineServiceConfig{
-		Reconcile:    reconciler.RecoverAll,
+
 		ListResolved: f.store.List,
 	})
 }
 
-func TestMachineListRecoversExactStoppedOrphanReproWithoutKillingQEMU(t *testing.T) {
+func TestBackgroundRecoveryAdoptsStoppedOrphanAfterListWithoutKillingQEMU(t *testing.T) {
 	recoverymatrix.Exercise(t, recoverymatrix.Scenario[orphanRecoveryFixture]{
 		New:             newOrphanRecoveryFixture,
 		CancelAtActions: true,
 		Run: func(ctx context.Context, fixture orphanRecoveryFixture) error {
-			// List is the application path behind `vm ps`; reconstruct it on every
-			// attempt so only SQLite and the observed QEMU process survive.
-			_, err := fixture.service().List(ctx, ListMachinesRequest{})
-			return err
+			// This fixture exercises the resource service directly; the separate
+			// recovery call models a daemon pass without application preflight.
+			if _, err := fixture.service().List(ctx, ListMachinesRequest{}); err != nil {
+				return err
+			}
+			return lifecycle.NewMachineService(fixture.store, nil, fixture.runtime, nil).RecoverAll(ctx)
 		},
 		Verify: func(t *testing.T, fixture orphanRecoveryFixture) {
 			t.Helper()

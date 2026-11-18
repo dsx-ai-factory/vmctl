@@ -56,15 +56,17 @@ type RuntimeCleaner interface {
 type RestartReconciler func(context.Context, string) error
 
 type machineRecovery struct {
-	Store    RecoveryStore
-	Network  network.Manager
-	Alive    RuntimeAlive
-	Observer RuntimeObserver
-	Identity RuntimeIdentityObserver
-	Launch   RuntimeLaunchObserver
-	Cleaner  RuntimeCleaner
-	Discover backend.RuntimeDiscoverer
-	Restart  RestartReconciler
+	Store        RecoveryStore
+	Network      network.Manager
+	Alive        RuntimeAlive
+	Observer     RuntimeObserver
+	Identity     RuntimeIdentityObserver
+	Launch       RuntimeLaunchObserver
+	Cleaner      RuntimeCleaner
+	Discover     backend.RuntimeDiscoverer
+	Restart      RestartReconciler
+	Cleanup      bool
+	ForceCleanup bool
 }
 
 func newMachineRecovery(store RecoveryStore, manager network.Manager, observers ...RuntimeObserver) machineRecovery {
@@ -87,29 +89,36 @@ func newMachineRecovery(store RecoveryStore, manager network.Manager, observers 
 	return reconciler
 }
 
+// Reconcile attempts every independent phase and machine. Failures are returned
+// together for the owning runner to report as recoverable warnings.
 func (r machineRecovery) Reconcile(ctx context.Context) error {
-	bootErr := r.reconcileRestarts(ctx)
-	if err := r.reconcileMissingRuntimes(ctx); err != nil {
-		return errors.Join(bootErr, err)
-	}
-	if err := r.reconcilePendingRuntimes(ctx); err != nil {
-		return errors.Join(bootErr, err)
+	var failures []error
+	for _, phase := range []func(context.Context) error{r.reconcileRestarts, r.reconcileMissingRuntimes, r.reconcilePendingRuntimes} {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(append(failures, err)...)
+		}
+		if err := phase(ctx); err != nil {
+			failures = append(failures, err)
+		}
 	}
 	machines, err := r.Store.List(ctx)
 	if err != nil {
-		return errors.Join(bootErr, err)
+		return errors.Join(append(failures, err)...)
 	}
 	for _, machine := range machines {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(append(failures, err)...)
+		}
 		if machine.BootIntent != nil || machine.State == domain.MachineStopped || machine.Runtime == nil {
 			continue
 		}
 		if err := r.withMachineOperationClaim(ctx, machine.ID, func() error {
 			return r.reconcileRunningRuntime(ctx, machine.ID)
 		}); err != nil {
-			return errors.Join(bootErr, err)
+			failures = append(failures, err)
 		}
 	}
-	return bootErr
+	return errors.Join(failures...)
 }
 
 // ReconcileMachine repairs one exact machine without walking or claiming
@@ -173,15 +182,19 @@ func (r machineRecovery) reconcileRestarts(ctx context.Context) error {
 	}
 	var failures []error
 	for _, machine := range machines {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(append(failures, err)...)
+		}
 		if machine.BootIntent == nil {
 			continue
 		}
 		if r.Restart == nil {
-			return &diagnostic.Error{
+			failures = append(failures, &diagnostic.Error{
 				Code: diagnostic.CodeUnavailable, Summary: "durable machine restart cannot be reconciled",
 				Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}},
 				Hint:   "retry with machine restart recovery available",
-			}
+			})
+			continue
 		}
 		if err := r.Restart(ctx, machine.ID); err != nil {
 			failures = append(failures, err)
@@ -195,17 +208,21 @@ func (r machineRecovery) reconcileMissingRuntimes(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var failures []error
 	for _, machine := range machines {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(append(failures, err)...)
+		}
 		if machine.BootIntent != nil || machine.Runtime != nil {
 			continue
 		}
 		if err := r.withMachineOperationClaim(ctx, machine.ID, func() error {
 			return r.reconcileMissingRuntime(ctx, machine.ID)
 		}); err != nil {
-			return err
+			failures = append(failures, err)
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 func (r machineRecovery) reconcileMissingRuntime(ctx context.Context, machineID string) error {
@@ -271,6 +288,18 @@ func (r machineRecovery) adoptDiscoveredRuntime(ctx context.Context, machine dom
 	}
 	if observation.State != backend.BootExecuting || observation.Identity != identity {
 		return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "discovered runtime is not executing with its saved identity", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "runtime generation", Value: runtime.Generation}, {Label: "observed execution state", Value: observation.State}}}
+	}
+	if r.Cleanup {
+		if !r.ForceCleanup {
+			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "machine cannot be destroyed while a discovered runtime is running", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "runtime generation", Value: runtime.Generation}}, Hint: "retry deletion with force to terminate the discovered runtime"}
+		}
+		store, ok := r.Store.(interface {
+			AdoptMachineRuntimeForCleanup(context.Context, string, domain.Runtime) error
+		})
+		if !ok {
+			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "discovered runtime cleanup cannot be recorded", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}}
+		}
+		return store.AdoptMachineRuntimeForCleanup(ctx, machine.ID, runtime)
 	}
 	runtime.Phase = domain.RuntimeRunning
 	if runtime.BootID == "" {
@@ -389,17 +418,21 @@ func (r machineRecovery) reconcilePendingRuntimes(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var failures []error
 	for _, machine := range machines {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(append(failures, err)...)
+		}
 		if machine.BootIntent != nil || machine.State != domain.MachineStopped || machine.Runtime == nil {
 			continue
 		}
 		if err := r.withMachineOperationClaim(ctx, machine.ID, func() error {
 			return r.reconcilePendingRuntime(ctx, machine.ID)
 		}); err != nil {
-			return err
+			failures = append(failures, err)
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 func (r machineRecovery) withMachineOperationClaim(ctx context.Context, machineID string, reconcile func() error) (returnErr error) {
@@ -610,6 +643,9 @@ func (s MachineService) recovery() machineRecovery {
 		observers = append(observers, observer)
 	}
 	recovery := newMachineRecovery(s.store, s.transitions.Network, observers...)
+	if discoverer, ok := s.transitions.Backend.(backend.RuntimeDiscoverer); ok {
+		recovery.Discover = discoverer
+	}
 	recovery.Restart = func(ctx context.Context, id string) error {
 		_, err := s.ReconcileRestart(ctx, id)
 		return err
@@ -628,30 +664,18 @@ func (s MachineService) RecoverAll(ctx context.Context) error {
 	return s.recovery().Reconcile(ctx)
 }
 
-// DiscoverStackRuntimes recovers missing runtime identities before destructive
-// stack teardown without replaying accepted boots or resuming execution.
-func (s MachineService) DiscoverStackRuntimes(ctx context.Context, stack string) error {
-	machines, err := s.store.List(ctx)
+// discoverForCleanup only observes a missing runtime; it never replays boot
+// intent. Callers hold the machine operation claim through cleanup/deletion.
+func (s MachineService) discoverForCleanup(ctx context.Context, id string, force bool) error {
+	r := s.recovery()
+	machine, err := r.Store.MachineByID(ctx, id)
 	if err != nil {
 		return err
 	}
-	recovery := s.recovery()
-	for _, machine := range machines {
-		if machine.Stack != stack || machine.Runtime != nil {
-			continue
-		}
-		if _, err := withMachineOperationClaim(ctx, s.store, machine.ID, func(string) (struct{}, error) {
-			current, err := s.store.Resolve(ctx, machine.ID)
-			if err != nil {
-				return struct{}{}, err
-			}
-			if current.Stack != stack {
-				return struct{}{}, nil
-			}
-			return struct{}{}, recovery.reconcileMissingRuntime(ctx, current.ID)
-		}); err != nil {
-			return err
-		}
+	if machine.Runtime == nil && r.Discover == nil {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine runtime absence cannot be verified", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Hint: "retry with the runtime discovery provider available"}
 	}
-	return nil
+	r.Cleanup = true
+	r.ForceCleanup = force
+	return r.reconcileMissingRuntime(ctx, id)
 }

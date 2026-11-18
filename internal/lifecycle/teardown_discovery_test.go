@@ -68,7 +68,9 @@ func TestTeardownDiscoveryPreservesRuntimeSafetyWithoutBootReplay(t *testing.T) 
 			}
 			runtime := &teardownDiscoveryBackend{fakeBackend: &fakeBackend{}, discoveryObserver: discoveryObserver{discovered: tc.discovered, err: tc.cause}}
 			service := NewMachineService(store, nil, runtime, nil)
-			err = service.DiscoverStackRuntimes(t.Context(), "target")
+			_, err = withMachineOperationClaim(t.Context(), store, m.ID, func(string) (struct{}, error) {
+				return struct{}{}, service.discoverForCleanup(t.Context(), m.ID, true)
+			})
 			if tc.cause != nil {
 				if !errors.Is(err, tc.cause) {
 					t.Fatalf("lost cause: %v", err)
@@ -88,7 +90,7 @@ func TestTeardownDiscoveryPreservesRuntimeSafetyWithoutBootReplay(t *testing.T) 
 				t.Fatal(err)
 			}
 			if tc.name == "live" {
-				if current.Runtime == nil || current.Runtime.PID != live.Runtime.PID || current.State != domain.MachineRunning {
+				if current.Runtime == nil || current.Runtime.PID != live.Runtime.PID || current.State != domain.MachineStopped {
 					t.Fatalf("live runtime not adopted: %+v", current)
 				}
 			} else if current.Runtime != nil || current.State != domain.MachineStopped || !reflect.DeepEqual(current.BootIntent, stored.BootIntent) {

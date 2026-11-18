@@ -271,14 +271,18 @@ func syncMachineRuntime(ctx context.Context, r sqlRunner, machine domain.Machine
 	if err != nil {
 		return err
 	}
+	volumeAttachments, err := encodeOptionalJSON(runtime.VolumeAttachments)
+	if err != nil {
+		return err
+	}
 	accelerator, err := acceleration.Parse(string(runtime.Accelerator))
 	if err != nil {
 		return stateDecodeError(fmt.Errorf("encode runtime accelerator for machine %q: %w", machine.Name, err))
 	}
 	if _, err := r.ExecContext(ctx, `INSERT INTO machine_runtimes (
 	machine_id, generation, phase, pid_file, pid, process_start_time, host_boot_id, qmp_path, log_path, boot_id, guest_agent_path, serial_path, namespace_pid,
-	network_topology_version, accelerator, started_at, hardware
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	network_topology_version, accelerator, started_at, hardware, volume_attachments
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT(machine_id) DO UPDATE SET
 	generation = excluded.generation, phase = excluded.phase,
 	pid_file = excluded.pid_file, pid = excluded.pid,
@@ -289,9 +293,9 @@ log_path = excluded.log_path, boot_id = excluded.boot_id,
 namespace_pid = excluded.namespace_pid,
 network_topology_version = excluded.network_topology_version,
 		accelerator = excluded.accelerator,
-		started_at = excluded.started_at, hardware = excluded.hardware`, machine.ID, runtime.Generation, runtime.Phase, runtime.PIDFile, runtime.PID, runtime.ProcessStartTime, runtime.HostBootID, runtime.QMPPath,
+		started_at = excluded.started_at, hardware = excluded.hardware, volume_attachments = excluded.volume_attachments`, machine.ID, runtime.Generation, runtime.Phase, runtime.PIDFile, runtime.PID, runtime.ProcessStartTime, runtime.HostBootID, runtime.QMPPath,
 		runtime.LogPath, runtime.BootID, runtime.GuestAgentPath, runtime.SerialPath,
-		runtime.NamespacePID, runtime.NetworkTopologyVersion, accelerator, formatOptionalTime(runtime.StartedAt), hardware); err != nil {
+		runtime.NamespacePID, runtime.NetworkTopologyVersion, accelerator, formatOptionalTime(runtime.StartedAt), hardware, volumeAttachments); err != nil {
 		return err
 	}
 	if _, err := r.ExecContext(ctx, `DELETE FROM machine_runtime_nics WHERE machine_id = ?`, machine.ID); err != nil {

@@ -82,6 +82,11 @@ func (s Service) Relayer(ctx context.Context, input, output string) (resultErr e
 			}
 		}
 	}
+	for _, media := range b.Media {
+		if err := copyAsset(media.File); err != nil {
+			return err
+		}
+	}
 	for name, m := range b.Machines {
 		parent := parents[name]
 		for key, f := range m.Files {
@@ -129,6 +134,9 @@ func (s Service) Relayer(ctx context.Context, input, output string) (resultErr e
 		b.Machines[name] = m
 	}
 	b.Version = Version
+	if len(b.Media) > 0 {
+		b.Version = mediaVersion
+	}
 	data, err := json.MarshalIndent(b, "", "  ")
 	if err != nil {
 		return err

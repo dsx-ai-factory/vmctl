@@ -280,3 +280,25 @@ func TestMachineServiceReportsOrphanedStorageAfterRemoval(t *testing.T) {
 		t.Fatalf("storage failure retained removed machine: %v", err)
 	}
 }
+
+func TestDestructionRequiresRuntimeDiscoveryWhenSavedRuntimeIsMissing(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	defer func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	machine := stoppedDestructionMachine()
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	service := NewMachineService(store, nil, nil, nil)
+	_, err := service.Destroy(t.Context(), DestructionRequest{Target: machine.ID})
+	want := "machine runtime absence cannot be verified\n  machine: node\n  hint: retry with the runtime discovery provider available"
+	if err == nil || err.Error() != want {
+		t.Fatalf("error=%v want=%s", err, want)
+	}
+	if _, err := store.Resolve(t.Context(), machine.ID); err != nil {
+		t.Fatalf("machine removed without discovery: %v", err)
+	}
+}

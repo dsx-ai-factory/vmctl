@@ -316,7 +316,6 @@ func TestStackUpDoesNotPullForLookupFailuresOrLocalNames(t *testing.T) {
 					t.Fatal("unexpected pull")
 					return PullImageResponse{}, nil
 				}
-				cfg.Reconcile = func(context.Context) error { t.Fatal("runtime reconciliation before image failure"); return nil }
 				cfg.ResolveUpResolved = func(context.Context, vmstack.Config) (vmstack.UpTargets, error) {
 					t.Fatal("runtime planning before image failure")
 					return vmstack.UpTargets{}, nil
@@ -338,7 +337,6 @@ func TestStackUpFailedPullDoesNotBuildOrPrepareRuntime(t *testing.T) {
 			t.Fatal("build fallback")
 			return ImageResponse{}, nil
 		}
-		cfg.Reconcile = func(context.Context) error { t.Fatal("runtime reconciliation"); return nil }
 		cfg.ResolveUpResolved = func(context.Context, vmstack.Config) (vmstack.UpTargets, error) {
 			t.Fatal("runtime planning")
 			return vmstack.UpTargets{}, nil
@@ -366,7 +364,6 @@ func TestStackUpRejectsWrongArchitectureBeforeRuntimePreparation(t *testing.T) {
 				cfg.PullImage = func(context.Context, PullImageRequest) (PullImageResponse, error) {
 					return PullImageResponse{Image: wrong}, nil
 				}
-				cfg.Reconcile = func(context.Context) error { t.Fatal("runtime reconciliation"); return nil }
 				cfg.ResolveUpResolved = func(context.Context, vmstack.Config) (vmstack.UpTargets, error) {
 					t.Fatal("runtime planning")
 					return vmstack.UpTargets{}, nil

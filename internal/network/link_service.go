@@ -430,3 +430,9 @@ func managedNetworkLinkError(network domain.Network, link domain.NetworkLink) er
 func stackNetworkLinkRemovalInProgress(network domain.Network, link domain.NetworkLink) error {
 	return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "stack network link removal is incomplete", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "external interface", Value: link.ExternalInterface}, {Label: "stack", Value: link.OwnerStack}}, Hint: "retry 'vm stack down' before applying the stack again"}
 }
+
+// ResolveNetwork resolves a link's owning network without observing its runtime.
+func (s LinkService) ResolveNetwork(ctx context.Context, target string) (domain.Network, error) {
+	network, _, err := s.resolve(ctx, target)
+	return network, err
+}

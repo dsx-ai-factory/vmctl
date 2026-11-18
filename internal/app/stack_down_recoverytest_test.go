@@ -110,8 +110,13 @@ func TestStackDownDoesNotDeleteMachineWhileQEMUIdentityRemainsAlive(t *testing.T
 
 	monitor := &acceptingControlMonitor{}
 	probe := &durableIdentityProbe{identity: identity, alive: true}
+	runtimeDir := t.TempDir()
+	if err := os.Chmod(runtimeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	client := &toolqemu.Live{
-		Monitor: monitor, Process: vanishedPIDFileProcess{},
+		RuntimeDir: filepath.Join(runtimeDir, "vm"),
+		Monitor:    monitor, Process: vanishedPIDFileProcess{},
 		InspectProcess: func(string) (runtimeprocess.Identity, bool, error) {
 			return runtimeprocess.Identity{}, false, nil
 		},
@@ -127,7 +132,7 @@ func TestStackDownDoesNotDeleteMachineWhileQEMUIdentityRemainsAlive(t *testing.T
 		KillMachine: machines.Kill, DestroyMachine: machines.Destroy,
 	})
 	stacks := vmstack.NewStackService(store, stackRuntime)
-	application := stackApplication{config: StackServiceConfig{Reconcile: machines.RecoverAll, DiscoverStackRuntimes: machines.DiscoverStackRuntimes, DownResolved: stacks.Down}}
+	application := stackApplication{config: StackServiceConfig{DownResolved: stacks.Down}}
 	config := vmstack.Config{Name: "demo", VMs: map[string]vmstack.VMConfig{"node": {}}}
 
 	_, downErr := application.down(t.Context(), config, vmstack.DownOptions{Force: true})
@@ -278,10 +283,10 @@ func TestStackDownForceRemovesInterruptedCheckpointRestore(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			machines := lifecycle.NewMachineService(store, nil, nil, nil)
+			machines := lifecycle.NewMachineService(store, nil, &stackOrphanBackend{killed: true}, nil)
 			runtime := NewStackRuntime(StackRuntimeConfig{Store: store, KillMachine: machines.Kill, DestroyMachine: machines.Destroy})
 			stacks := vmstack.NewStackService(store, runtime)
-			s := stackApplication{config: StackServiceConfig{Reconcile: machines.RecoverAll, DiscoverStackRuntimes: machines.DiscoverStackRuntimes, DownResolved: stacks.Down, DownRegisteredResolved: stacks.DownRegistered}}
+			s := stackApplication{config: StackServiceConfig{DownResolved: stacks.Down, DownRegisteredResolved: stacks.DownRegistered}}
 			var err error
 			if registered {
 				_, err = s.downRegistered(t.Context(), StackTargetRequest{Name: "checkpoint", Force: true})
@@ -318,6 +323,9 @@ func (b *stackOrphanBackend) Alive(context.Context, domain.Machine) (bool, error
 	return !b.killed, nil
 }
 func (b *stackOrphanBackend) DiscoverRuntimes(context.Context, domain.Machine) ([]backend.RuntimeDiscovery, error) {
+	if b.killed {
+		return nil, nil
+	}
 	return b.discovered, nil
 }
 func (b *stackOrphanBackend) ObserveBoot(_ context.Context, m domain.Machine) (backend.BootObservation, error) {
@@ -374,7 +382,7 @@ func TestForcedStackDownDiscoversOrphanBeforeDeletingStorage(t *testing.T) {
 				}
 				machines := lifecycle.NewMachineService(store, nil, provider, nil)
 				stacks := vmstack.NewStackService(store, NewStackRuntime(StackRuntimeConfig{Store: store, KillMachine: machines.Kill, DestroyMachine: machines.Destroy}))
-				s := stackApplication{config: StackServiceConfig{Reconcile: machines.RecoverAll, DiscoverStackRuntimes: machines.DiscoverStackRuntimes, DownResolved: stacks.Down, DownRegisteredResolved: stacks.DownRegistered}}
+				s := stackApplication{config: StackServiceConfig{DownResolved: stacks.Down, DownRegisteredResolved: stacks.DownRegistered}}
 				var err error
 				if registered {
 					_, err = s.downRegistered(t.Context(), StackTargetRequest{Name: "orphan", Force: true})
@@ -405,4 +413,15 @@ func TestForcedStackDownDiscoversOrphanBeforeDeletingStorage(t *testing.T) {
 			})
 		}
 	}
+}
+
+func fmtStackCleanupCase(registered, force bool) string {
+	a, b := "manifest", "normal"
+	if registered {
+		a = "registered"
+	}
+	if force {
+		b = "force"
+	}
+	return a + "/" + b
 }

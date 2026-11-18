@@ -74,24 +74,23 @@ type StackService struct {
 }
 
 type StackServiceConfig struct {
-	DiscoverStackRuntimes      func(context.Context, string) error
-	FirmwarePackages           *firmwarepackage.Service
-	VMDConfig                  vmdconfig.VMDConfig
-	ResolveUpResolved          ResolveStackUp
-	UpResolved                 ApplyResolvedStackUp
-	ListDeploymentsResolved    ListResolvedStackDeployments
-	InspectDeploymentResolved  InspectResolvedStackDeployment
-	DownRegisteredResolved     DownResolvedRegisteredStack
-	StopResolved               StopResolvedStack
-	DownResolved               DownResolvedStack
-	BuildImage                 BuildImage
-	PushImage                  PushImage
-	PullImage                  PullImage
-	ResolveImage               ResolveImage
-	ResolveNetwork             ResolveNetworkTarget
-	ListMachines               ListResolvedMachines
-	ObserveHealth              ObserveMachineHealth
-	Reconcile                  ReconcileRuntime
+	FirmwarePackages          *firmwarepackage.Service
+	VMDConfig                 vmdconfig.VMDConfig
+	ResolveUpResolved         ResolveStackUp
+	UpResolved                ApplyResolvedStackUp
+	ListDeploymentsResolved   ListResolvedStackDeployments
+	InspectDeploymentResolved InspectResolvedStackDeployment
+	DownRegisteredResolved    DownResolvedRegisteredStack
+	StopResolved              StopResolvedStack
+	DownResolved              DownResolvedStack
+	BuildImage                BuildImage
+	PushImage                 PushImage
+	PullImage                 PullImage
+	ResolveImage              ResolveImage
+	ResolveNetwork            ResolveNetworkTarget
+	ListMachines              ListResolvedMachines
+	ObserveHealth             ObserveMachineHealth
+
 	LookupEnv                  LookupEnvironment
 	HostArchitecture           string
 	AllowReadinessWithoutProbe bool
@@ -319,9 +318,6 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 	}
 	resolvedImages := make(map[string]domain.Image)
 	if request.Config.Version == vmstack.FormatVersion {
-		if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
-			return plan, err
-		}
 		plan.targets, err = s.config.ResolveUpResolved(ctx, request.Config)
 		if err != nil {
 			return plan, err
@@ -330,9 +326,6 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 	if request.Config.Version == vmstack.FormatVersionV7 {
 		resolvedImages, plan.BuiltImages, err = s.preparePublishedImages(ctx, request, pullPolicy)
 		if err != nil {
-			return plan, err
-		}
-		if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
 			return plan, err
 		}
 	} else if request.Config.Version == vmstack.FormatVersionV2 || request.Config.Version == vmstack.FormatVersionV3 || request.Config.Version == vmstack.FormatVersionV4 || request.Config.Version == vmstack.FormatVersionV5 || request.Config.Version == vmstack.FormatVersionV6 {
@@ -348,9 +341,6 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 		}
 		resolvedImages, err = s.resolveImages(ctx, request.Config, true)
 		if err != nil {
-			return plan, err
-		}
-		if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
 			return plan, err
 		}
 	} else if request.RebuildImages {
@@ -639,9 +629,6 @@ func (s stackApplication) up(ctx context.Context, request ApplyStackUpRequest) (
 }
 
 func (s stackApplication) list(ctx context.Context, request StackListRequest) (StackListResponse, error) {
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
-		return StackListResponse{}, err
-	}
 	machines, err := s.config.ListMachines(ctx)
 	if err != nil {
 		return StackListResponse{}, err
@@ -712,18 +699,6 @@ func (s stackApplication) identity(ctx context.Context, request StackTargetReque
 }
 
 func (s stackApplication) downRegistered(ctx context.Context, request StackTargetRequest) (StackResponse, error) {
-	// Forced teardown discovers missing runtimes without replaying pending boots.
-	if !request.Force {
-		if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
-			return StackResponse{}, err
-		}
-	} else if s.config.DiscoverStackRuntimes != nil {
-		if err := reconcileRuntimeState(ctx, func(ctx context.Context) error {
-			return s.config.DiscoverStackRuntimes(ctx, request.Name)
-		}, s.config.VMDConfig); err != nil {
-			return StackResponse{}, err
-		}
-	}
 	result, err := s.config.DownRegisteredResolved(ctx, request.Name, vmstack.DownOptions{Force: request.Force, RemoveVolumes: request.Volumes})
 	return StackResponse{Result: result}, err
 }
@@ -752,26 +727,11 @@ func (s stackApplication) checkMachineHealth(ctx context.Context, machine domain
 }
 
 func (s stackApplication) stop(ctx context.Context, config vmstack.Config, targets []string) (StackResponse, error) {
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
-		return StackResponse{}, err
-	}
 	result, err := s.config.StopResolved(ctx, config, targets)
 	return StackResponse{Result: result}, err
 }
 
 func (s stackApplication) down(ctx context.Context, config vmstack.Config, options vmstack.DownOptions) (StackResponse, error) {
-	// Forced teardown discovers missing runtimes without replaying pending boots.
-	if !options.Force {
-		if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
-			return StackResponse{}, err
-		}
-	} else if s.config.DiscoverStackRuntimes != nil {
-		if err := reconcileRuntimeState(ctx, func(ctx context.Context) error {
-			return s.config.DiscoverStackRuntimes(ctx, config.Name)
-		}, s.config.VMDConfig); err != nil {
-			return StackResponse{}, err
-		}
-	}
 	result, err := s.config.DownResolved(ctx, config, options)
 	return StackResponse{Result: result}, err
 }
