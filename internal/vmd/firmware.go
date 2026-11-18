@@ -7,7 +7,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"reflect"
 	"strconv"
+	"strings"
 
 	"github.com/NVIDIA/vmctl/internal/devicefs"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
@@ -19,7 +21,7 @@ import (
 
 // Firmware uses the existing authenticated BMC binding. Neither a filesystem
 // path nor a target machine/device identifier is accepted from the guest.
-func (b *MediaBroker) Firmware(ctx context.Context, cid uint32, operation string, manifest *firmware.Manifest, digest string, payload io.Reader) (firmware.Snapshot, error) {
+func (b *MediaBroker) Firmware(ctx context.Context, cid uint32, operation string, manifest *firmware.Manifest, digest string, payload io.Reader) (snapshot firmware.Snapshot, result error) {
 	if b == nil || b.Power == nil {
 		return firmware.Snapshot{}, firmwareFailure("broker is unavailable")
 	}
@@ -27,12 +29,42 @@ func (b *MediaBroker) Firmware(ctx context.Context, cid uint32, operation string
 	if err != nil {
 		return firmware.Snapshot{}, err
 	}
+	var prepared *firmware.Prepared
+	var expected domain.VirtualDevice
+	if operation == "firmware-stage" {
+		if manifest == nil || payload == nil {
+			return snapshot, firmwareFailure("stage requires manifest and payload")
+		}
+		expected, err = b.firmwareBoard(ctx, resolved)
+		if err != nil {
+			return snapshot, err
+		}
+		if !strings.EqualFold(manifest.PSID, expected.Parameters["firmware_psid"]) {
+			return snapshot, firmwareFailure("package PSID does not match the board")
+		}
+		prepared, err = firmware.Prepare(ctx, *manifest, payload)
+		if err != nil {
+			return snapshot, err
+		}
+		defer func() { result = errors.Join(result, prepared.Close()) }()
+	}
 	release, err := b.Power.acquireTarget(ctx, resolved.Binding.TargetMachineID)
 	if err != nil {
 		return firmware.Snapshot{}, err
 	}
 	defer release()
 	return withBoundTarget(ctx, b.Power.OpenStore, resolved, func(store *state.Store, target domain.Machine) (snapshot firmware.Snapshot, result error) {
+		if prepared != nil {
+			// Reauthenticate after upload and lock waits; never redirect this upload to
+			// a newly bound target. This does not synchronize general binding revocation.
+			current, err := b.Power.resolveBinding(ctx, cid)
+			if err != nil {
+				return snapshot, err
+			}
+			if current.Directory != resolved.Directory || current.Binding != resolved.Binding {
+				return snapshot, firmwareFailure("binding changed during upload; retry staging")
+			}
+		}
 		devices, err := store.ListDevices(ctx)
 		if err != nil {
 			return snapshot, err
@@ -40,6 +72,9 @@ func (b *MediaBroker) Firmware(ctx context.Context, cid uint32, operation string
 		board, err := boundFirmwareBoard(devices, target.ID)
 		if err != nil {
 			return snapshot, err
+		}
+		if prepared != nil && !reflect.DeepEqual(board, expected) {
+			return snapshot, firmwareFailure("board changed during upload; retry staging")
 		}
 		path, err := devicefs.Path(store.Dir(), board.ID)
 		if err != nil {
@@ -63,10 +98,7 @@ func (b *MediaBroker) Firmware(ctx context.Context, cid uint32, operation string
 		case "firmware-state":
 			return flash.Read(ctx, false)
 		case "firmware-stage":
-			if manifest == nil || payload == nil {
-				return snapshot, firmwareFailure("stage requires manifest and payload")
-			}
-			return flash.Stage(ctx, *manifest, payload)
+			return flash.StagePrepared(ctx, prepared)
 		case "firmware-activate":
 			// withBoundTarget holds the lifecycle claim through activation, so
 			// a concurrent start cannot invalidate this persisted-state check.
@@ -118,4 +150,18 @@ func boundFirmwareBoard(devices []domain.VirtualDevice, machineID string) (domai
 
 func firmwareFailure(reason string) error {
 	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC firmware " + reason}
+}
+
+// Inspect the authorized board without retaining a target claim during upload.
+func (b *MediaBroker) firmwareBoard(ctx context.Context, resolved resolvedPowerBinding) (board domain.VirtualDevice, result error) {
+	store, closeStore, err := openPowerStore(b.Power.OpenStore, resolved.Directory, resolved.Config)
+	if err != nil {
+		return board, err
+	}
+	defer func() { result = errors.Join(result, closeStore()) }()
+	devices, err := store.ListDevices(ctx)
+	if err != nil {
+		return board, err
+	}
+	return boundFirmwareBoard(devices, resolved.Binding.TargetMachineID)
 }

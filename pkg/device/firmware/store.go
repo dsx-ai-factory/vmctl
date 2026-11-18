@@ -339,7 +339,11 @@ func (s Store) Read(ctx context.Context, verify bool) (state Snapshot, err error
 
 // Stage acknowledges only a durable complete package and verified component
 // bytes. Its journal retains the last active/pending selection on failure.
-func (s Store) Stage(ctx context.Context, m Manifest, payload io.Reader) (state Snapshot, err error) {
+func (s Store) Stage(ctx context.Context, m Manifest, payload io.Reader) (Snapshot, error) {
+	return s.stage(ctx, m, payload, false)
+}
+
+func (s Store) stage(ctx context.Context, m Manifest, payload io.Reader, verified bool) (state Snapshot, err error) {
 	if err = m.Validate(); err != nil {
 		return
 	}
@@ -390,7 +394,10 @@ func (s Store) Stage(ctx context.Context, m Manifest, payload io.Reader) (state 
 		if copyErr != nil || n != m.Size {
 			return errors.Join(failure("incoming payload is truncated or interrupted", copyErr), f.Close())
 		}
-		verifyErr := verifyReader(f, &m)
+		var verifyErr error
+		if !verified {
+			verifyErr = verifyReader(f, &m)
+		}
 		err = errors.Join(verifyErr, f.Sync(), f.Close())
 		if err != nil {
 			return err

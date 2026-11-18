@@ -558,6 +558,17 @@ activation requests carry the staged SHA-256 digest. Successful firmware
 responses include a `firmware` snapshot. Payloads are bounded to 512 MiB and
 validated by digest and board PSID.
 
+The broker receives and verifies uploads in a private temporary file before
+acquiring the target power-control lock, lifecycle claim, or shared flash lock.
+A slow upload therefore does not block power control or firmware-state reads.
+After reception it rechecks the original binding and board identity and commits
+the verified bytes using bounded local file I/O under the locks. An upload is
+rejected if its authority or board changed; it is never redirected to a new
+target. The temporary file is unlinked immediately and closed on every exit.
+Interrupted or invalid reception leaves the active and pending selections intact.
+This upload recheck does not synchronize general binding revocation with other
+firmware or privilege operations.
+
 The daemon authenticates the BMC by its peer CID and existing power-target
 binding. It selects the single BF4 board attached to the target through `dpu`
 or `dpu-b`, with a granted filesystem and explicit `firmware_psid`. Missing or
