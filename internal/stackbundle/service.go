@@ -28,7 +28,9 @@ import (
 const Version = 3
 
 // SupportsVersion retains read support for legacy flattened checkpoints.
-func SupportsVersion(version int) bool { return version == 1 || version == 2 || version == Version }
+func SupportsVersion(version int) bool {
+	return version == mediaVersion || version == 1 || version == 2 || version == Version
+}
 
 type Machine struct {
 	BaseImage   string          `json:"base_image,omitempty"`
@@ -39,6 +41,7 @@ type Machine struct {
 }
 
 type Bundle struct {
+	Media      map[string]Media         `json:"media,omitempty"`
 	SSHKey     *SnapshotKey             `json:"ssh_key,omitempty"`
 	Protection *Protection              `json:"protection,omitempty"`
 	StackYAML  *File                    `json:"stack_yaml,omitempty"`
@@ -179,6 +182,9 @@ func (s Service) freeze(ctx context.Context, stack, output string) (resultErr er
 	if len(ids) == 0 {
 		return failure("stack has no machines to freeze", nil)
 	}
+	if err := s.collectMedia(ctx, &bundle); err != nil {
+		return err
+	}
 	if err := bundle.validateSSHKey(); err != nil {
 		return err
 	}
@@ -255,6 +261,15 @@ func (s Service) freeze(ctx context.Context, stack, output string) (resultErr er
 	}
 	bundle.StackYAML = &yamlFile
 	bundle.Stack.SourceDigest = "sha256:" + yamlFile.SHA256
+	if len(bundle.Media) > 0 {
+		bindings, err := checkpointPowerBindings(ctx, staging, bundle)
+		if err != nil {
+			return err
+		}
+		if err := bundle.validateMediaBindings(bindings); err != nil {
+			return err
+		}
+	}
 	preflight(nil)
 	preflightDone = true
 	freezeFinished := captureStage(ctx, stack, "freeze_group")
@@ -265,9 +280,15 @@ func (s Service) freeze(ctx context.Context, stack, output string) (resultErr er
 		}
 	}()
 	err = s.WithFrozen(ctx, ids, func(machines []domain.Machine) error {
+		if err := s.validateFrozenMedia(ctx, bundle, machines); err != nil {
+			return err
+		}
 		freezeFinished(nil)
 		freezeDone = true
 		if err := measureCapture(ctx, stack, "devices", func() error { return s.captureDevices(ctx, &bundle, staging, machines) }); err != nil {
+			return err
+		}
+		if err := s.captureMedia(ctx, bundle, staging); err != nil {
 			return err
 		}
 		return s.captureMachines(ctx, stack, staging, &bundle, machines, parents)
@@ -308,8 +329,16 @@ func (s Service) freeze(ctx context.Context, stack, output string) (resultErr er
 }
 
 func validateMachine(m domain.Machine) error {
-	if !validName(m.Name) || !validName(m.ID) || m.Name == ".devices" || len(m.Volumes) != 0 || m.DiskPath == "" {
-		return failure("machine configuration cannot be checkpointed", fmt.Errorf("machine %s: requires a root disk and no attached volumes", m.Name))
+	if !validName(m.Name) || !validName(m.ID) || m.Name == ".devices" || m.Name == ".media" || m.DiskPath == "" {
+		return failure("machine configuration cannot be checkpointed", fmt.Errorf("machine %s: requires valid non-reserved identifiers and a root disk", m.Name))
+	}
+	if err := validateRuntimeMedia(m); err != nil {
+		return err
+	}
+	for _, a := range m.Volumes {
+		if err := validateMediaAttachment(a); err != nil {
+			return err
+		}
 	}
 	for _, a := range m.Devices {
 		if p, ok := a.Descriptor.Ports[a.Port]; !ok || (!p.Chip && !p.Checkpoint) {
@@ -423,6 +452,9 @@ func readBundleManifest(ctx context.Context, directory string, verify func(File)
 			}
 		}
 	}
+	if err := b.validateMedia(check); err != nil {
+		return b, err
+	}
 	if err := validateDeviceChunks(b, check); err != nil {
 		return b, err
 	}
@@ -459,6 +491,9 @@ func (s Service) restoreDirectory(ctx context.Context, directory string, persist
 	defer func() { resultErr = errors.Join(resultErr, release()) }()
 	if _, err := s.Store.StackRegistration(ctx, b.Stack.Name); !errors.Is(err, identifier.ErrNotFound) {
 		return failure("restore requires the original stack to be removed", err)
+	}
+	if err := s.checkMediaConflicts(ctx, b); err != nil {
+		return err
 	}
 	if err := s.checkDeviceConflicts(ctx, b); err != nil {
 		return err
@@ -512,6 +547,9 @@ func (s Service) restore(ctx context.Context, directory string, b Bundle, names 
 	if err != nil {
 		return err
 	}
+	if err := b.validateMediaBindings(bindings); err != nil {
+		return err
+	}
 	unregistered := make(map[string]bool)
 	defer func() {
 		for directory := range unregistered {
@@ -519,7 +557,7 @@ func (s Service) restore(ctx context.Context, directory string, b Bundle, names 
 		}
 	}()
 	for _, chunk := range b.Machines {
-		if err := s.Store.ValidateMachineRegistration(ctx, chunk.Spec); err != nil {
+		if err := s.Store.ValidateMachineRegistration(ctx, machineWithoutMedia(chunk.Spec)); err != nil {
 			return err
 		}
 	}
@@ -583,7 +621,7 @@ func (s Service) restore(ctx context.Context, directory string, b Bundle, names 
 	}
 	for _, name := range names {
 		chunk := b.Machines[name]
-		m := chunk.Spec
+		m := machineWithoutMedia(chunk.Spec)
 		for i := range m.Devices {
 			m.Devices[i].Library = filepath.Join(s.Store.Dir(), "devices", m.Devices[i].DeviceID, "library.so")
 		}
@@ -635,6 +673,9 @@ func (s Service) restore(ctx context.Context, directory string, b Bundle, names 
 		if err := s.Store.ConfigurePowerBinding(ctx, binding.BMCMachineID, binding.TargetMachineID, time.Now()); err != nil {
 			return err
 		}
+	}
+	if err := s.restoreMedia(ctx, b, root); err != nil {
+		return err
 	}
 	// Bind fresh lifecycle authority before any restored device can attach.
 	if err := s.Store.SetStackDeviceLifecycle(ctx, b.Stack.Name, true); err != nil {
