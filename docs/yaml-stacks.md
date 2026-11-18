@@ -33,6 +33,7 @@ vm stack build -f path/to/vm.yaml
 vm stack up -f path/to/vm.yaml
 vm stack list
 vm stack inspect <stack-name>
+vm stack identity <stack-name> [--path | --public]
 vm stack ps -f path/to/vm.yaml
 vm stack ps --check -f path/to/vm.yaml
 vm stack stop -f path/to/vm.yaml
@@ -44,6 +45,15 @@ vm volume ls
 vm volume inspect <volume>
 vm volume rm <volume>
 ```
+
+`vm stack identity` prints the guest SSH identity of a known stack for scripts
+that reach its machines without `vm shell`: the private key path and the
+OpenSSH public key, or only one of them with `--path` or `--public`. Each stack
+has its own key in the state database; the command materializes the
+owner-only client cache under `ssh/keys/<id>/identity` when it is missing and
+prints its path, never the key material. A script can then connect with
+`ssh -i "$(vm stack identity lab --path)" ...`, or authorize the stack key on a
+guest OS installed outside `vm` with `vm stack identity lab --public`.
 
 `-f` defaults to `vm.yaml`. Relative build directories resolve from the
 directory containing that file, independent of the caller's current directory.
